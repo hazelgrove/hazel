@@ -1254,6 +1254,7 @@ module type ExpressionStatics = {
       ~label_inference: option(Info.label_inference(Info.exp))=?, // TODO[Matt]: combine with message
       ~inferred_label: option(string)=?,
       ~mark_mismatch: bool=?,
+      ~settles: bool=?,
       ~refined_by_ana: bool=?,
       ~written_size: int=?,
       Map.t

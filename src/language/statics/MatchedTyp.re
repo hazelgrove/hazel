@@ -116,37 +116,36 @@ type ana_ctr_decl =
   | NotInAna
   | DeclaredInAna(option(Id.t));
 
+let rec result = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
+  | Arrow(_, out) => result(ctx, out)
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | Sum(_)
+  | Prod(_)
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | Poly(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Deferral
+  | Sig(_) => ty
+  };
+
 /* Whether the sum that the expected type [ana] (or its result, for
    `C(arg)`) denotes declares a constructor named [name], and if so,
    that variant's declaration id (when valid). */
 let ana_ctr_decl = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): ana_ctr_decl => {
-  let rec result = (ty: Typ.t): Typ.t => {
-    let ty = Typ.weak_head_normalize(ctx, ty);
-    switch (Typ.term_of(ty)) {
-    | Arrow(_, out) => result(out)
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Sum(_)
-    | Prod(_)
-    | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Deferral
-    | Sig(_) => ty
-    };
-  };
-  switch (Typ.get_sum_constructors(ctx, result(ana))) {
+  switch (Typ.get_sum_constructors(ctx, result(ctx, ana))) {
   | None => NotInAna
   | Some(ctrs) =>
     switch (

@@ -69,8 +69,14 @@ type ctr_position = {
 let exp_position = (scope: Ctx.t): ctr_position => {
   scope,
   wrap: x => Exp(Common(x)),
-  ctr_typ: (~is_ap_head as _, name, ana) =>
-    ConstructorStaticsHelpers.exp_typ(scope, name, ana, None),
+  ctr_typ: (~is_ap_head, name, ana) =>
+    ConstructorStaticsHelpers.exp_typ(
+      ~is_applied=is_ap_head,
+      scope,
+      name,
+      ana,
+      None,
+    ),
 };
 
 let pat_position = (scope: Ctx.t): ctr_position => {

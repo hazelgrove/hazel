@@ -132,6 +132,8 @@ type t =
   | FreeConstructor(Constructor.t)
   /* A constructor that takes an argument, used as a pattern without one */
   | CtrPatMissingArg(Constructor.t)
+  /* A constructor that takes no argument, applied to one */
+  | CtrExtraArg(Constructor.t)
   | CompareFun(Typ.t)
   | NoMeet(meet_type, list(Typ.source))
   | Redundant
@@ -204,6 +206,7 @@ let syntax_mark: t => option(syntax_mark) =
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
+  | CtrExtraArg(_)
   | CompareFun(_)
   | NoMeet(_)
   | Redundant

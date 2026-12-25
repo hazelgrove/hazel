@@ -95,6 +95,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (BadTheorem(t1), BadTheorem(t2)) => Typ.fast_equal(t1, t2)
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
+  | (CtrExtraArg(a), CtrExtraArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
   | (ExpectedStringLiteral, ExpectedStringLiteral) => true
   | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
@@ -174,6 +175,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
+      CtrExtraArg(_) |
       CompareFun(_) |
       NoMeet(_) |
       Redundant |

@@ -1,9 +1,25 @@
 include (module type of StaticsBase);
 let syn_marks_match:
   (Ctx.t, list(Typ.t), list(Id.t)) => (Typ.t, list(Mark.t));
+/* The type constructor [ctr] has in the sum that the expected type denotes or,
+   if that is a function type, returns once it has all its arguments: an arrow
+   if [ctr] takes an argument, else the sum. None if there is no such sum, or it
+   does not declare [ctr]. */
 let ctr_ana_typ: (Ctx.t, Typ.t, Constructor.t) => option(Typ.t);
+/* The type expected of constructor [name] where it is applied and the
+   application is expected to have type [ana]: its own type in [ana]'s sum, or
+   else any arrow. Where that sum has it without an argument, an arrow to [ana],
+   so that it is found there, and the application is not wrong as well. */
+let ap_head_ana: (Ctx.t, Constructor.t, Typ.t) => Typ.t;
+/* The mark for constructor [name], of type [ty], where it is applied to an
+   argument, all of it or a part, that it does not take. */
+let extra_arg_marks:
+  (~is_applied: bool, Constructor.t, Typ.t) => list(Mark.t);
+/* Whether the elaborated head of an application is a constructor that takes no
+   argument, and so has that mark. */
+let is_extra_arg_head: Exp.t => bool;
 let syn_marks_ctr:
-  (Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
+  (~is_applied: bool, Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
   (Typ.t, list(Mark.t));
 /* The constructor entry named [name] that the expected type [ana]
    selects: the one [ana]'s sum declares (None if that declaration is not
@@ -28,7 +44,7 @@ let instantiation_args_for:
    elaboration recorded on the constructor, if any. What fits [ana] by these
    is what completion offers (TyDiCtx). */
 let exp_typ:
-  (Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
+  (~is_applied: bool, Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
   (Typ.t, list(Mark.t));
 let pat_typ:
   (~is_ap_head: bool, Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>

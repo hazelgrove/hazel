@@ -348,7 +348,7 @@ let tests = (
   "CursorInspector",
   [
     test_case(
-      "a projection shows its type at its label, and an entry's label its value's",
+      "a projection shows its type at its label, an entry's label its value's, and a constructor its error",
       `Quick,
       () =>
       List.iter(
@@ -362,6 +362,11 @@ let tests = (
           ),
           ("let p = (a=1, b=2) in p.z¦", "Label z not found"),
           ("module M = { let x = 1 } in M.x¦", ": Int"),
+          ("let x : + U = U¦(3) in 1", "U takes no argument"),
+          (
+            "let x : + A = A in case x | A¦(n) => 1 end",
+            "A takes no argument",
+          ),
           (
             "module M = { type T = Int } in let y : M.T¦ = 1 in y",
             "is equal to Int",

@@ -393,6 +393,99 @@ let qcheck_undeclared_constructors_are_marked =
     },
   );
 
+/* A constructor of `+ A + B(Int)` where it is known: that sum is expected of it,
+   or a function that returns the sum, or its declaration is in scope and
+   something else or nothing is expected. */
+type constructor_use = {
+  program: string,
+  /* A, applied to an argument: all of it or a part, in an expression or in a
+     pattern. */
+  extra_arg: bool,
+};
+
+let constructor_use: QCheck.arbitrary(constructor_use) = {
+  open QCheck.Gen;
+  let gen = rs => {
+    let (declaration, sum, in_scope) =
+      oneof_list(
+        [
+          ("", "(+ A + B(Int))", false),
+          ("type T = + A + B(Int) in ", "T", true),
+          ("type T(a) = + A + B(a) in ", "T(Int)", true),
+          ("module M = { type T = + A + B(Int) } in ", "M.T", false),
+        ],
+        rs,
+      );
+    let by_sum =
+      List.map(["", "Int -> ", "Int -> Int -> "], ~f=arrows =>
+        " : " ++ arrows ++ sum
+      );
+    let expected =
+      oneof_list(in_scope ? ["", " : Int"] @ by_sum : by_sum, rs);
+    let ctr = oneof_list(["A", "B"], rs);
+    let head = oneof_list([ctr, "(" ++ ctr ++ ")"], rs);
+    let (in_exp, applied, use) =
+      oneof_list(
+        [
+          (true, false, head),
+          (true, true, head ++ "(1)"),
+          (true, true, head ++ "(_)"),
+          (true, true, head ++ "(1, _)"),
+          (true, true, "1 |> " ++ head),
+          (false, false, head),
+          (false, true, head ++ "(n)"),
+        ],
+        rs,
+      );
+    {
+      program:
+        declaration
+        ++ (
+          in_exp
+            ? "let x" ++ expected ++ " = " ++ use ++ " in 1"
+            : "fun (x" ++ expected ++ ") -> case x | " ++ use ++ " => 1 end"
+        ),
+      extra_arg: applied && String.equal(ctr, "A"),
+    };
+  };
+  QCheck.make(gen, ~print=({ program, _ }) => program);
+};
+
+let extra_arguments_are_marked =
+  QuickAndSlow.law(
+    ~quick=30,
+    ~count=300,
+    "A known constructor is never undefined, and an argument it does not take is the one error",
+    constructor_use,
+    ({ program, extra_arg }) => {
+      let marks =
+        errors(statics(parse_exp(program)))
+        |> List.concat_map(~f=snd)
+        |> List.filter(~f=mark =>
+             switch (mark) {
+             | Mark.InexhaustiveMatch(_) => false
+             /* Of the program's own errors, only the `case` that leaves a
+                constructor out has nothing to do with this one. */
+             | _ => true
+             }
+           );
+      let holds =
+        extra_arg
+          ? List.equal(equal_mark, marks, [CtrExtraArg("A")])
+          : !
+              List.exists(marks, ~f=mark =>
+                equal_mark(mark, FreeConstructor("A"))
+                || equal_mark(mark, FreeConstructor("B"))
+                || equal_mark(mark, CtrExtraArg("B"))
+              );
+      holds
+      || QCheck.Test.fail_reportf(
+           "marks: %s",
+           String.concat(~sep="; ", List.map(marks, ~f=Mark.show)),
+         );
+    },
+  );
+
 let tests = (
   "Statics.Properties",
   [
@@ -401,5 +494,6 @@ let tests = (
     qcheck_elaboration_preserves_type_disabled,
     qcheck_subexp_synthesis_agrees_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
-  ],
+  ]
+  @ extra_arguments_are_marked,
 );

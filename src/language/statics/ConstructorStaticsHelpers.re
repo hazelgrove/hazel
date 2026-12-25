@@ -12,43 +12,15 @@ let syn_marks_match =
 
 let ctr_ana_typ =
     (ctx: Ctx.t, ty_ana: Typ.t, ctr: Constructor.t): option(Typ.t) => {
-  Util.OptUtil.Syntax.(
-    /* Normalize the head so an alias for an arrow (or a parenthesized
-       arrow) is recognized as one. */
-    switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty_ana))) {
-    | Arrow(_, ty_out) =>
-      let* ctrs = Typ.get_sum_constructors(ctx, ty_out);
-      let* ty_entry = ConstructorMap.get_entry(ctr, ctrs);
-      let+ ty_in = ty_entry;
-      Arrow(ty_in, ty_out) |> Typ.temp;
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Sum(_)
-    | Prod(_)
-    | Deferral
-    | Label(_)
-    | Parens(_)
-    | Projector(_)
-    | Rec(_)
-    | Poly(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | TypAbs(_)
-    | TypParamAp(_)
-    | TypTuple(_)
-    | Sig(_) =>
-      let* ctrs = Typ.get_sum_constructors(ctx, ty_ana);
-      let+ ty_entry = ConstructorMap.get_entry(ctr, ctrs);
-      switch (ty_entry) {
-      | None => ty_ana
-      | Some(ty_in) => Arrow(ty_in, ty_ana) |> Typ.temp
-      };
-    }
-  );
+  open Util.OptUtil.Syntax;
+  /* The same sum as MatchedTyp.ana_ctr_decl's. */
+  let ty_sum = MatchedTyp.result(ctx, ty_ana);
+  let* ctrs = Typ.get_sum_constructors(ctx, ty_sum);
+  let+ ty_entry = ConstructorMap.get_entry(ctr, ctrs);
+  switch (ty_entry) {
+  | None => ty_sum
+  | Some(ty_in) => Arrow(ty_in, ty_sum) |> Typ.temp
+  };
 };
 
 /* The constructor entry named [name] that the expected type [ana]
@@ -70,8 +42,51 @@ let lookup_ctr_for_ana =
     }
   };
 
+/* The number of arrows in a constructor's schema: none for a nullary
+   constructor, one for a constructor with a payload. */
+let rec schema_arrows = (ty: Typ.t): int =>
+  switch (ty.term) {
+  | Poly(_, body) => schema_arrows(body)
+  | Arrow(_, out) => 1 + schema_arrows(out)
+  | Atom(_)
+  | Unknown(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | Deferral
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => 0
+  };
+
+let takes_no_argument = (ty: Typ.t): bool =>
+  !Typ.is_unknown(ty) && schema_arrows(ty) == 0;
+
+let extra_arg_marks =
+    (~is_applied: bool, name: Constructor.t, ty: Typ.t): list(Mark.t) =>
+  is_applied && takes_no_argument(ty) ? [Mark.CtrExtraArg(name)] : [];
+
+let is_extra_arg_head = (head: Exp.t): bool =>
+  DHExp.constructor_type(head) |> Option.exists(~f=takes_no_argument);
+
 let syn_marks_ctr =
-    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
+    (
+      ~is_applied: bool,
+      ctx: Ctx.t,
+      name: Constructor.t,
+      ana: Typ.t,
+      ty: option(option(Typ.t)),
+    )
     : (Typ.t, list(Mark.t)) =>
   switch (ty) {
   /* The type elaboration recorded, its names read where the constructor now
@@ -80,10 +95,10 @@ let syn_marks_ctr =
   | Some(None) => (SynTy.unknown_internal(), [Mark.FreeConstructor(name)])
   | None =>
     switch (ctr_ana_typ(ctx, ana, name)) {
-    | Some(ty) => (ty, [])
+    | Some(ty) => (ty, extra_arg_marks(~is_applied, name, ty))
     | None =>
       switch (lookup_ctr_for_ana(ctx, name, ana)) {
-      | Some({ typ, _ }) => (typ, [])
+      | Some({ typ, _ }) => (typ, extra_arg_marks(~is_applied, name, typ))
       | None => (SynTy.unknown_internal(), [Mark.FreeConstructor(name)])
       }
     }
@@ -225,33 +240,6 @@ let rec unfold_to_owner =
     };
   };
 
-/* The number of arrows in a constructor's schema: none for a nullary
-   constructor, one for a constructor with a payload. */
-let rec schema_arrows = (ty: Typ.t): int =>
-  switch (ty.term) {
-  | Poly(_, body) => schema_arrows(body)
-  | Arrow(_, out) => 1 + schema_arrows(out)
-  | Atom(_)
-  | Unknown(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Sum(_)
-  | Prod(_)
-  | Deferral
-  | Label(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => 0
-  };
-
 /* The result of the arrow [ty] after at most [arrows] arrows. [ty] is
    already unfolded toward [owner], as is the result. The bound matters
    for a recursive arrow, `type T(a) = Int -> T((a, a))`, which has a
@@ -378,10 +366,31 @@ let at_type_args =
   | (Some(_) | None, _) => syn
   };
 
+let ap_head_ana = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): Typ.t => {
+  let syn = Unknown(SynSwitch) |> Typ.temp;
+  /* What the application is expected to be is what the constructor returns. */
+  let head_ana = Arrow(syn, ana) |> Typ.temp;
+  switch (ctr_ana_typ(ctx, ana, name)) {
+  | None => Arrow(syn, syn) |> Typ.temp
+  | Some({ term: Arrow(_), _ } as ty) =>
+    /* Where a function is expected, the application does not fit, and what the
+       function returns says nothing of the constructor's type arguments. */
+    Typ.is_arrow(Typ.weak_head_normalize(ctx, ana))
+      ? at_type_args(~allow_poly=false, ctx, name, head_ana, ~syn=ty) : ty
+  | Some(_) => head_ana
+  };
+};
+
 let exp_typ =
-    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
+    (
+      ~is_applied: bool,
+      ctx: Ctx.t,
+      name: Constructor.t,
+      ana: Typ.t,
+      ty: option(option(Typ.t)),
+    )
     : (Typ.t, list(Mark.t)) => {
-  let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
+  let (syn, marks) = syn_marks_ctr(~is_applied, ctx, name, ana, ty);
   (
     Option.is_none(ty)
       ? at_type_args(~allow_poly=true, ctx, name, ana, ~syn) : syn,
@@ -398,7 +407,8 @@ let pat_typ =
       ty: option(option(Typ.t)),
     )
     : (Typ.t, list(Mark.t)) => {
-  let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
+  let (syn, marks) =
+    syn_marks_ctr(~is_applied=is_ap_head, ctx, name, ana, ty);
   /* When the expected type says nothing about a polymorphic constructor's
      type arguments (`case o | Some(n) => …` with `o` unannotated), it is
      used at unknown ones, as in expressions, rather than as its `poly`
