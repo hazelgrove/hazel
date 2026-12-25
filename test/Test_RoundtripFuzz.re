@@ -367,10 +367,10 @@ let typing_order_case = (before, inserted) =>
 /* Deleting any one character of `text` and typing it again, with the caret
    still there, holds the same segment as before. The caret is inside a token
    when the character is, as at the `n` of `end`. */
-let retyped_case = text =>
+let retyped_case = (~speed_level=`Quick, text) =>
   Alcotest.test_case(
     "each character retyped: " ++ text,
-    `Quick,
+    speed_level,
     () => {
       let typed = type_string(text, text);
       let segment = Zipper.unselect_and_zip(~erase_buffer=true);
@@ -517,7 +517,7 @@ let retyped_regressions = (
     deleted_in_an_unfinished_form,
   ]
   @ List.map(
-      ~f=retyped_case,
+      ~f=text => retyped_case(text),
       [
         "let m = {let a = 1; case a | b => c end; let d = 2} in m",
         "let m = {let f = if a then b else c; type t = Int} in m",
@@ -525,14 +525,21 @@ let retyped_regressions = (
         "let m = {let u = typfun t -> fix f -> a; type u = Int} in m",
         "let m = {module M = {let x = 1}; let f = (a; let x = 1 in x)} in m",
         "let m : {let (a, c) : t; type t = Int -> t} = c in m",
-        "let f = fun x -> case x | (a, b) => {let y = a; b} | c => d end in f",
+        "case x | (a, b) => {let y = a; b} | c => d end",
         "type t = + A(Int) + B in let (a, b) : (t, t) = c in [a, b]",
         "of_alfa_exp let x = 1 in x end",
         "of_alfa_exp if a then b else c end",
         "of_alfa_typ a end",
         "of_alfa_pat x end",
       ],
+    )
+  @ [
+    /* long, and every character is an edit of all of it */
+    retyped_case(
+      ~speed_level=`Slow,
+      "let f = fun x -> case x | (a, b) => {let y = a; b} | c => d end in f",
     ),
+  ],
 );
 
 let replay_regressions = (
