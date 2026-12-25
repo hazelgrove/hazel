@@ -149,8 +149,11 @@ type names = {
   /* with the labels of the members, and the types of those that are neither
      modules nor type functions */
   modules: list((string, list((string, option(ty))))),
+  /* the names defined, of all kinds, the last one first */
+  defined: list(string),
 };
 let no_names = {
+  defined: [],
   aliases: [],
   vars: [],
   type_functions: [],
@@ -166,6 +169,8 @@ type scope = {
      from outside of it */
   here: names,
   outside: names,
+  /* the name of the innermost module around */
+  within: option(string),
 };
 
 let aliases = ({ here, outside, _ }) => here.aliases @ outside.aliases;
@@ -182,7 +187,9 @@ let hide = (names: list(string), scope: scope): scope => {
         String.split_on_chars(text, ~on=['.', '(', ')', ' ']), ~f=word =>
         List.mem(names, word, ~equal=String.equal)
       );
-  let hide = ({ aliases, vars, type_functions, modules }) => {
+  let hide = ({ aliases, vars, type_functions, modules, defined }) => {
+    defined:
+      List.filter(defined, ~f=x => !List.mem(names, x, ~equal=String.equal)),
     aliases: List.filter(aliases, ~f=is_kept),
     vars: List.filter(vars, ~f=is_kept),
     type_functions: List.filter(type_functions, ~f=is_kept),
@@ -203,13 +210,20 @@ let add_vars = (scope: scope, vars): scope => {
     vars: vars @ scope.here.vars,
   },
 };
+let define = (name: string, names: names): names => {
+  ...names,
+  defined: [name, ...names.defined],
+};
 let add_alias = (scope: scope, name: string, t: ty): scope => {
-  let scope = hide([name], scope);
+  /* An alias of the recursive type gives its constructors again, which then
+     hide a module of the name. */
+  let constructors = Poly.equal(t, Numeral) ? ["M", "N"] : [];
+  let scope = hide([name, ...constructors], scope);
   {
     ...scope,
     count: scope.count + 1,
     here: {
-      ...scope.here,
+      ...define(name, scope.here),
       aliases: [(name, t), ...scope.here.aliases],
     },
   };
@@ -226,7 +240,11 @@ let bind = (scope: scope, x: string, t: ty): scope => {
     /* No other type has fields. */
     | _ => []
     };
-  add_vars(hide([x], scope), [(x, t), ...fields]);
+  let scope = add_vars(hide([x], scope), [(x, t), ...fields]);
+  {
+    ...scope,
+    here: define(x, scope.here),
+  };
 };
 
 /* The scope of a definition of these names. One that has a function calls
@@ -250,7 +268,12 @@ let variables = (scope: scope, ~quotable: bool): list((string, ty)) =>
 let new_name = (scope: scope, prefix, few, st): string =>
   scope.options.shadows && percent(50, st)
     ? pick(few, st) : prefix ++ Int.to_string(scope.count);
-let module_name = scope => new_name(scope, "M", ["M", "N"]);
+let module_name = scope => {
+  let is_kept = m =>
+    scope.options.own_label
+    || !Option.equal(String.equal, scope.within, Some(m));
+  new_name(scope, "M", List.filter(["M", "N"], ~f=is_kept));
+};
 let alias_name = scope => new_name(scope, "T", ["T", "U"]);
 
 /* What can be read from a module by its label: the module, the labels of it, and
@@ -597,6 +620,8 @@ and gen_arms = (scope, t: ty, st): list((string, scope)) => {
 and gen_for = (scope, t, ~annotation, fuel, st): string =>
   switch (t) {
   | _ when String.equal(annotation, "?") => gen_exp(scope, t, fuel, st)
+  /* A tuple with labels of its own does not get the one around it. */
+  | Labeled([(_, Labeled(_))]) => gen_exp(scope, t, fuel, st)
   /* Nothing says that a hole is the label. */
   | Labeled([(label, t)]) when String.(label != "?") && percent(60, st) =>
     gen_exp(scope, t, fuel, st)
@@ -714,7 +739,7 @@ and gen_type_function = (scope, fuel, st) => {
   };
   let body = gen_exp(inside, t, fuel, st);
   let here = {
-    ...scope.here,
+    ...define(f, scope.here),
     type_functions: [(f, signature), ...scope.here.type_functions],
   };
   let t = show(t);
@@ -791,7 +816,7 @@ and gen_recursive_definition = (scope, st) => {
     let base =
       switch (read) {
       | Some((x, t1)) when Poly.equal(t, t1) && percent(80, st) => x
-      | _ => gen_exp(around, t, 1, st)
+      | _ => gen_exp(hide([n], around), t, 1, st)
       };
     let step =
       switch (read) {
@@ -898,7 +923,7 @@ and gen_module_definition = (scope, fuel, st) => {
     {
       ...scope,
       here: {
-        ...scope.here,
+        ...define(m, scope.here),
         modules: [(m, members), ...scope.here.modules],
       },
     };
@@ -974,11 +999,13 @@ and gen_module_definition = (scope, fuel, st) => {
       },
       here: no_names,
       outside: {
+        defined: [],
         aliases: aliases(scope),
         vars: vars(scope),
         type_functions: type_functions(scope),
         modules: modules(scope),
       },
+      within: Some(m),
     };
     let (inside, items) = gen_definitions(inside, 2, min(fuel - 1, 1), st);
     let of_module = names =>
@@ -988,37 +1015,27 @@ and gen_module_definition = (scope, fuel, st) => {
           String.is_prefix(text, ~prefix="$")
             ? None : Some((m ++ "." ++ text, x))
         );
-    let { aliases, vars, type_functions, modules } = inside.here;
+    let { aliases, vars, type_functions, modules, defined } = inside.here;
     let is_label = ((text, _)) =>
       !String.exists(text, ~f=c => String.mem(".($", c));
-    let values = List.rev(List.filter(vars, ~f=is_label));
+    let values = List.filter(vars, ~f=is_label);
     let functions = List.filter(type_functions, ~f=is_label);
     let inner = List.filter(modules, ~f=is_label);
     let has_quotation =
       List.exists(vars, ~f=((x, _)) => String.is_prefix(x, ~prefix="$"));
-    /* A new name has the number of its definition in it, one of the few has
-       none. The members have to be written in the order of the module. */
-    let number = ((x, _)) =>
-      Int.of_string_opt(String.filter(x, ~f=Char.is_digit));
+    /* The members have to be written in the order of the module. */
     let in_order = named =>
-      List.stable_sort(named, ~compare=((n, _), (n', _)) =>
-        Option.compare(Int.compare, n, n')
-      )
-      |> List.map(~f=snd);
+      List.filter_map(List.rev(defined), ~f=x =>
+        List.Assoc.find(named, x, ~equal=String.equal)
+      );
     let members =
       List.map(values, ~f=((x, t)) => (x, Some(t)))
       @ List.map(functions, ~f=((f, _)) => (f, None))
       @ List.map(inner, ~f=((m, _)) => (m, None))
-      |> List.map(~f=member => (number(member), member));
-    let has_order =
-      !has_quotation
-      && (
-        List.length(members) == List.length(values)
-        || List.for_all(members, ~f=((n, _)) => Option.is_some(n))
-      );
+      |> List.map(~f=((x, _) as member) => (x, member));
     let members =
       List.map(in_order(members), ~f=((label, t)) =>
-        (label, has_order ? t : None)
+        (label, has_quotation ? None : t)
       );
     /* It cannot say that a member is a module. */
     let signature =
@@ -1035,12 +1052,12 @@ and gen_module_definition = (scope, fuel, st) => {
         };
         let alias = ((name, t)) =>
           Printf.sprintf("type %s = %s", name, show(t));
-        let numbered = (show, names) =>
-          List.map(names, ~f=named => (number(named), show(named)));
+        let named = (show, names) =>
+          List.map(names, ~f=((x, _) as named) => (x, show(named)));
         let items =
-          numbered(alias, List.filter(aliases, ~f=is_label))
-          @ numbered(value, values)
-          @ numbered(poly, functions)
+          named(alias, List.filter(aliases, ~f=is_label))
+          @ named(value, values)
+          @ named(poly, functions)
           |> in_order;
         " : { " ++ String.concat(~sep="; ", items) ++ " }";
       };
@@ -1050,6 +1067,7 @@ and gen_module_definition = (scope, fuel, st) => {
         ...scope,
         count: inside.count,
         here: {
+          ...scope.here,
           aliases: of_module(aliases) @ scope.here.aliases,
           vars: of_module(vars) @ scope.here.vars,
           type_functions:
@@ -1083,6 +1101,7 @@ let gen = (options: options, st): string => {
     count: 0,
     here: no_names,
     outside: no_names,
+    within: None,
   };
   let sums =
     percent(50, st)

@@ -35,7 +35,8 @@ type options = {
   stuck: bool,
   /* derivation terms */
   quotations: bool,
-  /* a member of a module can have the name of the only field of its value */
+  /* a member of a module can have the name of the only field of its value, and
+     a module that of the module around it */
   own_label: bool,
   /* the type that a module defines is used after it, as `M.T` */
   module_types: bool,
