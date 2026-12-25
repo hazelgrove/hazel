@@ -6,10 +6,16 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type state = Page.Model.t;
 
+  /* `focus` is the DOM focus when the entry was made.
+
+     `gone_chats` are those of the slides `state` has and the page it was taken
+     for does not (deleted, or an addition undone). `state` holds no chats, and
+     storage holds them by name, which another slide may take. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type entry = {
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
+    gone_chats: list((string, Agent.Persistent.t)),
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -38,28 +44,47 @@ module Update = {
   open Updated;
 
   /* Undo/redo keep the live environment (font metrics, held modifiers,
-     viewport) rather than the snapshot's: a snapshot from before the first
-     font measurement, or before a zoom, holds stale metrics. The culling
-     range belongs to the live editor, so it is kept only when the restored
-     state shows the same editor; otherwise it is reset to None for
-     Main.seed_visible_rows to re-measure, as Page.update_model does on a
-     slide or mode switch. */
+     settings search, viewport) rather than the snapshot's: a snapshot from
+     before the first font measurement, or before a zoom, holds stale
+     metrics. The culling range belongs to the live editor, so it is kept only
+     when the restored state shows the same editor; otherwise it is reset to
+     None for Main.seed_visible_rows to re-measure, as Page.update_model does
+     on a slide or mode switch.
+
+     The assistant's state is always the present one: an entry holds none (see
+     `entry_state`). So is which title, module name and prompt editors are open.
+
+     They also keep the live panel choices and explanation choices: changing
+     them takes no undo step, so the snapshot's are only out of date. */
   let keep_environment = (~from: Model.state, state: Model.state): Model.state => {
     let (f, g) = (from.globals, state.globals);
+    let settings =
+      Settings.Model.keep_non_undoable(~from=f.settings, g.settings);
     let visible_rows =
       String.equal(
         Editors.Model.editor_key(from.editors),
         Editors.Model.editor_key(state.editors),
       )
         ? f.visible_rows : None;
-    FontMetrics.equal(f.font_metrics, g.font_metrics)
+    let editors =
+      Editors.Model.with_present_chats(~from=from.editors, state.editors)
+      |> Editors.Model.with_present_editing(~from=from.editors);
+    phys_equal(settings, g.settings)
+    && phys_equal(from.explain_this, state.explain_this)
+    && String.equal(f.settings_filter, g.settings_filter)
+    && phys_equal(editors, state.editors)
+    && FontMetrics.equal(f.font_metrics, g.font_metrics)
     && Bool.equal(f.meta_down, g.meta_down)
     && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
       ? state
       : {
         ...state,
+        editors,
+        explain_this: from.explain_this,
         globals: {
           ...g,
+          settings_filter: f.settings_filter,
+          settings,
           font_metrics: f.font_metrics,
           meta_down: f.meta_down,
           visible_rows,
@@ -69,6 +94,62 @@ module Update = {
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = Page.Update.t;
+
+  let entry_state = (state: Model.state): Model.state => {
+    ...state,
+    editors: Editors.Model.without_chats(state.editors),
+  };
+
+  let navigate = (~schedule_action, ~focus, ~undo, model: Model.t) => {
+    let (source, destination) =
+      undo
+        ? (model.undo_stack, model.redo_stack)
+        : (model.redo_stack, model.undo_stack);
+    switch (source) {
+    | [] =>
+      print_endline(undo ? "Cannot undo" : "Cannot redo");
+      model |> Updated.raise_invalid_action;
+    | [{ model: entry, _ } as x, ...rest] =>
+      WorkerClient.cancel();
+      Haz3lcore.FocusEffect.restore(entry.focus);
+      let current = keep_environment(~from=model.current, entry.state);
+      let current = {
+        ...current,
+        editors: Editors.Model.with_chats(entry.gone_chats, current.editors),
+      };
+      /* This replaces the page without Editors.Update.update. */
+      Editors.Store.save_left(~from=model.current.editors, current.editors);
+      let left =
+        Model.{
+          state: entry_state(model.current),
+          focus,
+          gone_chats:
+            Editors.Model.gone_chats(
+              ~from=model.current.editors,
+              current.editors,
+            ),
+        };
+      Page.Update.sync_tutorial_settings(~schedule_action, current);
+      let destination = [
+        {
+          ...x,
+          /* no longer the drag's, even if redone while it goes on */
+          drag: None,
+          model: left,
+        },
+        ...destination,
+      ];
+      {
+        ...x,
+        model:
+          Model.{
+            current,
+            undo_stack: undo ? rest : destination,
+            redo_stack: undo ? destination : rest,
+          },
+      };
+    };
+  };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   let update =
@@ -82,60 +163,29 @@ module Update = {
       : Updated.t(Model.t) => {
     let focus = Haz3lcore.FocusEffect.capture();
     switch (action) {
-    | Globals(Undo) =>
-      switch (model.undo_stack) {
-      | [] =>
-        print_endline("Cannot undo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] =>
-        Haz3lcore.FocusEffect.restore(x.model.focus);
-        {
-          ...x,
-          model: {
-            current: keep_environment(~from=model.current, x.model.state),
-            undo_stack: rest,
-            redo_stack: [
-              {
-                ...x,
-                /* no longer the drag's, even if redone while it goes on */
-                drag: None,
-                model:
-                  Model.{
-                    state: model.current,
-                    focus,
-                  },
-              },
-              ...model.redo_stack,
-            ],
-          },
-        };
-      }
-    | Globals(Redo) =>
-      switch (model.redo_stack) {
-      | [] =>
-        print_endline("Cannot redo");
-        model |> Updated.raise_invalid_action;
-      | [x, ...rest] =>
-        Haz3lcore.FocusEffect.restore(x.model.focus);
-        {
-          ...x,
-          model: {
-            current: keep_environment(~from=model.current, x.model.state),
-            undo_stack: [
-              {
-                ...x,
-                model:
-                  Model.{
-                    state: model.current,
-                    focus,
-                  },
-              },
-              ...model.undo_stack,
-            ],
-            redo_stack: rest,
-          },
-        };
-      }
+    | Globals(Undo) => navigate(~schedule_action, ~focus, ~undo=true, model)
+    | Globals(Redo) => navigate(~schedule_action, ~focus, ~undo=false, model)
+    /* An undo entry holds the page, not what the store has for the other
+       modes and the slides not opened, all of which an import replaces. So
+       what came before it cannot be brought back. */
+    | Globals(FinishImportAll(Some(_))) =>
+      let current =
+        Page.Update.update(
+          ~import_log,
+          ~get_log_and,
+          ~schedule_action,
+          action,
+          model.current,
+        );
+      print_endline("Import All cannot be undone: undo history cleared");
+      {
+        ...current,
+        model: {
+          current: current.model,
+          undo_stack: [],
+          redo_stack: [],
+        },
+      };
     | action =>
       let current =
         Page.Update.update(
@@ -171,8 +221,13 @@ module Update = {
             ...current,
             model:
               Model.{
-                state: model.current,
+                state: entry_state(model.current),
                 focus,
+                gone_chats:
+                  Editors.Model.gone_chats(
+                    ~from=model.current.editors,
+                    current.model.editors,
+                  ),
               },
           },
           ...model.undo_stack,

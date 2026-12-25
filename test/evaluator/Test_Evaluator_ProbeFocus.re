@@ -392,7 +392,13 @@ let cell_calculate =
     ~autoprobe_mode,
     ~is_edited,
     ~statics_mode,
-    ~queue_worker=Some(request => queued := [request, ...queued^]),
+    ~queue_worker=
+      Some(
+        request => {
+          queued := [request, ...queued^];
+          Web.WorkerClient.new_request_id();
+        },
+      ),
     ~stitch=Fn.id,
     cell,
   );
@@ -858,6 +864,46 @@ in
     t
     |> act(Move(Point(Live.point(2, 6), None)))
     |> act(Destruct(Local(Left, ByChar)));
+};
+
+/* Stream the run under way slice by slice, as the worker does, and then finish
+ * it. After each slice the pin and the focus have to be as they were before.
+ * `unreached` counts the slices with samples but none yet of the pinned call:
+ * a run that ended there would drop the pin. */
+let replay = (t: Live.t): (Live.t, int) => {
+  let request = last_request(~queued=t.queued);
+  let update = (action, t: Live.t) =>
+    Live.pass({
+      ...t,
+      cell: on_result(action, t.cell),
+    });
+  let rec go = (evaluation, t: Live.t, unreached) =>
+    switch (Evaluator.run_yielding_slice(~step_budget=200, evaluation)) {
+    | EvaluationCompleted(_) => (t, unreached)
+    | EvaluationYielded(evaluation) =>
+      let streamed =
+        update(
+          MergeStreamingEval(Evaluator.drain_streaming_outbox(evaluation)),
+          t,
+        );
+      Live.same_focus("a slice leaves the focus and the pin", t, streamed);
+      let { dynamics, _ } = Live.editor(streamed);
+      let is_unreached =
+        !Id.Map.is_empty(dynamics)
+        && !Shown.of_run(Live.focus(streamed), dynamics).has_pinned_call;
+      go(evaluation, streamed, unreached + Bool.to_int(is_unreached));
+    };
+  let (streamed, unreached) =
+    go(
+      Evaluator.start_yielding_evaluation(
+        ~eval_info=request.eval_info_map,
+        ~env=Builtins.env_init,
+        request.expr,
+      ),
+      update(StartStreamingEval, t),
+      0,
+    );
+  (Live.finish(streamed), unreached);
 };
 
 let tests = (
@@ -4442,6 +4488,65 @@ p(1)|},
       },
     ),
     test_case(
+      "A pin of a call through map stays while a re-run streams",
+      `Quick,
+      () => {
+        /* rows: 0 t, 1 t * 10, 4 the inner t, 5 format(t) */
+        let edited =
+          Live.load(
+            {|let format = fun t ->
+  t * 10
+in
+let schedule = fun ts ->
+  map(ts, fun t ->
+    format(t)
+  )
+in
+let early = schedule([1, 2]) in
+let late = schedule([3, 4, 5]) in
+late|},
+          )
+          |> Live.pin_call(5, 4)
+          |> Live.caret_to(8, 23)
+          |> Live.act(Insert("0"));
+        Live.shows(edited, [(0, "5"), (1, "50")]);
+        let (t, unreached) = replay(edited);
+        check(bool, "the early calls stream first", true, unreached > 0);
+        Live.same_focus("the result leaves the pin", edited, t);
+        Live.shows(t, [(0, "5"), (1, "50")]);
+        check(int, "of the new run", 5, Live.n_samples(4, t));
+      },
+    ),
+    test_case(
+      "A step into a call made by fold_left stays while a re-run streams",
+      `Quick,
+      () => {
+        /* rows: 1 m + a, 4 the inner (m, a), 5 update(m, a) */
+        let edited =
+          Live.load(
+            {|let update = fun (m, a) ->
+  m + a
+in
+let run = fun (m, xs) ->
+  fold_left(xs, fun (m, a) ->
+    update(m, a)
+  , m)
+in
+let early = run(0, [1, 2]) in
+run(early, [30, 40, 50])|},
+          )
+          |> Live.step_into(5, 3)
+          |> Live.caret_to(9, 22)
+          |> Live.act(Insert("0"));
+        Live.shows(edited, [(1, "73")]);
+        let (t, unreached) = replay(edited);
+        check(bool, "the early calls stream first", true, unreached > 0);
+        Live.same_focus("the result leaves the step", edited, t);
+        Live.shows(t, [(1, "73")]);
+        check(int, "of the new run", 5, Live.n_samples(4, t));
+      },
+    ),
+    test_case(
       "A type in the margin is no probe",
       `Quick,
       () => {
@@ -4705,6 +4810,23 @@ p(1)|},
         same("a field on one row", probe(4), on(4, 4));
         same("the = of a field whose value ends below", probe(3), on(1, 4));
         Live.shows(t, [(3, "\"2\""), (4, "4")]);
+      },
+    ),
+    test_case(
+      "The focus and the pin that went along to an entry's value stay while its run streams",
+      `Quick,
+      () => {
+        let before = Entry.load(Entry.program) |> Entry.click(1);
+        let call = enclosing_call(Entry.sample(1, before));
+        let t =
+          before
+          |> Entry.act(Project(SampleFocus(TogglePin(call))))
+          |> Entry.to_entry;
+        let value = Entry.manual(t);
+        let (t, _) = replay(t);
+        let line = Entry.line_of(t, value);
+        check(bool, "the value's line", true, line.has_focus);
+        check(int, "of the pinned call", 1, List.length(line.samples));
       },
     ),
     test_case(
