@@ -70,7 +70,8 @@ let cls_of_term: Grammar.typ_term('a) => cls;
 
 let show_cls: cls => string;
 
-let is_arrow: t => bool;
+/* A function type; with [under_polys], also one that `poly`s are around. */
+let is_arrow: (~under_polys: bool=?, t) => bool;
 
 let has_fun: t => bool;
 

@@ -15,17 +15,17 @@ let prepare =
   /* Applying a type function can leave an implicit `poly` outermost, and
      substituting `?` into an unlabeled tuple entry introduces `(?)`, so
      both follow `as_displayed`. */
-  let shown = Typ.as_displayed(typ);
-  let hides_poly =
-    !settings.show_implicit_quantifiers
-    && Option.exists(ctx, ~f=ctx =>
-         ImplicitQuantification.reads_the_same_without_poly(
-           ctx,
-           ~beside=[],
-           shown,
-         )
-       );
-  let shown = hides_poly ? ImplicitQuantification.strip_typ(shown) : shown;
+  let shown =
+    switch (
+      ImplicitQuantification.display(
+        ~hide=!settings.show_implicit_quantifiers && Option.is_some(ctx),
+        Option.value(ctx, ~default=Ctx.empty),
+        typ,
+      )
+    ) {
+    | Hidden(_, typ)
+    | Shown(typ, _) => typ
+    };
   let (typ, _) =
     (as_shown ? Typ.as_shown(shown) : shown)
     |> Typ.forget_tokens

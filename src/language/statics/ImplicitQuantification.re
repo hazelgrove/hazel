@@ -1206,6 +1206,23 @@ let reads_the_same_without_poly =
   };
 };
 
+type displayed =
+  | Hidden(TPat.t, Typ.t)
+  | Shown(Typ.t, option((TPat.t, Typ.t)));
+
+let display =
+    (~hide: bool, ~beside: list(Typ.t)=[], ctx: Ctx.t, ty: Typ.t): displayed => {
+  /* What a type is displayed as decides what is outermost in it. */
+  let ty = Typ.as_displayed(ty);
+  let beside = () => List.map(beside, ~f=Typ.as_displayed);
+  switch (split_implicit_poly(ty)) {
+  | Some((tp, body))
+      when hide && reads_the_same_without_poly(ctx, ~beside=beside(), ty) =>
+    Hidden(tp, body)
+  | (Some(_) | None) as split => Shown(ty, split)
+  };
+};
+
 let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
   switch (e.term) {
   | TypFun(tp, body, _) => is_implicit_tpat(tp) ? Some(body) : None

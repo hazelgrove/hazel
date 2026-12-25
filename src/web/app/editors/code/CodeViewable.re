@@ -93,7 +93,7 @@ let view_typ_shown =
    - with the "Implicit quantifiers" setting off, an outermost one is
      hidden, so that a definition's type reads as written, unless the type
      would read as another one in [ctx] or [~beside] the types it is compared
-     with (ImplicitQuantification.reads_the_same_without_poly);
+     with (ImplicitQuantification.display);
    - otherwise, and with [~show_implicit] (for a type in an error message:
      "a -> a inconsistent with expected type ? -> ?" for `id(1)`, with
      `id : a -> a`, would make no sense), an outermost one is shown dimmed,
@@ -111,46 +111,32 @@ let view_typ_with =
       typ: Language.Typ.t,
     )
     : Node.t => {
-  /* What a type is displayed as decides what is outermost in it. */
-  let typ = Language.Typ.as_displayed(typ);
   let hide =
-    !show_implicit
-    && !globals.settings.core.show_implicit_quantifiers
-    && Language.ImplicitQuantification.reads_the_same_without_poly(
-         ctx,
-         ~beside=List.map(~f=Language.Typ.as_displayed, beside),
-         typ,
-       );
-  if (hide) {
-    switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
-    | Some((tp, body)) => plain(~implicit_tp=Some(tp), body)
-    | None => plain(~implicit_tp=None, typ)
-    };
-  } else {
-    switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
-    | Some((tp, body)) =>
-      let names =
-        Language.TPat.tyvars_of(tp) |> List.map(~f=Language.TyVar.written);
-      let binders = String.concat(~sep=", ", names);
-      div_c(
-        "implicit-poly",
-        [
-          Virtual_dom.Vdom.Node.span(
-            ~attrs=[
-              Virtual_dom.Vdom.Attr.class_("implicit-quantifier"),
-              Virtual_dom.Vdom.Attr.title(
-                "Implicitly quantified: "
-                ++ binders
-                ++ " appears in an annotation and nothing binds it",
-              ),
-            ],
-            [Virtual_dom.Vdom.Node.text("poly " ++ binders ++ " ->")],
-          ),
-          plain(~implicit_tp=Some(tp), body),
-        ],
-      );
-    | None => plain(~implicit_tp=None, typ)
-    };
+    !show_implicit && !globals.settings.core.show_implicit_quantifiers;
+  switch (Language.ImplicitQuantification.display(~hide, ~beside, ctx, typ)) {
+  | Hidden(tp, body) => plain(~implicit_tp=Some(tp), body)
+  | Shown(typ, None) => plain(~implicit_tp=None, typ)
+  | Shown(_, Some((tp, body))) =>
+    let names =
+      Language.TPat.tyvars_of(tp) |> List.map(~f=Language.TyVar.written);
+    let binders = String.concat(~sep=", ", names);
+    div_c(
+      "implicit-poly",
+      [
+        Virtual_dom.Vdom.Node.span(
+          ~attrs=[
+            Virtual_dom.Vdom.Attr.class_("implicit-quantifier"),
+            Virtual_dom.Vdom.Attr.title(
+              "Implicitly quantified: "
+              ++ binders
+              ++ " appears in an annotation and nothing binds it",
+            ),
+          ],
+          [Virtual_dom.Vdom.Node.text("poly " ++ binders ++ " ->")],
+        ),
+        plain(~implicit_tp=Some(tp), body),
+      ],
+    );
   };
 };
 

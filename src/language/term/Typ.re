@@ -239,11 +239,12 @@ let show_cls: cls => string =
   | ProdExtension => "Tuple extension"
   | Sig => "Signature type";
 
-let rec is_arrow = (typ: t) => {
+let rec is_arrow = (~under_polys=false, typ: t) => {
   switch (typ.term) {
   | Parens(typ)
-  | Projector(_, typ) => is_arrow(typ)
+  | Projector(_, typ) => is_arrow(~under_polys, typ)
   | Arrow(_) => true
+  | Poly(_, typ) => under_polys && is_arrow(~under_polys, typ)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -256,7 +257,6 @@ let rec is_arrow = (typ: t) => {
   | TypParamAp(_)
   | TypTuple(_)
   | Sum(_)
-  | Poly(_)
   | ProofOf(_)
   | Rec(_)
   | ProdProjection(_)

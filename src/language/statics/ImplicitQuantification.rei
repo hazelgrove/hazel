@@ -45,7 +45,7 @@
    apart from written ones. With the "Implicit quantifiers" setting off it
    hides every inserted `typfun` and `@<...>` in a term, and an implicit `poly`
    where it is outermost in a type shown as something's type and the type does
-   not read as another one without it ([reads_the_same_without_poly]). A
+   not read as another one without it ([display]). A
    nested `poly`, and any type in an error message, keeps it. With the setting
    on, all are shown, dimmed. */
 
@@ -137,17 +137,24 @@ let is_implicit_typap: Exp.t => bool;
 /* An implicit `poly` that is outermost in a type: its binders and body. */
 let split_implicit_poly: Typ.t => option((TPat.t, Typ.t));
 
-/* Whether a type can be shown without its outermost implicit `poly`, if it has
-   one: the names that rule 1 would quantify in the rest, in [ctx], where the type
-   is shown, are those it binds, in the same order (not so for `a -> a` where
+/* A type as it is displayed (Typ.as_displayed), with its outermost implicit
+   `poly`, if it has one, hidden or not. All that shows a type asks this. */
+type displayed =
+  /* The binders and the rest, to be shown alone. */
+  | Hidden(TPat.t, Typ.t)
+  /* The whole type, and its split_implicit_poly. */
+  | Shown(Typ.t, option((TPat.t, Typ.t)));
+
+/* With [hide], the `poly` is hidden where the rest reads as the same type: the
+   names that rule 1 would quantify in it, in [ctx], where the type is shown, are
+   those the `poly` binds, in the same order (not so for `a -> a` where
    `type a = Int`, for `Int -> Int`, which has no `a`, nor beside a variable of an
    implicit `typfun` that has no name there), nothing polymorphic is left (the
    `poly a -> a -> b` in `poly b -> poly a -> a -> b` would seem to take `a`
    first), and the types it is shown [beside] have an implicit `poly` with the
    same names in the same order (`a -> b -> a` and `b -> a -> b` take their
-   type arguments in different orders). All types as displayed
-   (Typ.as_displayed). */
-let reads_the_same_without_poly: (Ctx.t, ~beside: list(Typ.t), Typ.t) => bool;
+   type arguments in different orders). */
+let display: (~hide: bool, ~beside: list(Typ.t)=?, Ctx.t, Typ.t) => displayed;
 
 /* The body of an implicit `typfun`. */
 let split_implicit_typfun: Exp.t => option(Exp.t);
