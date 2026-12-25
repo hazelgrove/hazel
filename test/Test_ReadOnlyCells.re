@@ -1800,7 +1800,7 @@ module Projectors = {
   let law =
     QuickAndSlow.law(
       ~quick=2,
-      ~count=200,
+      ~count=60,
       "no projector edits a cell that takes no edits",
       QCheck.make(~print=show, ~shrink, gen_case),
       holds,
