@@ -482,6 +482,9 @@ and remold_typ = (acc: t, shape, seg: t): t =>
       remold_typ([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
       switch (remold_operand(Typ, shape, t, tl)) {
+      | None when !Tile.has_end(Right, t) =>
+        let (_, r) = Tile.nibs(t);
+        remold_onto([Tile(t), ...acc], r.shape, tl, r.sort);
       | None => remold_typ([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
@@ -583,6 +586,9 @@ and remold_pat = (acc: t, shape, seg: t): t =>
       remold_pat([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
       switch (remold_operand(Pat, shape, t, tl)) {
+      | None when !Tile.has_end(Right, t) =>
+        let (_, r) = Tile.nibs(t);
+        remold_onto([Tile(t), ...acc], r.shape, tl, r.sort);
       | None => remold_pat([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
@@ -641,6 +647,9 @@ and remold_tpat = (acc: t, shape, seg: t): t =>
       remold_tpat([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
       switch (remold_tile(TPat, shape, t)) {
+      | None when !Tile.has_end(Right, t) =>
+        let (_, r) = Tile.nibs(t);
+        remold_onto([Tile(t), ...acc], r.shape, tl, r.sort);
       | None =>
         let t = without_form(TPat, t);
         remold_tpat([Tile(t), ...acc], snd(Tile.shapes(t)), tl);
@@ -905,6 +914,39 @@ and remold_mod_uni =
       }
     }
   }
+/* An incomplete `let =`, `type =`, or `module =` (missing `in`) was typed
+   while an open form above it made the rest of the module read as Exp. Once
+   that form closes and remold_mod reaches it again, turn it back into the
+   complete module member with the same present delimiters and remold its
+   children at the member's child sorts. */
+and remold_as_member = (t: Tile.t): option(Tile.t) =>
+  if (Tile.is_complete(t)) {
+    None;
+  } else {
+    switch (Form.remold_candidates(Tile.effective_label(t), Mod)) {
+    | [(form, sort), ..._]
+        when
+          List.equal(
+            Int.equal,
+            t.shards,
+            List.init(List.length(Form.label_of(form)), ~f=Fn.id),
+          ) =>
+      let member = {
+        ...t,
+        form,
+        sort,
+      };
+      let children =
+        List.map2_exn(t.children, Tile.mold(member).in_, ~f=(child, sort) =>
+          remold(child, sort)
+        );
+      Some({
+        ...member,
+        children,
+      });
+    | _ => None
+    };
+  }
 and remold_mod = (acc: t, shape, seg: t): t =>
   switch (seg) {
   | [] => acc
@@ -915,7 +957,12 @@ and remold_mod = (acc: t, shape, seg: t): t =>
     | Projector(p) =>
       remold_mod([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
     | Tile(t) =>
-      switch (remold_tile(Mod, shape, t)) {
+      let mod_tile =
+        switch (remold_tile(Mod, shape, t)) {
+        | Some(_) as res => res
+        | None => remold_as_member(t)
+        };
+      switch (mod_tile) {
       | None =>
         /* No Mod form - try Exp since bare expressions are valid module
            items. remold_exp_uni remolds the tile too, so what follows it
@@ -950,7 +997,7 @@ and remold_mod = (acc: t, shape, seg: t): t =>
           remold_mod(acc, shape, rest);
         | _ => remold_mod([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
         }
-      }
+      };
     }
   }
 and remold_sig = (acc: t, shape, seg: t): t =>

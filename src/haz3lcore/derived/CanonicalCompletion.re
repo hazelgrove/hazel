@@ -1435,6 +1435,8 @@ let rec as_members = (seg: Segment.t): Segment.t =>
         List.map2_exn(t.children, Tile.mold(member).in_, ~f=(child, sort) =>
           Segment.remold(child, sort)
         );
+      let (_, r) = Tile.nibs(member);
+      let def = Segment.remold(~shape=r.shape, def, r.sort);
       [
         Piece.Tile({
           ...member,

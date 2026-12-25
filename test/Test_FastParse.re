@@ -827,6 +827,70 @@ let tests = (
       "let m = {\n  (1;\n  l¦et c = 3\n} in m.c",
       Destruct(Local(Left, ByChar)),
     ),
+    test_case(
+      "definitions typed below an open form and a type evaluate to 3",
+      `Quick,
+      () => {
+        let check_is_3 = (msg, z) => {
+          let (_, elab) =
+            Language.Statics.mk(
+              Language.CoreSettings.on,
+              Language.Builtins.ctx_init(Some(Int)),
+              MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+            );
+          let (value, _) =
+            Language.Evaluator.evaluate(
+              ~env=Language.Builtins.env_init,
+              elab,
+            );
+          check(
+            bool,
+            msg,
+            true,
+            Language.Equality.syntactic.exp(
+              value,
+              Language.IdTagged.FreshGrammar.Exp.int(3),
+            ),
+          );
+        };
+        let defs = [
+          ("let c = (fun (x : Int) -> x)(3)", "m.c"),
+          ("let c = let (y : Int) = 3 in y", "m.c"),
+          ("module N = {let z : Int = 3}", "m.N.z"),
+        ];
+        List.iter(
+          ["(1;", "[1;", "case 1 | _ => 3;", "if true;", "test 1;"], ~f=opened =>
+          List.iter(
+            defs,
+            ~f=((def, access)) => {
+              let text =
+                Printf.sprintf(
+                  "let m = {\n  %s\n  type S = Int;\n  %s\n} in %s",
+                  opened,
+                  def,
+                  access,
+                );
+              let z = Test_TabDispatch.padding_zipper(text ++ "¦");
+              check_is_3(opened ++ " / " ++ def ++ " (open)", z);
+              if (String.equal(opened, "(1;")) {
+                let text_at_1 =
+                  Printf.sprintf(
+                    "let m = {\n  (1¦;\n  type S = Int;\n  %s\n} in %s",
+                    def,
+                    access,
+                  );
+                let z_closed =
+                  act(
+                    Test_TabDispatch.padding_zipper(text_at_1),
+                    Insert(")"),
+                  );
+                check_is_3(opened ++ " / " ++ def ++ " (closed)", z_closed);
+              };
+            },
+          )
+        );
+      },
+    ),
     semantic("case with ctor pats", "case a | Down(x, y) => x | Up => 0 end"),
     rejected("unbalanced brace", "let m = { let a = 1 in m"),
     test_case("projector trigger materializes", `Quick, () => {
