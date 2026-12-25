@@ -207,7 +207,7 @@
 }
 
 .problem-row > .status .code-box-container,
-.problem-row > .status .code {
+.problem-row > .status .code:not(.code-name) {
   margin-inline: 0.3em;
 }
 

@@ -64,16 +64,8 @@ let without_inserted_ascription: Exp.t => Exp.t;
 let fold_patterns_with_modes:
   (
     ~analyze:
-      (
-        ~ctx: Ctx.t,
-        ~ana: Typ.t,
-        ~duplicate_bindings: list(string),
-        Pat.t,
-        Map.t
-      ) =>
-      (Info.pat, Pat.t, Map.t),
+      (~ctx: Ctx.t, ~ana: Typ.t, Pat.t, Map.t) => (Info.pat, Pat.t, Map.t),
     ~ctx: Ctx.t,
-    ~duplicate_bindings: list(string)=?,
     list(Pat.t),
     list(Typ.t),
     Map.t

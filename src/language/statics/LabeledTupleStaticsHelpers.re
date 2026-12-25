@@ -447,6 +447,21 @@ let expected_labels_of_ana =
   | (None, [] | [_, _, ..._]) => None
   };
 
+/* A piece of a message the cursor inspector also shows: joined to text in
+   ErrorPrint, rendered with label styling in CursorInspector. */
+type message_part =
+  | Text(string)
+  | Label(LabeledTuple.label);
+
+let named_labels_parts =
+    (names: list(LabeledTuple.label)): list(message_part) => [
+  Text(List.length(names) == 1 ? "label " : "labels "),
+  ...List.intersperse(
+       List.map(names, ~f=name => Label(name)),
+       ~sep=Text(", "),
+     ),
+];
+
 /* Why a tuple of type `syn` does not fit the tuple type `ana`, when their
    shapes differ: their sizes and, if the tuple has labels, the labels it is
    missing. A label it should not have is not said here: it is marked on its
@@ -456,7 +471,8 @@ let expected_labels_of_ana =
    tuple's size is `written_size` if it is given, as syn leaves out repeated
    labels. */
 let shape_mismatch_message =
-    (~written_size=?, ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): option(string) => {
+    (~written_size=?, ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t)
+    : option(list(message_part)) => {
   let labels = (ty: Typ.t) =>
     switch (MatchedTyp.head(ctx, ty).term) {
     | Prod([_, ..._] as tys) =>
@@ -495,11 +511,6 @@ let shape_mismatch_message =
     let actual_size =
       Option.value(written_size, ~default=List.length(actual));
     let size = n => Printf.sprintf("%d element%s", n, n == 1 ? "" : "s");
-    let quoted = names =>
-      String.concat(
-        ~sep=", ",
-        List.map(names, ~f=Token.quote_label_when_necessary),
-      );
     let sizes =
       expected_size == actual_size
         ? None
@@ -510,23 +521,99 @@ let shape_mismatch_message =
               size(actual_size),
             ),
           );
-    let labels = names =>
-      (List.length(names) == 1 ? "label " : "labels ") ++ quoted(names);
-    let missing_labels =
-      List.is_empty(missing) ? None : Some("missing " ++ labels(missing));
-    switch (sizes, missing_labels) {
-    | (None, None) => None
-    | (Some(sizes), None) => Some(sizes)
-    | (Some(sizes), Some(missing_labels)) =>
-      Some(sizes ++ "; " ++ missing_labels)
-    | (None, Some(missing_labels)) =>
+    switch (sizes, missing) {
+    | (None, []) => None
+    | (Some(sizes), []) => Some([Text(sizes)])
+    | (Some(sizes), [_, ..._]) =>
+      Some([Text(sizes ++ "; missing "), ...named_labels_parts(missing)])
+    | (None, [_, ..._]) =>
       Some(
-        String.capitalize(missing_labels)
-        ++ "; expecting "
-        ++ labels(expected_names),
+        [Text("Missing "), ...named_labels_parts(missing)]
+        @ [Text("; expecting "), ...named_labels_parts(expected_names)],
       )
     };
   | _ => None
+  };
+};
+
+/* The labels written anywhere in a type */
+let labels_in = (ty: Typ.t): list(LabeledTuple.label) => {
+  let names = ref([]);
+  let _ =
+    Typ.map_term(
+      ~f_typ=
+        (continue, ty) => {
+          switch (ty.term) {
+          | Prod(entries) =>
+            names :=
+              names^
+              @ List.filter_map(entries, ~f=TupleEntry.known_label_name)
+          | _ => ()
+          };
+          continue(ty);
+        },
+      ty,
+    );
+  List.stable_dedup(names^, ~compare=String.compare);
+};
+
+let hidden_label_message =
+    (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t))
+    : option(list(message_part)) => {
+  let all = Option.to_list(ana) @ tys;
+  let meet = tys =>
+    switch (tys) {
+    | [] => true
+    | [first, ...rest] =>
+      Option.is_some(Typ.meet_all(~empty=first, ctx, rest))
+    };
+  /* Normalized, so that an alias is read as what it stands for. */
+  let shown = ty => Typ.as_shown(Typ.normalize(ctx, ty));
+  if (meet(all) || !meet(List.map(all, ~f=shown))) {
+    None;
+  } else {
+    let labels = ty => labels_in(Typ.normalize(ctx, ty));
+    let diff = (xs, ys) =>
+      List.filter(xs, ~f=x => !List.mem(ys, x, ~equal=String.equal));
+    let in_any = tys =>
+      List.stable_dedup(
+        List.concat_map(tys, ~f=labels),
+        ~compare=String.compare,
+      );
+    let expected = Option.value_map(ana, ~default=[], ~f=labels);
+    let actual = in_any(tys);
+    let missing =
+      switch (ana) {
+      | Some(_) => diff(expected, actual)
+      /* No type is the expected one: a label that only some have */
+      | None =>
+        diff(
+          actual,
+          List.filter(actual, ~f=name =>
+            List.for_all(tys, ~f=ty =>
+              List.mem(labels(ty), name, ~equal=String.equal)
+            )
+          ),
+        )
+      };
+    let unexpected = Option.is_some(ana) ? diff(actual, expected) : [];
+    Some(
+      switch (missing, unexpected) {
+      | ([_, ..._], _) => [
+          Text("missing "),
+          ...named_labels_parts(missing),
+        ]
+      | ([], [_, ..._]) =>
+        [Text("unexpected "), ...named_labels_parts(unexpected)]
+        @ (
+          List.is_empty(expected)
+            ? [Text("; no labels were expected")]
+            : [Text("; expecting "), ...named_labels_parts(expected)]
+        )
+      /* The same labels, at different places */
+      | ([], []) => [Text("missing "), ...named_labels_parts(in_any(all))]
+      },
+    );
   };
 };
 
@@ -671,16 +758,18 @@ let ascribe_partial_application =
        type it is given is cleared here, as cast_unless_equal does */
     let d = StaticsBase.elab_exp_node(d);
     let own =
-      IdTagged.derived(
-        ~salt="partial-application-type",
-        Exp.rep_id(d),
-        Asc(
-          d,
-          Typ.normalize(ctx, from(takes))
-          |> StaticsBase.typ_without_secondary
-          |> Typ.all_ids_temp,
-        ): Exp.term,
-      );
+      asks_for_labels(ctx, takes)
+        ? IdTagged.derived(
+            ~salt="partial-application-type",
+            Exp.rep_id(d),
+            Asc(
+              d,
+              Typ.normalize(ctx, from(takes))
+              |> StaticsBase.typ_without_secondary
+              |> Typ.all_ids_temp,
+            ): Exp.term,
+          )
+        : d;
     StaticsBase.ascribe(ctx, Some(from(left)), own, from(takes));
   };
 };
