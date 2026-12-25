@@ -1237,12 +1237,27 @@ let rec parenthesize =
     )
     |> rewrap
   | Ap(Forward, e1, e2) =>
+    let e2 =
+      parenthesize(~already_paren=true, e2) |> paren_at(Precedence.min);
+    /* A bare `_` among the arguments would make this a partial application,
+       which is a DeferredAp: `f((_))` is not `f(_)`. */
+    let reads_as_deferred =
+      Exp.is_deferral(e2)
+      || (
+        switch (e2.term) {
+        | Tuple(es) =>
+          List.exists(es, ~f=e => Exp.is_deferral(TupleEntry.value(e)))
+        /* any other argument is one, and is no `_` */
+        | _ => false
+        }
+      );
     Ap(
       Forward,
       parenthesize(e1) |> paren_assoc_at(Precedence.ap),
-      parenthesize(~already_paren=true, e2) |> paren_at(Precedence.min),
+      parenthesization == Defensive && reads_as_deferred
+        ? Exp.fresh(Parens(e2)) : e2,
     )
-    |> rewrap
+    |> rewrap;
   | Ap(Reverse, e1, e2) =>
     Ap(
       Reverse,
