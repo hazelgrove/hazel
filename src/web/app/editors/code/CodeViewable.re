@@ -97,10 +97,13 @@ let view_typ_shown =
      `id : a -> a`, would make no sense), an outermost one is shown dimmed,
      before the type as written;
    - nested ones are always shown, as ordinary `poly`s: hiding one would
-     show a different type. */
+     show a different type.
+   The `poly` of a constructor's own type ([~of_constructor]) is over the
+   parameters of its type. Nobody wrote that either, and it is hidden alike. */
 let view_typ_with =
     (
       ~globals: Globals.t,
+      ~of_constructor=false,
       ~ctx: Language.Ctx.t,
       ~show_implicit: bool,
       ~plain:
@@ -111,7 +114,13 @@ let view_typ_with =
   let hide =
     !show_implicit && !globals.settings.core.show_implicit_quantifiers;
   let typ = Language.Typ.as_displayed(typ);
-  switch (Language.ImplicitQuantification.split_implicit_poly(typ)) {
+  let split =
+    switch (Language.Typ.term_of(typ)) {
+    | Poly(tp, body) when hide && of_constructor => Some((tp, body))
+    /* All others have only an inserted one to split off. */
+    | _ => Language.ImplicitQuantification.split_implicit_poly(typ)
+    };
+  switch (split) {
   | None => plain(~implicit_tp=None, typ)
   /* Its names are read as the reader does, who sees no binder of them: one
      that means another binding there is tagged (Typ.show_vars_in). */
@@ -147,6 +156,7 @@ let view_typ =
       ~globals: Globals.t,
       ~settings: ExpToSegment.Settings.t,
       ~ctx: option(Language.Ctx.t)=?,
+      ~of_constructor=false,
       typ: Language.Typ.t,
     ) => {
   let settings = {
@@ -155,6 +165,7 @@ let view_typ =
   };
   view_typ_with(
     ~globals,
+    ~of_constructor,
     ~ctx=Option.value(ctx, ~default=Language.Ctx.empty),
     ~show_implicit=Option.is_none(ctx),
     ~plain=
