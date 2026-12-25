@@ -1,10 +1,12 @@
-/* Whether this run settles a request that waits, or ends the focus. */
+/* Whether this run settles anything: a request that waits, the pin or the
+   focus. */
 let is_due:
   (
     ~run: Language.Dynamics.run,
     ~autoprobe_mode: AutoProbe.t,
-    ~info_map: Language.Statics.Map.t,
     ~dynamics: Language.Dynamics.Map.t,
+    ~syntax: CachedSyntax.t,
+    ~info_map: Language.Statics.Map.t,
     Zipper.t
   ) =>
   bool;

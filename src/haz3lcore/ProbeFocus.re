@@ -290,40 +290,6 @@ let resolve_pending_probe_cursor =
   };
 };
 
-/* What this run settles need not have come with it: turning Auto Probe off can
- * leave a focus on nothing. A run that stopped without a sample for the user's
- * request leaves it waiting: another pass would find the same. */
-let is_due =
-    (
-      ~run: Dynamics.run,
-      ~autoprobe_mode: AutoProbe.t,
-      ~info_map: Statics.Map.t,
-      ~dynamics: Dynamics.Map.t,
-      z: Zipper.t,
-    )
-    : bool =>
-  request_due(~run, ~info_map, z)
-  && !
-       phys_equal(
-         resolve_pending_probe_cursor(
-           ~run,
-           ~autoprobe_mode,
-           ~dynamics,
-           ~info_map,
-           z,
-         ),
-         z,
-       )
-  || (
-    switch (run) {
-    | Finished(_) =>
-      let shown = shown_of(~dynamics, z);
-      is_lost(~run, ~autoprobe_mode, ~info_map, ~shown, z);
-    | Stopped
-    | Unsettled => false
-    }
-  );
-
 /* An automatic request for the caret's line. */
 let request_caret_line =
     (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
@@ -428,7 +394,7 @@ let drop_dead_focus =
   };
 };
 
-/* See WHEN A RUN ENDS, above. */
+/* See WHEN A RUN ENDS, above. If the run settles nothing, the same zipper. */
 let settle =
     (
       ~run: Dynamics.run,
@@ -456,6 +422,15 @@ let settle =
       ? settled |> request_caret_line(~syntax, ~info_map) |> resolve : settled;
   };
 };
+
+/* What a run settles need not have come with it: turning Auto Probe off can
+ * leave a focus on nothing. */
+let is_due = (~run, ~autoprobe_mode, ~dynamics, ~syntax, ~info_map, z) =>
+  !
+    phys_equal(
+      settle(~run, ~autoprobe_mode, ~dynamics, ~syntax, ~info_map, z),
+      z,
+    );
 
 let editor_effects =
     (

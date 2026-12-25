@@ -58,8 +58,7 @@ let has_no_probes = (z: Zipper.t): bool =>
 /* Only at the end of a pass (ProbeFocus.editor_effects): an action that
  * replaces a probe has none for a moment. Nor while Auto Probe follows the
  * caret: it is at a definition without lines, and has taken nothing away. */
-let maybe_reset_cursor =
-    (~autoprobe_mode: AutoProbe.t, z: Zipper.t): Zipper.t =>
+let maybe_reset_cursor = (~autoprobe_mode: AutoProbe.t, z: Zipper.t): Zipper.t =>
   has_no_probes(z) && !AutoProbe.equal(autoprobe_mode, Caret)
     ? SampleFocusPerform.reset(z) : z;
 

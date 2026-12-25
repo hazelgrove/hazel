@@ -1086,6 +1086,18 @@ let check_step = (s: session, step: step, before: state) => {
       };
     };
 
+  promise(
+    "a run settles all that it can at once",
+    !
+      Haz3lcore.ProbeFocus.is_due(
+        ~run,
+        ~autoprobe_mode=s.mode,
+        ~dynamics=ed.dynamics,
+        ~syntax=ed.syntax,
+        ~info_map=ed.info_map,
+        ed.z,
+      ),
+  );
   switch (run) {
   | Finished(_)
   | Stopped when outlook.unpinned =>
@@ -2300,7 +2312,7 @@ let programs = [
   ("a recursive call on its own line", sub_on_its_line, [0, 34]),
   ("a recursion a few hundred deep", deep, [1, 4, 18]),
   ("calls in arguments", arguments, [4, 13, 31]),
-  ("a call in one branch", one_branch, [3, 37]),
+  ("a call in one branch", one_branch, [3, 37, 97000]),
   ("applications that are no calls", no_calls, [12, 39, 80000]),
   ("calls of a type function", type_function, [2, 12]),
 ];

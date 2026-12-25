@@ -4729,8 +4729,9 @@ p(1)|},
           Haz3lcore.ProbeFocus.is_due(
             ~run,
             ~autoprobe_mode=off,
-            ~info_map=ed.info_map,
             ~dynamics,
+            ~syntax=ed.syntax,
+            ~info_map=ed.info_map,
             ed.z,
           );
         };

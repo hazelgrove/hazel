@@ -171,8 +171,9 @@ module Update = {
       ProbeFocus.is_due(
         ~run,
         ~autoprobe_mode,
-        ~info_map=editor.statics.info_map,
         ~dynamics=EvalResult.Model.dynamics(result),
+        ~syntax=editor.editor.syntax,
+        ~info_map=editor.statics.info_map,
         editor.editor.state.zipper,
       )
       || dynamics_changed
