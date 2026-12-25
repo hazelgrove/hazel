@@ -332,7 +332,8 @@
         });
         var el = document.getElementById("load-timeline");
         var loading = document.querySelector("#container .loading");
-        if (!el || !loading || !window.performance) return;
+        /* The oldest browsers that get the warning cannot list the resources. */
+        if (!el || !loading || !window.performance || !performance.getEntriesByType) return;
         var hudParam = new URLSearchParams(location.search).get("hud");
         var hud = hudParam !== null && !/^(off|0|false|no)$/i.test(hudParam);
         var secs = function (ms) { return (ms / 1000).toFixed(1) + " s"; };
