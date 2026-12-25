@@ -380,7 +380,11 @@ let lower =
     expanded:
       List.fold_right(
         ~f=wrap_item(~ana_labels),
-        ~init=IdTagged.fast_copy(module_exp_id, labeled_tuple_exp(value_exports)),
+        ~init=
+          IdTagged.fast_copy(
+            module_exp_id,
+            labeled_tuple_exp(value_exports),
+          ),
         items,
       ),
     value_exports,

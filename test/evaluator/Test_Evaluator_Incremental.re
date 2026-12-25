@@ -2558,7 +2558,8 @@ let test_same_samples_of_functions = () => {
   let same_after_edit = (~from, src) => {
     let (exp, elab, info_map, targets) = parse_with_probes(src);
     let samples = (elab, info_map) => {
-      let eval_info = EvalInfo.of_info_map(~targets, ~probe_all=false, info_map);
+      let eval_info =
+        EvalInfo.of_info_map(~targets, ~probe_all=false, info_map);
       let (_, state) =
         Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
       EvaluatorState.get_probes(state);
@@ -3095,7 +3096,8 @@ let check_added_probe = (src, ()) => {
         term,
       );
     let targets = probed ? targets_of_zipper(z, info_map) : Id.Map.empty;
-    let eval_info = EvalInfo.of_info_map(~targets, ~probe_all=false, info_map);
+    let eval_info =
+      EvalInfo.of_info_map(~targets, ~probe_all=false, info_map);
     Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab) |> snd;
   };
   let before = run(~probed=false, ());

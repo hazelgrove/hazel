@@ -1080,6 +1080,7 @@ let qcheck_incremental_matches_fresh_after_edit =
         ~testable=testable_as_shown,
         ~msg="Incremental eval and fresh eval agree",
         ~require_comparison=true,
+        ~may_diverge=true,
         ~probes_before=probes_of(exp, before),
         ~probes_after=probes_of(exp, after),
         exp,
@@ -1122,7 +1123,6 @@ let test_other_term_at_id = () =>
         ~testable=testable_as_shown,
         ~msg=src,
         ~require_comparison=true,
-        ~may_diverge=true,
         ~probes_before=probes,
         ~probes_after=probes,
         exp,
@@ -1130,6 +1130,44 @@ let test_other_term_at_id = () =>
       );
     },
   );
+
+/* A probe on a module captures the variables that the module reads from around
+   it, not its members. */
+let test_module_probe_captures = () => {
+  let exp =
+    Test_Evaluator_Prelude.parse_exp(
+      "let y = 5 in module M = { let a = y; let b = a } in M.b",
+    );
+  let own = ref([]);
+  let f_exp = (continue, e: Exp.t) => {
+    switch (e.term) {
+    | Module(_) => own := [Exp.rep_id(e), ...own^]
+    /* Only the module is probed. */
+    | _ => ()
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, exp));
+  let probes: Test_Evaluator_Prelude.probes = {
+    all: false,
+    own: own^,
+  };
+  let (info_map, elab) =
+    Test_Evaluator_Prelude.statics_with_probes(probes, exp);
+  let eval_info =
+    Test_Evaluator_Prelude.eval_info_with_probes(probes, exp, info_map);
+  let (_, state) =
+    Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+  Alcotest.(check(list(string)))(
+    "captured",
+    ["y"],
+    Id.Map.to_alist(EvaluatorState.get_probes(state))
+    |> List.concat_map(~f=((_, samples)) => samples)
+    |> List.concat_map(~f=(s: Sample.t) =>
+         List.map(s.env, ~f=(e: Sample.Env.entry) => e.binding.name)
+       ),
+  );
+};
 
 let tests = (
   "Evaluator.IncrTypes",
@@ -1139,6 +1177,11 @@ let tests = (
       "Ids at which the program has another term",
       `Quick,
       test_other_term_at_id,
+    ),
+    Alcotest.test_case(
+      "A probe on a module captures what the module reads",
+      `Quick,
+      test_module_probe_captures,
     ),
   ],
 );

@@ -134,7 +134,9 @@ let of_info_map =
         Some({
           elab_term,
           co_ctx,
-          probe_targets: probe_all ? ProbeAll(probe_targets) : ProbeTargets(probe_targets),
+          probe_targets:
+            probe_all
+              ? ProbeAll(probe_targets) : ProbeTargets(probe_targets),
         })
       | InfoDrv(_)
       | InfoPat(_)

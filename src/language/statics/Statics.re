@@ -690,7 +690,8 @@ and uexp_to_info_map =
               any_to_info_map(
                 ~only_type,
                 ~ctx,
-                ~ancestors=ancestors_inclusive, ~probe_ids,
+                ~ancestors=ancestors_inclusive,
+                ~probe_ids,
                 any,
                 m,
               );
@@ -2606,7 +2607,8 @@ and uexp_to_info_map =
       let (elab_term, m) =
         if (!requires_fixf) {
           let def_elab = def_elab |> Exp.add_name(Pat.get_var(p));
-          let m = in_program(~elab_term=def_elab, [Exp.rep_id(def_elab)], m);
+          let m =
+            in_program(~elab_term=def_elab, [Exp.rep_id(def_elab)], m);
           (Let(p_elab, def_elab, body_elab) |> rewrap, m);
         } else {
           let def_elab =
@@ -2629,7 +2631,8 @@ and uexp_to_info_map =
             );
           /* The fixpoint binds the names that the function there uses
              recursively. */
-          let m = in_program(
+          let m =
+            in_program(
               ~elab_term=fixf,
               ~co_ctx=CoCtx.mk(ctx, p_ana.ctx),
               ~more_probe_targets=p_ana.probe_targets,
@@ -3104,7 +3107,8 @@ and uexp_to_info_map =
          annotations, and the Module's own add() checks the overall type against
          ana. Using ~ana here would double-count type inconsistencies (once on
          the expansion's inner tuple, once on the Module expression). */
-      let lowered = ModuleHelpers.lower(~ana, ~module_exp_id=Exp.rep_id(uexp), items);
+      let lowered =
+        ModuleHelpers.lower(~ana, ~module_exp_id=Exp.rep_id(uexp), items);
       let (expanded_info, expanded_elab, m) = go(lowered.expanded, m);
       let m = ModuleHelpers.reclassify_expanded_module_items(items, m);
       /* Build actual Prod type from module's exported bindings, rather than
@@ -3126,8 +3130,8 @@ and uexp_to_info_map =
           m,
         );
       /* In the program this id is that of the tuple which closes the module
-         (module_elab). So the Info there has the names that the tuple reads,
-         the members; those free in the module are for what is around it. */
+         (module_elab). So the Info there also has the names that the tuple
+         reads, the members. */
       let co_ctx =
         lowered.value_exports
         |> List.map(~f=({ name, pat }: ModuleHelpers.value_export) =>
@@ -3138,7 +3142,11 @@ and uexp_to_info_map =
              )
            )
         |> CoCtx.union;
-      (info, elab, in_program(~co_ctx=_ => co_ctx, ids, m));
+      (
+        info,
+        elab,
+        in_program(~co_ctx=free => CoCtx.union([free, co_ctx]), ids, m),
+      );
     | ModuleExp(mp, def, body) =>
       /* Expand module M = def in body → let M = def in body.
          Process the MPat for cursor info, then expand to Let and type-check. */

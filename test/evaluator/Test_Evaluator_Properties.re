@@ -951,7 +951,11 @@ let yielding_streaming_outbox_test =
           parse_exp("let x = 1 in let y = x + 2 in y"),
         );
       let eval_info =
-        EvalInfo.of_info_map(~targets=Id.Map.empty, ~probe_all=false, info_map);
+        EvalInfo.of_info_map(
+          ~targets=Id.Map.empty,
+          ~probe_all=false,
+          info_map,
+        );
       let evaluation =
         Evaluator.start_yielding_evaluation(
           ~eval_info,
@@ -1010,7 +1014,11 @@ let yielding_streaming_current_state_test =
           parse_exp("let x = 1 + 2 in let y = x + 3 in y"),
         );
       let eval_info =
-        EvalInfo.of_info_map(~targets=Id.Map.empty, ~probe_all=false, info_map);
+        EvalInfo.of_info_map(
+          ~targets=Id.Map.empty,
+          ~probe_all=false,
+          info_map,
+        );
       let evaluation =
         Evaluator.start_yielding_evaluation(
           ~eval_info,
@@ -1121,7 +1129,11 @@ let yielding_streaming_current_id_invalid_race_test =
           ),
         );
       let eval_info =
-        EvalInfo.of_info_map(~targets=Id.Map.empty, ~probe_all=false, info_map);
+        EvalInfo.of_info_map(
+          ~targets=Id.Map.empty,
+          ~probe_all=false,
+          info_map,
+        );
       let evaluation =
         Evaluator.start_yielding_evaluation(
           ~eval_info,

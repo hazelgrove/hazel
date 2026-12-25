@@ -362,10 +362,7 @@ let reuse_check =
     );
 
   let same_elab_term =
-    Exp.fast_equal_with_annotations(
-      entry.prev_elab_term,
-      info.elab_term,
-    );
+    Exp.fast_equal_with_annotations(entry.prev_elab_term, info.elab_term);
   let* () = Option.some_if(same_elab_term, ());
 
   let* () =

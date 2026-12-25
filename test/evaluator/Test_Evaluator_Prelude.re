@@ -98,7 +98,8 @@ let probe_ids = (probes: probes): Id.Map.t(unit) =>
   Id.Map.of_list(List.map(probes.own, ~f=id => (id, ())));
 
 /* Statics and elaboration of a term with these probes */
-let statics_with_probes = (probes: probes, term: Exp.t): (Statics.Map.t, Exp.t) =>
+let statics_with_probes =
+    (probes: probes, term: Exp.t): (Statics.Map.t, Exp.t) =>
   Statics.mk(
     ~probe_ids=probe_ids(probes),
     CoreSettings.on,
@@ -128,7 +129,8 @@ let eval_info_with_probes =
    Not the times and the numbers of steps, which tell runs apart. Nor the id
    of a call that `term` does not have: a call that is put into the tuple of
    one labeled entry gets a new id at each elaboration, and a reused sample
-   has the one of the run before. */
+   has the one of the run before. So has the binding of a pattern that is put
+   into one. */
 let check_same_samples =
     (msg: string, term: Exp.t, expected: Sample.Map.t, received: Sample.Map.t)
     : unit => {
@@ -139,6 +141,16 @@ let check_same_samples =
         (continue, e) => {
           ids := List.fold(IdTagged.ids(e), ~init=ids^, ~f=Id.Set.add);
           continue(e);
+        },
+      ~f_pat=
+        (continue, p) => {
+          ids := List.fold(IdTagged.ids(p), ~init=ids^, ~f=Id.Set.add);
+          continue(p);
+        },
+      ~f_mpat=
+        (continue, p) => {
+          ids := List.fold(IdTagged.ids(p), ~init=ids^, ~f=Id.Set.add);
+          continue(p);
         },
       term,
     );
@@ -259,8 +271,13 @@ let check_same_samples =
     | (Opaque, Val(_))
     | (Val(_), Opaque) => false
     };
+  let equal_binding = (b1: Binding.t, b2: Binding.t) =>
+    Binding.equal(b1, b2)
+    || String.equal(b1.name, b2.name)
+    && !Id.Set.mem(ids^, b1.id)
+    && !Id.Set.mem(ids^, b2.id);
   let equal_entry = (e1: Sample.Env.entry, e2: Sample.Env.entry) =>
-    Binding.equal(e1.binding, e2.binding) && equal_value(e1.value, e2.value);
+    equal_binding(e1.binding, e2.binding) && equal_value(e1.value, e2.value);
   /* What of two samples is not the same */
   let differences = (s1: Sample.t, s2: Sample.t): list(string) =>
     List.filter_map(
