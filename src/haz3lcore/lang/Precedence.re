@@ -25,6 +25,8 @@ let right_associative = (level: t) => {
 let max: t = 0;
 
 // ========== TYPES ==========
+// _____.a
+let type_dot = 10 |> left_associative;
 let type_sum_ap = 11;
 // _____ (Int)
 // + T1 + _____
@@ -128,6 +130,19 @@ let associativity_map: IntMap.t(Direction.t) =
 
 let associativity = (p: t): option(Direction.t) =>
   IntMap.find_opt(p, associativity_map);
+
+/* Whether an operand between an operator of precedence `left` and one of
+   precedence `right` belongs to the right one */
+let right_takes_operand = (~left: t, ~right: t): bool =>
+  switch (compare(left, right)) {
+  | 0 =>
+    switch (associativity(left)) {
+    | Some(Left) => false
+    | Some(Right)
+    | None => true
+    }
+  | c => c < 0
+  };
 
 let of_bin_op: Language.Operators.op_bin => t =
   fun
