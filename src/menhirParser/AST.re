@@ -871,9 +871,21 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
       map(x => Var(x), gen_ident),
       map(x => Atom(Bool(x)), bool),
       pure(EmptyHole),
+      pure(Undefined),
       pure(TupleExp([])),
       pure(ListExp([])),
       map(x => Constructor(x, None), gen_constructor_ident),
+    ]);
+  let gen_mpat = size =>
+    oneof([
+      map(x => VarMPat(x), gen_constructor_ident),
+      map(x => VarMPat(x), gen_ident),
+      pure(EmptyHoleMPat),
+      {
+        let* name = oneof([gen_constructor_ident, gen_ident]);
+        let+ t = gen_typ_sized(size);
+        AscMPat(VarMPat(name), t);
+      },
     ]);
   fix(
     (self: int => t(exp), n) => {
@@ -915,6 +927,43 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
           {
             let+ inner = self(n - 1);
             Test(inner);
+          },
+          {
+            let* hint = map(s => Atom(String(s)), gen_string_literal);
+            let+ inner = self(n - 1);
+            HintedTest(inner, hint);
+          },
+          {
+            let* e = self((n - 1) / 2);
+            let+ t = gen_typ_sized((n - 1) / 2);
+            Asc(e, t);
+          },
+          {
+            let* e1 = self((n - 1) / 2);
+            let+ e2 = self((n - 1) / 2);
+            PipelineExp(e1, e2);
+          },
+          {
+            let* t = gen_typ_sized((n - 1) / 2);
+            let+ e = self((n - 1) / 2);
+            Use(t, e);
+          },
+          {
+            let* p = gen_pat_sized((n - 1) / 3);
+            let* e1 = self((n - 1) / 3);
+            let+ e2 = self((n - 1) / 3);
+            Theorem(p, e1, e2);
+          },
+          {
+            let* p = gen_pat_sized((n - 1) / 2);
+            let+ e = self((n - 1) / 2);
+            ForallExp(p, e);
+          },
+          {
+            let* mp = gen_mpat((n - 1) / 3);
+            let* def = self((n - 1) / 3);
+            let+ body = self((n - 1) / 3);
+            ModuleExp(mp, def, body);
           },
           {
             let* op = gen_bin_op;
@@ -1039,6 +1088,15 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
                           let+ t = gen_typ_sized(size / 2);
                           ModItemType(tp, t);
                         },
+                        {
+                          let+ e = self(size);
+                          ModItemExp(e);
+                        },
+                        {
+                          let* mp = gen_mpat(size / 2);
+                          let+ e = self(size / 2);
+                          ModItemModule(mp, e);
+                        },
                       ]),
                   sizes,
                 ),
@@ -1105,6 +1163,9 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
     let gen_tpat_binder = gen_tpat_binder(~minimal_idents);
     let leaf_nodes =
       oneof([
+        return(IntType),
+        return(SIntType),
+        return(NatType),
         return(StringType),
         return(FloatType),
         return(BoolType),
@@ -1215,6 +1276,29 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
               let+ t2 = self((n - 1) / 2);
               ProdExtension(t1, t2);
             },
+            {
+              let* sizes = gen_sized_array(n - 1);
+              let+ items =
+                flatten_array(
+                  Array.map(
+                    ~f=
+                      (size: int) =>
+                        oneof([
+                          {
+                            let+ p = gen_pat_sized(~minimal_idents, size);
+                            SigItemLet(p);
+                          },
+                          {
+                            let* tp = gen_tpat;
+                            let+ t = self(size);
+                            SigItemType(tp, t);
+                          },
+                        ]),
+                    sizes,
+                  ),
+                );
+              Sig(Array.to_list(items));
+            },
           ])
         },
       n,
@@ -1243,7 +1327,9 @@ and gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat) =
             return(WildPat),
             return(EmptyHolePat),
             map(x => AtomPat(Int(x |> Bigint.of_int)), nat_small),
+            map(x => AtomPat(Int(Bigint.of_int(- (x + 1)))), nat_small),
             map(x => AtomPat(Float(x)), gen_float_literal),
+            map(x => AtomPat(Float(-. x)), gen_float_literal),
             map(x => VarPat(x), gen_ident),
             map(x => AtomPat(String(x)), gen_string_literal),
             map(x => AtomPat(Bool(x)), bool),
