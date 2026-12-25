@@ -23,10 +23,10 @@ type reuse_map = Util.Maps.StringMap.t(provenance);
 let empty_reuse_map: reuse_map;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
-  prev_elab_term: Exp.t,
+  prev_program_term: Exp.t,
   /* The type of the ascription that was pushed into the expression, if one
      was. That rebuilds it under its own id (Ascriptions), so the result
-     depends on the type, which prev_elab_term does not show. */
+     depends on the type, which prev_program_term does not show. */
   prev_ascribed: option(Typ.t),
   prev_reuse_map: reuse_map,
   prev_probe_targets: EvalInfo.probe_targets,
@@ -36,6 +36,10 @@ type entry('state) = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('state) = {
   entries: Util.Id.Map.t(entry('state)),
+  /* The expressions whose entries that evaluation took from the cache before
+     it instead of evaluating them. What is inside one of them is not named
+     here, though it has an entry too. */
+  reused: Util.Id.Map.t(unit),
   steps: int,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -50,11 +54,12 @@ type outbox('state) = {
 };
 let empty: t('state);
 let empty_outbox: outbox('state);
-let outbox_of_completed: t('state) => outbox('state);
 let is_empty: t('state) => bool;
 let outbox_is_empty: outbox('state) => bool;
 let add_entry: (Util.Id.t, entry('state), t('state)) => t('state);
 let add_outbox_entry:
+  (Util.Id.t, entry('state), outbox('state)) => outbox('state);
+let add_outbox_reused:
   (Util.Id.t, entry('state), outbox('state)) => outbox('state);
 let set_outbox_current:
   (~id: Util.Id.t, ~state: 'state, outbox('state)) => outbox('state);
@@ -64,7 +69,7 @@ let copy_descendant_entries:
   (~root_id: Util.Id.t, ~root: Exp.t, ~prev: t('state), t('state)) =>
   t('state);
 let visible_ids: t('state) => list(Util.Id.t);
-let frozen_ids: (~incr: t('state)) => list(Util.Id.t);
+let frozen_ids: t('state) => list(Util.Id.t);
 let equal_provenance: (provenance, provenance) => bool;
 let make_clean: reuse_map => reuse_map;
 /* Whether an entry's reuse map, given first, is the one there is now. */
@@ -79,8 +84,8 @@ let update_maps_after_binding:
    the type of the ascription pushed into it, if one was. To be asked
    only of an expression evaluated in its place (Transition.stays_in_place):
    what is checked is the program there, so an entry must not depend on
-   anything else, such as an argument. Evaluator (`in_place`) and ReusePass
-   keep to that: elsewhere no entry is recorded or reused, and the reuse map
+   anything else, such as an argument. Evaluator (`in_place`) keeps to
+   that: elsewhere no entry is recorded or reused, and the reuse map
    is not kept up. And the term that is checked at an id is the one evaluated
    there, with the names that one depends on: EvalInfo takes both from the
    Info at the id, where statics keeps to that (Statics.in_program). */

@@ -17,7 +17,7 @@ let equal_probe_targets = (a: probe_targets, b: probe_targets): bool =>
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
-  elab_term: Exp.t,
+  program_term: Exp.t,
   co_ctx: CoCtx.t,
   probe_targets,
 };
@@ -57,8 +57,8 @@ let of_targets = (targets: Sample.targets): t => {
 let of_info_map =
     (~probe_all: bool, ~targets: Sample.targets, info_map: StaticsBase.Map.t)
     : t => {
-  let entry_of = ({ co_ctx, probe_targets, _ }: Info.program, elab_term) => {
-    elab_term,
+  let entry_of = ({ co_ctx, probe_targets, _ }: Info.program, program_term) => {
+    program_term,
     co_ctx,
     probe_targets:
       probe_all ? ProbeAll(probe_targets) : ProbeTargets(probe_targets),

@@ -7,7 +7,7 @@ open Util;
    a rule can put another expression at an id than its Info has. So, at every
    expression of the elaborated program that has an entry,
 
-   - the entry's elab_term is that expression,
+   - the entry's program_term is that expression,
    - its co_ctx has at least the names that the expression reads, and those that
      the probes inside it capture, and
    - its probe targets have at least the probes inside it.
@@ -95,12 +95,12 @@ let differences = (~ctx=Builtins.ctx_init(Some(Int)), term: Exp.t) => {
         : with_captures;
     switch (EvalInfo.find_opt(id, eval_info)) {
     | None => ()
-    | Some({ elab_term, co_ctx, probe_targets }) =>
-      if (!Exp.fast_equal_with_annotations(elab_term, e)) {
+    | Some({ program_term, co_ctx, probe_targets }) =>
+      if (!Exp.fast_equal_with_annotations(program_term, e)) {
         differs(
           id,
           e,
-          "Another elab_term: " ++ QCheck_Util.show_core_exp(elab_term),
+          "Another program_term: " ++ QCheck_Util.show_core_exp(program_term),
         );
       };
       let missing =
