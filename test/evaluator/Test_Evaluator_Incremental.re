@@ -1593,8 +1593,8 @@ f(8)|};
   );
 };
 
-/* (4) Three-run reuse: a leftmost BinOp that was reused on run 2 is not
- * reused on run 3, even though its subtree hasn't moved.
+/* (4) Three-run reuse: a leftmost BinOp that was reused on run 2 is reused
+ * again on run 3, as its subtree hasn't moved.
  *
  *   Run 1: 1 + 2 + 3 + 4   -> 10
  *   Run 2: 1 + 2 + 3 + 5   -> 11  (edit 4 -> 5)
@@ -1602,13 +1602,10 @@ f(8)|};
  *
  * Left-associative parse: `((1 + 2) + 3) + 4`. The `1 + 2` BinOp has a
  * stable id and unchanged elab across all three runs. On run 2 the `1 + 2`
- * subtree should be reused from run 1, and indeed it is. On run 3 the same
- * subtree should be reused from run 2's cache — but it isn't.
+ * subtree is reused from run 1, and on run 3 from run 2's cache.
  *
- * Suspected cause: when an id is reused on run 2, the cache entry is
- * re-added to state via `add_incr_entry` (Evaluator.re:155) — but its
- * state slice / probe-targets witness may not survive across to run 3's
- * `prev`, breaking elab_same / probe_targets equality on run 3. */
+ * It is inside an expression reused as a whole on run 2, which therefore has to
+ * keep the entries of all that is in it (IncrEval.copy_descendant_entries). */
 let test_three_run_leftmost_binop_reuses_on_run3 = () => {
   let src = "1 + 2 + 3 + 4";
   let exp1 = parse_exp(src);
@@ -1659,15 +1656,10 @@ let test_three_run_leftmost_binop_reuses_on_run3 = () => {
       ~equal=Poly.equal,
     ),
   );
-  /* The actual bug: on run 3, `(1+2)+3` becomes `(1+2)+4` so its parent
+  /* On run 3, `(1+2)+3` becomes `(1+2)+4` so its parent
    * (and the parent's parent) must be recalculated. The evaluator descends
    * past them into `1 + 2`, whose subtree hasn't changed at all — so this
-   * id should be reused directly in run 3.
-   *
-   * Currently fails because run 2's reuse at the `(1+2)+3` level drops
-   * `1+2`'s cache entry from the outgoing incr.entries map (only the
-   * reused id itself is re-added via add_incr_entry at Evaluator.re:155).
-   * Run 3 then sees no entry for `1+2`'s id and recalculates from scratch. */
+   * id should be reused directly in run 3. */
   check(
     bool,
     "Run 3: `1 + 2` is reused (its subtree is unchanged since run 1)",
