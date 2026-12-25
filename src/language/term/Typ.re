@@ -1730,22 +1730,38 @@ let written_apart_by =
         );
       /* Walks a node where [binders] bind, [free] giving the variables
          free in it. A binder prints as written unless a variable free in
-         the node already prints so, which it would capture; then as
-         apart. */
+         the node already prints so, which it would capture, or a distinct
+         sibling binder in [binders] shares its written name; then as apart. */
       let within = (binders: list(TPat.t), free, walk) => {
         let outside = scoped^;
-        List.iter(List.concat_map(binders, ~f=flatten_tpat), ~f=tp =>
-          Option.iter(
-            TPat.tyvar_of_utpat(tp),
-            ~f=x => {
-              let written = TyVar.written(x);
-              let captures =
-                List.exists(Lazy.force(free), ~f=y =>
-                  String.equal(printed(y), written)
-                );
-              scoped := [(x, captures ? apart(x) : written), ...scoped^];
-            },
-          )
+        let bound_here =
+          List.filter_map(
+            List.concat_map(binders, ~f=flatten_tpat),
+            ~f=TPat.tyvar_of_utpat,
+          );
+        let taken = ref([]);
+        List.iter(
+          bound_here,
+          ~f=x => {
+            let written = TyVar.written(x);
+            let clashes_sibling =
+              Option.is_none(TyVar.as_written(x))
+              && List.exists(bound_here, ~f=y =>
+                   !TyVar.equal(x, y)
+                   && String.equal(TyVar.written(y), written)
+                 )
+              || List.exists(taken^, ~f=((y, name)) =>
+                   !TyVar.equal(x, y) && String.equal(name, written)
+                 );
+            let captures =
+              clashes_sibling
+              || List.exists(Lazy.force(free), ~f=y =>
+                   String.equal(printed(y), written)
+                 );
+            let name = captures ? apart(x) : written;
+            taken := [(x, name), ...taken^];
+            scoped := [(x, name), ...scoped^];
+          },
         );
         let walked = walk();
         scoped := outside;
