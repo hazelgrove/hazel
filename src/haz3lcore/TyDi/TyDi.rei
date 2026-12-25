@@ -6,8 +6,8 @@ let quoted_label_completion:
   option(Language.Token.t);
 let get_unparsed_buffer: Zipper.t => option(Language.Token.t);
 let set_buffer: (~ci: option(Language.Info.t), Zipper.t) => option(Zipper.t);
-
-/* ~prefix: the caller keeps only suggestions starting with it, so the
- * expensive ones that cannot are not computed. */
-let suggest:
-  (~prefix: string=?, Language.Info.t, ZipperBase.t) => list(TyDiSuggestion.t);
+/* All that could complete the token left of the caret, best first; set_buffer
+   offers the first, unless one is the token itself and the first is not a
+   delimiter that the syntax expects. */
+let suggestions:
+  (~ci: option(Language.Info.t), Zipper.t) => list(TyDiSuggestion.t);
