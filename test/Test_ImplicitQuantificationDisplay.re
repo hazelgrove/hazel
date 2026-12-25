@@ -1082,6 +1082,8 @@ let g : a -> b -> ? = f in g|},
             define("(fun x -> x)"),
             "let id = fun (x : a) -> x in id",
             "let id : poly a -> a -> a = typfun a -> fun x -> x in id",
+            define("fun x -> id@<a>(x)"),
+            "let id : poly a -> a -> a = typfun a -> fun x -> id@<a>(x) in id",
           ],
           ~f=src =>
           List.iter([false, true], ~f=show_implicit_quantifiers =>
