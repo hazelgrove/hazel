@@ -536,84 +536,144 @@ let shape_mismatch_message =
   };
 };
 
-/* The labels written anywhere in a type */
-let labels_in = (ty: Typ.t): list(LabeledTuple.label) => {
-  let names = ref([]);
+/* Whether a type has any known label written anywhere in it */
+let has_labels = (ty: Typ.t): bool => {
+  let found = ref(false);
   let _ =
     Typ.map_term(
       ~f_typ=
         (continue, ty) => {
           switch (ty.term) {
-          | Prod(entries) =>
-            names :=
-              names^
-              @ List.filter_map(entries, ~f=TupleEntry.known_label_name)
+          | Prod(entries)
+              when
+                List.exists(entries, ~f=e =>
+                  Option.is_some(TupleEntry.known_label_name(e))
+                ) =>
+            found := true
           | _ => ()
           };
-          continue(ty);
+          found^ ? ty : continue(ty);
         },
       ty,
     );
-  List.stable_dedup(names^, ~compare=String.compare);
+  found^;
+};
+
+/* Labels of entries of t1 and t2 that do not line up, place by place */
+let rec mismatched_labels =
+        (~seen: list((Typ.t, Typ.t))=[], t1: Typ.t, t2: Typ.t) => {
+  let go = mismatched_labels(~seen);
+  let (++) = ((a, b), (c, d)) => (a @ c, b @ d);
+  let unroll = (r, f) =>
+    if (List.exists(seen, ~f=((a, b)) =>
+          Typ.equal(a, t1) && Typ.equal(b, t2)
+        )) {
+      ([], []);
+    } else {
+      switch (Typ.unroll(r)) {
+      | Some(r') => f(mismatched_labels(~seen=[(t1, t2), ...seen]), r')
+      | None => ([], [])
+      };
+    };
+  switch (t1.term, t2.term) {
+  | (Parens(t1), _)
+  | (Projector(_, t1), _) => go(t1, t2)
+  | (_, Parens(t2))
+  | (_, Projector(_, t2)) => go(t1, t2)
+  | (Unknown(_), _)
+  | (_, Unknown(_)) => ([], [])
+  | (Rec(_, t1), Rec(_, t2)) => go(t1, t2)
+  | (Rec(_), _) => unroll(t1, (go, t1') => go(t1', t2))
+  | (_, Rec(_)) => unroll(t2, (go, t2') => go(t1, t2'))
+  | (Prod(es1), Prod(es2)) when List.length(es1) == List.length(es2) =>
+    let name = e => Option.to_list(TupleEntry.known_label_name(e));
+    List.fold2_exn(es1, es2, ~init=([], []), ~f=(acc, e1, e2) =>
+      acc
+      ++ (Typ.may_line_up(e1, e2) ? ([], []) : (name(e1), name(e2)))
+      ++ go(TupleEntry.value(e1), TupleEntry.value(e2))
+    );
+  | (List(t1), List(t2))
+  | (Poly(_, t1), Poly(_, t2)) => go(t1, t2)
+  | (Arrow(a1, r1), Arrow(a2, r2)) => go(a1, a2) ++ go(r1, r2)
+  | (Sum(m1), Sum(m2)) =>
+    let step = (acc, v) =>
+      switch (v) {
+      | ConstructorMap.Variant(c, _, Some(t1)) =>
+        Option.join(ConstructorMap.get_entry(c, m2))
+        |> Option.value_map(~default=acc, ~f=t2 => acc ++ go(t1, t2))
+      | Variant(_, _, None)
+      | BadEntry(_) => acc
+      };
+    List.fold(m1, ~init=([], []), ~f=step);
+  | (Prod(_), _)
+  | (List(_), _)
+  | (Poly(_), _)
+  | (Arrow(_), _)
+  | (Sum(_), _)
+  | (Atom(_), _)
+  | (DrvQuoteTy(_), _)
+  | (Var(_), _)
+  | (Label(_), _)
+  | (ProofOf(_), _)
+  | (ProdProjection(_), _)
+  | (ProdExtension(_), _)
+  | (Sig(_), _) => ([], [])
+  };
 };
 
 let hidden_label_message =
     (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t))
     : option(list(message_part)) => {
-  let all = Option.to_list(ana) @ tys;
+  /* Normalized, so that an alias is read as what it stands for. */
+  let norm = Typ.normalize(ctx);
+  let ana = Option.map(ana, ~f=norm);
+  let all = Option.to_list(ana) @ List.map(tys, ~f=norm);
   let meet = tys =>
     switch (tys) {
     | [] => true
     | [first, ...rest] =>
       Option.is_some(Typ.meet_all(~empty=first, ctx, rest))
     };
-  /* Normalized, so that an alias is read as what it stands for. */
-  let shown = ty => Typ.as_shown(Typ.normalize(ctx, ty));
-  if (meet(all) || !meet(List.map(all, ~f=shown))) {
+  if (meet(all) || !meet(List.map(all, ~f=Typ.as_shown))) {
     None;
   } else {
-    let labels = ty => labels_in(Typ.normalize(ctx, ty));
-    let diff = (xs, ys) =>
-      List.filter(xs, ~f=x => !List.mem(ys, x, ~equal=String.equal));
-    let in_any = tys =>
-      List.stable_dedup(
-        List.concat_map(tys, ~f=labels),
-        ~compare=String.compare,
-      );
-    let expected = Option.value_map(ana, ~default=[], ~f=labels);
-    let actual = in_any(tys);
-    let missing =
-      switch (ana) {
-      | Some(_) => diff(expected, actual)
-      /* No type is the expected one: a label that only some have */
-      | None =>
-        diff(
-          actual,
-          List.filter(actual, ~f=name =>
-            List.for_all(tys, ~f=ty =>
-              List.mem(labels(ty), name, ~equal=String.equal)
-            )
-          ),
-        )
+    let dedup = List.stable_dedup(~compare=String.compare);
+    let (ls1, ls2) =
+      switch (all) {
+      | [first, ...rest] =>
+        let (_, ls1, ls2) =
+          List.fold(
+            rest,
+            ~init=(first, [], []),
+            ~f=((acc, ls1, ls2), t) => {
+              let (e, a) = mismatched_labels(acc, t);
+              let acc = Option.value(Typ.meet(ctx, acc, t), ~default=acc);
+              (acc, ls1 @ e, ls2 @ a);
+            },
+          );
+        (dedup(ls1), dedup(ls2));
+      | [] => ([], [])
       };
-    let unexpected = Option.is_some(ana) ? diff(actual, expected) : [];
-    Some(
-      switch (missing, unexpected) {
-      | ([_, ..._], _) => [
-          Text("missing "),
-          ...named_labels_parts(missing),
-        ]
-      | ([], [_, ..._]) =>
+    let (missing, unexpected) =
+      switch (ana) {
+      | Some(_) => (ls1, ls2)
+      | None => (dedup(ls1 @ ls2), [])
+      };
+    switch (missing, unexpected) {
+    | ([_, ..._], _) =>
+      Some([Text("missing "), ...named_labels_parts(missing)])
+    | ([], [_, ..._]) =>
+      Some(
         [Text("unexpected "), ...named_labels_parts(unexpected)]
-        @ (
-          List.is_empty(expected)
-            ? [Text("; no labels were expected")]
-            : [Text("; expecting "), ...named_labels_parts(expected)]
-        )
-      /* The same labels, at different places */
-      | ([], []) => [Text("missing "), ...named_labels_parts(in_any(all))]
-      },
-    );
+        @ [
+          Text(
+            Option.exists(ana, ~f=has_labels)
+              ? "; no label was expected there" : "; no labels were expected",
+          ),
+        ],
+      )
+    | ([], []) => None
+    };
   };
 };
 
