@@ -5,207 +5,207 @@ open ExplainThisForm;
 let int_unary_minus_ex = {
   sub_id: IntUnaryMinus,
   term: mk_example("-1"),
-  message: "The 1 is negated.",
+  message: "The `1` is negated.",
 };
 let int_plus_ex = {
   sub_id: Int(Plus),
   term: mk_example("1 + 2"),
-  message: "1 added to 2 evaluates to 3.",
+  message: "`1` added to `2` evaluates to `3`.",
 };
 let int_minus_ex = {
   sub_id: Int(Minus),
   term: mk_example("2 - 1"),
-  message: "2 minus 1 evaluates to 1.",
+  message: "`2` minus `1` evaluates to `1`.",
 };
 let int_times_ex = {
   sub_id: Int(Times),
   term: mk_example("1 * 2"),
-  message: "1 multiplied by 2 evaluates to 2.",
+  message: "`1` multiplied by `2` evaluates to `2`.",
 };
 let int_power_ex = {
   sub_id: Int(Power),
   term: mk_example("2 ** 4"),
-  message: "2 raised to 4 evaluates to 16",
+  message: "`2` raised to `4` evaluates to `16`.",
 };
 let int_divide_ex = {
   sub_id: Int(Divide),
   term: mk_example("6 / 3"),
-  message: "6 divided by 3 evaluates to 2.",
+  message: "`6` divided by `3` evaluates to `2`.",
 };
 let int_lt1_ex = {
   sub_id: Int(LessThanTrue),
   term: mk_example("1 < 2"),
-  message: "1 is less than 2, so the expression evaluates to true.",
+  message: "`1` is less than `2`, so the expression evaluates to `true`.",
 };
 let int_lt2_ex = {
   sub_id: Int(LessThanFalse),
   term: mk_example("4 < 3"),
-  message: "4 is less not less than 3, so the expression evaluates to false.",
+  message: "`4` is not less than `3`, so the expression evaluates to `false`.",
 };
 let int_lte1_ex = {
   sub_id: Int(LessThanEqualLess),
   term: mk_example("1 <= 2"),
-  message: "1 is less than 2, so the expression evaluates to true.",
+  message: "`1` is less than `2`, so the expression evaluates to `true`.",
 };
 let int_lte2_ex = {
   sub_id: Int(LessThanEqualFalse),
   term: mk_example("4 <= 3"),
-  message: "4 is less not less than or equal to 3, so the expression evaluates to false.",
+  message: "`4` is not less than or equal to `3`, so the expression evaluates to `false`.",
 };
 let int_lte3_ex = {
   sub_id: Int(LessThanEqualEqual),
   term: mk_example("5 <= 5"),
-  message: "5 is equal to 5, so the expression evaluates to true.",
+  message: "`5` is equal to `5`, so the expression evaluates to `true`.",
 };
 let int_gt1_ex = {
   sub_id: Int(GreaterThanFalse),
   term: mk_example("1 > 2"),
-  message: "1 is not greater than 2, so the expression evaluates to false.",
+  message: "`1` is not greater than `2`, so the expression evaluates to `false`.",
 };
 let int_gt2_ex = {
   sub_id: Int(GreaterThanTrue),
   term: mk_example("4 > 3"),
-  message: "4 is greater than 3, so the expression evaluates to true.",
+  message: "`4` is greater than `3`, so the expression evaluates to `true`.",
 };
 let int_gte1_ex = {
   sub_id: Int(GreaterThanEqualFalse),
   term: mk_example("1 >= 2"),
-  message: "1 is not greater than or equal to 2, so the expression evaluates to false.",
+  message: "`1` is not greater than or equal to `2`, so the expression evaluates to `false`.",
 };
 let int_gte2_ex = {
   sub_id: Int(GreaterThanEqualGreater),
   term: mk_example("4 >= 3"),
-  message: "4 is greater than 3, so the expression evaluates to true.",
+  message: "`4` is greater than `3`, so the expression evaluates to `true`.",
 };
 let int_gte3_ex = {
   sub_id: Int(GreaterThanEqualEqual),
   term: mk_example("5 >= 5"),
-  message: "5 is equal to 5, so the expression evaluates to true.",
+  message: "`5` is equal to `5`, so the expression evaluates to `true`.",
 };
 let poly_eq1_ex = {
   sub_id: PolyEqualFalse,
   term: mk_example("1.0 == 2.0"),
-  message: "1.0 does not equal 2.0, so the expression evaluates to false.",
+  message: "`1.0` does not equal `2.0`, so the expression evaluates to `false`.",
 };
 let poly_eq2_ex = {
   sub_id: PolyEqualTrue,
   term: mk_example("(true, \"str\") == (true, \"str\")"),
-  message: "(true, \"str\") is equal to (true, \"str\"), so the expression evaluates to true.",
+  message: "`(true, \"str\")` is equal to `(true, \"str\")`, so the expression evaluates to `true`.",
 };
 let poly_neq1_ex = {
   sub_id: PolyNotEqualTrue,
   term: mk_example("[1, 2] != [1, 2, 3]"),
-  message: "[1, 2] is not equal to [1, 2, 3], so the expression evaluates to true.",
+  message: "`[1, 2]` is not equal to `[1, 2, 3]`, so the expression evaluates to `true`.",
 };
 let poly_neq2_ex = {
   sub_id: PolyNotEqualFalse,
   term: mk_example("true != true"),
-  message: "true is equal to true, so the expression evaluates to false.",
+  message: "`true` is equal to `true`, so the expression evaluates to `false`.",
 };
 let float_plus_ex = {
   sub_id: Float(Plus),
   term: mk_example("1. +. 2.1"),
-  message: "1. added to 2.1 evaluates to 3.1",
+  message: "`1.` added to `2.1` evaluates to `3.1`.",
 };
 let float_minus_ex = {
   sub_id: Float(Minus),
-  term: mk_example("2. -. 1.1"),
-  message: "2. minus 1.1 evaluates to 0.9",
+  term: mk_example("2. -. 1.5"),
+  message: "`2.` minus `1.5` evaluates to `0.5`.",
 };
 let float_times_ex = {
   sub_id: Float(Times),
   term: mk_example("1. *. 2.2"),
-  message: "1 multiplied by 2.2 evaluates to 2.2.",
+  message: "`1.` multiplied by `2.2` evaluates to `2.2`.",
 };
 let float_power_ex = {
   sub_id: Float(Power),
   term: mk_example("2. **. 4."),
-  message: "2. raised to 4. evaluates to 16.",
+  message: "`2.` raised to `4.` evaluates to `16.`.",
 };
 let float_divide_ex = {
   sub_id: Float(Divide),
   term: mk_example("4.2 /. 2.1"),
-  message: "4.2 divided by 2.1 evaluates to 2.",
+  message: "`4.2` divided by `2.1` evaluates to `2.`.",
 };
 let float_lt1_ex = {
   sub_id: Float(LessThanTrue),
   term: mk_example("1. <. 2.1"),
-  message: "1. is less than 2.1, so the expression evaluates to true.",
+  message: "`1.` is less than `2.1`, so the expression evaluates to `true`.",
 };
 let float_lt2_ex = {
   sub_id: Float(LessThanFalse),
   term: mk_example("4. <. 3.1"),
-  message: "4. is less not less than 3.1, so the expression evaluates to false.",
+  message: "`4.` is not less than `3.1`, so the expression evaluates to `false`.",
 };
 let float_lte1_ex = {
   sub_id: Float(LessThanEqualLess),
   term: mk_example("1. <=. 2.1"),
-  message: "1. is less than 2.1, so the expression evaluates to true.",
+  message: "`1.` is less than `2.1`, so the expression evaluates to `true`.",
 };
 let float_lte2_ex = {
   sub_id: Float(LessThanEqualFalse),
   term: mk_example("4. <=. 3.1"),
-  message: "4. is less not less than or equal to 3.1, so the expression evaluates to false.",
+  message: "`4.` is not less than or equal to `3.1`, so the expression evaluates to `false`.",
 };
 let float_lte3_ex = {
   sub_id: Float(LessThanEqualEqual),
   term: mk_example("5.5 <=. 5.5"),
-  message: "5.5 is equal to 5.5, so the expression evaluates to true.",
+  message: "`5.5` is equal to `5.5`, so the expression evaluates to `true`.",
 };
 let float_gt1_ex = {
   sub_id: Float(GreaterThanFalse),
   term: mk_example("1.1 >. 2.1"),
-  message: "1.1 is not greater than 2.1, so the expression evaluates to false.",
+  message: "`1.1` is not greater than `2.1`, so the expression evaluates to `false`.",
 };
 let float_gt2_ex = {
   sub_id: Float(GreaterThanTrue),
   term: mk_example("4. >. 3.1"),
-  message: "4. is greater than 3.1, so the expression evaluates to true.",
+  message: "`4.` is greater than `3.1`, so the expression evaluates to `true`.",
 };
 let float_gte1_ex = {
   sub_id: Float(GreaterThanEqualFalse),
   term: mk_example("1.1 >=. 2.1"),
-  message: "1.1 is not greater than or equal to 2.1, so the expression evaluates to false.",
+  message: "`1.1` is not greater than or equal to `2.1`, so the expression evaluates to `false`.",
 };
 let float_gte2_ex = {
   sub_id: Float(GreaterThanEqualGreater),
   term: mk_example("4. >=. 3.1"),
-  message: "4. is greater than 3.1, so the expression evaluates to true.",
+  message: "`4.` is greater than `3.1`, so the expression evaluates to `true`.",
 };
 let float_gte3_ex = {
   sub_id: Float(GreaterThanEqualEqual),
   term: mk_example("5.5 >=. 5.5"),
-  message: "5.5 is equal to 5.5, so the expression evaluates to true.",
+  message: "`5.5` is equal to `5.5`, so the expression evaluates to `true`.",
 };
 let float_eq1_ex = {
   sub_id: FloatEqualFalse,
   term: mk_example("1. ==. 2."),
-  message: "1. does not equal 2., so the expression evaluates to false.",
+  message: "`1.` does not equal `2.`, so the expression evaluates to `false`.",
 };
 let float_eq2_ex = {
   sub_id: FloatEqualTrue,
   term: mk_example("3.1 ==. 3.1"),
-  message: "3.1 is equal to 3.1, so the expression evaluates to true.",
+  message: "`3.1` is equal to `3.1`, so the expression evaluates to `true`.",
 };
 let bool_and1_ex = {
   sub_id: AndFalse,
   term: mk_example("true && false"),
-  message: "The left operand is true, so evaluate the right operand. Since the right operand is false, the whole expression evaluates to false.",
+  message: "The left operand is `true`, so evaluate the right operand. Since the right operand is `false`, the whole expression evaluates to `false`.",
 };
 let bool_and2_ex = {
   sub_id: AndTrue,
   term: mk_example("1 < 2 && 3 < 4"),
-  message: "The left operand evaluates to true, so evaluate the right operand. Since the right operand also evaluates to true, the whole expression evaluates to true.",
+  message: "The left operand evaluates to `true`, so evaluate the right operand. Since the right operand also evaluates to `true`, the whole expression evaluates to `true`.",
 };
 let bool_or1_ex = {
   sub_id: OrFalse,
-  term: mk_example("false \\/ 2 < 1"),
-  message: "The left operand evaluates to false, so evaluate the right operand. Since the right operand also evaluates to false, the whole expression evaluates to false.",
+  term: mk_example("false || 2 < 1"),
+  message: "The left operand evaluates to `false`, so evaluate the right operand. Since the right operand also evaluates to `false`, the whole expression evaluates to `false`.",
 };
 let bool_or2_ex = {
   sub_id: OrTrue,
-  term: mk_example("3 < 4 \\/ false"),
-  message: "The left operand evaluates to true, so the right operand is not evaluated. The whole expression evaluates to true.",
+  term: mk_example("3 < 4 || false"),
+  message: "The left operand evaluates to `true`, so the right operand is not evaluated. The whole expression evaluates to `true`.",
 };
 let unop_exp_coloring_ids =
     (sf_exp_id: Id.t, ~exp_id: Id.t): list((Id.t, Id.t)) => [
@@ -787,7 +787,6 @@ let bool_or_exp_coloring_ids =
     ~left_id,
     ~right_id,
   );
-// TODO Some of the examples are evaluating weirdly and can't type the || in the editor
 let bool_or_exp = (~left_id: Id.t, ~right_id: Id.t): form => {
   id: BinOpExp(Bool(Or)),
   syntactic_form: [exp1, space(), logical_or(), space(), exp2],

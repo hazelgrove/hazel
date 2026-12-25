@@ -3,21 +3,21 @@ open Haz3lcore;
 // TODO Make unified way of using consistent metavariables for syntactic forms
 // TODO Use /tau instead of ty when can do that and still have highlighting work
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type list_examples =
   | Int
   | Tuple
   | Cons1
   | Cons2;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type typfun_examples =
   | Basic
   | EmptyHole
   | MultiHole /* TODO: Maybe no good examples with Multihole? */
   | Var;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type fun_examples =
   | Basic
   | Wild
@@ -39,7 +39,7 @@ type fun_examples =
   | Ctr
   | Ap;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type let_examples =
   | Basic
   | Wild
@@ -59,7 +59,7 @@ type let_examples =
   | Ctr
   | Ap;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type numeric_bin_op_examples =
   | Plus
   | Minus
@@ -77,7 +77,7 @@ type numeric_bin_op_examples =
   | GreaterThanEqualEqual
   | GreaterThanEqualFalse;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
 type example_id =
   | RecTyp
   | Deferral
@@ -163,6 +163,13 @@ type example_id =
 type example = {
   sub_id: example_id,
   term: [@sexp.opaque] [@yojson.opaque] [@opaque] Lazy.t(Segment.t),
+  /* Markdown. All Hazel code in it (values, expressions, variables, labels,
+     types, constructors, operators, keywords named as such) is in backticks,
+     so a reader can tell it from the English around it. This holds for a
+     form's `explanation` too.
+
+     Test_ExplainThis holds the program to what the caption says, by the words
+     it says it in (see `program_faults` there). */
   message: string,
 };
 

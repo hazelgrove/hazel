@@ -26,7 +26,7 @@ let sint_typ: form = {
 };
 
 let nat_typ: form = {
-  let explanation = "The `Nat` type classifies natural numbers (integers >= 0).";
+  let explanation = "The `Nat` type classifies natural numbers (integers `>= 0`).";
   {
     id: NatTyp,
     syntactic_form: [typ("Nat")],
@@ -79,7 +79,7 @@ let void_absurd_ex = {
     mk_example(
       "let absurd : Void -> Int =\nfun (v : Void) -> case v end\nin absurd",
     ),
-  message: "An absurd eliminator: a function that takes a `Void` argument and case-analyzes on it with zero rules. The case is vacuously exhaustive because `Void` has no constructors, so the function is well-typed at every return type. It can never actually be called, since no value of type `Void` exists.",
+  message: "An absurd eliminator: a function that takes a `Void` argument and case-analyzes on it with zero rules. The `case` is vacuously exhaustive because `Void` has no constructors, so the function is well-typed at every return type. It can never actually be called, since no value of type `Void` exists.",
 };
 
 let void_typ: form = {

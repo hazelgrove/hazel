@@ -5,6 +5,17 @@ let mk_translation_doc:
 let mk_translation:
   (~globals: Globals.t, ~inject: ExplainThisUpdate.update => 'a, string) =>
   (list(Util.WebUtil.Node.t), ColorSteps.t);
+let example_message_view:
+  (~globals: Globals.t, ~inject: ExplainThisUpdate.update => 'a, string) =>
+  Util.WebUtil.Node.t;
+let example_explanation_view:
+  (
+    ~globals: Globals.t,
+    ~inject: ExplainThisUpdate.update => 'a,
+    ~feedback: list(Util.WebUtil.Node.t),
+    string
+  ) =>
+  Util.WebUtil.Node.t;
 type doc = {
   group: ExplainThisForm.group,
   form: ExplainThisForm.form,

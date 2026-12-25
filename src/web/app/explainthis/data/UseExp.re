@@ -11,7 +11,7 @@ let single = (~typ_id: Id.t, ~body_id: Id.t): Simple.t => {
     ),
   explanation:
     sprintf(
-      "Within the [*body*](%s), number literals and operations use type [*type*](%s) by default. The type provided must be one of Int, SInt, Nat, or Float.",
+      "Within the [*body*](%s), number literals and operations use type [*type*](%s) by default. The type provided must be one of `Int`, `SInt`, `Nat`, or `Float`.",
       body_id |> Id.to_string,
       typ_id |> Id.to_string,
     ),
@@ -19,10 +19,7 @@ let single = (~typ_id: Id.t, ~body_id: Id.t): Simple.t => {
     {
       sub_id: UseExp1,
       term: mk_example("use SInt in 1 + 2"),
-      message: {|
-                The expression 1 + 2 is of type SInt (System Int).
-                The use keyword is used to specify the type of number literals and operations.
-                |},
+      message: "The expression `1 + 2` is of type `SInt` (System Int). The `use` keyword is used to specify the type of number literals and operations.",
     },
   ],
 };

@@ -8,7 +8,7 @@ let poly_id_ex = {
     mk_example(
       "let id : \n poly a -> (a -> a) = \n typfun a -> \n fun x : a -> x \n in id",
     ),
-  message: "The polymorphic identity function. It may be instantiated at any type a, after which the function acts as type (a -> a).",
+  message: "The polymorphic identity function. It may be instantiated at any type `a`, after which the function acts as type `(a -> a)`.",
 };
 
 let tp = tpat("a");

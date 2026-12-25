@@ -24,7 +24,7 @@ let single: Simple.t = {
         mk_example(
           "let m : {\ntype T = Int;\nlet x : T\n} = {\ntype T = Int;\nlet x = 5\n} in m",
         ),
-      message: "A signature with a type alias T for Int used to annotate field x. Note: T appears as a static error in `let x : T` because type declarations in signatures are not yet used during type checking.",
+      message: "A signature with a type alias `T` for `Int` used to annotate field `x`. Note: `T` appears as a static error in `let x : T` because type declarations in signatures are not yet used during type checking.",
     },
   ],
 };

@@ -5,13 +5,13 @@ open ExplainThisForm;
 let test_true_ex = {
   sub_id: TestTrue,
   term: mk_example("test true end"),
-  message: "This is reported as a passing test because the body of the test is true.",
+  message: "This is reported as a passing test because the body of the test is `true`.",
 };
 // TODO are these really the correct messages/explanations; maybe include something about the result being triv
 let test_false_ex = {
   sub_id: TestFalse,
   term: mk_example("test 3 < 1 end"),
-  message: "This is reported as a failing test because the body of the test is 3 < 1 which evaluates to false.",
+  message: "This is reported as a failing test because the body of the test, `3 < 1`, is `false`.",
 };
 let exp_body = exp("e");
 let test_exp_coloring_ids = (~body_id: Id.t): list((Id.t, Id.t)) => [

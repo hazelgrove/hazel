@@ -5,93 +5,89 @@ open Example;
 let let_base_ex = {
   sub_id: Let(Basic),
   term: mk_example("let x = 1 in \nx"),
-  message: "The variable x is bound to 1, so the expression evaluates to 1",
+  message: "The variable `x` is bound to `1`, so the expression evaluates to `1`.",
 };
 let let_wild_ex = {
   sub_id: Let(Wild),
   term: mk_example("let _ = 1 in \n2"),
-  message: "The 1 is thrown away, so the expression evaluates to 2.",
-};
-let let_sint_ex = {
-  sub_id: Let(IntLit),
-  term: mk_example("let 1 = 1 in \n2"),
-  message: "The 1 is thrown away, so the expression evaluates to 2.",
+  message: "The `1` is thrown away, so the expression evaluates to `2`.",
 };
 let let_int_ex = {
   sub_id: Let(IntLit),
   term: mk_example("let 1 = 1 in \n2"),
-  message: "The 1 is thrown away, so the expression evaluates to 2.",
+  message: "The `1` is thrown away, so the expression evaluates to `2`. The pattern does not match every `Int`, so this is marked with an inexhaustive match error.",
 };
+let let_sint_ex = let_int_ex;
 let let_float_ex = {
   sub_id: Let(FloatLit),
   term: mk_example("let 1.1 = 1.1 in \n2"),
-  message: "The 1.1 is thrown away, so the expression evaluates to 2.",
+  message: "The `1.1` is thrown away, so the expression evaluates to `2`. The pattern does not match every `Float`, so this is marked with an inexhaustive match error.",
 };
 let let_bool_ex = {
   sub_id: Let(BoolLit),
   term: mk_example("let true = true in \n2"),
-  message: "The true is thrown away, so the expression evaluates to 2.",
+  message: "The `true` is thrown away, so the expression evaluates to `2`. The pattern does not match every `Bool`, so this is marked with an inexhaustive match error.",
 };
 let let_str_ex = {
   sub_id: Let(StrLit),
   term: mk_example("let \"abc\" = \"abc\" in \n2"),
-  message: "The true is thrown away, so the expression evaluates to 2.",
+  message: "The `\"abc\"` is thrown away, so the expression evaluates to `2`. The pattern does not match every `String`, so this is marked with an inexhaustive match error.",
 };
 let let_triv_ex = {
   sub_id: Let(Triv),
   term: mk_example("let () = () in \n2"),
-  message: "The () is thrown away, so the expression evaluates to 2.",
+  message: "The `()` is thrown away, so the expression evaluates to `2`.",
 };
 let let_listlit_ex = {
   sub_id: Let(ListLit),
   term: mk_example("let [x, y] = [1, 2] in \nx"),
-  message: "The variable x is bound to 1 and the y is bound to 2, so the expression evaluates to 1.",
+  message: "The variable `x` is bound to `1` and `y` is bound to `2`, so the expression evaluates to `1`. The pattern does not match every list, so this is marked with an inexhaustive match error.",
 };
 let let_listnil_ex = {
   sub_id: Let(ListNil),
   term: mk_example("let [] = [] in \n2"),
-  message: "The empty list is thrown away, so the expression evaluates to 2.",
+  message: "The empty list is thrown away, so the expression evaluates to `2`. The pattern does not match every list, so this is marked with an inexhaustive match error.",
 };
 let let_cons_hd_ex = {
   sub_id: Let(ConsHd),
   term: mk_example("let hd::tl = 1::[] in \nhd"),
-  message: "The hd is bound to 1 and the tl is bound to the empty list, so the expression evaluates to 1.",
+  message: "The `hd` is bound to `1` and the `tl` is bound to the empty list, so the expression evaluates to `1`. The pattern does not match the empty list, so this is marked with an inexhaustive match error.",
 };
 let let_cons_snd_ex = {
   sub_id: Let(ConsSnd),
   term: mk_example("let fst::snd::tl = true::false::[] in \nsnd"),
-  message: "The fst is bound to true, the snd is bound to false, and the tl is bound to the empty list, so the expression evaluates to false.",
+  message: "The `fst` is bound to `true`, the `snd` is bound to `false`, and the `tl` is bound to the empty list, so the expression evaluates to `false`. The pattern does not match shorter lists, so this is marked with an inexhaustive match error.",
 };
 let let_var_ex = {
   sub_id: Let(Var),
   term: mk_example("let x = 1 in \nx + 2"),
-  message: "The variable x is bound to 1, so the expression evaluates to 1 + 2, which is 3.",
+  message: "The variable `x` is bound to `1`, so the expression evaluates to `1 + 2`, which is `3`.",
 };
 let let_tuple2_ex = {
   sub_id: Let(Tuple2),
   term: mk_example("let (x, y) = (1, 2) in \nx + y"),
-  message: "The variable x is bound to 1 and the y is bound to 2, so the expression evaluates to 1 + 2, which is 3.",
+  message: "The variable `x` is bound to `1` and `y` is bound to `2`, so the expression evaluates to `1 + 2`, which is `3`.",
 };
 let let_tuple3_ex = {
   sub_id: Let(Tuple3),
   term: mk_example("let (x, y, z) = (1, 2, 3)\nin x + y + z"),
-  message: "The variable x is bound to 1, the y is bound to 2, and the z is bound to 3, so the expression evaluates to 1 + 2 + 3, which is 6.",
+  message: "The variable `x` is bound to `1`, `y` is bound to `2`, and `z` is bound to `3`, so the expression evaluates to `1 + 2 + 3`, which is `6`.",
 };
 let let_ctr_ex = {
   sub_id: Let(Ctr),
   term: mk_example("type T = None + Some(Int)\n in let None = None\nin 2"),
-  message: "The None is thrown away, so the expression evaluates to 2.",
+  message: "The `None` is thrown away, so the expression evaluates to `2`. The pattern does not match other constructors, so this is marked with an inexhaustive match error.",
 };
 let let_conap_ex = {
   sub_id: Let(Ap),
   term:
     mk_example("type T = None + Some(Int)\n in let Some(a) = Some(2)\nin a"),
-  message: "The a is bound to 2, so the expression evaluates to 2.",
+  message: "The `a` is bound to `2`, so the expression evaluates to `2`. The pattern does not match other constructors, so this is marked with an inexhaustive match error.",
 };
 let let_funap_ex = {
   sub_id: Let(Ap),
   term: mk_example("let f(x) = x*2\nin f(3)"),
-  message: "The variable f is bound to a function transforming x to x * 2, so the expression evaluates to 3 * 2 = 6.",
+  message: "The variable `f` is bound to a function transforming `x` to `x * 2`, so the expression evaluates to `3 * 2`, which is `6`.",
 };
 let pat_def_body_let_exp_coloring_ids =
     (
@@ -762,7 +758,7 @@ let let_funap_exp = (~def_id: Id.t, ~x_id: Id.t, ~arg_id: Id.t): form => {
 let let_curried_funap_ex = {
   sub_id: Let(Ap),
   term: mk_example("let add(x)(y) = x + y\nin add(3)(4)"),
-  message: "add takes x and returns a function that takes y, so add(3) is a function adding 3 and add(3)(4) evaluates to 7.",
+  message: "`add` takes `x` and returns a function that takes `y`, so `add(3)` is a function adding `3` and `add(3)(4)` evaluates to `7`.",
 };
 let let_curried_funap_exp =
     (~def_id: Id.t, ~x_id: Id.t, ~arg_ids: list(Id.t)): form => {

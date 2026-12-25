@@ -10,67 +10,66 @@ let basic_fun_ex = {
 let wild_fun_ex = {
   sub_id: Fun(Wild),
   term: mk_example("fun _ -> 3"),
-  message: "When given an argument, the function throws away the supplied argument and always evaluates to 3.",
+  message: "When given an argument, such as `7`, the function throws away the supplied argument and always evaluates to `3`.",
 };
 let intlit_fun_ex = {
   sub_id: Fun(IntLit),
   term: mk_example("fun 1 -> 2"),
-  message: "When given an argument with value 1, the function throws away the supplied argument and always evaluates to 2.",
+  message: "When given the argument `1`, the function throws away the supplied argument and always evaluates to `2`. The pattern does not match every `Int`, so this is marked with an inexhaustive match error.",
 };
 let sintlit_fun_ex = {
+  ...intlit_fun_ex,
   sub_id: Fun(SIntLit),
-  term: mk_example("fun 1 -> 2"),
-  message: "When given an argument with value 1, the function throws away the supplied argument and always evaluates to 2.",
 };
 let floatlit_fun_ex = {
   sub_id: Fun(FloatLit),
   term: mk_example("fun 1.1 -> 2"),
-  message: "When given an argument with value 1.1, the function throws away the supplied argument and always evaluates to 2.",
+  message: "When given the argument `1.1`, the function throws away the supplied argument and always evaluates to `2`. The pattern does not match every `Float`, so this is marked with an inexhaustive match error.",
 };
 let boollit_fun_ex = {
   sub_id: Fun(BoolLit),
   term: mk_example("fun true -> 2"),
-  message: "When given an argument with value true, the function throws away the supplied argument and always evaluates to 2.",
+  message: "When given the argument `true`, the function throws away the supplied argument and always evaluates to `2`. The pattern does not match every `Bool`, so this is marked with an inexhaustive match error.",
 };
 let strlit_fun_ex = {
   sub_id: Fun(StrLit),
   term: mk_example("fun \"abc\" -> 2"),
-  message: "When given an argument with value \"abc\", the function throws away the supplied argument and always evaluates to 2.",
+  message: "When given the argument `\"abc\"`, the function throws away the supplied argument and always evaluates to `2`. The pattern does not match every `String`, so this is marked with an inexhaustive match error.",
 };
 let triv_fun_ex = {
   sub_id: Fun(Triv),
   term: mk_example("fun () -> 2"),
-  message: "When given an argument with the () value, the function throws away the supplied argument and always evaluates to 2.",
+  message: "When given the argument `()`, the function throws away the supplied argument and always evaluates to `2`.",
 };
 let listnil_fun_ex = {
   sub_id: Fun(ListNil),
   term: mk_example("fun [] -> 2"),
-  message: "When given an argument with the empty list value, the function throws away the supplied argument and always evaluates to 2.",
+  message: "When given the argument `[]` (the empty list), the function throws away the supplied argument and always evaluates to `2`. The pattern does not match every list, so this is marked with an inexhaustive match error.",
 };
 let listlit_fun_ex = {
   sub_id: Fun(ListLit),
   term: mk_example("fun [x, y] -> x"),
-  message: "When given an argument that is a list of two elements, the function evaluates to the first element of that list.",
+  message: "When given an argument that is a list of two elements, the function evaluates to the first element of that list. The pattern does not match every list, so this is marked with an inexhaustive match error.",
 };
 let cons_hd_fun_ex = {
   sub_id: Fun(ConsHd),
   term: mk_example("fun hd::tl -> hd"),
-  message: "When given an argument that is a non-empty list, the function evaluates to the head of that list.",
+  message: "When given an argument that is a non-empty list, the function evaluates to the head of that list. The pattern does not match the empty list, so this is marked with an inexhaustive match error.",
 };
 let cons_snd_fun_ex = {
   sub_id: Fun(ConsSnd),
   term: mk_example("fun fst::snd::tl -> snd"),
-  message: "When given an argument that is a list with at least two elements, the function evaluates to the second element of that list.",
+  message: "When given an argument that is a list with at least two elements, the function evaluates to the second element of that list. The pattern does not match shorter lists, so this is marked with an inexhaustive match error.",
 };
 let var_incr_fun_ex = {
   sub_id: Fun(VarIncr),
   term: mk_example("fun x -> x + 1"),
-  message: "When given an integer argument, the function evaluates to the argument plus 1.",
+  message: "When given an integer argument, the function evaluates to the argument plus `1`.",
 };
 let var_and_fun_ex = {
   sub_id: Fun(VarAnd),
   term: mk_example("fun b -> b && true"),
-  message: "When given a boolean argument, the function evaluates to the logical-and of the argument and true, which evaluates to the truth value of the argument.",
+  message: "When given a boolean argument, the function evaluates to the logical-and of the argument and `true`, which evaluates to the truth value of the argument.",
 };
 let tuple2_fun_ex = {
   sub_id: Fun(Tuple2),
@@ -90,12 +89,12 @@ let tuplabel_fun_ex = {
 let ctr_fun_ex = {
   sub_id: Fun(Ctr),
   term: mk_example("fun None -> 1"),
-  message: "When given a None constructor argument, the function evaluates 1.",
+  message: "When given the argument `None`, the function evaluates to `1`. The pattern matches only the constructor `None`, so this is marked with an inexhaustive match error.",
 };
 let ap_fun_ex = {
   sub_id: Fun(Ap),
   term: mk_example("fun Some(a) -> a"),
-  message: "When given a Some constructor argument, the function evaluates to the constructor's argument.",
+  message: "When given a `Some` constructor argument, the function evaluates to the constructor's argument. The pattern does not match other constructors, so this is marked with an inexhaustive match error.",
 };
 // TODO for shared examples, should the feedback be stored separately for each "instance"?
 let pat_body_function_exp_coloring_ids =
@@ -482,7 +481,7 @@ let function_labeled_exp =
     Some((Piece.id(lp'), [pat("x"), labeled_pat(), pat("y")])),
   explanation:
     sprintf(
-      "A function with one [*labeled argument*]. Only labeled arguments that match the [*label*](%s) 'x' are accepted, and are bound to the [*parameter*](%s) 'y' in the function [*body*](%s).",
+      "A function with one *labeled argument*. Only labeled arguments that match the [*label*](%s) `x` are accepted, and are bound to the [*parameter*](%s) `y` in the function [*body*](%s).",
       Id.to_string(label_id),
       Id.to_string(pat_id),
       Id.to_string(body_id),

@@ -14,7 +14,7 @@ let proof_of_typ = (~body_id: Id.t): form => {
   expandable_id: None,
   explanation:
     sprintf(
-      "This type asserts that the [*enclosed boolean*](%s) is in fact true.",
+      "This type asserts that the [*enclosed boolean*](%s) is in fact `true`.",
       Id.to_string(body_id),
     ),
   examples: [],

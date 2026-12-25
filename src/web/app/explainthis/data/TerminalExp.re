@@ -11,7 +11,7 @@ let deferral_exp_ex = {
     mk_example(
       "let plus = fun (x, y) -> x + y in\nlet incr = plus(_, 1) in\nincr(5)",
     ),
-  message: "In the partial application plus(_, 1), the deferral expression marks the first argument, which was not applied until in the full function application incr(5).",
+  message: "In the partial application `plus(_, 1)`, the deferral expression marks the first argument, which was not applied until the full function application `incr(5)`.",
 };
 let deferral_exp: form = {
   id: DeferralExp,

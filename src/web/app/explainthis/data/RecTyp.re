@@ -12,7 +12,7 @@ let rec_typ_coloring_ids =
 let peano_ex = {
   sub_id: RecTyp,
   term: mk_example("type Peano = \n rec P -> Z + S(P) \n in S(S(S(Z)))"),
-  message: "The type of the Peano numbers and the representation of the number 3.",
+  message: "The type of the Peano numbers and the representation of the number `3`.",
 };
 let rec_typ_form = [mk_rec([[space(), tpat, space()]]), typ_arg];
 let rec_typ = (~tpat_id: Id.t, ~tbody_id: Id.t): form => {
