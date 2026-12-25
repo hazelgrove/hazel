@@ -56,9 +56,12 @@ let has_no_probes = (z: Zipper.t): bool =>
   && Id.Map.is_empty(z.refractors.multis.ids);
 
 /* Only at the end of a pass (ProbeFocus.editor_effects): an action that
- * replaces a probe has none for a moment. */
-let maybe_reset_cursor = (z: Zipper.t): Zipper.t =>
-  has_no_probes(z) ? SampleFocusPerform.reset(z) : z;
+ * replaces a probe has none for a moment. Nor while Auto Probe follows the
+ * caret: it is at a definition without lines, and has taken nothing away. */
+let maybe_reset_cursor =
+    (~autoprobe_mode: AutoProbe.t, z: Zipper.t): Zipper.t =>
+  has_no_probes(z) && !AutoProbe.equal(autoprobe_mode, Caret)
+    ? SampleFocusPerform.reset(z) : z;
 
 let rm_multi =
     (~drill: bool=true, ~info_map: Statics.Map.t, id: Id.t, z: Zipper.t)

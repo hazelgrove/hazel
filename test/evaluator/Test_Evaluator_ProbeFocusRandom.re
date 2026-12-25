@@ -766,9 +766,12 @@ let check_step = (s: session, step: step, before: state) => {
       }
     };
 
-  /* Auto Probe can be at a definition with no lines */
+  /* None are left. But Auto Probe that follows the caret can be at a definition
+     with no lines, and takes nothing away. */
   let no_probes =
-    List.is_empty(live_probes) && Id.Map.is_empty(ed.z.refractors.multis.ids);
+    List.is_empty(live_probes)
+    && Id.Map.is_empty(ed.z.refractors.multis.ids)
+    && !Haz3lcore.AutoProbe.equal(s.mode, Caret);
   let was =
     no_probes
       ? {
@@ -877,7 +880,7 @@ let check_step = (s: session, step: step, before: state) => {
         | Unsettled => false
         }
       )
-      || List.is_empty(live_probes)
+      || no_probes
       || mem(probes(before.cell), line)
       && !mem(live_probes, line)
       /* Auto Probe's line may take the place of the probe removed */
@@ -2292,13 +2295,13 @@ let programs = [
   ("a function that another calls", one_calls_another, [0, 28]),
   ("printing", printing, [12, 21]),
   ("a typed partial application", typed_partial, [12, 26]),
-  ("a constructor for a call", constructor, [4, 13]),
+  ("a constructor for a call", constructor, [4, 13, 91003, 93002]),
   ("conditions", conditions, [19, 30]),
   ("a recursive call on its own line", sub_on_its_line, [0, 34]),
   ("a recursion a few hundred deep", deep, [1, 4, 18]),
   ("calls in arguments", arguments, [4, 13, 31]),
   ("a call in one branch", one_branch, [3, 37]),
-  ("applications that are no calls", no_calls, [12, 39]),
+  ("applications that are no calls", no_calls, [12, 39, 80000]),
   ("calls of a type function", type_function, [2, 12]),
 ];
 

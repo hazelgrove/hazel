@@ -64,7 +64,8 @@
  *     and then has no sample at the top level.
  *   - there is no path, and the probe of the line that was clicked is taken away
  *     (in any way in which that would end a pin)
- *   - no probes are left, or the probes are cleared
+ *   - the probes are cleared, or none are left; but not while Auto Probe follows
+ *     the caret, which can be at a definition without lines, as a type's
  * A call is in a run if a sample was taken in it or beneath it, or is its
  * result, or if it is or leads to the pinned call and the run made that; an
  * application that comes to no call, as a constructor's or one whose
@@ -79,8 +80,8 @@
  * THE LIFE OF A PIN (Sample.Focus.pinned)
  *
  * Set by the user: Pin, or Step into. Ends when the user unpins it, clears the
- * focus or takes away the probe of the pinned call, when no probes are left, or
- * when a finished run did not make the pinned call. The run itself says whether
+ * focus or takes away the probe of the pinned call, when no probes are left (as
+ * for a focus), or when a finished run did not make the pinned call. The run itself says whether
  * it did (Sample.mk_pinned), so it does not matter where the probes are: a call
  * without any in it keeps its pin. It does not matter how the probe is taken
  * away (ProbePerform.changing_probes): switched off, hidden, replaced by the
@@ -476,4 +477,4 @@ let editor_effects =
      )
   |> update_auto_lines(~autoprobe_mode, ~syntax, ~info_map, ~dynamics)
   |> settle(~run, ~autoprobe_mode, ~dynamics, ~syntax, ~info_map)
-  |> ProbePerform.maybe_reset_cursor;
+  |> ProbePerform.maybe_reset_cursor(~autoprobe_mode);

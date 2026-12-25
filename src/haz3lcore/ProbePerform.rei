@@ -2,7 +2,7 @@
 let caret_line:
   (~syntax: CachedSyntax.t, ~info_map: Language.Statics.Map.t, Zipper.t) =>
   option(Language.Id.t);
-let maybe_reset_cursor: Zipper.t => Zipper.t;
+let maybe_reset_cursor: (~autoprobe_mode: AutoProbe.t, Zipper.t) => Zipper.t;
 /* Applies a change of the probes that the user makes, or an edit that puts two
    on one line, and ends the pin if that removes the probe of the pinned call.
    The functions below that change probes leave this to their caller; `go` does
