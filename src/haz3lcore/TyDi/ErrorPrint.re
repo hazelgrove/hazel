@@ -65,6 +65,8 @@ module Print = {
     segment |> ZipperBase.MapPiece.of_segment(tagged) |> seg(~holes="?");
   };
 
+  let typ_in = (ctx: Ctx.t, ty: Typ.t): string =>
+    typ_among(Typ.show_vars_in(~ctx, [ty]), ty);
   let typ = (ty: Typ.t): string => typ_among(Typ.show_vars_in([ty]), ty);
 };
 
@@ -139,7 +141,7 @@ let core_mark_string =
   | BadToken(token) => prn("\"%s\" isn't a valid token", token)
   | IsMulti => "Broken expression"
   | CompareFun(ty) =>
-    prn("values of type %s cannot be compared", Print.typ(ty))
+    prn("values of type %s cannot be compared", Print.typ_in(ctx, ty))
   | FreeConstructor(_name) => prn("Constructor is not defined")
   | CtrPatMissingArg(name) =>
     prn("Constructor %s needs an argument in a pattern", name)
@@ -246,27 +248,33 @@ let exp_mark_to_string =
   | BuiltinError(ToLvsMissingLabelsOnTuple(ty)) =>
     prn(
       "All entries in the argument must have labels, but some were not provided: %s",
-      Print.typ(ty),
+      Print.typ_in(ctx, ty),
     )
   | BuiltinError(AtLeast2Arguments) => "Must have 2 or more direct arguments"
   | BuiltinError(Exactly2Arguments) => "Must have exactly 2 direct arguments"
   | BuiltinError(ArgumentMustBeListOfTuples) => "Argument must be a list of labeled tuples"
   | BuiltinError(PivotLabelIsNotString(ty)) =>
-    prn("Pivot column must be a string, but got: %s", Print.typ(ty))
+    prn("Pivot column must be a string, but got: %s", Print.typ_in(ctx, ty))
   | InvalidUseMode({ bad_typ, _ }) =>
     prn(
       "Cannot use type %s for number operators and literals.",
-      Print.typ(bad_typ),
+      Print.typ_in(ctx, bad_typ),
     )
   | BadTrivAp(ty) =>
-    prn("Function argument type \"%s\" inconsistent with ()", Print.typ(ty))
+    prn(
+      "Function argument type \"%s\" inconsistent with ()",
+      Print.typ_in(ctx, ty),
+    )
   | DotOperatorRequiresTuple => "Expected a tuple"
   | ExpectedStringLiteral => "Expected a string literal"
   | TupleExtensionRequiresTuples => "Expected tuples for both arguments"
   | BadOperator(_) => "Invalid operator"
   | BadLivelitModel(_) => "Bad internal livelit model"
   | BadTheorem(typ) =>
-    prn("Theorem pattern is not of the form p : t, got %s", Print.typ(typ))
+    prn(
+      "Theorem pattern is not of the form p : t, got %s",
+      Print.typ_in(ctx, typ),
+    )
   | LabelNotFound(_) => "Label not found"
   | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
@@ -343,13 +351,13 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | BadToken(token) => prn("\"%s\" isn't a valid type token", token)
   | TypWantConstructorFoundAp => "Expected a constructor, found application"
   | TypWantConstructorFoundType(ty) =>
-    prn("Expected a constructor, found type %s", Print.typ(ty))
+    prn("Expected a constructor, found type %s", Print.typ_in(ctx, ty))
   | TypWantTypeFoundAp => "Constructor application must be in sum"
   | TypDuplicateConstructor(name) =>
     prn("Constructor %s already used in this sum", name)
   | TypParseFailure => "Parse failure"
   | TypWantProduct(ty) =>
-    prn("Expected a tuple type, found type %s", Print.typ(ty))
+    prn("Expected a tuple type, found type %s", Print.typ_in(ctx, ty))
   | TypKindMismatch({ expected: Type, actual: Arrow(_) as actual }) =>
     prn(
       "Expected a type, but found a type function of kind %s; apply it to type arguments, e.g. %s",

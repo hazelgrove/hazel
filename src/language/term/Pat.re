@@ -261,6 +261,14 @@ let rec bindings = (dp: t): Binding.s =>
 let bound_vars = (dp: t): list(Var.t) =>
   dp |> bindings |> List.map(~f=(b: Binding.t) => b.name);
 
+/* What a pattern binds, if it is one thing. */
+let only_binding = (dp: t): option(Binding.t) =>
+  switch (bindings(dp)) {
+  | [binding] => Some(binding)
+  | []
+  | [_, _, ..._] => None
+  };
+
 let get_duplicate_bindings = (pat: t) => {
   let bindings = bound_vars(pat);
   List.filter(

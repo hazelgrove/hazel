@@ -583,12 +583,12 @@ type reaches its family by an alias, `Typ.unfold_once` puts the alias there:
 types, messages and the cursor inspector show a payload as the user would
 write it, and not as `(rec Tree -> (abs a -> …))(Int)`.
 
-This is as sound as an alias in any written type. Statics renames an alias
-apart from those it shadows, so its name has one meaning wherever it is in
-scope (a shadowed one is displayed with a tag, `Tree~077`), and substitutes
-its definition in a type that leaves its scope. A module's name has no such
-guarantee: a later module may take it, and an expected type that mentions it
-is then misread. So `M.Tree(Int)` unfolds to the `rec` form.
+This is as sound as an alias in any written type. Statics names each type
+variable by the place that binds it (`TyVar.at`), so its name has one meaning
+wherever it is in scope (a shadowed one is displayed with a tag, `Tree~077`),
+and substitutes its definition in a type that leaves its scope. A module's
+name has no such guarantee: a later module may take it, and an expected type
+that mentions it is then misread. So `M.Tree(Int)` unfolds to the `rec` form.
 
 ### Where this matters
 

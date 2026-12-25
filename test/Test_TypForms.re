@@ -548,14 +548,16 @@ let constructor_tests = [
     `Quick,
     () => {
       let trees = "type T(a) = + E + N(a, T(a)) in type A = T(Int) in type B = A in type R = + Z + S(R) in type Q = R in type P = Q";
-      let payload = (ctr, name) =>
-        switch (Typ.unfold_once(ctx_in(trees), var(name))) {
+      let payload = (ctr, name) => {
+        let ctx = ctx_in(trees);
+        switch (Typ.unfold_once(ctx, Typ.resolve_vars(ctx, var(name)))) {
         | Some({ term: Sum(sm), _ }) =>
           Option.join(ConstructorMap.get_entry(ctr, sm))
           |> Option.value_map(~default="none", ~f=Typ.pretty_print)
         /* Each of these unfolds to its sum. */
         | _ => "no sum"
         };
+      };
       check(string, "a function's use", "(Int, T(Int))", payload("N", "B"));
       /* A name for the type itself is as good as its own: the first is kept. */
       check(string, "a type's", "P", payload("S", "P"));
@@ -567,7 +569,11 @@ let constructor_tests = [
     () => {
       let ctx = ctx_in(aliases);
       let args = (ctr, ana) =>
-        ConstructorStaticsHelpers.instantiation_args_for(ctx, ctr, ana);
+        ConstructorStaticsHelpers.instantiation_args_for(
+          ctx,
+          ctr,
+          Typ.resolve_vars(ctx, ana),
+        );
       let check_args = (what, ctr, ana, expected) => {
         let got = args(ctr, ana);
         check(
