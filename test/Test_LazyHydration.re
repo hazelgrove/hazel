@@ -13,9 +13,7 @@ let zip_len = (sp: Slide.t): int =>
   };
 
 let dormant_count = (m: ScratchMode.Model.t): int =>
-  m.slides
-  |> List.filter(~f=(sp: Slide.t) => sp.dormant)
-  |> List.length;
+  m.slides |> List.filter(~f=(sp: Slide.t) => sp.dormant) |> List.length;
 
 let tests = (
   "LazyHydration",

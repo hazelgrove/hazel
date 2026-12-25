@@ -269,10 +269,19 @@ module Update = {
       (~globals: Globals.t, ~schedule_action, action: t, model: Model.t) => {
     let switch_to = index => {
       let* current = SlideActions.switch_to(index);
-      {...model, current};
+      {
+        ...model,
+        current,
+      };
     };
     let step = by =>
-      switch_to(SlidePath.step_in_folder(~current=model.current, ~by, Model.paths(model)));
+      switch_to(
+        SlidePath.step_in_folder(
+          ~current=model.current,
+          ~by,
+          Model.paths(model),
+        ),
+      );
     switch (action) {
     | Tutorial(TutorialMode.Update.MoveToNextExercise) => step(1)
     | Tutorial(TutorialMode.Update.MoveToPrevExercise) => step(-1)

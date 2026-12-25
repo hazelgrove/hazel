@@ -311,11 +311,7 @@ let share_params_need_text = () => {
          List.mem(drv_names, sp.name, ~equal=String.equal)
        );
   let load = (slides: list(Slide.t)) =>
-    SlideStore.load_slide(
-      ~settings,
-      "doc",
-      List.hd_exn(slides).name,
-    );
+    SlideStore.load_slide(~settings, "doc", List.hd_exn(slides).name);
   let is_drv = (sp: Slide.t) =>
     switch (sp.kind) {
     | Drv(_) => true

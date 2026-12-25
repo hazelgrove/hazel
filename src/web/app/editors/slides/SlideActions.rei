@@ -8,7 +8,8 @@ let add_shared:
   ) =>
   SlideDeck.t;
 /* Open the current URL's share in Scratch, if present. */
-let integrate_share: (~settings: Language.CoreSettings.t, SlideDeck.t) => SlideDeck.t;
+let integrate_share:
+  (~settings: Language.CoreSettings.t, SlideDeck.t) => SlideDeck.t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   | CellAction(CellEditor.Update.t)

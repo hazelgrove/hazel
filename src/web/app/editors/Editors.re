@@ -231,12 +231,7 @@ module Store = {
 
   let load_documentation = (~settings) => {
     let (default_current, default_names) = doc_defaults();
-    SlideStore.load_all(
-      "doc",
-      ~settings,
-      ~default_names,
-      ~default_current,
-    );
+    SlideStore.load_all("doc", ~settings, ~default_names, ~default_current);
   };
 
   let load_config = (~settings) =>

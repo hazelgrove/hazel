@@ -23,7 +23,8 @@ let names = (model: t): list(string) =>
 
 /* The loaded slides of `from` that `model` no longer has, with their chats.
    A slide is known by its chats, as a new one may take its name. */
-let gone_chats = (~from: t, model: t): list((string, AgentModel.Persistent.t)) => {
+let gone_chats =
+    (~from: t, model: t): list((string, AgentModel.Persistent.t)) => {
   let has_chat_of = (agent: AgentModel.Model.t, s: Slide.t) =>
     switch (s.kind) {
     | Code(c) =>
@@ -45,7 +46,8 @@ let gone_chats = (~from: t, model: t): list((string, AgentModel.Persistent.t)) =
 };
 
 /* `model` with these chats, on the slides of these names. */
-let with_chats = (chats: list((string, AgentModel.Persistent.t)), model: t): t => {
+let with_chats =
+    (chats: list((string, AgentModel.Persistent.t)), model: t): t => {
   ...model,
   slides:
     List.map(model.slides, ~f=(s: Slide.t) =>

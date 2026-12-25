@@ -21,8 +21,7 @@ let add_shared =
   let shared = CellEditor.Model.to_string(editor);
   let holds_shared = (sp: Slide.t) => {
     let sp =
-      sp.dormant
-        ? SlideStore.load_slide(~settings, "scratch", sp.name) : sp;
+      sp.dormant ? SlideStore.load_slide(~settings, "scratch", sp.name) : sp;
     switch (sp.kind) {
     | Code({ editor, _ }) =>
       String.equal(CellEditor.Model.to_string(editor), shared)
@@ -112,8 +111,7 @@ let export_current = (model: SlideDeck.t): unit => {
 /* What Share does to the URL's query params for a slide, in order; `None`
    removes one. A derivation slide has no shareable text, so it removes
    both, lest an earlier slide's link be copied as this one's. */
-let share_params =
-    (slide: Slide.t): list((string, option(string))) =>
+let share_params = (slide: Slide.t): list((string, option(string))) =>
   switch (slide.kind) {
   | Code({ editor, _ }) => [
       ("name", Some(slide.name)),
@@ -132,15 +130,10 @@ let encode_current = (model: SlideDeck.t): unit =>
        JsUtil.QueryParams.set_param(name, value)
      );
 
-let key_prefix = (~is_documentation) =>
-  is_documentation ? "doc" : "scratch";
+let key_prefix = (~is_documentation) => is_documentation ? "doc" : "scratch";
 
 let rec prompt_slide_name =
-        (
-          ~error: option(string)=?,
-          ~is_free: string => bool,
-          default: string,
-        )
+        (~error: option(string)=?, ~is_free: string => bool, default: string)
         : Option.t(string) => {
   let new_name =
     JsUtil.prompt(
@@ -228,7 +221,9 @@ let update =
     ) => {
   let add = kind => {
     WorkerClient.cancel();
-    return(add_new_slide(~kind, ~settings=settings.core, ~is_documentation, model));
+    return(
+      add_new_slide(~kind, ~settings=settings.core, ~is_documentation, model),
+    );
   };
   switch (action) {
   | AgentAction(a) =>
@@ -240,10 +235,17 @@ let update =
       let (new_agent, updated_editor) =
         Agent.Update.update(a, agent, editor, settings, schedule_agent);
       let* new_ed = updated_editor;
-      SlideDeck.replace_current(model, {
-        ...slide,
-        kind: Code({editor: new_ed, agent: new_agent}),
-      });
+      SlideDeck.replace_current(
+        model,
+        {
+          ...slide,
+          kind:
+            Code({
+              editor: new_ed,
+              agent: new_agent,
+            }),
+        },
+      );
     | Drv(_) => model |> return_quiet
     };
   | CellAction(a) =>
@@ -252,10 +254,17 @@ let update =
     | Code({ editor, agent }) =>
       let* new_ed =
         CellEditor.Update.update(~settings, ~mode=Editable, a, editor);
-      SlideDeck.replace_current(model, {
-        ...slide,
-        kind: Code({editor: new_ed, agent}),
-      });
+      SlideDeck.replace_current(
+        model,
+        {
+          ...slide,
+          kind:
+            Code({
+              editor: new_ed,
+              agent,
+            }),
+        },
+      );
     | Drv(_) => model |> return_quiet
     };
   | DrvAction(a) =>
@@ -270,7 +279,13 @@ let update =
           a,
           m,
         );
-      SlideDeck.replace_current(model, {...slide, kind: Drv(new_m)});
+      SlideDeck.replace_current(
+        model,
+        {
+          ...slide,
+          kind: Drv(new_m),
+        },
+      );
     | Code(_) => model |> return_quiet
     };
   | RefreshStatics =>
@@ -305,7 +320,15 @@ let update =
     switch (new_name) {
     | None => model |> return_quiet
     | Some(name) =>
-      return(SlideDeck.replace_current(model, {...current, name}))
+      return(
+        SlideDeck.replace_current(
+          model,
+          {
+            ...current,
+            name,
+          },
+        ),
+      )
     };
   | DeleteSlide =>
     let confirmed =
@@ -324,7 +347,10 @@ let update =
               ~kind=NewCode,
               ~settings=settings.core,
               ~is_documentation,
-              {...model, slides: []},
+              {
+                ...model,
+                slides: [],
+              },
             )
           : SlideStore.hydrate_current(
               ~settings=settings.core,
@@ -350,7 +376,19 @@ let update =
         } else {
           Slide.blank_editor();
         };
-      return(SlideDeck.replace_current(model, {...slide, kind: Code({editor, agent})}));
+      return(
+        SlideDeck.replace_current(
+          model,
+          {
+            ...slide,
+            kind:
+              Code({
+                editor,
+                agent,
+              }),
+          },
+        ),
+      );
     | Drv(_) =>
       WorkerClient.cancel();
       let replacement =
@@ -360,8 +398,7 @@ let update =
         ) {
         | Some(spec) =>
           Slide.mk_drv(~settings=settings.core, slide.name, spec)
-        | None =>
-          Slide.blank_drv(~settings=settings.core, slide.name)
+        | None => Slide.blank_drv(~settings=settings.core, slide.name)
         };
       return(SlideDeck.replace_current(model, replacement));
     };
@@ -385,10 +422,19 @@ let update =
           |> CellEditor.Model.persistent_of_sexp
           |> CellEditor.Model.unpersist(~settings=settings.core);
 
-        return(SlideDeck.replace_current(model, {
-          ...slide,
-          kind: Code({editor: new_data, agent}),
-        }));
+        return(
+          SlideDeck.replace_current(
+            model,
+            {
+              ...slide,
+              kind:
+                Code({
+                  editor: new_data,
+                  agent,
+                }),
+            },
+          ),
+        );
       | Drv(_) => model |> return_quiet
       };
     };
@@ -418,8 +464,7 @@ let calculate =
        debounce itself; consuming it here too would swallow force_on_next
        before RefreshStatics reaches the derivation. */
     let statics_mode =
-      CodeWithStatics.StaticsDebounce.consume(
-        ~is_edited, ~schedule_refresh=() =>
+      CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh=() =>
         schedule_action(RefreshStatics)
       );
     let requests = EvalRequest.mk();
@@ -436,7 +481,17 @@ let calculate =
     let dispatch = (_key, action) =>
       schedule_action(CellAction(ResultAction(action)));
     EvalRequest.send(requests, ~pos_of_key=Fn.id, ~dispatch);
-    SlideDeck.replace_current(model, {...slide, kind: Code({editor: new_ed, agent})});
+    SlideDeck.replace_current(
+      model,
+      {
+        ...slide,
+        kind:
+          Code({
+            editor: new_ed,
+            agent,
+          }),
+      },
+    );
   | Drv(m) =>
     let new_m =
       DerivationExerciseMode.Update.calculate(
@@ -446,6 +501,12 @@ let calculate =
         ~schedule_action=a => schedule_action(DrvAction(a)),
         m,
       );
-    SlideDeck.replace_current(model, {...slide, kind: Drv(new_m)});
+    SlideDeck.replace_current(
+      model,
+      {
+        ...slide,
+        kind: Drv(new_m),
+      },
+    );
   };
 };

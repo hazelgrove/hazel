@@ -516,7 +516,10 @@ module Update = {
       |> return;
     | (_, SwitchExercise(n)) =>
       let* current = SlideActions.switch_to(n);
-      {...model, current};
+      {
+        ...model,
+        current,
+      };
     | (_, ExportModule) =>
       Store.save(model);
       export_exercise_module(model);
