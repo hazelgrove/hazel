@@ -638,6 +638,7 @@ let tests = [
               ancestors: [],
               marks: [IsMulti],
               dot_labels: [],
+              labels_to_apply: [],
             });
           check(
             string,
