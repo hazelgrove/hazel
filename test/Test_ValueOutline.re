@@ -259,7 +259,9 @@ let test_chunk = () => {
 /* One item too wide for a row, wherever it is, leaves every item a row of its
    own. So a chunk that is packed has no such item. */
 let test_chunk_of_mixed_list = () => {
-  let zeros = n => List.init(n, ~f=_ => "0");
+  open Language.IdTagged.FreshGrammar.Exp;
+  let zeros = n => List.init(n, ~f=_ => int(0));
+  /* The value itself: to read and check a text this long takes seconds. */
   let rows_of = (~width, items) =>
     show(
       ~width,
@@ -268,15 +270,13 @@ let test_chunk_of_mixed_list = () => {
         opened: [(path([step(Tuple, ~name="xs")], ~part=List), true)],
         shown: [],
       },
-      value(
-        sprintf(
-          "^^probe((xs = [%s], y = 1))",
-          String.concat(~sep=", ", items),
-        ),
-      ),
+      tuple_entries([
+        labeled("xs", list_lit(items)),
+        labeled("y", int(1)),
+      ]),
     )
     |> List.length;
-  let mixed = zeros(405) @ ["(1, 2)"] @ zeros(44);
+  let mixed = zeros(405) @ [tuple([int(1), int(2)])] @ zeros(44);
   check(int, "within the chunk: ten items", 6, rows_of(~width=230, mixed));
   check(
     int,
