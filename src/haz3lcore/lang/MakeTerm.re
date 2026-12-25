@@ -424,19 +424,27 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
          unwrap the TypTuple back to a `Prod` so the payload is a regular
          tuple type, with its labeled entries. A payload defers nothing, so
          a `_` in it is an invalid type again. */
-      let u =
-        TypDeferral.map_slots(u, ~f=slot =>
-          if (TypDeferral.is_deferral(slot)) {
-            let slot: Typ.t = {
-              ...slot,
-              term: Unknown(Hole(Invalid(Token.wild))),
-            };
-            map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
-            slot;
-          } else {
-            slot;
-          }
-        );
+      let rec undefer_slot = (slot: Typ.t): Typ.t =>
+        switch (slot.term) {
+        | Deferral =>
+          let slot: Typ.t = {
+            ...slot,
+            term: Unknown(Hole(Invalid(Token.wild))),
+          };
+          map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
+          slot;
+        | Projector(pr, inner) =>
+          let inner = undefer_slot(inner);
+          let slot: Typ.t = {
+            ...slot,
+            term: Projector(pr, inner),
+          };
+          map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
+          slot;
+        /* Only a deferral (possibly folded) is reverted in a constructor payload. */
+        | _ => slot
+        };
+      let u = TypDeferral.map_slots(u, ~f=undefer_slot);
       let payload: Typ.t =
         switch (TypDeferral.group(u)) {
         | Some(ts) => {
@@ -688,21 +696,29 @@ let typ_args = (arg: Typ.t): Typ.t =>
 
 /* The argument of `T(…)`, with each slot written `_` deferred. A `_` is read
    before what it stands in, as the invalid type it is anywhere else. */
-let typ_param_args = (arg: Typ.t): Typ.t =>
-  typ_args(arg)
-  |> TypDeferral.map_slots(~f=slot =>
-       switch (slot.term) {
-       | Unknown(Hole(Invalid(t))) when Token.is_wild(t) =>
-         let slot: Typ.t = {
-           ...slot,
-           term: Deferral,
-         };
-         map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
-         slot;
-       /* Only a `_` by itself is deferred: see TypDeferral.is_deferral. */
-       | _ => slot
-       }
-     );
+let typ_param_args = (arg: Typ.t): Typ.t => {
+  let rec defer_slot = (slot: Typ.t): Typ.t =>
+    switch (slot.term) {
+    | Unknown(Hole(Invalid(t))) when Token.is_wild(t) =>
+      let slot: Typ.t = {
+        ...slot,
+        term: Deferral,
+      };
+      map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
+      slot;
+    | Projector(pr, inner) =>
+      let inner = defer_slot(inner);
+      let slot: Typ.t = {
+        ...slot,
+        term: Projector(pr, inner),
+      };
+      map := TermMap.set_all(IdTagged.ids(slot), Typ(slot), map^);
+      slot;
+    /* Only a `_` by itself (possibly folded) is deferred: see TypDeferral.is_deferral. */
+    | _ => slot
+    };
+  typ_args(arg) |> TypDeferral.map_slots(~f=defer_slot);
+};
 
 let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
   switch (s) {

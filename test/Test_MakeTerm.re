@@ -944,5 +944,39 @@ x",
           );
         },
       ),
+      test_case(
+        "Folded deferred type argument parses without errors",
+        `Quick,
+        () => {
+          let check_no_errors = (src: string) => {
+            let term = parse_exp(src);
+            let (info_map, _) =
+              Language.Statics.mk(
+                Language.CoreSettings.on,
+                Language.Builtins.ctx_init(Some(Int)),
+                term,
+              );
+            let errors =
+              Language.Id.Map.fold(
+                info_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+                Language.Info.is_error(info)
+                  ? [Language.Cls.show(Language.Info.cls_of(info)), ...acc]
+                  : acc
+              );
+            check(
+              Alcotest.list(Alcotest.string),
+              src ++ " has no static errors",
+              [],
+              errors,
+            );
+          };
+          check_no_errors(
+            "type Pair(a, b) = (a, b) in type Partial = Pair(Int, ^^fold(_)) in let x : Partial(Bool) = (1, true) in x",
+          );
+          check_no_errors(
+            "type Pair(a, b) = (a, b) in type Partial = Pair(^^fold(_), _) in let x : Partial(Int, Bool) = (1, true) in x",
+          );
+        },
+      ),
     ],
   );
