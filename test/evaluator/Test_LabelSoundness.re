@@ -2369,15 +2369,25 @@ let list_arms: Gen.t((list(string), string, string)) = {
    finished and is not. These laws are costly and there are many, so an ordinary
    run tries a twentieth of the programs, too few to ask that of; the nightly
    run multiplies them (QCHECK_LONG), and is asked. */
-let law = (name, ~count, ~enough, ~print, gen, verdict) => {
+let law =
+    (
+      ~speed_level=`Quick,
+      ~tries=?,
+      name,
+      ~count,
+      ~enough,
+      ~print,
+      gen,
+      verdict,
+    ) => {
   let tried = ref(0);
   let checked = ref(0);
   let (name, speed, run) =
     QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
+      ~speed_level,
       QCheck.Test.make(
         ~name,
-        ~count=max(8, count / 20),
+        ~count=Option.value(tries, ~default=max(8, count / 20)),
         QCheck.make(~print, gen),
         input => {
           tried := tried^ + 1;
@@ -2770,7 +2780,18 @@ let tests = (
       filling(src)
     ),
     law(
+      ~tries=6,
       "Nor what those in a sum type are filled with, which its values may not show",
+      ~count=400,
+      ~enough=100,
+      ~print=snd,
+      sums_with_hole,
+      ((one_hole, src)) =>
+      filling(~one_hole, src)
+    ),
+    law(
+      ~speed_level=`Slow,
+      "Nor what those in a sum type are filled with, which its values may not show, more",
       ~count=400,
       ~enough=100,
       ~print=snd,
