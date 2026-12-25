@@ -2724,6 +2724,120 @@ let members_left_out = [
   ),
 ];
 
+/* --- What an edit leaves waiting --- */
+
+/* Definitions one after another, a number or a module, whose parts read earlier
+   ones. The first is the number that is edited. */
+module Waiting = {
+  type def = {
+    is_module: bool,
+    source: string,
+    /* What it reads, by place. */
+    reads: list(int),
+  };
+  let name = Printf.sprintf("d%d");
+
+  let program: QCheck.Gen.t(list(def)) = {
+    open QCheck.Gen;
+    /* A number, or an earlier definition's. No literal is the edited one. */
+    let part = (defs: list(def)) => {
+      let* i = int_bound(List.length(defs) + 1);
+      switch (List.nth(defs, i)) {
+      | None => return((string_of_int(100 + i), []))
+      | Some({ is_module, _ }) =>
+        let+ member = oneof_list(["a", "b"]);
+        (is_module ? name(i) ++ "." ++ member : name(i), [i]);
+      };
+    };
+    let def = defs => {
+      let* (a, read) = part(defs);
+      let* (b, read') = part(defs);
+      let+ (is_module, source) =
+        oneof_list([
+          (false, a ++ " + " ++ b),
+          (true, Printf.sprintf("{ let a = %s; let b = a }", a)),
+          (
+            true,
+            Printf.sprintf(
+              "{ type T = Int; let a : T = %s; let i = { let a = a }; let b = i.a + %s }",
+              a,
+              b,
+            ),
+          ),
+        ]);
+      let mentions = read =>
+        List.for_all(read, ~f=i =>
+          String.is_substring(source, ~substring=name(i))
+        );
+      {
+        is_module,
+        source,
+        reads: List.concat(List.filter([read, read'], ~f=mentions)),
+      };
+    };
+    let edited = {
+      is_module: false,
+      source: "2",
+      reads: [],
+    };
+    let* n = int_range(1, 6);
+    List.fold(List.init(n, ~f=Fn.id), ~init=return([edited]), ~f=(defs, _) =>
+      defs >>= (defs => def(defs) >|= (d => defs @ [d]))
+    );
+  };
+
+  let source_of = defs =>
+    String.concat(
+      List.mapi(defs, ~f=(i, { source, _ }) =>
+        Printf.sprintf("let %s = %s in ", name(i), source)
+      ),
+    )
+    ++ name(0);
+
+  /* The places of the definitions that have to run again. */
+  let run_again = (defs: list(def)): list(int) =>
+    List.foldi(defs, ~init=[], ~f=(i, again, { reads, _ }) =>
+      i == 0 || List.exists(reads, ~f=List.mem(again, ~equal=Int.equal))
+        ? [i, ...again] : again
+    )
+    |> List.rev;
+
+  let law =
+    QuickAndSlow.law(
+      ~quick=10,
+      ~count=500,
+      "what an edit leaves waiting is what reads it, a module like a number",
+      QCheck.make(~print=source_of, program),
+      defs => {
+        let before = parse_exp(source_of(defs));
+        let (_, _, prev) = eval_incr(before);
+        let after = replace_int_lit(~from=2, ~to_=7, before);
+        let (info_map, _) = statics_and_elab(after);
+        let waiting =
+          EvalWorklist.remove_streamed_ids(
+            {
+              completed: reuse_plan(~prev, after),
+              current: None,
+            },
+            EvalWorklist.pending_ids(info_map),
+          );
+        let found =
+          List.filter(List.init(List.length(defs), ~f=Fn.id), ~f=i =>
+            List.mem(
+              waiting,
+              Exp.rep_id(nth_top_level_rhs(i, after)),
+              ~equal=Id.equal,
+            )
+          );
+        List.equal(Int.equal, found, run_again(defs))
+        || QCheck.Test.fail_reportf(
+             "waiting: %s",
+             String.concat(~sep=" ", List.map(found, ~f=name)),
+           );
+      },
+    );
+};
+
 let tests = (
   "Evaluator.Incremental",
   module_annotation_edits
@@ -3088,5 +3202,6 @@ let tests = (
       check_added_probe({|select_labels((x=^^probe(1+1), y=2))|}),
     ),
   ]
-  @ members_left_out,
+  @ members_left_out
+  @ Waiting.law,
 );
