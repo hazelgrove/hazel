@@ -3632,6 +3632,15 @@ let strip_open_parens = (~depth: int, pieces: Segment.t): Segment.t => {
 let hole_operator_tests = (
   "ExpToSegment.HoleOperators",
   [
+    reads_back_test("debug (x in 1", "debug (x in 1"),
+    test_case("A missing type operand prints stably", `Quick, () => {
+      let reprint = text =>
+        Option.value_exn(Parser.to_term(text, ~root=Exp))
+        |> exp_to_segment
+        |> Printer.of_segment(~holes="?");
+      let once = reprint("let x : !!! () = 1 in 1");
+      check(string, "second print", once, reprint(once));
+    }),
     /* Two operators side by side do not read as one. */
     reads_back_test("1 !: -2", "1 !: - 2"),
     reads_back_test("1 !: x", "1 !: x"),
@@ -3722,6 +3731,151 @@ let hole_operator_tests = (
               List.length(printed^),
             );
           },
+        );
+      },
+    ),
+  ],
+);
+
+/* An incomplete program prints as typed, without holes or space for the
+   delimiters it lacks, and on one line or several it reads back as the same
+   term: line breaks tell which operand a missing delimiter comes before. */
+let incomplete_layout_tests = (
+  "ExpToSegment.IncompleteLayout",
+  List.map(
+    [
+      "let y",
+      "let y = 1",
+      "let y = 1\n2",
+      "let x in 2",
+      "(let y)",
+      "f(let y = 1)",
+      "if 1",
+      "if 1 then 2",
+      "if 1 else 2",
+      "if true\n1",
+      "if 1 then 2\n3",
+      "if 1 then let x = 2 in x",
+      "let y = if 1 then 2",
+      "fun x",
+      "fun x -> if 1 then 2",
+      "type T",
+      "type t = Int",
+      "type T = Int\n1",
+      "1, 2)",
+      "[1 + (2, 3",
+      "(1\n2",
+      "case 1 | x => 2\n3",
+      "test 1\n2",
+      "1:(a > b, c",
+      "let x = 1 i 2",
+      "let y = 1\n\n+ 2",
+      "if 1 then 2\n\n+ 3",
+      "let y = 1\n\n(2)",
+      "let y = 1\n\ni",
+      "if true then 1\n\ne",
+      "{ let _; let y }",
+    ],
+    ~f=text =>
+    test_case(
+      text,
+      `Quick,
+      () => {
+        let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+        let print_without_grout =
+          Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);
+        let term = read(text);
+        let eq =
+          Equality.(
+            equality({
+              ...syntactic_settings,
+              ignore_parens: true,
+            })
+          );
+        List.iter(
+          [true, false],
+          ~f=inline => {
+            let seg =
+              ExpToSegment.exp_to_segment(
+                ~settings=ExpToSegment.Settings.editable(~inline),
+                term,
+              );
+            let printed = print_seg(seg);
+            if (inline) {
+              /* the hole between two pieces prints as a space otherwise */
+              check(
+                string,
+                "on one line",
+                text,
+                print_without_grout(seg),
+              );
+            };
+            check(
+              bool,
+              "reads back: " ++ printed,
+              true,
+              eq.exp(term, read(printed)),
+            );
+          },
+        );
+      },
+    )
+  )
+  @ [
+    /* ProjectorInfo prints unknown types as `?` tiles. */
+    test_case(
+      "A `?` is printed where it was typed only",
+      `Quick,
+      () => {
+        let settings = {
+          ...ExpToSegment.Settings.editable(~inline=true),
+          show_unknown_as_hole: false,
+        };
+        List.iter(
+          ["type T", "type T in 2", "type T = ?", "type T = ? in 2"], ~f=text =>
+          check(
+            string,
+            text,
+            text,
+            print_seg(
+              ExpToSegment.exp_to_segment(
+                ~settings,
+                Option.value_exn(Parser.to_term(text, ~root=Exp)),
+              ),
+            ),
+          )
+        );
+      },
+    ),
+    test_case(
+      "A long program after an incomplete form",
+      `Quick,
+      () => {
+        let seg =
+          Option.value_exn(Parser.to_segment("let y = 1", ~root=Exp));
+        let term =
+          MakeTerm.from_zip_for_sem(Zipper.unzip(seg), ~root=Exp).term;
+        let (before, after) = term.annotation.secondary;
+        let spaces =
+          List.init(50_000, ~f=_ =>
+            Language.Secondary.{
+              id: Id.mk(),
+              content: Whitespace(" "),
+            }
+          );
+        let term = {
+          ...term,
+          annotation: {
+            ...term.annotation,
+            secondary: (before, after @ spaces),
+          },
+        };
+        let printed = exp_to_segment_roundtrip(term);
+        check(
+          int,
+          "every space is printed, after the one tile",
+          List.length(seg) + 50_000,
+          List.length(printed),
         );
       },
     ),
@@ -4625,6 +4779,7 @@ let float_text_tests = (
 
 let all = [
   hole_operator_tests,
+  incomplete_layout_tests,
   float_text_tests,
   operator_hole_operand_tests,
   renamed_binder_tests,
