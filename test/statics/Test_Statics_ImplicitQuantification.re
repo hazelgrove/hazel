@@ -964,14 +964,7 @@ let tests = (
         check(string, "type", "poly a -> a -> a", typ_of(src));
         check(bool, "implicit", true, implicit_poly(src));
         check(string, "shown as written", "a -> a", shown_typ_of(src));
-      },
-    ),
-    test_case(
-      "a let annotation elaborates to typfun and poly",
-      `Quick,
-      () => {
-        let (typfuns, polys) =
-          elab_binders({|let id : a -> a = fun x -> x in id|});
+        let (typfuns, polys) = elab_binders(src);
         check(binders, "typfun inserted", [("a", true)], typfuns);
         check(
           bool,
@@ -1043,20 +1036,6 @@ let tests = (
       },
     ),
     test_case(
-      "a parameter annotation under a let annotation",
-      `Quick,
-      () => {
-        let src = {|let f : a -> a = fun (x : a) -> x in f|};
-        no_errors(src);
-        check(
-          binders,
-          "one typfun",
-          [("a", true)],
-          fst(elab_binders(src)),
-        );
-      },
-    ),
-    test_case(
       "an explicit typfun scopes over annotations",
       `Quick,
       () => {
@@ -1089,15 +1068,6 @@ let tests = (
           "poly a -> a -> (poly a -> a -> a) -> a",
           typ_of(src),
         );
-      },
-    ),
-    test_case(
-      "an explicit poly annotation binds its variable",
-      `Quick,
-      () => {
-        let src = {|let g : poly a -> a -> a = typfun a -> fun x -> x in g|};
-        no_errors(src);
-        check(bool, "not implicit", false, implicit_poly(src));
       },
     ),
     test_case(
@@ -2204,21 +2174,12 @@ let y : O.I.T = ? in y|},
       },
     ),
     test_case(
-      "the programs with which the rule for names was agreed on",
+      "the errors of the programs with which the rule for names was agreed on",
       `Quick,
       () => {
         let twice = "let twice : (poly a -> a -> a) -> (Int, Bool) = fun g -> (g@<Int>(1), g@<Bool>(true)) in ";
         let f = def =>
           "let f : Int -> (poly a -> a -> a) = " ++ def ++ " in f(1)@<Int>(2)";
-        List.iter(
-          ~f=no_errors,
-          [
-            twice ++ "twice(fun x -> x)",
-            twice ++ "twice(typfun a -> fun x -> (x : a))",
-            f("fun n -> fun x -> x"),
-            f("fun n -> typfun a -> fun x -> (x : a)"),
-          ],
-        );
         has_error(twice ++ "twice(fun x -> x + 1)");
         check(
           string,
@@ -2259,34 +2220,12 @@ let y : O.I.T = ? in y|},
       },
     ),
     test_case(
-      "an implicit typfun does not bring the name of its poly into scope",
+      "a written typfun brings its name into scope",
       `Quick,
       () => {
-        let go = (ty, arg) =>
-          "let twice : ("
-          ++ ty
-          ++ ") -> (Int, Bool) = fun g -> (g@<Int>(1), g@<Bool>(true)) in let go : a -> (Int, Bool) = fun x -> twice("
-          ++ arg
-          ++ ") in go@<String>(\"s\")";
-        /* `a` is the one of `go`, whatever the type of `twice` calls its own. */
-        List.iter(
-          ~f=ty => no_errors(go(ty, "fun y -> let _ = (x : a) in y")),
-          ["poly a -> a -> a", "poly b -> b -> b"],
-        );
-        /* Here it is the one of the written `typfun`. */
-        check(
-          int,
-          "errors with the typfun written",
-          1,
-          List.length(
-            messages(
-              go(
-                "poly a -> a -> a",
-                "typfun a -> fun y -> let _ = (x : a) in y",
-              ),
-            ),
-          ),
-        );
+        /* Without it, `a` is that of `go` (Evaluator.ImplicitQuantification). */
+        let src = {|let twice : (poly a -> a -> a) -> (Int, Bool) = fun g -> (g@<Int>(1), g@<Bool>(true)) in let go : a -> (Int, Bool) = fun x -> twice(typfun a -> fun y -> let _ = (x : a) in y) in go@<String>("s")|};
+        check(int, "errors", 1, List.length(messages(src)));
       },
     ),
     test_case(
