@@ -42,12 +42,24 @@ type ok_typ =
       unnormalized: Typ.t,
       whnormalized: Typ.t,
     })
+  | Kind(TypKind.t)
   | Type(Typ.t)
+  /* a type function (arrow kind), where one is allowed */
+  | TypeFunction(Typ.t, TypKind.t)
+  | Default /* show just the class label, no extra message body */
   | TypeUnderdetermined(underdetermined_typ);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type ok_tpat =
   | Empty
-  | Var(string);
+  | Default /* show just the class label, no extra message body */
+  | TypeAlias({
+      name: string,
+      kind: TypKind.t,
+    })
+  | TypeParameter({
+      name: string,
+      kind: TypKind.t,
+    });
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Exp(exp)
