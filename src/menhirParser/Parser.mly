@@ -242,36 +242,6 @@ let bin_exp e1 op e2 =
   | FloatOp _ | StringOp _ | BoolOp _ | PolyOp _ ->
       BinExp (left_exp e1, op, e2)
 
-(* Whether an expression holds what goes on with a type before it and would
-   read as another form there: brackets or braces (whose children take type or
-   signature sorts), `abs`/`poly`/`rec` (type binder keywords), base types,
-   or `-`. *)
-let rec goes_on_with_typ = function
-  | ParenExp _ | TupleExp _ | ListExp _ | Module _ | ApExp (_, _)
-  | UnOp (Int Minus, _) -> true
-  | Var name ->
-      List.mem ~equal:String.equal ["abs"; "poly"; "rec"] name
-  | Constructor (name, _) ->
-      List.mem ~equal:String.equal
-        ["Int"; "SInt"; "Nat"; "Float"; "Bool"; "String"; "Void"; "Unknown";
-         "Internal"]
-        name
-  | TupleExtension (e1, e2) | Dot (e1, e2) | BinHole (e1, e2)
-  | TupLabel (e1, e2) ->
-      goes_on_with_typ e1 || goes_on_with_typ e2
-  | BinExp (e, _, _) | Cons (e, _) | ListConcat (e, _)
-  | PipelineExp (e, _) | Seq (e, _) | Asc (e, _) | TypAp (e, _)
-  | IndicationExp e ->
-      goes_on_with_typ e
-  | UnOp (Bool Not, _)
-  | InvalidExp _ | Let (_, _, _) | Theorem (_, _, _) | Use (_, _)
-  | TyAlias (_, _, _) | ModuleExp (_, _, _) | Filter (_, _, _)
-  | If (_, _, _) | Fun (_, _, _) | ForallExp (_, _) | FixF (_, _)
-  | TypFun (_, _) | Atom _ | LivelitName _
-  | ProofObject _ | CaseExp (_, _) | Label _ | ExplicitNonlabel | EmptyHole
-  | BuiltinFun _ | Undefined | Test _ | HintedTest (_, _) | Deferral
-  | DynamicErrorHole (_, _) -> false
-
 (* Whether a bare ascription ends one of the operands of a chain of `⧖`. *)
 let rec has_open_asc e =
   match e, exp_end e with
@@ -280,11 +250,9 @@ let rec has_open_asc e =
   | _, (BodyAfterIn | InvalidOperand | OtherExp) -> false
 
 (* Expressions around a `⧖`. After a bare ascription the editor reads what
-   follows as a type, `1 : Int ⧖ y`. Only at the start of a program does loading
-   mold Menhir's reading, an expression, so again. *)
-let hole_exp ~at_start e1 e2 =
-  if has_open_asc e1 && ((not at_start) || goes_on_with_typ e2) then give_up ()
-  else BinHole (e1, e2)
+   follows as a type, `1 : Int ⧖ y`. *)
+let hole_exp e1 e2 =
+  if has_open_asc e1 then give_up () else BinHole (e1, e2)
 
 (* The entries of a list or tuple. A body after `in` takes in the comma after
    it: `[let x = 1 in x, 2]` holds one element. *)
@@ -560,7 +528,7 @@ program:
 
 binExp:
     | e1 = exp; b = binOp; e2 = exp { bin_exp e1 b e2 }
-    | e1 = exp; CONCAVE_HOLE; e2 = exp { hole_exp ~at_start:($startofs = 0) e1 e2 }
+    | e1 = exp; CONCAVE_HOLE; e2 = exp { hole_exp e1 e2 }
 
 /* Identifiers in expression, pattern, and expression/pattern-label positions:
    type-position-only keywords (`abs`, `poly`, `rec`) lex as their own tokens
