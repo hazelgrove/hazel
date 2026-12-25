@@ -877,6 +877,11 @@ let renamed_type_name_tests = (
 /* Fast typing (faster than the 225ms statics debounce): edits run calculate
    with StaticsMode.Defer (old statics), then RefreshStatics runs calculate
    with is_edited=false and StaticsMode.Force (new statics). */
+type step =
+  | Statics_arrive
+  | Undo
+  | Do(list(Action.t));
+
 let fast_typing_tests = {
   open Web;
   let core_settings = {
@@ -929,75 +934,175 @@ let fast_typing_tests = {
      the caret and the suggestion come out the same, and are drawn. */
   let when_statics_arrive_does_not_matter = {
     let typed = s =>
-      Some(
+      Do(
         List.map(String.to_list(s), ~f=c =>
           Action.Insert(String.of_char(c))
         ),
       );
-    let statics_arrive = None;
+    let act = a => Do([a]);
     /* Mostly the start of a name, where there is something to complete. */
     let steps =
-      [statics_arrive, Some([Action.Unselect(None)])]
+      [Statics_arrive, Undo, act(Unselect(None))]
       @ List.map(["g", "ge", " ge", " Ge", ".ea", " + ", "("], ~f=typed)
       @ List.concat_map([Util.Direction.Left, Right], ~f=dir =>
           [
-            Some([Action.Move(Local(dir, ByChar))]),
-            Some([Action.Destruct(Local(dir, ByChar))]),
+            act(Move(Local(dir, ByChar))),
+            act(Destruct(Local(dir, ByChar))),
           ]
         );
     let show =
       fun
-      | None => "statics arrive"
-      | Some(actions) =>
+      | Statics_arrive => "statics arrive"
+      | Undo => "undo"
+      | Do(actions) =>
         String.concat(~sep=" ", List.map(actions, ~f=Action.show));
-    let run = (~at_once, (program, n, steps)) => {
-      let perform = (m, action) =>
-        switch (step(~statics_mode=Defer, Perform(action), m)) {
-        | m => at_once ? refresh_statics(m) : m
-        /* Such as a move past the end. */
-        | exception (Action.Failure.Exception(_)) => m
-        };
-      let m =
-        List.fold(
-          [typed(String.prefix(program, n)), ...steps], ~init=mk_cws(), ~f=m =>
-          fun
-          | None => refresh_statics(m)
-          | Some(actions) => List.fold(actions, ~init=m, ~f=perform)
-        )
-        |> refresh_statics;
-      (
-        program_of(m),
-        Zipper.Caret.point(m.editor.syntax.measured, m.editor.state.zipper),
-        buffer_of(m),
-        Printer.of_segment(
-          ~holes="?",
-          ~refractors=[],
-          m.editor.syntax.segment,
-        ),
+    /* In a mode that starts at [start]: [perform] does an action and [edited]
+       recalculates after an edit, both without new statics; [refresh] brings
+       them. */
+    let same_in =
+        (
+          mode,
+          ~start,
+          ~perform,
+          ~edited,
+          ~refresh,
+          ~editor_of,
+          (program, n, steps),
+        ) => {
+      let run = (~at_once) => {
+        let arrive = m => at_once ? refresh(m) : m;
+        /* As History does: the models before each historic action. */
+        let act = ((m, past), action) =>
+          switch (perform(action, m)) {
+          | m' => (
+              arrive(m'),
+              Action.is_historic(action) ? [m, ...past] : past,
+            )
+          /* Such as a move past the end. */
+          | exception (Action.Failure.Exception(_)) => (m, past)
+          };
+        let (m, _) =
+          List.fold(
+            [typed(String.prefix(program, n)), ...steps],
+            ~init=(start, []),
+            ~f=((m, past)) =>
+            fun
+            | Statics_arrive => (refresh(m), past)
+            | Undo =>
+              switch (past) {
+              | [] => (m, [])
+              | [m, ...past] => (arrive(edited(m)), past)
+              }
+            | Do(actions) => List.fold(actions, ~init=(m, past), ~f=act)
+          );
+        let { state: { zipper, _ }, syntax, _ }: Editor.Model.t =
+          editor_of(refresh(m));
+        let text = Printer.of_segment(~holes="?", ~refractors=[]);
+        (
+          text(Zipper.unselect_and_zip(~erase_buffer=true, zipper)),
+          Zipper.Caret.point(syntax.measured, zipper),
+          TyDi.get_unparsed_buffer(zipper),
+          text(syntax.segment),
+        );
+      };
+      Poly.equal(run(~at_once=true), run(~at_once=false))
+      || QCheck.Test.fail_report("It does " ++ mode);
+    };
+    let in_an_editor =
+      same_in(
+        "in an editor",
+        ~start=mk_cws(),
+        ~perform=a => step(~statics_mode=Defer, Perform(a)),
+        ~edited=calc(~is_edited=true, ~statics_mode=Defer),
+        ~refresh=refresh_statics,
+        ~editor_of=m => m.editor,
+      );
+    let in_an_exercise = {
+      let calc =
+        CodeExerciseMode.Update.calculate(
+          ~settings=core_settings,
+          ~autoprobe_mode=AutoProbe.Off,
+          ~schedule_action=_ =>
+          ()
+        );
+      let step = (action, m) => {
+        let u =
+          CodeExerciseMode.Update.update(
+            ~settings=web_settings,
+            ~schedule_action=_ => (),
+            action,
+            m,
+          );
+        calc(~is_edited=u.is_edit, u.model);
+      };
+      let start =
+        CodeExerciseMode.Model.of_spec(
+          ~settings=core_settings,
+          ~instructor_mode=false,
+          CodeExercise.blank_spec(
+            ~title="",
+            ~module_name="",
+            ~point_distribution={
+              test_validation: 0,
+              mutation_testing: 0,
+              impl_grading: 0,
+            },
+            ~required_tests=0,
+            ~provided_tests=0,
+            ~num_wrong_impls=0,
+          ),
+        );
+      same_in(
+        "in an exercise",
+        ~start,
+        ~perform=a => step(Editor(YourImpl, MainEditor(Perform(a)))),
+        ~edited=calc(~is_edited=true),
+        ~refresh=step(RefreshStatics),
+        ~editor_of=m => m.editors.your_impl,
       );
     };
-    QuickAndSlow.law(
-      ~quick=60,
-      ~count=300,
-      "When statics arrive does not matter",
-      Test_Editing.arb_edits(
-        ~show,
-        ~most=5,
-        steps,
-        [
-          "let geo = 1 in geo + geo",
-          "let geo = fun gem -> gem in geo(1)",
-          "case Some(1) | Some(geo) => geo | None => 0 end",
-          "type Geo = + Leaf + Node(Int) in Leaf",
-          "let geo : (east=Int, west=Int) = (east=1, west=2) in geo.east",
-          "module Geo = {let east = 1} in Geo.east",
-          "if true then false else true",
-          "let s : String = String.concat in s",
-        ],
+    let holds = case =>
+      Fun.protect(~finally=clear_debounce_timer, () =>
+        in_an_editor(case) && in_an_exercise(case)
+      );
+    let undone = (name, away) =>
+      test_case("Undo to a completion " ++ name, `Quick, () =>
+        ignore(
+          holds((
+            "let geo = 1 in ge",
+            17,
+            List.map(away, ~f=act) @ [typed("o"), Undo],
+          )),
+        )
+      );
+    [
+      undone("dismissed by Escape", [Unselect(None)]),
+      undone(
+        "that the caret had left",
+        [Move(Local(Left, ByChar)), Move(Local(Right, ByChar))],
       ),
-      case =>
-      Poly.equal(run(~at_once=true, case), run(~at_once=false, case))
-    );
+    ]
+    @ QuickAndSlow.law(
+        ~quick=30,
+        ~count=120,
+        "When statics arrive does not matter",
+        Test_Editing.arb_edits(
+          ~show,
+          ~most=5,
+          steps,
+          [
+            "let geo = 1 in geo + geo",
+            "let geo = fun gem -> gem in geo(1)",
+            "case Some(1) | Some(geo) => geo | None => 0 end",
+            "type Geo = + Leaf + Node(Int) in Leaf",
+            "let geo : (east=Int, west=Int) = (east=1, west=2) in geo.east",
+            "module Geo = {let east = 1} in Geo.east",
+            "if true then false else true",
+            "let s : String = String.concat in s",
+          ],
+        ),
+        holds,
+      );
   };
   (
     "TyDi.FastTyping",
@@ -1289,90 +1394,18 @@ let fast_typing_tests = {
         },
       ),
       test_case(
-        "Editor.Update.calculate default statics_fresh refreshes completion",
-        `Quick,
-        () => {
-          /* Stitched modes (CodeExerciseMode, TutorialMode,
-             DerivationExerciseMode) sync model.editors via
-             Editor.Update.calculate directly without ~statics_fresh. */
-          let m = mk_cws() |> type_fast("let geo = 1 in geo + ge");
-          let stale_statics = m.statics;
-          let ed = m.editor;
-          check(
-            option(string),
-            "no buffer before fresh statics",
-            None,
-            TyDi.get_unparsed_buffer(ed.state.zipper),
-          );
-          /* Same statics reference: stays pending, no buffer. */
-          let ed =
-            Editor.Update.calculate(
-              ~settings=core_settings,
-              ~autoprobe_mode=AutoProbe.Off,
-              ~is_edited=false,
-              stale_statics,
-              Dynamics.Map.empty,
-              ed,
-            );
-          check(
-            option(string),
-            "still no buffer with stale statics",
-            None,
-            TyDi.get_unparsed_buffer(ed.state.zipper),
-          );
-          /* Fresh statics arrive: completion appears. */
-          let fresh_statics =
-            CachedStatics.init(
-              ~settings=core_settings,
-              ~stitch=Fn.id,
-              ~root=Exp,
-              ~is_dynamic_term=false,
-              ed.state.zipper,
-            );
-          let ed =
-            Editor.Update.calculate(
-              ~settings=core_settings,
-              ~autoprobe_mode=AutoProbe.Off,
-              ~is_edited=false,
-              fresh_statics,
-              Dynamics.Map.empty,
-              ed,
-            );
-          check(
-            option(string),
-            "completion offered when fresh statics arrive",
-            Some("o"),
-            TyDi.get_unparsed_buffer(ed.state.zipper),
-          );
-        },
-      ),
-      test_case(
-        "TyDi.can_offer and TyDi.set_buffer both refuse a parsed LLM buffer",
+        "A parsed LLM buffer is not replaced",
         `Quick,
         () => {
           let (z, ci) = typed_with_ci("let geo = 1 in ge¦");
+          let set = z => Option.is_some(TyDi.set_buffer(~ci, z));
+          let with_llm = Result.ok(Buffer.go(~ci, Set(LLM("1")), z));
+          check(bool, "without it", true, set(z));
           check(
-            bool,
-            "normal empty selection can offer",
-            true,
-            TyDi.can_offer(z),
-          );
-          let z_llm =
-            switch (Buffer.go(~ci, Set(LLM("1")), z)) {
-            | Ok(z') => z'
-            | Error(_) => fail("expected LLM buffer to be set")
-            };
-          check(
-            bool,
-            "parsed buffer is refused by can_offer",
-            false,
-            TyDi.can_offer(z_llm),
-          );
-          check(
-            bool,
-            "parsed buffer is refused by set_buffer",
-            true,
-            Option.is_none(TyDi.set_buffer(~ci, z_llm)),
+            option(bool),
+            "with it",
+            Some(false),
+            Option.map(with_llm, ~f=set),
           );
         },
       ),

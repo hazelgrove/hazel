@@ -233,8 +233,6 @@ let token_for_buffer = (z: Zipper.t): option(string) =>
   | Buffer(Parsed) => None
   };
 
-let can_offer = (z: Zipper.t): bool => Option.is_some(token_for_buffer(z));
-
 let suggestions = (~ci: option(Info.t), z: Zipper.t): list(t) =>
   switch (token_for_buffer(z)) {
   | None => []

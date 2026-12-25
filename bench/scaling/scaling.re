@@ -228,6 +228,7 @@ let calculate = (~is_edited, statics, model) =>
     ~settings,
     ~autoprobe_mode=Off,
     ~is_edited,
+    ~statics_fresh=true,
     statics,
     Id.Map.empty,
     model,
