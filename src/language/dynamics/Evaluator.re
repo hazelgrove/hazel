@@ -98,12 +98,6 @@ let rec evaluate =
           ~prev: EvaluatorState.incr_eval=IncrEval.empty,
           ~track_reuse: bool,
           ~reused_ids: Id.Map.t(unit),
-          /* The ids whose entry this run has already recorded or taken over
-             from `prev`. A cast keeps the id of the value it goes into, so
-             what is evaluated under such an id again is that value with the
-             cast of one of its uses, and not the program's term: it neither
-             has the entry's value nor may replace it. */
-          ~settled: ref(Id.Set.t),
           ~eval_info: EvalInfo.t,
           // Call Stack
           ~in_closure=?,
@@ -124,7 +118,7 @@ let rec evaluate =
    * running. */
 
   let evaluate =
-    evaluate(~prev, ~track_reuse, ~reused_ids, ~settled, ~eval_info, ~outbox);
+    evaluate(~prev, ~track_reuse, ~reused_ids, ~eval_info, ~outbox);
   let expr_id = DHExp.rep_id(exp);
   /* Directly under a `Closure`, a value that needs an environment (a
    * function, a hole, ...) is left unwrapped, since the enclosing `Closure`
@@ -396,10 +390,9 @@ let rec evaluate =
         exp: DHExp.t,
       )
       : Trampoline.t(DHExp.t) =>
-    if (!IncrEval.caches_here(call_stack) || Id.Set.mem(settled^, expr_id)) {
-      /* inside a call reuse_check refuses, and neither there nor for a
-         settled id is an entry recorded, so the result passes straight
-         through, with no bind. */
+    if (!IncrEval.caches_here(call_stack)) {
+      /* inside a call: reuse_check refuses and no entry is recorded, so
+         the result passes straight through, with no bind. */
       eval_3_record_probe_sample(
         ~call_stack,
         ~delegations,
@@ -436,13 +429,6 @@ let rec evaluate =
                 state^.incr_eval,
               ),
           };
-        settled :=
-          Id.Map.fold(
-            state^.incr_eval.entries,
-            ~init=settled^,
-            ~f=(~key as id, ~data as _, ids) =>
-            Id.Set.add(ids, id)
-          );
         Trampoline.return(entry.value);
       | None =>
         // Evaluation cache miss: evaluate the expression from scratch
@@ -485,7 +471,6 @@ let rec evaluate =
           | None => ()
           };
           state := EvaluatorState.add_incr_entry(state^, expr_id, entry);
-          settled := Id.Set.add(settled^, expr_id);
           Trampoline.return(final_value);
         };
       };
@@ -605,7 +590,6 @@ let prepare_evaluation =
       ~delegations=[],
       ~reuse_map,
       ~reused_ids,
-      ~settled=ref(Id.Set.empty),
       ~parent_state=state,
       ~outbox,
       ~current_top_id=None,
