@@ -690,17 +690,19 @@ let qcheck_preservation_test =
     },
   );
 
-/* The literals in a term, in order. */
-let literals = (exp: Exp.t): list(string) => {
+/* The literals and the unary and binary operators in a term, in order. */
+let kinds_decided = (exp: Exp.t): list(string) => {
   let found = ref([]);
-  let note = literal => found := [literal, ...found^];
+  let note = decided => found := [decided, ...found^];
   let _ =
     Exp.map_term(
       ~f_exp=
         (continue, e) => {
           switch (e.term) {
           | Atom(atom) => note(Atom.show(atom))
-          /* only the literals are collected */
+          | UnOp(op, _) => note(Operators.show_op_un(op))
+          | BinOp(op, _, _) => note(Operators.show_op_bin(op))
+          /* nothing else has a kind of number */
           | _ => ()
           };
           continue(e);
@@ -721,12 +723,13 @@ let literals = (exp: Exp.t): list(string) => {
   List.rev(found^);
 };
 
-/* What kind of number a literal is, is decided once, when the program is
-   elaborated. Checking the elaboration again, or what a step makes
-   of it, decides nothing. In each random program the variables stand for an
-   Int, and Float is written for Int, so the step puts literals where another
-   type is expected of them. */
-let literals_are_decided_once_test = (~speed_level, ~count, name, bodies) =>
+/* What kind of number a literal or an operator is of, is decided once, when
+   the program is elaborated. Checking the elaboration again, or what steps
+   make of it, decides nothing. In each random program the variables stand for
+   `number`, and Float is written for Int, so a step puts literals where
+   another type is expected of them. */
+let numbers_are_decided_once_test =
+    (~speed_level, ~count, ~number, ~steps, name, bodies) =>
   QCheck_alcotest.to_alcotest(
     ~speed_level,
     QCheck.Test.make(
@@ -753,40 +756,56 @@ let literals_are_decided_once_test = (~speed_level, ~count, name, bodies) =>
             body,
           );
         let program =
-          IdTagged.FreshGrammar.(Exp.let_(Pat.var("n"), Exp.int(1), body));
-        let keeps_literals = (term: Exp.t) => {
+          IdTagged.FreshGrammar.(
+            Exp.let_(Pat.var("n"), parse_exp(number), body)
+          );
+        let rec keeps_kinds = (~steps, term: Exp.t) => {
           let (_, again) =
             Statics.mk(CoreSettings.on, Builtins.ctx_init(None), term);
           check(
             list(string),
-            "literals in " ++ QCheck_Util.show_core_exp(term),
-            literals(term),
-            literals(again),
+            "kinds in " ++ QCheck_Util.show_core_exp(term),
+            kinds_decided(term),
+            kinds_decided(again),
           );
+          if (steps > 0) {
+            Option.iter(
+              single_step(term),
+              ~f=keeps_kinds(~steps=steps - 1),
+            );
+          };
         };
-        let elab = elaborate(program);
-        keeps_literals(elab);
-        switch (single_step(elab)) {
-        | Some(next) => keeps_literals(next)
-        | None => Alcotest.fail("the let takes a step")
-        };
+        keeps_kinds(~steps, elaborate(program));
         true;
       },
     ),
   );
 
 /* The first draw of the deeper programs takes more than a second. */
-let literals_are_decided_once_tests = [
-  literals_are_decided_once_test(
+let numbers_are_decided_once_tests = [
+  numbers_are_decided_once_test(
     ~speed_level=`Quick,
     ~count=100,
-    "Checking a term again changes no literal",
+    ~number="1",
+    ~steps=1,
+    "Checking a term again changes no literal and no operator",
     QCheck_Util.arb_exp_full(~fuel=2, ()),
   ),
-  literals_are_decided_once_test(
+  numbers_are_decided_once_test(
     ~speed_level=`Slow,
     ~count=500,
-    "Checking a term again changes no literal, in deeper programs",
+    ~number="1",
+    ~steps=1,
+    "Checking a term again changes no literal and no operator, in deeper programs",
+    QCheck_Util.arb_exp_full(),
+  ),
+  /* Of a number of unknown type, a cast says the kind, and steps move it. */
+  numbers_are_decided_once_test(
+    ~speed_level=`Slow,
+    ~count=500,
+    ~number="1.5 : ?",
+    ~steps=12,
+    "Checking a term again after each step changes no literal and no operator",
     QCheck_Util.arb_exp_full(),
   ),
 ];
@@ -1463,6 +1482,6 @@ let tests = (
       }
     }),
   ]
-  @ literals_are_decided_once_tests
+  @ numbers_are_decided_once_tests
   @ incremental_recursive_lets_tests,
 );
