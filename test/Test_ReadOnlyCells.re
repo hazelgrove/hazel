@@ -982,8 +982,48 @@ module Probes = {
     check(string, "read-only", "passes", left(~mode=ReadOnly));
   };
 
+  /* An open context menu must not render a full-screen backdrop inside the
+     selected editor: clicks aimed at another cell would hit that backdrop and
+     bubble into the old cell's pointerdown handler, re-opening the wrong cell's
+     menu. Scroll-close is handled by ContextMenuListener on #main instead. */
+  let context_menu_has_no_backdrop = () => {
+    let base = eval_cell("let a = 1 in a");
+    List.iter(
+      ~f=
+        ((label, mode)) => {
+          let opened =
+            CellEditor.Update.update(
+              ~settings,
+              ~mode,
+              MainEditor(ContextMenu(Util.Menu.Open)),
+              base,
+            ).
+              model;
+          let node = view(~mode, ~did=ignore, opened);
+          check(
+            int,
+            label ++ ": context menu is rendered",
+            1,
+            List.length(H.select(node, ~selector="#editor-context-menu")),
+          );
+          check(
+            int,
+            label ++ ": no full-screen backdrop inside selected editor",
+            0,
+            List.length(H.select(node, ~selector=".context-menu-backdrop")),
+          );
+        },
+      [("editable", CellEditor.Update.Editable), ("read-only", ReadOnly)],
+    );
+  };
+
   let tests = [
     test_case("the caret passes a projector", `Quick, passes_projector),
+    test_case(
+      "an open context menu renders no backdrop inside the editor",
+      `Quick,
+      context_menu_has_no_backdrop,
+    ),
     test_case(
       "a read-only cell's probes take nothing",
       `Quick,
