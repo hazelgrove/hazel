@@ -52,7 +52,13 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
   let term = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let (info_map, elaborated) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let syntax = Haz3lcore.CachedSyntax.mk(z, ~info_map, ~dyn_map=Id.Map.empty);
+  let syntax =
+    Haz3lcore.CachedSyntax.mk(
+      z,
+      ~show_implicit_quantifiers=false,
+      ~info_map,
+      ~dyn_map=Id.Map.empty,
+    );
   let seg = Haz3lcore.Zipper.unselect_and_zip(z);
   let root_id = Haz3lcore.Segment.root_id(Haz3lcore.Segment.skel(seg), seg);
   let z =
@@ -64,7 +70,13 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
       ~info_map,
       z,
     );
-  let syntax = Haz3lcore.CachedSyntax.mk(z, ~info_map, ~dyn_map=Id.Map.empty);
+  let syntax =
+    Haz3lcore.CachedSyntax.mk(
+      z,
+      ~show_implicit_quantifiers=false,
+      ~info_map,
+      ~dyn_map=Id.Map.empty,
+    );
   let z =
     z
     |> Haz3lcore.ProbePerform.add_suppression(

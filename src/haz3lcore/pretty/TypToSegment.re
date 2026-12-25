@@ -5,12 +5,30 @@ type t = {
   settings: ExpToSegment.Settings.t,
 };
 
-let prepare = (~settings: ExpToSegment.Settings.t, typ: Typ.t) => {
+let prepare =
+    (
+      ~as_shown=false,
+      ~settings: ExpToSegment.Settings.t,
+      ~ctx: option(Ctx.t)=?,
+      typ: Typ.t,
+    ) => {
+  /* Applying a type function can leave an implicit `poly` outermost, and
+     substituting `?` into an unlabeled tuple entry introduces `(?)`, so
+     both follow `as_displayed`. */
+  let shown =
+    switch (
+      ImplicitQuantification.display(
+        ~hide=!settings.show_implicit_quantifiers && Option.is_some(ctx),
+        Option.value(ctx, ~default=Ctx.empty),
+        typ,
+      )
+    ) {
+    | Hidden(_, typ)
+    | Shown(typ, _) => typ
+    };
   let (typ, _) =
-    typ
-    |> Typ.apply_written_abs
+    (as_shown ? Typ.as_shown(shown) : shown)
     |> Typ.forget_tokens
-    |> Typ.desugar_sig(Ctx.empty)
     |> ExpToSegment.parenthesize_typ(
          ~parenthesization=settings.parenthesization,
          ~show_filters=settings.show_filters,
@@ -57,12 +75,12 @@ let apart = (prepared: t): t => {
 };
 
 let typ_to_segment =
-    (~settings: ExpToSegment.Settings.t, typ: Typ.t): Base.segment =>
-  prepare(~settings, typ) |> apart |> to_segment;
+    (~settings: ExpToSegment.Settings.t, ~ctx=?, typ: Typ.t): Base.segment =>
+  prepare(~settings, ~ctx?, typ) |> apart |> to_segment;
 
 let typ_to_segment_for_view =
-    (~settings: ExpToSegment.Settings.t, typ: Typ.t): Base.segment =>
-  typ_to_segment(~settings, Typ.as_shown(typ));
+    (~settings: ExpToSegment.Settings.t, ~ctx=?, typ: Typ.t): Base.segment =>
+  prepare(~as_shown=true, ~settings, ~ctx?, typ) |> apart |> to_segment;
 
 let typ_to_segment_shown =
     (
@@ -72,7 +90,7 @@ let typ_to_segment_shown =
     )
     : (Base.segment, Id.Map.t(Typ.shown_var)) => {
   let (typ, shown) = show(typ);
-  (to_segment(prepare(~settings, Typ.as_shown(typ))), shown);
+  (to_segment(prepare(~as_shown=true, ~settings, typ)), shown);
 };
 
 let typ_to_segment_with_diff_ids =
@@ -83,7 +101,7 @@ let typ_to_segment_with_diff_ids =
       typ: Typ.t,
     )
     : (Base.segment, Id.Set.t) => {
-  let prepared = prepare(~settings, Typ.as_shown(typ));
-  let against = prepare(~settings, Typ.as_shown(against));
+  let prepared = prepare(~as_shown=true, ~settings, ~ctx?, typ);
+  let against = prepare(~as_shown=true, ~settings, ~ctx?, against);
   (to_segment(apart(prepared)), diff_ids(~ctx?, ~against, prepared));
 };

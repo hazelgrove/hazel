@@ -271,7 +271,7 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
   | VarEntry({ typ: t, _ })
   | ConstructorEntry({ typ: t, _ }) => typ(acc, t)
   | TVarEntry({ kind: Singleton(t), _ }) => typ(acc, t)
-  | TVarEntry({ kind: Abstract, _ }) => acc
+  | TVarEntry({ kind: Abstract | Called(_), _ }) => acc
   | LivelitEntry({
       model_t,
       model_default,

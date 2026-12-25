@@ -1,3 +1,4 @@
+let introduced_type: (Language.Ctx.t, Language.Typ.t) => Language.Typ.t;
 let can_introduce_exp_type: Language.Typ.t => bool;
 let can_introduce_pat_type: Language.Typ.t => bool;
 module type Introducable = {
