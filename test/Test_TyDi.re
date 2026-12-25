@@ -925,9 +925,83 @@ let fast_typing_tests = {
       ),
     );
   };
+  /* Statics may arrive after each edit or only after the last: the program,
+     the caret and the suggestion come out the same, and are drawn. */
+  let when_statics_arrive_does_not_matter = {
+    let perform = a => Some(CodeEditable.Update.Perform(a));
+    let statics_arrive = None;
+    let steps =
+      [statics_arrive, perform(Unselect(None))]
+      @ List.map(["g", "e", "o", "1", " ", "+", "("], ~f=s =>
+          perform(Insert(s))
+        )
+      @ List.concat_map([Util.Direction.Left, Right], ~f=dir =>
+          [
+            perform(Move(Local(dir, ByChar))),
+            perform(Destruct(Local(dir, ByChar))),
+          ]
+        );
+    let show =
+      fun
+      | None => "statics arrive"
+      | Some(a) => CodeEditable.Update.show(a);
+    let run = (~at_once, (program, n, steps)) => {
+      let after_edit = at_once ? refresh_statics : Fn.id;
+      let typed =
+        String.prefix(program, n)
+        |> String.to_list
+        |> List.map(~f=ch => perform(Insert(String.of_char(ch))));
+      let m =
+        List.fold(typed @ steps, ~init=mk_cws(), ~f=(m, a) =>
+          switch (a) {
+          | None => refresh_statics(m)
+          | Some(a) =>
+            switch (step(~statics_mode=Defer, a, m)) {
+            | m => after_edit(m)
+            /* Such as a move past the end. */
+            | exception (Action.Failure.Exception(_)) => m
+            }
+          }
+        )
+        |> refresh_statics;
+      (
+        program_of(m),
+        Zipper.Caret.point(m.editor.syntax.measured, m.editor.state.zipper),
+        buffer_of(m),
+        Printer.of_segment(
+          ~holes="?",
+          ~refractors=[],
+          m.editor.syntax.segment,
+        ),
+      );
+    };
+    QuickAndSlow.law(
+      ~quick=40,
+      ~count=200,
+      "When statics arrive does not matter",
+      Test_Editing.arb_edits(
+        ~show,
+        ~most=8,
+        steps,
+        [
+          "let geo = 1 in geo + geo",
+          "let geo = fun gem -> gem in geo(1)",
+          "case Some(1) | Some(geo) => geo | None => 0 end",
+          "type Geo = + Leaf + Node(Int) in Leaf",
+          "let geo : (east=Int, west=Int) = (east=1, west=2) in geo.east",
+          "module Geo = {let east = 1} in Geo.east",
+          "if true then false else true",
+          "let s : String = String.concat in s",
+        ],
+      ),
+      case =>
+      Poly.equal(run(~at_once=true, case), run(~at_once=false, case))
+    );
+  };
   (
     "TyDi.FastTyping",
-    [
+    when_statics_arrive_does_not_matter
+    @ [
       test_case(
         "offers completion when late statics arrive after fast typing",
         `Quick,
@@ -1185,56 +1259,31 @@ let fast_typing_tests = {
       test_case(
         "does not rebuild syntax when no suggestion is possible on late statics",
         `Quick,
-        () => {
-          /* Trailing space: no suggestion possible. */
-          let m_space = mk_cws() |> type_fast("let geo = 1 in geo + ");
-          let td_space = m_space.editor.syntax.term_data;
-          let m_space = refresh_statics(m_space);
-          check(
-            option(string),
-            "no suggestion after space",
-            None,
-            buffer_of(m_space),
-          );
-          check(
-            bool,
-            "term_data reused after space",
-            true,
-            phys_equal(td_space, m_space.editor.syntax.term_data),
-          );
-          /* Exact match: no suggestion offered. */
-          let m_exact = mk_cws() |> type_fast("let geo = 1 in geo");
-          let td_exact = m_exact.editor.syntax.term_data;
-          let m_exact = refresh_statics(m_exact);
-          check(
-            option(string),
-            "no suggestion on exact match",
-            None,
-            buffer_of(m_exact),
-          );
-          check(
-            bool,
-            "term_data reused on exact match",
-            true,
-            phys_equal(td_exact, m_exact.editor.syntax.term_data),
-          );
-          /* 1-char token below min_prefix_len (not a missing shard). */
-          let m_short = mk_cws() |> type_fast("let geo = 1 in g");
-          let td_short = m_short.editor.syntax.term_data;
-          let m_short = refresh_statics(m_short);
-          check(
-            option(string),
-            "no suggestion on 1-char identifier",
-            None,
-            buffer_of(m_short),
-          );
-          check(
-            bool,
-            "term_data reused on 1-char identifier",
-            true,
-            phys_equal(td_short, m_short.editor.syntax.term_data),
-          );
-        },
+        () =>
+        List.iter(
+          /* After a space, on an exact match, and on a token too short. */
+          [
+            "let geo = 1 in geo + ",
+            "let geo = 1 in geo",
+            "let geo = 1 in g",
+          ],
+          ~f=program => {
+            let before = mk_cws() |> type_fast(program);
+            let after = refresh_statics(before);
+            check(option(string), program, None, buffer_of(after));
+            /* A rebuild zips a new segment. Not term_data: MakeTerm.go is
+               memoized and would return the same one. */
+            check(
+              bool,
+              "segment reused: " ++ program,
+              true,
+              phys_equal(
+                before.editor.syntax.segment,
+                after.editor.syntax.segment,
+              ),
+            );
+          },
+        )
       ),
       test_case(
         "Editor.Update.calculate default statics_fresh refreshes completion",
