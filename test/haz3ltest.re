@@ -150,6 +150,7 @@ let suites =
       Test_EvalResult.tests,
       Test_PendingCode.tests,
     ]
+    @ [Test_TypeProjToggle.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
