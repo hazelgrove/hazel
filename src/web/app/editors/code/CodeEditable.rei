@@ -158,6 +158,7 @@ module View: {
       ~edit_mode: EditMode.t(Update.t, unit),
       ~overlays: list(Virtual_dom.Vdom.Node.t)=?,
       ~lines: bool=?,
+      ~gutter: bool=?,
       ~cull: bool=?,
       ~read_only: bool=?,
       ~dynamics: Language.Dynamics.Map.t,

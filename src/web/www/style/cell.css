@@ -6,14 +6,17 @@
   /* Only code in primary editor is selectable atm */
   cursor: text;
   flex-direction: row;
-  padding-left: 1em;
+  /* also takes away what `.cell > *` below gives a cell's editor */
+  padding-left: 0;
   /* Suppress browser focus outline — editors use tabindex for keyboard
    * focus but have their own visual selection indicators */
   outline: none;
 }
 
-#main .code-editor.has-line-numbers{
-  padding-left: 0;
+/* Where line numbers would be, while there are none. Only for an editor whose
+ * view asks for it: a cell's code, results, stepper lines. */
+#main .code-editor.with-gutter {
+  padding-left: 1em;
 }
 
 
