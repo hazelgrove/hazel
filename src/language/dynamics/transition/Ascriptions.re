@@ -102,19 +102,11 @@ let by_hashes = (answer: (Typ.t, Typ.t) => 'a): ((Typ.t, Typ.t) => 'a) => {
    cast: the argument is of that type already (Grammar's Constructor).
 
    Where the second type may lift what the first leaves as it is
-   (lifts_after_all), no one type stands for the two casts of an argument, and the
-   second is made. The constructor then has the type that its argument was last
-   cast to, as a list has: were it to keep what its own says beside that, a cast
-   back to its own would not be made. One without an argument has nothing to lift,
-   and has what the two say together there too. */
+   (lifts_after_all), no one type stands for the two casts, and the second is
+   made. The value has the type that it was last cast to, as a list has. */
 type refinement =
   | Same
-  | To(Typ.t)
-  /* With an argument, and without one */
-  | Lifting({
-      last: Typ.t,
-      together: Typ.t,
-    });
+  | To(Typ.t);
 
 /* Whether [d] is a constructor that takes no argument. */
 let is_nullary = (d: DHExp.t): bool =>
@@ -512,10 +504,7 @@ let refinement: (Typ.t, Typ.t) => option(refinement) =
     let* _ = unroll(ty_con);
     let+ met = meet_for_good(ty_con, ty);
     if (lifts_after_all(~first=ty_con, ~last=ty)) {
-      Lifting({
-        last: ty,
-        together: met,
-      });
+      To(ty);
     } else {
       says_all(ty_con, ty) ? Same : To(met);
     };
@@ -932,43 +921,26 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       )
         when consistent_by_hash(sumt, t) =>
       let* refinement = refinement(sumt, t);
-      let at = (ty: Typ.t) =>
-        Option.map(Typ.get_sum_constructors(Ctx.empty, ty), ~f=m =>
-          (m, ConstructorMap.get_entry(c, m))
-        );
-      let made = (t', ty, payload) => {
-        let (_, rewrap) = DHExp.unwrap(con);
-        let con =
-          Constructor(c, Some(Some(Arrow(t', ty) |> Typ.temp))) |> rewrap;
-        Some(
-          IdTagged.fast_copy(
-            DHExp.rep_id(e),
-            Ap(dir, con, payload) |> DHExp.fresh,
-          ),
-        );
-      };
       switch (refinement) {
       | Same => Some(e)
-      | To(ty)
-      | Lifting({ last: ty, _ }) =>
-        let* (m, entry) = at(ty);
-        switch (entry) {
+      | To(ty) =>
+        let* m = Typ.get_sum_constructors(Ctx.empty, ty);
+        switch (ConstructorMap.get_entry(c, m)) {
         | Some(Some(t')) =>
-          made(t', ty, recur(Asc(payload, t') |> DHExp.fresh))
+          let (_, rewrap) = DHExp.unwrap(con);
+          let con =
+            Constructor(c, Some(Some(Arrow(t', ty) |> Typ.temp))) |> rewrap;
+          let payload = recur(Asc(payload, t') |> DHExp.fresh);
+          Some(
+            IdTagged.fast_copy(
+              DHExp.rep_id(e),
+              Ap(dir, con, payload) |> DHExp.fresh,
+            ),
+          );
         | Some(None) => None
         /* One of those that a hole in the sum stands for: the type says nothing
-           of its argument, which is not cast, so nothing in it is lifted. */
-        | None when ConstructorMap.has_bad_entry(m) =>
-          switch (refinement) {
-          | Lifting({ together, _ }) =>
-            switch (at(together)) {
-            | Some((_, Some(Some(t')))) => made(t', together, payload)
-            | Some((_, Some(None) | None))
-            | None => Some(e)
-            }
-          | Same
-          | To(_) => Some(e)
-          }
+           of its argument. */
+        | None when ConstructorMap.has_bad_entry(m) => Some(e)
         | None => None
         };
       };
@@ -983,8 +955,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         let+ refinement = refinement(ty_con, t);
         switch (refinement) {
         | Same => e
-        | To(ty)
-        | Lifting({ together: ty, _ }) =>
+        | To(ty) =>
           let (_, rewrap) = DHExp.unwrap(e);
           Constructor(c, Some(Some(ty))) |> rewrap;
         };
