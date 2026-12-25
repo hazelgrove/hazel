@@ -651,7 +651,7 @@ class CompareIncr(unittest.TestCase):
         pr.render_incr(pr.compare_incr(base, head), lines, True,
                        {"key": "incr", "used": "head"})
         self.assertIn("| `a.hz` | `1 -> 2` | 5.00 / 10.0 | 0.50× "
-                      "| error: Failure | error: Failure | – | – | – |", lines)
+                      "| error: Failure | error: Failure | – | – |", lines)
 
     def test_skipped_on_both(self):
         side = incr_side([incr_program("a.hz", [10.0], [5.0]),
