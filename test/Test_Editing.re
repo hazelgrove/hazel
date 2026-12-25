@@ -7532,6 +7532,25 @@ let fold_tests = [
       check(bool, "folded", true, has_fold(perform(z, [fold])));
     },
   ),
+  test_case(
+    "Only backspace right after a fold takes the fold away",
+    `Quick,
+    () => {
+      let folded =
+        perform(parse_zipper("§t¦ + 2"), [fold, Action.Move(End)]);
+      let cut = Action.Destruct(Local(Right, ByChar));
+      let left = Action.Select(Resize(Local(Left, ByChar)));
+      let folds = (name, expected, acts) =>
+        check(bool, name, expected, has_fold(perform(folded, acts)));
+      folds("cut from its edge", true, [left, left, left, left, cut]);
+      folds("delete at its edge", true, mv_l(4) @ [cut]);
+      folds(
+        "backspace at its edge",
+        false,
+        mv_l(4) @ [Destruct(Local(Left, ByChar))],
+      );
+    },
+  ),
 ];
 let tests = [
   ("Editing.Fold", fold_tests),

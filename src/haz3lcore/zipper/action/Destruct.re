@@ -278,7 +278,12 @@ let delete_to_line_start = (z: t, ~root): option(t) => {
 let go_local =
     (d: Direction.t, chunk: Action.chunkiness, z: t, ~root): option(t) => {
   Grout.suppressed_space := None;
-  switch (Triggers.destruct(z)) {
+  /* a projector is taken away by backspace right after it, not by deleting
+     what is selected or what comes next */
+  let stripped =
+    d == Left && Selection.is_empty(z.selection)
+      ? Triggers.destruct(z) : None;
+  switch (stripped) {
   | Some(z) => Some(z)
   | None =>
     switch (chunk) {
