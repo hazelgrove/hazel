@@ -337,6 +337,39 @@ let tile_at = (sort: Haz3lcore.Sort.t, label: list(string), kids) =>
   Haz3lcore.Piece.mk_tile(Haz3lcore.Form.classify_label(sort, label), kids);
 let hole_seg = () => [Haz3lcore.Piece.mk_grout(Haz3lcore.Grout.Convex)];
 let bracket_at = (sort, label) => tile_at(sort, label, [hole_seg()]);
+/* A Parens tile whose single child parses at [sort] (Form.mold_of gives
+   Mold.mk_op(sort, [sort]) for every sort). */
+let parens_at = (sort: Haz3lcore.Sort.t) =>
+  Haz3lcore.Piece.mk_tile(
+    (Haz3lcore.Form.Compound(Parens), sort),
+    [hole_seg()],
+  );
+let any_sort_tag = (a: Language.Any.t): string =>
+  switch (a) {
+  | Exp(_) => "Exp"
+  | Pat(_) => "Pat"
+  | Typ(_) => "Typ"
+  | TPat(_) => "TPat"
+  | Rul(_) => "Rul"
+  | Drv(_) => "Drv"
+  | Mod(_) => "Mod"
+  | Sig(_) => "Sig"
+  | MPat(_) => "MPat"
+  | Label(_) => "Label"
+  | Any(_) => "Any"
+  };
+let concrete_sorts: list((Haz3lcore.Sort.t, string)) = [
+  (Exp, "Exp"),
+  (Pat, "Pat"),
+  (Typ, "Typ"),
+  (TPat, "TPat"),
+  (Rul, "Rul"),
+  (Drv(Exp), "Drv"),
+  (Mod, "Mod"),
+  (Sig, "Sig"),
+  (MPat, "MPat"),
+  (Label, "Label"),
+];
 
 /* Parse [seg] at Exp, checking that two parses agree */
 let parse_seg = (seg: Haz3lcore.Segment.t): Language.Exp.t => {
@@ -1029,6 +1062,235 @@ let tests =
           ()
         | _ => Alcotest.fail("expected a list type of a cross-sort hole")
         }
+      ),
+      test_case("Cross-sort kids in exp_kid: every other sort", `Quick, () =>
+        List.iter(concrete_sorts, ~f=((sort, tag)) =>
+          if (!Language.Sort.equal(sort, Exp)) {
+            switch (parse_seg([parens_at(sort)]).term) {
+            | Parens({ term: MultiHole([kid]), _ }) =>
+              check(
+                Alcotest.string,
+                "exp_kid " ++ tag,
+                tag,
+                any_sort_tag(kid),
+              )
+            | _ =>
+              Alcotest.fail(
+                "expected parens around cross-sort hole for " ++ tag,
+              )
+            };
+          }
+        )
+      ),
+      test_case("Cross-sort kids in pat_kid: every other sort", `Quick, () =>
+        List.iter(concrete_sorts, ~f=((sort, tag)) =>
+          if (!Language.Sort.equal(sort, Pat)) {
+            switch (in_let_pat(parens_at(sort)).term) {
+            | Let({ term: Parens({ term: MultiHole([kid]), _ }), _ }, _, _) =>
+              check(
+                Alcotest.string,
+                "pat_kid " ++ tag,
+                tag,
+                any_sort_tag(kid),
+              )
+            | _ =>
+              Alcotest.fail(
+                "expected pattern parens around cross-sort hole for " ++ tag,
+              )
+            };
+          }
+        )
+      ),
+      test_case("Cross-sort kids in typ_kid: every other sort", `Quick, () =>
+        List.iter(concrete_sorts, ~f=((sort, tag)) =>
+          if (!Language.Sort.equal(sort, Typ)) {
+            switch (in_alias_def(parens_at(sort)).term) {
+            | TyAlias(
+                _,
+                {
+                  term:
+                    Parens({ term: Unknown(Hole(MultiHole([kid]))), _ }),
+                  _,
+                },
+                _,
+              ) =>
+              check(
+                Alcotest.string,
+                "typ_kid " ++ tag,
+                tag,
+                any_sort_tag(kid),
+              )
+            | _ =>
+              Alcotest.fail(
+                "expected type parens around cross-sort hole for " ++ tag,
+              )
+            };
+          }
+        )
+      ),
+      test_case(
+        "Broken and cross-sort items in modules",
+        `Quick,
+        () => {
+          /* Valid items alongside an ascription (whose Typ operand takes
+             flatten_mod's cross-sort arm), an empty hole, an invalid token,
+             and a projector (which skel_of's concave-grout scan passes over). */
+          let check_mod = (src, expected) => {
+            parses_agree(src);
+            switch (parse_exp(src).term) {
+            | Module(items) =>
+              check(
+                Alcotest.(list(string)),
+                src,
+                expected,
+                List.map(~f=mod_form, items),
+              )
+            | _ => Alcotest.fail("expected a module: " ++ src)
+            };
+          };
+          check_mod(
+            "{ let x = 1; x : Int }",
+            ["ModLet", "ModExp", "ModExp"],
+          );
+          check_mod("{ let x = 1 1abc }", ["ModLet", "ModExp"]);
+          check_mod(
+            "{ let x = 1; type T = Int; module M = {}; ?; 1abc }",
+            ["ModLet", "ModType", "ModuleMod", "EmptyHole", "EmptyHole"],
+          );
+          check_mod("{ ^^check(true) }", ["ModExp"]);
+          check_mod("{ let x = 1 ^^check(true) }", ["ModLet", "ModExp"]);
+          /* Verify the Typ operand in `{ x : Int }` is wrapped in a cross-sort
+             MultiHole rather than dropped. */
+          switch (parse_exp("{ x : Int }").term) {
+          | Module([
+              { term: ModExp({ term: Var("x"), _ }), _ },
+              { term: ModExp({ term: MultiHole([Typ(_)]), _ }), _ },
+            ]) =>
+            ()
+          | _ =>
+            Alcotest.fail(
+              "expected { x : Int } to wrap Typ in a cross-sort ModExp hole",
+            )
+          };
+        },
+      ),
+      test_case(
+        "Broken and cross-sort items in signatures",
+        `Quick,
+        () => {
+          let check_sig = (src, expected) => {
+            parses_agree(src);
+            switch (parse_exp(src).term) {
+            | Let({ term: Asc(_, { term: Sig(items), _ }), _ }, _, _) =>
+              check(
+                Alcotest.(list(string)),
+                src,
+                expected,
+                List.map(~f=sig_form, items),
+              )
+            | _ => Alcotest.fail("expected a signature ascription: " ++ src)
+            };
+          };
+          check_sig(
+            "let s : { let x : Int; type T = Int; ?; 1abc } = ? in s",
+            ["SigLet", "SigType", "EmptyHole", "Invalid"],
+          );
+          check_sig(
+            "let s : { let x : Int 1abc } = ? in s",
+            ["SigLet", "MultiHole"],
+          );
+          check_sig(
+            "let s : { let x : Int; x + 1 } = ? in s",
+            ["SigLet", "MultiHole", "MultiHole"],
+          );
+          /* Every non-Sig kid inside a signature is isolated in a cross-sort
+             Sig.MultiHole with deterministic derived IDs. */
+          List.iter(concrete_sorts, ~f=((sort, tag)) =>
+            if (!Language.Sort.equal(sort, Sig)) {
+              let sig_body =
+                tile_at(Typ, ["{", "}"], [[parens_at(sort)]]);
+              switch (in_alias_def(sig_body).term) {
+              | TyAlias(
+                  _,
+                  { term: Sig([{ term: MultiHole([kid]), _ }]), _ },
+                  _,
+                ) =>
+                check(
+                  Alcotest.string,
+                  "flatten_sig " ++ tag,
+                  tag,
+                  any_sort_tag(kid),
+                )
+              | _ =>
+                Alcotest.fail("expected signature MultiHole wrapping " ++ tag)
+              };
+            }
+          );
+        },
+      ),
+      test_case(
+        "for_projection across sorts: accepts terms, rejects bare tuples and rules",
+        `Quick,
+        () => {
+          let seg_of = (root, s) =>
+            Haz3lcore.Parser.to_segment(~root, s) |> Option.value_exn;
+          let expect_some = (name, expected_tag, seg) =>
+            switch (Haz3lcore.MakeTerm.for_projection(seg)) {
+            | Some(any) =>
+              check(Alcotest.string, name, expected_tag, any_sort_tag(any))
+            | None => Alcotest.fail("expected Some for " ++ name)
+            };
+          let expect_none = (name, seg) =>
+            check(
+              Alcotest.bool,
+              name ++ " rejected",
+              true,
+              Option.is_none(Haz3lcore.MakeTerm.for_projection(seg)),
+            );
+          expect_some("Exp", "Exp", seg_of(Exp, "1 + 2"));
+          expect_none("Exp bare tuple", seg_of(Exp, "1, 2"));
+          expect_some("Pat", "Pat", seg_of(Pat, "x"));
+          expect_none("Pat bare tuple", seg_of(Pat, "x, y"));
+          expect_some("Typ", "Typ", seg_of(Typ, "Int"));
+          expect_none("Typ bare prod", seg_of(Typ, "Int, Bool"));
+          expect_some("Drv", "Drv", seg_of(Drv(Exp), "A"));
+          expect_none("Drv bare tuple", seg_of(Drv(Exp), "A, B"));
+          expect_some("TPat", "TPat", seg_of(TPat, "T"));
+          expect_none("Rul", rule_seg());
+          expect_some("Mod", "Mod", seg_of(Mod, "let x = 1"));
+          expect_some("Sig", "Sig", seg_of(Sig, "let x : Int"));
+          expect_some("MPat", "MPat", seg_of(MPat, "M"));
+          expect_some("Label", "Label", [tile_at(Label, ["`a`"], [])]);
+          expect_some("Any hole", "Exp", hole_seg());
+          expect_none(
+            "Any bare tuple",
+            [
+              Haz3lcore.Piece.mk_grout(Haz3lcore.Grout.Convex),
+              Haz3lcore.Piece.mk_tile((Compound(Comma), Any), []),
+              Haz3lcore.Piece.mk_grout(Haz3lcore.Grout.Convex),
+            ],
+          );
+        },
+      ),
+      test_case(
+        "Segment.has_more_pieces counts pieces inside a projector",
+        `Quick,
+        () => {
+          let seg =
+            Haz3lcore.Parser.to_segment(~root=Exp, "^^fold(1 + 2 + 3)")
+            |> Option.value_exn;
+          /* 1 projector + 9 inner pieces (1, sp, +, sp, 2, sp, +, sp, 3) = 10 */
+          check(
+            Alcotest.(list(bool)),
+            "counts through projector syntax and stops early",
+            [true, true, false],
+            [
+              Haz3lcore.Segment.has_more_pieces(~than=1, seg),
+              Haz3lcore.Segment.has_more_pieces(~than=9, seg),
+              Haz3lcore.Segment.has_more_pieces(~than=10, seg),
+            ],
+          );
+        },
       ),
       test_case("Two parses agree: judgments", `Quick, () =>
         List.iter(
