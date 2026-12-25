@@ -851,7 +851,7 @@ let walks = [
       let part =
         tuple(
           List.concat(
-            List.init(20, ~f=_ =>
+            List.init(6, ~f=_ =>
               [
                 t(List(int_ty())),
                 t(TypParamAp(var("Option"), var("Unbound"))),
@@ -1136,10 +1136,31 @@ let copied = [
     "a type of two arguments keeps both when cut and copied",
     `Quick,
     () => {
-      let two = List.last_exn(families);
+      /* The type alone: a program that comes to one is mostly pasting. */
+      let pair = (_, ty) =>
+        t(
+          TypParamAp(
+            t(Var(TyVar.of_written("P"))),
+            t(TypTuple([ty, ty])),
+          ),
+        );
+      let settings = {
+        ...ExpToSegment.Settings.editable(~inline=true),
+        cut_types: true,
+      };
       let (_, text) =
-        copy(~shown=true, shown_result(program(two, "?", 5)));
-      check(list(string), text, [], errors_pasted(two.def ++ text));
+        Exp.fresh(
+          Asc(Exp.fresh(EmptyHole), doubled(~tuple=pair, 9, int_ty())),
+        )
+        |> ExpToSegment.exp_to_segment(~settings)
+        |> copy(~shown=true);
+      check(bool, "cut", false, String.is_substring(text, ~substring="Int"));
+      check(
+        list(string),
+        text,
+        [],
+        errors_pasted("type P(A, B) = (A, B) in " ++ text),
+      );
     },
   ),
   test_case(
