@@ -42,7 +42,7 @@ let settings = {
 let go = (z: Zipper.t, a: Action.t): Action.Result.t(Zipper.t) =>
   Perform.go(
     ~settings,
-    ~statics=Lazy.force(Test_Editing.derive(~settings, z).statics),
+    ~statics=Test_Editing.statics_of(~settings, z),
     ~syntax=CachedSyntax.init(z),
     a,
     {
