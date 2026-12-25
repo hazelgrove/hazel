@@ -297,12 +297,17 @@ def part(label, base, head, base_secs, head_secs, spread):
             "newTestsSecs": round(added - dropped, 1), "slower": slower[:20]}
 
 
-def slow_tests(base, head):
+def slow_tests(recent, head):
     """The quick tests over SLOW_TEST_S that are new or got slower, slowest first.
-    `head` is at the speed of `base`'s machine; without a base nothing is new."""
-    if not base:
+    Times are at the speed of the latest dev run's machine; without one nothing is
+    new. A test's time on dev is its slowest in the recent runs: V8 collects garbage
+    during any test, which can take longer than the test."""
+    if not recent:
         return []
-    old, new = base["run"]["tests"], on_machine_of(base, head)["tests"]
+    old, new = {}, on_machine_of(recent[0], head)["tests"]
+    for run in recent:
+        for n, s in on_machine_of(recent[0], run)["tests"].items():
+            old[n] = max(s, old.get(n, 0))
     slow = [n for n, s in new.items() if s > SLOW_TEST_S
             and (n not in old or s > old[n] * (1 + SLOWER_PCT / 100))]
     return [{"name": n, "secs": round(new[n], 2),
@@ -407,7 +412,7 @@ def summary(head, base, parts, recent):
     if base:
         items = "; ".join(f"{t['name']} {t['secs']:g} s"
                           + (f" (dev {t['baseSecs']:g} s)" if "baseSecs" in t else " (new)")
-                          for t in slow_tests(base, head))
+                          for t in slow_tests(recent, head))
         lines += ["", f"A quick test should take at most {SLOW_TEST_S:g} s (test/README.md). "
                       f"New or slower ones over that: {items or 'none'}"]
     for title, times, old in (
@@ -498,7 +503,7 @@ def compare(args):
             "output": {"title": sentence(parts), "summary": text, "text": json.dumps({
                 "version": VERSION, "head": head["head"], "base": base and base["head"],
                 "parts": parts, "slowTestSecs": SLOW_TEST_S,
-                "slowTests": slow_tests(base, head)}, ensure_ascii=False)}}))
+                "slowTests": slow_tests(recent, head)}, ensure_ascii=False)}}))
     return 0
 
 

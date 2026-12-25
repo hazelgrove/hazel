@@ -224,7 +224,7 @@ class Compare(unittest.TestCase):
         base = numbers({"slower": .3, "noise": .5, "was slow": 2, "small": .1, "gone": 3}, 100)
         head = numbers({"slower": .9, "noise": .7, "was slow": 2.9, "small": .4,
                         "new": 1.2, "new and small": .5}, 100)
-        self.assertEqual(tt.slow_tests(base, head), [
+        self.assertEqual(tt.slow_tests([base], head), [
             {"name": "new", "secs": 1.2}, {"name": "slower", "secs": .9, "baseSecs": .3}])
         text = tt.summary(head, base, tt.compare_numbers(base, head), [base])
         self.assertIn("at most 0.5 s (test/README.md). New or slower ones over that: "
@@ -232,10 +232,12 @@ class Compare(unittest.TestCase):
         self.assertIn("over that: none", tt.summary(base, base, [], [base]))
         # at the speed of dev's machine, which is twice as fast
         slow = numbers({"new": .9, "slower": .9}, 200, rate=tt.REFERENCE_RATE / 2)
-        self.assertEqual(tt.slow_tests(numbers({"slower": .3}, 100), slow), [])
+        self.assertEqual(tt.slow_tests([numbers({"slower": .3}, 100)], slow), [])
+        # as slow as in some recent run of dev
+        self.assertEqual(tt.slow_tests([base, numbers({"slower": .7, "new": .9}, 100)], head), [])
         # nothing to say what is new, and no more names than a finding can hold
-        self.assertEqual(tt.slow_tests(None, head), [])
-        many = tt.slow_tests(base, numbers({f"t{i}": 1 + i for i in range(40)}, 100))
+        self.assertEqual(tt.slow_tests([], head), [])
+        many = tt.slow_tests([base], numbers({f"t{i}": 1 + i for i in range(40)}, 100))
         self.assertEqual((len(many), many[0]["name"]), (tt.SLOW_TESTS_NAMED, "t39"))
 
     def test_the_check_run_names_the_slow_tests(self):

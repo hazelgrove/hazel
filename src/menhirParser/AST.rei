@@ -232,7 +232,9 @@ let arb_exp: (~minimal_idents: bool=?, int) => QCheck.arbitrary(exp);
 let ppx_size_budget: ref(int);
 /* Generators over every constructor, to a fixed depth. `size` is how many
    list-like elements the term may have. Once they are used up, a sum type or
-   a `case` still gets the one element it needs. */
+   a `case` still gets the one element it needs. A `shallow` expression has at
+   most two levels of forms, not three, and its generator is built in a
+   sixtieth of the time. */
 let gen_typ_full: (~size: int=?, unit) => QCheck.Gen.t(typ);
 let gen_exp_full: (~size: int=?, ~shallow: bool=?, unit) => QCheck.Gen.t(exp);
 let arb_typ_full: (~size: int=?, unit) => QCheck.arbitrary(typ);
