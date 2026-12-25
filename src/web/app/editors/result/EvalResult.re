@@ -330,7 +330,7 @@ module Update = {
         EvalInfo.of_info_map(
           ~probe_all=Calc.get_value(settings).probe_all,
           ~targets=Calc.get_value(targets),
-          ~pinned=?Calc.get_value(pinned),
+          ~pinned=Calc.get_value(pinned),
           statics.info_map,
         )
       );

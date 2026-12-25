@@ -1052,6 +1052,7 @@ let test_scratch_drv_refresh_statics = () => {
               EvalInfo.of_info_map(
                 ~probe_all=false,
                 ~targets=goal_cell.editor.statics.targets,
+                ~pinned=None,
                 goal_cell.editor.statics.info_map,
               ),
             prev: IncrEval.empty,

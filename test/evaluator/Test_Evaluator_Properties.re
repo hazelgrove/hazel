@@ -734,12 +734,14 @@ let check_incremental_against_fresh_after_edit =
         EvalInfo.of_info_map(
           ~probe_all=CoreSettings.on.probe_all,
           ~targets=Id.Map.empty,
+          ~pinned=None,
           info_map_orig,
         );
       let info_slice_edit =
         EvalInfo.of_info_map(
           ~probe_all=CoreSettings.on.probe_all,
           ~targets=Id.Map.empty,
+          ~pinned=None,
           info_map_edit,
         );
       /* Baseline run (no prev) of the original — its incr_eval becomes
@@ -986,6 +988,7 @@ let yielding_streaming_outbox_test =
         EvalInfo.of_info_map(
           ~probe_all=CoreSettings.on.probe_all,
           ~targets=Id.Map.empty,
+          ~pinned=None,
           info_map,
         );
       let evaluation =
@@ -1049,6 +1052,7 @@ let yielding_streaming_current_state_test =
         EvalInfo.of_info_map(
           ~probe_all=CoreSettings.on.probe_all,
           ~targets=Id.Map.empty,
+          ~pinned=None,
           info_map,
         );
       let evaluation =
@@ -1164,6 +1168,7 @@ let yielding_streaming_current_id_invalid_race_test =
         EvalInfo.of_info_map(
           ~probe_all=false,
           ~targets=Id.Map.empty,
+          ~pinned=None,
           info_map,
         );
       let evaluation =

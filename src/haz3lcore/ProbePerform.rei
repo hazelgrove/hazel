@@ -53,12 +53,13 @@ let new_lines_join_request:
     Zipper.t
   ) =>
   Zipper.t;
+/* ~request: whether the focus is to move to a sample of its lines, and for
+   whom. */
 let add_multi:
   (
     Language.Id.t,
     ~drill: bool=?,
-    ~set_pending_cursor: bool=?,
-    ~kind: Refractors.request_kind=?,
+    ~request: option(Refractors.request_kind),
     ~syntax: CachedSyntax.t,
     ~info_map: Language.Statics.Map.t,
     Zipper.t

@@ -250,6 +250,7 @@ let eval_with_targets =
     EvalInfo.of_info_map(
       ~probe_all=CoreSettings.on.probe_all,
       ~targets,
+      ~pinned=None,
       info_map,
     );
   Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
@@ -843,6 +844,7 @@ let test_probe_replay_on_reuse = () => {
     EvalInfo.of_info_map(
       ~probe_all=CoreSettings.on.probe_all,
       ~targets=Id.Map.empty,
+      ~pinned=None,
       info_map,
     );
   /* First run: no probes targeted. */
@@ -2386,7 +2388,12 @@ let check_added_probe = (src, ()) => {
       );
     let targets = probed ? targets_of_zipper(z, info_map) : Id.Map.empty;
     let eval_info =
-      EvalInfo.of_info_map(~probe_all=false, ~targets, info_map);
+      EvalInfo.of_info_map(
+        ~probe_all=false,
+        ~targets,
+        ~pinned=None,
+        info_map,
+      );
     Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab) |> snd;
   };
   let before = run(~probed=false, ());

@@ -68,7 +68,7 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
     Haz3lcore.ProbePerform.add_multi(
       root_id,
       ~drill=false,
-      ~set_pending_cursor=false,
+      ~request=None,
       ~syntax,
       ~info_map,
       z,
@@ -763,7 +763,11 @@ let run_then_edit = (~queued) => {
       )
     ) {
     | Some(z) =>
-      Haz3lcore.SampleFocusPerform.set_pending_probe([probe_id], z)
+      Haz3lcore.SampleFocusPerform.set_pending_probe(
+        ~kind=Explicit,
+        [probe_id],
+        z,
+      )
     | None => fail("Failed to edit")
     };
   /* the edit keeps the cell's statics, as typing does until they refresh */
@@ -1218,6 +1222,7 @@ let tests = (
           resolve(
             ed,
             Haz3lcore.SampleFocusPerform.set_pending_probe(
+              ~kind=Explicit,
               [probe_on_row(ed, 5)],
               z,
             ),
@@ -1244,6 +1249,7 @@ let tests = (
           resolve(
             ed,
             Haz3lcore.SampleFocusPerform.set_pending_probe(
+              ~kind=Explicit,
               [probe_on_row(ed, 4)],
               z,
             ),
@@ -1296,7 +1302,10 @@ let tests = (
         let id4 = probe_on_row(ed, 4);
         let z =
           ed.z
-          |> Haz3lcore.SampleFocusPerform.set_pending_probe([id3])
+          |> Haz3lcore.SampleFocusPerform.set_pending_probe(
+               ~kind=Explicit,
+               [id3],
+             )
           |> Haz3lcore.SampleFocusPerform.set_pending_probe(
                ~kind=Fill_gap,
                [id4],
@@ -1328,6 +1337,7 @@ let tests = (
           resolve(
             ed,
             Haz3lcore.SampleFocusPerform.set_pending_probe(
+              ~kind=Explicit,
               [probe_on_row(ed, 4)],
               z,
             ),
@@ -1610,6 +1620,7 @@ let tests = (
           resolve(
             ed,
             Haz3lcore.SampleFocusPerform.set_pending_probe(
+              ~kind=Explicit,
               [probe_on_row(ed, 4)],
               z,
             ),
@@ -1633,6 +1644,7 @@ let tests = (
           resolve(
             ed,
             Haz3lcore.SampleFocusPerform.set_pending_probe(
+              ~kind=Explicit,
               [probe_on_row(ed, 4), probe_on_row(ed, 2)],
               z,
             ),
@@ -2449,7 +2461,10 @@ let tests = (
           let z =
             ed.z
             |> Haz3lcore.Zipper.add_manual(gone, Probe)
-            |> Haz3lcore.SampleFocusPerform.set_pending_probe([gone]);
+            |> Haz3lcore.SampleFocusPerform.set_pending_probe(
+                 ~kind=Explicit,
+                 [gone],
+               );
           /* with probe_all the targets are the program's expressions */
           let targets =
             probe_all
@@ -4650,7 +4665,10 @@ p(1)|},
         let id = Entry.manual(t);
         let z =
           Haz3lcore.SampleFocusPerform.reset(cell_zipper(t.cell))
-          |> Haz3lcore.SampleFocusPerform.set_pending_probe([id]);
+          |> Haz3lcore.SampleFocusPerform.set_pending_probe(
+               ~kind=Explicit,
+               [id],
+             );
         let value = Id.mk();
         let z =
           Haz3lcore.SampleFocusPerform.move_probes(
@@ -4706,7 +4724,12 @@ p(1)|},
           | [(id, _)] => id
           | _ => fail("expected one probe")
           };
-        let z = Haz3lcore.SampleFocusPerform.set_pending_probe([id], z);
+        let z =
+          Haz3lcore.SampleFocusPerform.set_pending_probe(
+            ~kind=Explicit,
+            [id],
+            z,
+          );
         let queued = ref([]);
         let t: Live.t = {
           queued,

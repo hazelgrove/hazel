@@ -195,19 +195,18 @@ let update_autoprobe =
   /* drill=false so the anchor itself is multi-probed (expanded by row), not drilled into subterms. */
   let (current_anchors, add_new) =
     switch (mode) {
-    | Off => ([], ((~set_pending_cursor as _, z) => z))
+    | Off => ([], ((~request as _, z) => z))
     | All =>
       switch (program_root_id(syntax)) {
-      | None => ([], ((~set_pending_cursor as _, z) => z))
+      | None => ([], ((~request as _, z) => z))
       | Some(root_id) => (
           [root_id],
           (
-            (~set_pending_cursor, z) =>
+            (~request, z) =>
               ProbePerform.add_multi(
                 root_id,
                 ~drill=false,
-                ~set_pending_cursor,
-                ~kind=Fill_gap,
+                ~request,
                 ~syntax,
                 ~info_map,
                 z,
@@ -224,7 +223,7 @@ let update_autoprobe =
         );
       let anchors = Option.to_list(current_def) @ current_params;
       /* def body carries cursor following (only into a ⊖: re-anchoring is automatic); the param anchors are added without it, keeping focus on the body's first sample. */
-      let add = (~set_pending_cursor, z) =>
+      let add = (~request, z) =>
         switch (current_def) {
         | None => z
         | Some(def_id) =>
@@ -232,8 +231,7 @@ let update_autoprobe =
             ProbePerform.add_multi(
               def_id,
               ~drill=false,
-              ~set_pending_cursor,
-              ~kind=Fill_gap,
+              ~request,
               ~syntax,
               ~info_map,
               z,
@@ -242,7 +240,7 @@ let update_autoprobe =
             ProbePerform.add_multi(
               param_id,
               ~drill=false,
-              ~set_pending_cursor=false,
+              ~request=None,
               ~syntax,
               ~info_map,
               z,
@@ -311,7 +309,10 @@ let update_autoprobe =
     /* A click on a sample brings the caret to its probe: the focus is where
        the user has just put it. */
     let at_focus = Option.exists(Indicated.index(z), ~f=has_focus);
-    add_new(~set_pending_cursor=!same_code && !at_focus, without_prev)
+    add_new(
+      ~request=same_code || at_focus ? None : Some(Fill_gap),
+      without_prev,
+    )
     |> set_anchors;
   };
 };

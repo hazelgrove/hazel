@@ -580,7 +580,12 @@ let plainness = (src: string): verdict => {
     Evaluator.evaluate_and_limit(
       ~step_limit=10000,
       ~eval_info=
-        EvalInfo.of_info_map(~probe_all=true, ~targets=Id.Map.empty, map),
+        EvalInfo.of_info_map(
+          ~probe_all=true,
+          ~targets=Id.Map.empty,
+          ~pinned=None,
+          map,
+        ),
       ~env=Builtins.env_init,
       elab,
     )

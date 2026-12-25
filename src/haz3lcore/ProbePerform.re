@@ -201,6 +201,7 @@ let add_manual_targets =
     );
 
   SampleFocusPerform.set_pending_probe(
+    ~kind=Explicit,
     sort_ids_lexically(~syntax, target_ids),
     z,
   );
@@ -252,7 +253,8 @@ let rm_suppression = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
  * explicitly, as add_manual does (its reappearance alone would only fill a
  * gap). */
 let show_suppressed = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
-  rm_suppression(ids, z) |> SampleFocusPerform.set_pending_probe(ids);
+  rm_suppression(ids, z)
+  |> SampleFocusPerform.set_pending_probe(~kind=Explicit, ids);
 
 let add_ids_from_multi_term =
     (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
@@ -391,14 +393,11 @@ let new_lines_join_request =
   | None => z
   };
 
-/* ~kind=Fill_gap makes the pending cursor request automatic (the
- * autoprobe re-anchoring); explicit probe toggles leave it Explicit. */
 let add_multi =
     (
       id: Id.t,
       ~drill: bool=true,
-      ~set_pending_cursor: bool=true,
-      ~kind: Refractors.request_kind=Explicit,
+      ~request: option(Refractors.request_kind),
       ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
       z: Zipper.t,
@@ -423,7 +422,9 @@ let add_multi =
     )
     |> add_ids_from_multi_term(~syntax, ~info_map);
 
-  if (set_pending_cursor) {
+  switch (request) {
+  | None => z
+  | Some(kind) =>
     /* same target_ids as multis.ids, so ephemeral ids match for sample lookup */
     let ephemeral_ids =
       List.concat_map(~f=ids_from_term(~syntax, ~info_map), target_ids);
@@ -434,8 +435,6 @@ let add_multi =
       | If_lost => sort_ids_lexically(~syntax, ephemeral_ids)
       };
     SampleFocusPerform.set_pending_probe(~kind, ids, z);
-  } else {
-    z;
   };
 };
 
@@ -445,7 +444,9 @@ let toggle_multi =
   switch (probe_status(id, info_map, z.refractors)) {
   | Multi => rm_multi(~info_map, id, z)
   | Manual(ids)
-  | Statics(ids) => rm_manual(ids, z) |> add_multi(id, ~syntax, ~info_map)
+  | Statics(ids) =>
+    rm_manual(ids, z)
+    |> add_multi(id, ~request=Some(Explicit), ~syntax, ~info_map)
   | Ephemeral(_)
   | Suppressed(_)
   | Non =>
@@ -453,7 +454,7 @@ let toggle_multi =
        the term is not probeable. */
     switch (target_subterm_ids(id, info_map)) {
     | [] => z /* Can't probe this (type, type pattern, label, etc.) */
-    | _ => add_multi(id, ~syntax, ~info_map, z)
+    | _ => add_multi(id, ~request=Some(Explicit), ~syntax, ~info_map, z)
     }
   };
 
@@ -480,13 +481,15 @@ let toggle_probe =
     switch (probe_status(id, info_map, z.refractors)) {
     | Multi => rm_multi(~info_map, id, z)
     | Manual(ids) => rm_manual(ids, z)
-    | Statics(ids) => rm_manual(ids, z) |> add_multi(id, ~syntax, ~info_map)
+    | Statics(ids) =>
+      rm_manual(ids, z)
+      |> add_multi(id, ~request=Some(Explicit), ~syntax, ~info_map)
     | Ephemeral(ids) => add_suppression(ids, z)
     | Suppressed(ids) => show_suppressed(ids, z)
     | Non =>
       switch (target_subterm_ids(id, info_map)) {
       | [] => z
-      | _ => add_multi(id, ~syntax, ~info_map, z)
+      | _ => add_multi(id, ~request=Some(Explicit), ~syntax, ~info_map, z)
       }
     };
   } else {
@@ -588,7 +591,8 @@ let step_into_call =
     | Statics(_)
     | Ephemeral(_) => z
     | Suppressed(_)
-    | Non => add_multi(body_id, ~syntax, ~info_map, z)
+    | Non =>
+      add_multi(body_id, ~request=Some(Explicit), ~syntax, ~info_map, z)
     };
 
   /* Function-sugar params live in the surface binder, not under body_id; anchor the param patterns too. */
@@ -601,7 +605,8 @@ let step_into_call =
       | Statics(_)
       | Ephemeral(_) => z
       | Suppressed(_)
-      | Non => add_multi(args_id, ~syntax, ~info_map, z)
+      | Non =>
+        add_multi(args_id, ~request=Some(Explicit), ~syntax, ~info_map, z)
       }
     );
 

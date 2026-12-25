@@ -5,12 +5,12 @@ let clear_pending_probe_cursor: Zipper.t => Zipper.t;
 let probes: Zipper.t => list(Language.Id.t);
 let has_probe: (Language.Id.t, Zipper.t) => bool;
 /* Request that the sample focus move to the first of these probes that gets
-   samples; by default an explicit request. An automatic one is dropped under a
+   samples. An automatic request is dropped under a
    pin or while an explicit one waits, and otherwise joins one that waits, with
    its probes last, unless it is to ~replace it. */
 let set_pending_probe:
   (
-    ~kind: Refractors.request_kind=?,
+    ~kind: Refractors.request_kind,
     ~replace: bool=?,
     list(Language.Id.t),
     Zipper.t

@@ -30,7 +30,7 @@ let of_info_map:
   (
     ~probe_all: bool,
     ~targets: Sample.targets,
-    ~pinned: list(Util.Id.t)=?,
+    ~pinned: option(list(Util.Id.t)),
     StaticsBase.Map.t
   ) =>
   t;

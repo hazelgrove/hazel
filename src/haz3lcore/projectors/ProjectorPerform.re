@@ -503,7 +503,8 @@ let go =
            which has the samples, then drops this. */
         let z =
           ProjectorCore.Kind.equal(kind, Probe)
-            ? SampleFocusPerform.set_pending_probe([id], z) : z;
+            ? SampleFocusPerform.set_pending_probe(~kind=Explicit, [id], z)
+            : z;
         Ok(z);
       | Some(Right) =>
         let (module P) = ProjectorInit.to_module(kind);

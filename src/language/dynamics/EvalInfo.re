@@ -182,7 +182,7 @@ let of_info_map =
     (
       ~probe_all: bool,
       ~targets: Sample.targets,
-      ~pinned: option(list(Id.t))=?,
+      ~pinned: option(list(Id.t)),
       info_map: StaticsBase.Map.t,
     )
     : t => {

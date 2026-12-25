@@ -49,7 +49,7 @@ let has_probe = (id: Id.t, z: Zipper.t): bool =>
  * conditional; it joins a pending automatic one. */
 let set_pending_probe =
     (
-      ~kind: Refractors.request_kind=Explicit,
+      ~kind: Refractors.request_kind,
       ~replace: bool=false,
       ids: list(Id.t),
       z: Zipper.t,
