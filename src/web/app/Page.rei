@@ -18,7 +18,11 @@ module Model: {
 };
 module Store: {
   let load: unit => Model.t;
-  let save: Model.t => unit;
+  let save: (~autosave: bool=?, Model.t) => unit;
+  /* Saves the page, then downloads all that is saved. */
+  let export_submission:
+    (~get_log_and: (string => unit) => unit, Model.t, ~filename: string) =>
+    unit;
 };
 module Update: {
   let get_editor: Model.t => CodeEditable.Model.t;

@@ -61,7 +61,11 @@ module Persist: {
   let load_agent: (string, string) => option(Agent.Persistent.t);
   let last_saved_agent: Core.Hashtbl.t(string, Agent.Model.t);
   let last_agent_save_ts: Core.Hashtbl.t(string, float);
-  let save_current: (string, Model.t) => unit;
+  /* `~autosave` spaces out the saves of a conversation in progress. */
+  let save_current: (~autosave: bool, string, Model.t) => unit;
+  /* Saves what went off screen or changed there when `from` became the
+     given model. */
+  let save_left: (string, ~from: Model.t, Model.t) => unit;
   let load_scratchpad: (~settings: 'a, string, string) => Scratchpad.t;
   let load_all:
     (
@@ -76,6 +80,15 @@ module Persist: {
     (string, ~default_names: list(string), ~default_current: int) => string;
   let import_all: (string, string) => unit;
 };
+/* Opens the text of a share link, without writing over any scratchpad. */
+let add_shared:
+  (
+    ~settings: Language.CoreSettings.t,
+    ~name: string,
+    ~text: string,
+    Model.t
+  ) =>
+  Model.t;
 let integrate_share: (~settings: Language.CoreSettings.t, Model.t) => Model.t;
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -97,13 +110,6 @@ module Update: {
   let export_scratch_slide: Model.t => unit;
   let share_params: Scratchpad.t => list((string, option(string)));
   let encode_scratch_slide: Model.t => unit;
-  let prompt_slide_name:
-    (
-      ~error: string=?,
-      ~existing_scratchpads: Core.Sequence.t(string),
-      string
-    ) =>
-    Core.Option.t(string);
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type new_slide_kind =
     | NewCode

@@ -1084,7 +1084,11 @@ let test_read_only_result_action = () => {
     bool,
     "prelude is read-only for a student",
     false,
-    M.Model.is_editable(~instructor_mode=false, pos, model),
+    M.Model.is_editable(
+      ~instructor_mode=false,
+      ~trees=model.editors.trees,
+      pos,
+    ),
   );
   let result_of =
       (cells: Web.DerivationExercise.stitched(Web.CellEditor.Model.t)) =>
