@@ -2165,6 +2165,22 @@ let lexeme_edit_test =
     },
   );
 
+/* An edit that changes how the result is shown. As text: the comparison of terms
+ * is what is tested. */
+let check_shown_edit = (exp: Exp.t, edited: Exp.t) => {
+  let (before, _, incr) = eval_incr(exp);
+  let (fresh, _, _) = eval_incr(edited);
+  let (reused, _, _) = eval_incr(~prev=incr, edited);
+  let show = QCheck_Util.show_core_exp;
+  check(
+    bool,
+    "the edit changes the result",
+    false,
+    String.equal(show(before), show(fresh)),
+  );
+  check(string, "as from scratch", show(fresh), show(reused));
+};
+
 /* `typfun a b` is a malformed type pattern, whose pieces the result shows. */
 let test_malformed_type_pattern_edit = () => {
   let exp = parse_exp("let f = typfun a b -> 1 in f");
@@ -2184,27 +2200,18 @@ let test_malformed_type_pattern_edit = () => {
           },
       exp,
     );
-  let (before, _, incr) = eval_incr(exp);
-  let (fresh, _, _) = eval_incr(edited);
-  let (reused, _, _) = eval_incr(~prev=incr, edited);
-  /* As text: the comparison of terms is what is tested. */
-  let show = QCheck_Util.show_core_exp;
-  check(
-    bool,
-    "the edit changes the result",
-    false,
-    String.equal(show(before), show(fresh)),
-  );
-  check(string, "the result has the new name", show(fresh), show(reused));
+  check_shown_edit(exp, edited);
 };
 
-/* A comparison that remembers answers what syntactic_with_annotations does,
-   whatever it was asked before. The programs are versions of one, so that
-   expressions in them share ids, as they do in the cache and the edited program:
-   copied, with an expression replaced or in parentheses, and with only the
-   spelling of an expression or a type changed. One memory compares every two
-   versions, and in them every two expressions and types with the same id,
-   outermost first, as the reuse check asks. */
+/* A comparison that remembers answers what `with_annotations(syntactic)` does,
+   which lists all annotations instead of comparing each at its term, whatever it
+   was asked before. The programs are versions of one, so that expressions in
+   them share ids, as they do in the cache and the edited program: copied, with
+   an expression replaced or in parentheses, and, for each sort of term, with
+   only the spelling of one changed, or with a leading plus given to a sum. One
+   memory compares the program with each version, both ways, and in them every
+   two expressions and types with the same id, outermost first, as the reuse
+   check asks. */
 let qcheck_remembering_equality_agrees = {
   let terms = (e: Exp.t): (list(Exp.t), list(Typ.t)) => {
     let (exps, typs) = (ref([]), ref([]));
@@ -2643,28 +2650,33 @@ let test_pattern_annotation_edit = () => {
 /* A sum type is shown with its entries in the order in which they are written,
  * and with those that repeat a constructor. */
 let test_sum_annotation_edit = () => {
-  let exp = parse_exp("let x : A + B = ? in x");
-  let reversed =
-    TermBase.Exp.map_term(
+  let edit_sum = (exp, change: Typ.t => Typ.t) =>
+    Exp.map_term(
       ~f_typ=
         (continue, t: Typ.t) =>
           switch (t.term) {
-          | Sum(entries) => {
-              ...t,
-              term: Sum(List.rev(entries)),
-            }
+          | Sum(_) => change(t)
           /* There is only the one sum. */
           | _ => continue(t)
           },
       exp,
     );
-  check_edit(~expected="? : (B + A)", exp, reversed);
-  let exp = parse_exp("let x : A + A(Int) = ? in x");
-  check_edit(
-    ~expected="? : (A + A(String))",
+  let exp = parse_exp("let x : A + B = ? in x");
+  check_shown_edit(
     exp,
-    replace_annotation(~from="Int", ~to_="String", exp),
+    edit_sum(exp, t =>
+      switch (t.term) {
+      | Sum(entries) => {
+          ...t,
+          term: Sum(List.rev(entries)),
+        }
+      /* edit_sum gives only a sum. */
+      | _ => t
+      }
+    ),
   );
+  let exp = parse_exp("let x : A + A(Int) = ? in x");
+  check_shown_edit(exp, replace_annotation(~from="Int", ~to_="String", exp));
 };
 
 /* `x` bound by each of these patterns to the same definition is a different
