@@ -1,7 +1,7 @@
 (include_subdirs unqualified)
 
 ; The test modules are a library, which js_of_ocaml compiles in one go, in a few
-; seconds. As modules of the executables, all 216 would be compiled one by one
+; seconds. As modules of the executables, they would all be compiled one by one
 ; after every edit in src/, as dune makes each depend on the JavaScript of every
 ; library. Not -linkall: a program links the modules it refers to, so
 ; runner_standin starts at once and haz3ltest is without Test_PerfBudgets.
