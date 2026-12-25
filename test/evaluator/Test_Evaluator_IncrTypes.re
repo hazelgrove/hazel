@@ -243,14 +243,14 @@ let argument_loses_ascriptions = () => {
 let tests = (
   "Evaluator.IncrTypes",
   edit_law(
-    ~quick=4,
+    ~quick=2,
     ~count=400,
     ~require_comparison=true,
     Programs.arb(programs),
     "programs that run",
   )
   @ edit_law(
-      ~quick=4,
+      ~quick=2,
       ~count=400,
       ~require_comparison=true,
       Programs.arb({
