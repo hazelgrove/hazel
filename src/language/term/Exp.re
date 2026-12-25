@@ -947,14 +947,6 @@ let tpat_binder = (exp: t): option(TPat.t) =>
   | ModuleExp(_) => None
   };
 
-/* The expression with the type variables in its types printed apart (see
-   Typ.written_apart_by). */
-let written_apart =
-  Typ.written_apart_by(
-    ~exp_binder=tpat_binder, (~f_exp, ~f_typ, ~f_tpat, exp) =>
-    map_term(~f_exp, ~f_typ, ~f_tpat, exp)
-  );
-
 /* The names free in `e`, sorted and without duplicates, in one walk.
  *
  * Binding structure follows the statics: a `let`'s binder scopes over its
