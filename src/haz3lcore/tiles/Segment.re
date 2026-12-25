@@ -1647,7 +1647,7 @@ let first_string =
   | [Piece.Secondary(w), ..._] => Secondary.get_string(w.content)
   | [Piece.Projector(_), ..._] => "PROJECTOR"
   | [Piece.Grout(_), ..._] => "?"
-  | [Piece.Tile(t), ..._] => List.hd_exn(Tile.effective_label(t));
+  | [Piece.Tile(t), ..._] => Tile.token(t, 0);
 
 let last_string =
   fun
@@ -1657,7 +1657,7 @@ let last_string =
     | Piece.Secondary(w) => Secondary.get_string(w.content)
     | Piece.Grout(_) => "?"
     | Piece.Projector(_) => "PROJECTOR"
-    | Piece.Tile(t) => Tile.effective_label(t) |> List.last_exn
+    | Piece.Tile(t) => Tile.label(t) |> List.last_exn
     };
 
 let sort_of = (skel: Skel.t, seg: t): Sort.t =>
@@ -1715,6 +1715,24 @@ let rec map_deep = (f: t => t, seg: t): t =>
        | p => p
        }
      );
+
+/* The segment, its holes owing no spaces (see Grout.t) */
+let without_owed_spaces: t => t =
+  map_deep(
+    List.map(~f=(p: Piece.t) =>
+      switch (p) {
+      | Grout({ spaces, _ } as g) when spaces > 0 =>
+        Piece.Grout({
+          ...g,
+          spaces: 0,
+        })
+      | Grout(_)
+      | Tile(_)
+      | Projector(_)
+      | Secondary(_) => p
+      }
+    ),
+  );
 
 /* Replaces the run of spaces after each linebreak, in the tiles' children too.
    Stack-safe along the segment, like [fold_right]. */

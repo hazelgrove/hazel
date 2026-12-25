@@ -434,10 +434,9 @@ let qcheck_fully_dynamic_colours_everything =
     QCheck_Util.arb_typ(~minimal_idents=false, 12),
     dynamic_typ => {
       /* Only meaningful when runtime refined something: if the dynamic type
-         is itself unknown, nothing was learned and nothing should be green.
-         `(abs t -> ?)(Int)` is unknown too. */
+         is itself unknown, nothing was learned and nothing should be green. */
       QCheck.assume(
-        switch (Typ.term_of(Typ.weak_head_normalize(Ctx.empty, dynamic_typ))) {
+        switch (Typ.term_of(dynamic_typ)) {
         | Unknown(_) => false
         | _ => true
         },

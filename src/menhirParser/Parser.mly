@@ -798,13 +798,6 @@ appliedPat:
     (* One labeled argument, as the printer writes it: `A(x=p)`, `A(_=p)`. *)
     | f = appliedPat; OPEN_PAREN; l = expLabel; SINGLE_EQUAL; a = pat; CLOSE_PAREN { ApPat(f, TuplePat([TupLabelPat(pat_label(l), a)])) }
 
-(* Patterns have no operators: a minus is part of the literal, as in the editor
-   (MakeTerm.pat_term). No argument can follow: the editor reads `-5(x)` as a
-   minus before `5(x)`, a hole that the AST cannot say. *)
-negativePat:
-    | MINUS; i = INT { AtomPat (Int (Bigint.neg i)) }
-    | MINUS; f = FLOAT { AtomPat (Float (Float.neg f)) }
-
 (* One fun parameter, optionally ascribed. The ascription binds to the
    ELEMENT (MakeTerm parity: fun a, b : T -> e ascribes only b). Bare
    cons chains are legal params in Hazel (fun x :: y -> ...). *)
@@ -830,7 +823,6 @@ funAscAtom:
    Left-recursive because asc is left-associative. *)
 funConsElem:
     | p = appliedPat; { p }
-    | p = negativePat; { p }
     | p = funConsElem; COLON; t = ascTyp; { AscPat(left_pat p, t) } %prec PAT_ASC
 
 funConsPat:
@@ -852,7 +844,6 @@ pat:
     | p1 = pat; CONS; p2 = pat { ConsPat(left_pat p1, p2) } 
     | p1 = pat; CONCAVE_HOLE; p2 = pat { hole_pat p1 p2 }
     | p = appliedPat; { p }
-    | p = negativePat; { p }
 
 (* Right neighbours of a hole after a pattern ascription that the
    editor molds as patterns, not types (`let x : Int ⧖ 1`): literals,

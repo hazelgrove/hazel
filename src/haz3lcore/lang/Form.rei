@@ -29,7 +29,6 @@ let is_annoying_delim: string => bool;
 let infix_delimiter_ops_prefixes: list(string);
 let symbolic_delim_prefixes: list(Token.t);
 let is_infix_delimiter_op_prefix: Token.t => bool;
-let is_op_lexeme: Token.t => bool;
 let is_infix_delimiter_prefix_mold: Mold.t => bool;
 let is_ambiguous_polymorph: Token.t => bool;
 let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t));

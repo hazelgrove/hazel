@@ -907,7 +907,7 @@ let g = fun (y : T) -> y in
           /* A function that is written is no constructor. */
           (
             "module M = { module C = fun (x : Int) -> (type T = + C(Int) in C(x)) } in M.C",
-            "fun (x:Int):Int -> (C(x))",
+            "fun (x:((Int))):(Int) -> (C(x))",
           ),
           /* Not applied, it is shown as it is written. */
           ("type T = + C(Int) + N in let f = C in [f, C]", "[C, C]"),

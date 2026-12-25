@@ -2714,13 +2714,20 @@ let derive_insertions =
 
 /* === Integration Points === */
 
+/* The completion of a program that stays as it is. The spaces that its holes
+   owe (Grout.t) are not in it yet, so a hole that the completion does without
+   does not give them back here, as it does when the completion is committed
+   (materialize_all, materialize_one). */
+let complete_virtually = (seg: Segment.t): completion_result =>
+  complete_segment_deep(~sort=Sort.Exp, Segment.without_owed_spaces(seg));
+
 let for_make_term = (seg: Segment.t): (Segment.t, list(shard_record)) => {
-  let result = complete_segment_deep(~sort=Sort.Exp, seg);
+  let result = complete_virtually(seg);
   (result.completed_seg, result.shard_records);
 };
 
 let for_editor = (seg: Segment.t): completion_result => {
-  let result = complete_segment_deep(~sort=Sort.Exp, seg);
+  let result = complete_virtually(seg);
   {
     ...result,
     insertions:

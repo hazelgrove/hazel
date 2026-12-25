@@ -215,7 +215,8 @@ let to_zipper =
 /* Whether what is after a cut is read the same with [shape] before it as with
    the concave shape that reading starts from. If only one of them lets an `=`
    have the first operand as its label, what follows that operand has to show
-   that it is none. */
+   that it is none. A `^^probe` does not show it: when its `)` comes, it goes,
+   and what it was applied to takes its place. */
 let reads_alike = (shape: Nib.Shape.t, seg: Segment.t): bool => {
   let rec first_piece = (seg: Segment.t) =>
     switch (seg) {
@@ -227,12 +228,15 @@ let reads_alike = (shape: Nib.Shape.t, seg: Segment.t): bool => {
   || (
     switch (first_piece(seg)) {
     | None => false
+    | Some((Tile(t), _)) when Triggers.is_refractor_invoke(t) => false
     | Some((Tile(t), rest)) =>
       Option.is_none(Segment.remold_tile(Label, Nib.Shape.concave(), t))
       || (
         switch (first_piece(rest)) {
         | None => false
-        | Some((Tile(next), _)) => !Tile.has_label_of(next, TupleLabeled)
+        | Some((Tile(next), _)) =>
+          !Tile.has_label_of(next, TupleLabeled)
+          && !Triggers.is_refractor_invoke(next)
         | Some((Projector(_) | Secondary(_) | Grout(_), _)) => true
         }
       )
