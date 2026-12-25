@@ -494,8 +494,20 @@ and uexp_to_info_map =
      first. */
   let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
     /* The tuple takes the ids of [e], so [e] in it needs ids of its own. */
-    let (entry, entry_elab, m) =
-      go(~ana=entry_ty, Exp.fresh(Exp.term_of(uexp)), m);
+    let original = Exp.fresh(Exp.term_of(uexp));
+    let (entry, entry_elab, m) = go(~ana=entry_ty, original, m);
+    /* The cursor is on [e] as written, whose marks are those of the entry.
+       They are recorded on [ids] below, and not also on the synthetic copy. */
+    let m =
+      add_info(
+        Exp.info_ids(original),
+        InfoExp({
+          ...entry,
+          marks: [],
+          warnings: [],
+        }),
+        m,
+      );
     let entry = {
       ...entry,
       user_term: uexp,
