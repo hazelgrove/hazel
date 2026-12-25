@@ -753,7 +753,13 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
 /* The type that the binder of a recursive `let` gives the names in it, where the
    definition is of type `ty`: a type that is written on it, or on one of the
    functions of a tuple, as it is written, and `ty` where none is. `p` is the
-   binder's elaboration, and `m` has its infos. */
+   binder's elaboration, and `m` has its infos.
+
+   Unlike fix_body_ana below, which goes through a binder too: here what is
+   written stays, though the definition says more. The names in
+   `let f : Int -> ? = …` are of type `Int -> ?`, whatever it returns. There, for
+   a `fix` as the user wrote it, what is written is made more precise by what the
+   place expects, as that is what the body is checked against. */
 let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
   switch (p.term, MatchedTyp.head(ctx, ty).term) {
   | (Parens(p) | Projector(_, p), _) => binder_typ(ctx, m, ty, p)
@@ -788,7 +794,8 @@ let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
   };
 
 /* What a fix's body is checked against and ascribed with: `ana`, refined by
-   the types written on the binder, which win where they conflict with it.
+   the types written on the binder, which win where they conflict with it, but
+   not where they only say less: that is binder_typ, above.
    Nothing else marked on the binder -- a label that is unexpected, repeated or
    malformed, or a tuple's size -- changes it.
 
