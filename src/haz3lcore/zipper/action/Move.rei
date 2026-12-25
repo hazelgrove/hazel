@@ -19,6 +19,7 @@ let canonicalize_inner_unselect:
   (~locator: option(inner_locator), ~target_caret: CaretBase.t, Zipper.t) =>
   Zipper.t;
 let jump_to_id_indicated: (Zipper.t, Util.Id.t) => option(Zipper.t);
+let jump_to_tile: (Zipper.t, Util.Id.t) => option(Zipper.t);
 let to_next_grout: (Util.Direction.t, Zipper.t) => option(Zipper.t);
 let skip_refractor_dead_rows:
   (

@@ -59,6 +59,7 @@ let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
   {
     show_implicit_quantifiers,
     exp_to_seg: (~inline, exp) => term_to_seg(inline, Exp(exp)),
+    label_to_seg: (~inline, label) => term_to_seg(inline, Label(label)),
     typ_to_seg: (~inline, ~ctx, typ) => typ_to_seg(inline, ctx, typ),
     typ_to_seg_with_diff_ids: (~inline, ~ctx, ~against, typ) =>
       typ_to_seg_with_diff_ids(inline, ctx, against, typ),

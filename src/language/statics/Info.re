@@ -147,7 +147,11 @@ type label = {
   ctx: Ctx.t,
   ancestors,
   marks: list(Mark.t),
-  dot_labels: list(string) /* Available labels when in dot-access position */
+  /* Available labels when in dot-access position */
+  dot_labels: list(string),
+  /* Those of them that name a type function where a type is expected, and so
+     are to be applied */
+  labels_to_apply: list(string),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]

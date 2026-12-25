@@ -73,6 +73,89 @@ let marked = (code: string): list(string) =>
 let error_on = (term: string, message: string): string =>
   "Error in term:\n  " ++ term ++ "\nNature of error: " ++ message;
 
+/* An entry that takes no label shows as `?`, so a message says where a label
+   does not fit it */
+let unknown_entry_tests = (
+  "ErrorPrint.UnknownEntries",
+  [
+    test_case("types that look the same", `Quick, () =>
+      check_has(
+        "let x : ((?), Int) = ? in let y : (?, Int) = ? in "
+        ++ "let z : (a=Int, Int) = ? in [x, y, z]",
+        "Expecting elements to have consistent types but got types: "
+        ++ "(?, Int), (?, Int), (a=Int, Int); missing label a",
+      )
+    ),
+    test_case("an expected label", `Quick, () =>
+      check_has(
+        "let x : ((?), (?)) = ? in let z : (a=Int, b=Int) = x in z",
+        "Expecting type (a=Int, b=Int) but got inconsistent type (?, ?); "
+        ++ "missing labels a, b",
+      )
+    ),
+    test_case("an unexpected label", `Quick, () =>
+      check_has(
+        "let x : (a=Int, Int) = ? in let z : [((?), Int)] = [x] in z",
+        "Expecting type (?, Int) but got inconsistent type (a=Int, Int); "
+        ++ "unexpected label a; no labels were expected",
+      )
+    ),
+    test_case("types with parameters", `Quick, () =>
+      List.iter(
+        ~f=((src, message)) => check_has(src, message),
+        [
+          (
+            "type R(a) = ((?), a) in type S(a) = (l=Int, a) in "
+            ++ "let x : R(Int) = ? in let y : S(Int) = x in y",
+            "Expecting type S(Int) but got inconsistent type R(Int); "
+            ++ "missing label l",
+          ),
+          (
+            "let x : Option(((?), Int)) = None in "
+            ++ "let y : Option((l=Int, Int)) = x in y",
+            "Expecting type Option((l=Int, Int)) but got inconsistent type "
+            ++ "Option((?, Int)); missing label l",
+          ),
+          /* A recursive family, at an argument and in its definition */
+          (
+            "type L(a) = + N + C(a, L(a)) in let x : L(((?), Int)) = N in "
+            ++ "let y : L((l=?, Int)) = N in [x, y]",
+            "Expecting elements to have consistent types but got types: "
+            ++ "L((?, Int)), L((l=?, Int)); missing label l",
+          ),
+          (
+            "type L(a) = + N + C((?), a, L(a)) in "
+            ++ "type K(a) = + N + C(l=?, a, K(a)) in "
+            ++ "let x : L(Int) = N in let y : K(Int) = x in y",
+            "Expecting type K(Int) but got inconsistent type L(Int); "
+            ++ "missing label l",
+          ),
+          (
+            "let f : poly a -> ((?), a) -> a = ? in "
+            ++ "let g : poly b -> (l=Int, b) -> b = f in g",
+            "Expecting type poly b -> (l=Int, b) -> b but got inconsistent "
+            ++ "type poly a -> (?, a) -> a; missing label l",
+          ),
+        ],
+      )
+    ),
+    test_case(
+      "a mismatch of the types themselves says nothing more", `Quick, () =>
+      check(
+        list(string),
+        "messages",
+        [
+          error_on(
+            "x",
+            "Expecting type (a=Int, Int) but got inconsistent type (?, Bool)",
+          ),
+        ],
+        marked("let x : ((?), Bool) = ? in let z : (a=Int, Int) = x in z"),
+      )
+    ),
+  ],
+);
+
 let hint_case = (name, code, expected) =>
   test_case(name, `Quick, () =>
     check(list(string), code, expected, marked(code))
@@ -180,6 +263,7 @@ let hint_tests = (
 );
 
 let tests = [
+  unknown_entry_tests,
   hint_tests,
   (
     "ErrorPrint.TypeNames",
@@ -361,7 +445,7 @@ let tests = [
         () =>
         reports(
           "let f = fun (x : T) -> x in type T = Int in let g = fun (y : T) -> (f(1), y) in (g : Bool)",
-          "Expecting type Bool but got inconsistent type T -> ((\\?), T)$",
+          "Expecting type Bool but got inconsistent type T -> (\\?, T)$",
         )
       ),
       test_case(
@@ -570,6 +654,7 @@ let tests = [
               ancestors: [],
               marks: [IsMulti],
               dot_labels: [],
+              labels_to_apply: [],
             });
           check(
             string,

@@ -133,7 +133,7 @@ let view_typ =
     ~plain=
       (~implicit_tp as _, typ) =>
         typ
-        |> TypToSegment.typ_to_segment(~settings)
+        |> TypToSegment.typ_to_segment_for_view(~settings)
         |> view_segment(~globals),
     typ,
   );

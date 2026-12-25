@@ -52,14 +52,15 @@ let context_entry_view =
      widen the gap between them. */
   let typ_keyword = span_c("typ-keyword", [text("type ")]);
   let view_tvar_entry =
-      ({ name: tvar, id, kind, _ }: Language.Ctx.tvar_entry): list(Node.t) => {
+      ({ name: tvar, id, kind, typ_kind, _ }: Language.Ctx.tvar_entry)
+      : list(Node.t) => {
     let name = Language.TyVar.written(tvar);
     switch (kind) {
     | Abstract
     | Called(_) => [
         div_name([alias_view(name)]),
         div_c("seperator", [text("::")]),
-        Kind.view(~globals, ~ctx, kind),
+        Kind.view(~globals, ~ctx, ~typ_kind, kind),
       ]
     | Singleton(ty) =>
       let unwrapped =

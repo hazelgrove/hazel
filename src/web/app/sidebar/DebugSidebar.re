@@ -555,6 +555,10 @@ let label_view = (~globals, ~raw, l: Info.label): list(Node.t) =>
         "dot_labels",
         "[" ++ String.concat(~sep=", ", l.dot_labels) ++ "]",
       ),
+      field_str(
+        "labels_to_apply",
+        "[" ++ String.concat(~sep=", ", l.labels_to_apply) ++ "]",
+      ),
       field_str("ancestors", ancestors_str(l.ancestors)),
       field_ctx(~globals, ~raw, "ctx", l.ctx),
     ]

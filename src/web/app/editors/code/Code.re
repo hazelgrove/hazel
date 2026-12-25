@@ -7,9 +7,12 @@ open Poly;
 
 /* Helpers for rendering code text with holes and syntax highlighting */
 
+/* Labels have no definition to go to; #3184 brings `ref` back for the members
+   of a module, whose names it can find. */
 let is_ref = (token: string, sort: Sort.t) =>
   !Poly.equal(sort, Pat)
   && !Poly.equal(sort, TPat)
+  && !Poly.equal(sort, Label)
   && !Token.is_keyword_for_sort(sort, token)
   && !Token.is_base_typ(token)
   && Token.is_typ_var(token);
@@ -39,6 +42,7 @@ let of_delim' =
         | _ when Token.is_llm_hole(token) => "llm-waiting"
         | _ when Token.is_explicit_hole(token) => "explicit-hole"
         | _ when Token.is_string(token) => "string-lit"
+        | _ when Token.is_quoted_label(token) => Sort.class_of(Label)
         /* operator-in-progress (`=` toward `=>`): an obligation
            mid-entry, not an inconsistency — same color as other
            incomplete delimiters (was error-red via "Any") */

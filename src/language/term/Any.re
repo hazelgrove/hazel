@@ -84,11 +84,15 @@ let rec ids: TermBase.any_t => list(Id.t) =
   | Any () => [];
 
 /* The ids of the tiles of any's form, which are drawn together when the caret
-   is at one of them: its own, and for a tuple also its entries' `=` tiles.
+   is at one of them: its own, for a tuple also its entries' `=` tiles, and for
+   a projection also its label.
    Without repeats, as the `=` of a tuple of one entry is also its own. */
 let form_ids = (any: t): list(Id.t) =>
   (
     switch (any) {
+    | Exp({ term: Dot(_, label), _ })
+    | Typ({ term: ProdProjection(_, label), _ }) =>
+      ids(any) @ Label.ids(label)
     | Exp(tm) => Exp.info_ids(tm)
     | Pat(tm) => Pat.info_ids(tm)
     | Typ(tm) => Typ.info_ids(tm)
