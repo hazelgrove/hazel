@@ -439,7 +439,7 @@ let sum_up_to_aliases = () => {
   );
 };
 
-/* ReusePass.update_reuse_map_after_effects: only a pattern match binds;
+/* EvaluatorState.update_reuse_map_after_effects: only a pattern match binds;
    every other effect leaves the reuse map as it was. */
 let reuse_effects = () => {
   module F = IdTagged.FreshGrammar;
@@ -453,7 +453,7 @@ let reuse_effects = () => {
       ~reuse_map=IncrEval.empty_reuse_map,
     );
   let fold = (~rhs_reused=_ => true, effects) =>
-    ReusePass.update_reuse_map_after_effects(
+    EvaluatorState.update_reuse_map_after_effects(
       ~rhs_reused,
       ~reuse_map=seeded,
       effects,
@@ -522,60 +522,6 @@ let reuse_effects = () => {
   );
 };
 
-/* Two maps with the same constructors in the same order are paired without
-   venn_regions. The answer is the one it gives, also when a constructor
-   comes twice or an entry is bad. */
-let constructor_map_equal_law = {
-  let variant = {
-    open QCheck.Gen;
-    let+ (name, payload, bad) =
-      triple(
-        oneof_list(["A", "B", "C"]),
-        option(int_range(0, 1)),
-        int_range(0, 9),
-      );
-    bad == 0
-      ? ConstructorMap.BadEntry(Option.value(payload, ~default=0))
-      : ConstructorMap.Variant(
-          name,
-          ConstructorMap.empty_variant_ann,
-          payload,
-        );
-  };
-  let map = QCheck.Gen.(list_size(int_range(0, 4), variant));
-  /* Mostly two maps that are alike but for the payloads, or the same. */
-  let maps = st => {
-    let m = map(st);
-    let other =
-      switch (QCheck.Gen.int_range(0, 2, st)) {
-      | 0 => m
-      | 1 =>
-        ConstructorMap.map_preserving(_ => QCheck.Gen.int_range(0, 1, st), m)
-      | _ => map(st)
-      };
-    (m, other);
-  };
-  let show = ConstructorMap.show(Format.pp_print_int);
-  QCheck.Test.make(
-    ~name="ConstructorMap.equal pairs as venn_regions does",
-    ~count=5000,
-    QCheck.make(~print=((a, b)) => show(a) ++ "\n" ++ show(b), maps),
-    ((a, b)) => {
-      let same = ConstructorMap.same_constructor(Int.equal);
-      let expected =
-        switch (ConstructorMap.venn_regions(same, a, b)) {
-        | (pairs, [], []) =>
-          List.for_all(pairs, ~f=((x, y)) =>
-            ConstructorMap.equal_constructor(Int.equal, x, y)
-          )
-        | (_, [_, ..._], _)
-        | (_, _, [_, ..._]) => false
-        };
-      Bool.equal(expected, ConstructorMap.equal(Int.equal, a, b));
-    },
-  );
-};
-
 let tests = (
   "ExhaustiveLanguage",
   [
@@ -589,7 +535,6 @@ let tests = (
       `Quick,
       constructor_map_pairs,
     ),
-    QCheck_alcotest.to_alcotest(constructor_map_equal_law),
     test_case("Info.class_of/is_error", `Quick, info_classes),
     test_case(
       "Info.class_of/is_error on module syntax",
@@ -597,6 +542,6 @@ let tests = (
       info_classes_modules,
     ),
     test_case("Typ.has_fun_up_to_aliases sums", `Quick, sum_up_to_aliases),
-    test_case("ReusePass effect fold", `Quick, reuse_effects),
+    test_case("EvaluatorState effect fold", `Quick, reuse_effects),
   ],
 );

@@ -170,9 +170,10 @@ let nodes_test = () => {
   within_budget("nodes: cold run", ~what=Nodes, ~budget=19_500, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
-  /* 1,322 nodes on 2026-12-25: a variable's type is compared in full at every
-     read, as comparing no longer replaces the new type by the old one. #3385
-     remembers what one evaluation compared, which brings it down.
+  /* 767 nodes on 2026-12-25: the evaluator notes what it reuses as it goes,
+     so the program is no longer walked once before that to find it.
+     1,322 the same day: a variable's type is compared in full at every
+     read, as comparing no longer replaces the new type by the old one.
      1,112 on 2026-12-23: a variable's type was compared in full once in
      each pass, but at a recursive definition its annotation is compared too.
      1,128 on 2026-12-22: the reuse check now compares the types that
@@ -186,15 +187,15 @@ let nodes_test = () => {
   within_budget(
     "nodes: re-run after an edit",
     ~what=Nodes,
-    ~budget=1_450,
+    ~budget=850,
     rerun,
   );
 };
 
 /* The type of an annotated variable is part of what is compared to reuse an
-   expression that reads it. Every read compares it in full, in the reuse pass
-   and in the evaluation: 38,980 nodes on 2026-12-25. #3385 brings it down (to
-   about 1,400), as it remembers what one evaluation has compared. */
+   expression that reads it, in full each time: 19,529 nodes on 2026-12-25.
+   #3385 brings it down (to about 1,400), as it remembers what one evaluation
+   has compared. */
 let annotated_reads_test = () => {
   let constructors =
     List.init(40, ~f=i => Printf.sprintf("C%d(Int, String, [Int])", i))
@@ -216,7 +217,7 @@ let annotated_reads_test = () => {
   within_budget(
     "nodes: re-run with an annotated variable read 20 times",
     ~what=Nodes,
-    ~budget=42_900,
+    ~budget=21_500,
     rerun,
   );
 };

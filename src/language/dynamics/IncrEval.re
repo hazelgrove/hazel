@@ -39,10 +39,10 @@ let empty_reuse_map: reuse_map = Maps.StringMap.empty;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
-  prev_elab_term: Exp.t,
+  prev_program_term: Exp.t,
   /* The type of the ascription that was pushed into the expression, if one
      was. That rebuilds it under its own id (Ascriptions), so the result
-     depends on the type, which prev_elab_term does not show. */
+     depends on the type, which prev_program_term does not show. */
   prev_ascribed: option(Typ.t),
   prev_reuse_map: reuse_map,
   prev_probe_targets: EvalInfo.probe_targets,
@@ -53,6 +53,10 @@ type entry('state) = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('state) = {
   entries: Id.Map.t(entry('state)),
+  /* The expressions whose entries that evaluation took from the cache before
+     it instead of evaluating them. What is inside one of them is not named
+     here, though it has an entry too. */
+  reused: Id.Map.t(unit),
   /* Steps of the evaluation that produced this cache. */
   steps: int,
 };
@@ -71,16 +75,12 @@ type outbox('state) = {
 
 let empty: t('state) = {
   entries: Id.Map.empty,
+  reused: Id.Map.empty,
   steps: 0,
 };
 
 let empty_outbox: outbox('state) = {
   completed: empty,
-  current: None,
-};
-
-let outbox_of_completed = (completed: t('state)): outbox('state) => {
-  completed,
   current: None,
 };
 
@@ -100,6 +100,19 @@ let add_outbox_entry =
     : outbox('state) => {
   ...outbox,
   completed: add_entry(id, entry, outbox.completed),
+};
+
+let add_outbox_reused =
+    (id: Id.t, entry: entry('state), outbox: outbox('state))
+    : outbox('state) => {
+  let { completed, _ } as outbox = add_outbox_entry(id, entry, outbox);
+  {
+    ...outbox,
+    completed: {
+      ...completed,
+      reused: Id.Map.set(completed.reused, ~key=id, ~data=()),
+    },
+  };
 };
 
 let set_outbox_current =
@@ -123,7 +136,16 @@ let add_stream = (stream: t('state), incr: t('state)): t('state) => {
 
 let merge_outbox =
     (stream: outbox('state), outbox: outbox('state)): outbox('state) => {
-  completed: add_stream(stream.completed, outbox.completed),
+  completed: {
+    ...add_stream(stream.completed, outbox.completed),
+    reused:
+      Id.Map.add_all(
+        outbox.completed.reused,
+        stream.completed.reused,
+        ~combine=(~key as _, (), ()) =>
+        ()
+      ),
+  },
   /* A slice that only finished completed entries (or only stepped through
    * non-program ids) may omit current. Keep the prior in-flight publish so
    * mid-stream UI state does not flicker away between slices. */
@@ -153,10 +175,8 @@ let copy_descendant_entries =
 };
 
 /* Surface ids covered by cache entries: each entry short-circuits a subtree,
- * so expand via prev_elab_term rather than using only the map keys. Used by
- * the pending-eval worklist (to drop settled ids) and by the frozen debug tint
- * (to paint a reuse prediction). */
-let visible_ids = (incr: t('state)): list(Id.t) => {
+ * so expand via prev_program_term rather than using only the map keys. */
+let ids_under = (entries: Id.Map.t(entry('state))): list(Id.t) => {
   let acc = ref([]);
   let collect_subtree = (root: Exp.t): unit => {
     let f_exp = (continue, e: Exp.t): Exp.t => {
@@ -166,14 +186,20 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
     let _ = TermBase.Exp.map_term(~f_exp, root);
     ();
   };
-  Id.Map.iter(incr.entries, ~f=entry =>
-    collect_subtree(entry.prev_elab_term)
-  );
+  Id.Map.iter(entries, ~f=entry => collect_subtree(entry.prev_program_term));
   acc^;
 };
 
-/* Ids the UI should paint as "frozen" for a reuse plan / prediction. */
-let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
+/* What has a result: the pending-eval worklist drops these. */
+let visible_ids = (incr: t('state)): list(Id.t) => ids_under(incr.entries);
+
+/* What was not evaluated again: the frozen debug tint paints these. */
+let frozen_ids = (incr: t('state)): list(Id.t) =>
+  ids_under(
+    Id.Map.filteri(incr.entries, ~f=(~key as id, ~data as _) =>
+      Id.Map.mem(incr.reused, id)
+    ),
+  );
 
 /* Whether a projection of an entry's reuse map is the one there is now.
  *
@@ -361,9 +387,12 @@ let reuse_check =
       (),
     );
 
-  let same_elab_term =
-    Exp.fast_equal_with_annotations(entry.prev_elab_term, info.elab_term);
-  let* () = Option.some_if(same_elab_term, ());
+  let same_program_term =
+    Exp.fast_equal_with_annotations(
+      entry.prev_program_term,
+      info.program_term,
+    );
+  let* () = Option.some_if(same_program_term, ());
 
   let* () =
     Option.some_if(

@@ -5,7 +5,7 @@ type probe_targets =
 let equal_probe_targets: (probe_targets, probe_targets) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
-  elab_term: Exp.t,
+  program_term: Exp.t,
   co_ctx: CoCtx.t,
   probe_targets,
 };

@@ -3328,7 +3328,7 @@ and uexp_to_info_map =
          using the expanded body's type, which ana would settle. */
       let actual_ty =
         ModuleHelpers.module_actual_type(~ctx, lowered.value_exports, m);
-      let module_elab =
+      let (module_elab, path) =
         ModuleHelpers.module_elab(
           ~module_exp_id=Exp.rep_id(uexp),
           expanded_elab,
@@ -3357,7 +3357,6 @@ and uexp_to_info_map =
              )
            )
         |> CoCtx.union;
-      let path = ModuleHelpers.module_path(module_elab);
       let m =
         m
         |> record_program(
