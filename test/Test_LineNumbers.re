@@ -120,6 +120,12 @@ let derivation_conclusion = () => {
   );
   check(
     bool,
+    "the conclusion is rendered",
+    true,
+    renders(".deduction-concl", nodes),
+  );
+  check(
+    bool,
     "but the conclusion does not",
     false,
     renders(".deduction-concl .has-line-numbers", nodes),
@@ -164,6 +170,12 @@ let theorem_exercise = () => {
     "theorem proof footer is rendered",
     true,
     renders(".theorems", on),
+  );
+  check(
+    bool,
+    "result footer is rendered",
+    true,
+    renders(".cell-result", on),
   );
   check(
     bool,
