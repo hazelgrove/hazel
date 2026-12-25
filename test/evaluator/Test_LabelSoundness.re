@@ -21,6 +21,8 @@
      the `_`s, by position or with their labels, is what its function is with the
      `_`s filled in. It is the same applied where it is written and by a name, and
      gives the same, or shows why not, where nothing is known of its type.
+   - Under a label: a constructor or its application gives the same where its type
+     is expected and where that type is under the only label of a tuple.
    - Without labels: a partial application where a function of arguments without
      labels is expected gives the same as without that type.
 
@@ -1019,6 +1021,66 @@ let raw_lift: Gen.t(string) = {
   Gen.return(Printf.sprintf("let v : %s = %s in %s", v, value, program));
 };
 let lift = Gen.map(with_unknowns, raw_lift);
+
+/* A constructor, or its full or partial application, alone or in branches, and a
+   match on it: where its type is expected, and where a tuple is that has the type
+   under its only label. There the value is put under the label, and so are the
+   patterns, if the tuple itself is matched. Often only the expected type declares
+   the constructor. An outer type may declare one of its name too, with another arity,
+   and a module may have the name. */
+let under_label: Gen.t((string, string)) = {
+  let* (parameter, values, args) =
+    pick([
+      ("", ["A(1, 2)", "B(3)", "C"], ""),
+      ("Int -> ", ["A(1, _)", "A(_, 2)", "B"], "(5)"),
+      ("(Int, Int) -> ", ["A", "A(_, _)"], "(5, 6)"),
+    ]);
+  let* v = pick(values);
+  let* w = pick(values);
+  let* value =
+    pick([
+      v,
+      "(" ++ v ++ ")",
+      Printf.sprintf("if true then %s else %s", v, w),
+      Printf.sprintf("case 1 | 2 => %s | _ => %s end", w, v),
+    ]);
+  let name = String.prefix(v, 1);
+  let* outer =
+    pick([
+      "",
+      Printf.sprintf("type O = +%s in ", name),
+      Printf.sprintf("type O = +%s(Int) in ", name),
+      Printf.sprintf("module %s = { let a = 1 } in ", name),
+      Printf.sprintf(
+        "module %s = { let a = 1 } in type O = +%s in ",
+        name,
+        name,
+      ),
+    ]);
+  let ty = Printf.sprintf("(%s(+A(Int, Int) + B(Int) + C))", parameter);
+  let use = x =>
+    Printf.sprintf(
+      "case %s%s | A(p, q) => (p, q) | B(p) => (p, 7) | C => (0, 0) end",
+      x,
+      args,
+    );
+  let* bind =
+    pick([
+      (ty, use) =>
+        Printf.sprintf("%slet x : %s = %s in %s", outer, ty, value, use),
+      (ty, use) =>
+        Printf.sprintf(
+          "%slet f = fun (x : %s) -> %s in f(%s)",
+          outer,
+          ty,
+          use,
+          value,
+        ),
+    ]);
+  /* A function is no tuple's pattern: it is applied, then matched. */
+  let* x = pick(String.is_empty(args) ? ["x", "x.a"] : ["x.a"]);
+  Gen.return((bind(ty, use("x")), bind("(a=" ++ ty ++ ")", use(x))));
+};
 
 /* A function that is the only entry of a labeled tuple, put where the tuple is
    expected. The tuple's type may be recursive: no value is put into it then, as
@@ -2182,6 +2244,14 @@ let tests = (
       raw_lift,
       raw =>
       precision(raw)
+    ),
+    law(
+      "A constructor gives the same where its type is expected and where a label is around it",
+      ~count=800,
+      ~enough=800,
+      ~print=((plain, labeled)) => plain ++ " and " ++ labeled,
+      under_label,
+      ((plain, labeled)) => same_program(plain, labeled),
     ),
     law(
       "A function put where a labeled tuple is expected gives the same with types unknown",
