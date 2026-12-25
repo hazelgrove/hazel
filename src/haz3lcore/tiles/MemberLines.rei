@@ -6,6 +6,8 @@ let is_member_head: Piece.t => bool;
 let indent_step: int;
 /* an unclosed tile whose open interior is a member list (a module's `{`) */
 let opens_members: Tile.t => bool;
+/* a member list's closer that is a tile by itself, its `{` elsewhere or gone */
+let closes_members: Tile.t => bool;
 /* the member level of a module whose `{` is on a line at [level] */
 let member_level: int => int;
 /* the level of the line holding the array's piece at the index, of a
@@ -36,6 +38,8 @@ let same_follows: (option(follows), option(follows)) => bool;
 let lead: Segment.t => option(follows);
 /* an open `in`: a body slot, which the line below fills */
 let is_body_slot: Piece.t => bool;
+/* what ends a member: a `;`, or a concave grout, which is a missing one */
+let is_member_sep: Piece.t => bool;
 /* the member holding a piece of a member level: its first content's
    index, and the level of the line that content is on */
 let member_at:

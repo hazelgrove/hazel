@@ -182,6 +182,78 @@ let insert_shard_core =
   };
 };
 
+/* A module's `let x = 1` is finished as it is, where an expression's waits for
+ * its `in`. So an `in` typed in the member that such a head starts makes it an
+ * expression's head, as the text `let x = 1 in x;` is read. [tok] is a token to
+ * insert, [head] the sort whose head can take it. */
+let retype_member_head =
+    (~head: Sort.t, ~tok: option(Token.t), z: t, ~root): t => {
+  let retyped = (t: Tile.t): option(Piece.t) => {
+    let shards = Tile.effective_label(t);
+    let* first = List.hd(shards);
+    let* (label, _) = Form.Expansion.try_get(head, first);
+    if (FormLabel.equal(label, shards @ Option.to_list(tok))) {
+      let (form, sort) = Form.classify_label(head, label);
+      Some(
+        Piece.Tile({
+          ...t,
+          form,
+          sort,
+        }),
+      );
+    } else {
+      None;
+    };
+  };
+  /* is what follows [rev] at a member level: the caret's own, or that of a `{`
+     that is not closed yet */
+  let in_members = (rev: Segment.t) =>
+    Sort.equal(Ancestors.sort(root, z.relatives.ancestors), Mod)
+    || List.exists(rev, ~f=(p: Piece.t) =>
+         switch (p) {
+         | Tile(t) => MemberLines.opens_members(t)
+         | Grout(_)
+         | Secondary(_)
+         | Projector(_) => false
+         }
+       );
+  let rec starts_member = (rev: Segment.t) =>
+    switch (rev) {
+    | [] => in_members([])
+    | [Secondary(_), ...rev] => starts_member(rev)
+    | [Tile(t), ..._] when MemberLines.opens_members(t) => true
+    | [(Tile(_) | Grout(_) | Projector(_)) as p, ...rev] =>
+      MemberLines.is_member_sep(p) && in_members(rev)
+    };
+  /* back to the nearest head that can take the token, in the caret's member: a
+     `;`, or a grout for a missing one, ends the member before. The grout at the
+     caret is there for the token's own place */
+  let rec go = (~at_caret, after: Segment.t, rev: Segment.t) =>
+    switch (rev) {
+    | [] => None
+    | [Tile(t) as p, ...before] =>
+      switch (retyped(t)) {
+      | Some(p) =>
+        starts_member(before)
+          ? Some(List.rev_append(before, [p, ...after])) : None
+      | None =>
+        MemberLines.is_member_sep(p)
+          ? None : go(~at_caret=false, [p, ...after], before)
+      }
+    | [Secondary(_) as p, ...before] => go(~at_caret, [p, ...after], before)
+    | [Grout(_) as p, ...before] =>
+      !at_caret && MemberLines.is_member_sep(p)
+        ? None : go(~at_caret, [p, ...after], before)
+    | [Projector(_) as p, ...before] =>
+      go(~at_caret=false, [p, ...after], before)
+    };
+  let (l, r) = z.relatives.siblings;
+  switch (go(~at_caret=true, [], List.rev(l))) {
+  | Some(l) => update_siblings(_ => (l, r), z)
+  | None => z
+  };
+};
+
 /* Insert a new shard based on token `t` on the `d`-side of the caret */
 let insert_shard =
     (
@@ -192,7 +264,8 @@ let insert_shard =
       z: t,
       ~root,
     )
-    : t =>
+    : t => {
+  let z = retype_member_head(~head=Exp, ~tok=Some(t), z, ~root);
   if (Option.is_some(Zipper.find_missing_shard(t, z))) {
     let z = destroy_selection(z);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;
@@ -207,6 +280,7 @@ let insert_shard =
       ~root,
     );
   };
+};
 
 /* Replace `d`-neighbor shard with a new one based on token `t`.
  * `~id` overrides the default id choice (adjacent monotile or fresh);
@@ -219,7 +293,17 @@ let replace_shard =
     | Some(id) => id
     | None => Zipper.adjacent_monotile_or_new_id(d, z)
     };
+  let replaced = Zipper.neighbor_token(d, z);
   let+ z = delete(d, z);
+  /* an `in` that turns out to begin a longer word, as `index`, gives the
+     member back the head it had */
+  let z =
+    switch (replaced) {
+    | Some("in") when String.is_prefix(t, ~prefix="in") && t != "in" =>
+      retype_member_head(~head=Mod, ~tok=None, z, ~root)
+    | Some(_)
+    | None => z
+    };
   insert_shard(~auto_indent, ~id, ~d, t, z, ~root);
 };
 

@@ -1535,18 +1535,33 @@ let find_trailing_site =
   | _ =>
     switch (r_nib.shape) {
     | Convex => None
+    /* at a member level a concave grout is a missing `;` (is_member_sep), and
+       no place where the member list's closer was, nor an `in` after it: the
+       lines below it are members too */
+    | Concave(_) when at_members(l_nib.sort) => None
     | Concave(_) =>
+      /* [lists]: the member lists open before the piece at [j] */
+      let rec gaps = (lists, j) =>
+        j >= strong_end
+          ? []
+          : (
+            switch (pieces[j]) {
+            | Grout({ shape: Concave, _ }) when lists == 0 => [
+                j,
+                ...gaps(lists, j + 1),
+              ]
+            | Tile(t) when MemberLines.opens_members(t) =>
+              gaps(lists + 1, j + 1)
+            | Tile(t) when MemberLines.closes_members(t) =>
+              gaps(max(lists - 1, 0), j + 1)
+            | Grout(_)
+            | Tile(_)
+            | Secondary(_)
+            | Projector(_) => gaps(lists, j + 1)
+            }
+          );
       let legal =
-        List.init(max(strong_end - cursor, 0), ~f=k => cursor + k)
-        |> List.filter(~f=j =>
-             switch (pieces[j]) {
-             | Grout({ shape: Concave, _ }) => true
-             | Grout({ shape: Convex, _ })
-             | Tile(_)
-             | Secondary(_)
-             | Projector(_) => false
-             }
-           )
+        gaps(0, cursor)
         |> List.filter(~f=j => {
              let left = slice(cursor, j, seg);
              let right = slice(j + 1, strong_end, seg);

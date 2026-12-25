@@ -386,6 +386,10 @@ edit of a finished program this is read as the completion of the whole would be
 (`Test_CompletionLaw`); where several items are broken at once, each is
 completed from its own pieces alone.
 
+In a module, a missing `;` counts as a `;`: whatever is indented like a member
+stays in the module, also while its `}` is not typed yet, and a line back at the
+left edge ends the module.
+
 ## Roundtripping Segments and Terms
 
 Terms record enough provenance to print back the segment they came

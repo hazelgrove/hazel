@@ -19,13 +19,16 @@ let at_members: Sort.t => bool = Sort.is_member_list;
 /* a form only a member level holds (a sig's `let` included) */
 let is_member_label: FormLabel.t => bool = Form.is_member_label;
 
-/* A member head is a tile of a member form. A projector is not one, even
+/* A member head is a tile of a member form, whatever sort it was read at: the
+   form tells the variable `let` from a sig's `let`, which have one label. A
+   projector is not one, even
    over a member: its syntax is a parenthesized term
    (ProjectorPerform.init), a convex atom in the piece structure, so it
    holds an operand's place, never a member's head */
 let is_member_head = (p: Piece.t): bool =>
   switch (p) {
-  | Tile(t) => is_member_label(Tile.label(t))
+  | Tile({ form: Compound(_), _ } as t) => is_member_label(Tile.label(t))
+  | Tile({ form: Tok(_) | TokInfix(_), _ })
   | Grout(_)
   | Secondary(_)
   | Projector(_) => false
@@ -184,6 +187,11 @@ let line_has_content = (rest: Segment.t): bool => {
 let opens_members = (t: Tile.t): bool =>
   !Tile.has_end(Right, t)
   && at_members(snd(Mold.nibs(~index=Tile.r_shard(t), Tile.mold(t))).sort);
+
+/* a member list's closer that is a tile by itself, its `{` elsewhere or gone */
+let closes_members = (t: Tile.t): bool =>
+  !Tile.has_end(Left, t)
+  && at_members(fst(Mold.nibs(~index=Tile.l_shard(t), Tile.mold(t))).sort);
 
 /* [line]: the level of [seg]'s first line, when it starts mid-line */
 let partition_segment =
@@ -509,31 +517,12 @@ let member_parts =
 
 /* ---- typing at a member line ---- */
 
-/* a member list's closer whose `{` is gone */
-let closes_members = (t: Tile.t): bool =>
-  !Tile.has_end(Left, t)
-  && at_members(fst(Mold.nibs(~index=Tile.l_shard(t), Tile.mold(t))).sort);
-
-/* a piece whose right operand is still to come: `=`, `in`, `+`, `(` */
-let open_right = (p: Piece.t): bool =>
-  switch (p) {
-  | Tile(t) =>
-    switch (Tile.shapes(t)) {
-    | (_, Concave(_)) => true
-    | (_, Convex) => false
-    }
-  /* grout is a missing `;` here, which [member_line_sort] skips; a
-     projector is convex */
-  | Grout(_)
-  | Secondary(_)
-  | Projector(_) => false
-  };
-
 /* The member level whose member line the caret after [pre] starts, if it
    does: [pre] is the caret's level's pieces before it, that level at
    [sort] starting at [line]. The caret has only indentation before it on
-   its line, at-or-left of the first line of the member above, which isn't
-   open on the right (an open slot or a let chain's `in` takes the line).
+   its line, at-or-left of the first line of the member above, which a `;` or
+   a let chain's `in` doesn't end (the `in` takes the line). A member above
+   that wants more, as `let q = 1 +` does, ends there, as completion reads it.
    The member level is [pre]'s own, or an unclosed `{`'s members in it. A
    member head typed there starts a member, as after the member's `;`, so
    its sort is the member level's */
@@ -554,7 +543,7 @@ let member_line_sort =
           ? last(j - 1) : Some(j);
   switch (b > 0 && Piece.is_linebreak(arr[b - 1]) ? last(b - 2) : None) {
   | None => None
-  | Some(j) when is_member_sep(arr[j]) || open_right(arr[j]) => None
+  | Some(j) when is_member_sep(arr[j]) || is_body_slot(arr[j]) => None
   | Some(j) =>
     let rec opener = k =>
       k < 0

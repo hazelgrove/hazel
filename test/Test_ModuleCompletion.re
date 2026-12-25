@@ -135,6 +135,14 @@ let completed_line = (z: Zipper.t): string =>
   | lines => String.concat(~sep=" / ", lines)
   };
 
+/* the program as its file has it: the characters typed, no holes */
+let unfinished = (z: Zipper.t): string =>
+  Printer.of_segment(
+    ~holes="",
+    ~concave_holes="",
+    Zipper.unselect_and_zip(~erase_buffer=true, z),
+  );
+
 let sibling = ((name, keys, expect), ()) => {
   let z0 = at_line(~root=Exp, counter, "  let start = 0;");
   let z = List.last_exn(type_line(~root=Exp, z0, keys));
@@ -146,6 +154,16 @@ let sibling = ((name, keys, expect), ()) => {
     name ++ ": completed",
     squash(expect),
     squash(completed_line(z)),
+  );
+  check(
+    string,
+    name ++ ": the same text loaded",
+    squash(expect),
+    squash(
+      completed_line(
+        Zipper.unzip(CorpusUtil.seg_of(~root=Exp, unfinished(z))),
+      ),
+    ),
   );
 };
 
@@ -1405,12 +1423,9 @@ let unclosed_keyword_prefix = () => {
   check(bool, "`type` a member", true, Sort.equal(t.sort, Sort.Mod));
 };
 
-/* ---- the member-line rule reads members the editor molded as members:
-   typed into an existing module, as above. Text read whole (loaded or
-   pasted) molds the `let` below an unfinished member as an expression's,
-   inside its open slot, so it is swallowed there, as on dev (typing top
-   to bottom is fixed in #2936; load and paste are a follow-up). Pinned so
-   a change to it is seen ---- */
+/* ---- an unfinished member ends at the next member line also in text read
+   whole (loaded or pasted): a head at a member line is a member's, though
+   the member above is open on its right ---- */
 
 let unfinished_counter = "module Counter = {\n  let start = 0;\n  let q = 1 +\n  let next = start + 1;\n  let after = next + 1\n} in\nCounter.after";
 
@@ -1424,13 +1439,12 @@ let completed_lines = (~root: Sort.t, seg: Segment.t): list(string) =>
   |> List.map(~f=String.strip)
   |> List.filter(~f=l => !String.equal(l, ""));
 
-/* the members below read as a let-in chain in `q`'s definition */
-let swallowed = [
+let members_kept = [
   "module Counter = {",
   "let start = 0;",
-  "let q = 1 +",
-  "let next = start + 1;?in",
-  "let after = next + 1in?",
+  "let q = 1 +?;",
+  "let next = start + 1;",
+  "let after = next + 1",
   "} in",
   "Counter.after",
 ];
@@ -1439,7 +1453,7 @@ let loaded = ((name, seg_of), ()) =>
   check(
     list(string),
     name,
-    swallowed,
+    members_kept,
     completed_lines(~root=Exp, seg_of(unfinished_counter)),
   );
 
@@ -1489,6 +1503,85 @@ let four_space_brace_line = () => {
     completed_lines(~root, seg),
   );
 };
+
+/* ---- a missing `;` counts as a `;` (MemberLines.is_member_sep): in a module
+   that is not closed, a line indented like a member stays in the module,
+   whatever it starts with; a line back at the left edge ends the module ---- */
+
+let after_missing_semi = ((line, completed), ()) =>
+  List.iter(
+    ~f=
+      ((root, closed)) =>
+        check(
+          list(string),
+          line ++ " at " ++ Sort.show(root),
+          ["module M = {", "let a = 1", "~" ++ completed ++ closed],
+          completed_lines(
+            ~root,
+            MakeTerm.semantic_source(
+              typed(
+                ~root,
+                Zipper.init(),
+                "module M = {\nlet a = 1\n" ++ line,
+              ),
+            ),
+          ),
+        ),
+    [(Sort.Mod, "}"), (Exp, "}in?")],
+  );
+
+let after_missing_semi_cases =
+  List.map(~f=l => (l, l), ["fun x -> x", "1 + 2", "t", "ty", "typ"]);
+
+let left_edge_ends = () =>
+  check(
+    list(string),
+    "completed",
+    ["module M = {", "let a = 1}in", "1 + 2"],
+    completed_lines(
+      ~root=Exp,
+      CorpusUtil.seg_of(~root=Exp, "module M = {\n  let a = 1\n1 + 2"),
+    ),
+  );
+
+/* the price of the rule: with its `} in` deleted, a module on one line keeps
+   what followed it, as a member after a missing `;` */
+let one_line_deleted = () =>
+  check(
+    list(string),
+    "completed",
+    ["module M = { let a = 1 ~M.a}in?"],
+    completed_lines(
+      ~root=Exp,
+      CorpusUtil.seg_of(~root=Exp, "module M = { let a = 1 M.a"),
+    ),
+  );
+
+/* ---- `let ... in` typed as a member: the head that a member's `let` has
+   takes the `in`, as in text read whole ---- */
+
+let typed_in = ((name, root, src), ()) =>
+  check(
+    list(string),
+    name,
+    completed_lines(~root, CorpusUtil.seg_of(~root, src)),
+    completed_lines(
+      ~root,
+      MakeTerm.semantic_source(typed(~root, Zipper.init(), src)),
+    ),
+  );
+
+let typed_in_cases = [
+  ("the only member", Sort.Exp, "module M = {\nlet b = 2 in b\n} in\n1"),
+  (
+    "after a member",
+    Exp,
+    "module M = {\nlet a = 1;\nlet b = 2 in b\n} in\n1",
+  ),
+  ("a chain", Mod, "let a = 1;\nlet b = 2 in let c = b in\nc;\nlet d = 3;"),
+  ("a type", Mod, "type T = Int in 1;\nlet d = 3;"),
+  ("a word that starts with `in`", Mod, "let b = 2 index;\nlet d = 3;"),
+];
 
 let tests = (
   "ModuleCompletion",
@@ -1611,7 +1704,37 @@ let tests = (
           ),
       loaded_cases,
     )
+  @ List.map(
+      ~f=
+        ((line, _) as c) =>
+          test_case(
+            "a missing `;` counts as a `;`: " ++ line,
+            `Quick,
+            after_missing_semi(c),
+          ),
+      after_missing_semi_cases,
+    )
+  @ List.map(
+      ~f=
+        ((name, _, _) as c) =>
+          test_case(
+            "`let ... in` typed as a member: " ++ name,
+            `Quick,
+            typed_in(c),
+          ),
+      typed_in_cases,
+    )
   @ [
+    test_case(
+      "a missing `;` counts as a `;`: the `} in` of a one-line module deleted",
+      `Quick,
+      one_line_deleted,
+    ),
+    test_case(
+      "a line at the left edge ends an open module",
+      `Quick,
+      left_edge_ends,
+    ),
     test_case(
       "members indented 4: a member on its own line",
       `Quick,

@@ -586,6 +586,32 @@ let kept_law =
     "what completion keeps is what it computes from nothing",
   );
 
+/* a program typed key by key, and the same text loaded, are the same program */
+let loads_otherwise = (~root: Sort.t, seed: int): option(string) => {
+  let src =
+    Broken.text(Broken.program(Stdlib.Random.State.make([|seed|]), ~root));
+  let read = seg =>
+    term(~root, CanonicalCompletion.complete_items(~sort=root, seg));
+  let typed = MakeTerm.semantic_source(CorpusUtil.typed_zipper(~root, src));
+  let loaded = CorpusUtil.seg_of(~root, src);
+  Language.Equality.(syntactic.exp)(read(typed), read(loaded))
+    ? None
+    : Some(
+        src
+        ++ "\ntyped:\n"
+        ++ Printer.of_segment(~holes="?", ~concave_holes="~", typed)
+        ++ "\nloaded:\n"
+        ++ Printer.of_segment(~holes="?", ~concave_holes="~", loaded),
+      );
+};
+let loaded_law =
+  holds(
+    ~quick=15,
+    ~count=1500,
+    ~differs=loads_otherwise,
+    "a program typed, and the same text loaded, are the same program",
+  );
+
 /* the smallest of each kind, and where the opener goes */
 let openers: list((string, Sort.t, string, string)) = [
   ("over a `;`", Exp, "1;\n2)", "(1;\n2)"),
@@ -792,5 +818,6 @@ let tests = (
   @ [member_two_case, owed_space]
   @ law
   @ one_edit_law
-  @ kept_law,
+  @ kept_law
+  @ loaded_law,
 );
