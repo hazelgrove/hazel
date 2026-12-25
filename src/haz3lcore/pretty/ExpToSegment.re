@@ -362,48 +362,6 @@ let external_precedence_pat = (dp: Pat.t) =>
   | MultiHole(_) => Precedence.min
   };
 
-let external_precedence_typ = (tp: Typ.t) =>
-  switch (Typ.term_of(tp)) {
-  // Indivisible forms never need parentheses around them
-  | Unknown(Hole(Invalid(_)))
-  | Unknown(Internal)
-  | Unknown(SynSwitch)
-  | Unknown(Hole(EmptyHole))
-  | Var(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Deferral
-  | Label(_) => Precedence.max
-  | ProdProjection(_) => Precedence.type_dot
-  | ProdExtension(_) => Precedence.ap
-  | TypParamAp(_) => Precedence.type_sum_ap
-  | TypTuple(_) => Precedence.comma
-  // Same goes for forms which are already surrounded
-  | Parens(_)
-  | Projector(_)
-  | ProofOf(_)
-  | List(_) => Precedence.max
-
-  // Other forms
-  | Prod([]) => Precedence.max // the atomic () unit-type token (#2296)
-  | Prod(_) => Precedence.comma
-  | Arrow(_, _) => Precedence.type_arrow
-  /* Empty sum prints as the atomic token Void. */
-  | Sum([]) => Precedence.max
-  /* Loosest, deliberately: a bare sum reparses differently in most
-     operator slots (Arrow(Sum(..), t) printed bare comes back as the
-     sum swallowing the arrow — caught by the Menhir fuzz property), so
-     Defensive mode always parenthesizes sums in operand position. */
-  | Sum(_) => Precedence.min
-  | Rec(_, _) => Precedence.let_
-  | Poly(_, _) => Precedence.let_
-  | TypAbs(_, _) => Precedence.let_
-
-  // Matt: I think multiholes are min because we don't know the precedence of the `⟩?⟨`s
-  | Unknown(Hole(MultiHole(_))) => Precedence.min
-  | Sig(_) => Precedence.min
-  };
-
 /* Conditional parenthesization helpers.
    With Defensive: add parens based on precedence comparison (original behavior).
    With Structural: never add parens here; only explicit Parens nodes in the term are emitted. */
@@ -473,7 +431,7 @@ let paren_typ_at =
   switch (parenthesization) {
   | Structural => typ
   | Defensive =>
-    external_precedence_typ(typ) >= internal_precedence
+    Precedence.of_typ(typ) >= internal_precedence
       ? Typ.fresh(Parens(typ)) : typ
   };
 
@@ -487,7 +445,7 @@ let paren_typ_assoc_at =
   switch (parenthesization) {
   | Structural => typ
   | Defensive =>
-    external_precedence_typ(typ) > internal_precedence
+    Precedence.of_typ(typ) > internal_precedence
       ? Typ.fresh(Parens(typ)) : typ
   };
 

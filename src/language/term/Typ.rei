@@ -389,6 +389,14 @@ let beta: (t, t) => option(t);
    recursive family's application stay as they are. */
 let as_displayed: t => t;
 
+/* What a type application is of, under all its arguments, and these, the first
+   given first: `T` and `[(a, b), c]` for `T(a, b)(c)`, with argument groups
+   whole. A type that is no application is its own head. Parentheses and folds
+   around a callee are looked through. */
+let head_and_args: t => (t, list(t));
+/* The head alone. */
+let callee: t => t;
+
 /* The Rec at the head of zero or more type applications. */
 let recursive_head: t => option(t);
 

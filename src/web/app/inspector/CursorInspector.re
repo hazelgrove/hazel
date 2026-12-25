@@ -1399,7 +1399,7 @@ let tpat_view =
     | Some(m) =>
       switch (m) {
       | TPatNotAVar(NotCapitalized) =>
-        div_err([text("Must begin with a capital letter")])
+        div_err([text("Not a valid type name")])
       | TPatNotAVar(NotAParameter) =>
         div_err([
           text("Expected a type parameter, a name such as"),

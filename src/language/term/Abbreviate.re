@@ -542,46 +542,13 @@ let indet_term_typ: Typ.term = Unknown(Internal);
 let indet_term_pat: Pat.term = Invalid("?");
 let indet_term_tpat: TPat.term = Invalid("?");
 
-/* ExpToSegment's type precedences (Haz3lcore.Precedence, out of this
-   library's reach): lower binds tighter. */
-let typ_prec_max = 0;
-let typ_prec_dot = 10;
-let typ_prec_sum_ap = 11;
-let typ_prec_arrow = 13;
-let typ_prec_binder = 15;
-let typ_prec_ap = 23;
-let typ_prec_comma = 44;
-let typ_prec_let = 45;
-let typ_prec_min = 49;
-
-/* ExpToSegment.external_precedence_typ, after its Defensive pass: a
-   product not already in parentheses gets its own, so is atomic. */
-let typ_precedence = (~in_parens: bool, t: Typ.t): int =>
+/* How loosely ExpToSegment prints a type, after its Defensive pass: a product
+   not already in parentheses gets its own, so is atomic. */
+let typ_precedence = (~in_parens: bool, t: Typ.t): Precedence.t =>
   switch (Typ.term_of(t)) {
-  | Unknown(Hole(MultiHole(_)))
-  | Sum([_, ..._])
-  | Sig(_) => typ_prec_min
-  | Unknown(_)
-  | Var(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Label(_)
-  | Deferral
-  | Parens(_)
-  | Projector(_)
-  | ProofOf(_)
-  | List(_)
-  | Prod([])
-  | Sum([]) => typ_prec_max
-  | Prod([_, ..._]) => in_parens ? typ_prec_comma : typ_prec_max
-  | ProdProjection(_) => typ_prec_dot
-  | ProdExtension(_) => typ_prec_ap
-  | TypParamAp(_) => typ_prec_sum_ap
-  | TypTuple(_) => typ_prec_comma
-  | Arrow(_) => typ_prec_arrow
-  | Rec(_)
-  | Poly(_)
-  | TypAbs(_) => typ_prec_let
+  | Prod(_) when !in_parens => Precedence.max
+  /* Any other is as it is anywhere. */
+  | _ => Precedence.of_typ(t)
   };
 
 /* ExpToSegment prints no space after a token ending in `…`, so an
@@ -688,20 +655,20 @@ let rec typ_last_token = (t: Typ.t): option(string) =>
   | TypTuple(ts) =>
     Option.bind(List.last(ts), ~f=t =>
       typ_operand_last_token(
-        ~at=typ_prec_comma,
+        ~at=Precedence.comma,
         ~assoc=false,
         TupleEntry.value(Typ.entry_of_arg(t)),
       )
     )
   | Arrow(_, t2) =>
-    typ_operand_last_token(~at=typ_prec_arrow, ~assoc=true, t2)
+    typ_operand_last_token(~at=Precedence.type_arrow, ~assoc=true, t2)
   | ProdProjection(_, l) => label_last_token(l)
   | ProdExtension(_, t2) =>
-    typ_operand_last_token(~at=typ_prec_ap, ~assoc=false, t2)
+    typ_operand_last_token(~at=Precedence.ap, ~assoc=false, t2)
   | Rec(_, t2)
   | Poly(_, t2)
   | TypAbs(_, t2) =>
-    typ_operand_last_token(~at=typ_prec_binder, ~assoc=true, t2)
+    typ_operand_last_token(~at=Precedence.type_binder, ~assoc=true, t2)
   | Sum([_, ..._] as variants) =>
     switch (List.last_exn(variants)) {
     | Variant(c, _, None) => Some(c)
@@ -1570,7 +1537,7 @@ let rec abbreviate_exp = (~in_parens: bool=false, exp: Exp.t): Exp.t => {
           };
           let t' =
             abbreviate_typ_at(
-              ~at=typ_prec_min,
+              ~at=Precedence.min,
               ~assoc=false,
               ~in_parens=false,
               t,
@@ -2199,13 +2166,13 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
         if (tpat_ends_in_ellipsis(tp')) {
           available := available^ + 1; /* `rec a…-> t` */
         };
-        make(tp', operand(~at=typ_prec_binder, ~assoc=true, t));
+        make(tp', operand(~at=Precedence.type_binder, ~assoc=true, t));
       };
     };
     /* A tuple's entry: a type, or `x=t`, joined without spaces. */
     let entry = (e: TupleEntry.t(Typ.t)): TupleEntry.t(Typ.t) =>
       switch (e) {
-      | Unlabeled(t) => Unlabeled(operand(~at=typ_prec_comma, t))
+      | Unlabeled(t) => Unlabeled(operand(~at=Precedence.comma, t))
       | Labeled(eq, _, _) when available^ < 3 =>
         Unlabeled({
           term: indet(),
@@ -2217,7 +2184,7 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
           AbbrevBudget.with_budget(~budget=available^ - 1, ~run=() =>
             abbreviate_label_term(l)
           );
-        Labeled(eq, l', operand(~at=typ_prec_comma, t));
+        Labeled(eq, l', operand(~at=Precedence.comma, t));
       };
     /* Entries `a, b, c` left to right, each charged for what it keeps and
        the ", " before it. An item is kept only while one `…` standing for
@@ -2298,7 +2265,7 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
                 None;
               } else {
                 available := available^ - 2; /* "(" ")" */
-                let t' = operand(~at=typ_prec_min, ~in_parens=true, t);
+                let t' = operand(~at=Precedence.min, ~in_parens=true, t);
                 Some(ConstructorMap.Variant(c', ann, Some(t')));
               };
             }
@@ -2340,22 +2307,22 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
           indet();
         } else {
           available := available^ - 2; /* "[" "]" */
-          List(operand(~at=typ_prec_min, t));
+          List(operand(~at=Precedence.min, t));
         }
       | Parens(t) =>
         if (available^ < 3) {
           indet();
         } else {
           available := available^ - 2; /* "(" ")" */
-          Parens(operand(~at=typ_prec_min, ~in_parens=true, t));
+          Parens(operand(~at=Precedence.min, ~in_parens=true, t));
         }
       | Arrow(t1, t2) =>
         infix(
           ~op="->",
-          ~before=(typ_prec_arrow, false),
+          ~before=(Precedence.type_arrow, false),
           ~after=1,
-          ~lhs=t => operand(~at=typ_prec_arrow, t),
-          ~rhs=t => operand(~at=typ_prec_arrow, ~assoc=true, t),
+          ~lhs=t => operand(~at=Precedence.type_arrow, t),
+          ~rhs=t => operand(~at=Precedence.type_arrow, ~assoc=true, t),
           ~make=(t1, t2) => Arrow(t1, t2),
           t1,
           t2,
@@ -2365,9 +2332,9 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
            `abbreviate_label_term`. */
         infix(
           ~op=".",
-          ~before=(typ_prec_dot, false),
+          ~before=(Precedence.type_dot, false),
           ~after=0,
-          ~lhs=t => operand(~at=typ_prec_dot, t),
+          ~lhs=t => operand(~at=Precedence.type_dot, t),
           ~rhs=abbreviate_label_term(~after_dot=true),
           ~make=(t, l) => ProdProjection(t, l),
           t,
@@ -2376,10 +2343,10 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
       | ProdExtension(t1, t2) =>
         infix(
           ~op="...",
-          ~before=(typ_prec_ap, true),
+          ~before=(Precedence.ap, true),
           ~after=1,
-          ~lhs=t => operand(~at=typ_prec_ap, ~assoc=true, t),
-          ~rhs=t => operand(~at=typ_prec_ap, t),
+          ~lhs=t => operand(~at=Precedence.ap, ~assoc=true, t),
+          ~rhs=t => operand(~at=Precedence.ap, t),
           ~make=(t1, t2) => ProdExtension(t1, t2),
           t1,
           t2,
@@ -2399,11 +2366,11 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
           let tuple_arg = Option.is_some(Typ.tuple_elements(t2));
           let (t1', _) =
             AbbrevBudget.with_budget(~budget=available^ - 1, ~run=() =>
-              operand(~at=typ_prec_sum_ap, ~assoc=true, t1)
+              operand(~at=Precedence.type_sum_ap, ~assoc=true, t1)
             );
           TypParamAp(
             t1',
-            operand(~at=typ_prec_min, ~in_parens=!tuple_arg, t2),
+            operand(~at=Precedence.min, ~in_parens=!tuple_arg, t2),
           );
         }
       /* The bare arguments `a, b` of `T(a, b)`: the parens are the
@@ -2421,7 +2388,7 @@ and abbreviate_typ_ctx = (~in_parens: bool, typ: Typ.t): Typ.t => {
           indet();
         } else {
           available := available^ - parens - 2; /* "_=" */
-          Prod([Unlabeled(operand(~at=typ_prec_comma, t))]);
+          Prod([Unlabeled(operand(~at=Precedence.comma, t))]);
         };
       | Prod(ts) =>
         let parens = in_parens ? 0 : 2;

@@ -148,7 +148,7 @@ let right_takes_operand = (~left: t, ~right: t): bool =>
   | c => c < 0
   };
 
-let of_bin_op: Language.Operators.op_bin => t =
+let of_bin_op: Operators.op_bin => t =
   fun
   | Nat(op)
   | SInt(op)
@@ -192,3 +192,46 @@ let of_bin_op: Language.Operators.op_bin => t =
     | Equals => eqs
     | NotEquals => eqs
     };
+
+/* How loosely a type binds as it is printed, so where it needs parentheses. */
+let of_typ = (tp: Typ.t): t =>
+  switch (Typ.term_of(tp)) {
+  // Indivisible forms never need parentheses around them
+  | Unknown(Hole(Invalid(_)))
+  | Unknown(Internal)
+  | Unknown(SynSwitch)
+  | Unknown(Hole(EmptyHole))
+  | Var(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Deferral
+  | Label(_) => max
+  | ProdProjection(_) => type_dot
+  | ProdExtension(_) => ap
+  | TypParamAp(_) => type_sum_ap
+  | TypTuple(_) => comma
+  // Same goes for forms which are already surrounded
+  | Parens(_)
+  | Projector(_)
+  | ProofOf(_)
+  | List(_) => max
+
+  // Other forms
+  | Prod([]) => max // the atomic () unit-type token (#2296)
+  | Prod(_) => comma
+  | Arrow(_, _) => type_arrow
+  /* Empty sum prints as the atomic token Void. */
+  | Sum([]) => max
+  /* Loosest, deliberately: a bare sum reparses differently in most
+     operator slots (Arrow(Sum(..), t) printed bare comes back as the
+     sum swallowing the arrow — caught by the Menhir fuzz property), so
+     Defensive mode always parenthesizes sums in operand position. */
+  | Sum(_) => min
+  | Rec(_, _) => let_
+  | Poly(_, _) => let_
+  | TypAbs(_, _) => let_
+
+  // Matt: I think multiholes are min because we don't know the precedence of the `⟩?⟨`s
+  | Unknown(Hole(MultiHole(_))) => min
+  | Sig(_) => min
+  };

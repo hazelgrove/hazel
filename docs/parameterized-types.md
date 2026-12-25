@@ -406,25 +406,30 @@ from value-annotation positions (where the kind must be `Type`).
 partial parameterized applications used as alias bodies don't get spurious
 `expected Type, got Type -> Type` marks.
 
-During the main statics traversal (`Statics.resolved_utyp_to_info_map`), each
-type node's kind is computed bottom-up from its children and stored directly on
+The rules for kinds are in one place, `Kinding.judge`. It gives a type's kind
+and the type with its ill-kinded parts replaced (below), each when it is asked
+for, so that asking for the kind alone looks no further than it has to. During
+the main statics traversal (`Statics.resolved_utyp_to_info_map`) each written
+type's kind is asked for once, after its children's, which are given to it as
+recorded (`~known`, by `StaticsBase.Map.kind_of`), and is stored on
 `Info.typ.typ_kind`. Per-node kind checks, inspector payloads (`Message.Kind` /
-`Message.TypeFunction`), and `ExplainThis` read `typ_kind` directly from
-`Info.typ` without re-walking the type AST. `Kinding.kind_of_typ` remains for
-a `rec`, whose kind its variable needs before the body is visited (below), and
-for raw `Typ.t` queries outside the info traversal (`TyAlias`'s pre-pass before
-constructing `ctx_def`, `ModuleHelpers.collect_type_exports`, resolved
-`ProdProjection` exports, and `Kinding.erase_kind_errors`), and `TyAlias`
-threads the alias's kind through `Ctx` (so downstream `Var(name)` references
-read it in O(1) via `Ctx.lookup_tvar_typ_kind`) and `utpat_to_info_map`'s
-`~alias_kind` parameter (so the cursor inspector at the alias's name shows the
-matching kind).
+`Message.TypeFunction`), and `ExplainThis` read `typ_kind` there, and
+`Kinding.erase_kind_errors` is given the recorded kinds of a type that has been
+traversed. What has no info yet is judged with none given: a declaration
+(`TypeDecl.resolve`, for `TyAlias` and `ModuleHelpers.collect_type_exports`),
+the body of a `rec`, whose kind its variable needs before the body is visited
+(below), and types that are not written, such as the entries of a module's type.
+`test/statics/Test_Statics_Kinds.re` checks the recorded kinds against those that
+random types were made for. `TyAlias` threads the alias's kind through `Ctx` (so
+downstream `Var(name)` references read it in O(1) via
+`Ctx.lookup_tvar_typ_kind`) and `utpat_to_info_map`'s `~alias_kind` parameter
+(so the cursor inspector at the alias's name shows the matching kind).
 
 `rec R -> body` has the kind of its body, and so has `R`, as the name of a
 declaration has the declaration's. `type T = rec R -> abs a -> + Leaf +
 Branch(R(a))` is thus the same type function as `type T(a) = + Leaf +
 Branch(T(a))`, and needs applying wherever a type is expected. No annotation
-says so: `Kinding.kind_of_typ` reads the kind off the body with `R` at the
+says so: `Kinding.judge` reads the kind off the body with `R` at the
 unknown kind, which is enough as every parameter has kind `Type`. The body is
 then checked with `R` at the kind found, so `R(a)` and a bare `R` in one body
 are not both well kinded. Where the body's kind is that of `R` itself (`rec R
@@ -730,7 +735,7 @@ mechanics; the parameterized-types specifics:
 - `M.T(Int)` requires `dot` to bind tighter than the type-level postfix
   `T(args)` (`type_sum_ap`). `Precedence.dot` is set to a smaller (=
   tighter) value than `type_sum_ap` so qualified type access binds first.
-- `Kinding.kind_of_typ` for `ProdProjection(_)` resolves the projection
+- `Kinding.judge` for `ProdProjection(_)` resolves the projection
   through `weak_head_normalize` and recurses on the projected field's
   actual representation, so a parameterized export reports its full
   `(Type, …) -> Type` kind.

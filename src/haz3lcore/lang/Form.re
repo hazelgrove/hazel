@@ -1,7 +1,7 @@
 open Util;
 open Sort;
 open Poly;
-module P = Precedence;
+module P = Language.Precedence;
 
 /* The editor-side form layer. Form identities (FormId.t: atomic
  * token classes + compound families) and their labels live
@@ -455,10 +455,10 @@ let is_infix_delimiter_op_prefix: Token.t => bool = {
    identity, not token, is what tells a backup-molded `-` (pending `->`)
    from real infix minus or a labeled-tuple `=`. */
 let infix_delimiter_prefix_molds: list(Mold.t) = [
-  Mold.mk_bin(Precedence.concave_grout, Exp, []),
-  Mold.mk_bin(Precedence.concave_grout, Pat, []),
-  Mold.mk_bin(Precedence.concave_grout, Typ, []),
-  Mold.mk_bin(Precedence.concave_grout, TPat, []),
+  Mold.mk_bin(Language.Precedence.concave_grout, Exp, []),
+  Mold.mk_bin(Language.Precedence.concave_grout, Pat, []),
+  Mold.mk_bin(Language.Precedence.concave_grout, Typ, []),
+  Mold.mk_bin(Language.Precedence.concave_grout, TPat, []),
 ];
 let is_infix_delimiter_prefix_mold = (m: Mold.t): bool =>
   List.mem(infix_delimiter_prefix_molds, m, ~equal=Mold.equal);
@@ -779,7 +779,7 @@ let unmolded_mold = (label: FormLabel.t, sort: Sort.t): Mold.t =>
   switch (label) {
   | [t]
       when Token.is_potential_operator(t) && !Token.is_potential_operand(t) =>
-    Mold.mk_bin(Precedence.max, sort, [])
+    Mold.mk_bin(Language.Precedence.max, sort, [])
   | _ => Mold.mk_op(sort, [])
   };
 
@@ -908,7 +908,7 @@ let mold_of = (f: t, sort: Sort.t): Mold.t =>
     | Some((_, m)) => m
     | None => unmolded_mold([t], sort)
     }
-  | TokInfix(_) => Mold.mk_bin(Precedence.concave_grout, sort, [])
+  | TokInfix(_) => Mold.mk_bin(Language.Precedence.concave_grout, sort, [])
   };
 
 /* Classify a label at a sort: the (form, sort) pair to store on the
