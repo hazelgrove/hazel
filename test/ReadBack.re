@@ -107,22 +107,7 @@ module Typed = {
         text,
       };
       let insert_at = (i, tok, tokens: list(FastParse.tok)) =>
-        List.take(tokens, i)
-        @ [tok]
-        @ (
-          switch (List.drop(tokens, i)) {
-          /* TODO: the editor reads a string and an empty string with nothing
-             between them as the first alone. */
-          | [next, ...rest] when String.is_prefix(next.text, ~prefix="\"") => [
-              {
-                ...next,
-                gap: String.is_empty(next.gap) ? " " : next.gap,
-              },
-              ...rest,
-            ]
-          | rest => rest
-          }
-        );
+        List.take(tokens, i) @ [tok] @ List.drop(tokens, i);
       let edit = (tokens: list(FastParse.tok)) => {
         let n = List.length(tokens);
         switch (int(5)) {

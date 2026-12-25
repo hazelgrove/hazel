@@ -779,6 +779,29 @@ let invalid_input_tests = (
         );
       },
     ),
+    /* A quote right after a string opens another, as does a comment's `#` and
+       a label's backquote: what is before it is closed already. */
+    test_case("Two strings side by side are both read", `Quick, () =>
+      List.iter(
+        [
+          ({|"s"""|}, {|"s" ""|}),
+          ({|"s""a"|}, {|"s" "a"|}),
+          ({|"""a"|}, {|"" "a"|}),
+          ("`s``a`", "`s` `a`"),
+          ("#c##d# 1", "#c# #d# 1"),
+        ],
+        ~f=((text, apart)) =>
+        check(
+          bool,
+          text ++ " reads as " ++ apart,
+          true,
+          Printed.equal.exp(
+            Option.value_exn(Typed.read(text)),
+            Option.value_exn(Typed.read(apart)),
+          ),
+        )
+      )
+    ),
     /* Commas between type binders where no form takes a list of them. */
     test_case("A list of type binders in a hole keeps its commas", `Quick, () =>
       List.iter(
