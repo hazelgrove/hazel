@@ -1245,8 +1245,11 @@ let split_implicit_typfun = (e: Exp.t): option(Exp.t) =>
 
 let rec strip_exp_f = (continue, e: Exp.t): Exp.t =>
   switch (e.term) {
-  | TypFun(tp, body, _) when is_implicit_tpat(tp) =>
+  | TypFun(tp, body, name) when is_implicit_tpat(tp) =>
+    /* The definition's name, which a folded function shows, is the function's
+       that the user wrote. */
     Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, body)
+    |> Exp.map_fn_name(own => Option.is_some(own) ? own : name)
   | TypAp(fn, _) when is_implicit_typap(e) =>
     let fn = Exp.map_term(~f_exp=strip_exp_f, ~f_typ=strip_typ_f, fn);
     {

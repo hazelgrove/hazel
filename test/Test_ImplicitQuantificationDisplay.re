@@ -1006,6 +1006,49 @@ let g : a -> b -> ? = f in g|},
       },
     ),
     test_case(
+      "a folded function has its definition's name, with the setting off and on",
+      `Quick,
+      () => {
+        let define = def => "let id : a -> a = " ++ def ++ " in id";
+        List.iter(
+          [
+            define("fun x -> x"),
+            define("(fun x -> x)"),
+            "let id = fun (x : a) -> x in id",
+            "let id : poly a -> a -> a = typfun a -> fun x -> x in id",
+          ],
+          ~f=src =>
+          List.iter([false, true], ~f=show_implicit_quantifiers =>
+            check(
+              string,
+              src,
+              "<id>",
+              H.inner_text(
+                render_eval_result(~show_implicit_quantifiers, src),
+              )
+              |> String.filter(~f=Char.is_print)
+              |> String.strip
+              |> String.prefix(_, 4),
+            )
+          )
+        );
+        check(
+          bool,
+          "in the stepper",
+          true,
+          String.is_substring(
+            H.inner_text(
+              render_stepper(
+                ~show_implicit_quantifiers=false,
+                define("fun x -> x"),
+              ),
+            ),
+            ~substring="<id>",
+          ),
+        );
+      },
+    ),
+    test_case(
       "the pull request's examples, with the setting off and on",
       `Quick,
       () => {
