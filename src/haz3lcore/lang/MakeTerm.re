@@ -261,8 +261,9 @@ type level = Segment.SecondaryCollection.level;
 let levels: ref(Segment.SecondaryCollection.levels) =
   ref(Stdlib.Hashtbl.create(1));
 
-/* No two segments of a program begin with the same id: where an edit parts the
- * delimiters of a tile between two segments, one side gets a new one. */
+/* An entry counts only for the very segment it was read from. No program is
+ * known in which two segments begin with the same id, but this is right even
+ * then. */
 let level_of = (seg: Segment.t): level => {
   let read =
     switch (seg) {
@@ -270,7 +271,8 @@ let level_of = (seg: Segment.t): level => {
     | [] => None
     };
   switch (read) {
-  | Some(level) => level
+  | Some(level) when phys_equal(level.seg, seg) => level
+  | Some(_)
   | None => {
       seg,
       pieces: Array.of_list(seg),
