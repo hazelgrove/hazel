@@ -745,6 +745,53 @@ let gives_the_same =
        QCheck_Util.show_core_exp(other),
      );
 };
+/* A value sent through types that agree with it, and some that lift a part of it
+   into a tuple of one label or give its lists less: in a row, as ascriptions or as
+   the parameter and result types of a function that is cast; and by one `let`
+   after the other, so that each cast is of a value that has taken those before it. */
+let in_a_row = (rs): (string, string) => {
+  let f = Printf.sprintf;
+  let one = xs => List.nth_exn(xs, below(List.length(xs), rs));
+  let base = random_ty(~depth=1, rs);
+  let (hold, value) =
+    one([
+      ("%", "%"),
+      ("[%]", "[%]"),
+      ("[%]", "[]"),
+      ("(Int, %)", "(1, %)"),
+    ]);
+  let at = (hold, part) =>
+    String.substr_replace_all(hold, ~pattern="%", ~with_=part);
+  let value = at(value, exp(~size=0, base, rs));
+  /* Two or three types by turns, as those that agree are one: what was lifted at
+     the one label is lifted again at the other. */
+  let turns =
+    List.map([print_ty(less(base, rs)), "(a=?)", "(b=?)"], ~f=at(hold))
+    |> List.permute(~random_state=Random.State.make([|below(1000, rs)|]))
+    |> List.take(_, 2 + below(2, rs));
+  let row =
+    List.init(4 + below(3, rs), ~f=i =>
+      List.nth_exn(turns, i % List.length(turns))
+    );
+  let casts = (~init) => List.fold(~init, ~f=f("((%s : ?) : %s)"));
+  let one_by_one = row =>
+    f("let x : ? = %s in\n", value)
+    ++ String.concat(List.map(row, ~f=f("let x : ? = (x : %s) in\n")))
+    ++ "x";
+  below(3, rs) == 0
+    ? (casts(row, ~init=value), one_by_one(row))
+    : (
+      f(
+        "(%s)(%s)",
+        casts(
+          List.map(row, ~f=ty => f("(%s -> %s)", ty, ty)),
+          ~init="(fun x -> x)",
+        ),
+        value,
+      ),
+      one_by_one(List.rev(row) @ row),
+    );
+};
 /* The same as shown, a recursive type and its unrolling counted as one, which
    they are: a value keeps the first that it was cast to. A list in a constructor
    has the type that the constructor has, which may say more than what a list by
@@ -980,6 +1027,13 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
         "random casts in a row",
         source(cast_often),
         short_rows,
+      ),
+      law(
+        ~quick=30,
+        ~count=2000,
+        "casts in a row are the casts one by one",
+        two_programs(in_a_row),
+        gives_the_same(~same=Exp.fast_equal),
       ),
       law(
         ~quick=25,
