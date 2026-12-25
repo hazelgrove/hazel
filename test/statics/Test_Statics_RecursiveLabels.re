@@ -21,9 +21,9 @@ let with_errors = (count, name, program) =>
 
 let one_error = with_errors(1);
 
-let without_errors = (name, program) =>
+let without_errors = (~speed_level=`Quick, name, program) =>
   Alcotest.(
-    test_case(name, `Quick, () =>
+    test_case(name, speed_level, () =>
       check(
         list(string),
         "no static errors",
@@ -54,6 +54,42 @@ let levels = (~depth, field) =>
       )
     ),
   );
+
+/* `fun (r : L30) -> case r | [[…1…]] => …`, and the same with `[] :: _`, each
+   lifted at every level. The work is up to the cube of the depth, so a quick run
+   compares that of two small depths: were a level gone through twice, the second
+   would take sixty times that of the first. */
+let list_patterns = {
+  let program = (pattern, depth) =>
+    levels(~depth, before => "[" ++ before ++ "]")
+    ++ Printf.sprintf("fun (r : L%d) -> case r | ", depth)
+    ++ pattern(depth)
+    ++ " => 1 | _ => 2 end";
+  let lifted = (name, pattern) => [
+    Test_TypWalk.at_once(
+      ~count=Language.IdTagged.built, ~n=4, ~growth=10, name, depth =>
+      Alcotest.(
+        check(
+          list(string),
+          "no static errors",
+          [],
+          Test_Statics_FamilyMeet.errors(program(pattern, depth)),
+        )
+      )
+    ),
+    without_errors(
+      ~speed_level=`Slow,
+      name ++ ", thirty of them",
+      program(pattern, 30),
+    ),
+  ];
+  lifted("list patterns lifted at many levels", depth =>
+    nested(~depth, "[", "1", "]")
+  )
+  @ lifted("cons patterns at many levels", depth =>
+      nested(~depth=depth - 1, "(", "[]", " :: _)")
+    );
+};
 
 let tests = (
   "Statics.RecursiveLabels",
@@ -130,23 +166,9 @@ let tests = (
       ++ " in 1",
     ),
     without_errors(
-      "list patterns lifted at many levels",
-      levels(~depth=30, before => "[" ++ before ++ "]")
-      ++ "fun (r : L30) -> case r | "
-      ++ nested(~depth=30, "[", "1", "]")
-      ++ " => 1 | _ => 2 end",
-    ),
-    without_errors(
       "list patterns at many levels, their type unknown",
       "fun r -> case r | "
       ++ nested(~depth=30, "[", "1", "]")
-      ++ " => 1 | _ => 2 end",
-    ),
-    without_errors(
-      "cons patterns at many levels",
-      levels(~depth=30, before => "[" ++ before ++ "]")
-      ++ "fun (r : L30) -> case r | "
-      ++ nested(~depth=29, "(", "[]", " :: _)")
       ++ " => 1 | _ => 2 end",
     ),
     /* Marked at both, as where neither is lifted. */
@@ -238,5 +260,6 @@ let tests = (
       "nothing but labels, for a pattern",
       "type R = (x = R) in let f : R -> Int = fun 1 -> 2 in f",
     ),
+    ...list_patterns,
   ],
 );

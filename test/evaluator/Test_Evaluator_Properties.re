@@ -146,6 +146,100 @@ let qcheck_stepper_confluence_disabled =
     }
   });
 
+/* A program with a recursive function, or two mutually recursive ones, whose
+   bodies read outer variables and rebind them, also around a recursive call.
+   Random programs of the whole grammar rarely contain a recursive function
+   that ends. These always do: the counter `n` is never rebound. */
+let gen_recursive_program: QCheck.Gen.t(Exp.t) = {
+  open QCheck.Gen;
+  open IdTagged.FreshGrammar;
+  let binder = map(Pat.var, oneof_list(["a", "b"]));
+  let rec int = (~calls: list(string), depth: int): QCheck.Gen.t(Exp.t) => {
+    let atoms = [
+      map(Exp.int, int_range(0, 9)),
+      map(Exp.var, oneof_list(["a", "b"])),
+    ];
+    let leaf =
+      switch (calls) {
+      | [] => oneof(atoms)
+      | [_, ..._] =>
+        let call = f =>
+          Exp.(
+            ap(Forward, var(f), bin_op(Int(Minus), var("n"), int(1)))
+          );
+        oneof([map(call, oneof_list(calls)), ...atoms]);
+      };
+    if (depth == 0) {
+      leaf;
+    } else {
+      let part = int(~calls, depth - 1);
+      oneof([
+        leaf,
+        map2(Exp.bin_op(Int(Plus)), part, part),
+        map3(Exp.let_, binder, part, part),
+      ]);
+    };
+  };
+  let fn = calls =>
+    map2(
+      (base, step) =>
+        Exp.(
+          fn(
+            Pat.var("n"),
+            if_(bin_op(Poly(Equals), var("n"), int(0)), base, step),
+            None,
+            None,
+          )
+        ),
+      int(~calls=[], 1),
+      int(~calls, 2),
+    );
+  let single = map(f => (Pat.var("f"), f), fn(["f"]));
+  let mutual = {
+    let fn = fn(["f", "g"]);
+    map2(
+      (f, g) => (Pat.(tuple([var("f"), var("g")])), Exp.tuple([f, g])),
+      fn,
+      fn,
+    );
+  };
+  map2(
+    ((names, functions), n) =>
+      Exp.(
+        let_(
+          Pat.var("a"),
+          int(1),
+          let_(
+            Pat.var("b"),
+            int(2),
+            let_(names, functions, ap(Forward, var("f"), int(n))),
+          ),
+        )
+      ),
+    oneof([single, mutual]),
+    int_range(1, 2),
+  );
+};
+
+/* The evaluator closes a fixpoint over an environment, the stepper substitutes:
+   they agree only if a recursive call sees the names of the definition. */
+let qcheck_recursion_evaluator_stepper_test =
+  QCheck.Test.make(
+    ~name="Evaluator and stepper agree on recursive programs",
+    ~count=50,
+    QCheck.make(~print=QCheck_Util.show_core_exp, gen_recursive_program),
+    program => {
+      check_evaluator_stepper_consistent(
+        ~step_limit=5000,
+        ~testable=testable_core_exp,
+        ~msg="Small step reduction and big step reduction are equal",
+        ~require_comparison=true,
+        program,
+      );
+      true;
+    },
+  );
+
 /* Results compared up to alpha-equivalence and leftover ascriptions. The two
    forms agree on neither: a let ascribes the value once more than an
    ascription does (`():T:T` against `():T`), and substituting its binder can
@@ -421,11 +515,13 @@ let pattern_equivalence_undecided_test =
     )
   );
 
-/* A type to write in a program, and two values of it. `aliases` declares the
-   aliases that `typ` and the values use, innermost first. */
+/* A type to write in a program, and two values of it. */
 type aliased = {
-  aliases: string,
-  typ: string,
+  /* The aliases that `typ` and later ones of these use, each with what it
+     stands for. */
+  aliases: list((string, string)),
+  /* As it is written where each alias has this before its name. */
+  typ: string => string,
   value: string,
   other: string,
 };
@@ -438,8 +534,8 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
     map(
       n =>
         {
-          aliases: "",
-          typ: "Int",
+          aliases: [],
+          typ: _ => "Int",
           value: Int.to_string(n),
           other: Int.to_string(n + 1),
         },
@@ -447,8 +543,8 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
     );
   let string =
     return({
-      aliases: "",
-      typ: "String",
+      aliases: [],
+      typ: _ => "String",
       value: {|"a"|},
       other: {|"b"|},
     });
@@ -457,15 +553,15 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
   } else {
     let named = t => {
       ...t,
-      aliases: t.aliases ++ "type T" ++ path ++ " = " ++ t.typ ++ " in\n",
-      typ: "T" ++ path,
+      aliases: t.aliases @ [("T" ++ path, t.typ(""))],
+      typ: before => before ++ "T" ++ path,
     };
     let list =
       map(
         t =>
           {
             ...t,
-            typ: "[" ++ t.typ ++ "]",
+            typ: before => "[" ++ t.typ(before) ++ "]",
             value: "[" ++ t.value ++ ", " ++ t.other ++ "]",
             other: "[" ++ t.other ++ "]",
           },
@@ -475,8 +571,9 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
       map2(
         (t, u) =>
           {
-            aliases: t.aliases ++ u.aliases,
-            typ: "(" ++ t.typ ++ ", " ++ u.typ ++ ")",
+            aliases: t.aliases @ u.aliases,
+            typ: before =>
+              "(" ++ t.typ(before) ++ ", " ++ u.typ(before) ++ ")",
             value: "(" ++ t.value ++ ", " ++ u.value ++ ")",
             other: "(" ++ t.other ++ ", " ++ u.other ++ ")",
           },
@@ -489,7 +586,8 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
         t =>
           named({
             ...t,
-            typ: "A" ++ path ++ " + B" ++ path ++ "(" ++ t.typ ++ ")",
+            typ: before =>
+              "A" ++ path ++ " + B" ++ path ++ "(" ++ t.typ(before) ++ ")",
             value: "B" ++ path ++ "(" ++ t.value ++ ")",
             other: "A" ++ path,
           }),
@@ -497,6 +595,38 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
       );
     oneof([sum, map(named, part(0)), map(named, list), pair]);
   };
+};
+
+/* The two values, as the branches of an `if`: one of unknown type, and one
+   known by the aliases, which are declared one after another or in a module.
+   Those of a module bring no constructors into scope, so there the first is
+   given its type before that is forgotten. */
+let cast_to_alias = (~in_module, { aliases, typ, value, other }) => {
+  let types =
+    List.map(aliases, ~f=((t, def)) => "type " ++ t ++ " = " ++ def);
+  let (declared, typ, value) =
+    if (in_module) {
+      let typ = typ("M.");
+      (
+        "module M = { " ++ String.concat(~sep="; ", types) ++ " } in\n",
+        typ,
+        "(" ++ value ++ " : " ++ typ ++ ")",
+      );
+    } else {
+      (
+        String.concat(List.map(types, ~f=t => t ++ " in\n")),
+        typ(""),
+        value,
+      );
+    };
+  declared
+  ++ "let known : "
+  ++ typ
+  ++ " = "
+  ++ other
+  ++ " in\nlet unknown : ? = "
+  ++ value
+  ++ " in\nif true then unknown else known";
 };
 
 /* A branch of unknown type is cast to the type the branches meet at, which
@@ -507,25 +637,16 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
 let qcheck_cast_to_alias_test =
   QCheck.Test.make(
     ~name="A branch cast to a type alias gives the branch's value",
-    ~count=60,
+    ~count=120,
     QCheck.make(
-      ~print=
-        ({ aliases, typ, value, other }) =>
-          aliases ++ value ++ " and " ++ other ++ " : " ++ typ,
-      gen_aliased(~path="", 3),
+      ~print=((in_module, t)) => cast_to_alias(~in_module, t),
+      QCheck.Gen.(pair(bool, gen_aliased(~path="", 3))),
     ),
-    ({ aliases, typ, value, other }) => {
+    ((in_module, t)) => {
       parse_and_evaluate_test(
         ~ignore_constructor_types=true,
-        value,
-        aliases
-        ++ "let known : "
-        ++ typ
-        ++ " = "
-        ++ other
-        ++ " in\nlet unknown : ? = "
-        ++ value
-        ++ " in\nif true then unknown else known",
+        t.value,
+        cast_to_alias(~in_module, t),
       );
       true;
     },
@@ -1167,6 +1288,10 @@ let tests = (
     yielding_streaming_current_id_invalid_race_test,
     QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
     qcheck_stepper_confluence_disabled,
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Quick,
+      qcheck_recursion_evaluator_stepper_test,
+    ),
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
