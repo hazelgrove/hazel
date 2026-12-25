@@ -31,14 +31,14 @@ let mk_all = (~core_settings, ~instructor_mode, ~log) => {
      exports every slide it would show (incl. derivation doc slides) */
   let (scratch_current, scratch_names) = Editors.Store.scratch_defaults();
   let scratch =
-    ScratchMode.Persist.export_all(
+    SlideStore.export_all(
       "scratch",
       ~default_names=scratch_names,
       ~default_current=scratch_current,
     );
   let (doc_current, doc_names) = Editors.Store.doc_defaults();
   let documentation =
-    ScratchMode.Persist.export_all(
+    SlideStore.export_all(
       "doc",
       ~default_names=doc_names,
       ~default_current=doc_current,
@@ -87,9 +87,9 @@ let import_all =
   let settings = Settings.Store.load();
   ExplainThisModel.Store.import(all.explainThisModel);
   let instructor_mode = settings.instructor_mode;
-  ScratchMode.Persist.import_all("scratch", all.scratch);
+  SlideStore.import_all("scratch", all.scratch);
   if (!String.equal(all.documentation, "")) {
-    ScratchMode.Persist.import_all("doc", all.documentation);
+    SlideStore.import_all("doc", all.documentation);
   };
   if (!String.equal(all.configuration, "")) {
     ConfigurationMode.StoreConfig.import(all.configuration);

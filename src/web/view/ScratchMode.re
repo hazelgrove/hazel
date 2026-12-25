@@ -2,13 +2,8 @@ open Util;
 
 /* This file follows conventions in [docs/ui-architecture.md] */
 
-module Scratchpad = Slide;
 module Model = SlideDeck;
-module Persist = SlideStore;
 module Update = SlideActions;
-
-let add_shared = SlideActions.add_shared;
-let integrate_share = SlideActions.integrate_share;
 
 module Selection = {
   open Cursor;
@@ -22,7 +17,7 @@ module Selection = {
   let clamp = (~selection: t, model: Model.t): t =>
     switch (selection) {
     | Drv(s) =>
-      switch (List.nth_exn(model.scratchpads, model.current).kind) {
+      switch (SlideDeck.current(model).kind) {
       | Drv(m) =>
         Drv(DerivationExerciseMode.Selection.clamp(~selection=s, m))
       | Code(_) => selection
@@ -39,7 +34,7 @@ module Selection = {
         model: Model.t,
       )
       : cursor(Update.t) => {
-    let scratchpad = List.nth_exn(model.scratchpads, model.current);
+    let scratchpad = SlideDeck.current(model);
     let cursor =
       switch (selection, scratchpad.kind) {
       | (Cell(selection), Code({ editor, _ })) =>
@@ -96,7 +91,7 @@ module Selection = {
 
   let jump_to_tile =
       (~settings, tile, model: Model.t): option((Update.t, t)) => {
-    let scratchpad = List.nth_exn(model.scratchpads, model.current);
+    let scratchpad = SlideDeck.current(model);
     switch (scratchpad.kind) {
     | Code({ editor, _ }) =>
       CellEditor.Selection.jump_to_tile(tile, editor)
@@ -108,7 +103,7 @@ module Selection = {
   };
 
   let get_derivation_info = (~selection: t, model: Model.t) => {
-    let scratchpad = List.nth_exn(model.scratchpads, model.current);
+    let scratchpad = SlideDeck.current(model);
     switch (selection, scratchpad.kind) {
     | (Drv(sel), Drv(m)) =>
       DerivationExerciseMode.Selection.get_derivation_info(~selection=sel, m)
@@ -130,7 +125,7 @@ module View = {
         ~selected: option(Selection.t),
         model: Model.t,
       ) => {
-    let current = List.nth_exn(model.scratchpads, model.current);
+    let current = SlideDeck.current(model);
     switch (current.kind) {
     | Code({ editor, _ }) =>
       (SlideContent.get_content(current.name) |> Option.to_list)
@@ -298,8 +293,8 @@ module View = {
           ~signal=i => inject(SwitchSlide(i)),
           model.current,
           List.map(
-            ~f=(s: Scratchpad.t) => SlidePath.of_string(s.name),
-            model.scratchpads,
+            ~f=(s: Slide.t) => SlidePath.of_string(s.name),
+            model.slides,
           ),
         ),
       (),

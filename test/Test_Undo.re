@@ -11,7 +11,7 @@ let mk_model = (): History.Model.t => {
   let (default_current, slides) = Lazy.force(Init.startup).scratch;
   let default_names = List.map(~f=fst, slides);
   let scratch =
-    ScratchMode.Persist.load_all(
+    SlideStore.load_all(
       "scratch",
       ~settings=globals.settings.core,
       ~default_names,
@@ -192,10 +192,10 @@ let in_flight = (): WorkerServer.Request.t =>
   };
 let in_flight_keys = () => List.map(in_flight().batch, ~f=fst);
 
-let scratchpad_of = (m: History.Model.t): ScratchMode.Scratchpad.code =>
+let scratchpad_of = (m: History.Model.t): Slide.code =>
   switch (m.current.editors) {
   | Scratch(s) =>
-    switch (List.nth_exn(s.scratchpads, s.current).kind) {
+    switch (SlideDeck.current(s).kind) {
     | Code(code) => code
     | Drv(_) => fail("expected code")
     }
@@ -245,7 +245,7 @@ let import_json = (settings: Settings.t): string => {
     settings: Settings.Store.serialize(settings),
     explainThisModel: ExplainThisModel.Store.serialize(ExplainThisModel.init),
     scratch:
-      ScratchMode.Persist.export_all(
+      SlideStore.export_all(
         "scratch",
         ~default_current=0,
         ~default_names=["Scratch"],

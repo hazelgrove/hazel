@@ -19,11 +19,8 @@ let import = (all: Export.all) =>
   );
 
 let doc_names = (documentation: string): list(string) => {
-  let (_, slides) =
-    documentation
-    |> Sexplib.Sexp.of_string
-    |> ScratchMode.Model.persistent_of_sexp;
-  List.map(~f=(sp: ScratchMode.Scratchpad.persistent) => sp.name, slides);
+  SlideStore.import_all("doc", documentation);
+  SlideStore.load_meta("doc") |> Option.value_exn |> (meta => meta.names);
 };
 
 let derivation_doc_slides_exported = () => {
@@ -50,12 +47,12 @@ let derivation_doc_slides_round_trip = () => {
   let m = Editors.Store.load_documentation(~settings);
   let drv_names = Init.documentation_drv_slide_names();
   let kinds =
-    m.scratchpads
-    |> List.filter(~f=(sp: ScratchMode.Scratchpad.t) =>
+    m.slides
+    |> List.filter(~f=(sp: Slide.t) =>
          List.mem(drv_names, sp.name, ~equal=String.equal)
        )
-    |> List.map(~f=(sp: ScratchMode.Scratchpad.t) =>
-         ScratchMode.Persist.load_scratchpad(~settings, "doc", sp.name)
+    |> List.map(~f=(sp: Slide.t) =>
+         SlideStore.load_slide(~settings, "doc", sp.name)
        );
   List.iter(
     ~f=
@@ -66,7 +63,7 @@ let derivation_doc_slides_round_trip = () => {
           true,
           List.exists(
             ~f=
-              (sp: ScratchMode.Scratchpad.t) =>
+              (sp: Slide.t) =>
                 String.equal(sp.name, drv)
                 && (
                   switch (sp.kind) {
@@ -309,17 +306,17 @@ let share_params_need_text = () => {
   /* One slide of each kind. */
   let drv_names = Init.documentation_drv_slide_names();
   let (drv_slides, code_slides) =
-    Editors.Store.load_documentation(~settings).scratchpads
-    |> List.partition_tf(~f=(sp: ScratchMode.Scratchpad.t) =>
+    Editors.Store.load_documentation(~settings).slides
+    |> List.partition_tf(~f=(sp: Slide.t) =>
          List.mem(drv_names, sp.name, ~equal=String.equal)
        );
-  let load = (slides: list(ScratchMode.Scratchpad.t)) =>
-    ScratchMode.Persist.load_scratchpad(
+  let load = (slides: list(Slide.t)) =>
+    SlideStore.load_slide(
       ~settings,
       "doc",
       List.hd_exn(slides).name,
     );
-  let is_drv = (sp: ScratchMode.Scratchpad.t) =>
+  let is_drv = (sp: Slide.t) =>
     switch (sp.kind) {
     | Drv(_) => true
     | Code(_) => false

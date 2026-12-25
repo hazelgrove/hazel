@@ -1,17 +1,6 @@
-module Scratchpad = Slide;
 module Model = SlideDeck;
-module Persist = SlideStore;
 module Update = SlideActions;
-/* Opens the text of a share link, without writing over any scratchpad. */
-let add_shared:
-  (
-    ~settings: Language.CoreSettings.t,
-    ~name: string,
-    ~text: string,
-    Model.t
-  ) =>
-  Model.t;
-let integrate_share: (~settings: Language.CoreSettings.t, Model.t) => Model.t;
+
 module Selection: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =

@@ -138,7 +138,7 @@ let undo_past_opening =
   with_clean_store(() => {
     let name = List.nth_exn(snd(Editors.Store.doc_defaults()), 1);
     let stored = () =>
-      ScratchMode.Persist.slide_key("doc", name)
+      SlideStore.slide_key("doc", name)
       |> HazelDB.kv_get
       |> Option.exists(~f=marked);
     let m =
@@ -170,7 +170,7 @@ let undo_of_a_mode_switch =
    does not change is not saved again. */
 let undo_saves_only_what_changed =
   with_clean_store(() => {
-    let key = ScratchMode.Persist.slide_key("scratch", "Scratchpad 1");
+    let key = SlideStore.slide_key("scratch", "Scratchpad 1");
     let m =
       run_all(open_in(Scratch), [Editors(Scratch(AddSlide)), paste]);
     HazelDB.kv_save(key, mark);
@@ -203,7 +203,7 @@ let export_saves_the_page =
     check(bool, "statics", !before, Settings.Store.load().core.statics);
   });
 
-let scratchpads = (m: History.Model.t): ScratchMode.Model.t =>
+let slides = (m: History.Model.t): ScratchMode.Model.t =>
   switch (m.current.editors) {
   | Scratch(m)
   | Documentation(m) => m
@@ -212,9 +212,9 @@ let scratchpads = (m: History.Model.t): ScratchMode.Model.t =>
   | Config(_) => fail("not on a slide")
   };
 
-let slide_on_page = (m: History.Model.t): ScratchMode.Scratchpad.t => {
-  let { scratchpads, current }: ScratchMode.Model.t = scratchpads(m);
-  List.nth_exn(scratchpads, current);
+let slide_on_page = (m: History.Model.t): Slide.t => {
+  let { slides, current }: ScratchMode.Model.t = slides(m);
+  List.nth_exn(slides, current);
 };
 
 let conversation = (m: History.Model.t): Agent.Model.t =>
@@ -485,15 +485,15 @@ let share_link_keeps_the_scratchpad =
     let follow = text => {
       let loaded =
         Editors.Store.load_scratch(~settings)
-        |> ScratchMode.add_shared(~settings, ~name=mine, ~text);
-      ScratchMode.Persist.save_current(~autosave=false, "scratch", loaded);
+        |> SlideActions.add_shared(~settings, ~name=mine, ~text);
+      SlideStore.save_current(~autosave=false, "scratch", loaded);
       (
-        List.nth_exn(loaded.scratchpads, loaded.current).name,
-        ScratchMode.Model.scratchpad_names(loaded),
+        SlideDeck.current(loaded).name,
+        SlideDeck.names(loaded),
       );
     };
     let stored = name =>
-      HazelDB.kv_get(ScratchMode.Persist.slide_key("scratch", name))
+      HazelDB.kv_get(SlideStore.slide_key("scratch", name))
       |> Option.value(~default="");
     let (first, names) = follow("1 + 2");
     check(string, "a name of its own", mine ++ " (shared)", first);
@@ -506,21 +506,21 @@ let share_link_keeps_the_scratchpad =
     let conversation = mine ++ ":agent";
     let loaded =
       Editors.Store.load_scratch(~settings)
-      |> ScratchMode.add_shared(~settings, ~name=conversation, ~text="5");
+      |> SlideActions.add_shared(~settings, ~name=conversation, ~text="5");
     check(
       string,
       "not the key of a conversation",
       conversation ++ " (shared)",
-      List.nth_exn(loaded.scratchpads, loaded.current).name,
+      SlideDeck.current(loaded).name,
     );
     let loaded =
       Editors.Store.load_scratch(~settings)
-      |> ScratchMode.add_shared(~settings, ~name="_meta", ~text="5");
+      |> SlideActions.add_shared(~settings, ~name="_meta", ~text="5");
     check(
       string,
       "not the key of the slide list",
       "_meta (shared)",
-      List.nth_exn(loaded.scratchpads, loaded.current).name,
+      SlideDeck.current(loaded).name,
     );
   });
 
@@ -533,14 +533,14 @@ let share_link_keeps_the_text_at_its_conversation_key =
     let other = name ++ ":agent";
     let scratch = Editors.Store.load_scratch(~settings);
     let _: ScratchMode.Model.t =
-      ScratchMode.add_shared(~settings, ~name="B", ~text="1 + 2", scratch)
+      SlideActions.add_shared(~settings, ~name="B", ~text="1 + 2", scratch)
       |> (
         m => {
           /* as renamed by hand */
           let renamed: ScratchMode.Model.t = {
             ...m,
-            scratchpads:
-              List.map(m.scratchpads, ~f=sp =>
+            slides:
+              List.map(m.slides, ~f=sp =>
                 String.equal(sp.name, "B")
                   ? {
                     ...sp,
@@ -549,7 +549,7 @@ let share_link_keeps_the_text_at_its_conversation_key =
                   : sp
               ),
           };
-          ScratchMode.Persist.save_current(
+          SlideStore.save_current(
             ~autosave=false,
             "scratch",
             renamed,
@@ -558,19 +558,19 @@ let share_link_keeps_the_text_at_its_conversation_key =
         }
       );
     let stored = () =>
-      HazelDB.kv_get(ScratchMode.Persist.slide_key("scratch", other));
+      HazelDB.kv_get(SlideStore.slide_key("scratch", other));
     let before = stored();
     check(bool, "stored", true, Option.is_some(before));
     let loaded =
       Editors.Store.load_scratch(~settings)
-      |> ScratchMode.add_shared(~settings, ~name, ~text="3 + 4");
-    ScratchMode.Persist.save_current(~autosave=false, "scratch", loaded);
+      |> SlideActions.add_shared(~settings, ~name, ~text="3 + 4");
+    SlideStore.save_current(~autosave=false, "scratch", loaded);
     check(option(string), "the text is kept", before, stored());
     check(
       string,
       "another name",
       name ++ " (shared)",
-      List.nth_exn(loaded.scratchpads, loaded.current).name,
+      SlideDeck.current(loaded).name,
     );
   });
 
@@ -632,7 +632,7 @@ let slide_names_keep_the_keys_apart =
       list(string),
       "the names asked for again, and all slides after a reload",
       ["Scratchpad 1", "Mine"],
-      ScratchMode.Model.scratchpad_names(scratchpads(History.Model.load())),
+      SlideDeck.names(slides(History.Model.load())),
     );
     /* A name given by number is new in the same way. */
     let m = answering(["Scratchpad 2:agent"], () => run(m, rename));
@@ -640,15 +640,15 @@ let slide_names_keep_the_keys_apart =
       list(string),
       "the number whose conversation has a slide's key is passed over",
       ["Scratchpad 1", "Scratchpad 2:agent", "Scratchpad 3"],
-      ScratchMode.Model.scratchpad_names(scratchpads(run(m, add))),
+      SlideDeck.names(slides(run(m, add))),
     );
   });
 
 /* As while the model speaks. */
 let busy = (m: History.Model.t): History.Model.t => {
   let agent = conversation(m);
-  let { scratchpads, current }: ScratchMode.Model.t = scratchpads(m);
-  let on_screen = List.nth_exn(scratchpads, current);
+  let { slides, current }: ScratchMode.Model.t = slides(m);
+  let on_screen = List.nth_exn(slides, current);
   let on_screen =
     switch (on_screen.kind) {
     | Code({ editor, _ }) => {
@@ -671,7 +671,7 @@ let busy = (m: History.Model.t): History.Model.t => {
       editors:
         Scratch({
           current,
-          scratchpads: Util.ListUtil.put_nth(current, on_screen, scratchpads),
+          slides: Util.ListUtil.put_nth(current, on_screen, slides),
         }),
     },
   };
@@ -683,7 +683,7 @@ let leaving_a_busy_conversation =
   with_clean_store(() => {
     let stored = () =>
       HazelDB.kv_get(
-        ScratchMode.Persist.agent_key("scratch", "Scratchpad 1"),
+        SlideStore.agent_key("scratch", "Scratchpad 1"),
       )
       |> Option.exists(~f=marked);
     let m = open_in(Scratch) |> busy;
@@ -820,7 +820,7 @@ module Law = {
 
   let key = place =>
     switch (place) {
-    | Slide(prefix, name) => ScratchMode.Persist.slide_key(prefix, name)
+    | Slide(prefix, name) => SlideStore.slide_key(prefix, name)
     | Lesson(i) =>
       Store.key_to_string(
         Tutorial(List.nth_exn(TutorialSettings.lessons, i).id),
@@ -835,7 +835,7 @@ module Law = {
       )
     };
 
-  let slide_text = (slide: ScratchMode.Scratchpad.t) =>
+  let slide_text = (slide: Slide.t) =>
     switch (slide.kind) {
     | Code({ editor, _ }) => CellEditor.Model.to_string(editor)
     | Drv(m) => DerivationExerciseMode.Model.persist(m).setup.backup_text
@@ -854,7 +854,7 @@ module Law = {
   let load = place =>
     switch (place) {
     | Slide(prefix, name) =>
-      ScratchMode.Persist.load_scratchpad(~settings, prefix, name)
+      SlideStore.load_slide(~settings, prefix, name)
       |> slide_text
     | Lesson(i) =>
       let lesson = List.nth_exn(TutorialSettings.lessons, i);
@@ -888,8 +888,8 @@ module Law = {
   };
 
   let slide_on_screen =
-      (prefix, { scratchpads, current }: ScratchMode.Model.t) => {
-    let slide = List.nth_exn(scratchpads, current);
+      (prefix, { slides, current }: ScratchMode.Model.t) => {
+    let slide = List.nth_exn(slides, current);
     (Slide(prefix, slide.name), slide_text(slide));
   };
   let on_screen = (m: History.Model.t): (place, string) =>
@@ -911,8 +911,8 @@ module Law = {
   /* The cell of what is on screen whose text the law reads */
   let cell = (m: History.Model.t): Page.Update.t => {
     let of_slide =
-        ({ scratchpads, current }: ScratchMode.Model.t): Page.Update.t =>
-      switch (List.nth_exn(scratchpads, current).kind) {
+        ({ slides, current }: ScratchMode.Model.t): Page.Update.t =>
+      switch (List.nth_exn(slides, current).kind) {
       | Code(_) => MakeActive(Scratch(Cell(MainEditor)))
       | Drv(_) => MakeActive(Scratch(Drv(InCell(Setup, MainEditor))))
       };
@@ -953,7 +953,7 @@ module Law = {
   let start = () => {
     HazelDB.kv_clear();
     let documentation = List.take(snd(Editors.Store.doc_defaults()), 3);
-    ScratchMode.Persist.save_meta(
+    SlideStore.save_meta(
       "doc",
       {
         current: 0,
@@ -1060,9 +1060,9 @@ module Law = {
     | Panel(action) => act(t, Globals(Set(action)))
     | GoTo(i) =>
       switch (t.page.current.editors) {
-      | Scratch({ scratchpads, _ })
-      | Documentation({ scratchpads, _ }) =>
-        act(t, slide(i % List.length(scratchpads)))
+      | Scratch({ slides, _ })
+      | Documentation({ slides, _ }) =>
+        act(t, slide(i % List.length(slides)))
       | Tutorial(_) => act(t, lesson(i))
       | Exercises(_) =>
         act(t, exercise(List.nth_exn(Lazy.force(exercises), i)))
@@ -1149,7 +1149,7 @@ module Law = {
     (
       is_here
         ? Some(Agent.Persistent.persist(conversation(page)))
-        : ScratchMode.Persist.load_agent(prefix, name)
+        : SlideStore.load_agent(prefix, name)
     )
     |> Option.value_map(~default="", ~f=conversation_text);
 
@@ -1171,7 +1171,7 @@ module Law = {
     switch (here) {
     | Slide(prefix, _) =>
       let sorted = List.sort(~compare=String.compare);
-      let names = ScratchMode.Model.scratchpad_names(scratchpads(page));
+      let names = SlideDeck.names(slides(page));
       if (!
             List.equal(
               String.equal,

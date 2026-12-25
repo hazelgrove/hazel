@@ -1,13 +1,33 @@
 open Util;
 open Poly;
 
+[@deriving sexp]
+type code_persistent = {
+  editor: option(CellEditor.Model.persistent),
+  agent: Agent.Persistent.t,
+};
+
+[@deriving sexp]
+type kind_persistent =
+  | CodePersist(code_persistent)
+  | DrvPersist(DerivationExerciseMode.Model.persistent);
+
+[@deriving sexp]
+type exported_slide = {
+  name: string,
+  kind: kind_persistent,
+};
+
+[@deriving sexp]
+type export = (int, list(exported_slide));
+
 /* Per-slide IndexedDB persistence. Each scratchpad's editor and agent
    data is stored as separate HazelDB KV keys, so autosave only writes
    the current slide.
 
    Key layout:
      <prefix>:_meta         → slide_meta (current_index, names)
-     <prefix>:<name>        → CellEditor.Model.persistent
+     <prefix>:<name>        → kind_persistent
      <prefix>:<name>:agent  → Agent.Persistent.t */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type slide_meta = {
@@ -47,36 +67,19 @@ let load_meta = (prefix: string): option(slide_meta) =>
   };
 
 let save_slide_kind =
-    (prefix: string, name: string, kind: Slide.kind_persistent): unit => {
+    (prefix: string, name: string, kind: kind_persistent): unit => {
   let key = slide_key(prefix, name);
   let serialized =
-    kind |> Slide.sexp_of_kind_persistent |> Sexplib.Sexp.to_string;
+    kind |> sexp_of_kind_persistent |> Sexplib.Sexp.to_string;
   HazelDB.kv_save(key, serialized);
 };
 
-/* Load a slide blob. Tries the new schema first; on parse failure,
-   falls back to legacy CellEditor-only blobs and wraps them as a Code kind. */
-let load_slide_kind =
-    (prefix: string, name: string): option(Slide.kind_persistent) =>
-  switch (HazelDB.kv_get(slide_key(prefix, name))) {
-  | None => None
-  | Some(data) =>
-    let sexp = Sexplib.Sexp.of_string(data);
-    switch (Slide.kind_persistent_of_sexp(sexp)) {
-    | k => Some(k)
-    | exception _ =>
-      switch (CellEditor.Model.persistent_of_sexp(sexp)) {
-      | e =>
-        Some(
-          Slide.CodePersist({
-            editor: Some(e),
-            agent: Agent.Persistent.persist(Agent.Utils.init()),
-          }),
-        )
-      | exception _ => None
-      }
-    };
-  };
+let load_slide_kind = (prefix, name) =>
+  Option.bind(HazelDB.kv_get(slide_key(prefix, name)), ~f=data =>
+    try(Some(data |> Sexplib.Sexp.of_string |> kind_persistent_of_sexp)) {
+    | _ => None
+    }
+  );
 
 let save_agent =
     (prefix: string, name: string, agent: Agent.Persistent.t): unit => {
@@ -168,15 +171,12 @@ let save_slide = (~autosave: bool, prefix: string, sp: Slide.t): unit =>
         Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
       };
     };
-  | (false, Drv(_)) =>
-    switch (Slide.persist(sp).kind) {
-    | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
-    | CodePersist(_) => ()
-    }
+  | (false, Drv(model)) =>
+    save_slide_kind(prefix, sp.name, DrvPersist(DerivationExerciseMode.Model.persist(model)))
   };
 
 let save_current = (~autosave: bool, prefix: string, model: SlideDeck.t): unit => {
-  let names = SlideDeck.scratchpad_names(model);
+  let names = SlideDeck.names(model);
   save_meta(
     prefix,
     {
@@ -187,27 +187,27 @@ let save_current = (~autosave: bool, prefix: string, model: SlideDeck.t): unit =
   save_slide(
     ~autosave,
     prefix,
-    List.nth_exn(model.scratchpads, model.current),
+    SlideDeck.current(model),
   );
 };
 
 let save_left = (prefix: string, ~from: SlideDeck.t, to_: SlideDeck.t): unit => {
   Store.off_screen_unsaved(
-    ~from=(from.current, from.scratchpads),
-    (to_.current, to_.scratchpads),
+    ~from=(from.current, from.slides),
+    (to_.current, to_.slides),
   )
   |> List.iter(~f=save_slide(~autosave=false, prefix));
   /* Undo can go back to before the slide was first opened: its placeholder
      will be hydrated from the store. */
-  let left = List.nth_exn(from.scratchpads, from.current);
-  if (List.exists(to_.scratchpads, ~f=sp =>
+  let left = SlideDeck.current(from);
+  if (List.exists(to_.slides, ~f=sp =>
         sp.dormant && String.equal(sp.name, left.name)
       )) {
     save_slide(~autosave=false, prefix, left);
   };
 };
 
-let load_scratchpad =
+let load_slide =
     (~settings, prefix: string, name: string): Slide.t => {
   switch (load_slide_kind(prefix, name)) {
   | Some(CodePersist({ editor: e, agent })) =>
@@ -270,6 +270,9 @@ let load_scratchpad =
   };
 };
 
+let roster = (prefix, ~default_names, ~default_current) =>
+  Option.value(load_meta(prefix), ~default={current: default_current, names: default_names});
+
 let load_all =
     (
       prefix: string,
@@ -278,19 +281,15 @@ let load_all =
       ~default_current: int,
     )
     : SlideDeck.t => {
-  let (current, names) =
-    switch (load_meta(prefix)) {
-    | Some(meta) => (meta.current, meta.names)
-    | None => (default_current, default_names)
-    };
-  SlideDeck.{
+  let {current, names} = roster(prefix, ~default_names, ~default_current);
+  {
     current,
-    scratchpads:
+    slides:
       List.mapi(
         ~f=
           (i, name) =>
             i == current
-              ? load_scratchpad(~settings, prefix, name)
+              ? load_slide(~settings, prefix, name)
               : Slide.dormant_code(name),
         names,
       ),
@@ -299,17 +298,9 @@ let load_all =
 
 /* Swap the placeholder at [current] for the real slide, if dormant. */
 let hydrate_current = (~settings, prefix: string, model: SlideDeck.t): SlideDeck.t => {
-  let sp = List.nth_exn(model.scratchpads, model.current);
+  let sp = SlideDeck.current(model);
   if (sp.dormant) {
-    {
-      ...model,
-      scratchpads:
-        Util.ListUtil.put_nth(
-          model.current,
-          load_scratchpad(~settings, prefix, sp.name),
-          model.scratchpads,
-        ),
-    };
+    SlideDeck.replace_current(model, load_slide(~settings, prefix, sp.name));
   } else {
     model;
   };
@@ -321,9 +312,9 @@ let hydrate_current = (~settings, prefix: string, model: SlideDeck.t): SlideDeck
    its place; the slides of a mode that is not shown keep their names. */
 let with_present_chats =
     (prefix: string, ~live: option(SlideDeck.t), restored: SlideDeck.t): SlideDeck.t => {
-  let names = SlideDeck.scratchpad_names(restored);
+  let names = SlideDeck.names(restored);
   let present_names =
-    Option.value_map(live, ~default=names, ~f=SlideDeck.scratchpad_names);
+    Option.value_map(live, ~default=names, ~f=SlideDeck.names);
   let present_name = (i: int, name: string): string =>
     switch (List.nth(present_names, i)) {
     | Some(other)
@@ -342,7 +333,7 @@ let with_present_chats =
       let name = present_name(i, s.name);
       let loaded =
         Option.bind(live, ~f=(live: SlideDeck.t) =>
-          List.find(live.scratchpads, ~f=(l: Slide.t) =>
+          List.find(live.slides, ~f=(l: Slide.t) =>
             !l.dormant && String.equal(l.name, name)
           )
         );
@@ -372,7 +363,7 @@ let with_present_chats =
     };
   {
     ...restored,
-    scratchpads: List.mapi(restored.scratchpads, ~f=slide),
+    slides: List.mapi(restored.slides, ~f=slide),
   };
 };
 
@@ -380,61 +371,33 @@ let with_present_chats =
 let export_all =
     (prefix: string, ~default_names: list(string), ~default_current: int)
     : string => {
-  let (current, names) =
-    switch (load_meta(prefix)) {
-    | Some(meta) => (meta.current, meta.names)
-    | None => (default_current, default_names)
-    };
-  let scratchpads: list(Slide.persistent) =
-    List.map(
-      ~f=
-        name =>
-          switch (load_slide_kind(prefix, name)) {
-          | Some(CodePersist({ editor, agent })) =>
-            let agent =
-              Option.value(load_agent(prefix, name), ~default=agent);
-            Slide.{
-              name,
-              kind:
-                CodePersist({
-                  editor,
-                  agent,
-                }),
-            };
-          | Some(DrvPersist(_) as k) =>
-            Slide.{
-              name,
-              kind: k,
-            }
-          | None =>
-            let agent =
-              switch (load_agent(prefix, name)) {
-              | Some(a) => a
-              | None => Agent.Persistent.persist(Agent.Utils.init())
-              };
-            Slide.{
-              name,
-              kind:
-                CodePersist({
-                  editor: None,
-                  agent,
-                }),
-            };
-          },
-      names,
-    );
-  let persistent: SlideDeck.persistent = (current, scratchpads);
-  persistent |> SlideDeck.sexp_of_persistent |> Sexplib.Sexp.to_string;
+  let {current, names} = roster(prefix, ~default_names, ~default_current);
+  let slides =
+    List.map(names, ~f=name => {
+      let kind =
+        switch (load_slide_kind(prefix, name)) {
+        | Some(DrvPersist(_) as kind) => kind
+        | Some(CodePersist({editor, agent})) =>
+          CodePersist({editor, agent: Option.value(load_agent(prefix, name), ~default=agent)})
+        | None =>
+          let agent = Option.value_or_thunk(load_agent(prefix, name), ~default=() =>
+            Agent.Persistent.persist(Agent.Utils.init())
+          );
+          CodePersist({editor: None, agent});
+        };
+      {name, kind};
+    });
+  (current, slides) |> sexp_of_export |> Sexplib.Sexp.to_string;
 };
 
 /* Deserialize monolithic export format and distribute to per-slide keys. */
 let import_all = (prefix: string, data: string): unit =>
   try({
-    let persistent: SlideDeck.persistent =
-      data |> Sexplib.Sexp.of_string |> SlideDeck.persistent_of_sexp;
-    let (current, scratchpads) = persistent;
+    let persistent: export =
+      data |> Sexplib.Sexp.of_string |> export_of_sexp;
+    let (current, slides) = persistent;
     let names =
-      List.map(~f=(sp: Slide.persistent) => sp.name, scratchpads);
+      List.map(~f=(sp: exported_slide) => sp.name, slides);
     save_meta(
       prefix,
       {
@@ -444,26 +407,17 @@ let import_all = (prefix: string, data: string): unit =>
     );
     List.iter(
       ~f=
-        (sp: Slide.persistent) =>
+        (sp: exported_slide) =>
           switch (sp.kind) {
-          | CodePersist({ editor, agent }) =>
-            switch (editor) {
-            | Some(_) =>
-              save_slide_kind(
-                prefix,
-                sp.name,
-                CodePersist({
-                  editor,
-                  agent,
-                }),
-              )
-            | None => ()
+          | CodePersist({ editor, agent }) as kind =>
+            if (Option.is_some(editor)) {
+              save_slide_kind(prefix, sp.name, kind);
             };
             save_agent(prefix, sp.name, agent);
           | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
           },
-      scratchpads,
+      slides,
     );
   }) {
-  | _ => print_endline("ScratchMode.SlideStore.import_all: error")
+  | _ => print_endline("SlideStore.import_all: error")
   };

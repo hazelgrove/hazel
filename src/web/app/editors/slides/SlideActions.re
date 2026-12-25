@@ -35,14 +35,14 @@ let add_shared =
   let holds_shared = (sp: Slide.t) => {
     let sp =
       sp.dormant
-        ? SlideStore.load_scratchpad(~settings, "scratch", sp.name) : sp;
+        ? SlideStore.load_slide(~settings, "scratch", sp.name) : sp;
     switch (sp.kind) {
     | Code({ editor, _ }) =>
       String.equal(CellEditor.Model.to_string(editor), shared)
     | Drv(_) => false
     };
   };
-  let names = SlideDeck.scratchpad_names(model);
+  let names = SlideDeck.names(model);
   let rec place = (n: int): SlideDeck.t => {
     let candidate =
       switch (n) {
@@ -51,14 +51,14 @@ let add_shared =
       | n => name ++ " (shared " ++ string_of_int(n) ++ ")"
       };
     switch (
-      List.findi(model.scratchpads, ~f=(_, sp) =>
+      List.findi(model.slides, ~f=(_, sp) =>
         String.equal(sp.name, candidate)
       )
     ) {
     | None when SlideStore.keys_are_free("scratch", ~names, candidate) => {
-        current: List.length(model.scratchpads),
-        scratchpads:
-          model.scratchpads
+        current: List.length(model.slides),
+        slides:
+          model.slides
           @ [Slide.mk_code(~name=candidate, ~editor, ())],
       }
     | Some((current, sp)) when holds_shared(sp) =>
@@ -107,7 +107,7 @@ type t =
   | DeleteSlide;
 
 let export_scratch_slide = (model: SlideDeck.t): unit => {
-  let scratchpad = List.nth_exn(model.scratchpads, model.current);
+  let scratchpad = SlideDeck.current(model);
   switch (scratchpad.kind) {
   | Code({ editor, _ }) =>
     let persistent = CellEditor.Model.persist(editor);
@@ -143,7 +143,7 @@ let share_params =
   };
 
 let encode_scratch_slide = (model: SlideDeck.t): unit =>
-  List.nth_exn(model.scratchpads, model.current)
+  SlideDeck.current(model)
   |> share_params
   |> List.iter(~f=((name, value)) =>
        JsUtil.QueryParams.set_param(name, value)
@@ -204,13 +204,13 @@ let add_new_slide =
     | NewDrv => Slide.blank_drv(~settings, name)
     };
   let add_empty_slide = (name): SlideDeck.t => {
-    current: List.length(model.scratchpads),
-    scratchpads: model.scratchpads @ [blank(name)],
+    current: List.length(model.slides),
+    slides: model.slides @ [blank(name)],
   };
   let is_free =
     SlideStore.keys_are_free(
       key_prefix(~is_documentation),
-      ~names=SlideDeck.scratchpad_names(model),
+      ~names=SlideDeck.names(model),
     );
   switch (is_documentation) {
   | false =>
@@ -243,7 +243,7 @@ let update =
     ) => {
   switch (action) {
   | AgentAction(a) =>
-    let scratchpad = List.nth_exn(model.scratchpads, model.current);
+    let scratchpad = SlideDeck.current(model);
     switch (scratchpad.kind) {
     | Code({ editor, agent }) =>
       let schedule_agent = (a: Agent.Update.Action.t) =>
@@ -262,16 +262,16 @@ let update =
                 agent: new_agent,
               }),
           },
-          model.scratchpads,
+          model.slides,
         );
       {
         ...model,
-        scratchpads: new_sp,
+        slides: new_sp,
       };
     | Drv(_) => model |> return_quiet
     };
   | CellAction(a) =>
-    let scratchpad = List.nth_exn(model.scratchpads, model.current);
+    let scratchpad = SlideDeck.current(model);
     switch (scratchpad.kind) {
     | Code({ editor, agent }) =>
       let* new_ed =
@@ -287,17 +287,17 @@ let update =
                 agent,
               }),
           },
-          model.scratchpads,
+          model.slides,
         );
       let new_model = {
         ...model,
-        scratchpads: new_sp,
+        slides: new_sp,
       };
       new_model;
     | Drv(_) => model |> return_quiet
     };
   | DrvAction(a) =>
-    let scratchpad = List.nth_exn(model.scratchpads, model.current);
+    let scratchpad = SlideDeck.current(model);
     switch (scratchpad.kind) {
     | Drv(m) =>
       let* new_m =
@@ -315,11 +315,11 @@ let update =
             ...scratchpad,
             kind: Drv(new_m),
           },
-          model.scratchpads,
+          model.slides,
         );
       {
         ...model,
-        scratchpads: new_sp,
+        slides: new_sp,
       };
     | Code(_) => model |> return_quiet
     };
@@ -358,14 +358,14 @@ let update =
       ),
     );
   | RenameSlide =>
-    let current = List.nth_exn(model.scratchpads, model.current);
+    let current = SlideDeck.current(model);
     let new_name =
       prompt_slide_name(
         ~is_free=
           SlideStore.keys_are_free(
             key_prefix(~is_documentation),
             ~names=
-              SlideDeck.scratchpad_names(model)
+              SlideDeck.names(model)
               |> List.filteri(~f=(i, _) => i != model.current),
           ),
         current.name,
@@ -381,11 +381,11 @@ let update =
             ...current,
             name: new_name,
           },
-          model.scratchpads,
+          model.slides,
         );
       Updated.return({
         ...model,
-        scratchpads: new_sp,
+        slides: new_sp,
       });
     };
   | DeleteSlide =>
@@ -396,8 +396,8 @@ let update =
     if (confirmed) {
       WorkerClient.cancel();
       let new_sp =
-        ListUtil.remove_nth(model.current, model.scratchpads)
-        |> Option.value(~default=model.scratchpads);
+        ListUtil.remove_nth(model.current, model.slides)
+        |> Option.value(~default=model.slides);
 
       let m: SlideDeck.t =
         List.is_empty(new_sp)
@@ -406,7 +406,7 @@ let update =
               ~settings=settings.core,
               {
                 ...model,
-                scratchpads: [],
+                slides: [],
               },
               is_documentation,
             )
@@ -414,7 +414,7 @@ let update =
               ~settings=settings.core,
               key_prefix(~is_documentation),
               {
-                scratchpads: new_sp,
+                slides: new_sp,
                 current: max(model.current - 1, 0),
               },
             );
@@ -424,7 +424,7 @@ let update =
     };
 
   | ResetCurrent =>
-    let scratchpad = List.nth_exn(model.scratchpads, model.current);
+    let scratchpad = SlideDeck.current(model);
     switch (scratchpad.kind) {
     | Code({ agent, _ }) =>
       let source =
@@ -437,7 +437,7 @@ let update =
       let* data = source |> CellEditor.Model.unpersist |> Updated.return;
       {
         ...model,
-        scratchpads:
+        slides:
           ListUtil.put_nth(
             model.current,
             {
@@ -448,7 +448,7 @@ let update =
                   agent,
                 }),
             },
-            model.scratchpads,
+            model.slides,
           ),
       };
     | Drv(_) =>
@@ -465,8 +465,8 @@ let update =
         };
       {
         ...model,
-        scratchpads:
-          ListUtil.put_nth(model.current, new_sp, model.scratchpads),
+        slides:
+          ListUtil.put_nth(model.current, new_sp, model.slides),
       }
       |> Updated.return;
     };
@@ -481,7 +481,7 @@ let update =
     switch (data) {
     | None => model |> return_quiet
     | Some(data) =>
-      let scratchpad = List.nth_exn(model.scratchpads, model.current);
+      let scratchpad = SlideDeck.current(model);
       switch (scratchpad.kind) {
       | Code({ agent, _ }) =>
         let new_data =
@@ -490,7 +490,7 @@ let update =
           |> CellEditor.Model.persistent_of_sexp
           |> CellEditor.Model.unpersist(~settings=settings.core);
 
-        let scratchpads =
+        let slides =
           ListUtil.put_nth(
             model.current,
             {
@@ -501,11 +501,11 @@ let update =
                   agent,
                 }),
             },
-            model.scratchpads,
+            model.slides,
           );
         {
           ...model,
-          scratchpads,
+          slides,
         }
         |> Updated.return;
       | Drv(_) => model |> return_quiet
@@ -529,7 +529,7 @@ let calculate =
       model: SlideDeck.t,
     )
     : SlideDeck.t => {
-  let scratchpad = List.nth_exn(model.scratchpads, model.current);
+  let scratchpad = SlideDeck.current(model);
   switch (scratchpad.kind) {
   | Code({ editor, agent }) =>
     /* Consumed per-kind: Drv slides delegate to
@@ -566,11 +566,11 @@ let calculate =
               agent,
             }),
         },
-        model.scratchpads,
+        model.slides,
       );
     {
       ...model,
-      scratchpads: new_sp,
+      slides: new_sp,
     };
   | Drv(m) =>
     let new_m =
@@ -588,11 +588,11 @@ let calculate =
           ...scratchpad,
           kind: Drv(new_m),
         },
-        model.scratchpads,
+        model.slides,
       );
     {
       ...model,
-      scratchpads: new_sp,
+      slides: new_sp,
     };
   };
 };

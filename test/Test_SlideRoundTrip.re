@@ -47,7 +47,7 @@ let round_trip = (((documentation, line_numbers, index), (first, rest))) => {
   let current = index mod List.length(slides);
   let deck: SlideDeck.t = {
     current,
-    scratchpads: slides,
+    slides: slides,
   };
   let save = current => {
     let deck = {
@@ -77,8 +77,8 @@ let round_trip = (((documentation, line_numbers, index), (first, rest))) => {
       check(
         list(string),
         "names in order",
-        SlideDeck.scratchpad_names(deck),
-        SlideDeck.scratchpad_names(loaded),
+        SlideDeck.names(deck),
+        SlideDeck.names(loaded),
       )
     );
     List.iteri(
@@ -93,7 +93,7 @@ let round_trip = (((documentation, line_numbers, index), (first, rest))) => {
               current: i,
             },
           );
-        let actual = List.nth_exn(opened.scratchpads, i);
+        let actual = List.nth_exn(opened.slides, i);
         if (!Poly.equal(observe(expected), observe(actual))) {
           QCheck.Test.fail_report("changed slide " ++ expected.name);
         };

@@ -5,7 +5,7 @@ open Poly;
 /* Boot builds a full editor only for the CURRENT slide; the rest are
    dormant placeholders hydrated on first switch. */
 
-let zip_len = (sp: ScratchMode.Scratchpad.t): int =>
+let zip_len = (sp: Slide.t): int =>
   switch (sp.kind) {
   | Code({ editor, _ }) =>
     List.length(Haz3lcore.Zipper.zip(editor.editor.editor.state.zipper))
@@ -13,8 +13,8 @@ let zip_len = (sp: ScratchMode.Scratchpad.t): int =>
   };
 
 let dormant_count = (m: ScratchMode.Model.t): int =>
-  m.scratchpads
-  |> List.filter(~f=(sp: ScratchMode.Scratchpad.t) => sp.dormant)
+  m.slides
+  |> List.filter(~f=(sp: Slide.t) => sp.dormant)
   |> List.length;
 
 let tests = (
@@ -28,7 +28,7 @@ let tests = (
         let names =
           List.map(~f=fst, snd(Lazy.force(Init.startup).documentation));
         let m =
-          ScratchMode.Persist.load_all(
+          SlideStore.load_all(
             "doc",
             ~settings,
             ~default_names=names,
@@ -44,16 +44,16 @@ let tests = (
           bool,
           "current slide is hydrated",
           true,
-          zip_len(List.nth_exn(m.scratchpads, 0)) > 10,
+          zip_len(List.nth_exn(m.slides, 0)) > 10,
         );
         check(
           bool,
           "another slide is a placeholder",
           true,
-          zip_len(List.nth_exn(m.scratchpads, 5)) <= 2,
+          zip_len(List.nth_exn(m.slides, 5)) <= 2,
         );
         let m2 =
-          ScratchMode.Persist.hydrate_current(
+          SlideStore.hydrate_current(
             ~settings,
             "doc",
             {
@@ -71,10 +71,10 @@ let tests = (
           bool,
           "switched slide is now hydrated",
           true,
-          zip_len(List.nth_exn(m2.scratchpads, 5)) > 10,
+          zip_len(List.nth_exn(m2.slides, 5)) > 10,
         );
         /* idempotent: hydrating again is a no-op */
-        let m3 = ScratchMode.Persist.hydrate_current(~settings, "doc", m2);
+        let m3 = SlideStore.hydrate_current(~settings, "doc", m2);
         check(bool, "second hydration is a no-op", true, m3 == m2);
       },
     ),

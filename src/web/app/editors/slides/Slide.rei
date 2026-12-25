@@ -1,7 +1,7 @@
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type code = {
   editor: CellEditor.Model.t,
-  agent: Agent.Model.t,
+  agent: AgentModel.Model.t,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type kind =
@@ -13,23 +13,13 @@ type t = {
   kind,
   dormant: bool,
 };
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type code_persistent = {
-  editor: option(CellEditor.Model.persistent),
-  agent: Agent.Persistent.t,
-};
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type kind_persistent =
-  | CodePersist(code_persistent)
-  | DrvPersist(DerivationExerciseMode.Model.persistent);
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type persistent = {
-  name: string,
-  kind: kind_persistent,
-};
-let persist: t => persistent;
+/* A loaded program with its own new conversation. */
 let mk_code: (~name: string, ~editor: CellEditor.Model.t, unit) => t;
+/* A new, empty expression editor. */
 let blank_code: string => t;
+/* A name for navigation. Load the contents before editing or saving. */
 let dormant_code: string => t;
+/* Open the given derivation in a slide. */
 let mk_drv: (~settings: 'a, string, DerivationExercise.spec) => t;
+/* An empty derivation named after the slide. */
 let blank_drv: (~settings: 'a, string) => t;
