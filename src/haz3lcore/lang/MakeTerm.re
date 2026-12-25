@@ -334,7 +334,10 @@ let record_term_data = (data, sort: Sort.t, level: level, skel: Skel.t): unit =>
 
 /* Map to collect projector ids */
 let projectors: ref(Id.Map.t(Piece.projector)) = ref(Id.Map.empty);
-let projector_list: ref(list(Id.t)) = ref([]);
+/* Which outer piece contributed each projector. A level can be put
+   back together in parse order without reading those pieces again. */
+let projector_log: ref(list((Id.t, Id.t))) = ref([]);
+let projector_ids = () => List.map(projector_log^, ~f=snd);
 
 /* Map from tile IDs to their outer secondary (before, after) */
 let secondary_map: ref(Segment.SecondaryCollection.secondary_map) =
@@ -457,9 +460,9 @@ let own_eq_tiles = (entries: list(TupleEntry.t('v)), tuple: Any.t): unit => {
 };
 
 /* Strip a projector from a segment and log it in the map */
-let log_projector = (pr: Base.projector): unit => {
+let log_projector = (outer, pr: Base.projector): unit => {
   projectors := Id.Map.set(projectors^, ~key=pr.id, ~data=pr);
-  projector_list := [pr.id, ...projector_list^];
+  projector_log := [(outer, pr.id), ...projector_log^];
 };
 
 /* Convert IdTagged secondary to ConstructorMap secondary.
@@ -848,7 +851,16 @@ let sides = root => {
   (l.sort, r.sort);
 };
 
-let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
+/* Visit a binary node's right operand first, making the order of
+   projector actions explicit in both the parser and its outer frame. */
+let binary_operands = (visit, left, l, right, r) => {
+  let b = visit(right, r);
+  let a = visit(left, l);
+  (a, b);
+};
+
+let rec go_s = (~outer=?, s: Sort.t, skel: Skel.t, level: level): Any.t => {
+  let unsorted = unsorted(~outer?);
   switch (s) {
   | Drv(drv) =>
     Drv(
@@ -876,8 +888,9 @@ let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
        misplaced. An unresolved root defaults to Exp, as below. */
     let root = resolved(skel, level);
     Label(label(root, unsorted(root, skel, level)));
-  | Any => go_s(resolved(skel, level), skel, level)
-  }
+  | Any => go_s(~outer?, resolved(skel, level), skel, level)
+  };
+}
 and drv_exp = unsorted => {
   let (term, inner_ids) = drv_exp_term(unsorted);
   let ids = ids(unsorted) @ inner_ids;
@@ -2181,19 +2194,20 @@ and rul = (unsorted): Rul.t => {
   };
 }
 
-and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
+and unsorted = (~outer=?, sort: Sort.t, skel: Skel.t, level: level): unsorted => {
   /* Remove projectors. We do this here as opposed to removing
    * them in an external call to save a whole-syntax pass. */
-  let tile_kids = (p: Piece.t): list(Any.t) =>
+  let tile_kids = (p: Piece.t): list(Any.t) => {
+    let outer = Option.value(outer, ~default=Piece.id(p));
     switch (p) {
     | Secondary(_)
     | Grout(_) => []
     | Projector({ id, kind, model, syntax, _ } as pr) =>
-      let _ = log_projector(pr);
+      log_projector(outer, pr);
       let sort = Piece.sort(syntax) |> fst;
       let seg = Piece.unparenthesize(syntax);
       let level = level_of(seg);
-      let inner = go_s(sort, skel_of(~sort=Exp, level), level);
+      let inner = go_s(~outer, sort, skel_of(~sort=Exp, level), level);
       /* Construct Projector term with proper annotation, preserving
        * projector metadata (kind, model) in the term for round-tripping */
       let projector_data: Grammar.projector_data = {
@@ -2241,16 +2255,18 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
       [wrapped];
     | Tile({ id, _ }) when Id.Map.mem(body_hooks^, id) =>
       let (members, plist) = Id.Map.find_exn(body_hooks^, id);
-      projector_list := plist @ projector_list^;
+      projector_log := List.map(~f=id => (outer, id), plist) @ projector_log^;
       [members];
     | Tile({ shards, children, _ } as t) =>
       Aba.aba_triples(Aba.mk(shards, children))
       |> List.map(~f=((l, kid, r)) => {
            let s = l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
            let level = level_of(kid);
-           go_s(s, skel_of(~sort=s, level), level);
+           go_s(~outer, s, skel_of(~sort=s, level), level);
          })
     };
+  };
+  let visit = (s, skel) => go_s(~outer?, s, skel, level);
 
   /* Capture term ranges */
   record_term_data(term_data, sort, level, skel);
@@ -2262,9 +2278,7 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
   // for handling incomplete forms later
   let tiles =
     root
-    |> Aba.map_abas(((p_l, kid, p_r)) => {
-         go_s(between(p_l, p_r), kid, level)
-       })
+    |> Aba.map_abas(((p_l, kid, p_r)) => {visit(between(p_l, p_r), kid)})
     |> Aba.map_a(p
          // TODO throw proper exception
          => (Piece.id(p), (head(p), tile_kids(p))));
@@ -2272,10 +2286,11 @@ and unsorted = (sort: Sort.t, skel: Skel.t, level: level): unsorted => {
   let (l_sort, r_sort) = sides(root);
   switch (skel) {
   | Op(_) => Op(tiles)
-  | Pre(_, r) => Pre(tiles, go_s(r_sort, r, level))
-  | Post(l, _) => Post(go_s(l_sort, l, level), tiles)
+  | Pre(_, r) => Pre(tiles, visit(r_sort, r))
+  | Post(l, _) => Post(visit(l_sort, l), tiles)
   | Bin(l, _, r) =>
-    Bin(go_s(l_sort, l, level), tiles, go_s(r_sort, r, level))
+    let (l, r) = binary_operands(visit, l_sort, l, r_sort, r);
+    Bin(l, tiles, r);
   };
 };
 
@@ -2328,7 +2343,7 @@ let reset = (~masks=Id.Map.empty, ()) => {
   map := TermMap.empty;
   term_data := Id.Map.empty;
   projectors := Id.Map.empty;
-  projector_list := [];
+  projector_log := [];
   adopted_ids := [];
   levels := Stdlib.Hashtbl.create(1);
   secondary_map := Id.Map.empty;
@@ -2374,7 +2389,7 @@ let parse =
         term_data: term_data^,
         terms: map^,
         projectors: projectors^,
-        projector_list: projector_list^,
+        projector_list: projector_ids(),
       };
     },
   );
@@ -2821,8 +2836,8 @@ module Incr = {
     f_map: TermMap.t,
     f_td: TermData.t,
     f_proj: Id.Map.t(Base.projector),
-    /* its projector ids, its members' included, in go's order */
-    f_plist: list(Id.t),
+    /* Its projectors, including those in members, by enclosing piece. */
+    f_plist: list((Id.t, Id.t)),
     /* ids adopted by a term whose rep is one of the item's top pieces,
        redone against its level's frame: (id, rep, its own TermData) */
     f_adopted: list((Id.t, Id.t, option(TermData.data))),
@@ -2897,7 +2912,22 @@ module Incr = {
   /* An item's own skeleton stops where the next item starts. Restore
      the outer frame (not the children) against the whole level. */
   let record_top_frame =
-      (~skel: Skel.t, td0: TermData.t, lv: ItemSpans.level): TermData.t => {
+      (~skel: Skel.t, ~entries, td0: TermData.t, lv: ItemSpans.level) => {
+    /* go_s conses as it visits, not in the order of item spans. In
+       particular a chain of semicolons visits middle operands, then
+       right, then left. Replay the groups in that same frame walk. */
+    let groups =
+      List.fold(entries, ~init=Id.Map.empty, ~f=(m, (_, e)) =>
+        List.fold(
+          e.f_plist,
+          ~init=m,
+          ~f=(m, (outer, id)) => {
+            let tail = Option.value(Id.Map.find(m, outer), ~default=[]);
+            Id.Map.set(m, ~key=outer, ~data=[id, ...tail]);
+          },
+        )
+      );
+    let ids = ref([]);
     let td = ref(td0);
     let level: level = {
       seg: lv.seg,
@@ -2920,18 +2950,23 @@ module Incr = {
       let root = Skel.root(skel) |> Aba.map_a(i => lv.pieces[i]);
       Aba.aba_triples(root)
       |> List.iter(~f=((l, kid, r)) => visit(between(l, r), kid));
+      if (!Id.Map.is_empty(groups)) {
+        List.iter(Aba.get_as(root), ~f=p =>
+          Option.iter(Id.Map.find(groups, Piece.id(p)), ~f=g =>
+            ids := List.rev_append(g, ids^)
+          )
+        );
+      };
       let (left, right) = sides(root);
       switch (skel) {
       | Op(_) => ()
       | Pre(_, r) => visit(right, r)
       | Post(l, _) => visit(left, l)
-      | Bin(l, _, r) =>
-        visit(left, l);
-        visit(right, r);
+      | Bin(l, _, r) => ignore(binary_operands(visit, left, l, right, r))
       };
     };
     visit(lv.sort, skel);
-    td^;
+    (td^, ids^);
   };
 
   let refix = (adopted, td) =>
@@ -3246,11 +3281,13 @@ module Incr = {
               );
             let skel = reskel(~sort=Mod, ~prev=prev_skel, ml.seg);
             let (term, level_map) = compose_members(~masks, ~skel, ml, kids);
-            let plist =
-              List.concat_map(~f=((_, e)) => e.f_plist, List.rev(kids));
+            let (frame, plist) =
+              record_top_frame(~skel, ~entries=kids, Id.Map.empty, ml);
             let frame =
-              record_top_frame(~skel, Id.Map.empty, ml)
-              |> refix(List.concat_map(~f=((_, e)) => e.f_adopted, kids));
+              refix(
+                List.concat_map(~f=((_, e)) => e.f_adopted, kids),
+                frame,
+              );
             (
               brace,
               kids,
@@ -3337,7 +3374,7 @@ module Incr = {
       f_map,
       f_td,
       f_proj: projectors^,
-      f_plist: projector_list^,
+      f_plist: projector_log^,
       f_adopted,
       f_seps,
       f_kids:
@@ -3471,8 +3508,7 @@ module Incr = {
           f_td,
           f_proj: projectors^,
           f_plist:
-            projector_list^
-            @ List.concat_map(~f=((_, e)) => e.f_plist, List.rev(kids)),
+            projector_log^ @ List.concat_map(~f=((_, e)) => e.f_plist, kids),
           f_adopted:
             f_adopted @ List.concat_map(~f=((_, e)) => e.f_adopted, kids),
           f_seps,
@@ -3585,12 +3621,13 @@ module Incr = {
         (term, fix_spine(m_map, rebuilt^));
       };
     let terms = TermMap.set_all(term.annotation.ids, Exp(term), terms);
+    let (term_data, projector_list) =
+      record_top_frame(~skel, ~entries, m_td, lv);
     let term_data =
-      record_top_frame(~skel, m_td, lv)
-      |> refix(List.concat_map(~f=((_, e)) => e.f_adopted, entries));
-    /* go conses projector ids left to right, so later items come first */
-    let projector_list =
-      List.concat_map(~f=((_, e)) => e.f_plist, List.rev(entries));
+      refix(
+        List.concat_map(~f=((_, e)) => e.f_adopted, entries),
+        term_data,
+      );
     let parsed: t = {
       term,
       terms,
@@ -3688,7 +3725,7 @@ let syntax_data = (~root: Sort.t, ~previous=?, seg) =>
             | skel =>
               ignore(go_s(root, skel, level));
               consolidate_adopted();
-              (map^, term_data^, projectors^, projector_list^);
+              (map^, term_data^, projectors^, projector_ids());
             };
           },
         ),

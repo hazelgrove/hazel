@@ -152,10 +152,39 @@ let forced_fallback = (~root, ()) => {
   );
 };
 
+/* A member separator is a binary node. The order used to send actions
+   to its two projectors is not the order of a chain of let ... in. */
+let member_projectors = () => {
+  let pair = "^^slider(1); ^^fold(2)";
+  List.iter(
+    [
+      (Sort.Mod, pair),
+      (Exp, "module M = { " ++ pair ++ " } in M"),
+      (Mod, pair ++ "; ^^slider(3); ^^slider(4)"),
+    ],
+    ~f=((root, src)) => {
+      let seg = CorpusUtil.seg_of(~root, src);
+      let parsed = whole(~root, seg);
+      check(
+        bool,
+        "several projectors",
+        true,
+        List.length(parsed.projector_list) >= 2,
+      );
+      records_agree(src, parsed, MakeTerm.program(~root, seg));
+    },
+  );
+};
+
 let tests = (
   "IncrementalSyntax",
   [
-    test_case("the comment above a member's let chain", `Quick, member_trivia),
+    test_case("projectors in different members", `Quick, member_projectors),
+    test_case(
+      "the comment above a member's let chain",
+      `Quick,
+      member_trivia,
+    ),
     test_case("a nested separator changes sort", `Quick, nested_sort),
     test_case(
       "fallback keeps masks at Exp",
