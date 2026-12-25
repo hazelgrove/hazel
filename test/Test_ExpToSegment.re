@@ -1621,6 +1621,14 @@ end|}),
       {|Sig: multiple lets|},
       {|let m : { let x : Int; let y : Bool } = { let x = 1; let y = true } in m|},
     ),
+    roundtrip_test(
+      {|Sig: module|},
+      {|let m : { module Inner : { let x : Int }; let y : Int } = { module Inner = { let x = 1 }; let y = 2 } in m|},
+    ),
+    roundtrip_test(
+      {|Sig: module without a signature|},
+      {|type S = { module Inner; let y : Int } in 1|},
+    ),
   ],
 );
 
@@ -2081,6 +2089,10 @@ let roundtrip_incomplete_tests = (
     roundtrip_incomplete_test(
       {|Sig: incomplete SigType|},
       {|1 : { type T }|},
+    ),
+    roundtrip_incomplete_test(
+      {|Sig: module, no signature after its colon|},
+      {|1 : { module M : ; let x : Int }|},
     ),
     /* Typed bare rules are standalone |, => token tiles (real rule
        tiles only form inside a case), so these roundtrip via the

@@ -162,6 +162,8 @@ and sig_term('a) =
   | MultiHole(list(any_t('a)))
   | SigLet(pat_t('a))
   | SigType(tpat_t('a), typ_t('a))
+  /* `module M : S` */
+  | SigModule(mpat_t('a))
 and sig_t('a) = Annotated.t(sig_term('a), 'a)
 and mpat_term('a) =
   | Invalid(string)
@@ -861,6 +863,9 @@ module Factory:
           typ_t(DefaultAnnotation.t)
         ) =>
         sig_t(DefaultAnnotation.t);
+      let sig_module:
+        (~ann: DefaultAnnotation.t=?, mpat_t(DefaultAnnotation.t)) =>
+        sig_t(DefaultAnnotation.t);
     };
     module MPat: {
       let invalid:
@@ -1133,6 +1138,7 @@ module UnitGrammar: {
     let multi_hole: (~ann: unit=?, list(any_t(unit))) => sig_t(unit);
     let sig_let: (~ann: unit=?, pat_t(unit)) => sig_t(unit);
     let sig_type: (~ann: unit=?, tpat_t(unit), typ_t(unit)) => sig_t(unit);
+    let sig_module: (~ann: unit=?, mpat_t(unit)) => sig_t(unit);
   };
   module MPat: {
     let invalid: (~ann: unit=?, string) => mpat_t(unit);

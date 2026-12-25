@@ -58,7 +58,8 @@ let value_positions: Exp.t => list(Exp.t);
 let labeled_literal: Exp.t => option(list(TupleEntry.t(Exp.t)));
 /* The same for a tuple pattern with labels of its own */
 let labeled_pattern: Pat.t => option(list(TupleEntry.t(Pat.t)));
-/* Whether an expression is such a literal, or has one in a value position */
+/* Whether an expression is such a literal or a module that is written out, or
+   has one in a value position */
 let gives_labeled_literal: Exp.t => bool;
 /* The labels that are missing around such a literal for it to be of a type,
    outermost first, and the type expected within them. None if its own labels are

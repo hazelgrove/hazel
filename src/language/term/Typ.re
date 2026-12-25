@@ -1245,6 +1245,67 @@ let below_let = (ctx: Ctx.t, p: Pat.t, def: TermBase.Exp.t): option(Ctx.t) => {
   below_module(ctx, module_name(p), def);
 };
 
+/* The field a signature's `let` item declares: `let x : T` gives
+   ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
+   Projector on both the item and the bound variable. Other patterns
+   declare no field. */
+let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
+  let var_of = (p: Pat.t): option(Var.t) =>
+    switch (Pat.strip_wrappers(p).term) {
+    | Var(name) => Some(name)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Wild
+    | Atom(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Cons(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Parens(_)
+    | Projector(_)
+    | Ap(_)
+    | Asc(_) => None
+    };
+  switch (Pat.strip_wrappers(pat).term) {
+  | Var(name) => Some((name, None))
+  | Asc(p, typ) => var_of(p) |> Option.map(~f=name => (name, Some(typ)))
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Parens(_)
+  | Projector(_)
+  | Ap(_) => None
+  };
+};
+
+/* What [on_line] does to the line `let x : t` of a signature, for the line
+   `module x : t`. */
+let on_module_line =
+    (on_line: Pat.t => Pat.t, mp: TermBase.MPat.t): TermBase.MPat.t =>
+  switch (mp.term, module_name_of_mpat(mp)) {
+  | (Asc(inner, t), Some((name, _))) =>
+    let line = Pat.fresh(Asc(Pat.fresh(Var(name)), t));
+    switch (sig_let_field(on_line(line))) {
+    | Some((_, Some(t))) => {
+        ...mp,
+        term: Asc(inner, t),
+      }
+    | Some((_, None))
+    | None => mp
+    };
+  | (Asc(_), None)
+  | (Var(_) | Invalid(_) | EmptyHole | MultiHole(_), _) => mp
+  };
+
 /* What is done with the types in an expression, each where ctx has the names
    that the expression itself binds above it. */
 type in_exp = {
@@ -1469,6 +1530,17 @@ and resolve_vars_in_sig =
             (SigLet(on_line(ctx, p)): TermBase.Sig.term) |> rewrap,
           ),
         )
+      | SigModule(mp) => (
+          ctx,
+          TermBase.Sig.map_term(
+            ~f_exp=(_, e) => resolve_vars_in_exp(ctx, e),
+            ~f_typ=(_, ty) => resolve_vars(~on_line, ctx, ty),
+            (
+              SigModule(on_module_line(p => on_line(ctx, p), mp)): TermBase.Sig.term
+            )
+            |> rewrap,
+          ),
+        )
       | Invalid(_)
       | EmptyHole
       | MultiHole(_) => (
@@ -1615,6 +1687,7 @@ let show_vars_in_displayed =
         switch (item.term) {
         | SigType(tp, def) => in_decl(ctx, tp, def)
         | SigLet(_)
+        | SigModule(_)
         | Invalid(_)
         | EmptyHole
         | MultiHole(_) => (
@@ -1948,7 +2021,8 @@ let written_apart_by =
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
-        | SigLet(_) => []
+        | SigLet(_)
+        | SigModule(_) => []
         }
       )
     | Var(_)
@@ -2471,47 +2545,18 @@ let remove_duplicate_labels =
   List.rev(rev_deduplicated);
 };
 
-/* The field a signature's `let` item declares: `let x : T` gives
-   ("x", Some(T)) and `let x` gives ("x", None), looking through Parens and
-   Projector on both the item and the bound variable. Other patterns
-   declare no field. */
-let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
-  let var_of = (p: Pat.t): option(Var.t) =>
-    switch (Pat.strip_wrappers(p).term) {
-    | Var(name) => Some(name)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Wild
-    | Atom(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Cons(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | Parens(_)
-    | Projector(_)
-    | Ap(_)
-    | Asc(_) => None
-    };
-  switch (Pat.strip_wrappers(pat).term) {
+/* As [sig_let_field], for the item `module M : T` or `module M`. */
+let rec sig_module_field =
+        (mp: TermBase.MPat.t): option((Var.t, option(t))) =>
+  switch (IdTagged.term_of(mp)) {
   | Var(name) => Some((name, None))
-  | Asc(p, typ) => var_of(p) |> Option.map(~f=name => (name, Some(typ)))
+  | Asc(mp, typ) =>
+    sig_module_field(mp)
+    |> Option.map(~f=((name, _)) => (name, Some(typ)))
   | Invalid(_)
   | EmptyHole
-  | MultiHole(_)
-  | Wild
-  | Atom(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Cons(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Parens(_)
-  | Projector(_)
-  | Ap(_) => None
+  | MultiHole(_) => None
   };
-};
 
 [@deriving show({ with_path: false })]
 type alias_def =
@@ -2591,20 +2636,23 @@ and sig_fields =
       let (binders, defs) = List.unzip(members);
       subst_many(defs, binders, ty);
     };
+    let field = declared =>
+      declared
+      |> Option.map(~f=((name, typ)) =>
+           labeled_entry(
+             name,
+             switch (typ) {
+             | Some(typ) => expand(desugar_sig(ctx, typ))
+             | None => Unknown(Internal) |> temp
+             },
+           )
+         )
+      |> Option.to_list;
     switch (item.term) {
     | SigLet(pat) =>
-      let field =
-        sig_let_field(pat)
-        |> Option.map(~f=((name, typ)) =>
-             labeled_entry(
-               name,
-               switch (typ) {
-               | Some(typ) => expand(desugar_sig(ctx, typ))
-               | None => Unknown(Internal) |> temp
-               },
-             )
-           );
-      Option.to_list(field) @ sig_fields(ctx, members, items);
+      field(sig_let_field(pat)) @ sig_fields(ctx, members, items)
+    | SigModule(mp) =>
+      field(sig_module_field(mp)) @ sig_fields(ctx, members, items)
     | SigType(tp, def) =>
       switch (TPat.head_of(tp)) {
       | Some((name, binder, params)) =>
@@ -6015,6 +6063,7 @@ let rec print_written = (ty: t): string =>
         )
       | SigType(tp, t) =>
         "type " ++ pretty_print_tvar(tp) ++ " = " ++ print_written(t)
+      | SigModule(mp) => "module " ++ mpat_pretty_print(mp)
       | EmptyHole => "?"
       | Invalid(s) => s
       | MultiHole(_) => "?"
@@ -6022,6 +6071,14 @@ let rec print_written = (ty: t): string =>
     "{ "
     ++ String.concat(~sep="; ", List.map(~f=sig_item_str, items))
     ++ " }";
+  }
+and mpat_pretty_print = (mp: TermBase.MPat.t) =>
+  switch (IdTagged.term_of(mp)) {
+  | Var(x) => x
+  | Asc(mp, t) => mpat_pretty_print(mp) ++ " : " ++ print_written(t)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => "?"
   }
 and ctr_pretty_print =
   fun

@@ -708,7 +708,8 @@ and compute_names_in = (part: Any.t): Names.t => {
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
-        | SigLet(_) => Names.union(names_in(Sig(item)), after)
+        | SigLet(_)
+        | SigModule(_) => Names.union(names_in(Sig(item)), after)
         }
       )
       |> add
