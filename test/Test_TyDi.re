@@ -942,7 +942,7 @@ let fast_typing_tests = {
     let act = a => Do([a]);
     /* Mostly the start of a name, where there is something to complete. */
     let steps =
-      [Statics_arrive, Undo, act(Unselect(None))]
+      [Statics_arrive, Undo, act(Unselect)]
       @ List.map(["g", "ge", " ge", " Ge", ".ea", " + ", "("], ~f=typed)
       @ List.concat_map([Util.Direction.Left, Right], ~f=dir =>
           [
@@ -1076,7 +1076,7 @@ let fast_typing_tests = {
         )
       );
     [
-      undone("dismissed by Escape", [Unselect(None)]),
+      undone("dismissed by Escape", [Unselect]),
       undone(
         "that the caret had left",
         [Move(Local(Left, ByChar)), Move(Local(Right, ByChar))],
@@ -1104,10 +1104,98 @@ let fast_typing_tests = {
         holds,
       );
   };
+  /* What the syntax expects does not depend on statics: the start of a
+     delimiter that a form still lacks is offered its rest before they arrive
+     and after. Every form with such a delimiter, and every start of it, also as
+     the name of a variable; not the forms of derivations, where hardly anything
+     is offered. */
+  let statics_keep_an_expected_delimiter = {
+    let child: Sort.t => string =
+      fun
+      | Exp => "1"
+      | Typ => "Int"
+      | TPat => "T"
+      | Rul => "| x => 1"
+      | _ => "x";
+    let before_a: Sort.t => string =
+      fun
+      | Typ => "let x : "
+      | Rul => "case 1 "
+      | Mod => "module M = {"
+      | _ => "";
+    let starts = ((_, { label, mold, _ }): (Form.family, Form.def)) =>
+      List.concat_mapi(label, ~f=(i, delimiter) =>
+        List.init(
+          i == 0 ? 0 : String.length(delimiter) - 1,
+          ~f=n => {
+            let start = String.prefix(delimiter, n + 1);
+            let form =
+              List.map2_exn(
+                List.take(label, i), List.take(mold.in_, i), ~f=(d, sort) =>
+                d ++ " " ++ child(sort) ++ " "
+              );
+            let program = before_a(mold.out) ++ String.concat(form) ++ start;
+            let rest = String.drop_prefix(delimiter, n + 1);
+            [(program, rest)]
+            @ (
+              Token.is_var(start)
+                ? [("let " ++ start ++ " = 1 in " ++ program, rest)] : []
+            );
+          },
+        )
+        |> List.concat
+      );
+    QuickAndSlow.law(
+      ~quick=12,
+      ~count=200,
+      "The rest of an expected delimiter is offered whatever statics say",
+      QCheck.make(
+        ~print=fst,
+        QCheck.Gen.oneof_list(
+          Form.forms
+          |> List.filter(~f=((_, { mold, _ }: Form.def)) =>
+               !List.exists([mold.out, ...mold.in_], ~f=Sort.is_drv)
+             )
+          |> List.concat_map(~f=starts)
+          |> List.dedup_and_sort(~compare=Poly.compare),
+        ),
+      ),
+      ((program, rest)) => {
+        let typed = type_fast(program, mk_cws());
+        List.for_all([typed, refresh_statics(typed)], ~f=m =>
+          Option.equal(String.equal, buffer_of(m), Some(rest))
+        );
+      },
+    );
+  };
   (
     "TyDi.FastTyping",
     when_statics_arrive_does_not_matter
+    @ statics_keep_an_expected_delimiter
     @ [
+      test_case(
+        "an operator is offered as the start of a delimiter only where one is expected",
+        `Quick,
+        () =>
+        List.iter(
+          [
+            ("case 1 | x =", Some(">")),
+            ("fun x -", Some(">")),
+            ("1 =", None),
+            ("1 -", None),
+          ],
+          ~f=((program, offered)) => {
+            let typed = type_fast(program, mk_cws());
+            let check = check(option(string));
+            check(program ++ ", old statics", offered, buffer_of(typed));
+            check(
+              program ++ ", new statics",
+              offered,
+              buffer_of(refresh_statics(typed)),
+            );
+          },
+        )
+      ),
       test_case(
         "offers completion when late statics arrive after fast typing",
         `Quick,
@@ -1180,7 +1268,7 @@ let fast_typing_tests = {
           let m =
             mk_cws()
             |> type_fast("let geo = 1 in geo + ge")
-            |> step(~statics_mode=Normal, Perform(Unselect(None)))
+            |> step(~statics_mode=Normal, Perform(Unselect))
             |> refresh_statics;
           check(
             option(string),
@@ -1206,7 +1294,7 @@ let fast_typing_tests = {
           );
           let m =
             m
-            |> step(~statics_mode=Normal, Perform(Unselect(None)))
+            |> step(~statics_mode=Normal, Perform(Unselect))
             |> refresh_statics;
           check(
             option(string),

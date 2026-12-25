@@ -263,10 +263,20 @@ let suggestions = (~ci: option(Info.t), z: Zipper.t): list(t) =>
 let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
   let* tok_to_left = token_for_buffer(z);
   let suggestions = suggestions(~ci, z);
+  let* top_suggestion = suggestions |> List.hd;
   /* If any suggestion is an exact match for the current token, suppress
    * all suggestions. This check must scan the full list, not just the
    * top suggestion, because exact-match variables and keyword suggestions
-   * come from different pipelines and may be ordered differently. */
+   * come from different pipelines and may be ordered differently.
+   * Not where the syntax expects a longer delimiter, though: there the `=`
+   * of `case 1 | x =` is the start of `=>`, whatever else it could be. */
+  let is_expected_delimiter =
+    switch (top_suggestion.strategy) {
+    | Any(FromMissingShards) => true
+    | Exp(_)
+    | Pat(_)
+    | Typ(_) => false
+    };
   let has_exact_match =
     List.exists(
       ~f=
@@ -274,8 +284,7 @@ let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
           String.equal(content, tok_to_left),
       suggestions,
     );
-  let* _ = has_exact_match ? None : Some();
-  let* top_suggestion = suggestions |> List.hd;
+  let* _ = has_exact_match && !is_expected_delimiter ? None : Some();
   let* suggestion_suffix = suffix_of(top_suggestion.content, tok_to_left);
   let content = mk_unparsed_buffer(suggestion_suffix);
   let z = Zipper.set_buffer(z, ~content, ~mode=Unparsed);
