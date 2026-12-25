@@ -1,12 +1,12 @@
 open Util;
 open Poly;
 
-[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+[@deriving (show({with_path: false}), sexp, yojson, eq)]
 type shape =
   | Convex
   | Concave;
 
-[@deriving (show({ with_path: false }), sexp, yojson)]
+[@deriving (show({with_path: false}), sexp, yojson)]
 type t = {
   id: Id.t,
   shape,
@@ -17,7 +17,11 @@ let id = g => g.id;
 let shapes = g =>
   switch (g.shape) {
   | Convex => Nib.Shape.(Convex, Convex)
-  | Concave => Nib.Shape.(Concave(Precedence.min), Concave(Precedence.min))
+  | Concave =>
+    Nib.Shape.(
+      Concave(Language.Precedence.min),
+      Concave(Language.Precedence.min),
+    )
   };
 
 let grout_cache: ref(option(Id.t)) = ref(None);

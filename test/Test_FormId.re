@@ -259,7 +259,7 @@ let check_classify = (sort: Sort.t, label: FormLabel.t): unit => {
             when
               Token.is_potential_operator(t)
               && !Token.is_potential_operand(t) =>
-          Mold.mk_bin(Precedence.max, Sort.Any, [])
+          Mold.mk_bin(Language.Precedence.max, Sort.Any, [])
         | _ => Mold.mk_op(Sort.Any, [])
         };
       check(mold_testable, "fallback mold: " ++ name, fallback_mold, mold);
@@ -358,7 +358,7 @@ let check_remold = (sort: Sort.t, label: FormLabel.t): unit => {
         check(
           mold_testable,
           "TokInfix mold is the concave-grout bin: " ++ name,
-          Mold.mk_bin(Precedence.concave_grout, sort, []),
+          Mold.mk_bin(Language.Precedence.concave_grout, sort, []),
           Form.mold_of(c, st),
         ),
     tok_infix,
