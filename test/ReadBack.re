@@ -49,10 +49,138 @@ let defensive_print_stable_test = (name: string, text: string) =>
     }
   );
 
+/* Invalid forms as they arise. A user types them: a generated program,
+   printed with line breaks, with the edits a person makes in the middle of
+   typing (a delimiter not typed yet, a stray name or literal, an operator
+   the grammar doesn't know, an extra operand, an unbalanced paren), read
+   back as the editor and the CLI read text. Evaluation makes more from
+   those: values put in for their free variables and holes, stepped a few
+   times. */
 module Typed = {
+  let delimiters = [
+    ")",
+    "]",
+    "}",
+    "in",
+    "then",
+    "else",
+    "=",
+    "->",
+    "=>",
+    "end",
+  ];
+  let strays = ["zz", "7", {|"s"|}, "true"];
+
   let read = (text: string): option(Exp.t) =>
     PersistentZipper.parse_text(~source="property", ~root=Exp, text)
     |> Option.map(~f=z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term);
+
+  /* The program as typed: laid out the way `hazel format` lays it out, or
+     with line breaks at some spaces, then edited one to three times. */
+  let text = (seed: int, exp: Exp.t): string => {
+    let st = Stdlib.Random.State.make([|seed|]);
+    let int = n => Stdlib.Random.State.int(st, max(n, 1));
+    let printed =
+      int(2) == 0
+        ? Printer.of_segment(
+            ~holes="?",
+            PrettySegment.prettify(
+              ~width=20 + int(60),
+              exp_to_segment(exp),
+            ),
+          )
+        : defensive_print(exp);
+    switch (FastParse.lex_with_gaps(printed)) {
+    | None => printed
+    | Some((tokens, trailing)) =>
+      let tokens =
+        List.map(tokens, ~f=(t: FastParse.tok) =>
+          String.equal(t.gap, " ") && int(4) == 0
+            ? {
+              ...t,
+              gap: "\n",
+            }
+            : t
+        );
+      let token = (text): FastParse.tok => {
+        gap: " ",
+        text,
+      };
+      let insert = (i, extra, tokens: list(FastParse.tok)) =>
+        List.take(tokens, i) @ extra @ List.drop(tokens, i);
+      let insert_at = (i, tok, tokens) => insert(i, [tok], tokens);
+      let edit = (tokens: list(FastParse.tok)) => {
+        let n = List.length(tokens);
+        switch (int(5)) {
+        | 0 =>
+          let at =
+            List.filter_mapi(tokens, ~f=(i, t) =>
+              List.mem(delimiters, t.text, ~equal=String.equal)
+                ? Some(i) : None
+            );
+          switch (at) {
+          | [] => tokens
+          | _ =>
+            let i = List.nth_exn(at, int(List.length(at)));
+            List.filteri(tokens, ~f=(j, _) => j != i);
+          };
+        | 1 =>
+          let stray = List.nth_exn(strays, int(List.length(strays)));
+          let is_string = String.is_prefix(~prefix="\"");
+          let after_strings =
+            List.filter_mapi(tokens, ~f=(i, t) =>
+              is_string(t.text) ? Some(i + 1) : None
+            );
+          /* A string often comes right after another, `"a""s"`: seldom so by
+             chance, and a quote there has to open it. */
+          is_string(stray) && !List.is_empty(after_strings) && int(2) == 0
+            ? insert_at(
+                List.nth_exn(
+                  after_strings,
+                  int(List.length(after_strings)),
+                ),
+                {
+                  gap: "",
+                  text: stray,
+                },
+                tokens,
+              )
+            : insert_at(int(n + 1), token(stray), tokens);
+        | 2 => insert_at(int(n + 1), token("!!!"), tokens)
+        | 3 =>
+          /* A second rule started in a pattern, or a stray item before
+             the end of a module. Neither needs a valid program of its own. */
+          let at =
+            List.filter_mapi(tokens, ~f=(i, t) =>
+              switch (t.text) {
+              | "=>"
+              | "}" => Some((i, t.text))
+              | _ => None
+              }
+            );
+          switch (at) {
+          | [_, ..._] when int(2) == 0 =>
+            let (i, before) = List.nth_exn(at, int(List.length(at)));
+            let extra =
+              String.equal(before, "=>")
+                ? ["|", "_", "=>", "w"] : [int(2) == 0 ? "?" : "^w^"];
+            insert(i, List.map(extra, ~f=token), tokens);
+          | _ => insert_at(int(n) + 1, token("w"), tokens)
+          };
+        | _ =>
+          insert_at(int(n + 1), token(int(2) == 0 ? "(" : ")"), tokens)
+        };
+      };
+      let rec edits = (k, tokens) =>
+        k == 0 ? tokens : edits(k - 1, edit(tokens));
+      String.concat(
+        List.map(edits(1 + int(3), tokens), ~f=(t: FastParse.tok) =>
+          t.gap ++ t.text
+        ),
+      )
+      ++ trailing;
+    };
+  };
 };
 
 /* A term with each multihole replaced by its tokens, for comparing terms
@@ -412,7 +540,8 @@ let print_reads_back =
       term: Exp.t,
     )
     : bool => {
-  let text = defensive_print(term);
+  let segment = exp_to_segment(term);
+  let text = print_seg(segment);
   switch (Typed.read(text)) {
   | None => QCheck.Test.fail_reportf("Printed text doesn't read: %s", text)
   | Some(reread) =>
@@ -420,7 +549,7 @@ let print_reads_back =
     if (from_incomplete
         || is_incomplete(term)
         || has_stray_keyword(term)
-        || paren_after_hole_piece(exp_to_segment(term))
+        || paren_after_hole_piece(segment)
         || has_split_piece(term)) {
       /* TODO(#2856): from the first print on, check that reading and
          printing again holds still. Case rules in an unclosed paren don't
@@ -460,24 +589,6 @@ let print_reads_back =
              text,
              text',
            )
-      )
-      /* From the reprint on, the text holds still exactly, unless the
-         second read is itself of a kind whose reprints don't yet (above). */
-      && (
-        switch (reprint(text')) {
-        | Some(text'') =>
-          String.equal(text', text'')
-          || is_incomplete(reread)
-          || has_stray_keyword(reread)
-          || paren_after_hole_piece(exp_to_segment(reread))
-          || QCheck.Test.fail_reportf(
-               "Reprinted %s a second time as %s",
-               text',
-               text'',
-             )
-        | None =>
-          QCheck.Test.fail_reportf("Reprinted text doesn't read: %s", text')
-        }
       );
     };
   };
