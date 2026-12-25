@@ -1069,9 +1069,13 @@ let rec members_seen = (ty: t): members_seen =>
    definition or, given the module path [self] the signature is read through, the
    member of that path (`self.T`, `self.I.T`). */
 let resolved_items =
-    (~self: option(t)=?, s: Grammar.signature(IdTagged.IdTag.t))
+    (
+      ~self: option(t)=?,
+      ~keep: Grammar.member_ref => bool=_ => false,
+      s: Grammar.signature(IdTagged.IdTag.t),
+    )
     : list(Sig.t) => {
-  let rec go = (~self: option(t), s): list(Sig.t) => {
+  let rec go = (~self: option(t), ~keep, s): list(Sig.t) => {
     let items = ClosedSig.items(Sig.closed(s));
     /* A path from outside finds the later members too, and the one whose type
        it is in. */
@@ -1080,9 +1084,13 @@ let resolved_items =
       List.fold_left(
         ~f=
           ((members, acc), item: Sig.t) => {
-            let item =
+            let resolve = (member, _) =>
+              member_of(members, member)
+              |> Option.value(~default=Unknown(Internal) |> temp);
+            let kept_any = ref(false);
+            let output =
               Sig.map_typ(
-                map_member_refs(~f=(member, _) =>
+                map_member_refs(~f=(member, ty) =>
                   switch (self) {
                   | Some(self) when !hidden_in_path(all, member) =>
                     let { root: ValueRoot(name) | TypeRoot(name), path, _ }: Grammar.member_ref = member;
@@ -1090,18 +1098,28 @@ let resolved_items =
                   /* A path to nothing is unknown, as any is. */
                   | Some(_)
                   | None =>
-                    member_of(members, member)
-                    |> Option.value(~default=Unknown(Internal) |> temp)
+                    if (keep(member)) {
+                      kept_any := true;
+                      ty;
+                    } else {
+                      resolve(member, ty);
+                    }
                   }
                 ),
                 item,
               );
+            /* Always record fully resolved definitions in [members], so a
+               dropped member substituted into a nested signature carries no
+               reference at the wrong [up] depth. */
+            let resolved =
+              kept_any^
+                ? Sig.map_typ(map_member_refs(~f=resolve), item) : output;
             let members =
-              switch (Sig.member_of_item(item)) {
+              switch (Sig.member_of_item(resolved)) {
               | Some(member) => [member, ...members]
               | None => members
               };
-            (members, [item, ...acc]);
+            (members, [output, ...acc]);
           },
         ~init=([], []),
         items,
@@ -1137,7 +1155,7 @@ let resolved_items =
       switch (members_seen(ty), path) {
       | (_, []) => Some(ty)
       | (Signature(Closed(_) as s), [name, ...rest]) =>
-        let members = Sig.members(go(~self=None, s));
+        let members = Sig.members(go(~self=None, ~keep=_ => false, s));
         let type_ = Sig.find_type_def(members, name);
         switch (rest, Sig.find_value(members, name), type_) {
         | ([], _, _)
@@ -1156,7 +1174,7 @@ let resolved_items =
       };
     Option.value(through, ~default=project(ty, path));
   };
-  go(~self, s);
+  go(~self, ~keep, s);
 };
 
 let sig_members = (~self: option(t)=?, s): list(Sig.member) =>

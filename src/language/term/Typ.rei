@@ -534,9 +534,16 @@ let weak_head_normalize:
 let sig_members:
   (~self: t=?, Grammar.signature(IdTagged.IdTag.t)) => list(Sig.member);
 
-/* The items of a closed signature, each so read. */
+/* The items of a closed signature, each so read. With [~keep], references
+   that satisfy [keep] stay as `TypeMember` leaves instead of being replaced
+   by their definitions. */
 let resolved_items:
-  (~self: t=?, Grammar.signature(IdTagged.IdTag.t)) => list(Sig.t);
+  (
+    ~self: t=?,
+    ~keep: Grammar.member_ref => bool=?,
+    Grammar.signature(IdTagged.IdTag.t)
+  ) =>
+  list(Sig.t);
 
 /* [to_member_refs(~siblings, ty)]: [ty], the type of an item of a signature,
    with each mention of a type or a module in [siblings], given as the name it

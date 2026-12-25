@@ -702,6 +702,33 @@ let wide_modules = {
       "type S = { let x : Int; let self : S -> Int } in type W = { let x : Int; let h : Int; let self : S -> Int } in let w : W = { let h = 1; let x = 2; let self = fun s -> s.x } in module M : { module P : S } = { module P : W = w } in M",
       Errors(["W: Expecting type S but got inconsistent type W"]),
     ),
+    (
+      "a kept type member keeps its path when another member is left out",
+      "module Outer : { module M : { type T = Bool; let x : ? } } = { module M = { type T = Bool; let h = 1; let x : T = true }; let y : Int = M.x } in Outer",
+      Errors(["M.x: Expecting type Int but got inconsistent type M.T"]),
+    ),
+    (
+      "a kept type member keeps its path when its alias target is left out",
+      "module Outer : { module M : { type U = ?; let x : U } } = { module M = { type T = Bool; type U = T; let x : U = true }; let y : Int = M.x } in Outer",
+      Errors(["M.x: Expecting type Int but got inconsistent type M.U"]),
+    ),
+    (
+      "a kept type member keeps its path at a written signature",
+      "let m = { type T = Bool; let h = 1; let x : T = true } in module Outer : { module M : { type T = Bool; let x : ? } } = { module M = m; let y : Int = M.x } in Outer",
+      Errors(["M.x: Expecting type Int but got inconsistent type M.T"]),
+    ),
+    (
+      "a kept type function keeps its path when an argument type is left out",
+      "module Outer : { module M : { type Box(a) = (a, a); let x : ? } } = { module M = { type H = Int; type Box(a) = (a, a); let x : Box(H) = (1, 2) }; let y : Bool = M.x } in Outer",
+      Errors([
+        "M.x: Expecting type Bool but got inconsistent type M.Box(Int)",
+      ]),
+    ),
+    (
+      "a path through a narrowed sub-module resolves a hidden type",
+      "let m = { module P = { type H = Bool; let a : H = true }; let y : P.H = P.a } in module Outer : { module M : { module P : { let a : Bool }; let y : ? } } = { module M = m; let z : Int = M.y } in Outer",
+      Errors(["M.y: Expecting type Int but got inconsistent type Bool"]),
+    ),
   ]
   |> List.map(~f=((name, program, expected)) =>
        line("a signature at a wider module, " ++ name, program, expected)

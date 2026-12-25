@@ -463,18 +463,27 @@ let declared_items =
      );
 };
 
-/* The types of the items left may mention one that is left out, so they are read
-   on their own. A hole item in the signature may declare any member, so with one
-   nothing is left out. */
+/* The types of the items left may mention one that is left out, so references
+   to left-out members are replaced by their definitions while references to
+   kept members stay. A hole item in the signature may declare any member, so
+   with one nothing is left out. */
 let without_extra_members =
     (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) =>
   if (Sig.has_hole_item(ana_items)) {
     have;
   } else {
+    let want = Sig.members(ana_items);
     let declared = declared_items(~ana_items);
+    let keep = ({ root, _ }: Grammar.member_ref) =>
+      switch (root) {
+      | TypeRoot(t) => Option.is_some(Sig.find_type_def(want, t))
+      | ValueRoot(v) => Option.is_some(Sig.find_value(want, v))
+      };
     List.length(declared(have)) == List.length(have)
       ? have
-      : declared(Typ.resolved_items(Closed(ClosedSig.of_items(have))));
+      : declared(
+          Typ.resolved_items(~keep, Closed(ClosedSig.of_items(have))),
+        );
   };
 
 let at_written_signature =
@@ -485,24 +494,51 @@ let at_written_signature =
     | (Some(ana_sig), Some(ty_sig)) =>
       let ana_items = Typ.resolved_items(ana_sig);
       let expected = Sig.members(ana_items);
-      let ty_items = Typ.resolved_items(ty_sig);
-      let listed = without_extra_members(~ana_items, ty_items);
+      let resolved_ty = Typ.resolved_items(ty_sig);
+      /* Members whose types will be narrowed below: paths through them may
+         name types that narrowing drops, so resolve those too. */
+      let narrowed =
+        resolved_ty
+        |> List.filter_map(~f=item =>
+             switch (Sig.member_of_item(item)) {
+             | Some(Val(x, ty)) =>
+               switch (Sig.find_value(expected, x)) {
+               | Some(ana) when !Typ.is_consistent(ctx, ana, ty) =>
+                 Some((x, (ana, ty)))
+               | Some(_)
+               | None => None
+               }
+             | Some(TypeManifest(_))
+             | None => None
+             }
+           );
+      let keeps_all = Sig.has_hole_item(ana_items);
+      let keep = ({ root, _ }: Grammar.member_ref) =>
+        switch (root) {
+        | TypeRoot(t) =>
+          keeps_all || Option.is_some(Sig.find_type_def(expected, t))
+        | ValueRoot(v) =>
+          Option.is_none(List.Assoc.find(narrowed, v, ~equal=String.equal))
+          && (keeps_all || Option.is_some(Sig.find_value(expected, v)))
+        };
+      let ty_items = Typ.resolved_items(~keep, ty_sig);
+      let listed =
+        keeps_all ? ty_items : declared_items(~ana_items, ty_items);
       /* A hole item in [ty_sig] may be the members [ana] declares that
          [ty_sig] lacks; without a hole in [ana], the cast drops both the
          extra members and the hole, so it assumes the missing ones too. */
       let assumed =
-        !Sig.has_hole_item(ana_items) && Sig.has_hole_item(ty_items)
+        !keeps_all && Sig.has_hole_item(ty_items)
           ? listed @ missing_items(~ana_items, listed) : listed;
       let items =
         assumed
         |> List.map(~f=item =>
              switch (Sig.member_of_item(item)) {
-             | Some(Val(x, ty)) =>
-               switch (Sig.find_value(expected, x)) {
-               | Some(ana) when !Typ.is_consistent(ctx, ana, ty) =>
+             | Some(Val(x, _)) =>
+               switch (List.Assoc.find(narrowed, x, ~equal=String.equal)) {
+               | Some((ana, ty)) =>
                  let ty = go(~sig_of=sig_inside, ana, ty);
                  Sig.map_typ(_ => ty, item);
-               | Some(_)
                | None => item
                }
              | Some(TypeManifest(_))
