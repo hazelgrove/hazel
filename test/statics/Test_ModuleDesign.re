@@ -749,6 +749,32 @@ let at_signatures = [
   },
 ];
 
+/* The design shows only the name, which both have: the sort tells them apart. */
+let second_is_marked =
+  Alcotest.test_case(
+    "A name twice in a signature has its error at the second", `Quick, () =>
+    List.iter(
+      [
+        ("{ let x : Int; module x : Bool }", ["MPat"]),
+        ("{ module x : Bool; let x : Int }", ["Pat"]),
+      ],
+      ~f=((signature, expected)) =>
+      Alcotest.(check(list(string)))(
+        signature,
+        expected,
+        Id.Map.fold(
+          Test_Statics_Prelude.statics(
+            read("type S = " ++ signature ++ " in 1"),
+          ),
+          ~init=[],
+          ~f=(~key as _, ~data as info: Info.t, acc) =>
+          List.is_empty(Info.marks_of(info))
+            ? acc : [Sort.show(Info.sort_of(info)), ...acc]
+        ),
+      )
+    )
+  );
+
 let ways = [
   (
     "module M",
@@ -1461,7 +1487,7 @@ let tests = (
   "Statics.ModuleDesign",
   design
   @ wide
-  @ [hidden_member]
+  @ [hidden_member, second_is_marked]
   @ checked_at
   @ one_value
   @ module_for_a_value
