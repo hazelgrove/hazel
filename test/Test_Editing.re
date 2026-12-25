@@ -7592,6 +7592,22 @@ let fold_tests = [
       );
     },
   ),
+  test_case(
+    "Fold with a selection that ends inside a word, then type",
+    `Quick,
+    () => {
+      let z = parse_zipper("let a§b¦x = 1 in 2");
+      check(
+        string,
+        "typed after the fold",
+        "let ^^fold(abx)+? = 1 in 2",
+        Printer.of_segment(
+          ~holes=convex_char,
+          Zipper.unselect_and_zip(perform(z, [fold, Insert("+")])),
+        ),
+      );
+    },
+  ),
 ];
 let tests = [
   ("Editing.Fold", fold_tests),
