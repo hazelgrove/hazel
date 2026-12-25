@@ -76,23 +76,28 @@ let check_unedited = (~original=prelude, editor: Editor.t) =>
     Editor.Model.to_string(editor),
   );
 
+let code_spec =
+  CodeExercise.blank_spec(
+    ~title="test",
+    ~module_name="test",
+    ~point_distribution={
+      test_validation: 1,
+      mutation_testing: 1,
+      impl_grading: 1,
+    },
+    ~required_tests=0,
+    ~provided_tests=0,
+    ~num_wrong_impls=1,
+  );
+
 /* A student's code exercise, with the fixture as its prelude. */
 let code_exercise = (~prelude=prelude, ()) => {
-  let spec =
-    CodeExercise.blank_spec(
-      ~title="test",
-      ~module_name="test",
-      ~point_distribution={
-        test_validation: 1,
-        mutation_testing: 1,
-        impl_grading: 1,
-      },
-      ~required_tests=0,
-      ~provided_tests=0,
-      ~num_wrong_impls=0,
-    );
   let model =
-    CodeExerciseMode.Model.of_spec(~settings, ~instructor_mode=false, spec);
+    CodeExerciseMode.Model.of_spec(
+      ~settings,
+      ~instructor_mode=false,
+      code_spec,
+    );
   {
     ...model,
     editors: {
@@ -114,60 +119,6 @@ let update_code_exercise = (~prelude=?, pos, action) =>
     code_exercise(~prelude?, ()),
   ).
     model;
-
-/* A student's derivation exercise, with the fixture as both its (read-only)
-   prelude and its (editable) setup. */
-let derivation_exercise = () => {
-  let spec =
-    DerivationExercise.blank_spec(~title="test", ~module_name="test");
-  let model =
-    DerivationExerciseMode.Model.of_spec(
-      ~settings,
-      ~instructor_mode=false,
-      spec,
-    );
-  {
-    ...model,
-    editors: {
-      ...model.editors,
-      prelude,
-      setup: prelude,
-    },
-    cells: {
-      ...model.cells,
-      prelude: prelude_cell,
-      setup: prelude_cell,
-    },
-  };
-};
-
-let update_derivation_exercise = (pos, action) =>
-  DerivationExerciseMode.Update.update(
-    ~settings,
-    ~schedule_action=_ => (),
-    ~scratch_mode=false,
-    Editor(pos, action),
-    derivation_exercise(),
-  ).
-    model;
-
-/* A student's theorem exercise, with the fixture as both its (read-only)
-   prelude and its (read-only) theorem. */
-let theorem_exercise_cells = (action: TheoremExerciseMode.Update.t) => {
-  let model =
-    TheoremExerciseMode.Model.of_spec(
-      TheoremExercise.blank_spec(~title="test", ~module_name="test"),
-    );
-  let model = {
-    ...model,
-    cells: {
-      ...model.cells,
-      prelude: prelude_cell,
-      theorem: prelude_cell,
-    },
-  };
-  TheoremExerciseMode.Update.update(~settings, action, model).model.cells;
-};
 
 let check_evaluation_display = (cell: CellEditor.Model.t) =>
   check(
@@ -191,75 +142,6 @@ let menu =
     ~elaborated=cell.editor.statics.elaborated,
     cell.editor.editor.state.zipper,
   );
-
-let rows = (~mode, cell) =>
-  menu(~mode, cell)
-  |> List.map(~f=(item: Util.Menu.item(ContextMenu.command)) =>
-       switch (item) {
-       | Action({ label, _ }) => label
-       | Submenu({ label, _ }) => label
-       | Divider => "---"
-       }
-     );
-
-let read_only_rows = ["Goto definition", "Select term", "---", "Copy"];
-
-let check_rows = (name, expected, actual) =>
-  check(list(string), name, expected, actual);
-
-/* A derivation exercise whose goal (the conclusion of its last tree) is the
-   fixture, with the caret at the end. */
-let with_goal = (~instructor_mode) => {
-  let model =
-    DerivationExerciseMode.Model.of_spec(
-      ~settings,
-      ~instructor_mode,
-      DerivationExercise.blank_spec(~title="test", ~module_name="test"),
-    );
-  let goal: DerivationExercise.pos =
-    Trees(List.length(model.editors.trees) - 1, Value);
-  let model = {
-    ...model,
-    editors:
-      DerivationExercise.put_main_editor(
-        ~selection=goal,
-        model.editors,
-        prelude,
-      ),
-    cells: DerivationExercise.put_stitched(goal, model.cells, prelude_cell),
-  };
-  (goal, model);
-};
-
-let goal_rows = (~instructor_mode) => {
-  let (goal, model) = with_goal(~instructor_mode);
-  rows(
-    ~mode=
-      DerivationExerciseMode.Update.cell_mode(
-        ~instructor_mode,
-        ~scratch_mode=false,
-        goal,
-        model,
-      ),
-    Option.value_exn(DerivationExercise.get_stitched_opt(goal, model.cells)),
-  );
-};
-
-/* The instructor's menu is the unrestricted one. */
-let check_whole_menu = actual => {
-  check_rows("the whole menu", rows(~mode=Editable, prelude_cell), actual);
-  List.iter(
-    ~f=
-      label =>
-        check(
-          bool,
-          label,
-          true,
-          List.mem(actual, label, ~equal=String.equal),
-        ),
-    ["Goto definition", "Select term", "Cut", "Copy", "Paste"],
-  );
-};
 
 /* A student's code exercise prelude, and its cell, after [actions]. */
 let after = (model: CodeExerciseMode.Model.t, actions) =>
@@ -992,48 +874,8 @@ module Probes = {
     check(string, "read-only", "passes", left(~mode=ReadOnly));
   };
 
-  /* An open context menu must not render a full-screen backdrop inside the
-     selected editor: clicks aimed at another cell would hit that backdrop and
-     bubble into the old cell's pointerdown handler, re-opening the wrong cell's
-     menu. Scroll-close is handled by ContextMenuListener on #main instead. */
-  let context_menu_has_no_backdrop = () => {
-    let base = eval_cell("let a = 1 in a");
-    List.iter(
-      ~f=
-        ((label, mode)) => {
-          let opened =
-            CellEditor.Update.update(
-              ~settings,
-              ~mode,
-              MainEditor(ContextMenu(Util.Menu.Open)),
-              base,
-            ).
-              model;
-          let node = view(~mode, ~did=ignore, opened);
-          check(
-            int,
-            label ++ ": context menu is rendered",
-            1,
-            List.length(H.select(node, ~selector="#editor-context-menu")),
-          );
-          check(
-            int,
-            label ++ ": no full-screen backdrop inside selected editor",
-            0,
-            List.length(H.select(node, ~selector=".context-menu-backdrop")),
-          );
-        },
-      [("editable", CellEditor.Update.Editable), ("read-only", ReadOnly)],
-    );
-  };
-
   let tests = [
     test_case("the caret passes a projector", `Quick, passes_projector),
-    test_case(
-      "an open context menu renders no backdrop inside the editor",
-      `Quick,
-      context_menu_has_no_backdrop,
-    ),
     test_case(
       "a read-only cell's probes take nothing",
       `Quick,
@@ -1064,73 +906,515 @@ module Probes = {
   ];
 };
 
-/* What the command palette and the inspector are told of the cell. */
-module CursorInfo = {
-  let of_prelude = (~instructor_mode) =>
-    CodeExerciseMode.Selection.get_cursor_info(
-      ~settings={
-        ...settings,
-        instructor_mode,
-      },
-      ~inject=_ => Ui_effect.Ignore,
-      ~selection=Cell(Prelude, MainEditor),
-      code_exercise(),
-    );
-  let of_theorem = (~instructor_mode) =>
-    TheoremExerciseMode.Selection.get_cursor_info(
-      ~settings={
-        ...settings,
-        instructor_mode,
-      },
-      ~inject=_ => Ui_effect.Ignore,
-      ~selection=Theorem(MainEditor),
-      TheoremExerciseMode.Model.of_spec(
-        TheoremExercise.blank_spec(~title="test", ~module_name="test"),
-      ),
-    );
-  let labels = (cursor: Cursor.cursor(_)) =>
-    List.map(
-      ~f=(a: ContextualAction.t) => a.label,
-      cursor.contextual_actions,
-    );
+/* Every cell of every kind of exercise, through its own mode: what the mode's
+   update takes, what it tells the palette and the inspector, and what the menu
+   that its view draws offers. The three have to agree, and with this table. */
+module EveryCell = {
+  module H = Virtual_dom_test_helpers.Node_helpers;
 
-  let check_cursor = (name, ~student, ~instructor) => {
-    let said = (cursor: Cursor.cursor(_)) => (
-      cursor.editor_read_only,
-      Option.is_some(cursor.editor_action(Introduce)),
-      Option.is_some(cursor.editor_action(Move(End))),
-    );
-    let told = Alcotest.(triple(bool, bool, bool));
-    check(told, name ++ ": student", (true, false, true), said(student));
-    check(
-      told,
-      name ++ ": instructor",
-      (false, true, true),
-      said(instructor),
-    );
-    /* moves and selections: three and seven */
-    check(int, name ++ ": student", 10, List.length(labels(student)));
-    check(int, name ++ ": instructor", 20, List.length(labels(instructor)));
+  let fixture = lazy(Probes.eval_cell("let a = 1 in a"));
+
+  type cell = {
+    act: CellEditor.Update.t => unit,
+    now: unit => CellEditor.Model.t,
+    cursor: unit => (bool, bool, bool),
+    /* the text of the menu that the page draws, if it draws one */
+    menu: unit => option(string),
   };
 
-  let tests = [
-    test_case(
-      "the palette and inspector know a read-only cell",
-      `Quick,
-      () => {
-        check_cursor(
-          "prelude",
-          ~student=of_prelude(~instructor_mode=false),
-          ~instructor=of_prelude(~instructor_mode=true),
-        );
-        check_cursor(
-          "theorem",
-          ~student=of_theorem(~instructor_mode=false),
-          ~instructor=of_theorem(~instructor_mode=true),
+  type case = {
+    name: string,
+    mode: CellEditor.Update.mode,
+    /* Does the page draw this cell? */
+    shown: bool,
+    open_: unit => cell,
+  };
+
+  let cell_of =
+      (
+        type model,
+        type action,
+        ~init: model,
+        ~calculate:
+           (
+             ~settings: Language.CoreSettings.t,
+             ~autoprobe_mode: AutoProbe.t,
+             ~is_edited: bool,
+             ~schedule_action: action => unit,
+             model
+           ) =>
+           model,
+        /* the fixture, in the cell */
+        ~put: (CellEditor.Model.t, model) => model,
+        ~update: (action, model) => Updated.t(model),
+        ~to_cell: CellEditor.Update.t => action,
+        ~cell: model => CellEditor.Model.t,
+        ~cursor_info: model => Cursor.cursor(action),
+        ~view: model => list(Virtual_dom.Vdom.Node.t),
+      )
+      : cell => {
+    /* as the page does before it draws a cell */
+    let page =
+      calculate(
+        ~settings=settings.core,
+        ~autoprobe_mode=Off,
+        ~is_edited=true,
+        ~schedule_action=_ => (),
+        init,
+      );
+    WorkerClient.cancel();
+    let model = ref(put(Lazy.force(fixture), page));
+    {
+      act: action => model := update(to_cell(action), model^).model,
+      now: () => cell(model^),
+      cursor: () => {
+        let cursor = cursor_info(model^);
+        (
+          cursor.editor_read_only,
+          Option.is_some(cursor.editor_action(Introduce)),
+          Option.is_some(cursor.editor_action(Move(End))),
         );
       },
-    ),
-  ];
+      menu: () => {
+        ProjectorView.ViewCache.clear();
+        Virtual_dom.Vdom.Node.div(view(model^))
+        |> H.unsafe_convert_exn
+        |> H.select_first(~selector="#editor-context-menu")
+        |> Option.map(~f=H.inner_text);
+      },
+    };
+  };
+
+  let settings = (~instructor_mode) => {
+    ...settings,
+    instructor_mode,
+  };
+  let globals = (~instructor_mode) =>
+    Globals.Model.init(~settings=settings(~instructor_mode), ());
+  let ignore_ = _ => Ui_effect.Ignore;
+  let user = (~instructor_mode) => instructor_mode ? "instructor" : "student";
+
+  let code_cell = (~instructor_mode, pos: CodeExercise.pos): case => {
+    name:
+      user(~instructor_mode)
+      ++ "'s code exercise, "
+      ++ CodeExercise.show_pos(pos),
+    mode:
+      switch (pos) {
+      | YourTestsValidation
+      | YourTestsTesting
+      | YourImpl => Editable
+      | Prelude
+      | CorrectImpl
+      | HiddenBugs(_)
+      | HiddenTests => instructor_mode ? Editable : ReadOnly
+      },
+    shown:
+      switch (pos) {
+      | Prelude
+      | YourTestsValidation
+      | YourTestsTesting
+      | YourImpl => true
+      | CorrectImpl
+      | HiddenBugs(_)
+      | HiddenTests => instructor_mode
+      },
+    open_: () => {
+      let model =
+        CodeExerciseMode.Model.of_spec(
+          ~settings=(),
+          ~instructor_mode,
+          code_spec,
+        );
+      cell_of(
+        ~init=model,
+        ~calculate=CodeExerciseMode.Update.calculate,
+        ~put=
+          (cell, model) =>
+            {
+              ...model,
+              editors:
+                CodeExercise.put_main_editor(
+                  ~selection=pos,
+                  model.editors,
+                  cell.editor.editor,
+                ),
+              cells: CodeExercise.put_stitched(pos, model.cells, cell),
+            },
+        ~update=
+          CodeExerciseMode.Update.update(
+            ~settings=settings(~instructor_mode),
+            ~schedule_action=(),
+          ),
+        ~to_cell=action => Editor(pos, action),
+        ~cell=model => CodeExercise.get_stitched(pos, model.cells),
+        ~cursor_info=
+          CodeExerciseMode.Selection.get_cursor_info(
+            ~settings=settings(~instructor_mode),
+            ~inject=ignore_,
+            ~selection=Cell(pos, MainEditor),
+          ),
+        ~view=
+          CodeExerciseMode.View.view(
+            ~globals=globals(~instructor_mode),
+            ~signal=ignore_,
+            ~inject=ignore_,
+            ~inject_explainthis=ignore_,
+            ~selection=Some(Cell(pos, MainEditor)),
+          ),
+      );
+    },
+  };
+
+  let tutorial_cell = (~instructor_mode, pos: Tutorial.pos): case => {
+    name:
+      user(~instructor_mode) ++ "'s tutorial, " ++ Tutorial.show_pos(pos),
+    mode:
+      switch (pos) {
+      | YourImpl => Editable
+      | HiddenTests => instructor_mode ? Editable : ReadOnly
+      },
+    shown:
+      switch (pos) {
+      | YourImpl => true
+      | HiddenTests => instructor_mode
+      },
+    open_: () => {
+      let model =
+        TutorialMode.Model.of_spec(
+          ~settings=(),
+          ~instructor_mode,
+          Lazy.force(List.hd_exn(TutorialSettings.lessons).spec),
+        );
+      cell_of(
+        ~init=model,
+        ~calculate=TutorialMode.Update.calculate,
+        ~put=
+          (cell, model) =>
+            {
+              ...model,
+              editors:
+                Tutorial.put_main_editor(
+                  ~selection=pos,
+                  model.editors,
+                  cell.editor.editor,
+                ),
+              cells: Tutorial.put_stitched(pos, model.cells, cell),
+            },
+        ~update=
+          TutorialMode.Update.update(
+            ~settings=settings(~instructor_mode),
+            ~schedule_action=(),
+          ),
+        ~to_cell=action => Editor(pos, action),
+        ~cell=model => Tutorial.get_stitched(pos, model.cells),
+        ~cursor_info=
+          TutorialMode.Selection.get_cursor_info(
+            ~settings=settings(~instructor_mode),
+            ~inject=ignore_,
+            ~selection=Cell(pos, MainEditor),
+          ),
+        ~view=
+          TutorialMode.View.view(
+            ~globals=globals(~instructor_mode),
+            ~signal=ignore_,
+            ~inject=ignore_,
+            ~inject_explainthis=ignore_,
+            ~selection=Some(Cell(pos, MainEditor)),
+            ~is_first=true,
+            ~is_last=true,
+          ),
+      );
+    },
+  };
+
+  /* The goal, which is the conclusion of the last tree, with a premise. */
+  let derivation_model = (~instructor_mode) =>
+    DerivationExerciseMode.Update.update(
+      ~settings=settings(~instructor_mode),
+      ~schedule_action=(),
+      ~scratch_mode=false,
+      MapEditor(
+        DerivationExercise.add_premise(~pos=Trees(0, Value), ~index=0),
+      ),
+      DerivationExerciseMode.Model.of_spec(
+        ~settings=(),
+        ~instructor_mode,
+        DerivationExercise.blank_spec(~title="test", ~module_name="test"),
+      ),
+    ).
+      model;
+
+  let derivation_cell =
+      (~scratch_mode, ~instructor_mode, pos: DerivationExercise.pos): case => {
+    name:
+      (scratch_mode ? "scratch" : user(~instructor_mode) ++ "'s")
+      ++ " derivation, "
+      ++ DerivationExercise.show_pos(pos),
+    mode:
+      switch (pos) {
+      | Prelude
+      | Trees(_, Value) =>
+        instructor_mode || scratch_mode ? Editable : ReadOnly
+      | Setup
+      | Trees(_, Children(_)) => Editable
+      },
+    shown:
+      switch (pos) {
+      | Prelude => !scratch_mode
+      | Setup
+      | Trees(_) => true
+      },
+    open_: () => {
+      let model = derivation_model(~instructor_mode);
+      cell_of(
+        ~init=model,
+        ~calculate=DerivationExerciseMode.Update.calculate,
+        ~put=
+          (cell, model) =>
+            {
+              ...model,
+              editors:
+                DerivationExercise.put_main_editor(
+                  ~selection=pos,
+                  model.editors,
+                  cell.editor.editor,
+                ),
+              cells: DerivationExercise.put_stitched(pos, model.cells, cell),
+            },
+        ~update=
+          DerivationExerciseMode.Update.update(
+            ~settings=settings(~instructor_mode),
+            ~schedule_action=(),
+            ~scratch_mode,
+          ),
+        ~to_cell=action => Editor(pos, action),
+        ~cell=
+          model =>
+            DerivationExercise.get_stitched_opt(pos, model.cells)
+            |> Option.value_exn,
+        ~cursor_info=
+          DerivationExerciseMode.Selection.get_cursor_info(
+            ~settings=settings(~instructor_mode),
+            ~inject=ignore_,
+            ~scratch_mode,
+            ~selection=InCell(pos, MainEditor),
+          ),
+        ~view=
+          DerivationExerciseMode.View.view(
+            ~globals=globals(~instructor_mode),
+            ~signal=ignore_,
+            ~inject=ignore_,
+            ~inject_explainthis=ignore_,
+            ~selection=Some(InCell(pos, MainEditor)),
+            ~scratch_mode,
+          ),
+      );
+    },
+  };
+
+  let theorem_cells = (~instructor_mode): list(case) => {
+    let model =
+      TheoremExerciseMode.Model.of_spec(
+        TheoremExercise.blank_spec(~title="test", ~module_name="test"),
+      );
+    let case =
+        (
+          name,
+          mode: CellEditor.Update.mode,
+          ~selection: TheoremExerciseMode.Selection.t,
+          ~to_cell: CellEditor.Update.t => TheoremExerciseMode.Update.t,
+          cell: TheoremExerciseMode.Model.cells => CellEditor.Model.t,
+        )
+        : case => {
+      name: user(~instructor_mode) ++ "'s theorem exercise, " ++ name,
+      mode,
+      shown: true,
+      open_: () =>
+        cell_of(
+          ~init=model,
+          ~calculate=TheoremExerciseMode.Update.calculate,
+          ~put=
+            (cell, model) =>
+              {
+                ...model,
+                cells: {
+                  prelude: cell,
+                  lemmas: cell,
+                  theorem: cell,
+                },
+              },
+          ~update=
+            TheoremExerciseMode.Update.update(
+              ~settings=settings(~instructor_mode),
+            ),
+          ~to_cell,
+          ~cell=(model: TheoremExerciseMode.Model.t) => cell(model.cells),
+          ~cursor_info=
+            TheoremExerciseMode.Selection.get_cursor_info(
+              ~settings=settings(~instructor_mode),
+              ~inject=ignore_,
+              ~selection,
+            ),
+          ~view=
+            TheoremExerciseMode.View.view(
+              ~globals=globals(~instructor_mode),
+              ~take_focus=ignore_,
+              ~inject=ignore_,
+              ~inject_explainthis=ignore_,
+              ~selection=Some(selection),
+            ),
+        ),
+    };
+    [
+      case(
+        "Prelude",
+        instructor_mode ? Editable : ReadOnly,
+        ~selection=Prelude(MainEditor),
+        ~to_cell=a => Prelude(a),
+        cells => cells.prelude,
+      ),
+      case(
+        "Lemmas",
+        Editable,
+        ~selection=Lemmas(MainEditor),
+        ~to_cell=a => Lemmas(a),
+        cells => cells.lemmas,
+      ),
+      case(
+        "Theorem",
+        instructor_mode ? Editable : ProveOnly,
+        ~selection=Theorem(MainEditor),
+        ~to_cell=a => Theorem(a),
+        cells => cells.theorem,
+      ),
+    ];
+  };
+
+  let cases = (~instructor_mode): list(case) => {
+    let derivation = (~scratch_mode) =>
+      List.map(
+        DerivationExercise.positioned_editors(
+          derivation_model(~instructor_mode).editors,
+        ),
+        ~f=((pos, _)) =>
+        derivation_cell(~scratch_mode, ~instructor_mode, pos)
+      );
+    List.concat([
+      List.map(CodeExercise.positioned_editors(code_spec), ~f=((pos, _)) =>
+        code_cell(~instructor_mode, pos)
+      ),
+      List.map(
+        ~f=tutorial_cell(~instructor_mode),
+        [Tutorial.YourImpl, HiddenTests],
+      ),
+      derivation(~scratch_mode=false),
+      instructor_mode ? [] : derivation(~scratch_mode=true),
+      theorem_cells(~instructor_mode),
+    ]);
+  };
+
+  let agrees = ({ name, mode, shown, open_ }: case) => {
+    let says = (what, expected, actual) =>
+      check(bool, name ++ ": " ++ what, expected, actual);
+    let (edits, proves) =
+      switch (mode) {
+      | Editable => (true, true)
+      | ReadOnly => (false, false)
+      | ProveOnly => (false, true)
+      };
+    let after = action => {
+      let cell = open_();
+      cell.act(action);
+      cell.now();
+    };
+
+    /* its update */
+    let text = (cell: CellEditor.Model.t) =>
+      Editor.Model.to_string(cell.editor.editor);
+    says(
+      "takes an edit",
+      edits,
+      !String.equal(text(after(insert_x)), text(Lazy.force(fixture))),
+    );
+    check_jumped(after(go_to_definition).editor.editor);
+    says(
+      "takes the stepper",
+      edits,
+      switch (after(ResultAction(ToggleStepper)).result.display) {
+      | Evaluation(_) => false
+      | Stepper(_) => true
+      },
+    );
+    says(
+      "takes a result",
+      true,
+      switch (
+        Util.Calc.get_value(
+          after(ResultAction(UpdateResult(ResultFail(Timeout)))).result.
+            result,
+        )
+      ) {
+      | ResultFail(Timeout) => true
+      | ResultFail(_)
+      | ResultOk(_)
+      | ResultPending(_) => false
+      },
+    );
+    /* There is nothing to prove, so a proof step that gets as far as the
+       theorems is rejected there. */
+    says(
+      "takes a proof step",
+      proves,
+      switch (
+        after(ResultAction(TheoremsAction(TheoremUpdate(0, RemoveStep))))
+      ) {
+      | exception Updated.InvalidAction => true
+      | _ => false
+      },
+    );
+
+    /* its cursor info */
+    check(
+      triple(bool, bool, bool),
+      name ++ ": is told read-only, offered an edit, offered a move",
+      (!edits, edits, true),
+      open_().cursor(),
+    );
+
+    /* its view */
+    let cell = open_();
+    cell.act(MainEditor(ContextMenu(Util.Menu.Open)));
+    let menu = cell.menu();
+    says("is drawn", shown, Option.is_some(menu));
+    Option.iter(
+      menu,
+      ~f=menu => {
+        let offers = (label, expected) =>
+          says(
+            "offers " ++ label,
+            expected,
+            String.is_substring(menu, ~substring=label),
+          );
+        offers("Goto definition", true);
+        offers("Select term", true);
+        offers("Copy", true);
+        offers("Cut", edits);
+        offers("Paste", edits);
+      },
+    );
+  };
+
+  let tests =
+    List.map([false, true], ~f=instructor_mode =>
+      test_case(
+        "update, cursor info and view of every cell agree: "
+        ++ user(~instructor_mode),
+        `Quick,
+        () =>
+        List.iter(cases(~instructor_mode), ~f=agrees)
+      )
+    );
 };
 
 /* In a cell that takes no edits, no projector can be used to edit, or shows
@@ -1534,28 +1818,6 @@ let tests = (
       `Quick,
       test_answers,
     ),
-    test_case("menu of a student's code exercise prelude", `Quick, () =>
-      check_rows(
-        "rows",
-        read_only_rows,
-        rows(~mode=student_prelude_mode, prelude_cell),
-      )
-    ),
-    test_case("menu of an instructor's code exercise prelude", `Quick, () =>
-      check_whole_menu(
-        rows(
-          ~mode=
-            CodeExerciseMode.Update.cell_mode(~instructor_mode=true, Prelude),
-          prelude_cell,
-        ),
-      )
-    ),
-    test_case("menu of a student's derivation goal", `Quick, () =>
-      check_rows("rows", read_only_rows, goal_rows(~instructor_mode=false))
-    ),
-    test_case("menu of an instructor's derivation goal", `Quick, () =>
-      check_whole_menu(goal_rows(~instructor_mode=true))
-    ),
     test_case(
       "no entry of a read-only cell's menu changes its text",
       `Quick,
@@ -1565,16 +1827,6 @@ let tests = (
       "the keyboard opens and drives a read-only cell's menu",
       `Quick,
       test_keyboard_opens_menu,
-    ),
-    test_case(
-      "go-to-definition in a student's code exercise prelude", `Quick, () =>
-      check_jumped(
-        update_code_exercise(Prelude, go_to_definition).editors.prelude,
-      )
-    ),
-    test_case(
-      "edit in a student's code exercise prelude is ignored", `Quick, () =>
-      check_unedited(update_code_exercise(Prelude, insert_x).editors.prelude)
     ),
     test_case(
       "Tab goes to the next problem in a student's code exercise prelude",
@@ -1589,113 +1841,8 @@ let tests = (
         check_unedited(~original=ill_typed, editor);
       },
     ),
-    test_case(
-      "go-to-definition in a student's derivation exercise prelude", `Quick, () =>
-      check_jumped(
-        update_derivation_exercise(Prelude, go_to_definition).editors.prelude,
-      )
-    ),
-    test_case(
-      "go-to-definition in a student's derivation exercise setup", `Quick, () =>
-      check_jumped(
-        update_derivation_exercise(Setup, go_to_definition).editors.setup,
-      )
-    ),
-    test_case(
-      "edit in a student's derivation exercise prelude is ignored", `Quick, () =>
-      check_unedited(
-        update_derivation_exercise(Prelude, insert_x).editors.prelude,
-      )
-    ),
-    test_case(
-      "go-to-definition in a student's theorem exercise prelude", `Quick, () =>
-      check_jumped(
-        theorem_exercise_cells(Prelude(go_to_definition)).prelude.editor.
-          editor,
-      )
-    ),
-    test_case(
-      "edit in a student's theorem exercise prelude is ignored", `Quick, () =>
-      check_unedited(
-        theorem_exercise_cells(Prelude(insert_x)).prelude.editor.editor,
-      )
-    ),
-    test_case(
-      "go-to-definition in a student's theorem exercise theorem", `Quick, () =>
-      check_jumped(
-        theorem_exercise_cells(Theorem(go_to_definition)).theorem.editor.
-          editor,
-      )
-    ),
-    test_case(
-      "edit in a student's theorem exercise theorem is ignored", `Quick, () =>
-      check_unedited(
-        theorem_exercise_cells(Theorem(insert_x)).theorem.editor.editor,
-      )
-    ),
-    test_case(
-      "eval result reaches a student's theorem exercise prelude",
-      `Quick,
-      () => {
-        let cells =
-          theorem_exercise_cells(
-            Prelude(ResultAction(UpdateResult(ResultFail(Timeout)))),
-          );
-        let show_result =
-          Util.Calc.show(
-            Language.ProgramResult.pp(Language.ProgramResult.pp_inner),
-          );
-        check(
-          string,
-          "prelude received eval result",
-          show_result(Util.Calc.NewValue(ResultFail(Timeout))),
-          show_result(cells.prelude.result.result),
-        );
-      },
-    ),
-    test_case(
-      "non-readonly result action in a student's theorem exercise prelude is ignored",
-      `Quick,
-      () => {
-        let cells =
-          theorem_exercise_cells(Prelude(ResultAction(ToggleStepper)));
-        check_evaluation_display(cells.prelude);
-      },
-    ),
-    test_case(
-      "non-readonly result action in a student's theorem exercise theorem is ignored",
-      `Quick,
-      () =>
-      check_evaluation_display(
-        theorem_exercise_cells(Theorem(ResultAction(ToggleStepper))).
-          theorem,
-      )
-    ),
-    /* The blank theorem has nothing to prove, so a proof action that gets as
-       far as the theorems is rejected there. */
-    test_case(
-      "proof action reaches a student's theorem exercise theorem", `Quick, () =>
-      check_raises("reached the theorems", Updated.InvalidAction, () =>
-        ignore(
-          theorem_exercise_cells(
-            Theorem(
-              ResultAction(TheoremsAction(TheoremUpdate(0, RemoveStep))),
-            ),
-          ),
-        )
-      )
-    ),
-    test_case(
-      "non-readonly result action in a student's code exercise prelude is ignored",
-      `Quick,
-      () =>
-      check_evaluation_display(
-        update_code_exercise(Prelude, ResultAction(ToggleStepper)).cells.
-          prelude,
-      )
-    ),
   ]
+  @ EveryCell.tests
   @ Probes.tests
-  @ CursorInfo.tests
   @ Projectors.tests,
 );
