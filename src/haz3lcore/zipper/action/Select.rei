@@ -1,6 +1,12 @@
-let local: (Util.Direction.t, Zipper.t) => option(Zipper.t);
-let local_by_char: (Util.Direction.t, Zipper.t) => option(Zipper.t);
-let local_smart: (Util.Direction.t, Zipper.t) => option(Zipper.t);
+/* Extend the selection by one step of a size */
+let local:
+  (Action.chunkiness, Util.Direction.t, Zipper.t) => option(Zipper.t);
+/* The same, and to the end of the line, for a longer walk of Zipper.extend */
+let by:
+  (Action.chunkiness, Zipper.step, Util.Direction.t, Zipper.t) =>
+  option(Zipper.t);
+let by_linebreak:
+  (Zipper.step, Util.Direction.t, Zipper.t) => option(Zipper.t);
 let tile: (Util.Id.t, Zipper.t) => option(Zipper.t);
 let current_tile: Zipper.t => option(Zipper.t);
 let shard_range: (Piece.t, Piece.t, Zipper.t) => option(Zipper.t);

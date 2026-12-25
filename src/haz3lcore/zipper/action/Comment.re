@@ -134,8 +134,8 @@ let toggle_single = (z: t, ~root): option(t) => {
   };
 };
 
-/* Classify all lines in a segment split by linebreaks.
- * Returns the uniform class if all lines agree, or Mixed. */
+/* Classify all lines in a segment split by linebreaks, those inside its
+ * forms included. Returns the uniform class if all lines agree, or Mixed. */
 let classify_lines = (seg: Segment.t): line_class => {
   /* Split segment on linebreaks into per-line groups */
   let lines =
@@ -151,7 +151,7 @@ let classify_lines = (seg: Segment.t): line_class => {
             }
           },
       ~init=[[]],
-      seg,
+      Segment.disassemble(seg),
     )
     |> List.map(~f=List.rev)
     |> List.rev;
@@ -185,17 +185,24 @@ let reselect_lines = (z: t, num_newlines: int): t => {
       ~init=z,
       List.init(num_newlines, ~f=Fn.id),
     );
-  /* Select to end of current (first) line */
-  let z = or_stay(Select.to_linebreak(Right), z);
-  /* Cross linebreaks going right, selecting each subsequent line */
-  List.fold_left(
-    ~f=
-      (z, _) =>
-        z
-        |> or_stay(Select.local(Right))
-        |> or_stay(Select.to_linebreak(Right)),
-    ~init=z,
-    List.init(num_newlines, ~f=Fn.id),
+  or_stay(
+    Zipper.extend((step, z) => {
+      /* Select to end of current (first) line */
+      let z = or_stay(Select.by_linebreak(step, Right), z);
+      /* Cross linebreaks going right, selecting each subsequent line */
+      Some(
+        List.fold_left(
+          ~f=
+            (z, _) =>
+              z
+              |> or_stay(Select.by(ByToken, step, Right))
+              |> or_stay(Select.by_linebreak(step, Right)),
+          ~init=z,
+          List.init(num_newlines, ~f=Fn.id),
+        ),
+      );
+    }),
+    z,
   );
 };
 
@@ -205,11 +212,11 @@ let reselect_lines = (z: t, num_newlines: int): t => {
 let toggle_multi = (z: t, ~root): option(t) => {
   let maybe_reassoc = Reassociate.go;
   /* Extend selection to cover full lines.
-   * Must set focus to match the extension direction,
+   * Must focus the end on the side it extends to,
    * since to_linebreak moves the focus end. */
-  let z = Zipper.set_focus(z, Left);
+  let z = Zipper.focus_on(Left, z);
   let z = OptUtil.replace(Select.to_linebreak(Left), z);
-  let z = Zipper.set_focus(z, Right);
+  let z = Zipper.focus_on(Right, z);
   let z = OptUtil.replace(Select.to_linebreak(Right), z);
   let content = z.selection.content;
   switch (classify_lines(content)) {

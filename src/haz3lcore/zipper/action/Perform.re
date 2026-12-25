@@ -384,14 +384,14 @@ let rec go =
     |> return(Cant_insert)
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
-    /* A char-level selection (one starting or ending inside a token) holds
-       whole pieces, but only part of them is selected: split off and keep
-       the unselected characters first, as typing over it does
-       (Insert.go), so every paste path below sees a token-aligned caret
-       and never replaces the unselected rest of a token. */
+    /* Delete the selection first, as typing over it does (Insert.go), but
+       without wrapping it when the text starts with a bracket or a quote.
+       A char-level selection (one starting or ending inside a token) holds
+       whole pieces, but only part of them is selected: the unselected
+       characters are split off and kept. */
     let z =
-      Zipper.has_char_selection(z)
-        ? Zipper.normalize_and_destroy_selection(z) : z;
+      Selection.is_empty(z.selection)
+        ? z : Zipper.normalize_and_destroy_selection(z);
     /* pasted material can complete enclosing tiles (the completion
        trigger) AND carries its source indentation (the region
        trigger re-indents the pasted lines themselves) */
@@ -589,12 +589,8 @@ let rec go =
     |> return(Cant_move)
   | Unselect(Some(d)) => Ok(Zipper.directional_unselect(d, z))
   | Unselect(None) => Ok(Zipper.unselect(z))
-  | Select(Resize(Local(d, ByToken))) =>
-    Select.local(d, z) |> return(Cant_select)
-  | Select(Resize(Local(d, ByChar))) =>
-    Select.local_by_char(d, z) |> return(Cant_select)
-  | Select(Resize(Local(d, BySmart))) =>
-    Select.local_smart(d, z) |> return(Cant_select)
+  | Select(Resize(Local(d, chunkiness))) =>
+    Select.local(chunkiness, d, z) |> return(Cant_select)
   | Select(Resize(Vertical(d, chunkiness))) =>
     Select.vertical(
       ~col_target=Option.value(col_target, ~default=0),
@@ -669,7 +665,7 @@ let rec go =
     | None => Error(Cant_select)
     }
   | Select(ToggleFocus) => Ok(Zipper.toggle_focus(z))
-  | Select(SetFocus(d)) => Ok(Zipper.set_focus(z, d))
+  | Select(SetFocus(d)) => Ok(Zipper.focus_on(d, z))
   | Destruct(d) =>
     /* see Cut: fires only on completion-by-deletion */
     let join =

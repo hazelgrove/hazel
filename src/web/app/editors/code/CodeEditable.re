@@ -430,21 +430,13 @@ module Selection = {
         alt: Up,
         _,
       }
-        when
-          Zipper.linebreak_on(
-            Right,
-            Zipper.generalized_neighbors(model.editor.state.zipper),
-          ) =>
+        when Zipper.text_linebreak_on(Right, model.editor.state.zipper) =>
       switch (focus_probe_on_row(model)) {
       | Some(_) as result => result
       | None => Some(Update.Perform(Move(Line(Right))))
       }
     | { key: D("End"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Up, _ }
-        when
-          Zipper.linebreak_on(
-            Right,
-            Zipper.generalized_neighbors(model.editor.state.zipper),
-          ) =>
+        when Zipper.text_linebreak_on(Right, model.editor.state.zipper) =>
       switch (focus_probe_on_row(model)) {
       | Some(_) as result => result
       | None => Some(Update.Perform(Move(Line(Right))))

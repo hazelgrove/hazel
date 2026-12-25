@@ -17,7 +17,173 @@ let roundtrip = (~name, init) =>
     },
   );
 
+/* Formatting breaks the line after an unclosed bracket, which can put the
+   line break between the cursor and the selection's token */
+let formats = (~name, init, goal) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z =
+        Test_Editing.perform(
+          Test_Editing.mk_zipper(init),
+          [Format(Pretty)],
+        );
+      check(string, name, goal, Test_Editing.printer(z));
+    },
+  );
+
+let performs = (action: Action.t, ~name, init, goal) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z =
+        Test_Editing.perform(Test_Editing.parse_zipper(init), [action]);
+      check(string, name, goal, Test_Editing.printer(z));
+    },
+  );
+let indents = performs(AdjustIndent(Right, Always));
+let dedents = performs(AdjustIndent(Left, Always));
+let prettifies = performs(Format(Pretty));
+let spaces = performs(Format(Spacing));
+
 let tests = [
+  (
+    "CaretPreserving: selections of part of a form",
+    [
+      indents(
+        ~name="from inside a form to its end",
+        {|f(fun ab ->¦ ab)§|},
+        {|  f(fun ab ->¦ ab)§|},
+      ),
+      indents(
+        ~name="up to a middle delimiter",
+        {|let ¦ab §= 12 in ab|},
+        {|  let ¦ab §= 12 in ab|},
+      ),
+      indents(
+        ~name="up to a last delimiter",
+        "if ¦ab then 1\nelse [2§]",
+        "  if ¦ab then 1\n  else [2§]",
+      ),
+    ],
+  ),
+  (
+    "CaretPreserving: caret inside a delimiter",
+    [
+      indents(
+        ~name="a middle delimiter that starts a line",
+        "if ab then 1\nels¦e 2",
+        "if ab then 1\n  els¦e 2",
+      ),
+      indents(
+        ~name="a last delimiter that starts a line",
+        "case xy\n| ab => 1\ne¦nd",
+        "case xy\n| ab => 1\n  e¦nd",
+      ),
+    ],
+  ),
+  (
+    "CaretPreserving: next to space that is replaced",
+    [
+      prettifies(
+        ~name="selection before a space",
+        "let x = §foo¦ + bar in\nx",
+        "let x = §foo¦ + bar in\nx",
+      ),
+      prettifies(
+        ~name="selection between spaces",
+        "let x = foo ¦+§ bar in\nx",
+        "let x = foo ¦+§ bar in\nx",
+      ),
+      prettifies(
+        ~name="caret before a space",
+        "let x = fun¦ y -> y in\nx",
+        "let x = fun¦ y -> y in\nx",
+      ),
+      dedents(
+        ~name="selection up to indentation",
+        "let x = 1 §in\n¦  x",
+        "let x = 1 §in\n¦x",
+      ),
+    ],
+  ),
+  (
+    "CaretPreserving: a selection that is lost leaves the caret at its focus",
+    [
+      dedents(
+        ~name="focus on the right",
+        "foo +§ 1\n ¦ + bar",
+        "foo + 1\n¦+ bar",
+      ),
+      prettifies(
+        ~name="focus on the left",
+        "let ¦ x §=  foo in\nx",
+        "let¦ x = foo in\nx",
+      ),
+      prettifies(
+        ~name="focus inside a word",
+        "let x = f¦oo §  + bar in\nx",
+        "let x = f¦oo + bar in\nx",
+      ),
+      dedents(
+        ~name="focus inside a delimiter",
+        "if ab then§\n  1\n  el¦se 2",
+        "if ab then§\n1\nel¦se 2",
+      ),
+      dedents(
+        ~name="focus inside a delimiter, on the right of a lost start",
+        "if ab then\n § 1\n  el¦se 2",
+        "if ab then\n1\nel¦se 2",
+      ),
+    ],
+  ),
+  (
+    "CaretPreserving: all the space around the caret is replaced",
+    [
+      spaces(
+        ~name="after a delimiter",
+        "let a = 1 in\nlet b = ¦ 2 in\nb",
+        "let a = 1 in\nlet b =¦ 2 in\nb",
+      ),
+      spaces(
+        ~name="a lost selection of that space",
+        "let a = 1 in\nlet b = ¦ §2 in\nb",
+        "let a = 1 in\nlet b =¦ 2 in\nb",
+      ),
+      spaces(
+        ~name="keeping to its side of the space that is left",
+        "let x = 1 in   ¦ x",
+        "let x = 1 in ¦x",
+      ),
+    ],
+  ),
+  (
+    "CaretPreserving: formatting an unfinished program",
+    [
+      formats(
+        ~name="caret inside the first selected token",
+        {|(le¦t xx = "st r" in xx§|},
+        "(\nle¦t xx = \"st r\" in\nxx§",
+      ),
+      formats(
+        ~name="start inside the first selected token",
+        {|1 + (le§t xx = "st r" in xx¦|},
+        "1\n+ (\nle§t xx = \"st r\" in\nxx¦",
+      ),
+      formats(
+        ~name="whole tokens selected",
+        {|1 + (¦let xx = "st r" in xx§|},
+        "1\n+ (\n¦let xx = \"st r\" in\nxx§",
+      ),
+      formats(
+        ~name="space selected at the near end is replaced",
+        {|(§let xx = 1 in ¦xx|},
+        "(\n§let xx = 1 in\n¦xx",
+      ),
+    ],
+  ),
   (
     "CaretPreserving: identity round-trips",
     [

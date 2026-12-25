@@ -46,6 +46,8 @@ let regrout_affix:
 let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
 let inner_regrout: list(t) => list(t);
 let reassemble: Tile.segment => t;
+/* Every token as its own piece: undoes reassemble, at every depth */
+let disassemble: t => t;
 let presplit_orphans: t => t;
 let rescan: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;

@@ -604,4 +604,73 @@ let tests = [
     "TabDispatch: fuzz",
     [QCheck_alcotest.to_alcotest(~speed_level=`Slow, fuzz_tab)],
   ),
+  (
+    "End key on a row with a probe",
+    {
+      /* What End does with a probe on foo and the caret and selection made
+       * from there by the given steps */
+      let end_key = (init, steps) => {
+        let z =
+          Test_Editing.(
+            perform(
+              parse_with_caret(init),
+              [Action.Probe(ToggleManual)] @ steps,
+            )
+          );
+        let model =
+          Web.CodeWithStatics.Model.mk(Editor.Model.mk(~root=Exp, z));
+        switch (
+          Web.CodeEditable.Selection.handle_key_event(
+            ~selection=(),
+            model,
+            {
+              key: Util.Key.D("End"),
+              code: "",
+              sys: PC,
+              shift: Up,
+              meta: Up,
+              ctrl: Up,
+              alt: Up,
+            },
+          )
+        ) {
+        | Some(Perform(action)) => Action.show(action)
+        | Some(TAB | ContextMenu(_) | DebugConsole(_))
+        | None => "no action"
+        };
+      };
+      let to_line_end = Action.show(Move(Line(Right)));
+      let to_probe = Action.show(Project(Focus(0, Probe, None)));
+      let ends = (~name, init, steps, goal) =>
+        test_case(name, `Quick, () =>
+          check(string, name, goal, end_key(init, steps))
+        );
+      [
+        ends(
+          ~name="at the end of the row, goes to the probe",
+          "let x =\n  foo¦\nin x",
+          [],
+          to_probe,
+        ),
+        ends(
+          ~name="inside the last word, goes to the end of the row",
+          "let x =\n  f¦oo\nin x",
+          [],
+          to_line_end,
+        ),
+        ends(
+          ~name="with a selection that ends inside the last word, too",
+          "let x =\n  f¦oo\nin x",
+          Test_Editing.sel_r(1),
+          to_line_end,
+        ),
+        ends(
+          ~name="with one that ends inside the program's last word, too",
+          "f¦oo",
+          Test_Editing.sel_r(1),
+          to_line_end,
+        ),
+      ];
+    },
+  ),
 ];

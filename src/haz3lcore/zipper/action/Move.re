@@ -536,7 +536,7 @@ let pre_unselect = (a: Action.move, z: t): t => {
     };
   let landing_at_anchor = d != z.selection.focus;
   let target_caret: CaretBase.t =
-    landing_at_anchor ? z.selection.anchor_caret : z.caret;
+    landing_at_anchor ? Selection.shown_anchor(z.selection) : z.caret;
   let locator =
     inner_locator_of_piece(
       landing_at_anchor

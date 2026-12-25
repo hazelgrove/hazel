@@ -248,22 +248,34 @@ let delete_to_line_start = (z: t, ~root): option(t) => {
     };
   let row_start = ((left, _) as neighbors) =>
     Zipper.linebreak_on(Left, neighbors) || is_multiline_comment(left);
-  let rec select_chars = (n, z) =>
+  let rec select_chars = (n, step, z) =>
     n <= 0
       ? Some(z)
-      : Option.bind(Select.local_by_char(Left, z), ~f=select_chars(n - 1));
+      : Option.bind(
+          Select.by(ByChar, step, Left, z),
+          ~f=select_chars(n - 1, step),
+        );
   let* z =
     switch (in_multiline_comment) {
     | Some((_, before)) when String.contains(before, '\n') =>
       Select.to_linebreak(Left, z)
-    | Some((idx, _)) when idx > 0 => select_chars(idx, z)
+    | Some((idx, _)) when idx > 0 => Zipper.extend(select_chars(idx), z)
     | Some(_)
     | None =>
       let z =
         Option.is_some(in_multiline_comment)
           ? Zipper.Caret.set(Outer, z) : z;
       row_start(Zipper.generalized_neighbors(z))
-        ? Some(z) : Zipper.do_until(Select.local(Left), row_start, z);
+        /* Inside the row's first token, only its start is left to delete */
+        ? switch (z.caret) {
+          | Inner(idx) => Zipper.extend(select_chars(idx + 1), z)
+          | Outer => Some(z)
+          }
+        : Zipper.extend(
+            step =>
+              Zipper.do_until(Select.by(ByToken, step, Left), row_start),
+            z,
+          );
     };
   let z = destroy_line_selection(z, ~root);
   switch (z.caret, Zipper.generalized_neighbor(Left, z)) {

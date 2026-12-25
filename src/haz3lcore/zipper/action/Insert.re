@@ -534,12 +534,17 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   let label = delimiter_label(char);
   let (form, sort) = Form.classify_label(sort, label);
   /* Re-ID incomplete shards in the content whose counterparts remain
-   * in the outer siblings. Wrapping places these at different nesting
-   * levels, and shared IDs would cause MakeTerm to create duplicate
-   * terms, leading to infinite recursion in the elaborator. */
+   * outside it: in the siblings, or, when they are on both sides of the
+   * selection, in the ancestor they are joined into. Wrapping places these
+   * at different nesting levels, and shared IDs would cause MakeTerm to
+   * create duplicate terms, leading to infinite recursion in the
+   * elaborator, or let the ancestor take its shard back out. */
   let outer_ids =
-    Segment.incomplete_tiles(left_sibs @ right_sibs)
-    |> List.map(~f=(t: Tile.t) => t.id);
+    List.map(z.relatives.ancestors, ~f=((a, _)) => a.id)
+    @ (
+      Segment.incomplete_tiles(left_sibs @ right_sibs)
+      |> List.map(~f=(t: Tile.t) => t.id)
+    );
   let content =
     List.map(
       ~f=
