@@ -676,6 +676,16 @@ let type_tests = (
       ~expect=Some("em"),
     ),
     tydi_test(
+      ~name="A variable that the definition calls otherwise is not offered",
+      ~code="let f : poly elem -> elem -> elem = typfun b -> fun x : el¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="A variable of the annotation is offered in the definition",
+      ~code="let f : poly elem -> elem -> elem = fun x : el¦",
+      ~expect=Some("em"),
+    ),
+    tydi_test(
       ~name="No type is offered as a constructor's name",
       ~code="type Shape = + Opti¦",
       ~expect=None,

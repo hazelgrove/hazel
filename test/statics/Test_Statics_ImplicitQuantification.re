@@ -922,6 +922,7 @@ let tests = (
           {|let ^^fold(f) : a -> a = fun x -> x in f|},
           {|let ^^fold(f : a -> a) = fun x -> x in f|},
           {|let ^^fold(f) = fun (x : a) -> x in f|},
+          {|let f = fun ^^fold((x : a)) -> x in f|},
         ],
         ~f=src => {
           no_errors(src);
@@ -2310,6 +2311,49 @@ let y : O.I.T = ? in y|},
           "what each says",
           programs,
           List.map(programs, ~f=((src, _)) => (src, messages(src))),
+        );
+      },
+    ),
+    test_case(
+      "a part that is no value can use the variables, too (2955/F13)",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          /* the pattern of a filter */
+          {|let f : poly a -> a -> a = hide (? : a) in fun x -> x in f@<Int>(1)|},
+          /* a type whose name is not written yet */
+          {|let f : poly a -> a -> a = type ? = a in fun x -> x in f@<Int>(1)|},
+        ],
+        ~f=src => {
+          no_errors(src);
+          check(binders, src, [("a", true)], fst(elab_binders(src)));
+        },
+      )
+    ),
+    test_case(
+      "a name that the definition calls otherwise can be bound again (2955/F13)",
+      `Quick,
+      () => {
+        let def = inner =>
+          "let f : poly a -> a -> a = typfun b -> " ++ inner ++ " in f";
+        List.iter(
+          [
+            "type a = Int in fun (x : b) -> let y : a = 1 in x",
+            "fun (x : b) -> let id : poly a -> a -> a = fun (y : a) -> y in id@<b>(x)",
+            "module a = { type t = Int } in fun (x : b) -> let y : a.t = 1 in x",
+          ],
+          ~f=inner =>
+          no_errors(def(inner))
+        );
+        /* and is called otherwise again after that */
+        let src =
+          def("fun (x : b) -> let y = (type a = Int in (1 : a)) in (x : a)");
+        check(
+          list(string),
+          src,
+          ["Type variable a is called b in this definition"],
+          messages(src),
         );
       },
     ),

@@ -164,5 +164,24 @@ let tests = (
         shows("type P = abs (a) -> [a] in 1", "type P(a) = [a]");
       },
     ),
+    test_case(
+      "a variable that the definition calls otherwise shows that name",
+      `Quick,
+      () =>
+      check(
+        string,
+        "rendered entry",
+        "a :: called b",
+        render(
+          TVarEntry({
+            name: TyVar.of_written("a"),
+            in_term: TyVar.of_written("a"),
+            id: Util.Id.mk(),
+            kind: Called("b"),
+            typ_kind: Unknown,
+          }),
+        ),
+      )
+    ),
   ],
 );

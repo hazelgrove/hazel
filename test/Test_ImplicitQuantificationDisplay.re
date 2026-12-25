@@ -509,6 +509,60 @@ let g : a -> b -> ? = f in g|},
       },
     ),
     test_case(
+      "the poly of an unannotated function is dimmed inside a type (2955/F13)",
+      `Quick,
+      () => {
+        let node = show_implicit_quantifiers =>
+          inspect_exp(
+            ~show_implicit_quantifiers,
+            find_exp_info(
+              {|let id = fun (x : a) -> x in let p = (id, 1) in p|},
+              ~f=is_var("p"),
+            ),
+          );
+        check(
+          list(string),
+          "on",
+          ["poly a ->"],
+          implicit_quantifier_texts(node(true)),
+        );
+        /* With the setting off it is shown as any other `poly` is. */
+        check(
+          list(string),
+          "off",
+          [],
+          implicit_quantifier_texts(node(false)),
+        );
+        check(
+          bool,
+          "off, as text",
+          true,
+          String.is_substring(
+            H.inner_text(node(false)),
+            ~substring="poly a",
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a value cut to a width has its typfun only with the setting on (2955/F13)",
+      `Quick,
+      () => {
+        let value = eval_value({|let l : [poly a -> [a]] = [[]] in l|});
+        let shown = (utility: ProjectorBase.utility) =>
+          ProbeUtil.abbreviated_seg_of(utility, 80, value)
+          |> fst
+          |> utility.seg_to_string;
+        check(string, "off", "[[]]", shown(ProjectorInfo.utility_hidden));
+        check(
+          string,
+          "on",
+          "[typfun a -> []]",
+          shown(ProjectorInfo.utility_shown),
+        );
+      },
+    ),
+    test_case(
       "ProbeText strips implicit typfuns and keeps explicit ones",
       `Quick,
       () => {

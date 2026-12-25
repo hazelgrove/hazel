@@ -53,6 +53,11 @@ let signature_tests = [
         ("{ type T = Int; let x : poly T -> T }", "(x=poly T -> T)"),
         ("{ type T = Int; let x }", "(x=?)"),
         ("{ type T = Int }", "()"),
+        /* wherever in a type the signature is */
+        ("abs a -> { type T = a; let x : T }", "abs a -> (x=a)"),
+        ("rec t -> [{ type T = t; let x : T }]", "rec t -> [(x=t)]"),
+        ("poly a -> a -> { type T = a; let x : T }", "poly a -> a -> (x=a)"),
+        ("(+ A({ type T = Int; let x : T }) + B)", "A((x=Int)) + B"),
       ],
       ~f=((src, expected)) => {
         let ty =
@@ -86,6 +91,30 @@ let signature_tests = [
         );
       },
     )
+  ),
+  test_case(
+    "a signature inside a form that is not written as a type is replaced, too",
+    `Quick,
+    () => {
+      let sig_ = typ("{ type T = Int; let x : T }");
+      let record = Typ.desugar_sig(Ctx.empty, sig_);
+      check(string, "alone", "(x=Int)", Typ.pretty_print(record));
+      let label: Label.t = Label.temp(Label("x"));
+      List.iter(
+        [
+          ("a projection", ty => Typ.fresh(ProdProjection(ty, label))),
+          ("an extension", ty => Typ.fresh(ProdExtension(ty, ty))),
+          ("type arguments", ty => Typ.fresh(TypTuple([ty, ty]))),
+        ],
+        ~f=((name, form: Typ.t => Typ.t)) =>
+        check(
+          bool,
+          name,
+          true,
+          Typ.equal(form(record), Typ.desugar_sig(Ctx.empty, form(sig_))),
+        )
+      );
+    },
   ),
   test_case(
     "a member with parameters is applied, or kept applied, as any type is",
