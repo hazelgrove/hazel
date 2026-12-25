@@ -31,7 +31,7 @@ type select =
   | All
   | PointToPoint((Util.Point.t, Util.Point.t))
   | Resize(move)
-  | Smart(int)
+  | Smart(int, Util.Direction.t)
   | Tile(rel)
   | Term(rel)
   | ToggleFocus
