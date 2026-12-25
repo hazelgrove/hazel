@@ -2534,6 +2534,21 @@ let gen_noted: QCheck.Gen.t(Language.Exp.t) = {
       map(E.int, 0 -- 9),
     ]);
   let no_argument = map(f => E.ap(Forward, f, E.tuple([])), part);
+  /* as a sample is, which was seen while the program ran */
+  let env = Language.Environment.of_list([("k", E.int(0))]);
+  let in_environment =
+    oneof([
+      map(E.closure(env), part),
+      map(
+        e =>
+          E.fix_f(
+            Language.IdTagged.FreshGrammar.Pat.var("f"),
+            e,
+            Some(env),
+          ),
+        part,
+      ),
+    ]);
   let multi =
     map(
       es => E.multi_hole(List.map(es, ~f=(e): Language.Any.t => Exp(e))),
@@ -2558,7 +2573,7 @@ let gen_noted: QCheck.Gen.t(Language.Exp.t) = {
       map2(E.typ_ap, part, sum),
       map2(t => E.ty_alias(TP.var("T"), t), sum, part),
     ]);
-  let one = oneof([part, no_argument, multi, with_sum]);
+  let one = oneof([part, no_argument, in_environment, multi, with_sum]);
   oneof([one, map(E.list_lit, list_size(1 -- 3, one))]);
 };
 
@@ -2635,26 +2650,64 @@ let annotate = (~notes: int => int, e: Language.Exp.t): Language.Exp.t => {
 let printed = (e): string =>
   u.exp_to_seg(~inline=true, drawn(e)) |> u.seg_to_string;
 
-let same_is_printed_alike =
+/* [e] as another run could make it: with other environments, which do not
+   print, nor does the name of a type function. */
+let from_another_run = (e: Language.Exp.t): Language.Exp.t => {
+  let env =
+    Language.Environment.of_list([("k", E.int(1)), ("other", E.int(2))]);
+  Language.Exp.map_term(
+    ~f_exp=
+      (continue, e) => {
+        let e = continue(e);
+        let term: Language.Exp.term =
+          switch (Language.Exp.term_of(e)) {
+          | Closure(_, body) => Closure(env, body)
+          | FixF(p, body, Some(_)) => FixF(p, body, Some(env))
+          | TypFun(tp, body, _) => TypFun(tp, body, Some("other"))
+          | term => term
+          };
+        {
+          ...e,
+          term,
+        };
+      },
+    e,
+  );
+};
+
+/* What holds of two values that print the same, though made by two runs. */
+let same_in_print = (name, holds) =>
   QCheck_alcotest.to_alcotest(
     QCheck.Test.make(
-      ~name="values that print the same have one text, whatever their notes",
+      ~name,
       ~count=3000,
       QCheck.make(
         ~print=((e, _)) => printed(e),
         QCheck.Gen.(pair(gen_noted, triple(0 -- 9999, 0 -- 12, 0 -- 9999))),
       ),
       ((e, (seed, at, other))) => {
-        /* two that differ in the notes of one node */
+        /* they can differ in the notes of one node */
         let notes = n => Hashtbl.hash((seed, n)) mod 10000;
         let a = annotate(~notes, e);
-        let b = annotate(~notes=n => n == at ? other : notes(n), e);
-        let (text_a, text_b) = (printed(a), printed(b));
-        !prints_same(a, b)
-        || String.equal(text_a, text_b)
-        || QCheck.Test.fail_reportf("%s\n%s", text_a, text_b);
+        let b =
+          annotate(~notes=n => n == at ? other : notes(n), e)
+          |> from_another_run;
+        !prints_same(a, b) || holds(a, b);
       },
     ),
+  );
+
+let same_is_printed_alike =
+  same_in_print(
+    "values that print the same have one text, whatever their notes", (a, b) => {
+    let (text_a, text_b) = (printed(a), printed(b));
+    String.equal(text_a, text_b)
+    || QCheck.Test.fail_reportf("%s\n%s", text_a, text_b);
+  });
+
+let same_has_one_fingerprint =
+  same_in_print("values that print the same have one fingerprint", (a, b) =>
+    fingerprint(a) == fingerprint(b)
   );
 
 /* Opens every part there is, and those that this shows. */
@@ -2909,6 +2962,7 @@ let tests = (
     preview_is_first_rows,
     one_line_is_prettify,
     same_is_printed_alike,
+    same_has_one_fingerprint,
     opened_list_counts,
   ],
 );
