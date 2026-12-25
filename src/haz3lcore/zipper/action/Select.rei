@@ -20,7 +20,14 @@ let select_enclosing_term:
   (TermData.t, Measured.t, Language.Statics.Map.t, Zipper.t) =>
   option(Zipper.t);
 let smart:
-  (TermData.t, Language.Statics.Map.t, int, Zipper.t) => option(Zipper.t);
+  (
+    TermData.t,
+    Language.Statics.Map.t,
+    ~side: Util.Direction.t,
+    int,
+    Zipper.t
+  ) =>
+  option(Zipper.t);
 let vertical:
   (
     Action.vertical,

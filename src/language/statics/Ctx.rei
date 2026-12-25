@@ -19,9 +19,16 @@ type var_entry = {
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tvar_entry = {
+  /* What statics calls the variable: no other in scope has this name. */
   name: TyVar.t,
+  /* What the term being read calls it: its binder's name there. A use in the
+     term is resolved by this name ([lookup_in_term]). The two differ where
+     statics renamed the binder apart from one in scope; and the name in a term
+     may itself be a renaming, where elaboration made the term. */
+  in_term: TyVar.t,
   id: Util.Id.t,
   kind,
+  typ_kind: TypKind.t,
 };
 type node_or_list =
   | Node(Virtual_dom.Vdom.Node.t)
@@ -40,24 +47,34 @@ type t = {
 let empty: t;
 let extend: (t, entry) => t;
 let extend_tvar: (t, tvar_entry) => t;
-let extend_alias: (t, TyVar.t, Util.Id.t, TermBase.Typ.t) => t;
+let extend_alias:
+  (t, TyVar.t, Util.Id.t, ~typ_kind: TypKind.t=?, TermBase.Typ.t) => t;
 let index_tail: list(entry) => unit;
 /* Whether lookups in CTX reach the indexed tail (for tests). */
 let ends_in_indexed_tail: t => bool;
 let lookup_tvar: (t, TyVar.t) => option(kind);
 let lookup_tvar_id: (t, TyVar.t) => option(Util.Id.t);
+/* The kind of the type variable or alias NAME (`Type`, or an arrow kind
+   for a type function). */
+let lookup_tvar_typ_kind: (t, TyVar.t) => option(TypKind.t);
+/* The type variable that [x], a name in the term being read, refers to: the
+   innermost whose binder has that very name in the term, under the name
+   statics gave it. None when no binder in scope has. */
+let lookup_in_term: (t, TyVar.t) => option(TyVar.t);
 let lookup_livelit: (t, string) => option(LivelitCtx.raw_livelit);
 let get_id: entry => Util.Id.t;
 let lookup_var: (t, string) => option(var_entry);
-let newest_var_or_ctr:
-  (t, string) =>
-  option(
-    [
-      | `Ctr(var_entry)
-      | `Var(var_entry)
-    ],
-  );
+/* The variable, such as a module's, that a capitalized name stands for, though
+   it is written as a constructor is: the name's newest binding, if that is a
+   variable's. None if it is a constructor's, or if nothing binds the name. */
+let shadowing_var: (t, string) => option(var_entry);
 let lookup_ctr: (t, string) => option(var_entry);
+/* Every constructor entry named NAME, innermost first, for callers that
+   disambiguate same-named constructors by the analysis type. */
+let lookup_ctrs: (t, string) => list(var_entry);
+/* The leftmost alias name of a constructor's result type, through
+   `poly`, arrow results, type applications and parentheses. */
+let result_head_name_of: TermBase.Typ.t => option(TyVar.t);
 /* [retail(~from, ~onto)] maps a ctx whose entries end in the list FROM
    (physically: a ctx some analysis consed onto it) to the same ctx with
    that tail swapped for ONTO, and anything else to None. It is for
@@ -68,7 +85,10 @@ let retail: (~from: list(entry), ~onto: list(entry), t) => option(t);
 let is_alias: (t, TyVar.t) => bool;
 let is_abstract: (t, TyVar.t) => bool;
 let lookup_alias: (t, TyVar.t) => option(TermBase.Typ.t);
-let add_ctrs: (t, TyVar.t, TermBase.Typ.sum_map) => t;
+/* ctx extended with the constructors of alias NAME, whose parameters (one
+   list per curried group) quantify each constructor's schema. */
+let add_ctrs_with_params:
+  (t, TyVar.t, list(list(TermBase.TPat.t)), TermBase.Typ.sum_map) => t;
 let set_use_mode: (t, option(Operators.mode)) => t;
 let subtract_prefix: (t, t) => option(t);
 let added_bindings: (t, t) => t;

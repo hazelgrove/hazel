@@ -30,12 +30,12 @@ let tests = (
       () => {
         parse_and_evaluate_test(
           ~ignore_constructor_types=true,
-          "Some(a=1, ?=2) == Some(a=3, ?=2)",
+          "Some((a=1, ?=2) : (a=Int, b=Int)) == Some((a=3, ?=2) : (a=Int, b=Int))",
           "type T = + Some((a=Int, b=Int)) in Some((a=1, ?=2)) == Some((a=3, ?=2))",
         );
         parse_and_evaluate_test(
           ~ignore_constructor_types=true,
-          "Some(?=2, a=1) == Some(?=2, a=3)",
+          "Some((?=2, a=1) : (b=Int, a=Int)) == Some((?=2, a=3) : (b=Int, a=Int))",
           "type T = + Some((b=Int, a=Int)) in Some((?=2, a=1)) == Some((?=2, a=3))",
         );
       },
@@ -149,7 +149,7 @@ let tests = (
         evaluation_test(
           "Indet Variables in sum constructors",
           ~ignore_constructor_types=true,
-          parse_exp("C(x) == C(x)"),
+          parse_exp("C(x : Int) == C(x : Int)"),
           elaborate(parse_exp("type T = +C(Int) in C(x) == C(x)")),
         );
       },
