@@ -90,12 +90,7 @@ module View = {
     };
     [
       Node.div(
-        ~attrs=[
-          Attr.classes([
-            "code",
-            "line-numbers",
-          ]),
-        ],
+        ~attrs=[Attr.classes(["code", "line-numbers"])],
         [
           Node.span(
             ~attrs=[Attr.classes(["code-text", "line-numbers-text"])],
