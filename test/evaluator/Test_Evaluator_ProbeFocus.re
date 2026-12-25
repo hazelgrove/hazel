@@ -396,7 +396,7 @@ let cell_calculate =
       Some(
         request => {
           queued := [request, ...queued^];
-          0;
+          Web.WorkerClient.new_request_id();
         },
       ),
     ~stitch=Fn.id,

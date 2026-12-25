@@ -10,6 +10,8 @@ open Test_Undo;
 type page = {
   mutable model: CrashHandling.Model.t,
   scheduled: Queue.t(Page.Update.t),
+  /* the page gets what the worker has posted, and applies nothing yet */
+  receive: unit => unit,
 };
 let history = (page: page): History.Model.t => page.model.model.current;
 
@@ -55,7 +57,15 @@ let act = (page, action) => {
 };
 
 /* The statics debounce fires. */
-let refresh = page => act(page, Editors(Scratch(RefreshStatics)));
+let refresh_statics = (page): Page.Update.t =>
+  switch (history(page).current.editors) {
+  | Exercises(_) => Editors(Exercises(Exercise(RefreshStatics)))
+  | Scratch(_)
+  | Documentation(_)
+  | Tutorial(_)
+  | Config(_) => Editors(Scratch(RefreshStatics))
+  };
+let refresh = page => act(page, refresh_statics(page));
 
 /* f gets the page, a way to run some slices and hand the page what they post,
  * and one to run all that are left. */
@@ -74,6 +84,7 @@ let with_page = f =>
             },
           },
           scheduled: Queue.create(),
+          receive,
         };
         let run = n => {
           for (_ in 1 to n) {
@@ -101,6 +112,55 @@ let with_page = f =>
       }),
     (),
   );
+
+/* The cells of the open slide or exercise, by the worker's keys. */
+let cells = (page: page): list((string, CellEditor.Model.t)) => {
+  let derivation = (m: DerivationExerciseMode.Model.t) => {
+    let cells = ref([]);
+    DerivationExercise.map_stitched(
+      (pos, cell) =>
+        cells :=
+          [(DerivationExercise.key_for_statics(pos), cell), ...cells^],
+      m.cells,
+    )
+    |> ignore;
+    cells^;
+  };
+  switch (history(page).current.editors) {
+  | Scratch(m)
+  | Documentation(m) =>
+    switch (List.nth_exn(m.scratchpads, m.current).kind) {
+    | Code({ editor, _ }) => [("", editor)]
+    | Drv(m) => derivation(m)
+    }
+  | Exercises(m) =>
+    switch (ExercisesMode.Model.get_current(m)) {
+    | Code(m) =>
+      let cells = ref([]);
+      CodeExercise.map_stitched(
+        (pos, cell) =>
+          cells := [(CodeExercise.key_for_statics(pos), cell), ...cells^],
+        m.cells,
+      )
+      |> ignore;
+      cells^;
+    | Derivation(m) => derivation(m)
+    | Theorem({ cells: { prelude, lemmas, theorem }, _ }) => [
+        ("prelude", prelude),
+        ("lemmas", lemmas),
+        ("theorem", theorem),
+      ]
+    }
+  | Tutorial(m) =>
+    let { user_impl, hidden_tests }: Tutorial.stitched(CellEditor.Model.t) =
+      TutorialsMode.Model.get_current(m).cells;
+    [
+      (Tutorial.key_for_statics(YourImpl), user_impl),
+      (Tutorial.key_for_statics(HiddenTests), hidden_tests),
+    ];
+  | Config(m) => [("", snd(ConfigurationMode.Model.get_current_config(m)))]
+  };
+};
 
 let cell = (page: page): CellEditor.Model.t =>
   switch (history(page).current.editors) {
@@ -132,6 +192,178 @@ let check_shown = (msg, expected, page) =>
 
 let type_ = (page, text) =>
   String.iter(text, ~f=c => act(page, insert(String.of_char(c))));
+
+/* What a user and the worker do, in any order. The page applies an answer only
+ * at an `Apply`, so that one can wait while the user undoes. */
+type step =
+  | Digit(int)
+  | Refresh /* the statics debounce fires */
+  | Slice /* the worker runs one */
+  | Receive /* the page gets what the worker has posted */
+  | Apply /* the page applies the first action that waits */
+  | Undo
+  | Redo
+  | Pin
+  | Evaluation /* turned on or off */
+  | Slide(int)
+  | New_slide
+  | Mode(EditorMode.t)
+  | Finish;
+
+let show_step =
+  fun
+  | Digit(n) => Printf.sprintf("Digit(%d)", n)
+  | Refresh => "Refresh"
+  | Slice => "Slice"
+  | Receive => "Receive"
+  | Apply => "Apply"
+  | Undo => "Undo"
+  | Redo => "Redo"
+  | Pin => "Pin"
+  | Evaluation => "Evaluation"
+  | Slide(n) => Printf.sprintf("Slide(%d)", n)
+  | New_slide => "New_slide"
+  | Mode(mode) => Printf.sprintf("Mode(%s)", EditorMode.show(mode))
+  | Finish => "Finish";
+
+/* The digits typed go to a number at the end, which is the program's value. */
+let programs = [
+  "",
+  "let f(n) = n * 2 in f(3); ",
+  /* The worker takes several slices for it. */
+  "let fib(n) = if n < 2 then n else fib(n - 1) + fib(n - 2) in fib(9); ",
+  "test 1 == 1 end; ",
+];
+
+let sessions = {
+  open QCheck.Gen;
+  let step =
+    oneof_weighted([
+      (6, map(n => Digit(n), int_range(1, 9))),
+      (6, return(Refresh)),
+      (5, return(Slice)),
+      (5, return(Receive)),
+      (5, return(Apply)),
+      (6, return(Undo)),
+      (3, return(Redo)),
+      (1, return(Pin)),
+      (1, return(Evaluation)),
+      (1, map(n => Slide(n), int_bound(2))),
+      (1, return(New_slide)),
+      (1, map(m => Mode(m), oneof_list([EditorMode.Scratch, Exercises]))),
+      (2, return(Finish)),
+    ]);
+  QCheck.make(
+    ~print=
+      ((program, steps)) =>
+        Printf.sprintf(
+          "%S, then %s",
+          program,
+          String.concat(~sep=", ", List.map(steps, ~f=show_step)),
+        ),
+    ~shrink=
+      ((program, steps), yield) =>
+        QCheck.Shrink.list(steps, steps => yield((program, steps))),
+    pair(oneof_list(programs), list_size(int_range(5, 30), step)),
+  );
+};
+
+/* A cell never shows the value of another program than its own, and once
+ * everything has run it shows a value. */
+let check_cells = (page, ~settled) => {
+  let evaluates = history(page).current.globals.settings.core.dynamics;
+  List.iter(
+    cells(page),
+    ~f=((key, { editor, result, _ }: CellEditor.Model.t)) => {
+      let { elaborated, info_map, targets, outdated, _ }: Haz3lcore.CachedStatics.t =
+        editor.statics;
+      switch (EvalResult.Model.get_value(result)) {
+      /* the statics' debounce holds back the run as well */
+      | Some(_) when outdated => ()
+      | Some(_) when !evaluates =>
+        fail(key ++ " has a value, but evaluation is off")
+      | Some(value) =>
+        let own =
+          WorkerServer.evaluate_sync({
+            expr: elaborated,
+            eval_info_map:
+              Language.EvalInfo.of_info_map(
+                ~probe_all=false,
+                ~targets,
+                info_map,
+              ),
+            prev: Language.IncrEval.empty,
+          });
+        switch (own) {
+        | Ok((own, _)) when Language.Exp.fast_equal(value, own) => ()
+        | Ok(_)
+        | Error(_) => fail(key ++ " has the value of another program")
+        };
+      | None =>
+        if (settled && evaluates) {
+          fail(key ++ " waits for ever");
+        }
+      };
+    },
+  );
+};
+
+let ends_with_its_own_result = ((program, steps)) => {
+  with_page((page, ~run as _, ~finish) => {
+    let apply_next = () =>
+      Option.iter(Queue.dequeue(page.scheduled), ~f=apply_one(page));
+    /* An answer can have a cell ask again: see that all is said. */
+    let rec finish_all = () => {
+      finish();
+      if (Test_WorkerServer.Loop.queued^ > 0) {
+        finish_all();
+      };
+    };
+    let settle_all = () => {
+      refresh(page);
+      finish_all();
+      check_cells(page, ~settled=true);
+    };
+    let take =
+      fun
+      | Digit(n) => apply_one(page, insert(Int.to_string(n)))
+      | Refresh => apply_one(page, refresh_statics(page))
+      | Slice =>
+        if (Test_WorkerServer.Loop.queued^ > 0) {
+          Test_WorkerServer.Loop.run_slice();
+        }
+      | Receive => page.receive()
+      | Apply => apply_next()
+      | Undo => apply_one(page, undo)
+      | Redo => apply_one(page, redo)
+      | Pin => apply_one(page, pin)
+      | Evaluation => apply_one(page, Globals(Set(Dynamics)))
+      | Slide(n) =>
+        switch (history(page).current.editors) {
+        | Scratch({ scratchpads, _ }) when n < List.length(scratchpads) =>
+          apply_one(page, Editors(Scratch(SwitchSlide(n))))
+        | Scratch(_)
+        | Documentation(_)
+        | Tutorial(_)
+        | Exercises(_)
+        | Config(_) => ()
+        }
+      | New_slide => apply_one(page, Editors(Scratch(AddSlide)))
+      | Mode(mode) => apply_one(page, Editors(SwitchMode(mode)))
+      | Finish => settle_all();
+    act(page, Globals(ActiveEditor(Paste(program))));
+    type_(page, "1");
+    List.iter(
+      steps,
+      ~f=step => {
+        take(step);
+        check_cells(page, ~settled=false);
+      },
+    );
+    settle_all();
+  });
+  true;
+};
 
 let tests = (
   "Undo during a run",
@@ -375,70 +607,88 @@ let tests = (
         );
       })
     ),
-    /* Deleting a mutant whose key is in flight must cancel the old request so
-       WorkerClient.supersede does not carry the deleted mutant into the next
-       batch. */
+    /* Else the page would wait for the old cells' programs too. */
     test_case(
-      "Deleting a running mutant does not carry its key into the next request",
+      "Cells that go for good are not evaluated on",
       `Quick,
-      () =>
-      with_page((page, ~run, ~finish) => {
-        act(page, Globals(Set(InstructorMode)));
-        act(page, Editors(SwitchMode(Exercises)));
-        finish();
-        act(
-          page,
+      () => {
+        let exercise = (a): list(Page.Update.t) => [
+          Globals(Set(InstructorMode)),
+          Editors(SwitchMode(Exercises)),
           Editors(Exercises(Exercise(Instructor(AddBuggyImplementation)))),
-        );
-        run(1);
-        let keys_before =
-          switch (WorkerClient.latest_request^) {
-          | Some({ request: { batch, _ }, _ }) => List.map(batch, ~f=fst)
-          | None => fail("expected in-flight request after add mutant")
-          };
-        let n_mutants =
-          switch (history(page).current.editors) {
-          | Exercises(m) =>
-            switch (ExercisesMode.Model.get_current(m)) {
-            | Code(ex) => List.length(ex.cells.hidden_bugs)
-            | Derivation(_)
-            | Theorem(_) => fail("not a code exercise")
-            }
-          | Scratch(_)
-          | Documentation(_)
-          | Tutorial(_)
-          | Config(_) => fail("not in Exercises mode")
-          };
-        let last_key =
-          CodeExercise.key_for_statics(HiddenBugs(n_mutants - 1));
-        check(
-          bool,
-          "added mutant is in flight",
-          true,
-          List.mem(keys_before, last_key, ~equal=String.equal),
-        );
-        act(
-          page,
-          Editors(
-            Exercises(
-              Exercise(
-                Instructor(DeleteBuggyImplementation(n_mutants - 1)),
+          ...a,
+        ];
+        let map_drv = (f): Page.Update.t =>
+          Editors(Scratch(DrvAction(MapEditor(f))));
+        let derivation: list(Page.Update.t) = [
+          Editors(Scratch(AddDrvSlide)),
+          map_drv(DerivationExercise.add_abbr(~index=0)),
+        ];
+        let import = import_json(Settings.Model.init);
+        List.iter(
+          [
+            (
+              "a mutant deleted",
+              exercise([]),
+              Page.Update.Editors(
+                Exercises(
+                  Exercise(Instructor(DeleteBuggyImplementation(0))),
+                ),
               ),
             ),
-          ),
+            (
+              "an exercise reset",
+              exercise([]),
+              Editors(Exercises(ResetExercise)),
+            ),
+            (
+              "a tree deleted",
+              derivation,
+              map_drv(DerivationExercise.del_premise(~pos=Trees(0, Value))),
+            ),
+            (
+              "a derivation reset",
+              derivation,
+              Editors(Scratch(ResetCurrent)),
+            ),
+            (
+              "an import",
+              derivation,
+              Globals(FinishImportAll(Some(import))),
+            ),
+            (
+              "a log's import",
+              exercise([]),
+              Globals(Log(FinishImport(Some(import)))),
+            ),
+          ],
+          ~f=((what, before, action)) =>
+          with_page((page, ~run as _, ~finish as _) => {
+            List.iter(before, ~f=act(page));
+            let in_flight = () =>
+              switch (WorkerClient.latest_request^) {
+              | None => []
+              | Some({ request: { batch, _ }, _ }) =>
+                List.map(batch, ~f=fst)
+              };
+            let gone = keys => {
+              let here = List.map(cells(page), ~f=fst);
+              List.filter(keys, ~f=k =>
+                !List.mem(here, k, ~equal=String.equal)
+              );
+            };
+            let ran = in_flight();
+            act(page, action);
+            check(
+              bool,
+              what ++ " while it runs",
+              false,
+              List.is_empty(gone(ran)),
+            );
+            check(list(string), what, [], gone(in_flight()));
+          })
         );
-        let keys_after =
-          switch (WorkerClient.latest_request^) {
-          | Some({ request: { batch, _ }, _ }) => List.map(batch, ~f=fst)
-          | None => []
-          };
-        check(
-          bool,
-          "deleted mutant key is no longer in flight",
-          false,
-          List.mem(keys_after, last_key, ~equal=String.equal),
-        );
-      })
+      },
     ),
     /* Restoring a last_known_good snapshot captured while a run was pending
        must cancel the worker so the restored cell re-asks instead of staying
@@ -484,5 +734,12 @@ let tests = (
         check_shown("restored", ("1", "1"), page);
       })
     ),
-  ],
+  ]
+  @ QuickAndSlow.law(
+      ~quick=25,
+      ~count=500,
+      "However runs are overtaken and undone, a cell gets its own result",
+      sessions,
+      ends_with_its_own_result,
+    ),
 );

@@ -144,12 +144,9 @@ let fail_latest = latest => {
   latest.callbacks.on_timeout(latest.request.batch);
 };
 
-/* Drop the in-flight request without invoking timeout/result callbacks.
- * Used when another state comes to the page (slide/exercise switch, undo,
- * redo). A cell that still waits for an earlier request then asks again
- * (EvalResult). The worker may still finish the abandoned request; client-side
- * with_latest ignores its messages. A subsequent request() posts Evaluate and
- * the server abandons stale slices. */
+/* Drop the in-flight request without invoking timeout/result callbacks. The
+ * worker may still finish it; client-side with_latest ignores its messages. A
+ * subsequent request() posts Evaluate and the server abandons stale slices. */
 let cancel = (): unit => {
   clear_timeouts();
   latest_request := None;

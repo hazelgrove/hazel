@@ -217,7 +217,7 @@ let tests = (
               Some(
                 r => {
                   requests := [r, ...requests^];
-                  0;
+                  WorkerClient.new_request_id();
                 },
               ),
             ~stitch=x => x,

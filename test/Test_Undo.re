@@ -265,7 +265,7 @@ let import_json = (settings: Settings.t): string => {
         exercise_data: [],
       })
       |> Sexplib.Sexp.to_string,
-    log: "",
+    log: "()",
   };
   data |> Export.yojson_of_all |> Yojson.Safe.to_string;
 };
@@ -1306,6 +1306,22 @@ let tests = (
         let stale = in_flight().request_id;
         let after = reply(step(reset, undo), stale, v1);
         check_bindings("late reply ignored", v0, after);
+        /* and one that the page had received, but not yet applied */
+        let answer: EvalResult.Update.t =
+          Answer(
+            stale,
+            UpdateResult(
+              ResultOk({
+                result: v1,
+                state: Language.EvaluatorState.empty,
+              }),
+            ),
+          );
+        step(
+          after,
+          Editors(Configuration(CellAction(ResultAction(answer)))),
+        )
+        |> check_bindings("waiting answer ignored", v0);
         check(int, "redo remains available", 1, redo_len(after));
         let redone = step(after, redo);
         let fresh = in_flight().request_id;

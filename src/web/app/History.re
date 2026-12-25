@@ -110,9 +110,6 @@ module Update = {
       print_endline(undo ? "Cannot undo" : "Cannot redo");
       model |> Updated.raise_invalid_action;
     | [{ model: entry, _ } as x, ...rest] =>
-      /* An evaluation in flight is for the state being left, and its reply
-         would land on the restored one. If the restored state's own result is
-         still pending, EvalResult.calculate requests it again. */
       WorkerClient.cancel();
       Haz3lcore.FocusEffect.restore(entry.focus);
       let current = keep_environment(~from=model.current, entry.state);
