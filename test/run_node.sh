@@ -199,6 +199,9 @@ for ((i = 0; i < SHARDS; i++)); do
   fi
 done
 
+# What the laws of the slow run say of their cases (QuickAndSlow.re)
+grep -h '^Law: ' "$SHARD_DIR"/*.log | sort
+
 for i in "${failed[@]}"; do
   echo
   echo "===== shard $i/$SHARDS ====="

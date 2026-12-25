@@ -7,7 +7,6 @@ type options = {
   quotations: bool,
   own_label: bool,
   module_types: bool,
-  bare_scrutinees: bool,
   size: int,
 };
 let running = {
@@ -16,7 +15,6 @@ let running = {
   quotations: true,
   own_label: true,
   module_types: true,
-  bare_scrutinees: true,
   size: 5,
 };
 
@@ -40,22 +38,26 @@ type ty =
   /* a quoted expression of the derivation language */
   | Quoted;
 
-let rec show = (t: ty): string =>
-  switch (t) {
-  | Int => "Int"
-  | String => "String"
-  | Bool => "Bool"
-  | Param => "a"
-  | Quoted => "ALFAExp"
-  | Sum(name, _) => name
-  | Numeral => "R"
-  | List(t) => "[" ++ show(t) ++ "]"
-  | Pair(t1, t2) => "(" ++ show(t1) ++ ", " ++ show(t2) ++ ")"
-  | Arrow(t1, t2) => "(" ++ show(t1) ++ " -> " ++ show(t2) ++ ")"
-  | Labeled(fields) =>
+/* `name` can give a name for a type, or for a part of one. */
+let rec show = (~name=_ => None, t: ty): string => {
+  let show = show(~name);
+  switch (name(t), t) {
+  | (Some(name), _) => name
+  | (None, Int) => "Int"
+  | (None, String) => "String"
+  | (None, Bool) => "Bool"
+  | (None, Param) => "a"
+  | (None, Quoted) => "ALFAExp"
+  | (None, Sum(name, _)) => name
+  | (None, Numeral) => "R"
+  | (None, List(t)) => "[" ++ show(t) ++ "]"
+  | (None, Pair(t1, t2)) => "(" ++ show(t1) ++ ", " ++ show(t2) ++ ")"
+  | (None, Arrow(t1, t2)) => "(" ++ show(t1) ++ " -> " ++ show(t2) ++ ")"
+  | (None, Labeled(fields)) =>
     let field = ((label, t)) => label ++ "=" ++ show(t);
     "(" ++ String.concat(~sep=", ", List.map(fields, ~f=field)) ++ ")";
   };
+};
 
 let rec instantiate = (arg: ty, t: ty): ty =>
   switch (t) {
@@ -334,30 +336,26 @@ let rec gen_ty = (scope, fuel, st): ty =>
     };
   };
 
-/* `t` as an annotation: left open, or through an alias, sometimes. Only a
-   variable that has the type of derivation terms by its own name can be
-   quoted. */
-let written = (scope, t: ty, st): string =>
-  switch (List.filter(aliases(scope), ~f=((_, t')) => Poly.equal(t, t'))) {
-  | _ when Poly.equal(t, Quoted) => show(t)
-  | _ when percent(10, st) => "?"
-  | [_, ..._] as aliases when percent(60, st) => fst(pick(aliases, st))
-  | _ => show(t)
-  };
-
-/* What a new alias of `t` stands for: `t`, or another alias of it */
-let gen_aliased = (scope, t: ty, st): string => {
-  let is_same = ((_, t')) => Poly.equal(t, t') && !Poly.equal(t, Quoted);
-  switch (List.filter(aliases(scope), ~f=is_same)) {
-  | [_, ..._] as aliases when percent(60, st) => fst(pick(aliases, st))
-  | _ => show(t)
-  };
+/* `t` with an alias for it, or for parts of it, sometimes */
+let named = (scope, t: ty, st): string => {
+  let name = t =>
+    switch (List.filter(aliases(scope), ~f=((_, t')) => Poly.equal(t, t'))) {
+    | [_, ..._] as aliases when percent(60, st) =>
+      Some(fst(pick(aliases, st)))
+    | _ => None
+    };
+  show(~name, t);
 };
+
+/* `t` as an annotation: left open sometimes */
+let written = (scope, t: ty, st): string =>
+  percent(10, st) ? "?" : named(scope, t, st);
+
 /* An alias of `t` and the scope after it. It does not see an outer alias of
    its own name: `type T = T` is a recursive type. */
 let gen_alias = (scope, t: ty, st): (scope, string) => {
   let alias = alias_name(scope, st);
-  let definition = gen_aliased(hide([alias], scope), t, st);
+  let definition = named(hide([alias], scope), t, st);
   (
     add_alias(scope, alias, t),
     Printf.sprintf("type %s = %s", alias, definition),
@@ -477,16 +475,7 @@ let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
         List.map(gen_arms(scope, t1, st), ~f=((pattern, scope)) =>
           Printf.sprintf("\n| %s => %s", pattern, exp(~scope, t))
         );
-      let (before, scrutinee) =
-        scope.options.bare_scrutinees
-          ? ("", exp(t1))
-          : ("let scrutinee = " ++ exp(t1) ++ " in ", "scrutinee");
-      Printf.sprintf(
-        "(%scase %s%s end)",
-        before,
-        scrutinee,
-        String.concat(arms),
-      );
+      Printf.sprintf("(case %s%s end)", exp(t1), String.concat(arms));
     };
   };
 }
@@ -941,15 +930,7 @@ and gen_module_definition = (scope, fuel, st) => {
   switch (pick([`Type, `Thrown_away, `Definitions], st)) {
   | `Type =>
     let value = gen_exp(scope, t, 1, st);
-    /* Not that of derivation terms: see `written` */
-    let without_quoted = {
-      ...scope,
-      options: {
-        ...scope.options,
-        quotations: false,
-      },
-    };
-    let t2 = gen_ty(without_quoted, QCheck.Gen.int_range(0, 1, st), st);
+    let t2 = gen_ty(scope, QCheck.Gen.int_range(0, 1, st), st);
     let scope = after(scope, []);
     let scope =
       percent(20, st) ? add_vars(scope, [(m ++ "." ++ member, t)]) : scope;
@@ -1098,7 +1079,8 @@ and gen_definitions = (scope, max, fuel, st): (scope, list(string)) =>
      )
   |> (((scope, definitions)) => (scope, List.concat(definitions)));
 
-let gen = (options: options, st): string => {
+/* The types that a program declares first: sums and aliases */
+let gen_types = (options: options, st): (scope, list(string)) => {
   let scope = {
     options,
     sums: [],
@@ -1150,6 +1132,14 @@ let gen = (options: options, st): string => {
     |> List.fold_map(~init=scope, ~f=(scope, _) =>
          gen_alias(scope, gen_ty(scope, 1, st), st)
        );
+  (scope, List.map(sums, ~f=declare_sum) @ aliases);
+};
+
+let written_out = definitions =>
+  String.concat(List.map(definitions, ~f=d => d ++ " in\n"));
+
+let gen = (options: options, st): string => {
+  let (scope, types) = gen_types(options, st);
   let fuel = min(options.size, 3);
   let (scope, definitions) = gen_definitions(scope, options.size, fuel, st);
   let shown =
@@ -1165,21 +1155,66 @@ let gen = (options: options, st): string => {
       | _ => []
       }
     );
-  List.map(sums, ~f=declare_sum)
-  @ aliases
-  @ definitions
-  |> List.map(~f=definition => definition ++ " in\n")
-  |> String.concat
   /* The result shows an expression, and all that was defined. */
-  |> (
-    definitions =>
-      definitions ++ "(" ++ String.concat(~sep=", ", shown) ++ ")"
+  written_out(types @ definitions)
+  ++ "("
+  ++ String.concat(~sep=", ", shown)
+  ++ ")";
+};
+
+type typed = {
+  types: string,
+  typ: string,
+  value: string,
+  other: string,
+};
+/* Whether a cast of a value of type `t` to `t` can stay around it: that of a
+   function does, and one with a label that is a hole */
+let rec keeps_cast = (t: ty): bool =>
+  mentions(
+    fun
+    | Arrow(_) => true
+    | Labeled(fields) =>
+      List.exists(fields, ~f=((label, _)) => String.equal(label, "?"))
+    | Sum(_, constructors) =>
+      List.exists(constructors, ~f=((_, t)) =>
+        Option.exists(t, ~f=keeps_cast)
+      )
+    /* `mentions` looks inside the others. */
+    | _ => false,
+    t,
   );
+let rec gen_typed = (options: options, st): typed => {
+  let (scope, types) = gen_types(options, st);
+  /* A part often has an alias, and so has all of it. */
+  let (scope, inner) = gen_alias(scope, gen_ty(scope, 1, st), st);
+  let part = snd(pick(aliases(scope), st));
+  keeps_cast(part)
+    ? gen_typed(options, st) : gen_two(scope, part, types @ [inner], st);
+}
+and gen_two = (scope, part, types, st) => {
+  let t =
+    pick(
+      [
+        part,
+        List(part),
+        Pair(part, Int),
+        Labeled([("a", part), ("b", Int)]),
+      ],
+      st,
+    );
+  let (scope, outer) = gen_alias(scope, t, st);
+  {
+    types: written_out(types @ [outer]),
+    typ: named(scope, t, st),
+    value: gen_exp(scope, t, 1, st),
+    other: gen_exp(scope, t, 1, st),
+  };
 };
 
 /* The fast parser has no derivation terms and no names with $, and the other
    parser is slow. So for the fast one a quotation is written as a call, which
-   here becomes the quotation, and $ is written d. */
+   here becomes the quotation, and $ is written d, which starts no other name. */
 let without_quotations = (src: string): string =>
   src
   |> Str.global_replace(
@@ -1188,15 +1223,30 @@ let without_quotations = (src: string): string =>
      )
   |> String.tr(~target='$', ~replacement='d');
 let with_quotations = (exp: Exp.t): Exp.t => {
+  let named = (x: Var.t): Var.t =>
+    switch (String.chop_prefix(x, ~prefix="d")) {
+    | Some(rest) => "$" ++ rest
+    | None => x
+    };
   let operand = (e: Exp.t): Drv.Exp.t =>
     switch (e.term) {
-    | Var(x) => IdTagged.fresh(Quote(x): Drv.Exp.term)
+    | Var(x) => IdTagged.fresh(Quote(named(x)): Drv.Exp.term)
     | Atom(Int(n)) => IdTagged.fresh(NumLit(n): Drv.Exp.term)
     /* gen_exp writes only these two, so any other form means that a
        quotation was not read as meant. */
     | _ => failwith("not an operand of a quotation: " ++ Exp.show(e))
     };
   Exp.map_term(
+    ~f_pat=
+      (continue, p) =>
+        switch (p.term) {
+        | Var(x) => {
+            ...p,
+            term: Var(named(x)),
+          }
+        /* No other form of a pattern is a name. */
+        | _ => continue(p)
+        },
     ~f_typ=
       (continue, t) =>
         switch (t.term) {
@@ -1222,6 +1272,10 @@ let with_quotations = (exp: Exp.t): Exp.t => {
             term: DrvQuote(Exp(IdTagged.fresh(sum)), Exp),
           };
         | Var("of_alfa_exp") => failwith("a quotation not read as a call")
+        | Var(x) => {
+            ...e,
+            term: Var(named(x)),
+          }
         /* Only this call stands for something else, whatever forms there
            are. */
         | _ => continue(e)

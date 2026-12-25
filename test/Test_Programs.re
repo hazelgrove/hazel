@@ -4,10 +4,12 @@ open Language;
    take for granted: one that is ill typed or does not end would only make them
    compare less. Without the types of modules for the fault below, and without
    members that have the name of a label (see Test_Evaluator_Properties). */
-let promise_law =
+let promise_law = {
+  let long = QuickAndSlow.aim("took more than 20 steps");
   QuickAndSlow.law(
     ~quick=5,
     ~count=500,
+    ~aims=[long],
     "Random programs are well typed and end",
     Programs.arb({
       ...Programs.running,
@@ -29,13 +31,19 @@ let promise_law =
           elab,
         )
       ) {
-      | LimitedCompleted(_) => true
+      | LimitedCompleted((_, { step_count, _ })) =>
+        if (step_count > 20) {
+          QuickAndSlow.reach(long);
+        };
+        true;
       | StepLimitExceeded => Alcotest.fail("the program does not end")
       };
     },
   );
+};
 
-/* N.T is String, but the "s" is taken to be of the inner module's T. */
+/* N.T is String, but the "s" is taken to be of the inner module's T. Repaired
+   by the new modules. */
 let is_type_of_outer_module = () => {
   let (info_map, _) =
     AtOnce.exp(

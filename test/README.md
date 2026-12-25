@@ -198,7 +198,9 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   typing it. `Parser.to_term` types it one character after another, which is
   quadratic, and often most of a test's time.
 - `QuickAndSlow.law` tries a law on a few random cases in the quick run and on
-  all in the slow one.
+  all in the slow one. The full run ends with a line for each: how many cases it
+  tried, and how many reached what the law is about (its `aims`). Look at it
+  when you change a generator.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
 
 ## Performance Budgets

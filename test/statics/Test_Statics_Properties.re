@@ -80,19 +80,21 @@ let elab_type_of =
    of the two says `?` for a part that the other knows:
    - `module M = { type T = Int } in (1 : M.T)`: `?`, as M is gone, and Int
    - `{ let f : Int -> [Int] = fun x -> [] }`: `[Int]` and `[?]`
-   - `let f = fun x -> f in f`: `? -> ?` and `?` */
-let check_elaboration_preserves_type = (exp: Language.Exp.t): unit =>
+   - `let f = fun x -> f in f`: `? -> ?` and `?`
+
+   Gives whether there were two types to compare. */
+let check_elaboration_preserves_type = (exp: Language.Exp.t): bool =>
   switch (safe_statics(exp)) {
-  | `Skip => ()
+  | `Skip => false
   | `Ok(m_user, elab) =>
     switch (elab_type_of(m_user, exp)) {
-    | None => ()
+    | None => false
     | Some(user_ty) =>
       switch (safe_statics(elab)) {
-      | `Skip => ()
+      | `Skip => false
       | `Ok(m_elab, _) =>
         switch (elab_type_of(m_elab, elab)) {
-        | None => ()
+        | None => false
         | Some(elab_ty) =>
           if (!Typ.is_consistent(Ctx.empty, user_ty, elab_ty)) {
             Alcotest.failf(
@@ -100,23 +102,29 @@ let check_elaboration_preserves_type = (exp: Language.Exp.t): unit =>
               QCheck_Util.show_core_typ(user_ty),
               QCheck_Util.show_core_typ(elab_ty),
             );
-          }
+          };
+          true;
         }
       }
     }
   };
 
-let elaboration_law = (~quick, ~count, name, programs) =>
+let elaboration_law = (~quick, ~count, name, programs) => {
+  let compared = QuickAndSlow.aim("compared");
   QuickAndSlow.law(
     ~quick,
     ~count,
+    ~aims=[compared],
     "Elaboration preserves type: " ++ name,
     programs,
     exp => {
-      check_elaboration_preserves_type(exp);
+      if (check_elaboration_preserves_type(exp)) {
+        QuickAndSlow.reach(compared);
+      };
       true;
     },
   );
+};
 
 let elaboration_laws =
   /* Without what Test_Evaluator_Properties has as a known fault */

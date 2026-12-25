@@ -122,6 +122,10 @@ let run = suites => {
         Stdlib.print_endline("  " ++ command)
       );
     };
+    if (!List.is_empty(QuickAndSlow.reports^)) {
+      Stdlib.print_newline();
+      List.iter(List.rev(QuickAndSlow.reports^), ~f=Stdlib.print_endline);
+    };
     Bisect.Runtime.write_coverage_data();
 
     /* As when ALCOTEST_TAGS disables every test. One shard may hold no case, or

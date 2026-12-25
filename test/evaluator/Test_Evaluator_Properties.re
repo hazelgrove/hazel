@@ -65,10 +65,18 @@ let testable_ignoring_ascriptions =
     Equality.ignoring_ascriptions.exp,
   );
 
+type stepped = {
+  evaluated: Exp.t,
+  /* None if the stepper took too many steps */
+  stepped: option(Exp.t),
+  /* that the evaluator took */
+  step_count: int,
+};
+
 /* The results of the evaluator and of the stepper, if the evaluator needs at
    most `max_steps`: the stepper takes far longer for each. */
 let evaluated_and_stepped =
-    (~max_steps, uexp: Exp.t): option((Exp.t, Exp.t)) => {
+    (~max_steps, ~choose=?, uexp: Exp.t): option(stepped) => {
   let elab = elaborate(uexp);
   /* The evaluator's limit is of its bounces, many for each step. */
   let step_limit = 100 * max_steps;
@@ -81,98 +89,170 @@ let evaluated_and_stepped =
        times as many. */
     let program = Substitution.in_exp(Builtins.env_init, elab);
     let step_limit = 10 * max_steps;
-    switch (full_small_step_reduction(~step_limit, program)) {
-    | LimitedCompleted((stepped, _)) => Some((evaluated, stepped))
-    | StepLimitExceeded => failf("the stepper took over %d steps", step_limit)
-    };
+    let stepped =
+      switch (full_small_step_reduction(~step_limit, ~choose?, program)) {
+      | LimitedCompleted((stepped, _)) => Some(stepped)
+      | StepLimitExceeded => None
+      };
+    Some({
+      evaluated,
+      stepped,
+      step_count,
+    });
   | LimitedCompleted(_)
   | StepLimitExceeded => None
   };
 };
 
+let check_same_result =
+  check(
+    testable_ignoring_ascriptions,
+    "Small step reduction and big step reduction are equal",
+  );
+
 /* The evaluator keeps what variables stand for in environments, the stepper
    puts it in their place: they agree only if every part of a program sees the
    variables that it was written among. */
-let stepper_law = (~quick, ~count, name, programs) =>
+let stepper_law = (~quick, ~count, name, programs) => {
+  let long = QuickAndSlow.aim("took more than 20 steps");
   QuickAndSlow.law(
     ~quick,
     ~count,
+    ~aims=[long],
     "Evaluator and stepper are consistent: " ++ name,
     programs,
     exp => {
-      evaluated_and_stepped(~max_steps=300, exp)
-      |> Option.iter(~f=((evaluated, stepped)) =>
-           check(
-             testable_ignoring_ascriptions,
-             "Small step reduction and big step reduction are equal",
-             stepped,
-             evaluated,
-           )
-         );
+      switch (evaluated_and_stepped(~max_steps=300, exp)) {
+      | Some({ evaluated, stepped: Some(stepped), step_count }) =>
+        if (step_count > 20) {
+          QuickAndSlow.reach(long);
+        };
+        check_same_result(stepped, evaluated);
+      | Some({ stepped: None, _ }) => fail("the stepper took too many steps")
+      | None => ()
+      };
       true;
     },
   );
+};
 
-let stepper_laws =
-  /* About one in 100 shows it where a recursive call sees the variables of its
-     caller (#3182). Without derivation terms and
-     cases on what is not a value yet: see the known faults. */
-  stepper_law(
-    ~quick=5,
-    ~count=600,
-    "programs that run",
+/* The result without the parts that are not evaluated: the bodies of functions
+   and what is left out as long as something is undecided. */
+let evaluated_parts = (result: Exp.t): Exp.t => {
+  let not_run: Exp.t = Exp.fresh(EmptyHole);
+  let f_exp = (continue: Exp.t => Exp.t, e: Exp.t): Exp.t =>
+    switch (e.term) {
+    | Fun(_)
+    | TypFun(_)
+    | FixF(_) => not_run
+    | If(condition, _, _) =>
+      continue({
+        ...e,
+        term: If(condition, not_run, not_run),
+      })
+    | Match(scrutinee, rules) =>
+      continue({
+        ...e,
+        term:
+          Match(scrutinee, List.map(rules, ~f=((p, _)) => (p, not_run))),
+      })
+    | Let(p, definition, _) =>
+      continue({
+        ...e,
+        term: Let(p, definition, not_run),
+      })
+    | BinOp(Bool(_) as op, left, _) =>
+      continue({
+        ...e,
+        term: BinOp(op, left, not_run),
+      })
+    /* The parts of any other form that is left are evaluated. */
+    | _ => continue(e)
+    };
+  Exp.map_term(~f_exp, result);
+};
+
+/* The user can take any of the steps that are offered: also put a definition in
+   the place of its name before it has its value. Then it is evaluated at each
+   use, and one that is in a function's body is not, so the results are compared
+   without these; `stepper_law` compares them. The steps are drawn from `seed`. */
+let any_step_law = (~quick, ~count, name, programs) => {
+  let compared = QuickAndSlow.aim("compared");
+  let other = QuickAndSlow.aim("took a step that is not the first");
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~aims=[compared, other],
+    "Whichever offered step is taken, the result is the evaluator's: " ++ name,
+    QCheck.(
+      pair(programs, make(~print=Print.int, Gen.int_bound(1_000_000)))
+    ),
+    ((exp, seed)) => {
+      let state = Stdlib.Random.State.make([|seed|]);
+      let others = ref(0);
+      let choose = steps =>
+        if (List.is_empty(steps)) {
+          None;
+        } else {
+          let n = Stdlib.Random.State.int(state, List.length(steps));
+          if (n > 0) {
+            incr(others);
+          };
+          List.nth(steps, n);
+        };
+      switch (evaluated_and_stepped(~max_steps=100, ~choose, exp)) {
+      | Some({ evaluated, stepped: Some(stepped), _ }) =>
+        QuickAndSlow.reach(compared);
+        if (others^ > 0) {
+          QuickAndSlow.reach(other);
+        };
+        check_same_result(
+          evaluated_parts(stepped),
+          evaluated_parts(evaluated),
+        );
+      /* What is put in many places before it has its value can take any number
+         of steps. */
+      | Some({ stepped: None, _ })
+      | None => ()
+      };
+      true;
+    },
+  );
+};
+
+let stepper_laws = {
+  let programs =
     Programs.arb({
       ...Programs.running,
       shadows: true,
-      quotations: false,
-      bare_scrutinees: false,
       size: 2,
-    }),
-  )
+    });
   /* Mostly ill typed, and with a name twice in a pattern (#2128) */
-  @ stepper_law(
-      ~quick=100,
-      ~count=10000,
-      "any expressions",
-      QCheck_Util.arb_exp(~minimal_idents=true, 10),
-    );
+  let expressions = QCheck_Util.arb_exp(~minimal_idents=true, 10);
+  /* About one in 100 shows it where a recursive call sees the variables of its
+     caller (#3182). */
+  stepper_law(~quick=5, ~count=600, "programs that run", programs)
+  @ stepper_law(~quick=100, ~count=10000, "any expressions", expressions)
+  @ any_step_law(~quick=5, ~count=600, "programs that run", programs)
+  @ any_step_law(~quick=100, ~count=10000, "any expressions", expressions);
+};
 
 let known_faults = {
-  let result = src =>
-    parse_exp(src)
-    |> evaluated_and_stepped(~max_steps=100)
-    |> Option.value_exn;
-  let equal = Equality.ignoring_ascriptions.exp;
-  let quoting = "in of_alfa_exp $x + 1 end";
+  let gives = (expected, src) =>
+    Equality.ignoring_ascriptions.exp(
+      evaluate(elaborate(parse_exp(src))),
+      parse_exp(expected),
+    );
   [
-    known_fault("the stepper leaves a quoted variable as it is", () => {
-      let (evaluated, stepped) =
-        result("let $x = of_alfa_exp 2 end " ++ quoting);
-      equal(evaluated, stepped);
-    }),
-    known_fault("a variable annotated with ALFAExp cannot be quoted", () => {
-      let (annotated, _) =
-        result("let $x : ALFAExp = of_alfa_exp 2 end " ++ quoting);
-      let (bare, _) = result("let $x = of_alfa_exp 2 end " ++ quoting);
-      equal(annotated, bare);
-    }),
-    known_fault("the stepper matches a case before it has the value", () => {
-      let (evaluated, stepped) = result("case 1 + 1 | x => fun y -> x end");
-      equal(evaluated, stepped);
-    }),
-    /* The member is matched with the field, as if by an annotation. */
+    /* The member is matched with the field, as if by an annotation. Still there
+       with the new modules. */
     known_fault("a member with the name of its value's only field", () =>
-      equal(
-        fst(result("module M = { let a = (a=3) } in M.a.a")),
-        parse_exp("3"),
-      )
+      gives("3", "module M = { let a = (a=3) } in M.a.a")
     ),
-    /* So is a module that is the only member of one of its own name. */
+    /* So is a module that is the only member of one of its own name. Repaired
+       by the new modules. */
     known_fault("a module in a module of the same name", () =>
-      equal(
-        fst(result("module M = { module M = { let a = 1 } } in M.M.a")),
-        parse_exp("1"),
-      )
+      gives("1", "module M = { module M = { let a = 1 } } in M.M.a")
     ),
   ];
 };
@@ -401,115 +481,51 @@ let pattern_equivalence_projection_test =
     )
   });
 
-/* A type to write in a program, and two values of it. `aliases` declares the
-   aliases that `typ` and the values use, innermost first. */
-type aliased = {
-  aliases: string,
-  typ: string,
-  value: string,
-  other: string,
-};
-
-/* `path` keeps the names of the aliases and constructors apart. */
-let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
-  open QCheck.Gen;
-  let part = i => gen_aliased(~path=path ++ Int.to_string(i), depth - 1);
-  let int =
-    map(
-      n =>
-        {
-          aliases: "",
-          typ: "Int",
-          value: Int.to_string(n),
-          other: Int.to_string(n + 1),
-        },
-      int_range(0, 9),
-    );
-  let string =
-    return({
-      aliases: "",
-      typ: "String",
-      value: {|"a"|},
-      other: {|"b"|},
-    });
-  if (depth == 0) {
-    oneof([int, string]);
-  } else {
-    let named = t => {
-      ...t,
-      aliases: t.aliases ++ "type T" ++ path ++ " = " ++ t.typ ++ " in\n",
-      typ: "T" ++ path,
-    };
-    let list =
-      map(
-        t =>
-          {
-            ...t,
-            typ: "[" ++ t.typ ++ "]",
-            value: "[" ++ t.value ++ ", " ++ t.other ++ "]",
-            other: "[" ++ t.other ++ "]",
-          },
-        part(0),
-      );
-    let pair =
-      map2(
-        (t, u) =>
-          {
-            aliases: t.aliases ++ u.aliases,
-            typ: "(" ++ t.typ ++ ", " ++ u.typ ++ ")",
-            value: "(" ++ t.value ++ ", " ++ u.value ++ ")",
-            other: "(" ++ t.other ++ ", " ++ u.other ++ ")",
-          },
-        part(0),
-        part(1),
-      );
-    /* Always named, since that is what puts its constructors in scope. */
-    let sum =
-      map(
-        t =>
-          named({
-            ...t,
-            typ: "A" ++ path ++ " + B" ++ path ++ "(" ++ t.typ ++ ")",
-            value: "B" ++ path ++ "(" ++ t.value ++ ")",
-            other: "A" ++ path,
-          }),
-        part(0),
-      );
-    oneof([sum, map(named, part(0)), map(named, list), pair]);
-  };
-};
-
 /* A branch of unknown type is cast to the type the branches meet at, which
    the program may know by an alias. The cast must do what it does under the
    type the alias stands for, which for a value of that type is nothing: the
    evaluator has no context to look an alias up in, so one left in a cast
    leaves the value stuck behind it. */
-let qcheck_cast_to_alias_test =
-  QCheck.Test.make(
-    ~name="A branch cast to a type alias gives the branch's value",
-    ~count=60,
+let cast_to_alias_law = {
+  let named = QuickAndSlow.aim("with an alias in the type");
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=300,
+    ~aims=[named],
+    "A branch cast to a type alias gives the branch's value",
     QCheck.make(
       ~print=
-        ({ aliases, typ, value, other }) =>
-          aliases ++ value ++ " and " ++ other ++ " : " ++ typ,
-      gen_aliased(~path="", 3),
+        ({ types, typ, value, other }: Programs.typed) =>
+          types ++ value ++ " and " ++ other ++ " : " ++ typ,
+      Programs.gen_typed({
+        ...Programs.running,
+        shadows: true,
+        /* See the known faults. */
+        own_label: false,
+      }),
     ),
-    ({ aliases, typ, value, other }) => {
-      parse_and_evaluate_test(
-        ~ignore_constructor_types=true,
-        value,
-        aliases
-        ++ "let known : "
-        ++ typ
-        ++ " = "
-        ++ other
-        ++ " in\nlet unknown : ? = "
-        ++ value
-        ++ " in\nif true then unknown else known",
+    ({ types, typ, value, other }) => {
+      if (Str.string_match(Str.regexp(".*[TU][0-9]*"), typ, 0)) {
+        QuickAndSlow.reach(named);
+      };
+      let result = src => evaluate(elaborate(Programs.parse(types ++ src)));
+      check(
+        testable_exp(~ignore_constructor_types=true, ()),
+        "the branch's value",
+        result(value),
+        result(
+          Printf.sprintf(
+            "let known : %s = %s in\nlet unknown : ? = %s in\nif true then unknown else known",
+            typ,
+            other,
+            value,
+          ),
+        ),
       );
       true;
     },
   );
+};
 
 // Taking a step should result in a consistent type that is more precise than the original type
 [@warning "-52"]
@@ -606,6 +622,8 @@ let check_incremental_runs =
          it are not run. */
       ~may_diverge=false,
       ~check_entries=true,
+      /* Called after a run that took a result from the cache */
+      ~on_reuse: unit => unit=ignore,
       runs: list((probes, Exp.t)),
     )
     : unit => {
@@ -664,6 +682,9 @@ let check_incremental_runs =
             EvaluatorState.get_probes(state_fresh),
             EvaluatorState.get_probes(state_incr),
           );
+          if (!Id.Map.is_empty(state_incr.incr_eval.reused)) {
+            on_reuse();
+          };
           go(~prev=Some(state_incr.incr_eval), rest);
         | (Some(StepLimitExceeded), Some(StepLimitExceeded))
             when may_diverge =>
@@ -1087,10 +1108,6 @@ let tests = (
     yielding_streaming_current_id_invalid_race_test,
     QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_cast_to_alias_test,
-    ),
     pattern_equivalence_free_variable_test,
     pattern_equivalence_projection_test,
     pattern_equivalence_repeated_label_test,
@@ -1105,6 +1122,7 @@ let tests = (
       }
     }),
   ]
+  @ cast_to_alias_law
   @ stepper_laws
   @ known_faults
   @ literal_edit_tests

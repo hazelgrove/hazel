@@ -41,8 +41,8 @@ let testable_as_shown =
   );
 
 /* Whether the laws compare all ascriptions of a function that is given to
-   another. Not while there is the fault "an argument loses ascriptions when a
-   type before it gets a label", pinned below: the laws would fail at about one
+   another. Not until #2254 repairs the fault "an argument loses ascriptions when
+   a type before it gets a label", pinned below: the laws would fail at about one
    in 3000 programs. Without it they leave out those in the argument of an
    application that is stuck and, as a sample does not tell what its value is
    given to, those of any function in a sample. */
@@ -63,8 +63,8 @@ let rec as_compared = (~in_sample: bool, e: Exp.t): Exp.t => {
 };
 
 /* Whether the laws compare the samples at a module that is put into a labeled
-   entry, for a type that has the label. Not while there is the fault "a probed
-   module that gets a label has a sample too many", pinned below: an edit does
+   entry, for a type that has the label. Not until #3439 repairs the fault "a
+   probed module that gets a label has a sample too many", pinned below: an edit does
    that at about one in 16000 programs. */
 let labeled_modules_sampled = false;
 let samples_except = (exp: Exp.t, elab: Exp.t): Id.Set.t => {
@@ -106,7 +106,8 @@ let samples_except = (exp: Exp.t, elab: Exp.t): Id.Set.t => {
 };
 
 /* As the laws compare, without the known faults */
-let check_runs = (~check_entries=?, ~require_comparison, ~may_diverge, runs) =>
+let check_runs =
+    (~check_entries=?, ~on_reuse=?, ~require_comparison, ~may_diverge, runs) =>
   Test_Evaluator_Properties.check_incremental_runs(
     ~step_limit=100_000,
     ~testable=testable_as_shown,
@@ -117,14 +118,18 @@ let check_runs = (~check_entries=?, ~require_comparison, ~may_diverge, runs) =>
     ~require_comparison,
     ~may_diverge,
     ~check_entries?,
+    ~on_reuse?,
     runs,
   );
 
 let edit_law =
-    (~check_entries=true, ~quick, ~count, ~require_comparison, programs, name) =>
+    (~check_entries=true, ~quick, ~count, ~require_comparison, programs, name) => {
+  let changed = QuickAndSlow.aim("edited");
+  let reused = QuickAndSlow.aim("reused a result");
   QuickAndSlow.law(
     ~quick,
     ~count,
+    ~aims=[changed, reused],
     "Incremental eval agrees with fresh eval after each of a few edits: "
     ++ name,
     QCheck.(
@@ -169,15 +174,26 @@ let edit_law =
         ProgramEdits.probes_of(exp, probing),
         exp,
       );
+      if (List.exists(edited, ~f=e =>
+            !Exp.fast_equal_with_annotations(e, exp)
+          )) {
+        QuickAndSlow.reach(changed);
+      };
+      let has_reused = ref(false);
       check_runs(
         ~check_entries,
+        ~on_reuse=() => has_reused := true,
         ~require_comparison,
         ~may_diverge=true,
         [run(before, exp), ...List.map(edited, ~f=run(after))],
       );
+      if (has_reused^) {
+        QuickAndSlow.reach(reused);
+      };
       true;
     },
   );
+};
 
 /* Where the program has another term at an id than what the user wrote there:
    the tuple that closes a module, and a fixpoint. */
@@ -304,8 +320,8 @@ let is_same_as_fresh = (~probe_all=false, exp, edited): bool => {
 };
 
 /* The type that is edited puts a labeled entry around the module, which was
-   evaluated already: its probe keeps the sample of that and gets another. See
-   `labeled_modules_sampled`. */
+   evaluated already: its probe keeps the sample of that and gets another. #3439
+   does not put the entry there. See `labeled_modules_sampled`. */
 let probed_module_is_labeled = () => {
   let exp = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (a=Int)");
   let other = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (b=(a=Int))");
@@ -313,7 +329,9 @@ let probed_module_is_labeled = () => {
 };
 
 /* The function that is given to the other does not get the ascriptions that it
-   has from scratch, which are of its own type. See `arguments_ascribed`. */
+   has from scratch, which are of its own type: the step that gives it the label
+   leaves the finished argument in place, and the cache answers for it. #2254
+   makes that step one of an application. See `arguments_ascribed`. */
 let argument_loses_ascriptions = () => {
   let program = (argument): Exp.t =>
     Test_Evaluator_Prelude.parse_exp(

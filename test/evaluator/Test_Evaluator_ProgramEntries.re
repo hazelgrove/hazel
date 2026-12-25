@@ -4,17 +4,24 @@ open Haz3lcore;
    statics and evaluator tests are checked where those elaborate them
    (Test_Statics_Prelude, Test_Evaluator_Prelude). */
 
-let random_law = (~quick, ~count, name, programs) =>
+let random_law = (~quick, ~count, name, programs) => {
+  let changed = QuickAndSlow.aim("elaborated to another expression");
   QuickAndSlow.law(
     ~quick,
     ~count,
+    ~aims=[changed],
     "An entry is of the program's expression: " ++ name,
     programs,
     exp => {
       ProgramEntries.check(exp);
+      let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
+      if (!Language.Exp.fast_equal(elab, exp)) {
+        QuickAndSlow.reach(changed);
+      };
       true;
     },
   );
+};
 
 let random_laws =
   random_law(
@@ -37,7 +44,7 @@ let random_laws =
     );
 
 /* The module is elaborated with an ascription around it, which its entry has
-   and the program does not. */
+   and the program does not. Repaired by the new modules. */
 let tuple_type_of_module = () =>
   Test_Evaluator_Prelude.parse_exp(
     "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",

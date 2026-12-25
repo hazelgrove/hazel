@@ -40,8 +40,6 @@ type options = {
   own_label: bool,
   /* the type that a module defines is used after it, as `M.T` */
   module_types: bool,
-  /* `case` on any expression, not only on a variable for its value */
-  bare_scrutinees: bool,
   /* how many definitions there are at most at the top, and under 3 the fuel
      of expressions */
   size: int,
@@ -56,6 +54,18 @@ let parse: string => Exp.t;
 
 /* Read, printed over several lines, and shrunk */
 let arb: options => QCheck.arbitrary(Exp.t);
+
+/* A type and two expressions of it, after `types`, which declares sums and
+   aliases: mostly the type, or a part of it, is named by one. No type of which
+   a value keeps a cast to it: none with a function or a label that is a
+   hole. */
+type typed = {
+  types: string,
+  typ: string,
+  value: string,
+  other: string,
+};
+let gen_typed: options => QCheck.Gen.t(typed);
 
 /* An expression in the program replaced by a part of it (so, a definition left
    out) or by a literal of its type, or one entry, arm or module item less, if

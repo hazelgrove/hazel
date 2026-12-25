@@ -424,7 +424,8 @@ let step_limited =
     Fmt.using(Evaluator.show_limited_result, Fmt.string),
     equal_limited_result,
   );
-let single_step = (exp: Exp.t) => {
+/* `choose` takes one of the steps that are offered. */
+let single_step = (~choose=List.hd, exp: Exp.t) => {
   let step =
     EvaluatorStep.get_status(
       ~settings=CoreSettings.on,
@@ -433,18 +434,19 @@ let single_step = (exp: Exp.t) => {
     );
   switch (step) {
   | AutoStep(step) => EvaluatorStep.take_step(step)
-  | AvailableSteps([step, ..._]) => EvaluatorStep.take_step(step)
-  | AvailableSteps([]) => None
+  | AvailableSteps(steps) =>
+    Option.bind(choose(steps), ~f=EvaluatorStep.take_step)
   };
 };
 
 let full_small_step_reduction =
-    (~step_limit=1000, exp: TermBase.exp_t): Evaluator.limited_result => {
+    (~step_limit=1000, ~choose=?, exp: TermBase.exp_t)
+    : Evaluator.limited_result => {
   let rec go = (~steps_counter=0, exp: TermBase.exp_t): option(Exp.t) =>
     if (steps_counter > step_limit) {
       None;
     } else {
-      switch (single_step(exp)) {
+      switch (single_step(~choose?, exp)) {
       | Some(new_exp) => go(~steps_counter=steps_counter + 1, new_exp)
       | None => Some(exp)
       };
