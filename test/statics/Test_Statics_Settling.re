@@ -1291,6 +1291,26 @@ let tests = (
       "Constructor A takes no argument",
     ),
     marked_once(
+      "A nullary constructor given its types and applied is marked once",
+      "(None@<Int>)(3)",
+      "Constructor None takes no argument",
+    ),
+    marked_once(
+      "A nullary constructor in parentheses, partially applied, is marked once",
+      "let x : + U = (U)(_) in 1",
+      "Constructor U takes no argument",
+    ),
+    marked_once(
+      "An unapplied constructor where a function of two arguments is expected does not fit",
+      "let f : Int -> Int -> (+ S(Int)) = S in 1",
+      "Expecting type Int -> Int -> ((+ S(Int))) but got inconsistent type Int -> ((+ S(Int)))",
+    ),
+    marked_once(
+      "Parentheses around an applied term that is no function do not repeat its mark",
+      "(1)(2)",
+      "Expecting type ? -> ? but got inconsistent type Int",
+    ),
+    marked_once(
       "A nullary constructor where a function is expected does not fit",
       "let f : Int -> (+ U) = U in 1",
       "Expecting type Int -> ((+ U)) but got inconsistent type ((+ U))",
