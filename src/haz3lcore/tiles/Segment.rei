@@ -16,6 +16,7 @@ let snoc: (list('a), 'a) => list('a);
 let shape_affix: (Util.Direction.t, t, Nib.Shape.t) => Nib.Shape.t;
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
+let has_stale_label: (~left: option(Nib.t)=?, t) => bool;
 /* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
    to its left */
 let label_fits_after: Nib.Shape.t => bool;

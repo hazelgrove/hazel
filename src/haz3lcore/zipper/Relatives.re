@@ -85,18 +85,43 @@ let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t => {
   };
 };
 
-/* Remold the immediate parent ancestor tile based on its
- * sibling context. This handles cases where completing a
- * bidelimited form (e.g. putting down a pending `(` to
- * complete `(...)`) leaves the caret inside, and the parent
- * tile needs a different mold (e.g. `ap(...)` instead of
- * plain parens) to fit its neighbors. */
+/* Remold one ancestor generation (its outer siblings and the ancestor tile
+ * itself, leaving the active child slot to the inner level). */
+let remold_generation =
+    (outer_sort: Sort.t, (a, (pre, suf)): Ancestors.generation)
+    : Ancestors.generation => {
+  let tile_a = Ancestor.zip([], a);
+  let remolded =
+    Segment.remold(pre @ [Piece.Tile(tile_a), ...suf], outer_sort);
+  let (pre', rest) = ListUtil.split_n(List.length(pre), remolded);
+  switch (rest) {
+  | [Piece.Tile(t'), ...suf'] =>
+    let n_l = List.length(fst(a.children));
+    let kids_l = List.take(t'.children, n_l);
+    let kids_r = List.drop(t'.children, n_l + 1);
+    (
+      {
+        ...a,
+        form: t'.form,
+        sort: t'.sort,
+        children: (kids_l, kids_r),
+      },
+      (pre', suf'),
+    );
+  | _ => failwith("Relatives.remold_generation: ancestor tile missing")
+  };
+};
+
+/* Remold the immediate parent ancestor tile and its sibling context when the
+ * parent's mold may change (e.g. putting down a pending `(` to complete
+ * `(...)` leaves the caret inside, where the parent needs `ap(...)` instead
+ * of plain parens) or a label in `pre` lost its `=` to the newly-closed
+ * delimiter (`a=1)` -> `a(?=1)`). */
 let remold_parent = (~root, ancestors: Ancestors.t): Ancestors.t =>
   switch (ancestors) {
   | [] => []
-  | [(a, sibs), ...rest] =>
+  | [(a, (pre, _)) as gen, ...rest] =>
     let outer_sort = Ancestors.sort(root, rest);
-    let (pre, _) = sibs;
     let sort = {
       let rec find_last_tile = (
         fun
@@ -114,14 +139,14 @@ let remold_parent = (~root, ancestors: Ancestors.t): Ancestors.t =>
         r.sort;
       };
     };
-    switch (Form.remold_candidates(Ancestor.label(a), sort)) {
-    | []
-    | [_] => [(a, sibs), ...rest]
-    | forms =>
-      let (pre, _) = sibs;
-      let left_shape = Segment.shape_affix(Left, pre, Nib.Shape.concave());
-      let l_idx = Ancestor.l_shard(a);
-      let a =
+    let parent_may_change =
+      switch (Form.remold_candidates(Ancestor.label(a), sort)) {
+      | [] => false
+      | [(form, sort)] =>
+        !Form.equal(form, a.form) || !Sort.equal(sort, a.sort)
+      | forms =>
+        let left_shape = Segment.shape_affix(Left, pre, Nib.Shape.concave());
+        let l_idx = Ancestor.l_shard(a);
         switch (
           forms
           |> List.filter(~f=((form, sort)) => {
@@ -130,21 +155,22 @@ let remold_parent = (~root, ancestors: Ancestors.t): Ancestors.t =>
                Nib.Shape.fits(left_shape, Nib.shape(l_nib));
              })
         ) {
-        | [(form, sort), ..._] => {
-            ...a,
-            form,
-            sort,
-          }
-        | [] => a
+        | [(form, sort), ..._] =>
+          !Form.equal(form, a.form) || !Sort.equal(sort, a.sort)
+        | [] => false
         };
-      [(a, sibs), ...rest];
+      };
+    if (parent_may_change || Segment.has_stale_label(pre)) {
+      [remold_generation(outer_sort, gen), ...rest];
+    } else {
+      ancestors;
     };
   };
 
 let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
+  let ancestors = remold_parent(~root, ancestors);
   let s = Ancestors.sort(root, ancestors);
   let siblings = Siblings.remold(siblings, s);
-  let ancestors = remold_parent(~root, ancestors);
   {
     ancestors,
     siblings,

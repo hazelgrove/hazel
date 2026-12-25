@@ -3944,6 +3944,32 @@ let label_sort_tests = {
         @ [Insert("{"), Move(Local(Right, ByToken)), Insert("}")],
       )
     ),
+    test_case(
+      "Closing an opener between a label and its = remolds the label",
+      `Quick,
+      () => {
+        check_sorts(
+          ~token="a",
+          ~expected=[Exp],
+          mk("(¦a=1)")
+          @ [
+            Destruct(Local(Left, ByChar)),
+            Move(Local(Right, ByToken)),
+            Insert("("),
+          ],
+        );
+        check_sorts(
+          ~token="a",
+          ~expected=[Exp],
+          mk("[¦a=1]")
+          @ [
+            Destruct(Local(Left, ByChar)),
+            Move(Local(Right, ByToken)),
+            Insert("["),
+          ],
+        );
+      },
+    ),
     /* No edit is known to bring a label into a type or module pattern that has
        no form for it, so their segments are molded here by themselves. */
     test_case("A label in a segment of another sort is none", `Quick, () =>
