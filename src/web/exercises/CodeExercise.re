@@ -129,11 +129,9 @@ type persistent_state = {
   [@sexp.option]
   hidden_test_hints: option(list(string)),
   // NOTE: Add new fields to record here as new instructor editable features are
-  //       implemented (eg. prelude: PersistentZipper.t when adding the feature
-  //       to edit the prelude). After adding these field(s), we will need to
-  //       go into persistent_state_of_state and unpersist_state to implement
-  //       how these fields are saved and loaded to and from local memory
-  //       respectively.
+  //       implemented, as options, so that an unedited one is left to the
+  //       exercise. How they are saved, exported by a student and loaded is in
+  //       persist, students_part and unpersist.
   // NOTE: It may be helpful to look at changes made in the mutant-add-delete and title-editor
   //       branches in the Hazel repository to see and understand where changes
   //       were made. It is likely that new implementations of editble features
