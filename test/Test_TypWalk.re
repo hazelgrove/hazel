@@ -587,7 +587,11 @@ let programs = [
         List.length(Test_Statics_Prelude.errors(info_map)),
       );
       ignore(
-        EvalInfo.of_info_map(~targets=Id.Map.empty, ~program=elab, info_map),
+        EvalInfo.of_info_map(
+          ~probe_all=false,
+          ~targets=Id.Map.empty,
+          info_map,
+        ),
       );
       ignore(Substitution.in_exp(Environment.empty, elab));
     },
@@ -606,7 +610,11 @@ let programs = [
       let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
       let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
       ignore(
-        EvalInfo.of_info_map(~targets=Id.Map.empty, ~program=elab, info_map),
+        EvalInfo.of_info_map(
+          ~probe_all=false,
+          ~targets=Id.Map.empty,
+          info_map,
+        ),
       );
       ignore(Substitution.in_exp(Environment.empty, elab));
     },
