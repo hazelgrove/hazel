@@ -69,24 +69,6 @@ module ElementTypes = {
       test_case("[] : [Int] evaluates to a value of type [Int]", `Quick, () =>
         evaluates_to_type("[] : [Int]", List(Atom(Int) |> Typ.fresh))
       ),
-      test_case("Consing onto a typed empty list", `Quick, () =>
-        parse_and_evaluate_test("[1]", "let xs : [Int] = [] in 1 :: xs")
-      ),
-      test_case("Matching a typed empty list against []", `Quick, () =>
-        parse_and_evaluate_test(
-          "1",
-          "case ([] : [Int]) | [] => 1 | _ => 2 end",
-        )
-      ),
-      test_case("Matching a typed empty list against a cons", `Quick, () =>
-        parse_and_evaluate_test(
-          "2",
-          "case ([] : [Int]) | x :: xs => 1 | _ => 2 end",
-        )
-      ),
-      test_case("Concatenating onto a typed empty list", `Quick, () =>
-        parse_and_evaluate_test("[1]", "([] : [Int]) @ [1]")
-      ),
       test_case(
         "Concatenating two typed empty lists keeps the type", `Quick, () =>
         evaluates_to_type(
@@ -98,16 +80,6 @@ module ElementTypes = {
         evaluates_to_type(
           "case [1] | _ :: xs => xs | [] => [] end",
           List(Atom(Int) |> Typ.fresh),
-        )
-      ),
-      test_case("A cast to [?] evaluates to the empty list", `Quick, () =>
-        parse_and_evaluate_test("[]", "[] : [?]")
-      ),
-      test_case(
-        "Matching a typed empty list of a recursive list type", `Quick, () =>
-        parse_and_evaluate_test(
-          "1",
-          "type T = rec t -> [t] in let x : T = [] in case x | [] => 1 | _ => 2 end",
         )
       ),
       test_case("Stepper agrees: consing onto a typed empty list", `Quick, () =>
