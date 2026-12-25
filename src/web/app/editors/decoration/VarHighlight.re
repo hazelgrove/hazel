@@ -42,6 +42,11 @@ let compute_caret_ids =
   };
 };
 
+/* The highlight's sort class (sorts.css), which colors it. An id statics
+   does not know gets no class and so no sort color. */
+let sort_classes = (ci: option(Language.Info.t)): list(string) =>
+  Option.to_list(Option.map(~f=Language.Info.class_of, ci));
+
 /* Render a single highlight overlay for an ID using Measured position data */
 let highlight_of_id =
     (
@@ -52,21 +57,18 @@ let highlight_of_id =
     )
     : list(Node.t) => {
   switch (Measured.find_by_id(id, measured)) {
-  | Some(measurement) =>
-    let sort_cls =
-      switch (Language.Statics.Map.lookup(id, info_map)) {
-      | Some(ci) => Sort.to_string(Language.Info.sort_of(ci))
-      | None => "Any"
-      };
-    [
+  | Some(measurement) => [
       Node.div(
         ~attrs=[
-          Attr.classes(["var-highlight", sort_cls]),
+          Attr.classes([
+            "var-highlight",
+            ...sort_classes(Language.Statics.Map.lookup(id, info_map)),
+          ]),
           DecUtil.abs_style(~font_metrics, measurement),
         ],
         [],
       ),
-    ];
+    ]
   | None => []
   };
 };
