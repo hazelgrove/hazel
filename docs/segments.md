@@ -379,7 +379,12 @@ Before term construction, incomplete segments are given a *canonical
 completion* (`CanonicalCompletion`, used by `MakeTerm.from_zip_for_sem`):
 missing closers are appended, missing openers spliced at their skeleton
 position, and missing middle delimiters filled in place, so every edit
-state gets a well-formed term with full statics.
+state gets a well-formed term with full statics. It is made item by item
+(`complete_items`): the program is divided at its items' ends, and an item with
+nothing missing, or one completed before, costs no more than a look. After any
+edit of a finished program this is read as the completion of the whole would be
+(`Test_CompletionLaw`); where several items are broken at once, each is
+completed from its own pieces alone.
 
 ## Roundtripping Segments and Terms
 

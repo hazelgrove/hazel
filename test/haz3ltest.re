@@ -52,6 +52,8 @@ let suites =
       Test_Menhir.tests,
       Test_ProjectorEdits.tests,
       Test_Menhir.concave_marker_group,
+      Test_MegaCorpus.tests,
+      Test_ItemSpans.tests,
       Test_Menhir.shrink_and_convert_group,
       Test_StringUtil.tests,
       Test_SuiteShard.tests,
@@ -176,6 +178,11 @@ let suites =
       Test_ImplicitQuantificationDisplay.tests,
       Test_ImplicitQuantificationLaws.tests,
       Test_RefractorShift.tests,
+    ]
+    @ [
+      Test_CompletionItems.tests,
+      Test_CompletionLaw.tests,
+      Test_ModuleCompletion.tests,
     ],
   );
 

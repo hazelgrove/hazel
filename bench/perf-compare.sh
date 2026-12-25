@@ -187,12 +187,18 @@ own_flags=()
 for target in perf_work perf_incr hazel_bench; do
   if own_harness "$target"; then own_flags+=(--base-own-harness "$target"); fi
 done
+# Not mega/: its programs, of thousands of lines, would take all the time a run
+# has.
+PROGRAMS=()
+for p in hazel-programs/*; do
+  if [ "$p" != hazel-programs/mega ]; then PROGRAMS+=("$p"); fi
+done
 python3 bench/perf_report.py \
   --base-bundles "$OUT/bundles/base" --head-bundles "$OUT/bundles/head" \
   --base-work-harness "$WORK_HARNESS" --base-incr-harness "$INCR_HARNESS" \
   --base-time-harness "$TIME_HARNESS" \
   ${own_flags[@]+"${own_flags[@]}"} \
-  --programs hazel-programs bench/eval-bench.hz \
+  --programs "${PROGRAMS[@]}" bench/eval-bench.hz \
   --eval-bench bench/eval-bench.hz \
   ${REPORT_OPTS[@]+"${REPORT_OPTS[@]}"} \
   --base-label "$BASE_LABEL" --head-label "$HEAD_LABEL" \

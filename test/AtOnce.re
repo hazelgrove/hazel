@@ -15,7 +15,12 @@ let exp = (text: string): Language.Exp.t =>
     )
   ) {
   | Ok({ segment, _ }) =>
-    MakeTerm.from_zip_for_sem(Zipper.unzip(segment), ~root=Exp).term
+    /* Regrouted, as a program that is loaded is: one that wants an operand at
+       its end (`x.`) is read with a hole for it, which is then left out. */
+    let z =
+      Zipper.unzip(~direction=Left, segment)
+      |> Zipper.remold_regrout(Left, ~root=Exp);
+    MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   | Error(_) =>
     switch (Parser.to_term(text, ~root=Exp)) {
     | Some(exp) => exp

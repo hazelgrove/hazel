@@ -132,6 +132,7 @@ module View: {
   let deco:
     (
       ~expand_selection: bool=?,
+      ~root: Haz3lcore.Sort.t,
       ~syntax: Haz3lcore.CachedSyntax.t,
       ~info_map: Language.Statics.Map.t,
       ~globals: Globals.t,

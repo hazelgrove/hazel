@@ -61,6 +61,17 @@ let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
 let unparenthesize: t => t;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
+/* the same pieces, by pointer */
+let ptr_eq: (t, t) => bool;
+/* a tile ending in an item's `in` */
+let is_in_tile: Piece.t => bool;
+/* the segment's items: slices ending at its top-level `in`s and `;`s */
+let top_items: t => list(t);
+/* the new segment with the old one's pieces where they are equal, and the
+   ids of the rest */
+let restore_identity_dirty: (t, t) => (t, Util.Id.Set.t);
+/* whether the second, the first remolded, has the same tiles */
+let same_tiles: (t, t) => bool;
 let map_deep: (t => t, Piece.segment) => t;
 let map_indents: (~f: (Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;
@@ -87,9 +98,19 @@ let to_string:
     Base.segment
   ) =>
   Language.Token.t;
+let has_more_pieces: (~than: int, t) => bool;
 module SecondaryCollection: {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
   type secondary_map = Util.Id.Map.t(secondary_runs);
-  let collect: t => secondary_map;
+  /* A segment as collection read it: its pieces as an array, and its
+     skeleton at sort Exp unless it is nonconvex. */
+  type level = {
+    seg: t,
+    pieces: array(Piece.t),
+    skel: option(Skel.t),
+  };
+  /* By the id of a segment's first piece. */
+  type levels = Stdlib.Hashtbl.t(Util.Id.t, level);
+  /* Adds every segment it reads to [levels]. */
+  let collect: (~levels: levels, t) => secondary_map;
 };
-let ptr_eq: (t, t) => bool;

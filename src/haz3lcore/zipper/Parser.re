@@ -358,7 +358,7 @@ let fast_paste_blocker =
     Some("caret is inside a token");
   } else if (!List.is_empty(Zipper.local_missing_shards(z))) {
     Some("incomplete tiles (missing shards) at the caret");
-  } else if (Relatives.sort(~root, z.relatives) != Sort.Exp) {
+  } else if (!Sort.equal(Relatives.sort(~root, z.relatives), Sort.Exp)) {
     Some("caret sort is not Exp");
   } else if (!has_balanced_delimiters(clipboard)) {
     Some("clipboard delimiters unbalanced");
