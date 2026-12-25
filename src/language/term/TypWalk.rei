@@ -53,9 +53,9 @@
      its own and the text is as long as that: Typ.uniquify_ids, all_ids, diff,
      show_vars_in, written_apart (which passes over a type that names no
      variable), pretty_print, resolve_vars's signatures, Abbreviate,
-     TypToSegment and ExpToSegment. What is shown to somebody is cut first
-     (Typ.cut_to_show), and what goes into a program is as it was written. For a
-     name given to something at run time
+     TypToSegment and ExpToSegment, the types of a program in Statics. What is
+     shown to somebody is cut first (Typ.cut_to_show), and what goes into a
+     program is as it was written. For a name given to something at run time
      there is Typ.pretty_print_short. */
 
 type t = TermBase.Typ.t;
