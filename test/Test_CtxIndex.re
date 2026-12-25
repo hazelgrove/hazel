@@ -64,16 +64,17 @@ let scan_livelit = (ctx: Ctx.t, name) =>
     ctx.entries,
   );
 
-let scan_var_or_ctr = (ctx: Ctx.t, name) =>
+let scan_shadowing_var = (ctx: Ctx.t, name) =>
   List.find_map(
     ~f=
       fun
-      | Ctx.VarEntry(v) when String.equal(v.name, name) => Some(`Var(v))
-      | ConstructorEntry(c) when String.equal(c.name, name) => Some(`Ctr(c))
+      | Ctx.VarEntry(v) when String.equal(v.name, name) => Some(Some(v))
+      | ConstructorEntry(c) when String.equal(c.name, name) => Some(None)
       /* Any other entry has another name, or is not of a term. */
       | _ => None,
     ctx.entries,
-  );
+  )
+  |> Option.join;
 
 let same = (a, b) =>
   switch (a, b) {
@@ -114,14 +115,6 @@ let read_file = path => {
   s;
 };
 
-let same_var_or_ctr = (a, b) =>
-  switch (a, b) {
-  | (Some(`Var(x)), Some(`Var(y)))
-  | (Some(`Ctr(x)), Some(`Ctr(y))) => phys_equal(x, y)
-  | (None, None) => true
-  | (Some(`Var(_) | `Ctr(_)) | None, _) => false
-  };
-
 let agree_on_tvar = (ctx: Ctx.t, x: TyVar.t): bool => {
   let named = scan_tvar_entry(ctx, v => TyVar.equal(v.name, x));
   let called = scan_tvar_entry(ctx, v => TyVar.equal(v.in_term, x));
@@ -148,10 +141,7 @@ let agree_on_name = (ctx: Ctx.t, name: string): bool =>
   && same(Ctx.lookup_var(ctx, name), scan_var(ctx, name))
   && same(Ctx.lookup_ctr(ctx, name), scan_ctr(ctx, name))
   && same(Ctx.lookup_livelit(ctx, name), scan_livelit(ctx, name))
-  && same_var_or_ctr(
-       Ctx.newest_var_or_ctr(ctx, name),
-       scan_var_or_ctr(ctx, name),
-     );
+  && same(Ctx.shadowing_var(ctx, name), scan_shadowing_var(ctx, name));
 
 /* The names, and type variables, for which a lookup in ctx is not the scan:
    every one in the ctx is asked about, and some in no ctx. */

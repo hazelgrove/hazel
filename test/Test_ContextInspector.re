@@ -3,6 +3,10 @@
 open Alcotest;
 open Language;
 open Test_Statics_Prelude;
+
+/* As in Test_Statics_Prelude, but read at once: the tests are of what is
+   shown of a program. */
+let parse_exp = AtOnce.exp;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
 let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
@@ -86,9 +90,16 @@ let types_at =
       is_use(data) ? Some(Info.ctx_of(data)) : found
     )
     |> Option.value_or_thunk(~default=() => failf("no use of %s", at));
+  /* The builtins, which are many, are the outermost, and are left out. */
+  let builtins = List.length(Builtins.ctx_init(Some(Int)).entries);
+  let own =
+    Ctx.of_entries(
+      ~use_mode=ctx.use_mode,
+      List.take(ctx.entries, List.length(ctx.entries) - builtins),
+    );
   let shown =
     switch (
-      Web.ContextInspector.ctx_view(~globals, ctx) |> H.unsafe_convert_exn
+      Web.ContextInspector.ctx_view(~globals, own) |> H.unsafe_convert_exn
     ) {
     | Element({ children, _ }) =>
       List.map(children, ~f=row =>

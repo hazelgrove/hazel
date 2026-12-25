@@ -17,12 +17,18 @@ type fn = {
 };
 
 [@deriving (show({ with_path: false }), sexp)]
+type fixpoint = {
+  self: Var.t,
+  body: Exp.t,
+};
+
+[@deriving (show({ with_path: false }), sexp)]
 type hazel_fn = {
   name: string,
   arg: Typ.term,
   ret: Typ.term,
   str: string,
-  imp: Exp.t,
+  imp: fixpoint,
 };
 
 [@deriving (show({ with_path: false }), sexp)]
@@ -39,6 +45,11 @@ module Fresh = IdTagged.FreshGrammar;
 let fn_builtin = x => Fn(x);
 let const_builtin = x => Const(x);
 let hazel_fn_builtin = x => HazelFn(x);
+
+let fixpoint = (self: Var.t, body: Exp.t): fixpoint => {
+  self,
+  body,
+};
 
 let ctx_entry_of_builtin: builtin => Ctx.entry =
   fun
@@ -115,6 +126,14 @@ let with_stable_ids = (name: string, imp: Exp.t): Exp.t => {
   );
 };
 
+let hazel_fn_term =
+    (~closure: option(Environment.t(Exp.t)), { name, imp, _ }: hazel_fn)
+    : Exp.t =>
+  with_stable_ids(
+    name,
+    Fresh.(Exp.fix_f(Pat.var(imp.self), imp.body, closure)),
+  );
+
 let imp_of_builtin: builtin => (string, TermBase.exp_t) =
   fun
   | Const({ name, imp, _ }) => (name, with_stable_ids(name, imp))
@@ -122,7 +141,7 @@ let imp_of_builtin: builtin => (string, TermBase.exp_t) =
      of an Fn. A call casts an argument that has not the type of the parameter;
      what the body makes is of the declared type by itself. A cast around it
      would say nothing of either, and take steps at every call. */
-  | HazelFn({ name, imp, _ }) => (name, with_stable_ids(name, imp))
+  | HazelFn(f) => (f.name, hazel_fn_term(~closure=None, f))
   | Fn({ name, _ }) => (
       name,
       with_stable_ids(name, Fresh.Exp.builtin_fun(name)),

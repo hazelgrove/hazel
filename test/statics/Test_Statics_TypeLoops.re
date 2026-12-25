@@ -68,7 +68,7 @@ let source = ({ aliases, left, right }) =>
 
 let make = (name, prop) =>
   QuickAndSlow.law(
-    ~quick=100,
+    ~quick=30,
     ~count=500,
     name,
     QCheck.make(chain, ~print=source),
@@ -173,7 +173,7 @@ let annotation = (src: string): (Ctx.t, Typ.t) => {
 
 let exposed =
   QuickAndSlow.law(
-    ~quick=100,
+    ~quick=30,
     ~count=500,
     "a type seen through recursion is not recursive, and is reduced",
     QCheck.make(seen_through, ~print=Fn.id),
@@ -202,13 +202,15 @@ let exposed =
   );
 
 /* Families that each lead to the one before them, of which none is a loop. */
-let family_chain =
-  List.init(30, ~f=i =>
+let family_chain = n =>
+  List.init(n, ~f=i =>
     Printf.sprintf("type F%d(a) = Fst(F%d(a), F%d(a)) in ", i + 1, i, i + 1)
   )
   |> String.concat
   |> Printf.sprintf(
-       "type Fst(a, b) = a in type F0(a) = Fst(a, F0(a)) in %slet x : F30([Int]) = [] in x",
+       "type Fst(a, b) = a in type F0(a) = Fst(a, F0(a)) in %slet x : F%d([Int]) = [] in x",
+       _,
+       n,
      );
 
 /* A curried family applied to itself, 2^5 deep. */
@@ -224,13 +226,15 @@ let curried_nest =
 /* The same in a module, each type using the one before it twice. What a
    module exports keeps its applications (TypeDecl.bind_constructors), but
    not those in their arguments, which would double at every type. */
-let module_chain =
-  List.init(12, ~f=i =>
+let module_chain = n =>
+  List.init(n, ~f=i =>
     Printf.sprintf("; type F%d(a) = Fst(F%d(a), F%d(a))", i + 1, i, i)
   )
   |> String.concat
   |> Printf.sprintf(
-       "module M = { type Fst(a, b) = a; type F0(a) = [a]%s } in let x : M.F12(Int) = [1] in x",
+       "module M = { type Fst(a, b) = a; type F0(a) = [a]%s } in let x : M.F%d(Int) = [1] in x",
+       _,
+       n,
      );
 
 /* A type function that gives itself, so that it takes arguments without end. */
@@ -241,6 +245,14 @@ let endless = [
   "module M = { type T = abs a -> T } in let x : M.T(Int) = ? in x",
   "type T = abs a -> T in let x : T(Int) = ? in let y : T(Bool) = x in y",
 ];
+
+let has_no_errors = src =>
+  Alcotest.check(
+    Alcotest.int,
+    src,
+    0,
+    List.length(errors(statics(parse_menhir_exp(src)))),
+  );
 
 let tests = (
   "Statics.TypeLoops",
@@ -263,15 +275,27 @@ let tests = (
       )
     ),
     /* Deciding each family twice would double the work at every one. */
+    Test_TypWalk.at_once(
+      ~count=TypWalk.work,
+      ~n=3,
+      "a chain of families is decided in one pass",
+      n =>
+      has_no_errors(family_chain(n))
+    ),
+    Test_TypWalk.at_once(
+      ~count=TypWalk.work,
+      ~n=5,
+      "a chain of families in a module is decided in one pass",
+      n =>
+      has_no_errors(module_chain(n))
+    ),
     Alcotest.test_case(
-      "a chain of families is decided in one pass", `Quick, () =>
-      List.iter([family_chain, curried_nest, module_chain], ~f=src =>
-        Alcotest.check(
-          Alcotest.int,
-          src,
-          0,
-          List.length(errors(statics(parse_menhir_exp(src)))),
-        )
+      "longer chains of families, and a curried one, are decided in one pass",
+      `Slow,
+      () =>
+      List.iter(
+        [family_chain(30), curried_nest, module_chain(12)],
+        ~f=has_no_errors,
       )
     ),
   ]

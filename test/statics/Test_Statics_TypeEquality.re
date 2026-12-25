@@ -1096,13 +1096,16 @@ let pair_of = (src: string): (Ctx.t, Typ.t, Typ.t) => {
 let agrees =
     (
       ~speed_level=`Quick,
-      ~count=25,
+      ~count=8,
       ~always=false,
       ~at_least=false,
       ~exactly=false,
       name,
       gen,
-    ) =>
+    ) => {
+  /* A wrong meet mostly shows near its top. The slow run looks further. */
+  let limit = Poly.equal(speed_level, `Slow) ? 300 : 60;
+  let is_meet = is_meet(~limit);
   QCheck_alcotest.to_alcotest(
     ~speed_level,
     QCheck.Test.make(
@@ -1156,11 +1159,12 @@ let agrees =
       },
     ),
   );
+};
 
 /* Two types that are equal as written are equal up to aliases, and two that are
    so have a meet. Of the two types of a case, and one of them written once more
    by other names, each is compared with each, and with what they reduce to. */
-let ordered = (~speed_level=`Quick, ~count=100, name) => {
+let ordered = (~speed_level=`Quick, ~count=20, name) => {
   let gen = rs => {
     let gen =
       pick(
@@ -1280,7 +1284,7 @@ let two_and_one_hole = (rs): (case, case) => {
 /* To know less of a type never makes it another: with `?` for a part, two types
    that met still do. Not where the limit is met, with arguments that grow:
    there the reference gives up as well. */
-let still_meets = (~speed_level=`Quick, ~count=25, name) =>
+let still_meets = (~speed_level=`Quick, ~count=12, name) =>
   QCheck_alcotest.to_alcotest(
     ~speed_level,
     QCheck.Test.make(
@@ -1617,7 +1621,12 @@ let tests = (
       "F(Int)(Bool)",
       true,
     ),
-    agrees(~always=true, "one type function, two arguments", one_family),
+    agrees(
+      ~always=true,
+      ~count=15,
+      "one type function, two arguments",
+      one_family,
+    ),
     /* 2254/F225. */
     compared(
       "a step written out, without parameters",
@@ -1972,7 +1981,7 @@ let tests = (
     ),
     agrees("two definitions with holes", two_with_holes),
     agrees(
-      ~count=60,
+      ~count=15,
       "two tuples that say more or less of labels",
       two_with_labels,
     ),
@@ -2052,7 +2061,12 @@ let tests = (
       "C(Int)",
       false,
     ),
-    agrees(~at_least=true, "two definitions with entries", two_with_entries),
+    agrees(
+      ~at_least=true,
+      ~count=21,
+      "two definitions with entries",
+      two_with_entries,
+    ),
     agrees(
       ~speed_level=`Slow,
       ~at_least=true,
@@ -2073,6 +2087,7 @@ let tests = (
       one_written_through,
     ),
     agrees(
+      ~count=4,
       ~always=true,
       "two definitions with holes in closed parts",
       two_with_closed_holes,

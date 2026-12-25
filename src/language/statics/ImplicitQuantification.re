@@ -403,11 +403,7 @@ let resolve_written = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
    constructor introduction form when no variable binding shadows it. */
 let is_bound_var =
     (ctx: Ctx.t, ctr: Constructor.t, ty: option(option(Typ.t))): bool =>
-  switch (ty, Ctx.newest_var_or_ctr(ctx, ctr)) {
-  | (None, Some(`Var(_))) => true
-  | (None, Some(`Ctr(_)) | None)
-  | (Some(_), _) => false
-  };
+  Option.is_none(ty) && Option.is_some(Ctx.shadowing_var(ctx, ctr));
 
 /* Whether a constructor has the type [ana] as it is. */
 let ctr_has_type = (ctx: Ctx.t, ctr: Constructor.t, ty, ana: Typ.t): bool => {

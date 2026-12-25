@@ -435,6 +435,87 @@ let labeled_pattern = (p: Pat.t): option(list(TupleEntry.t(Pat.t))) =>
   | Asc(_) => None
   };
 
+/* Whether e is a constructor or its (full or partial) application, which is
+   never a tuple, though it synthesizes ? where only the type inside a label
+   declares the constructor (or declares it with a different arity). A
+   capitalized name whose newest binding is a variable, such as a module's, is
+   not a constructor. */
+let is_constructed_exp = (ctx: Ctx.t, e: Exp.t): bool => {
+  let name =
+    switch (Exp.strip_wrappers(e).term) {
+    | Constructor(name, _) => Some(name)
+    | Ap(_, fn, _)
+    | DeferredAp(fn, _) => Exp.ctr_name(fn)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | TypAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Module(_)
+    | ModuleExp(_) => None
+    };
+  switch (name) {
+  | Some(name) => Option.is_none(Ctx.shadowing_var(ctx, name))
+  | None => false
+  };
+};
+
+/* The same for a pattern, where a capitalized name is always a
+   constructor's */
+let is_constructed_pat = (p: Pat.t): bool =>
+  switch (Pat.strip_wrappers(p).term) {
+  | Constructor(_) => true
+  | Ap(fn, _) => Option.is_some(Pat.ctr_name(fn))
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Cons(_)
+  | Var(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Parens(_)
+  | Projector(_)
+  | Asc(_) => false
+  };
+
 let type_of_unlabeled = (e: Exp.t, ty: Typ.t): TupleEntry.t(Typ.t) => {
   let is_hole =
     switch (Exp.strip_wrappers(e).term) {

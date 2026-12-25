@@ -36,7 +36,7 @@ type scope = {
   values: list((string, typ)),
 };
 
-let program = (random): string => {
+let program = (~fuel, random): string => {
   let below = n => QCheck.Gen.int_bound(n - 1, random);
   let pick = xs => List.nth_exn(xs, below(List.length(xs)));
   let count = ref(0);
@@ -388,7 +388,7 @@ let program = (random): string => {
     values: [],
   };
   Printf.sprintf("type L(%s) = + Nil + Cons(%s, L(%s)) in ", p, p, p)
-  ++ value(~fuel=5, scope, pick([Int, Bool, Pair(Int, Bool), List(Int)]));
+  ++ value(~fuel, scope, pick([Int, Bool, Pair(Int, Bool), List(Int)]));
 };
 
 /* Takes the first step on offer until there is none, checking each term on
@@ -415,8 +415,9 @@ let no_step_is_marked = (src: string): bool => {
   go(0, Test_Evaluator_Prelude.elaborate(AtOnce.exp(src)));
 };
 
-let generated = (~count, name) =>
-  QCheck.Test.make(~name, ~count, QCheck.make(~print=Fn.id, program), src =>
+let generated = (~fuel, ~count, name) =>
+  QCheck.Test.make(
+    ~name, ~count, QCheck.make(~print=Fn.id, program(~fuel)), src =>
     switch (Test_Statics_FamilyMeet.errors(src)) {
     | [] => no_step_is_marked(src)
     | [error, ..._] =>
@@ -424,17 +425,23 @@ let generated = (~count, name) =>
     }
   );
 
-/* A program takes a third of a second, so the quick tests try only a few. */
+/* A program takes up to a third of a second, so the quick tests try only a few,
+   and smaller ones. */
 let tests = (
   "Evaluator.StepperTypeNames",
   [
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
-      generated(~count=8, "No step of a well-typed program is marked"),
+      generated(
+        ~fuel=3,
+        ~count=4,
+        "No step of a well-typed program is marked",
+      ),
     ),
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Slow,
       generated(
+        ~fuel=5,
         ~count=200,
         "No step of a well-typed program is marked, more",
       ),

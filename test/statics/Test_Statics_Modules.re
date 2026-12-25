@@ -2,6 +2,10 @@ open Test_Statics_Prelude;
 open FTemp;
 open Typ;
 
+/* As in Test_Statics_Prelude, but read at once: the tests are of types, and
+   have many programs. */
+let parse_exp = AtOnce.exp;
+
 /* ===== WELL-TYPED MODULE TESTS ===== */
 
 /* Test empty module */

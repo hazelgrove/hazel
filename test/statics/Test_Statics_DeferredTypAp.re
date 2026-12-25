@@ -7,8 +7,7 @@ open Test_Statics_Prelude;
 
 let parse_menhir_exp = Test_Statics_ParameterizedTypes.parse_menhir_exp;
 
-let parse_make_term = (src: string): Exp.t =>
-  Haz3lcore.Parser.to_term(src, ~root=Exp) |> Option.value_exn;
+let parse_make_term = AtOnce.exp;
 
 let errors_of = (exp: Exp.t): list(Mark.t) =>
   statics(exp) |> errors |> List.map(~f=snd) |> List.concat;

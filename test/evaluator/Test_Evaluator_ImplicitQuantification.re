@@ -4,6 +4,10 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+/* As in Test_Evaluator_Prelude, but read at once: the tests are of values, and
+   have many programs. */
+let parse_exp = AtOnce.exp;
+
 let steps_to = (expected: string, src: string) =>
   check(
     step_limited,

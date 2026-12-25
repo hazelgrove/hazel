@@ -14,6 +14,10 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 open Test_Statics_Prelude;
+
+/* As in Test_Statics_Prelude, but read at once: the tests are of what is
+   shown of a program. */
+let parse_exp = AtOnce.exp;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
 let mk_globals =
@@ -185,10 +189,7 @@ let stepper_of =
   let globals = mk_globals(~show_implicit_quantifiers, ());
   let st = cached_statics_of(code);
   let ctx =
-    SemanticCtx.of_ctx_and_env(
-      Builtins.ctx_init(None),
-      Builtins.closure_env,
-    );
+    SemanticCtx.of_ctx_and_env(Builtins.ctx_init(None), Builtins.env_init);
   let stepper =
     Web.StepperView.Update.calculate(
       ~settings=Util.Calc.NewValue(globals.settings.core),
@@ -1155,26 +1156,23 @@ let g : poly a -> a -> a = fun x -> x in
         let map = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) ->
 case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in
 map@<Int, String>(string_of_int, [1, 2, 3])|};
-        let stepper_shows = (show_implicit_quantifiers, src) =>
-          implicit_quantifier_texts(
-            render_stepper(~show_implicit_quantifiers, src),
-          );
+        let design_off =
+          render_stepper(~show_implicit_quantifiers=false, design);
+        let map_off = render_stepper(~show_implicit_quantifiers=false, map);
         check(
           list(string),
           "stepper, off",
           [],
-          stepper_shows(false, design) @ stepper_shows(false, map),
+          List.concat_map(
+            [design_off, map_off],
+            ~f=implicit_quantifier_texts,
+          ),
         );
         check(
           bool,
           "stepper shows no typfun, off",
           false,
-          String.is_substring(
-            H.inner_text(
-              render_stepper(~show_implicit_quantifiers=false, design),
-            ),
-            ~substring="typfun",
-          ),
+          String.is_substring(H.inner_text(design_off), ~substring="typfun"),
         );
         check(
           list(string),
@@ -1185,8 +1183,16 @@ map@<Int, String>(string_of_int, [1, 2, 3])|};
             "typfun a , b ->",
             "typfun a ->",
           ],
-          stepper_shows(true, design),
+          implicit_quantifier_texts(
+            render_stepper(~show_implicit_quantifiers=true, design),
+          ),
         );
+        /* A bare `map` shows its own type. In the recursive `map@<a, b>` it is
+           compared with `poly ? -> ?`, which has no implicit quantifier, so its
+           own shows either way. */
+        let map_itself = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) ->
+case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
+        let maps = List.filter(exp_infos(map_itself), ~f=is_var("map"));
         /* H.inner_text puts spaces between tokens */
         let unspaced = String.filter(~f=c => !Char.equal(c, ' '));
         List.iter(
@@ -1208,19 +1214,13 @@ map@<Int, String>(string_of_int, [1, 2, 3])|};
               );
             shows(design, {|(1, (true, 1), 1, "s")|});
             shows(map, {|["1", "2", "3"]|});
-            /* A bare `map` shows its own type. In the recursive
-               `map@<a, b>` it is compared with `poly ? -> ?`, which has no
-               implicit quantifier, so its own shows either way. */
-            let map_itself = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) ->
-case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
             check(
               list(list(string)),
               "inspector on map",
               show_implicit_quantifiers
                 ? [["poly a, b ->"], ["poly a, b ->"]]
                 : [[], ["poly a, b ->"]],
-              exp_infos(map_itself)
-              |> List.filter(~f=is_var("map"))
+              maps
               |> List.map(~f=info =>
                    implicit_quantifier_texts(
                      inspect_exp(~show_implicit_quantifiers, info),

@@ -354,34 +354,25 @@ let lookup_var = (ctx: t, name: string): option(var_entry) =>
     }
   );
 
-/* the NEWEST binding of a capitalized name, whichever kind: a module (or
-   any variable) bound after a constructor of the same name shadows it
-   lexically, as any later binding shadows an earlier one */
-let newest_var_or_ctr =
-    (ctx: t, name: string)
-    : option(
-        [
-          | `Var(var_entry)
-          | `Ctr(var_entry)
-        ],
-      ) =>
+let shadowing_var = (ctx: t, name: string): option(var_entry) =>
   lookup_first(
     ctx,
     ~entry=
       fun
-      | VarEntry(v) when String.equal(v.name, name) => Some(`Var(v))
-      | ConstructorEntry(c) when String.equal(c.name, name) => Some(`Ctr(c))
+      | VarEntry(v) when String.equal(v.name, name) => Some(Some(v))
+      | ConstructorEntry(c) when String.equal(c.name, name) => Some(None)
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
       | LivelitEntry(_) => None,
     ~older=names =>
     switch (Maps.StringMap.find(names.terms, name)) {
-    | Some({ ctrs: [c, ..._], ctr_is_newest: true, _ }) => Some(`Ctr(c))
-    | Some({ var, _ }) => Option.map(var, ~f=v => `Var(v))
+    | Some({ var, ctr_is_newest: false, _ }) => Some(var)
+    | Some({ ctr_is_newest: true, _ })
     | None => None
     }
-  );
+  )
+  |> Option.join;
 
 /* All constructor entries with a given name, innermost first.
    Multiple sum types in scope can declare a constructor of the same

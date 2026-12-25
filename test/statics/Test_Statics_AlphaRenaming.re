@@ -530,15 +530,15 @@ module Shrink = {
 
 /* The static errors on a program, each as its kind and the class of the
    term it is on, in a canonical order. */
-let errors = (e: Exp.t): list(string) =>
-  Id.Map.fold(
-    statics(e), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+let errors_in = (map: Statics.Map.t): list(string) =>
+  Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
     List.map(Info.marks_of(info), ~f=mark =>
       Cls.show(Info.cls_of(info)) ++ ": " ++ Mark.Variants.to_name(mark)
     )
     @ acc
   )
   |> List.sort(~compare=String.compare);
+let errors = (e: Exp.t): list(string) => errors_in(statics(e));
 
 let arb_program = (~closed) =>
   QCheck.make(program(~closed), ~shrink=Shrink.exp, ~print=e =>
@@ -567,9 +567,10 @@ let qcheck_renaming_keeps_errors =
 /* The two sides of a closed program differ only in the names of its
    binders, so they are one program up to renaming. */
 let qcheck_renaming_keeps_equality =
-  QCheck.Test.make(
-    ~name="Programs that differ in their binders' names are equal",
+  QuickAndSlow.law(
+    ~quick=1000,
     ~count=4000,
+    "Programs that differ in their binders' names are equal",
     arb_program(~closed=true),
     e => {
       let (left, right) = (term(Left, e), term(Right, e));
@@ -582,9 +583,6 @@ let tests = (
   "Statics.AlphaRenaming",
   [
     QCheck_alcotest.to_alcotest(qcheck_renaming_keeps_errors),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_renaming_keeps_equality,
-    ),
+    ...qcheck_renaming_keeps_equality,
   ],
 );

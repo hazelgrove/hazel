@@ -100,19 +100,7 @@ let tests = (
     test_case("Invalid constructor match", `Quick, () => {
       evaluation_test(
         "let T = 1 in ?",
-        {
-          let t =
-            Typ.sum([
-              Variant("T", ConstructorMap.empty_variant_ann, None),
-              BadEntry(Typ.unknown(Internal)),
-            ]);
-          let_(
-            /* free, so it has no type, though the definition is cast to one */
-            Pat.(constructor("T", Some(None))),
-            asc(int(1), t),
-            empty_hole(),
-          );
-        },
+        let_(Pat.(constructor("T", Some(None))), int(1), empty_hole()),
         elaborate(
           let_(Pat.(constructor("T", Some(None))), int(1), empty_hole()),
         ),
@@ -244,8 +232,8 @@ let tests = (
               ),
               Typ.bool(),
             ),
-            asc(bool(false), Typ.unknown(Internal)),
-            asc(constructor("A", Some(None)), Typ.unknown(Internal)),
+            bool(false),
+            asc(constructor("A", Some(None)), Typ.bool()),
           ),
           elaborate(
             parse_exp("type y = + B(Float) in if B then false else A"),

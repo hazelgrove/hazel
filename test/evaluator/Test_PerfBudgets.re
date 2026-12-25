@@ -161,14 +161,15 @@ let edit_test = () => {
 let nodes_test = () => {
   let exp = Lazy.force(benchmark);
   let (_, prev, _, cold) = work_and_nodes(exp);
-  /* 16,808 nodes on 2026-12-24, a type in a walked term built once.
+  /* 15,912 nodes on 2026-12-25: a recursive call no longer binds its
+     fixpoint again. 16,808 on 2026-12-24, a type in a walked term built once.
      17,738 on 2026-12-20, after merging dev (#3011: the one
      Substitution.in_exp an evaluation makes, Evaluator.finish's, first
      walks its value for Exp.free_vars, with map_term, one node more).
      17,737 on 2026-12-18, with the nodes built through
      IdTagged.FreshGrammar counted (301 of them; 17,436 without). 17,466 on 2026-12-14, map_term's rebuilds counted (17,464
      without, 2026-10-16) */
-  within_budget("nodes: cold run", ~what=Nodes, ~budget=19_500, cold);
+  within_budget("nodes: cold run", ~what=Nodes, ~budget=17_500, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
   /* 204 nodes on 2026-12-25: each two expressions and types are compared once
@@ -269,12 +270,12 @@ let typed_test = () => {
      already done no longer bounces through the trampoline (#2793), as
      in the cold run */
   within_budget("typed rows", ~budget=102_000, steps);
-  /* 14,436 nodes on 2026-12-24: a list that carries the type it is cast to
+  /* 13,424 nodes on 2026-12-25 (as in the cold run). 14,436 on 2026-12-24: a list that carries the type it is cast to
      is not gone through. 21,164 on 2026-12-20, after merging dev (#3011, as in the
      cold run). 21,163 on 2026-12-18, with the nodes built through
      IdTagged.FreshGrammar counted (21 of them; 21,142 without). 21,157 on 2026-12-14, with #2679 and map_term's rebuilds
      counted (21,155 without, 2026-10-16) */
-  within_budget("nodes: typed rows", ~what=Nodes, ~budget=17_200, nodes);
+  within_budget("nodes: typed rows", ~what=Nodes, ~budget=14_800, nodes);
 };
 
 /* Mutual recursion: a call unrolls the fixpoint and projects each function
@@ -298,10 +299,11 @@ let mutual_test = () => {
     (steps, nodes);
   };
   let (steps, nodes) = work();
-  /* 27,349 steps and 5,427 nodes on 2026-12-24; with the binder's type on the
+  /* 27,349 steps and 4,225 nodes on 2026-12-25 (as in the cold run; 5,427
+     nodes before); with the binder's type on the
      projecting pattern too, twice the nodes */
   within_budget("mutual recursion", ~budget=29_000, steps);
-  within_budget("nodes: mutual recursion", ~what=Nodes, ~budget=6_000, nodes);
+  within_budget("nodes: mutual recursion", ~what=Nodes, ~budget=4_650, nodes);
   /* 2892/F17: wherever the types are written, no call casts to them. With a
      cast at each call it was 9,043 nodes. */
   List.iter(
@@ -342,12 +344,12 @@ len(mk(800, Nil), 0)|},
       ),
     );
   check(dhexp_typ, "the program's value", parse_exp("800"), result);
-  /* 203,505 steps and 34,472 nodes on 2026-12-24 */
+  /* 203,505 steps and 32,868 nodes on 2026-12-25 */
   within_budget("a growing argument", ~budget=224_000, steps);
   within_budget(
     "nodes: a growing argument",
     ~what=Nodes,
-    ~budget=37_900,
+    ~budget=36_200,
     nodes,
   );
 };
