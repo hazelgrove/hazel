@@ -57,6 +57,10 @@ let type_ = (parts: list(part(Typ.t))): Typ.t => {
   | [_, _, ..._] =>
     let duplicate_labels =
       LabeledTuple.get_duplicate_labels(Typ.get_label, entries);
-    Prod(Typ.remove_duplicate_labels(~duplicate_labels, entries)) |> Typ.temp;
+    Prod(
+      Typ.remove_duplicate_labels(~duplicate_labels, entries)
+      |> Typ.drop_explicit_nonlabel,
+    )
+    |> Typ.temp;
   };
 };

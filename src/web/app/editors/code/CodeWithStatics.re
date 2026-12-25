@@ -78,6 +78,11 @@ module Model = {
         model.editor.state.zipper,
         model.statics.info_map,
       ),
+    entry_value:
+      Indicated.entry_value(
+        model.editor.state.zipper,
+        model.statics.info_map,
+      ),
     implied_hole: Lazy.from_val(None),
     indicated_piece:
       Indicated.for_decoration(model.editor.state.zipper)
