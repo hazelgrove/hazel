@@ -446,6 +446,7 @@ let declared_but_free =
     switch (e.term) {
     | Ap(_, head, _)
     | DeferredAp(head, _) => look_exp(~at=Exp.rep_id(e), head)
+    /* What is not applied is expected to have its own type. */
     | _ => look_exp(~at=Exp.rep_id(e), e)
     };
     continue(e);
@@ -453,6 +454,7 @@ let declared_but_free =
   let f_pat = (continue, p: Language.Pat.t) => {
     switch (p.term) {
     | Ap(head, _) => look_pat(~at=Pat.rep_id(p), head)
+    /* What is not applied is expected to have its own type. */
     | _ => look_pat(~at=Pat.rep_id(p), p)
     };
     continue(p);
