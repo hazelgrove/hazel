@@ -375,7 +375,9 @@ let labeled_pattern = (p: Pat.t): option(list(TupleEntry.t(Pat.t))) =>
 
 /* Whether e is a constructor or its (full or partial) application, which is
    never a tuple, though it synthesizes ? where only the type inside a label
-   declares the constructor (or declares it with a different arity) */
+   declares the constructor (or declares it with a different arity). A
+   capitalized name whose newest binding is a variable, such as a module's, is
+   not a constructor. */
 let is_constructed_exp = (ctx: Ctx.t, e: Exp.t): bool => {
   let name =
     switch (Exp.strip_wrappers(e).term) {
