@@ -166,6 +166,17 @@ let undo_of_a_mode_switch =
     );
   });
 
+/* Undo rebuilds the page around the present conversations, but a slide that it
+   does not change is not saved again. */
+let undo_saves_only_what_changed =
+  with_clean_store(() => {
+    let key = ScratchMode.Persist.slide_key("scratch", "Scratchpad 1");
+    let m = run_all(open_in(Scratch), [Editors(Scratch(AddSlide)), paste]);
+    HazelDB.kv_save(key, mark);
+    let _: History.Model.t = run(m, undo);
+    check(option(string), "as it was", Some(mark), HazelDB.kv_get(key));
+  });
+
 let editing_does_not_save =
   with_clean_store(() => {
     let _: History.Model.t = run(open_in(Tutorial), paste);
@@ -193,33 +204,35 @@ let export_saves_the_page =
 
 let scratchpads = (m: History.Model.t): ScratchMode.Model.t =>
   switch (m.current.editors) {
-  | Scratch(m) => m
-  | Documentation(_)
+  | Scratch(m)
+  | Documentation(m) => m
   | Tutorial(_)
   | Exercises(_)
-  | Config(_) => fail("not in Scratch")
+  | Config(_) => fail("not on a slide")
   };
 
-let conversation = (m: History.Model.t): Agent.Model.t => {
+let slide_on_page = (m: History.Model.t): ScratchMode.Scratchpad.t => {
   let { scratchpads, current }: ScratchMode.Model.t = scratchpads(m);
-  switch (List.nth_exn(scratchpads, current).kind) {
+  List.nth_exn(scratchpads, current);
+};
+
+let conversation = (m: History.Model.t): Agent.Model.t =>
+  switch (slide_on_page(m).kind) {
   | Code({ agent, _ }) => agent
   | Drv(_) => fail("a derivation slide has no conversation")
   };
-};
 
-/* The mark, added to the conversation on screen */
-let say = (m: History.Model.t): History.Model.t => {
+let conversation_text = (chat: Agent.Persistent.t): string =>
+  Sexplib.Sexp.to_string(Agent.Persistent.sexp_of_t(chat));
+
+/* Adds the text to the conversation on screen. */
+let saying = (m: History.Model.t, text): Page.Update.t => {
   let chat_id = conversation(m).chat_system.current;
-  run(
-    m,
-    Editors(
-      Scratch(
-        AgentAction(AppendSlashCommandOutput(chat_id, Notice(mark))),
-      ),
-    ),
+  Editors(
+    Scratch(AgentAction(AppendSlashCommandOutput(chat_id, Notice(text)))),
   );
 };
+let say = (m: History.Model.t): History.Model.t => run(m, saying(m, mark));
 
 /* Hiding the tab journals the page, but what is read back later (by an export,
    or on returning to a mode) is the store. */
@@ -582,6 +595,26 @@ let answering = (answers: list(string), f) => {
   );
 };
 
+/* An undo entry holds no conversation. While another mode is on screen, a
+   slide's is stored under the name it had last. */
+let undo_of_a_rename_after_a_mode_switch =
+  with_clean_store(() => {
+    let m = run_all(open_in(Scratch), [paste, Save]);
+    let m =
+      answering(["Renamed"], () => run(m, Editors(Scratch(RenameSlide))))
+      |> say;
+    let check = (what, name, m) => {
+      check(string, what, name, slide_on_page(m).name);
+      Agent.Persistent.persist(conversation(m))
+      |> conversation_text
+      |> marked
+      |> check(bool, what ++ ": the conversation", true);
+    };
+    let back = run_all(m, [switch_mode(Documentation), undo]);
+    check("undo of the switch", "Renamed", back);
+    check("and of the rename", "Scratchpad 1", run(back, undo));
+  });
+
 /* A new name must not only differ from the others: the slide list, and each
    conversation, is stored under a key that a slide could be called. */
 let slide_names_keep_the_keys_apart =
@@ -695,9 +728,12 @@ let mode_menu_follows_undo =
     );
   });
 
-/* The law: whatever one does, a slide, lesson or exercise that is off screen is
-   stored with the text last seen in it, as of the point in the undo history
-   that one is at. */
+/* The law: whatever one does, the page and the store hold what was last seen, as
+   of the point in the undo history that one is at. A slide, lesson or exercise
+   that is off screen is stored with its last text; undo and redo go back to the
+   place and the slides there were; and as they take back only what is in the
+   program, no reply in a slide's conversation is ever lost, and the panels stay
+   as they are. */
 module Law = {
   type place =
     | Slide(string, string) // by key prefix and name
@@ -714,6 +750,10 @@ module Law = {
     | Redo
     | Save
     | Add(ScratchMode.Update.new_slide_kind)
+    | Rename(string)
+    | Delete
+    | Reply
+    | Panel(Settings.Update.t)
     | GoToMode(EditorMode.t);
 
   /* Often enough an edit, a move, undo, another move and redo, which needs the
@@ -727,6 +767,26 @@ module Law = {
         (6, return(Undo)),
         (4, return(Redo)),
         (1, return(Save)),
+        (3, return(Reply)),
+        (2, return(Delete)),
+        /* few names, so that one takes a name that another had */
+        (
+          2,
+          map(name => Rename(name), oneof_list(["A", "B", "Scratchpad 1"])),
+        ),
+        (
+          2,
+          map(
+            action => Panel(action),
+            oneof_list(
+              Settings.Update.[
+                Sidebar(ToggleShow),
+                ShowDebugPanel,
+                AutoprobeMode,
+              ],
+            ),
+          ),
+        ),
         (
           2,
           map(
@@ -864,44 +924,119 @@ module Law = {
     };
   };
 
-  /* The page, with the text last seen in each place: now, and at each entry of
-     the page's undo and redo stacks. */
-  type seen = list((place, string));
+  /* What was last seen in a place. A slide that is renamed is still the same,
+     and one that takes the name of another is not, so each has a number. */
+  type seen = {
+    number: int,
+    place,
+    text: string,
+  };
+  /* Everything seen, and the place on screen. */
+  type view = {
+    seen: list(seen),
+    here: place,
+  };
+  /* The page, with what was last seen: now, and at each entry of the page's undo
+     and redo stacks. A reply, with the number of its slide, is in no history. */
   type t = {
     page: History.Model.t,
-    seen,
-    undo: list(seen),
-    redo: list(seen),
+    now: view,
+    undo: list(view),
+    redo: list(view),
+    replies: list((int, string)),
+    next: int,
   };
+
+  let is_at = (place, seen) => Poly.equal(seen.place, place);
 
   let start = () => {
     HazelDB.kv_clear();
+    let documentation = List.take(snd(Editors.Store.doc_defaults()), 3);
+    ScratchMode.Persist.save_meta(
+      "doc",
+      {
+        current: 0,
+        names: documentation,
+      },
+    );
     let places =
       [Slide("scratch", "Scratchpad 1")]
-      @ List.map(List.take(snd(Editors.Store.doc_defaults()), 3), ~f=name =>
-          Slide("doc", name)
-        )
+      @ List.map(documentation, ~f=name => Slide("doc", name))
       @ List.init(3, ~f=i => Lesson(i))
       @ List.map(Lazy.force(exercises), ~f=i => Exercise(i));
-    let seen = List.map(places, ~f=place => (place, stored(place)));
+    let page = open_in(Documentation);
     {
-      page: open_in(Documentation),
-      seen,
+      page,
+      now: {
+        seen:
+          List.mapi(places, ~f=(number, place) =>
+            {
+              number,
+              place,
+              text: stored(place),
+            }
+          ),
+        here: fst(on_screen(page)),
+      },
       undo: [],
       redo: [],
+      replies: [],
+      next: List.length(places),
     };
   };
 
-  let act = (t: t, action): t => {
+  /* `known` tells what becomes of what was seen before by the action itself. */
+  let act = (~known=Fn.id, t: t, action): t => {
     let page = run(t.page, action);
-    let (place, text) = on_screen(page);
-    let seen = List.Assoc.add(t.seen, place, text, ~equal=Poly.equal);
+    let (here, text) = on_screen(page);
+    let before = known(t.now.seen);
+    let seen =
+      List.exists(before, ~f=is_at(here))
+        ? List.map(before, ~f=s =>
+            is_at(here, s)
+              ? {
+                ...s,
+                text,
+              }
+              : s
+          )
+        : before
+          @ [
+            {
+              number: t.next,
+              place: here,
+              text,
+            },
+          ];
     let historic = !phys_equal(page.undo_stack, t.page.undo_stack);
     {
+      ...t,
       page,
-      seen,
-      undo: historic ? [t.seen, ...t.undo] : t.undo,
+      now: {
+        seen,
+        here,
+      },
+      undo: historic ? [t.now, ...t.undo] : t.undo,
       redo: historic ? [] : t.redo,
+      next: t.next + 1,
+    };
+  };
+
+  let settings_of = (m: History.Model.t) =>
+    Settings.Store.serialize(m.current.globals.settings);
+
+  /* To `now`, which was seen before */
+  let travel = (t: t, action, ~now, ~undo, ~redo): t => {
+    let page = run(t.page, action);
+    if (!String.equal(settings_of(page), settings_of(t.page))) {
+      QCheck.Test.fail_report("a panel changed");
+    };
+    {
+      ...t,
+      page,
+      now,
+      undo,
+      redo,
     };
   };
 
@@ -911,29 +1046,22 @@ module Law = {
     | Undo =>
       switch (t.undo) {
       | [] => t
-      | [seen, ...rest] => {
-          page: run(t.page, undo),
-          seen,
-          undo: rest,
-          redo: [t.seen, ...t.redo],
-        }
+      | [now, ...rest] =>
+        travel(t, undo, ~now, ~undo=rest, ~redo=[t.now, ...t.redo])
       }
     | Redo =>
       switch (t.redo) {
       | [] => t
-      | [seen, ...rest] => {
-          page: run(t.page, redo),
-          seen,
-          undo: [t.seen, ...t.undo],
-          redo: rest,
-        }
+      | [now, ...rest] =>
+        travel(t, redo, ~now, ~undo=[t.now, ...t.undo], ~redo=rest)
       }
     | Save => act(t, Save)
+    | Panel(action) => act(t, Globals(Set(action)))
     | GoTo(i) =>
       switch (t.page.current.editors) {
-      | Scratch({ scratchpads, _ }) =>
+      | Scratch({ scratchpads, _ })
+      | Documentation({ scratchpads, _ }) =>
         act(t, slide(i % List.length(scratchpads)))
-      | Documentation(_) => act(t, slide(i))
       | Tutorial(_) => act(t, lesson(i))
       | Exercises(_) =>
         act(t, exercise(List.nth_exn(Lazy.force(exercises), i)))
@@ -959,6 +1087,54 @@ module Law = {
       | Exercises(_)
       | Config(_) => t
       }
+    | Rename(name) =>
+      switch (t.now.here) {
+      | Slide(prefix, _)
+          when !List.exists(t.now.seen, ~f=is_at(Slide(prefix, name))) =>
+        let known =
+          List.map(~f=s =>
+            is_at(t.now.here, s)
+              ? {
+                ...s,
+                place: Slide(prefix, name),
+              }
+              : s
+          );
+        answering([name], () =>
+          act(~known, t, Editors(Scratch(RenameSlide)))
+        );
+      | Slide(_)
+      | Lesson(_)
+      | Exercise(_) => t
+      }
+    | Delete =>
+      switch (t.now.here) {
+      | Slide(_) =>
+        let known = List.filter(~f=s => !is_at(t.now.here, s));
+        /* asked for if the only documentation slide goes */
+        answering(["A"], () =>
+          act(~known, t, Editors(Scratch(DeleteSlide)))
+        );
+      | Lesson(_)
+      | Exercise(_) => t
+      }
+    | Reply =>
+      let reply = Printf.sprintf("reply %d.", t.next);
+      let slide = List.find_exn(t.now.seen, ~f=is_at(t.now.here));
+      switch (slide.place) {
+      | Slide(_)
+          when
+            switch (slide_on_page(t.page).kind) {
+            | Code(_) => true
+            | Drv(_) => false
+            } => {
+          ...act(t, saying(t.page, reply)),
+          replies: [(slide.number, reply), ...t.replies],
+        }
+      | Slide(_)
+      | Lesson(_)
+      | Exercise(_) => t
+      };
     | GoToMode(mode) =>
       String.equal(
         Editors.Model.mode_string(t.page.current.editors),
@@ -967,12 +1143,53 @@ module Law = {
         ? t : act(t, switch_mode(mode))
     };
 
-  let check = ({ page, seen, _ }: t) => {
-    let (here, text) = on_screen(page);
+  /* The conversation one would find on returning to a slide, or has there */
+  let chat = (page, ~is_here, prefix, name): string =>
+    (
+      is_here
+        ? Some(Agent.Persistent.persist(conversation(page)))
+        : ScratchMode.Persist.load_agent(prefix, name)
+    )
+    |> Option.value_map(~default="", ~f=conversation_text);
+
+  let slides_seen = (prefix, seen) =>
+    List.filter_map(seen, ~f=({ place, _ }) =>
+      switch (place) {
+      | Slide(p, name) when String.equal(p, prefix) => Some(name)
+      | Slide(_)
+      | Lesson(_)
+      | Exercise(_) => None
+      }
+    );
+
+  let check = ({ page, now: { seen, here }, replies, _ }: t) => {
+    let (on_page, text) = on_screen(page);
+    if (!Poly.equal(on_page, here)) {
+      QCheck.Test.fail_reportf("at %s and not %s", key(on_page), key(here));
+    };
+    switch (here) {
+    | Slide(prefix, _) =>
+      let sorted = List.sort(~compare=String.compare);
+      let names = ScratchMode.Model.scratchpad_names(scratchpads(page));
+      if (!
+            List.equal(
+              String.equal,
+              sorted(names),
+              sorted(slides_seen(prefix, seen)),
+            )) {
+        QCheck.Test.fail_reportf(
+          "the slides are %s",
+          String.concat(~sep=", ", names),
+        );
+      };
+    | Lesson(_)
+    | Exercise(_) => ()
+    };
     List.iter(
       seen,
-      ~f=((place, last_seen)) => {
-        let found = Poly.equal(place, here) ? text : stored(place);
+      ~f=({ number, place, text: last_seen }) => {
+        let is_here = Poly.equal(place, here);
+        let found = is_here ? text : stored(place);
         if (!String.equal(found, last_seen)) {
           QCheck.Test.fail_reportf(
             "%s\nlast seen: %S\nfound: %S",
@@ -981,21 +1198,45 @@ module Law = {
             found,
           );
         };
+        let replies =
+          List.filter_map(replies, ~f=((slide, reply)) =>
+            slide == number ? Some(reply) : None
+          );
+        switch (place) {
+        | Slide(prefix, name) when !List.is_empty(replies) =>
+          let chat = chat(page, ~is_here, prefix, name);
+          List.iter(replies, ~f=substring =>
+            if (!String.is_substring(chat, ~substring)) {
+              QCheck.Test.fail_reportf("%s lost %s", key(place), substring);
+            }
+          );
+        | Slide(_)
+        | Lesson(_)
+        | Exercise(_) => ()
+        };
       },
     );
   };
 
   let holds = steps => {
-    let _: t =
-      List.fold(
-        steps,
-        ~init=start(),
-        ~f=(t, step) => {
-          let t = take(t, step);
-          check(t);
-          t;
-        },
-      );
+    let yes = Js_of_ocaml.Js.(wrap_callback(_ => _true));
+    FakePage.with_props(
+      FakePage.window,
+      [("confirm", Js_of_ocaml.Js.Unsafe.inject(yes))],
+      () => {
+        let _: t =
+          List.fold(
+            steps,
+            ~init=start(),
+            ~f=(t, step) => {
+              let t = take(t, step);
+              check(t);
+              t;
+            },
+          );
+        ();
+      },
+    );
     HazelDB.kv_clear();
     true;
   };
@@ -1004,7 +1245,7 @@ module Law = {
     QuickAndSlow.law(
       ~quick=10,
       ~count=200,
-      "what is off screen is stored as last seen",
+      "the page and the store hold what was last seen",
       steps,
       holds,
     );
@@ -1085,6 +1326,11 @@ let tests = (
     quick("redo elsewhere saves what it redoes", redo_elsewhere),
     quick("undo past a slide's first opening", undo_past_opening),
     quick("undo of a mode switch", undo_of_a_mode_switch),
+    quick(
+      "undo of a rename after a mode switch",
+      undo_of_a_rename_after_a_mode_switch,
+    ),
+    quick("undo saves only what it changes", undo_saves_only_what_changed),
     quick("an edit alone does not save", editing_does_not_save),
     quick("an export saves the page first", export_saves_the_page),
     quick(

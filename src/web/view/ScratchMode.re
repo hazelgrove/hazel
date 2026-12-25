@@ -580,9 +580,14 @@ module Persist = {
         | None => s
         };
       } else {
-        switch (s.kind) {
-        | Drv(_) => s
-        | Code({ editor, agent: _ }) =>
+        switch (s.kind, loaded) {
+        | (Drv(_), _) => s
+        /* The page's own slide, so that save_left finds it unchanged. */
+        | (Code({ editor, _ }), Some({ kind: Code(l), _ } as slide))
+            when
+              phys_equal(l.editor, editor)
+              && String.equal(slide.name, s.name) => slide
+        | (Code({ editor, _ }), _) =>
           let agent =
             switch (loaded) {
             | Some({ kind: Code({ agent, _ }), _ }) => agent
