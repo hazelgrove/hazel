@@ -15,8 +15,6 @@ besides, and smaller ones when it fails. `ProgramEdits.re` edits any program as
 a person does, ids kept, and puts probes on it. If a law misses a fault as no
 program or edit has the shape, add the shape there: every law gains it.
 `QCheck_Util.arb_exp` draws expressions of all forms, most of them ill typed.
-`QuickAndSlow.law` tries few cases in the quick suite, at most half a second of
-them, and all in the full one.
 
 ## How to Run Tests
 
