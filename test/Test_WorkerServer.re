@@ -978,6 +978,51 @@ let test_slice_exception_recovers = (): test_case(_) =>
     })
   );
 
+/* Yielding completions must drop transient evaluator state (obs_trace) before
+ * posting the result, matching evaluate_sync. */
+let test_yielding_clears_transient = (): test_case(_) =>
+  test_case("yielding completion clears transient obs_trace", `Quick, () =>
+    Loop.with_worker((~send, ~take_posted) => {
+      let expr = Test_Evaluator_Prelude.parse_exp("let x = 1 + 2 in x");
+      let eval_info_map: EvalInfo.t = {
+        ...EvalInfo.empty,
+        targets:
+          Util.Id.Map.singleton(Exp.rep_id(expr), Sample.empty_capture_spec),
+      };
+      send({
+        request_id: 1,
+        batch: [
+          (
+            "cell",
+            {
+              expr,
+              eval_info_map,
+              prev: IncrEval.empty,
+            },
+          ),
+        ],
+      });
+      ignore(Loop.drain());
+      let trace_len =
+        List.find_map(take_posted(), ~f=msg =>
+          switch (msg) {
+          | WorkerServer.ServerMessage.Result({
+              response: [("cell", Ok((_, state)))],
+              _,
+            }) =>
+            Some(List.length(state.obs_trace))
+          | _ => None
+          }
+        );
+      check(
+        option(int),
+        "obs_trace is cleared before posting Result",
+        Some(0),
+        trace_len,
+      );
+    })
+  );
+
 let tests = [
   (
     "WorkerClient",
@@ -1004,6 +1049,7 @@ let tests = [
       test_finished_item_streams_with_the_next(),
       test_failed_item_streams(),
       test_slice_exception_recovers(),
+      test_yielding_clears_transient(),
     ],
   ),
   (

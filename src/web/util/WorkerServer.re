@@ -602,8 +602,14 @@ and run_scheduled_slice = model => {
     ) {
     | exception exn =>
       finish_current_item(model, running, error_response(exn))
-    | EvaluationCompleted(value) =>
-      finish_current_item(model, running, Ok(value))
+    | EvaluationCompleted((result, state)) =>
+      /* Drop transient eval-only data (probe enter-data can hold large arg
+       * values) before serializing over postMessage, matching evaluate_sync. */
+      finish_current_item(
+        model,
+        running,
+        Ok((result, Language.EvaluatorState.clear_transient(state))),
+      )
     | EvaluationYielded(evaluation) =>
       let running =
         stream_if_due(
