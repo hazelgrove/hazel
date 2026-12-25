@@ -557,8 +557,7 @@ let many_members =
           let shown = shown(program, ~is_at);
           check(
             pair(bool, bool),
-            "the fifth and the number of others, and not the sixth: "
-            ++ shown,
+            "the fifth and the number of others, and not the sixth: " ++ shown,
             (true, false),
             (
               in_order(["5", "and 195 more"], shown),

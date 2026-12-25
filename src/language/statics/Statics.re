@@ -3554,7 +3554,7 @@ and uexp_to_info_map =
           );
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
         let expectation = ModuleHelpers.expected_pat_type(~ctx, expected, p);
-          let (b, m) = let_binding(~ctx, ~ancestors, ~expectation, p, def, m);
+        let (b, m) = let_binding(~ctx, ~ancestors, ~expectation, p, def, m);
         let checked =
           expectation
           |> Option.filter(~f=_ => b.is_checked)
@@ -3562,7 +3562,7 @@ and uexp_to_info_map =
                ~default=[], ~f=(e: ModuleHelpers.pat_expectation) =>
                List.map(~f=Mod.label(item), e.names)
              );
-      let new_siblings =
+        let new_siblings =
           List.filter_map(exported, ~f=((x, label)) =>
             Ctx.lookup_var(b.ctx_scope, x)
             |> Option.map(~f=(entry: Ctx.var_entry) =>
