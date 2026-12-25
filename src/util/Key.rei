@@ -27,6 +27,30 @@ type t = {
   ctrl: held,
   alt: held,
 };
+/* A modifier as shortcuts name it. `Meta` is the platform's: Cmd on a Mac,
+   Ctrl elsewhere. `Ctrl` is the Control key of a Mac. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type modifier =
+  | Meta
+  | Ctrl
+  | Shift
+  | Alt;
+/* The modifiers held, in the order Meta, Ctrl, Alt, Shift. The Windows key
+   counts as Meta. */
+let mods: t => list(modifier);
+/* The key that goes down and exactly the modifiers held, to match on:
+
+     | Some(([], "Escape")) => ...
+     | Some(([Meta, Shift], "z")) => ...
+
+   The modifiers are in the order of `mods`: a pattern in another order matches
+   nothing. A letter is in lower case, whatever Shift and Caps Lock make of it.
+   A character that some keyboards have on Shift ("/" on a German one) needs a
+   pattern for either. None if the key goes up, or if the Windows key is held,
+   which no shortcut names. */
+let chord: t => option((list(modifier), string));
+/* The name of a key, with a letter in lower case. */
+let uncased: string => string;
 let ctrl_held:
   Js_of_ocaml.Js.t({
     ..

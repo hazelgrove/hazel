@@ -31,7 +31,8 @@ module Shortcut: {
   let typ: Typ.t;
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type key_mod =
-    | Meta
+    Util.Key.modifier =
+      | Meta
     | Ctrl
     | Shift
     | Alt;

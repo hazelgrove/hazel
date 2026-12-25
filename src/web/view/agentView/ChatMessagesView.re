@@ -1061,11 +1061,8 @@ let view =
                         Effect.Stop_propagation;
                       }),
                       Attr.on_keydown_js_of_ocaml(event => {
-                        let key =
-                          Js.Optdef.to_option(Js.Unsafe.get(event, "key"));
-                        let shift_pressed = Key.shift_held(event);
-                        switch (key) {
-                        | Some("Enter") when !shift_pressed =>
+                        switch (Key.chord(Key.mk(KeyDown, event))) {
+                        | Some(([] | [Meta], "Enter")) =>
                           // Enter without Shift: send message and blur
                           Js.Opt.iter(
                             Dom_html.document##getElementById(
@@ -1084,9 +1081,7 @@ let view =
                             Effect.Prevent_default,
                             Effect.Stop_propagation,
                           ]);
-                        | Some("Enter") =>
-                          // Shift+Enter: allow default (newline)
-                          Effect.Stop_propagation
+                        // Shift+Enter too: allow default (newline)
                         | _ => Effect.Stop_propagation
                         };
                       }),

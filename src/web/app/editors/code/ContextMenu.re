@@ -481,7 +481,7 @@ module WithContext = {
         ~dispatch_menu: Menu.action => Ui_effect.t(unit),
         ~dispatch_action: command => Ui_effect.t(unit),
         state: Menu.t,
-        key_str: string,
+        key: Util.Key.t,
       )
       : option(Ui_effect.t(unit)) => {
     let items = get_all_items(~info_map, ~elaborated, zipper);
@@ -490,7 +490,7 @@ module WithContext = {
       ~dispatch_menu,
       ~dispatch_action,
       state,
-      key_str,
+      key,
     );
   };
 };

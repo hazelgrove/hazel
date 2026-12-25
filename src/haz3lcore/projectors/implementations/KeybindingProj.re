@@ -254,26 +254,6 @@ module M: Projector = {
     };
   };
 
-  /* The platform modifier records as the abstract `Meta`, never as a literal
-     cmd/ctrl — that is what makes a shortcut recorded here mean the same
-     thing on another machine. On a Mac ctrl stays available as literal
-     `Ctrl`; on PC ctrl IS the platform modifier, so it records as Meta and
-     there is no literal-ctrl to ask for, the two being the same key. */
-  let mods_of = (key: Key.t): list(S.key_mod) => {
-    let platform =
-      switch (key.sys) {
-      | Mac =>
-        (Poly.equal(key.meta, Down) ? [S.Meta] : [])
-        @ (Poly.equal(key.ctrl, Down) ? [S.Ctrl] : [])
-      | PC =>
-        Poly.equal(key.ctrl, Down) || Poly.equal(key.meta, Down)
-          ? [S.Meta] : []
-      };
-    platform
-    @ (Poly.equal(key.alt, Down) ? [S.Alt] : [])
-    @ (Poly.equal(key.shift, Down) ? [S.Shift] : []);
-  };
-
   /* What the widget currently shows: a capture in progress wins over what
      the syntax holds, since the syntax is not written until capture ends. */
   let shown_binding = (model, info): S.binding =>
@@ -305,7 +285,10 @@ module M: Projector = {
       switch (key_name_of(key)) {
       | Some(name) =>
         Many([
-          local(Captured(S.Bound(mods_of(key), name))),
+          /* The platform modifier records as the abstract `Meta`, never as a
+             literal cmd/ctrl: that is what makes a shortcut recorded here mean
+             the same thing on another machine. */
+          local(Captured(S.Bound(Key.mods(key), name))),
           Stop_propagation,
           Prevent_default,
         ])

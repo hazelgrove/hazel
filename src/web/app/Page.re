@@ -741,92 +741,25 @@ module Selection = {
 };
 
 module View = {
+  /* Page-level keys only. Editor-specific keys are handled by each editor's own
+   * Key.listener and won't bubble here (they call Stop_propagation). */
+  let page_action = (key: Key.t): option(Update.t) =>
+    switch (Key.chord(key)) {
+    | Some(([Shift], "F7")) => Some(Benchmark(Start))
+    | Some(([Meta, Shift], "z")) => Some(Globals(Redo))
+    | Some(([Meta], "z")) => Some(Globals(Undo))
+    | Some(([Meta], "p")) => Some(Globals(Set(AutoprobeMode)))
+    | _ => None
+    };
+
   let handlers = (~inject: Update.t => Ui_effect.t(unit), model: Model.t) => {
     let handle_key_event = (key: Key.t): Effect.t(unit) => {
       let meta_down = key.meta == Down;
       let meta_effects =
         Bool.equal(model.globals.meta_down, meta_down)
           ? [] : [inject(Globals(SetMetaDown(meta_down)))];
-      /* Page-level keys only. Editor-specific keys are handled by
-       * each editor's own Key.handler and won't bubble here
-       * (they call Stop_propagation). */
-      let page_action =
-        switch (key) {
-        | {
-            key: D("F7"),
-            sys: Mac | PC,
-            shift: Down,
-            meta: Up,
-            ctrl: Up,
-            alt: Up,
-            _,
-          } =>
-          Some(Update.Benchmark(Start))
-        | {
-            key: D("Z" | "z"),
-            sys: Mac,
-            shift: Down,
-            meta: Down,
-            ctrl: Up,
-            alt: Up,
-            _,
-          }
-        | {
-            key: D("Z" | "z"),
-            sys: PC,
-            shift: Down,
-            meta: Up,
-            ctrl: Down,
-            alt: Up,
-            _,
-          } =>
-          Some(Update.Globals(Redo))
-        | {
-            key: D("Z" | "z"),
-            sys: Mac,
-            shift: Up,
-            meta: Down,
-            ctrl: Up,
-            alt: Up,
-            _,
-          }
-        | {
-            key: D("Z" | "z"),
-            sys: PC,
-            shift: Up,
-            meta: Up,
-            ctrl: Down,
-            alt: Up,
-            _,
-          } =>
-          Some(Update.Globals(Undo))
-        /* Cmd+P (Mac) / Ctrl+P (PC) toggles auto-probe mode.
-           Lost in the keyboard-handling refactor; re-added at the page
-           level since the toggle dispatches Globals(Set(AutoprobeMode)),
-           matching the deferral comment in ProbeProj.re. */
-        | {
-            key: D("P" | "p"),
-            sys: Mac,
-            shift: Up,
-            meta: Down,
-            ctrl: Up,
-            alt: Up,
-            _,
-          }
-        | {
-            key: D("P" | "p"),
-            sys: PC,
-            shift: Up,
-            meta: Up,
-            ctrl: Down,
-            alt: Up,
-            _,
-          } =>
-          Some(Update.Globals(Set(AutoprobeMode)))
-        | _ => None
-        };
       Effect.(
-        switch (page_action) {
+        switch (page_action(key)) {
         | None => meta_effects == [] ? Ignore : Many(meta_effects)
         | Some(action) =>
           Many(

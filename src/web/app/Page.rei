@@ -80,6 +80,8 @@ module Selection: {
     Cursor.cursor(Editors.Update.t);
 };
 module View: {
+  /* The keys that the page handles itself, wherever the focus is */
+  let page_action: Util.Key.t => option(Update.t);
   let handlers:
     (~inject: Update.t => Ui_effect.t(unit), Model.t) =>
     list(Virtual_dom.Vdom.Attr.t);

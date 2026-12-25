@@ -387,63 +387,31 @@ module Selection = {
   };
 
   let handle_key_event =
-      (~selection as (), model: Model.t): (Key.t => option(Update.t)) =>
-    fun
-    | { key: D("Escape"), _ } when is_command_palette_open() =>
+      (~selection as (), model: Model.t, key: Key.t): option(Update.t) =>
+    switch (Key.chord(key)) {
+    | Some((_, "Escape")) when is_command_palette_open() =>
       /* Let Escape bubble so NinjaKeys can close itself. */
       None
-    | { key: D("Tab"), sys: _, shift: Up, meta: Up, ctrl: Up, alt: Up, _ } =>
-      Some(Update.TAB)
-    | { key: D("Enter"), meta: Up, ctrl: Up, alt: Up, _ }
+    | Some(([], "Tab")) => Some(Update.TAB)
+    | Some(([] | [Shift], "Enter"))
         when ProjectorPerform.can_newline_in_string(model.editor.state.zipper) =>
       Some(Update.Perform(Project(NewlineInString)))
-    /* Cmd+Enter (Mac) / Ctrl+Enter (PC) focuses indicated probe */
-    | {
-        key: D("Enter"),
-        sys: Mac,
-        shift: Up,
-        meta: Down,
-        ctrl: Up,
-        alt: Up,
-        _,
-      }
-    | {
-        key: D("Enter"),
-        sys: PC,
-        shift: Up,
-        meta: Up,
-        ctrl: Down,
-        alt: Up,
-        _,
-      } =>
+    /* Focuses the indicated probe */
+    | Some(([Meta], "Enter")) =>
       switch (focus_indicated_probe(model)) {
       | Some(_) as result => result
       | None => focus_probe_on_row(model)
       }
-    /* Cmd+/ (Mac) / Ctrl+/ (PC) toggles line comment */
-    | { key: D("/"), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _ }
-    | { key: D("/"), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
-      Some(Update.Perform(ToggleLineComment))
-    /* Cmd+. (Mac) / Ctrl+. (PC) opens context menu - VS Code Quick Fix convention */
-    | { key: D("."), sys: Mac, shift: Up, meta: Down, ctrl: Up, alt: Up, _ }
-    | { key: D("."), sys: PC, shift: Up, meta: Up, ctrl: Down, alt: Up, _ } =>
+    | Some(([Meta], "/")) => Some(Update.Perform(ToggleLineComment))
+    /* VS Code's keys for Quick Fix and for the context menu */
+    | Some(([Meta], ".") | ([Shift], "F10")) =>
       Some(Update.ContextMenu(ContextMenu.Model.Open))
-    /* Shift+F10 opens context menu (VS Code convention) */
-    | { key: D("F10"), sys: _, shift: Down, meta: Up, ctrl: Up, alt: Up, _ } =>
-      Some(Update.ContextMenu(ContextMenu.Model.Open))
-    | {
-        key: D(key),
-        sys: Mac | PC,
-        shift: Down,
-        meta: Up,
-        ctrl: Up,
-        alt: Up,
-        _,
-      }
-        when Keyboard.is_f_key(key) =>
-      Some(Update.DebugConsole(key))
-    | k =>
-      Keyboard.handle_key_event(k) |> Option.map(~f=x => Update.Perform(x));
+    | Some(([Shift], name)) when DebugConsole.has(name) =>
+      Some(Update.DebugConsole(name))
+    | _ =>
+      Keyboard.handle_key_event(key)
+      |> Option.map(~f=x => Update.Perform(x))
+    };
 
   let jump_to_tile = (id: Id.t, model: Model.t): option(Update.t) => {
     TermData.root_piece(id, model.editor.syntax.term_data)
@@ -643,6 +611,9 @@ module View = {
     && Option.is_none(neighbor);
   };
 
+  let at_line_end = (z: Zipper.t): bool =>
+    Zipper.linebreak_on(Right, Zipper.generalized_neighbors(z));
+
   /* Navigation keys that hand focus out of the editor (escaping to a
    * neighboring cell, bouncing from end-of-line into a probe on the row,
    * or entering an adjacent keyboard-focusable projector) apply only from
@@ -653,39 +624,17 @@ module View = {
     if (!Haz3lcore.Selection.is_empty(z.selection)) {
       None;
     } else {
-      switch (key) {
-      | {
-          key: D("ArrowLeft" | "ArrowUp"),
-          shift: Up,
-          meta: Up,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-          when at_edge(Left, z) =>
+      switch (Key.chord(key)) {
+      | Some(([], "ArrowLeft" | "ArrowUp")) when at_edge(Left, z) =>
         Some(Escape(Left))
-      | {
-          key: D("ArrowRight" | "ArrowDown"),
-          shift: Up,
-          meta: Up,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-          when at_edge(Right, z) =>
+      | Some(([], "ArrowRight" | "ArrowDown")) when at_edge(Right, z) =>
         Some(Escape(Right))
       /* Cmd+Right (Mac) / End (PC) at end of line: bounce into probe */
-      | {
-          key: D("ArrowRight"),
-          sys: Mac,
-          shift: Up,
-          meta: Down,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-      | { key: D("End"), sys: PC, shift: Up, meta: Up, ctrl: Up, alt: Up, _ }
-          when Zipper.linebreak_on(Right, Zipper.generalized_neighbors(z)) =>
+      | Some(([Meta], "ArrowRight"))
+          when key.sys == Mac && at_line_end(z) =>
+        Selection.focus_probe_on_row(model)
+        |> Option.map(~f=action => Action(action))
+      | Some(([], "End")) when key.sys == PC && at_line_end(z) =>
         Selection.focus_probe_on_row(model)
         |> Option.map(~f=action => Action(action))
       /* Key.t carries open DOM key name strings, not a closed variant; any
@@ -713,64 +662,10 @@ module View = {
     | Some(result) => result
     | None =>
       /* 2. Cmd/Ctrl + C/X/V, via the clipboard helpers below. */
-      switch (key) {
-      | {
-          key: D("c" | "C"),
-          sys: Mac,
-          shift: Up,
-          meta: Down,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-      | {
-          key: D("c" | "C"),
-          sys: PC,
-          shift: Up,
-          meta: Up,
-          ctrl: Down,
-          alt: Up,
-          _,
-        } =>
-        Copy
-      | {
-          key: D("x" | "X"),
-          sys: Mac,
-          shift: Up,
-          meta: Down,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-      | {
-          key: D("x" | "X"),
-          sys: PC,
-          shift: Up,
-          meta: Up,
-          ctrl: Down,
-          alt: Up,
-          _,
-        } =>
-        Cut
-      | {
-          key: D("v" | "V"),
-          sys: Mac,
-          shift: Up,
-          meta: Down,
-          ctrl: Up,
-          alt: Up,
-          _,
-        }
-      | {
-          key: D("v" | "V"),
-          sys: PC,
-          shift: Up,
-          meta: Up,
-          ctrl: Down,
-          alt: Up,
-          _,
-        } =>
-        Paste
+      switch (Key.chord(key)) {
+      | Some(([Meta], "c")) => Copy
+      | Some(([Meta], "x")) => Cut
+      | Some(([Meta], "v")) => Paste
       /* Key.t carries open DOM key name strings, not a closed variant; any
        * key other than bare-caret handoffs and clipboard shortcuts goes to
        * normal editor handling. */
@@ -891,7 +786,7 @@ module View = {
         ~menu_open=Model.context_menu_is_open(model),
         ~on_close=() => inject(ContextMenu(ContextMenu.Model.Close)),
         ~handle_key=
-          key_str =>
+          key =>
             ContextMenu.WithContext.handle_listener_key(
               ~info_map=model.statics.info_map,
               ~elaborated=model.statics.elaborated,
@@ -899,7 +794,7 @@ module View = {
               ~dispatch_menu=a => inject(ContextMenu(a)),
               ~dispatch_action=perform_from_menu,
               model.context_menu,
-              key_str,
+              key,
             ),
         (),
       );

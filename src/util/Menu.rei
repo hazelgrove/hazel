@@ -73,7 +73,7 @@ type key_result('a) =
   | MenuUpdate(action)
   | RunAction('a)
   | Unhandled;
-let handle_key: (~items: list(item('a)), Key.key, t) => key_result('a);
+let handle_key: (~items: list(item('a)), Key.t, t) => key_result('a);
 /* Adapts `handle_key` for `MenuListener.sync(~handle_key)`: Some(effect) for
    a handled key, None to leave it to other listeners. */
 let key_dispatcher:
@@ -82,7 +82,7 @@ let key_dispatcher:
     ~dispatch_menu: action => Ui_effect.t(unit),
     ~dispatch_action: 'a => Ui_effect.t(unit),
     t,
-    string
+    Key.t
   ) =>
   option(Ui_effect.t(unit));
 

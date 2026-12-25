@@ -320,11 +320,13 @@ let with_listener = (f: listener => unit): unit => {
               ~on_close=() => Effect.of_sync_fun(() => incr(closed), ()),
               ~handle_key=
                 k =>
-                  String.equal(k, "ArrowDown")
-                    ? Some(
-                        Effect.of_sync_fun(() => keys := [k, ...keys^], ()),
-                      )
-                    : None,
+                  switch (Util.Key.chord(k)) {
+                  | Some(([], "ArrowDown" as name)) =>
+                    Some(
+                      Effect.of_sync_fun(() => keys := [name, ...keys^], ()),
+                    )
+                  | _ => None
+                  },
               (),
             );
             /* past the grace period of the click that opened it */

@@ -5,6 +5,21 @@ open Poly;
    It was originally directly in Keyboard, but that added a handler
    dependency on the model, which is technically against architecture */
 
+/* The keys of `print`. Other function keys are left to the browser. */
+let has = (key: string): bool =>
+  switch (key) {
+  | "F1"
+  | "F2"
+  | "F3"
+  | "F4"
+  | "F5"
+  | "F6"
+  | "F7"
+  | "F8"
+  | "F9" => true
+  | _ => false
+  };
+
 let print =
     (~settings: Settings.t, editor: CodeWithStatics.Model.t, key: string)
     : unit => {
