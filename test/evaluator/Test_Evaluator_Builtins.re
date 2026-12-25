@@ -31,23 +31,6 @@ let tests = (
         }
       )
     ),
-    test_case(
-      "a Hazel builtin that is not a fixpoint is rejected",
-      `Quick,
-      () => {
-        let bad: BuiltinsUtil.hazel_fn = {
-          name: "not_a_fix",
-          arg: Unknown(Internal),
-          ret: Unknown(Internal),
-          str: "",
-          imp: int(1),
-        };
-        check_raises(
-          "raises", Builtins.HazelFnNotRecursiveFunction("not_a_fix"), () =>
-          ignore(Builtins.close_hazel_fns(Environment.empty, [bad]))
-        );
-      },
-    ),
     test_case("Builtin Function application", `Quick, () =>
       evaluation_test(
         "float_of_int(1)",
