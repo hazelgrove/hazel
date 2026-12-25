@@ -582,6 +582,45 @@ let type_tests = (
       ~expect=None,
     ),
     tydi_test(
+      ~name="A module's type function is offered with its parenthesis",
+      ~code=
+        "module M = { type ListM(a) = (a, a) } in let x : M.Li¦ = (1, 1) in x",
+      ~expect=Some("stM("),
+    ),
+    tydi_accept_test(
+      ~name="Accept: a module's type function takes its arguments",
+      ~code="module M = { type ListM(a) = (a, a) } in let x : M.Li¦",
+      ~expect=
+        Some("module M = { type ListM(a) = (a, a) } in let x : M.ListM(¦?"),
+    ),
+    tydi_test(
+      ~name="Another name for a module's type function",
+      ~code=
+        "module M = { type ListM(a) = (a, a); type Other = ListM } in let x : M.Ot¦",
+      ~expect=Some("her("),
+    ),
+    tydi_test(
+      ~name="A module's type function as an argument",
+      ~code="module M = { type ListM(a) = (a, a) } in let x : Option(M.Li¦",
+      ~expect=Some("stM("),
+    ),
+    tydi_test(
+      ~name="A module's type function stands alone where any kind fits",
+      ~code="module M = { type ListM(a) = (a, a) } in type T = M.Li¦",
+      ~expect=Some("stM"),
+    ),
+    tydi_test(
+      ~name="A module's type function that has its arguments already",
+      ~code="module M = { type ListM(a) = (a, a) } in let x : M.Li¦(Int)",
+      ~expect=Some("stM"),
+    ),
+    tydi_test(
+      ~name="A module's type of kind Type stands alone",
+      ~code=
+        "module M = { type ListM(a) = (a, a); type Single = Int } in let x : M.Si¦",
+      ~expect=Some("ngle"),
+    ),
+    tydi_test(
       ~name="A type function is offered with its parenthesis",
       ~code="let x : Opti¦",
       ~expect=Some("on("),

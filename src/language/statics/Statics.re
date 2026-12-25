@@ -4904,10 +4904,25 @@ and resolved_utyp_to_info_map =
       | MayBeTuple
       | NoTuple => None
       };
-    let labels =
-      Option.map(entries, ~f=ts =>
-        List.filter_map(~f=Typ.match_tup_label, ts) |> List.map(~f=fst)
-      );
+    let fields =
+      Option.map(entries, ~f=List.filter_map(~f=Typ.match_tup_label));
+    let labels = Option.map(fields, ~f=List.map(~f=fst));
+    let labels_to_apply =
+      switch (expects) {
+      | TypeExpected
+      | ProductExpected =>
+        Option.value(fields, ~default=[])
+        |> List.filter_map(~f=((name, ty)) =>
+             switch (Kinding.kind_of_typ(ctx, ty)) {
+             | Arrow(_) => Some(name)
+             | Unknown
+             | Type => None
+             }
+           )
+      | AnyKindExpected
+      | ConstructorExpected(_)
+      | VariantExpected(_) => []
+      };
     let marks =
       switch (label.term) {
       | Label(name) =>
@@ -4931,6 +4946,7 @@ and resolved_utyp_to_info_map =
         ~ancestors=ancestors_inclusive,
         ~marks,
         ~dot_labels=Option.value(labels, ~default=[]),
+        ~labels_to_apply,
         label,
         m,
       )
@@ -5683,6 +5699,7 @@ and label_to_info_map =
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~marks as context_marks: list(Mark.t)=[],
       ~dot_labels: list(string)=[],
+      ~labels_to_apply: list(string)=[],
       l: Label.t,
       m: Map.t,
     )
@@ -5729,6 +5746,7 @@ and label_to_info_map =
       ancestors,
       marks: marks @ context_marks,
       dot_labels,
+      labels_to_apply,
     });
   switch (l.term) {
   /* The multihole shares the ids of the term it holds, whose info owns
