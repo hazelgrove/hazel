@@ -36,7 +36,8 @@ let default_settings = {
  * statics, depend only on the caret-free source, so a state with the same
  * source as the last one derived (after a move or a selection) reuses its
  * statics, as the editor does. The last state outlives a perform call
- * because tests often chain states one action per call. */
+ * because tests often chain states one action per call. The ids count, and
+ * Segment.equal ignores them: another test may type the same program. */
 type derived = {
   source: Segment.t,
   statics: Lazy.t(CachedStatics.t),
@@ -54,7 +55,7 @@ let derive = (~settings: Language.CoreSettings.t, z: Zipper.t): derived => {
           Poly.equal(s, settings)
           && (
             phys_equal(last_z, z)
-            || Segment.equal(last.source, Lazy.force(source))
+            || Poly.equal(last.source, Lazy.force(source))
           ) => last
     | _ =>
       let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
