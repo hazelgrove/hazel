@@ -1312,7 +1312,7 @@ module View = {
       Widgets.button_named(
         Icons.export,
         _ => inject(Encode),
-        ~tooltip="Copy Link to Scratchpad",
+        ~tooltip=ShortcutAction.label(EncodeCurrentScratchpadInUrl),
       );
 
     let import_button =
