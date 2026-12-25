@@ -775,6 +775,7 @@ and sig_item_last_token = (item: Sig.t): option(string) =>
   | MultiHole(things) => Option.bind(List.last(things), ~f=any_last_token)
   | SigLet(p) => pat_last_token(p)
   | SigType(_, t) => typ_last_token(t)
+  | SigModule(mp) => mpat_last_token(mp)
   }
 and mod_last_token = (item: Mod.t): option(string) =>
   switch (item.term) {
@@ -902,6 +903,7 @@ let sig_item_collapsed = (item: Sig.t): bool => {
   | Invalid(s) => is_flat_ellipses(s)
   | SigLet(p) => pat_collapsed(p)
   | SigType(tp, _) => tpat_collapsed(tp)
+  | SigModule(mp) => List.exists(MPat.names(mp), ~f=is_flat_ellipses)
   | EmptyHole
   | MultiHole(_) => false
   };
@@ -1804,6 +1806,14 @@ and abbreviate_sig_item = (item: Sig.t): Sig.t => {
           );
         available := available^ - (tpat_ends_in_ellipsis(tp') ? 2 : 3);
         SigType(tp', abbreviate_typ(t));
+      }
+    | SigModule(mp) =>
+      /* "module " <mp> */
+      if (available^ < 8) {
+        elide();
+      } else {
+        available := available^ - 7;
+        SigModule(abbreviate_mpat(mp));
       }
     };
   rewrap(term);

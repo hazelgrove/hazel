@@ -637,7 +637,8 @@ and mpat =
 
 and sig_item =
   | SigItemLet(pat)
-  | SigItemType(tpat, typ);
+  | SigItemType(tpat, typ)
+  | SigItemModule(mpat);
 
 /* The derived generators build their whole frequency tree before the first
  * draw, about positions^levels closures. Fuel halves at each level, so fuel
@@ -2132,6 +2133,8 @@ and shrink_sig_item: QCheck.Shrink.t(sig_item) =
         | SigItemLet(p) => shrink_pat(p) >|= ((p: pat) => SigItemLet(p))
         | SigItemType(tpat, t) =>
           shrink_typ(t) >|= ((t: typ) => SigItemType(tpat, t))
+        | SigItemModule(mp) =>
+          shrink_mpat(mp) >|= ((mp: mpat) => SigItemModule(mp))
         }
       )
   );

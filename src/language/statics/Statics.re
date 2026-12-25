@@ -3776,13 +3776,17 @@ and uexp_to_info_map_core =
          Pass ~ana to expand so it can add sig type annotations to patterns.
          Process expansion in syn mode: definition errors are caught via pattern
          annotations, and the Module's own add() checks the overall type against
-         ana. Using ~ana here would double-count type inconsistencies (once on
-         the expansion's inner tuple, once on the Module expression).
+         ana. A member too many, or whose own pattern gives it another type, has
+         its error at its name. Using ~ana here would double-count type
+         inconsistencies (once on the expansion's inner tuple, once on the
+         Module expression).
          A signature's members are looked for through its name. */
-      let lowered =
-        ModuleHelpers.lower(~ctx, ~ana=MatchedTyp.head(ctx, ana), items);
+      let signature = MatchedTyp.head(ctx, ana);
+      let lowered = ModuleHelpers.lower(~ctx, ~ana=signature, items);
       let (expanded_info, expanded_elab, m) = go(lowered.expanded, m);
-      let m = ModuleHelpers.reclassify_expanded_module_items(items, m);
+      let m =
+        ModuleHelpers.reclassify_expanded_module_items(items, m)
+        |> ModuleHelpers.mark_members(lowered.too_many);
       /* Build actual Prod type from module's exported bindings, rather than
          using the expanded body's type, which ana would settle. */
       let actual_ty =
@@ -3792,14 +3796,35 @@ and uexp_to_info_map_core =
           ~module_exp_id=Exp.rep_id(uexp),
           expanded_elab,
         );
-      add(
-        ~elab_term=module_elab,
-        ~elab_syn_ty=actual_ty,
-        ~marks=[],
-        ~co_ctx=expanded_info.co_ctx,
-        ~probe_targets=expanded_info.probe_targets,
-        m,
-      );
+      let add = (~mark_mismatch) =>
+        add(
+          ~elab_term=module_elab,
+          ~elab_syn_ty=actual_ty,
+          ~marks=[],
+          ~mark_mismatch,
+          ~co_ctx=expanded_info.co_ctx,
+          ~probe_targets=expanded_info.probe_targets,
+        );
+      /* With every member there, the errors at its members say all. */
+      let { none_missing, too_many, value_exports, _ }: ModuleHelpers.lowered = lowered;
+      let (info, _, _) as checked =
+        add(~mark_mismatch=!none_missing || List.is_empty(too_many), m);
+      /* Marks only, so not for a caller that reads the type alone. */
+      let of_other_types =
+        only_type || List.is_empty(info.marks) && List.is_empty(too_many)
+          ? []
+          : ModuleHelpers.of_other_types(
+              ctx,
+              ~ana=signature,
+              ~actual=actual_ty,
+              value_exports,
+            );
+      List.is_empty(of_other_types)
+        ? checked
+        : add(
+            ~mark_mismatch=!none_missing,
+            ModuleHelpers.mark_members(of_other_types, m),
+          );
     | ModuleExp(mp, def, body) =>
       /* Expand module M = def in body → let M = def in body.
          Process the MPat for cursor info, then expand to Let and type-check. */
@@ -3880,8 +3905,9 @@ and uexp_to_info_map_core =
   // This is for lifting single values into a singleton labeled tuple when the label is not present
 
   switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ana)) {
-  /* A literal with labels of its own is not lifted: ana goes down to it, and
-     any other branch is lifted by itself. */
+  /* A literal with labels of its own is not lifted, nor a module that is
+     written out: ana goes down to it, and any other branch is lifted by
+     itself. */
   | Some(_) when LabeledTupleStaticsHelpers.gives_labeled_literal(uexp) =>
     let missing =
       LabeledTupleStaticsHelpers.(
@@ -5778,10 +5804,10 @@ and resolved_utyp_to_info_map_once =
       add(~typ_kind, m);
     };
   | Sig(items) =>
-    let (_, m) =
+    let (_, _, m) =
       List.fold_left(
         ~f=
-          ((ctx, m), item: Sig.t) => {
+          ((ctx, names, m), item: Sig.t) => {
             let (_, _, m) =
               sig_to_info_map(
                 ~only_type,
@@ -5790,9 +5816,24 @@ and resolved_utyp_to_info_map_once =
                 item,
                 m,
               );
-            (TypeDecl.bind_sig_item(ctx, item), m);
+            let ctx = TypeDecl.bind_sig_item(ctx, item);
+            /* A name repeated is an error as a label is in a tuple type
+               (check_label): it is one label of the signature's tuple. */
+            switch (ModuleHelpers.signature_name(item)) {
+            | Some((name, at)) when Set.mem(names, name) => (
+                ctx,
+                names,
+                append_mark_any(
+                  m,
+                  at,
+                  [DuplicateLabel(name, Label(name) |> Typ.temp)],
+                ),
+              )
+            | Some((name, _)) => (ctx, Set.add(names, name), m)
+            | None => (ctx, names, m)
+            };
           },
-        ~init=(ctx, m),
+        ~init=(ctx, String.Set.empty, m),
         items,
       );
     add(~typ_kind=TypKind.Type, m);
@@ -6291,6 +6332,10 @@ and sig_to_info_map =
   | SigType(tp, t) =>
     let m = type_item_to_info_map(~only_type, ~ctx, ~ancestors, tp, t, m);
     (CoCtx.empty, Sig(s_term), add_sig_info(m));
+  | SigModule(mp) =>
+    let (_, _, m) =
+      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, MPat(mp), m);
+    (CoCtx.empty, Sig(s_term), add_sig_info(m));
   };
 }
 and mpat_to_info_map =
@@ -6315,6 +6360,7 @@ and mpat_to_info_map =
         sort: MPat,
         ctx,
         ancestors,
+        marks: [],
       }),
       m,
     );
