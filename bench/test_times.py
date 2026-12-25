@@ -59,8 +59,9 @@ CALIBRATION_S = 5
 # vary more than the total does, so one or so is still listed by chance.
 SLOWER_MIN_S, SLOWER_PCT = 1.0, 50.0
 # What a quick test should take at most (test/README.md). Blocks nothing: the
-# check names the tests over it that are new, or slower by SLOWER_PCT, and at most
-# so many. mm, the team's dashboard, reads them from its JSON.
+# check names the tests that are new, or slower by SLOWER_PCT, and over it by as
+# much again, as a single test's time varies by chance; and at most so many. mm,
+# the team's dashboard, reads them from its JSON.
 SLOW_TEST_S, SLOW_TESTS_NAMED = 0.5, 30
 # How many dev commits to go back for stored numbers, and how many of the
 # latest to show.
@@ -298,7 +299,7 @@ def part(label, base, head, base_secs, head_secs, spread):
 
 
 def slow_tests(recent, head):
-    """The quick tests over SLOW_TEST_S that are new or got slower, slowest first.
+    """The quick tests clearly over SLOW_TEST_S that are new or got slower, slowest first.
     Times are at the speed of the latest dev run's machine; without one nothing is
     new. A test's time on dev is its slowest in the recent runs: V8 collects garbage
     during any test, which can take longer than the test."""
@@ -308,8 +309,9 @@ def slow_tests(recent, head):
     for run in recent:
         for n, s in on_machine_of(recent[0], run)["tests"].items():
             old[n] = max(s, old.get(n, 0))
-    slow = [n for n, s in new.items() if s > SLOW_TEST_S
-            and (n not in old or s > old[n] * (1 + SLOWER_PCT / 100))]
+    clearly = 1 + SLOWER_PCT / 100
+    slow = [n for n, s in new.items() if s > SLOW_TEST_S * clearly
+            and (n not in old or s > old[n] * clearly)]
     return [{"name": n, "secs": round(new[n], 2),
              **({"baseSecs": round(old[n], 2)} if n in old else {})}
             for n in sorted(slow, key=new.get, reverse=True)[:SLOW_TESTS_NAMED]]
@@ -414,7 +416,7 @@ def summary(head, base, parts, recent):
                           + (f" (dev {t['baseSecs']:g} s)" if "baseSecs" in t else " (new)")
                           for t in slow_tests(recent, head))
         lines += ["", f"A quick test should take at most {SLOW_TEST_S:g} s (test/README.md). "
-                      f"New or slower ones over that: {items or 'none'}"]
+                      f"New or slower ones clearly over that: {items or 'none'}"]
     for title, times, old in (
             ("tests", here["tests"], base and base["run"]["tests"]),
             ("modules to compile", here["modules"],

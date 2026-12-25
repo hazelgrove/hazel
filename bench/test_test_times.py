@@ -223,13 +223,13 @@ class Compare(unittest.TestCase):
     def test_slow_tests_that_are_new_or_got_slower(self):
         base = numbers({"slower": .3, "noise": .5, "was slow": 2, "small": .1, "gone": 3}, 100)
         head = numbers({"slower": .9, "noise": .7, "was slow": 2.9, "small": .4,
-                        "new": 1.2, "new and small": .5}, 100)
+                        "new": 1.2, "new and small": .5, "new, just over": .7}, 100)
         self.assertEqual(tt.slow_tests([base], head), [
             {"name": "new", "secs": 1.2}, {"name": "slower", "secs": .9, "baseSecs": .3}])
         text = tt.summary(head, base, tt.compare_numbers(base, head), [base])
-        self.assertIn("at most 0.5 s (test/README.md). New or slower ones over that: "
+        self.assertIn("at most 0.5 s (test/README.md). New or slower ones clearly over that: "
                       "new 1.2 s (new); slower 0.9 s (dev 0.3 s)", text)
-        self.assertIn("over that: none", tt.summary(base, base, [], [base]))
+        self.assertIn("clearly over that: none", tt.summary(base, base, [], [base]))
         # at the speed of dev's machine, which is twice as fast
         slow = numbers({"new": .9, "slower": .9}, 200, rate=tt.REFERENCE_RATE / 2)
         self.assertEqual(tt.slow_tests([numbers({"slower": .3}, 100)], slow), [])
