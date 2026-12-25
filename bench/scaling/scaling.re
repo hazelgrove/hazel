@@ -166,10 +166,9 @@ let known: list(exception_) = {
         "nested derivations",
       ],
     ),
-    /* The fast parser (menhirParser) has no derivations, and no type that is a
-       hole with an expression in it, so these are typed in a character at a
-       time. */
-    hold(2., Parse, ["nested derivations", "nested type holes"]),
+    /* The fast parser (menhirParser) has no derivations, so these are typed in a
+       character at a time. */
+    hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it,
        and each of those lookups walks the ctx (Ctx.lookup_alias). Statics
        fits as 2.6 to 2.7, too much for 2. */
@@ -185,9 +184,9 @@ let known: list(exception_) = {
 };
 
 /* Families of which only the statics is measured. The fast parser reads no
-   expression in a type, so each program is typed in a character at a time,
-   which takes far longer than what is measured; and it is statics alone that
-   goes into a type hole. */
+   type that is a hole with an expression in it, so each program is typed in a
+   character at a time, which takes far longer than what is measured; and it is
+   statics alone that goes into a type hole. */
 let statics_only = ["nested type holes"];
 
 /* --- Fitting --- */
