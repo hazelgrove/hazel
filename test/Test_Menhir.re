@@ -240,6 +240,108 @@ let menhir_maketerm_print_equivalent_test = (name: string, exp: AST.exp) =>
     },
   );
 
+/* Whether a program has what Menhir leaves to the editor's parser: a token of
+   no sort, which the editor reads by where it stands, or a hint with a `test`
+   of its own (see GIVING UP in Parser.mly). */
+let may_give_up = (e: Exp.t): bool => {
+  let found = ref(false);
+  let look_for_test = (hint: Exp.t) =>
+    ignore(
+      Exp.map_term(
+        ~f_exp=
+          (continue, x) => {
+            switch (x.term) {
+            | Test(_)
+            | HintedTest(_) => found := true
+            /* no other form has the keyword */
+            | _ => ()
+            };
+            continue(x);
+          },
+        hint,
+      ): Exp.t,
+    );
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=
+        (continue, x) => {
+          switch (x.term) {
+          | Invalid(_) => found := true
+          | HintedTest(_, hint) => look_for_test(hint)
+          /* no other form is one Menhir leaves */
+          | _ => ()
+          };
+          continue(x);
+        },
+      ~f_pat=
+        (continue, x) => {
+          switch (x.term) {
+          | Invalid(_) => found := true
+          /* no other form is one Menhir leaves */
+          | _ => ()
+          };
+          continue(x);
+        },
+      ~f_typ=
+        (continue, x) => {
+          switch (x.term) {
+          | Unknown(Hole(Invalid(_))) => found := true
+          /* no other form is one Menhir leaves */
+          | _ => ()
+          };
+          continue(x);
+        },
+      ~f_label=
+        (continue, x) => {
+          switch (x.term) {
+          | Invalid(_) => found := true
+          /* no other form is one Menhir leaves */
+          | _ => ()
+          };
+          continue(x);
+        },
+      e,
+    );
+  found^;
+};
+
+/* A printed term's text as Menhir reads it, or None if it leaves it to the
+   editor's parser, which it may do only for the programs of may_give_up. */
+let menhir_reads_print = (e: Exp.t, text: string): option(Exp.t) =>
+  switch (Interface.parse_program(text)) {
+  | ast =>
+    Some(
+      Grammar.map_exp_annotation(
+        _ => IdTagged.IdTag.fresh(),
+        Conversion.Exp.of_menhir_ast(ast),
+      ),
+    )
+  | exception (Failure(_)) when may_give_up(e) => None
+  | exception exn =>
+    QCheck.Test.fail_reportf("%s on: %s", Exn.to_string(exn), text)
+  };
+
+/* What Menhir leaves to the editor's parser, that parser reads as the term
+   printed. */
+let editor_reads_print_test = (name: string, exp: AST.exp) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let e =
+        Conversion.Exp.of_menhir_ast(exp)
+        |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+      let text = print_exp(e);
+      check(
+        bool,
+        "Menhir gives up on " ++ text,
+        true,
+        Option.is_none(menhir_reads_print(e, text)),
+      );
+      check(bool, text, true, Printed.equal.exp(e, make_term_parse(text)));
+    },
+  );
+
 /* Menhir and MakeTerm read the same printed term the same way. */
 let qcheck_menhir_maketerm_equivalent_test =
   QCheck.Test.make(
@@ -253,25 +355,11 @@ let qcheck_menhir_maketerm_equivalent_test =
         );
 
       let serialized = Haz3lcore.Printer.of_segment(~holes="?", segment);
-      switch (
-        {
-          let make_term_parsed = make_term_parse(serialized);
-          let menhir_parsed = Interface.parse_program(serialized);
-          let menhir_parsed_converted =
-            Conversion.Exp.of_menhir_ast(menhir_parsed);
-          same_reading(
-            make_term_parsed,
-            Grammar.map_exp_annotation(
-              _ => IdTagged.IdTag.fresh(),
-              menhir_parsed_converted,
-            ),
-          );
-        }
-      ) {
-      | true => true
-      | false => QCheck.Test.fail_reportf("Mismatch on: %s", serialized)
-      | exception e =>
-        QCheck.Test.fail_reportf("%s on: %s", Exn.to_string(e), serialized)
+      switch (menhir_reads_print(core_exp, serialized)) {
+      | None => true
+      | Some(by_menhir) =>
+        same_reading(make_term_parse(serialized), by_menhir)
+        || QCheck.Test.fail_reportf("Mismatch on: %s", serialized)
       };
     },
   );
@@ -318,22 +406,13 @@ let qcheck_menhir_serialized_equivalent_test =
           core_exp,
         );
       let serialized = Haz3lcore.Printer.of_segment(~holes="?", segment);
-      switch (
-        {
-          let menhir_parsed = Interface.parse_program(serialized);
-          let menhir_core =
-            Grammar.map_exp_annotation(
-              _ => IdTagged.IdTag.fresh(),
-              Conversion.Exp.of_menhir_ast(menhir_parsed),
-            );
-          Printed.equal.exp(core_exp, menhir_core);
-        }
-      ) {
-      | true => true
-      | false => QCheck.Test.fail_reportf("Mismatch on: %s", serialized)
-      | exception e =>
-        QCheck.Test.fail_reportf("%s on: %s", Exn.to_string(e), serialized)
-      };
+      let read =
+        switch (menhir_reads_print(core_exp, serialized)) {
+        | Some(by_menhir) => by_menhir
+        | None => make_term_parse(serialized)
+        };
+      Printed.equal.exp(core_exp, read)
+      || QCheck.Test.fail_reportf("Mismatch on: %s", serialized);
     },
   );
 
@@ -1344,10 +1423,14 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "`()` applies a projection",
           ["a.b()", "a.b.c()", "1 + a.b().c", "a.b () :: d"],
         ),
-        /* The editor splits the member in two, `x` and a hole with `A`. */
-        menhir_gives_up_test(
+        agrees_on_each_test(
           "an ascribed expression as a module's member",
-          "{ let y = 1; x : A }",
+          [
+            "{ let y = 1; x : A }",
+            "{ `x`:x }",
+            "{ x:Int -> Int; ?:(a=Int) }",
+            "{ f(x):Int:Int }",
+          ],
         ),
         /* In a case rule the editor makes a hole of two pieces of the token and
            its argument, though elsewhere it reads an application. #2888 has it
@@ -2928,7 +3011,7 @@ let found_agreement = [
   ),
   /* Nested Test-as-hint: backpack must not steal HintedTest's `test` shard
      while typing the nested form; ExpToSegment always parens the hint. */
-  menhir_maketerm_equivalent_test(
+  menhir_gives_up_test(
     "Hinted test with nested test hint",
     {|hint (test ? end) test `a` end|},
   ),
@@ -3108,7 +3191,7 @@ let found_agreement = [
     "Ascription as module item",
     {|{ x:String }|},
   ),
-  menhir_maketerm_equivalent_test(
+  menhir_gives_up_test(
     "Invalid applicand in case body",
     {|case ? | _ => ^o^(1) end|},
   ),
@@ -3336,15 +3419,15 @@ let found_read_back = [
   /* An invalid face is an Exp-sorted tile to MakeTerm, so a bare one left of a
      type infix — or anywhere in a bare sum — drags the type out of Typ sort and
      molds to an Exp MultiHole. ExpToSegment parenthesizes to pin the sort. */
-  menhir_maketerm_print_equivalent_test(
+  editor_reads_print_test(
     "Invalid face left of arrow type",
     AST.(Asc(EmptyHole, ArrowType(InvalidTyp("^w^"), TupleType([])))),
   ),
-  menhir_maketerm_print_equivalent_test(
+  editor_reads_print_test(
     "Invalid face left of type projection",
     AST.(Asc(EmptyHole, ProdProjection(InvalidTyp("^o^"), TupleType([])))),
   ),
-  menhir_maketerm_print_equivalent_test(
+  editor_reads_print_test(
     "Invalid face left of prod extension",
     AST.(Asc(EmptyHole, ProdExtension(InvalidTyp("^w^"), IntType))),
   ),
