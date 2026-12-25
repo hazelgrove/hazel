@@ -7,15 +7,19 @@ open Test_Undo;
    answers through WorkerClient on the step chosen by the test. */
 
 type page = {
-  mutable model: History.Model.t,
+  mutable model: CrashHandling.Model.t,
   scheduled: Queue.t(Page.Update.t),
 };
+let history = (page: page): History.Model.t => page.model.model.current;
+
+/* The page would show the crash screen. */
+exception Crashed(string);
 
 /* One action, update and calculate, as Main applies it. */
 let apply_one = (page: page, action: Page.Update.t) => {
   let schedule_action = Queue.enqueue(page.scheduled);
   let updated =
-    History.Update.update(
+    CrashHandling.Update.update(
       ~import_log=_ => (),
       ~get_log_and=_ => (),
       ~schedule_action,
@@ -23,12 +27,19 @@ let apply_one = (page: page, action: Page.Update.t) => {
       page.model,
     );
   page.model =
-    History.Update.calculate(
+    CrashHandling.Update.calculate(
       ~schedule_action,
       ~is_edited=updated.is_edit,
       ~dynamics=true,
+      page.model,
       updated.model,
     );
+  switch (CrashHandling.current_exception^) {
+  | None => ()
+  | Some(Update(msg) | Calculate(msg) | View(msg)) =>
+    CrashHandling.current_exception := None;
+    raise(Crashed(msg));
+  };
 };
 let rec settle = page =>
   switch (Queue.dequeue(page.scheduled)) {
@@ -75,8 +86,17 @@ let with_page = f =>
         "on_worker_request",
         Js.wrap_callback(on_request),
       );
+      let saved = CrashHandling.last_known_good^;
       let page = {
-        model: mk_model(),
+        model: {
+          model: {
+            current: mk_model(),
+            future_log: [],
+            past_log: [],
+            replay_messages: [],
+            replay_toggle: false,
+          },
+        },
         scheduled: Queue.create(),
       };
       let run = _ => {
@@ -107,6 +127,7 @@ let with_page = f =>
         ~f=() => f(page, ~run, ~finish),
         ~finally=
           () => {
+            CrashHandling.last_known_good := saved;
             WorkerClient.cancel();
             Js.Unsafe.set(
               Js.Unsafe.global,
@@ -122,7 +143,7 @@ let with_page = f =>
   );
 
 let cell = (page: page): CellEditor.Model.t =>
-  switch (page.model.current.editors) {
+  switch (history(page).current.editors) {
   | Scratch(m) =>
     switch (List.nth_exn(m.scratchpads, m.current).kind) {
     | Code({ editor, _ }) => editor
@@ -136,7 +157,7 @@ let cell = (page: page): CellEditor.Model.t =>
 
 /* The program, and the value the page has for it. */
 let shown = (page): (string, string) => (
-  text_of(page.model),
+  text_of(history(page)),
   switch (Util.Calc.get_value(cell(page).result.result)) {
   | ResultOk({ result: { term: Atom(Int(n)), _ }, _ }) =>
     Bigint.to_string(n)
@@ -230,7 +251,7 @@ let tests = (
       () =>
       with_page((page, ~run, ~finish) => {
         let config_status = () =>
-          switch (page.model.current.editors) {
+          switch (history(page).current.editors) {
           | Config(m) =>
             let (_, c) = ConfigurationMode.Model.get_current_config(m);
             switch (Util.Calc.get_value(c.result.result)) {
@@ -320,7 +341,7 @@ let tests = (
           | None => fail("expected in-flight request after add mutant")
           };
         let n_mutants =
-          switch (page.model.current.editors) {
+          switch (history(page).current.editors) {
           | Exercises(m) =>
             switch (ExercisesMode.Model.get_current(m)) {
             | Code(ex) => List.length(ex.cells.hidden_bugs)
@@ -361,6 +382,35 @@ let tests = (
           false,
           List.mem(keys_after, last_key, ~equal=String.equal),
         );
+      })
+    ),
+    /* Restoring a last_known_good snapshot captured while a run was pending
+       must cancel the worker so the restored cell re-asks instead of staying
+       pending forever. */
+    test_case(
+      "RestoreLastKnownGood re-asks an abandoned pending run", `Quick, () =>
+      with_page((page, ~run, ~finish) => {
+        type_(page, "1");
+        refresh(page);
+        run(1);
+        check_shown("before the snapshot", ("1", "pending"), page);
+        /* The page is known to be good once it is on the screen. */
+        Test_EditSequence.with_fake_dom(() =>
+          ignore(
+            CrashHandling.View.view(
+              ~get_log_and=_ => (),
+              ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+              page.model,
+            ),
+          )
+        );
+        type_(page, "2");
+        refresh(page);
+        finish();
+        check_shown("the edit", ("12", "12"), page);
+        act(page, Globals(RestoreLastKnownGood));
+        finish();
+        check_shown("restored", ("1", "1"), page);
       })
     ),
   ],
