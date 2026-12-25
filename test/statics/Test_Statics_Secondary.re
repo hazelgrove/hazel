@@ -380,8 +380,9 @@ let read_file = (path: string): string => {
 /* Every program in hazel-programs, the docs slides among them: from the
    repository root, or from _build/default/test, where dune runs the
    tests. A program that does not parse is reported, not passed over. All of
-   them take over 30 s of processor time, nearly all of it for the largest,
-   the color scheme, so the quick run leaves out those over [max_size] bytes. */
+   them take over 30 s of processor time, most of it for a few of the
+   largest, which only the slow parser reads, so the quick run leaves out those
+   over [max_size] bytes. */
 let corpus_test = (~max_size: int, ()) => {
   let files =
     ["hazel-programs", "../../../hazel-programs"]
@@ -466,7 +467,7 @@ let tests = (
     test_case(
       "no elaborated node keeps secondary, over hazel-programs but the largest",
       `Quick,
-      corpus_test(~max_size=5_000),
+      corpus_test(~max_size=4_000),
     ),
     test_case(
       "no elaborated node keeps secondary, over hazel-programs",
