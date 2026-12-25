@@ -306,6 +306,10 @@ and uexp_to_info_map =
       /* Whether this is what is applied: a constructor there needs no cast
          to its own type (ascribe_constructor). */
       ~is_ap_head=false,
+      /* Whether this is applied to an argument, all of it or a part, which a
+         constructor may not take. A part leaves is_ap_head false: statics does
+         not cast there what is still to come. */
+      ~is_applied=false,
       /* Whether the caller reads nothing but the type this gives UEXP. The
          co_ctx, elaboration and infos may then come from an earlier pass over
          a definition than the final one (see Let). Leaving this out is always
@@ -339,6 +343,10 @@ and uexp_to_info_map =
            the rule's own marks already say why it does not fit; it settles
            on ana either way. */
         ~mark_mismatch=true,
+        /* Whether a node that does not fit ana settles on it. False for a
+           constructor applied to an argument it does not take, which stays what
+           it is, and for what stands around it. */
+        ~settles=true,
         /* Whether the node settles on what ana says beyond [elab_syn_ty], as a
            constructor does. */
         ~refined_by_ana=false,
@@ -381,7 +389,7 @@ and uexp_to_info_map =
        position's, leaves the rule's type as it is. */
     let settled =
       switch (mismatch, met) {
-      | (Some(_), _) when !Typ.is_syn_plus(ana) => Some(ana)
+      | (Some(_), _) when settles && !Typ.is_syn_plus(ana) => Some(ana)
       | (None, Some(met)) when refined_by_ana => Some(met)
       | (Some(_), _)
       | (None, _) => None
@@ -428,6 +436,7 @@ and uexp_to_info_map =
         ~ana=syn,
         ~is_in_filter=is_in_filter,
         ~is_ap_head=false,
+        ~is_applied=false,
         ~only_type=only_type,
         ~ancestors=ancestors_inclusive,
         uexp: Exp.t,
@@ -439,6 +448,7 @@ and uexp_to_info_map =
       ~ana,
       ~is_in_filter,
       ~is_ap_head,
+      ~is_applied,
       ~only_type,
       ~ancestors,
       ~probe_ids,
@@ -1016,23 +1026,29 @@ and uexp_to_info_map =
         m,
       );
     | Parens(e) =>
-      let (e, e_elab, m) = go(~ana, ~is_ap_head, e, m);
+      let (e, e_elab, m) = go(~ana, ~is_ap_head, ~is_applied, e, m);
       add(
         ~elab_term=Parens(e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
         ~syn_ty=e.syn_ty,
         ~marks=[],
+        /* What is inside was checked against the same type: where it does not
+           fit, it is marked, and has settled if it can. */
+        ~mark_mismatch=false,
+        ~settles=false,
         ~co_ctx=e.co_ctx,
         ~probe_targets=e.probe_targets,
         m,
       );
     | Projector(data, e) =>
-      let (e, e_elab, m) = go(~ana, ~is_ap_head, e, m);
+      let (e, e_elab, m) = go(~ana, ~is_ap_head, ~is_applied, e, m);
       add(
         ~elab_term=Projector(data, e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
         ~syn_ty=e.syn_ty,
         ~marks=[],
+        ~mark_mismatch=false,
+        ~settles=false,
         ~co_ctx=e.co_ctx,
         ~probe_targets=e.probe_targets,
         m,
@@ -1655,7 +1671,7 @@ and uexp_to_info_map =
     | Constructor(ctr, ty) =>
       let (syn_res, marks_res) =
         ConstructorStaticsHelpers.syn_marks_ctr(
-          ~is_ap_head,
+          ~is_applied,
           ctx,
           ctr,
           ana,
@@ -1703,6 +1719,8 @@ and uexp_to_info_map =
             m,
           );
         }
+      /* Only FreeConstructor says that the name is unknown. Any other mark is
+         on a constructor that has a type, which it keeps. */
       | _ =>
         let ctor_ty_for_ann = embedded_typ(ctx, syn_res) |> Typ.all_ids_temp;
         /* The annotation the elaborated `Constructor` carries:
@@ -1767,7 +1785,7 @@ and uexp_to_info_map =
            by ana, which keeps names written there, `List(Int)`, for messages and
            for the surrounding `Ap` to pass on to nested constructors. */
         let (syn_ty, _) =
-          ConstructorStaticsHelpers.exp_typ(~is_ap_head, ctx, ctr, ana, ty);
+          ConstructorStaticsHelpers.exp_typ(~is_applied, ctx, ctr, ana, ty);
         let elab_term =
           is_ap_head ? elab_term : ascribe_constructor(elab_term);
         add(
@@ -1778,6 +1796,7 @@ and uexp_to_info_map =
           /* An argument it does not take is what keeps its type from fitting
              ana. */
           ~mark_mismatch=List.is_empty(marks_res),
+          ~settles=List.is_empty(marks_res),
           ~co_ctx=CoCtx.empty,
           m,
         );
@@ -1859,7 +1878,8 @@ and uexp_to_info_map =
             ConstructorStaticsHelpers.ap_head_ana(ctx, name, ana)
           | None => Arrow(syn, syn) |> Typ.temp
           };
-        let (fn, fn_elab, m) = go(~ana=fn_ana, ~is_ap_head=true, fn, m);
+        let (fn, fn_elab, m) =
+          go(~ana=fn_ana, ~is_ap_head=true, ~is_applied=true, fn, m);
         switch (custom_statics) {
         | Some(kind) =>
           CustomStatics.custom_statics_ap(
@@ -1974,10 +1994,25 @@ and uexp_to_info_map =
             );
           };
         };
+      /* A constructor given its types, `None@<Int>`, is applied here. */
+      let extra_arg =
+        switch (Exp.ctr_name(fn.user_term)) {
+        | Some(name) when Option.is_some(DHExp.constructor_type(fn_elab)) =>
+          ConstructorStaticsHelpers.extra_arg_marks(
+            ~is_applied,
+            name,
+            elab_syn_ty,
+          )
+        /* A capitalized name can also be a module's. */
+        | Some(_)
+        | None => []
+        };
       add(
         ~elab_term,
         ~elab_syn_ty,
-        ~marks,
+        ~marks=marks @ extra_arg,
+        ~mark_mismatch=List.is_empty(extra_arg),
+        ~settles=List.is_empty(extra_arg),
         ~co_ctx=fn.co_ctx,
         ~probe_targets=fn.probe_targets,
         m,
@@ -1993,7 +2028,7 @@ and uexp_to_info_map =
         | Some(name) => ConstructorStaticsHelpers.ap_head_ana(ctx, name, ana)
         | None => Arrow(syn, syn) |> Typ.temp
         };
-      let (fn, fn_elab, m) = go(~ana=fn_ana, fn, m);
+      let (fn, fn_elab, m) = go(~ana=fn_ana, ~is_applied=true, fn, m);
       let arg_values = List.map(~f=TupleEntry.value, args);
       let (ty_in, ty_out) = MatchedTyp.arrow_tolerant(ctx, fn.elab_syn_ty);
       let expected_labels =
@@ -2167,6 +2202,10 @@ and uexp_to_info_map =
                    ),
               ~elab_syn_ty=Arrow(partial.left, ty_out) |> Typ.temp,
               ~marks,
+              /* Applied to an argument it does not take, a constructor is
+                 marked for that, and what it would give is no other mistake. */
+              ~mark_mismatch=
+                !ConstructorStaticsHelpers.is_extra_arg_head(fn_elab),
               ~co_ctx=CoCtx.union([fn_co_ctx, arg_co_ctx]),
               ~probe_targets=
                 SubexpProbeTargets.union_all([

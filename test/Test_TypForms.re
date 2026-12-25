@@ -657,7 +657,7 @@ let constructor_tests = [
         );
         ignore(
           ConstructorStaticsHelpers.syn_marks_ctr(
-            ~is_ap_head=true,
+            ~is_applied=true,
             ctx,
             "Some",
             ana,

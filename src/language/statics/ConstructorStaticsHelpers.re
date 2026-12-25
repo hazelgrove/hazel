@@ -42,9 +42,46 @@ let lookup_ctr_for_ana =
     }
   };
 
+/* The number of arrows in a constructor's schema: none for a nullary
+   constructor, one for a constructor with a payload. */
+let rec schema_arrows = (ty: Typ.t): int =>
+  switch (ty.term) {
+  | Poly(_, body) => schema_arrows(body)
+  | Arrow(_, out) => 1 + schema_arrows(out)
+  | Atom(_)
+  | Unknown(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | List(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Sum(_)
+  | Prod(_)
+  | Deferral
+  | Label(_)
+  | Parens(_)
+  | Projector(_)
+  | Rec(_)
+  | ProofOf(_)
+  | ProdProjection(_)
+  | ProdExtension(_)
+  | Sig(_) => 0
+  };
+
+let takes_no_argument = (ty: Typ.t): bool =>
+  !Typ.is_unknown(ty) && schema_arrows(ty) == 0;
+
+let extra_arg_marks =
+    (~is_applied: bool, name: Constructor.t, ty: Typ.t): list(Mark.t) =>
+  is_applied && takes_no_argument(ty) ? [Mark.CtrExtraArg(name)] : [];
+
+let is_extra_arg_head = (head: Exp.t): bool =>
+  DHExp.constructor_type(head) |> Option.exists(~f=takes_no_argument);
+
 let syn_marks_ctr =
     (
-      ~is_ap_head: bool,
+      ~is_applied: bool,
       ctx: Ctx.t,
       name: Constructor.t,
       ana: Typ.t,
@@ -58,13 +95,10 @@ let syn_marks_ctr =
   | Some(None) => (SynTy.unknown_internal(), [Mark.FreeConstructor(name)])
   | None =>
     switch (ctr_ana_typ(ctx, ana, name)) {
-    | Some(ty) =>
-      let extra_arg =
-        is_ap_head && !Typ.is_arrow(Typ.weak_head_normalize(ctx, ty));
-      (ty, extra_arg ? [Mark.CtrExtraArg(name)] : []);
+    | Some(ty) => (ty, extra_arg_marks(~is_applied, name, ty))
     | None =>
       switch (lookup_ctr_for_ana(ctx, name, ana)) {
-      | Some({ typ, _ }) => (typ, [])
+      | Some({ typ, _ }) => (typ, extra_arg_marks(~is_applied, name, typ))
       | None => (SynTy.unknown_internal(), [Mark.FreeConstructor(name)])
       }
     }
@@ -204,33 +238,6 @@ let rec unfold_to_owner =
     | Sig(_) => ty
     | ProdExtension(_, _) => Typ.weak_head_normalize(ctx, ty)
     };
-  };
-
-/* The number of arrows in a constructor's schema: none for a nullary
-   constructor, one for a constructor with a payload. */
-let rec schema_arrows = (ty: Typ.t): int =>
-  switch (ty.term) {
-  | Poly(_, body) => schema_arrows(body)
-  | Arrow(_, out) => 1 + schema_arrows(out)
-  | Atom(_)
-  | Unknown(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | Sum(_)
-  | Prod(_)
-  | Deferral
-  | Label(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => 0
   };
 
 /* The result of the arrow [ty] after at most [arrows] arrows. [ty] is
@@ -376,14 +383,14 @@ let ap_head_ana = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): Typ.t => {
 
 let exp_typ =
     (
-      ~is_ap_head: bool,
+      ~is_applied: bool,
       ctx: Ctx.t,
       name: Constructor.t,
       ana: Typ.t,
       ty: option(option(Typ.t)),
     )
     : (Typ.t, list(Mark.t)) => {
-  let (syn, marks) = syn_marks_ctr(~is_ap_head, ctx, name, ana, ty);
+  let (syn, marks) = syn_marks_ctr(~is_applied, ctx, name, ana, ty);
   (
     Option.is_none(ty)
       ? at_type_args(~allow_poly=true, ctx, name, ana, ~syn) : syn,
@@ -400,7 +407,8 @@ let pat_typ =
       ty: option(option(Typ.t)),
     )
     : (Typ.t, list(Mark.t)) => {
-  let (syn, marks) = syn_marks_ctr(~is_ap_head, ctx, name, ana, ty);
+  let (syn, marks) =
+    syn_marks_ctr(~is_applied=is_ap_head, ctx, name, ana, ty);
   /* When the expected type says nothing about a polymorphic constructor's
      type arguments (`case o | Some(n) => …` with `o` unannotated), it is
      used at unknown ones, as in expressions, rather than as its `poly`

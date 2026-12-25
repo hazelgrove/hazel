@@ -11,9 +11,15 @@ let ctr_ana_typ: (Ctx.t, Typ.t, Constructor.t) => option(Typ.t);
    else any arrow. Where that sum has it without an argument, an arrow to [ana],
    so that it is found there, and the application is not wrong as well. */
 let ap_head_ana: (Ctx.t, Constructor.t, Typ.t) => Typ.t;
-/* [is_ap_head]: whether the constructor is applied to an argument. */
+/* The mark for constructor [name], of type [ty], where it is applied to an
+   argument, all of it or a part, that it does not take. */
+let extra_arg_marks:
+  (~is_applied: bool, Constructor.t, Typ.t) => list(Mark.t);
+/* Whether the elaborated head of an application is a constructor that takes no
+   argument, and so has that mark. */
+let is_extra_arg_head: Exp.t => bool;
 let syn_marks_ctr:
-  (~is_ap_head: bool, Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
+  (~is_applied: bool, Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
   (Typ.t, list(Mark.t));
 /* The constructor entry named [name] that the expected type [ana]
    selects: the one [ana]'s sum declares (None if that declaration is not
@@ -38,7 +44,7 @@ let instantiation_args_for:
    elaboration recorded on the constructor, if any. What fits [ana] by these
    is what completion offers (TyDiCtx). */
 let exp_typ:
-  (~is_ap_head: bool, Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
+  (~is_applied: bool, Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
   (Typ.t, list(Mark.t));
 let pat_typ:
   (~is_ap_head: bool, Ctx.t, Constructor.t, Typ.t, option(option(Typ.t))) =>
