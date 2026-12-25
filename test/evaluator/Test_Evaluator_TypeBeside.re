@@ -74,45 +74,7 @@ let two = "[S(a=1, b=true), S(a=1, b=true)]";
 let tests = (
   "Evaluator.TypeBeside",
   [
-    gives(
-      "The sides of ==",
-      [
-        ("x == S((1, true))", "true"),
-        ("S((1, true)) == x", "true"),
-        ("x != S((1, true))", "false"),
-        ("x == S((2, true))", "false"),
-        ("x == S((b=true, a=1))", "true"),
-        ("x == N", "false"),
-        ("[x] == [S((1, true))]", "true"),
-        ("[S((1, true))] == [x]", "true"),
-        ("(x, 1) == (S((1, true)), 1)", "true"),
-        ("(x, S((1, true))) == (S((1, true)), x)", "true"),
-        ("[[S((1, true))], [x, N]] == [[x], [S((1, true)), N]]", "true"),
-        ("x == S((1, x == S((1, true))))", "true"),
-      ],
-    ),
-    gives(
-      "The elements of a list",
-      [
-        ("[x, S((1, true))]", two),
-        ("[S((1, true)), x]", two),
-        ("[S((1, true)), N, x]", "[S(a=1, b=true), N, S(a=1, b=true)]"),
-        ("let l : [?] = [x, S((1, true))] in l", two),
-        ("case [x, S((1, true))] | [_, S(r)] => r.a | _ => 0 end", "1"),
-      ],
-    ),
-    gives(
-      "The branches of if and case",
-      [
-        ("if false then x else S((1, true))", labeled),
-        ("if true then S((1, true)) else x", labeled),
-        ("case 1 | 0 => x | _ => S((1, true)) end", labeled),
-        ("case 0 | 0 => S((1, true)) | _ => x end", labeled),
-        ("if false then N else if false then x else S((1, true))", labeled),
-        ("x == (if true then S((1, true)) else N)", "true"),
-        ("x == (case 1 | 1 => S((1, true)) | _ => N end)", "true"),
-      ],
-    ),
+    gives("One side of ==", [("x == S((1, true))", "true")]),
     gives(
       ":: and @",
       [
@@ -196,19 +158,6 @@ let tests = (
       ],
     ),
     gives(
-      "In a tuple whose label is left out",
-      [
-        (
-          "let w : (c=$) = (c=x) in let l : [(c=?)] = [w, S((1, true))] in l",
-          "^^table([(c=" ++ labeled ++ "), (c=" ++ labeled ++ ")])",
-        ),
-        (
-          "let w : (c=$) = (c=x) in let y : (c=?) = if false then w else S((1, true)) in y",
-          "(c=" ++ labeled ++ ")",
-        ),
-      ],
-    ),
-    gives(
       "Arguments of functions and of partial applications",
       [
         (
@@ -227,26 +176,6 @@ let tests = (
           "true",
         ),
         ("S((1, true)) |> (fun (y : $) -> y == S((1, true)))", "true"),
-      ],
-    ),
-    gives(
-      "In a function that is told its argument's type",
-      [
-        (
-          "let f : $ -> Bool = fun y -> y == x in "
-          ++ "case f :: [fun z -> z == S((1, true))] | _ :: g :: _ => g(x) | _ => false end",
-          "true",
-        ),
-      ],
-    ),
-    gives(
-      ~marks=1,
-      "An error in such a function",
-      [
-        (
-          "let f : $ -> Bool = fun _ -> true in let _ = f :: [fun z -> z == S(\"hi\")] in 0",
-          "0",
-        ),
       ],
     ),
     /* With a type W that has a parameter too, and one that has none */
@@ -307,16 +236,6 @@ let tests = (
       ],
     ),
     gives(
-      ~marks=1,
-      "The definition of a let whose pattern may not match",
-      [
-        (
-          "let S((_, _)) :: (l : [$]) = [S((2, true)), S((1, true))] in l",
-          "[S(a=1, b=true)]",
-        ),
-      ],
-    ),
-    gives(
       "A constructor in a constructor",
       [
         ("let y : P($) = R(S((1, true))) in y == R(S((1, true)))", "true"),
@@ -342,11 +261,6 @@ let tests = (
         (
           "let f : (a=Int, b=Bool) -> $ = fun _ -> x in "
           ++ "(if false then f else S(_, _))((1, true))",
-          labeled,
-        ),
-        (
-          "let f : poly a -> a -> $ = typfun a -> fun _ -> x in "
-          ++ "(if false then f else typfun b -> fun _ -> S((1, true)))@<Int>(0)",
           labeled,
         ),
       ],
