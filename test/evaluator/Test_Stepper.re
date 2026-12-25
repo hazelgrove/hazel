@@ -223,6 +223,30 @@ let tests = (
         List.iter(steps, ~f=check_refreshes_to_itself(exp));
       },
     ),
+    /* The stepper runs the builtins by substituting env_init into the
+       program (StepperView.calculate). A builtin's own calls to other
+       builtins must go in with it, out of reach of the user's bindings
+       (issue 2685). */
+    test_case(
+      "slice steps to its value under a user's drop",
+      `Quick,
+      () => {
+        let program =
+          elaborate(
+            parse_exp(
+              {|let drop = fun (xs, n) -> xs in slice(1, 2, [10, 20])|},
+            ),
+          )
+          |> Substitution.in_exp(Builtins.env_init)
+          |> Exp.replace_all_ids;
+        check(
+          testable_exp(),
+          "final state",
+          parse_exp("[20]"),
+          step_through(~on_state=(_, _) => (), program),
+        );
+      },
+    ),
     /* exp_idx and nth_exp must stay inverse on nested occurrences: in
        `(1 : Int) : Int`, both ascriptions, the parentheses and the literal
        all equal `1` up to ascriptions, and are indexed in pre-order. */
