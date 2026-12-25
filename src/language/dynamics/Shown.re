@@ -185,8 +185,6 @@ type t = {
   has_pinned_call: bool,
 };
 
-let is_beneath = List.is_suffix(~equal=Id.equal);
-
 let answer = (run: run, focus: Sample.Focus.t): t => {
   let { calls, index, probe, pinned }: Sample.Focus.t = focus;
   let n_calls = Array.length(run.calls);
@@ -223,11 +221,19 @@ let answer = (run: run, focus: Sample.Focus.t): t => {
     || (
       switch (pinned_sample) {
       | Some(pin) =>
-        s.step_start >= pin.step_start
-        && s.step_end <= pin.step_end
-        || Option.is_some(s.frame)
-        && s.step_start <= pin.step_start
-        && s.step_end >= pin.step_end
+        switch (
+          Sample.Focus.step_containment(
+            ~focus_range=Some((pin.step_start, pin.step_end)),
+            s,
+          )
+        ) {
+        | StepEqual
+        | StepContainedWithin => true
+        | StepContains => Option.is_some(s.frame)
+        | StepDisjointBefore
+        | StepDisjointAfter
+        | StepNoFocus => false
+        }
       | None =>
         in_pinned[c.uid]
         || Option.exists(s.frame, ~f=frame =>
@@ -256,7 +262,8 @@ let answer = (run: run, focus: Sample.Focus.t): t => {
   let n_outside =
     switch (pinned) {
     | None => Some(0)
-    | Some(pin) when is_beneath(calls, ~suffix=pin) => Some(n_pinned)
+    | Some(pin) when Sample.Focus.runs_through(calls, ~call=pin) =>
+      Some(n_pinned)
     | Some(_) =>
       List.find(calls_that_ran, ~f=is_in_argument)
       |> Option.map(~f=c => c.depth)
@@ -466,7 +473,8 @@ let answer = (run: run, focus: Sample.Focus.t): t => {
     bar_from: Option.value(n_outside, ~default=n_pinned) - 1,
     bar_pin:
       Option.bind(pinned, ~f=pin =>
-        is_beneath(stored, ~suffix=pin) ? Some(n_pinned - 1) : None
+        Sample.Focus.runs_through(stored, ~call=pin)
+          ? Some(n_pinned - 1) : None
       ),
     n_ran,
     is_on_something:

@@ -321,6 +321,7 @@ module Focus = {
 
   /* How many calls the second is beneath the first. */
   let is_below = ListUtil.suffix_at_depth(~eq=Id.equal);
+  let runs_through = (path, ~call) => Option.is_some(is_below(call, path));
 
   let relative_level = (here: list(Id.t), call: list(Id.t)): relative_level =>
     switch (is_below(here, call), is_below(call, here)) {

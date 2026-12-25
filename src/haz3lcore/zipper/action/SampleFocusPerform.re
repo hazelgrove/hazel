@@ -118,9 +118,6 @@ let move_probes = (~f: Id.t => Id.t, z: Zipper.t): Zipper.t => {
     : z;
 };
 
-let runs_through = (calls: list(Id.t), call: list(Id.t)): bool =>
-  List.is_suffix(calls, ~suffix=call, ~equal=Id.equal);
-
 /* The user is in the call where the sample was taken; a call clicked where it is
  * called is the next one on the path. What the path has beyond that is kept, for
  * coming back to. */
@@ -132,7 +129,9 @@ let capture =
       let path = is_call ? [probe_id, ...stack] : stack;
       {
         ...focus,
-        calls: runs_through(focus.calls, path) ? focus.calls : path,
+        calls:
+          Sample.Focus.runs_through(focus.calls, ~call=path)
+            ? focus.calls : path,
         index: List.length(stack) - 1,
         probe: Some(probe_id),
       };
@@ -186,7 +185,7 @@ let toggle_pin_call = (z: Zipper.t, call: list(Id.t)): Zipper.t =>
   | Some(_)
   | None =>
     move_by_hand(z, focus =>
-      runs_through(focus.calls, call)
+      Sample.Focus.runs_through(focus.calls, ~call)
         ? {
           ...focus,
           pinned: Some(call),
@@ -202,7 +201,8 @@ let move_to = (z: Zipper.t, call: list(Id.t)): Zipper.t =>
   move_by_hand(z, focus =>
     {
       ...focus,
-      calls: runs_through(focus.calls, call) ? focus.calls : call,
+      calls:
+        Sample.Focus.runs_through(focus.calls, ~call) ? focus.calls : call,
       index: List.length(call) - 1,
     }
   );

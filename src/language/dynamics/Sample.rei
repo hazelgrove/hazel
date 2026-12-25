@@ -117,6 +117,8 @@ module Focus: {
     (~focus_range: option((int, int)), sample) => step_containment;
   /* How many calls the second is beneath the first, if it is or is the same. */
   let is_below: (list(Util.Id.t), list(Util.Id.t)) => option(int);
+  /* Whether a path comes to the call, or is the one to it. */
+  let runs_through: (list(Util.Id.t), ~call: list(Util.Id.t)) => bool;
   /* Of the second to the first. */
   let relative_level: (list(Util.Id.t), list(Util.Id.t)) => relative_level;
 };
