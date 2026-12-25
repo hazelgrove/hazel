@@ -217,17 +217,8 @@ let refine_sort_from_mold =
   | Label => mold_out
   };
 
-let class_of: t => string =
-  fun
-  | InfoDrv(drv) => DrvInfo.sort_of(drv) |> DrvSort.class_of
-  | (
-      InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
-      InfoSig(_) |
-      InfoMPat(_) |
-      InfoLabel(_) |
-      Secondary(_)
-    ) as i =>
-    sort_of(i) |> Sort.show;
+/* The CSS class of the info's sort (sorts.css). */
+let class_of = (i: t): string => sort_of(i) |> Sort.class_of;
 
 let cls_of: t => Cls.t =
   fun

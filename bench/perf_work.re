@@ -44,7 +44,10 @@ type outcome =
    over the limit, not counted. */
 let default_step_limit = 20_000_000;
 
-let work_or_raise = (~step_limit: int, path: string): outcome =>
+/* errors: set to the program's count of static errors, syntax this build
+   does not know among them, if it gets as far as statics. */
+let work_or_raise =
+    (~step_limit: int, ~errors: ref(option(int)), path: string): outcome =>
   switch (
     read_file(path)
     |> Util.StringUtil.trim_leading
@@ -54,10 +57,12 @@ let work_or_raise = (~step_limit: int, path: string): outcome =>
   ) {
   | None => Unparsed
   | Some(z) =>
-    let (elab, eval_info) =
-      StandaloneProgram.prepare(
+    let (info_map, elab) =
+      StandaloneProgram.statics_and_elab(
         MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
       );
+    errors := Some(List.length(Statics.Map.error_ids(info_map)));
+    let eval_info = StandaloneProgram.eval_info(info_map, elab);
     /* Under a limit, so a program that diverges cannot hang the report. */
     switch (
       Evaluator.evaluate_counting_work_limited(
@@ -72,12 +77,17 @@ let work_or_raise = (~step_limit: int, path: string): outcome =>
     };
   };
 
-let work = (~step_limit: int, path: string): outcome =>
-  try(work_or_raise(~step_limit, path)) {
-  | e => Failed(Printexc.to_string(e))
-  };
+let work = (~step_limit: int, path: string): (outcome, option(int)) => {
+  let errors = ref(None);
+  let outcome =
+    try(work_or_raise(~step_limit, ~errors, path)) {
+    | e => Failed(Printexc.to_string(e))
+    };
+  (outcome, errors^);
+};
 
-let json_of_outcome = (path: string, outcome: outcome): Yojson.Safe.t => {
+let json_of_outcome =
+    (path: string, (outcome: outcome, errors: option(int))): Yojson.Safe.t => {
   let (status, steps) =
     switch (outcome) {
     | Steps(n) => ("ok", `Int(n))
@@ -85,11 +95,19 @@ let json_of_outcome = (path: string, outcome: outcome): Yojson.Safe.t => {
     | Unparsed => ("unparsed", `Null)
     | Failed(msg) => ("error: " ++ msg, `Null)
     };
-  `Assoc([
-    ("program", `String(path)),
-    ("status", `String(status)),
-    ("steps", steps),
-  ]);
+  `Assoc(
+    [
+      ("program", `String(path)),
+      ("status", `String(status)),
+      ("steps", steps),
+    ]
+    @ (
+      switch (errors) {
+      | Some(n) => [("static_errors", `Int(n))]
+      | None => []
+      }
+    ),
+  );
 };
 
 /* stdout is not ours alone (the slow parser logs to it), so the JSON goes
@@ -212,7 +230,7 @@ let () = {
         /* the path first, so that if this program hangs or crashes the
            harness, the last line on stderr names it */
         Printf.eprintf("%s: %!", path);
-        let outcome = work(~step_limit, path);
+        let (outcome, errors) = work(~step_limit, path);
         Printf.eprintf(
           "%s\n%!",
           switch (outcome) {
@@ -222,7 +240,7 @@ let () = {
           | Failed(msg) => msg
           },
         );
-        json_of_outcome(path, outcome);
+        json_of_outcome(path, (outcome, errors));
       },
       programs,
     );

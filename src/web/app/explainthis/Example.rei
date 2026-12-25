@@ -80,3 +80,4 @@ let linebreak: unit => Haz3lcore.Piece.piece;
 let space: unit => Haz3lcore.Piece.piece;
 let mk_example: string => lazy_t(Haz3lcore.Segment.t);
 let abbreviate: string => string;
+let literal_text: Language.Any.t => string;

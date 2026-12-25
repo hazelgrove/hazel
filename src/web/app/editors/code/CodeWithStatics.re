@@ -244,6 +244,7 @@ module Update = {
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
+          ~statics_fresh=needs_refresh,
           statics,
           dynamics,
           editor,

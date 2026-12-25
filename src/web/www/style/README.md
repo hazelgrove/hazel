@@ -27,7 +27,7 @@ src/web/util/ColorConfiguration.re         the CSS side: a fan-out table
   │  decoded to (name, value) pairs
   ▼
 src/web/view/ConfigurationMode.re          applies them with
-  │                                        JsUtil.set_css_variable, and caches
+  │                                        JsUtil.set_css_custom_property, and caches
   │                                        the result in localStorage.
   ▼
 :root { --editor-cell: oklch(…); … }       custom properties, inline on the
@@ -56,6 +56,7 @@ Two things run before that pipeline can:
 |---|---|
 | `theme-generated.css` | **Generated.** Every color the theme owns. Do not edit; run `make update-css-defaults`. |
 | `variables.css` | Hand-written, and deliberately color-free: type, timing, the z-index ladder. Plus `color-scheme`, which is a real property and so must be *used* somewhere. |
+| `sorts.css` | Binds each sort class (`.Exp`, `.Pat`, …) to the `--sort-*` roles once, so component rules write `var(--sort-token)` instead of one rule per sort. Adding a sort is one block here. |
 | everything else | Component stylesheets. They consume role names and define no colors. |
 
 ## The two layers

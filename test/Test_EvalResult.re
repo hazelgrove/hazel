@@ -85,6 +85,99 @@ let check_status_and_editor =
   );
 };
 
+/* A cell with a result, so that its editor is cached. */
+let cached_result_cell = (): Web.CellEditor.Model.t => {
+  let settings = Web.Settings.Model.init;
+  let z = Haz3lcore.Parser.to_zipper(~root=Exp, "1 + 1") |> Option.value_exn;
+  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
+  Web.CellEditor.Model.mk(editor)
+  |> Web.CellEditor.Update.calculate(
+       ~settings=settings.core, ~is_edited=true, ~queue_worker=None, ~stitch=x =>
+       x
+     );
+};
+
+let with_result =
+    (
+      result: Language.ProgramResult.t(Language.ProgramResult.inner),
+      cell: Web.CellEditor.Model.t,
+    )
+    : Web.CellEditor.Model.t => {
+  let settings = Web.Settings.Model.init;
+  Web.CellEditor.Update.update(
+    ~settings,
+    ResultAction(UpdateResult(result)),
+    cell,
+  ).
+    model
+  |> Web.CellEditor.Update.calculate(
+       ~settings=settings.core, ~is_edited=false, ~queue_worker=None, ~stitch=x =>
+       x
+     );
+};
+
+let check_hidden_result = () => {
+  let cell_ok = cached_result_cell();
+  let cell_pending = with_result(ResultPending(Evaluating), cell_ok);
+  let cell_fail = with_result(ResultFail(Timeout), cell_pending);
+  let cursor_of = (cell: Web.CellEditor.Model.t) =>
+    Web.EvalResult.Selection.get_cursor_info(
+      ~inject=_ => Ui_effect.Ignore,
+      ~selection=Evaluation(),
+      cell.result,
+    );
+  check(
+    bool,
+    "ok result exposes cursor editor",
+    true,
+    Option.is_some(cursor_of(cell_ok).editor),
+  );
+  check(
+    bool,
+    "pending result keeps cached cursor editor",
+    true,
+    Option.is_some(cursor_of(cell_pending).editor),
+  );
+  let fail_cursor = cursor_of(cell_fail);
+  check(
+    bool,
+    "failed result hides cursor editor",
+    false,
+    Option.is_some(fail_cursor.editor),
+  );
+  check(
+    int,
+    "failed result exposes no contextual actions",
+    0,
+    List.length(fail_cursor.contextual_actions),
+  );
+};
+
+let check_result_hidden_by_settings = () => {
+  let settings = {
+    ...Web.Settings.Model.init.core,
+    dynamics: false,
+  };
+  let cell =
+    cached_result_cell()
+    |> Web.CellEditor.Update.calculate(
+         ~settings, ~is_edited=false, ~queue_worker=None, ~stitch=x =>
+         x
+       );
+  let cursor =
+    Web.EvalResult.Selection.get_cursor_info(
+      ~inject=_ => Ui_effect.Ignore,
+      ~selection=Evaluation(),
+      cell.result,
+    );
+  check(
+    bool,
+    "evaluation off hides cursor editor",
+    false,
+    Option.is_some(cursor.editor),
+  );
+};
+
 let tests = (
   "EvalResult",
   [
@@ -206,6 +299,16 @@ let tests = (
           "unchanged calculate without probe_all does not walk elaborated AST",
         );
       },
+    ),
+    test_case(
+      "a failed run says nothing of the last result's editor",
+      `Quick,
+      check_hidden_result,
+    ),
+    test_case(
+      "with evaluation off, nothing is said of the last result's editor",
+      `Quick,
+      check_result_hidden_by_settings,
     ),
   ],
 );

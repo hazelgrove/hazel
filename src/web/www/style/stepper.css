@@ -213,11 +213,74 @@
   gap: 5px;
 }
 
-/* STEPPER (OLD) */
+/* STEP JUSTIFICATIONS */
 
+/* A justification with more substituted variables than fit in its line (see
+ * SingleStep.view_justification). The dotted underline hints that there is
+ * more on hover or focus; the list pops up over the steps below instead of
+ * reflowing them. */
 .stepper-justification {
-  width: 260px;
+  position: relative;
+  /* Don't stretch to the step's height, so the popup opens under the text. */
+  align-self: flex-start;
 }
+
+/* Each .cell-result is an isolated stacking context (dynamics.css), so an
+ * overflowing popup would paint behind later .cell-result blocks (following
+ * theorems, nested proof rows, or later cells). Raise the .cell-result with an
+ * open popup above sibling cells while staying below top-level menus and bars;
+ * inside a proof, raise the nested row to --proof-step-panel-z to clear proof
+ * controls. */
+.cell-result:has(.stepper-justification:is(:hover, :focus-within)) {
+  position: relative;
+  z-index: var(--projector-overlay-z);
+}
+
+.cell-result .cell-result:has(.stepper-justification:is(:hover, :focus-within)) {
+  z-index: var(--proof-step-panel-z);
+}
+
+.stepper-justification .substitutions-hint {
+  cursor: help;
+  text-decoration: underline dotted var(--text-muted);
+  text-underline-offset: 0.2em;
+}
+
+.stepper-justification .substitutions-popup {
+  display: none;
+  position: absolute;
+  /* No gap under the text, and at least as wide, so the pointer can move onto
+   * the popup without leaving the justification. */
+  top: 100%;
+  right: 0;
+  min-width: 100%;
+  box-sizing: border-box;
+  z-index: var(--proof-step-panel-z);
+  flex-direction: column;
+  gap: 0.1em;
+  width: max-content;
+  padding: 0.3em 0.6em;
+  background-color: var(--menu-bkg);
+  border-radius: 0.3em;
+  outline: 0.6px solid var(--menu-outline);
+  box-shadow: 0px 10px 20px var(--menu-shadow);
+}
+
+.stepper-justification:is(:hover, :focus-within) .substitutions-popup {
+  display: flex;
+}
+
+.stepper-justification .substitutions-label {
+  font-size: 0.85em;
+  color: var(--cell-result-text);
+}
+
+.stepper-justification .substituted-var {
+  font-family: var(--code-font);
+  color: var(--code-text);
+}
+
+/* STEPPER (OLD) */
 
 .substituted {
   text-decoration: line-through;
@@ -240,11 +303,6 @@
 .step-refl > svg.shard > path *:not(.EmptyHole *, .EmptyHole) {
   fill: var(--exp-ap) !important;
   cursor: pointer;
-}
-.step-taken > svg.shard > path,
-.step-taken > svg.shard > path *:not(.EmptyHole *, .EmptyHole) {
-  border: 1px var(--border-soft);
-  fill: var(--text-faint);
 }
 
 .step-next > svg > path.child-line {
