@@ -61,6 +61,27 @@ module Print = {
 
 let prn = sprintf;
 
+let string_of_label_parts =
+    (parts: list(LabeledTupleStaticsHelpers.message_part)): string =>
+  parts
+  |> List.map(
+       ~f=
+         fun
+         | LabeledTupleStaticsHelpers.Text(s) => s
+         | Label(l) => Token.quote_label_when_necessary(l),
+     )
+  |> String.concat(~sep="");
+
+/* The message, saying also that a label is at fault where the types it shows
+   do not tell */
+let with_hidden_label =
+    (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t), message: string)
+    : string =>
+  switch (LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)) {
+  | Some(parts) => message ++ "; " ++ string_of_label_parts(parts)
+  | None => message
+  };
+
 /* Why `syn` does not fit `ana`: how their tuple shapes differ, if they do,
    or else the two types. */
 let expectation_message =
@@ -73,14 +94,15 @@ let expectation_message =
       ~syn,
     )
   ) {
-  | Some(message) => message
+  | Some(parts) => string_of_label_parts(parts)
   | None =>
     let shown = Typ.show_vars_in(~ctx, [ana, syn]);
     prn(
       "Expecting type %s but got inconsistent type %s",
       Print.typ_among(shown, ana),
       Print.typ_among(shown, syn),
-    );
+    )
+    |> with_hidden_label(ctx, ~ana, [syn]);
   };
 
 let core_mark_string =
@@ -117,15 +139,14 @@ let core_mark_string =
   | NoMeet(wrap, tys) =>
     switch (SynTy.no_meet_reason(ctx, ~ana, wrap)) {
     | Disagree =>
+      let tys = Typ.of_source(tys);
       prn(
         "Expecting %s to have consistent types but got types: %s",
         String.lowercase(Cls.elements_noun(cls)),
-        {
-          let tys = Typ.of_source(tys);
-          List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
-          |> String.concat(~sep=", ");
-        },
+        List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
+        |> String.concat(~sep=", "),
       )
+      |> with_hidden_label(ctx, tys);
     | Misfit(syn) =>
       switch (ana.term, syn.term) {
       | (Label(_), _) => "Invalid label"
