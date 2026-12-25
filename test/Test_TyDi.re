@@ -929,7 +929,11 @@ let fast_typing_tests = {
      the caret and the suggestion come out the same, and are drawn. */
   let when_statics_arrive_does_not_matter = {
     let typed = s =>
-      Some(List.map(String.to_list(s), ~f=c => Action.Insert(String.of_char(c))));
+      Some(
+        List.map(String.to_list(s), ~f=c =>
+          Action.Insert(String.of_char(c))
+        ),
+      );
     let statics_arrive = None;
     /* Mostly the start of a name, where there is something to complete. */
     let steps =
@@ -955,9 +959,7 @@ let fast_typing_tests = {
         };
       let m =
         List.fold(
-          [typed(String.prefix(program, n)), ...steps],
-          ~init=mk_cws(),
-          ~f=m =>
+          [typed(String.prefix(program, n)), ...steps], ~init=mk_cws(), ~f=m =>
           fun
           | None => refresh_statics(m)
           | Some(actions) => List.fold(actions, ~init=m, ~f=perform)
@@ -1261,28 +1263,29 @@ let fast_typing_tests = {
         () =>
         List.iter(
           /* After a space, on an exact match, and on a token too short. */
-          [
-            "let geo = 1 in geo + ",
-            "let geo = 1 in geo",
-            "let geo = 1 in g",
-          ],
-          ~f=program => {
-            let before = mk_cws() |> type_fast(program);
-            let after = refresh_statics(before);
-            check(option(string), program, None, buffer_of(after));
-            /* A rebuild zips a new segment. Not term_data: MakeTerm.go is
-               memoized and would return the same one. */
-            check(
-              bool,
-              "segment reused: " ++ program,
-              true,
-              phys_equal(
-                before.editor.syntax.segment,
-                after.editor.syntax.segment,
-              ),
-            );
-          },
-        )
+
+            [
+              "let geo = 1 in geo + ",
+              "let geo = 1 in geo",
+              "let geo = 1 in g",
+            ],
+            ~f=program => {
+              let before = mk_cws() |> type_fast(program);
+              let after = refresh_statics(before);
+              check(option(string), program, None, buffer_of(after));
+              /* A rebuild zips a new segment. Not term_data: MakeTerm.go is
+                 memoized and would return the same one. */
+              check(
+                bool,
+                "segment reused: " ++ program,
+                true,
+                phys_equal(
+                  before.editor.syntax.segment,
+                  after.editor.syntax.segment,
+                ),
+              );
+            },
+          )
       ),
       test_case(
         "Editor.Update.calculate default statics_fresh refreshes completion",
