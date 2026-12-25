@@ -5024,6 +5024,19 @@ let fn_sugar_tests = (
       },
     ),
     test_case(
+      "renaming a function and its parameter leaves a shadowing list tail alone",
+      `Quick,
+      () =>
+      check_rendered(
+        "rename_function_and_parameter",
+        "let rotate(items) = case items | [] => [] | x :: xs => xs @ [x] end in test rotate([]) == [] end; rotate(1 :: [2, 3])",
+        apply_and_render(
+          "let f(xs) = case xs | [] => [] | x :: xs => xs @ [x] end in test f([]) == [] end; f(1 :: [2, 3])",
+          Update(Pattern, "f", "rotate(items)"),
+        ),
+      )
+    ),
+    test_case(
       "param rename leaves same-named outer var in body untouched",
       `Quick,
       () => {

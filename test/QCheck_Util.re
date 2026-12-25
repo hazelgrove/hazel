@@ -230,8 +230,11 @@ let gen_shadowing: Gen.t(string) = {
         {
           let* x = x;
           let* body = smaller(~added=[(`Int, x)], ());
-          let+ scrut = leaf(scope);
-          sp("case %s | 0 => 1 | %s => %s end", scrut, x, body);
+          let* scrut = leaf(scope);
+          oneof_list([
+            sp("case %s | 0 => 1 | %s => %s end", scrut, x, body),
+            sp("case [%s] | %s :: _ => %s | [] => 0 end", scrut, x, body),
+          ]);
         },
       ),
       (

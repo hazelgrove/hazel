@@ -207,8 +207,9 @@ let binders_of = (~params: bool, pat: Info.t): Binding.s =>
       _,
     }) =>
     []
-  | InfoMPat({ user_term, _ }) =>
-    Pat.bindings(ModuleHelpers.mpat_to_pat(user_term))
+  /* Statics has already expanded each module binding to a let, with
+     InfoPat at the module pattern's id. */
+  | InfoMPat(_)
   | InfoExp(_)
   | InfoTyp(_)
   | InfoMod(_)
