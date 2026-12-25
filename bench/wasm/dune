@@ -13,3 +13,12 @@
  (modes wasm)
  (preprocess
   (pps js_of_ocaml-ppx)))
+
+; A JS page talking to the Wasm worker over the real wire format.
+(executable
+ (name smoke)
+ (modules smoke)
+ (libraries haz3lcore workerServer js_of_ocaml)
+ (modes js)
+ (preprocess
+  (pps ppx_fuse_fun js_of_ocaml-ppx)))
