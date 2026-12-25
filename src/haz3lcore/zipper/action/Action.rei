@@ -134,7 +134,7 @@ type t =
   | Project(project)
   | Move(move)
   | Select(select)
-  | Unselect(option(Util.Direction.t))
+  | Unselect
   | Destruct(destruct)
   | Insert(string)
   | Put_down
