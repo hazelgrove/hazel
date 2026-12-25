@@ -51,22 +51,10 @@ let seed_visible_rows =
          )
     && Option.is_none(page.globals.visible_rows);
   if (needed) {
-    switch (JsUtil.code_viewport_geometry()) {
-    | None => ()
-    | Some((scroll_top, client_height)) =>
-      dispatch(
-        Page.Update.Globals(
-          UpdateVisibleRows(
-            Globals.VisibleRows.compute(
-              ~scroll_top,
-              ~client_height,
-              ~row_height=page.globals.font_metrics.row_height,
-              (),
-            ),
-          ),
-        ),
-      )
-    };
+    Globals.VisibleRows.measure(~font_metrics=page.globals.font_metrics)
+    |> Option.iter(~f=rows =>
+         dispatch(Page.Update.Globals(UpdateVisibleRows(rows)))
+       );
   };
 };
 

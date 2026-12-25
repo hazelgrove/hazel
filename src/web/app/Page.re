@@ -984,21 +984,19 @@ module View = {
   let rows_drawn: ref(Lazy.t(option(Globals.VisibleRows.t))) =
     ref(lazy((None: option(Globals.VisibleRows.t))));
 
-  let measure_rows = (~font_metrics: FontMetrics.t): Globals.VisibleRows.t => {
-    let (scroll_top, client_height) =
-      JsUtil.code_viewport_geometry()
-      /* before the first frame: the top of the code; with nothing to scroll:
-         all of it */
-      |> Option.value(
-           ~default=(0., float_of_int(Dom_html.window##.innerHeight)),
-         );
-    Globals.VisibleRows.compute(
-      ~scroll_top,
-      ~client_height,
-      ~row_height=font_metrics.row_height,
-      (),
-    );
-  };
+  let measure_rows = (~font_metrics: FontMetrics.t): Globals.VisibleRows.t =>
+    switch (Globals.VisibleRows.measure(~font_metrics)) {
+    | Some(rows) => rows
+    /* before the first frame: the top of the code; with nothing to scroll:
+       all of it */
+    | None =>
+      Globals.VisibleRows.compute(
+        ~scroll_top=0.,
+        ~client_height=float_of_int(Dom_html.window##.innerHeight),
+        ~row_height=font_metrics.row_height,
+        (),
+      )
+    };
 
   let rows_moved = (~font_metrics: FontMetrics.t): bool =>
     Lazy.is_val(rows_drawn^)
@@ -1106,19 +1104,14 @@ module View = {
       if (!culling_enabled) {
         redraw_if_moved();
       } else {
-        switch (JsUtil.code_viewport_geometry()) {
+        switch (
+          Globals.VisibleRows.measure(~font_metrics=globals.font_metrics)
+        ) {
         | None => Effect.Ignore
-        | Some((scroll_top, client_height)) =>
-          let new_visible =
-            Globals.VisibleRows.compute(
-              ~scroll_top,
-              ~client_height,
-              ~row_height=globals.font_metrics.row_height,
-              (),
-            );
+        | Some(new_visible) =>
           Globals.VisibleRows.changed(globals.visible_rows, new_visible)
             ? inject(Globals(UpdateVisibleRows(new_visible)))
-            : redraw_if_moved();
+            : redraw_if_moved()
         };
       };
     };

@@ -33,6 +33,36 @@ module VisibleRows = {
     };
   };
 
+  /* The rows of the active code editor now on the screen, as
+     JsUtil.code_viewport_geometry finds it */
+  let measure = (~font_metrics: FontMetrics.t): option(t) =>
+    JsUtil.code_viewport_geometry()
+    |> Option.map(~f=((scroll_top, client_height)) =>
+         compute(
+           ~scroll_top,
+           ~client_height,
+           ~row_height=font_metrics.row_height,
+           (),
+         )
+       );
+
+  /* What touches the visible rows with any of its own, not just its first */
+  let filter =
+      (visible: option(t), items: list('a), row_range: 'a => (int, int))
+      : list('a) =>
+    switch (visible) {
+    | None => items
+    | Some(rows) =>
+      List.filter(
+        ~f=
+          item => {
+            let (first, last) = row_range(item);
+            first <= rows.last && rows.first <= last;
+          },
+        items,
+      )
+    };
+
   /* Check if visible_rows changed significantly (threshold of 2 rows) */
   let changed = (old: option(t), new_rows: t): bool =>
     switch (old) {

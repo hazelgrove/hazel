@@ -13,6 +13,8 @@ module VisibleRows: {
       unit
     ) =>
     t;
+  let measure: (~font_metrics: FontMetrics.t) => option(t);
+  let filter: (option(t), list('a), 'a => (int, int)) => list('a);
   let changed: (option(t), t) => bool;
 };
 module Action: {
