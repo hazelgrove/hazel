@@ -95,6 +95,12 @@ let add_entry =
   entries: Id.Map.set(incr.entries, ~key=id, ~data=entry),
 };
 
+let add_reused =
+    (id: Id.t, entry: entry('state), incr: t('state)): t('state) => {
+  ...add_entry(id, entry, incr),
+  reused: Id.Map.set(incr.reused, ~key=id, ~data=()),
+};
+
 let add_outbox_entry =
     (id: Id.t, entry: entry('state), outbox: outbox('state))
     : outbox('state) => {
@@ -105,14 +111,8 @@ let add_outbox_entry =
 let add_outbox_reused =
     (id: Id.t, entry: entry('state), outbox: outbox('state))
     : outbox('state) => {
-  let { completed, _ } as outbox = add_outbox_entry(id, entry, outbox);
-  {
-    ...outbox,
-    completed: {
-      ...completed,
-      reused: Id.Map.set(completed.reused, ~key=id, ~data=()),
-    },
-  };
+  ...outbox,
+  completed: add_reused(id, entry, outbox.completed),
 };
 
 let set_outbox_current =
@@ -125,9 +125,7 @@ let set_outbox_current =
     }),
 };
 
-/* An entry of `stream` replaces one of `incr`. Merged from the smaller side:
-   the evaluator does this at every level of a program, where an
-   entry would otherwise be added again at each level it is nested. */
+/* An entry of `stream` replaces one of `incr`. */
 let add_stream = (stream: t('state), incr: t('state)): t('state) => {
   ...incr,
   entries:

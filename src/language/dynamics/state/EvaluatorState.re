@@ -39,6 +39,8 @@ type t = {
    * (newest first), like every other accumulator here. */
   obs_trace: list(ObsTrace.event),
   step_count: int,
+  /* What a finished evaluation leaves for the next one. While it runs, the
+   * evaluator keeps that apart (Evaluator's `cache`), and this is empty. */
   incr_eval,
 }
 
@@ -92,8 +94,8 @@ let append = (base: t, ext: t): t => {
     delta == 0
       ? ext.probes
       : Id.Map.map(ext.probes, ~f=List.map(~f=shift_sample(delta)));
-  /* From the smaller side, as in IncrEval.add_stream: the evaluator appends
-     at every level of a program, and `ext` holds nearly everything. */
+  /* From the smaller side: the evaluator appends at every level of a program,
+     and `ext` holds nearly everything. */
   let probes =
     Id.Map.merge_skewed(
       base.probes, ext_probes, ~combine=(~key as _, existing, samples) =>
