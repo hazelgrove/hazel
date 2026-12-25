@@ -11,7 +11,20 @@ type t = Id.Map.t(unit);
 let is_chain = (exp: Exp.t) =>
   switch (Exp.term_of(exp)) {
   | Let(_)
+  | ModuleExp(_)
+  | TyAlias(_)
+  | Use(_)
   | Seq(_) => true
+  /* any other form is a leaf */
+  | _ => false
+  };
+
+/* These elaborate to their body: no result ever arrives for their own id. */
+let is_erased = (exp: Exp.t) =>
+  switch (Exp.term_of(exp)) {
+  | TyAlias(_)
+  | Use(_) => true
+  /* any other form is evaluated under its own id */
   | _ => false
   };
 
@@ -38,14 +51,17 @@ let is_top_level_leaf = (info_map: StaticsBase.Map.t, id: Id.t, info: Info.t) =>
       switch (Id.Map.find(info_map, parent_id)) {
       | Some(Info.InfoExp({ user_term: parent, _ })) =>
         switch (Exp.term_of(parent)) {
-        | Let(_, def, body) =>
+        | Let(_, def, body)
+        | ModuleExp(_, def, body)
+        | Seq(def, body) =>
           Id.equal(id, Exp.rep_id(def))
+          && !is_erased(user_term)
           || Id.equal(id, Exp.rep_id(body))
           && !is_chain(user_term)
-        | Seq(d1, d2) =>
-          Id.equal(id, Exp.rep_id(d1))
-          || Id.equal(id, Exp.rep_id(d2))
-          && !is_chain(user_term)
+        | TyAlias(_, _, body)
+        | Use(_, body) =>
+          Id.equal(id, Exp.rep_id(body)) && !is_chain(user_term)
+        /* what is in any other form waits with it */
         | _ => false
         }
       | _ => false

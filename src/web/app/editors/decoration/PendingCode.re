@@ -29,9 +29,6 @@ type t = {
   measured: Measured.t,
   pending: Language.EvalWorklist.t,
   places: Places.t(unit),
-  /* Under each row, the places that touch it: a long definition is found
-     from any of its rows. */
-  by_row: IntMap.t(Places.t(unit)),
 };
 
 /* How many ids were placed or removed so far: the work the budgets count
@@ -43,29 +40,16 @@ let empty = (syntax: CachedSyntax.t): t => {
   measured: syntax.measured,
   pending: Id.Map.empty,
   places: Places.empty,
-  by_row: IntMap.empty,
 };
 
 let move = (index: t, id: Id.t, ~change): t => {
   incr(moved);
   switch (TermData.extreme_measures(id, index.term_data, index.measured)) {
   | None => index
-  | Some((origin, last)) =>
-    let change = places => change(places, (origin, last, id));
-    {
+  | Some((origin, last)) => {
       ...index,
-      places: change(index.places),
-      by_row:
-        List.range(origin.row, last.row, ~stop=`inclusive)
-        |> List.fold_left(~init=index.by_row, ~f=(by_row, row) =>
-             IntMap.update(
-               row,
-               places =>
-                 Some(change(Option.value(places, ~default=Places.empty))),
-               by_row,
-             )
-           ),
-    };
+      places: change(index.places, (origin, last, id)),
+    }
   };
 };
 
@@ -88,23 +72,19 @@ let update = (index: t, pending: Language.EvalWorklist.t): t =>
     }
   );
 
-/* The index of the editor drawn last. A page with several cells makes it
-   again for each. */
-let last: ref(option(t)) = ref(None);
+/* The index drawn last for each editor: its term data is its own, and goes
+   with its index when the program changes. */
+let drawn: PhysMemo.t(TermData.t, ref(t)) = PhysMemo.create();
 
 let index_of = (~syntax: CachedSyntax.t, pending): t => {
+  let last =
+    PhysMemo.find_or_add(drawn, syntax.term_data, ~compute=() =>
+      ref(empty(syntax))
+    );
   let index =
-    switch (last^) {
-    | Some(index)
-        when
-          phys_equal(index.term_data, syntax.term_data)
-          && phys_equal(index.measured, syntax.measured) => index
-    | Some(_)
-    | None => empty(syntax)
-    };
-  let index = update(index, pending);
-  last := Some(index);
-  index;
+    phys_equal(last^.measured, syntax.measured) ? last^ : empty(syntax);
+  last := update(index, pending);
+  last^;
 };
 
 type to_draw = {
@@ -123,17 +103,27 @@ let to_draw =
   let index = index_of(~syntax, pending);
   let active =
     show_active ? Places.min_elt(index.places) |> Option.map(~f=fst) : None;
+  /* In the order of the text, so nothing below the rows shown is looked at.
+     What waits above them is, but that is one comparison each. */
   let places =
-    switch (visible) {
-    | None => index.places
-    | Some((first, last)) =>
-      List.range(first, last, ~stop=`inclusive)
-      |> List.filter_map(~f=row => IntMap.find_opt(row, index.by_row))
-      |> List.fold_left(
-           ~init=Places.empty,
-           ~f=Places.merge_skewed(~combine=(~key as _, (), ()) => ()),
-         )
-    };
+    Places.to_sequence(index.places)
+    |> Sequence.map(~f=fst)
+    |> (
+      switch (visible) {
+      | None => Fun.id
+      | Some((first, last)) => (
+          places =>
+            places
+            |> Sequence.take_while(~f=((origin: Point.t, _, _)) =>
+                 origin.row <= last
+               )
+            |> Sequence.filter(~f=((_, last: Point.t, _)) =>
+                 last.row >= first
+               )
+        )
+      }
+    )
+    |> Sequence.to_list;
   let is_active = ((origin, last, _)) =>
     switch (active) {
     | Some((o, l, _)) => Point.equals(o, origin) && Point.equals(l, last)
@@ -142,12 +132,12 @@ let to_draw =
   let id_of = ((_, _, id)) => id;
   {
     inactive:
-      Places.keys(places)
+      places
       |> List.filter(~f=place => !is_active(place))
       |> List.map(~f=id_of),
     active:
       active
-      |> Option.filter(~f=place => Places.mem(places, place))
+      |> Option.filter(~f=_ => List.exists(~f=is_active, places))
       |> Option.map(~f=id_of),
   };
 };

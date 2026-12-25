@@ -173,13 +173,13 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
   go(items);
 };
 
-let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
+let labeled_tuple_exp = (~id: Id.t, exports: list(value_export)): Exp.t => {
   let fields =
     exports
     |> List.map(~f=({ name, _ }) =>
          TupleEntry.labeled(name, Exp.fresh(Var(name)))
        );
-  Exp.fresh(Tuple(fields));
+  IdTagged.fast_copy(id, Exp.fresh(Tuple(fields)));
 };
 
 let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
@@ -369,14 +369,19 @@ let wrap_item =
     Exp.fresh(Let(Pat.fresh(Wild), e, body));
   };
 
-let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
+/* The module as nested lets around the tuple of its exports. The tuple has the
+   module's own id, `module_exp_id`: so the elaboration of each member has it
+   too, and a member whose result is reused stands for the whole module. */
+let lower =
+    (~module_exp_id: Id.t, ~ana: option(Typ.t)=?, items: list(Mod.t))
+    : lowered => {
   let ana_labels = Option.value_map(ana, ~default=[], ~f=extract_ana_labels);
   let value_exports = value_exports(items);
   {
     expanded:
       List.fold_right(
         ~f=wrap_item(~ana_labels),
-        ~init=labeled_tuple_exp(value_exports),
+        ~init=labeled_tuple_exp(~id=module_exp_id, value_exports),
         items,
       ),
     value_exports,
@@ -414,21 +419,6 @@ and strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
   | Asc(inner, _) => strip_module_sig_pats_in_pat(inner)
   | Parens(inner) => Parens(strip_module_sig_pats_in_pat(inner)) |> rewrap
   | _ => pat
-  };
-};
-
-/* Restores a module body's ID when it's been lost during tuple elaboration.
-   Walks nested Let/TyAlias/Parens until a Tuple is found, then copies the ID. */
-let rec restore_module_body_id = (~id, exp: Exp.t): Exp.t => {
-  let (term, rewrap) = Exp.unwrap(exp);
-  switch (term) {
-  | Let(p, def, body) =>
-    Let(p, def, restore_module_body_id(~id, body)) |> rewrap
-  | TyAlias(tpat, typ, body) =>
-    TyAlias(tpat, typ, restore_module_body_id(~id, body)) |> rewrap
-  | Parens(inner) => Parens(restore_module_body_id(~id, inner)) |> rewrap
-  | Tuple(_) => IdTagged.fast_copy(id, exp)
-  | _ => exp
   };
 };
 
@@ -493,10 +483,8 @@ let module_actual_type =
 };
 
 /* Post-process expanded module elaboration to hide expansion-only wrappers. */
-let module_elab = (~module_exp_id: Id.t, expanded_elab: Exp.t): Exp.t =>
-  expanded_elab
-  |> strip_module_sig_pats
-  |> restore_module_body_id(~id=module_exp_id);
+let module_elab = (expanded_elab: Exp.t): Exp.t =>
+  strip_module_sig_pats(expanded_elab);
 
 /* Rebuild ModuleExp elaboration with direct def elaboration preserved. */
 let moduleexp_elab = (~def_elab_direct: Exp.t, expanded_elab: Exp.t): Exp.t => {

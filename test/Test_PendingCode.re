@@ -34,6 +34,12 @@ let load = (text: string): program => {
   };
 };
 
+/* n definitions, each inside the one before, so each many lines long */
+let rec nested = n =>
+  n == 0
+    ? "2"
+    : Printf.sprintf("let a%d =\n%s in\na%d + %d", n, nested(n - 1), n, n);
+
 let programs =
   lazy(
     List.map(
@@ -70,6 +76,42 @@ let g = fun T : u ->
 case u | A(n) => n + t.b | B => 0 end|},
         /* waiting for ever: a hole, an unbound name */
         "let x = 1 / 0 in\nlet y = nope + x in\nlet z = 3 in\ny + z",
+        /* `use` and `type` leave no trace of their own in the elaboration */
+        {|let a = use Int in 1 + 2 in
+let b = type T = Int in
+  let c : T = a in
+  c + 1 in
+let d = 5 in
+type U = Int in
+use Int in
+let e : U = type V = U in use Int in d + 1 in
+type W = U in
+b + e|},
+        /* an edit of the 2 leaves modules to be reused: whole, in a
+           definition, one in the other, and at the end of a chain */
+        {|let k = 2 in
+module M = {
+  let one = 1;
+  type T = Int;
+  module N = {
+    let three : T = one + 3
+  };
+  let four = 4
+} in
+let x =
+  let m = {
+    let p = 5;
+    let q = p
+  } in
+  m.q in
+let y =
+  let r = 6 in
+  {
+    let s = r
+  } in
+let z = M.N.three + x in
+z + y.s + k|},
+        nested(12),
       ],
     )
   );
@@ -77,7 +119,7 @@ case u | A(n) => n + t.b | B => 0 end|},
 let ids = Id.Map.keys;
 let sorted = List.sort(~compare=Id.compare);
 let id = testable(Fmt.of_to_string(Id.to_string), Id.equal);
-let one_program = QCheck.Gen.int_bound(3);
+let one_program = QCheck.Gen.int_bound(6);
 
 let in_random_order = (rand, finished: EvaluatorState.incr_eval) => {
   let seen = ref(Id.Set.empty);
@@ -350,6 +392,131 @@ let not_vacuous = () =>
     },
   );
 
+/* Without holes and errors, nothing waits when all is finished */
+let all_finish = () =>
+  List.iter(
+    [0, 1, 2, 4, 5, 6],
+    ~f=p => {
+      let { statics, finished, _ } = List.nth_exn(Lazy.force(programs), p);
+      check(
+        list(id),
+        Printf.sprintf("program %d: what is left", p),
+        [],
+        ids(less(finished, EvalWorklist.pending_ids(statics.info_map))),
+      );
+    },
+  );
+
+/* A module that is reused does not wait for the `let` around it, which ends
+   only with the program: the plan of what is reused is enough. */
+let reused_module = () => {
+  let term = load("let k = 2 in let m = {let a = 1; let b = a} in m.b + k");
+  let run = (~prev, term) => {
+    let (info_map, elab) = Test_Evaluator_Incremental.statics_and_elab(term);
+    let eval_info = Test_Evaluator_Incremental.eval_info_of_statics(info_map);
+    let plan =
+      ReusePass.reuse_pass(~prev, ~eval_info, ~env=Builtins.env_init, elab);
+    let (_, state) =
+      Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
+    let waiting = EvalWorklist.pending_ids(info_map);
+    let modules =
+      Id.Map.filter_keys(waiting, ~f=id =>
+        switch (Id.Map.find(info_map, id)) {
+        | Some(Info.InfoExp({ user_term: { term: Module(_), _ }, _ })) =>
+          true
+        | _ => false
+        }
+      );
+    let left =
+      EvalWorklist.remove_streamed_ids(
+        IncrEval.outbox_of_completed(plan),
+        modules,
+      );
+    (Id.Map.length(modules), Id.Map.length(left), state.incr_eval);
+  };
+  let (before, left, prev) = run(~prev=IncrEval.empty, term.statics.term);
+  check(
+    pair(int, int),
+    "first run: the module waits",
+    (1, 1),
+    (before, left),
+  );
+  let (before, left, _) =
+    run(
+      ~prev,
+      Test_Evaluator_Incremental.replace_int_lit(
+        ~from=2,
+        ~to_=7,
+        term.statics.term,
+      ),
+    );
+  check(
+    pair(int, int),
+    "after an edit it does not",
+    (1, 0),
+    (before, left),
+  );
+};
+
+/* Two editors on a page, drawn in turn: each keeps its own index, and so
+   places again only what it lost */
+let two_editors =
+  QCheck_alcotest.to_alcotest(
+    QCheck.Test.make(
+      ~name="two editors drawn in turn",
+      ~count=30,
+      QCheck.make(
+        ~print=QCheck.Print.(triple(int, int, int)),
+        QCheck.Gen.(triple(one_program, one_program, int_bound(1_000_000))),
+      ),
+      ((p, q, seed)) => {
+        QCheck.assume(p != q);
+        let rand = Random.State.make([|seed|]);
+        let draw = (syntax, waiting) => {
+          let drawn =
+            Web.PendingCode.to_draw(
+              ~syntax,
+              ~visible=None,
+              ~show_active=true,
+              waiting,
+            );
+          let (inactive, active) = drawn_directly(syntax, waiting);
+          check(
+            pair(list(id), option(id)),
+            "what is drawn",
+            (List.map(~f=fst, inactive), Option.map(~f=fst, active)),
+            (drawn.inactive, drawn.active),
+          );
+        };
+        let start = p => {
+          let { syntax, statics, finished } =
+            List.nth_exn(Lazy.force(programs), p);
+          let all = EvalWorklist.pending_ids(statics.info_map);
+          draw(syntax, all);
+          (syntax, all, batches(rand, finished));
+        };
+        let rec go = ((syntax, waiting, batches), other) =>
+          switch (batches) {
+          | [] => ()
+          | [batch, ...batches] =>
+            let left = less(batch, waiting);
+            let before = Web.PendingCode.moved^;
+            draw(syntax, left);
+            check(
+              int,
+              "placed again",
+              Id.Map.length(waiting) - Id.Map.length(left),
+              Web.PendingCode.moved^ - before,
+            );
+            go(other, (syntax, left, batches));
+          };
+        let first = start(p);
+        go(first, start(q));
+        true;
+      },
+    ),
+  );
+
 /* Implicitly cast expressions (EvalInfo.with_elab_ids) share prev_elab between
    the term id and the synthetic Asc id; when both finish in one batch,
    short-circuited subexpressions must still be cleared. */
@@ -595,6 +762,9 @@ let tests = (
   "PendingCode",
   [
     test_case("the programs wait and finish", `Quick, not_vacuous),
+    test_case("nothing waits when all is finished", `Quick, all_finish),
+    test_case("a reused module does not wait", `Quick, reused_module),
+    two_editors,
     test_case(
       "cast-wrapped short-circuit expressions clear their skipped branch",
       `Quick,

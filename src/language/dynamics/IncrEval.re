@@ -172,10 +172,7 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
  * square of its length, in each batch.
  *
  * It relies on an entry coming no later than those around it, as evaluation
- * gives them. An entry's key counts even if no node of the walk has it: a
- * module's id is on the tuple after its last member
- * (ModuleHelpers.module_elab), which is in the module's entry and those around
- * it but not in its members' entries. */
+ * gives them. */
 let newly_finished_ids =
     (~finished: t('state), stream: t('state)): list(Id.t) => {
   let acc = ref([]);
