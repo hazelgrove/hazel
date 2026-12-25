@@ -193,7 +193,9 @@ let nodes_test = () => {
 
 /* The type of an annotated variable is part of what is compared to reuse an
    expression that reads it. It is compared in full once in each pass over the
-   program: 1,384 nodes on 2026-12-23, and 38,980 if every read does it. */
+   program, which test_equal_types_become_one checks: comparing builds no
+   nodes, so this count, 324 on 2026-12-25, says nothing of it. It says that
+   the reads are reused. */
 let annotated_reads_test = () => {
   let constructors =
     List.init(40, ~f=i => Printf.sprintf("C%d(Int, String, [Int])", i))
@@ -215,7 +217,7 @@ let annotated_reads_test = () => {
   within_budget(
     "nodes: re-run with an annotated variable read 20 times",
     ~what=Nodes,
-    ~budget=1_520,
+    ~budget=356,
     rerun,
   );
 };

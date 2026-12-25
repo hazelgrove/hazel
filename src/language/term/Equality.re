@@ -233,15 +233,19 @@ let equality_keeping =
     switch (answers) {
     | None => exp_forms(alphas_exp, alphas_typ, e1, e2)
     | Some(answers) =>
-      let id = IdTagged.rep_id(e1);
-      switch (Hashtbl.find(answers, id)) {
-      | Some((a, b, answer)) when phys_equal(a, e1) && phys_equal(b, e2) => answer
-      | Some(_)
-      | None =>
-        let answer = exp_forms(alphas_exp, alphas_typ, e1, e2);
-        Hashtbl.set(answers, ~key=id, ~data=(e1, e2, answer));
-        answer;
-      };
+      if (phys_equal(e1, e2)) {
+        true;
+      } else {
+        let id = IdTagged.rep_id(e1);
+        switch (Hashtbl.find(answers, id)) {
+        | Some((a, b, answer)) when phys_equal(a, e1) && phys_equal(b, e2) => answer
+        | Some(_)
+        | None =>
+          let answer = exp_forms(alphas_exp, alphas_typ, e1, e2);
+          Hashtbl.set(answers, ~key=id, ~data=(e1, e2, answer));
+          answer;
+        };
+      }
     }
   and exp_forms =
       (
@@ -1415,7 +1419,8 @@ let exp_with_annotations_remembering =
   let (left, right) = (table(), table());
   let known = ref(None);
   (a, b) =>
-    eq(a, b)
+    phys_equal(a, b)
+    || eq(a, b)
     && TraceParts.(equal(known, of_exp(left, a), of_exp(right, b)));
 };
 
