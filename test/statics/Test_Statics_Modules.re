@@ -1177,6 +1177,14 @@ let test_definition_type_exports =
       check_both([0, 0], "module M = { type T = Int } in", "M");
       check_both([0, 0], "module M = { type T = Int } in", "(M)");
       check_both([1, 1], "", "1");
+      /* One without a name yet exports nothing, and the rest is as before. */
+      Alcotest.(check(int))(
+        "beside a module without a name",
+        0,
+        count(
+          "module P = { module ? = { type S = Bool }; module N = { type T = Int } } in (1 : P.N.T)",
+        ),
+      );
       /* A constructor is not a module, though a type has its name. */
       check_both([1, 1], "type C = (T=Int) in type D = +C in", "C");
       /* An item names a module of an earlier item, not the constructor. */
