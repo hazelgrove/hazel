@@ -47,9 +47,8 @@ module Update = {
    * outside the undo snapshot) return the model as it was. */
   let model_step =
       (action: Action.t, before: Model.t, u: Updated.t(Model.t))
-      : Updated.t(Model.t) =>
-    switch (action) {
-    | Project(SetModel(idx, kind, new_model)) =>
+      : Updated.t(Model.t) => {
+    let set = (idx, kind, new_model, ~drag) => {
       let old_model =
         ProjectorPerform.model_at(
           ~projector_list=before.editor.syntax.projector_list,
@@ -63,9 +62,25 @@ module Update = {
           ...u,
           historic: false,
         }
-      | Some(_)
+      | Some(old_model) => {
+          ...u,
+          drag:
+            Option.map(drag, ~f=id =>
+              Updated.{
+                id,
+                before: old_model,
+                after: new_model,
+              }
+            ),
+        }
       | None => u
       };
+    };
+    switch (action) {
+    | Project(SetModel(idx, kind, new_model, drag)) =>
+      set(idx, kind, new_model, ~drag)
+    | Project(ResetModel(idx, kind, new_model)) =>
+      set(idx, kind, new_model, ~drag=None)
     | Project(
         SetSyntax(_) | SetIndicated(_) | RemoveIndicated | Focus(_) |
         SampleFocus(_) |
@@ -93,6 +108,7 @@ module Update = {
     | ToggleLineComment
     | Structural(_) => u
     };
+  };
 
   /* The actions that ask statics what the term at the caret, or a probed one,
    * is. Typing asks too, and makes do with what it has: it is what statics
@@ -173,6 +189,7 @@ module Update = {
                  SampleFocus(_) | SetIndicated(_) | RemoveIndicated |
                  SetSyntax(_) |
                  SetModel(_) |
+                 ResetModel(_) |
                  Focus(_) |
                  Escape(_) |
                  EscapeToLineEnd(_),
@@ -183,8 +200,8 @@ module Update = {
              };
            },
          )
-      |> pin_step(model)
-      |> model_step(action, model);
+      |> model_step(action, model)
+      |> pin_step(model);
     };
     switch (action) {
     | Perform(action) =>
