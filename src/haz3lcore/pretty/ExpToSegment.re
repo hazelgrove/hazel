@@ -4920,17 +4920,60 @@ let rec strip_synthesized_shards =
      operand, if it takes one there, or else another piece of the hole that
      the form is in. Either starts the next line, or it would be read before
      that delimiter: `if true` and `1` below it is an `else`, `if true 1` a
-     `then`. */
+     `then`. When the next piece would still continue the partition on a
+     single line break (a concave-left token such as `+`, `-`, `(` or `()`,
+     a naked rule `|`, or a prefix of a missing delimiter such as `i` for
+     `in` — see CanonicalCompletion.continuation_line), a blank line is
+     needed so the partition splits. */
   let after_missing_end =
       (
         acc: Segment.t,
         ~takes_operand: bool,
         ~has_prefix: bool,
+        ~missing_delims: list(Token.t),
         rest: Segment.t,
       ) => {
     let (space, next) = List.split_while(rest, ~f=Piece.is_secondary);
-    let on_next_line = (
+    let continues_partition = (p: Piece.t): bool =>
+      switch (p) {
+      | Tile(t) when Tile.is_case_rule(t) => true
+      | Tile(t) =>
+        (
+          switch (Tile.shapes(t)) {
+          | (Concave(_), _) => true
+          | _ =>
+            List.exists(Form.base_molds(Tile.label(t)), ~f=(m: Mold.t) =>
+              switch (fst(m.nibs).shape) {
+              | Concave(_) => true
+              | Convex => false
+              }
+            )
+          }
+        )
+        || (
+          switch (Tile.single_token(t)) {
+          | Some(tok) =>
+            List.exists(missing_delims, ~f=dt =>
+              String.length(tok) < String.length(dt)
+              && String.is_prefix(dt, ~prefix=tok)
+            )
+          | None => false
+          }
+        )
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false
+      };
+    let on_next_line = (next: Segment.t) => (
       [Piece.Secondary(mk_newline(Id.mk())), ...acc],
+      next,
+    );
+    let after_blank_line = (next: Segment.t) => (
+      [
+        Piece.Secondary(mk_newline(Id.mk())),
+        Piece.Secondary(mk_newline(Id.mk())),
+        ...acc,
+      ],
       next,
     );
     switch (next) {
@@ -4940,6 +4983,8 @@ let rec strip_synthesized_shards =
         : (
           switch (List.split_while(rest, ~f=Piece.is_secondary)) {
           | (_, []) => (acc, [])
+          | (_, [q, ..._] as rest) when continues_partition(q) =>
+            after_blank_line(rest)
           | (_, [p, ...rest]) => (
               switch (append_spaced(~secondary, acc, [p])) {
               | [_, ...acc] => acc
@@ -4952,7 +4997,8 @@ let rec strip_synthesized_shards =
     /* the user's own whitespace, or that after a delimiter's prefix */
     | _ when is_exact || has_prefix => (acc, rest)
     | [] => (acc, [])
-    | [_, ..._] when takes_operand => on_next_line
+    | [q, ..._] when takes_operand =>
+      continues_partition(q) ? after_blank_line(next) : on_next_line(next)
     | [Grout({ shape: Concave, _ }) as g, ...rest] => (
         /* the hole ends the line: before the operand, it would indent it */
         [Piece.Secondary(mk_newline(Id.mk())), g, ...acc],
@@ -5101,6 +5147,9 @@ let rec strip_synthesized_shards =
                   | Convex => false
                   },
                 ~has_prefix=!List.is_empty(tok(last_shard)),
+                ~missing_delims=
+                  List.filter(t.shards, ~f=j => !present(j))
+                  |> List.map(~f=Tile.token(t)),
                 rest,
               );
         go(acc, rest);
