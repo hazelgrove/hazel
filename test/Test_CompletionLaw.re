@@ -701,58 +701,63 @@ let cut_case = ((name, root, tokens, want)) =>
     completes(~root, Broken.deleted(~root, tokens, [1]), want)
   );
 
-/* a space typed where the editor puts a grout is owed until an operator is
-   typed there; a program is read after every key */
+/* a space typed where the editor puts a grout is owed until the grout goes,
+   here for a `=`. A program is read after every key, and the completion of
+   `type T` has no use for the grout */
 let owed_space =
   test_case(
     "reading a program keeps the space the editor owes",
     `Quick,
     () => {
-      let after = (~read) =>
+      let typed =
         List.fold_left(
-          ["1", " ", "+"],
+          ["T", " ", "="],
           ~init=
             Session.act(
               ~root=Exp,
-              Zipper.unzip(typed(~root=Exp, "(let x = 2")),
-              Move(Point(Util.Point.mk(~row=0, ~col=9), None)),
+              Zipper.unzip(typed(~root=Exp, "type 2")),
+              Move(Point(Util.Point.mk(~row=0, ~col=5), None)),
             ),
           ~f=(z, key) => {
             let z = Session.act(~root=Exp, z, Insert(key));
-            if (read) {
-              ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
-            };
+            ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
             z;
           },
-        )
-        |> Session.show;
-      check(string, "typed", after(~read=false), after(~read=true));
-      check(string, "as typed", "(let x = 1 +2", after(~read=true));
+        );
+      check(string, "typed", "type T =2", Session.show(typed));
     },
   );
 
-/* the `1` and the `l` below it deleted: `et a` is a member that lost its
-   `let`, not the body of the `in` */
-let lost_member =
+/* edits after which an item alone was read otherwise than in its member */
+let edits = [
+  (
+    "a `let` typed before the `in` of another, in a member's chain",
+    "let b = let y = 1 in let x = 2 in 3;\nlet a = 1;",
+    (0, 31),
+    List.map(~f=c => Action.Insert(c), ["l", "e", "t", " ", "c"]),
+  ),
+  (
+    "a bracket typed before a chain's last line",
+    "let b = let y = 1 in let x = 2 in\n  x;",
+    (1, 1),
+    [Insert("[")],
+  ),
+  (
+    "a member's `let` deleted into the slot of an `in`",
+    "let b = let y = 1 in\n  let x = 2 in 1;\nlet a = 1;",
+    (2, 1),
+    List.init(3, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+  ),
+];
+let edit_case = ((name, program, (row, col), keys)) =>
   test_case(
-    "a member's lost `let` in the slot of an `in`",
+    name,
     `Quick,
     () => {
       let z =
         List.fold_left(
-          Action.[
-            Move(Point(Util.Point.mk(~row=2, ~col=1), None)),
-            Destruct(Local(Left, ByChar)),
-            Destruct(Local(Left, ByChar)),
-            Destruct(Local(Left, ByChar)),
-          ],
-          ~init=
-            Zipper.unzip(
-              CorpusUtil.seg_of(
-                ~root=Mod,
-                "let b = let y = 1 in\n  let x = 2 in 1;\nlet a = 1;",
-              ),
-            ),
+          [Action.Move(Point(Util.Point.mk(~row, ~col), None)), ...keys],
+          ~init=Zipper.unzip(CorpusUtil.seg_of(~root=Mod, program)),
           ~f=Session.act(~root=Mod),
         );
       check(
@@ -772,10 +777,10 @@ let tests = (
   List.map(~f=opener_case, openers)
   @ List.map(~f=member_case, member_openers)
   @ List.map(~f=cut_case, cuts)
+  @ List.map(~f=edit_case, edits)
   @ [
     member_two_case,
     owed_space,
-    lost_member,
     law(~speed_level=`Quick, ~count=100),
     law(~speed_level=`Slow, ~count=2000),
     one_edit_law(~speed_level=`Quick, ~count=150),
