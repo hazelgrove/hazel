@@ -460,7 +460,7 @@ module Update = {
         );
       /* A different editor (mode/slide/exercise switch) invalidates the
        * culling range: stale bounds would hide its projectors until the next
-       * scroll. Main.seed_visible_rows re-seeds where culling applies. */
+       * scroll. View.follow_rows measures anew where they are tracked. */
       let globals =
         Editors.Model.editor_key(editors)
         != Editors.Model.editor_key(model.editors)
@@ -625,6 +625,27 @@ module Update = {
           }
         );
       let globals = Globals.Update.calculate(color_highlights, model.globals);
+      /* The visible rows are known from the first view that asks for them, or
+         it would draw everything: by what the page shows now, which
+         View.follow_rows corrects after the view. Rows that are not followed
+         any more would soon be the wrong ones. */
+      let tracked =
+        Editors.Model.tracks_visible_rows(
+          ~settings=globals.settings,
+          editors,
+        );
+      let visible_rows =
+        switch (globals.visible_rows) {
+        | Some(_) as rows when tracked => rows
+        | None when tracked =>
+          Globals.VisibleRows.measure(~font_metrics=globals.font_metrics)
+        | Some(_)
+        | None => None
+        };
+      let globals = {
+        ...globals,
+        visible_rows,
+      };
       {
         ...model,
         globals,
@@ -980,36 +1001,15 @@ module View = {
       ],
     );
 
-  /* What Globals.rows_on_screen gives in the view drawn last */
-  let rows_drawn: ref(Lazy.t(option(Globals.VisibleRows.t))) =
-    ref(lazy((None: option(Globals.VisibleRows.t))));
-
-  let measure_rows = (~font_metrics: FontMetrics.t): Globals.VisibleRows.t =>
-    switch (Globals.VisibleRows.measure(~font_metrics)) {
-    | Some(rows) => rows
-    /* before the first frame: the top of the code; with nothing to scroll:
-       all of it */
-    | None =>
-      Globals.VisibleRows.compute(
-        ~scroll_top=0.,
-        ~client_height=float_of_int(Dom_html.window##.innerHeight),
-        ~row_height=font_metrics.row_height,
-        (),
-      )
-    };
-
-  let rows_moved = (~font_metrics: FontMetrics.t): bool =>
-    Lazy.is_val(rows_drawn^)
-    && (
-      switch (Lazy.force(rows_drawn^)) {
-      | None => false
-      | Some(_) as drawn =>
-        /* With no code container mounted (e.g. crash screen), redrawing
-           cannot update rows_drawn and would loop. */
-        Option.is_some(JsUtil.culled_code())
-        && Globals.VisibleRows.changed(drawn, measure_rows(~font_metrics))
-      }
-    );
+  /* Keeps the visible rows in step with the screen, while they are tracked */
+  let follow_rows = ({ globals, editors, _ }: Model.t): option(Update.t) =>
+    Editors.Model.tracks_visible_rows(~settings=globals.settings, editors)
+      ? Globals.VisibleRows.measure(~font_metrics=globals.font_metrics)
+        |> Option.filter(
+             ~f=Globals.VisibleRows.changed(globals.visible_rows),
+           )
+        |> Option.map(~f=rows => Update.Globals(UpdateVisibleRows(rows)))
+      : None;
 
   let main_view =
       (
@@ -1049,25 +1049,9 @@ module View = {
         ~cursor,
         ~tutorial_reference,
       );
-    /* culling bounds apply only where the mode supports them (one
-       cull-scope cell); elsewhere every cell renders unculled */
-    let culls = Editors.Model.supports_viewport_culling(model.editors);
-    rows_drawn :=
-      (
-        lazy(
-          culls
-            ? Some(measure_rows(~font_metrics=globals.font_metrics)) : None
-        )
-      );
-    let rows = rows_drawn^;
-    let editors_globals = {
-      ...globals,
-      visible_rows: culls ? globals.visible_rows : None,
-      rows_on_screen: () => Lazy.force(rows),
-    };
     let editors_view =
       Editors.View.view(
-        ~globals=editors_globals,
+        ~globals,
         ~signal=
           fun
           | MakeActive(selection) => inject(MakeActive(selection)),
@@ -1089,32 +1073,12 @@ module View = {
         ~indicated_id,
       );
 
-    /* Cull projectors in auto-probe mode (hundreds of probe views) and only
-     * for single-code-editor modes; also redraw waiting-code highlights when
-     * scrolled past the rows drawn last. Measured against the editor's own
-     * container so it's correct whether the editor fills #main or sits below
-     * prompt cells. */
-    let on_scroll = (_evt: Js.t(Dom_html.event)) => {
-      let culling_enabled =
-        Editors.Model.supports_viewport_culling(editors)
-        && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off;
-      let redraw_if_moved = () =>
-        rows_moved(~font_metrics=globals.font_metrics)
-          ? inject(Globals(Redraw)) : Effect.Ignore;
-      if (!culling_enabled) {
-        redraw_if_moved();
-      } else {
-        switch (
-          Globals.VisibleRows.measure(~font_metrics=globals.font_metrics)
-        ) {
-        | None => Effect.Ignore
-        | Some(new_visible) =>
-          Globals.VisibleRows.changed(globals.visible_rows, new_visible)
-            ? inject(Globals(UpdateVisibleRows(new_visible)))
-            : redraw_if_moved()
-        };
-      };
-    };
+    let on_scroll = (_evt: Js.t(Dom_html.event)) =>
+      Option.value_map(
+        follow_rows(model),
+        ~default=Effect.Ignore,
+        ~f=inject,
+      );
 
     [
       top_bar(~globals, ~inject, ~editors),

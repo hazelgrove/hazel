@@ -36,28 +36,6 @@ let restart_caret_animation = () =>
   | _ => ()
   };
 
-/* Seed the culling range on the first frame it's needed, so culling activates
-   on load rather than only after the first scroll. Reads the DOM only while
-   visible_rows is None, so it adds no per-frame layout. */
-let seed_visible_rows =
-    (model: CrashHandling.Model.t, ~dispatch: Page.Update.t => unit): unit => {
-  let page = model.model.current.current;
-  let needed =
-    Editors.Model.supports_viewport_culling(page.editors)
-    && !
-         Haz3lcore.AutoProbe.equal(
-           page.globals.settings.autoprobe_mode,
-           Haz3lcore.AutoProbe.Off,
-         )
-    && Option.is_none(page.globals.visible_rows);
-  if (needed) {
-    Globals.VisibleRows.measure(~font_metrics=page.globals.font_metrics)
-    |> Option.iter(~f=rows =>
-         dispatch(Page.Update.Globals(UpdateVisibleRows(rows)))
-       );
-  };
-};
-
 /* The editor that RefractorShift keeps in place, a key for it, and the drawer
    rows of every cell on the page, as a drawer in one moves those below it.
    In multi-cell views (tutorials, exercises) the cell being worked in need
@@ -283,23 +261,6 @@ let start = default_model => {
         ),
       );
     });
-    /* Redraw waiting-code highlights when window resize reveals new rows
-       (SizeObserver observes #font-specimen, not the viewport height). */
-    ignore(
-      Dom_html.addEventListener(
-        Dom_html.window,
-        Dom_html.Event.make("resize"),
-        Dom_html.handler(_ => {
-          Option.iter(latest_page^, ~f=page =>
-            if (Page.View.rows_moved(~font_metrics=page.globals.font_metrics)) {
-              schedule_action(Page.Update.Globals(Redraw));
-            }
-          );
-          Js._true;
-        }),
-        Js._false,
-      ),
-    );
     // Sync log count from database
     Log.sync_count();
   };
@@ -388,15 +349,12 @@ let start = default_model => {
            once what they hang from has its place */
         FloatingElement.setup_scroll_listener();
         FloatingElement.update_all();
-        seed_visible_rows(model, ~dispatch=a =>
-          app_inject(a) |> Bonsai.Effect.Expert.handle(~on_exn=raise)
-        );
-        /* After a scroll, a resize or another slide, and once what else is
-           drawn has its place */
-        if (Page.View.rows_moved(~font_metrics)) {
-          app_inject(Page.Update.Globals(Redraw))
-          |> Bonsai.Effect.Expert.handle(~on_exn=raise);
-        };
+        /* Once all is in its place. Not only on a scroll: also when an editor
+           is first shown, and when the window has another size. */
+        Page.View.follow_rows(model.model.current.current)
+        |> Option.iter(~f=a =>
+             app_inject(a) |> Bonsai.Effect.Expert.handle(~on_exn=raise)
+           );
         model.model.current.current.globals.settings.core.statics
           ? Animation.go() : ();
       },

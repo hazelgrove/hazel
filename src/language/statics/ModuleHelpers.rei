@@ -13,7 +13,7 @@ let mpat_to_pat: MPat.t => Pat.t;
 let single_bound_var: Pat.t => option(Var.t);
 let type_exports_alias_type: list((Var.t, Typ.t)) => option(Typ.t);
 let collect_type_exports: (Ctx.t, list(Mod.t)) => list((Var.t, Typ.t));
-let lower: (~module_exp_id: Id.t, ~ana: Typ.t=?, list(Mod.t)) => lowered;
+let lower: (~ana: Typ.t=?, list(Mod.t)) => lowered;
 let reclassify_expanded_module_items:
   (list(Mod.t), StaticsBase.Map.t) => StaticsBase.Map.t;
 let module_actual_type:

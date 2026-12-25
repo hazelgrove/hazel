@@ -98,9 +98,9 @@ module View: {
       ~editors: Editors.Model.t
     ) =>
     Virtual_dom.Vdom.Node.t;
-  /* Whether other rows are on the screen than those the last view asked for
-     (Globals.rows_on_screen), if it did: it must then be drawn again. */
-  let rows_moved: (~font_metrics: FontMetrics.t) => bool;
+  /* The action that brings the visible rows up to date, if they are tracked
+     and other ones are on the screen */
+  let follow_rows: Model.t => option(Update.t);
   let main_view:
     (
       ~get_log_and: (string => unit) => unit,

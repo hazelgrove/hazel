@@ -835,12 +835,9 @@ module View = {
           )
         : [];
     let zipper = model.editor.state.zipper;
-    /* never cull a cell that opted out (the range is measured on another
-       cell), and cull only in auto-probe mode, else a stale range could hide
-       manual probes */
-    let visible =
-      cull && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off
-        ? globals.visible_rows : None;
+    /* never cull a cell that opted out: the range is measured on another
+       cell */
+    let visible = cull ? globals.visible_rows : None;
     let refractor_data =
       RefractorView.mk_data(
         ~refractors=
@@ -910,9 +907,7 @@ module View = {
           ~font_metrics=globals.font_metrics,
           ~syntax=model.editor.syntax,
           ~pending_eval_ids,
-          ~visible=?
-            cull && !Id.Map.is_empty(pending_eval_ids)
-              ? globals.rows_on_screen() : None,
+          ~visible?,
           ~show_active_eval,
           ~show_frozen=globals.settings.show_incremental_deco,
           predicted_reuse,

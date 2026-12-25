@@ -125,11 +125,6 @@ module Model = {
     // Calculated:
     color_highlights: option(ColorSteps.colorMap),
     // Other:
-    /* The rows now on the screen, measured when first asked for in a frame;
-       None where culling does not apply. Unlike visible_rows this is not
-       state, so it is never stale, and whoever asks is drawn again when the
-       rows change (Page.View.rows_moved). Only for view functions. */
-    rows_on_screen: unit => option(VisibleRows.t),
     inject_global: Action.t => Ui_effect.t(unit),
     /* inject_global is not really part of the model, but added here for
        convenience to avoid having to pass it around everywhere. Can only
@@ -154,7 +149,6 @@ module Model = {
     visible_rows: None,
     settings_filter: "",
     color_highlights: None,
-    rows_on_screen: () => None,
     inject_global: _ =>
       failwith("Cannot use inject_global outside of the main view function!"),
     get_log_and: _ =>

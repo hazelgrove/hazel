@@ -172,8 +172,8 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
  * square of its length, in each batch.
  *
  * It relies on an entry coming no later than those around it, as evaluation
- * gives them. All ids of a node count: a module's is the second one of the tuple
- * after its last member (ModuleHelpers.lower). */
+ * gives them. All ids of a node count, as elaboration gives some terms a new
+ * first one. */
 let newly_finished_ids =
     (~finished: t('state), stream: t('state)): list(Id.t) => {
   let acc = ref([]);

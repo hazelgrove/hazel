@@ -173,14 +173,13 @@ let value_exports = (items: list(Mod.t)): list(value_export) => {
   go(items);
 };
 
-let labeled_tuple_exp =
-    (~module_exp_id: Id.t, exports: list(value_export)): Exp.t => {
+let labeled_tuple_exp = (exports: list(value_export)): Exp.t => {
   let fields =
     exports
     |> List.map(~f=({ name, _ }) =>
          TupleEntry.labeled(name, Exp.fresh(Var(name)))
        );
-  IdTagged.mk_internal([Id.mk(), module_exp_id], Tuple(fields): Exp.term);
+  Exp.fresh(Tuple(fields));
 };
 
 let extract_ana_labels = (ana: Typ.t): list((Var.t, Typ.t)) =>
@@ -370,21 +369,14 @@ let wrap_item =
     Exp.fresh(Let(Pat.fresh(Wild), e, body));
   };
 
-/* The module as nested lets around the tuple of its exports. The module's own
-   id is the tuple's second one, so the elaboration of each member has it, and a
-   member whose result is reused finishes the module (IncrEval). It must not be
-   the first: who follows the info map from each body to the next would come
-   from the last member back to the module. */
-let lower =
-    (~module_exp_id: Id.t, ~ana: option(Typ.t)=?, items: list(Mod.t))
-    : lowered => {
+let lower = (~ana: option(Typ.t)=?, items: list(Mod.t)): lowered => {
   let ana_labels = Option.value_map(ana, ~default=[], ~f=extract_ana_labels);
   let value_exports = value_exports(items);
   {
     expanded:
       List.fold_right(
         ~f=wrap_item(~ana_labels),
-        ~init=labeled_tuple_exp(~module_exp_id, value_exports),
+        ~init=labeled_tuple_exp(value_exports),
         items,
       ),
     value_exports,
@@ -426,9 +418,7 @@ and strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
 };
 
 /* Restores a module body's ID when it's been lost during tuple elaboration.
-   Walks nested Let/TyAlias/Parens until a Tuple is found, then copies the ID.
-   The tuple of labeled_tuple_exp has the module's ID already, but as its second
-   one, and the elaboration of the whole module needs it first. */
+   Walks nested Let/TyAlias/Parens until a Tuple is found, then copies the ID. */
 let rec restore_module_body_id = (~id, exp: Exp.t): Exp.t => {
   let (term, rewrap) = Exp.unwrap(exp);
   switch (term) {
