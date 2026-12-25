@@ -55,12 +55,15 @@ let written_name = (ty: Typ.t): option(IdTagged.IdTag.called) => {
 /* How many modules deep a type member is looked for. */
 let depth_of_members = 3;
 
-/* The names that can be read where ctx is in scope, each with what it is
-   defined as: the aliases, and the type members of the modules. Not those of a
-   module that has one of the signatures [within], those in the type shown: in
-   what `M` is, `type U = M.U` says nothing. */
+/* The names in ctx that are defined as another name, or as one applied to
+   arguments, each with that: aliases, and type members of modules. Not those of
+   a module that has one of the signatures [within], those in the type shown: in
+   what `M` is, `type U = M.U` says nothing. Whether one can be read is left to
+   who uses it: it is asked in the scope there, and of the few that are of use,
+   as it goes through ctx. */
 let definitions_in =
-    (~within: list(Typ.t), ctx: Ctx.t): list((Typ.t, Typ.t)) => {
+    (~within: list(Typ.t), ctx: Ctx.t)
+    : list((Typ.t, IdTagged.IdTag.called)) => {
   let rec members_of = (~depth, path: Typ.t, typ: Typ.t) =>
     if (depth == 0) {
       [];
@@ -84,28 +87,23 @@ let definitions_in =
     ctx.entries,
     ~f=
       fun
-      | Ctx.TVarEntry({ name, kind: Singleton(def), _ })
-          when is_readable(~as_root=false, ctx, name) => [
+      | Ctx.TVarEntry({ name, kind: Singleton(def), _ }) => [
           (Var(name) |> Typ.temp, def),
         ]
-      /* Asked last whether it can be read, as that goes through ctx, and most
-         values are no modules. */
       | VarEntry({ name, typ, _ }) =>
-        switch (
-          members_of(~depth=depth_of_members, Var(name) |> Typ.temp, typ)
-        ) {
-        | [] => []
-        | [_, ..._] as members =>
-          is_readable(~as_root=true, ctx, name) ? members : []
-        }
+        members_of(~depth=depth_of_members, Var(name) |> Typ.temp, typ)
       | TVarEntry(_)
       | ConstructorEntry(_)
       | LivelitEntry(_) => [],
-  );
+  )
+  |> List.filter_map(~f=((other, def)) =>
+       written_name(def) |> Option.map(~f=called => (other, called))
+     );
 };
 
 /* The names that stand for [called], which itself cannot be read here, by
-   their definitions: that name, or that name at those arguments. That two
+   their definitions, whether they can be read or not: that name, or that name
+   at those arguments. That two
    types are equal does not make the name of one the name of the other.
 
    This is the place for the names of a type that has no definition, one a
@@ -113,14 +111,14 @@ let definitions_in =
    others that are known to stand for that path. */
 let other_names =
     (
-      definitions: Lazy.t(list((Typ.t, Typ.t))),
+      definitions: Lazy.t(list((Typ.t, IdTagged.IdTag.called))),
       ctx: Ctx.t,
       { name, args }: IdTagged.IdTag.called,
     )
     : list(IdTagged.IdTag.called) =>
-  List.filter_map(Lazy.force(definitions), ~f=((other, def)) =>
-    switch (written_name(def)) {
-    | Some({ name: name', args: args' }) when Typ.fast_equal(name, name') =>
+  List.filter_map(
+    Lazy.force(definitions), ~f=((other, { name: name', args: args' })) =>
+    if (Typ.fast_equal(name, name')) {
       let called = (args): IdTagged.IdTag.called => {
         name: other,
         args,
@@ -130,8 +128,8 @@ let other_names =
       | [_, ..._] =>
         Option.some_if(List.equal(same_type(ctx), args, args'), called([]))
       };
-    | Some(_)
-    | None => None
+    } else {
+      None;
     }
   );
 
@@ -187,7 +185,7 @@ type declared = {
 let rec called =
         (
           ~fuel=1000,
-          ~definitions: Lazy.t(list((Typ.t, Typ.t))),
+          ~definitions: Lazy.t(list((Typ.t, IdTagged.IdTag.called))),
           scope: scope,
           ty: Typ.t,
         )
@@ -523,35 +521,27 @@ let show = (~ctx=Ctx.empty, tys: list(Typ.t)) => {
   ty => shown(called_here(ty));
 };
 
-/* The hooks of a walk through an expression, for the types in it, and for the
-   variables a type function binds around them. */
-let rec in_exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t => {
-  let called_here = called_here(ctx);
-  TermBase.Exp.map_term(
-    ~f_typ=(_, ty) => called_here(ty),
-    ~f_exp=f_exp(ctx),
+/* An expression's types, each in the scope of the types and values the
+   expression itself binds around it (such as a `typfun` or the items of a
+   module value). */
+let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
+  Typ.map_types_in_exp(
+    {
+      f_typ: called_here,
+      f_binder: Typ.bind_shown,
+      f_decl: (ctx, tp, def) => {
+        let (head, params) = Typ.head_and_params(tp);
+        let (inside, ctx) = Typ.bind_shown_alias(ctx, head, ~params, def);
+        (ctx, tp, called_here(inside, def));
+      },
+    },
+    ctx,
     exp,
   );
-}
-and f_exp = (ctx, continue, exp: TermBase.Exp.t) =>
-  switch (exp.term) {
-  | TypFun(tp, body, name) =>
-    let ctx = List.fold(TPat.binders_of(tp), ~init=ctx, ~f=Typ.bind_shown);
-    {
-      ...exp,
-      term: TypFun(tp, in_exp(ctx, body), name),
-    };
-  /* Nothing else that is left once a program is elaborated binds a type
-     variable; the types of a program not yet elaborated are as written. */
-  | _ => continue(exp)
-  };
-let exp = in_exp;
 
-let any = (ctx: Ctx.t, any: TermBase.Any.t): TermBase.Any.t => {
-  let called_here = called_here(ctx);
+let any = (ctx: Ctx.t, any: TermBase.Any.t): TermBase.Any.t =>
   TermBase.Any.map_term(
-    ~f_typ=(_, ty) => called_here(ty),
-    ~f_exp=f_exp(ctx),
+    ~f_typ=(_, ty) => called_here(ctx, ty),
+    ~f_exp=(_, e) => exp(ctx, e),
     any,
   );
-};

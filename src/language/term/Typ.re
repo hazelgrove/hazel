@@ -3466,38 +3466,6 @@ let under_names = (names: list(TyVar.t), forms: normal_forms): normal_forms => {
   applied: ObjectTable.create(),
 };
 
-/* Whether two types that are written alike were written by the same names too,
-   and so were their parts. */
-let same_names = (a: t, b: t): bool => {
-  /* The last type that each part of [a] was the same as. */
-  let same_as = ObjectTable.create();
-  let rec go = (a: t, b: t): bool =>
-    phys_equal(a, b)
-    || !has_names(a)
-    && !has_names(b)
-    || Option.exists(ObjectTable.find(same_as, a), ~f=phys_equal(b))
-    || {
-      let same =
-        List.equal(
-          (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
-            fast_equal(a.name, b.name)
-            && List.equal(
-                 (a, b) => Equality.syntactic.typ(a, b) && go(a, b),
-                 a.args,
-                 b.args,
-               ),
-          IdTagged.called(a),
-          IdTagged.called(b),
-        )
-        && List.equal(go, parts(a), parts(b));
-      if (same) {
-        ObjectTable.set(same_as, a, b);
-      };
-      same;
-    };
-  go(a, b);
-};
-
 /* Where the normal form of [ty] is kept. */
 let forms_for = (~forms: normal_forms, ~apply: bool, ty: t) =>
   TypWalk.table_for([ty], apply ? forms.reduced : forms.kept);
@@ -4153,9 +4121,7 @@ and applied_once =
     /* The hash does not tell how a `?` came about, nor by which names the
        argument was written, which what is given has in it. */
     switch (
-      List.find(found, ~f=((arg, _)) =>
-        Equality.syntactic.typ(arg, t2) && same_names(arg, t2)
-      )
+      List.find(found, ~f=((arg, _)) => equal_with_annotations(arg, t2))
     ) {
     | Some((_, normal)) => Some(normal)
     | None =>
@@ -4641,11 +4607,12 @@ let rec long_path_root = (ty: t): option(TyVar.t) =>
   | TypeMember(_) => None
   };
 
-/* Whether a projection (`m.T`) occurs in [ty]. leave_scope runs at the end of
+/* Whether a projection (`m.T`) occurs in [ty], or in the argument of a name
+   that it was written by, as in `Tag(m.T)` where `type Tag(a) = Int`. leave_scope runs at the end of
    every scope: for a type that has none, as most do, this saves comparing the
    contexts, which showed in the scaling check. */
 let has_projection: t => bool =
-  somewhere(ty =>
+  somewhere(~in_names=true, ty =>
     switch (term_of(ty)) {
     | ProdProjection(_) => true
     /* No other form is one. */
@@ -4679,33 +4646,38 @@ let leave_scope =
       map_term(
         ~f_typ=
           (continue, ty) =>
-            TypWalk.visit(visits, ty, () =>
-              switch (term_of(ty)) {
-              | ProdProjection(_) when escapes(ty) =>
-                go(path_definition(inner, ty))
-              | ProdProjection(_)
-              | Unknown(_)
-              | Atom(_)
-              | DrvQuoteTy(_)
-              | Var(_)
-              | List(_)
-              | Arrow(_)
-              | Sum(_)
-              | Prod(_)
-              | Deferral
-              | Label(_)
-              | Parens(_)
-              | Projector(_)
-              | Rec(_)
-              | Poly(_)
-              | TypAbs(_)
-              | TypParamAp(_)
-              | TypTuple(_)
-              | ProofOf(_)
-              | ProdExtension(_)
-              | Sig(_)
-              | TypeMember(_) => continue(ty)
-              }
+            TypWalk.visit(
+              visits,
+              ty,
+              () => {
+                let ty = map_names(~f=go, ty);
+                switch (term_of(ty)) {
+                | ProdProjection(_) when escapes(ty) =>
+                  go(path_definition(inner, ty))
+                | ProdProjection(_)
+                | Unknown(_)
+                | Atom(_)
+                | DrvQuoteTy(_)
+                | Var(_)
+                | List(_)
+                | Arrow(_)
+                | Sum(_)
+                | Prod(_)
+                | Deferral
+                | Label(_)
+                | Parens(_)
+                | Projector(_)
+                | Rec(_)
+                | Poly(_)
+                | TypAbs(_)
+                | TypParamAp(_)
+                | TypTuple(_)
+                | ProofOf(_)
+                | ProdExtension(_)
+                | Sig(_)
+                | TypeMember(_) => continue(ty)
+                };
+              },
             ),
         ty,
       );
