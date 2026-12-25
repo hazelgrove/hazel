@@ -998,6 +998,34 @@ let match_entries =
   (matched, tys, fits_without_unexpected);
 };
 
+let types_at_entries =
+    (
+      ctx: Ctx.t,
+      ty: Typ.t,
+      entries: list((option(string), TupleEntry.t('e))),
+    )
+    : list(Typ.t) => {
+  let unknown = Unknown(Internal) |> Typ.temp;
+  switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
+  | Entries(fields) when List.length(fields) == List.length(entries) =>
+    let places =
+      List.map(entries, ~f=((inferred_label, entry)) =>
+        switch (inferred_label) {
+        | Some(name) => TupleEntry.term_claim(TupleEntry.labeled(name, ()))
+        | None => TupleEntry.value_claim(TupleEntry.map(ignore, entry))
+        }
+      );
+    TupleEntry.arrange(~place=Fn.id, ~entry=Typ.label_claim, places, fields)
+    |> List.map2_exn(places, ~f=(place, field) =>
+         TupleEntry.may_line_up(place, Typ.label_claim(field))
+           ? TupleEntry.value(field) : unknown
+       );
+  | Entries(_)
+  | MayBeTuple
+  | NoTuple => List.map(entries, ~f=_ => unknown)
+  };
+};
+
 /* Apply inferred_label to an info record and update the map if needed.
    Works for both exp and pat by taking updater functions. */
 let apply_inferred_label_exp =
