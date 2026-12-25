@@ -108,6 +108,17 @@ and typ_term('a) =
   | Var(TyVar.t)
   | List(typ_t('a))
   | Arrow(typ_t('a), typ_t('a))
+  | TypAbs(tpat_t('a), typ_t('a))
+  | TypParamAp(typ_t('a), typ_t('a))
+  /* The multiple type arguments of one application, only ever as the
+     argument of a `TypParamAp` (`T(a, b)`) or of a value-level `TypAp`
+     (`f@<Int, Bool>`); `T((a, b))` applies `T` to one argument, the
+     tuple. */
+  | TypTuple(list(typ_t('a)))
+  /* A `_` for an argument to be supplied later, only ever as a slot of a
+     `TypParamAp`'s argument: `T(String, _)` (TypDeferral). A `_` anywhere
+     else is no type, and is a hole. */
+  | Deferral
   | Sum(ConstructorMap.ordered(typ_t('a)))
   | Prod(list(tuple_entry('a, typ_t('a))))
   /* the type of a backtick label value */
@@ -126,6 +137,10 @@ and tpat_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | Var(TyVar.t)
+  | Param(tpat_t('a), list(tpat_t('a)))
+  /* the binder list of `poly a, b -> …` (also `typfun`, `abs`) */
+  | Tuple(list(tpat_t('a)))
+  | Parens(tpat_t('a))
 and tpat_t('a) = Annotated.t(tpat_term('a), 'a)
 and rul_term('a) =
   | Invalid(string)
@@ -659,6 +674,23 @@ module Factory:
           typ_t(DefaultAnnotation.t)
         ) =>
         typ_t(DefaultAnnotation.t);
+      let typ_abs:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          tpat_t(DefaultAnnotation.t),
+          typ_t(DefaultAnnotation.t)
+        ) =>
+        typ_t(DefaultAnnotation.t);
+      let typ_param_ap:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          typ_t(DefaultAnnotation.t),
+          typ_t(DefaultAnnotation.t)
+        ) =>
+        typ_t(DefaultAnnotation.t);
+      let typ_tuple:
+        (~ann: DefaultAnnotation.t=?, list(typ_t(DefaultAnnotation.t))) =>
+        typ_t(DefaultAnnotation.t);
       let sum:
         (
           ~ann: DefaultAnnotation.t=?,
@@ -708,6 +740,8 @@ module Factory:
         typ_t(DefaultAnnotation.t);
       let label:
         (~ann: DefaultAnnotation.t=?, string) => typ_t(DefaultAnnotation.t);
+      let deferral:
+        (~ann: DefaultAnnotation.t=?, unit) => typ_t(DefaultAnnotation.t);
       let parens:
         (~ann: DefaultAnnotation.t=?, typ_t(DefaultAnnotation.t)) =>
         typ_t(DefaultAnnotation.t);
@@ -748,6 +782,19 @@ module Factory:
         tpat_t(DefaultAnnotation.t);
       let var:
         (~ann: DefaultAnnotation.t=?, string) => tpat_t(DefaultAnnotation.t);
+      let param:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          tpat_t(DefaultAnnotation.t),
+          list(tpat_t(DefaultAnnotation.t))
+        ) =>
+        tpat_t(DefaultAnnotation.t);
+      let tuple:
+        (~ann: DefaultAnnotation.t=?, list(tpat_t(DefaultAnnotation.t))) =>
+        tpat_t(DefaultAnnotation.t);
+      let parens:
+        (~ann: DefaultAnnotation.t=?, tpat_t(DefaultAnnotation.t)) =>
+        tpat_t(DefaultAnnotation.t);
     };
     module Rul: {
       let rul_invalid:
@@ -1025,6 +1072,10 @@ module UnitGrammar: {
     let var: (~ann: unit=?, string) => typ_t(unit);
     let list: (~ann: unit=?, typ_t(unit)) => typ_t(unit);
     let arrow: (~ann: unit=?, typ_t(unit), typ_t(unit)) => typ_t(unit);
+    let typ_abs: (~ann: unit=?, tpat_t(unit), typ_t(unit)) => typ_t(unit);
+    let typ_param_ap:
+      (~ann: unit=?, typ_t(unit), typ_t(unit)) => typ_t(unit);
+    let typ_tuple: (~ann: unit=?, list(typ_t(unit))) => typ_t(unit);
     let sum: (~ann: unit=?, ConstructorMap.t(typ_t(unit))) => typ_t(unit);
     let prod: (~ann: unit=?, list(typ_t(unit))) => typ_t(unit);
     let prod_entries:
@@ -1040,6 +1091,7 @@ module UnitGrammar: {
     let prod_extension:
       (~ann: unit=?, typ_t(unit), typ_t(unit)) => typ_t(unit);
     let label: (~ann: unit=?, string) => typ_t(unit);
+    let deferral: (~ann: unit=?, unit) => typ_t(unit);
     let parens: (~ann: unit=?, typ_t(unit)) => typ_t(unit);
     let projector:
       (~ann: unit=?, projector_data, typ_t(unit)) => typ_t(unit);
@@ -1053,6 +1105,10 @@ module UnitGrammar: {
     let empty_hole: (~ann: unit=?, unit) => tpat_t(unit);
     let multi_hole: (~ann: unit=?, list(any_t(unit))) => tpat_t(unit);
     let var: (~ann: unit=?, string) => tpat_t(unit);
+    let param:
+      (~ann: unit=?, tpat_t(unit), list(tpat_t(unit))) => tpat_t(unit);
+    let tuple: (~ann: unit=?, list(tpat_t(unit))) => tpat_t(unit);
+    let parens: (~ann: unit=?, tpat_t(unit)) => tpat_t(unit);
   };
   module Rul: {
     let rul_invalid: (~ann: unit=?, string) => rul_t(unit);

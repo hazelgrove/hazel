@@ -4,20 +4,20 @@ open Util;
  * `ProbeAll` means every probeable subexpression is targeted (settings.probe_all). */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_targets =
-  | ProbeAll
+  | ProbeAll(SubexpProbeTargets.t)
   | ProbeTargets(SubexpProbeTargets.t);
 
 let equal_probe_targets = (a: probe_targets, b: probe_targets): bool =>
   switch (a, b) {
-  | (ProbeAll, ProbeAll) => true
+  | (ProbeAll(a), ProbeAll(b))
   | (ProbeTargets(a), ProbeTargets(b)) => SubexpProbeTargets.equal(a, b)
-  | (ProbeAll, ProbeTargets(_))
-  | (ProbeTargets(_), ProbeAll) => false
+  | (ProbeAll(_), ProbeTargets(_))
+  | (ProbeTargets(_), ProbeAll(_)) => false
   };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry = {
-  elab_term: Exp.t,
+  program_term: Exp.t,
   co_ctx: CoCtx.t,
   probe_targets,
 };
@@ -53,89 +53,25 @@ let of_targets = (targets: Sample.targets): t => {
   targets,
 };
 
-/* Whether `d` is the term with this id, but for casts around it */
-let rec is_cast_of = (id: Id.t, d: Exp.t): bool =>
-  Id.equal(Exp.rep_id(d), id)
-  || (
-    switch (d.term) {
-    | Asc(d, _) => is_cast_of(id, d)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Fun(_)
-    | TypFun(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Closure(_)
-    | Parens(_)
-    | Projector(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Module(_)
-    | ModuleExp(_) => false
-    }
-  );
-
-/* A term's entry is found by the id of its elaboration too, which is what the
-   program runs there. That is an id of its own where statics puts a cast
-   around the term, as it does around a partial application. Else what is bound
-   to it would count as new in each run.
-
-   Only the term that the cast is around has its entry there: the elaboration of
-   `type T = Int in e` is that of `e`, whose entry is another. */
-let with_elab_ids = (statics: Id.Map.t(entry)): Id.Map.t(entry) =>
-  Id.Map.fold(
-    statics,
-    ~init=statics,
-    ~f=(~key, ~data as entry, statics) => {
-      let id = Exp.rep_id(entry.elab_term);
-      Id.Map.mem(statics, id) || !is_cast_of(key, entry.elab_term)
-        ? statics : Id.Map.set(statics, ~key=id, ~data=entry);
-    },
-  );
-
+/* Copies what statics says of the program (Info.program). */
 let of_info_map =
     (~probe_all: bool, ~targets: Sample.targets, info_map: StaticsBase.Map.t)
     : t => {
-  statics:
+  let entry_of = ({ co_ctx, probe_targets, _ }: Info.program, program_term) => {
+    program_term,
+    co_ctx,
+    probe_targets:
+      probe_all ? ProbeAll(probe_targets) : ProbeTargets(probe_targets),
+  };
+  let with_inserted = ref([]);
+  let statics =
     Id.Map.filter_map(info_map, ~f=info =>
       switch (info) {
-      | Info.InfoExp({ elab_term, co_ctx, probe_targets, _ }) =>
-        Some({
-          elab_term,
-          co_ctx,
-          probe_targets: probe_all ? ProbeAll : ProbeTargets(probe_targets),
-        })
+      | Info.InfoExp({ program, _ }) =>
+        if (!List.is_empty(program.inserted)) {
+          with_inserted := [program, ...with_inserted^];
+        };
+        Some(entry_of(program, program.program_term));
       | InfoDrv(_)
       | InfoPat(_)
       | InfoTyp(_)
@@ -146,7 +82,15 @@ let of_info_map =
       | InfoLabel(_)
       | Secondary(_) => None
       }
-    )
-    |> with_elab_ids,
-  targets,
+    );
+  let statics =
+    List.fold(with_inserted^, ~init=statics, ~f=(statics, program) =>
+      List.fold(program.inserted, ~init=statics, ~f=(statics, e) =>
+        Id.Map.set(statics, ~key=Exp.rep_id(e), ~data=entry_of(program, e))
+      )
+    );
+  {
+    statics,
+    targets,
+  };
 };
