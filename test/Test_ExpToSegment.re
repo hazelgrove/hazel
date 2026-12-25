@@ -831,6 +831,73 @@ let tests = (
     test_case("Void type round-trips through MakeTerm", `Quick, () => {
       type_equivalent_to_make_term("Void")
     }),
+    test_case(
+      "BadEntry wrapping a multi-variant Sum keeps its leading +",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let variant = name =>
+          ConstructorMap.Variant(
+            name,
+            ConstructorMap.empty_variant_ann,
+            None,
+          );
+        let inner = Typ.sum([variant("A"), variant("B")]);
+        /* Single-id nested sums (as built by Menhir or Typ.fresh) must still
+           emit the leading `+` so they do not collapse into the enclosing
+           sum on reparse. */
+        let cases = [
+          ("leading double plus", Typ.sum([BadEntry(inner)]), "+ + A + B"),
+          (
+            "nested plus after variant",
+            Typ.sum([variant("X"), BadEntry(inner)]),
+            "X + + A + B",
+          ),
+        ];
+        List.iter(
+          cases,
+          ~f=((label, typ, expected)) => {
+            let printed =
+              print_seg(
+                ExpToSegment.any_to_segment(
+                  ~settings=exp_to_segment_settings,
+                  Typ(typ),
+                ),
+              );
+            check(string, label ++ " printed", expected, printed);
+            let exp = Exp.ty_alias(TPat.var("t"), typ, Exp.int(1));
+            let roundtripped =
+              exp |> exp_to_segment |> print_seg |> Parser.to_term(~root=Exp);
+            check(
+              bool,
+              label ++ " roundtrips structurally",
+              true,
+              switch (roundtripped) {
+              | Some(e) =>
+                Any.fast_equal(
+                  Printed.form(Exp(exp)),
+                  Printed.form(Exp(e)),
+                )
+              | None => false
+              },
+            );
+          },
+        );
+        /* Menhir-parsed `type t = + + A + B in 1` also has a single id on the
+           inner Sum and must roundtrip through ExpToSegment. */
+        let menhir_exp =
+          MenhirParser.Interface.parse_program("type t = + + A + B in 1")
+          |> MenhirParser.Conversion.Exp.of_menhir_ast
+          |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+        let printed = print_seg(exp_to_segment(menhir_exp));
+        check(
+          string,
+          "Menhir double-plus sum printed",
+          "type t = (+ + A + B) in 1",
+          printed,
+        );
+      },
+    ),
     test_case("Cons followed by negation", `Quick, () =>
       equivalent_to_make_term({|"":: - a|})
     ),

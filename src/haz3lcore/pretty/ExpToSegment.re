@@ -3137,7 +3137,10 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
     wrap(pat, p @ [mk_form(TypeAsc, id, [])] @ t);
   };
 }
-and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
+and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty =>
+  typ_to_pretty_with(~settings, typ)
+and typ_to_pretty_with =
+    (~force_sum_plus=false, ~settings: Settings.t, typ: Typ.t): pretty => {
   let go = typ_to_pretty(~settings: Settings.t);
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   /* Use settings-aware concatenation and form building */
@@ -3191,7 +3194,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
           ],
         );
       }
-    | BadEntry(x) => go(x);
+    | BadEntry(x) => typ_to_pretty_with(~force_sum_plus=true, ~settings, x);
   switch (typ |> Typ.term_of) {
   | Unknown(Hole(Invalid(s))) =>
     wrap(typ, invalid_to_pretty(typ |> Typ.rep_id, Sort.Typ, s))
@@ -3344,9 +3347,11 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     /* A leading-plus parse absorbs the inner sum's separator ids after
        the leading + tile, yielding n ids for n variants; a bare binary
        sum (A + B) carries only the n-1 separators. Evaluator-built sums
-       (single id, n >= 2) print bare, which reparses to the same Sum. */
+       (single id, n >= 2) print bare, which reparses to the same Sum —
+       except inside a BadEntry, where omitting the leading + would merge
+       the nested sum into the enclosing sum on reparse (`+ + A + B`). */
     let n = PadIds.necessary_ids(typ);
-    let has_leading = List.length(IdTagged.ids(typ)) >= n;
+    let has_leading = force_sum_plus || List.length(IdTagged.ids(typ)) >= n;
     let+ t = go_constructor(t)
     and+ ts = ts |> List.map(~f=go_constructor) |> all;
     if (has_leading) {
