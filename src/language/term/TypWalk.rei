@@ -69,9 +69,6 @@ let map_parts: (t => t, t) => t;
    good: apply it to [holds] once, and not at each use. */
 let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 
-/* The arguments of the names that [ty] itself was written by. */
-let args_of_names: t => list(t);
-
 /* The free variables of [ty], each once: type variables, and the values that root
    its paths (`m` in `m.T`). A binding is named by its site, so one name never
    means both. The items of a signature as written scope sequentially; the

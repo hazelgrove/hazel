@@ -66,14 +66,12 @@ module IdTag = {
     lexeme: option(string),
     /* The names a type was written by, before they were written out, for
        showing it (Naming); the outermost first, `U` before `T` in
-       `type U = T`. Empty for any other term. No part of what the type is:
+       `type U = T`. Where types met that no one name is of, a `?` is the name
+       and has two of the names, that disagree, as its arguments
+       (Typ.shared_names). Empty for any other term. No part of what the type is:
        comparison and hashing do not see it. */
     [@equal (_, _) => true]
     called: list(called),
-    /* Where types that no one name is of met: two of the names (Typ.meet_all),
-       and [called] is empty. */
-    [@equal (_, _) => true]
-    disagree: list(called),
   }
   /* A name (`T`, `M.T`), which says by the binding it refers to where it is
      from (TyVar), and what it was applied to: `Tag(Int)` has one argument,
@@ -92,7 +90,6 @@ module IdTag = {
     incomplete: [],
     lexeme: None,
     called: [],
-    disagree: [],
   };
 
   /* Create annotation with invalid id and empty secondary (for temporary terms) */
@@ -103,7 +100,6 @@ module IdTag = {
     incomplete: [],
     lexeme: None,
     called: [],
-    disagree: [],
   };
 
   /* Replace an invalid temp id with a fresh id, preserving secondary */
@@ -120,7 +116,6 @@ module IdTag = {
     incomplete: [],
     lexeme: None,
     called: [],
-    disagree: [],
   };
 
   /* Create annotation with specific ids and secondary.
@@ -138,7 +133,6 @@ module IdTag = {
     incomplete,
     lexeme,
     called: [],
-    disagree: [],
   };
 
   let rep_id = ({ ids, _ }: t) => List.hd_exn(ids);
@@ -283,7 +277,6 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
       incomplete: [],
       lexeme: annotation.lexeme,
       called: annotation.called,
-      disagree: annotation.disagree,
     },
   };
 };
@@ -297,16 +290,13 @@ let replace_temp = ({ term, annotation }: t('a)): t('a) => {
 };
 
 let called = (x: t('a)): list(IdTag.called) => x.annotation.called;
-let disagree = (x: t('a)): list(IdTag.called) => x.annotation.disagree;
-let with_called =
-    (~disagree=[], called: list(IdTag.called), x: t('a)): t('a) => {
+let with_called = (called: list(IdTag.called), x: t('a)): t('a) => {
   incr(built);
   {
     ...x,
     annotation: {
       ...x.annotation,
       called,
-      disagree,
     },
   };
 };

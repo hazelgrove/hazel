@@ -1513,7 +1513,6 @@ let same_annotations = (a: Any.t, b: Any.t): bool => {
     phys_equal(a, b)
     || TypWalk.visit_pair(same, a, b, () =>
          List.equal(same_called, IdTagged.called(a), IdTagged.called(b))
-         && List.equal(same_called, IdTagged.disagree(a), IdTagged.disagree(b))
          && (
            /* The walk of [go] builds each node anew. Most types need none. */
            is_of_types(a) && is_of_types(b)

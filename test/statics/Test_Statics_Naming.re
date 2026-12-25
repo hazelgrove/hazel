@@ -848,7 +848,7 @@ let together_tests = [
   ),
   together(
     "A name at an unknown argument",
-    ~said="Both(?) and Pair",
+    ~said="Both and Pair",
     "type Both(a) = (a, a) in type Pair = (Int, Int) in let b : Both(?) = (?, ?) in let p : Pair = (1, 2) in",
     ["[p, b]", "[b, p]"],
     "[(Int, Int)]",
@@ -1566,14 +1566,14 @@ let meeting_laws = [
       switch (ty.term) {
       | Prod([a, b, ..._]) =>
         let (a, b) = TupleEntry.(value(a), value(b));
-        let keeps = (~as_first, met) =>
-          Typ.equal_up_to_aliases(
-            ctx,
-            Typ.shared_names(ctx, ~as_first, ~met, a, b),
-            met,
-          );
-        keeps(~as_first=true, a)
-        && Option.for_all(Typ.meet(ctx, a, b), ~f=keeps(~as_first=false));
+        Typ.equal_up_to_aliases(ctx, Typ.called_as(ctx, a, b), a)
+        && Option.for_all(Typ.meet(ctx, a, b), ~f=met =>
+             Typ.equal_up_to_aliases(
+               ctx,
+               Typ.shared_names(ctx, ~met, a, b),
+               met,
+             )
+           );
       | _ => QCheck.Test.fail_report("not a tuple")
       };
     },

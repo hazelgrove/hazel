@@ -619,30 +619,24 @@ let rec names_of = (ty: t): list(IdTagged.IdTag.called) =>
   };
 
 /* [ty] with [f] of the arguments of the names it was written by. */
-let map_names = (~f: t => t, ty: t): t => {
-  let each =
-    List.map(~f=({ args, _ } as called: IdTagged.IdTag.called) =>
-      {
-        ...called,
-        args: List.map(args, ~f),
-      }
-    );
-  List.is_empty(TypWalk.args_of_names(ty))
-    ? ty
-    : IdTagged.with_called(
-        ~disagree=each(IdTagged.disagree(ty)),
-        each(IdTagged.called(ty)),
-        ty,
-      );
-};
-
-/* Whether [ty] has a name that it was written by, or two that disagree. */
-let is_named = (ty: t): bool =>
-  !List.is_empty(IdTagged.called(ty))
-  || !List.is_empty(IdTagged.disagree(ty));
+let map_names = (~f: t => t, ty: t): t =>
+  switch (IdTagged.called(ty)) {
+  | [] => ty
+  | [_, ..._] as names =>
+    IdTagged.with_called(
+      List.map(names, ~f=({ args, _ } as called) =>
+        {
+          ...called,
+          args: List.map(args, ~f),
+        }
+      ),
+      ty,
+    )
+  };
 
 /* Whether [ty] or a part of it was written by a name. */
-let has_names: t => bool = somewhere(is_named);
+let has_names: t => bool =
+  somewhere(ty => !List.is_empty(IdTagged.called(ty)));
 
 /* [ty] without the names that it and its parts were written by. */
 let nameless = (ty: t): t =>
@@ -651,7 +645,8 @@ let nameless = (ty: t): t =>
         ~f_typ=
           TypWalk.once((continue, ty) =>
             continue(
-              is_named(ty) ? IdTagged.with_called([], ty) : ty,
+              List.is_empty(IdTagged.called(ty))
+                ? ty : IdTagged.with_called([], ty),
             )
           ),
         ty,
@@ -907,10 +902,11 @@ let rec subst = (s: t, x: TPat.t, ty: t): t => {
     let visits = TypWalk.visits();
     let rec go = (ty: t): t =>
       TypWalk.visit(visits, ty, () =>
-        switch (is_named(ty)) {
-        | false => within(ty)
-        | true when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
-        | true =>
+        switch (IdTagged.called(ty)) {
+        | [] => within(ty)
+        | [_, ..._]
+            when !List.mem(mentioned_vars(ty), str, ~equal=TyVar.equal) => ty
+        | [_, ..._] =>
           let ty = map_names(~f=go, ty);
           switch (term_of(ty)) {
           | Var(y) when TyVar.equal(str, y) =>
@@ -4265,9 +4261,18 @@ and normalize_term =
   /* One that an application blocks comes back as it is. */
   | ProdProjection(tuple, label) =>
     let reduct = weak_head_normalize(~apply, ~forms=?shared, ctx, ty);
+    /* As the module has it, by the names in that: `M.T` for `M.U` where
+       `type U = T`. */
+    let definition = () =>
+      switch (Label.name(label), projected_from(~apply, ctx, tuple)) {
+      | (Some(name), Projected({ term: Sig(s), _ })) =>
+        Sig.find_type_def(sig_members(~self=tuple, s), name)
+      | (_, Projected(_) | Blocked | Nothing) => None
+      };
     phys_equal(reduct, ty)
       ? ProdProjection(normalize(ctx, tuple), label) |> rewrap
-      : normalize(ctx, reduct) |> named(~by=by_itself());
+      : normalize(ctx, Option.value(definition(), ~default=reduct))
+        |> named(~by=by_itself());
   | ProdExtension(t1, t2) =>
     let reduct = weak_head_normalize(~apply, ~forms=?shared, ctx, ty);
     phys_equal(reduct, ty)
@@ -7054,178 +7059,149 @@ let match_synswitch = (t1: t, t2: t): t =>
 
 /* Whether [ty] or a part of it is a name, or was written by one. */
 let mentions_name: t => bool =
-  somewhere(ty => is_named(ty) || Option.is_some(name_of(ty)));
+  somewhere(ty =>
+    !List.is_empty(IdTagged.called(ty)) || Option.is_some(name_of(ty))
+  );
 
-/* [met], the meet of [a] and [b], by the names that both have. With [as_first]
-   it is [a] itself, which can say less than their meet. */
-let rec shared_names =
-        (~as_first=false, ctx: Ctx.t, ~met: t, a: t, b: t): t =>
-  if (equal_with_annotations(a, b)) {
-    a;
-  } else if (!mentions_name(b) && (phys_equal(met, a) || !mentions_name(a))) {
-    met;
-  } else if (!mentions_name(a) && phys_equal(met, b)) {
+/* [met], the meet of [a] and [b], by the names that both were written by. */
+let rec shared_names = (ctx: Ctx.t, ~met: t, a: t, b: t): t => {
+  let has_all = (x, other) => phys_equal(met, x) && !mentions_name(other);
+  if (has_all(a, b)
+      || has_all(b, a)
+      || !mentions_name(a)
+      && !mentions_name(b)
+      || equal_with_annotations(a, b)) {
     met;
   } else {
-    let written_out = normalize(ctx);
-    /* Two normal forms, which have the names of all their parts. */
-    together(
-      ~as_first,
-      ~visits=TypWalk.visits(),
-      ctx,
-      written_out(a),
-      written_out(b),
+    /* A normal form has the names of all its parts. The two are put in an order
+       of their own, for what is not their names: of `rec A` and `rec B`, one is
+       shown. */
+    let key = ty => (
+      TypHash.hash(ty),
+      switch (term_of(ty)) {
+      | Rec(tp, _) => List.map(TPat.tyvars_of(tp), ~f=TyVar.written)
+      /* No other type is shown by a variable of its own first. */
+      | _ => []
+      },
+    );
+    let (a, b) = (normalize(ctx, a), normalize(ctx, b));
+    let (a, b) = Poly.(key(a) <= key(b)) ? (a, b) : (b, a);
+    let ty = together(~visits=TypWalk.visits(), ctx, a, b);
+    /* The parts of one type can be at other places in the two, as where a
+       recursive type is unfolded further in one. */
+    equal_up_to_aliases(ctx, ty, met)
+      ? ty
+      : meet(ctx, a, b)
+        |> Option.value(~default=met)
+        |> with_shared(ctx, a, b);
+  };
+}
+/* Two normal forms, part by part. */
+and together = (~visits, ctx: Ctx.t, a: t, b: t): t =>
+  if (phys_equal(a, b)) {
+    a;
+  } else {
+    TypWalk.visit_pair(visits, a, b, () =>
+      switch (term_of(a), term_of(b)) {
+      | (Unknown(_), _) => b
+      | (_, Unknown(_)) => a
+      | (
+          Rec(tp, x) | Poly(tp, x) | TypAbs(tp, x),
+          Rec(tp', y) | Poly(tp', y) | TypAbs(tp', y),
+        ) =>
+        switch (shared_binders(ctx, tp', y, tp, x)) {
+        | None => a
+        | Some((tp, y, x)) =>
+          let visits = TypWalk.under(TPat.tyvars_of(tp), visits);
+          let body = together(~visits, bind_apart(ctx, tp), x, y);
+          let (term, rewrap) = unwrap(a);
+          (
+            switch (term) {
+            | Rec(_) => Rec(tp, body)
+            | Poly(_) => Poly(tp, body)
+            /* The only other of the three. */
+            | _ => TypAbs(tp, body)
+            }
+          )
+          |> rewrap
+          |> with_shared(ctx, a, b);
+        }
+      /* Of any other form, the parts of both in their order. If that puts
+         together what does not belong so, shared_names finds it. */
+      | _ =>
+        let others = ref(parts(b));
+        let part = x =>
+          switch (others^) {
+          | [y, ...rest] =>
+            others := rest;
+            together(~visits, ctx, x, y);
+          | [] => x
+          };
+        TypWalk.map_parts(part, a) |> with_shared(ctx, a, b);
+      }
     );
   }
-and together = (~as_first, ~visits, ctx: Ctx.t, a: t, b: t): t =>
-  phys_equal(a, b)
-    ? a : TypWalk.visit_pair(
-    visits,
-    a,
-    b,
-    () => {
-      /* The body of a binder, under one variable for both: the first by name. */
-      let under = (form, (tp, x), (tp', y)) => {
-        let written = tp => List.map(TPat.tyvars_of(tp), ~f=TyVar.written);
-        let both =
-          List.compare(String.compare, written(tp), written(tp')) <= 0
-            ? shared_binders(ctx, tp', y, tp, x)
-              |> Option.map(~f=((tp, y, x)) => (tp, x, y))
-            : shared_binders(ctx, tp, x, tp', y);
-        Option.map(
-          both,
-          ~f=((tp, x, y)) => {
-            let visits = TypWalk.under(TPat.tyvars_of(tp), visits);
-            let body =
-              together(~as_first, ~visits, bind_apart(ctx, tp), x, y);
-            snd(unwrap(a), form(tp, body));
-          },
-        );
-      };
-      /* A type without its parts, each a number in place of it. */
-      let form = ty => {
-        let i = ref(0);
-        TypWalk.map_parts(
-          _ => {
-            incr(i);
-            (Label(Int.to_string(i^)): term) |> temp;
-          },
-          ty,
-        );
-      };
-      let part_by_part = () => {
-        let others = ref(parts(b));
-        TypWalk.map_parts(
-          x =>
-            switch (others^) {
-            | [y, ...rest] =>
-              others := rest;
-              together(~as_first, ~visits, ctx, x, y);
-            | [] => x
-            },
-          a,
-        );
-      };
-      let ty =
-        switch (term_of(a), term_of(b)) {
-        | (Unknown(_), _) => Some(as_first ? a : b)
-        | (_, Unknown(_)) => Some(a)
-        | (Poly(tp, x), Poly(tp', y)) =>
-          under((tp, x) => Poly(tp, x), (tp, x), (tp', y))
-        | (TypAbs(tp, x), TypAbs(tp', y)) =>
-          under((tp, x) => TypAbs(tp, x), (tp, x), (tp', y))
-        /* Its variable, and a reference to a member, are what they are only
-           inside: the parts of two that differ are not to be mixed. */
-        | (Rec(tp, x), Rec(tp', y)) when fast_equal(a, b) =>
-          under((tp, x) => Rec(tp, x), (tp, x), (tp', y))
-        | (Rec(_) | Sig(_), _) when !fast_equal(a, b) => None
-        /* Any form whose parts are in the same places in both. */
-        | _ => fast_equal(form(a), form(b)) ? Some(part_by_part()) : None
-        };
-      switch (ty) {
-      | Some(ty) => with_shared(~as_first, ctx, a, b, ty)
-      | None when as_first => with_shared(~as_first, ctx, a, b, a)
-      /* One type in two forms, as with `rec` unfolded further in one. */
-      | None =>
-        let (x, y) =
-          Poly.(TypHash.hash(a) <= TypHash.hash(b)) ? (a, b) : (b, a);
-        meet(ctx, x, y)
-        |> Option.value(~default=a)
-        |> with_shared(~as_first, ctx, a, b);
-      };
-    },
-  )
-/* [ty], what [a] and [b] are together, by the names that are in the lists of
-   both, or by the only list. If they have none in common it has no name, and
-   keeps two that disagree: the first two of the last of each list, as those
-   stay however many types meet, and in whatever order. */
-and with_shared = (~as_first, ctx: Ctx.t, a: t, b: t, ty: t): t => {
-  let same_name = (x: IdTagged.IdTag.called, y: IdTagged.IdTag.called) =>
-    if (fast_equal(x.name, y.name)
-        && List.length(x.args) == List.length(y.args)) {
-      List.map2_exn(x.args, y.args, ~f=(x, y) =>
-        meet(ctx, x, y)
-        |> Option.map(~f=met =>
-             shared_names(~as_first, ctx, ~met=as_first ? x : met, x, y)
-           )
-      )
-      |> Option.all
+/* [ty] by the names in the lists of both [a] and [b], or in the only list. If
+   they have none in common, by a `?` with two names, for saying that they
+   disagree: of the last in each list, as those stay however many types meet,
+   the first two by where their paths start. */
+and with_shared = (ctx: Ctx.t, a: t, b: t, ty: t): t => {
+  let same_name = (x: IdTagged.IdTag.called, y: IdTagged.IdTag.called) => {
+    let arg = (x, y) =>
+      meet(ctx, x, y)
+      |> Option.map(~f=met => shared_names(ctx, ~met, x, y));
+    switch (List.map2(x.args, y.args, ~f=arg)) {
+    | Ok(args) when !is_unknown(x.name) && fast_equal(x.name, y.name) =>
+      Option.all(args)
       |> Option.map(~f=args =>
            {
              ...x,
              args,
            }
-         );
-    } else {
-      None;
+         )
+    | Ok(_)
+    | Unequal_lengths => None
     };
-  let rec in_both = (xs, ys) =>
-    switch (xs, ys) {
-    | ([], _)
-    | (_, []) => []
-    | ([x, ...xs], _) =>
-      switch (List.find_map(ys, ~f=same_name(x))) {
-      | Some(both) => [both, ...in_both(xs, ys)]
-      | None => in_both(xs, ys)
+  };
+  let names =
+    switch (IdTagged.called(a), IdTagged.called(b)) {
+    | ([], names)
+    | (names, []) => names
+    | (of_a, of_b) =>
+      switch (
+        List.filter_map(of_a, ~f=x => List.find_map(of_b, ~f=same_name(x)))
+      ) {
+      | [_, ..._] as both => both
+      | [] =>
+        let last = (names): list(t) => {
+          let { name, args }: IdTagged.IdTag.called = List.last_exn(names);
+          is_unknown(name) ? args : [name];
+        };
+        let key = path => (
+          Option.map(long_path_root(path), ~f=TyVar.written),
+          TypHash.hash(path),
+        );
+        let args =
+          List.dedup_and_sort(last(of_a) @ last(of_b), ~compare=(x, y) =>
+            Poly.compare(key(x), key(y))
+          );
+        [
+          {
+            name: Unknown(Internal) |> temp,
+            args: List.take(args, 2),
+          },
+        ];
       }
     };
-  let last = ty =>
-    IdTagged.disagree(ty)
-    @ Option.to_list(List.last(IdTagged.called(ty)));
-  switch (last(a), last(b)) {
-  | ([], _) =>
-    IdTagged.with_called(
-      ~disagree=IdTagged.disagree(b),
-      IdTagged.called(b),
-      ty,
-    )
-  | (_, []) =>
-    IdTagged.with_called(
-      ~disagree=IdTagged.disagree(a),
-      IdTagged.called(a),
-      ty,
-    )
-  | (last_a, last_b) =>
-    switch (in_both(IdTagged.called(a), IdTagged.called(b))) {
-    | [_, ..._] as names => IdTagged.with_called(names, ty)
-    | [] =>
-      let key = ({ name, args }: IdTagged.IdTag.called) => (
-        long_path_root(name) |> Option.map(~f=TyVar.written),
-        List.map([name, ...args], ~f=TypHash.hash),
-      );
-      let disagree =
-        List.filter(last_a, ~f=x =>
-          !List.exists(last_b, ~f=y => Option.is_some(same_name(x, y)))
-        )
-        @ List.map(last_b, ~f=y =>
-            List.find_map(last_a, ~f=same_name(_, y))
-            |> Option.value(~default=y)
-          )
-        |> List.sort(~compare=(x, y) => Poly.compare(key(x), key(y)));
-      IdTagged.with_called(~disagree=List.take(disagree, 2), [], ty);
-    }
-  };
+  IdTagged.with_called(names, ty);
 };
+
+let called_as = (ctx: Ctx.t, a: t, b: t): t =>
+  switch (meet(ctx, a, b)) {
+  | Some(met) when phys_equal(met, a) => shared_names(ctx, ~met, a, b)
+  | Some(_)
+  | None => a
+  };
 
 let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
   List.fold_left(

@@ -67,9 +67,7 @@ let map_parts = (f: t => t, ty: t): t => {
 
 /* The arguments of the names that [ty] was written by. */
 let args_of_names = (ty: t): list(t) =>
-  List.concat_map(IdTagged.called(ty) @ IdTagged.disagree(ty), ~f=({ args, _ }) =>
-    args
-  );
+  List.concat_map(IdTagged.called(ty), ~f=({ args, _ }) => args);
 
 /* Whether [holds] of [ty] or of a type in it, found once for each type object;
    with [in_names], or in the arguments of the names a type was written by. */
@@ -102,7 +100,7 @@ let vars_free_in =
   and of_types = (tys: list(t)): list(TyVar.t) =>
     List.fold(tys, ~init=[], ~f=(xs, ty) => union(xs, free(ty)))
   and free = (ty: t): list(TyVar.t) =>
-    switch (args_of_names(ty)) {
+    switch (IdTagged.called(ty)) {
     | [_, ..._] when in_names =>
       ObjectTable.find_or_add(named, ty, () =>
         args_of_names(ty)

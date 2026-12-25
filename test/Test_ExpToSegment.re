@@ -60,7 +60,6 @@ module TempGrammar =
       incomplete: [],
       lexeme: None,
       called: [],
-      disagree: [],
     };
   });
 let tests = (

@@ -94,8 +94,8 @@ let mentioned = (tys: list(Typ.t)): list(TyVar.t) => {
   let named = TypWalk.visits();
   let rec add = (ty: Typ.t) => {
     /* A name's arguments have names in them too. */
-    List.iter(TypWalk.args_of_names(ty), ~f=arg =>
-      TypWalk.visit(named, arg, () => go(arg))
+    List.iter(IdTagged.called(ty), ~f=({ args, _ }) =>
+      List.iter(args, ~f=arg => TypWalk.visit(named, arg, () => go(arg)))
     );
     switch (ty.term) {
     | Var(x) => names := [x, ...names^]

@@ -439,7 +439,6 @@ let take_step = (step: EvalObj.t) => {
         incomplete: [],
         lexeme: None,
         called: [],
-        disagree: [],
       },
   };
   let next_expr =

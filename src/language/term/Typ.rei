@@ -746,9 +746,10 @@ let synswitch_to_internal: t => t;
 let match_synswitch: (t, t) => t;
 
 /* [met], the meet of the two, by the names that both were written by, or by those
-   of the one that has any, at each place; the order of the two does not matter.
-   With [as_first], the first of the two, by those names. */
-let shared_names: (~as_first: bool=?, Ctx.t, ~met: t, t, t) => t;
+   of the one that has any, at each place; the order of the two does not matter. */
+let shared_names: (Ctx.t, ~met: t, t, t) => t;
+/* The first type, by the names it shares with the second, unless it says less. */
+let called_as: (Ctx.t, t, t) => t;
 /* The meet of all, by the names they share. */
 let meet_all: (~empty: t, Ctx.t, list(t)) => option(t);
 
