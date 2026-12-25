@@ -562,7 +562,98 @@ let get_binding_site = (info: t): option(Id.t) => {
     let* id = Ctx.lookup_tvar_id(ctx, name);
     Id.equal(id, Id.invalid) ? None : Some(id);
   | InfoDrv({ quotes, _ }) => quotes
-  | _ => None
+  /* The binders are not uses, and the other forms are not names. A livelit's
+     name is one, but livelits are built in and have no binding site. */
+  | InfoExp({
+      user_term:
+        {
+          term:
+            Invalid(_) | EmptyHole | MultiHole(_) | DynamicErrorHole(_) |
+            Deferral(_) |
+            Undefined |
+            Atom(_) |
+            DrvQuote(_) |
+            ListLit(_) |
+            Fun(_) |
+            TypFun(_) |
+            Tuple(_) |
+            LabelLit(_) |
+            Dot(_) |
+            LivelitName(_) |
+            Let(_) |
+            Theorem(_) |
+            ProofObject(_) |
+            Forall(_) |
+            FixF(_) |
+            TyAlias(_) |
+            Use(_) |
+            Ap(_) |
+            TypAp(_) |
+            DeferredAp(_) |
+            If(_) |
+            Seq(_) |
+            Test(_) |
+            HintedTest(_) |
+            Filter(_) |
+            Closure(_) |
+            Parens(_) |
+            Projector(_) |
+            Cons(_) |
+            ListConcat(_) |
+            UnOp(_) |
+            BinOp(_) |
+            BuiltinFun(_) |
+            Match(_) |
+            TupleExtension(_) |
+            Asc(_) |
+            Module(_) |
+            ModuleExp(_),
+          _,
+        },
+      _,
+    })
+  | InfoPat({
+      user_term:
+        {
+          term:
+            Invalid(_) | EmptyHole | MultiHole(_) | Wild | Atom(_) | ListLit(_) |
+            Cons(_) |
+            Var(_) |
+            Tuple(_) |
+            LabelLit(_) |
+            Parens(_) |
+            Projector(_) |
+            Ap(_) |
+            Asc(_),
+          _,
+        },
+      _,
+    })
+  | InfoTyp({
+      user_term:
+        {
+          term:
+            Unknown(_) | Atom(_) | DrvQuoteTy(_) | List(_) | Arrow(_) | Sum(_) |
+            Prod(_) |
+            Label(_) |
+            Parens(_) |
+            Projector(_) |
+            Rec(_) |
+            Poly(_) |
+            ProofOf(_) |
+            ProdProjection(_) |
+            ProdExtension(_) |
+            Sig(_),
+          _,
+        },
+      _,
+    })
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => None
   };
 };
 
