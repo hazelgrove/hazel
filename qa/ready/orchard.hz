@@ -1,0 +1,35 @@
+# A little orchard #
+type Tree(a) =
+  + Leaf(a)
+  + Fork(Tree(a), Tree(a))
+in
+let size(t : Tree(Int)) : Int =
+  case t
+  | Leaf(_) => 1
+  | Fork(l, r) => size(l) + size(r)
+  end
+in
+let add(t : Tree(Int)) : Int =
+  case t
+  | Leaf(i) => i
+  | Fork(l, r) => add(l) + add(r)
+  end
+in
+module Fruit = {
+  let apples : Tree(Int) =
+    Fork(Leaf(3), Leaf(4));
+  let pears : Tree(Int) =
+    Fork(Leaf(6), Leaf(8))
+} in
+let basket : Tree(Int) =
+  Fork(Fruit.apples, Fruit.pears)
+in
+test size(basket) == 4 end;
+test add(basket) == 21 end;
+let first(t : Tree(Int)) : Int =
+  case t
+  | Fork(l, _) => first(l)
+  | Leaf(i) => i
+  end
+in
+(first = first(basket), total = add(basket))

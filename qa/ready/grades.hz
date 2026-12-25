@@ -1,0 +1,31 @@
+let grades = [
+  (name = "Abi", score = 13),
+  (name = "Lee", score = 17),
+  (name = "Joe", score = 19),
+  (name = "May", score = 16),
+  (name = "Bo", score = 15)
+] in
+let sum = fun xs ->
+  case xs
+  | [] => 0
+  | h :: t => h + sum(t)
+  end
+in
+let scores = fun xs ->
+  case xs
+  | [] => []
+  | h :: t => h.score :: scores(t)
+  end
+in
+let count = fun xs ->
+  case xs
+  | [] => 0
+  | h :: t => 1 + count(t)
+  end
+in
+let all = scores(grades) in
+let total = sum(all) in
+let n = count(all) in
+test total == 80 end;
+test n == 5 end;
+(total, n, total / n)
