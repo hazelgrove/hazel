@@ -1,0 +1,409 @@
+open Alcotest;
+open Web;
+
+/* What only the open page knows (Globals.Live) outlives whatever replaces the
+   page's state: undo and redo, imports, and recovery from a crash. */
+
+let wrap = (page: Page.Model.t): CrashHandling.Model.t => {
+  model: {
+    current: {
+      current: page,
+      undo_stack: [],
+      redo_stack: [],
+    },
+    future_log: [],
+    past_log: [],
+    replay_messages: [],
+    replay_toggle: false,
+  },
+};
+let page_of = (m: CrashHandling.Model.t): Page.Model.t =>
+  m.model.current.current;
+let with_page =
+    (page: Page.Model.t, m: CrashHandling.Model.t): CrashHandling.Model.t => {
+  model: {
+    ...m.model,
+    current: {
+      ...m.model.current,
+      current: page,
+    },
+  },
+};
+let live_of = (m: CrashHandling.Model.t): Globals.Live.t =>
+  page_of(m).globals.live;
+
+let update =
+    (action: Page.Update.t, m: CrashHandling.Model.t): CrashHandling.Model.t =>
+  CrashHandling.Update.update(
+    ~import_log=_ => (),
+    ~get_log_and=_ => (),
+    ~schedule_action=_ => (),
+    action,
+    m,
+  ).
+    model;
+
+[@deriving show({ with_path: false })]
+type step =
+  | Act(Page.Update.t)
+  /* the page's view reports the rows only while they are tracked */
+  | Scroll(Globals.VisibleRows.t)
+  /* Import All, of settings with this auto-probe mode */
+  | Import(Haz3lcore.AutoProbe.t)
+  | ImportLog
+  /* the view is drawn without a crash, which makes it the last good state */
+  | Draw
+  /* the crash screen, during which Cmd is released, left by this action */
+  | CrashScreen(Page.Update.t);
+
+/* Before each step that may replace the page's state, the page reports
+   something, so that the state replaced and the new one differ in it. */
+let gen_steps: QCheck.Gen.t(list(step)) = {
+  open QCheck.Gen;
+  let globals = (a: Globals.Update.t): step => Act(Globals(a));
+  let gen_report =
+    oneof_weighted([
+      (
+        1,
+        map(
+          size =>
+            globals(
+              SetFontMetrics({
+                row_height: size *. 2.,
+                col_width: size,
+              }),
+            ),
+          oneof_list([9., 12.]),
+        ),
+      ),
+      (1, map(down => globals(SetMetaDown(down)), bool)),
+      (
+        1,
+        map(
+          filter => globals(SetSettingsFilter(filter)),
+          oneof_list(["", "probe"]),
+        ),
+      ),
+      (
+        3,
+        map(
+          (first): step =>
+            Scroll({
+              first,
+              last: first + 40,
+            }),
+          int_range(0, 50),
+        ),
+      ),
+    ]);
+  let gen_autoprobe =
+    oneof_weighted([
+      (3, return(Haz3lcore.AutoProbe.All)),
+      (1, return(Haz3lcore.AutoProbe.Off)),
+    ]);
+  let gen_other =
+    oneof_weighted([
+      (2, return(globals(ActiveEditor(Insert("1"))))),
+      (6, return(globals(Undo))),
+      (3, return(globals(Redo))),
+      (2, map(mode => globals(Set(SetAutoprobe(mode))), gen_autoprobe)),
+      (
+        4,
+        map(
+          (mode): step => Act(Editors(SwitchMode(mode))),
+          oneof_list([EditorMode.Scratch, Documentation, Tutorial]),
+        ),
+      ),
+      (2, map(mode => Import(mode), gen_autoprobe)),
+      (1, return(ImportLog)),
+      (2, return(Draw)),
+      (
+        2,
+        map(
+          (leave: Globals.Update.t) => CrashScreen(Globals(leave)),
+          oneof_list([
+            Globals.Update.ClearException,
+            Globals.Update.RestoreLastKnownGood,
+          ]),
+        ),
+      ),
+    ]);
+  map(
+    List.concat,
+    list_size(
+      int_range(1, 20),
+      map2((report, other) => [report, other], gen_report, gen_other),
+    ),
+  );
+};
+
+let export = (mode: Haz3lcore.AutoProbe.t): string => {
+  HazelDB.kv_clear();
+  wrap(Page.Store.load())
+  |> update(Globals(Set(SetAutoprobe(mode))))
+  |> page_of
+  |> Page.Store.save;
+  let all =
+    Export.mk_all(
+      ~core_settings=Language.CoreSettings.on,
+      ~instructor_mode=false,
+      ~log="()",
+    );
+  HazelDB.kv_clear();
+  /* No lessons' programs: parsing them takes most of an import. */
+  let tutorial =
+    TutorialsMode.Store.(
+      {
+        ...exercise_export_of_sexp(Sexplib.Sexp.of_string(all.tutorial)),
+        exercise_data: [],
+      }
+      |> sexp_of_exercise_export
+      |> Sexplib.Sexp.to_string
+    );
+  {
+    ...all,
+    tutorial,
+  }
+  |> Export.yojson_of_all
+  |> Yojson.Safe.to_string;
+};
+let export_off = lazy(export(Off));
+let export_all = lazy(export(All));
+let export_of = (mode: Haz3lcore.AutoProbe.t): string =>
+  Lazy.force(
+    switch (mode) {
+    | Off => export_off
+    | _ => export_all
+    },
+  );
+
+/* Forces the exports too, as making one clears the store. */
+let start =
+  lazy({
+    let _: list(string) =
+      List.map([Haz3lcore.AutoProbe.Off, All], ~f=export_of);
+    wrap(Page.Store.load()) |> update(Globals(Set(SetAutoprobe(All))));
+  });
+
+let tracked = (m: CrashHandling.Model.t): bool => {
+  let page = page_of(m);
+  Editors.Model.tracks_visible_rows(
+    ~settings=page.globals.settings,
+    page.editors,
+  );
+};
+
+let run = (step: step, m: CrashHandling.Model.t): CrashHandling.Model.t =>
+  switch (step) {
+  | Act(action) => update(action, m)
+  | Scroll(rows) =>
+    tracked(m) ? update(Globals(UpdateVisibleRows(rows)), m) : m
+  | Import(mode) =>
+    update(Globals(FinishImportAll(Some(export_of(mode)))), m)
+  | ImportLog =>
+    update(Globals(Log(FinishImport(Some(export_of(Off))))), m)
+  | Draw =>
+    CrashHandling.last_known_good := Some(m.model);
+    m;
+  | CrashScreen(leave) =>
+    CrashHandling.current_exception := Some(View("boom"));
+    m |> update(Globals(SetMetaDown(false))) |> update(leave);
+  };
+
+/* What the page has last reported. Rows hold for the text and the editor they
+   were measured in, and go stale once untracked. */
+let expected =
+    (
+      step: step,
+      ~before: CrashHandling.Model.t,
+      ~after: CrashHandling.Model.t,
+      ~drawn: Globals.Live.t,
+    )
+    : Globals.Live.t => {
+  let live = live_of(before);
+  let key = m => Editors.Model.editor_key(page_of(m).editors);
+  let tracked = tracked(after);
+  let live =
+    switch (step) {
+    | Act(Globals(SetFontMetrics(font_metrics))) => {
+        ...live,
+        font_metrics,
+      }
+    | Act(Globals(SetMetaDown(meta_down))) => {
+        ...live,
+        meta_down,
+      }
+    | Act(Globals(SetSettingsFilter(settings_filter))) => {
+        ...live,
+        settings_filter,
+      }
+    | Scroll(rows) => {
+        ...live,
+        visible_rows: Some(rows),
+      }
+    | Import(_)
+    | ImportLog => {
+        ...live,
+        visible_rows: None,
+      }
+    | CrashScreen(_) => {
+        ...live,
+        meta_down: false,
+      }
+    | Act(_)
+    | Draw => live
+    };
+  switch (step) {
+  /* the rows that were drawn without a crash */
+  | CrashScreen(Globals(RestoreLastKnownGood)) => {
+      ...live,
+      visible_rows: drawn.visible_rows,
+    }
+  | _ when tracked && String.equal(key(before), key(after)) => live
+  | _ => {
+      ...live,
+      visible_rows: None,
+    }
+  };
+};
+
+let live_state_outlives_the_page =
+  QuickAndSlow.law(
+    ~quick=30,
+    ~count=100,
+    "the live page's state is what the page last reported, whatever replaces the rest",
+    QCheck.make(
+      ~print=QCheck.Print.list(show_step),
+      ~shrink=QCheck.Shrink.list,
+      gen_steps,
+    ),
+    steps => {
+      let start = Lazy.force(start);
+      HazelDB.kv_clear();
+      CrashHandling.last_known_good := Some(start.model);
+      let check_step = ((before, drawn), step) => {
+        /* Of `calculate`, which follows each update, only what it does with
+           the rows: the statics of a page take long. */
+        let after = {
+          let m = run(step, before);
+          with_page(Page.Update.track_visible_rows(page_of(m)), m);
+        };
+        let expected = expected(step, ~before, ~after, ~drawn);
+        if (!Globals.Live.equal(expected, live_of(after))) {
+          QCheck.Test.fail_reportf(
+            "after %s:\nexpected %s\ngot %s",
+            show_step(step),
+            Globals.Live.show(expected),
+            Globals.Live.show(live_of(after)),
+          );
+        };
+        (
+          after,
+          switch (step) {
+          | Draw => live_of(after)
+          | _ => drawn
+          },
+        );
+      };
+      Exn.protect(
+        ~f=
+          () => {
+            let _ =
+              List.fold(
+                steps,
+                ~init=(start, live_of(start)),
+                ~f=check_step,
+              );
+            true;
+          },
+        ~finally=
+          () => {
+            CrashHandling.last_known_good := None;
+            CrashHandling.current_exception := None;
+            HazelDB.kv_clear();
+          },
+      );
+    },
+  );
+
+/* A crash in calculate goes back to the model from before the action, keeping
+   what the action changed of the live state. */
+let calculate_crash_keeps_live_state = () => {
+  HazelDB.kv_clear();
+  let previous =
+    wrap(Page.Store.load()) |> update(Globals(Set(SetAutoprobe(All))));
+  let live: Globals.Live.t = {
+    font_metrics: {
+      row_height: 24.5,
+      col_width: 9.6,
+    },
+    meta_down: true,
+    visible_rows:
+      Some({
+        first: 10,
+        last: 50,
+      }),
+    settings_filter: "probe",
+  };
+  let page = page_of(previous) |> Page.Model.with_live(live);
+  /* No tutorial has this index, so calculating it raises. */
+  let crashing = {
+    ...page,
+    editors:
+      switch (page.editors) {
+      | Tutorial(m) =>
+        Editors.Model.Tutorial({
+          ...m,
+          current: List.length(m.exercises),
+        })
+      | Scratch(_)
+      | Documentation(_)
+      | Exercises(_)
+      | Config(_) => fail("expected the default mode to be Tutorial")
+      },
+  };
+  let recovered =
+    CrashHandling.Update.calculate(
+      ~schedule_action=_ => (),
+      ~is_edited=true,
+      ~dynamics=false,
+      previous,
+      wrap(crashing),
+    );
+  let crashed =
+    switch (CrashHandling.current_exception^) {
+    | Some(Calculate(_)) => true
+    | Some(Update(_) | View(_))
+    | None => false
+    };
+  CrashHandling.current_exception := None;
+  check(bool, "calculate crashed", true, crashed);
+  check(
+    string,
+    "went back to the previous editor",
+    Editors.Model.editor_key(page.editors),
+    Editors.Model.editor_key(page_of(recovered).editors),
+  );
+  /* The crashing editor is another one, so its rows are not kept. */
+  check(
+    testable(Globals.Live.pp, Globals.Live.equal),
+    "the live state",
+    {
+      ...live,
+      visible_rows: None,
+    },
+    live_of(recovered),
+  );
+};
+
+let tests = (
+  "LivePage",
+  [
+    test_case(
+      "a crash in calculate keeps the live page's state",
+      `Quick,
+      calculate_crash_keeps_live_state,
+    ),
+  ]
+  @ live_state_outlives_the_page,
+);

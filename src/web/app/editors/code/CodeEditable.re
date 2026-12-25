@@ -591,7 +591,7 @@ module View = {
     [
       CaretDec.view(
         ~measured=syntax.measured,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         z,
       ),
       Arms.Indicated.term(
@@ -599,7 +599,7 @@ module View = {
           (id, mold_out) =>
             Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out),
         ~simple_indication=globals.settings.simple_indication,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax,
         ~completion,
         z,
@@ -611,17 +611,17 @@ module View = {
       )(
         ~measured=syntax.measured,
         ~shape_map=syntax.shape_map,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         z,
       ),
       Highlight.colors(
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax,
         globals.color_highlights,
       ),
       VarHighlight.view(
         ~measured=syntax.measured,
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~info_map,
         z,
       ),
@@ -641,7 +641,7 @@ module View = {
                      ? Some(CompletionQuery.padding(z, d)) : None
                  ),
             ~measured=syntax.measured,
-            ~font_metrics=globals.font_metrics,
+            ~font_metrics=globals.live.font_metrics,
             ~caret_pos={
               let p = Zipper.Caret.point(syntax.measured, z);
               Some((p.row, p.col));
@@ -805,7 +805,7 @@ module View = {
           )
           @ [
             Arms.Refractors.all(
-              ~font_metrics=globals.font_metrics,
+              ~font_metrics=globals.live.font_metrics,
               ~syntax=model.editor.syntax,
               ~completion=Arms.lazy_completion(model.editor.state.zipper),
               model.editor.state.zipper,
@@ -831,7 +831,7 @@ module View = {
                   ~syntax=model.editor.syntax,
                   ~info_map=model.statics.info_map,
                   ~elaborated=model.statics.elaborated,
-                  ~font_metrics=globals.font_metrics,
+                  ~font_metrics=globals.live.font_metrics,
                   ~model=model.context_menu,
                   model.editor.state.zipper,
                 ),
@@ -843,7 +843,7 @@ module View = {
     let zipper = model.editor.state.zipper;
     /* never cull a cell that opted out: the range is measured on another
        cell */
-    let visible = cull ? globals.visible_rows : None;
+    let visible = cull ? globals.live.visible_rows : None;
     let refractor_data =
       RefractorView.mk_data(
         ~refractors=
@@ -867,7 +867,7 @@ module View = {
       RefractorView.all(
         x => inject(Perform(x)),
         signal(MakeActive),
-        globals.font_metrics,
+        globals.live.font_metrics,
         ~core_settings=globals.settings.core,
         ~visible?,
         ~refractor_rows=model.editor.syntax.refractor_rows,
@@ -882,7 +882,7 @@ module View = {
       ProjectorView.all(
         x => inject(Perform(x)),
         signal(MakeActive),
-        globals.font_metrics,
+        globals.live.font_metrics,
         ~core_settings=globals.settings.core,
         ~visible?,
         ProjectorView.Model.mk(
@@ -910,7 +910,7 @@ module View = {
           || !Id.Map.is_empty(pending_eval_ids),
         predicted_reuse =>
         Highlight.incr_eval(
-          ~font_metrics=globals.font_metrics,
+          ~font_metrics=globals.live.font_metrics,
           ~syntax=model.editor.syntax,
           ~pending_eval_ids,
           ~visible?,
@@ -930,7 +930,7 @@ module View = {
 
     let loc_and_side = (e: Pointer.Event.t) =>
       FontMetrics.get_goal_and_side(
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         container_target(e.current_target),
         e.loc,
       );
@@ -1101,7 +1101,7 @@ module View = {
             ~on_scroll=() => {
               let goal =
                 FontMetrics.get_goal(
-                  ~font_metrics=globals.font_metrics,
+                  ~font_metrics=globals.live.font_metrics,
                   container,
                   pixel_loc,
                 );

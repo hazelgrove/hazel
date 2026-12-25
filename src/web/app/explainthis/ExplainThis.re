@@ -340,7 +340,7 @@ let expand_arrow_style = (font_metrics: FontMetrics.t): string => {
 
 let expander_deco =
     (
-      ~globals as { font_metrics, _ } as globals: Globals.t,
+      ~globals as { live: { font_metrics, _ }, _ } as globals: Globals.t,
       ~docs: ExplainThisModel.t,
       ~inject,
       ~options: list((ExplainThisForm.form_id, Segment.t)),
@@ -1855,7 +1855,7 @@ let view_doc =
       );
     let highlight_deco = [
       Highlight.colors(
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=editor.syntax,
         highlights,
       ),

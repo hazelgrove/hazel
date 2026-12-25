@@ -237,7 +237,7 @@ let forms_before = () => {
   );
 };
 
-/* The visible rows are state (Globals.visible_rows), which the page keeps in
+/* The visible rows are state (Globals.Live.visible_rows), which the page keeps in
    step with the screen while code waits, though automatic probes are off. */
 let rows_followed = () => {
   open Js_of_ocaml;
@@ -266,6 +266,8 @@ let rows_followed = () => {
     Web.CodeEditable.Model.mk(
       Editor.Editor.Model.mk(~root=Sort.Exp, EditorWork.zipper_of("1")),
     );
+  let with_live = (f, page: Web.Page.Model.t) =>
+    Web.Page.Model.with_live(f(page.globals.live), page);
   let page = (result: Web.EvalResult.Model.t): Web.Page.Model.t => {
     let scratchpad =
       Web.ScratchMode.Scratchpad.mk_code(
@@ -278,13 +280,19 @@ let rows_followed = () => {
         (),
       );
     {
-      ...Web.Page.Model.reset(~font_metrics, ()),
+      ...Web.Page.Model.reset(),
       editors:
         Scratch({
           current: 0,
           scratchpads: [scratchpad],
         }),
-    };
+    }
+    |> with_live(live =>
+         {
+           ...live,
+           font_metrics,
+         }
+       );
   };
   let calculate =
     Web.Page.Update.calculate(
@@ -304,13 +312,13 @@ let rows_followed = () => {
     /* it is the page made above */
     | _ => fail("another page")
     };
-  let with_rows = (rows, page: Web.Page.Model.t) => {
-    ...page,
-    globals: {
-      ...page.globals,
-      visible_rows: rows,
-    },
-  };
+  let with_rows = rows =>
+    with_live(live =>
+      {
+        ...live,
+        visible_rows: rows,
+      }
+    );
   let followed = page =>
     switch (Web.Page.View.follow_rows(page)) {
     | Some(Globals(UpdateVisibleRows({ first, last }))) =>
@@ -362,7 +370,7 @@ let rows_followed = () => {
         set("clientHeight", 800);
         check(rows, "a higher window", Some((0, 50)), followed(waits));
         let calculated = page =>
-          calculate(page).globals.visible_rows
+          calculate(page).globals.live.visible_rows
           |> Option.map(~f=({ first, last }: Web.Globals.VisibleRows.t) =>
                (first, last)
              );
@@ -376,7 +384,7 @@ let rows_followed = () => {
           rows,
           "none when nothing waits any more",
           None,
-          calculated(with_rows(waits.globals.visible_rows, idle)),
+          calculated(with_rows(waits.globals.live.visible_rows, idle)),
         );
       },
     )

@@ -12,7 +12,9 @@ module Model: {
   /* The current lesson's reference panel, if in Tutorial and it has one. */
   let tutorial_reference_of:
     Editors.Model.t => option(TutorialReferencePanel.context);
-  let reset: (~font_metrics: FontMetrics.t=?, unit) => t;
+  let with_live: (Globals.Live.t, t) => t;
+  let keep_environment: (~live_rows: bool=?, ~from: t, t) => t;
+  let reset: unit => t;
 };
 module Store: {
   let load: unit => Model.t;
@@ -64,6 +66,9 @@ module Update: {
       Model.t
     ) =>
     Updated.t(Model.t);
+  /* The one place that says whether the page has visible rows: `calculate` ends
+     with it, so whatever replaces or changes the page need not ask. */
+  let track_visible_rows: Model.t => Model.t;
   let calculate:
     (
       ~schedule_action: t => unit,
