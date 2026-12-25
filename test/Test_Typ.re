@@ -1188,6 +1188,57 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
+        "Typ.resolve_vars leaves an expression in a type hole its own names",
+        `Quick,
+        () => {
+          module E = IdTagged.FreshGrammar.Exp;
+          let hole = (x, inner) =>
+            Typ.fresh(
+              Unknown(
+                Hole(
+                  MultiHole([
+                    Exp(
+                      E.tuple([
+                        E.asc(E.int(1), var(x)),
+                        E.ty_alias(
+                          TPat.fresh(Var(t)),
+                          Typ.fresh(Atom(Bool)),
+                          E.asc(E.int(1), var(inner)),
+                        ),
+                      ]),
+                    ),
+                  ]),
+                ),
+              ),
+            );
+          /* Typ.fast_equal takes all holes for equal. */
+          let names = (ty: Typ.t) => {
+            let found = ref([]);
+            ignore(
+              Typ.map_term(
+                ~f_typ=
+                  (continue, ty) => {
+                    switch (ty.term) {
+                    | Var(x) => found := [x, ...found^]
+                    | _ => ()
+                    };
+                    continue(ty);
+                  },
+                ty,
+              ): Typ.t,
+            );
+            List.rev(found^);
+          };
+          let t1 = renamed("T", 1);
+          check(
+            list(tyvar),
+            "T outside of `type T`, and in it",
+            names(hole(t1, t)),
+            names(Typ.resolve_vars(in_scope([t1]), hole(t, t))),
+          );
+        },
+      ),
+      test_case(
         "a renamed name is shown as written",
         `Quick,
         () => {

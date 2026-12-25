@@ -1454,6 +1454,8 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
     (tp, resolve_vars(~on_line, ctx, body));
   };
   map_term(
+    /* An expression in a type hole: it binds names, as a proof type's does. */
+    ~f_exp=(_, e) => resolve_vars_in_exp(ctx, e),
     ~f_typ=
       TypWalk.once((continue, ty) => {
         let (term, rewrap) = unwrap(ty);
