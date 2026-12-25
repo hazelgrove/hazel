@@ -161,7 +161,7 @@ let edit_test = () => {
 let nodes_test = () => {
   let exp = Lazy.force(benchmark);
   let (_, prev, _, cold) = work_and_nodes(exp);
-  /* 17,833 nodes on 2026-12-23, each function's parameter cast to its type.
+  /* 16,808 nodes on 2026-12-24, a type in a walked term built once.
      17,738 on 2026-12-20, after merging dev (#3011: the one
      Substitution.in_exp an evaluation makes, Evaluator.finish's, first
      walks its value for Exp.free_vars, with map_term, one node more).
@@ -256,12 +256,58 @@ let typed_test = () => {
      already done no longer bounces through the trampoline (#2793), as
      in the cold run */
   within_budget("typed rows", ~budget=102_000, steps);
-  /* 15,650 nodes on 2026-12-23: a list that carries the type it is cast to
+  /* 14,436 nodes on 2026-12-24: a list that carries the type it is cast to
      is not gone through. 21,164 on 2026-12-20, after merging dev (#3011, as in the
      cold run). 21,163 on 2026-12-18, with the nodes built through
      IdTagged.FreshGrammar counted (21 of them; 21,142 without). 21,157 on 2026-12-14, with #2679 and map_term's rebuilds
      counted (21,155 without, 2026-10-16) */
   within_budget("nodes: typed rows", ~what=Nodes, ~budget=17_200, nodes);
+};
+
+/* Mutual recursion: a call unrolls the fixpoint and projects each function
+   from it by a `let` of the pattern (Transition's FixF). A pattern that casts
+   the tuple again there casts every function at every call. */
+let mutual_recursion = (~binder="(e, o)", calls: int) =>
+  Printf.sprintf(
+    {|let %s = (
+  fun n -> if n == 0 then true else o(n - 1),
+  fun n -> if n == 0 then false else e(n - 1)) in
+e(%d)|},
+    binder,
+    calls,
+  );
+
+let mutual_test = () => {
+  let work = (~binder=?, ()) => {
+    let (result, _, steps, nodes) =
+      work_and_nodes(parse_exp(mutual_recursion(~binder?, 200)));
+    check(dhexp_typ, "the program's value", parse_exp("true"), result);
+    (steps, nodes);
+  };
+  let (steps, nodes) = work();
+  /* 27,349 steps and 5,427 nodes on 2026-12-24; with the binder's type on the
+     projecting pattern too, twice the nodes */
+  within_budget("mutual recursion", ~budget=29_000, steps);
+  within_budget("nodes: mutual recursion", ~what=Nodes, ~budget=6_000, nodes);
+  /* 2892/F17: wherever the types are written, no call casts to them. With a
+     cast at each call it was 9,043 nodes. */
+  List.iter(
+    [
+      "(e, o) : (Int -> Bool, Int -> Bool)",
+      "(e : Int -> Bool, o : Int -> Bool)",
+      "((e : Int -> Bool), o)",
+      "^^fold((e : Int -> Bool, o : Int -> Bool))",
+    ],
+    ~f=binder => {
+      let (_, annotated) = work(~binder, ());
+      within_budget(
+        "nodes: mutual recursion, " ++ binder,
+        ~what=Nodes,
+        ~budget=nodes * 11 / 10,
+        annotated,
+      );
+    },
+  );
 };
 
 /* A list of a sum type that grows by a constructor at each call, through a typed
@@ -665,6 +711,11 @@ let tests = (
       "Typed rows crossing a typed parameter: steps and nodes within budget",
       `Quick,
       typed_test,
+    ),
+    test_case(
+      "Mutual recursion: steps and nodes within budget",
+      `Quick,
+      mutual_test,
     ),
     test_case(
       "An argument that grows from call to call: steps and nodes within budget",
