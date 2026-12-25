@@ -19,7 +19,7 @@ module Model: {
     full_exp: Util.Calc.saved(Language.Exp.t),
     assumptions: Util.Calc.saved(option(assumptions)),
     open_box,
-    cached_env: Util.Calc.saved(Language.Environment.t(Language.Exp.t)),
+    cached_ctx: Util.Calc.saved(Language.SemanticCtx.t),
   };
   let init: t;
   [@deriving (show({ with_path: false }), sexp, yojson)]

@@ -105,6 +105,7 @@ let suites =
     @ Test_LocalReformat.tests
     @ Test_MatchExp.tests
     @ [Test_ProofHacks.tests]
+    @ [Test_AlgebraCheck.tests]
     @ Test_RefractorSerialization.tests
     @ [
       Test_TableCore.tests,

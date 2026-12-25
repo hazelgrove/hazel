@@ -1,87 +1,197 @@
 open Util;
 open Language;
-open Js_of_ocaml;
+open OptUtil.Syntax;
 
-let name_other = (): (Exp.t => string) => {
-  let names: ref(list((Exp.t, string))) = ref([]);
-  (exp: Exp.t) => (
-    {
-      switch (ListUtil.assoc_opt_by(Equality.semantic.exp, exp, names^)) {
-      | Some(name) => name
-      | None =>
-        let new_name =
-          "unknown_" ++ string_of_int(Hashtbl.hash(exp) mod 100000);
-        names := [(exp, new_name)] @ names^;
-        new_name;
-      };
-    }: string
-    // If we don't know how to print the expression, we can use a hash to create a unique string
-    // Modulo keeps it short
+let has_hole = (e: Exp.t): bool => {
+  let found = ref(false);
+  let _ =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (Exp.term_of(e)) {
+          | EmptyHole
+          | MultiHole(_)
+          | Invalid(_) =>
+            found := true;
+            e;
+          /* Any other form has a hole only if one of its parts has, and
+             `continue` looks into them all. */
+          | _ => continue(e)
+          },
+      ~f_pat=
+        (continue, p) =>
+          switch (Pat.term_of(p)) {
+          | EmptyHole
+          | MultiHole(_)
+          | Invalid(_) =>
+            found := true;
+            p;
+          /* As for expressions. */
+          | _ => continue(p)
+          },
+      e,
+    );
+  found^;
+};
+
+/* The type of an expression by itself, before it meets the type its context
+   expects. */
+let typ_of = (info_map: Statics.Map.t, e: Exp.t): option(Typ.t) => {
+  let+ info = Statics.Map.lookup_exp(Exp.rep_id(e), info_map);
+  Typ.normalize(info.ctx, info.elab_syn_ty);
+};
+
+/* Drops the ascriptions that do nothing, as the two sides of a rewrite were
+   elaborated apart. The others can fail, so they stay. */
+let rec strip_idle_ascriptions = (info_map: Statics.Map.t, e: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (Exp.term_of(e)) {
+        | Asc(e', ty) =>
+          switch (typ_of(info_map, e')) {
+          | Some(ty')
+              when !Typ.contains_unknown(ty') && Typ.fast_equal(ty, ty') =>
+            strip_idle_ascriptions(info_map, e')
+          | Some(_)
+          | None => continue(e)
+          }
+        /* Any other form is kept, with the ascriptions in it stripped. */
+        | _ => continue(e)
+        },
+    e,
   );
+
+/* Numbers the operands, so that equal ones get the same number. */
+let numbering = (): (Exp.t => int) => {
+  let seen = ref([]);
+  e =>
+    switch (ListUtil.assoc_opt_by(Equality.semantic.exp, e, seen^)) {
+    | Some(n) => n
+    | None =>
+      let n = List.length(seen^);
+      seen := [(e, n), ...seen^];
+      n;
+    };
 };
 
-let rec print_exp_for_algebrite = (~name_other, exp: Exp.t): string =>
-  switch (exp.term) {
-  | Atom(Int(value)) => Bigint.to_string(value)
-  | Atom(Nat(value)) => Bigint.to_string(value)
-  | Atom(Float(value)) => string_of_float(value)
-  | Atom(Bool(value)) => string_of_bool(value)
-  // We have to manually map ** (power) to ^ in Algebrite.
-  | BinOp(Int(Power), exp_left, exp_right) =>
-    "("
-    ++ print_exp_for_algebrite(~name_other, exp_left)
-    ++ " ^ "
-    ++ print_exp_for_algebrite(~name_other, exp_right)
-    ++ ")"
-  // The other operators should work fine as-is.
-  | BinOp(op, exp_left, exp_right) =>
-    "("
-    ++ print_exp_for_algebrite(~name_other, exp_left)
-    ++ " "
-    ++ FormId.bin_op_to_string(op)
-    ++ " "
-    ++ print_exp_for_algebrite(~name_other, exp_right)
-    ++ ")"
-  | UnOp(Int(Minus), exp) =>
-    "(" ++ "-" ++ print_exp_for_algebrite(~name_other, exp) ++ ")"
-  | Parens(exp) => "(" ++ print_exp_for_algebrite(~name_other, exp) ++ ")"
-  | Var(value) => value
-  // TODO: think harder about weird corner cases where we'd want to ensure the types in Cast are valid
-  | Asc(exp, _) => print_exp_for_algebrite(~name_other, exp)
-  | _ => name_other(exp)
-  };
+type side = {
+  polynomial: Polynomial.t,
+  /* The operands that may have no value. They are all evaluated, also where
+     they cancel out: `0 * f(x)` has a value only if `f(x)` has one. */
+  partial: Int.Set.t,
+};
 
-let checkEquality = (expr1, expr2): bool => {
-  let algebrite = Js.Unsafe.global##.Algebrite;
-  let diffExpr = sprintf("simplify((%s)-(%s))", expr1, expr2);
-  let algebrite_result = algebrite##run(Js.string(diffExpr));
-  switch (Js.to_string(algebrite_result)) {
-  | "0" => true
-  | _ => false
+/* `is_value(e, x)` is whether the variable `x`, at its occurrence `e`, stands
+   for a value. */
+let read_side =
+    (
+      ~info_map: Statics.Map.t,
+      ~cls: Atom.cls,
+      ~is_value: (Exp.t, Var.t) => bool,
+      ~number: Exp.t => int,
+      e: Exp.t,
+    )
+    : option(side) => {
+  let partial = ref(Int.Set.empty);
+  let is_number = (e: Exp.t): bool =>
+    typ_of(info_map, e)
+    |> Option.exists(~f=ty =>
+         switch (Typ.term_of(ty)) {
+         | Atom(cls') => Atom.equal_cls(cls, cls')
+         /* Whatever the form, it is not the type asked for. */
+         | _ => false
+         }
+       );
+  let opaque = (e: Exp.t): option(Polynomial.t) =>
+    if (has_hole(e)) {
+      None;
+    } else {
+      let n = number(strip_idle_ascriptions(info_map, e));
+      partial := Set.add(partial^, n);
+      Some(Polynomial.unknown(n));
+    };
+  let rec read = (e: Exp.t): option(Polynomial.t) =>
+    if (!is_number(e)) {
+      None;
+    } else {
+      switch (Exp.term_of(e)) {
+      | Atom(Int(n) | Nat(n)) => Some(Polynomial.const(n))
+      | Atom(SInt(n)) => Some(Polynomial.const(Bigint.of_int(n)))
+      | Var(x) when is_value(e, x) => Some(Polynomial.unknown(number(e)))
+      | Parens(e)
+      | Projector(_, e) => read(e)
+      | Asc(e, _) when is_number(e) => read(e)
+      | UnOp(Int(Minus) | SInt(Minus), e) =>
+        let+ p = read(e);
+        Polynomial.neg(p);
+      | BinOp(Int(Plus) | SInt(Plus) | Nat(Plus), a, b) =>
+        let* p = read(a);
+        let+ q = read(b);
+        Polynomial.add(p, q);
+      | BinOp(Int(Minus) | SInt(Minus), a, b) =>
+        let* p = read(a);
+        let+ q = read(b);
+        Polynomial.sub(p, q);
+      | BinOp(Int(Times) | SInt(Times) | Nat(Times), a, b) =>
+        let* p = read(a);
+        let* q = read(b);
+        Polynomial.mul(p, q);
+      | BinOp(Int(Power) | SInt(Power) | Nat(Power), a, b) =>
+        let* p = read(a);
+        let* q = read(b);
+        switch (Polynomial.to_const(q)) {
+        | Some(n) when Bigint.(n >= zero) => Polynomial.pow(p, n)
+        /* Not a polynomial, or always a failure. */
+        | Some(_)
+        | None => opaque(e)
+        };
+      /* Sound for any form, also one added later: an opaque operand is equal
+         only to itself, and may have no value. */
+      | _ => opaque(e)
+      };
+    };
+  let+ polynomial = read(e);
+  {
+    polynomial,
+    partial: partial^,
   };
 };
 
-// underscores indicate unused arguments
-let check_rewrite = (from_: Exp.t, to_: Exp.t): bool => {
-  // TODO maybe type-check a bit here so that we don't have to handle
-  // differing types on the Algebrite side
-  // Or maybe the stepper itself will guarantee _from and _to always have the same type
-  // perhaps some Cast
-
-  // TODO return Some(bool) instead of bool in case we encounter a case we can't handle?
-  let name_other = name_other();
-  let from_ = DHExp.strip_ascriptions(from_);
-  let to_ = DHExp.strip_ascriptions(to_);
-  let left_str = print_exp_for_algebrite(~name_other, from_);
-  let right_str = print_exp_for_algebrite(~name_other, to_);
-  print_endline("Checking rewrite:");
-  print_endline("From: " ++ left_str);
-  print_endline("To:   " ++ right_str);
-  print_endline("e1: " ++ Exp.show(from_));
-  print_endline("e2: " ++ Exp.show(to_));
-  if (String.equal(left_str, "Unknown") || String.equal(right_str, "Unknown")) {
-    false;
-  } else {
-    checkEquality(left_str, right_str);
+let check_rewrite =
+    (~ctx: SemanticCtx.t, ~goal: Exp.t, ~from_: Exp.t, ~to_: Exp.t): bool => {
+  let statics = (ctx, e) => Statics.mk(CoreSettings.on, ctx, e) |> fst;
+  let goal_ctx = SemanticCtx.get_ctx(ctx);
+  let accepted = {
+    /* The scope `from_` is in, where `to_` will be too. */
+    let* scope =
+      Statics.Map.ctx_of(Exp.rep_id(from_), statics(goal_ctx, goal));
+    /* A variable bound inside the goal, by a `fun` say, need not stand for a
+       value: evaluation goes on past an argument that failed. */
+    let is_value = (info_map, e, x) => {
+      let binder = ctx =>
+        Ctx.lookup_var(ctx, x) |> Option.map(~f=(v: Ctx.var_entry) => v.id);
+      let binder_here =
+        Statics.Map.ctx_of(Exp.rep_id(e), info_map)
+        |> Option.bind(~f=binder);
+      Option.is_some(binder_here)
+      && Option.equal(Id.equal, binder_here, binder(goal_ctx));
+    };
+    let number = numbering();
+    let read = (cls, e) => {
+      /* The body of a function unrolled twice has the same ids twice. */
+      let e = Exp.replace_all_ids(e);
+      let info_map = statics(scope, e);
+      read_side(~info_map, ~cls, ~is_value=is_value(info_map), ~number, e);
+    };
+    List.find_map([Int, SInt, Nat]: list(Atom.cls), ~f=cls =>
+      Option.both(read(cls, from_), read(cls, to_))
+    );
+  };
+  switch (accepted) {
+  | Some((from_, to_)) =>
+    Polynomial.equal(from_.polynomial, to_.polynomial)
+    && Set.equal(from_.partial, to_.partial)
+  | None => false
   };
 };
