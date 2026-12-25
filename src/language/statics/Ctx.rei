@@ -111,7 +111,6 @@ let add_ctrs_with_params:
 let retype:
   (t, ~init: 'acc, ~f: ('acc, entry) => ('acc, option(TermBase.typ_t))) => t;
 let set_use_mode: (t, option(Operators.mode)) => t;
-let subtract_prefix: (t, t) => option(t);
 let added_bindings: (t, t) => t;
 let filter_shadowed: t => t;
 let filter_stepper_filter_variables: t => t;

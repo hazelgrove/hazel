@@ -657,19 +657,13 @@ let retype = (ctx: t, ~init: 'acc, ~f): t => {
   };
 };
 
-/* The newest COUNT entries of ctx alone. */
-let newest = (ctx: t, count: int): t =>
-  of_entries(~use_mode=ctx.use_mode, List.take(ctx.entries, count));
-
-let subtract_prefix = (ctx: t, prefix_ctx: t): option(t) => {
-  // NOTE: does not check that the prefix is an actual prefix
-  let count = ctx.size - prefix_ctx.size;
-  count < 0 ? None : Some(newest(ctx, count));
-};
-
-/* Precondition: ctx_after is ctx_before plus some new bindings */
+/* What ctx_after has in front of ctx_before. Only the sizes are looked at: that it
+   extends ctx_before is for the caller to know. */
 let added_bindings = (ctx_after: t, ctx_before: t): t =>
-  newest(ctx_after, ctx_after.size - ctx_before.size);
+  of_entries(
+    ~use_mode=ctx_after.use_mode,
+    List.take(ctx_after.entries, ctx_after.size - ctx_before.size),
+  );
 
 /* Removes shadowed variables from the context. A type variable is shadowed
    by a later one with the same written name, renamed apart or not. */
