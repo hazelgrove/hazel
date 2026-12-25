@@ -3236,7 +3236,7 @@ let negative_pat =
       c,
     );
   switch (c, digits_of(text)) {
-  | (Int(_) | Float(_), Some(digits)) =>
+  | (Int(_) | SInt(_) | Float(_), Some(digits)) =>
     let (minus_id, digits_id) =
       switch (PadIds.pad_ids(2, ann.ids)) {
       | [minus_id, digits_id, ..._] => (minus_id, digits_id)
@@ -3265,8 +3265,8 @@ let negative_pat =
         ])
       },
     );
-  | (Int(_) | Float(_), None)
-  | (Bool(_) | String(_) | SInt(_) | Nat(_), _) => None
+  | (Int(_) | SInt(_) | Float(_), None)
+  | (Bool(_) | String(_) | Nat(_), _) => None
   };
 };
 
@@ -4145,7 +4145,9 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
       /* The operand in `- - 0` is a 0 that only its spelling gives a minus.
          Bare, it would read as one literal with the hole's. */
       | (AutoFormat, Some("-"), [Pat({ term: Atom(Int(n)), annotation })])
-          when Bigint.(n == zero) => (
+          when
+            Bigint.(n == zero)
+            && Option.is_none(negative_pat(~settings, annotation, Int(n))) => (
           {
             ...settings,
             use_literal_lexemes: true,

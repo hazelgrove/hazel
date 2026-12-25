@@ -550,6 +550,38 @@ let tests = (
         };
         check_pat(Pat.int(-5), Typ.int(), "fun -5:Int -> 1");
         check_pat(Pat.float(-0.0), Typ.float(), "fun -0.0:Float -> 1");
+        /* Negative SInt patterns split into UnaryMinus + digits like Int/Float */
+        let sint_seg =
+          ExpToSegment.exp_to_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline=true),
+            Exp.fn(Pat.sint(-5), Exp.int(1), None, None),
+          );
+        let pat_tokens =
+          switch (sint_seg) {
+          | [Tile({ children: [pat_seg], _ }), ..._] =>
+            List.filter_map(pat_seg, ~f=p =>
+              switch (p) {
+              | Piece.Tile(t) => Some(Tile.label(t))
+              | _ => None
+              }
+            )
+          | _ => []
+          };
+        check(
+          list(list(string)),
+          "Pat.sint(-5) splits minus and digits",
+          [["-"], ["5"]],
+          pat_tokens,
+        );
+        /* Editable mode keeps the original zero spelling in `- - 00` */
+        let dbl_zero =
+          print_seg(
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              Test_Evaluator_Prelude.parse_exp("fun - - 00 -> 1"),
+            ),
+          );
+        check(string, "keeps -00 spelling", "fun - -00 -> 1", dbl_zero);
       },
     ),
     test_case(
