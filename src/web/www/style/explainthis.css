@@ -220,3 +220,11 @@
 .highlight-code-f {
   fill: var(--text-doc-6);
 }
+
+.highlight-g {
+  background-color: var(--surface-highlight-g);
+}
+
+.highlight-code-g {
+  fill: var(--text-doc-7);
+}

@@ -539,18 +539,18 @@ let a_partial_theme_yields_nothing = () => {
    */
 let theme_css_rel = "src/web/www/style/theme-generated.css";
 
-let theme_css_path = () =>
+let source_path = rel =>
   switch (
     List.find(
       ~f=Stdlib.Sys.file_exists,
       List.map(
-        ~f=p => p ++ theme_css_rel,
+        ~f=p => p ++ rel,
         ["", "../", "../../", "../../../", "../../../../"],
       ),
     )
   ) {
   | Some(p) => p
-  | None => failwith("cannot find " ++ theme_css_rel)
+  | None => failwith("cannot find " ++ rel)
   };
 
 let render_theme_css = (): string => {
@@ -591,7 +591,7 @@ let render_theme_css = (): string => {
 };
 
 let theme_css_is_current = () => {
-  let path = theme_css_path();
+  let path = source_path(theme_css_rel);
   let wanted = render_theme_css();
   if (Option.is_some(Stdlib.Sys.getenv_opt("UPDATE_CSS_DEFAULTS"))) {
     let path = to_rewrite(~rel=theme_css_rel, path);
@@ -626,6 +626,47 @@ let theme_css_is_current = () => {
   };
 };
 
+/* ExplainThis colors its links with the classes named after
+   ColorSteps.child_colors, so a step without its rules, or whose variable no
+   theme field writes, is a link that silently gets no color. */
+let every_highlight_step_is_styled = () => {
+  let css =
+    In_channel.read_all(source_path("src/web/www/style/explainthis.css"));
+  let is_styled = ((cls, property)) => {
+    let rule =
+      Str.regexp(
+        Printf.sprintf(
+          "\\.%s[ \n]*{[ \n]*%s: var(--\\([a-z0-9-]+\\))",
+          cls,
+          property,
+        ),
+      );
+    switch (Str.search_forward(rule, css, 0)) {
+    | _ =>
+      List.mem(
+        CC.all_targets,
+        Str.matched_group(1, css),
+        ~equal=String.equal,
+      )
+    | exception Stdlib.Not_found => false
+    };
+  };
+  check(
+    list(string),
+    "every highlight step has a themed rule",
+    [],
+    Web.ColorSteps.child_colors
+    |> List.concat_map(~f=c =>
+         [
+           ("highlight-" ++ c, "background-color"),
+           ("highlight-code-" ++ c, "fill"),
+         ]
+       )
+    |> List.filter(~f=rule => !is_styled(rule))
+    |> List.map(~f=fst),
+  );
+};
+
 let tests = [
   (
     "ColorConfiguration",
@@ -653,6 +694,11 @@ let tests = [
       test_case("every value is valid CSS", `Slow, every_value_is_css),
       test_case("scheme flags read once", `Quick, flags_are_read_once),
       test_case("fan-out table is well formed", `Quick, table_is_well_formed),
+      test_case(
+        "every highlight step is styled",
+        `Quick,
+        every_highlight_step_is_styled,
+      ),
       test_case(
         "a partial theme yields nothing",
         `Slow,

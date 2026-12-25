@@ -55,7 +55,10 @@ seed ... (
   `doc-3` = color_rotate(seed.`doc-1`, -240.),
   `doc-4` = color_rotate(seed.`doc-1`, -60.),
   `doc-5` = color_rotate(seed.`doc-1`, -180.),
-  `doc-6` = color_rotate(seed.`doc-1`, -300.)
+  `doc-6` = color_rotate(seed.`doc-1`, -300.),
+  # halfway between two of those six, the pair that stays furthest from #
+  # the rest under simulated colour blindness #
+  `doc-7` = color_rotate(seed.`doc-1`, -210.)
 )) in
 
 let theme_of(p : ColorPalette, role : ColorOverrides): ColorScheme = ^^fold(let bg_l = color_lightness(p.`surface-1`) in

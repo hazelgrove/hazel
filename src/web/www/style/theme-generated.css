@@ -19,7 +19,7 @@
    The first property is no color but a digest of the ones below. A cached
    theme from beside another digest is out of date. */
 :root {
-  --hazel-theme-table: a1c3c27a1d943bc1103fabfb9c559430;
+  --hazel-theme-table: 33aa499d8e5c08d804483b7552effe06;
   --CREASE: color-mix(in oklch, oklch(0% 0 0) 40%, transparent);
   --ERRHOLE: oklch(96% 0.02 47);
   --SHADOW: color-mix(in oklch, oklch(50% 0.1 90) 33%, transparent);
@@ -199,6 +199,7 @@
   --surface-highlight-d: oklch(95% 0.07 300);
   --surface-highlight-e: oklch(95% 0.07 180);
   --surface-highlight-f: oklch(95% 0.07 60);
+  --surface-highlight-g: oklch(95% 0.07 150);
   --surface-highlight-soft: oklch(95% 0.05 90);
   --surface-highlight-strong: oklch(88% 0.2 95);
   --surface-info: oklch(45% 0.05 120);
@@ -231,6 +232,7 @@
   --text-doc-4: oklch(95% 0.07 300);
   --text-doc-5: oklch(95% 0.07 180);
   --text-doc-6: oklch(95% 0.07 60);
+  --text-doc-7: oklch(95% 0.07 150);
   --text-error: oklch(60% 0.3 30);
   --text-error-strong: oklch(40% 0.3 30);
   --text-faint: oklch(85% 0.07 90);
