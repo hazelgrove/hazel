@@ -734,3 +734,16 @@ let rec moduleexp_elab = (expanded_elab: Exp.t): Exp.t => {
   | ModuleExp(_) => expanded_elab
   };
 };
+
+/* Whether e, an expression of a tuple type, is a module: one written out, or
+   its name, which is capitalized (N or M.N) and parsed as a constructor. */
+let rec names_module = (e: Exp.t): bool =>
+  switch (e.term) {
+  | Parens(e) => names_module(e)
+  | Module(_)
+  | Constructor(_) => true
+  | Dot(_, { term: Label(name), _ }) =>
+    String.length(name) > 0 && Char.is_uppercase(name.[0])
+  /* Of any other form, its type alone does not say that it is a module. */
+  | _ => false
+  };

@@ -492,8 +492,264 @@ let all_mode_tests = [
   ),
 ];
 
+/* What the cell samples with probe_all on (CachedStatics.targets) */
+let probe_all_settings = probe_all => {
+  let base = Web.Settings.Model.init;
+  {
+    ...base,
+    core: {
+      ...base.core,
+      probe_all,
+    },
+  };
+};
+
+let calculate_cell =
+    (~probe_all=true, ~is_edited, ~statics_mode=Web.StaticsMode.Normal, cell) =>
+  Web.CellEditor.Update.calculate(
+    ~settings=probe_all_settings(probe_all).core,
+    ~is_edited,
+    ~statics_mode,
+    ~queue_worker=None,
+    ~stitch=Fn.id,
+    cell,
+  );
+
+let cell_of = (input: string): Web.CellEditor.Model.t =>
+  Test_Indication.(mk(input) |> perform(Zipper.init()))
+  |> Editor.Model.mk(~root=Exp)
+  |> Web.CellEditor.Model.mk;
+
+let targets_of = (cell: Web.CellEditor.Model.t): Sample.targets =>
+  cell.editor.statics.targets;
+
+let fresh_targets = (~probe_all, cell: Web.CellEditor.Model.t): Sample.targets =>
+  CachedStatics.init(
+    ~settings=probe_all_settings(probe_all).core,
+    ~is_dynamic_term=false,
+    ~stitch=Fn.id,
+    ~root=Exp,
+    cell.editor.editor.state.zipper,
+  ).
+    targets;
+
+let check_targets = (name, expected, actual) =>
+  check(
+    bool,
+    name,
+    true,
+    Id.Map.equal(Sample.equal_capture_spec, expected, actual),
+  );
+
+let perform_cell = (~probe_all=true, a: Action.t, cell) =>
+  Web.CellEditor.Update.update(
+    ~settings=probe_all_settings(probe_all),
+    MainEditor(Perform(a)),
+    cell,
+  ).
+    model;
+
+/* INPUT analyzed, then KEYS typed before the pause that statics waits for */
+let typed_and_waiting = (~probe_all=true, input: string, keys: list(string)) => {
+  let loaded = cell_of(input) |> calculate_cell(~probe_all, ~is_edited=true);
+  let waiting =
+    List.fold(keys, ~init=loaded, ~f=(cell, key) =>
+      cell
+      |> perform_cell(~probe_all, Insert(key))
+      |> calculate_cell(~probe_all, ~is_edited=true, ~statics_mode=Defer)
+    );
+  (loaded, waiting);
+};
+
+/* ⌘E on a term typed since statics last ran: statics catches up first, or
+   nothing is known of the term and no probe is placed. A caret move still
+   waits. */
+let probe_on_new_term = (~probe_all, ()) => {
+  let (_, waiting) =
+    typed_and_waiting(~probe_all, "let x = 1 in x¦", ["+", "3"]);
+  let step = (a, cell) =>
+    cell
+    |> perform_cell(~probe_all, a)
+    |> calculate_cell(
+         ~probe_all,
+         ~is_edited=Action.is_edit(a),
+         ~statics_mode=Defer,
+       );
+  let moved =
+    waiting
+    |> step(Move(Local(Left, ByChar)))
+    |> step(Move(Local(Right, ByChar)));
+  check(
+    bool,
+    "a caret move does not run statics",
+    true,
+    phys_equal(
+      waiting.editor.statics.info_map,
+      moved.editor.statics.info_map,
+    ),
+  );
+  let probed = step(Probe(ToggleManual), moved);
+  check(
+    int,
+    "a probe was placed",
+    1,
+    List.length(probed.editor.editor.state.zipper.refractors.manuals),
+  );
+};
+
+/* What the context menu shows */
+let menu_text = (cell: Web.CellEditor.Model.t): string => {
+  let { editor, statics, context_menu, _ }: Web.CodeWithStatics.Model.t =
+    cell.editor;
+  Web.ContextMenu.view(
+    ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+    ~inject_menu=_ => Virtual_dom.Vdom.Effect.Ignore,
+    ~syntax=editor.syntax,
+    ~info_map=statics.info_map,
+    ~elaborated=statics.elaborated,
+    ~font_metrics=Web.FontMetrics.init,
+    ~model=context_menu,
+    editor.state.zipper,
+  )
+  |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+  |> Virtual_dom_test_helpers.Node_helpers.inner_text;
+};
+
+/* The right click toggles the menu. Opened on a term typed since statics
+   last ran, it offers what it would after the pause. */
+let menu_on_new_term = (~probe_all, ()) => {
+  let (_, waiting) =
+    typed_and_waiting(~probe_all, "let x = 1 in x¦", ["+", "3"]);
+  let toggle = cell =>
+    Web.CellEditor.Update.update(
+      ~settings=probe_all_settings(probe_all),
+      MainEditor(ContextMenu(Toggle)),
+      cell,
+    ).
+      model;
+  let after_pause =
+    waiting
+    |> calculate_cell(~probe_all, ~is_edited=false, ~statics_mode=Force)
+    |> toggle
+    |> menu_text;
+  check(
+    bool,
+    "there is a probe to add",
+    true,
+    String.is_substring(after_pause, ~substring="Add probe"),
+  );
+  let opened = toggle(waiting);
+  check(string, "the same within it", after_pause, menu_text(opened));
+  let closed = toggle(opened);
+  check(
+    bool,
+    "toggled again, closed",
+    false,
+    Web.CodeWithStatics.Model.context_menu_is_open(closed.editor),
+  );
+};
+
+let pause_tests = [
+  test_case(
+    "a probe on a term typed before the pause",
+    `Quick,
+    probe_on_new_term(~probe_all=false),
+  ),
+  test_case(
+    "the same with probe_all on",
+    `Quick,
+    probe_on_new_term(~probe_all=true),
+  ),
+  test_case(
+    "the context menu on a term typed before the pause",
+    `Quick,
+    menu_on_new_term(~probe_all=false),
+  ),
+  test_case(
+    "the same menu with probe_all on",
+    `Quick,
+    menu_on_new_term(~probe_all=true),
+  ),
+];
+
+let probe_all_tests = [
+  test_case(
+    "new code is a target after the pause in typing",
+    `Quick,
+    () => {
+      let (loaded, waiting) =
+        typed_and_waiting("let x = 1 in x¦", ["+", "3"]);
+      check_targets(
+        "the same while statics waits",
+        targets_of(loaded),
+        targets_of(waiting),
+      );
+      let refreshed =
+        calculate_cell(~is_edited=false, ~statics_mode=Force, waiting);
+      check(
+        bool,
+        "more after the pause",
+        true,
+        Id.Map.length(targets_of(refreshed))
+        > Id.Map.length(targets_of(loaded)),
+      );
+      check_targets(
+        "all of the new program",
+        fresh_targets(~probe_all=true, refreshed),
+        targets_of(refreshed),
+      );
+    },
+  ),
+  test_case(
+    "a probe placed before the pause does not wait for it",
+    `Quick,
+    () => {
+      let (_, waiting) = typed_and_waiting("let x = 1¦ in x", ["2"]);
+      let probed =
+        waiting
+        |> perform_cell(Probe(ToggleManual))
+        |> calculate_cell(~is_edited=true, ~statics_mode=Defer);
+      check(
+        int,
+        "a probe was placed",
+        1,
+        Id.Map.length(probed.editor.statics.probe_ids),
+      );
+      check(
+        bool,
+        "statics ran for it",
+        false,
+        phys_equal(
+          waiting.editor.statics.info_map,
+          probed.editor.statics.info_map,
+        ),
+      );
+    },
+  ),
+  test_case(
+    "switching probe_all changes the targets without an edit",
+    `Quick,
+    () => {
+      let off =
+        cell_of("let x = 1 in x + 2¦")
+        |> calculate_cell(~probe_all=false, ~is_edited=true);
+      check(int, "none when off", 0, Id.Map.length(targets_of(off)));
+      let on = calculate_cell(~is_edited=false, off);
+      check_targets(
+        "every term when on",
+        fresh_targets(~probe_all=true, on),
+        targets_of(on),
+      );
+      let off = calculate_cell(~probe_all=false, ~is_edited=false, on);
+      check(int, "none when off again", 0, Id.Map.length(targets_of(off)));
+    },
+  ),
+];
+
 let tests = [
   ("Autoprobe.All", all_mode_tests),
+  ("Autoprobe.ProbeAll", probe_all_tests),
+  ("Autoprobe.Pause", pause_tests),
   ("Autoprobe.BasicLet", basic_let_tests),
   ("Autoprobe.ParamAnchor", param_anchor_tests),
   ("Autoprobe.StepInto", step_into_tests),

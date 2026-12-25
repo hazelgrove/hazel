@@ -1126,7 +1126,7 @@ and uexp_to_info_map_core =
         switch (Typ.is_ana_atom(ana)) {
         | Some(_) as ana_cls => Operators.replace_un_op_cls(op, ana_cls, None)
         | None =>
-          let (peek, _, _) = go(~ana=syn, e, m);
+          let (peek, _, _) = go(~ana=syn, ~only_type=true, e, Map.empty);
           Operators.replace_un_op_cls(
             op,
             None,
@@ -1475,18 +1475,33 @@ and uexp_to_info_map_core =
         m,
       )
     | BuiltinFun(string) =>
-      let (syn_b, marks_b) =
-        switch (Ctx.lookup_var(Builtins.ctx_init(None), string)) {
-        | None => (SynTy.unknown_internal(), [Mark.Free(string)])
-        | Some(var) => (var.typ, [])
-        };
-      add(
-        ~elab_term=BuiltinFun(string) |> rewrap,
-        ~elab_syn_ty=syn_b,
-        ~marks=marks_b,
-        ~co_ctx=CoCtx.empty,
-        m,
-      );
+      /* Only the names in Builtins.forms_init have an OCaml implementation
+         that Transition can apply. Builtins.ctx_init also types the builtins
+         written in Hazel and the constants, which are no BuiltinFun. */
+      let fn_entry =
+        VarMap.contains(Builtins.forms_init, string)
+          ? Ctx.lookup_var(Builtins.ctx_init(None), string) : None;
+      switch (fn_entry) {
+      | Some(var) =>
+        add(
+          ~elab_term=BuiltinFun(string) |> rewrap,
+          ~elab_syn_ty=var.typ,
+          ~marks=[],
+          ~co_ctx=CoCtx.empty,
+          m,
+        )
+      | None =>
+        /* Transition raises InvalidBuiltin on any other name. Invalid is
+           Indet there and synthesizes the same Unknown(Internal). Not Var,
+           which would resolve against an enclosing binding of that name. */
+        add(
+          ~elab_term=Invalid(string) |> rewrap,
+          ~elab_syn_ty=SynTy.unknown_internal(),
+          ~marks=[Mark.Free(string)],
+          ~co_ctx=CoCtx.empty,
+          m,
+        )
+      };
 
     | Dot(e1, l) =>
       let (info_e1, e1_elab, m) = go(~ana=syn, e1, m);
@@ -1515,13 +1530,15 @@ and uexp_to_info_map_core =
         | _ => []
         };
       let ty = whnf_dot(info_e1.elab_syn_ty);
+      let holder: Mark.label_holder =
+        ModuleHelpers.names_module(e1) ? Module : Tuple;
       /* The field's type, or why the label names no field */
       let field = (ts): (option(Typ.t), list(Mark.t)) =>
         switch (l.term) {
         | Label(name) =>
           switch (Typ.project_type(ts, name)) {
           | Some(typ) => (Some(typ), [])
-          | None => (None, [LabelNotFound(name, labels_of(ts))])
+          | None => (None, [LabelNotFound(holder, name, labels_of(ts))])
           }
         | Invalid(_)
         | EmptyHole
@@ -3929,28 +3946,24 @@ and upat_to_info_map =
          the element type used to analyze both the head and tail in pass two. */
       let (hd_first, _, _) as first =
         go(~only_type=true, ~ctx, ~ana=inner_ty, hd, m);
-      let refined_inner =
+      let refined =
         refine_lists
           ? Typ.meet(ctx, inner_ty, hd_first.ty)
             |> Option.value(~default=inner_ty)
           : inner_ty;
+      let refines = !Typ.is_more_precise(ctx, inner_ty, refined);
+      let refined_inner = refines ? refined : inner_ty;
       /* Second pass: re-analyze with the refined element type so that
          pattern-variable bindings (e.g. `x` in `0 :: x` giving `x : [Int]`)
          pick up the refined type in their context. Mirrors the re-analysis
          performed for `Let` patterns once the def's type is known. As in a
-         list literal, the first pass can stand in for it only under only_type. */
-      let refines = !Typ.is_more_precise(ctx, inner_ty, refined_inner);
+         list literal, the first pass can stand in for it only under only_type,
+         and both head and tail take `inner_ty` itself if nothing was
+         refined. */
       let cast_variables = cast_variables || refines;
       let (hd, hd_elab, m) =
         only_type && !refines
-          ? first
-          : go(
-              ~ctx,
-              ~ana=refines ? refined_inner : inner_ty,
-              ~cast_variables,
-              hd,
-              m,
-            );
+          ? first : go(~ctx, ~ana=refined_inner, ~cast_variables, hd, m);
       let refined_tail = List(refined_inner) |> Typ.fresh;
       let (tl, tl_elab, m) =
         go(~ctx=hd.ctx, ~ana=refined_tail, ~cast_variables, tl, m);

@@ -3,17 +3,24 @@
  * queries over statics/syntax; ProbePerform applies them. */
 open Language;
 
-/* A labeled entry of a tuple is no term, so it is never evaluated: at its `=`,
- * a probe is on its value. Any other id is itself. */
-let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t =>
-  switch (
-    Statics.Map.lookup(id, info_map)
-    |> Option.bind(~f=Info.any_of)
-    |> Option.bind(~f=Any.value_at_eq(id))
-  ) {
+/* A labeled entry of a tuple is no term, so it is never evaluated: at its `=`
+ * or its label, a probe is on its value. Any other id is itself. */
+let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t => {
+  let value =
+    switch (Statics.Map.lookup(id, info_map)) {
+    | Some(InfoLabel(_)) =>
+      Statics.Map.parent_term_of(info_map, id)
+      |> Option.bind(~f=Any.value_at_label(id))
+    | info =>
+      info
+      |> Option.bind(~f=Info.any_of)
+      |> Option.bind(~f=Any.value_at_eq(id))
+    };
+  switch (value) {
   | Some(value) => entry_to_value(Any.rep_id(value), info_map)
   | None => id
   };
+};
 
 let rec target_subterm_ids =
         (~drill_let=true, id: Id.t, info_map: Statics.Map.t) => {

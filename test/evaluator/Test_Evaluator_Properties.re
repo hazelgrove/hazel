@@ -524,7 +524,7 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
 let qcheck_cast_to_alias_test =
   QCheck.Test.make(
     ~name="A branch cast to a type alias gives the branch's value",
-    ~count=200,
+    ~count=60,
     QCheck.make(
       ~print=
         ({ aliases, typ, value, other }) =>

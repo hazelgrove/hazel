@@ -277,7 +277,9 @@ let annotation_entry_of = (t: t(_)): annotation_entry =>
   IdTag.annotation_entry_of(t.annotation);
 
 /* Pair a structural equality with an in-order annotation trace check so
-   lexeme-only and tile-completion-only edits invalidate caches/reuse. */
+   lexeme-only and tile-completion-only edits invalidate caches/reuse.
+   A term is asked about itself first: the walks below are as long as the
+   term, and the traces build it again. */
 let with_annotation_trace =
     (
       ~trace: 'a => list(annotation_entry),
@@ -286,7 +288,9 @@ let with_annotation_trace =
       b: 'a,
     )
     : bool =>
-  eq(a, b) && List.equal(IdTag.equal_annotation_entry, trace(a), trace(b));
+  phys_equal(a, b)
+  || eq(a, b)
+  && List.equal(IdTag.equal_annotation_entry, trace(a), trace(b));
 
 module FreshGrammar =
   Grammar.Factory({
