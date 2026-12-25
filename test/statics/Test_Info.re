@@ -804,6 +804,28 @@ let binding_tests = [
       );
     },
   ),
+  test_case(
+    "get_binding_site: a module in a type points at its name, not at its annotation",
+    `Quick,
+    () => {
+      let is =
+        infos("module M : { type T = Int } = { type T = Int } in (1 : M.T)");
+      let binder =
+        pat_where(
+          is,
+          fun
+          | Var("M") => true
+          /* Intentional: matches only the name of the module. */
+          | _ => false,
+        );
+      check(
+        option(id),
+        "module name",
+        Some(Info.id_of(binder)),
+        Info.get_binding_site(typ_where(is, is_tyvar("M"))),
+      );
+    },
+  ),
   test_case("get_binding_site: non-binding forms have none", `Quick, () =>
     check(
       option(id),

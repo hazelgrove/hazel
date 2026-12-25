@@ -11,6 +11,8 @@ let collect_pat_type_refs:
   (Ctx.t, Grammar.pat_t(IdTagged.IdTag.t)) => CoCtx.t;
 let mpat_to_pat: MPat.t => Pat.t;
 let single_bound_var: Pat.t => option(Var.t);
+/* The part of a pattern that binds the name, without its annotation. */
+let pat_for_bound_name: (Var.t, Pat.t) => Pat.t;
 let type_exports_alias_type: list((Var.t, Typ.t)) => option(Typ.t);
 let collect_type_exports: (Ctx.t, list(Mod.t)) => list((Var.t, Typ.t));
 let lower: (~ana: Typ.t=?, list(Mod.t)) => lowered;

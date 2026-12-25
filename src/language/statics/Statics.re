@@ -2493,7 +2493,7 @@ and uexp_to_info_map =
               Typ.extend_alias(
                 p_ana_ctx,
                 TyVar.of_written(name),
-                Pat.rep_id(p),
+                Pat.rep_id(ModuleHelpers.pat_for_bound_name(name, p)),
                 exports_ty,
               )
             | None => p_ana_ctx
@@ -2509,7 +2509,7 @@ and uexp_to_info_map =
               Typ.extend_alias(
                 p_ana_ctx,
                 TyVar.of_written(name),
-                Pat.rep_id(p),
+                Pat.rep_id(ModuleHelpers.pat_for_bound_name(name, p)),
                 exports_ty,
               )
             | _ => p_ana_ctx
