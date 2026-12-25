@@ -7,6 +7,10 @@ open Poly;
  * Adjust this value to control when suggestions first appear. */
 let min_prefix_len = 2;
 
+/* Graphemes, not bytes: a single `é` or `日` must not clear a 2-char gate. */
+let is_long_enough = (prefix: string): bool =>
+  Util.Unicode.length(prefix) >= min_prefix_len;
+
 /* Delimiter suggestions come from the completion engine: a witness
    insertion anchored at the token left of the caret is the engine
    recognizing that token, so ghost and quiver share one recognition
@@ -131,7 +135,7 @@ let label_suggestions = (ci: Info.t): option(list(t)) =>
   };
 
 let suggest_general =
-    (~prefix=?, ~witnesses: list(t), ci: Info.t, z: Zipper.t): list(t) => {
+    (~prefix: string, ~witnesses: list(t), ci: Info.t, z: Zipper.t): list(t) => {
   /* NOTE: Sorting ensures that if we have an exact match already,
    * we won't suggest extending it, but straight-up lexical sorting
    * may not be desirable in other ways, for example maybe we want
@@ -145,8 +149,8 @@ let suggest_general =
     @ TyDiForms.suggest_operand(ci)
     |> List.sort(~compare=TyDiSuggestion.compare);
   let ctx_suggestions =
-    TyDiCtx.suggest_variable(~prefix?, ci)
-    @ TyDiCtx.suggest_lookahead_variable(~prefix?, ci)
+    TyDiCtx.suggest_variable(~prefix, ci)
+    @ TyDiCtx.suggest_lookahead_variable(~prefix, ci)
     |> List.sort(~compare=TyDiSuggestion.compare);
   let operators =
     TyDiForms.suggest_operator(ci)
@@ -163,14 +167,6 @@ let suggest_general =
     witnesses @ entry_labels @ ctx_suggestions @ forms @ operators;
   };
 };
-
-/* ~prefix: the caller keeps only suggestions starting with it, so the
- * expensive ones that cannot are not computed. */
-let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) =>
-  switch (label_suggestions(ci)) {
-  | Some(suggestions) => suggestions
-  | None => suggest_general(~prefix?, ~witnesses=suggest_witnesses(z), ci, z)
-  };
 
 /* The selection buffer used by TyDi is currently unstructured; it simply
  * holds an unparsed string, which is parsed via the same mechanism as
@@ -239,32 +235,36 @@ let token_for_buffer = (z: Zipper.t): option(string) =>
 
 let can_offer = (z: Zipper.t): bool => Option.is_some(token_for_buffer(z));
 
+let suggestions = (~ci: option(Info.t), z: Zipper.t): list(t) =>
+  switch (token_for_buffer(z)) {
+  | None => []
+  | Some(prefix) =>
+    let matching_prefix =
+      List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
+        String.is_prefix(content, ~prefix)
+      );
+    switch (Option.bind(ci, ~f=label_suggestions)) {
+    | Some(labels) => is_long_enough(prefix) ? matching_prefix(labels) : []
+    | None =>
+      /* Witness suggestions (FromMissingShards) are expectation-backed and
+       * bypass min_prefix_len. Decide the length rule before scanning the
+       * typing context on 1-char tokens. */
+      let witnesses = matching_prefix(suggest_witnesses(z));
+      switch (ci) {
+      /* witness suggestions need no statics — ci is None on exactly the
+         states they serve (completion consumed the prefix token) */
+      | None => witnesses
+      | Some(ci) =>
+        is_long_enough(prefix) || !List.is_empty(witnesses)
+          ? matching_prefix(suggest_general(~prefix, ~witnesses, ci, z)) : []
+      };
+    };
+  };
+
 /* Populates the suggestion buffer with a type-directed suggestion */
 let set_buffer = (~ci: option(Info.t), z: Zipper.t): option(Zipper.t) => {
   let* tok_to_left = token_for_buffer(z);
-  let matching_prefix = ({ content, _ }: TyDiSuggestion.t) =>
-    String.is_prefix(content, ~prefix=tok_to_left);
-  let label_only = Option.bind(ci, ~f=label_suggestions);
-  /* Witness suggestions (FromMissingShards) are expectation-backed and
-   * bypass min_prefix_len, except at label positions where suggest leaves
-   * witnesses out. Compute them once and decide the length rule once
-   * before scanning the typing context on 1-char tokens. */
-  let witnesses = Option.is_some(label_only) ? [] : suggest_witnesses(z);
-  /* Graphemes, not bytes: a single `é` or `日` must not clear a 2-char gate. */
-  let* _ =
-    Util.Unicode.length(tok_to_left) >= min_prefix_len
-    || List.exists(witnesses, ~f=matching_prefix)
-      ? Some() : None;
-  /* witness suggestions need no statics — ci is None on exactly the
-     states they serve (completion consumed the prefix token) */
-  let suggestions =
-    switch (label_only, ci) {
-    | (Some(suggestions), _) => suggestions
-    | (None, Some(ci)) =>
-      suggest_general(~prefix=tok_to_left, ~witnesses, ci, z)
-    | (None, None) => witnesses
-    };
-  let suggestions = List.filter(suggestions, ~f=matching_prefix);
+  let suggestions = suggestions(~ci, z);
   /* If any suggestion is an exact match for the current token, suppress
    * all suggestions. This check must scan the full list, not just the
    * top suggestion, because exact-match variables and keyword suggestions

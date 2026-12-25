@@ -756,25 +756,19 @@ let ci_sort_tests = (
   ],
 );
 
-/* TyDi.suggest(~prefix) skips qualified entries that cannot start with
-   the typed token. It must not change what set_buffer keeps: the
-   suggestions that start with the token, in order. */
+/* TyDiCtx skips qualified entries that cannot start with ~prefix. It must not
+   change what TyDi keeps: the suggestions that start with it, in order. */
 let prefix_pruning_is_exact = code => {
-  let actions = Test_Editing.mk(code);
-  let z = Test_Editing.perform(Zipper.init(), actions);
-  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
-  let (info_map, _) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  switch (Indicated.ci_for_completion(z, info_map), TyDi.token_to_left(z)) {
+  let (z, ci) = typed_with_ci(code);
+  switch (ci, TyDi.token_to_left(z)) {
   | (Some(ci), Some(tok)) =>
-    let kept = l =>
-      l
-      |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
-           String.is_prefix(content, ~prefix=tok)
-         )
-      |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content);
-    let all = kept(TyDi.suggest(ci, z));
-    check(list(string), code, all, kept(TyDi.suggest(~prefix=tok, ci, z)));
+    let kept = (~prefix=?, ()) =>
+      TyDiCtx.suggest_variable(~prefix?, ci)
+      @ TyDiCtx.suggest_lookahead_variable(~prefix?, ci)
+      |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content)
+      |> List.filter(~f=String.is_prefix(~prefix=tok));
+    let all = kept();
+    check(list(string), code, all, kept(~prefix=tok, ()));
     all;
   | _ => fail("no completion point in " ++ code)
   };
@@ -825,21 +819,12 @@ let prefix_pruning_tests = (
    still show the binder at that type and not at the pattern's `?`, which
    would offer a bare `foo` (a type error after `x +`). */
 let completion_at = (code: string): (list(string), Ctx.t) => {
-  let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(code));
-  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
-  let (info_map, _) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  switch (Indicated.ci_for_completion(z, info_map), TyDi.token_to_left(z)) {
-  | (Some(ci), Some(tok)) => (
-      TyDi.suggest(ci, z)
-      |> List.filter(~f=({ content, _ }: TyDiSuggestion.t) =>
-           String.is_prefix(content, ~prefix=tok)
-         )
-      |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content),
-      Info.ctx_of(ci),
-    )
-  | _ => fail("no completion point in " ++ code)
-  };
+  let (z, ci) = typed_with_ci(code);
+  (
+    TyDi.suggestions(~ci, z)
+    |> List.map(~f=({ content, _ }: TyDiSuggestion.t) => content),
+    Info.ctx_of(Option.value_exn(ci)),
+  );
 };
 
 let recursive_call_test = (~name, ~code) =>
