@@ -67,6 +67,44 @@ class ReadTimes(unittest.TestCase):
         self.assertEqual({n: s for n, (_, s) in steps.items()},
                          {"Ran.cmo": 1.5, "Known.cmo": 7, "Unknown.cmo": None})
 
+    def test_cached_step_is_scaled_with_the_speed_it_was_measured_at(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(f"{root}/default/test")
+            os.makedirs(f"{root}/haz3ltest-shards/r")
+            with open(f"{root}/default/test/M.cmo", "w") as f:
+                f.write("m")
+            open(f"{root}/haz3ltest-shards/r/0.log", "w").close()
+            with open(f"{root}/haz3ltest-shards/r/0.times", "w") as f:
+                f.write("S\tt\t1\n")
+
+            def run_measure(trace_events, rate, out_name):
+                with open(f"{root}/haz3ltest-shards/r/0.perf", "w") as f:
+                    f.write(f"{int(100 * rate)},,instructions:u,1,100.00,,\n")
+                args = argparse.Namespace(build_dir=root, out=f"{root}/{out_name}", head="h",
+                                          history=f"{root}/history/steps.json", github_output=False)
+                with mock.patch.object(tt.subprocess, "run",
+                                       return_value=mock.Mock(stdout="\n".join(trace_events))):
+                    tt.measure(args)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    return tt.limits(argparse.Namespace(numbers=args.out))
+
+            run_event = finish(["./run_node.sh", "-q"], 100)
+            compile_event = finish(["-c"], 50, [f"{root}/default/test/M.cmo"])
+            # 50 s at half speed is 25 reference seconds: passes here and when cached at full speed
+            self.assertEqual(run_measure([compile_event, run_event], tt.REFERENCE_RATE / 2, "slow.json"), 0)
+            self.assertEqual(run_measure([run_event], tt.REFERENCE_RATE, "fast.json"), 0)
+            # 35 s at full speed is over the limit, also when cached at half speed
+            with open(f"{root}/default/test/M.cmo", "w") as f:
+                f.write("m2")
+            self.assertEqual(run_measure([finish(["-c"], 35, [f"{root}/default/test/M.cmo"]), run_event],
+                                         tt.REFERENCE_RATE, "over.json"), 1)
+            self.assertEqual(run_measure([run_event], tt.REFERENCE_RATE / 2, "over-slow.json"), 1)
+            # an old history file with plain seconds does not break a run
+            key = tt.digest(f"{root}/default/test/M.cmo")
+            with open(f"{root}/history/steps.json", "w") as f:
+                json.dump({f"test/M.cmo {key}": 50.0}, f)
+            self.assertEqual(run_measure([run_event], tt.REFERENCE_RATE, "old.json"), 0)
+
     def test_tests_of_the_latest_run(self):
         with tempfile.TemporaryDirectory() as build:
             for when, run, seconds in ((1, "old", 9), (2, "new", 1)):
@@ -84,6 +122,38 @@ class ReadTimes(unittest.TestCase):
             with open(f"{build}/haz3ltest-shards/new/1.perf", "w") as f:
                 f.write("<not supported>,,instructions:u,0,100.00,,\n")
             self.assertIsNone(tt.read_tests(build)[2])
+
+    def test_the_run_in_one_process(self):
+        with tempfile.TemporaryDirectory() as build:
+            os.makedirs(f"{build}/default/test")
+            with open(f"{build}/default/test/junit_tests_quick.times", "w", encoding="utf-8") as f:
+                f.write("S\tt\t2\n")
+            self.assertEqual(tt.read_tests(build), ({"S › t": 2}, 1, None))
+            # the shards of an earlier run are not this one's
+            os.makedirs(f"{build}/haz3ltest-shards/old")
+            with open(f"{build}/haz3ltest-shards/old/0.times", "w", encoding="utf-8") as f:
+                f.write("S\tt\t99\n")
+            os.utime(f.name, (1, 1))
+            self.assertEqual(tt.read_tests(build), ({"S › t": 2}, 1, None))
+
+    def test_measure_when_dune_had_the_result(self):
+        with tempfile.TemporaryDirectory() as root:
+            # left by an earlier run
+            os.makedirs(f"{root}/haz3ltest-shards/old")
+            with open(f"{root}/haz3ltest-shards/old/0.times", "w", encoding="utf-8") as f:
+                f.write("S\tt\t99\n")
+            args = argparse.Namespace(build_dir=root, out=f"{root}/out.json", head="h",
+                                      history=f"{root}/history/steps.json", github_output=False)
+            out = io.StringIO()
+            with mock.patch.object(tt.subprocess, "run", return_value=mock.Mock(stdout="")), \
+                    contextlib.redirect_stdout(out):
+                tt.measure(args)
+            self.assertIn("did not run here", out.getvalue())
+            with open(args.out) as f:
+                run = json.load(f)["run"]
+            self.assertEqual((run["secs"], run["passed"], run["tests"]), (None, False, {}))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(tt.limits(argparse.Namespace(numbers=args.out)), 0)
 
     def test_module_names(self):
         for step in ("test/.haz3ltest.eobjs/jsoo/dune__exe__Test_Editing.cmo.js",
@@ -216,7 +286,21 @@ class Compare(unittest.TestCase):
         text = tt.summary(head, base, [tt.compare_numbers(base, head)[-1]], [base])
         self.assertIn("| Running the quick tests | 102.0 | 100.0 | +2.0% | +0.0 | 100.0 to 100.0 (1) |", text)
         self.assertIn(r"| S › a\|b | 4.0 | 3.0 |", text)
+        self.assertNotIn("slower than on dev", text)
         self.assertIn("Not compared", tt.summary(head, None, [], []))
+
+    def test_summary_lists_slower_tests_and_modules_first(self):
+        ten = {f"S › slow{i}": 5.0 for i in range(10)}
+        base = numbers({**ten, "S › grow": 1.0, "S › slight": 1.0}, 100,
+                       {"A.cmo": ["1", 10.0], "M.cmo": ["1", 1.0]})
+        head = numbers({**ten, "S › grow": 3.0, "S › slight": 1.4}, 102,
+                       {"A.cmo": ["1", 10.0], "M.cmo": ["2", 3.0]})
+        text = tt.summary(head, base, tt.compare_numbers(base, head), [base])
+        self.assertIn("Tests slower than on dev: S › grow 1.0 s -> 3.0 s", text)
+        self.assertIn("Modules to compile slower than on dev: M 1.0 s -> 3.0 s", text)
+        self.assertLess(text.index("Tests slower than on dev:"), text.index("The slowest tests:"))
+        self.assertLess(text.index("Modules to compile slower than on dev:"), text.index("The slowest tests:"))
+        self.assertNotIn("S › slight", text)
 
 
 if __name__ == "__main__":

@@ -190,8 +190,9 @@ for ((i = 0; i < SHARDS; i++)); do
   unset "pids[i]"
   codes[i]=$code
   # perf exits with 0 also when a signal killed the tests, which then left no
-  # report.
-  if [ "$code" -eq 0 ] && [ -s "$SHARD_DIR/$i.xml" ]; then
+  # complete report.
+  if [ "$code" -eq 0 ] && [ -f "$SHARD_DIR/$i.xml" ] &&
+    grep -Fq '</testsuites>' "$SHARD_DIR/$i.xml"; then
     [ "$show_skips" -eq 0 ] || skip_lines "$SHARD_DIR/$i.log"
     echo "shard $i/$SHARDS: $(summary_line "$SHARD_DIR/$i.log")"
   else
