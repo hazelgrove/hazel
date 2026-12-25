@@ -54,7 +54,8 @@ let derive = (~settings: Language.CoreSettings.t, z: Zipper.t): derived => {
           Poly.equal(s, settings)
           && (
             phys_equal(last_z, z)
-            || Segment.equal(last.source, Lazy.force(source))
+            /* Segment.equal passes over the ids, which statics have */
+            || Poly.equal(last.source, Lazy.force(source))
           ) => last
     | _ =>
       let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
