@@ -365,7 +365,10 @@ let tests = (
         );
       },
     ),
-    test_case("Module items, and binders in odd places, print whole and bare", `Quick, () =>
+    test_case(
+      "Module items, and binders in odd places, print whole and bare",
+      `Quick,
+      () =>
       List.iter(
         ~f=
           ((show_ascriptions, text)) => {

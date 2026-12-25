@@ -437,9 +437,7 @@ let qcheck_fully_dynamic_colours_everything =
          is itself unknown, nothing was learned and nothing should be green.
          `(abs t -> ?)(Int)` is unknown too. */
       QCheck.assume(
-        switch (
-          Typ.term_of(Typ.weak_head_normalize(Ctx.empty, dynamic_typ))
-        ) {
+        switch (Typ.term_of(Typ.weak_head_normalize(Ctx.empty, dynamic_typ))) {
         | Unknown(_) => false
         | _ => true
         },

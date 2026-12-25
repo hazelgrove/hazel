@@ -1948,7 +1948,7 @@ and tpat_term: unsorted => TPat.term = {
           @ List.map(~f=(tpat: TPat.t) => Grammar.TPat(tpat), between_kids)
           @ [Grammar.TPat(t2)],
         ),
-      )
+      );
     | None => ret(hole(tm))
     }
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
