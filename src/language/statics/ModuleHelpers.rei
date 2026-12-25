@@ -43,8 +43,9 @@ let of_other_types:
 let mark_members:
   (list((value_export, list(Mark.t))), StaticsBase.Map.t) =>
   StaticsBase.Map.t;
-/* The name an item of a signature declares a value or a module by, and where */
-let signature_name: Sig.t => option((Var.t, Any.t));
+/* The label an item of a signature declares a value or a module by, and where
+   its name is written */
+let signature_label: Sig.t => option((Label.t, Any.t));
 let reclassify_expanded_module_items:
   (list(Mod.t), StaticsBase.Map.t) => StaticsBase.Map.t;
 let module_actual_type:

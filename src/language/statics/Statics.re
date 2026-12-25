@@ -5695,37 +5695,37 @@ and resolved_utyp_to_info_map_once =
       add(~typ_kind, m);
     };
   | Sig(items) =>
-    let (_, _, m) =
-      List.fold_left(
-        ~f=
-          ((ctx, names, m), item: Sig.t) => {
-            let (_, _, m) =
-              sig_to_info_map(
-                ~only_type,
-                ~ctx,
-                ~ancestors=ancestors_inclusive,
-                item,
-                m,
-              );
-            let ctx = TypeDecl.bind_sig_item(ctx, item);
-            /* A name repeated is an error as a label is in a tuple type
-               (check_label): it is one label of the signature's tuple. */
-            switch (ModuleHelpers.signature_name(item)) {
-            | Some((name, at)) when Set.mem(names, name) => (
-                ctx,
-                names,
-                append_mark_any(
-                  m,
-                  at,
-                  [DuplicateLabel(name, Label(name) |> Typ.temp)],
-                ),
+    /* The names are the labels of the signature's tuple, and repeated as those
+       of a tuple type are. */
+    let labels = List.map(items, ~f=ModuleHelpers.signature_label);
+    let first_labels =
+      LabeledTupleStaticsHelpers.first_of_labels(
+        List.filter_map(labels, ~f=Option.map(~f=fst)),
+      );
+    let (_, m) =
+      List.fold(
+        List.zip_exn(items, labels),
+        ~init=(ctx, m),
+        ~f=((ctx, m), (item, label)) => {
+          let (_, _, m) =
+            sig_to_info_map(
+              ~only_type,
+              ~ctx,
+              ~ancestors=ancestors_inclusive,
+              item,
+              m,
+            );
+          let m =
+            Option.fold(label, ~init=m, ~f=(m, (l, at)) =>
+              LabeledTupleStaticsHelpers.check_label(
+                ~expected_labels=None,
+                ~first_labels,
+                l,
               )
-            | Some((name, _)) => (ctx, Set.add(names, name), m)
-            | None => (ctx, names, m)
-            };
-          },
-        ~init=(ctx, String.Set.empty, m),
-        items,
+              |> append_mark_any(m, at)
+            );
+          (TypeDecl.bind_sig_item(ctx, item), m);
+        },
       );
     add(m);
   };

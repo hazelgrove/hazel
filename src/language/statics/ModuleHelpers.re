@@ -587,22 +587,25 @@ let mark_members =
     StaticsBase.append_mark_any(m, Pat(name_pat), marks)
   );
 
-/* The name an item of a signature declares a value or a module by, and where. */
-let signature_name = (item: Sig.t): option((Var.t, Any.t)) =>
+/* The label an item of a signature declares a value or a module by, and where
+   its name is written. */
+let signature_label = (item: Sig.t): option((Label.t, Any.t)) => {
+  let label = name => Label.temp(Label(name));
   switch (item.term) {
   | SigLet(pat) =>
     Typ.sig_let_field(pat)
     |> Option.map(~f=((name, _)) =>
-         (name, Grammar.Pat(pat_for_bound_name(name, pat)))
+         (label(name), Grammar.Pat(pat_for_bound_name(name, pat)))
        )
   | SigModule(mp) =>
     let { name, name_pat, _ }: MPat.parts = MPat.parts(mp);
-    Option.map(name, ~f=name => (name, Grammar.MPat(name_pat)));
+    Option.map(name, ~f=name => (label(name), Grammar.MPat(name_pat)));
   | SigType(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None
   };
+};
 
 let rec strip_module_sig_pats_in_pat = (pat: Pat.t): Pat.t => {
   let (term, rewrap) = Pat.unwrap(pat);
