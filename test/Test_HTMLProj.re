@@ -381,7 +381,9 @@ let message_tests = [
       check(
         option(string),
         "message",
-        Some("The msg wrote nothing: it made something other than HTML"),
+        Some(
+          "The handler put nothing in the program: it made something other than HTML",
+        ),
         said,
       );
       let (written, cleared) = click_in(~holding=refused, counter);
@@ -408,7 +410,7 @@ let program_name_tests = [
         option(string),
         "message",
         Some(
-          "The msg wrote nothing: handlers can use only builtins and their own parameters for now, not helper",
+          "The handler put nothing in the program: handlers can use only builtins and their own parameters for now, not helper",
         ),
         fst(message_in(~holding=refused, src)),
       );
@@ -432,7 +434,7 @@ let program_name_tests = [
         option(string),
         "message",
         Some(
-          "The msg wrote nothing: handlers can use only builtins and their own parameters for now, not helper",
+          "The handler put nothing in the program: handlers can use only builtins and their own parameters for now, not helper",
         ),
         fst(message_in(~holding=refused, src)),
       );
@@ -466,7 +468,7 @@ let failure_tests =
         check(
           option(string),
           "message",
-          Some("The msg wrote nothing: " ++ why),
+          Some("The handler put nothing in the program: " ++ why),
           fst(message_in(~holding=refused, src)),
         );
       },
