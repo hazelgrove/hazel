@@ -391,6 +391,7 @@ let tests = (
         [
           (true, "1:{ type T = A + B(Int); let x:T }"),
           (true, "{ type T = A + B(Int); let x = 1 }"),
+          (true, "1:{ let f:Int -> Int; let x:? }"),
           (false, "type S = { let x:Int; type T = Bool } in 1"),
         ],
       )
