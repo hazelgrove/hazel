@@ -365,7 +365,9 @@ much slower is seen before it lands. `Fast checks` measures it in its ordinary
 run (nothing runs twice) with `bench/test_times.py`: the processor time of
 building the test program and of running it, from dune's own trace of the build
 (`_build/trace.csexp`), and that of each test, which `haz3ltest` writes beside its
-report. The numbers are kept with the run as `test-times-<machine>-<commit>`.
+report. The numbers are kept with the run as `test-times-<machine>-<commit>`. Where dune
+had the tests' result (test/README.md), they did not run and have no times:
+`measure` says so, and there is nothing to limit or compare but the build.
 
 GitHub's machines differ in speed by up to 80%, so seconds alone say little. The
 **instructions** the test processes execute, which `perf` counts, varied by at
@@ -405,7 +407,8 @@ programs of size `n`. For each, `bench/scaling/scaling.re` doubles `n` up to the
 family's largest size and counts the work of six stages: `parse` (text to
 zipper), `make term`, `statics` (with elaboration), `syntax` (`CachedSyntax`),
 `eval` (cold), and `edit`, a digit typed into the middle of a program that is
-already open, through `Editor.Update` with the previous state.
+already open, through `Editor.Update` with the previous state. A family whose
+programs the fast parser cannot read may count only statics (`statics_only`).
 
 **Work** is a count, not a time: V8's block coverage of the bundle, which is how
 often each function, loop body and branch ran (`bench/scaling/count_work.js`).

@@ -123,11 +123,14 @@ module Typ = {
   /* Consumers ignore Unknown provenance (is_consistent); normalize
    * for stable, deterministic table entries */
   let normalize_unknowns: Typ.t => Typ.t =
-    Typ.map_term(~f_typ=(continue, ty) =>
-      switch (Typ.term_of(ty)) {
-      | Unknown(_) => Typ.temp(Unknown(Internal))
-      | _ => continue(ty)
-      }
+    Typ.map_term(
+      ~f_typ=
+        TypWalk.once((continue, ty) =>
+          switch (Typ.term_of(ty)) {
+          | Unknown(_) => Typ.temp(Unknown(Internal))
+          | _ => continue(ty)
+          }
+        ),
     );
 
   let derive_self_ty = (token: Token.t): option(Typ.t) =>
@@ -240,8 +243,8 @@ let suggest_form =
       Lazy.force(ty_map),
       delims,
     );
-  switch (sort) {
-  | Exp =>
+  switch (ci) {
+  | InfoExp(_) =>
     List.map(
       ~f=
         ((content, ty)) =>
@@ -251,7 +254,7 @@ let suggest_form =
           },
       filtered,
     )
-  | Pat =>
+  | InfoPat(_) =>
     List.map(
       ~f=
         ((content, ty)) =>
@@ -261,7 +264,32 @@ let suggest_form =
           },
       filtered,
     )
-  | _ =>
+  | InfoTyp({ expects, _ }) =>
+    let typ_delims =
+      switch (expects) {
+      | ConstructorExpected(_)
+      | VariantExpected(_) => []
+      | TypeExpected
+      | ProductExpected =>
+        List.filter(delims, ~f=d =>
+          !String.equal(d, "abs" ++ leading_expander)
+        )
+      | AnyKindExpected => delims
+      };
+    typ_delims
+    |> List.map(~f=content =>
+         TyDiSuggestion.{
+           content,
+           strategy: Typ(NewForm),
+         }
+       );
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | InfoDrv(_)
+  | Secondary(_) =>
     delims
     |> List.map(~f=content =>
          TyDiSuggestion.{
