@@ -913,8 +913,8 @@ let focus_derivation = (page: Page.Model.t): Page.Model.t => {
     ScratchMode.Update.add_new_slide(
       ~kind=NewDrv,
       ~settings=page.globals.settings.core,
+      ~is_documentation=false,
       m,
-      false,
     );
   let editors: Editors.Model.t =
     switch (page.editors) {

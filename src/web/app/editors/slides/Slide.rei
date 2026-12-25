@@ -16,6 +16,8 @@ type t = {
 /* A loaded program with its own new conversation. */
 let mk_code: (~name: string, ~editor: CellEditor.Model.t, unit) => t;
 /* A new, empty expression editor. */
+let blank_editor: unit => CellEditor.Model.t;
+/* A loaded slide with a blank editor and new conversation. */
 let blank_code: string => t;
 /* A name for navigation. Load the contents before editing or saving. */
 let dormant_code: string => t;

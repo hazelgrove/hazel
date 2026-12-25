@@ -7,6 +7,7 @@ let add_shared:
     SlideDeck.t
   ) =>
   SlideDeck.t;
+/* Open the current URL's share in Scratch, if present. */
 let integrate_share: (~settings: Language.CoreSettings.t, SlideDeck.t) => SlideDeck.t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
@@ -24,21 +25,27 @@ type t =
   | AddDrvSlide
   | RenameSlide
   | DeleteSlide;
-let export_scratch_slide: SlideDeck.t => unit;
+/* Parameters to set for a program, or clear for a derivation. */
 let share_params: Slide.t => list((string, option(string)));
-let encode_scratch_slide: SlideDeck.t => unit;
+/* Cancel work on the old slide and select this index without taking an
+   undo step. The caller opens the selected item according to its mode. */
+let switch_to: int => Updated.t(int);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type new_slide_kind =
   | NewCode
   | NewDrv;
+/* Append and select a blank slide. Scratch chooses a free name automatically.
+   Documentation prompts for one and leaves the deck alone on cancellation. */
 let add_new_slide:
   (
     ~kind: new_slide_kind,
     ~settings: Language.CoreSettings.t,
-    SlideDeck.t,
-    bool
+    ~is_documentation: bool,
+    SlideDeck.t
   ) =>
   SlideDeck.t;
+/* Handle the selected slide or a deck command and report its history,
+   recalculation and save effects to the page. */
 let update:
   (
     ~schedule_action: t => unit,
@@ -48,6 +55,7 @@ let update:
     SlideDeck.t
   ) =>
   Updated.t(SlideDeck.t);
+/* Recalculate just the selected slide and schedule any worker replies. */
 let calculate:
   (
     ~settings: Language.CoreSettings.t,

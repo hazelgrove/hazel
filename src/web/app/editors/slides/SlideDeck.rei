@@ -7,6 +7,8 @@ type t = {
 let current: t => Slide.t;
 /* Replace just the selected slide, preserving the identity of every other slide. */
 let replace_current: (t, Slide.t) => t;
+/* Append a slide with a free name and select it. */
+let append: (t, Slide.t) => t;
 /* Slide names in menu order, including unopened slides. */
 let names: t => list(string);
 /* `model` as an undo entry holds it, with none of the assistant's state. */

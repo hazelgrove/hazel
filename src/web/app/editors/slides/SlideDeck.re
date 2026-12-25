@@ -13,6 +13,11 @@ let replace_current = (deck: t, slide: Slide.t): t => {
   slides: ListUtil.put_nth(deck.current, slide, deck.slides),
 };
 
+let append = (deck: t, slide: Slide.t): t => {
+  current: List.length(deck.slides),
+  slides: deck.slides @ [slide],
+};
+
 let names = (model: t): list(string) =>
   List.map(~f=(s: Slide.t) => s.name, model.slides);
 

@@ -34,12 +34,10 @@ let mk_code = (~name, ~editor, ()): t => {
   dormant: false,
 };
 
-let blank_code = (name: string): t =>
-  mk_code(
-    ~name,
-    ~editor=CellEditor.Model.mk(Editor.Model.mk(Zipper.init(), ~root=Exp)),
-    (),
-  );
+let blank_editor = () =>
+  CellEditor.Model.mk(Editor.Model.mk(Zipper.init(), ~root=Exp));
+
+let blank_code = name => mk_code(~name, ~editor=blank_editor(), ());
 
 let dormant_code = (name: string): t => {
   ...blank_code(name),

@@ -267,32 +267,15 @@ module Update = {
 
   let update =
       (~globals: Globals.t, ~schedule_action, action: t, model: Model.t) => {
+    let switch_to = index => {
+      let* current = SlideActions.switch_to(index);
+      {...model, current};
+    };
+    let step = by =>
+      switch_to(SlidePath.step_in_folder(~current=model.current, ~by, Model.paths(model)));
     switch (action) {
-    | Tutorial(TutorialMode.Update.MoveToNextExercise) =>
-      WorkerClient.cancel();
-      Model.{
-        current:
-          SlidePath.step_in_folder(
-            ~current=model.current,
-            ~by=1,
-            Model.paths(model),
-          ),
-        exercises: model.exercises,
-      }
-      |> return(~historic=false);
-    | Tutorial(TutorialMode.Update.MoveToPrevExercise) =>
-      WorkerClient.cancel();
-      Model.{
-        current:
-          SlidePath.step_in_folder(
-            ~current=model.current,
-            ~by=-1,
-            Model.paths(model),
-          ),
-        exercises: model.exercises,
-      }
-      |> return(~historic=false);
-
+    | Tutorial(TutorialMode.Update.MoveToNextExercise) => step(1)
+    | Tutorial(TutorialMode.Update.MoveToPrevExercise) => step(-1)
     | Tutorial(action) =>
       let current = Model.get_current(model);
       let* new_current =
@@ -303,13 +286,7 @@ module Update = {
           current,
         );
       Model.put_current(model, new_current);
-    | SwitchExercise(n) =>
-      WorkerClient.cancel();
-      Model.{
-        current: n,
-        exercises: model.exercises,
-      }
-      |> return(~historic=false);
+    | SwitchExercise(n) => switch_to(n)
     | ExportModule =>
       Store.save(model);
       export_exercise_module(model);

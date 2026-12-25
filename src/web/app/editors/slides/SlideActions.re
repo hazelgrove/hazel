@@ -2,7 +2,7 @@ open Haz3lcore;
 open Util;
 open Poly;
 
-/* A link never writes over a scratchpad. Its text goes to the first of
+/* A link never writes over a slide. Its text goes to the first of
    "name", "name (shared)", "name (shared 2)", ... that is free; one of these
    that already holds the text, as after a reload of the link, is opened
    instead. */
@@ -14,23 +14,10 @@ let add_shared =
       model: SlideDeck.t,
     )
     : SlideDeck.t => {
-  /* zipper: "" = the intentional text path (share links carry only
-     text); a non-empty sentinel would take the sexp arm and print the
-     stale-serialization warning on every share-link load */
   let editor =
-    CellEditor.Model.unpersist(
-      ~settings,
-      {
-        editor: {
-          root: Exp,
-          zipper: {
-            zipper: "",
-            backup_text: text,
-          },
-        },
-        result: EvalResult.Model.init |> EvalResult.Model.persist,
-      },
-    );
+    PersistentZipper.of_text(text)
+    |> CellEditor.Model.from_persistent_zipper(~root=Exp)
+    |> CellEditor.Model.unpersist(~settings);
   let shared = CellEditor.Model.to_string(editor);
   let holds_shared = (sp: Slide.t) => {
     let sp =
@@ -55,12 +42,8 @@ let add_shared =
         String.equal(sp.name, candidate)
       )
     ) {
-    | None when SlideStore.keys_are_free("scratch", ~names, candidate) => {
-        current: List.length(model.slides),
-        slides:
-          model.slides
-          @ [Slide.mk_code(~name=candidate, ~editor, ())],
-      }
+    | None when SlideStore.keys_are_free("scratch", ~names, candidate) =>
+      SlideDeck.append(model, Slide.mk_code(~name=candidate, ~editor, ()))
     | Some((current, sp)) when holds_shared(sp) =>
       SlideStore.hydrate_current(
         ~settings,
@@ -106,16 +89,16 @@ type t =
   | RenameSlide
   | DeleteSlide;
 
-let export_scratch_slide = (model: SlideDeck.t): unit => {
-  let scratchpad = SlideDeck.current(model);
-  switch (scratchpad.kind) {
+let export_current = (model: SlideDeck.t): unit => {
+  let slide = SlideDeck.current(model);
+  switch (slide.kind) {
   | Code({ editor, _ }) =>
     let persistent = CellEditor.Model.persist(editor);
     let data =
       persistent
       |> CellEditor.Model.sexp_of_persistent
       |> Sexplib.Sexp.to_string;
-    let current_name = scratchpad.name;
+    let current_name = slide.name;
     let filename = current_name |> StringUtil.sanitize_filename;
     JsUtil.download_string_file(
       ~filename,
@@ -130,10 +113,10 @@ let export_scratch_slide = (model: SlideDeck.t): unit => {
    removes one. A derivation slide has no shareable text, so it removes
    both, lest an earlier slide's link be copied as this one's. */
 let share_params =
-    (scratchpad: Slide.t): list((string, option(string))) =>
-  switch (scratchpad.kind) {
+    (slide: Slide.t): list((string, option(string))) =>
+  switch (slide.kind) {
   | Code({ editor, _ }) => [
-      ("name", Some(scratchpad.name)),
+      ("name", Some(slide.name)),
       (
         "share",
         Some(editor |> CellEditor.Model.to_string |> StringUtil.compress),
@@ -142,7 +125,7 @@ let share_params =
   | Drv(_) => [("name", None), ("share", None)]
   };
 
-let encode_scratch_slide = (model: SlideDeck.t): unit =>
+let encode_current = (model: SlideDeck.t): unit =>
   SlideDeck.current(model)
   |> share_params
   |> List.iter(~f=((name, value)) =>
@@ -183,7 +166,7 @@ let rec prompt_slide_name =
   };
 };
 
-/* Kind of scratchpad to create. Code is the default ("Scratchpad N");
+/* Kind of slide to create. Code is the default ("Scratchpad N");
    Drv creates a blank derivation slide with the same auto-naming scheme. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type new_slide_kind =
@@ -194,8 +177,8 @@ let add_new_slide =
     (
       ~kind: new_slide_kind,
       ~settings: Language.CoreSettings.t,
+      ~is_documentation: bool,
       model: SlideDeck.t,
-      is_documentation: bool,
     )
     : SlideDeck.t => {
   let blank = name =>
@@ -203,10 +186,7 @@ let add_new_slide =
     | NewCode => Slide.blank_code(name)
     | NewDrv => Slide.blank_drv(~settings, name)
     };
-  let add_empty_slide = (name): SlideDeck.t => {
-    current: List.length(model.slides),
-    slides: model.slides @ [blank(name)],
-  };
+  let add_empty_slide = name => SlideDeck.append(model, blank(name));
   let is_free =
     SlideStore.keys_are_free(
       key_prefix(~is_documentation),
@@ -227,10 +207,15 @@ let add_new_slide =
     |> add_empty_slide;
   | true =>
     switch (prompt_slide_name(~is_free, "New Slide Name")) {
-    | None => model // Prompt cancelled so no new scratchpad created
+    | None => model // Prompt cancelled so no new slide created
     | Some(name) => add_empty_slide(name)
     }
   };
+};
+
+let switch_to = index => {
+  WorkerClient.cancel();
+  return(~historic=false, index);
 };
 
 let update =
@@ -241,64 +226,41 @@ let update =
       action: t,
       model: SlideDeck.t,
     ) => {
+  let add = kind => {
+    WorkerClient.cancel();
+    return(add_new_slide(~kind, ~settings=settings.core, ~is_documentation, model));
+  };
   switch (action) {
   | AgentAction(a) =>
-    let scratchpad = SlideDeck.current(model);
-    switch (scratchpad.kind) {
+    let slide = SlideDeck.current(model);
+    switch (slide.kind) {
     | Code({ editor, agent }) =>
       let schedule_agent = (a: Agent.Update.Action.t) =>
         schedule_action(AgentAction(a));
       let (new_agent, updated_editor) =
         Agent.Update.update(a, agent, editor, settings, schedule_agent);
       let* new_ed = updated_editor;
-      let new_sp =
-        ListUtil.put_nth(
-          model.current,
-          {
-            ...scratchpad,
-            kind:
-              Code({
-                editor: new_ed,
-                agent: new_agent,
-              }),
-          },
-          model.slides,
-        );
-      {
-        ...model,
-        slides: new_sp,
-      };
+      SlideDeck.replace_current(model, {
+        ...slide,
+        kind: Code({editor: new_ed, agent: new_agent}),
+      });
     | Drv(_) => model |> return_quiet
     };
   | CellAction(a) =>
-    let scratchpad = SlideDeck.current(model);
-    switch (scratchpad.kind) {
+    let slide = SlideDeck.current(model);
+    switch (slide.kind) {
     | Code({ editor, agent }) =>
       let* new_ed =
         CellEditor.Update.update(~settings, ~mode=Editable, a, editor);
-      let new_sp =
-        ListUtil.put_nth(
-          model.current,
-          {
-            ...scratchpad,
-            kind:
-              Code({
-                editor: new_ed,
-                agent,
-              }),
-          },
-          model.slides,
-        );
-      let new_model = {
-        ...model,
-        slides: new_sp,
-      };
-      new_model;
+      SlideDeck.replace_current(model, {
+        ...slide,
+        kind: Code({editor: new_ed, agent}),
+      });
     | Drv(_) => model |> return_quiet
     };
   | DrvAction(a) =>
-    let scratchpad = SlideDeck.current(model);
-    switch (scratchpad.kind) {
+    let slide = SlideDeck.current(model);
+    switch (slide.kind) {
     | Drv(m) =>
       let* new_m =
         DerivationExerciseMode.Update.update(
@@ -308,27 +270,14 @@ let update =
           a,
           m,
         );
-      let new_sp =
-        ListUtil.put_nth(
-          model.current,
-          {
-            ...scratchpad,
-            kind: Drv(new_m),
-          },
-          model.slides,
-        );
-      {
-        ...model,
-        slides: new_sp,
-      };
+      SlideDeck.replace_current(model, {...slide, kind: Drv(new_m)});
     | Code(_) => model |> return_quiet
     };
   | RefreshStatics =>
     CodeWithStatics.StaticsDebounce.force_on_next := true;
     model |> Updated.return_quiet(~recalculate=true);
   | SwitchSlide(i) =>
-    WorkerClient.cancel();
-    let* current = i |> Updated.return(~historic=false);
+    let* current = switch_to(i);
     SlideStore.hydrate_current(
       ~settings=settings.core,
       key_prefix(~is_documentation),
@@ -337,26 +286,8 @@ let update =
         current,
       },
     );
-  | AddSlide =>
-    WorkerClient.cancel();
-    Updated.return(
-      add_new_slide(
-        ~kind=NewCode,
-        ~settings=settings.core,
-        model,
-        is_documentation,
-      ),
-    );
-  | AddDrvSlide =>
-    WorkerClient.cancel();
-    Updated.return(
-      add_new_slide(
-        ~kind=NewDrv,
-        ~settings=settings.core,
-        model,
-        is_documentation,
-      ),
-    );
+  | AddSlide => add(NewCode)
+  | AddDrvSlide => add(NewDrv)
   | RenameSlide =>
     let current = SlideDeck.current(model);
     let new_name =
@@ -373,20 +304,8 @@ let update =
 
     switch (new_name) {
     | None => model |> return_quiet
-    | Some(new_name) =>
-      let new_sp =
-        ListUtil.put_nth(
-          model.current,
-          {
-            ...current,
-            name: new_name,
-          },
-          model.slides,
-        );
-      Updated.return({
-        ...model,
-        slides: new_sp,
-      });
+    | Some(name) =>
+      return(SlideDeck.replace_current(model, {...current, name}))
     };
   | DeleteSlide =>
     let confirmed =
@@ -395,26 +314,23 @@ let update =
       );
     if (confirmed) {
       WorkerClient.cancel();
-      let new_sp =
+      let remaining =
         ListUtil.remove_nth(model.current, model.slides)
         |> Option.value(~default=model.slides);
 
       let m: SlideDeck.t =
-        List.is_empty(new_sp)
+        List.is_empty(remaining)
           ? add_new_slide(
               ~kind=NewCode,
               ~settings=settings.core,
-              {
-                ...model,
-                slides: [],
-              },
-              is_documentation,
+              ~is_documentation,
+              {...model, slides: []},
             )
           : SlideStore.hydrate_current(
               ~settings=settings.core,
               key_prefix(~is_documentation),
               {
-                slides: new_sp,
+                slides: remaining,
                 current: max(model.current - 1, 0),
               },
             );
@@ -424,51 +340,30 @@ let update =
     };
 
   | ResetCurrent =>
-    let scratchpad = SlideDeck.current(model);
-    switch (scratchpad.kind) {
+    let slide = SlideDeck.current(model);
+    switch (slide.kind) {
     | Code({ agent, _ }) =>
-      let source =
-        switch (is_documentation) {
-        | false =>
-          CellEditor.Model.mk(Editor.Model.mk(Zipper.init(), ~root=Exp))
-          |> CellEditor.Model.persist
-        | true => Init.default_documentation_slide_name(scratchpad.name)
+      let editor =
+        if (is_documentation) {
+          Init.default_documentation_slide_name(slide.name)
+          |> CellEditor.Model.unpersist;
+        } else {
+          Slide.blank_editor();
         };
-      let* data = source |> CellEditor.Model.unpersist |> Updated.return;
-      {
-        ...model,
-        slides:
-          ListUtil.put_nth(
-            model.current,
-            {
-              ...scratchpad,
-              kind:
-                Code({
-                  editor: data,
-                  agent,
-                }),
-            },
-            model.slides,
-          ),
-      };
+      return(SlideDeck.replace_current(model, {...slide, kind: Code({editor, agent})}));
     | Drv(_) =>
       WorkerClient.cancel();
-      let new_sp =
+      let replacement =
         switch (
           is_documentation
-            ? Init.find_documentation_drv_spec(scratchpad.name) : None
+            ? Init.find_documentation_drv_spec(slide.name) : None
         ) {
         | Some(spec) =>
-          Slide.mk_drv(~settings=settings.core, scratchpad.name, spec)
+          Slide.mk_drv(~settings=settings.core, slide.name, spec)
         | None =>
-          Slide.blank_drv(~settings=settings.core, scratchpad.name)
+          Slide.blank_drv(~settings=settings.core, slide.name)
         };
-      {
-        ...model,
-        slides:
-          ListUtil.put_nth(model.current, new_sp, model.slides),
-      }
-      |> Updated.return;
+      return(SlideDeck.replace_current(model, replacement));
     };
   | InitImportScratchpad(file) =>
     JsUtil.read_file(file, data =>
@@ -481,8 +376,8 @@ let update =
     switch (data) {
     | None => model |> return_quiet
     | Some(data) =>
-      let scratchpad = SlideDeck.current(model);
-      switch (scratchpad.kind) {
+      let slide = SlideDeck.current(model);
+      switch (slide.kind) {
       | Code({ agent, _ }) =>
         let new_data =
           data
@@ -490,32 +385,18 @@ let update =
           |> CellEditor.Model.persistent_of_sexp
           |> CellEditor.Model.unpersist(~settings=settings.core);
 
-        let slides =
-          ListUtil.put_nth(
-            model.current,
-            {
-              ...scratchpad,
-              kind:
-                Code({
-                  editor: new_data,
-                  agent,
-                }),
-            },
-            model.slides,
-          );
-        {
-          ...model,
-          slides,
-        }
-        |> Updated.return;
+        return(SlideDeck.replace_current(model, {
+          ...slide,
+          kind: Code({editor: new_data, agent}),
+        }));
       | Drv(_) => model |> return_quiet
       };
     };
   | Export =>
-    export_scratch_slide(model);
+    export_current(model);
     model |> Updated.return_quiet;
   | Encode =>
-    encode_scratch_slide(model);
+    encode_current(model);
     model |> Updated.return_quiet;
   };
 };
@@ -529,8 +410,8 @@ let calculate =
       model: SlideDeck.t,
     )
     : SlideDeck.t => {
-  let scratchpad = SlideDeck.current(model);
-  switch (scratchpad.kind) {
+  let slide = SlideDeck.current(model);
+  switch (slide.kind) {
   | Code({ editor, agent }) =>
     /* Consumed per-kind: Drv slides delegate to
        DerivationExerciseMode.Update.calculate, which consumes the shared
@@ -555,23 +436,7 @@ let calculate =
     let dispatch = (_key, action) =>
       schedule_action(CellAction(ResultAction(action)));
     EvalRequest.send(requests, ~pos_of_key=Fn.id, ~dispatch);
-    let new_sp =
-      ListUtil.put_nth(
-        model.current,
-        {
-          ...scratchpad,
-          kind:
-            Code({
-              editor: new_ed,
-              agent,
-            }),
-        },
-        model.slides,
-      );
-    {
-      ...model,
-      slides: new_sp,
-    };
+    SlideDeck.replace_current(model, {...slide, kind: Code({editor: new_ed, agent})});
   | Drv(m) =>
     let new_m =
       DerivationExerciseMode.Update.calculate(
@@ -581,18 +446,6 @@ let calculate =
         ~schedule_action=a => schedule_action(DrvAction(a)),
         m,
       );
-    let new_sp =
-      ListUtil.put_nth(
-        model.current,
-        {
-          ...scratchpad,
-          kind: Drv(new_m),
-        },
-        model.slides,
-      );
-    {
-      ...model,
-      slides: new_sp,
-    };
+    SlideDeck.replace_current(model, {...slide, kind: Drv(new_m)});
   };
 };

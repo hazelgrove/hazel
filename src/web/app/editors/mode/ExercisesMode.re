@@ -515,12 +515,8 @@ module Update = {
       }
       |> return;
     | (_, SwitchExercise(n)) =>
-      WorkerClient.cancel();
-      Model.{
-        current: n,
-        exercises: model.exercises,
-      }
-      |> return(~historic=false);
+      let* current = SlideActions.switch_to(n);
+      {...model, current};
     | (_, ExportModule) =>
       Store.save(model);
       export_exercise_module(model);
