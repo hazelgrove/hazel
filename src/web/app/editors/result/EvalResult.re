@@ -285,7 +285,7 @@ module Update = {
     let eval_info_map =
       lazy(
         EvalInfo.of_info_map(
-          ~probe_all=Calc.get_value(settings).probe_all,
+          ~probe_all=CoreSettings.probing_all(Calc.get_value(settings)),
           ~targets=Calc.get_value(targets),
           statics.info_map,
         )
@@ -299,7 +299,8 @@ module Update = {
         and.calc _ = targets;
         switch (queue_worker) {
         // Dynamics is off:
-        | _ when !settings.dynamics => ProgramResult.awaiting_worker_ack
+        | Some(_)
+        | None when !CoreSettings.evaluating(settings) => ProgramResult.awaiting_worker_ack
         // Using the webworker:
         | Some(queue_worker) =>
           queue_worker({
@@ -345,7 +346,7 @@ module Update = {
     let pending_eval_ids =
       switch (result) {
       | NewValue(ProgramResult.ResultPending(AwaitingWorkerAck)) =>
-        if (Calc.get_value(settings).dynamics) {
+        if (CoreSettings.evaluating(Calc.get_value(settings))) {
           switch (queue_worker) {
           | Some(_) => EvalWorklist.pending_ids(statics.info_map)
           | None => []
@@ -496,7 +497,7 @@ module Update = {
       };
 
     let theorems =
-      Calc.get_value(settings).dynamics
+      CoreSettings.evaluating(Calc.get_value(settings))
         ? theorems
           |> Theorems.Update.calculate(~settings, ~statics, ~dynamics)
         : theorems;
@@ -681,7 +682,8 @@ module View = {
         model: Model.t,
       ) =>
     switch (model.display) {
-    | _ when !globals.settings.core.dynamics => []
+    | Evaluation(_)
+    | Stepper(_) when !CoreSettings.evaluating(globals.settings.core) => []
     | Evaluation(editor) => [
         live_eval(
           ~globals,
@@ -764,7 +766,7 @@ module View = {
     // Normal case:
     | `EvalResults
     | `NoTheorems
-    | `JustTheorems when globals.settings.core.dynamics =>
+    | `JustTheorems when CoreSettings.evaluating(globals.settings.core) =>
       let result =
         result_kind == `JustTheorems
           ? [] : footer(~globals, ~signal, ~inject, ~selected, ~locked, model);
@@ -800,7 +802,7 @@ module View = {
 
     // Just showing elaboration because evaluation is off:
     | `EvalResults
-    | `NoTheorems when globals.settings.core.elaborate =>
+    | `NoTheorems when CoreSettings.elaborating(globals.settings.core) =>
       let result = [
         text("Evaluation disabled, showing elaboration:"),
         switch (Model.get_elaboration(model)) {
@@ -820,7 +822,7 @@ module View = {
       (result, (_ => []));
 
     // test forms keep pass/fail sigils but no result footer (tutorial mode)
-    | `TestSigilsOnly when globals.settings.core.dynamics =>
+    | `TestSigilsOnly when CoreSettings.evaluating(globals.settings.core) =>
       let test_overlay = (editor: Haz3lcore.Editor.t) =>
         switch (Model.test_results(model)) {
         | Some(result) => [

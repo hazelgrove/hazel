@@ -1,7 +1,8 @@
 open Util;
 
 /* Witness for incremental-eval cache invalidation when probing changes.
- * `ProbeAll` means every probeable subexpression is targeted (settings.probe_all). */
+ * `ProbeAll` means every probeable subexpression is targeted
+ * (CoreSettings.probing_all). */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_targets =
   | ProbeAll

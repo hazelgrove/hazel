@@ -103,6 +103,15 @@ let on: t = {
   evaluation: Evaluation.init,
 };
 
+/* `dynamics`, `assist`, `elaborate`, `probe_all` and `display_warnings`
+   record the user's choice; each takes effect only while what it needs is
+   on. Turning Types off and on again therefore loses none of them. */
+let evaluating = (s: t): bool => s.statics && s.dynamics;
+let completing = (s: t): bool => s.statics && s.assist;
+let elaborating = (s: t): bool => s.statics && s.elaborate;
+let probing_all = (s: t): bool => evaluating(s) && s.probe_all;
+let showing_warnings = (s: t): bool => s.statics && s.display_warnings;
+
 let eq_ignoring_stepper_modals = (a: t, b: t) =>
   Poly.(
     {

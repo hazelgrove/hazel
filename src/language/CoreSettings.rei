@@ -42,4 +42,11 @@ type t = {
 };
 let off: t;
 let on: t;
+/* Whether a setting is in effect, not just chosen: what it needs is on too.
+   Gate features on these, not on the fields. */
+let evaluating: t => bool;
+let completing: t => bool;
+let elaborating: t => bool;
+let probing_all: t => bool;
+let showing_warnings: t => bool;
 let eq_ignoring_stepper_modals: (t, t) => bool;

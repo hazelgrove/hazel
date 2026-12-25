@@ -13,7 +13,8 @@ type t = {
   /* The probes placed in the text that `targets` was computed from. Under
      probe_all the targets are everything, so they do not tell. */
   probe_ids: Id.Map.t(unit),
-  /* Whether `targets` was computed under probe_all */
+  /* Whether `targets` was computed with Probe all in effect
+     (CoreSettings.probing_all) */
   probe_all: bool,
   /* Set while the program has been edited since these were computed (statics
      waits for a pause in typing): computes them for the text as it is now.
@@ -78,13 +79,15 @@ let compute_targets =
     )
     : Sample.targets => {
   let effective_probe_ids =
-    settings.probe_all ? all_probeable_ids(info_map) : probe_ids;
+    CoreSettings.probing_all(settings)
+      ? all_probeable_ids(info_map) : probe_ids;
   /* AMBIENT sites (probe_all, not an explicit probe) capture no
      environment: only the probe context menu displays it, and a
      sample's env copy of the enclosing bindings was ~80% of the
      retained memory (each of a site's samples ships its own copy of
      every bound list and view). Explicit probes keep their env. */
-  let ambient = id => settings.probe_all && !Id.Map.mem(probe_ids, id);
+  let ambient = id =>
+    CoreSettings.probing_all(settings) && !Id.Map.mem(probe_ids, id);
   Id.Map.fold(
     effective_probe_ids,
     ~init=Id.Map.empty,
@@ -136,11 +139,13 @@ let init_from_term =
   let error_ids = Statics.Map.error_ids(info_map);
   let warning_ids = Statics.Map.warning_ids(info_map);
   let elaborated =
-    switch () {
-    | _ when !settings.statics => dh_err("Statics disabled")
-    | _ when !settings.dynamics && !settings.elaborate =>
-      dh_err("Dynamics & Elaboration disabled")
-    | _ => elaborated
+    if (!settings.statics) {
+      dh_err("Statics disabled");
+    } else if (!CoreSettings.evaluating(settings)
+               && !CoreSettings.elaborating(settings)) {
+      dh_err("Dynamics & Elaboration disabled");
+    } else {
+      elaborated;
     };
   let targets = compute_targets(~settings, ~info_map, ~probe_ids);
   {
@@ -152,7 +157,7 @@ let init_from_term =
     completion: None,
     targets,
     probe_ids,
-    probe_all: settings.probe_all,
+    probe_all: CoreSettings.probing_all(settings),
     catch_up: None,
   };
 };
@@ -165,7 +170,8 @@ let init_from_term =
  * whole info_map. */
 let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
   let probe_ids = probe_ids_of_zipper(z);
-  if (Bool.equal(settings.probe_all, s.probe_all)
+  let probe_all = CoreSettings.probing_all(settings);
+  if (Bool.equal(probe_all, s.probe_all)
       && Id.Map.equal(Unit.equal, probe_ids, s.probe_ids)) {
     s;
   } else {
@@ -173,7 +179,7 @@ let with_targets = (~settings: CoreSettings.t, z: Zipper.t, s: t): t => {
       ...s,
       targets: compute_targets(~settings, ~info_map=s.info_map, ~probe_ids),
       probe_ids,
-      probe_all: settings.probe_all,
+      probe_all,
     };
   };
 };

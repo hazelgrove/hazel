@@ -324,7 +324,8 @@ module View = {
         ),
       );
     let warning_ids =
-      globals.settings.core.display_warnings ? model.statics.warning_ids : [];
+      Language.CoreSettings.showing_warnings(globals.settings.core)
+        ? model.statics.warning_ids : [];
     let warning_decos =
       Arms.Errors.of_ids(
         ~refine_sort,

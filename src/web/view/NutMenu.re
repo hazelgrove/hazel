@@ -7,6 +7,8 @@ type setting_item = {
   active: bool,
   setting: Settings.Update.t,
   tooltip: option(string),
+  /* settings this one is waiting for: on but not in effect until they are */
+  waiting_for: list(string),
 };
 
 // COMPONENTS
@@ -49,13 +51,28 @@ type section = {
   s_rows: list(row),
 };
 
-let toggle = (name, active, setting, tooltip) =>
+let toggle = (~needs=[], name, active, setting, tooltip) =>
   Toggle({
     name,
     active,
     setting,
     tooltip: Some(tooltip),
+    waiting_for:
+      active
+        ? List.filter_map(~f=((n, on)) => on ? None : Some(n), needs) : [],
   });
+
+let waiting_note = (waiting_for: list(string)): option(string) =>
+  switch (waiting_for) {
+  | [] => None
+  | [n] => Some("Needs " ++ n ++ ". Click to turn " ++ n ++ " on.")
+  | ns =>
+    Some(
+      "Needs "
+      ++ String.concat(~sep=" and ", ns)
+      ++ ". Click to turn them on.",
+    )
+  };
 
 let semantics = (~globals: Globals.t): section => {
   s_name: "Semantics",
@@ -67,18 +84,21 @@ let semantics = (~globals: Globals.t): section => {
       "Enable type-directed feedback",
     ),
     toggle(
+      ~needs=[("Types", globals.settings.core.statics)],
       "Warnings",
       globals.settings.core.display_warnings,
       DisplayWarnings,
       "Show warnings, such as unused variables, in the code, the inspector and the problems panel",
     ),
     toggle(
+      ~needs=[("Types", globals.settings.core.statics)],
       "Code completion",
       globals.settings.core.assist,
       Assist,
       "Enable type-directed code completion",
     ),
     toggle(
+      ~needs=[("Types", globals.settings.core.statics)],
       "Evaluation",
       globals.settings.core.dynamics,
       Dynamics,
@@ -310,12 +330,17 @@ let developer = (~globals: Globals.t): section => {
         "Display performance benchmarks",
       ),
       toggle(
+        ~needs=[("Types", globals.settings.core.statics)],
         "Elaboration",
         globals.settings.core.elaborate,
         Elaborate,
         "Show elaborated (internal) expressions",
       ),
       toggle(
+        ~needs=[
+          ("Types", globals.settings.core.statics),
+          ("Evaluation", globals.settings.core.dynamics),
+        ],
         "Probe all",
         globals.settings.core.probe_all,
         ProbeAll,
