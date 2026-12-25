@@ -5265,6 +5265,22 @@ let char_selection_tests = [
       mk({|let a¦bx = 1 in 2|}) @ sel_r(1) @ [Unselect(None), Insert("7")],
     ~goal={|let ab7¦x = 1 in 2|},
   ),
+  test(
+    ~name="Unselect to the left inside a word, then type",
+    ~acts=
+      mk({|let a¦bx = 1 in 2|})
+      @ sel_r(1)
+      @ [Unselect(Some(Left)), Insert("7")],
+    ~goal={|let a7¦bx = 1 in 2|},
+  ),
+  test(
+    ~name="Unselect to the right inside a word, then type",
+    ~acts=
+      mk({|let a¦bx = 1 in 2|})
+      @ sel_r(1)
+      @ [Unselect(Some(Right)), Insert("7")],
+    ~goal={|let ab7¦x = 1 in 2|},
+  ),
   test_case(
     "Probe with a selection that ends inside a word, then type",
     `Quick,

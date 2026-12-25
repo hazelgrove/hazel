@@ -587,7 +587,7 @@ let rec go =
            )
        )
     |> return(Cant_move)
-  | Unselect(Some(d)) => Ok(Zipper.directional_unselect(d, z))
+  | Unselect(Some(d)) => Ok(Move.pre_unselect(Local(d, ByChar), z))
   | Unselect(None) =>
     /* at the selection's end, which may be inside a token */
     Ok(
