@@ -3131,8 +3131,10 @@ and uexp_to_info_map =
         );
       /* In the program this id is that of the tuple which closes the module
          (module_elab). So the Info there also has the names that the tuple
-         reads, the members. */
-      let co_ctx =
+         reads, the members. And a probe on the module samples there what the
+         module reads from around it: that counts for the items too, which
+         the tuple is inside of. */
+      let members =
         lowered.value_exports
         |> List.map(~f=({ name, pat }: ModuleHelpers.value_export) =>
              CoCtx.singleton(
@@ -3142,11 +3144,16 @@ and uexp_to_info_map =
              )
            )
         |> CoCtx.union;
-      (
-        info,
-        elab,
-        in_program(~co_ctx=free => CoCtx.union([free, co_ctx]), ids, m),
-      );
+      let with_names = (names, ids, m) =>
+        in_program(~co_ctx=own => CoCtx.union([own, names]), ids, m);
+      let m =
+        m
+        |> with_names(members, ids)
+        |> with_names(
+             expanded_info.co_ctx,
+             List.map(items, ~f=IdTagged.rep_id),
+           );
+      (info, elab, m);
     | ModuleExp(mp, def, body) =>
       /* Expand module M = def in body → let M = def in body.
          Process the MPat for cursor info, then expand to Let and type-check. */
