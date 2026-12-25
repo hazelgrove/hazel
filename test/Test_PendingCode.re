@@ -415,6 +415,36 @@ let all_finish = () =>
     },
   );
 
+/* A form that only stands before the rest of the program does not make all of it
+   wait as one */
+let forms_before = () => {
+  let rest = "let a = 1 in let b = a in b";
+  let waiting = text => {
+    let z = Option.value_exn(Editor.Parser.to_zipper(~root=Sort.Exp, text));
+    let statics = EditorWork.statics(z);
+    EvalWorklist.pending_ids(statics.info_map)
+    |> ids
+    |> List.filter_map(~f=id =>
+         StaticsBase.Map.lookup_exp(id, statics.info_map)
+         |> Option.map(~f=({ user_term, _ }: Info.exp) =>
+              Exp.show_cls(Exp.cls_of_term(user_term.term))
+            )
+       )
+    |> List.sort(~compare=String.compare);
+  };
+  List.iter(
+    [
+      "type T = Int in ",
+      "use Int in ",
+      "pause 1 in ",
+      "hide $e in ",
+      "theorem t = 1 == 1 in ",
+    ],
+    ~f=before =>
+    check(list(string), before, waiting(rest), waiting(before ++ rest))
+  );
+};
+
 /* A module that is reused does not wait for the `let` around it, which ends
    only with the program: the plan of what is reused is enough. */
 let reused_module = () => {
@@ -773,6 +803,11 @@ let tests = (
   [
     test_case("the programs wait and finish", `Quick, not_vacuous),
     test_case("nothing waits when all is finished", `Quick, all_finish),
+    test_case(
+      "what follows a type, a filter or a theorem waits by itself",
+      `Quick,
+      forms_before,
+    ),
     test_case("a reused module does not wait", `Quick, reused_module),
     two_editors,
     test_case(

@@ -25,6 +25,10 @@ let shape_of = (exp: Exp.t): shape =>
   /* These elaborate to their body: no result ever arrives for their own id. */
   | TyAlias(_, _, body)
   | Use(_, body) => Chain(None, body)
+  /* A step filter has no definition, and what a theorem states is not
+     evaluated. */
+  | Filter(_, body)
+  | Theorem(_, _, body) => Chain(None, body)
   | Fun(_)
   | TypFun(_) => Function
   | Invalid(_)
@@ -42,7 +46,6 @@ let shape_of = (exp: Exp.t): shape =>
   | Dot(_)
   | LivelitName(_)
   | Var(_)
-  | Theorem(_)
   | ProofObject(_)
   | Forall(_)
   | FixF(_)
@@ -52,7 +55,6 @@ let shape_of = (exp: Exp.t): shape =>
   | If(_)
   | Test(_)
   | HintedTest(_)
-  | Filter(_)
   | Closure(_)
   | Parens(_)
   | Projector(_)
