@@ -220,10 +220,16 @@ let update =
       model: SlideDeck.t,
     ) => {
   let add = kind => {
-    WorkerClient.cancel();
-    return(
-      add_new_slide(~kind, ~settings=settings.core, ~is_documentation, model),
-    );
+    let added =
+      add_new_slide(~kind, ~settings=settings.core, ~is_documentation, model);
+    /* A cancelled prompt adds nothing, so there is nothing to undo and what
+       runs goes on. */
+    if (phys_equal(added, model)) {
+      model |> return_quiet;
+    } else {
+      WorkerClient.cancel();
+      return(added);
+    };
   };
   switch (action) {
   | AgentAction(a) =>
@@ -319,6 +325,8 @@ let update =
 
     switch (new_name) {
     | None => model |> return_quiet
+    | Some(name) when String.equal(name, current.name) =>
+      model |> return_quiet
     | Some(name) =>
       return(
         SlideDeck.replace_current(

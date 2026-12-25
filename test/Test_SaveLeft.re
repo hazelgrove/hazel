@@ -628,6 +628,31 @@ let last_slide_stays_without_a_new_name =
     check(int, "nothing to undo", 0, List.length(m.undo_stack));
   });
 
+/* A prompt for a name that is cancelled, or answered with the name the slide
+   has, changes nothing. */
+let no_step_for_an_unchanged_deck =
+  with_clean_store(() => {
+    let m = run_all(open_in(Documentation), [paste, undo]);
+    let added =
+      cancelling(() =>
+        run_all(
+          m,
+          [Editors(Scratch(AddSlide)), Editors(Scratch(AddDrvSlide))],
+        )
+      );
+    let same_name =
+      answering([slide_on_page(m).name], () =>
+        run(m, Editors(Scratch(RenameSlide)))
+      );
+    List.iter(
+      [added, same_name],
+      ~f=(after: History.Model.t) => {
+        check(int, "undo", 0, List.length(after.undo_stack));
+        check(int, "redo", 1, List.length(after.redo_stack));
+      },
+    );
+  });
+
 /* An undo entry holds no conversation. While another mode is on screen, a
    slide's is stored under the name it had last. */
 let undo_of_a_rename_after_a_mode_switch =
@@ -1361,6 +1386,10 @@ let tests = (
     quick(
       "the last slide stays without a new name",
       last_slide_stays_without_a_new_name,
+    ),
+    quick(
+      "no undo step for a prompt that changes nothing",
+      no_step_for_an_unchanged_deck,
     ),
     quick("undo saves only what it changes", undo_saves_only_what_changed),
     quick("an edit alone does not save", editing_does_not_save),
