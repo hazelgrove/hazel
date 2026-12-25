@@ -6,9 +6,8 @@ type projection =
   | ConsTail
   | ConstructorArg(string)
   | TupleLabel(Label.status)
-  /* A value takes the type it is ascribed (Ascriptions). A reference, so that
-     types found equal can become one object (equal_reuse_map). */
-  | Ascribed(ref(Typ.t));
+  /* A value takes the type it is ascribed (Ascriptions). */
+  | Ascribed(Typ.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type flag =
   | Clean
@@ -68,9 +67,7 @@ let visible_ids: t('state) => list(Util.Id.t);
 let frozen_ids: (~incr: t('state)) => list(Util.Id.t);
 let equal_provenance: (provenance, provenance) => bool;
 let make_clean: reuse_map => reuse_map;
-/* Whether an entry's reuse map, given first, is the one there is now. Types
-   of the second that are equal to the entry's are replaced by those, so that
-   comparing them again costs nothing. */
+/* Whether an entry's reuse map, given first, is the one there is now. */
 let equal_reuse_map: (reuse_map, reuse_map) => bool;
 let restrict_to_vars: (reuse_map, list(Var.t)) => reuse_map;
 let clean_reuse_map_of_env: Environment.t(Exp.t) => reuse_map;
