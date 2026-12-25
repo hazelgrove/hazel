@@ -3751,6 +3751,7 @@ let incomplete_layout_tests = (
       "let y = 1\n\n-2",
       "let y = 1\n\ni",
       "if true then 1\n\ne",
+      "{ let _; let y }",
     ],
     ~f=text =>
     test_case(
