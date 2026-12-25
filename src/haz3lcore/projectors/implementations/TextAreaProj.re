@@ -132,9 +132,11 @@ let key_handler = (id, ~parent, evt) => {
   | Some(([Meta], "y")) when key.sys == PC =>
     FocusEffect.schedule_editor_if_missing(id);
     Prevent_default;
-  | Some(([] | [Shift] | [Alt] | [Alt, Shift] | [Meta, Alt], "\"")) =>
-    /* Hide quotes from both the textarea and parent editor, however the
-       keyboard types them (Windows reports AltGr as Ctrl+Alt) */
+  /* Hide quotes from both the textarea and parent editor */
+  | Some(([] | [Shift] | [Alt] | [Alt, Shift], "\"")) =>
+    Many([Prevent_default, Stop_propagation])
+  /* AltGr, as Windows may report it */
+  | Some(([Meta, Alt], "\"")) when key.sys == PC =>
     Many([Prevent_default, Stop_propagation])
   | _ => Stop_propagation
   };
