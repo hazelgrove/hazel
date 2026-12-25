@@ -44,7 +44,7 @@ let view_typ_with:
     ~globals: Globals.t,
     ~ctx: Language.Ctx.t,
     ~beside: list(Language.Typ.t)=?,
-    ~show_implicit: bool=?,
+    ~show_implicit: bool,
     ~plain:
       (~implicit_tp: option(Language.TPat.t), Language.Typ.t) =>
       Util.WebUtil.Node.t,
