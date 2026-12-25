@@ -200,4 +200,5 @@ let core_typs = (menhir_arb: arbitrary(AST.typ)): arbitrary(Typ.t) =>
 let arb_typ = (~minimal_idents: bool, size: int) =>
   core_typs(AST.arb_typ(~minimal_idents, size));
 
-let arb_typ_full = (~size=?, ()) => core_typs(AST.arb_typ_full(~size?, ()));
+let arb_typ_full = (~size=?, ~fuel=?, ()) =>
+  core_typs(AST.arb_typ_full(~size?, ~fuel?, ()));

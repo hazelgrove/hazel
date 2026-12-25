@@ -2396,18 +2396,22 @@ let qcheck_remembering_equality_agrees = {
     count^ > 0 ? Some(visit(Some(n mod count^))) : None;
   };
   QuickAndSlow.law(
-    ~quick=250,
+    ~quick=200,
     ~count=2000,
     "Remembering comparisons does not change an answer",
     /* Small, so that there can be many: the rarer sorts of term need that, and
        the time grows with the square of the size. */
     QCheck.(
-      pair(
+      triple(
         QCheck_Util.arb_exp_full(~size=8, ~fuel=2, ~loose_rules=true, ()),
+        /* So few of the expressions have a type that some of its forms would
+           hardly be drawn. */
+        QCheck_Util.arb_typ_full(~size=8, ~fuel=2, ()),
         nat_small,
       )
     ),
-    ((e, n)) => {
+    ((e, t, n)) => {
+      let e = Exp.fresh(Asc(e, t));
       let versions =
         [Exp.map_term(e)]
         @ List.filter_map(
