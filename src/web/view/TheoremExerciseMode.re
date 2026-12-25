@@ -193,25 +193,20 @@ module Update = {
       Updated.return_quiet(model);
     };
 
+  let prelude_mode = (~instructor_mode): CellEditor.Update.mode =>
+    instructor_mode ? Editable : ReadOnly;
+  let theorem_mode = (~instructor_mode): CellEditor.Update.mode =>
+    instructor_mode ? Editable : ProveOnly;
+
   let update = (~settings: Settings.t, action: t, model: Model.t) => {
     switch (action) {
     | Instructor(action) => instructor_update(~settings, action, model)
-    | Prelude(action) when settings.instructor_mode =>
-      let* new_cell =
-        CellEditor.Update.update(~settings, action, model.cells.prelude);
-      {
-        ...model,
-        cells: {
-          ...model.cells,
-          prelude: new_cell,
-        },
-      };
-    | Prelude(MainEditor(action))
-        when Option.is_some(CodeSelectable.Update.convert_action(action)) =>
+    | Prelude(action) =>
       let* new_cell =
         CellEditor.Update.update(
           ~settings,
-          MainEditor(action),
+          ~mode=prelude_mode(~instructor_mode=settings.instructor_mode),
+          action,
           model.cells.prelude,
         );
       {
@@ -221,20 +216,6 @@ module Update = {
           prelude: new_cell,
         },
       };
-    | Prelude(ResultAction(result_action) as action)
-        when EvalResult.Update.applies_to_read_only(result_action) =>
-      let* new_cell =
-        CellEditor.Update.update(~settings, action, model.cells.prelude);
-      {
-        ...model,
-        cells: {
-          ...model.cells,
-          prelude: new_cell,
-        },
-      };
-    | Prelude(_) =>
-      print_endline("Instructor-only action");
-      Updated.return_quiet(model);
     | Lemmas(action) =>
       let* new_cell =
         CellEditor.Update.update(~settings, action, model.cells.lemmas);
@@ -245,22 +226,12 @@ module Update = {
           lemmas: new_cell,
         },
       };
-    | Theorem(action) when settings.instructor_mode =>
-      let* new_cell =
-        CellEditor.Update.update(~settings, action, model.cells.theorem);
-      {
-        ...model,
-        cells: {
-          ...model.cells,
-          theorem: new_cell,
-        },
-      };
-    | Theorem(MainEditor(action))
-        when Option.is_some(CodeSelectable.Update.convert_action(action)) =>
+    | Theorem(action) =>
       let* new_cell =
         CellEditor.Update.update(
           ~settings,
-          MainEditor(action),
+          ~mode=theorem_mode(~instructor_mode=settings.instructor_mode),
+          action,
           model.cells.theorem,
         );
       {
@@ -270,23 +241,6 @@ module Update = {
           theorem: new_cell,
         },
       };
-    | Theorem(ResultAction(action)) =>
-      let* new_cell =
-        CellEditor.Update.update(
-          ~settings,
-          ResultAction(action),
-          model.cells.theorem,
-        );
-      {
-        ...model,
-        cells: {
-          ...model.cells,
-          theorem: new_cell,
-        },
-      };
-    | Theorem(MainEditor(_)) =>
-      print_endline("Instructor-only action");
-      Updated.return_quiet(model);
     | RefreshStatics =>
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);
@@ -412,7 +366,12 @@ module Selection = {
     | Theorem(CellEditor.Selection.t);
 
   let get_cursor_info =
-      (~inject: Update.t => Ui_effect.t(unit), ~selection: t, model: Model.t)
+      (
+        ~settings: Settings.t,
+        ~inject: Update.t => Ui_effect.t(unit),
+        ~selection: t,
+        model: Model.t,
+      )
       : cursor(Update.t) => {
     switch (selection) {
     | TextBox => Cursor.empty
@@ -421,6 +380,8 @@ module Selection = {
         CellEditor.Selection.get_cursor_info(
           ~inject=a => inject(Prelude(a)),
           ~selection=s,
+          ~mode=
+            Update.prelude_mode(~instructor_mode=settings.instructor_mode),
           model.cells.prelude,
         );
       Update.Prelude(a);
@@ -437,6 +398,8 @@ module Selection = {
         CellEditor.Selection.get_cursor_info(
           ~inject=a => inject(Theorem(a)),
           ~selection=s,
+          ~mode=
+            Update.theorem_mode(~instructor_mode=settings.instructor_mode),
           model.cells.theorem,
         );
       Update.Theorem(a);
@@ -544,6 +507,10 @@ module View = {
           | _ => None
           },
         ~inject=a => inject(Prelude(a)),
+        ~mode=
+          Update.prelude_mode(
+            ~instructor_mode=globals.settings.instructor_mode,
+          ),
         ~result_kind=`NoResults,
         ~caption=CellCommon.caption("Prelude (Read-Only)"),
         model.cells.prelude,
@@ -578,6 +545,10 @@ module View = {
           | _ => None
           },
         ~inject=a => inject(Theorem(a)),
+        ~mode=
+          Update.theorem_mode(
+            ~instructor_mode=globals.settings.instructor_mode,
+          ),
         ~result_kind=`JustTheorems,
         ~caption=CellCommon.caption("Theorem (Prove-Only)"),
         model.cells.theorem,

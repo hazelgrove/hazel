@@ -167,6 +167,7 @@ module Model = {
       (
         p: Base.projector,
         ~editor_active: bool,
+        ~read_only: bool,
         ~indicated: option(Indicated.piece),
         ~selection_ids: list(Id.t),
         ~error: bool,
@@ -180,6 +181,7 @@ module Model = {
     warning,
     kind: p.kind,
     editor_active,
+    read_only,
     indication: editor_active ? indication(indicated, id) : None,
     selected:
       editor_active ? List.mem(selection_ids, id, ~equal=Id.equal) : false,
@@ -193,6 +195,7 @@ module Model = {
         ~dynamics: Language.Dynamics.Map.t,
         ~sample_focus: Language.Sample.Focus.t,
         ~editor_active: bool,
+        ~read_only: bool,
         ~elaborated: option(Language.Exp.t),
         ~error_ids: list(Id.t),
         ~warning_ids: list(Id.t),
@@ -232,6 +235,7 @@ module Model = {
                 p,
                 ~sort=TermData.sort(id, term_data),
                 ~editor_active,
+                ~read_only,
                 ~indicated,
                 ~selection_ids,
                 ~error=List.mem(errors_shown_at, id, ~equal=Id.equal),
@@ -266,7 +270,7 @@ let projector_clss =
     (
       ~view_error: bool=false,
       ~id: Id.t,
-      { kind, sort, indication, selected, error, warning, editor_active }: Model.status,
+      { kind, sort, indication, selected, error, warning, editor_active, _ }: Model.status,
     ) =>
   ["projector", ProjectorCore.Kind.name(kind), Sort.show(sort)]
   @ (selected ? ["selected"] : [])
@@ -539,13 +543,19 @@ let mk_view =
       P.view({
         model: p.model,
         info,
-        local: a => {
-          let new_model = P.update(p.model, info, a);
-          let drag = DragStep.current^;
-          inject(Project(SetModel(idx, p.kind, new_model, drag)));
-        },
+        /* A read-only editor would ignore these; not asking for them also
+           spares the projector's own update, which may have effects. */
+        local: a =>
+          if (status.read_only) {
+            Effect.Ignore;
+          } else {
+            let new_model = P.update(p.model, info, a);
+            let drag = DragStep.current^;
+            inject(Project(SetModel(idx, p.kind, new_model, drag)));
+          },
         parent: a =>
           switch (a) {
+          | _ when status.read_only => Effect.Ignore
           | FocusById(id) =>
             let target_idx =
               List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))

@@ -63,6 +63,9 @@ module Update: {
     | RefreshStatics
     | ResetEditor(CodeExercise.pos)
     | Instructor(instructor);
+  /* What a student's or instructor's cell at this position takes. */
+  let cell_mode:
+    (~instructor_mode: bool, CodeExercise.pos) => CellEditor.Update.mode;
   let instructor_update:
     (~settings: Settings.t, instructor, Model.t) => Updated.t(Model.t);
   let update:
@@ -84,7 +87,12 @@ module Selection: {
     | Cell(CodeExercise.pos, CellEditor.Selection.t)
     | TextBox;
   let get_cursor_info:
-    (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
+    (
+      ~settings: Settings.t,
+      ~inject: Update.t => Ui_effect.t(unit),
+      ~selection: t,
+      Model.t
+    ) =>
     Cursor.cursor(Update.t);
   let jump_to_tile:
     (~settings: Settings.t, Util.Id.t, Model.t) => option((Update.t, t));
