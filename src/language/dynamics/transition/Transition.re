@@ -1454,8 +1454,10 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | RemoveParens
   | RemoveExplicitNonlabel => true;
 
-/* A longer list of substituted names goes in a popup instead of the line. */
-let fits_in_line = (vars: list(string)): bool => List.length(vars) <= 3;
+/* Names that are too long together go in a popup instead of the line. The
+   limit is on characters, as a few long names can fill the line. */
+let fits_in_line = (vars: list(string)): bool =>
+  String.length(String.concat(~sep=", ", vars)) <= 20;
 
 /* A step's label followed by the names it substitutes. */
 let naming = (label: string, link: string, vars: list(string)): string =>

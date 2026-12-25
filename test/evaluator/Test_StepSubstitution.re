@@ -61,20 +61,20 @@ let check_step = (s: string, ~kind, ~justification, ~hover_vars) => {
 let tests = (
   "Evaluator.StepSubstitution",
   [
-    test_case("Let binding three variables names them in the line", `Quick, () =>
-      check_step(
-        "let (a, b, c) = (1, 2, 3) in a + b + c",
-        ~kind=LetBind(["a", "b", "c"]),
-        ~justification="substitution for a, b, c",
-        ~hover_vars=[],
-      )
-    ),
-    test_case("Let binding four variables lists them in the popup", `Quick, () =>
+    test_case("Short names stand in the line, however many", `Quick, () =>
       check_step(
         "let (a, b, c, d) = (1, 2, 3, 4) in a + d",
         ~kind=LetBind(["a", "b", "c", "d"]),
+        ~justification="substitution for a, b, c, d",
+        ~hover_vars=[],
+      )
+    ),
+    test_case("Long names go in the popup, however few", `Quick, () =>
+      check_step(
+        "let (first_total, second_total) = (1, 2) in first_total",
+        ~kind=LetBind(["first_total", "second_total"]),
         ~justification="substitution for ...",
-        ~hover_vars=["a", "b", "c", "d"],
+        ~hover_vars=["first_total", "second_total"],
       )
     ),
     test_case("Let binding no variables", `Quick, () =>
@@ -112,12 +112,14 @@ let tests = (
       )
     ),
     test_case(
-      "Function application with many parameters uses the popup", `Quick, () =>
+      "Function application with a long parameter list uses the popup",
+      `Quick,
+      () =>
       check_step(
-        "(fun (a, b, c, d) -> a + d)(1, 2, 3, 4)",
-        ~kind=FunAp(["a", "b", "c", "d"]),
+        "(fun (alpha, beta, gamma, delta) -> alpha)(1, 2, 3, 4)",
+        ~kind=FunAp(["alpha", "beta", "gamma", "delta"]),
         ~justification="apply function, substituting ...",
-        ~hover_vars=["a", "b", "c", "d"],
+        ~hover_vars=["alpha", "beta", "gamma", "delta"],
       )
     ),
     test_case(
