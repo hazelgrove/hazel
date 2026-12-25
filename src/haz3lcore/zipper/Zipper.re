@@ -474,14 +474,7 @@ let normalize_char_selection = (z: t): t =>
     let delims = (p: Piece.t): option((Token.t, Token.t)) =>
       switch (Piece.token_of(p)) {
       | Some(tok) when Token.is_string_or_comment(tok) =>
-        /* Every delimiter (quote, hash, or backtick) is one ASCII byte;
-         * splitting by grapheme would pull a leading combining mark into
-         * `opening`. */
-        let len = String.length(tok);
-        Some((
-          String.sub(tok, ~pos=0, ~len=1),
-          String.sub(tok, ~pos=len - 1, ~len=1),
-        ));
+        Some(Token.delims(tok))
       | Some(_)
       | None => None
       };
