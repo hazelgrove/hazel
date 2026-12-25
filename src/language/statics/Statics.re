@@ -107,7 +107,7 @@ let in_program =
         [id],
         InfoExp({
           ...info,
-          elab_term: Option.value(elab_term, ~default=info.elab_term),
+          elab_in_program: Option.first_some(elab_term, info.elab_in_program),
           co_ctx: co_ctx(info.co_ctx),
           probe_targets:
             SubexpProbeTargets.union_all([
@@ -120,6 +120,30 @@ let in_program =
     | None => m
     }
   );
+
+/* The same for expressions of the program that are inside one another,
+   outermost first, each at its own id. A cast or a fixpoint without an Info is
+   one that statics put there: it belongs to the term inside it, whose elab_term
+   has it too (see EvalInfo). */
+let path_in_program =
+    (~co_ctx=?, ~more_probe_targets=?, path: list(Exp.t), m: Map.t): Map.t =>
+  List.fold(
+    path,
+    ~init=(None, m),
+    ~f=((around, m), e) => {
+      let elab_term = Option.value(around, ~default=e);
+      let id = Exp.rep_id(e);
+      switch (e.term, Map.lookup_exp(id, m)) {
+      | (Asc(_) | FixF(_), None) => (Some(elab_term), m)
+      /* in_program does nothing at an id without an Info */
+      | _ => (
+          None,
+          in_program(~elab_term, ~co_ctx?, ~more_probe_targets?, [id], m),
+        )
+      };
+    },
+  )
+  |> snd;
 
 /* only_type is set when the caller reads nothing but the type of the
    expression it is working out. An expression inside a type, or inside a hole
@@ -442,6 +466,7 @@ and uexp_to_info_map =
       ancestors,
       user_term,
       elab_term,
+      elab_in_program: None,
       label_inference,
       inferred_label,
     };
@@ -702,11 +727,16 @@ and uexp_to_info_map =
       let exp_co_ctxs = List.map(results, ~f=fst);
       let (exp_probe_targets, exp_elabs) =
         List.unzip(List.filter_map(results, ~f=snd));
-      let rec nest_seqs = (exps: list(Exp.t)): Exp.t =>
+      /* Only the outermost sequence has the hole's id. The value and the
+         samples kept for an id are those of one expression. */
+      let rec nest_seqs = (~wrap=rewrap, exps: list(Exp.t)): Exp.t =>
         switch (exps) {
-        | [] => EmptyHole |> rewrap
+        | [] => EmptyHole |> wrap
         | [e] => e
-        | [e, ...rest] => Seq(e, nest_seqs(rest)) |> rewrap
+        | [e, ...rest] =>
+          let own_id =
+            IdTagged.derived(~salt="multihole-seq", Exp.rep_id(e));
+          Seq(e, nest_seqs(~wrap=own_id, rest)) |> wrap;
         };
       /* An unknown-infix multihole (operator token recorded as the
          lexeme, two exp kids) is a stuck application, not transient
@@ -738,6 +768,7 @@ and uexp_to_info_map =
       /* The annotation carries the expectation, so an ascription the body's
          rule added to settle on it would only repeat it. */
       let e_elab = without_inserted_ascription(e_elab);
+      let m = path_in_program(Exp.value_path(e_elab), m);
       let typ_refs =
         ModuleHelpers.collect_module_refs_in_typ(ctx, Typ.rep_id(t2), t2);
       /* If the ascribed type does not fit what is expected, the mark goes
@@ -1598,11 +1629,13 @@ and uexp_to_info_map =
             |> Option.for_all(~f=(info: Info.exp) =>
                  List.is_empty(info.marks)
                );
+          let hint_elab: Exp.t = {
+            ...hint_elab,
+            term: EmptyHole,
+          };
+          let m = path_in_program([hint_elab], m);
           (
-            {
-              ...hint_elab,
-              term: EmptyHole,
-            },
+            hint_elab,
             needs_mark
               ? append_mark_exp(m, hint.user_term, [ExpectedStringLiteral])
               : m,
@@ -2608,8 +2641,7 @@ and uexp_to_info_map =
       let (elab_term, m) =
         if (!requires_fixf) {
           let def_elab = def_elab |> Exp.add_name(Pat.get_var(p));
-          let m =
-            in_program(~elab_term=def_elab, [Exp.rep_id(def_elab)], m);
+          let m = path_in_program(Exp.value_path(def_elab), m);
           (Let(p_elab, def_elab, body_elab) |> rewrap, m);
         } else {
           let def_elab =
@@ -2633,13 +2665,12 @@ and uexp_to_info_map =
           /* The fixpoint binds the names that the function there uses
              recursively. */
           let m =
-            in_program(
-              ~elab_term=fixf,
-              ~co_ctx=CoCtx.mk(ctx, p_ana.ctx),
-              ~more_probe_targets=p_ana.probe_targets,
-              [fun_id],
-              m,
-            );
+            m
+            |> in_program(~co_ctx=CoCtx.mk(ctx, p_ana.ctx), [fun_id])
+            |> path_in_program(
+                 ~more_probe_targets=p_ana.probe_targets,
+                 Exp.value_path(fixf),
+               );
           (Let(p_elab, fixf, body_elab) |> rewrap, m);
         };
       add(
@@ -2730,12 +2761,14 @@ and uexp_to_info_map =
         m,
       );
     | ProofObject(e) =>
-      let (_, e_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
+      let (info, e_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
       add(
         ~elab_term=ProofObject(e_elab) |> rewrap,
         ~elab_syn_ty=Typ.temp(ProofOf(e)),
         ~marks=[],
-        ~co_ctx=CoCtx.empty,
+        /* Evaluation records the theorem with its variables' values. */
+        ~co_ctx=info.co_ctx,
+        ~probe_targets=info.probe_targets,
         m,
       ); // TODO[Matt]: do types need coctxs now?
     | FixF(p, e, env) =>
@@ -3147,10 +3180,10 @@ and uexp_to_info_map =
       let m =
         m
         |> in_program(~co_ctx=free => CoCtx.union([free, members]), ids)
-        |> in_program(
+        |> path_in_program(
              ~co_ctx=own => CoCtx.union([own, expanded_info.co_ctx]),
              ~more_probe_targets=info.probe_targets,
-             List.map(items, ~f=IdTagged.rep_id),
+             ModuleHelpers.module_path(module_elab),
            );
       (info, elab, m);
     | ModuleExp(mp, def, body) =>

@@ -53,75 +53,91 @@ let of_targets = (targets: Sample.targets): t => {
   targets,
 };
 
-/* Whether `d` is the term with this id, but for casts around it */
-let rec is_cast_of = (id: Id.t, d: Exp.t): bool =>
+/* The term with this id in `d`, after what statics puts around it: casts, and
+   the fixpoint of a definition that has one. None if `d` is something else: the
+   elaboration of `type T = Int in e` is that of `e`, whose entry is another. */
+let rec casts_and_term = (id: Id.t, d: Exp.t): option(list(Exp.t)) =>
   Id.equal(Exp.rep_id(d), id)
-  || (
-    switch (d.term) {
-    | Asc(d, _) => is_cast_of(id, d)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | DrvQuote(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Fun(_)
-    | TypFun(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | Dot(_)
-    | LivelitName(_)
-    | Var(_)
-    | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Closure(_)
-    | Parens(_)
-    | Projector(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Module(_)
-    | ModuleExp(_) => false
+    ? Some([d])
+    : (
+      switch (d.term) {
+      | Asc(inner, _)
+      | FixF(_, inner, _) =>
+        casts_and_term(id, inner) |> Option.map(~f=List.cons(d))
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | Let(_)
+      | Theorem(_)
+      | ProofObject(_)
+      | Forall(_)
+      | TyAlias(_)
+      | Use(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Closure(_)
+      | Parens(_)
+      | Projector(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Module(_)
+      | ModuleExp(_) => None
+      }
+    );
+
+/* What the program runs at the id of a term is that term, without the casts
+   that its elab_term has around it. Each of those has an id of its own, and
+   its entry there. Else what is bound to a partial application, which has a
+   cast around it, would count as new in each run. */
+let with_casts = (statics: Id.Map.t(entry)): Id.Map.t(entry) =>
+  Id.Map.fold(statics, ~init=statics, ~f=(~key, ~data as entry, statics) =>
+    switch (casts_and_term(key, entry.elab_term)) {
+    | None
+    | Some([_]) => statics
+    | Some(terms) =>
+      List.fold(
+        terms,
+        ~init=statics,
+        ~f=(statics, elab_term) => {
+          let id = Exp.rep_id(elab_term);
+          Id.equal(id, key) || !Id.Map.mem(statics, id)
+            ? Id.Map.set(
+                statics,
+                ~key=id,
+                ~data={
+                  ...entry,
+                  elab_term,
+                },
+              )
+            : statics;
+        },
+      )
     }
-  );
-
-/* A term's entry is found by the id of its elaboration too, which is what the
-   program runs there. That is an id of its own where statics puts a cast
-   around the term, as it does around a partial application. Else what is bound
-   to it would count as new in each run.
-
-   Only the term that the cast is around has its entry there: the elaboration of
-   `type T = Int in e` is that of `e`, whose entry is another. */
-let with_elab_ids = (statics: Id.Map.t(entry)): Id.Map.t(entry) =>
-  Id.Map.fold(
-    statics,
-    ~init=statics,
-    ~f=(~key, ~data as entry, statics) => {
-      let id = Exp.rep_id(entry.elab_term);
-      Id.Map.mem(statics, id) || !is_cast_of(key, entry.elab_term)
-        ? statics : Id.Map.set(statics, ~key=id, ~data=entry);
-    },
   );
 
 let of_info_map =
@@ -130,9 +146,9 @@ let of_info_map =
   statics:
     Id.Map.filter_map(info_map, ~f=info =>
       switch (info) {
-      | Info.InfoExp({ elab_term, co_ctx, probe_targets, _ }) =>
+      | Info.InfoExp({ elab_term, elab_in_program, co_ctx, probe_targets, _ }) =>
         Some({
-          elab_term,
+          elab_term: Option.value(elab_in_program, ~default=elab_term),
           co_ctx,
           probe_targets:
             probe_all
@@ -149,6 +165,6 @@ let of_info_map =
       | Secondary(_) => None
       }
     )
-    |> with_elab_ids,
+    |> with_casts,
   targets,
 };

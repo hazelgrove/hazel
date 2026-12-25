@@ -19,6 +19,7 @@ let reclassify_expanded_module_items:
 let module_actual_type:
   (~ctx: Ctx.t, list(value_export), StaticsBase.Map.t) => Typ.t;
 let module_elab: (~module_exp_id: Id.t, Exp.t) => Exp.t;
+let module_path: Exp.t => list(Exp.t);
 let moduleexp_elab: (~def_elab_direct: Exp.t, Exp.t) => Exp.t;
 /* Whether an expression of a tuple type is a module: one written out, or its
    name. */

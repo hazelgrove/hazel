@@ -48,6 +48,9 @@ type label_inference('a) =
 type exp = {
   user_term: Exp.t, /* The term under consideration */
   elab_term: Exp.t,
+  /* The expression that the elaborated program has at this id, where a rule made
+     that another than elab_term after this Info (Statics.in_program) */
+  elab_in_program: option(Exp.t),
   ancestors, /* Ascending list of containing term ids */
   ctx: Ctx.t, /* Typing context for the term */
   ana: Typ.t, /* Parental type expectations  */

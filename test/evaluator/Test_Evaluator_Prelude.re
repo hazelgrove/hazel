@@ -99,13 +99,15 @@ let probe_ids = (probes: probes): Id.Map.t(unit) =>
 
 /* Statics and elaboration of a term with these probes */
 let statics_with_probes =
-    (probes: probes, term: Exp.t): (Statics.Map.t, Exp.t) =>
+    (probes: probes, term: Exp.t): (Statics.Map.t, Exp.t) => {
+  ProgramEntries.check(term);
   Statics.mk(
     ~probe_ids=probe_ids(probes),
     CoreSettings.on,
     Builtins.ctx_init(Some(Int)),
     term,
   );
+};
 
 /* The eval info of `term` with these probes, as the editor makes it, from
    statics_with_probes */
@@ -342,6 +344,7 @@ let parse_with_probes =
 };
 
 let elaborate = u => {
+  ProgramEntries.check(u);
   let (_, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), u);
   elab;

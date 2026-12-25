@@ -2994,11 +2994,11 @@ module N = { let a = (let x : M.T = "t" in ["s"]) } in (N.a, 1)|},
   );
 };
 
-/* Renaming a let-bound type function changes the name stamped onto the
- * elaborated TypFun; Equality must compare it when ignore_function_names is
- * false, or incremental evaluation reuses the TypFun with the old name. */
-let test_typfun_rename_invalidates_reuse = () => {
-  let exp = parse_exp("let f = typfun a -> fun x -> x in f");
+/* A let writes its name into the function that it defines, through parentheses
+ * and ascriptions too. Reuse must compare it, or the renamed function keeps the
+ * old name. */
+let check_renamed = (src: string) => {
+  let exp = parse_exp(src);
   let edited =
     Exp.map_term(
       ~f_pat=
@@ -3028,16 +3028,43 @@ let test_typfun_rename_invalidates_reuse = () => {
   let (incremental, _, _) = eval_incr(~prev, edited);
   check(
     option(string),
-    "fresh run carries the renamed type function's name",
+    "fresh run: " ++ src,
     Some("g"),
     Exp.get_fn_name(fresh),
   );
   check(
     option(string),
-    "incremental run carries the renamed type function's name",
+    "incremental run: " ++ src,
     Some("g"),
     Exp.get_fn_name(incremental),
   );
+};
+
+let test_rename_invalidates_reuse = () =>
+  List.iter(
+    [
+      "let f = fun x -> x in f",
+      "let f = typfun a -> fun x -> x in f",
+      "let f = (fun x -> x) in f",
+      "let f : ? = (fun x -> x) in f",
+      "let f = (fun x -> x : Int -> Int) in f",
+    ],
+    ~f=check_renamed,
+  );
+
+/* A proof object records its theorem with the values of the variables that it
+ * reads. */
+let test_theorem_after_edit = () => {
+  let exp = parse_exp("let y = 1 in proof_object y == 3 end");
+  let edited = replace_int_lit(~from=1, ~to_=2, exp);
+  let goals = state =>
+    EvaluatorState.get_theorems(state)
+    |> List.map(~f=((_, _, _, goal)) => QCheck_Util.show_core_exp(goal));
+  let (_, _, prev) = eval_incr(exp);
+  let (_, fresh, _) = eval_incr(edited);
+  let (_, incremental, _) = eval_incr(~prev, edited);
+  check(list(string), "fresh run", ["2 == 3"], goals(fresh));
+  check(list(string), "incremental run", ["2 == 3"], goals(incremental));
 };
 
 /* A variable that nothing binds is not in the reuse map. An expression that
@@ -3144,9 +3171,14 @@ let tests = (
       test_unbound_variable_reuse,
     ),
     test_case(
-      "Renaming a type function updates its name in incremental eval",
+      "Renaming a function updates its name in incremental eval",
       `Quick,
-      test_typfun_rename_invalidates_reuse,
+      test_rename_invalidates_reuse,
+    ),
+    test_case(
+      "A theorem has the edited values of its variables",
+      `Quick,
+      test_theorem_after_edit,
     ),
     test_case(
       "Explicit probes keep captured bindings fresh after edits",
