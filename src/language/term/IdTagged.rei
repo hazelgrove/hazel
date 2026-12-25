@@ -41,8 +41,9 @@ module IdTag: {
   type annotation_entry = {
     lexeme: option(string),
     masks: list((list(int), list((int, int)))),
+    leading_plus: bool,
   };
-  let annotation_entry_of: t => annotation_entry;
+  let annotation_entry_of: (~leading_plus: bool, t) => annotation_entry;
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = Annotated.t('a, IdTag.t);
@@ -71,7 +72,9 @@ let ids: t('a) => list(Util.Id.t);
 let replace_temp: t('a) => t('a);
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
 type annotation_entry = IdTag.annotation_entry;
-let annotation_entry_of: t('a) => annotation_entry;
+/* leading_plus: ConstructorMap.has_leading_plus, for a sum type */
+let annotation_entry_of: (~leading_plus: bool, t('a)) => annotation_entry;
+let same_annotation_entry: (t('a), t('a)) => bool;
 let with_annotation_trace:
   (~trace: 'a => list(annotation_entry), ~eq: ('a, 'a) => bool, 'a, 'a) =>
   bool;
