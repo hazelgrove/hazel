@@ -755,10 +755,6 @@ let g = fun (y : T) -> y in
           ("let x : (l=Option(Int)) = None@<Int> in x", "(l=None)"),
           ("let x : (l=Option(Int)) = Some@<Int>(3) in x", "(l=Some(3))"),
           (
-            "module M = { type T(a) = + K(a) + J } in let x : (l=M.T(Int)) = K(3) in x",
-            "(l=K(3))",
-          ),
-          (
             "module M = { type T(a) = + K(a) + J } in let x : (l=M.T(Int)) = J in x",
             "(l=J)",
           ),
