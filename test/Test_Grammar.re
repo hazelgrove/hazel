@@ -236,7 +236,7 @@ let full_exp_coverage = (~until_reached, ()) =>
     ~reached=[exp_constructors, typ_constructors],
     ~unreached=[],
     MenhirParser.AST.sexp_of_exp,
-    MenhirParser.AST.gen_exp_full(),
+    MenhirParser.AST.gen_exp_full(~shallow=until_reached, ()),
   );
 
 /* A type holds expressions only in `ProofOfType`, which is switched off. */

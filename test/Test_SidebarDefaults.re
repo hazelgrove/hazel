@@ -428,10 +428,7 @@ let active_panel_of = (page: Page.Model.t) =>
     ~tutorial_reference=Page.Model.tutorial_reference_of(page.editors),
   );
 
-let find_lesson = title =>
-  List.find_exn(TutorialText.all(), ~f=(s: Tutorial.spec) =>
-    String.equal(s.title, title)
-  );
+let find_lesson = title => OneLessonPage.lesson(title);
 
 /* A Tutorial page on one lesson, with TaskReference selected. */
 let make_tutorial_page = (spec: Tutorial.spec, ~show: bool): Page.Model.t =>
@@ -1164,12 +1161,12 @@ let tests = (
       `Quick,
       disabled_panel_stays_hidden_across_modes,
     ),
+    /* Slow: each import resets the page, which builds every lesson twice. */
     test_case(
       "importing a log keeps Log Control open",
-      `Quick,
+      `Slow,
       log_import_keeps_log_control_open,
     ),
-    /* Slow: each of its three imports resets the page. */
     test_case(
       "importing a log from Exercises keeps the destination sidebar",
       `Slow,

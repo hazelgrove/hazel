@@ -169,16 +169,19 @@ let tests = (
                 },
               e,
             );
-          List.iter(subs^, ~f=sub =>
-            check(
-              bool,
-              "nth_exp (exp_idx sub e) returns sub",
-              true,
+          /* One check for all: each is logged, which took most of the time. */
+          check(
+            list(string),
+            "subexpressions that nth_exp (exp_idx sub e) does not return",
+            [],
+            List.filter(subs^, ~f=sub =>
               switch (ProofHacks.nth_exp(sub, ProofHacks.exp_idx(sub, e), e)) {
-              | Some(found) => Id.equal(Exp.rep_id(found), Exp.rep_id(sub))
-              | None => false
-              },
+              | Some(found) =>
+                !Id.equal(Exp.rep_id(found), Exp.rep_id(sub))
+              | None => true
+              }
             )
+            |> List.map(~f=Exp.show),
           );
         };
         let _ =

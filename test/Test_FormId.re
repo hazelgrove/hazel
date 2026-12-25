@@ -177,6 +177,13 @@ let check_family_uniqueness = (): unit =>
    (Parens: op wrapping one child; a multi-token family with rows: one
    of its own rows; bin for operator-shaped tokens, op otherwise). It
    emits TokInfix only where nothing else fits. */
+/* Says nothing of what is right: Alcotest logs each check, which took most of
+   the time of the tests of every label at every sort. */
+let check = (testable, name, expected, actual) =>
+  if (!Alcotest.equal(testable, expected, actual)) {
+    check(testable, name, expected, actual);
+  };
+
 let check_classify = (sort: Sort.t, label: FormLabel.t): unit => {
   let name = case_name(sort, label);
   let (id, stored) = Form.classify_label(sort, label);

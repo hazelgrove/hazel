@@ -151,10 +151,11 @@ let rec gen_recursive_lets = (~fns, ~vars, size): QCheck.Gen.t(string) => {
 /* A let's early passes see its binders at other types than its final one (?
    when unannotated), and may skip what is inside a definition, so an info
    kept from one of them, or missing, shows here. */
-let qcheck_uses_see_binder_types =
-  QCheck.Test.make(
-    ~name="every use of a variable has the type its binder records",
+let uses_see_binder_types =
+  QuickAndSlow.law(
+    ~quick=30,
     ~count=100,
+    "every use of a variable has the type its binder records",
     QCheck.make(
       ~print=Fn.id,
       QCheck.Gen.(
@@ -599,6 +600,7 @@ let tests = (
       )
     ),
     nested_recursive_lets_are_fast(
+      /* 2^n passes, not 3^n */
       ~depth=16,
       "recursive functions whose name is also a helper's parameter",
       (i, inner) =>
@@ -650,6 +652,7 @@ let tests = (
       )
     ),
     nested_recursive_lets_are_fast(
+      /* 2^n passes, not 3^n */
       ~depth=16,
       "recursive functions in a proof type under unary negation",
       (i, inner) =>
@@ -734,10 +737,6 @@ let tests = (
         "let f = fun x : Int -> let d = of_alfa_exp 1 end in (%s) in f(1)",
         inner,
       )
-    ),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_uses_see_binder_types,
     ),
     quote_is_checked(
       "unannotated",
@@ -832,5 +831,6 @@ let tests = (
         in foo(1)|},
       ["exp", "label", "pat", "pre_labeled_info", "sig", "tpat", "typ"],
     ),
-  ],
+  ]
+  @ uses_see_binder_types,
 );

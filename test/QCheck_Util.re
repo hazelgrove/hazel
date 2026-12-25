@@ -68,7 +68,8 @@ let arb_exp = (~minimal_idents: bool, size: int) =>
 
 /* Like arb_exp, over every Menhir AST constructor; see AST.arb_exp_full for
  * size. */
-let arb_exp_full = (~size=?, ()) => core_exps(AST.arb_exp_full(~size?, ()));
+let arb_exp_full = (~size=?, ~shallow=?, ()) =>
+  core_exps(AST.arb_exp_full(~size?, ~shallow?, ()));
 
 /* Whether the Menhir grammar is known to lack a form that `exp` prints as, or
    to group it another way than the editor:

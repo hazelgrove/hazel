@@ -59,7 +59,7 @@ let print_program = (~inline, e: AST.exp): string =>
 
 /* [size] is the generator's budget of list-like elements. Typing a program
    whole is quadratic, so it is kept small. */
-let arb_program = AST.arb_exp_full(~size=5, ());
+let arb_program = AST.arb_exp_full(~size=5);
 
 /* One program or, more often, two joined by an operator, as few programs on
    their own have a split point. Half the operators are [-], which is also a
@@ -73,7 +73,8 @@ let exp_text = (((first, rest), inline)) =>
     | Some((op, second)) => BinExp(first, op, second)
     },
   );
-let arb_exp_text = {
+let arb_exp_text = (~shallow) => {
+  let arb_program = arb_program(~shallow, ());
   let op =
     QCheck.make(
       QCheck.Gen.(oneof([pure(AST.IntOp(Minus)), AST.gen_bin_op])),
@@ -99,12 +100,16 @@ let body_text = ((members, inline)) =>
   |> String.chop_prefix_exn(~prefix="{")
   |> String.chop_suffix_exn(~suffix="}");
 
-let arb_body_text =
+let arb_body_text = (~shallow) =>
   QCheck.(
     pair(
       list_size(
         Gen.int_range(2, 3),
-        triple(int_bound(4), arb_program, AST.arb_typ_full(~size=3, ())),
+        triple(
+          int_bound(4),
+          arb_program(~shallow, ()),
+          AST.arb_typ_full(~size=3, ()),
+        ),
       ),
       bool,
     )
@@ -114,13 +119,12 @@ let arb_body_text =
 /* The law over generated texts. It also fails if fewer than [min_cut_percent]
    of them are cut, as it would then say little about cuts. Typing a text whole
    is quadratic, and a few long ones take nearly all of the time: the quick
-   tests try [quick] texts of at most [longest] characters, and the full ones
-   [count] of any length. */
+   tests try [quick] texts, of shallow programs, and the full ones [count] of
+   any. */
 let law =
     (
       ~name,
       ~quick,
-      ~longest,
       ~count,
       ~min_segment_size=?,
       ~min_cut_percent,
@@ -163,14 +167,9 @@ let law =
       },
     );
   };
-  let gen = QCheck.gen(arb);
-  let rec short = st => {
-    let x = gen(st);
-    String.length(to_text(x)) <= longest ? x : short(st);
-  };
   [
-    on(`Quick, name, quick, QCheck.set_gen(short, arb)),
-    on(`Slow, name ++ ", more", count, arb),
+    on(`Quick, name, quick, arb(~shallow=true)),
+    on(`Slow, name ++ ", more", count, arb(~shallow=false)),
   ];
 };
 
@@ -188,7 +187,7 @@ let lengthen = program => {
    of their form, and both kinds of line ends. Each token is followed by a gap.
    The shrinker drops tokens. */
 let tokens_text = ts => String.concat(List.map(~f=((t, g)) => t ++ g, ts));
-let arb_tokens = {
+let arb_tokens = (~shallow as _) => {
   let tokens = [
     "a",
     "1",
@@ -293,8 +292,7 @@ let tests = (
   ]
   @ law(
       ~name="any tokens, cut everywhere",
-      ~quick=50,
-      ~longest=100,
+      ~quick=25,
       ~count=150,
       ~min_segment_size=1,
       ~min_cut_percent=20,
@@ -313,8 +311,7 @@ let tests = (
   ]
   @ law(
       ~name="any tokens in a derivation, cut everywhere",
-      ~quick=50,
-      ~longest=100,
+      ~quick=30,
       ~count=100,
       ~min_segment_size=1,
       ~min_cut_percent=10,
@@ -324,8 +321,7 @@ let tests = (
     )
   @ law(
       ~name="any tokens in a module body, cut everywhere",
-      ~quick=60,
-      ~longest=100,
+      ~quick=30,
       ~count=100,
       ~min_segment_size=1,
       ~min_cut_percent=5,
@@ -335,8 +331,7 @@ let tests = (
     )
   @ law(
       ~name="Exp programs, cut everywhere",
-      ~quick=15,
-      ~longest=100,
+      ~quick=12,
       ~count=20,
       ~min_segment_size=1,
       ~min_cut_percent=40,
@@ -346,8 +341,7 @@ let tests = (
     )
   @ law(
       ~name="module bodies, cut everywhere",
-      ~quick=15,
-      ~longest=100,
+      ~quick=6,
       ~count=20,
       ~min_segment_size=1,
       ~min_cut_percent=90,
@@ -358,7 +352,6 @@ let tests = (
   @ law(
       ~name="long texts, default pieces",
       ~quick=3,
-      ~longest=250,
       ~count=5,
       ~min_cut_percent=60,
       ~root=Exp,

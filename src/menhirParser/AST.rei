@@ -234,6 +234,7 @@ let ppx_size_budget: ref(int);
    list-like elements the term may have. Once they are used up, a sum type or
    a `case` still gets the one element it needs. */
 let gen_typ_full: (~size: int=?, unit) => QCheck.Gen.t(typ);
-let gen_exp_full: (~size: int=?, unit) => QCheck.Gen.t(exp);
+let gen_exp_full: (~size: int=?, ~shallow: bool=?, unit) => QCheck.Gen.t(exp);
 let arb_typ_full: (~size: int=?, unit) => QCheck.arbitrary(typ);
-let arb_exp_full: (~size: int=?, unit) => QCheck.arbitrary(exp);
+let arb_exp_full:
+  (~size: int=?, ~shallow: bool=?, unit) => QCheck.arbitrary(exp);
