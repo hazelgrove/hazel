@@ -1189,13 +1189,23 @@ and parenthesize_typ =
     |> rewrap
   | Sum(ts) =>
     /* A payload is printed as its constructor's argument, in the
-       application's parentheses */
+       application's parentheses, and a bad entry between the sum's `+` */
     Sum(
-      ConstructorMap.map(
-        ts =>
-          ts
-          |> Option.map(~f=parenthesize_typ(~already_paren=true))
-          |> Option.map(~f=paren_typ_at(Precedence.min)),
+      List.map(
+        ~f=
+          fun
+          | ConstructorMap.Variant(c, ann, t) =>
+            ConstructorMap.Variant(
+              c,
+              ann,
+              t
+              |> Option.map(~f=parenthesize_typ(~already_paren=true))
+              |> Option.map(~f=paren_typ_at(Precedence.min)),
+            )
+          | BadEntry(t) =>
+            BadEntry(
+              parenthesize_typ(t) |> paren_typ_at(Precedence.type_plus),
+            ),
         ts,
       ),
     )

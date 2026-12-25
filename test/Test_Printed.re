@@ -1229,6 +1229,41 @@ let tests = (
         );
       },
     ),
+    test_case("a sum's bad entry prints as what it is", `Quick, () =>
+      List.iter(
+        [
+          ("(_=?)", Typ.prod([Typ.unknown(Hole(EmptyHole))])),
+          ("(_=Int)", Typ.prod([Typ.int()])),
+          ("(Int, Int)", Typ.prod([Typ.int(), Typ.int()])),
+          ("(Int -> Int)", Typ.arrow(Typ.int(), Typ.int())),
+          (
+            "(Int + Bool)",
+            Typ.sum([BadEntry(Typ.int()), BadEntry(Typ.bool())]),
+          ),
+          ("(rec a -> a)", Typ.rec_(TPat.var("a"), Typ.var("a"))),
+        ],
+        ~f=((msg, bad)) => {
+          let e =
+            Exp.let_(
+              Pat.asc(
+                Pat.var("x"),
+                Typ.sum([
+                  BadEntry(bad),
+                  Variant("A", ConstructorMap.empty_variant_ann, None),
+                ]),
+              ),
+              Exp.int(1),
+              Exp.var("x"),
+            );
+          check(
+            bool,
+            msg ++ " beside a constructor reads back",
+            true,
+            Printed.equal.exp(e, Law.read_back(e)),
+          );
+        },
+      )
+    ),
     test_case(
       "an internal unknown type in a module type item is a hole",
       `Quick,
