@@ -129,5 +129,28 @@ let tests = (
       "let (a=f) = (b=fun x -> f(x)) in f",
       [(IsRecursive("f"), false)],
     ),
+    /* The generator has no functions defined together. */
+    test_predicates(
+      "A function that only another one of its let calls is applied",
+      "let (f, g) = (fun x -> g(x), fun x -> f(x)) in 1",
+      [(VarApplied("f"), true), (IsRecursive("f"), false)],
+    ),
+    /* The property compares tail positions with and without the sugar, but
+       does not say which they are. */
+    test_predicates(
+      "Calls at the end of branches, lets and sequences are tail calls",
+      "let f(x, y) = if x < 1 then y else let z = x - 1 in case z | 0 => y | _ => test true end; f(z, y) end in f(3, 0)",
+      [(IsTailRecursive("f"), true)],
+    ),
+    test_predicates(
+      "A call in an operand is not a tail call",
+      "let f(x) = if x < 1 then 0 else 1 + f(x - 1) in f(3)",
+      [(IsRecursive("f"), true), (IsTailRecursive("f"), false)],
+    ),
+    test_predicates(
+      "A call in an argument is not a tail call",
+      "let f(x) = if x < 1 then 0 else f(f(x - 1)) in f(3)",
+      [(IsRecursive("f"), true), (IsTailRecursive("f"), false)],
+    ),
   ],
 );

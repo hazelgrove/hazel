@@ -59,13 +59,16 @@ let rec find_in_let = (name: string, upat: Pat.t, def: Exp.t): list(Exp.t) =>
   };
 
 /*
- The functions that the lets anywhere in uexp give to a name
+ The patterns and definitions of the lets anywhere in uexp that bind the name,
+ written with `fun` where they use the sugar for functions
  */
-let find_fn = (name: string, uexp: Exp.t): list(Exp.t) => {
+let find_lets = (name: string, uexp: Exp.t): list((Pat.t, Exp.t)) => {
   let found = ref([]);
   let add = (up, def) => {
     let (up, def) = SugaredLet.desugar(up, def);
-    found := find_in_let(name, up, def) @ found^;
+    if (List.mem(Pat.bound_vars(up), name, ~equal=String.equal)) {
+      found := [(up, def), ...found^];
+    };
   };
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
@@ -90,6 +93,13 @@ let find_fn = (name: string, uexp: Exp.t): list(Exp.t) => {
   ignore(Exp.map_term(~f_exp, ~f_mod, uexp));
   found^;
 };
+
+/*
+ The functions in uexp that are bound to the name
+ */
+let find_fn = (name: string, uexp: Exp.t): list(Exp.t) =>
+  find_lets(name, uexp)
+  |> List.concat_map(~f=((up, def)) => find_in_let(name, up, def));
 
 /*
  Whether the name is free in uexp. Statics knows what each form binds. Its
@@ -117,22 +127,25 @@ let hole = (uexp: Exp.t): Exp.t => {
 
 /*
  Finds whether variable name is applied on another expression, i.e.
- Ap(Var(name), u) occurs in uexp where the name is free: whether it still is
- once its other uses are holes.
+ Ap(Var(name), u) occurs in uexp: where the name is free, or as a recursive
+ call. It does if the name is still mentioned once its other uses are holes.
  */
-let var_applied = (name: string, uexp: Exp.t): bool =>
-  uexp
-  |> Exp.map_term(~f_exp=(continue, e) =>
-       switch (e.term) {
-       /* The argument need not be searched: the name is free there only if it
-          is free here. */
-       | Ap(_, fn, _)
-       | TypAp(fn, _)
-       | DeferredAp(fn, _) when is_var(name, fn) => e
-       | _ => is_var(name, e) ? hole(e) : continue(e)
-       }
-     )
-  |> var_mention(name);
+let var_applied = (name: string, uexp: Exp.t): bool => {
+  let f_exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    /* The argument need not be searched: the name is free there only if it is
+       free here. */
+    | Ap(_, fn, _)
+    | TypAp(fn, _)
+    | DeferredAp(fn, _) when is_var(name, fn) => e
+    /* whatever the form, its parts are searched */
+    | _ => is_var(name, e) ? hole(e) : continue(e)
+    };
+  let definitions = List.map(~f=snd, find_lets(name, uexp));
+  List.exists([uexp, ...definitions], ~f=e =>
+    var_mention(name, Exp.map_term(~f_exp, e))
+  );
+};
 
 /*
  Check whether all functions bound to variable name are recursive.
