@@ -402,6 +402,17 @@ let replay_regressions = (
         Insert("f"),
       ],
     ),
+    actions_case(
+      "suppressed space not consumed by completion",
+      [
+        Insert(":"),
+        Insert("-"),
+        Move(Local(Left, ByChar)),
+        Insert("("),
+        Insert("*"),
+        Insert(" "),
+      ],
+    ),
   ],
 );
 

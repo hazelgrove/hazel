@@ -2257,7 +2257,11 @@ let rec complete_segment =
         && !List.is_empty(remaining)
         && List.length(remaining) < n_incomplete_in) {
       let rest =
-        complete_segment_deep(~use_indent_heuristic, ~sort, completed_seg);
+        complete_segment_deep_aux(
+          ~use_indent_heuristic,
+          ~sort,
+          completed_seg,
+        );
       /* later-pass anchors reference intermediate material the buffer
          can't measure: project onto the nearest measurable piece
          (post-order backward for Right, pre-order forward for Left) */
@@ -2385,7 +2389,7 @@ let rec complete_segment =
 
 /* Complete a segment recursively (descends into tile children).
  * Collects insertions from all levels for visualization. */
-and complete_segment_deep =
+and complete_segment_deep_aux =
     (
       ~use_indent_heuristic=true,
       ~only_tile: option(Id.t)=None,
@@ -2396,7 +2400,7 @@ and complete_segment_deep =
   let complete_children = (t: Tile.t): list(completion_result) =>
     Tile.sorted_children(t)
     |> List.map(~f=((sort, child)) =>
-         complete_segment_deep(
+         complete_segment_deep_aux(
            ~use_indent_heuristic,
            ~only_tile,
            ~sort,
@@ -2443,6 +2447,33 @@ and complete_segment_deep =
       List.concat_map(~f=r => r.shard_records, child_results)
       @ top_result.shard_records,
   };
+};
+
+/* Virtual completion is a read-only derived pass: hide the editor's
+ * Grout.suppressed_space ref so Segment.regrout inside completion neither
+ * injects a phantom space into the completed copy nor steals the space owed
+ * to the user's next edit. */
+let complete_segment_deep =
+    (
+      ~use_indent_heuristic=true,
+      ~only_tile: option(Id.t)=None,
+      ~sort,
+      seg: Segment.t,
+    )
+    : completion_result => {
+  let saved = Grout.suppressed_space^;
+  Grout.suppressed_space := None;
+  Exn.protect(
+    ~f=
+      () =>
+        complete_segment_deep_aux(
+          ~use_indent_heuristic,
+          ~only_tile,
+          ~sort,
+          seg,
+        ),
+    ~finally=() => Grout.suppressed_space := saved,
+  );
 };
 
 /* Materialization: the virtual reading, committed. ALL = the joint
