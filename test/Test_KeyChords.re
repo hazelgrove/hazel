@@ -436,11 +436,12 @@ let event_of = (p: press): Js.t(Js_of_ocaml.Dom_html.keyboardEvent) => {
   |]);
 };
 
-let take = (place: place, p: press): taken => {
+let take =
+    (place: place, evt: Js.t(Js_of_ocaml.Dom_html.keyboardEvent)): taken => {
   did := false;
   prevented := false;
   stopped := false;
-  place.press(event_of(p));
+  place.press(evt);
   {
     prevented: prevented^,
     stopped: stopped^,
@@ -509,7 +510,7 @@ let check_all =
                      : types || Set.mem(takes, name(p)) ? Always : Not;
                  let passed_on = Set.mem(passes_on, name(p));
                  !Poly.equal(p.sys, sys)
-                 || ok(~passed_on, named, take(place, p))
+                 || ok(~passed_on, named, take(place, event_of(p)))
                    ? None : Some(place.place ++ ": " ++ show(p));
                },
              );
@@ -546,6 +547,29 @@ let what_is_passed_on = () =>
     "left to the page or the palette, but stopped",
     (~passed_on, _, { stopped, prevented: _, did: _ }) =>
     !(passed_on && stopped)
+  );
+
+/* A browser that fills in a form can send a keydown without a key. */
+let no_key = () =>
+  on_page(() =>
+    List.iter(
+      places(),
+      ~f=place => {
+        let evt =
+          event_of({
+            sys: PC,
+            shift: false,
+            ctrl: false,
+            alt: false,
+            os: false,
+            caps: false,
+            key: "",
+          });
+        Js.Unsafe.delete(evt, "key");
+        let { did, prevented, stopped: _ } = take(place, evt);
+        check(bool, place.place, false, did || prevented);
+      },
+    )
   );
 
 /* What browsers do with Ctrl or Cmd that a page has no business with: Inspect
@@ -593,6 +617,7 @@ let tests = (
       `Quick,
       what_is_passed_on,
     ),
+    test_case("a keydown without a key does nothing", `Quick, no_key),
     test_case(
       "the browser's own keys are named nowhere",
       `Quick,
