@@ -749,7 +749,12 @@ module PlainTests = {
             (
               "let m : (a = rec T -> (x = [T])) = [] in m.a",
               tuple_entries([
-                labeled("a", tuple_entries([labeled("x", list_lit([]))])),
+                labeled(
+                  "a",
+                  tuple_entries([
+                    labeled("x", list_lit(~ty=Language.Typ.unsettled, [])),
+                  ]),
+                ),
               ]),
             ),
             ("let m : (a = rec T -> (x = T)) = 1 in m.a", int(1)),
@@ -1375,7 +1380,8 @@ undefined
     );
 
   let list_exp_str = "[1, 2, 3]";
-  let list_exp_uexp: Exp.t = Exp.(list_lit([int(1), int(2), int(3)]));
+  let list_exp_uexp: Exp.t =
+    Exp.(list_lit(~ty=Language.Typ.unsettled, [int(1), int(2), int(3)]));
   let list_exp_menhir = () =>
     alco_check_menhir("List exp (menhir)", list_exp_str, list_exp_uexp);
 

@@ -3120,7 +3120,10 @@ let nan_edit_test =
           Exp.tuple([
             Exp.bool(eq),
             Exp.bool(true),
-            Exp.list_lit([Exp.float(head), Exp.float(Float.nan)]),
+            Exp.list_lit(
+              ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+              [Exp.float(head), Exp.float(Float.nan)],
+            ),
           ])
         );
       let (r1, _, incr1) = eval_incr(exp1);

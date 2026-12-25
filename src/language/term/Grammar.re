@@ -676,11 +676,6 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
   };
 
-  let unknown_typ = (p): typ_t(DefaultAnnotation.t) => {
-    term: Unknown(p),
-    annotation: default_annotation(None),
-  };
-
   module Exp = {
     type t = exp_t(DefaultAnnotation.t);
     let invalid = (~ann=?, s): exp_t(DefaultAnnotation.t) => {
@@ -743,8 +738,7 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: DrvQuote(d, s),
       annotation: default_annotation(ann),
     };
-    let list_lit =
-        (~ann=?, ~ty=unknown_typ(Internal), l): exp_t(DefaultAnnotation.t) => {
+    let list_lit = (~ann=?, ~ty, l): exp_t(DefaultAnnotation.t) => {
       term: ListLit((l, ty)),
       annotation: default_annotation(ann),
     };
@@ -883,15 +877,11 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Projector(data, e),
       annotation: default_annotation(ann),
     };
-    let cons =
-        (~ann=?, ~ty=unknown_typ(Internal), e1, e2)
-        : exp_t(DefaultAnnotation.t) => {
+    let cons = (~ann=?, ~ty, e1, e2): exp_t(DefaultAnnotation.t) => {
       term: Cons(e1, e2, ty),
       annotation: default_annotation(ann),
     };
-    let list_concat =
-        (~ann=?, ~ty=unknown_typ(Internal), e1, e2)
-        : exp_t(DefaultAnnotation.t) => {
+    let list_concat = (~ann=?, ~ty, e1, e2): exp_t(DefaultAnnotation.t) => {
       term: ListConcat(e1, e2, ty),
       annotation: default_annotation(ann),
     };

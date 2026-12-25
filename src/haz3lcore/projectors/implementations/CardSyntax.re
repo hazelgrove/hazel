@@ -123,7 +123,8 @@ let card_to_pat = ((suit, rank): card): pat =>
 let collection_to_exp = (collection: collection): exp =>
   switch (collection) {
   | Card(card) => card_to_exp(card)
-  | Hand(hand) => Exp.list_lit(List.map(~f=card_to_exp, hand))
+  | Hand(hand) =>
+    Exp.list_lit(~ty=Language.Typ.unsettled, List.map(~f=card_to_exp, hand))
   };
 
 let collection_to_pat = (collection: collection): pat =>

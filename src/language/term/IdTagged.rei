@@ -140,7 +140,7 @@ module FreshGrammar: {
     let list_lit:
       (
         ~ann: IdTag.t=?,
-        ~ty: Grammar.typ_t(IdTag.t)=?,
+        ~ty: Grammar.typ_t(IdTag.t),
         list(Grammar.exp_t(IdTag.t))
       ) =>
       Grammar.exp_t(IdTag.t);
@@ -297,7 +297,7 @@ module FreshGrammar: {
     let cons:
       (
         ~ann: IdTag.t=?,
-        ~ty: Grammar.typ_t(IdTag.t)=?,
+        ~ty: Grammar.typ_t(IdTag.t),
         Grammar.exp_t(IdTag.t),
         Grammar.exp_t(IdTag.t)
       ) =>
@@ -305,7 +305,7 @@ module FreshGrammar: {
     let list_concat:
       (
         ~ann: IdTag.t=?,
-        ~ty: Grammar.typ_t(IdTag.t)=?,
+        ~ty: Grammar.typ_t(IdTag.t),
         Grammar.exp_t(IdTag.t),
         Grammar.exp_t(IdTag.t)
       ) =>
