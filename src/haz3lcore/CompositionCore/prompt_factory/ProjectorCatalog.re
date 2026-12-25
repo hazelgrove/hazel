@@ -53,6 +53,19 @@ let livelit_line = (k: ProjectorKind.t): option(string) =>
   | Statics => None
   };
 
+/** The kinds [place_syntax_projector] accepts: what the editor's projector
+    menu offers (fold, then [ProjectorKind.livelit_projectors]), by [ProjectorKind.name]. */
+let menu_kind_names: list(string) =
+  List.map(
+    ~f=ProjectorKind.name,
+    Util.ListUtil.dedup([
+      ProjectorKind.Fold,
+      ...ProjectorKind.livelit_projectors,
+    ]),
+  );
+
+let menu_kind_names_text: string = String.concat(~sep=", ", menu_kind_names);
+
 let uniq_livelit_lines: list(string) = {
   let (lines, _) =
     List.fold_left(
@@ -102,7 +115,9 @@ let blurb_for_composition_prompt: list(string) = {
     "",
     "### Syntax projector tools (Filbert)",
     "`place_syntax_projector(kind, paths)`, `remove_syntax_projector(paths)`, and `toggle_syntax_projector(kind, paths)` apply **syntax projector** UIs to the term selected by each path.",
-    "`kind` must be a menu projector name (`fold`, `slider`, `sliderf`, `check`, `text`, `card`, `csv`, `table`, `livelit`) — not `probe` or `statics` (those use the probe/statics tools).",
+    "`kind` must be a menu projector name ("
+    ++ menu_kind_names_text
+    ++ ") — not `probe` or `statics` (those use the probe/statics tools).",
     "",
     "**CRITICAL — livelits are not automatic:** Ordinary Hazel code (`let speed = 50`, `let is_active = true`, list literals, records) renders as **plain text** until you call **`place_syntax_projector`**.",
     "If the user asks how livelits work, or wants sliders/checkboxes/CSV editors/text boxes, you **must** call `place_syntax_projector` with the right `kind` on each binding path (e.g. `slider` on `\"speed\"`, `check` on `\"is_active\"`, `text` on `\"message\"`, `csv` only when the RHS is `[]`, `card` only on playing-card tuples/lists—see livelit lines above; nested paths like `\"config/volume\"`).",
