@@ -3,10 +3,11 @@ open Haz3lcore;
 
 /* Observe the live zipper, including its projectors and refractors. Text
    alone would miss falling back to parsing the backup and losing their ids.
-   The result view is a per-cell setting. Calculated results are transient. */
+   The chat must still belong to this slide. The result view is a per-cell setting. Calculated results are transient. */
 let observe = (slide: Slide.t) =>
   switch (slide.dormant, slide.kind) {
-  | (false, Code({ editor, _ })) => (
+  | (false, Code({ editor, agent })) => (
+      agent.chat_system.current,
       CellEditor.Model.to_string(editor),
       Zipper.sexp_of_t(editor.editor.editor.state.zipper),
       switch (editor.result.display) {
@@ -47,7 +48,7 @@ let round_trip = (((documentation, line_numbers, index), (first, rest))) => {
   let current = index mod List.length(slides);
   let deck: SlideDeck.t = {
     current,
-    slides: slides,
+    slides,
   };
   let save = current => {
     let deck = {
@@ -93,7 +94,7 @@ let round_trip = (((documentation, line_numbers, index), (first, rest))) => {
               current: i,
             },
           );
-        let actual = List.nth_exn(opened.slides, i);
+        let actual = SlideDeck.current(opened);
         if (!Poly.equal(observe(expected), observe(actual))) {
           QCheck.Test.fail_report("changed slide " ++ expected.name);
         };

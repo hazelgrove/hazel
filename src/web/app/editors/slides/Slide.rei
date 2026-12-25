@@ -13,8 +13,15 @@ type t = {
   kind,
   dormant: bool,
 };
-/* A loaded program with its own new conversation. */
-let mk_code: (~name: string, ~editor: CellEditor.Model.t, unit) => t;
+/* A loaded program. Start a conversation unless restoring one. */
+let mk_code:
+  (
+    ~name: string,
+    ~editor: CellEditor.Model.t,
+    ~agent: AgentModel.Model.t=?,
+    unit
+  ) =>
+  t;
 /* A new, empty expression editor. */
 let blank_editor: unit => CellEditor.Model.t;
 /* A loaded slide with a blank editor and new conversation. */

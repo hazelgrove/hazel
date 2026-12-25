@@ -578,8 +578,8 @@ let tests = (
           text,
           PersistentZipper.persist(z).backup_text,
         );
-        /* the configuration slide unchanged-check compares this print against the
-           stored text minus its final newline (ConfigurationMode.Model.persist) */
+        /* ConfigurationMode.Model.persist compares this print against
+           the stored text minus its final newline. */
         let seg = Zipper.unselect_and_zip(z);
         check(
           string,

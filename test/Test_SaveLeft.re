@@ -203,7 +203,7 @@ let export_saves_the_page =
     check(bool, "statics", !before, Settings.Store.load().core.statics);
   });
 
-let slides = (m: History.Model.t): ScratchMode.Model.t =>
+let deck = (m: History.Model.t): SlideDeck.t =>
   switch (m.current.editors) {
   | Scratch(m)
   | Documentation(m) => m
@@ -212,10 +212,7 @@ let slides = (m: History.Model.t): ScratchMode.Model.t =>
   | Config(_) => fail("not on a slide")
   };
 
-let slide_on_page = (m: History.Model.t): Slide.t => {
-  let { slides, current }: ScratchMode.Model.t = slides(m);
-  List.nth_exn(slides, current);
-};
+let slide_on_page = m => SlideDeck.current(deck(m));
 
 let conversation = (m: History.Model.t): Agent.Model.t =>
   switch (slide_on_page(m).kind) {
@@ -487,10 +484,7 @@ let share_link_keeps_the_scratchpad =
         Editors.Store.load_scratch(~settings)
         |> SlideActions.add_shared(~settings, ~name=mine, ~text);
       SlideStore.save_current(~autosave=false, "scratch", loaded);
-      (
-        SlideDeck.current(loaded).name,
-        SlideDeck.names(loaded),
-      );
+      (SlideDeck.current(loaded).name, SlideDeck.names(loaded));
     };
     let stored = name =>
       HazelDB.kv_get(SlideStore.slide_key("scratch", name))
@@ -549,11 +543,7 @@ let share_link_keeps_the_text_at_its_conversation_key =
                   : sp
               ),
           };
-          SlideStore.save_current(
-            ~autosave=false,
-            "scratch",
-            renamed,
-          );
+          SlideStore.save_current(~autosave=false, "scratch", renamed);
           renamed;
         }
       );
@@ -632,7 +622,7 @@ let slide_names_keep_the_keys_apart =
       list(string),
       "the names asked for again, and all slides after a reload",
       ["Scratchpad 1", "Mine"],
-      SlideDeck.names(slides(History.Model.load())),
+      SlideDeck.names(deck(History.Model.load())),
     );
     /* A name given by number is new in the same way. */
     let m = answering(["Scratchpad 2:agent"], () => run(m, rename));
@@ -640,14 +630,14 @@ let slide_names_keep_the_keys_apart =
       list(string),
       "the number whose conversation has a slide's key is passed over",
       ["Scratchpad 1", "Scratchpad 2:agent", "Scratchpad 3"],
-      SlideDeck.names(slides(run(m, add))),
+      SlideDeck.names(deck(run(m, add))),
     );
   });
 
 /* As while the model speaks. */
 let busy = (m: History.Model.t): History.Model.t => {
   let agent = conversation(m);
-  let { slides, current }: ScratchMode.Model.t = slides(m);
+  let { slides, current }: ScratchMode.Model.t = deck(m);
   let on_screen = List.nth_exn(slides, current);
   let on_screen =
     switch (on_screen.kind) {
@@ -682,9 +672,7 @@ let busy = (m: History.Model.t): History.Model.t => {
 let leaving_a_busy_conversation =
   with_clean_store(() => {
     let stored = () =>
-      HazelDB.kv_get(
-        SlideStore.agent_key("scratch", "Scratchpad 1"),
-      )
+      HazelDB.kv_get(SlideStore.agent_key("scratch", "Scratchpad 1"))
       |> Option.exists(~f=marked);
     let m = open_in(Scratch) |> busy;
     Page.Store.save(m.current);
@@ -854,8 +842,7 @@ module Law = {
   let load = place =>
     switch (place) {
     | Slide(prefix, name) =>
-      SlideStore.load_slide(~settings, prefix, name)
-      |> slide_text
+      SlideStore.load_slide(~settings, prefix, name) |> slide_text
     | Lesson(i) =>
       let lesson = List.nth_exn(TutorialSettings.lessons, i);
       TutorialsMode.Store.load_exercise(lesson.id, ~default=() => [])
@@ -887,8 +874,7 @@ module Law = {
     );
   };
 
-  let slide_on_screen =
-      (prefix, { slides, current }: ScratchMode.Model.t) => {
+  let slide_on_screen = (prefix, { slides, current }: ScratchMode.Model.t) => {
     let slide = List.nth_exn(slides, current);
     (Slide(prefix, slide.name), slide_text(slide));
   };
@@ -910,8 +896,7 @@ module Law = {
 
   /* The cell of what is on screen whose text the law reads */
   let cell = (m: History.Model.t): Page.Update.t => {
-    let of_slide =
-        ({ slides, current }: ScratchMode.Model.t): Page.Update.t =>
+    let of_slide = ({ slides, current }: ScratchMode.Model.t): Page.Update.t =>
       switch (List.nth_exn(slides, current).kind) {
       | Code(_) => MakeActive(Scratch(Cell(MainEditor)))
       | Drv(_) => MakeActive(Scratch(Drv(InCell(Setup, MainEditor))))
@@ -1171,7 +1156,7 @@ module Law = {
     switch (here) {
     | Slide(prefix, _) =>
       let sorted = List.sort(~compare=String.compare);
-      let names = SlideDeck.names(slides(page));
+      let names = SlideDeck.names(deck(page));
       if (!
             List.equal(
               String.equal,

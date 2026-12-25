@@ -24,12 +24,12 @@ type t = {
   dormant: bool,
 };
 
-let mk_code = (~name, ~editor, ()): t => {
+let mk_code = (~name, ~editor, ~agent=AgentUtils.init(), ()): t => {
   name,
   kind:
     Code({
       editor,
-      agent: AgentUtils.init(),
+      agent,
     }),
   dormant: false,
 };
