@@ -166,7 +166,8 @@ let every_toggle_changes_the_arrow =
                    model,
                  )
             );
-          /* A type probe can stand on nothing else. */
+          /* Type probes are for expressions and patterns. On a hole of another
+             sort one can be put too, but has no type to show there. */
           | InfoDrv(_)
           | InfoTyp(_)
           | InfoTPat(_)
