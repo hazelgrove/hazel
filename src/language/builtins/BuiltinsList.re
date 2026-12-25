@@ -3,6 +3,17 @@ open Fresh.Typ;
 open BuiltinsUtil;
 open BuiltinsADT;
 
+// These are not elaborated, and nothing casts their results (BuiltinsUtil.imp_of_builtin).
+// So a list that one makes is given the element type that `ret` declares, if not `?`.
+
+/* A pair, as `zip` puts it into a list. A function, so each use mints its own
+   ids. */
+let pair_typ = () => prod([unknown(Internal), unknown(Internal)]);
+
+/* A group of `group_on_key`: the key and its elements. A function, so each use
+   mints its own ids. */
+let group_typ = () => prod([unknown(Internal), list(unknown(Internal))]);
+
 /* Other names for some of the builtins below, and those builtins. */
 let aliases = [
   ("contains", "any"),
@@ -273,11 +284,11 @@ let builtins =
                   [
                     (
                       Pat.tuple([Pat.list_lit([]), Pat.wild()]),
-                      list_lit([]),
+                      list_lit(~ty=pair_typ(), []),
                     ),
                     (
                       Pat.tuple([Pat.wild(), Pat.list_lit([])]),
-                      list_lit([]),
+                      list_lit(~ty=pair_typ(), []),
                     ),
                     (
                       Pat.tuple([
@@ -285,6 +296,7 @@ let builtins =
                         Pat.cons(Pat.var("y"), Pat.var("ys")),
                       ]),
                       cons(
+                        ~ty=pair_typ(),
                         tuple([var("x"), var("y")]),
                         ap(
                           Forward,
@@ -498,8 +510,9 @@ let builtins =
                 Pat.tuple([Pat.var("start"), Pat.var("stop")]),
                 if_(
                   bin_op(Int(GreaterThan), var("start"), var("stop")),
-                  list_lit([]),
+                  list_lit(~ty=Typ.int(), []),
                   cons(
+                    ~ty=Typ.int(),
                     var("start"),
                     ap(
                       Forward,
@@ -545,10 +558,19 @@ let builtins =
                       match(
                         var("xs"),
                         [
-                          (Pat.list_lit([]), list_lit([])),
+                          (
+                            Pat.list_lit([]),
+                            list_lit(
+                              ~ty=
+                                Typ.prod([Typ.int(), Typ.unknown(Internal)]),
+                              [],
+                            ),
+                          ),
                           (
                             Pat.cons(Pat.var("x"), Pat.var("xs")),
                             cons(
+                              ~ty=
+                                Typ.prod([Typ.int(), Typ.unknown(Internal)]),
                               tuple([var("index"), var("x")]),
                               ap(
                                 Forward,
@@ -2351,7 +2373,7 @@ let builtins =
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
+                    (Pat.list_lit([]), list_lit(~ty=pair_typ(), [])),
                     (
                       Pat.cons(
                         Pat.tuple([Pat.var("k"), Pat.var("v")]),
@@ -2365,6 +2387,7 @@ let builtins =
                           tuple([var("xs"), var("key")]),
                         ),
                         cons(
+                          ~ty=pair_typ(),
                           tuple([var("k"), var("v")]),
                           ap(
                             Forward,
@@ -3012,7 +3035,7 @@ let go: ([?], [?], [?]) -> [?] =
           Unlabeled(list(unknown(Internal))),
           Unlabeled(arrow(unknown(Internal), unknown(Internal))),
         ]),
-      ret: List(prod([unknown(Internal), list(unknown(Internal))])),
+      ret: List(group_typ()),
       imp: {
         Fresh.(
           Exp.(
@@ -3040,12 +3063,15 @@ let go: ([?], [?], [?]) -> [?] =
                             [
                               (
                                 Pat.list_lit([]),
-                                list_lit([
-                                  tuple([
-                                    var("key"),
-                                    list_lit([var("x")]),
-                                  ]),
-                                ]),
+                                list_lit(
+                                  ~ty=group_typ(),
+                                  [
+                                    tuple([
+                                      var("key"),
+                                      list_lit([var("x")]),
+                                    ]),
+                                  ],
+                                ),
                               ),
                               (
                                 Pat.cons(
@@ -3059,6 +3085,7 @@ let go: ([?], [?], [?]) -> [?] =
                                     var("key"),
                                   ),
                                   cons(
+                                    ~ty=group_typ(),
                                     tuple([
                                       var("k"),
                                       list_concat(
@@ -3069,6 +3096,7 @@ let go: ([?], [?], [?]) -> [?] =
                                     var("acc_tail"),
                                   ),
                                   cons(
+                                    ~ty=group_typ(),
                                     tuple([var("k"), var("g")]),
                                     ap(
                                       Forward,
@@ -3104,7 +3132,7 @@ let go: ([?], [?], [?]) -> [?] =
                         None,
                       ),
                     ),
-                    list_lit([]),
+                    list_lit(~ty=group_typ(), []),
                   ]),
                 ),
                 None,

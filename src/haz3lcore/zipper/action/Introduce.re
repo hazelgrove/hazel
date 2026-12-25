@@ -212,7 +212,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
           Some((typ_fun(binder, body, None), caret_id, false));
         | List(_) =>
           Some(
-            list_lit([])
+            list_lit(~ty=Language.Typ.unsettled, [])
             |> (exp => (exp, List.hd_exn(exp.annotation.ids), true)),
           )
         | Atom(String) =>
