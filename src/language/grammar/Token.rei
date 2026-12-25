@@ -67,6 +67,9 @@ let is_undefined: string => bool;
 let wild: string;
 let is_wild: string => bool;
 let is_keyword: string => bool;
+/* [is_keyword], plus the keywords reserved only in type position (`poly`,
+   `abs`, `rec`) when [sort] is a type sort. */
+let is_keyword_for_sort: (Sort.t, string) => bool;
 let is_wordish: t => bool;
 let is_symbolic: t => bool;
 let operator_chars: string;

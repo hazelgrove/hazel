@@ -13,7 +13,6 @@ type step_kind =
   | TypFunAp(list(string))
   | FunAp(list(string))
   | DeferredAp
-  | AscriptionTypAp
   | AscriptionAp
   | BuiltinWrap
   | BuiltinAp(string)
