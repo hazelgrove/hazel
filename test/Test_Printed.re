@@ -1384,11 +1384,11 @@ let tests = (
       "Law.read_back keeps postfix hole_parens_id when collapsing doubled parens",
       `Quick,
       () => {
-        let e = read("1 : Int((true))");
+        let e = read("x:a b((c)) + 1");
         check(
           string,
-          "reprinted without concave grout",
-          "1:Int(true)",
+          "reprinted without concave grout before the parentheses",
+          "x:a ⧖b(c) + 1",
           Law.show(Law.read_back(e)),
         );
       },
@@ -1408,9 +1408,9 @@ let tests = (
       "A hole applied to parentheses is not a piece beside them", `Quick, () =>
       List.iter(
         [
-          ("1 : (A(()))", "1 : (A ())"),
-          ("1 : (A(Int))", "1 : (A (Int))"),
-          ("1 : a(b)", "1 : a (b)"),
+          ("x:a ⧖b(()) + 1", "x:a ⧖b (()) + 1"),
+          ("x:a ⧖b(Int) + 1", "x:a ⧖b (Int) + 1"),
+          ("x:a ⧖b(c) + 1", "x:a ⧖b (c) + 1"),
         ],
         ~f=((applied, beside)) => {
           let applied = read(applied);
@@ -1429,6 +1429,12 @@ let tests = (
                   },
               applied,
             );
+          check(
+            bool,
+            "another print",
+            false,
+            String.equal(Law.show(applied), Law.show(beside_it)),
+          );
           check(
             bool,
             beside,

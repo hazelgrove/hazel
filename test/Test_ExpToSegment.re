@@ -261,6 +261,7 @@ let tests = (
         ],
       )
     ),
+    test_case(
       "A stray `_` in an argument makes no partial application",
       `Quick,
       () => {
@@ -292,7 +293,6 @@ let tests = (
         );
       },
     ),
-    test_case(
     /* Every kind of expression and pattern as a piece of a hole: the next
        piece does not end up in a type this one ends in, and what follows a
        type is not read as one. */
