@@ -618,11 +618,14 @@ let seal =
       |> Option.map(~f=bindings => {
            let declared =
              members
-             |> List.map(~f=((x, ty)) => {
+             |> List.map(~f=((x, ty: Typ.t)) => {
                   let d =
                     switch (
                       Util.ListUtil.assoc_opt_by(String.equal, x, bindings)
                     ) {
+                    /* A cast that only leaves out other members
+                       (ModuleHelpers.leave_out). */
+                    | Some(v) when Typ.is_syn_switch(ty) => v
                     | Some(v) => recur(Asc(v, ty) |> DHExp.fresh)
                     | None =>
                       recur(Asc(DHExp.fresh(EmptyHole), ty) |> DHExp.fresh)
