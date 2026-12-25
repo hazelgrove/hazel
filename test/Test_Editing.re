@@ -4893,6 +4893,30 @@ let char_selection_tests = [
     ~goal={|hell¦o|},
   ),
   /* H. Destruct over char selections */
+  test_case(
+    "Deleting by word deletes a selection as deleting by character does",
+    `Quick,
+    () => {
+      let deleted = (d, chunk, init) =>
+        printer(perform(mk_zipper(init), [Destruct(Local(d, chunk))]));
+      List.iter(
+        ~f=
+          init =>
+            List.iter(
+              ~f=
+                (d: Util.Direction.t) =>
+                  check(
+                    string,
+                    init,
+                    deleted(d, ByChar, init),
+                    deleted(d, ByToken, init),
+                  ),
+              [Util.Direction.Left, Right],
+            ),
+        ["1 + §23¦ + 4", "1 + ¦23§ + 4", "1 + a§bc¦d + 4"],
+      );
+    },
+  ),
   test(
     ~name="Delete intra-token char selection",
     ~acts=mk({|he¦llo|}) @ sel_r(2) @ [Destruct(Local(Left, ByChar))],

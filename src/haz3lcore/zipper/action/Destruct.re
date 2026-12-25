@@ -292,6 +292,9 @@ let go_local =
       ? Triggers.destruct(z) : None;
   switch (stripped) {
   | Some(z) => Some(z)
+  /* a selection is what gets deleted, whatever the chunk */
+  | None when !Selection.is_empty(z.selection) =>
+    destruct_with_cleanup(d, z, ~root)
   | None =>
     switch (chunk) {
     /* BySmart is only meaningful for selection; destruct treats it as ByChar */
