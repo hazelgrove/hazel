@@ -161,8 +161,10 @@ let derive_typ_tests = [
           ctx0,
           {
             name: TyVar.of_written("T"),
+            in_term: TyVar.of_written("T"),
             id: Id.invalid,
             kind: Abstract,
+            typ_kind: TypKind.Type,
           },
         );
       let ty = Var(TyVar.of_written("T")) |> Typ.temp;
@@ -307,6 +309,62 @@ let derive_typ_tests = [
         "Constructor expected elsewhere",
         ([Mark.TypWantConstructorFoundType(ty)], None),
         status,
+      );
+    },
+  ),
+  test_case(
+    "Parens and Projector under VariantExpected/ConstructorExpected => WantConstructorFoundType",
+    `Quick,
+    () => {
+      let ctx = Builtins.ctx_init(Some(Int));
+      let sum_ty =
+        Option.value_exn(Ctx.lookup_alias(ctx, TyVar.of_written("Option")));
+      let fold_data: Grammar.projector_data = {
+        kind: ProjectorKind.Fold,
+        model: "",
+      };
+      let inner = Var(TyVar.of_written("Some")) |> Typ.temp;
+      let parens_ty = Parens(inner) |> Typ.temp;
+      let proj_ty = Projector(fold_data, inner) |> Typ.temp;
+      check(
+        typ_status_testable,
+        "Parens(Var) under VariantExpected",
+        ([Mark.TypWantConstructorFoundType(parens_ty)], None),
+        DeriveTypStatus.derive(
+          ctx,
+          VariantExpected(Unique, sum_ty),
+          parens_ty,
+        ),
+      );
+      check(
+        typ_status_testable,
+        "Parens(Var) under ConstructorExpected",
+        ([Mark.TypWantConstructorFoundType(parens_ty)], None),
+        DeriveTypStatus.derive(
+          ctx,
+          ConstructorExpected(Unique, sum_ty),
+          parens_ty,
+        ),
+      );
+      check(
+        typ_status_testable,
+        "Projector(Var) under VariantExpected",
+        ([Mark.TypWantConstructorFoundType(proj_ty)], None),
+        DeriveTypStatus.derive(
+          ctx,
+          VariantExpected(Unique, sum_ty),
+          proj_ty,
+        ),
+      );
+      check(
+        typ_status_testable,
+        "Projector(Var) under ConstructorExpected",
+        ([Mark.TypWantConstructorFoundType(proj_ty)], None),
+        DeriveTypStatus.derive(
+          ctx,
+          ConstructorExpected(Unique, sum_ty),
+          proj_ty,
+        ),
       );
     },
   ),
@@ -1147,20 +1205,28 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       Some(FTemp.Typ.int()),
     ),
     test_case(
-      "Type parse failure",
+      "Type application kind failure",
       `Quick,
       () => {
-        // This was https://github.com/hazelgrove/hazel/issues/1459 which used to crash statics
+        // This was https://github.com/hazelgrove/hazel/issues/1459 which used to crash statics.
+        // With type-level application syntax, it is now a kind error rather than a parse failure.
         let exp = parse_exp("type x = Int(Float) in let y : x =  1");
         let s = statics(exp);
-
-        let errors = errors(s) |> List.map(~f=((_, ms)) => Marks(ms));
+        let marks = errors(s) |> List.map(~f=snd) |> List.concat;
 
         check(
-          list(testable_issue),
-          "Has parse failure error",
-          [Marks([Mark.TypParseFailure])],
-          errors,
+          bool,
+          "Has kind error",
+          true,
+          List.exists(
+            ~f=
+              mark =>
+                equal_mark(
+                  mark,
+                  Mark.TypParamApplyNonArrowKind(TypKind.Type),
+                ),
+            marks,
+          ),
         );
       },
     ),
