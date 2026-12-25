@@ -4,10 +4,10 @@ module Shape = {
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t =
     | Convex
-    | Concave(Precedence.t);
+    | Concave(Language.Precedence.t);
 
   let concave = (~p=?, ()) => {
-    let p = Option.value(p, ~default=Precedence.min);
+    let p = Option.value(p, ~default=Language.Precedence.min);
     Concave(p);
   };
 
