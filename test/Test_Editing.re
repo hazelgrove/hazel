@@ -3199,8 +3199,8 @@ let module_tests = [
     ~acts=
       mk({|let m = { let x = 1; 1 ¦@@ 2; let y = 3 } in m|})
       @ [
-        Action.Select(Smart(2)),
-        Select(Smart(3)),
+        Action.Select(Smart(2, Right)),
+        Select(Smart(3, Right)),
         Select(Term(Current)),
       ],
     ~goal={|let m = §{ let x = 1; 1 @@ 2; let y = 3 }¦ in m|},
@@ -3210,8 +3210,8 @@ let module_tests = [
     ~acts=
       mk({|let m = { let x = 1 1 ¦@@ 2 } in m|})
       @ [
-        Action.Select(Smart(2)),
-        Select(Smart(3)),
+        Action.Select(Smart(2, Right)),
+        Select(Smart(3, Right)),
         Select(Term(Current)),
       ],
     ~goal={|let m = §{ let x = 1 ~1 @@ 2 }¦ in m|},
