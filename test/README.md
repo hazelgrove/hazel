@@ -190,6 +190,8 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 - Read a long or a random program with `AtOnce.exp`, unless the test is about
   typing it. `Parser.to_term` types it one character after another, which is
   quadratic, and often most of a test's time.
+- `QuickAndSlow.law` tries a law on a few random cases in the quick run and on
+  all in the slow one, which can also draw cases of its own (`~slow_cases`).
 - Utility functions for property-based testing are in `QCheck_Util.re`.
 
 ## Performance Budgets

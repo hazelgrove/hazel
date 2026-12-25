@@ -231,12 +231,11 @@ let arb_exp: (~minimal_idents: bool=?, int) => QCheck.arbitrary(exp);
 /* How many more list-like elements the term being generated may have. */
 let ppx_size_budget: ref(int);
 /* Generators over every constructor, to a fixed depth. `size` is how many
-   list-like elements the term may have. Once they are used up, a sum type or
-   a `case` still gets the one element it needs. A `shallow` expression has at
-   most two levels of forms, not three, and its generator is built in a
-   sixtieth of the time. */
-let gen_typ_full: (~size: int=?, unit) => QCheck.Gen.t(typ);
-let gen_exp_full: (~size: int=?, ~shallow: bool=?, unit) => QCheck.Gen.t(exp);
-let arb_typ_full: (~size: int=?, unit) => QCheck.arbitrary(typ);
-let arb_exp_full:
-  (~size: int=?, ~shallow: bool=?, unit) => QCheck.arbitrary(exp);
+   list-like elements the term may have. Once they are used up, a form that
+   needs an element, such as a sum type or a `case`, still gets it. `fuel`
+   halves at each level: with 2 there are two, and the first draw does not take
+   a second. */
+let gen_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(typ);
+let gen_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.Gen.t(exp);
+let arb_typ_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.arbitrary(typ);
+let arb_exp_full: (~size: int=?, ~fuel: int=?, unit) => QCheck.arbitrary(exp);

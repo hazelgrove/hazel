@@ -87,10 +87,9 @@ let normal_form_tests =
   QuickAndSlow.law(
     ~quick=50,
     ~count=300,
-    ~quick_cases=
-      QCheck.pair(QCheck_Util.arb_exp_full(~shallow=true, ()), QCheck.int),
+    ~slow_cases=QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
     "the form of a term is a normal form",
-    QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
+    QCheck.pair(QCheck_Util.arb_exp_full(~fuel=2, ()), QCheck.int),
     ((e, seed)) =>
     is_normal_form(Exp(e)) && is_normal_form(Exp(with_shadowing(e, seed)))
   )
