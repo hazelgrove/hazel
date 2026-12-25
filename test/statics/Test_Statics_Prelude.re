@@ -201,12 +201,7 @@ let info_where = (map: Statics.Map.t, matches: Exp.term => bool): Info.exp =>
   | None => fail("no expression of the expected form")
   };
 
-let parse_exp = (s: string) => {
-  switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
-  | Some(e) => e
-  | None => Alcotest.fail("Failed to parse expression: " ++ s)
-  };
-};
+let parse_exp = AtOnce.exp;
 
 let parse_typ = (s: string): Typ.t =>
   switch (

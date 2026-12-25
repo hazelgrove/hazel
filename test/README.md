@@ -180,16 +180,16 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   `@test-quick` use `ocamldep -modules` to check for unreachable tests. Run the check and its
   regression tests alone with `dune build @test/test-linkage`.
 - Use the [Alcotest](https://github.com/mirage/alcotest) API for defining test cases.
-- Tag a test `` `Slow `` if it is heavy next to the rest of the quick set:
-  about half a second on CI, where the `` `Quick `` tests (CI's Fast checks)
-  should stay under a minute in all. Your own machine can be twice as fast or
-  slow, so compare with other tests rather than the clock. Full tests run
-  everything.
+- A `` `Quick `` test takes at most `SLOW_TEST_S` seconds of processor time on CI
+  (`bench/test_times.py`, whose check **Test times** names the new and the slower
+  ones over it). If yours takes more, look for the cause first: it may wait for
+  something to load or be built again, type a text key by key, or take a longer
+  program than its point needs. What is slow for a reason is `` `Slow ``, which only
+  Full tests run, and a property runs on as many cases as fit in the quick tests and
+  on all of them in the full ones (`QuickAndSlow.law`).
 - Read a long or a random program with `AtOnce.exp`, unless the test is about
   typing it. `Parser.to_term` types it one character after another, which is
   quadratic, and often most of a test's time.
-- `QuickAndSlow.law` tries a law on a few random cases in the quick run and on
-  all in the slow one.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
 
 ## Performance Budgets

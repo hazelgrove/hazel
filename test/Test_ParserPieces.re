@@ -112,10 +112,15 @@ let arb_body_text =
   );
 
 /* The law over generated texts. It also fails if fewer than [min_cut_percent]
-   of them are cut, as it would then say little about cuts. */
+   of them are cut, as it would then say little about cuts. Typing a text whole
+   is quadratic, and a few long ones take nearly all of the time: the quick
+   tests try [quick] texts of at most [longest] characters, and the full ones
+   [count] of any length. */
 let law =
     (
       ~name,
+      ~quick,
+      ~longest,
       ~count,
       ~min_segment_size=?,
       ~min_cut_percent,
@@ -123,39 +128,50 @@ let law =
       arb,
       to_text,
     ) => {
-  let (total, cut) = (ref(0), ref(0));
-  let (name, speed, run) =
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      QCheck.Test.make(
-        ~name,
-        ~count,
-        arb,
-        x => {
-          let text = to_text(x);
-          Int.incr(total);
-          if (is_cut(~min_segment_size?, text, ~root)) {
-            Int.incr(cut);
-          };
-          reads_as_whole(~min_segment_size?, text, ~root);
-        },
-      ),
-    );
-  Alcotest.test_case(
-    name,
-    speed,
-    args => {
-      total := 0;
-      cut := 0;
-      run(args);
-      Printf.printf("%s: %d of %d texts were cut\n", name, cut^, total^);
-      Alcotest.(check(bool))(
-        "enough texts were cut",
-        true,
-        cut^ * 100 >= total^ * min_cut_percent,
+  let on = (speed_level, name, count, arb) => {
+    let (total, cut) = (ref(0), ref(0));
+    let (name, speed, run) =
+      QCheck_alcotest.to_alcotest(
+        ~speed_level,
+        QCheck.Test.make(
+          ~name,
+          ~count,
+          arb,
+          x => {
+            let text = to_text(x);
+            Int.incr(total);
+            if (is_cut(~min_segment_size?, text, ~root)) {
+              Int.incr(cut);
+            };
+            reads_as_whole(~min_segment_size?, text, ~root);
+          },
+        ),
       );
-    },
-  );
+    Alcotest.test_case(
+      name,
+      speed,
+      args => {
+        total := 0;
+        cut := 0;
+        run(args);
+        Printf.printf("%s: %d of %d texts were cut\n", name, cut^, total^);
+        Alcotest.(check(bool))(
+          "enough texts were cut",
+          true,
+          cut^ * 100 >= total^ * min_cut_percent,
+        );
+      },
+    );
+  };
+  let gen = QCheck.gen(arb);
+  let rec short = st => {
+    let x = gen(st);
+    String.length(to_text(x)) <= longest ? x : short(st);
+  };
+  [
+    on(`Quick, name, quick, QCheck.set_gen(short, arb)),
+    on(`Slow, name ++ ", more", count, arb),
+  ];
 };
 
 /* The program repeated with [;] between, until one [;] is past the default
@@ -274,15 +290,19 @@ let tests = (
         is_cut(~min_segment_size=1, "a + b + c ", ~root=Exp),
       )
     ),
-    law(
+  ]
+  @ law(
       ~name="any tokens, cut everywhere",
+      ~quick=50,
+      ~longest=100,
       ~count=150,
       ~min_segment_size=1,
       ~min_cut_percent=20,
       ~root=Exp,
       arb_tokens,
       tokens_text,
-    ),
+    )
+  @ [
     /* A projector is an operand: the parentheses are its argument. */
     same(
       "a projector applied, in a derivation",
@@ -290,44 +310,55 @@ let tests = (
       ~min_segment_size=1,
       "a ^^fold(a) (b) (c) ",
     ),
-    law(
+  ]
+  @ law(
       ~name="any tokens in a derivation, cut everywhere",
+      ~quick=50,
+      ~longest=100,
       ~count=100,
       ~min_segment_size=1,
       ~min_cut_percent=10,
       ~root=Drv(Exp),
       arb_tokens,
       tokens_text,
-    ),
-    law(
+    )
+  @ law(
       ~name="any tokens in a module body, cut everywhere",
+      ~quick=60,
+      ~longest=100,
       ~count=100,
       ~min_segment_size=1,
       ~min_cut_percent=5,
       ~root=Mod,
       arb_tokens,
       tokens_text,
-    ),
-    law(
+    )
+  @ law(
       ~name="Exp programs, cut everywhere",
+      ~quick=15,
+      ~longest=100,
       ~count=20,
       ~min_segment_size=1,
       ~min_cut_percent=40,
       ~root=Exp,
       arb_exp_text,
       exp_text,
-    ),
-    law(
+    )
+  @ law(
       ~name="module bodies, cut everywhere",
+      ~quick=15,
+      ~longest=100,
       ~count=20,
       ~min_segment_size=1,
       ~min_cut_percent=90,
       ~root=Mod,
       arb_body_text,
       body_text,
-    ),
-    law(
+    )
+  @ law(
       ~name="long texts, default pieces",
+      ~quick=3,
+      ~longest=250,
       ~count=5,
       ~min_cut_percent=60,
       ~root=Exp,
@@ -335,5 +366,4 @@ let tests = (
       x =>
       lengthen(exp_text(x))
     ),
-  ],
 );

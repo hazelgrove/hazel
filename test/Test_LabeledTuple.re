@@ -340,31 +340,35 @@ let fills_keep_the_answer = every => {
   each_pair(~every, tuples, check);
 };
 
-/* Laws of all small tuples: a quick run tries a fifth of the largest ones */
+/* Laws of all small tuples: a quick run tries one in so many of the largest */
 let laws_of_small_tuples =
   List.concat_map(
     [
       (
         "Entries fit as arranged if they do in any order",
         arrange_finds_what_fits,
+        11,
       ),
       (
         "Arranging gives a place that fits to as many entries as any order",
         arrange_fits_as_many_as_can,
+        23,
       ),
       (
         "Entries arranged stay as they are: all small tuples",
         arrange_once_is_enough,
+        17,
       ),
       /* 2782/F88 */
       (
         "Whether entries fit does not change as their label holes are filled",
         fills_keep_the_answer,
+        7,
       ),
     ],
-    ~f=((name, law)) =>
+    ~f=((name, law, quick)) =>
     [
-      test_case(name, `Quick, () => law(5)),
+      test_case(name, `Quick, () => law(quick)),
       test_case(name ++ ", every pair", `Slow, () => law(1)),
     ]
   );

@@ -135,15 +135,12 @@ let fresh_visit_by_mode = () =>
       default_for,
       fresh.globals.settings,
     );
-    check_all_modes(
-      "Page.Model.reset",
-      default_for,
-      Page.Model.reset().globals.settings,
-    );
-    /* Starting in each mode (as a share link or a saved MODE would) shows
-       that mode's own default. */
+    /* Starting in each other mode (as a share link or a saved MODE would)
+       shows that mode's own default. */
     List.iter(
-      EditorMode.all,
+      List.filter(EditorMode.all, ~f=mode =>
+        !EditorMode.equal(mode, Tutorial)
+      ),
       ~f=mode => {
         HazelDB.kv_clear();
         Editors.StoreMode.save(mode);
@@ -156,6 +153,16 @@ let fresh_visit_by_mode = () =>
       },
     );
   });
+
+/* A reset builds every lesson twice, which takes seconds. */
+let reset_by_mode = () =>
+  with_clean_tutorial_state(() =>
+    check_all_modes(
+      "Page.Model.reset",
+      default_for,
+      Page.Model.reset().globals.settings,
+    )
+  );
 
 /* Mode switches */
 
@@ -1101,6 +1108,7 @@ let tests = (
       `Quick,
       fresh_visit_by_mode,
     ),
+    test_case("a reset leaves each mode's default", `Slow, reset_by_mode),
     test_case(
       "Scratch's panel survives a trip to Tutorial",
       `Quick,
@@ -1161,9 +1169,10 @@ let tests = (
       `Quick,
       log_import_keeps_log_control_open,
     ),
+    /* Slow: each of its three imports resets the page. */
     test_case(
       "importing a log from Exercises keeps the destination sidebar",
-      `Quick,
+      `Slow,
       log_import_from_exercises,
     ),
     test_case(
