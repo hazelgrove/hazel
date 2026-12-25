@@ -49,14 +49,10 @@ let lookup_tvar_id: (t, TyVar.t) => option(Util.Id.t);
 let lookup_livelit: (t, string) => option(LivelitCtx.raw_livelit);
 let get_id: entry => Util.Id.t;
 let lookup_var: (t, string) => option(var_entry);
-let newest_var_or_ctr:
-  (t, string) =>
-  option(
-    [
-      | `Ctr(var_entry)
-      | `Var(var_entry)
-    ],
-  );
+/* The variable, such as a module's, that a capitalized name stands for, though
+   it is written as a constructor is: the name's newest binding, if that is a
+   variable's. None if it is a constructor's, or if nothing binds the name. */
+let shadowing_var: (t, string) => option(var_entry);
 let lookup_ctr: (t, string) => option(var_entry);
 /* [retail(~from, ~onto)] maps a ctx whose entries end in the list FROM
    (physically: a ctx some analysis consed onto it) to the same ctx with
