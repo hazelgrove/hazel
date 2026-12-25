@@ -5,6 +5,8 @@ open Alcotest;
 open Language;
 open Test_Statics_Prelude;
 
+let parse_exp = AtOnce.exp;
+
 let static_errors = (src: string): list(Mark.t) =>
   Test_Statics_ParameterizedTypes.static_errors(src);
 
@@ -1226,38 +1228,34 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           let offered =
             Haz3lcore.TyDiCtx.suggest_variable(InfoExp(hole))
             |> List.map(~f=(s: Haz3lcore.TyDiSuggestion.t) => s.content);
-          List.iter(["None", "Some", "L", "R"], ~f=ctr =>
-            check(
-              bool,
-              ctr ++ " : " ++ ty,
-              List.is_empty(
-                errors(
-                  statics(
-                    parse_exp("let x : " ++ ty ++ " = " ++ ctr ++ " in 1"),
-                  ),
+          let fits = def =>
+            List.is_empty(
+              errors(
+                statics(
+                  parse_exp("let x : " ++ ty ++ " = " ++ def ++ " in 1"),
                 ),
               ),
-              List.mem(offered, ctr, ~equal=String.equal),
-            )
-          );
-          /* `C(` is offered where applying `C` fits and `C` alone does not. */
+            );
           List.iter(
-            ["Some", "L", "R"],
+            ["None", "Some", "L", "R"],
             ~f=ctr => {
-              let fits = def =>
-                List.is_empty(
-                  errors(
-                    statics(
-                      parse_exp("let x : " ++ ty ++ " = " ++ def ++ " in 1"),
-                    ),
-                  ),
-                );
+              let fits_alone = fits(ctr);
               check(
                 bool,
-                ctr ++ "(?) : " ++ ty,
-                fits(ctr ++ "(?)") && !fits(ctr),
-                List.mem(offered, ctr ++ "(", ~equal=String.equal),
+                ctr ++ " : " ++ ty,
+                fits_alone,
+                List.mem(offered, ctr, ~equal=String.equal),
               );
+              /* `C(` is offered where applying `C` fits and `C` alone does
+                 not. `None` takes nothing. */
+              if (!String.equal(ctr, "None")) {
+                check(
+                  bool,
+                  ctr ++ "(?) : " ++ ty,
+                  !fits_alone && fits(ctr ++ "(?)"),
+                  List.mem(offered, ctr ++ "(", ~equal=String.equal),
+                );
+              };
             },
           );
         },

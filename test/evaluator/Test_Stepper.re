@@ -4,10 +4,8 @@ open Test_Evaluator_Prelude;
 
 /* Step to a value as the stepper panel does: every step on offer is saved as
    its term and that term's index among the program's equal terms, and has to
-   be found again from those, before the first one is taken. [on_step] sees
-   every term on the way, from the elaborated program to the value. */
-let step_to_value =
-    (~step_limit=1000, ~on_step: Exp.t => unit=ignore, src: string): Exp.t => {
+   be found again from those, before the first one is taken. */
+let step_to_value = (~step_limit=1000, src: string): Exp.t => {
   let settings = CoreSettings.on;
   let env = Builtins.env_init;
   let reload = (exp, step: EvaluatorStep.step): EvaluatorStep.step => {
@@ -19,7 +17,6 @@ let step_to_value =
     };
   };
   let rec go = (n, exp) => {
-    on_step(exp);
     let steps =
       switch (EvaluatorStep.get_status(~settings, exp, env)) {
       | AutoStep(step) => [step]
@@ -38,17 +35,32 @@ let step_to_value =
   go(step_limit, elaborate(AtOnce.exp(src)));
 };
 
-let steps_to_value = (name, src) =>
-  test_case(name, `Quick, () =>
-    check(
-      testable(
-        Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
-        Equality.ignoring_ascriptions.exp,
-      ),
-      "the stepper and the evaluator reach the same value",
-      parse_and_evaluate(src),
-      step_to_value(src),
-    )
+/* A program with an error can get stuck, and then does so at the same term
+   both ways. */
+let steps_to_value = (~speed_level=`Quick, name, src) =>
+  test_case(
+    name,
+    speed_level,
+    () => {
+      let exp = AtOnce.exp(src);
+      Test_Statics_Prelude.(
+        check(
+          list(testable_issue),
+          "the program has no errors",
+          [],
+          List.map(errors(statics(exp)), ~f=((_, ms)) => Marks(ms)),
+        )
+      );
+      check(
+        testable(
+          Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
+          Equality.ignoring_ascriptions.exp,
+        ),
+        "the stepper and the evaluator reach the same value",
+        evaluate(elaborate(exp)),
+        step_to_value(src),
+      );
+    },
   );
 
 /* Every form of parameterized type, and a recursive polymorphic map. */
@@ -114,26 +126,6 @@ let marks_in_panel = (exp: Exp.t) => {
   |> List.map(~f=((_, marks)) => Test_Statics_Prelude.Marks(marks));
 };
 
-let no_marks_when_stepped = (name, src) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let shown = ref(0);
-      let on_step = exp => {
-        shown := shown^ + 1;
-        check(
-          list(Test_Statics_Prelude.testable_issue),
-          Printf.sprintf("step %d: %s", shown^, src),
-          [],
-          marks_in_panel(exp),
-        );
-      };
-      ignore(step_to_value(~on_step, src): Exp.t);
-      check(bool, "takes steps", true, shown^ > 1);
-    },
-  );
-
 let id_testable = testable(Fmt.using(Id.show, Fmt.string), Id.equal);
 
 let offered_steps = (exp: Exp.t): list(EvaluatorStep.step) =>
@@ -187,6 +179,26 @@ let step_through =
   };
   go(100, exp);
 };
+
+let no_marks_when_stepped = (name, src) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let shown = ref(0);
+      let on_state = (exp, _) => {
+        shown := shown^ + 1;
+        check(
+          list(Test_Statics_Prelude.testable_issue),
+          Printf.sprintf("step %d: %s", shown^, src),
+          [],
+          marks_in_panel(exp),
+        );
+      };
+      ignore(step_through(~on_state, elaborate(AtOnce.exp(src))): Exp.t);
+      check(bool, "takes steps", true, shown^ > 1);
+    },
+  );
 
 /* Elaborates `body` under a recursive `fac` whose calls are wrapped in a
    `pause fac($v)` filter, so the filter sits directly around each redex
@@ -353,7 +365,35 @@ map@<Int, String>(string_of_int, Some(3))|},
 let twice : poly b -> b -> b = typfun b -> fun y -> id@<b>(id@<b>(y)) in
 twice@<Int>(3)|},
     ),
-    steps_to_value("Stepper: a program with each parameterized form", demo),
+    /* What is on offer is found again at each of its many steps. */
+    steps_to_value(
+      ~speed_level=`Slow,
+      "Stepper: a program with each parameterized form",
+      demo,
+    ),
+    steps_to_value(
+      "Stepper: an implicit typfun around a module's constructors",
+      {|module M = { type Opt(b) = + Non + Som(b); type IntOpt = Opt(Int) } in
+type T = M.IntOpt in
+let f : (a, T) -> M.Opt(a) = fun (x, t) -> case t | Non => Non | Som(_) => Som(x) end in
+(f@<Bool>(true, Som(3)), f@<String>("s", Non))|},
+    ),
+    steps_to_value(
+      "Stepper: a recursive family at an implicit element type",
+      {|type Tree(b) = + Leaf + Node(Tree(b), b, Tree(b)) in
+let mirror : Tree(a) -> Tree(a) = fun t ->
+  case t
+  | Leaf => Leaf
+  | Node(l, x, r) => Node(mirror@<a>(r), x, mirror@<a>(l))
+  end in
+mirror@<Int>(Node(Leaf, 1, Node(Leaf, 2, Leaf)))|},
+    ),
+    steps_to_value(
+      "Stepper: a signature's recursive member under an implicit typfun",
+      {|let m : { type L(b) = + Nil + Cons(b, L(b)); let two : a -> L(a) } =
+  { let two = fun x -> Cons(x, Cons(x, Nil)) } in
+m.two@<Int>(4)|},
+    ),
     no_marks_when_stepped(
       "Stepper: a parameterized recursive type is well kinded as printed",
       "type L(a) = + Nil + Cons(a, L(a)) in let l : L(Int) = Cons(5, Nil) in (l, 1 + 2)",
@@ -408,6 +448,12 @@ twice@<Int>(3)|},
     no_marks_when_stepped(
       "Stepper: a function of the outer of two types of one name",
       "let f : poly a -> a -> (poly b -> b -> (a -> a)) = typfun a -> fun x -> typfun a -> fun y -> fun z -> z in f@<Int>(1)@<Bool>(true)(2)",
+    ),
+    /* The annotation's `a` is renamed, so the `a` in it and in the definition is
+       the outer one, and none that the `typfun` calls otherwise. */
+    no_marks_when_stepped(
+      "Stepper: an alias of the outer of two types of one name, annotated",
+      "let f : poly b -> b -> Bool = typfun a -> fun x -> (type b = a in (let g : poly a -> a -> Option(b) = typfun a -> fun y -> Some(x) in case g@<Int>(1) | Some(z) => true | None => true end)) in f@<Int>(1)",
     ),
     no_marks_when_stepped(
       "Stepper: a written recursive type function",
@@ -554,6 +600,30 @@ twice@<Int>(3)|},
           );
         },
       )
+    ),
+    /* The stepper runs the builtins by substituting env_init into the
+       program (StepperView.calculate). A builtin's own calls to other
+       builtins must go in with it, out of reach of the user's bindings
+       (issue 2685). */
+    test_case(
+      "slice steps to its value under a user's drop",
+      `Quick,
+      () => {
+        let program =
+          elaborate(
+            parse_exp(
+              {|let drop = fun (xs, n) -> xs in slice(1, 2, [10, 20])|},
+            ),
+          )
+          |> Substitution.in_exp(Builtins.env_init)
+          |> Exp.replace_all_ids;
+        check(
+          testable_exp(),
+          "final state",
+          parse_exp("[20]"),
+          step_through(~on_state=(_, _) => (), program),
+        );
+      },
     ),
     /* exp_idx and nth_exp must stay inverse on nested occurrences: in
        `(1 : Int) : Int`, both ascriptions, the parentheses and the literal

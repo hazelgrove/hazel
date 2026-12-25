@@ -173,7 +173,28 @@ let rec type_of =
       let+ out = type_of(~at, bound(p, Some(ty)) @ env, body);
       Arrow(ty, out) |> temp;
     | TypFun(tp, body, _) =>
-      let+ ty = go(body);
+      /* One that implicit quantification put around a term is part of what
+         statics records of that term (Statics.uexp_to_info_map), as is each of
+         several. */
+      let rec wrapped = (e: Exp.t): Exp.t =>
+        switch (e.term) {
+        | TypFun(tp, body, _)
+            when ImplicitQuantification.is_implicit_tpat(tp) =>
+          wrapped(body)
+        /* the term itself, of whatever form */
+        | _ => e
+        };
+      let at = (e, said) =>
+        switch (said) {
+        | Type(ty)
+            when
+              phys_equal(e, wrapped(body))
+              && ImplicitQuantification.is_implicit_tpat(tp) =>
+          at(e, Type(Poly(tp, ty) |> temp))
+        | Type(_)
+        | Types(_) => at(e, said)
+        };
+      let+ ty = type_of(~at, env, body);
       Poly(tp, ty) |> temp;
     | TypAp(fn, arg) =>
       let* fn = go(fn);
@@ -1146,12 +1167,13 @@ let elaborations = (~speed_level, ~count, name) =>
 
 /* The programs of the documentation have far more forms than those above. A
    member of a module with a type of its own can be recorded with less. */
-let slides =
+let slides = (~speed_level, name, of_slides) =>
   Alcotest.(
-    test_case(
-      "the elaborations of the documentation have their types", `Quick, () =>
+    test_case(name, speed_level, () =>
       List.iter(
-        Docslides.Slides.all_slides,
+        List.filter(Docslides.Slides.all_slides, ~f=((name, _)) =>
+          of_slides(name)
+        ),
         ~f=((name, slide: Haz3lcore.PersistentZipper.t)) => {
           let exp = AtOnce.exp(ParsedCorpus.normalize(slide.backup_text));
           let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
@@ -1247,10 +1269,20 @@ let tests = (
     label_not_known_yet,
     labels_of_the_type_only,
     repeated_constructor,
-    slides,
+    slides(
+      ~speed_level=`Quick,
+      "the elaboration of a slide has its types",
+      String.equal("Polymorphism"),
+    ),
+    slides(
+      ~speed_level=`Slow,
+      "the elaborations of the documentation have their types",
+      _ =>
+      true
+    ),
     elaborations(
       ~speed_level=`Quick,
-      ~count=40,
+      ~count=5,
       "an elaboration has its type",
     ),
     elaborations(

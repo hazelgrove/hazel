@@ -291,26 +291,37 @@ let reference = (sort, scope): choice(names) =>
     };
   };
 
-/* A name of [sort]'s pool that no binder a reference of [sort] can see
-   has on that side, or `free`, which nothing binds. */
+/* Lowercase free type names may bind implicitly throughout a definition.
+   Keep them distinct from explicit binders and identical across sides.
+   Uppercase T stays free, so it can still meet a later binder of its name. */
 let unbound = (sort, scope): choice(names) =>
   rs => {
     let seen = seen(sort, scope);
-    let free = side =>
-      Gen.oneof_list(
-        [
-          "free",
-          ...List.filter(pool(sort), ~f=n =>
-               !List.exists(seen, ~f=b => String.equal(on(side, b), n))
-             ),
-        ],
-        rs,
-      );
-    let left = free(Left);
-    Some({
-      left,
-      right: free(Right),
-    });
+    let available = (side, n) =>
+      !List.exists(seen, ~f=b => String.equal(on(side, b), n));
+    switch (sort) {
+    | Type =>
+      let pool = ["free", "a", "b"];
+      let pool =
+        available(Left, "T") && available(Right, "T")
+          ? ["T", ...pool] : pool;
+      let name = Gen.oneof_list(pool, rs);
+      Some({
+        left: name,
+        right: name,
+      });
+    | Value =>
+      let pick = side =>
+        Gen.oneof_list(
+          ["free", ...List.filter(pool(Value), ~f=available(side))],
+          rs,
+        );
+      let left = pick(Left);
+      Some({
+        left,
+        right: pick(Right),
+      });
+    };
   };
 
 /* With [closed], no unbound names, and no functions that name themselves:
@@ -324,13 +335,29 @@ let rec typ = (~closed, counter, scope, fuel, rs): typ => {
   let free = rs =>
     Option.map(unbound(Type, scope, rs), ~f=(a): typ => Var(a));
   let arrow = some(rs => Arrow(sub(rs), sub(rs)));
-  let multi_binding = (mk, rs) => {
+  let multi_binding = (~poly, mk, rs) => {
     let bs = binders(counter, Type, 1 + Gen.int_bound(1, rs), rs);
+    /* An expected poly also binds its names in an implicit typfun in the
+       checked expression, outside this type's lexical scope. Give poly
+       binders a separate pool so that insertion cannot capture an
+       expression's type references on just one side. */
+    let bs =
+      poly
+        ? List.map(bs, ~f=b =>
+            {
+              ...b,
+              names: {
+                left: "p" ++ b.names.left,
+                right: "p" ++ b.names.right,
+              },
+            }
+          )
+        : bs;
     let ns = List.map(bs, ~f=b => b.names);
     Some(mk(ns, sub(~scope=List.rev(bs) @ scope, rs)));
   };
-  let poly = multi_binding((bs, t) => Poly(bs, t));
-  let typ_abs = multi_binding((bs, t) => TypAbs(bs, t));
+  let poly = multi_binding(~poly=true, (bs, t) => Poly(bs, t));
+  let typ_abs = multi_binding(~poly=false, (bs, t) => TypAbs(bs, t));
   let typ_param_ap =
     some(rs => {
       let callee = sub(rs);
@@ -503,15 +530,15 @@ module Shrink = {
 
 /* The static errors on a program, each as its kind and the class of the
    term it is on, in a canonical order. */
-let errors = (e: Exp.t): list(string) =>
-  Id.Map.fold(
-    statics(e), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+let errors_in = (map: Statics.Map.t): list(string) =>
+  Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
     List.map(Info.marks_of(info), ~f=mark =>
       Cls.show(Info.cls_of(info)) ++ ": " ++ Mark.Variants.to_name(mark)
     )
     @ acc
   )
   |> List.sort(~compare=String.compare);
+let errors = (e: Exp.t): list(string) => errors_in(statics(e));
 
 let arb_program = (~closed) =>
   QCheck.make(program(~closed), ~shrink=Shrink.exp, ~print=e =>
@@ -540,9 +567,10 @@ let qcheck_renaming_keeps_errors =
 /* The two sides of a closed program differ only in the names of its
    binders, so they are one program up to renaming. */
 let qcheck_renaming_keeps_equality =
-  QCheck.Test.make(
-    ~name="Programs that differ in their binders' names are equal",
+  QuickAndSlow.law(
+    ~quick=1000,
     ~count=4000,
+    "Programs that differ in their binders' names are equal",
     arb_program(~closed=true),
     e => {
       let (left, right) = (term(Left, e), term(Right, e));
@@ -555,9 +583,6 @@ let tests = (
   "Statics.AlphaRenaming",
   [
     QCheck_alcotest.to_alcotest(qcheck_renaming_keeps_errors),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_renaming_keeps_equality,
-    ),
+    ...qcheck_renaming_keeps_equality,
   ],
 );

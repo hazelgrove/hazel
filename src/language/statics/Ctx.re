@@ -12,7 +12,11 @@ type custom_statics =
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type kind =
   | Singleton(TermBase.typ_t)
-  | Abstract;
+  | Abstract
+  /* No type: a variable that a definition's annotation has, and that the
+     `typfun` the definition writes calls by this name instead
+     (ImplicitQuantification.call_otherwise). */
+  | Called(string);
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type var_entry = {
@@ -255,28 +259,19 @@ let lookup_var = (ctx: t, name: string): option(var_entry) =>
     Hashtbl.find(ix.vars, name)
   );
 
-/* the NEWEST binding of a capitalized name, whichever kind: a module (or
-   any variable) bound after a constructor of the same name shadows it
-   lexically, as any later binding shadows an earlier one */
-let newest_var_or_ctr =
-    (ctx: t, name: string)
-    : option(
-        [
-          | `Var(var_entry)
-          | `Ctr(var_entry)
-        ],
-      ) =>
+let shadowing_var = (ctx: t, name: string): option(var_entry) =>
   List.find_map(
     ~f=
       fun
-      | VarEntry(v) when String.equal(v.name, name) => Some(`Var(v))
-      | ConstructorEntry(c) when String.equal(c.name, name) => Some(`Ctr(c))
+      | VarEntry(v) when String.equal(v.name, name) => Some(Some(v))
+      | ConstructorEntry(c) when String.equal(c.name, name) => Some(None)
       | VarEntry(_)
       | ConstructorEntry(_)
       | TVarEntry(_)
       | LivelitEntry(_) => None,
     ctx.entries,
-  );
+  )
+  |> Option.join;
 
 let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
   lookup_first(
@@ -411,14 +406,14 @@ let retail = (~from: list(entry), ~onto: list(entry)): (t => option(t)) => {
 let is_alias = (ctx: t, name: TyVar.t): bool =>
   switch (lookup_tvar(ctx, name)) {
   | Some(Singleton(_)) => true
-  | Some(Abstract)
+  | Some(Abstract | Called(_))
   | None => false
   };
 
 let is_abstract = (ctx: t, name: TyVar.t): bool =>
   switch (lookup_tvar(ctx, name)) {
   | Some(Abstract) => true
-  | Some(Singleton(_))
+  | Some(Singleton(_) | Called(_))
   | None => false
   };
 
@@ -426,6 +421,7 @@ let lookup_alias = (ctx: t, name: TyVar.t): option(TermBase.Typ.t) =>
   switch (lookup_tvar(ctx, name)) {
   | Some(Singleton(ty)) => Some(ty)
   | Some(Abstract) => None
+  | Some(Called(_))
   | None =>
     Some(
       (Unknown(Hole(Invalid(TyVar.written(name)))): TermBase.Typ.term)
@@ -569,9 +565,10 @@ let filter_shadowed = (ctx: t): t => {
                Set.mem(term_set, name)
                  ? (ctx, term_set, typ_set)
                  : ([entry, ...ctx], Set.add(term_set, name), typ_set)
-             | TVarEntry({ name, _ }) =>
+             | TVarEntry({ name, in_term, _ }) =>
                let written = TyVar.written(name);
-               Set.mem(typ_set, written)
+               Option.is_none(TyVar.as_written(in_term))
+               || Set.mem(typ_set, written)
                  ? (ctx, term_set, typ_set)
                  : ([entry, ...ctx], term_set, Set.add(typ_set, written));
              | LivelitEntry({ name, _ }) =>

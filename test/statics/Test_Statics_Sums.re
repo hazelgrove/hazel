@@ -544,6 +544,124 @@ end
       {|let s : +A({let x : Int}) = A({let x = 42}) in 0|},
       Some(int()),
     ),
+    /* Issue #1612: a free constructor is an error, so like any other error
+       it synthesizes the unknown type. It used to synthesize a sum
+       containing itself, which then defined it for whatever was checked
+       against that type, here the other occurrence. */
+    reports_errors(
+      2,
+      "free constructor bound to itself",
+      {|let Undefined = Undefined in 1|},
+    ),
+    reports_errors(
+      2,
+      "free constructor matched against itself",
+      {|case Undefined | Undefined => 1 end|},
+    ),
+    reports_errors(
+      1,
+      "free constructor in a branch does not clash with the other branch",
+      {|if true then false else Undefined|},
+    ),
+    /* A constructor that only the type inside a singleton label declares is
+       free when synthesized, and is still lifted under the label. A law in
+       Test_LabelSoundness says so of applications, branches and patterns. */
+    fully_consistent_typecheck(
+      "constructor lifted into a singleton labeled tuple",
+      {|let x : (a=(+A+B)) = A in 1|},
+      Some(int()),
+    ),
+    /* A module's name is written as a constructor is, and a module may be the
+       tuple itself */
+    fully_consistent_typecheck(
+      "module that is the singleton labeled tuple is not lifted",
+      {|module M = { let a = 1 } in let y : (a=Int) = M in y.a|},
+      Some(int()),
+    ),
+    /* Lifting nested constructor applications or patterns under singleton
+       labels does not run the synthesis pre-pass, so work is linear in depth
+       rather than exponential and errors inside arguments are not duplicated
+       from a discarded pre-pass. */
+    Alcotest.test_case(
+      "nested constructor applications under singleton labels are linear",
+      `Quick,
+      () => {
+        let work = depth => {
+          let body =
+            List.fold(List.range(0, depth), ~init="Z", ~f=(s, _) =>
+              "A(" ++ s ++ ")"
+            );
+          let exp =
+            parse_exp(
+              "type t = +A((a=t)) + Z in let x : (a=t) = " ++ body ++ " in 1",
+            );
+          let before = Language.IdTagged.built^;
+          let _ = statics(exp);
+          Float.of_int(Language.IdTagged.built^ - before);
+        };
+        Alcotest.check(
+          Alcotest.bool,
+          "work at depth 12 is under 3 times that at 6",
+          true,
+          Float.(work(12) < 3. * work(6)),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "nested constructor patterns under singleton labels are linear",
+      `Quick,
+      () => {
+        let work = depth => {
+          let pat =
+            List.fold(List.range(0, depth), ~init="Z", ~f=(s, _) =>
+              "A(" ++ s ++ ")"
+            );
+          let exp =
+            parse_exp(
+              "type t = +A((a=t)) + Z in let f : (a=t) -> Int = fun "
+              ++ pat
+              ++ " -> 1 in 1",
+            );
+          let before = Language.IdTagged.built^;
+          let _ = statics(exp);
+          Float.of_int(Language.IdTagged.built^ - before);
+        };
+        Alcotest.check(
+          Alcotest.bool,
+          "work at depth 12 is under 3 times that at 6",
+          true,
+          Float.(work(12) < 3. * work(6)),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "lifted constructor application does not leak errors from a discarded synthesis pass",
+      `Quick,
+      () => {
+        let lifted =
+          errors(
+            statics(
+              parse_exp(
+                {|let x : (a=(+A(Int))) = A(let y : (b=Int) = "hi" in 1) in 1|},
+              ),
+            ),
+          );
+        let plain =
+          errors(
+            statics(
+              parse_exp(
+                {|let x : +A(Int) = A(let y : (b=Int) = "hi" in 1) in 1|},
+              ),
+            ),
+          );
+        Alcotest.check(
+          Alcotest.int,
+          "same error count with and without outer singleton label",
+          List.length(plain),
+          List.length(lifted),
+        );
+      },
+    ),
     // ======================== KNOWN BUGS ==============================
     skip_known_bug(
       // inconsistent_typecheck(
