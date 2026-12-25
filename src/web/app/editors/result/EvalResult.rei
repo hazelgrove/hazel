@@ -36,6 +36,16 @@ module Model: {
   let test_results: t => option(Language.TestResults.t);
   let dynamics: t => Language.Dynamics.Map.t;
   let predicted_reuse: t => Language.EvaluatorState.incr_eval;
+  type shown =
+    | Nothing
+    | Message(Language.ProgramResult.error)
+    | Editor(option(Language.ProgramResult.pending_phase));
+  let shown:
+    (
+      ~dynamics: bool,
+      Language.ProgramResult.t(Language.ProgramResult.inner)
+    ) =>
+    shown;
   let eval_is_pending: t => bool;
   let pending_eval_ids: t => list(Language.Id.t);
   let get_elaboration: t => option(Language.Exp.t);
