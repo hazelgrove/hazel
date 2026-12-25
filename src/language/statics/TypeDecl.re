@@ -18,8 +18,15 @@ let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
     Option.value(binding, ~default=Ctx.Singleton(decl.typ)),
   );
 
-let bind_params = (ctx, params) =>
-  Typ.bind_binders(~skip_base=true, ctx, params);
+let bind_params = (ctx: Ctx.t, params: list(TPat.t)): Ctx.t =>
+  List.fold_left(params, ~init=ctx, ~f=(ctx, param) =>
+    switch (TPat.tyvar_of_utpat(param)) {
+    | Some(name) when !Ctx.is_base_typ(name) =>
+      Typ.bind_named(ctx, ~name, param, Abstract)
+    | Some(_)
+    | None => ctx
+    }
+  );
 
 type sig_item_closed =
   | Item(Sig.t)
@@ -115,27 +122,19 @@ let rec resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
          typ: Typ.unbound_to_unknown(ctx, typ),
        };
      })
-and close = (~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
+and close = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
   if (!Typ.has_open_sig(ty)) {
     ty;
   } else {
     let under = (tp, body) =>
-      close(
-        ~known?,
-        Typ.bind_apart(~typ_kind=TypKind.Unknown, ctx, tp),
-        body,
-      );
+      close(Typ.bind_apart(~typ_kind=TypKind.Unknown, ctx, tp), body);
     Typ.map_term(
       ~f_typ=
         (continue, ty) => {
           let (term, rewrap) = Typ.unwrap(ty);
           switch (term) {
           | Sig(Open(items)) =>
-            Sig(
-              Closed(
-                closed_of_scopes(sig_item_scopes(~known?, ctx, items)),
-              ),
-            )
+            Sig(Closed(closed_of_scopes(sig_item_scopes(ctx, items))))
             |> rewrap
           | Rec(tp, body) => Rec(tp, under(tp, body)) |> rewrap
           | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
@@ -168,8 +167,7 @@ and close = (~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
 /* Each item is read where the members before it are bound, as the program's
    declarations are, and what it makes of their names is then made references to
    them by where they are ([refer]). */
-and sig_item_scopes =
-    (~known=?, ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => {
+and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => {
   List.folding_map(
     Sig.declarations(items),
     ~init=(ctx, []),
@@ -188,8 +186,8 @@ and sig_item_scopes =
         let read =
           Sig.map_typ(
             ty =>
-              close(~known?, ctx, ty)
-              |> Kinding.erase_kind_errors(~known?, ctx)
+              close(ctx, ty)
+              |> Kinding.erase_kind_errors(ctx)
               |> Typ.unbound_to_unknown(ctx),
             written,
           );
@@ -201,13 +199,7 @@ and sig_item_scopes =
           | (Incomplete, _) => Item(Sig.map_typ(refer, read))
           };
         let ctx_after =
-          switch (Sig.member_of_item(read), declares) {
-          | (Some(Val(name, typ)), Some(_)) =>
-            Typ.bind_var(ctx, ~name, ~id=Sig.rep_id(written), ~typ, ())
-            |> fst
-          | (Some(Val(_)), None)
-          | (Some(TypeManifest(_)) | None, _) => ctx
-          };
+          Option.is_some(declares) ? Typ.bind_sig_value(ctx, read) : ctx;
         (
           after(ctx_after),
           {
@@ -282,10 +274,10 @@ and sig_item_scopes =
   );
 };
 
-let read = (~any_kind=false, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  close(~known?, ctx, ty)
+let read = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  close(ctx, ty)
   |> Typ.forget_projectors
-  |> Kinding.erase_kind_errors(~any_kind, ~known?, ctx)
+  |> Kinding.erase_kind_errors(~any_kind, ctx)
   |> Typ.unbound_to_unknown(ctx);
 
 /* The constructors, each with its argument type, and the groups of

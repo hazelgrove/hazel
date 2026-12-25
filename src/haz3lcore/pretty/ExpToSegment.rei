@@ -27,7 +27,6 @@ module Settings: {
     use_literal_lexemes: bool,
     hole_tiles: bool,
     show_implicit_quantifiers: bool,
-    cut_types: bool,
   };
   let of_core:
     (
@@ -44,9 +43,6 @@ module Settings: {
     t;
   let editable: (~inline: bool) => t;
 };
-/* Whether a space goes between two tokens that are printed next to each other;
-   [left_sort] is the sort of the form that the first opens. */
-let should_add_space: (~left_sort: Language.Sort.t=?, string, string) => bool;
 let parenthesize:
   (
     ~parenthesization: Settings.parenthesization,
@@ -94,9 +90,6 @@ let typ_to_pretty:
   (~settings: Settings.t, Language.Typ.t) => PrettySegment.pretty;
 let any_to_pretty:
   (~settings: Settings.t, Language.Any.t) => PrettySegment.pretty;
-/* A function's name as shown with fixpoints hidden: `f` for `f+`, and
-   `f@<Int>` for `f+@<Int>`. */
-let without_fixpoint_mark: string => string;
 let strip_if_incomplete: (Language.Any.t, Segment.t) => Segment.t;
 let uniquify_repeated_tiles: Segment.t => Segment.t;
 /* The builtins: what a result can be read with, or anything else shown away

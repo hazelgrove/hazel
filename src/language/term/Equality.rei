@@ -35,7 +35,6 @@ type settings = {
   ignore_dynamic_errors: bool,
   ignore_function_types: bool,
   ignore_constructor_types: bool,
-  ignore_list_types: bool,
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool,
   /* Compare a type application with deferred slots (`T(String, _)`) as

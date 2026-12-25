@@ -88,14 +88,6 @@ let tests = (
       "⇒(Int, Int)",
     ),
     shows(
-      "let q = (type Pair(a) = (a, Int) in ((1, 2) : Pair(?))) in q",
-      "⇒(?, Int)",
-    ),
-    shows(
-      "module M : { type Pair(a) = (a, Int); let q : Pair(?) } = { let q = (1, 2) } in let q = M.q in q",
-      "⇒(?, Int)",
-    ),
-    shows(
       "let q = (type Pair(a) = (a, a) in ((1, 2) : Pair(Int))) in (q : ?)",
       "⇐?",
     ),
@@ -114,16 +106,6 @@ let tests = (
       ~utility=ProjectorInfo.utility_hidden,
       "let q : a -> a = fun x -> x in type a = Int in q",
       "⇒poly a -> a -> a",
-    ),
-    shows(
-      ~utility=ProjectorInfo.utility_hidden,
-      "let q(x : a) : Int = let g = q in g@<a>(x) in 1",
-      "⇒poly a -> a -> Int",
-    ),
-    shows(
-      ~utility=ProjectorInfo.utility_hidden,
-      "module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let q = M.f in q",
-      "⇒poly a -> Int -> Int",
     ),
   ],
 );

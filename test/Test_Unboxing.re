@@ -14,11 +14,6 @@ let unboxed_testable = (inner_testable: testable('a)) =>
 let big_int_testable =
   testable(Fmt.using(Bigint.to_string, Fmt.string), Bigint.equal);
 let dhexp_typ = testable(Fmt.using(Exp.show, Fmt.string), Exp.fast_equal);
-let typed_list =
-  pair(
-    list(dhexp_typ),
-    testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal),
-  );
 
 let test_does_not_match = (name, type_testable, request, term) =>
   test_case(
@@ -73,10 +68,10 @@ let tests = (
       // ListLit requests
       test_matches(
         "ListLit to ListLit",
-        typed_list,
+        list(dhexp_typ),
         ListLit,
-        list_lit(~ty=Typ.int(), [1, 2, 3] |> List.map(~f=int)),
-        ([1, 2, 3] |> List.map(~f=int), Typ.int()),
+        list_lit([1, 2, 3] |> List.map(~f=int)),
+        [1, 2, 3] |> List.map(~f=int),
       ),
       test_does_not_match(
         "ListLit to ListLitn, incorrect length",
@@ -86,13 +81,13 @@ let tests = (
       ),
       test_indet_match(
         "Cons to ListLit",
-        typed_list,
+        list(dhexp_typ),
         ListLit,
         cons(1 |> int, cons(2 |> int, empty_hole())),
       ),
       test_indet_match(
         "Ascribed Hole to ListLit",
-        typed_list,
+        list(dhexp_typ),
         ListLit,
         asc(empty_hole(), Typ.(list(empty_hole()))),
       ),
@@ -270,8 +265,8 @@ let tests = (
             switch (unbox(LabeledTupleProjection("j"), orig)) {
             | Matches(Entries(entries)) =>
               Matches(Exp.tuple_entries(entries))
-            | Matches(Elements(elements, ty)) =>
-              Matches(Exp.list_lit(~ty, elements))
+            | Matches(Elements(elements)) =>
+              Matches(Exp.list_lit(elements))
             | IndetMatch => IndetMatch
             | DoesNotMatch => DoesNotMatch
             };

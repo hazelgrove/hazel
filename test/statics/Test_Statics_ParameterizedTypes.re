@@ -222,6 +222,26 @@ let x : Option(Int) = ? in x
       },
     ),
     test_case(
+      "expected Option(Int) drives Some(Int)",
+      `Quick,
+      () => {
+        let marks =
+          static_errors(
+            {|
+type Option(a) = + None + Some(a) in
+let x : Option(Int) = Some(3) in x
+|},
+          );
+
+        Alcotest.check(
+          list(testable_issue),
+          "Static Errors",
+          [],
+          List.map(~f=ms => Marks([ms]), marks),
+        );
+      },
+    ),
+    test_case(
       "wrong parameterized constructor payload is rejected",
       `Quick,
       () => {
@@ -253,6 +273,32 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           "Static Errors",
           [],
           List.map(~f=ms => Marks([ms]), marks),
+        );
+      },
+    ),
+    test_case(
+      "bare type constructor rejected in Type position",
+      `Quick,
+      () => {
+        let marks =
+          static_errors(
+            {|
+type Option(a) = + None + Some(a) in
+let x : Option = ? in x
+|},
+          );
+
+        check(
+          bool,
+          "kind mismatch",
+          true,
+          has_mark(
+            Mark.TypKindMismatch({
+              expected: TypKind.Type,
+              actual: TypKind.Arrow([TypKind.Type], TypKind.Type),
+            }),
+            marks,
+          ),
         );
       },
     ),
@@ -1180,6 +1226,26 @@ let x : Either(Int, Bool) = Right(true) in x
 type PResult = abs err -> abs ok -> + Error(err) + Ok(ok) in
 type R = PResult(String)(Bool) in
 let x : R = Ok(true) in x
+|},
+        )
+        |> List.map(~f=ms => Marks([ms])),
+      )
+    }),
+    /* Companion to the curried-abs test: the *partial*
+       application `PResult(String)` (without the second arg) must
+       have kind `Type -> Type`. Used as a type alias body, it
+       defines a new unary type constructor. */
+    test_case(
+      "curried abs supports partial type-level application", `Quick, () => {
+      Alcotest.check(
+        list(testable_issue),
+        "no static errors using a curried abs's partial application",
+        [],
+        static_errors(
+          {|
+type PResult = abs err -> abs ok -> + Error(err) + Ok(ok) in
+type StringResult = PResult(String) in
+let x : StringResult(Int) = Ok(7) in x
 |},
         )
         |> List.map(~f=ms => Marks([ms])),

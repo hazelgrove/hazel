@@ -249,21 +249,16 @@ let let_body_is_hole = (term: Language.Any.t): bool =>
   | _ => false
   };
 
-/* Also under `poly`s: a function whose `typfun` is left out has the type of
-   that. */
-let is_function_type = Language.Typ.is_arrow(~under_polys=true);
-
-/* Whether the term is a function: it synthesizes a function type as written
-   (what it elaborates to may not: a recursive function's fixpoint has its
-   binder's type, which may be `?`), or a function is what it is expected to
-   be, as for a `?`-typed term in a function's place. */
+/* Whether the term is a function: it synthesizes a function type, or a
+   function is what it is expected to be, as for a `?`-typed term in a
+   function's place. */
 let has_function_type = (id: Id.t, info_map: Language.Statics.Map.t): bool =>
   switch (Language.Statics.Map.lookup_exp(id, info_map)) {
-  | Some({ syn_ty, ana, _ }) =>
-    is_function_type(syn_ty) || is_function_type(ana)
+  | Some({ elab_syn_ty, ana, _ }) =>
+    Language.Typ.is_arrow(elab_syn_ty) || Language.Typ.is_arrow(ana)
   | None =>
     Language.Statics.Map.ty_of(id, info_map)
-    |> Option.exists(~f=is_function_type)
+    |> Option.exists(~f=Language.Typ.is_arrow)
   };
 
 let term_spans_multiple_rows =

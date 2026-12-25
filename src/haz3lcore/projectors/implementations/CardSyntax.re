@@ -75,7 +75,7 @@ let any_to_state = (term: Any.t): option(state) =>
   switch (term) {
   | Exp(term) =>
     switch (strip_wraps_exp(term).term) {
-    | ListLit((terms, _)) =>
+    | ListLit(terms) =>
       let+ cards = terms |> List.map(~f=exp_to_card) |> Option.all;
       (Exp, Hand(cards));
     | _ =>

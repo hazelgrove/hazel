@@ -26,7 +26,6 @@ let view =
             use_literal_lexemes: false,
             hole_tiles: false,
             show_implicit_quantifiers: true,
-            cut_types: true,
             project_tables: false,
           },
           ~ctx,

@@ -306,33 +306,9 @@ let with_called = (called: list(IdTag.called), x: t('a)): t('a) => {
 };
 
 type annotation_entry = IdTag.annotation_entry;
+
 let annotation_entry_of = (t: t(_)): annotation_entry =>
   IdTag.annotation_entry_of(t.annotation);
-/* What the nodes of a term are annotated with, in the order of a traversal:
-   how many nodes there are, and those with something to compare, few in most
-   terms, each with the number of nodes before it, the latest first. */
-[@deriving eq]
-type annotation_trace = {
-  nodes: int,
-  annotated: list((int, IdTag.annotation_entry)),
-};
-
-let no_annotations = {
-  nodes: 0,
-  annotated: [],
-};
-
-let trace_node = ({ nodes, annotated }, t: t(_)): annotation_trace => {
-  nodes: nodes + 1,
-  annotated:
-    switch (t.annotation) {
-    | { lexeme: None, incomplete: [], _ } => annotated
-    | annotation => [
-        (nodes, IdTag.annotation_entry_of(annotation)),
-        ...annotated,
-      ]
-    },
-};
 
 module FreshGrammar =
   Grammar.Factory({

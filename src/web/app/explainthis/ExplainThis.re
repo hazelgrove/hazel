@@ -437,7 +437,7 @@ let example_view =
       ~examples: list(ExplainThisForm.example),
       ~model: ExplainThisModel.t,
     ) => {
-  List.is_empty(examples)
+  examples == []
     ? []
     : [
       div(
@@ -848,7 +848,7 @@ let decide =
       /* A form carries its own colorings; `~colorings` overrides them for the
          least specific form of a group, which is shared across a family of
          groups and so is not built for this particular call site. */
-      let colorings = List.is_empty(colorings) ? doc.colorings : colorings;
+      let colorings = colorings == [] ? doc.colorings : colorings;
       Doc({
         group,
         form: doc,
@@ -1004,7 +1004,7 @@ let decide =
       | Atom(Float(f)) => get_message(TerminalExp.float_exps(f))
       | Atom(String(s)) => get_message(TerminalExp.string_exps(s))
       | Atom(Nat(i)) => get_message(TerminalExp.nat_exps(i))
-      | ListLit((terms, _)) =>
+      | ListLit(terms) =>
         get_message(ListExp.listlits(~n=List.length(terms)))
       | TypFun(tpat, body, _) =>
         get_message(
@@ -1516,7 +1516,7 @@ let decide =
         let hint_id = IdTagged.rep_id(hint);
         let body_id = IdTagged.rep_id(body);
         get_message(HintedTestExp.tests(~hint_id, ~body_id));
-      | Cons(hd, tl, _) =>
+      | Cons(hd, tl) =>
         let hd_id = IdTagged.rep_id(hd);
         let tl_id = IdTagged.rep_id(tl);
         get_message(ListExp.listcons(~hd_id, ~tl_id));
@@ -1524,7 +1524,7 @@ let decide =
         let x_id = IdTagged.rep_id(x);
         let y_id = IdTagged.rep_id(y);
         get_message(TupleExp.tuple_extensions(~x_id, ~y_id));
-      | ListConcat(xs, ys, _) =>
+      | ListConcat(xs, ys) =>
         let xs_id = IdTagged.rep_id(xs);
         let ys_id = IdTagged.rep_id(ys);
         get_message(ListExp.listconcats(~xs_id, ~ys_id));
@@ -1907,7 +1907,7 @@ let decide =
       Prose(
         is_parameter
           ? "A type parameter must be a name, such as `a`."
-          : "This is not a valid type name.",
+          : "Type names must begin with a capital letter",
       );
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
@@ -2149,7 +2149,7 @@ let view =
       ),
     ]
     @ (
-      List.is_empty(example)
+      example == []
         ? []
         : [section(~section_clss="examples", ~title="Examples", example)]
     ),

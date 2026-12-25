@@ -703,8 +703,7 @@ and Exp: {
         | Undefined => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | DynamicErrorHole(e, err) => DynamicErrorHole(exp_map_term(e), err)
-        | ListLit((ts, t)) =>
-          ListLit((List.map(~f=exp_map_term, ts), typ_map_term(t)))
+        | ListLit(ts) => ListLit(List.map(~f=exp_map_term, ts))
         | Fun(p, e, t, f) =>
           Fun(
             pat_map_term(p),
@@ -752,10 +751,9 @@ and Exp: {
         | Closure(env, e) => Closure(env, exp_map_term(e))
         | Parens(e) => Parens(exp_map_term(e))
         | Projector(data, e) => Projector(data, exp_map_term(e))
-        | Cons(e1, e2, t) =>
-          Cons(exp_map_term(e1), exp_map_term(e2), typ_map_term(t))
-        | ListConcat(e1, e2, t) =>
-          ListConcat(exp_map_term(e1), exp_map_term(e2), typ_map_term(t))
+        | Cons(e1, e2) => Cons(exp_map_term(e1), exp_map_term(e2))
+        | ListConcat(e1, e2) =>
+          ListConcat(exp_map_term(e1), exp_map_term(e2))
         | UnOp(op, e) => UnOp(op, exp_map_term(e))
         | BinOp(op, e1, e2) =>
           BinOp(op, exp_map_term(e1), exp_map_term(e2))

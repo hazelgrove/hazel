@@ -253,7 +253,6 @@ let prettyprint_settings: ExpToSegment.Settings.t = {
   use_literal_lexemes: true,
   hole_tiles: false,
   show_implicit_quantifiers: true,
-  cut_types: false,
   project_tables: false,
 };
 

@@ -16,7 +16,7 @@ let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
    says what the types in it are called. */
 let context_entry_view =
     (~globals, ~ctx: Language.Ctx.t, entry: Language.Ctx.entry): Node.t => {
-  let view_type = (~ctx, ty) =>
+  let view_type = (~ctx) =>
     CodeViewable.view_typ(
       ~globals,
       ~ctx,
@@ -34,10 +34,8 @@ let context_entry_view =
         use_literal_lexemes: false,
         hole_tiles: false,
         show_implicit_quantifiers: true,
-        cut_types: true,
         project_tables: false,
       },
-      ty,
     );
   let div_name = div(~attrs=[clss(["name"])]);
   /* Render a type alias entry as a declaration:
@@ -98,15 +96,7 @@ let context_entry_view =
             ),
           ]),
           div_c("seperator", [text("=")]),
-          /* The parameters are shown beside the name, and not in the body. */
-          view_type(
-            ~ctx=
-              Language.Typ.bind_binders(
-                ctx,
-                Language.TPat.binders_of(binder),
-              ),
-            body,
-          ),
+          view_type(~ctx=Language.Typ.bind_shown(ctx, binder), body),
         ]
       /* Only a type function has parameters to show beside the name. */
       | _ => [

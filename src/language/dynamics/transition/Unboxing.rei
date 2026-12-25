@@ -8,17 +8,17 @@ type unboxed_fun =
   | BuiltinFun(string)
   | DeferredAp(DHExp.t, list(TupleEntry.t(DHExp.t)));
 /* What a labeled projection reaches into: a tuple's entries, or the
-   elements of a list, each projected in turn, with their type */
+   elements of a list, each projected in turn */
 type projection_target =
   | Entries(list(TupleEntry.t(DHExp.t)))
-  | Elements(list(DHExp.t), Typ.t);
+  | Elements(list(DHExp.t));
 type unbox_request('a) =
   | Atom(Atom.kind('a)): unbox_request('a)
   | Label: unbox_request(string)
   /* Positional: indet if any entry may carry a label */
   | Tuple(int): unbox_request(list(DHExp.t))
   | TupleEntriesN(int): unbox_request(list(TupleEntry.t(DHExp.t)))
-  | ListLit: unbox_request((list(DHExp.t), Typ.t))
+  | ListLit: unbox_request(list(DHExp.t))
   | ListLitn(int): unbox_request(list(DHExp.t))
   | Cons: unbox_request((DHExp.t, DHExp.t))
   | SumNoArg(string): unbox_request(unit)

@@ -34,34 +34,6 @@ let field_of = (tup: Exp.t, label: option(LabeledTuple.label)): Exp.t =>
     )
   );
 
-/* The pair `to_lvs` returns. A function, so each use mints its own ids. */
-let lv_typ = () =>
-  prod_entries([
-    labeled("label", string()),
-    labeled("value", unknown(Internal)),
-  ]);
-
-/* The type of a row without its field `name`, as group_by_label leaves it */
-let without_field = (name: LabeledTuple.label, row: Typ.t): Typ.t => {
-  let is_field = entry =>
-    Option.equal(
-      String.equal,
-      TupleEntry.known_label_name(entry),
-      Some(name),
-    )
-      ? Some() : None;
-  let without =
-    switch (Typ.tuple_type(MatchedTyp.head(Ctx.empty, row))) {
-    | Entries(entries) => ListUtil.find_with_rest(is_field, entries)
-    | MayBeTuple
-    | NoTuple => None
-    };
-  switch (without) {
-  | Some(((), entries)) => LabelOperations.(type_(rest(entries)))
-  | None => Unknown(Internal) |> Typ.temp
-  };
-};
-
 let builtins: list(BuiltinsUtil.fn) = [
   {
     name: "group_by_label",
@@ -74,8 +46,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     imp:
       binary((d: DHExp.t, lab: DHExp.t) => {
         let-unbox name = (Label, lab);
-        let-unbox (l, row) = (ListLit, d);
-        let group = without_field(name, row);
+        let-unbox l = (ListLit, d);
         let unboxed:
           option(list((LabeledTuple.label, list(TermBase.exp_t)))) =
           List.map(
@@ -96,7 +67,7 @@ let builtins: list(BuiltinsUtil.fn) = [
           unboxed,
           ~f=
             List.map(~f=((name: string, es)) =>
-              TupleEntry.labeled(name, Fresh.Exp.list_lit(~ty=group, es))
+              TupleEntry.labeled(name, Fresh.Exp.list_lit(es))
             ),
         )
         |> Option.map(~f=Exp.to_tuple);
@@ -106,7 +77,13 @@ let builtins: list(BuiltinsUtil.fn) = [
   {
     name: "to_lvs",
     arg: Unknown(Internal),
-    ret: List(lv_typ()),
+    ret:
+      List(
+        prod_entries([
+          labeled("label", string()),
+          labeled("value", unknown(Internal)),
+        ]),
+      ),
     imp: (e: DHExp.t) => {
       open OptUtil.Syntax;
       let-unbox entries = (TupleEntries, e);
@@ -131,19 +108,23 @@ let builtins: list(BuiltinsUtil.fn) = [
             )
           )
         );
-      Some(
-        IdTagged.FreshGrammar.Exp.list_lit(~ty=lv_typ(), unpivoted_entries),
-      );
+      Some(IdTagged.FreshGrammar.Exp.list_lit(unpivoted_entries));
     },
     custom_statics: Some(Ctx.ToLvs),
   },
   {
     name: "from_lvs",
-    arg: List(lv_typ()),
+    arg:
+      List(
+        prod_entries([
+          labeled("label", string()),
+          labeled("value", unknown(Internal)),
+        ]),
+      ),
     ret: Unknown(Internal),
     imp: (e: DHExp.t) => {
       open OptUtil.Syntax;
-      let-unbox (elems: list(Exp.t), _) = (ListLit, e);
+      let-unbox (elems: list(Exp.t)) = (ListLit, e);
       let* tuple_entries =
         OptUtil.traverse(
           elem => {

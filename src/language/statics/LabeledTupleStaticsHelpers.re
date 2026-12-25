@@ -247,44 +247,22 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
   | Sig(_) => is_no_tuple(ctx, ana) ? Some(ana) : None
   };
 
-/* Bound on the recursive types a value is lifted into at one place, one in the
-   other */
-let max_unrollings = 16;
-
 /* The field of a tuple type with one labeled field, and its label and type.
-   A recursive type is what it unrolls to here too. None for one that is
-   nothing but labels, as `type R = (x=R)` and its unrolling are: a value would
-   take a label more without end. */
-let sole_labeled_field = {
-  let field = (ctx, ty) =>
-    switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
-    | Entries([entry]) =>
-      Typ.match_tup_label(entry)
-      |> Option.map(~f=((label, ty)) => (entry, label, ty))
-    | Entries([] | [_, _, ..._])
-    | MayBeTuple
-    | NoTuple => None
-    };
-  /* Whether the labels around a value of [ty] end. The arguments of a recursive
-     type may grow, so that none comes again: it is unrolled so many times. */
-  let rec ends = (~unrollings, ctx, ty) =>
-    switch (field(ctx, ty)) {
-    | None => true
-    | Some((_, _, inner)) =>
-      let unrollings =
-        Option.is_some(Typ.recursive_head(Typ.weak_head_normalize(ctx, ty)))
-          ? unrollings + 1 : unrollings;
-      unrollings < max_unrollings && ends(~unrollings, ctx, inner);
-    };
-  (ctx: Ctx.t, ana: Typ.t) => (
-    switch (field(ctx, ana)) {
-    | Some((_, _, inner)) as found when ends(~unrollings=0, ctx, inner) => found
-    | Some(_)
-    | None => None
-    }:
-      option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t))
-  );
-};
+   None for a recursive type, and for a recursive family at its arguments, also
+   where it unrolls to such a tuple: `type R = (x=R)` would take a label more
+   without end, and a value of unknown type is not known to be in as many of
+   them as the type it is cast to. */
+let sole_labeled_field =
+    (ctx: Ctx.t, ana: Typ.t)
+    : option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t)) =>
+  switch (Typ.tuple_type(Typ.weak_head_normalize(ctx, ana))) {
+  | Entries([entry]) =>
+    Typ.match_tup_label(entry)
+    |> Option.map(~f=((label, ty)) => (entry, label, ty))
+  | Entries([] | [_, _, ..._])
+  | MayBeTuple
+  | NoTuple => None
+  };
 
 /* Whether a tuple whose only entry is of type `entry` has the wrong label for
    a tuple type whose only field is of type `field`, as (a=1) has for (b=Int).
@@ -813,8 +791,8 @@ let partial_application =
     )
     : partial_application => {
   let number = arg => Exp.deferral_number(TupleEntry.value(arg));
-  let numbered = Exp.number_deferrals(written);
-  let is_only = List.count(numbered, ~f=x => Option.is_some(number(x))) == 1;
+  let is_only =
+    List.count(written, ~f=x => Exp.is_deferral(TupleEntry.value(x))) == 1;
   /* The only argument left is a value by itself, unless it has a name, or is
      written with `_` and the function's only one: f(_=_) takes (_=1), as f
      does. */
@@ -826,7 +804,8 @@ let partial_application =
     && List.length(fields) > 1
       ? Grammar.Unlabeled(TupleEntry.value(entry)) : entry;
   let placed =
-    Typ.align_entries(fields, numbered)
+    Exp.number_deferrals(written)
+    |> Typ.align_entries(fields)
     |> List.map2_exn(fields, ~f=(field, arg) =>
          (
            field,
@@ -1053,34 +1032,6 @@ let match_entries =
   let tys =
     Option.value(tys, ~default=List.map(matched, ~f=_ => nothing_expected));
   (matched, tys, fits_without_unexpected);
-};
-
-let types_at_entries =
-    (
-      ctx: Ctx.t,
-      ty: Typ.t,
-      entries: list((option(string), TupleEntry.t('e))),
-    )
-    : list(Typ.t) => {
-  let unknown = Unknown(Internal) |> Typ.temp;
-  switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
-  | Entries(fields) when List.length(fields) == List.length(entries) =>
-    let places =
-      List.map(entries, ~f=((inferred_label, entry)) =>
-        switch (inferred_label) {
-        | Some(name) => TupleEntry.term_claim(TupleEntry.labeled(name, ()))
-        | None => TupleEntry.value_claim(TupleEntry.map(ignore, entry))
-        }
-      );
-    TupleEntry.arrange(~place=Fn.id, ~entry=Typ.label_claim, places, fields)
-    |> List.map2_exn(places, ~f=(place, field) =>
-         TupleEntry.may_line_up(place, Typ.label_claim(field))
-           ? TupleEntry.value(field) : unknown
-       );
-  | Entries(_)
-  | MayBeTuple
-  | NoTuple => List.map(entries, ~f=_ => unknown)
-  };
 };
 
 /* Apply inferred_label to an info record and update the map if needed.

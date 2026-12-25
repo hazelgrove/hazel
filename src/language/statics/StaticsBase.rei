@@ -23,11 +23,6 @@ module Map: {
   let lookup_exp: (Id.t, t) => option(Info.exp);
   let lookup_pat: (Id.t, t) => option(Info.pat);
   let lookup_typ: (Id.t, t) => option(Info.typ);
-
-  /* The kind recorded of this very type, not of another with its id: a type
-     made from a written one, by reducing it or renaming in it, can keep its
-     ids. */
-  let kind_of: (t, Typ.t) => option(TypKind.t);
   let ty_of: (Id.t, t) => option(Typ.t);
   let ctx_of: (Id.t, t) => option(Ctx.t);
   let ancestors_of: (Id.t, t) => list(Id.t);
@@ -52,7 +47,6 @@ let fixed_typ: (Ctx.t, Typ.t, Typ.t) => Typ.t;
    possibly at other arguments */
 let same_type_function: (Ctx.t, Typ.t, Typ.t) => bool;
 let refined_where_consistent: (Ctx.t, Typ.t, Typ.t) => Typ.t;
-let binder_typ: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let fix_body_ana: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let refined_by_ana: Info.exp => Typ.t;
 let meet_syn_types: (Ctx.t, ~settled: Typ.t, list(Typ.t)) => Typ.t;
@@ -81,13 +75,8 @@ let cast_unless_equal: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
    to it, for evaluation to know. */
 let at_unknown: (Ctx.t, ~ana: Typ.t, Exp.t, Typ.t) => option((Typ.t, Exp.t));
 let ascribe_argument: (Ctx.t, Exp.t, Typ.t, Typ.t) => Exp.t;
-let ascribe_argument_of: (Ctx.t, ~fn: Exp.t, Exp.t, Typ.t, Typ.t) => Exp.t;
-let ascribe_element: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
 let ascribe_constructor: Exp.t => Exp.t;
 let ascribe_pat: (Ctx.t, Pat.t, Typ.t) => Pat.t;
-let cast_param: (Ctx.t, Pat.t, Typ.t) => Pat.t;
-let settled_elem_typ: (Ctx.t, Typ.t) => option(Typ.t);
-let without_inserted_casts: Pat.t => Pat.t;
 let ascribe_branch:
   (Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, Exp.t, Typ.t) => Exp.t;
 let without_inserted_ascription: Exp.t => Exp.t;

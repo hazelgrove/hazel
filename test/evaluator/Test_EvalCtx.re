@@ -90,22 +90,22 @@ let binary_frame_tests = [
       );
       check_compose(
         "Cons1",
-        in_frame(m => Cons1(m, a(), Typ.unknown(Internal))),
+        in_frame(m => Cons1(m, a())),
         Exp.cons(hole_fill(), a()),
       );
       check_compose(
         "Cons2",
-        in_frame(m => Cons2(a(), m, Typ.unknown(Internal))),
+        in_frame(m => Cons2(a(), m)),
         Exp.cons(a(), hole_fill()),
       );
       check_compose(
         "ListConcat1",
-        in_frame(m => ListConcat1(m, a(), Typ.unknown(Internal))),
+        in_frame(m => ListConcat1(m, a())),
         Exp.list_concat(hole_fill(), a()),
       );
       check_compose(
         "ListConcat2",
-        in_frame(m => ListConcat2(a(), m, Typ.unknown(Internal))),
+        in_frame(m => ListConcat2(a(), m)),
         Exp.list_concat(a(), hole_fill()),
       );
       check_compose(
@@ -270,9 +270,7 @@ let zipper_frame_tests = [
   test_case("ListLit: left siblings are stored reversed", `Quick, () =>
     check_compose(
       "ListLit",
-      in_frame(m =>
-        ListLit(m, ([b(), a()], [c()]), Typ.unknown(Internal))
-      ),
+      in_frame(m => ListLit(m, ([b(), a()], [c()]))),
       Exp.list_lit([a(), b(), hole_fill(), c()]),
     )
   ),
@@ -282,12 +280,12 @@ let zipper_frame_tests = [
     () => {
       check_compose(
         "first",
-        in_frame(m => ListLit(m, ([], [a(), b()]), Typ.unknown(Internal))),
+        in_frame(m => ListLit(m, ([], [a(), b()]))),
         Exp.list_lit([hole_fill(), a(), b()]),
       );
       check_compose(
         "last",
-        in_frame(m => ListLit(m, ([b(), a()], []), Typ.unknown(Internal))),
+        in_frame(m => ListLit(m, ([b(), a()], []))),
         Exp.list_lit([a(), b(), hole_fill()]),
       );
     },
@@ -342,10 +340,7 @@ let structure_tests = [
     `Quick,
     () => {
       /* (1 + [.]) :: 2  with the hole filled */
-      let ctx =
-        in_frame(m =>
-          Cons1(frame(BinOp2(plus, a(), m)), b(), Typ.unknown(Internal))
-        );
+      let ctx = in_frame(m => Cons1(frame(BinOp2(plus, a(), m)), b()));
       check_compose(
         "Cons1(BinOp2)",
         ctx,

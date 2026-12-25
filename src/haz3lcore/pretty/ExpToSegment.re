@@ -62,14 +62,8 @@ module Settings = {
        quantification inserts (ImplicitQuantification); off removes them,
        showing types and terms as written. */
     show_implicit_quantifiers: bool,
-    /* Put `…` for what lies deep in a type that written out is far longer than
-       what is held of it (Typ.cut_to_show). On where a term is shown to
-       somebody. Never on where the segment goes into a program, as with the `…`
-       in it that is another program. */
-    cut_types: bool,
   };
 
-  /* For showing a term. */
   let of_core = (~inline, ~fold_fn_bodies=?, settings: CoreSettings.t) => {
     secondary: AutoFormat,
     use_literal_lexemes: false,
@@ -89,10 +83,8 @@ module Settings = {
     show_unknown_as_hole: true,
     hole_tiles: false,
     show_implicit_quantifiers: settings.show_implicit_quantifiers,
-    cut_types: true,
   };
 
-  /* For a term that goes into a program. */
   let editable = (~inline) => {
     {
       secondary: AutoFormat,
@@ -109,7 +101,6 @@ module Settings = {
       show_unknown_as_hole: true,
       hole_tiles: false,
       show_implicit_quantifiers: true,
-      cut_types: false,
     };
   };
 };
@@ -736,13 +727,12 @@ let rec parenthesize =
       parenthesize(r) |> paren_assoc_at(Precedence.dot),
     )
     |> rewrap
-  | ListLit((es, ty)) =>
-    ListLit((
+  | ListLit(es) =>
+    ListLit(
       es
       |> List.map(~f=parenthesize)
       |> List.map(~f=paren_at(Precedence.comma)),
-      ty,
-    ))
+    )
     |> rewrap
   | Let(p, e1, e2) =>
     Let(
@@ -843,18 +833,16 @@ let rec parenthesize =
     |> rewrap
   | Projector(data, e) =>
     Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
-  | Cons(e1, e2, ty) =>
+  | Cons(e1, e2) =>
     Cons(
       parenthesize(e1) |> paren_at(Precedence.cons),
       parenthesize(e2) |> paren_assoc_at(Precedence.cons),
-      ty,
     )
     |> rewrap
-  | ListConcat(e1, e2, ty) =>
+  | ListConcat(e1, e2) =>
     ListConcat(
       parenthesize(e1) |> paren_at(Precedence.concat),
       parenthesize(e2) |> paren_assoc_at(Precedence.concat),
-      ty,
     )
     |> rewrap
   | UnOp(Bool(Not), e) =>
@@ -1611,66 +1599,7 @@ and parenthesize_entry
   | Unlabeled(v) => Unlabeled(f(v))
   };
 
-/* [left_sort] is the sort of the form that [s1] opens. */
-let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
-  switch () {
-  | _ when String.is_suffix(s1, ~suffix="(") => false
-  | _ when String.is_suffix(s1, ~suffix="[") => false
-  | _ when String.is_prefix(s2, ~prefix=")") => false
-  | _ when String.is_prefix(s2, ~prefix="]") => false
-  | _ when String.is_prefix(s2, ~prefix=",") => false
-  | _ when String.is_prefix(s2, ~prefix=";") => false
-  | _ when String.is_prefix(s2, ~prefix=":") => false
-  | _ when String.is_suffix(s1, ~suffix="::") => true
-  | _ when String.is_suffix(s1, ~suffix=":") =>
-    /* After `:`, an operator character would lex into the same token (`:+`);
-       `$` also needs the gap. */
-    String.is_prefix(s2, ~prefix="$")
-    || Token.begins_with_potential_operator(s2)
-  | _ when String.is_suffix(s1, ~suffix=" ") => false
-  | _ when String.is_prefix(s2, ~prefix=" ") => false
-  | _ when String.is_suffix(s1, ~suffix="\n") => false
-  | _ when String.is_prefix(s2, ~prefix="\n") => false
-  | _
-      when
-        String.is_suffix(s1, ~suffix="PROJECTOR")
-        && String.is_prefix(s2, ~prefix="(") =>
-    false
-  | _
-      when
-        String.is_suffix(s1, ~suffix=")")
-        && String.is_prefix(s2, ~prefix="(") =>
-    false
-  | _
-      when
-        Token.is_potential_operand(s1)
-        && !Token.is_keyword_for_sort(left_sort, s1)
-        && String.is_prefix(s2, ~prefix="(") =>
-    false
-  | _ when String.is_suffix(s1, ~suffix="…") =>
-    /* Hack case for probe projector abbreviations */
-    false
-  | _
-      when
-        String.equal(s1, ".")
-        && (
-          Token.is_quoted_label(s2) || Token.is_var(s2) || Token.is_ctr(s2)
-        ) =>
-    false
-  | _
-      when
-        String.equal(s2, ".")
-        && (
-          Token.is_quoted_label(s1)
-          || Token.is_var(s1)
-          || Token.is_ctr(s1)
-          || String.is_suffix(s1, ~suffix=")")
-          /* a module or signature literal projected: `{ let x = 1 }.x` */
-          || String.is_suffix(s1, ~suffix="}")
-        ) =>
-    false
-  | _ => true
-  };
+let should_add_space = Token.should_add_space;
 
 let text_to_pretty = (id, sort, str): pretty => {
   let (form, sort) = Form.classify_label(sort, [str]);
@@ -1851,17 +1780,6 @@ let fold_if = (condition, pieces) =>
   } else {
     pieces;
   };
-
-/* Statics calls a recursive function `f+`, and applying it to a type makes that
-   `f+@<Int>`: the name without the `+`. */
-let without_fixpoint_mark = (name: string): string => {
-  let (name, type_arguments) =
-    switch (String.substr_index(name, ~pattern="@<")) {
-    | Some(i) => (String.prefix(name, i), String.drop_prefix(name, i))
-    | None => (name, "")
-    };
-  String.chop_suffix_if_exists(name, ~suffix="+") ++ type_arguments;
-};
 
 let fold_fun_if = (condition, f_name: string, pieces, exp) =>
   switch (condition) {
@@ -2500,11 +2418,11 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     wrap(exp, e);
   // @ [mk_form("typeasc", id, [])]
   // @ (t |> fold_if(settings.fold_cast_types));
-  | ListLit(([], _)) =>
+  | ListLit([]) =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.empty_list))
   | Deferral(_) =>
     wrap(exp, text_to_pretty(exp |> Exp.rep_id, Sort.Exp, Token.wild))
-  | ListLit(([x, ...xs], _)) =>
+  | ListLit([x, ...xs]) =>
     /* ID order: [bracket_id] @ comma_ids (outer first, then adopted).
        IMPORTANT: Must align with MakeTerm.exp_term ListLit case,
        which produces IDs in this order during absorption. */
@@ -2622,7 +2540,12 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       pat_to_pretty(~settings: Settings.t, argument_pat(~settings, p, t))
     and+ e = go(e);
     let name = Exp.get_fn_name(exp) |> Option.value(~default="anon fun");
-    let name = settings.hide_fixpoints ? without_fixpoint_mark(name) : name;
+    let name =
+      if (settings.hide_fixpoints && String.is_suffix(~suffix="+", name)) {
+        String.sub(name, ~pos=0, ~len=String.length(name) - 1);
+      } else {
+        name;
+      };
     let name = "<" ++ name ++ ">";
     let fun_form = [mk_form(Fun, id, [p])] @ e;
     wrap(
@@ -2651,7 +2574,12 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       pat_to_pretty(~settings: Settings.t, argument_pat(~settings, p, t))
     and+ e = go(e);
     let name = Exp.get_fn_name(exp) |> Option.value(~default="anon fun");
-    let name = settings.hide_fixpoints ? without_fixpoint_mark(name) : name;
+    let name =
+      if (settings.hide_fixpoints && String.is_suffix(~suffix="+", name)) {
+        String.sub(name, ~pos=0, ~len=String.length(name) - 1);
+      } else {
+        name;
+      };
     let name = "<" ++ name ++ ">";
     wrap(
       exp,
@@ -2673,9 +2601,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     };
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
     and+ e = go(e);
-    let name = Exp.get_fn_name(exp) |> Option.value(~default="anon typfun");
-    let name = settings.hide_fixpoints ? without_fixpoint_mark(name) : name;
-    let name = "<" ++ name ++ ">";
+    let name =
+      "<"
+      ++ (Exp.get_fn_name(exp) |> Option.value(~default="anon typfun"))
+      ++ ">";
     wrap(
       exp,
       [mk_form(TypFun, id, [tp])]
@@ -2890,13 +2819,13 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       exp,
       [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
     );
-  | Cons(e1, e2, _) =>
+  | Cons(e1, e2) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
     let+ e1 = go(e1)
     and+ e2 = go(e2);
     wrap(exp, e1 @ [mk_form(Cons, id, [])] @ e2);
-  | ListConcat(e1, e2, _) =>
+  | ListConcat(e1, e2) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
     let+ e1 = go(e1)
@@ -4091,8 +4020,7 @@ let collect_shard_masks =
     Any.map_term(
       ~f_exp=f,
       ~f_pat=f,
-      /* A list or cast holds a whole type, one object at many of them. */
-      ~f_typ=TypWalk.once_in_term(f),
+      ~f_typ=f,
       ~f_tpat=f,
       ~f_rul=f,
       ~f_mod=f,
@@ -4268,14 +4196,6 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
 };
 
 let in_scope_everywhere = Builtins.ctx_init(Some(Int));
-/* The types in a term as the settings have them. Before anything else goes through
-   the term, as all of that does so place by place. */
-let any_with_types_cut = (~settings: Settings.t, any: Any.t): Any.t =>
-  settings.cut_types
-    ? Any.map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty), any) : any;
-let exp_with_types_cut = (~settings: Settings.t, exp: Exp.t): Exp.t =>
-  settings.cut_types
-    ? Exp.map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty), exp) : exp;
 
 let exp_to_segment =
     (
@@ -4291,7 +4211,6 @@ let exp_to_segment =
   let exp =
     exp
     |> Naming.exp(ctx)
-    |> exp_with_types_cut(~settings)
     |> Exp.written_apart
     |> parenthesize(
          ~parenthesization=settings.parenthesization,
@@ -4320,7 +4239,6 @@ let any_to_segment =
   let any =
     any
     |> Naming.any(ctx)
-    |> any_with_types_cut(~settings)
     |> Any.written_apart
     |> parenthesize_any(
          ~parenthesization=settings.parenthesization,

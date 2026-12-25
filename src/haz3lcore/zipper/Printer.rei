@@ -16,9 +16,8 @@ let of_segment:
   string;
 /* The selection as it goes on the clipboard. A multiline comment on its
    first row moves to the clipboard's frame, where that row starts at
-   column 0, so its continuation rows keep their place relative to `#`.
-   [shown]: the zipper holds a result, not a program (see CutTypes). */
-let copied_segment: (~shown: bool=?, ZipperBase.t) => Segment.t;
+   column 0, so its continuation rows keep their place relative to `#`. */
+let copied_segment: ZipperBase.t => Segment.t;
 let selected_text:
   (
     ~holes: string=?,

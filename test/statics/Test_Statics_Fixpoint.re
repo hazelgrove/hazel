@@ -12,7 +12,6 @@ let tests = (
             fix_f(
               Pat.tuple([]),
               list_lit(
-                ~ty=FIError.Typ.unknown(SynSwitch),
                 ~ann=
                   Some(
                     Marks([

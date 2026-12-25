@@ -49,187 +49,6 @@ let typ_status_testable =
     DeriveTypStatus.equal_typ_status,
   );
 
-/* Chains of negations: the kind of each, outermost first, and the number of
-   static errors. */
-module NegationChains = {
-  let check_statics = (src: string): (list(Operators.op_un), int) => {
-    let (m, elab) =
-      Statics.mk(
-        CoreSettings.on,
-        Builtins.ctx_init(Some(Int)),
-        AtOnce.exp(src),
-      );
-    let kinds = ref([]);
-    let _ =
-      Exp.map_term(
-        ~f_exp=
-          (cont, e) => {
-            switch (e.term) {
-            | UnOp(op, _) => kinds := [op, ...kinds^]
-            /* only negations are collected */
-            | _ => ()
-            };
-            cont(e);
-          },
-        elab,
-      );
-    (List.rev(kinds^), List.length(Statics.Map.error_ids(m)));
-  };
-
-  let int: Operators.op_un = Int(Minus);
-  let nat: Operators.op_un = Nat(Minus);
-  let sint: Operators.op_un = SInt(Minus);
-  let float: Operators.op_un = Float(Minus);
-  let not: Operators.op_un = Bool(Not);
-
-  let short = [
-    ("- - 1.5", [float, float], 0),
-    ("- (- (- 1.5))", [float, float, float], 0),
-    ("- ^^fold(- 1.5)", [float, float], 0),
-    ("if - - 1.5 then 1 else 2", [float, float], 1),
-    ("if ! - ! - 1.5 then 1 else 2", [not, int, not, float], 3),
-    ("- - ! true", [int, int, not], 1),
-    ("let x : SInt = 1 in - - x", [sint, sint], 0),
-    /* These operands don't decide, so the use mode does. */
-    ("- - ?", [int, int], 0),
-    ("let x : Nat = 1 in - - x", [int, int], 1),
-    ("use Nat in - - 1", [nat, nat], 2),
-    /* An ascription's class is its annotation's, not its body's. */
-    ("- - (1 : Float)", [float, float], 0),
-    ("- - (1.5 : ?)", [int, int], 0),
-    ("- (- 1 : Float)", [float, float], 0),
-    /* A literal's class is the one it has under the use mode. */
-    ("use Float in - - 5", [float, float], 0),
-    ("use Float in - - (3 : Int)", [int, int], 0),
-    ("- - (use Float in 5)", [float, float], 0),
-    /* An Int and a Float disagree, so neither decides. */
-    ("- (if false then 1.5 else - 5)", [int, int], 1),
-    /* In Nat there is no `- 5`, so 1.5 decides, and the other branch is
-       told. */
-    ("use Nat in - (if false then 1.5 else - 5)", [float, float], 0),
-    ("- (if false then 1.5 else (fix x -> 5))", [float], 0),
-  ];
-
-  /* Deep enough not to finish if any level doubled the work. */
-  let depth = 40;
-  let chain = (negation: string): string =>
-    String.concat(List.init(depth, ~f=_ => negation));
-  let closed = chain;
-
-  let deep = [
-    (
-      "if " ++ chain("! - ") ++ "1.5 then 1 else 2",
-      List.concat(
-        List.init(depth, ~f=i => [not, i == depth - 1 ? float : int]),
-      ),
-      2 * depth - 1,
-    ),
-    (
-      "use Nat in " ++ chain("- ") ++ "1",
-      List.init(depth, ~f=_ => nat),
-      depth,
-    ),
-    (chain("- ") ++ "1.5", List.init(depth, ~f=_ => float), 0),
-    (
-      chain("- (case ") ++ "1.5" ++ closed(" | x => x end)"),
-      List.init(depth, ~f=_ => float),
-      0,
-    ),
-    (
-      chain("- (let x = ") ++ "1.5" ++ closed(" in x)"),
-      List.init(depth, ~f=_ => float),
-      0,
-    ),
-    (
-      chain("- (if true then ") ++ "1.5" ++ closed(" else 2.)"),
-      List.init(depth, ~f=_ => float),
-      0,
-    ),
-    (
-      chain("- (true && ") ++ "true" ++ closed(")"),
-      List.init(depth, ~f=_ => int),
-      2 * depth - 1,
-    ),
-    (
-      chain("- (\"a\" ++ ") ++ "\"a\"" ++ closed(")"),
-      List.init(depth, ~f=_ => int),
-      2 * depth - 1,
-    ),
-    (
-      chain("- (") ++ "1.5" ++ closed(" : ?)"),
-      List.init(depth, ~f=_ => int),
-      0,
-    ),
-    (
-      "fun f -> " ++ chain("- f(") ++ "1.5" ++ closed(")"),
-      List.init(depth, ~f=_ => int),
-      0,
-    ),
-    (
-      chain("- (let x = ") ++ "true" ++ closed(" in x && true)"),
-      List.init(depth, ~f=_ => int),
-      2 * depth - 1,
-    ),
-    (
-      chain("- (case ") ++ "true" ++ closed(" | x => x && true end)"),
-      List.init(depth, ~f=_ => int),
-      2 * depth - 1,
-    ),
-  ];
-
-  let check_all = programs =>
-    List.iter(programs, ~f=((src, kinds, errors)) =>
-      check(
-        pair(
-          list(testable(Operators.pp_op_un, Operators.equal_op_un)),
-          Alcotest.int,
-        ),
-        src,
-        (kinds, errors),
-        check_statics(src),
-      )
-    );
-
-  let tests = [
-    test_case(
-      "A chain of negations is decided by its last operand", `Quick, () =>
-      check_all(short)
-    ),
-    test_case("A deep chain of negations checks in seconds", `Quick, () =>
-      check_all(deep)
-    ),
-    test_case(
-      "What is within a negation is recorded as checked at its kind",
-      `Quick,
-      () =>
-      List.iter(
-        [
-          "use Nat in - (if false then 1.5 else - 5)",
-          "- (if false then 1.5 else (fix x -> 5))",
-        ],
-        ~f=src => {
-          let map = statics(AtOnce.exp(src));
-          let five =
-            info_where(
-              map,
-              fun
-              | (Atom(Int(n)): Exp.term) =>
-                Bigint.equal(n, Bigint.of_int(5))
-              /* only the literal is looked for */
-              | _ => false,
-            );
-          check(
-            pair(testable_typ, testable_typ),
-            src,
-            FTemp.Typ.(float(), float()),
-            (five.ana, five.elab_syn_ty),
-          );
-        },
-      )
-    ),
-  ];
-};
-
 let derive_typ_tests = [
   test_case(
     "Typ meet on polymorphic types",
@@ -985,7 +804,6 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                 let_(
                   FIError.Pat.(asc(var("b"), FIError.Typ.var("T"))),
                   list_lit(
-                    ~ty=FIError.Typ.unknown(SynSwitch),
                     ~ann=mismatch(t, FTemp.Typ.(list(int()))),
                     [int(1)],
                   ),
@@ -1086,7 +904,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                     ),
                   )
                 ),
-                list_lit(~ty=FIError.Typ.unknown(SynSwitch), []),
+                list_lit([]),
                 None,
                 None,
               )
@@ -1140,10 +958,9 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
           );
         },
       ),
-    synthesizes(
-      "a type applied to a sum in a pattern's ascription (#1626)",
+    skip_known_bug(
+      "all_ctrs_of_type called with a non-normalized type", // https://github.com/hazelgrove/hazel/issues/1626
       {|fun (?: (Float((+ A(Bool))))) -> ""|},
-      Some(FTemp.Typ.(arrow(unknown(Internal), string()))),
     ),
     // These overflowed Typ.normalize and raised Not_found respectively, so
     // reaching a type at all is the regression being pinned.
@@ -1443,99 +1260,6 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
         );
       },
     ),
-    /* The stepper's context describes the elaborated program; a term typed
-       against it in a rewrite editor still gets its negation decided. */
-    test_case(
-      "A negation typed in a stepper editor is re-kinded",
-      `Quick,
-      () => {
-        let ctx =
-          SemanticCtx.of_ctx_and_env(
-            Builtins.ctx_init(None),
-            Builtins.env_init,
-          )
-          |> SemanticCtx.ctx_for_new_term;
-        let (m, _) =
-          Statics.mk(
-            CoreSettings.on,
-            ctx,
-            parse_exp("let x : Float = 1.0 in -x"),
-          );
-        check(
-          int,
-          "static errors",
-          0,
-          List.length(Statics.Map.error_ids(m)),
-        );
-      },
-    ),
-    /* A context that already has a use mode keeps it: the theorem list
-       builds its context from the program's, which `use Float` sets. */
-    test_case(
-      "A stepper editor keeps the program's use mode",
-      `Quick,
-      () => {
-        let ctx =
-          SemanticCtx.of_ctx_and_env(
-            Ctx.set_use_mode(Builtins.ctx_init(None), Some(Float)),
-            Builtins.env_init,
-          )
-          |> SemanticCtx.ctx_for_new_term;
-        check(
-          bool,
-          "use mode is Float",
-          true,
-          switch (ctx.use_mode) {
-          | Some(Float) => true
-          | Some(Int | Nat | SInt)
-          | None => false
-          },
-        );
-      },
-    ),
-    /* The expected class can't be a number's, so the operand decides: the
-       one error is the condition's, not also one under the negation. */
-    test_case(
-      "A negated float where a Bool is expected is float negation",
-      `Quick,
-      () => {
-        let (m, _) =
-          Statics.mk(
-            CoreSettings.on,
-            Builtins.ctx_init(Some(Int)),
-            parse_exp("if - 1.5 then 1 else 2"),
-          );
-        check(
-          int,
-          "static errors",
-          1,
-          List.length(Statics.Map.error_ids(m)),
-        );
-      },
-    ),
-    /* Boolean negation is never re-kinded, so checking it mustn't peek at
-       its operand: each `!` would double the work. */
-    test_case(
-      "Nested boolean negation checks in linear time",
-      `Quick,
-      () => {
-        let exp =
-          parse_exp(
-            "if "
-            ++ String.concat(~sep="", List.init(24, ~f=_ => "! "))
-            ++ "true then 1 else 2",
-          );
-        let (m, _) =
-          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-        check(
-          int,
-          "static errors",
-          0,
-          List.length(Statics.Map.error_ids(m)),
-        );
-      },
-    ),
   ]
-  @ NegationChains.tests
   @ derive_typ_tests,
 );

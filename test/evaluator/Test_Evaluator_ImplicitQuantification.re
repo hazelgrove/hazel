@@ -56,14 +56,6 @@ let tests = (
         ),
         (
           "1",
-          "module M : { module N : { let id : a -> a } } = { module N = { let id = fun x -> x } } in M.N.id@<Int>(1)",
-        ),
-        (
-          "1",
-          "module M : { module n : a -> a } = { module n = fun x -> x } in M.n@<Int>(1)",
-        ),
-        (
-          "1",
           "let m : { let id : a -> a } = if true then { let id = fun x -> x } else { let id = fun y -> y } in m.id@<Int>(1)",
         ),
         (

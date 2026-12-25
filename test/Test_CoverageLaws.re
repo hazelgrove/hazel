@@ -110,33 +110,6 @@ let rec values = (ty: ty): list(C.t) =>
     |> List.map(~f=vs => C.Tuple(vs))
   };
 
-let rec has_hole = (p: C.t): bool =>
-  switch (p) {
-  | Hole(_) => true
-  | Tuple(ps) => List.exists(ps, ~f=has_hole)
-  | Ap(_, Some(p)) => has_hole(p)
-  | Truth
-  | BigInt(_)
-  | SInt(_)
-  | Float(_)
-  | String(_)
-  | Ap(_, None) => false
-  };
-
-/* [p] with wildcards for its holes */
-let rec with_wilds = (p: C.t): C.t =>
-  switch (p) {
-  | Hole(_) => Truth
-  | Tuple(ps) => Tuple(List.map(ps, ~f=with_wilds))
-  | Ap(c, arg) => Ap(c, Option.map(arg, ~f=with_wilds))
-  | Truth
-  | BigInt(_)
-  | SInt(_)
-  | Float(_)
-  | String(_) => p
-  };
-
-/* Whether some filling of the holes of [p] matches [v] */
 let rec matches = (p: C.t, v: C.t): bool =>
   switch (p, v) {
   | (Truth | Hole(_), _) => true
@@ -268,7 +241,6 @@ let rec gen_pat = (ty: ty): QCheck.Gen.t(C.t) =>
   QCheck.Gen.(
     oneof_weighted([
       (3, return(C.Truth)),
-      (1, return(C.Hole(None))),
       (1, oneof_list(small_types) >>= gen_own_pat),
       (6, gen_own_pat(ty)),
     ])
@@ -276,15 +248,8 @@ let rec gen_pat = (ty: ty): QCheck.Gen.t(C.t) =>
 /* A pattern with a constructor of [ty], if it has any */
 and gen_own_pat = (ty: ty): QCheck.Gen.t(C.t) => {
   open QCheck.Gen;
-  /* An entry whose label may not be the value's, as a hole in its place may
-     not, is a hole with the entry's own constraint in it. */
-  let entry = ty =>
-    oneof_weighted([
-      (5, gen_pat(ty)),
-      (1, map(p => C.Hole(Some(p)), gen_pat(ty))),
-    ]);
   let tuple = tys =>
-    map(ps => C.Tuple(ps), flatten_list(List.map(tys, ~f=entry)));
+    map(ps => C.Tuple(ps), flatten_list(List.map(tys, ~f=gen_pat)));
   switch (ty) {
   | Bool => oneof_list([C.true_, C.false_])
   | Int => map(big, int_range(-1, 1))
@@ -334,11 +299,6 @@ let check = ((ty, arms)) => Coverage.check(arms, to_typ(ty));
 let covered = (arms: list(C.t), v: C.t): bool =>
   List.exists(arms, ~f=matches(_, v));
 
-/* Whether an arm matches [v] however the holes are filled: one with a hole does
-   not, as the hole may be filled with a pattern that matches nothing in [v]. */
-let surely_covered = (arms: list(C.t), v: C.t): bool =>
-  List.exists(arms, ~f=arm => !has_hole(arm) && matches(arm, v));
-
 let law = (name, holds) =>
   QCheck_alcotest.to_alcotest(
     ~speed_level=`Quick,
@@ -381,7 +341,7 @@ let tests = (
       }
     ),
     law(
-      "Every value of an arm marked redundant has an earlier arm, however holes are filled",
+      "Every value of an arm marked redundant has an earlier arm",
       ((ty, arms)) =>
       List.for_all(
         check((ty, arms)).redundant_rows,
@@ -389,40 +349,16 @@ let tests = (
           let earlier = List.take(arms, idx);
           let arm = List.nth_exn(arms, idx);
           List.for_all(values(ty), ~f=v =>
-            !matches(arm, v) || surely_covered(earlier, v)
+            !matches(arm, v) || covered(earlier, v)
           );
         },
       )
-    ),
-    /* None of the arms is left out, as a later one with a constructor of
-       another type can keep an arm from being marked. */
-    law(
-      "An arm is marked as if its holes were wildcards, and arms with one came after it",
-      ((ty, arms)) => {
-        let redundant_rows = check((ty, arms)).redundant_rows;
-        List.for_alli(
-          arms,
-          ~f=(idx, arm) => {
-            let (before, after) = List.split_n(arms, idx);
-            let (with_hole, before) = List.partition_tf(before, ~f=has_hole);
-            let moved =
-              before @ [with_wilds(arm)] @ with_hole @ List.drop(after, 1);
-            List.mem(redundant_rows, idx, ~equal=Int.equal)
-            == List.mem(
-                 check((ty, moved)).redundant_rows,
-                 List.length(before),
-                 ~equal=Int.equal,
-               );
-          },
-        );
-      },
     ),
     law(
       "An arm that repeats an earlier one is marked redundant", ((ty, arms)) => {
       let redundant_rows = check((ty, arms)).redundant_rows;
       List.for_alli(arms, ~f=(idx, arm) =>
-        has_hole(arm)
-        || !List.mem(List.take(arms, idx), arm, ~equal=(==))
+        !List.mem(List.take(arms, idx), arm, ~equal=(==))
         || List.mem(redundant_rows, idx, ~equal=Int.equal)
       );
     }),

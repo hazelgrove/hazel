@@ -188,11 +188,12 @@ let module_item = (~id: Id.t=Id.invalid, name: Var.t, ty: TermBase.Typ.t): t =>
     Build.MPat.asc(named_by(id, Build.MPat.var(name)), ty),
   );
 
-/* Where a value member is declared: the id of its name. */
-let value_name_id = (items: list(t), name: Var.t): option(Id.t) => {
-  let rec in_pat = (p: TermBase.Pat.t): option(Id.t) =>
+/* The value that an item declares, and the id of the pattern that names it: a
+   program's module keeps that in its signature, and not the item's. */
+let declared_value = (item: t): option((Var.t, Id.t)) => {
+  let rec in_pat = (p: TermBase.Pat.t): option((Var.t, Id.t)) =>
     switch (p.term) {
-    | Var(x) => String.equal(x, name) ? Some(IdTagged.rep_id(p)) : None
+    | Var(x) => Some((x, IdTagged.rep_id(p)))
     | Parens(p)
     | Projector(_, p)
     | Asc(p, _) => in_pat(p)
@@ -208,19 +209,19 @@ let value_name_id = (items: list(t), name: Var.t): option(Id.t) => {
     | LabelLit(_)
     | Ap(_) => None
     };
-  List.find_map(items, ~f=item =>
-    switch (item.term) {
-    | SigLet(p) => in_pat(p)
-    | SigModule(mp) =>
-      Option.equal(String.equal, MPat.name(mp), Some(name))
-        ? MPat.name_id(mp) : None
-    | SigType(_)
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_) => None
-    }
-  );
+  switch (item.term) {
+  | SigLet(p) => in_pat(p)
+  | SigModule(mp) => Option.both(MPat.name(mp), MPat.name_id(mp))
+  | SigType(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
+  };
 };
+
+let value_name_id = (items: list(t), name: Var.t): option(Id.t) =>
+  List.filter_map(items, ~f=declared_value)
+  |> List.Assoc.find(_, name, ~equal=String.equal);
 
 /* Apply [f] to the type carried by a well-formed item, keeping the item's
    form (`let`, `type` or `module`). An item written without a type, `let x`,
@@ -310,8 +311,8 @@ let has_unknown_type = (item: t): bool =>
 
 /* What an item of a signature as written declares, for the items after it: the
    name as written, which is its label, and the name its mentions have once they
-   are resolved, that of its site. A type is declared at its name's pattern, as
-   an alias is, and a value at the item. */
+   are resolved, that of its site: its name's pattern, as for an alias and for a
+   variable. */
 let declared_by = (item: t): option((string, TyVar.t)) =>
   switch (item.term) {
   | SigType(tp, _) =>
@@ -321,12 +322,8 @@ let declared_by = (item: t): option((string, TyVar.t)) =>
        )
   | SigLet(_)
   | SigModule(_) =>
-    switch (member_of_item(item)) {
-    | Some(Val(name, _)) =>
-      Some((name, TyVar.at(name, Binder(rep_id(item)))))
-    | Some(TypeManifest(_))
-    | None => None
-    }
+    declared_value(item)
+    |> Option.map(~f=((name, id)) => (name, TyVar.at(name, Binder(id))))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None

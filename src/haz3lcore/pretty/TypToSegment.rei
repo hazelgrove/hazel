@@ -4,12 +4,11 @@
    where it is shown (Naming.called_applied), written type functions applied
    (Typ.as_displayed), then an outermost implicit `poly` removed if the
    settings hide it and the type does not read as another one without it in
-   the [ctx] given, one far too long to show cut (Typ.cut_to_show, whatever
-   the settings, as a type printed here is shown to somebody), an unknown
-   written as a token made a plain unknown (Typ.forget_tokens), parens
-   inserted as real nodes, every node carrying the ids PadIds says printing it
-   consumes, each naming one node. Preparing adds nodes that carry tokens of
-   their own, so the ids here name that form, not the type passed in.
+   the [ctx] given, an unknown written as a token made a plain unknown
+   (Typ.forget_tokens), parens inserted as real nodes, every node carrying the
+   ids PadIds says printing it consumes, each naming one node. Preparing adds
+   nodes that carry tokens of their own, so the ids here name that form, not
+   the type passed in.
 
    [ctx], what is in scope where the type is shown, says what it is called
    there (Naming.called_here). By default it is what is in scope

@@ -3,18 +3,9 @@
 /* The type path that an expression is, if it is one: `M`, `M.P`. */
 let path_of: (Ctx.t, Exp.t) => option(Typ.t);
 
-/* The values a type, a pattern or a type's name uses where the context is
-   in scope: the modules its type paths are rooted at (`M` in `M.T`), and
-   what the expressions in it use. Read from the map statics has analyzed
-   the term into. */
-let typ_refs: (Ctx.t, StaticsBase.Map.t, Typ.t) => CoCtx.t;
-let pat_refs: (Ctx.t, StaticsBase.Map.t, Pat.t) => CoCtx.t;
-let tpat_refs: (Ctx.t, StaticsBase.Map.t, TPat.t) => CoCtx.t;
-
-/* The same for the types and patterns written directly in an expression,
-   not those in its subexpressions, a binding's pattern or a module's
-   items. */
-let exp_refs: (Ctx.t, StaticsBase.Map.t, Exp.t) => CoCtx.t;
+/* What the root of a type path, [x] in `x.T`, uses: the module it names, if it
+   names one and not a type. */
+let root_co_ctx: (Ctx.t, ~id: Id.t, TyVar.t) => CoCtx.t;
 
 /* The names an item of a module exports: those it binds that no later item
    binds again. */

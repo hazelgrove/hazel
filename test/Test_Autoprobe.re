@@ -481,16 +481,6 @@ let all_mode_tests = [
     ~probed=["x + 1", "f(1)", "f(2)"],
   ),
   all(
-    ~name="a function that is quantified implicitly: its body, too",
-    ~input="let f = fun (x : a) -> x in\nlet g : a -> a = fun x -> x in\n1",
-    ~probed=["x", "x", "1"],
-  ),
-  all(
-    ~name="a function with a written typfun: its body, too",
-    ~input="let f = typfun a -> fun (x : a) -> x in\n1",
-    ~probed=["x", "1"],
-  ),
-  all(
     ~name="bare expression: single probe on the whole expression",
     ~input="1 + 2",
     ~probed=["1 + 2"],

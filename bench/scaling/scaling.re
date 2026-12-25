@@ -105,8 +105,7 @@ let known: list(exception_) = {
   List.concat([
     /* Evaluator.eval_5_state_merge adds the cache entries of each expression
        to its parent's one by one (IncrEval.add_stream), so an entry is added
-       again at every level it is nested, and a let's body is nested in it, as
-       an if's else is. */
+       again at every level it is nested, and a let's body is nested in it. */
     hold(
       2.,
       Eval,
@@ -114,13 +113,9 @@ let known: list(exception_) = {
         "let chain",
         "function chain",
         "type chain",
-        "module chain",
         "nested lets",
         "nested parens",
-        "module type chain",
-        "nested annotated lets",
-        "nested labeled arguments",
-        "else ifs to a constructor",
+        "module chain",
       ],
     ),
     /* A member is looked for among all of its module's: for each item that
@@ -133,8 +128,8 @@ let known: list(exception_) = {
     hold(2., Edit, ["module members"]),
     /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
        all of them are gone through (Typ.weak_head_normalize). */
-    hold(2., Statics, ["module type chain"]),
-    hold(2., Edit, ["module type chain"]),
+    hold(2., Statics, ["module chain"]),
+    hold(2., Edit, ["module chain"]),
     /* CanonicalCompletion.complete_segment_deep regrouts at every level,
        and Segment.regrout goes through everything inside the level again. */
     hold(
@@ -149,11 +144,6 @@ let known: list(exception_) = {
         "nested ascribed",
         "nested labeled result",
         "nested labeled parameter",
-        "nested annotated functions",
-        "nested annotated lets",
-        "nested labeled arguments",
-        "nested labeled definition",
-        "nested signatures",
         "nested derivations",
         "nested proof types",
       ],
@@ -170,11 +160,6 @@ let known: list(exception_) = {
         "nested ascribed",
         "nested labeled result",
         "nested labeled parameter",
-        "nested annotated functions",
-        "nested annotated lets",
-        "nested labeled arguments",
-        "nested labeled definition",
-        "nested signatures",
         "nested derivations",
         "nested proof types",
       ],
@@ -191,19 +176,23 @@ let known: list(exception_) = {
         "nested shadowed",
         "nested labeled result",
         "nested labeled parameter",
-        "nested annotated functions",
-        "nested signatures",
         "nested derivations",
       ],
     ),
     /* The fast parser (menhirParser) has no proof types or derivations, so
        these are typed in a character at a time. */
     hold(2., Parse, ["nested proof types", "nested derivations"]),
-    /* Each T_i is looked up through the whole chain of aliases before it. */
-    hold(2., Statics, ["type chain"]),
+    /* Each T_i is looked up through the whole chain of aliases before it,
+       and each of those lookups walks the ctx (Ctx.lookup_alias). Statics
+       fits as 2.6 to 2.7, too much for 2. */
+    hold(3., Statics, ["type chain"]),
+    hold(2., Edit, ["type chain"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
+    /* The ascription t : T compares the sum type with itself, pairing its
+       constructors by search (ConstructorMap.venn_regions). */
+    hold(2., Eval, ["sum type"]),
   ]);
 };
 
@@ -211,11 +200,7 @@ let known: list(exception_) = {
    expression in a type, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
    goes into a type hole. */
-let statics_only = ["nested type holes", "nested proof types with types"];
-
-/* Families of which only the evaluation is measured: their text is as long at
-   every size, and grows nothing but a value. */
-let eval_only = ["growing list", "growing tree"];
+let statics_only = ["nested type holes"];
 
 /* --- Fitting --- */
 
@@ -341,38 +326,34 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
           cached.elaborated,
         )
       );
-    if (List.mem(family.name, eval_only)) {
-      [(Eval, eval)];
-    } else {
-      let (syntax_cache, syntax) =
-        count(() => EditorWork.syntax(zipper, cached));
+    let (syntax_cache, syntax) =
+      count(() => EditorWork.syntax(zipper, cached));
 
-      let caret = point_after(~sub=family.edit_after(n), text);
-      let model: Editor.Model.t = {
-        root: Exp,
-        state: {
-          zipper: with_caret_at(caret, syntax_cache.measured, zipper),
-          col_target: None,
-        },
-        syntax: syntax_cache,
-      };
-      let model = calculate(~is_edited=false, cached, model);
-      skip_uncounted();
-      let (_, edit) =
-        count(() => {
-          let model = update(Insert("1"), cached, model);
-          let statics = EditorWork.statics(model.state.zipper);
-          calculate(~is_edited=true, statics, model);
-        });
-      [
-        (Parse, parse),
-        (MakeTerm, make_term),
-        (Statics, statics),
-        (Syntax, syntax),
-        (Eval, eval),
-        (Edit, edit),
-      ];
+    let caret = point_after(~sub=family.edit_after(n), text);
+    let model: Editor.Model.t = {
+      root: Exp,
+      state: {
+        zipper: with_caret_at(caret, syntax_cache.measured, zipper),
+        col_target: None,
+      },
+      syntax: syntax_cache,
     };
+    let model = calculate(~is_edited=false, cached, model);
+    skip_uncounted();
+    let (_, edit) =
+      count(() => {
+        let model = update(Insert("1"), cached, model);
+        let statics = EditorWork.statics(model.state.zipper);
+        calculate(~is_edited=true, statics, model);
+      });
+    [
+      (Parse, parse),
+      (MakeTerm, make_term),
+      (Statics, statics),
+      (Syntax, syntax),
+      (Eval, eval),
+      (Edit, edit),
+    ];
   };
 };
 

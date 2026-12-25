@@ -19,7 +19,6 @@ type exp = {
   elab_term: Exp.t,
   ancestors,
   ctx: Ctx.t,
-  typ_ctx: Ctx.t,
   ana: Typ.t,
   elab_syn_ty: Typ.t,
   syn_ty: Typ.t,
@@ -38,13 +37,14 @@ type pat = {
   elab_term: Pat.t,
   ancestors,
   ctx: Ctx.t,
-  co_ctx: CoCtx.t,
-  probe_targets: SubexpProbeTargets.t,
+  co_ctx: CoCtx.t, /* of the pattern's scope */
+  typ_co_ctx: CoCtx.t, /* what the types written in the pattern use */
+  probe_targets: SubexpProbeTargets.t, /* Equality witness for incremental eval cache invalidation */
   ana: Typ.t,
   syn_ty: Typ.t, /* What the pattern demands on its own, built from its parts' syn_ty */
   marks: list(Mark.t),
   cls: Cls.t,
-  message: Message.t,
+  message: Message.t, /* DERIVED: non-error inspector payload (Pat only) */
   warnings: list(Warning.list_item),
   ty: Typ.t, /* The type of the value it matches: settled on ana, and what parents build from */
   constraint_: Coverage.Constraint.t,
@@ -57,6 +57,9 @@ type typ = {
   ty: Typ.t, /* the type the annotation denotes: [user_term] closed (TypeDecl.close) */
   ancestors,
   ctx: Ctx.t,
+  /* What the type uses of the values in scope: the modules its paths start at,
+     and what the expressions in it use. */
+  co_ctx: CoCtx.t,
   expects: TypExpectation.t,
   typ_kind: TypKind.t,
   cls: Cls.t,
@@ -69,9 +72,10 @@ type tpat = {
   user_term: TPat.t,
   ancestors,
   ctx: Ctx.t,
+  co_ctx: CoCtx.t, /* what the terms in a hole in it use */
   cls: Cls.t,
   marks: list(Mark.t),
-  message: option(Message.t),
+  message: option(Message.t), /* Some(TPatOk(_)) when marks = [] */
   warnings: list(Warning.list_item),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -150,10 +154,6 @@ let is_type_parameter: tpat => bool;
 let cls_label: t => string;
 let any_of: t => option(Any.t);
 let ctx_of: t => Ctx.t;
-/* The context that the types of the term are read in, to show them. It differs
-   from [ctx_of] in a definition with an implicit `typfun`: its type is that of
-   the `typfun`, which does not bind the names yet. */
-let typ_ctx_of: t => Ctx.t;
 let map_exp_ctx: (Ctx.t => option(Ctx.t), exp) => option(exp);
 let map_ctx: (Ctx.t => option(Ctx.t), t) => option(t);
 /* The terms this one is in, innermost first. With [all_ancestors_of], also

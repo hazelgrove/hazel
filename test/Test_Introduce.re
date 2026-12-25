@@ -283,7 +283,7 @@ let tests =
           check(
             option(exp),
             "List",
-            Some(Exp.(list_lit(~ty=Language.Typ.unsettled, []))),
+            Some(Exp.(list_lit([]))),
             introduce_expression(Typ.(list(int()))),
           )
         }),

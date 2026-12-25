@@ -244,7 +244,6 @@ let qcheck_menhir_serialized_equivalent_test =
             use_literal_lexemes: true,
             hole_tiles: false,
             show_implicit_quantifiers: true,
-            cut_types: false,
             project_tables: false,
           },
           core_exp,
@@ -747,23 +746,7 @@ let tests =
         deferred_ap(var("x"), [deferral(InAp)]),
         "x(_)",
       ),
-      full_parser_test(
-        "Deferral inside and outside of an application's arguments",
-        deferred_ap(
-          var("x"),
-          [deferral(InAp), tuple([deferral(OutsideAp), int(1)])],
-        ),
-        "x(_, (_, 1))",
-      ),
-      full_parser_test(
-        "Cons",
-        cons(
-          ~ty=Language.Typ.unsettled,
-          int(1),
-          list_lit(~ty=Language.Typ.unsettled, []),
-        ),
-        "1 :: []",
-      ),
+      full_parser_test("Cons", cons(int(1), list_lit([])), "1 :: []"),
       full_parser_test(
         "Unary minus binds tighter than ascription",
         asc(un_op(Int(Minus), var("x")), Typ.int()),
@@ -771,7 +754,7 @@ let tests =
       ),
       full_parser_test(
         "ListLit",
-        list_lit(~ty=Language.Typ.unsettled, [int(1), int(2), int(3)]),
+        list_lit([int(1), int(2), int(3)]),
         "[1, 2, 3]",
       ),
       menhir_only_test("Unit", tuple([]), "()"),
@@ -917,9 +900,8 @@ let tests =
       full_parser_test(
         "List Concat",
         list_concat(
-          ~ty=Language.Typ.unsettled,
-          list_lit(~ty=Language.Typ.unsettled, [int(1), int(2)]),
-          list_lit(~ty=Language.Typ.unsettled, [int(3), int(4)]),
+          list_lit([int(1), int(2)]),
+          list_lit([int(3), int(4)]),
         ),
         "[1, 2] @ [3, 4]",
       ),

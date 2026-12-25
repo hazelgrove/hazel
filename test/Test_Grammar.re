@@ -447,34 +447,6 @@ let sample_tpat = (cls_tpat: TPat.cls): Grammar.UnitGrammar.tpat => {
   );
 };
 
-/* A runtime list's element type through saving and loading. */
-module SavedLists = {
-  open Language;
-  open Test_Evaluator_Prelude;
-  open Alcotest;
-
-  let tests = [
-    test_case(
-      "A typed list survives saving and loading",
-      `Quick,
-      () => {
-        let value = parse_and_evaluate("[] : [Int]");
-        check(
-          bool,
-          "still a list of Int",
-          true,
-          switch ((value |> Exp.sexp_of_t |> Exp.t_of_sexp).term) {
-          | ListLit(([], { term: Atom(Int), _ })) => true
-          /* Intentionally a wildcard: only an empty list of Int will do, so
-             any other term, of whatever form, fails. */
-          | _ => false
-          },
-        );
-      },
-    ),
-  ];
-};
-
 let tests = (
   "Grammar",
   [
@@ -598,6 +570,5 @@ let tests = (
       },
     ),
     QCheck_alcotest.to_alcotest(qcheck_map_annotation_test),
-  ]
-  @ SavedLists.tests,
+  ],
 );

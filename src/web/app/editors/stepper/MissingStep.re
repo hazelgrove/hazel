@@ -235,7 +235,7 @@ module Update = {
             ~is_dynamic_term=true,
             ~dynamics=Dynamics.Map.empty,
             ~stitch=Fn.id,
-            ~ctx=Calc.get_value(ctx) |> SemanticCtx.ctx_for_new_term,
+            ~ctx=Calc.get_value(ctx) |> SemanticCtx.get_ctx,
             editor,
           );
         // Extract an exp from the editor

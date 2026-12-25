@@ -225,9 +225,8 @@ error: only type functions take type arguments.
 
 Constructors of parameterized types bridge the two levels: `Some` has the
 schema `poly a -> a -> Option(a)`. Hazel instantiates it from the expected
-type (`let x : Option(Int) = Some(3)`), then from what stands beside it
-(`x == Some(3)`), or at `?` when neither says anything, and it can also be
-instantiated explicitly: `Some@<Int>(3)`.
+type (`let x : Option(Int) = Some(3)`), or at `?` when the expected type
+says nothing, and it can also be instantiated explicitly: `Some@<Int>(3)`.
 An unknown type says nothing, so `Some` is instantiated at `?` there and
 takes no type argument afterwards: `let f : ? = Some in f@<Int>(3)` has no
 error but gets stuck, while it runs with `f : poly a -> a -> Option(a)`, so a
@@ -263,9 +262,8 @@ So `poly a -> poly b -> …` names both, `let (f, g) : (poly a -> …, poly a ->
 as the error says. Where the definition writes `typfun b` for `poly a`, the
 variable is `b`, and `a` is an error that says so (`Ctx.Called`). After a `let a`
 or `module a` in the definition, `a.t` is a type of that module, but `a` alone
-still counts as a use of the variable. So `let f : a -> a = let n =
-(module a = { type t = Int } in type u = a in 1) in same` marks a polymorphic
-`same`, as the `typfun` goes around the whole definition.
+still counts as a use of the variable, also in the rare case that the module has
+types and `a` means them: the `typfun` then goes around the whole definition.
 
 A `typfun` that Hazel puts in for a `fun` checked against a `poly` does not bring
 the name of the `poly` into scope, unless the `poly` is the annotation's
@@ -279,11 +277,6 @@ What meets in several files:
   line of a signature, for itself: after
   `module M : { let id : a -> a } = { let id = fun x -> x }`, write
   `M.id@<Int>(1)`. The module is not quantified, and neither is a `type`.
-- **Tests in a definition.** A `typfun` that goes around a whole definition goes
-  around its tests, too, and they run only where it is given a type: in
-  `let f : a -> Int = (test (let _ : Option(a) = None in false) end; fun x -> 1)
-  in 5` there is no test to run and no error, though without the `a` in it the
-  test runs, and fails.
 - **Items and lines.** `ModuleHelpers` gives an item its line as an annotation
   that is not written there, so the item cannot name the type variables of its
   line. An item that quantifies names of its own is matched with its line as a
@@ -407,30 +400,24 @@ from value-annotation positions (where the kind must be `Type`).
 partial parameterized applications used as alias bodies don't get spurious
 `expected Type, got Type -> Type` marks.
 
-The rules for kinds are in one place, `Kinding.judge`. It gives a type's kind
-and the type with its ill-kinded parts replaced (below), each when it is asked
-for, so that asking for the kind alone looks no further than it has to. During
-the main statics traversal (`Statics.resolved_utyp_to_info_map`) each written
-type's kind is asked for once, after its children's, which are given to it as
-recorded (`~known`, by `StaticsBase.Map.kind_of`), and is stored on
+During the main statics traversal (`Statics.resolved_utyp_to_info_map`), each
+type node's kind is computed bottom-up from its children and stored directly on
 `Info.typ.typ_kind`. Per-node kind checks, inspector payloads (`Message.Kind` /
-`Message.TypeFunction`), and `ExplainThis` read `typ_kind` there, and
-`Kinding.erase_kind_errors` is given the recorded kinds of a type that has been
-traversed. What has no info yet is judged with none given: a declaration
-(`TypeDecl.resolve`, for `TyAlias` and a module's `type` items),
-the body of a `rec`, whose kind its variable needs before the body is visited
-(below), and types that are not written, such as the entries of a module's type.
-`test/statics/Test_Statics_Kinds.re` checks the recorded kinds against those that
-random types were made for. `TyAlias` threads the alias's kind through `Ctx` (so
-downstream `Var(name)` references read it in O(1) via
-`Ctx.lookup_tvar_typ_kind`) and `utpat_to_info_map`'s `~alias_kind` parameter
-(so the cursor inspector at the alias's name shows the matching kind).
+`Message.TypeFunction`), and `ExplainThis` read `typ_kind` directly from
+`Info.typ` without re-walking the type AST. `Kinding.kind_of_typ` remains for
+a `rec`, whose kind its variable needs before the body is visited (below), and
+for raw `Typ.t` queries outside the info traversal (`TyAlias`'s pre-pass before
+constructing `ctx_def`, resolved `ProdProjection` members, and `Kinding.erase_kind_errors`), and `TyAlias`
+threads the alias's kind through `Ctx` (so downstream `Var(name)` references
+read it in O(1) via `Ctx.lookup_tvar_typ_kind`) and `utpat_to_info_map`'s
+`~alias_kind` parameter (so the cursor inspector at the alias's name shows the
+matching kind).
 
 `rec R -> body` has the kind of its body, and so has `R`, as the name of a
 declaration has the declaration's. `type T = rec R -> abs a -> + Leaf +
 Branch(R(a))` is thus the same type function as `type T(a) = + Leaf +
 Branch(T(a))`, and needs applying wherever a type is expected. No annotation
-says so: `Kinding.judge` reads the kind off the body with `R` at the
+says so: `Kinding.kind_of_typ` reads the kind off the body with `R` at the
 unknown kind, which is enough as every parameter has kind `Type`. The body is
 then checked with `R` at the kind found, so `R(a)` and a bare `R` in one body
 are not both well kinded. Where the body's kind is that of `R` itself (`rec R
@@ -486,27 +473,6 @@ When several sum types in scope declare a constructor of the same name,
 the sum that the expected type denotes (by declaration id), as for
 non-parameterized types. Without an expected sum, the innermost
 declaration shadows the others.
-
-## Type arguments from what stands beside a constructor
-
-The elements of a list, the sides of `==`, `::` and `@`, the branches of an `if`
-or a `case`, and a value and the patterns it is matched with share a type. Where
-one of them says it, a constructor beside it takes its type arguments from there,
-and its argument is analyzed at them: with `x : Option((a=Int))`, the `1` in
-`x == Some(1)` is `(a=1)`, as it is where the constructor's type has no
-parameter. Nothing else is analyzed differently for what stands beside it.
-`side_by_side` in `Statics.re` has the rule. The type of a constructor's
-argument is not asked, so in `Some(1) == Some((a=1))` both are at `?`. Neighbours
-whose types disagree anywhere say nothing, not even where they agree: in
-`[(x, 1), (x, "a"), (Some(1), true)]`, `Some` is at `?`. The tail of a `::` has
-the type of its own head, so that is what it says: where the elements after a
-constructor have different types, it hears the first.
-
-Two limits have to do with modules. A constructor in a module hears nothing of
-what stands beside the module, so in `if b then M else { let v = Some(1) }` it is
-at `?`, whatever the `v` of `M` is. And a type is told with the names it is
-written with, as an expected type is: with `x : Option(M.T)`, a constructor
-beside `x` that is inside another module named `M` reads the `T` of that one.
 
 ## Elaboration of polymorphic constructors
 
@@ -660,13 +626,10 @@ it is shadowed (`a~077`).
 
 A type function that gives a labeled tuple is one at its arguments: with
 `type Box(a) = (x = a)`, a lone `1` at `Box(Int)` is lifted into `(x = 1)`. A
-recursive type that unrolls to a labeled tuple is one everywhere: where a tuple
-is taken apart, at `.`, at `...` and by a pattern, and where a value is lifted.
-With `type B(a) = (v = [B(a)])`, `[]` is lifted into `(v = [])` at `B(Int)`. So
-a type and its unrolling, which are equal, take the same values and give the same
-results, and two casts can be one to the meet of their types. Nothing is lifted
-into a type that is nothing but labels, such as `type R = (x = R)`: that would
-have no end, and the type has no values.
+recursive type that unrolls to a labeled tuple is one where a tuple is taken
+apart: at `.`, at `...` and by a pattern. But nothing is lifted into it: with
+`type B(a) = (v = [B(a)])`, `(v = [])` is a `B(Int)` and `[]` is not, as
+lifting into `type R = (x = R)` would have no end.
 
 The meet of two tuples lines their entries up by what each says of its label
 (`TupleEntry.line_up_all`), and then meets their types as any others. An entry
@@ -777,7 +740,7 @@ signatures; the parameterized-types specifics:
 - `M.T(Int)` requires `dot` to bind tighter than the type-level postfix
   `T(args)` (`type_sum_ap`). `Precedence.dot` is set to a smaller (=
   tighter) value than `type_sum_ap` so qualified type access binds first.
-- `Kinding.judge` for `ProdProjection(_)` resolves the projection
+- `Kinding.kind_of_typ` for `ProdProjection(_)` resolves the projection
   through `weak_head_normalize` and recurses on the member's definition, so a
   parameterized member has its full `(Type, …) -> Type` kind.
 - Constructors declared inside a module are *not* added to the outer ctx. `ctr_ana_typ` already routes constructor
@@ -806,8 +769,6 @@ Focused coverage lives in:
 - `test/statics/Test_Statics_ElabTypes.re` for the type of each expression's
   elaboration, found again from the elaborated term, against what statics
   records.
-- `test/evaluator/Test_Evaluator_TypeBeside.re` for programs that give the same
-  with a type that has a parameter as with one that has none.
 - `test/evaluator/Test_Evaluator_Casts.re` for random values cast from type
   to type, over parameterized and recursive types with `?` in them.
 - `test/evaluator/Test_Stepper.re` for programs with parameterized types
@@ -819,8 +780,7 @@ Focused coverage lives in:
   and its display across inspector, results, stepper, and probes.
 - `test/Test_ImplicitQuantificationLaws.re` for its laws on random
   programs: a program means what it does with its quantifiers written out,
-  hiding them gives the program back, and a type shown without its `poly`
-  reads back as itself.
+  and hiding them gives the program back.
 - `test/statics/Test_Statics_DeferredTypAp.re` for deferred type
   arguments: kinds, arity and kind errors, constructor instantiation,
   exhaustiveness, chained partial application, capture avoidance and

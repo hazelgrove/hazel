@@ -171,28 +171,8 @@ let constructor_map_pairs = () => {
   check(bool, "equal: bad entries", true, eq([bad(1)], [bad(1)]));
   check(bool, "equal: other bad", false, eq([bad(1)], [bad(2)]));
   check(bool, "equal: other ctr", false, eq([a(None)], [b(None)]));
-  /* The order doesn't matter, and of a repeated constructor's entries only
-     the first counts, whether or not the two list them in the same order. */
-  let one_two = [a(Some(1)), b(Some(2))];
-  check(bool, "equal: other order", true, eq(one_two, List.rev(one_two)));
-  let repeated = x => [a(Some(1)), a(Some(x)), b(None)];
-  check(bool, "equal: repeated", true, eq(repeated(2), repeated(3)));
-  check(
-    bool,
-    "equal: repeated, other order",
-    true,
-    eq(repeated(2), [b(None), ...List.take(repeated(3), 2)]),
-  );
-  check(
-    bool,
-    "equal: repeated, other first",
-    false,
-    eq(repeated(2), [a(Some(4)), a(Some(2)), b(None)]),
-  );
   let meet =
-    ConstructorMap.meet(~size=Fn.const(0), Int.equal, (x, y) =>
-      x == y ? Some(x) : None
-    );
+    ConstructorMap.meet(Int.equal, (x, y) => x == y ? Some(x) : None);
   check(
     option(map),
     "meet: same payload",

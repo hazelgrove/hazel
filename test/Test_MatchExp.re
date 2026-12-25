@@ -288,15 +288,7 @@ let tests = [
           ~ctx_in=[("x", (hole_typ, None))],
           "x == x",
           "[x] == [x]",
-          Some([
-            (
-              "x",
-              (
-                hole_typ,
-                Some(list_lit(~ty=Language.Typ.unsettled, [var("x")])),
-              ),
-            ),
-          ]),
+          Some([("x", (hole_typ, Some(list_lit([var("x")]))))]),
         ),
       ),
       test_case(

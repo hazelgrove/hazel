@@ -1518,10 +1518,10 @@ let tests = (
           };
         check(
           bool,
-          "f@<Int> shows the arity mismatch: " ++ typap_arity_text,
+          "f@<Int> shows type abstraction arity mismatch: " ++ typap_arity_text,
           true,
           in_order(
-            ["The polymorphic value takes", "2", "got", "1"],
+            ["Type abstraction expects", "2", "got", "1"],
             typap_arity_text,
           ),
         );
@@ -2017,55 +2017,6 @@ let tests = (
         )
       )
     ),
-    test_case(
-      "'a is called b' links to the typfun's b, whatever else is called b",
-      `Quick,
-      () => {
-        /* The first binder of the outermost typfun, which is `b` in each. */
-        let typfun_binder = infos =>
-          List.filter_map(infos, ~f=(info: Info.t) =>
-            switch (info) {
-            | InfoExp({ user_term: { term: TypFun(tp, _, _), _ }, _ }) =>
-              Some((List.length(Info.ancestors_of(info)), tp))
-            /* only the typfuns, of all the forms */
-            | _ => None
-            }
-          )
-          |> List.min_elt(~compare=((m, _), (n, _)) => Int.compare(m, n))
-          |> Option.bind(~f=((_, tp)) => List.hd(TPat.binders_of(tp)))
-          |> Option.map(~f=TPat.rep_id);
-        List.iter(
-          [
-            "let f : poly a -> a -> a = typfun b -> fun (x : a) -> x in 1",
-            "type b = Int in let f : poly a -> a -> a = typfun b -> fun (x : a) -> x in 1",
-            "let f : poly a -> a -> a = typfun b -> fun x -> (type b = Int in (x : a)) in 1",
-            "let f : poly a -> a -> a = typfun b -> fun x -> (let g = typfun b -> (x : a) in x) in 1",
-            "let f : poly a, b -> a -> b -> a = typfun b, c -> fun (x : a) -> fun y -> x in 1",
-          ],
-          ~f=code => {
-            let infos = infos(code);
-            let error =
-              find(infos, ~f=info =>
-                List.exists(Info.marks_of(info), ~f=m =>
-                  switch (m) {
-                  | TypVariableCalled(_) => true
-                  /* only this message is asked for */
-                  | _ => false
-                  }
-                )
-              );
-            check(
-              list(option(testable(Id.pp, Id.equal))),
-              code,
-              [typfun_binder(infos)],
-              inspect(error)
-              |> List.filter(~f=t => String.equal(t.text, "b"))
-              |> List.map(~f=t => t.jumps_to),
-            );
-          },
-        );
-      },
-    ),
     test_case("a binder is a type parameter whatever it shadows", `Quick, () =>
       List.iter(
         [
@@ -2267,31 +2218,6 @@ let tests = (
       },
     ),
     test_case(
-      "an invalid type name is said to be one, as a small letter is fine",
-      `Quick,
-      () => {
-        let src = "type 1a = Int in 1";
-        let info =
-          find(infos(src), ~f=info =>
-            Sort.equal(Info.sort_of(info), TPat) && Info.is_error(info)
-          );
-        let text =
-          H.inner_text(view_of(~inject_global=_ => Ui_effect.Ignore, info));
-        check(
-          bool,
-          src ++ ": " ++ text,
-          true,
-          in_order(["Not a valid type name"], text),
-        );
-        check(
-          bool,
-          "type a = Int in 1",
-          false,
-          List.exists(infos("type a = Int in 1"), ~f=Info.is_error),
-        );
-      },
-    ),
-    test_case(
       "a member that a signature has already is an error at the second",
       `Quick,
       () =>
@@ -2338,168 +2264,6 @@ let tests = (
         shows(
           "Type -> (Type, Type) -> Type",
           "type F(a) = abs b, c -> a in ?",
-        );
-      },
-    ),
-    /* The value's own type comes first (and the field's, where it says more
-       or disagrees), then the type the value is lifted to, then the labels
-       added. */
-    test_case(
-      "a value lifted into a one-field labeled tuple shows the tuple's type",
-      `Quick,
-      () => {
-        let lifted = (info: Info.t): bool =>
-          switch (info) {
-          | InfoExp({ label_inference: Some(SingletonLabelInference(_)), _ })
-          | InfoPat({ label_inference: Some(SingletonLabelInference(_)), _ }) =>
-            true
-          | _ => false /* filter predicate: only the target case; all else is false */
-          };
-        List.iter(
-          [
-            (
-              "let r : (a=Int) = 1 in r.a",
-              ["Int", "(", "a", "=", "Int", ")", "a"],
-            ),
-            /* the field's expectation refines the value's type */
-            (
-              "let r : (a=[Int]) = [] in r.a",
-              [
-                "[",
-                "]",
-                "[",
-                "Int",
-                "]",
-                "(",
-                "a",
-                "=",
-                "[",
-                "Int",
-                "]",
-                ")",
-                "a",
-              ],
-            ),
-            (
-              "let r : (a=(b=Int)) = 1 in r.a",
-              [
-                "Int",
-                "(",
-                "a",
-                "=",
-                "(",
-                "b",
-                "=",
-                "Int",
-                ")",
-                ")",
-                "a",
-                "b",
-              ],
-            ),
-            /* the pair's own labels are not lifted into */
-            (
-              "let r : (a=(b=Int, c=Int)) = (1, 2) in r.a",
-              [
-                "(",
-                "b",
-                "=",
-                "Int",
-                ",",
-                "c",
-                "=",
-                "Int",
-                ")",
-                "(",
-                "a",
-                "=",
-                "(",
-                "b",
-                "=",
-                "Int",
-                ",",
-                "c",
-                "=",
-                "Int",
-                ")",
-                ")",
-                "a",
-              ],
-            ),
-            (
-              "let r : (a=Int) = true in r.a",
-              ["Bool", "Int", "(", "a", "=", "Int", ")", "a"],
-            ),
-            (
-              "let f : (a=Int) -> Int = fun (a : Int) -> a in f((a=1))",
-              ["Int", "(", "a", "=", "Int", ")", "a"],
-            ),
-            (
-              "let (a=f) : (a = ?) = fun (n : Int) -> if n == 0 then 0 else f(n - 1) in f(2)",
-              [
-                "Int",
-                "->",
-                "Int",
-                "?",
-                "(",
-                "a",
-                "=",
-                "Int",
-                "->",
-                "Int",
-                ")",
-                "a",
-              ],
-            ),
-          ],
-          ~f=((code, expected)) => {
-            let program = parse_exp(code);
-            /* Where the cursor can be. Statics also records the values that
-               it copies into the tuples. */
-            let written = ref([]);
-            let _: Exp.t =
-              Exp.map_term(
-                ~f_exp=
-                  (continue, e: Exp.t) => {
-                    written := [Exp.rep_id(e), ...written^];
-                    continue(e);
-                  },
-                ~f_pat=
-                  (continue, p: Pat.t) => {
-                    written := [Pat.rep_id(p), ...written^];
-                    continue(p);
-                  },
-                program,
-              );
-            let map = statics(program);
-            check(
-              list(string),
-              code,
-              expected,
-              find(
-                List.filter_map(written^, ~f=Id.Map.find(map)),
-                ~f=lifted,
-              )
-              |> inspect
-              |> List.map(~f=t => t.text),
-            );
-          },
-        );
-        /* The error is the value's, and not also that of the copy in the tuple. */
-        List.iter(
-          [
-            "let r : (a=Int) = true in r.a",
-            "let r : (a=(b=Int)) = true in r",
-          ],
-          ~f=code =>
-          check(
-            int,
-            code ++ ": errors",
-            1,
-            List.length(
-              Haz3lcore.ErrorPrint.all(statics(parse_exp(code))),
-            ),
-          )
         );
       },
     ),

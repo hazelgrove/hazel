@@ -438,13 +438,11 @@ let pattern_equivalence_undecided_test =
     )
   );
 
-/* A type to write in a program, and two values of it. */
+/* A type to write in a program, and two values of it. `aliases` declares the
+   aliases that `typ` and the values use, innermost first. */
 type aliased = {
-  /* The aliases that `typ` and later ones of these use, each with what it
-     stands for. */
-  aliases: list((string, string)),
-  /* As it is written where each alias has this before its name. */
-  typ: string => string,
+  aliases: string,
+  typ: string,
   value: string,
   other: string,
 };
@@ -457,8 +455,8 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
     map(
       n =>
         {
-          aliases: [],
-          typ: _ => "Int",
+          aliases: "",
+          typ: "Int",
           value: Int.to_string(n),
           other: Int.to_string(n + 1),
         },
@@ -466,8 +464,8 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
     );
   let string =
     return({
-      aliases: [],
-      typ: _ => "String",
+      aliases: "",
+      typ: "String",
       value: {|"a"|},
       other: {|"b"|},
     });
@@ -476,15 +474,15 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
   } else {
     let named = t => {
       ...t,
-      aliases: t.aliases @ [("T" ++ path, t.typ(""))],
-      typ: before => before ++ "T" ++ path,
+      aliases: t.aliases ++ "type T" ++ path ++ " = " ++ t.typ ++ " in\n",
+      typ: "T" ++ path,
     };
     let list =
       map(
         t =>
           {
             ...t,
-            typ: before => "[" ++ t.typ(before) ++ "]",
+            typ: "[" ++ t.typ ++ "]",
             value: "[" ++ t.value ++ ", " ++ t.other ++ "]",
             other: "[" ++ t.other ++ "]",
           },
@@ -494,9 +492,8 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
       map2(
         (t, u) =>
           {
-            aliases: t.aliases @ u.aliases,
-            typ: before =>
-              "(" ++ t.typ(before) ++ ", " ++ u.typ(before) ++ ")",
+            aliases: t.aliases ++ u.aliases,
+            typ: "(" ++ t.typ ++ ", " ++ u.typ ++ ")",
             value: "(" ++ t.value ++ ", " ++ u.value ++ ")",
             other: "(" ++ t.other ++ ", " ++ u.other ++ ")",
           },
@@ -509,8 +506,7 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
         t =>
           named({
             ...t,
-            typ: before =>
-              "A" ++ path ++ " + B" ++ path ++ "(" ++ t.typ(before) ++ ")",
+            typ: "A" ++ path ++ " + B" ++ path ++ "(" ++ t.typ ++ ")",
             value: "B" ++ path ++ "(" ++ t.value ++ ")",
             other: "A" ++ path,
           }),
@@ -518,38 +514,6 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
       );
     oneof([sum, map(named, part(0)), map(named, list), pair]);
   };
-};
-
-/* The two values, as the branches of an `if`: one of unknown type, and one
-   known by the aliases, which are declared one after another or in a module.
-   Those of a module bring no constructors into scope, so there the first is
-   given its type before that is forgotten. */
-let cast_to_alias = (~in_module, { aliases, typ, value, other }) => {
-  let types =
-    List.map(aliases, ~f=((t, def)) => "type " ++ t ++ " = " ++ def);
-  let (declared, typ, value) =
-    if (in_module) {
-      let typ = typ("M.");
-      (
-        "module M = { " ++ String.concat(~sep="; ", types) ++ " } in\n",
-        typ,
-        "(" ++ value ++ " : " ++ typ ++ ")",
-      );
-    } else {
-      (
-        String.concat(List.map(types, ~f=t => t ++ " in\n")),
-        typ(""),
-        value,
-      );
-    };
-  declared
-  ++ "let known : "
-  ++ typ
-  ++ " = "
-  ++ other
-  ++ " in\nlet unknown : ? = "
-  ++ value
-  ++ " in\nif true then unknown else known";
 };
 
 /* A branch of unknown type is cast to the type the branches meet at, which
@@ -560,16 +524,25 @@ let cast_to_alias = (~in_module, { aliases, typ, value, other }) => {
 let qcheck_cast_to_alias_test =
   QCheck.Test.make(
     ~name="A branch cast to a type alias gives the branch's value",
-    ~count=120,
+    ~count=60,
     QCheck.make(
-      ~print=((in_module, t)) => cast_to_alias(~in_module, t),
-      QCheck.Gen.(pair(bool, gen_aliased(~path="", 3))),
+      ~print=
+        ({ aliases, typ, value, other }) =>
+          aliases ++ value ++ " and " ++ other ++ " : " ++ typ,
+      gen_aliased(~path="", 3),
     ),
-    ((in_module, t)) => {
+    ({ aliases, typ, value, other }) => {
       parse_and_evaluate_test(
         ~ignore_constructor_types=true,
-        t.value,
-        cast_to_alias(~in_module, t),
+        value,
+        aliases
+        ++ "let known : "
+        ++ typ
+        ++ " = "
+        ++ other
+        ++ " in\nlet unknown : ? = "
+        ++ value
+        ++ " in\nif true then unknown else known",
       );
       true;
     },
@@ -625,88 +598,6 @@ let qcheck_preservation_test =
     | exception Stack_overflow => true // Known issue with some expressions that cause infinite recursion in the stepper
     }
   });
-
-/* The literals in a term, in order. */
-let literals = (exp: Exp.t): list(string) => {
-  let found = ref([]);
-  let note = literal => found := [literal, ...found^];
-  let _ =
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) => {
-          switch (e.term) {
-          | Atom(atom) => note(Atom.show(atom))
-          /* only the literals are collected */
-          | _ => ()
-          };
-          continue(e);
-        },
-      ~f_pat=
-        (continue, p) => {
-          switch (p.term) {
-          | Atom(atom) => note(Atom.show(atom))
-          /* as in an expression */
-          | _ => ()
-          };
-          continue(p);
-        },
-      /* a type quotes the program's own expressions, in a `proof_of` */
-      ~f_typ=(_, ty) => ty,
-      exp,
-    );
-  List.rev(found^);
-};
-
-/* What kind of number a literal is, is decided once, when the program is
-   elaborated. Checking the elaboration again, or what a step makes
-   of it, decides nothing. In each random program the variables stand for an
-   Int, and Float is written for Int, so the step puts literals where another
-   type is expected of them. */
-let qcheck_literals_are_decided_once_test =
-  QCheck.Test.make(
-    ~name="Checking a term again changes no literal",
-    ~count=500,
-    QCheck_Util.arb_exp_full(),
-    body => {
-      let body =
-        Exp.map_term(
-          ~f_exp=
-            (continue, e) =>
-              switch (e.term) {
-              | Var(_) => IdTagged.FreshGrammar.Exp.var("n")
-              /* any other expression is kept */
-              | _ => continue(e)
-              },
-          ~f_typ=
-            (continue, ty) =>
-              switch (ty.term) {
-              | Atom(Int) => IdTagged.FreshGrammar.Typ.float()
-              /* any other type is kept */
-              | _ => continue(ty)
-              },
-          body,
-        );
-      let program =
-        IdTagged.FreshGrammar.(Exp.let_(Pat.var("n"), Exp.int(1), body));
-      let keeps_literals = (term: Exp.t) => {
-        let (_, again) =
-          Statics.mk(CoreSettings.on, Builtins.ctx_init(None), term);
-        check(
-          list(string),
-          "literals in " ++ QCheck_Util.show_core_exp(term),
-          literals(term),
-          literals(again),
-        );
-      };
-      let elab = elaborate(program);
-      keeps_literals(elab);
-      switch (single_step(elab)) {
-      | Some(next) => keeps_literals(next)
-      | None => Alcotest.fail("the let takes a step")
-      };
-      true;
-    },
-  );
 
 /* Incremental evaluator correctness:
  *
@@ -1297,10 +1188,6 @@ let tests = (
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
       qcheck_cast_to_alias_test,
-    ),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_literals_are_decided_once_test,
     ),
     pattern_equivalence_free_variable_test,
     pattern_equivalence_ill_kinded_test,

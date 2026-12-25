@@ -10,10 +10,7 @@
    `type`s, `if`s, `case`s and ascriptions around an annotated definition's
    function that use its variables too, functions that are defined together and
    name each other, a second name for a function that is a `poly` already, and
-   modules whose signature's lines quantify, given through an alias or not. Types
-   name aliases of a module (`lib.T`), some with parameters that they drop or
-   reorder, and a module may have such aliases of its own, which its items' types
-   are shown without outside of it.
+   modules whose signature's lines quantify, given through an alias or not.
 
    A `poly` further inside an annotation names nothing in the definition, and a
    name that is used there means what it does outside.
@@ -58,10 +55,7 @@ type typ =
   | List(typ)
   | Option(typ)
   | Pair(typ, typ)
-  | Arrow(typ, typ)
-  /* An alias by its name, applied to these if it has parameters, and what that
-     stands for. */
-  | Alias(string, list(typ), typ);
+  | Arrow(typ, typ);
 
 let name_of = (a: string): string =>
   Option.value_map(String.lsplit2(a, ~on='#'), ~default=a, ~f=fst);
@@ -75,9 +69,6 @@ let rec print = (t: typ): string =>
   | Option(t) => "Option(" ++ print(t) ++ ")"
   | Pair(t1, t2) => "(" ++ print(t1) ++ ", " ++ print(t2) ++ ")"
   | Arrow(t1, t2) => "(" ++ print(t1) ++ " -> " ++ print(t2) ++ ")"
-  | Alias(name, [], _) => name
-  | Alias(name, args, _) =>
-    name ++ "(" ++ String.concat(List.map(args, ~f=print), ~sep=", ") ++ ")"
   };
 
 let dedup = (names: list(string)): list(string) =>
@@ -95,20 +86,6 @@ let rec vars = (t: typ): list(string) =>
   | Option(t) => vars(t)
   | Pair(t1, t2)
   | Arrow(t1, t2) => dedup(vars(t1) @ vars(t2))
-  | Alias(_, args, _) => dedup(List.concat_map(args, ~f=vars))
-  };
-
-/* Without its aliases. */
-let rec expand = (t: typ): typ =>
-  switch (t) {
-  | Int
-  | Bool
-  | Var(_) => t
-  | List(t) => List(expand(t))
-  | Option(t) => Option(expand(t))
-  | Pair(t1, t2) => Pair(expand(t1), expand(t2))
-  | Arrow(t1, t2) => Arrow(expand(t1), expand(t2))
-  | Alias(_, _, t) => expand(t)
   };
 
 let rec instantiate = (args: list((string, typ)), t: typ): typ => {
@@ -123,34 +100,8 @@ let rec instantiate = (args: list((string, typ)), t: typ): typ => {
   | Option(t) => Option(go(t))
   | Pair(t1, t2) => Pair(go(t1), go(t2))
   | Arrow(t1, t2) => Arrow(go(t1), go(t2))
-  | Alias(name, args, t) => Alias(name, List.map(args, ~f=go), go(t))
   };
 };
-
-/* The aliases that types are written with: one that drops a parameter, one that
-   reorders them and one without any. */
-let alias_declarations = "type Const(x, y) = x; type Swap(x, y) = (y, x); type T = Int";
-
-/* In an ill-typed program the names can start with one of these, which nothing
-   binds: `gone.Const` has a module and `goneConst` a type function that is not
-   there, and neither is a variable to quantify. */
-let unbound = ["gone.", "gone"];
-
-/* One use of them, each named after [prefix]; [t2] is dropped or comes first. */
-let const = (prefix, t1, t2) => Alias(prefix ++ "Const", [t1, t2], t1);
-let gen_alias = (prefix, gen: Gen.t(typ), rs): typ =>
-  /* `goneT` would be a variable. */
-  switch (Gen.int_bound(String.equal(prefix, "gone") ? 1 : 2, rs)) {
-  | 0 =>
-    let t = gen(rs);
-    const(prefix, t, gen(rs));
-  | 1 =>
-    let t = gen(rs);
-    let t' = gen(rs);
-    Alias(prefix ++ "Swap", [t, t'], Pair(t', t));
-  /* 2 */
-  | _ => Alias(prefix ++ "T", [], Int)
-  };
 
 /* Where a piece of the program stands. */
 type env = {
@@ -159,16 +110,11 @@ type env = {
   /* the type variables that a written name can mean here, and the types that
      are declared under the name of one: the innermost first */
   bound: list(string),
-  /* what the names of the aliases start with here */
-  aliases: string,
 };
 
-/* Every program begins with a module of the aliases, whose name nothing in scope
-   binds as a type. */
 let empty_env = {
   values: [],
   bound: [],
-  aliases: "lib.",
 };
 
 /* Whether its name means [a] here. It does not mean the variable of a `poly` in
@@ -207,24 +153,23 @@ let poly_of = (quantified: list(string)): string =>
 
 /* A type over the type variables [names], without functions if
    [first_order], so that its values can be compared. */
-let rec gen_typ = (~aliases, ~first_order, names, fuel, rs): typ => {
+let rec gen_typ = (~first_order, names, fuel, rs): typ => {
   let leaf = rs =>
     Gen.oneof_list([Int, Bool] @ List.map(names, ~f=a => Var(a)), rs);
-  let sub = rs => gen_typ(~aliases, ~first_order, names, fuel / 2, rs);
+  let sub = rs => gen_typ(~first_order, names, fuel / 2, rs);
   fuel <= 1
     ? leaf(rs)
     : (
-      switch (Gen.int_bound(first_order ? 6 : 7, rs)) {
+      switch (Gen.int_bound(first_order ? 5 : 6, rs)) {
       | 0 => List(sub(rs))
       | 1 => Option(sub(rs))
       | 2 =>
         let t1 = sub(rs);
         Pair(t1, sub(rs));
-      | 3 => gen_alias(aliases, sub, rs)
-      | 7 =>
+      | 6 =>
         let t1 = sub(rs);
         Arrow(t1, sub(rs));
-      /* 4, 5 and 6 */
+      /* 3, 4 and 5 */
       | _ => leaf(rs)
       }
     );
@@ -253,30 +198,20 @@ type form =
   | Line;
 
 /* A definition's parameters and result, over the type variables [names] and
-   [outer]. One parameter is of each of [names], so that they have values, or an
-   alias drops the name there, and nothing else has it. */
-let gen_signature = (~aliases, names, outer, fuel, rs): (list(typ), typ) => {
-  let (dropped, names) =
-    List.partition_tf(names, ~f=_ => Gen.int_bound(4, rs) == 0);
-  let extra = gen_typ(~aliases, ~first_order=false, names @ outer, fuel, rs);
+   [outer]. One parameter is of each of [names], so that they have values. */
+let gen_signature = (names, outer, fuel, rs): (list(typ), typ) => {
+  let extra = gen_typ(~first_order=false, names @ outer, fuel, rs);
   let params =
-    Gen.shuffle_list(
-      [extra]
-      @ List.map(names, ~f=a => Var(a))
-      @ List.map(dropped, ~f=a => const(aliases, Int, Var(a))),
-      rs,
-    );
-  (params, gen_typ(~aliases, ~first_order=true, names @ outer, fuel, rs));
+    Gen.shuffle_list([extra, ...List.map(names, ~f=a => Var(a))], rs);
+  (params, gen_typ(~first_order=true, names @ outer, fuel, rs));
 };
 
 let arrows = (params, result: typ): typ =>
   List.fold_right(params, ~init=result, ~f=(p, t) => Arrow(p, t));
 
 /* A closed type for each of [names]. */
-let gen_typ_args = (~aliases, names, fuel, rs): list((string, typ)) =>
-  List.map(names, ~f=a =>
-    (a, gen_typ(~aliases, ~first_order=true, [], fuel, rs))
-  );
+let gen_typ_args = (names, fuel, rs): list((string, typ)) =>
+  List.map(names, ~f=a => (a, gen_typ(~first_order=true, [], fuel, rs)));
 
 let print_typ_args = (args: list((string, typ))): string =>
   String.concat(List.map(args, ~f=((_, t)) => print(t)), ~sep=", ");
@@ -288,9 +223,7 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
   let literal = text =>
     same(ill && Gen.int_bound(4, rs) == 0 ? "\"ill\"" : text);
   let variables =
-    List.filter(env.values, ~f=((_, t')) =>
-      Poly.equal(expand(t), expand(t'))
-    );
+    List.filter(env.values, ~f=((_, t')) => Poly.equal(t, t'));
   let variable = () =>
     switch (variables) {
     | [] => None
@@ -333,7 +266,6 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
         gen(~env, t2, rs),
         same(")"),
       ]);
-    | Alias(_, _, t) => gen(t, rs)
     };
   let with_definition = () => {
     let (definition, use, result) =
@@ -394,14 +326,7 @@ and gen_definition = (~ill, counter, env, fuel, rs): (src, src, typ) => {
       rs,
     );
   let new_names = gen_new_names(counter, env, form, rs);
-  let signature =
-    gen_signature(
-      ~aliases=env.aliases,
-      new_names,
-      usable(env, new_names),
-      fuel,
-      rs,
-    );
+  let signature = gen_signature(new_names, usable(env, new_names), fuel, rs);
   let (params, result) = signature;
   let quantified = quantified_in(new_names, signature);
   let form =
@@ -436,9 +361,10 @@ and gen_definition = (~ill, counter, env, fuel, rs): (src, src, typ) => {
     !is_half && Gen.int_bound(2, rs) == 0
       ? gen_copy(~ill, counter, env, fuel, (f, quantified, signature), rs)
       : (same(""), f);
-  let args = gen_typ_args(~aliases=env.aliases, quantified, fuel, rs);
+  let args = gen_typ_args(quantified, fuel, rs);
   let groups = is_half ? List.map(args, ~f=arg => [arg]) : [args];
-  let use = (env, rs) =>
+  (
+    cat([definition, copy]),
     cat(
       [
         same(f),
@@ -447,28 +373,10 @@ and gen_definition = (~ill, counter, env, fuel, rs): (src, src, typ) => {
            ),
       ]
       @ [gen_args(~ill, counter, env, fuel, args, params, rs)],
-    );
-  (
-    cat([definition, copy]),
-    gen_where_taken(counter, env, quantified, use, rs),
+    ),
     instantiate(args, result),
   );
 }
-
-/* [use], maybe where the name of a variable that it instantiates means another
-   type. */
-and gen_where_taken =
-    (counter, env, quantified, use: env => Gen.t(src), rs): src =>
-  if (Gen.bool(rs)) {
-    let a = name_of(Gen.oneof_list(quantified, rs));
-    let env = {
-      ...env,
-      bound: [new_var(counter, a), ...env.bound],
-    };
-    cat([same("(type " ++ a ++ " = Bool in "), use(env, rs), same(")")]);
-  } else {
-    use(env, rs);
-  }
 
 /* Those of [names] in a definition's type, in order of occurrence. */
 and quantified_in = (names, (params, result)): list(string) =>
@@ -549,13 +457,7 @@ and gen_together =
     (~ill, counter, env, fuel, (f, quantified, signature), rs): src => {
   let new_names = gen_new_names(counter, env, PolyAnnotated, rs);
   let signature' =
-    gen_signature(
-      ~aliases=env.aliases,
-      new_names,
-      usable(env, new_names),
-      fuel,
-      rs,
-    );
+    gen_signature(new_names, usable(env, new_names), fuel, rs);
   let quantified' = quantified_in(new_names, signature');
   let g = fresh(counter, "f");
   let typ = (quantified, (params, result)) =>
@@ -1135,17 +1037,7 @@ and gen_args = (~ill, counter, env, fuel, args, params, rs): src =>
 /* A module whose signature's lines quantify, and a use of each. An item may
    quantify variables of its own. No two of the names are the same, as an
    item's `a` is not its line's. */
-let gen_module = (~ill, counter, outside, fuel, rs): (src, list(src)) => {
-  /* The module's own aliases, or those from outside. */
-  let env =
-    Gen.bool(rs)
-      ? {
-        ...outside,
-        aliases: "",
-      }
-      : outside;
-  let aliases = env.aliases;
-  let members = String.is_empty(aliases) ? [same(alias_declarations)] : [];
+let gen_module = (~ill, counter, fuel, rs): (src, list(src)) => {
   let names = rs =>
     List.init(1 + Gen.int_bound(1, rs), ~f=_ => fresh(counter, "v"));
   let fields =
@@ -1153,7 +1045,7 @@ let gen_module = (~ill, counter, outside, fuel, rs): (src, list(src)) => {
       1 + Gen.int_bound(1, rs),
       ~f=_ => {
         let p = fresh(counter, "p");
-        (p, gen_signature(~aliases, names(rs), [], fuel, rs));
+        (p, gen_signature(names(rs), [], fuel, rs));
       },
     );
   let typ_of = ((params, result)) => arrows(params, result);
@@ -1186,7 +1078,7 @@ let gen_module = (~ill, counter, outside, fuel, rs): (src, list(src)) => {
     gen_binding(
       ~ill,
       counter,
-      env,
+      empty_env,
       fuel,
       form,
       p,
@@ -1198,13 +1090,13 @@ let gen_module = (~ill, counter, outside, fuel, rs): (src, list(src)) => {
   let signature =
     cat([
       same("{ "),
-      sep_by("; ", members @ List.map(fields, ~f=line)),
+      sep_by("; ", List.map(fields, ~f=line)),
       same(" }"),
     ]);
   let items =
     cat([
       same("{ "),
-      sep_by("; ", members @ List.map(fields, ~f=item)),
+      sep_by("; ", List.map(fields, ~f=item)),
       same(" }"),
     ]);
   let head =
@@ -1216,17 +1108,11 @@ let gen_module = (~ill, counter, outside, fuel, rs): (src, list(src)) => {
     List.map(
       fields,
       ~f=((p, (params, _) as s)) => {
-        let quantified = vars(typ_of(s));
-        let args =
-          gen_typ_args(~aliases=outside.aliases, quantified, fuel, rs);
-        /* The module's own aliases have no name out here. */
-        let params = List.map(params, ~f=expand);
-        let use = (env, rs) =>
-          cat([
-            same("M." ++ p ++ "@<" ++ print_typ_args(args) ++ ">"),
-            gen_args(~ill, counter, env, fuel, args, params, rs),
-          ]);
-        gen_where_taken(counter, outside, quantified, use, rs);
+        let args = gen_typ_args(vars(typ_of(s)), fuel, rs);
+        cat([
+          same("M." ++ p ++ "@<" ++ print_typ_args(args) ++ ">"),
+          gen_args(~ill, counter, empty_env, fuel, args, params, rs),
+        ]);
       },
     ),
   );
@@ -1236,23 +1122,15 @@ let gen_program = (~ill): Gen.t(src) =>
   rs => {
     let counter = ref(0);
     let fuel = 2 + Gen.int_bound(14, rs);
-    let env =
-      ill && Gen.int_bound(2, rs) == 0
-        ? {
-          ...empty_env,
-          aliases: Gen.oneof_list(unbound, rs),
-        }
-        : empty_env;
     let (definition, uses) =
       Gen.int_bound(2, rs) == 0
-        ? gen_module(~ill, counter, env, fuel, rs)
+        ? gen_module(~ill, counter, fuel, rs)
         : {
           let (definition, use, _) =
-            gen_definition(~ill, counter, env, fuel, rs);
+            gen_definition(~ill, counter, empty_env, fuel, rs);
           (definition, [use]);
         };
     cat([
-      same("module lib = { " ++ alias_declarations ++ " } in "),
       definition,
       same("("),
       sep_by(", ", uses @ [same("0")]),
@@ -1347,67 +1225,6 @@ let hide_pat = (p: Pat.t): Pat.t =>
 
 let ctx = Builtins.ctx_init(Some(Int));
 
-/* [ty] as text where [ctx] is in scope. */
-let text_of = (~show_implicit_quantifiers, ctx: Ctx.t, ty: Typ.t): string =>
-  Haz3lcore.(
-    TypToSegment.typ_to_segment(
-      ~settings=
-        ProjectorInfo.seg_settings(~inline=true, ~show_implicit_quantifiers),
-      ~ctx,
-      ty,
-    )
-    |> Printer.of_segment(~holes="?")
-  );
-
-/* What a `let` annotated with this text has as its type there. */
-let read_back = (ctx: Ctx.t, text: string): Typ.t => {
-  let e = AtOnce.exp("let x : " ++ text ++ " = ? in x");
-  let (map, _) = Statics.mk(CoreSettings.on, ctx, e);
-  Option.value_exn(type_of(~static_map=map, e));
-};
-
-/* The types that a view shows, each with the ctx it is shown in: those of the
-   program's terms and, of the variables in scope there, those of its own. */
-let shown_types = (e: Exp.t): list((Ctx.t, Typ.t)) => {
-  let map = statics(e);
-  let of_terms =
-    Id.Map.data(map)
-    |> List.filter_map(~f=(info: Info.t) =>
-         switch (info) {
-         | InfoExp({ syn_ty, typ_ctx, _ }) => Some((typ_ctx, syn_ty))
-         /* the views of the other infos show no type of a value */
-         | _ => None
-         }
-       );
-  let builtins = List.length(Builtins.ctx_init(Some(Int)).entries);
-  let of_variables = (ctx: Ctx.t) =>
-    List.take(ctx.entries, List.length(ctx.entries) - builtins)
-    |> List.filter_map(~f=(entry: Ctx.entry) =>
-         switch (entry) {
-         | VarEntry({ typ, _ }) => Some((ctx, typ))
-         | TVarEntry(_)
-         | ConstructorEntry(_)
-         | LivelitEntry(_) => None
-         }
-       );
-  let ctxs =
-    List.fold(Id.Map.data(map), ~init=[], ~f=(ctxs, info) =>
-      List.mem(ctxs, Info.ctx_of(info), ~equal=(a: Ctx.t, b: Ctx.t) =>
-        phys_equal(a.entries, b.entries)
-      )
-        ? ctxs : [Info.ctx_of(info), ...ctxs]
-    );
-  of_terms @ List.concat_map(ctxs, ~f=of_variables);
-};
-
-/* Whether each variable of [ty] reads as itself, and none has a tag, which is
-   not in the text. */
-let is_legible = (ctx: Ctx.t, ty: Typ.t): bool =>
-  Id.Map.for_all(
-    snd(Typ.show_vars_in(~ctx, [ty], ty)), ~f=({ tag, _ }: Typ.shown_var) =>
-    Option.is_none(tag)
-  );
-
 let quantify = p => fst(ImplicitQuantification.quantify_pat(~ctx, p));
 
 let wrap = (~scope, ~ana, e: Exp.t): option(Exp.t) =>
@@ -1447,35 +1264,6 @@ let tests = (
     ),
     law("quantifiers are inserted only where they are left out", ~ill=false, p =>
       inserts(AtOnce.exp(p.implicit)) && !inserts(AtOnce.exp(p.explicit))
-    ),
-    law("a type shown without its poly reads back as itself", ~ill=false, p =>
-      List.for_all(
-        shown_types(AtOnce.exp(p.implicit)),
-        ~f=((ctx, ty)) => {
-          let displayed = Typ.as_displayed(ty);
-          let shown = (~show_implicit_quantifiers) =>
-            text_of(~show_implicit_quantifiers, ctx, ty);
-          let reads_back = body => {
-            let with_poly = shown(~show_implicit_quantifiers=true);
-            let text = shown(~show_implicit_quantifiers=false);
-            String.equal(text, with_poly)
-            || !is_legible(ctx, body)
-            || Typ.fast_equal(
-                 Typ.normalize(ctx, displayed),
-                 Typ.normalize(ctx, read_back(ctx, text)),
-               )
-            || QCheck.Test.fail_reportf(
-                 "%s\nis shown as:\n%s",
-                 with_poly,
-                 text,
-               );
-          };
-          switch (ImplicitQuantification.split_implicit_poly(displayed)) {
-          | Some((_, body)) => reads_back(body)
-          | None => true
-          };
-        },
-      )
     ),
     /* `Poly.equal`: ids and all. */
     law(

@@ -275,7 +275,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
       ~definitions,
       new_scope(
         ~around=(scope, TPat.tyvars_of(tp)),
-        Typ.bind_binders(ctx, TPat.binders_of(tp)),
+        Typ.bind_shown(ctx, tp),
       ),
     );
   let (term, rewrap) = Typ.unwrap(ty);
@@ -337,11 +337,11 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
         Typ.map_types_in_exp(
           {
             f_typ: called_in,
-            f_binder: (ctx, tp) =>
-              Typ.bind_binders(ctx, TPat.binders_of(tp)),
+            f_binder: Typ.bind_shown,
             f_decl: (ctx, tp, def) => {
               let (head, params) = Typ.head_and_params(tp);
-              let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
+              let (inside, ctx) =
+                Typ.bind_shown_alias(ctx, head, ~params, def);
               (ctx, tp, called_in(inside, def));
             },
           },
@@ -431,7 +431,7 @@ and closed_items =
          })
     | SigLet(_)
     | SigModule(_) =>
-      Typ.declared_value(item)
+      Sig.declared_value(item)
       |> Option.map(~f=((x, id)) => declared(ValueRoot(x), x, id))
     | Invalid(_)
     | EmptyHole
@@ -509,21 +509,16 @@ and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) =>
       switch (item.term) {
       | SigType(tp, def) =>
         let (head, params) = Typ.head_and_params(tp);
-        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
+        let (inside, ctx) = Typ.bind_shown_alias(ctx, head, ~params, def);
         (ctx, Sig.map_typ(shown(inside), item));
       | SigLet(_)
       | SigModule(_)
       | Invalid(_)
       | EmptyHole
-      | MultiHole(_) =>
-        let below =
-          switch (Sig.member_of_item(item), Typ.declared_value(item)) {
-          | (Some(Val(_, typ)), Some((name, id))) =>
-            fst(Typ.bind_var(ctx, ~name, ~id, ~typ, ()))
-          | (Some(Val(_)), None)
-          | (Some(TypeManifest(_)) | None, _) => ctx
-          };
-        (below, Sig.map_typ(shown(ctx), item));
+      | MultiHole(_) => (
+          Typ.bind_sig_value(ctx, item),
+          Sig.map_typ(shown(ctx), item),
+        )
       };
     },
   );
@@ -551,7 +546,7 @@ let called_here = (ctx: Ctx.t, ty: Typ.t): Typ.t => {
 /* ctx for showing the definition of the alias [name] in it, which is not to be
    shown as that alias, and where the name can still mean the type itself. */
 let defining = (ctx: Ctx.t, name: TyVar.t): Ctx.t =>
-  Ctx.lookup_tvar_entry(ctx, name)
+  Ctx.lookup_tvar_named(ctx, name)
   |> Option.value_map(~default=ctx, ~f=entry =>
        Ctx.extend_tvar(
          ctx,
@@ -579,10 +574,10 @@ let exp = (ctx: Ctx.t, exp: TermBase.Exp.t): TermBase.Exp.t =>
   Typ.map_types_in_exp(
     {
       f_typ: called_here,
-      f_binder: (ctx, tp) => Typ.bind_binders(ctx, TPat.binders_of(tp)),
+      f_binder: Typ.bind_shown,
       f_decl: (ctx, tp, def) => {
         let (head, params) = Typ.head_and_params(tp);
-        let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
+        let (inside, ctx) = Typ.bind_shown_alias(ctx, head, ~params, def);
         (ctx, tp, called_here(inside, def));
       },
     },

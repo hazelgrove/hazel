@@ -2,8 +2,8 @@
 
    1. A lowercase type variable that nothing in scope binds is quantified by
       the binding whose annotation it is written in ([bound_here]):
-      - `let x : t = e`, `module x : t = e` and the lines `let x : t`
-        and `module x : t` of a signature: over those of `t`, so `let id : a -> a = …` means
+      - `let x : t = e`, `module x : t = e` and the line `let x : t` of a
+        signature: over those of `t`, so `let id : a -> a = …` means
         `let id : poly a -> a -> a = …`;
       - `let x = e`, where `e` is a function literal: over those of its header,
         which are its parameter annotations, those of the function literals it
@@ -45,7 +45,7 @@
    apart from written ones. With the "Implicit quantifiers" setting off it
    hides every inserted `typfun` and `@<...>` in a term, and an implicit `poly`
    where it is outermost in a type shown as something's type and the type does
-   not read as another one without it ([display]). A
+   not read as another one without it ([reads_the_same_without_poly]). A
    nested `poly`, and any type in an error message, keeps it. With the setting
    on, all are shown, dimmed. */
 
@@ -137,24 +137,15 @@ let is_implicit_typap: Exp.t => bool;
 /* An implicit `poly` that is outermost in a type: its binders and body. */
 let split_implicit_poly: Typ.t => option((TPat.t, Typ.t));
 
-/* A type as it is displayed (Typ.as_displayed), with its outermost implicit
-   `poly`, if it has one, hidden or not. All that shows a type asks this. */
-type displayed =
-  /* The binders and the rest, to be shown alone. */
-  | Hidden(TPat.t, Typ.t)
-  /* The whole type, and its split_implicit_poly. */
-  | Shown(Typ.t, option((TPat.t, Typ.t)));
-
-/* With [hide], the `poly` is hidden where the rest reads as the same type: the
-   names that rule 1 would quantify in it, in [ctx], where the type is shown, are
-   those the `poly` binds, in the same order (not so for `a -> a` where
-   `type a = Int`, for `Int -> Int`, which has no `a`, nor beside a variable of an
-   implicit `typfun` that has no name there), nothing polymorphic is left (the
+/* Whether a type can be shown without its outermost implicit `poly`, if it has
+   one: the names it binds have no other meaning in [ctx], where the type is
+   shown (`a -> a` where `type a = Int`), nothing polymorphic is left (the
    `poly a -> a -> b` in `poly b -> poly a -> a -> b` would seem to take `a`
    first), and the types it is shown [beside] have an implicit `poly` with the
    same names in the same order (`a -> b -> a` and `b -> a -> b` take their
-   type arguments in different orders). */
-let display: (~hide: bool, ~beside: list(Typ.t)=?, Ctx.t, Typ.t) => displayed;
+   type arguments in different orders). All types as displayed
+   (Typ.as_displayed). */
+let reads_the_same_without_poly: (Ctx.t, ~beside: list(Typ.t), Typ.t) => bool;
 
 /* The body of an implicit `typfun`. */
 let split_implicit_typfun: Exp.t => option(Exp.t);
@@ -169,14 +160,6 @@ let under_implicit_polys: (Ctx.t, Typ.t) => (Ctx.t, Typ.t);
 let strip_typ: Typ.t => Typ.t;
 let strip_exp: Exp.t => Exp.t;
 let strip_any: Any.t => Any.t;
-
-/* How to write [e], a polymorphic value of type [syn], where [ana] is expected
-   and [e] alone does not fit: `id@<Int>` for `id` in `id(1)`. Which types to
-   write only the user knows, so Int stands for each, but a variable that has
-   its name in scope for itself, as a recursive call needs it. None if no type arguments
-   can make it fit, or if another `poly` is expected. */
-let example_instantiation:
-  (Ctx.t, Exp.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
 
 /* The type variables rule 1 quantifies over. Exported for the tests. */
 let free_tvars: (~ctx: Ctx.t, list(Typ.t)) => list(string);

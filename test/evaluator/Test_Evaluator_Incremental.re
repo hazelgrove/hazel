@@ -2723,40 +2723,6 @@ let members_left_out = [
     "module M : { let k : Int; let x : Int } = { let k = 1; let x = 2 } in (M, M.x)",
   ),
 ];
-/* Changes the `Int`s in a program's types to `String`, keeping every id: an
-   edit to an annotation alone. */
-let retype_int_to_string = (exp: Exp.t): Exp.t =>
-  TermBase.Exp.map_term(
-    ~f_typ=
-      (continue, t: Typ.t) =>
-        switch (t.term) {
-        | Atom(Int) => {
-            ...t,
-            term: Atom(String),
-          }
-        /* Intentionally a wildcard: only `Int` changes, and every other
-           type, leaf or not, goes to `continue`, the standard traversal,
-           which looks for `Int`s in its children. */
-        | _ => continue(t)
-        },
-    exp,
-  );
-
-/* Only the annotation changes, so the `[]` keeps its id while its
-   elaboration carries a new element type. */
-let test_list_annotation_edit = () => {
-  let exp = parse_exp("let xs : [Int] = [] in xs");
-  let (_, _, incr) = eval_incr(exp);
-  let (result, _, _) = eval_incr(~prev=incr, retype_int_to_string(exp));
-  let (statics, _) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(None), result);
-  check(
-    option(testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal)),
-    "the result's type",
-    Some(List(Atom(String) |> Typ.fresh) |> Typ.fresh),
-    Statics.Map.ty_of(Exp.rep_id(result), statics),
-  );
-};
 
 let tests = (
   "Evaluator.Incremental",
@@ -2787,11 +2753,6 @@ let tests = (
     type_name_edit_test(
       "and where the name is an argument of a name",
       "type Age = Int in type Size = Int in type F(a) = a -> a in let f : F(Age) = fun x -> x in f",
-    ),
-    test_case(
-      "Editing a list's annotation re-evaluates the list it types",
-      `Quick,
-      test_list_annotation_edit,
     ),
     test_case(
       "Top-level cast call: incremental reuse preserves result",

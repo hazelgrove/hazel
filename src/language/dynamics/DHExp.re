@@ -87,14 +87,10 @@ let map_constructor_pat_typ = (f: Typ.t => Typ.t, pat: Pat.t): Pat.t =>
    included, which is harmless when picking a name apart from all of them. */
 let embedded_ty_vars = (exp: t): list(TyVar.t) => {
   let vars = ref([]);
-  let collect =
-    TypWalk.once_in_term(
-      (_, typ) => {
-        vars := Typ.mentioned_vars(typ) @ vars^;
-        typ;
-      },
-      Fn.id,
-    );
+  let collect = typ => {
+    vars := Typ.mentioned_vars(typ) @ vars^;
+    typ;
+  };
   let _: t =
     Exp.map_term(
       ~f_typ=(_, typ) => collect(typ),
@@ -127,9 +123,6 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
   | None => exp
   | Some(x) =>
     let free_in_s = lazy(Typ.mentioned_vars(s));
-    /* Many casts and lists hold one type object, and go on holding one. */
-    let subst =
-      TypWalk.once_in_term((_, typ) => Typ.subst(s, tpat, typ), Fn.id);
     let envs = ref(Id.Map.empty);
     let rec go_env = (env: Environment.t(t)): Environment.t(t) =>
       switch (env) {
@@ -147,9 +140,10 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
     and in_env = env => into_closures ? go_env(env) : env
     and go = exp =>
       Exp.map_term(
-        ~f_typ=(_, typ) => subst(typ),
+        ~f_typ=(_, typ) => Typ.subst(s, tpat, typ),
         ~f_pat=
-          (continue, pat) => continue(map_constructor_pat_typ(subst, pat)),
+          (continue, pat) =>
+            continue(map_constructor_pat_typ(Typ.subst(s, tpat), pat)),
         ~f_exp=
           (continue, exp) =>
             switch (term_of(exp)) {
@@ -182,7 +176,8 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
                 ...exp,
                 term: FixF(p, body, Option.map(env, ~f=in_env)),
               })
-            | Constructor(_) => continue(map_constructor_typ(subst, exp))
+            | Constructor(_) =>
+              continue(map_constructor_typ(Typ.subst(s, tpat), exp))
             | Asc(_)
             | Fun(_)
             | TypAp(_)
@@ -379,12 +374,12 @@ let rec comparable = (d1: t, d2: t): option(t) => {
   /* The elements of both have one type, unlike those of a [Tuple] below: each is
      compared with what those before it say together, and not with the first
      alone, which may say less than the next. */
-  | (ListLit((ds1, t)), ListLit((ds2, _))) =>
+  | (ListLit(ds1), ListLit(ds2)) =>
     switch (ds1 @ ds2) {
     | [] => Some(d1)
     | [hd, ...tl] =>
       let+ d = OptUtil.fold_left_opt(comparable, tl, hd);
-      ListLit(([d], t)) |> temp;
+      ListLit([d]) |> temp;
     }
   | (ListLit(_), _) => None
   | (Tuple(ds1), Tuple(ds2)) when List.length(ds1) == List.length(ds2) =>
@@ -508,8 +503,7 @@ let rec poly_equal = (d1, d2): option(bool) => {
   | (DrvQuote(_, _), _) => None
   | (LabelLit(l1), LabelLit(l2)) => String.equal(l1, l2) ? Some(true) : None
   | (LabelLit(_), _) => None
-  | (ListLit((ds1, _)), ListLit((ds2, _)))
-      when List.length(ds1) == List.length(ds2) =>
+  | (ListLit(ds1), ListLit(ds2)) when List.length(ds1) == List.length(ds2) =>
     ListUtil.forall2_opt(poly_equal, ds1, ds2)
   | (ListLit(_), ListLit(_)) => Some(false)
   | (ListLit(_), _) => None

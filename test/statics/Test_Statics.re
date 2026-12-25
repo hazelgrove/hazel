@@ -31,7 +31,6 @@ let tests =
     Test_Statics_Fixpoint.tests,
     Test_Statics_Properties.tests,
     Test_Statics_AlphaRenaming.tests,
-    Test_Statics_Kinds.tests,
     Test_Statics_TypeLoops.tests,
     Test_Statics_TypeEquality.tests,
     Test_Statics_TypReference.tests,
