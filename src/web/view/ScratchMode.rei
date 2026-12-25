@@ -110,13 +110,6 @@ module Update: {
   let export_scratch_slide: Model.t => unit;
   let share_params: Scratchpad.t => list((string, option(string)));
   let encode_scratch_slide: Model.t => unit;
-  let prompt_slide_name:
-    (
-      ~error: string=?,
-      ~existing_scratchpads: Core.Sequence.t(string),
-      string
-    ) =>
-    Core.Option.t(string);
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type new_slide_kind =
     | NewCode

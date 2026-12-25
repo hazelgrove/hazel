@@ -172,9 +172,9 @@ module Persist = {
   let agent_key = (prefix: string, name: string): string =>
     prefix ++ ":" ++ name ++ ":agent";
 
-  /* Whether a new slide called `name` would write over nothing of the slides
+  /* Whether a slide newly called `name` would write over nothing of the slides
      `names`. Distinct names are not enough: "_meta" is the roster's key, and
-     "A:agent" that of A's conversation. */
+     "A:agent" that of A's conversation. Every new name is to pass this. */
   let keys_are_free =
       (prefix: string, ~names: list(string), name: string): bool => {
     let keys = name => [slide_key(prefix, name), agent_key(prefix, name)];
@@ -229,22 +229,12 @@ module Persist = {
       };
     };
 
-  /* Change-gate for agent saves: serializing a long conversation on
-     every editor autosave is the expensive part, so skip when the agent
-     model is physically unchanged (edits rebuild the scratchpad record
-     but reuse the agent field). */
-  let last_saved_agent: Hashtbl.t(string, Agent.Model.t) =
-    Hashtbl.create(~size=8, (module String));
-
   let save_agent =
       (prefix: string, name: string, agent: Agent.Persistent.t): unit => {
     let key = agent_key(prefix, name);
     let serialized =
       agent |> Agent.Persistent.sexp_of_t |> Sexplib.Sexp.to_string;
     HazelDB.kv_save(key, serialized);
-    /* `save_slide` sets this again; an import must not leave the
-       conversation it replaced looking saved */
-    Hashtbl.remove(last_saved_agent, slide_key(prefix, name));
   };
 
   let load_agent = (prefix: string, name: string): option(Agent.Persistent.t) =>
@@ -256,6 +246,12 @@ module Persist = {
     | None => None
     };
 
+  /* Change-gate for agent saves: serializing a long conversation on
+     every editor autosave is the expensive part, so skip when the agent
+     model is physically unchanged (edits rebuild the scratchpad record
+     but reuse the agent field). */
+  let last_saved_agent: Hashtbl.t(string, Agent.Model.t) =
+    Hashtbl.create(~size=8, (module String));
   let last_agent_save_ts: Hashtbl.t(string, float) =
     Hashtbl.create(~size=8, (module String));
 
@@ -599,12 +595,7 @@ let add_shared =
     | Drv(_) => false
     };
   };
-  /* A name ending in ":agent" is never new: a slide added later, called what
-     comes before it, would keep its conversation under this one's key. */
   let names = Model.scratchpad_names(model);
-  let free = candidate =>
-    !String.is_suffix(candidate, ~suffix=":agent")
-    && Persist.keys_are_free("scratch", ~names, candidate);
   let rec place = (n: int): Model.t => {
     let candidate =
       switch (n) {
@@ -617,7 +608,7 @@ let add_shared =
         String.equal(sp.name, candidate)
       )
     ) {
-    | None when free(candidate) => {
+    | None when Persist.keys_are_free("scratch", ~names, candidate) => {
         current: List.length(model.scratchpads),
         scratchpads:
           model.scratchpads
@@ -711,10 +702,14 @@ module Update = {
     |> List.iter(~f=((name, value)) =>
          JsUtil.QueryParams.set_param(name, value)
        );
+
+  let key_prefix = (~is_documentation) =>
+    is_documentation ? "doc" : "scratch";
+
   let rec prompt_slide_name =
           (
             ~error: option(string)=?,
-            ~existing_scratchpads: Sequence.t(string),
+            ~is_free: string => bool,
             default: string,
           )
           : Option.t(string) => {
@@ -730,17 +725,15 @@ module Update = {
         default,
       );
 
-    if (existing_scratchpads
-        |> Sequence.exists(~f=name =>
-             Option.equal(String.equal, Some(name), new_name)
-           )) {
+    switch (new_name) {
+    | Some(name) when !is_free(name) =>
       prompt_slide_name(
-        ~error="Slide name already exists. Please choose a different name.",
-        ~existing_scratchpads,
-        Option.value(~default, new_name),
-      );
-    } else {
-      new_name;
+        ~error="Slide name already in use. Please choose a different name.",
+        ~is_free,
+        name,
+      )
+    | Some(_)
+    | None => new_name
     };
   };
 
@@ -768,6 +761,11 @@ module Update = {
       current: List.length(model.scratchpads),
       scratchpads: model.scratchpads @ [blank(name)],
     };
+    let is_free =
+      Persist.keys_are_free(
+        key_prefix(~is_documentation),
+        ~names=Model.scratchpad_names(model),
+      );
     switch (is_documentation) {
     | false =>
       let prefix =
@@ -775,36 +773,17 @@ module Update = {
         | NewCode => "Scratchpad"
         | NewDrv => "Derivation"
         };
-      let used_numbers =
-        model.scratchpads
-        |> List.filter_map(~f=(s: Scratchpad.t) => {
-             switch (String.split(s.name, ~on=' ')) {
-             | [p, num] when String.equal(p, prefix) =>
-               int_of_string_opt(num)
-             | _ => None
-             }
-           });
-      /* find_exn cannot fail: the candidates are every positive int. */
-      let new_number =
-        Sequence.unfold(~init=1, ~f=i => Some((i, i + 1)))
-        |> Sequence.find_exn(~f=i =>
-             !List.mem(used_numbers, i, ~equal=Int.equal)
-           );
-
-      add_empty_slide(prefix ++ " " ++ string_of_int(new_number));
+      /* find_exn cannot fail: there is a candidate for every positive int. */
+      Sequence.unfold(~init=1, ~f=i =>
+        Some((prefix ++ " " ++ string_of_int(i), i + 1))
+      )
+      |> Sequence.find_exn(~f=is_free)
+      |> add_empty_slide;
     | true =>
-      let new_name =
-        prompt_slide_name(
-          ~existing_scratchpads=
-            model.scratchpads
-            |> Sequence.of_list
-            |> Sequence.map(~f=(s: Scratchpad.t) => s.name),
-          "New Slide Name",
-        );
-      switch (new_name) {
+      switch (prompt_slide_name(~is_free, "New Slide Name")) {
       | None => model // Prompt cancelled so no new scratchpad created
       | Some(name) => add_empty_slide(name)
-      };
+      }
     };
   };
 
@@ -905,7 +884,7 @@ module Update = {
       let* current = i |> Updated.return(~historic=false);
       Persist.hydrate_current(
         ~settings=settings.core,
-        is_documentation ? "doc" : "scratch",
+        key_prefix(~is_documentation),
         {
           ...model,
           current,
@@ -935,11 +914,13 @@ module Update = {
       let current = List.nth_exn(model.scratchpads, model.current);
       let new_name =
         prompt_slide_name(
-          ~existing_scratchpads=
-            model.scratchpads
-            |> Sequence.of_list
-            |> Sequence.filteri(~f=(idx, _) => idx != model.current)
-            |> Sequence.map(~f=(s: Scratchpad.t) => s.name),
+          ~is_free=
+            Persist.keys_are_free(
+              key_prefix(~is_documentation),
+              ~names=
+                Model.scratchpad_names(model)
+                |> List.filteri(~f=(i, _) => i != model.current),
+            ),
           current.name,
         );
 
@@ -984,7 +965,7 @@ module Update = {
               )
             : Persist.hydrate_current(
                 ~settings=settings.core,
-                is_documentation ? "doc" : "scratch",
+                key_prefix(~is_documentation),
                 {
                   scratchpads: new_sp,
                   current: max(model.current - 1, 0),

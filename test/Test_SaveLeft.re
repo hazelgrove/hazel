@@ -560,6 +560,107 @@ let share_link_keeps_the_text_at_its_conversation_key =
     );
   });
 
+/* Answers the browser's prompts in turn. */
+let answering = (answers: list(string), f) => {
+  let left = ref(answers);
+  let prompt = (_, _) =>
+    switch (left^) {
+    | [] => fail("asked once more than expected")
+    | [answer, ...rest] =>
+      left := rest;
+      Js_of_ocaml.Js.some(Js_of_ocaml.Js.string(answer));
+    };
+  FakePage.with_props(
+    FakePage.window,
+    [
+      (
+        "prompt",
+        Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.wrap_callback(prompt)),
+      ),
+    ],
+    f,
+  );
+};
+
+/* A new name must not only differ from the others: the slide list, and each
+   conversation, is stored under a key that a slide could be called. */
+let slide_names_keep_the_keys_apart =
+  with_clean_store(() => {
+    let rename: Page.Update.t = Editors(Scratch(RenameSlide));
+    let add: Page.Update.t = Editors(Scratch(AddSlide));
+    let m = run_all(open_in(Scratch), [add]);
+    let m =
+      answering(["_meta", "Scratchpad 1:agent", "Mine"], () =>
+        run(m, rename)
+      );
+    Page.Store.save(m.current);
+    check(
+      list(string),
+      "the names asked for again, and all slides after a reload",
+      ["Scratchpad 1", "Mine"],
+      ScratchMode.Model.scratchpad_names(scratchpads(History.Model.load())),
+    );
+    /* A name given by number is new in the same way. */
+    let m = answering(["Scratchpad 2:agent"], () => run(m, rename));
+    check(
+      list(string),
+      "the number whose conversation has a slide's key is passed over",
+      ["Scratchpad 1", "Scratchpad 2:agent", "Scratchpad 3"],
+      ScratchMode.Model.scratchpad_names(scratchpads(run(m, add))),
+    );
+  });
+
+/* As while the model speaks. */
+let busy = (m: History.Model.t): History.Model.t => {
+  let agent = conversation(m);
+  let { scratchpads, current }: ScratchMode.Model.t = scratchpads(m);
+  let on_screen = List.nth_exn(scratchpads, current);
+  let on_screen =
+    switch (on_screen.kind) {
+    | Code({ editor, _ }) => {
+        ...on_screen,
+        kind:
+          Code({
+            editor,
+            agent: {
+              ...agent,
+              awaiting_response: Some(agent.chat_system.current),
+            },
+          }),
+      }
+    | Drv(_) => on_screen
+    };
+  {
+    ...m,
+    current: {
+      ...m.current,
+      editors:
+        Scratch({
+          current,
+          scratchpads: Util.ListUtil.put_nth(current, on_screen, scratchpads),
+        }),
+    },
+  };
+};
+
+/* While a conversation goes on, autosave stores it only every 10 s; leaving
+   the slide, after which autosave no longer sees it, stores all of it. */
+let leaving_a_busy_conversation =
+  with_clean_store(() => {
+    let stored = () =>
+      HazelDB.kv_get(
+        ScratchMode.Persist.agent_key("scratch", "Scratchpad 1"),
+      )
+      |> Option.exists(~f=marked);
+    let m = open_in(Scratch) |> busy;
+    Page.Store.save(m.current);
+    let m = say(m);
+    Page.Store.save(~autosave=true, m.current);
+    check(bool, "left to a later autosave", false, stored());
+    let _: History.Model.t = run(m, Editors(Scratch(AddSlide)));
+    check(bool, "stored on leaving", true, stored());
+  });
+
 let mode_menu_value = (m: History.Model.t): option(string) => {
   let menu =
     Editors.View.top_bar(
@@ -700,6 +801,11 @@ let tests = (
       "a share link keeps the text at its conversation's key",
       share_link_keeps_the_text_at_its_conversation_key,
     ),
+    quick(
+      "slide names keep the store's keys apart",
+      slide_names_keep_the_keys_apart,
+    ),
+    quick("leaving a busy conversation", leaving_a_busy_conversation),
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
   ],
 );
