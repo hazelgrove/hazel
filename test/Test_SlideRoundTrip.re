@@ -1,43 +1,128 @@
 open Web;
 open Haz3lcore;
 
-/* Observe the live zipper, including its projectors and refractors. Text
-   alone would miss falling back to parsing the backup and losing their ids.
-   The chat must still belong to this slide. The result view is a per-cell setting. Calculated results are transient. */
-let observe = (slide: Slide.t) =>
-  switch (slide.dormant, slide.kind) {
-  | (false, Code({ editor, agent })) => (
-      agent.chat_system.current,
-      CellEditor.Model.to_string(editor),
-      Zipper.sexp_of_t(editor.editor.editor.state.zipper),
-      switch (editor.result.display) {
-      | Stepper(_) => true
-      | Evaluation(_) => false
-      },
-    )
-  | (false, Drv(_))
-  | (true, Code(_) | Drv(_)) => Alcotest.fail("expected an open code slide")
+type contents =
+  | Program({
+      source: string,
+      stepper: bool,
+      reply: option(string),
+    })
+  | Derivation({setup: string})
+  /* A slide of Documentation that was never opened. */
+  | BuiltIn({derivation: bool});
+
+type sample = {
+  folder: int,
+  contents,
+};
+
+let is_built_in = sample =>
+  switch (sample.contents) {
+  | BuiltIn(_) => true
+  | Program(_)
+  | Derivation(_) => false
   };
 
-let make_slide = (i, (source, stepper, n)) => {
-  let name = "Group " ++ Int.to_string(n) ++ " / " ++ Int.to_string(i);
-  let cell =
-    PersistentZipper.parse_text(~source=name, ~root=Exp, source)
-    |> Option.value_exn
-    |> Editor.Model.mk(~root=Exp)
-    |> CellEditor.Model.mk;
-  let editor =
-    stepper
-      ? {
-        ...cell,
-        result: {
-          ...cell.result,
-          display: Stepper(StepperView.Model.init),
+/* Observe the live zippers, including their projectors and refractors. Text
+   alone would miss falling back to parsing the backup and losing their ids.
+   The conversation must still belong to this slide. The result view is a
+   per-cell setting. Calculated results are transient. A built-in slide is
+   parsed whenever it is opened, so only its text stays the same. */
+let observe = (~built_in, slide: Slide.t): Sexplib.Sexp.t =>
+  switch (slide.dormant, slide.kind) {
+  | (true, Code(_) | Drv(_)) => Alcotest.fail("expected an open slide")
+  | (false, Code({ editor, agent: _ })) when built_in =>
+    Atom(CellEditor.Model.to_string(editor))
+  | (false, Code({ editor, agent })) =>
+    List([
+      Agent.Persistent.(sexp_of_t(persist(agent))),
+      Atom(CellEditor.Model.to_string(editor)),
+      Zipper.sexp_of_t(editor.editor.editor.state.zipper),
+      Atom(
+        switch (editor.result.display) {
+        | Stepper(_) => "stepper"
+        | Evaluation(_) => "evaluation"
         },
-      }
-      : cell;
-  Slide.mk_code(~name, ~editor, ());
+      ),
+    ])
+  | (false, Drv(m)) =>
+    let cell = (editor: Editor.t) => {
+      let zipper = editor.state.zipper;
+      built_in
+        ? Sexplib.Sexp.Atom(MarkerParse.to_text(zipper))
+        : Zipper.sexp_of_t(zipper);
+    };
+    DerivationExercise.(sexp_of_p(Fn.id, map(m.editors, cell)));
+  };
+
+let parse = (~source, ~root, text) =>
+  PersistentZipper.parse_text(~source, ~root, text) |> Option.value_exn;
+
+let make_slide = (~settings, i, { folder, contents }): Slide.t => {
+  let name = "Group " ++ Int.to_string(folder) ++ " / " ++ Int.to_string(i);
+  switch (contents) {
+  | Program({ source, stepper, reply }) =>
+    let cell =
+      parse(~source=name, ~root=Exp, source)
+      |> Editor.Model.mk(~root=Exp)
+      |> CellEditor.Model.mk;
+    let editor =
+      stepper
+        ? {
+          ...cell,
+          result: {
+            ...cell.result,
+            display: Stepper(StepperView.Model.init),
+          },
+        }
+        : cell;
+    let agent = Agent.Utils.init();
+    let agent =
+      Option.fold(reply, ~init=agent, ~f=(agent, text) =>
+        Agent.Utils.append_message(
+          ~chat_id=agent.chat_system.current,
+          Message.Utils.mk_agent_message(text, None),
+          agent,
+        )
+      );
+    Slide.mk_code(~name, ~editor, ~agent, ());
+  | Derivation({ setup }) =>
+    let root = DerivationExercise.root_of_pos(Setup);
+    Slide.mk_drv(
+      ~settings,
+      name,
+      {
+        ...DerivationExercise.blank_spec(~title=name, ~module_name=name),
+        setup: parse(~source=name, ~root, setup),
+      },
+    );
+  | BuiltIn({ derivation }) =>
+    let names =
+      derivation
+        ? Init.documentation_drv_slide_names()
+        : List.map(Init.documentation_slides, ~f=fst);
+    Slide.dormant_code(List.nth_exn(names, i));
+  };
 };
+
+/* What opening the slide should show. */
+let expected = (~settings, sample, slide: Slide.t): Slide.t =>
+  switch (sample.contents) {
+  | Program(_)
+  | Derivation(_) => slide
+  | BuiltIn({ derivation: true }) =>
+    Init.find_documentation_drv_spec(slide.name)
+    |> Option.value_exn
+    |> Slide.mk_drv(~settings, slide.name)
+  | BuiltIn({ derivation: false }) =>
+    Slide.mk_code(
+      ~name=slide.name,
+      ~editor=
+        Init.default_documentation_slide_name(slide.name)
+        |> CellEditor.Model.unpersist,
+      (),
+    )
+  };
 
 let round_trip = (((documentation, line_numbers, index), (first, rest))) => {
   let settings = {
@@ -45,7 +130,8 @@ let round_trip = (((documentation, line_numbers, index), (first, rest))) => {
     line_numbers,
   };
   let prefix = documentation ? "doc" : "scratch";
-  let slides = List.mapi([first, ...rest], ~f=make_slide);
+  let samples = [first, ...rest];
+  let slides = List.mapi(samples, ~f=make_slide(~settings=settings.core));
   let current = index mod List.length(slides);
   let deck: SlideDeck.t = {
     current,
@@ -65,7 +151,8 @@ let round_trip = (((documentation, line_numbers, index), (first, rest))) => {
       explain_this: ExplainThisModel.init,
     });
   };
-  /* Each slide has been on screen and saved, the selected one last. */
+  /* Each slide has been on screen and saved, the selected one last. Saving
+     passes over the built-in ones, which were not opened. */
   List.iteri(slides, ~f=(i, _) =>
     if (i != current) {
       save(i);
@@ -84,8 +171,8 @@ let round_trip = (((documentation, line_numbers, index), (first, rest))) => {
       )
     );
     List.iteri(
-      slides,
-      ~f=(i, expected) => {
+      List.zip_exn(samples, slides),
+      ~f=(i, (sample, slide)) => {
         let opened =
           SlideStore.hydrate_current(
             ~settings=settings.core,
@@ -95,9 +182,13 @@ let round_trip = (((documentation, line_numbers, index), (first, rest))) => {
               current: i,
             },
           );
-        let actual = SlideDeck.current(opened);
-        if (!Poly.equal(observe(expected), observe(actual))) {
-          QCheck.Test.fail_report("changed slide " ++ expected.name);
+        let observe = observe(~built_in=is_built_in(sample));
+        if (!
+              Sexplib.Sexp.equal(
+                observe(expected(~settings=settings.core, sample, slide)),
+                observe(SlideDeck.current(opened)),
+              )) {
+          QCheck.Test.fail_report("changed slide " ++ slide.name);
         };
       },
     );
@@ -129,20 +220,66 @@ let round_trip = (((documentation, line_numbers, index), (first, rest))) => {
   true;
 };
 
+let sample = {
+  open QCheck.Gen;
+  let source = QCheck.gen(QCheck_Util.arb_editor_source(3));
+  let program =
+    map3(
+      (source, stepper, reply) =>
+        Program({
+          source,
+          stepper,
+          reply,
+        }),
+      source,
+      bool,
+      option(string_small_of(printable)),
+    );
+  let derivation = map(setup => Derivation({ setup: setup }), source);
+  let built_in =
+    map(derivation => BuiltIn({ derivation: derivation }), bool);
+  map2(
+    (folder, contents) =>
+      {
+        folder,
+        contents,
+      },
+    int_bound(9),
+    oneof_weighted([(3, program), (1, derivation), (1, built_in)]),
+  );
+};
+
+let print = ({ folder, contents }) =>
+  Printf.sprintf(
+    "in group %d: %s",
+    folder,
+    switch (contents) {
+    | Program({ source, stepper, reply }) =>
+      Printf.sprintf(
+        "program (stepper: %b, reply: %S)\n%s",
+        stepper,
+        Option.value(reply, ~default=""),
+        source,
+      )
+    | Derivation({ setup }) => "derivation\n" ++ setup
+    | BuiltIn({ derivation }) =>
+      Printf.sprintf("unopened (derivation: %b)", derivation)
+    },
+  );
+
 /* Keep the deck nonempty even when the list shrinks to nothing. */
-let program =
-  QCheck.(triple(QCheck_Util.arb_editor_source(3), bool, int_bound(9)));
+let slide = QCheck.make(~print, sample);
 
 let tests = (
   "SlideRoundTrip",
   QuickAndSlow.law(
     ~quick=3,
     ~count=80,
-    "save, reload and transfer a deck without changing its programs or settings",
+    "save, reload and transfer a deck without changing its slides or settings",
     QCheck.(
       pair(
         triple(bool, bool, int_bound(5)),
-        pair(program, list_size(Gen.int_bound(2), program)),
+        pair(slide, list_size(Gen.int_bound(2), slide)),
       )
     ),
     sample => {
