@@ -424,6 +424,7 @@ and uexp_to_info_map =
     let probe_targets =
       SubexpProbeTargets.add_self(
         ~is_probed=Id.Map.mem(probe_ids, self_id),
+        ~captures=() => List.map(VarMap.to_list(co_ctx), ~f=fst),
         self_id,
         probe_targets,
       );
@@ -3388,6 +3389,8 @@ and upat_to_info_map =
     let probe_targets =
       SubexpProbeTargets.add_self(
         ~is_probed=Id.Map.mem(probe_ids, self_id),
+        /* its own variables, which its elaboration shows */
+        ~captures=() => [],
         self_id,
         probe_targets,
       );

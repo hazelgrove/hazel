@@ -671,6 +671,7 @@ module ProbesInLabels = {
               info.probe_targets,
               SubexpProbeTargets.add_self(
                 ~is_probed=true,
+                ~captures=() => [],
                 x_id,
                 SubexpProbeTargets.empty,
               ),

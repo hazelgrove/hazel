@@ -2928,6 +2928,31 @@ let test_explicit_probe_captured_bindings_stay_fresh = () => {
     /* Only the module is the probe target, whatever other forms exist. */
     | _ => false,
   );
+  /* Editing only which variables the module mentions, `M` here, leaves the
+     elaborated program as it was. */
+  let exp =
+    parse_exp(
+      {|module M = { let a = true; type T = String } in
+module N = { let a = (let x : M.T = "t" in ["s"]) } in (N.a, 1)|},
+    );
+  let probes = {
+    all: false,
+    own: [
+      first_id(
+        fun
+        /* N's, which has the one member */
+        | Module([_]) => true
+        | _ => false,
+        exp,
+      ),
+    ],
+  };
+  check_samples(
+    ~probes_before=probes,
+    ~probes_after=probes,
+    exp,
+    replace_annotation(~from="M.T", ~to_="String", exp),
+  );
   /* An unshadowed recursive function with an explicit probe still reuses on an
      unrelated edit (its `co_ctx` still names `f`, which is not in `reuse_map`). */
   let rec_exp =
