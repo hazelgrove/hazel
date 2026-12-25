@@ -292,30 +292,6 @@ and kind_of_judged = (scope, ctx, ty): TypKind.t => {
    by a `?` (Typ.ill_kinded). Just `?` if [ty] names no type function. [ty]
    is judged. */
 and at_unknown_args = (scope, ctx: Ctx.t, ty: Typ.t): Typ.t => {
-  let rec callee = (ty: Typ.t): Typ.t =>
-    switch (ty.term) {
-    | Parens(ty)
-    | Projector(_, ty)
-    | TypParamAp(ty, _) => callee(ty)
-    | Atom(_)
-    | Unknown(_)
-    | DrvQuoteTy(_)
-    | Var(_)
-    | List(_)
-    | Arrow(_)
-    | TypAbs(_)
-    | TypTuple(_)
-    | Sum(_)
-    | Prod(_)
-    | Deferral
-    | Label(_)
-    | Rec(_)
-    | Poly(_)
-    | ProofOf(_)
-    | ProdProjection(_)
-    | ProdExtension(_)
-    | Sig(_) => ty
-    };
   let rec apply = (ty: Typ.t, kind: TypKind.t): Typ.t =>
     switch (kind) {
     | Arrow(params, result) =>
@@ -330,7 +306,7 @@ and at_unknown_args = (scope, ctx: Ctx.t, ty: Typ.t): Typ.t => {
     | Type
     | Unknown => ty
     };
-  let fn = callee(ty);
+  let fn = Typ.callee(ty);
   switch (kind_of_judged(scope, ctx, fn)) {
   | Arrow(_) as kind => Typ.ill_kinded(apply(fn, kind))
   | Type

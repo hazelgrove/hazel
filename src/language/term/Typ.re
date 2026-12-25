@@ -2073,27 +2073,16 @@ let show_vars_in =
   ty => show(apply_written_abs(ty));
 };
 
-/* Keep argument groups intact: R(a, b)(c) has two beta steps. */
-type recursive_spine = {
-  head: t,
-  binder: TPat.t,
-  body: t,
-  args: list(t),
-};
-
-let recursive_spine = (ty: t) => {
+/* What a type application is of, under all its arguments, and these, the first
+   given first: `T` and `[(a, b), c]` for `T(a, b)(c)`. Argument groups stay
+   whole, as each is a beta step of its own. A type that is no application is its
+   own head. Parentheses and folds around a callee are looked through. */
+let head_and_args = (ty: t): (t, list(t)) => {
   let rec go = (ty, args) =>
     switch (term_of(ty)) {
-    /* Deferred slots make a type function, not a family instance. */
-    | TypParamAp(_, arg) when TypDeferral.has_deferral(arg) => None
     | TypParamAp(fn, arg) => go(fn, [arg, ...args])
-    | Rec(binder, body) =>
-      Some({
-        head: ty,
-        binder,
-        body,
-        args,
-      })
+    | Parens(ty)
+    | Projector(_, ty) => go(ty, args)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -2104,17 +2093,41 @@ let recursive_spine = (ty: t) => {
     | Prod(_)
     | Deferral
     | Label(_)
-    | Parens(_)
-    | Projector(_)
+    | Rec(_)
     | Poly(_)
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
     | TypAbs(_)
     | TypTuple(_)
-    | Sig(_) => None
+    | Sig(_) => (ty, args)
     };
   go(ty, []);
+};
+let callee = (ty: t): t => fst(head_and_args(ty));
+
+/* A recursive type, or a recursive family at arguments. */
+type recursive_spine = {
+  head: t,
+  binder: TPat.t,
+  body: t,
+  args: list(t),
+};
+
+let recursive_spine = (ty: t): option(recursive_spine) => {
+  let (head, args) = head_and_args(ty);
+  switch (term_of(head)) {
+  /* Deferred slots make a type function, not a family instance. */
+  | Rec(binder, body) when !List.exists(args, ~f=TypDeferral.has_deferral) =>
+    Some({
+      head,
+      binder,
+      body,
+      args,
+    })
+  /* Only a recursive type is one, applied or not. */
+  | _ => None
+  };
 };
 
 let recursive_head = ty => Option.map(recursive_spine(ty), ~f=s => s.head);
@@ -2223,32 +2236,6 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   | Ap(_) => None
   };
 };
-
-/* The callee under the applications of a weak head normal form. */
-let rec callee = ty =>
-  switch (term_of(ty)) {
-  | TypParamAp(fn, _) => callee(fn)
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | List(_)
-  | Arrow(_)
-  | Sum(_)
-  | Prod(_)
-  | Deferral
-  | Label(_)
-  | Parens(_)
-  | Projector(_)
-  | Rec(_)
-  | Poly(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | TypAbs(_)
-  | TypTuple(_)
-  | Sig(_) => ty
-  };
 
 /* The normal forms [normalize] has found, by the type object: what a name
    stands for is one object, and so is an argument wherever it was put. Each is
