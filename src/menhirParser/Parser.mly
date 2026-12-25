@@ -43,8 +43,6 @@ let sumterm_of_typ (t : typ) : sumterm =
 let led_by_plus t =
   match sumterm_of_typ t with
   | BadEntry (SumTyp _ as sum) -> sum
-  (* The empty sum by name, which the editor takes for the whole. *)
-  | BadEntry VoidType -> give_up ()
   (* Only a bare inner sum has entries to give; anything else is one entry. *)
   | entry -> SumTyp [entry]
 
@@ -283,13 +281,11 @@ let entries es =
   es
 
 (* An expression as a module's member. The editor reads a member that starts
-   with `let`, `type` or `module` as a definition, `in` or not, and ends one at
-   a bare `:`. *)
+   with `let`, `type` or `module` as a definition, `in` or not. *)
 let mod_exp e =
   match e with
-  | Let (_, _, _) | TyAlias (_, _, _) | ModuleExp (_, _, _) | Asc (_, _) ->
-      give_up ()
-  | ParenExp _ | Atom _ | Var _ | LivelitName _ | Constructor (_, _)
+  | Let (_, _, _) | TyAlias (_, _, _) | ModuleExp (_, _, _) -> give_up ()
+  | Asc (_, _) | ParenExp _ | Atom _ | Var _ | LivelitName _ | Constructor (_, _)
   | ListExp _ | TupleExp _ | BinExp (_, _, _) | UnOp (_, _)
   | Theorem (_, _, _) | ProofObject _ | Fun (_, _, _) | ForallExp (_, _)
   | CaseExp (_, _) | Label _ | ExplicitNonlabel | TupLabel (_, _) | Dot (_, _)
@@ -588,6 +584,7 @@ expIdent:
 
 label:
     | l = IDENT { LabelName l }
+    | l = CONSTRUCTOR_IDENT { LabelName l }
     | l = QUOTED_LABEL { LabelName l }
     | WILD { NonLabel }
     | QUESTION { LabelHole }

@@ -17,25 +17,27 @@ let print_core = (exp: Exp.t): string =>
 
 /* Replace the i-th whitespace run according to choices[i mod len]:
    0 → single space, 1 → double space, 2 → newline, 3 → newline+indent,
-   4 → space, newline, space. String literals are left untouched
-   (double-quote tracking with backslash escapes). */
+   4 → space, newline, space. String literals and quoted labels are left
+   untouched (tracking the open quote, with backslash escapes). */
 let fuzz_whitespace = (choices: array(int), s: string): string => {
   let buf = Core.Buffer.create(String.length(s) + 32);
   let n = String.length(s);
   let n_choices = Array.length(choices);
-  let rec go = (i: int, run_idx: int, in_string: bool) =>
+  let is_quote = c => Char.equal(c, '"') || Char.equal(c, '`');
+  let rec go = (i: int, run_idx: int, quote: option(char)) =>
     if (i >= n) {
       ();
     } else {
       let c = s.[i];
-      if (in_string) {
+      if (Option.is_some(quote)) {
         Core.Buffer.add_char(buf, c);
         switch (c) {
         | '\\' when i + 1 < n =>
           Core.Buffer.add_char(buf, s.[i + 1]);
-          go(i + 2, run_idx, true);
-        | '"' => go(i + 1, run_idx, false)
-        | _ => go(i + 1, run_idx, true)
+          go(i + 2, run_idx, quote);
+        | c when Option.equal(Char.equal, quote, Some(c)) =>
+          go(i + 1, run_idx, None)
+        | _ => go(i + 1, run_idx, quote)
         };
       } else if (Char.equal(c, ' ')
                  || Char.equal(c, '\n')
@@ -59,13 +61,13 @@ let fuzz_whitespace = (choices: array(int), s: string): string => {
           | _ => " \n "
           };
         Core.Buffer.add_string(buf, replacement);
-        go(j^, run_idx + 1, false);
+        go(j^, run_idx + 1, None);
       } else {
         Core.Buffer.add_char(buf, c);
-        go(i + 1, run_idx, Char.equal(c, '"'));
+        go(i + 1, run_idx, is_quote(c) ? Some(c) : None);
       };
     };
-  go(0, 0, false);
+  go(0, 0, None);
   Core.Buffer.contents(buf);
 };
 
