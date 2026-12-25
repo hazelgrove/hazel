@@ -20,6 +20,7 @@ type t = {
      Only the editor's owner can, which knows what surrounds its program. */
   [@opaque] [@sexp.opaque] [@yojson.opaque]
   catch_up: option(Zipper.t => t),
+  outdated: bool /* See CachedStatics.rei */
 };
 
 let empty: t = {
@@ -39,6 +40,7 @@ let empty: t = {
   probe_ids: Id.Map.empty,
   probe_all: false,
   catch_up: None,
+  outdated: false,
 };
 
 /* Statics for the text of [z]: [s] itself unless an edit has outrun it */
@@ -154,6 +156,7 @@ let init_from_term =
     probe_ids,
     probe_all: settings.probe_all,
     catch_up: None,
+    outdated: false,
   };
 };
 

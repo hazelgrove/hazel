@@ -828,12 +828,14 @@ let check_incremental_against_fresh_after_edit =
         EvalInfo.of_info_map(
           ~probe_all=CoreSettings.on.probe_all,
           ~targets=Id.Map.empty,
+          ~pinned=None,
           info_map_orig,
         );
       let info_slice_edit =
         EvalInfo.of_info_map(
           ~probe_all=CoreSettings.on.probe_all,
           ~targets=Id.Map.empty,
+          ~pinned=None,
           info_map_edit,
         );
       /* Baseline run (no prev) of the original — its incr_eval becomes
@@ -969,6 +971,192 @@ let incremental_recursive_lets_tests =
     )
   );
 
+/* Runs in a row, each with the cache of the run before it, against runs from
+   scratch: the samples are the same, the run's word for the pinned call
+   included (Sample.mk_pinned). Before each run one thing changes. The pin stays
+   over an edit, also over one that takes its call away. */
+type pin_step =
+  | Pin(int)
+  | Unpin
+  | Bump_literal(int)
+  /* One of the pinned calls typed anew, which is another one. Not where all is
+     probed: a result kept from before has its samples in the call as it was. */
+  | Retype_call(int);
+
+/* with calls inside definitions, which a cached definition can hide */
+let pin_templates =
+  recursive_templates
+  @ [
+    (
+      "a call beneath another",
+      "let h = fun z -> z * {a} in let f = fun x -> h(x) + {b} in let r = f({c}) in let s = h({b}) in r + s",
+    ),
+    (
+      "a call in a library function's",
+      "let k = {b} in let d = fun x -> x * {a} in let r = map([1, {c}], fun n -> 1 + d(n)) in (k, r)",
+    ),
+    (
+      "a call that is made or not",
+      "let k = {a} in let f = fun x -> x + {b} in let r = if k == 2 then f({c}) else 0 in let s = f(1) in r + s",
+    ),
+  ];
+
+let retype = (id: Id.t, exp: Exp.t): Exp.t => {
+  let f_exp = (continue, e: Exp.t): Exp.t =>
+    continue(Id.equal(Exp.rep_id(e), id) ? Exp.fresh(e.term) : e);
+  TermBase.Exp.map_term(~f_exp, exp);
+};
+
+/* Every expression that the user wrote; elaboration makes others, with ids that
+   are new each time, as for the tuple that closes a module. */
+let targets_of = (exp: Exp.t): Sample.targets => {
+  let targets = ref(Sample.no_targets);
+  let f_exp = (continue, e: Exp.t): Exp.t => {
+    targets :=
+      Id.Map.set(
+        targets^,
+        ~key=Exp.rep_id(e),
+        ~data=Sample.empty_capture_spec,
+      );
+    continue(e);
+  };
+  ignore(TermBase.Exp.map_term(~f_exp, exp));
+  targets^;
+};
+
+let check_runs_with_pins =
+    (~probe_all: bool, exp: Exp.t, steps: list(pin_step)): unit => {
+  let run = (~prev=?, ~probe_all, ~pinned, exp, (info_map, elab)) => {
+    let targets = probe_all ? targets_of(exp) : Sample.no_targets;
+    let eval_info =
+      EvalInfo.of_info_map(~probe_all, ~targets, ~pinned, info_map);
+    switch (eval_limited(~prev?, ~eval_info, ~step_limit=10000, elab)) {
+    | LimitedCompleted((_, state)) => Some(state)
+    | StepLimitExceeded => None
+    };
+  };
+  let calls_of = (exp, program) =>
+    run(~probe_all=true, ~pinned=None, exp, program)
+    |> Option.value_map(~default=[], ~f=state =>
+         Id.Map.data(EvaluatorState.get_probes(state))
+         |> List.concat
+         |> List.filter_map(~f=Sample.call_of)
+         |> List.map(~f=CallStack.ids_of_stack)
+       );
+  let samples = state =>
+    EvaluatorState.get_probes(state)
+    |> Id.Map.to_alist
+    |> List.map(~f=((id, samples)) =>
+         (
+           Id.show(id),
+           List.map(samples, ~f=(s: Sample.t) =>
+             Printf.sprintf(
+               "%s %s in %s",
+               Sample.show_origin(s.origin),
+               QCheck_Util.show_core_exp(s.value),
+               List.map(CallStack.ids_of_stack(s.call_stack), ~f=Id.show)
+               |> String.concat(~sep=" "),
+             )
+           ),
+         )
+       );
+  let nth = (l, n) => List.nth(l, n mod max(1, List.length(l)));
+  let rec go = (~prev=?, ~pinned, exp, steps) =>
+    switch (steps) {
+    | [] => ()
+    | [step, ...steps] =>
+      let (exp, pinned) =
+        switch (step) {
+        | Pin(n) => (exp, nth(calls_of(exp, statics_and_elab(exp)), n))
+        | Unpin => (exp, None)
+        | Bump_literal(n) =>
+          let (target, value) =
+            Option.value_exn(nth(collect_int_lits(exp), n));
+          let to_ = Bigint.(value + of_int(1));
+          (replace_int_lit_by_id(~target, ~to_, exp), pinned);
+        | Retype_call(n) =>
+          let call = nth(Option.value(pinned, ~default=[]), n);
+          (
+            Option.fold(call, ~init=exp, ~f=(exp, id) => retype(id, exp)),
+            pinned,
+          );
+        };
+      let program = statics_and_elab(exp);
+      switch (
+        run(~probe_all, ~pinned, exp, program),
+        run(~prev?, ~probe_all, ~pinned, exp, program),
+      ) {
+      | (Some(fresh), Some(incremental)) =>
+        check(
+          list(pair(string, list(string))),
+          "the samples of a run from scratch",
+          samples(fresh),
+          samples(incremental),
+        );
+        go(~prev=incremental.incr_eval, ~pinned, exp, steps);
+      /* an edit can make a recursion endless */
+      | (None, _)
+      | (_, None) => ()
+      };
+    };
+  go(~pinned=None, exp, steps);
+};
+
+let incremental_matches_fresh_under_a_pin = {
+  open QCheck.Gen;
+  let index = int_range(0, 999);
+  let pin = map(n => Pin(n), index);
+  let step = (~probe_all) =>
+    oneof([
+      pin,
+      return(Unpin),
+      map(n => Bump_literal(n), index),
+      map(n => probe_all ? Bump_literal(n) : Retype_call(n), index),
+    ]);
+  let literal = int_range(1, 3);
+  let program =
+    map(
+      (((_, template), (a, b, c))) => fill(template, a, b, c),
+      pair(oneof_list(pin_templates), triple(literal, literal, literal)),
+    );
+  let show_step =
+    fun
+    | Pin(n) => Printf.sprintf("pin call %d", n)
+    | Unpin => "unpin"
+    | Bump_literal(n) => Printf.sprintf("bump literal %d", n)
+    | Retype_call(n) => Printf.sprintf("type pinned call %d anew", n);
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=500,
+    "Incremental eval has the samples of fresh eval, whatever is pinned",
+    QCheck.make(
+      ~print=
+        ((src, probe_all, steps)) =>
+          Printf.sprintf(
+            "%s\n%s: %s",
+            src,
+            probe_all ? "all probed" : "no probes",
+            String.concat(~sep="; ", List.map(steps, ~f=show_step)),
+          ),
+      ~shrink=QCheck.Shrink.(triple(nil, nil, list)),
+      bind(bool, probe_all =>
+        triple(
+          program,
+          return(probe_all),
+          map(
+            ((first, rest)) => [Unpin, first, ...rest],
+            pair(pin, list_size(int_range(1, 4), step(~probe_all))),
+          ),
+        )
+      ),
+    ),
+    ((src, probe_all, steps)) => {
+      check_runs_with_pins(~probe_all, parse_exp(src), steps);
+      true;
+    },
+  );
+};
+
 /* #2457: the edit is to `4`, and the program gets stuck on `let true = A`.
    The residual keeps `x`'s binding, which reuse must not lose. */
 let incremental_literal_edit_stuck_result_test =
@@ -1080,6 +1268,7 @@ let yielding_streaming_outbox_test =
         EvalInfo.of_info_map(
           ~probe_all=CoreSettings.on.probe_all,
           ~targets=Id.Map.empty,
+          ~pinned=None,
           info_map,
         );
       let evaluation =
@@ -1143,6 +1332,7 @@ let yielding_streaming_current_state_test =
         EvalInfo.of_info_map(
           ~probe_all=CoreSettings.on.probe_all,
           ~targets=Id.Map.empty,
+          ~pinned=None,
           info_map,
         );
       let evaluation =
@@ -1258,6 +1448,7 @@ let yielding_streaming_current_id_invalid_race_test =
         EvalInfo.of_info_map(
           ~probe_all=false,
           ~targets=Id.Map.empty,
+          ~pinned=None,
           info_map,
         );
       let evaluation =
@@ -1316,5 +1507,6 @@ let tests = (
       }
     }),
   ]
-  @ incremental_recursive_lets_tests,
+  @ incremental_recursive_lets_tests
+  @ incremental_matches_fresh_under_a_pin,
 );

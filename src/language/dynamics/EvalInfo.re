@@ -1,18 +1,34 @@
 open Util;
 
+/* With the pinned call and its distinct ids present in the program, so
+ * replacing an inner call site with a fresh id invalidates both its enclosing
+ * definition and any outer cached call (e.g. an inline lambda in `map`). */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type pin_witness = {
+  pinned: list(Id.t),
+  present: list(Id.t),
+};
+
+let equal_pin_witness = (a: pin_witness, b: pin_witness): bool =>
+  List.equal(Id.equal, a.pinned, b.pinned)
+  && List.equal(Id.equal, a.present, b.present);
+
 /* Witness for incremental-eval cache invalidation when probing changes.
  * `ProbeAll` means every probeable subexpression is targeted (settings.probe_all). */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type probe_targets =
-  | ProbeAll
-  | ProbeTargets(SubexpProbeTargets.t);
+  | ProbeAll(option(pin_witness))
+  | ProbeTargets(SubexpProbeTargets.t, option(pin_witness));
 
 let equal_probe_targets = (a: probe_targets, b: probe_targets): bool =>
   switch (a, b) {
-  | (ProbeAll, ProbeAll) => true
-  | (ProbeTargets(a), ProbeTargets(b)) => SubexpProbeTargets.equal(a, b)
-  | (ProbeAll, ProbeTargets(_))
-  | (ProbeTargets(_), ProbeAll) => false
+  | (ProbeAll(pin_a), ProbeAll(pin_b)) =>
+    Option.equal(equal_pin_witness, pin_a, pin_b)
+  | (ProbeTargets(a, pin_a), ProbeTargets(b, pin_b)) =>
+    SubexpProbeTargets.equal(a, b)
+    && Option.equal(equal_pin_witness, pin_a, pin_b)
+  | (ProbeAll(_), ProbeTargets(_))
+  | (ProbeTargets(_), ProbeAll(_)) => false
   };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -25,12 +41,14 @@ type entry = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   statics: Id.Map.t(entry),
-  targets: Sample.targets /* IDs of expressions/patterns to sample */
+  targets: Sample.targets, /* IDs of expressions/patterns to sample */
+  pinned: option(list(Id.t)) /* A call to look for (Sample.Focus.pinned) */
 };
 
 let empty: t = {
   statics: Id.Map.empty,
   targets: Sample.no_targets,
+  pinned: None,
 };
 
 let find_opt = (id: Id.t, map: t): option(entry) =>
@@ -52,6 +70,42 @@ let of_targets = (targets: Sample.targets): t => {
   ...empty,
   targets,
 };
+
+/* The applications that make up the pinned call, and what they are in:
+ * outermost for the cached call itself, and any inner ones so that replacing
+ * an inner call with a fresh id invalidates its enclosing definition too. */
+let around_pinned =
+    (pinned: option(list(Id.t)), info_map: StaticsBase.Map.t)
+    : (Id.Map.t(unit), option(pin_witness)) =>
+  switch (pinned) {
+  | None => (Id.Map.empty, None)
+  | Some(call) =>
+    let (around, present_rev) =
+      List.fold_left(
+        call, ~init=(Id.Map.empty, []), ~f=((ids, present), id) =>
+        if (List.mem(present, id, ~equal=Id.equal)) {
+          (ids, present);
+        } else {
+          switch (Id.Map.find(info_map, id)) {
+          | None => (ids, present)
+          | Some(info) =>
+            let ids =
+              List.fold_left(
+                [id, ...Info.ancestors_of(info)], ~init=ids, ~f=(ids, id) =>
+                Id.Map.set(ids, ~key=id, ~data=())
+              );
+            (ids, [id, ...present]);
+          };
+        }
+      );
+    (
+      around,
+      Some({
+        pinned: call,
+        present: List.rev(present_rev),
+      }),
+    );
+  };
 
 /* Whether `d` is the term with this id, but for casts around it */
 let rec is_cast_of = (id: Id.t, d: Exp.t): bool =>
@@ -125,28 +179,41 @@ let with_elab_ids = (statics: Id.Map.t(entry)): Id.Map.t(entry) =>
   );
 
 let of_info_map =
-    (~probe_all: bool, ~targets: Sample.targets, info_map: StaticsBase.Map.t)
-    : t => {
-  statics:
-    Id.Map.filter_map(info_map, ~f=info =>
-      switch (info) {
-      | Info.InfoExp({ elab_term, co_ctx, probe_targets, _ }) =>
-        Some({
-          elab_term,
-          co_ctx,
-          probe_targets: probe_all ? ProbeAll : ProbeTargets(probe_targets),
-        })
-      | InfoDrv(_)
-      | InfoPat(_)
-      | InfoTyp(_)
-      | InfoTPat(_)
-      | InfoMod(_)
-      | InfoSig(_)
-      | InfoMPat(_)
-      | InfoLabel(_)
-      | Secondary(_) => None
-      }
+    (
+      ~probe_all: bool,
+      ~targets: Sample.targets,
+      ~pinned: option(list(Id.t)),
+      info_map: StaticsBase.Map.t,
     )
-    |> with_elab_ids,
-  targets,
+    : t => {
+  let (around_pinned, witness) = around_pinned(pinned, info_map);
+  {
+    statics:
+      Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
+        switch (info) {
+        | Info.InfoExp({ elab_term, co_ctx, probe_targets, _ }) =>
+          let pinned_here = Id.Map.mem(around_pinned, id) ? witness : None;
+          Some({
+            elab_term,
+            co_ctx,
+            probe_targets:
+              probe_all
+                ? ProbeAll(pinned_here)
+                : ProbeTargets(probe_targets, pinned_here),
+          });
+        | InfoDrv(_)
+        | InfoPat(_)
+        | InfoTyp(_)
+        | InfoTPat(_)
+        | InfoMod(_)
+        | InfoSig(_)
+        | InfoMPat(_)
+        | InfoLabel(_)
+        | Secondary(_) => None
+        }
+      )
+      |> with_elab_ids,
+    targets,
+    pinned,
+  };
 };

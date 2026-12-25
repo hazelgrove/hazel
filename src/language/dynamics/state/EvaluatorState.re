@@ -48,6 +48,9 @@ and incr_eval = IncrEval.t(t);
 type effect =
   | RecordTest(TestMap.instance_report)
   | RecordStackFrame(option(string), option(DHExp.t), option(Id.t)) /* (fn_name, arg_value, fn_def_id) */
+  /* The argument of a partial application, which is the one written at the
+     call, if this comes to a call (RecordStackFrame) */
+  | RecordPartialArg(DHExp.t)
   /* A pattern was matched against a value during evaluation. Carries the
    * pat and rhs so the incremental evaluator can decide which body-scoped
    * names became dirty, and any probe samples produced by the match. */
@@ -186,11 +189,12 @@ let update =
       eval_info: EvalInfo.t,
       state: t,
       call_stack: CallStack.t,
+      pinned_tail: list(Id.t),
       env: Environment.t(Exp.t),
       init: DHExp.t,
       side_effects: list(effect),
     )
-    : (CallStack.t, t) => {
+    : (CallStack.t, list(Id.t), t) => {
   /* Elide arg value for storage (handles closures, etc.) */
   let elide_arg =
       (env: Environment.t(Exp.t), d: DHExp.t): Sample.Env.elided_value =>
@@ -212,6 +216,23 @@ let update =
     };
   };
 
+  let app_id = DHExp.rep_id(init);
+  /* For the sample of this application, if it has a probe. Only store data for
+   * probe-target app_ids, else app_data balloons for programs with many calls
+   * but no probes on them. */
+  let record_enter = (state, stack, ~frame, arg) =>
+    Id.Map.mem(eval_info.targets, app_id)
+      ? record_event(
+          state,
+          ObsTrace.CallEnter({
+            syntax_id: app_id,
+            frame,
+            arg: elide_arg(env, arg),
+            stack,
+          }),
+        )
+      : state;
+
   /* Increment step count for this evaluation step */
   let state = {
     ...state,
@@ -220,34 +241,51 @@ let update =
 
   List.fold_left(
     ~f=
-      ((call_stack: CallStack.t, state: t), effect: effect) =>
+      (
+        (call_stack: CallStack.t, pinned_tail: list(Id.t), state: t),
+        effect: effect,
+      ) =>
         switch (effect) {
-        | RecordStackFrame(fn_name, arg_opt, fn_def_id) =>
-          let app_id = DHExp.rep_id(init);
+        | RecordStackFrame(fn_name, arg, fn_def_id) =>
           let frame: CallStack.frame = {
             id: app_id,
             name: fn_name,
             fn_def_id,
           };
-          /* Only store data for probe-target app_ids, else app_data balloons
-           * for programs with many calls but no probes on them. */
           let state =
-            switch (arg_opt) {
-            | Some(arg) when Id.Map.mem(eval_info.targets, app_id) =>
-              record_event(
-                state,
-                ObsTrace.CallEnter({
-                  frame,
-                  arg: elide_arg(env, arg),
-                  stack: call_stack,
-                }),
+            Option.fold(arg, ~init=state, ~f=(state, arg) =>
+              record_enter(state, call_stack, ~frame=Some(frame), arg)
+            );
+          /* Match the pinned call outermost-first in O(1) per call so cost
+             does not grow with recursion depth. */
+          let (pinned_tail, state) =
+            switch (pinned_tail) {
+            | [id] when Id.equal(id, app_id) => (
+                [],
+                record_event(
+                  state,
+                  ObsTrace.Minted(
+                    Sample.mk_pinned(
+                      ~step=state.step_count,
+                      ~frame,
+                      call_stack,
+                    ),
+                  ),
+                ),
               )
-            | Some(_)
-            | None => state
+            | [id, ...rest] when Id.equal(id, app_id) => (rest, state)
+            | []
+            | [_, ..._] => ([], state)
             };
-          (CallStack.add_entry(call_stack, frame), state);
+          (CallStack.add_entry(call_stack, frame), pinned_tail, state);
+        | RecordPartialArg(arg) => (
+            call_stack,
+            pinned_tail,
+            record_enter(state, call_stack, ~frame=None, arg),
+          )
         | RecordTest(instance_report) => (
             call_stack,
+            pinned_tail,
             add_test(state, instance_report),
           )
         | RecordPatMatch({ samples: sample_closures, _ }) =>
@@ -275,7 +313,7 @@ let update =
             ...state,
             step_count: state.step_count + 1,
           };
-          (call_stack, state);
+          (call_stack, pinned_tail, state);
         | RecordPrint(value) =>
           /* Print happens in a single step */
           let step = state.step_count;
@@ -290,13 +328,18 @@ let update =
               call_stack,
               Sample.empty_capture_spec,
             );
-          (call_stack, record_event(state, ObsTrace.Minted(sample)));
+          (
+            call_stack,
+            pinned_tail,
+            record_event(state, ObsTrace.Minted(sample)),
+          );
         | RecordTheorem(id, name, env, goal) => (
             call_stack,
+            pinned_tail,
             add_theorem(state, id, name, env, goal),
           )
         },
-    ~init=(call_stack, state),
+    ~init=(call_stack, pinned_tail, state),
     side_effects,
   );
 };

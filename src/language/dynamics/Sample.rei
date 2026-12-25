@@ -29,7 +29,8 @@ module Env: {
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type origin =
   | Probe
-  | Print;
+  | Print
+  | Pin;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = {
   id: int,
@@ -59,6 +60,9 @@ let mk:
     capture_spec
   ) =>
   t;
+/* That a run has made the pinned call, which it says also if no probe looks. Of
+   no line: its id is no probe's. */
+let mk_pinned: (~step: int, ~frame: CallStack.frame, CallStack.t) => t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type sample = t;
 module Map: {
@@ -81,35 +85,22 @@ module Window: {
     (~cursor_idx: int, ~current_offset: int, ~max_samples: int, ~total: int) =>
     int;
 };
-[@deriving (show({ with_path: false }), sexp, yojson, eq)]
-type span_ref = {
-  probe_id: Util.Id.t,
-  stack: CallStack.t,
-  opened: option(int),
-};
-let ref_of_sample: t => span_ref;
-let ref_matches: (span_ref, t) => bool;
+/* What the user chose, and nothing that a run says, which Shown.of_run adds. */
 module Focus: {
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
-  type pending_focus = {
-    probe_id: Util.Id.t,
-    target_stack: CallStack.t,
-  };
-  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
-    call_stack: CallStack.t,
+    /* a call, by the ids of the applications that lead to it, innermost first */
+    calls: list(Util.Id.t),
+    /* where the focus bar stands on that path: -1 is the top level */
     index: int,
-    pinned_stack: option(CallStack.t),
-    indicated_call: option(Util.Id.t),
-    time: option(float),
-    seq: int,
-    step_range: option((int, int)),
-    pending_focus: option(pending_focus),
-    anchor: option(span_ref),
-    pinned_span: option(span_ref),
+    /* the probe whose sample was clicked */
+    probe: option(Util.Id.t),
+    pinned: option(list(Util.Id.t)),
   };
   let init: t;
-  let effective_stack: t => CallStack.t;
+  let is_set: t => bool;
+  /* A call was clicked where it is called: the next one on the path. */
+  let is_at_call_site: t => bool;
   type relative_level =
     | Above(int)
     | Below(int)
@@ -124,72 +115,33 @@ module Focus: {
     | StepNoFocus;
   let step_containment:
     (~focus_range: option((int, int)), sample) => step_containment;
-  type relation = {
-    is_call_cursor: bool,
-    is_more_precise_than_cursor: bool,
-    relative_level_to_cursor: relative_level,
-    is_call_above_call_cursor: option(int),
-    is_below_indicated_call: option(int),
-  };
-  let is_below:
-    (list(CallStack.frame), list(CallStack.frame)) => option(int);
-  let relative_level: (CallStack.t, CallStack.t) => relative_level;
-  let cur_call: (option(Util.Id.t), sample) => option(CallStack.t);
-  let cur_var_ap: Info.t => option(Util.Id.t);
-  let relation:
-    (~trimmed: bool, ~ap_id: option(Util.Id.t), t, sample) => relation;
-  let is_related: relation => bool;
+  /* How many calls the second is beneath the first, if it is or is the same. */
+  let is_below: (list(Util.Id.t), list(Util.Id.t)) => option(int);
+  /* Whether a path comes to the call, or is the one to it. */
+  let runs_through: (list(Util.Id.t), ~call: list(Util.Id.t)) => bool;
+  /* Of the second to the first. */
+  let relative_level: (list(Util.Id.t), list(Util.Id.t)) => relative_level;
 };
+/* The call that a sample is the result of, on the line of a call. */
+let call_of: t => option(CallStack.t);
 module Selection: {
-  let is_reachable_pinned: (~cursor: Focus.t, list(sample)) => bool;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type empty_status =
     | NoSamplesExist
     | HiddenByPin
-    | NotAligned
-    | Evaluating;
+    | NotAligned;
   let get_empty_status:
-    (~num_total: int, ~num_shown: int, ~is_evaluating: bool=?, unit) =>
-    option(empty_status);
-  let filter_by_pin:
-    (
-      ~ap_id: option(Util.Id.t),
-      ~pinned: option(CallStack.t),
-      ~pinned_interval: option((int, int))=?,
-      list(t)
-    ) =>
-    list(t);
-  let most_aligned_index:
-    (~ap_id: option(Util.Id.t), Focus.t, list(t)) => option(int);
-  let most_aligned_by_tiers:
-    (~ap_id: option(Util.Id.t), Focus.t, list(t)) => option(int);
-  let most_aligned_sample:
-    (~ap_id: option(Util.Id.t), ~cursor: Focus.t, list(t)) => option(t);
+    (~num_total: int, ~num_shown: int) => option(empty_status);
   let is_same_call: (t, t) => bool;
   let group_by_call: list(t) => list(list(t));
   let collate: list(t) => (int, list(list(t)));
-  let select:
-    (
-      ~mode: Window.mode,
-      ~offset: int,
-      ~ap_id: option(Util.Id.t),
-      ~pinned: option(CallStack.t),
-      ~pinned_interval: option((int, int))=?,
-      ~cursor: Focus.t,
-      list(t)
-    ) =>
-    (list(t), int);
 };
-module Cursor = Focus;
 module Capture: {
   [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t = {
     probe_id: Util.Id.t,
-    time: float,
-    seq: int,
-    call_stack: CallStack.t,
-    step_start: int,
-    step_end: int,
+    stack: list(Util.Id.t),
+    is_call: bool,
   };
 };
 let capture_of_sample: t => Capture.t;
