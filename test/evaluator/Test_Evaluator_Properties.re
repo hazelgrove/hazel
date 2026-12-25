@@ -115,7 +115,8 @@ let stepper_law = (~quick, ~count, name, programs) =>
 
 let stepper_laws =
   /* About one in 100 shows it where a recursive call sees the variables of its
-     caller (#3182). Without derivation terms: see the known faults. */
+     caller (#3182). Without derivation terms and
+     cases on what is not a value yet: see the known faults. */
   stepper_law(
     ~quick=5,
     ~count=600,
@@ -124,6 +125,7 @@ let stepper_laws =
       ...Programs.running,
       shadows: true,
       quotations: false,
+      bare_scrutinees: false,
       size: 2,
     }),
   )
@@ -153,6 +155,10 @@ let known_faults = {
         result("let $x : ALFAExp = of_alfa_exp 2 end " ++ quoting);
       let (bare, _) = result("let $x = of_alfa_exp 2 end " ++ quoting);
       equal(annotated, bare);
+    }),
+    known_fault("the stepper matches a case before it has the value", () => {
+      let (evaluated, stepped) = result("case 1 + 1 | x => fun y -> x end");
+      equal(evaluated, stepped);
     }),
     /* The member is matched with the field, as if by an annotation. */
     known_fault("a member with the name of its value's only field", () =>

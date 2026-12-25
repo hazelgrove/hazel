@@ -185,36 +185,59 @@ let programs: Programs.options = {
   labeled_modules: false,
 };
 
-/* The type that is edited puts a labeled entry around the module, which was
-   evaluated already: its probe keeps the sample of that and gets another. */
-let probed_module_is_labeled = () => {
-  let ascribed = (src): (Exp.t, Typ.t) => {
-    let e = Test_Evaluator_Prelude.parse_exp(src);
-    switch (e.term) {
-    | Asc(_, t) => (e, t)
-    | _ => failwith("not an ascription: " ++ src)
-    };
+/* `exp` with the types that `other` has, a program that is the same otherwise */
+let with_types_of = (other: Exp.t, exp: Exp.t): Exp.t => {
+  let types = Queue.create();
+  let note = (_, t: Typ.t) => {
+    Queue.enqueue(types, t);
+    t;
   };
-  let (exp, _) = ascribed("{ let a = 7 } : (a=Int)");
-  let (_, labeled) = ascribed("{ let a = 7 } : (b=(a=Int))");
+  ignore(Exp.map_term(~f_typ=note, other));
+  Exp.map_term(~f_typ=(_, _) => Queue.dequeue_exn(types), exp);
+};
+
+let is_same_as_fresh = (~probe_all=false, exp, edited): bool => {
   let probes: Test_Evaluator_Prelude.probes = {
-    all: true,
+    all: probe_all,
     own: [],
   };
   switch (
     Test_Evaluator_Properties.check_incremental_against_fresh(
       ~testable=testable_as_shown,
-      ~msg="a module that gets a label",
+      ~msg="known fault",
       ~require_comparison=true,
       ~probes_before=probes,
       ~probes_after=probes,
       exp,
-      Exp.map_term(~f_typ=(_, _) => labeled, exp),
+      edited,
     )
   ) {
   | () => true
   | exception _ => false
   };
+};
+
+/* The type that is edited puts a labeled entry around the module, which was
+   evaluated already: its probe keeps the sample of that and gets another. */
+let probed_module_is_labeled = () => {
+  let exp = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (a=Int)");
+  let other = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (b=(a=Int))");
+  is_same_as_fresh(~probe_all=true, exp, with_types_of(other, exp));
+};
+
+/* The function in the argument does not get the ascriptions that it has from
+   scratch, which are of its own type. The laws draw this about once in 3000
+   programs (seed 6), and no switch leaves it out. */
+let argument_loses_ascriptions = () => {
+  let program = (t): Exp.t =>
+    Test_Evaluator_Prelude.parse_exp(
+      Printf.sprintf(
+        "let f = typfun a -> ((fun x -> x) : ((a -> a) -> (a -> a))) in f@<(Int -> Int)>(f@<(%s -> (Int -> Int))>(f@<?>(fun z : (((Int -> Int) -> (Int -> Int)) -> ((Int -> Int) -> (Int -> Int))) -> z))(fun y : (Int -> Int) -> y))(fun v -> 9)",
+        t,
+      ),
+    );
+  let exp = program("(Int -> Int)");
+  is_same_as_fresh(exp, with_types_of(program("(a=(Int -> Int))"), exp));
 };
 
 let tests = (
@@ -255,6 +278,10 @@ let tests = (
       "A probe on a module captures what the module reads",
       `Quick,
       test_module_probe_captures,
+    ),
+    Test_Evaluator_Prelude.known_fault(
+      "an argument loses ascriptions when a type before it gets a label",
+      argument_loses_ascriptions,
     ),
     Test_Evaluator_Prelude.known_fault(
       "a probed module that gets a label has a sample too many",

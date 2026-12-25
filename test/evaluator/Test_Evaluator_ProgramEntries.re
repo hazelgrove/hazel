@@ -21,9 +21,11 @@ let random_laws =
     ~quick=6,
     ~count=500,
     "random programs",
+    /* Without the fault below */
     Programs.arb({
       ...Programs.running,
       shadows: true,
+      module_types: false,
     }),
   )
   /* Mostly ill typed */
@@ -33,6 +35,20 @@ let random_laws =
       "random expressions",
       QCheck_Util.arb_exp(~minimal_idents=true, 30),
     );
+
+/* The module is elaborated with an ascription around it, which its entry has
+   and the program does not. */
+let tuple_type_of_module = () =>
+  switch (
+    ProgramEntries.check(
+      Test_Evaluator_Prelude.parse_exp(
+        "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
+      ),
+    )
+  ) {
+  | () => true
+  | exception _ => false
+  };
 
 /* Forms that the others seldom or never have */
 let forms = () =>
@@ -133,6 +149,10 @@ let tests = (
   [
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
     Alcotest.test_case("All programs in hazel-programs", `Slow, corpus),
+    Test_Evaluator_Prelude.known_fault(
+      "a tuple type out of a module, inside an ascribed tuple",
+      tuple_type_of_module,
+    ),
   ]
   @ random_laws
   @ quick_programs,

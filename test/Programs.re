@@ -7,6 +7,8 @@ type options = {
   quotations: bool,
   own_label: bool,
   labeled_modules: bool,
+  module_types: bool,
+  bare_scrutinees: bool,
   size: int,
 };
 let running = {
@@ -15,6 +17,8 @@ let running = {
   quotations: true,
   own_label: true,
   labeled_modules: true,
+  module_types: true,
+  bare_scrutinees: true,
   size: 5,
 };
 
@@ -379,7 +383,16 @@ let rec gen_exp = (scope: scope, t: ty, depth: int, st): string => {
         List.map(gen_arms(scope, t1, st), ~f=((pattern, scope)) =>
           Printf.sprintf("\n| %s => %s", pattern, exp(~scope, t))
         );
-      Printf.sprintf("(case %s%s end)", exp(t1), String.concat(arms));
+      let (before, scrutinee) =
+        scope.options.bare_scrutinees
+          ? ("", exp(t1))
+          : ("let scrutinee = " ++ exp(t1) ++ " in ", "scrutinee");
+      Printf.sprintf(
+        "(%scase %s%s end)",
+        before,
+        scrutinee,
+        String.concat(arms),
+      );
     };
   };
 }
@@ -774,8 +787,13 @@ and gen_module_definition = (scope, depth, st) => {
     let t2 = gen_ty(without_quoted, QCheck.Gen.int_range(0, 1, st), st);
     let scope =
       percent(20, st) ? add_vars(scope, [(m ++ "." ++ member, t)]) : scope;
-    let alias = m ++ ".T";
-    let scope = add_alias(scope, alias, t2);
+    let (alias, scope) =
+      if (scope.options.module_types) {
+        let alias = m ++ ".T";
+        (alias, add_alias(scope, alias, t2));
+      } else {
+        (show(t2), scope);
+      };
     let x = name(scope, t2, st);
     let ascribed = gen_exp(scope, t2, 1, st);
     (

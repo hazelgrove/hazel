@@ -31,6 +31,10 @@ type options = {
   own_label: bool,
   /* a module as the value of a labeled type */
   labeled_modules: bool,
+  /* the type that a module defines is used after it, as `M.T` */
+  module_types: bool,
+  /* `case` on any expression, not only on a variable for its value */
+  bare_scrutinees: bool,
   /* how many definitions there are at most at the top, and under 3 how deep
      expressions are */
   size: int,
