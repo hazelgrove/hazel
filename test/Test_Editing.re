@@ -7634,7 +7634,8 @@ let paste_as_typed_law = {
   };
   /* What differs for another reason: a quote typed against a string or a label
      joins it; Menhir takes two words for names, also where nothing is open
-     (#2888 asks the editor); and in a module's name, see the known case. */
+     (#2888 asks the editor); and in a module's name, or if the text ends where
+     a label is expected, see the known cases. */
   let is_known = (z, text) => {
     let (l, r) = Zipper.neighbor_tokens(z);
     let before =
@@ -7646,6 +7647,7 @@ let paste_as_typed_law = {
       | [] => false
       };
     in_module_name
+    || String.is_suffix(String.rstrip(text), ~suffix=".")
     || List.exists(["theorem", "forall"], ~f=word =>
          String.is_substring(text, ~substring=word)
        )
@@ -7728,22 +7730,26 @@ let paste_as_typed_examples =
     ],
   );
 
-/* A known difference: where a module's name is expected, nothing gives the
-   pasted `-` a mold, and it stays the negation it is by itself. #2888 molds
-   such a tile by what is around it; then this is one more example above. */
-let paste_known_case =
-  test_case("module ? ¦: paste - 1 (#2888)", `Quick, () =>
-    check(
-      bool,
-      "still differs",
-      true,
-      paste_differs(
-        ~print=printer,
-        parse_with_caret("let 7 = module ? ¦"),
-        "- 1",
-      )
-      |> Option.is_some,
-    )
+/* Known differences, both in how remolding reads the pasted tiles, which #2888
+   replaces; then these are two more examples above.
+   Where a module's name is expected, nothing gives the pasted `-` a mold, and
+   it stays the negation it is by itself. And the hole for the label that the
+   text ends before is read as that label, so the `(` after it applies it. */
+let paste_known_cases =
+  List.map(
+    ~f=
+      ((at, text)) =>
+        test_case(
+          Printf.sprintf("%s: paste %s (#2888)", at, text), `Quick, () =>
+          check(
+            bool,
+            "still differs",
+            true,
+            paste_differs(~print=printer, parse_with_caret(at), text)
+            |> Option.is_some,
+          )
+        ),
+    [("let 7 = module ? ¦", "- 1"), ("1 ** ¦(", "if (()).")],
   );
 
 let tests = [
@@ -7766,7 +7772,7 @@ let tests = [
   ("Editing.Rescan", rescan_tests),
   (
     "Editing.PasteAsTyped",
-    [paste_as_typed_law, paste_known_case, ...paste_as_typed_examples],
+    [paste_as_typed_law, ...paste_as_typed_examples] @ paste_known_cases,
   ),
   ("Editing.Paste", paste_tests),
   ("Editing.Module", module_tests),
