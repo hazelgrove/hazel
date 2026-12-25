@@ -1654,7 +1654,13 @@ and uexp_to_info_map =
       );
     | Constructor(ctr, ty) =>
       let (syn_res, marks_res) =
-        ConstructorStaticsHelpers.syn_marks_ctr(~is_ap_head, ctx, ctr, ana, ty);
+        ConstructorStaticsHelpers.syn_marks_ctr(
+          ~is_ap_head,
+          ctx,
+          ctr,
+          ana,
+          ty,
+        );
       let shadowing_var =
         switch (ty) {
         | None => Ctx.shadowing_var(ctx, ctr)

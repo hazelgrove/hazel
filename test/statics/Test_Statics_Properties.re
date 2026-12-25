@@ -393,6 +393,134 @@ let qcheck_undeclared_constructors_are_marked =
     },
   );
 
+/* Property, the converse: a constructor that the context has where it stands, or
+   the sum of the type expected of it or of its application, is not marked as
+   undefined, whatever else is wrong with it. Returns the names of those that
+   are. */
+let declared_but_free =
+    (info_map: Statics.Map.t, exp: Language.Exp.t): list(string) => {
+  let found = ref([]);
+  let look = (name, ~ctr, ~at) =>
+    switch (
+      Statics.Map.lookup(ctr, info_map),
+      Statics.Map.lookup(at, info_map),
+    ) {
+    | (Some(info), Some(at)) =>
+      let ctx = Info.ctx_of(info);
+      let in_expected_sum =
+        switch (at) {
+        | InfoExp({ ana, _ })
+        | InfoPat({ ana, _ }) =>
+          MatchedTyp.ana_ctr_decl(ctx, name, ana) != NotInAna
+        /* Constructors are only in expressions and patterns. */
+        | _ => false
+        };
+      if ((in_expected_sum || Option.is_some(Ctx.lookup_ctr(ctx, name)))
+          && List.mem(
+               Info.marks_of(Info.pre_labeled_info(info)),
+               Mark.FreeConstructor(name),
+               ~equal=equal_mark,
+             )) {
+        found := [name, ...found^];
+      };
+    | (None, _)
+    | (_, None) => ()
+    };
+  let rec look_exp = (~at, e: Language.Exp.t) =>
+    switch (e.term) {
+    | Constructor(name, _) => look(name, ~ctr=Exp.rep_id(e), ~at)
+    | Parens(e)
+    | Projector(_, e) => look_exp(~at, e)
+    /* only constructors are looked for */
+    | _ => ()
+    };
+  let rec look_pat = (~at, p: Language.Pat.t) =>
+    switch (p.term) {
+    | Constructor(name, _) => look(name, ~ctr=Pat.rep_id(p), ~at)
+    | Parens(p)
+    | Projector(_, p) => look_pat(~at, p)
+    /* only constructors are looked for */
+    | _ => ()
+    };
+  let f_exp = (continue, e: Language.Exp.t) => {
+    switch (e.term) {
+    | Ap(_, head, _)
+    | DeferredAp(head, _) => look_exp(~at=Exp.rep_id(e), head)
+    | _ => look_exp(~at=Exp.rep_id(e), e)
+    };
+    continue(e);
+  };
+  let f_pat = (continue, p: Language.Pat.t) => {
+    switch (p.term) {
+    | Ap(head, _) => look_pat(~at=Pat.rep_id(p), head)
+    | _ => look_pat(~at=Pat.rep_id(p), p)
+    };
+    continue(p);
+  };
+  let _: Language.Exp.t = Exp.map_term(~f_exp, ~f_pat, exp);
+  found^;
+};
+
+/* A constructor of `+ A + B(Int)`, with an argument or without, where that sum
+   is expected, or functions that return it. */
+let constructor_use: QCheck.arbitrary(string) = {
+  open QCheck.Gen;
+  let gen = rs => {
+    let (declaration, sum) =
+      oneof_list(
+        [
+          ("", "(+ A + B(Int))"),
+          ("type T = + A + B(Int) in ", "T"),
+          ("type T(a) = + A + B(a) in ", "T(Int)"),
+          ("module M = { type T = + A + B(Int) } in ", "M.T"),
+        ],
+        rs,
+      );
+    let expected = oneof_list(["", "Int -> ", "Int -> Int -> "], rs) ++ sum;
+    let ctr = oneof_list(["A", "B"], rs);
+    let (in_exp, use) =
+      oneof_list(
+        [
+          (true, ctr),
+          (true, ctr ++ "(1)"),
+          (true, "(" ++ ctr ++ ")(1)"),
+          (true, ctr ++ "(_)"),
+          (true, "1 |> " ++ ctr),
+          (false, ctr),
+          (false, ctr ++ "(n)"),
+          (false, "(" ++ ctr ++ ")(n)"),
+        ],
+        rs,
+      );
+    declaration
+    ++ (
+      in_exp
+        ? "let x : " ++ expected ++ " = " ++ use ++ " in 1"
+        : "fun (x : " ++ expected ++ ") -> case x | " ++ use ++ " => 1 end"
+    );
+  };
+  QCheck.make(gen, ~print=Fn.id);
+};
+
+let declared_constructors_are_not_free =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=300,
+    "A constructor in the context or the expected sum is never undefined",
+    constructor_use,
+    program => {
+      let exp = parse_exp(program);
+      switch (declared_but_free(statics(exp), exp)) {
+      | [] => true
+      | names =>
+        QCheck.Test.fail_reportf(
+          "marked as undefined: %s",
+          String.concat(~sep=", ", names),
+        )
+      };
+    },
+  );
+
 let tests = (
   "Statics.Properties",
   [
@@ -401,5 +529,6 @@ let tests = (
     qcheck_elaboration_preserves_type_disabled,
     qcheck_subexp_synthesis_agrees_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
-  ],
+  ]
+  @ declared_constructors_are_not_free,
 );

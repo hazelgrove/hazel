@@ -1275,10 +1275,30 @@ let tests = (
       "type T = A(Int) + B in case A(1) | A(x) => x | B => 0 end",
       [],
     ),
+    marked_once(
+      "A nullary constructor of the expected sum, applied, is marked once",
+      "let x : + U = U(3) in 1",
+      "U takes no argument",
+    ),
+    marked_once(
+      "A nullary constructor of the expected family, applied, is marked once",
+      "type T(a) = N + S(a) in let x : T(Int) = N(3) in 1",
+      "N takes no argument",
+    ),
+    marked_once(
+      "A nullary constructor of the matched sum, applied, is marked once",
+      "module M = { type T = + A } in fun (x : M.T) -> case x | A(n) => 1 end",
+      "A takes no argument",
+    ),
+    marked_once(
+      "A nullary constructor where a function is expected does not fit",
+      "let f : Int -> (+ U) = U in 1",
+      "Expecting type Int -> ((+ U)) but got inconsistent type ((+ U))",
+    ),
     marks_by_sort(
       "An applied nullary constructor pattern is marked on its head and matches as a hole",
       "type T = A(Int) + B in case B | B(x) => 1 | A(y) => y end",
-      ["Pat: Expecting type ? -> ? but got inconsistent type T"],
+      ["Pat: B takes no argument"],
     ),
     marks_by_sort(
       "An applied free constructor pattern is marked on its head and matches as a hole",
@@ -1288,12 +1308,12 @@ let tests = (
     marks_by_sort(
       "Parentheses around a nullary constructor head do not repeat its mark",
       "type T = A(Int) + B in case B | ((B))(x) => 1 | A(y) => y end",
-      ["Pat: Expecting type ? -> ? but got inconsistent type T"],
+      ["Pat: B takes no argument"],
     ),
     marks_by_sort(
       "A folded nullary constructor head is marked once and matches as a hole",
       "type T = A(Int) + B in case B | ^^fold(B)(x) => 1 end",
-      ["Pat: Expecting type ? -> ? but got inconsistent type T"],
+      ["Pat: B takes no argument"],
     ),
     marks_by_sort(
       "A parenthesized free constructor head still matches as a hole",

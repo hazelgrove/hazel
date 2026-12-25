@@ -656,12 +656,13 @@ let constructor_tests = [
           ConstructorStaticsHelpers.lookup_ctr_for_ana(ctx, "Some", ana),
         );
         ignore(
-          ConstructorStaticsHelpers.syn_marks_ctr(~is_ap_head=true, ctx, "Some", ana, None): (
-                                                                    Typ.t,
-                                                                    list(
-                                                                    Mark.t,
-                                                                    ),
-                                                                    ),
+          ConstructorStaticsHelpers.syn_marks_ctr(
+            ~is_ap_head=true,
+            ctx,
+            "Some",
+            ana,
+            None,
+          ): (Typ.t, list(Mark.t)),
         );
         ignore(MatchedTyp.ana_ctr_decl(ctx, "Some", ana));
       });
