@@ -5,6 +5,7 @@ module Model: {
   type entry = {
     state,
     focus: option(Haz3lcore.FocusEffect.snapshot),
+    gone_chats: list((string, Agent.Persistent.t)),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {

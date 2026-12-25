@@ -61,6 +61,8 @@ module Update: {
       Model.t
     ) =>
     Updated.t(Model.t);
+  /* Apply or restore the Probes lesson settings after the page changes. */
+  let sync_tutorial_settings: (~schedule_action: t => unit, Model.t) => unit;
   let update:
     (
       ~import_log: string => unit,
