@@ -2307,14 +2307,22 @@ let programs = [
   ("a function that another calls", one_calls_another, [0, 28]),
   ("printing", printing, [12, 21]),
   ("a typed partial application", typed_partial, [12, 26]),
-  ("a constructor for a call", constructor, [4, 13, 91003, 93002]),
+  ("a constructor for a call", constructor, [4, 13]),
   ("conditions", conditions, [19, 30]),
   ("a recursive call on its own line", sub_on_its_line, [0, 34]),
   ("a recursion a few hundred deep", deep, [1, 4, 18]),
   ("calls in arguments", arguments, [4, 13, 31]),
-  ("a call in one branch", one_branch, [3, 37, 97000]),
-  ("applications that are no calls", no_calls, [12, 39, 80000]),
+  ("a call in one branch", one_branch, [3, 37]),
+  ("applications that are no calls", no_calls, [12, 39]),
   ("calls of a type function", type_function, [2, 12]),
+];
+
+/* More such seeds, for the full suite; Test_Evaluator_ProbeFocus has a small test
+   of each fault. */
+let more_seeds = [
+  ("a constructor for a call, more", constructor, [91003, 93002]),
+  ("a call in one branch, more", one_branch, [97000]),
+  ("applications that are no calls, more", no_calls, [80000]),
 ];
 
 let env_int = name =>
@@ -2373,5 +2381,10 @@ let tests = (
       },
     )
   )
-  @ [QCheck_alcotest.to_alcotest(drawn)],
+  @ [QCheck_alcotest.to_alcotest(drawn)]
+  @ List.map(more_seeds, ~f=((name, code, seeds)) =>
+      test_case(name, `Slow, () =>
+        List.iter(seeds, ~f=seed => session(~seed, ~steps=40, code))
+      )
+    ),
 );

@@ -1032,7 +1032,7 @@ let incremental_matches_fresh_under_a_pin = {
     | Bump_literal(n) => Printf.sprintf("bump literal %d", n)
     | Retype_call(n) => Printf.sprintf("type pinned call %d anew", n);
   QuickAndSlow.law(
-    ~quick=12,
+    ~quick=8,
     ~count=500,
     "Incremental eval has the samples of fresh eval, whatever is pinned",
     QCheck.make(

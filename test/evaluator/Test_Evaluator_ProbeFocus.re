@@ -3095,6 +3095,54 @@ classify(5)|},
       },
     ),
     test_case(
+      "A pin stays while Auto Probe is at a definition without lines",
+      `Quick,
+      () => {
+        let t =
+          At_caret.in_f(
+            ~row=2,
+            "type T = + C(Int) in\nlet f(x) =\nx + 1\nin\nf(1)",
+          );
+        let call = enclosing_call(Live.sample(2, 0, t));
+        let at_type =
+          t |> At_caret.pin(call) |> At_caret.move(0, 5) |> At_caret.finish;
+        At_caret.has_pin("at the type", Some(call), at_type);
+        let back = at_type |> At_caret.move(2, 5) |> At_caret.finish;
+        At_caret.has_pin("and back in f", Some(call), back);
+      },
+    ),
+    test_case(
+      "A run is due that ends only a call remembered below the focus",
+      `Quick,
+      () => {
+        let ed = load(clamp);
+        let is_due = z =>
+          Haz3lcore.ProbeFocus.is_due(
+            ~run=Finished(ed.targets),
+            ~autoprobe_mode=All,
+            ~dynamics=ed.dynamics,
+            ~syntax=ed.syntax,
+            ~info_map=ed.info_map,
+            z,
+          );
+        let z = click(ed, ed.z, 0, 0);
+        check(bool, "a focus that ran", false, is_due(z));
+        let with_gone =
+          Haz3lcore.SampleFocusPerform.update(z, focus =>
+            {
+              ...focus,
+              calls: [Id.mk(), ...focus.calls],
+            }
+          );
+        check(
+          bool,
+          "and a deeper call that did not",
+          true,
+          is_due(with_gone),
+        );
+      },
+    ),
+    test_case(
       "A call pinned while a run is under way that does not look for it",
       `Quick,
       () => {
