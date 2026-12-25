@@ -37,7 +37,9 @@ type tok = {
 };
 
 /* Tokenize with the SAME lexer the Menhir parse uses, so tokenization
-   can not disagree with the parse. */
+   can not disagree with the parse. A character that starts none of its tokens
+   is a token here, and fails the parse; but there are no tokens if a string, a
+   comment or a quoted label is left open. */
 let lex_with_gaps = (src: string): option((list(tok), string)) => {
   MenhirParser.Lexer.reset_delims();
   let lexbuf = Lexing.from_string(src);
@@ -50,24 +52,30 @@ let lex_with_gaps = (src: string): option((list(tok), string)) => {
         List.rev(toks^),
         String.sub(src, ~pos=prev_end^, ~len=String.length(src) - prev_end^),
       ))
-    | _ =>
-      let start = Lexing.lexeme_start(lexbuf);
-      let stop = Lexing.lexeme_end(lexbuf);
-      let gap = String.sub(src, ~pos=prev_end^, ~len=start - prev_end^);
-      toks :=
-        [
-          {
-            gap,
-            text: Lexing.lexeme(lexbuf),
-          },
-          ...toks^,
-        ];
-      prev_end := stop;
-      go();
+    | _ => add()
     | exception e =>
-      note("lex: " ++ Exn.to_string(e));
-      None;
+      Token.is_string_or_comment_delim(Lexing.lexeme(lexbuf))
+        ? {
+          note("lex: " ++ Exn.to_string(e));
+          None;
+        }
+        : add()
     };
+  }
+  and add = () => {
+    let start = Lexing.lexeme_start(lexbuf);
+    let stop = Lexing.lexeme_end(lexbuf);
+    let gap = String.sub(src, ~pos=prev_end^, ~len=start - prev_end^);
+    toks :=
+      [
+        {
+          gap,
+          text: Lexing.lexeme(lexbuf),
+        },
+        ...toks^,
+      ];
+    prev_end := stop;
+    go();
   };
   go();
 };
