@@ -243,9 +243,10 @@ module Map = {
   let replace_exp = (ids: list(Id.t), info: Info.exp, m: t): t => {
     let info =
       switch (Option.bind(List.hd(ids), ~f=lookup_exp(_, m))) {
-      | Some({ elab_in_program, co_ctx, probe_targets, _ }) => {
+      | Some({ elab_term, elab_in_program, co_ctx, probe_targets, _ }) => {
           ...info,
-          elab_in_program,
+          elab_in_program:
+            Some(Option.value(elab_in_program, ~default=elab_term)),
           co_ctx,
           probe_targets,
         }
