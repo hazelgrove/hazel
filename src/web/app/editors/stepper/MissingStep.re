@@ -651,7 +651,9 @@ module View = {
                             ),
                           ]
                         | Some(Refused(reason)) => [
-                            Node.text(RewriteChecker.refusal_message(reason)),
+                            Node.text(
+                              RewriteChecker.refusal_message(reason),
+                            ),
                           ]
                         | None => [
                             Widgets.button(

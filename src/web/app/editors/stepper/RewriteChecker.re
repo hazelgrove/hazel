@@ -213,7 +213,7 @@ let read_side =
       e: Exp.t,
     )
     : Stdlib.result(side, refusal) => {
-  let (let*) = (r, f) => Result.bind(r, ~f);
+  let ( let* ) = (r, f) => Result.bind(r, ~f);
   let (let+) = (r, f) => Result.map(r, ~f);
   let partial = ref(Int.Set.empty);
   let check_number = (e: Exp.t): Stdlib.result(unit, refusal) =>

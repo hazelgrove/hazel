@@ -98,7 +98,12 @@ module F =
         /* Checked here, and not only when the step is added, since the goal
            can change under a step, and a saved step may be from before. */
         switch (
-          RewriteChecker.check_rewrite(~ctx, ~goal=exp, ~from_=e, ~to_=with_exp)
+          RewriteChecker.check_rewrite(
+            ~ctx,
+            ~goal=exp,
+            ~from_=e,
+            ~to_=with_exp,
+          )
         ) {
         | Valid =>
           Some(ProofHacks.replace_exp_id(e |> DHExp.rep_id, exp, with_exp))
