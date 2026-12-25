@@ -183,10 +183,6 @@ let known: list(exception_) = {
         "nested derivations",
       ],
     ),
-    /* A type hole holds an expression too. This fits as 1.45, on the limit, not
-       because the largest got dearer (406k blocks, 396k before) but because the
-       smallest got cheaper (74k, 94k before). */
-    hold(2., Statics, ["nested type holes"]),
     /* The fast parser (menhirParser) has no proof types or derivations, so
        these are typed in a character at a time. */
     hold(2., Parse, ["nested proof types", "nested derivations"]),
