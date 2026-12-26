@@ -154,9 +154,8 @@ let type_annotation_data =
   };
 
 let jump_to_binding_data =
-    (info_map: PageStatics.t, z: Zipper.t)
-    : list(Menu.item(command)) =>
-  switch (Indicated.binding(z,info_map)) {
+    (info_map: PageStatics.t, z: Zipper.t): list(Menu.item(command)) =>
+  switch (Indicated.binding(z, info_map)) {
   | Some(_) => [
       action_item(
         ~shortcut=Shortcuts.goto_definition,
@@ -169,43 +168,15 @@ let jump_to_binding_data =
 
 let introduce_data =
     (ci: option(Language.Info.t)): list(Menu.item(command)) =>
-  switch (ci) {
-  | Some(
-      Language.Info.InfoExp({
-        cls: Exp(EmptyHole),
-        message: Language.Message.Exp(Common(Ana(Consistent({ ana, _ })))),
-        ctx,
-        _,
-      }),
-    )
-      when
-        Introduce.can_introduce_exp_type(Introduce.introduced_type(ctx, ana)) => [
+  Introduce.can_introduce(ci)
+    ? [
       action_item(
         ~shortcut=Shortcuts.introduce(),
         "Introduce",
         Action.Introduce,
       ),
     ]
-  | Some(
-      Language.Info.InfoPat({
-        cls: Pat(EmptyHole),
-        message: Language.Message.Pat(Common(Ana(Consistent({ ana, _ })))),
-        ctx,
-        _,
-      }),
-    )
-      when
-        Introduce.can_introduce_pat_type(Language.MatchedTyp.head(ctx, ana)) => [
-      action_item(
-        ~shortcut=Shortcuts.introduce(),
-        "Introduce",
-        Action.Introduce,
-      ),
-    ]
-  /* As in Introduce.introduce: only these holes have an expected type to go
-     by. */
-  | _ => []
-  };
+    : [];
 
 /* Cut/Copy/Paste rows. Dispatch goes through CodeEditable's
  * clipboard-aware inject: Copy/Cut write the system clipboard before the
@@ -263,14 +234,10 @@ module Projectors = {
     };
 
   let is_applicable =
-      (
-        z: Zipper.t,
-        info_map: PageStatics.t,
-        kind: ProjectorCore.Kind.t,
-      )
+      (z: Zipper.t, info_map: PageStatics.t, kind: ProjectorCore.Kind.t)
       : option(ProjectorCore.Kind.t) => {
     let* term = target_term(z, info_map);
-    let+ _ = ProjectorPerform.init_model(kind,term,~elaborated=info_map);
+    let+ _ = ProjectorPerform.init_model(kind, term, ~elaborated=info_map);
     kind;
   };
 
@@ -313,13 +280,8 @@ module Projectors = {
     };
 
   let applicable_kinds =
-      (
-        z: Zipper.t,
-        info_map: PageStatics.t,
-      )
-      : list(ProjectorCore.Kind.t) => {
-    let fold_applicable =
-      is_applicable(z, info_map, Fold) |> Option.to_list;
+      (z: Zipper.t, info_map: PageStatics.t): list(ProjectorCore.Kind.t) => {
+    let fold_applicable = is_applicable(z, info_map, Fold) |> Option.to_list;
     let livelit_applicable =
       List.filter_map(
         ~f=is_applicable(z, info_map),
@@ -329,11 +291,7 @@ module Projectors = {
   };
 
   let actions_data =
-      (
-        z: Zipper.t,
-        info_map: PageStatics.t,
-      )
-      : list(Menu.item(command)) => {
+      (z: Zipper.t, info_map: PageStatics.t): list(Menu.item(command)) => {
     let current_kind = indicated_kind(z);
     let applicable = applicable_kinds(z, info_map);
     let kinds =
@@ -375,11 +333,7 @@ module Projectors = {
 };
 
 let refractor_actions_data =
-    (
-      ~ci: option(Language.Info.t),
-      info_map: PageStatics.t,
-      z: Zipper.t,
-    )
+    (~ci: option(Language.Info.t), info_map: PageStatics.t, z: Zipper.t)
     : list(Menu.item(command)) => {
   let id = Indicated.index(z) |> Option.value(~default=Id.invalid);
   let probe_status = ProbeTargets.probe_status(id, info_map, z.refractors);
@@ -400,11 +354,7 @@ let refractor_actions_data =
 
 /* [takes] says which rows the editor offers: the others are left out. */
 let get_sections =
-    (
-      ~takes: command => bool,
-      ~info_map: PageStatics.t,
-      z: Zipper.t,
-    )
+    (~takes: command => bool, ~info_map: PageStatics.t, z: Zipper.t)
     : list(list(Menu.item(command))) => {
   let ci = Indicated.ci_of(z, info_map);
   [
@@ -441,11 +391,7 @@ let flatten_sections =
   |> List.concat;
 
 let get_all_items =
-    (
-      ~takes: command => bool,
-      ~info_map: PageStatics.t,
-      z: Zipper.t,
-    )
+    (~takes: command => bool, ~info_map: PageStatics.t, z: Zipper.t)
     : list(Menu.item(command)) =>
   flatten_sections(get_sections(~takes, ~info_map, z));
 

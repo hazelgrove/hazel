@@ -1,6 +1,9 @@
 /* What the shapes and rows were found from. */
 type sources =
-  ProbeProj.sources((Refractors.RefractorList.t, Refractors.Map.t),PageStatics.t);
+  ProbeProj.sources(
+    (Refractors.RefractorList.t, Refractors.Map.t),
+    PageStatics.t,
+  );
 type t = {
   old: bool,
   root: Sort.t,

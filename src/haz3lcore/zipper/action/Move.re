@@ -517,7 +517,7 @@ let move_dispatch =
   | Goal(NextProblem(d)) => to_next_problem(~measured, ~problem_ids, d, z)
   | Goal(TileId(id)) => jump_to_tile(z, id)
   | Goal(BindingSiteOfIndicatedVar) =>
-    let* binding_id = Indicated.binding(z,statics);
+    let* binding_id = Indicated.binding(z, statics);
     jump_to_tile(z, binding_id);
   };
 

@@ -23,9 +23,7 @@ let located =
 /* The parentheses directly around the tuple or tuple type `id`, which are
    part of its syntax as the user sees it, so are drawn as part of its mark. */
 let enclosing_parens = (~info_map: PageStatics.t, id: Id.t): option(Id.t) =>
-  switch (
-    PageStatics.parent(info_map,id)
-  ) {
+  switch (PageStatics.parent(info_map, id)) {
   | Some(parent) =>
     switch (PageStatics.lookup(parent, info_map)) {
     | Some(

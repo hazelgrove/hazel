@@ -119,7 +119,11 @@ let located_id =
       info: Language.Info.t,
     ) => {
   let id = Language.Info.id_of(info);
-  Haz3lcore.ErrorSites.located(~info_map=Haz3lcore.PageStatics.local(info_map), ~measured, id)
+  Haz3lcore.ErrorSites.located(
+    ~info_map=Haz3lcore.PageStatics.local(info_map),
+    ~measured,
+    id,
+  )
   |> Option.value(~default=id);
 };
 

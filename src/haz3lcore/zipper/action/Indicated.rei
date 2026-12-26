@@ -13,9 +13,8 @@ let direction: ZipperBase.t => option(Util.Direction.t);
 let index: ZipperBase.t => option(Util.Id.t);
 /* The decorated piece and its binding, without borrowing a proxy's sites. */
 let site: ZipperBase.t => option(Util.Id.t);
-let binding: (ZipperBase.t,PageStatics.t) => option(Util.Id.t);
-let ci_of:
-  (ZipperBase.t, PageStatics.t) => option(Language.Statics.Info.t);
+let binding: (ZipperBase.t, PageStatics.t) => option(Util.Id.t);
+let ci_of: (ZipperBase.t, PageStatics.t) => option(Language.Statics.Info.t);
 let presented_ci:
   (ZipperBase.t, PageStatics.t) => option(Language.Statics.Info.t);
 let entry_value:

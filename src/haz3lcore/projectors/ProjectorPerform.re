@@ -33,12 +33,15 @@ let seg_root_id = (seg: Base.segment): option(Id.t) =>
    Only a projector opting into elaboration gets a second chance. */
 let init_model = (kind, any: Language.Any.t, ~elaborated) => {
   let (module P) = ProjectorInit.to_module(kind);
-  switch(P.init(any),any) {
-  | (Some(_) as model,_) => model
-  | (None,Exp(exp)) when P.elaborate_syntax =>
-    let* term = PageStatics.optional(PageStatics.projection(elaborated, Language.Exp.rep_id(exp)));
+  switch (P.init(any), any) {
+  | (Some(_) as model, _) => model
+  | (None, Exp(exp)) when P.elaborate_syntax =>
+    let* term =
+      PageStatics.optional(
+        PageStatics.projection(elaborated, Language.Exp.rep_id(exp)),
+      );
     P.init(Exp(term));
-  | (None,_) => None
+  | (None, _) => None
   };
 };
 
@@ -55,8 +58,8 @@ let init =
     : option(syntax) => {
   let orig_piece = Segment.parenthesize(seg);
   let* any = MakeTerm.for_projection(seg);
-  let+ model = init_model(kind,any,~elaborated);
-  Base.Projector(ProjectorCore.mk(kind,orig_piece,model));
+  let+ model = init_model(kind, any, ~elaborated);
+  Base.Projector(ProjectorCore.mk(kind, orig_piece, model));
 };
 
 /* Migrate a refractor from one ID to another (if present) */

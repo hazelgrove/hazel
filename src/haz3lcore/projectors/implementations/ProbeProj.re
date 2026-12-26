@@ -2389,7 +2389,7 @@ type drawer = {
    code, which are found apart from drawing them. Whoever keeps those rows
    keeps this with them, and finds them anew when it differs. `models` has the
    probes with their models, however those are kept. */
-type sources('models,'statics) = {
+type sources('models, 'statics) = {
   models: 'models,
   statics: 'statics,
   dynamics: Dynamics.Map.t,
@@ -2402,7 +2402,7 @@ type sources('models,'statics) = {
 };
 
 let sources =
-    (~models, ~statics, ~dynamics, ~focus): sources('models,'statics) => {
+    (~models, ~statics, ~dynamics, ~focus): sources('models, 'statics) => {
   models,
   statics,
   dynamics,
@@ -2415,7 +2415,13 @@ let sources =
    no drawer open the focus and the settings have no say, and none opens
    without a change of the others. */
 let same_sources =
-    (~same_models, ~same_statics, ~any_open, a: sources('models,'statics), b: sources('models,'statics))
+    (
+      ~same_models,
+      ~same_statics,
+      ~any_open,
+      a: sources('models, 'statics),
+      b: sources('models, 'statics),
+    )
     : bool =>
   same_models(a.models, b.models)
   && same_statics(a.statics, b.statics)

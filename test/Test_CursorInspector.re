@@ -316,8 +316,16 @@ let at_caret = (code: string): string => {
     ~globals=Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
     {
       ...Web.Cursor.empty,
-      inspected: Haz3lcore.Indicated.presented_ci(z, Haz3lcore.PageStatics.local(info_map)),
-      entry_value: Haz3lcore.Indicated.entry_value(z, Haz3lcore.PageStatics.local(info_map)),
+      inspected:
+        Haz3lcore.Indicated.presented_ci(
+          z,
+          Haz3lcore.PageStatics.local(info_map),
+        ),
+      entry_value:
+        Haz3lcore.Indicated.entry_value(
+          z,
+          Haz3lcore.PageStatics.local(info_map),
+        ),
     },
   )
   |> H.unsafe_convert_exn
@@ -1688,7 +1696,7 @@ let tests = (
             ~inject=_ => Ui_effect.Ignore,
             ~inject_menu=_ => Ui_effect.Ignore,
             ~syntax,
-            ~info_map=PageStatics.local(~elaborated=elab,info_map),
+            ~info_map=PageStatics.local(~elaborated=elab, info_map),
             ~font_metrics=Web.FontMetrics.init,
             ~model=Web.ContextMenu.Model.opened,
             z_on_l,
@@ -1707,7 +1715,8 @@ let tests = (
           | None => fail("Goto definition on L in M.L(Int) returned None")
           };
         let landed_l_id =
-          Indicated.ci_of(z_after_l, Haz3lcore.PageStatics.local(info_map)) |> Option.map(~f=Info.id_of);
+          Indicated.ci_of(z_after_l, Haz3lcore.PageStatics.local(info_map))
+          |> Option.map(~f=Info.id_of);
         check(
           option(testable(Id.pp, Id.equal)),
           "Goto definition on L lands on type L(a) binding",
@@ -1726,7 +1735,8 @@ let tests = (
           | None => fail("Goto definition on M in M.L(Int) returned None")
           };
         let landed_m_id =
-          Indicated.ci_of(z_after_m, Haz3lcore.PageStatics.local(info_map)) |> Option.map(~f=Info.id_of);
+          Indicated.ci_of(z_after_m, Haz3lcore.PageStatics.local(info_map))
+          |> Option.map(~f=Info.id_of);
         check(
           option(testable(Id.pp, Id.equal)),
           "Goto definition on M lands on module M binding",

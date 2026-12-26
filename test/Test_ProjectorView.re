@@ -246,7 +246,7 @@ let table_changes = n => {
       ~read_only=false,
       ~syntax,
       ~indicated=None,
-      ~statics=PageStatics.local(~elaborated?,Id.Map.empty),
+      ~statics=PageStatics.local(~elaborated?, Id.Map.empty),
       ~dynamics=Id.Map.empty,
       ~sample_focus=Language.Sample.Focus.init,
       ~editor_active=true,

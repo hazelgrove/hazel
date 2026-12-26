@@ -21,7 +21,7 @@ let outdated: t => bool;
 let empty: t;
 /* Run the deferred check now for the very program that requested it.
    The callback must compute it synchronously in the current context. */
-let finish: (t,unit => t) => t;
+let finish: (t, unit => t) => t;
 let up_to_date: (Zipper.t, t) => t;
 let compute_targets:
   (

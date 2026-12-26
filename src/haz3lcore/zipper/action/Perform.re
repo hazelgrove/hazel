@@ -367,9 +367,7 @@ let rec go =
       ~case_rules=false,
       z,
     )
-    |> Option.bind(
-         ~f=Introduce.introduce(Indicated.ci_of(z, source)),
-       )
+    |> Option.bind(~f=Introduce.introduce(Indicated.ci_of(z, source)))
     |> return(CantIntroduce)
   /* A linebreak never splits a string or label: an expression string
      becomes a text projector; anything else refuses the edit. */
@@ -381,8 +379,7 @@ let rec go =
     |> return(CantPaste)
   | Insert(char)
       when String.contains(char, '\n') && Zipper.within_string_or_label(z) =>
-    text_in_string(~elaborated=source, z, char)
-    |> return(Cant_insert)
+    text_in_string(~elaborated=source, z, char) |> return(Cant_insert)
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
     /* A char-level selection (one starting or ending inside a token) holds
@@ -567,7 +564,10 @@ let rec go =
               /* A mark on syntax a projector folds away is reached at the
                  projector. */
               Sequence.filter_map(
-                {let marks = PageStatics.marks(source); Sequence.of_list(marks.errors @ marks.warnings)},
+                {
+                  let marks = PageStatics.marks(source);
+                  Sequence.of_list(marks.errors @ marks.warnings);
+                },
                 ~f=
                   ErrorSites.located(
                     ~info_map=source,
@@ -652,12 +652,7 @@ let rec go =
        )
     |> return(Cant_select)
   | Select(Term(Current)) =>
-    Select.select_enclosing_term(
-      syntax.term_data,
-      syntax.measured,
-      source,
-      z,
-    )
+    Select.select_enclosing_term(syntax.term_data, syntax.measured, source, z)
     |> return(Cant_select)
   | Select(Smart(clicks, side)) =>
     Select.smart(syntax.term_data, source, ~side, clicks, z)
@@ -863,7 +858,7 @@ let rec go =
       |> Option.map(~f=maybe_reassoc)
     )
     |> return(Cant_put_down)
-  | Probe(a) => Ok(ProbePerform.go(~statics, ~syntax, a, z))
+  | Probe(a) => Ok(ProbePerform.go(~statics=source, ~syntax, a, z))
   | Format(Indent) => Ok(reindent_zipper(~root, z))
   | ToggleLineComment =>
     /* uncommenting can restore delimiters that complete enclosing
@@ -878,7 +873,8 @@ let rec go =
        program's statics are computed once and offered to the editor */
     let run =
       switch (CachedStatics.for_zipper(~settings, z, statics)) {
-      | Some(initial) when initial.info_map != Language.Id.Map.empty =>
+      | Some(initial)
+          when !PageStatics.is_empty(PageStatics.of_cache(initial)) =>
         CompositionGo.Public.go_with_editor_statics(~settings, ~initial)
       | _ => CompositionGo.Public.go
       };

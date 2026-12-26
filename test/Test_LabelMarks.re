@@ -84,7 +84,11 @@ let stops = (editor: Haz3lcore.Editor.Model.t): list(Id.t) => {
     );
   let rec go = (z, seen) => {
     let z = Test_Editing.perform(z, [next]);
-    let ci = Haz3lcore.Indicated.presented_ci(z, Haz3lcore.PageStatics.local(info_map));
+    let ci =
+      Haz3lcore.Indicated.presented_ci(
+        z,
+        Haz3lcore.PageStatics.local(info_map),
+      );
     switch (Option.map(ci, ~f=Info.id_of)) {
     | Some(id) when !List.mem(seen, id, ~equal=Id.equal) =>
       go(z, [id, ...seen])
@@ -119,7 +123,11 @@ let marked = (name: string, written: string, expected: string) =>
         list(pair(int, int)),
         "drawn at",
         places,
-        drawn_at(editor, ~info_map=Haz3lcore.PageStatics.local(info_map), statics.error_ids),
+        drawn_at(
+          editor,
+          ~info_map=Haz3lcore.PageStatics.local(info_map),
+          statics.error_ids,
+        ),
       );
       let (_, problems) = Test_ProblemCollection.from_string_exn(program);
       check(

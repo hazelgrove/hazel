@@ -27,7 +27,10 @@ type t = {
 
 let fresh_revision = {
   let serial = ref(0);
-  () => { incr(serial); serial^ };
+  () => {
+    incr(serial);
+    serial^;
+  };
 };
 let outdated = (s: t) => !Int.equal(s.requested, s.revision);
 let empty: t = {
@@ -55,15 +58,19 @@ let empty: t = {
 /* Both paths out of the debounce (the timer and an action that cannot
    wait for it) check the requested program synchronously. Never use this
    to attach the current revision to a reply from another request. */
-let finish = (pending:t, check) => {
-  let checked:t = check();
-  {...checked, revision:pending.requested,requested:pending.requested};
+let finish = (pending: t, check) => {
+  let checked: t = check();
+  {
+    ...checked,
+    revision: pending.requested,
+    requested: pending.requested,
+  };
 };
 
 /* Statics for the text of [z]: [s] itself unless an edit has outrun it */
 let up_to_date = (z: Zipper.t, s: t): t =>
   switch (s.catch_up) {
-  | Some(catch_up) => finish(s,()=>catch_up(z))
+  | Some(catch_up) => finish(s, () => catch_up(z))
   | None => s
   };
 

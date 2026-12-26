@@ -16,20 +16,13 @@ let changing_probes:
   ) =>
   Zipper.t;
 let rm_multi:
-  (
-    ~drill: bool=?,
-    ~info_map: PageStatics.t,
-    Language.Id.t,
-    Zipper.t
-  ) =>
+  (~drill: bool=?, ~info_map: PageStatics.t, Language.Id.t, Zipper.t) =>
   Zipper.t;
 let rm_manual: (list(Language.Id.t), Zipper.t) => Zipper.t;
-let move_probes_to_values:
-  (~info_map: PageStatics.t, Zipper.t) => Zipper.t;
+let move_probes_to_values: (~info_map: PageStatics.t, Zipper.t) => Zipper.t;
 let remove_colliding_probes: (~syntax: CachedSyntax.t, Zipper.t) => Zipper.t;
 let add_manual:
-  (~syntax: CachedSyntax.t, Language.Id.t, PageStatics.t, Zipper.t) =>
-  Zipper.t;
+  (~syntax: CachedSyntax.t, Language.Id.t, PageStatics.t, Zipper.t) => Zipper.t;
 let toggle_manual:
   (
     ~syntax: CachedSyntax.t,
@@ -41,8 +34,7 @@ let toggle_manual:
 /* Exempt terms from auto-probing. */
 let add_suppression: (list(Language.Id.t), Zipper.t) => Zipper.t;
 let add_ids_from_multi_term:
-  (~syntax: CachedSyntax.t, ~info_map: PageStatics.t, Zipper.t) =>
-  Zipper.t;
+  (~syntax: CachedSyntax.t, ~info_map: PageStatics.t, Zipper.t) => Zipper.t;
 /* The Auto Probe lines not there before join an automatic request that
    waits. */
 let new_lines_join_request:
@@ -78,19 +70,11 @@ let is_definition_form: (Language.Id.t, PageStatics.t) => bool;
 let function_sugar_param_anchors:
   (PageStatics.t, Language.Id.t) => list(Language.Id.t);
 let can_statics: (Language.Id.t, PageStatics.t) => bool;
-let toggle_statics:
-  (Language.Id.t, PageStatics.t, Zipper.t) => Zipper.t;
-let place_statics_at:
-  (Language.Id.t, PageStatics.t, Zipper.t) => Zipper.t;
-let remove_statics_at:
-  (Language.Id.t, PageStatics.t, Zipper.t) => Zipper.t;
+let toggle_statics: (Language.Id.t, PageStatics.t, Zipper.t) => Zipper.t;
+let place_statics_at: (Language.Id.t, PageStatics.t, Zipper.t) => Zipper.t;
+let remove_statics_at: (Language.Id.t, PageStatics.t, Zipper.t) => Zipper.t;
 let go:
-  (
-    ~statics: CachedStatics.t,
-    ~syntax: CachedSyntax.t,
-    Action.probe,
-    Zipper.t
-  ) =>
+  (~statics: PageStatics.t, ~syntax: CachedSyntax.t, Action.probe, Zipper.t) =>
   Zipper.t;
 let refractor_kind: (Language.Id.t, Zipper.t) => option(ProjectorCore.Kind.t);
 let can_probe: (Language.Id.t, PageStatics.t) => bool;

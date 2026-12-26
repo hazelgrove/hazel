@@ -153,7 +153,7 @@ module Typ = {
       switch (Parser.to_term(token, ~root=Exp)) {
       | None => None
       | Some(term) =>
-        DynamicTypInfer.standalone_type(~ctx=Ctx.empty,term)
+        DynamicTypInfer.standalone_type(~ctx=Ctx.empty, term)
         |> Option.map(~f=normalize_unknowns)
       }
     ) {

@@ -1,5 +1,7 @@
 /* The model that placement would use, also for menu eligibility. */
-let init_model: (ProjectorCore.Kind.t,Language.Any.t,~elaborated:PageStatics.t) => option(string);
+let init_model:
+  (ProjectorCore.Kind.t, Language.Any.t, ~elaborated: PageStatics.t) =>
+  option(string);
 let init:
   (ProjectorCore.Kind.t, Base.segment, ~elaborated: PageStatics.t) =>
   option(ProjectorBase.syntax);

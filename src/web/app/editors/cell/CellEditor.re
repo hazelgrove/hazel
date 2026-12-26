@@ -167,7 +167,8 @@ module Update = {
   /* The run that the result's dynamics come from, for the program as it now
      is. While an edit's statics are deferred, so is the re-run with them. */
   let run = ({ editor, result }: Model.t): Language.Dynamics.run =>
-    Haz3lcore.CachedStatics.outdated(editor.statics) ? Unsettled : EvalResult.Model.run(result);
+    Haz3lcore.CachedStatics.outdated(editor.statics)
+      ? Unsettled : EvalResult.Model.run(result);
 
   let calculate =
       (
@@ -231,7 +232,8 @@ module Update = {
       });
     /* While statics are left behind by an edit no run counts, and catching up
        may start none: the last one is then of this program after all. */
-    let statics_caught_up = was_outdated && !Haz3lcore.CachedStatics.outdated(editor.statics);
+    let statics_caught_up =
+      was_outdated && !Haz3lcore.CachedStatics.outdated(editor.statics);
     /* Second pass: if there is something that this run settles, dynamics changed
        since the first pass, a result has just arrived, or it counts only now */
     let needs_second_pass =

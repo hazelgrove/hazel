@@ -68,29 +68,23 @@ module Model = {
 
   let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
     let info_map = PageStatics.of_cache(model.statics);
-    {info: Indicated.ci_of(model.editor.state.zipper, info_map),
-    inspected:
-      Indicated.presented_ci(
-        model.editor.state.zipper,
-        info_map,
-      ),
-    entry_value:
-      Indicated.entry_value(
-        model.editor.state.zipper,
-        info_map,
-      ),
-    implied_hole: Lazy.from_val(None),
-    indicated_piece:
-      Indicated.for_decoration(model.editor.state.zipper)
-      |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
-    selection: Some(model.editor.state.zipper.selection.content),
-    editor: Some(model.editor),
-    editor_read_only: true,
-    editor_action: x => Some(x),
-    undo_action: None,
-    redo_action: None,
-    error_ids: PageStatics.marks(info_map).errors,
-    contextual_actions: [],}
+    {
+      info: Indicated.ci_of(model.editor.state.zipper, info_map),
+      inspected: Indicated.presented_ci(model.editor.state.zipper, info_map),
+      entry_value: Indicated.entry_value(model.editor.state.zipper, info_map),
+      implied_hole: Lazy.from_val(None),
+      indicated_piece:
+        Indicated.for_decoration(model.editor.state.zipper)
+        |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
+      selection: Some(model.editor.state.zipper.selection.content),
+      editor: Some(model.editor),
+      editor_read_only: true,
+      editor_action: x => Some(x),
+      undo_action: None,
+      redo_action: None,
+      error_ids: PageStatics.marks(info_map).errors,
+      contextual_actions: [],
+    };
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -208,22 +202,34 @@ module Update = {
           )
         )
       };
+    /* Probe placement can run the check twice on refresh. Both checks
+       answer the same edit. */
+    let do_init =
+      !is_edited && CachedStatics.outdated(statics)
+        ? editor => CachedStatics.finish(statics, () => do_init(editor))
+        : do_init;
     /* An edit's refresh was deferred, and is not coming: undo restored this
      * state after the refresh had run (a pin made while it was waiting). */
     let refresh_missed =
       CachedStatics.outdated(statics)
       && statics_mode == StaticsMode.Normal
       && !StaticsDebounce.pending();
-    /* Turning Auto Probe on for the whole program needs the new lines
-       before the first run. A pending query cannot place them. */
-    let starting_all =
+    /* Changing Auto Probe mode needs the new lines before the first run.
+       A pending query cannot place them. */
+    let refractors = editor.state.zipper.refractors;
+    let mode_changed =
       CachedStatics.outdated(statics)
-      && autoprobe_mode == AutoProbe.All
-      && !editor.state.zipper.refractors.autoprobe_all;
+      && (
+        switch (autoprobe_mode) {
+        | All => !refractors.autoprobe_all
+        | Caret => refractors.autoprobe_all
+        | Off => !List.is_empty(refractors.autoprobe_target)
+        }
+      );
     let needs_refresh =
       statics_mode == StaticsMode.Force
       || refresh_missed
-      || starting_all
+      || mode_changed
       || probes_differ(editor.state.zipper, statics)
       || is_edited
       && statics_mode != StaticsMode.Defer;
@@ -232,9 +238,7 @@ module Update = {
        that the current editor may have a different typing context. */
     let statics =
       needs_refresh
-        ? (!is_edited && CachedStatics.outdated(statics)
-           ? CachedStatics.finish(statics,()=>do_init(editor))
-           : do_init(editor))
+        ? do_init(editor)
         : is_edited
             ? {
               ...statics,

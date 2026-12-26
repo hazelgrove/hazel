@@ -136,7 +136,7 @@ let mk_info =
           | _ => None
           };
         Option.bind(inner_id, ~f=id =>
-          PageStatics.optional(PageStatics.projection(statics,id))
+          PageStatics.optional(PageStatics.projection(statics, id))
         );
       } else {
         None;

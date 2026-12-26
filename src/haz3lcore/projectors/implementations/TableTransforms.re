@@ -66,8 +66,8 @@ let get_type_from_info = (info: info): option(Typ.t) =>
   | _ => None
   };
 
-let get_dynamic_type = (exp:Exp.t) =>
-  DynamicTypInfer.standalone_type(~ctx=Builtins.ctx_init(Some(Int)),exp);
+let get_dynamic_type = (exp: Exp.t) =>
+  DynamicTypInfer.standalone_type(~ctx=Builtins.ctx_init(Some(Int)), exp);
 
 let can_move_column =
     (columns_opt: option(list(string)), column: string, left: bool) =>

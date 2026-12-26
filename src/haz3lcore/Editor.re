@@ -226,7 +226,9 @@ module Update = {
     let source = PageStatics.of_cache(statics);
     /* A refresh can arrive without another key. Recompute the offer at
        the present caret, including replacing a syntax-only witness. */
-    let arrived = PageStatics.pending(syntax.sources.statics) && !PageStatics.pending(source);
+    let arrived =
+      PageStatics.pending(syntax.sources.statics)
+      && !PageStatics.pending(source);
     let tydi = settings.assist && settings.statics && (is_edited || arrived);
     let segment =
       tydi && state.zipper.selection.mode != Buffer(Unparsed)
@@ -246,7 +248,11 @@ module Update = {
      * input changes (its `sources`) and chooses
      * between full `mk`, shape-only refresh, or cheap selection-only
      * update — so callers don't need to plumb "statics changed" signals. */
-    let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
+    /* The displayed segment includes the suggestion. A delayed answer
+       can change it without another edit. */
+    let syntax =
+      is_edited || !phys_equal(zipper, state.zipper)
+        ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
       CachedSyntax.calculate(
         ~root,

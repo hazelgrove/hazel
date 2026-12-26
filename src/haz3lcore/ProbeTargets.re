@@ -8,8 +8,7 @@ open Language;
 let rec entry_to_value = (id: Id.t, info_map: PageStatics.t): Id.t => {
   let value =
     switch (PageStatics.lookup(id, info_map)) {
-    | Some(InfoLabel(_)) =>
-      PageStatics.entry_value(info_map, id)
+    | Some(InfoLabel(_)) => PageStatics.entry_value(info_map, id)
     | info =>
       info
       |> Option.bind(~f=Info.any_of)

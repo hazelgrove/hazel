@@ -1,10 +1,10 @@
 open Language;
 
 /* A separate expression, not part of the checked editor program. */
-let standalone_type = (~ctx, term:Exp.t) => {
-  let (info_map,_) = Statics.mk(CoreSettings.on,ctx,term);
-  Statics.Map.lookup_exp(Exp.rep_id(term),info_map)
-  |> Option.map(~f=(info:Info.exp) => info.elab_syn_ty);
+let standalone_type = (~ctx, term: Exp.t) => {
+  let (info_map, _) = Statics.mk(CoreSettings.on, ctx, term);
+  Statics.Map.lookup_exp(Exp.rep_id(term), info_map)
+  |> Option.map(~f=(info: Info.exp) => info.elab_syn_ty);
 };
 
 /* Infer a type from a single sample value by running statics on it.
@@ -14,7 +14,7 @@ let standalone_type = (~ctx, term:Exp.t) => {
    sample inside `use Nat` would be reported as Nat. */
 let type_of_sample = (~ctx: Ctx.t, sample: Sample.t): option(Typ.t) => {
   let ctx = Ctx.set_use_mode(ctx, None);
-  standalone_type(~ctx,sample.value);
+  standalone_type(~ctx, sample.value);
 };
 
 let dynamic_typ_of_samples =

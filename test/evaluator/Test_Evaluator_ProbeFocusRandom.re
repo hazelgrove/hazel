@@ -1945,7 +1945,14 @@ let step = (s: session) => {
       phys_equal(
         ed.z,
         Haz3lcore.ProbePerform.go(
-          ~statics=s.now.cell.editor.statics,
+          /* Like the action, ask about the program after the edit. */
+          ~statics=
+            Haz3lcore.PageStatics.of_cache(
+              Haz3lcore.CachedStatics.up_to_date(
+                ed.z,
+                s.now.cell.editor.statics,
+              ),
+            ),
           ~syntax=ed.syntax,
           Live.step_action(sample),
           ed.z,

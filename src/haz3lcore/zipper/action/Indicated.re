@@ -186,10 +186,10 @@ let index = (z: ZipperBase.t): option(Id.t) =>
 
 /* Secondary notation borrows context for the inspector, never a binding. */
 let site = z =>
-  Option.map(for_decoration(z),~f=({piece,_}) => Piece.id(piece));
+  Option.map(for_decoration(z), ~f=({ piece, _ }) => Piece.id(piece));
 
-let binding = (z,source) =>
-  Option.bind(site(z),~f=PageStatics.binding_site_of(source));
+let binding = (z, source) =>
+  Option.bind(site(z), ~f=PageStatics.binding_site_of(source));
 
 let ci_of =
     (z: ZipperBase.t, info_map: PageStatics.t)

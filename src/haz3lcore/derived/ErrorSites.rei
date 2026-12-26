@@ -12,9 +12,5 @@ let enclosing_parens:
   (~info_map: PageStatics.t, Language.Id.t) => option(Language.Id.t);
 
 let drawn:
-  (
-    ~info_map: PageStatics.t,
-    ~measured: Measured.t,
-    list(Language.Id.t)
-  ) =>
+  (~info_map: PageStatics.t, ~measured: Measured.t, list(Language.Id.t)) =>
   list(Language.Id.t);

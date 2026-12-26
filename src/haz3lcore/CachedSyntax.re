@@ -1,6 +1,6 @@
 /* The probes placed, and those of auto-probe, each entry with its model. */
 type models = (Refractors.RefractorList.t, Refractors.Map.t);
-type sources = ProbeProj.sources(models,PageStatics.t);
+type sources = ProbeProj.sources(models, PageStatics.t);
 
 let sources_of = (z: Zipper.t, info_map, dyn_map): sources =>
   ProbeProj.sources(
@@ -203,15 +203,8 @@ let build =
   };
 };
 
-let mk =
-    (~root, ~show_implicit_quantifiers, ~info_map, ~dyn_map, z) =>
-  build(
-    ~root,
-    ~show_implicit_quantifiers,
-    ~info_map,
-    ~dyn_map,
-    z,
-  );
+let mk = (~root, ~show_implicit_quantifiers, ~info_map, ~dyn_map, z) =>
+  build(~root, ~show_implicit_quantifiers, ~info_map, ~dyn_map, z);
 
 /* No dynamics, so there are no probe values to show. */
 let init = (~root, z: Zipper.t) =>
@@ -313,7 +306,8 @@ let calculate =
     ) => {
   let same =
     Bool.equal(show_implicit_quantifiers, old.shape_show_implicit_quantifiers)
-    && ProbeProj.same_sources(~same_statics=PageStatics.same,
+    && ProbeProj.same_sources(
+         ~same_statics=PageStatics.same,
          ~same_models,
          ~any_open=!Id.Map.is_empty(old.refractor_rows),
          sources_of(z, info_map, dyn_map),

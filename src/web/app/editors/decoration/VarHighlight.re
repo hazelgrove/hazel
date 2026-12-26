@@ -9,11 +9,10 @@ open Haz3lcore;
 /* Compute which IDs to highlight based on the currently indicated piece.
  * Suppressed while a user selection is active to avoid distracting flicker
  * as the caret sweeps across binders/references. */
-let compute_caret_ids =
-    (~info_map: PageStatics.t, z: Zipper.t): list(Id.t) => {
+let compute_caret_ids = (~info_map: PageStatics.t, z: Zipper.t): list(Id.t) => {
   switch (Indicated.site(z)) {
   | _ when !Selection.is_empty(z.selection) => []
-  | Some(id) => PageStatics.items(PageStatics.sites(info_map,id))
+  | Some(id) => PageStatics.items(PageStatics.sites(info_map, id))
   | None => []
   };
 };

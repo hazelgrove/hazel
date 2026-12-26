@@ -60,7 +60,14 @@ let apply_overlay_action =
           ((z, expanded, n_changed, unresolved), path) =>
             switch (resolve_path(node_map, path)) {
             | Some(id) =>
-              switch (perform(~info_map=PageStatics.local(info_map), ~syntax, z, id)) {
+              switch (
+                perform(
+                  ~info_map=PageStatics.local(info_map),
+                  ~syntax,
+                  z,
+                  id,
+                )
+              ) {
               | Some((z', should_expand)) =>
                 let expanded = should_expand ? [path, ...expanded] : expanded;
                 (z', expanded, n_changed + 1, unresolved);

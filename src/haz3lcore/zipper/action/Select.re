@@ -700,8 +700,7 @@ let clicked_token = (~side: Direction.t, z: t): option(t) => {
 };
 
 /* See `select_as_parent` */
-let def_body_indicated =
-    (z: t, info_map: PageStatics.t): option(Id.t) => {
+let def_body_indicated = (z: t, info_map: PageStatics.t): option(Id.t) => {
   let* id = Indicated.index(z);
   let* parent_id = PageStatics.parent(info_map, id);
   let* ci_parent = PageStatics.lookup_exp(parent_id, info_map);
@@ -737,9 +736,9 @@ let parent_is_rule = (id: Id.t, z: t, info_map): option(Id.t) => {
     };
   };
   let parent_cls = {
-    let* parent_id =
-      PageStatics.parent(info_map, id);
-    let+ parent_statics = PageStatics.optional(PageStatics.here(info_map,parent_id));
+    let* parent_id = PageStatics.parent(info_map, id);
+    let+ parent_statics =
+      PageStatics.optional(PageStatics.here(info_map, parent_id));
     parent_statics.cls;
   };
   switch (is_inside_rule(z)) {

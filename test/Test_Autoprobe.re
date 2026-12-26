@@ -11,7 +11,9 @@ let probed_str = (z: Zipper.t): string => {
   let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  switch (AutoProbePerform.current_toplevel_def(PageStatics.local(info_map), z)) {
+  switch (
+    AutoProbePerform.current_toplevel_def(PageStatics.local(info_map), z)
+  ) {
   | None => "<none>"
   | Some(id) =>
     let syntax =
@@ -49,10 +51,17 @@ let param_anchor_str = (z: Zipper.t): string => {
   let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  switch (AutoProbePerform.current_toplevel_def(PageStatics.local(info_map), z)) {
+  switch (
+    AutoProbePerform.current_toplevel_def(PageStatics.local(info_map), z)
+  ) {
   | None => "<no def>"
   | Some(def_id) =>
-    switch (ProbePerform.function_sugar_param_anchors(PageStatics.local(info_map), def_id)) {
+    switch (
+      ProbePerform.function_sugar_param_anchors(
+        PageStatics.local(info_map),
+        def_id,
+      )
+    ) {
     | [] => "<none>"
     | ids =>
       let syntax =
@@ -292,7 +301,12 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
     | None => ("<no body>", "<no body>")
     | Some(body_id) =>
       let param =
-        switch (ProbePerform.function_sugar_param_anchors(PageStatics.local(info_map), body_id)) {
+        switch (
+          ProbePerform.function_sugar_param_anchors(
+            PageStatics.local(info_map),
+            body_id,
+          )
+        ) {
         | [] => "<none>"
         | ps => ps |> List.map(~f=render) |> String.concat(~sep=" | ")
         };
@@ -458,7 +472,11 @@ let all_probed_strs = (program: string): list(string) => {
   switch (AutoProbePerform.program_root_id(syntax)) {
   | None => []
   | Some(root_id) =>
-    ProbeTargets.ids_from_term(~syntax, ~info_map=PageStatics.local(info_map), root_id)
+    ProbeTargets.ids_from_term(
+      ~syntax,
+      ~info_map=PageStatics.local(info_map),
+      root_id,
+    )
     |> List.filter_map(~f=id =>
          switch (TermData.segment(id, syntax.term_data)) {
          | Some(seg) => Some(Printer.of_segment(~holes=" ", seg))

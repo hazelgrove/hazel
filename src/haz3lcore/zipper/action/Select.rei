@@ -17,16 +17,9 @@ let term:
   ) =>
   option(Zipper.t);
 let select_enclosing_term:
-  (TermData.t, Measured.t, PageStatics.t, Zipper.t) =>
-  option(Zipper.t);
+  (TermData.t, Measured.t, PageStatics.t, Zipper.t) => option(Zipper.t);
 let smart:
-  (
-    TermData.t,
-    PageStatics.t,
-    ~side: Util.Direction.t,
-    int,
-    Zipper.t
-  ) =>
+  (TermData.t, PageStatics.t, ~side: Util.Direction.t, int, Zipper.t) =>
   option(Zipper.t);
 let vertical:
   (

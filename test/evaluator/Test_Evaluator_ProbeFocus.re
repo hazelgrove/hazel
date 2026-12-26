@@ -93,7 +93,10 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
     |> Haz3lcore.ProbePerform.add_suppression(
          List.map(~f=ephemeral_on_row(z, syntax), unprobed_rows),
        )
-    |> Haz3lcore.ProbePerform.add_ids_from_multi_term(~syntax, ~info_map=Haz3lcore.PageStatics.local(info_map))
+    |> Haz3lcore.ProbePerform.add_ids_from_multi_term(
+         ~syntax,
+         ~info_map=Haz3lcore.PageStatics.local(info_map),
+       )
     /* start from a settled editor: no request in flight */
     |> Haz3lcore.SampleFocusPerform.clear_pending_probe_cursor;
   let targets = targets_of_zipper(z, info_map);
@@ -112,10 +115,7 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
   };
 };
 
-let statics_of = (ed: editor): Haz3lcore.CachedStatics.t => {
-  ...Haz3lcore.CachedStatics.empty,
-  info_map: ed.info_map,
-};
+let statics_of = (ed: editor) => Haz3lcore.PageStatics.local(ed.info_map);
 
 let probe_on_row = (ed: editor, row: int): Id.t =>
   ephemeral_on_row(ed.z, ed.syntax, row);
@@ -2506,7 +2506,8 @@ let tests = (
           |> Live.click(7, 0)
           |> Live.caret_to(4, 8)
           |> Live.act(~statics_mode=Defer, Insert("7"));
-        let outdated = (t: Live.t) => Haz3lcore.CachedStatics.outdated(t.cell.editor.statics);
+        let outdated = (t: Live.t) =>
+          Haz3lcore.CachedStatics.outdated(t.cell.editor.statics);
         check(bool, "waits", true, outdated(Live.pass(waiting)));
         Live.refresh_waits := false;
         let t = Live.pass(waiting);

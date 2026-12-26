@@ -247,7 +247,7 @@ let send = (~activate=false, outlet: outlet, id, action) =>
 
 module ViewCache = {
   type entry = {
-    sources: ProbeProj.sources(string,PageStatics.t),
+    sources: ProbeProj.sources(string, PageStatics.t),
     syntax: Segment.t,
     status: Model.status,
     font_metrics: FontMetrics.t,
@@ -277,7 +277,8 @@ module ViewCache = {
         font_metrics,
         core_settings,
       ) =>
-    ProbeProj.same_sources(~same_statics=PageStatics.same,
+    ProbeProj.same_sources(
+      ~same_statics=PageStatics.same,
       ~same_models=String.equal,
       ~any_open=true,
       e.sources,

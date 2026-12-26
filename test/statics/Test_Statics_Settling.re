@@ -406,7 +406,10 @@ let parens_enclose = (name, program, ~tuple) =>
         option(string),
         "enclosing parentheses",
         Some(Id.to_string(parens)),
-        Haz3lcore.ErrorSites.enclosing_parens(~info_map=Haz3lcore.PageStatics.local(map), inner)
+        Haz3lcore.ErrorSites.enclosing_parens(
+          ~info_map=Haz3lcore.PageStatics.local(map),
+          inner,
+        )
         |> Option.map(~f=Id.to_string),
       );
     },

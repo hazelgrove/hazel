@@ -104,7 +104,7 @@ module Update = {
   /* The actions that ask statics what the term at the caret, or a probed one,
    * is. Typing asks too, and makes do with what it has: it is what statics
    * waits for. */
-  let reads_term_info = (action: Action.t, z:Zipper.t): bool =>
+  let reads_term_info = (action: Action.t, z: Zipper.t): bool =>
     switch (action) {
     | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
     | Introduce
@@ -113,7 +113,8 @@ module Update = {
     | Project(SetIndicated(_))
     | Buffer(Set(TyDi)) => true
     | Buffer(Accept) => z.selection.mode == Buffer(Unparsed)
-    | Insert(" ") => Option.exists(TyDi.token_to_left(z),~f=Language.Token.is_livelit)
+    | Insert(" ") =>
+      Option.exists(TyDi.token_to_left(z), ~f=Language.Token.is_livelit)
     | _ => false
     };
 
@@ -127,7 +128,9 @@ module Update = {
       (~settings: Settings.t, action: t, model: Model.t): Updated.t(Model.t) => {
     let perform = (action: Action.t, model: Model.t) => {
       let model =
-        CachedStatics.outdated(model.statics) && reads_term_info(action,model.editor.state.zipper) ? with_current_statics(model) : model;
+        CachedStatics.outdated(model.statics)
+        && reads_term_info(action, model.editor.state.zipper)
+          ? with_current_statics(model) : model;
       PerfMetrics.time_perform(~action, () =>
         Editor.Update.update(
           ~settings=settings.core,

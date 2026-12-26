@@ -261,8 +261,7 @@ let has_function_type = (id: Id.t, info_map: PageStatics.t): bool =>
   | Some({ elab_syn_ty, ana, _ }) =>
     is_function_type(elab_syn_ty) || is_function_type(ana)
   | None =>
-    PageStatics.ty_of(id, info_map)
-    |> Option.exists(~f=is_function_type)
+    PageStatics.ty_of(id, info_map) |> Option.exists(~f=is_function_type)
   };
 
 let term_spans_multiple_rows =

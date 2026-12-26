@@ -88,7 +88,8 @@ let resyntax_case = (name, kind, source, inner, expected) =>
           z,
           parsed.projector_list,
           refractor_list,
-          ~elaborated=PageStatics.local(~elaborated=parsed.term, Id.Map.empty),
+          ~elaborated=
+            PageStatics.local(~elaborated=parsed.term, Id.Map.empty),
           ~root=Exp,
         )
         |> Result.ok
@@ -133,7 +134,8 @@ let probe_edit_case = (~times=1, name, source, put, expected) =>
           z,
           parsed.projector_list,
           List.map(~f=fst, refractors),
-          ~elaborated=PageStatics.local(~elaborated=parsed.term, Id.Map.empty),
+          ~elaborated=
+            PageStatics.local(~elaborated=parsed.term, Id.Map.empty),
           ~root=Exp,
         )
         |> Result.ok

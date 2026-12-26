@@ -171,7 +171,8 @@ let is_set = (z: Zipper.t): bool =>
 /* A probe that a run can still sample: a manual one is kept when its
  * expression is deleted. */
 let is_left = (~info_map: PageStatics.t, id: Id.t, z: Zipper.t): bool =>
-  SampleFocusPerform.has_probe(id, z) && Option.is_some(PageStatics.lookup(id,info_map));
+  SampleFocusPerform.has_probe(id, z)
+  && Option.is_some(PageStatics.lookup(id, info_map));
 
 /* Whether this run can meet or end the pending request; see THE LIFE OF A
  * REQUEST. A probe that a finished run did not have, because it was just
@@ -445,17 +446,21 @@ let editor_effects =
   /* Absence of an answer does not mean the definitions or the lines
      have gone away. Keep the request, and place probes on refresh. */
   if (PageStatics.pending(info_map)) {
-    request_edited_line(~syntax, ~info_map, z);
+    /* A click can still satisfy its own request immediately. */
+    z
+    |> request_edited_line(~syntax, ~info_map)
+    |> settle(~run=Unsettled, ~autoprobe_mode, ~dynamics, ~syntax, ~info_map)
+    |> ProbePerform.maybe_reset_cursor(~autoprobe_mode);
   } else {
-  z
-  /* no change by the user: a focus and a request go along, and a pin stays */
-  |> ProbePerform.move_probes_to_values(~info_map)
-  |> ProbePerform.changing_probes(
-       ~syntax,
-       ~info_map,
-       ProbePerform.remove_colliding_probes(~syntax),
-     )
-  |> update_auto_lines(~autoprobe_mode, ~syntax, ~info_map, ~dynamics)
-  |> settle(~run, ~autoprobe_mode, ~dynamics, ~syntax, ~info_map)
-  |> ProbePerform.maybe_reset_cursor(~autoprobe_mode);
+    z
+    /* no change by the user: a focus and a request go along, and a pin stays */
+    |> ProbePerform.move_probes_to_values(~info_map)
+    |> ProbePerform.changing_probes(
+         ~syntax,
+         ~info_map,
+         ProbePerform.remove_colliding_probes(~syntax),
+       )
+    |> update_auto_lines(~autoprobe_mode, ~syntax, ~info_map, ~dynamics)
+    |> settle(~run, ~autoprobe_mode, ~dynamics, ~syntax, ~info_map)
+    |> ProbePerform.maybe_reset_cursor(~autoprobe_mode);
   };

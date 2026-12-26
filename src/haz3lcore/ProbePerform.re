@@ -558,7 +558,7 @@ let step_into_call =
           user_term: { term: Ap(_, { term: Var(_), _ } as fun_expr, _), _ },
           _,
         }) =>
-        PageStatics.binding_site_of(info_map,IdTagged.rep_id(fun_expr));
+        PageStatics.binding_site_of(info_map, IdTagged.rep_id(fun_expr))
       | _ => None
       };
     PageStatics.enclosing_let_of_binding(~statics=info_map, ~binding_id);
@@ -725,13 +725,13 @@ let toggle_target =
 
 let go =
     (
-      ~statics: CachedStatics.t,
+      ~statics as info_map: PageStatics.t,
       ~syntax: CachedSyntax.t,
       a: Action.probe,
       z: Zipper.t,
     )
     : Zipper.t =>
-  {let info_map = PageStatics.of_cache(statics); z
+  z
   |> changing_probes(~syntax, ~info_map, z =>
        switch (a) {
        | ToggleManual =>
@@ -791,7 +791,19 @@ let go =
             )
          |> SampleFocusPerform.reset
        }
-     )};
+     )
+  /* A toggle can hide a line without changing any manual probe id. Apply
+     that choice while its check is available, before the next debounce. */
+  |> (
+    switch (a) {
+    | ToggleManual
+    | ToggleAuto
+    | ToggleStatics
+    | RemoveAll => add_ids_from_multi_term(~syntax, ~info_map)
+    | StepInto(_)
+    | Pin(_) => Fn.id
+    }
+  );
 
 let refractor_kind = (id: Id.t, z: Zipper.t): option(ProjectorCore.Kind.t) => {
   Option.first_some(
