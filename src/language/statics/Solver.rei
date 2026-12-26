@@ -48,6 +48,7 @@ type answer =
 
 /* In textual order, including repeats. Nothing carries the representative
    of the class, so equal arguments can be given a single binder. */
+let replace_opens: ((Id.t,list(Grammar.type_part)) => option(Typ.t), Typ.t) => Typ.t;
 let opens: Typ.t => list((Id.t,list(Grammar.type_part)));
 
 /* What each unknown is, by the facts. The answers are in the order of the

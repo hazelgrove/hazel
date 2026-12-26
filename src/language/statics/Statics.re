@@ -925,7 +925,9 @@ and uexp_to_info_map_core =
       };
     let message =
       Option.value_or_thunk(message, ~default=() =>
-        Typ.is_syn_switch(ana)
+        switch (Inference.displayed(definition,ctx,Exp.rep_id(user_term))) {
+        | Some(ty) => Message.Exp(Common(Syn(ty)))
+        | None => Typ.is_syn_switch(ana)
           ? Message.Exp(Default)
           : {
             let met =
@@ -933,6 +935,7 @@ and uexp_to_info_map_core =
                 ? met : Typ.meet(ctx, ana, syn_ty);
             Message.Exp(Common(syn_ana_ok_common(~met, ana, syn_ty)));
           }
+        }
       );
     /* INVARIANT: the type recorded is the one the elaboration has. A rule gives
        both, and builds the type from those of the parts, as they are. Here only

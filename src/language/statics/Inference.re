@@ -3,6 +3,9 @@ open Util;
 /* What is known of the unknowns of a definition, and the uses that have been
    refused, by the id of the expression. */
 type known = {
+  /* Only when arguments default, the previous walk can still say which
+     parts of a type came from the same question. */
+  display: option((StaticsBase.Map.t,Id.Map.t(Id.t))),
   variables: list(ImplicitQuantification.variable),
   /* A solved argument with no evidence (None) stays distinct from
      one given a ? (Some(?)), also across walks. Both run at ?. */
@@ -10,6 +13,7 @@ type known = {
   refused: Id.Map.t(list((Id.t, Mark.missing))),
 };
 let nothing_known = {
+  display:None,
   variables: [],
   types: Id.Map.empty,
   refused: Id.Map.empty,
@@ -95,6 +99,32 @@ let around = (t: t, e: Exp.t): option(t) =>
 let definition = (t, e) => Alone(around(t, e));
 let scope = (t, e) =>
   Id.equal(t.root, Exp.rep_id(e)) ? Alone(t.around) : Within(t);
+
+let classes_in = (classes, ty) =>
+  Solver.opens(ty)
+  |> List.filter_map(~f=((id,path)) =>
+       List.is_empty(path) ? Id.Map.find(classes,id) : None)
+  |> ListUtil.dedup_f(Id.equal);
+
+let displayed = (t: t, ctx, site) => {
+  open OptUtil.Syntax;
+  let* (before,classes) = t.known.display;
+  let* info = StaticsBase.Map.lookup_exp(site,before);
+  let ty = info.syn_ty;
+  switch(classes_in(classes,ty)) {
+  | [] => None
+  | ids =>
+    let variables = ImplicitQuantification.names_for(ctx,ids);
+    Some(Solver.replace_opens((id,path) => {
+      let named = List.is_empty(path) ? Option.bind(Id.Map.find(classes,id),~f=root =>
+        List.find(variables,~f=((_,place)) => Id.equal(root,place))) : None;
+      Some(switch(named) {
+        | Some((name,_)) => Typ.temp(Var(name))
+        | None => Typ.temp(Unknown(Internal))
+      });
+    },ty));
+  };
+};
 
 let variables = (t: t) => t.known.variables;
 let note_error = (t: t) => t.failed = true;
@@ -232,7 +262,7 @@ let unknown_id = (site: Id.t, i: int): Id.t =>
 let max_walks = 50;
 
 /* What the next walk knows more than [t] did. */
-let next = (t: t, ctx, result): known => {
+let next = (t: t, ctx, result, map): known => {
   let uses = List.rev(t.uses);
   let ask = (~settle) => {
     let unknowns =
@@ -321,11 +351,7 @@ let next = (t: t, ctx, result): known => {
           | Nothing(root) => Some((id,root))
           | _ => None
           }) |> Id.Map.of_alist_exn;
-        let free = t.generalize ?
-          Solver.opens(result)
-          |> List.filter_map(~f=((id,path)) =>
-               List.is_empty(path) ? Id.Map.find(classes,id) : None)
-          |> ListUtil.dedup_f(Id.equal) : [];
+        let free = t.generalize ? classes_in(classes,result) : [];
         let variables = ImplicitQuantification.names_for(ctx,free);
         let types = Id.Map.fold(classes, ~init=types,
           ~f=(~key as id, ~data as root, types) =>
@@ -338,7 +364,9 @@ let next = (t: t, ctx, result): known => {
            ordinary value, even in a synthesizing position. */
         let variables = List.map(variables,~f=((name,id)) =>
           (name,Id.derive_implicit(~salt="inferred-place",id)));
-        {...t.known,types,variables};
+        let display = List.is_empty(variables) && !Id.Map.is_empty(classes)
+          ? Some((map,classes)) : None;
+        {...t.known,types,variables,display};
       };
     };
   };
@@ -377,7 +405,7 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
       solved,
       walked,
     };
-    let ((info: Info.exp),_,_) as result = walk(t);
+    let ((info: Info.exp),_,map) as result = walk(t);
     switch (t.uses) {
     | _ when t.failed && !List.is_empty(known.variables) =>
       /* A use such as x.a can require a dynamic type without giving a
@@ -399,7 +427,7 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
           );
       };
       (result, t.facts);
-    | [_, ..._] => go(generalize, walks + 1, next(t, ctx,info.elab_syn_ty))
+    | [_, ..._] => go(generalize, walks + 1, next(t, ctx,info.elab_syn_ty,map))
     };
   };
   go(

@@ -90,9 +90,28 @@ let modules = [
 ] |> List.map(~f=((src,expected)) =>
  test_case(src,`Quick, () => ignore(check_value(src,expected))));
 
+let options = "let none : () -> Option(a) = fun () -> None in let length : [a] -> Int = fun xs -> 2 in ";
+let shown = (prefix, name) => test_case("list inspected as Option(" ++ name ++ ")",`Quick, () => {
+  let src = options ++ prefix ++ "length([none(), none()])";
+  let (map,elab) = Test_Inference.checked(AtOnce.exp(src));
+  check(list(string),src,[],messages(map));
+  let info = List.find_exn(Test_ImplicitQuantificationDisplay.exp_infos_of_map(map),~f=info =>
+    switch(info.user_term.term) {
+    | ListLit(_) => true
+    | _ => false
+    });
+  let text = Test_ImplicitQuantificationDisplay.(words(inspect_exp(~show_implicit_quantifiers=false,info)));
+  check(bool,text,true,String.is_substring(String.filter(text,~f=c => !Char.is_whitespace(c)),~substring="[Option(" ++ name ++ ")]"));
+  check(bool,"no runtime variable",false,Typ.is_open(info.elab_syn_ty));
+  if (String.is_empty(prefix)) {
+    check(Test_Evaluator_Prelude.testable_exp(),src,AtOnce.exp("2"),Written.result(elab));
+  };
+});
+let inspector = [shown("","a"),shown("typfun a -> ","b")];
+
 let tests = (
   "Generalization",
-  observed @ reports @ modules @ List.map(functions @ computed, ~f=((poly, src, expected)) =>
+  inspector @ observed @ reports @ modules @ List.map(functions @ computed, ~f=((poly, src, expected)) =>
     test_case(src, `Quick, () => check_program(~poly, src, expected))
   ),
 );
