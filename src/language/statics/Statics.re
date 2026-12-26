@@ -3278,7 +3278,7 @@ and uexp_to_info_map_core =
          binder: a label marked on the binder does not change it. Where a
          written type conflicts with ana, it is marked there, and the body
          need not be marked again for it. */
-      let body_ana = fix_body_ana(ctx, m_pat, ana, p_elab);
+      let body_ana = refined_by_binder(ctx, m_pat, ana, p_elab);
       let (e', e_elab, m) = go(~ctx=p'.ctx, ~ana=body_ana, e, m);
       let (p'', p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);

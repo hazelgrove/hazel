@@ -322,6 +322,16 @@ let mutual_test = () => {
       );
     },
   );
+  /* Nor to a type inside another. A `?` has casts of its own at each call, so
+     this is beside the same types written at one depth. */
+  let (_, flat) = work(~binder="(e : Int -> Bool, o : ?)", ());
+  let (_, nested) = work(~binder="((e : Int -> Bool), o) : (?, ?)", ());
+  within_budget(
+    "nodes: mutual recursion, a type inside another",
+    ~what=Nodes,
+    ~budget=flat * 11 / 10,
+    nested,
+  );
 };
 
 /* A list of a sum type that grows by a constructor at each call, through a typed

@@ -54,10 +54,13 @@ let agree = (a: Typ.t, b: Typ.t): bool => at_least(a, b) && at_least(b, a);
 
 /* What the variables of a pattern are bound to, matched with a value of type
    [ty], as Ascriptions and PatternMatch do. */
-let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
+let rec bound =
+        (~written=(_, ty) => Some(ty), p: Pat.t, ty: found)
+        : list((Var.t, found)) => {
+  let bound = bound(~written);
   switch (p.term) {
   | Var(x) => [(x, ty)]
-  | Asc(p, ty) => bound(p, Some(ty))
+  | Asc(p, inner) => bound(p, written(ty, inner))
   | Parens(p)
   | Projector(_, p) => bound(p, ty)
   | Tuple(entries) =>
@@ -88,13 +91,28 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
   | Atom(_)
   | Constructor(_)
   | LabelLit(_) => []
-  }
+  };
+}
 and element = (ty: found): found =>
   switch (Option.map(ty, ~f=head)) {
   | Some(List(ty)) => Some(ty)
   | Some(Unknown(_)) => Some(unknown)
   | _ => None
   };
+
+/* What the types written over each name that [p] binds say together, those on
+   the name and those on what it is a part of. None for a name without any. */
+let written_over = (p: Pat.t): list((Var.t, found)) =>
+  bound(
+    ~written=
+      (around, ty) =>
+        switch (around) {
+        | None => Some(ty)
+        | Some(around) => Typ.meet(Ctx.empty, around, ty)
+        },
+    StaticsBase.without_inserted_casts(p),
+    None,
+  );
 
 /* The type that the pattern of a function that takes a [ty] casts what it binds
    to. What binds nothing needs no cast. */
@@ -206,15 +224,15 @@ let rec type_of =
          `?`, and its body is cast to that. */
       let written = Some(cast_by(p, unknown));
       let names = bound(p, written);
-      /* A type written on a name is the name's in the type of the whole too,
-         though the definition says more. */
+      /* All that is written over a name is the name's in the type of the whole
+         too, and no more, though the definition says more. */
       List.iter2_exn(
-        names,
+        written_over(p),
         bound(Pat.without_types(p), written),
-        ~f=((_, own), (_, whole)) =>
-        switch (own, whole) {
-        | (Some(own), Some(whole)) when !agree(own, whole) =>
-          at(e, Types([own, whole]))
+        ~f=((_, over), (_, whole)) =>
+        switch (over, whole) {
+        | (Some(over), Some(whole)) when !agree(over, whole) =>
+          at(e, Types([over, whole]))
         | (Some(_), _)
         | (None, _) => ()
         }
@@ -550,7 +568,11 @@ let payload_of = (scope, ty: typ, c): option(typ) =>
   | _ => None
   };
 
-let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
+/* The forms of an expression that are recursive functions */
+let recursive_forms = [34, 35, 36, 37];
+
+/* [form]: which one, of those below. */
+let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string => {
   let sub = (~scope=scope, ty) => expression(scope, ~fuel=fuel - 1, ty, rs);
   let sp = Printf.sprintf;
   let bind = (ty, body) => {
@@ -653,7 +675,7 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
     let rest = () => sub(like(ty, rs));
     let any = () =>
       pick([ty, Int, Bool, ...List.map(scope.vars, ~f=v => v.ty)], rs);
-    switch (below(38, rs)) {
+    switch (Option.value_or_thunk(form, ~default=() => below(38, rs))) {
     /* A recursive function, or two that call each other. The first argument
        counts the calls down, so that each comes to an end. */
     | 34
@@ -705,11 +727,21 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
         );
       };
       let typed = (f, ty) => sp("%s : %s", f, print(like(ty, rs)));
+      /* Up to three types on one binder, each around the last, and any of them
+         the one that says the least */
+      let typed_often = (binder, ty: unit => typ) =>
+        Fn.apply_n_times(
+          ~n=below(4, rs),
+          binder => sp("(%s : %s)", binder, print(ty())),
+          binder,
+        );
+      let maybe = ty => below(3, rs) == 0 ? Hole : like(ty, rs);
       let (binder, def, vars) =
         if (below(2, rs) == 0) {
           let ty = of_(t1, result);
           (
-            pick([f, typed(f, ty), sp("(%s)", typed(f, ty))], rs),
+            below(4, rs) == 0
+              ? typed(f, ty) : typed_often(f, () => maybe(ty)),
             fn(t1, result, ~calls=(f, t1, result)),
             [
               {
@@ -721,15 +753,20 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
         } else {
           let (tf, tg) = (of_(t1, result), of_(t2, ty));
           (
-            pick(
-              [
-                sp("(%s, %s)", f, g),
-                sp("(%s, %s) : (%s, %s)", f, g, print(tf), print(tg)),
-                sp("(%s, %s)", typed(f, tf), g),
-                sp("((%s), %s)", typed(f, tf), typed(g, tg)),
-              ],
-              rs,
-            ),
+            switch (below(6, rs)) {
+            | 0 => sp("(%s, %s) : (%s, %s)", f, g, print(tf), print(tg))
+            | 1 => sp("(%s, %s)", typed(f, tf), g)
+            | _ =>
+              typed_often(
+                sp(
+                  "(%s, %s)",
+                  typed_often(f, () => maybe(tf)),
+                  typed_often(g, () => maybe(tg)),
+                ),
+                () =>
+                Tuple([(Unwritten, maybe(tf)), (Unwritten, maybe(tg))])
+              )
+            },
             sp(
               "(%s, %s)",
               fn(t1, result, ~calls=(g, t2, ty)),
@@ -1267,7 +1304,8 @@ and poly = (scope: scope, ~fuel: int, rs): (string, typ) => {
   };
 };
 
-let program = (rs): string => {
+/* [recursive]: whether it ends in a recursive function and what uses it. */
+let program = (~recursive=false, rs): string => {
   let gen =
     pick(
       [
@@ -1303,7 +1341,7 @@ let program = (rs): string => {
         ...scope,
         vars: [],
       },
-      ~fuel=2,
+      ~fuel=recursive ? 0 : 2,
       ty,
       rs,
     );
@@ -1314,7 +1352,13 @@ let program = (rs): string => {
     value(left),
     print(right),
     value(right),
-    expression(scope, ~fuel=4, pick([left, right, List(left)], rs), rs),
+    expression(
+      ~form=?recursive ? Some(pick(recursive_forms, rs)) : None,
+      scope,
+      ~fuel=recursive ? 1 : 4,
+      pick([left, right, List(left)], rs),
+      rs,
+    ),
   );
 };
 
@@ -1341,6 +1385,17 @@ let elaborations = (~speed_level, ~count, name) =>
       QCheck.make(program, ~print=Fn.id),
       holds,
     ),
+  );
+
+/* Of the random programs, few have a recursive function, and fewer one with
+   types written at several depths of its binder. */
+let recursive_functions =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=1000,
+    "a recursive function has all the types written on its binder",
+    QCheck.make(program(~recursive=true), ~print=Fn.id),
+    holds,
   );
 
 /* The programs of the documentation have far more forms than those above. A
@@ -1491,5 +1546,6 @@ let tests = (
       ~count=3000,
       "an elaboration has its type, more",
     ),
+    ...recursive_functions,
   ],
 );

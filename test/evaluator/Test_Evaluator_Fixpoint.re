@@ -40,6 +40,86 @@ let fixpoint_as_written = (code, written) => {
   check(list(pair(typ, typ)), code, [(written, written)], found^);
 };
 
+/* The types on a name of a binder, wherever they are written on it, are those of
+   its recursive uses. In each program `f(0)` is "bad", which the `Int -> Int`
+   on f does not let through; without it the program goes on to 7. The same types
+   on what is not recursive do as much, which the last two show. */
+let stops_at_the_cast = {
+  let setup = {|let bad : ? = "bad" in let seven : ? = 7 in let one : ? = 1 in |};
+  let use = {|case r | "bad" => seven | _ => one end|};
+  let f =
+    {|(fun n -> if n == 0 then bad else let r : ? = f(0) in |} ++ use ++ ")";
+  let two = "(" ++ f ++ ", fun x -> x)";
+  let recursive = (name, binder, def) => (
+    name,
+    Printf.sprintf("let %s = %s in f(1)", binder, def),
+  );
+  List.map(
+    [
+      recursive(
+        "of two names, inside a tuple's type",
+        "((f : Int -> Int), g) : (?, ?)",
+        two,
+      ),
+      recursive("of one name, inside a `?`", "(f : Int -> Int) : ?", f),
+      recursive("around one that says less", "(f : ?) : Int -> Int", f),
+      recursive("in two halves", "((f : Int -> ?) : ?) : ? -> Int", f),
+      recursive(
+        "inside a labeled tuple's type",
+        "(a=(f : Int -> Int), b=g) : (a=?, b=?)",
+        "(a=" ++ f ++ ", b=fun x -> x)",
+      ),
+      (
+        "of a fix",
+        "let f = fix ((f : Int -> Int) : ?) -> " ++ f ++ " in f(1)",
+      ),
+      (
+        "of a fix of two names",
+        "let (f, _) = fix (((f : Int -> Int), g) : ?) -> " ++ two ++ " in f(1)",
+      ),
+      (
+        "of a let that is not recursive",
+        "let ((h : Int -> Int), g) : (?, ?) = (fun n -> bad, 1) in let r : ? = h(0) in "
+        ++ use,
+      ),
+      (
+        "of a parameter",
+        "(fun (((h : Int -> Int), g) : (?, ?)) -> let r : ? = h(0) in "
+        ++ use
+        ++ ")((fun n -> bad, 1))",
+      ),
+    ],
+    ~f=((name, code)) =>
+    test_case(
+      "A function's type written on a binder counts: " ++ name,
+      `Quick,
+      () => {
+        let result = evaluate(elaborate(parse_exp(setup ++ code)));
+        let failed = ref(false);
+        ignore(
+          Language.Exp.map_term(
+            ~f_exp=
+              (continue, e: Language.Exp.t) => {
+                switch (e.term) {
+                | Asc(
+                    { term: Atom(String("bad")), _ },
+                    { term: Atom(Int), _ },
+                  ) =>
+                  failed := true
+                /* Intentionally a wildcard: only that cast is looked for. */
+                | _ => ()
+                };
+                continue(e);
+              },
+            result,
+          ),
+        );
+        check(bool, setup ++ code, true, failed^);
+      },
+    )
+  );
+};
+
 /* CODE is an Int before its first step, and after each one */
 let keeps_int_while_stepping = code => {
   let rec go = (n, e) => {
@@ -354,5 +434,6 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
         {|let z = 1 in let f = fun n -> if n == 0 then z else (let z = 100 in f(n - 1)) in f(1)|},
       )
     ),
+    ...stops_at_the_cast,
   ],
 );
