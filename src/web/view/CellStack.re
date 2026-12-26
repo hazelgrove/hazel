@@ -220,7 +220,8 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
         Option.value(put(next, local), ~default=whole),
       );
     /* The first and last cell have no further neighbour. */
-    | _ => otherwise()
+    | []
+    | [_] => otherwise()
     };
   };
   switch (action) {
