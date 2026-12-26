@@ -67,7 +67,7 @@ let meant: list(meant) = [
   },
   {
     slide: "reference/module-signatures.hz",
-    count: 12,
+    count: 13,
     part: Some("# D. SIGNATURE ERRORS #"),
   },
   {

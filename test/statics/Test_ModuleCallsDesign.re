@@ -820,7 +820,7 @@ let implicits: list((string, list(row))) = [
 let steps_of_calls =
   Alcotest.test_case(
     "the steps of a program with calls in types",
-    `Quick,
+    `Slow,
     () => {
       let program =
         a
@@ -904,6 +904,9 @@ let call_paths = {
     }),
     check("a call returning a value with no type members","let g = fun (i:Int) -> i in let x : g(1).T = ? in 0",false),
     check("a function member beside a type function","module M = { type Box(a) = [a]; let make = f } in let x : M.Box(Int) = [] in let y : M.make@<Int>(A).T = f@<Int>(A).v in x",true),
+    check("a lowercase value in a path","let a = A in let x : f@<Int>(a).T = f@<Int>(A).v in 0",true),
+    check("a lowercase value in a path is not a type parameter","let a = B in let x : f@<Int>(a).T = f@<Int>(A).v in 0",false),
+    check("a type argument alias leaving the path","let x = (type Age = Int in f@<Age>(A).v) in f@<Int>(A).read(x)",true),
     check("call in a written path","let x : f@<Int>(A).T = f@<Int>(A).v in f@<Int>(A).read(x)",true),
     check("a module and its second name","module C : Arg = A in let g = f in type N = Int in let x : f@<Int>(A).T = g@<N>(C).v in 0",true),
     check("a written narrowing","let x : f@<Int>((A : Arg)).T = f@<Int>(A).v in 0",true),
@@ -914,6 +917,63 @@ let call_paths = {
     check("call argument checked in a path","let x : f@<Int>(true).T = ? in 0",false),
     check("polymorphic module","let m : poly a -> S = typfun a -> { type T = Int; let v = 1; let read = fun x -> x } in type N = Int in let x : m@<N>.T = m@<Int>.v in 0",true),
   ];
+};
+
+/* Give the module alias generator a client that calls a maker. Its
+   result's representation contains the number supplied by the argument. */
+let gen_call = {
+  open QCheck.Gen;
+  let* (names,n,count,boxed) = Test_HiddenTypesDesign.draw;
+  let* poly = bool;
+  let* narrowed = bool;
+  let* fn = oneof_list(["f","g"]);
+  let arg = "{ let n = " ++ Int.to_string(n) ++ " }";
+  let signature = "{ let n : Int }";
+  let ty = boxed ? "[Int]" : "Int";
+  let v = boxed ? "[m.n]" : "m.n";
+  let read = boxed ? "case x | [] => 0 | k :: _ => k end" : "x";
+  let program = (~shown, which) =>
+    "type Arg = " ++ signature ++ " in module D = " ++ arg ++ " in type N = Int in "
+    ++ names.bind("Arg",arg,a =>
+      Test_ModuleDesign.with_alias(~nested=names.nested,fst(names.binders),a,b=>{
+        let x = switch(which){ | `Self => a | `Alias => b | `Other => "D" };
+        let x = narrowed ? "(" ++ x ++ " : Arg)" : x;
+        let rec more = (i,x) => i == 0 ? x : "s.next(" ++ more(i-1,x) ++ ")";
+        "type S = { type T" ++ (shown ? " = " ++ ty : "")
+        ++ "; let v : T; let read : T -> Int; let next : T -> T } in let f : "
+        ++ (poly ? "poly a -> " : "") ++ "Arg -> S = "
+        ++ (poly ? "typfun a -> " : "") ++ "fun m -> { type T = "
+        ++ ty ++ "; let v = " ++ v ++ "; let read = fun x -> " ++ read ++ "; let next = fun x -> x } in let g = f in "
+        ++ "let s = " ++ (poly ? "f@<Int>" : "f") ++ "(" ++ a ++ ") in "
+        ++ "let t = " ++ fn ++ (poly ? "@<N>" : "") ++ "(" ++ x ++ ") in "
+        ++ "let v : " ++ fn ++ (poly ? "@<N>" : "") ++ "(" ++ b ++ ").T = s.v in "
+        ++ "s.read(" ++ more(count,"t.v") ++ ")"
+      }));
+  return((program,Int.to_string(n)));
+};
+
+let call_laws = {
+  let cases = QCheck.make(~print=((p,_))=>p(~shown=false,`Alias),gen_call);
+  let law = (name,holds) => QuickAndSlow.law(~quick=1,~count=40,name,cases,holds);
+  let run = program => show(given(program));
+  let gives = (program,expected) =>
+    Alcotest.(check(list(string)))(program,["Int",expected],run(program));
+  law("A second name inside a call preserves the type and result", ((p,n)) => {
+    gives(p(~shown=false,`Self),n);
+    gives(p(~shown=false,`Alias),n);
+    true;
+  })
+  @ law("Different argument modules give distinct hidden types", ((p,n)) => {
+    gives(p(~shown=false,`Self),n);
+    let program = p(~shown=false,`Other);
+    Alcotest.(check(list(string)))(program,["t.v: Expecting type s.T but got inconsistent type t.T"],run(program));
+    true;
+  })
+  @ law("Exposing the representation preserves an accepted call", ((p,n)) => {
+    gives(p(~shown=false,`Alias),n);
+    gives(p(~shown=true,`Alias),n);
+    true;
+  });
 };
 
 let tests = (
@@ -946,5 +1006,5 @@ let tests = (
       let program = sets ++ "make_set@<Int>(IntOrd).list(make_set@<Int>(Down).empty)";
       Alcotest.(check(list(string)))(program,["make_set @< Int > (Down).empty: Expecting type make_set@<Int>(IntOrd).T but got inconsistent type make_set@<Int>(Down).T"],show(given(program)));
     }),
-  ] @ printed_paths @ cases @ call_paths,
+  ] @ printed_paths @ cases @ call_paths @ call_laws,
 );
