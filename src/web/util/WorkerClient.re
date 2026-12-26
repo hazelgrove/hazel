@@ -175,16 +175,17 @@ let cancel = (): unit => {
 /* Main starts the worker while IndexedDB loads. Wasm installs its
    handler asynchronously. Until Ready, hold the first calculation (or
    on a restart, the latest request) so neither can race that handler. */
-let worker_ref:
-  ref(option(Js.t(Worker.worker(Active.request, Active.response)))) =
-  ref(None);
+type worker = Js.t(Worker.worker(Active.request, Active.response));
+let worker_ref: ref(option(worker)) = ref(None);
 let current = w => Option.exists(worker_ref^, ~f=Js.strict_equals(w));
 let startup_timeout_id = ref(None);
 let waiting: ref(option(unit => unit)) = ref(None);
 let on_engine_change: ref(unit => unit) = ref(() => ());
 
-let when_ready = f =>
-  Option.is_some(startup_timeout_id^) ? waiting := Some(f) : f();
+let when_ready = f => {
+  let run = () => Option.iter(worker_ref^, ~f=f);
+  Option.is_some(startup_timeout_id^) ? waiting := Some(run) : run();
+};
 
 let ready = max => {
   clear_timer(startup_timeout_id);
@@ -255,23 +256,36 @@ let retire = () => {
   live_coverage := None;
 };
 
+/* Only the Wasm page installs this hook. The wider JavaScript worker's
+   Ready message itself cannot be decoded by a Wasm page. */
+let reload_page = Js.Optdef.to_option(
+  Js.Unsafe.get(Js.Unsafe.global, "__hazelPageFallback"),
+);
+
 let fallback = why => {
   fell_back := true;
-  Console.console##warn(
-    Js.string("Hazel: " ++ why ++ ". Using the JavaScript worker."),
-  );
   retire();
-  let worker = create("worker.js");
-  /* The JS worker is synchronous and has the page's own range. */
-  ready(Int.max_value);
-  worker;
+  switch (reload_page) {
+  | Some(reload) =>
+    cancel();
+    waiting := None;
+    ignore(Js.Unsafe.fun_call(reload, [|Js.Unsafe.inject(Js.string(why))|]));
+  | None =>
+    Console.console##warn(
+      Js.string("Hazel: " ++ why ++ ". Using the JavaScript worker."),
+    );
+    ignore(create("worker.js"));
+    /* The JS worker is synchronous and has the page's own range. */
+    ready(Int.max_value);
+  };
 };
 
-let get_worker = () =>
+let start = () =>
   switch (worker_ref^) {
-  | Some(w) => w
+  | Some(_) => ()
+  | None when fell_back^ && Option.is_some(reload_page) => ()
   | None when fell_back^ || !Lazy.force(wasm_requested) =>
-    create("worker.js")
+    ignore(create("worker.js"))
   | None when !has_wasm_gc() => fallback("WebAssembly GC is unavailable")
   | None =>
     switch (create("worker.bc.wasm.js")) {
@@ -279,7 +293,7 @@ let get_worker = () =>
     | w =>
       let fail = why =>
         if (current(w)) {
-          ignore(fallback(why));
+          fallback(why);
         };
       w##.onerror :=
         Dom.handler(evt => {
@@ -290,23 +304,22 @@ let get_worker = () =>
       set_deadline(startup_timeout_id, ~delay_ms=ack_cold_start_timeout_ms, () =>
         fail("The Wasm worker did not start in time")
       );
-      w;
     }
   };
 
 let restart_worker = () => {
   EvalMetrics.incr_restarts();
   retire();
-  ignore(get_worker());
+  start();
 };
 
 let send_when_ready = (latest, after_post) => {
-  ignore(get_worker());
-  when_ready(() =>
+  start();
+  when_ready(worker =>
     with_latest(
       latest.request.request_id,
       latest => {
-        post_evaluate(get_worker(), latest.request);
+        post_evaluate(worker, latest.request);
         after_post(latest);
       },
     )

@@ -32,9 +32,9 @@ let read_file = (path: string): string => {
   s;
 };
 
-let script_source = (): string => {
+let script_source = (~id="browser-check", ()): string => {
   let html = read_file(repo_path("src/web/www/index.html"));
-  let open_tag = "<script id=\"browser-check\">";
+  let open_tag = "<script id=\"" ++ id ++ "\">";
   let start = Str.search_forward(Str.regexp_string(open_tag), html, 0);
   let body_start = start + String.length(open_tag);
   let stop =
@@ -727,10 +727,45 @@ let stale_dismissal_shows_modal = () =>
     }),
   );
 
+/* The URL can be shared, and script errors can arrive after the
+   deadline. A failed opt-in must start just one replacement editor. */
+let page_loader = () => {
+  let load = Js.Unsafe.eval_string(
+    {|(function (search, mounted) {
+        var script, reloads = [], boots = 0;
+        var window = {addEventListener() {}, removeEventListener() {}};
+        var document = {getElementById: () => mounted, createElement: () => ({}), body: {
+          appendChild: s => { script = s; }
+        }};
+        var location = {search, href: "https://example.org/" + search,
+          replace: url => reloads.push(new URL(url))};
+        var console = {warn() {}}, setTimeout = () => 0, clearTimeout = () => {};
+    |} ++ script_source(~id="page-loader", ()) ++ {|
+        if (script.onerror) {
+          script.onerror();
+          script.onerror();
+          window.__hazelWhenReady(() => ++boots);
+        }
+        return [script.src, reloads.length, boots,
+          reloads.map(u => u.searchParams.get("share")).join(),
+          reloads.some(u => u.searchParams.has("wasm"))].join("/");
+      })|},
+  );
+  let run = (~mounted=false, search) => Js.to_string(Js.Unsafe.fun_call(load,
+    [|Js.Unsafe.inject(Js.string(search)), Js.Unsafe.inject(Js.bool(mounted))|]));
+  List.iter(["", "?wasm", "?share=wasm=page", "?wasm=pages"], ~f=search =>
+    check(string, search, "hazel.js/0/0//false", run(search))
+  );
+  let share = "?share=6%20%2B%207&wasm=page";
+  check(string, "keep the code before mounting", "main.bc.wasm.js/1/0/6 + 7/false", run(share));
+  check(string, "restore edits after mounting", "main.bc.wasm.js/1/0//false", run(~mounted=true, share));
+};
+
 let tests = [
   (
     "BrowserCheck",
     [
+      test_case("Only the page flag changes the loader", `Quick, page_loader),
       test_case("supported browser: boots now", `Quick, supported_boots_now),
       test_case("no :has(): modal", `Quick, missing_has_shows_modal),
       test_case("no color-mix(): modal", `Quick, missing_colors_shows_modal),

@@ -719,7 +719,7 @@ module Loop = {
         List.iter(take_posted(), ~f=message =>
           ignore(
             Js.Unsafe.meth_call(
-              Web.WorkerClient.get_worker(),
+              Option.value_exn(Web.WorkerClient.worker_ref^),
               "onmessage",
               [|
                 Js.Unsafe.obj([|

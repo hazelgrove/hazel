@@ -297,12 +297,55 @@
   <ninja-keys id="ninja-keys" placeholder="Find Action" hideBreadcrumbs></ninja-keys>
   <ninja-keys id="ninja-keys-rules" placeholder="Switch Rule" hideBreadcrumbs openHotkey=""></ninja-keys>
 
-  <script>
+  <script id="page-loader">
     (function () {
       var page = typeof URLSearchParams === "function" &&
         new URLSearchParams(location.search).get("wasm") === "page";
       var script = document.createElement("script");
       script.src = page ? "main.bc.wasm.js" : "hazel.js";
+      if (page) {
+        /* A JS worker can return system integers too large for the Wasm
+           page. Switch both together. A fresh document also prevents a
+           late loader from booting a second editor over the first. */
+        var leaving = false;
+        window.__hazelPageFallback = function (why) {
+          if (leaving) return;
+          leaving = true;
+          console.warn("Hazel: " + why + ". Reloading in JavaScript.");
+          var url = new URL(location.href);
+          url.searchParams.delete("wasm");
+          /* Once mounted, pagehide journals the current editor. Replaying
+             the original share link would reopen an unedited copy. */
+          if (document.getElementById("page")) {
+            url.searchParams.delete("name");
+            url.searchParams.delete("share");
+          }
+          location.replace(url.href);
+        };
+        var fail = function () {
+          window.__hazelPageFallback("The Wasm page failed to start");
+        };
+        var rejected = function (event) {
+          event.preventDefault();
+          fail();
+        };
+        var failed = function (event) {
+          if (event.filename === script.src) rejected(event);
+        };
+        script.onerror = fail;
+        window.addEventListener("error", failed);
+        window.addEventListener("unhandledrejection", rejected);
+        var timer = setTimeout(fail, 15000);
+        var gate = window.__hazelWhenReady;
+        window.__hazelWhenReady = function (boot) {
+          clearTimeout(timer);
+          window.removeEventListener("error", failed);
+          window.removeEventListener("unhandledrejection", rejected);
+          if (leaving) return;
+          if (gate) gate(boot);
+          else boot();
+        };
+      }
       document.body.appendChild(script);
     })();
   </script>

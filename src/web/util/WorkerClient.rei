@@ -38,29 +38,15 @@ let cancel: unit => unit;
 let new_request_id: unit => int;
 /* Whether the page has cancelled since this request. */
 let is_abandoned: int => bool;
-let worker_ref:
-  ref(
-    option(
-      WorkerServer.Js.t(
-        Js_of_ocaml.Worker.worker(
-          WorkerServer.Active.request,
-          WorkerServer.Active.response,
-        ),
-      ),
-    ),
-  );
+type worker = WorkerServer.Js.t(
+  Js_of_ocaml.Worker.worker(WorkerServer.Active.request, WorkerServer.Active.response),
+);
+let worker_ref: ref(option(worker));
+let start: unit => unit;
 /* Wait for the evaluating engine's range before the first calculation.
    Later engine changes trigger a fresh calculation via on_engine_change. */
-let when_ready: (unit => unit) => unit;
+let when_ready: (worker => unit) => unit;
 let on_engine_change: ref(unit => unit);
-let get_worker:
-  unit =>
-  WorkerServer.Js.t(
-    Js_of_ocaml.Worker.worker(
-      WorkerServer.Active.request,
-      WorkerServer.Active.response,
-    ),
-  );
 let supersede:
   (option(latest), WorkerServer.Request.batch, callbacks) =>
   (WorkerServer.Request.batch, callbacks);
