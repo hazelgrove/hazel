@@ -8,12 +8,13 @@ let equal_match_result =
   switch (r1, r2) {
   | (DoesNotMatch, DoesNotMatch) => true
   | (IndetMatch, IndetMatch) => true
-  | (Matches(env1), Matches(env2)) =>
-    List.equal(
-      Environment.equal_binding(Language.Exp.fast_equal),
-      by_name(env1),
-      by_name(env2),
-    )
+  | (Matches(f1), Matches(f2)) =>
+    Bool.equal(f1.through_hole, f2.through_hole)
+    && List.equal(
+         Environment.equal_binding(Language.Exp.fast_equal),
+         by_name(f1.bindings),
+         by_name(f2.bindings),
+       )
   | (DoesNotMatch, IndetMatch | Matches(_))
   | (IndetMatch, DoesNotMatch | Matches(_))
   | (Matches(_), DoesNotMatch | IndetMatch) => false
@@ -130,11 +131,18 @@ module Laws = {
   let rec has_hole = (p: pat): bool =>
     switch (p) {
     | Leaf(_) => false
-    | Node(_, ps) => List.exists(ps, ~f=has_hole)
+    | Node(_, ps)
+    | Entries(_, _, ps) => List.exists(ps, ~f=has_hole)
     | Hole(_) => true
+    };
+  let rec has_label_hole = (p: pat): bool =>
+    switch (p) {
+    | Leaf(_)
+    | Hole(_) => false
+    | Node(_, ps) => List.exists(ps, ~f=has_label_hole)
     | Entries(labels, _, ps) =>
       List.mem(labels, "?", ~equal=String.equal)
-      || List.exists(ps, ~f=has_hole)
+      || List.exists(ps, ~f=has_label_hole)
     };
 
   /* Payload types of the constructors of `Sum` */
@@ -323,43 +331,84 @@ module Laws = {
       ),
     );
 
-  let outside_holes =
-      (result: PatternMatch.match_result): PatternMatch.match_result =>
-    switch (result) {
-    | Matches(env) =>
-      Matches(
-        List.filter(env, ~f=((x, _)) =>
-          !String.is_prefix(x, ~prefix="filling")
-        ),
-      )
-    | IndetMatch
-    | DoesNotMatch => result
-    };
+  /* What a match binds outside of the fillings of holes */
+  let outside_fillings = (bindings: list(Environment.binding(_))) =>
+    List.filter(bindings, ~f=((x, _)) =>
+      !String.is_prefix(x, ~prefix="filling")
+    )
+    |> List.sort(~compare=((x, _), (y, _)) => String.compare(x, y));
+  let same_bindings = (env1, env2) =>
+    List.equal(
+      Environment.equal_binding(Language.Exp.fast_equal),
+      outside_fillings(env1),
+      outside_fillings(env2),
+    );
 
   let law = (~types=types, name, holds) =>
     QuickAndSlow.law(~quick=1500, ~count=5000, name, arb(types), holds);
 
+  let arb_branches: QCheck.arbitrary((list(pat), Language.Exp.t)) =
+    QCheck.make(
+      ~print=
+        ((ps, v)) =>
+          String.concat(
+            ~sep="\nor\n",
+            List.map(ps, ~f=p => Language.Pat.show(with_holes(p))),
+          )
+          ++ "\nagainst\n"
+          ++ Language.Exp.show(v),
+      ~shrink=QCheck.Shrink.(pair(list, nil)),
+      QCheck.Gen.(
+        oneof_list(types)
+        >>= (
+          ty =>
+            pair(
+              list_size(
+                int_range(1, 4),
+                gen_pat(~holes=true, ~name="x", ty),
+              ),
+              gen_value(ty),
+            )
+        )
+      ),
+    );
+  let branches_law = (name, holds) =>
+    QuickAndSlow.law(~quick=1000, ~count=5000, name, arb_branches, holds);
+
+  /* The number of the branch taken, and what it binds */
+  let take = (v: Language.Exp.t, ps: list(Language.Pat.t)) => {
+    let branches = List.mapi(ps, ~f=(i, p) => (p, Exp.int(i)));
+    PatternMatch.take_branch(Util.Id.Map.empty, v, branches)
+    |> Option.map(~f=(taken: PatternMatch.taken) => {
+         let is_taken = ((_, body)) => phys_equal(body, taken.body);
+         let (i, _) = List.findi_exn(branches, ~f=_ => is_taken);
+         (i, taken.bindings);
+       });
+  };
+
   let tests =
     List.concat([
-      law("Filling holes never contradicts a decided match", ((p, v)) =>
-        switch (matches(with_holes(p), v)) {
-        | IndetMatch => true
-        | (Matches(_) | DoesNotMatch) as decided =>
-          List.for_all(List.range(0, num_fillings), ~f=i =>
-            equal_match_result(
-              decided,
-              outside_holes(matches(filled(i, p), v)),
-            )
-          )
-        }
-      ),
-      /* Fig. 9 on values: undecided if the rest of the pattern matches with some
-         filling of the label holes, or waits for a type, and only then. Of
-         tuples with three entries or more, only what each entry alone rules out
-         is found, so they are not here. */
+      /* A match that no hole takes part in is the same however the holes are
+         filled, and so is a mismatch. */
+      law("Filling holes can only take a match through one away", ((p, v)) => {
+        let result = matches(with_holes(p), v);
+        List.for_all(List.range(0, num_fillings), ~f=i =>
+          switch (result, matches(filled(i, p), v)) {
+          | (IndetMatch, _) => true
+          | (DoesNotMatch, DoesNotMatch) => true
+          | (DoesNotMatch, Matches(_) | IndetMatch) => false
+          | (Matches(f1), Matches(f2)) =>
+            same_bindings(f1.bindings, f2.bindings)
+          | (Matches({ through_hole, _ }), DoesNotMatch | IndetMatch) => through_hole
+          }
+        );
+      }),
+      /* It is undecided if it matches with some filling of the label holes, or
+         waits for a type, and only then. Of tuples with three entries or more,
+         only what each entry alone rules out is found, so they are not here. */
       law(
         ~types=small_types,
-        "A match is undecided only if it depends on a hole",
+        "A hole acts as a wildcard, and only a label hole leaves a match undecided",
         ((p, v)) => {
           let results =
             List.map(label_fillings(p), ~f=p => matches(with_wilds(p), v));
@@ -375,13 +424,61 @@ module Laws = {
           let result = matches(with_holes(p), v);
           if (refuted) {
             equal_match_result(result, DoesNotMatch);
-          } else if (has_hole(p)) {
+          } else if (has_label_hole(p)) {
             equal_match_result(result, IndetMatch);
           } else {
-            List.for_all(results, ~f=equal_match_result(result));
+            let marked: PatternMatch.match_result => PatternMatch.match_result =
+              fun
+              | Matches(found) =>
+                Matches({
+                  ...found,
+                  through_hole: has_hole(p),
+                })
+              | (DoesNotMatch | IndetMatch) as other => other;
+            List.for_all(results, ~f=r =>
+              equal_match_result(result, marked(r))
+            );
           };
         },
       ),
+      branches_law(
+        "No filling of the holes makes another branch be taken", ((ps, v)) =>
+        switch (take(v, List.map(ps, ~f=with_holes))) {
+        | None => true
+        | Some((i, bindings)) =>
+          let same = filled =>
+            switch (take(v, filled)) {
+            | None => true
+            | Some((j, bindings')) =>
+              i == j && same_bindings(bindings, bindings')
+            };
+          let wilds = List.map(ps, ~f=with_wilds);
+          Option.is_some(take(v, wilds))
+          && same(wilds)
+          && List.for_all(List.range(0, num_fillings), ~f=n =>
+               same(List.map(ps, ~f=filled(n)))
+             );
+        }
+      ),
+      /* Of a finished value and patterns without label holes: a filling that
+         matches nothing leaves out the branch that `_` for the hole takes. */
+      branches_law(
+        "A finished value waits only where a hole decides between branches",
+        ((ps, v)) => {
+        let wilds = List.map(ps, ~f=with_wilds);
+        let undecided = p =>
+          equal_match_result(matches(with_holes(p), v), IndetMatch);
+        switch (take(v, List.map(ps, ~f=with_holes)), take(v, wilds)) {
+        | (Some(_), _)
+        | (None, None) => true
+        | (None, Some(_)) when List.exists(ps, ~f=undecided) => true
+        | (None, Some((i, _))) =>
+          has_hole(List.nth_exn(ps, i))
+          && Option.is_some(
+               take(v, List.filteri(wilds, ~f=(j, _) => j != i)),
+             )
+        };
+      }),
     ]);
 };
 
@@ -589,12 +686,36 @@ let tests = (
         check(
           match_result,
           "Labeled Tuple with casts",
-          Matches([
-            ("b", Exp.(bool(true))),
-            ("a", Exp.(string("get_acne"))),
-          ]),
+          Matches({
+            bindings: [
+              ("b", Exp.(bool(true))),
+              ("a", Exp.(string("get_acne"))),
+            ],
+            through_hole: false,
+          }),
           matches(pat, expression),
         );
+      },
+    ),
+    /* Each level of the pattern asked twice about the next. */
+    test_case(
+      "Nested tuples with label holes do not take exponential time",
+      `Quick,
+      () => {
+        let nested = (entry, inner) =>
+          Fn.apply_n_times(~n=60, inner => entry(inner), inner);
+        let hole = (mk, labeled', inner) =>
+          mk([labeled'(Label.empty_hole(), inner)]);
+        let result = inner =>
+          matches(
+            nested(hole(Pat.tuple_entries, Pat.labeled'), inner),
+            nested(
+              v => Exp.tuple_entries([Exp.labeled("a", v)]),
+              Exp.int(1),
+            ),
+          );
+        check(match_result, "may match", IndetMatch, result(Pat.int(1)));
+        check(match_result, "cannot", DoesNotMatch, result(Pat.int(2)));
       },
     ),
   ]

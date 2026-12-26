@@ -6,6 +6,7 @@ open Haz3lcore;
    probes in the first run and in the others. An edit is of a type (a type
    argument, an annotation, an ascription or an alias, also only from the name of
    a module's type to what that stands for), of a label, of a number,
+   of the patterns: a name is erased, which leaves a hole, or a hole is filled,
    or of the definitions: one is renamed, added, deleted or swapped with the
    next. What it does not touch keeps its ids, as when a person edits. The
    programs are generated as text, well typed, small, and dense in the forms
@@ -14,7 +15,7 @@ open Haz3lcore;
    annotation gives to an expression without them, patterns of several names,
    recursive definitions, derivation terms that quote others, functions taken
    out of a list of labeled tuples, modules of which only a type is used,
-   empty cases, tests, and values that are thrown away. No binder shadows
+   empty cases, cases with holes in their patterns, tests, and values that are thrown away. No binder shadows
    another, and a recursive call is on a smaller argument, so that every
    program terminates. A label can be written `_` or be a hole. The edit may
    well make the program ill typed. The law holds all the same. */
@@ -205,6 +206,34 @@ let written = (scope, t: ty, st): string =>
   | _ => show(t)
   };
 
+/* A pattern for some values of type `t`, which binds nothing */
+let rec gen_pattern = (t: ty, st): string =>
+  if (percent(40, st)) {
+    pick(["?", "_"], st);
+  } else {
+    switch (t) {
+    | Int => Int.to_string(QCheck.Gen.int_range(0, 9, st))
+    | String => pick(["\"s\"", "\"t\""], st)
+    | Bool => pick(["true", "false"], st)
+    | Sum_type => "B"
+    | List(t) =>
+      switch (pick([`Empty, `One, `Cons], st)) {
+      | `Empty => "[]"
+      | `One => "[" ++ gen_pattern(t, st) ++ "]"
+      | `Cons => gen_pattern(t, st) ++ "::" ++ pick(["?", "_"], st)
+      }
+    | Pair(t1, t2) =>
+      Printf.sprintf("(%s, %s)", gen_pattern(t1, st), gen_pattern(t2, st))
+    | Labeled(fields) =>
+      let field = ((label, t)) => label ++ "=" ++ gen_pattern(t, st);
+      "(" ++ String.concat(~sep=", ", List.map(fields, ~f=field)) ++ ")";
+    /* These have no literals in patterns. */
+    | Param
+    | Arrow(_)
+    | Quoted => pick(["?", "_"], st)
+    };
+  };
+
 let rec gen_exp = (scope: scope, t: ty, depth: int, st): string => {
   let exp = (~scope=scope, t) => gen_exp(scope, t, depth - 1, st);
   let written = t => written(scope, t, st);
@@ -231,8 +260,12 @@ let rec gen_exp = (scope: scope, t: ty, depth: int, st): string => {
     | Arrow(t1, t2) =>
       let x = fresh(scope, t1);
       let annotation = percent(50, st) ? " : " ++ written(t1) : "";
-      let body = exp(~scope=bind(scope, x, t1), t2);
-      Printf.sprintf("(fun %s%s -> %s)", x, annotation, body);
+      if (percent(10, st)) {
+        Printf.sprintf("(fun ?%s -> %s)", annotation, exp(t2));
+      } else {
+        let body = exp(~scope=bind(scope, x, t1), t2);
+        Printf.sprintf("(fun %s%s -> %s)", x, annotation, body);
+      };
     | Labeled(fields) =>
       let field = ((label, t)) => label ++ "=" ++ exp(t);
       "(" ++ String.concat(~sep=", ", List.map(fields, ~f=field)) ++ ")";
@@ -283,8 +316,21 @@ let rec gen_exp = (scope: scope, t: ty, depth: int, st): string => {
     | `Case =>
       let t1 = gen_ty(1, st);
       let x = fresh(scope, t1);
-      let body = exp(~scope=bind(scope, x, t1), t);
-      Printf.sprintf("(case %s | %s => %s end)", exp(t1), x, body);
+      let first =
+        List.init(pick([0, 0, 1, 2], st), ~f=_ =>
+          Printf.sprintf("| %s => %s ", gen_pattern(t1, st), exp(t))
+        );
+      let (last, body) =
+        percent(20, st)
+          ? (pick(["?", "_"], st), exp(t))
+          : (x, exp(~scope=bind(scope, x, t1), t));
+      Printf.sprintf(
+        "(case %s %s| %s => %s end)",
+        exp(t1),
+        String.concat(first),
+        last,
+        body,
+      );
     };
   };
 }
@@ -465,7 +511,11 @@ let gen_projected_definition = (scope: scope, st): (scope, string) => {
 let gen_thrown_away = (scope: scope, st): string => {
   let t =
     List.is_empty(scope.vars) ? gen_ty(1, st) : snd(pick(scope.vars, st));
-  "let _ = " ++ gen_exp(scope, t, 0, st);
+  Printf.sprintf(
+    "let %s = %s",
+    pick(["_", "?"], st),
+    gen_exp(scope, t, 0, st),
+  );
 };
 
 /* A module. Either it has a type, which an ascription after it uses, and then
@@ -1212,6 +1262,62 @@ let rename_variable = (~index: int, ~uses: bool, exp: Exp.t): option(Exp.t) =>
        Exp.map_term(~f_pat, ~f_exp, exp);
      });
 
+/* One of the patterns that `change` applies to changed, as change_one does with
+   an expression */
+let change_one_pattern =
+    (~index: int, change: Pat.t => option(Pat.t), exp: Exp.t): option(Exp.t) => {
+  let count = ref(0);
+  let visit = (at: option(int)) => {
+    count := 0;
+    let f_pat = (continue, p: Pat.t) =>
+      switch (change(p)) {
+      | None => continue(p)
+      | Some(changed) =>
+        let here = Option.equal(Int.equal, at, Some(count^));
+        count := count^ + 1;
+        here ? changed : p;
+      };
+    Exp.map_term(~f_pat, exp);
+  };
+  ignore(visit(None));
+  count^ > 0 ? Some(visit(Some(index mod count^))) : None;
+};
+
+/* The name of a variable is erased where it is bound, which leaves a hole. */
+let erase_name = (~index: int, exp: Exp.t): option(Exp.t) =>
+  change_one_pattern(
+    ~index,
+    p =>
+      switch (p.term) {
+      | Var(_) => Some(Pat.fresh(EmptyHole))
+      /* Only a variable has a name. */
+      | _ => None
+      },
+    exp,
+  );
+
+/* A hole in a pattern is filled with `_`, or with a name: one that the program
+   reads and does not bind, as after erase_name, if there is one. */
+let fill_hole = (~index: int, ~wild: bool, exp: Exp.t): option(Exp.t) => {
+  let free =
+    List.filter(Exp.free_vars(exp), ~f=x =>
+      Option.is_none(Environment.lookup(Builtins.env_init, x))
+    );
+  let name =
+    List.is_empty(free)
+      ? "filled" : List.nth_exn(free, index mod List.length(free));
+  change_one_pattern(
+    ~index,
+    p =>
+      switch (p.term) {
+      | EmptyHole => Some(Pat.fresh(wild ? Wild : Var(name)))
+      /* Only a hole is filled. */
+      | _ => None
+      },
+    exp,
+  );
+};
+
 /* If `e` is a definition with what follows it: how to put something else after
    the definition, and what follows. */
 let definition = (e: Exp.t): option((Exp.t => Exp.t, Exp.t)) => {
@@ -1391,6 +1497,9 @@ type edit =
   | Label(int, Label.term)
   /* and whether its uses are renamed too */
   | Rename(int, bool)
+  | Erase(int)
+  /* and whether with `_` */
+  | Fill(int, bool)
   /* and whether it can shadow another */
   | Add(int, bool)
   | Delete(int)
@@ -1408,6 +1517,9 @@ let apply_edit = (edit: edit, exp: Exp.t): Exp.t =>
   | Label(index, label) => edit_label(~index, ~label, exp)
   | Rename(index, uses) =>
     rename_variable(~index, ~uses, exp) |> Option.value(~default=exp)
+  | Erase(index) => erase_name(~index, exp) |> Option.value(~default=exp)
+  | Fill(index, wild) =>
+    fill_hole(~index, ~wild, exp) |> Option.value(~default=exp)
   | Add(index, shadows) =>
     add_definition(~index, ~shadows, exp) |> Option.value(~default=exp)
   | Delete(index) =>
@@ -1447,6 +1559,13 @@ let show_edit =
       index,
       uses ? "" : " where it is bound",
     )
+  | Erase(index) => Printf.sprintf("name %d erased where it is bound", index)
+  | Fill(index, wild) =>
+    Printf.sprintf(
+      "pattern hole %d filled with %s",
+      index,
+      wild ? "_" : "a name",
+    )
   | Add(index, shadows) =>
     Printf.sprintf(
       "a definition added after %d%s",
@@ -1473,7 +1592,9 @@ let show_probing = ({ all, own }: probing): string =>
 let gen_edit = (st): edit => {
   let index = QCheck.Gen.int_range(0, 999, st);
   if (percent(50, st)) {
-    switch (QCheck.Gen.int_range(0, 5, st)) {
+    switch (QCheck.Gen.int_range(0, 7, st)) {
+    | 6 => Erase(index)
+    | 7 => Fill(index, percent(30, st))
     | 0 => Rename(index, percent(70, st))
     | 1 => Add(index, percent(60, st))
     | 2 => Delete(index)
