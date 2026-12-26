@@ -342,7 +342,7 @@ test('dune reruns the suite when a setting that changes its result does', () => 
   assert.equal(rules.length, 3);
   for (const rule of rules) {
     const suite = rule.includes('(alias test-perf)')
-      ? [] : ['HAZEL_TEST_SHARD', 'QCHECK_SEED', 'QCHECK_COUNT', 'QCHECK_LONG',
+      ? [] : ['HAZEL_TEST_SHARD', 'HAZEL_TEST_LAWS', 'QCHECK_SEED', 'QCHECK_COUNT', 'QCHECK_LONG',
         'QCHECK_LONG_FACTOR'];
     const names = [...suite, 'NODE_OPTIONS', 'ALCOTEST_QUICK_TESTS',
       'ALCOTEST_TAGS', 'ALCOTEST_BAIL', 'HAZEL_TEST_RERUN'];
@@ -547,6 +547,7 @@ function runProgram(js, args, env = {}) {
   const inherited = { ...process.env };
   // These would change which tests run.
   delete inherited.HAZEL_TEST_SHARD;
+  delete inherited.HAZEL_TEST_LAWS;
   delete inherited.ALCOTEST_QUICK_TESTS;
   delete inherited.ALCOTEST_TAGS;
   const report = path.join(cwd, 'junit_tests.xml');
@@ -632,10 +633,13 @@ test('a whole run in which no test ran fails', runner, () => {
   assert.match(stderr, /no tests ran/);
 });
 
-test('an empty HAZEL_JUNIT_PATH means the default', runner, () => {
-  const { xml } =
-    expectStatus(0, ['test', '^Passes$'], { HAZEL_JUNIT_PATH: '' });
-  assert.ok(parse(xml).counts.tests > 0);
+test('the default report with law selection keeps standalone laws and the full run of a pair', runner, () => {
+  // An empty HAZEL_JUNIT_PATH means the default. Check the selection
+  // in this same invocation to spare the quick suite another node startup.
+  const { xml, times } =
+    expectStatus(0, [], { HAZEL_JUNIT_PATH: '', HAZEL_TEST_LAWS: 'all' });
+  assert.equal(parse(xml).counts.tests, 2);
+  assert.match(times, /^Passes\tquick\t[0-9.]+\nPair\tboth, more\t[0-9.]+\n$/);
 });
 
 test('a case\'s time is written beside the report, one line per case', runner, () => {

@@ -66,8 +66,9 @@ let quote_regex = title =>
      )
   |> String.concat;
 
-/* What QCheck reads to decide which cases it draws, and how many. */
-let qcheck_variables = [
+/* What decides which cases are numbered and what QCheck draws. */
+let rerun_variables = [
+  "HAZEL_TEST_LAWS",
   "QCHECK_SEED",
   "QCHECK_LONG",
   "QCHECK_LONG_FACTOR",
@@ -76,7 +77,7 @@ let qcheck_variables = [
 
 let rerun_command = (~getenv, ~title, ~index) => {
   let env =
-    List.filter_map(qcheck_variables, ~f=name =>
+    List.filter_map(rerun_variables, ~f=name =>
       Option.map(getenv(name), ~f=value =>
         name ++ "=" ++ Filename.quote(value) ++ " "
       )

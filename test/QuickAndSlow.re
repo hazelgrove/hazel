@@ -69,5 +69,9 @@ let law = (~quick, ~count, ~slow_cases=?, ~aims=[], name, cases, holds) => {
         ]
     );
   };
-  [on(`Quick, name, quick, cases, holds), (slow_name, speed, reported)];
+  /* The wrapper is the function SuiteRunner sees. */
+  [
+    on(`Quick, name, quick, cases, holds),
+    LawCases.register((slow_name, speed, reported)),
+  ];
 };
