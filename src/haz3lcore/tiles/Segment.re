@@ -278,6 +278,9 @@ let fresh_line_prefixes =
       switch (t.form) {
       | TokInfix(tok) =>
         Token.is_potential_operand(tok)
+        /* A whole `then` still joins the pieces of a hole. Only a
+           prefix like `th` starts a name on a line of its own. */
+        && !List.mem(Form.infix_delimiter_words, tok, ~equal=Token.equal)
         && List.mem(
              Form.remold_candidates([tok], t.sort),
              (Form.Tok(tok), t.sort),

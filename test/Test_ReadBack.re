@@ -1071,6 +1071,20 @@ let invalid_input_tests = (
         );
       },
     ),
+    test_case("A whole delimiter on a fresh line reprints stably", `Quick, () =>
+      List.iter(
+        ["x ?\nthen !!!\n?", "x ?\nthen !!!\n?\nelse ()"],
+        ~f=text => {
+          let printed = defensive_print(Option.value_exn(Typed.read(text)));
+          check(
+            string,
+            text,
+            printed,
+            defensive_print(Option.value_exn(Typed.read(printed))),
+          );
+        },
+      )
+    ),
     test_case("An unmatched closer keeps the start of its operand", `Quick, () =>
       List.iter(["x )\ny ) != z", "fun x -> (a, b) = b, c\n)"], ~f=text =>
         check(
@@ -1263,15 +1277,7 @@ let missing_semicolon = {
   );
 };
 
-let tests = [("Debug10",[test_case("reads", `Quick, () =>
- List.iter([" trueif ?\nthen !!!\n?\nelse ()","x ? then !!! ? else ()","x ?\nthen !!!\n?\nelse ()","then !!! ?","? then !!! ?","if ? then !!! ? else ()","x ?\nthen !!!\n?","then !!!\n?\nelse ()", "x ?\nthen !!!\n?\nelse x","x ?\nthen 1\nelse x","x ? then 1 else x"],~f=src=>{
- let term = Option.value_exn(Typed.read(src));
- let txt = defensive_print(term);
- let read = Option.value_exn(Typed.read(txt));
- print_endline("DEBUG "++src++" ==> "++txt++" -> "++defensive_print(read)++" "++Bool.to_string(has_stray_keyword(term)));
- print_endline(Exp.show(term)); print_endline(Exp.show(read));
- })
-)]),
+let tests = [
   ("ReadBack: module definitions", missing_semicolon),
   valid_input_tests,
   invalid_input_tests,
