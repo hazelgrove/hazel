@@ -1,5 +1,6 @@
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  definitions: option(Language.Statics.cache),
   term: Language.Exp.t,
   elaborated: Language.Exp.t,
   info_map: Language.Statics.Map.t,
@@ -28,6 +29,7 @@ let probe_ids_of_zipper: Zipper.t => Language.Id.Map.t(unit);
 let init_from_term:
   (
     ~settings: Language.CoreSettings.t,
+    ~previous: t=?,
     ~is_dynamic_term: bool,
     ~ctx: Language.Ctx.t=?,
     ~ana: Language.Typ.t=?,
@@ -50,6 +52,7 @@ let for_zipper:
 let init:
   (
     ~settings: Language.CoreSettings.t,
+    ~previous: t=?,
     ~is_dynamic_term: bool,
     ~stitch: Language.Exp.t => Language.Exp.t,
     ~root: Language.Sort.t,

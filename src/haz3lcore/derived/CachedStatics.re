@@ -3,6 +3,9 @@ open Language;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  /* The previous walk belongs to this editor only. */
+  definitions:
+    option([@opaque] [@sexp.opaque] [@yojson.opaque] Statics.cache),
   term: Exp.t,
   elaborated: Exp.t,
   info_map: Statics.Map.t,
@@ -24,6 +27,7 @@ type t = {
 };
 
 let empty: t = {
+  definitions: None,
   term: {
     term: Tuple([]),
     annotation: IdTagged.IdTag.temp(),
@@ -142,6 +146,7 @@ let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
 let init_from_term =
     (
       ~settings,
+      ~previous=?,
       ~is_dynamic_term,
       ~ctx=?,
       ~ana=?,
@@ -154,8 +159,26 @@ let init_from_term =
       ~default=Builtins.ctx_init(is_dynamic_term ? None : Some(Int)),
       ctx,
     );
-  let (info_map, elaborated) =
-    Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
+  let (info_map, elaborated, definitions) =
+    switch (previous) {
+    | Some(prev: t)
+        when
+          settings.CoreSettings.statics
+          && !is_dynamic_term
+          && Option.is_none(ctx)
+          && Option.is_none(ana) =>
+      let (m, e, cache) =
+        Statics.incremental(
+          ~previous=prev.definitions,
+          ~probe_ids,
+          ctx_init,
+          term,
+        );
+      (m, e, Some(cache));
+    | _ =>
+      let (m, e) = Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
+      (m, e, None);
+    };
   let error_ids = Statics.Map.error_ids(info_map);
   let warning_ids = Statics.Map.warning_ids(info_map);
   let elaborated =
@@ -172,6 +195,7 @@ let init_from_term =
       ? Sample.no_targets
       : compute_targets(~settings, ~term, ~info_map, ~probe_ids);
   {
+    definitions,
     term,
     elaborated,
     info_map,
@@ -254,6 +278,7 @@ let for_zipper = (~settings, z: Zipper.t, st: t): option(t) =>
 let init =
     (
       ~settings: CoreSettings.t,
+      ~previous=?,
       ~is_dynamic_term,
       ~stitch,
       ~ctx=?,
@@ -270,6 +295,7 @@ let init =
   let st = {
     ...
       init_from_term(
+        ~previous?,
         ~settings,
         ~ctx?,
         ~is_dynamic_term,
@@ -286,7 +312,16 @@ let init =
       && Option.is_none(ctx)
       && Option.is_none(ana)
       && phys_equal(term, make_term_result.term)) {
-    remember(entry(~settings, z, st));
+    remember(
+      entry(
+        ~settings,
+        z,
+        {
+          ...st,
+          definitions: None,
+        },
+      ),
+    );
   };
   st;
 };
@@ -294,6 +329,7 @@ let init =
 let init =
     (
       ~settings: CoreSettings.t,
+      ~previous=?,
       ~is_dynamic_term,
       ~stitch,
       ~root,
@@ -302,5 +338,14 @@ let init =
       z: Zipper.t,
     ) =>
   settings.statics
-    ? init(~settings, ~stitch, ~ctx?, ~is_dynamic_term, ~root, ~ana?, z)
+    ? init(
+        ~previous?,
+        ~settings,
+        ~stitch,
+        ~ctx?,
+        ~is_dynamic_term,
+        ~root,
+        ~ana?,
+        z,
+      )
     : empty;

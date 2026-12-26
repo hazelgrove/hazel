@@ -197,6 +197,7 @@ module Update = {
       | None =>
         PerfMetrics.time_statics(() =>
           CachedStatics.init(
+            ~previous=statics,
             ~settings,
             ~stitch,
             ~ctx?,

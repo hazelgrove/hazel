@@ -345,6 +345,175 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
    All of these take only_type as a required argument, so that a new rule cannot
    forget to pass it on: one full pass where the type would do makes the time
    exponential in the nesting of recursive lets (see Let). */
+/* Only the parts of a binding the rules below actually read. The input
+   map starts empty, as for reuse_probe. In particular no lookup inside
+   a definition can accidentally read an info from an earlier version. */
+type source = {
+  p: Pat.t,
+  user_pat: option(Pat.t),
+  def: Exp.t,
+  expectation: option(ModuleHelpers.pat_expectation),
+  ana_written: bool,
+  is_in_filter: bool,
+};
+
+type down = {
+  source,
+  ctx: Ctx.t,
+  ancestors: Info.ancestors,
+  needs: Lazy.t(DefinitionInputs.t),
+  binding: let_binding,
+  infos: Map.t,
+};
+
+type saved = {
+  down,
+  uses: CoCtx.t,
+  finished: let_finished,
+  local: Map.t,
+};
+
+type cache = {
+  bindings: Id.Map.t(saved),
+  merged: Map.t,
+  probes: Id.Map.t(unit),
+};
+
+type pass = {
+  previous: cache,
+  mutable bindings: Id.Map.t(saved),
+  parents: PhysMemo.t(Info.ancestors, Info.ancestors),
+};
+
+/* Consecutive items share the whole ancestor list but its head. */
+let same_parents = (pass, old, now) => {
+  let rec same = (a, b) =>
+    phys_equal(a, b)
+    || Option.exists(PhysMemo.find(pass.parents, a), ~f=phys_equal(b))
+    || (
+      switch (a, b) {
+      | ([x, ...xs], [y, ...ys]) => Id.equal(x, y) && same(xs, ys)
+      | ([], _)
+      | (_, []) => false
+      }
+    );
+  let equal = same(old, now);
+  if (equal) {
+    PhysMemo.set(pass.parents, old, now);
+  };
+  equal;
+};
+
+let merge_infos = (a, b) =>
+  Id.Map.merge_skewed(a, b, ~combine=(~key as _, _, later) => later);
+
+/* Each binding contributes its final local map once. Retire removed
+   contributions before inserting replacements (a moved id can occur in
+   both). The remaining map contains the chain and module rules' infos. */
+let assemble = (pass, rest) => {
+  let old = pass.previous;
+  let changed = (id, local) =>
+    !
+      Option.exists(Id.Map.find(old.bindings, id), ~f=s =>
+        phys_equal(s.local, local)
+      );
+  let merged =
+    Id.Map.fold(old.bindings, ~init=old.merged, ~f=(~key, ~data, m) =>
+      Option.exists(Id.Map.find(pass.bindings, key), ~f=s =>
+        phys_equal(s.local, data.local)
+      )
+        ? m
+        : Id.Map.fold(data.local, ~init=m, ~f=(~key, ~data as _, m) =>
+            Id.Map.remove(m, key)
+          )
+    );
+  let merged =
+    Id.Map.fold(pass.bindings, ~init=merged, ~f=(~key, ~data, m) =>
+      changed(key, data.local) ? merge_infos(m, data.local) : m
+    );
+  (merged, merge_infos(merged, rest));
+};
+
+let expected = (source: source) =>
+  Option.map(source.expectation, ~f=e => e.ty);
+
+let source_equal = (a: source, b: source) =>
+  phys_equal(a.p, b.p)
+  && phys_equal(a.def, b.def)
+  && Option.equal(phys_equal, a.user_pat, b.user_pat)
+  && phys_equal(a.expectation, b.expectation)
+  && Bool.equal(a.ana_written, b.ana_written)
+  && Bool.equal(a.is_in_filter, b.is_in_filter)
+  || Poly.equal(a, b)
+  /* Structural equality alone equates 0. and -0. */
+  && {
+    let bits = s =>
+      FloatLitBits.of_key(
+        ~ana=Option.value(expected(s), ~default=syn),
+        ~ctx=Ctx.empty,
+        Exp.temp(Let(s.p, s.def, Exp.temp(EmptyHole))),
+      );
+    Poly.equal(bits(a), bits(b));
+  };
+
+let reuse_down = (~pass, ~ctx, ~ancestors, source, d: down): option(down) => {
+  open OptUtil.Syntax;
+  let* () =
+    source_equal(d.source, source)
+    && same_parents(pass, d.ancestors, ancestors)
+    && Poly.equal(ctx.Ctx.use_mode, d.ctx.use_mode)
+      ? Some() : None;
+  if (phys_equal(ctx.entries, d.ctx.entries)) {
+    Some(d);
+  } else {
+    let* () =
+      DefinitionInputs.same(~before=d.ctx, ~after=ctx, Lazy.force(d.needs))
+        ? Some() : None;
+    let retail = Ctx.retail(~from=d.ctx, ~onto=ctx);
+    let* ctx_scope = retail(d.binding.ctx_scope);
+    let* def = Info.map_exp_ctx(retail, d.binding.def);
+    let+ infos =
+      Id.Map.fold(
+        d.infos,
+        ~init=Some(Map.empty),
+        ~f=(~key, ~data, m) => {
+          let* m = m;
+          let+ data = Info.map_ctx(retail, data);
+          Id.Map.set(m, ~key, ~data);
+        },
+      );
+    {
+      ...d,
+      ctx,
+      binding: {
+        ...d.binding,
+        ctx_scope,
+        def,
+      },
+      infos,
+    };
+  };
+};
+
+/* If a new analysis exported the same entries, keep the context itself.
+   This is what lets the next item skip even looking at its dependencies. */
+let share_scope = (old: saved, ctx: Ctx.t, b: let_binding) => {
+  let prior = old.down;
+  if (phys_equal(ctx.entries, prior.ctx.entries)
+      && Poly.equal(ctx.use_mode, prior.ctx.use_mode)
+      && Poly.equal(
+           Ctx.added_bindings(b.ctx_scope, ctx),
+           Ctx.added_bindings(prior.binding.ctx_scope, prior.ctx),
+         )) {
+    {
+      ...b,
+      ctx_scope: prior.binding.ctx_scope,
+    };
+  } else {
+    b;
+  };
+};
+
 /* A chain's pending rules live on the heap. Each step asks for the
    next item and supplies a finish to apply to its answer. Neither
    descent nor return consumes a JS stack frame per item. */
@@ -584,6 +753,7 @@ and drv_to_info_map =
 }
 and uexp_to_info_map =
     (
+      ~pass=None,
       ~ctx: Ctx.t,
       ~ana=syn,
       ~is_in_filter=false,
@@ -613,6 +783,7 @@ and uexp_to_info_map =
     : (Info.exp, Exp.t, Map.t) => {
   run(
     exp_step(
+      ~pass,
       ~ctx,
       ~ana,
       ~is_in_filter,
@@ -631,6 +802,7 @@ and uexp_to_info_map =
 }
 and exp_step =
     (
+      ~pass,
       ~ctx,
       ~ana,
       ~is_in_filter,
@@ -649,6 +821,7 @@ and exp_step =
   let scope = ImplicitQuantification.enter(scope, uexp);
   let go =
     uexp_to_info_map_core(
+      ~pass,
       ~is_in_filter,
       ~ana_written,
       ~only_type,
@@ -716,6 +889,7 @@ and exp_step =
 }
 and uexp_to_info_map_core =
     (
+      ~pass,
       ~ctx: Ctx.t,
       ~ana,
       ~ana_written=false,
@@ -893,6 +1067,7 @@ and uexp_to_info_map_core =
         ~ctx=ctx,
         ~ana=syn,
         ~is_in_filter=is_in_filter,
+        ~pass=None,
         ~is_ap_head=false,
         ~only_type=only_type,
         ~ana_written=false,
@@ -907,6 +1082,7 @@ and uexp_to_info_map_core =
     List.exists(ignored, ~f=phys_equal(uexp))
       ? (ignored_info(~ctx, ~ana, ~ancestors, uexp), uexp, m)
       : uexp_to_info_map(
+          ~pass,
           ~ctx,
           ~ana,
           ~is_in_filter,
@@ -1008,6 +1184,18 @@ and uexp_to_info_map_core =
     let (p, own_tvars) = ImplicitQuantification.quantify_pat(~ctx, ~def, p);
     let go_def =
       go(
+        ~pass=
+          switch (def.term) {
+          | Module(_)
+          | Let(_)
+          | ModuleExp(_)
+          | TyAlias(_)
+          | Seq(_)
+          | Use(_)
+          | Filter(_)
+          | Theorem(_) => pass
+          | _ => None
+          },
         ~own_tvars,
         ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
       );
@@ -1460,6 +1648,109 @@ and uexp_to_info_map_core =
       },
       m,
     );
+  };
+  /* Only definitions at an item boundary participate. A literal with
+     items of its own delegates to those items, including at depth. */
+  let prepare =
+      (
+        ~ctx,
+        ~ancestors=ancestors_inclusive,
+        ~expectation=None,
+        ~user_pat=?,
+        p,
+        def: Exp.t,
+        m,
+      ) => {
+    let finish = (b, scope_co_ctx, m) => {
+      let (f, m) = let_finish(~ctx, ~ancestors, b, ~scope_co_ctx, m);
+      let m =
+        Option.value_map(user_pat, ~default=m, ~f=user_pat =>
+          FunctionSugar.add_binder_infos(m, ~user_pat)
+        );
+      (f, m);
+    };
+    switch (pass, only_type, def.term) {
+    | (None, _, _)
+    | (_, true, _)
+    | (
+        _,
+        _,
+        Module(_) | Let(_) | ModuleExp(_) | TyAlias(_) | Seq(_) | Use(_) |
+        Filter(_) |
+        Theorem(_),
+      ) =>
+      let (b, m) = let_binding(~ctx, ~ancestors, ~expectation, p, def, m);
+      (b, m, finish(b));
+    | (Some(pass), false, _) =>
+      let key = Pat.rep_id(p);
+      let source = {
+        p,
+        user_pat,
+        def,
+        expectation,
+        ana_written,
+        is_in_filter,
+      };
+      let old = Id.Map.find(pass.previous.bindings, key);
+      let kept =
+        Option.bind(old, ~f=s =>
+          reuse_down(~pass, ~ctx, ~ancestors, source, s.down)
+        );
+      let down =
+        Option.value_or_thunk(
+          kept,
+          ~default=() => {
+            let (binding, infos) =
+              let_binding(~ctx, ~ancestors, ~expectation, p, def, Map.empty);
+            let binding =
+              Option.value_map(old, ~default=binding, ~f=s =>
+                share_scope(s, ctx, binding)
+              );
+            let needs =
+              lazy(
+                DefinitionInputs.inputs(
+                  ~ctx,
+                  ~expected=expected(source),
+                  p,
+                  def,
+                )
+              );
+            {
+              source,
+              ctx,
+              ancestors,
+              needs,
+              binding,
+              infos,
+            };
+          },
+        );
+      let complete = (uses, m) => {
+        let saved =
+          switch (old) {
+          | Some(s) when phys_equal(s.down, down) && Poly.equal(s.uses, uses) => s
+          | _ =>
+            let (finished, local) = finish(down.binding, uses, down.infos);
+            let finished =
+              switch (old, kept) {
+              | (Some(s), Some(_)) => {
+                  ...finished,
+                  def_elab: s.finished.def_elab,
+                }
+              | _ => finished
+              };
+            {
+              down,
+              uses,
+              finished,
+              local,
+            };
+          };
+        pass.bindings = Id.Map.set(pass.bindings, ~key, ~data=saved);
+        (saved.finished, m);
+      };
+      (down.binding, m, complete);
+    };
   };
   /* [decl], a type declaration read where [ctx] is in scope, before the scope
      it binds over is analyzed. [ctx_scope] binds it and its constructors. */
@@ -3790,6 +4081,7 @@ and uexp_to_info_map_core =
             ~ctx,
             ~siblings,
             ~redefined,
+            ~user_pat=?,
             ~member: (~label: string, Ctx.var_entry, Typ.t) => Sig.t,
             ~go_rest,
             ~finish,
@@ -3825,7 +4117,8 @@ and uexp_to_info_map_core =
           );
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
         let expectation = ModuleHelpers.expected_pat_type(~ctx, expected, p);
-        let (b, m) = let_binding(~ctx, ~ancestors, ~expectation, p, def, m);
+        let (b, m, complete) =
+          prepare(~ctx, ~ancestors, ~expectation, ~user_pat?, p, def, m);
         let checked =
           expectation
           |> Option.filter(~f=_ => b.is_checked)
@@ -3851,14 +4144,7 @@ and uexp_to_info_map_core =
                  Unknown(Internal) |> Typ.temp,
                )
              );
-        let (f, m) =
-          let_finish(
-            ~ctx,
-            ~ancestors,
-            b,
-            ~scope_co_ctx=CoCtx.union([c.co_ctx, ...export_uses]),
-            m,
-          );
+        let (f, m) = complete(CoCtx.union([c.co_ctx, ...export_uses]), m);
         let members =
           List.filter_map(labels, ~f=((x, label)) =>
             Ctx.lookup_var(b.ctx_scope, x)
@@ -3930,6 +4216,7 @@ and uexp_to_info_map_core =
           | ModLet(p, def) =>
             let (binder, def) = SugaredLet.desugar(p, def);
             binding_item(
+              ~user_pat=p,
               ~ctx,
               ~siblings,
               ~redefined,
@@ -3942,8 +4229,7 @@ and uexp_to_info_map_core =
               m,
               ~finish=
                 (f, c, m) => {
-                  let m = FunctionSugar.add_binder_infos(m, ~user_pat=p);
-                  (with_item(c, item, ModLet(f.p_elab, f.def_elab)), m);
+                  (with_item(c, item, ModLet(f.p_elab, f.def_elab)), m)
                 },
             );
           | ModRenamed(labels, p, def) =>
@@ -4135,7 +4421,7 @@ and uexp_to_info_map_core =
                expression's info is the item's, and its parent is the
                module. */
             let (e, e_elab, m) =
-              go(~ctx, ~ancestors=ancestors_inclusive, ~ana=syn, e, m);
+              go(~pass, ~ctx, ~ancestors=ancestors_inclusive, ~ana=syn, e, m);
             let+ (c, m) = go_rest(~ctx, ~siblings, m);
             let co_ctx = CoCtx.union([e.co_ctx, c.co_ctx]);
             (
@@ -4365,6 +4651,7 @@ and uexp_to_info_map_core =
           m,
         ))
       : exp_step(
+          ~pass,
           ~ctx,
           ~ana,
           ~is_in_filter,
@@ -4427,10 +4714,9 @@ and uexp_to_info_map_core =
       );
     | Let(p, def, body) =>
       let (binder, def) = SugaredLet.desugar(p, def);
-      let (b, m) = let_binding(~ctx, binder, def, m);
+      let (b, m, complete) = prepare(~ctx, ~user_pat=p, binder, def, m);
       let+ (body, body_elab, m) = rest(~ctx=b.ctx_scope, body, m);
-      let (f, m) = let_finish(~ctx, b, ~scope_co_ctx=body.co_ctx, m);
-      let m = FunctionSugar.add_binder_infos(m, ~user_pat=p);
+      let (f, m) = complete(body.co_ctx, m);
       add(
         ~elab_term=Let(f.p_elab, f.def_elab, body_elab) |> rewrap,
         ~elab_syn_ty=
@@ -4695,6 +4981,7 @@ and uexp_to_info_map_core =
       let+ (expanded_info, expanded_elab, m) = (
         () =>
           uexp_to_info_map_core(
+            ~pass,
             ~ctx,
             ~ana,
             ~is_in_filter,
@@ -7616,7 +7903,7 @@ and label_to_info_map =
 
 /* Only a rule knows that what it goes to is applied, or written at a type. */
 let uexp_to_info_map =
-  uexp_to_info_map(~is_ap_head=false, ~ana_written=false);
+  uexp_to_info_map(~pass=None, ~is_ap_head=false, ~ana_written=false);
 
 /* Outside of a let's passes, every info is wanted. The other arguments say
    where in a rule a pattern stands: outside, it stands on its own. */
@@ -7641,14 +7928,11 @@ let utpat_to_info_map =
     ~duplicate_binders=[],
   );
 
-let mk_uncached = ((ana, ctx, e, probe_ids)) => {
-  /* A type from outside names bindings as a program would. */
-  let ana = Typ.resolve_vars(ctx, ana);
-  let (_, elab, m) =
-    uexp_to_info_map(~ana, ~ctx, ~ancestors=[], ~probe_ids, e, Id.Map.empty);
+let fill_shards = (e, m) => {
+  let m_ref = ref(m);
+
   /* Some syntax nodes carry multiple equivalent ids (e.g. shard ids).
      Ensure they all resolve to the same info entry for cursor features. */
-  let m_ref = ref(m);
   Exp.each_tag(
     ({ ids, _ }) =>
       switch (ids) {
@@ -7662,7 +7946,57 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
       },
     e,
   );
-  (m_ref^, elab);
+  m_ref^;
+};
+
+let mk_uncached = ((ana, ctx, e, probe_ids)) => {
+  /* A type from outside names bindings as a program would. */
+  let ana = Typ.resolve_vars(ctx, ana);
+  let (_, elab, m) =
+    uexp_to_info_map(~ana, ~ctx, ~ancestors=[], ~probe_ids, e, Id.Map.empty);
+  (fill_shards(e, m), elab);
+};
+
+let incremental = (~previous, ~probe_ids, ctx, e) => {
+  let previous =
+    switch (previous) {
+    | Some(c) when Id.Map.equal(Unit.equal, c.probes, probe_ids) => c
+    | _ => {
+        bindings: Id.Map.empty,
+        merged: Map.empty,
+        probes: probe_ids,
+      }
+    };
+  let pass = {
+    previous,
+    bindings: Id.Map.empty,
+    parents: PhysMemo.create(),
+  };
+  let (_, elab, m) =
+    run(
+      exp_step(
+        ~pass=Some(pass),
+        ~ctx,
+        ~ana=syn,
+        ~ancestors=[],
+        ~is_in_filter=false,
+        ~only_type=false,
+        ~probe_ids,
+        ~scope=ImplicitQuantification.empty_scope,
+        e,
+        Map.empty,
+      ),
+    );
+  let (merged, m) = assemble(pass, m);
+  (
+    fill_shards(e, m),
+    elab,
+    {
+      bindings: pass.bindings,
+      merged,
+      probes: probe_ids,
+    },
+  );
 };
 
 /* Polymorphic compare and hash take 0.0 and -0.0 as equal, so a key holding
