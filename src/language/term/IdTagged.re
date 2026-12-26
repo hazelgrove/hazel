@@ -83,10 +83,13 @@ module IdTag = {
     lexeme: None,
   };
 
+  let is_temp = ({ ids, _ }: t): bool =>
+    List.equal(Id.equal, ids, [Id.invalid]);
+
   /* Replace an invalid temp id with a fresh id, preserving secondary */
   let replace_temp = (tag: t): t => {
     ...tag,
-    ids: List.equal(Id.equal, tag.ids, [Id.invalid]) ? [Id.mk()] : tag.ids,
+    ids: is_temp(tag) ? [Id.mk()] : tag.ids,
   };
 
   /* Create annotation with specific ids and empty secondary.
@@ -258,6 +261,9 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
 };
 
 let ids = ({ annotation: { ids, _ }, _ }: t('a)) => ids;
+
+let is_temp = ({ annotation, _ }: t('a)): bool =>
+  IdTag.is_temp(annotation);
 
 /* Replace invalid temp ids with fresh ids, preserving secondary */
 let replace_temp = ({ term, annotation }: t('a)): t('a) => {

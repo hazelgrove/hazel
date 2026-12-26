@@ -44,9 +44,9 @@ let typ_constructors = {
     words(
       "ParenTyp SumTyp UnknownType UnknownType(Internal) "
       ++ "UnknownType(EmptyHole) TupleType ArrayType ArrowType TypVar "
-      ++ "InvalidTyp PolyType RecType LabelType TupLabelType IndicationTyp "
+      ++ "InvalidTyp PolyType TypAbsType TypParamAp TypTuple RecType LabelType TupLabelType IndicationTyp "
       ++ "ProdProjection ProdExtension Sig Variant BadEntry InvalidTPat "
-      ++ "VarTPat SigItemLet SigItemType ParenPat AscPat AtomPat VarPat "
+      ++ "VarTPat ParamTPat TupleTPat ParenTPat SigItemLet SigItemType ParenPat AscPat AtomPat VarPat "
       ++ "ConstructorPat TuplePat ConsPat ListPat ApPat InvalidPat "
       ++ "TupLabelPat LabelPat IndicationPat",
     ),
@@ -409,6 +409,10 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
       | DrvQuoteTy => drv_typ(DrvSort.Jdmt)
       | List => list(unknown(Hole(EmptyHole)))
       | Arrow => arrow(unknown(Hole(EmptyHole)), unknown(Hole(EmptyHole)))
+      | TypAbs => typ_abs(TPat.var("x"), unknown(Hole(EmptyHole)))
+      | TypParamAp => typ_param_ap(var("F"), unknown(Hole(EmptyHole)))
+      | TypTuple =>
+        typ_tuple([unknown(Hole(EmptyHole)), unknown(Hole(EmptyHole))])
       | Var => var("x")
       | Prod => prod([])
       | Parens => parens(unknown(Hole(EmptyHole)))
@@ -426,6 +430,7 @@ let sample_type = (cls_typ: Typ.cls): Grammar.UnitGrammar.typ => {
       | ProdExtension =>
         prod_extension(unknown(Hole(EmptyHole)), unknown(Hole(EmptyHole)))
       | Constructor => assert(false) // Excluded because there is no Typ constructor
+      | Deferral => deferral()
       | Projector =>
         projector(
           {
@@ -447,6 +452,9 @@ let sample_tpat = (cls_tpat: TPat.cls): Grammar.UnitGrammar.tpat => {
       | Invalid => invalid("invalid")
       | EmptyHole => empty_hole()
       | Var => var("x")
+      | Param => param(var("F"), [var("x")])
+      | Tuple => tuple([var("a"), var("b")])
+      | Parens => parens(var("a"))
       | MultiHole => multi_hole([TPat(empty_hole()), TPat(empty_hole())])
       }
     )
@@ -538,6 +546,7 @@ let tests = (
             (cls: Typ.cls) => {
               switch (cls) {
               | Constructor
+              | Deferral
               | Sig => ()
               | _ =>
                 check(
@@ -561,13 +570,19 @@ let tests = (
           testable(Fmt.using(TPat.show_cls, Fmt.string), TPat.equal_cls);
         List.iter(
           ~f=
-            cls =>
-              check(
-                cls_testable,
-                TPat.show_cls(cls) ++ " Equivalency",
-                cls,
-                TPat.cls_of_term(sample_tpat(cls).term),
-              ),
+            (cls: TPat.cls) =>
+              switch (cls) {
+              | Parens => () // Parens is transparent (returns inner cls)
+              /* Only `Parens` is transparent, so every other class, new ones
+                 included, must come back from its own sample. */
+              | _ =>
+                check(
+                  cls_testable,
+                  TPat.show_cls(cls) ++ " Equivalency",
+                  cls,
+                  TPat.cls_of_term(sample_tpat(cls).term),
+                )
+              },
           tpat_classes,
         );
       },

@@ -252,20 +252,25 @@ let testable_ignoring_ascriptions =
 
 /* The result with every cast in it run as far as it goes. A branch of an if
    that is never decided is not evaluated, so one form may have a cast there
-   that the other has already run. */
-let with_casts_run = (result: Evaluator.limited_result) =>
+   that the other has already run. One that goes into the body of a let, a rule
+   or a sequence is left there, so what a cast gave is gone through again. */
+let with_casts_run = (result: Evaluator.limited_result) => {
+  let rec run = d =>
+    Exp.map_term(
+      ~f_exp=
+        (continue, d) => {
+          let d = continue(d);
+          let d' = Ascriptions.transition_multiple(d);
+          phys_equal(d', d) ? d : run(d');
+        },
+      d,
+    );
   switch (result) {
   | LimitedCompleted((d, state)) =>
-    Evaluator.LimitedCompleted((
-      Exp.map_term(
-        ~f_exp=
-          (continue, d) => Ascriptions.transition_multiple(continue(d)),
-        d,
-      ),
-      state,
-    ))
+    Evaluator.LimitedCompleted((run(d), state))
   | StepLimitExceeded => StepLimitExceeded
   };
+};
 
 type pattern_equivalence = {
   ascription: Exp.t,
@@ -368,6 +373,21 @@ let check_pattern_equivalence =
   };
 };
 
+/* Whether `let x : typ = e` quantifies `typ` over its free lowercase names, as
+   the ascription `e : typ` does not. */
+let is_quantified_by_let = (typ: Typ.t): bool =>
+  switch (
+    ImplicitQuantification.bound_here(
+      ~ctx=Ctx.empty,
+      ~def=None,
+      Pat.fresh(Asc(Pat.fresh(Var("x")), typ)),
+    )
+  ) {
+  | Annotation(_) => true
+  | Nothing
+  | Definition(_) => false
+  };
+
 let qcheck_pattern_equivalence_test =
   QCheck.Test.make(
     ~name="Pattern equivalence",
@@ -377,7 +397,9 @@ let qcheck_pattern_equivalence_test =
       QCheck_Util.arb_typ(~minimal_idents=true, 10),
     ),
     ((e, typ)) => {
-      check_pattern_equivalence(~require_comparison=false, e, typ);
+      if (!is_quantified_by_let(typ)) {
+        check_pattern_equivalence(~require_comparison=false, e, typ);
+      };
       true;
     },
   );
@@ -474,11 +496,49 @@ let pattern_equivalence_projection_test =
     )
   });
 
-/* A type to write in a program, and two values of it. `aliases` declares the
-   aliases that `typ` and the values use, innermost first. */
+/* An ill-kinded annotation that names no type function is `?`, as one written
+   `?` is. The let took it for no annotation, and analyzed the rest of the list
+   at the type of its head: with a hole there, both forms give the fix's body in
+   the tuple that its binder says it is. */
+let pattern_equivalence_ill_kinded_test =
+  test_case("Pattern equivalence at an ill-kinded annotation", `Quick, () =>
+    List.iter(["(+ A)(())", "Int(Int)", "?"], ~f=typ =>
+      check_pattern_equivalence(
+        ~require_comparison=true,
+        parse_exp("? :: (fix (x=()) -> ())"),
+        Test_Statics_Prelude.parse_typ(typ),
+      )
+    )
+  );
+
+/* The ascription leaves two casts in the branch, which is never decided, and the
+   let one, which went into the body before it. A `typfun` that does not name its
+   binders shows whether they were run: it has those of the type from then on. */
+let pattern_equivalence_undecided_test =
+  test_case(
+    "Pattern equivalence with casts under a let that is never run", `Quick, () =>
+    List.iter(
+      [
+        "let _ = ? in typfun ? -> ?",
+        "?; typfun ? -> ?",
+        "case ? | _ => typfun ? -> ? end",
+      ],
+      ~f=body =>
+      check_pattern_equivalence(
+        ~require_comparison=true,
+        parse_exp("if [] then " ++ body ++ " else []"),
+        Test_Statics_Prelude.parse_typ("poly (?, ?) -> ()"),
+      )
+    )
+  );
+
+/* A type to write in a program, and two values of it. */
 type aliased = {
-  aliases: string,
-  typ: string,
+  /* The aliases that `typ` and later ones of these use, each with what it
+     stands for. */
+  aliases: list((string, string)),
+  /* As it is written where each alias has this before its name. */
+  typ: string => string,
   value: string,
   other: string,
 };
@@ -491,8 +551,8 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
     map(
       n =>
         {
-          aliases: "",
-          typ: "Int",
+          aliases: [],
+          typ: _ => "Int",
           value: Int.to_string(n),
           other: Int.to_string(n + 1),
         },
@@ -500,8 +560,8 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
     );
   let string =
     return({
-      aliases: "",
-      typ: "String",
+      aliases: [],
+      typ: _ => "String",
       value: {|"a"|},
       other: {|"b"|},
     });
@@ -510,15 +570,15 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
   } else {
     let named = t => {
       ...t,
-      aliases: t.aliases ++ "type T" ++ path ++ " = " ++ t.typ ++ " in\n",
-      typ: "T" ++ path,
+      aliases: t.aliases @ [("T" ++ path, t.typ(""))],
+      typ: before => before ++ "T" ++ path,
     };
     let list =
       map(
         t =>
           {
             ...t,
-            typ: "[" ++ t.typ ++ "]",
+            typ: before => "[" ++ t.typ(before) ++ "]",
             value: "[" ++ t.value ++ ", " ++ t.other ++ "]",
             other: "[" ++ t.other ++ "]",
           },
@@ -528,8 +588,9 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
       map2(
         (t, u) =>
           {
-            aliases: t.aliases ++ u.aliases,
-            typ: "(" ++ t.typ ++ ", " ++ u.typ ++ ")",
+            aliases: t.aliases @ u.aliases,
+            typ: before =>
+              "(" ++ t.typ(before) ++ ", " ++ u.typ(before) ++ ")",
             value: "(" ++ t.value ++ ", " ++ u.value ++ ")",
             other: "(" ++ t.other ++ ", " ++ u.other ++ ")",
           },
@@ -542,7 +603,8 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
         t =>
           named({
             ...t,
-            typ: "A" ++ path ++ " + B" ++ path ++ "(" ++ t.typ ++ ")",
+            typ: before =>
+              "A" ++ path ++ " + B" ++ path ++ "(" ++ t.typ(before) ++ ")",
             value: "B" ++ path ++ "(" ++ t.value ++ ")",
             other: "A" ++ path,
           }),
@@ -550,6 +612,38 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
       );
     oneof([sum, map(named, part(0)), map(named, list), pair]);
   };
+};
+
+/* The two values, as the branches of an `if`: one of unknown type, and one
+   known by the aliases, which are declared one after another or in a module.
+   Those of a module bring no constructors into scope, so there the first is
+   given its type before that is forgotten. */
+let cast_to_alias = (~in_module, { aliases, typ, value, other }) => {
+  let types =
+    List.map(aliases, ~f=((t, def)) => "type " ++ t ++ " = " ++ def);
+  let (declared, typ, value) =
+    if (in_module) {
+      let typ = typ("M.");
+      (
+        "module M = { " ++ String.concat(~sep="; ", types) ++ " } in\n",
+        typ,
+        "(" ++ value ++ " : " ++ typ ++ ")",
+      );
+    } else {
+      (
+        String.concat(List.map(types, ~f=t => t ++ " in\n")),
+        typ(""),
+        value,
+      );
+    };
+  declared
+  ++ "let known : "
+  ++ typ
+  ++ " = "
+  ++ other
+  ++ " in\nlet unknown : ? = "
+  ++ value
+  ++ " in\nif true then unknown else known";
 };
 
 /* A branch of unknown type is cast to the type the branches meet at, which
@@ -560,25 +654,16 @@ let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
 let qcheck_cast_to_alias_test =
   QCheck.Test.make(
     ~name="A branch cast to a type alias gives the branch's value",
-    ~count=60,
+    ~count=120,
     QCheck.make(
-      ~print=
-        ({ aliases, typ, value, other }) =>
-          aliases ++ value ++ " and " ++ other ++ " : " ++ typ,
-      gen_aliased(~path="", 3),
+      ~print=((in_module, t)) => cast_to_alias(~in_module, t),
+      QCheck.Gen.(pair(bool, gen_aliased(~path="", 3))),
     ),
-    ({ aliases, typ, value, other }) => {
+    ((in_module, t)) => {
       parse_and_evaluate_test(
         ~ignore_constructor_types=true,
-        value,
-        aliases
-        ++ "let known : "
-        ++ typ
-        ++ " = "
-        ++ other
-        ++ " in\nlet unknown : ? = "
-        ++ value
-        ++ " in\nif true then unknown else known",
+        t.value,
+        cast_to_alias(~in_module, t),
       );
       true;
     },
@@ -1230,7 +1315,9 @@ let tests = (
       qcheck_cast_to_alias_test,
     ),
     pattern_equivalence_free_variable_test,
+    pattern_equivalence_ill_kinded_test,
     pattern_equivalence_projection_test,
+    pattern_equivalence_undecided_test,
     pattern_equivalence_repeated_label_test,
     pattern_equivalence_singleton_label_test,
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
