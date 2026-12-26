@@ -383,10 +383,12 @@ state gets a well-formed term with full statics. It is made item by item
 (`complete_items`): the program is divided at its items' ends, and an item with
 nothing missing, or one completed before, costs no more than a look. After any
 edit of a finished program this is read as the completion of the whole would be
-(`Test_CompletionLaw`). An unfinished item that needs what follows, such as an
-open bracket whose closer is there, or several that reach into each other, are
-completed together. A module's unfinished member ends at the next line that is
-indented no deeper, and so does an unfinished definition.
+(`Test_CompletionLaw`). An unfinished form is completed with all that it reaches
+into, up to the next line that is indented no deeper, at once: so a key costs no
+more than completing the whole, also in a module that has no `}` yet. A
+module's unfinished member and an unfinished definition end there. A blank line
+ends them too, but not an unfinished `case` whose next line with content begins
+with a rule.
 
 In a module, a missing `;` counts as a `;`: whatever is indented like a member
 stays in the module, also while its `}` is not typed yet, and a line back at the

@@ -175,6 +175,26 @@ let closes_members = (t: Tile.t): bool =>
   !Tile.has_end(Left, t)
   && at_members(fst(Mold.nibs(~index=Tile.l_shard(t), Tile.mold(t))).sort);
 
+/* does the next line with content begin with a rule? */
+let starts_rule = (seg: Segment.t): bool =>
+  switch (
+    Segment.next_content(
+      ~skip=
+        p =>
+          Piece.is_linebreak(p) || Piece.is_space(p) || Piece.is_grout(p),
+      seg,
+      0,
+    )
+  ) {
+  | Some((_, Tile(t))) => Tile.is_case_rule(t)
+  | Some((_, Grout(_) | Secondary(_) | Projector(_)))
+  | None => false
+  };
+
+/* a `case` whose rules may go on below */
+let is_open_case = (t: Tile.t): bool =>
+  Tile.is_case(t) && Tile.has_end(Left, t) && !Tile.has_end(Right, t);
+
 /* [line]: the level of [seg]'s first line, when it starts mid-line */
 let partition_segment =
     (
@@ -201,16 +221,21 @@ let partition_segment =
     switch (seg) {
     | [] => List.rev([(List.rev(acc), List.rev(incomplete_acc)), ...parts])
 
-    /* Heuristic 1: blank line (two consecutive linebreaks), except in a
-       member list (an unclosed `{`, whatever before or after it is open
-       too: at an expression level its `module` lacks the `in`), whose members
-       blank lines part; the indent rule still ends it */
+    /* Heuristic 1: blank line (two consecutive linebreaks), except before a
+       rule that an unclosed `case` takes, and in a member list (an unclosed
+       `{`, whatever before or after it is open too: at an expression level its
+       `module` lacks the `in`), whose members blank lines part; the indent rule
+       still ends it */
     | [Secondary(w1), Secondary(w2), ...rest]
         when
           Secondary.is_linebreak(w1)
           && Secondary.is_linebreak(w2)
           && incomplete_before
-          && List.exists(~f=opens_members, incomplete_acc) =>
+          && (
+            List.exists(~f=opens_members, incomplete_acc)
+            || List.exists(~f=is_open_case, incomplete_acc)
+            && starts_rule(rest)
+          ) =>
       go(
         parts,
         [Secondary(w2), ...rest],
@@ -345,6 +370,22 @@ let partition_segment =
   };
 };
 
+/* a line opening with [head] continues the line above */
+let continues = (head: Piece.t): bool =>
+  switch (head) {
+  | Tile(t) =>
+    Sort.equal(Tile.mold(t).out, Sort.Rul)
+    || (
+      switch (Tile.shapes(t)) {
+      | (Concave(_), _) => true
+      | (Convex, _) => false
+      }
+    )
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+
 /* what follows a part of a level: its first content, and the
    indentation of that content's line */
 type follows = {
@@ -352,13 +393,25 @@ type follows = {
   head: Piece.t,
 };
 
-let same_follows = (a: option(follows), b: option(follows)): bool =>
+/* two that completion reads alike. The editor makes the tile that holds the
+   caret anew on every key */
+let same_follows = (a: option(follows), b: option(follows)): bool => {
+  let same_head = (a: Piece.t, b: Piece.t) =>
+    phys_equal(a, b)
+    || Bool.equal(is_member_head(a), is_member_head(b))
+    && Bool.equal(continues(a), continues(b))
+    && Option.equal(
+         ((l, _), (l', _)) => Nib.Shape.equal(l, l'),
+         Piece.shapes(a),
+         Piece.shapes(b),
+       );
   switch (a, b) {
   | (None, None) => true
-  | (Some(a), Some(b)) => a.indent == b.indent && phys_equal(a.head, b.head)
+  | (Some(a), Some(b)) => a.indent == b.indent && same_head(a.head, b.head)
   | (None, Some(_))
   | (Some(_), None) => false
   };
+};
 
 /* a partition's first content after its boundary, and its line's
    indentation. Concave grout there is boundary debris (sanitation drops
@@ -380,15 +433,6 @@ let lead = (seg: Segment.t): option(follows) => {
     };
   go(0, false, seg);
 };
-
-/* an open `in`: a body slot, which the line below fills */
-let is_body_slot = (p: Piece.t): bool =>
-  switch (p) {
-  | Tile(t) => Tile.ends_with_in(t) && Tile.has_end(Right, t)
-  | Grout(_)
-  | Secondary(_)
-  | Projector(_) => false
-  };
 
 /* a member level's separators: a `;`, or a concave grout (a missing `;`) */
 let is_member_sep = (p: Piece.t): bool =>
@@ -506,8 +550,7 @@ type unit_ = (Segment.t, option(follows));
 /* a member-level item cut where completion ends a member: the guess at a
    member's end, from layout, so an unfinished member's unit stops at the
    next member line instead of running on through every `;` its open form
-   reaches. Each part but the last carries what follows it; complete_slices
-   verifies each against its completion. [line]: the level of [item]'s
+   reaches. Each part but the last carries what follows it. [line]: the level of [item]'s
    first line, when it starts mid-line */
 let member_parts =
     (~line: option(int)=None, ~sort: Sort.t, item: Segment.t): list(unit_) =>
@@ -558,7 +601,7 @@ let member_line_sort =
           ? last(j - 1) : Some(j);
   switch (b > 0 && Piece.is_linebreak(arr[b - 1]) ? last(b - 2) : None) {
   | None => None
-  | Some(j) when ends_member(arr[j]) || is_body_slot(arr[j]) => None
+  | Some(j) when ends_member(arr[j]) || Segment.is_in_tile(arr[j]) => None
   | Some(j) =>
     let rec opener = k =>
       k < 0

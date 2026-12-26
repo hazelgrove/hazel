@@ -833,62 +833,75 @@ let test_hole_items_through_unknown =
 
 /* As the argument of a constructor a module goes through what it goes through
    elsewhere, whether the sum's type has a hole or not. */
-let test_modules_in_sums =
+let module_in_sum_case = (name, programs) =>
   test_case(
-    "A module in a sum goes through ? and hole items as one outside does",
+    name,
     `Quick,
     () => {
       let types = {|type S = + A({ let x : Int }) + B(?) in type H = + A({ let x : Int; ? }) + B(Int) in type U = + A(?) + B(Int) in type Y = + A({ let y : Int }) + B(Int) in |};
-      let x = {| | A(m) => m.x | B(_) => 0 end|};
-      List.iter(
-        [
-          /* Statics knows the module, whatever else in the sum is `?`. */
-          (
-            "1",
-            {|let m : S = A({ let x = 1; ? }) in let n : S = m in case n|} ++ x,
-          ),
-          (
-            "1",
-            {|let m : S = A({ let x = 1 }) in let n : ? = m in let k : S = n in case k|}
-            ++ x,
-          ),
-          /* A signature with a hole item. */
-          ("A({ let x = 1 })", {|(A({ let x = 1 }) : H)|}),
-          ("A({ let x = 1 })", {|((A({ let x = 1; let y = 2 }) : H) : S)|}),
-          /* A hole item that went through `?`. */
-          (
-            "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
-            {|let n : ? = (A({ let x = 1; ? }) : U) in case (n : S)|} ++ x,
-          ),
-          (
-            "1",
-            {|let n : ? = (A({ ?; let x = 1 }) : U) in case (n : S)|} ++ x,
-          ),
-          /* A `?` in another variant does not mark an unaffected module. */
-          (
-            "1",
-            {|type H2 = + A({ let x : Int; ? }) + B(?) in let s : H = A({ let x = 1; ? }) in let s2 : H2 = s in case s2|}
-            ++ x,
-          ),
-          /* A `?` in another tuple component under `poly` does not mark the module. */
-          (
-            "1",
-            {|let f = (typfun a -> ({ let x = 1; ? }, 0)) in let g : poly a -> ({ let x : Int; ? }, ?) = f in case (g@<Int>) | (m, _) => m.x end|},
-          ),
-          (
-            "1",
-            {|type L = + N + C({ let x : Int; ? }, L) + D(Int) in type L2 = + N + C({ let x : Int; ? }, L2) + D(?) in let l : L = C({ let x = 1; ? }, N) in let l2 : L2 = l in case l2 | C(m, _) => m.x | _ => 0 end|},
-          ),
-          /* No module of the other type. */
-          (
-            "A({ let x = 1 }):(A({ let y:Int }) + B(Int))",
-            {|((A({ let x = 1 }) : S) : ?) : Y|},
-          ),
-        ],
-        ~f=((expected, program)) =>
+      List.iter(programs, ~f=((expected, program)) =>
         check_results(~expected, types ++ program)
       );
     },
+  );
+
+let in_a_case = {| | A(m) => m.x | B(_) => 0 end|};
+
+let test_modules_in_sums =
+  module_in_sum_case(
+    "A module in a sum goes through ? and hole items as one outside does",
+    [
+      /* Statics knows the module, whatever else in the sum is `?`. */
+      (
+        "1",
+        {|let m : S = A({ let x = 1; ? }) in let n : S = m in case n|}
+        ++ in_a_case,
+      ),
+      (
+        "1",
+        {|let m : S = A({ let x = 1 }) in let n : ? = m in let k : S = n in case k|}
+        ++ in_a_case,
+      ),
+      /* A signature with a hole item. */
+      ("A({ let x = 1 })", {|(A({ let x = 1 }) : H)|}),
+      ("A({ let x = 1 })", {|((A({ let x = 1; let y = 2 }) : H) : S)|}),
+      /* A hole item that went through `?`. */
+      (
+        "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+        {|let n : ? = (A({ let x = 1; ? }) : U) in case (n : S)|} ++ in_a_case,
+      ),
+      (
+        "1",
+        {|let n : ? = (A({ ?; let x = 1 }) : U) in case (n : S)|} ++ in_a_case,
+      ),
+    ],
+  );
+
+let test_unknown_beside_modules_in_sums =
+  module_in_sum_case(
+    "A ? beside a module does not mark the module",
+    [
+      /* A `?` in another variant does not mark an unaffected module. */
+      (
+        "1",
+        {|type H2 = + A({ let x : Int; ? }) + B(?) in let s : H = A({ let x = 1; ? }) in let s2 : H2 = s in case s2|}
+        ++ in_a_case,
+      ),
+      /* A `?` in another tuple component under `poly` does not mark the module. */
+      (
+        "1",
+        {|let f = (typfun a -> ({ let x = 1; ? }, 0)) in let g : poly a -> ({ let x : Int; ? }, ?) = f in case (g@<Int>) | (m, _) => m.x end|},
+      ),
+      (
+        "1",
+        {|type L = + N + C({ let x : Int; ? }, L) + D(Int) in type L2 = + N + C({ let x : Int; ? }, L2) + D(?) in let l : L = C({ let x = 1; ? }, N) in let l2 : L2 = l in case l2 | C(m, _) => m.x | _ => 0 end|},
+      ),
+      /* No module of the other type. */
+      (
+        "A({ let x = 1 }):(A({ let y:Int }) + B(Int))",
+        {|((A({ let x = 1 }) : S) : ?) : Y|},
+      ),
+    ],
   );
 
 /* Statics casts what goes through `?` in every program, and a constructor and a
@@ -1310,6 +1323,7 @@ let tests = (
     test_casts_through_unknown,
     test_hole_items_through_unknown,
     test_modules_in_sums,
+    test_unknown_beside_modules_in_sums,
     test_functions_of_modules_through_unknown,
     test_names_in_items_that_do_not_run,
     test_module_item_prints_as_one,

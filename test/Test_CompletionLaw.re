@@ -54,28 +54,10 @@ let is_added_semi = (seg: Segment.t, r: CanonicalCompletion.shard_record) =>
     }
   );
 
-/* rules outside any `case`, at an expression level of [seg], which is at [sort] */
-let rec has_bare_rules = (~sort: Sort.t, seg: Segment.t): bool =>
-  List.exists(seg, ~f=(p: Piece.t) =>
-    switch (p) {
-    | Tile(t) =>
-      Sort.equal(sort, Exp)
-      && Tile.is_case_rule(t)
-      || List.exists(Tile.sorted_children(t), ~f=((sort, child)) =>
-           has_bare_rules(~sort, child)
-         )
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
-    }
-  );
-
 /* the completion kept per item against the whole segment's: the terms read
    after them, and which shards of which tiles were there. Left open, as the
    term shows neither: the ids of the grout each run mints, and on which side
-   of a space or line break a restored word goes. Nor are the two compared where
-   the completion of the whole leaves rules without a `case`: a blank line closed
-   the `case` above them, and by items they get one (see late_rules_case) */
+   of a space or line break a restored word goes */
 let completion = (~root: Sort.t, source: Segment.t): list(string) => {
   let items = CanonicalCompletion.complete_items(~sort=root, source);
   let whole = CanonicalCompletion.complete_segment_deep(~sort=root, source);
@@ -87,13 +69,11 @@ let completion = (~root: Sort.t, source: Segment.t): list(string) => {
     ++ "\nper item:\n"
     ++ text(items.completed_seg),
   ];
-  if (has_bare_rules(~sort=root, whole.completed_seg)) {
-    [];
-  } else if (!
-               Language.Equality.(syntactic.exp)(
-                 term(~root, whole),
-                 term(~root, items),
-               )) {
+  if (!
+        Language.Equality.(syntactic.exp)(
+          term(~root, whole),
+          term(~root, items),
+        )) {
     differ("read otherwise");
   } else {
     let records = (r: CanonicalCompletion.completion_result) =>
@@ -380,17 +360,11 @@ let typed = (~root, src): Segment.t =>
   | None => fail("untypeable: " ++ src)
   };
 
-let open_module = (seg: Segment.t): bool =>
-  List.exists(Segment.incomplete_tiles_deep(seg), ~f=t =>
-    Tile.label(t) == ["{", "}"] && Tile.r_shard(t) == 0
-  );
-
 /* completing item by item (complete_items) reads a segment as completing it
    whole (complete_segment_deep) does. completion leaves open what
    the design does. On forms that lost their opening word or bracket, whose
    place is found by reading back over the items before; what is left of them
-   typed, and deleted from the finished program. Not where that leaves a
-   module's `{` open: the two add the `in`s it then lacks at other places */
+   typed, and deleted from the finished program */
 let deleted_differs = (~root: Sort.t, seed: int): option(string) => {
   let (tokens, gone) = Broken.source(~root, seed);
   let src = Broken.text(~without=gone, tokens);
@@ -402,7 +376,6 @@ let deleted_differs = (~root: Sort.t, seed: int): option(string) => {
     ~f=((how, seg)) =>
     switch (completion(~root, seg)) {
     | [] => None
-    | _ when open_module(seg) => None
     | diffs =>
       Some(how ++ ":\n" ++ src ++ "\n" ++ String.concat(~sep="\n", diffs))
     }
@@ -684,39 +657,13 @@ module Session = {
   };
 };
 
-/* a stray `in`, and a form without its `=` that lacks one: the two may give the
-   `in` to different forms */
-let rec claimed_in = (seg: Segment.t): bool => {
-  let binds = ["let", "type", "module", "theorem"];
-  let tiles =
-    List.filter_map(seg, ~f=(p: Piece.t) =>
-      switch (p) {
-      | Tile(t) => Some(t)
-      | Grout(_)
-      | Secondary(_)
-      | Projector(_) => None
-      }
-    );
-  List.exists(tiles, ~f=t =>
-    t.shards == [0]
-    && List.mem(binds, Tile.token(t, 0), ~equal=String.equal)
-  )
-  && List.exists(tiles, ~f=t =>
-       Tile.ends_with_in(t) && !Tile.has_end(Left, t)
-     )
-  || List.exists(tiles, ~f=t => List.exists(t.children, ~f=claimed_in));
-};
-
-let as_whole = (~root, seg) =>
-  open_module(seg) || claimed_in(seg) ? [] : completion(~root, seg);
-
 /* in a program with several broken places the whole reading of one depends on
    the others, which are other items: so one edit of a finished program */
 let one_edit_law =
   holds(
     ~quick=12,
     ~count=3000,
-    ~differs=Session.(run(~differs=as_whole, ~program=finished, ~steps=1)),
+    ~differs=Session.(run(~differs=completion, ~program=finished, ~steps=1)),
     "completion by items is completion, after each key of an edit",
   );
 let kept_law =
@@ -1157,6 +1104,17 @@ let chain_gaps = [
   ),
 ];
 
+/* two forms are open, so completion reads the item twice: both times it starts
+   on a line indented by 3, though the item itself starts after an `in` */
+let indented_line_case =
+  test_case("two open brackets on an indented line", `Quick, () =>
+    completes(
+      ~root=Exp,
+      typed(~root=Exp, "   let a = 1 in (let b = (2\n  3"),
+      "   let a = 1 in (let b = (2) in ?)\n  3",
+    )
+  );
+
 /* an `in` goes where the member lacks an operator, though the next member
    lacks one too */
 let next_gap_case =
@@ -1168,33 +1126,49 @@ let next_gap_case =
     )
   );
 
-/* open: a blank line ends what an unfinished form reads, so it closes a `case`
-   before its own rules. By items they get a `case` of their own, as rules do;
-   the completion of the whole leaves them bare, as it looks for such rules only
-   before it closes anything. How much before them that `case` should take is to
-   be decided */
-let late_rules_case =
-  test_case(
-    "a blank line between a `case` and its rules",
-    `Quick,
-    () => {
-      let seg =
-        typed(~root=Exp, "fun x  fun x -> 1;\n\n1; case 2\n\n| 1 => 2 ");
-      let text = (r: CanonicalCompletion.completion_result) =>
-        Printer.of_segment(~holes="?", ~concave_holes="~", r.completed_seg);
-      check(
-        string,
-        "by items",
-        "fun x->  fun x -> 1;\n\n1; casecase 2end\n\n| 1 => 2end ",
-        text(CanonicalCompletion.complete_items(~sort=Exp, seg)),
-      );
-      check(
-        string,
-        "the whole",
-        "fun x->  fun x -> 1;\n\n1; case 2end\n\n| 1 => 2 ",
-        text(CanonicalCompletion.complete_segment_deep(~sort=Exp, seg)),
-      );
-    },
+/* a blank line before a rule does not end the `case` that the rule can belong
+   to: of nested ones the innermost that its indentation allows */
+let blank_lines = [
+  (
+    "",
+    Sort.Exp,
+    "case 1\n\n| 1 => 7\n| _ => 3",
+    "case 1\n\n| 1 => 7\n| _ => 3end",
+  ),
+  (
+    ", and one between the rules",
+    Exp,
+    "case 1\n\n| 1 => 7\n\n\n| _ => 3",
+    "case 1\n\n| 1 => 7\n\n\n| _ => 3end",
+  ),
+  (
+    ", after another unfinished form",
+    Exp,
+    "fun x  fun x -> 1;\n\n1; case 2\n\n| 1 => 2 ",
+    "fun x->  fun x -> 1;\n\n1; case 2\n\n| 1 => 2end ",
+  ),
+  (
+    ", in a member",
+    Mod,
+    "let a = case 1\n\n  | 1 => 7\n\n  | _ => 3\n2;",
+    "let a = case 1\n\n  | 1 => 7\n\n  | _ => 3end;\n2;?",
+  ),
+  (
+    ", in a nested `case`",
+    Exp,
+    "case 1\n| 1 =>\n  case 2\n\n  | 3 => 4\n\n| _ => 5",
+    "case 1\n| 1 =>\n  case 2\n\n  | 3 => 4end\n\n| _ => 5end",
+  ),
+  (
+    ", in a nested `case` on its rule's line",
+    Exp,
+    "case 1\n| 1 => case 2\n  | 3 => 4\n\n| _ => 5",
+    "case 1\n| 1 => case 2\n  | 3 => 4end\n\n| _ => 5end",
+  ),
+];
+let blank_line_case = ((name, root, src, want)) =>
+  test_case("a blank line before a `case`'s rules" ++ name, `Quick, () =>
+    completes(~root, typed(~root, src), want)
   );
 
 /* a grout whose neighbours were molded anew since is not kept where it no longer
@@ -1283,6 +1257,47 @@ let edits = [
     List.init(4, ~f=_ => Action.Destruct(Local(Left, ByChar))),
   ),
 ];
+/* the end of a module deleted, key by key: its members stay its members, with a
+   `;` missing after the first too */
+let deleted_end_case =
+  test_case(
+    "the end of a module deleted",
+    `Quick,
+    () => {
+      let z =
+        List.fold_left(
+          [
+            Action.Move(Point(Util.Point.mk(~row=4, ~col=4), None)),
+            ...List.init(4, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+          ],
+          ~init=
+            Zipper.unzip(
+              CorpusUtil.seg_of(
+                "module Shop = {\n  let price = 3\n  test price == 3 end;\n  let count = price\n} in\nShop.count",
+              ),
+            ),
+          ~f=Session.act(~root=Exp),
+        );
+      let seg = MakeTerm.semantic_source(z);
+      check(
+        string,
+        "alike",
+        "",
+        String.concat(~sep="\n", completion(~root=Exp, seg)),
+      );
+      check(
+        list(option(string)),
+        "members",
+        [Some("price"), None, Some("count")],
+        members_of(
+          term(
+            ~root=Exp,
+            CanonicalCompletion.complete_items(~sort=Exp, seg),
+          ),
+        ),
+      );
+    },
+  );
 let edit_case = ((name, program, (row, col), keys)) =>
   test_case(
     name,
@@ -1313,12 +1328,14 @@ let tests = (
   @ List.map(~f=cut_case, cuts)
   @ List.map(~f=edit_case, edits)
   @ List.map(~f=chain_gaps_case, chain_gaps)
+  @ List.map(~f=blank_line_case, blank_lines)
   @ [
     member_two_case,
     opened_case,
     chain_case,
+    indented_line_case,
     next_gap_case,
-    late_rules_case,
+    deleted_end_case,
     regrouted,
     owed_space,
   ]

@@ -299,9 +299,8 @@ let mutual_test = () => {
     (steps, nodes);
   };
   let (steps, nodes) = work();
-  /* 27,349 steps and 4,225 nodes on 2026-12-25 (as in the cold run; 5,427
-     nodes before); with the binder's type on the
-     projecting pattern too, twice the nodes */
+  /* 27,349 steps and 4,225 nodes on 2026-12-25 (as in the cold run); with the
+     binder's type on the projecting pattern too, twice the nodes */
   within_budget("mutual recursion", ~budget=29_000, steps);
   within_budget("nodes: mutual recursion", ~what=Nodes, ~budget=4_650, nodes);
   /* 2892/F17: wherever the types are written, no call casts to them. With a

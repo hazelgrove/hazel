@@ -61,7 +61,6 @@ let delete_pair = (z: Zipper.t, (left, right)): option(Zipper.t) =>
     ~f=Deletions.delete(~root=Exp, _, left),
   );
 
-/* Token stream, whitespace/grout-insensitive, shards in place */
 /* Pair-deletion class: delete two tiles' closing shards (rightmost
    first), complete jointly; check restoration AND that the joint
    result is delimiter-complete. */
