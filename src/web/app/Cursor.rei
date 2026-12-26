@@ -1,5 +1,6 @@
 type cursor('update) = {
   info: option(Language.Info.t),
+  checking: bool,
   inspected: option(Language.Info.t),
   /* The value of the tuple entry whose label is inspected, if it is one. */
   entry_value: option(Language.Info.t),

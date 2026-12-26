@@ -3,6 +3,7 @@ open Language;
 type cursor('update) = {
   info: option(Info.t),
   /* What the bottom inspector describes when there is no implied hole. */
+  checking: bool,
   inspected: option(Info.t),
   /* The value of the tuple entry whose label is inspected, if it is one. */
   entry_value: option(Info.t),
@@ -40,6 +41,7 @@ let map_opt = (f: 'a => option('b), cursor) => {
 
 let empty = {
   info: None,
+  checking: false,
   inspected: None,
   entry_value: None,
   implied_hole: Lazy.from_val(None),

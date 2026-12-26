@@ -70,6 +70,7 @@ module Model = {
     let info_map = PageStatics.of_cache(model.statics);
     {
       info: Indicated.ci_of(model.editor.state.zipper, info_map),
+      checking: PageStatics.pending(info_map),
       inspected: Indicated.presented_ci(model.editor.state.zipper, info_map),
       entry_value: Indicated.entry_value(model.editor.state.zipper, info_map),
       implied_hole: Lazy.from_val(None),

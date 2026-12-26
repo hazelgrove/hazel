@@ -488,6 +488,32 @@ let moved_offer = () => {
     check(string, "no invisible acceptance", text(moved), text(tabbed))
   );
 };
+let pending_inspector = () => {
+  let check = (code, expected) => {
+    let m =
+      Test_Editing.parse_zipper(code)
+      |> Editor.Model.mk(~root=Exp)
+      |> Code.Model.mk
+      |> calculate(~is_edited=true, ~statics_mode=Defer);
+    let cursor =
+      Code.Model.get_cursor_info(m) |> Web.Cursor.map(_ => assert(false));
+    let shown =
+      Web.CursorInspector.view(
+        ~globals=
+          Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+        cursor,
+      )
+      |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+      |> Virtual_dom_test_helpers.Node_helpers.inner_text;
+    require(
+      shown,
+      String.is_substring(shown, ~substring=expected)
+      && !String.is_substring(shown, ~substring="Whitespace"),
+    );
+  };
+  check("let x = 1 in x¦", "Variable reference");
+  check("123¦", "Number literal");
+};
 let tests = (
   "PageStatics",
   QuickAndSlow.law(
@@ -522,6 +548,7 @@ let tests = (
       }),
     )
   @ [
+    Alcotest.test_case("syntax while waiting", `Quick, pending_inspector),
     Alcotest.test_case("keep untouched marks", `Quick, calm_marks),
     Alcotest.test_case("Tab rechecks the offered suffix", `Quick, tab),
     Alcotest.test_case("no completion on moving away", `Quick, moved_offer),

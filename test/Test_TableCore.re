@@ -274,6 +274,7 @@ let tests = (
           syntax: [],
           statics: None,
           dynamics: None,
+          checking: false,
           elaborated: Some(exp),
           utility: ProjectorInfo.utility_shown,
         };
@@ -331,6 +332,7 @@ let tests = (
           syntax: [],
           statics: None,
           dynamics: None,
+          checking: false,
           elaborated: Some(exp),
           utility: ProjectorInfo.utility_shown,
         };

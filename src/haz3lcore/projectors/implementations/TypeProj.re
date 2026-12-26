@@ -166,16 +166,17 @@ module M: Projector = {
     );
   };
 
-  /* Statics are absent when the user has turned them off, and briefly while
-     an edit is being checked. Say so rather than showing `?`, which would
-     claim the type is unknown when what is unknown is whether we looked. */
-  let unavailable_view = () =>
+  let unavailable_view = checking =>
     div(
       ~attrs=[
         Attr.classes(["type-cell"]),
-        Attr.title("No type information for this expression"),
+        Attr.title(
+          checking
+            ? "Checking this expression"
+            : "No type information for this expression",
+        ),
       ],
-      [text("unavailable")],
+      [text(checking ? "Checking…" : "unavailable")],
     );
 
   let update = (model, info, a: action) => {
@@ -204,7 +205,8 @@ module M: Projector = {
               Attr.on_double_click_js_of_ocaml(_ => local(ToggleDisplay)),
             ],
             switch (info.statics) {
-            | None => [unavailable_view()]
+            | _ when info.checking => [unavailable_view(true)]
+            | None => [unavailable_view(false)]
             | Some(statics) =>
               let { glyph, description, content } =
                 reading(~samples=samples_of(info), model, statics);

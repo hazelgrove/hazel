@@ -113,6 +113,7 @@ let mk_info =
   {
     id: p.id,
     syntax: Piece.unparenthesize(p.syntax),
+    checking: PageStatics.pending(statics),
     statics: info,
     dynamics:
       Dynamics.Map.lookup(p.id, dynamics)

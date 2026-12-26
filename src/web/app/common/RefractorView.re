@@ -79,6 +79,7 @@ let mk_data =
            ~statics,
            ~dynamics,
          );
+       let decoration = PageStatics.display_info(Decoration, id, statics);
        ProjectorView.Model.{
          owner,
          p,
@@ -98,9 +99,8 @@ let mk_data =
              ~read_only,
              ~indicated,
              ~selection_ids,
-             ~error=Option.exists(info.statics, ~f=Language.Info.is_error),
-             ~warning=
-               Option.exists(info.statics, ~f=Language.Info.is_warning),
+             ~error=Option.exists(decoration, ~f=Language.Info.is_error),
+             ~warning=Option.exists(decoration, ~f=Language.Info.is_warning),
              ~id,
            ),
          statics_map: statics,
