@@ -74,11 +74,13 @@ let apart = (prepared: t): t => {
 };
 
 let typ_to_segment =
-    (~settings: ExpToSegment.Settings.t, ~ctx: Ctx.t, typ: Typ.t): Base.segment =>
+    (~settings: ExpToSegment.Settings.t, ~ctx: Ctx.t, typ: Typ.t)
+    : Base.segment =>
   prepare(~settings, ~ctx, typ) |> apart |> to_segment;
 
 let typ_to_segment_for_view =
-    (~settings: ExpToSegment.Settings.t, ~ctx: Ctx.t, typ: Typ.t): Base.segment =>
+    (~settings: ExpToSegment.Settings.t, ~ctx: Ctx.t, typ: Typ.t)
+    : Base.segment =>
   prepare(~as_shown=true, ~settings, ~ctx, typ) |> apart |> to_segment;
 
 let typ_to_segment_shown =

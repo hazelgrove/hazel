@@ -22,7 +22,8 @@ let expected_type = info =>
   | Some(Language.Info.InfoPat({ ana, _ })) =>
     Printer.of_segment(
       ~holes="?",
-      TypToSegment.typ_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+      TypToSegment.typ_to_segment(
+        ~ctx=ExpToSegment.in_scope_everywhere,
         ~settings=ExpToSegment.Settings.of_core(~inline=true, settings),
         ana,
       ),

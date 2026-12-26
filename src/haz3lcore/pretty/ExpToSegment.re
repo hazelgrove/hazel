@@ -5584,12 +5584,7 @@ let any_without_idle_casts = (~settings: Settings.t, any: Any.t): Any.t =>
   settings.show_ascriptions ? Any.map_term(~f_exp=unless_idle, any) : any;
 
 let any_to_segment =
-    (
-      ~already_paren=false,
-      ~settings: Settings.t,
-      ~ctx: Ctx.t,
-      any: Any.t,
-    )
+    (~already_paren=false, ~settings: Settings.t, ~ctx: Ctx.t, any: Any.t)
     : Segment.t => {
   /* Remove transparent wrappers before deciding precedence, so the
      parent sees the child that will actually be printed. */
@@ -5729,11 +5724,6 @@ let any_to_segment =
 };
 
 let exp_to_segment =
-    (
-      ~already_paren=false,
-      ~settings: Settings.t,
-      ~ctx: Ctx.t,
-      exp: Exp.t,
-    )
+    (~already_paren=false, ~settings: Settings.t, ~ctx: Ctx.t, exp: Exp.t)
     : Segment.t =>
   any_to_segment(~already_paren, ~settings, ~ctx, Exp(exp));

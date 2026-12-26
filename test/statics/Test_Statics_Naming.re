@@ -369,6 +369,23 @@ let shown_tests = [
     "module M = { type Tree(a) = + L + N(a, Tree(a)); let leaf : Tree(Int) = L } in let it = M.leaf in it",
     "M.Tree(Int)",
   ),
+  {
+    /* What a function gives is kept by its argument once a type is large. */
+
+    let many = String.concat(List.init(60, ~f=_ => "F(Int), "));
+    shows(
+      "Arguments that differ in their names alone, in a large type",
+      "type Age = Int in type Size = Int in type F(a) = (a, a) in let it : ("
+      ++ many
+      ++ "F(Age), F(Size)) = ? in it",
+      "(" ++ many ++ "F(Age), F(Size))",
+    );
+  },
+  shows(
+    "TMP",
+    "type V = + L + N(Int, V) in module M = { type T = V } in let it : (poly a1 -> M.T, M.T) = ? in module M = { type T = Int } in it",
+    "(poly a1 -> V, V)",
+  ),
   shows(
     "A signature with a member of the name of an outer alias",
     "type T = Bool in let it : { type U = T; type T = Int; let y : U; let z : T } = ? in it",
@@ -569,7 +586,8 @@ let result = (source: string): string => {
       parse_exp(source),
     );
   let value = Test_Evaluator_Prelude.evaluate(elab);
-  Haz3lcore.ExpToSegment.exp_to_segment(~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere, 
+  Haz3lcore.ExpToSegment.exp_to_segment(
+    ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
     ~settings={
       ...
         Haz3lcore.ExpToSegment.Settings.of_core(
@@ -594,27 +612,27 @@ let result_tests = [
   results(
     "A function of a module, whose types are gone",
     "let m = { type T = Int; let f = fun (x : T) -> x } in m.f",
-    "fun (x:((Int))):(Int) -> x",
+    "fun (x:Int):Int -> x",
   ),
   results(
     "A builtin type",
     "type T = Int in fun (x : Option(T)) -> x",
-    "fun (x:((Option(Int)))):(Option(Int)) -> x",
+    "fun (x:(Option(Int))):(Option(Int)) -> x",
   ),
   results(
     "A builtin type inside a type function that binds its name",
     "type O = Option(Int) in typfun Option -> fun (x : (Option, O)) -> x",
-    "typfun Option -> fun (x:(((Option, (None + Some(Int)))))):((Option, (None + Some(Int)))) -> x",
+    "typfun Option -> fun (x:(Option, (None + Some(Int)))):(Option, (None + Some(Int))) -> x",
   ),
   results(
     "A builtin type inside a module value that shadows its name",
     "type T = Option(Int) in { type Option(a) = Bool; let f = fun (x : T) -> x }",
-    "{ type Option = abs a -> Bool; let f = fun (x:((None + Some(Int)))):(None + Some(Int)) -> x }",
+    "{ type Option = abs a -> Bool; let f = fun (x:(None + Some(Int))):(None + Some(Int)) -> x }",
   ),
   results(
     "A builtin type inside a module value that shadows its name with a plain type",
     "type T = Option(Int) in { type Option = Int; let f = fun (x : T) -> x }",
-    "{ type Option = Int; let f = fun (x:((None + Some(Int)))):(None + Some(Int)) -> x }",
+    "{ type Option = Int; let f = fun (x:(None + Some(Int))):(None + Some(Int)) -> x }",
   ),
 ];
 
@@ -683,14 +701,22 @@ let gen_binding = (~abstract, names, rs): (string, names) =>
   | 0 =>
     let x = pick(["T", "U", "V"], rs);
     (
-      sprintf("type %s = %s in ", x, gen_definition(~itself=x, bind(x, names), rs)),
+      sprintf(
+        "type %s = %s in ",
+        x,
+        gen_definition(~itself=x, bind(x, names), rs),
+      ),
       bind(x, ~types=[x], names),
     );
   | 1 =>
     let f = pick(["F", "G"], rs);
     let inside = bind("b", ~types=["b"], bind(f, names));
     (
-      sprintf("type %s(b) = %s in ", f, gen_definition(~itself=f ++ "(b)", inside, rs)),
+      sprintf(
+        "type %s(b) = %s in ",
+        f,
+        gen_definition(~itself=f ++ "(b)", inside, rs),
+      ),
       bind(f, ~families=[f], names),
     );
   | _ =>
@@ -816,7 +842,14 @@ let recursive_names = (ctx: Ctx.t): list(string) =>
 let reads_as = (ctx, ty, shown) =>
   (
     switch (tagged(shown)) {
-    | [] => Typ.equal_up_to_aliases(ctx, read(ctx, shown), ty)
+    | [] =>
+      /* A tuple's entry `(?)` is shown without its parentheses. */
+      let as_shown = ty => Typ.as_shown(Typ.normalize(ctx, ty));
+      Typ.equal_up_to_aliases(
+        ctx,
+        as_shown(read(ctx, shown)),
+        as_shown(ty),
+      );
     | [_, ..._] as names =>
       List.for_all(
         names,
@@ -830,96 +863,103 @@ let reads_as = (ctx, ty, shown) =>
   )
   || QCheck.Test.fail_reportf("shown as %s", shown);
 
-let laws = List.concat([
-  law(
-    ~count=300,
-    "a type written out is shown as it was written, where it was",
-    (program, _, _) => {
-      let (ctx, ty) =
-        last(
-          source_of({
-            ...program,
-            after: "",
-          }),
+let laws =
+  List.concat([
+    law(
+      ~count=300,
+      "a type written out is shown as it was written, where it was",
+      (program, _, _) => {
+        let (ctx, ty) =
+          last(
+            source_of({
+              ...program,
+              after: "",
+            }),
+          );
+        /* The printer puts in the parentheses a type needs. */
+        let ty =
+          Typ.map_term(
+            ~f_typ=(continue, ty) => continue(Typ.strip_wrappers(ty)),
+            ty,
+          );
+        let as_written =
+          TyVar_Util.typ_as_written(ty)
+          |> Haz3lcore.ErrorPrint.Print.typ(~ctx=Ctx.empty)
+          |> one_line;
+        same("as it is", shown(ctx, ty), as_written)
+        && same(
+             "written out",
+             shown(ctx, Typ.normalize(ctx, ty)),
+             as_written,
+           );
+      },
+    ),
+    law(
+      ~count=600,
+      "what is shown, read where it is shown, is the type",
+      (_, ctx, ty) =>
+      reads_as(ctx, ty, shown(ctx, ty))
+      && reads_as(ctx, ty, shown(ctx, Typ.normalize(ctx, ty)))
+    ),
+    law(
+      ~count=300,
+      "what is shown where nothing is in scope has no name in it",
+      (_, ctx, ty) =>
+      reads_as(
+        Ctx.empty,
+        Typ.normalize(ctx, ty),
+        shown(Ctx.empty, Typ.normalize(ctx, ty)),
+      )
+    ),
+    law(
+      ~count=300,
+      "names change no comparison",
+      (_, ctx, ty) => {
+        let named = Typ.normalize(ctx, ty);
+        let plain = Typ.nameless(named);
+        switch (named.term, plain.term) {
+        | (Prod([a, b]), Prod([a', b'])) =>
+          let (a, b, a', b') =
+            TupleEntry.(value(a), value(b), value(a'), value(b'));
+          let same_meet = (m, m') => Option.equal(Typ.fast_equal, m, m');
+          Typ.fast_equal(named, plain)
+          && Bool.equal(
+               Typ.is_consistent(ctx, a, b),
+               Typ.is_consistent(ctx, a', b'),
+             )
+          && Bool.equal(
+               Typ.equal_up_to_aliases(ctx, a, b),
+               Typ.equal_up_to_aliases(ctx, a', b'),
+             )
+          && same_meet(Typ.meet(ctx, a, b), Typ.meet(ctx, a', b'));
+        | _ => QCheck.Test.fail_report("not a pair")
+        };
+      },
+    ),
+    law(
+      ~count=200,
+      "names change no result",
+      ({ before, written, _ }, _, _) => {
+        let casts =
+          List.concat_map(["1", "[true]", "(1, true)", "fun x -> x"], ~f=v =>
+            List.map(written, ~f=ty => sprintf("((%s : ?) : (%s))", v, ty))
+          );
+        let (_, elab) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            parse_exp(
+              before ++ "[" ++ String.concat(~sep=", ", casts) ++ "]",
+            ),
+          );
+        let plain = Exp.map_term(~f_typ=(_, ty) => Typ.nameless(ty), elab);
+        Exp.fast_equal(
+          Test_Evaluator_Prelude.evaluate(elab),
+          Test_Evaluator_Prelude.evaluate(plain),
         );
-      /* The printer puts in the parentheses a type needs. */
-      let ty =
-        Typ.map_term(
-          ~f_typ=(continue, ty) => continue(Typ.strip_wrappers(ty)),
-          ty,
-        );
-      let as_written =
-        TyVar_Util.typ_as_written(ty)
-        |> Haz3lcore.ErrorPrint.Print.typ(~ctx=Ctx.empty)
-        |> one_line;
-      same("as it is", shown(ctx, ty), as_written)
-      && same("written out", shown(ctx, Typ.normalize(ctx, ty)), as_written);
-    },
-  ),
-  law(
-    ~count=600,
-    "what is shown, read where it is shown, is the type",
-    (_, ctx, ty) =>
-    reads_as(ctx, ty, shown(ctx, ty))
-    && reads_as(ctx, ty, shown(ctx, Typ.normalize(ctx, ty)))
-  ),
-  law(
-    ~count=300,
-    "what is shown where nothing is in scope has no name in it",
-    (_, ctx, ty) =>
-    reads_as(
-      Ctx.empty,
-      Typ.normalize(ctx, ty),
-      shown(Ctx.empty, Typ.normalize(ctx, ty)),
-    )
-  ),
-  law(
-    ~count=300,
-    "names change no comparison",
-    (_, ctx, ty) => {
-      let named = Typ.normalize(ctx, ty);
-      let plain = Typ.nameless(named);
-      switch (named.term, plain.term) {
-      | (Prod([a, b]), Prod([a', b'])) =>
-        let (a, b, a', b') =
-          TupleEntry.(value(a), value(b), value(a'), value(b'));
-        let same_meet = (m, m') => Option.equal(Typ.fast_equal, m, m');
-        Typ.fast_equal(named, plain)
-        && Bool.equal(
-             Typ.is_consistent(ctx, a, b),
-             Typ.is_consistent(ctx, a', b'),
-           )
-        && Bool.equal(
-             Typ.equal_up_to_aliases(ctx, a, b),
-             Typ.equal_up_to_aliases(ctx, a', b'),
-           )
-        && same_meet(Typ.meet(ctx, a, b), Typ.meet(ctx, a', b'));
-      | _ => QCheck.Test.fail_report("not a pair")
-      };
-    },
-  ),
-  law(
-    ~count=200,
-    "names change no result",
-    ({ before, written, _ }, _, _) => {
-      let casts =
-        List.concat_map(["1", "[true]", "(1, true)", "fun x -> x"], ~f=v =>
-          List.map(written, ~f=ty => sprintf("((%s : ?) : (%s))", v, ty))
-        );
-      let (_, elab) =
-        Statics.mk(
-          CoreSettings.on,
-          Builtins.ctx_init(Some(Int)),
-          parse_exp(before ++ "[" ++ String.concat(~sep=", ", casts) ++ "]"),
-        );
-      let plain = Exp.map_term(~f_typ=(_, ty) => Typ.nameless(ty), elab);
-      Exp.fast_equal(
-        Test_Evaluator_Prelude.evaluate(elab),
-        Test_Evaluator_Prelude.evaluate(plain),
-      );
-    },
-  ),
-]);
+      },
+    ),
+  ]);
 
 /* ==================== Messages ==================== */
 

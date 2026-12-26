@@ -258,13 +258,27 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
         None;
       }
     );
-  let definition_of = (name: Typ.t): Typ.t =>
+  /* A variable that is no alias is its own definition, and what nothing binds
+     has none. */
+  let definition_of = (name: Typ.t): option(Typ.t) =>
     switch (Typ.var_of(name)) {
-    | Some(x) => Ctx.lookup_alias(ctx, x) |> Option.value(~default=name)
-    | None => Typ.path_definition(ctx, name)
+    | Some(x) =>
+      switch (Ctx.lookup_tvar(ctx, x)) {
+      | Some(Singleton(ty)) => Some(ty)
+      | Some(Abstract | Called(_))
+      | None => None
+      }
+    | None =>
+      Option.first_some(
+        Typ.member_definition(ctx, name),
+        Some(Typ.weak_head_normalize(ctx, name))
+        |> Option.filter(~f=ty =>
+             !Typ.is_unknown(ty) && !Typ.fast_equal(ty, name)
+           ),
+      )
     };
   let is_recursive = name =>
-    Option.is_some(Typ.recursive_head(definition_of(name)));
+    Option.bind(definition_of(name), ~f=Typ.recursive_head) |> Option.is_some;
   let otherwise = (~itself, ~written_out: unit => Typ.t): Typ.t => {
     let names = itself @ Typ.names_of(ty);
     switch (by_name(names)) {
@@ -315,7 +329,11 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     | Rec(tp, body) => Rec(tp, under(tp, body)) |> rewrap
     | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
     | TypAbs(tp, body) => TypAbs(tp, under(tp, body)) |> rewrap
-    | Parens(ty) => Parens(go(ty)) |> rewrap
+    | Parens(ty) =>
+      let shown = go(ty);
+      /* An entry `(?)` says that it has no label, and so does a name for it. */
+      Typ.is_unknown(ty) && !Typ.is_unknown(shown)
+        ? shown : Parens(shown) |> rewrap;
     | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
     | List(ty) => List(go(ty)) |> rewrap
     | ProdProjection(ty, label) => ProdProjection(go(ty), label) |> rewrap
@@ -338,20 +356,17 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
   /* What a name or a path that cannot be read here is defined as, at the
      arguments it is applied to. One step, as that can have a name here. */
   let defined = ({ name, args }: IdTagged.IdTag.called): Typ.t => {
-    let definition = definition_of(name);
-    /* A variable that is no alias is its own definition, and what nothing
-       binds has none. */
-    if (fuel <= 0
-        || Typ.fast_equal(definition, name)
-        || Typ.is_unknown(definition)) {
-      structure();
-    } else {
+    switch (definition_of(name)) {
+    | None => structure()
+    | Some(_) when fuel <= 0 => structure()
+    | Some(definition) when Typ.is_unknown(definition) => definition
+    | Some(definition) =>
       List.fold(args, ~init=definition, ~f=(fn, arg) =>
         Typ.beta(fn, arg)
         |> Option.value(~default=TypParamAp(fn, arg) |> Typ.temp)
       )
       |> Typ.apply_written_abs
-      |> called(~fuel=fuel - 1, ~definitions, scope);
+      |> called(~fuel=fuel - 1, ~definitions, scope)
     };
   };
   switch (written_name(ty)) {

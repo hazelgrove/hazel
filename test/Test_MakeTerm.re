@@ -1401,7 +1401,8 @@ x",
           one_item(e);
           let printed =
             Haz3lcore.(
-              ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+              ExpToSegment.exp_to_segment(
+                ~ctx=ExpToSegment.in_scope_everywhere,
                 ~settings=ExpToSegment.Settings.editable(~inline=true),
                 e,
               )
@@ -1426,7 +1427,8 @@ x",
                    /* Term → text → term keeps the same invalid payload. */
                    let printed =
                      Haz3lcore.(
-                       ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+                       ExpToSegment.exp_to_segment(
+                         ~ctx=ExpToSegment.in_scope_everywhere,
                          ~settings=
                            ExpToSegment.Settings.editable(~inline=true),
                          invalid(tok),
