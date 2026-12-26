@@ -1037,6 +1037,45 @@ in 1|},
       )
     ),
     test_case(
+      "A module binding's signature is stripped, also under an ascription (2955/F24)",
+      `Quick,
+      () => {
+        /* The body, `true`, is checked against `B.T` where `B` is the inner
+           module, whose `T` is Bool; outside, `B.T` is Int, so the binding
+           is ascribed. */
+        let elab =
+          dhexp_of_uexp(
+            parse_exp(
+              {|module B = { type T = Int } in let f = fun (x : B.T) -> x in f(module B : { let a : Int; let b : Int } = { type T = Bool; let a = 1; let b = 2 } in true)|},
+            ),
+          );
+        let bindings = ref([]);
+        let _ =
+          Language.Exp.map_term(
+            ~f_exp=
+              (continue, e) => {
+                switch (e.term) {
+                | Let({ term: Var("B"), _ }, _, _) =>
+                  bindings := ["B", ...bindings^]
+                | Let({ term: Asc(_), _ }, _, _) =>
+                  bindings := ["annotated", ...bindings^]
+                | Asc({ term: Let(_), _ }, _) =>
+                  bindings := ["ascribed", ...bindings^]
+                /* only bindings are collected; map_term visits every node */
+                | _ => ()
+                };
+                continue(e);
+              },
+            elab,
+          );
+        Alcotest.(check(list(string)))(
+          "bindings, outermost first",
+          ["B", "ascribed", "B"],
+          List.rev(bindings^),
+        );
+      },
+    ),
+    test_case(
       "ADT elaboration preserves constructor ids",
       `Quick,
       () => {
@@ -1371,6 +1410,221 @@ module RuntimeSafeElaboration = {
   open Test_Evaluator_Prelude;
   module E = IdTagged.FreshGrammar.Exp;
 
+  /* The type names in `elab` that nothing in it binds, in every type an
+     expression holds: written on it, stored on a function, or carried by a
+     constructor, which map_term passes over. A `proof_of` quotes the program's
+     proposition as it was written, and a hole what could not be read as a type,
+     so names within those are the program's (Typ.free_vars leaves them out). */
+  let unresolved_type_names = (elab: Exp.t): list(string) => {
+    let unresolved = ref([]);
+    let note = (~bound, ty: Typ.t) => {
+      unresolved := Typ.free_vars(~bound, ty) @ unresolved^;
+      ty;
+    };
+    let rec visit = (~bound, e: Exp.t): Exp.t =>
+      Exp.map_term(
+        ~f_exp=
+          (continue, e) =>
+            switch (e.term) {
+            | TypFun(tp, body, _) =>
+              let bound = TPat.tyvars_of(tp) @ bound;
+              let _ = visit(~bound, body);
+              e;
+            | Constructor(_, Some(Some(ty))) =>
+              let _ = note(~bound, ty);
+              e;
+            /* map_term finds the types in every other expression, and none
+               binds a type name in an elaboration, where TyAlias is erased */
+            | _ => continue(e)
+            },
+        ~f_pat=
+          (continue, p) =>
+            switch (p.term) {
+            | Constructor(_, Some(Some(ty))) =>
+              let _ = note(~bound, ty);
+              p;
+            /* map_term finds the types in every other pattern */
+            | _ => continue(p)
+            },
+        ~f_typ=(_, ty) => note(~bound, ty),
+        e,
+      );
+    let _ = visit(~bound=[], elab);
+    List.map(unresolved^, ~f=TyVar.written);
+  };
+
+  /* Evaluation has no context to look a type alias up in, and TyAlias is
+     erased, so no type in an elaboration names one. Checked again on its own,
+     as each step is, the elaboration then has no error and elaborates to
+     itself. */
+  let names_no_alias = (~elaborates_to_itself=true, name: string, src: string) =>
+    test_case(
+      "No alias in the elaboration of " ++ name,
+      `Quick,
+      () => {
+        let elab = elaborate(parse_exp(src));
+        check(list(string), "names", [], unresolved_type_names(elab));
+        let (info_map, again) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(None), elab);
+        check(
+          int,
+          "errors when checked again",
+          0,
+          List.length(Statics.Map.error_ids(info_map)),
+        );
+        if (elaborates_to_itself) {
+          check(dhexp_typ, "elaborated again", elab, again);
+        };
+      },
+    );
+
+  /* The same of any program. A random one hardly ever uses a name it
+     declares, so in each one the number and truth value types are written by
+     an alias, and the constructors are those of an alias's sum. */
+  let no_alias_in_any_elaboration = {
+    module T = IdTagged.FreshGrammar.Typ;
+    module TP = IdTagged.FreshGrammar.TPat;
+    let with_aliases =
+      Exp.map_term(
+        ~f_exp=
+          (continue, e) =>
+            switch (e.term) {
+            | Constructor(_) => E.constructor("Yes", None)
+            /* any other expression is kept */
+            | _ => continue(e)
+            },
+        ~f_pat=
+          (continue, p) =>
+            switch (p.term) {
+            | Constructor(_) =>
+              IdTagged.FreshGrammar.Pat.constructor("Yes", None)
+            /* any other pattern is kept */
+            | _ => continue(p)
+            },
+        ~f_typ=
+          (continue, ty) =>
+            switch (ty.term) {
+            | Atom(Int) => T.var("Number")
+            | Atom(Bool) => T.var("Choice")
+            /* any other type is kept, with those in it named */
+            | _ => continue(ty)
+            },
+      );
+    let choice = Test_Statics_Prelude.parse_typ("+ Yes(Number) + No");
+    let names_none = e => {
+      let program =
+        E.ty_alias(
+          TP.var("Number"),
+          T.int(),
+          E.ty_alias(TP.var("Choice"), choice, with_aliases(e)),
+        );
+      switch (unresolved_type_names(dhexp_of_uexp(program))) {
+      | [] => true
+      | names =>
+        QCheck.Test.fail_reportf("names %s", String.concat(~sep=", ", names))
+      };
+    };
+    let law = (~speed_level, ~count, name, programs) =>
+      QCheck_alcotest.to_alcotest(
+        ~speed_level,
+        QCheck.Test.make(~name, ~count, programs, names_none),
+      );
+    /* The generator of every form takes a second to build. */
+    [
+      law(
+        ~speed_level=`Quick,
+        ~count=50,
+        "No type in an elaborated term names an alias",
+        QCheck_Util.arb_exp(~minimal_idents=true, 20),
+      ),
+      law(
+        ~speed_level=`Slow,
+        ~count=500,
+        "No type in an elaborated term names an alias, of every form",
+        QCheck_Util.arb_exp_full(),
+      ),
+    ];
+  };
+
+  /* As [names_no_alias], of a program with an error of its own. */
+  let erroneous_names_no_alias = (name: string, src: string) =>
+    test_case("No alias in the elaboration of " ++ name, `Quick, () =>
+      check(
+        list(string),
+        "names",
+        [],
+        unresolved_type_names(dhexp_of_uexp(parse_exp(src))),
+      )
+    );
+
+  let alias_tests = [
+    erroneous_names_no_alias(
+      "a sum with an entry that is no constructor",
+      "type T = Int in () @<(+ [T])>",
+    ),
+    erroneous_names_no_alias(
+      "a parameterized sum with an entry that is no constructor",
+      "type T(a) = + [a] + A(a) in () @<T(Int)>",
+    ),
+    names_no_alias(
+      "a constructor and a constructor pattern",
+      "type T = + A(Int) in type S = T in let x : S = A(1) in case x | A(n) => A(n) end",
+    ),
+    names_no_alias(
+      "an annotated function",
+      "type T = Int in fun (x : T) -> x",
+    ),
+    names_no_alias(
+      "a function checked against an alias",
+      "type T = Int in let f : T -> T = fun x -> x in f",
+    ),
+    names_no_alias(
+      "a function checked against a parenthesized alias",
+      "type T = Int in type F = ((T) -> T) in let f : (F) = fun x -> x in f",
+    ),
+    names_no_alias(
+      "a function checked against a signature's alias",
+      "type S = { let x : Int } in let f : S -> Int = fun m -> m.x in f",
+    ),
+    names_no_alias(
+      "a function with a refutable parameter",
+      "type T = + A(Int) in fun (A(n) : T) -> n",
+    ),
+    /* The binder's type is not written, so the fixpoint checked on its own
+       takes it to be unknown and casts the body to that. */
+    names_no_alias(
+      ~elaborates_to_itself=false,
+      "a recursive function",
+      "type T = Int in let f = fun (x : T) -> (x, f) in f",
+    ),
+    names_no_alias(
+      "a cons onto a tail of unknown type",
+      "type T = Int in let l : ? = [1] in (2 : T) :: l",
+    ),
+    names_no_alias(
+      "a list with an element of unknown type",
+      "type T = Int in let v : ? = 1 in [(2 : T), v]",
+    ),
+    names_no_alias(
+      "a list checked against an alias",
+      "type T = + A(Int) + B in let v : ? = A(3) in let xs : [T] = [B, v] in xs",
+    ),
+    names_no_alias(
+      "an if with a branch of unknown type",
+      "type T = Int in let v : ? = 1 in if true then (2 : T) else v",
+    ),
+    names_no_alias(
+      "a case with a branch of unknown type",
+      "type T = Int in let v : ? = 1 in case 0 | 1 => (2 : T) | _ => v end",
+    ),
+    /* A fixpoint's body is cast each time it is checked. */
+    names_no_alias(
+      ~elaborates_to_itself=false,
+      "a fixpoint",
+      "type T = Int in fix x : T -> (1 : ?)",
+    ),
+  ];
+
   let statics_of = (e: Exp.t) =>
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
 
@@ -1418,12 +1672,15 @@ module RuntimeSafeElaboration = {
       },
     );
 
-  let tests = [
-    implemented_builtin,
-    unimplemented_builtin(~kind="an unknown name", "x"),
-    unimplemented_builtin(~kind="a builtin written in Hazel", "length"),
-    unimplemented_builtin(~kind="a constant", "pi"),
-  ];
+  let tests =
+    no_alias_in_any_elaboration
+    @ alias_tests
+    @ [
+      implemented_builtin,
+      unimplemented_builtin(~kind="an unknown name", "x"),
+      unimplemented_builtin(~kind="a builtin written in Hazel", "length"),
+      unimplemented_builtin(~kind="a constant", "pi"),
+    ];
 };
 
 let tests = [

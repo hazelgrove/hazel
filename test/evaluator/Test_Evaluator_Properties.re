@@ -259,20 +259,25 @@ let known_faults = {
 
 /* The result with every cast in it run as far as it goes. A branch of an if
    that is never decided is not evaluated, so one form may have a cast there
-   that the other has already run. */
-let with_casts_run = (result: Evaluator.limited_result) =>
+   that the other has already run. One that goes into the body of a let, a rule
+   or a sequence is left there, so what a cast gave is gone through again. */
+let with_casts_run = (result: Evaluator.limited_result) => {
+  let rec run = d =>
+    Exp.map_term(
+      ~f_exp=
+        (continue, d) => {
+          let d = continue(d);
+          let d' = Ascriptions.transition_multiple(d);
+          phys_equal(d', d) ? d : run(d');
+        },
+      d,
+    );
   switch (result) {
   | LimitedCompleted((d, state)) =>
-    Evaluator.LimitedCompleted((
-      Exp.map_term(
-        ~f_exp=
-          (continue, d) => Ascriptions.transition_multiple(continue(d)),
-        d,
-      ),
-      state,
-    ))
+    Evaluator.LimitedCompleted((run(d), state))
   | StepLimitExceeded => StepLimitExceeded
   };
+};
 
 type pattern_equivalence = {
   ascription: Exp.t,
@@ -375,6 +380,21 @@ let check_pattern_equivalence =
   };
 };
 
+/* Whether `let x : typ = e` quantifies `typ` over its free lowercase names, as
+   the ascription `e : typ` does not. */
+let is_quantified_by_let = (typ: Typ.t): bool =>
+  switch (
+    ImplicitQuantification.bound_here(
+      ~ctx=Ctx.empty,
+      ~def=None,
+      Pat.fresh(Asc(Pat.fresh(Var("x")), typ)),
+    )
+  ) {
+  | Annotation(_) => true
+  | Nothing
+  | Definition(_) => false
+  };
+
 let qcheck_pattern_equivalence_test =
   QCheck.Test.make(
     ~name="Pattern equivalence",
@@ -384,7 +404,9 @@ let qcheck_pattern_equivalence_test =
       QCheck_Util.arb_typ(~minimal_idents=true, 10),
     ),
     ((e, typ)) => {
-      check_pattern_equivalence(~require_comparison=false, e, typ);
+      if (!is_quantified_by_let(typ)) {
+        check_pattern_equivalence(~require_comparison=false, e, typ);
+      };
       true;
     },
   );
@@ -480,6 +502,42 @@ let pattern_equivalence_projection_test =
       )
     )
   });
+
+/* An ill-kinded annotation that names no type function is `?`, as one written
+   `?` is. The let took it for no annotation, and analyzed the rest of the list
+   at the type of its head: with a hole there, both forms give the fix's body in
+   the tuple that its binder says it is. */
+let pattern_equivalence_ill_kinded_test =
+  test_case("Pattern equivalence at an ill-kinded annotation", `Quick, () =>
+    List.iter(["(+ A)(())", "Int(Int)", "?"], ~f=typ =>
+      check_pattern_equivalence(
+        ~require_comparison=true,
+        parse_exp("? :: (fix (x=()) -> ())"),
+        Test_Statics_Prelude.parse_typ(typ),
+      )
+    )
+  );
+
+/* The ascription leaves two casts in the branch, which is never decided, and the
+   let one, which went into the body before it. A `typfun` that does not name its
+   binders shows whether they were run: it has those of the type from then on. */
+let pattern_equivalence_undecided_test =
+  test_case(
+    "Pattern equivalence with casts under a let that is never run", `Quick, () =>
+    List.iter(
+      [
+        "let _ = ? in typfun ? -> ?",
+        "?; typfun ? -> ?",
+        "case ? | _ => typfun ? -> ? end",
+      ],
+      ~f=body =>
+      check_pattern_equivalence(
+        ~require_comparison=true,
+        parse_exp("if [] then " ++ body ++ " else []"),
+        Test_Statics_Prelude.parse_typ("poly (?, ?) -> ()"),
+      )
+    )
+  );
 
 /* A branch of unknown type is cast to the type the branches meet at, which
    the program may know by an alias. The cast must do what it does under the
@@ -660,13 +718,13 @@ let check_incremental_runs =
           ) =>
       None
     };
-  /* Not around ProgramEntries.check, whose failure is one. */
+  /* Not around the check of the entries, whose failure is one. */
   let try_statics = (probes, exp) =>
     switch (statics_with_probes(~check_entries=false, probes, exp)) {
     | exception _ => None
     | (info_map, elab) =>
       if (check_entries) {
-        ProgramEntries.check(exp);
+        ProgramEntries.check_in_full_run(exp);
       };
       Some((eval_info_with_probes(probes, exp, info_map), elab));
     };
@@ -1129,7 +1187,9 @@ let tests = (
     QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
     pattern_equivalence_free_variable_test,
+    pattern_equivalence_ill_kinded_test,
     pattern_equivalence_projection_test,
+    pattern_equivalence_undecided_test,
     pattern_equivalence_repeated_label_test,
     pattern_equivalence_singleton_label_test,
     /* Preservation does not currently hold: stepping can produce a type that

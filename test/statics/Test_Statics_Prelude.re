@@ -98,6 +98,18 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (ExpectedConstructor, ExpectedConstructor) => true
   | (ExpectedStringLiteral, ExpectedStringLiteral) => true
   | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
+  | (
+      TypVariableCalled({ name: n1, called: c1 }),
+      TypVariableCalled({ name: n2, called: c2 }),
+    ) =>
+    String.equal(n1, n2) && String.equal(c1, c2)
+  | (
+      TypKindMismatch({ expected: e1, actual: a1 }),
+      TypKindMismatch({ expected: e2, actual: a2 }),
+    ) =>
+    TypKind.equal(e1, e2) && TypKind.equal(a1, a2)
+  | (TypParamApplyNonArrowKind(a), TypParamApplyNonArrowKind(b)) =>
+    TypKind.equal(a, b)
   | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
     Constructor.equal(c1, c2)
   | (TypWantTypeFoundAp, TypWantTypeFoundAp) => true
@@ -109,8 +121,31 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (TPatShadowsType(s1, src1), TPatShadowsType(s2, src2)) =>
     String.equal(s1, s2) && src1 == src2
   | (TPatNotAVar(e1), TPatNotAVar(e2)) => e1 == e2
+  | (TPatParamNotAtAliasHead(s1), TPatParamNotAtAliasHead(s2)) => s1 == s2
+  | (
+      TypFunApplyArityMismatch({ expected: e1, actual: a1 }),
+      TypFunApplyArityMismatch({ expected: e2, actual: a2 }),
+    ) =>
+    e1 == e2 && a1 == a2
+  | (
+      TypParamApplyArityMismatch({
+        callee: c1,
+        callee_kind: k1,
+        expected: e1,
+        actual: a1,
+      }),
+      TypParamApplyArityMismatch({
+        callee: c2,
+        callee_kind: k2,
+        expected: e2,
+        actual: a2,
+      }),
+    ) =>
+    Typ.fast_equal(c1, c2) && TypKind.equal(k1, k2) && e1 == e2 && a1 == a2
   /* Mismatched constructors. Every constructor is listed on the left (no
-     wildcard) so a new Mark.t constructor must be compared above. */
+     wildcard) so a new Mark.t constructor must be compared above. The right
+     side is ignored because each like pair is matched above, and marks of
+     different constructors are never equal. */
   | (
       BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
       InvalidUseMode(_) |
@@ -129,7 +164,13 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       UnexpectedLabelSort(_) |
       TPatShadowsType(_) |
       TPatNotAVar(_) |
+      TPatParamNotAtAliasHead(_) |
       TypFreeTypeVariable(_) |
+      TypVariableCalled(_) |
+      TypKindMismatch(_) |
+      TypParamApplyNonArrowKind(_) |
+      TypParamApplyArityMismatch(_) |
+      TypFunApplyArityMismatch(_) |
       TypDuplicateConstructor(_) |
       TypWantTypeFoundAp |
       TypWantProduct(_) |
@@ -164,9 +205,13 @@ let equal_issue = (a: issue, b: issue): bool =>
 let testable_issue: testable(issue) =
   testable(Fmt.using(show_issue, Fmt.string), equal_issue);
 
-let statics = term => {
-  ProgramEntries.check(term);
+/* The map alone, for a test that takes the checker's time. */
+let statics_only = term =>
   fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
+
+let statics = term => {
+  ProgramEntries.check_in_full_run(term);
+  statics_only(term);
 };
 
 /* Test-only helpers for inspecting the statics map. Kept here rather than in
@@ -187,6 +232,19 @@ let collect_errors = (map: Statics.Map.t): errors_map =>
     | [] => None
     | ms => Some(ms)
     }
+  );
+
+/* Visit every expression in `exp`, at any depth. */
+let iter_exp = (visit: Exp.t => unit, exp: Exp.t): unit =>
+  ignore(
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          visit(e);
+          continue(e);
+        },
+      exp,
+    ),
   );
 
 /* The Info of an expression in `map` of the form `matches` picks out. */

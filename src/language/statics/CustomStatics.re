@@ -92,6 +92,10 @@ let analyze_table_argument = (module S: ExpressionStatics, ~ctx, m, table) => {
         | Arrow(_)
         | Sum(_)
         | Prod(_)
+        | TypAbs(_)
+        | TypParamAp(_)
+        | TypTuple(_)
+        | Deferral
         | Label(_)
         | Parens(_)
         | Projector(_)

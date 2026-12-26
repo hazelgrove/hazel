@@ -95,6 +95,10 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
   | List(_)
   | Arrow(_)
   | Sum(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Deferral
   | Label(_)
   | Parens(_)
   | Projector(_)
@@ -110,67 +114,94 @@ let product_labels = (ctx: Ctx.t, ana: Typ.t): option((list(string), int)) =>
 let labels_of_ana = (ctx: Ctx.t, ana: Typ.t): option(list(string)) =>
   product_labels(ctx, ana) |> Option.map(~f=fst);
 
-let rec asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
-  let bind = (tpat: TPat.t) =>
-    switch (TPat.tyvar_of_utpat(tpat)) {
-    | Some(name) =>
-      Ctx.extend_tvar(
-        ctx,
-        {
-          name,
-          id: TPat.rep_id(tpat),
-          kind: Abstract,
-        },
-      )
-    | None => ctx
+/* As TypWalk has it, each type is looked at once, though `type F2 = F1 -> F1`
+   has another many times: by its hash, as an application of a type function
+   gives new objects. Nothing is kept for the first few, as most are small. */
+let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
+  let steps_to_keep = 50;
+  let steps = ref(0);
+  let found = lazy(Hashtbl.Poly.create());
+  let rec go_in = (ctx: Ctx.t, ty: Typ.t): bool => {
+    incr(steps);
+    switch (steps^ > steps_to_keep ? TypHash.hash(ty) : None) {
+    | Some(key) =>
+      let found = Lazy.force(found);
+      switch (Hashtbl.find(found, key)) {
+      | Some(asks) => asks
+      | None =>
+        let asks = of_head(ctx, ty);
+        Hashtbl.set(found, ~key, ~data=asks);
+        asks;
+      };
+    | None => of_head(ctx, ty)
     };
-  switch (Typ.weak_head_normalize(ctx, ana).term) {
-  | Prod(entries) =>
-    List.exists(entries, ~f=entry =>
-      !Typ.is_open_entry(entry)
-      || asks_for_labels(ctx, TupleEntry.value(entry))
-    )
-  | List(ty) => asks_for_labels(ctx, ty)
-  | Arrow(ty_in, ty_out) =>
-    asks_for_labels(ctx, ty_in) || asks_for_labels(ctx, ty_out)
-  | Rec(tpat, body)
-  | Poly(tpat, body) => asks_for_labels(bind(tpat), body)
-  | Sum(m) =>
-    List.exists(
-      m,
-      ~f=
-        fun
-        | ConstructorMap.Variant(_, _, Some(ty)) => asks_for_labels(ctx, ty)
-        | Variant(_, _, None)
-        | BadEntry(_) => false,
-    )
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Var(_)
-  | Label(_)
-  | Parens(_)
-  | Projector(_)
-  | ProofOf(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sig(_) => false
+  }
+  and of_head = (ctx, ty) => {
+    let go = go_in(ctx);
+    /* Its variables are other types in it, also where it has a name of ctx. */
+    let under = (tpat, body) => {
+      let (ctx, _, body) = Typ.under_binder(ctx, tpat, body);
+      go_in(ctx, body);
+    };
+    switch (Typ.weak_head_normalize(ctx, ty).term) {
+    | Prod(entries) =>
+      List.exists(entries, ~f=entry =>
+        !Typ.is_open_entry(entry) || go(TupleEntry.value(entry))
+      )
+    | List(ty) => go(ty)
+    | Arrow(ty_in, ty_out) => go(ty_in) || go(ty_out)
+    | Rec(tpat, body)
+    | Poly(tpat, body)
+    | TypAbs(tpat, body) => under(tpat, body)
+    | Sum(m) =>
+      List.exists(
+        m,
+        ~f=
+          fun
+          | ConstructorMap.Variant(_, _, Some(ty)) => go(ty)
+          | Variant(_, _, None)
+          | BadEntry(_) => false,
+      )
+    /* What is left is of a recursive family, or of a type variable. */
+    | TypParamAp(fn, arg) => go(fn) || go(arg)
+    | TypTuple(args) => List.exists(args, ~f=go)
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Deferral
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_) => false
+    };
   };
+  go_in(ctx, ana);
 };
 
 /* Whether no tuple is of type `ty`. A type not known yet may still turn out
    to be a tuple type. */
-let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool =>
-  switch (MatchedTyp.head(ctx, ty).term) {
+let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool => {
+  let head = MatchedTyp.head(ctx, ty);
+  switch (head.term) {
   | Atom(_)
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
   | Arrow(_)
   | Sum(_)
+  | TypAbs(_)
+  | TypTuple(_)
+  | Deferral
   | Label(_)
   | Poly(_)
   | ProofOf(_) => true
+  /* An application that is still one is of a type variable, or of a recursive
+     type with no unrolling. */
+  | TypParamAp(_) => Option.is_none(Typ.recursive_head(head))
   | Prod(_)
   | Unknown(_)
   | Parens(_)
@@ -180,6 +211,7 @@ let is_no_tuple = (ctx: Ctx.t, ty: Typ.t): bool =>
   | ProdExtension(_)
   | Sig(_) => false
   };
+};
 
 /* What the value of a tuple's only entry is expected to be, whatever the
    entry's label: the field of a tuple type of one field, or [ana] itself
@@ -196,6 +228,10 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
   | List(_)
   | Arrow(_)
   | Sum(_)
+  | TypAbs(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | Deferral
   | Label(_)
   | Parens(_)
   | Projector(_)
@@ -207,7 +243,11 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
   | Sig(_) => is_no_tuple(ctx, ana) ? Some(ana) : None
   };
 
-/* The field of a tuple type with one labeled field, and its label and type */
+/* The field of a tuple type with one labeled field, and its label and type.
+   None for a recursive type, and for a recursive family at its arguments, also
+   where it unrolls to such a tuple: `type R = (x=R)` would take a label more
+   without end, and a value of unknown type is not known to be in as many of
+   them as the type it is cast to. */
 let sole_labeled_field =
     (ctx: Ctx.t, ana: Typ.t)
     : option((TupleEntry.t(Typ.t), LabeledTuple.label, Typ.t)) =>
@@ -569,6 +609,7 @@ let shape_mismatch_message =
     | List(_)
     | Arrow(_)
     | Sum(_)
+    | Deferral
     | Label(_)
     | Parens(_)
     | Projector(_)
@@ -577,6 +618,9 @@ let shape_mismatch_message =
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
     | Sig(_) => None
     };
   switch (labels(ana), labels(syn)) {
@@ -620,22 +664,23 @@ let shape_mismatch_message =
 /* The labels written anywhere in a type */
 let labels_in = (ty: Typ.t): list(LabeledTuple.label) => {
   let names = ref([]);
-  let _ =
-    Typ.map_term(
-      ~f_typ=
-        (continue, ty) => {
-          switch (ty.term) {
-          | Prod(entries) =>
-            names :=
-              names^
-              @ List.filter_map(entries, ~f=TupleEntry.known_label_name)
-          | _ => ()
-          };
-          continue(ty);
-        },
-      ty,
-    );
-  List.stable_dedup(names^, ~compare=String.compare);
+  TypWalk.each(
+    ty =>
+      switch (Typ.term_of(ty)) {
+      | Prod(entries) =>
+        List.iter(entries, ~f=entry =>
+          switch (TupleEntry.known_label_name(entry)) {
+          | Some(name) when !List.mem(names^, name, ~equal=String.equal) =>
+            names := [name, ...names^]
+          | Some(_)
+          | None => ()
+          }
+        )
+      | _ => ()
+      },
+    ty,
+  );
+  List.rev(names^);
 };
 
 let hidden_label_message =
@@ -719,6 +764,10 @@ let repeats_explain_misfit =
     | List(_)
     | Arrow(_)
     | Sum(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
     | Label(_)
     | Parens(_)
     | Projector(_)
@@ -841,7 +890,10 @@ let ascribe_partial_application =
           IdTagged.derived(
             ~salt="partial-application-type",
             Exp.rep_id(d),
-            Asc(d, Typ.normalize(ctx, from(takes)) |> Typ.all_ids_temp): Exp.term,
+            Asc(
+              d,
+              StaticsBase.embedded_typ(ctx, from(takes)) |> Typ.all_ids_temp,
+            ): Exp.term,
           ),
         ]
         : [];

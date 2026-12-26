@@ -212,8 +212,11 @@ let rec matches =
 };
 
 let should_hide_eval_obj =
-    (~settings, x: EvalObj.t): (FilterAction.action, EvalObj.t) =>
-  if (should_hide_step_kind(~settings, x.knd)) {
+    (~settings: CoreSettings.t, x: EvalObj.t)
+    : (FilterAction.action, EvalObj.t) =>
+  if (should_hide_step_kind(~settings=settings.evaluation, x.knd)
+      || !settings.show_implicit_quantifiers
+      && ImplicitQuantification.is_implicit_typap(x.d_loc)) {
     (Eval, x);
   } else {
     let (act, _, ctx) =
@@ -349,7 +352,12 @@ module Decompose = {
       | Constructor => r
       | Value => List.is_empty(rq_steps) ? Result.BoxedValue : r
       | Indet => List.is_empty(rq_steps) ? Result.Indet : r
-      | Step(_) when !List.is_empty(rq_steps) && binds_quoted(undo) => r
+      /* A user who takes the cast before the function is evaluated can lose a
+         failure of it, or a cast of a parameter that goes into the function. */
+      | Step(s)
+          when
+            !List.is_empty(rq_steps)
+            && (Poly.equal(s.kind, AscriptionAp) || binds_quoted(undo)) => r
       | Step(s) =>
         let is_early = !List.is_empty(rq_steps);
         Result.Step([
@@ -446,7 +454,7 @@ type status =
 let get_status = (~settings: CoreSettings.t, exp, env) => {
   let eos =
     decompose(exp, env)
-    |> List.map(~f=should_hide_eval_obj(~settings=settings.evaluation))  // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
+    |> List.map(~f=should_hide_eval_obj(~settings))  // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
     |> List.filter(~f=((action, step: EvalObj.t)) =>
          !(step.is_early && FilterAction.equal_action(action, Eval))
        );
@@ -464,16 +472,9 @@ let get_step_kind = (step: step): step_kind => step.knd;
 
 let take_step = (step: EvalObj.t) => {
   let+ next_expr = take_step(step.env, step.d_loc);
-  let next_expr = {
-    ...next_expr,
-    annotation:
-      IdTagged.IdTag.{
-        ids: step.d_loc |> IdTagged.ids,
-        secondary: empty_secondary,
-        incomplete: [],
-        lexeme: None,
-      },
-  };
+  /* Preserve [next_expr]'s own implicit-id classification rather than
+     overwriting its ids with [step.d_loc]'s (e.g. stepping a `Let` to an
+     implicit `TypFun` or an implicit `TypAp` to a plain `Constructor`). */
   let next_expr =
     EvalCtx.compose(step.ctx, next_expr)
     |> Substitution.in_exp(Environment.empty)
@@ -489,8 +490,7 @@ let refresh_step =
       step: persistent,
     ) => {
   let eos =
-    decompose(exp, env)
-    |> List.map(~f=should_hide_eval_obj(~settings=settings.evaluation)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
+    decompose(exp, env) |> List.map(~f=should_hide_eval_obj(~settings)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
   let* desired_id =
     ProofHacks.nth_exp(step.at_exp, step.exp_idx, exp)
     |> Option.map(~f=IdTagged.ids);

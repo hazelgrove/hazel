@@ -201,6 +201,9 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   all in the slow one. The full run ends with a line for each: how many cases it
   tried, and how many reached what the law is about (its `aims`). Look at it
   when you change a generator.
+- A check that a shared helper makes on the programs of many tests adds up over
+  the whole suite. `QuickAndSlow.is_quick_run` lets it wait for the full run, as
+  `ProgramEntries.check_in_full_run` does.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
 
 ## Performance Budgets

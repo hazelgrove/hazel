@@ -18,6 +18,13 @@ open Util.OptUtil.Syntax;
  either by returning `Some(e)` directly, or by using `IdTagged.fast_copy(DHExp.rep_id(e), ...)`
  when constructing a new expression structure.
  */
+/* What two types say together, which has to hold however the label holes of the
+   program are filled: a cast that goes through must still go through then. So
+   types that differ in a label hole do not meet yet, and a cast between them
+   waits. The same hole on both sides is no difference. */
+let meet_for_good = (ty1: Typ.t, ty2: Typ.t): option(Typ.t) =>
+  Typ.meet(~labels_known=true, Ctx.empty, ty1, ty2);
+
 /* Whether pushing an ascription through a list's or tuple's parts gave
    back the very same parts. Then the value already had the type -- plain
    data, well typed, no function to wrap -- and the push gives the value
@@ -28,49 +35,185 @@ open Util.OptUtil.Syntax;
 let unchanged = (ds: list('a), ds': list('a)): bool =>
   List.for_all2_exn(ds, ds', ~f=(d, d') => phys_equal(d, d'));
 
-/* Whether [ty_rec], unrolled, is consistent with [ty]. A self-loop has no
-   unrolling and is consistent with nothing. */
+/* Unroll [ty] and unfold a higher-kinded recursive family applied at
+   arguments (`(rec L -> abs a -> …)(Int)`) until the head is neither, so
+   a value of a parameterized recursive type exposes its sum like any
+   other recursive type. As many unfoldings as statics takes to find the
+   sum (`Typ.get_sum_constructors`, through the same
+   `Typ.unfold_recursive`): `type T = F(T(Int), _)` with `F` recursive
+   unfolds at `Bool` to `F(T(Int), Bool)`, which unfolds again, so a match
+   statics accepts on a `T(Bool)` is not stuck. */
+let unroll = (ty: Typ.t): option(Typ.t) =>
+  Typ.unfold_recursive(Ctx.empty, ty);
+
+/* Whether [ty_rec], unrolled, meets [ty] for good. A self-loop has no
+   unrolling and meets nothing. */
 let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
-  Option.exists(Typ.unroll(ty_rec), ~f=ty_rec =>
-    Typ.is_consistent(Ctx.empty, ty_rec, ty)
+  Option.exists(unroll(ty_rec), ~f=ty_rec =>
+    Option.is_some(meet_for_good(ty_rec, ty))
   );
 
-/* Whether a constructor's own type [ty_con], unrolled, is consistent with
-   [ty], the type it is ascribed, unrolled: the question both constructor
-   arms of [transition] ask. Every constructor application the evaluator
-   ascribes asks it of two copies of the same sum type, a full meet each
-   time; the copies are fresh objects, so only their Merkle hashes (TypHash)
-   recognize them, and the answer is remembered by the two hashes. The
-   context is always Ctx.empty, and is_consistent ignores an Unknown's
-   provenance, as the hash does, so the answer depends only on the two
-   hashes. The memo holds answers to this one question, so the question is
-   fixed here rather than passed in. Past 4096 pairs the table is dropped
-   whole and refilled. */
-let consistent_memo: Hashtbl.t((TypHash.t, TypHash.t), bool) =
+/* What a constructor's own type becomes where it is ascribed another: it is the
+   same if it says all that the other does, and what the two say together if
+   not. The value then has the type it was ascribed: `None` of type `Option(?)`
+   at `Option(Int -> Int)` holds functions from there on, which `==` looks at.
+   So the two have to meet for good, also in a part that the constructor does not
+   use: `None` has the labels of its type, as `Some` has. */
+type refinement =
+  | Same
+  | To(Typ.t);
+
+/* The refinement of a constructor's own type [ty_con] by [ty], the type it is
+   ascribed; None if the two, unrolled, do not meet for good: the question the
+   constructor arms of [transition] ask. Every constructor application the
+   evaluator ascribes asks it of two copies of the same sum type, a full meet
+   each time; the copies are fresh objects, so only their Merkle hashes
+   (TypHash) recognize them, and the answer is remembered by the two hashes.
+   The context is always Ctx.empty, and whether types meet, and the meet but
+   for how a `?` in it came about, ignore an Unknown's provenance, as the hash
+   does, so the answer depends only on the two hashes. The memo holds answers
+   to this one question, so the question is fixed here rather than passed in.
+   Past 4096 pairs the table is dropped whole and refilled.
+
+   VALID for good: in the empty context a name means nothing but itself, and
+   embedded types have no aliases in them (StaticsBase.embedded_typ). The type of
+   a refinement has the ids of the first pair, which are temporary ones. */
+let refinement_memo: Hashtbl.t((TypHash.t, TypHash.t), option(refinement)) =
   Hashtbl.Poly.create(~size=64, ());
-let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool => {
-  let compute = () =>
-    switch (Typ.unroll(ty)) {
-    | Some(ty) => unrolled_consistent(ty_con, ty)
-    | None => false
-    };
+let refinement = (ty_con: Typ.t, ty: Typ.t): option(refinement) => {
+  let compute = () => {
+    let* _ = unroll(ty);
+    let* _ = unroll(ty_con);
+    let+ met = meet_for_good(ty_con, ty);
+    Typ.is_more_precise(Ctx.empty, ty_con, ty) ? Same : To(met);
+  };
   switch (TypHash.hash(ty_con), TypHash.hash(ty)) {
   | (Some(ha), Some(hb)) =>
-    let key = (ha, hb);
-    switch (Hashtbl.find(consistent_memo, key)) {
-    | Some(r) => r
-    | None =>
-      let r = compute();
-      if (Hashtbl.length(consistent_memo) > 4096) {
-        Hashtbl.clear(consistent_memo);
-      };
-      Hashtbl.set(consistent_memo, ~key, ~data=r);
-      r;
+    if (Hashtbl.length(refinement_memo) > 4096) {
+      Hashtbl.clear(refinement_memo);
     };
+    Hashtbl.find_or_add(refinement_memo, (ha, hb), ~default=compute);
   | (None, _)
   | (_, None) => compute()
   };
 };
+let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
+  Option.is_some(refinement(ty_con, ty));
+
+/* Whether [d] is a constructor that takes no argument. */
+let is_nullary = (d: DHExp.t): bool =>
+  switch (DHExp.term_of(d)) {
+  | Constructor(_, Some(Some(ty))) =>
+    switch (Option.map(unroll(ty), ~f=Typ.term_of)) {
+    | Some(Arrow(_) | Poly(_)) => false
+    /* Its own type is that of the value. */
+    | _ => true
+    }
+  /* A free one is not known to take none. */
+  | _ => false
+  };
+
+/* A function under a cast that stays on it, with the argument and result type it
+   is cast to: a builtin, a partial application or a constructor, which have no
+   body to put the cast in. The type can be a recursive one that unrolls to a
+   function type, as `F` is in `type F = Int -> F`. */
+let cast_function = (d: DHExp.t): option((DHExp.t, Typ.t, Typ.t)) =>
+  switch (DHExp.term_of(d)) {
+  /* No function: its cast has failed, and stays. */
+  | Asc(d, _) when is_nullary(d) => None
+  | Asc(d, ty) =>
+    switch (Option.map(unroll(ty), ~f=Typ.term_of)) {
+    | Some(Arrow(t1, t2)) => Some((d, t1, t2))
+    /* A cast to a type of any other form is no function's. */
+    | Some(_)
+    | None => None
+    }
+  /* Nothing else is a cast. */
+  | _ => None
+  };
+
+/* What `typfun tp -> e` binds where it is cast to `poly tp' -> ty'`, and the type
+   [e] is cast to there. As in Typ.shared_binders, what matches is element-wise,
+   and binders of which one side does not say the number are the other's. A
+   binder that the `typfun` does not name is the `poly`'s, so that the cast says
+   of its argument what the type says. None if the numbers differ. */
+let binders_for_cast =
+    (tp: TPat.t, tp': TPat.t, ty': Typ.t): option((TPat.t, Typ.t)) => {
+  let (binders, binders') = (TPat.binders_of(tp), TPat.binders_of(tp'));
+  if (List.length(binders) == List.length(binders')) {
+    let names = TPat.tyvars_of(tp);
+    let (_, binders) =
+      List.fold_map(
+        List.zip_exn(binders, binders'),
+        ~init=names @ TPat.tyvars_of(tp'),
+        ~f=(taken, (b, b')) =>
+        switch (TPat.tyvar_of_utpat(b), TPat.tyvar_of_utpat(b')) {
+        | (None, Some(x)) when List.mem(names, x, ~equal=TyVar.equal) =>
+          let x = TyVar.fresh(~taken=List.mem(taken, ~equal=TyVar.equal), x);
+          ([x, ...taken], TPat.rename(x, b'));
+        | (None, Some(_)) => (taken, b')
+        | (Some(_), _)
+        | (None, None) => (taken, b)
+        }
+      );
+    let args =
+      List.map(binders, ~f=b =>
+        switch (TPat.tyvar_of_utpat(b)) {
+        | Some(x) => Var(x) |> Typ.temp
+        | None => Unknown(Internal) |> Typ.temp
+        }
+      );
+    let tp =
+      switch (binders) {
+      | [b] => b
+      | binders => Tuple(binders) |> TPat.fresh
+      };
+    Some((tp, Typ.subst_many(args, binders', ty')));
+  } else if (TPat.binds_any_number(tp)) {
+    Some((tp', ty'));
+  } else if (TPat.binds_any_number(tp')) {
+    Some((tp, ty'));
+  } else {
+    None;
+  };
+};
+
+/* As cast_function, for a constructor that takes types: their binders, and the
+   type that it is cast to under them. */
+let rec cast_constructor = (d: DHExp.t): option((DHExp.t, TPat.t, Typ.t)) =>
+  switch (DHExp.term_of(d)) {
+  | Asc(d, ty) =>
+    let* tp =
+      switch (DHExp.constructor_type(d)) {
+      | Some({ term: Poly(tp, _), _ }) => Some(tp)
+      /* It may be under another cast. */
+      | _ => Option.map(cast_constructor(d), ~f=((_, tp, _)) => tp)
+      };
+    let* ty = unroll(ty);
+    switch (Typ.term_of(ty)) {
+    | Poly(tp', body) =>
+      let+ (tp, body) = binders_for_cast(tp, tp', body);
+      (d, tp, body);
+    /* A cast to a type of any other form has failed, and stays. */
+    | _ => None
+    };
+  /* Nothing else is a cast. */
+  | _ => None
+  };
+
+/* Whether [d] is a constructor or a builtin under casts to types of functions,
+   which stay on it: a value, unlike any other term under a cast. */
+let rec is_cast_callable = (d: DHExp.t): bool =>
+  (Option.is_some(cast_function(d)) || Option.is_some(cast_constructor(d)))
+  && (
+    switch (DHExp.term_of(d)) {
+    | Asc({ term: BuiltinFun(_), _ }, _) => true
+    | Asc(d, _) =>
+      Option.is_some(DHExp.constructor_type(d)) || is_cast_callable(d)
+    /* Nothing else is a cast. */
+    | _ => false
+    }
+  );
 
 /* The values that a value is made of, or None for a term that is no value yet,
    such as a call or a hole */
@@ -93,10 +236,9 @@ let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
   | Ap(_, { term: Constructor(name, _), _ }, d) =>
     String.is_prefix(name, ~prefix="$") ? None : Some([d])
   | Closure(_, d) => parts_of_value(d)
-  /* A function may have its own type with it, as a partial application has. Any
-     other cast has failed. */
-  | Asc(d, { term: Arrow(_), _ }) when is_function(d) => Some([])
-  | Asc(_)
+  /* A function may have its own type with it, as a constructor and a partial
+     application have. Any other cast has failed. */
+  | Asc(_) => is_function(d) ? Some([]) : None
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -132,6 +274,10 @@ let rec parts_of_value = (d: DHExp.t): option(list(DHExp.t)) =>
 and is_function = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
   | Closure(_, d) => is_function(d)
+  | Asc(fn, _) =>
+    is_cast_callable(d)
+    || Option.is_some(cast_function(d))
+    && is_function(fn)
   | Fun(_)
   | BuiltinFun(_)
   | DeferredAp(_)
@@ -173,10 +319,27 @@ and is_function = (d: DHExp.t): bool =>
   | UnOp(_)
   | BinOp(_)
   | Match(_)
-  | Asc(_)
   | TupleExtension(_)
   | Module(_)
   | ModuleExp(_) => false
+  };
+
+/* Whether [ty] is a recursive type, or a recursive family at its arguments. */
+let is_recursive = (ty: Typ.t): bool =>
+  Typ.weak_head_normalize(Ctx.empty, ty)
+  |> Typ.recursive_head
+  |> Option.is_some;
+
+/* Whether a cast of the constructor [d], which takes an argument or a type, to
+   [ty] says nothing that it does not: it is then neither shown nor kept beside
+   the one to its own type. */
+let says_nothing_new = (d: DHExp.t, ty: Typ.t): bool =>
+  switch (DHExp.constructor_type(d)) {
+  | Some({ term: Arrow(_) | Poly(_), _ } as own) =>
+    Option.is_some(meet_for_good(own, ty))
+    && Typ.is_more_precise(Ctx.empty, own, ty)
+  | Some(_)
+  | None => false
   };
 
 /* Whether a value cast to a tuple type of one labeled entry, `field`, is that
@@ -222,7 +385,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
   switch (DHExp.term_of(d)) {
   | Asc(e, t) =>
     /* A self-loop ascribes nothing, so the ascription is stuck. */
-    let* t_unrolled = Typ.unroll(t);
+    let* t_unrolled = unroll(t);
     switch (DHExp.term_of(e), Typ.term_of(t_unrolled)) {
     /* At the type as written, as in statics: a recursive type that unrolls to
        such a tuple would lift without end. The tuple is new, and the value
@@ -238,15 +401,13 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         |> DHExp.fresh,
       )
     // This is only necessary because sometimes we add two ascriptions and aren't marking it as a non-value
+    | (Asc(e', _), _) when says_nothing_new(e', t) => Some(e)
     | (Asc(e', t'), _) =>
-      let* t'_unrolled = Typ.unroll(t');
+      let* _ = unroll(t');
       /* The inner one may be stuck on a label hole, and the outer one must not
          undo that. The types meet as they are written, as two recursive ones
-         meet at a recursive one. Two that are the same are one, also with a
-         label hole. */
-      let* met =
-        Typ.fast_equal(t, t')
-          ? Some(t) : Typ.meet(~labels_known=true, Ctx.empty, t, t');
+         meet at a recursive one. */
+      let* met = meet_for_good(t, t');
       /* Nor may it undo that no value is lifted at a recursive type (below).
          At what the two meet at, one would be, so the inner one goes first:
          the outer one is for the tuple it gives, or waits as long as it is
@@ -255,7 +416,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         Option.is_some(
           LabeledTupleStaticsHelpers.sole_labeled_field(Ctx.empty, ty),
         );
-      !phys_equal(t'_unrolled, t') && is_lifted_at(met)
+      is_recursive(t') && is_lifted_at(met)
         ? transition(~recursive, e)
           |> Option.map(~f=e => recur(Asc(e, t) |> DHExp.fresh))
         : Some(
@@ -277,14 +438,24 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       transition(~recursive, Asc(d, t) |> DHExp.fresh)
       |> Option.map(~f=d => Closure(ce, d) |> DHExp.fresh)
     | (Fun(p, body, closure_ty, name), Arrow(t1, t2)) =>
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          IdTagged.FreshGrammar.(
-            Exp.(fn(Pat.(asc(p, t1)), asc(body, t2), closure_ty, name))
+      if (Typ.is_unknown(t1) && Typ.is_unknown(t2)) {
+        Some(e);
+      } else {
+        let p =
+          Typ.is_unknown(t1) ? p : IdTagged.FreshGrammar.Pat.asc(p, t1);
+        let body =
+          Typ.is_unknown(t2)
+            ? body : IdTagged.FreshGrammar.Exp.asc(body, t2);
+        Some(
+          IdTagged.fast_copy(
+            DHExp.rep_id(e),
+            IdTagged.FreshGrammar.Exp.fn(p, body, closure_ty, name),
           ),
-        ),
-      )
+        );
+      }
+    | (BuiltinFun(_) | DeferredAp(_), Arrow(t1, t2))
+        when Typ.is_unknown(t1) && Typ.is_unknown(t2) =>
+      Some(e)
     | (Tuple(es), Prod(tys)) when List.length(es) == List.length(tys) =>
       /* Labels that do not fit leave the ascription stuck, as a size mismatch
          does. So does a label not known yet: filling it in could make them
@@ -366,21 +537,19 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
             ),
           );
     | (TypFun(tp, body, name), Poly(tp', t')) =>
-      let new_ty: Typ.t =
-        switch (TPat.tyvar_of_utpat(tp)) {
-        | Some(tyvar) => Var(tyvar) |> Typ.temp
-        | None => Unknown(Internal) |> Typ.temp
-        };
-      Some(
-        IdTagged.fast_copy(
-          DHExp.rep_id(e),
-          TypFun(
-            tp,
-            recur(Asc(body, Typ.subst(new_ty, tp', t')) |> DHExp.fresh),
-            name,
-          )
-          |> DHExp.fresh,
-        ),
+      /* Push the ascription into the body, with the `poly`'s binders renamed
+         to the `typfun`'s. The ascription stays in the body, even in a recursive
+         push, as in a function's body: until the `typfun` is applied its type
+         has variables, which in the empty context fit anything, and judged now
+         it would be dropped.
+
+         Arities that differ are a type error, and the ascription is stuck, as on
+         a tuple of another size: to drop it would leave a value of another
+         type. */
+      let+ (tp, body_ty) = binders_for_cast(tp, tp', t');
+      IdTagged.fast_copy(
+        DHExp.rep_id(e),
+        TypFun(tp, Asc(body, body_ty) |> DHExp.fresh, name) |> DHExp.fresh,
       );
     | (If(cond, e1, e2), _) =>
       Some(
@@ -410,7 +579,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       )
     | (
         Ap(
-          Forward,
+          dir,
           {
             term: Constructor(c, Some(Some({ term: Arrow(_, sumt), _ }))),
             _,
@@ -420,24 +589,55 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         Sum(m),
       )
         when consistent_by_hash(sumt, t) =>
-      let entry = ConstructorMap.get_entry(c, m);
-      switch (entry) {
+      let refined =
+        switch (refinement(sumt, t)) {
+        | Some(To(ty)) =>
+          let+ m = Typ.get_sum_constructors(Ctx.empty, ty);
+          (ty, m);
+        | Some(Same)
+        | None => None
+        };
+      let m = Option.value_map(refined, ~default=m, ~f=snd);
+      switch (ConstructorMap.get_entry(c, m)) {
       | Some(Some(t')) =>
         let payload' = recur(Asc(payload, t') |> DHExp.fresh);
-        phys_equal(payload', payload)
+        let con' =
+          switch (refined) {
+          | None => con
+          | Some((ty, _)) =>
+            let (_, rewrap) = DHExp.unwrap(con);
+            Constructor(c, Some(Some(Arrow(t', ty) |> Typ.temp))) |> rewrap;
+          };
+        phys_equal(payload', payload) && phys_equal(con', con)
           ? Some(e)
           : Some(
               IdTagged.fast_copy(
                 DHExp.rep_id(e),
-                Ap(Forward, con, payload') |> DHExp.fresh,
+                Ap(dir, con', payload') |> DHExp.fresh,
               ),
             );
-      | Some(None)
+      | Some(None) => None
+      /* One of those that a hole in the sum stands for: the type says nothing of
+         its argument. */
+      | None when ConstructorMap.has_bad_entry(m) => Some(e)
       | None => None
       };
-    | (Constructor(_, Some(Some(ty_con))), _)
-        when consistent_by_hash(ty_con, t) =>
-      Some(e)
+    | (Constructor(c, Some(Some(ty_con))), _) =>
+      switch (Option.map(unroll(ty_con), ~f=Typ.term_of)) {
+      /* The cast stays, and looks at the argument (cast_function), which the
+         constructor does not. It is the constructor's own, or says more. */
+      | Some(Arrow(_) | Poly(_)) => None
+      /* A constructor without an argument is a value of the sum: it has what the
+         two types say from here on. */
+      | _ =>
+        let+ refinement = refinement(ty_con, t);
+        switch (refinement) {
+        | Same => e
+        | To(ty) =>
+          let (_, rewrap) = DHExp.unwrap(e);
+          Constructor(c, Some(Some(ty))) |> rewrap;
+        };
+      }
     | (ProofObject(e1), ProofOf(e2)) when Exp.fast_equal(e1, e2) =>
       Some(
         IdTagged.fast_copy(DHExp.rep_id(e), ProofObject(e1) |> DHExp.fresh),
