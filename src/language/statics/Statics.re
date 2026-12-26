@@ -507,23 +507,31 @@ let assemble = (pass, rest) => {
 let expected = (source: source) =>
   Option.map(source.expectation, ~f=e => e.ty);
 
-let source_equal = (a: source, b: source) =>
-  DefinitionInputs.identical(a.syntax, b.syntax)
-  && Option.equal(phys_equal, a.user_pat, b.user_pat)
-  && phys_equal(a.expectation, b.expectation)
-  && Bool.equal(a.ana_written, b.ana_written)
-  && Bool.equal(a.is_in_filter, b.is_in_filter)
-  || Poly.equal(a, b)
+/* Each part by itself: a signature gives a new expectation on every walk, and
+   that must not have the definition under it compared node by node. */
+let source_equal = (a: source, b: source) => {
+  let same_expectation =
+      (a: ModuleHelpers.pat_expectation, b: ModuleHelpers.pat_expectation) =>
+    List.equal(String.equal, a.names, b.names)
+    && FloatLitBits.same_type(a.ty, b.ty);
   /* Structural equality alone equates 0. and -0. */
-  && {
-    let bits = s =>
-      FloatLitBits.of_key(
-        ~ana=Option.value(expected(s), ~default=syn),
-        ~ctx=Ctx.empty,
-        DefinitionInputs.key_term(s.syntax),
-      );
-    Poly.equal(bits(a), bits(b));
-  };
+  let bits = s =>
+    FloatLitBits.of_key(
+      ~ana=syn,
+      ~ctx=Ctx.empty,
+      DefinitionInputs.key_term(s.syntax),
+    );
+  Bool.equal(a.ana_written, b.ana_written)
+  && Bool.equal(a.is_in_filter, b.is_in_filter)
+  && Option.equal(same_expectation, a.expectation, b.expectation)
+  && (
+    DefinitionInputs.identical(a.syntax, b.syntax)
+    && Option.equal(phys_equal, a.user_pat, b.user_pat)
+    || Poly.equal(a.syntax, b.syntax)
+    && Poly.equal(a.user_pat, b.user_pat)
+    && Poly.equal(bits(a), bits(b))
+  );
+};
 
 type reuse =
   | Fresh
