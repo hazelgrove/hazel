@@ -19,19 +19,29 @@ open Web;
  * the file SPLICE_OUT. SPLICE_SESSION='((0 ((Click 0 0 1) (Key y))))' plays the
  * sessions given, by a program's number and steps, and prints each state.
  *
- * Ported from core2 for tables and plain programs only. Set aside for phase
- * 2, with livelits: the programs "livelit", "livelit in a livelit",
- * "livelit's list", "livelit in a table", "table in a livelit", "livelit,
- * syntax shown" and "plain livelit" (the livelits ^two and ^many, with
- * new_splice, do and Macro); the step Eye, which toggles a livelit's
- * syntax; the read-only law for a livelit's shown model; and the faults "a
- * letter in a livelit's splice puts no hole after its name", "Down leaves a
- * cell in which a livelit shows its syntax" and "a shown syntax is read with
- * a stray token in the program". Up and Down here leave a cell for the
- * projector's edge and go on in the frame around it, not to the next cell,
- * so the faults about them check the laws only. */
+ * Ported from core2, with its livelits written as Part 3 defines them,
+ * commands with continuations (no do, no Macro). Set aside: the program
+ * "livelit, syntax shown", the step Eye, which toggles a livelit's syntax,
+ * and the read-only law for a livelit's shown model, as this branch shows
+ * no livelit's syntax; and the faults "Down leaves a cell in which a livelit
+ * shows its syntax" and "a shown syntax is read with a stray token in the
+ * program". Up and Down here leave a cell for the projector's edge and go on
+ * in the frame around it, not to the next cell, so the faults about them
+ * check the laws only. */
 
 /* PROGRAMS */
+
+/* A livelit with two splices (Test_UserLivelits.two), and one with a list
+   of them. */
+let two = Test_UserLivelits.two;
+let many = (body: string): string =>
+  "let ^many = { type Model = (refs=[SpliceRef], n=Int); type Action = Int; type Expansion = Int; "
+  ++ "let init = NewSplice(((IntT, Some(\"1\")), fun a -> Pure((refs=[a], n=1)))); "
+  ++ "let update = fun m -> fun a -> Pure(m); "
+  ++ "let view = fun m -> Pure(Text(\"n\")); "
+  ++ "let expand = fun m -> 1 "
+  ++ "} in\n"
+  ++ body;
 
 let programs = [|
   ("table", "let x = 1 in\n^^table([(a=x, b=2), (a=3, b=4)])"),
@@ -44,9 +54,33 @@ let programs = [|
     "two tables",
     "let x = 1 in\n(^^table([(a=x, b=2)]), ^^table([(a=3, b=4)]))",
   ),
+  ("livelit", two("let x = 1 in\n^^livelit(^two((lo=(x), hi=(2)))) + x")),
+  (
+    "livelit in a livelit",
+    two(
+      "let x = 1 in\n^^livelit(^two((lo=(0), hi=(^^livelit(^two((lo=(x), hi=(2))))))))",
+    ),
+  ),
+  (
+    "livelit's list",
+    many("let x = 1 in\n^^livelit(^many((refs=[(x), (2), (3)], n=1)))"),
+  ),
+  (
+    "livelit in a table",
+    two(
+      "let x = 1 in\n^^table([(a=^^livelit(^two((lo=(x), hi=(2)))), b=3)])",
+    ),
+  ),
+  (
+    "table in a livelit",
+    two(
+      "let x = 1 in\n^^livelit(^two((lo=(^^table([(a=x, b=2)])), hi=(2))))",
+    ),
+  ),
   /* no splice: what fails here too is not the splices' */
   ("plain", "let x = 1 in\n[(a=x, b=2), (a=3, b=4)]"),
   ("plain in code", "let t = [(a=1, b=2)] in\nt"),
+  ("plain livelit", two("let x = 1 in\nx")),
   ("plain braces", "let y = {let z = 5} in\nlet x = 1 in\nx"),
   ("a fold", "let t = ^^fold([(a=1, b=2)]) in\nt"),
   ("a fold in a body", "let t = 1 in\n^^fold(t) + 2"),
@@ -1064,6 +1098,12 @@ let session_case = (name, program, steps, expected: option(string)) =>
   );
 
 let faults = [
+  session_case(
+    "a letter in a livelit's splice puts no hole after its name",
+    "livelit",
+    [Click(0, 0, 1), Key("y")],
+    Some("^^livelit(^two((lo=(⟨xy⟩), hi=(⟨2⟩)))) + x"),
+  ),
   session_case(
     "Up with a selection leaves it in its cell",
     "table",
