@@ -51,9 +51,7 @@ let is_normal_form = (any: Any.t): bool => {
   let apart = Any.written_apart(any);
   let equal = Printed.equal.any;
   let form = Printed.form(any);
-  equal(any, apart)
-  && equal(any, form)
-  && equal(form, Printed.form(apart));
+  equal(any, apart) && equal(any, form) && equal(form, Printed.form(apart));
 };
 
 /* [e] with each type variable, at a binder or a use, one of
@@ -245,7 +243,6 @@ module Law = {
          hole_tokens(a),
          hole_tokens(b),
        );
-
 
   /* Programs as lists of tokens, in a few names, with much that is malformed:
      an operator no sort has, an operator or a keyword of another sort, two
@@ -608,7 +605,10 @@ module Law = {
           let (a, b) = programs(case);
           /* A program and its own print read back are such a pair too. */
           let printed = read_back(a);
-          Bool.equal(Printed.equal.exp(a, b), same_reading(printed, read_back(b)))
+          Bool.equal(
+            Printed.equal.exp(a, b),
+            same_reading(printed, read_back(b)),
+          )
           && Bool.equal(
                Printed.equal.exp(a, printed),
                same_reading(printed, read_back(printed)),
@@ -1327,7 +1327,9 @@ let tests = (
         );
       },
     ),
-  ] @ print_reads_back_test @ [
+  ]
+  @ print_reads_back_test
+  @ [
     Law.test(`Quick, ~sizes=[1, 2, 3], 6),
     Law.test(`Slow, ~sizes=[1, 2, 3, 4, 4, 8], 500),
     ...normal_form_tests,

@@ -263,8 +263,7 @@ let edited_config = (): CM.Model.persistent => {
   /* Import and export work on persistent data. Only the full run also
      opens both editors, including the large default Colors slide. */
   QuickAndSlow.is_quick_run
-    ? stored
-    : CM.Model.persist(CM.Model.unpersist(~settings, stored));
+    ? stored : CM.Model.persist(CM.Model.unpersist(~settings, stored));
 };
 
 let configuration_round_trips = () => {

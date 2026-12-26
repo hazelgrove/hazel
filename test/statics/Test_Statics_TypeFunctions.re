@@ -485,10 +485,14 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
         ];
         /* Pair the unnamed binder with a name from the annotation
            and one outside it. The full run tries every pair of names. */
-        let binders = QuickAndSlow.is_quick_run ? ["a", "c", "?"] : ["a", "b", "c", "?"];
+        let binders =
+          QuickAndSlow.is_quick_run ? ["a", "c", "?"] : ["a", "b", "c", "?"];
         List.iter(expected, ~f=((defs, ty)) =>
           List.iter(List.cartesian_product(binders, binders), ~f=((x, y)) =>
-            if (String.equal(x, "?") || String.equal(y, "?") || (!QuickAndSlow.is_quick_run && !String.equal(x, y))) {
+            if (String.equal(x, "?")
+                || String.equal(y, "?")
+                || !QuickAndSlow.is_quick_run
+                && !String.equal(x, y)) {
               no_errors(
                 "typfun " ++ x ++ ", " ++ y ++ " as " ++ defs ++ ty,
                 Printf.sprintf(

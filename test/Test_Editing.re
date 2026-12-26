@@ -46,22 +46,22 @@ let statics_of =
 let perform_from = (~settings, z: Zipper.t) => {
   let statics = statics_of(~settings, z);
   let syntax = CachedSyntax.init(z);
-  a => Perform.go(
-    ~settings,
-    ~statics,
-    ~syntax,
-    a,
-    {
-      zipper: z,
-      col_target: None,
-    },
-    ~root=Exp,
-  );
-
+  a =>
+    Perform.go(
+      ~settings,
+      ~statics,
+      ~syntax,
+      a,
+      {
+        zipper: z,
+        col_target: None,
+      },
+      ~root=Exp,
+    );
 };
 
 let perform_one = (~settings=default_settings, a: Action.t, z: Zipper.t) =>
-  perform_from(~settings, z)(a);
+  perform_from(~settings, z, a);
 
 let perform =
     (~settings=default_settings, zip: Zipper.t, actions: list(Action.t))
@@ -5343,15 +5343,15 @@ let boundary_merges_char_selection = () => {
 let paste_over_selection_tests =
   [
     test_case(
-      "Crop Plotter: select all, copy, paste keeps the stub",
-      `Quick,
-      () => select_all_copy_paste(AtOnce.zipper(set_col ++ "\n  ¿\nin setCol")),
+      "Crop Plotter: select all, copy, paste keeps the stub", `Quick, () =>
+      select_all_copy_paste(AtOnce.zipper(set_col ++ "\n  ¿\nin setCol"))
     ),
     /* Building the entire lesson and checking it on each edit takes a second. */
     test_case(
-      "Crop Plotter: select all, copy, paste keeps the program",
-      `Slow,
-      () => select_all_copy_paste(OneLessonPage.lesson("Probes / Task - Crop Plotter").your_impl),
+      "Crop Plotter: select all, copy, paste keeps the program", `Slow, () =>
+      select_all_copy_paste(
+        OneLessonPage.lesson("Probes / Task - Crop Plotter").your_impl,
+      )
     ),
     test_case(
       "boundary_merges treats a char selection as a merge",

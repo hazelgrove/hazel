@@ -341,18 +341,18 @@ let tests = (
       ~quick=200,
       "Every value of an arm marked redundant has an earlier arm",
       ((ty, arms)) => {
-      let inhabitants = lazy(values(ty));
-      List.for_all(
-        check((ty, arms)).redundant_rows,
-        ~f=idx => {
-          let earlier = List.take(arms, idx);
-          let arm = List.nth_exn(arms, idx);
-          List.for_all(Lazy.force(inhabitants), ~f=v =>
-            !matches(arm, v) || covered(earlier, v)
-          );
-        },
-      );
-      }
+        let inhabitants = lazy(values(ty));
+        List.for_all(
+          check((ty, arms)).redundant_rows,
+          ~f=idx => {
+            let earlier = List.take(arms, idx);
+            let arm = List.nth_exn(arms, idx);
+            List.for_all(Lazy.force(inhabitants), ~f=v =>
+              !matches(arm, v) || covered(earlier, v)
+            );
+          },
+        );
+      },
     ),
     law(
       "An arm that repeats an earlier one is marked redundant", ((ty, arms)) => {

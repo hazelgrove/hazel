@@ -22,15 +22,15 @@ let settings = CoreSettings.on;
 
 let apply_from = (z: Zipper.t) => {
   let perform = lazy(Test_Editing.perform_from(~settings, z));
-  a => switch (Lazy.force(perform)(a)) {
-  | Ok(z) => z
-  | Error(_) => z
-  | exception _ => z
-  };
-
+  a =>
+    switch (Lazy.force(perform, a)) {
+    | Ok(z) => z
+    | Error(_) => z
+    | exception _ => z
+    };
 };
 
-let apply = (z, a) => apply_from(z)(a);
+let apply = (z, a) => apply_from(z, a);
 
 /* Character alphabet: enough to glom keywords (let/in/fun/case/end),
    operators (incl. unknown-op fodder), delimiters, holes, literals.

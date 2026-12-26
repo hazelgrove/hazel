@@ -1382,9 +1382,11 @@ let tests = (
     yielding_streaming_current_id_invalid_race_test,
     QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
     qcheck_stepper_confluence_disabled,
-  ] @ qcheck_recursion_evaluator_stepper_test @ [
-    QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
-  ] @ qcheck_cast_to_alias_test @ [
+  ]
+  @ qcheck_recursion_evaluator_stepper_test
+  @ [QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test)]
+  @ qcheck_cast_to_alias_test
+  @ [
     pattern_equivalence_free_variable_test,
     pattern_equivalence_ill_kinded_test,
     pattern_equivalence_projection_test,

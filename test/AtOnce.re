@@ -16,8 +16,7 @@ let zipper = (text: string): Zipper.t =>
       text,
     )
   ) {
-  | Ok({ segment, _ }) =>
-    Zipper.unzip(segment)
+  | Ok({ segment, _ }) => Zipper.unzip(segment)
   | Error(_) =>
     switch (Parser.to_segment(text, ~root=Exp)) {
     | Some(segment) => Zipper.unzip(segment)

@@ -73,20 +73,18 @@ let remold_tests =
 let concave = Nib.Shape.(concave(), concave());
 
 let label_segments = [
-          lazy(repeat(() => [tile(["."]), tile(["a"])])),
-          lazy(
-            repeat(() =>
-              [tile(["a"]), tile(["="]), tile(["b"]), tile([","])]
-            )
-            |> List.take(_, n)
-          ),
-          lazy([
-            Piece.mk_tile(
-              Form.classify_label(Exp, ["(", ")"]),
-              [Lazy.force(words)],
-            ),
-          ]),
-          lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
+  lazy(repeat(() => [tile(["."]), tile(["a"])])),
+  lazy(
+    repeat(() => [tile(["a"]), tile(["="]), tile(["b"]), tile([","])])
+    |> List.take(_, n)
+  ),
+  lazy([
+    Piece.mk_tile(
+      Form.classify_label(Exp, ["(", ")"]),
+      [Lazy.force(words)],
+    ),
+  ]),
+  lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
 ];
 
 let tests = (

@@ -520,7 +520,10 @@ m.two@<Int>(4)|},
             ~on_state=(exp, _) => check_all(exp),
             /* Two equal siblings, each with a pause directly around it.
                Every state costs two tree walks per subexpression. */
-            pause_fac_program(QuickAndSlow.is_quick_run ? "fac(1) + fac(1)" : "fac(3) + fac(3)"),
+            pause_fac_program(
+              QuickAndSlow.is_quick_run
+                ? "fac(1) + fac(1)" : "fac(3) + fac(3)",
+            ),
           );
         ();
       },

@@ -89,11 +89,15 @@ let tests = (
         let words = List.filter(FormId.delims, ~f=Token.is_unqualified_var);
         /* Each word is typed in four positions. Always include a word
            that needs quotes and one that is bare only in label position. */
-        let words = QuickAndSlow.is_quick_run
-          ? List.filteri(words, ~f=(i, w) =>
-              i mod 4 == 0 || String.equal(w, "in") || String.equal(w, "val")
-            )
-          : words;
+        let words =
+          QuickAndSlow.is_quick_run
+            ? List.filteri(words, ~f=(i, w) =>
+                i
+                mod 4 == 0
+                || String.equal(w, "in")
+                || String.equal(w, "val")
+              )
+            : words;
         check(
           list(string),
           "form words whose printed label does not read back",

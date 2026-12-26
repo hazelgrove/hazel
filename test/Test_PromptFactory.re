@@ -237,7 +237,7 @@ let assert_parses_clean = (prog: string): unit => {
 };
 
 /* Language snippets documented across the prompt files. */
-let doc_examples_clean = read => () =>
+let doc_examples_clean = (read, ()) =>
   List.iter(
     ~f=prog => assert_clean(~read, prog),
     [

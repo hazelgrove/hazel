@@ -71,15 +71,22 @@ let nested = (~depth, level): Exp.t => {
             | Let({ term: Var("inner"), _ }, _, _) =>
               places := places^ + 1;
               held;
-            | Var(x) => {...e, term: Var(rename(x))}
+            | Var(x) => {
+                ...e,
+                term: Var(rename(x)),
+              }
             /* Any other expression may have it inside. */
             | _ => continue(e)
             },
-        ~f_pat=(continue, p) =>
-          switch (p.term) {
-          | Var(x) => {...p, term: Var(rename(x))}
-          | _ => continue(p)
-          },
+        ~f_pat=
+          (continue, p) =>
+            switch (p.term) {
+            | Var(x) => {
+                ...p,
+                term: Var(rename(x)),
+              }
+            | _ => continue(p)
+            },
         Language.Exp.replace_all_ids(template),
       );
     Alcotest.(check(int, "places for the inner let", 1, places^));

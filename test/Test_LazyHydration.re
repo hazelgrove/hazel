@@ -31,14 +31,26 @@ let tests = (
            but unpersist short programs instead of two entire lessons. */
         let prefix = QuickAndSlow.is_quick_run ? "hydration" : "doc";
         if (QuickAndSlow.is_quick_run) {
-          List.iter([0, 5], ~f=i => {
-            let editor = CellEditor.Model.from_persistent_zipper(
-              ~root=Exp,
-              Haz3lcore.PersistentZipper.of_slide_text("let a = 1 in a + 2 + 3"),
-            );
-            ScratchMode.Persist.save_slide_kind(prefix, List.nth_exn(names, i),
-              CodePersist({editor: Some(editor), agent: Agent.Persistent.persist(Agent.Utils.init())}));
-          });
+          List.iter(
+            [0, 5],
+            ~f=i => {
+              let editor =
+                CellEditor.Model.from_persistent_zipper(
+                  ~root=Exp,
+                  Haz3lcore.PersistentZipper.of_slide_text(
+                    "let a = 1 in a + 2 + 3",
+                  ),
+                );
+              ScratchMode.Persist.save_slide_kind(
+                prefix,
+                List.nth_exn(names, i),
+                CodePersist({
+                  editor: Some(editor),
+                  agent: Agent.Persistent.persist(Agent.Utils.init()),
+                }),
+              );
+            },
+          );
         };
         let m =
           ScratchMode.Persist.load_all(

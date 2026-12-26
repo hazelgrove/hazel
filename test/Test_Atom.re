@@ -140,25 +140,38 @@ let tests = (
         Atom.to_literal(Float(5e-324)),
       )
     ),
-    test_case("Float equality at signed zero and rounding boundaries", `Quick, () =>
+    test_case(
+      "Float equality at signed zero and rounding boundaries", `Quick, () =>
       List.iter(
-        [(0.0, -0.0), (0.000017, 0.0000172), (0.1 +. 0.2, 0.3)],
-        ~f=((x, y)) => check_float(x, [y]),
+        [(0.0, (-0.0)), (0.000017, 0.0000172), (0.1 +. 0.2, 0.3)],
+        ~f=((x, y)) =>
+        check_float(x, [y])
       )
     ),
-  ] @ QuickAndSlow.law(
-        ~quick=500,
-        ~count=1000,
-        "Floats are equal exactly when they print alike",
-        QCheck.quad(any_float, short_digits, short_digits, exponent),
-        ((a, j, k, e)) => {
-          check_float(a, [a, Stdlib.Float.succ(a), Stdlib.Float.pred(a), Float.neg(a)]);
-          let sum = decimal(j, e) +. decimal(k, e);
-          /* The sum read back and the same sum added in decimals. */
-          check_float(sum, [float_of_string(Atom.to_literal(Float(sum))), decimal(j + k, e)]);
-          true;
-        },
-      ) @ [
+  ]
+  @ QuickAndSlow.law(
+      ~quick=500,
+      ~count=1000,
+      "Floats are equal exactly when they print alike",
+      QCheck.quad(any_float, short_digits, short_digits, exponent),
+      ((a, j, k, e)) => {
+        check_float(
+          a,
+          [a, Stdlib.Float.succ(a), Stdlib.Float.pred(a), Float.neg(a)],
+        );
+        let sum = decimal(j, e) +. decimal(k, e);
+        /* The sum read back and the same sum added in decimals. */
+        check_float(
+          sum,
+          [
+            float_of_string(Atom.to_literal(Float(sum))),
+            decimal(j + k, e),
+          ],
+        );
+        true;
+      },
+    )
+  @ [
     test_case(
       "conversions_from: Int has one entry per other class",
       `Quick,

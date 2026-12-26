@@ -49,26 +49,27 @@ let not_collapsing = (z: Zipper.t) => {
   let text = z => EditingPrelude.print_seg(Zipper.unselect_and_zip(z));
   let model = model_of(z);
   let before = text(z);
-  key => switch (CodeEditable.View.dispatch_key(model, key)) {
-  | Action(Perform(Move(_)) as move) =>
-    let settings = Settings.Model.init;
-    let moved =
-      CodeEditable.Update.update(~settings, move, model).model.editor.state.
-        zipper;
-    if (!Selection.is_empty(moved.selection)) {
-      Some("keeps the selection");
-    } else if (!String.equal(text(moved), before)) {
-      Some("changes the text to " ++ text(moved));
-    } else {
-      None;
+  key =>
+    switch (CodeEditable.View.dispatch_key(model, key)) {
+    | Action(Perform(Move(_)) as move) =>
+      let settings = Settings.Model.init;
+      let moved =
+        CodeEditable.Update.update(~settings, move, model).model.editor.state.
+          zipper;
+      if (!Selection.is_empty(moved.selection)) {
+        Some("keeps the selection");
+      } else if (!String.equal(text(moved), before)) {
+        Some("changes the text to " ++ text(moved));
+      } else {
+        None;
+      };
+    | Action(action) => Some("does " ++ CodeEditable.Update.show(action))
+    | Escape(_) => Some("leaves the editor")
+    | Copy
+    | Cut
+    | Paste
+    | Ignore => Some("is no move")
     };
-  | Action(action) => Some("does " ++ CodeEditable.Update.show(action))
-  | Escape(_) => Some("leaves the editor")
-  | Copy
-  | Cut
-  | Paste
-  | Ignore => Some("is no move")
-  };
 };
 
 let check_collapses = (label: string, z: Zipper.t, key: Util.Key.t) => {
@@ -77,7 +78,7 @@ let check_collapses = (label: string, z: Zipper.t, key: Util.Key.t) => {
     option(string),
     label ++ ", " ++ Util.Key.show(key),
     None,
-    not_collapsing(z)(key),
+    not_collapsing(z, key),
   );
 };
 

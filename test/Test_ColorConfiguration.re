@@ -608,9 +608,9 @@ let render_theme_css = light => {
 let theme_css_is_current = () => {
   let path = theme_css_path();
   let update = Option.is_some(Stdlib.Sys.getenv_opt("UPDATE_CSS_DEFAULTS"));
-  let light = QuickAndSlow.is_quick_run && !update
-    ? golden_light()
-    : scheme_vars(List.hd_exn(schemes));
+  let light =
+    QuickAndSlow.is_quick_run && !update
+      ? golden_light() : scheme_vars(List.hd_exn(schemes));
   let wanted = render_theme_css(light);
   if (update) {
     let path = to_rewrite(~rel=theme_css_rel, path);

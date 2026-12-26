@@ -292,10 +292,11 @@ end|},
   end|},
   ),
   /* Typing the whole recursive function checks it after every character. */
-  slow(test_indent(
-    ~name="Case rules in the definition of length",
-    ~init=
-      {|let length : [Int] -> Int =
+  slow(
+    test_indent(
+      ~name="Case rules in the definition of length",
+      ~init=
+        {|let length : [Int] -> Int =
 fun xs ->
 case xs
 | [] => 0
@@ -303,8 +304,8 @@ case xs
 1 + length(tl)
 end
 in 1|},
-    ~goal=
-      {|let length : [Int] -> Int =
+      ~goal=
+        {|let length : [Int] -> Int =
   fun xs ->
     case xs
     | [] => 0
@@ -312,7 +313,8 @@ in 1|},
       1 + length(tl)
     end
 in 1|},
-  )),
+    ),
+  ),
   /* Slow: it types 284 characters, each keystroke rebuilding the term and
      statics of the whole program with three cases open */
   slow @@

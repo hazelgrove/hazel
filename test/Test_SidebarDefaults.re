@@ -117,10 +117,18 @@ let with_clean_tutorial_state = f => {
    also exercises the built-in slides. */
 let small_config = () =>
   if (QuickAndSlow.is_quick_run) {
-    let slides = List.map(ConfigurationMode.Model.all_of_config_type, ~f=kind => (
-      ConfigurationMode.Model.persistence_key(kind),
-      Some(CellEditor.Model.from_persistent_zipper(~root=Exp, Haz3lcore.PersistentZipper.of_slide_text("1"))),
-    ));
+    let slides =
+      List.map(ConfigurationMode.Model.all_of_config_type, ~f=kind =>
+        (
+          ConfigurationMode.Model.persistence_key(kind),
+          Some(
+            CellEditor.Model.from_persistent_zipper(
+              ~root=Exp,
+              Haz3lcore.PersistentZipper.of_slide_text("1"),
+            ),
+          ),
+        )
+      );
     ConfigurationMode.StoreConfig.save((0, slides));
   };
 
@@ -155,7 +163,9 @@ let fresh_visit_by_mode = () =>
       ),
       ~f=mode => {
         HazelDB.kv_clear();
-        if (EditorMode.equal(mode, Config)) {small_config();};
+        if (EditorMode.equal(mode, Config)) {
+          small_config();
+        };
         Editors.StoreMode.save(mode);
         check_page(
           "fresh visit starting in " ++ EditorMode.show(mode),
