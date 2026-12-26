@@ -424,13 +424,14 @@ let put_back = (z, cuts) => {
 /* Keep settled pieces in reverse order. Outer pieces stay aside until
    the end. Inner cuts last as long as their opener is unchanged. Restore
    newest first so each offset refers to the zipper that made the cut. */
-let read = (~name, ~min_segment_size, ~root, z, str) => {
+let read = (~name, ~min_segment_size, ~max_uncut=Int.max_value, ~root, z, str) => {
   /* A CRLF pair is one character here, and read as a linebreak. */
   let is_blank = c =>
     List.mem([Token.space, Token.linebreak, "\r\n"], c, ~equal=String.equal);
   let rec go = (settled, cuts, chars, z: Zipper.t, cs) =>
     switch (cs) {
     | [] => Some((settled, put_back(z, cuts)))
+    | [_, ..._] when chars >= max_uncut => None
     | [_, ..._] =>
       switch (type_keys(~name, ~root, z, cs)) {
       | None when !List.is_empty(cuts) =>
@@ -504,24 +505,35 @@ let to_zipper =
 };
 
 let read_in_pieces =
-    (~min_segment_size=100, str: string, ~root)
+    (~min_segment_size=100, ~max_uncut=?, str: string, ~root)
     : option((list(Segment.t), Refractors.t)) => {
   let+ (settled, z) =
-    read(~name="to_segment", ~min_segment_size, ~root, Zipper.init(), str);
+    read(
+      ~name="to_segment",
+      ~min_segment_size,
+      ~max_uncut?,
+      ~root,
+      Zipper.init(),
+      str,
+    );
   let final_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
   (List.rev([final_seg, ...settled]), z.refractors);
 };
 
-let to_pieces = (~min_segment_size=?, str, ~root) =>
-  read_in_pieces(~min_segment_size?, str, ~root) |> Option.map(~f=fst);
+let to_pieces = (~min_segment_size=?, ~max_uncut=?, str, ~root) =>
+  read_in_pieces(~min_segment_size?, ~max_uncut?, str, ~root)
+  |> Option.map(~f=fst);
 
 /* The pieces, concatenated, with a final top-level regrout to make shapes
    consistent across the boundaries. */
 let join_pieces = (pieces: list(Segment.t)): Segment.t =>
   Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
 
-let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) =>
-  to_pieces(~min_segment_size?, str, ~root) |> Option.map(~f=join_pieces);
+let to_segment =
+    (~min_segment_size=?, ~max_uncut=?, str: string, ~root)
+    : option(Segment.t) =>
+  to_pieces(~min_segment_size?, ~max_uncut?, str, ~root)
+  |> Option.map(~f=join_pieces);
 
 /* Quick O(n) check that clipboard has balanced parens/brackets/braces.
    Under the Menhir path unbalanced text just fails to parse and falls

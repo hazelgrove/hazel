@@ -497,6 +497,31 @@ let tests = (
         );
       },
     ),
+    Alcotest.test_case(
+      "a size limit between cuts inside a form",
+      `Quick,
+      () => {
+        let fits = text =>
+          Option.is_some(
+            Haz3lcore.Parser.to_segment(
+              ~min_segment_size=1,
+              ~max_uncut=10,
+              text,
+              ~root=Exp,
+            ),
+          );
+        Alcotest.(check(bool))(
+          "several short pieces",
+          true,
+          fits("[1, 2, 3, 4, 5, 6]"),
+        );
+        Alcotest.(check(bool))(
+          "one long piece",
+          false,
+          fits("[1,2,3,4,5,6]"),
+        );
+      },
+    ),
   ]
   @ zipper_law(~mistyped=false, "definitions, as typed key by key")
   @ zipper_law(~mistyped=true, "mistyped definitions, as typed key by key")
