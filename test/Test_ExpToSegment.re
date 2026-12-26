@@ -654,12 +654,50 @@ let tests = (
         );
       },
     ),
+    test_case("Negative ints", `Quick, () => {equivalent_to_make_term("-1")}),
     test_case(
-      "Negative ints",
+      "Negative values group like unary minus",
       `Quick,
       () => {
-        let _ = Alcotest.skip(); // TODO: Fix negative ints
-        equivalent_to_make_term("-1");
+        open IdTagged.FreshGrammar;
+        /* Starting from source would give us explicit parens. Evaluation
+           can put a negative atom in these positions without any. */
+        let printed = e => print_seg(exp_to_segment(e));
+        let check_exp = (e, expected) => {
+          let text = printed(e);
+          check(string, "grouping", expected, text);
+          let parsed = Test_Evaluator_Prelude.parse_exp(text);
+          Test_Menhir.menhir_matches(parsed, text);
+          check(string, "stable after parsing", text, printed(parsed));
+        };
+        check_exp(Exp.(ap(Forward, int(-5), var("x"))), "(-5)(x)");
+        check_exp(Exp.asc(Exp.int(-5), Typ.int()), "-5:Int");
+        check_exp(Exp.(un_op(Int(Minus), int(-5))), "- (-5)");
+        check_exp(Exp.(ap(Forward, sint(-5), var("x"))), "(-5)(x)");
+        check_exp(Exp.asc(Exp.float(-0.0), Typ.float()), "-0.0:Float");
+        check_exp(Exp.(bin_op(Int(Minus), int(1), int(-5))), "1 - -5");
+        check_exp(Exp.(un_op(SInt(Minus), sint(5))), "-5");
+        check_exp(Exp.(un_op(Nat(Minus), nat(Util.Bigint.one))), "-1");
+        equivalent_to_make_term("(a= -5)");
+      },
+    ),
+    test_case(
+      "A negative pattern groups before its ascription",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let check_pat = (p, t, expected) => {
+          let e = Exp.fn(Pat.asc(p, t), Exp.int(1), None, None);
+          let text = print_seg(exp_to_segment(e));
+          check(string, "pattern", expected, text);
+          Test_Menhir.alco_check(
+            "editor parse",
+            e,
+            Test_Evaluator_Prelude.parse_exp(text),
+          );
+        };
+        check_pat(Pat.int(-5), Typ.int(), "fun -5:Int -> 1");
+        check_pat(Pat.float(-0.0), Typ.float(), "fun -0.0:Float -> 1");
       },
     ),
     test_case(
@@ -855,6 +893,12 @@ let tests = (
           enclosed(var("float_mod")),
         );
         check_rhs(Label.label("C"), "t.C", Label.label("C"));
+        check(
+          Alcotest.string,
+          "the minus of a literal does not join the dot",
+          "t. (-5)",
+          print_seg(exp_to_segment(project(no_label(int(-5))))),
+        );
         check(
           Alcotest.string,
           "a name in parentheses is no entry's label either",
@@ -1594,6 +1638,22 @@ let tests = (
       },
     ),
     test_case(
+      "Float literal negation preserves signed zero",
+      `Quick,
+      () => {
+        open Test_Evaluator_Prelude;
+        let printed =
+          parse_exp("-0.0") |> elaborate |> exp_to_segment |> print_seg;
+        check(string, "unary minus", "-0.0", printed);
+        check(
+          dhexp_typ,
+          "negative zero survives reloading",
+          IdTagged.FreshGrammar.Exp.float(-0.0),
+          parse_and_evaluate(printed),
+        );
+      },
+    ),
+    test_case(
       "Float negation is a unary minus on a literal",
       `Quick,
       () => {
@@ -1604,8 +1664,20 @@ let tests = (
             IdTagged.FreshGrammar.Exp.(un_op(Float(Minus), float(3.14))),
           );
         let serialized = print_seg(seg);
-        check(string, "Float negation text", "- 3.14", serialized);
+        check(string, "Float negation text", "-3.14", serialized);
       },
+    ),
+    test_case("Float negation of a hole keeps its type", `Quick, () =>
+      check(
+        string,
+        "explicit float subtraction",
+        "-0.0 -. ?",
+        print_seg(
+          exp_to_segment(
+            IdTagged.FreshGrammar.Exp.(un_op(Float(Minus), empty_hole())),
+          ),
+        ),
+      )
     ),
     test_case("Dot operator on float", `Quick, () => {
       check(
@@ -3721,7 +3793,7 @@ let hole_operator_tests = (
       check(string, "second print", once, reprint(once));
     }),
     /* Two operators side by side do not read as one. */
-    reads_back_test("1 !: -2", "1 !: - 2"),
+    reads_back_test("1 !: -2", "1 !: -2"),
     reads_back_test("1 !: x", "1 !: x"),
     reads_back_test("(f @< a > = x)", "(f @< a > =x)"),
     /* An operator of expressions ends the type before it. A literal is none. */
@@ -3851,6 +3923,7 @@ let incomplete_layout_tests = (
       "let y = 1\n\n+ 2",
       "if 1 then 2\n\n+ 3",
       "let y = 1\n\n(2)",
+      "let y = 1\n\n-2",
       "let y = 1\n\ni",
       "if true then 1\n\ne",
       "{ let _; let y }",
@@ -3959,6 +4032,58 @@ let incomplete_layout_tests = (
       },
     ),
   ],
+);
+
+/* A type that a hole leaves in an expression, beside and around an operator no
+   form has, and a constructor's argument against an operator before
+   parentheses: the print reads back, and the pieces keep ids and molds. */
+let stranded_type_tests = (
+  "ExpToSegment.StrandedTypes",
+  List.concat_map(
+    [
+      "x:a b(c) + 1",
+      "x:a b.c + 1",
+      "x:a b(c).d",
+      "type T = + A !!! (Int) in 1",
+      "type T = + A(Int",
+      "x:a b(c) !!! 1",
+      "x:a !!! b(c) + 1",
+      "x:a !!! b(c)",
+      "x:a [b] !!! 1",
+      "x:a !!! [b] + 1",
+      "x:a b.c !!! 1",
+      "x:a !!! b.c + 1",
+      "x:a b(c).d !!! 1",
+      "x:a !!! b(c).d",
+      "type T = + A(Int) !!! B in 1",
+      "type T = + A !!! (Int) + B in 1",
+      "type T = + A(Int) + B !!! C in 1",
+      "type T = + A !!! (Int",
+      "type T = + A(Int !!! b",
+    ],
+    ~f=text =>
+    [
+      test_case(
+        "reads back: " ++ text,
+        `Quick,
+        () => {
+          let read = text =>
+            Option.value_exn(Parser.to_term(text, ~root=Exp));
+          let term = read(text);
+          let eq =
+            Equality.(
+              equality({
+                ...syntactic_settings,
+                ignore_parens: true,
+              })
+            );
+          let printed = print_seg(exp_to_segment(term));
+          check(bool, printed, true, eq.exp(term, read(printed)));
+        },
+      ),
+      roundtrip_incomplete_test("as typed: " ++ text, text),
+    ]
+  ),
 );
 
 /* The operands of an operator hole (concave grout, printed `⧖`) are
@@ -4856,8 +4981,43 @@ let float_text_tests = (
   ],
 );
 
+/* Evaluation can return a signed literal where the parser makes a
+   negation. Substitution of either at the same place must read alike.
+   In particular, -5(x) and (-5)(x) have different callees. */
+let negative_numbers = {
+  let cases = size =>
+    QCheck.triple(QCheck.int_bound(999), QCheck.int_bound(5),
+      QCheck_Util.arb_exp(~minimal_idents=true, size));
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=150,
+    ~slow_cases=cases(5),
+    "a negative value reads as a negation in context",
+    cases(2),
+    ((n, form, other)) => {
+      open IdTagged.FreshGrammar;
+      let number = sign =>
+        form mod 2 == 0
+          ? Exp.int(sign * (n + 1))
+          : Exp.float(Float.of_int(sign) *. Float.of_int(n));
+      let context = value =>
+        switch (form / 2) {
+        | 0 => Exp.ap(Forward, value, other)
+        | 1 => Exp.bin_op(Int(Minus), other, value)
+        | _ => Exp.ap(Forward, Exp.un_op(Int(Minus), value), other)
+        };
+      let expected = context(Exp.un_op(Int(Minus), number(1)));
+      let text = print_seg(exp_to_segment(context(number(-1))));
+      let parsed = Test_Evaluator_Prelude.parse_exp(text);
+      Printed.equal.exp(expected, parsed)
+      || QCheck.Test.fail_reportf("read differently: %s", text)
+    },
+  );
+};
 let all = [
+  ("Round-Trip: Negative values", negative_numbers),
   hole_operator_tests,
+  stranded_type_tests,
   incomplete_layout_tests,
   float_text_tests,
   operator_hole_operand_tests,

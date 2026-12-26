@@ -172,6 +172,28 @@ let menhir_maketerm_equivalent_test =
     )
   });
 
+/* Compares the prints too, as -0.0 equals 0.0. */
+let negative_pattern_test = (text: string) =>
+  test_case(
+    "Negative pattern: " ++ text,
+    `Quick,
+    () => {
+      let by_editor = make_term_parse(text);
+      let by_menhir =
+        Conversion.Exp.of_menhir_ast(Interface.parse_program(text))
+        |> Grammar.map_exp_annotation(_: IdTagged.IdTag.t =>
+             IdTagged.IdTag.temp()
+           );
+      alco_check("Menhir reads what the editor does", by_editor, by_menhir);
+      Alcotest.check(
+        Alcotest.string,
+        "with the same signs",
+        print_exp(strip_wrap(by_editor)),
+        print_exp(strip_wrap(by_menhir)),
+      );
+    },
+  );
+
 let agrees_on_each_test = (name: string, texts: list(string)) =>
   test_case(name, `Quick, () =>
     List.iter(texts, ~f=text =>
@@ -1750,6 +1772,36 @@ let (parse_cases, agreement_cases, read_back_cases) =
         menhir_maketerm_equivalent_test(
           "Negation precedence with multiplication",
           "-num*1",
+        ),
+        negative_pattern_test("fun -5 -> 1"),
+        negative_pattern_test("fun -5:Int -> 1"),
+        negative_pattern_test("fun (-5):Int -> 1"),
+        negative_pattern_test("fun (-5):(Int) -> 1"),
+        negative_pattern_test("fun -0.:Float -> 1"),
+        negative_pattern_test("fun (-0.):(Float) -> 1"),
+        negative_pattern_test("fun (-5)(x) -> 1"),
+        negative_pattern_test("let (-5, - 1) = 1 in 2"),
+        negative_pattern_test("case [1] | -1 :: x => 1 | [-2, -0] => 2 end"),
+        negative_pattern_test("case 1. | -0. => 1 | C(-2.5) => 2 end"),
+        test_case(
+          "A minus before an applied pattern is no literal", `Quick, () =>
+          List.iter(
+            [
+              "fun -5(x) -> 1",
+              "fun -0.() -> 1",
+              "case 1 | x :: -5(y, z) => 1 end",
+            ],
+            ~f=text =>
+            Alcotest.check(
+              Alcotest.bool,
+              text ++ " is left to the editor's parser",
+              true,
+              switch (Interface.parse_program(text)) {
+              | _ => false
+              | exception (Failure(_)) => true
+              },
+            )
+          )
         ),
         menhir_maketerm_equivalent_test(
           "Concatenation association",
