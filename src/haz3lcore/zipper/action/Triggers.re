@@ -229,9 +229,16 @@ let expand_livelit = (~ctx, z: t): option(t) =>
         && String.equal(w, Token.space) =>
     let t = Tile.token(lt, 0);
     let* ll = Language.Ctx.lookup_livelit(ctx, Token.parse_livelit(t));
-    let seg = exp_to_seg(ll.model_default);
+    let* model_default =
+      switch (ll.impl) {
+      | Language.LivelitCtx.Builtin({ model_default, _ }) =>
+        Some(model_default)
+      /* The editor does not project a defined livelit's uses yet. */
+      | Defined => None
+      };
+    let seg = exp_to_seg(model_default);
     let seg =
-      switch (ll.model_default) {
+      switch (model_default) {
       | { term: Tuple(_), _ } => Segment.unparenthesize(seg)
       | _ => seg
       };

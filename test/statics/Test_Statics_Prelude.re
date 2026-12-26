@@ -132,6 +132,9 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
   | (ExpectedStringLiteral, ExpectedStringLiteral) => true
+  | (LivelitDefNotModule, LivelitDefNotModule) => true
+  | (LivelitBinderNotLet, LivelitBinderNotLet) => true
+  | (LivelitInModule, LivelitInModule) => true
   | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
   | (
       TypVariableCalled({ name: n1, called: c1 }),
@@ -229,6 +232,9 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       Redundant |
       ExpectedConstructor |
       ExpectedStringLiteral |
+      LivelitDefNotModule |
+      LivelitBinderNotLet |
+      LivelitInModule |
       IsMulti |
       DuplicateLabel(_) |
       DuplicateVar(_),

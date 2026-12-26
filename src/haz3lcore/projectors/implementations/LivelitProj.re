@@ -206,9 +206,11 @@ module M: Projector = {
         let ll = Ctx.lookup_livelit(ctx, ll_name);
 
         switch (ll) {
-        | Some(ll) =>
+        /* The editor does not project a defined livelit's uses yet. */
+        | Some({ impl: LivelitCtx.Defined, _ }) => Node.text("^" ++ ll_name)
+        | Some({ impl: LivelitCtx.Builtin({ update, view, _ }), _ }) =>
           let action_callback = (action: LivelitCtx.action_exp) => {
-            let new_model = ll.update(action, model);
+            let new_model = update(action, model);
 
             let updated_segment =
               info.utility.lift_syntax(
@@ -225,13 +227,18 @@ module M: Projector = {
             };
           };
 
-          let list_contents = ll.view(model, action_callback);
+          let list_contents =
+            switch (view(model, action_callback)) {
+            | LivelitCtx.Vdom(node) => node
+            /* An HTML value's handlers make actions. */
+            | LivelitCtx.Html(html) =>
+              HazelDOM.render({ HazelDOM.inject: action_callback }, html)
+            };
           Node.div(
             ~attrs=[
               Attr.class_(ll_name),
               Attr.id(Id.cls(info.id)),
-              /* keep keys typed into the livelit's own controls out of the editor */
-              Attr.on_keydown(_ => Effect.Stop_propagation),
+              HazelDOM.keep_keys,
             ],
             [list_contents],
           );

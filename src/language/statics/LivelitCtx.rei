@@ -10,18 +10,36 @@ type expansion_exp = TermBase.Exp.t;
 type action_exp = TermBase.Exp.t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type send_action = action_exp => Ui_effect.t(unit);
+/* What a livelit draws: virtual DOM made in OCaml, or a value of type
+   HTML (BuiltinsADT.HTML) for HazelDOM to render, whose handlers make
+   the livelit's actions (action_exp). */
+type view =
+  | Vdom(Virtual_dom.Vdom.Node.t)
+  | Html(TermBase.Exp.t);
+/* How a livelit's uses run in the editor: by OCaml, or by the members of a
+   definition in the program, `let ^name = { ... }` (UserLivelit), which the
+   editor does not run yet. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type impl =
+  | Builtin({
+      model_default: model_exp,
+      update: (action_exp, model_exp) => model_exp,
+      view: (model_exp, send_action) => view,
+    })
+  | Defined;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type raw_livelit = {
   name: string,
   id: Util.Id.t,
+  /* The variable a use's co-context records. */
+  use_var: string,
   model_t: TermBase.Typ.t,
-  model_default: model_exp,
   expansion_t: TermBase.Typ.t,
-  expand: model_exp => option(expansion_exp),
+  /* A use's expansion, of its model as written and as elaborated. */
+  expand: (~written: model_exp, ~elab: model_exp) => option(expansion_exp),
   action_t: TermBase.Typ.t,
-  update: (action_exp, model_exp) => model_exp,
-  view: (model_exp, send_action) => Virtual_dom.Vdom.Node.t,
   size: Util.ProjectorShape.t,
+  impl,
 };
 module type BuiltinLivelit = {
   let name: string;
@@ -39,8 +57,7 @@ module type BuiltinLivelit = {
   let action_to_hazel: action_t => action_exp;
   let action_from_hazel: action_exp => option(action_t);
   let update: (action_t, model_t) => model_t;
-  let view:
-    (model_t, action_t => Ui_effect.t(unit)) => Virtual_dom.Vdom.Node.t;
+  let view: (model_t, action_t => Ui_effect.t(unit)) => view;
   let size: Util.ProjectorShape.t;
 };
 let raw_of_builtin: (module BuiltinLivelit) => raw_livelit;

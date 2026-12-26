@@ -1644,6 +1644,10 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
         set_lexeme(t);
         ret(LabelLit(Token.strip_quotes(~quote=Token.label_delim, t)));
       | (F(Tok(t)), []) when Token.is_var(t) => ret(Var(t))
+      /* `let ^name = ...` binds a livelit by the name its uses are written
+         with. It is an ordinary variable to the pattern, one no expression
+         can mention, as there `^name` is the livelit (Statics' Let). */
+      | (F(Tok(t)), []) when Token.is_livelit(t) => ret(Var(t))
       | (F(Tok(t)), []) when Token.is_wild(t) => ret(Wild)
       | (F(Tok(t)), []) when Token.is_ctr(t) => ret(Constructor(t, None))
       | (F(Compound(Parens)), [Pat(body)]) => ret(Parens(body))
