@@ -49,6 +49,9 @@ let fits: (t, Ctx.t, Exp.t, ~expected: Typ.t, ~given: Typ.t) => unit;
 /* What the entries of tuples in a list without a meet say. */
 let nested_entries: (t, Ctx.t, ~expected: Typ.t, list(Info.exp)) => unit;
 let relate: (t, Ctx.t, list(Typ.t)) => unit;
+let meet_named:
+  (~sites: list(Info.exp)=?, ~empty: Typ.t, Ctx.t, list(Typ.t)) =>
+  option(Typ.t);
 /* A join can ask for an instance even where the poly alone fits. */
 let meet_all:
   (

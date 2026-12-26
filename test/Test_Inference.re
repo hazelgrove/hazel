@@ -1509,5 +1509,29 @@ let tests = (
       ~ill=false,
       elaborated_is_as_written,
     ),
+    [
+      test_case(
+        "KNOWN: writing the inferred argument of id removes an error on f",
+        `Quick,
+        () => {
+          let src = "let id : b -> b = fun x -> x in let f : (a -> Bool) -> a -> Int = fun _ -> fun _ -> 0 in f(id(fun x -> false))((?,1))";
+          let e = AtOnce.exp(src);
+          let (m, elab) = checked(e);
+          let (written, _) = write(found_in(elab), e);
+          check(
+            list(string),
+            src,
+            ["Variable reference: TypeArgumentsNotFound"],
+            Written.marks(m),
+          );
+          check(
+            list(string),
+            "after writing the arguments",
+            [],
+            Written.marks(fst(checked(written))),
+          );
+        },
+      ),
+    ],
   ]),
 );

@@ -1134,15 +1134,6 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
 let refined_by_ana = (info: Info.exp): Typ.t =>
   fixed_typ(info.ctx, info.ana, info.elab_syn_ty);
 
-/* The syn type of several things written together (list elements, branches):
-   their meet. If they have none, the type they were settled to, `settled`:
-   where they disagree, the disagreement is marked on whichever of them
-   failed, or on the whole where they could not be settled, so it is not
-   what this node's syn type should report. */
-let meet_syn_types = (ctx: Ctx.t, ~settled: Typ.t, tys: list(Typ.t)): Typ.t =>
-  Typ.meet_all(~empty=Unknown(Internal) |> Typ.temp, ctx, tys)
-  |> Option.value(~default=settled);
-
 /* Set both of `e`'s syn types, `syn_ty` and `elab_syn_ty`, to `new_syn_ty`. */
 let patch_syn_tys_exp = (m: Map.t, e: Exp.t, new_syn_ty: Typ.t): Map.t =>
   switch (Map.lookup(Exp.rep_id(e), m)) {

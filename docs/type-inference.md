@@ -84,6 +84,11 @@ agreement on the next walk. Where it is known, it supplies the expected
 type. A labeled type beside a payload can give it its labels, as in
 `p == Some((1,2))` for `p : Option((a=Int,b=Int))`.
 
+An inferred instance follows the name the other elements give the list
+when they already determine its type. Given `type Found = Option(Int)`
+and `f : Found`, both `[f, None]` and `[Some(1), f]` have type `[Found]`.
+The same holds for `[f, z(1)]` when `z : a -> Option(a)`.
+
 See [the constructor programs](constructor-inference.md) for the written
 versions, errors and values.
 

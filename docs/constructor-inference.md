@@ -75,9 +75,8 @@ no declaration.
   versions succeed with `Result(Bool,Int)` and `Error(true)`, `Bool` and
   `true`, `Choice(Int,Bool)` and `Left(1)`, and `Ghost(Bool)` and `Tag(1)`.
   The explicit unknown in 19 and the payload hole in 38 supply evidence.
-* 29. The two types agree up to the name. The inferred list prints as
-  `[None + Some((a=Int,b=Int))]` and the written list as
-  `[Option((a=Int,b=Int))]`. The tuple labels and values agree.
+* 29. Both lists print as `[Option((a=Int,b=Int))]`. The element
+  `p` supplies the name and the tuple labels in either order.
 * 34. Builtin `map` leaves its input type unknown here (try `map([1],id)`).
   The written version returns `[Some(1),Some(2)]`. Row 35 gives the callback
   a concrete type.

@@ -58,7 +58,6 @@ let refined_where_consistent: (Ctx.t, Typ.t, Typ.t) => Typ.t;
 let binder_typ: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let fix_body_ana: (Ctx.t, Map.t, Typ.t, Pat.t) => Typ.t;
 let refined_by_ana: Info.exp => Typ.t;
-let meet_syn_types: (Ctx.t, ~settled: Typ.t, list(Typ.t)) => Typ.t;
 let patch_syn_tys_exp: (Map.t, Exp.t, Typ.t) => Map.t;
 let should_emit_nomeet_mark: (Ctx.t, Typ.t, Typ.t) => bool;
 /* Three things that follow from how a node's type (the last) fits what is

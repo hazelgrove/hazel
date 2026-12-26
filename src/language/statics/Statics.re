@@ -203,6 +203,17 @@ let cast_in_program =
   (casted, phys_equal(casted, d) ? m : record_program(changed(casted), m));
 };
 
+/* The syn type of several things written together (list elements, branches):
+   their meet. If they have none, the type they were settled to, `settled`:
+   where they disagree, the disagreement is marked on whichever of them
+   failed, or on the whole where they could not be settled, so it is not
+   what this node's syn type should report. */
+let meet_syn_types = (~sites=?, ctx, ~settled, tys) => {
+  let empty = Typ.temp(Unknown(Internal));
+  Inference.meet_named(~sites?, ~empty, ctx, tys)
+  |> Option.value(~default=settled);
+};
+
 /* If two tuple literals meet, a parameter used as an entry has that
    entry's type. The tuple info already says which place it has. Only a
    successful meet says this, never a neighboring literal's labels. */
@@ -1994,6 +2005,7 @@ and uexp_to_info_map_core =
       let list_syn_ty =
         List(
           meet_syn_types(
+            ~sites=es,
             ctx,
             ~settled=
               Option.value(meet_ty, ~default=Unknown(Internal) |> Typ.temp),
@@ -3819,10 +3831,11 @@ and uexp_to_info_map_core =
       let (cond, cond_elab, m) = go(~ana=Atom(Bool) |> Typ.temp, e0, m);
       let (cons, cons_elab, m) = go(~ana, e1, m);
       let (alt, alt_elab, m) = go(~ana, e2, m);
+      let sites = [cons, alt];
       let (syn_if, cms_if) =
         syn_marks_match(
           m,
-          [cons, alt],
+          sites,
           [cons.elab_syn_ty, alt.elab_syn_ty],
           branch_ids,
         );
@@ -3837,7 +3850,12 @@ and uexp_to_info_map_core =
           |> rewrap,
         ~elab_syn_ty=syn_if,
         ~syn_ty=
-          meet_syn_types(ctx, ~settled=syn_if, [cons.syn_ty, alt.syn_ty]),
+          meet_syn_types(
+            ~sites,
+            ctx,
+            ~settled=syn_if,
+            [cons.syn_ty, alt.syn_ty],
+          ),
         ~marks=cms_if,
         ~co_ctx=CoCtx.union([cond.co_ctx, cons.co_ctx, alt.co_ctx]),
         ~probe_targets=
@@ -3956,6 +3974,7 @@ and uexp_to_info_map_core =
         ~elab_syn_ty=syn_ty_match,
         ~syn_ty=
           meet_syn_types(
+            ~sites=es,
             ctx,
             ~settled=syn_ty_match,
             List.map2_exn(es, p_ctxs, ~f=(e: Info.exp, inner) =>

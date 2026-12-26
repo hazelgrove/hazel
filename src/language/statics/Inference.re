@@ -527,8 +527,32 @@ let rec at_join = (t, ctx, m, sites, tys) => {
   };
 };
 
-let meet_all = (t, ctx, m, ~empty, sites, tys) => {
+/* An inferred instance can supply a type, but where its neighbours
+   already say that type, keep their spelling. */
+let meet_named = (~sites=[], ~empty, ctx, tys) => {
+  let inferred = (e: Info.exp) =>
+    switch (Exp.strip_wrappers(e.program.program_term)) {
+    | { term: Ap(_, fn, _), _ } =>
+      ImplicitQuantification.is_implicit_typap(Exp.strip_wrappers(fn))
+    | e => ImplicitQuantification.is_implicit_typap(e)
+    };
   let met = Typ.meet_all(~empty, ctx, tys);
+  switch (met) {
+  | Some(ty) when List.exists(sites, ~f=inferred) =>
+    let others =
+      List.filter_map(List.zip_exn(sites, tys), ~f=((e, t)) =>
+        inferred(e) ? None : Some(t)
+      );
+    switch (Typ.meet_all(~empty, ctx, others)) {
+    | Some(name) when Typ.equal_up_to_aliases(ctx, name, ty) => Some(name)
+    | _ => met
+    };
+  | _ => met
+  };
+};
+
+let meet_all = (t, ctx, m, ~empty, sites, tys) => {
+  let met = meet_named(~sites, ~empty, ctx, tys);
   relate(t, ctx, tys);
   if (!t.is_last && Option.is_none(met)) {
     at_join(t, ctx, m, sites, tys);

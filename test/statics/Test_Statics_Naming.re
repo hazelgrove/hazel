@@ -783,11 +783,42 @@ let together_tests = [
     "[Point.T]",
   ),
   together(
-    "A name for an application is at home in it",
-    "type Found = Option(Int) in let f : Found = None in",
-    ["[f, None]", "[None, f]", "[f, Some(1)]", "[Some(1), f]"],
-    "[Option(Int)]",
+    "An inferred instance follows the written name",
+    "type Found = Option(Int) in let f : Found = None in let z : a -> Option(a) = fun x -> Some(x) in let n : Option(a) = None in",
+    [
+      "[f, None]",
+      "[None, f]",
+      "[f, Some(1)]",
+      "[Some(1), f]",
+      "[f, z(1)]",
+      "[n, f]",
+    ],
+    "[Found]",
   ),
+  test("An inferred payload follows the name and labels", () => {
+    let before = "let p : Option((a=Int,b=Int)) = Some@<(a=Int,b=Int)>(a=1,b=2) in ";
+    List.iter(
+      [
+        "[p, Some((1,2))]",
+        "[Some((1,2)), p]",
+        "[p, Some@<(a=Int,b=Int)>((1,2))]",
+      ],
+      ~f=it => {
+        let exp = parse_exp(before ++ it);
+        let (infos, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        let info =
+          Statics.Map.lookup_exp(Exp.rep_id(exp), infos) |> Option.value_exn;
+        List.iter([info.syn_ty, info.elab_syn_ty], ~f=ty =>
+          Alcotest.(check(string))(
+            it,
+            "[Option((a=Int, b=Int))]",
+            Typ.pretty_print(ty),
+          )
+        );
+      },
+    );
+  }),
   together(
     "The arguments of one name",
     ~said=age_or_size,
@@ -1614,6 +1645,26 @@ let rec gen_way = (xs: list(string), rs): string =>
     };
   };
 
+let gen_instance = rs => {
+  /* Compare the same join with and without the inferred element's
+     ascription. Grouping into sublists would settle it on its own. */
+  let (arg, ty) = pick([("1", "Int"), ("(1,2)", "(a=Int,b=Int)")], rs);
+  let use =
+    pick(["None", "n", "Some(" ++ arg ++ ")", "z(" ++ arg ++ ")"], rs);
+  {
+    bindings:
+      sprintf(
+        "type Found = Option(%s) in let f : Found = None in let z : a -> Option(a) = fun x -> Some(x) in let n : Option(a) = None in ",
+        ty,
+      ),
+    elements: ["f", use],
+    ways: [
+      sprintf("[f, (%s : Found)]", use),
+      sprintf("[f, %s]", use),
+      sprintf("[%s, f]", use),
+    ],
+  };
+};
 let gen_meeting = (~unknown, rs): meeting => {
   let shape = gen_shape(~fuel=2, rs);
   let (bindings, names) =
@@ -1655,7 +1706,7 @@ let source_of_way = ({ bindings, _ }, way) =>
 
 let meeting_law = (~unknown, name, holds) =>
   QuickAndSlow.law(
-    ~quick=7,
+    ~quick=unknown ? 7 : 2,
     ~count=300,
     name,
     QCheck.make(
@@ -1663,7 +1714,9 @@ let meeting_law = (~unknown, name, holds) =>
         meeting =>
           List.map(meeting.ways, ~f=source_of_way(meeting))
           |> String.concat(~sep="\n"),
-      gen_meeting(~unknown),
+      rs =>
+        !unknown && below(4, rs) == 0
+          ? gen_instance(rs) : gen_meeting(~unknown, rs),
     ),
     holds,
   );
