@@ -6016,9 +6016,6 @@ let as_shown = (ty: t): t =>
     ty,
   );
 
-[@keep "used by finish/2891-last"]
-let to_product = (tys: list(t)): t => TempGrammar.Typ.(prod(tys));
-
 /* Every id in a type: its nodes', labels' and `=` tiles', and the
    variant_ann ids on Sum constructors. */
 let all_ids = (ty: t): list(Id.t) => {

@@ -46,7 +46,7 @@ let show_cls: cls => string =
   | ModExp => "Module expression"
   | ModuleMod => "Module declaration";
 
-[@keep "used by finish/3184-fixes"]
+[@keep "used by #3184"]
 let temp: term => t = term => {
   term,
   annotation: IdTagged.IdTag.temp(),

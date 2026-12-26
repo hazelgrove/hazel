@@ -648,14 +648,6 @@ let tuple_elements: t => option(list(TupleEntry.t(t)));
 let arg_of_entry: TupleEntry.t(t) => t;
 let entry_of_arg: t => TupleEntry.t(t);
 
-/**
- * Converts a list of types (`tys`) into a product type.
- *
- * @param tys - A list of types to be combined into a product type.
- * @return A product type representing the combination of the input types
- */
-let to_product: list(t) => t;
-
 /* The ids of the nodes of [ty'] that [ty] does not account for -- what has
    to be marked to show how [ty'] differs. Ids in either type must be
    distinct, or the result names the wrong nodes.
