@@ -154,6 +154,8 @@ let gen_recursive_program: QCheck.Gen.t(Exp.t) = {
   open QCheck.Gen;
   open IdTagged.FreshGrammar;
   let binder = map(Pat.var, oneof_list(["a", "b"]));
+  let call = f =>
+    Exp.(ap(Forward, var(f), bin_op(Int(Minus), var("n"), int(1))));
   let rec int = (~calls: list(string), depth: int): QCheck.Gen.t(Exp.t) => {
     let atoms = [
       map(Exp.int, int_range(0, 9)),
@@ -162,12 +164,7 @@ let gen_recursive_program: QCheck.Gen.t(Exp.t) = {
     let leaf =
       switch (calls) {
       | [] => oneof(atoms)
-      | [_, ..._] =>
-        let call = f =>
-          Exp.(
-            ap(Forward, var(f), bin_op(Int(Minus), var("n"), int(1)))
-          );
-        oneof([map(call, oneof_list(calls)), ...atoms]);
+      | [_, ..._] => oneof([map(call, oneof_list(calls)), ...atoms])
       };
     if (depth == 0) {
       leaf;
@@ -180,9 +177,22 @@ let gen_recursive_program: QCheck.Gen.t(Exp.t) = {
       ]);
     };
   };
+  let any_body = calls => pair(int(~calls=[], 1), int(~calls, 2));
+  /* What the law is most about, which a body of any terms seldom has: a call
+     under a new binding of the name that the last call reads. */
+  let rebinding = calls => {
+    let* x = oneof_list(["a", "b"]);
+    let* f = oneof_list(calls);
+    let* bound = int(~calls=[], 0);
+    let+ other = int(~calls, 0);
+    Exp.(
+      var(x),
+      let_(Pat.var(x), bound, bin_op(Int(Plus), call(f), other)),
+    );
+  };
   let fn = calls =>
-    map2(
-      (base, step) =>
+    map(
+      ((base, step)) =>
         Exp.(
           fn(
             Pat.var("n"),
@@ -191,8 +201,7 @@ let gen_recursive_program: QCheck.Gen.t(Exp.t) = {
             None,
           )
         ),
-      int(~calls=[], 1),
-      int(~calls, 2),
+      oneof([any_body(calls), rebinding(calls)]),
     );
   let single = map(f => (Pat.var("f"), f), fn(["f"]));
   let mutual = {
