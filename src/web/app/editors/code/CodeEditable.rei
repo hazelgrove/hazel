@@ -62,6 +62,9 @@ let incr_eval_overlay:
 let incr_eval_overlay_for:
   (~incr_eval: option('a), ~show: bool, 'a => Virtual_dom.Vdom.Node.t) =>
   list(Virtual_dom.Vdom.Node.t);
+/* A clipboard with no text leaves the selection alone. */
+let paste_of_clipboard:
+  (Haz3lcore.Zipper.t, string) => option(Haz3lcore.Action.t);
 module View: {
   type event =
     | MakeActive;

@@ -152,32 +152,6 @@ let known: list(exception_) = {
     /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
        all of them are gone through (Typ.weak_head_normalize). */
     hold(2., Statics, ["module type chain"]),
-    /* CanonicalCompletion.complete_segment_deep regrouts at every level,
-       and Segment.regrout goes through everything inside the level again:
-       the levels around the edit, where it leaves a form unfinished. */
-    hold(
-      2.,
-      Unfinished,
-      [
-        "nested parens",
-        "nested lets",
-        "nested functions",
-        "nested recursive",
-        "nested shadowed",
-        "nested ascribed",
-        "nested labeled result",
-        "nested labeled parameter",
-        "nested annotated functions",
-        "nested annotated lets",
-        "nested labeled arguments",
-        "nested labeled definition",
-        "nested signatures",
-        /* The printing row tests these to depth 16, past the
-           previous benchmark size of 4. Unfinished terms still regrout
-           their descendants at every level. */
-        "nested proof types",
-      ],
-    ),
     /* Every level of nesting goes through all the definition holds again:
        Statics' reuse_probe repairs the ctx of each info in it, and a let that
        calls itself takes two passes over it for its type alone. */

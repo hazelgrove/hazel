@@ -2067,7 +2067,9 @@ let has_tile =
    weak ties innermost-first — then recurse on the result. The
    suggestion set is the trace, so joint application reproduces the
    computed result by construction. Each pass strictly reduces the
-   incomplete-tile count; recursion continues exactly while it does. */
+   incomplete-tile count; recursion continues exactly while it does.
+   Expects the children of seg's tiles as complete_segment_deep leaves
+   them, regrouted at every level. */
 let rec complete_segment =
         (
           ~use_indent_heuristic=true,
@@ -2079,7 +2081,6 @@ let rec complete_segment =
           seg: Segment.t,
         )
         : completion_result => {
-  let n_incomplete_in = List.length(Segment.incomplete_tiles_deep(seg));
   /* a member level started mid-line counts its first line at [line] (past
      a `{`, the member level), and so does the rest of a level [cut] before
      it; any other level by its own indentation */
@@ -2149,16 +2150,18 @@ let rec complete_segment =
     ) {
     | (_, []) => (seg, [])
     | (sealed, semis) => (
-        Segment.regrout(bounds, sealed),
+        Segment.regrout_top(bounds, sealed),
         List.map(~f=synthetic, semis),
       )
     };
   if (List.length(all_incomplete) == 0 && List.is_empty(wrap_records)) {
     /* No structural changes — but still regrout: edits can leave
        stray grout (glom ( onto an orphan )) and Segment.skel
-       silently drops pieces on shape-invalid segments */
+       silently drops pieces on shape-invalid segments. Children have
+       already been completed bottom up. Sealing a slot only adds a
+       separator at this level. */
     let (completed_seg, shard_records) =
-      seal_slots(Segment.regrout(bounds, seg));
+      seal_slots(Segment.regrout_top(bounds, seg));
     {
       completed_seg,
       shard_records,
@@ -2451,7 +2454,8 @@ let rec complete_segment =
         && (
           !List.is_empty(remaining)
           && (
-            List.length(remaining) < n_incomplete_in
+            List.length(remaining)
+            < List.length(Segment.incomplete_tiles_deep(seg))
             || !List.is_empty(wrap_records)
           )
           || rules_left

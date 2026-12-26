@@ -3616,6 +3616,22 @@ let shard_theft_tests = [
       @ [Insert("l")],
     ~goal={|l¦et x = 1 in x|},
   ),
+  /* The form that keeps its opener is complete, and the orphaned closer is
+   * inside it: both closers must be matched again. */
+  test_complete(
+    ~name="Delete an inner bracket and type it before the outer one",
+    ~acts=
+      mk({|(¦(1))|})
+      @ [Destruct(Local(Right, ByChar)), Move(Start), Insert("(")],
+    ~goal={|(¦(1))|},
+  ),
+  test_complete(
+    ~name="Delete an inner list bracket and type it before the outer one",
+    ~acts=
+      mk({|[¦[1], 2]|})
+      @ [Destruct(Local(Right, ByChar)), Move(Start), Insert("[")],
+    ~goal={|[¦[1], 2]|},
+  ),
   /* Type identifier before complete let — guard blocks merge,
    * identifier stays separate. Grout (~) inserted between y and let. */
   test_complete(
@@ -5632,6 +5648,43 @@ let char_selection_tests = [
         "let x =\n  ⟦1⟧     ≡ ∅\nin x",
         ProbeText.of_zipper(~probe_map=Language.Sample.Map.empty, z),
       );
+    },
+  ),
+  test_case(
+    "Paste a copied space",
+    `Quick,
+    () => {
+      let paste = z => {
+        Parser.segment_cache := None;
+        perform(z, [Paste(Parser.prepare_clipboard(z, " "))]) |> printer;
+      };
+      check(
+        testable(Fmt.string, String.equal),
+        "over part of a name",
+        "f ¦+ 2",
+        paste(mk_zipper("f§oo¦+ 2")),
+      );
+      check(
+        testable(Fmt.string, String.equal),
+        "at the caret",
+        "1 ¦+ 2",
+        paste(mk_zipper("1¦+ 2")),
+      );
+    },
+  ),
+  test_case(
+    "Paste from a clipboard without text",
+    `Quick,
+    () => {
+      let paste = text => {
+        Parser.segment_cache := None;
+        let z = mk_zipper("f(§1¦) + 2");
+        Web.CodeEditable.paste_of_clipboard(z, text)
+        |> Option.map(~f=action => printer(perform(z, [action])));
+      };
+      let check = check(option(testable(Fmt.string, String.equal)));
+      check("no text: no action", None, paste(""));
+      check("text", Some("f(3¦) + 2"), paste("3"));
     },
   ),
   /* P. Cut and paste with char-level selections */

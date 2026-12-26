@@ -968,16 +968,26 @@ let go =
     : Action.Result.t(Zipper.t) => {
   let (a, z) = resolve(~settings, a, state.zipper);
   let reformat = reformat(~root, ~settings, a, z);
-  act(
-    ~settings,
-    ~statics,
-    ~syntax,
-    ~root,
-    a,
-    {
-      ...state,
-      zipper: z,
-    },
-  )
-  |> Result.map(~f=z' => settle(~statics, ~was=z, ~root, a, z') |> reformat);
+  /* An id that Destruct.capture kept for a grout is good for the edit that
+     deleted its piece. Left over, it could name two pieces: undo may bring that
+     piece back, and completion makes grout without an edit. */
+  Exn.protect(
+    ~finally=() => Grout.cache_id(None),
+    ~f=
+      () =>
+        act(
+          ~settings,
+          ~statics,
+          ~syntax,
+          ~root,
+          a,
+          {
+            ...state,
+            zipper: z,
+          },
+        )
+        |> Result.map(~f=z' =>
+             settle(~statics, ~was=z, ~root, a, z') |> reformat
+           ),
+  );
 };

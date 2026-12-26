@@ -1276,6 +1276,10 @@ let remold_after = (~owed, pre: t, seg: t, s: Sort.t): t => {
       /* Keep the member head in the walk. Its binder can end at a
          semicolon already in the prefix or newly added in seg. */
       Tile.open_member_name(t)
+      && (
+        List.exists(inside, ~f=Piece.is_semi)
+        || List.exists(seg, ~f=Piece.is_semi)
+      )
         ? ([Piece.Tile(t), ...inside], Nib.Shape.concave(), Sort.Mod, owed)
         : (inside, shape, sort, owed);
     | None => (pre, Nib.Shape.concave(), s, owed)
@@ -1412,8 +1416,11 @@ module Trim = {
     |> List.concat;
 };
 
-let rec regrout = ((l, r), seg) => {
-  let (trim, r, tl) = regrout_affix(Direction.Right, seg, r);
+let rec regrout = (bounds, seg) => regrout_with(bounds, seg)
+and inner_regrout = children =>
+  List.map(~f=regrout(Nib.Shape.(concave(), concave())), children)
+and regrout_with = (~skip_clean=?, (l, r), seg) => {
+  let (trim, r, tl) = regrout_affix(~skip_clean?, Direction.Right, seg, r);
   let trim = Trim.regrout((l, r), trim);
   Trim.to_seg(trim) @ tl;
 }
@@ -1443,11 +1450,7 @@ and regrout_affix =
             switch (skip_clean) {
             | Some(clean) when clean(p) => p
             | _ =>
-              let children =
-                List.map(
-                  ~f=regrout(Nib.Shape.(concave(), concave())),
-                  t.children,
-                );
+              let children = inner_regrout(t.children);
               Piece.Tile({
                 ...t,
                 children,
@@ -1463,6 +1466,9 @@ and regrout_affix =
     );
   d == Left ? (Trim.rev(trim), s, rev(affix)) : (trim, s, affix);
 };
+
+/* In bottom-up completion, every child is clean. */
+let regrout_top = regrout_with(~skip_clean=_ => true);
 
 /* does any run in this child segment, or below it, break plain normal
    form? child segments are concave-bounded on both sides */
@@ -1559,9 +1565,6 @@ let split_by_matching = (id: Id.t): (t => Aba.t(t, Tile.t)) =>
     | Piece.Tile(t) when Id.equal(t.id, id) => Either.Second(t)
     | p => Either.First(p),
   );
-
-let inner_regrout = (children: list(t)): list(t) =>
-  List.map(~f=regrout((Nib.Shape.concave(), Nib.Shape.concave())), children);
 
 /* Put the parts of each form together. What is newly inside one keeps the molds
    and holes that it had outside, until `settle` and `regrout`. */

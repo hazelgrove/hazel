@@ -529,6 +529,21 @@ let agree = [
     ],
   ),
   (
+    "a plus before a sum that has its own, and before Void",
+    [
+      "type t = + + A in 1",
+      "type t = + + A + B in 1",
+      "type t = + + + A in 1",
+      "type t = + + A(Int) in 1",
+      "type t = + + A -> B in 1",
+      "type t = + A + B -> C in 1",
+      "type t = + (+ A) in 1",
+      "type t = + Void in 1",
+      "1 : [+ + A]",
+      "1 : [+ + A + B]",
+    ],
+  ),
+  (
     "tokens that need no gap",
     ["f(-1)", "x-1", "a::b", "f@<A>(x)", "[1,2]", "!x&&y", "a.b.c", "x: A"],
   ),
@@ -631,6 +646,23 @@ let tests = (
       )
     )
   @ [
+    Alcotest.test_case(
+      "a sum as a bad entry survives structural printing",
+      `Quick,
+      () => {
+        let text = "type t = + + A + B in 1";
+        let ast = Interface.parse_program(text);
+        let printed = print_loose(ast);
+        Alcotest.(check(bool))(
+          printed,
+          true,
+          same_term(
+            Option.value_exn(menhir_term(text)),
+            Option.value_exn(menhir_term(printed)),
+          ),
+        );
+      },
+    ),
     /* Measure the acceptance rate on the full sample. */
     law(~fuel=2, ~speed_level=`Quick, ~count=10, ~min_read_percent=0, ()),
     law(~speed_level=`Slow, ~count=20000, ~min_read_percent=20, ()),

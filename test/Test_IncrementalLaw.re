@@ -2,28 +2,6 @@ open Haz3lcore;
 open IncrementalCheck;
 module Fuzz = Test_RoundtripFuzz;
 
-/* Wrapping only "let" in { } can strand "=" and "in" as two
-   pieces with the same ID, both missing an opener. On 48b5a4045d
-   Tile.reassemble then asserts even in the whole completer. Only
-   the completed parse has no reference in this case. Keep checking
-   the edit, raw syntax, positions and drawn lines. */
-let has_completion = (~root, source) => {
-  let open_left =
-    Segment.incomplete_tiles_deep(source)
-    |> List.filter_map(~f=(tile: Tile.t) =>
-         Tile.l_shard(tile) > 0 ? Some(tile.id) : None
-       );
-  !List.contains_dup(open_left, ~compare=Id.compare)
-  || (
-    switch (CanonicalCompletion.complete_segment_deep(~sort=root, source)) {
-    | exception (Assert_failure((file, _, _)))
-        when String.is_suffix(file, ~suffix="Tile.re") =>
-      false
-    | _ => true
-    }
-  );
-};
-
 /* From a warm editor, compare every read used in a patch to a whole
    read on the pieces the zipper now contains. In particular, none of
    the IDs (including those in nested term maps) are normalized away. */
@@ -56,7 +34,7 @@ let check =
   Option.iter(CachedSyntax.semantic_source(z, syntax), ~f=s =>
     require("cached source", same(source, s))
   );
-  if (has_completion(~root, source)) {
+  {
     let (semantic, snapshot) =
       MakeTerm.from_zip_for_sem_with_completion(z, ~root);
     require("semantic source", same(source, snapshot.source));
@@ -1007,9 +985,25 @@ let drawn =
       Drawn.edit,
     );
 
+/* Removing the equals can leave signature braces in expression position.
+   The module items wrapping them must keep their IDs across reads. */
+let deleted_equals = () => {
+  let root = Sort.Mod;
+  let z =
+    Fuzz.position(
+      load(~root, "module M : { let x : Int } = { let x = 1 }; M.x"),
+      18,
+    );
+  let old = CachedSyntax.init(~root, z);
+  let z = Fuzz.apply_at(~root, z, Destruct(Local(Right, ByChar)));
+  let syntax = recalculate(~root, z, old);
+  check(~root, z, syntax);
+};
+
 let tests = (
   "IncrementalLaw",
-  after_edits(~root=Exp)
+  [Alcotest.test_case("deleted module equals", `Quick, deleted_equals)]
+  @ after_edits(~root=Exp)
   @ after_edits(~root=Mod)
   @ operators
   @ drawers

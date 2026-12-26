@@ -652,14 +652,19 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
   /* Re-ID incomplete shards in the content whose counterparts remain
    * outside, beside or around it. Wrapping places these at different nesting
    * levels, and shared IDs would cause MakeTerm to create duplicate
-   * terms, leading to infinite recursion in the elaborator. */
+   * terms, leading to infinite recursion in the elaborator. Asks what was
+   * there before `outside` came together: the counterpart can be anywhere
+   * after, such as beside a new `(` `)` around the caret, or have another
+   * token in place of the shard selected.
+   * A selection by characters has the shards of a form apart
+   * (Selection.push_raw): together, they get one new id. */
   let outer_ids =
     (
-      Siblings.zip(outside.siblings)
+      Siblings.zip(z.relatives.siblings)
       |> Segment.incomplete_tiles
       |> List.map(~f=(t: Tile.t) => t.id)
     )
-    @ List.map(outside.ancestors, ~f=((a, _)) => a.id);
+    @ List.map(z.relatives.ancestors, ~f=((a, _)) => a.id);
   let content =
     List.map(
       ~f=
@@ -672,8 +677,8 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
             ...t,
             id: Id.mk(),
           })
-        | p => p,
-      content,
+        | (Piece.Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p => p,
+      Segment.reassemble(content),
     );
   {
     ...z,

@@ -653,6 +653,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
       {
         ids,
         secondary: to_variant_secondary(secondary),
+        before_argument: [],
       },
       None,
     )
@@ -661,7 +662,12 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
         TypParamAp(
           {
             term: Var(ctr),
-            annotation: { ids: ids_ctr, secondary: (inner_before, _), _ },
+            annotation:
+              {
+                ids: ids_ctr,
+                secondary: (inner_before, before_argument),
+                _,
+              },
           },
           u,
         ),
@@ -713,6 +719,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
         {
           ids: ids_ctr @ ids_ap,
           secondary: (inner_before, outer_after),
+          before_argument,
         },
         Some(payload),
       );
@@ -730,7 +737,11 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
               Typ({
                 term: Var(ctr),
                 annotation:
-                  { ids: ids_ctr, secondary: (inner_before, _), _ },
+                  {
+                    ids: ids_ctr,
+                    secondary: (inner_before, before_argument),
+                    _,
+                  },
               }),
               Typ({
                 term: Parens(u),
@@ -753,6 +764,7 @@ let parse_sum_term: Typ.t => ConstructorMap.variant(Typ.t) =
       {
         ids: ids_ctr @ [ap_id],
         secondary: (inner_before, outer_after),
+        before_argument,
       },
       Some({
         ...u,
@@ -1508,11 +1520,10 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         /* A signature's braces where an expression goes (`1 : w { x } + 2`):
            each item is one of the module, as a hole; see the cross-sort parens
            case, and the module's above for the ids of the `;`s. */
-        let item = (s: TermBase.Sig.t) =>
-          Mod.fresh(
-            ModExp(IdTagged.mk_internal([Id.mk()], Exp.hole([Sig(s)]))),
+        let items =
+          List.concat_map(flatten_sig(body), ~f=s =>
+            mod_items_of_any(Sig(s))
           );
-        let items = List.map(~f=item, flatten_sig(body));
         switch (body) {
         | { annotation: { ids, _ }, term: MultiHole(_) }
             when List.length(items) > 1 =>
@@ -2102,8 +2113,10 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   | Pre(
       tiles,
       Typ({ term: Sum([_, ..._] as t0), annotation: { ids, _ } }),
-    ) as tm =>
-    /* Case for leading prefix + preceeding a sum */
+    ) as tm
+      when !ConstructorMap.has_leading_plus(~ids, t0) =>
+    /* Only a sum without its own leading plus can take this one.
+       In + + A the inner sum is an entry of the outer sum. */
     switch (tiles) {
     | ([(_, (F(Compound(SumSingle)), []))], []) =>
       adopted_ids := ids @ adopted_ids^;
@@ -2189,6 +2202,8 @@ and tpat_term: unsorted => TPat.term = {
     | _ => Some([tp])
     };
   fun
+  | tm when all_exp_only(~host=Sort.TPat, tm) =>
+    ret(MultiHole([hosted_exp(exp(tm))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>
@@ -2353,7 +2368,7 @@ and sig_term: unsorted => TermBase.Sig.term = {
     /* see typ_term: an expression's form stranded among signature items
        (`{ let x; w let y }` reads the second `let` as an expression's)
        stays whole inside a hole, keeping its keyword and its marks */
-    ret(MultiHole([Exp(exp(tm))]))
+    hosted(tm)
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>

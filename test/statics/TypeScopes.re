@@ -115,10 +115,7 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
               let ctr = c =>
                 ConstructorMap.Variant(
                   c,
-                  {
-                    ids: [Id.mk()],
-                    secondary: ([], []),
-                  },
+                  ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ()),
                   None,
                 );
               let+ e = rest(declare(scope, x));
