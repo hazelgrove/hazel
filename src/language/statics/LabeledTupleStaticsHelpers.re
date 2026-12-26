@@ -771,15 +771,10 @@ let hidden_label_message =
     (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t))
     : option(list(message_part)) => {
   let all = Option.to_list(ana) @ tys;
-  let meet = tys =>
-    switch (tys) {
-    | [] => true
-    | [first, ...rest] =>
-      Option.is_some(Typ.meet_all(~empty=first, ctx, rest))
-    };
   /* Normalized, so that an alias is read as what it stands for. */
   let shown = ty => Typ.as_shown(Typ.normalize(ctx, ty));
-  if (meet(all) || !meet(List.map(all, ~f=shown))) {
+  if (Typ.all_consistent(ctx, all)
+      || !Typ.all_consistent(ctx, List.map(all, ~f=shown))) {
     None;
   } else {
     let labels = ty => labels_in(Typ.normalize(ctx, ty));

@@ -1153,6 +1153,15 @@ let elaborated = {
                 Test_Statics_Naming.gen_program,
               ),
             ),
+            (
+              2,
+              {
+                let* unknown = bool;
+                let* meeting = Test_Statics_Naming.gen_meeting(~unknown);
+                let+ way = oneof_list(meeting.ways);
+                Test_Statics_Naming.source_of_way(meeting, way);
+              },
+            ),
             /* A type by one name for the module and a value by another. */
             (
               2,
@@ -1343,6 +1352,10 @@ let tests = [
       module_elaboration(
         "A module with only a type",
         "module M : { type U = Int } = { type U = Int } in M",
+      ),
+      module_elaboration(
+        "A member hidden inside a nested signature",
+        "module M : { type U = Bool; let x : { let y : U; type U = Int } } = { type U = Bool; let x = { let y = true; type U = Int } } in M",
       ),
       module_elaboration(
         "A signature referring to a sibling",

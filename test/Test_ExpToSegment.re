@@ -41,7 +41,7 @@ module TempGrammar =
       secondary: IdTagged.IdTag.empty_secondary,
       incomplete: [],
       lexeme: None,
-      called: [],
+      called: Names([]),
     };
   });
 let tests = (

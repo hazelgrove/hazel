@@ -819,8 +819,16 @@ let synswitch_to_internal: t => t;
    Remove synswitches from t1 by matching against t2 */
 let match_synswitch: (t, t) => t;
 
+/* [met], the meet of the two, by the names that both were written by, or by those
+   of the one that has any, at each place; the order of the two does not matter. */
+let shared_names: (Ctx.t, ~met: t, t, t) => t;
+/* The first type, by the names it shares with the second, unless it says less. */
+let called_as: (Ctx.t, t, t) => t;
+/* The meet of all, by the names they share. */
 let meet_all: (~empty: t, Ctx.t, list(t)) => option(t);
 
+/* Whether all of them meet. */
+let all_consistent: (Ctx.t, list(t)) => bool;
 let is_consistent: (Ctx.t, t, t) => bool;
 
 /* Whether the first type says all that the second does: it is their meet. As

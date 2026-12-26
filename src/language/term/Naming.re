@@ -610,6 +610,14 @@ let defining = (ctx: Ctx.t, name: TyVar.t): Ctx.t =>
 let called_applied = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
   called_here(ctx, Typ.as_displayed(ty));
 
+let disagreement = (ctx: Ctx.t, ty: Typ.t): option((Typ.t, Typ.t)) =>
+  switch (IdTagged.names(ty)) {
+  | Disagree([x, y]) when can_read(ctx, x) && can_read(ctx, y) =>
+    Some((x, y))
+  | Disagree(_)
+  | Names(_) => None
+  };
+
 let show = (~ctx=Ctx.empty, tys: list(Typ.t)) => {
   let called_here = called_applied(ctx);
   let shown = Typ.show_vars_in(~ctx, List.map(tys, ~f=called_here));

@@ -283,6 +283,10 @@ let displayed = (~settings: ExpToSegment.Settings.t, e) => {
     settings.show_implicit_quantifiers
       ? e : ImplicitQuantification.strip_exp(e);
   let e = settings.show_ascriptions ? e : DHExp.strip_ascriptions(e);
+  /* Choose names while the signature is still closed. An inner member
+     can hide an outer one even before its declaration. The naming laws
+     check that a name still denotes the type. */
+  let e = Naming.exp(ExpToSegment.in_scope_everywhere, e);
   Exp.map_term(
     /* Only statics closes a signature. Its sibling references print as
        paths and the reader leaves the declarations open. */
@@ -403,11 +407,7 @@ let elaboration_reads_back =
     |> PrettySegment.prettify
     |> print_seg;
   let text = print(elab);
-  /* A type written out by statics reads back by its name in scope.
-     The naming laws check that the name still denotes that type. */
-  let expected =
-    displayed(~settings, elab)
-    |> Naming.exp(ExpToSegment.in_scope_everywhere);
+  let expected = displayed(~settings, elab);
   let check = (parser, read) => {
     let again = print(read);
     let same = Printed.equal.exp(expected, module_bindings(read));
