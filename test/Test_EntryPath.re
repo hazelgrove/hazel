@@ -464,6 +464,219 @@ let late = () => {
   );
 };
 
+/* Drive the same request and updates as the worker. Draw whether a
+   batch arrives, how far it gets, and whether the run succeeds. Bound
+   evaluation even if the edits have made a divergent program. */
+let run_worker = (checked, (fail, batch), ~observe) => {
+  let job = ref(None);
+  let calculate = (~is_edited, model) =>
+    Eval.Update.calculate(
+      ~settings=CoreSettings.on,
+      ~pinned=None,
+      ~is_edited,
+      ~queue_worker=
+        Some(
+          request => {
+            job := Some(request);
+            0;
+          },
+        ),
+      checked,
+      model,
+    );
+  let update = (model, action) =>
+    Eval.Update.update(~settings=Web.Settings.Model.init, action, model).model
+    |> calculate(~is_edited=false);
+  let pending = calculate(~is_edited=true, Eval.Model.init);
+  observe(pending);
+  let { expr, eval_info_map, prev }: WorkerServer.Request.value =
+    Option.value_exn(job^);
+  let evaluation =
+    Evaluator.start_yielding_evaluation(
+      ~prev,
+      ~eval_info=eval_info_map,
+      ~env=Builtins.env_init,
+      expr,
+    );
+  let rec advance = (model, batch, evaluation) => {
+    let stop = () => update(model, UpdateResult(ResultFail(Timeout)));
+    switch (batch) {
+    | None when fail => stop()
+    | _ =>
+      let step_budget = Option.value(batch, ~default=500);
+      switch (Evaluator.run_yielding_slice(~step_budget, evaluation)) {
+      | EvaluationCompleted(_) when fail => stop()
+      | EvaluationCompleted((result, state)) =>
+        update(
+          model,
+          UpdateResult(
+            ResultOk({
+              result,
+              state,
+            }),
+          ),
+        )
+      | EvaluationYielded(next) =>
+        if (Option.is_none(batch)) {
+          stop();
+        } else {
+          let model = update(model, StartStreamingEval);
+          let stream = Evaluator.drain_streaming_outbox(next);
+          let model = update(model, MergeStreamingEval(stream));
+          observe(model);
+          advance(model, None, next);
+        }
+      };
+    };
+  };
+  advance(pending, batch, evaluation);
+};
+
+type edition = {
+  entries: Outline.t,
+  paths: EntryPath.t,
+  checked: CachedStatics.t,
+  evaluation: Eval.Model.t,
+  structural: Tree.t,
+  marks: Tree.t,
+};
+
+let signs = (~root) => {
+  module Fuzz = Test_RoundtripFuzz;
+  let programs = Fuzz.programs_with_tests(~root);
+  let run = QCheck.(pair(bool, option(int_range(1, 20))));
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=100,
+    "only unchanged entries keep signs until the next answer at "
+    ++ Sort.show(root),
+    QCheck.(
+      pair(
+        Fuzz.edits_of(programs),
+        pair(run, list_size(Gen.int_range(0, 7), run)),
+      )
+    ),
+    (((start, left, ns), (first, more))) => {
+      let runs = Array.of_list([first, ...more]);
+      let cache = Outline.create();
+      let empty = {
+        entries: [],
+        paths: EntryPath.empty,
+        checked: CachedStatics.empty,
+        evaluation: Eval.Model.init,
+        structural: Tree.empty,
+        marks: Tree.empty,
+      };
+      let check_edition = (old, run, z) => {
+        let source = MakeTerm.semantic_source(z);
+        let syntax = CachedSyntax.init(~root, Zipper.unzip(source));
+        let rows = Outline.build(~root, cache, source);
+        let entries = flatten(rows);
+        let paths = EntryPath.update(old.paths, rows);
+        let draw = (statics, evaluation, marks) =>
+          request(~syntax, ~paths, ~statics, ~evaluation, marks);
+        let structural =
+          draw(CachedStatics.empty, Eval.Model.init, Tree.empty);
+        let stale =
+          draw(
+            {
+              ...old.checked,
+              outdated: true,
+            },
+            old.evaluation,
+            old.marks,
+          );
+        let fail = (phase, name) =>
+          QCheck.Test.fail_reportf(
+            "%s at %s in %s",
+            phase,
+            name,
+            CorpusUtil.text_of(source),
+          );
+        let count = marks => Tree.errors(marks, ~folded=false);
+        /* Look for the entry itself anywhere in the old tree. A stable
+           id, name or position alone is insufficient. Structural errors
+           come directly from the new editor, even before a check. */
+        let kept = entry => List.exists(old.entries, ~f=phys_equal(entry));
+        let previous = (entry: Outline.entry) =>
+          kept(entry) ? Tree.test(old.marks, entry.id) : None;
+        List.iter(
+          entries,
+          ~f=(entry: Outline.entry) => {
+            let inherited =
+              kept(entry)
+                ? count(old.marks, entry) - count(old.structural, entry) : 0;
+            if (count(stale, entry) != inherited
+                + count(structural, entry)
+                || !Poly.equal(Tree.test(stale, entry.id), previous(entry))) {
+              fail("outdated check", entry.label);
+            };
+          },
+        );
+        let checked = statics(~root, source);
+        let marks = ref(stale);
+        let observe = evaluation => {
+          marks := draw(checked, evaluation, marks^);
+          let fresh = draw(checked, evaluation, Tree.empty);
+          let reports =
+            Option.value_map(
+              Eval.Model.test_results(evaluation), ~default=[], ~f=r =>
+              r.test_map
+            );
+          List.iter(
+            entries,
+            ~f=(entry: Outline.entry) => {
+              let expected =
+                switch (TestMap.lookup(entry.id, reports)) {
+                | None => previous(entry)
+                | Some(instances) => Some(TestMap.joint_status(instances))
+                };
+              if (count(marks^, entry) != count(fresh, entry)
+                  || !Poly.equal(Tree.test(marks^, entry.id), expected)) {
+                fail("pending run", entry.label);
+              };
+            },
+          );
+        };
+        let evaluation = run_worker(checked, run, ~observe);
+        let marks = draw(checked, evaluation, marks^);
+        if (!Tree.same_signs(marks, draw(checked, evaluation, Tree.empty))) {
+          fail(fst(run) ? "failed run" : "finished run", show(rows));
+        };
+        {
+          entries,
+          paths,
+          checked,
+          evaluation,
+          structural,
+          marks,
+        };
+      };
+      /* Start with a full run to have signs to keep or discard. The quick
+         run checks a short prefix. The full run checks every keystroke. */
+      let z =
+        Fuzz.position(
+          Zipper.unzip(CorpusUtil.seg_of(~root, programs[start])),
+          left,
+        );
+      let initial = check_edition(empty, (false, None), z);
+      let steps = List.concat_map(ns, ~f=Fuzz.wide_edit);
+      let steps = QuickAndSlow.is_quick_run ? List.take(steps, 2) : steps;
+      ignore(
+        List.foldi(
+          steps,
+          ~init=(initial, z),
+          ~f=(i, (old, z), action) => {
+            let z = Fuzz.apply_at(~root, z, action);
+            (check_edition(old, runs[i mod Array.length(runs)], z), z);
+          },
+        ),
+      );
+      true;
+    },
+  );
+};
+
 module H = Virtual_dom_test_helpers.Node_helpers;
 
 let folding = () => {
@@ -616,6 +829,8 @@ let tests = (
   @ locations(~root=Mod)
   @ errors(~root=Exp)
   @ errors(~root=Mod)
+  @ signs(~root=Exp)
+  @ signs(~root=Mod)
   @ [
     test_case("an old answer only annotates unchanged rows", `Quick, late),
     test_case(
