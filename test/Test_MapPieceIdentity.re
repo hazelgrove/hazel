@@ -282,7 +282,10 @@ module Case = {
       oneof_weighted([
         (
           3,
-          map(Test_ParserPieces.exp_text, Test_ParserPieces.arb_exp_text.gen),
+          map(
+            Test_ParserPieces.exp_text,
+            Test_ParserPieces.arb_exp_text().gen,
+          ),
         ),
         (1, oneof_list(List.map(Test_Editing.unfinished_forms, ~f=fst))),
       ])
