@@ -47,6 +47,7 @@ let unfinished = {
       ("[", "]"),
       ("let v = ", " in v"),
       ("let f = fun x -> ", " in f"),
+      ("let f = fun x -> ", ""),
     ]);
   let* prefix =
     oneof_list([
@@ -281,32 +282,38 @@ let tests = [
     "Format reading",
     [
       example(
-        ~expected="case x\n| 1 => 2 + 3\n  4",
+        ~expected="case x\n| 1 => 2 + 3\n 4",
         "missing end",
         "case x\n| 1 => 2+3\n4",
       ),
       example(
-        ~expected="let c = case 1\n| 1 => 2 + 3\nend\n  c",
+        ~expected="let c = case 1\n| 1 => 2 + 3\nend\n c",
         "missing in after a case",
         "let c = case 1 | 1 => 2+3 end\nc",
       ),
       example(
         ~auto_indent=false,
-        ~expected="(\n  case x\n  | 1 => 2 + 3\n    4\n)",
+        ~expected="(\n  case x\n  | 1 => 2 + 3\n   4\n)",
         "unfinished case in parentheses",
         "(case x\n| 1 => 2+3\n4)",
       ),
       example(
         ~auto_indent=false,
-        ~expected="[\n  ( 1 + 2\n    3\n]",
+        ~expected="[\n  ( 1 + 2\n   3\n]",
         "unfinished parentheses in a list",
         "[(1+2\n3]",
       ),
       example(
         ~auto_indent=false,
-        ~expected="let f = fun x ->\n  ( 1 + 2\n    3 in\nf",
+        ~expected="let f = fun x ->\n  ( 1 + 2\n   3 in\nf",
         "unfinished parentheses in a function body",
         "let f = fun x -> (1+2\n3 in f",
+      ),
+      example(
+        ~auto_indent=false,
+        ~expected="let half = fun x -> if x > 60 then x / 2\n half(85)",
+        "the next line stays outside both the if and the definition",
+        "let half = fun x -> if x > 60 then x / 2\nhalf(85)",
       ),
       example("missing closing paren", "(1\n2"),
       example(

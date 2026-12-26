@@ -543,7 +543,14 @@ let piece_with_comments = (p: Piece.t, comments: list(Piece.t)): doc =>
    children. A boundary ends the preceding form even when its two sides
    fit on one line. Give each side its own width decision. */
 let rec child_doc = (s: settings, child: Segment.t): doc => {
-  let part = seg => segment_to_doc(s, strip_whitespace(seg));
+  let part = seg =>
+    switch (strip_whitespace(seg)) {
+    /* Completion can drop a leading operator hole. A space after it
+       would then indent the line and change which partition owns it. */
+    | [Grout({ shape: Concave, _ }) as hole, ...rest] =>
+      Cat(piece_doc(hole), Group(segment_to_doc(s, rest)))
+    | pieces => segment_to_doc(s, pieces)
+    };
   switch (CanonicalCompletion.partition_segment(child)) {
   | [] => Empty
   | [(_, _)] => part(child)
