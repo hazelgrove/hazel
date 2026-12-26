@@ -4,25 +4,25 @@ open OptUtil.Syntax;
 /* Inspector-only information for the hole Tab would insert first. Resolve
    its owner/child slot in the completion that was actually typechecked;
    neither mint new IDs nor typecheck a speculative program here. */
-let slot = (~root, ~source, z: Zipper.t) =>
+let site = (z: Zipper.t) =>
   if (!Zipper.equal_caret(z.caret, Outer) || !Selection.is_empty(z.selection)) {
     None;
   } else {
-    let* chip = CompletionQuery.chip_at_caret(~root, ~seg=source, z);
-    switch (chip.delimiters) {
-    | [
-        {
-          leading_hole: true,
-          typed_len: None,
-          of_shard: Some((id, shard)),
-          _,
-        },
-        ..._,
-      ]
-        when shard > 0 =>
-      Some((id, shard))
-    | _ => None
+    switch (z.relatives.siblings) {
+    | (_, [p, ..._]) => Some((Direction.Right, Piece.id(p)))
+    | (l, []) =>
+      Option.map(List.last(l), ~f=p => (Direction.Left, Piece.id(p)))
     };
+  };
+let slot = (chip: CanonicalCompletion.insertion) =>
+  switch (chip.delimiters) {
+  | [
+      { leading_hole: true, typed_len: None, of_shard: Some((id, shard)), _ },
+      ..._,
+    ]
+      when shard > 0 =>
+    Some((id, shard))
+  | _ => None
   };
 let resolve = (completed, (id, shard)) => {
   let* (_, _, piece) = Segment.find_ctx(completed, id);
@@ -49,14 +49,16 @@ let at_caret =
   if (PageStatics.pending(checked)) {
     None;
   } else {
-    let source = CompletionQuery.engine_seg(~syntax?, z);
-    let* request = slot(~root, ~source, z);
+    let* request = site(z);
     let* id =
       switch (statics.relations) {
       | Some(r) =>
         let* (answered, id) = r.implied;
         Poly.equal(request, answered) ? Some(id) : None;
       | None =>
+        let source = CompletionQuery.engine_seg(~syntax?, z);
+        let* chip = CompletionQuery.chip_at_caret(~root, ~seg=source, z);
+        let* request = slot(chip);
         let* snapshot =
           PageStatics.optional(PageStatics.completion(checked));
         /* Segment.equal ignores ids. A local check must refer to this source. */

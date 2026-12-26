@@ -8,12 +8,12 @@ type question = {
   previous: option(int),
   probe_sites: option(list(Id.t)),
   ancestor: option(Id.t),
-  slot: option((Id.t, int)),
+  gap: option((Direction.t, Id.t)),
   indicated: option(Id.t),
   nearby: list(Id.t),
   projections: list(Id.t),
 };
-let question: (~source: Segment.t=?, Editor.t) => question;
+let question: Editor.t => question;
 let display: question;
 
 /* A selected answer may travel in full, or as changes against the

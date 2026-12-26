@@ -12,7 +12,7 @@ type question = {
   previous: option(int),
   probe_sites: option(list(Id.t)),
   ancestor: option(Id.t),
-  slot: option((Id.t, int)),
+  gap: option((Direction.t, Id.t)),
   indicated: option(Id.t),
   nearby: list(Id.t),
   projections: list(Id.t),
@@ -25,12 +25,12 @@ let display = {
   previous: None,
   probe_sites: None,
   ancestor: None,
-  slot: None,
+  gap: None,
   indicated: None,
   nearby: [],
   projections: [],
 };
-let question = (~source=?, editor: Editor.t) => {
+let question = (editor: Editor.t) => {
   let z = Zipper.clear_unparsed_buffer(editor.state.zipper);
   let syntax = editor.syntax;
   let siblings = ZipperBase.sibs_with_sel(z);
@@ -59,15 +59,7 @@ let question = (~source=?, editor: Editor.t) => {
       Option.map(List.hd(z.relatives.ancestors), ~f=((ancestor, _)) =>
         ancestor.id
       ),
-    slot:
-      ImpliedHole.slot(
-        ~root=editor.root,
-        ~source=
-          Option.value_or_thunk(source, ~default=() =>
-            CompletionQuery.engine_seg(~syntax, z)
-          ),
-        z,
-      ),
+    gap: ImpliedHole.site(z),
     indicated: Indicated.site(z),
     nearby:
       List.filter_opt([
@@ -149,14 +141,15 @@ let answer = (q, cache: CachedStatics.t) => {
     );
   let projections =
     collect(q.projections, id => Q.optional(Q.projection(source, id)));
-  let implied =
-    Option.bind(q.slot, ~f=slot =>
-      Option.bind(cache.completion, ~f=snapshot =>
-        Option.map(ImpliedHole.resolve(snapshot.completed, slot), ~f=id =>
-          (slot, id)
-        )
-      )
-    );
+  let implied = {
+    open OptUtil.Syntax;
+    let* gap = q.gap;
+    let* { root, source, completed } = cache.completion;
+    let* chip = CompletionQuery.chip_at_site(~root, ~source, gap);
+    let* slot = ImpliedHole.slot(chip);
+    let+ id = ImpliedHole.resolve(completed, slot);
+    (gap, id);
+  };
   let focus =
     Option.to_list(q.indicated)
     @ q.nearby
