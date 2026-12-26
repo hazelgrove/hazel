@@ -6663,9 +6663,10 @@ and utpat_to_info_map =
       ([Mark.TPatParamNotAtAliasHead(name)], None);
     | Param(head, params) =>
       switch (TPat.head_name_of(head)) {
+      /* Marked at the name. */
       | Some(name) when Ctx.is_base_typ(name) => (
-          [TPatShadowsType(TyVar.written(name), BaseTyp)],
-          None,
+          [],
+          Some(Message.Default),
         )
       | Some(name) =>
         /* Prefer the caller-supplied kind over `of_param_count`,
