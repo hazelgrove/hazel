@@ -3166,6 +3166,49 @@ let arb_perturbed_fixpoint =
     },
   );
 
+/* A recursive `let` elaborates to a fixpoint, which printing hides when
+   asked, whether or not ascriptions show. */
+let hidden_fixpoint_tests = (
+  "ExpToSegment: Hidden fixpoints",
+  List.map(
+    [true, false],
+    ~f=show_ascriptions => {
+      let name =
+        "Recursive let hides its fixpoint, ascriptions "
+        ++ (show_ascriptions ? "shown" : "hidden");
+      test_case(
+        name,
+        `Quick,
+        () => {
+          let src = "let f = fun x -> f(x) in f";
+          let (_, elab) =
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              Option.value_exn(Parser.to_term(src, ~root=Exp)),
+            );
+          let printed =
+            ExpToSegment.exp_to_segment(
+              ~settings={
+                ...exp_to_segment_settings,
+                show_ascriptions,
+                hide_fixpoints: true,
+              },
+              elab,
+            )
+            |> print_seg;
+          check(
+            bool,
+            "no fix in " ++ printed,
+            false,
+            String.is_substring(printed, ~substring="fix"),
+          );
+        },
+      );
+    },
+  ),
+);
+
 let property_tests = (
   "Round-Trip: Property",
   [
@@ -3186,21 +3229,37 @@ let shared_type_ids =
     QCheck_Util.arb_shared_typ(~steps=6),
     steps => {
       let hole = Typ.fresh(Unknown(Hole(EmptyHole)));
-      let t = Typ.fresh(Prod([
-        Unlabeled(Typ.fresh(List(hole))),
-        Unlabeled(QCheck_Util.shared_typ(steps)),
-      ]));
-      let shared = Grammar.map_typ_annotation(
-        (a: IdTagged.IdTag.t) => {...a, ids: [Id.invalid]}, t);
-      let show = t => QCheck_Util.show_core_exp(Exp.fresh(Asc(Exp.fresh(Var("x")), t)));
+      let t =
+        Typ.fresh(
+          Prod([
+            Unlabeled(Typ.fresh(List(hole))),
+            Unlabeled(QCheck_Util.shared_typ(steps)),
+          ]),
+        );
+      let shared =
+        Grammar.map_typ_annotation(
+          (a: IdTagged.IdTag.t) =>
+            {
+              ...a,
+              ids: [Id.invalid],
+            },
+          t,
+        );
+      let show = t =>
+        QCheck_Util.show_core_exp(Exp.fresh(Asc(Exp.fresh(Var("x")), t)));
       String.equal(show(t), show(shared))
-      || QCheck.Test.fail_reportf("distinct %s, shared %s", show(t), show(shared));
+      || QCheck.Test.fail_reportf(
+           "distinct %s, shared %s",
+           show(t),
+           show(shared),
+         );
     },
   );
 
 let pad_ids_tests = (
   "ExpToSegment.PadIds",
-  shared_type_ids @ [
+  shared_type_ids
+  @ [
     Alcotest.test_case(
       "padding is deterministic",
       `Quick,
@@ -3729,11 +3788,12 @@ let strip_open_parens = (~depth: int, pieces: Segment.t) => {
       | Projector(_) => p
       }
     );
-  () => ExpToSegment.finish(
-    ~settings=exp_to_segment_roundtrip_settings,
-    Exp(term),
-    extended,
-  );
+  () =>
+    ExpToSegment.finish(
+      ~settings=exp_to_segment_roundtrip_settings,
+      Exp(term),
+      extended,
+    );
 };
 
 let hole_operator_tests = (
@@ -3762,6 +3822,10 @@ let hole_operator_tests = (
     }),
     /* Two operators side by side do not read as one. */
     reads_back_test("1 !: -2", "1 !: - 2"),
+    reads_back_test("1: -2", "1:? - 2"),
+    reads_back_test("x.a !!! -1", "x.a !!! - 1"),
+    reads_back_test("x.a !: -1", "x.a !: - 1"),
+    reads_back_test("1 : (A(Int) * Int)", "1:(A(Int) * Int)"),
     reads_back_test("1 !: x", "1 !: x"),
     reads_back_test("(f @< a > = x)", "(f @< a > =x)"),
     /* An operator of expressions ends the type before it. A literal is none. */
@@ -3786,6 +3850,15 @@ let hole_operator_tests = (
     reads_back_test("f(x) !!! 1", "f(x) !!! 1"),
     reads_back_test("fun A(x) !!! y -> 1", "fun A(x) !!! y -> 1"),
     reads_back_test("type (a !!! b) = Int in 1", "type (a !!! b) = Int in 1"),
+    reads_back_test("1 : { x, y, z }", "1:{ x, y, z }"),
+    reads_back_test(
+      ~settings={
+        ...exp_to_segment_settings,
+        show_ascriptions: false,
+      },
+      "type t = { let x : Int } in 1",
+      "type t = { let x:Int } in 1",
+    ),
     reads_back_test("type a !!! b = Int in 1", "type a !!! b = Int in 1"),
     reads_back_test("fun a !!! -2 -> 1", "fun a !!! -2 -> 1"),
     reads_back_test("fun - 007 -> 1", "fun -007 -> 1"),
@@ -3840,9 +3913,7 @@ let hole_operator_tests = (
           ~f=((depth, n)) => {
             let strip = strip_open_parens(~depth, pairs(n));
             let printed = ref([]);
-            Test_LongSegments.on_a_browser_s_stack(() =>
-              printed := strip()
-            );
+            Test_LongSegments.on_a_browser_s_stack(() => printed := strip());
             check(
               int,
               "every piece is printed, at one level",
@@ -4423,15 +4494,19 @@ let operator_hole_operand_tests = {
         `Quick,
         () => {
           let n = 300;
-          let deep =
-            Fn.apply_n_times(~n, arrow(evar("a")), evar("x"));
+          let deep = Fn.apply_n_times(~n, arrow(evar("a")), evar("x"));
           ExpToSegment.holes_searched := 0;
           let _: Segment.t =
             ExpToSegment.exp_to_segment(
               ~settings=ExpToSegment.Settings.editable(~inline=true),
               deep,
             );
-          check(bool, "linear visits", true, ExpToSegment.holes_searched^ <= 2 * n);
+          check(
+            bool,
+            "linear visits",
+            true,
+            ExpToSegment.holes_searched^ <= 2 * n,
+          );
         },
       ),
       prints_with_hole_as(
@@ -4909,56 +4984,76 @@ let precedence_tests = {
     | Convex => []
     | Concave(_) => [sample(n.sort)]
     };
-  let test = ((family: Form.family, {label, mold, _}: Form.def)) => {
+  let test = ((family: Form.family, { label, mold, _ }: Form.def)) => {
     let (l, r) = mold.nibs;
-    let p = switch (l.shape, r.shape) {
-      | (Concave(p), _) | (_, Concave(p)) => p
+    let p =
+      switch (l.shape, r.shape) {
+      | (Concave(p), _)
+      | (_, Concave(p)) => p
       | _ => Precedence.max
-    };
-    let source = switch (family, mold.out) {
+      };
+    let source =
+      switch (family, mold.out) {
       | (UnaryMinus, Pat) => "-1"
       | (Ap, Pat) => "C(x)"
       | (ApEmpty, Pat) => "C()"
       | _ =>
-        let body = Util.Aba.mk(label, List.map(mold.in_, ~f=sample))
+        let body =
+          Util.Aba.mk(label, List.map(mold.in_, ~f=sample))
           |> Util.Aba.join(Fn.id, Fn.id);
-        String.concat(~sep=" ", operand(l) @ body @ operand(r))
-    };
+        String.concat(~sep=" ", operand(l) @ body @ operand(r));
+      };
     let parse = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
-    let actual = switch (mold.out) {
+    let actual =
+      switch (mold.out) {
       | Exp => ExpToSegment.external_precedence(Exp(parse(source)))
       | Pat =>
-        let body = Form.equal_family(family, TupleLabeled) ? "(" ++ source ++ ")" : source;
+        let body =
+          Form.equal_family(family, TupleLabeled)
+            ? "(" ++ source ++ ")" : source;
         switch (parse("let " ++ body ++ " = x in x").term) {
-        | Let({term: Parens(p), _}, _, _) when Form.equal_family(family, TupleLabeled) =>
+        | Let({ term: Parens(p), _ }, _, _)
+            when Form.equal_family(family, TupleLabeled) =>
           ExpToSegment.external_precedence(Pat(p))
         | Let(p, _, _) => ExpToSegment.external_precedence(Pat(p))
         | _ => fail(source)
-        }
+        };
       | Typ =>
         switch (parse("type t = " ++ source ++ " in x").term) {
         | TyAlias(_, t, _) => ExpToSegment.external_precedence_typ(t)
         | _ => fail(source)
         }
       | _ => assert(false)
-    };
+      };
     /* Sums and binders are grouped more defensively for Menhir.
- */
-    let expected = switch (family, mold.out) {
+     */
+    let expected =
+      switch (family, mold.out) {
       | (Plus | SumSingle, Typ) => Precedence.min
       | (Rec | Poly | TypAbs, Typ) => Precedence.let_
       | _ => p
-    };
+      };
     check(int, source, expected, actual);
   };
-  ("ExpToSegment.Precedence", List.filter_map(Form.forms, ~f=((family, def: Form.def)) =>
-    switch (def.mold.out) {
-    | Exp | Pat | Typ =>
-      Some(test_case(Sort.show(def.mold.out) ++ " " ++ Form.show_family(family),
-        `Quick, () => test((family, def))))
-    | _ => None
-    }
-  ));
+  (
+    "ExpToSegment.Precedence",
+    List.filter_map(Form.forms, ~f=((family, def: Form.def)) =>
+      switch (def.mold.out) {
+      | Exp
+      | Pat
+      | Typ =>
+        Some(
+          test_case(
+            Sort.show(def.mold.out) ++ " " ++ Form.show_family(family),
+            `Quick,
+            () =>
+            test((family, def))
+          ),
+        )
+      | _ => None
+      }
+    ),
+  );
 };
 
 let all = [
@@ -4976,5 +5071,6 @@ let all = [
   roundtrip_larger_programs,
   roundtrip_grout_string_tests,
   roundtrip_projector_tests,
+  hidden_fixpoint_tests,
   property_tests,
 ];
