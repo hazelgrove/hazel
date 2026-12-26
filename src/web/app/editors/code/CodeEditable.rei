@@ -157,7 +157,7 @@ module View: {
       ~signal: event => Ui_effect.t(unit),
       ~edit_mode: EditMode.t(Update.t, unit),
       ~overlays: list(Virtual_dom.Vdom.Node.t)=?,
-      ~lines: bool=?,
+      ~lines: bool,
       ~cull: bool=?,
       ~read_only: bool=?,
       ~dynamics: Language.Dynamics.Map.t,

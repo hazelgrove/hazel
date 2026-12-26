@@ -322,6 +322,7 @@ module F = (Stepper: STEPPER) => {
               | _ => None
               },
           }),
+        ~lines=false,
         ~dynamics=Dynamics.Map.empty,
         model.pattern,
       );

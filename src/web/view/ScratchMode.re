@@ -1220,6 +1220,7 @@ module View = {
             | _ => None
             },
           ~locked=false,
+          ~lines=true,
           editor,
         ),
       ]

@@ -1,6 +1,6 @@
 /* The Line Numbers setting applies to every program cell, whichever mode
-   renders it: cells show line numbers unless they opt out (as embedded
-   snippets do), rather than each mode having to opt in. */
+   renders it. Each caller of a cell says with ~lines whether it is one that
+   takes line numbers (embedded snippets are not). */
 
 open Alcotest;
 module H = Virtual_dom_test_helpers.Node_helpers;
@@ -39,28 +39,28 @@ let count_line_numbers = nodes =>
 
 let shown = nodes => renders(".has-line-numbers", html(nodes));
 
-let cell_view = (~line_numbers, ~lines=?, code) =>
+let cell_view = (~line_numbers, ~lines, code) =>
   Web.CellEditor.View.view(
     ~globals=globals(~line_numbers),
     ~signal=_ => Ui_effect.Ignore,
     ~inject=_ => Ui_effect.Ignore,
     ~selected=None,
-    ~lines?,
+    ~lines,
     cell(code),
   );
 
-let cell_default = () => {
+let cell_lines = () => {
   check(
     bool,
-    "a cell shows line numbers when the setting is on",
+    "a cell with ~lines shows line numbers when the setting is on",
     true,
-    shown([cell_view(~line_numbers=true, "1 + 2")]),
+    shown([cell_view(~line_numbers=true, ~lines=true, "1 + 2")]),
   );
   check(
     bool,
     "and not when it is off",
     false,
-    shown([cell_view(~line_numbers=false, "1 + 2")]),
+    shown([cell_view(~line_numbers=false, ~lines=true, "1 + 2")]),
   );
   check(
     bool,
@@ -70,7 +70,6 @@ let cell_default = () => {
   );
 };
 
-/* Configuration renders its cell without passing ~lines at all. */
 let configuration = () => {
   let configs =
     List.map(Web.ConfigurationMode.Model.all_of_config_type, ~f=ct =>
@@ -132,9 +131,9 @@ let derivation_conclusion = () => {
   );
 };
 
-/* Theorem exercises render three program cells (prelude, lemmas, theorem)
-   without passing ~lines, plus result/proof editors inside the footer that
-   use CodeEditable/CodeSelectable directly and must not show line numbers. */
+/* Theorem exercises render three program cells (prelude, lemmas, theorem),
+   plus result/proof editors inside the footer that use
+   CodeEditable/CodeSelectable directly and must not show line numbers. */
 let theorem_exercise = () => {
   let base =
     Web.TheoremExercise.blank_spec(~title="t", ~module_name="M")
@@ -293,7 +292,11 @@ let numbers = (~caret=Haz3lcore.Move.to_start, ~relative, ()): list(string) => {
 let tests = (
   "LineNumbers",
   [
-    test_case("cells show line numbers by default", `Quick, cell_default),
+    test_case(
+      "a cell's line numbers follow ~lines and the setting",
+      `Quick,
+      cell_lines,
+    ),
     test_case("Configuration honours the setting", `Quick, configuration),
     test_case(
       "Derivation conclusions opt out",

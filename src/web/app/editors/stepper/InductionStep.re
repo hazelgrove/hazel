@@ -392,6 +392,7 @@ module F =
               | None => None
               },
           }),
+        ~lines=false,
         ~dynamics=Dynamics.Map.empty,
         model.scrut,
       );

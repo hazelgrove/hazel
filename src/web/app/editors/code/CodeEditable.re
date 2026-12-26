@@ -784,19 +784,13 @@ module View = {
       }
     };
 
-  /* ~lines defaults to false here, unlike CellEditor.View.view (which
-     defaults to true and so honours the Line Numbers setting for every
-     program cell): this raw editor is also used directly for inline program
-     fragments (the stepper's rewrite, scrutinee and pattern editors, and
-     evaluation/stepper results via CodeSelectable), which should not show
-     line numbers, so program cells opt in via CellEditor. */
   let view =
       (
         ~globals: Globals.t,
         ~signal: event => Ui_effect.t(unit),
         ~edit_mode: EditMode.t(Update.t, unit),
         ~overlays: list(Node.t)=[],
-        ~lines: bool=false,
+        ~lines: bool,
         ~cull: bool=false,
         /* for a caller whose `inject` drops edits. Not the class read-only, which
            turns on the browser's text selection beside Hazel's own */
