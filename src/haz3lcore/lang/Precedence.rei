@@ -31,6 +31,7 @@ let case_: int;
 let comma: int;
 let let_: int;
 let rule_sep: int;
+let mod_gap: int;
 let mod_seq: int;
 let ann: int;
 let min: int;

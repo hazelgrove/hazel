@@ -72,8 +72,10 @@ let temp: term => t = term => {
 /* The value pattern that a module's name is elaborated to, as that name. None
    for any other pattern: a `let` binds no capitalized name. */
 let rec of_pat = (p: TermBase.Pat.t): option(t) => {
-  let at = (term: term) =>
-    IdTagged.fast_copy(IdTagged.rep_id(p), IdTagged.fresh(term));
+  let at = (term: term): t => {
+    term,
+    annotation: p.annotation,
+  };
   switch (p.term) {
   | Var(name) when Token.is_ctr(name) => Some(at(Var(name)))
   | Asc(inner, typ) =>
