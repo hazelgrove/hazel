@@ -333,11 +333,7 @@ let is_prefix_witness =
   switch (p) {
   | Tile(t) =>
     Option.exists(Tile.single_token(t), ~f=tok =>
-      Token.length(tok) < Token.length(shard_text)
-      && String.equal(
-           String.sub(shard_text, ~pos=0, ~len=Token.length(tok)),
-           tok,
-         )
+      Tile.begins_token(t, shard_text)
       && (
         Mold.is_infix_op(Tile.mold(t))
         && Form.is_infix_delimiter_op_prefix(tok)
@@ -2367,7 +2363,8 @@ let rec complete_segment =
            | p => p
            }
          );
-    let reassembled = deep_reassemble(regrouted) |> Segment.remold(_, sort);
+    let reassembled =
+      deep_reassemble(regrouted) |> Segment.remold(~owed=[], _, sort);
     /* a spliced opener absorbs pieces molded at the level's sort (a
        deleted `let` leaves its pattern read as an expression): its tile's
        children are remolded at their slots, as typing the opener does */
@@ -2394,7 +2391,7 @@ let rec complete_segment =
                         ~f=
                           (i, kid) =>
                             switch (List.nth(in_, i)) {
-                            | Some(s) => Segment.remold(kid, s)
+                            | Some(s) => Segment.remold(~owed=[], kid, s)
                             | None => kid
                             },
                         t.children,
@@ -2974,7 +2971,7 @@ let items_widened: ref(int) = ref(0); /* observability for tests */
 let remolded =
     (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
     : option(Segment.t) => {
-  let r = Segment.remold(item, sort);
+  let r = Segment.remold(~owed=[], item, sort);
   Segment.same_tiles(item, r)
     ? None : Some(Segment.regrout(bounds(~follows), r));
 };

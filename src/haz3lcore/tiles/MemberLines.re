@@ -142,23 +142,10 @@ let continuation_line = (incomplete_acc: list(Tile.t), rest: Segment.t): bool =>
   /* (b) a bare token proper-prefixing a delimiter an incomplete tile
      still expects */
   let prefixes_missing = (t: Tile.t): bool =>
-    List.is_empty(t.children)
-    && Tile.arity(t) == 1
-    && {
-      let tok = Tile.token(t, 0);
-      incomplete_acc
-      |> List.exists(~f=(it: Tile.t) =>
-           Tile.missing_shard_indices(it)
-           |> List.map(~f=Tile.token(it))
-           |> List.exists(~f=dt =>
-                Token.length(tok) < Token.length(dt)
-                && String.equal(
-                     String.sub(dt, ~pos=0, ~len=Token.length(tok)),
-                     tok,
-                   )
-              )
-         );
-    };
+    List.exists(incomplete_acc, ~f=(it: Tile.t) =>
+      Tile.missing_shard_indices(it)
+      |> List.exists(~f=i => Tile.begins_token(t, Tile.token(it, i)))
+    );
   switch (first_content(rest)) {
   | Some(head) when continues(head) => true
   | Some(Tile(t)) => prefixes_missing(t)

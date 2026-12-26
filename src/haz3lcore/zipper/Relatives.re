@@ -142,16 +142,18 @@ let remold_parent = (~root, ancestors: Ancestors.t): Ancestors.t =>
   };
 
 /* the keywords the parent still owes between the caret's level and its
-   next shard */
+   next shard. Not those of forms further out: the parent has a shard on each
+   side of the caret, so what stands between them cannot be a delimiter of a form
+   around it: `th` in `if (th) else 2` begins no `then` */
 let owed = (ancestors: Ancestors.t): list(Token.t) =>
   switch (ancestors) {
   | [(a: Ancestor.t, _), ..._] =>
     switch (List.last(fst(a.shards)), snd(a.shards)) {
     | (Some(l), [r, ..._]) =>
       Ancestor.label(a) |> List.filteri(~f=(i, _) => l < i && i < r)
-    /* no right shard: an ancestor with nothing to its right owes
-       nothing here, by design */
-    | _ => []
+    /* an ancestor has a shard on each side of the caret */
+    | (None, _)
+    | (_, []) => []
     }
   | [] => []
   };

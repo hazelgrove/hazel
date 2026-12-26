@@ -4346,7 +4346,7 @@ let label_sort_tests = {
           List.iter(
             [Sort.Exp, Pat, Typ, TPat, Mod, Sig, MPat],
             ~f=sort => {
-              let molded = Segment.remold(labels, sort);
+              let molded = Segment.remold(~owed=[], labels, sort);
               check(
                 int,
                 Printf.sprintf(
