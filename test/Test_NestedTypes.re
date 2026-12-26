@@ -1259,15 +1259,36 @@ let messages =
       let bytes = Byte_units.bytes_int_exn;
       let sizes = n => {
         let expr = parse(program(nest, "?", n));
-        let request = Encoding.encode_request(Evaluate({
-          request_id: 1,
-          batch: [("cell", ({program: Stitched(expr), settings:CoreSettings.on, ana:None, pinned:None, probe_ids:Id.Map.empty}, None))],
-        }));
-        let WorkerServer.ClientMessage.Evaluate(posted) = Encoding.decode_request(request);
-        let (_, received) = WorkerProgram.receive(WorkerProgram.empty, posted) |> Option.value_exn;
+        let request =
+          Encoding.encode_request(
+            Evaluate({
+              request_id: 1,
+              batch: [
+                (
+                  "cell",
+                  (
+                    {
+                      program: Stitched(expr),
+                      settings: CoreSettings.on,
+                      ana: None,
+                      pinned: None,
+                      probe_ids: Id.Map.empty,
+                    },
+                    None,
+                  ),
+                ),
+              ],
+            }),
+          );
+        let WorkerServer.ClientMessage.Evaluate(posted) =
+          Encoding.decode_request(request);
+        let (_, received) =
+          WorkerProgram.receive(WorkerProgram.empty, posted)
+          |> Option.value_exn;
         let sent = snd(List.hd_exn(received.batch));
-        switch(sent.input.program) {
-        | Stitched(term) => check(int, "sent as shared", objects(expr), objects(term))
+        switch (sent.input.program) {
+        | Stitched(term) =>
+          check(int, "sent as shared", objects(expr), objects(term))
         | Pieces(_) => fail("expected stitched term")
         };
         let value = WorkerServer.evaluate_sync(WorkerProgram.prepare(sent));

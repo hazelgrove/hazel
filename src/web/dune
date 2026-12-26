@@ -110,16 +110,21 @@
 ; Chromium gives workers about half the page's stack. With --noinline,
 ; checking mega-4k exhausts it. Use the CPS backend for those builds.
 ; The optimized release worker fits and runs the same check faster.
+
 (rule
  (target worker-flags.sexp)
  (action
-  (with-stdout-to %{target}
-   (bash "if test %{profile} = dev; then echo '(--effects=cps)'; else echo '()'; fi"))))
+  (with-stdout-to
+   %{target}
+   (bash
+    "if test %{profile} = dev; then echo '(--effects=cps)'; else echo '()'; fi"))))
 
 (executable
  (name worker)
  (js_of_ocaml
-  (flags (:standard (:include worker-flags.sexp))))
+  (flags
+   (:standard
+    (:include worker-flags.sexp))))
  (flags
   (:standard -open Core))
  (modules Worker)

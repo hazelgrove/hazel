@@ -2,12 +2,12 @@ open Language;
 open Haz3lcore;
 
 /* Page and worker have a Segment.t. Only the wire can have a delta. */
-[@deriving (sexp)]
+[@deriving sexp]
 type program('a) =
   | Pieces('a, Sort.t)
   | Stitched(Exp.t);
 
-[@deriving (sexp)]
+[@deriving sexp]
 type input('a) = {
   program: program('a),
   settings: CoreSettings.t,
@@ -16,16 +16,23 @@ type input('a) = {
   pinned: option(list(Id.t)),
 };
 
-type value = {previous: option(Segment.t), /* local parse hint */ input: input(Segment.t), prev: EvaluatorState.incr_eval};
+type value = {
+  previous: option(Segment.t),
+  /* local parse hint */ input: input(Segment.t),
+  prev: EvaluatorState.incr_eval,
+};
 type batch = list((string, value));
-type t = {request_id: int, batch};
+type t = {
+  request_id: int,
+  batch,
+};
 
-[@deriving (sexp)]
+[@deriving sexp]
 type update =
   | Load(Segment.t)
   | Change(int, EditIdentity.edit);
 
-[@deriving (sexp)]
+[@deriving sexp]
 type posted = {
   request_id: int,
   batch: list((string, (input(update), option(int)))),
@@ -40,27 +47,51 @@ type prepared = {
 let input = (~settings, ~ana, ~pinned, s: CachedStatics.t) => {
   let program =
     switch (s.completion) {
-    | Some({source, root, _}) when !s.stitched => Pieces(source, root)
-    | Some(_) | None => Stitched(s.term)
+    | Some({ source, root, _ }) when !s.stitched => Pieces(source, root)
+    | Some(_)
+    | None => Stitched(s.term)
     };
-  {program, settings, ana, probe_ids: s.probe_ids, pinned};
+  {
+    program,
+    settings,
+    ana,
+    probe_ids: s.probe_ids,
+    pinned,
+  };
 };
 
 let of_statics = (~prev, ~pinned, s: CachedStatics.t): prepared => {
   expr: s.elaborated,
-  eval_info_map: EvalInfo.of_info_map(~targets=s.targets, ~probe_all=s.probe_all, ~pinned, s.info_map),
+  eval_info_map:
+    EvalInfo.of_info_map(
+      ~targets=s.targets,
+      ~probe_all=s.probe_all,
+      ~pinned,
+      s.info_map,
+    ),
   prev,
 };
 
-let prepare = ({previous,input: {program, settings, ana, probe_ids, pinned}, prev}: value) => {
-  let term = switch (program) {
-  | Stitched(term) => term
-  | Pieces(source, root) =>
-    fst(MakeTerm.from_source(~root, ~previous?, source)).term
-  };
-  let statics = settings.statics
-    ? CachedStatics.init_from_term(~settings, ~ana?, ~probe_ids, ~is_dynamic_term=false, term)
-    : CachedStatics.empty;
+let prepare =
+    (
+      { previous, input: { program, settings, ana, probe_ids, pinned }, prev }: value,
+    ) => {
+  let term =
+    switch (program) {
+    | Stitched(term) => term
+    | Pieces(source, root) =>
+      fst(MakeTerm.from_source(~root, ~previous?, source)).term
+    };
+  let statics =
+    settings.statics
+      ? CachedStatics.init_from_term(
+          ~settings,
+          ~ana?,
+          ~probe_ids,
+          ~is_dynamic_term=false,
+          term,
+        )
+      : CachedStatics.empty;
   of_statics(~prev, ~pinned, statics);
 };
 
@@ -71,73 +102,138 @@ type copies = {
   sources: String.Map.t((int, Segment.t)),
   caches: String.Map.t(list((int, EvaluatorState.incr_eval))),
 };
-let empty = {sources: String.Map.empty, caches: String.Map.empty};
+let empty = {
+  sources: String.Map.empty,
+  caches: String.Map.empty,
+};
 
 /* A result can be in transit when the next edit leaves the page. Keep
    the cache the page used, plus at most one newer, unconfirmed result.
    Each request selects one on both sides before another can finish. */
 let select = (caches, key, matches) => {
-  let found = Option.bind(Map.find(caches^,key),~f=List.find(~f=matches));
-  caches := Map.set(caches^,~key,~data=Option.to_list(found));
+  let found = Option.bind(Map.find(caches^, key), ~f=List.find(~f=matches));
+  caches := Map.set(caches^, ~key, ~data=Option.to_list(found));
   found;
 };
 
 let finished = (copies, revision, response) => {
-  let caches = List.fold(response, ~init=copies.caches, ~f=(map, (key, result)) =>
-    switch (result) {
-    | Ok((_, state: EvaluatorState.t)) =>
-      Map.add_multi(map, ~key, ~data=(revision, state.incr_eval))
-    | Error(_) => map
-    });
-  {...copies, caches};
+  let caches =
+    List.fold(response, ~init=copies.caches, ~f=(map, (key, result)) =>
+      switch (result) {
+      | Ok((_, state: EvaluatorState.t)) =>
+        Map.add_multi(map, ~key, ~data=(revision, state.incr_eval))
+      | Error(_) => map
+      }
+    );
+  {
+    ...copies,
+    caches,
+  };
 };
 
-let post = (copies, ({request_id, batch}: t)) => {
+let post = (copies, { request_id, batch }: t) => {
   let sources = ref(copies.sources);
   let caches = ref(copies.caches);
-  let batch = List.map(batch, ~f=((key, {input, prev, _}: value)) => {
-    let cache = select(caches,key,((_, old)) => phys_equal(old,prev)) |> Option.map(~f=fst);
-    let program = switch (input.program) {
-    | Stitched(term) =>
-      sources := Map.remove(sources^, key);
-      Stitched(term);
-    | Pieces(after, root) =>
-      let update = switch (Map.find(copies.sources, key)) {
-      | None => Load(after)
-      | Some((revision, before)) => Change(revision, EditIdentity.between(~before, ~after))
-      };
-      sources := Map.set(sources^, ~key, ~data=(request_id, after));
-      Pieces(update, root);
-    };
-    (key, ({...input, program}, cache));
-  });
-  ({caches:caches^, sources:sources^}, ({request_id, batch}: posted));
+  let batch =
+    List.map(
+      batch,
+      ~f=((key, { input, prev, _ }: value)) => {
+        let cache =
+          select(caches, key, ((_, old)) => phys_equal(old, prev))
+          |> Option.map(~f=fst);
+        let program =
+          switch (input.program) {
+          | Stitched(term) =>
+            sources := Map.remove(sources^, key);
+            Stitched(term);
+          | Pieces(after, root) =>
+            let update =
+              switch (Map.find(copies.sources, key)) {
+              | None => Load(after)
+              | Some((revision, before)) =>
+                Change(revision, EditIdentity.between(~before, ~after))
+              };
+            sources := Map.set(sources^, ~key, ~data=(request_id, after));
+            Pieces(update, root);
+          };
+        (
+          key,
+          (
+            {
+              ...input,
+              program,
+            },
+            cache,
+          ),
+        );
+      },
+    );
+  (
+    {
+      caches: caches^,
+      sources: sources^,
+    },
+    {
+      request_id,
+      batch,
+    }: posted,
+  );
 };
 
 /* Check all bases before committing any of them. A rejected batch can be
    retried in full under its original number. */
-let receive = (copies, ({request_id, batch}: posted)) => {
+let receive = (copies, { request_id, batch }: posted) => {
   open Option.Let_syntax;
   let sources = ref(copies.sources);
   let caches = ref(copies.caches);
-  let%map batch = List.map(batch, ~f=((key, (input, cache))) => {
-    let prev = select(caches,key,((revision,_)) => Option.equal(Int.equal,Some(revision),cache))
-      |> Option.value_map(~default=IncrEval.empty,~f=snd);
-    let%map program = switch (input.program) {
-    | Stitched(term) =>
-      sources := Map.remove(sources^, key);
-      Some(Stitched(term));
-    | Pieces(update, root) =>
-      let%map source = switch (update, Map.find(copies.sources, key)) {
-      | (Load(source), _) => Some(source)
-      | (Change(base, edit), Some((revision, before))) when base == revision =>
-        Some(EditIdentity.apply(edit, before))
-      | (Change(_, _), _) => None
-      };
-      sources := Map.set(sources^, ~key, ~data=(request_id, source));
-      Pieces(source, root);
-    };
-    (key, {previous: Option.map(Map.find(copies.sources,key),~f=snd),input: {...input, program}, prev});
-  }) |> Option.all;
-  ({caches:caches^, sources:sources^}, ({request_id, batch}: t));
+  let%map batch =
+    List.map(
+      batch,
+      ~f=((key, (input, cache))) => {
+        let prev =
+          select(caches, key, ((revision, _)) =>
+            Option.equal(Int.equal, Some(revision), cache)
+          )
+          |> Option.value_map(~default=IncrEval.empty, ~f=snd);
+        let%map program =
+          switch (input.program) {
+          | Stitched(term) =>
+            sources := Map.remove(sources^, key);
+            Some(Stitched(term));
+          | Pieces(update, root) =>
+            let%map source =
+              switch (update, Map.find(copies.sources, key)) {
+              | (Load(source), _) => Some(source)
+              | (Change(base, edit), Some((revision, before)))
+                  when base == revision =>
+                Some(EditIdentity.apply(edit, before))
+              | (Change(_, _), _) => None
+              };
+            sources := Map.set(sources^, ~key, ~data=(request_id, source));
+            Pieces(source, root);
+          };
+        (
+          key,
+          {
+            previous: Option.map(Map.find(copies.sources, key), ~f=snd),
+            input: {
+              ...input,
+              program,
+            },
+            prev,
+          },
+        );
+      },
+    )
+    |> Option.all;
+  (
+    {
+      caches: caches^,
+      sources: sources^,
+    },
+    {
+      request_id,
+      batch,
+    }: t,
+  );
 };

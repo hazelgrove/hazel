@@ -1448,7 +1448,12 @@ and uexp_to_info_map_core =
      first. */
   let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
     /* The tuple takes the ids of [e], so [e] in it needs ids of its own. */
-    let original = IdTagged.derived(~salt="lifted-entry", Exp.rep_id(uexp), Exp.term_of(uexp));
+    let original =
+      IdTagged.derived(
+        ~salt="lifted-entry",
+        Exp.rep_id(uexp),
+        Exp.term_of(uexp),
+      );
     let (entry, entry_elab, m) = go(~ana=entry_ty, original, m);
     /* The cursor is on [e] as written, whose marks are those of the entry.
        They are recorded on [ids] below, and not also on the synthetic copy. */
@@ -1468,7 +1473,8 @@ and uexp_to_info_map_core =
     };
     let value =
       List.fold_right(inner_labels, ~init=entry_elab, ~f=(l, value) =>
-        (Tuple([TupleEntry.inferred(l, value)]): Exp.term) |> IdTagged.derived(~salt="lifted-tuple", Exp.rep_id(value))
+        (Tuple([TupleEntry.inferred(l, value)]): Exp.term)
+        |> IdTagged.derived(~salt="lifted-tuple", Exp.rep_id(value))
       );
     let singleton_type = value_ty =>
       List.fold_right([l, ...inner_labels], ~init=value_ty, ~f=(l, ty) =>
@@ -4910,7 +4916,8 @@ and upat_to_info_map =
      [inner_labels] go between [l] and the pattern, outermost first. The info of
      the entry comes with it. */
   let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
-    let original = IdTagged.derived(~salt="lifted-entry", Pat.rep_id(upat), term);
+    let original =
+      IdTagged.derived(~salt="lifted-entry", Pat.rep_id(upat), term);
     /* In a tuple of each inner label */
     let within = (~f, x) => List.fold_right(inner_labels, ~init=x, ~f);
     let singleton = p =>
@@ -4918,7 +4925,8 @@ and upat_to_info_map =
         TupleEntry.inferred(
           l,
           within(p, ~f=(l, p) =>
-            (Tuple([TupleEntry.inferred(l, p)]): Pat.term) |> IdTagged.derived(~salt="lifted-tuple", Pat.rep_id(p))
+            (Tuple([TupleEntry.inferred(l, p)]): Pat.term)
+            |> IdTagged.derived(~salt="lifted-tuple", Pat.rep_id(p))
           ),
         ),
       ])

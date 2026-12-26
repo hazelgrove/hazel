@@ -163,9 +163,16 @@ let cancel = (): unit => {
   last_abandoned := last_request_id^;
   if (!phys_equal(copies^, Request.empty)) {
     copies := Request.empty;
-    Option.iter(worker_ref^, ~f=worker => worker##postMessage(
-      Active.encode_request(Evaluate({request_id:new_request_id(), batch:[]}))
-    ));
+    Option.iter(worker_ref^, ~f=worker =>
+      worker##postMessage(
+        Active.encode_request(
+          Evaluate({
+            request_id: new_request_id(),
+            batch: [],
+          }),
+        ),
+      )
+    );
   };
 };
 
@@ -175,10 +182,14 @@ let setup_worker_message_handler = worker => {
       /* Stop the latency clock first thing, before any decode/benchmark. */
       let now = Util.JsUtil.precise_timestamp();
       switch (Active.decode_response(evt##.data)) {
-      | ServerMessage.NeedFull({request_id: request_id}) =>
+      | ServerMessage.NeedFull({ request_id }) =>
         with_latest(request_id, latest =>
           if (!latest.repaired) {
-            latest_request := Some({...latest, repaired: true});
+            latest_request :=
+              Some({
+                ...latest,
+                repaired: true,
+              });
             copies := Request.empty;
             post_evaluate(worker, latest.request);
           }
@@ -203,7 +214,8 @@ let setup_worker_message_handler = worker => {
             latest_request := None;
             /* Hand the result off first; benchmarking the other encodings
              * can take tens of ms and must not delay evaluation latency. */
-            copies := Request.finished(copies^, result.request_id, result.response);
+            copies :=
+              Request.finished(copies^, result.request_id, result.response);
             latest.callbacks.on_result(result.response);
             WorkerMetrics.record_response(result.request_id, msg);
             EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
@@ -216,19 +228,20 @@ let setup_worker_message_handler = worker => {
 };
 
 let rec init_worker
-    : unit => Js.t(Worker.worker(Active.request, Active.response)) =
-    () => {
+        : unit => Js.t(Worker.worker(Active.request, Active.response)) =
+        () => {
   let worker = Worker.create(name);
   setup_worker_message_handler(worker);
-  worker##.onerror := Dom.handler(_ => {
-    /* A fault can also happen after the ack. Bound retries exactly as
-       for a silent worker, within the original evaluation deadline. */
-    switch (latest_request^) {
-    | Some(latest) => retry(latest)
-    | None => retire_worker()
-    };
-    Js._true;
-  });
+  worker##.onerror :=
+    Dom.handler(_ => {
+      /* A fault can also happen after the ack. Bound retries exactly as
+         for a silent worker, within the original evaluation deadline. */
+      switch (latest_request^) {
+      | Some(latest) => retry(latest)
+      | None => retire_worker()
+      };
+      Js._true;
+    });
   worker;
 }
 
@@ -254,7 +267,7 @@ and retire_worker = (): unit => {
        that is about to be retried. */
     w##.onmessage := Dom.handler(_ => Js._true);
     w##.onerror := Dom.handler(_ => Js._true);
-    w##terminate
+    w##terminate;
   | None => ()
   };
   retired_coverage := worker_coverage();
@@ -278,9 +291,12 @@ and retry = latest => {
   if (latest.ack_retries >= max_ack_retries) {
     fail_latest(latest);
   } else {
-    let latest = {...latest, ack_retries:latest.ack_retries+1};
+    let latest = {
+      ...latest,
+      ack_retries: latest.ack_retries + 1,
+    };
     latest_request := Some(latest);
-    post_evaluate(get_worker(),latest.request);
+    post_evaluate(get_worker(), latest.request);
     start_ack_timeout(~cold_start=true, latest);
   };
 };

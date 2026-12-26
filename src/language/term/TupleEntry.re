@@ -576,8 +576,12 @@ let labeled = (name: LabeledTuple.label, v: 'e): t('e) =>
 let inferred = (name, v) => {
   let owner = IdTagged.rep_id(v);
   Grammar.Labeled(
-    IdTagged.IdTag.mk_internal([Util.Id.derive(~salt="inferred-eq",owner)]),
-    IdTagged.derived(~salt="inferred-label",owner, Grammar.Label(name): TermBase.label_term),
+    IdTagged.IdTag.mk_internal([Util.Id.derive(~salt="inferred-eq", owner)]),
+    IdTagged.derived(
+      ~salt="inferred-label",
+      owner,
+      Grammar.Label(name): TermBase.label_term,
+    ),
     v,
   );
 };

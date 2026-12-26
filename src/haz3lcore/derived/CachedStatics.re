@@ -37,7 +37,7 @@ let empty: t = {
   error_ids: [],
   warning_ids: [],
   completion: None,
-    stitched: false,
+  stitched: false,
   targets: Sample.no_targets,
   probe_ids: Id.Map.empty,
   probe_all: false,

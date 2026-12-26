@@ -109,4 +109,6 @@ let semantic_source: Zipper.t => Segment.t;
 let from_zip_for_sem_with_completion:
   (Zipper.t, ~root: Language.Sort.t) => (t, completion_snapshot);
 let from_zip_for_sem: (Zipper.t, ~root: Language.Sort.t) => t;
-let from_source: (~root: Language.Sort.t, ~previous:Segment.t=?, Segment.t) => (t, completion_snapshot);
+let from_source:
+  (~root: Language.Sort.t, ~previous: Segment.t=?, Segment.t) =>
+  (t, completion_snapshot);

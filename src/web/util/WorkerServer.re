@@ -20,7 +20,7 @@ module Response = {
 };
 
 module ClientMessage = {
-  [@deriving (sexp)]
+  [@deriving sexp]
   type t =
     | Evaluate(Request.posted);
 };
@@ -319,12 +319,14 @@ let start_evaluation = (value: Request.value): evaluation_start => {
   let req_value = Request.prepare(value);
   let Request.{ expr, eval_info_map, prev } = req_value;
   switch (
-    timed_eval(() => Language.Evaluator.start_yielding_evaluation(
-      ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
-      ~eval_info=eval_info_map,
-      ~env=Language.Builtins.env_init,
-      expr,
-    ))
+    timed_eval(() =>
+      Language.Evaluator.start_yielding_evaluation(
+        ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
+        ~eval_info=eval_info_map,
+        ~env=Language.Builtins.env_init,
+        expr,
+      )
+    )
   ) {
   | exception exn => CompletedImmediately(error_response(exn))
   | evaluation => Yielding(evaluation)
@@ -338,18 +340,18 @@ let post_message = (msg: ServerMessage.t): unit =>
   Js_of_ocaml.Worker.post_message(Active.encode_response(msg));
 
 let post_batch_result = (request_id, completed) => {
-    post_message(
-      ServerMessage.Result({
-        request_id,
-        response: List.rev(completed),
-        eval_time: eval_total^,
-      }),
-    );
-    switch (Option.bind(CoverageHook.snapshot, ~f=snapshot => snapshot())) {
-    | Some(coverage) => post_message(ServerMessage.Coverage(coverage))
-    | None => ()
-    };
+  post_message(
+    ServerMessage.Result({
+      request_id,
+      response: List.rev(completed),
+      eval_time: eval_total^,
+    }),
+  );
+  switch (Option.bind(CoverageHook.snapshot, ~f=snapshot => snapshot())) {
+  | Some(coverage) => post_message(ServerMessage.Coverage(coverage))
+  | None => ()
   };
+};
 
 let post_stream_update =
     (
@@ -407,12 +409,21 @@ let rec evaluate_next_batch_item =
       runtime: Idle,
     };
     post_batch_result(request_id, completed);
-    {...model, copies: Request.finished(model.copies, request_id, completed)};
+    {
+      ...model,
+      copies: Request.finished(model.copies, request_id, completed),
+    };
   | [(key, req_value), ...remaining] =>
     switch (start_evaluation(req_value)) {
     | exception exn =>
       /* A preparation failure belongs to this cell. Keep its siblings running. */
-      evaluate_next_batch_item(model, request_id, unposted, [(key, error_response(exn)), ...completed], remaining)
+      evaluate_next_batch_item(
+        model,
+        request_id,
+        unposted,
+        [(key, error_response(exn)), ...completed],
+        remaining,
+      )
     | CompletedImmediately(response) =>
       evaluate_next_batch_item(
         model,
@@ -424,9 +435,13 @@ let rec evaluate_next_batch_item =
     | Yielding(evaluation) =>
       /* Count from the first evaluation. A long type check before it
          must not cause another page render for a short evaluation. */
-      let unposted = List.is_empty(completed)
-        ? {...unposted, due: JsUtil.precise_timestamp() +. first_stream_ms}
-        : unposted;
+      let unposted =
+        List.is_empty(completed)
+          ? {
+            ...unposted,
+            due: JsUtil.precise_timestamp() +. first_stream_ms,
+          }
+          : unposted;
       let model = {
         ...model,
         runtime:
@@ -474,9 +489,19 @@ and run_scheduled_slice = (~step_limit, model) => {
     slice_already_scheduled: false,
   };
   switch (model.runtime) {
-  | Idle | WaitingForLoad => model
-  | Starting({request_id, batch}) =>
-    evaluate_next_batch_item(model,request_id,{finished:[],due:JsUtil.precise_timestamp() +. first_stream_ms},[],batch)
+  | Idle
+  | WaitingForLoad => model
+  | Starting({ request_id, batch }) =>
+    evaluate_next_batch_item(
+      model,
+      request_id,
+      {
+        finished: [],
+        due: JsUtil.precise_timestamp() +. first_stream_ms,
+      },
+      [],
+      batch,
+    )
   | Running(running) =>
     switch (
       timed_eval(() =>
@@ -498,14 +523,11 @@ and run_scheduled_slice = (~step_limit, model) => {
       )
     | EvaluationYielded(evaluation) =>
       let running =
-        stream_if_due(
-          {
-            ...running,
-            evaluation,
-          },
-        );
-      if (Language.Evaluator.yielding_step_count(evaluation)
-          >= step_limit) {
+        stream_if_due({
+          ...running,
+          evaluation,
+        });
+      if (Language.Evaluator.yielding_step_count(evaluation) >= step_limit) {
         finish_current_item(
           model,
           running,
@@ -538,7 +560,8 @@ let install_message_handler = (~step_limit=total_step_limit, ()) => {
   let commit = next_model => {
     let should_schedule_slice =
       switch (next_model.runtime) {
-      | Idle | WaitingForLoad => false
+      | Idle
+      | WaitingForLoad => false
       | Starting(_)
       | Running(_) => !next_model.slice_already_scheduled
       };
@@ -576,9 +599,13 @@ let install_message_handler = (~step_limit=total_step_limit, ()) => {
     /* A zero-cell revision retires the previous page, even if no new
        cell asks for an evaluation. Keep the queued slice, if any. */
     if (request_id < model^.revision) {
-      post_message(NeedFull({request_id: request_id}));
+      post_message(NeedFull({ request_id: request_id }));
     } else if (List.is_empty(posted.batch)) {
-      commit({...initial_model, revision: request_id, slice_already_scheduled: model^.slice_already_scheduled});
+      commit({
+        ...initial_model,
+        revision: request_id,
+        slice_already_scheduled: model^.slice_already_scheduled,
+      });
     } else {
       switch (Request.receive(model^.copies, posted)) {
       | None =>
@@ -586,16 +613,23 @@ let install_message_handler = (~step_limit=total_step_limit, ()) => {
            the new number so late deltas cannot restart an older batch.
            A duplicate of the current edit leaves its run alone. */
         if (request_id > model^.revision) {
-          commit({...model^,revision:request_id,runtime:WaitingForLoad});
+          commit({
+            ...model^,
+            revision: request_id,
+            runtime: WaitingForLoad,
+          });
         };
-        post_message(NeedFull({request_id: request_id}));
+        post_message(NeedFull({ request_id: request_id }));
       | Some((copies, request)) =>
         post_ack(request);
         /* A duplicate repaired in full already has its evaluation. */
-        let repairing = switch(model^.runtime) {
-        | WaitingForLoad => true
-        | Idle | Starting(_) | Running(_) => false
-        };
+        let repairing =
+          switch (model^.runtime) {
+          | WaitingForLoad => true
+          | Idle
+          | Starting(_)
+          | Running(_) => false
+          };
         if (request_id > model^.revision || repairing) {
           eval_total := Core.Time_ns.Span.zero;
           /* Only apply edits in the message handler. A single queued

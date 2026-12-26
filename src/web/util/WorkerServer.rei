@@ -13,7 +13,7 @@ module Response: {
   type t = list((string, value));
 };
 module ClientMessage: {
-  [@deriving (sexp)]
+  [@deriving sexp]
   type t =
     | Evaluate(Request.posted);
 };

@@ -188,6 +188,7 @@
 
 ; Exercise the built worker, including its js_of_ocaml flags. A cold
 ; type check of 4,000 lines is too slow for test-small-stack.
+
 (rule
  (alias test-worker-stack)
  (deps

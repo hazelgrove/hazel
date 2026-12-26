@@ -365,7 +365,13 @@ module Update = {
             Some(
               queue_worker({
                 previous: None,
-                input: WorkerProgram.input(~settings, ~ana, ~pinned=Calc.get_value(pinned), statics),
+                input:
+                  WorkerProgram.input(
+                    ~settings,
+                    ~ana,
+                    ~pinned=Calc.get_value(pinned),
+                    statics,
+                  ),
                 prev: prev_incr,
               }),
             );
@@ -373,7 +379,13 @@ module Update = {
         // Using the main thread:
         | None =>
           switch (
-            WorkerServer.evaluate_sync(WorkerProgram.of_statics(~pinned=Calc.get_value(pinned), ~prev=prev_incr, statics))
+            WorkerServer.evaluate_sync(
+              WorkerProgram.of_statics(
+                ~pinned=Calc.get_value(pinned),
+                ~prev=prev_incr,
+                statics,
+              ),
+            )
           ) {
           | Ok((exp, state)) =>
             ProgramResult.ResultOk(

@@ -3618,7 +3618,14 @@ let from_source = (~root, ~previous=?, source) => {
   let completed = Segment.ptr_eq(completed, source) ? source : completed;
   let previous = Option.value(previous, ~default=source);
   let parsed = program(~root, ~previous, ~masks, completed);
-  (parsed, {source, root, completed});
+  (
+    parsed,
+    {
+      source,
+      root,
+      completed,
+    },
+  );
 };
 
 /* A caret move or a selection keeps the source. Cache by segment as
