@@ -1422,6 +1422,8 @@ let entered_alike = ((name, root, src), ()) => {
     [
       ("typed", typed(~root, Zipper.init(), src)),
       ("pasted", perform(~root, Zipper.init(), Paste(src))),
+      /* as text is loaded that the fast parser does not take */
+      ("read key by key", CorpusUtil.typed_zipper(~root, src)),
     ],
     ~f=((how, z)) => {
       let entered = MakeTerm.semantic_source(z);
@@ -1441,7 +1443,9 @@ let entered_alike = ((name, root, src), ()) => {
   );
 };
 
-/* the head that a member's `let` has takes a typed `in` */
+/* the head that a member's `let` has takes a typed `in`. No `;` after the last
+   member, or the fast parser leaves the text to the one that reads it key by
+   key */
 let let_in_cases = [
   ("the only member", Sort.Exp, "module M = {\nlet b = 2 in b\n} in\n1"),
   (
@@ -1449,16 +1453,12 @@ let let_in_cases = [
     Exp,
     "module M = {\nlet a = 1;\nlet b = 2 in b\n} in\n1",
   ),
-  ("a chain", Mod, "let a = 1;\nlet b = 2 in let c = b in\nc;\nlet d = 3;"),
-  ("a type", Mod, "type T = Int in 1;\nlet d = 3;"),
-  ("a word that starts with `in`", Mod, "let b = 2 index;\nlet d = 3;"),
-  ("a type, and such a word", Mod, "type T = Int index;\nlet d = 3;"),
-  ("such a word after the `=`", Mod, "let b = index;\nlet d = 3;"),
-  (
-    "such a word in a chain",
-    Mod,
-    "let b = 2 in let c = 3 index;\nlet d = 3;",
-  ),
+  ("a chain", Mod, "let a = 1;\nlet b = 2 in let c = b in\nc;\nlet d = 3"),
+  ("a type", Mod, "type T = Int in 1;\nlet d = 3"),
+  ("a word that starts with `in`", Mod, "let b = 2 index;\nlet d = 3"),
+  ("a type, and such a word", Mod, "type T = Int index;\nlet d = 3"),
+  ("such a word after the `=`", Mod, "let b = index;\nlet d = 3"),
+  ("such a word in a chain", Mod, "let b = 2 in let c = 3 index;\nlet d = 3"),
   (
     "such a word in a module in a program",
     Exp,
@@ -1467,7 +1467,7 @@ let let_in_cases = [
   (
     "what a `case` matches",
     Mod,
-    "let b = case let x = 1 in x | 1 => 2 end;\nlet d = 3;",
+    "let b = case let x = 1 in x | 1 => 2 end;\nlet d = 3",
   ),
 ];
 
