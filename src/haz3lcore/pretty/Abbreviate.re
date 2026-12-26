@@ -1,6 +1,6 @@
-/* A probe shows a term in the inline printer's syntax. Try it whole first,
-   stopping the walk before an arbitrarily large value gets to the printer.
-   Otherwise print the form with holes, then fill them in reading order.
+/* A probe shows a term in the inline printer's syntax. Try a whole
+   term or a list prefix, stopping the walk before an arbitrarily large
+   value gets to the printer. Otherwise fill holes in reading order.
    Every trial is printed in its actual context, including the siblings
    already chosen. A cut can change both spacing and grouping. */
 open Util;
@@ -91,16 +91,17 @@ let prefix = (width, s) => {
 let exp = (s): Any.t => Exp(Exp.fresh(Var(s)));
 let pat = (s): Any.t => Pat(IdTagged.fresh(Var(s): Pat.term));
 let typ = (s): Any.t => Typ(Typ.fresh(Var(TyVar.of_written(s))));
-let label = (s): Any.t => {
+let cut_label = (s): Label.t => {
   let annotation = IdTagged.IdTag.fresh();
-  Label({
+  {
     term: Label(s),
     annotation: {
       ...annotation,
       lexeme: Some(s),
     },
-  });
+  };
 };
+let label = (s): Any.t => Label(cut_label(s));
 
 let hole = (x: Any.t): Any.t =>
   switch (x) {
@@ -596,29 +597,144 @@ let token = (node: Any.t): option(int => Any.t) => {
   };
 };
 
-/* On long sequences, spend the budget on complete leading items instead
+/* Strings and records can fill a narrow sample on their own. Small
+   integers already go into the prefix whole. For other short lists keep
+   the reservations, e.g. for a constructor and its argument. */
+let batch_list = (node: Any.t) =>
+  switch (node) {
+  | Exp({ term: ListLit(([first, ..._] as xs, _)), _ }) =>
+    let count = list_length(xs);
+    switch (first.term) {
+    | Atom(String(_))
+    | Tuple([Labeled(_), ..._]) => Some(count)
+    /* A few digits often fit on the first try. */
+    | Atom(Int(_)) when count > 3 => Some(count)
+    /* The general prefix search bounds work on any long list. */
+    | _ => count > 8 ? Some(count) : None
+    };
+  /* Only value lists have a stand-alone count for the entire tail. */
+  | _ => None
+  };
+
+/* Take the measured overflow off a string, also when it ends a record.
+   If it is all gone, shorten labels from the right. This is a proposal:
+   the printer still has to accept it, with any changes to quoting. */
+let trim = (excess, x: Exp.t): option(Exp.t) => {
+  let string = (a, x) =>
+    Option.map(token(Exp(x)), ~f=cut =>
+      as_exp(cut(max(1, columns(Atom.to_literal(a)) - excess)))
+    );
+  switch (x.term) {
+  | Atom(String(_) as a) => string(a, x)
+  | Tuple(entries) =>
+    switch (List.rev(entries)) {
+    | [Labeled(eq, l, { term: Atom(String(_) as a), _ } as v), ...rest] =>
+      let left =
+        ref(excess - (columns(Atom.to_literal(a)) - ellipsis_cost));
+      let shorten_label = (entry: TupleEntry.t(Exp.t)) =>
+        switch (entry) {
+        | Labeled(eq, { term: Label(name), _ }, v) when left^ > 0 =>
+          let width = columns(name);
+          let take = min(left^, width - ellipsis_cost);
+          if (take > 0) {
+            left := left^ - take;
+            Labeled(eq, cut_label(prefix(width - take, name)), v);
+          } else {
+            entry;
+          };
+        /* Preserve entries with no printable name or no more excess. */
+        | _ => entry
+        };
+      Option.bind(
+        string(a, v),
+        ~f=v => {
+          let entries =
+            List.rev_map([Labeled(eq, l, v), ...rest], ~f=shorten_label);
+          left^ > 0
+            ? None
+            : Some(
+                {
+                  ...x,
+                  term: Tuple(entries),
+                }: Exp.t,
+              );
+        },
+      );
+    /* Other records use the ordinary prefix search. */
+    | _ => None
+    }
+  /* Other items use the usual sequence and slot search. */
+  | _ => None
+  };
+};
+
+/* On sequences, spend the budget on complete leading items instead
    of printing a row of holes once for every child we put back. Interpolate
    between measured prefixes. This only chooses the next trial: the printer
    still has to accept that trial in context. A miss narrows the interval.
    After a miss, finish the bracket even if the items vary wildly: an
    overestimate at a larger budget must not discard a fitting prefix. */
-let batch = (~cleanup, room, budget, width, offer, count, build) => {
+let batch = (~cleanup, ~include_all, room, budget, width, offer, count, build) => {
+  let show = x => Option.is_some(offer(x));
+  let partial = (n, excess, x: Any.t) =>
+    switch (x) {
+    | Exp({ term: ListLit((xs, ty)), _ } as list) =>
+      let put = xs =>
+        show(
+          Exp({
+            ...list,
+            term: ListLit((xs, ty)),
+          }),
+        );
+      switch (xs) {
+      | [first, ...tail] when n == 1 =>
+        let keep = x => put([x, ...tail]);
+        Option.exists(trim(excess, first), ~f=keep)
+        || count > 1
+        && Option.exists(sequence(room, Exp(first)), ~f=seq =>
+             seq.numbered
+             && seq.count > 1
+             && (keep(as_exp(seq.build(1, true))) || show(build(0, true)))
+           );
+      /* A count of one can hide the prefix of the final string. */
+      | _ when n == count =>
+        switch (List.rev(xs)) {
+        | [{ term: Atom(String(_) as a), _ } as last, ...rest]
+            when
+              columns(Atom.to_literal(a))
+              - excess > columns(Atom.to_literal(String(flat_ellipses))) =>
+          Option.exists(trim(excess, last), ~f=cut =>
+            put(List.rev([cut, ...rest]))
+          )
+        /* Other endings keep the count. */
+        | _ => false
+        }
+      /* Search for a whole prefix before opening any item. */
+      | _ => false
+      };
+    /* Only lists can replace an item without losing its field label. */
+    | _ => false
+    };
   let trial = n =>
-    Option.map(
-      whole(~cleanup, room, build(n, true)),
-      ~f=x => {
-        let fits = Option.is_some(offer(x));
-        (fits, width^);
-      },
-    );
-  let cap = min(count - 1, room);
+    switch (whole(~cleanup, room, build(n, true))) {
+    | None => `Large
+    | Some(x) =>
+      let fits = show(x);
+      let measured = width^;
+      !fits && partial(n, measured - budget, x)
+        ? `Done : `Measured((fits, measured));
+    };
+  let cap = min(include_all ? count : count - 1, room);
   let rec search = (n, w, step, hi, fuel) =>
     /* A measured miss bounds the search from above. In that case try
        at least one more item, switching to bisection after two guesses. */
-    if (n < hi && w < budget && (hi < cap || step > 0)) {
+    if (n < hi && (hi == count || w < budget && (hi < cap || step > 0))) {
       let next = fuel > 0 ? min(hi, n + max(1, step)) : (n + hi + 1) / 2;
+      /* The full list may still fit where a count of one fails. */
+      let next = hi == count && next == count - 1 ? count : next;
       switch (trial(next)) {
-      | Some((fits, measured)) =>
+      | `Done => ()
+      | `Measured(fits, measured) =>
         let delta = max(1, measured - w);
         let project = left => left * (next - n) / delta;
         if (fits) {
@@ -626,46 +742,16 @@ let batch = (~cleanup, room, budget, width, offer, count, build) => {
         } else {
           search(n, w, project(budget - w), next - 1, fuel - 1);
         };
-      | None => search(n, w, 0, next - 1, 0)
+      | `Large => search(n, w, 0, next - 1, 0)
       };
     };
   switch (trial(1)) {
-  | Some((true, w)) =>
+  | `Measured(true, w) =>
     search(1, w, 1, cap, 3);
     true;
-  | Some((false, measured)) =>
-    /* When even the first item is too wide, try one recognizable
-       part of it before resorting to holes. A string can lose just
-       the excess. A nested group can keep its first entry and count. */
-    switch (build(1, true)) {
-    | Exp({ term: ListLit(([first, ...tail], ty)), _ } as list) =>
-      let partial =
-        switch (first.term) {
-        | Atom(String(_) as a) =>
-          Option.map(token(Exp(first)), ~f=cut =>
-            cut(max(1, columns(Atom.to_literal(a)) - (measured - budget)))
-          )
-        /* Structured items use their own prefix policy, if any. */
-        | _ =>
-          Option.bind(sequence(room, Exp(first)), ~f=seq =>
-            seq.numbered && seq.count > 1
-              ? whole(~cleanup, room, seq.build(1, true)) : None
-          )
-        };
-      Option.exists(partial, ~f=x =>
-        Option.is_some(
-          offer(
-            Exp({
-              ...list,
-              term: ListLit(([as_exp(x), ...tail], ty)),
-            }),
-          ),
-        )
-      );
-    /* Only lists can replace an item without losing its field label. */
-    | _ => false
-    }
-  | None => false
+  | `Done => true
+  | `Large
+  | `Measured(false, _) => false
   };
 };
 
@@ -673,8 +759,8 @@ let batch = (~cleanup, room, budget, width, offer, count, build) => {
    longer than the last item it replaces, so try the whole group before
    bisecting. A single unnamed field would add an explicit _=, and a
    singleton group of arguments would become a different application. */
-let group = (~cleanup, room, budget, width, node, offer) => {
-  let trial = x => {
+let group = (~cleanup, ~batch_count, room, budget, width, node, offer) => {
+  let trial = (~complete=false, x) => {
     switch (
       try(Some(skeleton(room, x))) {
       | Large => None
@@ -682,18 +768,28 @@ let group = (~cleanup, room, budget, width, node, offer) => {
     ) {
     | None => None
     | Some((bare, slots, fill)) =>
-      Option.map(offer(bare), ~f=seg => (seg, slots, fill))
+      Option.map(offer(bare), ~f=seg => (seg, slots, fill, complete))
     };
   };
 
   switch (sequence(room, node)) {
-  | None => (false, trial(node))
+  | None => (false, trial(~complete=true, node))
   | Some({ count, build, even, numbered, least }) =>
-    /* On small groups the ordinary search can afford to reserve a
-       minimum for every item. On large ones try a batch first, and
-       if even one whole item fails, open just the first. */
-    let many = numbered && count > 8;
-    if (many && batch(~cleanup, room, budget, width, offer, count, build)) {
+    /* When batching cannot even keep one item, open just the first.
+       Other groups reserve a minimum for as many slots as fit. */
+    let include_all = Option.is_some(batch_count) && count != 2;
+    let many = Option.is_some(batch_count) || numbered && count > 8;
+    if (many
+        && batch(
+             ~cleanup,
+             ~include_all,
+             room,
+             budget,
+             width,
+             offer,
+             count,
+             build,
+           )) {
       (even, None);
     } else {
       let cap = many ? 1 : min(count, room);
@@ -710,7 +806,7 @@ let group = (~cleanup, room, budget, width, node, offer) => {
         };
 
       let found =
-        switch (trial(build(cap, numbered))) {
+        switch (trial(~complete=cap == count, build(cap, numbered))) {
         | Some(_) as yes => yes
         | None => search(least, cap - 1, None)
         };
@@ -769,7 +865,7 @@ let shorten = (~render, available, root) => {
       None;
     };
   };
-  let rec grow = (~cleanup, budget, put, original, credit) => {
+  let rec grow = (~cleanup, ~missed, budget, put, original, credit) => {
     /* As in [whole], nothing inside a type is cleaned up. */
     let (cleanup, node) =
       switch ((original: Any.t)) {
@@ -786,36 +882,31 @@ let shorten = (~render, available, root) => {
       | Any(_) => (cleanup, original)
       };
     let offer = put(budget);
-    /* A runtime numeric literal has no recorded lexeme. Its exact token
-       comes from Atom.to_literal. Skip building a segment for thousands of
-       digits only to discard it at every step of a drag. */
+    /* A runtime literal has no recorded lexeme. Its exact token comes
+       from Atom.to_literal. Avoid printing thousands of digits only
+       to discard them at every step of a drag. */
     let room = budget - used^ + credit;
     let too_long =
       switch (node) {
       | Exp({
-          term: Atom((Int(_) | SInt(_) | Nat(_) | Float(_)) as a),
+          term: Atom((Int(_) | SInt(_) | Nat(_) | Float(_) | String(_)) as a),
           annotation: { lexeme: None, _ },
         }) =>
         columns(Atom.to_literal(a)) > room
+      /* A label may also need quoting, but never less than its name. */
+      | Label({ term: Label(name), _ }) => columns(name) > room
       /* Anything without that precise literal spelling needs the printer. */
       | _ => false
       };
-    /* Each list item needs at least one visible token. Avoid sending
-       the entire list to the printer when the work guard still permits it. */
-    let many_items =
-      switch (node) {
-      | Exp({ term: ListLit((xs, _)), _ }) =>
-        !List.is_empty(List.drop(xs, room))
-      /* Only list literals can take this shortcut. The ordinary guard
-         bounds work on every shape. */
-      | _ => false
-      };
-    if (many_items
-        || too_long
-        || !
-             Option.exists(whole(~cleanup, room, node), ~f=x =>
-               Option.is_some(offer(x))
-             )) {
+    /* Try a pair whole first: its last item can be shorter than a
+       count of one. For longer lists batch includes the whole list. */
+    let batch_count = batch_list(node);
+    let prefix_first = Option.exists(batch_count, ~f=n => n != 2);
+    let tried =
+      missed || prefix_first || too_long ? None : whole(~cleanup, room, node);
+    if (Option.exists(tried, ~f=x => Option.is_some(offer(x)))) {
+      true;
+    } else {
       switch (token(node)) {
       | Some(cut) =>
         /* A cut may itself need a space next to another token. */
@@ -823,13 +914,25 @@ let shorten = (~render, available, root) => {
           if (w > 0 && Option.is_none(offer(cut(w)))) {
             fit(w - 1);
           };
-        fit(room);
+        /* A one-column cut of an oversized token would only put the
+           same mark back in its slot. */
+        if (!too_long || room > ellipsis_cost || credit != ellipsis_cost) {
+          fit(room);
+        };
       | None =>
         let (even, parts) =
-          group(~cleanup, room, budget, measured, node, offer);
+          group(~cleanup, ~batch_count, room, budget, measured, node, offer);
         Option.iter(
           parts,
-          ~f=((seg, slots, fill)) => {
+          ~f=((seg, slots, fill, complete)) => {
+            /* Restoring the last slot of a complete group, with every
+               earlier slot restored whole, would just reprint the failed
+               candidate. This also covers a single child inside parens. */
+            let remaining =
+              ref(
+                complete && (missed || Option.is_some(tried))
+                  ? List.length(slots) : 0,
+              );
             let visit = (budget, slot) => {
               let put_child = (budget, x) => {
                 let prev = slot.shown;
@@ -848,15 +951,27 @@ let shorten = (~render, available, root) => {
                    other fill with credit for the mark it replaces. */
                 | _ => ellipsis_cost
                 };
-              grow(~cleanup, budget, put_child, slot.original, credit);
+              decr(remaining);
+              if (!
+                    grow(
+                      ~cleanup,
+                      ~missed=remaining^ == 0,
+                      budget,
+                      put_child,
+                      slot.original,
+                      credit,
+                    )) {
+                remaining := 0;
+              };
             };
             in_order(budget, used, even, seg, slots, visit);
           },
         );
       };
+      false;
     };
   };
-  grow(~cleanup=true, limit, try_show, root, 0);
+  ignore(grow(~cleanup=true, ~missed=false, limit, try_show, root, 0));
   switch (best^) {
   | Some(answer) => answer
   | None =>
