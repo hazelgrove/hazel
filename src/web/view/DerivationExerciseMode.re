@@ -371,6 +371,7 @@ module Update = {
             cells:
               DerivationExercise.put_stitched(pos, model.cells, new_cell),
           };
+        | DrawerRows(_)
         | ResultAction(_) =>
           let* new_cell =
             CellEditor.Update.update(~settings, ~mode, cell_action, cell);

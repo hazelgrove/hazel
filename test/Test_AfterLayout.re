@@ -81,7 +81,7 @@ let with_elements = (elements, f) =>
 let make_box: Js.Unsafe.any =
   Js.Unsafe.eval_string(
     {|((right, bottom) => {
-      const box = {present:true, log:'', props:{}};
+      const box = {clientWidth: 640, present:true, log:'', props:{}};
       const element = rect => ({getBoundingClientRect() {box.log+='R'; return rect}});
       const editor=element({left:20,top:10,right:500});
       const offside=element({right,bottom});
@@ -132,6 +132,17 @@ let box_size = () => {
       Web.ScrollWidth.fit_code_boxes();
       check(string, "no synchronous layout", "", trace(a) ++ trace(b));
       layout();
+      check(
+        string,
+        "values wrap at the visible pane",
+        "640.00px",
+        Js.to_string(
+          Js.Unsafe.get(
+            Js.Unsafe.get(b, "props"),
+            Js.string("--drawer-width"),
+          ),
+        ),
+      );
       check(
         string,
         "width in first box",
@@ -435,6 +446,43 @@ let display_law =
     },
   );
 
+let drawer = () => {
+  let el =
+    Js.Unsafe.eval_string(
+      {|({isConnected:true,height:50,getBoundingClientRect(){return {height:this.height}}})|},
+    );
+  let writes = ref([]);
+  Web.Drawer.watch(
+    ~height=25.,
+    ~report=
+      n => {
+        writes := [n, ...writes^];
+        Ui_effect.Ignore;
+      },
+    el,
+  );
+  let resize = n => {
+    Js.Unsafe.set(el, "height", n);
+    AfterLayout.schedule(() => {
+      let prior = writes^;
+      () =>
+        check(
+          int,
+          "read before write",
+          1,
+          List.length(writes^) - List.length(prior),
+        );
+    });
+    layout(~resized=[Js.Unsafe.inject(el)], ());
+  };
+  resize(50);
+  resize(93);
+  resize(25);
+  Web.Drawer.unwatch(el);
+  layout(~resized=[Js.Unsafe.inject(el)], ());
+  check(list(int), "grow, shrink and detach", [1, 4, 2], writes^);
+};
+
 let tests = (
   "AfterLayout",
   [
@@ -443,6 +491,7 @@ let tests = (
       `Quick,
       ordering,
     ),
+    test_case("drawer height follows resize", `Quick, drawer),
     test_case("code boxes own their measurements", `Quick, box_size),
     test_case("overlapping probes", `Quick, overlapping),
     test_case(

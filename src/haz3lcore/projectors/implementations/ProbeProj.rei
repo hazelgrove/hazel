@@ -4,6 +4,7 @@ type probe_model = {
   drawer_mode: bool,
   auto_rich: bool,
   rich_off: bool,
+  bare: bool,
   /* Drawer folds, by path into the value, shared by the probe's samples:
      groups the user opened (true) or folded (false), and the items a
      sequence shows. See ValueOutline. */
@@ -16,6 +17,8 @@ type probe_model = {
   /* the widths of samples resized by themselves, by id (DrawerWidth) */
   sample_widths: list((int, int)),
 };
+let tail_model: string;
+let is_bare: string => bool;
 let init_probe_model: probe_model;
 /* What Shift+Esc leaves of a probe's model. Also resets the settings of all
    probes. */

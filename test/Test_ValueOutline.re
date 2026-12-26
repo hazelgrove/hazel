@@ -507,6 +507,7 @@ let test_drawer_width_floor = () => {
     P.update(
       str(ProbeProj.sexp_of_probe_model(ProbeProj.init_probe_model)),
       {
+        program_value: false,
         id: Id.invalid,
         syntax: [],
         statics: None,
@@ -550,6 +551,7 @@ let test_drawer_widths = () =>
           statics: None,
           dynamics: None,
           elaborated: None,
+          program_value: false,
           utility: u,
         },
         Sexplib.Sexp.to_string(ProbeProj.sexp_of_action(action)),

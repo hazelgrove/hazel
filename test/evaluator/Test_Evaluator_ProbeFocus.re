@@ -4635,6 +4635,7 @@ run(early, [30, 40, 50])|},
           let ed = Live.editor(t);
           let line = line(ed, ed.z, id);
           let info: Haz3lcore.ProjectorBase.info = {
+            program_value: false,
             id,
             syntax: [],
             statics: Id.Map.find(ed.info_map, id),

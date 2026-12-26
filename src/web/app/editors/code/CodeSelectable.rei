@@ -14,6 +14,7 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
+      ~tail_probe: bool=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
       ~ctx: Language.Ctx.t=?,
@@ -50,6 +51,8 @@ module View: {
       ~lines: bool=?,
       ~cull: bool=?,
       ~dynamics: Language.Dynamics.Map.t,
+      ~drawer: Util.Id.t => option(Virtual_dom.Vdom.Node.t)=?,
+      ~proofs: list((Util.Id.t, Virtual_dom.Vdom.Node.t))=?,
       ~incr_eval: Language.EvaluatorState.incr_eval=?,
       ~pending_eval_ids: list(Util.Id.t)=?,
       ~show_active_eval: bool=?,

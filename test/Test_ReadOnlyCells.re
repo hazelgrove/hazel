@@ -1393,7 +1393,11 @@ module EveryCell = {
       "takes a proof step",
       proves,
       switch (
-        after(ResultAction(TheoremsAction(TheoremUpdate(0, RemoveStep))))
+        after(
+          ResultAction(
+            TheoremsAction(TheoremUpdate(Util.Id.invalid, RemoveStep)),
+          ),
+        )
       ) {
       | exception Updated.InvalidAction => true
       | _ => false

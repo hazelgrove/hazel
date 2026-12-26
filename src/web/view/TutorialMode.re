@@ -150,7 +150,7 @@ module Update = {
           ),
         cells: Tutorial.put_stitched(pos, model.cells, new_cell),
       };
-    | Editor(pos, ResultAction(_) as action) =>
+    | Editor(pos, (ResultAction(_) | DrawerRows(_)) as action) =>
       let cell = Tutorial.get_stitched(pos, model.cells);
       let* new_cell =
         CellEditor.Update.update(
