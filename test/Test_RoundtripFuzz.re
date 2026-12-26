@@ -265,6 +265,7 @@ let stray_closer = (~root, ~closer, (before, after, digit, nested)) => {
     move,
     [
       Action.Insert(closer),
+      Insert(closer),
       Insert(string_of_int(digit + 1)),
       Insert("2"),
     ],
