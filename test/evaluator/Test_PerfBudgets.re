@@ -33,7 +33,7 @@ let work_and_nodes =
     Evaluator.evaluate_counting_work(
       ~prev,
       ~eval_info,
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for_evaluator(),
       elab,
     );
   (result, state.incr_eval, steps, IdTagged.built^ - before);
@@ -309,7 +309,7 @@ let limited_test = () => {
     Evaluator.evaluate_counting_work_limited(
       ~step_limit,
       ~eval_info,
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for_evaluator(),
       elab,
     )
     |> Option.map(~f=snd);

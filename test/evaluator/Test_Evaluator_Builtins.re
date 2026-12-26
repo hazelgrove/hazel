@@ -30,7 +30,7 @@ let tests = (
     test_case(
       "every Hazel builtin is closed over just its free variables", `Quick, () =>
       List.iter(Builtins.hazel_fns, ~f=({ name, _ }: BuiltinsUtil.hazel_fn) =>
-        switch (Environment.lookup(Builtins.env_init, name)) {
+        switch (Environment.lookup(Builtins.env_for_evaluator(), name)) {
         | Some(d) =>
           switch (DHExp.term_of(d)) {
           | FixF(_, _, Some(env)) =>
@@ -44,7 +44,7 @@ let tests = (
             )
           | _ => fail(name ++ " is not a closed fixpoint")
           }
-        | None => fail(name ++ " is missing from env_init")
+        | None => fail(name ++ " is missing from the builtin environment")
         }
       )
     ),
@@ -56,7 +56,7 @@ let tests = (
       List.iter(
         Builtins.hazel_fns,
         ~f=({ name, _ }: BuiltinsUtil.hazel_fn) => {
-          let fix = Environment.lookup(Builtins.env_init, name);
+          let fix = Environment.lookup(Builtins.env_for_evaluator(), name);
           let used =
             Option.value_map(fix, ~default=[], ~f=Language.Exp.free_vars);
           if (!List.is_empty(used)) {

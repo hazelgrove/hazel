@@ -135,7 +135,7 @@ let test_superseded_evaluation = () => {
     Evaluator.start_yielding_evaluation(
       ~prev,
       ~eval_info=eval_info_map,
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for_evaluator(),
       expr,
     );
   };

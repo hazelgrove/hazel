@@ -86,7 +86,7 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
   let (_, state) =
     Evaluator.evaluate(
       ~eval_info=EvalInfo.of_targets(targets),
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for_evaluator(),
       elaborated,
     );
   {
@@ -498,7 +498,7 @@ module Live = {
     let evaluation =
       Evaluator.start_yielding_evaluation(
         ~eval_info=request.eval_info_map,
-        ~env=Builtins.env_init,
+        ~env=Builtins.env_for_evaluator(),
         request.expr,
       );
     ignore(Evaluator.run_yielding_slice(~step_budget=steps, evaluation));
@@ -899,7 +899,7 @@ let replay = (t: Live.t): (Live.t, int) => {
     go(
       Evaluator.start_yielding_evaluation(
         ~eval_info=request.eval_info_map,
-        ~env=Builtins.env_init,
+        ~env=Builtins.env_for_evaluator(),
         request.expr,
       ),
       update(StartStreamingEval, t),
@@ -3344,7 +3344,11 @@ classify(5)|},
         let time_eval = eval_info => {
           let t0 = Stdlib.Sys.time();
           ignore(
-            Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, req.expr),
+            Evaluator.evaluate(
+              ~eval_info,
+              ~env=Builtins.env_for_evaluator(),
+              req.expr,
+            ),
           );
           Stdlib.Sys.time() -. t0;
         };

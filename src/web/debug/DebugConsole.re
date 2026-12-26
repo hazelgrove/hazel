@@ -17,9 +17,8 @@ let print =
   | "F3" => term |> Language.Exp.show |> print
   | "F4" => map |> Language.Statics.Map.show |> print
   | "F5" when settings.core.dynamics =>
-    let env_init = Language.Builtins.env_for_evaluator();
-    let (result, _) =
-      Language.Evaluator.evaluate(~env=env_init, statics.elaborated);
+    let env = Language.Builtins.env_for_evaluator();
+    let (result, _) = Language.Evaluator.evaluate(~env, statics.elaborated);
     result |> Language.DHExp.show |> print;
   | "F5" => print("Dynamics disabled, cannot show evaluation.")
   | "F6" =>
@@ -56,9 +55,8 @@ let print =
       | outputs => Some(String.concat(~sep="\n", outputs))
       };
 
-    let env_init = Language.Builtins.env_for_evaluator();
-    let (_, state) =
-      Language.Evaluator.evaluate(~env=env_init, statics.elaborated);
+    let env = Language.Builtins.env_for_evaluator();
+    let (_, state) = Language.Evaluator.evaluate(~env, statics.elaborated);
     let res = print_summary(state);
     switch (res) {
     | Some(summary) => print(summary)
@@ -66,9 +64,8 @@ let print =
     };
   | "F9" =>
     /* Print program with probes in text-only format */
-    let env_init = Language.Builtins.env_for_evaluator();
-    let (_, state) =
-      Language.Evaluator.evaluate(~env=env_init, statics.elaborated);
+    let env = Language.Builtins.env_for_evaluator();
+    let (_, state) = Language.Evaluator.evaluate(~env, statics.elaborated);
     let probe_map = state.probes |> Language.Sample.Map.finalize;
     let text =
       ProbeText.of_zipper(

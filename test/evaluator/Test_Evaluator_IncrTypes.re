@@ -1764,7 +1764,7 @@ let test_module_probe_captures = () => {
   let eval_info =
     Test_Evaluator_Prelude.eval_info_with_probes(probes, exp, info_map);
   let (_, state) =
-    Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+    Evaluator.evaluate(~eval_info, ~env=Builtins.env_for_evaluator(), elab);
   Alcotest.(check(list(string)))(
     "captured",
     ["y"],

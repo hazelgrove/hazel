@@ -22,7 +22,8 @@ let testable_exp =
       exp,
   );
 let evaluate = unevaluated => {
-  let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, unevaluated);
+  let (result, _) =
+    Evaluator.evaluate(~env=Builtins.env_for_evaluator(), unevaluated);
   result;
 };
 let dhexp_typ = testable_exp();
@@ -163,7 +164,7 @@ let calls_made = (~step_limit: int, term: Exp.t): list(list(Id.t)) => {
       Evaluator.evaluate_and_limit(
         ~step_limit,
         ~eval_info,
-        ~env=Builtins.env_init,
+        ~env=Builtins.env_for_evaluator(),
         elab,
       );
     (elab, result);
@@ -493,7 +494,7 @@ let full_preservation_test = (uexp: TermBase.exp_t): unit => {
   let ty = elaborated_type(statics, uexp);
 
   let (evaluated, _) =
-    Evaluator.evaluate(~env=Builtins.env_init, elaborated);
+    Evaluator.evaluate(~env=Builtins.env_for_evaluator(), elaborated);
   let (new_statics, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), evaluated);
 

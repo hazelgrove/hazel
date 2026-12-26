@@ -9,4 +9,3 @@ let forms_init: BuiltinsUtil.forms;
 
 /* The local engine for standalone callers, or the selected worker on the page. */
 let env_for_evaluator: unit => Environment.t(Exp.t);
-let env_init: Environment.t(Exp.t);

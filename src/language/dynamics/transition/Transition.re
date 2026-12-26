@@ -1100,7 +1100,7 @@ module Transition = (EV: EV_MODE) => {
             let builtin =
               VarMap.lookup(Builtins.forms_init, ident)
               |> Option.value_or_thunk(~default=() => {
-                   /* Never raised on an elaborated term: Builtins.env_init
+                   /* Never raised on an elaborated term: Builtins.env_for_evaluator()
                       only makes a BuiltinFun of a name in forms_init, and
                       Statics elaborates one of any other name to Invalid. */
                    raise(

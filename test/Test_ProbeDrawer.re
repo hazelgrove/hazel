@@ -2348,7 +2348,7 @@ let tests = (
           let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
           let (_, elab) =
             Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-          fst(Evaluator.evaluate(~env=Builtins.env_init, elab));
+          fst(Evaluator.evaluate(~env=Builtins.env_for_evaluator(), elab));
         };
         let drawer_text = value => {
           let info = probe([value]);

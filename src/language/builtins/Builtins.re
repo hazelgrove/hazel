@@ -85,5 +85,3 @@ let env_for_evaluator = {
   let by_max = Memo.general(~hashable=Int.hashable, _max => make_env());
   () => by_max(SInt.max_value());
 };
-
-let env_init = env_for_evaluator();

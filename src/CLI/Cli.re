@@ -411,7 +411,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
       let (_, state) =
         Evaluator.evaluate(
           ~eval_info=EvalInfo.of_targets(sample_map),
-          ~env=Builtins.env_init,
+          ~env=Builtins.env_for_evaluator(),
           elaborated,
         );
       EvaluatorState.get_probes(state);

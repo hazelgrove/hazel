@@ -7127,7 +7127,7 @@ let shown_probes = (z: Zipper.t): string => {
   let (_, state) =
     Evaluator.evaluate(
       ~eval_info=EvalInfo.of_targets(targets),
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for_evaluator(),
       elaborated,
     );
   ProbeText.of_zipper(

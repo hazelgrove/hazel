@@ -300,7 +300,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       Evaluator.evaluate(
         ~prev,
         ~eval_info,
-        ~env=Builtins.env_init,
+        ~env=Builtins.env_for_evaluator(),
         cached.elaborated,
       ),
     );

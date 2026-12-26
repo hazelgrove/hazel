@@ -2963,7 +2963,7 @@ let operator_hole_operand_tests = {
 let value_of = (term: Exp.t): Exp.t => {
   let (_, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  fst(Evaluator.evaluate(~env=Builtins.env_init, elab))
+  fst(Evaluator.evaluate(~env=Builtins.env_for_evaluator(), elab))
   |> DHExp.strip_ascriptions;
 };
 

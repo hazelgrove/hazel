@@ -41,7 +41,12 @@ let eval_incr =
     : (Exp.t, EvaluatorState.t, EvaluatorState.incr_eval) => {
   let (elab, eval_info) = StandaloneProgram.prepare(exp);
   let (result, state) =
-    Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
+    Evaluator.evaluate(
+      ~prev,
+      ~eval_info,
+      ~env=Builtins.env_for_evaluator(),
+      elab,
+    );
   (result, state, state.incr_eval);
 };
 
@@ -393,7 +398,7 @@ let test_streams_what_is_reused = () => {
       Evaluator.start_yielding_evaluation(
         ~prev,
         ~eval_info=eval_info_of_statics(info_map),
-        ~env=Builtins.env_init,
+        ~env=Builtins.env_for_evaluator(),
         elab,
       ),
     );
@@ -421,7 +426,12 @@ let eval_with_targets =
   let (info_map, elab) = statics_and_elab(term);
   let eval_info =
     EvalInfo.of_info_map(~probe_all=false, ~targets, ~pinned=None, info_map);
-  Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
+  Evaluator.evaluate(
+    ~prev,
+    ~eval_info,
+    ~env=Builtins.env_for_evaluator(),
+    elab,
+  );
 };
 
 let replace_first_u_plus_one = (exp: Exp.t): Exp.t => {
@@ -1020,7 +1030,7 @@ let test_probe_replay_on_reuse = () => {
     Evaluator.evaluate(
       ~prev=IncrEval.empty,
       ~eval_info,
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for_evaluator(),
       elab,
     );
   /* Second run: same elaboration, same (empty) targets. Just confirm the
@@ -1029,7 +1039,7 @@ let test_probe_replay_on_reuse = () => {
     Evaluator.evaluate(
       ~prev=state1.incr_eval,
       ~eval_info,
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for_evaluator(),
       elab,
     );
   check(
@@ -2081,7 +2091,7 @@ non_negative(5)|},
     Evaluator.evaluate_counting_work(
       ~prev,
       ~eval_info,
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for_evaluator(),
       elab,
     );
   check(dhexp_typ, "edited result", parse_exp("6"), result);
@@ -2109,7 +2119,11 @@ non_negative(5)|},
         xs,
       );
     let (elab, eval_info) = StandaloneProgram.prepare(parse_exp(src));
-    Evaluator.evaluate_counting_work(~eval_info, ~env=Builtins.env_init, elab)
+    Evaluator.evaluate_counting_work(
+      ~eval_info,
+      ~env=Builtins.env_for_evaluator(),
+      elab,
+    )
     |> snd;
   };
   let overhead = n =>
@@ -2178,7 +2192,7 @@ let test_cast_constructor_reuse = () =>
 /* Regression test: builtins must participate in reuse.
  *
  * A subexpression that references a builtin (e.g. `string_length`) has that
- * builtin's name among those it reads. The builtin is bound in `Builtins.env_init`,
+ * builtin's name among those it reads. The builtin is bound in `Builtins.env_for_evaluator()`,
  * never via a let/pattern, so its name has no provenance entry unless the
  * reuse_map is seeded from the environment. Before that seeding,
  * an expression that reads a builtin could NEVER be reused — and neither could
@@ -3179,7 +3193,14 @@ let check_samples = (~probes_before, ~probes_after, exp: Exp.t, edited: Exp.t) =
   let run = (~prev=IncrEval.empty, probes, exp) => {
     let (info_map, elab) = statics_with_probes(probes, exp);
     let eval_info = eval_info_with_probes(probes, exp, info_map);
-    snd(Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab));
+    snd(
+      Evaluator.evaluate(
+        ~prev,
+        ~eval_info,
+        ~env=Builtins.env_for_evaluator(),
+        elab,
+      ),
+    );
   };
   let prev = run(probes_before, exp).incr_eval;
   check_same_samples(
@@ -3205,7 +3226,11 @@ let test_same_samples_of_functions = () => {
           info_map,
         );
       let (_, state) =
-        Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+        Evaluator.evaluate(
+          ~eval_info,
+          ~env=Builtins.env_for_evaluator(),
+          elab,
+        );
       EvaluatorState.get_probes(state);
     };
     let edited = replace_int_lit(~from, ~to_=10, exp);
@@ -3357,13 +3382,13 @@ let r : (p=[Int], q=Int) = (p=^^probe([8]), q=3) in (u, r.p, r.q)|},
   let check_reuse = (msg, exp, edited) => {
     let (elab, eval_info) = prepare(exp);
     let (_, state) =
-      Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+      Evaluator.evaluate(~eval_info, ~env=Builtins.env_for_evaluator(), elab);
     let (elab, eval_info) = prepare(edited);
     let (_, { incr_eval: incr, _ }: EvaluatorState.t) =
       Evaluator.evaluate(
         ~prev=state.incr_eval,
         ~eval_info,
-        ~env=Builtins.env_init,
+        ~env=Builtins.env_for_evaluator(),
         elab,
       );
     check(
@@ -3426,13 +3451,17 @@ let test_reuses_with_all_probes = () => {
       };
       let (elab, eval_info) = prepare(exp);
       let (_, state) =
-        Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, elab);
+        Evaluator.evaluate(
+          ~eval_info,
+          ~env=Builtins.env_for_evaluator(),
+          elab,
+        );
       let (elab, eval_info) = prepare(edited);
       let (_, { incr_eval: incr, _ }: EvaluatorState.t) =
         Evaluator.evaluate(
           ~prev=state.incr_eval,
           ~eval_info,
-          ~env=Builtins.env_init,
+          ~env=Builtins.env_for_evaluator(),
           elab,
         );
       check(
@@ -3622,13 +3651,17 @@ module N = { let a = (let x : M.T = "t" in ["s"]) } in (N.a, 1)|},
   };
   let (el1, ei1) = prepare(rec_exp);
   let (_, st1) =
-    Evaluator.evaluate(~eval_info=ei1, ~env=Builtins.env_init, el1);
+    Evaluator.evaluate(
+      ~eval_info=ei1,
+      ~env=Builtins.env_for_evaluator(),
+      el1,
+    );
   let (el2, ei2) = prepare(replace_int_lit(~from=77, ~to_=78, rec_exp));
   let (_, { incr_eval: incr, _ }: EvaluatorState.t) =
     Evaluator.evaluate(
       ~prev=st1.incr_eval,
       ~eval_info=ei2,
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for_evaluator(),
       el2,
     );
   check(
@@ -3800,7 +3833,13 @@ let check_added_probe = (src, ()) => {
         ~pinned=None,
         info_map,
       );
-    Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab) |> snd;
+    Evaluator.evaluate(
+      ~prev,
+      ~eval_info,
+      ~env=Builtins.env_for_evaluator(),
+      elab,
+    )
+    |> snd;
   };
   let before = run(~probed=false, ());
   let after = run(~prev=before.incr_eval, ~probed=true, ());

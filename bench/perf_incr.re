@@ -42,7 +42,7 @@ let gc = (): unit =>
     Js_of_ocaml.Js.Unsafe.global##gc;
   };
 
-let env = Builtins.env_init;
+let env = Builtins.env_for_evaluator();
 
 /* --- Programs --- */
 
