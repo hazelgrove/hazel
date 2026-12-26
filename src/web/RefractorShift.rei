@@ -38,7 +38,8 @@ let before_render:
   ) =>
   unit;
 
-/* Call after each render, ahead of anything else that scrolls #main. */
+/* Request a measurement after each render with a changed drawer.
+   AfterLayout compensates before following a caret or a sample. */
 let update:
   (
     ~editor_key: string,

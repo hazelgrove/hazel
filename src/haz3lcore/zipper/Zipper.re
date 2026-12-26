@@ -749,6 +749,11 @@ let normalize_and_destroy_selection = (z: t): t =>
 let unselect_and_zip = (~erase_buffer=false, z: t): Segment.t =>
   z |> unselect(~erase_buffer) |> zip;
 
+let completion_source = (~seg=?, z: t): Segment.t =>
+  Option.value_or_thunk(seg, ~default=() =>
+    unselect_and_zip(~erase_buffer=true, z)
+  );
+
 let replace_selection = (focus, segment, z: t): t => {
   ...z,
   selection: Selection.mk(~focus, segment),

@@ -51,7 +51,7 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (FormLabel.t, Direction.t) => 
 /* [t] heads a member at [sort]: `let`, `type`, `module` at Mod */
 let heads_member = (sort: Sort.t, t: Token.t): bool =>
   switch (Form.Expansion.try_get(sort, t)) {
-  | Some((label, _)) => MemberLines.is_member_label(label)
+  | Some((label, _)) => Form.is_member_label(label)
   | None => false
   };
 
@@ -67,10 +67,7 @@ let rec line_of = (ancestors: Ancestors.t): option(int) =>
         Array.of_list(pre),
         List.length(pre),
       );
-    Some(
-      MemberLines.at_members(Ancestor.sort(a))
-        ? MemberLines.member_level(level) : level,
-    );
+    Some(MemberLines.child_level(Ancestor.sort(a), level));
   };
 
 /* a member head typed where a member line starts, after a member not open
@@ -81,16 +78,12 @@ let member_head_sort = (t: Token.t, z: t, ~root): option(Sort.t) =>
     None;
   } else {
     let ancestors = z.relatives.ancestors;
-    switch (
-      MemberLines.member_line_sort(
-        ~sort=Ancestors.sort(root, ancestors),
-        ~line=() => line_of(ancestors),
-        fst(z.relatives.siblings),
-      )
-    ) {
-    | Some(sort) when heads_member(sort, t) => Some(sort)
-    | _ => None
-    };
+    MemberLines.member_line_sort(
+      ~sort=Ancestors.sort(root, ancestors),
+      ~line=() => line_of(ancestors),
+      fst(z.relatives.siblings),
+    )
+    |> Option.filter(~f=heads_member(_, t));
   };
 
 /* Determine the effective sort for insertion, considering both local and parent sorts.
@@ -193,7 +186,9 @@ let insert_shard_core =
 
 /* A module's `let x = 1` is finished as it is, where an expression's waits for
  * its `in`. So an `in` typed in the member that such a head starts makes it an
- * expression's head, as the text `let x = 1 in x;` is read. [tok] is the token to
+ * expression's head, as the text `let x = 1 in x;` is read. So it does where the
+ * member above still wants an expression, as in `let y =` with `let x = 1 in x`
+ * on the next line: that is then the definition of `y`. [tok] is the token to
  * insert. If it goes on to a longer word, as `index`, remolding the level makes
  * the head a member's again. */
 let retype_member_head = (~tok: Token.t, z: t, ~root): t => {
@@ -214,25 +209,37 @@ let retype_member_head = (~tok: Token.t, z: t, ~root): t => {
       None;
     };
   };
-  /* is what follows [rev] at a member level: the caret's own, or that of a `{`
-     that is not closed yet */
-  let in_members = (rev: Segment.t) =>
-    Sort.equal(Ancestors.sort(root, z.relatives.ancestors), Mod)
-    || List.exists(rev, ~f=(p: Piece.t) =>
-         switch (p) {
-         | Tile(t) => MemberLines.opens_members(t)
-         | Grout(_)
-         | Secondary(_)
-         | Projector(_) => false
-         }
-       );
-  let rec starts_member = (rev: Segment.t) =>
+  /* is what follows [rev] at a module's member level? */
+  let in_members = (rev: Segment.t) => {
+    let ancestors = z.relatives.ancestors;
+    switch (
+      MemberLines.holding_level(
+        ~sort=Ancestors.sort(root, ancestors),
+        ~line=() => line_of(ancestors),
+        Array.of_list(List.rev(rev)),
+      )
+    ) {
+    | Some((sort, _, _)) => Sort.equal(sort, Mod)
+    | None => false
+    };
+  };
+  /* the member above goes on with an expression, as after its `=` */
+  let wants_exp = (p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      let (_, r) = Tile.nibs(t);
+      Sort.equal(r.sort, Exp) && !Nib.Shape.equal(r.shape, Convex);
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
+  let rec starts_member_or_exp = (rev: Segment.t) =>
     switch (rev) {
     | [] => in_members([])
-    | [Secondary(_), ...rev] => starts_member(rev)
+    | [Secondary(_), ...rev] => starts_member_or_exp(rev)
     | [Tile(t), ..._] when MemberLines.opens_members(t) => true
     | [(Tile(_) | Grout(_) | Projector(_)) as p, ...rev] =>
-      MemberLines.is_member_sep(p) && in_members(rev)
+      (MemberLines.is_member_sep(p) || wants_exp(p)) && in_members(rev)
     };
   /* back to the nearest head that can take the token, in the caret's member: a
      `;`, or a grout for a missing one, ends the member before. The grout at the
@@ -243,7 +250,7 @@ let retype_member_head = (~tok: Token.t, z: t, ~root): t => {
     | [Tile(t) as p, ...before] =>
       switch (retyped(t)) {
       | Some(p) =>
-        starts_member(before)
+        starts_member_or_exp(before)
           ? Some(List.rev_append(before, [p, ...after])) : None
       | None =>
         MemberLines.is_member_sep(p)

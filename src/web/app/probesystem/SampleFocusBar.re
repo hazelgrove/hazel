@@ -355,12 +355,7 @@ let view =
       );
 
     /* Compute dynamic capacity based on actual bar width and entry names */
-    let bar_width_px =
-      try(
-        Js_of_ocaml.Dom_html.getElementById("sample-focus-bar")##.clientWidth
-      ) {
-      | _ => 600
-      };
+    let bar_width_px = Util.JsUtil.focus_bar_width();
     let available_chars =
       int_of_float(
         float_of_int(bar_width_px) /. globals.font_metrics.col_width,

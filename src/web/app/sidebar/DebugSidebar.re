@@ -290,9 +290,9 @@ let co_ctx_entry_node =
 };
 
 let co_ctx_view_rendered = (~globals, co_ctx: CoCtx.t): Node.t =>
-  switch (co_ctx) {
+  switch (CoCtx.to_list(co_ctx)) {
   | [] => div_c("debug-ctx-empty", [text("(empty)")])
-  | _ =>
+  | co_ctx =>
     div_c(
       "debug-coctx",
       List.map(
@@ -331,9 +331,9 @@ let ctx_to_text = (ctx: Ctx.t): string =>
   };
 
 let co_ctx_to_text = (co_ctx: CoCtx.t): string =>
-  switch (co_ctx) {
+  switch (CoCtx.to_list(co_ctx)) {
   | [] => "(empty)"
-  | _ =>
+  | co_ctx =>
     String.concat(
       ~sep="\n",
       List.map(

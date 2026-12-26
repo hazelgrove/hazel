@@ -1,7 +1,6 @@
 /* Uses Effect.Prevent_default, deprecated in virtual_dom v0.18 (#3124). */
 [@alert "-deprecated"];
 
-open Js_of_ocaml;
 open Virtual_dom.Vdom;
 open Node;
 open Util;
@@ -1017,6 +1016,38 @@ module View = {
       ],
     );
 
+  /* Seed culling and update it on scroll from the same geometry. A
+     drawer or the caret can still move the viewport on this frame. */
+  let request_visible_rows =
+      (~inject: Update.t => Ui_effect.t(unit), model: Model.t) => {
+    let globals = model.globals;
+    if (Editors.Model.supports_viewport_culling(model.editors)
+        && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off) {
+      let row_height = globals.font_metrics.row_height;
+      let visible_rows = globals.visible_rows;
+      AfterLayout.schedule(() => {
+        let viewport = JsUtil.code_viewport_geometry();
+        () =>
+          Option.iter(
+            viewport,
+            ~f=((scroll_top, client_height)) => {
+              let rows =
+                Globals.VisibleRows.compute(
+                  ~scroll_top,
+                  ~client_height,
+                  ~row_height,
+                  (),
+                );
+              if (Globals.VisibleRows.changed(visible_rows, rows)) {
+                inject(Globals(UpdateVisibleRows(rows)))
+                |> Ui_effect.Expert.handle(~on_exn=raise);
+              };
+            },
+          );
+      });
+    };
+  };
+
   let main_view =
       (
         ~get_log_and: (string => unit) => unit,
@@ -1089,32 +1120,8 @@ module View = {
         ~info_map=Haz3lcore.PageStatics.of_cache(current_editor.statics),
       );
 
-    /* Cull only in auto-probe mode (hundreds of probe views) and only for
-     * single-code-editor modes. Measured against the editor's own container so
-     * it's correct whether the editor fills #main or sits below prompt cells. */
-    let on_scroll = (_evt: Js.t(Dom_html.event)) => {
-      let culling_enabled =
-        Editors.Model.supports_viewport_culling(editors)
-        && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off;
-      if (!culling_enabled) {
-        Effect.Ignore;
-      } else {
-        switch (JsUtil.code_viewport_geometry()) {
-        | None => Effect.Ignore
-        | Some((scroll_top, client_height)) =>
-          let new_visible =
-            Globals.VisibleRows.compute(
-              ~scroll_top,
-              ~client_height,
-              ~row_height=globals.font_metrics.row_height,
-              (),
-            );
-          Globals.VisibleRows.changed(globals.visible_rows, new_visible)
-            ? inject(Globals(UpdateVisibleRows(new_visible)))
-            : Effect.Ignore;
-        };
-      };
-    };
+    let on_scroll = _evt =>
+      Effect.of_sync_fun(request_visible_rows(~inject), model);
 
     [
       top_bar(~globals, ~inject, ~editors),

@@ -36,7 +36,6 @@ if (typeof document === "undefined") {
     }
   };
   globalThis.document = {
-    documentElement: new HTMLElement(),
     addEventListener: () => {},
     getElementById: () => null,
     querySelector: () => null,

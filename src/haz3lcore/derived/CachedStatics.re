@@ -3,6 +3,9 @@ open Language;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  /* The previous walk belongs to this editor only. */
+  definitions:
+    option([@opaque] [@sexp.opaque] [@yojson.opaque] Statics.cache),
   term: Exp.t,
   elaborated: Exp.t,
   info_map: Statics.Map.t,
@@ -20,7 +23,7 @@ type t = {
      waits for a pause in typing): computes them for the text as it is now.
      Only the editor's owner can, which knows what surrounds its program. */
   [@opaque] [@sexp.opaque] [@yojson.opaque]
-  catch_up: option(Zipper.t => t),
+  catch_up: option((t, Zipper.t) => t),
   revision: int,
   requested: int,
   touched: option(Util.Id.Map.t(unit)),
@@ -35,6 +38,7 @@ let fresh_revision = {
 };
 let outdated = (s: t) => !Int.equal(s.requested, s.revision);
 let empty: t = {
+  definitions: None,
   term: {
     term: Tuple([]),
     annotation: IdTagged.IdTag.temp(),
@@ -72,7 +76,7 @@ let finish = (pending: t, check) => {
 /* Statics for the text of [z]: [s] itself unless an edit has outrun it */
 let up_to_date = (z: Zipper.t, s: t): t =>
   switch (s.catch_up) {
-  | Some(catch_up) => finish(s, () => catch_up(z))
+  | Some(catch_up) => finish(s, () => catch_up(s, z))
   | None => s
   };
 
@@ -94,10 +98,9 @@ let should_probe = (info: Info.t): bool =>
 let all_probeable_ids =
     (term: Exp.t, info_map: Statics.Map.t): Id.Map.t(unit) => {
   let found = ref(Id.Map.empty);
-  Exp.iter_ids(
-    ~patterns=true,
-    ~f=
-      List.iter(~f=id =>
+  Exp.each_tag(
+    tag =>
+      List.iter(tag.ids, ~f=id =>
         if (Option.exists(Id.Map.find(info_map, id), ~f=should_probe)) {
           found := Id.Map.set(found^, ~key=id, ~data=());
         }
@@ -161,6 +164,7 @@ let probe_ids_of_zipper = (z: Zipper.t): Id.Map.t(unit) =>
 let init_from_term =
     (
       ~settings,
+      ~previous=?,
       ~is_dynamic_term,
       ~ctx=?,
       ~ana=?,
@@ -173,8 +177,26 @@ let init_from_term =
       ~default=Builtins.ctx_init(is_dynamic_term ? None : Some(Int)),
       ctx,
     );
-  let (info_map, elaborated) =
-    Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
+  let (info_map, elaborated, definitions) =
+    switch (previous) {
+    | Some(prev: t)
+        when
+          settings.CoreSettings.statics
+          && !is_dynamic_term
+          && Option.is_none(ctx)
+          && Option.is_none(ana) =>
+      let (m, e, cache) =
+        Statics.incremental(
+          ~previous=prev.definitions,
+          ~probe_ids,
+          ctx_init,
+          term,
+        );
+      (m, e, Some(cache));
+    | _ =>
+      let (m, e) = Statics.mk(~ana?, ~probe_ids, settings, ctx_init, term);
+      (m, e, None);
+    };
   let error_ids = Statics.Map.error_ids(info_map);
   let warning_ids = Statics.Map.warning_ids(info_map);
   let elaborated =
@@ -192,6 +214,7 @@ let init_from_term =
       : compute_targets(~settings, ~term, ~info_map, ~probe_ids);
   let revision = fresh_revision();
   {
+    definitions,
     term,
     elaborated,
     info_map,
@@ -245,7 +268,9 @@ type cache_entry = {
   probes: Id.Map.t(unit),
   statics: t,
 };
-let last_inits: ref(list(cache_entry)) = ref([]);
+/* Validating a caller's own map must not retain the last six
+   documents. The entry can die with the map the caller has. */
+let last_inits: PhysMemo.t(Statics.Map.t, cache_entry) = PhysMemo.create();
 let offered: ref(list(cache_entry)) = ref([]);
 let entry = (~settings, z: Zipper.t, statics: t): cache_entry => {
   settings,
@@ -258,10 +283,17 @@ let matches = (~settings, z: Zipper.t, e: cache_entry): bool =>
   && Id.Map.equal(Unit.equal, probe_ids_of_zipper(z), e.probes)
   && Poly.compare(Zipper.unselect_and_zip(~erase_buffer=true, z), e.source)
   == 0;
-let remember = e =>
-  last_inits := [e, ...List.filteri(last_inits^, ~f=(i, _) => i < 5)];
+let remember = e => PhysMemo.set(last_inits, e.statics.info_map, e);
 let offer = (~settings, z: Zipper.t, st: t): unit => {
-  let e = entry(~settings, z, st);
+  let e =
+    entry(
+      ~settings,
+      z,
+      {
+        ...st,
+        definitions: None,
+      },
+    );
   offered := [e, ...List.filteri(offered^, ~f=(i, _) => i < 3)];
   remember(e);
 };
@@ -269,14 +301,14 @@ let offered_for = (~settings, z: Zipper.t): option(t) =>
   List.find(offered^, ~f=matches(~settings, z))
   |> Option.map(~f=e => e.statics);
 let for_zipper = (~settings, z: Zipper.t, st: t): option(t) =>
-  List.find(last_inits^, ~f=e =>
-    phys_equal(e.statics.info_map, st.info_map) && matches(~settings, z, e)
-  )
+  PhysMemo.find(last_inits, st.info_map)
+  |> Option.filter(~f=matches(~settings, z))
   |> Option.map(~f=_ => st);
 
 let init =
     (
       ~settings: CoreSettings.t,
+      ~previous=?,
       ~is_dynamic_term,
       ~stitch,
       ~ctx=?,
@@ -286,13 +318,21 @@ let init =
     )
     : t => {
   let (make_term_result, completion) =
-    MakeTerm.from_zip_for_sem_with_completion(z, ~root);
+    MakeTerm.from_zip_for_sem_with_completion(
+      ~previous=?
+        Option.bind(previous, ~f=(st: t) =>
+          Option.map(st.completion, ~f=c => c.completed)
+        ),
+      z,
+      ~root,
+    );
   let term = make_term_result.term |> stitch;
   let probe_ids = probe_ids_of_zipper(z);
 
   let st = {
     ...
       init_from_term(
+        ~previous?,
         ~settings,
         ~ctx?,
         ~is_dynamic_term,
@@ -310,7 +350,16 @@ let init =
       && Option.is_none(ctx)
       && Option.is_none(ana)
       && phys_equal(term, make_term_result.term)) {
-    remember(entry(~settings, z, st));
+    remember(
+      entry(
+        ~settings,
+        z,
+        {
+          ...st,
+          definitions: None,
+        },
+      ),
+    );
   };
   st;
 };
@@ -318,6 +367,7 @@ let init =
 let init =
     (
       ~settings: CoreSettings.t,
+      ~previous=?,
       ~is_dynamic_term,
       ~stitch,
       ~root,
@@ -326,5 +376,14 @@ let init =
       z: Zipper.t,
     ) =>
   settings.statics
-    ? init(~settings, ~stitch, ~ctx?, ~is_dynamic_term, ~root, ~ana?, z)
+    ? init(
+        ~previous?,
+        ~settings,
+        ~stitch,
+        ~ctx?,
+        ~is_dynamic_term,
+        ~root,
+        ~ana?,
+        z,
+      )
     : empty;

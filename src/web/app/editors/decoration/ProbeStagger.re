@@ -80,9 +80,30 @@ type size =
   | Waiting
   | Measured(float, float);
 
-let sizes = Util.PhysMemo.create();
-let size_of = (el: Js.t(Dom_html.element)): ref(size) =>
-  Util.PhysMemo.find_or_add(sizes, el, ~compute=() => ref(Unwatched));
+type display = {
+  mutable size,
+  mutable next_left: option(string),
+};
+let displays = Util.PhysMemo.create();
+let display = (el: Js.t(Dom_html.element)): display =>
+  Util.PhysMemo.find_or_add(displays, el, ~compute=() =>
+    {
+      size: Unwatched,
+      next_left: None,
+    }
+  );
+
+/* ScrollWidth reads before we write. The wrapper is absolutely positioned
+   with an inline pixel offset (ProjectorView.offside_wrapper), so this
+   difference translates its measured edge to the position we just solved. */
+let pending_shift = (el: Js.t(Dom_html.element)): float =>
+  switch (Util.PhysMemo.find(displays, el)) {
+  | Some({ next_left: Some(left), _ }) =>
+    Js.to_float(Js.parseFloat(Js.string(left)))
+    -. Js.to_float(Js.parseFloat(el##.style##.left))
+  | Some({ next_left: None, _ })
+  | None => 0.
+  };
 
 let read_size = (el: Js.t(Dom_html.element)): (float, float) => {
   let rect = el##getBoundingClientRect;
@@ -105,7 +126,7 @@ let items_of_container =
           () => None,
           s => int_of_string_opt(Js.to_string(s)),
         );
-      switch (attr("data-row"), attr("data-ocol"), (size_of(el))^) {
+      switch (attr("data-row"), attr("data-ocol"), display(el).size) {
       | (Some(row), Some(origin_col), Measured(w_px, h_px)) =>
         items :=
           [
@@ -211,10 +232,10 @@ let place = ((el: Js.t(Dom_html.element), left: string)): unit => {
 
 let metrics = ref(FontMetrics.init);
 
-/* places every container's displays, in document order (an editor nested
+/* Visits every container's displays in document order (an editor nested
    in a drawer comes after, and has the last word on its own); returns the
    displays whose size isn't known yet, whose containers it skips */
-let place_all = (): list(Js.t(Dom_html.element)) => {
+let place_all = (place): list(Js.t(Dom_html.element)) => {
   let containers =
     Dom_html.document##getElementsByClassName(Js.string("code-container"));
   let unknown = ref([]);
@@ -242,12 +263,28 @@ let measure = els =>
     List.iter(els, ~f=el =>
       if (Util.JsUtil.connected(el)) {
         let (w, h) = read_size(el);
-        size_of(el) := Measured(w, h);
+        display(el).size = Measured(w, h);
       }
     );
-    (() => ignore(place_all()));
+    ignore(place_all(((el, left)) => display(el).next_left = Some(left)));
+    (
+      () =>
+        List.iter(
+          watched^,
+          ~f=el => {
+            let d = display(el);
+            Option.iter(
+              d.next_left,
+              ~f=left => {
+                d.next_left = None;
+                place((el, left));
+              },
+            );
+          },
+        )
+    );
   };
-let watcher = Util.AfterLayout.watcher(measure);
+let watcher = Util.AfterLayout.watcher(Place, measure);
 
 let release_detached = () =>
   if (!List.for_all(watched^, ~f=Util.JsUtil.connected)) {
@@ -257,7 +294,9 @@ let release_detached = () =>
           true;
         } else {
           Util.AfterLayout.unwatch(watcher, el);
-          size_of(el) := Unwatched;
+          let d = display(el);
+          d.size = Unwatched;
+          d.next_left = None;
           false;
         }
       );
@@ -266,29 +305,32 @@ let release_detached = () =>
 /* Watchers read first. Only the displays that received no report
    (including 0×0 ones) still need measuring in the scheduled read. */
 let measure_new =
-  Util.AfterLayout.once(() => {
-    release_detached();
-    List.filter(watched^, ~f=el =>
-      switch ((size_of(el))^) {
-      | Waiting => true
-      | Unwatched
-      | Measured(_) => false
-      }
-    )
-    |> measure;
-  });
+  Util.AfterLayout.prepare(
+    Place,
+    () => {
+      release_detached();
+      List.filter(watched^, ~f=el =>
+        switch (display(el).size) {
+        | Waiting => true
+        | Unwatched
+        | Measured(_) => false
+        }
+      )
+      |> measure;
+    },
+  );
 
 let update = (~font_metrics: FontMetrics.t): unit => {
   metrics := font_metrics;
   release_detached();
   if (Dom_html.document##getElementsByClassName(Js.string("offside-wrapper"))##.length
       > 0) {
-    List.iter(place_all(), ~f=el =>
-      switch ((size_of(el))^) {
+    List.iter(place_all(place), ~f=el =>
+      switch (display(el).size) {
       | Waiting
       | Measured(_) => ()
       | Unwatched =>
-        size_of(el) := Waiting;
+        display(el).size = Waiting;
         watched := [el, ...watched^];
         Util.AfterLayout.watch(watcher, el);
         measure_new();

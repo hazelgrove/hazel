@@ -4,8 +4,7 @@ open Poly;
 
 /* ItemSpans at every level of the corpora (module members and definition
    bodies included): slices partition each level, base_col is the line's
-   indentation, the top level cuts where Segment.top_items does, and find
-   reaches every span. Spans, cores and lines are checked directly on
+   indentation, and the top level cuts only where Segment.top_items does. Spans, cores and lines are checked directly on
    hand-written programs */
 
 module S = ItemSpans;
@@ -584,8 +583,7 @@ let memo = () => {
 };
 
 /* the Read division leaves a finished program as written: every level
-   (members and let chains, recursively) has the same spans, and the parse
-   gives the same record. Programs with an unfinished form are counted
+   (members and let chains, recursively) has the same spans. Programs with an unfinished form are counted
    apart: there Read may cut */
 let read_finished = () => {
   let programs =

@@ -42,6 +42,7 @@ type stage =
      action, then statics and Editor.Update.calculate, which is what the
      editor recomputes (CodeWithStatics.Update.calculate) */
   | Edit
+  | Bindings
   /* evaluating the edited program with the cache of the evaluation before */
   | Reeval
   | SelectAll
@@ -64,6 +65,7 @@ let stage_name = (stage: stage): string =>
   | Syntax => "syntax"
   | Eval => "eval"
   | Edit => "edit"
+  | Bindings => "binding analyses per key"
   | Reeval => "re-eval"
   | SelectAll => "select all"
   | Pending => "pending"
@@ -79,6 +81,7 @@ let stage_name = (stage: stage): string =>
 /* The exponent k a stage should have, work growing like n^k. */
 let expected = (stage: stage): float =>
   switch (stage) {
+  | Bindings => 0.
   | Parse
   | MakeTerm
   | Statics
@@ -217,7 +220,13 @@ let known: list(exception_) = {
    expression in a type, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
    goes into a type hole. */
-let statics_only = ["nested type holes", "nested proof types with types"];
+/* "live names" isolates combining uses. The evaluator independently
+   projects its reuse map onto every name at every program point. */
+let statics_only = [
+  "nested type holes",
+  "nested proof types with types",
+  "live names",
+];
 
 /* Families of which only the evaluation is measured: their text is as long at
    every size, and grows nothing but a value. */
@@ -329,7 +338,15 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
     probe_all: family.probed,
   };
   /* As for a program: what is dynamic (a result, a step) gets no probes. */
-  let statics_of = EditorWork.statics(~settings, ~is_dynamic_term=false);
+  let statics_of = (~previous=CachedStatics.empty, z) =>
+    CachedStatics.init(
+      ~previous,
+      ~settings,
+      ~is_dynamic_term=false,
+      ~stitch=Fun.id,
+      ~root=Exp,
+      z,
+    );
   let eval_info = (cached: CachedStatics.t) => {
     if (family.probed && Id.Map.is_empty(cached.targets)) {
       failwith("scaling: nothing is probed in " ++ family.name);
@@ -395,10 +412,36 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       let (edited, edit) =
         count(() => {
           let model = update(~settings, Insert("1"), cached, model);
-          let statics = statics_of(model.state.zipper);
+          let statics = statics_of(~previous=cached, model.state.zipper);
           ignore(calculate(~settings, ~is_edited=true, statics, model));
           statics;
         });
+      /* The changed binding, and for a module its enclosing binding.
+         Ignore the size-two warmup, which types completion templates.
+         A zero means the coverage hook no longer sees the rule. */
+      let bindings =
+        switch (family.name) {
+        | "let chain"
+        | "typed module"
+        | "probed let chain"
+        | "module members" =>
+          let calls: int =
+            Js_of_ocaml.Js.Unsafe.js_expr("globalThis.bindingCalls");
+          let expected =
+            family.name == "module members" || family.name == "typed module"
+              ? 2 : 1;
+          if (n > 2 && calls != expected) {
+            failwith(
+              Printf.sprintf(
+                "expected %d let_binding calls per key, saw %d",
+                expected,
+                calls,
+              ),
+            );
+          };
+          [(Bindings, calls)];
+        | _ => []
+        };
       let edited_info = eval_info(edited);
       skip_uncounted();
       let (_, reeval) =
@@ -498,6 +541,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
         (Edit, edit),
         (Reeval, reeval),
         (Unfinished, unfinished),
+        ...bindings,
       ];
     };
   };

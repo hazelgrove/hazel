@@ -307,18 +307,25 @@ let sync_at_bottom_class = (evt: Js.t(Dom_html.event)): unit =>
   switch (Js.Opt.to_option(evt##.currentTarget)) {
   | None => ()
   | Some(el) =>
-    /* Tolerance: scrollTop is truncated from a sub-pixel position. */
-    let at_bottom =
-      int_of_float(Js.to_float(el##.scrollTop))
-      +
-      el##.clientHeight >=
-      el##.scrollHeight
-      - 2;
-    if (at_bottom) {
-      el##.classList##add(Js.string("at-bottom"));
-    } else {
-      el##.classList##remove(Js.string("at-bottom"));
-    };
+    /* currentTarget belongs to the event. Read the element itself
+       after any scroll that reveals a newly opened group. */
+    AfterLayout.schedule(() => {
+      /* Tolerance for a sub-pixel scroll position. */
+      let at_bottom =
+        int_of_float(Js.to_float(el##.scrollTop))
+        +
+        el##.clientHeight >=
+        el##.scrollHeight
+        - 2;
+      (
+        () =>
+          if (at_bottom) {
+            el##.classList##add(Js.string("at-bottom"));
+          } else {
+            el##.classList##remove(Js.string("at-bottom"));
+          }
+      );
+    })
   };
 
 let element_to_node = (element: Js.t(Dom_html.element)): Js.t(Dom.node) =>
@@ -661,61 +668,56 @@ let scroll_main_by = (dy: float): unit =>
  * Uses float arithmetic throughout: scrollTop is sub-pixel (especially with
  * trackpad scrolling), and OCaml int ops compile to JS `| 0` which truncates
  * the fractional part, causing visible drift on each toggle. */
-let focus_bar_observer_installed = ref(false);
-let get_height = el =>
-  Js.Unsafe.get(
-    Js.Unsafe.meth_call(el, "getBoundingClientRect", [||]),
-    "height",
-  );
-let setup_focus_bar_scroll_compensation = () =>
-  if (! focus_bar_observer_installed^) {
-    let bar =
-      try(Some(get_elem_by_id("sample-focus-bar"))) {
-      | _ => None
-      };
-    let main =
-      try(Some(get_elem_by_id("main"))) {
-      | _ => None
-      };
-    switch (bar, main) {
-    | (Some(bar_el), Some(main_el)) =>
-      focus_bar_observer_installed := true;
-      let bar = Js.Unsafe.coerce(bar_el);
-      let main = Js.Unsafe.coerce(main_el);
-      let last_height: ref(float) = ref(get_height(bar));
-      let callback =
-        Js.wrap_callback(_entries => {
-          let new_height: float = get_height(bar);
-          let delta = new_height -. last_height^;
-          last_height := new_height;
-          let scroll_top: float =
-            Js.Unsafe.get(main, Js.string("scrollTop"));
-          if (Float.(delta != 0.0) && Float.(scroll_top > 0.0)) {
-            scroll_main_by(delta);
-          };
-        });
-      let observer =
-        Js.Unsafe.new_obj(
-          Js.Unsafe.global##._ResizeObserver,
-          [|Js.Unsafe.inject(callback)|],
-        );
-      /* border-box: the bar's border appears before its height starts to
-         animate, and get_height measures the border box */
-      Js.Unsafe.meth_call(
-        observer,
-        "observe",
-        [|
-          Js.Unsafe.inject(bar),
-          Js.Unsafe.inject(
-            Js.Unsafe.obj([|
-              ("box", Js.Unsafe.inject(Js.string("border-box"))),
-            |]),
-          ),
-        |],
-      );
-    | _ => ()
+let bar_width = ref(None);
+let focus_bar_width = () => Option.value(bar_width^, ~default=600);
+let setup_focus_bar_scroll_compensation = {
+  let current = ref(None);
+  let height = ref(None);
+  let measure = (bar: Js.t(Dom_html.element)) => {
+    bar_width := Some(bar##.clientWidth);
+    let h = Js.to_float(bar##getBoundingClientRect##.height);
+    let delta = h -. Option.value(height^, ~default=h);
+    height := Some(h);
+    if (!Float.equal(delta, 0.) && Float.(main_scroll_top() > 0.)) {
+      () => scroll_main_by(delta);
+    } else {
+      () => ();
     };
   };
+  let watcher =
+    AfterLayout.watcher(Compensate, els =>
+      switch (current^) {
+      | Some(bar) when List.mem(els, bar, ~equal=phys_equal) => measure(bar)
+      | Some(_)
+      | None => (() => ())
+      }
+    );
+  /* A hidden bar can start at 0 by 0, with no initial size report. */
+  let baseline =
+    AfterLayout.prepare(Compensate, () =>
+      switch (current^, height^) {
+      | (Some(bar), None) => measure(bar)
+      | (Some(_), Some(_))
+      | (None, _) => (() => ())
+      }
+    );
+  () => {
+    let bar = get_elem_by_id_opt("sample-focus-bar");
+    if (!Option.equal(phys_equal, bar, current^)) {
+      Option.iter(current^, ~f=AfterLayout.unwatch(watcher));
+      current := bar;
+      bar_width := None;
+      height := None;
+      Option.iter(
+        bar,
+        ~f=el => {
+          AfterLayout.watch(watcher, el);
+          baseline();
+        },
+      );
+    };
+  };
+};
 
 /* localStorage rather than the IndexedDB store: the color theme has to be
    readable synchronously from an inline <head> script, before the first
