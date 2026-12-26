@@ -532,7 +532,13 @@ module View = {
                 );
           },
         )
-      | _ => []
+      | Some(
+          `StatusLine | `EvalResults | `JustTheorems | `NoTheorems | `NoResults |
+          `TestResults |
+          `TestSigilsOnly |
+          `Custom(_),
+        )
+      | None => []
       };
     let editor =
       CodeEditable.View.view(
