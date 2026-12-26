@@ -837,7 +837,7 @@ let second_names_left_out = {
       m
       ++ "module N = M in\nlet f = fun (m : { let x : (Int, Int) }) -> m.x in\nf(N)",
       Errors([
-        "N: Expecting type { let x:(Int, Int) } but got inconsistent type { type T = (Int, Int); let h:Int; let x:T }; to leave out its other members, write the signature at the module, e.g. (m : S)",
+        "N: Expecting type { let x:(Int, Int) } but got inconsistent type { type T = (Int, Int); let h:Int; let x:T }",
       ]),
     ),
     (
@@ -875,7 +875,7 @@ let wide_literals =
     (
       "an argument",
       "let greet = fun (m : { let x : Int }) -> m.x in\ngreet({ let x = 1; let y = 2 })",
-      Runs("1"),
+      Errors(["y: Module has members its signature does not declare: y"]),
     ),
     (
       "an element of a list",
@@ -967,13 +967,11 @@ let wide_literals =
 let wide_modules = {
   let w = "let w = { type T = Int; let h = 1; let x : T = 2 } in ";
   let p = "module P = { module I = { let h = 1; let x = 2 }; let y = 3 } in ";
-  let help = "; to leave out its other members, write the signature at the module, e.g. (m : S)";
   let wide = "{ type T = Int; let h:Int; let x:T }";
   let refused = (~found=wide, at) => [
     at
     ++ ": Expecting type { let x:Int } but got inconsistent type "
-    ++ found
-    ++ help,
+    ++ found,
   ];
   [
     /* Written */
@@ -1445,10 +1443,9 @@ greeting(let (mood) = (let u_ = mood in case u_.expand | Functional(f_) => f_(85
    say that an Int is expected, at `true`. */
 let hidden_member =
   line(
-    ~until=Hidden_types,
     "a member of the wrong type, at a type that the signature hides",
     "module B : { type M; let y : M } = { type M = (Int, Int); let y = (true, 2) } in 1",
-    Runs_around_a_hole("1"),
+    Errors(["true: Expecting type Int but got inconsistent type Bool"]),
   );
 
 /* A signature S, what is taken of a module of it, and modules given S. */

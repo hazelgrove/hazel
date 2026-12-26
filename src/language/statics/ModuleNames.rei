@@ -23,3 +23,5 @@ let note:
     (Exp.t, StaticsBase.Map.t)
   ) =>
   Ctx.t;
+
+let result_of: Exp.t => Exp.t;

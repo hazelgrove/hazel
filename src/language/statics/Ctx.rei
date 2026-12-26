@@ -33,6 +33,9 @@ type var_entry = {
   stands_for: option(TermBase.typ_t),
   /* The same for paths through this module, by their labels. */
   member_aliases: list((list(string),TermBase.typ_t)),
+  /* Origin of an explicit seal, for explaining independently sealed views.
+     This never participates in path comparison. */
+  sealed_from: option(TermBase.typ_t),
 };
 
 type tvar_entry = {
@@ -83,7 +86,7 @@ let add_ctrs_with_params:
 let set_use_mode: (t, option(Operators.mode)) => t;
 /* ctx where each of these names, the newest bound, is known to stand for that
    module. */
-let note_modules: (list((TyVar.t, option(TermBase.typ_t),list((list(string),TermBase.typ_t)))), t) => t;
+let note_modules: (list((TyVar.t, option(TermBase.typ_t),option(TermBase.typ_t),list((list(string),TermBase.typ_t)))), t) => t;
 
 /* Whether a value of type [ty] may be a module, as far as the form of [ty]
    tells: a name may stand for the type of one. */

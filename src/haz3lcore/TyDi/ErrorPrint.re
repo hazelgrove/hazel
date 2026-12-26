@@ -325,9 +325,20 @@ let fits_at_written_signature = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): bool =>
   Option.is_some(ModuleHelpers.at_written_signature(ctx, ~ana, syn));
 let write_signature = "; to leave out its other members, write the signature at the module, e.g. (m : S)";
 
+let hidden_error: Mark.hidden_error => string =
+  fun
+  | Unnamed(name) => "Type " ++ name ++ " is hidden, and its module has no name; name the module with let first"
+  | SignatureOnly(name) => "The signature hides " ++ name ++ ", so only a module has it; name it through a module of that signature, as M." ++ name
+  | Escapes(path,root) => "Type " ++ path ++ " is hidden, and " ++ root ++ " is not in scope outside; return it in a module together with " ++ root
+  | Dependent(path,root) => "Type " ++ path ++ " is hidden, and " ++ root ++ " is not in scope outside"
+  | Compare(path,owner) => "Values of type " ++ path ++ " cannot be compared: " ++ owner ++ " hides what the type is"
+  | SeparateViews(name,owner) => "These signatures hide " ++ name ++ " separately; write type " ++ name ++ " = " ++ owner ++ "." ++ name ++ " or make the type a parameter of the signature"
+  | ExtraMember(name) => "Module has members its signature does not declare: " ++ name;
+
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
   switch (m) {
+  | HiddenType(problem) => hidden_error(problem)
   | BadLabel(_) => "Invalid label"
   | InvalidLabel(name, []) =>
     prn(
@@ -355,7 +366,7 @@ let core_mark_string =
     prn("Constructor %s needs an argument in a pattern", name)
   | ExpectationMismatch({ ana, syn, written_size }) =>
     expectation_message(~written_size?, ctx, ~ana, ~syn)
-    ++ (fits_at_written_signature(ctx, ~ana, ~syn) ? write_signature : "")
+    ++ (Option.is_some(Typ.name_of(ana)) && fits_at_written_signature(ctx, ~ana, ~syn) ? write_signature : "")
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
     let tys = Typ.of_source(tys);
@@ -498,6 +509,7 @@ let exp_mark_to_string =
     )
   | LabelNotFound(name, labels) =>
     string_of_parts(~ctx, label_not_found_parts(name, labels))
+  | HiddenType(problem) => hidden_error(problem)
   | ModuleMissingMembers(names) =>
     string_of_parts(~ctx, module_missing_members_parts(names))
   | ModuleMemberNotFound(not_found) =>
@@ -609,6 +621,7 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
     prn("Constructor %s already used in this sum", name)
   | TypParseFailure => "Parse failure"
   | TypWantProduct(ty) => string_of_parts(~ctx, want_product_parts(ty))
+  | HiddenType(problem) => hidden_error(problem)
   | ModuleTypeMemberNotFound(member, not_found) =>
     member_not_found_string(
       ~ctx,
@@ -708,7 +721,7 @@ let sig_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ModuleMissingMembers(_)
+  | HiddenType(_) | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | BadOperator(_)
@@ -769,7 +782,7 @@ let tpat_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ModuleMissingMembers(_)
+  | HiddenType(_) | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | ModuleTypeMemberMismatch(_)

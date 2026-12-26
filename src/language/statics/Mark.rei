@@ -46,8 +46,19 @@ type member_not_found = {
   name: Var.t,
   members: list(Var.t),
 };
-[@deriving (show({ with_path: false }), sexp, yojson, variants)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type hidden_error =
+  | Unnamed(string)
+  | SignatureOnly(string)
+  | Escapes(string,string)
+  | Dependent(string,string)
+  | Compare(string,string)
+  | SeparateViews(string,string)
+  | ExtraMember(string);
+
+[@deriving (show({with_path:false}),sexp,yojson,variants)]
 type t =
+  | HiddenType(hidden_error)
   | BuiltinError(error_builtin)
   | Free(Var.t)
   | IsBadPartialAp(error_partial_ap)

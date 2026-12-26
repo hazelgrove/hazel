@@ -372,13 +372,18 @@ let define_hidden = (~by, items) =>
   );
 
 let at_written_signature =
-    (~is_inside=false, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): option(Typ.t) => {
+    (~self=?, ~is_inside=false, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): option(Typ.t) => {
   /* Inside, a recursive type is not unfolded, so this ends. */
-  let rec go = (~sig_of, ana, ty) =>
+  let rec go = (~self=?,~sig_of, ana, ty) =>
     switch (sig_of(ana), sig_of(ty)) {
     | (Some(ana_sig), Some(ty_sig)) =>
       let written = ClosedSig.items(Sig.closed(ana_sig));
-      let own = Typ.sig_members(ty_sig);
+      let source = ClosedSig.items(Sig.closed(ty_sig));
+      let ty_items = switch(self){
+      | Some(path) => define_hidden(~by=(name,_) => Some(Typ.project(path,[name])),source)
+      | None => source
+      };
+      let own = Typ.sig_members(Closed(ClosedSig.of_items(ty_items)));
       let filled = define_hidden(~by=(name,_)=>Sig.find_type_def(own,name),written);
       let ana_items = Typ.resolved_items(Closed(ClosedSig.of_items(filled)));
       let expected = Sig.members(ana_items);
@@ -392,7 +397,6 @@ let at_written_signature =
           | Type(_) => None
           }
         );
-      let ty_items = ClosedSig.items(Sig.closed(ty_sig));
       let listed =
         left_in(~ana_items, ~narrowed=List.map(narrowed, ~f=fst), ty_items);
       /* A hole item in [ty_sig] may be the members [ana] declares that
@@ -427,7 +431,7 @@ let at_written_signature =
     /* No other type is a signature. */
     | _ => None
     };
-  let kept = go(~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx), ana, ty);
+  let kept = go(~self?,~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx), ana, ty);
   Typ.is_consistent(ctx, ana, kept) ? Some(kept) : None;
 };
 
