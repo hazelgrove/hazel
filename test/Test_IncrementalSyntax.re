@@ -222,9 +222,49 @@ let broken_body = () => {
     ),
   );
 };
+/* The equals keeps its ID when the selection around it is wrapped.
+   This puts two pieces of the same tile on different levels. */
+let wrapped_middle = () => {
+  let root = Sort.Exp;
+  let z = CorpusUtil.typed_zipper("let x = 1 in 2");
+  let after =
+    Test_Editing.perform(
+      z,
+      [
+        Move(
+          Point(
+            {
+              row: 0,
+              col: 9,
+            },
+            None,
+          ),
+        ),
+        Select(Resize(Line(Left))),
+        Select(Resize(Local(Right, ByToken))),
+        Insert("["),
+      ],
+    );
+  let seg = Zipper.unselect_and_zip(after);
+  check(
+    string,
+    "the middle is inside the list",
+    "let[ x = 1] in 2",
+    EditingPrelude.print_seg(seg),
+  );
+  ignore(check_program(~root, "wrapped middle", seg));
+  let (completed, masks) = MakeTerm.semantic_segment(~root, seg);
+  records_agree(
+    "completed middle",
+    whole(~root, ~masks, completed),
+    MakeTerm.program(~root, ~masks, completed),
+  );
+};
+
 let tests = (
   "IncrementalSyntax",
   [
+    test_case("a wrapped equals inside a let", `Quick, wrapped_middle),
     test_case("a module body absorbs a lone colon", `Quick, broken_body),
     test_case("a broken member keeps its own term", `Quick, broken_member),
     test_case("a cut in a left operand", `Quick, continuation),

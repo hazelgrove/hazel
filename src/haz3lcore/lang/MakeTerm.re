@@ -3136,7 +3136,21 @@ module Incr = {
     let tops =
       List.fold_left(
         ~f=
-          (s, p) => Piece.is_secondary(p) ? s : Id.Set.add(s, Piece.id(p)),
+          (s, p) =>
+            if (Piece.is_secondary(p)) {
+              s;
+            } else {
+              let id = Piece.id(p);
+              /* Wrapping just the middle of a let can put its "=" in
+                 a child of the remaining "let ... in" with the same ID.
+                 The ordinary parse records the child last. Replaying
+                 the level would overwrite it. Let that parse stand. */
+              switch (TermData.root_piece(id, td)) {
+              | Some(own) when !phys_equal(own, p) => raise(Recompose)
+              | Some(_)
+              | None => Id.Set.add(s, id)
+              };
+            },
         ~init=Id.Set.empty,
         ps,
       );
