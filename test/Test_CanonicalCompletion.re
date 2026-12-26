@@ -1594,13 +1594,8 @@ let ordering_tests = [
    Editor.calculate's exact call. */
 let probe_tydi = (acts: list(Action.t)): string => {
   let z = Test_Editing.perform(Zipper.init(), acts);
-  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let statics =
-    CachedStatics.init_from_term(
-      ~settings=Test_Editing.default_settings,
-      ~is_dynamic_term=true,
-      term,
-    );
+    Test_Editing.statics_of(~settings=Test_Editing.default_settings, z);
   let ci = Indicated.ci_for_completion(z, statics.info_map);
   let tok = "tok:" ++ Option.value(TyDi.token_to_left(z), ~default="NONE");
   let ci_s =
@@ -1683,14 +1678,14 @@ let rule_selection_tests = [
     ~name="triple-click mid rule selects rule sans trailing whitespace",
     ~acts=
       Test_Editing.mk("case x\n| 1 =>¦ 2\n| 3 => 4\nend")
-      @ [Select(Smart(2)), Select(Smart(3))],
+      @ [Select(Smart(2, Right)), Select(Smart(3, Right))],
     ~expected="| 1 => 2",
   ),
   sel_case(
     ~name="triple-click last rule stops at body end",
     ~acts=
       Test_Editing.mk("case x\n| 1 => 2\n| 3 =>¦ 4\nend")
-      @ [Select(Smart(2)), Select(Smart(3))],
+      @ [Select(Smart(2, Right)), Select(Smart(3, Right))],
     ~expected="| 3 => 4",
   ),
 ];
@@ -2040,8 +2035,11 @@ let clippable_guard_tests = {
            backup molds (Form.symbolic_delim_prefixes = `-`, `=`) reach
            the InfixDelimiterPrefix atomic, which molds at all four
            sorts. Re-decided: both frontiers stay far from vacuous, so
-           clippable_sort stands. */
-        "Exp 67/88 | Pat 9/88 | Typ 15/88 | TPat 4/88 | Rul 1/88",
+           clippable_sort stands.
+           88 -> 89 families, Typ 15 -> 16, TPat 4 -> 5: #2254 split the
+           value-level `typfun` (Exp) from the type-level `abs` (now Typ),
+           and gave tpats comma and application molds (`T(a, b)`). */
+        "Exp 67/89 | Pat 9/89 | Typ 16/89 | TPat 5/89 | Rul 1/89",
         table,
       )
     ),

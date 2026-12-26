@@ -74,6 +74,8 @@ let replace_selection_and_unselect =
     (piece: Base.piece, focus: Direction.t, z: Zipper.t): Zipper.t =>
   z
   |> Zipper.replace_selection(focus, [piece])
+  /* an offset into the replaced token means nothing in the new piece */
+  |> Zipper.Caret.set(Outer)
   |> Zipper.directional_unselect(focus);
 
 let remove = (piece: Base.piece, focus: Direction.t, z: Zipper.t): Zipper.t => {
@@ -497,7 +499,7 @@ let go =
         | Some(focus) => focus(id)
         | None => ()
         };
-        let z = Option.value(~default=z, Move.jump_to_id_indicated(z, id));
+        let z = Option.value(~default=z, Move.jump_to_tile(z, id));
         /* pending_probe_cursor so sample focus follows the newly focused probe
            (a click's later Capture overrides with the specific sample) */
         let z =
