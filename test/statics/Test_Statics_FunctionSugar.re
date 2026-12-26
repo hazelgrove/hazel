@@ -416,6 +416,23 @@ let binding_tests =
 let tests = (
   "Statics.FunctionSugar",
   [
+    test_case(
+      "parameters outside a definition have one explanation",
+      `Quick,
+      () => {
+        let check = (source, mark) => {
+          let (_, marks, _) = meaning(source);
+          Alcotest.check(
+            testable_issue,
+            source,
+            Marks([mark]),
+            Marks(marks),
+          );
+        };
+        check("type S = { let f@<a>(x : a) : a } in 1", SigLetNotAName);
+        check("let (f@<a>(x : a), y) = (1, 2) in y", MisplacedParameters);
+      },
+    ),
     fully_consistent_typecheck(
       "a type parameter in a module parameter and a result signature",
       "type Ord(a) = { let x : a } in type Set(a) = { let v : a } in module IntOrd = { let x = 1 } in module MakeSet@<a>(X : Ord(a)) : Set(a) = { let v = X.x } in MakeSet@<Int>(IntOrd).v",
