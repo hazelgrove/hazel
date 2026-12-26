@@ -5967,7 +5967,7 @@ let arb_rename =
    Renaming it to a name that may be taken keeps the meaning too, or is refused;
    it is not refused without a reason if the program does not have the name. */
 /* Compare the actual zipper pieces in order. Ancestors of a changed
-   piece have new children; untouched leaves must stay physically shared. */
+   piece have new children; every unchanged tile must stay physically shared. */
 let same_tiles = (z, z') => {
   let tiles = z => {
     let seen = ref([]);
@@ -5983,23 +5983,18 @@ let same_tiles = (z, z') => {
   };
   List.equal(
     (t: Tile.t, u: Tile.t) =>
-      Id.equal(t.id, u.id)
-      && (
-        !List.is_empty(t.children)
-        || !Form.equal(t.form, u.form)
-        || phys_equal(t, u)
-      ),
+      Id.equal(t.id, u.id) && (phys_equal(t, u) || !Poly.equal(t, u)),
     tiles(z),
     tiles(z'),
   );
 };
 
 let rename_keeps_meaning = command =>
-  QCheck.Test.make(
-    ~name=
-      (command ? "Rename Symbol" : "update_pattern")
-      ++ " preserves value, type and errors",
+  QuickAndSlow.law(
+    ~quick=1,
     ~count=100,
+    (command ? "Rename Symbol" : "update_pattern")
+    ++ " preserves value, type and errors",
     arb_rename,
     ((code, (binder, name))) => {
       let z = Zipper.unzip(AgentToolResult.segment_of_text(code));
@@ -6141,15 +6136,9 @@ let rename_keeps_meaning = command =>
     },
   );
 
-/* Slow: the few cases that a quick test has time for find nothing. */
 let rename_law_tests = (
   "AgentTools.RenameLaw",
-  List.map([false, true], ~f=command =>
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Slow,
-      rename_keeps_meaning(command),
-    )
-  ),
+  List.concat_map([false, true], ~f=rename_keeps_meaning),
 );
 
 let tests = [
