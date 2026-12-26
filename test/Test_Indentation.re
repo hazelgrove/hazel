@@ -985,7 +985,7 @@ let reindent_at = (~root, ~name, ~init, ~goal): test_case(_) =>
       switch (FastParse.of_text(~root, init)) {
       | Some(seg) =>
         seg
-        |> Indentation.reindent_segment(~root=Exp)
+        |> Indentation.reindent_segment(~root)
         |> Zipper.unzip
         |> Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char)
       | None => fail("parse")
@@ -1171,6 +1171,19 @@ let module_indentation_tests = [
     ~name="Format: a member after a missing `;` at a Mod root",
     ~init="let f = fun x ->\nx + 1\nlet g = 2\ntype T = Int",
     ~goal="let f = fun x ->\n  x + 1\nlet g = 2\ntype T = Int",
+  ),
+  /* and the same with the `;` */
+  typed_format(
+    ~root=Sort.Mod,
+    ~name="Format: an expression after a missing `;` at a Mod root",
+    ~init="let f = fun x ->\n  x\n1 + 2",
+    ~goal="let f = fun x ->\n  x\n1 + 2",
+  ),
+  typed_format(
+    ~root=Sort.Mod,
+    ~name="Format: an expression after a member at a Mod root",
+    ~init="let f = fun x ->\n  x;\n1 + 2",
+    ~goal="let f = fun x ->\n  x;\n1 + 2",
   ),
   mod_root_indent(
     ~name="Mod root: members after a multi-line member stay at the top",

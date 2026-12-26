@@ -390,7 +390,8 @@ indented no deeper, and so does an unfinished definition.
 
 In a module, a missing `;` counts as a `;`: whatever is indented like a member
 stays in the module, also while its `}` is not typed yet, and a line back at the
-left edge ends the module.
+left edge ends the module. `MemberLines` has these rules, for completion, for
+Format and for what is typed.
 
 ## Roundtripping Segments and Terms
 
