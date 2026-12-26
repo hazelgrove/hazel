@@ -1902,8 +1902,9 @@ let entry_stability_tests = [
   edit_case(
     ~name="bar alone: end stays after the rule",
     ~acts=Test_Editing.mk("let new_fun =\nfun foo ->\ncase foo\n|¦\n2"),
+    /* the line after a bare `|` is in its pattern (`=>` pending) */
     ~expected=
-      "let new_fun =\n  fun foo ->\n    case foo\n    |\n    2=>?endin?",
+      "let new_fun =\n  fun foo ->\n    case foo\n    |\n      2=>?endin?",
   ),
   edit_case(
     ~name="bar pattern arrow: end stays after the rule",

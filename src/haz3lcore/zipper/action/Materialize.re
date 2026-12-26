@@ -6,13 +6,9 @@ open Util;
 let rezip = (z: Zipper.t, seg: Segment.t): Zipper.t => {
   let anchor = Zipper.representative_piece(z);
   let z0: Zipper.t = {
-    selection: Selection.mk([]),
-    relatives: {
-      siblings: ([], seg),
-      ancestors: [],
-    },
-    caret: Outer,
+    ...Zipper.unzip(~direction=Left, seg),
     refractors: z.refractors,
+    clamped_comments: z.clamped_comments,
   };
   switch (anchor) {
   | Some((p, d)) =>

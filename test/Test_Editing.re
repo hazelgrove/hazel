@@ -1402,10 +1402,10 @@ let format_tests = [
     ~name="Format removes trailing space at end of line",
     ~acts=
       mk({|let x = 1¦
-  in x|})
+in x|})
       @ [Insert(" "), Move(Local(Right, ByChar)), Format(Indent)],
     ~goal={|let x = 1
-¦  in x|} /* Trailing space removed, cursor moves */
+¦in x|} /* Trailing space removed, cursor moves */
   ),
   test(
     ~name="Format fixes indentation",

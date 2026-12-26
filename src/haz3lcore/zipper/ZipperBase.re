@@ -18,6 +18,16 @@ type t = {
   caret,
   /* Like projectors but not replacing syntax */
   refractors: Refractor.t,
+  /* A temporary leading delimiter can push comment rows past column
+     zero. Keep only non-invertible shifts (comment id, delta, original
+     text) in the live editor, never in the saved program. */
+  [@sexp.default []] [@sexp_drop_if _ => true] [@yojson.default []] [@yojson_drop_if
+                                                                    _ => true
+                                                                    ] [@equal
+                                                                    (_, _) =>
+                                                                    true
+                                                                    ]
+  clamped_comments: list((Id.t, int, string)),
 };
 
 let update_refractors = (z: t, f: Refractor.t => Refractor.t): t => {

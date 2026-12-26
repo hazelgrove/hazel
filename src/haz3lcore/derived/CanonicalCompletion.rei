@@ -34,7 +34,12 @@ type opener_action =
   | ReplaceJunction
   | ReplaceWitness(Language.IdTagged.IdTag.shard_prefix);
 let partition_segment:
-  (~use_indent_heuristic: bool=?, ~absorb_empty_lines: bool=?, Segment.t) =>
+  (
+    ~use_indent_heuristic: bool=?,
+    ~absorb_empty_lines: bool=?,
+    ~ignore_indent: Util.Id.t => bool=?,
+    Segment.t
+  ) =>
   list((Segment.t, list(Tile.t)));
 type trailing_site =
   | TrailWitness(int)
