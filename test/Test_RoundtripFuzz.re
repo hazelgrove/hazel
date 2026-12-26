@@ -21,7 +21,7 @@ open Language;
 let settings = CoreSettings.on;
 
 let apply_at = (~root, z: Zipper.t, a: Action.t): Zipper.t => {
-  let go = (a: Action.t, z: Zipper.t) => {
+  let go = () => {
     let term = MakeTerm.from_zip_for_sem(z, ~root).term;
     let statics =
       CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
@@ -36,7 +36,7 @@ let apply_at = (~root, z: Zipper.t, a: Action.t): Zipper.t => {
       },
     );
   };
-  switch (go(a, z, ~root)) {
+  switch (go()) {
   | Ok(z) => z
   | Error(_) => z
   | exception _ => z
@@ -126,6 +126,27 @@ let wide_action_of = (n: int): Action.t => {
     | 4 => Probe(ToggleAuto)
     | _ => Move(Local(k / 6 mod 2 == 0 ? Left : Right, ByToken))
     }
+  /* Bulk edits, whitespace, and cases that refresh ids or leave
+     the printed program alone. */
+  | 2 when k mod 4 == 3 =>
+    switch (k / 4 mod 16) {
+    | 0 => Paste("x + 1")
+    | 1 => Paste("let a = 1 in\n")
+    | 2 => Paste("^^fold(3)")
+    | 3 => Reparse
+    | 4 => Cut
+    | 5 => ToggleLineComment
+    | 6 => AdjustIndent(Right, Always)
+    | 7 => AdjustIndent(Left, Always)
+    | 8 => ApplyCompletion(Next)
+    | 9 => ApplyCompletion(All)
+    | 10 => Put_down
+    | 11 => Format(Spacing)
+    | 12 => Format(Pretty)
+    | 13 => Destruct(Local(Right, ByChar))
+    | 14 => Buffer(Set(TyDi))
+    | _ => Buffer(Accept)
+    }
   | 2 =>
     let edits = [
       Action.Unselect,
@@ -153,24 +174,25 @@ let wide_action_of = (n: int): Action.t => {
   };
 };
 
-/* Edits of one of these programs: which, how many tokens from its end the
-   caret starts, and what each edit is drawn from. */
-let edits_of = (programs: array(string)) =>
+/* A starting program, how many tokens from its end, and a run of
+   edits. Shrink the run, not the arbitrary encoding of a single key. */
+let edits = (~steps=8, starts) =>
   QCheck.(
     triple(
-      int_bound(Array.length(programs) - 1),
+      starts,
       int_bound(24),
-      /* Shrink the list of edits. Shrinking an encoding by one simply
-         changes the action, often to the same one thousands of times. */
-      list_size(Gen.int_range(1, 8), no_shrink(int_bound(1000000))),
+      list_size(Gen.int_range(1, steps), no_shrink(int_bound(1000000))),
     )
   );
-/* [observe] sees the initial state at the chosen site and every edit,
-   outside [apply_at]'s handling of inapplicable actions. */
+let edits_of = (programs: array(string)) =>
+  edits(QCheck.int_bound(Array.length(programs) - 1));
+
+/* Observe the starting position and each subsequent result outside
+   apply_at's handling of inapplicable actions. */
 let edited =
     (
       ~root=Sort.Exp,
-      ~load=(~root, src) => Option.value_exn(Parser.to_zipper(~root, src)),
+      ~load=(~root, s) => CorpusUtil.typed_zipper(~root, s),
       ~observe=(_, _) => (),
       programs,
       ~edit: int => list(Action.t),
@@ -179,8 +201,12 @@ let edited =
     : (list(Action.t), Zipper.t) => {
   let moves = List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)));
   let actions = List.concat_map(ns, ~f=edit);
-  let z = load(~root, programs[start]);
-  let z = List.fold_left(moves, ~f=apply_at(~root), ~init=z);
+  let initial = load(~root, programs[start]);
+  /* Position the bare caret without deriving statics for each step. */
+  let z =
+    List.fold_left(moves, ~init=initial, ~f=(z, _) =>
+      Move.local(ByToken, Left, z) |> Option.value(~default=z)
+    );
   observe(None, z);
   let final =
     List.fold_left(

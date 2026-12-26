@@ -27,19 +27,26 @@ and same_content_children = (a, b) =>
   List.length(a) == List.length(b)
   && List.for_all2_exn(a, b, ~f=same_content);
 
+/* Structural editing matches the text it just parsed against old pieces
+   to recover their ids. Replaying its result must match the ids too. */
+let split_change = (~equal, old, fresh) => {
+  let rec prefix = (old, fresh, acc) =>
+    switch (old, fresh) {
+    | ([a, ...aa], [b, ...bb]) when equal(a, b) =>
+      prefix(aa, bb, [a, ...acc])
+    | _ => (List.rev(acc), old, fresh)
+    };
+  let (pre, old, fresh) = prefix(old, fresh, []);
+  let (suf, old, fresh) = prefix(List.rev(old), List.rev(fresh), []);
+  let (old, fresh) = (List.rev(old), List.rev(fresh));
+  (pre, old, fresh, suf);
+};
+
 let rec reuse = (old: Segment.t, fresh: Segment.t): Segment.t =>
   if (same_content(old, fresh)) {
     old;
   } else {
-    let rec prefix = (old, fresh, acc) =>
-      switch (old, fresh) {
-      | ([a, ...aa], [b, ...bb]) when same_piece(a, b) =>
-        prefix(aa, bb, [a, ...acc])
-      | _ => (List.rev(acc), old, fresh)
-      };
-    let (pre, old, fresh) = prefix(old, fresh, []);
-    let (suf, old, fresh) = prefix(List.rev(old), List.rev(fresh), []);
-    let (old, fresh) = (List.rev(old), List.rev(fresh));
+    let (pre, old, fresh, suf) = split_change(~equal=same_piece, old, fresh);
     let middle =
       List.length(old) == List.length(fresh)
         ? List.map2_exn(old, fresh, ~f=reuse_piece) : fresh;
@@ -103,3 +110,59 @@ let restore = (before: Segment.t, after: Segment.t): Segment.t => {
   let next = seg(after);
   Segment.ptr_eq(before, next) ? before : next;
 };
+
+/* Record the pieces the action actually changed. This works even for
+   paste from a local clipboard cache and for actions decided by types.
+   Positions count pieces, not ids: shards can share an id. */
+type edit =
+  | Same
+  | Replace(int, int, Segment.t)
+  | Inside(int, list(edit));
+
+let rec between = (~before: Segment.t, ~after: Segment.t): edit =>
+  if (Segment.ptr_eq(before, after)) {
+    Same;
+  } else {
+    let (prefix, old, fresh, _) =
+      split_change(~equal=Piece.identical, before, after);
+    let start = List.length(prefix);
+    switch (old, fresh) {
+    | ([], []) => Same
+    /* A key in a module need not replace the whole module. */
+    | ([Piece.Tile(a)], [Piece.Tile(b)])
+        when
+          Id.equal(a.id, b.id)
+          && Tile.same_shape(a, b)
+          && List.length(a.children) == List.length(b.children) =>
+      Inside(
+        start,
+        List.map2_exn(a.children, b.children, ~f=(before, after) =>
+          between(~before, ~after)
+        ),
+      )
+    | _ => Replace(start, List.length(old), fresh)
+    };
+  };
+
+let rec apply = (edit, before: Segment.t): Segment.t =>
+  switch (edit) {
+  | Same => before
+  | Replace(start, count, pieces) =>
+    let (prefix, rest) = Util.ListUtil.split_n(start, before);
+    prefix @ pieces @ List.drop(rest, count);
+  | Inside(start, edits) =>
+    let (prefix, rest) = Util.ListUtil.split_n(start, before);
+    switch (rest) {
+    | [Piece.Tile(t), ...tail] =>
+      let children = List.map2_exn(edits, t.children, ~f=apply);
+      prefix
+      @ [
+        Piece.Tile({
+          ...t,
+          children,
+        }),
+        ...tail,
+      ];
+    | _ => invalid_arg("EditIdentity.apply: expected the original tile")
+    };
+  };

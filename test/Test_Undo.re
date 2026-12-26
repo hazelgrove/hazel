@@ -961,6 +961,52 @@ let tests = (
   "Undo",
   [
     test_case(
+      "undo keeps a deleted tile's id out of the next hole",
+      `Quick,
+      () => {
+        open Haz3lcore;
+        let ids = (m: History.Model.t) =>
+          Page.Update.get_editor(m.current).editor.state.zipper
+          |> MakeTerm.semantic_source
+          |> Segment.ids;
+        let run = keys => List.fold_left(keys, ~init=mk_model(), ~f=apply);
+        let backspace: Page.Update.t =
+          Globals(ActiveEditor(Destruct(Local(Left, ByChar))));
+        /* A deletion can transfer an id to its own replacement. */
+        let m = run([insert("1"), insert("+"), insert("2")]);
+        let deleted = apply(m, backspace);
+        check(string, "deleted 2", "1+?", text_of(deleted));
+        check(
+          bool,
+          "the hole replacing 2 keeps its id",
+          true,
+          Poly.equal(ids(m), ids(deleted)),
+        );
+        /* Deleting y leaves no hole. Restore y and make a new hole. */
+        let m =
+          run([
+            insert("x"),
+            insert(" "),
+            insert("y"),
+            backspace,
+            undo,
+            insert("+"),
+          ]);
+        check(
+          bool,
+          "restored y, then inserted +",
+          true,
+          String.is_suffix(text_of(m), ~suffix="y+?"),
+        );
+        check(
+          bool,
+          "all distinct",
+          false,
+          List.contains_dup(ids(m), ~compare=Id.compare),
+        );
+      },
+    ),
+    test_case(
       "edit then undo restores the original state",
       `Quick,
       () => {
