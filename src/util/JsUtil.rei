@@ -19,6 +19,8 @@ let timestamp: unit => float;
 /** `performance.now()`: milliseconds since page load, sub-millisecond and
     monotonic. For measuring durations, not for dates. */
 let precise_timestamp: unit => float;
+/** Formats a `timestamp` in the browser's locale. */
+let print_timestamp: float => string;
 let download_string_file:
   (~filename: string, ~content_type: string, ~contents: string) => unit;
 let download_json: (string, Yojson.Safe.t) => unit;
