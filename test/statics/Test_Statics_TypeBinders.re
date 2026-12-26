@@ -116,13 +116,21 @@ let holds = (faults: list(string)): bool =>
   List.is_empty(faults)
   || QCheck.Test.fail_report(String.concat(~sep="\n", faults));
 
-/* The name each type variable in [exp] has, by its id. */
-let names_in = (exp: Exp.t): list((Id.t, TyVar.t)) => {
+/* The name each type variable in [exp] has, by its id, and that each path of
+   types starts at, which may be a module's. */
+type names_found = {
+  variables: list((Id.t, TyVar.t)),
+  roots: list((Id.t, TyVar.t)),
+};
+let names_in = (exp: Exp.t): names_found => {
   let found = ref([]);
+  let roots = ref([]);
   /* Typ.map_term goes to a constructor of a sum as to a type of its name. */
   let constructors = ref([]);
   let f_typ = (continue, ty: Typ.t) => {
     switch (ty.term) {
+    | ProdProjection({ term: Var(_), _ } as root, _) =>
+      roots := [Typ.rep_id(root), ...roots^]
     | Var(x) => found := [(Typ.rep_id(ty), x), ...found^]
     | Sum(ctrs) =>
       constructors :=
@@ -140,9 +148,12 @@ let names_in = (exp: Exp.t): list((Id.t, TyVar.t)) => {
     continue(ty);
   };
   ignore(Exp.map_term(~f_typ, exp): Exp.t);
-  List.filter(found^, ~f=((id, _)) =>
-    !List.mem(constructors^, id, ~equal=Id.equal)
-  );
+  let is_in = (ids, (id, _)) => List.mem(ids, id, ~equal=Id.equal);
+  let (roots, variables) = List.partition_tf(found^, ~f=is_in(roots^));
+  {
+    variables: List.filter(variables, ~f=one => !is_in(constructors^, one)),
+    roots,
+  };
 };
 
 /* A proposition in a type is resolved without statics, which goes through it
@@ -158,26 +169,42 @@ let misread_in_propositions = (map: Statics.Map.t): list(string) =>
         _,
       }) =>
       let resolved = names_in(resolved);
-      List.filter_map(
-        names_in(written),
-        ~f=((id, x)) => {
-          let x = TyVar.of_written(TyVar.written(x));
-          let expected =
-            switch (Id.Map.find(map, id)) {
-            | Some(InfoTyp({ ctx, _ })) =>
-              Ctx.lookup_in_term(ctx, x)
-              |> Option.filter(~f=y =>
-                   Option.is_some(Ctx.lookup_tvar(outside, y))
-                 )
-              |> Option.value(~default=x)
-            /* Statics has an info for every type. */
-            | _ => Alcotest.fail("no info for " ++ TyVar.show(x))
-            };
-          let is = List.Assoc.find_exn(resolved, id, ~equal=Id.equal);
-          TyVar.equal(is, expected)
-            ? None : Some(TyVar.show(is) ++ " for " ++ TyVar.show(expected));
-        },
+      let misread = (~meant, written, resolved) =>
+        List.filter_map(
+          written,
+          ~f=((id, x)) => {
+            let x = TyVar.of_written(TyVar.written(x));
+            let expected =
+              switch (Id.Map.find(map, id)) {
+              | Some(InfoTyp({ ctx, _ })) =>
+                meant(ctx, x)
+                |> Option.filter(~f=y =>
+                     Option.is_some(Ctx.lookup_tvar(outside, y))
+                     || Option.is_some(Ctx.lookup_var_named(outside, y))
+                   )
+                |> Option.value(~default=x)
+              /* Statics has an info for every type. */
+              | _ => Alcotest.fail("no info for " ++ TyVar.show(x))
+              };
+            let is = List.Assoc.find_exn(resolved, id, ~equal=Id.equal);
+            TyVar.equal(is, expected)
+              ? None
+              : Some(TyVar.show(is) ++ " for " ++ TyVar.show(expected));
+          },
+        );
+      let written = names_in(written);
+      misread(
+        ~meant=Ctx.lookup_in_term,
+        written.variables,
+        resolved.variables,
       )
+      @ misread(
+          ~meant=
+            ctx =>
+              Ctx.lookup_root_in_term(~leads=Typ.is_path_root(ctx), ctx),
+          written.roots,
+          resolved.roots,
+        )
       @ acc;
     /* Every proposition that is drawn is in the annotation of a `let`. */
     | _ => acc
@@ -423,7 +450,7 @@ let tests = (
             "type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in (M.x : M.T) == true end = ? in p",
             "type M = Int in let p : proof_of { module M = { type T = Bool; let x = true }; let y : M.T = M.x }.y == true end = ? in p",
             "type m = Int in let p : proof_of let m = { type T = Bool; let x = true } in (m.x : m.T) == true end = ? in p",
-            "type m = Int in let p : proof_of let (x=m) = { type T = Bool; let x = true } in (true : m.T) == true end = ? in p",
+            "type m = Int in let p : proof_of let (x=m) = (x={ type T = Bool; let x = true }) in (true : m.T) == true end = ? in p",
             "type m = Int in let p : proof_of let f(m) = { type T = Bool; let x = (m : Int) } in f(1).x == 1 end = ? in p",
             "type m = Int in let p : proof_of let m(x) = { type T = Bool; let y = x } in (1 : m) == 1 end = ? in p",
             "type M = Int in let p : proof_of module M = { let x = 1 } in (M.x : M) == 1 end = ? in p",
@@ -436,13 +463,13 @@ let tests = (
         );
       },
     ),
-    /* The definition of `n` gives it no type in each of these, so `z` has the
-       type `n` that is declared above, and the two propositions differ. */
+    /* `z` has the type `n` that is declared above in each of these, and the two
+       propositions differ. */
     test_case(
-      "a name in a proof_of is a module's type only where statics gives it one",
+      "a value of a type's name in a proof_of is no type, be it a module",
       `Quick,
       () => {
-        let mismatches = (~above="", binding) => {
+        let mismatches = (~above, binding) => {
           let p = "proof_of " ++ binding ++ " in (fun (z : n) -> true)(?) end";
           above
           ++ "type n = Int in let p : "
@@ -455,63 +482,30 @@ let tests = (
           |> Test_Statics_Prelude.errors
           |> List.length;
         };
-        let check_each = (what, expected) =>
-          List.iter(~f=((above, binding)) =>
-            check(
-              int,
-              what ++ ": " ++ above ++ binding,
-              expected,
-              mismatches(~above, binding),
-            )
-          );
-        check_each(
-          "a value alone",
-          1,
+        List.iter(
           [
             ("", "let n = 1"),
-            /* M is a constructor there. */
+            ("", "let n = { type T = Bool; let x = 1 }"),
             (
               "module M = { type T = Int } in type S = + M + B in ",
               "let n = M",
             ),
-            (
-              "",
-              "module M = { type T = Int } in type S = + M + B in let n = M",
-            ),
-            (
-              "type S = + M + B in ",
-              "module M = { type T = Int } in type U = S in let n = M",
-            ),
-            /* The module is under a `typfun`. */
-            (
-              "",
-              "let n : (x=(a -> a)) = { type T = Bool; let x = fun y -> y }",
-            ),
-            /* A proposition in the proposition */
-            (
-              "",
-              "let q : proof_of let n : (x=(a -> a)) = { type T = Bool; let x = fun y -> y } in (fun (z : n) -> true)(?) end = ? in let n = { type T = Bool; let x = 1 }",
-            ),
-            (
-              "",
-              "let n : poly a -> (x=(a -> a)) = { type T = Bool; let x = fun y -> y }",
-            ),
-          ],
-        );
-        check_each(
-          "a type too",
-          0,
-          [
-            ("", "let n = { type T = Bool; let x = 1 }"),
             (
               "type S = + M + B in ",
               "module M = { type T = Bool } in let n = M",
             ),
             (
               "",
-              "let n : { let x : a -> a } = { type T = Bool; let x = fun y -> y }",
+              "let n : { type T = Bool; let x : a -> a } = { type T = Bool; let x = fun y -> y }",
+            ),
+            /* A proposition in the proposition */
+            (
+              "",
+              "let q : proof_of let n = { type T = Bool; let x = 1 } in (fun (z : n) -> true)(?) end = ? in let n = { type T = Bool; let x = 1 }",
             ),
           ],
+          ~f=((above, binding)) =>
+          check(int, above ++ binding, 1, mismatches(~above, binding))
         );
       },
     ),

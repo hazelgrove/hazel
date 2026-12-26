@@ -39,6 +39,7 @@ let suites =
       Test_CsvUtil.tests,
       Test_Grammar.tests,
       Test_FormId.tests,
+      Test_Form.tests,
       Test_MakeTerm.invalid_text_tests,
       Test_Abbreviate.tests,
       Test_LabeledTuple.tests,
@@ -61,6 +62,7 @@ let suites =
       Test_PatternMatch.tests,
       Test_Equality.tests,
       Test_Printed.tests,
+      Test_Calc.tests,
       Test_Substitution.tests,
       Test_TypHash.tests,
       Test_TypWalk.tests,
@@ -80,6 +82,8 @@ let suites =
     @ Test_ReadBack.tests
     @ Test_Typ.tests
     @ Test_TypForms.tests
+    @ Test_Mod.tests
+    @ Test_Sig.tests
     @ Test_Statics.tests
     @ [Test_CtxIndex.tests]
     @ Test_Elaboration.tests

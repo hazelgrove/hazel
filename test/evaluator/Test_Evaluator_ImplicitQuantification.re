@@ -76,7 +76,7 @@ let tests = (
         ),
         (
           "1",
-          "let m : { let id : a -> a } = { let id = fun x -> x } in let n : (id = poly b -> b -> b) = m in n.id@<Int>(1)",
+          "let m : { let id : a -> a } = { let id = fun x -> x } in let n : { let id : b -> b } = m in n.id@<Int>(1)",
         ),
       ])
     ),
@@ -457,15 +457,19 @@ len@<Bool>(Cons(true, Cons(false, Nil)))|},
        their own; a program that changes then moves to the tests above, with
        the value or the error that is right. */
     test_case(
-      "KNOWN: a module's items and a `module` drop the cast of their annotation",
+      "a module's items and a `module` keep the cast of their annotation, as a `let` does",
       `Quick,
       () => {
-        /* As the same definitions at a `let`, which keep it, each should be
-           `1` or `true` cast to the annotation. */
         have_values([
-          ("1", "module M : poly a -> a -> a = (1 : ?) in M"),
-          ("1", "module M : { let f : a -> a } = { let f = (1 : ?) } in M.f"),
-          ("true", "module M = { let x : Int = (true : ?) } in M.x"),
+          (
+            "(1 : (poly a -> a -> a))",
+            "module M : poly a -> a -> a = (1 : ?) in M",
+          ),
+          (
+            "(1 : (poly a -> a -> a))",
+            "module M : { let f : a -> a } = { let f = (1 : ?) } in M.f",
+          ),
+          ("(true : Int)", "module M = { let x : Int = (true : ?) } in M.x"),
         ]);
         have_values([
           ("(1 : (poly a -> a -> a))", "let f : a -> a = (1 : ?) in f"),
@@ -474,25 +478,24 @@ len@<Bool>(Cons(true, Cons(false, Nil)))|},
       },
     ),
     test_case(
-      "a module literal with another label is an error, as the tuple is",
+      "a module literal with another label is not put into a module of the label",
       `Quick,
       () =>
       List.iter(
         [
-          "module M : { let sub : { let id : a -> a } } = { let id = fun x -> x } in M.sub.id@<Int>(1)",
-          "module M : { let sub : { let x : Int } } = { let x = 1 } in M.sub.x",
+          "module M : { let sub : { let id : a -> a } } = { let id = fun x -> x } in 1",
+          "module M : { let sub : { let x : Int } } = { let x = 1 } in 1",
           "let m : (sub = (id = poly a -> a -> a)) = (id = fun x -> x) in 1",
         ],
         ~f=src =>
         check(
           bool,
-          src,
+          src ++ " has an error",
           false,
-          List.is_empty(
-            Haz3lcore.ErrorPrint.all(
-              fst(StandaloneProgram.statics_and_elab(parse_exp(src))),
-            ),
-          ),
+          Haz3lcore.ErrorPrint.all(
+            fst(StandaloneProgram.statics_and_elab(parse_exp(src))),
+          )
+          |> List.is_empty,
         )
       )
     ),

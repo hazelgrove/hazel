@@ -143,14 +143,16 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
                  annotation,
                },
              ]
-           | Grammar.Exp(e) => [Mod.fresh(ModExp(e))]
-           | other => [Mod.fresh(ModExp(Exp.fresh(MultiHole([other]))))],
+           | Grammar.Exp(e) => [Mod.of_exp(e)]
+           | other => [Mod.of_exp(Exp.fresh(MultiHole([other])))],
        )
     |> List.concat
   | ModLet(_, _)
   | ModType(_, _)
   | ModExp(_)
   | ModuleMod(_, _)
+  | ModRenamed(_, _, _)
+  | ModVal(_, _)
   | EmptyHole
   | Invalid(_) => [m]
   };
@@ -160,14 +162,12 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
    during parsing and need to be flattened into a proper list for Sig(items).
    Non-Sig children are wrapped to isolate breakage, as flatten_mod wraps a
    module's. A hole made of an operator (its lexeme: see item_op) stays one
-   item. */
+   item, and so does one without items in it, which keeps its ids. */
 let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
   switch (s.term) {
   | MultiHole(_) when Option.is_some(s.annotation.lexeme) => [s]
-  /* A gap between expressions in a signature is a hole in one item.
-     There is no declaration to recover by splitting it (as in as_mod_exp). */
-  | MultiHole([_, _, ..._] as kids)
-      when List.for_all(kids, ~f=kid => Option.is_some(Any.is_exp(kid))) => [
+  | MultiHole(kids)
+      when !List.exists(~f=kid => Option.is_some(Any.is_sig(kid)), kids) => [
       s,
     ]
   | MultiHole(kids) =>
@@ -176,7 +176,12 @@ let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
          ~f=
            fun
            | (Grammar.Sig(s): TermBase.Any.t) => flatten_sig(s)
-           | other => [Sig.fresh(MultiHole([other]))],
+           | other => [
+               IdTagged.mk_internal(
+                 Any.ids(other),
+                 MultiHole([other]): Sig.term,
+               ),
+             ],
        )
     |> List.concat
   | SigLet(_)
@@ -871,6 +876,22 @@ let hosts_expression = (~host, seg: Segment.t) =>
   | Skel.Nonconvex_segment => false
   };
 
+/* What an operator joins among the items of a module or a signature: a `?`
+   there is a hole of an expression, as the hole that a missing operand leaves
+   is. */
+let joined_by_op: list(Any.t) => list(Any.t) =
+  List.map(~f=(kid: Any.t) =>
+    switch (kid) {
+    | Mod({ term: EmptyHole, annotation })
+    | Sig({ term: EmptyHole, annotation }) =>
+      Grammar.Exp({
+        term: EmptyHole,
+        annotation,
+      })
+    | _ => kid
+    }
+  );
+
 let is_exp_kid: Any.t => bool =
   fun
   | Exp(_) => true
@@ -1300,7 +1321,22 @@ and exp = unsorted => {
 }
 and exp_term: unsorted => (Exp.term, list(Id.t)) = {
   let ret = (tm: Exp.term) => (tm, []);
-  let hole = unsorted => Exp.hole(hole_kids(unsorted));
+  /* An orphan closer can enclose a module definition in expression
+     parens. Keep the whole item, with secondary on the outer hole only. */
+  let hole = (tm: unsorted): Exp.term =>
+    switch (module_definition(tm)) {
+    | Some(item) =>
+      let ids = ids(tm);
+      let m =
+        IdTagged.mk(
+          ~incomplete=get_incomplete(ids),
+          ids,
+          IdTagged.IdTag.empty_secondary,
+          item,
+        );
+      MultiHole([Mod(m)]);
+    | None => Exp.hole(hole_kids(tm))
+    };
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
@@ -1342,6 +1378,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         | { annotation: { ids, _ }, term: MultiHole(_) } =>
           adopted_ids := ids @ adopted_ids^;
           (Module(flatten_mod(body)), ids);
+        /* Any other body is a single item, whatever it is. */
         | _ => ret(Module(flatten_mod(body)))
         }
       | (F(Compound(ModBody)), [Exp(body)]) => ret(Parens(body))
@@ -1446,21 +1483,6 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       | _ => ret(hole(tm))
       }
     | _ => ret(hole(tm))
-    }
-  /* An orphan closer can enclose a module definition in expression
-     parens. Keep the whole item, with secondary on the outer hole only. */
-  | Pre(([(id, (F(Compound(ModLet | ModType | ModuleMod)), _))], []), _) as tm =>
-    switch (module_definition(tm)) {
-    | Some(item) =>
-      let m =
-        IdTagged.mk(
-          ~incomplete=get_incomplete([id]),
-          [id],
-          IdTagged.IdTag.empty_secondary,
-          item,
-        );
-      ret(MultiHole([Mod(m)]));
-    | None => ret(hole(tm))
     }
   | Pre(tiles, Exp(r)) as tm =>
     switch (tiles) {
@@ -1839,6 +1861,8 @@ and typ = unsorted => {
   let t = return(ty => Typ(ty), ~lexeme, ids, term);
   switch (term) {
   | Prod(entries) => own_eq_tiles(entries, Typ(t))
+  /* The `=`s belong to the entries of a tuple type, and only that has
+     entries. */
   | _ => ()
   };
   t;
@@ -1866,13 +1890,13 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
             && List.for_all(kids, ~f=kid => Option.is_some(Any.is_sig(kid))) =>
         let ids = body.annotation.ids;
         adopted_ids := ids @ adopted_ids^;
-        (Sig(flatten_sig(body)), ids);
-      | MultiHole(_) => ret(Sig(flatten_sig(body)))
+        (Sig(Open(flatten_sig(body))), ids);
+      | MultiHole(_) => ret(Sig(Open(flatten_sig(body))))
       | SigLet(_)
       | SigType(_)
       | SigModule(_)
       | Invalid(_)
-      | EmptyHole => ret(Sig([body]))
+      | EmptyHole => ret(Sig(Open([body])))
       }
     | ([(_id, tile)], []) =>
       /* Atomic type spellings (base atoms, Void, Drv quote types):
@@ -1885,7 +1909,8 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       ret(
         switch (base_atom, tile) {
         | (_, (F(f), [])) when is_empty_tuple_form(f) => Prod([])
-        | (_, (F(Tok(t)), [])) when Token.is_empty_module(t) => Sig([])
+        | (_, (F(Tok(t)), [])) when Token.is_empty_module(t) =>
+          Sig(Open([]))
         | (Some(term), _) => term
         | (_, (F(Tok("_")), [])) => Unknown(Hole(Invalid("_")))
         | (_, (F(Compound(ProofOf)), [Exp(exp)])) => ProofOf(exp)
@@ -1987,6 +2012,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
     switch (tiles) {
     | ([(_, (F(Compound(SumSingle)), []))], []) =>
       ret(Sum([parse_sum_term(t)]))
+    /* Tiles that make no form, whichever they are, are kept in a hole. */
     | _ => ret(hole(tm))
     }
   | Bin(Label(l), ([(id, (F(Compound(TupleLabeled)), []))], []), Typ(r)) =>
@@ -2140,7 +2166,17 @@ and mod_term: unsorted => TermBase.Mod.term = {
       | Bin(_)
       | Pre(_)
       | Post(_) =>
-        holds_item && Option.is_none(item_op(tm)) ? hole(tm) : ModExp(e)
+        holds_item && Option.is_none(item_op(tm))
+          ? hole(tm)
+          : ModExp(
+              switch (e.term) {
+              | MultiHole(kids) => {
+                  ...e,
+                  term: MultiHole(joined_by_op(kids)),
+                }
+              | _ => e
+              },
+            )
       | Op(_) => hole(tm)
       };
     /* As in every other sort. A token has no children, so `hole` would make
@@ -2199,9 +2235,31 @@ and sig_term: unsorted => TermBase.Sig.term = {
   /* As hole_kids does, this records an operator the form is as the
      pending lexeme, for the hole's node to take. */
   let hole = (tm: unsorted) => {
-    Option.iter(~f=set_lexeme, item_op(tm));
-    Sig.hole(kids_of_unsorted(tm));
+    let kids = kids_of_unsorted(tm);
+    switch (item_op(tm)) {
+    | Some(op) =>
+      set_lexeme(op);
+      Sig.hole(joined_by_op(kids));
+    /* A gap can join a stranded expression to an explicit `?`, now
+       molded as a signature item. Keep the operands of that one broken
+       expression together. A declaration or a semicolon still splits it. */
+    | None
+        when
+          List.exists(kids, ~f=is_exp_kid)
+          && List.for_all(
+               root_heads(tm),
+               ~f=
+                 fun
+                 | F(Tok(" ")) => true
+                 | _ => false,
+             ) =>
+      let operands = joined_by_op(kids);
+      Sig.hole(List.for_all(operands, ~f=is_exp_kid) ? operands : kids);
+    | None => Sig.hole(kids)
+    };
   };
+  /* An expression is no item: it is kept whole in a broken one. */
+  let hosted = tm => ret(MultiHole([hosted_exp(exp(tm))]));
   fun
   | tm when all_exp_only(~host=Sort.Sig, tm) =>
     /* see typ_term: an expression's form stranded among signature items
@@ -2216,6 +2274,7 @@ and sig_term: unsorted => TermBase.Sig.term = {
         set_lexeme(t);
         ret(hole(tm));
       | (F(Tok(t)), []) => ret(Invalid(t))
+      | (F(Compound(_)), _) => hosted(tm)
       | _ => ret(hole(tm))
       }
     | _ => ret(hole(tm))
@@ -2241,6 +2300,8 @@ and sig_term: unsorted => TermBase.Sig.term = {
   /* SigModule: module m : S - the module name pattern is the body */
   | Pre(([(_id, (F(Compound(SigModule)), []))], []), MPat(mp)) =>
     ret(SigModule(mp))
+  | (Bin(Exp(_), _, Exp(_) | Label(_)) | Pre(_, Exp(_)) | Post(Exp(_), _)) as tm =>
+    hosted(tm)
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
 and mpat = unsorted => {
@@ -2572,6 +2633,7 @@ let for_projection =
         | Typ =>
           switch (typ(unsorted)) {
           | { term: Prod(_), _ } => None
+          /* Only a bare tuple is not well-structured by itself. */
           | _ => Some(Typ(typ(unsorted)))
           }
         | TPat =>

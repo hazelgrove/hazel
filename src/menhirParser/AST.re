@@ -1356,6 +1356,8 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
               ProdExtension(t1, t2);
             },
             {
+              /* Signature: value members with a type, and type members
+                 with a definition. */
               let* sizes = gen_sized_array(n - 1);
               let+ items =
                 flatten_array(

@@ -44,6 +44,9 @@ module Settings: {
     t;
   let editable: (~inline: bool) => t;
 };
+/* Whether a space goes between two tokens that are printed next to each other;
+   [left_sort] is the sort of the form that the first opens. */
+let should_add_space: (~left_sort: Language.Sort.t=?, string, string) => bool;
 /* Whether a float negation can be written with a unary minus. */
 let is_float_by_form: Language.Exp.t => bool;
 let parenthesize:

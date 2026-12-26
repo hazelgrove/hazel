@@ -281,6 +281,20 @@ let displayed = (~settings: ExpToSegment.Settings.t, e) => {
       ? e : ImplicitQuantification.strip_exp(e);
   let e = settings.show_ascriptions ? e : DHExp.strip_ascriptions(e);
   Exp.map_term(
+    /* Only statics closes a signature. Its sibling references print as
+       paths and the reader leaves the declarations open. */
+    ~f_typ=
+      (continue, t) =>
+        switch (t.term) {
+        | Sig(Closed(items)) =>
+          continue({
+            ...t,
+            term: Sig(Open(ClosedSig.items(items))),
+          })
+        | TypeMember(r) => Typ.member_as_written(r)
+        /* All other types retain their written form. */
+        | _ => continue(t)
+        },
     ~f_exp=
       (continue, e) => {
         let replace = term =>
@@ -338,6 +352,17 @@ let module_bindings =
           })
         /* No other form defines a module for a body. */
         | _ => continue(e)
+        },
+    ~f_mod=
+      (continue, item) =>
+        switch (item.term) {
+        | ModuleMod(mp, def) =>
+          continue({
+            ...item,
+            term: ModLet(MPat.to_pat(mp), def),
+          })
+        /* Other items keep their form through elaboration. */
+        | _ => continue(item)
         },
     _,
   );

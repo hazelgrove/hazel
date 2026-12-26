@@ -837,6 +837,25 @@ module rec Exp: {
         },
         indicated_exp,
       );
+    let e =
+      Exp.map_term(
+        ~f_mod=
+          (cont, item) => {
+            let item = cont(item);
+            switch (item.term) {
+            | ModExp(e) => Mod.of_exp(e)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_)
+            | ModLet(_)
+            | ModRenamed(_)
+            | ModType(_)
+            | ModuleMod(_)
+            | ModVal(_) => item
+            };
+          },
+        e,
+      );
     let ids = Dynarray.to_list(indicated_ids);
     (e, ids);
   };
@@ -917,7 +936,7 @@ and Typ: {
     | ProofOfType(e) => proof_of(Exp.of_menhir_ast(e))
     | Sig(items) => {
         annotation: false,
-        term: Sig(List.map(~f=SigItem.of_menhir_ast, items)),
+        term: Sig(Open(List.map(~f=SigItem.of_menhir_ast, items))),
       }
     | IndicationTyp(t) => {
         annotation: true,
@@ -1052,6 +1071,11 @@ and Typ: {
     | Atom(Nat) => NatType
     | Deferral => ExplicitNonlabelType
     | Var(x) => TypVar(Language.TyVar.written(x))
+    /* The syntax has no form for it: it reads as in the signature. */
+    | TypeMember({ root: ValueRoot(root) | TypeRoot(root), path, _ }) =>
+      List.fold_left(path, ~init=AST.TypVar(root), ~f=(left, label) =>
+        AST.ProdProjection(left, TypVar(label))
+      )
     | Prod(ts) => TupleType(List.map(~f=entry_of_core, ts))
     | List(t) => ArrayType(of_core(t))
     | Arrow(t1, t2) => ArrowType(of_core(t1), of_core(t2))
@@ -1099,7 +1123,9 @@ and Typ: {
       SumTyp(sumterms);
     | DrvQuoteTy(sort) => TypVar(Language.DrvSort.to_string(sort))
     | Projector(_, t) => of_core(t)
-    | Sig(items) => Sig(List.map(~f=SigItem.of_core, items))
+    | Sig(Open(items)) => Sig(List.map(~f=SigItem.of_core, items))
+    | Sig(Closed(items)) =>
+      Sig(List.map(~f=SigItem.of_core, Language.ClosedSig.items(items)))
     };
   }
   and entry_of_core =
@@ -1393,10 +1419,13 @@ and ModItem: {
 
   let of_core = (mod_: IndicatedG.mod_): AST.mod_item => {
     switch (mod_.term) {
-    | ModLet(p, e) => ModItemLet(Pat.of_core(p), Exp.of_core(e))
+    | ModLet(p, e)
+    | ModRenamed(_, p, e) => ModItemLet(Pat.of_core(p), Exp.of_core(e))
     | ModType(tp, t) => ModItemType(TPat.of_core(tp), Typ.of_core(t))
     | ModExp(e) => ModItemExp(Exp.of_core(e))
     | ModuleMod(mp, e) => ModItemModule(MPat.of_core(mp), Exp.of_core(e))
+    | ModVal(x, e) =>
+      ModItemLet(Pat.of_core(IndicatedG.Pat.var(x)), Exp.of_core(e))
     | Invalid(s) => ModItemExp(InvalidExp(s))
     | EmptyHole
     | MultiHole(_) => ModItemExp(EmptyHole)

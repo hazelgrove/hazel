@@ -996,25 +996,6 @@ let known_exceptions: list(exception_) = [
         ),
         (Entering, In_segment("rec")),
       ),
-      (
-        example(
-          node(
-            E,
-            "%e : %t",
-            [
-              leaf(E, "1"),
-              node(
-                T,
-                "{ %s; %s }",
-                [leaf(S, "let x : Int"), leaf(S, "type T = Int -> Int")],
-              ),
-            ],
-          ),
-          ["1 : ", "{ let x : Int; type T = Int -> Int }"],
-          [2, 1],
-        ),
-        (Entering, In_segment("let")),
-      ),
     ],
   },
   {

@@ -274,7 +274,7 @@ let tests = (
       `Quick,
       () => {
         let sig_ty = p =>
-          Language.Typ.temp(Sig([Language.Sig.temp(SigLet(p))]));
+          Language.Typ.temp(Sig(Open([Language.Sig.temp(SigLet(p))])));
         let eq = (settings: Equality.equality, p1, p2) =>
           settings.typ(sig_ty(p1), sig_ty(p2));
         check(
@@ -618,6 +618,62 @@ let tests = (
       },
     ),
     test_case(
+      "an evaluated module binding is alpha-equivalent to its literal binding, either side",
+      `Quick,
+      () => {
+        let literal =
+          Exp.fn(
+            Pat.var("y"),
+            Exp.module_([Mod.mod_let(Pat.var("x"), Exp.var("y"))]),
+            None,
+            None,
+          );
+        let evaluated =
+          Exp.fn(
+            Pat.var("z"),
+            Exp.module_([
+              {
+                ...Mod.mod_exp(Exp.var("z")),
+                term: ModVal("x", Exp.var("z")),
+              },
+            ]),
+            None,
+            None,
+          );
+        check(
+          bool,
+          "fun y -> {let x = y} === fun z -> {x = z}",
+          true,
+          Equality.semantic.exp(literal, evaluated),
+        );
+        check(
+          bool,
+          "fun z -> {x = z} === fun y -> {let x = y}",
+          true,
+          Equality.semantic.exp(evaluated, literal),
+        );
+      },
+    ),
+    test_case(
+      "module let with a labeled pattern equals itself",
+      `Quick,
+      () => {
+        let labeled =
+          Exp.module_([
+            Mod.mod_let(
+              Pat.tuple_entries([Pat.labeled("a", Pat.var("x"))]),
+              Exp.tuple_entries([Exp.labeled("a", Exp.int(1))]),
+            ),
+          ]);
+        check(
+          bool,
+          "{let (a=x) = (a=1)} === {let (a=x) = (a=1)}",
+          true,
+          Language.Exp.fast_equal(labeled, labeled),
+        );
+      },
+    ),
+    test_case(
       "annotation-aware equality across sorts (Exp, Pat, Typ, Mod, Sig, Any, Drv)",
       `Quick,
       () => {
@@ -874,8 +930,8 @@ let tests = (
           );
         check_completion_gate(
           ~label="Sig (let x : [Int -> let x : [Int])",
-          ~blind_eq=Language.Sig.fast_equal,
-          ~aware_eq=Language.Sig.fast_equal_with_annotations,
+          ~blind_eq=Language.Equality.syntactic.sig_,
+          ~aware_eq=Language.Equality.syntactic_with_annotations.sig_,
           ~to_any=s => Sig(s),
           ~incomplete_1=sig_inc1,
           ~incomplete_2=sig_inc2,

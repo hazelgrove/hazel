@@ -57,24 +57,6 @@ let steps_to = (expected: string, program: string) =>
   | StepLimitExceeded => fail("step limit exceeded: " ++ program)
   };
 
-/* Printed with function bodies and ascriptions shown. */
-let printed_with_ascriptions = (exp: Language.Exp.t): string =>
-  Haz3lcore.ExpToSegment.(
-    exp_to_segment(
-      ~settings={
-        ...
-          Settings.of_core(
-            ~inline=true,
-            ~fold_fn_bodies=`NoFold,
-            Language.CoreSettings.off,
-          ),
-        show_ascriptions: true,
-      },
-      exp,
-    )
-  )
-  |> EditingPrelude.print_seg;
-
 /* The test results of a documentation slide, evaluated as the editor
    runs it. */
 let slide_test_results = (name: string): TestResults.t => {
@@ -583,6 +565,49 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
         elaborate(parse_exp({|type y = Int in typfun y -> (? : y)|})),
       )
     ),
+    test_case(
+      "A poly binder named like an outer alias does not capture a path in its body",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "4",
+        {|type T = Int in
+module y = { type U = T } in
+let f : poly T -> (y.U) -> Int = typfun T -> fun x -> x + 1 in
+f@<Bool>(3)|},
+      )
+    ),
+    /* Built by hand: the parser does not put an annotation inside a broken
+       pattern. */
+    test_case(
+      "A type application reaches a broken binder's written annotation",
+      `Quick,
+      () => {
+        open Language.IdTagged.FreshGrammar;
+        let body = ty => {
+          let annotated =
+            Pat.asc(
+              Pat.var("x"),
+              Typ.sig_([Sig.sig_let(Pat.asc(Pat.var("y"), ty))]),
+            );
+          Exp.let_(
+            Pat.multi_hole([Language.Grammar.Pat(annotated)]),
+            Exp.int(2),
+            Exp.int(1),
+          );
+        };
+        evaluation_test(
+          "the broken binder is not decided",
+          elaborate(body(Typ.int())),
+          elaborate(
+            Exp.typ_ap(
+              Exp.typ_fun(TPat.var("T"), body(Typ.var("T")), None),
+              Typ.int(),
+            ),
+          ),
+        );
+      },
+    ),
     /* The closure records its parameter's type with the alias resolved
        (StaticsBase.embedded_typ), so no other `T` is left in the result. */
     test_case(
@@ -649,29 +674,29 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
         );
       },
     ),
-    /* Elaboration erases the aliases, so a result that named them could not
-       tell the two `T`s apart, nor `T1` from a renamed `T`
-       (https://github.com/hazelgrove/hazel/issues/2971). */
+    /* Both aliases are bound outside the result, which names each by its
+       definition: printed by name, both would read `T` (#2971), and printed
+       apart by number, the second `T`, Bool, was `T1`, the name of the
+       String alias. */
     test_case(
-      "a result's functions name types, not the program's aliases for them",
+      "a result names each alias bound outside it by its definition",
       `Quick,
-      () => {
-        let printed =
-          printed_with_ascriptions(
-            parse_and_evaluate(
-              {|type T1 = String in
+      () =>
+      check(
+        string,
+        "printed",
+        "(fun (x:Int):Int -> x, fun (y:Bool):Bool -> y)",
+        printed_with_ascriptions(
+          parse_and_evaluate(
+            {|type T1 = String in
 type T = Int in
 let f = fun (x : T) -> x in
 type T = Bool in
 let g = fun (y : T) -> y in
 (f, g)|},
-            ),
-          );
-        let names = substring => String.is_substring(printed, ~substring);
-        check(bool, printed ++ " names T", false, names("T"));
-        check(bool, printed ++ " names Int", true, names("Int"));
-        check(bool, printed ++ " names Bool", true, names("Bool"));
-      },
+          ),
+        ),
+      )
     ),
     /* A constructor has the type it is cast to from there on. */
     test_case("a constructor cast to a more precise type", `Quick, () =>
@@ -1209,8 +1234,8 @@ let g = fun (y : T) -> y in
           {|let x : Either(Int, Int -> Int) = L(1) in (x : ?) == (L(1) : ?)|},
         );
         check_matches_unaliased(
-          "Flip through extended modules",
-          {|module M1 = { type Flip(a, b) = Either(b, a) } in module M2 = { type Foo = Int } in type MyFn = Int -> Int in let x : (M1 ... M2).Flip(Int, MyFn) = R(1) in (x : ?) == (R(1) : ?)|},
+          "Flip through two modules",
+          {|module M1 = { type Flip(a, b) = Either(b, a) } in module M2 = { type Flip = M1.Flip } in type MyFn = Int -> Int in let x : M2.Flip(Int, MyFn) = R(1) in (x : ?) == (R(1) : ?)|},
           {|let x : Either(Int -> Int, Int) = R(1) in (x : ?) == (R(1) : ?)|},
         );
         check_matches_unaliased(
@@ -1222,5 +1247,33 @@ let g = fun (y : T) -> y in
     ),
     slide_tests_pass("ADTs"),
     slide_tests_pass("Polymorphism"),
+    /* A typfun's environment can't mention its binder, so type application
+       must not walk it: when it did, each len@<A> rewrote both 200-element
+       lists, and this took tens of seconds (2493/F26). */
+    test_case(
+      "type application doesn't rewrite the typfun's environment",
+      `Quick,
+      () => {
+        let program = {|
+let mk : Int -> [Int] = fun k -> if k == 0 then [] else k :: mk(k - 1) in
+let xs = mk(200) in
+let ys = mk(200) in
+let len : poly A -> [A] -> Int =
+  typfun A -> fun l -> case l | [] => 0 | hd :: t => 1 + len@<A>(t) end in
+let f = fun (u : Int) -> len@<Int>(xs) + len@<Int>(ys) + u in
+f(1) + f(2) + f(3) + f(4)|};
+        let elaborated = elaborate(parse_exp(program));
+        let t0 = Stdlib.Sys.time();
+        let result = evaluate(elaborated);
+        let ms = (Stdlib.Sys.time() -. t0) *. 1000.;
+        check(dhexp_typ, "result", parse_exp("1610"), result);
+        check(
+          bool,
+          Printf.sprintf("under 3s (took %.0fms)", ms),
+          true,
+          Float.(ms < 3000.),
+        );
+      },
+    ),
   ],
 );

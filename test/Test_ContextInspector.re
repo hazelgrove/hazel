@@ -66,6 +66,16 @@ let alias_entry = (code: string, name: string): Ctx.tvar_entry =>
        failf("no alias entry for %s", name)
      );
 
+/* The entry statics gives the value [name] in [code] */
+let value_entry = (code: string, name: string): Ctx.var_entry =>
+  Id.Map.fold(
+    statics(parse_exp(code)),
+    ~init=None,
+    ~f=(~key as _, ~data as info, found) =>
+    Option.first_some(found, Ctx.lookup_var(Info.ctx_of(info), name))
+  )
+  |> Option.value_or_thunk(~default=() => failf("no value %s", name));
+
 /* A recursive alias of two parameters: stored as
    `Rec(Tree, TypAbs((a, b), body))`. */
 let tree = "type Tree(a, b) = + Leaf(a) + Node(b, Tree(a, b)) in 1";
@@ -195,9 +205,11 @@ let tests = (
             expected,
             render(TVarEntry(alias_entry(exporting, name))),
           );
-        shows(
+        check(
+          string,
           "M",
-          "type M = (F=(abs a -> (+ N + C(a))), I=(+ N + C(Int)), P=(abs a, b -> (a, b)), D=(abs d -> (Int, d)), L=(rec L -> (abs a -> (+ Nil + Cons(a, L(a))))), LI=(rec L -> (abs a -> (+ Nil + Cons(a, L(a)))))(Int))",
+          "M : { type F = abs a -> (+ N + C(a)); type I = F(Int); type P = abs a, b -> (a, b); type D = P(Int, _); type L = rec L -> (abs a -> (+ Nil + Cons(a, L(a)))); type LI = L(Int) }",
+          render(VarEntry(value_entry(exporting, "M"))),
         );
         /* Applying them expands no name. */
         shows("T", "type T = M.I");

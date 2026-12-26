@@ -6,7 +6,6 @@ type t = Typ.t;
 
 let parts = TermBase.typ_parts;
 
-/* [ty] with [f] of each of its [parts]; [ty] itself if that changes none. */
 let map_parts = (f: t => t, ty: t): t => {
   let changed = ref(false);
   let f = ty => {
@@ -27,8 +26,11 @@ let map_parts = (f: t => t, ty: t): t => {
     | Label(_)
     | Deferral
     | ProofOf(_)
-    | Sig(_)
+    | TypeMember(_)
     | Var(_) => term
+    | Sig(Open(items)) => Sig(Open(List.map(items, ~f=Sig.map_typ(f))))
+    | Sig(Closed(items)) =>
+      Sig(Closed(ClosedSig.map(Sig.map_typ(f), items)))
     | Parens(ty) => Parens(f(ty))
     | Projector(data, ty) => Projector(data, f(ty))
     | List(ty) => List(f(ty))
@@ -92,7 +94,8 @@ let rec is_name = (ty: t): bool =>
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | Sig(_) => false
+  | Sig(_)
+  | TypeMember(_) => false
   };
 
 /* Those of its [parts] whose names are types: not the head of `f(Int)` nor that
@@ -102,6 +105,8 @@ let types_in = (ty: t): list(t) =>
   | TypParamAp(f, arg) when is_name(f) => [arg]
   | ProdProjection(m, _) when is_name(m) => []
   | Unknown(_) => []
+  /* Each of its lines quantifies its own (ImplicitQuantification). */
+  | Sig(_) => []
   | Atom(_)
   | DrvQuoteTy(_)
   | Var(_)
@@ -121,29 +126,31 @@ let types_in = (ty: t): list(t) =>
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | Sig(_) => parts(ty)
+  | TypeMember(_) => parts(ty)
   };
 
-/* The free variables of [ty] that are in its [parts], each once, as [found] says
-   of the first occurrence, with the variable by [var_of]. They are kept
-   for each object of the forms that can hold one twice, so what substitutes for a
-   variable can leave alone the parts it is not in. */
+/* The free variables of [ty], each once, as [found] says of the first occurrence,
+   with the variable by [var_of]; with [types_only], those in its [types_in]. They
+   are kept for each object of the forms that can hold one twice, so what
+   substitutes for a variable can leave alone the parts it is not in. */
 let free_vars_by =
-    (~found: (t, TyVar.t) => 'x, ~var_of: 'x => TyVar.t, parts: t => list(t))
+    (
+      ~found: (t, TyVar.t) => 'x,
+      ~var_of: 'x => TyVar.t,
+      ~types_only=false,
+      (),
+    )
     : (t => list('x)) => {
   /* VALID for good: by name, whatever the names mean around the type. */
   let table = ObjectTable.create();
   let without = (names, xs) =>
     List.filter(xs, ~f=x => !List.mem(names, var_of(x), ~equal=TyVar.equal));
+  let union = (xs, ys) =>
+    List.is_empty(ys) ? xs : xs @ without(List.map(xs, ~f=var_of), ys);
   let rec of_parts = (ty: t): list('x) =>
-    List.fold(
-      parts(ty),
-      ~init=[],
-      ~f=(xs, ty) => {
-        let ys = free(ty);
-        List.is_empty(ys) ? xs : xs @ without(List.map(xs, ~f=var_of), ys);
-      },
-    )
+    of_types(types_only ? types_in(ty) : parts(ty))
+  and of_types = (tys: list(t)): list('x) =>
+    List.fold(tys, ~init=[], ~f=(xs, ty) => union(xs, free(ty)))
   and free = (ty: t): list('x) =>
     switch (ty.term) {
     | Var(x) => [found(ty, x)]
@@ -158,8 +165,11 @@ let free_vars_by =
     | Arrow(_)
     | TypParamAp(_)
     | TypTuple(_)
+    | Sig(Closed(_))
     | ProdExtension(_) =>
       ObjectTable.find_or_add(table, ty, () => of_parts(ty))
+    | Sig(Open(items)) when !types_only =>
+      ObjectTable.find_or_add(table, ty, () => of_items(items))
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -170,18 +180,52 @@ let free_vars_by =
     | Projector(_)
     | ProofOf(_)
     | ProdProjection(_)
-    | Sig(_) => of_parts(ty)
-    };
+    | Sig(Open(_))
+    | TypeMember(_) => of_parts(ty)
+    }
+  /* Items as written scope sequentially, and a type's name is in scope in its
+     own definition too. */
+  and of_items = (items: list(Sig.t)): list('x) =>
+    List.fold_right(
+      Sig.declarations(items),
+      ~init=[],
+      ~f=((item, declares), after) => {
+        let names =
+          switch (declares) {
+          | Some((written, bound)) => [TyVar.of_written(written), bound]
+          | None => []
+          };
+        let in_type =
+          switch (item.term) {
+          | SigType(tp, _) =>
+            let params =
+              switch (TPat.alias_head(tp)) {
+              | Some((_, _, params)) =>
+                List.concat_map(params, ~f=TPat.tyvars_of)
+              | None => []
+              };
+            names @ params;
+          | SigLet(_)
+          | SigModule(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => []
+          };
+        let own = of_types(Option.to_list(Sig.typ_of_item(item)));
+        union(without(in_type, own), without(names, after));
+      },
+    );
   free;
 };
 let names_by = free_vars_by(~found=(_, x) => x, ~var_of=Fn.id);
-let free_vars_in_all = names_by(parts);
-let free_vars_in_types = names_by(types_in);
+let free_vars_in_all = names_by();
+let free_vars_in_types = names_by(~types_only=true, ());
 let first_uses =
   free_vars_by(
     ~found=(ty, x) => (x, IdTagged.rep_id(ty)),
     ~var_of=fst,
-    types_in,
+    ~types_only=true,
+    (),
   );
 let free_vars =
     (~bound: list(TyVar.t)=[], ~types_only=false, ty: t): list(TyVar.t) => {
@@ -244,6 +288,22 @@ let rec table_for =
 let visit = (visits: visits('a), ty: t, find: unit => 'a): 'a =>
   is_long(visits)
     ? ObjectTable.find_or_add(table_for([ty], visits), ty, find) : find();
+
+let visit_pair =
+    (visits: visits(list((t, 'a))), ty: t, beside: t, find: unit => 'a): 'a =>
+  if (is_long(visits)) {
+    let table = table_for([ty, beside], visits);
+    let with_ty = Option.value(ObjectTable.find(table, ty), ~default=[]);
+    switch (List.Assoc.find(with_ty, beside, ~equal=phys_equal)) {
+    | Some(found) => found
+    | None =>
+      let found = find();
+      ObjectTable.set(table, ty, [(beside, found), ...with_ty]);
+      found;
+    };
+  } else {
+    find();
+  };
 
 let once_by = (visits: visits(t), f: (t => t, t) => t): ((t => t, t) => t) =>
   (continue, ty) => visit(visits, ty, () => f(continue, ty));

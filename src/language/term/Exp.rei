@@ -16,6 +16,11 @@ type cls =
   | TupleExtension
   | Tuple
   | Dot
+  /* A Dot whose left side is a module or a labeled tuple, and the label of
+     a module's: classes statics gives, not term forms. */
+  | ModuleProjection
+  | TupleProjection
+  | ModuleMember
   | Var
   | Let
   | Theorem
@@ -96,6 +101,10 @@ let tpat_binder: t => option(TPat.t);
    closure's environment is not looked into, and a binder the walk does not
    track can make a bound name show up as free. */
 let free_vars: t => list(Var.t);
+/* The items of a module as items a program can have: a binder renamed in the
+   running program shows the label it keeps, `let (y=y') = e`, and so does an
+   evaluated binding whose name a later item uses for something else. */
+let module_items_as_written: list(Mod.t) => list(Mod.t);
 /* [note] of the tag of each node in the expression, of any sort, a label among
    them, and of the `=` of each labeled entry: all that
    Grammar.map_exp_annotation goes through, but those of a type object once, in

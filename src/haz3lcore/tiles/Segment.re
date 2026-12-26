@@ -331,41 +331,49 @@ and with_form = (t: Tile.t, form: Form.t, sort: Sort.t): Tile.t => {
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
   incr(tiles_remolded);
-  let+ (form, sort) =
-    switch (Form.remold_candidates(Tile.label(t), s)) {
-    | [] => None
-    | forms =>
-      forms
-      |> (
-        fun
-        | [_] as forms => forms
-        | forms =>
-          /* Shape picks among candidates (a prefix or an infix `-`, parens
-             or an application). When none fits, regrouting adds a hole
-             either way, so take the first, as for a lone candidate; the
-             tile's old mold would make its sort depend on whether that hole
-             is written. */
-          switch (
-            List.filter(forms, ~f=((form, sort)) =>
-              Nib.Shape.fits(
-                shape,
-                fst(
-                  Tile.shapes({
-                    ...t,
-                    form,
-                    sort,
-                  }),
-                ),
-              )
-            )
-          ) {
-          | [] => forms
-          | fitting => fitting
-          }
-      )
-      |> List.hd
+  /* Shape picks among candidates (a prefix or an infix `-`, parens or an
+     application). When none fits, regrouting adds a hole either way, so take
+     the first, as for a lone candidate; the tile's old mold would make its sort
+     depend on whether that hole is written. */
+  let pick = (t: Tile.t, forms: list((Form.t, Sort.t))): option(Tile.t) => {
+    let fits = ((form, sort)) =>
+      Nib.Shape.fits(
+        shape,
+        fst(
+          Tile.shapes({
+            ...t,
+            form,
+            sort,
+          }),
+        ),
+      );
+    let+ (form, sort) =
+      switch (forms) {
+      | [form] => Some(form)
+      | _ => Option.first_some(List.find(forms, ~f=fits), List.hd(forms))
+      };
+    with_form(t, form, sort);
+  };
+  /* The `let` that is all of a signature item's form is no name where it has no
+     form: the pattern before it ends there. */
+  let is_item_keyword =
+    switch (t.form, Tile.label(t)) {
+    | (Compound(_), [word]) => Token.is_keyword(word)
+    | _ => false
     };
-  with_form(t, form, sort);
+  switch (is_item_keyword ? [] : Form.remold_candidates(Tile.label(t), s)) {
+  /* No form for this label in s: a tile with its first shard takes a compound
+     form of s spelled by its present shards. (A lone `=` must not become the
+     labeled-tuple `=` of a `let` that has lost it.) */
+  | [] when Tile.has_end(Left, t) =>
+    Form.compound_remold_candidates(Tile.effective_label(t), s)
+    |> List.map(~f=form => (form, s))
+    |> pick({
+         ...t,
+         shards: List.init(List.length(t.shards), ~f=Fun.id),
+       })
+  | forms => pick(t, forms)
+  };
 }
 and subsort_of = (sort: Sort.t): list(Sort.t) =>
   switch (sort) {

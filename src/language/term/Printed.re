@@ -329,6 +329,7 @@ let form = (any: Any.t): Any.t => {
     | ProofOf(_)
     | ProdProjection(_)
     | ProdExtension(_)
+    | TypeMember(_)
     | Sig(_) => continue(rewrap(t.term))
     };
   };

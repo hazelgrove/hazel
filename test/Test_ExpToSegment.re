@@ -193,6 +193,65 @@ let tests = (
       | None => Alcotest.fail("Failed to parse")
       }
     ),
+    /* A later member's BuiltinFun prints as its bare name, so an earlier
+       ModVal of the same name must step aside to avoid reading as capture. */
+    test_case(
+      "An evaluated module member shadowing a builtin used later prints renamed",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let m =
+          Exp.module_([
+            Language.Mod.fresh(ModVal("string_length", Exp.int(1))),
+            Language.Mod.fresh(
+              ModVal(
+                "y",
+                Exp.fn(
+                  Pat.var("s"),
+                  Exp.ap(
+                    Forward,
+                    Exp.builtin_fun("string_length"),
+                    Exp.var("s"),
+                  ),
+                  None,
+                  None,
+                ),
+              ),
+            ),
+          ]);
+        check(
+          string,
+          "printed without capture",
+          "{ let (string_length=string_length') = 1; let y = fun s -> string_length(s) }",
+          print_seg(exp_to_segment(m)),
+        );
+        /* In its own function it would be the function. */
+        let own =
+          Exp.module_([
+            Language.Mod.fresh(
+              ModVal(
+                "string_length",
+                Exp.fn(
+                  Pat.var("s"),
+                  Exp.ap(
+                    Forward,
+                    Exp.builtin_fun("string_length"),
+                    Exp.var("s"),
+                  ),
+                  None,
+                  None,
+                ),
+              ),
+            ),
+          ]);
+        check(
+          string,
+          "printed without calling itself",
+          "{ let (string_length=string_length') = fun s -> string_length(s) }",
+          print_seg(exp_to_segment(own)),
+        );
+      },
+    ),
     /* An item needs parens only where it would read as another item, or take
        in the next one. */
     test_case("Parentheses around a module's expression items", `Quick, () =>
@@ -444,17 +503,19 @@ let tests = (
           Exp.asc(
             Exp.int(1),
             Language.Typ.fresh(
-              Sig([
-                Sig.multi_hole([
-                  Exp(
-                    Exp.bin_op(
-                      Int(Times),
-                      Exp.bin_op(Int(Plus), Exp.int(1), Exp.int(2)),
-                      Exp.int(3),
+              Sig(
+                Open([
+                  Sig.multi_hole([
+                    Exp(
+                      Exp.bin_op(
+                        Int(Times),
+                        Exp.bin_op(Int(Plus), Exp.int(1), Exp.int(2)),
+                        Exp.int(3),
+                      ),
                     ),
-                  ),
+                  ]),
                 ]),
-              ]),
+              ),
             ),
           );
         let printed =
@@ -1625,6 +1686,80 @@ let tests = (
         );
       },
     ),
+    /* The stepper substitutes into a module's items, so their operands need
+       the same parentheses as anywhere else. */
+    test_case(
+      "Module items are parenthesized",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let sum = Exp.(bin_op(Int(Plus), int(3), int(3)));
+        let m =
+          Exp.module_([
+            Mod.mod_let(Pat.var("x"), sum),
+            Mod.mod_let(
+              Pat.var("y"),
+              Exp.(bin_op(Int(Times), sum, int(2))),
+            ),
+          ]);
+        check(
+          string,
+          "An item's operand",
+          {|{ let x = 3 + 3; let y = (3 + 3) * 2 }|},
+          print_seg(exp_to_segment(m)),
+        );
+        check(
+          string,
+          "A module needs no parentheses of its own",
+          {|module M = { let x = 3 + 3; let y = (3 + 3) * 2 } in M|},
+          print_seg(
+            exp_to_segment(Exp.(let_(Pat.var("M"), m, var("M")))),
+          ),
+        );
+      },
+    ),
+    /* Evaluation binds a module item's value as a ModVal under the
+       module's name. */
+    test_case(
+      "An evaluated module item prints as a module item",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let inner = Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]);
+        let m =
+          Exp.module_([
+            Language.Mod.fresh(ModVal("N", inner)),
+            Language.Mod.fresh(ModVal("y", Exp.int(2))),
+          ]);
+        let printed = print_seg(exp_to_segment(m));
+        check(
+          string,
+          "printed",
+          {|{ module N = { let x = 1 }; let y = 2 }|},
+          printed,
+        );
+        check(
+          bool,
+          "parses as a module item",
+          true,
+          switch (Parser.to_term(printed, ~root=Exp)) {
+          | Some({ term: Module([{ term: ModuleMod(_), _ }, _]), _ }) =>
+            true
+          | _ => false
+          },
+        );
+        /* and is the same module (2493/F20) */
+        check(
+          bool,
+          "parses back to an equal module",
+          true,
+          Parser.to_term(printed, ~root=Exp)
+          |> Option.value_map(~default=false, ~f=parsed =>
+               Language.Exp.fast_equal(parsed, m)
+             ),
+        );
+      },
+    ),
     test_case("Unit type", `Quick, () => {
       check(
         string,
@@ -1846,6 +1981,36 @@ let tests = (
           ),
         ),
       )
+    }),
+    test_case(
+      "A projected module or signature literal hugs its dot", `Quick, () =>
+      List.iter(
+        ~f=
+          ((source, expected)) =>
+            switch (Parser.to_term(source, ~root=Exp)) {
+            | Some(term) =>
+              check(
+                string,
+                source,
+                expected,
+                print_seg(exp_to_segment(term)),
+              )
+            | None => Alcotest.fail("Failed to parse " ++ source)
+            },
+        [
+          ("{ let x = 1 }.x", "{ let x = 1 }.x"),
+          ("{}.x", "{}.x"),
+          ("1 : { type T = Int }.T", "1:{ type T = Int }.T"),
+        ],
+      )
+    ),
+    /* A type path binds tighter than `->` and `,`, as in the Menhir
+       grammar (#2493/F51) */
+    test_case("ProdProjection - in a function type", `Quick, () => {
+      type_equivalent_to_make_term("a.T -> a.b.T")
+    }),
+    test_case("ProdProjection - in a tuple type", `Quick, () => {
+      type_equivalent_to_make_term("(a.T, a.b.T)")
     }),
     test_case("ProdProjection - basic product type", `Quick, () => {
       type_equivalent_to_make_term("(a=Int, b=String).a")
@@ -2509,6 +2674,14 @@ end|}),
     roundtrip_test(
       {|Sig: module without a signature|},
       {|type S = { module Inner; let y : Int } in 1|},
+    ),
+    roundtrip_test(
+      {|Sig: type member|},
+      {|let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m|},
+    ),
+    roundtrip_test(
+      {|Sig: module member|},
+      {|let m : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } } in m|},
     ),
     roundtrip_test(
       {|Sig: invalid number|},
@@ -3793,6 +3966,46 @@ let pad_ids_tests = (
           List.length(ids),
           List.length(List.dedup_and_sort(~compare=String.compare, ids)),
         );
+      },
+    ),
+  ],
+);
+
+/* `:` is an operator character: printed flush against a following operator
+   character the two lex as one token (`:+` is no form), so should_add_space
+   keeps them apart. */
+let spacing_tests = (
+  "Ascription spacing",
+  [
+    test_case("`:` stays apart from a following operator character", `Quick, () => {
+      check(bool, ": then +", true, ExpToSegment.should_add_space(":", "+"))
+    }),
+  ],
+);
+
+let idempotence_tests = (
+  "Print idempotence",
+  [
+    test_case(
+      "printing a parenthesized bare sum is idempotent",
+      `Quick,
+      () => {
+        let src = {|type T = + Adid in ?|};
+        switch (Parser.to_term(src, ~root=Exp)) {
+        | None => fail("failed to parse " ++ src)
+        | Some(exp) =>
+          let once = print_seg(exp_to_segment(exp));
+          switch (Parser.to_term(once, ~root=Exp)) {
+          | None => fail("failed to reparse " ++ once)
+          | Some(exp') =>
+            check(
+              string,
+              "second print equals the first",
+              once,
+              print_seg(exp_to_segment(exp')),
+            )
+          };
+        };
       },
     ),
   ],
@@ -5689,6 +5902,8 @@ let all = [
   ),
   precedence_tests,
   float_text_tests,
+  spacing_tests,
+  idempotence_tests,
   operator_hole_operand_tests,
   renamed_binder_tests,
   tests,

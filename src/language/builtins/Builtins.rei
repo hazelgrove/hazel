@@ -1,3 +1,5 @@
+/* Builtin definitions and the initial environments for Hazel programs. */
+
 let builtins: list(BuiltinsUtil.builtin);
 
 /* The builtins defined as Hazel terms, in declaration order. Each may refer

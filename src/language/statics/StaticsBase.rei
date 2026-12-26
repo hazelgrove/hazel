@@ -41,6 +41,8 @@ let set_marks_label: (Map.t, Label.t, list(Mark.t)) => Map.t;
 /* append_mark_exp for whichever sort `any` is; sorts without marks on their
    info are left alone */
 let append_mark_any: (Map.t, Any.t, list(Mark.t)) => Map.t;
+/* The same for the pattern, module name or type name of an id */
+let append_mark_at: (Map.t, Id.t, list(Mark.t)) => Map.t;
 /* append_mark_exp for a type; None if it has no info of its own */
 let append_mark_typ: (Map.t, Typ.t, list(Mark.t)) => option(Map.t);
 let map_m:
@@ -97,6 +99,10 @@ let in_program:
 /* These expand the type at most once: apply to it, then to each part. */
 let ascribe: (Ctx.t, option(Typ.t), Exp.t, Typ.t) => Exp.t;
 let cast_unless_equal: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
+/* An expression of the given type where [ana] is expected, if that leaves unknown
+   what the members of a module are: the type it has there, and the expression cast
+   to it, for evaluation to know. */
+let at_unknown: (Ctx.t, ~ana: Typ.t, Exp.t, Typ.t) => option((Typ.t, Exp.t));
 let ascribe_argument: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
 let ascribe_argument_of: (Ctx.t, ~fn: Exp.t, Typ.t, Exp.t, Typ.t) => Exp.t;
 let ascribe_element: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
@@ -156,6 +162,7 @@ module type ExpressionStatics = {
       ~message: Message.t=?,
       ~label_inference: option(Info.label_inference(Info.exp))=?,
       ~inferred_label: option(string)=?,
+      ~cls: Cls.t=?,
       ~mark_mismatch: bool=?,
       ~refined_by_ana: bool=?,
       ~written_size: int=?,

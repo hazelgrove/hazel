@@ -699,10 +699,75 @@ let module_abbreviation_tests = [
       };
     },
   ),
-  /* ===== MODULE ABBREVIATION TESTS =====
-     NOTE: In practice, modules are expanded to labeled tuples before
-     abbreviation runs on probe values. These tests verify the Module
-     term case handles gracefully anyway. */
+  /* ===== MODULE ABBREVIATION TESTS ===== */
+  test_case(
+    "a module is abbreviated as a signature is, with one … for all that is left",
+    `Quick,
+    () => {
+      open IdTagged.FreshGrammar;
+      let member = (x, e) => Language.Mod.fresh(ModVal(x, e));
+      let shown = (~budget, items) =>
+        render_exp(run_abbreviation(~available=budget, Exp.module_(items)));
+      let digits =
+        List.init(10, ~f=i => member("x" ++ Int.to_string(i), Exp.int(i)));
+      List.iter(
+        [
+          (3, "…"),
+          (4, "…"),
+          (6, "{ …}"),
+          (14, "{ …}"),
+          (17, "{ let x0 = 0; …}"),
+          (20, "{ let x0 = 0; …}"),
+          (30, "{ let x0 = 0; let x1 = 1; …}"),
+          (
+            122,
+            "{ let x0 = 0; let x1 = 1; let x2 = 2; let x3 = 3; let x4 = 4; let x5 = 5; let x6 = 6; let x7 = 7; let x8 = 8; let x9 = 9 }",
+          ),
+        ],
+        ~f=((budget, expected)) =>
+        check(
+          Alcotest.string,
+          Printf.sprintf("ten members within %d", budget),
+          expected,
+          shown(~budget, digits),
+        )
+      );
+      let modules = [
+        digits,
+        [
+          member("alpha", Exp.int(1)),
+          member("beta", Exp.int(2)),
+          member("gamma", Exp.int(3)),
+        ],
+        [
+          Mod.mod_let(
+            Pat.asc(Pat.var("name"), Typ.string()),
+            Exp.string("some text"),
+          ),
+          Language.Mod.fresh(EmptyHole),
+          Language.Mod.fresh(
+            ModType(TPat.var("Table"), Typ.list(Typ.int())),
+          ),
+          member("Inner", Exp.module_(digits)),
+        ],
+      ];
+      List.iter(modules, ~f=items =>
+        List.iter(
+          List.range(1, 100),
+          ~f=budget => {
+            let printed = shown(~budget, items);
+            check(
+              Alcotest.bool,
+              Printf.sprintf("%S within %d", printed, budget),
+              true,
+              Util.Unicode.length(printed) <= budget
+              && !String.is_substring(printed, ~substring="; …; …"),
+            );
+          },
+        )
+      );
+    },
+  ),
   test_case(
     "module single binding abbreviates under tight budget",
     `Quick,
@@ -740,6 +805,53 @@ let module_abbreviation_tests = [
         | Module(_) => true /* or still a module */
         | _ => true
         },
+      );
+    },
+  ),
+  test_case(
+    "module value abbreviation counts member names against the budget",
+    `Quick,
+    (): unit => {
+      open IdTagged.FreshGrammar;
+      let member = x => Language.Mod.fresh(ModVal(x, Exp.int(1)));
+      let original: Exp.t =
+        Exp.module_([
+          member("a_rather_long_member_name"),
+          member("another_long_member_name"),
+        ]);
+      let budget = 30;
+      check(
+        Alcotest.bool,
+        "within budget",
+        true,
+        Util.Unicode.length(
+          render_exp(run_abbreviation(~available=budget, original)),
+        )
+        <= budget,
+      );
+    },
+  ),
+  /* An evaluated member with a capitalized name prints as the `module`
+     item it came from, and is abbreviated as that item is (2493/F19). */
+  test_case(
+    "module value abbreviation counts a module member's keyword against the budget",
+    `Quick,
+    (): unit => {
+      open IdTagged.FreshGrammar;
+      let rendered = (item, budget) =>
+        render_exp(
+          run_abbreviation(~available=budget, Exp.module_([item])),
+        );
+      /* A long name is cut, and is still a module's. */
+      List.iter(["N", "LongModuleName"], ~f=name =>
+        List.iter(List.range(6, 30), ~f=budget => {
+          check(
+            Alcotest.string,
+            Printf.sprintf("%s within %d", name, budget),
+            rendered(Mod.module_mod(MPat.var(name), Exp.int(1)), budget),
+            rendered(Language.Mod.fresh(ModVal(name, Exp.int(1))), budget),
+          )
+        })
       );
     },
   ),

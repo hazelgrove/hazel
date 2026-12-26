@@ -218,9 +218,12 @@
   text-overflow: unset;
 }
 
-.problem-row.expanded > .status *,
-.problem-row.expanded > .problem-description * {
-  display: revert;
+/* An opened row reads as one sentence, as a closed one does; a long type in it
+   wraps instead of running out of the panel. */
+.problem-row.expanded > .status .code,
+.problem-row.expanded > .status .code * {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .problem-line-num {

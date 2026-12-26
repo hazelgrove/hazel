@@ -16,6 +16,11 @@ type cls =
   | TupleExtension
   | Tuple
   | Dot
+  /* A Dot whose left side is a module or a labeled tuple, and the label of
+     a module's: classes statics gives, not term forms. */
+  | ModuleProjection
+  | TupleProjection
+  | ModuleMember
   | Var
   | Let
   | Theorem
@@ -253,6 +258,9 @@ let show_cls: cls => string =
   | LabelLit => "Label literal"
   | TupleExtension => "Tuple Extension"
   | Dot => "Dot operator"
+  | ModuleProjection => "Module projection"
+  | TupleProjection => "Labeled tuple projection"
+  | ModuleMember => "Module member"
   | Var => "Variable reference"
   | Let => "Let expression"
   | Theorem => "Theorem expression"
@@ -439,10 +447,11 @@ let rec is_fun = (e: t) => {
   };
 };
 
-/* Whether the term is itself a module (not looking through parens). */
-let is_module = (e: t): bool =>
+/* The items of a module literal, the form a module value takes (not
+   looking through parens). */
+let module_items = (e: t): option(list(Mod.t)) =>
   switch (e.term) {
-  | Module(_) => true
+  | Module(items) => Some(items)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
@@ -486,8 +495,11 @@ let is_module = (e: t): bool =>
   | Match(_)
   | LivelitName(_)
   | Constructor(_)
-  | ModuleExp(_) => false
+  | ModuleExp(_) => None
   };
+
+/* Whether the term is itself a module (not looking through parens). */
+let is_module = (e: t): bool => Option.is_some(module_items(e));
 
 let rec is_tuple_of_functions = (e: t) =>
   is_fun(e)
@@ -717,7 +729,9 @@ let (replace_all_ids, replace_all_ids_typ) = {
     |> continue;
   let fresh_pat = (continue, original) =>
     Pat.keep_inserted_cast(~original, f(continue, original));
-  /* A type object gets new ids once, wherever it is. */
+  /* A type object gets new ids once, wherever it is. The ids are the nodes'
+     own: a type variable is named by the site that bound it, whatever ids the
+     copies of that binder have. */
   (
     e =>
       map_term(
@@ -726,6 +740,9 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ~f_typ=TypWalk.once_in_term(f),
         ~f_tpat=f,
         ~f_rul=f,
+        ~f_mod=f,
+        ~f_sig=f,
+        ~f_mpat=f,
         ~f_label=f,
         ~f_eq=fresh,
         e,
@@ -737,6 +754,9 @@ let (replace_all_ids, replace_all_ids_typ) = {
         ~f_typ=TypWalk.once(f),
         ~f_tpat=f,
         ~f_rul=f,
+        ~f_mod=f,
+        ~f_sig=f,
+        ~f_mpat=f,
         ~f_label=f,
         ~f_eq=fresh,
         ty,
@@ -960,16 +980,19 @@ let tpat_binder = (exp: t): option(TPat.t) =>
  *
  * Non-binding forms fall through to `map_term`'s generic traversal,
  * which also walks expressions nested inside patterns (`Asc`) under the
- * enclosing scope. Forms whose binders aren't tracked here (type binders,
- * module items) fall through too, which can only report a bound name as
- * free. */
-let free_vars = (e: t): list(Var.t) => {
+ * enclosing scope. An item of a module binds over the items after it, but
+ * for an evaluated one, whose value is already put into them. */
+let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
   let found = ref([]);
   let rec f_exp = (bound: list(Var.t), cont, e: t): t => {
     let under = (bound', es) => List.iter(~f=go(bound'), es);
     switch (e |> term_of) {
     | Var(x) =>
       if (!List.mem(bound, x, ~equal=String.equal)) {
+        found := [x, ...found^];
+      }
+    | BuiltinFun(x) =>
+      if (include_builtins && !List.mem(bound, x, ~equal=String.equal)) {
         found := [x, ...found^];
       }
     | Fun(p, body, t, _) =>
@@ -1001,6 +1024,26 @@ let free_vars = (e: t): list(Var.t) => {
           },
         cases,
       );
+    | Module(items) =>
+      List.fold(
+        items,
+        ~init=bound,
+        ~f=(bound, item: Mod.t) => {
+          ignore(TermBase.Mod.map_term(~f_exp=f_exp(bound), item));
+          switch (item.term) {
+          | ModVal(_, _) => bound
+          | ModLet(_)
+          | ModRenamed(_)
+          | ModuleMod(_)
+          | ModType(_)
+          | ModExp(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => Mod.bound_names(item) @ bound
+          };
+        },
+      )
+      |> ignore
     // Only the body, as above: names in the env's values aren't seen.
     | Closure(_)
     | Invalid(_)
@@ -1035,10 +1078,8 @@ let free_vars = (e: t): list(Var.t) => {
     | ListConcat(_)
     | UnOp(_)
     | BinOp(_)
-    | BuiltinFun(_)
     | TupleExtension(_)
     | Asc(_)
-    | Module(_)
     | ModuleExp(_) => ignore(cont(e))
     };
     e;
@@ -1048,6 +1089,72 @@ let free_vars = (e: t): list(Var.t) => {
   and go_typ = (bound, t) => ignore(Typ.map_term(~f_exp=f_exp(bound), t));
   go([], e);
   List.dedup_and_sort(~compare=String.compare, found^);
+};
+
+let free_vars = free_vars_with(~include_builtins=false);
+
+/* The items of a module as `let`, `module` and `type` items that read as they
+   mean: a renamed binder shows its label, and so does an evaluated binding
+   whose name a later item, or its own function, uses for something else
+   (including a builtin, which prints as its bare name). A single right-to-left pass keeps the cost linear
+   in the number of items. */
+let module_items_as_written = (items: list(Mod.t)): list(Mod.t) => {
+  let (out, _) =
+    List.fold(
+      List.rev(items),
+      ~init=([], String.Set.empty),
+      ~f=((acc, used_after), item: Mod.t) => {
+        let used_here =
+          free_vars_with(~include_builtins=true, fresh(Module([item])));
+        /* A function's own name in it would be the function. */
+        let used_in_or_after = (x, e) =>
+          Set.mem(used_after, x)
+          || is_fun(e)
+          && List.mem(used_here, x, ~equal=String.equal);
+        let item' =
+          switch (item.term) {
+          | ModRenamed(labels, p, e) => {
+              ...item,
+              term: Mod.renamed_as_written(labels, p, e),
+            }
+          | ModVal(x, e) when used_in_or_after(x, e) =>
+            let rec unused = x =>
+              Set.mem(used_after, x)
+              || List.mem(used_here, x, ~equal=String.equal)
+                ? unused(Var.next_name(x)) : x;
+            let x' = unused(Var.next_name(x));
+            {
+              ...item,
+              term:
+                Mod.renamed_as_written([(x', x)], Pat.fresh(Var(x')), e),
+            };
+          | ModVal(_)
+          | ModLet(_)
+          | ModuleMod(_)
+          | ModType(_)
+          | ModExp(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => item
+          };
+        let used_after =
+          switch (item.term) {
+          | ModVal(_, _) => used_after
+          | ModLet(_)
+          | ModRenamed(_)
+          | ModuleMod(_)
+          | ModType(_)
+          | ModExp(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) =>
+            List.fold(Mod.bound_names(item), ~init=used_after, ~f=Set.remove)
+          };
+        let used_after = List.fold(used_here, ~init=used_after, ~f=Set.add);
+        ([Mod.module_item_as_written(item'), ...acc], used_after);
+      },
+    );
+  out;
 };
 
 /* Written out by form, as map_term leaves out a constructor's type, a closure's

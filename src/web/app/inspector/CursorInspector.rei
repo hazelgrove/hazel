@@ -25,6 +25,27 @@ let pat_view:
 let typ_view:
   (~globals: Globals.t, Language.Info.typ) => Virtual_dom.Vdom.Node.t;
 
+let mod_view:
+  (
+    ~globals: Globals.t,
+    ~ctx: Language.Ctx.t,
+    Language.Cls.t,
+    ~user_term: Language.Mod.t,
+    ~marks: list(Language.Mark.t),
+    ~ty: option(Language.Typ.t)
+  ) =>
+  Virtual_dom.Vdom.Node.t;
+
+let sig_view:
+  (
+    ~globals: Globals.t,
+    ~ctx: Language.Ctx.t,
+    Language.Cls.t,
+    ~marks: list(Language.Mark.t),
+    ~member: option(Language.Sig.member)
+  ) =>
+  Virtual_dom.Vdom.Node.t;
+
 let tpat_view:
   (
     ~globals: Globals.t,
@@ -36,10 +57,18 @@ let tpat_view:
   ) =>
   Virtual_dom.Vdom.Node.t;
 
-let label_info_view: Language.Info.label => Virtual_dom.Vdom.Node.t;
+let label_info_view:
+  (~globals: Globals.t, Language.Info.label) => Virtual_dom.Vdom.Node.t;
 
 let mpat_view:
-  (Language.Cls.t, list(Language.Mark.t)) => Virtual_dom.Vdom.Node.t;
+  (
+    ~globals: Globals.t,
+    ~ctx: Language.Ctx.t,
+    Language.Cls.t,
+    Language.MPat.t,
+    list(Language.Mark.t)
+  ) =>
+  Virtual_dom.Vdom.Node.t;
 
 let view:
   (~globals: Globals.t, Cursor.cursor(Editors.Update.t)) =>

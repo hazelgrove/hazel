@@ -198,8 +198,8 @@ type annotated =
 
 /* `x`, `_`, or either annotated, looking through parentheses and projectors:
    `let (x : t) = e` is read as `let x : t = e`. The type that the line of a
-   signature gives an item of a module is put on it with an implicit id
-   (ModuleHelpers.modlet_pat), and is no annotation of the item. */
+   signature gives an item of a module is what the item is checked against
+   (ModuleHelpers.expected_pat_type), and no annotation of it. */
 let rec annotated = (p: Pat.t): annotated =>
   switch (p.term) {
   | Var(_)
@@ -208,7 +208,7 @@ let rec annotated = (p: Pat.t): annotated =>
   | Projector(_, p) => annotated(p)
   | Asc(inner, t) =>
     switch (annotated(inner)) {
-    | Not => has_implicit_id(p.annotation.ids) ? Not : By(t)
+    | Not => By(t)
     | By(_)
     | Never => Never
     }
@@ -444,12 +444,10 @@ let rec outermost = (ty: Typ.t): list((TyVar.t, Id.t)) =>
   | _ => []
   };
 
-/* What a pattern annotates its definition with. The type that a signature's
-   line gives an item is not written there (see [annotated]). */
+/* What a pattern annotates its definition with. */
 let rec written_type = (p: Pat.t): Typ.t =>
   switch (p.term) {
-  | Asc(inner, t) =>
-    has_implicit_id(p.annotation.ids) ? written_type(inner) : t
+  | Asc(_, t) => t
   | Parens(p)
   | Projector(_, p) => written_type(p)
   | Tuple(entries) =>
@@ -506,7 +504,7 @@ let rec names_under = (tp: TPat.t, body: Any.t): Names.t =>
   except(names_in(body), TPat.tyvars_of(tp))
 /* `type tp = def`, with the names in what comes after it */
 and names_from_type = (tp: TPat.t, def: Typ.t, after: Names.t): Names.t =>
-  switch (TPat.head_of(tp)) {
+  switch (TPat.alias_head(tp)) {
   | Some((head, _, params)) =>
     List.fold(params, ~init=names_in(Typ(def)), ~f=(names, param) =>
       except(names, TPat.tyvars_of(param))
@@ -535,9 +533,15 @@ and names_from_def =
 and names_from_let = (p, def, after) =>
   names_from_def(Pat(p), Pat.bound_vars(p), written_type(p), def, after)
 and names_from_module = (mp: MPat.t, def, after) => {
-  let { name, typ, _ }: MPat.parts = MPat.parts(mp);
-  let ty = Option.value(typ, ~default=Unknown(Internal) |> Typ.temp);
-  names_from_def(MPat(mp), Option.to_list(name), ty, def, after);
+  let ty =
+    switch (mp.term) {
+    | Asc(_, t) => t
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Var(_) => Unknown(Internal) |> Typ.temp
+    };
+  names_from_def(MPat(mp), Option.to_list(MPat.name(mp)), ty, def, after);
 }
 /* The type names in [part] that nothing in it binds, by rule 3. */
 and names_in = (part: Any.t): Names.t =>
@@ -564,13 +568,15 @@ and compute_names_in = (part: Any.t): Names.t => {
       List.fold_right(items, ~init=Names.empty, ~f=(item: Mod.t, after) =>
         switch (item.term) {
         | ModType(tp, def) => names_from_type(tp, def, after)
-        | ModLet(p, def) => names_from_let(p, def, after)
+        | ModLet(p, def)
+        | ModRenamed(_, p, def) => names_from_let(p, def, after)
         | ModuleMod(mp, def) => names_from_module(mp, def, after)
         /* These bind no type name and are not annotated. */
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
-        | ModExp(_) => Names.union(names_in(Mod(item)), after)
+        | ModExp(_)
+        | ModVal(_) => Names.union(names_in(Mod(item)), after)
         }
       )
       |> add
@@ -625,7 +631,12 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Poly(tp, body)
     | TypAbs(tp, body)
     | Rec(tp, body) => add(names_under(tp, Typ(body)))
-    | Sig(items) =>
+    | Sig(s) =>
+      let items =
+        switch (s) {
+        | Open(items) => items
+        | Closed(items) => ClosedSig.items(items)
+        };
       List.fold_right(items, ~init=Names.empty, ~f=(item: Sig.t, after) =>
         switch (item.term) {
         | SigType(tp, def) => names_from_type(tp, def, after)
@@ -637,7 +648,7 @@ and compute_names_in = (part: Any.t): Names.t => {
         | SigModule(_) => Names.union(names_in(Sig(item)), after)
         }
       )
-      |> add
+      |> add;
     /* These bind no type name. */
     | Unknown(_)
     | Atom(_)
@@ -654,6 +665,7 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Projector(_)
     | ProofOf(_)
     | ProdProjection(_)
+    | TypeMember(_)
     | ProdExtension(_) => ignore(continue(t): Typ.t)
     };
     t;
@@ -1129,18 +1141,6 @@ let wrap_exp =
     }
   };
 
-let quantifies_module = (~ctx: Ctx.t, ~ana: Typ.t, def: Exp.t): bool =>
-  Option.is_some(
-    wrap_exp(
-      ~ctx,
-      ~ana,
-      ~own=[],
-      ~scope=empty_scope,
-      ~chain=empty_chain,
-      Exp.strip_wrappers(def),
-    ),
-  );
-
 /* Looks through parentheses and projectors. */
 let rec split_implicit_poly = (ty: Typ.t): option((TPat.t, Typ.t)) =>
   switch (ty.term) {
@@ -1165,6 +1165,7 @@ let rec split_implicit_poly = (ty: Typ.t): option((TPat.t, Typ.t)) =>
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
+  | TypeMember(_)
   | Sig(_) => None
   };
 

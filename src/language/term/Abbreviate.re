@@ -547,6 +547,30 @@ let rec abbreviate_items =
     [elided()];
   };
 
+/* The items of a module or a signature, `{ a; b }`, with one `…` for all those
+   next to each other of which nothing is left. None where there is no room for
+   one. */
+let abbreviate_braced =
+    (
+      ~elided: unit => 'a,
+      ~is_elided: 'a => bool,
+      abbreviate: 'a => 'a,
+      items: list('a),
+    )
+    : option(list('a)) =>
+  switch (items) {
+  | [] =>
+    available := available^ - 2; /* "{}" */
+    Some([]);
+  | [_, ..._] when available^ < 6 => None
+  | [_, ..._] =>
+    available := available^ - 4; /* "{ " " }" */
+    abbreviate_items(~sep=2, ~elided, abbreviate, items)
+    |> List.group(~break=(x, y) => !(is_elided(x) && is_elided(y)))
+    |> List.map(~f=List.hd_exn)
+    |> Option.some;
+  };
+
 let indet_term: Exp.term = Invalid("?");
 let indet_term_typ: Typ.term = Unknown(Internal);
 let indet_term_pat: Pat.term = Invalid("?");
@@ -1233,14 +1257,22 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
         Var(flat_ellipses);
       | Projector(data, e) => Projector(data, abbreviate_exp(e))
       | Module(items) =>
-        /* Modules should typically be expanded to labeled tuples before
-           abbreviation runs (in probe values). Handle gracefully anyway. */
-        if (available^ <= 2) {
-          indet_term;
-        } else {
-          available := available^ - 2; // { }
-          Module(List.map(~f=abbreviate_mod_item, items));
-        }
+        let items = Exp.module_items_as_written(items);
+        let elided = () => Mod.fresh(Invalid(flat_ellipses));
+        let is_elided = (item: Mod.t) =>
+          switch (item.term) {
+          | Invalid(s) => String.equal(s, flat_ellipses)
+          /* It says something of the item. */
+          | _ => false
+          };
+        switch (
+          abbreviate_braced(~elided, ~is_elided, abbreviate_mod_item, items)
+        ) {
+        | Some(items) => Module(items)
+        | None =>
+          available := available^ - ellipsis_cost;
+          Var(flat_ellipses);
+        };
       | ModuleExp(mp, def, body) =>
         if (available^ <= 12) {
           indet_term;
@@ -1276,45 +1308,87 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
     };
   };
 }
+/* A module's item, or a bare `…` if not even its keyword and
+   a one-column name and definition fit. */
 and abbreviate_mod_item = (item: Mod.t): Mod.t => {
   let rewrap = (term: Mod.term): Mod.t => {
     ...item,
     term,
   };
+  let elide = (): Mod.term => {
+    available := available^ - ellipsis_cost;
+    Invalid(flat_ellipses);
+  };
+  /* "let ", " = " and the name and definition, which leaves both a column. */
+  let binding = (~keyword: int, ~name, e: Exp.t) => {
+    available := available^ - keyword;
+    let (name', _) =
+      AbbrevBudget.with_budget(~budget=available^ - 4, ~run=name);
+    available := available^ - 3;
+    (name', abbreviate_exp(e));
+  };
   let term: Mod.term =
     switch (item.term) {
     | Invalid(s) => Invalid(abbreviate_str(available^, s))
-    | EmptyHole => EmptyHole
-    | MultiHole(things) => MultiHole(List.map(~f=abbreviate_any, things))
-    | ModLet(p, e) =>
-      if (available^ <= 5) {
-        Invalid(flat_ellipses);
+    | EmptyHole =>
+      available := available^ - 1; /* "?" */
+      EmptyHole;
+    | MultiHole(things) =>
+      let gaps = max(0, List.length(things) - 1);
+      if (available^ <= gaps) {
+        elide();
       } else {
-        available := available^ - 6; // "let " " = "
-        let p' = abbreviate_pat(p);
-        let e' = abbreviate_exp(e);
+        available := available^ - gaps; /* spaces */
+        MultiHole(List.map(~f=abbreviate_any, things));
+      };
+    | ModLet(p, e) =>
+      if (available^ < 9) {
+        elide();
+      } else {
+        let (p', e') =
+          binding(~keyword=4, ~name=() => abbreviate_pat(p), e);
         ModLet(p', e');
       }
+    | ModRenamed(labels, p, e) =>
+      abbreviate_mod_item({
+        ...item,
+        term: Mod.renamed_as_written(labels, p, e),
+      }).
+        term
     | ModType(tp, t) =>
-      if (available^ <= 6) {
-        Invalid(flat_ellipses);
+      if (available^ < 10) {
+        elide();
       } else {
-        available := available^ - 7; // "type " " = "
+        /* "type " " = ", and a column for the type */
+        available := available^ - 9;
         let tp' = abbreviate_tpat(tp);
-        let t' = abbreviate_typ(t);
-        ModType(tp', t');
+        available := available^ + 1;
+        ModType(tp', abbreviate_typ(t));
       }
     | ModExp(e) => ModExp(abbreviate_exp(e))
     | ModuleMod(mp, e) =>
-      if (available^ <= 9) {
-        Invalid(flat_ellipses);
+      if (available^ < 12) {
+        elide();
       } else {
-        available := available^ - 10; // "module " " = "
-        ModuleMod(abbreviate_mpat(mp), abbreviate_exp(e));
+        let (mp', e') =
+          binding(~keyword=7, ~name=() => abbreviate_mpat(mp), e);
+        ModuleMod(mp', e');
+      }
+    /* One of a module's name is the `module` item it reads as
+       (Exp.module_items_as_written). */
+    | ModVal(x, e) =>
+      if (available^ < 9) {
+        elide();
+      } else {
+        let (x', e') =
+          binding(~keyword=4, ~name=() => abbreviate_str(available^, x), e);
+        ModVal(x', e');
       }
     };
   rewrap(term);
 }
+/* A signature item, charged as printed, or a bare `…` if not even
+   `let ` or `type  = ?` around a one-column name fits. */
 and abbreviate_sig_item = (item: Sig.t): Sig.t => {
   let rewrap = (term: Sig.term): Sig.t => {
     ...item,
@@ -1550,6 +1624,7 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
           available := available^ - ellipsis_cost;
           Var(flat_ellipses);
         } else if (available^ <= 3) {
+          available := available^ - 3;
           Var("…:…");
         } else {
           available := available^ - 1; // ":"
@@ -1782,13 +1857,22 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
       | Atom(a) => token(BaseAtom.atom_token(a))
       | Prod([]) => token(Token.empty_tuple)
       | Sum([]) => token(BaseAtom.void_token)
-      | Sig([]) => token(Token.empty_module)
       | Var(v) => Var(abbreviate_tyvar(available^, v))
       | Label(v) =>
         switch (abbreviate_label(~quote=Token.label_quote, v)) {
         | `Label(s) => Label(s)
         | `Cut(s) => Var(TyVar.of_written(s))
         }
+      | TypeMember({ up, root, path }) =>
+        TypeMember({
+          up,
+          root:
+            switch (root) {
+            | ValueRoot(name) => ValueRoot(abbreviate_str(available^, name))
+            | TypeRoot(name) => TypeRoot(abbreviate_str(available^, name))
+            },
+          path: List.map(~f=abbreviate_str(available^), path),
+        })
       | List(t) =>
         if (available^ <= 2) {
           indet();
@@ -1862,14 +1946,31 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
             );
           Sum(abbreviate_items(~sep=3, ~elided, variant, variants));
         }
-      | Sig(items) =>
-        if (available^ < 6) {
-          indet();
-        } else {
-          available := available^ - 4; // "{ " " }"
-          let elided = () => Sig.fresh(Invalid(flat_ellipses));
-          Sig(abbreviate_items(~sep=2, ~elided, abbreviate_sig_item, items));
-        }
+      | Sig(s) =>
+        let elided = () => Sig.fresh(Invalid(flat_ellipses));
+        let is_elided = (item: Sig.t) =>
+          switch (item.term) {
+          | Invalid(s) => String.equal(s, flat_ellipses)
+          /* It says something of the item. */
+          | _ => false
+          };
+        switch (
+          abbreviate_braced(
+            ~elided,
+            ~is_elided,
+            abbreviate_sig_item,
+            Sig.items(s),
+          )
+        ) {
+        | Some(items) =>
+          Sig(
+            switch (s) {
+            | Open(_) => Open(items)
+            | Closed(_) => Closed(ClosedSig.of_items(items))
+            },
+          )
+        | None => indet()
+        };
       | Projector(data, t) => Projector(data, abbreviate_typ(t))
       | ProofOf(e) =>
         handle_unary(

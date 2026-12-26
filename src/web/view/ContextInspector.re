@@ -133,7 +133,7 @@ let context_entry_view =
     div(
       ~attrs,
       [
-        div_name([text(name)]),
+        div_name([text(Language.TyVar.written(name))]),
         div_c("seperator", [text(":")]),
         view_type(~of_constructor, typ),
       ],

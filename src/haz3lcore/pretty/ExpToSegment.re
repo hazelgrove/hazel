@@ -513,6 +513,7 @@ let rec sides = (piece: Any.t): sides => {
     | TypAbs(_) => prefix(Precedence.fun_)
     | Unknown(Hole(Invalid(_) | EmptyHole) | Internal | SynSwitch)
     | Deferral
+    | TypeMember(_)
     | Var(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -737,6 +738,7 @@ let rec holds_terms = (~in_binder=false, typ: Typ.t): bool => {
   /* A sum's entries print as they are. */
   | Sum(_)
   | Unknown(Hole(Invalid(_) | EmptyHole) | Internal | SynSwitch)
+  | TypeMember(_)
   | Var(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -1271,9 +1273,6 @@ let rec parenthesize =
       parenthesize(e2) |> paren_assoc_at(Precedence.semi),
     )
     |> rewrap
-  /* As a constructor's cast to its own type (StaticsBase.ascribe_constructor). */
-  | Asc(e, t) when show_ascriptions && Ascriptions.says_nothing_new(e, t) =>
-    parenthesize(e)
   | Asc(e, t) when show_ascriptions =>
     Asc(
       parenthesize(e) |> paren_assoc_at(Precedence.asc),
@@ -1507,19 +1506,14 @@ and parenthesize_mod_item =
       needs_parens(~at_start=true, e) ? Exp.fresh(Parens(e)) : e
     };
   };
+  let binder = p =>
+    parenthesize_pat(~parenthesization, ~show_filters, ~show_ascriptions, p)
+    |> paren_pat_at(~parenthesization, Precedence.min);
   let term: Mod.term =
     switch (item.term) {
-    | ModLet(p, e) =>
-      ModLet(
-        parenthesize_pat(
-          ~parenthesization,
-          ~show_filters,
-          ~show_ascriptions,
-          p,
-        )
-        |> paren_pat_at(~parenthesization, Precedence.min),
-        payload(e),
-      )
+    | ModLet(p, e) => ModLet(binder(p), payload(e))
+    | ModRenamed(labels, p, e) => ModRenamed(labels, binder(p), payload(e))
+    | ModVal(x, e) => ModVal(x, payload(e))
     | ModuleMod(mp, e) =>
       ModuleMod(
         parenthesize_mpat(
@@ -1724,6 +1718,7 @@ and parenthesize_pat =
       | DrvQuoteTy(_)
       | Deferral
       | Label(_)
+      | TypeMember(_)
       | Projector(_)
       | ProofOf(_)
       | Prod(_)
@@ -1795,6 +1790,7 @@ and parenthesize_typ =
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
   // Indivisible forms dont' change
+  | TypeMember(_)
   | Var(_)
   | Unknown(Hole(Invalid(_)))
   | Unknown(Internal)
@@ -1861,6 +1857,8 @@ and parenthesize_typ =
     enclosed(inner);
   | Label(_) => typ
   | ProdProjection(t, l) =>
+    /* Left-associative: `a.b.T` is `(a.b).T`, so the path on the left
+       needs no parentheses. */
     ProdProjection(
       /* The parsers disagree about arrows. What binds tighter, a projection
          or a constructor's argument, reads the same bare. */
@@ -1986,19 +1984,20 @@ and parenthesize_typ =
       ),
     )
     |> rewrap
-  | Sig(items) =>
+  | Sig(s) =>
+    let item =
+      parenthesize_sig_item(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+      );
     Sig(
-      List.map(
-        items,
-        ~f=
-          parenthesize_sig_item(
-            ~parenthesization,
-            ~show_filters,
-            ~show_ascriptions,
-          ),
-      ),
+      switch (s) {
+      | Open(items) => Open(List.map(items, ~f=item))
+      | Closed(items) => Closed(ClosedSig.map(item, items))
+      },
     )
-    |> rewrap
+    |> rewrap;
   };
 }
 
@@ -2009,14 +2008,17 @@ and parenthesize_sig_item =
       ~show_ascriptions: bool,
       item: Sig.t,
     )
-    : Sig.t =>
+    : Sig.t => {
+  /* The type of a `let` or a `module`: what the item says, not one that
+     elaboration added. It ends where the item does, as that of a `type`. */
+  let item_typ = t =>
+    parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions, t)
+    |> paren_item_typ(~parenthesization);
   switch (item.term) {
   /* No delimiter ends the pattern, and grout between signature items
      separates them, so a pattern at grout level or looser takes
      parens (`{ let x y }` would read as two items). */
   | SigLet(p) =>
-    /* The type here is what the item says, not one that elaboration added,
-       and it ends where the item does, as that of a `type` item. */
     let parenthesize_pat =
       parenthesize_pat(
         ~parenthesization,
@@ -2024,48 +2026,43 @@ and parenthesize_sig_item =
         ~show_ascriptions=true,
       );
     let p: Pat.t =
-      (
-        switch (p.term) {
-        | Asc(named, t) => {
-            ...p,
-            term:
-              Asc(
-                parenthesize_pat(named)
-                |> paren_pat_assoc_at(~parenthesization, Precedence.asc),
-                parenthesize_typ(
-                  ~parenthesization,
-                  ~show_filters,
-                  ~show_ascriptions,
-                  t,
-                )
-                |> paren_item_typ(~parenthesization),
-              ),
-          }
-        /* no other pattern ends in a type of its own */
-        | _ => parenthesize_pat(p)
+      switch (p.term) {
+      | Asc(named, t) => {
+          ...p,
+          term:
+            Asc(
+              parenthesize_pat(named)
+              |> paren_pat_assoc_at(~parenthesization, Precedence.asc),
+              item_typ(t),
+            ),
         }
-      )
-      |> paren_pat_at(~parenthesization, Precedence.concave_grout);
+      /* no other pattern ends in a type of its own */
+      | _ =>
+        parenthesize_pat(p)
+        |> paren_pat_at(~parenthesization, Precedence.concave_grout)
+      };
     {
       ...item,
       term: (SigLet(p): Sig.term),
     };
   | SigModule(mp) =>
-    let mp =
-      parenthesize_mpat(
-        ~parenthesization,
-        ~show_filters,
-        ~show_ascriptions,
-        mp,
-      );
+    let parenthesize_mpat =
+      parenthesize_mpat(~parenthesization, ~show_filters, ~show_ascriptions);
+    let mp: MPat.t =
+      switch (mp.term) {
+      | Asc(named, t) => {
+          ...mp,
+          term: Asc(parenthesize_mpat(named), item_typ(t)),
+        }
+      /* no other binder ends in a type */
+      | _ => parenthesize_mpat(mp)
+      };
     {
       ...item,
       term: (SigModule(mp): Sig.term),
     };
   | SigType(tp, t) =>
-    let t =
-      parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions, t)
-      |> paren_item_typ(~parenthesization);
+    let t = item_typ(t);
     {
       ...item,
       term: (
@@ -2081,11 +2078,16 @@ and parenthesize_sig_item =
       ),
     };
   | MultiHole(xs) =>
+    /* An expression by itself (MakeTerm's hosted_exp) ends where the item does:
+       a tuple keeps its commas bare. */
+    let already_paren =
+      List.length(xs) == 1 && Option.is_none(op_lexeme(item.annotation));
     let xs =
       List.map(
         ~f=
           parenthesize_any(
             ~parenthesization,
+            ~already_paren,
             ~show_ascriptions,
             ~show_filters,
           ),
@@ -2098,7 +2100,8 @@ and parenthesize_sig_item =
     };
   | Invalid(_)
   | EmptyHole => item
-  }
+  };
+}
 
 and parenthesize_mpat =
     (
@@ -2512,6 +2515,8 @@ let should_add_space = (~left_sort: Sort.t=Sort.Exp, s1, s2) =>
           || Token.is_var(s1)
           || Token.is_ctr(s1)
           || String.is_suffix(s1, ~suffix=")")
+          /* a module or signature literal projected: `{ let x = 1 }.x` */
+          || String.is_suffix(s1, ~suffix="}")
         ) =>
     false
   | _ => true
@@ -3481,28 +3486,6 @@ let hole_pieces =
   };
 };
 
-/* The module name a `let` pattern binds when it is a capitalized variable,
-   with the type it is ascribed (`module M : T = …` elaborates to
-   `let M : T = …`). */
-let rec module_binder = (p: Pat.t): option(MPat.t) =>
-  switch (p.term) {
-  | Var(name) when Token.is_ctr(name) =>
-    Some({
-      annotation: p.annotation,
-      term: Var(name),
-    })
-  | Asc(inner, t) =>
-    module_binder(inner)
-    |> Option.map(~f=(inner: MPat.t): MPat.t =>
-         {
-           annotation: p.annotation,
-           term: Asc(inner, t),
-         }
-       )
-  /* a module binder is a name, ascribed or not */
-  | _ => None
-  };
-
 /* Assumes parentheses have already been added as necessary. */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   let go = (~inline=settings.inline) =>
@@ -3790,7 +3773,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   /* Elaboration turns `module M = e in body` into a `let` binding the
      variable `M`, which `let M` can't write: it reads as a constructor. */
   | Let(p, e1, e2) =>
-    switch (module_binder(p)) {
+    switch (MPat.of_pat(p)) {
     | Some(m) =>
       exp_to_pretty(
         ~settings,
@@ -4090,7 +4073,9 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     /* Non-empty module: { item1; item2; ... } */
     let id = exp |> Exp.rep_id;
     let+ items_pretty =
-      items |> List.map(~f=mod_to_pretty(~settings)) |> all;
+      Exp.module_items_as_written(items)
+      |> List.map(~f=mod_to_pretty(~settings))
+      |> all;
     /* Join items with semicolons and wrap in braces */
     let ids =
       IdTagged.ids(exp)
@@ -4457,6 +4442,14 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     );
   | Var(v) =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, TyVar.written(v)))
+  /* A sibling member reads as its path in the signature. */
+  | TypeMember(r) =>
+    go(
+      IdTagged.fast_copy(
+        Typ.rep_id(typ),
+        Typ.member_as_written(r) |> Typ.replace_temp,
+      ),
+    )
   | Atom(a) =>
     wrap(
       typ,
@@ -4604,20 +4597,20 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       let ids = IdTagged.ids(typ) |> PadIds.pad_ids(n - 1);
       wrap(typ, t @ plus_entries(ids, ts));
     };
-  | Sig([]) =>
+  | Sig(s) when List.is_empty(Sig.items(s)) =>
     /* Empty sig: {} */
     wrap(
       typ,
       text_to_pretty(typ |> Typ.rep_id, Sort.Typ, Token.empty_module),
     )
-  | Sig(items) =>
+  | Sig(s) =>
     /* Non-empty sig: { let x : Int; type T = Bool; ... } */
     let ids =
       IdTagged.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ));
     let id = List.hd_exn(ids);
     let ids = List.tl_exn(ids);
     let+ items_pretty =
-      items |> List.map(~f=sig_to_pretty(~settings)) |> all;
+      Sig.items(s) |> List.map(~f=sig_to_pretty(~settings)) |> all;
     /* Join items with semicolons and wrap in braces */
     let body =
       switch (items_pretty) {
@@ -4728,7 +4721,16 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   let (@) = concat_segment(~secondary=settings.secondary);
   let mk_form = (~sort=Sort.Mod, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
+  let item = Mod.module_item_as_written(item);
   switch (item.term) {
+  | ModRenamed(labels, p, e) =>
+    mod_to_pretty(
+      ~settings,
+      {
+        ...item,
+        term: Mod.renamed_as_written(labels, p, e),
+      },
+    )
   | ModLet(p, e) =>
     let+ p = pat_to_pretty(~settings, p)
     and+ e = exp_to_pretty(~settings, e);
@@ -4739,8 +4741,8 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
     wrap_item(item, [mk_form(ModType, item |> Mod.rep_id, [tp])] @ t);
   | ModExp(e) =>
     /* No wrap_item: a bare-expression item shares its rep id with the
-       expression it holds (MakeTerm.mod_term reads both off the same
-       tiles), so the expression's own wrap writes the item's secondary. */
+       expression it holds (Mod.of_exp), so the expression's own wrap writes
+       the item's secondary. */
     exp_to_pretty(~settings, e)
   | ModuleMod(mp, e) =>
     let mp_seg = mpat_to_seg(~settings, mp);
@@ -4749,6 +4751,11 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
       item,
       [mk_form(ModuleMod, item |> Mod.rep_id, [mp_seg])] @ e,
     );
+  /* An evaluated binding (dynamics only) displays as the item it came from. */
+  | ModVal(x, e) =>
+    let+ p = pat_to_pretty(~settings, Pat.fresh(Var(x)))
+    and+ e = exp_to_pretty(~settings, e);
+    wrap_item(item, [mk_form(ModLet, item |> Mod.rep_id, [p])] @ e);
   | EmptyHole => item_hole_to_pretty(~settings, Sort.Mod, item)
   | Invalid(s) =>
     p_just(
@@ -5587,11 +5594,37 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
   go_seg(seg);
 };
 
+/* Without the casts of constructors that say nothing new, as one to its own type
+   (StaticsBase.ascribe_constructor) does. The types are compared before they are
+   called by the names in scope. */
+let unless_idle = (continue, e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | Asc(inner, t) when Ascriptions.says_nothing_new(inner, t) =>
+    continue(inner)
+  /* Any other form is shown. */
+  | _ => continue(e)
+  };
+let any_without_idle_casts = (~settings: Settings.t, any: Any.t): Any.t =>
+  settings.show_ascriptions ? Any.map_term(~f_exp=unless_idle, any) : any;
+
 let any_to_segment =
     (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
   /* Remove transparent wrappers before deciding precedence, so the
      parent sees the child that will actually be printed. */
   let hidden_asc = !settings.show_ascriptions;
+  /* The fixpoint added by elaboration binds the same pattern, possibly
+     with a cast inserted by cast_param. Compare before adding parens. */
+  let shown_def = (p: Pat.t, def: Exp.t): Exp.t =>
+    switch (def.term) {
+    | FixF(bound, body, _)
+        when
+          settings.hide_fixpoints
+          && Pat.fast_equal(
+               StaticsBase.without_inserted_casts(p),
+               StaticsBase.without_inserted_casts(bound),
+             ) => body
+    | _ => def
+    };
   let f_exp = (continue: Exp.t => Exp.t, e: Exp.t) => {
     let e = continue(e);
     switch (e.term) {
@@ -5600,17 +5633,9 @@ let any_to_segment =
     | Filter(Residue(_), x) => x
     | Filter(Filter(_), x) when !settings.show_filters => x
     | Asc(x, _) when hidden_asc => x
-    /* The fixpoint added by elaboration binds the same pattern, possibly
-       with a cast inserted by cast_param. Compare before adding parens. */
-    | Let(p, { term: FixF(bound, def, _), _ }, body)
-        when
-          settings.hide_fixpoints
-          && Pat.fast_equal(
-               StaticsBase.without_inserted_casts(p),
-               StaticsBase.without_inserted_casts(bound),
-             ) => {
+    | Let(p, def, body) => {
         ...e,
-        term: Let(p, def, body),
+        term: Let(p, shown_def(p, def), body),
       }
     | Asc(_)
     | Filter(Filter(_), _)
@@ -5630,7 +5655,6 @@ let any_to_segment =
     | Var(_)
     | Fun(_)
     | TypFun(_)
-    | Let(_)
     | Theorem(_)
     | ProofObject(_)
     | Forall(_)
@@ -5665,6 +5689,26 @@ let any_to_segment =
     | _ => p
     };
   };
+  let f_mod = (continue: Mod.t => Mod.t, item: Mod.t) => {
+    let item = continue(item);
+    let term: Mod.term =
+      switch (item.term) {
+      | ModLet(p, def) => ModLet(p, shown_def(p, def))
+      | ModRenamed(labels, p, def) =>
+        ModRenamed(labels, p, shown_def(p, def))
+      | ModuleMod(_)
+      | ModType(_)
+      | ModExp(_)
+      | ModVal(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_) => item.term
+      };
+    {
+      ...item,
+      term,
+    };
+  };
   let f_sig = (continue: Sig.t => Sig.t, item: Sig.t) =>
     switch (item.term) {
     /* its types are its own: see parenthesize_sig_item */
@@ -5679,11 +5723,13 @@ let any_to_segment =
     settings.show_implicit_quantifiers
       ? any : ImplicitQuantification.strip_any(any);
   let written =
-    /* Cut before anything else goes through the term, as all of that does so
-       place by place. */
-    (settings.cut_types ? Any.with_types_cut(any) : any)
+    /* The types are cut before anything that goes through the term place by
+       place. */
+    any
+    |> any_without_idle_casts(~settings)
+    |> (any => settings.cut_types ? Any.with_types_cut(any) : any)
     |> Any.written_apart
-    |> Any.map_term(~f_exp, ~f_pat, ~f_sig);
+    |> Any.map_term(~f_exp, ~f_pat, ~f_mod, ~f_sig);
   let any =
     parenthesize_any(
       ~parenthesization=settings.parenthesization,

@@ -1148,7 +1148,7 @@ let incremental_literal_edit_stuck_result_test =
       ~testable=testable_core_exp,
       ~msg="Incremental eval and fresh eval agree",
       ~require_comparison=true,
-      parse_exp("{ let x = (); let _ = 4; let true = A }"),
+      parse_exp("let x = () in let _ = 4 in let true = A in x"),
     )
   );
 

@@ -56,10 +56,10 @@ let type_ = Lazy.from_val(TypKind.Type);
 
    INVARIANT: only well-kinded types are normalized. An ill-kinded one may have
    no normal form: `abs a -> (a(a), a(a))` applied to itself doubles at each
-   step. So no part of a type may be passed over here. A signature is replaced
-   by the tuple type it stands for, whose entries are judged as any other's,
-   and a projection or an extension is of types already judged, as its own kind
-   is found by reducing it. */
+   step. So no part of a type may be passed over here. A signature's items are
+   judged where its earlier members are bound, when it is closed
+   (TypeDecl.close); and a projection or an extension is of types already
+   judged, as its own kind is found by reducing it. */
 let rec judge = (scope: scope, ctx: Ctx.t, ty: Typ.t): judgement =>
   TypWalk.visit(scope.found, ty, () => judge_form(scope, ctx, ty))
 and judge_form = (scope, ctx, ty) => {
@@ -114,7 +114,9 @@ and judge_form = (scope, ctx, ty) => {
     List.exists(tys, ~f=is_unknown) ? written_unknown : term;
   };
   switch (ty.term) {
-  | Unknown(_) => as_written(Unknown)
+  | Unknown(_)
+  /* Only its signature says what it refers to. */
+  | TypeMember(_) => as_written(Unknown)
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_)
@@ -151,9 +153,10 @@ and judge_form = (scope, ctx, ty) => {
       let ctx_body = Typ.bind_apart(ctx, tp);
       Poly(tp, as_proper(scope, ctx_body, body_of(tp, body)));
     })
-  | Sig(_) => {
+  | Sig(Closed(_)) => as_written(Type)
+  | Sig(Open(_)) => {
       kind: type_,
-      typ: typ(() => Lazy.force(part(Typ.desugar_sig(ctx, ty)).typ)),
+      typ: typ(() => raise(Sig.OpenSignature)),
     }
   | ProdExtension(t1, t2) =>
     proper(() => {
@@ -164,8 +167,8 @@ and judge_form = (scope, ctx, ty) => {
     let t = lazy(proper_part(t));
     let projection = (): Typ.term => ProdProjection(Lazy.force(t), label);
     {
-      /* `M.T`: resolve through the module's labeled-tuple exports, so a
-         parameterized export reports its full `(Type, …) -> Type` kind. */
+      /* `M.T` has the kind of what the module's signature says it is, so a
+         parameterized member's is `(Type, …) -> Type`. */
       kind:
         kind(() => {
           let resolved =
@@ -231,14 +234,20 @@ and judge_form = (scope, ctx, ty) => {
                 term: TypTuple(slots),
               }
             };
-          let ap = rewrap(TypParamAp(Lazy.force(fn.typ), arg));
-          Option.is_some(
-            TypKind.apply_slots(
-              Lazy.force(fn.kind),
-              Lazy.force(slot_kinds),
-            ),
-          )
-            ? ap : at_unknown_args(scope, ctx, ap);
+          let callee = Lazy.force(fn.typ);
+          let ap = rewrap(TypParamAp(callee, arg));
+          switch (
+            TypKind.apply_slots(Lazy.force(fn.kind), Lazy.force(slot_kinds))
+          ) {
+          | None => at_unknown_args(scope, ctx, ap)
+          | Some(Unknown) when TypDeferral.has_deferral(arg) =>
+            /* A hole applied to deferred arguments is a hole (Typ.beta).
+               Expose it even under recursion before a deferred slot can
+               turn (rec R -> ?)(_) into an abstraction of kind Type -> ?. */
+            let head = MatchedTyp.head(ctx, callee);
+            Typ.is_unknown(head) ? head : ap;
+          | Some(_) => ap
+          };
         }),
     };
   | Rec(tp, body) =>

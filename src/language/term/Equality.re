@@ -428,9 +428,17 @@ let equality_with =
     | (TypFun(_, _, _), _) => false
     | (TyAlias(tp1, t1, e1), TyAlias(tp2, t2, e2)) =>
       switch (
-        type_def(~type_alpha, alphas_exp, alphas_typ, (tp1, t1), (tp2, t2))
+        type_def(
+          ~type_alpha,
+          ~equal_to=TypWalk.visits(),
+          alphas_exp,
+          alphas_typ,
+          (tp1, t1),
+          (tp2, t2),
+        )
       ) {
-      | Some(alphas_typ') => exp(alphas_exp, alphas_typ', e1, e2)
+      | Some(alphas_typ') =>
+        exp(alphas_exp, Alphas.combine(alphas_typ', alphas_typ), e1, e2)
       | None => false
       }
     | (TyAlias(_, _, _), _) => false
@@ -560,7 +568,16 @@ let equality_with =
       mod_items(alphas_exp, alphas_typ, items1, items2)
     | (Module(_), _) => false
     | (ModuleExp(mp1, def1, body1), ModuleExp(mp2, def2, body2)) =>
-      switch (mpat(~exp_alpha, alphas_exp, alphas_typ, mp1, mp2)) {
+      switch (
+        mpat(
+          ~exp_alpha,
+          ~equal_to=TypWalk.visits(),
+          alphas_exp,
+          alphas_typ,
+          mp1,
+          mp2,
+        )
+      ) {
       | Some(alphas_exp') =>
         exp'(def1, def2)
         && exp(
@@ -578,12 +595,13 @@ let equality_with =
   }
   /* A type definition `type T(a, b) = t`: [T] scopes over [t] and over what
      follows the definition, the parameters over [t] alone, where they shadow
-     [T]. Gives the pairs in scope after it when the two are equal.
+     [T]. Gives what [T] is bound to when the two are equal.
      [type_alpha]: whether [T] may be renamed, as the parameters may whenever
      type variables may. */
   and type_def =
       (
         ~type_alpha as name_alpha: bool,
+        ~equal_to: TypWalk.visits(list(Typ.t)),
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
         (tp1: TPat.t, t1: Typ.t),
@@ -612,9 +630,15 @@ let equality_with =
       };
     switch (head(tp1, tp2)) {
     | Some((name, params)) =>
-      let alphas_after = Alphas.combine(name, alphas_typ);
-      typ(alphas_exp, Alphas.combine(params, alphas_after), t1, t2)
-        ? Some(alphas_after) : None;
+      typ_under(
+        equal_to,
+        Alphas.combine(params, name),
+        alphas_exp,
+        alphas_typ,
+        t1,
+        t2,
+      )
+        ? Some(name) : None
     | None => None
     };
   }
@@ -660,6 +684,18 @@ let equality_with =
       | Some(_)
       | None => None
       };
+    let renamed = ((labels1, p1), (labels2, p2)) => {
+      let label = (labels, x) =>
+        Util.ListUtil.assoc_opt_by(String.equal, x, labels)
+        |> Option.value(~default=x);
+      pat(alphas_exp, alphas_typ, p1, p2)
+      |> Option.filter(
+           ~f=
+             List.for_all(~f=((x1, x2)) =>
+               String.equal(label(labels1, x1), label(labels2, x2))
+             ),
+         );
+    };
     switch (m1 |> Annotated.term_of, m2 |> Annotated.term_of) {
     | _ when differs(m1, m2) => None
     | (EmptyHole, EmptyHole) => binds_nothing(true)
@@ -671,25 +707,64 @@ let equality_with =
     | (MultiHole(_), _) => None
     | (ModLet(p1, e1), ModLet(p2, e2)) =>
       binds(
-        pat_with(~exp_alpha=false, alphas_exp, alphas_typ, p1, p2),
+        pat_with(
+          ~exp_alpha=false,
+          ~equal_to=TypWalk.visits(),
+          alphas_exp,
+          alphas_typ,
+          p1,
+          p2,
+        ),
         e1,
         e2,
       )
+    /* An evaluated binding equals the literal binding `let x = e`, and, as it
+       prints so if its name is capitalized, `module X = e` (ExpToSegment). */
+    | (ModVal(x1, e1), ModLet({ term: Var(x2), _ }, e2))
+    | (ModLet({ term: Var(x1), _ }, e1), ModVal(x2, e2))
+    | (ModVal(x1, e1), ModuleMod({ term: Var(x2), _ }, e2))
+    | (ModuleMod({ term: Var(x1), _ }, e1), ModVal(x2, e2))
+    | (ModVal(x1, e1), ModVal(x2, e2)) =>
+      String.equal(x1, x2)
+        ? binds(Some(Alphas.singleton(x1, x1)), e1, e2) : None
+    /* A renamed binder compares as the member it is: under the same label. */
+    | (ModRenamed(ls1, p1, e1), ModRenamed(ls2, p2, e2)) =>
+      binds(renamed((ls1, p1), (ls2, p2)), e1, e2)
+    | (ModRenamed(ls1, p1, e1), ModLet(p2, e2)) =>
+      binds(renamed((ls1, p1), ([], p2)), e1, e2)
+    | (ModLet(p1, e1), ModRenamed(ls2, p2, e2)) =>
+      binds(renamed(([], p1), (ls2, p2)), e1, e2)
+    | (ModRenamed(_, _, _), _) => None
+    | (ModVal(_, _), _) => None
     | (ModLet(_, _), _) => None
     | (ModType(tp1, t1), ModType(tp2, t2)) =>
       type_def(
         ~type_alpha=false,
+        ~equal_to=TypWalk.visits(),
         alphas_exp,
         alphas_typ,
         (tp1, t1),
         (tp2, t2),
       )
-      |> Option.map(~f=alphas_typ => (alphas_exp, alphas_typ))
+      |> Option.map(~f=alphas_typ' =>
+           (alphas_exp, Alphas.combine(alphas_typ', alphas_typ))
+         )
     | (ModType(_, _), _) => None
     | (ModExp(e1), ModExp(e2)) => binds_nothing(exp'(e1, e2))
     | (ModExp(_), _) => None
     | (ModuleMod(mp1, e1), ModuleMod(mp2, e2)) =>
-      binds(mpat(~exp_alpha=false, alphas_exp, alphas_typ, mp1, mp2), e1, e2)
+      binds(
+        mpat(
+          ~exp_alpha=false,
+          ~equal_to=TypWalk.visits(),
+          alphas_exp,
+          alphas_typ,
+          mp1,
+          mp2,
+        ),
+        e1,
+        e2,
+      )
     | (ModuleMod(_, _), _) => None
     };
   }
@@ -701,19 +776,27 @@ let equality_with =
         p2: Pat.t,
       )
       : option(Alphas.t(string)) =>
-    pat_with(~exp_alpha, alphas_exp, alphas_typ, p1, p2)
+    pat_with(
+      ~exp_alpha,
+      ~equal_to=TypWalk.visits(),
+      alphas_exp,
+      alphas_typ,
+      p1,
+      p2,
+    )
   /* `pat`, with alpha-renaming of variables on or off. */
   and pat_with =
       (
         ~exp_alpha: bool,
+        ~equal_to: TypWalk.visits(list(Typ.t)),
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
         p1: Pat.t,
         p2: Pat.t,
       )
       : option(Alphas.t(string)) => {
-    let pat' = pat_with(~exp_alpha, alphas_exp, alphas_typ);
-    let typ' = typ(alphas_exp, alphas_typ);
+    let pat' = pat_with(~exp_alpha, ~equal_to, alphas_exp, alphas_typ);
+    let typ' = typ_among(equal_to, alphas_exp, alphas_typ);
     let any' = any(alphas_exp, alphas_typ);
     switch (p1 |> Annotated.term_of, p2 |> Annotated.term_of) {
     | _ when differs(p1, p2) => None
@@ -751,7 +834,7 @@ let equality_with =
         when ignore_constructor_types && String.equal(c1, c2) =>
       Some(Alphas.empty)
     | (Constructor(c1, Some(Some(ty1))), Constructor(c2, Some(Some(ty2))))
-        when String.equal(c1, c2) && typ(alphas_exp, alphas_typ, ty1, ty2) =>
+        when String.equal(c1, c2) && typ'(ty1, ty2) =>
       Some(Alphas.empty)
     | (Constructor(c1, Some(None)), Constructor(c2, Some(None)))
     | (Constructor(c1, None), Constructor(c2, None))
@@ -862,21 +945,25 @@ let equality_with =
       };
     | None => typ_within(equal_to, alphas_exp, alphas_typ, t1, t2)
     }
+  /* For the scope of the names that are [bound] to each other. */
+  and equal_under =
+      (bound: Alphas.t(TyVar.t), equal_to: TypWalk.visits(list(Typ.t))) =>
+    TypWalk.under(List.concat_map(bound, ~f=((x, y)) => [x, y]), equal_to)
+  and typ_under = (equal_to, bound, alphas_exp, alphas_typ, t1, t2) =>
+    typ_among(
+      equal_under(bound, equal_to),
+      alphas_exp,
+      Alphas.combine(bound, alphas_typ),
+      t1,
+      t2,
+    )
   and typ_within = (equal_to, alphas_exp, alphas_typ, t1, t2) => {
     // This function takes alphas_exp for the theorem keyword branches which have expressions in types.
     let any' = any(alphas_exp, alphas_typ);
     let exp' = exp(alphas_exp, alphas_typ);
     let typ' = typ_among(equal_to, alphas_exp, alphas_typ);
-    let under = (bound: Alphas.t(TyVar.t), t1, t2) => {
-      let names = List.concat_map(bound, ~f=((x, y)) => [x, y]);
-      typ_among(
-        TypWalk.under(names, equal_to),
-        alphas_exp,
-        Alphas.combine(bound, alphas_typ),
-        t1,
-        t2,
-      );
-    };
+    let under = (bound, t1, t2) =>
+      typ_under(equal_to, bound, alphas_exp, alphas_typ, t1, t2);
     let tpat' = tpat(~type_alpha);
     let expanded = (ty: Typ.t): Typ.t =>
       Option.value(TypDeferral.expand_ap(ty), ~default=ty);
@@ -939,6 +1026,11 @@ let equality_with =
       | NotEquiv => false
       }
     | (Var(_), _) => false
+    | (TypeMember(m1), TypeMember(m2)) =>
+      Int.equal(m1.up, m2.up)
+      && Grammar.equal_member_root(m1.root, m2.root)
+      && List.equal(String.equal, m1.path, m2.path)
+    | (TypeMember(_), _) => false
 
     // Holes: equal if provenance is ignored
     | (Unknown(_), Unknown(_)) when ignore_unknown_provenance => true
@@ -1008,8 +1100,16 @@ let equality_with =
     | (ProdExtension(_), _) => false
     | (ProofOf(e1), ProofOf(e2)) => exp'(e1, e2)
     | (ProofOf(_), _) => false
-    | (Sig(items1), Sig(items2)) =>
-      sig_items(alphas_exp, alphas_typ, items1, items2)
+    | (Sig(Open(items1)), Sig(Open(items2))) =>
+      sig_items(equal_to, alphas_exp, alphas_typ, items1, items2)
+    | (Sig(Closed(items1)), Sig(Closed(items2))) =>
+      sig_items(
+        equal_to,
+        alphas_exp,
+        alphas_typ,
+        ClosedSig.items(items1),
+        ClosedSig.items(items2),
+      )
     | (Sig(_), _) => false
     | (DrvQuoteTy(s1), DrvQuoteTy(s2)) => s1 == s2
     | (DrvQuoteTy(_), _) => false
@@ -1018,6 +1118,7 @@ let equality_with =
   /* The items of a signature, each in the scope of the types before it. */
   and sig_items =
       (
+        equal_to: TypWalk.visits(list(Typ.t)),
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
         items1: list(TermBase.Sig.t),
@@ -1027,8 +1128,15 @@ let equality_with =
     switch (items1, items2) {
     | ([], []) => true
     | ([s1, ...items1], [s2, ...items2]) =>
-      switch (sig_item(alphas_exp, alphas_typ, s1, s2)) {
-      | Some(alphas_typ) => sig_items(alphas_exp, alphas_typ, items1, items2)
+      switch (sig_item(~equal_to, alphas_exp, alphas_typ, s1, s2)) {
+      | Some(bound) =>
+        sig_items(
+          List.is_empty(bound) ? equal_to : equal_under(bound, equal_to),
+          alphas_exp,
+          Alphas.combine(bound, alphas_typ),
+          items1,
+          items2,
+        )
       | None => false
       }
     | ([], [_, ..._])
@@ -1036,9 +1144,11 @@ let equality_with =
     }
   /* As [mod_item]; a `let` or `module` item binds nothing that a type can refer
      to. A row `(C(_), _)` is for two different forms, which are never equal; a
-     new form is in no row until it has its own two. */
+     new form is in no row until it has its own two. The names it binds to each
+     other. */
   and sig_item =
       (
+        ~equal_to: TypWalk.visits(list(Typ.t)),
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
         s1: TermBase.Sig.t,
@@ -1046,7 +1156,7 @@ let equality_with =
       )
       : option(Alphas.t(TyVar.t)) => {
     let any' = any(alphas_exp, alphas_typ);
-    let binds_nothing = equal => equal ? Some(alphas_typ) : None;
+    let binds_nothing = equal => equal ? Some(Alphas.empty) : None;
     switch (s1 |> Annotated.term_of, s2 |> Annotated.term_of) {
     | _ when differs(s1, s2) => None
     | (EmptyHole, EmptyHole) => binds_nothing(true)
@@ -1057,13 +1167,14 @@ let equality_with =
       binds_nothing(List.equal(any', xs1, xs2))
     | (MultiHole(_), _) => None
     | (SigLet(p1), SigLet(p2)) =>
-      pat_with(~exp_alpha=false, alphas_exp, alphas_typ, p1, p2)
+      pat_with(~exp_alpha=false, ~equal_to, alphas_exp, alphas_typ, p1, p2)
       |> Option.is_some
       |> binds_nothing
     | (SigLet(_), _) => None
     | (SigType(tp1, t1), SigType(tp2, t2)) =>
       type_def(
         ~type_alpha=false,
+        ~equal_to,
         alphas_exp,
         alphas_typ,
         (tp1, t1),
@@ -1071,7 +1182,7 @@ let equality_with =
       )
     | (SigType(_, _), _) => None
     | (SigModule(mp1), SigModule(mp2)) =>
-      mpat(~exp_alpha=false, alphas_exp, alphas_typ, mp1, mp2)
+      mpat(~exp_alpha=false, ~equal_to, alphas_exp, alphas_typ, mp1, mp2)
       |> Option.is_some
       |> binds_nothing
     | (SigModule(_), _) => None
@@ -1080,6 +1191,7 @@ let equality_with =
   and mpat =
       (
         ~exp_alpha: bool,
+        ~equal_to: TypWalk.visits(list(Typ.t)),
         alphas_exp: Alphas.t(string),
         alphas_typ: Alphas.t(TyVar.t),
         mp1: TermBase.MPat.t,
@@ -1105,8 +1217,8 @@ let equality_with =
       Some(Alphas.singleton(v1, v1))
     | (Var(_), _) => None
     | (Asc(mp1, t1), Asc(mp2, t2)) =>
-      switch (mpat(~exp_alpha, alphas_exp, alphas_typ, mp1, mp2)) {
-      | Some(alphas) when typ(alphas_exp, alphas_typ, t1, t2) =>
+      switch (mpat(~exp_alpha, ~equal_to, alphas_exp, alphas_typ, mp1, mp2)) {
+      | Some(alphas) when typ_among(equal_to, alphas_exp, alphas_typ, t1, t2) =>
         Some(alphas)
       | _ => None
       }
@@ -1322,10 +1434,19 @@ let equality_with =
       mod_item(alphas_exp, alphas_typ, m1, m2) |> Option.is_some
     | (Mod(_), _) => false
     | (Sig(s1), Sig(s2)) =>
-      sig_item(alphas_exp, alphas_typ, s1, s2) |> Option.is_some
+      sig_item(~equal_to=TypWalk.visits(), alphas_exp, alphas_typ, s1, s2)
+      |> Option.is_some
     | (Sig(_), _) => false
     | (MPat(mp1), MPat(mp2)) =>
-      mpat(~exp_alpha, alphas_exp, alphas_typ, mp1, mp2) |> Option.is_some
+      mpat(
+        ~exp_alpha,
+        ~equal_to=TypWalk.visits(),
+        alphas_exp,
+        alphas_typ,
+        mp1,
+        mp2,
+      )
+      |> Option.is_some
     | (MPat(_), _) => false
     | (Label(l1), Label(l2)) => label(alphas_exp, alphas_typ, l1, l2)
     | (Label(_), _) => false
@@ -1346,9 +1467,18 @@ let equality_with =
     mod_: (m1, m2) =>
       mod_item(Alphas.empty, Alphas.empty, m1, m2) |> Option.is_some,
     sig_: (s1, s2) =>
-      sig_item(Alphas.empty, Alphas.empty, s1, s2) |> Option.is_some,
+      sig_item(~equal_to=TypWalk.visits(), Alphas.empty, Alphas.empty, s1, s2)
+      |> Option.is_some,
     mpat: (mp1, mp2) =>
-      mpat(~exp_alpha, Alphas.empty, Alphas.empty, mp1, mp2) |> Option.is_some,
+      mpat(
+        ~exp_alpha,
+        ~equal_to=TypWalk.visits(),
+        Alphas.empty,
+        Alphas.empty,
+        mp1,
+        mp2,
+      )
+      |> Option.is_some,
     any: any(Alphas.empty, Alphas.empty),
   };
 };

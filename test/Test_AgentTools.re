@@ -746,6 +746,38 @@ let update_pattern_tests = (
       },
     ),
     test_case(
+      "update_pattern renames a member (internal uses follow)",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = {\n  let x = 1;\n  let y = x\n} in m.y",
+            Update(Pattern, "m/x", "z"),
+          );
+        check_rendered(
+          "update_pat_member_rename",
+          "let m = {\n  let z = 1;\n  let y = z\n} in m.y",
+          result,
+        );
+      },
+    ),
+    test_case(
+      "update_pattern renames a member with no use sites",
+      `Quick,
+      () => {
+        let result =
+          apply_and_render(
+            "let m = {\n  let x = 1\n} in 42",
+            Update(Pattern, "m/x", "z"),
+          );
+        check_rendered(
+          "update_pat_unused_member_rename",
+          "let m = {\n  let z = 1\n} in 42",
+          result,
+        );
+      },
+    ),
+    test_case(
       "update_pattern renames across multiple use sites",
       `Quick,
       () => {
@@ -5179,6 +5211,66 @@ let whitespace_normalization_tests = (
 let module_member_tests = (
   "AgentTools.ModuleMembers",
   [
+    test_case(
+      "a module's definition is folded, a member or not",
+      `Quick,
+      () => {
+        let z = mk_zipper("module M = { module N = { let y = 2 } } in M");
+        let info_map = mk_statics(z);
+        let node_map =
+          HighLevelNodeMap.build(z, info_map) |> Option.value_exn;
+        List.iter(
+          ~f=
+            path =>
+              check(
+                option(string),
+                path,
+                Some("Module expression"),
+                HighLevelNodeMap.path_to_id_opt(node_map, path)
+                |> Option.bind(~f=Id.Map.find(info_map))
+                |> Option.bind(
+                     ~f=CompositionView.Local.Utils.def_id_of_binding,
+                   )
+                |> Option.bind(~f=Id.Map.find(info_map))
+                |> Option.map(~f=info =>
+                     Language.Cls.show(Language.Info.cls_of(info))
+                   ),
+              ),
+          ["M", "M/N"],
+        );
+      },
+    ),
+    test_case(
+      "syntax projector target of a member is its definition",
+      `Quick,
+      () => {
+        let code = "let m = { let x = 1; type T = Int; module N = { let y = 2 } } in m";
+        let z = mk_zipper(code);
+        let info_map = mk_statics(z);
+        let node_map =
+          HighLevelNodeMap.build(z, info_map) |> Option.value_exn;
+        let target = path =>
+          HighLevelNodeMap.path_to_syntax_projector_target_id_opt(
+            node_map,
+            path,
+          )
+          |> Option.bind(~f=Id.Map.find(info_map))
+          |> Option.map(~f=info =>
+               Language.Cls.show(Language.Info.cls_of(info))
+             );
+        List.iter(
+          ~f=
+            ((path, expected)) =>
+              check(option(string), path, Some(expected), target(path)),
+          [
+            ("m/x", "Number literal"),
+            ("m/T", "Base type"),
+            ("m/N", "Module expression"),
+            ("m/N/y", "Number literal"),
+          ],
+        );
+      },
+    ),
     test_case(
       "update_definition on a member",
       `Quick,

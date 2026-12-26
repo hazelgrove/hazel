@@ -125,12 +125,6 @@ let wrap_exp:
    [ana] is expected: under all the implicit `typfun`s it gets by rule 2. */
 let under_typfuns: (Ctx.t, Typ.t) => (Ctx.t, Typ.t);
 
-/* Whether the module literal [def], checked against [ana], gets an implicit
-   `typfun`. One that does exports no type aliases, as under a written
-   `typfun`: they may mention its binders, which are out of scope outside
-   it. Every place that exports a module literal's aliases asks this. */
-let quantifies_module: (~ctx: Ctx.t, ~ana: Typ.t, Exp.t) => bool;
-
 /* Whether a node with these ids is nowhere in the program, as statics made it
    there. */
 let has_implicit_id: list(Id.t) => bool;

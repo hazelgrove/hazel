@@ -513,11 +513,31 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
     )
   | ExplicitHole => (
       Token.is_explicit_hole,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ)), op(Label)],
+      [
+        op(Exp),
+        op(Pat),
+        op(Typ),
+        op(TPat),
+        op(Mod),
+        op(Sig),
+        op(MPat),
+        op(Drv(Typ)),
+        op(Label),
+      ],
     )
   | ImplicitHoleMarker => (
       Token.is_implicit_hole_marker,
-      [op(Exp), op(Pat), op(Typ), op(TPat), op(Drv(Typ)), op(Label)],
+      [
+        op(Exp),
+        op(Pat),
+        op(Typ),
+        op(TPat),
+        op(Mod),
+        op(Sig),
+        op(MPat),
+        op(Drv(Typ)),
+        op(Label),
+      ],
     )
   /* the concave-grout marker is an OPERATOR hole: it molds as a bin
      at grout precedence, so the typing parse of `1 ⧖ 2` needs no
@@ -1061,3 +1081,11 @@ let remold_candidates =
   base_candidates(label)
   |> List.filter(~f=((_, m): (t, Mold.t)) => m.out == sort)
   |> List.map(~f=((id, _)) => (id, sort));
+
+/* Like remold_candidates, but compound forms only: a single token never
+   resolves to an atomic form (a variable) here. */
+let compound_remold_candidates = (label: FormLabel.t, sort: Sort.t): list(t) =>
+  compound_defs(label)
+  |> List.filter_map(~f=((fam, m): (family, Mold.t)) =>
+       Sort.equal(m.out, sort) ? Some(Compound(fam)) : None
+     );

@@ -23,7 +23,7 @@
    all three lanes are derived from it (of_int). Names become leaves by
    interning (of_string), so source text cannot choose them.
 
-   A type holding an expression, a signature or projector data gets no hash
+   A type holding an expression, a signature as written or projector data gets no hash
    (None), and callers then compute as if there were no cache. Binder names
    count, so alpha-equivalent types hash differently: a missed reuse, never a
    wrong one. An Unknown's provenance does not count, nor what its hole holds,
@@ -177,9 +177,62 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
   | TypParamAp(a, b) => all(19, [a, b])
   | TypTuple(ts) => all(20, ts)
   | Deferral => Some(tag(30))
+  | TypeMember({ up, root, path }) =>
+    let (kind, name) =
+      switch (root) {
+      | ValueRoot(name) => (0, name)
+      | TypeRoot(name) => (1, name)
+      };
+    Some(
+      combine(
+        27,
+        [
+          of_int(up),
+          of_int(kind),
+          ...List.map([name, ...path], ~f=of_string),
+        ],
+      ),
+    );
+  | Sig(Closed(items)) =>
+    let+ hs = Option.all(List.map(ClosedSig.items(items), ~f=sig_item));
+    combine(28, hs);
   | Projector(_)
   | ProofOf(_)
-  | Sig(_) => None
+  /* Not read yet: what its items refer to depends on their order. */
+  | Sig(Open(_)) => None
+  };
+}
+/* An item of a closed signature: what it declares, whatever it is written as. */
+and sig_item = (item: TermBase.Sig.t): option(t) => {
+  open Util.OptUtil.Syntax;
+  let rec value = (~ty=None, p: TermBase.Pat.t) =>
+    switch (p.term) {
+    | Var(x) => member(34, x, ty)
+    | Asc(p, ty) => value(~ty=Some(ty), p)
+    | Parens(p) => value(~ty, p)
+    /* Any other pattern declares no plain member. */
+    | _ => None
+    }
+  and member = (n, x, ty) =>
+    switch (ty) {
+    | None => Some(combine(n, [of_string(x)]))
+    | Some(ty) =>
+      let+ h = hash(ty);
+      combine(n, [of_string(x), h]);
+    };
+  switch (item.term) {
+  | SigLet(p) => value(p)
+  | SigModule({ term: Asc({ term: Var(x), _ }, ty), _ }) =>
+    member(35, x, Some(ty))
+  | SigType(p, ty) =>
+    let* hp = tpat(p);
+    let+ h = hash(ty);
+    combine(36, [hp, h]);
+  | EmptyHole => Some(tag(37))
+  /* Rare, and nothing is lost by not remembering them. */
+  | SigModule(_)
+  | Invalid(_)
+  | MultiHole(_) => None
   };
 }
 /* A labeled entry differs from its value alone, and an explicit `_ =`

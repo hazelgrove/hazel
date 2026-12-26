@@ -108,6 +108,20 @@ let known: list(exception_) = {
       families,
     );
   List.concat([
+    /* A member is looked for among all of its module's: for each item that
+       binds one, for each that is sealed to a signature, and at each use
+       (Mod.add_modval, Ascriptions.seal, Mod.member). */
+    hold(2., Eval, ["module members"]),
+    /* A member is looked for among all of its signature's, for each item and
+       at each use (Sig.find_value). A use `M.x` also reads the whole signature
+       through the path `M`, though it takes one member from it
+       (Typ.sig_members), and each name of a member's type is looked for among
+       the members before it (Typ.resolved_items). */
+    hold(2., Statics, ["module members"]),
+    hold(2., Edit, ["module members"]),
+    /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
+       all of them are gone through (Typ.weak_head_normalize). */
+    hold(2., Statics, ["module type chain"]),
     /* CanonicalCompletion.complete_segment_deep regrouts at every level,
        and Segment.regrout goes through everything inside the level again. */
     hold(

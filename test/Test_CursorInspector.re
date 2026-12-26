@@ -70,47 +70,70 @@ let plain = (text: string): token => {
   tag: None,
 };
 
-/* The inspector's view of [info], which reports what is clicked in it to
-   [inject_global]. */
-let view_of = (~inject_global, info: Info.t): H.t => {
+/* The inspector's view of [info], or with [sidebar] the problem sidebar's,
+   which reports what is clicked in it to [inject_global]. */
+let view_of = (~sidebar=false, ~inject_global, info: Info.t): H.t => {
   let globals =
     Web.Globals.Model.{
       ...init(~settings=Web.Settings.Model.init, ()),
       inject_global,
     };
   H.unsafe_convert_exn(
-    switch (info) {
-    | InfoTyp(info) => Web.CursorInspector.typ_view(~globals, info)
-    | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
-      Web.CursorInspector.tpat_view(
-        ~globals,
-        ~ctx,
-        cls,
-        ~marks,
-        ~message,
-        ~warnings,
-      )
-    | InfoExp({ cls, message, _ } as info) =>
-      Web.CursorInspector.exp_view(~globals, cls, message, info)
-    | InfoPat({ cls, message, _ } as info) =>
-      Web.CursorInspector.pat_view(~globals, cls, message, info)
-    | InfoDrv(_)
-    | InfoMod(_)
-    | InfoSig(_)
-    | InfoMPat(_)
-    | InfoLabel(_)
-    | Secondary(_) => fail("this kind of info is not tested")
-    },
+    sidebar
+      ? Web.ProblemSidebar.problem_status_view(~globals, info)
+      : (
+        switch (info) {
+        | InfoTyp(info) => Web.CursorInspector.typ_view(~globals, info)
+        | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
+          Web.CursorInspector.tpat_view(
+            ~globals,
+            ~ctx,
+            cls,
+            ~marks,
+            ~message,
+            ~warnings,
+          )
+        | InfoExp({ cls, message, _ } as ie) =>
+          Web.CursorInspector.exp_view(
+            ~globals,
+            ~show_type_colon=false,
+            cls,
+            message,
+            ie,
+          )
+        | InfoMod({ cls, user_term, marks, ty, ctx, _ }) =>
+          Web.CursorInspector.mod_view(
+            ~globals,
+            ~ctx,
+            cls,
+            ~user_term,
+            ~marks,
+            ~ty,
+          )
+        | InfoSig({ cls, marks, member, ctx, _ }) =>
+          Web.CursorInspector.sig_view(~globals, ~ctx, cls, ~marks, ~member)
+        | InfoLabel(info) =>
+          Web.CursorInspector.label_info_view(~globals, info)
+        | InfoPat({ cls, message, _ } as ip) =>
+          Web.CursorInspector.pat_view(~globals, cls, message, ip)
+        | InfoMPat({ cls, user_term, marks, ctx, _ }) =>
+          Web.CursorInspector.mpat_view(~globals, ~ctx, cls, user_term, marks)
+        | InfoDrv(_)
+        | Secondary(_) =>
+          fail("the inspector's type views show types and binders")
+        }
+      ),
   );
 };
 
 /* The tokens of the inspector's view of [info], in order. A link's target
    is read by clicking it, and the click must go no further than the link:
    the view is also shown inside things that are themselves clicked. */
-let inspect = (info: Info.t): list(token) => {
+let inspect = (~sidebar=false, ~text_out=ref(""), info: Info.t): list(token) => {
   let injected = ref([]);
   let view =
     view_of(
+      ~sidebar,
       ~inject_global=
         action => {
           injected := [action, ...injected^];
@@ -167,6 +190,7 @@ let inspect = (info: Info.t): list(token) => {
           : go(~jumps_to=link, child)
       );
     };
+  text_out := H.inner_text(view);
   go(~jumps_to=None, view);
 };
 
@@ -220,7 +244,10 @@ let label_info_view_of = (code: string, ~f: Info.label => bool): H.t =>
     )
   ) {
   | [label] =>
-    Web.CursorInspector.label_info_view(label) |> H.unsafe_convert_exn
+    view_of(
+      ~inject_global=_ => Virtual_dom.Vdom.Effect.Ignore,
+      InfoLabel(label),
+    )
   | found =>
     failf("expected one matching label, found %d", List.length(found))
   };
@@ -336,9 +363,373 @@ let unknown_entries = [
   ("let x : ((?), Int) = ? in x, 1", "x, 1", "((?,Int),Int)"),
 ];
 
+/* All three presentation routes must retain the same source diagnostics.
+   Comparing tokens retains binding identity; inspect actually clicks links. */
+let module_diagnostic_tests =
+  List.map(
+    [
+      ("missing value", {|module M = {let x = 1} in M.absent|}),
+      ("missing type", {|module M = {type T = Int} in (1 : M.Absent)|}),
+      (
+        "missing submodule",
+        {|module M = {module N = {type T = Int}} in (1 : M.Absent.T)|},
+      ),
+      (
+        "duplicate signature member",
+        {|type S = {let x : Int; let x : Bool} in 1|},
+      ),
+      ("type used as value", {|module M = {type T = Int} in M.T|}),
+      (
+        "incompatible member",
+        {|module M : {let x : Bool} = {let x = 1} in M.x|},
+      ),
+      (
+        "shadowed module path",
+        {|module M = {type T = Int} in let x : M.T = 1 in module M = {type T = Bool} in (x : M.T)|},
+      ),
+    ],
+    ~f=((name, code)) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let (_, problems) = Test_ProblemCollection.from_string_exn(code);
+        let errors =
+          List.filter_map(
+            problems, ~f=(p: Haz3lcore.ProblemCollection.problem) =>
+            switch (p.category, p.source) {
+            | (Static, FromInfo(info)) => Some(info)
+            | _ => None
+            }
+          );
+        check(int, "exactly one static diagnostic", 1, List.length(errors));
+        let ids = List.map(errors, ~f=Info.id_of);
+        check(
+          int,
+          "one diagnostic per source",
+          List.length(ids),
+          List.length(List.dedup_and_sort(ids, ~compare=Id.compare)),
+        );
+        List.iter(
+          errors,
+          ~f=info => {
+            let inspector_text = ref("");
+            let sidebar_text = ref("");
+            let tokens = inspect(~text_out=inspector_text, info);
+            check(
+              list(token),
+              "sidebar and inspector preserve text, tags, and links",
+              tokens,
+              inspect(~sidebar=true, ~text_out=sidebar_text, info),
+            );
+            check(
+              string,
+              "complete diagnostic text",
+              inspector_text^,
+              sidebar_text^,
+            );
+            let subject =
+              switch (name) {
+              | "missing value" => "absent"
+              | "missing type"
+              | "missing submodule" => "Absent"
+              | "type used as value" => "T"
+              | "incompatible member" => "Bool"
+              | "duplicate signature member" => "declared more than once"
+              | _ => "M"
+              };
+            check(
+              bool,
+              "diagnostic names its subject: " ++ inspector_text^,
+              true,
+              String.is_substring(inspector_text^, ~substring=subject),
+            );
+            check(
+              bool,
+              "CLI error text is not empty",
+              true,
+              !
+                String.is_empty(
+                  Haz3lcore.ErrorPrint.string_of_marks(
+                    info,
+                    Info.marks_of(info),
+                  ),
+                ),
+            );
+          },
+        );
+      },
+    )
+  );
+
+/* With the caret at each item that is broken, or has an operator that is */
+let broken_signature_items =
+  test_case("a broken item of a signature says what is wrong", `Quick, () =>
+    List.iter(
+      [
+        ("1 ¦@@ 2", "Broken expression"),
+        ("¦1abc", "A signature item begins with let, type or module"),
+        ("¦[1]", "A signature item begins with let, type or module"),
+      ],
+      ~f=((item, says)) => {
+        let shown =
+          at_caret("let s : { let x : Int; " ++ item ++ " } = ? in s");
+        check(
+          bool,
+          item ++ ": " ++ shown,
+          true,
+          String.is_substring(shown, ~substring=says),
+        );
+      },
+    )
+  );
+
+let module_member_views =
+  test_case(
+    "module and signature members render their types",
+    `Quick,
+    () => {
+      let all =
+        infos(
+          "module M : {type T = Int; let x : Int} = {type T = Int; let x = 1} in M.x",
+        );
+      List.iter(
+        [true, false],
+        ~f=is_sig => {
+          let members =
+            List.filter(all, ~f=info =>
+              switch (info) {
+              | InfoSig(_) => is_sig
+              | InfoMod(_) => !is_sig
+              | _ => false
+              }
+            );
+          check(int, "two members", 2, List.length(members));
+          List.iter(
+            members,
+            ~f=info => {
+              let shown = ref("");
+              let ts = inspect(~text_out=shown, info);
+              check(
+                bool,
+                "member's Int type is visible: " ++ shown^,
+                true,
+                String.is_substring(shown^, ~substring="Int"),
+              );
+              check(
+                list(token),
+                "sidebar member links",
+                ts,
+                inspect(~sidebar=true, info),
+              );
+            },
+          );
+        },
+      );
+      /* Parameterized type members show their name, not "Type declaration". */
+      let param_all = infos("{ type Box(a) = (a, a) }");
+      let param_mod =
+        find(param_all, ~f=info =>
+          switch (info) {
+          | InfoMod({ user_term: { term: ModType(_), _ }, _ }) => true
+          | _ => false
+          }
+        );
+      let shown = ref("");
+      ignore(inspect(~text_out=shown, param_mod));
+      check(
+        bool,
+        "parameterized type member shows its name: " ++ shown^,
+        true,
+        String.is_substring(shown^, ~substring="Box"),
+      );
+      check(
+        bool,
+        "parameterized type member does not fall back to class name: "
+        ++ shown^,
+        false,
+        String.is_substring(shown^, ~substring="Type declaration"),
+      );
+    },
+  );
+
+/* The inspector is one line, whatever the size of a module. */
+let many_members =
+  test_case(
+    "a module of 200 members shows some of them, and how many there are more",
+    `Quick,
+    () => {
+      let items = form =>
+        String.concat(
+          ~sep="; ",
+          List.init(200, ~f=i =>
+            String.substr_replace_all(
+              form,
+              ~pattern="#",
+              ~with_=Int.to_string(i + 1),
+            )
+          ),
+        );
+      let shown = (program, ~is_at) => {
+        let shown = ref("");
+        ignore(inspect(~text_out=shown, find(infos(program), ~f=is_at)));
+        shown^;
+      };
+      let at_label = (name, info: Info.t) =>
+        switch (info) {
+        | InfoLabel({ user_term: { term: Label(l), _ }, _ }) =>
+          String.equal(l, name)
+        | _ => false
+        };
+      let at_type = (info: Info.t) =>
+        switch (info) {
+        | InfoTyp({ user_term: { term: Var(x), _ }, _ }) =>
+          String.equal(TyVar.written(x), "M")
+        | _ => false
+        };
+      let values = "module M = { " ++ items("let v# = 1") ++ " } in ";
+      let types = "module M = { " ++ items("type T# = Int") ++ " } in ";
+      List.iter(
+        [
+          (values ++ "M.v7", at_label("v7")),
+          (values ++ "M.none", at_label("none")),
+          (types ++ "(? : M)", at_type),
+        ],
+        ~f=((program, is_at)) => {
+          let shown = shown(program, ~is_at);
+          check(
+            pair(bool, bool),
+            "the fifth and the number of others, and not the sixth: " ++ shown,
+            (true, false),
+            (
+              in_order(["5", "and 195 more"], shown),
+              String.is_substring(shown, ~substring="6"),
+            ),
+          );
+        },
+      );
+    },
+  );
+
+let module_path_links =
+  test_case(
+    "shadowed paths link to two distinct module bindings",
+    `Quick,
+    () => {
+      let all =
+        infos(
+          "module M = {type T = Int} in let x : M.T = 1 in module M = {type T = Bool} in (x : M.T)",
+        );
+      let roots =
+        List.filter_map(all, ~f=info =>
+          switch (info) {
+          | InfoTyp({
+              user_term: { term: Var(v), _ },
+              expects: ProductExpected,
+              _,
+            })
+              when String.equal(TyVar.written(v), "M") =>
+            Info.get_binding_site(info)
+          | _ => None
+          }
+        );
+      let roots = List.dedup_and_sort(roots, ~compare=Id.compare);
+      check(int, "two distinct source bindings", 2, List.length(roots));
+      let error = find(all, ~f=info => !List.is_empty(Info.marks_of(info)));
+      List.iter(
+        [false, true],
+        ~f=sidebar => {
+          let names =
+            List.filter(inspect(~sidebar, error), ~f=t =>
+              String.equal(t.text, "M")
+            );
+          check(int, "both module roots are printed", 2, List.length(names));
+          let sites =
+            List.filter_map(names, ~f=t => t.jumps_to)
+            |> List.dedup_and_sort(~compare=Id.compare);
+          check(
+            bool,
+            "links resolve to the two source declarations",
+            true,
+            List.equal(Id.equal, roots, sites),
+          );
+          check(
+            int,
+            "only the outer binding needs a distinguishing tag",
+            1,
+            List.count(names, ~f=t => Option.is_some(t.tag)),
+          );
+        },
+      );
+    },
+  );
+
 let tests = (
   "CursorInspector",
   [
+    module_path_links,
+    module_member_views,
+    broken_signature_items,
+    ...module_diagnostic_tests,
+  ]
+  @ [
+    test_case(
+      "a module says what it lacks, and a member too many is named at its name",
+      `Quick,
+      () => {
+        let shows = (program, ~is_at, substrings) => {
+          let info = find(infos(program), ~f=is_at);
+          List.iter(
+            [false, true],
+            ~f=sidebar => {
+              let shown = ref("");
+              ignore(inspect(~sidebar, ~text_out=shown, info));
+              List.iter(substrings, ~f=substring =>
+                check(
+                  bool,
+                  (sidebar ? "sidebar: " : "inspector: ") ++ shown^,
+                  true,
+                  String.is_substring(shown^, ~substring),
+                )
+              );
+            },
+          );
+        };
+        let at_module: Info.t => bool =
+          fun
+          | InfoExp({ user_term: { term: Module(_), _ }, _ }) => true
+          | _ => false;
+        let at_name = (name, info: Info.t) =>
+          switch (info) {
+          | InfoPat({ user_term: { term: Var(x), _ }, _ })
+          | InfoMPat({ user_term: { term: Var(x), _ }, _ }) =>
+            String.equal(x, name)
+          | InfoTPat({ user_term: { term: Var(x), _ }, _ }) =>
+            String.equal(TyVar.written(x), name)
+          | _ => false
+          };
+        shows(
+          "let m : { let x : Int; let y : Int } = { let x = 1 } in m",
+          ~is_at=at_module,
+          ["signature: y"],
+        );
+        /* What a member of another type adds is joined to it by "; "
+           (#2493/F37). */
+        shows(
+          "type T = + A(Int) in let m : { let x : Bool; let y : Int } = { let A(x) = A(1) } in m.x && true",
+          ~is_at=at_module,
+          ["signature: y ;", "inconsistent with expected type"],
+        );
+        let too_many = "let m : { let x : Int } = { let x = 1; let z = 2; module N = {}; type U = Int } in m";
+        List.iter(["z", "N", "U"], ~f=name =>
+          shows(
+            too_many,
+            ~is_at=at_name(name),
+            ["does not declare: " ++ name],
+          )
+        );
+      },
+    ),
     test_case(
       "a projection shows its type at its label, and an entry's label its value's",
       `Quick,
@@ -380,6 +771,112 @@ let tests = (
           );
         },
       )
+    ),
+    test_case(
+      "a hole or a wrong item in a module or a signature says what goes there",
+      `Quick,
+      () => {
+        let shows = (program, ~is_at: Info.t => bool, expected) => {
+          let shown = ref("");
+          ignore(inspect(~text_out=shown, find(infos(program), ~f=is_at)));
+          /* How far the tokens of a type stand apart is not the matter here. */
+          let close = String.filter(~f=c => !Char.is_whitespace(c));
+          check(
+            bool,
+            program ++ ": " ++ shown^,
+            true,
+            String.is_substring(close(shown^), ~substring=close(expected)),
+          );
+        };
+        shows(
+          "{ let x = 1; ? }",
+          ~is_at=
+            fun
+            | InfoMod({ user_term: { term: EmptyHole, _ }, _ }) => true
+            | _ => false,
+          "Fillable by any module item",
+        );
+        let at_sig = (is_it, info: Info.t) =>
+          switch (info) {
+          | InfoSig({ user_term, _ }) => is_it(user_term.term)
+          | _ => false
+          };
+        shows(
+          "let m : { let x : Int; ? } = ? in m",
+          ~is_at=
+            at_sig(
+              fun
+              | EmptyHole => true
+              | _ => false,
+            ),
+          "Fillable by any signature item",
+        );
+        shows(
+          "let m : { ty } = ? in m",
+          ~is_at=
+            at_sig(
+              fun
+              | Invalid("ty") => true
+              | _ => false,
+            ),
+          "A signature item begins with let, type or module",
+        );
+        shows(
+          "let m : { let x = Int } = ? in m",
+          ~is_at=
+            at_sig(
+              fun
+              | SigLet(_) => true
+              | _ => false,
+            ),
+          "each as let name : Type",
+        );
+        /* Its type is called as in the signature, not `T'`. */
+        let at_member = (name, info: Info.t) =>
+          switch (info) {
+          | InfoSig({ member: Some(Val(x, _)), _ }) =>
+            String.equal(x, name)
+          | _ => false
+          };
+        let in_sig = "let m : { type T = Int; let x : (T, T); module I : { let y : T } } = ? in m";
+        shows(in_sig, ~is_at=at_member("x"), "(T, T)");
+        shows(in_sig, ~is_at=at_member("I"), "{ let y:T }");
+        /* As its line quantifies it. */
+        shows(
+          "let m : { type T = Int; let f : a -> T } = ? in m",
+          ~is_at=at_member("f"),
+          "a -> T",
+        );
+        shows(
+          in_sig,
+          ~is_at=
+            fun
+            | InfoMPat({ user_term: { term: Var("I"), _ }, _ }) => true
+            | _ => false,
+          "names a module",
+        );
+        let at_type = (name, info: Info.t) =>
+          switch (info) {
+          | InfoTyp({ user_term: { term: Var(x), _ }, _ }) =>
+            String.equal(TyVar.written(x), name)
+          | _ => false
+          };
+        shows(
+          "module M = { type T = Int; type U = Bool; let x = 1 } in let y : M = M in y",
+          ~is_at=at_type("M"),
+          "is a module, not a type ; its types are M.T , M.U",
+        );
+        shows(
+          "module M = { let x = 1 } in let y : M = M in y",
+          ~is_at=at_type("M"),
+          "is a module, not a type",
+        );
+        shows(
+          "let m = 1 in type T = m in 1",
+          ~is_at=at_type("m"),
+          "not found",
+        );
+      },
     ),
     test_case(
       "a hint that is not a string literal says so",
@@ -1187,37 +1684,33 @@ let tests = (
             (
               "(a=1, b=2).c",
               named("c"),
-              "Label c not found in tuple's labels: a, b",
+              "Label c not found; the tuple's labels are a, b",
             ),
             (
               "(1, 2).a",
               named("a"),
-              "Label a not found: this tuple has no labels",
+              "Label a not found; the tuple has no labels",
             ),
             (
               "().a",
               named("a"),
-              "Label a not found: this tuple has no labels",
+              "Label a not found; the tuple has no labels",
             ),
             (
               "[(1, 2)].a",
               named("a"),
-              "Label a not found: this tuple has no labels",
+              "Label a not found; the tuple has no labels",
             ),
             (
               "module M = { let y = 1 } in M.x",
               named("x"),
-              "Member x not found in the module's members: y",
+              "Module has no member x; its members are y",
             ),
-            (
-              "module M = { } in M.x",
-              named("x"),
-              "Member x not found: this module has no members",
-            ),
+            ("module M = { } in M.x", named("x"), "Module has no member x"),
             (
               "module M = { module N = { let y = 1 } } in M.N.x",
               named("x"),
-              "Member x not found in the module's members: y",
+              "Module has no member x; its members are y",
             ),
             (
               "(x=1, x=2)",
@@ -1433,6 +1926,8 @@ let tests = (
             "let f : Int -> ^^fold(String) = fun x -> x in f",
             ["Int", "String"],
           ),
+          /* ...and when the fold is in a type alias's definition */
+          ("type T = [^^fold(String)] in ([3] : T)", ["Int", "String"]),
           /* ...and in the position of the type found, which comes first.
              Kept as a behavior guard there, though another path already strips folds. */
           (
@@ -1909,7 +2404,7 @@ let tests = (
       },
     ),
     test_case(
-      "a module's name that a signature has already is a duplicate label",
+      "a member that a signature has already is an error at the second",
       `Quick,
       () =>
       switch (
@@ -1918,19 +2413,18 @@ let tests = (
           ~f=Info.is_error,
         )
       ) {
-      | InfoMPat({ cls, marks, _ }) =>
+      | InfoSig(_) as info =>
         let shown =
           H.inner_text(
-            H.unsafe_convert_exn(Web.CursorInspector.mpat_view(cls, marks)),
+            view_of(~inject_global=_ => Virtual_dom.Vdom.Effect.Ignore, info),
           );
         check(
           bool,
           shown,
           true,
-          in_order(["Duplicate label:", "x"], shown),
+          in_order(["Member", "x", "is declared more than once"], shown),
         );
-      | info =>
-        failf("expected a module's name, found %s", Info.class_of(info))
+      | info => failf("expected a member, found %s", Info.class_of(info))
       }
     ),
     test_case(

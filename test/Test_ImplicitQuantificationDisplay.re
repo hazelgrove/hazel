@@ -447,7 +447,7 @@ let tests = (
               "(Bad : Int -> Res(Int, Bool))",
               ": Int -> Res ( Int , Bool ) equals expected type",
             ),
-            ("module Good = { let x = 1 } in Good", ": ( x = Int )"),
+            ("module Good = { let x = 1 } in Good", ": { let x : Int }"),
           ],
           ~f=((src, text)) =>
           check(string, src, text, shown(res ++ src))
@@ -721,7 +721,8 @@ let g : b -> a -> ? = f in g|},
           let ids =
             List.filter(ctx.entries, ~f=entry =>
               switch (entry) {
-              | VarEntry({ name, _ }) => String.equal(name, "id")
+              | VarEntry({ name, _ }) =>
+                String.equal(TyVar.written(name), "id")
               | TVarEntry(_) => true
               | ConstructorEntry(_)
               | LivelitEntry(_) => false
