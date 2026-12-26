@@ -258,7 +258,7 @@ module ViewCache = {
     && String.equal(e.data.p.model, data.p.model)
     && FontMetrics.equal(e.font_metrics, font_metrics)
     /* Include ids and grout too. A move can re-zip identical syntax. */
-    && Poly.compare(e.data.info.syntax, data.info.syntax) == 0;
+    && Segment.same_pieces(e.data.info.syntax, data.info.syntax);
 };
 
 /* Keyed by projector id: under culling a scroll step adds/removes probes at

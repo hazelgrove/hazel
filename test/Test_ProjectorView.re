@@ -4,11 +4,8 @@ open Poly;
 module PV = Web.ProjectorView;
 module Node_helpers = Virtual_dom_test_helpers.Node_helpers;
 
-/* A projector's view is kept while what it was drawn from is the same
-   (ProjectorView.ViewCache). Statics are the same empty map throughout, as
-   while they wait for the typing debounce or are off: nothing here is
-   redrawn because of them */
-
+/* Keep statics empty in the slider tests so a new typing result
+   cannot disguise a missed change to the syntax or the font. */
 let sliders = "let a = ^^slider(42) in\nlet b = ^^slider(64) in\na";
 
 type editor = {
@@ -209,6 +206,172 @@ let kept = () => {
   check(int, "nothing redrawn", misses, PV.ViewCache.misses^);
 };
 
+/* Compare the contents of the cacheable view itself, including menus
+   and drawers. A class on the outer wrapper changes even on a stale hit. */
+let render = (data: PV.Model.projector_data) => {
+  let v =
+    PV.mk_view(
+      _ => Ui_effect.Ignore,
+      Ui_effect.Ignore,
+      Web.FontMetrics.init,
+      ~core_settings=Language.CoreSettings.on,
+      data,
+      [data.p.id],
+    );
+  (
+    v.error,
+    List.map(
+      [Some(v.inline), v.overlay, v.offside, v.below],
+      ~f=Option.map(~f=html),
+    ),
+  );
+};
+
+let changes = (name, before, after) => {
+  PV.ViewCache.clear();
+  let old = before();
+  let warm = after();
+  PV.ViewCache.clear();
+  let cold = after();
+  check(bool, name ++ " changes the display", true, old != cold);
+  check(bool, name ++ " agrees with a fresh draw", true, warm == cold);
+};
+
+/* A new value can arrive for the same table while the page still
+   contains exactly the same written syntax. */
+let table_changes = n => {
+  let seg = CorpusUtil.seg_of("^^table([(x = 1, y = 2)])");
+  let syntax = CachedSyntax.init(~root=Exp, Zipper.unzip(seg));
+  let table = elaborated =>
+    PV.Model.mk(
+      ~owner=0,
+      ~syntax,
+      ~indicated=None,
+      ~statics=Id.Map.empty,
+      ~dynamics=Id.Map.empty,
+      ~sample_focus=Language.Sample.Focus.init,
+      ~editor_active=true,
+      ~elaborated,
+      ~error_ids=[],
+      ~warning_ids=[],
+    )
+    |> List.hd_exn;
+  let written = table(None);
+  let body = written.info.syntax;
+  let row = Test_ProbeDrawer.table(1 + n mod 3);
+  let value = {
+    ...row,
+    annotation: {
+      ...row.annotation,
+      ids: [Segment.root_id(Segment.skel(body), body)],
+    },
+  };
+  changes(
+    "elaboration",
+    () => render(written),
+    () => render(table(Some(value))),
+  );
+};
+
+/* Exercise each dependency on its own. For example, the same samples
+   can arrive before their statics, and still have to be drawn once
+   those statics arrive. */
+let probe_changes = n => {
+  module D = Test_ProbeDrawer;
+  module S = ProbeProj.Settings;
+  let seg = CorpusUtil.seg_of(string_of_int(n));
+  let id = Piece.id(List.hd_exn(seg));
+  let syntax = CachedSyntax.init(~root=Exp, Zipper.unzip(seg));
+  let values = [D.G.int(n), D.G.int(n + 10)];
+  let at = focus => Option.value_exn(D.probe(~focus, values).dynamics);
+  let samples = at(0).samples;
+  let statics = Id.Map.singleton(id, D.statics);
+  let dynamics = Id.Map.singleton(id, samples);
+  let sample_focus = at(0).sample_focus;
+  let draw =
+      (
+        ~statics=statics,
+        ~dynamics=dynamics,
+        ~sample_focus=sample_focus,
+        ~editor_active=true,
+        ~drawer_mode=false,
+        (),
+      ) => {
+    let initial = D.read(D.plain);
+    let model =
+      ProbeProj.sexp_of_probe_model({
+        ...initial,
+        drawer_mode,
+      })
+      |> Sexplib.Sexp.to_string;
+    let entry: Refractors.entry = {
+      kind: Probe,
+      model,
+    };
+    Web.RefractorView.mk_data(
+      ~owner=0,
+      ~refractors=Id.Map.singleton(id, entry),
+      ~syntax,
+      ~indicated=None,
+      ~statics,
+      ~dynamics,
+      ~sample_focus,
+      ~editor_active,
+      (),
+    )
+    |> List.hd_exn
+    |> render;
+  };
+  let old = S.s^;
+  Exn.protect(
+    ~finally=
+      () => {
+        S.s := old;
+        incr(S.version);
+        PV.ViewCache.clear();
+      },
+    ~f=
+      () => {
+        S.go(SetWindow(Many));
+        let ready = () => draw();
+        changes("statics", () => draw(~statics=Id.Map.empty, ()), ready);
+        changes("dynamics", () => draw(~dynamics=Id.Map.empty, ()), ready);
+        changes("sample focus", ready, () =>
+          draw(~sample_focus=at(1).sample_focus, ())
+        );
+        changes("model", ready, () => draw(~drawer_mode=true, ()));
+        let menu = ProbeProj.sample_menu(id, List.hd_exn(samples));
+        changes("menu", ready, () => D.with_menu(menu, ready));
+        D.with_menu(menu, () =>
+          changes("active editor", ready, () =>
+            draw(~editor_active=false, ())
+          )
+        );
+        changes(
+          "window",
+          ready,
+          () => {
+            S.go(SetWindow(Single));
+            draw();
+          },
+        );
+      },
+  );
+};
+
+let view_law =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=18,
+    "projector changes agree with an empty view cache",
+    QCheck.int_bound(999),
+    n => {
+      table_changes(n);
+      probe_changes(n);
+      true;
+    },
+  );
+
 let tests = (
   "ProjectorView",
   [
@@ -217,5 +380,6 @@ let tests = (
     test_case("a new font size", `Quick, font_changes),
     test_case("two editors on one program", `Quick, two_editors),
     test_case("an unchanged projector is kept", `Quick, kept),
-  ],
+  ]
+  @ view_law,
 );
