@@ -65,6 +65,7 @@ let suites =
       Test_MapPieceIdentity.tests,
       Test_TypHash.tests,
       Test_TypWalk.tests,
+      Test_NestedTypes.tests,
       Test_CodeScroll.tests,
     ]
     @ Test_Unicode.tests
@@ -128,6 +129,7 @@ let suites =
     @ [Test_Move.tests]
     @ [Test_UnusedWarnings.tests]
     @ Test_Indication.tests
+    @ [Test_Arms.tests]
     @ Test_Autoprobe.tests
     @ [
       Test_VarHighlight.tests,

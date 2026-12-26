@@ -14,8 +14,8 @@ let accepted = (name, program) =>
     check(list(string), "no static errors", [], errors(program))
   );
 
-let rejected = (name, program) =>
-  test_case(name, `Quick, () =>
+let rejected = (~speed=`Quick, name, program) =>
+  test_case(name, speed, () =>
     check(bool, "a static error", false, List.is_empty(errors(program)))
   );
 
@@ -126,6 +126,7 @@ let tests = (
       two_lists("N((a, a, a))", "O((a, a, Int))", "Bool"),
     ),
     rejected(
+      ~speed=`Slow,
       "arguments that grow tenfold",
       two_lists(
         "N((a, a, a, a, a, a, a, a, a, a))",
@@ -175,6 +176,7 @@ let tests = (
           );
         let meet = (a, b) =>
           ConstructorMap.meet(
+            ~size=Fn.id,
             Int.equal,
             (_, _) => fail("met a payload"),
             sum(a),
