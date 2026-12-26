@@ -16,6 +16,14 @@ let read_file = (path: string): option(string) =>
   | exception _ => None
   };
 
+/* a file of the repository, whose tests are declared in test/dune; fails the
+   test without it */
+let repo_file = (path: string): string =>
+  switch (List.find_map(~f=read_file, [path, "../" ++ path])) {
+  | Some(text) => text
+  | None => Alcotest.fail("no file " ++ path)
+  };
+
 /* HAZEL_BENCH=1: timing the suite, so the runner skips the statics oracle */
 let bench_enabled =
   Option.equal(

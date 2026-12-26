@@ -132,6 +132,14 @@ let wide_action_of = (n: int): Action.t => {
     | 4 => Destruct(Local(Right, ByChar))
     | _ => Destruct(Local(Left, ByToken))
     }
+  /* Paste can replace a selection with several pieces at once. */
+  | 2 when k mod 4 == 1 =>
+    switch (k / 4 mod 4) {
+    | 0 => Paste("1 + 2")
+    | 1 => Paste("let y = 2 in\ny")
+    | 2 => Paste("#note#\n\n")
+    | _ => Paste("^^slider(42)")
+    }
   | _ => action_of(k)
   };
 };
@@ -205,6 +213,29 @@ let item_programs = (~root): array(string) => {
     "case x\n| 1 => 2\n| y => ",
     "module M = {\n  let x = 1;\n  let y = (2",
   |];
+};
+
+/* Close a module from the middle of a member, then type on that line.
+   Keep at least one sibling to each side so the closer crosses a cut. */
+let stray_closer = (before, after, digit) => {
+  let member = i => "  let v" ++ string_of_int(i) ++ " = 1";
+  let body =
+    List.init(before + after + 3, ~f=member) |> String.concat(~sep=";\n");
+  let move =
+    Action.Move(
+      Point(
+        {
+          row: before + 2,
+          col: String.length(member(before + 1)),
+        },
+        None,
+      ),
+    );
+  (
+    "module M = {\n" ++ body ++ "\n} in 3",
+    move,
+    [Action.Insert("}"), Insert(string_of_int(digit + 1)), Insert("2")],
+  );
 };
 
 /* An edit can leave extra grout where two runs meet, even a level

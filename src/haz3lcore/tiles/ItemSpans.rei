@@ -14,9 +14,9 @@
    once, in Segment.is_in_tile. Below the top level completion divides by
    [module_item] and [chain_item].
 
-   Parse and layout both start at [top] and use [members] and [chain].
-   Layout can break at member lines ([Read]). Parsing follows the
-   separators on the page ([Written]), as in a whole-program parse. */
+   Parse and layout both start at [top] and use [members]. Layout
+   can break at member lines ([Read]) and inside a member's [chain].
+   Parsing follows written separators, as in a whole-program parse. */
 
 type kind =
   /* let / type / module / theorem: an `…in` tile, or a member through its

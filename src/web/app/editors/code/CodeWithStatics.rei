@@ -66,6 +66,7 @@ module View: {
     (
       ~globals: Globals.t,
       ~overlays: list(Util.WebUtil.Node.t)=?,
+      ~cache_chunks: bool=?,
       ~cull: bool=?,
       Model.t
     ) =>

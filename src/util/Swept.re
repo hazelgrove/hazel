@@ -32,6 +32,14 @@ let prune = (~recent, t: t(_)) =>
     (_, (_, seen) as e) => seen^ > t.pass - recent ? Some(e) : None,
     t.tbl,
   );
+/* A discarded view can keep its maps alive even far below the bound.
+   Sweep views regularly, allowing for several editors per frame. */
+let next_view = t => {
+  next_pass(t);
+  if (t.pass mod 8 == 0) {
+    prune(~recent=24, t);
+  };
+};
 let clear = (t: t(_)) => Stdlib.Hashtbl.clear(t.tbl);
 let replace = (t: t('k, 'v), k: 'k, v: 'v): unit => {
   if (Stdlib.Hashtbl.length(t.tbl) >= t.bound) {

@@ -75,7 +75,7 @@ let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 /* the same pieces, by pointer */
 let ptr_eq: (t, t) => bool;
-/* [ptr_eq], but a secondary may be a new record equal to the old */
+/* Same syntax including all IDs, even if rebuilt by an edit. */
 let same_pieces: (t, t) => bool;
 /* a tile ending in an item's `in` */
 let is_in_tile: Piece.t => bool;

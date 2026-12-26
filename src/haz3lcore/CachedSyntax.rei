@@ -29,7 +29,7 @@ let t_of_yojson: Yojson.Safe.t => t;
 let refractor_syntax_piece: (Id.t, TermData.t) => Base.piece;
 let mk:
   (
-    ~root: Sort.t=?,
+    ~root: Sort.t,
     ~show_implicit_quantifiers: bool,
     ~info_map: Language.Statics.Map.t,
     ~dyn_map: Language.Dynamics.Map.t,
@@ -37,14 +37,14 @@ let mk:
     Zipper.t
   ) =>
   t;
-let init: (~root: Sort.t=?, Zipper.t) => t;
+let init: (~root: Sort.t, Zipper.t) => t;
 let semantic_source: (Zipper.t, t) => option(Segment.t);
 let mark_old: t => t;
 let elaborated_phys_eq:
   (option(Language.Exp.t), option(Language.Exp.t)) => bool;
 let calculate:
   (
-    ~root: Sort.t=?,
+    ~root: Sort.t,
     ~segment: Segment.t=?,
     ~show_implicit_quantifiers: bool,
     Zipper.t,

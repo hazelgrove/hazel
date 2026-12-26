@@ -836,6 +836,7 @@ let g : a -> b -> ? = f in g|},
 
         let s_off =
           CachedSyntax.mk(
+            ~root=Exp,
             ~show_implicit_quantifiers=false,
             ~info_map,
             ~dyn_map,
@@ -862,6 +863,7 @@ let g : a -> b -> ? = f in g|},
         /* Same setting and identical inputs: calculate reuses cached value. */
         let s_same =
           CachedSyntax.calculate(
+            ~root=Exp,
             ~show_implicit_quantifiers=false,
             z,
             info_map,
@@ -878,6 +880,7 @@ let g : a -> b -> ? = f in g|},
         /* Toggling to true refreshes shapes with the exact same z/info_map/dyn_map. */
         let s_on =
           CachedSyntax.calculate(
+            ~root=Exp,
             ~show_implicit_quantifiers=true,
             z,
             info_map,
@@ -912,6 +915,7 @@ let g : a -> b -> ? = f in g|},
         /* Toggling back to false shrinks shapes back to the hidden size. */
         let s_back =
           CachedSyntax.calculate(
+            ~root=Exp,
             ~show_implicit_quantifiers=false,
             z,
             info_map,
@@ -1444,6 +1448,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
           };
           let syntax =
             CachedSyntax.mk(
+              ~root=Exp,
               ~show_implicit_quantifiers,
               z,
               ~info_map,

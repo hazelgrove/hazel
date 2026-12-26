@@ -13,7 +13,6 @@ let single_edit = (~root: Sort.t, source, needle, repl, ()) => {
   let analyzed = MakeTerm.Incr.full_analyzed^;
   let measured = M.Incr.built^;
   let skeletons = MakeTerm.Incr.skels_kept^;
-  let bodies = M.Partition.bodies_built^;
   let previous = (seg, Id.Map.empty, Id.Map.empty);
   let after = check_program(~root, ~previous, "after", edited);
   check(int, "no fallback", fallback, MakeTerm.Incr.fell_back^);
@@ -28,12 +27,6 @@ let single_edit = (~root: Sort.t, source, needle, repl, ()) => {
     "unchanged level skeletons",
     Sort.equal(root, Exp) ? 2 : 1,
     MakeTerm.Incr.skels_kept^ - skeletons,
-  );
-  check(
-    int,
-    "only the edited module is partitioned again",
-    Sort.equal(root, Exp) ? 1 : 0,
-    M.Partition.bodies_built^ - bodies,
   );
   check(int, "one chunk measured", 1, M.Incr.built^ - measured);
   check(bool, "other chunks", true, List.length(after) > 2);
@@ -324,7 +317,7 @@ let last_row = () => {
    An unparsed buffer is drawn but not submitted to semantics. */
 let source = () => {
   let z = CorpusUtil.typed_zipper("1");
-  let syntax = CachedSyntax.init(z);
+  let syntax = CachedSyntax.init(~root=Exp, z);
   let other = CorpusUtil.typed_zipper("2");
   let hint = [Piece.Secondary(Secondary.mk(Id.mk(), "#x#"))];
   let with_buffer = {
@@ -339,7 +332,7 @@ let source = () => {
     require("source", same(MakeTerm.semantic_source(z), actual));
   };
   check_source(other, syntax);
-  check_source(with_buffer, CachedSyntax.init(with_buffer));
+  check_source(with_buffer, CachedSyntax.init(~root=Exp, with_buffer));
   check_source(
     {
       ...z,
@@ -433,6 +426,99 @@ let quantifiers = () => {
   );
 };
 
+/* A drawn shard has no children. Compare the reuse decision to the
+   complete record the chunk displays. Keep the ID through each edit. */
+let changed_shards = () => {
+  let t: Tile.t = {
+    id: Id.mk(),
+    form: Compound(ModBody),
+    sort: Exp,
+    shards: [0, 1],
+    children: [],
+  };
+  let old = M.Shard(t, 0);
+  List.iter(
+    [
+      (
+        "form",
+        M.Shard(
+          {
+            ...t,
+            form: Compound(Parens),
+          },
+          0,
+        ),
+      ),
+      (
+        "sort",
+        Shard(
+          {
+            ...t,
+            sort: Typ,
+          },
+          0,
+        ),
+      ),
+      (
+        "shards",
+        Shard(
+          {
+            ...t,
+            shards: [0],
+          },
+          0,
+        ),
+      ),
+      ("position", Shard(t, 1)),
+      (
+        "identity",
+        Shard(
+          {
+            ...t,
+            id: Id.mk(),
+          },
+          0,
+        ),
+      ),
+      (
+        "unchanged",
+        Shard(
+          {
+            ...t,
+            shards: [0, 1],
+          },
+          0,
+        ),
+      ),
+    ],
+    ~f=((what, fresh)) =>
+    check(bool, what, same(old, fresh), M.token_eq(old, fresh))
+  );
+};
+
+/* Keep a live editor warm while an old one disappears. Even below
+   the bound its old node should eventually be released. An explanation
+   is drawn once and must not occupy a cache slot or age live entries. */
+let chunk_lifetime = () => {
+  let seg = CorpusUtil.seg_of("x");
+  let term_data = whole(~root=Exp, seg).term_data;
+  let (shapes, rows) = (Id.Map.empty, Id.Map.empty);
+  let m = M.program(~root=Exp, seg, shapes, rows);
+  let draw = owner =>
+    chunked_view(~owner, ~term_data, ~shapes, ~rows, m) |> List.hd_exn;
+  let gone = draw(Some(1));
+  let live = draw(Some(2));
+  let temporary = draw(None);
+  for (_ in 1 to 32) {
+    require("no retained explanation", !phys_equal(temporary, draw(None)));
+  };
+  require("only stable views count", phys_equal(gone, draw(Some(1))));
+  for (_ in 1 to 32) {
+    require("active editor", phys_equal(live, draw(Some(2))));
+  };
+  require("old editor released", !phys_equal(gone, draw(Some(1))));
+};
+
 let tests = (
   "IncrementalSyntax",
   [
@@ -487,5 +573,7 @@ let tests = (
       buffer_shrinks_and_grows,
     ),
     test_case("complete and unfinished programs", `Quick, small_programs),
+    test_case("only keep chunks for active editors", `Quick, chunk_lifetime),
+    test_case("a changed shard under the same id", `Quick, changed_shards),
   ],
 );

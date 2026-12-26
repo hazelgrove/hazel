@@ -11,7 +11,7 @@ and same_piece = (a: Piece.t, b: Piece.t): bool =>
   || (
     switch (a, b) {
     | (Tile(a), Tile(b)) =>
-      same_shape(a, b) && same_content_children(a.children, b.children)
+      Tile.same_shape(a, b) && same_content_children(a.children, b.children)
     | (Secondary(a), Secondary(b)) => Poly.equal(a.content, b.content)
     | (Grout(a), Grout(b)) => Grout.equal_shape(a.shape, b.shape)
     /* Projectors own state beyond their printed syntax. Do not transplant
@@ -25,11 +25,7 @@ and same_piece = (a: Piece.t, b: Piece.t): bool =>
   )
 and same_content_children = (a, b) =>
   List.length(a) == List.length(b)
-  && List.for_all2_exn(a, b, ~f=same_content)
-and same_shape = (a: Tile.t, b: Tile.t): bool =>
-  Poly.equal(a.form, b.form)
-  && Sort.equal(a.sort, b.sort)
-  && List.equal(Int.equal, a.shards, b.shards);
+  && List.for_all2_exn(a, b, ~f=same_content);
 
 let rec reuse = (old: Segment.t, fresh: Segment.t): Segment.t =>
   if (same_content(old, fresh)) {
@@ -56,7 +52,7 @@ and reuse_piece = (old: Piece.t, fresh: Piece.t): Piece.t =>
     switch (old, fresh) {
     | (Tile(a), Tile(b))
         when
-          same_shape(a, b)
+          Tile.same_shape(a, b)
           && List.length(a.children) == List.length(b.children) =>
       Tile({
         ...b,
@@ -93,7 +89,7 @@ let restore = (before: Segment.t, after: Segment.t): Segment.t => {
   let rec seg = ps => Util.ListUtil.map_keep(piece, ps)
   and piece = p =>
     switch (Id.Map.find(originals, Piece.id(p))) {
-    | Some(old) when phys_equal(old, p) || Poly.compare(old, p) == 0 => old
+    | Some(old) when Piece.identical(old, p) => old
     | _ =>
       switch (p) {
       | Tile(t) =>

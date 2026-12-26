@@ -239,10 +239,7 @@ module ViewCache = {
   let log_frame = () => {
     hits := 0;
     misses := 0;
-    Swept.next_pass(cache);
-    if (cache.pass mod 8 == 0) {
-      Swept.prune(~recent=24, cache);
-    };
+    Swept.next_view(cache);
   };
 
   let matches =
@@ -258,7 +255,7 @@ module ViewCache = {
     && String.equal(e.data.p.model, data.p.model)
     && FontMetrics.equal(e.font_metrics, font_metrics)
     /* Include ids and grout too. A move can re-zip identical syntax. */
-    && Poly.compare(e.data.info.syntax, data.info.syntax) == 0;
+    && Segment.same_pieces(e.data.info.syntax, data.info.syntax);
 };
 
 /* Keyed by projector id: under culling a scroll step adds/removes probes at

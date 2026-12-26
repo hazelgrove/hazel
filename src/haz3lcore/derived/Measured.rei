@@ -31,6 +31,7 @@ type flat;
 type token =
   | Whole(Piece.t)
   | Shard(Tile.t, int);
+let token_eq: (token, token) => bool;
 type chunk = {
   /* its item's anchor (ItemSpans), derived for a module's head and foot:
      the chunk's stable identity */
@@ -91,10 +92,6 @@ let start_row_width: (measurement, t) => int;
 /* Internal comment newlines reset the column, unlike Point.add. Deferred
    projector rows belong at the first newline and are included in m.last. */
 let point_in_token: (measurement, string, int) => Point.t;
-module Partition: {
-  /* test hook: bodies partitioned, cumulative */
-  let bodies_built: ref(int);
-};
 /* incremental chunked measurement, memoized per chunk anchor: an edit
    re-measures only chunks whose tokens or shape slices changed */
 module Incr: {
@@ -105,7 +102,7 @@ module Incr: {
   let built: ref(int);
   let of_segment:
     (
-      ~root: Sort.t=?,
+      ~root: Sort.t,
       ~cache: cache,
       Segment.t,
       Util.Id.Map.t(ProjectorCore.Shape.t),
@@ -127,4 +124,10 @@ let program:
   ) =>
   t;
 let of_program_segment:
-  (Segment.t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => t;
+  (
+    ~root: Sort.t,
+    Segment.t,
+    Util.Id.Map.t(ProjectorCore.Shape.t),
+    Util.Id.Map.t(int)
+  ) =>
+  t;
