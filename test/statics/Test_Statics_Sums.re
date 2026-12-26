@@ -325,6 +325,23 @@ end
     case (A : T) | (B : Int -> T) => 1 | A => 2 end
     |},
     ),
+    /* A parameterized type's constructor has a `poly` schema, instantiated
+       before the missing-argument check. */
+    ctr_pat_missing_arg(
+      "constructor pattern missing argument: parameterized sum scrutinee",
+      {|
+    type T(a) = +A + B(a) in
+    let x : T(Int) = A in
+    case x | B => 1 | _ => 2 end
+    |},
+    ),
+    ctr_pat_missing_arg(
+      "constructor pattern missing argument: parameterized, unknown scrutinee",
+      {|
+    type T(a) = +A + B(a) in
+    case ? | B => 1 | _ => 2 end
+    |},
+    ),
     fully_consistent_typecheck(
       "applied and nullary constructor patterns on sum and arrow scrutinees",
       {|

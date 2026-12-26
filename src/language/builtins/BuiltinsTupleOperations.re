@@ -130,8 +130,19 @@ let builtins: list(BuiltinsUtil.fn) = [
           elem => {
             let-unbox entries = (TupleEntries, elem);
             let tuple_parts =
-              List.map(entries, ~f=entry =>
-                (TupleEntry.label_status(entry), TupleEntry.value(entry))
+              List.map(
+                entries,
+                ~f=entry => {
+                  let label = TupleEntry.label_status(entry);
+                  let v = TupleEntry.value(entry);
+                  switch (label) {
+                  /* It may be under a cast to String. */
+                  | Named("label") => (label, DHExp.strip_ascriptions(v))
+                  | Named(_)
+                  | NoLabel
+                  | UnknownLabel => (label, v)
+                  };
+                },
               );
 
             let entry = (label: TermBase.label_term, v) =>
