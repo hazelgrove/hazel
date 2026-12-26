@@ -664,6 +664,8 @@ module View = {
                   focus: selected ? Some() : None,
                 }),
               ~globals,
+              /* a result, not a program cell */
+              ~lines=false,
               ~dynamics=editor.dynamics,
               editor,
             ),
