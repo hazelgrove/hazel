@@ -127,7 +127,11 @@ let of_info_map =
     Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
       switch (info) {
       | Info.InfoExp({ program, _ }) =>
-        if (!List.is_empty(program.inserted)) {
+        /* Statics stores this program at every syntax id of the expression.
+           Only its representative id occurs in the pinned call's ancestors.
+           Recording an inserted cast again from another id can erase its pin. */
+        if (!List.is_empty(program.inserted)
+            && Id.equal(id, Info.id_of(info))) {
           with_inserted := [(id, program), ...with_inserted^];
         };
         Some(entry_of(id, program, program.program_term));

@@ -1777,15 +1777,17 @@ let runs_of =
   ];
 };
 
-let holds = (case: case): unit =>
+let check_runs = runs =>
   Test_Evaluator_Properties.check_incremental_runs(
     ~step_limit=100_000,
     ~testable=testable_as_shown,
     ~msg="Incremental eval and fresh eval agree",
     ~require_comparison=true,
     ~may_diverge=true,
-    runs_of(case),
+    runs,
   );
+
+let holds = (case: case): unit => check_runs(runs_of(case));
 
 let edit_law =
   QuickAndSlow.law(
@@ -1935,6 +1937,46 @@ let test_module_probe_captures = () => {
   );
 };
 
+/* A module has several syntax ids. Pick the order that used to let
+   another id overwrite the pin on its inserted signature cast. */
+let test_pin_in_module = () => {
+  let exp =
+    parse(
+      "(fun (m : { let a : Int }) -> m.a)({ let b = 0; let a = (fun x -> x)(1) })",
+    )
+    |> Exp.map_term(~f_exp=(continue, e: Exp.t) =>
+         switch (e.term) {
+         | Module(_) =>
+           let ids =
+             List.sort(IdTagged.ids(e), ~compare=(a, b) =>
+               Id.compare(b, a)
+             );
+           continue({
+             ...e,
+             annotation: {
+               ...e.annotation,
+               ids,
+             },
+           });
+         | _ => continue(e)
+         }
+       );
+  let calls = Test_Evaluator_Prelude.calls_made(~step_limit=10_000, exp);
+  Alcotest.(check(int))("the outer and inner calls", 2, List.length(calls));
+  List.iter(
+    calls,
+    ~f=call => {
+      let pinned = Some(call);
+      let p = {
+        ...Test_Evaluator_Prelude.no_probes,
+        pinned,
+      };
+      let edited = Option.value_exn(retype_pinned(~index=0, ~pinned, exp));
+      check_runs([(p, exp), (p, edited)]);
+    },
+  );
+};
+
 let tests = (
   "Evaluator.IncrTypes",
   edit_law
@@ -1943,6 +1985,11 @@ let tests = (
       "Reused results have the pin of a run from scratch",
       `Quick,
       test_pins,
+    ),
+    Alcotest.test_case(
+      "Retyping a pinned call inside a module with an inserted cast",
+      `Quick,
+      test_pin_in_module,
     ),
     Alcotest.test_case(
       "Ids at which the program has another term",
