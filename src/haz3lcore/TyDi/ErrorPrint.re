@@ -778,6 +778,7 @@ let sig_mark_string: Mark.t => string =
 
 let tpat_mark_string: Mark.t => string =
   fun
+  | ModuleExtraMember(name) => extra_member(name)
   | HiddenType(problem) => hidden_error(problem)
   | TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
   | TPatNotAVar(NotCapitalized | Other) => "Not a valid type name" //TODO: elaborate
@@ -797,7 +798,7 @@ let tpat_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ModuleExtraMember(_) | ModuleMissingMembers(_)
+  | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | ModuleTypeMemberMismatch(_)

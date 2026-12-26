@@ -442,5 +442,5 @@ let find_hidden = (ms:list(member),name) =>
   | Type(_) | Val(_) => None);
 let hidden_params = (ms,name) => Option.map(find_hidden(ms,name),~f=fst);
 let patterns = (ms,name) => Option.bind(find_hidden(ms,name),~f=snd);
-let hidden_kind = params => TypKind.arrows(List.map(params, ~f=_=>TypKind.Type), Type);
+let hidden_kind = params => TypKind.of_param_count(List.length(params));
 let has_type = (ms,name) => List.exists(ms,~f=fun | Type(x, _) => String.equal(x,name) | Val(_) => false);
