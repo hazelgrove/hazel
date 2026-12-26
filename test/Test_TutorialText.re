@@ -81,6 +81,17 @@ let store_tests = [
           exercise.editors.your_impl.state.zipper,
         ),
       );
+      let (filename, source) = TutorialsMode.Model.export_lesson(model);
+      let (rel, _) = List.nth_exn(Tutorialslides.Slides.all, 1);
+      check(string, "original filename", Filename.basename(rel), filename);
+      let reloaded =
+        Lazy.force(TutorialText.lesson_of(1, (rel, source)).spec);
+      check(
+        string,
+        "exported current work",
+        "let saved_work = 1 in saved_work",
+        Haz3lcore.MarkerParse.to_text(reloaded.your_impl),
+      );
       check(int, "one built", 1, built());
     },
   ),
@@ -325,7 +336,64 @@ string_mean(["1", "2", "3"])|},
   ),
 ];
 
+let export_tests =
+  [
+    test_case(
+      "lesson export preserves literal markers and edge whitespace",
+      `Quick,
+      () => {
+        let read = source =>
+          Lazy.force(
+            TutorialText.lesson_of(0, ("sample.hzt", source)).spec,
+          );
+        let spec =
+          read(
+            "@prompt\n@@test\n@@@bug\n\n\n@code\n[1]\n@@ [2]\n\n\n@test\ntest true end\n",
+          );
+        let loaded = read(TutorialText.to_text(spec));
+        check(string, "prompt", "@test\n@@bug\n", loaded.prompt);
+        check(
+          string,
+          "code",
+          "[1]\n@ [2]\n",
+          Haz3lcore.MarkerParse.to_text(loaded.your_impl),
+        );
+      },
+    ),
+    test_case("ambiguous lessons identify the file and line", `Quick, () =>
+      List.iter(
+        [
+          "@code\n@code",
+          "@code\n@tes",
+          "@flags\nwrapper wrapper",
+          "@flags\nversion=-1",
+          "@flags\nid=bad",
+        ],
+        ~f=body =>
+        switch (TutorialText.lesson_of(0, ("bad.hzt", body))) {
+        | exception (Failure(msg)) =>
+          check(bool, msg, true, String.is_prefix(msg, ~prefix="bad.hzt:2:"))
+        | _ => fail(body)
+        }
+      )
+    ),
+  ]
+  @ List.map2_exn(
+      TutorialText.lessons,
+      Tutorialslides.Slides.all,
+      ~f=(lesson: TutorialText.lesson, (rel, src)) =>
+      test_case(rel ++ " exports as authored", `Slow, () =>
+        check(
+          string,
+          rel,
+          src,
+          TutorialText.to_text(Lazy.force(lesson.spec)),
+        )
+      )
+    );
+
 let tests = [
+  ("TutorialText.export", export_tests),
   ("TutorialText.laziness", store_tests),
   (
     "TutorialMode.saved work",

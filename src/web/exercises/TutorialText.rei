@@ -2,7 +2,8 @@
    the tutorialslides library: the files are compiled in as raw text
    (ppx_blob), so editing a lesson means editing its .hzt and rebuilding.
    The marker format is documented in hazel-programs/tutorial/README.md; the
-   inverse direction (spec -> text) lives in src/CLI/TutorialDecode.re. */
+   CLI and the browser both use this writer. */
+let to_text: Tutorial.spec => string;
 
 /* A lesson as it is before anyone opens it: what the menu and the store need.
    Forcing `spec` parses its programs, once. */

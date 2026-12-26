@@ -97,7 +97,7 @@ let edit_exercise =
 let exercises_reset_test = (current: int) => {
   let globals = Globals.Model.init();
   let fresh =
-    List.map(ExerciseSettings.exercises, ~f=spec =>
+    List.map(ExerciseSettings.exercises(), ~f=spec =>
       ExercisesMode.Model.exercise_of_spec(
         ~settings=globals.settings.core,
         ~instructor_mode=globals.settings.instructor_mode,
@@ -214,7 +214,7 @@ let tests = (
       "Exercises: the registered exercises cover every kind",
       `Quick,
       () => {
-        let kinds = List.map(ExerciseSettings.exercises, ~f=kind_name);
+        let kinds = List.map(ExerciseSettings.exercises(), ~f=kind_name);
         check(
           bool,
           "has a code exercise",
@@ -236,7 +236,7 @@ let tests = (
       },
     ),
   ]
-  @ List.mapi(ExerciseSettings.exercises, ~f=(i, spec) =>
+  @ List.mapi(ExerciseSettings.exercises(), ~f=(i, spec) =>
       test_case(
         Printf.sprintf(
           "Exercises: reset exercise %d (%s)",

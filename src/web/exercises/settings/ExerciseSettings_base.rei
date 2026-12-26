@@ -1,2 +1,3 @@
 let filename: string;
-let exercises: list(Exercise.t);
+let sources: list((string, string));
+let exercises: unit => list(Exercise.t);

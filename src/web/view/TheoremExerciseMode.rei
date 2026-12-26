@@ -31,7 +31,6 @@ module Model: {
   let unpersist: (~settings: 'a, TheoremExercise.spec, persistent) => t;
   let of_spec: TheoremExercise.spec => t;
   let spec_of_t: t => TheoremExercise.spec;
-  let export_module: t => string;
   let get_problem_editors:
     t => list((option(string), list(CodeEditable.Model.t)));
 };

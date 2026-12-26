@@ -330,7 +330,7 @@ module Update = {
       Export.import_all(
         ~import_log,
         data,
-        ~exercise_specs=ExerciseSettings.exercises,
+        ~exercise_specs=ExerciseSettings.exercises(),
         ~tutorial_lessons=TutorialSettings.lessons,
       );
       /* the imported color scheme: the theme is applied at startup, not
@@ -376,21 +376,11 @@ module Update = {
             };
           let filename = (current.name |> StringUtil.sanitize_filename) ++ ext;
           (filename, contents);
-        | Tutorial(model) =>
-          let current = TutorialsMode.Model.get_current(model);
-          let filename = current.editors.module_name ++ ".ml";
-          let contents =
-            Tutorial.export_module(
-              current.editors.module_name,
-              { eds: current.editors },
-            );
-          (filename, contents);
+        | Tutorial(model) => TutorialsMode.Model.export_lesson(model)
         | Exercises(model) =>
-          let current = List.nth_exn(model.exercises, model.current);
-          let filename =
-            ExercisesMode.Model.get_exercise_module_name(current) ++ ".ml";
-          let contents = ExercisesMode.Model.export_exercise_module(current);
-          (filename, contents);
+          ExercisesMode.Model.export_exercise_file(
+            List.nth_exn(model.exercises, model.current),
+          )
         };
       JsUtil.download_string_file(
         ~filename,

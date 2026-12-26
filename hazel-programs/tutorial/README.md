@@ -35,7 +35,15 @@ The `.hzt` extension marks this format: prose plus marker sections, NOT a
 Hazel program (a `.hz` file anywhere in the repo must parse, and these do
 not).
 
-Marker lines are *exactly*:
+The instructor menu's **Export Lesson (.hzt)** downloads the current
+lesson under its original filename. It uses the same writer as
+`tutorial-decode`.
+
+Start each marker at column zero and use it only once. Write a literal
+`@` at the start of a body line as `@@`, including in Hazel code.
+For example, `@@test` in a prompt displays as `@test`. One blank line
+before the next marker separates sections. Additional blank lines are
+content. Each flag can appear once and versions are nonnegative integers.
 
 | marker | maps to | notes |
 |---|---|---|
@@ -46,7 +54,7 @@ Marker lines are *exactly*:
 | `@solution` | `solution` | optional; a `@code` replacement that must pass every `@test` (checked by `Test_Tutorial`), never shown to the student |
 | `@hint` | `display_hint` | short one-liner |
 | `@reference` | `task_reference` | markdown for the Task Reference sidebar |
-| `@hints` | `hidden_tests.hints` | one hint per non-empty line |
+| `@hints` | `hidden_tests.hints` | one hint per line |
 | `@flags` | misc | space-separated: `wrapper`, `show_report`, `version=N`, `id=<uuid>` |
 
 - **No markers** → the whole file is `@code`.

@@ -50,8 +50,6 @@ type pos =
   | HiddenTests;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type spec = p(Haz3lcore.Zipper.t);
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type transitionary_spec = p(string);
 let map: (p('a), 'a => 'b, 'a => 'b) => p('b);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type eds = p(Haz3lcore.Editor.t);
@@ -62,7 +60,6 @@ type persistent_state = list((pos, Haz3lcore.PersistentZipper.t));
 let main_editor_of_state: (~selection: pos, p('a)) => 'a;
 let put_main_editor: (~selection: pos, p('a), 'a) => p('a);
 let positioned_editors: p('a) => list((pos, 'a));
-let transition: transitionary_spec => spec;
 let is_editable: (pos, ~instructor_mode: bool) => bool;
 module TermItem: {
   type t = {
@@ -86,8 +83,6 @@ let put_stitched: (pos, stitched('a), 'a) => stitched('a);
 let stitch_term: p(Haz3lcore.Editor.t) => stitched(TermItem.t);
 let key_for_statics: pos => string;
 let pos_of_key: string => pos;
-let export_module: ('a, state) => string;
-let export_transitionary_module: ('a, state) => string;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_tutorial_mode = list((pos, Haz3lcore.PersistentZipper.t));
 let unpersist:

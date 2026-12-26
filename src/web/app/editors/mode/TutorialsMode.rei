@@ -27,6 +27,7 @@ module Model: {
   };
   let unpersist: (~settings: 'a, ~instructor_mode: bool, persistent) => t;
   let get_current: t => TutorialMode.Model.t;
+  let export_lesson: t => (string, string);
   let put_current: (t, TutorialMode.Model.t) => t;
   let paths: t => list(SlidePath.t);
   let titles: t => list(string);
@@ -78,11 +79,9 @@ module Update: {
     | SwitchExercise(int)
     | Tutorial(TutorialMode.Update.t)
     | ExportModule
-    | ExportSubmission
-    | ExportTransitionary;
+    | ExportSubmission;
   let export_exercise_module: Model.t => unit;
   let export_submission: (~globals: Globals.t) => unit;
-  let export_transitionary: Model.t => unit;
   let update:
     (~globals: Globals.t, ~schedule_action: 'a, t, Model.t) =>
     Updated.t(Model.t);
