@@ -5965,16 +5965,12 @@ and resolved_utyp_to_info_map_once =
       let projected = (found: option(Typ.t), missing) =>
         switch (found) {
         | Some(ty') =>
-          let entry =
+          ok_of_kind(
             Message.WHNormalizedTo({
               unnormalized: ty,
               whnormalized: ty',
-            });
-          switch (ok_of_kind(entry)) {
-          | ([], _) when TypExpectation.equal(expects, ProductExpected) =>
-            has_entries(_ => entry)
-          | status => status
-          };
+            }),
+          )
         | None => ok(Message.TypeUnderdetermined(missing))
         };
       switch (whole_path, path_sig(m, pty), l.term) {
@@ -6006,16 +6002,24 @@ and resolved_utyp_to_info_map_once =
       | (None, None, _) =>
         switch (Typ.path_prod(ctx, judged(m, pty)), l.term) {
         | (Some(tys), Label(l)) =>
-          projected(
-            Typ.project_type(tys, l),
-            Message.ProdProjectionMissingLabel(
-              l,
-              List.filter_map(
-                ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst),
-                tys,
+          let entry = Typ.project_type(tys, l);
+          let status =
+            projected(
+              entry,
+              Message.ProdProjectionMissingLabel(
+                l,
+                List.filter_map(
+                  ~f=t => Typ.match_tup_label(t) |> Option.map(~f=fst),
+                  tys,
+                ),
               ),
-            ),
-          )
+            );
+          /* Of a module's member the label says it (path_members). */
+          switch (status) {
+          | ([], Some(message)) when path_is_module && Option.is_some(entry) =>
+            has_entries(_ => message)
+          | _ => status
+          };
         | (Some(_), _) =>
           ok(Message.TypeUnderdetermined(Message.ProdProjectionBadLabel(l)))
         | (None, _) =>

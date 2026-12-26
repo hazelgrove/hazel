@@ -778,7 +778,7 @@ let taking_from_a_parameter = {
     ("(c=Int, b=", ").b"),
     ("((b=", ") ... (c=Int)).b"),
     ("((c=Int) ... (b=", ")).b"),
-    ("{ type Q = ", "; let b : Q }.b"),
+    ("{ type Q = ", " }.Q"),
     ("Id(", ")"),
     ("First(", ", Int)"),
     ("At(", ").b"),
@@ -788,11 +788,12 @@ let taking_from_a_parameter = {
     ty => "type F(p) = " ++ ty ++ " in let x : F((a=Int)) = true in x",
     ty => "let x : poly p -> [" ++ ty ++ "] = ? in x",
     ty => "typfun p -> (? : " ++ ty ++ ")",
-    /* Would unfold for ever. */
     ty =>
       "module D = { type F(p) = (b="
       ++ ty
-      ++ ", c=Int) } in let x : D.F(D) = ? in x",
+      ++ ", c=Int) } in let x : D.F(Int) = ? in x",
+    /* Unfolds for ever. */
+    ty => "type F(p) = (b=" ++ ty ++ ", c=F([p])) in let x : F(Int) = ? in x",
   ];
   let wrap = (ty, (before, after)) => before ++ ty ++ after;
   let gen =
@@ -834,7 +835,13 @@ let taking_from_a_parameter = {
         QCheck.Test.fail_reportf("takes %d steps", work);
       };
       switch (errors) {
-      | [error] when String.is_suffix(error, ~suffix=": TypWantProduct") =>
+      /* On the label if it names a member of a module. */
+      | [error]
+          when
+            List.exists(
+              [": TypWantProduct", ": ModuleTypeMemberNotFound"], ~f=suffix =>
+              String.is_suffix(error, ~suffix)
+            ) =>
         true
       | _ =>
         QCheck.Test.fail_reportf(
