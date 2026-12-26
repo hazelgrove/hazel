@@ -1236,7 +1236,7 @@ let elaborated = {
   )
   |> with_report(~reset=() => reads := [], ~report);
 };
-let module_elaboration = (name, src) =>
+let module_elaboration = (~show_ascriptions=true, name, src) =>
   test_case(
     name,
     `Quick,
@@ -1250,7 +1250,7 @@ let module_elaboration = (name, src) =>
         List.length(Test_Statics_Prelude.errors(info)),
       );
       elaboration_reads_back(
-        ~show_ascriptions=true,
+        ~show_ascriptions,
         ~show_fixpoints=false,
         ~show_implicit_quantifiers=false,
         elab,
@@ -1322,6 +1322,11 @@ let tests = [
       module_elaboration(
         "Module binders inside a module",
         "{ let x0 = { module y0 = 1 }; let x1 = { type U = Bool }; module X2 = { module Y0 = true } }",
+      ),
+      module_elaboration(
+        ~show_ascriptions=false,
+        "Hiding casts keeps the type of a signature member",
+        "{ type T = { let y : Int } }",
       ),
       module_elaboration(
         "A module with only a type",
