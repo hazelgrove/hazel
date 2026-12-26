@@ -27,7 +27,8 @@ type t = list(entry);
    module. A new cache gives a cold build. */
 type cache;
 let create: unit => cache;
-/* Read names from the parser's memoized completion of these pieces. */
-let build: (cache, Segment.t) => t;
+/* When the source has no missing shards the caller may pass its
+   parsed terms. Open ends still go through the semantic reader. */
+let build: (~terms: TermMap.t=?, cache, Segment.t) => t;
 /* How many entries the cache has made, for locality tests. */
 let built: cache => int;

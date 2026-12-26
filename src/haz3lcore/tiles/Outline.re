@@ -119,16 +119,18 @@ type cached = {
   sort: Sort.t,
   kind: S.kind,
   show_result: bool,
-  pieces: Segment.t,
+  mutable pieces: Segment.t,
   block,
 };
 type cache = {
   items: Swept.t(Id.t, cached),
+  closed: Swept.t(Id.t, Piece.t),
   mutable count: int,
   mutable last: option((Segment.t, t)),
 };
 let create = () => {
   items: Swept.mk(),
+  closed: Swept.mk(),
   count: 0,
   last: None,
 };
@@ -151,20 +153,45 @@ let collect = f => {
   };
 };
 
-/* The editor and semantic reader share the parse of a complete program.
-   Use the semantic reader's exact pieces, even when an unfinished member
-   needs completing despite having all its delimiters. */
-let build = (cache, source: Segment.t): t =>
+/* A member with no value can have all its delimiters. Ask completion
+   about the entire module, including its member boundaries. At the Exp
+   root each such module or bare rule is within a single piece, so we
+   can keep the answer for each unchanged piece. */
+let closed = (cache, source) => {
+  Swept.next_pass(cache.closed);
+  List.for_all(source, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile({ id, _ }) =>
+      if (Option.exists(Swept.find_opt(cache.closed, id), ~f=phys_equal(p))) {
+        true;
+      } else if (CanonicalCompletion.has_open_end(~sort=Exp, [p])) {
+        false;
+      } else {
+        Swept.replace(cache.closed, id, p);
+        true;
+      }
+    | _ => true
+    }
+  );
+};
+
+let build = (~terms=?, cache, source: Segment.t): t =>
   switch (cache.last) {
   | Some((prev, rows)) when Segment.ptr_eq(prev, source) => rows
   | _ =>
     Swept.next_pass(cache.items);
-    let (parse, completion) =
-      MakeTerm.from_segment_for_sem(source, ~root=Exp);
-    let terms = parse.terms;
-    let program =
-      phys_equal(completion.completed, completion.source)
-        ? source : completion.completed;
+    let (terms, program) =
+      switch (terms) {
+      | Some(terms) when closed(cache, source) => (terms, source)
+      | _ =>
+        let (parse, completion) =
+          MakeTerm.from_segment_for_sem(source, ~root=Exp);
+        (
+          parse.terms,
+          phys_equal(completion.completed, completion.source)
+            ? source : completion.completed,
+        );
+      };
     let description = (p: Piece.t) =>
       switch (p) {
       | Tile(
@@ -234,7 +261,10 @@ let build = (cache, source: Segment.t): t =>
                     && Poly.equal(old.kind, sp.kind)
                     && Bool.equal(old.show_result, show_result)
                     && Segment.same_pieces(old.pieces, pieces) =>
-                old.block
+                /* Restoring the editor can give us an equal copy. Compare
+                   with the current objects on subsequent keys. */
+                old.pieces = pieces;
+                old.block;
               | _ =>
                 let block = item(lv, k, pieces, show_result);
                 Swept.replace(

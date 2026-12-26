@@ -101,10 +101,10 @@ let locality = () => {
 let typed = () => {
   let source =
     CorpusUtil.seg_of(
-      "let x = 1 in\nmodule M = {\n  let a = 2;\n  let b = 3\n} in\n33334",
+      "let x = 11114 in\nmodule M = {\n  let a = 2;\n  let b = 3\n} in\n33334",
     );
   let cache = create();
-  let step = (z, a) => {
+  let step = (~others, z, a) => {
     let before = built(cache);
     let previous =
       ItemSpans.top(~ends=Read, ~root=Exp, MakeTerm.semantic_source(z));
@@ -120,12 +120,12 @@ let typed = () => {
       };
     check(
       bool,
-      "typing at the end preserves earlier records",
+      "typing keeps the records of the other items",
       true,
       List.equal(
         same_record,
-        List.drop_last_exn(MakeTerm.semantic_source(z)),
-        List.drop_last_exn(seg),
+        others(MakeTerm.semantic_source(z)),
+        others(seg),
       ),
     );
     ignore(build(cache, seg));
@@ -156,13 +156,28 @@ let typed = () => {
     true,
     List.equal(phys_equal, rows, copied),
   );
-  ignore(
-    List.fold(
-      [Action.Insert("7"), Destruct(Local(Left, ByChar)), Insert("8")],
-      ~init=z,
-      ~f=step,
-    ),
+  let keys = [
+    Action.Insert("7"),
+    Destruct(Local(Left, ByChar)),
+    Insert("8"),
+  ];
+  ignore(List.fold(keys, ~init=z, ~f=step(~others=List.drop_last_exn)));
+  /* A click from the end walks over and reassembles the module. Without
+     sharing, every following key compares the entire module again. */
+  let z =
+    Test_RoundtripFuzz.apply(
+      Zipper.unzip(source),
+      Move(Point(Util.Point.mk(~row=0, ~col=10), None)),
+    );
+  let clicked = MakeTerm.semantic_source(z);
+  check(
+    bool,
+    "the next edit starts from the same module we already read",
+    true,
+    Segment.ptr_eq(List.tl_exn(source), List.tl_exn(clicked)),
   );
+  ignore(build(cache, clicked));
+  ignore(List.fold(keys, ~init=z, ~f=step(~others=List.tl_exn)));
 };
 
 /* On every edit, compare both the rows (including their piece ids) and
@@ -216,7 +231,10 @@ let kept =
           let zip = Test_RoundtripFuzz.apply(zip, action);
           let seg = MakeTerm.semantic_source(zip);
           check_spans(ItemSpans.top(~ends=Read, ~root=Exp, seg));
-          let kept = build(cache, seg);
+          let terms =
+            List.is_empty(Segment.global_missing_shards(seg))
+              ? Some(MakeTerm.go(seg).terms) : None;
+          let kept = build(~terms?, cache, seg);
           let cold = build(create(), seg);
           let paths = EntryPath.update(paths, kept);
           let fresh = EntryPath.update(EntryPath.empty, cold);
@@ -258,7 +276,7 @@ let unfinished = () => {
   let source =
     CorpusUtil.seg_of("module M = {\n  let a = 1;\n  let c = 3\n} in M.c");
   let cache = create();
-  let before = build(cache, source);
+  let before = build(~terms=MakeTerm.go(source).terms, cache, source);
   let a = List.nth_exn(flatten(before), 1);
   let z = Option.value_exn(Move.jump_to_tile(Zipper.unzip(source), a.id));
   let z =
@@ -278,7 +296,7 @@ let unfinished = () => {
     string,
     "c remains a sibling",
     "module M [let a, let b, let c], result",
-    show(build(cache, syntax.segment)),
+    show(build(~terms=syntax.terms, cache, syntax.segment)),
   );
   check(
     bool,
