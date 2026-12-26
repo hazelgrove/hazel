@@ -655,15 +655,15 @@ module Law = {
       ~slow_cases=cases([1, 2, 3, 4, 4, 8]),
       "equal exactly when the prints read back are",
       cases([1, 2, 3]),
-        case => {
-          let (a, b) = programs(case);
-          /* A program and its own print read back are such a pair too. */
-          Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b))
-          && Bool.equal(
-               Printed.equal.exp(a, read_back(a)),
-               same_read_back(a, read_back(a)),
-             );
-        },
+      case => {
+        let (a, b) = programs(case);
+        /* A program and its own print read back are such a pair too. */
+        Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b))
+        && Bool.equal(
+             Printed.equal.exp(a, read_back(a)),
+             same_read_back(a, read_back(a)),
+           );
+      },
     );
   };
 };

@@ -3677,15 +3677,19 @@ let operator_hole_operand_tests = {
         `Quick,
         () => {
           let n = 300;
-          let deep =
-            Fn.apply_n_times(~n, arrow(evar("a")), evar("x"));
+          let deep = Fn.apply_n_times(~n, arrow(evar("a")), evar("x"));
           ExpToSegment.holes_searched := 0;
           let _: Segment.t =
             ExpToSegment.exp_to_segment(
               ~settings=ExpToSegment.Settings.editable(~inline=true),
               deep,
             );
-          check(bool, "linear visits", true, ExpToSegment.holes_searched^ <= 2 * n);
+          check(
+            bool,
+            "linear visits",
+            true,
+            ExpToSegment.holes_searched^ <= 2 * n,
+          );
         },
       ),
       prints_with_hole_as(
@@ -4068,57 +4072,77 @@ let precedence_tests = {
     | Convex => []
     | Concave(_) => [sample(n.sort)]
     };
-  let test = ((family: Form.family, {label, mold, _}: Form.def)) => {
+  let test = ((family: Form.family, { label, mold, _ }: Form.def)) => {
     let (l, r) = mold.nibs;
-    let p = switch (l.shape, r.shape) {
-      | (Concave(p), _) | (_, Concave(p)) => p
+    let p =
+      switch (l.shape, r.shape) {
+      | (Concave(p), _)
+      | (_, Concave(p)) => p
       | _ => Precedence.max
-    };
-    let source = switch (family, mold.out) {
+      };
+    let source =
+      switch (family, mold.out) {
       | (UnaryMinus, Pat) => "-1"
       | (Ap, Pat) => "C(x)"
       | (ApEmpty, Pat) => "C()"
       | _ =>
-        let body = Util.Aba.mk(label, List.map(mold.in_, ~f=sample))
+        let body =
+          Util.Aba.mk(label, List.map(mold.in_, ~f=sample))
           |> Util.Aba.join(Fn.id, Fn.id);
-        String.concat(~sep=" ", operand(l) @ body @ operand(r))
-    };
+        String.concat(~sep=" ", operand(l) @ body @ operand(r));
+      };
     let parse = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
-    let actual = switch (mold.out) {
+    let actual =
+      switch (mold.out) {
       | Exp => ExpToSegment.external_precedence(Exp(parse(source)))
       | Pat =>
-        let body = Form.equal_family(family, TupleLabeled) ? "(" ++ source ++ ")" : source;
+        let body =
+          Form.equal_family(family, TupleLabeled)
+            ? "(" ++ source ++ ")" : source;
         switch (parse("let " ++ body ++ " = x in x").term) {
-        | Let({term: Parens(p), _}, _, _) when Form.equal_family(family, TupleLabeled) =>
+        | Let({ term: Parens(p), _ }, _, _)
+            when Form.equal_family(family, TupleLabeled) =>
           ExpToSegment.external_precedence(Pat(p))
         | Let(p, _, _) => ExpToSegment.external_precedence(Pat(p))
         | _ => fail(source)
-        }
+        };
       | Typ =>
         switch (parse("type t = " ++ source ++ " in x").term) {
         | TyAlias(_, t, _) => ExpToSegment.external_precedence_typ(t)
         | _ => fail(source)
         }
       | _ => assert(false)
-    };
+      };
     /* Sums and binders are grouped more defensively for Menhir.
        Negative patterns are literals. */
-    let expected = switch (family, mold.out) {
+    let expected =
+      switch (family, mold.out) {
       | (Plus | SumSingle, Typ) => Precedence.min
       | (Rec | Poly | TypAbs, Typ) => Precedence.let_
       | (UnaryMinus, Pat) => Precedence.max
       | _ => p
-    };
+      };
     check(int, source, expected, actual);
   };
-  ("ExpToSegment.Precedence", List.filter_map(Form.forms, ~f=((family, def: Form.def)) =>
-    switch (def.mold.out) {
-    | Exp | Pat | Typ =>
-      Some(test_case(Sort.show(def.mold.out) ++ " " ++ Form.show_family(family),
-        `Quick, () => test((family, def))))
-    | _ => None
-    }
-  ));
+  (
+    "ExpToSegment.Precedence",
+    List.filter_map(Form.forms, ~f=((family, def: Form.def)) =>
+      switch (def.mold.out) {
+      | Exp
+      | Pat
+      | Typ =>
+        Some(
+          test_case(
+            Sort.show(def.mold.out) ++ " " ++ Form.show_family(family),
+            `Quick,
+            () =>
+            test((family, def))
+          ),
+        )
+      | _ => None
+      }
+    ),
+  );
 };
 
 let all = [
