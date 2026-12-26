@@ -555,19 +555,44 @@ let subtract_prefix = (ctx: t, prefix_ctx: t): option(t) => {
   };
 };
 
+/* Entries added_bindings has stepped over looking for the old list, so a
+   test can hold its cost to the bindings added (Test_CtxIndex). */
+let added_bindings_steps = ref(0);
+
 let added_bindings = (ctx_after: t, ctx_before: t): t => {
-  /* Precondition: new_ctx is old_ctx plus some new bindings */
-  let new_count =
-    List.length(ctx_after.entries) - List.length(ctx_before.entries);
-  switch (ListUtil.split_n_opt(new_count, ctx_after.entries)) {
-  | Some((ctx, _)) => {
-      ...ctx_after,
-      entries: ctx,
-    }
-  | None => {
-      ...ctx_after,
-      entries: [],
-    }
+  /* Precondition: ctx_after is ctx_before plus some new bindings, in front.
+     extend conses onto the old entries, so ctx_after's entries usually end
+     in ctx_before's very list: walk to it, in time proportional to the
+     bindings added. Do not measure both contexts first: that walks every
+     binding in scope, builtins included, and CoCtx.mk comes here at every
+     let, so the statics would be quadratic in the number of definitions.
+     A context rebuilt rather than extended does not share the old list:
+     only then count both lengths and split off the difference. */
+  let rec front = (acc, entries) =>
+    if (phys_equal(entries, ctx_before.entries)) {
+      Some(List.rev(acc));
+    } else {
+      switch (entries) {
+      | [] => None
+      | [entry, ...rest] =>
+        incr(added_bindings_steps);
+        front([entry, ...acc], rest);
+      };
+    };
+  let entries =
+    switch (front([], ctx_after.entries)) {
+    | Some(entries) => entries
+    | None =>
+      let new_count =
+        List.length(ctx_after.entries) - List.length(ctx_before.entries);
+      switch (ListUtil.split_n_opt(new_count, ctx_after.entries)) {
+      | Some((entries, _)) => entries
+      | None => []
+      };
+    };
+  {
+    ...ctx_after,
+    entries,
   };
 };
 

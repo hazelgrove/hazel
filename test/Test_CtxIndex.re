@@ -167,6 +167,17 @@ let sample = ctxs => {
   List.filteri(ctxs, ~f=(i, _) => i mod step == 0);
 };
 
+/* Ctx.added_bindings: the bindings a pattern added in front of a context. */
+let var = (name): Ctx.entry =>
+  VarEntry({
+    name,
+    id: Id.mk(),
+    typ: Typ.fresh(Atom(Int)),
+    custom_statics: None,
+  });
+
+let names = (ctx: Ctx.t) => List.map(~f=entry_name, ctx.entries);
+
 let tests = (
   "Ctx.TailIndex",
   [
@@ -219,6 +230,96 @@ let tests = (
         |> sample
         |> List.map(~f=Ctx.filter_shadowed),
       )
+    ),
+    /* The new entries are found by walking to the old context's list,
+       which extend shares: the same entries, in order, in time
+       proportional to what was added. The walk's steps are counted and
+       must be the two added: walking every binding in scope, the builtins
+       below them included, fails this, and so does measuring both
+       contexts instead, which takes no steps. */
+    test_case(
+      "added_bindings: an extended ctx",
+      `Quick,
+      () => {
+        let before = Builtins.ctx_init(Some(Int));
+        let x = var("x")
+        and y = var("y");
+        let after = Ctx.extend(Ctx.extend(before, x), y);
+        let steps = Ctx.added_bindings_steps^;
+        let added = Ctx.added_bindings(after, before);
+        check(
+          int,
+          "two steps, for two added",
+          2,
+          Ctx.added_bindings_steps^ - steps,
+        );
+        check(int, "two added", 2, List.length(added.entries));
+        check(
+          bool,
+          "the very entries, newest first",
+          true,
+          switch (added.entries) {
+          | [a, b] => phys_equal(a, y) && phys_equal(b, x)
+          | _ => false
+          },
+        );
+        check(
+          int,
+          "nothing added",
+          0,
+          List.length(Ctx.added_bindings(before, before).entries),
+        );
+      },
+    ),
+    /* A context rebuilt rather than extended shares no list with the old
+       one: the added bindings are counted from the two lengths. */
+    test_case(
+      "added_bindings: a rebuilt ctx",
+      `Quick,
+      () => {
+        let before = Builtins.ctx_init(Some(Int));
+        let after = Ctx.extend(Ctx.extend(before, var("x")), var("y"));
+        let rebuilt: Ctx.t = {
+          ...after,
+          entries: List.map(~f=Fn.id, after.entries),
+        };
+        check(
+          list(string),
+          "the same names",
+          ["y", "x"],
+          names(Ctx.added_bindings(rebuilt, before)),
+        );
+      },
+    ),
+    /* Asked the wrong way round, the later context first, nothing is
+       added: the old list is not found, and the count is negative. */
+    test_case(
+      "added_bindings: the arguments swapped",
+      `Quick,
+      () => {
+        let before = Builtins.ctx_init(Some(Int));
+        let after = Ctx.extend(Ctx.extend(before, var("x")), var("y"));
+        check(
+          int,
+          "nothing",
+          0,
+          List.length(Ctx.added_bindings(before, after).entries),
+        );
+      },
+    ),
+    /* From the empty context, everything is new. */
+    test_case(
+      "added_bindings: from the empty ctx",
+      `Quick,
+      () => {
+        let after = Ctx.extend(Ctx.extend(Ctx.empty, var("x")), var("y"));
+        check(
+          list(string),
+          "both",
+          ["y", "x"],
+          names(Ctx.added_bindings(after, Ctx.empty)),
+        );
+      },
     ),
   ],
 );
