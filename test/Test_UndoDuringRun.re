@@ -944,8 +944,11 @@ let retained_walk = () => {
 let command_rows =
   QCheck.(
     triple(
-      int_bound(9),
-      list_size(Gen.int_range(1, 4), int_bound(17)),
+      int_bound(QuickAndSlow.is_quick_run ? 5 : 9),
+      list_size(
+        Gen.int_range(1, QuickAndSlow.is_quick_run ? 2 : 4),
+        int_bound(17),
+      ),
       int_bound(255),
     )
   );

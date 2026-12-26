@@ -11,7 +11,7 @@ type problems = {
 /* A defer retains only the last checked data, never the catch-up closure. */
 type t = {
   relations: option(CachedStatics.relations),
-  revision: int,
+  pending: bool,
   requested: int,
   info_map: Statics.Map.t,
   elaborated: Exp.t,
@@ -21,7 +21,7 @@ type t = {
 };
 let of_cache = (s: CachedStatics.t): t => {
   relations: s.relations,
-  revision: s.revision,
+  pending: CachedStatics.outdated(s),
   requested: s.requested,
   info_map: s.info_map,
   elaborated: s.elaborated,
@@ -32,7 +32,7 @@ let of_cache = (s: CachedStatics.t): t => {
   },
   touched: s.touched,
 };
-let pending = s => !Int.equal(s.revision, s.requested);
+let pending = s => s.pending;
 /* The current syntax, even when the previous check has the same id. */
 let checking = (~terms=Id.Map.empty, ~id=?, s) =>
   if (!pending(s)) {
@@ -67,7 +67,7 @@ let local = (~elaborated=empty.elaborated, info_map) => {
   elaborated,
 };
 let ask = (s, f) =>
-  pending(s) ? Pending(s.requested) : Current(s.revision, f(s));
+  pending(s) ? Pending(s.requested) : Current(s.requested, f(s));
 let completion = s => ask(s, s => s.completion);
 
 /* Only old ids can have marks. Compare the checked slices with the
