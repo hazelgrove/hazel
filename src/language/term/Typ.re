@@ -1312,16 +1312,7 @@ let member_index = {
       s,
       () => {
         let declared = Sig.members(ClosedSig.items(Sig.closed(s)));
-        let (types, values) =
-          List.fold_right(
-            declared,
-            ~init=(String.Map.empty, String.Map.empty),
-            ~f=(member: Sig.member, (types, values)) =>
-            switch (member) {
-            | Type(key, data) => (Map.set(types, ~key, ~data), values)
-            | Val(key, data) => (types, Map.set(values, ~key, ~data))
-            }
-          );
+        let (types, values) = Sig.index_members(declared);
         {
           declared,
           labels: Sig.value_names(declared),

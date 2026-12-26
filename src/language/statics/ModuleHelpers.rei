@@ -24,6 +24,7 @@ let exported_names: list(Mod.t) => Id.Map.t(exported);
    other name the body binds is spelled out. */
 let exported_type:
   (
+    ~lost_readonly: list(TyVar.t)=?,
     ~on_hidden: Typ.t => unit=?,
     ~inner: Ctx.t,
     ~outer: Ctx.t,

@@ -797,10 +797,25 @@ and uexp_to_info_map_core =
               Sig.members(Sig.items(wanted)),
               ~f=
                 fun
-                | Type(name, Visible(_))
-                    when Option.is_some(Sig.patterns(have, name)) =>
-                  Some(name)
-                | _ => None,
+                | Type(name, Visible(def))
+                    when Option.is_some(Sig.patterns(have, name)) => {
+                    /* A second view may use the original path. The failure
+                       of some other member does not make this an exposure. */
+                    let fits =
+                      Option.value_map(
+                        ModuleHelpers.path_of(ctx, program_term),
+                        ~default=Typ.is_unknown(Typ.strip_wrappers(def)),
+                        ~f=path =>
+                        Typ.is_consistent(
+                          ctx,
+                          def,
+                          Typ.project(path, [name]),
+                        )
+                      );
+                    fits ? None : Some(name);
+                  }
+                | Type(_)
+                | Val(_) => None,
             )
           );
         switch (view(ana), view(elab_syn_ty)) {
@@ -911,7 +926,14 @@ and uexp_to_info_map_core =
       let root = TyVar.written(root);
       switch (target) {
       | Some(term) =>
-        append_mark_any(m, term, [HiddenType(Escapes(name, root))])
+        /* A bare alias here is a readonly declaration lost to rebinding. */
+        let issue: Mark.hidden_error =
+          switch (Typ.term_of(path)) {
+          | Var(_) => ReboundReadonly(root)
+          /* All other escapes are paths owned by a module. */
+          | _ => Escapes(name, root)
+          };
+        append_mark_any(m, term, [HiddenType(issue)]);
       | None =>
         append_mark_any(m, Typ(path), [HiddenType(Dependent(name, root))])
       };
@@ -1768,10 +1790,19 @@ and uexp_to_info_map_core =
         | (Some(_), [e1, e2]) => MultiHole([Exp(e1), Exp(e2)]) |> rewrap
         | _ => nest_seqs(exp_elabs)
         };
+      let marks =
+        switch (uexp.annotation.lexeme, tms) {
+        | (Some("private"), _) => [Mark.HiddenType(MisplacedPrivate)]
+        | (Some("readonly"), _) => [Mark.HiddenType(MisplacedReadonly)]
+        /* A misplaced prefix is diagnosed on the word below. */
+        | (_, [Exp({ term: Var("private" | "readonly"), _ }), Exp(_)]) =>
+          []
+        | _ => [Mark.IsMulti]
+        };
       add(
         ~elab_term,
         ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
-        ~marks=[IsMulti],
+        ~marks,
         ~co_ctx=CoCtx.union(exp_co_ctxs),
         ~probe_targets=SubexpProbeTargets.union_all(exp_probe_targets),
         m,
@@ -2158,6 +2189,14 @@ and uexp_to_info_map_core =
         switch (Ctx.lookup_value(ctx, name)) {
         | Some(Variable({ typ, _ })) => (typ, [])
         /* A name written as a variable is no constructor's. */
+        | None when String.equal(name, "private") => (
+            SynTy.unknown_internal(),
+            [Mark.HiddenType(MisplacedPrivate)],
+          )
+        | None when String.equal(name, "readonly") => (
+            SynTy.unknown_internal(),
+            [Mark.HiddenType(MisplacedReadonly)],
+          )
         | Some(Constructor(_))
         | None => (SynTy.unknown_internal(), [Mark.Free(name)])
         };
@@ -4202,10 +4241,38 @@ and uexp_to_info_map_core =
       let expected_with = (~by=?, redefined) =>
         List.is_empty(redefined) && !(hides_types && Option.is_some(by))
           ? expected_as_declared : expected_of(~by?, redefined);
+      /* Only a type item can change the representations used by [by]
+         or the set of mismatches. Share the resulting signature among
+         the bindings up to the next type declaration. */
+      let value_expectations = ref(None);
+      let expected_values = (~ctx, ~siblings, redefined) =>
+        switch (value_expectations^) {
+        | Some(values) => values
+        | None =>
+          let (_, values) =
+            Sig.index_members(
+              expected_with(
+                ~by=
+                  (label, _) =>
+                    List.find_map(siblings, ~f=((name, root)) =>
+                      switch (root) {
+                      | Grammar.TypeRoot(x) when String.equal(label, x) =>
+                        Ctx.lookup_alias(ctx, name)
+                      /* Value roots and other labels cannot supply this type. */
+                      | _ => None
+                      }
+                    ),
+                redefined,
+              ),
+            );
+          value_expectations := Some(values);
+          values;
+        };
       /* What each item exports: the names it binds, values and a type, that no
          later item rebinds. */
       let exports = ModuleHelpers.exported_names(items);
       let private_names = ref([]);
+      let lost_readonly = ref([]);
       let exported_by = (item: Mod.t): ModuleHelpers.exported =>
         Id.Map.find(exports, Mod.rep_id(item))
         |> Option.value(~default=ModuleHelpers.exports_nothing);
@@ -4223,6 +4290,7 @@ and uexp_to_info_map_core =
             }
           );
         ModuleHelpers.exported_type(
+          ~lost_readonly=lost_readonly^,
           ~on_hidden?,
           ~inner,
           ~outer=ctx,
@@ -4296,35 +4364,16 @@ and uexp_to_info_map_core =
           List.filter(labels, ~f=((_, label)) =>
             List.mem(exported_by(item).values, label, ~equal=String.equal)
           );
+        let values = expected_values(~ctx, ~siblings, redefined);
         let expected =
-          List.concat_map(
-            ~f=
-              (m: Sig.member) =>
-                switch (m) {
-                /* A later type definition is unavailable here. Check the
-                   member against it when the whole module is sealed. */
-                | Val(_, ty)
-                    when hides_types && Option.is_some(unowned_member(ty)) =>
-                  []
-                | Val(l, ty) =>
-                  List.filter_map(exported, ~f=((x, label)) =>
-                    String.equal(l, label) ? Some(Sig.Val(x, ty)) : None
-                  )
-                | Type(_) => [m]
-                },
-            expected_with(
-              ~by=
-                (label, _) =>
-                  List.find_map(siblings, ~f=((name, root)) =>
-                    switch (root) {
-                    | Grammar.TypeRoot(x) when String.equal(label, x) =>
-                      Ctx.lookup_alias(ctx, name)
-                    /* Value roots and other labels cannot supply this type. */
-                    | _ => None
-                    }
-                  ),
-              redefined,
-            ),
+          List.filter_map(exported, ~f=((x, label)) =>
+            switch (Core.Map.find(values, label)) {
+            /* Check dependencies on later declarations at sealing time. */
+            | Some(ty) when hides_types && Option.is_some(unowned_member(ty)) =>
+              None
+            | Some(ty) => Some(Sig.Val(x, ty))
+            | None => None
+            }
           );
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
         let expectation = ModuleHelpers.expected_pat_type(~ctx, expected, p);
@@ -4573,8 +4622,9 @@ and uexp_to_info_map_core =
                     when
                       exported
                       && Option.exists(ana_items, ~f=xs =>
-                           Option.is_some(
-                             Sig.find_type_def(Sig.members(xs), label),
+                           Option.exists(
+                             Sig.find_type_def(Sig.members(xs), label), ~f=ty =>
+                             !Typ.is_unknown(Typ.strip_wrappers(ty))
                            )
                          ) => (
                     false,
@@ -4584,7 +4634,11 @@ and uexp_to_info_map_core =
                       [HiddenType(ExposedReadonly(label))],
                     ),
                   )
-                | Readonly => (Option.is_none(ana_items), m)
+                | Readonly =>
+                  if (!exported) {
+                    lost_readonly := [decl.name, ...lost_readonly^];
+                  };
+                  (Option.is_none(ana_items), m);
                 | Plain => (false, m)
                 };
               /* The last declaration of the name is the member the signature
@@ -4628,6 +4682,7 @@ and uexp_to_info_map_core =
               let mismatched =
                 Option.is_some(differs_from(expected_as_declared))
                   ? [label] : marked;
+              value_expectations := None;
               let (c, m) =
                 go_rest(
                   ~redefined=marked @ redefined,

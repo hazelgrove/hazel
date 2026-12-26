@@ -735,6 +735,14 @@ let module_abbreviation_tests = [
       let modules = [
         digits,
         [
+          Language.Mod.fresh(
+            ModLet(Private, Pat.var("helper"), Exp.int(1)),
+          ),
+          Language.Mod.fresh(
+            ModType(Readonly, TPat.var("Tree"), Typ.int()),
+          ),
+        ],
+        [
           member("alpha", Exp.int(1)),
           member("beta", Exp.int(2)),
           member("gamma", Exp.int(3)),

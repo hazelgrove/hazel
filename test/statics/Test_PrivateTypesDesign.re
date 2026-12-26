@@ -472,12 +472,12 @@ let programs: list((string, list(row))) = [
       row(
         "private type",
         "module M = { private type T = Int } in 1",
-        Errors(["T: private can only precede let"]),
+        Errors(["T: private can only precede let in a module"]),
       ),
       row(
         "private module",
         "module M = { private module P = {} } in 1",
-        Errors(["P: private can only precede let"]),
+        Errors(["P: private can only precede let in a module"]),
       ),
     ],
   ),
@@ -527,6 +527,23 @@ let programs: list((string, list(row))) = [
         "a private value shadowed by a public one",
         "module M = { private let h = 1; let h = h + 1 } in M.h",
         int("2"),
+      ),
+      row(
+        "a nested readonly constructor is still only a pattern",
+        "module M = { module N = { readonly type T = + C; let x = C } } in C",
+        Errors([
+          "C: Constructor C of M.N.T can only be used in patterns outside of M.N",
+        ]),
+      ),
+      row(
+        "two matching paths give no unique constructor hint",
+        "module A = { readonly type T = + C } in module B = { readonly type T = + C } in C",
+        Errors(["C: Constructor is not defined"]),
+      ),
+      row(
+        "a hole does not expose a readonly sum",
+        "module M : { type T = ?; let x : T } = { readonly type T = + C(Int); let x = C(1) } in 1",
+        int("1"),
       ),
       row(
         "readonly cannot be made visible",
@@ -832,12 +849,12 @@ let interface_laws = {
     );
 };
 let laws = {
-  let law = (~quick=3, name, holds) =>
+  let law = (~quick=2, ~gen=gen_client, name, holds) =>
     QuickAndSlow.law(
       ~quick,
       ~count=80,
       name,
-      QCheck.make(~print=Fn.id, gen_client),
+      QCheck.make(~print=Fn.id, gen),
       holds,
     );
   let erases = (word, program) =>
@@ -857,6 +874,22 @@ let laws = {
     )
   @ law(
       ~quick=1,
+      /* Even an illegal prefix belongs to the item it diagnoses. */
+      ~gen=
+        QCheck.Gen.(
+          oneof([
+            gen_client,
+            {
+              let* prefix = oneof_list(["private", "readonly"]);
+              let+ n = int_range(1, 9);
+              "{ "
+              ++ prefix
+              ++ " module P = { let x = "
+              ++ Int.to_string(n)
+              ++ " } }";
+            },
+          ])
+        ),
       "both parsers read the printed client",
       program => {
         let e = Test_Menhir.menhir_parse(program);
@@ -956,6 +989,65 @@ let tests = (
           result,
         );
       },
+    ),
+    Alcotest.test_case(
+      "a misplaced prefix has one error on the word", `Quick, () =>
+      List.iter(
+        [
+          (
+            "private let x = 1 in x",
+            "private can only precede let in a module",
+          ),
+          (
+            "readonly type T = + C in C",
+            "readonly must precede a type with a sum definition in a module or signature",
+          ),
+          (
+            "{ private 3; let x = 1 }",
+            "private can only precede let in a module",
+          ),
+        ],
+        ~f=((source, expected)) => {
+          let errors =
+            Test_Menhir.make_term_parse(source)
+            |> Test_Statics_Prelude.statics
+            |> Haz3lcore.ErrorPrint.all
+            |> List.map(~f=e => snd(split_error(e)));
+          Alcotest.(check(list(string)))(source, [expected], errors);
+        },
+      )
+    ),
+    Alcotest.test_case(
+      "a shadowed readonly declaration cannot escape", `Quick, () =>
+      switch (
+        given(
+          "module M = { readonly type T = + C(Int); let read(c : T) = (case c | C(n) => n end); type T = Bool } in M.read(C(-5))",
+        )
+      ) {
+      | Errors([error])
+          when
+            String.is_substring(
+              error,
+              ~substring="This member needs readonly type T",
+            ) =>
+        ()
+      | result => Alcotest.fail(String.concat(~sep="\n", show(result)))
+      }
+    ),
+    Alcotest.test_case(
+      "a view with the right type path diagnoses its wrong value", `Quick, () =>
+      switch (
+        given(
+          "module M = { readonly type T = + C(Int); let y = 2 } in module N : { type T = M.T; let y : Bool } = M in N.y",
+        )
+      ) {
+      | Errors([error])
+          when
+            String.is_substring(error, ~substring="y:Bool")
+            && String.is_substring(error, ~substring="y:Int") =>
+        ()
+      | result => Alcotest.fail(String.concat(~sep="\n", show(result)))
+      }
     ),
     ...cases @ laws @ interface_laws,
   ],

@@ -19,6 +19,20 @@ let flat_ellipses_term = () => IdTagged.fresh(Var(flat_ellipses): Exp.term);
 let flat_ellipses_term_pat = (): TermBase.pat_t =>
   IdTagged.fresh(Var(flat_ellipses): Pat.term);
 let available = ref(0);
+let charge_prefix = (q: Grammar.modifier, minimum) => {
+  let width =
+    switch (q) {
+    | Plain => 0
+    | Private => String.length("private ")
+    | Readonly => String.length("readonly ")
+    };
+  if (available^ < width + minimum) {
+    false;
+  } else {
+    available := available^ - width;
+    true;
+  };
+};
 
 module AbbrevBudget = {
   /* Display columns, matching the rest of the budget accounting. */
@@ -1342,7 +1356,7 @@ and abbreviate_mod_item = (item: Mod.t): Mod.t => {
         MultiHole(List.map(~f=abbreviate_any, things));
       };
     | ModLet(q, p, e) =>
-      if (available^ < 9) {
+      if (!charge_prefix(q, 9)) {
         elide();
       } else {
         let (p', e') =
@@ -1356,7 +1370,7 @@ and abbreviate_mod_item = (item: Mod.t): Mod.t => {
       }).
         term
     | ModType(q, tp, t) =>
-      if (available^ < 10) {
+      if (!charge_prefix(q, 10)) {
         elide();
       } else {
         /* "type " " = ", and a column for the type */
@@ -1367,7 +1381,7 @@ and abbreviate_mod_item = (item: Mod.t): Mod.t => {
       }
     | ModExp(e) => ModExp(abbreviate_exp(e))
     | ModuleMod(q, mp, e) =>
-      if (available^ < 12) {
+      if (!charge_prefix(q, 12)) {
         elide();
       } else {
         let (mp', e') =
@@ -1402,7 +1416,7 @@ and abbreviate_sig_item = (item: Sig.t): Sig.t => {
       EmptyHole;
     | MultiHole(things) => MultiHole(List.map(~f=abbreviate_any, things))
     | SigLet(q, p) =>
-      if (available^ <= 4) {
+      if (!charge_prefix(q, 5)) {
         available := available^ - ellipsis_cost;
         Invalid(flat_ellipses);
       } else {
@@ -1410,10 +1424,15 @@ and abbreviate_sig_item = (item: Sig.t): Sig.t => {
         SigLet(q, abbreviate_pat(p));
       }
     | SigType(q, tp, None) =>
-      available := available^ - 5;
-      SigType(q, abbreviate_tpat(tp), None);
+      if (!charge_prefix(q, 6)) {
+        available := available^ - ellipsis_cost;
+        Invalid(flat_ellipses);
+      } else {
+        available := available^ - 5;
+        SigType(q, abbreviate_tpat(tp), None);
+      }
     | SigType(q, tp, Some(t)) =>
-      if (available^ < 10) {
+      if (!charge_prefix(q, 10)) {
         available := available^ - ellipsis_cost;
         Invalid(flat_ellipses);
       } else {
@@ -1425,7 +1444,7 @@ and abbreviate_sig_item = (item: Sig.t): Sig.t => {
       }
     | SigModule(q, mp) =>
       /* "module " <mp> */
-      if (available^ < 8) {
+      if (!charge_prefix(q, 8)) {
         available := available^ - ellipsis_cost;
         Invalid(flat_ellipses);
       } else {

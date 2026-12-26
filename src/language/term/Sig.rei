@@ -35,6 +35,8 @@ type reading =
 let read_item: t => reading;
 let member_of_item: t => option(member);
 let members: list(t) => list(member);
+let index_members:
+  list(member) => (String.Map.t(exposure), String.Map.t(TermBase.Typ.t));
 /* A hole item could declare any member. */
 let is_hole: t => bool;
 let has_hole_item: list(t) => bool;

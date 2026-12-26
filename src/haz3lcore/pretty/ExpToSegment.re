@@ -1443,7 +1443,7 @@ and parenthesize_mod =
   /* Not `definition`: a fresh Parens would split the item from the
      expression it shares ids with. */
   | ModExp(e) => ModExp(parenthesize(e)) |> rewrap
-  | ModuleMod(_, mp, e) => ModuleMod(Plain, mp, definition(e)) |> rewrap
+  | ModuleMod(q, mp, e) => ModuleMod(q, mp, definition(e)) |> rewrap
   | ModVal(x, e) => ModVal(x, definition(e)) |> rewrap
   };
 }

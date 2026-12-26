@@ -126,6 +126,7 @@ let exported_names = (items: list(Mod.t)): Id.Map.t(exported) =>
 
 let exported_type =
     (
+      ~lost_readonly=[],
       ~on_hidden=?,
       ~inner: Ctx.t,
       ~outer: Ctx.t,
@@ -153,7 +154,13 @@ let exported_type =
       );
     switch (local) {
     /* An alias is defined by older ones, so this ends. */
-    | Some((x, def)) => spell_out(Typ.subst(def, Var(x) |> TPat.fresh, ty))
+    | Some((x, def)) =>
+      /* Expanding an earlier readonly sum would publish its constructors.
+         Report the dependency before recovering as for an ordinary alias. */
+      if (List.mem(lost_readonly, x, ~equal=TyVar.equal)) {
+        Option.iter(on_hidden, ~f=report => report(Typ.temp(Var(x))));
+      };
+      spell_out(Typ.subst(def, Var(x) |> TPat.fresh, ty));
     | None => ty
     };
   };
