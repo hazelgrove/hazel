@@ -1757,6 +1757,29 @@ let reads = kept => {
   true;
 };
 
+let item_tests = [
+  test_case(
+    "every item left out of a signature or module has the same mark",
+    `Quick,
+    () => {
+      let mark = (name, src) => {
+        let term = parse(src);
+        for (budget in 1 to display_width(render_exp(term))) {
+          let shown = abbreviate_term_and_render(~available=budget, term);
+          check(bool, name ++ ": " ++ shown, false, String.mem(shown, '?'));
+        };
+      };
+      mark("module", "{let x = 1; let y = 2; let z = 3}");
+      let shown =
+        abbreviate_and_render(
+          ~available=20,
+          "f@<{let x : Int; let y : String}>(1)",
+        );
+      check(string, "signature", "f @< { …; …} > (1)", shown);
+    },
+  ),
+];
+
 let annotation_tests = [
   test_case(
     "a signature in a value keeps its types, cut or whole",
@@ -1817,6 +1840,7 @@ let tests = (
   @ count_annotation_tests
   @ unit_cost_atom_tests
   @ module_abbreviation_tests
+  @ item_tests
   @ annotation_tests
   @ laws,
 );
