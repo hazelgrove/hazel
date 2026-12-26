@@ -402,6 +402,11 @@ let assoc_update = (key, f, assoc) => {
   go(assoc);
 };
 
+let map_keep = (f, xs) => {
+  let ys = List.map(~f, xs);
+  List.for_all2_exn(ys, xs, ~f=phys_equal) ? xs : ys;
+};
+
 let max = (cmp: ('a, 'a) => Direction.t, xs: list('a)): option('a) => {
   switch (xs) {
   | [] => None
