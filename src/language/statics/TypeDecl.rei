@@ -28,6 +28,10 @@ let resolve: (Ctx.t, TPat.t, Typ.t) => option(t);
    own meaning. */
 let bind: (~kind: Ctx.kind=?, Ctx.t, t) => Ctx.t;
 
+/* [ctx] extended with what the declaration's own definition may mention:
+   the alias, abstract unless it is recursive, and the parameters. */
+let bind_in_def: (Ctx.t, t) => Ctx.t;
+
 /* [ctx], where the alias is bound, extended with the constructors the
    declaration brings into scope: those of the sum its definition leads to
    through names, projections, parentheses and `rec` only. A type application
@@ -38,5 +42,6 @@ let bind: (~kind: Ctx.kind=?, Ctx.t, t) => Ctx.t;
    give it. */
 let bind_constructors: (Ctx.t, t) => Ctx.t;
 
-/* [ctx] extended with the parameters of a declaration, each abstract. */
-let bind_params: (Ctx.t, list(TPat.t)) => Ctx.t;
+/* [ctx] extended with the type member a signature's item declares, if any:
+   it is in scope in the items after it. */
+let bind_sig_item: (Ctx.t, Sig.t) => Ctx.t;
