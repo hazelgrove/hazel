@@ -241,7 +241,16 @@ let item_programs = (~root): array(string) => {
       Array.of_list(
         List.map(EditorWork.definitions, ~f=shape =>
           EditorWork.definition(shape, 3)
-        ),
+        )
+        /* What the regular shapes leave out: a projector in a row or for
+           one, patterns that take over ids, an operator before the list,
+           and a chain with an unfinished definition. */
+        @ [
+          "let xs = [\n  (x=1, y=^^slider(5)),\n  ^^fold((1, 2)),\n  (3, (4, 5))\n] in xs",
+          "let f = fun x -> case x\n| -1 => 1\n| (a=y, b=2) => y\n| [1, z] => z\nend in f",
+          "let xs = 1 :: [\n(1, 2),\n(3, 4)\n] in xs",
+          "let f = fun x ->\n  let a = 1 in\n  let b = in\n  let c = (3 in\n  [a,\n b] in f",
+        ],
       ),
     );
   } else {
