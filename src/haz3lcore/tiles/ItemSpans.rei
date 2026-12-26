@@ -102,6 +102,9 @@ type site =
 let brace_of: (array(Piece.t), site) => option((int, Tile.t));
 /* the span's definition body, if it is a definition */
 let site_of: (level, int) => option(site);
+/* A missing operator inside one definition. Read uses the same
+   grouping as the whole and incremental parsers. */
+let grouped_body: (array(Piece.t), Skel.t) => option(Skel.t);
 /* the ids of a member level's separators */
 let separators: Segment.t => list(Util.Id.t);
 /* levels built, cumulative: observability for tests */

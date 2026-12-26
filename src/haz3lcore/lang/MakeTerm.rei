@@ -4,6 +4,7 @@ type head =
   | ProjWrap
   | Sec;
 let head: Piece.t => head;
+let hosts_expression: (~host: Language.Sort.t, Segment.t) => bool;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type tile = (Language.Id.t, (head, list(Language.Any.t)));
 [@deriving (show({ with_path: false }), sexp, yojson)]

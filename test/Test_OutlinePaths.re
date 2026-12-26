@@ -205,6 +205,11 @@ let at_members = () => {
   let expect = (text, rows) =>
     check(string, text, rows, show(of_text(~root=Mod, text)));
   expect("let x = 1; type T = Int", "let x, type T");
+  expect("let x = 1 2; let y = x", "let x, let y");
+  expect(
+    "let x = 1\ntest x == 1 end; let y = x",
+    "let x, test x == 1, let y",
+  );
   expect(
     "module M = {let a = 1; let b = 2}; M.a",
     "module M [let a, let b], result",

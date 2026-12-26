@@ -2,8 +2,8 @@ open Util;
 
 /* What a correct print keeps of a term: two terms print and read back alike
    when these are the same. What it loses is dropped (parentheses that group, projectors,
-   dynamic errors, closures, a function's name, the backticks of a label, a constructor's type), and what
-   prints alike is written one way. Parentheses that group need no trace of
+   dynamic errors, closures, a function's name, the backticks of a label, a constructor's type, the
+   element type of a list), and what prints alike is written one way. Parentheses that group need no trace of
    their own, as the term's shape has the grouping. The type variables are
    named apart first, as the printer does it, so every name below is the one
    that prints.
@@ -13,7 +13,7 @@ open Util;
 
    Some forms that only elaboration or evaluation makes stay different from
    the form they read back as: the literal `Int(-1)` from the negation of 1,
-   the negation of a float x from `0.0 -. x`, and a constructor held as a
+   the negation of a float x from `-0.0 -. x`, and a constructor held as a
    variable from the constructor. A parser that mixes up two such forms must
    not go unnoticed, so a caller with elaborated or evaluated terms rewrites
    these first. */
@@ -142,6 +142,12 @@ let form = (any: Any.t): Any.t => {
     | TypFun(tp, body, _) => continue(rewrap(TypFun(tp, body, None)))
     | FixF(p, body, _) => continue(rewrap(FixF(p, body, None)))
     | Constructor(c, _) => rewrap(Constructor(c, None))
+    /* All three list forms carry their element type after elaboration.
+       Only a separate ascription can say it in the text. */
+    | ListLit((xs, _)) => continue(rewrap(ListLit((xs, Typ.unsettled))))
+    | Cons(x, xs, _) => continue(rewrap(Cons(x, xs, Typ.unsettled)))
+    | ListConcat(xs, ys, _) =>
+      continue(rewrap(ListConcat(xs, ys, Typ.unsettled)))
     | BuiltinFun(f) => rewrap(Var(f))
     | Deferral(_) => rewrap(Deferral(OutsideAp))
     | Atom(a) => rewrap(Atom(atom(a)))
@@ -161,7 +167,6 @@ let form = (any: Any.t): Any.t => {
     | Invalid(_)
     | Undefined
     | DrvQuote(_)
-    | ListLit(_)
     | Tuple(_)
     | LabelLit(_)
     | Dot(_)
@@ -181,8 +186,6 @@ let form = (any: Any.t): Any.t => {
     | Test(_)
     | HintedTest(_)
     | Filter(Filter(_), _)
-    | Cons(_)
-    | ListConcat(_)
     | Match(_)
     | TupleExtension(_)
     | Asc(_)

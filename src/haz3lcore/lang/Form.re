@@ -847,6 +847,13 @@ let is_compound = (label: FormLabel.t, sort: Sort.t): bool =>
  * Mod or Sig sorted (`let =`, `type =`, `module =`, a sig's `let` and
  * `module`). Only the compound rows: a one-token label (a sig's `let`)
  * also spells that token's atomic molds, a variable's. */
+let is_hole_label = (t: string) =>
+  String.equal(t, " ")
+  || Token.is_explicit_hole(t)
+  || Token.is_implicit_hole_marker(t)
+  || Token.is_concave_hole_marker(t)
+  || Token.is_llm_hole(t);
+
 let is_member_label = (label: FormLabel.t): bool =>
   switch (compound_defs(label)) {
   | [] => false

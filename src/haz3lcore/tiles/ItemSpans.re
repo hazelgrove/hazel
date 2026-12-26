@@ -506,6 +506,72 @@ let opens_chain = (arr: array(Piece.t), c0: int, c1: int): bool => {
 
 /* ---- levels ---- */
 
+/* A gap between lines can start another member, even an expression
+   like a test. The grout can be on either side of the line break. */
+let inline_gap = (pieces, i) => {
+  let rec line = (j, d) =>
+    j < 0
+    || j >= Array.length(pieces)
+    || !Piece.is_secondary(pieces[j])
+    || !Piece.is_linebreak(pieces[j])
+    && line(j + d, d);
+  Piece.is_grout(pieces[i]) && line(i - 1, -1) && line(i + 1, 1);
+};
+
+/* Skel gives grout in a module the precedence of a missing semicolon.
+   When the pieces after a definition still have the sort of its body,
+   the missing operator belongs inside the body instead. Group it there
+   before recording term ranges. A stray hole or invalid token, and a
+   following declaration, still start separate items. */
+let grouped_body = (pieces: array(Piece.t), skel: Skel.t): option(Skel.t) =>
+  switch (skel) {
+  | Bin(Pre(header, body), (ops, middle) as join, last)
+      when List.for_all(ops, ~f=i => inline_gap(pieces, i)) =>
+    let first = pieces[Aba.first_a(header)];
+    let (_, sort) = Piece.nib_sorts(first);
+    let in_body = part =>
+      switch (pieces[Aba.first_a(Skel.root(part))]) {
+      | Tile({ form: Tok(t), _ }) when Form.is_hole_label(t) => false
+      | piece => Sort.equal(fst(Piece.sort(piece)), sort)
+      };
+    if (Sort.equal(fst(Piece.sort(first)), Mod)
+        && in_body(last)
+        && List.for_all(middle, ~f=in_body)) {
+      Some(Pre(header, Bin(body, join, last)));
+    } else {
+      None;
+    };
+  /* Only a definition followed by grout can lose part of its body. */
+  | _ => None
+  };
+
+/* A written item normally needs only the cut rule. If its first
+   cut could instead be an operator missing from the body, check that
+   one item's binding, without its terminating semicolon. */
+let read_part = (arr, (from, until)) => {
+  let rows = raw_spans(~sort=Mod, ~grout=true, ~from, ~until, arr);
+  switch (rows) {
+  | [{ r_kind: Def, r_semi: Some(gap), _ } as first, _, ..._]
+      when inline_gap(arr, gap) =>
+    let last = List.last_exn(rows);
+    let stop = Option.value(last.r_semi, ~default=until);
+    let ps = Array.sub(arr, ~pos=from, ~len=stop - from);
+    switch (Segment.skel(~sort=Mod, Array.to_list(ps))) {
+    | sk when Option.is_some(grouped_body(ps, sk)) => [
+        {
+          ...last,
+          r_start: first.r_start,
+          r_head: first.r_head,
+          r_kind: Def,
+        },
+      ]
+    | _ => rows
+    | exception Skel.Nonconvex_segment => rows
+    };
+  | _ => rows
+  };
+};
+
 /* a Read member level's raws: each Written item cut where completion
    ends an unfinished member (its units), then at the separators the
    parser sees, including missing semicolons. Also report whether a
@@ -555,15 +621,7 @@ let read_raws =
       },
     )
     |> List.concat;
-  (
-    List.concat_map(
-      ~f=
-        ((from, until)) =>
-          raw_spans(~sort=Mod, ~grout=true, ~from, ~until, arr),
-      parts,
-    ),
-    cut^,
-  );
+  (List.concat_map(parts, ~f=read_part(arr)), cut^);
 };
 
 /* the member separators of a member level's run: its `;`s and missing

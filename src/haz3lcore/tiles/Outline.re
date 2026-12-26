@@ -121,18 +121,7 @@ let title = (terms: TermMap.t, tile: Tile.t): option(heading) => {
     Option.map(exp_title(e), ~f=((kind, label)) =>
       (kind, label, Some(Cls.Exp(Exp.cls_of_term(e.term))))
     );
-  switch (Id.Map.find(terms, tile.id)) {
-  | Some(Exp(e)) => exp(e)
-  /* MakeTerm.hosted_exp preserves an expression stranded in a pattern,
-     type or signature. The outer hole has the same tile id. */
-  | Some(
-      Pat({ term: MultiHole([Exp(e)]), _ }) |
-      Typ({ term: Unknown(Hole(MultiHole([Exp(e)]))), _ }) |
-      Sig({ term: MultiHole([Exp(e)]), _ }),
-    )
-      when Id.equal(Exp.rep_id(e), tile.id) =>
-    exp(e)
-  | Some(Mod(m)) =>
+  let of_member = (m: Mod.t) => {
     let member = title =>
       Option.map(title, ~f=((kind, label)) =>
         (kind, label, Some(Cls.Mod(Mod.cls_of_term(m.term))))
@@ -148,6 +137,26 @@ let title = (terms: TermMap.t, tile: Tile.t): option(heading) => {
     | ModRenamed(_)
     | ModVal(_) => None
     };
+  };
+  switch (Id.Map.find(terms, tile.id)) {
+  | Some(Mod(m)) => of_member(m)
+  /* A misplaced opener can put a member inside an expression hole.
+     The definition still owns its head tile. */
+  | Some(Exp({ term: MultiHole([Mod(m)]), _ }))
+      when Id.equal(Mod.rep_id(m), tile.id) =>
+    of_member(m)
+  | Some(Exp(e)) => exp(e)
+  /* MakeTerm.hosted_exp preserves an expression stranded in a pattern,
+     type or signature. The outer hole has the same tile id. */
+  | Some(
+      Pat({ term: MultiHole([Exp(e)]), _ }) |
+      TPat({ term: MultiHole([Exp(e)]), _ }) |
+      MPat({ term: MultiHole([Exp(e)]), _ }) |
+      Typ({ term: Unknown(Hole(MultiHole([Exp(e)]))), _ }) |
+      Sig({ term: MultiHole([Exp(e)]), _ }),
+    )
+      when Id.equal(Exp.rep_id(e), tile.id) =>
+    exp(e)
   | Some(
       Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) | Label(_) |
       Any(_),

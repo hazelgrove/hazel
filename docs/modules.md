@@ -211,3 +211,14 @@ module runs in the `Module` case of `Transition.re`, and is cast by `seal` in
 What a type is called where it is shown is `Naming.called_here`. Which module a
 variable is a second name for is noted by `ModuleNames.note` (`Ctx.var_entry`'s
 `stands_for`), and `Typ.canonical_path` reads a path through it.
+
+A gap in a signature has precedence `mod_seq` (47). In a module it has
+precedence `mod_gap` (46), so a written semicolon still ends a broken
+definition. In `{let x=1 2}`, both operands belong to the body of `x`.
+`ItemSpans.grouped_body` keeps them together for parsing, layout and the outline.
+
+In `{let x=10 let y=3}`, the second `let` can open as an expression awaiting
+`in`. At a gap on the same line, `CanonicalCompletion` looks up that opener
+among the module forms. Both definitions survive and the missing semicolon
+stays marked. On a new line, `MemberLines` decides by indentation whether
+the line continues the previous member.

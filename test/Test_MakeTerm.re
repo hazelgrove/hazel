@@ -195,7 +195,7 @@ let tests =
       test_case("Integer Literal", `Quick, () => exp_check(int(0), "0")),
       /* Text over 100 characters is parsed in pieces split at whitespace; a
          split must not separate a type's `...` from its operand. */
-      test_case("A long ascription parses as a short one does", `Quick, () =>
+      test_case("A long ascription parses as a short one does", `Slow, () =>
         List.iter(
           ~f=
             n => {
@@ -1085,7 +1085,7 @@ x",
           check(
             Alcotest.(list(string)),
             "item forms",
-            ["ModLet", "ModExp"],
+            ["ModLet", "ModLet"],
             List.map(~f=mod_form, items),
           )
         | _ => Alcotest.fail("expected a module")

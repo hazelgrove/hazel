@@ -16,6 +16,7 @@ type tyvar = {
 type typ =
   | Int
   | Bool
+  | Float
   | Var(tyvar)
   | List(typ)
   | Pair(typ, typ)
@@ -36,7 +37,7 @@ type scope = {
   values: list((string, typ)),
 };
 
-let program = (~fuel, random): string => {
+let program = (~fuel, ~recursive_calls, random): string => {
   let below = n => QCheck.Gen.int_bound(n - 1, random);
   let pick = xs => List.nth_exn(xs, below(List.length(xs)));
   let count = ref(0);
@@ -83,6 +84,7 @@ let program = (~fuel, random): string => {
       switch (ty) {
       | Int => Some("Int")
       | Bool => Some("Bool")
+      | Float => Some("Float")
       | Var(v) =>
         List.exists(visible, ~f=t => Poly.equal(t, Binder(v)))
           ? Some(v.name) : None
@@ -153,8 +155,19 @@ let program = (~fuel, random): string => {
       switch (ty) {
       | Int => Int.to_string(below(10))
       | Bool => pick(["true", "false"])
+      /* A minus the reader can recognize by its operand, and one whose
+         operand only statics knows is a float. */
+      | Float =>
+        let f = Int.to_string(below(10)) ++ ".0";
+        pick(["-" ++ f, "-(" ++ f ++ " : Float)"]);
       | Var(_) => pick(held)
-      | List(ty) => below(4) == 0 ? "[]" : "[" ++ small(scope, ty) ++ "]"
+      | List(ty) =>
+        switch (below(4)) {
+        | 0 => "[]"
+        | 1 => "(" ++ small(scope, ty) ++ " :: [])"
+        | 2 => "([" ++ small(scope, ty) ++ "] @ [])"
+        | _ => "[" ++ small(scope, ty) ++ "]"
+        }
       | Pair(t1, t2) =>
         "(" ++ small(scope, t1) ++ ", " ++ small(scope, t2) ++ ")"
       | Option(ty) =>
@@ -210,7 +223,7 @@ let program = (~fuel, random): string => {
         inside(with_value(scope, x, ty_x), ty),
       );
     | _ =>
-      below(2) == 0
+      !recursive_calls || below(2) == 0
         ? with_poly_argument(~less, ~small, scope, ty)
         : recursive(~less, ~small, scope, ty)
     };
@@ -388,12 +401,16 @@ let program = (~fuel, random): string => {
     values: [],
   };
   Printf.sprintf("type L(%s) = + Nil + Cons(%s, L(%s)) in ", p, p, p)
-  ++ value(~fuel, scope, pick([Int, Bool, Pair(Int, Bool), List(Int)]));
+  ++ value(
+       ~fuel,
+       scope,
+       pick([Int, Bool, Float, Pair(Int, Bool), List(Int)]),
+     );
 };
 
 /* Takes the first step on offer until there is none, checking each term on
    the way as the stepper panel does. */
-let no_step_is_marked = (src: string): bool => {
+let no_step_is_marked = (elab: Exp.t): bool => {
   let settings = CoreSettings.on;
   let env = Builtins.env_init;
   let rec go = (n, exp) =>
@@ -412,28 +429,36 @@ let no_step_is_marked = (src: string): bool => {
         }
       };
     };
-  go(0, Test_Evaluator_Prelude.elaborate(AtOnce.exp(src)));
+  go(0, elab);
 };
 
-let generated = (~fuel, ~count, name) =>
+let generated = (~fuel, ~count, ~recursive_calls=true, name) =>
   QCheck.Test.make(
-    ~name, ~count, QCheck.make(~print=Fn.id, program(~fuel)), src =>
-    switch (Test_Statics_FamilyMeet.errors(src)) {
-    | [] => no_step_is_marked(src)
-    | [error, ..._] =>
-      QCheck.Test.fail_reportf("not a well-typed program: %s", error)
-    }
+    ~name,
+    ~count,
+    QCheck.make(~print=Fn.id, program(~fuel, ~recursive_calls)),
+    src => {
+      let term = AtOnce.exp(src);
+      ProgramEntries.check_in_full_run(term);
+      let (info, elab) = StandaloneProgram.statics_and_elab(term);
+      switch (Haz3lcore.ErrorPrint.all(info)) {
+      | [] => no_step_is_marked(elab)
+      | [error, ..._] =>
+        QCheck.Test.fail_reportf("not a well-typed program: %s", error)
+      };
+    },
   );
 
-/* A program takes up to a third of a second, so the quick tests try only a few,
-   and smaller ones. */
+/* The panel checks the whole term after every step. Leave nested calls
+   and recursion for the full run. */
 let tests = (
   "Evaluator.StepperTypeNames",
   [
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
       generated(
-        ~fuel=3,
+        ~fuel=1,
+        ~recursive_calls=false,
         ~count=4,
         "No step of a well-typed program is marked",
       ),

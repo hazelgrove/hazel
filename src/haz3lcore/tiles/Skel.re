@@ -25,14 +25,9 @@ type ip = (int, Piece.t);
 // Determines if two adjacent pieces (p1 left of p2) can be chained
 // together in the skeleton. Only returns true for operators that
 // should form a single chain node.
-let is_chainable = (~sort, p1: Piece.t, p2: Piece.t): bool =>
+let is_chainable = (p1: Piece.t, p2: Piece.t): bool =>
   switch (p1, p2) {
   | (Grout({ shape: Concave, _ }), Grout({ shape: Concave, _ })) => true
-  /* The ids for present and missing separators belong to the same
-     sequence, so printing can tell which of its semicolons to omit. */
-  | (Grout({ shape: Concave, _ }), Tile(t))
-  | (Tile(t), Grout({ shape: Concave, _ })) =>
-    Sort.is_member_list(sort) && Sort.equal(t.sort, sort) && Tile.is_semi(t)
   | (Tile(t1), Tile(t2)) =>
     let both_infix = () =>
       Mold.is_infix_op(Tile.mold(t1)) && Mold.is_infix_op(Tile.mold(t2));
@@ -98,15 +93,15 @@ module Stacks = {
   };
 
   let rec pop_chain =
-          (~sort, ~popped=[], shunted: list(ip)): (list(ip), list(ip)) =>
+          (~popped=[], shunted: list(ip)): (list(ip), list(ip)) =>
     switch (shunted) {
     | [] => (popped, shunted)
     | [hd, ...tl] =>
       switch (popped) {
-      | [] => pop_chain(~sort, ~popped=[hd], tl)
+      | [] => pop_chain(~popped=[hd], tl)
       | [p, ..._] =>
-        if (is_chainable(~sort, snd(hd), snd(p))) {
-          pop_chain(~sort, ~popped=[hd, ...popped], tl);
+        if (is_chainable(snd(hd), snd(p))) {
+          pop_chain(~popped=[hd, ...popped], tl);
         } else {
           (popped, shunted);
         }
@@ -121,7 +116,7 @@ module Stacks = {
          doesn't absorb surrounding items into one broken body. */
       let prec =
         switch (sort) {
-        | Mod
+        | Mod => Precedence.mod_gap
         | Sig => Precedence.mod_seq
         | Drv(_)
         | Any
@@ -162,7 +157,7 @@ module Stacks = {
       if (stops_at(~prec, r)) {
         stacks;
       } else {
-        let (chain, shunted) = pop_chain(~sort, stacks.shunted);
+        let (chain, shunted) = pop_chain(stacks.shunted);
         let (l, _) = shapes(~sort, snd(List.hd_exn(chain)));
         let is = List.map(~f=fst, chain);
         let chain_len = List.length(chain);

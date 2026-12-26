@@ -50,6 +50,8 @@ module Expansion: {
 };
 let compound_defs: FormLabel.t => list((family, Mold.t));
 let base_candidates: FormLabel.t => list((t, Mold.t));
+/* Includes the token used for grout while reading forms. */
+let is_hole_label: Token.t => bool;
 /* a form only a member level holds */
 let is_member_label: FormLabel.t => bool;
 let base_molds: FormLabel.t => list(Mold.t);
