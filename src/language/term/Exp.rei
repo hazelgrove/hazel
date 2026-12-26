@@ -55,7 +55,6 @@ include (module type of TermBase.Exp);
 let fast_equal: (Equality.Exp.t, Equality.Exp.t) => bool;
 let equal: (Equality.Exp.t, Equality.Exp.t) => bool;
 let fast_equal_ignoring_list_types: (t, t) => bool;
-let annotation_trace: t => IdTagged.annotation_trace;
 let fast_equal_with_annotations: (t, t) => bool;
 let temp: term => t;
 let fresh: term => t;

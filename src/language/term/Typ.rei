@@ -198,6 +198,13 @@ let free_vars:
 /* Whether a `?` is in the type. */
 let has_unknown: t => bool;
 
+/* As free_vars, with those in the arguments of names (TypWalk). */
+let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
+
+/* [ty] without the names that it and its parts were written by. What is
+   remembered for a type by its hash has none, as they are not in the hash. */
+let nameless: t => t;
+
 /* The visits of a pass over a type for which only the number of signatures around a
    part matters: those of each number. */
 let visits_by_depth: (unit, int) => TypWalk.visits(t);
@@ -234,7 +241,8 @@ let avoid_capture:
 /* Capture-avoiding substitution of `s` for `x` in `ty`.
 
    A closed signature's items refer to each other by where they are, never by
-   name, so they are substituted into one by one, and capture nothing. */
+   name, so they are substituted into one by one, and capture no name. A
+   reference in [s] to a member leads out of them to where it did. */
 let subst: (t, TPat.t, t) => t;
 
 /* Substitute `args` for the corresponding `binders` of a multi-binder
@@ -255,6 +263,10 @@ let unbound_to_unknown: (Ctx.t, t) => t;
 
 /* Whether ctx binds the name, as a type or as a value. */
 let is_bound: (Ctx.t, TyVar.t) => bool;
+
+/* What a type was written by before it was written out (IdTagged.called): an
+   application of a type with names is that of each name. */
+let names_of: t => list(IdTagged.IdTag.called);
 
 /* ty as it is displayed: each unknown that keeps the token it was written
    as (an unbound type name, or an invalid one) made an unknown that keeps
@@ -320,6 +332,10 @@ let bind_tpat_abstract:
 /* ctx extended with [tp]'s variables as abstract types, of kind Type by
    default, for a binder already named apart from ctx. */
 let bind_apart: (~typ_kind: TypKind.t=?, Ctx.t, TPat.t) => Ctx.t;
+/* [x], or if ctx binds that already, as inside a copy of the same binder, a
+   fresh variable that is written the same. */
+let unshadowed: (Ctx.t, TyVar.t) => TyVar.t;
+
 /* Bind a value written as [name], named by its site, [id], as a type
    variable is, so a type's path root (`m` in `m.T`) names one binding
    wherever it is read. An expression still finds it by its written name.
@@ -332,6 +348,16 @@ let bind_var:
     ~typ: t,
     ~custom_statics: option(Ctx.custom_statics)=?,
     unit
+  ) =>
+  (Ctx.t, TyVar.t);
+/* The same by a name that is already made. */
+let bind_value:
+  (
+    Ctx.t,
+    ~name: TyVar.t,
+    ~id: Id.t,
+    ~typ: t,
+    ~custom_statics: option(Ctx.custom_statics)
   ) =>
   (Ctx.t, TyVar.t);
 
@@ -390,6 +416,40 @@ type shown_var = {
   site: option(Id.t),
 };
 
+/* The path of [labels] from [ty], the type of a module or a type: `ty.I.T`. */
+let project: (t, list(string)) => t;
+
+/* The binding that the written name of a variable means where a ctx is in
+   scope: another than the variable's own, if a later one has its name. It is
+   the newest type of that name, or what a path that starts with it does
+   (resolve_vars). */
+let read_in: (~as_root: bool, Ctx.t, TyVar.t) => option(TyVar.t);
+
+/* The ctx of the definition [def] of the alias [tp], and that below the
+   declaration, for reading the types there as they are. */
+let bind_alias: (Ctx.t, TPat.t, ~params: list(TPat.t), t) => (Ctx.t, Ctx.t);
+
+/* What is done with the types in an expression, each where ctx has the names
+   that the expression itself binds above it: [f_binder] gives ctx in the scope
+   of a `typfun`'s name, and [f_decl] a declaration `type tp = def` with ctx
+   below it. */
+type in_exp = {
+  f_typ: (Ctx.t, t) => t,
+  f_binder: (Ctx.t, TPat.t) => Ctx.t,
+  f_decl: (Ctx.t, TPat.t, t) => (Ctx.t, TPat.t, t),
+};
+let map_types_in_exp: (in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
+
+/* The name a declaration binds, and its parameters. */
+let head_and_params: TPat.t => (TPat.t, list(TPat.t));
+
+/* The variable a type path (`m.T`, `m.P.T`) is rooted at. */
+let long_path_root: t => option(TyVar.t);
+
+/* A name or a path as written (`T`, `M.T`), without its tokens; None for any
+   other type. */
+let name_of: t => option(t);
+
 /* [ty] as it is shown to somebody, in an error message, the inspector, a probe or
    a result: with `…` in place of what lies deep in it, if it is far longer
    written out than what is held of it. A type is held as a graph, and one that
@@ -423,12 +483,14 @@ let show_vars_in: (~ctx: Ctx.t=?, list(t), t) => (t, Id.Map.t(shown_var));
 let var_of: t => option(TyVar.t);
 
 /* [x], walked by [map], with each type variable printed as a written
-   name, and no binder in [x] printed as a name it does not bind: a binder
-   prints as written unless a variable free in its scope already prints
-   so; then as TyVar.written_apart names it among all of [x]'s. A variable
-   with no binder in [x] prints as written, so two such renamings of one
-   name print alike: the names in scope where [x] is read are not known,
-   and a number could make one of them. [exp_binder] gives the type binder
+   name, and no binder in [x] printed as a name it does not bind. A type
+   member of a signature prints as written. Any other binder does unless a
+   variable free in its scope already prints so, or a member of a signature
+   where it is used does; then as TyVar.written_apart names it among all of
+   [x]'s. A variable with no binder in [x] prints as written, so two such
+   renamings of one name print alike: the names in scope where [x] is read
+   are not known, and a number could make one of them. Only where a member
+   has its name does it print apart, as does an outer signature's member. [exp_binder] gives the type binder
    an expression scopes over all of itself. For printing where no context
    tells renamings apart; a term with no renaming is returned as is. */
 let written_apart_by:
@@ -491,7 +553,11 @@ let beta: (t, t) => option(t);
    such applications where a family is spelled out
    (ModuleHelpers.exported_type). This needs no
    context and expands no name: `Option(Int)`, `M.T(Int)` and a recursive
-   family's application stay as they are. A projector shows what it holds. */
+   family's application stay as they are. Where there is none, it is ty. */
+let apply_written_abs: t => t;
+
+/* ty as it is displayed: a projector shows what it holds, then
+   apply_written_abs. */
 let as_displayed: t => t;
 
 /* What a type application is of, under all its arguments, and these, the first
@@ -610,6 +676,9 @@ let resolved_items:
    is:
    `T` is `this.T`, and a path `I.T` from the module `I` is `this.I.T`. */
 let to_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
+/* The inverse: [ty] with each reference to a member of [siblings] as the
+   mention of the name it is bound as. */
+let of_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
 
 /* A reference to a sibling member as it reads in the signature: `T`, `I.T`. */
 let member_as_written: Grammar.member_ref => t;
@@ -777,7 +846,7 @@ let is_syn: t => bool;
 let is_syn_switch: t => bool;
 let is_unknown: t => bool;
 /* TypWalk.somewhere */
-let somewhere: (t => bool, t) => bool;
+let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 
 /* Whether an expected type is only what the form around asks for, and holds
    nothing that the program says: none, a function (of an application), or what

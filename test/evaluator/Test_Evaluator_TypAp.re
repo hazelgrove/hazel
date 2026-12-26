@@ -617,6 +617,7 @@ f@<Bool>(3)|},
         let print = exp =>
           Haz3lcore.ExpToSegment.(
             exp_to_segment(
+              ~ctx=in_scope_everywhere,
               ~settings=
                 Settings.of_core(~inline=true, Language.CoreSettings.off),
               exp,
@@ -669,7 +670,10 @@ f@<Bool>(3)|},
             ]),
             None,
           )
-          |> Haz3lcore.ExpToSegment.exp_to_segment(~settings)
+          |> Haz3lcore.ExpToSegment.exp_to_segment(
+               ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+               ~settings,
+             )
           |> EditingPrelude.print_seg,
         );
       },
@@ -904,7 +908,7 @@ let g = fun (y : T) -> y in
              `typfun`, which is not shown. */
           (
             "(Some : poly a -> Bool -> Option(Int))",
-            "Some:Int -> (None + Some(Int)):Bool -> (None + Some(Int))",
+            "Some:Int -> Option(Int):Bool -> Option(Int)",
           ),
           (
             "let x : poly a -> a -> Option(a) = Some in let f : ? = x in let g : poly b -> b -> Option(b) = f in g",

@@ -5594,6 +5594,8 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
   go_seg(seg);
 };
 
+let in_scope_everywhere = Builtins.ctx_init(Some(Int));
+
 /* Without the casts of constructors that say nothing new, as one to its own type
    (StaticsBase.ascribe_constructor) does. The types are compared before they are
    called by the names in scope. */
@@ -5607,8 +5609,15 @@ let unless_idle = (continue, e: Exp.t): Exp.t =>
 let any_without_idle_casts = (~settings: Settings.t, any: Any.t): Any.t =>
   settings.show_ascriptions ? Any.map_term(~f_exp=unless_idle, any) : any;
 
-let any_to_segment =
-    (~already_paren=false, ~settings: Settings.t, any: Any.t): Segment.t => {
+/* [called]: the types of a term by the names that they have where it is shown. */
+let segment_of_any =
+    (
+      ~already_paren=false,
+      ~settings: Settings.t,
+      ~called: Any.t => Any.t,
+      any: Any.t,
+    )
+    : Segment.t => {
   /* Remove transparent wrappers before deciding precedence, so the
      parent sees the child that will actually be printed. */
   let hidden_asc = !settings.show_ascriptions;
@@ -5727,6 +5736,7 @@ let any_to_segment =
        place. */
     any
     |> any_without_idle_casts(~settings)
+    |> called
     |> (any => settings.cut_types ? Any.with_types_cut(any) : any)
     |> Any.written_apart
     |> Any.map_term(~f_exp, ~f_pat, ~f_mod, ~f_sig);
@@ -5745,6 +5755,15 @@ let any_to_segment =
   |> uniquify_repeated_tiles;
 };
 
+let any_to_segment =
+    (~already_paren=false, ~settings: Settings.t, ~ctx: Ctx.t, any: Any.t)
+    : Segment.t =>
+  segment_of_any(~already_paren, ~settings, ~called=Naming.any(ctx), any);
+
+let read_exp_to_segment = (~settings: Settings.t, exp: Exp.t): Segment.t =>
+  segment_of_any(~settings, ~called=Fn.id, Exp(exp));
+
 let exp_to_segment =
-    (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t =>
-  any_to_segment(~already_paren, ~settings, Exp(exp));
+    (~already_paren=false, ~settings: Settings.t, ~ctx: Ctx.t, exp: Exp.t)
+    : Segment.t =>
+  any_to_segment(~already_paren, ~settings, ~ctx, Exp(exp));

@@ -840,6 +840,14 @@ let overrides = {
   (~first: Typ.t, ~last: Typ.t) => remembered(first, last);
 };
 
+/* A refinement as it is remembered: by hash, so for all types equal to the two,
+   which can have been written by other names. The one it was ascribed is the one
+   at hand, and one made of both has no names. */
+type remembered =
+  | Its_own
+  | As_ascribed
+  | Made(Typ.t);
+
 /* The refinement of a constructor's own type [ty_con] by [ty], the type it is
    ascribed; None if the two, unrolled, do not meet for good: the question the
    constructor arms of [transition] ask. Every constructor application the
@@ -848,13 +856,28 @@ let overrides = {
    Whether types meet, and the meet but for how a `?` in it came about, ignore an
    Unknown's provenance, as the hash does. The type of a refinement has the ids of
    the first pair, which are temporary ones. */
-let refinement: (Typ.t, Typ.t) => option(refinement) =
-  by_hashes((ty_con, ty) => {
-    let* _ = unroll(ty);
-    let* _ = unroll(ty_con);
-    let+ met = meet_with_payload(ty_con, ty);
-    says_all(ty_con, ty) ? Same : To(met);
-  });
+let refinement = {
+  let remembered =
+    by_hashes((ty_con, ty) => {
+      let* _ = unroll(ty);
+      let* _ = unroll(ty_con);
+      let+ met = meet_with_payload(ty_con, ty);
+      says_all(ty_con, ty)
+        ? Its_own
+        : Typ.fast_equal(met, ty) ? As_ascribed : Made(Typ.nameless(met));
+    });
+  (ty_con: Typ.t, ty: Typ.t) => (
+    Option.map(
+      remembered(ty_con, ty),
+      ~f=
+        fun
+        | Its_own => Same
+        | As_ascribed => To(ty)
+        | Made(met) => To(met),
+    ):
+      option(refinement)
+  );
+};
 let consistent_by_hash = (ty_con: Typ.t, ty: Typ.t): bool =>
   Option.is_some(refinement(ty_con, ty));
 

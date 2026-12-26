@@ -31,7 +31,7 @@ module Any = TermBase.Any;
 
 /* Two quoted derivation terms are equal when they have the same forms and
    names, whatever their ids and whitespace. What only the printer shows
-   ([IdTagged.annotation_entry]) is compared here, as [annotation_trace] does
+   ([IdTagged.annotation_entry]) is compared here, as [same_annotations] does
    not look inside a quote. Not [Drv.Any.eq], which rule checking uses: it
    compares holes by id and renames [rec] binders. */
 let drv_equal = (d1: Drv.Any.t, d2: Drv.Any.t): bool =>
@@ -157,6 +157,16 @@ let note = (answers: ref(list(('a, bool))), b: 'a, answer: bool): bool => {
   answer;
 };
 
+/* Whether two types were written by the same names (`Age` and `Size` are shown,
+   though both are `Int`), where [same] compares the types in a name. */
+let same_names = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2: Typ.t): bool =>
+  List.equal(
+    (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
+      List.equal(same, [a.name, ...a.args], [b.name, ...b.args]),
+    IdTagged.called(t1),
+    IdTagged.called(t2),
+  );
+
 let has_leading_plus = (t: Typ.t): bool =>
   switch (t.term) {
   | Sum(variants) =>
@@ -230,6 +240,8 @@ let equality_with =
     };
   let differs: 'a. (IdTagged.t('a), IdTagged.t('a)) => bool = (x, y) =>
     compare_annotations && !IdTagged.same_annotation_entry(x, y);
+  let differently_called = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2) =>
+    compare_annotations && !same_names(same, t1, t2);
 
   let rec exp =
           (
@@ -976,7 +988,7 @@ let equality_with =
           && List.is_empty(alphas_typ)
           && !TermBase.holds_other_terms(t1) =>
       true
-    | _ when differs(t1, t2) => false
+    | _ when differs(t1, t2) || differently_called(typ', t1, t2) => false
     // Deferred type applications: compare the type functions they are.
     | (TypParamAp(_, a1), _)
         when expand_deferred_type_args && TypDeferral.has_deferral(a1) =>
@@ -1548,99 +1560,156 @@ let ignoring_ascriptions =
     ignore_ascriptions: true,
   });
 
-/* In-order trace of what printing reads of annotations
-   (IdTagged.annotation_entry) across every IdTagged node of any term sort.
-   Paired with structural equality (which guarantees aligned structure),
-   comparing traces detects lexeme-only edits (e.g. @@ -> @@@) and
-   tile-completion-only edits (e.g. typing `)` in `Water(5`, `[x`, `[Int`)
-   for every sort. */
-let annotation_trace: Any.t => IdTagged.annotation_trace = {
-  /* The trace of each type, by the object: found once for a type that many
-     casts, lists and other types hold. */
-  let of_types: ObjectTable.t(Typ.t, IdTagged.annotation_trace) =
-    ObjectTable.create();
-  any => {
-    let acc = ref(IdTagged.no_annotations);
-    let f = (continue, t: IdTagged.t(_)) => {
-      acc := IdTagged.trace_node(~leading_plus=false, acc^, t);
-      continue(t);
+/* Whether [ty] is made of types only (TypWalk.parts), and has no binder, label,
+   signature item or expression, which have annotations of their own. */
+let is_of_types = (ty: Typ.t): bool =>
+  switch (ty.term) {
+  | Unknown(Hole(MultiHole(_)))
+  | ProofOf(_)
+  | ProdProjection(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | Sig(_) => false
+  | Prod(entries) =>
+    List.for_all(
+      entries,
+      ~f=
+        fun
+        | Grammar.Unlabeled(_) => true
+        | Labeled(_) => false,
+    )
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Var(_)
+  | TypeMember(_)
+  | Label(_)
+  | Deferral
+  | List(_)
+  | Arrow(_)
+  | Sum(_)
+  | Parens(_)
+  | Projector(_)
+  | TypParamAp(_)
+  | TypTuple(_)
+  | ProdExtension(_) => true
+  };
+
+/* The annotation of each node of [any], in order, down to the types in it, and
+   these types; of a type, those of its own nodes and the types it is made of. */
+let annotations_to_types =
+    (any: Any.t): (IdTagged.annotation_trace, list(Typ.t)) => {
+  let entries = ref(IdTagged.no_annotations);
+  let types = ref([]);
+  let f = (continue, t: IdTagged.t(_)) => {
+    entries := IdTagged.trace_node(~leading_plus=false, entries^, t);
+    continue(t);
+  };
+  let is_any = (ty: Typ.t) =>
+    switch (any) {
+    | Typ(whole) => phys_equal(whole, ty)
+    | Exp(_)
+    | Pat(_)
+    | TPat(_)
+    | Rul(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_)
+    | Drv(_)
+    | Any () => false
     };
-    let f_typ = (continue, ty: Typ.t) => {
-      let before = acc^;
-      let of_type =
-        ObjectTable.find_or_add(
-          of_types,
-          ty,
-          () => {
-            acc := IdTagged.no_annotations;
-            acc :=
-              IdTagged.trace_node(
-                ~leading_plus=has_leading_plus(ty),
-                acc^,
-                ty,
-              );
-            let _ = continue(ty);
-            acc^;
-          },
-        );
-      acc := IdTagged.append_trace(before, of_type);
+  let f_typ = (continue, ty: Typ.t) =>
+    if (is_any(ty)) {
+      entries :=
+        IdTagged.trace_node(~leading_plus=has_leading_plus(ty), entries^, ty);
+      continue(ty);
+    } else {
+      types := [ty, ...types^];
       ty;
     };
-    let f_any = (continue, a: Any.t) =>
-      switch (a) {
-      | Drv(d) =>
-        let _ =
-          DrvTermBase.Any.map_term(
-            ~f_exp=f,
-            ~f_pat=f,
-            ~f_typ=f,
-            ~f_tpat=f,
-            d,
-          );
-        a;
-      | Exp(_)
-      | Pat(_)
-      | Typ(_)
-      | TPat(_)
-      | Rul(_)
-      | Mod(_)
-      | Sig(_)
-      | MPat(_)
-      | Label(_)
-      | Any () => continue(a)
-      };
-    let _ =
-      TermBase.Any.map_term(
-        ~f_exp=f,
-        ~f_pat=f,
-        ~f_typ,
-        ~f_tpat=f,
-        ~f_rul=f,
-        ~f_mod=f,
-        ~f_sig=f,
-        ~f_mpat=f,
-        ~f_label=f,
-        ~f_any,
-        any,
-      );
-    acc^;
+  let f_any = (continue, a: Any.t) =>
+    switch (a) {
+    | Drv(d) =>
+      let _ =
+        DrvTermBase.Any.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, d);
+      a;
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_)
+    | Any () => continue(a)
+    };
+  let _ =
+    TermBase.Any.map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ,
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_mod=f,
+      ~f_sig=f,
+      ~f_mpat=f,
+      ~f_label=f,
+      ~f_any,
+      any,
+    );
+  (entries^, types^);
+};
+
+/* Whether two terms that are equal are also shown alike: what only the printer
+   sees of them ([IdTagged.annotation_entry]) is the same, and their types were
+   written by the same names (`Age` and `Size` are shown, though both are
+   `Int`). This tells an edit of a lexeme only (`@@` to `@@@`), one that only
+   completes a tile (the `)` of `Water(5`, `[x`, `[Int`), and one from a name of
+   a type to another. */
+let same_annotations = (a: Any.t, b: Any.t): bool => {
+  let same = TypWalk.visits();
+  let rec go = (a: Any.t, b: Any.t) => {
+    let (entries_a, types_a) = annotations_to_types(a);
+    let (entries_b, types_b) = annotations_to_types(b);
+    IdTagged.equal_annotation_trace(entries_a, entries_b)
+    && List.equal(same_type, types_a, types_b);
+  }
+  and same_type = (a: Typ.t, b: Typ.t) =>
+    phys_equal(a, b)
+    || TypWalk.visit_pair(same, a, b, () =>
+         same_names(same_in_name, a, b)
+         && (
+           /* The walk of [go] builds each node anew. Most types need none. */
+           is_of_types(a) && is_of_types(b)
+             ? IdTagged.same_annotation_entry(a, b)
+               && Bool.equal(has_leading_plus(a), has_leading_plus(b))
+               && List.equal(same_type, TypWalk.parts(a), TypWalk.parts(b))
+             : go(Typ(a), Typ(b))
+         )
+       )
+  /* A type in a name can be one that the type itself has not, as in
+     `Tag(Bool)` where `type Tag(a) = Int`. */
+  and same_in_name = (a: Typ.t, b: Typ.t) =>
+    phys_equal(a, b) || syntactic.typ(a, b) && same_type(a, b);
+  switch (a, b) {
+  | (Typ(a), Typ(b)) => same_type(a, b)
+  /* Of two sorts, or of one that is no type. */
+  | _ => go(a, b)
   };
 };
 
-/* Lift any Equality.equality record so every sort also compares
-   display-significant annotations (lexemes and shard-provenance masks).
+/* Lift any Equality.equality record so that every sort also compares what only
+   the printer shows ([same_annotations]).
    Recompute/caching gates comparing terms must use an annotation-aware
    equality (e.g. `fast_equal_with_annotations`) rather than annotation-blind
    structural equality. */
 let with_annotations = (eq: equality): equality => {
   let lift: 'a. ('a => Any.t, ('a, 'a) => bool, 'a, 'a) => bool =
       (wrap, cmp, a, b) =>
-    IdTagged.with_annotation_trace(
-      ~trace=x => annotation_trace(wrap(x)),
-      ~eq=cmp,
-      a,
-      b,
-    );
+    cmp(a, b) && same_annotations(wrap(a), wrap(b));
   {
     exp: lift(e => Exp(e), eq.exp),
     pat: lift(p => Pat(p), eq.pat),

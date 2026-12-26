@@ -134,6 +134,7 @@ module IntroducePat: Introducable with type t = Pat.t = {
     |> Option.map(~f=((a, b)) => (a, b, false));
   let to_segment = (~settings, pattern, already_parenthesized) =>
     ExpToSegment.any_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~already_paren=already_parenthesized,
       ~settings,
       Pat(pattern),
@@ -266,6 +267,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
     |> Option.map(~f=((a, b, c)) => (a, b, c));
   let to_segment = (~settings, expression, already_parenthesized) =>
     ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~already_paren=already_parenthesized,
       ~settings,
       expression,

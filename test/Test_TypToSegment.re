@@ -186,12 +186,16 @@ let group_regions =
 /* The regions of the printed type, each tagged with the classes Code.re
    would give it. */
 let classify_regions =
-    (~ctx: option(Ctx.t)=?, static_typ: Typ.t, dynamic_typ: Typ.t)
+    (
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      static_typ: Typ.t,
+      dynamic_typ: Typ.t,
+    )
     : list((string, list(string))) => {
   let (segment, dynamic_ids) =
     TypToSegment.typ_to_segment_with_diff_ids(
       ~settings,
-      ~ctx?,
+      ~ctx,
       ~against=static_typ,
       dynamic_typ,
     );
@@ -483,6 +487,7 @@ let dynamic_ids_and_printed =
     (~static_typ: Typ.t, ~dynamic_typ: Typ.t): printed => {
   let (seg, dynamic_ids) =
     TypToSegment.typ_to_segment_with_diff_ids(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~settings,
       ~against=static_typ,
       dynamic_typ,
@@ -711,6 +716,7 @@ let parens_tests = [
         "printed",
         "{ let f:(Int -> Int) -> Int }",
         TypToSegment.typ_to_segment(
+          ~ctx=ExpToSegment.in_scope_everywhere,
           ~settings,
           closed([Sig.item_of_member(Val("f", f_ty))]),
         )
@@ -729,6 +735,7 @@ let parens_tests = [
         "printed",
         "{ let m:{ let x:Int } }",
         TypToSegment.typ_to_segment(
+          ~ctx=ExpToSegment.in_scope_everywhere,
           ~settings,
           closed([Sig.item_of_member(Val("m", inner))]),
         )

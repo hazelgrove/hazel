@@ -291,7 +291,13 @@ let test_printed_quote_sort = () => {
     ],
     ~f=((code, expected)) => {
       let (_, drv) = parse_drv_quote(code);
-      switch (ExpToSegment.any_to_segment(~settings, Drv(drv))) {
+      switch (
+        ExpToSegment.any_to_segment(
+          ~ctx=ExpToSegment.in_scope_everywhere,
+          ~settings,
+          Drv(drv),
+        )
+      ) {
       | [Tile(tile)] =>
         check(string, code, Sort.show(expected), Sort.show(tile.sort))
       | _ => failf("expected one abbreviation tile for %s", code)
@@ -701,6 +707,7 @@ let print_drv = (d: Drv.Exp.t): string =>
   Grammar.DrvQuote(Exp(d), Jdmt)
   |> IdTagged.fresh
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
      )
   |> Printer.of_segment;

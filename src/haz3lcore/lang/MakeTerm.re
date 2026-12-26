@@ -1763,6 +1763,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
                 secondary: ([], []),
                 incomplete: [],
                 lexeme: None,
+                called: [],
               },
               term: Tuple([]),
             },

@@ -44,7 +44,11 @@ let code_settings_ml: Haz3lcore.ExpToSegment.Settings.t = {
 let typ_to_text = (~settings, typ: Typ.t): string =>
   Haz3lcore.Printer.of_segment(
     ~holes="?",
-    Haz3lcore.TypToSegment.typ_to_segment(~settings, typ)
+    Haz3lcore.TypToSegment.typ_to_segment(
+      ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+      ~settings,
+      typ,
+    )
     |> Haz3lcore.CutTypes.to_copy,
   );
 
@@ -179,7 +183,11 @@ let field_typ = (~globals, ~raw, label: string, typ: Typ.t): Node.t =>
     field_str(label, Typ.show(Typ.cut_to_show(typ)));
   } else {
     let seg =
-      Haz3lcore.TypToSegment.typ_to_segment(~settings=code_settings_ml, typ);
+      Haz3lcore.TypToSegment.typ_to_segment(
+        ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+        ~settings=code_settings_ml,
+        typ,
+      );
     field_node(
       ~copy=Some(() => copy_segment(seg)),
       label,
@@ -196,6 +204,7 @@ let field_any = (~globals, ~raw, label: string, any: Any.t): Node.t =>
           ? Util.JsUtil.write_clipboard(Any.show(any))
           : copy_segment(
               Haz3lcore.ExpToSegment.any_to_segment(
+                ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
                 ~settings=code_settings_ml,
                 any,
               ),

@@ -21,7 +21,11 @@ let exp_to_segment_settings = ExpToSegment.Settings.editable(~inline=true);
 let holes_as_text = (e: Exp.t): Exp.t => {
   let text = (hole: Any.t) =>
     print_seg(
-      ExpToSegment.any_to_segment(~settings=exp_to_segment_settings, hole),
+      ExpToSegment.any_to_segment(
+        ~ctx=ExpToSegment.in_scope_everywhere,
+        ~settings=exp_to_segment_settings,
+        hole,
+      ),
     )
     |> String.filter(~f=c => !Char.equal(c, '(') && !Char.equal(c, ')'))
     |> String.split_on_chars(~on=[' ', '\n', '\r', '\t'])

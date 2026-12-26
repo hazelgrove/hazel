@@ -553,6 +553,82 @@ let module_member_views =
     },
   );
 
+/* Whether [text] has [name] as a word: a type's name or a path's last. */
+let has_word = (text: string, ~name: string): bool =>
+  String.split_on_chars(text, ~on=String.to_list(" .,:;()[]{}+\n"))
+  |> List.mem(_, name, ~equal=String.equal);
+
+/* A type that the signature does not list: the inspector shows its name in the
+   module, and nowhere outside, whatever the cursor is on. */
+let left_out_names =
+  test_case(
+    "the name of a type that is left out is not shown outside its module",
+    `Quick,
+    () => {
+      let body = "{ type Gone = (Int, Int); let h : Gone = (3, 4); let y : Gone = (1, 2) }";
+      List.iter(
+        [
+          "module M : { let y : (Int, Int) } = " ++ body ++ " in (M, M.y)",
+          "module M : { let y : ? } = " ++ body ++ " in (M, M.y)",
+          "let m : { let y : (Int, Int) } = " ++ body ++ " in (m, m.y)",
+          "let f = fun (m : { let y : (Int, Int) }) -> m.y in f("
+          ++ body
+          ++ ")",
+          "module P : { module I : { let y : (Int, Int) } } = { module I = "
+          ++ body
+          ++ " } in (P, P.I, P.I.y)",
+        ],
+        ~f=program => {
+          let (inside, outside) =
+            infos(program)
+            |> List.filter(~f=(info: Info.t) =>
+                 switch (info) {
+                 | InfoExp(_)
+                 | InfoPat(_)
+                 | InfoMPat(_)
+                 | InfoTyp(_)
+                 | InfoSig(_)
+                 | InfoLabel(_) => true
+                 /* The items say the name themselves. */
+                 | InfoMod(_)
+                 | InfoTPat(_)
+                 | InfoDrv(_)
+                 | Secondary(_) => false
+                 }
+               )
+            |> List.partition_tf(~f=info =>
+                 List.exists(Info.ctx_of(info).entries, ~f=entry =>
+                   switch (entry) {
+                   | TVarEntry({ name, _ }) =>
+                     String.equal(TyVar.written(name), "Gone")
+                   | VarEntry(_)
+                   | ConstructorEntry(_)
+                   | LivelitEntry(_) => false
+                   }
+                 )
+               );
+          let shows_it = info => {
+            let shown = ref("");
+            let _: list(token) = inspect(~text_out=shown, info);
+            has_word(shown^, ~name="Gone") ? Some(shown^) : None;
+          };
+          check(
+            bool,
+            "shown in the module of " ++ program,
+            true,
+            List.exists(inside, ~f=info => Option.is_some(shows_it(info))),
+          );
+          check(
+            list(string),
+            "shown outside the module of " ++ program,
+            [],
+            List.filter_map(outside, ~f=shows_it),
+          );
+        },
+      );
+    },
+  );
+
 /* The inspector is one line, whatever the size of a module. */
 let many_members =
   test_case(
@@ -613,7 +689,7 @@ let many_members =
 
 let module_path_links =
   test_case(
-    "shadowed paths link to two distinct module bindings",
+    "a path links to its module, and one of a module it shadows is written out",
     `Quick,
     () => {
       let all =
@@ -636,6 +712,18 @@ let module_path_links =
       let roots = List.dedup_and_sort(roots, ~compare=Id.compare);
       check(int, "two distinct source bindings", 2, List.length(roots));
       let error = find(all, ~f=info => !List.is_empty(Info.marks_of(info)));
+      let inner =
+        List.find_map(Info.ctx_of(error).entries, ~f=entry =>
+          switch (entry) {
+          | VarEntry({ name, id, _ })
+              when String.equal(TyVar.written(name), "M") =>
+            Some(id)
+          | VarEntry(_)
+          | TVarEntry(_)
+          | ConstructorEntry(_)
+          | LivelitEntry(_) => None
+          }
+        );
       List.iter(
         [false, true],
         ~f=sidebar => {
@@ -643,21 +731,23 @@ let module_path_links =
             List.filter(inspect(~sidebar, error), ~f=t =>
               String.equal(t.text, "M")
             );
-          check(int, "both module roots are printed", 2, List.length(names));
-          let sites =
-            List.filter_map(names, ~f=t => t.jumps_to)
-            |> List.dedup_and_sort(~compare=Id.compare);
+          /* The outer module cannot be named here, so its type is `Int`. */
+          check(int, "one module is named", 1, List.length(names));
           check(
-            bool,
-            "links resolve to the two source declarations",
-            true,
-            List.equal(Id.equal, roots, sites),
+            list(
+              option(
+                testable(Fmt.using(Id.to_string, Fmt.string), Id.equal),
+              ),
+            ),
+            "by its binding, not the one it shadows",
+            [inner],
+            List.map(names, ~f=t => t.jumps_to),
           );
           check(
-            int,
-            "only the outer binding needs a distinguishing tag",
-            1,
-            List.count(names, ~f=t => Option.is_some(t.tag)),
+            bool,
+            "without a tag",
+            true,
+            List.for_all(names, ~f=t => Option.is_none(t.tag)),
           );
         },
       );
@@ -669,6 +759,7 @@ let tests = (
   [
     module_path_links,
     module_member_views,
+    left_out_names,
     broken_signature_items,
     ...module_diagnostic_tests,
   ]
@@ -1006,17 +1097,13 @@ let tests = (
       "a type variable shadowed at the cursor shows its tag",
       `Quick,
       () => {
-        let infos =
-          infos(
-            "type T = Int in type U = [T] in type T = Bool in let u : U = [1] in u",
-          );
-        /* At `u : U`, a written `T` means the second alias, so U's `T`,
-           the first, is told apart by a tag. */
+        let infos = infos("typfun T -> fun (x : T) -> typfun T -> x");
+        /* At the use of `x`, a written `T` means the second variable, so
+           the type of `x`, the first, is told apart by a tag. */
         let outer_t =
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
-              String.equal(TyVar.written(name), "U")
+            | InfoExp({ user_term: { term: Var("x"), _ }, _ }) => true
             | _ => false /* filter predicate: only the target case; all else is false */
             }
           )
@@ -1036,13 +1123,12 @@ let tests = (
       },
     ),
     test_case(
-      "a shadowed builtin shows a prime tag and is not a link",
+      "a shadowed builtin type is written out",
       `Quick,
       () => {
         /* At `u : U`, a written `Option` means the user's alias, so U's
-           `Option`, the builtin, is told apart; a builtin is bound nowhere
-           in the program, so there is nowhere to jump. */
-        let builtin =
+           `Option`, the builtin, is shown as what it is. */
+        let shown =
           find(
             infos(
               "type U = [Option(Int)] in type Option = Bool in let u : U = [] in u",
@@ -1055,27 +1141,17 @@ let tests = (
             }
           )
           |> inspect
-          |> List.find_exn(~f=t => String.equal(t.text, "Option"));
-        check(
-          token,
-          "Option",
-          {
-            text: "Option",
-            jumps_to: None,
-            tag: Some("'"),
-          },
-          builtin,
-        );
+          |> List.map(~f=t => t.text);
+        let has = List.mem(shown, ~equal=String.equal);
+        check(bool, "no Option", false, has("Option"));
+        check(bool, "its constructors", true, has("None") && has("Some"));
       },
     ),
     test_case(
       "a linked tag shows the binder's id after one `~`",
       `Quick,
       () => {
-        let infos =
-          infos(
-            "type T = Int in type U = [T] in type T = Bool in let u : U = [1] in u",
-          );
+        let infos = infos("typfun T -> fun (x : T) -> typfun T -> x");
         let first_t = binder(infos, "T", ~shadows=false);
         check(
           option(string),
@@ -1083,8 +1159,7 @@ let tests = (
           Some(Id.str3(first_t)),
           find(infos, ~f=info =>
             switch (info) {
-            | InfoTyp({ message: Some(TypOk(TypeAlias(name, _))), _ }) =>
-              String.equal(TyVar.written(name), "U")
+            | InfoExp({ user_term: { term: Var("x"), _ }, _ }) => true
             | _ => false /* filter predicate: only the target case; all else is false */
             }
           )

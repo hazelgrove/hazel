@@ -58,13 +58,21 @@ let map_parts = (f: t => t, ty: t): t => {
   changed^ ? term |> rewrap : ty;
 };
 
-/* Whether [holds] of [ty] or of a type in it, found once for each type object. */
-let somewhere = (holds: t => bool): (t => bool) => {
+/* The arguments of the names that [ty] was written by. */
+let args_of_names = (ty: t): list(t) =>
+  List.concat_map(IdTagged.called(ty), ~f=({ args, _ }) => args);
+
+/* Whether [holds] of [ty] or of a type in it, found once for each type object;
+   with [in_names], or in the arguments of the names a type was written by. */
+let somewhere = (~in_names=false, holds: t => bool): (t => bool) => {
   /* VALID for good: [holds] is asked of the type alone. */
   let table = ObjectTable.create();
   let rec go = ty =>
     ObjectTable.find_or_add(table, ty, () =>
-      holds(ty) || List.exists(parts(ty), ~f=go)
+      holds(ty)
+      || List.exists(parts(ty), ~f=go)
+      || in_names
+      && List.exists(args_of_names(ty), ~f=go)
     );
   go;
 };
@@ -132,17 +140,20 @@ let types_in = (ty: t): list(t) =>
 /* The free variables of [ty], each once, as [found] says of the first occurrence,
    with the variable by [var_of]; with [types_only], those in its [types_in]. They
    are kept for each object of the forms that can hold one twice, so what
-   substitutes for a variable can leave alone the parts it is not in. */
+   substitutes for a variable can leave alone the parts it is not in. With
+   [in_names], those in the arguments of the names a type was written by as well. */
 let free_vars_by =
     (
       ~found: (t, TyVar.t) => 'x,
       ~var_of: 'x => TyVar.t,
+      ~in_names=false,
       ~types_only=false,
       (),
     )
     : (t => list('x)) => {
   /* VALID for good: by name, whatever the names mean around the type. */
   let table = ObjectTable.create();
+  let named = ObjectTable.create();
   let without = (names, xs) =>
     List.filter(xs, ~f=x => !List.mem(names, var_of(x), ~equal=TyVar.equal));
   let union = (xs, ys) =>
@@ -152,6 +163,17 @@ let free_vars_by =
   and of_types = (tys: list(t)): list('x) =>
     List.fold(tys, ~init=[], ~f=(xs, ty) => union(xs, free(ty)))
   and free = (ty: t): list('x) =>
+    switch (IdTagged.called(ty)) {
+    | [_, ..._] when in_names =>
+      ObjectTable.find_or_add(named, ty, () =>
+        args_of_names(ty)
+        |> List.fold(~init=free_in_term(ty), ~f=(xs, arg) =>
+             union(xs, free(arg))
+           )
+      )
+    | _ => free_in_term(ty)
+    }
+  and free_in_term = (ty: t): list('x) =>
     switch (ty.term) {
     | Var(x) => [found(ty, x)]
     | Rec(tp, _)
@@ -227,13 +249,18 @@ let first_uses =
     ~types_only=true,
     (),
   );
-let free_vars =
-    (~bound: list(TyVar.t)=[], ~types_only=false, ty: t): list(TyVar.t) => {
-  let free = types_only ? free_vars_in_types(ty) : free_vars_in_all(ty);
+let unbound = (~bound: list(TyVar.t), free: list(TyVar.t)): list(TyVar.t) =>
   List.is_empty(bound)
     ? free
     : List.filter(free, ~f=x => !List.mem(bound, x, ~equal=TyVar.equal));
-};
+let free_vars = (~bound=[], ~types_only=false, ty: t): list(TyVar.t) =>
+  unbound(
+    ~bound,
+    types_only ? free_vars_in_types(ty) : free_vars_in_all(ty),
+  );
+let mentioned_vars_in_all = names_by(~in_names=true, ());
+let mentioned_vars = (~bound=[], ty: t): list(TyVar.t) =>
+  unbound(~bound, mentioned_vars_in_all(ty));
 
 /* Most types are small, and are gone through in less than it takes to keep
    anything. */
@@ -249,6 +276,13 @@ type visits('a) = {
 let visits_keeping = (~after: int): visits('a) => {
   steps: ref(0),
   steps_to_keep: after,
+  names: [],
+  around: None,
+  found: ObjectTable.create(),
+};
+let beside = (visits: visits('a)): visits('a) => {
+  steps: visits.steps,
+  steps_to_keep: visits.steps_to_keep,
   names: [],
   around: None,
   found: ObjectTable.create(),
@@ -277,7 +311,7 @@ let rec table_for =
         !
           List.exists(tys, ~f=ty =>
             List.exists(
-              free_vars(ty),
+              mentioned_vars(ty),
               ~f=List.mem(visits.names, ~equal=TyVar.equal),
             )
           ) =>

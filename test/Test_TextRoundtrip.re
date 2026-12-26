@@ -206,6 +206,7 @@ let sole_hole_cases = [
 let render_exp_as_text = (exp: Language.Exp.t): string =>
   exp
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=ExpToSegment.Settings.editable(~inline=true),
        _,
      )

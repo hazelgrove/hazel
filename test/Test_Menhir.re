@@ -107,6 +107,7 @@ let print_exp = exp =>
     ~holes="?",
     Haz3lcore.ExpToSegment.(
       exp_to_segment(
+        ~ctx=in_scope_everywhere,
         ~settings=Settings.editable(~inline=true),
         Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh(), exp),
       )
@@ -204,7 +205,11 @@ let menhir_maketerm_print_equivalent_test = (name: string, exp: AST.exp) =>
         Haz3lcore.Printer.of_segment(
           ~holes="?",
           Haz3lcore.ExpToSegment.(
-            exp_to_segment(~settings=Settings.editable(~inline=true), core)
+            exp_to_segment(
+              ~ctx=in_scope_everywhere,
+              ~settings=Settings.editable(~inline=true),
+              core,
+            )
           ),
         );
       alco_check(
@@ -356,7 +361,11 @@ let qcheck_menhir_maketerm_equivalent_tests =
     core_exp => {
       let segment =
         Haz3lcore.ExpToSegment.(
-          exp_to_segment(~settings=Settings.editable(~inline=true), core_exp)
+          exp_to_segment(
+            ~ctx=in_scope_everywhere,
+            ~settings=Settings.editable(~inline=true),
+            core_exp,
+          )
         );
 
       let serialized = Haz3lcore.Printer.of_segment(~holes="?", segment);
@@ -383,6 +392,7 @@ let qcheck_menhir_serialized_equivalent_tests =
         |> unmark_fields;
       let segment =
         Haz3lcore.ExpToSegment.exp_to_segment(
+          ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
           ~settings=Haz3lcore.ExpToSegment.Settings.editable(~inline=true),
           core_exp,
         );
@@ -959,6 +969,7 @@ let menhir_ast_roundtrip_test = (name: string, exp: AST.exp) =>
         Haz3lcore.Printer.of_segment(
           ~holes="?",
           Haz3lcore.ExpToSegment.exp_to_segment(
+            ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
             ~settings=Haz3lcore.ExpToSegment.Settings.editable(~inline=true),
             core,
           ),

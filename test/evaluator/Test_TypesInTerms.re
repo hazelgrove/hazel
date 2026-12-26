@@ -127,6 +127,7 @@ let prints_lists = (name, with_: Exp.t => Exp.t) =>
           ignore(
             Haz3lcore.(
               ExpToSegment.exp_to_segment(
+                ~ctx=ExpToSegment.in_scope_everywhere,
                 ~settings=
                   ExpToSegment.Settings.of_core(
                     ~inline=true,
@@ -185,11 +186,12 @@ let tests = (
       },
     ),
     takes_each_once(
-      "Exp.annotation_trace",
+      "Exp.fast_equal_with_annotations",
       ~objects=3,
       exp => {
         let elab = elab(exp);
-        () => ignore(Exp.annotation_trace(elab): IdTagged.annotation_trace);
+        let other = Exp.replace_all_ids(elab);
+        () => ignore(Exp.fast_equal_with_annotations(elab, other): bool);
       },
     ),
     /* The value is the only thing that has its types built again, and what a

@@ -82,6 +82,7 @@ let depends_on_layout = (text, term) =>
 let unfinished_reads_back = (~on_layout=ignore, typed, term) => {
   let printed =
     ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~settings=ExpToSegment.Settings.editable(~inline=false),
       term,
     )
@@ -157,6 +158,7 @@ let print = s =>
   switch (Parser.to_term(s, ~root=Exp)) {
   | Some(term) =>
     ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~settings=ExpToSegment.Settings.editable(~inline=true),
       term,
     )
@@ -1143,6 +1145,14 @@ let elaborated = {
         : [(2, named), ...small]
           @ [
             (3, Test_Evaluator_IncrTypes.gen_program),
+            /* Include types shown in a different scope from their original names. */
+            (
+              2,
+              map(
+                Test_Statics_Naming.source_of,
+                Test_Statics_Naming.gen_program,
+              ),
+            ),
             /* Module items survive elaboration, including nested binders.
                Draw the same members as the signature laws. */
             (
@@ -1226,7 +1236,7 @@ let elaborated = {
   )
   |> with_report(~reset=() => reads := [], ~report);
 };
-let module_elaboration = (name, src) =>
+let module_elaboration = (~show_ascriptions=true, name, src) =>
   test_case(
     name,
     `Quick,
@@ -1240,7 +1250,7 @@ let module_elaboration = (name, src) =>
         List.length(Test_Statics_Prelude.errors(info)),
       );
       elaboration_reads_back(
-        ~show_ascriptions=true,
+        ~show_ascriptions,
         ~show_fixpoints=false,
         ~show_implicit_quantifiers=false,
         elab,
@@ -1312,6 +1322,15 @@ let tests = [
       module_elaboration(
         "Module binders inside a module",
         "{ let x0 = { module y0 = 1 }; let x1 = { type U = Bool }; module X2 = { module Y0 = true } }",
+      ),
+      module_elaboration(
+        ~show_ascriptions=false,
+        "Hiding casts keeps the type of a signature member",
+        "{ type T = { let y : Int } }",
+      ),
+      module_elaboration(
+        "A constructor applied at a named type",
+        "let x : Option(Option(Int)) = Some(Some(1)) in x",
       ),
       module_elaboration(
         "A module with only a type",

@@ -22,6 +22,7 @@ let result = (src: string): string =>
   Haz3lcore.(
     Printer.of_segment(
       ExpToSegment.exp_to_segment(
+        ~ctx=ExpToSegment.in_scope_everywhere,
         ~settings={
           ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
           show_ascriptions: true,

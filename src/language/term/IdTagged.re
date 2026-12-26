@@ -48,6 +48,8 @@ module IdTag = {
        into values (hole flavor, stuck unknown ops), so copies KEEP it;
        literal spellings are gated at display instead
        (ExpToSegment.Settings.use_literal_lexemes).
+     A type's names (called) are of the last kind: they say what the type is
+     called wherever a copy of it goes, and the ids in them name no node.
      Cache/recompute gates comparing terms must not use annotation-blind
      equality — see Equality.with_annotations and each sort's
      fast_equal_with_annotations. */
@@ -62,6 +64,19 @@ module IdTag = {
        tokens). Printing uses it verbatim after validating it still
        matches the term's value; None for rebuilt/internal terms. */
     lexeme: option(string),
+    /* The names a type was written by, before they were written out, for
+       showing it (Naming); the outermost first, `U` before `T` in
+       `type U = T`. Empty for any other term. No part of what the type is:
+       comparison and hashing do not see it. */
+    [@equal (_, _) => true]
+    called: list(called),
+  }
+  /* A name (`T`, `M.T`), which says by the binding it refers to where it is
+     from (TyVar), and what it was applied to: `Tag(Int)` has one argument,
+     `R(a, b)(c)` two, the first of them a pair. */
+  and called = {
+    name: Grammar.typ_t(t),
+    args: list(Grammar.typ_t(t)),
   };
 
   /* Constructors for IdTag.t */
@@ -72,6 +87,7 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
+    called: [],
   };
 
   /* Create annotation with invalid id and empty secondary (for temporary terms) */
@@ -81,6 +97,7 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
+    called: [],
   };
 
   let is_temp = ({ ids, _ }: t): bool =>
@@ -99,6 +116,7 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
+    called: [],
   };
 
   /* Create annotation with specific ids and secondary.
@@ -115,6 +133,7 @@ module IdTag = {
     secondary,
     incomplete,
     lexeme,
+    called: [],
   };
 
   let rep_id = ({ ids, _ }: t) => List.hd_exn(ids);
@@ -139,7 +158,9 @@ module IdTag = {
      `)` of `f(5` completes the tile). Mask ids (tile id, prefix token_id,
      debris) are omitted so comparison stays id-insensitive, matching
      structural equality; aligned structure guarantees a mask cannot move
-     between nodes, and the per-node mask list is compared in order. */
+     between nodes, and the per-node mask list is compared in order.
+     Not in it are the names a type was written by, though they are shown:
+     these have types in them (Equality.same_annotations compares both). */
   [@deriving eq]
   type annotation_entry = {
     lexeme: option(string),
@@ -283,6 +304,7 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
       secondary: IdTag.empty_secondary,
       incomplete: [],
       lexeme: annotation.lexeme,
+      called: annotation.called,
     },
   };
 };
@@ -312,6 +334,19 @@ let replace_temp = ({ term, annotation }: t('a)): t('a) => {
   annotation: IdTag.replace_temp(annotation),
 };
 
+let called = (x: t('a)): list(IdTag.called) => x.annotation.called;
+let with_called = (called: list(IdTag.called), x: t('a)): t('a) => {
+  incr(built);
+  {
+    ...x,
+    annotation: {
+      ...x.annotation,
+      called,
+    },
+  };
+};
+
+type annotation_entry = IdTag.annotation_entry;
 /* What the nodes of a term are annotated with, in the order of a traversal:
    how many nodes there are, and those with something to compare, few in most
    terms, each with the number of nodes before it, the latest first. */
@@ -339,13 +374,6 @@ let trace_node =
     },
 };
 
-let append_trace = (before, after): annotation_trace => {
-  nodes: before.nodes + after.nodes,
-  annotated:
-    List.map(after.annotated, ~f=((n, entry)) => (before.nodes + n, entry))
-    @ before.annotated,
-};
-
 /* Whether the entries of two nodes are equal, but for leading_plus, for which
    it would need their terms. Hardly any node has a lexeme or
    a mask, so this makes no entry for the others. */
@@ -366,18 +394,6 @@ let same_annotation_entry =
       IdTag.annotation_entry_of(~leading_plus=false, b),
     )
   };
-
-/* Pair a structural equality with an in-order annotation trace check so
-   lexeme-only and tile-completion-only edits invalidate caches/reuse.
-   A term is asked about itself first: the walks below are as long as the
-   term, and the traces build it again. */
-let with_annotation_trace =
-    (~trace: 'a => annotation_trace, ~eq: ('a, 'a) => bool, a: 'a, b: 'a)
-    : bool =>
-  phys_equal(a, b)
-  || eq(a, b)
-  && equal_annotation_trace(trace(a), trace(b));
-
 module FreshGrammar =
   Grammar.Factory({
     type t = IdTag.t;

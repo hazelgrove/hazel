@@ -56,6 +56,7 @@ module TyVarMap: {
   let set: (t('a), ~key: TyVar.t, ~data: 'a) => t('a);
   let find: (t('a), TyVar.t) => option('a);
   let mem: (t('a), TyVar.t) => bool;
+  let iteri: (t('a), ~f: (~key: TyVar.t, ~data: 'a) => unit) => unit;
 };
 
 /* Private, as the size has to agree with the entries: build one with `extend`

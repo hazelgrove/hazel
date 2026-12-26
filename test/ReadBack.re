@@ -11,7 +11,10 @@ open EditingPrelude;
 let exp_to_segment_settings = ExpToSegment.Settings.editable(~inline=true);
 
 let exp_to_segment =
-  ExpToSegment.exp_to_segment(~settings=exp_to_segment_settings);
+  ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=exp_to_segment_settings,
+  );
 
 let defensive_print = (exp: Exp.t): string =>
   print_seg(exp_to_segment(exp));
@@ -392,11 +395,19 @@ let elaboration_reads_back =
       },
     );
   let print = e =>
-    ExpToSegment.exp_to_segment(~settings, e)
+    ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~settings,
+      e,
+    )
     |> PrettySegment.prettify
     |> print_seg;
   let text = print(elab);
-  let expected = displayed(~settings, elab);
+  /* A type written out by statics reads back by its name in scope.
+     The naming laws check that the name still denotes that type. */
+  let expected =
+    displayed(~settings, elab)
+    |> Naming.exp(ExpToSegment.in_scope_everywhere);
   let check = (parser, read) => {
     let again = print(read);
     let same = Printed.equal.exp(expected, module_bindings(read));

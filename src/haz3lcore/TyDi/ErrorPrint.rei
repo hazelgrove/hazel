@@ -45,7 +45,8 @@ module Print: {
       Language.Typ.t
     ) =>
     string;
-  let typ: Language.Typ.t => string;
+  /* The type as it is called where [ctx] is in scope (see Naming). */
+  let typ: (~ctx: Language.Ctx.t, Language.Typ.t) => string;
 };
 let string_of_marks: (Language.Info.t, list(Language.Mark.t)) => string;
 let term_string_of: Language.Info.t => string;

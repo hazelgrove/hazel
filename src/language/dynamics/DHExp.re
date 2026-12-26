@@ -15,39 +15,29 @@ let fast_copy: (Id.t, t) => t = IdTagged.fast_copy;
 
 let mk = (ids, term): t => IdTagged.mk_internal(ids, term);
 
-let rec strip_ascriptions =
+let strip_ascriptions = {
+  let rec pat = (continue, p: Pat.t) =>
+    switch (p.term) {
+    | Asc(inner, _) => pat(continue, inner)
+    | _ => continue(p)
+    };
+  let rec exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    | Asc(inner, _) => exp(continue, inner)
+    | _ => continue(e)
+    };
   map_term(
-    ~f_pat=
-      (continue, t) =>
-        switch (t.term) {
-        | Asc(p, _) => strip_ascriptions_pat(p)
-        | _ => continue(t)
+    ~f_pat=pat,
+    ~f_exp=exp,
+    /* A signature declares a value by its type. The colon in a SigLet
+       is part of that declaration, even when casts are hidden. */
+    ~f_sig=
+      (continue, item) =>
+        switch (item.term) {
+        | SigLet(_) => item
+        | _ => continue(item)
         },
-    ~f_exp=
-      (continue, exp) => {
-        switch (term_of(exp)) {
-        /* Remove Asciptions */
-        | Asc(d, _) => strip_ascriptions(d)
-        | _ => continue(exp)
-        }
-      },
     _,
-  )
-and strip_ascriptions_pat = (p: Pat.t): Pat.t => {
-  Pat.map_term(
-    ~f_pat=
-      (continue, t) =>
-        switch (t.term) {
-        | Asc(p, _) => strip_ascriptions_pat(p)
-        | _ => continue(t)
-        },
-    ~f_exp=
-      (continue, t) =>
-        switch (t.term) {
-        | Asc(e, _) => strip_ascriptions(e)
-        | _ => continue(t)
-        },
-    p,
   );
 };
 
@@ -90,7 +80,7 @@ let embedded_ty_vars = (exp: t): list(TyVar.t) => {
   let collect =
     TypWalk.once_in_term(
       (_, typ) => {
-        vars := Typ.free_vars(typ) @ vars^;
+        vars := Typ.mentioned_vars(typ) @ vars^;
         typ;
       },
       Fn.id,
@@ -126,7 +116,7 @@ let rec ty_subst = (~into_closures: bool, s: Typ.t, tpat: TPat.t, exp: t): t => 
   switch (TPat.tyvar_of_utpat(tpat)) {
   | None => exp
   | Some(x) =>
-    let free_in_s = lazy(Typ.free_vars(s));
+    let free_in_s = lazy(Typ.mentioned_vars(s));
     /* Many casts and lists hold one type object, and go on holding one. */
     let subst =
       TypWalk.once_in_term((_, typ) => Typ.subst(s, tpat, typ), Fn.id);
@@ -251,12 +241,14 @@ let ty_subst_many =
           arg =>
             List.exists(
               ~f=x => List.mem(names, x, ~equal=TyVar.equal),
-              Typ.free_vars(arg),
+              Typ.mentioned_vars(arg),
             ),
         args,
       )) {
     let taken_base =
-      names @ List.concat_map(args, ~f=Typ.free_vars) @ embedded_ty_vars(exp);
+      names
+      @ List.concat_map(args, ~f=arg => Typ.mentioned_vars(arg))
+      @ embedded_ty_vars(exp);
     let (_, rev_renamed) =
       List.fold_left(
         binders, ~init=(taken_base, []), ~f=((taken, acc), b: TPat.t) =>

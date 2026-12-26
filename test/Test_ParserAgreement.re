@@ -109,6 +109,7 @@ let print_loose = (e: AST.exp): string =>
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
   |> Exp.map_term(~f_exp=Test_ParserPieces.strip_error_hole)
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings={
          ...ExpToSegment.Settings.editable(~inline=true),
          parenthesization: Structural,

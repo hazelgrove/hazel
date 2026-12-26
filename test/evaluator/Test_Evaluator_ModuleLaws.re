@@ -1291,11 +1291,11 @@ let declarations_reported =
     )
   );
 
-/* Two declarations of B may both name the same M. A tag distinguishes
-   the bindings even though removing it leaves a type that still fits. */
+/* Both Bs name the same M, so rechecking alone cannot tell whether
+   the printer confused them. Naming writes out the hidden B.T. */
 let same_definition =
   test_case(
-    "A shadowed alias of the same type still has a tag",
+    "A shadowed alias of the same type is written out",
     `Quick,
     () => {
       let program = around =>
@@ -1305,7 +1305,12 @@ let same_definition =
         ++ "let bad = { type B = M; module M = { type T = [Bool] }; let r = v } in "
         ++ around("bad");
       let shown = Option.value_exn(shown_type(program));
-      check(bool, shown, true, String.is_substring(shown, ~substring="B~"));
+      check(
+        string,
+        "The hidden B.T is written out",
+        "{ type B = M; module M:{ type T = [Bool] }; let r:Float }",
+        shown,
+      );
       check(
         list(string),
         "Both Bs name the same type",
