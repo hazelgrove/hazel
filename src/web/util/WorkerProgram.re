@@ -167,6 +167,12 @@ let finished = (copies, revision, response) => {
 };
 
 let post = (copies, { request_id, batch }: t) => {
+  if (List.length(batch) > 1
+      && List.exists(batch, ~f=((_, v: value)) =>
+           Option.is_some(v.input.question)
+         )) {
+    invalid_arg("A type question requires a single slide cell");
+  };
   let sources = ref(copies.sources);
   let caches = ref(copies.caches);
   let batch =
