@@ -35,6 +35,7 @@ type settings = {
   ignore_dynamic_errors: bool,
   ignore_function_types: bool,
   ignore_constructor_types: bool,
+  ignore_list_types: bool,
   sums_as_maps: bool,
   ignore_function_names: bool,
   ignore_explicit_unlabelling: bool,
@@ -58,7 +59,7 @@ let syntactic: equality;
 let semantic_settings: settings;
 let semantic: equality;
 let ignoring_ascriptions: equality;
-let annotation_trace: Any.t => list(IdTagged.annotation_entry);
+let annotation_trace: Any.t => IdTagged.annotation_trace;
 let with_annotations: equality => equality;
 let syntactic_with_annotations: equality;
 /* The same, but each two expressions or types are compared only once, also as
