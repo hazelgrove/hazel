@@ -65,35 +65,31 @@ let elab_type_of =
    With `exactly` they are to be the same. Gives whether there were two types to
    compare. */
 let check_elaboration_preserves_type =
-    (~exactly=false, exp: Language.Exp.t): bool =>
-  switch (safe_statics(exp)) {
-  | `Skip => false
-  | `Ok(m_user, elab) =>
-    switch (elab_type_of(m_user, exp)) {
+    (~exactly=false, exp: Language.Exp.t): bool => {
+  let mk = Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)));
+  let (m_user, elab) = mk(exp);
+  switch (elab_type_of(m_user, exp)) {
+  | None => false
+  | Some(user_ty) =>
+    let (m_elab, _) = mk(elab);
+    switch (elab_type_of(m_elab, elab)) {
     | None => false
-    | Some(user_ty) =>
-      switch (safe_statics(elab)) {
-      | `Skip => false
-      | `Ok(m_elab, _) =>
-        switch (elab_type_of(m_elab, elab)) {
-        | None => false
-        | Some(elab_ty) =>
-          let holds =
-            exactly
-              ? Alcotest.equal(testable_typ, user_ty, elab_ty)
-              : Typ.is_consistent(Ctx.empty, user_ty, elab_ty);
-          if (!holds) {
-            Alcotest.failf(
-              "the program has the type %s, its elaboration %s",
-              QCheck_Util.show_core_typ(user_ty),
-              QCheck_Util.show_core_typ(elab_ty),
-            );
-          };
-          true;
-        }
-      }
-    }
+    | Some(elab_ty) =>
+      let holds =
+        exactly
+          ? Alcotest.equal(testable_typ, user_ty, elab_ty)
+          : Typ.is_consistent(Ctx.empty, user_ty, elab_ty);
+      if (!holds) {
+        Alcotest.failf(
+          "the program has the type %s, its elaboration %s",
+          QCheck_Util.show_core_typ(user_ty),
+          QCheck_Util.show_core_typ(elab_ty),
+        );
+      };
+      true;
+    };
   };
+};
 
 let elaboration_law = (~quick, ~count, name, programs) => {
   let compared = QuickAndSlow.aim("compared");
@@ -187,25 +183,20 @@ let differing_subs =
             | Some((recorded_ty, ctx, elab_term)) =>
               let parent_ty =
                 recorded_ty |> Typ.normalize(ctx) |> Typ.all_ids_temp;
-              switch (safe_statics(~ctx, elab_term)) {
-              | `Skip => ()
-              | `Ok(m_elab, _) =>
-                switch (
-                  Statics.Map.lookup_exp(Exp.rep_id(elab_term), m_elab)
-                ) {
-                | None => ()
-                | Some({ elab_syn_ty, ctx: elab_ctx, _ }) =>
-                  let fresh_ty =
-                    elab_syn_ty |> Typ.normalize(elab_ctx) |> Typ.all_ids_temp;
-                  if (!Typ.fast_equal(parent_ty, fresh_ty)) {
-                    let disagreement = {
-                      sub,
-                      parent_ty,
-                      fresh_ty,
-                    };
-                    results := [disagreement, ...results^];
+              let (m_elab, _) = Statics.mk(CoreSettings.on, ctx, elab_term);
+              switch (Statics.Map.lookup_exp(Exp.rep_id(elab_term), m_elab)) {
+              | None => ()
+              | Some({ elab_syn_ty, ctx: elab_ctx, _ }) =>
+                let fresh_ty =
+                  elab_syn_ty |> Typ.normalize(elab_ctx) |> Typ.all_ids_temp;
+                if (!Typ.fast_equal(parent_ty, fresh_ty)) {
+                  let disagreement = {
+                    sub,
+                    parent_ty,
+                    fresh_ty,
                   };
-                }
+                  results := [disagreement, ...results^];
+                };
               };
             };
           };
@@ -493,13 +484,18 @@ let tests = (
           "let (e : Int -> ?, o : Int -> Int) = (fun n -> if n == 0 then 0 else o(n - 1), fun n -> e(n)) in (e, o)",
           "let f = fun n -> if n == 0 then 0 else f(n - 1) in f",
         ],
-        ~f=program =>
-        check_no_violations(
-          ~violations=differing_subs,
-          ~show=show_syn_disagreement,
-          ~msg=program,
-          parse_exp(program),
-        )
+        ~f=program => {
+          let exp = parse_exp(program);
+          Alcotest.(
+            check(
+              list(string),
+              program,
+              [],
+              differing_subs(statics(exp), exp)
+              |> List.map(~f=show_syn_disagreement),
+            )
+          );
+        },
       )
     ),
     Alcotest.test_case(

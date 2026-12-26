@@ -52,7 +52,7 @@ let check_runs =
     ) =>
   Test_Evaluator_Properties.check_incremental_runs(
     ~step_limit=100_000,
-    ~testable=testable_as_shown,
+    ~same=Alcotest.equal(testable_as_shown),
     ~msg="Incremental eval and fresh eval agree",
     ~require_comparison,
     ~may_diverge,
@@ -195,7 +195,7 @@ let test_other_term_at_id = () =>
         own: own^,
       };
       Test_Evaluator_Properties.check_incremental_against_fresh(
-        ~testable=testable_as_shown,
+        ~same=Alcotest.equal(testable_as_shown),
         ~msg=src,
         ~require_comparison=true,
         ~probes_before=probes,
@@ -220,7 +220,7 @@ let test_case_without_arms = () => {
     !Exp.fast_equal_with_annotations(exp, edited),
   );
   Test_Evaluator_Properties.check_incremental_against_fresh(
-    ~testable=testable_as_shown,
+    ~same=Alcotest.equal(testable_as_shown),
     ~msg="definitions swapped",
     ~require_comparison=true,
     exp,
@@ -451,7 +451,7 @@ let test_labeled_test = () => {
   let edited =
     Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=3, exp);
   Test_Evaluator_Properties.check_incremental_against_fresh(
-    ~testable=testable_as_shown,
+    ~same=Alcotest.equal(testable_as_shown),
     ~msg="an argument edited",
     ~require_comparison=true,
     exp,

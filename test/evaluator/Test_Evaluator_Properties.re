@@ -49,12 +49,6 @@ let qcheck_evaluator_does_not_crash_test =
     }
   });
 
-let testable_core_exp =
-  testable(
-    Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
-    Equality.semantic.exp,
-  );
-
 /* Results compared up to alpha-equivalence and leftover ascriptions. The two
    forms agree on neither: a let ascribes the value once more than an
    ascription does (`():T:T` against `():T`), and substituting its binder can
@@ -836,35 +830,20 @@ let no_comparison = (~require_comparison: bool, reason: string): unit =>
     );
   };
 
-/* Checks that two runs of `term` have the same reports of tests: at each test,
-   in the order of the tests, the same from every execution, in the same order.
-   Not the id of a test that `term` does not have, see `written_ids`. */
-let check_same_tests =
-    (
-      ~testable: testable(Exp.t),
-      msg: string,
-      term: Exp.t,
-      expected: TestMap.t,
-      received: TestMap.t,
-    )
-    : unit => {
-  let ids = written_ids(term);
-  let id =
-    Alcotest.testable(Id.pp, (id1, id2) =>
-      Id.equal(id1, id2) || !Id.Set.mem(ids, id1) && !Id.Set.mem(ids, id2)
-    );
-  let instance =
-    Alcotest.testable(TestMap.pp_instance_report, (a, b) =>
-      a.status == b.status
-      && a.hint == b.hint
-      && Alcotest.equal(testable, a.exp, b.exp)
-    );
-  check(
-    list(pair(id, list(instance))),
-    msg ++ " (test reports)",
-    TestMap.to_list(expected),
-    TestMap.to_list(received),
-  );
+/* A written test keeps its id. As in perf_incr, a site absent from the
+   source has no stable key across runs (see written_ids). */
+let run_of = (ids, (result, state: EvaluatorState.t)): SameResults.run => {
+  result,
+  tests:
+    List.map(TestMap.to_list(state.tests), ~f=((id, reports)) =>
+      (
+        {
+          SameResults.key: Id.Set.mem(ids, id) ? Id.show(id) : "none",
+          name: () => "the test " ++ Id.show(id),
+        },
+        reports,
+      )
+    ),
 };
 
 /* Runs the programs in turn, each with the cache of the run before it, and
@@ -874,7 +853,7 @@ let check_incremental_runs =
     (
       ~step_limit: int=10000,
       ~compared: option(ref(int))=?,
-      ~testable: testable(Exp.t),
+      ~same: option((Exp.t, Exp.t) => bool)=?,
       ~msg: string,
       ~require_comparison: bool,
       /* The programs are random. If the first takes more steps than the limit,
@@ -930,21 +909,24 @@ let check_incremental_runs =
       | (Some((eval_info, elab)), Some(prev)) =>
         switch (try_eval(eval_info, elab), try_eval(~prev, eval_info, elab)) {
         | (
-            Some(LimitedCompleted((e_fresh, state_fresh))),
-            Some(LimitedCompleted((e_incr, state_incr))),
+            Some(LimitedCompleted((_, state_fresh) as fresh)),
+            Some(LimitedCompleted((_, state_incr) as incremental)),
           ) =>
           Option.iter(compared, ~f=incr);
-          check_same_tests(
-            ~testable,
-            msg,
-            exp,
-            EvaluatorState.get_tests(state_fresh),
-            EvaluatorState.get_tests(state_incr),
-          );
-          check(testable, msg, e_fresh, e_incr);
+          let ids = written_ids(exp);
+          switch (
+            SameResults.difference(
+              ~same?,
+              ~scratch=run_of(ids, fresh),
+              run_of(ids, incremental),
+            )
+          ) {
+          | None => ()
+          | Some({ what, detail }) => failf("%s: %s: %s", msg, what, detail)
+          };
           check_same_samples(
             msg,
-            exp,
+            ids,
             EvaluatorState.get_probes(state_fresh),
             EvaluatorState.get_probes(state_incr),
           );
@@ -969,7 +951,7 @@ let check_incremental_against_fresh =
     (
       ~step_limit=?,
       ~compared=?,
-      ~testable,
+      ~same=?,
       ~msg,
       ~require_comparison,
       ~probes_before=no_probes,
@@ -981,7 +963,7 @@ let check_incremental_against_fresh =
   check_incremental_runs(
     ~step_limit?,
     ~compared?,
-    ~testable,
+    ~same?,
     ~msg,
     ~require_comparison,
     [(probes_before, exp), (probes_after, edited)],
@@ -1039,7 +1021,6 @@ let incremental_recursive_lets_tests =
           let exp = parse_exp(fill(template, a, b, c));
           List.iter([a, b, c], ~f=v =>
             check_incremental_against_fresh(
-              ~testable=testable_core_exp,
               ~msg=
                 Printf.sprintf(
                   "%s, editing %d: incremental and fresh agree",
@@ -1063,7 +1044,6 @@ let literal_edit_test = (name, src, ~from) =>
     () => {
       let exp = parse_exp(src);
       check_incremental_against_fresh(
-        ~testable=testable_core_exp,
         ~msg="Incremental eval and fresh eval agree",
         ~require_comparison=true,
         exp,

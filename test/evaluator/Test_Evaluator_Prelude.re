@@ -46,12 +46,7 @@ let evaluation_test =
     evaluate(unevaluated),
   );
 
-let parse_exp = (s: string) => {
-  switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
-  | Some(e) => e
-  | None => Alcotest.fail("Failed to parse expression: " ++ s)
-  };
-};
+let parse_exp = AtOnce.exp;
 
 /* Build probe capture targets from a zipper's refractors: the union of the
  * manual and ephemeral probe ids, each paired with the refs visible at that
@@ -307,14 +302,18 @@ let value_comparison = (): value_comparison => {
   };
 };
 
-/* Checks that two runs of `term` have the same samples: at each probe, the
+/* Checks that two runs of the program have the same samples: at each probe, the
    same values from the same calls with the same bindings, in the same order.
    Not the times and the numbers of steps, which tell runs apart. Nor the id
-   of a call or of a binding that `term` does not have, see `written_ids`. */
+   of a call or of a binding outside the program's `written_ids`. */
 let check_same_samples =
-    (msg: string, term: Exp.t, expected: Sample.Map.t, received: Sample.Map.t)
+    (
+      msg: string,
+      ids: Id.Set.t,
+      expected: Sample.Map.t,
+      received: Sample.Map.t,
+    )
     : unit => {
-  let ids = written_ids(term);
   let equal_call = (c1: CallStack.frame, c2: CallStack.frame) =>
     CallStack.equal_frame(c1, c2)
     || !Id.Set.mem(ids, c1.id)
