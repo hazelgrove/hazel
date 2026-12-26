@@ -199,6 +199,29 @@ let logged = () =>
     check(bool, "whole program", true, is_logged(both, Join));
   });
 
+let import = () =>
+  with_slide("let x = 1 in\nlet y = x in\ny", (step, m, rows) => {
+    let settings = m.current.globals.settings.core;
+    let save = (m: History.Model.t) =>
+      Editors.Store.save(~autosave=false, m.current.editors);
+    let export = () =>
+      ScratchMode.Persist.export_all(
+        "scratch",
+        ~default_names=["Cells"],
+        ~default_current=0,
+      );
+    save(m);
+    let file = export();
+    save(step(m, act(Open(List.hd_exn(rows).id))));
+    ScratchMode.Persist.import_all("scratch", file);
+    switch (
+      ScratchMode.Persist.load_scratchpad(~settings, "scratch", "Cells").kind
+    ) {
+    | Code({ stack, _ }) => assert_ids("the whole program", [], stack.ids)
+    | Drv(_) => fail("expected a program")
+    };
+  });
+
 let page = () =>
   with_slide("let x = 1 in\nlet y = x + 1 in\ny", (step, m, rows) => {
     let x = List.hd_exn(rows).id;
@@ -335,6 +358,7 @@ let tests = (
     test_case("an unfinished in closes no editor", `Quick, swallowed),
     test_case("undo leaves open what is open", `Quick, undo_view),
     test_case("the log has what opens and closes", `Quick, logged),
+    test_case("an import opens whole programs", `Quick, import),
     test_case("step into a closed function", `Quick, step_into),
     test_case("a type error and a jump across cells", `Quick, jump),
   ],

@@ -699,7 +699,9 @@ module Persist = {
       );
       List.iter(
         ~f=
-          (sp: Scratchpad.persistent) =>
+          (sp: Scratchpad.persistent) => {
+            /* Those that were open are of the slide that this replaces. */
+            save_ids(cells_key(prefix, sp.name), []);
             switch (sp.kind) {
             | CodePersist({ editor, agent }) =>
               switch (editor) {
@@ -716,7 +718,8 @@ module Persist = {
               };
               save_agent(prefix, sp.name, agent);
             | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
-            },
+            };
+          },
         scratchpads,
       );
     }) {
