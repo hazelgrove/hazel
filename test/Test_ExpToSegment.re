@@ -1113,6 +1113,53 @@ let tests = (
         );
       },
     ),
+    /* What the settings hide in an expression is hidden also in the types that
+       hold one, wherever the type stands. */
+    test_case(
+      "An expression in a type prints as it does alone",
+      `Quick,
+      () => {
+        let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+        let settings = {
+          ...exp_to_segment_settings,
+          hide_fixpoints: true,
+        };
+        let without_ascriptions = {
+          ...settings,
+          show_ascriptions: false,
+        };
+        let print = (settings, text) =>
+          print_seg(ExpToSegment.exp_to_segment(~settings, read(text)));
+        let in_type = e => [
+          "type t = proof_of " ++ e ++ " end in 1",
+          "type s = { type t = proof_of " ++ e ++ " end } in 1",
+          "type s = { let x : proof_of " ++ e ++ " end } in 1",
+          "type s = { let (x : proof_of " ++ e ++ " end) } in 1",
+          "type s = { let x : { let y : proof_of " ++ e ++ " end } } in 1",
+        ];
+        List.iter(
+          [
+            (settings, "let f = fix f -> 1 in f", "let f = 1 in f"),
+            (
+              without_ascriptions,
+              "let (f : Int) = (1 : Int) in f",
+              "let (f) = (1) in f",
+            ),
+          ],
+          ~f=((settings, e, alone)) => {
+            check(string, e, alone, print(settings, e));
+            List.iter(in_type(e), ~f=text =>
+              check(
+                bool,
+                text ++ " prints as " ++ print(settings, text),
+                true,
+                String.is_substring(print(settings, text), ~substring=alone),
+              )
+            );
+          },
+        );
+      },
+    ),
     /* A singleton tuple has no comma, so its `=` is the one tile that can
        draw a mark on it, as on a value a cast failed on */
     test_case(
@@ -2307,6 +2354,10 @@ in f(42)|},
     /* Drv (of_* end) forms: drv builders/printers thread secondary; without
        this, PreserveExact printed glommed unparseable text (of_propTruthend) */
     roundtrip_text_test({|Drv: of_prop|}, {|of_prop Truth end|}),
+    roundtrip_text_test(
+      {|Drv: a quoted name|},
+      {|of_alfa_exp fun $p : $t -> $x end|},
+    ),
     roundtrip_text_test(
       {|Drv: of_alfa_exp spaced|},
       {|of_alfa_exp 1  +  2 end|},
@@ -4297,6 +4348,127 @@ let hole_operator_tests = (
   ],
 );
 
+/* A form that has its delimiters, with one missing inside it, is an operand like
+   any other: the parentheses that the terms around it need are printed, and read
+   back. The terms are built here: one that was read has the parentheses that
+   were typed, and needs no others. */
+module Enclosed = {
+  type t =
+    | Number(int)
+    /* The text of a form that lacks something inside */
+    | Form(string)
+    | BinOp(Operators.op_bin_num, t, t);
+
+  let form = {
+    open QCheck.Gen;
+    let unclosed = opener =>
+      map2(
+        Printf.sprintf("%s%d + %d", opener),
+        int_bound(9),
+        int_bound(9),
+      );
+    let inside = (before, after, opener) =>
+      map(inner => before ++ inner ++ after, unclosed(opener));
+    oneof([
+      inside("[2 + ", "]", "("),
+      inside("[[", "]]", "("),
+      inside("[1, ", "]", "("),
+      inside("{ let y = ", " }", "("),
+      inside("test ", " end", "("),
+      inside("case ", " | _ => 2 end", "("),
+      inside("case 1 | _ => ", " end", "("),
+      inside("f(", ")", "["),
+      inside("let y = ", " in 1", "("),
+      inside("let y = ", " in 1", "["),
+      inside("if ", " then 2 else 3", "("),
+    ]);
+  };
+
+  let rec gen = depth => {
+    open QCheck.Gen;
+    let leaf =
+      oneof([
+        map(n => Number(n), int_bound(9)),
+        map(t => Form(t), form),
+      ]);
+    depth == 0
+      ? leaf
+      : oneof_weighted([
+          (1, leaf),
+          (
+            4,
+            map3(
+              (op, l, r) => BinOp(op, l, r),
+              oneof_list([(Plus: Operators.op_bin_num), Minus, Times]),
+              gen(depth - 1),
+              gen(depth - 1),
+            ),
+          ),
+        ]);
+  };
+
+  let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+
+  let rec term = (t: t): Language.Exp.t =>
+    switch (t) {
+    | Number(n) => IdTagged.FreshGrammar.Exp.int(n)
+    | Form(text) => read(text)
+    | BinOp(op, l, r) =>
+      IdTagged.FreshGrammar.Exp.bin_op(Int(op), term(l), term(r))
+    };
+
+  let print = (~inline=true, term) =>
+    print_seg(
+      ExpToSegment.exp_to_segment(
+        ~settings=ExpToSegment.Settings.editable(~inline),
+        term,
+      ),
+    );
+
+  let reads_back = t => {
+    let term = term(t);
+    List.for_all([true, false], ~f=inline =>
+      Printed.equal.exp(term, read(print(~inline, term)))
+    );
+  };
+
+  let prints_as = (t, text) => {
+    check(string, "printed", text, print(term(t)));
+    check(bool, "reads back: " ++ text, true, reads_back(t));
+  };
+
+  let tests = (
+    "ExpToSegment.Enclosed",
+    [
+      test_case(
+        "The parentheses around one are printed",
+        `Quick,
+        () => {
+          prints_as(
+            BinOp(
+              Times,
+              BinOp(Plus, Number(1), Form("[2 + (3]")),
+              Number(4),
+            ),
+            "(1 + [2 + (3]) * 4",
+          );
+          prints_as(
+            BinOp(Plus, Number(1), Form("let y = (b in 1")),
+            "1 + (let y = (b in 1)",
+          );
+        },
+      ),
+      ...QuickAndSlow.law(
+           ~quick=10,
+           ~count=400,
+           "An operand that lacks a delimiter inside reads back",
+           QCheck.make(~print=t => print(term(t)), gen(3)),
+           reads_back,
+         ),
+    ],
+  );
+};
+
 /* An incomplete program prints as typed, without holes or space for the
    delimiters it lacks, and on one line or several it reads back as the same
    term: line breaks tell which operand a missing delimiter comes before. */
@@ -4323,7 +4495,6 @@ let incomplete_layout_tests = (
       "type t = Int",
       "type T = Int\n1",
       "1, 2)",
-      "x + let y = (b in 1",
       "x)\ny)",
       "[1 + (2, 3",
       "(1\n2",
@@ -5521,6 +5692,7 @@ let all = [
   hole_operator_tests,
   stranded_type_tests,
   incomplete_layout_tests,
+  Enclosed.tests,
   (
     "ExpToSegment: Defensive printing",
     QuickAndSlow.law(
