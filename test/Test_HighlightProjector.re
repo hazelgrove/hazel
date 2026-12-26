@@ -49,6 +49,7 @@ let explain = (~caret_on=shown_projector, source: string) => {
     CachedSyntax.mk(
       ~info_map=statics.info_map,
       ~dyn_map=Dynamics.Map.empty,
+      ~show_implicit_quantifiers=false,
       z,
     );
   let id = Option.value_exn(caret_on(syntax.segment));
