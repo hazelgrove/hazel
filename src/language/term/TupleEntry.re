@@ -116,10 +116,16 @@ let rec type_unknown = (ty: TermBase.Typ.t): option(TermBase.type_provenance) =>
 /* Of a type without a written label, only a bare `?` leaves the label of its
    values open. */
 let type_claim = (entry: t(TermBase.Typ.t)): claim =>
-  claim(
-    ~unwritten=ty => Option.is_some(type_unknown(ty)) ? Open : Closed,
-    entry,
-  );
+  switch (entry) {
+  /* The implicit label slots of positional projections accept any label.
+     A written hole must still wait for a label at a cast. */
+  | Labeled(_, l, _) when Label.is_positional(l) => Open
+  | _ =>
+    claim(
+      ~unwritten=ty => Option.is_some(type_unknown(ty)) ? Open : Closed,
+      entry,
+    )
+  };
 
 let both_or_neither_open =
     (e1: t(TermBase.Typ.t), e2: t(TermBase.Typ.t)): bool =>

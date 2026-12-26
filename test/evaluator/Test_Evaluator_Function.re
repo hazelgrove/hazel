@@ -92,7 +92,7 @@ let tests = (
       () => {
         parse_and_evaluate_test(
           {|[]|},
-          {|let f : ? -> ? = map(_, fun _ -> 1) in f([])|},
+          {|let f : ? -> ? = map@<?, Int>(_, fun _ -> 1) in f([])|},
         );
         parse_and_evaluate_test(
           {|[1.0 : Int, 2.0 : Int]|},

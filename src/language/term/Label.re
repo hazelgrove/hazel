@@ -19,6 +19,20 @@ let temp: term => t = term => {
   annotation: IdTagged.IdTag.temp(),
 };
 
+/* An implicit label slot in a type (fst, snd) makes no demand on
+   the label of a value. A written hole may yet demand a particular
+   label. As for implicit type applications, fresh copies stay implicit. */
+let positional = (): t => {
+  term: EmptyHole,
+  annotation: IdTagged.IdTag.mk_internal([Id.mk_implicit()]),
+};
+
+let is_positional = (l: t) =>
+  switch (l.term) {
+  | EmptyHole => Id.is_implicit(rep_id(l))
+  | _ => false
+  };
+
 /* The label's name, if it is a well-formed one */
 let name = (l: t): option(string) =>
   switch (l.term) {

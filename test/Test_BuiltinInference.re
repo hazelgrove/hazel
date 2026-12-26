@@ -5,7 +5,7 @@ module I = Test_Inference;
 module W = Test_ImplicitQuantificationLaws;
 module E = Test_Evaluator_Prelude;
 
-let rows = () => {
+let rows = {
   let path =
     List.find_exn(
       ["goldens/builtins.tsv", "test/goldens/builtins.tsv"],
@@ -50,7 +50,16 @@ let program = src => {
 };
 
 let expect_type = (src, ty, actual) => {
-  let expected = Typ.resolve_vars(W.ctx, parse_typ(ty));
+  /* In the table ?= stands for the implicit, open label slot of a
+     positional projection. The syntax in source would be a written hole. */
+  let expected =
+    Typ.resolve_vars(W.ctx, parse_typ(ty))
+    |> Typ.map_term(~f_label=(continue, l) =>
+         switch (l.term) {
+         | EmptyHole => Label.positional()
+         | _ => continue(l)
+         }
+       );
   if (!Typ.equal_up_to_aliases(W.ctx, expected, actual)) {
     fail(src ++ " expected " ++ ty ++ ", got " ++ Typ.pretty_print(actual));
   };
@@ -75,7 +84,9 @@ let example = ((name, signature, src, ty, value)) => {
 };
 
 let comparison = () => {
-  let (map, el) = I.checked(AtOnce.exp("hd_opt([fun x -> x]) == None"));
+  let p = program("hd_opt@<? -> ?>([fun x -> x]) == None");
+  check(bool, "same comparison error", true, I.agrees_as_written(p));
+  let (map, el) = I.checked(p.left_out);
   check(
     bool,
     "cannot compare functions",
@@ -100,7 +111,7 @@ let comparison = () => {
    one element so the type argument is determined, and choose witnesses
    for the partial operations. Test empty lists separately above. */
 module G = QCheck.Gen;
-let generate = ((name, signature), rs) => {
+let generate_poly = ((name, signature), rs) => {
   let comma = String.concat(~sep=", ");
   let choose = () =>
     G.oneof_list(["Int", "Bool", "[Int]", "(Int, Bool)", "Option(Int)"], rs);
@@ -163,6 +174,35 @@ let generate = ((name, signature), rs) => {
   name ++ "@<" ++ comma(ts) ++ ">(" ++ arg ++ ")";
 };
 
+/* The primitive range and the gradual table operations have no
+   type arguments to vary. Exercise their results on small rows. */
+let generate = ((name, signature), rs) =>
+  if (String.is_prefix(signature, ~prefix="poly ")) {
+    generate_poly((name, signature), rs);
+  } else {
+    let n = Int.to_string(G.int_bound(8, rs));
+    let b = Bool.to_string(G.bool(rs));
+    let row = "(a=" ++ n ++ ", b=" ++ b ++ ")";
+    name
+    ++ (
+      switch (name) {
+      | "range" => "(0," ++ n ++ ")"
+      | "pivot_table" =>
+        "([" ++ n ++ "], fun _ -> \"k\", fun x -> x, fun xs -> xs)"
+      | "group_by_label" =>
+        "([(key=\"k\",a=" ++ n ++ ",b=" ++ b ++ ")], `key`)"
+      | "to_lvs" => "(a=" ++ n ++ ")"
+      | "from_lvs" => "([(label=\"a\",value=" ++ n ++ ")])"
+      | "omit_all_labels" => "(" ++ row ++ ")"
+      | "project_labels"
+      | "select_labels"
+      | "omit_labels" =>
+        "(" ++ row ++ ", " ++ (G.bool(rs) ? "`a`" : "`b`") ++ ")"
+      | _ => fail(name)
+      }
+    );
+  };
+
 let preserves = src => {
   let p = program(src);
   let (map, el) = I.checked(p.left_out);
@@ -188,9 +228,9 @@ let preserves = src => {
 };
 
 let laws =
-  rows()
+  rows
   |> List.concat_map(~f=((name, signature, _, _, _)) =>
-       String.is_prefix(signature, ~prefix="poly ")
+       !String.is_empty(signature)
          ? QuickAndSlow.law(
              ~quick=1,
              ~count=20,
@@ -227,12 +267,31 @@ let mapped =
     preserves,
   );
 
+/* A cast from ? checks both payloads but does not demand labels for
+   positional projections. */
+let hidden_pair = rs => {
+  let x = Int.to_string(G.int_bound(99, rs));
+  let y = Bool.to_string(G.bool(rs));
+  let pick = G.bool(rs) ? "fst" : "snd";
+  let pair =
+    G.bool(rs)
+      ? "(a=" ++ x ++ ",b=" ++ y ++ ")" : "(" ++ x ++ "," ++ y ++ ")";
+  "let p : ? = " ++ pair ++ " in " ++ pick ++ "@<?,?>(p)";
+};
+
 let tests = (
   "BuiltinInference",
   [test_case("function in option", `Quick, comparison)]
-  @ List.map(rows(), ~f=((name, _, _, _, _) as row) =>
+  @ List.map(rows, ~f=((name, _, _, _, _) as row) =>
       test_case(name, `Quick, () => example(row))
     )
   @ mapped
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=40,
+      "positional projections through ?",
+      QCheck.make(~print=Fn.id, hidden_pair),
+      preserves,
+    )
   @ laws,
 );

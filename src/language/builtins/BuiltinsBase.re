@@ -3,6 +3,7 @@ open OptUtil.Syntax;
 open BuiltinsUtil;
 module Fresh = IdTagged.FreshGrammar;
 
+let positional = Label.positional;
 open Fresh.Typ;
 open Fresh;
 
@@ -547,12 +548,10 @@ let string_fns: list(BuiltinsUtil.fn) = [
 
 /* These two primitives read by position, even when the pair carries
    labels. Keep the label slots open independently of the payloads. */
-let pair_arg = () =>
-  prod_entries([
-    labeled'(Label.empty_hole(), var("a")),
-    labeled'(Label.empty_hole(), var("b")),
-  ]).
-    term;
+let pair_arg = () => {
+  let entry = name => labeled'(positional(), var(name));
+  prod_entries([entry("a"), entry("b")]).term;
+};
 let pair_fns: list(BuiltinsUtil.fn) = [
   {
     name: "fst",

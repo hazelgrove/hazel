@@ -82,7 +82,9 @@ let all_ids_temp = {
       ~f_typ,
       ~f_tpat=f,
       ~f_rul=f,
-      ~f_label=f,
+      /* Positional slots have no source id to discard. A temporary
+         id would turn them into written holes at a cast. */
+      ~f_label=(continue, l) => Label.is_positional(l) ? l : f(continue, l),
       ~f_eq=_ => IdTagged.IdTag.temp(),
       ty,
     );

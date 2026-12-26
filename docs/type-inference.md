@@ -66,6 +66,11 @@ labels are open, so `fst((x=1, y=true))` and `fst((1, true))` both give an
 A deferred argument `_` supplies no type. In `xs |> map(_, fun x -> x.a)` the
 type of `xs` determines the element type, and then the type of the field.
 
+The [builtin examples](../test/goldens/builtins.tsv) give the old and new
+signatures, then a call with its type arguments, result type and value.
+In these signatures `?=` denotes an implicit slot for any label. Unlike
+a hole written in a program, it never has to wait for a label at a cast.
+
 Operations that compute a tuple from labels, such as `pivot_table`, still
 use gradual types.
 

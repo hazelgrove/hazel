@@ -34,7 +34,8 @@ let value_claim: t('e) => claim;
 
 /* A type entry's claim. Without a written label, it is Open if it is a bare
    `?`, also in a projector, and Closed otherwise: `(?)`, an alias of `?` and
-   a type variable take no label. What every function on types keeps to:
+   a type variable take no label. An implicit label slot (Label.positional)
+   is Open regardless of the type. What every function on types keeps to:
    - rewriting an entry (map_type), filling in what is not known of it
      (Typ.match_synswitch) and the meet of two (Typ.meet) leave it Closed, or
      written with `_`, if it was, or for a meet if either was. `?` is then

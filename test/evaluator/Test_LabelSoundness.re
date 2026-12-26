@@ -41,7 +41,7 @@
    - Soundness, precision: `let t : (a=Int, ?) = (a=1, c=2) in
      let (a=_, b=x : Int) = t in x` stops at the pattern and does not say why.
      Where a value's type leaves a label or a size open, no cast asks for it.
-   - Soundness: `type T = + C(a=Int, b=Int) in map([(1, 2)], C)` gives
+   - Soundness: `type T = + C(a=Int, b=Int) in map@<?, ?>([(1, 2)], C)` gives
      [C(1, 2)], without the labels, and does not say why. A function's argument is
      cast when its call is stuck; a constructor's never is, and a cast of each one
      would cost too much where nearly all have what they ask for.
@@ -3165,7 +3165,7 @@ let tests = (
       "let t : (a=Int, ?) = (a=1, c=2) in let (a=_, b=x : Int) = t in x",
     ),
     holds("A function that another calls shows the labels it asks for", () =>
-      switch (result("map([(1, 2)], fun (a=x : Int, b=y : Int) -> x)")) {
+      switch (result("map@<?, ?>([(1, 2)], fun (a=x : Int, b=y : Int) -> x)")) {
       | Some(v) when shows_why(v) => Holds
       | Some(v) => Fails(show(v))
       | None => Fails("has errors")
@@ -3284,7 +3284,7 @@ let tests = (
         [
           "let g : ? = sub(b=_, a=_) in let v : ? = (10, 3) in g(v)",
           "let g : ? = sub(_, _) in g(10, 3)",
-          "map([(10, 3)], sub(_, _))",
+          "map@<?, ?>([(10, 3)], sub(_, _))",
         ],
         ~f=src =>
         switch (
@@ -3759,7 +3759,7 @@ let tests = (
     holds("A cast at a call gives the labels asked for further in", () =>
       gives_the_same(
         "1",
-        "let f = fun (a=(b=x : Int)) -> x in case map([(b=1)], f) | [x] => x | _ => 0 end",
+        "let f = fun (a=(b=x : Int)) -> x in case map@<?, ?>([(b=1)], f) | [x] => x | _ => 0 end",
       )
     ),
     holds("Also in a tuple without labels", () =>
@@ -3773,7 +3773,7 @@ let tests = (
       List.iter(["[(a=1)]", "[(b=1)]"], ~f=l =>
         switch (
           result(
-            "let sub = fun (a=x : Int, b=y : Int) -> x - y in map("
+            "let sub = fun (a=x : Int, b=y : Int) -> x - y in map@<?, ?>("
             ++ l
             ++ ", sub)",
           )
