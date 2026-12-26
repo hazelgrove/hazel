@@ -53,6 +53,17 @@ let two = (body: string): string =>
   ++ "} in "
   ++ body;
 
+/* ^two, with its commands written by the helpers new_splice and
+   eval_splice and joined by Bind. */
+let two_by_calls = (body: string): string =>
+  "let ^two = { type Model = (lo=SpliceRef, hi=SpliceRef); type Action = Int; type Expansion = Int; "
+  ++ "let init = Bind((new_splice((IntT, Some(\"0\"))), fun lo -> Bind((new_splice((IntT, Some(\"9\"))), fun hi -> Pure((lo=lo, hi=hi)))))); "
+  ++ "let update = fun m -> fun a -> Pure(m); "
+  ++ "let view = fun m -> Bind((eval_splice(m.lo), fun r -> Pure(Text(\"n\")))); "
+  ++ "let expand = fun m -> case (m.lo, m.hi) | (SpliceRef((_, lo)), SpliceRef((_, hi))) => lo + hi end "
+  ++ "} in "
+  ++ body;
+
 let on_one_line = (text: string): string =>
   String.split_on_chars(text, ~on=[' ', '\n'])
   |> List.filter(~f=word => !String.is_empty(word))
@@ -152,6 +163,11 @@ let statics_cases = [
     [],
   ),
   (
+    "commands written by the helpers new_splice and eval_splice",
+    two_by_calls("let x = 1 in ^two((lo=(x), hi=(2)))"),
+    [],
+  ),
+  (
     "a splice's code that is ill-typed is marked where it is written",
     two("^two((lo=(1 + \"a\"), hi=(2)))"),
     ["\"a\": Expecting type Int but got inconsistent type String"],
@@ -227,6 +243,11 @@ let evaluation_cases = [
     "a splice's code runs in the client's scope",
     "7",
     two("let x = 5 in ^two((lo=(x), hi=(2)))"),
+  ),
+  (
+    "a splice's code runs in the client's scope, with commands by the helpers",
+    "7",
+    two_by_calls("let x = 5 in ^two((lo=(x), hi=(2)))"),
   ),
   (
     "a use of a definition not yet written is indeterminate, and the program goes on",

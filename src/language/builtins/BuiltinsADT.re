@@ -552,6 +552,78 @@ module Splices = {
     sum_type([("SpliceRef", Some(prod([string(), unknown(Internal)])))]);
 };
 
+/* new_splice, set_splice and eval_splice: each command with the
+   continuation that answers its own answer, so livelit code reads as calls,
+   `Bind(new_splice((IntT, None)), fun r -> ...)`, and a command alone is
+   one step. */
+module SpliceFns = {
+  module Exp = Fresh.Exp;
+  module Pat = Fresh.Pat;
+  let cmd = (name: string, answer: Typ.t): Typ.term =>
+    TypParamAp(LivelitCmd.builtin(name), answer);
+  /* `fun (x, y) -> Name(((x, y), fun r -> Pure(r)))`, or with one
+     argument `fun x -> Name((x, fun r -> Pure(r)))`. */
+  let wrap = (~fn_name: string, ~args: list(string), name: string) => {
+    let param =
+      switch (args) {
+      | [x] => Pat.var(x)
+      | xs => Pat.tuple(List.map(xs, ~f=Pat.var))
+      };
+    let given =
+      switch (args) {
+      | [x] => Exp.var(x)
+      | xs => Exp.tuple(List.map(xs, ~f=Exp.var))
+      };
+    let pure =
+      Exp.fn(
+        Pat.var("r"),
+        Exp.ap(Forward, Exp.constructor("Pure", None), Exp.var("r")),
+        None,
+        None,
+      );
+    fixpoint(
+      fn_name,
+      Exp.fn(
+        param,
+        Exp.ap(Forward, Exp.constructor(name, None), Exp.tuple([given, pure])),
+        None,
+        Some(fn_name ++ "+"),
+      ),
+    );
+  };
+  let builtins: list(hazel_fn) = [
+    {
+      name: "new_splice",
+      arg:
+        Prod([
+          Unlabeled(LivelitCmd.builtin("Typ")),
+          Unlabeled(LivelitCmd.option(string())),
+        ]),
+      ret: cmd("UpdateCmd", LivelitCmd.builtin("SpliceRef")),
+      str: {|fun (t, code) -> NewSplice(((t, code), fun r -> Pure(r)))|},
+      imp: wrap(~fn_name="new_splice", ~args=["t", "code"], "NewSplice"),
+    },
+    {
+      name: "set_splice",
+      arg:
+        Prod([
+          Unlabeled(LivelitCmd.builtin("SpliceRef")),
+          Unlabeled(string()),
+        ]),
+      ret: cmd("UpdateCmd", prod([])),
+      str: {|fun (s, code) -> SetSplice(((s, code), fun r -> Pure(r)))|},
+      imp: wrap(~fn_name="set_splice", ~args=["s", "code"], "SetSplice"),
+    },
+    {
+      name: "eval_splice",
+      arg: LivelitCmd.builtin("SpliceRef").term,
+      ret: cmd("ViewCmd", LivelitCmd.option(LivelitCmd.builtin("Result"))),
+      str: {|fun s -> EvalSplice((s, fun r -> Pure(r)))|},
+      imp: wrap(~fn_name="eval_splice", ~args=["s"], "EvalSplice"),
+    },
+  ];
+};
+
 module JSON = {
   /* Self-reference for the recursive type */
   let self: Typ.t = var("JSON");
@@ -1208,7 +1280,7 @@ let constructors: Ctx.t = {
   );
 };
 
-let builtins = Option.builtins;
+let builtins = Option.builtins @ SpliceFns.builtins;
 let constructor_entries = constructors.entries @ types;
 
 /* Build an Ord-returning compare builtin from an Atom.compare_entry, the

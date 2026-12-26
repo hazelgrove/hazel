@@ -522,6 +522,23 @@ let init_tests = {
         );
       },
     ),
+    test_case(
+      "new_splice, the helper, makes the splices as NewSplice does",
+      `Quick,
+      () => {
+        let program =
+          Test_UserLivelits.two_by_calls(
+            "let x = 1 in ^^livelit(^two((lo=(x), hi=(2))))",
+          );
+        let text = started(program, "two");
+        check(
+          bool,
+          "hi=(9) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="hi=(9)"),
+        );
+      },
+    ),
     test_case("init that can't run here leaves the name as typed", `Quick, () =>
       check(
         string,
