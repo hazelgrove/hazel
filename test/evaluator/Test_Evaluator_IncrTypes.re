@@ -16,10 +16,11 @@ open Haz3lcore;
    annotation gives to an expression without them, patterns of several names,
    recursive definitions, derivation terms that quote others, functions taken
    out of a list of labeled tuples, modules of which only a type is used,
-   empty cases, cases with holes in their patterns, tests, and values that are thrown away. No binder shadows
-   another, and a recursive call is on a smaller argument, so that every
-   program terminates. A label can be written `_` or be a hole. The edit may
-   well make the program ill typed. The law holds all the same. */
+   empty cases, cases with holes in their patterns, tests, and values that are
+   thrown away. No binder shadows another, and a recursive call is on a smaller
+   argument, so that every program terminates. A label can be written `_` or be
+   a hole. The edit may well make the program ill typed. The law holds all the
+   same. */
 
 type ty =
   | Int
