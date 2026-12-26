@@ -53,10 +53,28 @@ let focus_outline = () => {
   check(option(string), "cleared", None, get([("Focus Outline", None)]));
 };
 
+let rename_menu = () => {
+  open Web.ContextMenu;
+  let hint = overrides => {
+    let st=Haz3lcore.CachedStatics.empty;
+    Web.ContextMenu.get_all_items(~overrides,~takes=Web.CellEditor.Update.takes(Editable),~info_map=st.info_map,~elaborated=st.elaborated,Haz3lcore.Zipper.init())
+    |> List.find_map(~f=fun
+       | Util.Menu.Action({action:RenameSymbol,label,decoration,_}) => Some((label,decoration))
+       | Action({action:Perform(_) | PasteFromClipboard,_}) | Submenu(_) | Divider => None)
+    |> Option.value_exn;
+  };
+  let label="Rename definition";
+  let expect = (name,overrides,key) => check(pair(string,option(string)),name,(label,key),hint(overrides));
+  expect("default",[],Some("F2"));
+  expect("recorded",[(label,Some("f9"))],Some("F9"));
+  expect("cleared",[(label,None)],None);
+};
+
 let tests = [
   (
     "ShortcutAction",
     [
+      test_case("the rename menu follows the configured binding",`Quick,rename_menu),
       test_case(
         "the outline follows the configured binding",
         `Quick,

@@ -1017,6 +1017,7 @@ module View = {
             switch (model.context_menu) {
             | Some(_) => [
                 ContextMenu.view(
+                  ~overrides=globals.settings.shortcut_overrides,
                   ~takes,
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),

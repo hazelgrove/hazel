@@ -52,7 +52,6 @@ let pos_attrs = (point: Point.t, font_metrics: FontMetrics.t): list(Attr.t) => {
 module Shortcuts = {
   let manual_probe = () => Os.is_mac^ ? "⌘E" : "Ctrl+E";
   let goto_definition = "F12";
-  let rename = "F2";
   let fold = () => Os.is_mac^ ? "⌥F" : "Alt+F";
   let type_annotation = () => Os.is_mac^ ? "⌥T" : "Alt+T";
   let livelit = () => Os.is_mac^ ? "⌥L" : "Alt+L";
@@ -424,6 +423,7 @@ let refractor_actions_data =
 /* [takes] says which rows the editor offers: the others are left out. */
 let get_sections =
     (
+      ~overrides,
       ~takes: command => bool,
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
@@ -439,7 +439,7 @@ let get_sections =
     /* Section 3: Refactoring */
     [
       command_item(
-        ~shortcut=Shortcuts.rename,
+        ~shortcut=?Option.map(ShortcutAction.hotkey(~overrides,RenameSymbol),~f=String.uppercase),
         ShortcutAction.label(RenameSymbol),
         RenameSymbol,
       ),
@@ -473,13 +473,14 @@ let flatten_sections =
 
 let get_all_items =
     (
+      ~overrides=[],
       ~takes: command => bool,
       ~info_map: Language.Statics.Map.t,
       ~elaborated: Language.Exp.t,
       z: Zipper.t,
     )
     : list(Menu.item(command)) =>
-  flatten_sections(get_sections(~takes, ~info_map, ~elaborated, z));
+  flatten_sections(get_sections(~overrides, ~takes, ~info_map, ~elaborated, z));
 
 /* ============================================================
  * Update + keyboard
@@ -533,6 +534,7 @@ let element_id = "editor-context-menu";
 
 let view =
     (
+      ~overrides=[],
       ~takes: command => bool,
       ~inject: command => Ui_effect.t(unit),
       ~inject_menu: Menu.action => Ui_effect.t(unit),
@@ -545,7 +547,7 @@ let view =
     )
     : Node.t => {
   let caret_point = Zipper.Caret.point(syntax.measured, z);
-  let items = get_all_items(~takes, ~info_map, ~elaborated, z);
+  let items = get_all_items(~overrides,~takes, ~info_map, ~elaborated, z);
   let menu_items =
     Menu.render(
       ~inject_action=inject,
