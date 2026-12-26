@@ -298,7 +298,7 @@ let semantic_source = (z: Zipper.t, s: t): option(Segment.t) => {
   && phys_equal(selection, z.selection)
   && phys_equal(segment, s.segment)
   && !Poly.equal(z.selection.mode, Buffer(Unparsed))
-    ? Some(segment) : None;
+    ? Some(s.segment) : None;
 };
 
 /* phys-eq on option(Exp.t): phys_equal(None, None) holds but Some(x) and

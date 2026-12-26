@@ -20,15 +20,15 @@ open Language;
 
 let settings = CoreSettings.on;
 
-let apply = (z: Zipper.t, a: Action.t): Zipper.t => {
+let apply_at = (~root, z: Zipper.t, a: Action.t): Zipper.t => {
   let go = (a: Action.t, z: Zipper.t) => {
-    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+    let term = MakeTerm.from_zip_for_sem(z, ~root).term;
     let statics =
       CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
     Perform.go(
       ~settings,
       ~statics,
-      ~syntax=CachedSyntax.init(z),
+      ~syntax=CachedSyntax.init(~root, z),
       a,
       {
         zipper: z,
@@ -36,12 +36,14 @@ let apply = (z: Zipper.t, a: Action.t): Zipper.t => {
       },
     );
   };
-  switch (go(a, z, ~root=Sort.Exp)) {
+  switch (go(a, z, ~root)) {
   | Ok(z) => z
   | Error(_) => z
   | exception _ => z
   };
 };
+
+let apply = apply_at(~root=Sort.Exp);
 
 /* Character alphabet: enough to glom keywords (let/in/fun/case/end),
    operators (incl. unknown-op fodder), delimiters, holes, literals.
@@ -119,6 +121,17 @@ let wide_action_of = (n: int): Action.t => {
     | 4 => Probe(ToggleAuto)
     | _ => Move(Local(k / 6 mod 2 == 0 ? Left : Right, ByToken))
     }
+  /* Punctuation that makes and breaks members and comments. A delete
+     on the right can remove the start of the following item. */
+  | 2 when k mod 4 == 0 =>
+    switch (k / 4 mod 6) {
+    | 0 => Insert("{")
+    | 1 => Insert("}")
+    | 2 => Insert(";")
+    | 3 => Insert("#")
+    | 4 => Destruct(Local(Right, ByChar))
+    | _ => Destruct(Local(Left, ByToken))
+    }
   | _ => action_of(k)
   };
 };
@@ -130,17 +143,137 @@ let edits_of = (programs: array(string)) =>
     triple(
       int_bound(Array.length(programs) - 1),
       int_bound(24),
-      list_size(Gen.int_range(1, 8), int_bound(1000000)),
+      /* Shrink the list of edits. Shrinking an encoding by one simply
+         changes the action, often to the same one thousands of times. */
+      list_size(Gen.int_range(1, 8), no_shrink(int_bound(1000000))),
     )
   );
+/* [observe] sees the initial state at the chosen site and every edit,
+   outside [apply_at]'s handling of inapplicable actions. */
 let edited =
-    (programs, ~edit: int => list(Action.t), (start, left, ns))
+    (
+      ~root=Sort.Exp,
+      ~load=(~root, src) => Option.value_exn(Parser.to_zipper(~root, src)),
+      ~observe=(_, _) => (),
+      programs,
+      ~edit: int => list(Action.t),
+      (start, left, ns),
+    )
     : (list(Action.t), Zipper.t) => {
-  let actions =
-    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)))
-    @ List.concat_map(ns, ~f=edit);
-  let z = Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
-  (actions, List.fold_left(~f=apply, ~init=z, actions));
+  let moves = List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)));
+  let actions = List.concat_map(ns, ~f=edit);
+  let z = load(~root, programs[start]);
+  let z = List.fold_left(moves, ~f=apply_at(~root), ~init=z);
+  observe(None, z);
+  let final =
+    List.fold_left(
+      actions,
+      ~init=z,
+      ~f=(z, a) => {
+        let z = apply_at(~root, z, a);
+        observe(Some(a), z);
+        z;
+      },
+    );
+  (moves @ actions, final);
+};
+
+/* Small enough for the caret to reach every member. Include blank
+   lines either side of comments, literal projectors and open forms. */
+let item_programs = (~root): array(string) => {
+  let outer = (body, tail) =>
+    Sort.equal(root, Mod)
+      ? "module M = {\n" ++ body ++ "\n};\n" ++ tail
+      : "module M = {\n" ++ body ++ "\n} in\n" ++ tail;
+  let sep = Sort.equal(root, Mod) ? ";" : " in";
+  [|
+    "let a = 1" ++ sep ++ "\nlet b = 2" ++ sep ++ "\na + b",
+    "let a = (1,2)" ++ sep ++ "\n#hello#\n\nlet b = ",
+    "let a = ^^slider(42)" ++ sep ++ "\n\nlet b = ^^fold(a)" ++ sep ++ "\nb",
+    "let x = [1, 2]" ++ sep ++ "\nlet y = (x",
+    "let f = fun x -> x" ++ sep ++ "\nf(2) + 3 * 4",
+    "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
+    outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
+    outer("  let a = 1;\n  let b = ", "M.a"),
+    outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
+    outer("  let a = 1\n  let b = 2", "M.b"),
+    outer(
+      "  module N = {\n    let x = 1;\n    let y = 2\n  };\n  3",
+      "M.N.x",
+    ),
+    outer("  let a = 1;\n\n  #a\nb#\n  let b = 2;", "M.a"),
+    "case x\n| 1 => 2\n| y => ",
+    "module M = {\n  let x = 1;\n  let y = (2",
+  |];
+};
+
+/* An edit can leave extra grout where two runs meet, even a level
+   away from the caret. Produce such splices before normalization rather
+   than only testing editor states after Perform has repaired them. */
+let splices = (n, direction) => {
+  let choices = [|"x", "x+2", "(x)", "x #a#", "x\n\n+1"|];
+  let operand = choices[n];
+  let src = "1+(" ++ operand ++ ")+y";
+  let seg = CorpusUtil.seg_of(src);
+  let extra = (pieces: Segment.t) => {
+    let grout =
+      Piece.Grout({
+        id: Id.mk(),
+        shape: Convex,
+      });
+    switch ((direction: Util.Direction.t)) {
+    | Left => [grout, ...pieces]
+    | Right => pieces @ [grout]
+    };
+  };
+  let inner =
+    Zipper.MapPiece.of_segment(
+      fun
+      | Tile({ children: [child], _ } as t) => [
+          Tile({
+            ...t,
+            children: [extra(child)],
+          }),
+        ]
+      | p => [p],
+      seg,
+    );
+  let nested =
+    apply(
+      Zipper.unzip(seg),
+      Move(
+        Point(
+          {
+            row: 0,
+            col: 4,
+          },
+          None,
+        ),
+      ),
+    );
+  let ancestors =
+    switch (nested.relatives.ancestors) {
+    | [(a, (pre, suf)), ...rest] => [
+        (
+          a,
+          Poly.equal(direction, Util.Direction.Left)
+            ? (extra(pre), suf) : (pre, extra(suf)),
+        ),
+        ...rest,
+      ]
+    | [] =>
+      Alcotest.fail("expected a caret inside the parentheses in " ++ src)
+    };
+  [
+    Zipper.unzip(~direction, inner),
+    {
+      ...nested,
+      relatives: {
+        ...nested.relatives,
+        ancestors,
+      },
+    },
+  ];
 };
 
 let print_g =

@@ -2918,9 +2918,7 @@ module Incr = {
       grouts,
     );
 
-  /* level skels built, and kept from the last parse: observability for
-     tests */
-  let skels_built = ref(0);
+  /* Level skeletons retained across edits, counted for tests. */
   let skels_kept = ref(0);
 
   let reskel = (~sort, ~prev, seg) =>
@@ -2928,9 +2926,7 @@ module Incr = {
     | Some(sk) =>
       incr(skels_kept);
       sk;
-    | None =>
-      incr(skels_built);
-      Segment.skel(~sort, seg);
+    | None => Segment.skel(~sort, seg)
     };
 
   /* An item's own skeleton stops where the next item starts. Restore

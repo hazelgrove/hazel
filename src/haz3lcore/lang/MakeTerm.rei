@@ -61,15 +61,7 @@ module Incr: {
   let full_analyzed: ref(int);
   let fell_back: ref(int);
   let refuse_items: ref(bool);
-  let skels_built: ref(int);
   let skels_kept: ref(int);
-  let reskel:
-    (
-      ~sort: Language.Sort.t,
-      ~prev: option((Segment.t, Skel.t)),
-      Segment.t
-    ) =>
-    Skel.t;
   let go_incr:
     (
       ~root: Language.Sort.t,

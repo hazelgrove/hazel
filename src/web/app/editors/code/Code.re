@@ -376,8 +376,9 @@ let view =
    snapshots. The owner distinguishes independent views sharing ids. */
 module ChunkViews = {
   type entry = {
+    /* Measured.Incr reuses a flat only while the tokens, line ending,
+       projector shapes and refractor rows are unchanged. */
     flat: Measured.flat,
-    final: bool,
     /* The two sorts read by delimiters, including separators inside
        modules. Their context can change even when their text does not. */
     sorts: list((Id.t, Sort.t, Sort.t, option(Sort.t))),
@@ -478,7 +479,6 @@ let view_chunked =
       let key = (owner, ch.c_anchor);
       let valid = (e: ChunkViews.entry) =>
         phys_equal(e.flat, ch.c_flat)
-        && e.final == final
         && phys_equal(e.font_metrics, font_metrics)
         && e.icons == icons
         && e.quantifiers == quantifiers
@@ -505,7 +505,6 @@ let view_chunked =
           key,
           {
             flat: ch.c_flat,
-            final,
             sorts,
             checked: revision,
             buffered: buffered(ch),

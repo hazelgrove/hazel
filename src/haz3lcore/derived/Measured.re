@@ -879,8 +879,8 @@ module Partition = {
     b_splits: list((Id.t, (Id.t, Id.t))),
   };
 
-  /* one per editor: the last partition's bodies by brace id, and the
-     current one's */
+  /* The current and previous partition's bodies by brace id.
+     ProgramMemo bounds their lifetime along with the measurement. */
   type memo = {
     mutable last: IdTbl.t(body),
     mutable this: IdTbl.t(body),

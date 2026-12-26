@@ -98,7 +98,7 @@ module Partition: {
 /* incremental chunked measurement, memoized per chunk anchor: an edit
    re-measures only chunks whose tokens or shape slices changed */
 module Incr: {
-  /* one per editor */
+  /* Working state shared by successive measurements in ProgramMemo. */
   type cache;
   let mk_cache: unit => cache;
   /* test hook: chunks re-measured, cumulative */

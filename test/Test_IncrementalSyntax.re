@@ -12,6 +12,8 @@ let single_edit = (~root: Sort.t, source, needle, repl, ()) => {
   let before = check_program(~root, "before", seg);
   let analyzed = MakeTerm.Incr.full_analyzed^;
   let measured = M.Incr.built^;
+  let skeletons = MakeTerm.Incr.skels_kept^;
+  let bodies = M.Partition.bodies_built^;
   let previous = (seg, Id.Map.empty, Id.Map.empty);
   let after = check_program(~root, ~previous, "after", edited);
   check(int, "no fallback", fallback, MakeTerm.Incr.fell_back^);
@@ -20,6 +22,18 @@ let single_edit = (~root: Sort.t, source, needle, repl, ()) => {
     "one item and its enclosing module, if any",
     Sort.equal(root, Exp) ? 2 : 1,
     MakeTerm.Incr.full_analyzed^ - analyzed,
+  );
+  check(
+    int,
+    "unchanged level skeletons",
+    Sort.equal(root, Exp) ? 2 : 1,
+    MakeTerm.Incr.skels_kept^ - skeletons,
+  );
+  check(
+    int,
+    "only the edited module is partitioned again",
+    Sort.equal(root, Exp) ? 1 : 0,
+    M.Partition.bodies_built^ - bodies,
   );
   check(int, "one chunk measured", 1, M.Incr.built^ - measured);
   check(bool, "other chunks", true, List.length(after) > 2);
@@ -136,6 +150,21 @@ let forced_fallback = (~root, ()) => {
     false,
     same(expected.term, whole(~root, completed).term),
   );
+  /* The same complete pieces can be read once with a missing-delimiter
+     mask and once as written. A hit on the unmasked item's key alone
+     would lose the incomplete annotation. */
+  let unmasked = MakeTerm.program(~root, completed);
+  let masked =
+    MakeTerm.program(~root, ~previous=completed, ~masks, completed);
+  records_agree("changing the mask", expected, masked);
+  records_agree(
+    "written again",
+    unmasked,
+    MakeTerm.program(~root, completed),
+  );
+  let (_, previous) = MakeTerm.Incr.go_incr(~root, ~masks, completed);
+  let (written, _) = MakeTerm.Incr.go_incr(~root, ~previous?, completed);
+  records_agree("removing the mask", whole(~root, completed), written);
   let check_fallback = (~masks=?, seg) => {
     let before = MakeTerm.Incr.fell_back^;
     let (parsed, _) = MakeTerm.Incr.go_incr(~root, ~masks?, seg);
@@ -222,6 +251,7 @@ let broken_body = () => {
     ),
   );
 };
+
 /* The equals keeps its ID when the selection around it is wrapped.
    This puts two pieces of the same tile on different levels. */
 let wrapped_middle = () => {
@@ -261,10 +291,155 @@ let wrapped_middle = () => {
   );
 };
 
+/* An unchanged last line becomes an internal line. Only the final
+   chunk gets the trailing row and the zero-width text marker. */
+let last_row = () => {
+  let root = Sort.Mod;
+  let segment = CorpusUtil.seg_of(~root, "let a = 1;\nlet b = 2");
+  let prefix = List.take_while(segment, ~f=p => !Piece.is_linebreak(p));
+  let break = List.find_exn(segment, ~f=Piece.is_linebreak);
+  let first = prefix @ [break];
+  let cache = M.Incr.mk_cache();
+  let (shapes, rows) = (Id.Map.empty, Id.Map.empty);
+  List.iter(
+    [first, segment, first],
+    ~f=seg => {
+      let m = M.Incr.of_segment(~root, ~cache, seg, shapes, rows);
+      ignore(
+        check_drawn(
+          ~shapes,
+          ~rows,
+          ~buffer_ids=[],
+          ~term_data=TermData.empty,
+          "final line",
+          seg,
+          m,
+        ),
+      );
+    },
+  );
+};
+
+/* The syntax's source can be reused only for the same zipper inputs.
+   An unparsed buffer is drawn but not submitted to semantics. */
+let source = () => {
+  let z = CorpusUtil.typed_zipper("1");
+  let syntax = CachedSyntax.init(z);
+  let other = CorpusUtil.typed_zipper("2");
+  let hint = [Piece.Secondary(Secondary.mk(Id.mk(), "#x#"))];
+  let with_buffer = {
+    ...z,
+    selection: Selection.mk_buffer(Unparsed, hint),
+  };
+  let check_source = (z, s) => {
+    let actual =
+      Option.value_or_thunk(CachedSyntax.semantic_source(z, s), ~default=() =>
+        MakeTerm.semantic_source(z)
+      );
+    require("source", same(MakeTerm.semantic_source(z), actual));
+  };
+  check_source(other, syntax);
+  check_source(with_buffer, CachedSyntax.init(with_buffer));
+  check_source(
+    {
+      ...z,
+      selection: Selection.mk(hint),
+    },
+    syntax,
+  );
+  check_source(
+    z,
+    {
+      ...syntax,
+      segment: Zipper.zip(other),
+    },
+  );
+};
+
+/* In a derivation the parser assigns a single mold to several sorts.
+   Statics can arrive after a first render of exactly the same pieces. */
+let refined = () => {
+  let root = Sort.Drv(Exp);
+  let z = CorpusUtil.typed_zipper(~root, "[] |- A /\\ B");
+  let syntax = CachedSyntax.init(~root, z);
+  let draw = info_map =>
+    check_drawn(
+      ~shapes=syntax.shape_map,
+      ~rows=syntax.refractor_rows,
+      ~buffer_ids=[],
+      ~term_data=syntax.term_data,
+      ~info_map,
+      "derivation",
+      syntax.segment,
+      syntax.measured,
+    );
+  let before = draw(Id.Map.empty);
+  let after =
+    draw(
+      Test_Statics_Prelude.statics(MakeTerm.from_zip_for_sem(z, ~root).term),
+    );
+  require(
+    "judgement highlighted",
+    !List.for_all2_exn(before, after, ~f=phys_equal),
+  );
+};
+
+/* The same inferred type can be shown under either setting. */
+let quantifiers = () => {
+  let seg =
+    CorpusUtil.seg_of("let id : poly a -> a -> a = fun x -> x in id")
+    |> Zipper.MapPiece.of_segment(
+         fun
+         | Tile({ form: Compound(Poly), _ } as t) => [
+             Tile({
+               ...t,
+               id: Id.mk_implicit(),
+             }),
+           ]
+         | p => [p],
+       );
+  check(
+    bool,
+    "implicit tile",
+    true,
+    List.exists(Segment.ids(seg), ~f=Id.is_implicit),
+  );
+  let (shapes, rows) = (Id.Map.empty, Id.Map.empty);
+  let measured = M.program(~root=Exp, seg, shapes, rows);
+  let term_data = whole(~root=Exp, seg).term_data;
+  List.iter(
+    [true, false, true],
+    ~f=show_implicit_quantifiers => {
+      let settings = {
+        ...settings,
+        core: {
+          ...settings.core,
+          show_implicit_quantifiers,
+        },
+      };
+      ignore(
+        check_drawn(
+          ~shapes,
+          ~rows,
+          ~settings,
+          ~buffer_ids=[],
+          ~term_data,
+          "implicit poly",
+          seg,
+          measured,
+        ),
+      );
+    },
+  );
+};
+
 let tests = (
   "IncrementalSyntax",
   [
     test_case("a wrapped equals inside a let", `Quick, wrapped_middle),
+    test_case("an unchanged last line", `Quick, last_row),
+    test_case("the zipper for the semantic source", `Quick, source),
+    test_case("the implicit poly setting changes", `Quick, quantifiers),
     test_case("a module body absorbs a lone colon", `Quick, broken_body),
     test_case("a broken member keeps its own term", `Quick, broken_member),
     test_case("a cut in a left operand", `Quick, continuation),
@@ -274,6 +449,7 @@ let tests = (
       `Quick,
       member_trivia,
     ),
+    test_case("refined derivation sorts", `Quick, refined),
     test_case("a nested separator changes sort", `Quick, nested_sort),
     test_case(
       "fallback keeps masks at Exp",
@@ -290,7 +466,7 @@ let tests = (
       `Quick,
       single_edit(
         ~root=Exp,
-        "module A = {\n  let a = 11;\n  let b = 22;\n  let c = 33\n} in\nA.b",
+        "module A = {\n  let a = 11;\n  let b = 22;\n  let c = 33\n} in\nmodule B = {\n  let d = 44;\n  let e = 55\n} in\nA.b",
         "22",
         "220",
       ),
