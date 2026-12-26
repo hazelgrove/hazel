@@ -148,6 +148,12 @@ let tests =
           exp_check(parse_exp("{ let x = 1; ^w^ }"), "{ let x = 1 ^w^ }");
         },
       ),
+      test_case("An unknown operator stays in one expression item", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp("x !!! y"))]),
+          "{ x !!! y }",
+        )
+      ),
       test_case("Parenthesized sequence as a module item", `Quick, () =>
         exp_check(
           module_([Mod.mod_exp(parse_exp({|(9; 8)|}))]),

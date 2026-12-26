@@ -566,6 +566,74 @@ let tests = (
         ],
       )
     ),
+    test_case(
+      "One pattern in a signature stays one item",
+      `Quick,
+      () => {
+        let s = "type t = { let (x y) } in 1";
+        /* Start with the bare pattern so the printer has to supply the parens. */
+        let e = Test_Menhir.make_term_parse(s);
+        let printed = print_seg(exp_to_segment(e));
+        check(
+          bool,
+          printed,
+          true,
+          String.is_substring(printed, ~substring="let (x  y)"),
+        );
+        Test_Menhir.alco_check(
+          "reread",
+          e,
+          Test_Menhir.make_term_parse(printed),
+        );
+      },
+    ),
+    test_case(
+      "A type binder with a single piece keeps its parentheses",
+      `Quick,
+      () => {
+        let s = "type (a) = Int in 1";
+        let e = Test_Menhir.make_term_parse(s);
+        let printed = print_seg(exp_to_segment(e));
+        check(string, s, s, printed);
+        Test_Menhir.alco_check(
+          "reread",
+          e,
+          Test_Menhir.make_term_parse(printed),
+        );
+      },
+    ),
+    test_case(
+      "An extension can end in an arrow",
+      `Quick,
+      () => {
+        let src = "type t = A ... (B -> C) in 1";
+        let e = Test_Menhir.make_term_parse(src);
+        let printed = print_seg(exp_to_segment(e));
+        check(string, src, "type t = A ... B -> C in 1", printed);
+        Test_Menhir.alco_check(
+          "editor",
+          e,
+          Test_Menhir.make_term_parse(printed),
+        );
+        Test_Menhir.menhir_matches(e, printed);
+      },
+    ),
+    test_case(
+      "A closed module binder type needs no parentheses",
+      `Quick,
+      () => {
+        let src = "module M : Int = 100 in M";
+        let e = Test_Menhir.make_term_parse(src);
+        let printed = print_seg(exp_to_segment(e));
+        check(string, src, "module M:Int = 100 in M", printed);
+        Test_Menhir.alco_check(
+          "editor",
+          e,
+          Test_Menhir.make_term_parse(printed),
+        );
+        Test_Menhir.menhir_matches(e, printed);
+      },
+    ),
     test_case("A signature before an operator keeps its braces", `Quick, () =>
       List.iter(
         ["1 : w { x } + 2", "1 : w { x; y } + 2"],
@@ -5080,6 +5148,46 @@ let precedence_tests = {
 let all = [
   hole_operator_tests,
   incomplete_layout_tests,
+  (
+    "ExpToSegment: Defensive printing",
+    QuickAndSlow.law(
+      ~quick=5,
+      ~count=50,
+      "Printing an annotated binder twice adds no parentheses",
+      QCheck.pair(
+        QCheck.oneof_list([
+          ("fun x : ", " -> x"),
+          ("let x : ", " = 1 in 2"),
+          ("module M : ", " = 1 in 2"),
+        ]),
+        QCheck.oneof_list([
+          "Int",
+          "(Int)",
+          "[Int]",
+          "(Int -> Int)",
+          "(Int, Bool)",
+          "(a=Int)",
+        ]),
+      ),
+      (((binder, body), typ)) => {
+        let src = binder ++ typ ++ body;
+        let print = s =>
+          Parser.to_term(s, ~root=Exp)
+          |> Option.value_exn
+          |> exp_to_segment
+          |> print_seg;
+        let once = print(src);
+        let twice = print(once);
+        String.equal(once, twice)
+        || QCheck.Test.fail_reportf(
+             "%s printed as %s then %s",
+             src,
+             once,
+             twice,
+           );
+      },
+    ),
+  ),
   precedence_tests,
   float_text_tests,
   operator_hole_operand_tests,
