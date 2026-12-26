@@ -217,10 +217,13 @@ let arb_editor_source = size =>
     |> map(((exp, n)) => {
          let value = Int.to_string(n);
          let body = show_core_exp(exp);
-         switch (n mod 3) {
+         switch (n mod 4) {
          | 0 => body
          | 1 => "# " ++ value ++ " #\n^^fold(" ++ body ++ ")"
-         | _ => "let x = ^^fold(^^slider(" ++ value ++ ")) in\n# x # " ++ body
+         | 2 => "let x = ^^fold(^^slider(" ++ value ++ ")) in\n# x # " ++ body
+         | _ when n mod 8 == 3 =>
+           "module M = { let x = " ++ value ++ "; let y = x } in\n" ++ body
+         | _ => "let x = " ++ value ++ " in\nlet y = ^^probe(x) in\n" ++ body
          };
        })
     |> set_print(source => source)

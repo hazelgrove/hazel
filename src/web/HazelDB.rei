@@ -319,37 +319,71 @@ module IDBStore: {
 };
 type db = Ezjs_min.t(Ezjs_idb.Types.iDBDatabase);
 let db_name_for_branch: string => string;
-let kv_save: (string, string) => unit;
+/* Puts and removals in one batch land in one IndexedDB transaction,
+   all or none. Reads see preceding changes immediately. Nested calls
+   join the outer batch. If its callback raises the cache rolls back and
+   nothing is queued. A single save or removal is a batch too.
+   Failed writes retry with later saves of the same keys. Independent saves
+   have separate transactions and journal entries, even during replay.
+   kv_clear is a separate operation, outside a batch. */
+let kv_batch: (unit => unit) => unit;
+let kv_remove: string => unit;
+/* In a batch, a value can name other, immutable values. If another tab
+   replaced the old value and collected any of those keys, the transaction
+   restores them from the cache. The list is needed only on a conflict.
+   A guard names a companion to restore if another tab deleted both.
+   Changes to that companion alone do not veto the write.
+   A list can supply reconcile(~writing, previous, stored). In a nonempty batch
+   we check it even when unchanged locally. If another tab has changed
+   the list, write the result of reconciling with the stored one. The
+   predicate writing identifies keys included in this transaction. */
+let kv_save:
+  (
+    ~dependencies: unit => list(string)=?,
+    ~guard: string=?,
+    ~reconcile:
+      (~writing: string => bool, option(string), option(string)) => string=?,
+    string,
+    string
+  ) =>
+  unit;
 let kv_get: string => option(string);
+/* The last value read or committed by this tab, including a merged list. */
+let kv_committed: string => option(string);
 let kv_clear: (~callback: unit => unit=?, unit) => unit;
-let kv_load_all: (list((string, string)) => unit) => unit;
-/* Runs `save` (which calls kv_save) with its writes going to the journal,
-   after those still on their way to the database. */
+/* Delete keys identified as unreferenced in the same transaction that
+   reads the store. The callback sees the result after journal replay. */
+let kv_load_all:
+  (
+    ~unreferenced:
+      (~get: string => option(string), list(string)) => list(string),
+    ~replay_list:
+      (
+        ~get: string => option(string),
+        ~writing: string => bool,
+        string,
+        option(string),
+        string
+      ) =>
+      string,
+    list((string, string)) => unit
+  ) =>
+  unit;
+/* During a hide or close, record pending and final changes synchronously.
+   All ordinary writes in a patch must match one prior state. Lists carry
+   their previous and requested values for replay_list to merge with the
+   stored list. Hiding changes neither the cache nor the last-saved editor. */
 let kv_journal: (unit => unit) => unit;
-/* The in-memory key-value cache; exposed so tests can reset it. */
-let cache: ref(Util.Maps.StringMap.t(string));
-/* What the database holds, as far as this tab knows; exposed so tests can
-   reset it. */
-let committed: ref(Util.Maps.StringMap.t(string));
-/* Writes queued but not yet committed or aborted, by key, and clears. */
-let pending: ref(Util.Maps.StringMap.t(int));
-let pending_clears: ref(int);
-/* Set by clear_all, which every caller follows with a reload. */
-let saves_suspended: ref(bool);
-/* The unload journal: localStorage entries, scoped to this build's
-   database, for saves made while the page unloads. */
-let journal_prefix: string;
-let journaling: ref(bool);
-/* Journaled values by key */
-let journaled: ref(Util.Maps.StringMap.t(string));
-let journal_entry: (~base: option(string), string) => string;
-/* A write of `key` committed: rebase or drop its journal entry. */
-let kv_committed: (string, string) => unit;
-/* A clear committed: rebase journaled entries onto the empty store. */
-let kv_cleared: unit => unit;
-/* Moves a previous page's journal into the cache and the database. */
-let recover_journal: unit => unit;
+let journaling: unit => bool;
+
+/* Browser state, exposed so tests can switch tabs on one database. */
+type tab;
+let tab: ref(tab);
+let new_tab: unit => tab;
+let kv_keys: unit => list(string);
 let log_add: (string, string) => unit;
 let log_get_all: (list(string) => unit) => unit;
 let log_clear: (~callback: unit => unit=?, unit) => unit;
-let clear_all: (~callback: unit => unit=?, unit) => unit;
+/* Suppress page-leave saves during reset. Reload only in the callback,
+   after both clear transactions have committed. */
+let clear_all: (~callback: unit => unit, unit) => unit;

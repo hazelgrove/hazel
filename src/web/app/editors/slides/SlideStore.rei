@@ -13,7 +13,15 @@ let slide_key: (mode, string) => string;
 let agent_key: (mode, string) => string;
 /* Both keys must be distinct from the roster and every key in use. */
 let keys_are_free: (mode, ~names: list(string), string) => bool;
-/* Write just the selected index and the ordered slide names. */
+/* Use the first free number both in the editor and on a name collision. */
+let next_name: (~is_free: string => bool, string) => string;
+/* Adopt names already assigned to this tab's additions at commit. */
+let sync_names: (mode, SlideDeck.t) => SlideDeck.t;
+/* Replay pending saves against the current slide lists and collect
+   unused definitions before any slides are opened. */
+let load_store: (list((string, string)) => unit) => unit;
+/* Write the selected index and ordered names, removing records no
+   longer named by the deck. */
 let save_meta: (mode, slide_meta) => unit;
 /* Read the roster, returning None if missing or unreadable. */
 let load_meta: mode => option(slide_meta);
@@ -22,8 +30,8 @@ let load_agent: (mode, string) => option(Agent.Persistent.t);
 /* Save the roster and the current slide. Autosave spaces out writes
    of a conversation in progress. Dormant placeholders are never written. */
 let save_current: (~autosave: bool, mode, SlideDeck.t) => unit;
-/* Saves what went off screen or changed there when `from` became the
-   given model. */
+/* Save what went off screen or changed there. A change of names
+   (including undo) commits the roster and affected slides together. */
 let save_left: (mode, ~from: SlideDeck.t, SlideDeck.t) => unit;
 /* Restore one slide by name, using its built-in source or a blank editor
    when the store has no copy. */

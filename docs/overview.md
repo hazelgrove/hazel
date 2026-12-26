@@ -149,12 +149,12 @@ The app follows the component pattern in
   `util/WorkerServer.re` runs `Evaluator` on request batches and streams back
   results; `util/WorkerClient.re` is the UI side (timeouts, restarts,
   superseding stale requests); `view/EvalRequest.re` connects modes to it.
-- **Persistence**: `HazelDB.re` is the IndexedDB database (an action log and
-  a key-value store). There is one database per git branch
-  (`HazelDB.db_name_for_branch`), so preview builds don't clobber each other's
-  state; `Store.re` is the key-value layer on top of it,
-  and `PersistentData.re` the saved Scratch and Documentation editors.
-  `init/Init.re` has the default contents.
+- **Persistence** uses `HazelDB.re` for the IndexedDB action log and key-value
+  store. Each git branch has its own database (`HazelDB.db_name_for_branch`),
+  so preview builds keep their state separate. `Store.re` handles key-value
+  access. `SlideStore.re` saves Scratch and Documentation slides and uses
+  `ItemPersist.re` to store each top-level definition separately.
+  `PersistentData.re` defines the type of the built-in contents in `init/Init.re`.
 - **`www/`**: `index.html`, CSS (`style/`) and other static assets served with
   the compiled `hazel.js` and `worker.js`.
 

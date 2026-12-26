@@ -1731,7 +1731,8 @@ let tests = (
       "chats changed since the last autosave survive leaving the page",
       `Quick,
       () => {
-        let saved = HazelDB.cache^;
+        let saved = HazelDB.tab^;
+        HazelDB.tab := HazelDB.new_tab();
         module Js = Js_of_ocaml.Js;
         let global = Js.Unsafe.global;
         let confirm: Js.Unsafe.any = Js.Unsafe.get(global, "confirm");
@@ -1739,7 +1740,7 @@ let tests = (
         Exn.protect(
           ~finally=
             () => {
-              HazelDB.cache := saved;
+              HazelDB.tab := saved;
               Js.Unsafe.set(global, "confirm", confirm);
             },
           ~f=
@@ -1886,9 +1887,10 @@ let tests = (
       `Quick,
       () => {
         module Probes = Test_TutorialProbeSettings;
-        let saved = HazelDB.cache^;
+        let saved = HazelDB.tab^;
+        HazelDB.tab := HazelDB.new_tab();
         Exn.protect(
-          ~finally=() => HazelDB.cache := saved,
+          ~finally=() => HazelDB.tab := saved,
           ~f=
             () =>
               Probes.with_settings((_, _) => {
