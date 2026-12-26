@@ -28,6 +28,7 @@ let suites =
       Test_MenhirCorpus.tests,
       Test_ListUtil.tests,
       Test_Id.tests,
+      Test_EditReplay.tests,
       Test_OptUtil.tests,
       Test_MapUtil.tests,
       Test_Atom.tests,

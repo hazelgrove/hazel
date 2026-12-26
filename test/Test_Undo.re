@@ -957,9 +957,128 @@ let undo_is_a_list_of_states =
     },
   );
 
+/* Check the source after each real history step. The shards of a tile
+   may be apart. They agree on its form and never claim the same shard.
+   A projector and its wrapped syntax intentionally share an id. */
+let unique = (m: History.Model.t) => {
+  open Haz3lcore;
+  let seen = Hashtbl.create((module Id.Key));
+  let rec visit = (p: Piece.t) =>
+    switch (p) {
+    | Projector(pr) => visit(pr.syntax)
+    | Tile(t) =>
+      let earlier =
+        switch (Hashtbl.find(seen, t.id)) {
+        | None => []
+        | Some(Some((form, shards))) when Poly.equal(form, t.form) => shards
+        | Some(_) => QCheck.Test.fail_report("id shared with another piece")
+        };
+      let shards = earlier @ t.shards;
+      if (List.contains_dup(shards, ~compare=Int.compare)) {
+        QCheck.Test.fail_report("two copies of the same shard");
+      };
+      Hashtbl.set(seen, ~key=t.id, ~data=Some((t.form, shards)));
+      List.iter(t.children, ~f=List.iter(~f=visit));
+    | Secondary(_)
+    | Grout(_) =>
+      if (Hashtbl.mem(seen, Piece.id(p))) {
+        QCheck.Test.fail_reportf("repeated id in %s", text_of(m));
+      };
+      Hashtbl.set(seen, ~key=Piece.id(p), ~data=None);
+    };
+  Page.Update.get_editor(m.current).editor.state.zipper
+  |> MakeTerm.semantic_source
+  |> List.iter(~f=visit);
+  m;
+};
+
+let unique_after_history = {
+  let delete: Page.Update.t =
+    Globals(ActiveEditor(Destruct(Local(Left, ByChar))));
+  let actions = n =>
+    switch (n mod 10) {
+    | 0 => [undo]
+    | 1 => [redo]
+    | 2 => [delete]
+    | 3 => [delete, undo]
+    /* Delete an operand, undo, then fork history with a new hole. */
+    | 4 => [insert(" "), insert("y"), delete, undo, insert("+")]
+    /* The remaining draws use the ordinary local-edit generator. */
+    | _ => [Globals(ActiveEditor(Test_RoundtripFuzz.action_of(n / 10)))]
+    };
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=400,
+    "only shards share a piece id across edits, undo and redo",
+    QCheck.(list_size(Gen.int_range(1, 20), int_bound(100000))),
+    ns => {
+      let keys = [insert("x"), ...List.concat_map(ns, ~f=actions)];
+      ignore(
+        List.fold(keys, ~init=mk_model(), ~f=(m, a) =>
+          unique(
+            try(apply(m, a)) {
+            | Updated.InvalidAction
+            | Haz3lcore.Action.Failure.Exception(
+                Cant_move | Cant_destruct | Cant_insert,
+              ) => m
+            },
+          )
+        ),
+      );
+      true;
+    },
+  );
+};
+
 let tests = (
   "Undo",
   [
+    test_case(
+      "undo keeps a deleted tile's id out of the next hole",
+      `Quick,
+      () => {
+        open Haz3lcore;
+        let ids = (m: History.Model.t) =>
+          Page.Update.get_editor(m.current).editor.state.zipper
+          |> MakeTerm.semantic_source
+          |> Segment.ids;
+        let run = keys => List.fold_left(keys, ~init=mk_model(), ~f=apply);
+        let backspace: Page.Update.t =
+          Globals(ActiveEditor(Destruct(Local(Left, ByChar))));
+        /* A deletion can transfer an id to its own replacement. */
+        let m = run([insert("1"), insert("+"), insert("2")]);
+        let deleted = apply(m, backspace);
+        check(string, "deleted 2", "1+?", text_of(deleted));
+        check(
+          bool,
+          "the hole replacing 2 keeps its id",
+          true,
+          Poly.equal(ids(m), ids(deleted)),
+        );
+        /* Deleting y leaves no hole. Restore y and make a new hole. */
+        let m =
+          run([
+            insert("x"),
+            insert(" "),
+            insert("y"),
+            backspace,
+            undo,
+            insert("+"),
+          ]);
+        check(
+          bool,
+          "restored y, then inserted +",
+          true,
+          String.is_suffix(text_of(m), ~suffix="y+?"),
+        );
+        check(
+          bool,
+          "all distinct",
+          false,
+          List.contains_dup(ids(m), ~compare=Id.compare),
+        );
+      },
+    ),
     test_case(
       "edit then undo restores the original state",
       `Quick,
@@ -2568,5 +2687,6 @@ let tests = (
       },
     ),
   ]
+  @ unique_after_history
   @ undo_is_a_list_of_states,
 );

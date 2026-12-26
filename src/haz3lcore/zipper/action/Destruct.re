@@ -335,15 +335,22 @@ let go_local =
   };
 };
 
-let go = (destruct: Action.destruct, z: t, ~root): option(t) => {
-  Grout.suppressed_space := None;
-  switch (destruct) {
-  /* a selection is what gets deleted, by every key */
-  | Local(d, _)
-  | Line(d) when !Selection.is_empty(z.selection) =>
-    destruct_with_cleanup(d, z, ~root)
-  | Local(d, chunk) => go_local(d, chunk, z, ~root)
-  | Line(Left) => delete_to_line_start(z, ~root)
-  | Line(Right) => None /* Not yet implemented */
-  };
-};
+let go = (destruct: Action.destruct, z: t, ~root): option(t) =>
+  /* Only a hole made by this deletion may inherit the deleted id.
+     Otherwise undo can restore the tile and the next insert can give
+     its id to a second piece. Also clear on failure or exception. */
+  Fun.protect(
+    ~finally=() => Grout.cache_id(None),
+    () => {
+      Grout.suppressed_space := None;
+      switch (destruct) {
+      /* Every key deletes a selection. */
+      | Local(d, _)
+      | Line(d) when !Selection.is_empty(z.selection) =>
+        destruct_with_cleanup(d, z, ~root)
+      | Local(d, chunk) => go_local(d, chunk, z, ~root)
+      | Line(Left) => delete_to_line_start(z, ~root)
+      | Line(Right) => None /* Not yet implemented */
+      };
+    },
+  );
