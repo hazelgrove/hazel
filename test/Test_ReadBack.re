@@ -223,6 +223,11 @@ let check_kept = ((text, kept)) => {
   check(bool, text, true, print_reads_back(term));
 };
 
+let check_reprint = ((text, printed)) => {
+  check(option(string), text, Some(printed), reprint(text));
+  check(option(string), printed, Some(printed), reprint(printed));
+};
+
 let invalid_input_tests = (
   "ReadBack: invalid input",
   [
@@ -511,6 +516,7 @@ let invalid_input_tests = (
                       switch (e.term) {
                       | BinOp(Int(Minus), { term: Asc(_), _ }, _) =>
                         found := true
+                      /* Other nodes can still contain the subtraction. */
                       | _ => ()
                       };
                       continue(e);
@@ -534,6 +540,8 @@ let invalid_input_tests = (
       "A type split out of a module item reads back as an expression",
       `Slow,
       () => {
+        /* Both checks require exactly the two module items shown below.
+           Any other term or item list fails the check. */
         let items = (text: string): list(Mod.term) =>
           switch (Option.value_exn(Typed.read(text)).term) {
           | Module(items) => List.map(items, ~f=(item: Mod.t) => item.term)
@@ -597,12 +605,25 @@ let invalid_input_tests = (
         ~f=check_kept,
       )
     ),
+    /* print_reads_back skips term equality for the unfinished binding
+       and the split type. Check the whole text on both prints. */
+    test_case(
+      "Incomplete and split module items print stably",
+      `Quick,
+      () => {
+        let binding = "{ type t = Int !!! let b = 2 }";
+        check_reprint((binding, binding));
+        check_reprint((
+          "{ type !!! ^_^ = SInt\n? }",
+          "{ type ? !!! ^_^ = SInt; ? }",
+        ));
+      },
+    ),
     test_case("An unknown operator in a module stays in its item", `Slow, () =>
       List.iter(
         [
           ("{ module M !!! N = 1 }", "M !!! N"),
           ("{ module !!! N = 1 }", "!!! N"),
-          ("{ type t = Int !!! let b = 2 }", "Int !!! "),
         ],
         ~f=check_kept,
       )
@@ -613,7 +634,6 @@ let invalid_input_tests = (
         [
           ("{ module B = w ? }", "module B = w; ?"),
           ("{ let x = 1 ^w^ }", "let x = 1; ^w^"),
-          ("{ type !!! ^_^ = SInt\n? }", "!!! ^_^ = SInt; ?"),
         ],
         ~f=check_kept,
       )
@@ -712,53 +732,28 @@ let invalid_input_tests = (
     ),
     /* An operator no form has binds tightest when read, so an operand
        that isn't one token takes parens. */
-    test_case(
-      "An unknown operator's operands",
-      `Slow,
-      () => {
-        let unparenthesized = (e: Exp.t): Exp.t =>
-          Exp.map_term(
-            ~f_exp=
-              (continue, e) =>
-                switch (e.term) {
-                | Parens(inner) => continue(inner)
-                | _ => continue(e)
-                },
-            ~f_pat=
-              (continue, p) =>
-                switch (p.term) {
-                | Parens(inner) => continue(inner)
-                | _ => continue(p)
-                },
-            ~f_typ=
-              (continue, t) =>
-                switch (t.term) {
-                | Parens(inner) => continue(inner)
-                | _ => continue(t)
-                },
-            e,
-          );
-        List.iter(
-          [
-            "(1 + x) !!! 2",
-            "1 !!! (x + 2)",
-            "(f(x)) !!! (y.a)",
-            "(- x) !!! 1",
-            /* a type's and a pattern's operands likewise */
-            "1 : (Int -> Bool) !!! Int",
-            "1 : Int !!! (Bool -> Int)",
-            "1 : ([Int] -> Bool) !!! (+ A + B)",
-            "let (x :: y) !!! z = 1 in 2",
-            "let z !!! (x :: y) = 1 in 2",
-            "fun (C(x) !!! (y : Int)) -> 1",
-          ],
-          ~f=text => {
-            let term = unparenthesized(Option.value_exn(Typed.read(text)));
-            check(bool, text, true, print_reads_back(term));
-          },
-        );
-      },
-    ),
+    test_case("An unknown operator's operands", `Slow, () => {
+      List.iter(
+        [
+          "(1 + x) !!! 2",
+          "1 !!! (x + 2)",
+          "(f(x)) !!! (y.a)",
+          "(- x) !!! 1",
+          /* a type's and a pattern's operands likewise */
+          "1 : (Int -> Bool) !!! Int",
+          "1 : Int !!! (Bool -> Int)",
+          "1 : ([Int] -> Bool) !!! (+ A + B)",
+          "let (x :: y) !!! z = 1 in 2",
+          "let z !!! (x :: y) = 1 in 2",
+          "fun (C(x) !!! (y : Int)) -> 1",
+        ],
+        ~f=text => {
+          let term =
+            Test_Menhir.strip_wrap(Option.value_exn(Typed.read(text)));
+          check(bool, text, true, print_reads_back(term));
+        },
+      )
+    }),
     test_case(
       "An unknown operator beside a prefix operator",
       `Slow,
@@ -851,10 +846,7 @@ let invalid_input_tests = (
           ("1 : w { x } + 2", "(1:w)  { x } + 2"),
           ("1 : w { x; y } + 2", "(1:w)  { x; y } + 2"),
         ],
-        ~f=((text, printed)) => {
-          check(option(string), text, Some(printed), reprint(text));
-          check(option(string), printed, Some(printed), reprint(printed));
-        },
+        ~f=check_reprint,
       )
     }),
     test_case(
@@ -927,17 +919,13 @@ let invalid_input_tests = (
         ),
       )
     ),
-    test_case("A case rule in an unclosed paren keeps its =>", `Slow, () =>
-      check(
-        bool,
-        "the rule keeps its =>",
-        true,
-        Option.value_map(
-          reprint("case x ( | a => 1 end"),
-          ~default=false,
-          ~f=String.is_substring(~substring="=>"),
-        ),
-      )
+    test_case(
+      "A case rule keeps its arrow after an unclosed parenthesis",
+      `Quick,
+      () => {
+        check_reprint(("case x ( | a => 1 end", "case x(? | a => 1 end"));
+        check_reprint(("case x | (a => 1 end", "case x | (a\n\n=> 1 end"));
+      },
     ),
     test_case(
       "Parens don't grow around an unclosed paren in a type",

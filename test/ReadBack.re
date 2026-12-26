@@ -16,6 +16,7 @@ let exp_to_segment =
 let defensive_print = (exp: Exp.t): string =>
   print_seg(exp_to_segment(exp));
 
+/* Type the text through the editor, one character at a time. */
 let defensive_reprint = (text: string): option(string) =>
   Parser.to_term(text, ~root=Exp) |> Option.map(~f=defensive_print);
 
@@ -83,7 +84,7 @@ let has_stray_keyword = {
   );
 };
 
-/* Reading text and printing what was read, Defensively. */
+/* Load text through PersistentZipper, trying the fast parser first. */
 let reprint = (text: string): option(string) =>
   Typed.read(text) |> Option.map(~f=defensive_print);
 
@@ -104,13 +105,15 @@ let rec paren_after_hole_piece = (seg: Segment.t): bool =>
         | [token, ..._] => String.is_prefix(token, ~prefix="(")
         | [] => false
         }
-      | _ => false
+      | []
+      | [Grout(_) | Secondary(_) | Projector(_), ..._] => false
       };
     opens_paren || paren_after_hole_piece(rest);
   | [Tile(t), ...rest] =>
     List.exists(t.children, ~f=paren_after_hole_piece)
     || paren_after_hole_piece(rest)
-  | [_, ...rest] => paren_after_hole_piece(rest)
+  | [Grout(_) | Secondary(_) | Projector(_), ...rest] =>
+    paren_after_hole_piece(rest)
   };
 
 /* Whether a module has an item that is a hole without an expression in it. The reader splits a hole that holds items into its items, so
@@ -121,6 +124,8 @@ let rec paren_after_hole_piece = (seg: Segment.t): bool =>
    back as that item. In a signature it is a labeled entry (`x !!! = ()` in
    `{ a x !!! = () }`), whose `=` after a `;` is no entry's.
    TODO: check that these read back, not only that they don't crash. */
+/* Only the two shapes above lose their sort here. For every other item
+   continue into its children to check nested modules and signatures. */
 let has_split_piece = (e: Exp.t): bool => {
   let found = ref(false);
   let _ =
