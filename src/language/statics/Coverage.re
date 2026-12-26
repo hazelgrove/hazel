@@ -786,7 +786,10 @@ module Submatrices = {
       };
     };
     /* A row that may miss counts for exhaustiveness, but makes no later row
-       redundant, also by the columns where it has no hole. */
+       redundant, also by the columns where it has no hole. A row is redundant
+       only "if that branch will never be matched no matter how the pattern
+       holes are filled" (Yuan et al., OOPSLA 2023, Theorem 4.10): its own holes
+       count as wildcards, and those of the rows before it as refuted. */
     let (seen, surely_seen) =
       List.fold_left(
         ~f=

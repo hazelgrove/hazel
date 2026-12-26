@@ -484,3 +484,28 @@ let messages = (map: Statics.Map.t): list(string) =>
        Haz3lcore.ErrorPrint.string_of_marks(info, Info.marks_of(info))
      )
   |> List.sort(~compare=String.compare);
+
+/* Which arms of the only case in [exp] are marked redundant. */
+let marked_arms = (map: Statics.Map.t, exp: Exp.t): list(bool) => {
+  let matches = ref([]);
+  iter_exp(
+    e =>
+      switch (Exp.term_of(e)) {
+      | Match(_, rules) => matches := [rules, ...matches^]
+      /* Only a case has arms. */
+      | _ => ()
+      },
+    exp,
+  );
+  switch (matches^) {
+  | [rules] =>
+    List.map(rules, ~f=((p, _)) =>
+      switch (Statics.Map.lookup(Pat.rep_id(p), map)) {
+      | Some(info) => List.exists(Info.marks_of(info), ~f=Mark.is_redundant)
+      | None => Alcotest.fail("no info for " ++ Pat.show(p))
+      }
+    )
+  | [] => Alcotest.fail("no case")
+  | [_, _, ..._] => Alcotest.fail("several cases")
+  };
+};
