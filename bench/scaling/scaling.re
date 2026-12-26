@@ -685,13 +685,17 @@ let definition_counts = (n, name) => {
   let z =
     PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
     |> Option.get;
-  let cached = EditorWork.statics(~settings, ~is_dynamic_term=false, z);
-  let syntax = EditorWork.syntax(z, cached);
   print_endline(
     "shape size index action syntax semantics statics chunks_built items_read chunks",
   );
   List.iter(
     i => {
+      /* The working chunk cache follows the last edit, even if its
+         original snapshot is still available. Give each position its
+         own program so no sample also has to undo the preceding edit. */
+      let z = EditorWork.fresh_copy(z);
+      let cached = EditorWork.statics(~settings, ~is_dynamic_term=false, z);
+      let syntax = EditorWork.syntax(z, cached);
       let point = point_after(~sub=EditorWork.literal(i), text);
       let model: Editor.Model.t = {
         root: Exp,

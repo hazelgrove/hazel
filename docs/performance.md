@@ -448,8 +448,9 @@ node --stack-size=8192 -r ./bench/scaling/count_work.js \
   _build/default/bench/scaling/scaling.bc.js --definition table 500
 ```
 
-This prints three edits of the original program, at the first, middle and
-last number. The four work counts are the action, the editor calculation
+This prints edits at the first, middle and last number. Each starts from
+the original text with fresh IDs and its own warm measurement cache.
+The four work counts are the action, the editor calculation
 with the old statics, the semantic read and the fresh statics. This separates
 the path to the next draw from work the browser can defer. It excludes the
 draw itself. The last columns count chunks measured anew, items parsed
