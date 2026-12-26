@@ -336,7 +336,13 @@ let kv_batch = (f: unit => unit) => {
         t.staged = None;
         t.queue = enqueue(~writing=t.writing, t.queue, changes);
         if (!t.journaling) {
-          drop_entries(t);
+          /* An editor update can still call save_left after pagehide.
+             Only a save on the visible page supersedes the journal. */
+          if (!List.is_empty(t.entries)
+              && !KV.is_empty(changes)
+              && !Util.JsUtil.page_hidden()) {
+            drop_entries(t);
+          };
           flush(t, t.queue);
         };
       };
@@ -364,9 +370,7 @@ let change = (~dependencies=?, ~guard=?, ~reconcile=?, key, value) => {
           ),
         );
     });
-  } else if (KV.is_empty(t.writing)
-             && !List.is_empty(t.queue)
-             || !List.is_empty(t.entries)) {
+  } else if (KV.is_empty(t.writing) && !List.is_empty(t.queue)) {
     kv_batch(() => ());
   };
 };

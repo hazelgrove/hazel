@@ -417,6 +417,26 @@ let batch_tests = {
       check(option(string), "no new body", None, kv_get("three"));
       check(option(string), "kept", Some("body one"), kv_get("one"));
     }),
+    case("a late write while hidden cannot discard the journal", () => {
+      kv_journal(() => save("two", "one"));
+      DB.js("document.visibilityState='hidden'");
+      Fun.protect(
+        ~finally=() => DB.js("delete document.visibilityState"),
+        () => {
+          kv_save("setting", "late");
+          DB.commit();
+        },
+      );
+      DB.crash();
+      DB.drain();
+      expect("two", ["one"]);
+      check(
+        option(string),
+        "independent write",
+        Some("late"),
+        kv_get("setting"),
+      );
+    }),
     case("hide, undo, hide again or exceed quota", () => {
       kv_journal(() => save("two", "one"));
       kv_journal(() => save("one", "two"));

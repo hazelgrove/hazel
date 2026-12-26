@@ -681,10 +681,14 @@ module DeckHistory = {
         | Restart
         | BlockedRestart =>
           HazelDB.kv_journal(() => save(from));
-          if (Poly.equal(action, CloseCommitting)
-              && DB.count(opens ++ ".length") > 0) {
-            DB.start(i);
-            DB.commit();
+          if (Poly.equal(action, CloseCommitting)) {
+            if (DB.count(opens ++ ".length") > 0) {
+              DB.start(i);
+              DB.commit();
+            };
+            /* A final editor callback can leave the same slide on screen
+               after pagehide. There is nothing to write in save_left. */
+            write(from);
           };
           DB.js(opens ++ ".length=0");
           closed[i] = true;
