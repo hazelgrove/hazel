@@ -1,6 +1,8 @@
 open Util;
 open Poly;
 
+/* Without an editor, it is the built-in slide of its name, never opened: also
+   where that is a derivation. */
 [@deriving sexp]
 type code_persistent = {
   editor: option(CellEditor.Model.persistent),
@@ -196,16 +198,19 @@ let save_left = (prefix: string, ~from: SlideDeck.t, to_: SlideDeck.t): unit => 
 
 let load_slide = (~settings, prefix: string, name: string): Slide.t => {
   let code = (editor, agent) => {
-    let editor =
-      Option.value_or_thunk(editor, ~default=() =>
-        Init.default_documentation_slide_name(name)
-      )
-      |> CellEditor.Model.unpersist(~settings);
+    let editor = CellEditor.Model.unpersist(~settings, editor);
     let agent = Option.map(agent, ~f=Agent.Persistent.unpersist);
     Slide.mk_code(~name, ~editor, ~agent?, ());
   };
+  let built_in = agent =>
+    switch (Init.find_documentation_drv_spec(name)) {
+    | Some(spec) => Slide.mk_drv(~settings, name, spec)
+    | None => code(Init.default_documentation_slide_name(name), agent)
+    };
   switch (load_slide_kind(prefix, name)) {
-  | Some(CodePersist({ editor, agent })) => code(editor, Some(agent))
+  | Some(CodePersist({ editor: Some(editor), agent })) =>
+    code(editor, Some(agent))
+  | Some(CodePersist({ editor: None, agent })) => built_in(Some(agent))
   | Some(DrvPersist(p)) =>
     Slide.{
       name,
@@ -220,11 +225,7 @@ let load_slide = (~settings, prefix: string, name: string): Slide.t => {
         ),
       dormant: false,
     }
-  | None =>
-    switch (Init.find_documentation_drv_spec(name)) {
-    | Some(spec) => Slide.mk_drv(~settings, name, spec)
-    | None => code(None, load_agent(prefix, name))
-    }
+  | None => built_in(load_agent(prefix, name))
   };
 };
 
@@ -364,7 +365,9 @@ let export_all =
   (current, slides) |> sexp_of_export |> Sexplib.Sexp.to_string;
 };
 
-/* Deserialize monolithic export format and distribute to per-slide keys. */
+/* Deserialize monolithic export format and distribute to per-slide keys. Every
+   slide is written, also one without an editor: the store may hold an edited
+   slide of that name, which is not in the imported deck. */
 let import_all = (prefix: string, data: string): unit =>
   try({
     let persistent: export = data |> Sexplib.Sexp.of_string |> export_of_sexp;
@@ -379,15 +382,13 @@ let import_all = (prefix: string, data: string): unit =>
     );
     List.iter(
       ~f=
-        (sp: exported_slide) =>
-          switch (sp.kind) {
-          | CodePersist({ editor, agent }) as kind =>
-            if (Option.is_some(editor)) {
-              save_slide_kind(prefix, sp.name, kind);
-            };
-            save_agent(prefix, sp.name, agent);
-          | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
-          },
+        ({ name, kind }) => {
+          save_slide_kind(prefix, name, kind);
+          switch (kind) {
+          | CodePersist({ agent, _ }) => save_agent(prefix, name, agent)
+          | DrvPersist(_) => ()
+          };
+        },
       slides,
     );
   }) {
