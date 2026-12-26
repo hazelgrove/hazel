@@ -541,18 +541,14 @@ let piece_with_comments = (p: Piece.t, comments: list(Piece.t)): doc =>
    fit on one line. Give each side its own width decision. */
 let rec child_doc = (s: settings, child: Segment.t): doc => {
   let part = seg => segment_to_doc(s, strip_whitespace(seg));
-  if (List.for_all(child, ~f=Piece.is_complete)) {
-    part(child);
-  } else {
-    switch (CanonicalCompletion.partition_segment(child)) {
-    | [] => Empty
-    | [(_, _)] => part(child)
-    | parts =>
-      parts
-      |> List.map(~f=((seg, _)) => Group(part(seg)))
-      |> List.intersperse(~sep=HardBreak)
-      |> cats
-    };
+  switch (CanonicalCompletion.partition_segment(child)) {
+  | [] => Empty
+  | [(_, _)] => part(child)
+  | parts =>
+    parts
+    |> List.map(~f=((seg, _)) => Group(part(seg)))
+    |> List.intersperse(~sep=HardBreak)
+    |> cats
   };
 }
 
@@ -706,7 +702,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
          after the arrow; a short whole binding still inlines via the
          enclosing group. */
       let hang_header =
-        switch (binding_content) {
+        switch (List.drop_while(binding_child, ~f=Piece.is_whitespace)) {
         | [Tile(ft), ...fun_body]
             when
               Tile.is_prefix_arrow_form(ft)
@@ -746,7 +742,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
                 indent_unit,
                 cats([
                   Break,
-                  Group(segment_to_doc(s, strip_whitespace(fun_body))),
+                  Group(child_doc(s, fun_body)),
                 ]),
               ),
               in_suffix,

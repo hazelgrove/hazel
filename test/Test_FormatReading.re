@@ -10,13 +10,13 @@ let text = z => Printer.of_segment(~holes="", MakeTerm.semantic_source(z));
    where that pair closes. */
 let same = Language.Equality.syntactic.exp;
 
-let example = (~expected=?, name, input) =>
+let example = (~auto_indent=true, ~expected=?, name, input) =>
   test_case(
     name,
     `Quick,
     () => {
       let z =
-        Settle.type_text(Token.to_list(input), Zipper.init(), ~root=Exp)
+        Settle.type_text(~auto_indent, Token.to_list(input), Zipper.init(), ~root=Exp)
         |> Option.value_exn;
       let pretty = format(z);
       check(bool, "same reading", true, same(read(z), read(pretty)));
@@ -140,6 +140,24 @@ let tests = [
         ~expected="let c = case 1\n| 1 => 2 + 3\nend\n  c",
         "missing in after a case",
         "let c = case 1 | 1 => 2+3 end\nc",
+      ),
+      example(
+        ~auto_indent=false,
+        ~expected="(\n  case x\n  | 1 => 2 + 3\n    4\n)",
+        "unfinished case in parentheses",
+        "(case x\n| 1 => 2+3\n4)",
+      ),
+      example(
+        ~auto_indent=false,
+        ~expected="[\n  ( 1 + 2\n    3\n]",
+        "unfinished parentheses in a list",
+        "[(1+2\n3]",
+      ),
+      example(
+        ~auto_indent=false,
+        ~expected="let f = fun x ->\n  ( 1 + 2\n    3 in\nf",
+        "unfinished parentheses in a function body",
+        "let f = fun x -> (1+2\n3 in f",
       ),
       example("missing closing paren", "(1\n2"),
       example(
