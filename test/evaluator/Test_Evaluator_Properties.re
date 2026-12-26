@@ -792,27 +792,43 @@ let eval_limited =
     elab,
   );
 
-/* Check that incremental eval and fresh eval agree on `exp` with one of its int
-   literals bumped by one — `literal_index`, taken modulo how many there are.
-   Skips and `require_comparison` as above. */
-let check_incremental_against_fresh_after_edit =
+let no_comparison = (~require_comparison: bool, reason: string): unit =>
+  if (require_comparison) {
+    failf(
+      "%s, so nothing was compared; re-minimize the counterexample",
+      reason,
+    );
+  };
+
+/* Both runs evaluate the same edited term, so a test has the same site id.
+   Keep the order of sites and of every execution at each site. */
+let test_reports = exp => {
+  let instance =
+    testable(TestMap.pp_instance_report, (a, b) =>
+      a.status == b.status
+      && a.hint == b.hint
+      && Alcotest.equal(exp, a.exp, b.exp)
+    );
+  list(pair(testable(Id.pp, Id.equal), list(instance)));
+};
+
+/* Runs the programs in turn, each with the cache of the run before it, and
+   checks that each after the first gives what it gives from scratch, its test
+   reports and probe samples included. Skips and `require_comparison` as above. */
+let check_incremental_runs =
     (
       ~step_limit: int=10000,
       ~compared: option(ref(int))=?,
-      ~literal_index: int,
       ~testable: testable(Exp.t),
       ~msg: string,
       ~require_comparison: bool,
-      exp: Exp.t,
+      /* An edit may make a program that does not end: then neither way may
+         come to a result, and the programs after it are not run. */
+      ~may_diverge=false,
+      runs: list((probes, Exp.t)),
     )
     : unit => {
-  let no_comparison = reason =>
-    if (require_comparison) {
-      failf(
-        "%s, so nothing was compared; re-minimize the counterexample",
-        reason,
-      );
-    };
+  let no_comparison = no_comparison(~require_comparison);
   /* Only swallow known-benign static/dynamic failures so real
    * incremental-eval disagreements surface as clean failures. */
   let try_eval = (~prev=?, eval_info, elab) =>
@@ -825,63 +841,122 @@ let check_incremental_against_fresh_after_edit =
           ) =>
       None
     };
-  let try_statics = exp =>
-    try(Some(statics_and_elab(exp))) {
-    | _ => None
+  /* Not around the check of the entries, whose failure is one. */
+  let try_statics = (probes, exp) =>
+    switch (statics_with_probes(~check_entries=false, probes, exp)) {
+    | exception _ => None
+    | (info_map, elab) =>
+      ProgramEntries.check_in_full_run(exp);
+      Some((eval_info_with_probes(probes, exp, info_map), elab));
     };
+  /* `prev` is the cache of the run before, if there was one. */
+  let rec go = (~prev, runs) =>
+    switch (runs) {
+    | [] => ()
+    | [(probes, exp), ...rest] =>
+      switch (try_statics(probes, exp), prev) {
+      | (None, _) => no_comparison("the program did not pass statics")
+      | (Some((eval_info, elab)), None) =>
+        switch (try_eval(eval_info, elab)) {
+        | None
+        | Some(StepLimitExceeded) =>
+          no_comparison("the unedited program did not evaluate to a result")
+        | Some(LimitedCompleted((_, state))) =>
+          go(~prev=Some(state.incr_eval), rest)
+        }
+      | (Some((eval_info, elab)), Some(prev)) =>
+        switch (try_eval(eval_info, elab), try_eval(~prev, eval_info, elab)) {
+        | (
+            Some(LimitedCompleted((e_fresh, state_fresh))),
+            Some(LimitedCompleted((e_incr, state_incr))),
+          ) =>
+          Option.iter(compared, ~f=incr);
+          check(
+            test_reports(testable),
+            msg ++ " (test reports)",
+            state_fresh.tests,
+            state_incr.tests,
+          );
+          check(testable, msg, e_fresh, e_incr);
+          check_same_samples(
+            msg,
+            exp,
+            EvaluatorState.get_probes(state_fresh),
+            EvaluatorState.get_probes(state_incr),
+          );
+          go(~prev=Some(state_incr.incr_eval), rest);
+        | (Some(StepLimitExceeded), Some(StepLimitExceeded))
+            when may_diverge =>
+          ()
+        | (None | Some(StepLimitExceeded), _)
+        | (_, None | Some(StepLimitExceeded)) =>
+          no_comparison(
+            "the edited program did not evaluate to a result both ways",
+          )
+        }
+      }
+    };
+  go(~prev=None, runs);
+};
+
+/* The same for one edit of `exp` */
+let check_incremental_against_fresh =
+    (
+      ~step_limit=?,
+      ~compared=?,
+      ~testable,
+      ~msg,
+      ~require_comparison,
+      ~probes_before=no_probes,
+      ~probes_after=no_probes,
+      exp: Exp.t,
+      edited: Exp.t,
+    )
+    : unit =>
+  check_incremental_runs(
+    ~step_limit?,
+    ~compared?,
+    ~testable,
+    ~msg,
+    ~require_comparison,
+    [(probes_before, exp), (probes_after, edited)],
+  );
+
+/* The same for an edit of one of the int literals of `exp`, bumped by one:
+   `literal_index`, taken modulo how many there are. */
+let check_incremental_against_fresh_after_edit =
+    (
+      ~step_limit: option(int)=?,
+      ~compared: option(ref(int))=?,
+      ~literal_index: int,
+      ~testable: testable(Exp.t),
+      ~msg: string,
+      ~require_comparison: bool,
+      exp: Exp.t,
+    )
+    : unit =>
   switch (collect_int_lits(exp)) {
-  | [] => no_comparison("the program has no int literal to edit")
+  | [] =>
+    no_comparison(
+      ~require_comparison,
+      "the program has no int literal to edit",
+    )
   | lits =>
     let (target_id, old_value) =
       List.nth_exn(lits, literal_index mod List.length(lits));
     /* +1 keeps the type fixed, so the edit typechecks the same as the
      * original while still changing the value at `target_id`. */
     let new_value = Bigint.(old_value + of_int(1));
-    let edited =
-      replace_int_lit_by_id(~target=target_id, ~to_=new_value, exp);
-    switch (try_statics(exp), try_statics(edited)) {
-    | (Some((info_map_orig, elab_orig)), Some((info_map_edit, elab_edit))) =>
-      let info_slice_orig =
-        EvalInfo.of_info_map(
-          ~probe_all=CoreSettings.on.probe_all,
-          ~targets=Id.Map.empty,
-          info_map_orig,
-        );
-      let info_slice_edit =
-        EvalInfo.of_info_map(
-          ~probe_all=CoreSettings.on.probe_all,
-          ~targets=Id.Map.empty,
-          info_map_edit,
-        );
-      /* Baseline run (no prev) of the original — its incr_eval becomes
-       * the cache handed to the incremental run of the edited exp. */
-      switch (try_eval(info_slice_orig, elab_orig)) {
-      | None
-      | Some(StepLimitExceeded) =>
-        no_comparison("the unedited program did not evaluate to a result")
-      | Some(LimitedCompleted((_, state_before))) =>
-        /* Edited evaluated two ways: incrementally (reusing the baseline's
-         * cache) and from scratch (empty prev). These must agree. */
-        let fresh = try_eval(info_slice_edit, elab_edit);
-        let incr_eval_result =
-          try_eval(~prev=state_before.incr_eval, info_slice_edit, elab_edit);
-        switch (fresh, incr_eval_result) {
-        | (
-            Some(LimitedCompleted((e_fresh, _))),
-            Some(LimitedCompleted((e_incr, _))),
-          ) =>
-          Option.iter(compared, ~f=incr);
-          check(testable, msg, e_fresh, e_incr);
-        | _ =>
-          no_comparison(
-            "the edited program did not evaluate to a result both ways",
-          )
-        };
-      };
-    | _ => no_comparison("the program did not pass statics")
-    };
+    check_incremental_against_fresh(
+      ~step_limit?,
+      ~compared?,
+      ~testable,
+      ~msg,
+      ~require_comparison,
+      exp,
+      replace_int_lit_by_id(~target=target_id, ~to_=new_value, exp),
+    );
   };
-};
 
 /* Stuck results are compared too (formerly disabled, then restricted to
    values, for #2457): a stuck result keeps its residual environment, which
@@ -1095,8 +1170,8 @@ let yielding_streaming_outbox_test =
         );
       let eval_info =
         EvalInfo.of_info_map(
-          ~probe_all=CoreSettings.on.probe_all,
           ~targets=Id.Map.empty,
+          ~probe_all=false,
           info_map,
         );
       let evaluation =
@@ -1158,8 +1233,8 @@ let yielding_streaming_current_state_test =
         );
       let eval_info =
         EvalInfo.of_info_map(
-          ~probe_all=CoreSettings.on.probe_all,
           ~targets=Id.Map.empty,
+          ~probe_all=false,
           info_map,
         );
       let evaluation =
@@ -1273,8 +1348,8 @@ let yielding_streaming_current_id_invalid_race_test =
         );
       let eval_info =
         EvalInfo.of_info_map(
-          ~probe_all=false,
           ~targets=Id.Map.empty,
+          ~probe_all=false,
           info_map,
         );
       let evaluation =
