@@ -7,6 +7,7 @@ module Request: {
     expr: Language.Exp.t,
     eval_info_map: Language.EvalInfo.t,
     prev: Language.EvaluatorState.incr_eval,
+    incremental: bool,
   };
   [@deriving (show, sexp, yojson)]
   type batch = list((key, value));
@@ -107,6 +108,7 @@ type model = {
 };
 let incremental_min_statics: int;
 let incremental_min_prev_steps: int;
+let wants_incremental: Request.value => bool;
 let predict_reuse_for_request:
   ((key, Request.value)) =>
   (key, Language.IncrEval.t(Language.EvaluatorState.t));
