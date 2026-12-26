@@ -1,0 +1,127 @@
+/* Fixed scope only: one binding per definition, distinct spellings,
+   unchanged use sites and definition order. The only edits are literals.
+   Each version owns the immutable outputs and binding environment.
+   The engine memo is an optional accelerator and never the authority for
+   which version a dependency reads. */
+module Names = Stdlib.Map.Make(Stdlib.String);
+module Slots = Stdlib.Map.Make(Stdlib.Int);
+module Work = Stdlib.Set.Make(Stdlib.Int);
+
+let binding = (entries: list(Ctx.entry)) =>
+  switch (List.filter_map(entries, ~f=entry =>
+    switch (entry) {
+    | VarEntry({name, _}) => Some((name, entry))
+    | _ => None
+    })) {
+  | [one] => one
+  | _ => failwith("expected one variable binding")
+  };
+
+let analyze_inputs = ((inputs, ann, p, def)) => {
+  let ctx = List.fold_left(inputs, ~init=ctx0, ~f=Ctx.extend);
+  let (m, after) = analyze((ctx, ann, p, def));
+  (m, binding(List.take(after.entries, after.size - ctx.size)));
+};
+
+let evaluate_item = (env, names, (let_e: Exp.t, p, def)) => {
+  let inputs = List.map(names, ~f=name => Names.find(name, env));
+  let id = Id.to_string(Exp.rep_id(let_e));
+  Adapton.memo(Adapton.Symbol.text("version-" ++ id),
+    analyze_inputs, (inputs, let_e.annotation, p, def));
+};
+
+let open_program = term => {
+  let users = ref(Names.empty);
+  let env = ref(Names.empty);
+  let outputs = ref(Slots.empty);
+  List.iteri(fst(lets(term, [])), ~f=(i, ((_, _, def) as item)) => {
+    let names = vars_of(def);
+    List.iter(names, ~f=name => {
+      let old = Option.value(Names.find_opt(name, users^), ~default=[]);
+      users := Names.add(name, [i, ...old], users^);
+    });
+    let (m, (name, entry)) = evaluate_item(env^, names, item);
+    if (Names.mem(name, env^)) {failwith("shadowing requires rebuilding the scope")};
+    env := Names.add(name, entry, env^);
+    outputs := Slots.add(i, (item, names, name, m), outputs^);
+  });
+  (users^, env^, outputs^);
+};
+
+let repair = ((users, env0, outputs0), index, item) => {
+  let env = ref(env0);
+  let outputs = ref(outputs0);
+  let todo = ref(Work.singleton(index));
+  while (!Work.is_empty(todo^)) {
+    let i = Work.min_elt(todo^);
+    todo := Work.remove(i, todo^);
+    let (old, names, key, _) = Slots.find(i, outputs^);
+    let next = i == index ? item : old;
+    let (m, (name, entry)) = evaluate_item(env^, names, next);
+    if (!String.equal(key, name)) {failwith("changed binder")};
+    outputs := Slots.add(i, (next, names, key, m), outputs^);
+    if (Stdlib.compare(entry, Names.find(key, env^)) != 0) {
+      env := Names.add(key, entry, env^);
+      List.iter(Option.value(Names.find_opt(key, users), ~default=[]),
+        ~f=j => todo := Work.add(j, todo^));
+    };
+  };
+  (users, env^, outputs^);
+};
+
+/* A hit requires the identical immutable root within the same session.
+   A miss uses the edit relative to the current root, including after undo.
+   No patch replay and no mutation of the previous version. */
+let advance = (current, previous, retain, term, index, item) => {
+  let next =
+    switch (previous^, current^) {
+    | (Some((root, result)), _) when phys_equal(root, term) => result
+    | (_, Some((_, state))) => repair(state, index, item)
+    | (_, None) => open_program(term)
+    };
+  previous := retain ? current^ : None;
+  current := Some((term, next));
+};
+
+
+let verify_version = ((_, _, outputs), e1: Exp.t) => {
+  let (_, _, wm) =
+    Statics.uexp_to_info_map(~ctx=ctx0, ~ancestors=[], e1, Id.Map.empty);
+  let ls = Array.of_list(fst(lets(e1, [])));
+  let before = analyses^;
+  let compared = ref(0)
+  and ty_diff = ref(0)
+  and err_diff = ref(0)
+  and only_here = ref(0);
+  Array.iteri(
+    ls,
+    ~f=(j, (let_e: Exp.t, _, _)) => {
+      let (_, _, _, m) = Slots.find(j, outputs);
+      let skip = Exp.rep_id(let_e);
+      Id.Map.fold(m, ~init=(), ~f=(~key, ~data, ()) =>
+        if (!Id.equal(key, skip)) {
+          switch (Id.Map.find(wm, key)) {
+          | None => incr(only_here)
+          | Some(w) =>
+            incr(compared);
+            if (!Bool.equal(Info.is_error(w), Info.is_error(data))) {
+              incr(err_diff);
+            };
+            let (a, b) = (tys_of(w), tys_of(data));
+            if (List.length(a) != List.length(b)
+                || List.exists2_exn(a, b, ~f=(x, y) => !Typ.fast_equal(x, y))) {
+              incr(ty_diff);
+            };
+          };
+        }
+      );
+    },
+  );
+  (
+    compared^,
+    ty_diff^,
+    err_diff^,
+    only_here^ - Array.length(ls),
+    analyses^ - before,
+  );
+};

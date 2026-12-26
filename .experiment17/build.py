@@ -22,7 +22,7 @@ module H''').replace('H.find(trie, Adapton.Symbol.text(x))','direct^ ? Some(Adap
     } else {
     let final = version_name(id);''').replace('version(prev.depth, id);','version(prev.depth, id);\n  };')
     graph=graph.replace('H.depth_for(Array.length(ls))','direct^ ? 0 : Int.max(0, H.depth_for(Array.length(ls)) + 1 - bucket^)').replace('j == 0 ? r.empty','direct^ || j == 0 ? r.empty')
-    s+=graph
+    s+=graph+'\n'+Path('.experiment17/version.re.in').read_text()
     methods='["dev", "direct", "K0B1"]'
     if kind=='old':
         methods='["old-K0B1","old-K2B1","old-K4B1","old-K0B5","old-K2B5","old-K4B5","old-direct"]'
@@ -32,9 +32,14 @@ module H''').replace('H.find(trie, Adapton.Symbol.text(x))','direct^ ? Some(Adap
     direct := String.is_suffix(label, ~suffix="direct");
     let k = String.is_substring(label, ~substring="K4") ? 4 : String.is_substring(label, ~substring="K2") ? 2 : 0;
     bucket := String.is_suffix(label, ~suffix="B5") ? 5 : 1;
-    let graph = ref(None);'''
+    let graph = ref(None);
+    let current = ref(None);
+    let previous = ref(None);
+    let retain = String.equal(label, "cache");'''
     step='''if (String.equal(label, "dev")) {
       ignore(Statics.mk(CoreSettings.on, ctx0, term));
+    } else if (retain || String.equal(label, "persistent")) {
+      advance(current, previous, retain, term, index, item);
     } else if (String.equal(label, "fresh")) {
       ignore(Statics.uexp_to_info_map(~ctx=ctx0, ~ancestors=[], term, Id.Map.empty));
     } else {
@@ -43,7 +48,15 @@ module H''').replace('H.find(trie, Adapton.Symbol.text(x))','direct^ ? Some(Adap
       | Some(r) => edit_trie(r, index, item)
       };
     };'''
-    verify='''switch (graph^) {
+    verify='''switch (current^) {
+    | None => ()
+    | Some((_, snapshot)) =>
+      let (count, ty, err, extra, stale) = verify_version(snapshot, term);
+      if (count == 0 || ty != 0 || err != 0 || extra != 0 || stale != 0) {
+        failwith(Printf.sprintf("version mismatch %s %d %d %d %d %d", label, count, ty, err, extra, stale));
+      };
+    };
+    switch (graph^) {
     | None => ()
     | Some(r) =>
       let (count, ty, err, extra, stale) = verify(r, term);

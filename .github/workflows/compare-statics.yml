@@ -36,8 +36,7 @@ jobs:
           dune build test/haz3ltest.bc.js test/idb_stub.js --profile dev
       - run: |
           ulimit -s unlimited
-          node --max-old-space-size=8192 --stack-size=500000 --require ./_build/default/test/idb_stub.js ./_build/default/test/haz3ltest.bc.js test StaticsAdapton -v | tee statics.log
-          grep '^HAZ17 ' statics.log
+          python3 .experiment17/replay.py | tee statics.log
         shell: bash
       - if: always()
         uses: actions/upload-artifact@v4
