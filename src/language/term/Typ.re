@@ -5432,12 +5432,16 @@ let head_sig =
 
 /* M.F(A) can apply a type member F even though M is a value. Look
    through every application, including a deferred M.F(_, A)(B). */
-let is_value_call = (ctx, ty) =>
+let is_value_call = (~in_path=true, ctx, ty) =>
   may_be_value_call(ctx, ty)
   && {
     let (head, _) = head_and_args(ty);
     switch (term_of(head)) {
     | ProdProjection(_) => Option.is_some(value_path_type(ctx, head))
+    /* Outside a path a value call could only be an error. A bare
+       application of a bound type still belongs to that binder,
+       even when it has the wrong kind for an application. */
+    | Var(x) => in_path || Option.is_none(Ctx.lookup_in_term(ctx, x))
     /* Only a selection can name a type member of a value. */
     | _ => true
     };

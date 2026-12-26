@@ -52,7 +52,9 @@ let unfinished_reads_back = (typed, term) => {
     || open_before_newline(typed)
     /* Keep checking the text when a split item changes sort or
        parentheses beside a hole become an application. */
-    || has_regrouped_piece(term, segment)
+    /* Completing a preceding binder can split a single broken
+       expression into a declaration and a stray type on rereading. */
+    || (has_regrouped_piece(term, segment) || has_split_piece(reread))
     && typed_text_survives(~typed, printed)
     || QCheck.Test.fail_reportf(
          "Unfinished %S changed when printed as %S",
@@ -1004,6 +1006,20 @@ let invalid_input_tests = (
           unfinished_reads_back(text, term),
         );
       },
+    ),
+    test_case("A modifier before a non-binding item survives", `Quick, () =>
+      List.iter(
+        [
+          "{ readonly 1 }",
+          "{ private 1 }",
+          "{ readonly ? }",
+          "{ private readonly type T = Int }",
+        ],
+        ~f=text => {
+          let e = Option.value_exn(Typed.read(text));
+          check(bool, text, true, print_reads_back(~typed=text, e));
+        },
+      )
     ),
     ...typed_invalid_forms,
   ],

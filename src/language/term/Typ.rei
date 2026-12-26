@@ -456,7 +456,7 @@ let instantiate_poly:
 /* The result of a checked value path, without repeating argument checks. */
 let value_path_type: (Ctx.t, t) => option(t);
 /* Does the application in this path call a value? */
-let is_value_call: (Ctx.t, t) => bool;
+let is_value_call: (~in_path: bool=?, Ctx.t, t) => bool;
 /* The variable a type path (`m.T`, `m.P.T`) is rooted at. */
 let long_path_root: t => option(TyVar.t);
 /* A path (`B.I.T`) by the first name of the module it starts at: `A.I.T` where

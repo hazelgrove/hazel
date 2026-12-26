@@ -292,15 +292,18 @@ and as_proper = (scope, ctx, { kind, typ }): Typ.t =>
     | Arrow(_) => at_unknown_args(scope, ctx, Lazy.force(typ))
     | Type => Lazy.force(typ)
     | Unknown =>
-      /* A deferred application can still expand to an abstraction,
-         even when the callee has unknown kind, as in (rec T -> ?)(_).
-         In a proper type position treat it as the same hole we would
-         get from checking that abstraction. Keep the unknown kind for
-         diagnostics and for further applications. */
+      /* A deferred slot normally makes an abstraction. When the
+         callee unfolds to a hole, as in (rec T -> ?)(_), keep the
+         gradual result of applying a hole even after normalization.
+         A free head or a loop has no such definition. Unknown kind
+         alone is no reason to erase an application. */
       let ty = Lazy.force(typ);
       switch (Typ.term_of(Typ.strip_wrappers(ty))) {
       | TypParamAp(_, arg) when TypDeferral.has_deferral(arg) =>
-        at_unknown_args(scope, ctx, ty)
+        switch (Typ.unfold_recursive(ctx, Typ.callee(ty))) {
+        | Some({ term: Unknown(Hole(EmptyHole)), _ } as hole) => hole
+        | _ => ty
+        }
       | _ => ty
       };
     };

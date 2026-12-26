@@ -1130,6 +1130,34 @@ let tests = (
         );
       },
     ),
+    Alcotest.test_case(
+      "a bare type application and a call through a shadowed name",
+      `Quick,
+      () => {
+        let apply = value =>
+          errors(
+            parse_exp(
+              "let " ++ value ++ " = fun x -> 1 in type T(y) = y(Int) in 1",
+            ),
+          );
+        Alcotest.check(
+          Alcotest.list(Alcotest.string),
+          "a type parameter is not callable",
+          apply("z"),
+          apply("y"),
+        );
+        Alcotest.check(
+          Alcotest.list(Alcotest.string),
+          "a path can use the value",
+          [],
+          errors(
+            parse_exp(
+              "let y = fun x -> { type A = Int } in type T(y) = y(1).A in 1",
+            ),
+          ),
+        );
+      },
+    ),
     QCheck_alcotest.to_alcotest(qcheck_renaming_keeps_errors),
     ...qcheck_renaming_keeps_equality,
   ],

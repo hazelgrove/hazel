@@ -898,5 +898,21 @@ let tests = (
   @ qcheck_recorded
   @ qcheck_one_mark
   @ taking_from_a_parameter
-  @ [through_a_fold, through_a_type_function],
+  @ [
+    through_a_fold,
+    through_a_type_function,
+    Alcotest.test_case(
+      "a deferred application keeps the free name until closing", `Quick, () =>
+      switch (parse_exp("() : Unbound(_)").term) {
+      | Asc(_, t) =>
+        Alcotest.check(
+          Alcotest.bool,
+          "no kind error to erase",
+          false,
+          has_hole(Kinding.erase_kind_errors(Ctx.empty, t)),
+        )
+      | _ => Alcotest.fail("expected an annotation")
+      }
+    ),
+  ],
 );

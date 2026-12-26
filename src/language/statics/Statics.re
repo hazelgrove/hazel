@@ -7071,7 +7071,13 @@ and resolved_utyp_to_info_map_once =
   /* Names are resolved in this function's status rules */
   | TypeMember(_) => leaf(~ty=utyp, m)
   | Path(_)
-  | TypParamAp(_) when Typ.is_value_call(ctx, utyp) =>
+  | TypParamAp(_)
+      when
+        Typ.is_value_call(
+          ~in_path=TypExpectation.equal(expects, ProductExpected),
+          ctx,
+          utyp,
+        ) =>
     switch (expects, ModuleHelpers.as_expression(ctx, utyp)) {
     | (ProductExpected, Ok(e)) =>
       let (info, _, m) =

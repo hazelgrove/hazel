@@ -175,7 +175,13 @@ let op_form_with =
   switch (at_sort(sort), at_sort(Sort.Exp)) {
   | ([(f, m), ..._], _)
   | ([], [(f, m), ..._]) => (f, m.out)
-  | ([], []) => fallback
+  | ([], []) =>
+    /* A stranded item prefix lives on a hole of the expression
+       it qualifies. Only the item sort has a mold for it. */
+    switch (at_sort(Sort.Mod)) {
+    | [(Compound(Private | Readonly) as form, m), ..._] => (form, m.out)
+    | _ => fallback
+    }
   };
 };
 
@@ -3514,7 +3520,10 @@ let hole_pieces =
   let (@) = concat_segment(~secondary);
   switch (op_lexeme(ann), segs) {
   | (Some(op), [x]) =>
-    concat_tight(~secondary, [pre_op_tile(rep_id, sort, op)], x)
+    let prefix = [pre_op_tile(rep_id, sort, op)];
+    /* A prefix word needs the usual item spacing. */
+    Token.is_potential_operand(op)
+      ? prefix @ x : concat_tight(~secondary, prefix, x);
   /* the operator between each two pieces: `x, y, z` */
   | (Some(op), [first, ...rest]) =>
     first
