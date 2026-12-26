@@ -111,6 +111,15 @@ let statics_cases = [
     ),
     ["true: Expecting type Int but got inconsistent type Bool"],
   ),
+  (
+    "a helper type named HTML, which does not change what view is checked against",
+    def(
+      ~types=
+        "type HTML = String; type Model = Int; type Action = Int; type Expansion = Int;",
+      "^dbl(3)",
+    ),
+    [],
+  ),
 ];
 
 /* Only a module expression defines a livelit, so any other definition is

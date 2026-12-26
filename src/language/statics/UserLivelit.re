@@ -56,6 +56,11 @@ module F = IdTagged.FreshGrammar;
    declared `type T = ?`: the module check then says it is missing, as for
    any member, and the members that mention it are still checked.
 
+   UpdateCmd, ViewCmd and HTML are always the builtins, named as the
+   builtins name them, which no type the definition or the program around it
+   declares can shadow: a helper `type HTML = String` does not change what
+   view is checked against.
+
    Only a module expression is a definition. Its types are read from what is
    written, and a module literal may have members the signature does not list,
    its helpers, which the check leaves out. So any other definition, `let ^x =
@@ -91,7 +96,11 @@ let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
        );
   let value = (name, ty) => F.Sig.sig_let(F.Pat.asc(F.Pat.var(name), ty));
   let model = F.Typ.var("Model");
-  let cmd = (name, ty) => F.Typ.typ_param_ap(F.Typ.var(name), ty);
+  /* A builtin type, by its builtin name (Builtins.ctx_entries), which
+     resolve_vars leaves as it is. */
+  let builtin = (name: string): Typ.t =>
+    (Var(TyVar.at(name, TyVar.Builtin)): Typ.term) |> Typ.fresh;
+  let cmd = (name, ty) => F.Typ.typ_param_ap(builtin(name), ty);
   let written =
     F.Typ.sig_(
       type_items
@@ -105,10 +114,7 @@ let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
             F.Typ.arrow(F.Typ.var("Action"), cmd("UpdateCmd", model)),
           ),
         ),
-        value(
-          "view",
-          F.Typ.arrow(model, cmd("ViewCmd", F.Typ.var("HTML"))),
-        ),
+        value("view", F.Typ.arrow(model, cmd("ViewCmd", builtin("HTML")))),
         value("expand", F.Typ.arrow(model, F.Typ.var("Expansion"))),
       ],
     );
