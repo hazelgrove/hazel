@@ -118,13 +118,22 @@ let load_meta = mode =>
 let load_agent = (mode, name) =>
   read(agent_key(mode, name), Agent.Persistent.t_of_sexp);
 
+/* Keep the stepper's decoder outside the decoder for the program.
+   The representation of the result in the record stays the same. */
+type saved_result = EvalResult.Model.persistent;
+let sexp_of_saved_result = EvalResult.Model.sexp_of_persistent;
+let saved_result_of_sexp = raw =>
+  try(EvalResult.Model.persistent_of_sexp(raw)) {
+  | _ => EvalResult.Model.(persist(init))
+  };
+
 /* Exported slides keep their single zipper and conversation. In storage
    a code slide points at the items, with its conversation only under its
    own key. A built-in with no editor needs only the conversation. */
 [@deriving sexp]
 type program = {
   root: Sort.t,
-  result: EvalResult.Model.persistent,
+  result: saved_result,
   items: ItemPersist.t,
 };
 
@@ -136,11 +145,15 @@ let item_store: ItemPersist.store = {
 
 let stored = (~get=?, key) =>
   read(~get?, key, kind_persistent_of_sexp(program_of_sexp));
-let item_keys = (~get=?, key) =>
-  switch (stored(~get?, key)) {
+let item_keys = (~get=HazelDB.kv_get, ~unreadable=() => (), key) =>
+  switch (stored(~get, key)) {
   | Some(CodePersist({ items, _ })) => ItemPersist.keys(items)
-  | Some(DrvPersist(_))
-  | None => []
+  | Some(DrvPersist(_)) => []
+  | None =>
+    if (Option.is_some(get(key))) {
+      unreadable();
+    };
+    [];
   };
 let clear_items = key => List.iter(item_keys(key), ~f=HazelDB.kv_remove);
 
@@ -159,27 +172,55 @@ let save_agent = (mode, name, agent) => {
   );
 };
 
-/* Alternating writers can retire different versions of one definition.
-   Read only the lists. Never infer a slide name by splitting a key. */
-let unreferenced_items = (~get, keys) => {
+/* A damaged record may refer to any definition left over after the
+   readable records are accounted for. Leave those alone until an edit.
+   Then keep their keys beside the original record for manual recovery. */
+[@deriving sexp]
+type backup = (string, string, list(string));
+let backup_prefix = "unreadable:";
+let leftovers = (~get, keys) => {
+  let uncertain = ref(false);
+  let unreadable = () => uncertain := true;
   let unused =
     Hash_set.of_list(
       (module String),
       List.filter(keys, ~f=ItemPersist.is_key),
     );
+  let keep = ids => List.iter(ids, ~f=Hash_set.remove(unused));
   if (!Hash_set.is_empty(unused)) {
     List.iter([Scratch, Documentation], ~f=mode =>
       Option.iter(read_index(~get, mode), ~f=meta =>
         List.iter(meta.slots, ~f=((id, _)) =>
-          List.iter(
-            item_keys(~get, program_key(mode, id)),
-            ~f=Hash_set.remove(unused),
-          )
+          keep(item_keys(~get, ~unreadable, program_key(mode, id)))
         )
       )
     );
+    List.iter(keys, ~f=key =>
+      if (String.is_prefix(key, ~prefix=backup_prefix)) {
+        switch (read(~get, key, backup_of_sexp)) {
+        | Some((_, _, ids)) => keep(ids)
+        | None => unreadable()
+        };
+      }
+    );
   };
-  Hash_set.to_list(unused);
+  (uncertain^, Hash_set.to_list(unused));
+};
+let unreferenced_items = (~get, keys) => {
+  let (uncertain, items) = leftovers(~get, keys);
+  uncertain ? [] : items;
+};
+let replace_items = key => {
+  let unreadable = () => {
+    let raw = Option.value_exn(HazelDB.kv_get(key));
+    let (_, ids) = leftovers(~get=HazelDB.kv_get, HazelDB.kv_keys());
+    write(
+      backup_prefix ++ Id.to_string(Id.mk()),
+      sexp_of_backup,
+      (key, raw, ids),
+    );
+  };
+  List.iter(item_keys(~unreadable, key), ~f=HazelDB.kv_remove);
 };
 
 /* A gate is valid only for the value that installed it. In particular a
@@ -227,7 +268,7 @@ let save_items = (mode, name, ~root, ~result, z) => {
   if (!Option.exists(last, ~f=unchanged)) {
     let prev = Option.bind(last, ~f=snd);
     if (Option.is_none(prev)) {
-      clear_items(key);
+      replace_items(key);
     };
     let (items, saved) = ItemPersist.save(~store=item_store, ~prev, z);
     let value =
@@ -599,7 +640,10 @@ let load_slide = (~settings, mode: mode, name: string): Slide.t => {
     let editor = CellEditor.Model.mk(Editor.Model.mk(z, ~root));
     code({
       ...editor,
-      result: EvalResult.Model.unpersist(result),
+      result:
+        try(EvalResult.Model.unpersist(result)) {
+        | _ => EvalResult.Model.init
+        },
     });
   | Some(DrvPersist(p)) =>
     Slide.{
@@ -615,6 +659,16 @@ let load_slide = (~settings, mode: mode, name: string): Slide.t => {
         ),
       dormant: false,
     }
+  | None when Option.is_some(HazelDB.kv_get(slide_key(mode, name))) =>
+    let editor = Slide.blank_editor();
+    let main = editor.editor.editor;
+    let stamp = (
+      main.root,
+      EvalResult.Model.persist(editor.result),
+      main.state.zipper,
+    );
+    remember(content, slide_key(mode, name), (stamp, None));
+    code(editor);
   | None =>
     switch (Init.find_documentation_drv_spec(name)) {
     | Some(spec) => Slide.mk_drv(~settings, name, spec)

@@ -878,6 +878,109 @@ let collect = () =>
     );
   });
 
+let damaged_result = () =>
+  DB.run(() => {
+    let initial = Work.make(3, 2);
+    let stepped =
+      switch (initial.kind) {
+      | Code({ editor, agent }) =>
+        Slide.mk_code(
+          ~name=initial.name,
+          ~editor={
+            ...editor,
+            result: {
+              ...editor.result,
+              display: Stepper(StepperView.Model.init),
+            },
+          },
+          ~agent,
+          (),
+        )
+      | Drv(_) => assert(false)
+      };
+    Work.save(stepped);
+    DB.drain();
+    let key = SlideStore.slide_key(Scratch, initial.name);
+    let raw = Option.value_exn(HazelDB.kv_get(key));
+    let bad =
+      String.substr_replace_first(
+        raw,
+        ~pattern="(stepper",
+        ~with_="(unknown_stepper",
+      );
+    Alcotest.(
+      check(bool, "damaged the result", false, String.equal(raw, bad))
+    );
+    HazelDB.kv_save(key, bad);
+    DB.drain();
+    DB.crash();
+    DB.drain();
+    same_slide("only the result was reset", initial, Work.load());
+  });
+
+let damaged_record = () =>
+  DB.run(() => {
+    Work.save(Work.make(3, 2));
+    DB.drain();
+    let key = SlideStore.slide_key(Scratch, Work.name);
+    let items = HazelDB.kv_keys() |> List.filter(~f=ItemPersist.is_key);
+    let bad = "unreadable-slide-record";
+    HazelDB.kv_save(key, bad);
+    DB.drain();
+    DB.reset_count();
+    DB.crash();
+    DB.drain();
+    let blank = Work.load();
+    Work.save(blank);
+    let moved = Work.act(Move(End), blank);
+    Work.save(moved);
+    HazelDB.kv_journal(() => Work.save(moved));
+    DB.drain();
+    Alcotest.(
+      check(
+        int,
+        "no sweep or empty save",
+        0,
+        DB.count("writes.length") + DB.entries(),
+      )
+    );
+    Alcotest.(
+      check(
+        option(string),
+        "original record",
+        Some(bad),
+        HazelDB.kv_get(key),
+      )
+    );
+    let edited = Work.type_key(moved);
+    Work.save(edited);
+    DB.drain();
+    DB.crash();
+    DB.drain();
+    same_slide("first edit after a damaged record", edited, Work.load());
+    let archived =
+      List.exists(HazelDB.kv_keys(), ~f=k =>
+        !String.equal(k, key)
+        && Option.exists(
+             HazelDB.kv_get(k),
+             ~f=String.is_substring(~substring=bad),
+           )
+      );
+    Alcotest.(
+      check(bool, "kept the damaged record elsewhere", true, archived)
+    );
+    List.iter(items, ~f=k =>
+      Alcotest.(
+        check(
+          bool,
+          "retained a possible dependency",
+          true,
+          Option.is_some(HazelDB.kv_get(k)),
+        )
+      )
+    );
+  });
+
 let tests = (
   "SlideTabs",
   [
@@ -931,6 +1034,16 @@ let tests = (
     Alcotest.test_case(
       "only the chat changes after the other tab deletes a slide", `Quick, () =>
       roster_case(~chat=true, true)
+    ),
+    Alcotest.test_case(
+      "a bad stepper result leaves the program intact",
+      `Quick,
+      damaged_result,
+    ),
+    Alcotest.test_case(
+      "save over an unreadable record only on the first edit",
+      `Quick,
+      damaged_record,
     ),
   ]
   @ history
