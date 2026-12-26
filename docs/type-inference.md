@@ -20,12 +20,15 @@ stepper and the printer see an ordinary type application, and the setting
    unknown is left, and this walk is the result. It is the walk of
    `id@<Int>(1)`: types, errors and elaboration are those of that program.
 
-When a value argument cannot fit even with every remaining unknown a `?`,
-those undetermined type arguments become `?`. The last walk reports the
-ordinary error at the argument, as in `len@<?>(3)` for `len : [a] -> Int`.
+When nothing more can be learned, a type argument with no evidence
+becomes `?`. For example, with `mk : a -> [b]`, `mk(1)` runs as
+`mk@<Int, ?>(1)`. The solver distinguishes this open `b` from one that
+was given a `?`. Both elaborate to `?` for now.
 
-Otherwise an argument that nothing says is an error at the use: the use is
-refused, and the last walk gives it its `poly` type and the error.
+If an argument cannot fit even then, the ordinary error stands at the
+argument, as in `len@<?>(3)` for `len : [a] -> Int`. Two incompatible
+answers, a type that would contain itself or one that would leave its
+scope still give an error at the use.
 
 ## Which fact counts
 
