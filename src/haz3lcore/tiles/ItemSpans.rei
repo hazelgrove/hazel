@@ -14,8 +14,9 @@
    once, in Segment.is_in_tile. Below the top level completion divides by
    [module_item].
 
-   The rest (levels from [top] down, [Read], [separators]) is for the parse and
-   the layout by items, which are to come; until then only tests read it. */
+   Parse and layout both start at [top] and use [members]. Layout
+   can break at member lines ([Read]) and inside a member's [chain].
+   Parsing follows written separators, as in a whole-program parse. */
 
 type kind =
   /* let / type / module / theorem: an `…in` tile, or a member through its
@@ -55,8 +56,8 @@ type span = {
 /* where a member level's items end. Written: at its member `;`s that no
    open form before takes. Read: also where an unfinished member meets its
    member line (MemberLines, where completion ends it), so an open form
-   stays in its member. The parse and the layout divide by Read; cells,
-   outline edits and completion by Written. They differ only at a member
+   stays in its member. Layout uses Read. Parsing, cells, outline edits
+   and completion use Written. They differ only at a member
    level holding an unfinished member */
 [@deriving eq]
 type ends =
@@ -90,6 +91,16 @@ type level = {
   eol: bool,
 };
 
+/* where a definition's body is: the last child of its `…in` head at [h],
+   or the run [from, until) after its member head at [h] */
+type site =
+  | Kid(int, Tile.t)
+  | Run(int, int, int);
+
+/* a module literal's brace, and its index in the segment holding it */
+let brace_of: (array(Piece.t), site) => option((int, Tile.t));
+/* the span's definition body, if it is a definition */
+let site_of: (level, int) => option(site);
 /* the ids of a member level's separators */
 let separators: Segment.t => list(Util.Id.t);
 /* levels built, cumulative: observability for tests */

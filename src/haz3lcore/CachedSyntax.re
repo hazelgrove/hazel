@@ -24,12 +24,15 @@ let same_models = ((manuals, ephemerals): models, (manuals', ephemerals')) =>
 
 type t = {
   old: bool,
+  root: Sort.t,
+  /* An edit can already have zipped the exact program semantics needs. */
+  zipped: (Relatives.t, Selection.t, Segment.t),
   segment: Segment.t,
   measured: Measured.t,
   selection_ids: list(Id.t),
   /* May differ from the term used for semantics: with shards missing,
    * that term is built from the canonically COMPLETED segment
-   * (CanonicalCompletion.complete_items), so ids may be present/absent
+   * (CanonicalCompletion.for_make_term), so ids may be present/absent
    * between the two views. */
   term_data: TermData.t,
   terms: TermMap.t,
@@ -129,19 +132,33 @@ let mk_refractor_rows =
   );
 };
 
-let mk_with =
+let measurements = (syntax: t) => (
+  syntax.segment,
+  syntax.shape_map,
+  syntax.refractor_rows,
+);
+
+let build =
     (
+      ~root,
+      ~previous=?,
+      ~segment=?,
+      ~refractor_rows=?,
       ~show_implicit_quantifiers,
       ~info_map,
       ~dyn_map,
       ~elaborated=None,
-      ~refractor_rows=?,
-      z,
+      z: Zipper.t,
     )
     : t => {
-  let segment = Zipper.unselect_and_zip(z);
-  let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
-    MakeTerm.go(segment);
+  let segment =
+    Option.value_or_thunk(segment, ~default=() => Zipper.unselect_and_zip(z));
+  let (terms, term_data, projectors, projector_list) =
+    MakeTerm.syntax_data(
+      ~root,
+      ~previous=?Option.map(previous, ~f=(s: t) => s.segment),
+      segment,
+    );
   let (projector_shapes, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
       ~show_implicit_quantifiers,
@@ -165,9 +182,17 @@ let mk_with =
       )
     };
   let measured =
-    Measured.of_program_segment(segment, projector_shapes, refractor_rows);
+    Measured.program(
+      ~root,
+      ~previous=?Option.map(previous, ~f=measurements),
+      segment,
+      projector_shapes,
+      refractor_rows,
+    );
   {
     old: false,
+    root,
+    zipped: (z.relatives, z.selection, segment),
     segment,
     term_data,
     measured,
@@ -177,19 +202,28 @@ let mk_with =
     projector_list,
     shape_map: projector_shapes,
     refractor_rows,
-    shape_show_implicit_quantifiers: show_implicit_quantifiers,
     sources: sources_of(z, info_map, dyn_map, ~elaborated),
     projector_errors,
-    missing_shards: Segment.global_missing_shards(segment),
+    missing_shards: Segment.global_missing_shards_incr(segment),
+    shape_show_implicit_quantifiers: show_implicit_quantifiers,
   };
 };
 
 let mk =
-    (~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated=None, z): t =>
-  mk_with(~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated, z);
+    (~root, ~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated=?, z) =>
+  build(
+    ~root,
+    ~show_implicit_quantifiers,
+    ~info_map,
+    ~dyn_map,
+    ~elaborated?,
+    z,
+  );
 
-let init = (z: Zipper.t) =>
+/* No dynamics, so there are no probe values to show. */
+let init = (~root, z: Zipper.t) =>
   mk(
+    ~root,
     z,
     ~show_implicit_quantifiers=false,
     ~info_map=Id.Map.empty,
@@ -211,6 +245,7 @@ let selection_ids = (z: Zipper.t, old: t): list(Id.t) => {
  * segment/term_data, recompute only the shape-derived fields. */
 let refresh_shapes =
     (
+      ~root,
       ~show_implicit_quantifiers,
       z: Zipper.t,
       info_map,
@@ -244,7 +279,13 @@ let refresh_shapes =
     phys_equal(refractor_rows, old.refractor_rows)
     && Id.Map.equal(Poly.equal, shape_map, old.shape_map)
       ? old.measured
-      : Measured.of_program_segment(old.segment, shape_map, refractor_rows);
+      : Measured.program(
+          ~root,
+          ~previous=measurements(old),
+          old.segment,
+          shape_map,
+          refractor_rows,
+        );
   {
     ...old,
     selection_ids: selection_ids(z, old),
@@ -257,18 +298,23 @@ let refresh_shapes =
   };
 };
 
-/* phys-eq on option(Exp.t): phys_equal(None, None) holds but Some(x) and
- * Some(y) never match (new box), so compare the inner Exp ref. */
-let elaborated_phys_eq =
-    (a: option(Language.Exp.t), b: option(Language.Exp.t)): bool =>
-  switch (a, b) {
-  | (None, None) => true
-  | (Some(x), Some(y)) => phys_equal(x, y)
-  | _ => false
-  };
+/* [z]'s program as semantics reads it (MakeTerm.semantic_source), as this
+   syntax's own segment when that was zipped from [z]'s relatives and
+   selection: None under an unparsed buffer,
+   which semantics drops */
+let semantic_source = (z: Zipper.t, s: t): option(Segment.t) => {
+  let (relatives, selection, segment) = s.zipped;
+  phys_equal(relatives, z.relatives)
+  && phys_equal(selection, z.selection)
+  && phys_equal(segment, s.segment)
+  && !Poly.equal(z.selection.mode, Buffer(Unparsed))
+    ? Some(s.segment) : None;
+};
 
 let calculate =
     (
+      ~root,
+      ~segment=?,
       ~show_implicit_quantifiers,
       z: Zipper.t,
       info_map,
@@ -284,34 +330,58 @@ let calculate =
          sources_of(z, info_map, dyn_map, ~elaborated),
          old.sources,
        );
-  if (old.old) {
-    /* Neither ProbeProj.M.placeholder nor TypeProj.M.placeholder reads
-     * syntax/term_data, so refractor_rows is unchanged when sources match
-     * (e.g. during debounced typing). */
-    mk_with(
+  let same_root = Sort.equal(old.root, root);
+  let changed =
+    if (!same_root || old.old) {
+      let seg =
+        Option.value_or_thunk(segment, ~default=() =>
+          Zipper.unselect_and_zip(z)
+        );
+      !same_root || !Segment.ptr_eq(seg, old.segment) ? Some(seg) : None;
+    } else {
+      None;
+    };
+  switch (changed) {
+  | Some(segment) =>
+    /* Placeholder heights do not depend on the written syntax. */
+    build(
+      ~root,
+      ~previous=?same_root ? Some(old) : None,
+      ~segment,
       ~show_implicit_quantifiers,
       z,
       ~info_map,
       ~dyn_map,
       ~elaborated,
-      ~refractor_rows=?same ? Some(old.refractor_rows) : None,
-    );
-  } else if (!same) {
-    refresh_shapes(
-      ~show_implicit_quantifiers,
-      z,
-      info_map,
-      dyn_map,
-      ~elaborated,
-      old,
-    );
-  } else {
-    let selection_ids = selection_ids(z, old);
-    phys_equal(selection_ids, old.selection_ids)
-      ? old
-      : {
-        ...old,
-        selection_ids,
-      };
+      ~refractor_rows=?same_root && same ? Some(old.refractor_rows) : None,
+    )
+  | None =>
+    let old =
+      old.old
+        ? {
+          ...old,
+          old: false,
+          zipped: (z.relatives, z.selection, old.segment),
+        }
+        : old;
+    if (!same) {
+      refresh_shapes(
+        ~root,
+        ~show_implicit_quantifiers,
+        z,
+        info_map,
+        dyn_map,
+        ~elaborated,
+        old,
+      );
+    } else {
+      let selection_ids = selection_ids(z, old);
+      phys_equal(selection_ids, old.selection_ids)
+        ? old
+        : {
+          ...old,
+          selection_ids,
+        };
+    };
   };
 };

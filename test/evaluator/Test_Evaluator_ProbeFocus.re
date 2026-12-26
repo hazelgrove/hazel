@@ -63,6 +63,7 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let syntax =
     Haz3lcore.CachedSyntax.mk(
+      ~root=Exp,
       z,
       ~show_implicit_quantifiers=false,
       ~info_map,
@@ -81,6 +82,7 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
     );
   let syntax =
     Haz3lcore.CachedSyntax.mk(
+      ~root=Exp,
       z,
       ~show_implicit_quantifiers=false,
       ~info_map,

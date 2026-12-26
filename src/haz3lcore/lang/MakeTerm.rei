@@ -55,6 +55,40 @@ let go_mod_root_impl:
     Segment.t
   ) =>
   t;
+module Incr: {
+  type cache;
+  /* Work counters and forced fallback for tests. */
+  let full_analyzed: ref(int);
+  let fell_back: ref(int);
+  let refuse_join: ref(option(Language.Sort.t));
+  let skels_kept: ref(int);
+  let go_incr:
+    (
+      ~root: Language.Sort.t,
+      ~masks: Language.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask)=?,
+      ~previous: cache=?,
+      Segment.t
+    ) =>
+    (t, option(cache));
+};
+/* ProgramMemo holds both the result and the item parses that can be
+   reused after an edit to [previous]. */
+let program:
+  (
+    ~root: Language.Sort.t,
+    ~masks: Language.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask)=?,
+    ~previous: Segment.t=?,
+    Segment.t
+  ) =>
+  t;
+let syntax_data:
+  (~root: Language.Sort.t, ~previous: Segment.t=?, Segment.t) =>
+  (
+    TermMap.t,
+    TermData.t,
+    Language.Id.Map.t(Piece.projector),
+    list(Language.Id.t),
+  );
 let for_projection:
   Core.Memo.fn(
     Segment.t,

@@ -12,93 +12,6 @@ type visible_rows = Globals.VisibleRows.t;
 
 let offside_offset = 4; /* Num characters offset to the right of the end of the line */
 
-/* Cache projector view results to avoid expensive P.view() calls
- * when statics/dynamics haven't changed (e.g. during debounced typing).
- * Per-projector cache keyed on map identity + status + model. Handles
- * multiple editors calling into the same cache without thrashing. */
-module ViewCache = {
-  type entry = {
-    statics_map: Language.Statics.Map.t,
-    dynamics_map: Language.Dynamics.Map.t,
-    sample_focus: Language.Sample.Focus.t,
-    elaborated: option(Language.Exp.t),
-    core_settings: Language.CoreSettings.t,
-    settings_version: int,
-    open_menu: option((string, Menu.state)),
-    status: View.status,
-    model: string,
-    view: View.t,
-  };
-  let cache: Hashtbl.t(Id.t, entry) =
-    Hashtbl.create(~size=64, (module Id.Key));
-
-  let lookup =
-      (
-        id,
-        ~statics_map,
-        ~dynamics_map,
-        ~sample_focus,
-        ~elaborated,
-        ~core_settings,
-        ~status,
-        ~model,
-      )
-      : option(View.t) =>
-    switch (Hashtbl.find(cache, id)) {
-    | Some(e)
-        when
-          phys_equal(e.statics_map, statics_map)
-          && phys_equal(e.dynamics_map, dynamics_map)
-          && Language.Sample.Focus.equal(e.sample_focus, sample_focus)
-          && CachedSyntax.elaborated_phys_eq(e.elaborated, elaborated)
-          && Poly.equal(e.core_settings, core_settings)
-          && e.settings_version == ProbeProj.Settings.version^
-          && Poly.equal(e.open_menu, OpenMenu.of_probe(id))
-          && Poly.equal(e.status, status)
-          && String.equal(e.model, model) =>
-      Some(e.view)
-    | _ => None
-    };
-
-  let store =
-      (
-        id,
-        ~statics_map,
-        ~dynamics_map,
-        ~sample_focus,
-        ~elaborated,
-        ~core_settings,
-        ~status,
-        ~model,
-        ~view,
-      ) =>
-    Hashtbl.set(
-      cache,
-      ~key=id,
-      ~data={
-        statics_map,
-        dynamics_map,
-        sample_focus,
-        elaborated,
-        core_settings,
-        settings_version: ProbeProj.Settings.version^,
-        open_menu: OpenMenu.of_probe(id),
-        status,
-        model,
-        view,
-      },
-    );
-
-  let clear = () => Hashtbl.clear(cache);
-
-  let hits = ref(0);
-  let misses = ref(0);
-  let log_frame = () => {
-    hits := 0;
-    misses := 0;
-  };
-};
-
 /* Filter projector data to only include items in visible row range.
  * For multi-line projectors (like large text areas), we check if ANY part
  * of the projector overlaps with the visible range, not just the origin. */
@@ -129,6 +42,7 @@ module Model = {
   type status = ProjectorBase.View.status;
 
   type projector_data = {
+    owner: int,
     p: Piece.projector,
     info: ProjectorBase.info,
     measurement: Measured.measurement,
@@ -189,6 +103,7 @@ module Model = {
 
   let mk =
       (
+        ~owner,
         ~syntax: CachedSyntax.t,
         ~indicated: option(Indicated.piece),
         ~statics: Language.Statics.Map.t,
@@ -205,10 +120,14 @@ module Model = {
        syntax, so a problem anywhere in it, projectors it folds included, is
        shown at the projector, as next/previous problem finds it. */
     let shown_at = ids =>
-      List.filter_map(
-        ids,
-        ~f=ErrorSites.located(~info_map=statics, ~measured),
-      );
+      Id.Map.is_empty(projectors)
+        ? Id.Set.empty
+        : List.fold(ids, ~init=Id.Set.empty, ~f=(shown, id) =>
+            switch (ErrorSites.located(~info_map=statics, ~measured, id)) {
+            | Some(id) => Id.Set.add(shown, id)
+            | None => shown
+            }
+          );
     let errors_shown_at = shown_at(error_ids);
     let warnings_shown_at = shown_at(warning_ids);
     List.filter_map(
@@ -228,6 +147,7 @@ module Model = {
               ~elaborated,
             );
           {
+            owner,
             p,
             info,
             measurement,
@@ -241,8 +161,8 @@ module Model = {
                 ~read_only,
                 ~indicated,
                 ~selection_ids,
-                ~error=List.mem(errors_shown_at, id, ~equal=Id.equal),
-                ~warning=List.mem(warnings_shown_at, id, ~equal=Id.equal),
+                ~error=Id.Set.mem(errors_shown_at, id),
+                ~warning=Id.Set.mem(warnings_shown_at, id),
                 ~id,
               ),
             statics_map: statics,
@@ -317,6 +237,68 @@ let inert_when_read_only = (kind: ProjectorCore.Kind.t): bool =>
   | Table => false
   };
 
+/* The same syntax can appear in two editors. While an editor keeps a
+   view, its event handlers must follow the current action dispatcher
+   and the current indices, including for a different probe it focuses. */
+type outlet = {
+  inject: Action.t => Ui_effect.t(unit),
+  make_active: Effect.t(unit),
+  listed: list(Id.t),
+};
+let send = (~activate=false, outlet: outlet, id, action) =>
+  switch (List.findi(outlet.listed, ~f=(_, x) => Id.equal(x, id))) {
+  | Some((idx, _)) =>
+    let effect = outlet.inject(action(idx));
+    activate ? Effect.Many([outlet.make_active, effect]) : effect;
+  | None => Effect.Ignore
+  };
+
+module ViewCache = {
+  type entry = {
+    sources: ProbeProj.sources(string),
+    syntax: Segment.t,
+    status: Model.status,
+    font_metrics: FontMetrics.t,
+    core_settings: Language.CoreSettings.t,
+    open_menu: option((string, Menu.state)),
+    outlet: ref(outlet),
+    view: View.t,
+  };
+  let cache: Swept.t((int, Id.t, bool), entry) = Swept.mk(~bound=128, ());
+  let clear = () => Swept.clear(cache);
+  let hits = ref(0);
+  let misses = ref(0);
+  let log_frame = () => {
+    hits := 0;
+    misses := 0;
+    Swept.next_view(cache);
+  };
+
+  /* Even a closed probe shows a sample, so focus and window changes
+     always matter for its view. The row count can skip those checks
+     when no drawer is open. */
+  let matches =
+      (
+        e: entry,
+        sources,
+        data: Model.projector_data,
+        font_metrics,
+        core_settings,
+      ) =>
+    ProbeProj.same_sources(
+      ~same_models=String.equal,
+      ~any_open=true,
+      e.sources,
+      sources,
+    )
+    && Poly.equal(e.core_settings, core_settings)
+    && Poly.equal(e.open_menu, OpenMenu.of_probe(data.p.id))
+    && Poly.equal(e.status, data.status)
+    && FontMetrics.equal(e.font_metrics, font_metrics)
+    /* Include ids and grout too. A move can re-zip identical syntax. */
+    && Segment.same_pieces(e.syntax, data.info.syntax);
+};
+
 /* Keyed by projector id: under culling a scroll step adds/removes probes at
  * the edges; unkeyed, the vdom differ matches positionally and repatches onto
  * a different probe, jumping keyboard focus off the user's probe. */
@@ -328,7 +310,7 @@ let view_wrapper =
       ~measurement: Measured.measurement,
       ~status: Model.status,
       ~view_error: bool=false,
-      ~idx: int,
+      ~listed: list(Id.t),
       ~kind: ProjectorCore.Kind.t,
       ~id: Id.t,
       views: list(Node.t),
@@ -347,8 +329,17 @@ let view_wrapper =
         | _ =>
           Effect.Many([
             Effect.Stop_propagation,
-            make_active,
-            inject(Project(Focus(idx, kind, None))),
+            send(
+              ~activate=true,
+              {
+                inject,
+                make_active,
+                listed,
+              },
+              id,
+              idx =>
+              Project(Focus(idx, kind, None))
+            ),
           ])
         }
       ),
@@ -552,73 +543,57 @@ let mk_view =
       make_active,
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
-      {
-        p,
-        info,
-        status,
-        statics_map,
-        dynamics_map,
-        sample_focus,
-        elaborated,
-        _,
-      }: Model.projector_data,
+      ~refractor=false,
+      { owner, p, info, status, _ } as data: Model.projector_data,
       projector_list: list(Id.t),
     )
     : View.t => {
-  /* A cached view keeps the same properties, which the vdom differ skips,
-   * hooks included. A checkbox needs its hook run at every patch. */
-  let cached: option(View.t) =
-    switch (p.kind) {
-    | Checkbox => None
-    | _ =>
-      ViewCache.lookup(
-        p.id,
-        ~statics_map,
-        ~dynamics_map,
-        ~sample_focus,
-        ~elaborated,
-        ~core_settings,
-        ~status,
-        ~model=p.model,
-      )
-    };
-  switch (cached) {
-  | Some(view) =>
-    ViewCache.hits := ViewCache.hits^ + 1;
-    view;
-  | None =>
-    ViewCache.misses := ViewCache.misses^ + 1;
+  let key = (owner, p.id, refractor);
+  /* A checkbox needs a fresh hook at every patch. */
+  let cacheable = p.kind != Checkbox;
+  let current = {
+    inject,
+    make_active,
+    listed: projector_list,
+  };
+  let sources =
+    ProbeProj.sources(
+      ~models=p.model,
+      ~statics=data.statics_map,
+      ~dynamics=data.dynamics_map,
+      ~focus=data.sample_focus,
+      ~elaborated=data.elaborated,
+    );
+  switch (Swept.find_opt(ViewCache.cache, key)) {
+  | Some(e)
+      when
+        cacheable
+        && ViewCache.matches(e, sources, data, font_metrics, core_settings) =>
+    incr(ViewCache.hits);
+    e.outlet := current;
+    e.view;
+  | None
+  | Some(_) =>
+    incr(ViewCache.misses);
     let (module P) = ProjectorInit.to_module(p.kind);
-    let idx =
-      List.findi(projector_list, ~f=(_, x) => Id.equal(x, p.id))
-      |> Option.map(~f=fst)
-      |> Option.value_exn;
+    let outlet = ref(current);
     let view =
       P.view({
         model: p.model,
         info,
-        /* A read-only editor would ignore these; not asking for them also
-           spares the projector's own update, which may have effects. */
+        /* In a read-only cell even a local update can have effects. */
         local: a =>
           status.read_only
-            ? Effect.Ignore : inject(local_action(idx, p, info, a)),
+            ? Effect.Ignore
+            : send(outlet^, p.id, idx => local_action(idx, p, info, a)),
         parent: a =>
           switch (a) {
           | _ when status.read_only => Effect.Ignore
           | FocusById(id) =>
-            let target_idx =
-              List.findi(projector_list, ~f=(_, x) => Id.equal(x, id))
-              |> Option.map(~f=fst);
-            switch (target_idx) {
-            | Some(target_idx) =>
-              /* Tab can come from another cell's editor */
-              Effect.Many([
-                make_active,
-                inject(Project(Focus(target_idx, Probe, None))),
-              ])
-            | None => Effect.Ignore
-            };
-          | a => inject(handle(idx, p.kind, a))
+            send(~activate=true, outlet^, id, idx =>
+              Project(Focus(idx, Probe, None))
+            )
+          | a => send(outlet^, p.id, idx => handle(idx, p.kind, a))
           },
         view_seg:
           (~background=?, ~classes=?, ~text_only=?, ~bare=?, sort, segment) =>
@@ -635,17 +610,22 @@ let mk_view =
         status,
         core_settings,
       });
-    ViewCache.store(
-      p.id,
-      ~statics_map,
-      ~dynamics_map,
-      ~sample_focus,
-      ~elaborated,
-      ~core_settings,
-      ~status,
-      ~model=p.model,
-      ~view,
-    );
+    if (cacheable) {
+      Swept.replace(
+        ViewCache.cache,
+        key,
+        {
+          sources,
+          syntax: info.syntax,
+          status,
+          font_metrics,
+          core_settings,
+          open_menu: OpenMenu.of_probe(p.id),
+          outlet,
+          view,
+        },
+      );
+    };
     view;
   };
 };
@@ -663,16 +643,13 @@ let split_views =
       projector_list: list(Id.t),
     )
     : (Node.t, option(Node.t)) => {
-  let idx =
-    List.findi(projector_list, ~f=(_, x) => Id.equal(x, p.id))
-    |> Option.map(~f=fst)
-    |> Option.value_exn;
   let views =
     mk_view(
       inject,
       make_active,
       font_metrics,
       ~core_settings,
+      ~refractor=skip_inline,
       projector_data,
       projector_list,
     );
@@ -684,7 +661,7 @@ let split_views =
       ~measurement,
       ~status,
       ~view_error=views.error,
-      ~idx,
+      ~listed=projector_list,
       ~kind=p.kind,
       ~id=p.id,
     );

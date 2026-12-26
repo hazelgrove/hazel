@@ -570,6 +570,7 @@ let projector_node =
       ~core_settings=CoreSettings.on,
       ~skip_inline=false,
       {
+        owner: 0,
         p,
         info,
         measurement: {
@@ -1782,6 +1783,7 @@ let tests = (
         let open_ = read(model_of("drawer"));
         let calculate = (z, syntax) =>
           CachedSyntax.calculate(
+            ~root=Exp,
             ~show_implicit_quantifiers=true,
             z,
             statics,
@@ -1794,6 +1796,7 @@ let tests = (
             let z = program(~focus=first, open_);
             let syntax =
               CachedSyntax.mk(
+                ~root=Exp,
                 ~show_implicit_quantifiers=true,
                 ~info_map=statics,
                 ~dyn_map=samples,
@@ -1913,6 +1916,7 @@ let tests = (
           () => {
             let before =
               CachedSyntax.mk(
+                ~root=Exp,
                 ~show_implicit_quantifiers=true,
                 ~info_map=statics,
                 ~dyn_map=samples,
@@ -1922,6 +1926,7 @@ let tests = (
             check(int, "as drawn", drawn_early(), reserved(before));
             let moved =
               CachedSyntax.calculate(
+                ~root=Exp,
                 ~show_implicit_quantifiers=true,
                 late,
                 statics,
@@ -1933,6 +1938,7 @@ let tests = (
             /* undo: the editor from before, whose focus is still in view */
             let undone =
               CachedSyntax.calculate(
+                ~root=Exp,
                 ~show_implicit_quantifiers=true,
                 early,
                 statics,
@@ -2467,8 +2473,9 @@ let tests = (
         };
         let z0 = program(~focus=focus0, open_model);
         let syntax0 =
-          CachedSyntax.init(z0)
+          CachedSyntax.init(~root=Exp, z0)
           |> CachedSyntax.calculate(
+               ~root=Exp,
                ~show_implicit_quantifiers=true,
                z0,
                info_map,
@@ -2482,6 +2489,7 @@ let tests = (
         let syntax1 =
           CachedSyntax.mark_old(syntax0)
           |> CachedSyntax.calculate(
+               ~root=Exp,
                ~show_implicit_quantifiers=true,
                z0,
                info_map,
@@ -2501,6 +2509,7 @@ let tests = (
         let syntax2 =
           CachedSyntax.mark_old(syntax1)
           |> CachedSyntax.calculate(
+               ~root=Exp,
                ~show_implicit_quantifiers=true,
                z1,
                info_map,
@@ -2513,6 +2522,7 @@ let tests = (
         let syntax3 =
           CachedSyntax.mark_old(syntax0)
           |> CachedSyntax.calculate(
+               ~root=Exp,
                ~show_implicit_quantifiers=true,
                z2,
                info_map,

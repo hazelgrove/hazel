@@ -20,8 +20,13 @@ let concat = (sibss: list(t)): t =>
   |> Tuple2.map_fst(~f=List.concat)
   |> Tuple2.map_snd(~f=List.concat);
 
-let remold = (~owed, (pre, _) as sibs: t, s: Sort.t): t =>
-  Segment.remold(~owed, zip(sibs), s) |> unzip(List.length(pre));
+/* [sibs] itself when nothing changes */
+let remold = (~owed, (pre, _) as sibs: t, s: Sort.t): t => {
+  let seg = zip(sibs);
+  let remolded = Segment.remold(~owed, seg, s);
+  Segment.same_pieces(seg, remolded)
+    ? sibs : unzip(List.length(pre), remolded);
+};
 
 let shapes = ((pre, suf): t) => {
   let s = Nib.Shape.concave();
@@ -70,18 +75,45 @@ let reassemble = Tuple2.map(~f=Segment.reassemble);
  * (so incomplete tiles on one side can match monotiles on the other),
  * then split back. Pre-split multi-shard orphans into singletons
  * first so each shard can be matched independently. */
-let rescan = ((pre, suf): t): t => {
+let rescan_both = ((pre, suf): t) => {
   let pre = Segment.presplit_orphans(pre);
   let suf = Segment.presplit_orphans(suf);
-  let n = List.length(pre);
-  let combined = Segment.rescan(pre @ suf);
-  ListUtil.split_n(n, combined);
+  let (combined, converted) = Segment.rescan_converting(pre @ suf);
+  (ListUtil.split_n(List.length(pre), combined), converted);
+};
+let rescan = sibs => fst(rescan_both(sibs));
+
+/* Reassembling a bare presplit is the identity. A presplit alone can
+   make the result structurally different without any reassociation. */
+let rescan_opt = (sibs: t): option(t) => {
+  let (siblings, converted) = rescan_both(sibs);
+  converted ? Some(siblings) : None;
 };
 
-let regrout = ((pre, suf): t) => {
+let regrout =
+    (
+      ~l_shape: option(Nib.Shape.t)=?,
+      ~r_shape: option(Nib.Shape.t)=?,
+      ~skip_clean: option(Piece.t => bool)=?,
+      (pre, suf): t,
+    ) => {
+  /* boundary shapes default to concave (segment edges); sparse regrout
+     passes the true shapes at its window's edges */
   let s = Nib.Shape.concave();
-  let suf = Segment.regrout_affix(Right, suf, s);
-  let (trim_l, s_l, pre) = Segment.regrout_affix(Left, pre, s);
+  let suf =
+    Segment.regrout_affix(
+      ~skip_clean?,
+      Right,
+      suf,
+      Option.value(~default=s, r_shape),
+    );
+  let (trim_l, s_l, pre) =
+    Segment.regrout_affix(
+      ~skip_clean?,
+      Left,
+      pre,
+      Option.value(~default=s, l_shape),
+    );
   ((pre, s_l, trim_l), suf);
 };
 

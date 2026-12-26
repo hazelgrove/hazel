@@ -60,7 +60,7 @@ let apply_overlay_action =
       ),
     )
   | Some(node_map) =>
-    let syntax = CachedSyntax.init(z);
+    let syntax = CachedSyntax.init(~root=editor.editor.root, z);
     let (new_z, paths_to_expand, n_changed, unresolved) =
       List.fold_left(
         ~f=
@@ -155,10 +155,8 @@ let update =
       Ok((
         agent,
         CodeWithStatics.Model.{
+          ...editor,
           editor: updated_editor,
-          statics: editor.statics,
-          dynamics: editor.dynamics,
-          context_menu: editor.context_menu,
         },
       ));
     | Error(err) =>

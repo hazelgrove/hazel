@@ -118,7 +118,10 @@ let is_implicit_quantifier_tile =
     && t.form == Form.Compound(Poly)
   );
 
-let view =
+let data_sort = (term_data, id) =>
+  Option.map(~f=(d: TermData.data) => d.sort, Id.Map.find(term_data, id));
+
+let view_tokens =
     (
       ~classes=no_classes,
       ~extras=no_extras,
@@ -134,7 +137,9 @@ let view =
          The default leaves the mold sort unchanged. */
       ~refine_sort: (Id.t, Sort.t) => Sort.t=(_, sort) => sort,
       ~buffer_ids: list(Id.t),
-      segment: Segment.t,
+      ~reserve_trailing_row=true,
+      ~on_sort=(_, _, _, _) => (),
+      tokens: list(Measured.token),
     ) => {
   module DeferredLinebreaks = Measured.MkDeferredLinebreaks();
 
@@ -151,13 +156,11 @@ let view =
   let lb_icon = settings.secondary_icons ? "⏎" : "";
   let ws_icon = settings.secondary_icons ? "·" : " ";
 
-  let sort = (t: Tile.t): Sort.t => refine_sort(t.id, Tile.mold(t).out);
-
-  let is_consistent = (sort: Sort.t, t: Tile.t) =>
-    switch (Id.Map.find(term_data, t.id)) {
+  let is_consistent = (sort: Sort.t, parsed: option(Sort.t)) =>
+    switch (parsed) {
     | None => true
-    | Some(data) =>
-      switch (sort, data.sort) {
+    | Some(actual) =>
+      switch (sort, actual) {
       | (Any, _)
       | (_, Any) => true
       | (Rul, Exp) => true
@@ -170,25 +173,34 @@ let view =
          strict sort equality with the statics-refined sort would spuriously
          flag judgments/contexts/propositions as inconsistent. */
       | (Drv(_), _) => true
-      | _ => sort == data.sort
+      /* Any other sort, a new one too, agrees with itself alone. */
+      | _ => sort == actual
       }
     };
 
-  let of_delim = (t: Piece.tile, i: int): t => {
-    let sort = sort(t);
-    let token = Tile.token(t, i);
-    /* A hole stands for code of any sort. */
-    let is_hole = Token.is_explicit_hole(token) || Token.is_llm_hole(token);
-    of_delim'((
-      token,
-      Tile.arity(t),
-      sort,
-      is_hole || is_consistent(sort, t),
-      List.mem(buffer_ids, t.id, ~equal=Id.equal),
-      Tile.is_complete(t),
-      Piece.is_infix_delimiter_op_prefix(Tile(t)),
-      font_metrics,
-    ));
+  let delimiters = (t: Piece.tile) => {
+    let mold = Tile.mold(t).out;
+    let sort = refine_sort(t.id, mold);
+    let parsed = data_sort(term_data, t.id);
+    on_sort(t.id, mold, sort, parsed);
+    (i: int) => (
+      {
+        let token = Tile.token(t, i);
+        /* A hole stands for code of any sort. */
+        let is_hole =
+          Token.is_explicit_hole(token) || Token.is_llm_hole(token);
+        of_delim'((
+          token,
+          Tile.arity(t),
+          sort,
+          is_hole || is_consistent(sort, parsed),
+          List.mem(buffer_ids, t.id, ~equal=Id.equal),
+          Tile.is_complete(t),
+          Piece.is_infix_delimiter_op_prefix(Tile(t)),
+          font_metrics,
+        ));
+      }: t
+    );
   };
 
   let measure_of = p => Measured.find_p(~msg="Text", p, measured);
@@ -242,7 +254,16 @@ let view =
     };
   };
 
-  let rec of_segment = (~in_implicit=false, seg: Segment.t): list(Node.t) => {
+  /* a refractor's deferred rows wait for the linebreak after its tile's
+     last shard, as in Measured */
+  let defer_rows = (t: Tile.t) =>
+    switch (Id.Map.find(refractor_rows, t.id)) {
+    | Some(n) => DeferredLinebreaks.update(n)
+    | None => ()
+    };
+
+  let rec of_tokens =
+          (~in_implicit=false, tokens: list(Measured.token)): list(Node.t) => {
     /* fold_left processes pieces in document order so DeferredLinebreaks
        side effects match Measured.of_segment, while tracking whether the
        immediately preceding non-secondary piece was an implicit constructor
@@ -251,9 +272,16 @@ let view =
       List.fold_left(
         ~init=(false, []),
         ~f=
-          ((after_implicit_ctor, acc), piece) =>
-            switch (piece) {
-            | Piece.Tile(t) =>
+          ((after_implicit_ctor, acc), token: Measured.token) =>
+            switch (token) {
+            | Shard(t, i) =>
+              let node = delimiters(t, i);
+              if (i == Tile.r_shard(t)) {
+                defer_rows(t);
+              };
+              (false, [[node], ...acc]);
+            | Whole(Tile(t)) =>
+              let of_delim = delimiters(t);
               let is_implicit =
                 !in_implicit
                 && is_implicit_quantifier_tile(
@@ -266,23 +294,17 @@ let view =
                * side effects fire in document order, matching Measured.of_segment */
               let nodes =
                 Aba.fold_left(
-                  i => [of_delim(t, i)],
+                  i => [of_delim(i)],
                   (acc, seg, i) =>
                     acc
-                    @ of_segment(
+                    @ of_tokens(
                         ~in_implicit=in_implicit || is_implicit,
-                        seg,
+                        List.map(~f=p => Measured.Whole(p), seg),
                       )
-                    @ [of_delim(t, i)],
+                    @ [of_delim(i)],
                   Aba.mk(t.shards, t.children),
                 );
-              let _ =
-                switch (Id.Map.find(refractor_rows, t.id)) {
-                | Some(n) =>
-                  DeferredLinebreaks.update(n) |> ignore;
-                  ();
-                | None => ()
-                };
+              defer_rows(t);
               let clss =
                 (is_implicit ? ["implicit-quantifier"] : []) @ classes(t.id);
               let piece_nodes =
@@ -299,14 +321,17 @@ let view =
                   ]
                 };
               (is_implicit_ctor_tile(t), [piece_nodes, ...acc]);
-            | Grout(g) => (false, [[of_grout(g)], ...acc])
-            | Secondary(s) => (
+            | Whole(Grout(g)) => (false, [[of_grout(g)], ...acc])
+            | Whole(Secondary(s)) => (
                 after_implicit_ctor,
                 [[of_secondary(s)], ...acc],
               )
-            | Projector(pr) => (false, [[of_projector(pr)], ...acc])
+            | Whole(Projector(pr)) => (
+                false,
+                [[of_projector(pr)], ...acc],
+              )
             },
-        seg,
+        tokens,
       );
     List.concat(List.rev(rev_chunks));
   };
@@ -316,5 +341,195 @@ let view =
      one row short (caret overhanging into the result area). The
      zero-width space forces the line box and is invisible (and
      harmless mid-line) otherwise. */
-  of_segment(segment) @ [Node.text("\xe2\x80\x8b")];
+  let nodes = of_tokens(tokens);
+  reserve_trailing_row ? nodes @ [Node.text("\xe2\x80\x8b")] : nodes;
+};
+
+let view =
+    (
+      ~classes=?,
+      ~extras=?,
+      ~measured: Measured.t,
+      ~settings: Settings.Model.t,
+      ~shape_map: ProjectorCore.Shape.Map.t,
+      ~refractor_rows: Id.Map.t(_),
+      ~font_metrics: FontMetrics.t,
+      ~term_data: TermData.t,
+      ~refine_sort=?,
+      ~buffer_ids: list(Id.t),
+      segment: Segment.t,
+    ) =>
+  view_tokens(
+    ~classes?,
+    ~extras?,
+    ~measured,
+    ~settings,
+    ~shape_map,
+    ~refractor_rows,
+    ~font_metrics,
+    ~term_data,
+    ~refine_sort?,
+    ~buffer_ids,
+    List.map(~f=p => Measured.Whole(p), segment),
+  );
+
+/* Chunks are whole lines. Keeping the same node lets the VDOM diff
+   skip an unchanged block. Keep these nodes in the view, outside editor
+   snapshots. The owner distinguishes independent views sharing ids. */
+module ChunkViews = {
+  type entry = {
+    /* Measured.Incr reuses a flat only while the tokens, line ending,
+       projector shapes and refractor rows are unchanged. */
+    flat: Measured.flat,
+    /* The two sorts read by delimiters, including separators inside
+       modules. Their context can change even when their text does not. */
+    sorts: list((Id.t, Sort.t, Sort.t, option(Sort.t))),
+    mutable checked: int,
+    buffered: bool,
+    mutable buffer: list(Id.t),
+    font_metrics: FontMetrics.t,
+    icons: bool,
+    quantifiers: bool,
+    bare_folds: bool,
+    node: Node.t,
+  };
+
+  let cache: Swept.t((int, Id.t), entry) = Swept.mk();
+  /* A move with the same maps skips the sort checks. Retain a single pair
+     of maps here, never a whole program per entry. */
+  let revision = {
+    let last = ref((Id.Map.empty, TermData.empty));
+    let rev = ref(0);
+    (info: Id.Map.t(Language.Info.t), data: TermData.t) => {
+      let (i, d) = last^;
+      if (!phys_equal(i, info) || !phys_equal(d, data)) {
+        last := (info, data);
+        incr(rev);
+      };
+      rev^;
+    };
+  };
+};
+
+/* Resolve buffered ids through Measured instead of walking the program a
+   second time. A split tile contributes delimiters at both ends. */
+let buffer_chunks = (measured: Measured.t, ids) =>
+  List.fold(ids, ~init=Id.Set.empty, ~f=(anchors, id) =>
+    switch (Id.Map.find(measured.split, id)) {
+    | Some((head, foot)) => Id.Set.add(Id.Set.add(anchors, head), foot)
+    | None =>
+      switch (Id.Map.find(measured.chunk_of_id, id)) {
+      | Some(anchor) => Id.Set.add(anchors, anchor)
+      | None => anchors
+      }
+    }
+  );
+
+let view_chunked =
+    (
+      ~owner: option(int),
+      ~measured: Measured.t,
+      ~settings: Settings.Model.t,
+      ~shape_map: ProjectorCore.Shape.Map.t,
+      ~refractor_rows: Id.Map.t(_),
+      ~font_metrics: FontMetrics.t,
+      ~term_data: TermData.t,
+      ~info_map: Id.Map.t(Language.Info.t),
+      ~buffer_ids: list(Id.t),
+    )
+    : list(Node.t) => {
+  let cache = ChunkViews.cache;
+  let active =
+    Option.map(
+      owner,
+      ~f=id => {
+        Swept.next_view(cache);
+        (id, ChunkViews.revision(info_map, term_data));
+      },
+    );
+  let refine_sort = (id, mold_out) =>
+    Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out);
+  let n = Array.length(measured.chunks);
+  let buffer = lazy(buffer_chunks(measured, buffer_ids));
+  let bare_folds = Id.Map.is_empty(shape_map);
+  let icons = settings.secondary_icons;
+  let quantifiers = settings.core.show_implicit_quantifiers;
+  let buffered = (ch: Measured.chunk) =>
+    !List.is_empty(buffer_ids)
+    && Id.Set.mem(Lazy.force(buffer), ch.c_anchor);
+  /* Record exactly the sort reads made in this chunk, including the
+     separators of a nested module. */
+  let render = (~on_sort=?, ch: Measured.chunk, final: bool) => {
+    let children =
+      view_tokens(
+        ~on_sort?,
+        ~measured,
+        ~settings,
+        ~shape_map,
+        ~refractor_rows,
+        ~font_metrics,
+        ~term_data,
+        ~reserve_trailing_row=final,
+        ~refine_sort,
+        ~buffer_ids,
+        ch.c_tokens,
+      );
+    span(~attrs=[Attr.class_("code-chunk")], children);
+  };
+  List.init(
+    n,
+    ~f=i => {
+      let ch = measured.chunks[i];
+      let final = i == n - 1;
+      switch (active) {
+      | None => render(ch, final)
+      | Some((owner, revision)) =>
+        let key = (owner, ch.c_anchor);
+        let valid = (e: ChunkViews.entry) =>
+          phys_equal(e.flat, ch.c_flat)
+          && phys_equal(e.font_metrics, font_metrics)
+          && e.icons == icons
+          && e.quantifiers == quantifiers
+          && e.bare_folds == bare_folds
+          && (
+            phys_equal(e.buffer, buffer_ids) || !e.buffered && !buffered(ch)
+          )
+          && (
+            e.checked == revision
+            || List.for_all(e.sorts, ~f=((id, mold, s, d)) =>
+                 refine_sort(id, mold) == s && data_sort(term_data, id) == d
+               )
+          );
+        switch (Swept.find_opt(cache, key)) {
+        | Some(e) when valid(e) =>
+          e.checked = revision;
+          e.buffer = buffer_ids;
+          e.node;
+        | None
+        | Some(_) =>
+          let sorts = ref([]);
+          let on_sort = (id, mold, sort, parsed) =>
+            sorts := [(id, mold, sort, parsed), ...sorts^];
+          let node = render(~on_sort, ch, final);
+          Swept.replace(
+            cache,
+            key,
+            {
+              flat: ch.c_flat,
+              sorts: sorts^,
+              checked: revision,
+              buffered: buffered(ch),
+              buffer: buffer_ids,
+              font_metrics,
+              icons,
+              quantifiers,
+              bare_folds,
+              node,
+            },
+          );
+          node;
+        };
+      };
+    },
+  );
 };

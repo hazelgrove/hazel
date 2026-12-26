@@ -65,6 +65,7 @@ let editor_view = (): (unit => Node.t) => {
   let statics_map = Statics.Map.empty;
   let dynamics_map = Dynamics.Map.empty;
   let data: Web.ProjectorView.Model.projector_data = {
+    owner: 0,
     p: {
       id: Id.mk(),
       kind: Checkbox,

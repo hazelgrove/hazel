@@ -493,10 +493,17 @@ let all_ancestors_of: t => ancestors =
   | InfoLabel({ ancestors, _ }) => ancestors
   | Secondary(_) => []; //TODO
 
-let ancestors_of = (info: t): ancestors =>
-  List.filter(all_ancestors_of(info), ~f=id => !Id.is_implicit(id));
+let visible_ancestor = (id: Id.t) => !Id.is_implicit(id);
 
-let parent_id_of: t => option(Id.t) = info => info |> ancestors_of |> List.hd;
+let ancestors_of = (info: t): ancestors =>
+  List.filter(all_ancestors_of(info), ~f=visible_ancestor);
+
+/* Do not build the entire path for a caller that needs only the first
+   match. In a sequence of definitions each warning has a longer path. */
+let find_ancestor = (info: t, ~f): option(Id.t) =>
+  List.find(all_ancestors_of(info), ~f=id => visible_ancestor(id) && f(id));
+
+let parent_id_of = (info: t) => find_ancestor(info, ~f=_ => true);
 
 let id_of: t => Id.t =
   fun

@@ -66,7 +66,7 @@ let introduced = (before: string): (option(string), option(bool)) => {
         ~takes=Web.CellEditor.Update.takes(Editable),
         ~inject=_ => Ui_effect.Ignore,
         ~inject_menu=_ => Ui_effect.Ignore,
-        ~syntax=CachedSyntax.init(zip),
+        ~syntax=CachedSyntax.init(~root=Exp, zip),
         ~info_map,
         ~elaborated,
         ~font_metrics=Web.FontMetrics.init,

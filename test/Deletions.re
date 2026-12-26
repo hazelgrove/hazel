@@ -28,8 +28,7 @@ let rec tokens = (seg: Segment.t): list(string) =>
   );
 
 /* the delimiters of every form with more than one: all, or each form's last */
-let targets = (~closers=false, seg: Segment.t): list(target) => {
-  let measured = CachedSyntax.init(Zipper.unzip(seg)).measured;
+let targets = (~measured, ~closers=false, seg: Segment.t): list(target) => {
   let rec of_segment = (seg: Segment.t) =>
     List.concat_map(seg, ~f=(p: Piece.t) =>
       switch (p) {
@@ -65,7 +64,7 @@ let perform =
       ~syntax=
         switch (syntax) {
         | Some(syntax) => syntax
-        | None => CachedSyntax.init(z)
+        | None => CachedSyntax.init(~root, z)
         },
       ~root,
       a,
@@ -90,7 +89,7 @@ let delete =
   let syntax =
     switch (syntax) {
     | Some(syntax) => syntax
-    | None => CachedSyntax.init(z)
+    | None => CachedSyntax.init(~root, z)
     };
   let n = Option.value(n, ~default=Token.length(text));
   List.fold_left(
@@ -136,8 +135,8 @@ let sweep =
     (~root: Sort.t, ~prefix_only=false, name: string, seg: Segment.t): outcome => {
   let original = tokens(seg);
   let z = Zipper.unzip(seg);
-  let syntax = CachedSyntax.init(z);
-  targets(seg)
+  let syntax = CachedSyntax.init(~root, z);
+  targets(~measured=syntax.measured, seg)
   |> List.filter(~f=((tok, _)) => !prefix_only || Token.length(tok) > 1)
   |> List.fold_left(
        ~init={

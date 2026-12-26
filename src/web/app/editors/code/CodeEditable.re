@@ -136,11 +136,9 @@ module Update = {
       )
       |> (
         fun
-        | Ok(editor) =>
-          Model.{
+        | Ok(editor) => {
+            ...model,
             editor,
-            statics: model.statics,
-            dynamics: model.dynamics,
             context_menu: None,
           }
         | Error(err) => raise(Action.Failure.Exception(err))
@@ -253,7 +251,8 @@ module Update = {
             switch (
               CompletionQuery.tab_action(
                 ~root=model.editor.root,
-                ~seg=Zipper.unselect_and_zip(~erase_buffer=true, z),
+                ~seg=
+                  CompletionQuery.engine_seg(~syntax=model.editor.syntax, z),
                 z,
               )
             ) {
@@ -311,6 +310,7 @@ module Selection = {
         Lazy.from_fun(() =>
           ImpliedHole.at_caret(
             ~root=model.editor.root,
+            ~syntax=model.editor.syntax,
             ~statics=model.statics,
             model.editor.state.zipper,
           )
@@ -540,7 +540,7 @@ module View = {
        decoration (the frame's segment: the inspector's and statics' too);
        lazy so healthy-code renders with quiver off never pay them */
     let engine_seg =
-      Lazy.from_fun(() => Zipper.unselect_and_zip(~erase_buffer=true, z));
+      Lazy.from_fun(() => CompletionQuery.engine_seg(~syntax, z));
     let completion =
       Lazy.from_fun(() =>
         CanonicalCompletion.for_editor(~root, Lazy.force(engine_seg))
@@ -950,6 +950,7 @@ module View = {
               ~completion=
                 Arms.lazy_completion(
                   ~root=model.editor.root,
+                  ~syntax=model.editor.syntax,
                   model.editor.state.zipper,
                 ),
               model.editor.state.zipper,
@@ -983,6 +984,7 @@ module View = {
         ? globals.visible_rows : None;
     let refractor_data =
       RefractorView.mk_data(
+        ~owner=model.view_id,
         ~refractors=
           Id.Map.merge_skewed(
             zipper.refractors.manuals |> Id.Map.of_list,
@@ -1024,6 +1026,7 @@ module View = {
         ~core_settings=globals.settings.core,
         ~visible?,
         ProjectorView.Model.mk(
+          ~owner=model.view_id,
           ~syntax=model.editor.syntax,
           ~indicated=Indicated.for_decoration(zipper),
           ~statics=model.statics.info_map,
@@ -1062,7 +1065,13 @@ module View = {
       @ projectors
       @ refractors_model;
     let code_view =
-      CodeWithStatics.View.view(~globals, ~overlays, ~cull, model);
+      CodeWithStatics.View.view(
+        ~globals,
+        ~overlays,
+        ~cache_chunks=true,
+        ~cull,
+        model,
+      );
 
     let loc_and_side = (e: Pointer.Event.t) =>
       FontMetrics.get_goal_and_side(

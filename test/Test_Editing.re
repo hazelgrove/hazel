@@ -85,7 +85,7 @@ let perform_one = (~settings=default_settings, a: Action.t, z: Zipper.t) =>
   Perform.go(
     ~settings,
     ~statics=Lazy.force(derive(~settings, z).statics),
-    ~syntax=CachedSyntax.init(z),
+    ~syntax=CachedSyntax.init(~root=Exp, z),
     a,
     {
       zipper: z,
@@ -248,8 +248,8 @@ let mk_zipper = (~settings=default_settings, init: string): Zipper.t => {
     let z_a = mv_l_char(after_anchor) |> perform(~settings, typed);
     let z_b = mv_l_char(after_focus) |> perform(~settings, typed);
     /* Get caret Points from each */
-    let measured_a = CachedSyntax.init(z_a).measured;
-    let measured_b = CachedSyntax.init(z_b).measured;
+    let measured_a = CachedSyntax.init(~root=Exp, z_a).measured;
+    let measured_b = CachedSyntax.init(~root=Exp, z_b).measured;
     let anchor_pt = Zipper.Caret.point(measured_a, z_a);
     let focus_pt = Zipper.Caret.point(measured_b, z_b);
     /* Apply PointToPoint: moves to anchor, selects to focus */
@@ -320,8 +320,8 @@ let parse_zipper = (~settings=default_settings, init: string): Zipper.t => {
     let parsed = parse_text(text);
     let z_a = mv_l(after_anchor) |> perform(parsed);
     let z_b = mv_l(after_focus) |> perform(parsed);
-    let measured_a = CachedSyntax.init(z_a).measured;
-    let measured_b = CachedSyntax.init(z_b).measured;
+    let measured_a = CachedSyntax.init(~root=Exp, z_a).measured;
+    let measured_b = CachedSyntax.init(~root=Exp, z_b).measured;
     let anchor_pt = Zipper.Caret.point(measured_a, z_a);
     let focus_pt = Zipper.Caret.point(measured_b, z_b);
     [Action.Select(PointToPoint((anchor_pt, focus_pt)))]
@@ -3341,7 +3341,7 @@ let act =
   Perform.go(
     ~settings=default_settings,
     ~statics,
-    ~syntax=CachedSyntax.init(z),
+    ~syntax=CachedSyntax.init(~root, z),
     ~root,
     a,
     {
@@ -3418,6 +3418,20 @@ let counter = (~root) =>
 
 /* a member grows to its module, as a definition grows to its body */
 let module_select_tests = [
+  cmd_d(
+    ~root=Exp,
+    ~name="Select term at a module member separator",
+    ~n=1,
+    ~init="module M = { let a = 1;¦ let b = 2 } in M.a",
+    ~goal="module M = { let a = 1§;¦ let b = 2 } in M.a",
+  ),
+  cmd_d(
+    ~root=Mod,
+    ~name="Select term at a separator in a file of members",
+    ~n=1,
+    ~init="let a = 1;¦ let b = 2",
+    ~goal="let a = 1§;¦ let b = 2",
+  ),
   cmd_d(
     ~root=Exp,
     ~name="Module Cmd+D (editor statics): member to its module",
@@ -4447,7 +4461,7 @@ let label_sort_tests = {
       ]
       |> List.iter(~f=((text, label)) => {
            let z = mk(text ++ "¦") |> perform(Zipper.init());
-           let syntax = CachedSyntax.init(z);
+           let syntax = CachedSyntax.init(~root=Exp, z);
            switch (find_tiles_by_label(label, Zipper.zip(z))) {
            | [] => fail("no " ++ String.concat(label) ++ " tile in " ++ text)
            | tiles =>
@@ -7384,7 +7398,7 @@ let grapheme_tests = [
         let m = Printer.measured_no_projectors(seg);
         (
           Zipper.Caret.point(m, z).col,
-          Measured.Rows.find(0, m.rows).max_col,
+          Option.value_exn(Measured.row_shape(0, m)).max_col,
         );
       };
       /* `#a😀b#` is five clusters but six columns */
@@ -7541,6 +7555,7 @@ let shown_probes = (z: Zipper.t): string => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let syntax =
     CachedSyntax.mk(
+      ~root=Exp,
       z,
       ~show_implicit_quantifiers=false,
       ~info_map,
@@ -7658,7 +7673,7 @@ let type_probe_tests =
       `Quick,
       () => {
         let z = perform(parse_zipper(start), [Probe(ToggleStatics)]);
-        let term_data = CachedSyntax.init(z).term_data;
+        let term_data = CachedSyntax.init(~root=Exp, z).term_data;
         check(
           list(string),
           start,

@@ -81,7 +81,7 @@ let attempt = (a: Action.t, z: Zipper.t) => {
   Perform.go(
     ~settings,
     ~statics,
-    ~syntax=CachedSyntax.init(z),
+    ~syntax=CachedSyntax.init(~root=Exp, z),
     a,
     {
       zipper: z,

@@ -11,23 +11,21 @@ and same_piece = (a: Piece.t, b: Piece.t): bool =>
   || (
     switch (a, b) {
     | (Tile(a), Tile(b)) =>
-      same_shape(a, b) && same_content_children(a.children, b.children)
+      Tile.same_shape(a, b) && same_content_children(a.children, b.children)
     | (Secondary(a), Secondary(b)) => Poly.equal(a.content, b.content)
     | (Grout(a), Grout(b)) => Grout.equal_shape(a.shape, b.shape)
     /* Projectors own state beyond their printed syntax. Do not transplant
        a new instance onto an old one merely because they print alike. */
     | (Projector(_), Projector(_)) =>
       Id.equal(Piece.id(a), Piece.id(b)) && Piece.equal(a, b)
-    | _ => false
+    /* every kind is named, so a new kind of piece fails to compile here
+       until it is given its own rule above */
+    | (Tile(_) | Secondary(_) | Grout(_) | Projector(_), _) => false
     }
   )
 and same_content_children = (a, b) =>
   List.length(a) == List.length(b)
-  && List.for_all2_exn(a, b, ~f=same_content)
-and same_shape = (a: Tile.t, b: Tile.t): bool =>
-  Poly.equal(a.form, b.form)
-  && Sort.equal(a.sort, b.sort)
-  && List.equal(Int.equal, a.shards, b.shards);
+  && List.for_all2_exn(a, b, ~f=same_content);
 
 let rec reuse = (old: Segment.t, fresh: Segment.t): Segment.t =>
   if (same_content(old, fresh)) {
@@ -54,13 +52,15 @@ and reuse_piece = (old: Piece.t, fresh: Piece.t): Piece.t =>
     switch (old, fresh) {
     | (Tile(a), Tile(b))
         when
-          same_shape(a, b)
+          Tile.same_shape(a, b)
           && List.length(a.children) == List.length(b.children) =>
       Tile({
         ...b,
         children: List.map2_exn(a.children, b.children, ~f=reuse),
       })
-    | _ => fresh
+    /* named for the same reason as in same_piece: a new kind of piece
+       must say here whether its children can be reused */
+    | (Tile(_) | Secondary(_) | Grout(_) | Projector(_), _) => fresh
     };
   };
 
@@ -75,7 +75,9 @@ let index = (seg: Segment.t): Id.Map.t(Piece.t) => {
         let acc = Id.Map.set(acc, ~key=Piece.id(p), ~data=p);
         switch (p) {
         | Tile(t) => List.fold(t.children, ~init=acc, ~f=add)
-        | _ => acc
+        | Grout(_)
+        | Projector(_)
+        | Secondary(_) => acc
         };
       },
     );
@@ -84,24 +86,18 @@ let index = (seg: Segment.t): Id.Map.t(Piece.t) => {
 
 let restore = (before: Segment.t, after: Segment.t): Segment.t => {
   let originals = index(before);
-  let rec seg = ps => {
-    let next = List.map(ps, ~f=piece);
-    Segment.ptr_eq(ps, next) ? ps : next;
-  }
+  let rec seg = ps => Util.ListUtil.map_keep(piece, ps)
   and piece = p =>
     switch (Id.Map.find(originals, Piece.id(p))) {
-    | Some(old) when phys_equal(old, p) || Poly.compare(old, p) == 0 => old
+    | Some(old) when Piece.identical(old, p) => old
     | _ =>
       switch (p) {
       | Tile(t) =>
-        let children = List.map(t.children, ~f=seg);
-        List.for_all2_exn(children, t.children, ~f=phys_equal)
-          ? p
-          : Tile({
-              ...t,
-              children,
-            });
-      | _ => p
+        let t' = Tile.map_children(seg, t);
+        phys_equal(t', t) ? p : Tile(t');
+      | Grout(_)
+      | Projector(_)
+      | Secondary(_) => p
       }
     };
   let next = seg(after);
