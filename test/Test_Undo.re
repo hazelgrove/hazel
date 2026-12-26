@@ -102,7 +102,7 @@ let mark_cell = (c: CellEditor.Model.t): CellEditor.Model.t => {
   ...c,
   result: {
     ...c.result,
-    pending_eval_ids: [marker_id],
+    pending_eval_ids: Haz3lcore.Id.Map.singleton(marker_id, ()),
   },
 };
 let mark_page_results = (m: Page.Model.t): Page.Model.t =>
@@ -116,7 +116,7 @@ let has_results = (e: Updated.t(History.Model.entry)): bool => {
   let _ =
     map_cells(
       c => {
-        if (!List.is_empty(c.result.pending_eval_ids)) {
+        if (!Haz3lcore.Id.Map.is_empty(c.result.pending_eval_ids)) {
           found := true;
         };
         c;
@@ -704,13 +704,13 @@ let tests = (
           bool,
           "results are kept by default",
           true,
-          !List.is_empty(kept.result.pending_eval_ids),
+          !Haz3lcore.Id.Map.is_empty(kept.result.pending_eval_ids),
         );
         check(
           bool,
           "results are dropped on request",
           true,
-          List.is_empty(
+          Haz3lcore.Id.Map.is_empty(
             config_cell(History.slim(~drop_results=true, page)).result.
               pending_eval_ids,
           ),
@@ -729,7 +729,10 @@ let tests = (
         let is_slim_cell = (~dropped: bool, c: CellEditor.Model.t) =>
           is_stale_editor(c.editor.editor)
           && phys_equal(c.editor.statics, Haz3lcore.CachedStatics.empty)
-          && Bool.equal(List.is_empty(c.result.pending_eval_ids), dropped);
+          && Bool.equal(
+               Haz3lcore.Id.Map.is_empty(c.result.pending_eval_ids),
+               dropped,
+             );
         let thm_id = Haz3lcore.Id.mk();
         let sample_thm: Theorems.Model.theorem = {
           ...Theorems.Model.theorem_init("rev_rev"),
@@ -1062,7 +1065,7 @@ let tests = (
                      Haz3lcore.CachedStatics.empty,
                    )
                 && Bool.equal(
-                     List.is_empty(c.result.pending_eval_ids),
+                     Haz3lcore.Id.Map.is_empty(c.result.pending_eval_ids),
                      drop_results,
                    )
               ),
@@ -1128,7 +1131,7 @@ let tests = (
         let model: EvalResult.Model.t = {
           ...EvalResult.Model.init,
           elab: Util.Calc.Calculated(Language.Exp.fresh(EmptyHole)),
-          pending_eval_ids: [marker_id],
+          pending_eval_ids: Haz3lcore.Id.Map.singleton(marker_id, ()),
           display: Stepper(stepper),
           theorems: {
             thm_map: Haz3lcore.Id.Map.singleton(marker_id, theorem),
@@ -1176,7 +1179,7 @@ let tests = (
           bool,
           "pending eval ids dropped",
           true,
-          List.is_empty(dropped.pending_eval_ids),
+          Haz3lcore.Id.Map.is_empty(dropped.pending_eval_ids),
         );
       },
     ),
