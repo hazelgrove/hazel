@@ -441,8 +441,8 @@ let types_in_error = (mark: Mark.t): list(Typ.t) =>
   };
 
 /* What stands for a type argument while it is looked for is in no type that
-   statics gives (Grammar.type_provenance): not in an info, nor in what is in
-   scope there, nor in the elaboration. */
+   statics gives (Grammar.type_provenance): not in an info, nor in its errors,
+   nor in what is in scope there, nor in the elaboration. */
 let nothing_is_open = p => {
   let { left_out, _ } = program_of(p);
   let (map, elaborated) = checked(left_out);
@@ -467,6 +467,7 @@ let nothing_is_open = p => {
     );
   let of_info = info =>
     (type_at(map, Info.id_of(info)) |> Option.to_list |> List.map(~f=snd))
+    @ List.concat_map(Info.marks_of(info), ~f=types_in_error)
     @ in_scope(Info.ctx_of(info));
   none(
     "open types",
