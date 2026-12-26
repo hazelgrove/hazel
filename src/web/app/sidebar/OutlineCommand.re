@@ -142,7 +142,7 @@ let check = (~root, ~program, { siblings, parent }, ids, op: E.op) => {
   | (Move(Into(d)), Some(p)) when Id.equal(d, p) && last() =>
     Error(E.describe(AlreadyThere))
   | (Move(_) | Duplicate | Delete, _) =>
-    switch (E.apply(~root, program, ids, op)) {
+    switch (E.preview(~root, program, ids, op)) {
     | Ok(_) => Ok(Edit(op))
     | Error(why) => Error(E.describe(why))
     }

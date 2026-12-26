@@ -511,7 +511,7 @@ let in_closed_prefix = (~root, source, ids, op) =>
   | Duplicate => false
   };
 
-let apply = (~root, program, ids, op) =>
+let compute = (~root, program, ids, op) =>
   try({
     let id = need(Missing, List.hd(ids));
     let source = program;
@@ -632,3 +632,32 @@ let apply = (~root, program, ids, op) =>
   }) {
   | Refuse(why) => Error(why)
   };
+
+/* Like CachedStatics.offer, pass work across the action boundary without
+   recording a source snapshot in the log. Keep at most one menu for one
+   selection. A drag can visit arbitrarily many places. */
+let previews = ref(None);
+let matching = (~root, program, ids) =>
+  switch (previews^) {
+  | Some((r, source, selected, answers)) when
+    Sort.equal(root,r) && List.equal(Id.equal,ids,selected)
+    && Segment.same_pieces(source,program) => answers
+  | Some(_) | None => []
+  };
+let preview = (~root, program, ids, op) => {
+  let answers = matching(~root,program,ids);
+  switch (List.Assoc.find(answers, op, ~equal=equal_op)) {
+  | Some(result) => result
+  | None =>
+    let result = compute(~root,program,ids,op);
+    previews := Some((root,program,ids,[(op,result),...List.take(answers,5)]));
+    result;
+  };
+};
+let apply = (~root, program, ids, op) => {
+  let answers = matching(~root,program,ids);
+  /* In particular a second duplicate after Undo needs new ids. */
+  previews := None;
+  Option.value_or_thunk(List.Assoc.find(answers,op,~equal=equal_op),
+    ~default=() => compute(~root,program,ids,op));
+};

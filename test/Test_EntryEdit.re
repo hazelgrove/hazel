@@ -703,9 +703,28 @@ let laws = (root: Sort.t) => {
     );
   bindings @ conservation @ members @ crossing @ copies @ locality @ history;
 };
+/* A preview and its dispatch share the very same answer, even for
+   duplicate, which allocates fresh ids. A later edit must invalidate it. */
+let preview = () => {
+  let seg = read("let x = 1 in let y = 2 in 0");
+  let ids = [id(seg,0)];
+  let op = Move(After(id(seg,1)));
+  let ask = op => Result.ok(E.preview(~root=Exp,seg,ids,op)) |> Option.value_exn;
+  let first = ask(op);
+  ignore(ask(Duplicate));
+  check(bool,"reuse the preview",true,phys_equal(first,edit(seg,ids,op)));
+  let (changed,_) = CorpusUtil.edit_token(~keep_id=true,~needle="2",~repl="3",seg);
+  ignore(ask(op));
+  check(string,"new content", "let y = 3 in let x = 1 in 0",text(edit(changed,ids,op).program));
+  let copy = ask(Duplicate);
+  check(bool,"fresh copy reused",true,phys_equal(copy,edit(seg,ids,Duplicate)));
+  check(bool,"fresh copy after undo",false,Option.equal(Id.equal,copy.focus,edit(seg,ids,Duplicate).focus));
+};
+
 let tests = (
   "EntryEdit",
   [
+    test_case("one preview per program", `Quick, preview),
     test_case("move and delete", `Quick, examples),
     test_case("comment before the end", `Quick, comment_before_end),
     test_case("comment in an empty module", `Quick, comment_in_empty),
