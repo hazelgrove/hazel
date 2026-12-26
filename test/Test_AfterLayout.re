@@ -190,6 +190,17 @@ let box_size = () => {
         false,
         String.contains(trace(b), 'W'),
       );
+      /* An equivalent CSS spelling of zero still leaves no room to
+         reclaim, even while a sibling keeps the page pass active. */
+      Js.Unsafe.set(
+        Js.Unsafe.get(a, "props"),
+        "--code-box-displays-width",
+        Js.string("0px"),
+      );
+      Js.Unsafe.set(a, "log", Js.string(""));
+      Web.ScrollWidth.fit_code_boxes();
+      layout();
+      check(string, "skip the empty box at zero width", "", trace(a));
       Js.Unsafe.set(b, "present", Js._false);
       Web.ScrollWidth.fit_code_boxes();
       layout();

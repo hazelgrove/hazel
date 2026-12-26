@@ -99,11 +99,11 @@ let displays_height_var = "--code-box-displays-height";
 let has_displays = (box: Js.t(Dom_html.element)): bool => {
   let holds = cls => Util.JsUtil.by_class(box, cls)##.length > 0;
   let has_room = name =>
-    switch (box##.style##getPropertyValue(Js.string(name)) |> Js.to_string) {
-    | ""
-    | "0.00px" => false
-    | _ => true
-    };
+    box##.style##getPropertyValue(Js.string(name))
+    |> Js.to_string
+    |> String.chop_suffix(~suffix="px")
+    |> Option.bind(~f=float_of_string_opt)
+    |> Option.exists(~f=px => !Float.equal(px, 0.));
   holds("offside-wrapper")
   || holds("below-wrapper")
   || has_room(displays_width_var)
