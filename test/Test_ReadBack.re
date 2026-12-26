@@ -1143,6 +1143,25 @@ let elaborated = {
         : [(2, named), ...small]
           @ [
             (3, Test_Evaluator_IncrTypes.gen_program),
+            /* Module items survive elaboration, including nested binders.
+               Draw the same members as the signature laws. */
+            (
+              3,
+              map2(
+                (members, annotated) => {
+                  let body = Test_ModuleDesign.module_text([], members);
+                  annotated
+                    ? Printf.sprintf(
+                        "module M : %s = %s in M",
+                        Test_ModuleDesign.signature_text(members),
+                        body,
+                      )
+                    : body;
+                },
+                Test_ModuleDesign.gen_members,
+                bool,
+              ),
+            ),
             (2, Test_LabelSoundness.program),
             (
               1,
@@ -1207,6 +1226,29 @@ let elaborated = {
   )
   |> with_report(~reset=() => reads := [], ~report);
 };
+let module_elaboration = (name, src) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let (info, elab) =
+        StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+      check(
+        int,
+        "errors",
+        0,
+        List.length(Test_Statics_Prelude.errors(info)),
+      );
+      elaboration_reads_back(
+        ~show_ascriptions=true,
+        ~show_fixpoints=false,
+        ~show_implicit_quantifiers=false,
+        elab,
+      )
+      |> ignore;
+    },
+  );
+
 /* Delete one separator, leaving the text of every definition untouched.
    Compare the whole items, including type aliases and nested modules whose
    contents a projection from the outer module would not observe. */
@@ -1264,6 +1306,23 @@ let missing_semicolon = {
 
 let tests = [
   ("ReadBack: module definitions", missing_semicolon),
+  (
+    "ReadBack: module elaboration",
+    [
+      module_elaboration(
+        "Module binders inside a module",
+        "{ let x0 = { module y0 = 1 }; let x1 = { type U = Bool }; module X2 = { module Y0 = true } }",
+      ),
+      module_elaboration(
+        "A module with only a type",
+        "module M : { type U = Int } = { type U = Int } in M",
+      ),
+      module_elaboration(
+        "A signature referring to a sibling",
+        "module M : { type T = Int; let x : T } = { type T = Int; let x = 1 } in M",
+      ),
+    ],
+  ),
   valid_input_tests,
   invalid_input_tests,
   ("ReadBack: elaborated", elaborated),
