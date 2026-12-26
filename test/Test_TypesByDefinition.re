@@ -451,6 +451,51 @@ let probe = () => {
   |> ignore;
 };
 
+/* A lazy input once closed over the pass which held the previous walk.
+   Counting fields by walking JS objects would miss that edge. Give each
+   walk a private marker and let V8 count the survivors after a full GC.
+   Keep the last walk live through the count. */
+let retained = () => {
+  open Js_of_ocaml;
+  let mark =
+    Js.Unsafe.eval_string(
+      {|(() => {
+          class Walk {}
+          const key = Symbol();
+          return walk => {
+            if (walk) { walk[key] = new Walk(); return 0; }
+            return process.getBuiltinModule("v8").queryObjects(Walk);
+          };
+        })()|},
+    );
+  let count = walk: int =>
+    Js.Unsafe.fun_call(mark, [|Js.Unsafe.inject(walk)|]);
+  let seg = CorpusUtil.seg_of("let a = 1 in let b = a in b");
+  let (changed, _) =
+    CorpusUtil.edit_token(~keep_id=true, ~needle="1", ~repl="true", seg);
+  let versions = [|Zipper.unzip(seg), Zipper.unzip(changed)|];
+  let rec edit = (n, previous) =>
+    if (n == 0) {
+      previous;
+    } else {
+      let st =
+        CachedStatics.init(
+          ~previous,
+          ~settings,
+          ~root=Exp,
+          ~is_dynamic_term=false,
+          ~stitch=Fn.id,
+          versions[n mod 2],
+        );
+      ignore(count(Option.value_exn(st.definitions)));
+      edit(n - 1, st);
+    };
+  let last = edit(100, CachedStatics.empty);
+  let alive = count(0);
+  check(bool, "last walk exists", true, Option.is_some(last.definitions));
+  check(int, "only the current walk survives", 1, alive);
+};
+
 let tests = (
   "TypesByDefinition",
   [
@@ -497,6 +542,7 @@ let tests = (
     ),
     test_case("a statement at Mod", `Quick, statement),
     test_case("a probe moves from binder to definition", `Quick, probe),
+    test_case("walks retained after type changes", `Slow, retained),
     test_case("4000 lets", `Slow, () => long(false)),
     test_case("4000 members", `Slow, () => long(true)),
   ]
