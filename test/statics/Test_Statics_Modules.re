@@ -931,6 +931,23 @@ let x : B.T = (module B = { type T = Bool } in (true : B.T)) in
 x|},
   );
 
+/* The definition of [N] is the constructor, so [N] has no type [T]. */
+let test_constructor_shadowing_module_exports_no_types =
+  inconsistent_typecheck(
+    "A constructor that shadows a module does not export its types",
+    {|module M = { type T = Int } in type S = + M + B in let n = M in (1 : n.T)|},
+  );
+
+/* The items after [T] read [M] as the constructor, but the member [M] is
+   still the module. */
+let test_constructor_shadowing_module_keeps_member =
+  reports_errors(
+    0,
+    "A module member with a constructor's name is still exported",
+    {|module N = { module M = { let y = 1 }; type T = + M + B; let t : T = M } in
+(N.M.y + 1, N.t)|},
+  );
+
 /* [P.A]'s [B] is [M]'s item, Int, not the later alias [B], Bool. */
 let test_nested_module_type_keeps_enclosing_item =
   reports_errors(
@@ -1406,6 +1423,8 @@ let tests = (
     test_sig_item_names_its_own_type_member,
     test_module_shadowing_tvar_keeps_variable_types,
     test_module_shadowing_module_keeps_expected_type,
+    test_constructor_shadowing_module_exports_no_types,
+    test_constructor_shadowing_module_keeps_member,
     test_nested_module_type_keeps_enclosing_item,
     test_module_recursive_type_keeps_earlier_item,
     test_nested_module_names_outer_item,
