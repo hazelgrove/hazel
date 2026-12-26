@@ -90,7 +90,9 @@ let row =
       Attr.create("aria-level", Int.to_string(depth + 1)),
       Attr.create("aria-label", title),
       Attr.title(title),
-      Attr.create("style", "--depth: " ++ Int.to_string(depth)),
+      depth == 0
+        ? Attr.empty
+        : Attr.create("style", "--depth: " ++ Int.to_string(depth)),
       current ? Attr.create("aria-current", "location") : Attr.empty,
       current ? OutlineFollow.reveal : Attr.empty,
       Attr.on_click(_ => jump()),

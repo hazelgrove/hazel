@@ -108,6 +108,7 @@
   min-height: 1.9em;
   /* Leave room for the name and its error count even in a deeply
      nested module. Tighten the steps as the available space runs out. */
+  --depth: 0;
   --indent: min(1.25em, max(0px, (100% - 8em) / (var(--depth) + 4)));
   padding: 0.15em 0.45em 0.15em calc(1.45em + var(--depth) * var(--indent));
   cursor: pointer;
@@ -152,7 +153,9 @@
 }
 
 .outline-name {
-  overflow: hidden;
+  /* Let the name shrink without giving each row a scroll container. */
+  min-width: 0;
+  overflow: clip;
   text-overflow: ellipsis;
 }
 

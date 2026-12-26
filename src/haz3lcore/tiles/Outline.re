@@ -158,17 +158,37 @@ let collect = f => {
    root each such module or bare rule is within a single piece, so we
    can keep the answer for each unchanged piece. */
 let closed = (cache, source) => {
+  /* A new spelling of an operand cannot introduce a member head,
+     open slot or case rule. Use the parser's test down to the edit:
+     the shape of the enclosing module alone says nothing about its
+     members. The kept/cold law checks this against completion. */
+  let rec alike = (p: Piece.t, q: Piece.t) =>
+    phys_equal(p, q)
+    || (
+      switch (p, q) {
+      | (Tile(a), Tile(b)) =>
+        Skel.alike(p, q)
+        && List.equal(
+             (xs, ys) => phys_equal(xs, ys) || List.equal(alike, xs, ys),
+             a.children,
+             b.children,
+           )
+      | _ => Piece.identical(p, q)
+      }
+    );
   Swept.next_pass(cache.closed);
   List.for_all(source, ~f=(p: Piece.t) =>
     switch (p) {
     | Tile({ id, _ }) =>
-      if (Option.exists(Swept.find_opt(cache.closed, id), ~f=phys_equal(p))) {
-        true;
-      } else if (CanonicalCompletion.has_open_end(~sort=Exp, [p])) {
-        false;
-      } else {
+      switch (Swept.find_opt(cache.closed, id)) {
+      | Some(prev) when phys_equal(prev, p) => true
+      | prev
+          when
+            Option.exists(prev, ~f=alike(p))
+            || !CanonicalCompletion.has_open_end(~sort=Exp, [p]) =>
         Swept.replace(cache.closed, id, p);
         true;
+      | _ => false
       }
     | _ => true
     }

@@ -318,10 +318,12 @@ let raw_spans =
   };
   let rec walk = (i, start, ~operand, acc) =>
     if (i >= len) {
-      let rec content = j => j < len && (!is_ws(arr[j]) || content(j + 1));
+      /* A part can end between a comment and the next member line.
+         Without an operand since the separator the comment is trivia,
+         even when another part follows in the same level. */
       let head = run_head(start, len);
       List.rev(
-        content(start)
+        operand
           ? [
             {
               r_start: start,
@@ -583,9 +585,8 @@ let build =
       i < r.r_stop && Piece.is_secondary(arr[i]) ? go(i + 1) : i;
     go(r.r_start);
   };
-  /* trailing comments are trivia of the item before; so, at a Mod level, is
-     the hole the parser leaves after a last `;`, which then ends that
-     member */
+  /* At a Mod level the hole the parser leaves after a last `;`
+     belongs to that member. */
   let hole_only = (r: raw) => {
     let rec go = (i, found) =>
       i >= r.r_stop
@@ -602,11 +603,7 @@ let build =
   };
   let n = Array.length(raws);
   let (count, hole) =
-    if (n == 0) {
-      (0, None);
-    } else if (first_content(raws[n - 1]) >= raws[n - 1].r_stop) {
-      (n - 1, None);
-    } else if (Sort.equal(sort, Sort.Mod)) {
+    if (n > 0 && Sort.equal(sort, Sort.Mod)) {
       switch (hole_only(raws[n - 1])) {
       | Some(g) => (n - 1, Some(g))
       | None => (n, None)
