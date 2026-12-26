@@ -380,36 +380,6 @@ let to_rewrite = (~rel, found) => {
 
           UPDATE_COLOR_GOLDEN=1 ./run_tests test 'ColorConfiguration'
    */
-let golden_candidates = [
-  "test/goldens/colors.tsv",
-  "../test/goldens/colors.tsv",
-  "../../test/goldens/colors.tsv",
-  "../../../test/goldens/colors.tsv",
-  "../../../../test/goldens/colors.tsv",
-];
-
-let golden_path = () =>
-  switch (List.find(golden_candidates, ~f=Stdlib.Sys.file_exists)) {
-  | Some(p) => p
-  | None =>
-    /* First run, or the file was deleted: write where the tree root is. */
-    switch (
-      List.find(
-        ~f=Stdlib.Sys.file_exists,
-        [
-          "test/goldens",
-          "../test/goldens",
-          "../../test/goldens",
-          "../../../test/goldens",
-          "../../../../test/goldens",
-        ],
-      )
-    ) {
-    | Some(d) => Filename.concat(d, "colors.tsv")
-    | None => failwith("Colors golden: cannot locate test/goldens")
-    }
-  };
-
 let render_golden = (): string => {
   let buf = Buffer.create(64 * 1024);
   List.iter(
@@ -434,7 +404,7 @@ let render_golden = (): string => {
 };
 
 let colors_match_golden = () => {
-  let path = golden_path();
+  let path = Golden.path("colors.tsv");
   let actual = render_golden();
   if (Option.is_some(Stdlib.Sys.getenv_opt("UPDATE_COLOR_GOLDEN"))) {
     let path = to_rewrite(~rel="test/goldens/colors.tsv", path);

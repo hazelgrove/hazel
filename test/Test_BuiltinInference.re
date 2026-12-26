@@ -5,27 +5,64 @@ module I = Test_Inference;
 module W = Test_ImplicitQuantificationLaws;
 module E = Test_Evaluator_Prelude;
 
-let rows = {
-  let path =
-    List.find_exn(
-      ["goldens/builtins.tsv", "test/goldens/builtins.tsv"],
-      ~f=Stdlib.Sys.file_exists,
+/* Register short cases without opening the golden. The runner also starts
+   outside the repository to run unrelated suites. */
+let builtins =
+  List.map(Builtins.hazel_fns, ~f=(f: BuiltinsUtil.hazel_fn) => f.name)
+  @ List.map(
+      BuiltinsBase.pair_fns @ BuiltinsTupleOperations.builtins,
+      ~f=(f: BuiltinsUtil.fn) =>
+      f.name
     );
-  In_channel.read_lines(path)
-  |> List.tl_exn
-  |> List.map(~f=line =>
-       switch (String.split(line, ~on='\t')) {
-       | [name, _, signature, src, ty, value] => (
-           name,
-           signature,
-           src,
-           ty,
-           value,
+let examples =
+  builtins @ List.init(25, ~f=i => "mix" ++ Int.to_string(i + 1));
+
+let rows =
+  lazy(
+    Or_error.try_with(() =>
+      In_channel.read_lines(Golden.path("builtins.tsv"))
+      |> List.tl_exn
+      |> List.map(~f=line =>
+           switch (String.split(line, ~on='\t')) {
+           | [name, _, signature, src, ty, value] => (
+               name,
+               (signature, src, ty, value),
+             )
+           | _ => fail(line)
+           }
          )
-       | _ => fail(line)
-       }
-     );
-};
+    )
+  );
+
+/* Report a missing or unreadable table once, and skip its dependent cases. */
+let check_rows = () =>
+  check(
+    list(string),
+    "examples in builtins.tsv",
+    List.sort(examples, ~compare=String.compare),
+    Lazy.force(rows)
+    |> Or_error.ok_exn
+    |> List.map(~f=fst)
+    |> List.sort(~compare=String.compare),
+  );
+
+let row = name =>
+  List.Assoc.find_exn(
+    Lazy.force(rows) |> Or_error.ok_exn,
+    name,
+    ~equal=String.equal,
+  );
+
+/* Skip before entering QCheck. A skip inside a generator is a failure. */
+let needs_table = ((name, speed, run)) => (
+  name,
+  speed,
+  () =>
+    switch (Lazy.force(rows)) {
+    | Error(_) => skip()
+    | Ok(_) => run()
+    },
+);
 
 /* Remove applications even on functions passed as arguments and under
    partial application. Leave constructor arguments written. */
@@ -65,7 +102,8 @@ let expect_type = (src, ty, actual) => {
   };
 };
 
-let example = ((name, signature, src, ty, value)) => {
+let example = name => {
+  let (signature, src, ty, value) = row(name);
   let p = program(src);
   check(bool, src, true, I.agrees_as_written(p));
   let (m, el) = I.checked(p.left_out);
@@ -228,18 +266,21 @@ let preserves = src => {
 };
 
 let laws =
-  rows
-  |> List.concat_map(~f=((name, signature, _, _, _)) =>
-       !String.is_empty(signature)
-         ? QuickAndSlow.law(
-             ~quick=1,
-             ~count=20,
-             name ++ " agrees with the written call and preserves its type",
-             QCheck.make(~print=Fn.id, generate((name, signature))),
-             preserves,
-           )
-         : []
-     );
+  List.concat_map(builtins, ~f=name =>
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=20,
+      name ++ " agrees with the written call and preserves its type",
+      QCheck.make(
+        ~print=Fn.id,
+        rs => {
+          let (signature, _, _, _) = row(name);
+          generate((name, signature), rs);
+        },
+      ),
+      preserves,
+    )
+  );
 
 /* A list literal supplies the labels and the arguments of a polymorphic
    callback. Sometimes the callback reads a field instead. */
@@ -300,9 +341,12 @@ let hidden_pair = rs => {
 
 let tests = (
   "BuiltinInference",
-  [test_case("function in option", `Quick, comparison)]
-  @ List.map(rows, ~f=((name, _, _, _, _) as row) =>
-      test_case(name, `Quick, () => example(row))
+  [
+    test_case("function in option", `Quick, comparison),
+    test_case("builtin table", `Quick, check_rows),
+  ]
+  @ List.map(examples, ~f=name =>
+      needs_table(test_case(name, `Quick, () => example(name)))
     )
   @ mapped
   @ QuickAndSlow.law(
@@ -319,5 +363,5 @@ let tests = (
       QCheck.make(~print=Fn.id, hidden_pair),
       preserves,
     )
-  @ laws,
+  @ List.map(laws, ~f=needs_table),
 );
