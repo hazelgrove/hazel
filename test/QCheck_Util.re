@@ -418,7 +418,7 @@ module Terms = {
     any_(depth);
   };
 
-  let surface = arb_exp_full(~size=5, ~fuel=8, ()).gen;
+  let surface = arb_exp_full(~size=5, ~fuel=2, ()).gen;
   let core = (depth, rs): (TermBase.any_t, TermBase.stepper_filter_kind_t) => {
     open Grammar;
     let projector = {

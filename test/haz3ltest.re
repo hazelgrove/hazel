@@ -30,6 +30,7 @@ let suites =
       Test_OptUtil.tests,
       Test_MapUtil.tests,
       Test_Atom.tests,
+      Test_MapTerm.tests,
       Test_TupleEntry.tests,
       Test_Token.tests,
       Test_Exp.tests,
