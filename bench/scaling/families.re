@@ -156,6 +156,31 @@ let module_members = (n: int): string => {
   );
 };
 
+/* module M = {
+     type T0 = Int; ... type T7 = Int;
+     let x0 : (T0, ..., T7) = 1000; let x1 : (T0, ..., T7) = 1001; ... } in 0
+   A module of 8 types and n values that each mention all of the types. What an
+   item exports is said by the names of the members before it, and these are not
+   to be gone through for each: work would grow as n^2. */
+let module_exports = (n: int): string => {
+  let types = List.init(8, Printf.sprintf("T%d"));
+  let values =
+    List.init(
+      n,
+      i => {
+        let ty = String.concat(", ", types);
+        Printf.sprintf("let x%d : (%s) = %s", i, ty, lit(i));
+      },
+    );
+  Printf.sprintf(
+    "module M = { %s } in 0",
+    String.concat(
+      "; ",
+      List.map(Printf.sprintf("type %s = Int"), types) @ values,
+    ),
+  );
+};
+
 /* module M0 = { type T = Int; let x : T = 1000 } in
    module M1 = { type T = M0.T; let x : T = M0.x + 1001 } in ... M{n-1}.x
    Each type is a path to the one before. */
@@ -533,6 +558,13 @@ let all: list(t) = [
     text: module_members,
     edit_after: middle_lit,
     largest: 64,
+    probed: false,
+  },
+  {
+    name: "module exports",
+    text: module_exports,
+    edit_after: middle_lit,
+    largest: 1024,
     probed: false,
   },
   {

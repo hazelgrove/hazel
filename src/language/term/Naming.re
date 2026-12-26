@@ -486,8 +486,12 @@ and closed_items =
   let items =
     List.map(ClosedSig.items(items), ~f=item => (item, declared(item)));
   let all = List.filter_map(items, ~f=snd);
-  let siblings = List.map(all, ~f=({ root, name, _ }) => (name, root));
-  let names = List.map(siblings, ~f=fst);
+  let siblings =
+    List.fold(
+      all, ~init=Ctx.TyVarMap.empty, ~f=(siblings, { root, name, _ }) =>
+      Ctx.TyVarMap.set(siblings, ~key=name, ~data=root)
+    );
+  let names = List.map(all, ~f=({ name, _ }) => name);
   let bind_type = (~kind: Ctx.kind, ctx, { name, id, _ }) =>
     Ctx.extend_tvar(
       ctx,

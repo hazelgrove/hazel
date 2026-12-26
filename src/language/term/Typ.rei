@@ -679,12 +679,10 @@ let resolved_items:
    is bound as and what it is called, made a reference to the member by where it
    is:
    `T` is `this.T`, and a path `I.T` from the module `I` is `this.I.T`. */
-let to_member_refs:
-  (~siblings: list((TyVar.t, Grammar.member_root)), t) => t;
+let to_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
 /* The inverse: [ty] with each reference to a member of [siblings] as the
    mention of the name it is bound as. */
-let of_member_refs:
-  (~siblings: list((TyVar.t, Grammar.member_root)), t) => t;
+let of_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
 
 /* A reference to a sibling member as it reads in the signature: `T`, `I.T`. */
 let member_as_written: Grammar.member_ref => t;
@@ -736,9 +734,9 @@ let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
    another name for, if that is in scope in [outer], or else by what it denotes
    in [inner], `?` where it denotes nothing there, so no type names a value
    outside its scope. An alias by itself stays, for the caller to substitute.
-   Those in [keep] may stay named. */
+   Those that [keep] holds of may stay named. */
 let leave_scope:
-  (~keep: list(TyVar.t)=?, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
+  (~keep: TyVar.t => bool=?, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
 
 /* [ty] with each free name that [def] defines replaced by its definition, and
    the names in that in turn. Aliases, each defined by older ones, come to an

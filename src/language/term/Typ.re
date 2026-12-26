@@ -1054,7 +1054,7 @@ let member_as_written =
    path `I.T`, projected from the module `I`, `this.I.T`. Inside a signature in
    [ty] the member is as many signatures further out. */
 let to_member_refs =
-    (~siblings: list((TyVar.t, Grammar.member_root))): (t => t) => {
+    (~siblings: Ctx.TyVarMap.t(Grammar.member_root)): (t => t) => {
   /* The variable a path is projected from, and its labels. */
   let rec path_of = (~labels=[], ty: t): option((TyVar.t, list(string))) =>
     switch (term_of(ty)) {
@@ -1069,7 +1069,7 @@ let to_member_refs =
   let reference = (~up: int, ty: t): option(t) => {
     let (_, rewrap) = unwrap(ty);
     Option.bind(path_of(ty), ~f=((x, labels)) =>
-      List.Assoc.find(siblings, x, ~equal=TyVar.equal)
+      Ctx.TyVarMap.find(siblings, x)
       |> Option.map(~f=root =>
            TypeMember({
              up,
@@ -1081,9 +1081,7 @@ let to_member_refs =
     );
   };
   let mentions_one = ty =>
-    List.exists(mentioned_vars(ty), ~f=x =>
-      List.Assoc.mem(siblings, x, ~equal=TyVar.equal)
-    );
+    List.exists(mentioned_vars(ty), ~f=Ctx.TyVarMap.mem(siblings));
   let visits_at = visits_by_depth();
   let rec at_depth = (~up: int): (t => t) => {
     let visits = visits_at(up);
@@ -1142,16 +1140,19 @@ let to_member_refs =
 };
 
 let of_member_refs =
-    (~siblings: list((TyVar.t, Grammar.member_root))): (t => t) =>
+    (~siblings: Ctx.TyVarMap.t(Grammar.member_root)): (t => t) => {
+  let names = Hashtbl.Poly.create();
+  Ctx.TyVarMap.iteri(siblings, ~f=(~key as x, ~data as root) =>
+    Hashtbl.set(names, ~key=root, ~data=x)
+  );
   map_member_refs(~f=({ root, path, _ }, ty) => {
     let (_, rewrap) = unwrap(ty);
-    List.find(siblings, ~f=((_, root')) =>
-      Grammar.equal_member_root(root, root')
-    )
-    |> Option.value_map(~default=ty, ~f=((x, _)) =>
+    Hashtbl.find(names, root)
+    |> Option.value_map(~default=ty, ~f=x =>
          term_of(project(Var(x) |> temp, path)) |> rewrap
        );
   });
+};
 
 /* What a type may have to do with a path that starts at a value or a type of
    it, as far as it is written: whether it has members, or it cannot be known
@@ -5010,25 +5011,31 @@ let has_projection: t => bool =
   );
 
 let leave_scope =
-    (~keep: list(TyVar.t)=[], ~inner: Ctx.t, ~outer: Ctx.t, ty: t): t =>
+    (~keep: TyVar.t => bool=_ => false, ~inner: Ctx.t, ~outer: Ctx.t, ty: t)
+    : t =>
   if (!has_projection(ty)) {
     ty;
   } else {
-    let escaping =
-      Ctx.added_bindings(inner, outer).entries
-      |> List.filter_map(
-           ~f=
-             fun
-             | Ctx.VarEntry({ name, _ })
-             | TVarEntry({ name, kind: Singleton(_), _ }) => Some(name)
-             | TVarEntry({ kind: Abstract | Called(_), _ })
-             | ConstructorEntry(_)
-             | LivelitEntry(_) => None,
-         );
+    /* Looked up, as there can be many bindings between the two, and this is
+       asked for each member of a module. */
+    let bound_in = (ctx: Ctx.t, root: TyVar.t): option(Id.t) =>
+      switch (
+        Ctx.lookup_var_named(ctx, root),
+        Ctx.lookup_tvar_entry(ctx, root),
+      ) {
+      | (Some({ id, _ }), _)
+      | (None, Some({ id, kind: Singleton(_), _ })) => Some(id)
+      | (None, Some({ kind: Abstract | Called(_), _ }) | None) => None
+      };
     let escapes = path =>
-      Option.exists(long_path_root(path), ~f=root =>
-        List.mem(escaping, root, ~equal=TyVar.equal)
-        && !List.mem(keep, root, ~equal=TyVar.equal)
+      Option.exists(
+        long_path_root(path),
+        ~f=root => {
+          let bound = bound_in(inner, root);
+          Option.is_some(bound)
+          && !Option.equal(Id.equal, bound, bound_in(outer, root))
+          && !keep(root);
+        },
       );
     let leaves = path =>
       switch (term_of(path)) {
