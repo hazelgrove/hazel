@@ -188,13 +188,12 @@ let accepts = (request_id, view_id) =>
   );
 let result = (request_id, dispatch) =>
   switch (slide.flight) {
-  | Some(f) when f.request_id == request_id =>
+  | Some(f) when f.request_id == request_id && live(f) =>
+    /* Posting already waited for the edit's frame. Bonsai drains this
+       queue in its next frame. Another animation callback here would
+       delay the value by a frame. ScratchMode rechecks on application. */
     f.needs_refresh = false;
-    after_frame^(() =>
-      if (live(f)) {
-        dispatch();
-      }
-    );
+    dispatch();
   | _ => ()
   };
 

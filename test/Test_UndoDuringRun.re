@@ -1139,7 +1139,8 @@ let suspended = () => {
               };
             let resume = () => {
               drain(frames);
-              finish();
+              ignore(Test_WorkerServer.Loop.drain());
+              page.receive();
               drain(frames);
               drain(timers);
               check(
@@ -1177,6 +1178,12 @@ let suspended = () => {
             drain(timers);
             hold_result := false;
             page.receive();
+            check(
+              int,
+              "value ready for the next frame",
+              1,
+              Queue.length(page.scheduled),
+            );
             drain(frames);
             check(int, "still one render", 1, Queue.length(page.scheduled));
             settle(page);
