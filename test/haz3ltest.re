@@ -15,6 +15,7 @@ let suites =
       Test_DerivationSelection.tests,
       Test_Undo.tests,
       Test_LivePage.tests,
+      Test_SaveLeft.tests,
       Test_ResetExercise.tests,
       Test_FastParseCorpus.tests,
       Test_SlideErrors.tests,
