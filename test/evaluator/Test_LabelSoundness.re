@@ -465,34 +465,39 @@ let result = (src: string): option(Exp.t) => {
   has_errors(map) ? None : Some(evaluate(elab));
 };
 
+/* Whether the second program gives the same value as the first gave, if it has
+   no errors. */
+let compared_with = (~holes, v: Exp.t, src: string, src': string): verdict =>
+  switch (result(src')) {
+  | None => SaysNothing
+  | Some(v') =>
+    switch (same_value(~holes, v, v')) {
+    | None
+    | Some(true) => Holds
+    | Some(false) =>
+      Fails(
+        Printf.sprintf(
+          "`%s` gives %s, but `%s` gives %s",
+          src,
+          show(v),
+          src',
+          show(v'),
+        ),
+      )
+    }
+  };
+
+/* The value of a program without errors, if it is finished */
+let finished_result = (~holes, src: string): option(Exp.t) =>
+  result(src)
+  |> Option.filter(~f=v => Option.is_some(same_value(~holes, v, v)));
+
 /* If the first program gives a finished value, so does the second, and the
    same one. */
-let gives_the_same = (~holes=false, src: string, src': string): verdict =>
-  switch (result(src)) {
+let gives_the_same = (src: string, src': string): verdict =>
+  switch (finished_result(~holes=false, src)) {
   | None => SaysNothing
-  | Some(v) =>
-    switch (same_value(~holes, v, v)) {
-    | None => SaysNothing
-    | Some(_) =>
-      switch (result(src')) {
-      | None => SaysNothing
-      | Some(v') =>
-        switch (same_value(~holes, v, v')) {
-        | None
-        | Some(true) => Holds
-        | Some(false) =>
-          Fails(
-            Printf.sprintf(
-              "`%s` gives %s, but `%s` gives %s",
-              src,
-              show(v),
-              src',
-              show(v'),
-            ),
-          )
-        }
-      }
-    }
+  | Some(v) => compared_with(~holes=false, v, src, src')
   };
 
 /* Types are generated with what is not known of them in braces, as {Int}: a
@@ -514,13 +519,7 @@ let parse_failed = (map: Statics.Map.t): bool =>
 let precision = (~as_typed=?, ~stops=false, raw: string): verdict => {
   let more = without_unknowns(raw);
   let less = with_unknowns(Option.value(as_typed, ~default=raw));
-  let finished = src =>
-    switch (result(src)) {
-    | None => None
-    | Some(v) =>
-      Option.is_some(same_value(~holes=false, v, v)) ? Some(v) : None
-    };
-  switch (finished(more)) {
+  switch (finished_result(~holes=false, more)) {
   | None => SaysNothing
   | Some(v) =>
     let fails = why =>
@@ -640,10 +639,8 @@ let filling = (~one_hole=false, src: string): verdict => {
       )
     };
   let verdicts =
-    switch (result(src)) {
-    | Some(v) when Option.is_some(same_value(~holes=true, v, v)) =>
-      List.map(fills(src), ~f=gives_the_same(~holes=true, src))
-    | Some(_)
+    switch (finished_result(~holes=true, src)) {
+    | Some(v) => List.map(fills(src), ~f=compared_with(~holes=true, v, src))
     | None => []
     };
   List.fold(verdicts, ~init=SaysNothing, ~f=(acc, verdict) =>
@@ -1636,13 +1633,23 @@ let cast_chain: Gen.t(string) = {
       Printf.sprintf("let (_, r) = %s.a in let (b, _) = r.a in b", e),
       Printf.sprintf("case %s | (a=(b, _)) => b end", e),
     ]);
+  /* Only what the rest names, which is a small part of it */
+  let declared = [
+    ("R", "type R = (a=(?, R)) in "),
+    ("S", "type S = (a=(Bool, S)) in "),
+    ("W", "type W = (a=(Int, W)) in "),
+    ("F(", "type F(t) = (a=(t, F(t))) in "),
+    ("G(", "type G(s, t) = (a=(s, G(t, s))) in "),
+    ("(w ", Printf.sprintf("let w : ? = %s in ", v)),
+    ("f(0)", Printf.sprintf("let f = fun (_ : Int) -> (%s : ?) in ", v)),
+  ];
   Gen.return(
-    Printf.sprintf(
-      "type R = (a=(?, R)) in type S = (a=(Bool, S)) in type W = (a=(Int, W)) in type F(t) = (a=(t, F(t))) in type G(s, t) = (a=(s, G(t, s))) in let w : ? = %s in let f = fun (_ : Int) -> (%s : ?) in %s",
-      v,
-      v,
-      use,
-    ),
+    String.concat(
+      List.filter_map(declared, ~f=((name, declaration)) =>
+        String.is_substring(use, ~substring=name) ? Some(declaration) : None
+      ),
+    )
+    ++ use,
   );
 };
 
@@ -2429,6 +2436,22 @@ let law =
   );
 };
 
+/* A law whose programs are too costly for that: [quick] of them in the quick run,
+   and all in the full one. */
+let costly_law = (~quick, name, ~count, ~enough, ~print, gen, verdict) => [
+  law(~tries=quick, name, ~count, ~enough, ~print, gen, verdict),
+  law(
+    ~speed_level=`Slow,
+    ~tries=count,
+    name ++ ", more",
+    ~count,
+    ~enough,
+    ~print,
+    gen,
+    verdict,
+  ),
+];
+
 /* The programs that showed the laws to be broken; each has to say something */
 let holds = (name, verdict) =>
   test_case(name, `Quick, () =>
@@ -2546,14 +2569,17 @@ let tests = (
       raw =>
       precision(raw)
     ),
-    law(
+  ]
+  @ costly_law(
+      ~quick=40,
       "A constructor gives the same where its type is expected and where a label is around it",
       ~count=800,
       ~enough=800,
       ~print=((plain, labeled)) => plain ++ " and " ++ labeled,
       under_label,
       ((plain, labeled)) => same_program(plain, labeled),
-    ),
+    )
+  @ [
     law(
       "A function put where a labeled tuple is expected gives the same with types unknown",
       ~count=200,
@@ -2639,14 +2665,17 @@ let tests = (
       label_operation_of(~grouped=true),
       grouped_as_omitted,
     ),
-    law(
+  ]
+  @ costly_law(
+      ~quick=20,
       "A cast after another gives no value of another type",
       ~count=400,
       ~enough=100,
       ~print=Fn.id,
       cast_chain,
       cast_keeps_type,
-    ),
+    )
+  @ [
     law(
       "A program gives the same with its types parameterized",
       ~count=320,
@@ -2874,14 +2903,17 @@ let tests = (
       match_of_unknown,
       matches_as_checked,
     ),
-    law(
+  ]
+  @ costly_law(
+      ~quick=8,
       "A program without labels shows none",
       ~count=160,
       ~enough=160,
       ~print=Fn.id,
       plain_program,
       plainness,
-    ),
+    )
+  @ [
     law(
       "Nor does any program of the generator the properties share",
       ~count=120,
