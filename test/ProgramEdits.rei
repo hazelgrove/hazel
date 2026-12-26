@@ -17,7 +17,9 @@ type change =
   /* the fields of a tuple type or the constructors of a sum */
   | Reverse
   /* the first of them is there twice */
-  | Repeat;
+  | Repeat
+  /* the last constructor of a sum, if it is there before too */
+  | Change_repeated;
 
 type place =
   | Any_type

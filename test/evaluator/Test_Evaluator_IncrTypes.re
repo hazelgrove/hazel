@@ -6,7 +6,7 @@ open Haz3lcore;
    probes in the first run and in the others. */
 
 /* Results compared as they are shown: `_=1` is not `1`, nor is a label hole a
-   malformed label, and a function has its name. */
+   malformed label, nor `A + B` the type `B + A`, and a function has its name. */
 let testable_as_shown =
   Alcotest.testable(
     Fmt.using(
@@ -34,6 +34,7 @@ let testable_as_shown =
         ...semantic_settings,
         ignore_explicit_unlabelling: false,
         ignore_function_names: false,
+        sums_as_maps: false,
         ignore_unknown_provenance: false,
       })
     ).
@@ -185,7 +186,9 @@ let edit_law =
           QuickAndSlow.reach(aim);
         };
       let has_test = (is_one: list(TestMap.instance_report) => bool, state) =>
-        List.exists(EvaluatorState.get_tests(state), ~f=((_, reports)) =>
+        List.exists(
+          TestMap.to_list(EvaluatorState.get_tests(state)),
+          ~f=((_, reports)) =>
           is_one(reports)
         );
       reach_if(reused, state => !Id.Map.is_empty(state.incr_eval.reused));
@@ -485,7 +488,8 @@ let labeled_test_has_its_id = () => {
   let (_, elab) = StandaloneProgram.statics_and_elab(exp);
   let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
   let ids = Test_Evaluator_Prelude.written_ids(exp);
-  List.for_all(EvaluatorState.get_tests(state), ~f=((id, _)) =>
+  List.for_all(
+    TestMap.to_list(EvaluatorState.get_tests(state)), ~f=((id, _)) =>
     Id.Set.mem(ids, id)
   );
 };

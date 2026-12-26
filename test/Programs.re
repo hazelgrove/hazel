@@ -1272,6 +1272,9 @@ let gen_types = (options: options, st): (scope, list(string)) => {
         | (c, Some(t)) => c ++ "(" ++ show(t) ++ ")"
       );
       let constructors = List.map(constructors, ~f=constructor);
+      /* Of several entries of one constructor only the first counts. */
+      let constructors =
+        percent(25, st) ? constructors @ ["A(Int)"] : constructors;
       /* FastParse knows three only with a `+` before the first. */
       Printf.sprintf(
         "type %s = + %s",

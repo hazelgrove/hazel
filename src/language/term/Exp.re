@@ -66,9 +66,9 @@ let annotation_trace = (e: t): list(annotation_entry) =>
   Equality.annotation_trace(Exp(e));
 
 /* fast_equal plus annotation_trace. Recompute/caching gates must use this
-   variant, or lexeme-only and completion-only edits serve stale results
-   (cf. IncrEval.reuse_check). */
-let fast_equal_eq_with_annotations =
+   variant or Equality.syntactic_with_annotations, or lexeme-only and
+   completion-only edits serve stale results (cf. IncrEval.reuse_check). */
+let fast_equal_with_annotations =
   Equality.(
     with_annotations(
       equality({
@@ -79,9 +79,8 @@ let fast_equal_eq_with_annotations =
         ignore_projectors: true,
       }),
     )
-  );
-let fast_equal_with_annotations = fast_equal_eq_with_annotations.exp;
-let fast_equal_typ_with_annotations = fast_equal_eq_with_annotations.typ;
+  ).
+    exp;
 
 let temp: term => t = term => {
   term,

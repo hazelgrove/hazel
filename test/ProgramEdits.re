@@ -43,7 +43,8 @@ type change =
   | Drop_labels
   | Rename_labels
   | Reverse
-  | Repeat;
+  | Repeat
+  | Change_repeated;
 
 let show_change =
   fun
@@ -52,7 +53,8 @@ let show_change =
   | Drop_labels => "without its labels"
   | Rename_labels => "with other labels"
   | Reverse => "with its parts reversed"
-  | Repeat => "with its first part twice";
+  | Repeat => "with its first part twice"
+  | Change_repeated => "with a repeated constructor changed";
 
 let written_changes =
   List.map(
@@ -68,10 +70,18 @@ let written_changes =
       "(String, Int)",
       "(a=Int)",
       "(b=Int, a=String)",
+      "(A + B + A(Int))",
     ],
   );
 
-let part_changes = [Add_labels, Drop_labels, Rename_labels, Reverse, Repeat];
+let part_changes = [
+  Add_labels,
+  Drop_labels,
+  Rename_labels,
+  Reverse,
+  Repeat,
+  Change_repeated,
+];
 
 /* `t` changed, if this is a change of it. What is not written anew keeps its
    ids. */
@@ -148,8 +158,31 @@ let apply_change = (change: change, t: Typ.t): option(Typ.t) => {
     let ann = ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ());
     let t = Option.map(t, ~f=Exp.replace_all_ids_typ(_));
     with_term(Sum(variants @ [Variant(name, ann, t)]));
+  /* The last of several entries of one constructor, which has no meaning */
+  | (Change_repeated, Sum(variants)) =>
+    switch (List.rev(variants)) {
+    | [Variant(name, ann, payload), ...earlier]
+        when
+          List.exists(
+            earlier,
+            ~f=
+              fun
+              | Variant(name', _, _) => Constructor.equal(name, name')
+              | BadEntry(_) => false,
+          ) =>
+      let payload =
+        Option.is_some(payload) ? None : Some(Typ.fresh(Atom(Bool)));
+      with_term(
+        Sum(
+          List.rev([ConstructorMap.Variant(name, ann, payload), ...earlier]),
+        ),
+      );
+    | [Variant(_) | BadEntry(_), ..._]
+    | [] => None
+    }
   /* The other types have no parts to change so. */
-  | (Drop_labels | Rename_labels | Reverse | Repeat, _) => None
+  | (Drop_labels | Rename_labels | Reverse | Repeat | Change_repeated, _) =>
+    None
   };
 };
 
