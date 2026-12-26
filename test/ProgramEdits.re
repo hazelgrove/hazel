@@ -63,6 +63,7 @@ let written_changes =
       "Int",
       "String",
       "Bool",
+      "Float",
       "?",
       "a",
       "[Int]",
@@ -544,6 +545,74 @@ let apply_at_another_type = (index, exp: Exp.t): option(Exp.t) => {
   );
 };
 
+/* An expression replaced by a literal, mostly of another type: often the body of
+   a function or a tuple's entry without a label, whose types are seldom written
+   at them */
+let misplace = (index, exp: Exp.t): option(Exp.t) => {
+  let literal: Exp.term =
+    switch (index mod 3) {
+    | 0 => Atom(Int(Bigint.of_int(42)))
+    | 1 => Atom(Bool(true))
+    | _ => Atom(String("s"))
+    };
+  let replaced = (e: Exp.t): Exp.t => {
+    ...e,
+    term: literal,
+  };
+  let index = index / 3;
+  let nth = index / 4;
+  let anywhere = () => change_exp(nth, e => Some(replaced(e)), exp);
+  let in_body = () =>
+    change_exp(
+      nth,
+      e =>
+        switch (e.term) {
+        | Fun(p, body, ty, name) =>
+          Some({
+            ...e,
+            term: Fun(p, replaced(body), ty, name),
+          })
+        /* No other form is a function. */
+        | _ => None
+        },
+      exp,
+    );
+  let in_entry = () => {
+    let entries = ref([]);
+    let f_exp = (continue, e: Exp.t) => {
+      switch (e.term) {
+      | Tuple(es) =>
+        entries :=
+          List.filter_map(
+            es,
+            ~f=
+              fun
+              | Unlabeled(entry) => Some(entry)
+              | Labeled(_) => None,
+          )
+          @ entries^
+      /* No other form is a tuple. */
+      | _ => ()
+      };
+      continue(e);
+    };
+    ignore(Exp.map_term(~f_exp, exp));
+    change_exp(
+      nth,
+      e =>
+        List.mem(entries^, e, ~equal=phys_equal) ? Some(replaced(e)) : None,
+      exp,
+    );
+  };
+  let edited =
+    switch (index mod 4) {
+    | 0 => in_body()
+    | 1 => in_entry()
+    | _ => None
+    };
+  Option.is_some(edited) ? edited : anywhere();
+};
+
 type edit =
   | Type(int, change, place)
   | Spell_out(int)
@@ -556,7 +625,8 @@ type edit =
   | Add(int, bool)
   | Delete(int)
   | Swap(int)
-  | Apply(int);
+  | Apply(int)
+  | Misplace(int);
 
 let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
   let (edited, otherwise) =
@@ -584,6 +654,7 @@ let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
     | Delete(index) => (delete_definition(index, exp), None)
     | Swap(index) => (swap_definitions(index, exp), None)
     | Apply(index) => (apply_at_another_type(index, exp), None)
+    | Misplace(index) => (misplace(index, exp), None)
     };
   switch (edited, otherwise) {
   | (Some(edited), _) => edited
@@ -630,17 +701,20 @@ let show =
   | Delete(index) => Printf.sprintf("definition %d deleted", index)
   | Swap(index) =>
     Printf.sprintf("definition %d swapped with the next", index)
-  | Apply(index) => Printf.sprintf("application %d at another type", index);
+  | Apply(index) => Printf.sprintf("application %d at another type", index)
+  | Misplace(index) =>
+    Printf.sprintf("expression %d replaced by a literal", index);
 
 let gen = (st): edit => {
   let index = QCheck.Gen.int_range(0, 999, st);
   if (percent(50, st)) {
-    switch (QCheck.Gen.int_range(0, 5, st)) {
+    switch (QCheck.Gen.int_range(0, 6, st)) {
     | 0 => Rename(index, percent(70, st))
     | 1 => Add(index, percent(60, st))
     | 2 => Delete(index)
     | 3 => Swap(index)
     | 4 => Spell_out(index)
+    | 5 => Misplace(QCheck.Gen.int_range(0, 5999, st))
     | _ => Apply(index)
     };
   } else if (percent(35, st)) {

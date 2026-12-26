@@ -142,6 +142,7 @@ let suites =
       Test_ObsBench.tests,
       Test_Ascriptions.tests,
       Test_LabelSoundness.tests,
+      Test_TypeSafety.tests,
       Test_LabeledFamilies.tests,
       Test_LabeledLiteral.tests,
     ]

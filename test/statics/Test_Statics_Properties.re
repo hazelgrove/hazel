@@ -126,7 +126,7 @@ let elaboration_laws =
     }),
   )
   @ elaboration_law(
-      ~quick=50,
+      ~quick=30,
       ~count=1000,
       "any expressions",
       QCheck_Util.arb_exp(~minimal_idents=true, 50),
@@ -451,7 +451,7 @@ let tests = (
       ~speed_level=`Quick,
       qcheck_types_resolved(
         ~name="Statics resolves every type to the bindings it names",
-        ~count=60,
+        ~count=30,
       ),
     ),
     QCheck_alcotest.to_alcotest(

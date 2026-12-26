@@ -42,7 +42,10 @@ type edit =
   /* two definitions one after the other */
   | Swap(int)
   /* a type function applied to another type, and to a value of that */
-  | Apply(int);
+  | Apply(int)
+  /* an expression replaced by a literal, mostly of another type, and often
+     the body of a function or an entry without a label */
+  | Misplace(int);
 
 let gen: QCheck.Gen.t(edit);
 let show: edit => string;

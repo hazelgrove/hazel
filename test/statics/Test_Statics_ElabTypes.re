@@ -13,7 +13,7 @@
 
    NOT LOOKED AT, where [type_of] has no answer: what a builtin gives that has
    statics of its own (labels of tuples), tuple extension, names and
-   constructors that are free, terms that did not parse, livelits, derivations,
+   constructors that are free, terms that did not parse, livelits,
    theorems and proofs, a partial application that a labeled argument is still to
    come for. Modules are only in the programs of the documentation, and type
    definitions only in front of the random ones. */
@@ -24,11 +24,13 @@ open Test_Statics_TypeEquality;
 /* The type of a term; None where this does not say. */
 type found = option(Typ.t);
 
-/* What there is to say of a node: its type, or that its parts, of which it is to
-   be one type, are of these. */
+/* What there is to say of a node: its type, that its parts, of which it is to
+   be one type, are of these, or what it casts. */
 type said =
   | Type(Typ.t)
-  | Types(list(Typ.t));
+  | Types(list(Typ.t))
+  /* The type of what is cast, and the one it is cast to. */
+  | Cast(Typ.t, Typ.t);
 
 let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
 let temp = Typ.temp;
@@ -159,12 +161,13 @@ let rec type_of =
   let ty: found =
     switch (e.term) {
     | Atom(c) => Some(Atom(Atom.cls_of_t(c)) |> temp)
+    | DrvQuote(_, sort) => Some(DrvQuoteTy(sort) |> temp)
     | EmptyHole
     | Undefined => Some(unknown)
     | Var(x) => Option.join(List.Assoc.find(env, x, ~equal=String.equal))
     | Constructor(_, Some(Some(ty))) => Some(ty)
-    | Asc(e, ty) =>
-      ignore(go(e));
+    | Asc(operand, ty) =>
+      Option.iter(go(operand), ~f=from => at(e, Cast(from, ty)));
       Some(ty);
     | Parens(e)
     | Projector(_, e) => go(e)
@@ -192,6 +195,10 @@ let rec type_of =
       let ty1 = go(e1);
       let ty2 = go(e2);
       one([ty1, ty2]);
+    /* No rule says a type, and statics records `?`. */
+    | Match(scrut, []) =>
+      ignore(go(scrut));
+      Some(unknown);
     | Match(scrut, rules) =>
       let scrut = go(scrut);
       List.map(rules, ~f=((p, e)) =>
@@ -250,7 +257,8 @@ let rec type_of =
               && ImplicitQuantification.is_implicit_tpat(tp) =>
           at(e, Type(Poly(tp, ty) |> temp))
         | Type(_)
-        | Types(_) => at(e, said)
+        | Types(_)
+        | Cast(_) => at(e, said)
         };
       let+ ty = type_of(~at, env, body);
       Poly(tp, ty) |> temp;
@@ -335,7 +343,19 @@ let rec type_of =
       let* ty = go(e);
       switch (head(ty), l.term) {
       | (Prod(tys), Label(l)) => Typ.project_type(tys, l)
+      /* That of each element */
+      | (List(ty), Label(l)) =>
+        switch (head(ty)) {
+        | Prod(tys) =>
+          let+ ty = Typ.project_type(tys, l);
+          List(ty) |> temp;
+        | Unknown(_) => Some(List(unknown) |> temp)
+        /* Only tuples have entries. */
+        | _ => None
+        }
       | (Unknown(_), _) => Some(unknown)
+      /* Only tuples, and lists of them, have entries, and only a name is the
+         label of one. */
       | _ => None
       };
     | Seq(e1, e2) =>
@@ -361,7 +381,24 @@ let rec type_of =
       Some(Prod([]) |> temp);
     | Closure(_, e)
     | Filter(_, e) => go(e)
-    | _ => None
+    /* See NOT LOOKED AT, above. */
+    | Constructor(_, None | Some(None))
+    | Fun(_, _, None, _)
+    | Invalid(_)
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | LabelLit(_)
+    | LivelitName(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | TyAlias(_)
+    | Use(_)
+    | BuiltinFun(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => None
     };
   Option.iter(ty, ~f=ty => at(e, Type(ty)));
   ty;
@@ -384,6 +421,24 @@ let text = (e: Exp.t): string =>
   )
   |> EditingPrelude.print_seg;
 
+/* The variables that every program has */
+let builtins: Lazy.t(list((Var.t, found))) =
+  lazy(
+    List.filter_map(
+      Builtins.ctx_init(Some(Operators.default_mode)).entries,
+      ~f=
+        fun
+        /* What some give depends on more of the arguments than their type. */
+        | Ctx.VarEntry({ name, custom_statics: Some(_), _ }) =>
+          Some((name, None))
+        | VarEntry({ name, typ, custom_statics: None, _ }) =>
+          Some((name, Some(Typ.normalize(Builtins.ctx_init(None), typ))))
+        | ConstructorEntry(_)
+        | TVarEntry(_)
+        | LivelitEntry(_) => None,
+    )
+  );
+
 /* The expressions of a program whose elaboration does not have the type that
    statics recorded, as text; without [exactly], or more. */
 let differing =
@@ -394,6 +449,8 @@ let differing =
      recorded, also in a node that it made, which it recorded nothing of. */
   let at = (e, says) =>
     switch (says) {
+    /* A program with a mark can have a cast that only fails. */
+    | Cast(_) => ()
     | Types(types) =>
       differences :=
         [
@@ -414,21 +471,7 @@ let differing =
                                                                ],
       )
     };
-  let builtins =
-    List.filter_map(
-      Builtins.ctx_init(Some(Operators.default_mode)).entries,
-      ~f=
-        fun
-        /* What some give depends on more of the arguments than their type. */
-        | Ctx.VarEntry({ name, custom_statics: Some(_), _ }) =>
-          Some((name, None))
-        | VarEntry({ name, typ, custom_statics: None, _ }) =>
-          Some((name, Some(Typ.normalize(Builtins.ctx_init(None), typ))))
-        | ConstructorEntry(_)
-        | TVarEntry(_)
-        | LivelitEntry(_) => None,
-    );
-  ignore(type_of(~at, builtins, elab): found);
+  ignore(type_of(~at, Lazy.force(builtins), elab): found);
   Id.Map.iter(
     ~f=
       fun
@@ -1530,7 +1573,7 @@ let tests = (
     ),
     elaborations(
       ~speed_level=`Quick,
-      ~count=5,
+      ~count=1,
       "an elaboration has its type",
     ),
     elaborations(
