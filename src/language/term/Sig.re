@@ -376,8 +376,7 @@ let type_names = (ms: list(member)): list(Var.t) =>
     ms,
   );
 
-/* Whether two members are the same name of the same kind: values and
-   modules share a namespace, type members have their own. */
+/* Values and modules share a namespace, type members have their own. */
 let member_key =
   fun
   | Val(x, _) => (`Value, x)

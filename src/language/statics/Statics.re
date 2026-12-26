@@ -333,18 +333,6 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
   inferred_label: None,
 };
 
-/* only_type is set when the caller reads nothing but the type of the
-   expression it is working out. An expression inside a type, or inside a hole
-   of any sort but expressions, has no part in that type, so the functions below
-   for the other sorts then go no further than the node they are given. Patterns
-   are still walked, for the types they bind.
-
-   A label says what it is itself, so nothing inside a malformed one is walked
-   either.
-
-   All of these take only_type as a required argument, so that a new rule cannot
-   forget to pass it on: one full pass where the type would do makes the time
-   exponential in the nesting of recursive lets (see Let). */
 /* Only the parts of a binding the rules below actually read. The input
    map starts empty, as for reuse_probe. In particular no lookup inside
    a definition can accidentally read an info from an earlier version. */
@@ -736,6 +724,18 @@ let after_step = (step, f) =>
   | Next(next, finish) => Next(next, r => f(finish(r)))
   };
 
+/* only_type is set when the caller reads nothing but the type of the
+   expression it is working out. An expression inside a type, or inside a hole
+   of any sort but expressions, has no part in that type, so the functions below
+   for the other sorts then go no further than the node they are given. Patterns
+   are still walked, for the types they bind.
+
+   A label says what it is itself, so nothing inside a malformed one is walked
+   either.
+
+   All of these take only_type as a required argument, so that a new rule cannot
+   forget to pass it on: one full pass where the type would do makes the time
+   exponential in the nesting of recursive lets (see Let). */
 let rec any_to_info_map =
         (
           ~only_type: bool,

@@ -175,7 +175,7 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
           ) =>
           Id.equal(child_id, IdTagged.rep_id(body))
             ? walk(idx - 1) : Some(IdTagged.rep_id(def))
-        /* directives over the rest, as top_level_rest walks them */
+        /* directives over the rest, which the walk goes on in */
         | Some(
             InfoExp({
               user_term: { term: TyAlias(_, _, body) | Use(_, body), _ },
