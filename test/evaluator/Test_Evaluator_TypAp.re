@@ -653,12 +653,11 @@ let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
         );
       },
     ),
-    /* Both aliases are bound outside the result, so each prints as written.
-       Printed apart by number, the second `T`, Bool, was `T1`: the name of
-       the String alias. That the two print alike is
-       https://github.com/hazelgrove/hazel/issues/2971 */
+    /* Elaboration erases the aliases, so a result that named them could not
+       tell the two `T`s apart, nor `T1` from a renamed `T`
+       (https://github.com/hazelgrove/hazel/issues/2971). */
     test_case(
-      "a result prints a type bound outside it as written, not as another name the program binds",
+      "a result's functions name types, not the program's aliases for them",
       `Quick,
       () => {
         let printed =
@@ -672,12 +671,10 @@ let g = fun (y : T) -> y in
 (f, g)|},
             ),
           );
-        check(
-          bool,
-          printed,
-          false,
-          String.is_substring(printed, ~substring="T1"),
-        );
+        let names = substring => String.is_substring(printed, ~substring);
+        check(bool, printed ++ " names T", false, names("T"));
+        check(bool, printed ++ " names Int", true, names("Int"));
+        check(bool, printed ++ " names Bool", true, names("Bool"));
       },
     ),
     /* A constructor has the type it is cast to from there on. */
