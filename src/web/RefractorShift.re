@@ -154,9 +154,7 @@ let update =
   switch (before^, prev^) {
   /* skip while EdgeScroll is driving the viewport, to avoid fighting it */
   | (Some({ anchor, el, top }), Some({ own: prev_rows, _ }))
-      when
-        !EdgeScroll.is_active()
-        && Js.to_bool(Js.Unsafe.get(el, "isConnected")) =>
+      when !EdgeScroll.is_active() && Util.JsUtil.connected(el) =>
     top_in_main(el)
     |> Option.iter(~f=new_top =>
          Util.JsUtil.scroll_main_by(
