@@ -2550,10 +2550,19 @@ type normal_forms = {
   steps: ref(int),
   reduced: TypWalk.visits(t),
   kept: TypWalk.visits(t),
-  applied: ObjectTable.t(t, Hashtbl.t(TypHash.t, list((t, t)))),
-  /* Whether a type was nested past the limit on the way, and came back as it
-     is, which is not its normal form: nothing around it is kept then. */
-  gave_up: ref(bool),
+  applied: ObjectTable.t(t, Hashtbl.t(TypHash.t, list(applied))),
+  /* How often a type was nested past the limit on the way, and came back as it
+     is, or one around such a type was found again. What is found while this
+     grows is no normal form. It is kept apart, for one call only (for_one_call):
+     from another place, the limit is further down. */
+  cuts: ref(int),
+  cut_reduced: TypWalk.visits(t),
+  cut_kept: TypWalk.visits(t),
+}
+and applied = {
+  arg: t,
+  given: t,
+  is_cut: bool,
 };
 let steps_to_keep = 50;
 let new_normal_forms = (~all_names=true, ()): normal_forms => {
@@ -2562,7 +2571,20 @@ let new_normal_forms = (~all_names=true, ()): normal_forms => {
   reduced: TypWalk.visits(),
   kept: TypWalk.visits(),
   applied: ObjectTable.create(),
-  gave_up: ref(false),
+  cuts: ref(0),
+  cut_reduced: TypWalk.visits(),
+  cut_kept: TypWalk.visits(),
+};
+
+/* Those to pass on in one call, of [forms] that outlive it. Applications are
+   found again by the hash of their arguments, which nothing drops, so they are
+   kept for one call too. */
+let for_one_call = (forms: normal_forms): normal_forms => {
+  ...forms,
+  applied: ObjectTable.create(),
+  cuts: ref(0),
+  cut_reduced: TypWalk.visits(),
+  cut_kept: TypWalk.visits(),
 };
 
 /* In the scope of a binder of these names. */
@@ -2571,6 +2593,8 @@ let under_names = (names: list(TyVar.t), forms: normal_forms): normal_forms => {
   reduced: TypWalk.under(names, forms.reduced),
   kept: TypWalk.under(names, forms.kept),
   applied: ObjectTable.create(),
+  cut_reduced: TypWalk.under(names, forms.cut_reduced),
+  cut_kept: TypWalk.under(names, forms.cut_kept),
 };
 
 /* Whether [ty] has a projection or an extension in it, or an application, which
@@ -2926,20 +2950,28 @@ and normalize =
   | ProofOf(_)
   | Sig(_) => normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty)
   }
-/* The normal form of [ty], found once. */
+/* The normal form of [ty], or what the limit leaves of it, found once. */
 and normalize_kept =
     (~rec_counter, ~expand, ~apply, ~forms, ctx: Ctx.t, ty: t): t => {
   let table = TypWalk.table_for([ty], apply ? forms.reduced : forms.kept);
+  let cut_table = () =>
+    TypWalk.table_for([ty], apply ? forms.cut_reduced : forms.cut_kept);
+  let before = forms.cuts^;
   switch (ObjectTable.find(table, ty)) {
   | Some(normal) => normal
   | None =>
-    let normal =
-      normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
-    if (! forms.gave_up^) {
+    switch (before > 0 ? ObjectTable.find(cut_table(), ty) : None) {
+    | Some(cut) =>
+      incr(forms.cuts);
+      cut;
+    | None =>
+      let normal =
+        normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
+      let table = forms.cuts^ == before ? table : cut_table();
       ObjectTable.set(table, ty, normal);
       ObjectTable.set(table, normal, normal);
-    };
-    normal;
+      normal;
+    }
   };
 }
 /* [arg], which the normal form [fn] is applied to, with what [fn] uses of it
@@ -3010,13 +3042,33 @@ and applied_once =
     let found = Hashtbl.find(of_fn, key) |> Option.value(~default=[]);
     /* The hash does not tell how a `?` came about. */
     switch (
-      List.find(found, ~f=((arg, _)) => Equality.syntactic.typ(arg, t2))
+      List.find(found, ~f=({ arg, _ }) => Equality.syntactic.typ(arg, t2))
     ) {
-    | Some((_, normal)) => Some(normal)
+    | Some({ given, is_cut, _ }) =>
+      if (is_cut) {
+        incr(forms.cuts);
+      };
+      Some(given);
     | None =>
+      let before = forms.cuts^;
       let given = give();
-      Option.iter(given, ~f=normal =>
-        Hashtbl.set(of_fn, ~key, ~data=[(t2, normal), ...found])
+      Option.iter(
+        given,
+        ~f=given => {
+          let is_cut = forms.cuts^ > before;
+          Hashtbl.set(
+            of_fn,
+            ~key,
+            ~data=[
+              {
+                arg: t2,
+                given,
+                is_cut,
+              },
+              ...found,
+            ],
+          );
+        },
       );
       given;
     };
@@ -3041,7 +3093,7 @@ and normalize_term =
   switch (term) {
   /* as in weak_head_normalize */
   | _ when rec_counter > 1000 =>
-    forms.gave_up := true;
+    incr(forms.cuts);
     ty;
   | Var(x) when expand(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
@@ -3144,27 +3196,20 @@ let weak_head_normalize =
     ~apply?,
     ~recursive_names?,
     ~on_variable?,
-    ~forms?,
+    ~forms=?Option.map(forms, ~f=for_one_call),
     ctx,
     ty,
   );
 
-let normal_form = (~forms: normal_forms, ctx: Ctx.t, ty: t): t => {
-  forms.gave_up := false;
+let normal_form = (~forms: normal_forms, ctx: Ctx.t, ty: t): t =>
   normalize_kept(
     ~rec_counter=0,
     ~expand=_ => true,
     ~apply=true,
-    /* Applications are found again by the hash of their arguments, which nothing
-       drops, so they are kept for one type only. */
-    ~forms={
-      ...forms,
-      applied: ObjectTable.create(),
-    },
+    ~forms=for_one_call(forms),
     ctx,
     ty,
   );
-};
 let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
   normalize(
     ~expand?,

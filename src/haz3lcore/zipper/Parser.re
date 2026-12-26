@@ -62,7 +62,7 @@ let try_segment_paste =
       None;
     } else if (!String.equal(trim(clipboard), "")
                && !boundary_merges(trim(clipboard), z)) {
-      let seg = Segment.IDs.replace(seg);
+      let (seg, _) = Segment.IDs.replace(seg);
       Some(Zipper.insert_segment(z, seg, ~root));
     } else {
       None;
