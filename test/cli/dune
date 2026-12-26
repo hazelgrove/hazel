@@ -3,27 +3,45 @@
 ; reverse-reverse.hzt's @theorem takes the slow parse, whose SLOW PARSE
 ; diagnostic belongs on stderr. End to end through the built CLI, on a
 ; submission holding one theorem exercise (Reverse! Reverse!): stdout must be
-; exactly the expected report. Alias-only rules (no targets), so a plain
-; `dune build` doesn't run node.
+; exactly the expected report.
+; Only the test alias requests the reports. A plain build skips Node.
+(alias
+ (name default))
+
+(rule
+ (target grade_json.actual)
+ (action
+  (with-stdout-to
+   %{target}
+   (run
+    %{bin:node}
+    --stack-size=8192
+    --require
+    ./%{dep:../idb_stub.js}
+    %{dep:../../src/CLI/cli.bc.js}
+    grade-json
+    %{dep:theorem_submission.json}))))
 
 (rule
  (alias test-quick)
- (deps
-  ../idb_stub.js
-  ../../src/CLI/cli.bc.js
-  theorem_submission.json
-  grade_json.expected)
  (action
-  (system
-   "node --stack-size=8192 --require ../idb_stub.js ../../src/CLI/cli.bc.js grade-json theorem_submission.json 2>/dev/null | diff -u grade_json.expected -")))
+  (diff grade_json.expected grade_json.actual)))
+
+(rule
+ (target grade_report.actual)
+ (action
+  (with-stdout-to
+   %{target}
+   (run
+    %{bin:node}
+    --stack-size=8192
+    --require
+    ./%{dep:../idb_stub.js}
+    %{dep:../../src/CLI/cli.bc.js}
+    grade-report
+    %{dep:theorem_submission.json}))))
 
 (rule
  (alias test-quick)
- (deps
-  ../idb_stub.js
-  ../../src/CLI/cli.bc.js
-  theorem_submission.json
-  grade_report.expected)
  (action
-  (system
-   "node --stack-size=8192 --require ../idb_stub.js ../../src/CLI/cli.bc.js grade-report theorem_submission.json 2>/dev/null | diff -u grade_report.expected -")))
+  (diff grade_report.expected grade_report.actual)))
