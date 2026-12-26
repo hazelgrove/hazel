@@ -607,13 +607,29 @@ let in_text_field = (evt): bool =>
     )
   );
 
+/* Whether a key event is aimed at a splice's sub-editor, whose keys are
+   the editor's own: they go up to the root editor, which acts on them in
+   the splice. */
+let in_splice_editor = (evt): bool =>
+  Js_of_ocaml.Js.(
+    Opt.test(
+      Unsafe.meth_call(
+        Unsafe.get(evt, "target"),
+        "closest",
+        [|Unsafe.inject(string(".splice-editor"))|],
+      ),
+    )
+  );
+
 /* Keys typed into the box around what a livelit or projector draws stay
    out of the editor, but a shortcut (Ctrl or Cmd held) reaches it: after
    a drag a slider keeps focus, and Ctrl+Z must still undo the drag. A
    text field (a textarea, a text input, a contenteditable element) keeps
-   its own shortcuts, as its undo. A slider is no text field. */
+   its own shortcuts, as its undo. A slider is no text field. Keys typed
+   in a splice in the box, shortcuts and all, are the editor's. */
 let keep_keys: Attr.t =
   Attr.on_keydown(evt => {
     let shortcut = Key.ctrl_held(evt) || Key.meta_held(evt);
-    shortcut && !in_text_field(evt) ? Effect.Ignore : Effect.Stop_propagation;
+    in_splice_editor(evt) || shortcut && !in_text_field(evt)
+      ? Effect.Ignore : Effect.Stop_propagation;
   });

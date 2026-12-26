@@ -791,12 +791,18 @@ module Refractors = {
       (
         ~font_metrics: FontMetrics.t,
         ~syntax: CachedSyntax.t,
+        /* The frame drawn: None for the root editor, Some(sid) for splice
+           sid's sub-editor. A refractor's arms are drawn in the frame that
+           places its term. */
+        ~frame: option(Id.t),
         ~completion: Lazy.t(CanonicalCompletion.completion_result),
         z: Zipper.t,
       )
-      : list(Node.t) =>
+      : list(Node.t) => {
+    let in_frame = ((id, _)) => CachedSyntax.frame_owns_id(frame, id, syntax);
     (
       z.refractors.manuals
+      |> List.filter(~f=in_frame)
       |> List.concat_map(~f=((id, entry: Refractors.entry)) =>
            refractor_arms(
              ~id,
@@ -811,6 +817,7 @@ module Refractors = {
     @ (
       z.refractors.multis.ephemerals
       |> Id.Map.to_alist
+      |> List.filter(~f=in_frame)
       |> List.concat_map(~f=((id, entry: Refractors.entry)) =>
            refractor_arms(
              ~id,
@@ -838,13 +845,18 @@ module Refractors = {
            )
          )
     );
+  };
 
   let all =
       (
         ~font_metrics: FontMetrics.t,
         ~syntax: CachedSyntax.t,
+        ~frame: option(Id.t)=None,
         ~completion: Lazy.t(CanonicalCompletion.completion_result),
         z: Zipper.t,
       ) =>
-    div_c("refractors", of_zipper(~font_metrics, ~syntax, ~completion, z));
+    div_c(
+      "refractors",
+      of_zipper(~font_metrics, ~syntax, ~frame, ~completion, z),
+    );
 };

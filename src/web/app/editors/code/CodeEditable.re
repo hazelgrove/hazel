@@ -533,6 +533,10 @@ module View = {
         ~info_map: Language.Statics.Map.t,
         ~globals: Globals.t,
         ~on_apply: option(Id.t => Ui_effect.t(unit))=None,
+        /* The frame drawn: None for the root editor, Some(sid) for splice
+           sid's sub-editor, which is given the zipper of its own frame. The
+           colors are of the root frame's code. */
+        ~frame: option(Id.t)=None,
         z: Zipper.t,
       ) => {
     /* one flatten + one completion shared by every completion-aware
@@ -570,15 +574,25 @@ module View = {
         ~font_metrics=globals.font_metrics,
         z,
       ),
-      Highlight.colors(
-        ~font_metrics=globals.font_metrics,
-        ~syntax,
-        globals.color_highlights,
-      ),
+    ]
+    @ (
+      switch (frame) {
+      | None => [
+          Highlight.colors(
+            ~font_metrics=globals.font_metrics,
+            ~syntax,
+            globals.color_highlights,
+          ),
+        ]
+      | Some(_) => []
+      }
+    )
+    @ [
       VarHighlight.view(
         ~measured=syntax.measured,
         ~font_metrics=globals.font_metrics,
         ~info_map,
+        ~in_frame=id => CachedSyntax.frame_owns_id(frame, id, syntax),
         z,
       ),
     ]
@@ -784,30 +798,71 @@ module View = {
       }
     };
 
-  let view =
-      (
-        ~globals: Globals.t,
-        ~signal: event => Ui_effect.t(unit),
-        ~edit_mode: EditMode.t(Update.t, unit),
-        ~overlays: list(Node.t)=[],
-        ~lines: bool=false,
-        ~cull: bool=false,
-        /* for a caller whose `inject` drops edits. Not the class read-only, which
-           turns on the browser's text selection beside Hazel's own */
-        ~read_only: bool=false,
-        ~dynamics: Language.Dynamics.Map.t,
-        ~incr_eval: option(Language.EvaluatorState.incr_eval)=?,
-        ~pending_eval_ids: list(Id.t)=[],
-        ~show_active_eval: bool=false,
-        ~expand_selection=?,
-        ~shown,
-        model: Model.t,
-      ) => {
+  /* Recursive: a splice in this editor is drawn as another instance of this
+   * view, a sub-editor of the same model (see `render_splice` below). */
+  let rec view =
+          (
+            ~globals: Globals.t,
+            ~signal: event => Ui_effect.t(unit),
+            ~edit_mode: EditMode.t(Update.t, unit),
+            ~overlays: list(Node.t)=[],
+            ~lines: bool=false,
+            ~cull: bool=false,
+            /* for a caller whose `inject` drops edits. Not the class read-only, which
+               turns on the browser's text selection beside Hazel's own */
+            ~read_only: bool=false,
+            ~dynamics: Language.Dynamics.Map.t,
+            ~incr_eval: option(Language.EvaluatorState.incr_eval)=?,
+            ~pending_eval_ids: list(Id.t)=[],
+            ~show_active_eval: bool=false,
+            ~expand_selection=?,
+            ~shown,
+            /* Some(sub) draws the model through one of its splices: the
+               splice's content, measured in its own frame. The zipper,
+               statics and history stay the main editor's. */
+            ~sub_editor: option(SubEditor.t)=None,
+            model: Model.t,
+          ) => {
+    let is_sub = Option.is_some(sub_editor);
+    /* The frame drawn: None for the root editor, Some(sid) for splice sid's
+     * sub-editor. Decorations of ids another frame places are not drawn. */
+    let frame = Option.map(sub_editor, ~f=(sub: SubEditor.t) => sub.id);
+    /* The caret is drawn by one frame: the innermost splice around it, or
+     * the root editor when it is in no splice. */
+    let caret_here = {
+      let z = model.editor.state.zipper;
+      switch (sub_editor) {
+      | Some(sub) => SubEditor.owns_caret(sub, z)
+      | None => Option.is_none(Zipper.splice_context(z))
+      };
+    };
+    /* The main editor's model, as this frame draws it. */
+    let main = model;
+    let model =
+      switch (sub_editor) {
+      | Some(sub) => {
+          ...model,
+          editor: {
+            ...model.editor,
+            syntax: SubEditor.syntax(sub, model.editor.syntax),
+          },
+        }
+      | None => model
+      };
     let selected = EditMode.is_active(edit_mode);
-    let inject =
+    let inject_main =
       switch (edit_mode) {
       | ReadOnly => (_ => Ui_effect.Ignore)
       | Editable({ inject, _ }) => inject
+      };
+    /* A sub-editor's points are in its splice's frame, and Tab is the main
+     * editor's to handle. */
+    let inject = (a: Update.t) =>
+      switch (sub_editor, a) {
+      | (Some(sub), Perform(action)) =>
+        inject_main(Perform(SubEditor.reframe_action(sub, action)))
+      | (Some(_), TAB) => Ui_effect.Ignore
+      | (_, a) => inject_main(a)
       };
     let escape =
       switch (edit_mode) {
@@ -881,8 +936,9 @@ module View = {
     /* Sync document-level listeners (click-outside + keyboard) for the
      * context menu. Keys are dispatched at capture phase so the editor's
      * window-level handler doesn't see them while the menu is open. Only the
-     * selected cell draws one, so the other cells have no say. */
-    if (selected) {
+     * selected cell draws one, so the other cells have no say, and only its
+     * root editor, as the listeners are one for the page. */
+    if (selected && !is_sub) {
       ContextMenuListener.sync(
         ~owner=ContextMenu.element_id,
         ~menu_open=Model.context_menu_is_open(model),
@@ -901,8 +957,10 @@ module View = {
         (),
       );
     };
-    let edit_decos =
-      selected
+    /* The caret's decorations, and the context menu at the caret, are drawn
+     * by the frame the caret is in, with the zipper of that frame. */
+    let caret_decos =
+      selected && caret_here
         ? deco(
             ~expand_selection?,
             ~syntax=model.editor.syntax,
@@ -910,18 +968,24 @@ module View = {
             ~globals,
             ~on_apply=
               Some(id => inject(Perform(ApplyCompletion(One(id))))),
-            model.editor.state.zipper,
+            ~frame,
+            SubEditor.frame_zipper(model.editor.state.zipper),
           )
+        : [];
+    let edit_decos =
+      selected
+        ? caret_decos
           @ [
             Arms.Refractors.all(
               ~font_metrics=globals.font_metrics,
               ~syntax=model.editor.syntax,
+              ~frame,
               ~completion=Arms.lazy_completion(model.editor.state.zipper),
               model.editor.state.zipper,
             ),
           ]
           @ (
-            switch (model.context_menu) {
+            switch (caret_here ? model.context_menu : None) {
             | Some(_) => [
                 /* Backdrop for scroll-close. Click handling is done via
                    ContextMenuListener's document-level event listener. */
@@ -952,9 +1016,12 @@ module View = {
     let zipper = model.editor.state.zipper;
     /* never cull a cell that opted out (the range is measured on another
        cell), and cull only in auto-probe mode, else a stale range could hide
-       manual probes */
+       manual probes. Never cull in a sub-editor: its rows are its splice's,
+       not the page's. */
     let visible =
-      cull && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off
+      cull
+      && !is_sub
+      && globals.settings.autoprobe_mode != Haz3lcore.AutoProbe.Off
         ? globals.visible_rows : None;
     let refractor_data =
       RefractorView.mk_data(
@@ -971,6 +1038,7 @@ module View = {
         ~dynamics,
         ~sample_focus=zipper.refractors.sample_focus,
         ~editor_active=selected,
+        ~frame,
         ~visible?,
         ~refractor_rows=model.editor.syntax.refractor_rows,
         (),
@@ -990,6 +1058,44 @@ module View = {
             Id.Map.to_alist(zipper.refractors.multis.ephemerals),
           ),
       );
+    /* A splice is drawn as a sub-editor of the main editor, this same view
+     * over the same model, keyed by the splice's id so that the vdom keeps
+     * it among its siblings. Typing in a splice rebuilds the line its
+     * projector is on, which no key survives: FocusEffect puts the focus
+     * back, by the wrapper's id. Pointer presses stay in the splice, so
+     * that its projector does not take the focus and the root editor does
+     * not start a drag. */
+    let render_splice = (splice: Base.splice): Node.t =>
+      switch (SubEditor.mk(main.editor, splice.id)) {
+      | None =>
+        ProjectorView.static_splice(
+          ~core_settings=globals.settings.core,
+          ~font_metrics=globals.font_metrics,
+          splice,
+        )
+      | Some(sub) =>
+        Node.div(
+          ~key="splice-" ++ Id.to_string(splice.id),
+          ~attrs=[
+            Attr.id(Id.cls(splice.id)),
+            Attr.classes(["splice-editor", "inline-editor-wrapper"]),
+            Attr.on_pointerdown_js_of_ocaml(_ => Effect.Stop_propagation),
+            Attr.on_mousemove_js_of_ocaml(_ => Effect.Stop_propagation),
+          ],
+          [
+            view(
+              ~globals,
+              ~signal,
+              ~edit_mode,
+              ~read_only,
+              ~dynamics,
+              ~shown,
+              ~sub_editor=Some(sub),
+              main,
+            ),
+          ],
+        )
+      };
     let projectors =
       ProjectorView.all(
         x => inject(Perform(x)),
@@ -997,6 +1103,7 @@ module View = {
         globals.font_metrics,
         ~core_settings=globals.settings.core,
         ~visible?,
+        ~render_splice,
         ProjectorView.Model.mk(
           ~syntax=model.editor.syntax,
           ~indicated=Indicated.for_decoration(zipper),
@@ -1007,17 +1114,21 @@ module View = {
           ~elaborated=Some(model.statics.elaborated),
           ~error_ids=model.statics.error_ids,
           ~warning_ids=model.statics.warning_ids,
+          ~frame,
         ),
         model.editor.syntax.projector_list,
       );
     ProjectorView.ViewCache.log_frame();
     /* The nut-menu setting paints what was reused (frozen tint). Pending
      * evaluation highlights are transient progress feedback, so keep them on
-     * while the worker is running. */
+     * while the worker is running. The tint is the root frame's. */
+    let show_incr_eval =
+      !is_sub
+      && (globals.settings.show_incremental_deco || pending_eval_ids != []);
     let incr_eval_deco =
       incr_eval_overlay_for(
         ~incr_eval,
-        ~show=globals.settings.show_incremental_deco || pending_eval_ids != [],
+        ~show=show_incr_eval,
         incr_eval =>
         Highlight.incr_eval(
           ~font_metrics=globals.font_metrics,
@@ -1035,7 +1146,7 @@ module View = {
       @ projectors
       @ refractors_model;
     let code_view =
-      CodeWithStatics.View.view(~globals, ~overlays, ~cull, model);
+      CodeWithStatics.View.view(~globals, ~overlays, ~cull, ~frame, model);
 
     let loc_and_side = (e: Pointer.Event.t) =>
       FontMetrics.get_goal_and_side(
@@ -1155,7 +1266,9 @@ module View = {
             inject(Perform(Move(Point(loc(mouse), None)))),
           ]);
         | 2 => inject(Perform(Select(Smart(2, side))))
-        | 3 => inject(Perform(Select(Smart(3, side))))
+        /* A line of a splice is not a line of the program: in a sub-editor,
+           a third click selects the term, as the second does. */
+        | 3 => inject(Perform(Select(Smart(is_sub ? 2 : 3, side))))
         | _ => failwith("THEN PERISH")
         };
       | _ => Effect.Ignore
@@ -1203,25 +1316,28 @@ module View = {
           /* Snapshot at mousemove time so edge-scroll fires with the
            * same chunkiness mode the user had selected. */
           let chunk_override = drag_chunkiness_override(pointer);
-          EdgeScroll.update(
-            ~container,
-            ~client_x=float_of_int(pointer.loc.col),
-            ~client_y=float_of_int(pointer.loc.row),
-            ~on_scroll=() => {
-              let goal =
-                FontMetrics.get_goal(
-                  ~font_metrics=globals.font_metrics,
-                  container,
-                  pixel_loc,
+          /* A sub-editor sits in its projector and does not scroll. */
+          if (!is_sub) {
+            EdgeScroll.update(
+              ~container,
+              ~client_x=float_of_int(pointer.loc.col),
+              ~client_y=float_of_int(pointer.loc.row),
+              ~on_scroll=() => {
+                let goal =
+                  FontMetrics.get_goal(
+                    ~font_metrics=globals.font_metrics,
+                    container,
+                    pixel_loc,
+                  );
+                Bonsai.Effect.Expert.handle(
+                  ~on_exn=raise,
+                  inject(
+                    Perform(Select(Resize(Point(goal, chunk_override)))),
+                  ),
                 );
-              Bonsai.Effect.Expert.handle(
-                ~on_exn=raise,
-                inject(
-                  Perform(Select(Resize(Point(goal, chunk_override)))),
-                ),
-              );
-            },
-          );
+              },
+            );
+          };
           inject(
             Perform(Select(Resize(Point(current_loc, chunk_override)))),
           );
@@ -1235,6 +1351,11 @@ module View = {
     let key_handler_attr =
       if (!selected) {
         /* not selected: ignore keys (they bubble to Page); focusable via the tabindex below */
+        Attr.empty;
+      } else if (is_sub) {
+        /* A sub-editor's keys go up to the root editor, which acts on the
+           one zipper, a caret in a splice in that splice's frame: a handler
+           here too would act on each key twice. */
         Attr.empty;
       } else {
         /* Key.listener (not Key.handler): handler adds its own tabindex(0),
@@ -1276,6 +1397,7 @@ module View = {
         Attr.classes(
           ["cell-item", "code-editor"]
           @ (selected ? ["selected"] : [])
+          @ (is_sub ? ["sub-editor"] : [])
           @ (
             switch (edit_mode) {
             | ReadOnly => ["read-only"]
@@ -1288,7 +1410,7 @@ module View = {
         Attr.tabindex(0),
         /* Tag the active cell so a sidebar jump can move DOM focus to it
            (see JsUtil.active_cell_id / FocusEffect). */
-        selected ? Attr.id(JsUtil.active_cell_id) : Attr.empty,
+        selected && !is_sub ? Attr.id(JsUtil.active_cell_id) : Attr.empty,
         key_handler_attr,
         Attr.on_contextmenu_js_of_ocaml(evt =>
           switch (Pointer.Event.mk(evt)) {

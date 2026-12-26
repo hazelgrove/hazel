@@ -49,6 +49,10 @@ let mk_data =
       ~dynamics: Language.Dynamics.Map.t,
       ~sample_focus: Language.Sample.Focus.t,
       ~editor_active: bool,
+      /* The frame drawn: None for the root editor, Some(sid) for splice
+         sid's sub-editor. A probe in a splice is drawn by that splice's
+         frame, where its term is measured. */
+      ~frame: option(Id.t)=None,
       ~visible: option(Globals.VisibleRows.t)=?,
       ~refractor_rows: Id.Map.t(int)=Id.Map.empty,
       (),
@@ -58,6 +62,7 @@ let mk_data =
   /* measure + cull BEFORE building per-refractor data: in All mode there are
    * hundreds of refractors but few on screen, so building all then discarding dominated cost */
   Id.Map.to_alist(refractors)
+  |> List.filter(~f=((id, _)) => CachedSyntax.frame_owns_id(frame, id, syntax))
   |> List.filter_map(~f=((id, entry)) =>
        measurement_of_term(id, term_data, measured)
        |> Option.map(~f=measurement => (id, entry, measurement))

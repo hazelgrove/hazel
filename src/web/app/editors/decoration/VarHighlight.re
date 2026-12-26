@@ -77,10 +77,13 @@ let view =
       ~measured: Measured.t,
       ~font_metrics: FontMetrics.t,
       ~info_map: Language.Statics.Map.t,
+      /* Whether the frame drawn places an id: a use in a splice is drawn
+         by the splice's sub-editor. */
+      ~in_frame: Id.t => bool=_ => true,
       z: Zipper.t,
     )
     : Node.t => {
-  let ids = compute_caret_ids(~info_map, z);
+  let ids = List.filter(compute_caret_ids(~info_map, z), ~f=in_frame);
   div_c(
     "var-highlights",
     List.concat_map(
