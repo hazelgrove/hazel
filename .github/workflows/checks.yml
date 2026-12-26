@@ -178,8 +178,9 @@ jobs:
         if: ${{ !cancelled() && steps.times.outcome == 'success' }}
         run: python3 bench/test_times.py limits test-times.json
 
-      # The tests that count work (docs/performance.md): the evaluator's budgets
-      # and the scaling check. In this job to reuse its build, and to block a
+      # The tests that count work, and the check that the evaluator's cache gives
+      # no stale results (docs/performance.md): the evaluator's budgets, the
+      # scaling check, and every program again after an edit. In this job to reuse its build, and to block a
       # merge without a required check of their own; a step of their own, so
       # that a failure names itself, and run even if the quick tests failed.
       # Last, because this build replaces dune's trace of the one above, which
