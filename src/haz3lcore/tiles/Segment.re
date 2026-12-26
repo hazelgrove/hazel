@@ -1248,12 +1248,15 @@ and remold_mpat = (acc: t, shape, seg: t): t =>
 /* a tail is remolded within its level's walk; callers remold whole levels */
 let remold = remold_level;
 
+let skels_built = ref(0);
+
 /* Note: This was previously memoized via Core.Memo.general(~cache_size_bound=10000, ...).
    The ~sort parameter (added for Mod/Sig grout precedence) broke the single-arg cache.
    Memoization is likely not a net win here anyway: the cache key is a full segment list
    (expensive structural comparison) and segments change on every edit, so hit rates
    are low. Revisit with profiling data if performance is a concern. */
 let skel = (~sort=Sort.Exp, seg) => {
+  incr(skels_built);
   seg
   |> List.mapi(~f=(i, p) => (i, p))
   |> List.filter(~f=((_, p)) => !Piece.is_secondary(p))
@@ -2125,6 +2128,7 @@ module SecondaryCollection = {
   let rec collect_from_seg =
           (
             ~known=?,
+            ~skip=?,
             ~child_read,
             levels: levels,
             child_seg: t,
@@ -2134,7 +2138,7 @@ module SecondaryCollection = {
     let level = read(~known?, levels, child_seg);
     switch (level.skel) {
     | Some(skel) =>
-      collect_from_skel(~child_read, levels, level.pieces, skel, acc)
+      collect_from_skel(~child_read, ~skip, levels, level.pieces, skel, acc)
     | None => acc
     };
   }
@@ -2158,6 +2162,7 @@ module SecondaryCollection = {
   and collect_from_skel =
       (
         ~child_read,
+        ~skip,
         levels: levels,
         seg: pieces,
         skel: Skel.t,
@@ -2235,7 +2240,7 @@ module SecondaryCollection = {
       List.fold_left(
         ~f=
           (acc, child) =>
-            collect_from_skel(~child_read, levels, seg, child, acc),
+            collect_from_skel(~child_read, ~skip, levels, seg, child, acc),
         ~init=acc,
         children,
       );
@@ -2243,19 +2248,37 @@ module SecondaryCollection = {
     /* Process left/right sub-skeletons for Pre/Post/Bin */
     switch (skel) {
     | Skel.Op(_) => acc
+    | Skel.Pre(([i], []), _)
+        when Option.exists(skip, ~f=id => Id.equal(id, Piece.id(seg[i]))) =>
+      /* The prefix still owns its leading trivia and its tile children.
+         Only its right operand was read separately in this segment. */
+      acc
     | Skel.Pre(_, right) =>
-      collect_from_skel(~child_read, levels, seg, right, acc)
+      collect_from_skel(~child_read, ~skip, levels, seg, right, acc)
     | Skel.Post(left, _) =>
-      collect_from_skel(~child_read, levels, seg, left, acc)
+      collect_from_skel(~child_read, ~skip, levels, seg, left, acc)
     | Skel.Bin(left, _, right) =>
-      let acc = collect_from_skel(~child_read, levels, seg, left, acc);
-      collect_from_skel(~child_read, levels, seg, right, acc);
+      let acc = collect_from_skel(~child_read, ~skip, levels, seg, left, acc);
+      collect_from_skel(~child_read, ~skip, levels, seg, right, acc);
     };
   };
 
   /* Main entry point: collect outer secondary for all terms in segment */
   let collect =
-      (~levels: levels, ~child_read=(_, _) => Read, ~skel=?, seg: t)
+      (
+        ~levels: levels,
+        ~child_read=(_, _) => Read,
+        ~parsed_operand=?,
+        ~skel=?,
+        seg: t,
+      )
       : secondary_map =>
-    collect_from_seg(~known=?skel, ~child_read, levels, seg, Id.Map.empty);
+    collect_from_seg(
+      ~known=?skel,
+      ~skip=?parsed_operand,
+      ~child_read,
+      levels,
+      seg,
+      Id.Map.empty,
+    );
 };

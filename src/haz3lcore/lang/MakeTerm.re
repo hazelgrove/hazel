@@ -2401,12 +2401,14 @@ let reset = (~masks=Id.Map.empty, ()) => {
 /* Start a whole or an item parse. The outer call resets all the
    accumulators again when the caller has read the maps, including on
    failure. A hook supplies a member level the caller has already read. */
-let fresh = (~masks, ~hooks=Id.Map.empty, ~skel=?, seg, read) => {
+let fresh =
+    (~masks, ~hooks=Id.Map.empty, ~parsed_operand=?, ~skel=?, seg, read) => {
   reset(~masks, ());
   body_hooks := hooks;
   secondary_map :=
     Segment.SecondaryCollection.collect(
       ~levels=levels^,
+      ~parsed_operand?,
       ~child_read=
         (id, seg) =>
           switch (hook_for(id, seg)) {
@@ -2583,7 +2585,7 @@ module Incr = {
      item. Supply the stand-in before building the skeleton. Trying
      without it first would throw once per definition on a paste.
      As with an affix at the caret, trailing trivia has no shape. */
-  let read_item = (~masks, ~hooks, pieces: Segment.t, read) => {
+  let read_item = (~masks, ~hooks, ~parsed_operand=?, pieces: Segment.t, read) => {
     let (ps, hole) =
       switch (Segment.shape_affix(Left, pieces, Nib.Shape.concave())) {
       | Convex => (pieces, None)
@@ -2606,7 +2608,12 @@ module Incr = {
       };
     incr(full_analyzed);
     switch (Segment.skel(ps)) {
-    | skel => (fresh(~masks, ~hooks, ~skel, ps, () => read(ps, skel)), hole)
+    | skel => (
+        fresh(~masks, ~hooks, ~parsed_operand?, ~skel, ps, () =>
+          read(ps, skel)
+        ),
+        hole,
+      )
     | exception (Skel.Nonconvex_segment | Skel.Input_contains_secondary) =>
       raise(Unparseable_item("item won't parse alone"))
     };
@@ -2691,6 +2698,9 @@ module Incr = {
       read_item(
         ~masks,
         ~hooks,
+        /* Like a parsed child, the run has already collected its own
+           secondary. If [read] cannot use it we reject this whole read. */
+        ~parsed_operand=?Option.map(run, ~f=((anchor, _, _)) => anchor),
         pieces,
         (ps, _) => {
           let level = level_of(ps);

@@ -799,7 +799,32 @@ let definition_test = (~root: Sort.t=Exp, shape) => {
   let (before, edited) = change_number(~root, name, n, seg);
   let added = MakeTerm.Incr.terms_added^;
   let kept = MakeTerm.Incr.skels_kept^;
+  let built = Segment.skels_built^;
   let after = MakeTerm.program(~root, ~previous=seg, edited);
+  /* The row, the local item and its enclosing frames. Collecting
+     comments on the member must not group any of them a second time. */
+  let limit =
+    switch (shape) {
+    | EditorWork.Rows => Some(4)
+    | LocalRows => Some(7)
+    | MemberLocalRows => Some(13)
+    | MemberBindings => Some(8)
+    | Bindings
+    | BindingsToRules
+    | Rules
+    | Members
+    | Elements
+    | LocalRules
+    | LocalElements => None
+    };
+  Option.iter(
+    limit,
+    ~f=max => {
+      let count = Segment.skels_built^ - built;
+      Printf.printf("PERF %s: %d skeletons built\n", name, count);
+      check(bool, name ++ " groups each segment once", true, count <= max);
+    },
+  );
   check(
     int,
     name ++ " program and definition skeletons",
