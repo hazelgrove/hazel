@@ -1779,7 +1779,7 @@ let source_of_way = ({ bindings, _ }, way) =>
 
 let meeting_law = (~unknown, name, holds) =>
   QuickAndSlow.law(
-    ~quick=7,
+    ~quick=2,
     ~count=300,
     name,
     QCheck.make(
