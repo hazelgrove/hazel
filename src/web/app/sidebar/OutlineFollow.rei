@@ -1,6 +1,6 @@
 open Virtual_dom.Vdom;
-/* Alt+O at page level. None in modes without an outline. */
-let enter: (~show: Effect.t(unit)) => option(Effect.t(unit));
+/* Focus the current row, opening the panel if necessary, or return to the editor. */
+let enter: (~show: Effect.t(unit)) => Effect.t(unit);
 let escape: Attr.t;
 let row_id: Util.Id.t => string;
 let keys:

@@ -26,25 +26,30 @@ let focus = el => {
 /* The browser owns the keyboard cursor. The caret stays put while
    browsing the tree and only moves on Enter or a click. */
 let enter = (~show) =>
-  switch (JsUtil.get_elem_by_id_opt("outline-sidebar")) {
-  | None => None
-  | Some(panel) =>
-    if (Js.to_bool(panel##.classList##contains(Js.string("closed")))) {
-      /* Hold focus here until the marked row mounts. The button may
-         still have focus from closing the panel with the mouse. */
-      Haz3lcore.FocusEffect.focus_no_scroll(panel);
-      Some(show);
-    } else if (Option.is_some(find("#outline-sidebar:focus-within"))) {
-      JsUtil.focus_active_editor();
-      Some(Effect.Ignore);
-    } else {
-      switch (find(".outline-row[aria-current]")) {
-      | Some(row) => focus(row)
-      | None => focus(Option.value(find(".outline-row"), ~default=panel))
-      };
-      Some(Effect.Ignore);
-    }
-  };
+  Effect.join(
+    Effect.of_thunk(() =>
+      switch (JsUtil.get_elem_by_id_opt("outline-sidebar")) {
+      | None => Effect.Ignore
+      | Some(panel) =>
+        if (Js.to_bool(panel##.classList##contains(Js.string("closed")))) {
+          /* Hold focus here until the marked row mounts. The button may
+             still have focus from closing the panel with the mouse. */
+          Haz3lcore.FocusEffect.focus_no_scroll(panel);
+          show;
+        } else if (Option.is_some(find("#outline-sidebar:focus-within"))) {
+          JsUtil.focus_active_editor();
+          Effect.Ignore;
+        } else {
+          switch (find(".outline-row[aria-current]")) {
+          | Some(row) => focus(row)
+          | None =>
+            focus(Option.value(find(".outline-row"), ~default=panel))
+          };
+          Effect.Ignore;
+        }
+      }
+    ),
+  );
 
 let escape =
   Attr.on_keydown_js_of_ocaml(evt => {

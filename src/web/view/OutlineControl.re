@@ -146,15 +146,43 @@ let view = (~globals: Globals.t, ~problems, ~toggle, cell, control) => {
     };
   let width = globals.settings.outline_width;
   let title = visible ? "Hide outline" : "Show outline";
+  let shortcut =
+    ShortcutAction.hotkey(
+      ~overrides=globals.settings.shortcut_overrides,
+      FocusOutline,
+    );
+  let (title_attr, keys) =
+    switch (shortcut) {
+    | None => (Attr.title(title), Attr.empty)
+    | Some(chord) =>
+      let parts = String.split(chord, ~on='+');
+      let format = f => String.concat(~sep="+", List.map(parts, ~f));
+      /* ARIA uses the KeyboardEvent key names. */
+      let aria =
+        format(
+          fun
+          | "ctrl" => "Control"
+          | "cmd" => "Meta"
+          | ("left" | "right" | "up" | "down") as dir =>
+            "Arrow" ++ String.capitalize(dir)
+          | k => String.capitalize(k),
+        );
+      (
+        Attr.title(
+          title ++ " (" ++ format(String.capitalize) ++ " to focus)",
+        ),
+        Attr.create("aria-keyshortcuts", aria),
+      );
+    };
   let button =
     Node.button(
       ~attrs=[
         Attr.id("outline-toggle"),
         Attr.create("type", "button"),
-        Attr.title(title ++ " (Alt+O to focus)"),
+        title_attr,
         Attr.create("aria-label", title),
         Attr.create("aria-expanded", Bool.to_string(visible)),
-        Attr.create("aria-keyshortcuts", "Alt+O"),
+        keys,
         Attr.on_click(_ => inject(Set(ShowOutline(!visible)))),
       ],
       [
