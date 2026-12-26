@@ -955,6 +955,17 @@ let opened_case =
     )
   );
 
+/* a member that is a chain over some lines ends as a whole: its last part is
+   not read as a member that starts on its own line */
+let chain_case =
+  test_case("a member's chain, its last part unfinished", `Quick, () =>
+    completes(
+      ~root=Mod,
+      typed(~root=Mod, "let a = let y = 1 in\n  let z = 2 in (x;\n  "),
+      "let a = let y = 1 in\n  let z = 2 in (x;?)\n  ",
+    )
+  );
+
 /* a space typed where the editor puts a grout is owed until the grout goes,
    here for a `=`. A program is read after every key, and the completion of
    `type T` has no use for the grout */
@@ -1032,7 +1043,7 @@ let tests = (
   @ List.map(~f=member_case, member_openers)
   @ List.map(~f=cut_case, cuts)
   @ List.map(~f=edit_case, edits)
-  @ [member_two_case, opened_case, owed_space]
+  @ [member_two_case, opened_case, chain_case, owed_space]
   @ law
   @ one_edit_law
   @ kept_law
