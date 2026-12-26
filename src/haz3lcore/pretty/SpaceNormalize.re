@@ -147,25 +147,27 @@ let first_token = (p: Piece.t): option(Token.t) =>
  * whose junction has no secondary (and, canonicalizing, collapse
  * token-to-token space runs to policy width); recurse into children,
  * including the shard<->child junctions (a tile's child segment sits
- * between two shard tokens) */
+ * between two shard tokens). As in FastParse, a long flat segment must
+ * not cost one stack frame per piece. */
 let rec go = (~canonicalize=false, seg: Segment.t): Segment.t =>
+  level(~canonicalize, [], seg)
+and level = (~canonicalize, acc, seg: Segment.t): Segment.t =>
   switch (seg) {
-  | [] => []
-  | [p] => [normalize_piece(~canonicalize, p)]
+  | [] => List.rev(acc)
   | [p1, ...rest] =>
     let p1 = normalize_piece(~canonicalize, p1);
     let (run, rest) =
       canonicalize ? Segment.split_space_run(rest) : ([], rest);
-    switch (last_token(p1), rest) {
-    | (Some(a), [p2, ..._]) =>
-      switch (first_token(p2)) {
-      | Some(b) =>
-        /* canonicalize: policy-confident junctions get exactly their
-           canonical spacing (inserting or deleting); elsewhere an
-           existing run collapses to one space and a bare junction is
-           preserved as authored (gaining a space only for glom
-           repair). Repair mode (run always []) only ever inserts. */
-        let sep =
+    let sep =
+      switch (last_token(p1), rest) {
+      | (Some(a), [p2, ..._]) =>
+        switch (first_token(p2)) {
+        | Some(b) =>
+          /* canonicalize: policy-confident junctions get exactly their
+             canonical spacing (inserting or deleting); elsewhere an
+             existing run collapses to one space and a bare junction is
+             preserved as authored (gaining a space only for glom
+             repair). Repair mode (run always []) only ever inserts. */
           if (canonicalize) {
             switch (canonical_sep(p1, a, p2, b), run) {
             | (Some(true), []) => [space()]
@@ -189,12 +191,12 @@ let rec go = (~canonicalize=false, seg: Segment.t): Segment.t =>
               b,
             )
               ? [space()] : [];
-          };
-        [p1] @ sep @ go(~canonicalize, rest);
-      | None => [p1] @ run @ go(~canonicalize, rest)
-      }
-    | _ => [p1] @ run @ go(~canonicalize, rest)
-    };
+          }
+        | None => run
+        }
+      | _ => run
+      };
+    level(~canonicalize, List.rev_append(sep, [p1, ...acc]), rest);
   }
 and normalize_piece = (~canonicalize=false, p: Piece.t): Piece.t =>
   switch (p) {
