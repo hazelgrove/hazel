@@ -283,10 +283,61 @@ let evaluator_limit = 100_000;
    ones too, and to look costs far more than to step. */
 let is_looked_at = n => n < 10 || n mod 5 == 0;
 
-let judge = (~max_steps: int, exp: Exp.t): judged => {
-  let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+/* What the law says of a program that it is about */
+let run =
+    (~max_steps: int, info_map: Statics.Map.t, exp: Exp.t, elab: Exp.t)
+    : judged => {
   let breaks = (what, e, why) =>
     Breaks(Printf.sprintf("%s: %s\n%s", what, why, Types.text(e)));
+  let typ = Test_Evaluator_Prelude.elaborated_type(info_map, exp);
+  let wrong_result = v =>
+    Option.first_some(not_a_value(v), not_of_type(v, typ));
+  let rec steps = (n, e) =>
+    if (n >= max_steps) {
+      Safe(n, false);
+    } else {
+      switch (Test_Evaluator_Prelude.single_step(e)) {
+      | None =>
+        switch (wrong_result(e)) {
+        | Some(why) => breaks("where the stepper ends", e, why)
+        | None => Safe(n, true)
+        }
+      | Some(next) when !is_looked_at(n) => steps(n + 1, next)
+      | Some(next) =>
+        let (info_map, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(None), next);
+        switch (not_of_type(next, typ)) {
+        | Some(why) => breaks("after a step", next, why)
+        | None when errors(info_map) > 0 =>
+          breaks("after a step", next, "it has a static error")
+        | None => steps(n + 1, next)
+        };
+      };
+    };
+  switch (not_of_type(elab, typ)) {
+  | Some(why) => breaks("elaborated", elab, why)
+  | None =>
+    switch (
+      Evaluator.evaluate_and_limit(
+        ~env=Builtins.env_init,
+        ~step_limit=evaluator_limit,
+        elab,
+      )
+    ) {
+    | StepLimitExceeded => Too_long
+    | LimitedCompleted((v, _)) =>
+      switch (wrong_result(v)) {
+      | Some(why) => breaks("the result", v, why)
+      /* `type_of` does not know the builtins as the stepper puts them in. */
+      | None when !List.is_empty(Exp.free_vars(elab)) => Safe(0, false)
+      | None => steps(0, elab)
+      }
+    }
+  };
+};
+
+let judge = (~max_steps: int, exp: Exp.t): judged => {
+  let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
   /* Statics leaves out some annotations of a module's members. */
   let unknown =
     lazy({
@@ -303,53 +354,16 @@ let judge = (~max_steps: int, exp: Exp.t): judged => {
     With_hole;
   } else if (Lazy.force(unknown).typ) {
     With_unknown_type;
-  } else if (has_known_fault(info_map, exp, elab)) {
-    Known_fault;
   } else {
-    let typ = Test_Evaluator_Prelude.elaborated_type(info_map, exp);
-    let wrong_result = v =>
-      Option.first_some(not_a_value(v), not_of_type(v, typ));
-    let rec steps = (n, e) =>
-      if (n >= max_steps) {
-        Safe(n, false);
-      } else {
-        switch (Test_Evaluator_Prelude.single_step(e)) {
-        | None =>
-          switch (wrong_result(e)) {
-          | Some(why) => breaks("where the stepper ends", e, why)
-          | None => Safe(n, true)
-          }
-        | Some(next) when !is_looked_at(n) => steps(n + 1, next)
-        | Some(next) =>
-          let (info_map, _) =
-            Statics.mk(CoreSettings.on, Builtins.ctx_init(None), next);
-          switch (not_of_type(next, typ)) {
-          | Some(why) => breaks("after a step", next, why)
-          | None when errors(info_map) > 0 =>
-            breaks("after a step", next, "it has a static error")
-          | None => steps(n + 1, next)
-          };
-        };
-      };
-    switch (not_of_type(elab, typ)) {
-    | Some(why) => breaks("elaborated", elab, why)
-    | None =>
-      switch (
-        Evaluator.evaluate_and_limit(
-          ~env=Builtins.env_init,
-          ~step_limit=evaluator_limit,
-          elab,
-        )
-      ) {
-      | StepLimitExceeded => Too_long
-      | LimitedCompleted((v, _)) =>
-        switch (wrong_result(v)) {
-        | Some(why) => breaks("the result", v, why)
-        /* `type_of` does not know the builtins as the stepper puts them in. */
-        | None when !List.is_empty(Exp.free_vars(elab)) => Safe(0, false)
-        | None => steps(0, elab)
-        }
-      }
+    switch (run(~max_steps, info_map, exp, elab)) {
+    /* Most programs of such a shape do not go wrong, and the law holds of
+       them. */
+    | Breaks(_) when has_known_fault(info_map, exp, elab) => Known_fault
+    | (
+        Breaks(_) | Marked | With_hole | With_unknown_type | Known_fault |
+        Too_long |
+        Safe(_)
+      ) as judged => judged
     };
   };
 };
