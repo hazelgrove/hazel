@@ -9,18 +9,12 @@ let ellipsis = "…";
    glyph such as `界` takes two. */
 let display_width = Util.Unicode.Width.columns_of_string;
 
-/* Settings matching what ProbeProj uses for rendering abbreviated terms.
-   project_tables is disabled here to mirror ProjectorInfo.utility.exp_to_seg —
-   auto-table-projection is a downstream display concern and would wrap output
-   in `^^table(...)`, defeating Abbreviate's budget bound. */
+/* Also exercise recorded source spellings and folded functions. */
 let abbrev_settings: ExpToSegment.Settings.t = {
-  ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
-  show_unknown_as_hole: false,
-  use_literal_lexemes: true,
-  hole_tiles: false,
-  show_implicit_quantifiers: true,
-  cut_types: false,
-  project_tables: false,
+  ...ProjectorInfo.seg_settings(~inline=true,~show_implicit_quantifiers=true),
+  use_literal_lexemes:true,
+  fold_fn_bodies:`Fold,
+  cut_types:false,
 };
 
 let exp_to_seg = ExpToSegment.exp_to_segment(~settings=abbrev_settings);
@@ -1629,6 +1623,99 @@ let colour_tests = [
   ),
 ];
 
+/* Use the values and patterns that exercise matching, and the same type
+   applications, binders, sums and records as the parser laws. */
+let samples = {
+  module G = Test_PatternMatch.Laws;
+  let pair = G.arb(G.types);
+  QCheck.oneof([
+    QCheck.map(((_,v)):Any.t=>Exp(v),pair),
+    QCheck.map(((p,_)):Any.t=>Pat(G.with_wilds(p)),pair),
+    QCheck.map((t):Any.t=>Typ(t),QCheck_Util.arb_typ(~minimal_idents=true,10)),
+  ]);
+};
+let show = any => seg_to_str(fst(measure(any)));
+let shorten = (available,any:Any.t): (Any.t,int) =>
+  switch(any) {
+  | Exp(e) => let (x,w)=ProbeUtil.abbreviate(utility,available,e);(Exp(x),w)
+  | Pat(p) => let (x,w)=abbreviate_pat(~available,p);(Pat(x),w)
+  | Typ(t) => let (x,w)=abbreviate_typ(~available,t);(Typ(x),w)
+  | _ => assert(false)
+  };
+
+let law = (name,holds) =>
+  QuickAndSlow.law(~quick=20,~count=500,name,
+    QCheck.(pair(samples,int_range(1,32)) |> set_print(((x,b))=>sprintf("%s at %d" ,show(x),max(1,min(b,display_width(show(x))-1))))),
+    ((x,b))=>{
+      let full=show(x);
+      let width=display_width(full);
+      let budget=max(1,min(b,width-1));
+      holds(x,full,width,budget);
+    });
+
+/* Interpret a cut token as a hole, independently in the term and in
+   the actual inline text. Read the latter as ordinary source. */
+let reads = kept => {
+  let marked = s=>String.is_substring(s,~substring=ellipsis);
+  let segment = fst(measure(kept));
+  let tokens = token_sorts(segment) |> List.filter_map(~f=((s,_))=>marked(s) ? Some(s) : None) |> List.sort(~compare=(a,b)=>Int.compare(String.length(b),String.length(a)));
+  let text = List.fold(tokens,~init=seg_to_str(segment),~f=(text,pattern)=>String.substr_replace_all(text,~pattern,~with_="?"));
+  let expected = Any.map_term(
+    ~f_exp=(k,e)=>switch (e.term) {
+      | Var(s) | Atom(String(s)) when marked(s) => Exp.fresh(EmptyHole)
+      | _=>k(e)
+    },
+    ~f_pat=(k,p)=>switch(p.term){
+      | Var(s) | Atom(String(s)) when marked(s)=>Pat.fresh(EmptyHole)
+      | _=>k(p)
+    },
+    ~f_label=(k,l)=>switch(l.term){
+      | Label(s) when marked(s)=>IdTagged.FreshGrammar.Label.empty_hole()
+      | _=>k(l)
+    },
+    ~f_typ=(k,t)=>switch(t.term){
+      | Var(v) when marked(TyVar.written(v))=>Typ.fresh(Unknown(Internal))
+      | _=>k(t)
+    },
+    ~f_sig=(k,s)=>switch(s.term){
+      | Invalid(text) when marked(text)=>Sig.fresh(EmptyHole)
+      | _=>k(s)
+    },
+    ~f_tpat=(k,t)=>switch(t.term){
+      | Var(v) when marked(TyVar.written(v))=>TPat.fresh(EmptyHole)
+      | _=>k(t)
+    },
+    kept,
+  );
+  let got:Any.t=switch(kept){
+    | Exp(_)=>Exp(AtOnce.exp(text))
+    | Pat(_)=>switch (AtOnce.exp("let "++text++" = 0 in 0").term){
+      | Let(p,_,_)=>Pat(p) | _=>fail(text)}
+    | Typ(_)=>switch (AtOnce.exp("type T = "++text++" in 0").term){
+      | TyAlias(_,t,_)=>Typ(t) | _=>fail(text)}
+    | _=>assert(false)
+  };
+  if(!Printed.equal.any(expected,got)){
+    QCheck.Test.fail_reportf("display %s, read %s as %s, wanted %s",show(kept),text,show(got),show(expected));
+  };
+  true;
+};
+
+let laws =
+  law("printed width agrees and never exceeds the limit",(x,_,_,b)=>{
+    let (y,n)=shorten(b,x);
+    let w=display_width(show(y));
+    w==n && w<=b;
+  })
+  @ law("the exact width keeps everything",(x,full,w,_)=>String.equal(full,show(fst(shorten(w,x)))))
+  @ law("one more column never shows less",(x,_,_,b)=>{
+    let a=show(fst(shorten(b,x)));
+    let c=show(fst(shorten(b+1,x)));
+    if(display_width(a)>display_width(c)){QCheck.Test.fail_reportf("%s then %s",a,c);};
+    true;
+  })
+  @ law("the display reads back with holes for cuts",(x,_,_,b)=>reads(fst(shorten(b,x))));
+
 let tests = (
   "Abbreviate",
   number_tests
@@ -1644,5 +1731,6 @@ let tests = (
   @ type_argument_tests
   @ count_annotation_tests
   @ unit_cost_atom_tests
-  @ module_abbreviation_tests,
+  @ module_abbreviation_tests
+  @ laws,
 );

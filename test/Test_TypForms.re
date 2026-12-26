@@ -939,9 +939,10 @@ let endings = (): list((string, Any.t)) => {
   ];
 };
 
-/* Of all budgets in the full tests, and one in three in the quick ones. */
+/* Measure the complete sweep in the full run. Keep representative cuts
+   in the quick run, which now prints several candidates at each width. */
 let at_budgets = (name, holds: (~every: int) => unit) => [
-  test_case(name, `Quick, () => holds(~every=3)),
+  test_case(name, `Quick, () => holds(~every=16)),
   test_case(name ++ ", every one", `Slow, () => holds(~every=1)),
 ];
 
@@ -949,9 +950,8 @@ let abbreviate_tests =
   at_budgets(
     "each type form fits its budget, alone and as an operand", (~every) => {
     let abbreviated_typ = abbreviated_typ(~every);
-    let shown = forms();
     List.iter(
-      shown,
+      forms(),
       ~f=((_, ty)) => {
         abbreviated_typ(ty);
         abbreviated_typ(arrow(ty, int_()));
@@ -962,6 +962,12 @@ let abbreviate_tests =
     );
   })
   @ [
+    test_case("a list type applied to unit needs a space", `Quick, () => {
+      let unit = () => tuple([]);
+      let ty = t(TypParamAp(t(List(unit())),unit()));
+      check(string,"full","[()] (())",show_typ(ty));
+      abbreviated_typ(ty);
+    }),
     test_case(
       "an ample budget keeps a signature ending in any term whole", `Quick, () =>
       List.iter(

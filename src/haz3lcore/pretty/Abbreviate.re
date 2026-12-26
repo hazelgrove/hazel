@@ -169,20 +169,26 @@ let rec pattern = (p: Pat.t) =>
    token, except for groups and entries sharing one with their parent.
    Abort rather than mapping the tail of a huge list or expanding a DAG. */
 exception Large;
-let whole = (limit, node) => {
+let guard = limit => {
   let left = ref(4 * limit + 8);
+  () => {decr(left); if(left^ < 0){raise(Large);};};
+};
+let whole = (limit, node) => {
+  let check=guard(limit);
   let step = (k, x) => {
-    decr(left);
-    if (left^ < 0) {raise(Large);};
+    check();
     k(x);
   };
+  /* Probe cleanup applies to values. In particular a signature's
+     ascribed patterns belong to the type and must keep their types. */
+  let runtime = switch(node){ | Exp(_)=>true | _=>false };
   try({let prepared=Any.map_term(
-    ~f_exp=(k,x)=>step(k,value(x)),
-    ~f_pat=(k,x)=>step(k,pattern(x)),
+    ~f_exp=(k,x)=>step(k,runtime ? value(x) : x),
+    ~f_pat=(k,x)=>step(k,runtime ? pattern(x) : x),
     ~f_typ=step, ~f_tpat=step, ~f_mod=step, ~f_mpat=step, ~f_sig=step, ~f_rul=step,
     ~f_label=(k,x)=>step(k,{...x,annotation:{...x.annotation,lexeme:None}}),
     node,
-  ); switch(node){ | Typ(_)=>Some(node) | _=>Some(prepared) };}) { | Large => None };
+  ); Some(runtime ? prepared : node);}) { | Large => None };
 };
 
 /* List cells don't carry their length. Count the spine once, never visiting
@@ -245,7 +251,7 @@ module AbbrevBudget = {
    which OCaml evaluates constructor arguments. */
 type slot = { original: Any.t, mutable shown: Any.t };
 
-let skeleton = node => {
+let skeleton = (limit,node) => {
   /* A sequence of empty slots says little about a list of strings, lists
      or constructor applications. Reserve their smallest recognizable forms
      before filling the earlier items. A one-column literal already fits. */
@@ -261,8 +267,12 @@ let skeleton = node => {
       Exp(Exp.fresh(Ap(Forward,as_exp(exp(flat_ellipses)),as_exp(exp(flat_ellipses)))))
     | _ => hole(x)
     };
+  /* Stop even on variadic syntax with no prefix policy, such as a case
+     expression with thousands of rules in a proof. */
+  let check=guard(limit);
   let pending = ref([]);
   let bare = layer(node, original=>{
+    check();
     let shown =
       switch (original) {
       /* The tail marker already stands for everything omitted. */
@@ -311,6 +321,70 @@ let token = (node:Any.t): option(int=>Any.t) => {
   };
 };
 
+/* Choose the largest prefix whose placeholders fit. A count can be
+   longer than the last item it replaces, so try the whole group before
+   bisecting. A single unnamed field would add an explicit _=, and a
+   singleton group of arguments would become a different application. */
+let group = (room, node, offer) => {
+        let trial = x => {
+          switch(try(Some(skeleton(room,x))){ | Large=>None }) {
+           | None=>None
+           | Some((bare,slots,fill))=>Option.map(offer(bare),~f=seg=>(seg,slots,fill))
+          };
+        };
+
+          switch (sequence(room,node)) {
+          | None => (false,trial(node))
+          | Some({count,build,even}) =>
+            let numbered =
+              switch (node) {
+              | Exp({term:ListLit(_)|Tuple(_),_}) => true
+              | _ => false
+              };
+            let cap = min(count,room);
+
+            let rec search = (lo,hi,found) =>
+              if (lo > hi) {found;} else {
+                let mid = (lo+hi)/2;
+                switch (trial(build(mid,numbered))) {
+                | Some(_) as yes => search(mid+1,hi,yes)
+                | None => search(lo,mid-1,found)
+                };
+              };
+
+            let least = switch (node) {
+              | Exp({term:Tuple(_),_}) | Pat({term:Tuple(_),_})
+              | Typ({term:Prod(_)|TypTuple(_),_}) => 1
+              | _ => 0
+            };
+            let found =
+              switch (trial(build(cap,numbered))) {
+              | Some(_) as yes => yes
+              | None => search(least,cap-1,None)
+              };
+            let selected=switch(found,node){
+            | (None, Exp({term:ListLit(_),_}))=>trial(build(0,false))
+            | _=>found
+            };
+            (even,selected);
+          };
+};
+
+/* The printer determines the order. A record shares the extra space
+   between fields, paying for a label before filling its value. */
+let in_order = (budget,used,even,seg,slots,visit) => {
+          let by_id = List.fold(slots,~init=Id.Map.empty,~f=(m,s)=>Id.Map.set(m,~key=Any.rep_id(s.shown),~data=s));
+          let ordered = List.filter_map(Segment.ids(seg),~f=Id.Map.find(by_id));
+          if(even) {
+            let pairs = List.chunks_of(ordered,~length=2);
+            let budgets=AbbrevBudget.split_evenly(~total=budget-used^,~parts=List.length(pairs));
+            List.iter2_exn(pairs,budgets,~f=(pair,extra)=>{
+              let until=used^ + extra;
+              List.iter(pair,~f=slot=>visit(until,slot));
+            });
+          } else {List.iter(ordered,~f=slot=>visit(budget,slot));};
+};
+
 /* A successful trial carries the segment along, so the caller doesn't need
    to print the winning candidate again. */
 let shorten = (~render, available, root) => {
@@ -350,50 +424,8 @@ let shorten = (~render, available, root) => {
           if (w > 0 && Option.is_none(offer(cut(w)))) {fit(w-1);};
         fit(room);
       | None =>
-        let trial = x => {
-          let (bare,slots,fill) = skeleton(x);
-          Option.map(offer(bare),~f=seg=>(seg,slots,fill));
-        };
-        let (even, parts) =
-          switch (sequence(room,node)) {
-          | None => (false,trial(node))
-          | Some({count,build,even}) =>
-            let numbered =
-              switch (node) {
-              | Exp({term:ListLit(_)|Tuple(_),_}) => true
-              | _ => false
-              };
-            let cap = min(count,room);
-            /* All items may fit where all but one plus a count don't. */
-            let rec search = (lo,hi,found) =>
-              if (lo > hi) {found;} else {
-                let mid = (lo+hi)/2;
-                switch (trial(build(mid,numbered))) {
-                | Some(_) as yes => search(mid+1,hi,yes)
-                | None => search(lo,mid-1,found)
-                };
-              };
-            /* One unlabeled item would invent an explicit _= field, or
-               turn a group of type arguments into a single argument. */
-            let least = switch (node) {
-              | Exp({term:Tuple(_),_}) | Pat({term:Tuple(_),_})
-              | Typ({term:Prod(_)|TypTuple(_),_}) => 1
-              | _ => 0
-            };
-            let found =
-              switch (trial(build(cap,numbered))) {
-              | Some(_) as yes => yes
-              | None => search(least,cap-1,None)
-              };
-            let selected=switch(found,node){
-            | (None, Exp({term:ListLit(_),_}))=>trial(build(0,false))
-            | _=>found
-            };
-            (even,selected);
-          };
+        let (even, parts) = group(room,node,offer);
         Option.iter(parts,~f=((seg,slots,fill))=>{
-          let by_id = List.fold(slots,~init=Id.Map.empty,~f=(m,s)=>Id.Map.set(m,~key=Any.rep_id(s.shown),~data=s));
-          let ordered = List.filter_map(Segment.ids(seg),~f=Id.Map.find(by_id));
           let visit = (budget,slot) => {
             let put_child = (budget,x)=>{
               let prev=slot.shown;
@@ -408,14 +440,7 @@ let shorten = (~render, available, root) => {
             };
             grow(budget,put_child,slot.original,credit);
           };
-          if(even) {
-            let pairs = List.chunks_of(ordered,~length=2);
-            let budgets=AbbrevBudget.split_evenly(~total=budget-used^,~parts=List.length(pairs));
-            List.iter2_exn(pairs,budgets,~f=(pair,extra)=>{
-              let until=used^ + extra;
-              List.iter(pair,~f=slot=>visit(until,slot));
-            });
-          } else {List.iter(ordered,~f=slot=>visit(budget,slot));};
+          in_order(budget,used,even,seg,slots,visit);
         });
       };
     };
