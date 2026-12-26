@@ -17,11 +17,6 @@ let sort_testable: testable(Sort.t) =
 let family_testable: testable(Form.family) =
   testable(Fmt.using(Form.show_family, Fmt.string), Form.equal_family);
 
-/* All sorts, including Drv sorts. (Sort.all omits Mod/Sig/MPat/Label.) */
-let all_sorts: list(Sort.t) =
-  [Sort.Any, Pat, Typ, TPat, Rul, Exp, Mod, Sig, MPat, Label]
-  @ List.map(~f=s => Sort.Drv(s), Language.DrvSort.all);
-
 let all_labels: list(FormLabel.t) =
   Form.forms |> List.map(~f=snd) |> List.map(~f=(f: Form.def) => f.label);
 
@@ -170,6 +165,13 @@ let check_family_uniqueness = (): unit =>
       },
     Form.all_of_family,
   );
+
+/* Says nothing of what is right: Alcotest logs each check, which took most of
+   the time of the tests of every label at every sort. */
+let check = (testable, name, expected, actual) =>
+  if (!Alcotest.equal(testable, expected, actual)) {
+    check(testable, name, expected, actual);
+  };
 
 /* classify_label is total and label-preserving; it picks the first
    remold candidate when one fits the sort (storing that sort), and
@@ -564,7 +566,7 @@ let tests = (
                       );
                     };
                   },
-                all_sorts,
+                Sort.all,
               );
             },
         Form.all_of_family,
@@ -726,7 +728,7 @@ let tests = (
                     },
                   );
                 },
-              all_sorts,
+              Sort.all,
             ),
         all_labels,
       )
@@ -768,7 +770,7 @@ let tests = (
                     );
                   };
                 },
-              all_sorts,
+              Sort.all,
             ),
         token_corpus,
       )
@@ -780,8 +782,7 @@ let tests = (
       () =>
       List.iter(
         ~f=
-          label =>
-            List.iter(~f=sort => check_remold(sort, label), all_sorts),
+          label => List.iter(~f=sort => check_remold(sort, label), Sort.all),
         all_labels @ corpus_labels,
       )
     ),
