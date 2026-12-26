@@ -69,6 +69,18 @@ let replace_opens =
               switch (ty.term) {
               | Unknown(Open(id, path)) =>
                 Option.value(f(id, path), ~default=ty)
+              /* An entry of a tuple that is a `?` stands in parentheses, which say
+                 that it has no label (TupleEntry.close_type_if). What is found
+                 for it needs none. */
+              | Parens({ term: Unknown(Open(id, path)), _ }) =>
+                switch (f(id, path)) {
+                | Some(found) when !Typ.is_unknown(found) => found
+                | Some(found) => {
+                    ...ty,
+                    term: Parens(found),
+                  }
+                | None => ty
+                }
               /* Any other form has them in its parts. */
               | _ => continue(Typ.map_names(~f=go, ty))
               },
