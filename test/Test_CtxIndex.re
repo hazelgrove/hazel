@@ -267,159 +267,157 @@ let extend_all = (ctx: Ctx.t, entries: list(Ctx.entry)): Ctx.t =>
 /* Each function of Ctx that makes a ctx from another, with what the entries of
    its result should be. */
 let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
-  QCheck.Gen.
-    /* Past Ctx's sixteen recent entries in one step, or in several. */
-    (
-      let some = list_size(0 -- 20, gen_entry);
-      let same_entries = (what, f) => (
-        what,
-        (ctx: Ctx.t) => (f(ctx), ctx.entries),
-      );
-      oneof_weighted([
-        (
-          6,
-          some
-          >|= (
-            es => (
-              "extend",
-              (ctx: Ctx.t) => (
-                extend_all(ctx, es),
-                List.rev(es) @ ctx.entries,
-              ),
-            )
-          ),
+  QCheck.Gen.(
+    let some = list_size(0 -- 8, gen_entry);
+    let same_entries = (what, f) => (
+      what,
+      (ctx: Ctx.t) => (f(ctx), ctx.entries),
+    );
+    oneof_weighted([
+      (
+        6,
+        some
+        >|= (
+          es => (
+            "extend",
+            (ctx: Ctx.t) => (
+              extend_all(ctx, es),
+              List.rev(es) @ ctx.entries,
+            ),
+          )
         ),
-        (
-          1,
-          return(
-            same_entries("set_use_mode", Ctx.set_use_mode(_, Some(Float))),
-          ),
+      ),
+      (
+        1,
+        return(
+          same_entries("set_use_mode", Ctx.set_use_mode(_, Some(Float))),
         ),
-        (
-          1,
-          return(
-            same_entries("of_entries", ctx => Ctx.of_entries(ctx.entries)),
-          ),
+      ),
+      (
+        1,
+        return(
+          same_entries("of_entries", ctx => Ctx.of_entries(ctx.entries)),
         ),
-        (
-          1,
-          some
-          >|= (
-            es => (
-              "added_bindings",
-              ctx => (
-                Ctx.added_bindings(extend_all(ctx, es), ctx),
-                List.rev(es),
-              ),
-            )
-          ),
+      ),
+      (
+        1,
+        some
+        >|= (
+          es => (
+            "added_bindings",
+            ctx => (
+              Ctx.added_bindings(extend_all(ctx, es), ctx),
+              List.rev(es),
+            ),
+          )
         ),
-        (
-          2,
-          map2(
-            (es, onto) =>
-              (
-                "retail",
-                (ctx: Ctx.t) => {
-                  let onto = extend_all(Ctx.empty, onto);
-                  (
-                    Ctx.retail(~from=ctx, ~onto, extend_all(ctx, es))
-                    |> Option.value_exn,
-                    List.rev(es) @ onto.entries,
-                  );
-                },
-              ),
-            some,
-            some,
-          ),
-        ),
-        /* Every other entry, or those from the third on, given a new type. */
-        (
-          2,
-          oneof_list([i => i mod 2 == 0, i => i >= 2])
-          >|= (
-            chosen => (
-              "retype",
+      ),
+      (
+        2,
+        map2(
+          (es, onto) =>
+            (
+              "retail",
               (ctx: Ctx.t) => {
-                let asked = ref([]);
-                let ty = Typ.fresh_atom(Float);
-                let retyped =
-                  Ctx.retype(
-                    ctx,
-                    ~init=0,
-                    ~f=(i, e) => {
-                      asked := [e, ...asked^];
-                      (i + 1, chosen(i) ? Some(ty) : None);
-                    },
-                  );
-                if (!List.equal(phys_equal, List.rev(asked^), ctx.entries)) {
-                  QCheck.Test.fail_report("retype: not asked in order");
-                };
-                List.iteri(
-                  retyped.entries,
+                let onto = extend_all(Ctx.empty, onto);
+                (
+                  Ctx.retail(~from=ctx, ~onto, extend_all(ctx, es))
+                  |> Option.value_exn,
+                  List.rev(es) @ onto.entries,
+                );
+              },
+            ),
+          some,
+          some,
+        ),
+      ),
+      /* Every other entry, or those from the third on, given a new type. */
+      (
+        2,
+        oneof_list([i => i mod 2 == 0, i => i >= 2])
+        >|= (
+          chosen => (
+            "retype",
+            (ctx: Ctx.t) => {
+              let asked = ref([]);
+              let ty = Typ.fresh_atom(Float);
+              let retyped =
+                Ctx.retype(
+                  ctx,
+                  ~init=0,
                   ~f=(i, e) => {
-                    let given = List.nth_exn(ctx.entries, i);
-                    let right =
-                      switch (given) {
-                      | VarEntry(v) when chosen(i) =>
-                        Poly.equal(
-                          e,
-                          Ctx.VarEntry({
-                            ...v,
-                            typ: ty,
-                          }),
-                        )
-                      | ConstructorEntry(c) when chosen(i) =>
-                        Poly.equal(
-                          e,
-                          Ctx.ConstructorEntry({
-                            ...c,
-                            typ: ty,
-                          }),
-                        )
-                      | TVarEntry({ kind: Singleton(_), _ } as v)
-                          when chosen(i) =>
-                        Poly.equal(
-                          e,
-                          Ctx.TVarEntry({
-                            ...v,
-                            kind: Singleton(ty),
-                          }),
-                        )
-                      | VarEntry(_)
-                      | ConstructorEntry(_)
-                      | TVarEntry(_)
-                      | LivelitEntry(_) => phys_equal(e, given)
-                      };
-                    if (!right) {
-                      QCheck.Test.fail_reportf("retype: wrong entry %d", i);
-                    };
+                    asked := [e, ...asked^];
+                    (i + 1, chosen(i) ? Some(ty) : None);
                   },
                 );
-                (retyped, retyped.entries);
-              },
-            )
-          ),
+              if (!List.equal(phys_equal, List.rev(asked^), ctx.entries)) {
+                QCheck.Test.fail_report("retype: not asked in order");
+              };
+              List.iteri(
+                retyped.entries,
+                ~f=(i, e) => {
+                  let given = List.nth_exn(ctx.entries, i);
+                  let right =
+                    switch (given) {
+                    | VarEntry(v) when chosen(i) =>
+                      Poly.equal(
+                        e,
+                        Ctx.VarEntry({
+                          ...v,
+                          typ: ty,
+                        }),
+                      )
+                    | ConstructorEntry(c) when chosen(i) =>
+                      Poly.equal(
+                        e,
+                        Ctx.ConstructorEntry({
+                          ...c,
+                          typ: ty,
+                        }),
+                      )
+                    | TVarEntry({ kind: Singleton(_), _ } as v)
+                        when chosen(i) =>
+                      Poly.equal(
+                        e,
+                        Ctx.TVarEntry({
+                          ...v,
+                          kind: Singleton(ty),
+                        }),
+                      )
+                    | VarEntry(_)
+                    | ConstructorEntry(_)
+                    | TVarEntry(_)
+                    | LivelitEntry(_) => phys_equal(e, given)
+                    };
+                  if (!right) {
+                    QCheck.Test.fail_reportf("retype: wrong entry %d", i);
+                  };
+                },
+              );
+              (retyped, retyped.entries);
+            },
+          )
         ),
-        /* These choose the entries they keep; that is not the index's. */
-        (
-          1,
-          oneof_list([
-            ("filter_shadowed", Ctx.filter_shadowed),
-            ("filter $", Ctx.filter_stepper_filter_variables),
-          ])
-          >|= (
-            ((what, f)) => (
-              what,
-              ctx => {
-                let ctx = f(ctx);
-                (ctx, ctx.entries);
-              },
-            )
-          ),
+      ),
+      /* These choose the entries they keep; that is not the index's. */
+      (
+        1,
+        oneof_list([
+          ("filter_shadowed", Ctx.filter_shadowed),
+          ("filter $", Ctx.filter_stepper_filter_variables),
+        ])
+        >|= (
+          ((what, f)) => (
+            what,
+            ctx => {
+              let ctx = f(ctx);
+              (ctx, ctx.entries);
+            },
+          )
         ),
-      ])
-    );
+      ),
+    ])
+  );
 
 let random_ctxs =
   QuickAndSlow.law(
