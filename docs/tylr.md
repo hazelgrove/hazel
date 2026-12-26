@@ -366,7 +366,7 @@ The completion of today adds delimiters. #2398 also adds what types require. Wit
 
 ### Where does the next line begin? #3208
 
-Type `(`, Enter, `1`, Enter. Today the caret returns to column 0, because the copy has a `)` after the `1`. In #3208 the line stays indented until you type `)`. This also changes meaning, by the rule on lines:
+Type `(`, Enter, `1`, Enter. Today the caret returns to column 0, and the `)` of the copy stands before it, after the `1`. In #3208 the line stays indented until you type `)`. This also changes meaning, by the rule on lines:
 
 |Keys|Layout|#3208|
 |---|---|---|
@@ -374,4 +374,83 @@ Type `(`, Enter, `1`, Enter. Today the caret returns to column 0, because the co
 |`let x =↵1↵`|the caret is at column 0|the caret stays indented; the line moves to column 0 at the `n` of `in`|
 
 So this draft is not only about looks. It answers a part of the question on indentation in section 6.
+
+## 6. Layout
+
+Indentation already has a meaning, but only in unfinished forms. It tells `CanonicalCompletion` where a missing delimiter goes. The function is `MemberLines.partition_segment` on layout and `CanonicalCompletion.partition_segment` on the row. A form that is not finished ends in one of these cases:
+
+* There is a blank line. An open `{` is excepted.
+* A line begins that is indented no deeper than the line on which the form began, and it does not continue the form. A line continues the form if it begins with a rule, an awaited delimiter or a token that needs an operand on its left.
+
+|Keys|Read as|
+|---|---|
+|`(1↵2`|`(1) ~ 2`|
+|`(1↵··2`|`(1 ~ 2)`|
+|`let x = 1↵+ 2`|the `+ 2` belongs to the definition|
+|`let a = 1↵let b = 2↵a + b`|`let a = 1 in let b = 2 in a + b`|
+|`let x = (1↵2`|`let x = (1) in 2`|
+|then `)`|`let x = (1 ~ 2) in ?`|
+
+The fourth row is already a notation with layout, without any `in`. The last two rows show its limit. The indentation proposes an end, and a later delimiter overrules it. A finished form does not look at indentation at all.
+
+Inside `{ }` there is a second rule. The members of a module need no `;` on layout. `Insert.member_head_sort` asks whether a `let` begins a line at the indentation of the members. If so, it is a member and otherwise an expression with `in`. This decision is made when the `let` is typed and stored in the tile. The row does not have it. There, the second `let` of `{let x = 1↵let y = 2}` waits for `in`.
+
+Four things in the present code are in the way of a notation in which indentation has a meaning.
+
+**Format changes the program.** `Format(Pretty)` treats line breaks as free:
+
+|Program|After Format(Pretty)|Reading before|Reading after|
+|---|---|---|---|
+|`(1↵2`|`( 1 ~ 2`|`(1) ~ 2`|`(1 ~ 2)`|
+|`let x = 1↵x`|`let x =1 ~ x`|`let x = 1 in x`|the same, by the operator hole|
+|`case x↵\| 1 => 2↵3`|`case↵x↵\| 1 => 2 ~ 3`|a `case`, then `3`|`case ? end`, then a second `case` on `x`|
+
+The other commands, `Format(Preferred)`, spacing and indentation, left these three as they were. Cmd-S runs one of those by default. No test compares the reading before and after `Format(Pretty)`. `format_law` compares the indentation of members.
+
+**The editor indents by itself.** Enter inserts spaces, and `LocalReformat` moves lines when a form is finished. Where indentation decides the reading, these are edits of the program. In `let x = (1↵2)`, the `)` moves the second line to column 2.
+
+**The place of a hole counts.** This is the case of `(1↵··2` from section 3.
+
+**An ended form is not marked.** A `(` that ended at a line is stored like one that you have not finished. The editor shows the chip `)` in both cases.
+
+## 7. Questions for you
+
+They are ordered so that an answer helps with the next.
+
+**1. Is a hole stored, or computed?** Program: `(1↵2`, Left, two spaces.
+
+* *Stored, as now:* `(1) ~ 2`. Typed straight, the same text is `(1 ~ 2)`. You keep ids and selection of holes as they are. Every rule about spaces has to say on which side of the hole a space is, and saved text needs signs.
+* *Computed, as in #2406:* one reading for one text. The hole in `1+` can no longer be selected alone, and there is no second position beside it. Everything in the table of section 4 must use the computed holes, and the ids must be the same in the zipper and in the copy.
+
+**2. Where is a hole shown when the caret is elsewhere, and does it follow the caret?** Program: `(  )`, Left twice.
+
+* *Fixed place, the caret points to it (#2406):* nothing moves when the caret does. Between the spaces, the hole is not always where you type.
+* *It follows the caret within the gap, and returns to one space after the left token:* the hole is where the next key goes. The place depends on the caret, so moving the caret changes the drawing, and only the part that is drawn may depend on it, not the reading. In `1+` there is no space to draw it in. Then it has no width, or the text moves.
+
+If the hole is another shape of the caret, the second choice needs a sign for holes away from the caret as well, since `f(, )` has two.
+
+**3. What does a probe on a hole belong to?** Program: `let x = `, probe, `1 + 2`.
+
+* *To the token that fills it, as now:* the probe shows `1`. With `(1 + 2)` it shows the sum. The id is handed over, so the hole must have an owner while you type and after you delete.
+* *To the place:* the probe shows the whole definition in both. The place needs a name that survives a change of the neighbors. #2406 uses the ids of the neighbors, and the probe stays behind on a hole that is not there any more.
+
+**4. May a later key change the form of an earlier token?** Program: `a|b`, Left three times, `case `.
+
+* *No, as now:* the bar stays a word, and the text differs in meaning from the same text typed straight. Ids and probes on the bar stay.
+* *Yes:* the bar becomes a rule. This is #2137, extended to the case without `end`. The way back, when `case` is deleted, has to be written, and a tile that a probe stands on can change its form.
+
+**5. How much may the copy guess from an unfinished word?** Program: `let x = f 2`.
+
+* *As now:* `let x = f in 2`. The body is seen at once, but a missing operator between `f` and `2` changes the whole program, and so does an `i` in `let x = 1 i 2`.
+* *Only from what is typed and from lines:* `let x = f ~ 2 in ?`. The reading changes less from key to key. A `let` on one line has no body until `in` is there. The `=` that is missing in `let x 1 in x` is then found by the sort or not at all.
+
+**6. May types add to the copy?** Program: `f(1` with `f : (Int, String) -> Int`.
+
+* *No, as now:* `f(1)` and a type error while you type.
+* *Yes, #2398:* `f(1, ?)`. The types are computed twice, and the display has to tell your arguments from added ones. This has to be combined with the reading by parts on layout.
+
+**7. Is a line break part of the program?** Program: `(1↵2`.
+
+* *Only a proposal, as now:* a later `)` can take back the end. `Format` must still not change the proposal, which `Format(Pretty)` does.
+* *Yes, for some forms:* `let x = 1↵x` is then finished and needs no chip. `Format` has to keep lines and indentation of those forms, automatic indentation has to be right in each case, and #3208 has to agree with it. Question 1 has to be answered first with "computed", or the hole has to be ignored when indentation is counted.
 
