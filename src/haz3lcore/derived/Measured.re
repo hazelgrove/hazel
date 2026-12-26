@@ -869,31 +869,9 @@ module Partition = {
     p_final: bool,
   };
 
-  /* a module body's chunks between its head and foot (in order), kept
-     while ItemSpans keeps its level: an edit redoes only the bodies it
-     changed */
-  type body = {
-    b_level: S.level,
-    b_edges: option((int, int)),
-    b_parts: list(part),
-    b_splits: list((Id.t, (Id.t, Id.t))),
-  };
-
-  /* The current and previous partition's bodies by brace id.
-     ProgramMemo bounds their lifetime along with the measurement. */
-  type memo = {
-    mutable last: IdTbl.t(body),
-    mutable this: IdTbl.t(body),
-  };
-  let mk_memo = (): memo => {
-    last: IdTbl.create(8),
-    this: IdTbl.create(8),
-  };
-
   /* the chunks so far: the open one's tokens (reversed) and anchor once
      known, the closed ones, and the split tiles with (head, foot) */
   type builder = {
-    memo,
     mutable open_: list(token),
     mutable name: option(Id.t),
     mutable parts: list(part),
@@ -914,18 +892,6 @@ module Partition = {
       Swept.replace(names, anchor, hf);
       hf;
     };
-
-  /* test hook: bodies partitioned, cumulative */
-  let bodies_built = ref(0);
-
-  let builder = (memo: memo): builder => {
-    memo,
-
-    open_: [],
-    name: None,
-    parts: [],
-    splits: [],
-  };
 
   let push = (b: builder, tok: token) => b.open_ = [tok, ...b.open_];
   /* A split tile contributes its delimiters alone. In particular a
@@ -1003,7 +969,7 @@ module Partition = {
     site: S.site,
     at: int,
     brace: Tile.t,
-    body,
+    members: S.level,
     first: int,
     last: int,
   };
@@ -1067,14 +1033,13 @@ module Partition = {
     regions(a, cuts(lv, a, z) @ [z], from(0));
   }
   /* how item [k] splits, if its children start lines of their own */
-  and split_of = (memo: memo, lv: S.level, k: int): option(split) =>
+  and split_of = (lv: S.level, k: int): option(split) =>
     switch (S.members(lv, k)) {
     | Some(members) =>
       switch (S.site_of(lv, k)) {
       | Some(site) =>
         switch (S.brace_of(lv.pieces, site)) {
         | Some((at, brace)) =>
-          let body = body_of(memo, brace.id, members);
           Option.map(
             ~f=
               ((first, last)) =>
@@ -1082,12 +1047,12 @@ module Partition = {
                   site,
                   at,
                   brace,
-                  body,
+                  members,
                   first,
                   last,
                 }),
-            body.b_edges,
-          );
+            edges(members),
+          )
         | None => None
         }
       | None => None
@@ -1099,39 +1064,12 @@ module Partition = {
       | _ => None
       }
     }
-  /* a module body's chunks, from the memo while its level is the same */
-  and body_of = (memo: memo, id: Id.t, ml: S.level): body => {
-    let body =
-      switch (IdTbl.find_opt(memo.last, id)) {
-      | Some(body) when phys_equal(body.b_level, ml) => body
-      | _ =>
-        incr(bodies_built);
-        let edges = edges(ml);
-        let sub = builder(memo);
-        Option.iter(
-          ~f=
-            ((first, last)) => {
-              level(sub, ml, first, last);
-              close(sub);
-            },
-          edges,
-        );
-        {
-          b_level: ml,
-          b_edges: edges,
-          b_parts: List.rev(sub.parts),
-          b_splits: sub.splits,
-        };
-      };
-    IdTbl.replace(memo.this, id, body);
-    body;
-  }
   /* pieces [r0, r1) of [lv], holding items [ks]: a lone item splits if
      it can */
   and region = (b: builder, lv: S.level, r0: int, r1: int, ks: list(int)) =>
     switch (ks) {
     | [k] =>
-      switch (split_of(b.memo, lv, k)) {
+      switch (split_of(lv, k)) {
       | Some(Module(lit)) => literal(b, lv, k, r0, r1, lit)
       | Some(Chain(cl)) =>
         /* the chain owns the trivia around it, which can start above
@@ -1179,11 +1117,11 @@ module Partition = {
       );
       b.splits = [(t.id, (head, foot)), ...b.splits];
     };
-    let members = lit.body.b_level.pieces;
+    let members = lit.members.pieces;
     push_range(b, members, 0, lit.first);
     close(b);
-    b.parts = List.rev_append(lit.body.b_parts, b.parts);
-    b.splits = List.rev_append(lit.body.b_splits, b.splits);
+    level(b, lit.members, lit.first, lit.last);
+    close(b);
     b.name = Some(foot);
     push_range(b, members, lit.last, Array.length(members));
     push_shard(b, lit.brace, 1);
@@ -1200,7 +1138,7 @@ module Partition = {
 
   /* the program's chunks in order, the last final; and its split tiles */
   let go =
-      (~root: Sort.t, ~memo: memo, seg: Segment.t)
+      (~root: Sort.t, seg: Segment.t)
       : (list(part), list((Id.t, (Id.t, Id.t)))) =>
     switch (seg) {
     | [] => (
@@ -1217,14 +1155,14 @@ module Partition = {
     | _ =>
       let top = S.top(~ends=Read, ~root, seg);
       Swept.next_pass(names);
-      let b = builder(memo);
+      let b = {
+        open_: [],
+        name: None,
+        parts: [],
+        splits: [],
+      };
       level(b, top, 0, Array.length(top.pieces));
       close(b);
-      /* keep the bodies this partition reached */
-      let reached = memo.this;
-      IdTbl.reset(memo.last);
-      memo.this = memo.last;
-      memo.last = reached;
       let parts =
         switch (b.parts) {
         | [last, ...parts] => [
@@ -1264,14 +1202,12 @@ module Incr = {
   type cache = {
     mutable gen: int,
     mutable prev: option((Id.Map.t(Id.t), IdTbl.t(entry))),
-    bodies: Partition.memo,
     /* the last split tiles and their map */
     mutable split: (list((Id.t, (Id.t, Id.t))), Id.Map.t((Id.t, Id.t))),
   };
   let mk_cache = (): cache => {
     gen: 0,
     prev: None,
-    bodies: Partition.mk_memo(),
     split: ([], Id.Map.empty),
   };
 
@@ -1321,7 +1257,7 @@ module Incr = {
         refractor_shape_map: Id.Map.t(int),
       )
       : t => {
-    let (parts, splits) = Partition.go(~root, ~memo=cache.bodies, seg);
+    let (parts, splits) = Partition.go(~root, seg);
     let (prev_map, prev_entries) =
       switch (cache.prev) {
       | Some((m, e)) => (m, e)
@@ -1462,7 +1398,7 @@ module Incr = {
 };
 
 /* A measurement survives small snippet churn as before. Only this
-   bounded table holds the working partition and chunk memo. A snapshot
+   bounded table holds the working chunk memo. A snapshot
    of the editor keeps its own measured rows, never that working state. */
 let program_cache_bound = ProgramMemo.small_bound;
 

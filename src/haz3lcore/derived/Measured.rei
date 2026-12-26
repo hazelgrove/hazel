@@ -91,10 +91,6 @@ let start_row_width: (measurement, t) => int;
 /* Internal comment newlines reset the column, unlike Point.add. Deferred
    projector rows belong at the first newline and are included in m.last. */
 let point_in_token: (measurement, string, int) => Point.t;
-module Partition: {
-  /* test hook: bodies partitioned, cumulative */
-  let bodies_built: ref(int);
-};
 /* incremental chunked measurement, memoized per chunk anchor: an edit
    re-measures only chunks whose tokens or shape slices changed */
 module Incr: {

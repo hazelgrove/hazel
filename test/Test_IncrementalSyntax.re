@@ -13,7 +13,6 @@ let single_edit = (~root: Sort.t, source, needle, repl, ()) => {
   let analyzed = MakeTerm.Incr.full_analyzed^;
   let measured = M.Incr.built^;
   let skeletons = MakeTerm.Incr.skels_kept^;
-  let bodies = M.Partition.bodies_built^;
   let previous = (seg, Id.Map.empty, Id.Map.empty);
   let after = check_program(~root, ~previous, "after", edited);
   check(int, "no fallback", fallback, MakeTerm.Incr.fell_back^);
@@ -28,12 +27,6 @@ let single_edit = (~root: Sort.t, source, needle, repl, ()) => {
     "unchanged level skeletons",
     Sort.equal(root, Exp) ? 2 : 1,
     MakeTerm.Incr.skels_kept^ - skeletons,
-  );
-  check(
-    int,
-    "only the edited module is partitioned again",
-    Sort.equal(root, Exp) ? 1 : 0,
-    M.Partition.bodies_built^ - bodies,
   );
   check(int, "one chunk measured", 1, M.Incr.built^ - measured);
   check(bool, "other chunks", true, List.length(after) > 2);
