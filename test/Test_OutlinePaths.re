@@ -180,6 +180,27 @@ let typed = () => {
   ignore(List.fold(keys, ~init=z, ~f=step(~others=List.tl_exn)));
 };
 
+/* Going to the next hole walks over whole modules, as a click does. */
+let next_hole = () => {
+  let source =
+    CorpusUtil.seg_of("let x =  in\nmodule M = {\n  let a = 2\n} in\n3");
+  let z =
+    Test_RoundtripFuzz.apply(
+      Zipper.unzip(source),
+      Move(Goal(Hole(Left))),
+    );
+  check(bool, "moved", false, List.is_empty(z.relatives.ancestors));
+  check(
+    bool,
+    "the module is the one we already read",
+    true,
+    Segment.ptr_eq(
+      List.tl_exn(source),
+      List.tl_exn(MakeTerm.semantic_source(z)),
+    ),
+  );
+};
+
 /* On every edit, compare both the rows (including their piece ids) and
    the path index with independent cold builds. Check disappearing ids too. */
 let edits = [|
@@ -335,6 +356,7 @@ let tests = (
       locality,
     ),
     test_case("typing a digit leaves other items alone", `Quick, typed),
+    test_case("going to a hole keeps the modules passed", `Quick, next_hole),
   ]
   @ kept
   @ [test_case("unfinished member", `Quick, unfinished)],
