@@ -61,13 +61,10 @@ and deduction('code) = {
   rule: option(Language.RuleImage.t),
 };
 
-let map_jdmt = f =>
-  Abbr.map_just(d =>
-    {
-      ...d,
-      jdmt: f(d.jdmt),
-    }
-  );
+let map_jdmt = (f, d) => {
+  ...d,
+  jdmt: f(d.jdmt),
+};
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type pos =
@@ -288,9 +285,14 @@ let map = (p: p('a), f: 'a => 'b): p('b) => {
     prelude: p.prelude |> f,
     setup: p.setup |> f,
     rule_set: p.rule_set,
-    trees: p.trees |> List.map(~f=Tree.map(map_jdmt(f))),
+    trees: p.trees |> List.map(~f=Tree.map(Abbr.map_just(map_jdmt(f)))),
   };
 };
+
+let map_deductions = (trees: abbr_trees('a), f: (pos, 'a) => 'b) =>
+  List.mapi(trees, ~f=i =>
+    Tree.mapi(pos => Abbr.map_just(f(Trees(i, pos))))
+  );
 
 let mapi = (p: p('a), f: (pos, 'a) => 'b): p('b) => {
   {
@@ -302,9 +304,7 @@ let mapi = (p: p('a), f: (pos, 'a) => 'b): p('b) => {
     prelude: p.prelude |> f(Prelude),
     setup: p.setup |> f(Setup),
     rule_set: p.rule_set,
-    trees:
-      p.trees
-      |> List.mapi(~f=i => Tree.mapi(pos => map_jdmt(f(Trees(i, pos))))),
+    trees: map_deductions(p.trees, pos => map_jdmt(f(pos))),
   };
 };
 
@@ -339,7 +339,10 @@ let put_main_editor = (~selection: pos, eds: p('a), editor: 'a): p('a) =>
   | Trees(i, pos) =>
     let trees =
       eds.trees
-      |> ListUtil.map_nth(i, Tree.map_nth(map_jdmt(_ => editor), _, pos));
+      |> ListUtil.map_nth(
+           i,
+           Tree.map_nth(Abbr.map_just(map_jdmt(_ => editor)), _, pos),
+         );
     {
       ...eds,
       trees,
@@ -370,18 +373,8 @@ let editors = (eds: p('a)) =>
     |> List.map(~f=d => d.jdmt)
   );
 
-let editor_positions = eds =>
-  [Prelude, Setup]
-  @ (
-    eds.trees
-    |> List.mapi(~f=i => Tree.mapi(pos => map_jdmt(_ => Trees(i, pos))))
-    |> List.concat_map(~f=Tree.flatten)
-    |> List.filter_map(~f=Abbr.get_just_opt)
-    |> List.map(~f=d => d.jdmt)
-  );
-
 let positioned_editors = state =>
-  List.zip_exn(editor_positions(state), editors(state));
+  mapi(state, (pos, editor) => (pos, editor)) |> editors;
 
 let transition: transitionary_spec => spec =
   mapi(_, pos => zipper_of_code(_, ~root=root_of_pos(pos)));
@@ -594,3 +587,130 @@ type persistent_state = p(PersistentZipper.t);
  * example modules. Same shape as the save-state above, so reuse it. */
 let of_persistent: persistent_state => spec =
   mapi(_, pos => PersistentZipper.unpersist(_, ~root=root_of_pos(pos)));
+
+let is_editable =
+    (~instructor_mode, ~scratch_mode=false, ~trees: list('a), pos: pos): bool =>
+  /* In the unified scratch/derivation mode, all positions are freely
+     editable (there is no instructor/student distinction, and no goal
+     conclusion that should be locked). */
+  if (scratch_mode) {
+    true;
+  } else {
+    switch (pos) {
+    | Prelude => instructor_mode
+    | Setup => true
+    | Trees(i, Value) when i + 1 == List.length(trees) => instructor_mode
+    | Trees(_) => true
+    };
+  };
+
+/* What is saved of an exercise. What only an instructor can edit is there only
+   if it differs from the exercise's own (PersistentZipper.if_changed): the
+   title and so on, the prelude, and the goal, which is the judgement at the
+   root of the last tree. */
+module Saved = {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type deduction = {
+    [@sexp.option]
+    jdmt: option(PersistentZipper.t),
+    rule: option(Language.RuleImage.t),
+  };
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type t = {
+    [@sexp.option]
+    title: option(string),
+    [@sexp.option]
+    module_name: option(string),
+    [@sexp.option]
+    prompt: option(string),
+    [@sexp.option]
+    prelude: option(PersistentZipper.t),
+    setup: PersistentZipper.t,
+    trees: abbr_trees(deduction),
+  };
+};
+
+/* The exercise's own cell at `pos`. Its goal is in its last tree, whatever
+   trees a student has added before that. */
+let own_cell = (spec: spec, pos: pos): Zipper.t =>
+  main_editor_of_state(
+    ~selection=
+      switch (pos) {
+      | Trees(_, path) => Trees(List.length(spec.trees) - 1, path)
+      | Prelude
+      | Setup => pos
+      },
+    spec,
+  );
+
+let persist = (eds: eds, ~spec: spec): Saved.t => {
+  let changed = (part: p('a) => string, original) =>
+    PersistentZipper.if_changed(~equal=String.equal, ~original, part(eds));
+  let cell = (pos, editor: Editor.t) => {
+    let zipper = editor.state.zipper;
+    is_editable(~instructor_mode=false, ~trees=eds.trees, pos)
+      ? Some(PersistentZipper.persist(zipper))
+      : PersistentZipper.persist_changed(
+          ~original=own_cell(spec, pos),
+          zipper,
+        );
+  };
+  {
+    title: changed(eds => eds.title, spec.title),
+    module_name: changed(eds => eds.module_name, spec.module_name),
+    prompt: changed(eds => eds.prompt, spec.prompt),
+    prelude: cell(Prelude, eds.prelude),
+    setup: PersistentZipper.persist(eds.setup.state.zipper),
+    trees:
+      map_deductions(eds.trees, (pos, { jdmt, rule }: deduction(Editor.t)) =>
+        Saved.{
+          jdmt: cell(pos, jdmt),
+          rule,
+        }
+      ),
+  };
+};
+
+/* What a student's export holds of saved work: what a student can edit. All
+   else is as the exercise has it. */
+let students_part = (saved: Saved.t): Saved.t => {
+  title: None,
+  module_name: None,
+  prompt: None,
+  prelude: None,
+  setup: saved.setup,
+  trees:
+    map_deductions(saved.trees, (pos, deduction: Saved.deduction) =>
+      is_editable(~instructor_mode=false, ~trees=saved.trees, pos)
+        ? deduction
+        : {
+          ...deduction,
+          jdmt: None,
+        }
+    ),
+};
+
+let unpersist = (saved: Saved.t, ~spec: spec): spec => {
+  let or_own = (saved, own) => Option.value(saved, ~default=own);
+  let cell = (pos, saved) =>
+    switch (saved) {
+    | Some(saved) =>
+      PersistentZipper.unpersist(saved, ~root=root_of_pos(pos))
+    | None => own_cell(spec, pos)
+    };
+  {
+    ...spec,
+    title: or_own(saved.title, spec.title),
+    module_name: or_own(saved.module_name, spec.module_name),
+    prompt: or_own(saved.prompt, spec.prompt),
+    prelude: cell(Prelude, saved.prelude),
+    setup: cell(Setup, Some(saved.setup)),
+    trees:
+      map_deductions(saved.trees, (pos, { jdmt, rule }: Saved.deduction) =>
+        {
+          jdmt: cell(pos, jdmt),
+          rule,
+        }
+      ),
+  };
+};

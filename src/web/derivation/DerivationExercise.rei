@@ -64,6 +64,7 @@ type hint = string;
 type spec = p(Haz3lcore.Zipper.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type transitionary_spec = p(string);
+let transition: transitionary_spec => spec;
 let farthest_pos: (pos, p('a)) => pos;
 let map: (p('a), 'a => 'b) => p('b);
 let mapi: (p('a), (pos, 'a) => 'b) => p('b);
@@ -108,3 +109,37 @@ let blank_spec: (~title: string, ~module_name: string) => spec;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_state = p(Haz3lcore.PersistentZipper.t);
 let of_persistent: persistent_state => spec;
+
+let is_editable:
+  (~instructor_mode: bool, ~scratch_mode: bool=?, ~trees: list('a), pos) =>
+  bool;
+
+/* What is saved of an exercise. What only an instructor can edit is there only
+   if it differs from the exercise's own (PersistentZipper.if_changed): the
+   title and so on, the prelude, and the goal, which is the judgement at the
+   root of the last tree. */
+module Saved: {
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type deduction = {
+    [@sexp.option]
+    jdmt: option(Haz3lcore.PersistentZipper.t),
+    rule: option(Language.RuleImage.t),
+  };
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type t = {
+    [@sexp.option]
+    title: option(string),
+    [@sexp.option]
+    module_name: option(string),
+    [@sexp.option]
+    prompt: option(string),
+    [@sexp.option]
+    prelude: option(Haz3lcore.PersistentZipper.t),
+    setup: Haz3lcore.PersistentZipper.t,
+    trees: abbr_trees(deduction),
+  };
+};
+let persist: (eds, ~spec: spec) => Saved.t;
+/* What a student's export holds: nothing only an instructor can edit. */
+let students_part: Saved.t => Saved.t;
+let unpersist: (Saved.t, ~spec: spec) => spec;

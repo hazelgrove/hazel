@@ -275,14 +275,17 @@ let undo_of_instructor_toggle =
     check(bool, "saved after undoing the toggle", true, stored());
   });
 
+let spec_of = kind =>
+  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind));
+
 let stored_exercise = kind =>
-  List.nth_exn(ExerciseSettings.exercises, index_of_kind(kind))
+  spec_of(kind)
   |> ExercisesMode.Model.id_of_spec
   |> (id => Store.key_to_string(Exercise(id)))
   |> HazelDB.kv_get
   |> Option.value(~default="");
 
-/* An edit to each part of an exercise that only an instructor can edit. */
+/* Instructor edits whose marker is visible in an export. */
 let instructor_edits = () => {
   let in_code = (pos): list(Page.Update.t) => [
     MakeActive(Exercises(Code(Cell(pos, MainEditor)))),
@@ -293,9 +296,7 @@ let instructor_edits = () => {
     paste,
   ];
   let goal =
-    switch (
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Derivation))
-    ) {
+    switch (spec_of(`Derivation)) {
     | Derivation(spec) =>
       DerivationExercise.Trees(List.length(spec.trees) - 1, Value)
     | Code(_)
@@ -314,8 +315,12 @@ let instructor_edits = () => {
     ("mutant", `Code, in_code(HiddenBugs(0))),
     ("title", `Code, code(UpdateTitle(mark))),
     ("prompt", `Code, code(UpdatePrompt(mark))),
+    ("module name", `Code, code(UpdateModuleName(mark))),
+    ("mutant's hint", `Code, code(UpdateMutTestRep(1, [mark]))),
+    ("hidden tests' hint", `Code, code(UpdateImplGrdRep(1, [mark]))),
     ("derivation's prelude", `Derivation, in_derivation(Prelude)),
     ("derivation's goal", `Derivation, in_derivation(goal)),
+    ("derivation's title", `Derivation, derivation(UpdateTitle(mark))),
     ("derivation's prompt", `Derivation, derivation(UpdatePrompt(mark))),
   ];
 };
@@ -352,30 +357,185 @@ let instructor_edits_survive_student_mode =
     )
   );
 
-/* Cells left as the exercise has them are left to the exercise. */
-let untouched_instructor_cells_are_not_stored =
+/* The entry of an exercise that was opened and left, and after `edit`. */
+let entry_after = (~edit=[], kind): ExercisesMode.Model.persistent_exercise => {
+  HazelDB.kv_clear();
+  let i = index_of_kind(kind);
+  let _: History.Model.t =
+    run_all(
+      open_in(Exercises) |> instructor_mode(true),
+      [exercise(i)] @ edit @ [exercise_after(i)],
+    );
+  ExercisesMode.Store.load_exercise(
+    ~settings=Language.CoreSettings.on,
+    ExercisesMode.Model.id_of_spec(spec_of(kind)),
+    spec_of(kind),
+    ~instructor_mode=true,
+  );
+};
+
+let entry =
+  testable(
+    ExercisesMode.Model.pp_persistent_exercise,
+    Poly.equal:
+                (
+                  ExercisesMode.Model.persistent_exercise,
+                  ExercisesMode.Model.persistent_exercise
+                ) =>
+                bool,
+  );
+
+/* What only an instructor can edit is in the entry only if it was edited. */
+let entries_hold_only_changes =
   with_clean_store(() => {
-    let spec =
-      List.nth_exn(ExerciseSettings.exercises, index_of_kind(`Code));
+    let students = (e: ExercisesMode.Model.persistent_exercise) =>
+      switch (e) {
+      | PCode(e) => ExercisesMode.Model.PCode(CodeExercise.students_part(e))
+      | PDerivation(e) => PDerivation(DerivationExercise.students_part(e))
+      | PTheorem(_) => e
+      };
+    let untouched = entry_after(`Code);
+    check(entry, "opened and left", students(untouched), untouched);
     switch (
-      ExercisesMode.Model.exercise_of_spec(
-        ~settings=Language.CoreSettings.on,
-        ~instructor_mode=true,
-        spec,
+      entry_after(
+        `Code,
+        ~edit=[
+          Editors(Exercises(Exercise(Instructor(UpdatePrompt(mark))))),
+        ],
       )
-      |> ExercisesMode.Model.persist_exercise
     ) {
-    | PCode({ editors, _ }) =>
+    | PCode(e) as edited =>
+      check(option(string), "the prompt", Some(mark), e.prompt);
       check(
-        bool,
-        "only the cells a student can edit",
-        true,
-        List.for_all(editors, ~f=((pos, _)) =>
-          CodeExercise.is_editable(pos, ~instructor_mode=false)
-        ),
-      )
+        entry,
+        "and just that",
+        students(edited),
+        PCode({
+          ...e,
+          prompt: None,
+        }),
+      );
     | PDerivation(_)
     | PTheorem(_) => fail("not a code exercise")
+    };
+    let untouched = entry_after(`Derivation);
+    check(entry, "a derivation", students(untouched), untouched);
+  });
+
+/* The student answers, then the course staff correct every instructor field.
+   Give the whole corrected records so adding a field requires a case here.
+   Compare the cells by text, independent of cursors and node ids. */
+let corrections_are_seen =
+  with_clean_store(() => {
+    let replace = (cell, text): list(Page.Update.t) => [
+      cell,
+      Globals(ActiveEditor(Select(All))),
+      Globals(ActiveEditor(Paste(text))),
+    ];
+    let reload = (kind, edit, corrected) =>
+      entry_after(kind, ~edit)
+      |> ExercisesMode.Model.unpersist_exercise(
+           ~settings=Language.CoreSettings.on,
+           ~instructor_mode=false,
+           corrected,
+         );
+    let text = (e: Haz3lcore.Editor.t) =>
+      Haz3lcore.PersistentZipper.to_string(e.state.zipper);
+    let code: CodeExercise.transitionary_spec = {
+      id: Exercise.id_of(spec_of(`Code)),
+      title: "New title",
+      module_name: "NewModule",
+      prompt: "New prompt",
+      point_distribution: {
+        test_validation: 3,
+        mutation_testing: 4,
+        impl_grading: 5,
+      },
+      prelude: "1",
+      correct_impl: "2",
+      your_tests: {
+        tests: "3",
+        required: 7,
+        provided: 1,
+      },
+      your_impl: "4",
+      hidden_bugs: [
+        {
+          impl: "5",
+          hint: "New mutant hint",
+        },
+      ],
+      hidden_tests: {
+        tests: "6",
+        hints: ["New hidden test hint"],
+      },
+      syntax_tests: [("New syntax hint", IsTailRecursive("f"))],
+    };
+    let exp = DerivationExercise.zipper_of_code(~root=Exp);
+    let tests: Page.Update.t =
+      MakeActive(Exercises(Code(Cell(YourTestsValidation, MainEditor))));
+    switch (
+      reload(
+        `Code,
+        replace(tests, "myTests") @ replace(answer(`Code), "myCode"),
+        Code(CodeExercise.map(code, exp, exp)),
+      )
+    ) {
+    | Code(e) =>
+      check(
+        testable(CodeExercise.pp_transitionary_spec, Poly.equal),
+        "corrected code exercise with the student's tests and implementation",
+        {
+          ...code,
+          your_tests: {
+            ...code.your_tests,
+            tests: "myTests",
+          },
+          your_impl: "myCode",
+        },
+        CodeExercise.map(e.editors, text, text),
+      )
+    | Derivation(_)
+    | Theorem(_) => fail("not a code exercise")
+    };
+    let derivation: DerivationExercise.transitionary_spec = {
+      id: Exercise.id_of(spec_of(`Derivation)),
+      title: "New derivation",
+      module_name: "NewDerivation",
+      prompt: "New derivation prompt",
+      max_points: 12,
+      prelude: "7",
+      setup: "8",
+      rule_set: AL,
+      trees: [
+        Node(
+          Just({
+            jdmt: "9",
+            rule: None,
+          }),
+          [],
+        ),
+      ],
+    };
+    switch (
+      reload(
+        `Derivation,
+        replace(answer(`Derivation), "mySetup"),
+        Derivation(DerivationExercise.transition(derivation)),
+      )
+    ) {
+    | Derivation(e) =>
+      check(
+        testable(DerivationExercise.pp_transitionary_spec, Poly.equal),
+        "corrected derivation with the student's setup",
+        {
+          ...derivation,
+          setup: "mySetup",
+        },
+        DerivationExercise.map(e.editors, text),
+      )
+    | Code(_)
+    | Theorem(_) => fail("not a derivation exercise")
     };
   });
 
@@ -1316,9 +1476,10 @@ let tests = (
       instructor_edits_survive_student_mode,
     ),
     quick(
-      "untouched instructor cells are not stored",
-      untouched_instructor_cells_are_not_stored,
+      "an entry holds only an instructor's changes",
+      entries_hold_only_changes,
     ),
+    quick("corrections of an exercise are seen", corrections_are_seen),
     quick(
       "Import All ends the undo history",
       import_all_ends_the_undo_history,

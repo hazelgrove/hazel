@@ -5,7 +5,10 @@ type t = {
 };
 let to_string: Zipper.t => string;
 let persist: Zipper.t => t;
-/* `None` if the text is still that of `original`. */
+/* `None` if it is still `original`. */
+let if_changed: (~equal: ('a, 'a) => bool, ~original: 'a, 'a) => option('a);
+let same_text: (Zipper.t, Zipper.t) => bool;
+/* `if_changed` by `same_text`, persisted. */
 let persist_changed: (~original: Zipper.t, Zipper.t) => option(t);
 let of_text: string => t;
 let of_slide_text: string => t;

@@ -60,17 +60,27 @@ let map: (p('a), 'a => 'b, 'a => 'b) => p('b);
 type eds = p(Haz3lcore.Editor.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type state = {eds};
+/* What is saved of an exercise. What only an instructor can edit is there only
+   if it differs from the exercise's own (PersistentZipper.if_changed). */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type persistent_state = {
   editors: list((pos, Haz3lcore.PersistentZipper.t)),
-  title: string,
-  hidden_bugs: list(wrong_impl(Haz3lcore.PersistentZipper.t)),
-  prompt: string,
-  point_distribution,
-  required: int,
-  module_name: string,
-  syntax_tests: list(syntax_test),
-  hidden_test_hints: list(string),
+  [@sexp.option]
+  title: option(string),
+  [@sexp.option]
+  hidden_bugs: option(list(wrong_impl(Haz3lcore.PersistentZipper.t))),
+  [@sexp.option]
+  prompt: option(string),
+  [@sexp.option]
+  point_distribution: option(point_distribution),
+  [@sexp.option]
+  required: option(int),
+  [@sexp.option]
+  module_name: option(string),
+  [@sexp.option]
+  syntax_tests: option(list(syntax_test)),
+  [@sexp.option]
+  hidden_test_hints: option(list(string)),
 };
 let main_editor_of_state: (~selection: pos, p('a)) => 'a;
 let put_main_editor: (~selection: pos, p('a), 'a) => p('a);
@@ -135,5 +145,5 @@ let blank_spec:
   spec;
 let persist: (state, ~spec: spec) => persistent_state;
 /* What a student's export holds: nothing only an instructor can edit. */
-let students_part: (persistent_state, ~spec: spec) => persistent_state;
+let students_part: persistent_state => persistent_state;
 let unpersist: (persistent_state, ~spec: spec) => state;
