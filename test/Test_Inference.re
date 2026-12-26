@@ -1432,9 +1432,57 @@ let shared_arguments = () => {
   };
 };
 
+/* The body of Q does not mention u. Compare the inferred applications
+   themselves, since equality up to aliases cannot tell the arguments apart. */
+let named_arguments = rs => {
+  open QCheck.Gen;
+  let ty = oneof_list(["Int", "Bool", "String", "[Int]"], rs);
+  let prefix =
+    "type Q(u) = + Q(Int) in let add : (Q(u), Q(u)) -> Q(u) = fun (x,y) -> x in let a : Q("
+    ++ ty
+    ++ ") = Q(1) in ";
+  let (binding, arg) =
+    oneof_list(
+      [
+        ("", "a,a"),
+        ("let p = (a,a) in ", "p"),
+        ("", "if true then a else a,a"),
+        ("type Alias = Q(" ++ ty ++ ") in let b : Alias = a in ", "b,b"),
+      ],
+      rs,
+    );
+  let (formal, actual) = bool(rs) ? ("u", ty) : ("[u]", "[" ++ ty ++ "]");
+  Written.same(
+    oneof_list(
+      [
+        prefix ++ binding ++ "add@<" ++ ty ++ ">(" ++ arg ++ ")",
+        "type Q(u) = + Q(Int) in let useq : [Q("
+        ++ formal
+        ++ ")] -> Int = fun _ -> 1 in let a : Q("
+        ++ actual
+        ++ ") = Q(1) in useq@<"
+        ++ ty
+        ++ ">([a])",
+        /* The body of Q allows the first argument at Q(Bool). */
+        "type Q(u) = + Q(Int) in let second : (Q(u), u) -> u = fun (_,x) -> x in let a : Q("
+        ++ ty
+        ++ ") = Q(1) in second@<Bool>(a,true)",
+      ],
+      rs,
+    ),
+  );
+};
+
 let tests = (
   "Inference",
   List.concat([
+    QuickAndSlow.law(
+      ~quick=3,
+      ~count=30,
+      "an argument named by a phantom parameter can be written",
+      QCheck.make(named_arguments, ~print=(p: Written.src) => p.implicit),
+      tuples_as_written(~well_typed=true),
+    ),
     [
       test_case(
         "an open argument differs from a given ?",
