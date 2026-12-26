@@ -79,7 +79,7 @@ let mk:
     })
   ) =>
   t;
-/* A key listener without tabindex, for an element that catches bubbled
-   key events but should not itself take focus. */
+/* Listens for key presses and releases. Adds no tabindex: an element that
+   should take focus sets its own. */
 let listener:
   (~f: t => Virtual_dom.Vdom.Effect.t(unit)) => Virtual_dom.Vdom.Attr.t;
