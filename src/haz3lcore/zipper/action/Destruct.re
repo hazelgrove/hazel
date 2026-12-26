@@ -329,8 +329,15 @@ let go_local =
 };
 
 let go = (destruct: Action.destruct, z: t, ~root): option(t) =>
-  switch (destruct) {
-  | Local(d, chunk) => go_local(d, chunk, z, ~root)
-  | Line(Left) => delete_to_line_start(z, ~root)
-  | Line(Right) => None /* Not yet implemented */
-  };
+  /* Only a hole made by this deletion may inherit the deleted id.
+     Otherwise undo can restore the tile and the next insert can give
+     its id to a second piece. Also clear on failure or exception. */
+  Fun.protect(
+    ~finally=() => Grout.cache_id(None),
+    () =>
+      switch (destruct) {
+      | Local(d, chunk) => go_local(d, chunk, z, ~root)
+      | Line(Left) => delete_to_line_start(z, ~root)
+      | Line(Right) => None /* Not yet implemented */
+      },
+  );

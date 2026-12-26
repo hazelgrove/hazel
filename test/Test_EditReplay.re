@@ -1,3 +1,4 @@
+open Alcotest;
 open Haz3lcore;
 open Test_RoundtripFuzz;
 
@@ -60,4 +61,96 @@ let law =
     },
   );
 
-let tests = ("Edit replay", law);
+let replay = (before, after) => {
+  let edit = EditIdentity.between(~before, ~after);
+  let other = copy(before);
+  let received = EditIdentity.apply(copy(edit), other);
+  check(bool, "every piece and id", true, Poly.equal(received, after));
+  (other, received);
+};
+
+let act = Test_Editing.act_exn(~root=Exp, ~statics=CachedStatics.empty);
+
+let in_module = () => {
+  let z =
+    Test_Editing.caret_at(
+      ~root=Exp,
+      "module M = {let a = 1¦; let b = 2} in M.b",
+    );
+  let before = MakeTerm.semantic_source(z);
+  let after = MakeTerm.semantic_source(act(z, Insert("0")));
+  let (other, received) = replay(before, after);
+  check(
+    string,
+    "edited the first member",
+    "module M = {let a = 10; let b = 2} in M.b",
+    Printer.of_segment(received),
+  );
+  let two = s => List.hd_exn(Test_Editing.find_tiles_by_label(["2"], s));
+  check(
+    bool,
+    "the second member is still the receiver's",
+    true,
+    phys_equal(two(other), two(received)),
+  );
+};
+
+let paste = () => {
+  let saved = Parser.segment_cache^;
+  Fun.protect(
+    ~finally=() => Parser.segment_cache := saved,
+    () => {
+      let text = "a + (b)";
+      let source = CorpusUtil.seg_of(text);
+      Parser.set_segment_cache(Some(source), text);
+      let paste = seg =>
+        act(act(Zipper.unzip(seg), Select(All)), Paste(text))
+        |> MakeTerm.semantic_source;
+      let once = paste(source);
+      let twice = paste(once);
+      Parser.segment_cache := None;
+      let (_, first) = replay(source, once);
+      let (_, next) = replay(first, twice);
+      let ids = List.concat_map([source, first, next], ~f=Segment.ids);
+      check(
+        bool,
+        "fresh ids on each paste",
+        false,
+        List.contains_dup(ids, ~compare=Id.compare),
+      );
+    },
+  );
+};
+
+let rename = () => {
+  let z = CorpusUtil.typed_zipper("let x = 1 in x + x");
+  let before = MakeTerm.semantic_source(z);
+  let after =
+    act(z, Structural(Update(Pattern, "x", "y")))
+    |> MakeTerm.semantic_source;
+  let (_, received) = replay(before, after);
+  check(
+    string,
+    "both uses followed",
+    "let y = 1 in y + y",
+    Printer.of_segment(received),
+  );
+};
+
+let tests = (
+  "Edit replay",
+  law
+  @ [
+    test_case(
+      "one key in a module keeps its other members",
+      `Quick,
+      in_module,
+    ),
+    test_case(
+      "cached paste over identical text, replayed cold",
+      `Quick,
+      paste,
+    ),
+    test_case("a rename can be applied without statics", `Quick, rename),
+  ],
+);
