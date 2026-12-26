@@ -1,7 +1,8 @@
 /* A command gets Current for the requested revision or Pending until it is checked.
    Current with no value means the checked program has no information there.
    Only display queries can reuse earlier evidence for layout, provisional
-   suggestions and decoration in definitions untouched since that check. */
+   suggestions and marks. Unchanged pieces keep their marks. A changed
+   mark can stay briefly until its answer or the display deadline. */
 type t;
 let of_cache: CachedStatics.t => t;
 /* For standalone, synchronous analyses without a page or problem lists (tools and tests). */

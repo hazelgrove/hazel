@@ -1119,6 +1119,8 @@ let prefix_pruning_tests = (
           "let mm : (double=Int -> Int) = (double=fun n -> n * 2) in let x : Int = mm¦",
           math,
           "let list = 1 in let y : [Int] = li¦",
+          "let f : Int -> Int = fu¦",
+          "let t : Bool = tr¦",
           "let zero = 0 in let zero = true in ze¦",
           "let adder(x) = x + 1 in let y : Int = ad¦",
           "let mm : (count=Int) = (count=0) in let b : Bool = mm¦",

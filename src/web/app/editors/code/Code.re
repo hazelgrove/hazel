@@ -405,14 +405,30 @@ module ChunkViews = {
     let token = ref(ref());
     data => {
       if (!same(last^, data)) {
-        last := data;
         token := ref();
       };
+      last := data;
       token^;
     };
   };
   let revision = stamp(~same=PageStatics.same, PageStatics.empty);
-  let parsed = stamp(~same=phys_equal, TermData.empty);
+  /* Editing a token can change its term without changing any sort.
+     Compare the persistent maps once, skipping shared subtrees, instead
+     of searching the new map for every delimiter in every chunk. If a
+     sort changed, the per-chunk reads still decide which nodes to draw. */
+  let parsed =
+    stamp(
+      ~same=
+        (a, b) =>
+          phys_equal(a, b)
+          || Id.Map.equal(
+               (x: TermData.data, y: TermData.data) =>
+                 Sort.equal(x.sort, y.sort),
+               a,
+               b,
+             ),
+      TermData.empty,
+    );
 };
 
 /* Resolve buffered ids through Measured instead of walking the program a
