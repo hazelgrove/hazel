@@ -145,4 +145,48 @@ let law =
     },
   );
 
-let tests = ("Editing.Selections", law);
+/* Random edits can change a projector and toggle a probe, but seldom
+   do both on the same term. The probe must stay on the visible piece. */
+let probe_follows_projector = () => {
+  let step = (z, action) => {
+    let z = Test_Editing.perform(z, [Select(All), action]);
+    switch (Zipper.zip(z), z.refractors.manuals) {
+    | ([piece], [(id, _)]) =>
+      Alcotest.check(
+        Alcotest.bool,
+        Action.show(action),
+        true,
+        Id.equal(id, Piece.id(piece)),
+      )
+    | _ =>
+      Alcotest.fail(
+        "expected one piece with one probe after " ++ Action.show(action),
+      )
+    };
+    z;
+  };
+  let start = AtOnce.zipper({|"a"|});
+  let projected =
+    List.fold_left(
+      [
+        Action.Probe(ToggleManual),
+        Project(SetIndicated(Specific(TextArea))),
+        Project(SetIndicated(Specific(Fold))),
+      ],
+      ~init=start,
+      ~f=step,
+    );
+  ignore(step(projected, Project(RemoveIndicated)));
+};
+
+let tests = (
+  "Editing.Selections",
+  [
+    Alcotest.test_case(
+      "a probe follows a selected term into, between and out of projectors",
+      `Quick,
+      probe_follows_projector,
+    ),
+    ...law,
+  ],
+);
