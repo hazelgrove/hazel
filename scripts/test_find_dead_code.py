@@ -178,7 +178,7 @@ class Marks(unittest.TestCase):
         analyzer._contracted = set()
         rows, _ = analyzer.run()
         marks = [(path, 2, name, mark)] if mark else []
-        return dead.apply_marks(rows, marks) + dead.unmarked(rows, set())
+        return dead.apply_marks(rows, marks) + dead.unmarked(rows)
 
     def test_the_mark_must_follow_the_callers(self):
         for mark, test, live, valid in [
@@ -220,7 +220,7 @@ class Marks(unittest.TestCase):
     def test_one_mark_cannot_cover_another_binding(self):
         marks = [("src/A.re", 1, "x", "keep")]
         rows = [dict(file="src/A.re", line=3, name="x", qual="M.x", kind="DEAD", sup=[])]
-        errors = dead.apply_marks(rows, marks) + dead.unmarked(rows, set())
+        errors = dead.apply_marks(rows, marks) + dead.unmarked(rows)
         self.assertEqual(len(errors), 2)
         self.assertIn("M.x", " ".join(errors))
 

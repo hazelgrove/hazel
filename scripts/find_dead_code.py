@@ -718,10 +718,10 @@ def apply_marks(rows, marks):
     return errors
 
 
-def unmarked(rows, known):
+def unmarked(rows):
     errors = []
     for row in rows:
-        if row["sup"] or (known and key(row) in known):
+        if row["sup"]:
             continue
         where = f'{row["file"]}:{row["line"]} {row["qual"]}'
         if row["kind"] == "TEST-ONLY":
@@ -805,10 +805,6 @@ def fmt_markdown(rows, include_tests):
     return "\n".join(out)
 
 
-def key(r):
-    return f"{r['file']}::{r['qual']}"
-
-
 def main():
     ap = argparse.ArgumentParser(
         description="Find definitions nothing references, via ocaml-index.",
@@ -828,14 +824,10 @@ and the blank exercise templates. See the module docstring for details.""",
     ap.add_argument(
         "--include-tests", action="store_true", help="also report dead code in test/"
     )
-    ap.add_argument("--baseline", metavar="FILE", help="known findings, one key per line")
     ap.add_argument(
         "--check",
         action="store_true",
         help="fail on unmarked values, stale marks or invalid attributes",
-    )
-    ap.add_argument(
-        "--write-baseline", metavar="FILE", help="write current findings as a baseline"
     )
     args = ap.parse_args()
 
@@ -857,11 +849,7 @@ and the blank exercise templates. See the module docstring for details.""",
     check_files(analyzer)
     errors = apply_marks(rows, read_marks(analyzer.marked_files))
     if args.check:
-        known = set()
-        if args.baseline:
-            with open(args.baseline) as f:
-                known = {ln.strip() for ln in f if ln.strip()}
-        errors.extend(unmarked(rows, known))
+        errors.extend(unmarked(rows))
         if errors:
             die("\n" + "\n".join(sorted(errors)), 1)
         print(f"Checked {analyzer.counts['src']} source and {analyzer.counts['test']} test "
@@ -869,13 +857,6 @@ and the blank exercise templates. See the module docstring for details.""",
         return
     for error in errors:
         print(error, file=sys.stderr)
-
-    if args.write_baseline:
-        kept = [r for r in rows if not r["sup"]]
-        with open(args.write_baseline, "w") as f:
-            f.write("\n".join(sorted(key(r) for r in kept)) + "\n")
-        print(f"wrote {len(kept)} entries to {args.write_baseline}", file=sys.stderr)
-        return
 
     if args.format == "json":
         json.dump(rows, sys.stdout, indent=1)
