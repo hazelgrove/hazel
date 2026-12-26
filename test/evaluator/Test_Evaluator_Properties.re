@@ -715,8 +715,6 @@ let qcheck_preservation_test =
       }
     ) {
     | ret => ret
-    | exception (Invalid_argument("List.fold_left2")) // https://github.com/hazelgrove/hazel/issues/1673
-    | exception Stack_overflow => true // Known issue with some expressions that cause infinite recursion in the stepper
     }
   });
 

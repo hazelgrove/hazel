@@ -9,14 +9,15 @@ let qcheck_statics_does_not_crash =
     exp => {
     switch (statics(exp)) {
     | _m => true
-    | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
+    | exception Stack_overflow => Alcotest.fail("stack overflow in statics")
     }
   });
 
 let safe_statics = (~ctx=Builtins.ctx_init(Some(Int)), exp) => {
   switch (Statics.mk(CoreSettings.on, ctx, exp)) {
   | result => `Ok(result)
-  | exception Stack_overflow => `Skip
+  | exception Stack_overflow =>
+    Alcotest.fail("stack overflow in safe_statics")
   };
 };
 
