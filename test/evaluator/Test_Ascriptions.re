@@ -376,7 +376,10 @@ let key_tests = [
             bool,
             name ++ ": new when told",
             true,
-            Ascriptions.remember_has(Obj.repr(DHExp.term_of(d)), hash_of(t)),
+            Ascriptions.remember_has(
+              Obj.repr(DHExp.term_of(d)),
+              hash_of(t),
+            ),
           );
           check(
             bool,
@@ -388,7 +391,10 @@ let key_tests = [
             bool,
             name ++ ": not new when told again",
             false,
-            Ascriptions.remember_has(Obj.repr(DHExp.term_of(d)), hash_of(t)),
+            Ascriptions.remember_has(
+              Obj.repr(DHExp.term_of(d)),
+              hash_of(t),
+            ),
           );
           check(
             bool,
