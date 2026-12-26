@@ -84,34 +84,33 @@ let form = (any: Any.t): Any.t => {
 
   /* The parentheses of a hole's postfix `(…)` do not group: `A(Int)` is another
      program than `A` and `(Int)` side by side, so they stay. */
-  let with_postfixes =
-      (hole: IdTagged.IdTag.t, written: list(Any.t), formed: list(Any.t)) => {
-    let is_postfix = IdTagged.IdTag.is_postfix_of(~hole);
+  let with_postfixes = (written: list(Any.t), formed: list(Any.t)) => {
+    let is_postfix = IdTagged.IdTag.is_hole_parens;
     List.map2_exn(written, formed, ~f=(written: Any.t, formed: Any.t): Any.t =>
       switch (written, formed) {
       | (Exp({ term: Parens(_), annotation }), Exp(e))
           when is_postfix(annotation) =>
         Exp({
           term: Parens(e),
-          annotation: without_token(annotation),
+          annotation,
         })
       | (Pat({ term: Parens(_), annotation }), Pat(p))
           when is_postfix(annotation) =>
         Pat({
           term: Parens(p),
-          annotation: without_token(annotation),
+          annotation,
         })
       | (Typ({ term: Parens(_), annotation }), Typ(t))
           when is_postfix(annotation) =>
         Typ({
           term: Parens(t),
-          annotation: without_token(annotation),
+          annotation,
         })
       | (TPat({ term: Parens(_), annotation }), TPat(tp))
           when is_postfix(annotation) =>
         TPat({
           term: Parens(tp),
-          annotation: without_token(annotation),
+          annotation,
         })
       /* Whatever else a piece is, it is no pair of postfix parentheses. */
       | _ => formed
@@ -154,7 +153,7 @@ let form = (any: Any.t): Any.t => {
       switch (formed.term) {
       | MultiHole(pieces) => {
           ...formed,
-          term: MultiHole(with_postfixes(e.annotation, written, pieces)),
+          term: MultiHole(with_postfixes(written, pieces)),
         }
       /* `continue` only goes to the parts, so it is still a MultiHole. */
       | _ => formed
@@ -210,7 +209,7 @@ let form = (any: Any.t): Any.t => {
       switch (formed.term) {
       | MultiHole(pieces) => {
           ...formed,
-          term: MultiHole(with_postfixes(p.annotation, written, pieces)),
+          term: MultiHole(with_postfixes(written, pieces)),
         }
       /* as in an expression */
       | _ => formed
@@ -306,12 +305,7 @@ let form = (any: Any.t): Any.t => {
       switch (formed.term) {
       | Unknown(Hole(MultiHole(pieces))) => {
           ...formed,
-          term:
-            Unknown(
-              Hole(
-                MultiHole(with_postfixes(t.annotation, written, pieces)),
-              ),
-            ),
+          term: Unknown(Hole(MultiHole(with_postfixes(written, pieces)))),
         }
       /* as in an expression */
       | _ => formed
@@ -346,7 +340,7 @@ let form = (any: Any.t): Any.t => {
       switch (formed.term) {
       | MultiHole(pieces) => {
           ...formed,
-          term: MultiHole(with_postfixes(tp.annotation, written, pieces)),
+          term: MultiHole(with_postfixes(written, pieces)),
         }
       /* as in an expression */
       | _ => formed

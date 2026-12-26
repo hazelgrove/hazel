@@ -386,6 +386,19 @@ let nested_proof_types_with_types =
 let nested_type_holes =
   nested_in_type(Printf.sprintf("p = (? : test (%s) == 1 end)"));
 
+/* Modules in members of modules, each with a type that differs from its
+   signature's and a member that is of neither type:
+   (module M : { type T = Bool; let x : T; let z : Int } =
+     { type T = Int; let x = ...; let z = 1001 } in "") */
+let rec nested_mismatched_members = (n: int): string =>
+  n == 0
+    ? "\"\""
+    : Printf.sprintf(
+        "(module M : { type T = Bool; let x : T; let z : Int } =\n{ type T = Int; let x = %s; let z = %s } in \"\")",
+        nested_mismatched_members(n - 1),
+        lit(n),
+      );
+
 /* The slowest first: run.js starts them in this order, and a slow one started
    last would finish alone. */
 /* A value of a sum type that is given on from call to call, one constructor
@@ -551,6 +564,13 @@ let all: list(t) = [
     text: labeled_tuple,
     edit_after: middle_lit,
     largest: 256,
+    probed: false,
+  },
+  {
+    name: "nested mismatched members",
+    text: nested_mismatched_members,
+    edit_after: middle_lit,
+    largest: 32,
     probed: false,
   },
   {
