@@ -44,7 +44,9 @@ type ty =
      `P(a) = + E + F(a, P(a))` */
   | Family(ty)
   /* a quoted expression of the derivation language */
-  | Quoted;
+  | Quoted
+  /* the type without values, only as what a function takes */
+  | Void;
 
 /* `name` can give a name for a type, or for a part of one. */
 let rec show = (~name=_ => None, t: ty): string => {
@@ -57,6 +59,7 @@ let rec show = (~name=_ => None, t: ty): string => {
   | (None, Float) => "Float"
   | (None, Param) => "a"
   | (None, Quoted) => "ALFAExp"
+  | (None, Void) => "Void"
   | (None, Sum(name, _)) => name
   | (None, Numeral) => "R"
   | (None, Family(t)) => "P(" ++ show(t) ++ ")"
@@ -78,7 +81,8 @@ let rec instantiate = (arg: ty, t: ty): ty =>
   | Float
   | Sum(_)
   | Numeral
-  | Quoted => t
+  | Quoted
+  | Void => t
   | List(t) => List(instantiate(arg, t))
   | Family(t) => Family(instantiate(arg, t))
   | Pair(t1, t2) => Pair(instantiate(arg, t1), instantiate(arg, t2))
@@ -110,7 +114,8 @@ let rec mentions = (what: ty => bool, t: ty): bool =>
     | Param
     | Sum(_)
     | Numeral
-    | Quoted => false
+    | Quoted
+    | Void => false
     | List(t)
     | Family(t) => mentions(what, t)
     | Pair(t1, t2)
@@ -401,7 +406,7 @@ let rec gen_ty = (scope, fuel, st): ty =>
     | `Option => option_of(ty())
     | `List => List(ty())
     | `Pair => Pair(ty(), ty())
-    | `Arrow => Arrow(ty(), ty())
+    | `Arrow => Arrow(percent(20, st) ? Void : ty(), ty())
     | `Labeled =>
       Labeled(
         pick(
@@ -507,7 +512,8 @@ let rec to_quantified = (t: ty): option(Quantified.typ) => {
   | Sum(_)
   | Numeral
   | Family(_)
-  | Quoted => None
+  | Quoted
+  | Void => None
   };
 };
 let rec of_quantified = (t: Quantified.typ): ty =>
@@ -524,6 +530,14 @@ let rec of_quantified = (t: Quantified.typ): ty =>
 
 /* Of numbers that can also divide */
 let float = pick(["0.5", "1.5", "2.25"]);
+
+/* A test of what `condition` gives, with a hint or without */
+let gen_test = (condition: string, st): string =>
+  pick(["", "", "hint \"a\" ", "hint \"b\" "], st)
+  ++ "test "
+  ++ condition
+  ++ " end";
+
 let digit = st => Int.to_string(QCheck.Gen.int_range(0, 9, st));
 
 let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
@@ -583,7 +597,9 @@ let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
         Printf.sprintf("(%s in\n%s)", alias, exp(~scope, t));
       | `Projector => Printf.sprintf("^^fold(%s)", exp(t))
       | `Use => Printf.sprintf("(use Int in\n%s)", exp(t))
-      | `Test => Printf.sprintf("(test %s end;\n%s)", exp(Bool), exp(t))
+      | `Test =>
+        let test = gen_test(exp(Bool), st);
+        Printf.sprintf("(%s;\n%s)", test, exp(t));
       }
     | `Field =>
       let other = exp(gen_ty(scope, 0, st));
@@ -661,6 +677,8 @@ and gen_intro = (scope, t, fuel, st): string => {
           st,
         )
       : gen_untold(scope, "E", t, st)
+  /* Only read in a function that takes one, which is never called */
+  | Void => "(? : Void)"
   | Numeral when is_hidden(scope, "M") => "(? : R)"
   | Numeral =>
     fuel > 0 && !is_hidden(scope, "N") && percent(50, st)
@@ -668,6 +686,9 @@ and gen_intro = (scope, t, fuel, st): string => {
   | List(t1) =>
     percent(70, st) ? "[" ++ exp(t1) ++ "]" : gen_untold(scope, "[]", t, st)
   | Pair(t1, t2) => Printf.sprintf("(%s, %s)", exp(t1), exp(t2))
+  | Arrow(Void, _) when percent(80, st) =>
+    let x = name(scope, Void, st);
+    Printf.sprintf("(fun %s : Void -> case %s end)", x, x);
   | Arrow(t1, Sum(_, constructors))
       when
         percent(40, st)
@@ -949,6 +970,8 @@ and gen_definition = (scope: scope, fuel, st): (scope, list(string)) => {
     gen_twice_labeled(scope, st);
   } else if (percent(10, st)) {
     (scope, [gen_thrown_away(scope, st)]);
+  } else if (percent(10, st)) {
+    (scope, [gen_tested(scope, st)]);
   } else if (percent(40, st)) {
     gen_recursive_definition(scope, st);
   } else if (percent(20, st)) {
@@ -1340,6 +1363,23 @@ and gen_thrown_away = (scope, st): string => {
       ? gen_ty(scope, 1, st) : snd(pick(vars(scope), st));
   "let _ = " ++ gen_exp(scope, t, 0, st);
 }
+/* A test that runs once, or once for each of two numbers */
+and gen_tested = (scope, st): string =>
+  if (percent(50, st)) {
+    "let _ = " ++ gen_test(gen_exp(scope, Bool, 1, st), st);
+  } else {
+    let x = name(scope, Int, st);
+    let number = scope => gen_exp(scope, Int, 1, st);
+    let condition =
+      Printf.sprintf("%s == %s", x, number(bind(scope, x, Int)));
+    Printf.sprintf(
+      "let _ = map([%s, %s], fun %s -> %s)",
+      number(scope),
+      number(scope),
+      x,
+      gen_test(condition, st),
+    );
+  }
 /* A module. Either it has a type, which an ascription after it uses, and then
    its value is mostly not read; or it throws a value away, and its other value
    can be read; or it has a few definitions of any kind, modules and functions
@@ -1795,6 +1835,20 @@ let parse = (src: string): Exp.t =>
   /* It does not know every form, such as `fun x : (a=Int) -> x`. */
   | None => Test_Evaluator_Prelude.parse_exp(src)
   };
+
+let has_empty_case = (exp: Exp.t): bool => {
+  let found = ref(false);
+  let f_exp = (continue, e: Exp.t) => {
+    switch (e.term) {
+    | Match(_, []) => found := true
+    /* No other form is a `case`. */
+    | _ => ()
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, exp));
+  found^;
+};
 
 let error_count = info_map => List.length(Statics.Map.error_ids(info_map));
 

@@ -43,7 +43,13 @@ let testable_as_shown =
 
 /* As the laws compare */
 let check_runs =
-    (~check_entries=?, ~on_reuse=?, ~require_comparison, ~may_diverge, runs) =>
+    (
+      ~check_entries=?,
+      ~on_compared=?,
+      ~require_comparison,
+      ~may_diverge,
+      runs,
+    ) =>
   Test_Evaluator_Properties.check_incremental_runs(
     ~step_limit=100_000,
     ~testable=testable_as_shown,
@@ -51,7 +57,7 @@ let check_runs =
     ~require_comparison,
     ~may_diverge,
     ~check_entries?,
-    ~on_reuse?,
+    ~on_compared?,
     runs,
   );
 
@@ -60,10 +66,14 @@ let edit_law =
   let changed = QuickAndSlow.aim("edited");
   let reused = QuickAndSlow.aim("reused a result");
   let left_out = QuickAndSlow.aim("with a quantifier left out");
+  let no_rules = QuickAndSlow.aim("with a case without rules");
+  let tested = QuickAndSlow.aim("compared a test");
+  let hinted = QuickAndSlow.aim("compared one with a hint");
+  let repeated = QuickAndSlow.aim("compared one that ran more than once");
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[changed, reused, left_out],
+    ~aims=[changed, reused, left_out, no_rules, tested, hinted, repeated],
     "Incremental eval agrees with fresh eval after each of a few edits: "
     ++ name,
     QCheck.(
@@ -113,16 +123,37 @@ let edit_law =
           )) {
         QuickAndSlow.reach(changed);
       };
-      let has_reused = ref(false);
+      let states = ref([]);
       check_runs(
         ~check_entries,
-        ~on_reuse=() => has_reused := true,
+        ~on_compared=state => states := [state, ...states^],
         ~require_comparison,
         ~may_diverge=true,
         [run(before, exp), ...List.map(edited, ~f=run(after))],
       );
-      if (has_reused^) {
-        QuickAndSlow.reach(reused);
+      let reach_if = (aim, is_reached: EvaluatorState.t => bool) =>
+        if (List.exists(states^, ~f=is_reached)) {
+          QuickAndSlow.reach(aim);
+        };
+      let has_test = (is_one: list(TestMap.instance_report) => bool, state) =>
+        List.exists(
+          TestMap.to_list(EvaluatorState.get_tests(state)),
+          ~f=((_, reports)) =>
+          is_one(reports)
+        );
+      reach_if(reused, state => !Id.Map.is_empty(state.incr_eval.reused));
+      reach_if(tested, has_test(_ => true));
+      reach_if(
+        hinted,
+        has_test(
+          List.exists(~f=(report: TestMap.instance_report) =>
+            Option.is_some(report.hint)
+          ),
+        ),
+      );
+      reach_if(repeated, has_test(reports => List.length(reports) > 1));
+      if (Programs.has_empty_case(exp)) {
+        QuickAndSlow.reach(no_rules);
       };
       if (Test_ImplicitQuantificationLaws.inserts(
             snd(StandaloneProgram.statics_and_elab(exp)),
@@ -347,6 +378,38 @@ let test_ascribed_fixpoint = () => {
   );
 };
 
+/* A test that a type gives a label, with no parentheses around it, is put into the
+   tuple, which takes its id: its report is at another one, new at each
+   elaboration, where nothing that looks for the test finds it. */
+let labeled_test_has_its_id = () => {
+  let exp = Test_Evaluator_Prelude.parse_exp("test true end : (a=())");
+  let (_, elab) = StandaloneProgram.statics_and_elab(exp);
+  let (_, state) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+  let ids = Test_Evaluator_Prelude.written_ids(exp);
+  List.for_all(
+    TestMap.to_list(EvaluatorState.get_tests(state)), ~f=((id, _)) =>
+    Id.Set.mem(ids, id)
+  );
+};
+
+/* The second run takes the report of the first call from the run before, at the id
+   that the test had there. */
+let test_labeled_test = () => {
+  let exp =
+    Test_Evaluator_Prelude.parse_exp(
+      "let f = fun x -> (hint \"h\" test x == 1 end : (a=())) in (f(1), f(2))",
+    );
+  let edited =
+    Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=3, exp);
+  Test_Evaluator_Properties.check_incremental_against_fresh(
+    ~testable=testable_as_shown,
+    ~msg="an argument edited",
+    ~require_comparison=true,
+    exp,
+    edited,
+  );
+};
+
 let tests = (
   "Evaluator.IncrTypes",
   edit_law(
@@ -418,6 +481,15 @@ let tests = (
       "The samples of a fixpoint when the type around it is edited",
       `Quick,
       test_ascribed_fixpoint,
+    ),
+    Alcotest.test_case(
+      "The reports of a test that a type gives a label",
+      `Quick,
+      test_labeled_test,
+    ),
+    Test_Evaluator_Prelude.known_fault(
+      "a test that a type gives a label is reported at another id",
+      labeled_test_has_its_id,
     ),
     Alcotest.test_case(
       "A probed module that gets a label",

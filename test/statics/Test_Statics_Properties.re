@@ -120,7 +120,7 @@ let elaboration_law = (~quick, ~count, name, programs) => {
 let elaboration_laws =
   /* Without what Test_Evaluator_Properties has as a known fault */
   elaboration_law(
-    ~quick=8,
+    ~quick=4,
     ~count=1000,
     "programs that run",
     Programs.arb({

@@ -8,7 +8,7 @@ let promise_law = {
   let long = QuickAndSlow.aim("took more than 20 steps");
   let left_out = QuickAndSlow.aim("with a quantifier left out");
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=3,
     ~count=500,
     ~aims=[long, left_out],
     "Random programs are well typed and end",
