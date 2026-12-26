@@ -4,22 +4,7 @@ module Js = Js_of_ocaml.Js;
 [@deriving (show, sexp, yojson)]
 type key = string;
 
-module Request = {
-  [@deriving (show, sexp, yojson)]
-  type value = {
-    expr: Language.Exp.t,
-    eval_info_map: Language.EvalInfo.t,
-    prev: Language.EvaluatorState.incr_eval,
-  };
-  [@deriving (show, sexp, yojson)]
-  type batch = list((key, value));
-  [@deriving (show, sexp, yojson)]
-  type t = {
-    request_id: int,
-    batch,
-  };
-};
-
+module Request = WorkerProgram;
 module Response = {
   [@deriving (show, sexp, yojson)]
   type value =
@@ -35,9 +20,9 @@ module Response = {
 };
 
 module ClientMessage = {
-  [@deriving (show, sexp, yojson)]
+  [@deriving sexp]
   type t =
-    | Evaluate(Request.t);
+    | Evaluate(Request.posted);
 };
 
 module ServerMessage = {
@@ -61,8 +46,9 @@ module ServerMessage = {
     request_id: int,
     response: Response.t,
     /* Time the worker spent inside the evaluator for this batch, so the
-     * Evaluation panel can separate evaluation from the queue + result
-     * serialization + transfer that the client's round trip also covers.
+     * Evaluation panel can separate evaluation from the queue + parsing and
+     * type checking + result serialization + transfer that the client's round
+     * trip also covers.
      * A TimeUtil.span rather than a Core one so the derived converters resolve;
      * see TimeUtil. */
     eval_time: TimeUtil.span,
@@ -70,6 +56,7 @@ module ServerMessage = {
 
   [@deriving (show, sexp, yojson)]
   type t =
+    | NeedFull(ack)
     | Ack(ack)
     | Stream(stream)
     | Result(result)
@@ -215,7 +202,7 @@ let error_response = exn =>
     Error(Language.ProgramResult.UnknownException(Exn.to_string(exn)));
   };
 
-let evaluate_sync = (req_value: Request.value): Response.value => {
+let evaluate_sync = (req_value: Request.prepared): Response.value => {
   let Request.{ expr, eval_info_map, prev } = req_value;
   switch (
     Language.Evaluator.evaluate(
@@ -263,11 +250,13 @@ type running = {
 
 type runtime =
   | Idle
-  | Starting
+  | WaitingForLoad
+  | Starting(Request.t)
   | Running(running);
 
 type model = {
-  latest_request: option(Request.t),
+  copies: Request.copies,
+  revision: int,
   runtime,
   slice_already_scheduled: bool,
 };
@@ -287,7 +276,8 @@ let slice_step_budget = 5000;
  * ~2s and surface as spurious "Evaluation timed out". */
 let total_step_limit = 100_000_000;
 let initial_model = {
-  latest_request: None,
+  copies: Request.empty,
+  revision: 0,
   runtime: Idle,
   slice_already_scheduled: false,
 };
@@ -295,7 +285,8 @@ let initial_model = {
 /* Worker execution model (two phases per request):
  * 1. Instant `Ack` — liveness only.
  * 2. Eval slices — `Stream` updates, then `Result`.
- * A newer request replaces `latest_request`; the next slice abandons stale work. */
+ * Each message replaces the pending or running batch. A queued slice
+ * reads the current runtime, never the one that scheduled it. */
 
 /* Incremental reuse pays for itself only past a certain program size:
    every node evaluated in its place runs a reuse check, which for a
@@ -308,7 +299,7 @@ let incremental_min_statics = 2500;
 
 let incremental_min_prev_steps = 100_000;
 
-let wants_incremental = (req_value: Request.value): bool =>
+let wants_incremental = (req_value: Request.prepared): bool =>
   Util.Id.Map.length(req_value.eval_info_map.statics)
   >= incremental_min_statics
   || req_value.prev.steps >= incremental_min_prev_steps;
@@ -325,14 +316,17 @@ let timed_eval: 'a. (unit => 'a) => 'a = f => {
   x;
 };
 
-let start_evaluation = (req_value: Request.value): evaluation_start => {
+let start_evaluation = (value: Request.value): evaluation_start => {
+  let req_value = Request.prepare(value);
   let Request.{ expr, eval_info_map, prev } = req_value;
   switch (
-    Language.Evaluator.start_yielding_evaluation(
-      ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
-      ~eval_info=eval_info_map,
-      ~env=Language.Builtins.env_init,
-      expr,
+    timed_eval(() =>
+      Language.Evaluator.start_yielding_evaluation(
+        ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
+        ~eval_info=eval_info_map,
+        ~env=Language.Builtins.env_init,
+        expr,
+      )
     )
   ) {
   | exception exn => CompletedImmediately(error_response(exn))
@@ -340,44 +334,33 @@ let start_evaluation = (req_value: Request.value): evaluation_start => {
   };
 };
 
-let is_latest = (model, request_id) =>
-  switch (model.latest_request) {
-  | Some({ request_id: latest_request_id, _ }) =>
-    request_id == latest_request_id
-  | None => false
-  };
-
 /* All worker→client messages cross postMessage in the Active encoding
  * (see ENCODING above): posting the live value graph overflows Chrome's
  * structured clone on deep results (#2368). */
 let post_message = (msg: ServerMessage.t): unit =>
   Js_of_ocaml.Worker.post_message(Active.encode_response(msg));
 
-let post_batch_result = (model, request_id, completed) =>
-  if (is_latest(model, request_id)) {
-    post_message(
-      ServerMessage.Result({
-        request_id,
-        response: List.rev(completed),
-        eval_time: eval_total^,
-      }),
-    );
-    switch (Option.bind(CoverageHook.snapshot, ~f=snapshot => snapshot())) {
-    | Some(coverage) => post_message(ServerMessage.Coverage(coverage))
-    | None => ()
-    };
+let post_batch_result = (request_id, completed) => {
+  post_message(
+    ServerMessage.Result({
+      request_id,
+      response: List.rev(completed),
+      eval_time: eval_total^,
+    }),
+  );
+  switch (Option.bind(CoverageHook.snapshot, ~f=snapshot => snapshot())) {
+  | Some(coverage) => post_message(ServerMessage.Coverage(coverage))
+  | None => ()
   };
+};
 
 let post_stream_update =
     (
-      ~allow_empty=false,
-      model,
       request_id,
       key,
       update: Language.IncrEval.outbox(Language.EvaluatorState.t),
     ) =>
-  if (is_latest(model, request_id)
-      && (allow_empty || !Language.IncrEval.outbox_is_empty(update))) {
+  if (!Language.IncrEval.outbox_is_empty(update)) {
     post_message(
       ServerMessage.Stream({
         request_id,
@@ -387,23 +370,22 @@ let post_stream_update =
     );
   };
 
-let flush_stream_update = (model, { request_id, key, evaluation, _ }) =>
+let flush_stream_update = ({ request_id, key, evaluation, _ }) =>
   post_stream_update(
-    model,
     request_id,
     key,
     Language.Evaluator.drain_streaming_outbox(evaluation),
   );
 
-let stream_if_due = (model, running): running => {
+let stream_if_due = (running): running => {
   let now = JsUtil.precise_timestamp();
   if (Float.(now < running.unposted.due)) {
     running;
   } else {
     List.iter(running.unposted.finished, ~f=((key, update)) =>
-      post_stream_update(model, running.request_id, key, update)
+      post_stream_update(running.request_id, key, update)
     );
-    flush_stream_update(model, running);
+    flush_stream_update(running);
     {
       ...running,
       unposted: {
@@ -427,10 +409,22 @@ let rec evaluate_next_batch_item =
       ...model,
       runtime: Idle,
     };
-    post_batch_result(model, request_id, completed);
-    model;
+    post_batch_result(request_id, completed);
+    {
+      ...model,
+      copies: Request.finished(model.copies, request_id, completed),
+    };
   | [(key, req_value), ...remaining] =>
-    switch (timed_eval(() => start_evaluation(req_value))) {
+    switch (start_evaluation(req_value)) {
+    | exception exn =>
+      /* A preparation failure belongs to this cell. Keep its siblings running. */
+      evaluate_next_batch_item(
+        model,
+        request_id,
+        unposted,
+        [(key, error_response(exn)), ...completed],
+        remaining,
+      )
     | CompletedImmediately(response) =>
       evaluate_next_batch_item(
         model,
@@ -440,6 +434,15 @@ let rec evaluate_next_batch_item =
         remaining,
       )
     | Yielding(evaluation) =>
+      /* Count from the first evaluation. A long type check before it
+         must not cause another page render for a short evaluation. */
+      let unposted =
+        List.is_empty(completed)
+          ? {
+            ...unposted,
+            due: JsUtil.precise_timestamp() +. first_stream_ms,
+          }
+          : unposted;
       let model = {
         ...model,
         runtime:
@@ -454,24 +457,6 @@ let rec evaluate_next_batch_item =
       };
       model;
     }
-  }
-and begin_latest_batch = model =>
-  switch (model.latest_request) {
-  | None => {
-      ...model,
-      runtime: Idle,
-    }
-  | Some({ request_id, batch }) =>
-    evaluate_next_batch_item(
-      model,
-      request_id,
-      {
-        finished: [],
-        due: JsUtil.precise_timestamp() +. first_stream_ms,
-      },
-      [],
-      batch,
-    )
   }
 and finish_current_item = (model, running, response) => {
   let unposted =
@@ -488,7 +473,7 @@ and finish_current_item = (model, running, response) => {
       }
     | Error(_) =>
       /* the Result will have nothing of it but the error */
-      flush_stream_update(model, running);
+      flush_stream_update(running);
       running.unposted;
     };
   evaluate_next_batch_item(
@@ -499,16 +484,25 @@ and finish_current_item = (model, running, response) => {
     running.remaining,
   );
 }
-and run_scheduled_slice = model => {
+and run_scheduled_slice = (~step_limit, model) => {
   let model = {
     ...model,
     slice_already_scheduled: false,
   };
   switch (model.runtime) {
-  | Idle => model
-  | Starting => begin_latest_batch(model)
-  | Running(running) when !is_latest(model, running.request_id) =>
-    begin_latest_batch(model)
+  | Idle
+  | WaitingForLoad => model
+  | Starting({ request_id, batch }) =>
+    evaluate_next_batch_item(
+      model,
+      request_id,
+      {
+        finished: [],
+        due: JsUtil.precise_timestamp() +. first_stream_ms,
+      },
+      [],
+      batch,
+    )
   | Running(running) =>
     switch (
       timed_eval(() =>
@@ -530,15 +524,11 @@ and run_scheduled_slice = model => {
       )
     | EvaluationYielded(evaluation) =>
       let running =
-        stream_if_due(
-          model,
-          {
-            ...running,
-            evaluation,
-          },
-        );
-      if (Language.Evaluator.yielding_step_count(evaluation)
-          >= total_step_limit) {
+        stream_if_due({
+          ...running,
+          evaluation,
+        });
+      if (Language.Evaluator.yielding_step_count(evaluation) >= step_limit) {
         finish_current_item(
           model,
           running,
@@ -555,7 +545,7 @@ and run_scheduled_slice = model => {
   };
 };
 
-let install_message_handler = () => {
+let install_message_handler = (~step_limit=total_step_limit, ()) => {
   let model = ref(initial_model);
 
   /* A slice asks for the next one by a message to itself, and so lets requests
@@ -571,8 +561,9 @@ let install_message_handler = () => {
   let commit = next_model => {
     let should_schedule_slice =
       switch (next_model.runtime) {
-      | Idle => false
-      | Starting
+      | Idle
+      | WaitingForLoad => false
+      | Starting(_)
       | Running(_) => !next_model.slice_already_scheduled
       };
     model :=
@@ -600,18 +591,59 @@ let install_message_handler = () => {
           ...current,
           runtime: Idle,
         };
-      commit(run_scheduled_slice(current));
+      commit(run_scheduled_slice(~step_limit, current));
     });
 
   let on_request = (req: Active.request): unit => {
-    let ClientMessage.Evaluate(request) = Active.decode_request(req);
-    post_ack(request);
-    eval_total := Core.Time_ns.Span.zero;
-    commit({
-      ...model^,
-      latest_request: Some(request),
-      runtime: Starting,
-    });
+    let ClientMessage.Evaluate(posted) = Active.decode_request(req);
+    let request_id = posted.request_id;
+    /* A zero-cell revision retires the previous page, even if no new
+       cell asks for an evaluation. Keep the queued slice, if any. */
+    if (request_id < model^.revision) {
+      post_message(NeedFull({ request_id: request_id }));
+    } else if (List.is_empty(posted.batch)) {
+      commit({
+        ...initial_model,
+        revision: request_id,
+        slice_already_scheduled: model^.slice_already_scheduled,
+      });
+    } else {
+      switch (Request.receive(model^.copies, posted)) {
+      | None =>
+        /* Even a missed edit overtakes the old evaluation. Remember
+           the new number so late deltas cannot restart an older batch.
+           A duplicate of the current edit leaves its run alone. */
+        if (request_id > model^.revision) {
+          commit({
+            ...model^,
+            revision: request_id,
+            runtime: WaitingForLoad,
+          });
+        };
+        post_message(NeedFull({ request_id: request_id }));
+      | Some((copies, request)) =>
+        post_ack(request);
+        /* A duplicate repaired in full already has its evaluation. */
+        let repairing =
+          switch (model^.runtime) {
+          | WaitingForLoad => true
+          | Idle
+          | Starting(_)
+          | Running(_) => false
+          };
+        if (request_id > model^.revision || repairing) {
+          eval_total := Core.Time_ns.Span.zero;
+          /* Only apply edits in the message handler. A single queued
+             slice checks the newest version, skipping superseded ones. */
+          commit({
+            ...model^,
+            revision: request_id,
+            copies,
+            runtime: Starting(request),
+          });
+        };
+      };
+    };
   };
 
   Js_of_ocaml.Worker.set_onmessage(on_request);

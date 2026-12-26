@@ -129,8 +129,8 @@ let test_superseded_evaluation = () => {
     );
   let last_request = (): WorkerServer.Request.value => List.hd_exn(requests^);
   let start = () => {
-    let { expr, eval_info_map, prev }: WorkerServer.Request.value =
-      last_request();
+    let { expr, eval_info_map, prev }: WorkerProgram.prepared =
+      WorkerProgram.prepare(last_request());
     Evaluator.start_yielding_evaluation(
       ~prev,
       ~eval_info=eval_info_map,

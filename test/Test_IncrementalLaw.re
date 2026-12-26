@@ -208,7 +208,7 @@ let stray_closer =
   QuickAndSlow.law(
     ~quick=1,
     ~count=30,
-    "a stray } rereads one member and the shell, with no whole read",
+    "each stray } rereads one member and the shell, with no whole read",
     QCheck.(triple(int_bound(3), int_bound(3), int_bound(8))),
     ((before, after, digit)) => {
       let (source, move, keys) = Fuzz.stray_closer(before, after, digit);

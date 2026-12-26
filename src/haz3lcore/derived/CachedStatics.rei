@@ -6,6 +6,7 @@ type t = {
   error_ids: list(Language.Id.t),
   warning_ids: list(Language.Id.t),
   completion: option(MakeTerm.completion_snapshot),
+  stitched: bool, /* term includes other editors */
   targets: Language.Sample.targets,
   probe_ids: Util.Id.Map.t(unit),
   probe_all: bool,

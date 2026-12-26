@@ -2426,7 +2426,7 @@ let go_impl = (~masks=Id.Map.empty, seg: Segment.t): t =>
 /* The module that a program of members alone is read as. Its id is derived from
    the first member's: the same for a document from parse to parse, and distinct
    across documents, but for the empty ones, which share one. */
-let empty_mod_wrap_id: Id.t = Id.mk();
+let empty_mod_wrap_id: Id.t = Id.mk_str("empty-module-root");
 let wrap_module = (items: list(Mod.t)): Exp.t => {
   let module_: Exp.term = Module(items);
   switch (items) {
@@ -3111,21 +3111,25 @@ module Incr = {
       let m = List.fold_left(~f=Id.Map.remove, ~init=m, seps);
       /* Like the separators, an absorbed root can change owner when
          another item arrives, without a change in this item. */
-      let m =
-        List.fold(mods, ~init=m, ~f=(m, child: Mod.t) =>
-          switch (child.term) {
-          /* A close read at Exp after a missing separator also belongs
-             to the frame. Its operand may include earlier members. */
-          | ModExp({ term: MultiHole([Mod(_)]), _ })
-              when
-                Option.exists(
-                  TermData.root_piece(Mod.rep_id(child), td),
-                  ~f=closes_module,
-                ) =>
-            Id.Map.remove(m, Mod.rep_id(child))
-          | _ => List.fold(module_body_ids(child), ~init=m, ~f=Id.Map.remove)
-          }
-        );
+      /* Each stray } takes the preceding members into its operand,
+         even under another }. compose_members supplies all these
+         entries. An item-local copy would overwrite them with only
+         the last member in the operand. A missing separator can make
+         the outermost closer an expression. */
+      let rec remove_frame = (m, child: Mod.t) =>
+        switch (child.term) {
+        | MultiHole([Mod(inner)])
+        | ModExp({ term: MultiHole([Mod(inner)]), _ })
+            when
+              Option.exists(
+                TermData.root_piece(Mod.rep_id(child), td),
+                ~f=closes_module,
+              ) =>
+          remove_frame(Id.Map.remove(m, Mod.rep_id(child)), inner)
+        /* The remaining member has no more closers around it. */
+        | _ => List.fold(module_body_ids(child), ~init=m, ~f=Id.Map.remove)
+        };
+      let m = List.fold(mods, ~init=m, ~f=remove_frame);
       let td =
         Core.Set.Tree.fold(tops, ~init=td, ~f=(td, id) =>
           Id.Map.remove(td, id)
@@ -3583,10 +3587,11 @@ let syntax_data = (~root: Sort.t, ~previous=?, seg) =>
     )
   };
 
-/* Retain the exact completion that supplied semantic hole IDs. A separate
-   completion run may mint different grout IDs, even for the same source. */
+/* Keep the completion and its source together. Edits can overtake
+   statics, so the live zipper may already hold a different program. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type completion_snapshot = {
+  root: Language.Sort.t,
   source: Segment.t,
   completed: Segment.t,
 };
@@ -3608,35 +3613,31 @@ let semantic_segment =
   );
 };
 
-/* The semantic term depends on the caret-free source alone, so it is
-   memoized on that segment (and the sort it is read at): a caret move or
-   a selection changes the zipper but not its source, and reuses the parse.
-   (Tutorial mode restitches its program on every calculate, caret moves
-   included.) A hit returns the earlier result as is, so ids minted during
-   completion (grout) are stable across caret moves rather than fresh on
-   each call.
-   With the result comes whether the source is large, for the table of
-   zippers below: a caret move misses there, and is not to walk the source. */
+/* The editor normally has a syntax parse under the raw source already.
+   A worker has only the last revision, whose unchanged items are just
+   as useful. program checks the pieces before reusing any parse. */
+let from_source = (~root, ~previous=?, source) => {
+  let root = Segment.root_sort(root);
+  let (completed, masks) = semantic_segment(~root, source);
+  let completed = Segment.ptr_eq(completed, source) ? source : completed;
+  let previous = Option.value(previous, ~default=source);
+  let parsed = program(~root, ~previous, ~masks, completed);
+  (
+    parsed,
+    {
+      source,
+      root,
+      completed,
+    },
+  );
+};
+
+/* A caret move or a selection keeps the source. Cache by segment as
+   well as by zipper so a miss on the latter needn't reparse. */
 let of_semantic_source =
   memo_by_size(
     ~is_large=(_, (is_large, _)) => is_large,
-    ((seg: Segment.t, sort: Sort.t)) => {
-      let (completed, masks) = semantic_segment(~root=sort, seg);
-      /* A complete item comes back as the pieces it was. Where all did, the
-         source itself is kept, not a copy, and a lookup by it is quick. */
-      let completed = Segment.ptr_eq(completed, seg) ? seg : completed;
-      let parsed = program(~root=sort, ~previous=seg, ~masks, completed);
-      (
-        is_large_seg(seg),
-        (
-          parsed,
-          {
-            source: seg,
-            completed,
-          },
-        ),
-      );
-    },
+    ((seg, sort)) => (is_large_seg(seg), from_source(~root=sort, seg)),
   );
 
 /* Keyed on the zipper and the sort. Memoizing the curried function on the

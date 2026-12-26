@@ -9,6 +9,7 @@ type t = {
   error_ids: list(Id.t),
   warning_ids: list(Id.t),
   completion: option(MakeTerm.completion_snapshot),
+  stitched: bool, /* term includes other editors */
   targets: Sample.targets, /* Maps expr/pat IDs to capture specs for sampling */
   /* The probes placed in the text that `targets` was computed from. Under
      probe_all the targets are everything, so they do not tell. */
@@ -36,6 +37,7 @@ let empty: t = {
   error_ids: [],
   warning_ids: [],
   completion: None,
+  stitched: false,
   targets: Sample.no_targets,
   probe_ids: Id.Map.empty,
   probe_all: false,
@@ -171,6 +173,7 @@ let init_from_term =
     error_ids,
     warning_ids,
     completion: None,
+    stitched: false,
     targets,
     probe_ids,
     probe_all: settings.probe_all,
@@ -271,6 +274,7 @@ let init =
         term,
       ),
     completion: Some(completion),
+    stitched: !phys_equal(term, make_term_result.term),
   };
   /* The agent's handoff is only valid for the ordinary, unstitched Exp
      editor. Contextual/analysis editors compute their own statics. */
