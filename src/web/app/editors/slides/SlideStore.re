@@ -337,59 +337,61 @@ let labels = slots => List.map(slots, ~f=snd);
 /* Apply membership changes by id. A deleted slide comes back only if
    this transaction writes it. A later save from the tab that got a
    different name still identifies its slide by the original id. */
-let reconcile = (mode, requested, ~writing, before, found) => {
-  let old = Option.value_map(decode(before), ~default=[], ~f=m => m.slots);
-  let disk =
-    Option.value(
-      decode(found),
-      ~default={
-        selected: 0,
-        slots: [],
-      },
-    );
-  let active = List.nth_exn(requested.slots, requested.selected) |> fst;
-  let kept =
-    List.filter(disk.slots, ~f=((id, _)) =>
-      !has(old, id) || has(requested.slots, id)
-    );
-  let slots =
-    List.fold(
-      requested.slots,
-      ~init=kept,
-      ~f=(slots, (id, name)) => {
+let reconcile = (mode, requested, value, ~writing, before, found) =>
+  if (Option.equal(String.equal, before, found)) {
+    value;
+  } else {
+    let old = Option.value_map(decode(before), ~default=[], ~f=m => m.slots);
+    let disk =
+      Option.value(
+        decode(found),
+        ~default={
+          selected: 0,
+          slots: [],
+        },
+      );
+    let active = List.nth_exn(requested.slots, requested.selected) |> fst;
+    let kept =
+      List.filter(disk.slots, ~f=((id, _)) =>
+        !has(old, id) || has(requested.slots, id)
+      );
+    let rec add = (slots, pending) =>
+      switch (pending) {
+      | [] => slots
+      | [(id, name), ...later] =>
         let editing =
           writing(program_key(mode, id)) || writing(chat_key(mode, id));
         if (has(slots, id) || has(old, id) && !editing) {
-          slots;
+          add(slots, later);
         } else {
           let is_free = keys_are_free(mode, ~names=labels(slots));
-          let name =
-            is_free(name)
-              ? name
-              : next_name(
-                  ~is_free,
-                  String.is_prefix(name, ~prefix="Derivation ")
-                    ? "Derivation" : "Scratchpad",
-                );
-          slots @ [(id, name)];
+          let prefix =
+            String.is_prefix(name, ~prefix="Derivation ")
+              ? "Derivation" : "Scratchpad";
+          let name = is_free(name) ? name : next_name(~is_free, prefix);
+          /* A later slide can already be on disk if this one was
+             refused or coalesced with a more recent edit. */
+          let (left, right) =
+            List.split_while(slots, ~f=((k, _)) => !has(later, k));
+          add(left @ [(id, name), ...right], later);
         };
-      },
-    );
-  /* A selection in a stale tab may have disappeared. */
-  let position = id =>
-    List.findi(slots, ~f=(_, (k, _)) => String.equal(k, id))
-    |> Option.map(~f=fst);
-  let selected =
-    Option.value_or_thunk(position(active), ~default=() =>
-      List.nth(disk.slots, disk.selected)
-      |> Option.bind(~f=((k, _)) => position(k))
-      |> Option.value(~default=0)
-    );
-  encode({
-    selected,
-    slots,
-  });
-};
+      };
+    let slots = add(kept, requested.slots);
+    /* A selection in a stale tab may have disappeared. */
+    let position = id =>
+      List.findi(slots, ~f=(_, (k, _)) => String.equal(k, id))
+      |> Option.map(~f=fst);
+    let selected =
+      Option.value_or_thunk(position(active), ~default=() =>
+        List.nth(disk.slots, disk.selected)
+        |> Option.bind(~f=((k, _)) => position(k))
+        |> Option.value(~default=0)
+      );
+    encode({
+      selected,
+      slots,
+    });
+  };
 
 /* At startup a list carries its local before and after, exactly as
    for a live write. A chat can follow edits to the program, but cannot
@@ -413,7 +415,7 @@ let load_store = callback => {
         };
       },
     );
-    reconcile(mode, meta, ~writing, before, get(key));
+    reconcile(mode, meta, value, ~writing, before, get(key));
   };
   HazelDB.kv_load_all(
     ~unreferenced=unreferenced_items,
@@ -422,12 +424,14 @@ let load_store = callback => {
   );
 };
 
-let write_index = (mode, index) =>
+let write_index = (mode, index) => {
+  let value = encode(index);
   HazelDB.kv_save(
-    ~reconcile=reconcile(mode, index),
+    ~reconcile=reconcile(mode, index, value),
     meta_key(mode),
-    encode(index),
+    value,
   );
+};
 
 let save_list = (~initial=?, mode, meta: slide_meta) =>
   HazelDB.kv_batch(() => {

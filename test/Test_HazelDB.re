@@ -455,6 +455,22 @@ let batch_tests = {
         kv_get("setting"),
       );
     }),
+    case("an exception opening the database warns and keeps the save", () => {
+      DB.js(
+        {|globalThis.opening=indexedDB.open;
+        indexedDB.open=()=>{throw new DOMException("blocked","SecurityError")}|},
+      );
+      Fun.protect(
+        ~finally=
+          () => DB.js("indexedDB.open=opening; delete globalThis.opening"),
+        () => save("two", "one"),
+      );
+      check(int, "one warning", 1, DB.count("alerts.length"));
+      kv_batch(() => ());
+      DB.commit();
+      DB.load();
+      expect("two", ["one"]);
+    }),
     case("a refused reset warns about the reset and keeps the page", () => {
       let reloaded = ref(false);
       let reset = () => clear_all(~callback=() => reloaded := true, ());

@@ -356,7 +356,7 @@ let kv_clear: (~callback: unit => unit=?, unit) => unit;
 let kv_load_all:
   (
     ~unreferenced:
-      (~get: string => option(string), list(string)) => list(string)=?,
+      (~get: string => option(string), list(string)) => list(string),
     ~replay_list:
       (
         ~get: string => option(string),
@@ -365,8 +365,7 @@ let kv_load_all:
         option(string),
         string
       ) =>
-      string
-        =?,
+      string,
     list((string, string)) => unit
   ) =>
   unit;

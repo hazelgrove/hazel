@@ -1089,6 +1089,59 @@ let damaged_record = () =>
     );
   });
 
+/* One tab's order must survive both replacing the list and editing
+   an addition while another slide is being saved behind it. */
+let closing_order = replace =>
+  DB.run(() => {
+    let named = name => {
+      ...Work.make(2, 1),
+      name,
+    };
+    let a = named("a");
+    let b = named("b");
+    let c = named("c");
+    let save = (current, slides) =>
+      SlideStore.save_current(
+        ~autosave=true,
+        Scratch,
+        {
+          current,
+          slides,
+        },
+      );
+    save(0, [a]);
+    DB.drain();
+    save(1, [a, b]);
+    save(2, [a, b, c]);
+    let final =
+      if (replace) {
+        DB.drain();
+        [c, a, b];
+      } else {
+        [
+          a,
+          {
+            ...Work.type_key(b),
+            name: b.name,
+          },
+          c,
+        ];
+      };
+    HazelDB.kv_journal(() => save(1, final));
+    DB.crash();
+    DB.drain();
+    let actual = Option.value_exn(SlideStore.load_meta(Scratch));
+    Alcotest.(
+      check(
+        list(string),
+        "slide order",
+        List.map(final, ~f=(s: Slide.t) => s.name),
+        actual.names,
+      )
+    );
+    Alcotest.(check(int, "selection", 1, actual.current));
+  });
+
 let tests = (
   "SlideTabs",
   [
@@ -1157,6 +1210,14 @@ let tests = (
       "save over an unreadable record only on the first edit",
       `Quick,
       damaged_record,
+    ),
+    Alcotest.test_case(
+      "a replacement list keeps its requested order at close", `Quick, () =>
+      closing_order(true)
+    ),
+    Alcotest.test_case(
+      "editing a pending addition keeps the addition order", `Quick, () =>
+      closing_order(false)
     ),
   ]
   @ history
