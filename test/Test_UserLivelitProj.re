@@ -578,8 +578,8 @@ let cache_tests = {
     | Error(err) => fail(err)
     };
   let started_at = value =>
-    switch (UserLivelitEval.init(value)) {
-    | Ok(model) =>
+    switch (UserLivelitEval.init_effects(value)) {
+    | Ok((model, _)) =>
       ProjectorInfo.utility_shown.seg_to_string(
         ProjectorInfo.utility_shown.exp_to_seg(~inline=true, model),
       )
@@ -648,6 +648,77 @@ let cache_tests = {
   ];
 };
 
+/* The commands init and update answer, run for the splices they make and
+   set (UserLivelitEval.init_effects, update_effects): a model that is a
+   splice's ref, made and set by the helpers new_splice and set_splice. */
+let effect_tests = {
+  let program =
+    "let ^r = { type Model = SpliceRef; type Action = Int; type Expansion = Int; "
+    ++ "let init = new_splice((IntT, Some(\"1\"))); "
+    ++ "let update = fun m -> fun a -> Bind((set_splice((m, \"7\")), fun u -> Pure(m))); "
+    ++ "let view = fun m -> Pure(Text(\"n\")); "
+    ++ "let expand = fun m -> case m | SpliceRef((_, v)) => v end "
+    ++ "} in ^^livelit(^r((1)))";
+  let value = () => {
+    let (_, info) = Test_LivelitProj.info_of_first_projector(program);
+    switch (Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, "r")) {
+    | Some({ impl: Defined(Some(def)), id, _ }) =>
+      switch (
+        UserLivelitEval.definition(
+          ~statics_at=info.statics_at,
+          ~binder=id,
+          def,
+        )
+      ) {
+      | Ok(value) => value
+      | Error(err) => fail(err)
+      }
+    | Some({ impl: Defined(None) | Builtin(_), _ })
+    | None => fail("no defined livelit r in " ++ program)
+    };
+  };
+  [
+    test_case(
+      "init's new_splice makes a splice, and answers the ref to it",
+      `Quick,
+      () => {
+        let started = UserLivelitEval.init_effects(value());
+        switch (started) {
+        | Ok((model, [UserLivelitEval.NewSplice(id, code)])) =>
+          check(option(string), "the code", Some("1"), code);
+          check(
+            option(string),
+            "the ref's id",
+            Some(id),
+            Option.map(UserLivelitEval.of_splice_ref(model), ~f=fst),
+          );
+        | Ok(_) => fail("not one new splice")
+        | Error(err) => fail(err)
+        };
+      },
+    ),
+    test_case(
+      "update's set_splice sets the splice its ref names",
+      `Quick,
+      () => {
+        let model =
+          UserLivelitEval.splice_ref("s", IdTagged.FreshGrammar.Exp.int(3));
+        let action = IdTagged.FreshGrammar.Exp.int(0);
+        switch (UserLivelitEval.update_effects(value(), model, action)) {
+        | Ok((_, effects)) =>
+          check(
+            list(string),
+            "the effects",
+            [UserLivelitEval.show_splice_effect(SetSplice("s", "7"))],
+            List.map(effects, ~f=UserLivelitEval.show_splice_effect),
+          )
+        | Error(err) => fail(err)
+        };
+      },
+    ),
+  ];
+};
+
 /* A model an update answers, with the splices it makes or sets, written
    into the use (SpliceStore): a ref becomes the splice it names. */
 let splice_store_tests = {
@@ -708,5 +779,6 @@ let tests = (
   @ key_tests
   @ init_tests
   @ cache_tests
+  @ effect_tests
   @ splice_store_tests,
 );

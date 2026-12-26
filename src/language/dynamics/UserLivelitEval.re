@@ -447,20 +447,6 @@ let update_effects =
     : result((Exp.t, list(splice_effect)), string) =>
   run(~member="update", ~step=update_step, value, [model, action]);
 
-/* The model alone, where no splice can be made. */
-let without_effects =
-    (~member: string, r: result((Exp.t, list(splice_effect)), string))
-    : result(Exp.t, string) =>
-  switch (r) {
-  | Ok((model, [])) => Ok(model)
-  | Ok((_, [_, ..._])) =>
-    Error(member ++ " makes or sets a splice, which this use can't hold")
-  | Error(_) as e => e
-  };
-
-let init = (value: Exp.t): result(Exp.t, string) =>
-  without_effects(~member="init", init_effects(value));
-
 /* The last answer of view per use, by the use's id: the definition's value
    and the model view was given, and what it answered. A redraw asks for a
    use's drawing twice, for its box's size and for the box (LivelitProj),
@@ -491,7 +477,3 @@ let view =
     html;
   };
 };
-
-let update =
-    (value: Exp.t, model: Exp.t, action: Exp.t): result(Exp.t, string) =>
-  without_effects(~member="update", update_effects(value, model, action));

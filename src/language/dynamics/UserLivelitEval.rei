@@ -45,15 +45,8 @@ let init_effects: Exp.t => result((Exp.t, list(splice_effect)), string);
 let update_effects:
   (Exp.t, Exp.t, Exp.t) => result((Exp.t, list(splice_effect)), string);
 
-/* Given the definition's value: the model a new use starts from. An init
-   that makes a splice is an error here; see init_effects. */
-let init: Exp.t => result(Exp.t, string);
-
 /* The HTML a use, by its id, draws with this model. Its last answer is
    kept while the value and the model read the same. */
 let view:
   (~handlers: view_handlers=?, ~use: Util.Id.t, Exp.t, Exp.t) =>
   result(Exp.t, string);
-
-/* The model after an action, given the model before it. */
-let update: (Exp.t, Exp.t, Exp.t) => result(Exp.t, string);
