@@ -1680,7 +1680,9 @@ let tests = (
           List.fold(
             [
               Haz3lcore.Action.Select(All),
-              Insert("("),
+              Insert("1"),
+              Move(Local(Left, ByChar)),
+              Insert("-"),
               Destruct(Local(Left, ByChar)),
             ],
             ~init=mk_model(),
@@ -1688,34 +1690,18 @@ let tests = (
           );
         let m =
           List.fold(
-            [Haz3lcore.Action.Insert("1"), Insert("+")],
+            [Haz3lcore.Action.Move(Local(Right, ByChar)), Insert("+")],
             ~init=apply(m, undo),
             ~f=act,
           );
-        check(string, "program", "(1+?)", text_of(m));
-        let rec ids = (seg: Haz3lcore.Segment.t) =>
-          List.concat_map(seg, ~f=p =>
-            [
-              Haz3lcore.Piece.id(p),
-              ...switch (p) {
-                 | Tile(t) => List.concat_map(t.children, ~f=ids)
-                 | Grout(_)
-                 | Secondary(_)
-                 | Projector(_) => []
-                 },
-            ]
-          );
-        let ids =
-          Page.Update.get_editor(m.current).editor.state.zipper
-          |> Haz3lcore.Zipper.zip
-          |> ids;
+        check(string, "program", "-1+?", text_of(m));
         check(
           int,
-          "each piece has an id of its own",
-          List.length(ids),
-          List.length(
-            List.dedup_and_sort(ids, ~compare=Haz3lcore.Id.compare),
-          ),
+          "no two pieces have the same id",
+          0,
+          Page.Update.get_editor(m.current).editor.state.zipper
+          |> Haz3lcore.Zipper.zip
+          |> Test_ConfigurationMode.duplicate_ids,
         );
       },
     ),
