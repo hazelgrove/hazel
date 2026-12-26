@@ -73,7 +73,11 @@ let parse_index =
     ~cache_size_bound=4,
     Store.decode(index_of_sexp),
   );
-let decode = raw => Option.bind(raw, ~f=parse_index);
+/* Two tabs can each delete the last slide remaining in the other.
+   With no survivors, open the normal initial deck. */
+let decode = raw =>
+  Option.bind(raw, ~f=parse_index)
+  |> Option.filter(~f=m => !List.is_empty(m.slots));
 let read_index = (~get=HazelDB.kv_get, mode) =>
   decode(get(meta_key(mode)));
 let id_of = (slots, name) =>
@@ -351,17 +355,19 @@ let reconcile = (mode, requested, value, ~writing, before, found) =>
         },
       );
     let active = List.nth_exn(requested.slots, requested.selected) |> fst;
+    /* A coalesced save can include changes from before the last local
+       list change. Its puts and removals still belong to this save. */
+    let changed = id =>
+      writing(program_key(mode, id)) || writing(chat_key(mode, id));
     let kept =
       List.filter(disk.slots, ~f=((id, _)) =>
-        !has(old, id) || has(requested.slots, id)
+        has(requested.slots, id) || !has(old, id) && !changed(id)
       );
     let rec add = (slots, pending) =>
       switch (pending) {
       | [] => slots
       | [(id, name), ...later] =>
-        let editing =
-          writing(program_key(mode, id)) || writing(chat_key(mode, id));
-        if (has(slots, id) || has(old, id) && !editing) {
+        if (has(slots, id) || has(old, id) && !changed(id)) {
           add(slots, later);
         } else {
           let is_free = keys_are_free(mode, ~names=labels(slots));
@@ -374,7 +380,7 @@ let reconcile = (mode, requested, value, ~writing, before, found) =>
           let (left, right) =
             List.split_while(slots, ~f=((k, _)) => !has(later, k));
           add(left @ [(id, name), ...right], later);
-        };
+        }
       };
     let slots = add(kept, requested.slots);
     /* A selection in a stale tab may have disappeared. */

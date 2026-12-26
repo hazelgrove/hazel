@@ -767,6 +767,16 @@ module DeckHistory = {
         ],
       ),
       test(
+        "renaming and editing around an addition drops the old name",
+        [
+          (1, Rename),
+          (1, AddNamed),
+          (1, Switch),
+          (1, Switch),
+          (1, Edit),
+        ],
+      ),
+      test(
         "a refused open leaves a recoverable save",
         [(0, Edit), (0, RefuseOpen), (0, Restart)],
       ),
@@ -1089,9 +1099,7 @@ let damaged_record = () =>
     );
   });
 
-/* One tab's order must survive both replacing the list and editing
-   an addition while another slide is being saved behind it. */
-let closing_order = replace =>
+let with_slides = test =>
   DB.run(() => {
     let named = name => {
       ...Work.make(2, 1),
@@ -1111,6 +1119,13 @@ let closing_order = replace =>
       );
     save(0, [a]);
     DB.drain();
+    test(save, a, b, c);
+  });
+
+/* One tab's order must survive both replacing the list and editing
+   an addition while another slide is being saved behind it. */
+let closing_order = replace =>
+  with_slides((save, a, b, c) => {
     save(1, [a, b]);
     save(2, [a, b, c]);
     let final =
@@ -1140,6 +1155,84 @@ let closing_order = replace =>
       )
     );
     Alcotest.(check(int, "selection", 1, actual.current));
+  });
+
+/* The two saves of b can be combined across the save of c. If c
+   alone is refused, the combined list must not publish its name. */
+let refused_between_edits = () =>
+  with_slides((save, a, b, c) => {
+    save(1, [a, b]);
+    save(2, [a, b, c]);
+    let edited = {
+      ...Work.type_key(b),
+      name: b.name,
+    };
+    save(1, [a, edited, c]);
+    let key = SlideStore.slide_key(Scratch, c.name);
+    DB.abort();
+    while (DB.pending() > 0) {
+      if (DB.count("+transactions[0].values.has('" ++ key ++ "')") == 1) {
+        DB.abort();
+      } else {
+        DB.commit();
+      };
+    };
+    another_tab(() => {
+      let deck = DeckHistory.deck();
+      Alcotest.(
+        check(
+          list(string),
+          "only committed slides",
+          ["a", "b"],
+          SlideDeck.names(deck),
+        )
+      );
+      same_slide("the later edit", edited, SlideDeck.current(deck));
+    });
+    HazelDB.kv_journal(() => ());
+    DB.crash();
+    DB.drain();
+    let deck = DeckHistory.deck();
+    Alcotest.(
+      check(
+        list(string),
+        "the remaining addition",
+        ["a", "b", "c"],
+        SlideDeck.names(deck),
+      )
+    );
+    same_slide("the refused slide", c, List.last_exn(deck.slides));
+  });
+
+let crossed_deletions = () =>
+  with_slides((save, a, b, _) => {
+    save(1, [a, b]);
+    DB.drain();
+    let keep = name => {
+      let remaining =
+        SlideStore.load_slide(~settings=DeckHistory.settings, Scratch, name);
+      save(0, [remaining]);
+      DB.drain();
+    };
+    another_tab(() => keep(b.name));
+    keep(a.name);
+    another_tab(() => {
+      let deck =
+        SlideStore.load_all(
+          Scratch,
+          ~settings=DeckHistory.settings,
+          ~default_names=["Scratchpad 1"],
+          ~default_current=0,
+        );
+      Alcotest.(
+        check(
+          list(string),
+          "no survivors, open the default deck",
+          ["Scratchpad 1"],
+          SlideDeck.names(deck),
+        )
+      );
+    });
   });
 
 let tests = (
@@ -1218,6 +1311,16 @@ let tests = (
     Alcotest.test_case(
       "editing a pending addition keeps the addition order", `Quick, () =>
       closing_order(false)
+    ),
+    Alcotest.test_case(
+      "a refused addition between two saves stays unlisted",
+      `Quick,
+      refused_between_edits,
+    ),
+    Alcotest.test_case(
+      "two tabs delete opposite slides",
+      `Quick,
+      crossed_deletions,
     ),
   ]
   @ history
