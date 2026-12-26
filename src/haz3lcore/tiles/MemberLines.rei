@@ -14,7 +14,8 @@ let level_at: (~line: option(int), ~from: int=?, array(Piece.t), int) => int;
 /* the level of the line the segment ends on */
 let line_after: (~line: option(int), Segment.t) => option(int);
 /* pairs of a subsegment and its incomplete tiles, split by layout after an
-   incomplete tile: at a blank line, and with [use_indent_heuristic] at a
+   incomplete tile: at a blank line, unless a rule of an unclosed `case`
+   follows, and with [use_indent_heuristic] at a
    line indented at-or-left of it */
 let partition_segment:
   (
@@ -24,6 +25,8 @@ let partition_segment:
     Segment.t
   ) =>
   list((Segment.t, list(Tile.t)));
+/* a `case` whose rules may go on below */
+let is_open_case: Tile.t => bool;
 /* what follows a part of a level: its first content, and the indentation
    of that content's line */
 type follows = {

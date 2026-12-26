@@ -386,7 +386,9 @@ edit of a finished program this is read as the completion of the whole would be
 (`Test_CompletionLaw`). An unfinished form is completed with all that it reaches
 into, up to the next line that is indented no deeper, at once: so a key costs no
 more than completing the whole, also in a module that has no `}` yet. A
-module's unfinished member and an unfinished definition end there.
+module's unfinished member and an unfinished definition end there. A blank line
+ends them too, but not an unfinished `case` whose next line with content begins
+with a rule.
 
 ## Roundtripping Segments and Terms
 

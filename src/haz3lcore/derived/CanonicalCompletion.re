@@ -1592,6 +1592,7 @@ let place_trailing_shards =
       ~sort: Sort.t,
       ~aggregate_anchor: option(Piece.t),
       ~content_follows: bool=false,
+      ~line: option(int),
       seg: Segment.t,
       incomplete,
     )
@@ -1641,6 +1642,40 @@ let place_trailing_shards =
   let wall_position = (seg: Segment.t, ~from: int): option(int) =>
     List.findi(seg, ~f=(j, p) => j >= from && is_rule_piece(p))
     |> Option.map(~f=fst);
+  /* The first rule after the `case` [t] at [pos] that is not its own: one on a
+     line indented less than the rules before, or than the `case` itself, which
+     belongs to an unfinished `case` that [t] is in */
+  let outer_rule = (seg: Segment.t, ~pos: int): option(int) => {
+    let pieces = Array.of_list(seg);
+    let held =
+      List.exists(ListUtil.split_n(pos, seg) |> fst, ~f=(p: Piece.t) =>
+        switch (p) {
+        | Tile(t) => is_open_case(t)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => false
+        }
+      );
+    let rec starts_line = j =>
+      j > 0
+      && (
+        Piece.is_linebreak(pieces[j - 1])
+        || (
+          Piece.is_secondary(pieces[j - 1]) || Piece.is_grout(pieces[j - 1])
+        )
+        && starts_line(j - 1)
+      );
+    let level = MemberLines.level_at(~line, pieces);
+    let rec go = (j, own) =>
+      if (j >= Array.length(pieces)) {
+        None;
+      } else if (is_rule_piece(pieces[j]) && starts_line(j)) {
+        level(j) < own ? Some(j) : go(j + 1, level(j));
+      } else {
+        go(j + 1, own);
+      };
+    held ? go(pos + 1, level(pos)) : None;
+  };
   /* the viz anchor must be a piece of the ORIGINAL program: shards
      synthesized earlier in this same fold carry the tile's id, and
      anchoring on one makes the chip render at the tile's visible
@@ -1701,8 +1736,10 @@ let place_trailing_shards =
                   clippable_sort(l_nib.sort)
                     ? clip_position(seg, ~from=cursor, l_nib.sort) : None;
                 let wall =
-                  Sort.equal(l_nib.sort, Sort.Rul) || Tile.is_case(t)
-                    ? None : wall_position(seg, ~from=cursor);
+                  Tile.is_case(t)
+                    ? outer_rule(seg, ~pos)
+                    : Sort.equal(l_nib.sort, Sort.Rul)
+                        ? None : wall_position(seg, ~from=cursor);
                 switch (sort_clip, wall) {
                 | (Some(a), Some(b)) => Some(min(a, b))
                 | (Some(a), None) => Some(a)
@@ -2275,6 +2312,7 @@ let rec complete_segment =
                ~sort,
                ~aggregate_anchor,
                ~content_follows,
+               ~line,
                subseg,
                chosen,
              );

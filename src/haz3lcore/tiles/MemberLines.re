@@ -170,6 +170,26 @@ let opens_members = (t: Tile.t): bool =>
   !Tile.has_end(Right, t)
   && at_members(snd(Mold.nibs(~index=Tile.r_shard(t), Tile.mold(t))).sort);
 
+/* does the next line with content begin with a rule? */
+let starts_rule = (seg: Segment.t): bool =>
+  switch (
+    Segment.next_content(
+      ~skip=
+        p =>
+          Piece.is_linebreak(p) || Piece.is_space(p) || Piece.is_grout(p),
+      seg,
+      0,
+    )
+  ) {
+  | Some((_, Tile(t))) => Tile.is_case_rule(t)
+  | Some((_, Grout(_) | Secondary(_) | Projector(_)))
+  | None => false
+  };
+
+/* a `case` whose rules may go on below */
+let is_open_case = (t: Tile.t): bool =>
+  Tile.is_case(t) && Tile.has_end(Left, t) && !Tile.has_end(Right, t);
+
 /* [line]: the level of [seg]'s first line, when it starts mid-line */
 let partition_segment =
     (
@@ -196,16 +216,21 @@ let partition_segment =
     switch (seg) {
     | [] => List.rev([(List.rev(acc), List.rev(incomplete_acc)), ...parts])
 
-    /* Heuristic 1: blank line (two consecutive linebreaks), except in a
-       member list (an unclosed `{`, whatever before or after it is open
-       too: at an expression level its `module` lacks the `in`), whose members
-       blank lines part; the indent rule still ends it */
+    /* Heuristic 1: blank line (two consecutive linebreaks), except before a
+       rule that an unclosed `case` takes, and in a member list (an unclosed
+       `{`, whatever before or after it is open too: at an expression level its
+       `module` lacks the `in`), whose members blank lines part; the indent rule
+       still ends it */
     | [Secondary(w1), Secondary(w2), ...rest]
         when
           Secondary.is_linebreak(w1)
           && Secondary.is_linebreak(w2)
           && incomplete_before
-          && List.exists(~f=opens_members, incomplete_acc) =>
+          && (
+            List.exists(~f=opens_members, incomplete_acc)
+            || List.exists(~f=is_open_case, incomplete_acc)
+            && starts_rule(rest)
+          ) =>
       go(
         parts,
         [Secondary(w2), ...rest],
