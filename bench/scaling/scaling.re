@@ -669,6 +669,17 @@ let check = (~verbose: bool, name: string) => {
 let definition_counts = (n, name) => {
   let shape =
     List.find(s => EditorWork.name(s) == name, EditorWork.definitions);
+  /* The first insert initializes completion's examples. Include that
+     cost in none of the positions, even if the first literal is in an
+     expression and the program ends at a different sort. */
+  let warmup: Families.t = {
+    name: "warmup",
+    text: EditorWork.definition(Elements),
+    edit_after: n => EditorWork.literal(n / 2),
+    probed: false,
+    largest: 4,
+  };
+  ignore(measure(warmup, 4));
   let text = EditorWork.definition(shape, n);
   let settings = EditorWork.settings;
   let z =
@@ -676,21 +687,6 @@ let definition_counts = (n, name) => {
     |> Option.get;
   let cached = EditorWork.statics(~settings, ~is_dynamic_term=false, z);
   let syntax = EditorWork.syntax(z, cached);
-  ignore(
-    calculate(
-      ~settings,
-      ~is_edited=true,
-      cached,
-      {
-        root: Exp,
-        syntax,
-        state: {
-          zipper: z,
-          col_target: None,
-        },
-      },
-    ),
-  );
   print_endline(
     "shape size index action syntax semantics statics chunks_built items_read chunks",
   );
@@ -740,11 +736,39 @@ let definition_counts = (n, name) => {
     [0, n / 2, n - 1],
   );
 };
+/* The work of combining item maps is invisible to the node budget:
+   copying one binding constructs no syntax. Replacing nearly the
+   entire program must stay close to the cost of reading it once. */
+let large_item_budget = () => {
+  let n = 128;
+  let text = EditorWork.definition(Elements, n);
+  let z = EditorWork.zipper_of(text);
+  let old = CachedSyntax.init(~root=Exp, z);
+  let point = point_after(~sub=EditorWork.literal(n / 2), text);
+  let z = with_caret_at(point, old.measured, z);
+  let edited = EditorWork.perform(z, [Insert("1")]);
+  let cold = EditorWork.fresh_copy(edited) |> Zipper.unselect_and_zip;
+  let changed = Zipper.unselect_and_zip(edited);
+  skip_uncounted();
+  let (_, read) = count(() => MakeTerm.program(~root=Exp, cold));
+  let (_, patch) =
+    count(() => MakeTerm.program(~root=Exp, ~previous=old.segment, changed));
+  if (patch * 100 > 117 * read) {
+    Printf.eprintf(
+      "scaling: replacing one large item costs %d blocks, more than 117%% of reading it (%d)\n",
+      patch,
+      read,
+    );
+    exit(1);
+  };
+};
+
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--definition", shape, n] => definition_counts(int_of_string(n), shape)
   | ["--list"] =>
     self_test();
+    large_item_budget();
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)

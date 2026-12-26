@@ -3450,16 +3450,32 @@ module Incr = {
     let member = Sort.equal(root, Sort.Mod);
     let skel = reskel(~sort=root, ~prev=prev_skel, seg);
     let (entries, d) = parse_level(~skel, ~root, ~member, ~masks, ~prev, lv);
-    /* the pre-fixup unions: drop the bindings of entries gone, add those
-       of entries come */
+    /* When one definition owns most of a map, add the other bindings
+       to its tree. On the next edit the two trees still share most of
+       their branches. The difference skips those and keeps just the
+       other bindings. Values play no role in removal. */
     let drop = (m, keys) =>
-      Id.Map.fold(keys, ~init=m, ~f=(~key as id, ~data as _, m) =>
-        Id.Map.remove(m, id)
-      );
+      if (Id.Map.length(keys) * 2 > Id.Map.length(m)) {
+        Id.Map.fold_symmetric_diff(
+          m,
+          keys,
+          ~data_equal=(_, _) => true,
+          ~init=Id.Map.empty,
+          ~f=
+            (rest, (key, diff)) =>
+              switch (diff) {
+              | `Left(data) => Id.Map.set(rest, ~key, ~data)
+              | `Right(_)
+              | `Unequal(_) => rest
+              },
+        );
+      } else {
+        Id.Map.fold(keys, ~init=m, ~f=(~key as id, ~data as _, m) =>
+          Id.Map.remove(m, id)
+        );
+      };
     let add = (m, kvs) =>
-      Id.Map.fold(kvs, ~init=m, ~f=(~key, ~data, m) =>
-        Id.Map.set(m, ~key, ~data)
-      );
+      Id.Map.merge_skewed(m, kvs, ~combine=(~key as _, _, data) => data);
     let (m_map, m_td, m_proj) =
       List.fold_left(
         ~f=
