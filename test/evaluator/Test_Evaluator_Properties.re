@@ -877,8 +877,8 @@ let check_incremental_runs =
           check(
             test_reports(testable),
             msg ++ " (test reports)",
-            state_fresh.tests,
-            state_incr.tests,
+            TestMap.to_list(state_fresh.tests),
+            TestMap.to_list(state_incr.tests),
           );
           check(testable, msg, e_fresh, e_incr);
           check_same_samples(
