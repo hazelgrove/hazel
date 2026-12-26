@@ -169,25 +169,32 @@ module MarshalEncoding: ENCODING = {
      representation (_z). All other ints on this wire fit the evaluator,
      and double arrays (including FloatUtil.t) are already portable.
 
-     Only a JS page with a narrower worker needs this. Copy the graph for
-     Marshal, preserving sharing and cycles including the previous cache.
-     Map.forEach visits newly added keys, so no recursion on deep terms. */
+     Only a JS page with a narrower worker needs this. Set.forEach visits
+     newly added blocks without recursion. Usually nothing needs replacing.
+     Otherwise copy the graph for Marshal, preserving sharing and cycles
+     including the previous cache. */
   let for_narrow_worker =
     Js.Unsafe.pure_js_expr(
       {|(function (root, max) {
-          var copies = new Map();
-          function copy(v) {
-            if (typeof v === 'number' && (v > max || v < -max - 1))
-              return BigInt(v);
-            if (!Array.isArray(v) || v[0] === 254) return v;
-            if (!copies.has(v)) copies.set(v, v.slice());
-            return copies.get(v);
-          }
-          var result = copy(root);
-          copies.forEach(function (dst, src) {
-            for (var i = 1; i < src.length; i++) dst[i] = copy(src[i]);
+          var blocks = new Set([root]), replacements = new Map();
+          blocks.forEach(function (src) {
+            for (var i = 1; i < src.length; i++) {
+              var v = src[i];
+              if (Array.isArray(v) && v[0] !== 254) blocks.add(v);
+              if (typeof v === 'number' && (v > max || v < -max - 1))
+                replacements.set(v, BigInt(v));
+            }
           });
-          return result;
+          if (!replacements.size) return root;
+          blocks.forEach(function (src) { replacements.set(src, src.slice()); });
+          blocks.forEach(function (src) {
+            var dst = replacements.get(src);
+            for (var i = 1; i < src.length; i++) {
+              var v = src[i];
+              if (replacements.has(v)) dst[i] = replacements.get(v);
+            }
+          });
+          return replacements.get(root);
         })|},
     );
   let encode_request = (req: ClientMessage.t): request => {
