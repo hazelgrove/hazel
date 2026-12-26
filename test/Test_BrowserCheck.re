@@ -659,7 +659,7 @@ let shortcuts_wait_for_the_modal = () => {
 /* Runs [f] with the global [name] set to [value] (or absent), then restores
    it. */
 let with_global =
-    (name: string, value: option(Js.Unsafe.any), f: unit => unit): unit => {
+    (name: string, value: option(Js.Unsafe.any), f: unit => 'a): 'a => {
   let global = Js.Unsafe.global;
   let had =
     Js.to_bool(

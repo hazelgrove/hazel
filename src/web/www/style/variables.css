@@ -67,7 +67,6 @@
   --top-bar-z: 31;
   --explainthis-expander-z: 31;
   --top-bar-hover-z: 33;
-  --load-timeline-z: 34; /* over the bars, under modals */
 
   /* HACKS */
   --modal-back-z: 100;

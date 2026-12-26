@@ -87,11 +87,9 @@
   }
 }
 
-/* The load's phases and their times, under the nut (index.html). Placed
-   below the "loading" label without taking space in its column, so the nut
-   stays centred as the list grows. Once the editor replaces the loading
-   screen, and only with the performance HUD on (?hud), it moves to the
-   page's corner (.done) and fades (.fade). */
+/* The load's phases and their times, under the nut, on a slow load
+   (index.html). Placed below the "loading" label without taking space in its
+   column, so the nut does not move when the list appears or grows. */
 
 #load-timeline {
   position: absolute;
@@ -130,33 +128,4 @@
 
 #load-timeline .name.running::after {
   content: " …";
-}
-
-#load-timeline .total {
-  border-top: 1px solid currentColor;
-  margin-top: 0.2em;
-  padding-top: 0.2em;
-}
-
-#load-timeline.done {
-  position: fixed;
-  top: auto;
-  left: auto;
-  right: 1rem;
-  bottom: 2.5rem; /* clear of the status bar */
-  transform: none;
-  margin: 0;
-  padding: 0.5em 0.9em;
-  background-color: var(--ui-bkg);
-  border: 1px solid var(--border-success);
-  border-radius: 0.5em;
-  opacity: 0.9;
-  z-index: var(--load-timeline-z);
-  cursor: pointer;
-  transition: opacity 1.5s;
-}
-
-#load-timeline.fade {
-  opacity: 0;
-  pointer-events: none; /* a fading list must not take the page's clicks */
 }

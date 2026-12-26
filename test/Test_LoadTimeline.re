@@ -1,36 +1,41 @@
 open Alcotest;
 module Js = Js_of_ocaml.Js;
 
-/* index.html lists the load's phases and their times under the loading nut,
-   from an inline script that Main.re (through LoadTimeline.phase) and the
-   browser check mark. Run both real scripts against Test_BrowserCheck's
-   stubbed page, to which a loading screen and a clock are added, and play a
-   load through: hazel.js runs, the browser warning (if any) is held and
-   clicked, the editor replaces the loading screen, a frame is drawn. */
+/* index.html records the load's phases and their times, and lists them under
+   the loading nut when the load is slow, from an inline script that Main.re
+   (through LoadTimeline.phase) and the browser check mark. Run both real
+   scripts against Test_BrowserCheck's stubbed page, to which a loading screen
+   and a clock are added, and play a load through: hazel.js runs, the browser
+   warning (if any) is held and clicked, the editor replaces the loading
+   screen, a frame is drawn. The developer sidebar's Loading section is then
+   drawn from what the script left. */
 
-/* [search] is the address's query. [warning]: the browser lacks a feature, so
-   the modal is shown and clicked. [late]: hazel.js has not downloaded or run
-   by the click. [hidden]: the tab is hidden when the editor replaces the
-   loading screen; [hide]: it is hidden while waiting for that frame. */
+/* [warning]: the browser lacks a feature, so the modal is shown and clicked.
+   [late]: hazel.js has not downloaded or run by the click. [hidden]: the tab
+   is hidden when the editor replaces the loading screen; [hide]: it is hidden
+   while waiting for that frame. [stall]: ms of synchronous work before "first
+   view" is marked, in which no timer runs. [wait]: ms that "first view" then
+   runs before the timer does. [sizes]: each file's (transferSize,
+   encodedBodySize), in the order of [hazelRuns]'s files; empty in a browser
+   that reports neither. */
 type load = {
-  search: string,
   warning: bool,
   late: bool,
   hidden: bool,
   hide: bool,
+  stall: int,
+  wait: int,
+  sizes: list((int, int)),
 };
 
 let plain = {
-  search: "",
   warning: false,
   late: false,
   hidden: false,
   hide: false,
-};
-
-let with_hud = {
-  ...plain,
-  search: "?hud",
+  stall: 0,
+  wait: 1000,
+  sizes: [],
 };
 
 /* The page, between the stub and the two scripts. */
@@ -44,12 +49,6 @@ let page = {|
     },
   };
   var performance = window.performance;
-  var location = { search: env.search };
-  var logged = [], tables = [];
-  var console = {
-    log: function (s) { logged.push(s); },
-    table: function (rows) { tables.push(rows); },
-  };
   var ticks = [], timeouts = [], frames = [], observer = null;
   var setInterval = function (f) { ticks.push(f); return f; };
   var clearInterval = function (f) {
@@ -66,8 +65,6 @@ let page = {|
   };
   var container = node("div"), loading = node("div"), list = node("div");
   list.id = "load-timeline";
-  var classes = [];
-  list.classList = { add: function (c) { classes.push(c); } };
   loading.appendChild(list);
   container.appendChild(loading);
   document.body.appendChild(container);
@@ -92,7 +89,16 @@ let scenario = {|
   /* As Main.re's boot: its first mark is made at once. */
   function boot() { window.hazelLoadPhase("reading saved state"); }
   function hazelRuns() {
-    downloads = [{ name: "http://localhost/hazel.js", responseEnd: 200 }];
+    /* late.js ends after hazel.js: not part of "downloading". */
+    downloads = [["bundled.js", 150], ["hazel.js", 200], ["late.js", 250]]
+      .map(function (f, i) {
+        var e = { name: "http://localhost/" + f[0], responseEnd: f[1] };
+        if (env.sizes[i]) {
+          e.transferSize = env.sizes[i][0];
+          e.encodedBodySize = env.sizes[i][1];
+        }
+        return e;
+      });
     window.__hazelWhenReady(boot);
   }
   now = 300;
@@ -107,9 +113,10 @@ let scenario = {|
       .listeners, "click");
   }
   if (env.late) { now = 5400; hazelRuns(); }
-  now += 100;
+  now += 100 + env.stall;
   window.hazelLoadPhase("first view");
-  now += 1000;
+  var atMark = rows();
+  now += env.wait;
   ticks.forEach(function (f) { f(); });
   var during = rows();
   var running = list.children.filter(function (c) {
@@ -132,14 +139,12 @@ let scenario = {|
       return p.name + " " + p.start + "+" + p.ms;
     }),
     total: T.done ? T.total : -1,
+    atMark: atMark,
     during: during,
     running: running,
-    corner: list.parentNode === document.body && classes.join() === "done",
-    card: list.parentNode === document.body ? rows() : [],
-    tabled: tables.map(function (t) {
-      return t.map(function (r) { return r.phase; }).join();
-    }),
-    logged: logged.length,
+    atEnd: rows(),
+    timeline: T,
+    bytes: T.phases[0].bytes === undefined ? -1 : T.phases[0].bytes,
     ticking: ticks.length,
   };
 |};
@@ -147,12 +152,12 @@ let scenario = {|
 type outcome = {
   phases: list(string), /* "name start+ms", in the order recorded */
   total: int, /* -1 if the list never finished */
-  during: list(string), /* the names listed while "first view" runs */
+  at_mark: list(string), /* the names listed once "first view" is marked */
+  during: list(string), /* the names listed once the timer has run */
   running: list(string), /* the texts of the running row */
-  corner: bool, /* the finished list is on document.body, styled as done */
-  card: list(string), /* the names it lists there */
-  tabled: list(string), /* each console table's phase names */
-  logged: int,
+  at_end: list(string), /* the names listed when the load is over */
+  bytes: int, /* of the first phase in the data; -1 if it has none */
+  timeline: Js.Unsafe.any, /* window.hazelLoadTimeline */
   ticking: int /* repaint timers still set */
 };
 
@@ -182,10 +187,33 @@ let run = (load: load): outcome => {
       ("css", Js.Unsafe.inject(Js._true)),
       ("dismissed", Js.Unsafe.inject(Js.null)),
       ("broken", Js.Unsafe.inject(Js._false)),
-      ("search", Js.Unsafe.inject(Js.string(load.search))),
       ("late", Js.Unsafe.inject(Js.bool(load.late))),
       ("hidden", Js.Unsafe.inject(Js.bool(load.hidden))),
       ("hide", Js.Unsafe.inject(Js.bool(load.hide))),
+      ("stall", Js.Unsafe.inject(load.stall)),
+      ("wait", Js.Unsafe.inject(load.wait)),
+      (
+        "sizes",
+        Js.Unsafe.inject(
+          load.sizes
+          |> List.map(~f=((transfer, body)) =>
+               Js.array([|transfer, body|])
+             )
+          |> Array.of_list
+          |> Js.array,
+        ),
+      ),
+      (
+        "sizes",
+        Js.Unsafe.inject(
+          load.sizes
+          |> List.map(~f=((transfer, body)) =>
+               Js.array([|transfer, body|])
+             )
+          |> Array.of_list
+          |> Js.array,
+        ),
+      ),
     |]);
   let out =
     Js.Unsafe.fun_call(
@@ -204,12 +232,12 @@ let run = (load: load): outcome => {
   {
     phases: strings("phases"),
     total: int("total"),
+    at_mark: strings("atMark"),
     during: strings("during"),
     running: strings("running"),
-    corner: Test_BrowserCheck.bool_field(out, "corner"),
-    card: strings("card"),
-    tabled: strings("tabled"),
-    logged: int("logged"),
+    at_end: strings("atEnd"),
+    bytes: int("bytes"),
+    timeline: Js.Unsafe.get(out, "timeline"),
     ticking: int("ticking"),
   };
 };
@@ -230,80 +258,110 @@ let loaded = [
   "drawing 1900+2000",
 ];
 
-let names = [
-  "downloading",
-  "starting scripts",
-  "reading saved state",
-  "first view",
-  "drawing",
-];
-
-let check_quiet = (out: outcome) => {
-  check(bool, "no corner list", false, out.corner);
-  check(list(string), "no console table", [], out.tabled);
-  check(int, "nothing logged", 0, out.logged);
-};
-
-let check_hud = (out: outcome, names: list(string)) => {
-  check(bool, "the list moved to the page", true, out.corner);
-  check(
-    list(string),
-    "the corner list",
-    names @ ["total, first frame"],
-    out.card,
+/* The Loading section's table, a line per row; its message if it has none. */
+let section = (timeline: option(Js.Unsafe.any)): list(string) =>
+  Test_BrowserCheck.with_global(
+    "hazelLoadTimeline",
+    timeline,
+    () => {
+      open Virtual_dom_test_helpers;
+      let node =
+        Virtual_dom.Vdom.Node.div(
+          Web.LoadingSection.view(
+            ~globals=
+              Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+          ),
+        )
+        |> Node_helpers.unsafe_convert_exn;
+      let texts = (node, selector) =>
+        Node_helpers.select(node, ~selector)
+        |> List.map(~f=Node_helpers.inner_text);
+      switch (Node_helpers.select(node, ~selector="tr")) {
+      | [] => texts(node, ".perf-empty")
+      | rows =>
+        List.map(rows, ~f=row => String.concat(~sep=" | ", texts(row, "td")))
+      };
+    },
   );
-  check(
-    list(string),
-    "one console table",
-    [String.concat(~sep=",", names)],
-    out.tabled,
-  );
-  check(int, "one log line", 1, out.logged);
-};
 
-let without_hud = () => {
+let phases_and_section = () => {
   let out = run(plain);
   check_phases(out, ~total=3900, loaded);
   check(
     list(string),
-    "listed under the nut while loading",
-    ["downloading", "starting scripts", "reading saved state", "first view"],
-    out.during,
+    "the Loading section",
+    [
+      "phase | time",
+      "downloading | 200ms",
+      "starting scripts | 100ms",
+      "reading saved state | 100ms",
+      "first view | 1.5s",
+      "drawing | 2s",
+      "total, first frame | 3.9s",
+    ],
+    section(Some(out.timeline)),
   );
+};
+
+let section_without_data = () => {
+  let empty = ["No load times recorded."];
+  check(list(string), "outside the page", empty, section(None));
+  check(
+    list(string),
+    "before the first frame",
+    empty,
+    section(Some(Js.Unsafe.eval_string("({ done: false })"))),
+  );
+};
+
+let so_far = [
+  "downloading",
+  "starting scripts",
+  "reading saved state",
+  "first view",
+];
+
+/* The editor replaces the loading screen 1.9 s after navigation. */
+let fast_load_lists_nothing = () => {
+  let out = run(plain);
+  check(list(string), "at a mark", [], out.at_mark);
+  check(list(string), "when the timer runs", [], out.during);
+  check(list(string), "at the end", [], out.at_end);
+};
+
+let slow_load_lists_the_phases = () => {
+  let out =
+    run({
+      ...plain,
+      wait: 2000,
+    });
+  check(list(string), "not yet at the mark", [], out.at_mark);
+  check(list(string), "when the timer runs", so_far, out.during);
   check(
     list(string),
     "the running phase and its time",
-    ["first view", "1.0 s"],
+    ["first view", "2.0 s"],
     out.running,
   );
-  check_quiet(out);
 };
 
-let with_hud_shows_the_list = () => {
-  let out = run(with_hud);
-  check_phases(out, ~total=3900, loaded);
-  check_hud(out, names);
+/* No timer runs during synchronous work: the mark that ends it shows the
+   list. */
+let slow_work_lists_at_the_next_mark = () => {
+  let out =
+    run({
+      ...plain,
+      stall: 2000,
+    });
+  check(list(string), "at the mark", so_far, out.at_mark);
 };
-
-let hud_off = () =>
-  List.iter(
-    ~f=
-      search =>
-        check_quiet(
-          run({
-            ...plain,
-            search,
-          }),
-        ),
-    ["?hud=off", "?hud=0", "?other"],
-  );
 
 /* The click comes after hazel.js has queued its boot, which then marks the
    next phase at once. */
 let warning_is_a_phase = () => {
   let out =
     run({
-      ...with_hud,
+      ...plain,
       warning: true,
     });
   check_phases(
@@ -347,7 +405,7 @@ let warning_ends_at_the_click = () => {
 let hidden_tab = () => {
   let out =
     run({
-      ...with_hud,
+      ...plain,
       hidden: true,
     });
   check_phases(
@@ -360,13 +418,12 @@ let hidden_tab = () => {
       "first view 400+1500",
     ],
   );
-  check_hud(out, List.drop_last_exn(names));
 };
 
 let hidden_while_drawing = () => {
   let out =
     run({
-      ...with_hud,
+      ...plain,
       hide: true,
     });
   check_phases(
@@ -374,8 +431,67 @@ let hidden_while_drawing = () => {
     ~total=2400,
     List.drop_last_exn(loaded) @ ["drawing 1900+500"],
   );
-  check_hud(out, names);
 };
+
+/* A slow load whose first line must read [line], under the nut and in the
+   sidebar; [bytes] is the data's. */
+let check_size = (sizes, ~line: string, ~bytes: int, ()): unit => {
+  let out =
+    run({
+      ...plain,
+      stall: 2000,
+      sizes,
+    });
+  check(string, "under the nut", line, List.hd_exn(out.at_mark));
+  check(
+    string,
+    "in the Loading section",
+    line ++ " | 200ms",
+    List.nth_exn(section(Some(out.timeline)), 1),
+  );
+  check(int, "in window.hazelLoadTimeline", bytes, out.bytes);
+};
+
+/* What the two files before "downloading" ends report: fetched, only
+   confirmed by the server, or taken from the cache without asking. */
+let fetched = body => (body + 300, body);
+let checked = body => (300, body);
+let cached = body => (0, body);
+let visit = (bundled, hazel) => [
+  bundled(145841),
+  hazel(1534989),
+  fetched(5000000),
+];
+
+let first_visit =
+  check_size(
+    visit(fetched, fetched),
+    ~line="downloading 1.7 MB",
+    ~bytes=1681430,
+  );
+
+let reload_checked =
+  check_size(
+    visit(checked, checked),
+    ~line="downloading from cache",
+    ~bytes=600,
+  );
+
+let reload_unasked =
+  check_size(
+    visit(cached, cached),
+    ~line="downloading from cache",
+    ~bytes=0,
+  );
+
+let mixed =
+  check_size(
+    visit(fetched, checked),
+    ~line="downloading 146 kB",
+    ~bytes=146441,
+  );
+
+let no_transfer_size = check_size([], ~line="downloading", ~bytes=-1);
 
 /* LoadTimeline.phase, which Main.re marks with, calls the page's function,
    and does nothing where there is none. */
@@ -398,13 +514,20 @@ let tests = [
   (
     "LoadTimeline",
     [
-      test_case("phases in order, no ?hud", `Quick, without_hud),
+      test_case("phases, and the section's rows", `Quick, phases_and_section),
+      test_case("section without data", `Quick, section_without_data),
+      test_case("fast load: no list", `Quick, fast_load_lists_nothing),
+      test_case("slow load: the list", `Quick, slow_load_lists_the_phases),
       test_case(
-        "?hud: corner list and table",
+        "slow synchronous work: at next mark",
         `Quick,
-        with_hud_shows_the_list,
+        slow_work_lists_at_the_next_mark,
       ),
-      test_case("?hud=off: neither", `Quick, hud_off),
+      test_case("size: first visit", `Quick, first_visit),
+      test_case("size: reload, files checked", `Quick, reload_checked),
+      test_case("size: reload, not asked", `Quick, reload_unasked),
+      test_case("size: some files changed", `Quick, mixed),
+      test_case("size: no transferSize", `Quick, no_transfer_size),
       test_case("browser warning: a phase", `Quick, warning_is_a_phase),
       test_case(
         "warning clicked before hazel.js",
