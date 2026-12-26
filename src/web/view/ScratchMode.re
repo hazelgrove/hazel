@@ -1258,6 +1258,7 @@ module Update = {
             starting
               ? editor
               : SlideCheck.prepare(
+                  ~refresh=() => schedule_action(RefreshStatics),
                   ~autoprobe_mode,
                   ~settings,
                   ~show_incremental_deco,
@@ -1309,6 +1310,7 @@ module Update = {
           ? SlideCheck.result(new_ed.editor.statics.requested, send) : send();
       };
       EvalRequest.send(
+        ~schedule=?remote ? Some(SlideCheck.post) : None,
         ~checked=
           SlideCheck.deliver(~refresh=() => schedule_action(RefreshStatics)),
         requests,

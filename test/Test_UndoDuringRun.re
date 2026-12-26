@@ -947,6 +947,131 @@ let retained_walk = () => {
   );
 };
 
+/* A hidden page can miss every animation frame from typing through a
+   slide switch. On return only the current question may reach the worker.
+   A value and check in the same frame must schedule just one action. */
+let suspended = () => {
+  let frames = Queue.create();
+  let timers = Queue.create();
+  let drain = queue =>
+    while (!Queue.is_empty(queue)) {
+      Queue.dequeue_exn(queue, ());
+    };
+  let frame = SlideCheck.after_frame^;
+  let timer = SlideCheck.after_ms^;
+  let sent = ref(0);
+  WorkerClient.slides := true;
+  SlideCheck.after_frame := (f => Queue.enqueue(frames, f));
+  SlideCheck.after_ms := ((_, f) => Queue.enqueue(timers, f));
+  Exn.protect(
+    ~finally=
+      () => {
+        WorkerClient.slides := false;
+        SlideCheck.current := None;
+        SlideCheck.after_frame := frame;
+        SlideCheck.after_ms := timer;
+      },
+    ~f=
+      () =>
+        with_page(
+          ~transmit=
+            (send, r) => {
+              incr(sent);
+              send(r);
+            },
+          (page, ~run as _, ~finish) => {
+            let slide =
+              switch (history(page).current.editors) {
+              | Scratch({ current, _ }) => current
+              | _ => fail("expected scratch")
+              };
+            let resume = () => {
+              drain(frames);
+              finish();
+              drain(frames);
+              drain(timers);
+              check(
+                int,
+                "one action for both replies",
+                1,
+                Queue.length(page.scheduled),
+              );
+              settle(page);
+            };
+            type_(page, "12");
+            act(page, Editors(Scratch(AddSlide)));
+            type_(page, "34");
+            check(int, "no frames", 0, sent^);
+            resume();
+            check(int, "only the last question", 1, sent^);
+            check_shown("on showing the tab", ("34", "34"), page);
+            act(page, Editors(Scratch(SwitchSlide(slide))));
+            resume();
+            check_shown("back to the first slide", ("12", "12"), page);
+          },
+        ),
+  );
+};
+
+let mark_deadline = () => {
+  open Haz3lcore;
+  let timer = SlideCheck.after_ms^;
+  let alarms = Queue.create();
+  WorkerClient.slides := true;
+  SlideCheck.after_ms :=
+    (
+      (ms, f) =>
+        if (ms == 175) {
+          Queue.enqueue(alarms, f);
+        } else {
+          f();
+        }
+    );
+  Exn.protect(
+    ~finally=
+      () => {
+        WorkerClient.slides := false;
+        SlideCheck.current := None;
+        SlideCheck.after_ms := timer;
+      },
+    ~f=
+      () =>
+        with_page((page, ~run as _, ~finish) => {
+          let visible = () =>
+            List.length(
+              PageStatics.display_marks(
+                PageStatics.of_cache(cell(page).editor.statics),
+              ).
+                errors,
+            );
+          act(page, Globals(ActiveEditor(Paste("other + bad"))));
+          finish();
+          check(int, "start", 2, visible());
+          type_(page, "qr");
+          check(int, "no intervening blink", 2, visible());
+          check(
+            bool,
+            "no command answers",
+            true,
+            CachedStatics.outdated(cell(page).editor.statics),
+          );
+          check(
+            int,
+            "edits share the first deadline",
+            1,
+            Queue.length(alarms),
+          );
+          Queue.dequeue_exn(alarms, ());
+          settle(page);
+          check(int, "only the changed mark expires", 1, visible());
+          type_(page, "s");
+          check(int, "further typing does not revive the mark", 1, visible());
+          finish();
+          check(int, "new answer", 2, visible());
+        }),
+  );
+};
+
 /* Each row starts the page twice, once for immediate checks and once
    with a worker. The first generated row alone can exceed the quick
    budget. The quick Undo and silent-worker examples cover both ways a
@@ -992,6 +1117,16 @@ let tests = (
       },
     )
   @ [
+    test_case(
+      "Typing across slides with animation frames suspended",
+      `Slow,
+      suspended,
+    ),
+    test_case(
+      "A late answer expires just the changed piece",
+      `Slow,
+      mark_deadline,
+    ),
     test_case(
       "Skip only the waiting command when the worker is silent",
       `Quick,

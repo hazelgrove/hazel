@@ -3575,7 +3575,7 @@ let program = {
      can share a long prefix but differ at the first missing shard. */
   let memo =
     ProgramMemo.incremental(
-      ~is_large=((_, _, seg), _) => is_large_seg(seg),
+      ~segment=((_, _, seg)) => seg,
       (prior, (root, masks, seg)) =>
         Incr.go_incr(
           ~root,

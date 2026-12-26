@@ -607,6 +607,66 @@ let long_program = () => {
   });
 };
 
+/* A check can overtake evaluation, even for an edit that leaves the
+   expensive part of the expression intact. Don't drain the old run. */
+let interrupt_range = () =>
+  Loop.with_worker((~send, ~take_posted) => {
+    let ask = (request_id, z) => {
+      let value = raw(MakeTerm.semantic_source(z));
+      let question = {
+        ...PageReply.display,
+        check_only: request_id == 2,
+      };
+      send({
+        request_id,
+        batch: [
+          (
+            "",
+            {
+              ...value,
+              input: {
+                ...value.input,
+                question: Some(question),
+              },
+            },
+          ),
+        ],
+      });
+    };
+    let checked = id =>
+      List.exists(
+        take_posted(),
+        ~f=
+          fun
+          | WorkerServer.ServerMessage.Checked({
+              request_id,
+              reply: Some(_),
+              _,
+            }) =>
+            request_id == id
+          | _ => false,
+      );
+    let text = "length(range(1, 5000000))";
+    let z = Test_Editing.parse_zipper(text ++ "¦");
+    ask(1, z);
+    Loop.run_slice();
+    check(bool, "first check", true, checked(1));
+    check(int, "evaluation is running", 1, Loop.queued^);
+    Loop.run_slice();
+    ask(
+      2,
+      Test_Editing.act_exn(
+        ~root=Exp,
+        ~statics=CachedStatics.empty,
+        z,
+        Insert("+"),
+      ),
+    );
+    Loop.run_slice();
+    check(bool, "next slice checks the edit", true, checked(2));
+    check(int, "old evaluation stopped", 0, Loop.queued^);
+  });
+
 /* Renaming the first unused binder changes every following context.
    None of the following warnings needs another copy of that context. */
 let many_warnings = () => {
@@ -685,6 +745,11 @@ let tests = (
   "WorkerProgram",
   edit_law
   @ [
+    test_case(
+      "Checking during a five-million-element range",
+      `Slow,
+      interrupt_range,
+    ),
     test_case("the first of 2000 warnings", `Slow, many_warnings),
     test_case("a parameterized constructor and its pattern", `Quick, () =>
       replay(
