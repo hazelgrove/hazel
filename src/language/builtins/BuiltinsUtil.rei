@@ -39,6 +39,7 @@ let fn_builtin: fn => builtin;
 let const_builtin: const => builtin;
 let hazel_fn_builtin: hazel_fn => builtin;
 let fixpoint: (Var.t, Exp.t) => fixpoint;
+let builtin_typ: builtin => Typ.t;
 let ctx_entry_of_builtin: builtin => Ctx.entry;
 let form_of_builtin:
   builtin => option((string, TermBase.exp_t => option(TermBase.exp_t)));

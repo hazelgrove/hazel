@@ -51,32 +51,49 @@ let fixpoint = (self: Var.t, body: Exp.t): fixpoint => {
   body,
 };
 
-let ctx_entry_of_builtin: builtin => Ctx.entry =
+/* A prelude signature binds its free type variables in order of first
+   use, just like an annotation on a let. Bind the same names in the
+   implementation, outside the (monomorphic) recursive function. */
+let parameters = (arg, ret) =>
+  switch (
+    ImplicitQuantification.free_tvars(
+      ~ctx=Ctx.empty,
+      [Typ.temp(arg), Typ.temp(ret)],
+    )
+    |> List.map(~f=((name, _)) => Fresh.TPat.var(name))
+  ) {
+  | [] => None
+  | [p] => Some(p)
+  | ps => Some(Fresh.TPat.tuple(ps))
+  };
+
+let builtin_typ: builtin => Typ.t =
   fun
-  | Const({ name, typ, _ }) =>
-    Ctx.VarEntry({
-      name: TyVar.of_written(name),
-      typ: typ |> Typ.fresh,
-      id: Id.invalid,
-      custom_statics: None,
-      stands_for: None,
-    })
-  | Fn({ name, arg, ret, custom_statics, _ }) =>
-    Ctx.VarEntry({
-      name: TyVar.of_written(name),
-      typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
-      id: Id.invalid,
-      custom_statics,
-      stands_for: None,
-    })
-  | HazelFn({ name, arg, ret, _ }) =>
-    Ctx.VarEntry({
-      name: TyVar.of_written(name),
-      typ: Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret)),
-      id: Id.invalid,
-      custom_statics: None,
-      stands_for: None,
-    });
+  | Const({ typ, _ }) => Typ.fresh(typ)
+  | Fn({ arg, ret, _ })
+  | HazelFn({ arg, ret, _ }) => {
+      let t = Fresh.Typ.arrow(Typ.fresh(arg), Typ.fresh(ret));
+      switch (parameters(arg, ret)) {
+      | None => t
+      | Some(p) => Fresh.Typ.poly(p, t)
+      };
+    };
+
+let ctx_entry_of_builtin = b => {
+  let (name, custom_statics) =
+    switch (b) {
+    | Const({ name, _ })
+    | HazelFn({ name, _ }) => (name, None)
+    | Fn({ name, custom_statics, _ }) => (name, custom_statics)
+    };
+  Ctx.VarEntry({
+    name: TyVar.of_written(name),
+    typ: builtin_typ(b),
+    id: Id.invalid,
+    custom_statics,
+    stands_for: None,
+  });
+};
 
 let form_of_builtin:
   builtin => option((string, TermBase.exp_t => option(TermBase.exp_t))) =
@@ -129,11 +146,25 @@ let with_stable_ids = (name: string, imp: Exp.t): Exp.t => {
   );
 };
 
-let hazel_fn_term =
-    (~closure: option(Environment.t(Exp.t)), { name, imp, _ }: hazel_fn)
-    : Exp.t =>
+let function_term = (name, arg, ret, body) =>
   with_stable_ids(
     name,
+    switch (parameters(arg, ret)) {
+    | None => body
+    | Some(p) => Fresh.Exp.typ_fun(p, body, Some(name))
+    },
+  );
+
+let hazel_fn_term =
+    (
+      ~closure: option(Environment.t(Exp.t)),
+      { name, arg, ret, imp, _ }: hazel_fn,
+    )
+    : Exp.t =>
+  function_term(
+    name,
+    arg,
+    ret,
     Fresh.(Exp.fix_f(Pat.var(imp.self), imp.body, closure)),
   );
 
@@ -145,9 +176,9 @@ let imp_of_builtin: builtin => (string, TermBase.exp_t) =
      what the body makes is of the declared type by itself. A cast around it
      would say nothing of either, and take steps at every call. */
   | HazelFn(f) => (f.name, hazel_fn_term(~closure=None, f))
-  | Fn({ name, _ }) => (
+  | Fn({ name, arg, ret, _ }) => (
       name,
-      with_stable_ids(name, Fresh.Exp.builtin_fun(name)),
+      function_term(name, arg, ret, Fresh.Exp.builtin_fun(name)),
     );
 
 let name_of_builtin: builtin => string =

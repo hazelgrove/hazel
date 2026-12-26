@@ -941,8 +941,7 @@ let same_program =
   }).
     exp;
 
-let tuples_as_written = p => {
-  let { written, left_out, instances } = program_of(p);
+let agrees_as_written = ({ written, left_out, instances }: program) => {
   let (m, el) = checked(left_out);
   let (m', el') = checked(written);
   same_errors(~instances, m, m')
@@ -963,6 +962,8 @@ let tuples_as_written = p => {
     || same_result(Written.result(el), Written.result(el'))
   );
 };
+
+let tuples_as_written = p => agrees_as_written(program_of(p));
 
 /* The list has the same elements after a permutation. Compare by the ids
    they kept, including the names and places of entries inside them. */

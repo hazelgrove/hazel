@@ -13,20 +13,18 @@ module Ord: {
 module Either: {
   /* `abs a, b -> …`, the type function itself */
   let t: Typ.t;
-  /* `Either(?, ?)`, the type at unknown arguments */
-  let applied: Typ.t;
-  let pat_left: Grammar.pat_t(IdTagged.IdTag.t);
-  let pat_right: Grammar.pat_t(IdTagged.IdTag.t);
+  let applied: (Typ.t, Typ.t) => Typ.t;
+  let pat_left: (Typ.t, Typ.t) => Grammar.pat_t(IdTagged.IdTag.t);
+  let pat_right: (Typ.t, Typ.t) => Grammar.pat_t(IdTagged.IdTag.t);
 };
 module Option: {
   /* `abs a -> …`, the type function itself */
   let t: Typ.t;
-  /* `Option(?)`, the type at an unknown argument */
-  let applied: Typ.t;
-  let none: Grammar.exp_t(IdTagged.IdTag.t);
-  let some: Grammar.exp_t(IdTagged.IdTag.t);
-  let pat_none: Grammar.pat_t(IdTagged.IdTag.t);
-  let pat_some: Grammar.pat_t(IdTagged.IdTag.t);
+  let applied: Typ.t => Typ.t;
+  let none: Typ.t => Grammar.exp_t(IdTagged.IdTag.t);
+  let some: Typ.t => Grammar.exp_t(IdTagged.IdTag.t);
+  let pat_none: Typ.t => Grammar.pat_t(IdTagged.IdTag.t);
+  let pat_some: Typ.t => Grammar.pat_t(IdTagged.IdTag.t);
   let builtins: list(BuiltinsUtil.hazel_fn);
 };
 module JSON: {

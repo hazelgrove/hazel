@@ -545,13 +545,19 @@ let string_fns: list(BuiltinsUtil.fn) = [
   },
 ];
 
-/* Their parameter (?, ?) takes entries with any labels. */
+/* These two primitives read by position, even when the pair carries
+   labels. Keep the label slots open independently of the payloads. */
+let pair_arg = () =>
+  prod_entries([
+    labeled'(Label.empty_hole(), var("a")),
+    labeled'(Label.empty_hole(), var("b")),
+  ]).
+    term;
 let pair_fns: list(BuiltinsUtil.fn) = [
   {
     name: "fst",
-    arg:
-      Prod([Unlabeled(unknown(Internal)), Unlabeled(unknown(Internal))]),
-    ret: Unknown(Internal),
+    arg: pair_arg(),
+    ret: var("a").term,
     imp: d => {
       let-unbox t = (TupleEntriesN(2), d);
       switch (t) {
@@ -565,9 +571,8 @@ let pair_fns: list(BuiltinsUtil.fn) = [
   },
   {
     name: "snd",
-    arg:
-      Prod([Unlabeled(unknown(Internal)), Unlabeled(unknown(Internal))]),
-    ret: Unknown(Internal),
+    arg: pair_arg(),
+    ret: var("b").term,
     imp: d => {
       let-unbox t = (TupleEntriesN(2), d);
       switch (t) {

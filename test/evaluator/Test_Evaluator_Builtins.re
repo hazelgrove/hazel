@@ -32,7 +32,12 @@ let tests = (
       List.iter(Builtins.hazel_fns, ~f=({ name, _ }: BuiltinsUtil.hazel_fn) =>
         switch (Environment.lookup(Builtins.env_init, name)) {
         | Some(d) =>
-          switch (DHExp.term_of(d)) {
+          let body =
+            switch (DHExp.term_of(d)) {
+            | TypFun(_, body, _) => body
+            | _ => d
+            };
+          switch (DHExp.term_of(body)) {
           | FixF(_, _, Some(env)) =>
             check(
               Alcotest.(list(string)),
@@ -43,7 +48,7 @@ let tests = (
               |> List.sort(~compare=String.compare),
             )
           | _ => fail(name ++ " is not a closed fixpoint")
-          }
+          };
         | None => fail(name ++ " is missing from env_init")
         }
       )

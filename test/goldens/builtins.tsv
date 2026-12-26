@@ -1,11 +1,11 @@
 Name	Base	Signature	Written example	Type	Value
 length	[?] -> Int	poly a -> [a] -> Int	length@<Int>([1])	Int	1
-map	([?], ? -> ?) -> [?]	poly a -> poly b -> ([a], a -> b) -> [b]	map@<Int, Int>([1,2], fun x -> x + 1)	[Int]	[2,3]
+map	([?], ? -> ?) -> [?]	poly a, b -> ([a], a -> b) -> [b]	map@<Int, Int>([1,2], fun x -> x + 1)	[Int]	[2,3]
 filter	([?], ? -> Bool) -> [?]	poly a -> ([a], a -> Bool) -> [a]	filter@<Int>([1,2], fun x -> x > 1)	[Int]	[2]
-fold_left	([?], (?, ?) -> ?, ?) -> ?	poly a -> poly b -> ([a], (b, a) -> b, b) -> b	fold_left@<Int, Int>([1,2], fun (s,x) -> s - x, 0)	Int	-3
-flat_map	([?], ? -> [?]) -> [?]	poly a -> poly b -> ([a], a -> [b]) -> [b]	flat_map@<Int, Bool>([1], fun x -> [x > 0])	[Bool]	[true]
-zip	([?], [?]) -> [(?, ?)]	poly a -> poly b -> ([a], [b]) -> [(a, b)]	zip@<Int, Bool>([1],[true])	[(Int,Bool)]	[(1,true)]
-unzip	[(?, ?)] -> ([?], [?])	poly a -> poly b -> [(a, b)] -> ([a], [b])	unzip@<Int, Bool>([(1,true)])	([Int],[Bool])	([1],[true])
+fold_left	([?], (?, ?) -> ?, ?) -> ?	poly a, b -> ([a], (b, a) -> b, b) -> b	fold_left@<Int, Int>([1,2], fun (s,x) -> s - x, 0)	Int	-3
+flat_map	([?], ? -> [?]) -> [?]	poly a, b -> ([a], a -> [b]) -> [b]	flat_map@<Int, Bool>([1], fun x -> [x > 0])	[Bool]	[true]
+zip	([?], [?]) -> [(?, ?)]	poly a, b -> ([a], [b]) -> [(a, b)]	zip@<Int, Bool>([1],[true])	[(Int,Bool)]	[(1,true)]
+unzip	[(?, ?)] -> ([?], [?])	poly a, b -> [(a, b)] -> ([a], [b])	unzip@<Int, Bool>([(1,true)])	([Int],[Bool])	([1],[true])
 reverse	[?] -> [?]	poly a -> [a] -> [a]	reverse@<Int>([1,2])	[Int]	[2,1]
 take	([?], Int) -> [?]	poly a -> ([a], Int) -> [a]	take@<Int>([1,2],1)	[Int]	[1]
 drop	([?], Int) -> [?]	poly a -> ([a], Int) -> [a]	drop@<Int>([1,2],1)	[Int]	[2]
@@ -19,45 +19,45 @@ head	[?] -> ?	poly a -> [a] -> a	head@<Int>([1])	Int	1
 tail	[?] -> [?]	poly a -> [a] -> [a]	tail@<Int>([1,2])	[Int]	[2]
 is_empty	[?] -> Bool	poly a -> [a] -> Bool	is_empty@<Bool>([true])	Bool	false
 nth	([?], Int) -> ?	poly a -> ([a], Int) -> a	nth@<Int>([1,2],1)	Int	2
-fold_right	([?], (?, ?) -> ?, ?) -> ?	poly a -> poly b -> ([a], (a, b) -> b, b) -> b	fold_right@<Int, Int>([1,2], fun (x,s) -> x - s, 0)	Int	-1
+fold_right	([?], (?, ?) -> ?, ?) -> ?	poly a, b -> ([a], (a, b) -> b, b) -> b	fold_right@<Int, Int>([1,2], fun (x,s) -> x - s, 0)	Int	-1
 append	([?], [?]) -> [?]	poly a -> ([a], [a]) -> [a]	append@<Int>([1],[2])	[Int]	[1,2]
 concat	[[?]] -> [?]	poly a -> [[a]] -> [a]	concat@<Int>([[1],[2]])	[Int]	[1,2]
-mapi	([?], (Int, ?) -> ?) -> [?]	poly a -> poly b -> ([a], (Int, a) -> b) -> [b]	mapi@<Int, Int>([2,2], fun (i,x) -> x+i)	[Int]	[2,3]
+mapi	([?], (Int, ?) -> ?) -> [?]	poly a, b -> ([a], (Int, a) -> b) -> [b]	mapi@<Int, Int>([2,2], fun (i,x) -> x+i)	[Int]	[2,3]
 filteri	([?], (Int, ?) -> Bool) -> [?]	poly a -> ([a], (Int, a) -> Bool) -> [a]	filteri@<Int>([1,2], fun (i,x) -> i == 1)	[Int]	[2]
 mem	([?], ?) -> Bool	poly a -> ([a], a) -> Bool	mem@<Int>([1],1)	Bool	true
 partition	([?], ? -> Bool) -> ([?], [?])	poly a -> ([a], a -> Bool) -> ([a], [a])	partition@<Int>([1,2], fun x -> x > 1)	([Int],[Int])	([2],[1])
 rev_append	([?], [?]) -> [?]	poly a -> ([a], [a]) -> [a]	rev_append@<Int>([1,2],[3])	[Int]	[2,1,3]
-fold_left2	([?], [?], (?, ?, ?) -> ?, ?) -> ?	poly a -> poly b -> poly c -> ([a], [b], (c, a, b) -> c, c) -> c	fold_left2@<Int, Bool, Int>([2],[true], fun (s,x,y) -> if y then s+x else s, 1)	Int	3
-fold_right2	([?], [?], (?, ?, ?) -> ?, ?) -> ?	poly a -> poly b -> poly c -> ([a], [b], (a, b, c) -> c, c) -> c	fold_right2@<Int, Bool, Int>([2],[true], fun (x,y,s) -> if y then s+x else s, 1)	Int	3
-map2	([?], [?], (?, ?) -> ?) -> [?]	poly a -> poly b -> poly c -> ([a], [b], (a, b) -> c) -> [c]	map2@<Int, Bool, Int>([1],[true], fun (x,y) -> if y then x else 0)	[Int]	[1]
-all2	([?], [?], (?, ?) -> Bool) -> Bool	poly a -> poly b -> ([a], [b], (a, b) -> Bool) -> Bool	all2@<Int, Int>([1],[2], fun (x,y) -> x < y)	Bool	true
-any2	([?], [?], (?, ?) -> Bool) -> Bool	poly a -> poly b -> ([a], [b], (a, b) -> Bool) -> Bool	any2@<Int, Int>([1],[2], fun (x,y) -> x > y)	Bool	false
+fold_left2	([?], [?], (?, ?, ?) -> ?, ?) -> ?	poly a, b, c -> ([a], [b], (c, a, b) -> c, c) -> c	fold_left2@<Int, Bool, Int>([2],[true], fun (s,x,y) -> if y then s+x else s, 1)	Int	3
+fold_right2	([?], [?], (?, ?, ?) -> ?, ?) -> ?	poly a, b, c -> ([a], [b], (a, b, c) -> c, c) -> c	fold_right2@<Int, Bool, Int>([2],[true], fun (x,y,s) -> if y then s+x else s, 1)	Int	3
+map2	([?], [?], (?, ?) -> ?) -> [?]	poly a, b, c -> ([a], [b], (a, b) -> c) -> [c]	map2@<Int, Bool, Int>([1],[true], fun (x,y) -> if y then x else 0)	[Int]	[1]
+all2	([?], [?], (?, ?) -> Bool) -> Bool	poly a, b -> ([a], [b], (a, b) -> Bool) -> Bool	all2@<Int, Int>([1],[2], fun (x,y) -> x < y)	Bool	true
+any2	([?], [?], (?, ?) -> Bool) -> Bool	poly a, b -> ([a], [b], (a, b) -> Bool) -> Bool	any2@<Int, Int>([1],[2], fun (x,y) -> x > y)	Bool	false
 find	([?], ? -> Bool) -> ?	poly a -> ([a], a -> Bool) -> a	find@<Int>([1,2], fun x -> x > 1)	Int	2
 take_while	([?], ? -> Bool) -> [?]	poly a -> ([a], a -> Bool) -> [a]	take_while@<Int>([1,2], fun x -> x < 2)	[Int]	[1]
 drop_while	([?], ? -> Bool) -> [?]	poly a -> ([a], a -> Bool) -> [a]	drop_while@<Int>([1,2], fun x -> x < 2)	[Int]	[2]
-filter_map	([?], ? -> ?) -> [?]	poly a -> poly b -> ([a], a -> Option(b)) -> [b]	filter_map@<Int, Bool>([1], fun x -> Some@<Bool>(x > 0))	[Bool]	[true]
+filter_map	([?], ? -> ?) -> [?]	poly a, b -> ([a], a -> Option(b)) -> [b]	filter_map@<Int, Bool>([1], fun x -> Some@<Bool>(x > 0))	[Bool]	[true]
 nth_opt	([?], Int) -> Option(?)	poly a -> ([a], Int) -> Option(a)	nth_opt@<Int>([1],1)	Option(Int)	None@<Int>
 find_opt	([?], ? -> Bool) -> Option(?)	poly a -> ([a], a -> Bool) -> Option(a)	find_opt@<Int>([1], fun x -> x == 1)	Option(Int)	Some@<Int>(1)
 find_index	([?], ? -> Bool) -> Option(?)	poly a -> ([a], a -> Bool) -> Option(Int)	find_index@<Bool>([false,true], fun x -> x)	Option(Int)	Some@<Int>(1)
-find_map	([?], ? -> Option(?)) -> Option(?)	poly a -> poly b -> ([a], a -> Option(b)) -> Option(b)	find_map@<Int, Bool>([1], fun x -> Some@<Bool>(x > 0))	Option(Bool)	Some@<Bool>(true)
-find_mapi	([?], (Int, ?) -> Option(?)) -> Option(?)	poly a -> poly b -> ([a], (Int, a) -> Option(b)) -> Option(b)	find_mapi@<Bool, Int>([true], fun (i,x) -> Some@<Int>(i))	Option(Int)	Some@<Int>(0)
+find_map	([?], ? -> Option(?)) -> Option(?)	poly a, b -> ([a], a -> Option(b)) -> Option(b)	find_map@<Int, Bool>([1], fun x -> Some@<Bool>(x > 0))	Option(Bool)	Some@<Bool>(true)
+find_mapi	([?], (Int, ?) -> Option(?)) -> Option(?)	poly a, b -> ([a], (Int, a) -> Option(b)) -> Option(b)	find_mapi@<Bool, Int>([true], fun (i,x) -> Some@<Int>(i))	Option(Int)	Some@<Int>(0)
 init	(Int, Int -> ?) -> [?]	poly a -> (Int, Int -> a) -> [a]	init@<Int>(2, fun i -> i+1)	[Int]	[1,2]
-assoc	([(?, ?)], ?) -> ?	poly a -> poly b -> ([(a, b)], a) -> b	assoc@<Int, Bool>([(1,true)],1)	Bool	true
-assoc_opt	([(?, ?)], ?) -> Option(?)	poly a -> poly b -> ([(a, b)], a) -> Option(b)	assoc_opt@<Int, Bool>([(1,true)],1)	Option(Bool)	Some@<Bool>(true)
-mem_assoc	([(?, ?)], ?) -> Bool	poly a -> poly b -> ([(a, b)], a) -> Bool	mem_assoc@<Int, Bool>([(1,true)],2)	Bool	false
-remove_assoc	([(?, ?)], ?) -> [(?, ?)]	poly a -> poly b -> ([(a, b)], a) -> [(a, b)]	remove_assoc@<Int, Bool>([(1,true)],1)	[(Int,Bool)]	[]
-partition_map	([?], ? -> Either(?, ?)) -> ([?], [?])	poly a -> poly b -> poly c -> ([a], a -> Either(b, c)) -> ([b], [c])	partition_map@<Int, Bool, Int>([1], fun x -> L@<Bool,Int>(x > 0))	([Bool],[Int])	([true],[])
+assoc	([(?, ?)], ?) -> ?	poly a, b -> ([(a, b)], a) -> b	assoc@<Int, Bool>([(1,true)],1)	Bool	true
+assoc_opt	([(?, ?)], ?) -> Option(?)	poly a, b -> ([(a, b)], a) -> Option(b)	assoc_opt@<Int, Bool>([(1,true)],1)	Option(Bool)	Some@<Bool>(true)
+mem_assoc	([(?, ?)], ?) -> Bool	poly a, b -> ([(a, b)], a) -> Bool	mem_assoc@<Int, Bool>([(1,true)],2)	Bool	false
+remove_assoc	([(?, ?)], ?) -> [(?, ?)]	poly a, b -> ([(a, b)], a) -> [(a, b)]	remove_assoc@<Int, Bool>([(1,true)],1)	[(Int,Bool)]	[]
+partition_map	([?], ? -> Either(?, ?)) -> ([?], [?])	poly a, b, c -> ([a], a -> Either(b, c)) -> ([b], [c])	partition_map@<Int, Bool, Int>([1], fun x -> L@<Bool,Int>(x > 0))	([Bool],[Int])	([true],[])
 sort	((?, ?) -> Ord, [?]) -> [?]	poly a -> ((a, a) -> Ord, [a]) -> [a]	sort@<Int>(int_compare,[2,1])	[Int]	[1,2]
 slice	(Int, Int, [?]) -> [?]	poly a -> (Int, Int, [a]) -> [a]	slice@<Int>(1,2,[1,2])	[Int]	[2]
 hd_opt	[?] -> Option(?)	poly a -> [a] -> Option(a)	hd_opt@<Int>([1])	Option(Int)	Some@<Int>(1)
 tl_opt	[?] -> Option(?)	poly a -> [a] -> Option([a])	tl_opt@<Int>([1,2])	Option([Int])	Some@<[Int]>([2])
 unique	[?] -> [?]	poly a -> [a] -> [a]	unique@<Int>([1,1])	[Int]	[1]
-group_on_key	([?], ? -> ?) -> [(?, [?])]	poly a -> poly b -> ([a], a -> b) -> [(b, [a])]	group_on_key@<Int, Bool>([1], fun x -> x > 0)	[(Bool,[Int])]	[(true,[1])]
-option_map	(Option(?), ? -> ?) -> Option(?)	poly a -> poly b -> (Option(a), a -> b) -> Option(b)	option_map@<Int, Bool>(Some@<Int>(1), fun x -> x > 0)	Option(Bool)	Some@<Bool>(true)
-option_bind	(Option(?), ? -> Option(?)) -> Option(?)	poly a -> poly b -> (Option(a), a -> Option(b)) -> Option(b)	option_bind@<Int, Bool>(Some@<Int>(1), fun x -> Some@<Bool>(x > 0))	Option(Bool)	Some@<Bool>(true)
+group_on_key	([?], ? -> ?) -> [(?, [?])]	poly a, b -> ([a], a -> b) -> [(b, [a])]	group_on_key@<Int, Bool>([1], fun x -> x > 0)	[(Bool,[Int])]	[(true,[1])]
+option_map	(Option(?), ? -> ?) -> Option(?)	poly a, b -> (Option(a), a -> b) -> Option(b)	option_map@<Int, Bool>(Some@<Int>(1), fun x -> x > 0)	Option(Bool)	Some@<Bool>(true)
+option_bind	(Option(?), ? -> Option(?)) -> Option(?)	poly a, b -> (Option(a), a -> Option(b)) -> Option(b)	option_bind@<Int, Bool>(Some@<Int>(1), fun x -> Some@<Bool>(x > 0))	Option(Bool)	Some@<Bool>(true)
 option_to_list	Option(?) -> [?]	poly a -> Option(a) -> [a]	option_to_list@<Int>(Some@<Int>(1))	[Int]	[1]
-fst	(?, ?) -> ?	poly a -> poly b -> (a, b) -> a	fst@<Int, Bool>((1,true))	Int	1
-snd	(?, ?) -> ?	poly a -> poly b -> (a, b) -> b	snd@<Int, Bool>((1,true))	Bool	true
+fst	(?, ?) -> ?	poly a, b -> (?=a, ?=b) -> a	fst@<Int, Bool>((1,true))	Int	1
+snd	(?, ?) -> ?	poly a, b -> (?=a, ?=b) -> b	snd@<Int, Bool>((1,true))	Bool	true
 pivot_table	([?], ? -> String, ? -> ?, [?] -> ?) -> [?]	([?], ? -> String, ? -> ?, [?] -> ?) -> [?]	pivot_table([], fun x -> "a", fun x -> 1, fun xs -> 2)	[?]	[]
 group_by_label	([?], ?) -> ?	([?], ?) -> ?	group_by_label([(a="x",b=1,c=true)], `a`)	?	(x=[(b=1,c=true)])
 to_lvs	? -> [(label=String, value=?)]	? -> [(label=String, value=?)]	to_lvs(a=1)	[(label=String,value=Int)]	[(label="a",value=1)]
@@ -71,15 +71,15 @@ flatten	[[?]] -> [?]	poly a -> [[a]] -> [a]	flatten@<Int>([[1],[2]])	[Int]	[1,2]
 rev	[?] -> [?]	poly a -> [a] -> [a]	rev@<Int>([1,2])	[Int]	[2,1]
 exists	([?], ? -> Bool) -> Bool	poly a -> ([a], a -> Bool) -> Bool	exists@<Int>([1,2], fun x -> x > 1)	Bool	true
 for_all	([?], ? -> Bool) -> Bool	poly a -> ([a], a -> Bool) -> Bool	for_all@<Int>([1,2], fun x -> x > 1)	Bool	false
-exists2	([?], [?], (?, ?) -> Bool) -> Bool	poly a -> poly b -> ([a], [b], (a, b) -> Bool) -> Bool	exists2@<Int, Int>([1],[2], fun (x,y) -> x > y)	Bool	false
-for_all2	([?], [?], (?, ?) -> Bool) -> Bool	poly a -> poly b -> ([a], [b], (a, b) -> Bool) -> Bool	for_all2@<Int, Int>([1],[2], fun (x,y) -> x < y)	Bool	true
-concat_map	([?], ? -> [?]) -> [?]	poly a -> poly b -> ([a], a -> [b]) -> [b]	concat_map@<Int, Bool>([1], fun x -> [x > 0])	[Bool]	[true]
-split	[(?, ?)] -> ([?], [?])	poly a -> poly b -> [(a, b)] -> ([a], [b])	split@<Int, Bool>([(1,true)])	([Int],[Bool])	([1],[true])
-combine	([?], [?]) -> [(?, ?)]	poly a -> poly b -> ([a], [b]) -> [(a, b)]	combine@<Int, Bool>([1],[true])	[(Int,Bool)]	[(1,true)]
+exists2	([?], [?], (?, ?) -> Bool) -> Bool	poly a, b -> ([a], [b], (a, b) -> Bool) -> Bool	exists2@<Int, Int>([1],[2], fun (x,y) -> x > y)	Bool	false
+for_all2	([?], [?], (?, ?) -> Bool) -> Bool	poly a, b -> ([a], [b], (a, b) -> Bool) -> Bool	for_all2@<Int, Int>([1],[2], fun (x,y) -> x < y)	Bool	true
+concat_map	([?], ? -> [?]) -> [?]	poly a, b -> ([a], a -> [b]) -> [b]	concat_map@<Int, Bool>([1], fun x -> [x > 0])	[Bool]	[true]
+split	[(?, ?)] -> ([?], [?])	poly a, b -> [(a, b)] -> ([a], [b])	split@<Int, Bool>([(1,true)])	([Int],[Bool])	([1],[true])
+combine	([?], [?]) -> [(?, ?)]	poly a, b -> ([a], [b]) -> [(a, b)]	combine@<Int, Bool>([1],[true])	[(Int,Bool)]	[(1,true)]
 hd	absent	poly a -> [a] -> a	hd@<Int>([1])	Int	1
 mix1			head@<Int>(map@<Int,Int>([1],fun x -> x+1))	Int	2
 mix2			let xs = [(a=1,b=true)] in xs |> map@<(a=Int,b=Bool),Int>(_,fun x -> x.a)	[Int]	[1]
-mix3			let sub = fun (a=x,b=y) -> x-y in map@<(a=Int,b=Int),Int>([(10,3)],sub)	[Int]	[7]
+mix3			let sub : (a=Int,b=Int) -> Int = fun (a=x,b=y) -> x-y in map@<(a=Int,b=Int),Int>([(10,3)],sub)	[Int]	[7]
 mix4			fold_left@<Int,(Int,Int)>([1,2],fun ((s,n),x) -> (s+x,n+1),(0,0))	(Int,Int)	(3,2)
 mix5			append@<Int>([],[2])	[Int]	[2]
 mix6			[1,2] |> reverse@<Int> |> head@<Int>	Int	2

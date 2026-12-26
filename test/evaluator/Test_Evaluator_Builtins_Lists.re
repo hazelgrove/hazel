@@ -280,7 +280,7 @@ let tests = (
         {|find_map([1], fun r -> if r == 1 then find_map([1, 2], fun x -> if x == 2 then Some(x) else None) else None)|},
       )
     ),
-    /* Annotated like the builtin, whose result has type ?. */
+    /* Compare with a gradually typed definition. */
     test_case("user-written find_map nested in a branch of itself", `Quick, () =>
       parse_and_evaluate_test(
         ~ignore_constructor_types=true,
@@ -403,25 +403,25 @@ let tests = (
     test_case("partition_map with L and R values", `Quick, () =>
       parse_and_evaluate_test(
         {|([2, 4], [1, 3])|},
-        {|partition_map([1, 2, 3, 4], fun x -> if int_mod(x, 2) == 0 then L(x) else R(x))|},
+        {|partition_map([1, 2, 3, 4], fun x -> if int_mod(x, 2) == 0 then L@<Int, Int>(x) else R@<Int, Int>(x))|},
       )
     ),
     test_case("partition_map with all L values", `Quick, () =>
       parse_and_evaluate_test(
         {|([1, 2, 3], [])|},
-        {|partition_map([1, 2, 3], fun x -> L(x))|},
+        {|partition_map([1, 2, 3], fun x -> L@<Int, Int>(x))|},
       )
     ),
     test_case("partition_map with all R values", `Quick, () =>
       parse_and_evaluate_test(
         {|([], [1, 2, 3])|},
-        {|partition_map([1, 2, 3], fun x -> R(x))|},
+        {|partition_map([1, 2, 3], fun x -> R@<Int, Int>(x))|},
       )
     ),
     test_case("partition_map with empty list", `Quick, () =>
       parse_and_evaluate_test(
         {|([], [])|},
-        {|partition_map([], fun x -> L(x))|},
+        {|partition_map([], fun x -> L@<Int, Int>(x))|},
       )
     ),
     test_case("sort empty list", `Quick, () =>

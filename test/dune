@@ -37,6 +37,7 @@
  (name files-tests-read)
  (deps
   goldens/colors.tsv
+  goldens/builtins.tsv
   ../src/web/www/index.html
   ../src/web/www/prebundle.js
   ../src/web/www/style/theme-generated.css

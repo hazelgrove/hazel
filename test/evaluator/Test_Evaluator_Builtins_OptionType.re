@@ -56,14 +56,14 @@ let tests = (
       parse_and_evaluate_test(
         ~ignore_constructor_types=true,
         {|None|},
-        {|option_bind(Some(42), fun x -> None)|},
+        {|option_bind(Some@<Int>(42), fun x -> None@<Int>)|},
       )
     }),
     test_case("option_to_list with Some value", `Quick, () => {
       parse_and_evaluate_test({|[42]|}, {|option_to_list(Some(42))|})
     }),
     test_case("option_to_list with None", `Quick, () => {
-      parse_and_evaluate_test({|[]|}, {|option_to_list(None)|})
+      parse_and_evaluate_test({|[]|}, {|option_to_list(None@<Int>)|})
     }),
   ],
 );
