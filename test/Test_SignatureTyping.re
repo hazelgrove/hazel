@@ -78,8 +78,8 @@ let parsed = (text: string): Language.Exp.t =>
   | None => fail("Cannot parse " ++ text)
   };
 
-let reads_as = (text: string, z: Zipper.t): bool =>
-  Language.Exp.fast_equal(term_of(z), parsed(text));
+let reads_as = (expected, z: Zipper.t): bool =>
+  Language.Exp.fast_equal(term_of(z), expected);
 
 let items_in_any_order = (~speed, name, items: list(string)) =>
   test_case(
@@ -90,7 +90,7 @@ let items_in_any_order = (~speed, name, items: list(string)) =>
       let z =
         Test_Editing.mk(before ++ "¦}")
         |> Test_Editing.perform(Zipper.init());
-      let text = before ++ String.concat(~sep="", items) ++ "}";
+      let expected = parsed(before ++ String.concat(~sep="", items) ++ "}");
       List.iter(typed_in_every_order(~before, z, items), ~f=((order, z)) =>
         check(
           bool,
@@ -99,7 +99,7 @@ let items_in_any_order = (~speed, name, items: list(string)) =>
           ++ ": "
           ++ Test_Editing.printer(z),
           true,
-          reads_as(text, z),
+          reads_as(expected, z),
         )
       );
     },
@@ -114,9 +114,9 @@ let as_a_let_item = (~speed, name, parts_of: string => list(string)) =>
     () => {
       let orders_read = item => {
         let parts = parts_of(item);
-        let text = String.concat(~sep="", parts);
+        let expected = parsed(String.concat(~sep="", parts));
         typed_in_every_order(Zipper.init(), parts)
-        |> List.filter(~f=((_, z)) => reads_as(text, z))
+        |> List.filter(~f=((_, z)) => reads_as(expected, z))
         |> List.map(~f=fst);
       };
       let of_let = orders_read("let n");
@@ -142,7 +142,9 @@ let tests = (
     items_in_any_order(
       ~speed=`Quick,
       "Items of a signature, each with its `;`",
-      [" let y : Int;", " module N : { let x : Int };"],
+      QuickAndSlow.is_quick_run
+        ? ["let y:Int;", "module N:{};"]
+        : [" let y : Int;", " module N : { let x : Int };"],
     ),
     items_in_any_order(
       ~speed=`Slow,
@@ -155,7 +157,7 @@ let tests = (
       ],
     ),
     as_a_let_item(
-      ~speed=`Quick, "`module` can be typed in the orders that `let` can", item =>
+      ~speed=`Slow, "`module` can be typed in the orders that `let` can", item =>
       ["1 : { ", item ++ " : Int", " }"]
     ),
     as_a_let_item(

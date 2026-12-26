@@ -171,6 +171,13 @@ let check_family_uniqueness = (): unit =>
     Form.all_of_family,
   );
 
+/* Says nothing of what is right: Alcotest logs each check, which took most of
+   the time of the tests of every label at every sort. */
+let check = (testable, name, expected, actual) =>
+  if (!Alcotest.equal(testable, expected, actual)) {
+    check(testable, name, expected, actual);
+  };
+
 /* classify_label is total and label-preserving; it picks the first
    remold candidate when one fits the sort (storing that sort), and
    otherwise falls back to stored-sort Any with the fallback mold

@@ -50,9 +50,8 @@ let numbers = List.map(~f=n => Grammar.Exp(Exp.int(n)));
 let is_normal_form = (any: Any.t): bool => {
   let apart = Any.written_apart(any);
   let equal = Printed.equal.any;
-  equal(any, apart)
-  && equal(any, Printed.form(any))
-  && equal(Printed.form(any), Printed.form(apart));
+  let form = Printed.form(any);
+  equal(any, apart) && equal(any, form) && equal(form, Printed.form(apart));
 };
 
 /* [e] with each type variable, at a binder or a use, one of
@@ -82,52 +81,43 @@ let with_shadowing = (e: Language.Exp.t, seed: int): Language.Exp.t => {
   );
 };
 
-/* Quick, as they are light, and the first is the one test that takes every
-   form of term through `form`. */
-let normal_form_tests = [
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="the form of a term is a normal form",
-      ~count=300,
-      QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
-      ((e, seed)) =>
-      is_normal_form(Exp(e))
-      && is_normal_form(Exp(with_shadowing(e, seed)))
-    ),
-  ),
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="the form of a type with shadowing is a normal form",
+/* The first is the one test meant to take every form of term through `form`.
+   Its 300 deep terms, in the full run, reach nearly all; the shorter terms of
+   the quick run miss some more, mostly arithmetic operators, and which ones
+   depends on the seed. */
+let normal_form_tests =
+  QuickAndSlow.law(
+    ~quick=45,
+    ~count=300,
+    ~slow_cases=QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
+    "the form of a term is a normal form",
+    QCheck.pair(QCheck_Util.arb_exp_full(~fuel=2, ()), QCheck.int),
+    ((e, seed)) =>
+    is_normal_form(Exp(e)) && is_normal_form(Exp(with_shadowing(e, seed)))
+  )
+  @ QuickAndSlow.law(
+      ~quick=300,
       ~count=1000,
+      "the form of a type with shadowing is a normal form",
       QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
       ty =>
       is_normal_form(Typ(ty))
-    ),
-  ),
-];
+    );
 
-let read = (text: string): Language.Exp.t =>
-  switch (Haz3lcore.Parser.to_term(text, ~root=Exp)) {
-  | Some(e) => e
-  | None => Alcotest.fail("parse failed: " ++ text)
-  };
+let read = AtOnce.exp;
 
 /* Renamed type variables print by names that tell them apart, so a term with
    them equals its print read back. */
-let print_reads_back_test =
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="a type with shadowing equals its print read back",
-      ~count=300,
-      QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
-      ty => {
-        let e = Exp.asc(Exp.int(1), Language.Typ.replace_temp(ty));
-        Printed.equal.exp(e, read(QCheck_Util.show_core_exp(e)));
-      },
-    ),
+let print_reads_back_tests =
+  QuickAndSlow.law(
+    ~quick=70,
+    ~count=300,
+    "a type with shadowing equals its print read back",
+    QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
+    ty => {
+      let e = Exp.asc(Exp.int(1), Language.Typ.replace_temp(ty));
+      Printed.equal.exp(e, read(QCheck_Util.show_core_exp(e)));
+    },
   );
 
 /* The law of `Printed.equal`: two programs are equal exactly when their prints
@@ -587,7 +577,7 @@ module Law = {
     );
   };
 
-  let gen =
+  let gen = (~sizes) =>
     map3(
       (tokens, changes, seeds) =>
         {
@@ -595,13 +585,14 @@ module Law = {
           changes,
           seeds,
         },
-      oneof_list([1, 2, 3, 4, 4, 8]) >>= exp,
+      oneof_list(sizes) >>= exp,
       list_size(oneof_list([0, 1, 1, 2]), change),
       pair(int_bound(1000), int_bound(1000)),
     );
 
-  /* Reading a malformed program takes long, so the quick tests have few. */
-  let test = (speed_level, count) =>
+  /* Reading a malformed program takes long, and the more so the longer it is,
+     so the quick tests have few and short ones. */
+  let test = (speed_level, ~sizes, count) =>
     QCheck_alcotest.to_alcotest(
       ~speed_level,
       QCheck.Test.make(
@@ -611,14 +602,18 @@ module Law = {
             count,
           ),
         ~count,
-        QCheck.make(~print, ~shrink, gen),
+        QCheck.make(~print, ~shrink, gen(~sizes)),
         case => {
           let (a, b) = programs(case);
           /* A program and its own print read back are such a pair too. */
-          Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b))
+          let printed = read_back(a);
+          Bool.equal(
+            Printed.equal.exp(a, b),
+            same_reading(printed, read_back(b)),
+          )
           && Bool.equal(
-               Printed.equal.exp(a, read_back(a)),
-               same_read_back(a, read_back(a)),
+               Printed.equal.exp(a, printed),
+               same_reading(printed, read_back(printed)),
              );
         },
       ),
@@ -762,8 +757,6 @@ let tests = (
             true,
             Printed.equal.exp(read(a), read(b)),
           );
-        let differ = (a, b) =>
-          printing_keeps(a ++ " vs " ++ b, eq => eq.exp(read(a), read(b)));
         same("(`a`=1, 2)", "(a=1, 2)");
         same("x.`a`", "x.a");
         same("fun (`a`=x, y) -> 1", "fun (a=x, y) -> 1");
@@ -775,14 +768,23 @@ let tests = (
             l => "fun (" ++ l ++ "=x, y) -> 1",
             l => "1 : (" ++ l ++ "=Int, Bool)",
           ],
-          ~f=program =>
-          List.iteri(labels, ~f=(i, a) =>
-            List.iteri(labels, ~f=(j, b) =>
-              if (i < j) {
-                differ(program(a), program(b));
-              }
-            )
-          )
+          ~f=program => {
+            let terms =
+              List.map(
+                labels,
+                ~f=l => {
+                  let src = program(l);
+                  (src, read(src));
+                },
+              );
+            List.iteri(terms, ~f=(i, (a, x)) =>
+              List.iteri(terms, ~f=(j, (b, y)) =>
+                if (i < j) {
+                  printing_keeps(a ++ " vs " ++ b, eq => eq.exp(x, y));
+                }
+              )
+            );
+          },
         );
       },
     ),
@@ -886,13 +888,15 @@ let tests = (
           "1 then 2",
           "1 end 2",
         ];
-        List.iteri(joined, ~f=(i, a) =>
-          List.iteri(joined, ~f=(j, b) =>
+        /* Two readings so even a term compared with itself has distinct ids. */
+        let terms = List.map(joined, ~f=s => (s, read(s), read(s)));
+        List.iteri(terms, ~f=(i, (a, x, _)) =>
+          List.iteri(terms, ~f=(j, (b, _, y)) =>
             check(
               bool,
               a ++ " vs " ++ b,
               Int.equal(i, j),
-              Printed.equal.exp(read(a), read(b)),
+              Printed.equal.exp(x, y),
             )
           )
         );
@@ -1334,9 +1338,8 @@ let tests = (
         );
       },
     ),
-    print_reads_back_test,
-    Law.test(`Quick, 40),
-    Law.test(`Slow, 500),
-    ...normal_form_tests,
+    Law.test(`Quick, ~sizes=[1, 2, 3], 3),
+    Law.test(`Slow, ~sizes=[1, 2, 3, 4, 4, 8], 500),
+    ...print_reads_back_tests @ normal_form_tests,
   ],
 );

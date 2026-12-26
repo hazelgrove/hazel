@@ -109,3 +109,19 @@ let perform = (z: Zipper.t, actions: list(Action.t)): Zipper.t =>
 let move: list(Action.t) = [Move(Local(Left, ByChar))];
 /* the trailing `+ 0` becomes `+ 1` */
 let edit: list(Action.t) = [Destruct(Local(Left, ByChar)), Insert("1")];
+
+/* #2493/F26. Applying len at every tail must not rewrite the lists
+   captured by the enclosing function. */
+let polymorphic_length = (n: int): string =>
+  Printf.sprintf(
+    {|
+let mk : Int -> [Int] = fun k -> if k == 0 then [] else k :: mk(k - 1) in
+let xs = mk(%d) in
+let ys = mk(%d) in
+let len : poly A -> [A] -> Int =
+  typfun A -> fun l -> case l | [] => 0 | hd :: t => 1 + len@<A>(t) end in
+let f = fun (u : Int) -> len@<Int>(xs) + len@<Int>(ys) + u in
+f(1) + f(2) + f(3) + f(4)|},
+    n,
+    n,
+  );

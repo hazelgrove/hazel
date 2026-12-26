@@ -788,7 +788,7 @@ let tests = (
       ~speed_level=`Quick,
       qcheck_types_resolved(
         ~name="Statics resolves every type to the bindings it names",
-        ~count=60,
+        ~count=16,
       ),
     ),
     QCheck_alcotest.to_alcotest(

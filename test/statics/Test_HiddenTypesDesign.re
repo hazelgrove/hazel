@@ -756,7 +756,11 @@ let cases =
       () => {
         let program =
           counter ++ "let (s, r) = (" ++ local ++ "(M.start, M.read)) in r(s)";
-        Alcotest.(check(string))(program, "0", value_of(read(program)));
+        Alcotest.(check(string))(
+          program,
+          "0",
+          value_of(Test_Evaluator_Prelude.elaborate(read(program))),
+        );
       },
     ),
   ];

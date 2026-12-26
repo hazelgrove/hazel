@@ -213,7 +213,7 @@ let orders =
           String.concat(~sep=" ", end_last ? List.rev(entries) : entries),
         );
       };
-      let arg = around(20, "D(", ")", "Int");
+      let arg = around(QuickAndSlow.is_quick_run ? 10 : 20, "D(", ")", "Int");
       /* Whether Nest and Other meet, and the types looked at for it. */
       let meets = (~end_last, ~other_last, end_, more) => {
         let src =
@@ -730,7 +730,7 @@ let is_short = (ty: Typ.t): bool => {
 
 let cut_law =
   QuickAndSlow.law(
-    ~quick=50,
+    ~quick=10,
     ~count=1000,
     "A type shown is the type down to each `…`, short, cut once, and no different from itself",
     QCheck_Util.arb_shared_typ(~steps=30),
@@ -888,7 +888,7 @@ let walks = [
       let part =
         tuple(
           List.concat(
-            List.init(6, ~f=_ =>
+            List.init(QuickAndSlow.is_quick_run ? 2 : 6, ~f=_ =>
               [
                 t(List(int_ty())),
                 t(TypParamAp(var("Option"), var("Unbound"))),
@@ -944,8 +944,9 @@ let walks = [
         ids(part),
         ids(copy),
         ~f=(id, copied) => {
-          check(string, "alone", said(once, copied), said(once, id));
-          check(string, "shared", said(once, id), said(shared, id));
+          let original = said(once, id);
+          check(string, "alone", said(once, copied), original);
+          check(string, "shared", original, said(shared, id));
         },
       );
     },
@@ -1149,7 +1150,7 @@ let with_cut_type =
 let copied = [
   test_case(
     "what is seen of a cut type would be an error",
-    `Quick,
+    `Slow,
     () => {
       let (_, seen) = copy(~shown=false, Lazy.force(with_cut_type));
       check(bool, seen, false, List.is_empty(errors_pasted(seen)));
@@ -1157,7 +1158,7 @@ let copied = [
   ),
   test_case(
     "a copied result has `?` where a type is cut, and pastes with no error",
-    `Quick,
+    `Slow,
     () => {
       let (segment, text) = copy(~shown=true, Lazy.force(with_cut_type));
       check(

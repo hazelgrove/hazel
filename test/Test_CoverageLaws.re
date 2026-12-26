@@ -335,7 +335,7 @@ let covered = (arms: list(C.t), v: C.t): bool =>
 let surely_covered = (arms: list(C.t), v: C.t): bool =>
   List.exists(arms, ~f=arm => !has_hole(arm) && matches(arm, v));
 
-let law = (~quick=1000, name, holds) =>
+let law = (~quick=500, name, holds) =>
   QuickAndSlow.law(~quick, ~count=3000, name, arb_match, holds);
 
 let tests = (
@@ -374,6 +374,7 @@ let tests = (
       }
     ),
     law(
+      ~quick=200,
       "Every value of an arm marked redundant has an earlier arm, however holes are filled",
       ((ty, arms)) =>
       List.for_all(
@@ -390,7 +391,7 @@ let tests = (
     /* None of the arms is left out, as a later one with a constructor of
        another type can keep an arm from being marked. */
     law(
-      ~quick=400,
+      ~quick=125,
       "An arm is marked as if its holes were wildcards, and arms with one came after it",
       ((ty, arms)) => {
         let redundant_rows = check((ty, arms)).redundant_rows;

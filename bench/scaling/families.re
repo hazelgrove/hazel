@@ -423,6 +423,13 @@ let all: list(t) = [
     probed: false,
   },
   {
+    name: "polymorphic length",
+    text: EditorWork.polymorphic_length,
+    edit_after: _ => "f(2",
+    largest: 64,
+    probed: false,
+  },
+  {
     name: "growing list",
     text: growing_list,
     edit_after: _ => "n - 1",
@@ -535,6 +542,13 @@ let all: list(t) = [
     edit_after: middle_lit,
     largest: 64,
     probed: false,
+  },
+  {
+    name: "probed module members",
+    text: module_members,
+    edit_after: middle_lit,
+    largest: 32,
+    probed: true,
   },
   {
     name: "module type chain",

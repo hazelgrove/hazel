@@ -31,8 +31,8 @@ let without_tags = (text: string): string =>
     ])
   };
 
-let value_of = (exp: Exp.t): string =>
-  Test_Evaluator_Prelude.(evaluate(elaborate(exp)))
+let value_of = (elab: Exp.t): string =>
+  Test_Evaluator_Prelude.evaluate(elab)
   |> Haz3lcore.ExpToSegment.exp_to_segment(
        ~settings={
          ...
@@ -66,8 +66,9 @@ let split_error = (error: string): (string, string) =>
 let read = Test_Statics_ParameterizedTypes.parse_menhir_exp;
 
 let outcome_of = (~around_a_hole: bool, exp: Exp.t): outcome => {
+  let (infos, elab) = Test_Statics_Prelude.statics_and_elab(exp);
   let errors =
-    Haz3lcore.ErrorPrint.all(Test_Statics_Prelude.statics(exp))
+    Haz3lcore.ErrorPrint.all(infos)
     |> List.map(~f=split_error)
     /* The hole itself is said to be no item. */
     |> List.filter(~f=((_, said)) =>
@@ -77,8 +78,8 @@ let outcome_of = (~around_a_hole: bool, exp: Exp.t): outcome => {
          )
        );
   switch (errors) {
-  | [] when around_a_hole => Runs_around_a_hole(value_of(exp))
-  | [] => Runs(value_of(exp))
+  | [] when around_a_hole => Runs_around_a_hole(value_of(elab))
+  | [] => Runs(value_of(elab))
   | [_, ..._] =>
     Errors(
       List.map(errors, ~f=((term, said)) =>
@@ -1200,28 +1201,30 @@ let wide_modules = {
    gives without that: the cast that leaves it out does not say that the module has
    no other members than those known, so what waits for the hole still waits. */
 let beside_left_out =
-  Alcotest.test_case("a hole beside a member that is left out", `Quick, () =>
-    List.iter(
-      [
-        "let m = { module P = { let h = 1; let x = 2; ? }$ } in let a : { module P : ? } = m in (a.P : { let x : Int }).x",
-        "let m = { module P = { let h = 1; let x = 2; ? }$ } in ((m : { module P : ? }).P : { let x : Int }).x",
-        "let a : { module P : { let x : Int; ? } } = { module P = { let h = 1; let x = 2; ? }$ } in a.P.h",
-        "let m = { module P = { let h = 1; let x = 2; ? }$ } in let a : { module P : { let x : Int; ? } } = m in a.P.h",
-        "(fun (a : { module P : { let x : Int; ? } }) -> a.P.h)({ module P = { let h = 1; let x = 2; ? }$ })",
-        "module M = { module P = { let h = 1; let x = 2; ? }$ } in module N : { module P : { let x : Int; ? } } = M in module K = N.P in K.h",
-        "module M : { module J : { let x : Int; ? } } = { module I = { let h = 1; let x = 2; ? }$; module J = I } in module K = M in K.J.h",
-        "let m = { let f = fun n : Int -> { let x = n; ? }$ } in let a : { let f : Int -> ? } = m in (a.f(1) : { let x : Int }).x",
-        "let m = { let xs = [{ let x = 1; ? }]$ } in let a : { let xs : [?] } = m in case a.xs | [p] => (p : { let x : Int }).x | _ => 0 end",
-        "let m = { let p = ({ let x = 1; ? }, 1)$ } in let a : { let p : (?, Int) } = m in let (q, _) = a.p in (q : { let x : Int }).x",
-        "let a : { module Q : { let z : Int }; module P : { let x : Int; ? } } = { module Q = { let z = 1$ }; module P = { let h = 1; let x = 2; ? } } in a.P.h",
-      ],
-      ~f=program => {
+  List.map(
+    [
+      "let m = { module P = { let h = 1; let x = 2; ? }$ } in let a : { module P : ? } = m in (a.P : { let x : Int }).x",
+      "let m = { module P = { let h = 1; let x = 2; ? }$ } in ((m : { module P : ? }).P : { let x : Int }).x",
+      "let a : { module P : { let x : Int; ? } } = { module P = { let h = 1; let x = 2; ? }$ } in a.P.h",
+      "let m = { module P = { let h = 1; let x = 2; ? }$ } in let a : { module P : { let x : Int; ? } } = m in a.P.h",
+      "(fun (a : { module P : { let x : Int; ? } }) -> a.P.h)({ module P = { let h = 1; let x = 2; ? }$ })",
+      "module M = { module P = { let h = 1; let x = 2; ? }$ } in module N : { module P : { let x : Int; ? } } = M in module K = N.P in K.h",
+      "module M : { module J : { let x : Int; ? } } = { module I = { let h = 1; let x = 2; ? }$; module J = I } in module K = M in K.J.h",
+      "let m = { let f = fun n : Int -> { let x = n; ? }$ } in let a : { let f : Int -> ? } = m in (a.f(1) : { let x : Int }).x",
+      "let m = { let xs = [{ let x = 1; ? }]$ } in let a : { let xs : [?] } = m in case a.xs | [p] => (p : { let x : Int }).x | _ => 0 end",
+      "let m = { let p = ({ let x = 1; ? }, 1)$ } in let a : { let p : (?, Int) } = m in let (q, _) = a.p in (q : { let x : Int }).x",
+      "let a : { module Q : { let z : Int }; module P : { let x : Int; ? } } = { module Q = { let z = 1$ }; module P = { let h = 1; let x = 2; ? } } in a.P.h",
+    ],
+    ~f=program =>
+    Alcotest.test_case(
+      "a hole beside a member that is left out: " ++ program,
+      `Quick,
+      () => {
         let value = beside =>
-          value_of(
-            Test_Statics_Prelude.parse_exp(
-              String.substr_replace_all(program, ~pattern="$", ~with_=beside),
-            ),
-          );
+          String.substr_replace_all(program, ~pattern="$", ~with_=beside)
+          |> Test_Statics_Prelude.parse_exp
+          |> Test_Evaluator_Prelude.elaborate
+          |> value_of;
         let without = value("");
         Alcotest.(
           check(bool, "waits: " ++ without, true, String.mem(without, '?'))
@@ -1266,6 +1269,7 @@ module Html = {
   [
     (
       "a slider",
+      `Quick,
       {hz|let pct : {type Model = Int; type Action = Int; type Expansion = Int; let init : UpdateCmd(Model); let update : Model -> Action -> UpdateCmd(Model); let view : Model -> ViewCmd(Html.T); let expand : + Functional(Model -> Expansion) + Macro(Model -> (Exp, [SpliceRef]))} =
   {
   type Model = Int;
@@ -1296,6 +1300,7 @@ module Html = {
     ),
     (
       "a function to a slider",
+      `Quick,
       {hz|let slider : (? -> {type Model = Int; type Action = Int; type Expansion = Int; let init : UpdateCmd(Model); let update : Model -> Action -> UpdateCmd(Model); let view : Model -> ViewCmd(Html.T); let expand : + Functional(Model -> Expansion) + Macro(Model -> (Exp, [SpliceRef]))}) =
   fun (lo, hi) : (Int, Int) -> {
   type Model = Int;
@@ -1330,6 +1335,7 @@ let die = slider(1, 6) in
     ),
     (
       "a mood",
+      `Slow,
       {hz|type Drag = + Idle + Held(Int, Int) in
 type MoodIntensity = + Somewhat + Very in
 type Mood = + Happy(MoodIntensity) + Sad(MoodIntensity) + Neutral in
@@ -1402,8 +1408,8 @@ greeting(let (mood) = (let u_ = mood in case u_.expand | Functional(f_) => f_(85
       "\"What a day!\"",
     ),
   ]
-  |> List.map(~f=((name, program, value)) =>
-       Alcotest.test_case("a livelit with helpers, " ++ name, `Quick, () =>
+  |> List.map(~f=((name, speed, program, value)) =>
+       Alcotest.test_case("a livelit with helpers, " ++ name, speed, () =>
          Alcotest.(check(list(string)))(
            program,
            ["no error", value],
@@ -2257,12 +2263,9 @@ let gen_members: QCheck.Gen.t(list(member)) = {
 /* The value of a program, and its errors, each as its term and its kind: a
    message shows a signature by its name where it has one. */
 let value_and_errors = (program: string): list(string) => {
-  let exp = read(program);
+  let (infos, elab) = Test_Statics_Prelude.statics_and_elab(read(program));
   let errors =
-    Id.Map.fold(
-      Test_Statics_Prelude.statics(exp),
-      ~init=[],
-      ~f=(~key as _, ~data as info: Info.t, acc) =>
+    Id.Map.fold(infos, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
       List.map(Info.marks_of(info), ~f=mark =>
         on_one_line(Haz3lcore.ErrorPrint.term_string_of(info))
         ++ ": "
@@ -2271,7 +2274,7 @@ let value_and_errors = (program: string): list(string) => {
       @ acc
     )
     |> List.dedup_and_sort(~compare=String.compare);
-  [value_of(exp), ...errors];
+  [value_of(elab), ...errors];
 };
 
 let rec declares_types_once = (members: list(member)): bool =>
@@ -2398,7 +2401,7 @@ let rec names_no_type_in_itself = (members: list(member)): bool =>
    signature of a member. The right module has no error. */
 let named_signature =
   QuickAndSlow.law(
-    ~quick=8,
+    ~quick=2,
     ~count=1000,
     "A module checked at a signature and at a name for it is the same",
     QCheck.make(
@@ -2465,16 +2468,13 @@ let named_signature =
 
 /* The value of a program, and the kind of each of its errors. */
 let value_and_kinds = (program: string): list(string) => {
-  let exp = read(program);
+  let (infos, elab) = Test_Statics_Prelude.statics_and_elab(read(program));
   let kinds =
-    Id.Map.fold(
-      Test_Statics_Prelude.statics(exp),
-      ~init=[],
-      ~f=(~key as _, ~data as info: Info.t, acc) =>
+    Id.Map.fold(infos, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
       List.map(Info.marks_of(info), ~f=Mark.Variants.to_name) @ acc
     )
     |> List.sort(~compare=String.compare);
-  [value_of(exp), ...kinds];
+  [value_of(elab), ...kinds];
 };
 
 let rec without_faults = (members: list(member)): list(member) =>
@@ -2610,7 +2610,7 @@ let by_names =
    value by one name is of a type by another as it is by one name for both. */
 let second_names =
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=1,
     ~count=1000,
     "A module by a second name is the same module",
     QCheck.make(gen_second_names, ~print=by_names(~at=0, ~value=0)),
@@ -2642,7 +2642,7 @@ let second_names =
    `let` line quantifies. */
 let module_lines =
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=8,
     ~count=1000,
     "A `module` line is read as the `let` line of its name and type",
     QCheck.make(
@@ -2862,10 +2862,10 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
 /* The errors at each term, each as often as it is there. Those on types are left
    out: a module's types are not compared with the signature's yet, but one that
    is missing may be named by another. */
-let errors_by_term = (program: string): list(string) => {
+let errors_by_term = (infos: Statics.Map.t): list(string) => {
   let seen = Hash_set.create((module Id));
   Id.Map.fold(
-    Test_Statics_Prelude.statics(read(program)),
+    infos,
     ~init=[],
     ~f=(~key as _, ~data as info: Info.t, acc) => {
       let marks = Info.marks_of(info);
@@ -2912,13 +2912,14 @@ let faults_are_errors =
       QCheck.assume(declares_types_once(members));
       let { certain, possible } = errors_of_faults(members);
       let found =
-        errors_by_term(
-          program(
-            signature_text(members),
-            "",
-            module_text(~order, [], members),
-          ),
-        );
+        program(
+          signature_text(members),
+          "",
+          module_text(~order, [], members),
+        )
+        |> read
+        |> Test_Statics_Prelude.statics
+        |> errors_by_term;
       /* A value where a tuple of one label is expected has its error twice, on
          itself and as the tuple's entry. */
       let sorted = errors => {
@@ -2949,7 +2950,7 @@ let faults_are_errors =
    alone (only_type in Statics). */
 let in_a_recursive_function =
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=9,
     ~count=1000,
     "A module in a recursive function has the type and errors it has alone",
     QCheck.make(
@@ -2970,14 +2971,12 @@ let in_a_recursive_function =
         ++ ") else k(n - 1) in k(1)";
       let type_and_errors = program => {
         let exp = read(program);
+        let infos = Test_Statics_Prelude.statics(exp);
         let ty =
-          Test_Statics_Prelude.(synthesized_type(statics(exp), exp))
+          Test_Statics_Prelude.synthesized_type(infos, exp)
           |> Option.value_map(~default="no type", ~f=Typ.pretty_print)
           |> on_one_line;
-        [
-          ty,
-          ...List.sort(errors_by_term(program), ~compare=String.compare),
-        ];
+        [ty, ...List.sort(errors_by_term(infos), ~compare=String.compare)];
       };
       let expected = type_and_errors(alone);
       let found = type_and_errors(inside);
@@ -3111,7 +3110,8 @@ let tests = (
   @ wide_literals
   @ wide_modules
   @ livelits
-  @ [hidden_member, beside_left_out]
+  @ [hidden_member]
+  @ beside_left_out
   @ checked_at
   @ one_value
   @ module_for_a_value

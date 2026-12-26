@@ -571,6 +571,43 @@ let abbreviate_braced =
     |> Option.some;
   };
 
+/* A prefix goes with its item. If there is no room, leave the
+   whole budget for the one ellipsis that replaces the item. */
+let reserve_item_prefix = (q: Grammar.modifier, minimum) => {
+  let prefix =
+    switch (q) {
+    | Plain => 0
+    | Private => String.length("private ")
+    | Readonly => String.length("readonly ")
+    };
+  if (available^ < prefix + minimum) {
+    false;
+  } else {
+    available := available^ - prefix;
+    true;
+  };
+};
+
+/* Keep at least a column for each side of a parameter group. In the
+   inline rendering a type group reads "f @< a >" and ">" separates
+   from the next "(". Both pattern sorts use the same spelling. */
+let parameter_group = (~group, ~head, ~argument, ~make, ~elide) => {
+  let punctuation =
+    switch (group) {
+    | `Types => String.length(" @<  >")
+    | `Values(after_types) => after_types ? 3 : 2
+    };
+  if (available^ < punctuation + 2) {
+    available := available^ - ellipsis_cost;
+    elide;
+  } else {
+    available := available^ - punctuation;
+    let (fn, _) =
+      AbbrevBudget.with_budget(~budget=available^ - 1, ~run=head);
+    make(fn, argument());
+  };
+};
+
 let indet_term: Exp.term = Invalid("?");
 let indet_term_typ: Typ.term = Unknown(Internal);
 let indet_term_pat: Pat.term = Invalid("?");
@@ -1342,7 +1379,7 @@ and abbreviate_mod_item = (item: Mod.t): Mod.t => {
         MultiHole(List.map(~f=abbreviate_any, things));
       };
     | ModLet(q, p, e) =>
-      if (available^ < 9) {
+      if (!reserve_item_prefix(q, 9)) {
         elide();
       } else {
         let (p', e') =
@@ -1356,7 +1393,7 @@ and abbreviate_mod_item = (item: Mod.t): Mod.t => {
       }).
         term
     | ModType(q, tp, t) =>
-      if (available^ < 10) {
+      if (!reserve_item_prefix(q, 10)) {
         elide();
       } else {
         /* "type " " = ", and a column for the type */
@@ -1367,7 +1404,7 @@ and abbreviate_mod_item = (item: Mod.t): Mod.t => {
       }
     | ModExp(e) => ModExp(abbreviate_exp(e))
     | ModuleMod(q, mp, e) =>
-      if (available^ < 12) {
+      if (!reserve_item_prefix(q, 12)) {
         elide();
       } else {
         let (mp', e') =
@@ -1402,7 +1439,7 @@ and abbreviate_sig_item = (item: Sig.t): Sig.t => {
       EmptyHole;
     | MultiHole(things) => MultiHole(List.map(~f=abbreviate_any, things))
     | SigLet(q, p) =>
-      if (available^ <= 4) {
+      if (!reserve_item_prefix(q, 5)) {
         available := available^ - ellipsis_cost;
         Invalid(flat_ellipses);
       } else {
@@ -1410,10 +1447,15 @@ and abbreviate_sig_item = (item: Sig.t): Sig.t => {
         SigLet(q, abbreviate_pat(p));
       }
     | SigType(q, tp, None) =>
-      available := available^ - 5;
-      SigType(q, abbreviate_tpat(tp), None);
+      if (!reserve_item_prefix(q, 6)) {
+        available := available^ - ellipsis_cost;
+        Invalid(flat_ellipses);
+      } else {
+        available := available^ - 5;
+        SigType(q, abbreviate_tpat(tp), None);
+      }
     | SigType(q, tp, Some(t)) =>
-      if (available^ < 10) {
+      if (!reserve_item_prefix(q, 10)) {
         available := available^ - ellipsis_cost;
         Invalid(flat_ellipses);
       } else {
@@ -1425,7 +1467,7 @@ and abbreviate_sig_item = (item: Sig.t): Sig.t => {
       }
     | SigModule(q, mp) =>
       /* "module " <mp> */
-      if (available^ < 8) {
+      if (!reserve_item_prefix(q, 8)) {
         available := available^ - ellipsis_cost;
         Invalid(flat_ellipses);
       } else {
@@ -1444,9 +1486,27 @@ and abbreviate_mpat = (mp: MPat.t): MPat.t => {
     switch (mp.term) {
     | Var(v) => Var(abbreviate_str(available^, v))
     | Arguments(inner, p) =>
-      Arguments(abbreviate_mpat(inner), abbreviate_pat(p))
+      parameter_group(
+        ~group=
+          `Values(
+            switch (inner.term) {
+            | TypeParams(_) => true
+            | _ => false
+            },
+          ),
+        ~head=() => abbreviate_mpat(inner),
+        ~argument=() => abbreviate_pat(p),
+        ~make=(fn, p): MPat.term => Arguments(fn, p),
+        ~elide=Var(flat_ellipses),
+      )
     | TypeParams(inner, tp) =>
-      TypeParams(abbreviate_mpat(inner), abbreviate_tpat(tp))
+      parameter_group(
+        ~group=`Types,
+        ~head=() => abbreviate_mpat(inner),
+        ~argument=() => abbreviate_tpat(tp),
+        ~make=(fn, tp): MPat.term => TypeParams(fn, tp),
+        ~elide=Var(flat_ellipses),
+      )
     | Asc(inner, typ) =>
       if (available^ <= 2) {
         Var(flat_ellipses);
@@ -1603,31 +1663,27 @@ and abbreviate_pat = (pat: Pat.t): Pat.t => {
         }
 
       | TypeParams(p, tp) =>
-        TypeParams(abbreviate_pat(p), abbreviate_tpat(tp))
+        parameter_group(
+          ~group=`Types,
+          ~head=() => abbreviate_pat(p),
+          ~argument=() => abbreviate_tpat(tp),
+          ~make=(fn, tp): Pat.term => TypeParams(fn, tp),
+          ~elide=Var(flat_ellipses),
+        )
       | Ap(p1, p2) =>
-        if (available^ < 3) {
-          available := available^ - ellipsis_cost;
-          Var(flat_ellipses);
-        } else if (available^ <= 3) {
-          Var("(…)");
-        } else {
-          available := available^ - 2; // "()"
-          let p1' = abbreviate_pat(p1);
-          if (available^ > 1) {
-            available := available^ - 1;
-            let p2' = abbreviate_pat(p2);
-            Ap(p1', p2');
-          } else {
-            Ap(
-              p1',
-              {
-                ...p2,
-                term: indet_term_pat,
+        parameter_group(
+          ~group=
+            `Values(
+              switch (p1.term) {
+              | TypeParams(_) => true
+              | _ => false
               },
-            );
-          };
-        }
-
+            ),
+          ~head=() => abbreviate_pat(p1),
+          ~argument=() => abbreviate_pat(p2),
+          ~make=(fn, p): Pat.term => Ap(fn, p),
+          ~elide=Var(flat_ellipses),
+        )
       | Asc(p, t1) =>
         if (available^ < 3) {
           available := available^ - ellipsis_cost;

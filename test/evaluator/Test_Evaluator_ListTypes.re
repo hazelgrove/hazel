@@ -540,10 +540,20 @@ let named_as_written = (e: Exp.t): Exp.t => {
 /* A cast of a value to any of the types gives what it gives with no shortcut.
    What types the constructors carry is not compared. */
 let casts_as_each_part = ((types, src): (string, string)): bool => {
-  let value = src =>
-    Test_Evaluator_Prelude.evaluate(
-      snd(StandaloneProgram.statics_and_elab(AtOnce.exp(types ++ src))),
-    );
+  /* Give the three casts and the value one set of type declarations. */
+  let values =
+    AtOnce.exp(types ++ "((" ++ src ++ "), (? : S0), (? : S1), (? : S2))")
+    |> StandaloneProgram.statics_and_elab
+    |> snd
+    |> Test_Evaluator_Prelude.evaluate;
+  let (v, targets) =
+    switch (values.term) {
+    | Tuple([v, a, b, c]) => (
+        TupleEntry.value(v),
+        List.map([a, b, c], ~f=TupleEntry.value),
+      )
+    | _ => QCheck.Test.fail_report("no value and cast targets")
+    };
   let without_types =
     TermBase.Exp.map_term(~f_exp=(continue, e: Exp.t) =>
       switch (e.term) {
@@ -553,14 +563,13 @@ let casts_as_each_part = ((types, src): (string, string)): bool => {
       | _ => continue(e)
       }
     );
-  let v = value(src);
   List.for_all(
-    ["S0", "S1", "S2"],
-    ~f=name => {
+    targets,
+    ~f=target => {
       let ty =
-        switch (casts(value("(? : " ++ name ++ ")"))) {
+        switch (casts(target)) {
         | [ty] => ty
-        | _ => QCheck.Test.fail_reportf("no type %s", name)
+        | _ => QCheck.Test.fail_report("no cast on the hole")
         };
       let (shortcut, each) = (
         Ascriptions.cast(v, ty),
@@ -573,7 +582,7 @@ let casts_as_each_part = ((types, src): (string, string)): bool => {
       || QCheck.Test.fail_reportf(
            "%s\nat %s is: %s\nand each part cast: %s",
            QCheck_Util.show_core_exp(v),
-           name,
+           Typ.pretty_print(ty),
            QCheck_Util.show_core_exp(shortcut),
            QCheck_Util.show_core_exp(each),
          );
@@ -683,25 +692,48 @@ let lifted_in_constructor = (rs): (string, string) => {
 let beside_lifted = (rs): (string, string) => {
   let f = Printf.sprintf;
   let one = xs => List.nth_exn(xs, below(List.length(xs), rs));
-  let value = one(["N", "D(1)", "D(?)"]);
+  /* A cast through D(?) must retain the first payload type when the
+     next one disagrees, even if C goes from R to its unrolling.
+     Bind the intermediate value so its casts cannot be combined first. */
+  let through_unknown = below(3, rs) == 0;
+  let value =
+    through_unknown ? one(["D(1)", "D(?)"]) : one(["N", "D(1)", "D(?)"]);
+  let unrolled =
+    through_unknown
+      ? one(["(a = R -> Int)", "(a = + Nil + Cons(R))"]) : "(a = R -> Int)";
   let sums =
-    List.init(2 + below(3, rs), ~f=_ =>
-      (
-        one(["R", "(a = R -> Int)", "(a = ? -> Int)"]),
-        one(["D(Int)", "D(?)", "D(String)", "D(Int)", "D(?)", "?"]),
-        one(["N", "N", "N", "M"]),
-      )
-    );
+    if (through_unknown) {
+      [
+        ("R", "D(Int)", "N"),
+        (unrolled, "D(?)", "N"),
+        (unrolled, "D(String)", "N"),
+      ];
+    } else {
+      List.init(2 + below(3, rs), ~f=_ =>
+        (
+          one(["R", "(a = R -> Int)", "(a = ? -> Int)"]),
+          one(["D(Int)", "D(?)", "D(String)", "D(Int)", "D(?)", "?"]),
+          one(["N", "N", "N", "M"]),
+        )
+      );
+    };
   let program = held =>
-    "type R = (a = R -> Int) in\n"
+    f("type R = %s in\n", unrolled)
     ++ String.concat(
          List.mapi(sums, ~f=(i, (c, d, n)) =>
            f("type S%d = + C(%s) + %s + %s in\n", i, held(c), d, n)
          ),
        )
-    ++ List.foldi(sums, ~init=value, ~f=(i, e, _) =>
-         f("((%s : ?) : S%d)", e, i)
-       );
+    ++ (
+      through_unknown
+        ? f(
+            "let x : S0 = %s in let y : S1 = (x : ?) in let z : S2 = (y : ?) in z",
+            value,
+          )
+        : List.foldi(sums, ~init=value, ~f=(i, e, _) =>
+            f("((%s : ?) : S%d)", e, i)
+          )
+    );
   (program(c => c), program(_ => "Int"));
 };
 
@@ -1047,56 +1079,56 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
   ]
   @ List.concat([
       law(
-        ~quick=25,
+        ~quick=15,
         ~count=2000,
         "random casts in a row",
         source(cast_often),
         short_rows,
       ),
       law(
-        ~quick=30,
+        ~quick=5,
         ~count=2000,
         "casts in a row are the casts one by one",
         two_programs(in_a_row),
         gives_the_same(~same=Exp.fast_equal),
       ),
       law(
-        ~quick=25,
+        ~quick=5,
         ~count=1000,
         "casts to recursive types whose argument grows",
         source(growing),
         comes_to_an_end,
       ),
       law(
-        ~quick=25,
+        ~quick=6,
         ~count=1000,
         "a value that may be lifted, in a constructor",
         two_programs(lifted_in_constructor),
         gives_the_same(~same=same_unrolled),
       ),
       law(
-        ~quick=25,
+        ~quick=6,
         ~count=1000,
         "a value beside one that may be lifted",
         two_programs(beside_lifted),
         gives_the_same(~same=same_within),
       ),
       law(
-        ~quick=40,
+        ~quick=9,
         ~count=2000,
         "casts to a type variable",
         two_programs(instantiated),
         gives_the_same(~same=Exp.fast_equal),
       ),
       law(
-        ~quick=12,
+        ~quick=5,
         ~count=2000,
         "casts of random constructors",
         types_and_value,
         casts_as_each_part,
       ),
       law(
-        ~quick=8,
+        ~quick=2,
         ~count=500,
         "random constructors, step by step",
         types_and_value,
@@ -1104,7 +1136,7 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
         keeps_law(types ++ src)
       ),
       law(
-        ~quick=25,
+        ~quick=7,
         ~count=2000,
         "random steps",
         QCheck.make(steps, ~print=((v, (vs, us), ty)) =>
@@ -1113,14 +1145,14 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
         steps_lawfully,
       ),
       law(
-        ~quick=15,
+        ~quick=2,
         ~count=300,
         "a random list, step by step",
         source(random_list),
         keeps_law,
       ),
       law(
-        ~quick=25,
+        ~quick=6,
         ~count=2000,
         "a random list",
         source(random_list),

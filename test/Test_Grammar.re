@@ -116,8 +116,11 @@ let is_nullary_constructor = (atom: string): bool => {
    those switched off with [@weight 0], and none that is in no list; it fills
    in no constructor's type and no `fun`'s name; and each draw leaves the
    shared list budget as it found it. */
+/* Of [draws] terms, or only until all of [reached] were drawn: then the checks
+   for what should not be drawn see fewer. */
 let check_generator_coverage =
-    (~reached, ~unreached, sexp_of: 'a => Sexplib.Sexp.t, gen) => {
+    (~until_reached, ~reached, ~unreached, sexp_of: 'a => Sexplib.Sexp.t, gen) => {
+  let draws = 3000;
   let applied = Hash_set.create((module String));
   let atoms = Hash_set.create((module String));
   let filled_in = Hash_set.create((module String));
@@ -164,9 +167,19 @@ let check_generator_coverage =
     | List(l) => List.iter(~f=walk, l);
   let rand = Stdlib.Random.State.make([|42|]);
   let budget = MenhirParser.AST.ppx_size_budget^;
-  for (_ in 1 to 3000) {
-    QCheck.Gen.generate1(~rand, gen) |> sexp_of |> walk;
-  };
+  let missing = () =>
+    List.exists(reached, ~f=({ applied: a, nullary: n }) =>
+      List.exists(a, ~f=c => !Hash_set.mem(applied, c))
+      || List.exists(n, ~f=c => !Hash_set.mem(atoms, c))
+    );
+  let rec draw = left =>
+    if (left > 0 && (!until_reached || missing())) {
+      QCheck.Gen.generate1(~rand, gen) |> sexp_of |> walk;
+      draw(left - 1);
+    } else {
+      Printf.printf("%d draws\n", draws - left);
+    };
+  draw(draws);
   check(int, "shared list budget", budget, MenhirParser.AST.ppx_size_budget^);
   check(
     list(string),
@@ -211,8 +224,11 @@ let check_generator_coverage =
   );
 };
 
+/* At fuel 2 a signature inside an expression can only draw a leaf
+   item. Building the deeper generator already exceeds the quick budget. */
 let full_exp_coverage = () =>
   check_generator_coverage(
+    ~until_reached=false,
     ~reached=[exp_constructors, typ_constructors],
     ~unreached=[],
     MenhirParser.AST.sexp_of_exp,
@@ -220,8 +236,9 @@ let full_exp_coverage = () =>
   );
 
 /* A type holds expressions only in `ProofOfType`, which is switched off. */
-let full_typ_coverage = () =>
+let full_typ_coverage = (~until_reached, ()) =>
   check_generator_coverage(
+    ~until_reached,
     ~reached=[typ_constructors],
     ~unreached=[exp_constructors],
     MenhirParser.AST.sexp_of_typ,
@@ -484,14 +501,19 @@ let tests = (
   "Grammar",
   [
     test_case(
-      "The full expression generator reaches every constructor",
-      `Quick,
+      "The full expression generator reaches every constructor, and no other",
+      `Slow,
       full_exp_coverage,
     ),
     test_case(
       "The full type generator reaches every constructor of types",
       `Quick,
-      full_typ_coverage,
+      full_typ_coverage(~until_reached=true),
+    ),
+    test_case(
+      "The full type generator reaches every constructor of types, and no other",
+      `Slow,
+      full_typ_coverage(~until_reached=false),
     ),
     test_case(
       "Drawing a type builds no dead generators",

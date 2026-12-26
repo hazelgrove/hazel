@@ -980,12 +980,20 @@ let tests = (
         )
       )
       @ List.map(of_two, ~f=((name, f)) =>
-          at_once(~count=looks, ~n=10, name ++ ", " ++ shape, n =>
+          at_once(
+            ~count=looks,
+            ~n=QuickAndSlow.is_quick_run ? 5 : 10,
+            name ++ ", " ++ shape,
+            n =>
             List.iter(
               leaves,
               ~f=((_, leaf)) => {
-                f(make(n, leaf()), make(n, leaf()));
-                f(make(n, leaf()), make(n, t(Unknown(Internal))));
+                let left = leaf();
+                f(make(n, left), make(n, leaf()));
+                /* For a ? leaf the equal pair already covers this case. */
+                if (!Typ.is_unknown(left)) {
+                  f(make(n, leaf()), make(n, t(Unknown(Internal))));
+                };
                 f(make(n, leaf()), make(n, t(Atom(Bool))));
               },
             )

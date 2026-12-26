@@ -16,12 +16,28 @@ let typed_with_ci = (code: string): (Zipper.t, option(Info.t)) => {
   (z, ci_at_caret(z));
 };
 
-let tydi_suggest = (code: string): option(string) => {
+let suggest = ((z, ci)): option(string) => {
   open Util.OptUtil.Syntax;
-  let (z, ci) = typed_with_ci(code);
   let* z = TyDi.set_buffer(~ci, z);
   TyDi.get_unparsed_buffer(z);
 };
+
+let tydi_suggest = code => suggest(typed_with_ci(code));
+/* Load the declarations once and type the use at the caret. */
+let member_test = (~name, ~prefix, ~code, ~expect) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z =
+        FastParse.of_text(~root=Exp, prefix)
+        |> Core.Option.value_exn
+        |> Zipper.unzip
+        |> Zipper.remold_regrout(Right, ~root=Exp);
+      let z = Test_Editing.perform(z, Test_Editing.mk(code));
+      check(option(string), name, expect, suggest((z, ci_at_caret(z))));
+    },
+  );
 
 /* The text after accepting TyDi's suggestion */
 let tydi_accept = (code: string): option(string) => {
@@ -830,22 +846,23 @@ let type_tests = (
       ~code="module M = { type T = Int; let xylo = 1 } in let y : M.xy¦",
       ~expect=None,
     ),
-    tydi_test(
+    member_test(
       ~name="Qualified type: through a second name of the module",
-      ~code=
-        "module Mod = { type MyType = Int } in module N = Mod in let x : N.My¦",
+      ~prefix="module Mod = { type MyType = Int } in module N = Mod in ",
+      ~code="let x : N.My¦",
       ~expect=Some("Type"),
     ),
-    tydi_test(
+    member_test(
       ~name="Qualified type: one that the signature leaves out",
-      ~code=
-        "module Mod : { type T = Int } = { type T = Int; type MyType = Int } in let x : Mod.My¦",
+      ~prefix=
+        "module Mod : { type T = Int } = { type T = Int; type MyType = Int } in ",
+      ~code="let x : Mod.My¦",
       ~expect=None,
     ),
-    tydi_test(
+    member_test(
       ~name="Qualified type: one of a sub-module",
-      ~code=
-        "module P = { module Mod = { type MyType = Int } } in let x : P.Mod.My¦",
+      ~prefix="module P = { module Mod = { type MyType = Int } } in ",
+      ~code="let x : P.Mod.My¦",
       ~expect=Some("Type"),
     ),
     tydi_test(
@@ -984,16 +1001,17 @@ let suppression_tests = (
       ~code="let m : (x=Int) = (x=1) in let ab = 1 in m.a¦",
       ~expect=None /* "ab" from context is suppressed */
     ),
-    tydi_test(
+    member_test(
       ~name="Dot position: a member that the signature leaves out",
-      ~code=
-        "module M : { let x : Int } = { let abc = 1; let x = abc } in M.a¦",
+      ~prefix="module M : { let x : Int } = { let abc = 1; let x = abc } in ",
+      ~code="M.a¦",
       ~expect=None,
     ),
-    tydi_test(
+    member_test(
       ~name="Dot position: a member beside those left out, by a second name",
-      ~code=
-        "module M : { let abc : Int } = { let abd = 1; let abc = 2 } in module N = M in N.ab¦",
+      ~prefix=
+        "module M : { let abc : Int } = { let abd = 1; let abc = 2 } in module N = M in ",
+      ~code="N.ab¦",
       ~expect=Some("c"),
     ),
     /* A label is offered only the tuple's labels, so a prefix none of them
@@ -1169,8 +1187,12 @@ let ci_sort_tests = (
    the typed token. It must not change what set_buffer keeps: the
    suggestions that start with the token, in order. */
 let prefix_pruning_is_exact = code => {
-  let actions = Test_Editing.mk(code);
-  let z = Test_Editing.perform(Zipper.init(), actions);
+  /* Read at once, with the caret put at the end: typing it takes longer than
+     the suggestions. */
+  let z =
+    PersistentZipper.of_slide_text(String.chop_suffix_exn(code, ~suffix="¦"))
+    |> PersistentZipper.unpersist(~root=Exp)
+    |> Test_Editing.perform(_, [Action.Move(End)]);
   let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);

@@ -3,8 +3,10 @@ open Haz3lcore;
 /* The term of a program, read at once, as a paste or a slide is, and not typed
    one character after another (Parser.to_term), which takes most of the time of
    a test that is about types or evaluation: quadratic in the length of the text.
-   Both read alike (Test_FastParse, Test_FastParseCorpus, Test_MenhirFuzz). What
-   cannot be read at once, as one with a syntax error, is typed. */
+   Both read alike (Test_FastParse, Test_FastParseCorpus, Test_MenhirFuzz), but
+   for a `?` that is a type pattern, as in `poly ? -> Int`: read at once it is a
+   hole left open. What cannot be read at once, as one with a syntax error, is
+   typed. */
 let exp = (text: string): Language.Exp.t =>
   switch (
     FastParse.parsed_of_text(
@@ -21,4 +23,11 @@ let exp = (text: string): Language.Exp.t =>
     | Some(exp) => exp
     | None => Alcotest.fail("Failed to parse expression: " ++ text)
     }
+  };
+
+/* Keep the zipper, including the probes, as it is loaded for a slide. */
+let zipper = (text: string): Zipper.t =>
+  switch (PersistentZipper.parse_text(~source="test", ~root=Exp, text)) {
+  | Some(z) => z
+  | None => Alcotest.fail("Failed to parse expression: " ++ text)
   };

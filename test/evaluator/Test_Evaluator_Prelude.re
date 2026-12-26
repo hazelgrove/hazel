@@ -48,12 +48,7 @@ let evaluation_test =
     evaluate(unevaluated),
   );
 
-let parse_exp = (s: string) => {
-  switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
-  | Some(e) => e
-  | None => Alcotest.fail("Failed to parse expression: " ++ s)
-  };
-};
+let parse_exp = AtOnce.exp;
 
 /* Build probe capture targets from a zipper's refractors: the union of the
  * manual and ephemeral probe ids, each paired with the refs visible at that
@@ -336,20 +331,26 @@ let check_same_samples =
   );
 };
 
-/* Parse code with probes (^^probe syntax), elaborate it, and build targets */
-let parse_with_probes =
-    (s: string): (Exp.t, Exp.t, Statics.Map.t, Sample.targets) => {
-  switch (Haz3lcore.Parser.to_zipper(~root=Exp, s)) {
-  | None => Alcotest.fail("Failed to parse expression: " ++ s)
-  | Some(z) =>
-    let make_term_result = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
-    let term = make_term_result.term;
-    /* Build statics map for refs lookup and evaluation */
-    let (info_map, elaborated) =
-      Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-    let targets = targets_of_zipper(z, info_map);
-    (term, elaborated, info_map, targets);
-  };
+/* Build both the probe targets and the terms from the same zipper, so
+   they refer to the same ids. */
+let elaborate_with_probes = z => {
+  let term = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let (info_map, elaborated) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  (term, elaborated, info_map, targets_of_zipper(z, info_map));
+};
+
+let parse_with_probes = s => elaborate_with_probes(AtOnce.zipper(s));
+
+let evaluate_probes = z => {
+  let (_, elaborated, info_map, targets) = elaborate_with_probes(z);
+  let (_, state) =
+    Evaluator.evaluate(
+      ~eval_info=EvalInfo.of_targets(targets),
+      ~env=Builtins.env_init,
+      elaborated,
+    );
+  (EvaluatorState.get_probes(state), info_map);
 };
 
 let elaborate = u => {

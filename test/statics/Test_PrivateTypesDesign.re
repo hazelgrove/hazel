@@ -604,7 +604,40 @@ let made = {
   ];
 };
 
-let rows = named_rows(programs @ [("Made modules", made)]);
+/* Small clients of module casts. The signature may hide the representation
+   again, but casting a helper must preserve its captured environment. */
+let small_casts = [
+  row(
+    "captured private value",
+    "module M : { let f : Int -> Int } = { private let k = 2; let f(n : Int) = n + k } in M.f(3)",
+    int("5"),
+  ),
+  row(
+    "hidden after readonly",
+    "module M : { type T; let v : T } = { readonly type T = + Count(Int); let v = Count(1) } in case M.v | Count(n) => n end",
+    Errors([not_defined]),
+  ),
+  row(
+    "known after a hole",
+    "module M = { ?; private let h = 2; let x = h } in ((M : ?) : { let x : Int }).x",
+    int("2"),
+  ),
+  row(
+    "nested closure",
+    "module M : { module N : { let f : Int -> Int } } = { private let k = 3; module N = { let f(x : Int) = x + k } } in M.N.f(4)",
+    int("7"),
+  ),
+  row(
+    "a readonly sum after a cast",
+    "module M : { readonly type T = + C(Int); let v : T } = { type T = + C(Int); private let n = 3; let v = C(n) } in let C(x) = M.v in x",
+    int("3"),
+  ),
+];
+
+let rows =
+  named_rows(
+    programs @ [("Made modules", made), ("Small casts", small_casts)],
+  );
 
 let cases = List.map(rows, ~f=case);
 

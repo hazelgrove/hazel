@@ -423,18 +423,18 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
    for a program: for laws that draw from the programs of another, and for tests
    of the time that statics takes. */
 let statics_unchecked = (term): Statics.Map.t =>
-  fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
+  fst(StandaloneProgram.statics_and_elab(term));
 
 /* Statics gives the same map for a term it is asked about again, whose types
    are then not gone through again. */
 let checked: ObjectTable.t(Statics.Map.t, list(string)) =
   ObjectTable.create();
 
-let statics = term => {
+let statics_and_elab = term => {
   ProgramEntries.check_in_full_run(term);
-  let m = statics_unchecked(term);
+  let (m, elab) = StandaloneProgram.statics_and_elab(term);
   switch (ObjectTable.find_or_add(checked, m, () => unresolved_types(m))) {
-  | [] => m
+  | [] => (m, elab)
   | unresolved =>
     Alcotest.fail(
       "Types that statics did not resolve:
@@ -444,6 +444,8 @@ let statics = term => {
     )
   };
 };
+
+let statics = term => fst(statics_and_elab(term));
 
 /* Test-only helpers for inspecting the statics map. Kept here rather than in
    StaticsBase since nothing in production code consumes them. */
@@ -492,12 +494,7 @@ let info_where = (map: Statics.Map.t, matches: Exp.term => bool): Info.exp =>
   | None => fail("no expression of the expected form")
   };
 
-let parse_exp = (s: string) => {
-  switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
-  | Some(e) => e
-  | None => Alcotest.fail("Failed to parse expression: " ++ s)
-  };
-};
+let parse_exp = AtOnce.exp;
 
 let parse_typ = (s: string): Typ.t =>
   switch (

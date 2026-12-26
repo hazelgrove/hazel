@@ -337,7 +337,7 @@ module Laws = {
     };
 
   let law = (~types=types, name, holds) =>
-    QuickAndSlow.law(~quick=1500, ~count=5000, name, arb(types), holds);
+    QuickAndSlow.law(~quick=500, ~count=5000, name, arb(types), holds);
 
   let tests =
     List.concat([

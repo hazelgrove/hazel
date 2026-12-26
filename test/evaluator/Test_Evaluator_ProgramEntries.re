@@ -5,7 +5,7 @@
 
 let random_programs =
   QuickAndSlow.law(
-    ~quick=12,
+    ~quick=4,
     ~count=500,
     "An entry is of the program's expression: random programs",
     QCheck.make(~print=Fn.id, Test_Evaluator_IncrTypes.gen_program),
@@ -18,7 +18,7 @@ let random_programs =
 /* Mostly ill typed */
 let random_expressions =
   QuickAndSlow.law(
-    ~quick=100,
+    ~quick=20,
     ~count=1000,
     "An entry is of the program's expression: random expressions",
     QCheck_Util.arb_exp(~minimal_idents=true, 30),
@@ -75,50 +75,65 @@ let check_file = (path: string) => {
   );
 };
 
-let all_programs = () =>
-  List.concat_map(
-    ["hazel-programs", "../hazel-programs"],
-    ~f=ParsedCorpus.find_hz,
+let all_programs =
+  lazy(
+    List.concat_map(
+      ["hazel-programs", "../hazel-programs"],
+      ~f=ParsedCorpus.find_hz,
+    )
+    |> List.map(~f=path => (path, lazy(check_file(path))))
   );
 
-/* The reference slides, which have modules, labels and type functions, and some
-   larger programs with these. A case each: together they take too long for one
-   quick case. */
-let quick_programs =
+/* A probe at every node of a whole slide is expensive. The short slides
+   exercise modules, projectors and builtins in every quick run. */
+let slides = (speed, names) =>
   List.map(
     ~f=
       name =>
         Alcotest.test_case(
           name,
-          `Quick,
+          speed,
           () => {
-            let is_it = String.is_suffix(~suffix="hazel-programs/" ++ name);
-            switch (List.filter(all_programs(), ~f=is_it)) {
+            let is_it = ((path, _)) =>
+              String.is_suffix(path, ~suffix="hazel-programs/" ++ name);
+            switch (List.filter(Lazy.force(all_programs), ~f=is_it)) {
             | [] => Alcotest.failf("there is no %s", name)
-            | paths => List.iter(paths, ~f=check_file)
+            | paths =>
+              List.iter(paths, ~f=((_, check)) => Lazy.force(check))
             };
           },
         ),
-    [
-      "docs/reference/adts.hz",
-      "docs/reference/basic-reference.hz",
-      "docs/reference/cards.hz",
-      "docs/reference/livelits-builtins.hz",
-      "docs/reference/modules.hz",
-      "docs/reference/polymorphism.hz",
-      "docs/reference/probes.hz",
-      "docs/reference/projectors.hz",
-      "docs/reference/tables.hz",
-      "docs/reference/tuples.hz",
-      "docs/b2t2/example-programs-groupbysubtractive.hz",
-      "docs/b2t2/table-api-constructors-leftjoin.hz",
-    ],
+    names,
   );
 
+let slide_tests =
+  slides(
+    `Quick,
+    [
+      "docs/reference/livelits-builtins.hz",
+      "docs/reference/modules.hz",
+      "docs/reference/projectors.hz",
+      "docs/b2t2/example-programs-groupbysubtractive.hz",
+    ],
+  )
+  @ slides(
+      `Slow,
+      [
+        "docs/reference/adts.hz",
+        "docs/reference/basic-reference.hz",
+        "docs/reference/cards.hz",
+        "docs/reference/polymorphism.hz",
+        "docs/reference/probes.hz",
+        "docs/reference/tables.hz",
+        "docs/reference/tuples.hz",
+        "docs/b2t2/table-api-constructors-leftjoin.hz",
+      ],
+    );
+
 let corpus = () => {
-  let files = all_programs();
+  let files = Lazy.force(all_programs);
   Alcotest.(check(bool, "there are programs", false, List.is_empty(files)));
-  List.iter(files, ~f=check_file);
+  List.iter(files, ~f=((_, check)) => Lazy.force(check));
 };
 
 let tests = (
@@ -129,5 +144,5 @@ let tests = (
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
     Alcotest.test_case("All programs in hazel-programs", `Slow, corpus),
   ]
-  @ quick_programs,
+  @ slide_tests,
 );

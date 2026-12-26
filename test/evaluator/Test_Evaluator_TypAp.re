@@ -1252,16 +1252,9 @@ let g = fun (y : T) -> y in
        lists, and this took tens of seconds (2493/F26). */
     test_case(
       "type application doesn't rewrite the typfun's environment",
-      `Quick,
+      `Slow,
       () => {
-        let program = {|
-let mk : Int -> [Int] = fun k -> if k == 0 then [] else k :: mk(k - 1) in
-let xs = mk(200) in
-let ys = mk(200) in
-let len : poly A -> [A] -> Int =
-  typfun A -> fun l -> case l | [] => 0 | hd :: t => 1 + len@<A>(t) end in
-let f = fun (u : Int) -> len@<Int>(xs) + len@<Int>(ys) + u in
-f(1) + f(2) + f(3) + f(4)|};
+        let program = EditorWork.polymorphic_length(200);
         let elaborated = elaborate(parse_exp(program));
         let t0 = Stdlib.Sys.time();
         let result = evaluate(elaborated);
