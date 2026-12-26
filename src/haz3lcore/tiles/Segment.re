@@ -384,35 +384,39 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
         |> List.filter(~f=t => Nib.Shape.fits(shape, fst(Tile.shapes(t))))
     )
     |> List.hd;
-  let remolded_mold = Tile.mold(remolded);
-  let orig_mold = Tile.mold(t);
-  /* An edit can take from a label what made it one without changing the sort
-     of the child it is in: a labeled-tuple `=` becomes part of a shard (`| A =`
-     of `| A =>`), or parentheses close between the label and its `=`. */
-  let children =
-    List.fold_right(
-      ~f=
-        ((l, child, r), children) => {
-          let child =
-            if (l
-                + 1 == r
-                && (
-                  List.nth_exn(remolded_mold.in_, l)
-                  != List.nth_exn(orig_mold.in_, l)
-                  || has_stale_label(child)
-                )) {
-              remold(child, List.nth_exn(remolded_mold.in_, l));
-            } else {
-              child;
-            };
-          [child, ...children];
-        },
-      Aba.aba_triples(Aba.mk(remolded.shards, remolded.children)),
-      ~init=[],
-    );
-  {
-    ...remolded,
-    children,
+  if (List.is_empty(remolded.children)) {
+    remolded;
+  } else {
+    let remolded_mold = Tile.mold(remolded);
+    let orig_mold = Tile.mold(t);
+    /* An edit can take from a label what made it one without changing the sort
+       of the child it is in: a labeled-tuple `=` becomes part of a shard (`| A =`
+       of `| A =>`), or parentheses close between the label and its `=`. */
+    let children =
+      List.fold_right(
+        ~f=
+          ((l, child, r), children) => {
+            let child =
+              if (l
+                  + 1 == r
+                  && (
+                    List.nth_exn(remolded_mold.in_, l)
+                    != List.nth_exn(orig_mold.in_, l)
+                    || has_stale_label(child)
+                  )) {
+                remold(child, List.nth_exn(remolded_mold.in_, l));
+              } else {
+                child;
+              };
+            [child, ...children];
+          },
+        Aba.aba_triples(Aba.mk(remolded.shards, remolded.children)),
+        ~init=[],
+      );
+    {
+      ...remolded,
+      children,
+    };
   };
 }
 and subsort_of = (sort: Sort.t): list(Sort.t) =>
@@ -1301,18 +1305,18 @@ let presplit_orphans = (seg: t): t =>
          | p => [p],
      );
 
-let rescan = (seg: t): t => {
-  let has_incomplete =
-    List.exists(
-      ~f=
-        p =>
-          switch (p) {
-          | Piece.Tile(t) => !Tile.is_complete(t)
-          | _ => false
-          },
-      seg,
-    );
-  if (!has_incomplete) {
+let has_incomplete = (seg: t) =>
+  List.exists(
+    ~f=
+      p =>
+        switch (p) {
+        | Piece.Tile(t) => !Tile.is_complete(t)
+        | _ => false
+        },
+    seg,
+  );
+let rescan = (seg: t): t =>
+  if (!has_incomplete(seg)) {
     seg;
   } else {
     /* Walk left-to-right with a STACK of expectation frames.
@@ -1404,7 +1408,6 @@ let rescan = (seg: t): t => {
       };
     go([], seg);
   };
-};
 
 let trim_f: (list(Base.piece) => list(Base.piece), Direction.t, t) => t =
     (trim_l, d, ps) => {

@@ -442,13 +442,12 @@ let type_names = (ms: list(member)): list(Var.t) =>
 
 /* Whether two members are the same name of the same kind: values and
    modules share a namespace, type members have their own. */
-let same_kind = (a: member, b: member) =>
-  switch (a, b) {
-  | (Val(x, _), Val(y, _))
-  | (Type(x, _), Type(y, _)) => String.equal(x, y)
-  | (Val(_), Type(_))
-  | (Type(_), Val(_)) => false
-  };
+let member_key: member => (bool, string) =
+  fun
+  | Val(x, _) => (false, x)
+  | Type(x, _) => (true, x);
+
+let same_kind = (a, b) => Poly.equal(member_key(a), member_key(b));
 
 let find_value = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
   List.find_map(

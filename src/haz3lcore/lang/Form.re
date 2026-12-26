@@ -993,11 +993,22 @@ let parens_form = (sort: Sort.t): (t, Sort.t) =>
   | _ => classify_label(sort, Token.tuple_lbl)
   };
 
-let remold_candidates =
+let remold_candidates_uncached =
     (label: FormLabel.t, sort: Sort.t): list((t, Sort.t)) =>
   base_candidates(label)
   |> List.filter(~f=((_, m): (t, Mold.t)) => m.out == sort)
   |> List.map(~f=((id, _)) => (id, sort));
+
+/* As with atomic_candidates, these depend only on the spelling and
+   the requested sort. A long slide repeats both at each separator,
+   and remolding asks again on every keystroke. */
+let remold_candidates = {
+  let table = Hashtbl.Poly.create(~size=1024, ());
+  (label, sort) =>
+    Hashtbl.find_or_add(table, (label, sort), ~default=() =>
+      remold_candidates_uncached(label, sort)
+    );
+};
 
 /* Like remold_candidates, but compound forms only: a single token never
    resolves to an atomic form (a variable) here. */

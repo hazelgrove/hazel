@@ -43,7 +43,9 @@ type stage =
      editor recomputes (CodeWithStatics.Update.calculate) */
   | Edit
   /* evaluating the edited program with the cache of the evaluation before */
-  | Reeval;
+  | Reeval
+  /* One long jump or a whole-program selection, on an open slide. */
+  | Navigate;
 
 let stage_name = (stage: stage): string =>
   switch (stage) {
@@ -54,6 +56,7 @@ let stage_name = (stage: stage): string =>
   | Eval => "eval"
   | Edit => "edit"
   | Reeval => "re-eval"
+  | Navigate => "navigate"
   };
 
 /* The exponent k a stage should have, work growing like n^k. */
@@ -68,6 +71,7 @@ let expected = (stage: stage): float =>
      whatever the size of the program (0, in #2771), but the editor redoes
      statics and the syntax cache for the whole program after each one. Lower
      this when it no longer does. */
+  | Navigate
   | Edit => 1.
   /* The evaluator goes through everything on the way to the edit again. */
   | Reeval => 1.
@@ -303,7 +307,9 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
     probe_all: family.probed,
   };
   /* As for a program: what is dynamic (a result, a step) gets no probes. */
-  let statics_of = EditorWork.statics(~settings, ~is_dynamic_term=false);
+  let root = family.root;
+  let statics_of =
+    EditorWork.statics(~root, ~settings, ~is_dynamic_term=false);
   let eval_info = (cached: CachedStatics.t) => {
     if (family.probed && Id.Map.is_empty(cached.targets)) {
       failwith("scaling: nothing is probed in " ++ family.name);
@@ -326,12 +332,9 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
   let text = family.text(n);
   skip_uncounted();
   let (zipper, parse) =
-    count(() =>
-      PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
-    );
+    count(() => PersistentZipper.parse_text(~source="scaling", ~root, text));
   let zipper = Option.get(zipper);
-  let (_, make_term) =
-    count(() => MakeTerm.from_zip_for_sem(zipper, ~root=Exp));
+  let (_, make_term) = count(() => MakeTerm.from_zip_for_sem(zipper, ~root));
   /* EditorWork.statics makes the term again, which the memo table answers. */
   let ((cached, info), statics) =
     count(() => {
@@ -346,11 +349,11 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       [(Eval, eval)];
     } else {
       let (syntax_cache, syntax) =
-        count(() => EditorWork.syntax(zipper, cached));
+        count(() => EditorWork.syntax(~root, zipper, cached));
 
       let caret = point_after(~sub=family.edit_after(n), text);
       let model: Editor.Model.t = {
-        root: Exp,
+        root,
         state: {
           zipper: with_caret_at(caret, syntax_cache.measured, zipper),
           col_target: None,
@@ -378,7 +381,33 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
         (Eval, eval),
         (Edit, edit),
         (Reeval, reeval),
-      ];
+      ]
+      @ (
+        if (root == Mod) {
+          skip_uncounted();
+          let (_, nav) =
+            count(() => {
+              let act = a => ignore(update(~settings, a, cached, model));
+              act(Move(Start));
+              act(Move(End));
+              act(
+                Move(
+                  Point(
+                    {
+                      row: n / 4,
+                      col: 2,
+                    },
+                    None,
+                  ),
+                ),
+              );
+              act(Select(All));
+            });
+          [(Navigate, nav)];
+        } else {
+          [];
+        }
+      );
     };
   };
 };

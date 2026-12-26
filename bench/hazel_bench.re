@@ -29,12 +29,12 @@ let gc = (): unit =>
 
 open EditorWork;
 /* One timed pass: (statics ms, syntax ms). */
-let timed_pass = (z: Zipper.t): (float, float) => {
+let timed_pass = (~root, z: Zipper.t): (float, float) => {
   gc();
   let t0 = now();
-  let st = statics(z);
+  let st = statics(~root, z);
   let t1 = now();
-  ignore(syntax(z, st));
+  ignore(syntax(~root, z, st));
   let t2 = now();
   (t1 -. t0, t2 -. t1);
 };
@@ -56,11 +56,11 @@ type bench = {
   run: unit => list((string, float)),
 };
 
-let pipeline_bench = (name: string, setup: unit => Zipper.t): bench => {
+let pipeline_bench = (~root, name: string, setup: unit => Zipper.t): bench => {
   name,
   run: () => {
     let z = setup();
-    let (st, sy) = timed_pass(z);
+    let (st, sy) = timed_pass(~root, z);
     [("statics", st), ("syntax", sy), ("total", st +. sy)];
   },
 };
@@ -68,22 +68,24 @@ let pipeline_bench = (name: string, setup: unit => Zipper.t): bench => {
 /* cold: a program no memo table has seen, as when one is loaded. move and
    edit: a whole pass after one action on a primed program, so most of it
    is a memo hit; a regression in the memo tables shows there. */
-let program_benches = (label: string, z: Zipper.t): list(bench) => [
-  pipeline_bench(label ++ "/cold", () => fresh_copy(z)),
+let program_benches = (~root, label: string, z: Zipper.t): list(bench) => [
+  pipeline_bench(~root, label ++ "/cold", () => fresh_copy(z)),
   pipeline_bench(
+    ~root,
     label ++ "/move",
     () => {
       let z = fresh_copy(z);
-      prime(z);
-      perform(z, move);
+      prime(~root, z);
+      perform(~root, z, move);
     },
   ),
   pipeline_bench(
+    ~root,
     label ++ "/edit",
     () => {
       let z = fresh_copy(z);
-      prime(z);
-      perform(z, edit);
+      prime(~root, z);
+      perform(~root, z, edit);
     },
   ),
 ];
@@ -101,15 +103,15 @@ let rich =
      );
 
 let rich_benches = () => {
-  let complete = zipper_of(rich ++ "value11");
-  let partial = zipper_of(rich ++ "Numbers.an");
+  let complete = zipper_of(~root=Exp, rich ++ "value11");
+  let partial = zipper_of(~root=Exp, rich ++ "Numbers.an");
   [
-    pipeline_bench("rich/cold", () => fresh_copy(complete)),
+    pipeline_bench(~root=Exp, "rich/cold", () => fresh_copy(complete)),
     {
       name: "rich/tydi",
       run: () => {
         let z = fresh_copy(partial);
-        let st = statics(z);
+        let st = statics(~root=Exp, z);
         gc();
         let start = now();
         let ci = Indicated.ci_for_completion(z, st.info_map);
@@ -132,7 +134,7 @@ let paste_bench = (label, left, right, n) => {
       let z = Zipper.init();
       gc();
       let start = now();
-      let pasted = perform(z, [Paste(text)]);
+      let pasted = perform(~root=Exp, z, [Paste(text)]);
       let mid = now();
       ignore(MakeTerm.from_zip_for_sem(pasted, ~root=Exp));
       let finish = now();
@@ -227,13 +229,18 @@ let () = {
   /* Setting a benchmark up (parsing its program) can fail too. */
   let benches =
     List.concat_map(
-      ((label, n)) =>
+      ((label, root, text, n)) =>
         guard(
           label,
-          () => program_benches(label, zipper_of(let_chain(n))),
+          () => program_benches(~root, label, zipper_of(~root, text(n))),
           ~default=[],
         ),
-      [("let100", 100), ("let500", 500)],
+      [
+        ("let100", Exp, let_chain, 100),
+        ("let500", Exp, let_chain, 500),
+        ("slide100", Mod, slide, 100),
+        ("slide500", Mod, slide, 500),
+      ],
     )
     @ guard("rich", rich_benches, ~default=[])
     @ List.concat_map(

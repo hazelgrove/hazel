@@ -47,6 +47,7 @@ let split_by_matching: (Util.Id.t, t) => Util.Aba.t(t, Tile.t);
 let inner_regrout: list(t) => list(t);
 let reassemble: Tile.segment => t;
 let presplit_orphans: t => t;
+let has_incomplete: t => bool;
 let rescan: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;
 let edge_direction_of: (Util.Direction.t, t) => option(Util.Direction.t);

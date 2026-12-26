@@ -2,6 +2,7 @@
    docs/performance.md, "Scaling benchmarks". */
 
 type t = {
+  root: Language.Sort.t,
   name: string,
   /* The program of size n, for n >= 1. */
   text: int => string,
@@ -386,6 +387,7 @@ let _ = mk(%d, Leaf) in 0|},
 
 let all: list(t) = [
   {
+    root: Exp,
     name: "nested derivations",
     text: nested_derivations,
     edit_after: middle_lit,
@@ -394,6 +396,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "nested proof types",
     text: nested_proof_types,
     edit_after: middle_lit,
@@ -402,6 +405,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "sum type",
     text: sum_type,
     edit_after: middle_lit,
@@ -409,6 +413,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "values of a sum type",
     text: sum_type_values,
     edit_after: n => lit(2 * n),
@@ -416,6 +421,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "rules with holes",
     text: rules_with_holes,
     edit_after: n => lit(3 * n / 2),
@@ -423,6 +429,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "growing list",
     text: growing_list,
     edit_after: _ => "n - 1",
@@ -430,6 +437,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "growing tree",
     text: growing_tree,
     edit_after: _ => "n - 1",
@@ -437,6 +445,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "names that meet",
     text: names_that_meet,
     edit_after: middle_lit,
@@ -444,6 +453,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "function chain",
     text: function_chain,
     edit_after: middle_lit,
@@ -451,6 +461,15 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Mod,
+    name: "slide",
+    text: EditorWork.slide,
+    edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
+    largest: 128,
+    probed: false,
+  },
+  {
+    root: Exp,
     name: "let chain",
     text: EditorWork.let_chain,
     edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
@@ -460,6 +479,7 @@ let all: list(t) = [
   {
     /* Only its evaluation differs from that of "let chain". */
 
+    root: Exp,
     name: "probed let chain",
     text: EditorWork.let_chain,
     edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
@@ -467,6 +487,7 @@ let all: list(t) = [
     probed: true,
   },
   {
+    root: Exp,
     name: "test chain",
     text: test_chain,
     edit_after: middle_lit,
@@ -474,6 +495,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "type chain",
     text: type_chain,
     edit_after: middle_lit,
@@ -481,6 +503,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "module chain",
     text: module_chain,
     edit_after: middle_lit,
@@ -488,6 +511,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "nested lets",
     text: nested_lets,
     edit_after: middle_lit,
@@ -495,6 +519,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "nested functions",
     text: EditorWork.nested_functions(~name=Printf.sprintf("f%d")),
     edit_after: n => Printf.sprintf("in f%d(x", n / 2),
@@ -502,6 +527,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "nested parens",
     text: nested_parens,
     edit_after: middle_lit,
@@ -509,6 +535,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "list",
     text: EditorWork.items("[", "]"),
     edit_after: n => Printf.sprintf(", %d", n / 2),
@@ -516,6 +543,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "tuple",
     text: EditorWork.items("(", ")"),
     edit_after: n => Printf.sprintf(", %d", n / 2),
@@ -523,6 +551,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "labeled tuple",
     text: labeled_tuple,
     edit_after: middle_lit,
@@ -530,6 +559,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "module members",
     text: module_members,
     edit_after: middle_lit,
@@ -537,6 +567,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "module type chain",
     text: module_type_chain,
     edit_after: middle_lit,
@@ -544,6 +575,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "nested recursive",
     text: nested_recursive,
     edit_after: middle_lit,
@@ -551,6 +583,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "nested shadowed",
     text: nested_shadowed,
     edit_after: middle_lit,
@@ -558,6 +591,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "nested ascribed",
     text: nested_ascribed,
     edit_after: middle_lit,
@@ -565,6 +599,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "nested proof types with types",
     text: nested_proof_types_with_types,
     edit_after: middle_lit,
@@ -573,6 +608,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "nested type holes",
     text: nested_type_holes,
     edit_after: middle_lit,
@@ -581,6 +617,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "nested labeled result",
     text: nested_labeled_result,
     edit_after: middle_lit,
@@ -588,6 +625,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "nested labeled parameter",
     text: nested_labeled_parameter,
     edit_after: middle_lit,
@@ -595,6 +633,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "nested annotated functions",
     text: nested_annotated_functions,
     edit_after: n => Printf.sprintf("in f%d(1", n / 2),
@@ -602,6 +641,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "nested annotated lets",
     text: nested_annotated_lets,
     edit_after: middle_lit,
@@ -609,6 +649,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "nested labeled arguments",
     text: nested_labeled_arguments,
     edit_after: middle_lit,
@@ -616,6 +657,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "nested labeled definition",
     text: nested_labeled_definition,
     edit_after: middle_lit,
@@ -623,6 +665,7 @@ let all: list(t) = [
     probed: false,
   },
   {
+    root: Exp,
     name: "nested signatures",
     text: nested_signatures,
     edit_after: middle_lit,

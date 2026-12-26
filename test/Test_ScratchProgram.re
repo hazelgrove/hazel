@@ -156,6 +156,38 @@ let reached = {
   let+ leaf = oneof_list(["1 + 2", "let x = 1 in x", "(fun x -> x)(3)"]);
   List.map(wrappers, ~f=prefix => prefix ++ leaf);
 };
+/* Compare jumps with ordinary key movement, including the actual
+   surrounding tree, inner caret and selection direction. */
+let navigation = ((program, _)) => {
+  let text = String.substr_replace_all(program, ~pattern="; ", ~with_=";\n");
+  let first = load(text);
+  let measured = CachedSyntax.init(~root, first).measured;
+  let same = (name, a, b) => check(bool, name, true, Zipper.equal(a, b));
+  let walk = (d, z) => Zipper.do_to_extreme(Move.local(ByToken, d), z);
+  let last = walk(Right, first);
+  same("start", walk(Left, last), Move.to_start(last));
+  same("end", last, Move.to_end(first));
+  same("all", Select.to_end(first), Select.all(first));
+  let row = Measured.total_rows(measured) / 2;
+  List.iter(
+    [first, last],
+    ~f=z => {
+      let goal: Util.Point.t = {
+        row,
+        col: 3,
+      };
+      let slow =
+        Zipper.do_towards_point(~measured, Move.local(ByChar), goal, z)
+        |> Option.value(~default=z);
+      same(
+        "click",
+        slow,
+        Move.to_point(~measured, ~goal, z) |> Option.value_exn,
+      );
+    },
+  );
+  true;
+};
 let tests = (
   "ScratchProgram",
   QuickAndSlow.law(
@@ -165,6 +197,13 @@ let tests = (
     QCheck.make(~print=fst, programs),
     agrees,
   )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=50,
+      "Slide navigation agrees with walking",
+      QCheck.make(~print=fst, programs),
+      navigation,
+    )
   @ QuickAndSlow.law(
       ~quick=2,
       ~count=100,

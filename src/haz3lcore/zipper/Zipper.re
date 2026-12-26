@@ -746,10 +746,17 @@ let unselect = (z: t): t =>
 let move = (d: Direction.t, z: t): option(t) =>
   if (Selection.is_empty(z.selection)) {
     let+ (p, relatives) = Relatives.pop(d, z.relatives);
+    /* Only a shard can join two pieces or open a new ancestor.
+       Moving an intact sibling leaves both sides assembled. */
+    let relatives = Relatives.push(Direction.toggle(d), p, relatives);
     let relatives =
-      relatives
-      |> Relatives.push(Direction.toggle(d), p)
-      |> Relatives.reassemble;
+      switch (p) {
+      | Tile(t) when !Tile.is_complete(t) => Relatives.reassemble(relatives)
+      | Tile(_)
+      | Secondary(_)
+      | Grout(_)
+      | Projector(_) => relatives
+      };
     {
       ...z,
       relatives,
@@ -772,10 +779,17 @@ let select = (d: Direction.t, z: t): option(t) =>
  * thus does not retain knowledge of the tile's in-situ completeness */
 let generalized_neighbor = (d: Direction.t, z: t): option(Piece.t) => {
   let uz = unselect(z);
-  let* z = select(d, uz);
-  switch (z.selection.content) {
-  | [p] => Some(p)
-  | _ => None
+  /* A read of a neighbor never needs the remainder of the zipper.
+     At the edge of a child let pop disassemble its parent as usual. */
+  switch (Siblings.neighbor(d, uz.relatives.siblings)) {
+  | Some(p) =>
+    Some(
+      switch (d) {
+      | Left => snd(Piece.pop_r(p))
+      | Right => fst(Piece.pop_l(p))
+      },
+    )
+  | None => Option.map(Relatives.pop(d, uz.relatives), ~f=fst)
   };
 };
 
