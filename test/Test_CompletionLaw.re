@@ -966,6 +966,17 @@ let chain_case =
     )
   );
 
+/* an `in` goes where the member lacks an operator, though the next member
+   lacks one too */
+let next_gap_case =
+  test_case("an `in` missing before a member with a gap", `Quick, () =>
+    completes(
+      ~root=Mod,
+      typed(~root=Mod, "let a = let y = 1  2; 2\n  1;"),
+      "let a = let y = 1  in 2; 2\n  1;?",
+    )
+  );
+
 /* a space typed where the editor puts a grout is owed until the grout goes,
    here for a `=`. A program is read after every key, and the completion of
    `type T` has no use for the grout */
@@ -1043,7 +1054,13 @@ let tests = (
   @ List.map(~f=member_case, member_openers)
   @ List.map(~f=cut_case, cuts)
   @ List.map(~f=edit_case, edits)
-  @ [member_two_case, opened_case, chain_case, owed_space]
+  @ [
+    member_two_case,
+    opened_case,
+    chain_case,
+    next_gap_case,
+    owed_space,
+  ]
   @ law
   @ one_edit_law
   @ kept_law

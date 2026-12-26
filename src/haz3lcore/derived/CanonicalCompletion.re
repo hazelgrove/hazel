@@ -1498,12 +1498,18 @@ type trailing_site =
   | TrailJunction(int);
 
 let find_trailing_site =
-    (seg: Segment.t, ~cursor: int, t: Tile.t, i: int): option(trailing_site) => {
+    (~sort: Sort.t, seg: Segment.t, ~cursor: int, t: Tile.t, i: int)
+    : option(trailing_site) => {
   let (l_nib, r_nib) = Mold.nibs(~index=i, Tile.mold(t));
   /* Every index after the cursor is looked at, so List.nth would be
      quadratic. */
   let pieces = Array.of_list(seg);
-  let n = Array.length(pieces);
+  /* a member's missing delimiter belongs in the member: what is past its `;` is
+     no place for it, and makes no place before less certain */
+  let rec member_end = j =>
+    j >= Array.length(pieces) || Piece.is_semi(pieces[j])
+      ? j : member_end(j + 1);
+  let n = at_members(sort) ? member_end(cursor) : Array.length(pieces);
   let strong_end =
     if (clippable_sort(l_nib.sort) && cursor < n) {
       let (_, tail) = ListUtil.split_n(cursor, seg);
@@ -1578,6 +1584,7 @@ let find_trailing_site =
 
 let place_trailing_shards =
     (
+      ~sort: Sort.t,
       ~aggregate_anchor: option(Piece.t),
       ~content_follows: bool=false,
       seg: Segment.t,
@@ -1697,7 +1704,7 @@ let place_trailing_shards =
                 | (None, w) => w
                 };
               };
-              switch (find_trailing_site(seg, ~cursor, t, i)) {
+              switch (find_trailing_site(~sort, seg, ~cursor, t, i)) {
               | Some(found) =>
                 let (j, is_witness) =
                   switch (found) {
@@ -2107,7 +2114,7 @@ let rec complete_segment =
         switch (index_of(subseg, t), Tile.right_missing_shards(t)) {
         | (Some(pos), [sh, ..._]) =>
           let i = Tile.r_shard(sh);
-          switch (find_trailing_site(subseg, ~cursor=pos + 1, t, i)) {
+          switch (find_trailing_site(~sort, subseg, ~cursor=pos + 1, t, i)) {
           | Some(TrailWitness(_)) => 0
           | Some(TrailJunction(_)) => 1
           | None => 2
@@ -2258,6 +2265,7 @@ let rec complete_segment =
                : insert_openers(~sort, ~only=chosen_id, subseg, incomplete);
            let (subseg, trail_ins, abs) =
              place_trailing_shards(
+               ~sort,
                ~aggregate_anchor,
                ~content_follows,
                subseg,
