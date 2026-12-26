@@ -130,6 +130,7 @@ let known: list(exception_) = {
         "nested lets",
         "nested functions",
         "nested recursive",
+        "nested type arguments",
         "nested shadowed",
         "nested ascribed",
         "nested labeled result",
@@ -151,6 +152,7 @@ let known: list(exception_) = {
         "nested lets",
         "nested functions",
         "nested recursive",
+        "nested type arguments",
         "nested shadowed",
         "nested ascribed",
         "nested labeled result",
@@ -181,9 +183,14 @@ let known: list(exception_) = {
         "nested derivations",
       ],
     ),
-    /* The fast parser (menhirParser) has no proof types or derivations, so
+    /* The fast parser (menhirParser) has no proof types, derivations or
+       theorems, so
        these are typed in a character at a time. */
-    hold(2., Parse, ["nested proof types", "nested derivations"]),
+    hold(
+      2.,
+      Parse,
+      ["nested proof types", "nested derivations", "theorem chain"],
+    ),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
     /* Checking a match for exhaustive and redundant rules goes through all of

@@ -592,7 +592,7 @@ and uexp_to_info_map =
     )
     : (Info.exp, Exp.t, Map.t) => {
   let scope = ImplicitQuantification.enter(scope, uexp);
-  let walk = definition => {
+  let walk = (m, definition) => {
     let go =
       uexp_to_info_map_core(
         ~definition,
@@ -662,8 +662,24 @@ and uexp_to_info_map =
     };
   };
   switch (place) {
-  | Within(definition) => walk(definition)
-  | Alone(around) => Inference.solve(~around, ~ctx, ~ana, uexp, walk)
+  | Within(definition) => walk(m, definition)
+  | Alone(around) =>
+    Inference.solve(
+      ~around,
+      {
+        term: uexp,
+        ctx,
+        ana,
+        only_type,
+        is_in_filter,
+        is_ap_head,
+        ana_written,
+        ancestors,
+        scope,
+      },
+      m,
+      walk,
+    )
   };
 }
 and uexp_to_info_map_core =

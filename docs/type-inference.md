@@ -88,9 +88,10 @@ the types of the variables it uses, and on nothing else.
   around they do matter: the argument is what says it. `Inference.is_needed` has
   them walked where they can say something, and only there.
 - **Definitions in definitions.** A walk that is repeated repeats what is in it, so
-  that `n` nested definitions would be walked `2^n` times. The walk around keeps
-  what was found for each definition in it, with the types that depended on, and
-  one that begins with the same types is walked once.
+  that `n` nested definitions would be walked `2^n` times. So all that are in one
+  definition share what was found for each of them, with the types that depended
+  on, and one that begins with the same types is walked once. If it is given the
+  very same as at the last walk, not even that: what came of it is taken again.
 
 ## Cost
 

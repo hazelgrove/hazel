@@ -697,8 +697,9 @@ let nested = [
 ];
 
 /* A definition that has no use of its own, or stands where nothing is walked
-   again, with such as have one inside of it. An extra walk at each level would be
-   32 times the work at 10 levels that there is at 5. */
+   again, with such as have one inside of it, or one whose use says what those
+   inside are given. An extra walk at each level would be 32 times the work at 10
+   levels that there is at 5. */
 let nested_without_uses = [
   (
     "definitions, each without a use around one with a use",
@@ -714,6 +715,16 @@ let nested_without_uses = [
     "theorems, each in the scope of the one before",
     (i, inner) =>
       Printf.sprintf("theorem t%d = id(%d) == 1 in %s", i, i, inner),
+  ),
+  (
+    "functions, each given what the one around it is given",
+    (i, inner) =>
+      Printf.sprintf(
+        "ap(fun x%d -> (let y = (%s) in y), %s)",
+        i,
+        inner,
+        i == 0 ? "1" : "x" ++ Int.to_string(i - 1),
+      ),
   ),
 ];
 
@@ -857,7 +868,7 @@ let tests = (
             list(string),
             src,
             [],
-            messages(fst(checked(AtOnce.exp(id ++ src)))),
+            messages(fst(checked(AtOnce.exp(id ++ ap ++ src)))),
           );
         },
       )
@@ -890,7 +901,7 @@ let tests = (
             list(string),
             src,
             [],
-            messages(fst(checked(AtOnce.exp(id ++ src)))),
+            messages(fst(checked(AtOnce.exp(id ++ ap ++ src)))),
           );
         },
       ),

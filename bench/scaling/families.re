@@ -206,6 +206,39 @@ let nested_called =
 let test_chain = (n: int): string =>
   repeat(n, i => Printf.sprintf("test %s > 0 end;\n", lit(i))) ++ "7";
 
+/* A definition that leaves out a type argument is walked by statics once more, and
+   with it all that is in it (docs/type-inference.md). In the next two, what is
+   inside, or after, is not to be gone through again: work would double with each
+   i. */
+let with_id = (text: string): string =>
+  "let id : a -> a = fun x -> x in\n" ++ text;
+
+/* let u0 = (let y = id(...) in y) + 1000 in u0
+   where the argument is the next. The definition of u leaves out nothing itself,
+   and that of y does. */
+let nested_type_arguments = (n: int): string => {
+  let rec go = i =>
+    i == n
+      ? "1"
+      : Printf.sprintf(
+          "let u%d = (let y = id((%s)) in y) + %s in u%d",
+          i,
+          go(i + 1),
+          lit(i),
+          i,
+        );
+  with_id(go(0));
+};
+
+/* theorem t0 = id(1000) == 1 in theorem t1 = id(1001) == 1 in ... 7 */
+let theorem_chain = (n: int): string =>
+  with_id(
+    repeat(n, i =>
+      Printf.sprintf("theorem t%d = id(%s) == 1 in\n", i, lit(i))
+    )
+    ++ "7",
+  );
+
 /* As nested functions, but each calls itself, so statics takes the recursive
    path at every level. */
 let call_inner = (i, inner) =>
@@ -546,6 +579,20 @@ let all: list(t) = [
   {
     name: "nested recursive",
     text: nested_recursive,
+    edit_after: middle_lit,
+    largest: 16,
+    probed: false,
+  },
+  {
+    name: "nested type arguments",
+    text: nested_type_arguments,
+    edit_after: middle_lit,
+    largest: 16,
+    probed: false,
+  },
+  {
+    name: "theorem chain",
+    text: theorem_chain,
     edit_after: middle_lit,
     largest: 16,
     probed: false,
