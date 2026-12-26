@@ -41,12 +41,13 @@ let snapshot = (): list((string, Exp.t)) =>
   Stdlib.Hashtbl.fold((id, v, acc) => [(id, v), ...acc], store, [])
   |> Stdlib.List.sort(((a, _), (b, _)) => String.compare(a, b));
 
-/* The worker's side: its store becomes the editor's copy. */
+/* The worker's side: its store becomes the editor's copy. The version is
+   not counted: on the main thread the copy is the store itself, and a
+   count here would make every run look like a write and run again. */
 let replace_all = (entries: list((string, Exp.t))): unit => {
   Stdlib.Hashtbl.reset(store);
   Stdlib.List.iter(
     ((id, v)) => Stdlib.Hashtbl.replace(store, id, v),
     entries,
   );
-  incr(version);
 };
