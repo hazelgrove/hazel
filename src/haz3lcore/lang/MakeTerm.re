@@ -164,6 +164,12 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
 let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
   switch (s.term) {
   | MultiHole(_) when Option.is_some(s.annotation.lexeme) => [s]
+  /* A gap between expressions in a signature is a hole in one item.
+     There is no declaration to recover by splitting it (as in as_mod_exp). */
+  | MultiHole([_, _, ..._] as kids)
+      when List.for_all(kids, ~f=kid => Option.is_some(Any.is_exp(kid))) => [
+      s,
+    ]
   | MultiHole(kids) =>
     kids
     |> List.map(
