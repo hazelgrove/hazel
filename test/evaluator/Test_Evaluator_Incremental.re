@@ -129,8 +129,7 @@ let test_add_stream_keeps_the_streams_entry = () => {
         IncrEval.{
           prev_program_term: parse_exp("1"),
           prev_ascribed: None,
-          prev_reuse_map: empty_reuse_map,
-          prev_co_ctx: CoCtx.empty,
+          dependencies: InScope(empty_reuse_map, CoCtx.empty),
           prev_probe_targets: ProbeTargets(SubexpProbeTargets.empty),
           value: parse_exp("1"),
           state,
@@ -2401,6 +2400,7 @@ let qcheck_dependencies = {
   open IncrEval;
   let sources = [|Id.mk(), Id.mk()|];
   let expression = Exp.fresh(Var("x"));
+  let root = Exp.fresh(Parens(expression));
   let id = Exp.rep_id(expression);
   let targets = EvalInfo.ProbeTargets(SubexpProbeTargets.empty);
   let same = Equality.syntactic_with_annotations;
@@ -2436,8 +2436,7 @@ let qcheck_dependencies = {
           {
             prev_program_term: expression,
             prev_ascribed: None,
-            prev_reuse_map,
-            prev_co_ctx,
+            dependencies: InScope(prev_reuse_map, prev_co_ctx),
             prev_probe_targets: targets,
             value: expression,
             state: (),
@@ -2449,16 +2448,36 @@ let qcheck_dependencies = {
         co_ctx,
         probe_targets: targets,
       };
-      let hit =
-        reuse_check(~same, ~prev, ~reuse_map, ~program, ~ascribed=None, ~id);
-      Bool.equal(
-        Option.is_some(hit),
+      /* The same decision after a hit on the enclosing expression
+         has carried this entry through another evaluation. */
+      let carried =
+        copy_descendant_entries(
+          ~root_id=Exp.rep_id(root),
+          ~root,
+          ~prev,
+          empty,
+        );
+      let expected =
         equal_reuse_map(
           ~same_typ=same.typ,
           make_clean(restrict_to_co_ctx(prev_reuse_map, prev_co_ctx)),
           restrict_to_co_ctx(reuse_map, co_ctx),
-        ),
-      );
+        );
+      let agrees = prev =>
+        Bool.equal(
+          expected,
+          Option.is_some(
+            reuse_check(
+              ~same,
+              ~prev,
+              ~reuse_map,
+              ~program,
+              ~ascribed=None,
+              ~id,
+            ),
+          ),
+        );
+      agrees(prev) && agrees(carried);
     },
   );
 };
