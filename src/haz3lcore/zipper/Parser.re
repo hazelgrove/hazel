@@ -258,8 +258,12 @@ let split_settled =
    so the time would grow with the square of the length. The settled pieces are
    put aside at the first blank [min_segment_size] characters or more after the
    last time. */
-let to_pieces =
-    (~min_segment_size=100, str: string, ~root): option(list(Segment.t)) => {
+/* to_pieces, with the projectors typed along the way (`^^probe(` and the
+   like) that the zipper pinned in its refractors: reading goes on with the
+   same zipper after a cut, so its last state holds every piece's pins. */
+let to_pieces_with_manuals =
+    (~min_segment_size=100, str: string, ~root)
+    : option((list(Segment.t), Refractors.RefractorList.t)) => {
   let segments = ref([]);
   let current_z = ref(Some(Zipper.init()));
   let chars_since_split = ref(0);
@@ -301,15 +305,36 @@ let to_pieces =
 
   let+ z = current_z^;
   let z = Zipper.remold_regrout(Left, z, ~root);
+  let manuals = z.refractors.manuals;
   let final_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-  List.rev([final_seg, ...segments^]);
+  (List.rev([final_seg, ...segments^]), manuals);
 };
+
+let to_pieces =
+    (~min_segment_size=?, str: string, ~root): option(list(Segment.t)) =>
+  to_pieces_with_manuals(~min_segment_size?, str, ~root)
+  |> Option.map(~f=fst);
 
 /* The pieces, concatenated, with a final top-level regrout to make shapes
    consistent across the boundaries. */
 let to_segment = (~min_segment_size=?, str: string, ~root): option(Segment.t) => {
   let+ pieces = to_pieces(~min_segment_size?, str, ~root);
   Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces));
+};
+
+/* to_zipper's result, from the segmented parser: linear where to_zipper
+   is quadratic (each character inserted re-molds the whole sibling
+   sequence it lands in), and the same zipper, projectors and all, on
+   every program in hazel-programs (checked by printed text, holes
+   included). For text parsed on its own, not inserted into a program. */
+let to_zipper_segmented = (~root, str: string): option(Zipper.t) => {
+  let+ (pieces, manuals) = to_pieces_with_manuals(str, ~root);
+  Segment.regrout(Nib.Shape.(concave(), concave()), List.concat(pieces))
+  |> Zipper.unzip
+  |> Zipper.rescan_reassemble(~with_parent=true, Left, _, ~root)
+  /* unzip starts from Refractor.init and rescan_reassemble keeps it, so
+     the pieces' pins are the only manuals. */
+  |> ZipperBase.update_manuals(_ => manuals);
 };
 
 /* Quick O(n) check that clipboard has balanced parens/brackets/braces.

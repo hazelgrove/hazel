@@ -21,6 +21,9 @@ let to_pieces:
 /* The segment of [to_zipper(string)], up to ids, computed piece by piece. */
 let to_segment:
   (~min_segment_size: int=?, string, ~root: Sort.t) => option(Segment.t);
+/* [to_zipper(string)], projectors pinned as there, computed piece by piece:
+   linear where to_zipper is quadratic. For text parsed on its own. */
+let to_zipper_segmented: (~root: Sort.t, string) => option(Zipper.t);
 let fast_paste:
   (string, Zipper.t, ~root: Sort.t) => Core.result(Zipper.t, string);
 let can_splice_paste: (string, Zipper.t, ~root: Sort.t) => bool;

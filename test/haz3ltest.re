@@ -66,6 +66,7 @@ let suites =
     ]
     @ Test_Unicode.tests
     @ Test_WorkerServer.tests
+    @ [Test_ParseSegmented.tests]
     @ [Test_AgentPersist.tests, Test_AgentHardening.tests]
     @ Test_AgentTools.tests
     @ Test_AgentMultiTool.tests
