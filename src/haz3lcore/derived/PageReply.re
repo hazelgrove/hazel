@@ -12,7 +12,7 @@ type question = {
   previous: option(int),
   probe_sites: option(list(Id.t)),
   ancestor: option(Id.t),
-  slot: option((Id.t, int)),
+  gap: option((Direction.t, Id.t)),
   indicated: option(Id.t),
   nearby: list(Id.t),
   projections: list(Id.t),
@@ -25,12 +25,12 @@ let display = {
   previous: None,
   probe_sites: None,
   ancestor: None,
-  slot: None,
+  gap: None,
   indicated: None,
   nearby: [],
   projections: [],
 };
-let question = (~source=?, editor: Editor.t) => {
+let question = (editor: Editor.t) => {
   let z = Zipper.clear_unparsed_buffer(editor.state.zipper);
   let syntax = editor.syntax;
   let siblings = ZipperBase.sibs_with_sel(z);
@@ -59,15 +59,7 @@ let question = (~source=?, editor: Editor.t) => {
       Option.map(List.hd(z.relatives.ancestors), ~f=((ancestor, _)) =>
         ancestor.id
       ),
-    slot:
-      ImpliedHole.slot(
-        ~root=editor.root,
-        ~source=
-          Option.value_or_thunk(source, ~default=() =>
-            CompletionQuery.engine_seg(~syntax, z)
-          ),
-        z,
-      ),
+    gap: ImpliedHole.site(z),
     indicated: Indicated.site(z),
     nearby:
       List.filter_opt([
@@ -110,11 +102,18 @@ type patch = {
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type detail =
+  | Full
+  | WithoutBuiltins
+  | Decoration;
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  forms: option(TyDiForms.Typ.tables),
   patch: option(patch),
   errors: list(Id.t),
   warnings: list(Id.t),
-  details: list((Id.t, bool, Info.t)),
+  details: list((Id.t, detail, Info.t)),
   relations: CachedStatics.relations,
 };
 
@@ -122,7 +121,7 @@ type t = {
    and reattach the local suffix at delivery. A context without this suffix
    (e.g. a closed environment) travels unchanged. */
 let builtins = Builtins.ctx_init(Some(Int));
-let answer = (q, cache: CachedStatics.t) => {
+let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
   let source = Q.of_cache(cache);
   let { PageStatics.errors, warnings } = Q.marks(source);
   let sites =
@@ -149,14 +148,15 @@ let answer = (q, cache: CachedStatics.t) => {
     );
   let projections =
     collect(q.projections, id => Q.optional(Q.projection(source, id)));
-  let implied =
-    Option.bind(q.slot, ~f=slot =>
-      Option.bind(cache.completion, ~f=snapshot =>
-        Option.map(ImpliedHole.resolve(snapshot.completed, slot), ~f=id =>
-          (slot, id)
-        )
-      )
-    );
+  let implied = {
+    open OptUtil.Syntax;
+    let* gap = q.gap;
+    let* { root, source, completed } = cache.completion;
+    let* chip = CompletionQuery.chip_at_site(~root, ~source, gap);
+    let* slot = ImpliedHole.slot(chip);
+    let+ id = ImpliedHole.resolve(completed, slot);
+    (gap, id);
+  };
   let focus =
     Option.to_list(q.indicated)
     @ q.nearby
@@ -280,7 +280,10 @@ let answer = (q, cache: CachedStatics.t) => {
   let ids =
     ids
     @ Option.to_list(Option.map(implied, ~f=snd))
-    @ values(definitions_of)
+    @ values(definitions_of);
+  let requested = Id.Map.of_list(List.map(ids, ~f=id => (id, ())));
+  let ids =
+    ids
     @ problems
     @ List.filter_map(problems, ~f=id =>
         ErrorSites.enclosing_parens(~info_map=source, id)
@@ -289,12 +292,30 @@ let answer = (q, cache: CachedStatics.t) => {
   let details =
     Id.Map.to_alist(collect(ids, id => Q.optional(Q.lookup(id, source))))
     |> List.map(~f=((id, info)) =>
-         switch (Info.map_ctx(strip, info)) {
-         | Some(short) => (id, true, short)
-         | None => (id, false, info)
+         switch (info) {
+         /* The unused-variable warning names its binder. Renaming a
+            different binder may change the entire context while changing
+            nothing drawn. Only a display query can see this record. */
+         | Info.InfoPat(
+             { warnings: [Pat(UnusedVar(_))], marks: [], _ } as p,
+           )
+             when !Id.Map.mem(requested, id) => (
+             id,
+             Decoration,
+             Info.InfoPat({
+               ...p,
+               ctx: Ctx.empty,
+             }),
+           )
+         | _ =>
+           switch (Info.map_ctx(strip, info)) {
+           | Some(short) => (id, WithoutBuiltins, short)
+           | None => (id, Full, info)
+           }
          }
        );
   {
+    forms: include_forms ? Some(TyDiForms.Typ.tables()) : None,
     patch: None,
     errors,
     warnings,
@@ -416,15 +437,20 @@ let receive = (~request_id, reply, pending: CachedStatics.t) =>
     pending;
   } else {
     let attach = Ctx.retail(~from=Ctx.empty, ~onto=builtins);
-    let info_map =
+    let (info_map, decorations) =
       List.fold(
         reply.details,
-        ~init=Id.Map.empty,
-        ~f=(m, (id, short, info)) => {
+        ~init=(Id.Map.empty, Id.Map.empty),
+        ~f=((m, decorations), (id, kind, info)) =>
+        switch (kind) {
+        | Decoration => (m, Id.Map.set(decorations, ~key=id, ~data=info))
+        | Full
+        | WithoutBuiltins =>
           let data =
-            short ? Option.value_exn(Info.map_ctx(attach, info)) : info;
-          Id.Map.set(m, ~key=id, ~data);
-        },
+            Poly.equal(kind, WithoutBuiltins)
+              ? Option.value_exn(Info.map_ctx(attach, info)) : info;
+          (Id.Map.set(m, ~key=id, ~data), decorations);
+        }
       );
     {
       ...pending,
@@ -434,6 +460,7 @@ let receive = (~request_id, reply, pending: CachedStatics.t) =>
       error_ids: reply.errors,
       warning_ids: reply.warnings,
       info_map,
+      decorations,
     };
   };
 
@@ -461,3 +488,6 @@ let waiting = (~previous=?, ~root, ~source, ~request_id, old: CachedStatics.t) =
       requested: request_id,
     }
   };
+
+let install_forms = reply =>
+  Option.iter(reply.forms, ~f=TyDiForms.Typ.install);

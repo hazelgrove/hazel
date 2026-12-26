@@ -93,7 +93,7 @@ let prepare =
   let root = editor.root;
   let source = CompletionQuery.engine_seg(~syntax=editor.syntax, z);
   let question = {
-    ...PageReply.question(~source, editor),
+    ...PageReply.question(editor),
     show_incremental_deco,
   };
   let input: WorkerProgram.input(Segment.t) = {

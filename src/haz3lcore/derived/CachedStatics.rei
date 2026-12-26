@@ -7,7 +7,7 @@ type relations = {
   params: Util.Id.Map.t(list(Util.Id.t)),
   functions: Util.Id.Map.t(unit),
   unprobeable: Util.Id.Map.t(unit),
-  implied: option(((Util.Id.t, int), Util.Id.t)),
+  implied: option(((Util.Direction.t, Util.Id.t), Util.Id.t)),
   definition_bodies: Util.Id.Map.t(Util.Id.t),
   sites: Util.Id.Map.t(list(Util.Id.t)),
   bindings: Util.Id.Map.t(Util.Id.t),
@@ -19,6 +19,7 @@ type relations = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   relations: option(relations),
+  decorations: Language.Statics.Map.t,
   definitions: option(Language.Statics.cache),
   term: Language.Exp.t,
   elaborated: Language.Exp.t,

@@ -10,7 +10,7 @@ type relations = {
   params: Util.Id.Map.t(list(Util.Id.t)),
   functions: Util.Id.Map.t(unit),
   unprobeable: Util.Id.Map.t(unit),
-  implied: option(((Util.Id.t, int), Util.Id.t)),
+  implied: option(((Util.Direction.t, Util.Id.t), Util.Id.t)),
   definition_bodies: Util.Id.Map.t(Util.Id.t),
   sites: Util.Id.Map.t(list(Util.Id.t)),
   bindings: Util.Id.Map.t(Util.Id.t),
@@ -22,6 +22,7 @@ type relations = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   relations: option(relations),
+  decorations: Language.Statics.Map.t,
   /* The previous walk belongs to this editor only. */
   definitions:
     option([@opaque] [@sexp.opaque] [@yojson.opaque] Statics.cache),
@@ -58,6 +59,7 @@ let fresh_revision = {
 let outdated = (s: t) => !Int.equal(s.requested, s.revision);
 let empty: t = {
   relations: None,
+  decorations: Id.Map.empty,
   definitions: None,
   term: {
     term: Tuple([]),
@@ -243,6 +245,7 @@ let init_from_term =
   let revision = fresh_revision();
   {
     relations: None,
+    decorations: Id.Map.empty,
     definitions,
     term,
     elaborated,
