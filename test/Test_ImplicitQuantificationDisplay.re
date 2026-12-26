@@ -100,7 +100,13 @@ let find_exp_info = (code: string, ~f: Info.exp => bool): Info.exp =>
 
 let probe_text_value = (code: string): string => {
   let z =
-    switch (Parser.to_zipper(~root=Exp, code)) {
+    switch (
+      PersistentZipper.parse_text(
+        ~source="implicit quantifiers",
+        ~root=Exp,
+        code,
+      )
+    ) {
     | Some(z) => z
     | None => failf("did not parse: %s", code)
     };
@@ -154,7 +160,13 @@ let render_with_utility = (u: ProjectorBase.utility, value: Exp.t): string =>
 
 let cached_statics_of = (code: string): CachedStatics.t => {
   let z =
-    switch (Parser.to_zipper(~root=Exp, code)) {
+    switch (
+      PersistentZipper.parse_text(
+        ~source="implicit quantifiers",
+        ~root=Exp,
+        code,
+      )
+    ) {
     | Some(z) => z
     | None => failf("did not parse: %s", code)
     };

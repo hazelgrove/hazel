@@ -643,8 +643,7 @@ let seal =
                        (ModuleHelpers.leave_out). */
                     | Some(v) when Typ.is_syn_switch(ty) => v
                     | Some(v) => cast_part(v, ty)
-                    | None =>
-                      cast_part(DHExp.fresh(EmptyHole), ty)
+                    | None => cast_part(DHExp.fresh(EmptyHole), ty)
                     };
                   Mod.fresh(ModVal(x, d));
                 });
@@ -1109,8 +1108,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
     | (_, Prod([Labeled(_, { term: Label(name), _ }, ty) as field]))
         when is_lifted_at(t) && is_value_of_field(field, e) =>
       Some(
-        Tuple([TupleEntry.labeled(name, cast_part(e, ty))])
-        |> DHExp.fresh,
+        Tuple([TupleEntry.labeled(name, cast_part(e, ty))]) |> DHExp.fresh,
       )
     | (Asc(_), _) when Option.is_some(through_unknown(e)) =>
       let* items = through_unknown(e);
@@ -1431,12 +1429,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
       Some(
         IdTagged.fast_copy(
           DHExp.rep_id(e),
-          ListConcat(
-            cast_part(d1, t),
-            cast_part(d2, t),
-            ty,
-          )
-          |> DHExp.fresh,
+          ListConcat(cast_part(d1, t), cast_part(d2, t), ty) |> DHExp.fresh,
         ),
       )
     | (Let(p, e1, e2), _) =>

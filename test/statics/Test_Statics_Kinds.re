@@ -815,7 +815,7 @@ let taking_from_a_parameter = {
          )
     );
   QuickAndSlow.law(
-    ~quick=40,
+    ~quick=12,
     ~count=1000,
     "What is taken from a parameter is one error, however the parameter is written",
     QCheck.make(gen, ~print=Fn.id),

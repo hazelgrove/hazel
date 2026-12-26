@@ -2490,10 +2490,10 @@ let gives = (value, src) =>
 
 /* A cast after one to a recursive type of one label leaves the value in the one
    tuple it was put into */
-let casts_after_recursive_type = (name, speed, ~values, ~types) =>
+let casts_after_recursive_type = (name, speed, ~firsts, ~values, ~types) =>
   test_case(name, speed, () =>
     List.iter(values, ~f=v =>
-      List.iter(["R", "S", "T"], ~f=first =>
+      List.iter(firsts, ~f=first =>
         List.iter(
           List.cartesian_product(types, types),
           ~f=((ty2, ty3)) => {
@@ -3040,14 +3040,20 @@ let tests = (
       )
     ),
     /* 2782/F116: a second recursive type, or its unrolling, changed that */
-    casts_after_recursive_type(
-      "But by no other cast that follows",
-      `Quick,
-      ~values=["1"],
-      ~types=["S", "?", "(a=?)", "(a=(R -> Int))"],
-    ),
+  ]
+  @ List.map(["R", "S", "T"], ~f=first =>
+      casts_after_recursive_type(
+        "But by no other cast that follows: " ++ first,
+        `Quick,
+        ~firsts=[first],
+        ~values=["1"],
+        ~types=["S", "?", "(a=?)", "(a=(R -> Int))"],
+      )
+    )
+  @ [
     casts_after_recursive_type(
       "But by no other cast that follows, all of them",
+      ~firsts=["R", "S", "T"],
       `Slow,
       ~values=["1", "(fun (r : ?) -> 1)"],
       ~types=[

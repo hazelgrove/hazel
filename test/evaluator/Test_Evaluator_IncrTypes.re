@@ -672,12 +672,13 @@ let gen_definition = (scope: scope, st): (scope, string) =>
   };
 
 let gen_program = (st): string => {
+  let max_definitions = QuickAndSlow.is_quick_run ? 2 : 5;
   let aliases =
     List.init(QCheck.Gen.int_range(0, 2, st), ~f=i =>
       ("T" ++ Int.to_string(i), gen_ty(1, st))
     );
   let (scope, definitions) =
-    List.init(QCheck.Gen.int_range(1, 5, st), ~f=Fn.id)
+    List.init(QCheck.Gen.int_range(1, max_definitions, st), ~f=Fn.id)
     |> List.fold_map(
          ~init={
            aliases,
@@ -1638,7 +1639,7 @@ let testable_as_shown =
 
 let edit_law =
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=2,
     ~count=1000,
     "Incremental eval agrees with fresh eval after each of a few edits",
     QCheck.make(

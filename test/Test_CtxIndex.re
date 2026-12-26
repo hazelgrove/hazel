@@ -261,12 +261,14 @@ let disagreements = (ctx: Ctx.t): list(string) => {
 
 let check_ctxs = (what, ctxs) => {
   check(bool, what ++ ": some ctxs", false, List.is_empty(ctxs));
+  /* All ids in one scope can have the very same context. */
+  let seen = ObjectTable.create();
   List.iteri(ctxs, ~f=(i, ctx) =>
     check(
       list(string),
       Printf.sprintf("%s: names looked up otherwise in ctx %d", what, i),
       [],
-      disagreements(ctx),
+      ObjectTable.find_or_add(seen, ctx, () => disagreements(ctx)),
     )
   );
 };
@@ -427,7 +429,7 @@ let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
 
 let random_ctxs =
   QuickAndSlow.law(
-    ~quick=100,
+    ~quick=12,
     ~count=1000,
     "lookups in a ctx made in any way are scans of its entries",
     QCheck.make(
@@ -562,7 +564,7 @@ let tests = (
   "Ctx.Index",
   random_ctxs
   @ [
-    test_case("Probes slide: index is the scan", `Quick, () =>
+    test_case("Probes slide: index is the scan", `Slow, () =>
       check_ctxs(
         "probes",
         sample(
@@ -573,7 +575,7 @@ let tests = (
         ),
       )
     ),
-    test_case("Tables left join slide: index is the scan", `Quick, () =>
+    test_case("Tables left join slide: index is the scan", `Slow, () =>
       check_ctxs(
         "leftjoin",
         sample(
@@ -587,7 +589,7 @@ let tests = (
       )
     ),
     /* User bindings that shadow builtin names, of each kind. */
-    test_case("shadowed builtin names", `Quick, () =>
+    test_case("shadowed builtin names", `Slow, () =>
       check_ctxs(
         "shadowing",
         ctxs_of(

@@ -6,7 +6,7 @@ open Language;
    Returns (samples_by_probe_id, info_map) so tests can exercise
    DynamicTypInfer.dynamic_typ_of_samples with the real program context. */
 let evaluate_probes = (code: string): (Sample.Map.t, Statics.Map.t) => {
-  switch (Parser.to_zipper(~root=Exp, code)) {
+  switch (PersistentZipper.parse_text(~source="probe test", ~root=Exp, code)) {
   | None => failf("did not parse: %s", code)
   | Some(z) =>
     let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);

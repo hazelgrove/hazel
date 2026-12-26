@@ -1456,7 +1456,7 @@ let read_back = {
   let seen = Hash_set.create((module String));
   let laws =
     QuickAndSlow.law(
-      ~quick=8,
+      ~quick=2,
       ~count=120,
       "a type in a message, read where the error is, is that type",
       QCheck.make(~print=Fn.id, gen_errors),
@@ -1664,9 +1664,9 @@ let gen_meeting = (~unknown, rs): meeting => {
 let source_of_way = ({ bindings, _ }, way) =>
   sprintf("%slet it = %s in it", bindings, way);
 
-let meeting_law = (~unknown, name, holds) =>
+let meeting_law = (~quick, ~unknown, name, holds) =>
   QuickAndSlow.law(
-    ~quick=7,
+    ~quick,
     ~count=300,
     name,
     QCheck.make(
@@ -1717,11 +1717,13 @@ let same_in_all_ways = meeting => {
 
 let meeting_laws =
   meeting_law(
+    ~quick=2,
     ~unknown=false,
     "the order in which types come together does not decide the name",
     same_in_all_ways,
   )
   @ meeting_law(
+      ~quick=7,
       ~unknown=true,
       "names that are shared change no type",
       ({ bindings, elements, _ }) => {

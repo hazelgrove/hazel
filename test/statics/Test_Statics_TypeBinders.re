@@ -241,7 +241,7 @@ let with_own_binders = (exp: Exp.t): Exp.t =>
 let laws =
   List.concat([
     QuickAndSlow.law(
-      ~quick=100,
+      ~quick=24,
       ~count=2000,
       "Types that shadow each other are resolved to the bindings they name",
       TypeScopes.arb_program(),
@@ -249,7 +249,7 @@ let laws =
       holds(unresolved_types(mk(exp)))
     ),
     QuickAndSlow.law(
-      ~quick=150,
+      ~quick=35,
       ~count=2000,
       "A name in a proposition means there what statics finds it to mean",
       TypeScopes.arb_program(),
@@ -257,7 +257,7 @@ let laws =
       holds(misread_in_propositions(mk(exp)))
     ),
     QuickAndSlow.law(
-      ~quick=50,
+      ~quick=14,
       ~count=2000,
       "A type declared above a program renames nothing in it",
       QCheck.pair(
@@ -271,7 +271,7 @@ let laws =
       holds(changed_below(name, exp))
     ),
     QuickAndSlow.law(
-      ~quick=100,
+      ~quick=20,
       ~count=2000,
       "A `typfun` in a copy of itself binds a type of its own",
       TypeScopes.arb_program(~copies=true, ()),
@@ -437,78 +437,6 @@ let tests = (
         )
       )
     ),
-    test_case(
-      "a module in a proof_of shadows an outer type of its name",
-      `Quick,
-      () => {
-        let errors_of = src =>
-          Test_Statics_Prelude.errors(statics(parse_exp(src)))
-          |> List.concat_map(~f=snd)
-          |> List.map(~f=Mark.show);
-        List.iter(
-          [
-            "type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in (M.x : M.T) == true end = ? in p",
-            "type M = Int in let p : proof_of { module M = { type T = Bool; let x = true }; let y : M.T = M.x }.y == true end = ? in p",
-            "type m = Int in let p : proof_of let m = { type T = Bool; let x = true } in (m.x : m.T) == true end = ? in p",
-            "type m = Int in let p : proof_of let (x=m) = (x={ type T = Bool; let x = true }) in (true : m.T) == true end = ? in p",
-            "type m = Int in let p : proof_of let f(m) = { type T = Bool; let x = (m : Int) } in f(1).x == 1 end = ? in p",
-            "type m = Int in let p : proof_of let m(x) = { type T = Bool; let y = x } in (1 : m) == 1 end = ? in p",
-            "type M = Int in let p : proof_of module M = { let x = 1 } in (M.x : M) == 1 end = ? in p",
-            "type M = Int in let p : proof_of module M = { type T = Bool } in module N = M in module M = N in (true : M.T) == true end = ? in p",
-            "type M = Int in let p : proof_of module M = { module I = { type T = Bool } } in (true : M.I.T) == true end = ? in p",
-            "module M = { type T = Bool } in type N = Int in let p : proof_of module N = M in (true : N.T) == true end = ? in p",
-          ],
-          ~f=src =>
-          check(list(string), src, [], errors_of(src))
-        );
-      },
-    ),
-    /* `z` has the type `n` that is declared above in each of these, and the two
-       propositions differ. */
-    test_case(
-      "a value of a type's name in a proof_of is no type, be it a module",
-      `Quick,
-      () => {
-        let mismatches = (~above, binding) => {
-          let p = "proof_of " ++ binding ++ " in (fun (z : n) -> true)(?) end";
-          above
-          ++ "type n = Int in let p : "
-          ++ p
-          ++ " = ? in type n = Bool in (p : "
-          ++ p
-          ++ ")"
-          |> parse_exp
-          |> statics
-          |> Test_Statics_Prelude.errors
-          |> List.length;
-        };
-        List.iter(
-          [
-            ("", "let n = 1"),
-            ("", "let n = { type T = Bool; let x = 1 }"),
-            (
-              "module M = { type T = Int } in type S = + M + B in ",
-              "let n = M",
-            ),
-            (
-              "type S = + M + B in ",
-              "module M = { type T = Bool } in let n = M",
-            ),
-            (
-              "",
-              "let n : { type T = Bool; let x : a -> a } = { type T = Bool; let x = fun y -> y }",
-            ),
-            /* A proposition in the proposition */
-            (
-              "",
-              "let q : proof_of let n = { type T = Bool; let x = 1 } in (fun (z : n) -> true)(?) end = ? in let n = { type T = Bool; let x = 1 }",
-            ),
-          ],
-          ~f=((above, binding)) =>
-          check(int, above ++ binding, 1, mismatches(~above, binding))
-        );
-      },
-    ),
     /* The signature's T is Int, but it is not put into the proposition: this
        comes with the new prover (2950). */
     test_case(
@@ -564,5 +492,77 @@ let tests = (
       },
     ),
   ]
+  @ {
+    let errors_of = src =>
+      Test_Statics_Prelude.errors(statics(parse_exp(src)))
+      |> List.concat_map(~f=snd)
+      |> List.map(~f=Mark.show);
+    List.map(
+      [
+        "type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in (M.x : M.T) == true end = ? in p",
+        "type M = Int in let p : proof_of { module M = { type T = Bool; let x = true }; let y : M.T = M.x }.y == true end = ? in p",
+        "type m = Int in let p : proof_of let m = { type T = Bool; let x = true } in (m.x : m.T) == true end = ? in p",
+        "type m = Int in let p : proof_of let (x=m) = (x={ type T = Bool; let x = true }) in (true : m.T) == true end = ? in p",
+        "type m = Int in let p : proof_of let f(m) = { type T = Bool; let x = (m : Int) } in f(1).x == 1 end = ? in p",
+        "type m = Int in let p : proof_of let m(x) = { type T = Bool; let y = x } in (1 : m) == 1 end = ? in p",
+        "type M = Int in let p : proof_of module M = { let x = 1 } in (M.x : M) == 1 end = ? in p",
+        "type M = Int in let p : proof_of module M = { type T = Bool } in module N = M in module M = N in (true : M.T) == true end = ? in p",
+        "type M = Int in let p : proof_of module M = { module I = { type T = Bool } } in (true : M.I.T) == true end = ? in p",
+        "module M = { type T = Bool } in type N = Int in let p : proof_of module N = M in (true : N.T) == true end = ? in p",
+      ],
+      ~f=src =>
+      test_case(
+        "a module in a proof_of shadows an outer type of its name"
+        ++ ": "
+        ++ src,
+        `Quick,
+        () =>
+        check(list(string), src, [], errors_of(src))
+      )
+    );
+  }
+  /* `z` has the type `n` that is declared above in each of these, and the two
+     propositions differ. */
+  @ {
+    let mismatches = (~above, binding) => {
+      let p = "proof_of " ++ binding ++ " in (fun (z : n) -> true)(?) end";
+      above
+      ++ "type n = Int in let p : "
+      ++ p
+      ++ " = ? in type n = Bool in (p : "
+      ++ p
+      ++ ")"
+      |> parse_exp
+      |> statics
+      |> Test_Statics_Prelude.errors
+      |> List.length;
+    };
+    List.map(
+      [
+        ("", "let n = 1"),
+        ("", "let n = { type T = Bool; let x = 1 }"),
+        ("module M = { type T = Int } in type S = + M + B in ", "let n = M"),
+        ("type S = + M + B in ", "module M = { type T = Bool } in let n = M"),
+        (
+          "",
+          "let n : { type T = Bool; let x : a -> a } = { type T = Bool; let x = fun y -> y }",
+        ),
+        /* A proposition in the proposition */
+        (
+          "",
+          "let q : proof_of let n = { type T = Bool; let x = 1 } in (fun (z : n) -> true)(?) end = ? in let n = { type T = Bool; let x = 1 }",
+        ),
+      ],
+      ~f=((above, binding)) =>
+      test_case(
+        "a value of a type's name in a proof_of is no type, be it a module"
+        ++ ": "
+        ++ binding,
+        `Quick,
+        () =>
+        check(int, above ++ binding, 1, mismatches(~above, binding))
+      )
+    );
+  }
   @ laws,
 );

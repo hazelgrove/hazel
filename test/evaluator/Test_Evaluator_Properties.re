@@ -785,7 +785,7 @@ let numbers_are_decided_once_test =
 let numbers_are_decided_once_tests = [
   numbers_are_decided_once_test(
     ~speed_level=`Quick,
-    ~count=100,
+    ~count=24,
     ~number="1",
     ~steps=1,
     "Checking a term again changes no literal and no operator",

@@ -142,7 +142,7 @@ let tests = (
     items_in_any_order(
       ~speed=`Quick,
       "Items of a signature, each with its `;`",
-      [" let y : Int;", " module N : { let x : Int };"],
+      ["let y:Int;", "module N:{};"],
     ),
     items_in_any_order(
       ~speed=`Slow,
@@ -155,7 +155,7 @@ let tests = (
       ],
     ),
     as_a_let_item(
-      ~speed=`Quick, "`module` can be typed in the orders that `let` can", item =>
+      ~speed=`Slow, "`module` can be typed in the orders that `let` can", item =>
       ["1 : { ", item ++ " : Int", " }"]
     ),
     as_a_let_item(

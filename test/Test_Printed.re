@@ -609,10 +609,14 @@ module Law = {
         case => {
           let (a, b) = programs(case);
           /* A program and its own print read back are such a pair too. */
-          Bool.equal(Printed.equal.exp(a, b), same_read_back(a, b))
+          let printed = read_back(a);
+          Bool.equal(
+            Printed.equal.exp(a, b),
+            same_reading(printed, read_back(b)),
+          )
           && Bool.equal(
-               Printed.equal.exp(a, read_back(a)),
-               same_read_back(a, read_back(a)),
+               Printed.equal.exp(a, printed),
+               same_reading(printed, read_back(printed)),
              );
         },
       ),

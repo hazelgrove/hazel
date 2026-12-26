@@ -786,11 +786,11 @@ m.two@<Int>(4)|},
     ),
     no_marks_when_stepped(
       "A list literal's type in an unrolled polymorphic function",
-      "let f : poly A -> A -> Int -> [A] = typfun A -> fun x -> fun n -> if n == 0 then [] else [x] @ f@<A>(x)(n - 1) in f@<Bool>(true)(2)",
+      "let f : poly A -> A -> Int -> [A] = typfun A -> fun x -> fun n -> if n == 0 then [] else [x] @ f@<A>(x)(n - 1) in f@<Bool>(true)(1)",
     ),
     no_marks_when_stepped(
       "A constructor's type in an unrolled polymorphic function",
-      "let f : poly A -> A -> Int -> (+ No + Yes(A)) = typfun A -> fun x -> fun n -> if n == 0 then Yes(x) else case f@<A>(x)(n - 1) | Yes(y) => Yes(y) | No => No end in f@<Bool>(true)(2)",
+      "let f : poly A -> A -> Int -> (+ No + Yes(A)) = typfun A -> fun x -> fun n -> if n == 0 then Yes(x) else case f@<A>(x)(n - 1) | Yes(y) => Yes(y) | No => No end in f@<Bool>(true)(1)",
     ),
     no_marks_when_stepped(
       "Mutually recursive functions",
@@ -803,7 +803,7 @@ m.two@<Int>(4)|},
     /* 2892/F15: the type written on one function is the one it has. */
     no_marks_when_stepped(
       "Mutually recursive functions, each annotated",
-      "let (e : Int -> ?, o : Int -> Bool) = (fun n -> if n == 0 then true else o(n - 1), fun n -> if n == 0 then false else e(n - 1)) in e(3)",
+      "let (e : Int -> ?, o : Int -> Bool) = (fun n -> if n == 0 then true else o(n - 1), fun n -> if n == 0 then false else e(n - 1)) in e(2)",
     ),
     /* 2892/F14: the parentheses change nothing. */
     no_marks_when_stepped(

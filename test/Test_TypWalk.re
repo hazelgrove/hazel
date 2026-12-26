@@ -960,7 +960,11 @@ let tests = (
         )
       )
       @ List.map(of_two, ~f=((name, f)) =>
-          at_once(~count=looks, ~n=10, name ++ ", " ++ shape, n =>
+          at_once(
+            ~count=looks,
+            ~n=QuickAndSlow.is_quick_run ? 6 : 10,
+            name ++ ", " ++ shape,
+            n =>
             List.iter(
               leaves,
               ~f=((_, leaf)) => {

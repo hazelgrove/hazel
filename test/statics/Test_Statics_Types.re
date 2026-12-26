@@ -111,7 +111,7 @@ module NegationChains = {
   ];
 
   /* Deep enough to take hours if any level doubled the work. */
-  let depth = 24;
+  let depth = QuickAndSlow.is_quick_run ? 12 : 24;
   let chain = (negation: string): string =>
     String.concat(List.init(depth, ~f=_ => negation));
   let closed = chain;

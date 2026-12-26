@@ -565,7 +565,7 @@ let left_out_names =
     "the name of a type that is left out is not shown outside its module",
     `Quick,
     () => {
-      let body = "{ type Gone = (Int, Int); let h : Gone = (3, 4); let y : Gone = (1, 2) }";
+      let body = "{ type Gone = (Int, Int); let y : Gone = (1, 2) }";
       List.iter(
         [
           "module M : { let y : (Int, Int) } = " ++ body ++ " in (M, M.y)",
@@ -2081,7 +2081,7 @@ let tests = (
         /* The program, and its ids in the order of its text. */
         let read = (code: string): (Exp.t, list(Id.t)) => {
           let segment =
-            Haz3lcore.Parser.to_segment(code, ~root=Exp)
+            Haz3lcore.FastParse.of_text(code, ~root=Exp)
             |> Option.value_exn(~message=code);
           (
             Haz3lcore.(

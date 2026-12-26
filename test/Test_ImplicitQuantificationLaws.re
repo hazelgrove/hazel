@@ -1242,10 +1242,10 @@ let gen_module = (~ill, counter, outside, fuel, rs): (src, list(src)) => {
   );
 };
 
-let gen_program = (~ill): Gen.t(src) =>
+let gen_program = (~fuel_bound=14, ~ill): Gen.t(src) =>
   rs => {
     let counter = ref(0);
-    let fuel = 2 + Gen.int_bound(14, rs);
+    let fuel = 2 + Gen.int_bound(fuel_bound, rs);
     let env =
       ill && Gen.int_bound(2, rs) == 0
         ? {
@@ -1270,8 +1270,8 @@ let gen_program = (~ill): Gen.t(src) =>
     ]);
   };
 
-let programs = (~ill) =>
-  QCheck.make(gen_program(~ill), ~print=p =>
+let programs = (~fuel_bound=?, ~ill, ()) =>
+  QCheck.make(gen_program(~fuel_bound?, ~ill), ~print=p =>
     "left out: " ++ p.implicit ++ "\nwritten:  " ++ p.explicit
   );
 
@@ -1335,8 +1335,15 @@ let same_lines = (left_out: list(string), written: list(string)): bool =>
      );
 
 /* [quick]: as many programs as take up to half a second. */
-let law = (~quick, name, ~ill, holds) =>
-  QuickAndSlow.law(~quick, ~count=1000, name, programs(~ill), holds);
+let law = (~quick, ~fuel_bound=?, name, ~ill, holds) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count=1000,
+    ~slow_cases=programs(~ill, ()),
+    name,
+    programs(~fuel_bound?, ~ill, ()),
+    holds,
+  );
 
 /* Every `let` of [e]: its pattern and its definition. */
 let lets = (e: Exp.t): list((Pat.t, Exp.t)) => {
@@ -1645,7 +1652,8 @@ let tests = (
       )
     ),
     law(
-      ~quick=5,
+      ~quick=1,
+      ~fuel_bound=2,
       "a shown type variable leads to where its name is written, and two never look alike",
       ~ill=false,
       p => {

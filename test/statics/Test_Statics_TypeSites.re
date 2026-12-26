@@ -40,7 +40,12 @@ let runs = (name, src, value) =>
         [],
         errors(infos) |> List.concat_map(~f=snd),
       );
-      check(testable_exp, src, evaluated(value), Test_Evaluator_Prelude.evaluate(elab));
+      check(
+        testable_exp,
+        src,
+        evaluated(value),
+        Test_Evaluator_Prelude.evaluate(elab),
+      );
     },
   );
 
@@ -744,12 +749,13 @@ let rec body = (e: Exp.t): Exp.t =>
 
 let compares_by_meaning = (~unknown, name) =>
   QuickAndSlow.law(
-    ~quick=12,
+    ~quick=6,
     ~count=200,
     name,
     QCheck.make(gen_triple(~unknown), ~print=t => t.source),
     ({ meanings, source }) => {
-      let program = Test_Statics_ParameterizedTypes.parse_menhir_exp(source ++ "0");
+      let program =
+        Test_Statics_ParameterizedTypes.parse_menhir_exp(source ++ "0");
       let ctx =
         Info.ctx_of(
           Id.Map.find_exn(statics(program), Exp.rep_id(body(program))),
@@ -1077,7 +1083,7 @@ let stored = (map: Statics.Map.t, item: item): list((string, string)) => {
 
 let an_edit_leaves_the_rest_alone =
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=5,
     ~count=150,
     "an edit of a type definition changes no stored type of an item that does not depend on it",
     QCheck.make(

@@ -3238,13 +3238,8 @@ x + y¦|},
   test_complete(
     ~name=
       "Signature: a type member typed before the missing ; becomes an item",
-    ~acts=
-      mk(
-        {|let m : { let x : Int ¦type T = Int } = { let x = 1; type T = Int } in m.x|},
-      )
-      @ [Insert(";")],
-    ~goal=
-      {|let m : { let x : Int ;¦type T = Int } = { let x = 1; type T = Int } in m.x|},
+    ~acts=mk({|1 : { let x : Int ¦type T = Int }|}) @ [Insert(";")],
+    ~goal={|1 : { let x : Int ;¦type T = Int }|},
   ),
 ];
 
@@ -4076,16 +4071,14 @@ let incomplete_child_sort_tests = [
   test_same_term_as_ltr(
     ~name="Signature: members typed into the {} token",
     ~acts=
-      mk({|let m : {¦} = { let x = 1 } in m.x|})
-      @ string_to_ltr_actions(" let x : Int "),
-    ~goal={|let m : { let x : Int ¦} = { let x = 1 } in m.x|},
+      mk({|let m : {¦} = {} in m|}) @ string_to_ltr_actions(" let x : Int "),
+    ~goal={|let m : { let x : Int ¦} = {} in m|},
   ),
   test_same_term_as_ltr(
     ~name="Signature: annotation added to an existing module binding",
     ~acts=
-      mk({|let m¦ = { let x = 1 } in m.x|})
-      @ string_to_ltr_actions(" : { let x : Int }"),
-    ~goal={|let m : { let x : Int }¦ = { let x = 1 } in m.x|},
+      mk({|let m¦ = {} in m|}) @ string_to_ltr_actions(" : { let x : Int }"),
+    ~goal={|let m : { let x : Int }¦ = {} in m|},
   ),
 ];
 

@@ -417,7 +417,7 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
    out shows in those, and half of the time goes into the few large ones. */
 let type_only_law =
   QuickAndSlow.law(
-    ~quick=25,
+    ~quick=4,
     ~count=100,
     "a pass for the type alone gives the full pass's type",
     {
