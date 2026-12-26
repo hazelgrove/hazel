@@ -1,4 +1,6 @@
-# Checking generalization
+# Checking generalization before the independent reading
+
+For the later repairs and measurements, see the [updated results](generalization.md#changes-after-the-independent-reading).
 
 The [design and examples](generalization.md) describe the change from the
 inference baseline. These checks used a four-core, 6 GB build slot.
