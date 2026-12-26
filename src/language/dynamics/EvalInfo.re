@@ -87,7 +87,9 @@ let of_info_map =
       )
     );
   {
-    statics,
+    /* All temporary terms share Id.invalid, so it can never identify
+       a program expression for reuse. */
+    statics: Id.Map.remove(statics, Id.invalid),
     targets,
   };
 };
