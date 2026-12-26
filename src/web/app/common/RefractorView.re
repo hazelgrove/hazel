@@ -42,6 +42,7 @@ let row_range =
 
 let mk_data =
     (
+      ~tail=None,
       ~owner,
       ~refractors: Zipper.Refractor.Map.t,
       ~syntax: CachedSyntax.t,
@@ -73,6 +74,7 @@ let mk_data =
        let info =
          /* as the shapes were computed */
          ProjectorInfo.mk_info(
+           ~tail,
            ~show_implicit_quantifiers=syntax.shape_show_implicit_quantifiers,
            p,
            ~sample_focus,
@@ -120,6 +122,7 @@ let all =
       inject: Action.t => Ui_effect.t(unit),
       make_active,
       font_metrics: FontMetrics.t,
+      ~drawer: Id.t => option(Node.t)=_ => None,
       ~core_settings: Language.CoreSettings.t,
       ~visible: option(Globals.VisibleRows.t)=?,
       ~refractor_rows: Id.Map.t(int)=Id.Map.empty,
@@ -139,6 +142,7 @@ let all =
            make_active,
            font_metrics,
            ~core_settings,
+           ~drawer,
            ~skip_inline=true,
            data,
            refractor_list,

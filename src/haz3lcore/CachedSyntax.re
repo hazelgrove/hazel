@@ -1,10 +1,14 @@
 /* The probes placed, and those of auto-probe, each entry with its model. */
-type models = (Refractors.RefractorList.t, Refractors.Map.t);
+type models = (Refractors.RefractorList.t, Refractors.Map.t, option(Id.t));
 type sources = ProbeProj.sources(models);
 
 let sources_of = (z: Zipper.t, info_map, dyn_map, ~elaborated): sources =>
   ProbeProj.sources(
-    ~models=(z.refractors.manuals, z.refractors.multis.ephemerals),
+    ~models=(
+      z.refractors.manuals,
+      z.refractors.multis.ephemerals,
+      z.refractors.tail_target,
+    ),
     ~statics=info_map,
     ~dynamics=dyn_map,
     ~elaborated,
@@ -13,13 +17,15 @@ let sources_of = (z: Zipper.t, info_map, dyn_map, ~elaborated): sources =>
 
 /* The list and the map are made anew at each action (ProbeFocus.editor_effects
  * filters them), but not an entry that stays as it is. */
-let same_models = ((manuals, ephemerals): models, (manuals', ephemerals')) =>
-  List.equal(
-    ((id, entry), (id', entry')) =>
-      Id.equal(id, id') && phys_equal(entry, entry'),
-    manuals,
-    manuals',
-  )
+let same_models =
+    ((manuals, ephemerals, tail): models, (manuals', ephemerals', tail')) =>
+  Option.equal(Id.equal, tail, tail')
+  && List.equal(
+       ((id, entry), (id', entry')) =>
+         Id.equal(id, id') && phys_equal(entry, entry'),
+       manuals,
+       manuals',
+     )
   && Id.Map.equal(phys_equal, ephemerals, ephemerals');
 
 type t = {
@@ -88,6 +94,17 @@ let refractor_syntax_piece = (id: Id.t, term_data: TermData.t): Base.piece =>
       }),
   );
 
+let refractor_entries = (r: Refractors.t) =>
+  Id.Map.merge_skewed(
+    Id.Map.of_list(r.manuals),
+    r.multis.ephemerals,
+    ~combine=(~key as _, _, b) =>
+    b
+  );
+
+let rows_key = (id, term_data) =>
+  Option.value_map(TermData.extreme_ids(id, term_data), ~default=id, ~f=snd);
+
 let mk_refractor_rows =
     (
       ~show_implicit_quantifiers: bool,
@@ -98,35 +115,35 @@ let mk_refractor_rows =
       ~elaborated: option(Language.Exp.t),
     )
     : Id.Map.t(int) => {
-  let entries =
-    Id.Map.merge_skewed(
-      z.refractors.manuals |> Id.Map.of_list,
-      z.refractors.multis.ephemerals,
-      ~combine=(~key as _, _, b) =>
-      b
-    );
-  Id.Map.filter_mapi(
+  let entries = refractor_entries(z.refractors);
+  Id.Map.fold(
     entries,
-    ~f=(~key as id, ~data as entry: Refractors.entry) => {
+    ~init=Id.Map.empty,
+    ~f=(~key as id, ~data as entry: Refractors.entry, rows) => {
       let syntax_piece = refractor_syntax_piece(id, term_data);
       let p = Refractors.to_projector(syntax_piece, id, entry);
       let info =
         ProjectorInfo.mk_info(
           ~show_implicit_quantifiers,
           p,
+          ~tail=z.refractors.tail_target,
           ~sample_focus=z.refractors.sample_focus,
           ~statics=info_map,
           ~dynamics=dyn_map,
           ~elaborated,
         );
-      let (module P) = ProjectorInit.to_module(entry.kind);
-      let shape = P.placeholder(entry.model, info);
-      switch (shape.vertical) {
-      | Inline
-      | Block(0)
-      | Tab(0) => None
-      | Tab(n)
-      | Block(n) => Some(n)
+      if (info.program_value) {
+        rows;
+      } else {
+        let (module P) = ProjectorInit.to_module(entry.kind);
+        let shape = P.placeholder(entry.model, info);
+        switch (shape.vertical) {
+        | Inline
+        | Block(0)
+        | Tab(0) => rows
+        | Tab(n)
+        | Block(n) => Id.Map.set(rows, ~key=rows_key(id, term_data), ~data=n)
+        };
       };
     },
   );

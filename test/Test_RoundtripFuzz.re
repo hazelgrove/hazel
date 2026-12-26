@@ -197,6 +197,29 @@ let edited =
 
 /* Small enough for the caret to reach every member. Include blank
    lines either side of comments, literal projectors and open forms. */
+/* Closed programs where evaluation reaches the result. Vary both the
+   surrounding bindings and which of them the last expression uses. */
+let drawer_programs =
+  QCheck.make(
+    ~print=Fn.id,
+    QCheck.Gen.(
+      map(
+        ((n, k)) => {
+          let x = Int.to_string(n);
+          switch (k) {
+          | 0 => "let x = " ++ x ++ " in x + 1"
+          | 1 => "module M = { let x = " ++ x ++ " } in M.x"
+          | 2 => "let f = fun x -> x * 2 in f(" ++ x ++ ")"
+          | 3 => "{ 1; let x = " ++ x ++ " }"
+          | 4 => "let x = " ++ x ++ " in test x == x end; (x, x + 1)"
+          | _ => "let x = " ++ x ++ " in if x == 0 then 0 else x - 1"
+          };
+        },
+        pair(int_bound(100), int_bound(5)),
+      )
+    ),
+  );
+
 let item_programs = (~root): array(string) => {
   let outer = (body, tail) =>
     Sort.equal(root, Mod)

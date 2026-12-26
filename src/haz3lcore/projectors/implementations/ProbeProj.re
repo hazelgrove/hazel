@@ -22,6 +22,8 @@ type probe_model = {
   auto_rich: bool,
   /* dbl-click toggles the auto rendering back to the text view */
   rich_off: bool,
+  [@default false]
+  bare: bool,
   /* Drawer folds, by path into the value, shared by the probe's samples:
      a group the user opened (true) or folded (false), and the items a
      sequence shows after `…+N` clicks. See ValueOutline. */
@@ -40,12 +42,23 @@ let init_probe_model: probe_model = {
   drawer_mode: false,
   auto_rich: false,
   rich_off: false,
+  bare: false,
   folds: [],
   shown: [],
   drawer_rows: None,
   drawer_width: None,
   sample_widths: [],
 };
+
+/* the ⇓ probe: an open drawer, marked bare */
+let tail_model: string =
+  {
+    ...init_probe_model,
+    drawer_mode: true,
+    bare: true,
+  }
+  |> sexp_of_probe_model
+  |> Sexplib.Sexp.to_string;
 
 /* Any deserialization failure resets to defaults (transient UI state). */
 let probe_model_of_sexp = sexp =>
@@ -58,6 +71,12 @@ let probe_model_of_sexp = sexp =>
     print_endline("probe_model_of_sexp: malformed payload: " ++ msg);
     init_probe_model;
   | exception _ => init_probe_model
+  };
+
+let is_bare = (model: string): bool =>
+  switch (Sexplib.Sexp.of_string(model)) {
+  | sexp => probe_model_of_sexp(sexp).bare
+  | exception _ => false
   };
 
 /* `^^probe_<rid>` trigger-option mapping: a pin whose model selects

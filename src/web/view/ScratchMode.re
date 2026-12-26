@@ -1209,6 +1209,7 @@ module Update = {
       (
         ~settings,
         ~autoprobe_mode,
+        ~tail_probe=false,
         ~schedule_action,
         ~is_edited,
         model: Model.t,
@@ -1231,6 +1232,7 @@ module Update = {
         CellEditor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
           ~is_edited,
           ~statics_mode,
           ~queue_worker=Some(EvalRequest.queue(requests, "")),

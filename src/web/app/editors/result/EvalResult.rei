@@ -6,6 +6,12 @@ module Model: {
       )
     | Stepper(StepperView.Model.t);
   [@deriving (show({ with_path: false }), sexp, yojson)]
+  type settled = {
+    failed: option(Language.ProgramResult.error),
+    value: option(Language.Exp.t),
+    probes: Language.Sample.Map.t,
+  };
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     cached_settings: Util.Calc.saved(Language.CoreSettings.t),
     elab: Util.Calc.saved(Language.Exp.t),
@@ -22,7 +28,7 @@ module Model: {
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
     pending_eval_ids: list(Language.Id.t),
     asked: option(int),
-    settled: option(option(Language.ProgramResult.error)),
+    settled: option(settled),
     display,
     theorems: Theorems.Model.t,
   };
@@ -34,15 +40,23 @@ module Model: {
   let init: t;
   let settle:
     (
-      option(option(Language.ProgramResult.error)),
-      Language.ProgramResult.t('a)
+      option(settled),
+      Language.ProgramResult.t(Language.Exp.t),
+      Language.Sample.Map.t
     ) =>
-    option(option(Language.ProgramResult.error));
+    option(settled);
   let persist: t => persistent;
   let unpersist: persistent => t;
   let probe_results: t => option(Language.Sample.Map.t);
   let test_results: t => option(Language.TestResults.t);
-  let dynamics: t => Language.Dynamics.Map.t;
+  let dynamics:
+    (~tail: option(Language.Id.t)=?, t) => Language.Dynamics.Map.t;
+  /* How far a finished run got when it never reached [tail]. */
+  type stop =
+    | Stuck(Language.Exp.t)
+    | Failed(Language.ProgramResult.error);
+  let stopped: (~tail: option(Language.Id.t), t) => option(stop);
+
   let latest_incr_eval: t => Language.EvaluatorState.incr_eval;
   let eval_is_pending: t => bool;
   /* The run that `dynamics` come from. */
@@ -112,8 +126,16 @@ module View: {
     ) =>
     Virtual_dom.Vdom.Node.t;
   let dynamics:
-    (~inject: Update.t => Ui_effect.t(unit), Model.t) =>
+    (
+      ~inject: Update.t => Ui_effect.t(unit),
+      ~tail: bool=?,
+      ~toggle_tail: Ui_effect.t(unit)=?,
+      ~stopped: bool=?,
+      Model.t
+    ) =>
     Virtual_dom.Vdom.Node.t;
+  let stopped_view:
+    (~globals: Globals.t, Model.stop) => Virtual_dom.Vdom.Node.t;
   let footer:
     (
       ~globals: Globals.t,

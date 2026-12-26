@@ -397,12 +397,15 @@ let below_wrapper =
     (
       font_metrics: FontMetrics.t,
       origin_col: int,
+      ~program_value,
       ~rows: option(int),
       v: Node.t,
     ) =>
   div(
     ~attrs=[
-      Attr.classes(["below-wrapper"]),
+      Attr.classes(
+        ["below-wrapper"] @ (program_value ? ["program-value"] : []),
+      ),
       /* Gates the scroll-affordance fade (proj-probe.css .at-bottom). */
       Attr.on_scroll_js_of_ocaml(evt => {
         JsUtil.sync_at_bottom_class(evt);
@@ -638,6 +641,7 @@ let split_views =
       make_active,
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
+      ~drawer: Id.t => option(Node.t)=_ => None,
       ~skip_inline: bool,
       { p, offside_base, measurement, status, _ } as projector_data: Model.projector_data,
       projector_list: list(Id.t),
@@ -665,6 +669,24 @@ let split_views =
       ~kind=p.kind,
       ~id=p.id,
     );
+  /* The web editor owns interactive drawer contents. Compose them after
+     the cached projector view so a new step needs no global invalidation. */
+  let views =
+    switch (drawer(p.id)) {
+    | Some(node) => {
+        ...views,
+        below: Some(node),
+        below_rows: None,
+      }
+    | None => views
+    };
+  let views =
+    projector_data.info.program_value
+      ? {
+        ...views,
+        offside: None,
+      }
+      : views;
   let line_view = {
     let offside_view =
       views.offside
@@ -685,6 +707,7 @@ let split_views =
              below_wrapper(
                font_metrics,
                measurement.origin.col,
+               ~program_value=projector_data.info.program_value,
                ~rows=views.below_rows,
              ),
          )

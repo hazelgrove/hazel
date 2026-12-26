@@ -57,6 +57,7 @@ let suites =
       Test_Memo.tests,
       Test_Menhir.tests,
       Test_ResultLine.tests,
+      Test_TailProbe.tests,
       Test_ProjectorEdits.tests,
       Test_Menhir.concave_marker_group,
       Test_MegaCorpus.tests,

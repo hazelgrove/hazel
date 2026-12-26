@@ -819,6 +819,7 @@ module View = {
         ~lines: bool=false,
         ~cull: bool=false,
         ~dynamics: Language.Dynamics.Map.t,
+        ~drawer: Id.t => option(Node.t)=_ => None,
         ~incr_eval: option(Language.EvaluatorState.incr_eval)=?,
         ~pending_eval_ids: list(Id.t)=[],
         ~show_active_eval: bool=false,
@@ -985,13 +986,8 @@ module View = {
     let refractor_data =
       RefractorView.mk_data(
         ~owner=model.view_id,
-        ~refractors=
-          Id.Map.merge_skewed(
-            zipper.refractors.manuals |> Id.Map.of_list,
-            zipper.refractors.multis.ephemerals,
-            ~combine=(~key as _, _, b) =>
-            b
-          ),
+        ~refractors=CachedSyntax.refractor_entries(zipper.refractors),
+        ~tail=zipper.refractors.tail_target,
         ~syntax=model.editor.syntax,
         ~indicated=Indicated.for_decoration(zipper),
         ~statics=model.statics.info_map,
@@ -1005,6 +1001,7 @@ module View = {
       );
     let refractors_model =
       RefractorView.all(
+        ~drawer,
         x => inject(Perform(x)),
         signal(MakeActive),
         globals.font_metrics,

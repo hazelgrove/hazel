@@ -1,5 +1,6 @@
 let mk_data:
   (
+    ~tail: option(Util.Id.t)=?,
     ~owner: int,
     ~refractors: Haz3lcore.Zipper.Refractor.Map.t,
     ~syntax: Haz3lcore.CachedSyntax.t,
@@ -19,6 +20,7 @@ let all:
     Haz3lcore.Action.t => Ui_effect.t(unit),
     Virtual_dom.Vdom.Effect.t(unit),
     FontMetrics.t,
+    ~drawer: Util.Id.t => option(Virtual_dom.Vdom.Node.t)=?,
     ~core_settings: Language.CoreSettings.t,
     ~visible: Globals.VisibleRows.t=?,
     ~refractor_rows: Haz3lcore.Id.Map.t(int)=?,

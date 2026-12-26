@@ -210,6 +210,7 @@ module Update = {
       (
         ~settings: Language.CoreSettings.t,
         ~autoprobe_mode: AutoProbe.t,
+        ~tail_probe=false,
         ~is_edited,
         /* the run that new_dynamics come from */
         ~run: Dynamics.run,
@@ -266,6 +267,14 @@ module Update = {
         ~syntax,
         ~info_map=statics.info_map,
         ~dynamics=new_dynamics,
+        zipper,
+      );
+
+    let zipper =
+      AutoProbePerform.update_tail(
+        ~on=tail_probe && settings.dynamics,
+        ~syntax,
+        ~info_map=statics.info_map,
         zipper,
       );
 

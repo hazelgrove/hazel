@@ -173,6 +173,7 @@ module Update = {
       (
         ~settings,
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
+        ~tail_probe=false,
         ~is_edited,
         ~statics_mode=StaticsMode.Normal,
         ~queue_worker,
@@ -189,11 +190,16 @@ module Update = {
       CodeEditable.Update.calculate(
         ~settings,
         ~autoprobe_mode,
+        ~tail_probe,
         ~is_edited,
         ~statics_mode,
         ~stitch,
         ~ana?,
-        ~dynamics=EvalResult.Model.dynamics(result),
+        ~dynamics=
+          EvalResult.Model.dynamics(
+            ~tail=editor.editor.state.zipper.refractors.tail_target,
+            result,
+          ),
         ~run=Unsettled,
         ~is_dynamic_term=false,
         editor,
@@ -238,7 +244,11 @@ module Update = {
       ProbeFocus.is_due(
         ~run,
         ~autoprobe_mode,
-        ~dynamics=EvalResult.Model.dynamics(result),
+        ~dynamics=
+          EvalResult.Model.dynamics(
+            ~tail=editor.editor.state.zipper.refractors.tail_target,
+            result,
+          ),
         ~syntax=editor.editor.syntax,
         ~info_map=editor.statics.info_map,
         editor.editor.state.zipper,
@@ -252,10 +262,15 @@ module Update = {
         CodeEditable.Update.calculate(
           ~settings,
           ~autoprobe_mode,
+          ~tail_probe,
           ~is_edited=false, /* Not an edit, just resolving a pending cursor */
           ~stitch,
           ~ana?,
-          ~dynamics=EvalResult.Model.dynamics(result),
+          ~dynamics=
+            EvalResult.Model.dynamics(
+              ~tail=editor.editor.state.zipper.refractors.tail_target,
+              result,
+            ),
           ~run,
           ~is_dynamic_term=false,
           editor,
@@ -369,8 +384,17 @@ module View = {
         ~locked,
         model.result,
       );
+    let tail = model.editor.editor.state.zipper.refractors.tail_target;
+    let drawer = id =>
+      Option.bind(tail, ~f=target =>
+        Id.equal(id, target)
+          ? EvalResult.Model.stopped(~tail, model.result)
+            |> Option.map(~f=EvalResult.View.stopped_view(~globals))
+          : None
+      );
     let editor =
       CodeEditable.View.view(
+        ~drawer,
         ~globals,
         ~shown=false,
         ~signal=
@@ -391,14 +415,21 @@ module View = {
         ~overlays=overlays(model.editor.editor),
         ~lines,
         ~cull,
-        ~dynamics=EvalResult.Model.dynamics(model.result),
+        ~dynamics=EvalResult.Model.dynamics(~tail, model.result),
         ~incr_eval=EvalResult.Model.latest_incr_eval(model.result),
         ~pending_eval_ids=EvalResult.Model.pending_eval_ids(model.result),
         ~show_active_eval=EvalResult.Model.eval_is_pending(model.result),
         model.editor,
       );
     div(
-      ~attrs=[Attr.classes(["cell", locked ? "locked" : "unlocked"])],
+      ~attrs=[
+        Attr.classes(
+          ["cell", locked ? "locked" : "unlocked"]
+          @ (
+            EvalResult.Model.eval_is_pending(model.result) ? ["running"] : []
+          ),
+        ),
+      ],
       Option.to_list(caption)
       @ [
         /* The code scrolls sideways in this box (cell.css), so a long line

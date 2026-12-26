@@ -508,8 +508,25 @@ let pinned = (model: History.Model.t) =>
 /* "1" with a manual probe on it; placing one needs statics. */
 let with_probe = (): History.Model.t => {
   CodeWithStatics.StaticsDebounce.force_on_next := true;
+  /* without the ⇓ tail probe: on "1" it would hold an ephemeral probe,
+     which ToggleManual suppresses instead of placing a manual one */
+  let m = mk_model();
+  let globals = m.current.globals;
+  let m = {
+    ...m,
+    current: {
+      ...m.current,
+      globals: {
+        ...globals,
+        settings: {
+          ...globals.settings,
+          tail_probe: false,
+        },
+      },
+    },
+  };
   let m =
-    apply(mk_model(), insert("1"))
+    apply(m, insert("1"))
     |> History.Update.calculate(
          ~schedule_action=_ => (),
          ~is_edited=true,

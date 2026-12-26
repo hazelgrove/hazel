@@ -91,6 +91,8 @@ type t = {
   /* That anchor is the whole program's, which Auto Probe's All mode takes. */
   [@sexp.bool]
   autoprobe_all: bool,
+  [@sexp.option]
+  tail_target: option(Id.t),
   pending_probe_cursor: option(pending_probe_cursor),
   /* The last action edited the program, and has not yet requested the focus
      for the line it edited: the next pass, which has the program after the
@@ -106,6 +108,7 @@ let init = {
   multis: empty_multi_state,
   sample_focus: Language.Sample.Focus.init,
   autoprobe_target: [],
+  tail_target: None,
   autoprobe_all: false,
   pending_probe_cursor: None,
   line_edited: false,

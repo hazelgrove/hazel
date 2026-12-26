@@ -89,6 +89,7 @@ let split_views:
     Virtual_dom.Vdom.Effect.t(unit),
     FontMetrics.t,
     ~core_settings: Language.CoreSettings.t,
+    ~drawer: Util.Id.t => option(Virtual_dom.Vdom.Node.t)=?,
     ~skip_inline: bool,
     Model.projector_data,
     list(Util.Id.t)
