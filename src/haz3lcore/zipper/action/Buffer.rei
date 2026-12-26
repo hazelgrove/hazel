@@ -1,12 +1,12 @@
 let buffer_clear: Zipper.t => Zipper.t;
 let buffer_accept:
-  (~root: Language.Sort.t=?, ~ci: option(Language.Info.t), Zipper.t) =>
+  (~root: Language.Sort.t, ~ci: option(Language.Info.t), Zipper.t) =>
   option(Zipper.t);
 let set_tydi_buffer:
-  (~root: Language.Sort.t=?, option(Language.Info.t), Zipper.t) => Zipper.t;
+  (~root: Language.Sort.t, option(Language.Info.t), Zipper.t) => Zipper.t;
 let go:
   (
-    ~root: Language.Sort.t=?,
+    ~root: Language.Sort.t,
     ~ci: option(Language.Info.t),
     Action.buffer,
     Zipper.t

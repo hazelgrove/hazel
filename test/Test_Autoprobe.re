@@ -16,6 +16,7 @@ let probed_str = (z: Zipper.t): string => {
   | Some(id) =>
     let syntax =
       CachedSyntax.mk(
+        ~root=Exp,
         ~show_implicit_quantifiers=true,
         ~info_map,
         ~dyn_map=Id.Map.empty,
@@ -56,6 +57,7 @@ let param_anchor_str = (z: Zipper.t): string => {
     | ids =>
       let syntax =
         CachedSyntax.mk(
+          ~root=Exp,
           ~show_implicit_quantifiers=true,
           ~info_map,
           ~dyn_map=Id.Map.empty,
@@ -253,6 +255,7 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let syntax =
     CachedSyntax.mk(
+      ~root=Exp,
       ~show_implicit_quantifiers=true,
       ~info_map,
       ~dyn_map=Id.Map.empty,
@@ -355,7 +358,7 @@ let called_definitions = (program: string): list(string) => {
     | Some(z) => z
     | None => fail("parse: " ++ program)
     };
-  let syntax = CachedSyntax.init(zipper);
+  let syntax = CachedSyntax.init(~root=Exp, zipper);
   let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(zipper, ~root=Exp);
   let (info_map, elaborated) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
@@ -446,6 +449,7 @@ let all_probed_strs = (program: string): list(string) => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let syntax =
     CachedSyntax.mk(
+      ~root=Exp,
       ~show_implicit_quantifiers=true,
       ~info_map,
       ~dyn_map=Id.Map.empty,

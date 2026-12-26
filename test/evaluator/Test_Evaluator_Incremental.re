@@ -2633,7 +2633,7 @@ let parse_completed = (src: string): Exp.t =>
     let result =
       CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
     let masks = CanonicalCompletion.masks_of_records(result.shard_records);
-    MakeTerm.go_impl(~masks, result.completed_seg).term;
+    MakeTerm.go_impl(~root=Exp, ~masks, result.completed_seg).term;
   | None => Alcotest.fail("parse failed")
   };
 

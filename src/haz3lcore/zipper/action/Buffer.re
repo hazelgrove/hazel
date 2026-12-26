@@ -9,8 +9,8 @@ let buffer_clear = (z: Zipper.t): Zipper.t =>
   };
 
 let set_tydi_buffer =
-    (~root=?, ci: option(Language.Info.t), z: Zipper.t): Zipper.t =>
-  OptUtil.replace(TyDi.set_buffer(~root?, ~ci), z);
+    (~root, ci: option(Language.Info.t), z: Zipper.t): Zipper.t =>
+  OptUtil.replace(TyDi.set_buffer(~root, ~ci), z);
 
 let set_llm_buffer = (~root, z: Zipper.t, response: string): Zipper.t =>
   switch (
@@ -25,8 +25,7 @@ let set_llm_buffer = (~root, z: Zipper.t, response: string): Zipper.t =>
   };
 
 let buffer_accept =
-    (~root=Language.Sort.Exp, ~ci: option(Language.Info.t), z: Zipper.t)
-    : option(Zipper.t) =>
+    (~root, ~ci: option(Language.Info.t), z: Zipper.t): option(Zipper.t) =>
   switch (z.selection.mode) {
   | Normal => None
   | Buffer(Parsed) => Some(Zipper.directional_unselect(Right, z))
@@ -66,12 +65,7 @@ let buffer_accept =
   };
 
 let go =
-    (
-      ~root=Language.Sort.Exp,
-      ~ci: option(Language.Info.t),
-      a: Action.buffer,
-      z: Zipper.t,
-    )
+    (~root, ~ci: option(Language.Info.t), a: Action.buffer, z: Zipper.t)
     : Result.t(Zipper.t, Action.Failure.t) =>
   switch (a) {
   | Set(TyDi) => Ok(set_tydi_buffer(~root, ci, z))

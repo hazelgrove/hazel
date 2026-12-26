@@ -85,7 +85,7 @@ let perform_one = (~settings=default_settings, a: Action.t, z: Zipper.t) =>
   Perform.go(
     ~settings,
     ~statics=Lazy.force(derive(~settings, z).statics),
-    ~syntax=CachedSyntax.init(z),
+    ~syntax=CachedSyntax.init(~root=Exp, z),
     a,
     {
       zipper: z,
@@ -248,8 +248,8 @@ let mk_zipper = (~settings=default_settings, init: string): Zipper.t => {
     let z_a = mv_l_char(after_anchor) |> perform(~settings, typed);
     let z_b = mv_l_char(after_focus) |> perform(~settings, typed);
     /* Get caret Points from each */
-    let measured_a = CachedSyntax.init(z_a).measured;
-    let measured_b = CachedSyntax.init(z_b).measured;
+    let measured_a = CachedSyntax.init(~root=Exp, z_a).measured;
+    let measured_b = CachedSyntax.init(~root=Exp, z_b).measured;
     let anchor_pt = Zipper.Caret.point(measured_a, z_a);
     let focus_pt = Zipper.Caret.point(measured_b, z_b);
     /* Apply PointToPoint: moves to anchor, selects to focus */
@@ -320,8 +320,8 @@ let parse_zipper = (~settings=default_settings, init: string): Zipper.t => {
     let parsed = parse_text(text);
     let z_a = mv_l(after_anchor) |> perform(parsed);
     let z_b = mv_l(after_focus) |> perform(parsed);
-    let measured_a = CachedSyntax.init(z_a).measured;
-    let measured_b = CachedSyntax.init(z_b).measured;
+    let measured_a = CachedSyntax.init(~root=Exp, z_a).measured;
+    let measured_b = CachedSyntax.init(~root=Exp, z_b).measured;
     let anchor_pt = Zipper.Caret.point(measured_a, z_a);
     let focus_pt = Zipper.Caret.point(measured_b, z_b);
     [Action.Select(PointToPoint((anchor_pt, focus_pt)))]
@@ -4167,12 +4167,12 @@ let incomplete_child_sort_tests = [
    program was typed. */
 let label_sort_tests = {
   let sort = testable(Fmt.of_to_string(Sort.show), Sort.equal);
-  let check_label_tiles_parse_as_labels = (~root=?, z: Zipper.t) =>
+  let check_label_tiles_parse_as_labels = (~root, z: Zipper.t) =>
     check(
       list(string),
       "Label tiles that are no labels",
       [],
-      EditingPrelude.misread_label_tiles(~root?, z),
+      EditingPrelude.misread_label_tiles(~root, z),
     );
   let check_sorts = (~token, ~expected, acts) => {
     let z = acts |> perform(Zipper.init());
@@ -4183,7 +4183,7 @@ let label_sort_tests = {
       find_tiles_by_label([token], Zipper.zip(z))
       |> List.map(~f=t => Tile.mold(t).out),
     );
-    check_label_tiles_parse_as_labels(z);
+    check_label_tiles_parse_as_labels(~root=Exp, z);
   };
   let typed = (~token, ~expected, text) =>
     test_case(text, `Quick, () =>
@@ -4365,7 +4365,7 @@ let label_sort_tests = {
       List.iter(["¦e.`a` end", "¦e.? end", "¦e.a end"], ~f=text =>
         string_to_ltr_actions("of_alfa_exp ")
         |> perform(parse_with_caret(text))
-        |> check_label_tiles_parse_as_labels
+        |> check_label_tiles_parse_as_labels(~root=Exp)
       )
     ),
     test_case(
@@ -4404,7 +4404,7 @@ let label_sort_tests = {
       ]
       |> List.iter(~f=((text, label)) => {
            let z = mk(text ++ "¦") |> perform(Zipper.init());
-           let syntax = CachedSyntax.init(z);
+           let syntax = CachedSyntax.init(~root=Exp, z);
            switch (find_tiles_by_label(label, Zipper.zip(z))) {
            | [] => fail("no " ++ String.concat(label) ++ " tile in " ++ text)
            | tiles =>
@@ -7498,6 +7498,7 @@ let shown_probes = (z: Zipper.t): string => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let syntax =
     CachedSyntax.mk(
+      ~root=Exp,
       z,
       ~show_implicit_quantifiers=false,
       ~info_map,
@@ -7614,7 +7615,7 @@ let type_probe_tests =
       `Quick,
       () => {
         let z = perform(parse_zipper(start), [Probe(ToggleStatics)]);
-        let term_data = CachedSyntax.init(z).term_data;
+        let term_data = CachedSyntax.init(~root=Exp, z).term_data;
         check(
           list(string),
           start,

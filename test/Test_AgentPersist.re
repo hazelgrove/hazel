@@ -99,7 +99,7 @@ let tests = (
           tr.content_is_payload,
         );
         let render = t =>
-          AgentToolResult.segment_of_text(t)
+          AgentToolResult.segment_of_text(~root=Exp, t)
           |> Zipper.unzip
           |> Test_AgentTools.render_zipper;
         List.iter(
@@ -141,7 +141,8 @@ let tests = (
         let code = "let a = 1 in\n\nlet b = ? in\n  b\n";
         let z = Test_AgentTools.mk_zipper(code);
         let text = PersistentZipper.to_string(z) ++ "\n";
-        let restored = AgentToolResult.segment_of_text(text) |> Zipper.unzip;
+        let restored =
+          AgentToolResult.segment_of_text(~root=Exp, text) |> Zipper.unzip;
         check(
           string,
           "lossless snapshot text",

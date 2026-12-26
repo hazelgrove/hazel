@@ -2744,4 +2744,4 @@ let for_editor =
     for_editor,
   );
 
-let for_editor = (~root=Sort.Exp, seg) => for_editor((root, seg));
+let for_editor = (~root, seg) => for_editor((root, seg));

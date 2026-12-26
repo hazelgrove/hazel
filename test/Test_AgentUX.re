@@ -1143,7 +1143,7 @@ let context_llm_snapshot_tests = [
         );
       let errs =
         ErrorPrint.all(
-          CompositionGo.Public.mk_statics(cws.editor.state.zipper),
+          CompositionGo.Public.mk_statics(~root=Exp, cws.editor.state.zipper),
         )
         |> String.concat(~sep="\n");
       let tests =

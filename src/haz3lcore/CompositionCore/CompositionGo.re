@@ -818,8 +818,8 @@ module Local = {
 
     let rec introduce =
             (
-              ~root=Sort.Exp,
-              ~splice_root=Sort.Exp,
+              ~root,
+              ~splice_root,
               ~fast=false,
               ~keep_edge_ws=false,
               z: Zipper.t,
@@ -914,7 +914,7 @@ module Local = {
       };
     }
     and introduce_slow =
-        (~root, ~splice_root=Sort.Exp, z: Zipper.t, code: string)
+        (~root, ~splice_root, z: Zipper.t, code: string)
         : result(Zipper.t, Action.Failure.t) =>
       if (String.length(code) > max_chunk_chars) {
         Error(
@@ -987,7 +987,7 @@ module Local = {
 
     let overwrite_term =
         (
-          ~root=Sort.Exp,
+          ~root,
           z: Zipper.t,
           target_id: Id.t,
           code: string,
@@ -1064,7 +1064,7 @@ module Local = {
 
     let insert_member =
         (
-          ~root=Sort.Mod,
+          ~root,
           ~fast=true,
           z: Zipper.t,
           target_id: Id.t,
@@ -1135,6 +1135,7 @@ module Local = {
         switch (Move.by_token(d, z')) {
         | Some(z'') =>
           introduce(
+            ~root=Exp,
             ~splice_root=syntax.root,
             ~fast=true,
             ~keep_edge_ws=true,
@@ -1186,7 +1187,14 @@ module Local = {
       let initial_node = path_to_node(initial_node_map, path);
       let target_id = Utils.get_inner_term_id(Def, initial_node);
       switch (
-        PerformUtils.overwrite_term(initial_z, target_id, code, false, syntax)
+        PerformUtils.overwrite_term(
+          ~root=Exp,
+          initial_z,
+          target_id,
+          code,
+          false,
+          syntax,
+        )
       ) {
       | Error(e) => Error(e)
       | Ok(new_z) =>
@@ -1255,7 +1263,14 @@ module Local = {
       let initial_node = path_to_node(initial_node_map, path);
       let target_id = Utils.get_inner_term_id(Body, initial_node);
       switch (
-        PerformUtils.overwrite_term(initial_z, target_id, code, false, syntax)
+        PerformUtils.overwrite_term(
+          ~root=Exp,
+          initial_z,
+          target_id,
+          code,
+          false,
+          syntax,
+        )
       ) {
       | Error(e) => Error(e)
       | Ok(new_z) =>
@@ -1293,7 +1308,14 @@ module Local = {
              "Failed trying to rename all occurences of the pattern. Could not find the old pattern in the statics map.",
            );
       switch (
-        PerformUtils.overwrite_term(initial_z, target_id, code, false, syntax)
+        PerformUtils.overwrite_term(
+          ~root=Exp,
+          initial_z,
+          target_id,
+          code,
+          false,
+          syntax,
+        )
       ) {
       | Error(e) => Error(e)
       | Ok(new_z) =>
@@ -1478,6 +1500,7 @@ module Local = {
       switch (
         is_member
           ? PerformUtils.insert_member(
+              ~root=Mod,
               initial_z,
               target_id,
               code,
@@ -1517,6 +1540,7 @@ module Local = {
       switch (
         is_member
           ? PerformUtils.insert_member(
+              ~root=Mod,
               initial_z,
               target_id,
               code,
@@ -1650,7 +1674,7 @@ module Local = {
 
 module Public = {
   let mk_statics_with =
-      (~root=Sort.Exp, settings: Language.CoreSettings.t, z: Zipper.t) =>
+      (~root, settings: Language.CoreSettings.t, z: Zipper.t) =>
     Language.(
       fst(
         Statics.mk(
@@ -1660,8 +1684,8 @@ module Public = {
         ),
       )
     );
-  let mk_statics = (z: Zipper.t): Language.StaticsBase.Map.t =>
-    mk_statics_with(Language.CoreSettings.on, z);
+  let mk_statics = (~root, z: Zipper.t): Language.StaticsBase.Map.t =>
+    mk_statics_with(~root, Language.CoreSettings.on, z);
   let go = (~syntax: CachedSyntax.t, ~z, ~a) =>
     Local.go(
       ~syntax,

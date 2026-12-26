@@ -8,9 +8,14 @@ let empty_cell_editor_persistent = (~root): CellEditor.Model.persistent => {
   result: EvalResult.Model.init |> EvalResult.Model.persist,
 };
 
-let slides =
-  List.map(Docslides.Slides.all_slides, ~f=s => (ScratchProgram.root, s))
-  @ List.map(B2t2.Slides.all_slides, ~f=s => (Sort.Exp, s));
+let slides = {
+  let from = (directory, slides) => {
+    let root = ScratchProgram.root_for_directory(directory);
+    List.map(slides, ~f=s => (root, s));
+  };
+  from("reference", Docslides.Slides.all_slides)
+  @ from("b2t2", B2t2.Slides.all_slides);
+};
 let documentation_slides = List.map(slides, ~f=snd);
 
 /* LAZY: the CLI links this module (--linkall) and must not pay the

@@ -6,16 +6,11 @@ let quoted_label_completion:
   option(Language.Token.t);
 let get_unparsed_buffer: Zipper.t => option(Language.Token.t);
 let set_buffer:
-  (~root: Language.Sort.t=?, ~ci: option(Language.Info.t), Zipper.t) =>
+  (~root: Language.Sort.t, ~ci: option(Language.Info.t), Zipper.t) =>
   option(Zipper.t);
 
 /* ~prefix: the caller keeps only suggestions starting with it, so the
  * expensive ones that cannot are not computed. */
 let suggest:
-  (
-    ~root: Language.Sort.t=?,
-    ~prefix: string=?,
-    Language.Info.t,
-    ZipperBase.t
-  ) =>
+  (~root: Language.Sort.t, ~prefix: string=?, Language.Info.t, ZipperBase.t) =>
   list(TyDiSuggestion.t);

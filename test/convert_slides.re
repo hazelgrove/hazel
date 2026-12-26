@@ -26,10 +26,7 @@ let convert = (golden, path) => {
   let seg = Zipper.unselect_and_zip(z);
   let exp = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let (ids, results) = collect((Id.Set.empty, []), exp);
-  let expected =
-    Test_ScratchProgram.snapshot(
-      Test_ScratchProgram.observe(exp, List.rev(results)),
-    );
+  let expected = Test_ScratchProgram.snapshot(z, exp, List.rev(results));
   Out_channel.write_all(
     Filename.concat(golden, Filename.basename(path) ++ ".sexp"),
     ~data=expected ++ "\n",

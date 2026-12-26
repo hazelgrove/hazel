@@ -691,7 +691,12 @@ let tests = (
               Haz3lcore.CanonicalCompletion.masks_of_records(
                 result.shard_records,
               );
-            Haz3lcore.MakeTerm.go_impl(~masks, result.completed_seg).term;
+            Haz3lcore.MakeTerm.go_impl(
+              ~root=Exp,
+              ~masks,
+              result.completed_seg,
+            ).
+              term;
           | None => Alcotest.fail("parse failed: " ++ src)
           };
 

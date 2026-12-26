@@ -101,7 +101,7 @@ let lesson_program = (text: string): string => {
   String.trim(solution) == "" ? section("@code") : solution;
 };
 
-let parse_text = (~root=Sort.Exp, text) => {
+let parse_text = (~root, text) => {
   text
   |> Util.StringUtil.trim_leading
   |> PersistentZipper.parse_text(~source="perf_incr", ~root)
@@ -399,7 +399,8 @@ let rep = (~step_limit, ~fresh): rep => {
 
 let measure =
     (~reps, ~budget_ms, ~step_limit, scenario, path: string): outcome => {
-  let load = () => scenario == Last ? parse(path) : parse_text(fixture);
+  let load = () =>
+    scenario == Last ? parse(path) : parse_text(~root=Exp, fixture);
   try(
     switch (load()) {
     | None => Unparsed

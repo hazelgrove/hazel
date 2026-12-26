@@ -994,6 +994,7 @@ let g : b -> a -> ? = f in g|},
 
         let s_off =
           CachedSyntax.mk(
+            ~root=Exp,
             ~show_implicit_quantifiers=false,
             ~info_map,
             ~dyn_map,
@@ -1614,6 +1615,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
           };
           let syntax =
             CachedSyntax.mk(
+              ~root=Exp,
               ~show_implicit_quantifiers,
               z,
               ~info_map,

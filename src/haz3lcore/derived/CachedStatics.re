@@ -240,10 +240,10 @@ let offer = (~settings, z: Zipper.t, st: t): unit => {
   offered := [e, ...List.filteri(offered^, ~f=(i, _) => i < 3)];
   remember(e);
 };
-let offered_for = (~root=Sort.Exp, ~settings, z: Zipper.t): option(t) =>
+let offered_for = (~root, ~settings, z: Zipper.t): option(t) =>
   List.find(offered^, ~f=matches(~root, ~settings, z))
   |> Option.map(~f=e => e.statics);
-let for_zipper = (~root=Sort.Exp, ~settings, z: Zipper.t, st: t): option(t) =>
+let for_zipper = (~root, ~settings, z: Zipper.t, st: t): option(t) =>
   List.find(last_inits^, ~f=e =>
     phys_equal(e.statics.info_map, st.info_map)
     && matches(~root, ~settings, z, e)

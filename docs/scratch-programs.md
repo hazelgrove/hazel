@@ -30,6 +30,22 @@ The editor still has the stepper. The implicit module has no printed brace
 or editable tile of its own. Its id is separate from the first item's.
 The existing test overlay uses the test reports that evaluation records.
 
+## Questions for review
+
+1. How should old text be opened? There is no conversion on load.
+   In a scratch slide, `let x = 1 in test x == 1 end; x + 1` now has two
+   items. The test sees `x`, but the last `x` is unbound. Write
+   `let x = 1; test x == 1 end; x + 1` to keep it in scope, or put the
+   sequence inside parentheses after `in`.
+2. Should `private theorem` be allowed? Today only `let` can be private.
+3. May an exported proof type refer to a name that has gone out of scope?
+   Today the statement can retain that name even if another binding hides it.
+4. What should a slide show when a definition gets stuck? For now the
+   result bar stays visible, for example on `let Some(x) = None; 3`.
+5. Should entering a filter item be visible in the stepper? Today it
+   appears as “discard module expression”, even though the filter remains
+   active until the end of the module.
+
 ## Other modes
 
 - Code exercises stitch the prelude, implementation and test editors with
@@ -48,4 +64,5 @@ corpus, build `test/convert_slides.bc.js` and run it under Node with
 `--stack-size=8192 --require ./_build/default/test/idb_stub.js`, the output
 directory for the original observations, and the .hz files as arguments.
 It rewrites those files in place. The slow ScratchProgram test compares the
-saved errors, test outcomes and expression values with the converted slides.
+saved errors and their locations, test outcomes, expression types and values
+with the converted slides.

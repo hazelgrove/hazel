@@ -40,7 +40,7 @@ let pat_term: unsorted => (Language.Pat.term, list(Language.Id.t));
 let unsorted: (Language.Sort.t, Skel.t, Segment.t) => unsorted;
 let go_impl:
   (
-    ~root: Language.Sort.t=?,
+    ~root: Language.Sort.t,
     ~masks: Language.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask)=?,
     Segment.t
   ) =>

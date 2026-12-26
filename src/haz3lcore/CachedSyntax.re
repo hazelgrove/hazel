@@ -118,7 +118,7 @@ let mk_refractor_rows =
 
 let mk =
     (
-      ~root=Language.Sort.Exp,
+      ~root,
       ~show_implicit_quantifiers,
       ~info_map,
       ~dyn_map,
@@ -174,9 +174,9 @@ let mk =
 };
 
 /* (no dynamics, so no probe values to show) */
-let init = (~root=?, z: Zipper.t) =>
+let init = (~root, z: Zipper.t) =>
   mk(
-    ~root?,
+    ~root,
     z,
     ~show_implicit_quantifiers=false,
     ~info_map=Id.Map.empty,

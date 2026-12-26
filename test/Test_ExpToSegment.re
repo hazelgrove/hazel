@@ -1060,7 +1060,8 @@ let tests = (
           CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
         let masks =
           CanonicalCompletion.masks_of_records(result.shard_records);
-        let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
+        let term =
+          MakeTerm.go_impl(~root=Exp, ~masks, result.completed_seg).term;
         /* The completed root should be a Let whose annotation records
            the let tile with originally-present shards [0, 1] */
         let found =
@@ -2146,7 +2147,7 @@ let roundtrip_grout_text_test = (name: string, input: string) =>
 let check_incomplete_roundtrip = (~mold_sorts=true, seg: Segment.t): unit => {
   let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
   let masks = CanonicalCompletion.masks_of_records(result.shard_records);
-  let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
+  let term = MakeTerm.go_impl(~root=Exp, ~masks, result.completed_seg).term;
   let seg2 = exp_to_segment_roundtrip(term);
   let print_g =
     Printer.of_segment(~holes="", ~concave_holes="", ~refractors=[]);

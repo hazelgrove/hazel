@@ -9,7 +9,7 @@ let misplaced = (text: string): list(string) => {
   let z =
     Test_Editing.(string_to_ltr_actions(text) |> perform(Zipper.init()));
   let { segment, measured, shape_map, refractor_rows, term_data, _ }: CachedSyntax.t =
-    CachedSyntax.init(z);
+    CachedSyntax.init(~root=Exp, z);
   Web.Code.view(
     ~measured,
     ~settings=Web.Settings.Model.init,

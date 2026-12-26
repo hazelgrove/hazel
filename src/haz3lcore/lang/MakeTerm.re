@@ -2358,7 +2358,7 @@ let consolidate_adopted = (): unit => {
  * arise from different visible segments with different masks. */
 let go_impl =
     (
-      ~root=Sort.Exp,
+      ~root,
       ~masks: Id.Map.t(IdTagged.IdTag.incomplete_mask)=Id.Map.empty,
       seg,
     ) => {

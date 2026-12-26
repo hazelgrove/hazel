@@ -975,7 +975,7 @@ let term_string_of: Info.t => string =
   | InfoLabel({ user_term, _ }) => Print.term(Label(user_term))
   | Secondary(_) => failwith("ChatLSP: term_string_of: Secondary");
 
-let all = (info_map: Statics.Map.t): list(string) => {
+let all_with = (f, info_map: Statics.Map.t) => {
   Id.Map.fold(
     info_map, ~init=[], ~f=(~key as _id: Id.t, ~data as info: Info.t, acc) =>
     Info.is_error(info) ? [info, ...acc] : acc
@@ -983,6 +983,11 @@ let all = (info_map: Statics.Map.t): list(string) => {
   |> List.dedup_and_sort(~compare=Poly.compare)
   |> List.map(~f=info => {
        let term = term_string_of(info);
-       format_error(term, string_of_marks(info, Info.marks_of(info)));
+       f(
+         info,
+         format_error(term, string_of_marks(info, Info.marks_of(info))),
+       );
      });
 };
+
+let all = info_map => all_with((_, msg) => msg, info_map);

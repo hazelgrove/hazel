@@ -28,7 +28,7 @@ let apply = (z: Zipper.t, a: Action.t): Zipper.t => {
     Perform.go(
       ~settings,
       ~statics,
-      ~syntax=CachedSyntax.init(z),
+      ~syntax=CachedSyntax.init(~root=Exp, z),
       a,
       {
         zipper: z,
@@ -161,7 +161,7 @@ let print_g =
 let roundtrips = (seg: Segment.t): bool => {
   let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
   let masks = CanonicalCompletion.masks_of_records(result.shard_records);
-  let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
+  let term = MakeTerm.go_impl(~root=Exp, ~masks, result.completed_seg).term;
   let seg2 = Test_ExpToSegment.exp_to_segment_roundtrip(term);
   let ok =
     Segment.deep_tile_complete(result.completed_seg)
@@ -247,7 +247,8 @@ let fuzz_labels =
         )
         |> (closers => !List.is_empty(closers));
       switch (
-        has_unmatched_closer ? [] : EditingPrelude.misread_label_tiles(final)
+        has_unmatched_closer
+          ? [] : EditingPrelude.misread_label_tiles(~root=Exp, final)
       ) {
       | [] => true
       | tiles =>

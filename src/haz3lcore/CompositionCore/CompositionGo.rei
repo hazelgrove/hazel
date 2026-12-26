@@ -67,8 +67,8 @@ module Local: {
     let reserved_binder_garbage: (string, Piece.segment) => option(string);
     let introduce:
       (
-        ~root: Language.Sort.t=?,
-        ~splice_root: Language.Sort.t=?,
+        ~root: Language.Sort.t,
+        ~splice_root: Language.Sort.t,
         ~fast: bool=?,
         ~keep_edge_ws: bool=?,
         Zipper.t,
@@ -78,7 +78,7 @@ module Local: {
     let introduce_slow:
       (
         ~root: Language.Sort.t,
-        ~splice_root: Language.Sort.t=?,
+        ~splice_root: Language.Sort.t,
         Zipper.t,
         string
       ) =>
@@ -88,7 +88,7 @@ module Local: {
       Core._result(Zipper.t, Action.Failure.t);
     let overwrite_term:
       (
-        ~root: Language.Sort.t=?,
+        ~root: Language.Sort.t,
         Zipper.t,
         Language.Id.t,
         string,
@@ -99,7 +99,7 @@ module Local: {
     let split_members: string => list(string);
     let insert_member:
       (
-        ~root: Language.Sort.t=?,
+        ~root: Language.Sort.t,
         ~fast: bool=?,
         Zipper.t,
         Language.Id.t,
@@ -143,9 +143,10 @@ module Local: {
 };
 module Public: {
   let mk_statics_with:
-    (~root: Language.Sort.t=?, Language.CoreSettings.t, Zipper.t) =>
+    (~root: Language.Sort.t, Language.CoreSettings.t, Zipper.t) =>
     Language.Statics.Map.t;
-  let mk_statics: Zipper.t => Language.StaticsBase.Map.t;
+  let mk_statics:
+    (~root: Language.Sort.t, Zipper.t) => Language.StaticsBase.Map.t;
   let go:
     (~syntax: CachedSyntax.t, ~z: Zipper.t, ~a: Action.Structural.t) =>
     Core.result(Zipper.t, Action.Failure.t);

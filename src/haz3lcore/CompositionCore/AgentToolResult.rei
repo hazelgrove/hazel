@@ -16,5 +16,5 @@ type tool_result = {
   content_is_payload: bool,
 };
 let mk_skipped: Util.OpenRouter.Reply.Model.tool_call => tool_result;
-let segment_of_text: (~root: Language.Sort.t=?, string) => Segment.t;
+let segment_of_text: (~root: Language.Sort.t, string) => Segment.t;
 let segment_of_diff_text: string => Segment.t;

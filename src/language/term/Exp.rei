@@ -76,6 +76,7 @@ let cls_of_term: Grammar.exp_term('a) => cls;
 let info_ids: t => list(Id.t);
 let is_fun: t => bool;
 /* Whether the term is itself a module (not looking through parens). */
+let module_items: t => option(list(Mod.t));
 let is_module: t => bool;
 let ctr_name: t => option(Constructor.t);
 let is_deferral: t => bool;

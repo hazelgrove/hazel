@@ -23,7 +23,7 @@ let act = (z, a) =>
   | Ok(z) => z
   | Error(e) => fail(Action.Failure.show(e))
   };
-let observe = (term, own) => {
+let observe = (~errors, term, own) => {
   let probes = {
     all: false,
     own,
@@ -52,21 +52,53 @@ let observe = (term, own) => {
   let tests =
     TestMap.to_list(state.tests)
     |> List.map(~f=((_, rs)) => TestStatus.show(TestMap.joint_status(rs)));
-  (ErrorPrint.all(map), tests, values);
+  (errors(map), tests, values);
 };
 let run = z => {
   let term = MakeTerm.from_zip_for_sem(z, ~root).term;
-  observe(term, ScratchProgram.result_probes(~root, term));
+  observe(
+    ~errors=ErrorPrint.all,
+    term,
+    ScratchProgram.result_probes(~root, term),
+  );
 };
 [@deriving sexp]
-type observations = (list(string), list(string), list(list(string)));
-let snapshot = ((errors, tests, values)) =>
+type observations = (
+  list((int, int, string)),
+  list(string),
+  list((string, list(string))),
+);
+let snapshot = (z, term, own) => {
+  let measured =
+    Measured.of_segment(
+      Zipper.unselect_and_zip(z),
+      Id.Map.empty,
+      Id.Map.empty,
+    );
+  let errors =
+    ErrorPrint.all_with((info, message) => {
+      /* A GUI projects a complete expression onto one piece. In that
+         case the nearest visible ancestor locates the diagnostic. */
+      let pos =
+        List.find_map(
+          [Info.id_of(info), ...Info.all_ancestors_of(info)], ~f=id =>
+          Measured.find_opt_by_id(id, measured)
+        )
+        |> Option.value_exn;
+      (pos.origin.row + 1, pos.origin.col + 1, message);
+    });
+  let (messages, tests, values) = observe(~errors, term, own);
+  let ctx = Builtins.ctx_init(Some(Int));
   sexp_of_observations((
-    List.sort(errors, ~compare=String.compare),
+    List.sort(messages, ~compare=Poly.compare),
     tests,
-    List.map(values, ~f=snd),
+    List.map(values, ~f=((ty, vs)) =>
+      (ErrorPrint.Print.typ(~ctx, ty), vs)
+    ),
   ))
-  |> Sexplib.Sexp.to_string_hum;
+  |> Sexplib.Sexp.to_string_hum
+  |> Util.StringUtil.trim_trailing_whitespace;
+};
 let reference = () => {
   let dir =
     List.find_exn(
@@ -97,7 +129,13 @@ let reference = () => {
        );
        let expected =
          In_channel.read_all(Filename.concat(golden, name ++ ".sexp"));
-       check(string, name, expected, snapshot(run(z)) ++ "\n");
+       let term = MakeTerm.from_zip_for_sem(z, ~root).term;
+       check(
+         string,
+         name,
+         expected,
+         snapshot(z, term, ScratchProgram.result_probes(~root, term)) ++ "\n",
+       );
      });
 };
 let programs = {
@@ -197,6 +235,16 @@ let tests = (
     QCheck.make(~print=fst, programs),
     agrees,
   )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=50,
+      "Typing and loading a slide give the same term",
+      QCheck.make(~print=fst, programs),
+      ((text, _)) => {
+        let term = z => MakeTerm.from_zip_for_sem(z, ~root).term;
+        Exp.fast_equal(term(typed(text)), term(load(text)));
+      },
+    )
   @ QuickAndSlow.law(
       ~quick=1,
       ~count=50,
