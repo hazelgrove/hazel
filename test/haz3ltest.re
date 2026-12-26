@@ -236,7 +236,9 @@ let suites =
     @ Test_ShortcutAction.tests
     @ Test_Color.tests
     @ [Test_ExplainThis.tests, Test_RefractorShift.tests]
-    @ [Test_SubEditor.tests],
+    @ [Test_SubEditor.tests]
+    @ Test_SpliceSessions.tests
+    @ [Test_SpliceSessions.hunt_tests],
   )
   |> List.map(~f=((title, cases)) => (title, List.map(cases, ~f=note_run)));
 
