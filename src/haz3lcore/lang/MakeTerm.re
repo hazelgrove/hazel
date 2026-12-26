@@ -2240,6 +2240,21 @@ and sig_term: unsorted => TermBase.Sig.term = {
     | Some(op) =>
       set_lexeme(op);
       Sig.hole(joined_by_op(kids));
+    /* A gap can join a stranded expression to an explicit `?`, now
+       molded as a signature item. Keep the operands of that one broken
+       expression together. A declaration or a semicolon still splits it. */
+    | None
+        when
+          List.exists(kids, ~f=is_exp_kid)
+          && List.for_all(
+               root_heads(tm),
+               ~f=
+                 fun
+                 | F(Tok(" ")) => true
+                 | _ => false,
+             ) =>
+      let operands = joined_by_op(kids);
+      Sig.hole(List.for_all(operands, ~f=is_exp_kid) ? operands : kids);
     | None => Sig.hole(kids)
     };
   };
