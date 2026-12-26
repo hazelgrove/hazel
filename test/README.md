@@ -234,7 +234,8 @@ changes separately (e.g. `hazel bench-eval` before and after).
 
 The budgets and the scaling check (`bench/scaling/`) are the performance tests:
 they count work, block merges, and run with `make test-perf`, not with the quick
-or the full suite. [docs/performance.md](../docs/performance.md) has the table of
+or the full suite. So does the check that evaluating again after an edit gives
+no stale result, on every program in `hazel-programs`. [docs/performance.md](../docs/performance.md) has the table of
 what each kind of performance test is for, how long it takes, how to run it and
 how to accept a deliberate change, including the advisory **Performance report**.
 

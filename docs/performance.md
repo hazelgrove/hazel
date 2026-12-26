@@ -5,6 +5,9 @@ count work: the same build gives the same answer on every run, so they can block
 a merge without false alarms. Timings do not have that property, so they stay in
 the **performance report**, which only advises.
 
+One more check runs with the performance tests, as it is the report's own
+comparison: that the evaluator's cache gives no [stale results](#stale-results).
+
 | | Budgets | Scaling check | Performance report |
 |---|---|---|---|
 | Where | `test/evaluator/Test_PerfBudgets.re` | `bench/scaling/` | `bench/`, `.github/workflows/perf-report.yml` |
@@ -34,6 +37,34 @@ up say what each is and point here; the thresholds are constants in the code,
 named below rather than quoted, so that this page cannot drift from them. Most
 live at the top of `bench/perf_report.py`, and the report itself prints the
 values it used.
+
+## Stale results
+
+Evaluating a program again after an edit, with the cache of the run before it,
+must give what an evaluation from scratch gives: the same final result, and the
+same result of every test. `perf_incr.bc.js --compare hazel-programs` checks
+that for every program there and for two generated edits, once each and without
+timing or counting, and fails if one differs. It runs with `make test-perf`, so
+in the required `Fast checks`, and only on the pull request's own state: a fault
+that its base has does not stop a pull request that repairs it.
+
+It is the comparison that the performance report makes before it times a
+program ([below](#the-performance-report)), in the same function. A program that
+ends unfinished (`indet`) or with a failing test (`failed-test`) is compared and
+passes. One that crashes, does not parse or goes over the step limit fails, as
+nothing was compared.
+
+A failure names the program, the edit and what differs, for example `test 8, run
+1 is Fail from scratch, Pass with the cache`. The cache then replayed an entry
+that the edit should have invalidated: look at what `EvalInfo` records for the
+expressions around the edited literal, and at `IncrEval`. To run it alone:
+
+```sh
+dune build ./bench/perf_incr.bc.js
+node --stack-size=8192 _build/default/bench/perf_incr.bc.js --compare FILE_OR_DIR...
+```
+
+The incremental laws in `test/evaluator/` check the same on generated programs.
 
 ## The performance report
 
@@ -165,7 +196,9 @@ After both timers stop, the harness compares the final expressions with
 as equal) and checks the results of every test instance. A final result
 counts as finished when it is a value in substitution mode, the form the
 evaluator returns it in.
-Disagreement produces a `mismatch` status naming the differing result.
+Disagreement produces a `mismatch` status naming the differing result. On
+the head that is a wrong result, not a measurement: the report opens the
+section with it, and it fails a required check ([Stale results](#stale-results)).
 Indeterminate results (including dynamic error holes) or unfinished tests
 produce `indet`. Matching failed assertions produce `failed-test`. These
 programs are excluded from the timing comparison. Separate untimed
@@ -188,7 +221,8 @@ summary adds the full table and the programs that crossed into or out of
 being slower.
 
 *Significant:* a program's incremental step count moves by the work
-counts' rule; a program measured on the base is not on the head; the head's
+counts' rule; the head gives a wrong result with the cache, also if the base
+does; a program measured on the base is not on the head; the head's
 harness crashes or hangs where the base's ran; or, with at least
 `TIME_MIN_ROUNDS` rounds a side (not the default), the median time ratio
 moves by more than `TIME_PCT` percent with the two sides' ranges of round

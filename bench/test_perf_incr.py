@@ -96,7 +96,49 @@ class PerfIncr(unittest.TestCase):
             self.assertEqual(results[name]["status"], status, name)
             self.assertNotIn("incr_ms", results[name])
 
+    def compare(self, *args, **programs):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, source in programs.items():
+                (Path(tmp) / f"{name}.hz").write_text(source)
+            return subprocess.run(COMMAND + ["--compare", *args, "."], cwd=tmp,
+                                  capture_output=True, text=True)
+
+    def test_compare_passes_whatever_a_program_ends_as(self):
+        run = self.compare(ok="let x = 2 in x + 41", failed="test 2 + 2 == 4 end",
+                           indet="test 2 + 2 == ? end", none="true", zero="0")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        # All but the one without a literal, and the two generated ones
+        self.assertIn("6 programs give the same", run.stdout)
+
+    def test_compare_fails_for_what_it_could_not_compare(self):
+        run = self.compare("--step-limit", "1", sums="1 + 2 + 3 + 4")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("sums.hz: not compared: over-limit", run.stdout)
+
+    def test_says_what_differs(self):
+        for a, b, said in (
+            ("(1, 2)", "(1, 3)", "final result: `(1, 2)` from scratch, `(1, 3)` with the cache"),
+            ("test 1 == 1 end; 0", "test 1 == 2 end; 0",
+             "test results: test 1, run 1 is Pass from scratch, Fail with the cache"),
+            ("let f = fun x -> test x > 0 end in f(1); f(2); 3",
+             "let f = fun x -> test x > 0 end in f(1); f(0); 3",
+             "test results: test 1, run 2 is Pass from scratch, Fail with the cache"),
+            ("let f = fun x -> test x > 0 end in f(1); f(2); 3",
+             "let f = fun x -> test x > 0 end in f(1); 2; 3",
+             "test results: test 1, runs: 2 from scratch, 1 with the cache"),
+            ("test true end; 3", "3",
+             "test results: tests that ran: 1 from scratch, 0 with the cache"),
+            # Far into a long text, and between characters of several bytes
+            (f'"{"é" * 300}a{"é" * 300}"', f'"{"é" * 300}b{"é" * 300}"', "éa"),
+        ):
+            with self.subTest(a=a, b=b):
+                self.assertIn(said, self.verdict(a, b)[0])
+
     def same_result(self, a, b):
+        return self.verdict(a, b)[1]
+
+    def verdict(self, a, b):
+        """What --same-result printed, and whether it found them the same."""
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "a.hz").write_text(a)
             (Path(tmp) / "b.hz").write_text(b)
@@ -109,7 +151,7 @@ class PerfIncr(unittest.TestCase):
         self.assertTrue(lines, (run.stdout, run.stderr))
         self.assertIn(lines[-1], verdict, (run.stdout, run.stderr))
         self.assertEqual(run.returncode, verdict[lines[-1]], run.stderr)
-        return lines[-1] == "same"
+        return run.stdout, lines[-1] == "same"
 
     def test_nan_agrees_only_with_nan(self):
         nan = "let n = 0.0 /. 0.0 in "

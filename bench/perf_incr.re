@@ -35,7 +35,7 @@
             [--step-limit N] FILE_OR_DIR...
    Directories are searched recursively for .hz and .hzt files.
    perf_incr.bc.js --same-result A B is for the smoke tests: it compares
-   two programs' final results as a repetition compares its two. */
+   two programs' results as a repetition compares its two. */
 
 open Haz3lcore;
 open Language;
@@ -675,26 +675,36 @@ let json_of_outcome = (path: string, outcome: outcome): Yojson.Safe.t => {
 let default_step_limit = 20_000_000;
 
 /* For the smoke tests (test_perf_incr.py): evaluate two programs from
-   scratch and say whether their final results agree as check_results
-   compares them: "same" on stdout and exit 0 if so, "different" and exit
-   1 if not. The output, not just the code, is the verdict: an uncaught
+   scratch and say whether their results agree as check_results compares
+   them: "same" on stdout and exit 0 if so, what differs, "different" and
+   exit 1 if not. The output, not just the code, is the verdict: an uncaught
    exception exits nonzero too. */
 let same_result_of_files = (a: string, b: string) => {
-  let result = path =>
+  let run = path =>
     switch (parse(path)) {
-    | Some((parsed, _)) =>
-      let ((exp, _), _, _) =
+    | Some((parsed, ids)) =>
+      let (results, _, _) =
         timed_evaluation(
           ~step_limit=default_step_limit,
           ~prev=IncrEval.empty,
           StandaloneProgram.prepare(parsed.term),
         );
-      exp;
+      (ids, results);
     | None => failwith("perf_incr: cannot parse " ++ path)
     };
-  let same = same_result(result(a), result(b));
-  print_endline(same ? "same" : "different");
-  exit(same ? 0 : 1);
+  let (ids, results) = run(a);
+  let (other_ids, other_results) = run(b);
+  switch (check_results(ids, other_ids, results, other_results)) {
+  | ()
+  /* They agree, on a program that the report does not time. */
+  | exception (Unmeasured(_)) =>
+    print_endline("same");
+    exit(0);
+  | exception (Differs({ what, detail })) =>
+    print_endline(what ++ ": " ++ detail);
+    print_endline("different");
+    exit(1);
+  };
 };
 
 /* --compare: exits with 1 if the two evaluations of a program differ, or could
@@ -714,7 +724,7 @@ let compare_programs = (~step_limit, programs) => {
         | Mismatch({ edit, difference: { what, detail } }) =>
           Some(
             Printf.sprintf(
-              "%s, after the edit %s: %s differ: %s",
+              "%s, after the edit %s, in the %s: %s",
               path,
               edit,
               what,
@@ -724,7 +734,9 @@ let compare_programs = (~step_limit, programs) => {
         | OverLimit
         | Unparsed
         | Failed(_) =>
-          Some(Printf.sprintf("%s: not compared: %s", path, status(outcome)))
+          Some(
+            Printf.sprintf("%s: not compared: %s", path, status(outcome)),
+          )
         | Compared
         | Measured(_)
         | NoLiteral
@@ -745,7 +757,7 @@ let compare_programs = (~step_limit, programs) => {
     exit(0);
   } else {
     Printf.printf(
-      "Incremental evaluation FAILED for %d of %d programs. Evaluated again after an edit, with the cache of the run before it, they do not give what an evaluation from scratch gives. See docs/performance.md, \"Stale results\".\n",
+      "Incremental evaluation FAILED for %d of %d programs. Evaluated again after an edit, with the cache of the run before it, they do not give what an evaluation from scratch gives, or could not be compared. See docs/performance.md, \"Stale results\".\n",
       List.length(problems),
       compared,
     );

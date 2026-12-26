@@ -259,6 +259,11 @@ INCR_COUNTS = ("statics", "prev_steps", "scratch_steps", "incr_steps",
 INCR_TIMES = ("scratch_ms", "incr_ms")
 
 
+# How perf_incr.re's status starts where evaluating with the cache and from
+# scratch give different results: a fault in the evaluator, not a measurement.
+STALE = "mismatch: "
+
+
 def incr_round_status(p, kept):
     """Validate a run against the first successful round, before pooling."""
     if p["status"] != "ok":
@@ -286,6 +291,11 @@ def add_incr_round(side, programs):
             "round_ratios": []})
         statuses = kept["round_statuses"]
         statuses.append(incr_round_status(p, kept))
+        if p["status"].startswith(STALE):
+            # A fault in one round is a fault. Older harnesses give no details.
+            kept.setdefault("stale", {
+                "program": name, "what": p["status"][len(STALE):],
+                "literal": p.get("literal"), "difference": p.get("difference")})
         if statuses[-1] == "ok" and "literal" not in kept:
             kept.update({k: p[k] for k in ("literal", *INCR_COUNTS)})
         if len(set(statuses)) == 1:
@@ -412,9 +422,14 @@ def compare_incr(base, head):
     # rounds, by more than TIME_PCT, with disjoint per-round ranges.
     ratio_significant = (rounds >= TIME_MIN_ROUNDS and ratio_pct is not None
                          and abs(ratio_pct) > TIME_PCT and disjoint)
+    stale = {key: [side["programs"][name]["stale"] for name in names
+                   if "stale" in side["programs"].get(name, {})]
+             for key, side in sides.items()}
     return {
-        "available": any(r["base"] for r in rows),
+        # A wrong result is something found, even if no program could be timed.
+        "available": any(r["base"] for r in rows) or bool(stale["head"]),
         "rounds": rounds,
+        "stale": stale,
         "programs": rows,
         "skipped": skipped,
         "round_statuses": round_statuses,
@@ -424,7 +439,9 @@ def compare_incr(base, head):
         "ratio_pct": ratio_pct,
         "ratio_disjoint": disjoint,
         "ratio_significant": ratio_significant,
-        "significant": ratio_significant or any(r["significant"] for r in rows),
+        # A wrong result on the head counts even if the base has it too.
+        "significant": (ratio_significant or bool(stale["head"])
+                        or any(r["significant"] for r in rows)),
     }
 
 
@@ -757,9 +774,37 @@ def fmt_rel(b, h):
     return "–" if not b or h is None else fmt_pct(100.0 * (h - b) / b)
 
 
+def render_stale(stale, lines):
+    """The programs whose results the cache changes, before any number."""
+    head, base = stale["head"], stale["base"]
+    if head:
+        known = {s["program"] for s in base}
+        lines.append(f"**❌ Wrong results on the head: after an edit, {n_programs(len(head))} "
+                     "give another result with the cache than from scratch.** "
+                     "`make test-perf`, a step of the required `Fast checks`, fails on this.")
+        lines.append("")
+        for s in head:
+            edit = f", after the edit {code(s['literal'])}" if s["literal"] else ""
+            detail = f": {code(s['difference'])}" if s["difference"] else ""
+            lines.append(f"- {code(s['program'])}{edit}, in the {md(s['what'])}{detail}"
+                         + (" (on the base too)" if s["program"] in known else ""))
+        lines.append("")
+    gone = [s for s in base if s["program"] not in {h["program"] for h in head}]
+    if gone:
+        lines.append("Wrong results with the cache on the base, and not on the head: "
+                     + ", ".join(code(s["program"]) for s in gone) + ".")
+        lines.append("")
+
+
+def n_programs(n):
+    return f"{n} program{'s' if n != 1 else ''}"
+
+
 def render_incr(incr, lines, full, harness):
     lines.append("### Incremental re-evaluation")
     lines.append("")
+    if "stale" in incr:
+        render_stale(incr["stale"], lines)
     if not incr["available"]:
         lines.append(unavailable(incr, harness))
         lines.append("")
@@ -981,7 +1026,9 @@ def summary(report):
             sig.append(f"{NAME[key]} ({n} benchmark{'s' if n != 1 else ''})")
         else:
             n = sum(1 for r in m["programs"] if r["significant"])
-            parts = ([f"{n} program{'s' if n != 1 else ''}"] if n else []) + (
+            wrong = len(m.get("stale", {}).get("head", []))
+            parts = ([f"❌ wrong results in {n_programs(wrong)}"] if wrong else []) + (
+                [n_programs(n)] if n else []) + (
                 ["the median time ratio"] if m.get("ratio_significant") else [])
             sig.append(f"{NAME[key]} ({', '.join(parts)})")
     return sig

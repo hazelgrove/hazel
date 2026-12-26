@@ -567,6 +567,44 @@ class CompareIncr(unittest.TestCase):
                 pr.render_incr(i, lines, False, {"key": "incr", "used": "head"})
                 self.assertIn("mismatch: test results", "\n".join(lines))
 
+    def stale(self, name="a.hz", **details):
+        return dict({"program": name, "status": "mismatch: test results",
+                     "literal": "1 -> 2",
+                     "difference": "test 8, run 1 is Fail from scratch, "
+                                   "Pass with the cache: `x`"}, **details)
+
+    def test_wrong_result_on_the_head_leads_the_report(self):
+        good = incr_program("a.hz", [10.0], [5.0])
+        # The base's having it too does not make it quiet.
+        for base, too in ((good, False), (self.stale(), True)):
+            with self.subTest(base=base["status"]):
+                other = incr_program("b.hz", [10.0], [5.0])
+                i = pr.compare_incr(incr_side([base, other]),
+                                    incr_side([self.stale(), other]))
+                self.assertTrue(i["significant"])
+                rep = report(incr=i)
+                self.assertEqual(pr.verdict(rep), "true")
+                self.assertIn("❌ wrong results in 1 program", opening(rep))
+                text = pr.render(rep, full=False)
+                self.assertIn("**❌ Wrong results on the head: after an edit, 1 program ", text)
+                self.assertIn("- `a.hz`, after the edit `1 -> 2`, in the test results: "
+                              "`` test 8, run 1 is Fail from scratch", text)
+                self.assertEqual("(on the base too)" in text, too)
+
+    def test_wrong_result_only_on_the_base(self):
+        good = incr_program("a.hz", [10.0], [5.0])
+        i = pr.compare_incr(incr_side([self.stale()]), incr_side([good]))
+        self.assertFalse(i["significant"])
+        text = pr.render(report(incr=i))
+        self.assertNotIn("❌", text)
+        self.assertIn("on the base, and not on the head: `a.hz`.", text)
+
+    def test_wrong_result_from_a_harness_without_details(self):
+        p = {"program": "a.hz", "status": "mismatch: final result"}
+        i = pr.compare_incr(incr_side([p]), incr_side([p]))
+        self.assertIn("- `a.hz`, in the final result (on the base too)",
+                      pr.render(report(incr=i)))
+
     def test_inconsistent_counts_or_edit_never_pooled(self):
         p = incr_program("a.hz", [10.0], [5.0])
         base = incr_side([p], [p])
