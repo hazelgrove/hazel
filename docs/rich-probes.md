@@ -28,12 +28,9 @@ inline display or a cell. It returns the segment to draw and its width in
 Unicode columns. Use the same utility for measuring and drawing so the
 implicit quantifier setting agrees.
 
-`src/haz3lcore/pretty/Abbreviate.re` chooses which parts to keep. It asks
-the inline printer to render candidates in context. For example, replacing
-an argument with a hole can also change the space before it. This is why
-adding child widths cannot tell you whether the result fits. For a table,
-`TableCore.column_widths` takes the maximum of the measured widths in each
-column and skips further measurements once a column reaches its limit.
+`src/haz3lcore/pretty/Abbreviate.re` chooses which parts to keep, and asks the
+inline printer how wide each choice is. Don't add up the widths of the parts:
+the blanks and parentheses around one depend on what is next to it.
 
 ## The `RichProbe` module signature
 
