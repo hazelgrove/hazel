@@ -428,34 +428,41 @@ let laws =
         };
       },
     ),
-    QuickAndSlow.law(
-      ~quick=1,
-      ~count=200,
-      "The stepper and the evaluator agree on programs with pattern holes",
-      arb_program,
-      src
-      /* The stepper has no builtins, and fills in the variables that a
-         derivation term quotes at another time than the evaluator. */
-      =>
-        if (List.exists(["map(", "$"], ~f=substring =>
-              String.is_substring(src, ~substring)
-            )) {
-          QCheck.assume_fail();
-        } else {
-          check_evaluator_stepper_consistent(
-            ~step_limit=1000,
-            ~testable=
-              testable(
-                Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
-                Equality.ignoring_ascriptions.exp,
-              ),
-            ~msg=src,
-            ~require_comparison=false,
-            Test_Evaluator_IncrTypes.parse(src),
-          );
-          true;
-        }
+    /* Only in a full run: the quick one compares the two on `programs`. */
+    [
+      QCheck_alcotest.to_alcotest(
+        ~speed_level=`Slow,
+        QCheck.Test.make(
+          ~name=
+            "The stepper and the evaluator agree on programs with pattern holes",
+          ~count=200,
+          ~max_gen=2000,
+          arb_program,
+          src
+          /* The stepper has no builtins, and fills in the variables that a
+             derivation term quotes at another time than the evaluator. */
+          =>
+            if (List.exists(["map(", "$"], ~f=substring =>
+                  String.is_substring(src, ~substring)
+                )) {
+              QCheck.assume_fail();
+            } else {
+              check_evaluator_stepper_consistent(
+                ~step_limit=1000,
+                ~testable=
+                  testable(
+                    Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
+                    Equality.ignoring_ascriptions.exp,
+                  ),
+                ~msg=src,
+                ~require_comparison=false,
+                Test_Evaluator_IncrTypes.parse(src),
+              );
+              true;
+            }
+          ),
       ),
+    ],
   ]);
 
 let tests = (
