@@ -287,7 +287,8 @@ let rec walk =
         (
           ~member: string,
           ~step:
-             (string, Exp.t) => option(result((Exp.t, list(splice_effect)), string)),
+             (string, Exp.t) =>
+             option(result((Exp.t, list(splice_effect)), string)),
           cmd: Exp.t,
         )
         : result((Exp.t, list(splice_effect)), string) => {
@@ -360,10 +361,13 @@ let update_step =
             }
           | None => Ok(None)
           };
-        Result.map(code, ~f=code => {
-          let id = Id.to_string(Id.mk());
-          (splice_ref(id, F.Exp.empty_hole()), [NewSplice(id, code)]);
-        });
+        Result.map(
+          code,
+          ~f=code => {
+            let id = Id.to_string(Id.mk());
+            (splice_ref(id, F.Exp.empty_hole()), [NewSplice(id, code)]);
+          },
+        );
       },
     )
   | "SetSplice" =>
@@ -411,7 +415,8 @@ let run =
   Result.bind(evaluate(call), ~f=walk(~member, ~step));
 };
 
-let init_effects = (value: Exp.t): result((Exp.t, list(splice_effect)), string) =>
+let init_effects =
+    (value: Exp.t): result((Exp.t, list(splice_effect)), string) =>
   run(~member="init", ~step=update_step, value, []);
 
 let update_effects =
