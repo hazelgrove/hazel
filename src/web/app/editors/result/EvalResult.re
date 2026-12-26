@@ -100,6 +100,22 @@ module Model = {
     | None => Dynamics.Map.mk(Sample.Map.empty)
     };
 
+  /* What a cell shows of its result. The view draws this and the cursor
+     inspector asks it, so the inspector says nothing of what is not on screen. */
+  type shown =
+    | Nothing /* evaluation is off: nor a stepper or theorems */
+    | Message(ProgramResult.error) /* in place of the result editor */
+    | Editor(option(ProgramResult.pending_phase)); /* [Some] while running */
+
+  let shown =
+      (~dynamics: bool, result: ProgramResult.t(ProgramResult.inner)): shown =>
+    switch (result) {
+    | _ when !dynamics => Nothing
+    | ResultFail(err) => Message(err)
+    | ResultPending(phase) => Editor(Some(phase))
+    | ResultOk(_) => Editor(None)
+    };
+
   let eval_is_pending = (model: t): bool =>
     switch (Calc.get_value(model.result)) {
     | ProgramResult.ResultPending(_) => true
@@ -509,35 +525,51 @@ module Selection = {
     | Theorems(Theorems.Focus.t);
 
   let get_cursor_info =
-      (~inject, ~selection: t, mr: Model.t): cursor(Update.t) =>
-    switch (selection, mr.display) {
-    | (Evaluation(selection), Evaluation(Calculated(Some((_, editor))))) =>
-      let+ ci =
-        CodeSelectable.Selection.get_cursor_info(
-          ~inject=x => inject(Update.EvalEditorAction(x)),
-          ~selection,
-          editor,
-        );
-      Update.EvalEditorAction(ci);
-    | (Stepper(focus), Stepper(s)) =>
-      let+ ci =
-        StepperView.Focus.get_cursor_info(
-          ~inject=x => inject(Update.StepperAction(x)),
-          ~focus,
-          s,
-        );
-      Update.StepperAction(ci);
-    | (Evaluation(_), _) => Cursor.empty
-    | (Stepper(_), _) => Cursor.empty
-    | (Theorems(focus), _) =>
-      let+ ci =
-        Theorems.Focus.get_cursor_info(
-          ~inject=x => inject(Update.TheoremsAction(x)),
-          ~focus,
-          mr.theorems,
-        );
-      Update.TheoremsAction(ci);
+      (~inject, ~selection: t, mr: Model.t): cursor(Update.t) => {
+    let of_selection = () =>
+      switch (selection, mr.display) {
+      | (Evaluation(selection), Evaluation(Calculated(Some((_, editor))))) =>
+        let+ ci =
+          CodeSelectable.Selection.get_cursor_info(
+            ~inject=x => inject(Update.EvalEditorAction(x)),
+            ~selection,
+            editor,
+          );
+        Update.EvalEditorAction(ci);
+      | (Stepper(focus), Stepper(s)) =>
+        let+ ci =
+          StepperView.Focus.get_cursor_info(
+            ~inject=x => inject(Update.StepperAction(x)),
+            ~focus,
+            s,
+          );
+        Update.StepperAction(ci);
+      | (Evaluation(_), _) => Cursor.empty
+      | (Stepper(_), _) => Cursor.empty
+      | (Theorems(focus), _) =>
+        let+ ci =
+          Theorems.Focus.get_cursor_info(
+            ~inject=x => inject(Update.TheoremsAction(x)),
+            ~focus,
+            mr.theorems,
+          );
+        Update.TheoremsAction(ci);
+      };
+    let dynamics =
+      switch (Calc.get_saved_opt(mr.cached_settings)) {
+      | Some(settings) => settings.dynamics
+      | None => true
+      };
+    switch (
+      Model.shown(~dynamics, Calc.get_value(mr.result)),
+      selection,
+      mr.display,
+    ) {
+    | (Nothing, _, _)
+    | (Message(_), Evaluation(_), Evaluation(_)) => Cursor.empty
+    | (Message(_) | Editor(_), _, _) => of_selection()
     };
+  };
 };
 
 module View = {
@@ -581,24 +613,27 @@ module View = {
         Option.to_list(code_view()),
       ),
     ];
-    switch (result) {
-    | ResultFail(err) => [
+    /* [footer] has already ruled out evaluation being off. */
+    switch (Model.shown(~dynamics=true, result)) {
+    | Nothing => []
+    | Message(err) => [
         div(
           ~attrs=[Attr.classes(["error-msg"])],
           [text(error_msg(err))],
         ),
       ]
-    | ResultPending(AwaitingWorkerAck) =>
+    | Editor(Some(AwaitingWorkerAck)) =>
       status_and_result(
         ~status="pending",
         ~status_classes=["pending", "pending-ack"],
       )
-    | ResultPending(Evaluating) =>
+    | Editor(Some(Evaluating)) =>
       status_and_result(
         ~status="pending",
         ~status_classes=["pending", "pending-evaluating"],
       )
-    | ResultOk(_) => status_and_result(~status="ok", ~status_classes=["ok"])
+    | Editor(None) =>
+      status_and_result(~status="ok", ~status_classes=["ok"])
     };
   };
 
@@ -629,6 +664,8 @@ module View = {
                   focus: selected ? Some() : None,
                 }),
               ~globals,
+              /* a result, not a program cell */
+              ~lines=false,
               ~dynamics=editor.dynamics,
               editor,
             ),
@@ -661,7 +698,14 @@ module View = {
         model: Model.t,
       ) =>
     switch (model.display) {
-    | _ when !globals.settings.core.dynamics => []
+    | _
+        when
+          Model.shown(
+            ~dynamics=globals.settings.core.dynamics,
+            Calc.get_value(model.result),
+          )
+          == Nothing =>
+      []
     | Evaluation(editor) => [
         live_eval(
           ~globals,
