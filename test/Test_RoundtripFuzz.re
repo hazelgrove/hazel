@@ -1273,8 +1273,7 @@ let stray_operators =
           ~f=((before, after)) => {
             let text = before ++ op ++ after;
             let seg = Option.value_exn(Parser.to_segment(text, ~root=Exp));
-            let printed =
-              Test_ExpToSegment.exp_to_segment(MakeTerm.go(seg).term);
+            let printed = ReadBack.exp_to_segment(MakeTerm.go(seg).term);
             let nibs = seg =>
               Option.map(find(op, seg), ~f=t => Tile.mold(t).nibs);
             Alcotest.(check(bool))(

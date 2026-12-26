@@ -212,10 +212,12 @@ let render_exp_as_text = (exp: Language.Exp.t): string =>
   |> Printer.of_segment(~holes="?", _);
 
 let arb_exp_roundtrip =
-  QCheck.Test.make(
-    ~name="TextRoundtrip: parser-canonical exp text round-trips",
+  QuickAndSlow.law(
+    ~quick=5,
     ~count=50,
-    QCheck_Util.arb_exp(~minimal_idents=true, 5),
+    ~slow_cases=QCheck_Util.arb_exp_full(),
+    "TextRoundtrip: parser-canonical exp text round-trips",
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
     exp => {
       let text = render_exp_as_text(exp);
       MarkerParse.of_text(~root=Exp, text)
@@ -743,8 +745,5 @@ let tests = [
   ("TextRoundtrip.EditedGroutFastSlow", fast_slow_cases),
   ("TextRoundtrip.DocSlides", doc_slide_cases),
   ("TextRoundtrip.TutorialLessons", tutorial_lesson_cases),
-  (
-    "TextRoundtrip.Property",
-    [QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_exp_roundtrip)],
-  ),
+  ("TextRoundtrip.Property", arb_exp_roundtrip),
 ];
