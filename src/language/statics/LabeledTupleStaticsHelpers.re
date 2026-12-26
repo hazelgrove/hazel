@@ -243,8 +243,8 @@ let sole_value_type = (ctx: Ctx.t, ana: Typ.t): option(Typ.t) =>
   | Sig(_) => is_no_tuple(ctx, ana) ? Some(ana) : None
   };
 
-/* Bound on the recursive types a value is lifted into at one place, one in the
-   other */
+/* How often one recursive type is unrolled on the way through the labels around
+   a value, before they are taken to have no end */
 let max_unrollings = 16;
 
 /* The field of a tuple type with one labeled field, and its label and type.
@@ -261,20 +261,25 @@ let sole_labeled_field = {
     | MayBeTuple
     | NoTuple => None
     };
-  /* Whether the labels around a value of [ty] end. The arguments of a recursive
-     type may grow, so that none comes again: it is unrolled so many times. */
-  let rec ends = (~unrollings, ctx, ty) =>
+  /* Whether the labels around a value of [ty] end. Other recursive types within
+     one another do, however many, as there are only so many in a type. Without
+     end, one of them comes again and again, perhaps at other arguments, which
+     may grow, so that only the type without them is the same. [unrolled] are
+     these, one for each time. */
+  let rec ends = (~unrolled, ctx, ty) =>
     switch (field(ctx, ty)) {
     | None => true
     | Some((_, _, inner)) =>
-      let unrollings =
-        Option.is_some(Typ.recursive_head(Typ.weak_head_normalize(ctx, ty)))
-          ? unrollings + 1 : unrollings;
-      unrollings < max_unrollings && ends(~unrollings, ctx, inner);
+      switch (Typ.recursive_head(Typ.weak_head_normalize(ctx, ty))) {
+      | None => ends(~unrolled, ctx, inner)
+      | Some(head) =>
+        List.count(unrolled, ~f=Typ.fast_equal(head)) < max_unrollings
+        && ends(~unrolled=[head, ...unrolled], ctx, inner)
+      }
     };
   (ctx: Ctx.t, ana: Typ.t) => (
     switch (field(ctx, ana)) {
-    | Some((_, _, inner)) as found when ends(~unrollings=0, ctx, inner) => found
+    | Some((_, _, inner)) as found when ends(~unrolled=[], ctx, inner) => found
     | Some(_)
     | None => None
     }:
