@@ -60,7 +60,7 @@ module Incr: {
   /* Work counters and forced fallback for tests. */
   let full_analyzed: ref(int);
   let fell_back: ref(int);
-  let refuse_items: ref(bool);
+  let refuse_join: ref(option(Language.Sort.t));
   let skels_kept: ref(int);
   let go_incr:
     (

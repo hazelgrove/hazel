@@ -237,26 +237,37 @@ let item_programs = (~root): array(string) => {
   |];
 };
 
-/* Close a module from the middle of a member, then type on that line.
-   Keep at least one sibling to each side so the closer crosses a cut. */
-let stray_closer = (before, after, digit) => {
-  let member = i => "  let v" ++ string_of_int(i) ++ " = 1";
+/* A closer can take earlier members into its operand. Keep at least
+   one before it. With none after, the closer can be the body's root. */
+let stray_closer = (~root, ~closer, (before, after, digit, nested)) => {
+  let member = i => {
+    let value =
+      nested ? "fun x -> (x + " ++ string_of_int(i) ++ ", [1, 2, x])" : "1";
+    "  let v" ++ string_of_int(i) ++ " = " ++ value;
+  };
   let body =
-    List.init(before + after + 3, ~f=member) |> String.concat(~sep=";\n");
+    List.init(before + after + 2, ~f=member) |> String.concat(~sep=";\n");
+  let (source, first) =
+    Sort.equal(root, Sort.Mod)
+      ? (body, 0) : ("module M = {\n" ++ body ++ "\n} in 3", 1);
   let move =
     Action.Move(
       Point(
         {
-          row: before + 2,
+          row: first + before + 1,
           col: String.length(member(before + 1)),
         },
         None,
       ),
     );
   (
-    "module M = {\n" ++ body ++ "\n} in 3",
+    source,
     move,
-    [Action.Insert("}"), Insert(string_of_int(digit + 1)), Insert("2")],
+    [
+      Action.Insert(closer),
+      Insert(string_of_int(digit + 1)),
+      Insert("2"),
+    ],
   );
 };
 

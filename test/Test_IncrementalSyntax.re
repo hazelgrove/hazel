@@ -164,14 +164,86 @@ let forced_fallback = (~root, ()) => {
     check(bool, "fell back", true, MakeTerm.Incr.fell_back^ > before);
     records_agree("fallback", whole(~root, ~masks?, seg), parsed);
   };
-  MakeTerm.Incr.refuse_items := true;
+  MakeTerm.Incr.refuse_join := Some(root);
   Stdlib.Fun.protect(
-    ~finally=() => MakeTerm.Incr.refuse_items := false,
+    ~finally=() => MakeTerm.Incr.refuse_join := None,
     () => {
       check_fallback(seg);
       check_fallback(~masks, completed);
     },
   );
+};
+
+/* The pieces of [b)] do not change when the preceding member goes.
+   The closer now reads b itself, not the sequence of members. */
+let first_member = () => {
+  let root = Sort.Mod;
+  let both =
+    CorpusUtil.typed_zipper(~root, "let a = 1; let b = 2)")
+    |> Zipper.unselect_and_zip;
+  let members = ItemSpans.keyed(ItemSpans.top(~root, both));
+  check(int, "two members", 2, List.length(members));
+  let last = snd(List.last_exn(members));
+  let count = MakeTerm.Incr.fell_back^;
+  ignore(
+    List.fold(
+      [both, last, both],
+      ~init=None,
+      ~f=(previous, seg) => {
+        let (parsed, next) = MakeTerm.Incr.go_incr(~root, ~previous?, seg);
+        records_agree(
+          "moving into or out of first place",
+          whole(~root, seg),
+          parsed,
+        );
+        next;
+      },
+    ),
+  );
+  check(int, "always joined", count, MakeTerm.Incr.fell_back^);
+};
+
+/* A bad join must not charge the next key for a second read of every
+   definition. Exercise the transition both into and out of fallback. */
+let keep_members = () => {
+  let run = (root, source) => {
+    let initial = CorpusUtil.seg_of(~root, source);
+    let step = (previous, needle, repl, seg, refuse) => {
+      let (seg, found) =
+        CorpusUtil.edit_token(~keep_id=true, ~needle, ~repl, seg);
+      check(bool, "changed the middle member", true, found);
+      let before = MakeTerm.Incr.full_analyzed^;
+      let count = MakeTerm.Incr.fell_back^;
+      MakeTerm.Incr.refuse_join := refuse ? Some(Mod) : None;
+      let (parsed, next) =
+        Stdlib.Fun.protect(
+          ~finally=() => MakeTerm.Incr.refuse_join := None,
+          () => MakeTerm.Incr.go_incr(~root, ~previous?, seg),
+        );
+      check(
+        int,
+        "refused joins",
+        refuse ? 1 : 0,
+        MakeTerm.Incr.fell_back^ - count,
+      );
+      check(
+        int,
+        "read one member and any enclosing shell",
+        Sort.equal(root, Mod) ? 1 : 2,
+        MakeTerm.Incr.full_analyzed^ - before,
+      );
+      records_agree("members", whole(~root, seg), parsed);
+      (next, seg);
+    };
+    let (_, previous) = MakeTerm.Incr.go_incr(~root, initial);
+    let (previous, seg) = step(previous, "22", "220", initial, true);
+    let (previous, seg) = step(previous, "220", "221", seg, true);
+    let (previous, seg) = step(previous, "221", "222", seg, false);
+    ignore(step(previous, "222", "223", seg, false));
+  };
+  let body = "let a = 11; let b = 22; let c = 33";
+  run(Mod, body);
+  run(Exp, "module M = { " ++ body ++ " } in M.b");
 };
 
 /* A member separator is a binary node. The order used to send actions
@@ -522,6 +594,8 @@ let chunk_lifetime = () => {
 let tests = (
   "IncrementalSyntax",
   [
+    test_case("keep the members of a failed join", `Quick, keep_members),
+    test_case("a member becomes first", `Quick, first_member),
     test_case("a wrapped equals inside a let", `Quick, wrapped_middle),
     test_case("an unchanged last line", `Quick, last_row),
     test_case("the zipper for the semantic source", `Quick, source),
