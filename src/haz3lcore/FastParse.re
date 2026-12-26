@@ -552,51 +552,72 @@ let parsed_of_text =
   let attempt = attempt(~collect_refractors);
   let fail = (): result(parsed, string) =>
     Error(Option.value(bail_note^, ~default="no note"));
-  if (root == Sort.Mod) {
-    /* Module-member chunks (update_binding_clause on a member): parse
-       as a braced module body, then unwrap the brace tile. Chunks with
-       spliced separators (leading/trailing ;) fail the wrap parse and
-       fall back — they are small. */
-    switch (attempt(~materialize, "{" ++ text ++ "}")) {
-    | Some({
-        segment: [Tile({ children: [inner], _ } as bt)],
-        refractors,
-      })
-        when Tile.has_label(bt, ["{", "}"]) =>
-      Ok({
-        segment: inner,
-        refractors,
-      })
-    | _ =>
-      /* keep the attempt's own note when it bailed; the generic wrap
-         message only describes a successful parse of the wrong shape */
-      if (Option.is_none(bail_note^)) {
-        note("mod-root wrap did not yield a single module body");
+  let parse = text =>
+    if (root == Sort.Mod) {
+      switch (attempt(~materialize, "{" ++ text ++ "}")) {
+      | Some({
+          segment: [Tile({ children: [inner], _ } as bt)],
+          refractors,
+        })
+          when Tile.has_label(bt, ["{", "}"]) =>
+        Some({
+          segment: inner,
+          refractors,
+        })
+      | _ => None
       };
-      fail();
+    } else {
+      attempt(~materialize, text);
     };
-  } else if (root != Sort.Exp) {
+  if (root != Sort.Exp && root != Sort.Mod) {
     note("root sort is not fast-parseable (Exp and Mod only)");
     fail();
   } else {
-    switch (attempt(~materialize, text)) {
+    switch (parse(text)) {
     | Some(p) => Ok(p)
     | None =>
-      /* keep the first attempt's bail note: the retry's failure mode
-         (usually "menhir: parse error on text + ?") is less telling */
+      /* Complete just the missing slots. Use lexer boundaries so that
+         comments and strings containing "= ;" keep their exact spelling.
+         A missing definition inside a slide needs the same implicit hole
+         that a save would write. A trailing hole is stripped for paste. */
       let first_note = bail_note^;
-      switch (attempt(~materialize, text ++ " ?")) {
-      | Some(p) =>
-        switch (strip_appended_hole(p.segment)) {
-        | Some(segment) =>
-          Ok({
-            ...p,
-            segment,
-          })
-        | None =>
-          bail_note := first_note;
-          fail();
-        }
+      let (text, append) =
+        switch (root == Sort.Mod ? lex_with_gaps(text) : None) {
+        | None => (text, true)
+        | Some((tokens, trailing)) =>
+          let b = Stdlib.Buffer.create(String.length(text));
+          let last =
+            List.fold(
+              tokens,
+              ~init="",
+              ~f=(prev, t) => {
+                Stdlib.Buffer.add_string(b, t.gap);
+                if (prev == "=" && t.text == ";") {
+                  Stdlib.Buffer.add_string(b, Token.implicit_hole_marker);
+                };
+                Stdlib.Buffer.add_string(b, t.text);
+                t.text;
+              },
+            );
+          Stdlib.Buffer.add_string(b, trailing);
+          (
+            Stdlib.Buffer.contents(b),
+            last == "" || last == ";" || last == "=" || last == "in",
+          );
+        };
+      let retry =
+        Option.bind(parse(append ? text ++ " ?" : text), ~f=p =>
+          append
+            ? Option.map(strip_appended_hole(p.segment), ~f=segment =>
+                {
+                  ...p,
+                  segment,
+                }
+              )
+            : Some(p)
+        );
+      switch (retry) {
+      | Some(p) => Ok(p)
       | None =>
         bail_note := first_note;
         fail();

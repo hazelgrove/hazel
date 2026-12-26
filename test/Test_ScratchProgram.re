@@ -110,6 +110,13 @@ let agrees = ((slide, expression)) => {
   );
   true;
 };
+let fast = text =>
+  switch (FastParse.parsed_of_text(~root, text)) {
+  | Error(why) => fail(text ++ ": " ++ why)
+  | Ok({ segment, _ }) =>
+    check(string, text, text, Printer.of_segment(~holes="", segment));
+    true;
+  };
 let tests = (
   "ScratchProgram",
   QuickAndSlow.law(
@@ -119,6 +126,30 @@ let tests = (
     QCheck.make(~print=fst, programs),
     agrees,
   )
+  @ QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      "A final separator stays on the fast path",
+      QCheck.make(~print=fst, programs),
+      ((text, _)) =>
+      fast(text ++ ";")
+    )
+  @ [
+    test_case(
+      "Empty and unfinished slides load without replaying keys", `Quick, () =>
+      List.iter(
+        [
+          "",
+          "# empty #",
+          "let x = 1; # next #",
+          "let z = ; let y = 2;",
+          "let z = ; 3",
+        ],
+        ~f=text =>
+        ignore(fast(text))
+      )
+    ),
+  ]
   @ [
     test_case(
       "Reference slides keep their errors, tests and expression values",
