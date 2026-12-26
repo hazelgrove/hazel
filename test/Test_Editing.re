@@ -5308,10 +5308,7 @@ let paste_both = (~name, ~acts, ~text, ~goal): list(test_case(_)) => [
 ];
 
 let crop_plotter_select_all_copy_paste = () => {
-  let lesson =
-    List.find_exn(Web.TutorialText.all(), ~f=(spec: Web.Tutorial.spec) =>
-      String.is_suffix(~suffix="Task - Crop Plotter", spec.title)
-    );
+  let lesson = OneLessonPage.lesson("Probes / Task - Crop Plotter");
   let z0 = lesson.your_impl;
   let z1 = perform(z0, [Select(All)]);
   let clipboard = copy_selection(z1);
