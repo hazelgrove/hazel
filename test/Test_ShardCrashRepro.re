@@ -596,20 +596,17 @@ let check_zipper = (msg: string, z: Zipper.t) => {
   };
 };
 
-/* Parsed once for every case below: the typing parser is slow on task30,
-   and zippers are immutable. */
-let task30_zipper = lazy(Haz3lcore.Parser.to_zipper(~root=Exp, task30));
+/* Loaded as a slide is: typing task30 takes longer than the edits below. */
+let task30_zipper = () =>
+  PersistentZipper.of_slide_text(task30)
+  |> PersistentZipper.unpersist(~root=Exp);
 
 let action_fidelity_case = (msg: string, edit_actions: list(Action.t)) => {
   let settings = {
     ...Language.CoreSettings.on,
     probe_all: true,
   };
-  let z0 =
-    switch (Lazy.force(task30_zipper)) {
-    | Some(z) => z
-    | None => Alcotest.fail("task30 failed to parse")
-    };
+  let z0 = task30_zipper();
   let (bug_row, bug_col) = find_bug_token(task30);
   /* Selection over the `row` token, as every witness had. */
   let setup = [
