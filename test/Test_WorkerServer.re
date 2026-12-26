@@ -180,6 +180,7 @@ let test_supersede_keeps_other_keys = () =>
         on_result: r =>
           replies := replies^ @ List.map(r, ~f=((key, _)) => (caller, key)),
         on_timeout: _ => (),
+        on_checked: (_, _) => (),
         on_ack: _ => (),
         on_stream: (_, _) => (),
       };
@@ -227,6 +228,7 @@ let logging_callbacks =
   {
     on_result: r => List.iter(keys(r), ~f=note("result")),
     on_timeout: b => List.iter(keys(b), ~f=note("timeout")),
+    on_checked: (_, _) => (),
     on_ack: a => List.iter(keys(a), ~f=note("ack")),
     on_stream: (key, _) => note("stream", key),
   };

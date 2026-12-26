@@ -64,6 +64,7 @@ module ServerMessage = {
     | Ack(ack)
     | Checking(ack)
     | Checked({
+        key: string,
         request_id: int,
         reply: option(Haz3lcore.PageReply.t),
       })
@@ -465,56 +466,67 @@ let rec evaluate_next_batch_item =
       };
     post_message(
       Checked({
+        key,
         request_id,
         reply,
       }),
     );
-    switch (
-      switch (prepared) {
-      | Error(exn) => raise(exn)
-      | Ok((_, _, value)) => start_prepared(value)
-      }
-    ) {
-    | exception exn =>
-      /* A preparation failure belongs to this cell. Keep its siblings running. */
+    if (Option.is_some(reply) && !req_value.input.settings.dynamics) {
       evaluate_next_batch_item(
         model,
         request_id,
         unposted,
-        [(key, error_response(exn)), ...completed],
+        completed,
         remaining,
-      )
-    | CompletedImmediately(response) =>
-      evaluate_next_batch_item(
-        model,
-        request_id,
-        unposted,
-        [(key, response), ...completed],
-        remaining,
-      )
-    | Yielding(evaluation) =>
-      /* Count from the first evaluation. A long type check before it
-         must not cause another page render for a short evaluation. */
-      let unposted =
-        List.is_empty(completed)
-          ? {
-            ...unposted,
-            due: JsUtil.precise_timestamp() +. first_stream_ms,
-          }
-          : unposted;
-      let model = {
-        ...model,
-        runtime:
-          Running({
-            request_id,
-            key,
-            remaining,
-            completed,
-            evaluation,
-            unposted,
-          }),
+      );
+    } else {
+      switch (
+        switch (prepared) {
+        | Error(exn) => raise(exn)
+        | Ok((_, _, value)) => start_prepared(value)
+        }
+      ) {
+      | exception exn =>
+        /* A preparation failure belongs to this cell. Keep its siblings running. */
+        evaluate_next_batch_item(
+          model,
+          request_id,
+          unposted,
+          [(key, error_response(exn)), ...completed],
+          remaining,
+        )
+      | CompletedImmediately(response) =>
+        evaluate_next_batch_item(
+          model,
+          request_id,
+          unposted,
+          [(key, response), ...completed],
+          remaining,
+        )
+      | Yielding(evaluation) =>
+        /* Count from the first evaluation. A long type check before it
+           must not cause another page render for a short evaluation. */
+        let unposted =
+          List.is_empty(completed)
+            ? {
+              ...unposted,
+              due: JsUtil.precise_timestamp() +. first_stream_ms,
+            }
+            : unposted;
+        let model = {
+          ...model,
+          runtime:
+            Running({
+              request_id,
+              key,
+              remaining,
+              completed,
+              evaluation,
+              unposted,
+            }),
+        };
+        model;
       };
-      model;
     };
   }
 and finish_current_item = (model, running, response) => {

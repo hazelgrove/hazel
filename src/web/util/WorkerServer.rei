@@ -44,6 +44,7 @@ module ServerMessage: {
     | Ack(ack)
     | Checking(ack)
     | Checked({
+        key: string,
         request_id: int,
         reply: option(Haz3lcore.PageReply.t),
       })

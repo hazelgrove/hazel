@@ -564,8 +564,55 @@ let history_posts =
     },
   );
 
+/* Compare the real action queue, including the resulting caret, with a
+   page refreshed between every key. Let a worker finish in any gap. */
+let ordered = ((which, keys, deliveries)) => {
+  let (source, first, command) = switch (which) {
+  | 0 => ("let m = (length=1,x=2) in m.l", "e", CodeEditable.Update.TAB)
+  | 1 => ("let xy = 1 in x","y", Perform(Move(Goal(BindingSiteOfIndicatedVar))))
+  | 2 => ("let y = 1 in y + ","2", Perform(Probe(ToggleManual)))
+  | _ => ("let x = 1 in x + tru","e", Perform(Move(Goal(NextProblem(Right)))))
+  };
+  let run = remote => {
+    let answer = ref("");
+    WorkerClient.slides := remote;
+    Exn.protect(
+      ~finally=()=>{WorkerClient.slides:=false; SlideCommands.pending:=None; SlideCheck.current:=None},
+      ~f=()=>with_page((page,~run as _,~finish)=>{
+        let rec drain = budget => {
+          if (budget==0) { fail("worker requests never stopped") };
+          finish();
+          if (Test_WorkerServer.Loop.queued^ > 0) {drain(budget-1)};
+        };
+        let take = (i, action) => {
+          act(page, action);
+          if (!remote) {refresh(page)};
+          if (!remote || Int.bit_and(deliveries,Int.shift_left(1,i)) != 0) {drain(12)};
+        };
+        take(0,Globals(ActiveEditor(Paste(source))));
+        take(1,insert(first));
+        take(2,Editors(Scratch(CellAction(MainEditor(command)))));
+        List.iteri(keys,~f=(i,n)=>take(i+3,insert(Int.to_string(n))));
+        drain(12);
+        let editor=cell(page).editor;
+        if (Haz3lcore.CachedStatics.outdated(editor.statics)) {fail("unanswered check")};
+        answer := Haz3lcore.Printer.of_zipper(~holes="?",~caret="|",editor.editor.state.zipper);
+      })
+    ); answer^;
+  };
+  let expected=run(false);
+  let actual=run(true);
+  if (!String.equal(expected,actual)) {
+    QCheck.Test.fail_reportf("immediate %s, worker %s",expected,actual)
+  };
+  true;
+};
+
+let command_rows = QCheck.(triple(int_bound(3),list_size(Gen.int_range(1,4),int_bound(9)),int_bound(127)));
+
 let tests = (
   "Undo during a run",
+  QuickAndSlow.law(~quick=1,~count=60,"commands and following keys keep their order", command_rows,ordered) @
   [
     /* An import cancels what runs only once the file is read. */
     test_case("An unreadable import leaves the run alone", `Quick, () =>

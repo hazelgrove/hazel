@@ -104,6 +104,7 @@ module Update = {
   /* The actions that ask statics what the term at the caret, or a probed one,
    * is. Typing asks too, and makes do with what it has: it is what statics
    * waits for. */
+  /* Also used by the slide command queue. */
   let reads_term_info = (action: Action.t, z: Zipper.t): bool =>
     switch (action) {
     | Probe(ToggleManual | ToggleAuto | ToggleStatics | StepInto(_) | Pin(_))
@@ -959,7 +960,7 @@ module View = {
             ~expand_selection?,
             ~root=model.editor.root,
             ~syntax=model.editor.syntax,
-            ~info_map=PageStatics.of_cache(model.statics),
+            ~info_map=PageReply.decorations(model.statics),
             ~globals,
             ~on_apply=
               Some(id => inject(Perform(ApplyCompletion(One(id))))),

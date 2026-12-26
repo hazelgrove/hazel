@@ -186,3 +186,71 @@ let receive = (~request_id, reply, pending: CachedStatics.t) =>
       info_map,
     };
   };
+
+/* A pending answer has NO semantic readers. Its decoration layer alone
+   keeps paint in items that have not changed since the previous request.
+   Filtering at each edit also covers two edits before either reply. */
+type policy =
+  | Hide
+  | Keep
+  | Unchanged;
+let waiting =
+    (~policy=Unchanged, ~root, ~source, ~request_id, old: CachedStatics.t) => {
+  let base = {
+    ...CachedStatics.empty,
+    requested: request_id,
+    completion:
+      Some({
+        root,
+        source,
+        completed: source,
+      }),
+  };
+  switch (policy, old.completion, old.relations) {
+  | (Hide, _, _)
+  | (_, None, _)
+  | (_, _, None) => base
+  | (_, Some(previous), Some(relations)) =>
+    let touched =
+      if (Poly.equal(policy, Keep) || phys_equal(previous.source, source)) {
+        Id.Set.empty;
+      } else {
+        let items = seg => ItemSpans.keyed(ItemSpans.top(~root, seg));
+        let now = Id.Map.of_list(items(source));
+        List.fold(
+          items(previous.source), ~init=Id.Set.empty, ~f=(ids, (id, pieces)) =>
+          switch (Id.Map.find(now, id)) {
+          | Some(other) when Poly.compare(pieces, other) == 0 => ids
+          | _ => List.fold(Segment.ids(pieces), ~init=ids, ~f=Id.Set.add)
+          }
+        );
+      };
+    let keep = id => !Id.Set.mem(touched, id);
+    let retain = List.filter(~f=keep);
+    {
+      ...base,
+      revision: old.revision,
+      error_ids: retain(old.error_ids),
+      warning_ids: retain(old.warning_ids),
+      info_map: Id.Map.filter_keys(old.info_map, ~f=keep),
+      relations:
+        Some({
+          ...relations,
+          sites: Id.Map.map(relations.sites, ~f=retain),
+          projections: Id.Map.empty,
+          bindings: Id.Map.empty,
+          definitions_of: Id.Map.empty,
+        }),
+    };
+  };
+};
+
+let decorations = (s: CachedStatics.t) =>
+  Q.of_cache(
+    Option.is_some(s.relations)
+      ? {
+        ...s,
+        requested: s.revision,
+      }
+      : s,
+  );

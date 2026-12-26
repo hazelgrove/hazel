@@ -377,12 +377,13 @@ let delivered = (~root, z) => {
   let wire =
     WorkerServer.Active.encode_response(
       Checked({
+        key: "",
         request_id,
         reply: Some(reply),
       }),
     );
   switch (WorkerServer.Active.decode_response(wire)) {
-  | Checked({ request_id, reply: Some(reply) }) =>
+  | Checked({ request_id, reply: Some(reply), _ }) =>
     let receive = PageReply.receive(~request_id, reply);
     let late = {
       ...waiting.statics,

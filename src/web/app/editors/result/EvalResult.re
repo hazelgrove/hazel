@@ -279,6 +279,7 @@ module Update = {
       (
         ~settings: CoreSettings.t,
         ~ana=?,
+        ~remote=false,
         ~queue_worker: option(WorkerServer.Request.value => int),
         ~pinned: option(list(Id.t)),
         statics: Haz3lcore.CachedStatics.t,
@@ -304,7 +305,12 @@ module Update = {
       |> Calc.set(settings, ~eq=CoreSettings.eq_ignoring_stepper_modals);
     let elab =
       Calc.set(~eq=Exp.fast_equal_with_annotations, statics.elaborated, elab)
-      |> (Model.must_ask_again(model) ? Calc.make_new : Fn.id);
+      |> (
+        Model.must_ask_again(model)
+        || remote
+        && !Model.takes_answer(statics.requested, model)
+          ? Calc.make_new : Fn.id
+      );
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
@@ -355,6 +361,9 @@ module Update = {
         and.calc _ = targets
         and.calc _ = pinned;
         switch (queue_worker) {
+        | _ when remote =>
+          asked := Some(statics.requested);
+          ProgramResult.awaiting_worker_ack;
         // Dynamics is off:
         | _ when !settings.dynamics =>
           asked := None;

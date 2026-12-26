@@ -1,4 +1,7 @@
+let unavailable: ref(bool);
+let slides: ref(bool);
 type callbacks = {
+  on_checked: (string, Haz3lcore.PageReply.t) => unit,
   on_result: WorkerServer.Response.t => unit,
   on_timeout: WorkerServer.Request.batch => unit,
   on_ack: WorkerServer.Request.batch => unit,
@@ -65,6 +68,7 @@ let supersede:
 let request:
   (
     ~request_id: int,
+    ~on_checked: (string, Haz3lcore.PageReply.t) => unit=?,
     WorkerServer.Request.batch,
     ~on_result: WorkerServer.Response.t => unit,
     ~on_timeout: WorkerServer.Request.batch => unit,

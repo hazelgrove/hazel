@@ -1,6 +1,8 @@
+let unavailable = ref(false);
 open Js_of_ocaml;
 open WorkerServer;
 
+let slides = ref(false);
 let name = "worker.js"; // Worker file name
 /* A warm worker can answer between evaluation slices. A type check
    cannot yield. Give it its own limit, beyond the 22–26 s seen on a
@@ -13,6 +15,7 @@ let max_ack_retries = 3;
 let eval_timeout_ms = 20000; // Evaluation timeout in ms
 
 type callbacks = {
+  on_checked: (string, Haz3lcore.PageReply.t) => unit,
   on_result: Response.t => unit,
   on_timeout: Request.batch => unit,
   on_ack: Request.batch => unit,
@@ -227,7 +230,12 @@ let rec setup_worker_message_handler = worker => {
           | Some(latest) => retry(latest)
           }
         );
-      | ServerMessage.Checked({ request_id, _ }) =>
+      | ServerMessage.Checked({ key, request_id, reply }) =>
+        Option.iter(reply, ~f=r =>
+          with_latest(request_id, latest =>
+            latest.callbacks.on_checked(key, r)
+          )
+        );
         clear_timer(check_timeout_id);
         Option.iter(
           latest_request^,
@@ -400,6 +408,11 @@ let supersede =
         {
           on_result: split(prev.callbacks.on_result, callbacks.on_result),
           on_timeout: split(prev.callbacks.on_timeout, callbacks.on_timeout),
+          on_checked: (key, reply) =>
+            (is_old(key) ? prev.callbacks.on_checked : callbacks.on_checked)(
+              key,
+              reply,
+            ),
           on_ack: split(prev.callbacks.on_ack, callbacks.on_ack),
           on_stream: (key, update) =>
             (is_old(key) ? prev.callbacks.on_stream : callbacks.on_stream)(
@@ -414,6 +427,7 @@ let supersede =
 let request =
     (
       ~request_id: int,
+      ~on_checked=(_, _) => (),
       batch: Request.batch,
       ~on_result: Response.t => unit,
       ~on_timeout: Request.batch => unit,
@@ -427,6 +441,7 @@ let request =
       latest_request^,
       batch,
       {
+        on_checked,
         on_result,
         on_timeout,
         on_ack,

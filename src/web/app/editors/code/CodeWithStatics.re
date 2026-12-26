@@ -233,20 +233,24 @@ module Update = {
         | Off => !List.is_empty(refractors.autoprobe_target)
         }
       );
+    let remote = statics_mode == StaticsMode.Remote;
     let needs_refresh =
-      statics_mode == StaticsMode.Force
-      || refresh_missed
-      || mode_changed
-      || probes_differ(editor.state.zipper, statics)
-      || is_edited
-      && statics_mode != StaticsMode.Defer;
+      !remote
+      && (
+        statics_mode == StaticsMode.Force
+        || refresh_missed
+        || mode_changed
+        || probes_differ(editor.state.zipper, statics)
+        || is_edited
+        && statics_mode != StaticsMode.Defer
+      );
     /* Keep the snapshot with the term it produced. History can request
        that very term again before refresh. Outdated tells the inspector
        that the current editor may have a different typing context. */
     let statics =
       needs_refresh
         ? do_init(editor)
-        : is_edited
+        : is_edited && !remote
             ? {
               ...statics,
               catch_up:
@@ -289,7 +293,7 @@ module Update = {
      * probe_targets match. Start from the walk just computed so moving
      * the probe does not also recheck the edit a second time. */
     let refresh_if_differ = (editor: Editor.t, statics) =>
-      probes_differ(editor.state.zipper, statics)
+      !remote && probes_differ(editor.state.zipper, statics)
         ? do_init(~previous=statics, editor) : statics;
     let statics = refresh_if_differ(editor, statics);
     /* Auto Probe placed its lines by statics from before an edit, and now they
@@ -307,7 +311,7 @@ module Update = {
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */
     let statics =
-      is_dynamic_term
+      is_dynamic_term || remote
         ? statics
         : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
     {
@@ -351,7 +355,7 @@ module View = {
         },
       _,
     }: Model.t = model;
-    let info_map = PageStatics.of_cache(model.statics);
+    let info_map = PageReply.decorations(model.statics);
     let marks = PageStatics.marks(info_map);
     let refine_sort = (id, mold_out) =>
       PageStatics.refine_sort(~info_map, ~id, mold_out);

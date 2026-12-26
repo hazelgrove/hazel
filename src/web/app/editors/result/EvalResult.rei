@@ -65,6 +65,7 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~ana: Language.Typ.t=?,
+      ~remote: bool=?,
       ~queue_worker: option(WorkerServer.Request.value => int),
       ~pinned: option(list(Language.Id.t)),
       Haz3lcore.CachedStatics.t,

@@ -206,6 +206,7 @@ module Update = {
     /* Calculate result (may produce new dynamics from worker) */
     let result =
       EvalResult.Update.calculate(
+        ~remote=statics_mode == StaticsMode.Remote,
         ~ana?,
         ~settings={
           ...settings,
@@ -254,6 +255,7 @@ module Update = {
         CodeEditable.Update.calculate(
           ~settings,
           ~autoprobe_mode,
+          ~statics_mode=statics_mode == StaticsMode.Remote ? Remote : Normal,
           ~is_edited=false, /* Not an edit, just resolving a pending cursor */
           ~stitch,
           ~ana?,

@@ -12,6 +12,7 @@ let queue: (t, WorkerServer.key, WorkerServer.Request.value) => int;
  * one position. */
 let send:
   (
+    ~checked: (int, Haz3lcore.PageReply.t) => unit=?,
     t,
     ~pos_of_key: WorkerServer.key => 'pos,
     ~dispatch: ('pos, EvalResult.Update.t) => unit

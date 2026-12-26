@@ -6,4 +6,5 @@
 type t =
   | Normal
   | Defer
-  | Force;
+  | Force
+  | Remote;

@@ -19,7 +19,7 @@ let queue = (t, key, value) => {
   request_id;
 };
 
-let send = (t, ~pos_of_key, ~dispatch) =>
+let send = (~checked=(_, _) => (), t, ~pos_of_key, ~dispatch) =>
   switch (t.request_id) {
   | None => ()
   | Some(request_id) =>
@@ -30,6 +30,7 @@ let send = (t, ~pos_of_key, ~dispatch) =>
       );
     WorkerClient.request(
       ~request_id,
+      ~on_checked=(_, reply) => checked(request_id, reply),
       t.batch,
       ~on_result=
         List.iter(~f=((key, result)) =>
@@ -52,7 +53,6 @@ let send = (t, ~pos_of_key, ~dispatch) =>
           answer(key, UpdateResult(ResultFail(Timeout)))
         ),
       ~on_ack=List.iter(~f=((key, _)) => answer(key, StartStreamingEval)),
-      ~on_stream=(key, stream) =>
-      answer(key, MergeStreamingEval(stream))
+      ~on_stream=(key, stream) => answer(key, MergeStreamingEval(stream)),
     );
   };
