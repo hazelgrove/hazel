@@ -277,7 +277,8 @@ What meets in several files:
 - **Which binding quantifies.** A `let` does, and so does each `let` line of a
   signature, for itself: after
   `module M : { let id : a -> a } = { let id = fun x -> x }`, `M.id` is
-  polymorphic. A `module` does not, and neither does a `type`. So with
+  polymorphic. A `module` does not, nor does a signature's `module` line, and
+  neither does a `type`. So with
   `type Stack(a) = { let empty : [a] }`, `module M : Stack(a) = …` has the error
   that `a` is not found. A polymorphic module is written out:
   `module M : poly a -> Stack(a) = …`.

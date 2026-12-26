@@ -2127,6 +2127,7 @@ let rec signature_text = (members: list(member)): string => {
            fun
            | Value(_, _, Too_many)
            | Module(_, _, Too_many) => None
+           /* A `module` line quantifies nothing. */
            | Value({ keyword: "module", _ } as l, Implicit, _) =>
              line(l, "poly a -> " ++ ty_text(Implicit))
            | Value(l, ty, _) => line(l, ty_text(ty))
@@ -2689,7 +2690,8 @@ let second_names =
     },
   );
 
-/* A name that a `let` can bind is said of a module as of a value. */
+/* A name that a `let` can bind is said of a module as of a value, but for what a
+   `let` line quantifies. */
 let module_lines =
   QuickAndSlow.law(
     ~quick=20,
@@ -2737,12 +2739,16 @@ let module_lines =
             module_text(~order, [], members),
           ),
         );
-      /* Values and terms show the names. */
+      /* Values and terms show the names, and which `poly`s are written. */
       let as_let_shows = text =>
         text
         |> String.substr_replace_all(~pattern="module ", ~with_="let ")
-        |> in_lower_case;
-      let expected = read(as_let(members));
+        |> in_lower_case
+        |> String.substr_replace_all(
+             ~pattern="(poly a -> a -> a)",
+             ~with_="a -> a",
+           );
+      let expected = read(as_let(members)) |> List.map(~f=as_let_shows);
       let found =
         read(members)
         |> List.map(~f=as_let_shows)

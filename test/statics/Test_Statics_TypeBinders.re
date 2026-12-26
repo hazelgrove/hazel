@@ -496,7 +496,7 @@ let tests = (
             ),
             (
               "",
-              "let n : { let x : a -> a } = { type T = Bool; let x = fun y -> y }",
+              "let n : { type T = Bool; let x : a -> a } = { type T = Bool; let x = fun y -> y }",
             ),
             /* A proposition in the proposition */
             (
