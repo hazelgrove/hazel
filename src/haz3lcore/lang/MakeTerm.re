@@ -933,6 +933,47 @@ let typ_param_args = (arg: Typ.t): Typ.t => {
   typ_args(arg) |> TypDeferral.map_slots(~f=defer_slot);
 };
 
+/* Skel gives grout in a module the precedence of a missing semicolon.
+   When the pieces after a definition still have the sort of its body,
+   the missing operator belongs inside the body instead. Group it there
+   before recording term ranges. A stray hole or invalid token, and a
+   following declaration, still start separate items. */
+let module_body = (skel: Skel.t, level: level): Skel.t =>
+  switch (skel) {
+  | Bin(Pre(header, body), (ops, middle) as join, last)
+      when List.for_all(ops, ~f=i => Piece.is_grout(level.pieces[i])) =>
+    let first = level.pieces[Aba.first_a(header)];
+    let (_, sort) = Piece.nib_sorts(first);
+    let in_body = part =>
+      switch (level.pieces[Aba.first_a(Skel.root(part))]) {
+      | Tile({ form: Tok(t), _ }) when is_hole_label(t) => false
+      | piece => Sort.equal(fst(Piece.sort(piece)), sort)
+      };
+    if (Sort.equal(fst(Piece.sort(first)), Mod)
+        && in_body(last)
+        && List.for_all(middle, ~f=in_body)) {
+      Pre(header, Bin(body, join, last));
+    } else {
+      skel;
+    };
+  /* Only a definition followed by grout can lose part of its body. */
+  | _ => skel
+  };
+
+let module_definition: unsorted => option(TermBase.Mod.term) =
+  fun
+  /* ModLet: let p = e - the pattern is inside the tile, expression is the body */
+  | Pre(([(_id, (F(Compound(ModLet)), [Pat(p)]))], []), Exp(e)) =>
+    Some(ModLet(p, e))
+  /* ModuleMod: module M = e - MPat inside tile, expression is the body */
+  | Pre(([(_id, (F(Compound(ModuleMod)), [MPat(mp)]))], []), Exp(e)) =>
+    Some(ModuleMod(mp, e))
+  /* ModType: type t = T - the tpat is inside the tile, type is the body */
+  | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
+    Some(ModType(tp, ty))
+  /* No other form binds a name in a module. */
+  | _ => None;
+
 let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
   switch (s) {
   | Drv(drv) =>
@@ -952,7 +993,7 @@ let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
   | Typ => Typ(typ(unsorted(Typ, skel, level)))
   | Exp => Exp(exp(unsorted(Exp, skel, level)))
   | Rul => Rul(rul(unsorted(Rul, skel, level)))
-  | Mod => Mod(mod_(unsorted(Mod, skel, level))) /* Phase 1.2: proper module parsing */
+  | Mod => Mod(mod_(unsorted(Mod, module_body(skel, level), level)))
   | Sig => Sig(sig_(unsorted(Sig, skel, level)))
   | MPat => MPat(mpat(unsorted(MPat, skel, level)))
   | Label =>
@@ -1388,6 +1429,21 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       | _ => ret(hole(tm))
       }
     | _ => ret(hole(tm))
+    }
+  /* An orphan closer can enclose a module definition in expression
+     parens. Keep the whole item, with secondary on the outer hole only. */
+  | Pre(([(id, (F(Compound(ModLet | ModType | ModuleMod)), _))], []), _) as tm =>
+    switch (module_definition(tm)) {
+    | Some(item) =>
+      let m =
+        IdTagged.mk(
+          ~incomplete=get_incomplete([id]),
+          [id],
+          IdTagged.IdTag.empty_secondary,
+          item,
+        );
+      ret(MultiHole([Mod(m)]));
+    | None => ret(hole(tm))
     }
   | Pre(tiles, Exp(r)) as tm =>
     switch (tiles) {
@@ -2076,6 +2132,11 @@ and mod_term: unsorted => TermBase.Mod.term = {
     };
   };
   fun
+  | Pre(_) as tm =>
+    switch (module_definition(tm)) {
+    | Some(item) => item
+    | None => as_mod_exp(tm)
+    }
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>
@@ -2102,19 +2163,10 @@ and mod_term: unsorted => TermBase.Mod.term = {
       ret(MultiHole(all_items));
     | None => ret(hole(Bin(Mod(m1), tiles, Mod(m2))))
     }
-  /* ModLet: let p = e - the pattern is inside the tile, expression is the body */
-  | Pre(([(_id, (F(Compound(ModLet)), [Pat(p)]))], []), Exp(e)) =>
-    ret(ModLet(p, e))
-  /* ModuleMod: module M = e - MPat inside tile, expression is the body */
-  | Pre(([(_id, (F(Compound(ModuleMod)), [MPat(mp)]))], []), Exp(e)) =>
-    ret(ModuleMod(mp, e))
-  /* ModType: type t = T - the tpat is inside the tile, type is the body */
-  | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
-    ret(ModType(tp, ty))
   /* Wrap as ModExp whenever `exp` can form a real term (including
      `e:T` = Bin(Exp, Typ)); only true leftovers become a hole, which
      flatten_mod would split into separate items. */
-  | (Bin(_) | Pre(_) | Post(_)) as tm => ret(as_mod_exp(tm));
+  | (Bin(_) | Post(_)) as tm => ret(as_mod_exp(tm));
 }
 and sig_ = unsorted => {
   let term = sig_term(unsorted);

@@ -327,7 +327,11 @@ let typed_regressions = (
     typed_case("adjacent op run after ascription", "?: ?+=>+f"),
     typed_case("a hole that owes a space", "1 x"),
     typed_case("A missing operator in a module definition", "{let x=1 2}"),
+    typed_case("A gap in a module type definition", "{type t=Int Bool}"),
+    typed_case("A gap in a nested module definition", "{module M=1 2}"),
+    typed_case("Two gaps before a semicolon", "{let x=1 2 3; x}"),
     typed_case("A missing operator before a stray closer", "{let=1 2)"),
+    typed_case("An item inside an implied opener", "{let=1)"),
     typed_case("adjacent op run infix", "1 +=>+ 2"),
     typed_case("adjacent op run stars", "1 ***** 2"),
     typed_case("stranded prefix minus on typ side", ": -"),
@@ -666,18 +670,9 @@ let replay_regressions = (
     ),
     replay_case("glom () over stray grout", [230, 107, 220, 0]),
     replay_case("nested orphan closers", [230, 107, 270, 230]),
-    replay_case(
-      "parens-vs-ap mold drift",
-      [230, 276, 196, 230, 0],
-    ),
-    replay_case(
-      "orphan ] between : and *",
-      [270, 160, 127, 220, 250],
-    ),
-    replay_case(
-      "crossed synthesized delimiters",
-      [220, 280, 6, 220, 250],
-    ),
+    replay_case("parens-vs-ap mold drift", [230, 276, 196, 230, 0]),
+    replay_case("orphan ] between : and *", [270, 160, 127, 220, 250]),
+    replay_case("crossed synthesized delimiters", [220, 280, 6, 220, 250]),
     beside_implied_hole("space before an orphan closer", " )"),
     beside_implied_hole("line before an orphan closer", "\n]"),
     beside_implied_hole("comment before an orphan closer", "# c #\n)"),
@@ -686,10 +681,7 @@ let replay_regressions = (
       [20, 177, 250, 177, 0, 30, 37, 15, 18, 50],
     ),
     /* From fuzz seeds 123 and 208 */
-    replay_case(
-      "> typed into a type's brackets",
-      [270, 250, 167, 240, 180],
-    ),
+    replay_case("> typed into a type's brackets", [270, 250, 167, 240, 180]),
     replay_case(
       "* typed into a type's brackets",
       [250, 147, 270, 0, 0, 0, 240, 160],
@@ -724,10 +716,7 @@ let replay_regressions = (
     typed_between_case("of_alfa_exp a ", "end ", "; type t = Int in 1"),
     hole_between_delimiters,
     hole_turned,
-    replay_case(
-      "complete non-ctor post-parens at typ",
-      [270, 30, 50],
-    ),
+    replay_case("complete non-ctor post-parens at typ", [270, 30, 50]),
     /* #3354, shrunk to [520530, 55585, 710760, 0, 0, 1896, 0, 618769]. The
        newline turns the string into a text projector, leaving
        `?: ^^text("ll\n")`: a string where the type belongs. */
