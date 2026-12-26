@@ -1973,7 +1973,6 @@ and uexp_to_info_map_core =
       switch (meet_ty) {
       | None =>
         let unknown = Unknown(Internal) |> Typ.temp;
-        Inference.nested_entries(definition, ctx, ~expected=ana, es);
         let syn_no_meet = SynTy.meet_of(List, unknown);
         /* As in ascribe_branch: of one type, `?`, with the disagreement at the
            mark. */

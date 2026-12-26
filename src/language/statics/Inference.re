@@ -62,15 +62,56 @@ let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
   if (is_looking(t) && (Typ.is_open(expected) || Typ.is_open(given))) {
     let source: Solver.source =
       switch (e.term) {
-      | Tuple(_) => Literal(Exp.rep_id(e))
-      | ListLit(([_, ..._], _))
+      | Tuple(_) => Literal
+      | ListLit(_)
+      | Cons(_)
+      | ListConcat(_)
       | If(_)
       | Match(_) => Together
-      | _ => Value
+      | Parens(_)
+      | Projector(_)
+      | Let(_)
+      | Theorem(_)
+      | TyAlias(_)
+      | Use(_)
+      | Seq(_)
+      | Filter(_)
+      | ModuleExp(_)
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | ProofObject(_)
+      | Forall(_)
+      | FixF(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | Test(_)
+      | HintedTest(_)
+      | Closure(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Module(_) => Value
       };
     /* A wrapper and what gives it its value have the same expectation. */
     switch (LabeledTupleStaticsHelpers.value_positions(e)) {
     | [_] when Typ.is_open(expected) => ()
+    /* No unique child gives the expected type, or the given type is open. */
     | _ =>
       t.facts = [
         Fits({
@@ -81,54 +122,6 @@ let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
         }),
         ...t.facts,
       ]
-    };
-  };
-
-/* A list need not have a meet yet. Even inside an entry a type can
-   settle a literal: in [((1,2),3),(p,4)] the first entries have p's
-   type. Meet the outer tuples in place as usual, leaving out what the
-   inner literals alone say. Nothing is arranged here. */
-let nested_entries = (t, ctx, ~expected, elements) =>
-  if (is_looking(t)
-      && Typ.is_open(expected)
-      && Typ.is_unknown(MatchedTyp.list_tolerant(ctx, expected))) {
-    let unknown = Typ.temp(Unknown(Internal));
-    let omitted = ref(false);
-    let outer = (e: Info.exp) =>
-      switch (
-        Exp.strip_wrappers(e.user_term).term,
-        Typ.strip_wrappers(e.elab_syn_ty).term,
-      ) {
-      | (Tuple(entries), Prod(fields))
-          when List.length(entries) == List.length(fields) =>
-        let fields =
-          List.map2_exn(entries, fields, ~f=(entry, field) =>
-            switch (Exp.strip_wrappers(TupleEntry.value(entry)).term) {
-            | Tuple(_) =>
-              omitted := true;
-              TupleEntry.map(_ => unknown, field);
-            | _ => field
-            }
-          );
-        Some(Typ.temp(Prod(fields)));
-      | _ => None
-      };
-    switch (List.map(elements, ~f=outer) |> Option.all) {
-    | Some(tys) when omitted^ =>
-      switch (Typ.meet_all(~empty=unknown, ctx, tys)) {
-      | Some(ty) when !Typ.has_unknown(ty) =>
-        t.facts = [
-          Fits({
-            ctx,
-            expected,
-            given: Typ.temp(List(ty)),
-            source: Together,
-          }),
-          ...t.facts,
-        ]
-      | _ => ()
-      }
-    | _ => ()
     };
   };
 

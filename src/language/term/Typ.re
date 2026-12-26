@@ -7295,8 +7295,10 @@ let is_open =
     | _ => false
     }
   );
+/* Substitution can put parentheses around an argument of a product.
+   They make no difference to the part taken from that argument. */
 let part_of_unknown = (part: Grammar.type_part, ty: t): t =>
-  switch (term_of(ty)) {
+  switch (term_of(strip_wrappers(ty))) {
   | Unknown(Open(id, path)) => Unknown(Open(id, path @ [part])) |> temp
   /* Whatever else it is, its parts are not looked for. */
   | _ => Unknown(Internal) |> temp

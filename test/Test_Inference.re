@@ -895,12 +895,27 @@ let tuple_examples = {
   ];
 };
 /* The written programs serve as the reference for the omitted calls. */
+let local_aliases = [
+  id ++ "id@<Int>((type T = Int in (1 : T)))",
+  map_def ++ "map@<Int,Int>([1], (type T = Int in fun (x : T) -> x))",
+  id ++ "id@<+ A(Int)>((type T = + A(Int) in (A(1) : T)))",
+  id ++ "id@<[Int]>((type T = Int in [(1 : T)]))",
+  id ++ "id@<" ++ point ++ ">((type T = " ++ point ++ " in ((8,9) : T)))",
+];
+let inner_uses = [
+  id ++ p ++ "id@<[Option(" ++ point ++ ")]>([Some((1,2)),Some(p)])",
+  apply
+  ++ sub
+  ++ id
+  ++ "apply@<"
+  ++ point
+  ++ ",Int>(id@<"
+  ++ point
+  ++ ">((10,3)),sub)",
+];
 let nested_examples = {
   let f = "let f : [?] -> Int = fun x -> 1 in ";
   [
-    id ++ "id@<Int>((type T = Int in (1 : T)))",
-    map_def ++ "map@<Int,Int>([1], (type T = Int in fun (x : T) -> x))",
-    id ++ "id@<+ A(Int)>((type T = + A(Int) in (A(1) : T)))",
     id ++ "id@<[?]>([1,true])",
     id ++ p ++ "id@<[?]>([p,3])",
     id ++ p ++ "id@<[?]>([p,true])",
@@ -915,13 +930,19 @@ let nested_examples = {
     map_def ++ sub ++ "map@<" ++ point ++ ",Int>([(10,3)] @ [],sub)",
     id ++ p ++ "id@<[((" ++ point ++ ",Int),Int)]>([(((1,2),0),3),((p,0),4)])",
     id ++ p ++ "id@<[([" ++ point ++ "],Int)]>([([(1,2)],3),([p],4)])",
-    id ++ p ++ "id@<[(" ++ point ++ ",Int)]>([(if true then (1,2) else (3,4),3),(p,4)])",
-    id ++ p ++ "id@<[Option(" ++ point ++ ")]>([Some((1,2)),Some(p)])",
-    id ++ p ++ "case id@<[((" ++ point ++ ",Int),Int)]>([(((1,2),0),3),((p,0),4)]) | ((r,_),_) :: _ => r.a | _ => 0 end",
+    id
+    ++ p
+    ++ "id@<[("
+    ++ point
+    ++ ",Int)]>([(if true then (1,2) else (3,4),3),(p,4)])",
+    id
+    ++ p
+    ++ "case id@<[(("
+    ++ point
+    ++ ",Int),Int)]>([(((1,2),0),3),((p,0),4)]) | ((r,_),_) :: _ => r.a | _ => 0 end",
     pair ++ p ++ "pair@<[" ++ point ++ "]>([(1,2)],[p])",
     pair ++ p ++ "pair@<(" ++ point ++ ",Int)>(((1,2),3),(p,4))",
     id ++ p ++ "id@<(" ++ point ++ ",Int)>(if true then ((1,2),3) else (p,4))",
-    apply ++ sub ++ id ++ "apply@<" ++ point ++ ",Int>(id@<" ++ point ++ ">((10,3)),sub)",
     "let f = fun x -> [x,true] in f(1)",
     "let f = fun (x,y) -> [(x,3),(true,4)] in f(1,0)",
     "let f = fun y -> let x = y in [(x,3),(true,4)] in f(1)",
@@ -934,15 +955,27 @@ let nested_examples = {
     id ++ p ++ "id@<[" ++ point ++ "]>([p] @ [(8,9)])",
     id ++ p ++ "id@<[" ++ point ++ "]>((b=9,a=8) :: [p])",
     id ++ p ++ "id@<[" ++ point ++ "]>(if true then [(8,9)] else [p])",
-    id ++ p ++ "id@<[" ++ point ++ "]>(case true | true => [(8,9)] | false => [p] end)",
-    id ++ p ++ "id@<[(" ++ point ++ ",Int)]>([((case true | true => (8,9) | false => (3,4) end),0),(p,1)])",
-    pair ++ p ++ "pair@<(" ++ point ++ "," ++ point ++ ")>((p,(8,9)),((4,3),p))",
+    id
+    ++ p
+    ++ "id@<["
+    ++ point
+    ++ "]>(case true | true => [(8,9)] | false => [p] end)",
+    id
+    ++ p
+    ++ "id@<[("
+    ++ point
+    ++ ",Int)]>([((case true | true => (8,9) | false => (3,4) end),0),(p,1)])",
+    pair
+    ++ p
+    ++ "pair@<("
+    ++ point
+    ++ ","
+    ++ point
+    ++ ")>((p,(8,9)),((4,3),p))",
     id ++ p ++ "let t = (p,0) in id@<[(" ++ point ++ ",Int)]>([((8,9),1),t])",
     id ++ p ++ "let xs = [p] in id@<[[" ++ point ++ "]]>([[(8,9)],xs])",
     id ++ p ++ "id@<[" ++ point ++ "]>([(b=8,a=9),p])",
     id ++ p ++ "id@<[?]>([true,p,3])",
-    id ++ "id@<[Int]>((type T = Int in [(1 : T)]))",
-    id ++ "id@<" ++ point ++ ">((type T = " ++ point ++ " in ((8,9) : T)))",
     pair ++ p ++ "pair@<[" ++ point ++ "]>((8,9) :: [],[p])",
     pair ++ p ++ "pair@<[" ++ point ++ "]>([(8,9)] @ [],[p])",
     id ++ p ++ "id@<[(" ++ point ++ ",Int)]>([(p,0),((8,9),1)])",
@@ -1289,12 +1322,28 @@ let tests = (
         List.iter(examples, ~f=check_tuple)
       )
     ),
+    [
+      test_case("written arguments inside other uses", `Quick, () =>
+        List.iter(local_aliases @ inner_uses, ~f=src =>
+          check(
+            list(string),
+            src,
+            [],
+            messages(fst(checked(AtOnce.exp(src)))),
+          )
+        )
+      ),
+    ],
     List.mapi(List.chunks_of(nested_examples, ~length=4), ~f=(i, examples) =>
       test_case("nested arguments " ++ Int.to_string(i), `Quick, () =>
-        List.iter(examples, ~f=src => {
-          let (m, _) = checked(AtOnce.exp(src));
-          check(list(string), src, [], messages(m));
-        })
+        List.iter(
+          examples,
+          ~f=src => {
+            let (m, _) = checked(AtOnce.exp(src));
+            check(list(string), src, [], messages(m));
+            check(bool, src, true, tuples_as_written(Written.same(src)));
+          },
+        )
       )
     ),
     tuple_law(
