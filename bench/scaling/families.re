@@ -400,6 +400,15 @@ let all: list(t) = [
     probed: false,
   },
   {
+    /* Force the typing route before the chain. A later definition must
+       cost no more to type just because earlier ones have settled. */
+    name: "typed let chain",
+    text: n => "let change=-5 in\n" ++ EditorWork.let_chain(n),
+    edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
+    largest: 32,
+    probed: false,
+  },
+  {
     name: "let chain",
     text: EditorWork.let_chain,
     edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
