@@ -26,6 +26,7 @@ type ty =
   | Int
   | String
   | Bool
+  | Float
   /* the parameter of the enclosing type function */
   | Param
   | List(ty)
@@ -53,6 +54,7 @@ let rec show = (~name=_ => None, t: ty): string => {
   | (None, Int) => "Int"
   | (None, String) => "String"
   | (None, Bool) => "Bool"
+  | (None, Float) => "Float"
   | (None, Param) => "a"
   | (None, Quoted) => "ALFAExp"
   | (None, Sum(name, _)) => name
@@ -73,6 +75,7 @@ let rec instantiate = (arg: ty, t: ty): ty =>
   | Int
   | String
   | Bool
+  | Float
   | Sum(_)
   | Numeral
   | Quoted => t
@@ -103,6 +106,7 @@ let rec mentions = (what: ty => bool, t: ty): bool =>
     | Int
     | String
     | Bool
+    | Float
     | Param
     | Sum(_)
     | Numeral
@@ -377,7 +381,7 @@ let of_option = (t: ty): option(ty) =>
 let rec gen_ty = (scope, fuel, st): ty =>
   if (fuel == 0) {
     let quoted = scope.options.quotations ? [Quoted] : [];
-    pick([Int, Int, String, Bool, ...quoted @ scope.sums], st);
+    pick([Int, Int, String, Bool, Float, ...quoted @ scope.sums], st);
   } else {
     let ty = () => gen_ty(scope, fuel - 1, st);
     let family = scope.has_family ? [`Family] : [];
@@ -497,6 +501,7 @@ let rec to_quantified = (t: ty): option(Quantified.typ) => {
   | Arrow(t1, t2) =>
     both(t1, t2, ~f=(t1, t2): Quantified.typ => Arrow(t1, t2))
   | String
+  | Float
   | Param
   | Labeled(_)
   | Sum(_)
@@ -517,6 +522,8 @@ let rec of_quantified = (t: Quantified.typ): ty =>
   | Var(a) => failwith("a use of a type with the variable " ++ a)
   };
 
+/* Of numbers that can also divide */
+let float = pick(["0.5", "1.5", "2.25"]);
 let digit = st => Int.to_string(QCheck.Gen.int_range(0, 9, st));
 
 let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
@@ -588,7 +595,10 @@ let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
       let t1 = gen_ty(scope, 1, st);
       let f = exp(Arrow(t1, t));
       if (percent(70, st)) {
-        Printf.sprintf("%s(%s)", f, exp(t1));
+        let argument = exp(t1);
+        percent(80, st)
+          ? Printf.sprintf("%s(%s)", f, argument)
+          : Printf.sprintf("((%s) |> (%s))", argument, f);
       } else {
         let annotation = written(t1);
         let argument = gen_for(scope, t1, ~annotation, fuel - 1, st);
@@ -618,6 +628,7 @@ and gen_intro = (scope, t, fuel, st): string => {
   | Int => digit(st)
   | String => pick(["\"s\"", "\"t\""], st)
   | Bool => pick(["true", "false"], st)
+  | Float => float(st)
   | Param =>
     /* In a function whose parameter has the type */
     switch (List.filter(vars(scope), ~f=((_, t)) => Poly.equal(t, Param))) {
@@ -752,13 +763,25 @@ and gen_stuck = (t: ty, st): string => {
     st,
   );
 }
-/* An operator between two parts of which it may leave one out */
+/* An operator, which may leave out one of its parts. Division and powers have no
+   value for some numbers on the right, so those are written here. Not Nat and
+   SInt, which have the operators of Int. */
 and gen_operation = (scope, t, fuel, st): string => {
   let operation = (operators, t) => {
     let left = gen_exp(scope, t, fuel - 1, st);
     let right = gen_exp(scope, t, fuel - 1, st);
     Printf.sprintf("(%s %s %s)", left, pick(operators, st), right);
   };
+  let negation = operator =>
+    Printf.sprintf("(%s%s)", operator, gen_exp(scope, t, fuel - 1, st));
+  /* Without fuel for the left part, as powers of powers soon are too large. */
+  let with_number = (operators, ~number) =>
+    Printf.sprintf(
+      "(%s %s %s)",
+      gen_exp(scope, t, 0, st),
+      pick(operators, st),
+      number(st),
+    );
   switch (t) {
   | _ when percent(10, st) =>
     let t1 = gen_ty(scope, 0, st);
@@ -788,10 +811,38 @@ and gen_operation = (scope, t, fuel, st): string => {
         constructor,
       );
     }
+  | Int when percent(20, st) => negation("-")
+  | Int when percent(25, st) =>
+    with_number(["**"], ~number=pick(["0", "1", "2"]))
+  | Int when percent(20, st) =>
+    with_number(["/"], ~number=st =>
+      Int.to_string(QCheck.Gen.int_range(1, 9, st))
+    )
   | Int => operation(["+", "-", "*"], Int)
+  /* A minus is Int's where nothing says the type of what is behind it, as in a
+     call of the function that is being defined. */
+  | Float when percent(20, st) =>
+    Printf.sprintf("(-(%s : Float))", gen_exp(scope, t, fuel - 1, st))
+  | Float when percent(30, st) => with_number(["/.", "**."], ~number=float)
+  | Float => operation(["+.", "-.", "*."], Float)
   | String => operation(["++"], String)
-  | Bool when percent(40, st) => operation(["<", "=="], Int)
+  | Bool when percent(20, st) => negation("!")
+  | Bool when percent(50, st) =>
+    switch (pick([`Int, `Float, `Any], st)) {
+    | `Int => operation(["<", "<=", ">", ">="], Int)
+    | `Float => operation(["<.", "<=.", ">.", ">=.", "==.", "!=."], Float)
+    | `Any =>
+      let compared =
+        pick([Int, Int, String, Bool, List(Int), Pair(Int, String)], st);
+      operation(["==", "!="], compared);
+    }
   | Bool => operation(["&&", "||"], Bool)
+  | List(t1) when percent(50, st) =>
+    Printf.sprintf(
+      "(%s :: %s)",
+      gen_exp(scope, t1, fuel - 1, st),
+      gen_exp(scope, t, fuel - 1, st),
+    )
   | List(_) => operation(["@"], t)
   | Sum(_) when Option.is_some(of_option(t)) =>
     let t1 = gen_ty(scope, 0, st);
@@ -822,7 +873,15 @@ and gen_arms = (scope, t: ty, st): list((string, scope)) => {
     [("M", scope), ("N(" ++ x ++ ")", scope1)];
   | List(t1) =>
     let (x, scope1) = binder(scope, t1);
-    [("[]", scope), ("[" ++ x ++ "]", scope1), rest];
+    if (percent(50, st)) {
+      [("[]", scope), ("[" ++ x ++ "]", scope1), rest];
+    } else {
+      let y = name(~avoid=x, hide([x], scope1), t, st);
+      [
+        ("[]", scope),
+        (Printf.sprintf("%s :: %s", x, y), bind(scope1, y, t)),
+      ];
+    };
   | Family(t1) =>
     let (x, scope1) = binder(scope, t1);
     let y = name(~avoid=x, hide([x], scope1), t, st);
@@ -1758,6 +1817,7 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
       literal(Atom(Int(Bigint.of_int(1))))
     | (_, Some({ term: Atom(Bool), _ })) => literal(Atom(Bool(true)))
     | (_, Some({ term: Atom(String), _ })) => literal(Atom(String("s")))
+    | (_, Some({ term: Atom(Float), _ })) => literal(Atom(Float(1.5)))
     | (_, Some({ term: List(_), _ })) =>
       literal(ListLit(([], Typ.fresh(Unknown(SynSwitch)))))
     /* A smaller part has to do for the other types. */

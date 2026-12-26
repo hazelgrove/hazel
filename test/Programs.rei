@@ -17,6 +17,7 @@ open Language;
      tuple as written, folds,
    - constructors without their argument, functions given one argument of two, by
      its place or its label, and `option_bind`,
+   - the operators of Int, Float, String, Bool and lists, and `|>`,
    - what leaves out a part (`if`, `case`, `&&`, `||`), with definitions in it,
    - functions and modules that leave their quantifiers out, those of
      Test_ImplicitQuantificationLaws, used with `@<...>`, mostly at two types,

@@ -24,7 +24,8 @@
    - Left out: an operator or a builtin that has no value for some arguments of
      its type. `1 / 0`, `2 ** (-1)`, `int_of_string("a")` and
      `string_sub("abc", 5, 9)` have no static error and are stuck. Programs draws
-     none of them, so the law is not of programs that have one.
+     no such builtin, and division and powers only by a number that gives a
+     value, so the law is not of programs that have one.
    - Left out: what the Known fault tests pin (see [has_known_fault]).
    - A builtin such as `option_bind` has a `?` in its own type. That is not the
      program's and excuses nothing.
