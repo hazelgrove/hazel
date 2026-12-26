@@ -2345,22 +2345,37 @@ let go_impl =
    [is_large] is asked of a new entry's key and value, never on a hit. */
 let memo_by_size = (~is_large: ('a, 'b) => bool, f: 'a => 'b): ('a => 'b) => {
   open Core.Hash_queue;
-  let table = () => create(Core.Hashtbl.Hashable.poly);
-  let (small, large) = (table(), table());
+  let small = create(Core.Hashtbl.Hashable.poly);
+  /* The large ones are a list, the latest used first, not a hash table: the
+     polymorphic hash reads only the first few ids, so all versions of a program
+     share a bucket, and whether finding the new one first compares it with
+     an old one, from end to end, would depend on which unrelated programs
+     are in the bucket too, that is on random ids. */
+  let large = ref([]);
+  let find_large = key =>
+    /* compare, not equality, which does not skip what is physically shared */
+    switch (List.find(large^, ~f=((k, _)) => Poly.compare(k, key) == 0)) {
+    | None => None
+    | Some((_, value) as entry) =>
+      large := [entry, ...List.filter(large^, ~f=e => !phys_equal(e, entry))];
+      Some(value);
+    };
   key =>
     switch (lookup_and_move_to_back(small, key)) {
     | Some(value) => value
     | None =>
-      switch (lookup_and_move_to_back(large, key)) {
+      switch (find_large(key)) {
       | Some(value) => value
       | None =>
         let value = f(key);
-        let (table, bound) =
-          is_large(key, value) ? (large, 8) : (small, 64);
-        if (length(table) >= bound) {
-          ignore(dequeue_front(table));
+        if (is_large(key, value)) {
+          large := [(key, value), ...List.take(large^, 7)];
+        } else {
+          if (length(small) >= 64) {
+            ignore(dequeue_front(small));
+          };
+          ignore(enqueue_back(small, key, value));
         };
-        ignore(enqueue_back(table, key, value));
         value;
       }
     };
