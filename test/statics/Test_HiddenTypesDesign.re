@@ -669,3 +669,81 @@ let cases =
        Alcotest.(check(string))(program, "0", value_of(read(program)));
      })];
 let tests = ("Statics.HiddenTypesDesign", cases);
+
+/* Use the module design generator's bindings, second names and ways of
+   checking a value. Generate the interface and its two implementations
+   together so changing a representation cannot invalidate a
+   body. The observation is an Int even when the private value is a Bool. */
+let draw = {
+  open QCheck.Gen;
+  let+ names = gen_second_names
+  and+ seed = int_range(0, 9)
+  and+ count = int_range(0, 3)
+  and+ boxed = bool;
+  (names, seed, count, boxed);
+};
+
+let program = (~shown=false,~alias=true,~other=false,~misuse=false,
+    ((names:second_names),seed,count,boxed)) => {
+  let (second,_) = names.binders;
+  let base = other ? "Bool" : "Int";
+  let typ = boxed ? "[" ++ base ++ "]" : base;
+  let initial = other ? "true" : Int.to_string(seed);
+  let initial = boxed ? "[" ++ initial ++ "]" : initial;
+  let signature = "{ type T" ++ (shown ? " = " ++ typ : "") ++ "; let x : T; let next : T -> T; let read : T -> Int }";
+  let body = "{ type T = " ++ typ ++ "; let x = " ++ initial
+    ++ "; let next(t) = t; let read(t) = "
+    ++ (boxed ? "case t | [] => 0 | _ :: _ => 1 end" : other ? "if t then 1 else 0" : "t") ++ " }";
+  names.bind(signature,body,name=>with_alias(~nested=names.nested,second,name,b=>{
+    let path = alias ? b : name;
+    let rec apply = (i,x) => i == 0 ? x : name ++ ".next(" ++ apply(i - 1,x) ++ ")";
+    let value = path ++ ".x";
+    misuse ? value ++ " + 1" : {
+      /* The last place in used_at takes a fresh module parameter. Its
+         private type is different. Use the original module directly here. */
+      let typed = names.place == 4 ? value :
+        List.nth_exn(used_at(~signature,~ty="T",~x="x"),names.place,~at=name,~value=path);
+      name ++ ".read(" ++ apply(count,typed) ++ ")";
+    };
+  }));
+};
+
+let laws = {
+  let law = (name,holds) => QuickAndSlow.law(~quick=2,~count=100,name,
+      QCheck.make(draw,~print=d=>program(d)), holds);
+  let accepted = source => switch(given(source)){
+    | Gives({ty,value}) => (ty,value)
+    | Errors(errors) => QCheck.Test.fail_report(source ++ "\n" ++ String.concat(~sep="\n",errors))
+  };
+  law("Changing a private representation preserves outside errors",d=>{
+    let errors = other => switch(given(program(~other,~misuse=true,d))){
+      | Errors(es)=>es
+      | Gives(_)=>[]
+    };
+    let a=errors(false);
+    let b=errors(true);
+    !List.is_empty(a) && List.equal(String.equal,a,b)
+    || QCheck.Test.fail_report(String.concat(~sep="\n",["Int",...a] @ ["Bool",...b]));
+  })
+  @ law("Every use of a module without holes has a known type",d=>{
+    let source=program(d);
+    let m=Test_Statics_Prelude.statics(read(source));
+    let errors=Haz3lcore.ErrorPrint.all(m);
+    if(!List.is_empty(errors)){QCheck.Test.fail_report(String.concat(~sep="\n",errors));};
+    Id.Map.for_all(m,~f=fun
+      | Info.InfoExp({user_term:{term:Var(_) | Constructor(_) | Dot(_),_},syn_ty,elab_syn_ty,_}) => !Typ.has_unknown(syn_ty) && !Typ.has_unknown(elab_syn_ty)
+      | _=>true);
+  })
+  @ law("Showing a hidden definition preserves the result",d=>{
+    let (_,hidden)=accepted(program(d));
+    let (_,shown)=accepted(program(~shown=true,d));
+    String.equal(hidden,shown) || QCheck.Test.fail_report(hidden ++ " / " ++ shown);
+  })
+  @ law("Replacing a module alias preserves the type and value",d=>{
+    let (t,v)=accepted(program(d));
+    let (t2,v2)=accepted(program(~alias=false,d));
+    String.equal(t,t2) && String.equal(v,v2) || QCheck.Test.fail_report(String.concat(~sep=" / ",[t,v,t2,v2]));
+  });
+};
+
+let law_tests = ("Statics.HiddenTypeLaws",laws);
