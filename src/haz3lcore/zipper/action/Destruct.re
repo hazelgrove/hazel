@@ -124,9 +124,8 @@ let inner_left = (idx: int, z: t, ~root): option(t) =>
     unwrap_quote(Right, t, z |> Caret.set(Outer), ~root)
   | Some(t) =>
     let z = Caret.set(idx == 0 ? Outer : Inner(idx - 1), z);
-    let+ z_init = rm_nth_right(idx, t, z, ~root);
-    let z_final = Zipper.remold_regrout(Left, z_init, ~root);
-    Insert.adjust_caret_pos(~z_final, ~z_init);
+    let+ z = rm_nth_right(idx, t, z, ~root);
+    Zipper.remold_regrout(Left, z, ~root);
   | None => z |> Caret.set(Outer) |> delete(Right)
   };
 
