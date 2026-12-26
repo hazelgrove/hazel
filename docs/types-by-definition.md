@@ -26,9 +26,12 @@ depends on what is visible, a resolved name on its binding site. In
 the last use still depends on the *first* U and through it on T.
 If we cannot justify reuse, run the ordinary rule.
 
-Bring local contexts forward with Ctx.retail and Info.map_ctx, including
-contexts inside label inference. Ancestors must agree or be updated too.
-This way every reader gets current infos, even before moving the cursor.
+An unchanged context and ancestor path keep the original info objects.
+If a new analysis exports the same entries, share its old outgoing context
+too. Otherwise `Ctx.retail` and `Info.map_ctx` bring the local contexts
+forward, including those inside label inference. Retain the elaboration
+object so evaluation can reuse it. An edit can preserve ids, so comparisons
+include signed zeros even in a proof type.
 
 ## Finish on the way back
 
@@ -39,28 +42,41 @@ combination, probes and casts. In particular `let_finish` checks the
 binder with the actual uses below it. That is where unused warnings,
 recursive uses and the pattern infos belong. The root info is made with
 the actual body. There is no provisional hole, second warning pass or
-parallel account of which type escapes. Keep the final shard-id pass.
+parallel account of which type escapes. A binding whose incoming analysis,
+probes and uses all agree keeps its finished result too. Co-contexts are
+maps by name with the uses of each name in traversal order.
 
 A module literal uses the same mechanism recursively. The existing module
 rule determines exports and expectations, feeds each member the scope
 from earlier members and finishes in reverse order. A changed enclosing
 module can reuse definitions inside it, including in nested modules and
 in expression members containing chains. Signature construction, checking
-and path resolution stay with the module rule.
+and path resolution stay with the module rule. A `Mod` root takes this same
+path. Caret auto-probe follows the cursor into a module's members too.
 
-A key still visits the chain, rebuilds enclosing nodes and assembles the
-info map. Budget a pass over items and local infos plus map operations,
-dependency checks, any scope and signature work, and analysis of changed
-definitions. This does not bound the size of co-contexts or types. Check
-the result after each edit against a fresh whole walk, and count actual
-definition analyses separately from wall time.
+## Cost and ownership
+
+`CachedStatics` carries one walk per editor. A worker starts its own.
+In release Chromium, loading 4,000 simple bindings grew the live JS heap by
+58.5 MiB in a chain and 52.6 MiB in a module, including the parsed text,
+infos and editor syntax. On the layout base with a larger stack these
+were 55.7 and 49.8 MiB. These measurements include the editor model
+after garbage collection and exclude the DOM.
+
+Each key visits the items, checks any changed inputs and rebuilds enclosing
+nodes. Start with the previous map of binding infos, retire deleted ids,
+replace changed entries and combine it with the enclosing and other infos.
+Shard ids, warnings and errors still take whole passes. Allow for map
+operations, the size of co-contexts, types and signatures, and analysis
+of changed definitions. A type change may bring every later context forward.
+The edit law checks the result against a whole walk. The scaling check
+counts actual calls of `let_binding` independently of wall time.
 
 ## When hole inference lands
 
-The editor owns one previous walk. A worker or second editor starts its
-own. The decision to store a definition belongs at one boundary. With
-inference, ask there whether the definition or scope is solved alone
+Ask at `Statics.standalone` whether a definition or scope is solved alone
 (`Alone`). A scope `Within` an enclosing definition must run with it.
 Publish only the final walk after solving, never a result with an open
-unknown. The solver's repeated walks can use the same check of the
-source, expectation and names against the current context.
+unknown. The solver can share `DefinitionInputs` across its repeated walks by
+checking the source and expected type and validating the recorded names
+against the current context.
