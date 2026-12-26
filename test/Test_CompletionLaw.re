@@ -372,17 +372,11 @@ let typed = (~root, src): Segment.t =>
   | None => fail("untypeable: " ++ src)
   };
 
-let open_module = (seg: Segment.t): bool =>
-  List.exists(Segment.incomplete_tiles_deep(seg), ~f=t =>
-    Tile.label(t) == ["{", "}"] && Tile.r_shard(t) == 0
-  );
-
 /* completing item by item (complete_items) reads a segment as completing it
    whole (complete_segment_deep) does. completion leaves open what
    the design does. On forms that lost their opening word or bracket, whose
    place is found by reading back over the items before; what is left of them
-   typed, and deleted from the finished program. Not where that leaves a
-   module's `{` open: the two add the `in`s it then lacks at other places */
+   typed, and deleted from the finished program */
 let deleted_differs = (~root: Sort.t, seed: int): option(string) => {
   let (tokens, gone) = Broken.source(~root, seed);
   let src = Broken.text(~without=gone, tokens);
@@ -394,7 +388,6 @@ let deleted_differs = (~root: Sort.t, seed: int): option(string) => {
     ~f=((how, seg)) =>
     switch (completion(~root, seg)) {
     | [] => None
-    | _ when open_module(seg) => None
     | diffs =>
       Some(how ++ ":\n" ++ src ++ "\n" ++ String.concat(~sep="\n", diffs))
     }
@@ -676,39 +669,13 @@ module Session = {
   };
 };
 
-/* a stray `in`, and a form without its `=` that lacks one: the two may give the
-   `in` to different forms */
-let rec claimed_in = (seg: Segment.t): bool => {
-  let binds = ["let", "type", "module", "theorem"];
-  let tiles =
-    List.filter_map(seg, ~f=(p: Piece.t) =>
-      switch (p) {
-      | Tile(t) => Some(t)
-      | Grout(_)
-      | Secondary(_)
-      | Projector(_) => None
-      }
-    );
-  List.exists(tiles, ~f=t =>
-    t.shards == [0]
-    && List.mem(binds, Tile.token(t, 0), ~equal=String.equal)
-  )
-  && List.exists(tiles, ~f=t =>
-       Tile.ends_with_in(t) && !Tile.has_end(Left, t)
-     )
-  || List.exists(tiles, ~f=t => List.exists(t.children, ~f=claimed_in));
-};
-
-let as_whole = (~root, seg) =>
-  open_module(seg) || claimed_in(seg) ? [] : completion(~root, seg);
-
 /* in a program with several broken places the whole reading of one depends on
    the others, which are other items: so one edit of a finished program */
 let one_edit_law =
   holds(
     ~quick=12,
     ~count=3000,
-    ~differs=Session.(run(~differs=as_whole, ~program=finished, ~steps=1)),
+    ~differs=Session.(run(~differs=completion, ~program=finished, ~steps=1)),
     "completion by items is completion, after each key of an edit",
   );
 let kept_law =
