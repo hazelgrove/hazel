@@ -55,6 +55,9 @@ let shown_on = (~utility, ~on_binder=false, x: string, code: string): string => 
             seg,
           ) =>
           Node.text(Printer.of_segment(~holes="?", seg)),
+        splice_view: _ => Virtual_dom.Vdom.Node.none,
+        splice_size: _ => Util.Size.zero,
+        splices: [],
         status: {
           kind: Statics,
           sort: Exp,

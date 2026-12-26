@@ -208,7 +208,9 @@ module M: Projector = {
       keyboard: Some(focus_keyboard),
     };
   let elaborate_syntax = false;
-  let placeholder = (_, info) => {
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  let placeholder = (_, info, _) => {
     let str = info |> get;
     /* Rows and widest line in display columns, so wide glyphs count
      * twice. */

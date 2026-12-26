@@ -60,7 +60,9 @@ module Make = (P: PARAMS) : Projector => {
 
   let focusable = Focusable.non;
   let elaborate_syntax = false;
-  let placeholder = (_, _) => ProjectorCore.Shape.inline(10);
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  let placeholder = (_, _, _) => ProjectorCore.Shape.inline(10);
   let update = (model, _, _) => model;
   let error = (_, _): option(ProjectorBase.error) => None;
 

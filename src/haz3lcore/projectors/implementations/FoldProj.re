@@ -49,7 +49,9 @@ module M: Projector = {
   let focusable = Focusable.non;
   let elaborate_syntax = false;
 
-  let placeholder = (m, _) =>
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  let placeholder = (m, _, _) =>
     ProjectorCore.Shape.inline(Unicode.Width.columns_of_string(m.text));
   let update = (m, _, _) => {
     ...m,

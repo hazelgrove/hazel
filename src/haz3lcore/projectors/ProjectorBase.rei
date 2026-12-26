@@ -87,6 +87,12 @@ module View: {
       Base.segment
     ) =>
     Virtual_dom.Vdom.Node.t;
+  /* A splice's view, by its id: a sub-editor of its own. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type splice_view = Language.Id.t => Virtual_dom.Vdom.Node.t;
+  /* The size of a splice's content, measured in its own frame. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type splice_size = Language.Id.t => Util.Size.t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type args('model, 'action) = {
     model: 'model,
@@ -94,6 +100,9 @@ module View: {
     local: 'action => Ui_effect.t(unit),
     parent: external_action => Ui_effect.t(unit),
     view_seg: seg,
+    splice_view,
+    splice_size,
+    splices: list(Base.splice),
     status,
     core_settings: Language.CoreSettings.t,
   };
@@ -116,7 +125,8 @@ module type Projector = {
   let focusable: Focusable.t;
   let elaborate_syntax: bool;
   let view: View.args(model, action) => View.t;
-  let placeholder: (model, info) => ProjectorCore.Shape.t;
+  let placeholder: (model, info, View.splice_size) => ProjectorCore.Shape.t;
+  let splice_rows: (model, info, View.splice_size) => Language.Id.Map.t(int);
   let update: (model, info, action) => model;
   let error: (model, info) => option(error);
 };
@@ -139,7 +149,8 @@ module type Cooked = {
   let focusable: Focusable.t;
   let elaborate_syntax: bool;
   let view: View.args(model, action) => View.t;
-  let placeholder: (model, info) => ProjectorCore.Shape.t;
+  let placeholder: (model, info, View.splice_size) => ProjectorCore.Shape.t;
+  let splice_rows: (model, info, View.splice_size) => Language.Id.Map.t(int);
   let update: (model, info, action) => model;
   let error: (model, info) => option(error);
 };

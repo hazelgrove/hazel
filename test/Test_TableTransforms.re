@@ -615,7 +615,7 @@ let table_proj_error_tests = {
 let reserved_width = (cells: list((string, Exp.t))): int => {
   let table = mk_table([cells]);
   let model = TableProj.M.init(Exp(table)) |> Option.value_exn;
-  TableProj.M.placeholder(model, mk_info(Some(table))).horizontal;
+  TableProj.M.placeholder(model, mk_info(Some(table)), _ => Util.Size.zero).horizontal;
 };
 
 let table_proj_width_tests = {

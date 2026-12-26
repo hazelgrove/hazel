@@ -188,7 +188,9 @@ module M: Projector = {
     };
   };
 
-  let placeholder = (_, _) => ProjectorCore.Shape.default;
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  let placeholder = (_, _, _) => ProjectorCore.Shape.default;
   let error = (_, _): option(ProjectorBase.error) => None;
 
   let view = ({ model, info, local, view_seg, _ }: View.args(model, action)) =>

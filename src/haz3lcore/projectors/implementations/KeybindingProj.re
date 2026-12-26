@@ -169,7 +169,9 @@ module M: Projector = {
   let display_len = (s: string): int =>
     String.for_all(s, ~f=c => Char.to_int(c) < 128) ? String.length(s) : 1;
 
-  let placeholder = (model, info) => {
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  let placeholder = (model, info, _) => {
     let cols =
       model.isRecording
         ? switch (model.pending) {

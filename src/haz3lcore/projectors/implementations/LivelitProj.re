@@ -230,7 +230,9 @@ module M: Projector = {
     };
   };
 
-  let placeholder = (_model, info): ProjectorCore.Shape.t => {
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  let placeholder = (_model, info, _): ProjectorCore.Shape.t => {
     /* Default size */
     let default = ProjectorCore.Shape.inline(32);
     switch (exp_info(info)) {

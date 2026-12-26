@@ -95,7 +95,7 @@ let view_as = (rid: string, value: Exp.t): ProbeProj.action => {
 };
 
 let drawer_rows = (info, model): int =>
-  switch (ProbeProj.M.placeholder(model, info).vertical) {
+  switch (ProbeProj.M.placeholder(model, info, _ => Util.Size.zero).vertical) {
   | Tab(n) => n
   | Inline
   | Block(_) => 0
@@ -130,6 +130,9 @@ let view =
         seg,
       ) =>
       Virtual_dom.Vdom.Node.text(Printer.of_segment(~holes="?", seg)),
+    splice_view: _ => Virtual_dom.Vdom.Node.none,
+    splice_size: _ => Util.Size.zero,
+    splices: [],
     status: {
       kind: Probe,
       sort: Exp,

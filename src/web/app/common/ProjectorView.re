@@ -533,6 +533,8 @@ let mk_view =
       List.findi(projector_list, ~f=(_, x) => Id.equal(x, p.id))
       |> Option.map(~f=fst)
       |> Option.value_exn;
+    let splices = Segment.direct_splices(p.syntax);
+    let splice_sizes = Measured.splice_sizes(p.syntax);
     let view =
       P.view({
         model: p.model,
@@ -569,6 +571,22 @@ let mk_view =
             sort,
             segment,
           ),
+        /* A splice is drawn as its code for now; its sub-editor is to come. */
+        splice_view: id =>
+          switch (
+            List.find(splices, ~f=(s: Base.splice) => Id.equal(s.id, id))
+          ) {
+          | Some(s) =>
+            div(
+              ~attrs=[Attr.classes(["splice"])],
+              [
+                flex_code(~core_settings, ~font_metrics, Sort.Any, s.content),
+              ],
+            )
+          | None => Node.none
+          },
+        splice_size: id => Measured.splice_size_of(splice_sizes, id),
+        splices,
         status,
         core_settings,
       });

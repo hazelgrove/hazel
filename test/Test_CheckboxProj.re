@@ -53,6 +53,9 @@ let checkbox_view = (~parent=_ => Ui_effect.Ignore, b: bool): Node.t => {
         _,
       ) =>
       failwith("checkbox embeds no syntax"),
+    splice_view: _ => Virtual_dom.Vdom.Node.none,
+    splice_size: _ => Util.Size.zero,
+    splices: [],
     status,
     core_settings: CoreSettings.off,
   };

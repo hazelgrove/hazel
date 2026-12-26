@@ -139,6 +139,9 @@ let view_args =
         _sort,
         _syntax,
       ) => Virtual_dom.Vdom.Node.none,
+    splice_view: _ => Virtual_dom.Vdom.Node.none,
+    splice_size: _ => Util.Size.zero,
+    splices: [],
     status: {
       kind: HTML,
       sort: Exp,

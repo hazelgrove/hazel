@@ -149,7 +149,9 @@ module M: Projector = {
 
   /* A fixed box, core2's default size. core2 resized it by dragging, which
      needs the editor's cell size; dev's View.args doesn't carry that. */
-  let placeholder = (_, _) =>
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  let placeholder = (_, _, _) =>
     ProjectorCore.Shape.{
       horizontal: 40,
       vertical: Block(11),

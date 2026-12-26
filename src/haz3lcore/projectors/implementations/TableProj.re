@@ -61,7 +61,9 @@ module M: Projector = {
       keyboard: None,
     };
   let elaborate_syntax = true;
-  let placeholder = (_, info) =>
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  let placeholder = (_, info, _) =>
     switch (get(info)) {
     | None =>
       let s = info.utility.seg_to_string(info.syntax);

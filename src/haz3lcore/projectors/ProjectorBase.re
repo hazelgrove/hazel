@@ -172,6 +172,15 @@ module View = {
     ) =>
     Node.t;
 
+  /* The view of a splice, by its id: a sub-editor of its own. A thunk, so
+   * that only the splices a projector places are drawn. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type splice_view = Id.t => Node.t;
+
+  /* The size of a splice's content, measured in its own frame. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type splice_size = Id.t => Util.Size.t;
+
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type args('model, 'action) = {
     model: 'model,
@@ -183,6 +192,13 @@ module View = {
     /* Creates a non-interactive embedded syntax view,
      * provided here to address a dependency cycle */
     view_seg: seg,
+    /* Views of the splices in this projector's syntax, for it to place */
+    splice_view,
+    /* Sizes of those splices' contents */
+    splice_size,
+    /* The splices in this projector's syntax, in order, not those of a
+     * projector in it */
+    splices: list(Base.splice),
     /* Parent editor context on the projector */
     status,
     /* Core settings for feature flags */
@@ -266,8 +282,14 @@ module type Projector = {
   let elaborate_syntax: bool;
   /* Renders the DOM views for the projector */
   let view: View.args(model, action) => View.t;
-  /* The space left for the projector in the base editor */
-  let placeholder: (model, info) => ProjectorCore.Shape.t;
+  /* The space left for the projector in the base editor. A projector that
+   * draws its splices sizes itself around them, by [splice_size]. */
+  let placeholder: (model, info, View.splice_size) => ProjectorCore.Shape.t;
+  /* The row, from the top of the placeholder, at which each of the
+   * projector's splices is drawn, so that decorations of the root frame can
+   * line up with a splice's content. The empty map if it has no splices, or
+   * places them where rows say nothing. */
+  let splice_rows: (model, info, View.splice_size) => Id.Map.t(int);
   /* Update the local projector model given an action */
   let update: (model, info, action) => model;
   /* Report an error if the projector can't render properly */
@@ -300,6 +322,9 @@ module Cook = (C: Projector) : Cooked => {
       local: a => args.local(serialize_a(a)),
       parent: args.parent,
       view_seg: args.view_seg,
+      splice_view: args.splice_view,
+      splice_size: args.splice_size,
+      splices: args.splices,
       status: args.status,
       core_settings: args.core_settings,
     });
@@ -318,7 +343,10 @@ module Cook = (C: Projector) : Cooked => {
       Hashtbl.set(placeholder_models, ~key=s, ~data=m);
       m;
     };
-  let placeholder = m => m |> parse_model_memo |> C.placeholder;
+  let placeholder = (m, info, splice_size) =>
+    C.placeholder(parse_model_memo(m), info, splice_size);
+  let splice_rows = (m, info, splice_size) =>
+    C.splice_rows(parse_model_memo(m), info, splice_size);
   let update = (m, i, a) =>
     C.update(m |> deserialize_m, i, a |> deserialize_a) |> serialize_m;
   let error = (m, i) => C.error(m |> deserialize_m, i);

@@ -17,6 +17,10 @@ type t = {
   /* Piece id to the id of the innermost splice whose frame positions it
    * (see mk_splice_frames); ids in the root frame are absent. */
   splice_frames: Id.Map.t(Id.t),
+  /* Splice id to its host projector's id and the row of the splice in the
+   * host's placeholder, from each projector's splice_rows: where the root
+   * frame's decorations find a splice's content. */
+  splice_layout: Id.Map.t((Id.t, int)),
   selection_ids: list(Id.t),
   /* May differ from the term used for semantics: with shards missing,
    * that term is built from the canonically COMPLETED segment
@@ -166,7 +170,8 @@ let mk_refractor_rows =
           ~elaborated,
         );
       let (module P) = ProjectorInit.to_module(entry.kind);
-      let shape = P.placeholder(entry.model, info);
+      /* A refractor holds no splices of its own. */
+      let shape = P.placeholder(entry.model, info, _ => Util.Size.zero);
       switch (shape.vertical) {
       | Inline
       | Block(0)
@@ -183,7 +188,7 @@ let mk =
   let segment = Zipper.unselect_and_zip(z);
   let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
     MakeTerm.go(segment);
-  let (projector_shapes, projector_errors) =
+  let (projector_shapes, splice_layout, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
       ~show_implicit_quantifiers,
       projectors,
@@ -210,6 +215,7 @@ let mk =
     measured,
     splices: mk_splice_map(segment, projector_shapes),
     splice_frames: mk_splice_frames(segment),
+    splice_layout,
     selection_ids: Selection.selection_ids(z.selection),
     terms,
     projectors,
@@ -252,7 +258,7 @@ let refresh_shapes =
       ~elaborated=None,
       old: t,
     ) => {
-  let (shape_map, projector_errors) =
+  let (shape_map, splice_layout, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
       ~show_implicit_quantifiers,
       old.projectors,
@@ -282,6 +288,7 @@ let refresh_shapes =
     projector_errors,
     measured,
     splices: mk_splice_map(old.segment, shape_map),
+    splice_layout,
     cached_manuals: z.refractors.manuals,
     cached_ephemerals: z.refractors.multis.ephemerals,
     shape_info_map: info_map,
@@ -367,3 +374,26 @@ let frame_owns_id = (frame: option(Id.t), id: Id.t, syntax: t): bool =>
   | (None, Some(_))
   | (Some(_), None) => false
   };
+
+/* The row of the document on which a splice's content begins: its host
+ * projector's row, plus the splice's row in the host's block, climbing
+ * through the splices the host is in. An estimate on the grid: where in
+ * the projector the splice is drawn, across, is not known here. */
+let rec doc_row_of_splice = (sid: Id.t, syntax: t): option(int) => {
+  open Util.OptUtil.Syntax;
+  let* (host, offset) = Id.Map.find(syntax.splice_layout, sid);
+  let+ host_row =
+    switch (splice_containing_id(host, syntax)) {
+    | Some((outer_sid, outer)) =>
+      let* m = Measured.find_by_id(host, outer.measured);
+      let+ outer_row = doc_row_of_splice(outer_sid, syntax);
+      outer_row + m.origin.row;
+    | None =>
+      Option.map(
+        Measured.find_by_id(host, syntax.measured),
+        ~f=(m: Measured.measurement) =>
+        m.origin.row
+      )
+    };
+  host_row + offset;
+};

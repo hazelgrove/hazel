@@ -403,7 +403,9 @@ module M: Projector = {
 
   /* Reserve the panel's room rather than overlap the code beneath. Both
      surfaces are a plane and a hue strip, so both fit one box. */
-  let placeholder = (model, _) =>
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  let placeholder = (model, _, _) =>
     model.open_
       ? ProjectorCore.Shape.{
           horizontal: 26,

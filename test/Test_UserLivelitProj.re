@@ -363,7 +363,7 @@ let error_tests = [
 let shape = (src: string): ProjectorCore.Shape.t => {
   let (p, info) = Test_LivelitProj.info_of_first_projector(src);
   let (module P) = ProjectorInit.to_module(p.kind);
-  P.placeholder(p.model, info);
+  P.placeholder(p.model, info, _ => Util.Size.zero);
 };
 
 let rows = (shape: ProjectorCore.Shape.t): int =>

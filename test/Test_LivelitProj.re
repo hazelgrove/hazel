@@ -45,7 +45,7 @@ let info_of_first_projector = (source: string) =>
 
 let width_of = ((p: Piece.projector, info)): int => {
   let (module P) = ProjectorInit.to_module(p.kind);
-  P.placeholder(p.model, info).horizontal;
+  P.placeholder(p.model, info, _ => Util.Size.zero).horizontal;
 };
 
 let placeholder_width = (source: string): int =>
@@ -139,6 +139,9 @@ let projector_view =
         _,
         _,
       ) => Virtual_dom.Vdom.Node.none,
+    splice_view: _ => Virtual_dom.Vdom.Node.none,
+    splice_size: _ => Util.Size.zero,
+    splices: [],
     status: {
       kind: p.kind,
       sort: Exp,

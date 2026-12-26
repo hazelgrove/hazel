@@ -293,6 +293,9 @@ let tests = (
                 _,
                 _,
               ) => Virtual_dom.Vdom.Node.none,
+            splice_view: _ => Virtual_dom.Vdom.Node.none,
+            splice_size: _ => Util.Size.zero,
+            splices: [],
             status: {
               kind: Table,
               sort: Exp,
@@ -359,6 +362,9 @@ let tests = (
               };
               Virtual_dom.Vdom.Node.none;
             },
+            splice_view: _ => Virtual_dom.Vdom.Node.none,
+            splice_size: _ => Util.Size.zero,
+            splices: [],
             status: {
               kind: Table,
               sort: Exp,
@@ -382,7 +388,7 @@ let tests = (
           int,
           "reserved width",
           columns + 4,
-          TableProj.M.placeholder(model, info).horizontal,
+          TableProj.M.placeholder(model, info, _ => Util.Size.zero).horizontal,
         );
       },
     ),

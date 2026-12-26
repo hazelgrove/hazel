@@ -280,7 +280,9 @@ module M: Projector = {
   let init = (info: TermBase.Any.t): option(model) =>
     Option.is_some(SyntaxTerm.get_opt(info)) ? Some({ mode: Show }) : None;
 
-  let placeholder = (_, info): ProjectorCore.Shape.t => {
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  let placeholder = (_, info, _): ProjectorCore.Shape.t => {
     horizontal: SyntaxTerm.width_of_any(info),
     vertical: Tab(1),
   };

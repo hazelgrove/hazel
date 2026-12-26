@@ -11,6 +11,7 @@ type t = {
   measured: Measured.t,
   splices: Id.Map.t(splice),
   splice_frames: Id.Map.t(Id.t),
+  splice_layout: Id.Map.t((Id.t, int)),
   selection_ids: list(Id.t),
   term_data: TermData.t,
   terms: TermMap.t,
@@ -63,3 +64,5 @@ let splice_containing_id: (Id.t, t) => option((Id.t, splice));
 /* Whether a frame (None, the root editor; Some(sid), a splice's sub-editor)
    is the one that places an id on screen. */
 let frame_owns_id: (option(Id.t), Id.t, t) => bool;
+/* The row of the document on which a splice's content begins. */
+let doc_row_of_splice: (Id.t, t) => option(int);
