@@ -963,10 +963,8 @@ module Update = {
             switch (a) {
             | MainEditor(key) =>
               SlideCommands.hold(
-                ~arm=
-                  SlideCommands.arm(~dispatch=k =>
-                    schedule_action(CellAction(MainEditor(k)))
-                  ),
+                ~arm=SlideCommands.arm,
+                ~dispatch=k => schedule_action(CellAction(MainEditor(k))),
                 key,
                 editor.editor,
               )

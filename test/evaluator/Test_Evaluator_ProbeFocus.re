@@ -1535,10 +1535,42 @@ let tests = (
         let step_into = (row, k, z) => {
           let id = probe_on_row(ed, row);
           let sample = List.nth_exn(samples_of(ed, id), k);
-          Haz3lcore.ProbePerform.go(
+          /* Ask about the actual frame on the sample, even when the
+             cursor has moved away from this call. Use the worker's sparse
+             answer for all three jumps and check every sample below. */
+          open Haz3lcore;
+          let step = Live.step_action(sample);
+          let q = PageReply.question(Editor.Model.mk(~root=Exp, z));
+          let full =
+            CachedStatics.init(
+              ~settings=CoreSettings.on,
+              ~root=Exp,
+              ~stitch=Fn.id,
+              ~is_dynamic_term=false,
+              z,
+            );
+          let reply =
+            PageReply.answer(
+              {
+                ...q,
+                probe_sites:
+                  Web.SlideCommands.probe_sites(Perform(Probe(step))),
+              },
+              full,
+            );
+          let sparse =
+            PageReply.receive(
+              ~request_id=full.revision,
+              reply,
+              {
+                ...CachedStatics.empty,
+                requested: full.revision,
+              },
+            );
+          ProbePerform.go(
             ~syntax=ed.syntax,
-            ~statics=statics_of(ed),
-            Live.step_action(sample),
+            ~statics=PageStatics.of_cache(sparse),
+            step,
             z,
           );
         };

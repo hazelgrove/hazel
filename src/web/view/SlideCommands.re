@@ -8,7 +8,7 @@ type wait = {
   view_id: int,
   cursor: Zipper.t,
   command: CodeEditable.Update.t,
-  following: Queue.t(CodeEditable.Update.t),
+  following: Queue.t(unit => unit),
 };
 let pending: ref(option(wait)) = ref(None);
 let requires = (action: CodeEditable.Update.t, z) =>
@@ -19,7 +19,7 @@ let requires = (action: CodeEditable.Update.t, z) =>
   | ContextMenu(_)
   | DebugConsole(_) => false
   };
-let notice = message => {
+let show_notice = message => {
   let d = Dom_html.document;
   let node = Dom_html.createDiv(d);
   node##.className := Js.string("command-notice");
@@ -28,6 +28,7 @@ let notice = message => {
   Dom.appendChild(d##.body, node);
   () => Dom.removeChild(d##.body, node);
 };
+let notice = ref(show_notice);
 let dismiss = ref(() => ());
 let clear = () => {
   pending := None;
@@ -54,7 +55,17 @@ let needs_probe_sites = (key, statics: CachedStatics.t) =>
       )
   | _ => false
   };
-let hold = (~arm, action, model: CodeEditable.Model.t) => {
+/* History receives Undo and Redo before they reach a cell. Save their
+   ordinary dispatch alongside the editor actions so Undo after a fast
+   completion undoes the right edit. */
+let behind_command = dispatch =>
+  switch (pending^) {
+  | Some(w) when !WorkerClient.is_abandoned(w.request_id) =>
+    Queue.enqueue(w.following, dispatch);
+    true;
+  | _ => false
+  };
+let hold = (~dispatch, ~arm, action, model: CodeEditable.Model.t) => {
   let z = model.editor.state.zipper;
   let request_id = model.statics.requested;
   switch (pending^) {
@@ -63,7 +74,7 @@ let hold = (~arm, action, model: CodeEditable.Model.t) => {
         w.view_id == model.view_id
         && w.request_id == request_id
         && !WorkerClient.is_abandoned(request_id) =>
-    Queue.enqueue(w.following, action);
+    Queue.enqueue(w.following, () => dispatch(action));
     true;
   | _ =>
     clear();
@@ -82,7 +93,7 @@ let hold = (~arm, action, model: CodeEditable.Model.t) => {
         following: Queue.create(),
       };
       pending := Some(wait);
-      arm(wait);
+      arm(~dispatch, wait);
       true;
     } else {
       false;
@@ -92,14 +103,14 @@ let hold = (~arm, action, model: CodeEditable.Model.t) => {
 let flush = (~dispatch, ~drop, w) => {
   clear();
   if (drop) {
-    let close = notice("Still checking types. Skipped one command.");
+    let close = notice^("Still checking types. Skipped one command.");
     ignore(
       Dom_html.window##setTimeout(Js.wrap_callback(close), Js.float(3000.)),
     );
   } else {
     dispatch(w.command);
   };
-  Queue.iter(w.following, ~f=dispatch);
+  Queue.iter(w.following, ~f=send => send());
 };
 let arm = (~dispatch, w) => {
   let later = (ms, f) =>
@@ -118,7 +129,7 @@ let arm = (~dispatch, w) => {
       ),
     );
   later(300., () =>
-    dismiss := notice("Checking types. Your keys are queued.")
+    dismiss := notice^("Checking types. Your keys are queued.")
   );
   later(2000., () => flush(~dispatch, ~drop=true, w));
 };
@@ -137,10 +148,18 @@ let resume = (~dispatch, model: CodeEditable.Model.t) =>
         Poly.equal(w.cursor.caret, z.caret)
         && Poly.equal(w.cursor.selection, z.selection)
         && Poly.compare(w.cursor.relatives, z.relatives) == 0
-        && Poly.equal(
-             w.cursor.refractors.sample_focus,
-             z.refractors.sample_focus,
-           );
+        /* An outstanding sample can arrive while Tab waits. Only
+           gestures on a particular sample depend on that focus. */
+        && (
+          switch (w.command) {
+          | Perform(Probe(Pin(_) | StepInto(_))) =>
+            Poly.equal(
+              w.cursor.refractors.sample_focus,
+              z.refractors.sample_focus,
+            )
+          | _ => true
+          }
+        );
       flush(~dispatch, ~drop=!same, w);
     }
   };

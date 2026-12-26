@@ -694,7 +694,23 @@ let ordered = ((which, keys, deliveries)) => {
               take(1, insert(first));
               take(2, Editors(Scratch(CellAction(MainEditor(command)))));
               List.iteri(keys, ~f=(i, n) =>
-                take(i + 3, insert(Int.to_string(n)))
+                take(
+                  i + 3,
+                  switch (n) {
+                  | 10 => Editors(Scratch(CellAction(MainEditor(TAB))))
+                  | 11 =>
+                    Globals(
+                      ActiveEditor(Move(Goal(BindingSiteOfIndicatedVar))),
+                    )
+                  | 12 => Globals(ActiveEditor(Move(Local(Left, ByChar))))
+                  | 13 => Globals(ActiveEditor(Probe(ToggleManual)))
+                  | 14 => insert("+")
+                  | 15 => Globals(ActiveEditor(Select(Term(Current))))
+                  | 16 => undo
+                  | 17 => redo
+                  | _ => insert(Int.to_string(n))
+                  },
+                )
               );
               drain(12);
               let editor = cell(page).editor;
@@ -703,14 +719,20 @@ let ordered = ((which, keys, deliveries)) => {
               };
               let z = editor.editor.state.zipper;
               let probes = Haz3lcore.CachedStatics.probe_ids_of_zipper(z);
+              /* A livelit's expansion introduces a projector. The plain
+                 text printer removes its id, so read both endpoints from
+                 the editor that actually draws them. */
+              let measured = editor.editor.syntax.measured;
+              let caret = Haz3lcore.Zipper.Caret.point(measured, z);
+              let anchor =
+                Haz3lcore.Zipper.selection_anchor_point(measured, z);
               answer :=
                 Int.to_string(Util.Id.Map.length(probes))
                 ++ " probes, "
-                ++ Haz3lcore.Printer.of_zipper(
-                     ~holes="?",
-                     ~caret="|",
-                     editor.editor.state.zipper,
-                   );
+                ++ Util.Point.show(caret)
+                ++ Option.value_map(anchor, ~default="", ~f=Util.Point.show)
+                ++ " "
+                ++ Haz3lcore.Printer.of_zipper(~holes="?", z);
             },
           ),
     );
@@ -724,11 +746,83 @@ let ordered = ((which, keys, deliveries)) => {
   true;
 };
 
+/* Never acknowledge the edit. A deadline must release everything after
+   the command, even when it still cannot answer that command. */
+let no_answer = () => {
+  let message = ref("");
+  let saved = SlideCommands.notice^;
+  SlideCommands.notice :=
+    (
+      text => {
+        message := text;
+        () => message := "";
+      }
+    );
+  WorkerClient.slides := true;
+  Exn.protect(
+    ~finally=
+      () => {
+        WorkerClient.slides := false;
+        SlideCommands.clear();
+        SlideCommands.notice := saved;
+        SlideCheck.current := None;
+      },
+    ~f=
+      () =>
+        Test_WorkerServer.Loop.with_timers(advance =>
+          with_page(
+            ~transmit=(_, _) => (),
+            (page, ~run as _, ~finish as _) => {
+              let printed = () =>
+                Haz3lcore.Printer.of_zipper(
+                  ~holes="?",
+                  ~caret="|",
+                  cell(page).editor.editor.state.zipper,
+                );
+              act(
+                page,
+                Globals(
+                  ActiveEditor(Paste("let m = (length=1,x=2) in m.l")),
+                ),
+              );
+              act(page, insert("e"));
+              let before = printed();
+              act(page, Editors(Scratch(CellAction(MainEditor(TAB)))));
+              act(page, insert("+"));
+              act(page, insert("2"));
+              advance(300.);
+              check(
+                bool,
+                "show the wait",
+                true,
+                String.is_substring(message^, ~substring="queued"),
+              );
+              check(string, "keys held", before, printed());
+              advance(1700.);
+              settle(page);
+              check(
+                bool,
+                "show the skipped command",
+                true,
+                String.is_substring(message^, ~substring="Skipped"),
+              );
+              check(
+                bool,
+                "release following keys in order",
+                true,
+                String.is_substring(printed(), ~substring="m.le+2|"),
+              );
+            },
+          )
+        ),
+  );
+};
+
 let command_rows =
   QCheck.(
     triple(
       int_bound(7),
-      list_size(Gen.int_range(1, 4), int_bound(9)),
+      list_size(Gen.int_range(1, 4), int_bound(17)),
       int_bound(255),
     )
   );
@@ -761,6 +855,14 @@ let tests = (
       },
     )
   @ [
+    test_case(
+      "Skip only the waiting command when the worker is silent",
+      `Quick,
+      no_answer,
+    ),
+    test_case("Undo behind a completion undoes the last typed key", `Quick, () =>
+      ignore(ordered((0, [14, 16], 0)))
+    ),
     /* An import cancels what runs only once the file is read. */
     test_case("An unreadable import leaves the run alone", `Quick, () =>
       with_page((page, ~run as _, ~finish) => {
