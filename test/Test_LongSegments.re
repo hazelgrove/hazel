@@ -72,20 +72,16 @@ let remold_tests =
 
 let concave = Nib.Shape.(concave(), concave());
 
-let label_segments = [
-  lazy(repeat(() => [tile(["."]), tile(["a"])])),
-  lazy(
-    repeat(() => [tile(["a"]), tile(["="]), tile(["b"]), tile([","])])
-    |> List.take(_, n)
-  ),
-  lazy([
-    Piece.mk_tile(
-      Form.classify_label(Exp, ["(", ")"]),
-      [Lazy.force(words)],
+/* Keep all three sorts on the same shard as the pieces they share. */
+let labels = (name, seg) =>
+  safe(
+    "remold labels, and a child with none: " ++ name,
+    on_each([seg], seg =>
+      List.iter([Sort.Typ, Pat, Exp], ~f=sort =>
+        ignore(Segment.remold(seg, sort))
+      )
     ),
-  ]),
-  lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
-];
+  );
 
 let tests = (
   "Long segments",
@@ -102,13 +98,31 @@ let tests = (
       ),
     ),
   ]
-  @ List.map([Sort.Typ, Pat, Exp], ~f=sort =>
-      safe(
-        "remold labels, and a child with none, as " ++ Sort.show(sort),
-        on_each(label_segments, Segment.remold(_, sort)),
-      )
-    )
   @ [
+    labels("projections", lazy(repeat(() => [tile(["."]), tile(["a"])]))),
+    labels(
+      "entries",
+      lazy(
+        List.concat(
+          List.init(n / 4, ~f=_ =>
+            [tile(["a"]), tile(["="]), tile(["b"]), tile([","])]
+          ),
+        )
+      ),
+    ),
+    labels(
+      "child",
+      lazy([
+        Piece.mk_tile(
+          Form.classify_label(Exp, ["(", ")"]),
+          [Lazy.force(words)],
+        ),
+      ]),
+    ),
+    labels(
+      "trailing spaces",
+      lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
+    ),
     safe("regrout", on_each([words, lines], Segment.regrout(concave))),
     safe(
       "reassemble and rescan",
