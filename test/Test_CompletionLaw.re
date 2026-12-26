@@ -133,11 +133,15 @@ module Broken = {
     );
   };
 
-  let rec expression = (r, ~indent, depth): list(token) => {
-    let sub = () => expression(r, ~indent, depth - 1);
+  /* [breaks]: what an expression is after, as a definition's `=`, can end its
+     line, also with the expression no deeper than the member it is in */
+  let rec expression = (~breaks=false, r, ~indent, depth): list(token) => {
+    let sub = () => expression(~breaks, r, ~indent, depth - 1);
+    let before_sub = () => breaks ? gap(r, indent) : word(" ");
     let delim = form();
     switch (depth <= 0 ? 0 : int(r, 13)) {
-    | 1 => delim("(") @ statements(r, ~indent, depth - 1) @ delim(")")
+    | 1 =>
+      delim("(") @ statements(~breaks, r, ~indent, depth - 1) @ delim(")")
     | 2 => delim("[") @ sub() @ word(", ") @ sub() @ delim("]")
     | 3
     | 4 => sub() @ delim(";") @ gap(r, indent) @ sub()
@@ -147,7 +151,7 @@ module Broken = {
       delim("let")
       @ word(" " ++ pick(r, ["x", "y"]) ++ " ")
       @ delim("=")
-      @ word(" ")
+      @ before_sub()
       @ sub()
       @ word(" ")
       @ delim("in")
@@ -157,14 +161,14 @@ module Broken = {
       delim("if")
       @ word(" x ")
       @ delim("then")
-      @ word(" ")
+      @ before_sub()
       @ sub()
       @ word(" ")
       @ delim("else")
-      @ word(" ")
+      @ before_sub()
       @ sub()
-    | 9 => sub() @ word(" + ") @ sub()
-    | 10 => delim("fun") @ word(" x ") @ delim("->") @ word(" ") @ sub()
+    | 9 => sub() @ word(" +") @ before_sub() @ sub()
+    | 10 => delim("fun") @ word(" x ") @ delim("->") @ before_sub() @ sub()
     | 11
     | 12 =>
       let rule = _ => {
@@ -173,7 +177,7 @@ module Broken = {
         @ delim("|")
         @ word(" " ++ pick(r, ["A", "1", "_"]) ++ " ")
         @ delim("=>")
-        @ word(" ")
+        @ before_sub()
         @ sub();
       };
       delim("case")
@@ -186,18 +190,29 @@ module Broken = {
     };
   }
   /* what a bracket holds: an expression, or some, one after the other */
-  and statements = (r, ~indent, depth) =>
+  and statements = (~breaks=false, r, ~indent, depth) =>
     List.init(1 + int(r, 3), ~f=k =>
       (k == 0 ? [] : delim(";") @ gap(r, indent))
-      @ expression(r, ~indent, k == 0 ? depth : min(depth, 1))
+      @ expression(~breaks, r, ~indent, k == 0 ? depth : min(depth, 1))
     )
     |> List.concat;
 
-  let members = (r, ~indent, depth): list(token) =>
+  /* a module's name, with its signature or without */
+  let named = (r, name) =>
+    word(
+      " "
+      ++ name
+      ++ " "
+      ++ pick(r, ["", "", ": { let a : Int; type T = Int } "]),
+    );
+
+  let members = (~breaks=false, r, ~indent, depth): list(token) =>
     List.init(
       1 + int(r, 3),
       ~f=k => {
-        let body = () => expression(r, ~indent=indent + 2, depth);
+        /* a definition that starts a line can start it where the member does */
+        let indent_in = breaks ? indent : indent + 2;
+        let body = () => expression(~breaks, r, ~indent=indent_in, depth);
         let delim = form();
         (k == 0 ? [] : word("\n" ++ String.make(indent, ' ')))
         @ (
@@ -211,14 +226,14 @@ module Broken = {
             @ delim("end")
           | 2 =>
             delim("module")
-            @ word(" N ")
+            @ named(r, "N")
             @ delim("=")
             @ word(" { let c = 1 }")
           | _ =>
             delim("let")
             @ word(" " ++ pick(r, ["a", "b"]) ++ " ")
             @ delim("=")
-            @ word(" ")
+            @ (breaks ? gap(r, indent) : word(" "))
             @ body()
           }
         )
@@ -227,19 +242,31 @@ module Broken = {
     )
     |> List.concat;
 
-  let program = (r, ~root: Sort.t): list(token) =>
-    switch (root, int(r, 4)) {
-    | (Mod, _) => members(r, ~indent=0, 3)
+  /* [loads]: of the programs that the fast parser reads, so no `;` after the
+     last member, and always with a module; laid out in more ways */
+  let program = (~loads=false, r, ~root: Sort.t): list(token) => {
+    let members = (~indent) => {
+      let members =
+        members(
+          ~breaks=loads,
+          r,
+          ~indent,
+          Sort.equal(root, Mod) && !loads ? 3 : 2,
+        );
+      loads ? List.drop_last_exn(members) : members;
+    };
+    switch (root, loads ? 0 : int(r, 4)) {
+    | (Mod, _) => members(~indent=0)
     | (_, 0) =>
       let delim = form();
       let brace = form();
       delim("module")
-      @ word(" M ")
+      @ named(r, "M")
       @ delim("=")
       @ word(" ")
       @ brace("{")
       @ word("\n  ")
-      @ members(r, ~indent=2, 2)
+      @ members(~indent=2)
       @ word("\n")
       @ brace("}")
       @ word(" ")
@@ -248,6 +275,7 @@ module Broken = {
       @ expression(r, ~indent=0, 1);
     | _ => expression(r, ~indent=0, 4)
     };
+  };
 
   let opens = token =>
     List.mem(
@@ -704,33 +732,43 @@ let members_of = (t: Language.Exp.t): list(option(string)) => {
   of_exp(t);
 };
 
-/* every member written is a member, whatever is unfinished before it: with a
-   hole among them, the module's type is unknown. Not for the
-   same text typed: a `let` typed after an unfinished member is read as an
-   expression's, and stays one */
+/* every member written is a member, whatever is unfinished before it, whether
+   typed or left by deletions: with a hole among them, the module's type is
+   unknown */
 let lost_member = (~root: Sort.t, seed: int): option(string) => {
   let (names, tokens, gone) = unfinished_members(~root, seed);
   let src = Broken.text(~without=gone, tokens);
-  let deleted = Broken.deleted(~root, tokens, gone);
-  let items = CanonicalCompletion.complete_items(~sort=root, deleted);
-  let has = members_of(term(~root, items));
-  let lost =
-    has == List.map(~f=Option.some, names)
-      ? []
-      : [
-        "has "
-        ++ String.concat(
-             ~sep=" ",
-             List.map(~f=Option.value(~default="?"), has),
-           )
-        ++ ":\n"
-        ++ Printer.of_segment(
-             ~holes="?",
-             ~concave_holes="~",
-             items.completed_seg,
-           ),
-      ];
-  switch (lost @ completion(~root, deleted)) {
+  let lost = (how, seg) => {
+    let items = CanonicalCompletion.complete_items(~sort=root, seg);
+    let has = members_of(term(~root, items));
+    let differs =
+      has == List.map(~f=Option.some, names)
+        ? []
+        : [
+          "has "
+          ++ String.concat(
+               ~sep=" ",
+               List.map(~f=Option.value(~default="?"), has),
+             )
+          ++ ":\n"
+          ++ Printer.of_segment(
+               ~holes="?",
+               ~concave_holes="~",
+               items.completed_seg,
+             ),
+        ];
+    switch (differs @ completion(~root, seg)) {
+    | [] => []
+    | why => [how, ...why]
+    };
+  };
+  switch (
+    lost("deleted", Broken.deleted(~root, tokens, gone))
+    @ lost(
+        "typed",
+        MakeTerm.semantic_source(CorpusUtil.typed_zipper(~root, src)),
+      )
+  ) {
   | [] => None
   | why => Some(String.concat(~sep="\n", [src, ...why]))
   };
@@ -742,6 +780,134 @@ let members_law =
     ~count=1500,
     ~differs=lost_member,
     "a module has every member written, unfinished or not",
+  );
+
+/* a program typed key by key, and the same text loaded, are the same program */
+let loads_otherwise = (~root: Sort.t, seed: int): option(string) => {
+  let src =
+    Broken.text(
+      Broken.program(~loads=true, Stdlib.Random.State.make([|seed|]), ~root),
+    );
+  let completed = CanonicalCompletion.complete_items(~sort=root);
+  switch (CorpusUtil.parse(~root, src)) {
+  /* loaded by the parser that reads it key by key */
+  | None => None
+  | Some(loaded) =>
+    let typed =
+      MakeTerm.semantic_source(CorpusUtil.typed_zipper(~root, src));
+    let (typed, loaded) = (completed(typed), completed(loaded));
+    let (term_typed, term_loaded) = (
+      term(~root, typed),
+      term(~root, loaded),
+    );
+    if (Language.Equality.(syntactic.exp)(term_typed, term_loaded)) {
+      None;
+    } else {
+      let show = (how, r: CanonicalCompletion.completion_result, term) =>
+        "\n"
+        ++ how
+        ++ ", completed:\n"
+        ++ Printer.of_segment(
+             ~holes="?",
+             ~concave_holes="~",
+             r.completed_seg,
+           )
+        ++ "\nread as:\n"
+        ++ Language.Exp.show(term);
+      Some(
+        src
+        ++ show("typed", typed, term_typed)
+        ++ show("loaded", loaded, term_loaded),
+      );
+    };
+  };
+};
+let loaded_law =
+  holds(
+    ~quick=8,
+    ~count=1500,
+    ~differs=loads_otherwise,
+    "a program typed, and the same text loaded, are the same program",
+  );
+
+/* ---- Format reads a missing `;` as a `;` ---- */
+
+/* members over some lines, in nested modules too, each line indented at
+   random: the program and which `;`s to delete */
+let laid_out_members =
+    (~root: Sort.t, seed: int): (list(Broken.token), list(int)) => {
+  let r = Stdlib.Random.State.make([|seed|]);
+  let pick = xs => Broken.pick(r, xs);
+  let (word, delim) = Broken.(word, delim);
+  /* any indentation: what separates these members is written or a grout */
+  let line = () =>
+    word(
+      pick(["\n", "\n", "\n", "\n\n"]) ++ String.make(Broken.int(r, 7), ' '),
+    );
+  let lines = parts => List.concat(List.intersperse(parts, ~sep=line()));
+  let rec members = depth =>
+    List.init(
+      2 + Broken.int(r, 3),
+      ~f=_ => {
+        let words = xs => lines(List.map(~f=word, xs));
+        switch (Broken.int(r, depth <= 0 ? 7 : 9)) {
+        | 0 => word("1 + 2")
+        | 1 => word("type T = Int")
+        | 2 => words(["test", "1 == 1", "end"])
+        | 3 => word("let a = 1") @ word(pick(["", " # c #"]))
+        | 4 => words(["let f = fun x ->", "x"])
+        | 5 => words(["let g = case 1", "| 1 => 2", "| _ =>", "3", "end"])
+        | 6 => words(["let h = if true then", "1", "else", "(2 +", "3)"])
+        | _ =>
+          word("module N = {")
+          @ line()
+          @ members(depth - 1)
+          @ line()
+          @ word("}")
+        };
+      },
+    )
+    |> List.intersperse(
+         ~sep=(Broken.int(r, 2) == 0 ? word : delim)(";") @ line(),
+       )
+    |> List.concat;
+  let tokens =
+    Sort.equal(root, Mod)
+      ? members(1)
+      : word("module M = {") @ line() @ members(1) @ word("\n} in\n1");
+  (tokens, Broken.delimiters(tokens));
+};
+
+let formats_otherwise = (~root: Sort.t, seed: int): option(string) => {
+  let (tokens, gone) = laid_out_members(~root, seed);
+  let formatted = seg =>
+    Zipper.unzip(seg)
+    |> Perform.reindent_zipper(~root)
+    |> Printer.of_zipper(~holes="", ~concave_holes="")
+    |> String.split_lines
+    |> List.map(~f=line =>
+         String.rstrip(String.filter(line, ~f=c => !Char.equal(c, ';')))
+       )
+    |> String.concat(~sep="\n");
+  let written = formatted(CorpusUtil.seg_of(~root, Broken.text(tokens)));
+  let missing = formatted(Broken.deleted(~root, tokens, gone));
+  String.equal(written, missing)
+    ? None
+    : Some(
+        Broken.text(~without=gone, tokens)
+        ++ "\nwith each `;`:\n"
+        ++ written
+        ++ "\nwithout some:\n"
+        ++ missing,
+      );
+};
+
+let format_law =
+  holds(
+    ~quick=15,
+    ~count=1500,
+    ~differs=formats_otherwise,
+    "Format lays out members alike, with each `;` and without some",
   );
 
 /* the smallest of each kind, and where the opener goes */
@@ -967,7 +1133,7 @@ let reaching = [
   (
     "a line, the open forms further up",
     "module M = {\n  fun x  x;\n  let y = 1;\n in\n(2)",
-    "module M = {\n  fun x  ->x;\n  let y = 1;?\n in?}\n(2)in?",
+    "module M = {\n  fun x  ->x;\n  let y = 1;?\n} in\n(2)",
   ),
 ];
 let reaching_case = ((name, src, want)) =>
@@ -1158,6 +1324,12 @@ let edits = [
     List.init(4, ~f=_ => Action.Destruct(Local(Left, ByChar))),
   ),
   (
+    "a `let` typed before a name in a module's signature",
+    "module N : { let a : Int; type T = Int } = { let c = 1 };",
+    (0, 17),
+    List.map(~f=c => Action.Insert(c), ["l", "e", "t", " "]),
+  ),
+  (
     "a bracket deleted with what is before it, which leaves a hole",
     "let a = [1;\n    let y = 2 in\n\n  1];",
     (3, 4),
@@ -1251,5 +1423,7 @@ let tests = (
   @ law
   @ one_edit_law
   @ kept_law
-  @ members_law,
+  @ members_law
+  @ loaded_law
+  @ format_law,
 );

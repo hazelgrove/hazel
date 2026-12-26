@@ -747,6 +747,17 @@ let compound_defs: FormLabel.t => list((family, Mold.t)) = {
   label => Option.value(Hashtbl.find(tbl, label), ~default=[]);
 };
 
+/* A form only a member level holds: every compound row of [label] is
+ * Mod or Sig sorted (`let =`, `type =`, `module =`, a sig's `let` and
+ * `module`). Only the compound rows: a one-token label (a sig's `let`)
+ * also spells that token's atomic molds, a variable's. */
+let is_member_label = (label: FormLabel.t): bool =>
+  switch (compound_defs(label)) {
+  | [] => false
+  | rows =>
+    List.for_all(~f=((_, m: Mold.t)) => Sort.is_member_list(m.out), rows)
+  };
+
 /* Candidate order breaks ties among junction-fitting molds during
  * remolding and picks the classified form, so the InfixDelimiterPrefix
  * backups go LAST: a symbolic prefix like `-` is also a real operator

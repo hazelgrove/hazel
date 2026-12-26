@@ -198,6 +198,73 @@ let without_form = (sort: Sort.t, t: Tile.t): Tile.t =>
     t;
   };
 
+/* The tiles of [seg] that are a mid-form keyword's proper prefix (`t` of
+   `then`, `te` of `test`) as the first content of their line, where no open form
+   before them, nor [owed], expects that keyword: those with the placeholder
+   operator mold of such a prefix, and those already [pinned]. In
+   [remold_level] they take their operand form, so they start something new as
+   any variable there does, rather than continuing the line above. */
+let fresh_line_prefixes =
+    (~owed: list(Token.t), ~pinned: Id.Set.t, seg: t): Id.Set.t => {
+  let is_prefix = (t: Tile.t) =>
+    Id.Set.mem(pinned, t.id)
+    || (
+      switch (t.form) {
+      | TokInfix(tok) =>
+        Token.is_potential_operand(tok)
+        && List.mem(
+             Form.remold_candidates([tok], t.sort),
+             (Form.Tok(tok), t.sort),
+             ~equal=Poly.equal,
+           )
+      | Tok(_)
+      | Compound(_) => false
+      }
+    );
+  /* [expected]: the keywords that the forms so far wait for */
+  let rec go = (~expected, found, fresh, ps: t) =>
+    switch (ps) {
+    | [] => found
+    | [p, ...ps] when Piece.is_linebreak(p) =>
+      go(~expected, found, true, ps)
+    | [Secondary(_) as p, ...ps] when Piece.is_space(p) =>
+      go(~expected, found, fresh, ps)
+    | [Grout(_), ...ps] => go(~expected, found, fresh, ps)
+    | [Tile(t), ...ps]
+        when
+          fresh
+          && is_prefix(t)
+          && !List.exists(~f=Tile.begins_token(t), expected) =>
+      go(~expected, Id.Set.add(found, t.id), false, ps)
+    | [Tile(t), ...ps] =>
+      let r = Tile.r_shard(t);
+      let missing =
+        Tile.missing_shard_indices(t)
+        |> List.filter(~f=i => i > r)
+        |> List.map(~f=Tile.token(t));
+      go(~expected=missing @ expected, found, false, ps);
+    | [Secondary(_) | Projector(_), ...ps] => go(~expected, found, false, ps)
+    };
+  go(~expected=owed, Id.Set.empty, false, seg);
+};
+
+/* [t] heads a member of an enclosing member level in [parent_sorts]: a
+   sig's `let` or `module`, whose one-token label also spells a variable.
+   An operand below that level ends before it, as before the member's `;`,
+   and the member level takes it. Only the operand loops a sig member's
+   tail reaches check it: Pat (`let x`), Typ (`let x : Int`) and MPat
+   (`module N : {}`). No sig form ends in a TPat or an Exp, and under a
+   module the member labels (`let =`, `type =`, `module =`) already fail
+   to remold at an operand sort. */
+let heads_member_of = (parent_sorts: list(Sort.t), t: Tile.t): bool =>
+  Form.is_member_label(Tile.label(t))
+  && List.exists(
+       ~f=
+         ((_, m: Mold.t)) =>
+           List.mem(parent_sorts, m.out, ~equal=Poly.equal),
+       Form.compound_defs(Tile.label(t)),
+     );
+
 /* The [remold_*] functions go over a segment with [acc], what is already
    remolded, last piece first. Each recursion along the segment is a tail call:
    a segment can have tens of thousands of pieces, and a browser's stack does
@@ -336,6 +403,61 @@ and remold_owed = (acc: t, t: Tile.t, tl: t): t => {
   let (_, r) = Tile.nibs(t);
   remold_onto([Tile(t), ...acc], r.shape, tl, r.sort);
 }
+/* A whole level, as [remold], with each fresh-line prefix in its operand
+   form: the level is remolded with a variable in its place that begins no
+   keyword, so that what is around it is molded as around any variable */
+and remold_level = (~shape=?, ~owed: list(Token.t), seg: t, s: Sort.t): t => {
+  let rec go = (pinned: Id.Set.t) => {
+    let hold = (originals, p: Piece.t) =>
+      switch (p) {
+      | Tile(t) when Id.Set.mem(pinned, t.id) => (
+          Id.Map.set(originals, ~key=t.id, ~data=t),
+          Piece.Tile({
+            ...t,
+            form: Tok("x"),
+          }),
+        )
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => (originals, p)
+      };
+    let restore = (originals, p: Piece.t) =>
+      switch (p) {
+      | Tile({ id, sort, _ }) when Id.Map.mem(originals, id) =>
+        let t: Tile.t = Id.Map.find_exn(originals, id);
+        let form = Form.Tok(Tile.token(t, 0));
+        Piece.Tile(
+          Form.equal(t.form, form) && Sort.equal(t.sort, sort)
+            ? t
+            : {
+              ...t,
+              form,
+              sort,
+            },
+        );
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => p
+      };
+    let r =
+      if (Id.Set.is_empty(pinned)) {
+        remold(~shape?, seg, s);
+      } else {
+        let (originals, held) =
+          List.fold_map(~f=hold, ~init=Id.Map.empty, seg);
+        List.map(~f=restore(originals), remold(~shape?, held, s));
+      };
+    /* Each pass decides anew: with one prefix an operand, the next may read as
+       a prefix where it read as an operand, and a `let` below may be another
+       form, which expects its `in`. What is before a prefix decides about it,
+       so the first ones are settled first, and this ends. */
+    let fresh = fresh_line_prefixes(~owed, ~pinned, r);
+    Id.Set.equal(fresh, pinned) ? r : go(fresh);
+  };
+  go(Id.Set.empty);
+}
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
   /* No form for this label in s: an incomplete tile with its first shard
@@ -392,7 +514,13 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
                   != List.nth_exn(orig_mold.in_, l)
                   || has_stale_label(child)
                 )) {
-              remold(child, List.nth_exn(remolded_mold.in_, l));
+              /* the child's next shard is present, so [t] owes nothing
+                 between them */
+              remold_level(
+                ~owed=[],
+                child,
+                List.nth_exn(remolded_mold.in_, l),
+              );
             } else {
               child;
             };
@@ -530,26 +658,11 @@ and remold_typ_uni =
         tl,
         parent_sorts,
       )
+    | Tile(t) when heads_member_of(parent_sorts, t) => (acc, shape, seg)
     | Tile(t) =>
-      /* If we encounter ; and Mod or Sig is a parent sort, return to let the parent
-         handle it as ModSeq/SigSeq. This handles cases like `type T = Int;` where ;
-         follows a Typ child of ModType or SigType. */
+      /* What is no type is the parent's: the `;` of `type T = Int;` is a
+         ModSeq or SigSeq */
       switch (remold_operand(Typ, shape, t, tl)) {
-      | None
-          when
-            Tile.is_semi(t)
-            && List.exists(
-                 ~f=
-                   fun
-                   | Sort.Mod
-                   | Sort.Sig => true
-                   | _ => false,
-                 parent_sorts,
-               ) => (
-          acc,
-          shape,
-          seg,
-        )
       | None => (acc, shape, seg)
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
       | Some(t)
@@ -583,6 +696,7 @@ and remold_pat_uni =
         tl,
         parent_sorts,
       )
+    | Tile(t) when heads_member_of(parent_sorts, t) => (acc, shape, seg)
     | Tile(t) =>
       switch (remold_operand(Pat, shape, t, tl)) {
       | None => (acc, shape, seg)
@@ -805,6 +919,9 @@ and remold_rul = (acc: t, shape, seg: t): t =>
       | None =>
         // TODO: not sure whether we should add Rul to parent_sorts here
         switch (remold_exp_uni([], shape, seg, [])) {
+        /* a member's `let` that still owes its `=`, below a `case` without its
+           `end` */
+        | ([], _, _) when !Tile.has_end(Right, t) => remold_owed(acc, t, tl)
         | ([], shape, _) => remold_rul([hd, ...acc], shape, tl)
         | ([_, ..._] as remolded, shape, rest) =>
           remold_rul(remolded @ acc, shape, rest)
@@ -1032,6 +1149,7 @@ and remold_mpat_uni =
         tl,
         parent_sorts,
       )
+    | Tile(t) when heads_member_of(parent_sorts, t) => (acc, shape, seg)
     | Tile(t) =>
       switch (remold_tile(MPat, shape, t)) {
       | None => (acc, shape, seg)
@@ -1093,6 +1211,9 @@ and remold_mpat = (acc: t, shape, seg: t): t =>
       }
     }
   };
+
+/* a tail is remolded within its level's walk; callers remold whole levels */
+let remold = remold_level;
 
 /* Note: This was previously memoized via Core.Memo.general(~cache_size_bound=10000, ...).
    The ~sort parameter (added for Mod/Sig grout precedence) broke the single-arg cache.
@@ -1526,14 +1647,20 @@ let rec map_deep = (f: t => t, seg: t): t =>
      );
 
 /* Replaces the run of spaces after each linebreak, in the tiles' children too.
+   [blank]: the line has nothing else, and another follows in its level.
    Stack-safe along the segment, like [fold_right]. */
-let map_indents = (~f: (Secondary.t, t) => t, seg: t): t => {
+let map_indents = (~f: (~blank: bool, Secondary.t, t) => t, seg: t): t => {
   let rec level = (acc: t, seg: t): t =>
     switch (seg) {
     | [] => List.rev(acc)
     | [Piece.Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
       let (spaces, rest) = split_space_run(rest);
-      level(List.rev_append(f(w, spaces), [p, ...acc]), rest);
+      let blank =
+        switch (rest) {
+        | [next, ..._] => Piece.is_linebreak(next)
+        | [] => false
+        };
+      level(List.rev_append(f(~blank, w, spaces), [p, ...acc]), rest);
     | [p, ...rest] => level([p, ...acc], rest)
     };
   map_deep(level([]), seg);

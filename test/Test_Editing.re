@@ -3335,16 +3335,56 @@ let module_tests = [
   ),
 ];
 
-/* Cmd+D [n] times from ¦ in [init] at [root], with the editor's
-   (compositional) statics, which give members no statics parent: the
-   selection, or why the last press failed */
-let select_term = (~root, ~n, init: string): string => {
+/* [a] at [root], as the editor applies it */
+let act =
+    (~root, ~statics, z: Zipper.t, a: Action.t): Action.Result.t(Zipper.t) =>
+  Perform.go(
+    ~settings=default_settings,
+    ~statics,
+    ~syntax=CachedSyntax.init(z),
+    ~root,
+    a,
+    {
+      zipper: z,
+      col_target: None,
+    },
+  );
+
+let act_exn = (~root, ~statics, z: Zipper.t, a: Action.t): Zipper.t =>
+  switch (act(~root, ~statics, z, a)) {
+  | Ok(z) => z
+  | Error(e) => Alcotest.fail(Action.Failure.show(e))
+  };
+
+/* the program [init] at [root], read whole, with the caret at its ¦ */
+let caret_at = (~root, init: string): Zipper.t => {
   let (before, after) =
     switch (StringUtil.plain_split(init, caret_char)) {
     | [before, after] => (before, after)
     | _ => Alcotest.fail("one caret: " ++ init)
     };
-  let z = Zipper.unzip(CorpusUtil.seg_of(~root, before ++ after));
+  let lines = Stdlib.String.split_on_char('\n', before);
+  act_exn(
+    ~root,
+    ~statics=CachedStatics.empty,
+    Zipper.unzip(CorpusUtil.seg_of(~root, before ++ after)),
+    Move(
+      Point(
+        {
+          row: List.length(lines) - 1,
+          col: String.length(List.last_exn(lines)),
+        },
+        None,
+      ),
+    ),
+  );
+};
+
+/* Cmd+D [n] times from ¦ in [init] at [root], with the editor's
+   (compositional) statics, which give members no statics parent: the
+   selection, or why the last press failed */
+let select_term = (~root, ~n, init: string): string => {
+  let z = caret_at(~root, init);
   let statics =
     CachedStatics.init(
       ~settings=default_settings,
@@ -3353,32 +3393,16 @@ let select_term = (~root, ~n, init: string): string => {
       ~root,
       z,
     );
-  let go = (z: Zipper.t, a: Action.t) =>
-    Perform.go(
-      ~settings=default_settings,
-      ~statics,
-      ~syntax=CachedSyntax.init(z),
-      ~root,
-      a,
-      {
-        zipper: z,
-        col_target: None,
-      },
-    );
-  let lines = Stdlib.String.split_on_char('\n', before);
-  let pt: Point.t = {
-    row: List.length(lines) - 1,
-    col: String.length(List.last_exn(lines)),
-  };
+  let press = (z, ()) => act(~root, ~statics, z, Select(Term(Current)));
   switch (
     List.fold_left(
-      ~f=(z, a) => Stdlib.Result.bind(z, z => go(z, a)),
-      ~init=go(z, Move(Point(pt, None))),
-      List.init(n, ~f=_ => Action.Select(Term(Current))),
+      ~f=(z, k) => Stdlib.Result.bind(z, press(_, k)),
+      ~init=Ok(z),
+      List.init(n, ~f=_ => ()),
     )
   ) {
   | Ok(z) => printer(z)
-  | Error(f) => Action.Failure.show(f)
+  | Error(e) => Action.Failure.show(e)
   };
 };
 
@@ -4352,7 +4376,7 @@ let label_sort_tests = {
           List.iter(
             [Sort.Exp, Pat, Typ, TPat, Mod, Sig, MPat],
             ~f=sort => {
-              let molded = Segment.remold(labels, sort);
+              let molded = Segment.remold(~owed=[], labels, sort);
               check(
                 int,
                 Printf.sprintf(

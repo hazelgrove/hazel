@@ -333,11 +333,7 @@ let is_prefix_witness =
   switch (p) {
   | Tile(t) =>
     Option.exists(Tile.single_token(t), ~f=tok =>
-      Token.length(tok) < Token.length(shard_text)
-      && String.equal(
-           String.sub(shard_text, ~pos=0, ~len=Token.length(tok)),
-           tok,
-         )
+      Tile.begins_token(t, shard_text)
       && (
         Mold.is_infix_op(Tile.mold(t))
         && Form.is_infix_delimiter_op_prefix(tok)
@@ -1560,17 +1556,31 @@ let find_trailing_site =
     switch (r_nib.shape) {
     | Convex => None
     | Concave(_) =>
+      /* at a member level a concave grout is a missing `;` (is_member_sep), and
+         no place where the member list's closer was, nor an `in` after it: the
+         lines below it are members too. [lists]: the member lists open before
+         the piece at [j] */
+      let rec gaps = (lists, j) =>
+        j >= strong_end
+          ? []
+          : (
+            switch (pieces[j]) {
+            | Grout({ shape: Concave, _ }) when lists == 0 => [
+                j,
+                ...gaps(lists, j + 1),
+              ]
+            | Tile(t) when MemberLines.opens_members(t) =>
+              gaps(lists + 1, j + 1)
+            | Tile(t) when MemberLines.closes_members(t) =>
+              gaps(max(lists - 1, 0), j + 1)
+            | Grout(_)
+            | Tile(_)
+            | Secondary(_)
+            | Projector(_) => gaps(lists, j + 1)
+            }
+          );
       let legal =
-        List.init(max(strong_end - cursor, 0), ~f=k => cursor + k)
-        |> List.filter(~f=j =>
-             switch (pieces[j]) {
-             | Grout({ shape: Concave, _ }) => true
-             | Grout({ shape: Convex, _ })
-             | Tile(_)
-             | Secondary(_)
-             | Projector(_) => false
-             }
-           )
+        gaps(at_members(l_nib.sort) ? 1 : 0, cursor)
         |> List.filter(~f=j => {
              let left = slice(cursor, j, seg);
              let right = slice(j + 1, strong_end, seg);
@@ -2406,7 +2416,8 @@ let rec complete_segment =
            | p => p
            }
          );
-    let reassembled = deep_reassemble(regrouted) |> Segment.remold(_, sort);
+    let reassembled =
+      deep_reassemble(regrouted) |> Segment.remold(~owed=[], _, sort);
     /* a spliced opener absorbs pieces molded at the level's sort (a
        deleted `let` leaves its pattern read as an expression): its tile's
        children are remolded at their slots, as typing the opener does */
@@ -2433,7 +2444,7 @@ let rec complete_segment =
                         ~f=
                           (i, kid) =>
                             switch (List.nth(in_, i)) {
-                            | Some(s) => Segment.remold(kid, s)
+                            | Some(s) => Segment.remold(~owed=[], kid, s)
                             | None => kid
                             },
                         t.children,
@@ -2626,30 +2637,19 @@ and complete_segment_deep =
          complete_segment_deep(
            ~use_indent_heuristic,
            ~only_tile,
-           ~line=
-             Some(
-               at_members(sort) ? MemberLines.member_level(level) : level,
-             ),
+           ~line=Some(MemberLines.child_level(sort, level)),
            ~sort,
            child,
          )
        );
 
   /* the level of the line so far, and whether its indentation still runs */
-  let start =
-    switch (line) {
-    | Some(level) => (level, false)
-    | None => (0, true)
-    };
   let (_, completed) =
     List.fold_map(
       seg,
-      ~init=start,
-      ~f=((level, run), p: Piece.t) => {
-        let at =
-          Piece.is_linebreak(p)
-            ? (0, true)
-            : run && Piece.is_space(p) ? (level + 1, true) : (level, false);
+      ~init=MemberLines.line_start(line),
+      ~f=((level, _) as at, p: Piece.t) => {
+        let at = MemberLines.line_step(at, p);
         switch (p) {
         | Tile(t) =>
           let results = complete_children(~level, t);
@@ -3016,7 +3016,7 @@ let strip_edge_grout =
 let remolded =
     (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
     : option(Segment.t) => {
-  let r = Segment.remold(item, sort);
+  let r = Segment.remold(~owed=[], item, sort);
   Segment.same_tiles(item, r)
     ? None : Some(Segment.regrout(bounds(~follows), r));
 };

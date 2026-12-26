@@ -68,7 +68,7 @@ let misread_label_tiles =
   let not_in = (ts: list(Tile.t), t: Tile.t) =>
     !List.exists(ts, ~f=t' => Util.Id.equal(t.id, t'.id));
   let now = labels(seg);
-  let again = labels(Segment.remold(seg, root));
+  let again = labels(Segment.remold(~owed=[], seg, root));
   misread
   @ List.map(List.filter(now, ~f=not_in(again)), ~f=t =>
       shown(t) ++ " is a label only until it is molded again"

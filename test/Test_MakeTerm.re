@@ -781,7 +781,8 @@ x",
         () => {
           let seg = [Haz3lcore.Piece.mk_grout(Haz3lcore.Grout.Convex)];
           let wrapped = [Haz3lcore.Segment.parenthesize(seg)];
-          let _ = Haz3lcore.Segment.remold(wrapped, Haz3lcore.Sort.Exp);
+          let _ =
+            Haz3lcore.Segment.remold(~owed=[], wrapped, Haz3lcore.Sort.Exp);
           let _ = Haz3lcore.MakeTerm.go(wrapped);
           ();
         },
@@ -917,11 +918,12 @@ x",
           parse_exp({|let s : { let x : Int let y : Int } = ? in s|}).term
         ) {
         | Let({ term: Asc(_, { term: Sig(signature), _ }), _ }, _, _) =>
-          /* the stray `let y` and what is left of it are items of their own */
+          /* the second `let` heads a member of its own (remold stops the
+             first member's type before it), as after a `;` */
           check(
             Alcotest.(list(string)),
             "item forms",
-            ["SigLet", "MultiHole", "MultiHole"],
+            ["SigLet", "SigLet"],
             List.map(~f=sig_form, Language.Sig.items(signature)),
           )
         | _ => Alcotest.fail("expected a let ascribed a signature")
@@ -1052,7 +1054,11 @@ x",
         `Quick,
         () => {
           let _ =
-            Haz3lcore.Segment.remold([rule_at_mod()], Haz3lcore.Sort.Rul);
+            Haz3lcore.Segment.remold(
+              ~owed=[],
+              [rule_at_mod()],
+              Haz3lcore.Sort.Rul,
+            );
           ();
         },
       ),
@@ -1157,7 +1163,7 @@ x",
               Alcotest.fail(name ++ ": expected Tile")
             };
             let remolded =
-              Haz3lcore.Segment.remold([piece], sort)
+              Haz3lcore.Segment.remold(~owed=[], [piece], sort)
               |> Haz3lcore.Segment.regrout(
                    Haz3lcore.Nib.Shape.(concave(), concave()),
                  );
