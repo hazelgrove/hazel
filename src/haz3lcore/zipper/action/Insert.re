@@ -120,6 +120,14 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
       /* Default: local-first with parent fallback */
       switch (Form.Expansion.try_get(local_sort, t)) {
       | Some(_) => local_sort
+      /* what a `case` matches, and what stands between rules, is an
+         expression: a `let` there is not the enclosing module's. This mirrors
+         remold_rul, which also falls back to Exp */
+      | None
+          when
+            Sort.equal(local_sort, Sort.Rul)
+            && Option.is_some(Form.Expansion.try_get(Sort.Exp, t)) =>
+        Exp
       | None =>
         /* In Mod context, here or the parent's, try Exp since bare
            expressions are valid module items. This mirrors remold_mod
@@ -138,9 +146,10 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
   };
 };
 
-let insert_indentation_spaces = (~linebreak_id: Id.t, z: t): t => {
+let insert_indentation_spaces = (~root, ~linebreak_id: Id.t, z: t): t => {
   let seg = Zipper.unselect_and_zip(z);
-  let indent_level = Indentation.level_of(~target_id=linebreak_id, seg);
+  let indent_level =
+    Indentation.level_of(~root, ~target_id=linebreak_id, seg);
   let spaces = Indentation.make_indent_spaces(indent_level);
   if (List.is_empty(spaces)) {
     z;
@@ -167,7 +176,7 @@ let insert_shard_core =
   if (Token.is_secondary(t)) {
     let z = put_down([Piece.mk_secondary(id, t)], z);
     if (auto_indent && t == Token.linebreak) {
-      insert_indentation_spaces(~linebreak_id=id, z);
+      insert_indentation_spaces(~root, ~linebreak_id=id, z);
     } else {
       z;
     };
@@ -184,16 +193,16 @@ let insert_shard_core =
 
 /* A module's `let x = 1` is finished as it is, where an expression's waits for
  * its `in`. So an `in` typed in the member that such a head starts makes it an
- * expression's head, as the text `let x = 1 in x;` is read. [tok] is a token to
- * insert, [head] the sort whose head can take it. */
-let retype_member_head =
-    (~head: Sort.t, ~tok: option(Token.t), z: t, ~root): t => {
+ * expression's head, as the text `let x = 1 in x;` is read. [tok] is the token to
+ * insert. If it goes on to a longer word, as `index`, remolding the level makes
+ * the head a member's again. */
+let retype_member_head = (~tok: Token.t, z: t, ~root): t => {
   let retyped = (t: Tile.t): option(Piece.t) => {
     let shards = Tile.effective_label(t);
     let* first = List.hd(shards);
-    let* (label, _) = Form.Expansion.try_get(head, first);
-    if (FormLabel.equal(label, shards @ Option.to_list(tok))) {
-      let (form, sort) = Form.classify_label(head, label);
+    let* (label, _) = Form.Expansion.try_get(Exp, first);
+    if (FormLabel.equal(label, shards @ [tok])) {
+      let (form, sort) = Form.classify_label(Exp, label);
       Some(
         Piece.Tile({
           ...t,
@@ -265,7 +274,7 @@ let insert_shard =
       ~root,
     )
     : t => {
-  let z = retype_member_head(~head=Exp, ~tok=Some(t), z, ~root);
+  let z = retype_member_head(~tok=t, z, ~root);
   if (Option.is_some(Zipper.find_missing_shard(t, z))) {
     let z = destroy_selection(z);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;
@@ -293,17 +302,7 @@ let replace_shard =
     | Some(id) => id
     | None => Zipper.adjacent_monotile_or_new_id(d, z)
     };
-  let replaced = Zipper.neighbor_token(d, z);
   let+ z = delete(d, z);
-  /* an `in` that turns out to begin a longer word, as `index`, gives the
-     member back the head it had */
-  let z =
-    switch (replaced) {
-    | Some("in") when String.is_prefix(t, ~prefix="in") && t != "in" =>
-      retype_member_head(~head=Mod, ~tok=None, z, ~root)
-    | Some(_)
-    | None => z
-    };
   insert_shard(~auto_indent, ~id, ~d, t, z, ~root);
 };
 

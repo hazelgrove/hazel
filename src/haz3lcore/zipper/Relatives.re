@@ -142,16 +142,18 @@ let remold_parent = (~root, ancestors: Ancestors.t): Ancestors.t =>
   };
 
 /* the keywords the parent still owes between the caret's level and its
-   next shard */
+   next shard. Not those of forms further out: the parent has a shard on each
+   side of the caret, so what stands between them cannot be a delimiter of a form
+   around it: `th` in `if (th) else 2` begins no `then` */
 let owed = (ancestors: Ancestors.t): list(Token.t) =>
   switch (ancestors) {
   | [(a: Ancestor.t, _), ..._] =>
     switch (List.last(fst(a.shards)), snd(a.shards)) {
     | (Some(l), [r, ..._]) =>
       Ancestor.label(a) |> List.filteri(~f=(i, _) => l < i && i < r)
-    /* no right shard: an ancestor with nothing to its right owes
-       nothing here, by design */
-    | _ => []
+    /* an ancestor has a shard on each side of the caret */
+    | (None, _)
+    | (_, []) => []
     }
   | [] => []
   };
@@ -164,6 +166,35 @@ let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
     ancestors,
     siblings,
   };
+};
+
+let remold_levels = ({ siblings, ancestors }: t, root: Sort.t): t => {
+  let around = ((a, (pre, suf)): Ancestors.generation, outer) => {
+    let level = pre @ [Piece.Tile(Ancestor.zip([], a)), ...suf];
+    let level =
+      Segment.remold(~owed=owed(outer), level, Ancestors.sort(root, outer));
+    switch (List.split_n(level, List.length(pre))) {
+    | (pre, [Tile({ form, sort, children, _ }), ...suf]) =>
+      let (before, rest) =
+        List.split_n(children, List.length(fst(a.children)));
+      let a = {
+        ...a,
+        form,
+        sort,
+        children: (before, List.drop(rest, 1)),
+      };
+      [(a, (pre, suf)), ...outer];
+    /* Molding keeps every piece in its place. */
+    | _ => failwith("remold_levels: the ancestor is gone")
+    };
+  };
+  remold(
+    {
+      siblings,
+      ancestors: List.fold_right(~f=around, ~init=[], ancestors),
+    },
+    root,
+  );
 };
 
 let regrout = (d: Direction.t, { siblings, ancestors }: t): t => {

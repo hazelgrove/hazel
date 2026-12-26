@@ -67,28 +67,23 @@ let level_at =
   };
 };
 
+/* the same, read piece by piece: a line's level so far, and whether only its
+   indentation was read yet */
+let line_start = (line: option(int)): (int, bool) =>
+  switch (line) {
+  | Some(level) => (level, false)
+  | None => (0, true)
+  };
+let line_step = ((level, run): (int, bool), p: Piece.t): (int, bool) =>
+  Piece.is_linebreak(p)
+    ? (0, true)
+    : run && Piece.is_space(p) ? (level + 1, true) : (level, false);
+
 /* the level of the line [seg] ends on, where what follows it starts:
    [seg] is cut after a separator or before a linebreak, so what follows
    starts past that line's indentation */
-let line_after = (~line: option(int), seg: Segment.t): option(int) => {
-  /* the spaces after the last linebreak so far, while they run */
-  let (last, _) =
-    List.fold_left(
-      ~f=
-        ((last, run), p) =>
-          Piece.is_linebreak(p)
-            ? (Some(0), true)
-            : run && Piece.is_space(p)
-                ? (Option.map(~f=n => n + 1, last), true) : (last, false),
-      ~init=(None, false),
-      seg,
-    );
-  switch (last, line) {
-  | (Some(_), _) => last
-  | (None, Some(_)) => line
-  | (None, None) => Some(List.length(fst(Segment.split_space_run(seg))))
-  };
-};
+let line_after = (~line: option(int), seg: Segment.t): option(int) =>
+  Some(fst(List.fold_left(~f=line_step, ~init=line_start(line), seg)));
 
 let count_leading_spaces = (seg: Segment.t): int =>
   List.length(fst(Segment.split_space_run(seg)));
@@ -142,23 +137,10 @@ let continuation_line = (incomplete_acc: list(Tile.t), rest: Segment.t): bool =>
   /* (b) a bare token proper-prefixing a delimiter an incomplete tile
      still expects */
   let prefixes_missing = (t: Tile.t): bool =>
-    List.is_empty(t.children)
-    && Tile.arity(t) == 1
-    && {
-      let tok = Tile.token(t, 0);
-      incomplete_acc
-      |> List.exists(~f=(it: Tile.t) =>
-           Tile.missing_shard_indices(it)
-           |> List.map(~f=Tile.token(it))
-           |> List.exists(~f=dt =>
-                Token.length(tok) < Token.length(dt)
-                && String.equal(
-                     String.sub(dt, ~pos=0, ~len=Token.length(tok)),
-                     tok,
-                   )
-              )
-         );
-    };
+    List.exists(incomplete_acc, ~f=(it: Tile.t) =>
+      Tile.missing_shard_indices(it)
+      |> List.exists(~f=i => Tile.begins_token(t, Tile.token(it, i)))
+    );
   switch (first_content(rest)) {
   | Some(head) when continues(head) => true
   | Some(Tile(t)) => prefixes_missing(t)
@@ -220,14 +202,15 @@ let partition_segment =
     | [] => List.rev([(List.rev(acc), List.rev(incomplete_acc)), ...parts])
 
     /* Heuristic 1: blank line (two consecutive linebreaks), except in a
-       member list (an unclosed `{`), whose members blank lines part; the
-       indent rule still ends it */
+       member list (an unclosed `{`, whatever before or after it is open
+       too: at an expression level its `module` lacks the `in`), whose members
+       blank lines part; the indent rule still ends it */
     | [Secondary(w1), Secondary(w2), ...rest]
         when
           Secondary.is_linebreak(w1)
           && Secondary.is_linebreak(w2)
           && incomplete_before
-          && opens_members(List.last_exn(incomplete_acc)) =>
+          && List.exists(~f=opens_members, incomplete_acc) =>
       go(
         parts,
         [Secondary(w2), ...rest],
@@ -417,6 +400,38 @@ let is_member_sep = (p: Piece.t): bool =>
   | Projector(_) => false
   };
 
+/* a separator that did end the member before it. A `;` that an unfinished form
+   reached, as in `let a = (1;`, is read as an expression's */
+let ends_member = (p: Piece.t): bool =>
+  is_member_sep(p)
+  && (
+    switch (p) {
+    | Tile(t) => at_members(Tile.mold(t).out)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => true
+    }
+  );
+
+/* does a member end before the line that [after] starts: at the `;` last on the
+   line above, or for a missing one at its grout, which stands anywhere between
+   that line's content and the next ([gap]: before [after]), across blank lines
+   too. [before]: the last content above. The rule by which Format
+   takes a line back to its level; completion reads the same separators
+   (member_at) */
+let ends_at_line =
+    (~members, ~before: option(Piece.t), ~gap, after: Segment.t): bool => {
+  let rec missing = (gap, ps: Segment.t) =>
+    switch (ps) {
+    | [Grout({ shape: Concave, _ }), ...ps] => missing(true, ps)
+    | [p, ...ps] when Piece.is_space(p) || Piece.is_linebreak(p) =>
+      missing(gap, ps)
+    | [_, ..._] => gap
+    | [] => false
+    };
+  Option.exists(before, ~f=ends_member) || members && missing(gap, after);
+};
+
 /* the member holding piece [i] of a member level, which starts at or
    after [floor]: its first content's index, and the level of the line
    that content is on */
@@ -543,7 +558,7 @@ let member_line_sort =
           ? last(j - 1) : Some(j);
   switch (b > 0 && Piece.is_linebreak(arr[b - 1]) ? last(b - 2) : None) {
   | None => None
-  | Some(j) when is_member_sep(arr[j]) || is_body_slot(arr[j]) => None
+  | Some(j) when ends_member(arr[j]) || is_body_slot(arr[j]) => None
   | Some(j) =>
     let rec opener = k =>
       k < 0

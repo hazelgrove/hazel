@@ -929,20 +929,8 @@ let equality_with =
       )
       : bool =>
     switch (memory) {
-    | None =>
-      if (TypWalk.is_long(equal_to) && !List.is_empty(TypWalk.parts(t1))) {
-        let table = TypWalk.table_for([t1, t2], equal_to);
-        let equal_to_t1 =
-          Option.value(ObjectTable.find(table, t1), ~default=[]);
-        List.exists(equal_to_t1, ~f=phys_equal(t2))
-        || typ_within(equal_to, alphas_exp, alphas_typ, t1, t2)
-        && {
-          ObjectTable.set(table, t1, [t2, ...equal_to_t1]);
-          true;
-        };
-      } else {
-        typ_within(equal_to, alphas_exp, alphas_typ, t1, t2);
-      }
+    /* The memory answers for the very two types too, and for longer than one
+       way through a type, so nothing is kept in [equal_to] beside it. */
     | Some({ typs, _ }) =>
       phys_equal(t1, t2)
       || {
@@ -957,6 +945,18 @@ let equality_with =
           )
         };
       }
+    | None
+        when TypWalk.is_long(equal_to) && !List.is_empty(TypWalk.parts(t1)) =>
+      let table = TypWalk.table_for([t1, t2], equal_to);
+      let equal_to_t1 =
+        Option.value(ObjectTable.find(table, t1), ~default=[]);
+      List.exists(equal_to_t1, ~f=phys_equal(t2))
+      || typ_within(equal_to, alphas_exp, alphas_typ, t1, t2)
+      && {
+        ObjectTable.set(table, t1, [t2, ...equal_to_t1]);
+        true;
+      };
+    | None => typ_within(equal_to, alphas_exp, alphas_typ, t1, t2)
     }
   /* For the scope of the names that are [bound] to each other. */
   and equal_under =

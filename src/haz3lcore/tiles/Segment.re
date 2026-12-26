@@ -198,16 +198,29 @@ let without_form = (sort: Sort.t, t: Tile.t): Tile.t =>
     t;
   };
 
-/* The tiles of [seg] that hold the placeholder operator mold of a mid-form
-   keyword's proper prefix (`t` of `then`, `te` of `test`) as the first content
-   of their line, where no open form before them, nor [owed], expects that
-   keyword: each with its operand form, so it starts something new as any
-   variable there does, rather than continuing the line above. */
+/* The tiles of [seg] that are a mid-form keyword's proper prefix (`t` of
+   `then`, `te` of `test`) as the first content of their line, where no open form
+   before them, nor [owed], expects that keyword: those with the placeholder
+   operator mold of such a prefix, and those already [pinned]. In
+   [remold_level] they take their operand form, so they start something new as
+   any variable there does, rather than continuing the line above. */
 let fresh_line_prefixes =
-    (~owed: list(Token.t), seg: t): Id.Map.t((Form.t, Sort.t)) => {
-  let begins = (tok, dt) =>
-    Token.length(tok) < Token.length(dt)
-    && String.sub(dt, ~pos=0, ~len=Token.length(tok)) == tok;
+    (~owed: list(Token.t), ~pinned: Id.Set.t, seg: t): Id.Set.t => {
+  let is_prefix = (t: Tile.t) =>
+    Id.Set.mem(pinned, t.id)
+    || (
+      switch (t.form) {
+      | TokInfix(tok) =>
+        Token.is_potential_operand(tok)
+        && List.mem(
+             Form.remold_candidates([tok], t.sort),
+             (Form.Tok(tok), t.sort),
+             ~equal=Poly.equal,
+           )
+      | Tok(_)
+      | Compound(_) => false
+      }
+    );
   /* [expected]: the keywords that the forms so far wait for */
   let rec go = (~expected, found, fresh, ps: t) =>
     switch (ps) {
@@ -217,18 +230,12 @@ let fresh_line_prefixes =
     | [Secondary(_) as p, ...ps] when Piece.is_space(p) =>
       go(~expected, found, fresh, ps)
     | [Grout(_), ...ps] => go(~expected, found, fresh, ps)
-    | [Tile({ form: TokInfix(tok), id, sort, _ }), ...ps]
+    | [Tile(t), ...ps]
         when
           fresh
-          && Token.is_potential_operand(tok)
-          && List.mem(
-               Form.remold_candidates([tok], sort),
-               (Form.Tok(tok), sort),
-               ~equal=Poly.equal,
-             )
-          && !List.exists(~f=begins(tok), expected) =>
-      let found = Id.Map.set(found, ~key=id, ~data=(Form.Tok(tok), sort));
-      go(~expected, found, false, ps);
+          && is_prefix(t)
+          && !List.exists(~f=Tile.begins_token(t), expected) =>
+      go(~expected, Id.Set.add(found, t.id), false, ps)
     | [Tile(t), ...ps] =>
       let r = Tile.r_shard(t);
       let missing =
@@ -238,7 +245,7 @@ let fresh_line_prefixes =
       go(~expected=missing @ expected, found, false, ps);
     | [Secondary(_) | Projector(_), ...ps] => go(~expected, found, false, ps)
     };
-  go(~expected=owed, Id.Map.empty, false, seg);
+  go(~expected=owed, Id.Set.empty, false, seg);
 };
 
 /* [t] heads a member of an enclosing member level in [parent_sorts]: a
@@ -397,70 +404,59 @@ and remold_owed = (acc: t, t: Tile.t, tl: t): t => {
   remold_onto([Tile(t), ...acc], r.shape, tl, r.sort);
 }
 /* A whole level, as [remold], with each fresh-line prefix in its operand
-   form: a convex grout holds its place while the level is remolded, as a
-   variable there would */
-and remold_level = (~shape=?, ~owed: list(Token.t)=[], seg: t, s: Sort.t): t => {
-  let rec go = (pinned: Id.Map.t(Tile.t)) => {
-    let hold = (p: Piece.t) =>
+   form: the level is remolded with a variable in its place that begins no
+   keyword, so that what is around it is molded as around any variable */
+and remold_level = (~shape=?, ~owed: list(Token.t), seg: t, s: Sort.t): t => {
+  let rec go = (pinned: Id.Set.t) => {
+    let hold = (originals, p: Piece.t) =>
       switch (p) {
-      | Tile({ id, _ }) when Id.Map.mem(pinned, id) =>
-        Piece.Grout({
-          id,
-          shape: Convex,
-        })
-      | p => p
+      | Tile(t) when Id.Set.mem(pinned, t.id) => (
+          Id.Map.set(originals, ~key=t.id, ~data=t),
+          Piece.Tile({
+            ...t,
+            form: Tok("x"),
+          }),
+        )
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => (originals, p)
       };
-    let restore = (p: Piece.t) =>
+    let restore = (originals, p: Piece.t) =>
       switch (p) {
-      | Grout({ id, _ }) when Id.Map.mem(pinned, id) =>
-        Piece.Tile(Id.Map.find_exn(pinned, id))
-      | p => p
+      | Tile({ id, sort, _ }) when Id.Map.mem(originals, id) =>
+        let t: Tile.t = Id.Map.find_exn(originals, id);
+        let form = Form.Tok(Tile.token(t, 0));
+        Piece.Tile(
+          Form.equal(t.form, form) && Sort.equal(t.sort, sort)
+            ? t
+            : {
+              ...t,
+              form,
+              sort,
+            },
+        );
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => p
       };
     let r =
-      Id.Map.is_empty(pinned)
-        ? remold(~shape?, seg, s)
-        : List.map(~f=restore, remold(~shape?, List.map(~f=hold, seg), s));
-    let fresh = fresh_line_prefixes(~owed, r);
-    if (Id.Map.is_empty(fresh)) {
-      r;
-    } else {
-      /* one that follows another may read as an operand because of it, and
-         shows as a prefix in the next pass only */
-      go(
-        List.fold_left(
-          ~f=
-            (pinned, p: Piece.t) =>
-              switch (p) {
-              | Tile(t) =>
-                switch (Id.Map.find(fresh, t.id)) {
-                | Some((form, sort)) =>
-                  let kept =
-                    Form.equal(t.form, form) && Sort.equal(t.sort, sort);
-                  Id.Map.set(
-                    pinned,
-                    ~key=t.id,
-                    ~data=
-                      kept
-                        ? t
-                        : {
-                          ...t,
-                          form,
-                          sort,
-                        },
-                  );
-                | None => pinned
-                }
-              | Grout(_)
-              | Secondary(_)
-              | Projector(_) => pinned
-              },
-          ~init=pinned,
-          seg,
-        ),
-      );
-    };
+      if (Id.Set.is_empty(pinned)) {
+        remold(~shape?, seg, s);
+      } else {
+        let (originals, held) =
+          List.fold_map(~f=hold, ~init=Id.Map.empty, seg);
+        List.map(~f=restore(originals), remold(~shape?, held, s));
+      };
+    /* Each pass decides anew: with one prefix an operand, the next may read as
+       a prefix where it read as an operand, and a `let` below may be another
+       form, which expects its `in`. What is before a prefix decides about it,
+       so the first ones are settled first, and this ends. */
+    let fresh = fresh_line_prefixes(~owed, ~pinned, r);
+    Id.Set.equal(fresh, pinned) ? r : go(fresh);
   };
-  go(Id.Map.empty);
+  go(Id.Set.empty);
 }
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
@@ -518,9 +514,10 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
                   != List.nth_exn(orig_mold.in_, l)
                   || has_stale_label(child)
                 )) {
-              /* no ~owed: the child's next shard is present, so the
-                 parent owes nothing between them */
+              /* the child's next shard is present, so [t] owes nothing
+                 between them */
               remold_level(
+                ~owed=[],
                 child,
                 List.nth_exn(remolded_mold.in_, l),
               );
@@ -938,6 +935,9 @@ and remold_rul = (acc: t, shape, seg: t): t =>
       | None =>
         // TODO: not sure whether we should add Rul to parent_sorts here
         switch (remold_exp_uni([], shape, seg, [])) {
+        /* a member's `let` that still owes its `=`, below a `case` without its
+           `end` */
+        | ([], _, _) when !Tile.has_end(Right, t) => remold_owed(acc, t, tl)
         | ([], shape, _) => remold_rul([hd, ...acc], shape, tl)
         | ([_, ..._] as remolded, shape, rest) =>
           remold_rul(remolded @ acc, shape, rest)
@@ -1283,7 +1283,6 @@ module Trim = {
   let add_grout = (shape: Nib.Shape.t, (wss, gs): t): t =>
     cons_g(Grout.mk_fits_shape(shape), (wss, gs));
 
-  // assumes grout in trim fit r but may not fit l
   let regrout = ((l, r): Nibs.shapes, trim: t): t =>
     if (Nib.Shape.fits(l, r)) {
       let (_, gs) = trim;
@@ -1292,8 +1291,11 @@ module Trim = {
     } else {
       let (_, gs) as merged = merge(trim);
       switch (gs) {
-      | [] => add_grout(l, merged)
-      | [_, ..._] => merged
+      | [g, ..._] when Grout.fits_shape(g, l) => merged
+      /* none, or one from before the pieces beside it were molded anew: `+`
+         starts a sum in a type, and follows an operand in an expression */
+      | [_, ..._]
+      | [] => add_grout(l, strip_grout(merged))
       };
     };
 
@@ -1898,28 +1900,20 @@ let top_items = (seg: t): list(t) => {
 /* restore piece identity after a whole-segment rebuild: a rebuilt piece
    equal to [old]'s same-id piece becomes that old object. remold/regrout
    re-mint every piece, which would make pointer-keyed incremental layers
-   O(program). also returns the unrestored (new or changed) ids: the
-   dirty set for sparse regrout */
-let restore_identity_dirty = (old: t, neu: t): (t, Id.Set.t) =>
+   O(program) */
+let restore_identity = (old: t, neu: t): t =>
   if (phys_equal(old, neu)) {
-    (neu, Id.Set.empty);
+    neu;
   } else {
     let tbl = Hashtbl.create(~size=List.length(old) + 1, (module Id.Key));
     List.iter(~f=p => Hashtbl.set(tbl, ~key=Piece.id(p), ~data=p), old);
-    let dirty = ref(Id.Set.empty);
-    let restored =
-      List.map(
-        ~f=
-          p =>
-            switch (Hashtbl.find(tbl, Piece.id(p))) {
-            | Some(o) when phys_equal(o, p) || Poly.equal(o, p) => o
-            | _ =>
-              dirty := Id.Set.add(dirty^, Piece.id(p));
-              p;
-            },
-        neu,
-      );
-    (restored, dirty^);
+    List.map(neu, ~f=p =>
+      switch (Hashtbl.find(tbl, Piece.id(p))) {
+      | Some(o) when Poly.equal(o, p) => o
+      | Some(_)
+      | None => p
+      }
+    );
   };
 
 /* Secondary collection for outer secondary model.

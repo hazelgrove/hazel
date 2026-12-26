@@ -7,20 +7,24 @@ module Info = StaticsBase.Info;
    The first has the label's place in the tuple, so the later ones are marked. */
 type first_labels = String.Map.t(Label.t);
 let no_labels: first_labels = String.Map.empty;
-let first_labels = (entries: list(TupleEntry.t('e))): first_labels =>
-  List.fold(entries, ~init=no_labels, ~f=(first, entry) =>
-    switch (entry) {
-    | Grammar.Labeled(_, { term: Label(name), _ } as l, _) =>
-      Core.Map.mem(first, name)
-        ? first : Core.Map.set(first, ~key=name, ~data=l)
-    | Labeled(
-        _,
-        { term: ExplicitNonlabel | EmptyHole | Invalid(_) | MultiHole(_), _ },
-        _,
-      )
-    | Unlabeled(_) => first
+let first_of_labels = (labels: list(Label.t)): first_labels =>
+  List.fold(labels, ~init=no_labels, ~f=(first, l) =>
+    switch (Label.name(l)) {
+    | Some(name) when !Core.Map.mem(first, name) =>
+      Core.Map.set(first, ~key=name, ~data=l)
+    | Some(_)
+    | None => first
     }
   );
+let first_labels = (entries: list(TupleEntry.t('e))): first_labels =>
+  entries
+  |> List.filter_map(~f=entry =>
+       switch (entry) {
+       | Grammar.Labeled(_, l, _) => Some(l)
+       | Unlabeled(_) => None
+       }
+     )
+  |> first_of_labels;
 /* Told by the label itself, as the labels of a type may have no ids of their
    own */
 let is_repeated = (first: first_labels, l: Label.t): bool =>

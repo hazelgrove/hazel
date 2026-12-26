@@ -298,17 +298,20 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
               ap(
                 Forward,
                 builtin_fun("from_lvs"),
-                list_lit([
-                  asc(
-                    tuple_entries([labeled("x", int(1))]),
-                    Typ.(
-                      prod_entries([
-                        labeled("label", string()),
-                        labeled("value", unknown(Internal)),
-                      ])
+                list_lit(
+                  ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+                  [
+                    asc(
+                      tuple_entries([labeled("x", int(1))]),
+                      Typ.(
+                        prod_entries([
+                          labeled("label", string()),
+                          labeled("value", unknown(Internal)),
+                        ])
+                      ),
                     ),
-                  ),
-                ]),
+                  ],
+                ),
               )
             )
           ),

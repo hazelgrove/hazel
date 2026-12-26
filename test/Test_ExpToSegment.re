@@ -1803,6 +1803,14 @@ end|}),
       {|Sig: module member|},
       {|let m : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } } in m|},
     ),
+    roundtrip_test(
+      {|Sig: invalid number|},
+      {|type S = { let x : Int; 5 } in 1|},
+    ),
+    roundtrip_test(
+      {|Sig: invalid name|},
+      {|type S = { let x : Int; y } in 1|},
+    ),
   ],
 );
 
@@ -2173,6 +2181,7 @@ let result_display_test =
       let display = (e: Language.Exp.t) =>
         print_seg(
           PrettySegment.prettify(
+            ~root=Exp,
             ExpToSegment.exp_to_segment(
               ~settings=
                 ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on),

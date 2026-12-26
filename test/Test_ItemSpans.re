@@ -5,30 +5,10 @@ open Poly;
 /* ItemSpans at every level of the corpora (module members and definition
    bodies included): slices partition each level, base_col is the line's
    indentation, the top level cuts where Segment.top_items does, and find
-   reaches every span. Spans, cores and slots are checked directly on
+   reaches every span. Spans, cores and lines are checked directly on
    hand-written programs */
 
 module S = ItemSpans;
-
-/* the stdlib's sources, module bodies (Mod-rooted), where the repo has
-   them */
-let stdlib_corpus = (): list((string, string)) => {
-  let dir =
-    Stdlib.Sys.file_exists("hazel-programs/stdlib")
-      ? "hazel-programs/stdlib" : "../hazel-programs/stdlib";
-  switch (Stdlib.Sys.readdir(dir)) {
-  | files =>
-    files
-    |> Array.to_list
-    |> List.filter(~f=f => Filename.check_suffix(f, ".hz"))
-    |> List.sort(~compare=String.compare)
-    |> List.filter_map(~f=f => {
-         let path = Filename.concat(dir, f);
-         Option.map(~f=src => (path, src), CorpusUtil.read_file(path));
-       })
-  | exception _ => []
-  };
-};
 
 /* Mod-rooted programs whose members open with a let-in, as List's
    enumerate and merge_sort do: a member ends at its `;`, never after an
@@ -281,7 +261,7 @@ let run = (programs: list((string, Sort.t, string))): tally => {
    a missing `;` */
 let any_program =
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=10,
     ~count=1500,
     "any program divides, finished or not",
     QCheck.(pair(bool, int_bound(0xffffff))),
@@ -357,7 +337,7 @@ let shapes = () => {
     list(string),
     "slices",
     ["let x = 1 in x;", "\nlet y = 2;", "\ny"],
-    List.map(~f=CorpusUtil.text_of, S.slices(top)),
+    List.map(~f=CorpusUtil.text_of, CorpusUtil.slices(top)),
   );
   let stmt = top.spans[0];
   check(
@@ -397,7 +377,7 @@ let chains = () => {
     list(string),
     "its slices",
     ["let a = 1 in", "\n  let b = 2 in", "\n  a + b"],
-    List.map(~f=CorpusUtil.text_of, S.slices(chain)),
+    List.map(~f=CorpusUtil.text_of, CorpusUtil.slices(chain)),
   );
   check(
     bool,
@@ -438,22 +418,19 @@ let chains = () => {
   );
 };
 
-/* each span as (kind, core, slot, base_col): the slot's text with `|`
-   at its core's start and at its terminator's end, and `=` before it when
-   it is whole lines */
+/* each span as (kind, core, its lines, base_col) */
 let layout = (lv: S.level): list(string) =>
   Array.to_list(lv.spans)
   |> List.map(~f=(sp: S.span) => {
-       let (lo, term, hi) = sp.slot;
        let (c0, c1) = sp.core;
        Stdlib.Printf.sprintf(
-         "%s `%s` %s`%s|%s|%s` %d",
+         "%s `%s` %s %d",
          kind_name(sp.kind),
          sub(lv.pieces, c0, c1),
-         Option.is_none(sp.lines) ? "" : "=",
-         sub(lv.pieces, lo, c0),
-         sub(lv.pieces, c0, term),
-         sub(lv.pieces, term, hi),
+         switch (sp.lines) {
+         | Some((lo, hi)) => "`" ++ sub(lv.pieces, lo, hi) ++ "`"
+         | None => "shares a line"
+         },
          sp.base_col,
        );
      });
@@ -465,42 +442,39 @@ let direct = () => {
   expect(
     "comments above go with the item below",
     [
-      "def `let a = 1 in` =`# doc #\n|let a = 1 in|\n` 0",
-      "def `let b = 2 in` =`# two #\n# lines #\n|let b = 2 in|\n` 0",
-      "tail `a + b` =`|a + b|` 0",
+      "def `let a = 1 in` `# doc #\nlet a = 1 in\n` 0",
+      "def `let b = 2 in` `# two #\n# lines #\nlet b = 2 in\n` 0",
+      "tail `a + b` `a + b` 0",
     ],
     spans("# doc #\nlet a = 1 in\n# two #\n# lines #\nlet b = 2 in\na + b"),
   );
   expect(
     "items sharing a line are not whole lines",
     [
-      "def `let a =\n  1\nin` `|let a =\n  1\nin| ` 0",
-      "def `let b = 2 in` `|let b = 2 in|\n` 0",
-      "tail `b` =`|b|` 0",
+      "def `let a =\n  1\nin` shares a line 0",
+      "def `let b = 2 in` shares a line 0",
+      "tail `b` `b` 0",
     ],
     spans("let a =\n  1\nin let b = 2 in\nb"),
   );
   expect(
     "indentation",
-    ["def `let a = 1 in` =`  |let a = 1 in|\n` 2", "tail `a` =`  |a|` 2"],
+    ["def `let a = 1 in` `  let a = 1 in\n` 2", "tail `a` `  a` 2"],
     spans("  let a = 1 in\n  a"),
   );
   expect(
     "statements end at their `;`",
     [
-      "def `let f = fun x -> x in` =`|let f = fun x -> x in|\n` 0",
-      "stmt `f(1)` =`|f(1);|\n` 0",
-      "stmt `test f(1) == 1 end` =`|test f(1) == 1 end;|\n` 0",
-      "tail `f(2)` =`|f(2)|` 0",
+      "def `let f = fun x -> x in` `let f = fun x -> x in\n` 0",
+      "stmt `f(1)` `f(1);\n` 0",
+      "stmt `test f(1) == 1 end` `test f(1) == 1 end;\n` 0",
+      "tail `f(2)` `f(2)` 0",
     ],
     spans("let f = fun x -> x in\nf(1);\ntest f(1) == 1 end;\nf(2)"),
   );
   expect(
     "a trailing comment is the tail's",
-    [
-      "def `let a = 1 in` =`|let a = 1 in|\n` 0",
-      "tail `a\n# end #` =`|a|\n` 0",
-    ],
+    ["def `let a = 1 in` `let a = 1 in\n` 0", "tail `a\n# end #` `a\n` 0"],
     spans("let a = 1 in\na\n# end #"),
   );
   let src = "let x = 1;\nmodule M = {\n  let y = 2;\n  let z = 3\n};\nM.z";
@@ -508,17 +482,17 @@ let direct = () => {
   expect(
     "members end at their `;`",
     [
-      "def `let x = 1` =`|let x = 1;|\n` 0",
-      "def `module M = {\n  let y = 2;\n  let z = 3\n}` =`|module M = {\n  let y = 2;\n  let z = 3\n};|\n` 0",
-      "stmt `M.z` =`|M.z|` 0",
+      "def `let x = 1` `let x = 1;\n` 0",
+      "def `module M = {\n  let y = 2;\n  let z = 3\n}` `module M = {\n  let y = 2;\n  let z = 3\n};\n` 0",
+      "stmt `M.z` `M.z` 0",
     ],
     layout(top),
   );
   expect(
     "a module's members",
     [
-      "def `let y = 2` =`  |let y = 2;|\n` 2",
-      "def `let z = 3` =`  |let z = 3|\n` 2",
+      "def `let y = 2` `  let y = 2;\n` 2",
+      "def `let z = 3` `  let z = 3\n` 2",
     ],
     layout(Option.value_exn(CorpusUtil.children(top, 1))),
   );
@@ -536,19 +510,16 @@ let incomplete = () => {
   check(int, "diffs", 0, List.length(t.diffs));
 };
 
+/* Mega 2k and 4k repeat its shapes */
+let corpus_programs = () =>
+  List.map(~f=((p, s)) => (p, Sort.Exp, s), CorpusUtil.slide_corpus())
+  @ List.map([Sort.Exp, Mod], ~f=root =>
+      ("mega-1k.hz", root, CorpusUtil.mega_src(~root, "mega-1k.hz"))
+    )
+  @ List.map(~f=((p, s)) => (p, Sort.Mod, s), CorpusUtil.stdlib_modules());
+
 let corpus = () => {
-  let t =
-    run(
-      List.map(~f=((p, s)) => (p, Sort.Exp, s), CorpusUtil.slide_corpus())
-      @ List.map(
-          ~f=
-            ((f, root)) =>
-              (f, root, Option.value_exn(CorpusUtil.mega_src(f))),
-          /* Mega 2k and 4k repeat their shapes */
-          [("mega-1k.hz", Sort.Exp), ("mega-mod-1k.hz", Sort.Mod)],
-        )
-      @ List.map(~f=((p, s)) => (p, Sort.Mod, s), stdlib_corpus()),
-    );
+  let t = run(corpus_programs());
   report("corpus", t);
   check(int, "diffs", 0, List.length(t.diffs));
 };
@@ -556,7 +527,7 @@ let corpus = () => {
 /* a level is rebuilt only when its pieces change: an edit inside one
    module's member rebuilds the top level and that module's members */
 let memo = () => {
-  let seg = CorpusUtil.mega_seg(~root=Mod, "mega-mod-1k.hz");
+  let seg = CorpusUtil.mega_seg(~root=Mod, "mega-1k.hz");
   /* every span, child levels included, as (level, index) */
   let all = (seg: Segment.t) => {
     let rec go = (acc, lv: S.level) =>
@@ -618,24 +589,7 @@ let memo = () => {
    apart: there Read may cut */
 let read_finished = () => {
   let programs =
-    List.map(~f=((p, s)) => (p, Sort.Exp, s), CorpusUtil.slide_corpus())
-    @ List.map(
-        ~f=
-          ((f, root)) =>
-            (f, root, Option.value_exn(CorpusUtil.mega_src(f))),
-        /* Mega 2k and 4k repeat their shapes */
-        [("mega-1k.hz", Sort.Exp), ("mega-mod-1k.hz", Sort.Mod)],
-      )
-    @ List.map(~f=((p, s)) => (p, Sort.Mod, s), stdlib_corpus())
-    @ List.filter_map(
-        ~f=
-          name =>
-            Option.map(
-              ~f=s => ("stdlib copy " ++ name, Sort.Mod, s),
-              ModHarness.stdlib(name),
-            ),
-        ["List.hz", "Option.hz"],
-      )
+    corpus_programs()
     @ List.map(~f=((n, s)) => (n, Sort.Mod, s), letin_members)
     @ List.map(~f=((n, s)) => (n, Sort.Exp, s), exp_shapes)
     @ List.map(~f=((n, s)) => (n, Sort.Exp, s), CorpusUtil.edge_programs);
@@ -688,7 +642,7 @@ let tests = (
   [
     test_case("shapes", `Quick, shapes),
     test_case("let chains", `Quick, chains),
-    test_case("spans, cores and slots", `Quick, direct),
+    test_case("spans, cores and lines", `Quick, direct),
     test_case("incomplete programs", `Quick, incomplete),
     test_case("memoized on pieces", `Quick, memo),
     test_case("corpus", `Slow, corpus),

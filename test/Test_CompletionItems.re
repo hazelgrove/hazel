@@ -19,11 +19,10 @@ let records_sorted = (rs: list(CanonicalCompletion.shard_record)) =>
     rs,
   );
 
-/* nothing to complete: no incomplete tile, and no open slot before a
-   member head (whose member completion ends with a `;`) */
+/* nothing to complete */
 let complete = (~sort: Sort.t, item: Segment.t): bool =>
   List.is_empty(Segment.incomplete_tiles_deep(item))
-  && !CanonicalCompletion.has_open_slot(~sort, item);
+  && !CanonicalCompletion.has_open_end(~sort, item);
 
 let check_parity = (~sort=Sort.Exp, name: string, seg: Segment.t): unit => {
   let whole = CanonicalCompletion.complete_segment_deep(~sort, seg);
@@ -83,7 +82,9 @@ let check_parity = (~sort=Sort.Exp, name: string, seg: Segment.t): unit => {
     Segment.top_items(seg)
     |> List.filter(~f=item =>
          complete(~sort, item)
-         && Option.is_none(CanonicalCompletion.remolded(~sort, item))
+         && Option.is_none(
+              CanonicalCompletion.remolded(~sort, ~follows=None, item),
+            )
        );
   let kept =
     complete_items
@@ -250,7 +251,7 @@ let per_member = (~sort: Sort.t, item: Segment.t): bool =>
   );
 
 /* an item read per member as it reads whole: the same segment up to grout,
-   shard records, masks and insertions; its complete parts keep their
+   shard records and insertions; its complete parts keep their
    pieces, and its incomplete ones that read per member in turn are checked
    so. How many items were read per member, it and its parts */
 let rec check_item = (name: string, ~sort: Sort.t, item: Segment.t): int => {
@@ -275,16 +276,6 @@ let rec check_item = (name: string, ~sort: Sort.t, item: Segment.t): int => {
     name ++ ": same shard records",
     true,
     records_sorted(whole.shard_records) == records_sorted(per.shard_records),
-  );
-  check(
-    bool,
-    name ++ ": same masks",
-    true,
-    Id.Map.equal(
-      (==),
-      CanonicalCompletion.masks_of_records(whole.shard_records),
-      CanonicalCompletion.masks_of_records(per.shard_records),
-    ),
   );
   check(
     bool,
@@ -521,7 +512,7 @@ let member_end = (~root, seg: Segment.t, m: int, k: int): option(Id.t) => {
     );
   Option.bind(List.nth(modules, m), ~f=j =>
     Option.bind(ItemSpans.members(top, j), ~f=(ml: ItemSpans.level) =>
-      Option.bind(List.nth(ItemSpans.slices(ml), k), ~f=member =>
+      Option.bind(List.nth(CorpusUtil.slices(ml), k), ~f=member =>
         Option.map(~f=Piece.id, List.last(member))
       )
     )
@@ -701,9 +692,9 @@ let tests = (
       typing_case(~root=Exp, "mega-1k.hz", 1, 1, "let q = (1 + 2"),
     ),
     test_case(
-      "typing a member into a mega-mod-1k module",
+      "typing a member into a mega-1k module at a Mod root",
       `Slow,
-      typing_case(~root=Mod, "mega-mod-1k.hz", 2, 0, "let q = (1 + 2"),
+      typing_case(~root=Mod, "mega-1k.hz", 2, 0, "let q = (1 + 2"),
     ),
   ]
   @ List.map(

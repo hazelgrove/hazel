@@ -333,11 +333,7 @@ let is_prefix_witness =
   switch (p) {
   | Tile(t) =>
     Option.exists(Tile.single_token(t), ~f=tok =>
-      Token.length(tok) < Token.length(shard_text)
-      && String.equal(
-           String.sub(shard_text, ~pos=0, ~len=Token.length(tok)),
-           tok,
-         )
+      Tile.begins_token(t, shard_text)
       && (
         Mold.is_infix_op(Tile.mold(t))
         && Form.is_infix_delimiter_op_prefix(tok)
@@ -376,6 +372,33 @@ let prefix_of_witness =
 /* A whole span can inhabit a slot if the frontier scan never fires */
 let span_fits_sort = (ps: Segment.t, s: Sort.t): bool =>
   Option.is_none(scan_frontier(~start=s, ps));
+
+/* is [arr]'s piece [j] an open right slot (not a `;`'s, nor a `{`'s member
+   list) with a member head for its next content, which no slot holds: a member
+   ends there. Past the end, [follows] is next; [before]: read no further */
+let meets_member_head =
+    (~follows: option(follows)=None, ~before=?, arr: array(Piece.t), j: int)
+    : bool => {
+  let stop = Option.value(before, ~default=Array.length(arr));
+  let rec next = k =>
+    k < stop && (Piece.is_secondary(arr[k]) || Piece.is_grout(arr[k]))
+      ? next(k + 1) : k;
+  switch (arr[j]) {
+  | Tile(t) when !Tile.is_semi(t) =>
+    switch (snd(Tile.nibs(t))) {
+    | { shape: Concave(_), sort }
+        when !at_members(sort) && !Sort.equal(sort, Sort.Any) =>
+      let k = next(j + 1);
+      (k < stop ? Some(arr[k]) : Option.map(~f=f => f.head, follows))
+      |> Option.exists(~f=is_member_head);
+    | { shape: Concave(_) | Convex, _ } => false
+    }
+  | Tile(_)
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+};
 
 /* Only non-Exp slots clip: nearly every label has an Exp mold, so an
  * Exp frontier is vacuous. Rul defers to the case-wrap machinery. */
@@ -736,9 +759,6 @@ let opener_schedule =
     let holder = (idx: int): int => {
       let rec skip = k =>
         k < idx && Piece.is_secondary(arr[k]) ? skip(k + 1) : k;
-      let rec next = k =>
-        k < idx && (Piece.is_secondary(arr[k]) || Piece.is_grout(arr[k]))
-          ? next(k + 1) : k;
       let rec back = j =>
         if (j < 0) {
           skip(0);
@@ -746,19 +766,7 @@ let opener_schedule =
           switch (arr[j]) {
           | Tile(t)
               when
-                !Tile.is_semi(t)
-                && Tile.is_complete(t)
-                && (
-                  switch (snd(Tile.nibs(t))) {
-                  | { shape: Concave(_), sort } =>
-                    !at_members(sort) && !Sort.equal(sort, Sort.Any)
-                  | _ => false
-                  }
-                )
-                && {
-                  let k = next(j + 1);
-                  k < idx && is_member_head(arr[k]);
-                } =>
+                Tile.is_complete(t) && meets_member_head(~before=idx, arr, j) =>
             skip(j + 1)
           | _ => back(j - 1)
           };
@@ -1262,57 +1270,58 @@ let seal =
   go(List.rev(seg), []);
 };
 
-/* open right slots (not a `;`, nor a `{`'s member list) before a member
-   head ([follows] past the end), which no slot holds: the member ends
-   there */
+/* the shapes beside a segment that is a prefix of its level, cut where a member
+   ends, when what [follows] is there, and else a level: what a regrout of it
+   has to meet */
+let bounds = (~follows: option(follows)): (Nib.Shape.t, Nib.Shape.t) => (
+  Nib.Shape.concave(),
+  switch (Option.bind(follows, ~f=f => Piece.shapes(f.head))) {
+  | Some((l, _)) => l
+  | None => Nib.Shape.concave()
+  },
+);
+
+/* the open right slots of [seg] that a member head follows
+   (meets_member_head) */
 let open_slots = (~follows: option(follows)=None, seg: Segment.t): list(int) => {
   let arr = Array.of_list(seg);
-  let n = Array.length(arr);
-  let rec next = j =>
-    j < n && (Piece.is_secondary(arr[j]) || Piece.is_grout(arr[j]))
-      ? next(j + 1) : j;
-  List.init(n, ~f=j => j)
-  |> List.filter(~f=j =>
-       switch (arr[j]) {
-       | Tile(t) =>
-         !Tile.is_semi(t)
-         && (
-           switch (snd(Tile.nibs(t))) {
-           | { shape: Concave(_), sort } =>
-             !at_members(sort) && !Sort.equal(sort, Sort.Any)
-           | _ => false
-           }
-         )
-         && {
-           let k = next(j + 1);
-           switch (
-             k < n ? Some(arr[k]) : Option.map(~f=f => f.head, follows)
-           ) {
-           | Some(head) => is_member_head(head)
-           | None => false
-           };
-         }
-       | _ => false
-       }
-     );
+  List.init(Array.length(arr), ~f=j => j)
+  |> List.filter(~f=meets_member_head(~follows, arr));
 };
 
-/* any member level of [seg] (its own, at [sort]) with an open slot that
-   ends its member */
-let rec has_open_slot =
+/* rules outside any `case`, at an expression level (the other sorts have no
+   `case` to give them): see Orphaned rule chains below */
+let has_bare_rule = (~sort: Sort.t, seg: Segment.t): bool =>
+  (Sort.equal(sort, Exp) || Sort.equal(sort, Any))
+  && List.exists(seg, ~f=(p: Piece.t) =>
+       switch (p) {
+       | Tile(t) => Tile.is_case_rule(t)
+       | Grout(_)
+       | Secondary(_)
+       | Projector(_) => false
+       }
+     );
+
+/* what completion has something to do for although every tile is complete, at
+   any level of [seg] (its own, at [sort]): a member level's open slot that
+   ends its member, and a rule without its `case` */
+let rec has_open_end =
         (~sort: Sort.t, ~follows: option(follows)=None, seg: Segment.t): bool =>
   at_members(sort)
   && !List.is_empty(open_slots(~follows, seg))
+  || has_bare_rule(~sort, seg)
   || List.exists(
        ~f=
          (p: Piece.t) =>
            switch (p) {
            | Tile(t) =>
              List.exists(
-               ~f=((s, kid)) => has_open_slot(~sort=s, kid),
+               ~f=((s, kid)) => has_open_end(~sort=s, kid),
                Tile.sorted_children(t),
              )
-           | _ => false
+           | Grout(_)
+           | Secondary(_)
+           | Projector(_) => false
            },
        seg,
      );
@@ -1485,12 +1494,18 @@ type trailing_site =
   | TrailJunction(int);
 
 let find_trailing_site =
-    (seg: Segment.t, ~cursor: int, t: Tile.t, i: int): option(trailing_site) => {
+    (~sort: Sort.t, seg: Segment.t, ~cursor: int, t: Tile.t, i: int)
+    : option(trailing_site) => {
   let (l_nib, r_nib) = Mold.nibs(~index=i, Tile.mold(t));
   /* Every index after the cursor is looked at, so List.nth would be
      quadratic. */
   let pieces = Array.of_list(seg);
-  let n = Array.length(pieces);
+  /* a member's missing delimiter belongs in the member: what is past its `;` is
+     no place for it, and makes no place before less certain */
+  let rec member_end = j =>
+    j >= Array.length(pieces) || Piece.is_semi(pieces[j])
+      ? j : member_end(j + 1);
+  let n = at_members(sort) ? member_end(cursor) : Array.length(pieces);
   let strong_end =
     if (clippable_sort(l_nib.sort) && cursor < n) {
       let (_, tail) = ListUtil.split_n(cursor, seg);
@@ -1579,6 +1594,7 @@ let find_trailing_site =
 
 let place_trailing_shards =
     (
+      ~sort: Sort.t,
       ~aggregate_anchor: option(Piece.t),
       ~content_follows: bool=false,
       seg: Segment.t,
@@ -1698,7 +1714,7 @@ let place_trailing_shards =
                 | (None, w) => w
                 };
               };
-              switch (find_trailing_site(seg, ~cursor, t, i)) {
+              switch (find_trailing_site(~sort, seg, ~cursor, t, i)) {
               | Some(found) =>
                 let (j, is_witness) =
                   switch (found) {
@@ -2012,15 +2028,7 @@ let rec complete_segment =
   let line = at_members(sort) || cut ? line : None;
   let partitioned = partition_segment(~use_indent_heuristic, ~line, seg);
   let ends = member_ends(~line, ~sort, ~follows, seg, partitioned);
-  /* [follows]: [seg] is a prefix of its level, cut where a member ends;
-     the regrout meets what follows as it is */
-  let bounds = (
-    Nib.Shape.concave(),
-    switch (Option.bind(follows, ~f=f => Piece.shapes(f.head))) {
-    | Some((l, _)) => l
-    | None => Nib.Shape.concave()
-    },
-  );
+  let bounds = bounds(~follows);
   /* boundary sanitation only matters once a split actually happened */
   let partitioned =
     List.length(partitioned) <= 1 && Option.is_none(follows)
@@ -2116,7 +2124,7 @@ let rec complete_segment =
         switch (index_of(subseg, t), Tile.right_missing_shards(t)) {
         | (Some(pos), [sh, ..._]) =>
           let i = Tile.r_shard(sh);
-          switch (find_trailing_site(subseg, ~cursor=pos + 1, t, i)) {
+          switch (find_trailing_site(~sort, subseg, ~cursor=pos + 1, t, i)) {
           | Some(TrailWitness(_)) => 0
           | Some(TrailJunction(_)) => 1
           | None => 2
@@ -2267,6 +2275,7 @@ let rec complete_segment =
                : insert_openers(~sort, ~only=chosen_id, subseg, incomplete);
            let (subseg, trail_ins, abs) =
              place_trailing_shards(
+               ~sort,
                ~aggregate_anchor,
                ~content_follows,
                subseg,
@@ -2362,7 +2371,8 @@ let rec complete_segment =
            | p => p
            }
          );
-    let reassembled = deep_reassemble(regrouted) |> Segment.remold(_, sort);
+    let reassembled =
+      deep_reassemble(regrouted) |> Segment.remold(~owed=[], _, sort);
     /* a spliced opener absorbs pieces molded at the level's sort (a
        deleted `let` leaves its pattern read as an expression): its tile's
        children are remolded at their slots, as typing the opener does */
@@ -2389,7 +2399,7 @@ let rec complete_segment =
                         ~f=
                           (i, kid) =>
                             switch (List.nth(in_, i)) {
-                            | Some(s) => Segment.remold(kid, s)
+                            | Some(s) => Segment.remold(~owed=[], kid, s)
                             | None => kid
                             },
                         t.children,
@@ -2577,20 +2587,12 @@ and complete_segment_deep =
        );
 
   /* the level of the line so far, and whether its indentation still runs */
-  let start =
-    switch (line) {
-    | Some(level) => (level, false)
-    | None => (0, true)
-    };
   let (_, completed) =
     List.fold_map(
       seg,
-      ~init=start,
-      ~f=((level, run), p: Piece.t) => {
-        let at =
-          Piece.is_linebreak(p)
-            ? (0, true)
-            : run && Piece.is_space(p) ? (level + 1, true) : (level, false);
+      ~init=MemberLines.line_start(line),
+      ~f=((level, _) as at, p: Piece.t) => {
+        let at = MemberLines.line_step(at, p);
         switch (p) {
         | Tile(t) =>
           let results = complete_children(~level, t);
@@ -2908,8 +2910,8 @@ let derive_insertions =
 /* === Integration Points === */
 
 /* per-item completion over Segment.top_items. a complete item comes back
- * physically unchanged, so pointer-keyed layers downstream (MakeTerm.Incr,
- * Measured.Incr) stay local to the edit. an item whose completion runs
+ * physically unchanged, so what is kept downstream by a piece's pointer
+ * stays local to the edit. an item whose completion runs
  * off its end may depend on what follows, so it is widened by its
  * successor and redone; one after an unfinished one is re-molded (see
  * [remolded]). that it is read as what complete_segment_deep completes,
@@ -2951,20 +2953,6 @@ let strip_edge_grout =
   trailing ? completed |> List.rev |> drop |> List.rev : completed;
 };
 
-/* a unit cut where a member ended opens with the grout the regrout put
-   between that member and the next for their missing `;`, which the
-   member's `;` now is: drop it */
-let drop_cut_grout = (seg: Segment.t): Segment.t => {
-  let rec go = (pre, sg: Segment.t) =>
-    switch (sg) {
-    | [Piece.Secondary(_) as p, ...tl] => go([p, ...pre], tl)
-    | [Piece.Grout({ shape: Concave, _ }), ...tl] =>
-      List.rev_append(pre, tl)
-    | _ => seg
-    };
-  go([], seg);
-};
-
 /* did completion append past [item]'s end (a new trailing shard or piece)? */
 let ran_off_end = (item: Segment.t, completed: Segment.t): bool =>
   switch (List.last(item), List.last(completed)) {
@@ -2980,11 +2968,12 @@ let items_widened: ref(int) = ref(0); /* observability for tests */
 /* an open tile molds everything after it into its slot (`let foo` reads
    the rest as patterns), and whole completion re-molds the lot at the
    root sort. [item] so re-molded and regrouted, when that changes it */
-let remolded = (~sort: Sort.t, item: Segment.t): option(Segment.t) => {
-  let r = Segment.remold(item, sort);
+let remolded =
+    (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
+    : option(Segment.t) => {
+  let r = Segment.remold(~owed=[], item, sort);
   Segment.same_tiles(item, r)
-    ? None
-    : Some(Segment.regrout((Nib.Shape.concave(), Nib.Shape.concave()), r));
+    ? None : Some(Segment.regrout(bounds(~follows), r));
 };
 
 /* the editor rewraps the secondaries an open tile reaches on every key
@@ -3007,23 +2996,27 @@ let same_pieces = (a: Segment.t, b: Segment.t): bool =>
 /* [remolded], memoized like items (only items after an unfinished one ask).
    A miss keeps the last reading's pieces where the new ones equal them,
    so the layers keyed on pieces (MakeTerm's member memo) still hit */
-let remold_cache: Swept.t((Sort.t, Id.t), (Segment.t, option(Segment.t))) =
+let remold_cache:
+  Swept.t((Sort.t, Id.t), (Segment.t, option(follows), option(Segment.t))) =
   Swept.mk();
-let remolded_item = (~sort: Sort.t, item: Segment.t): option(Segment.t) =>
+let remolded_item =
+    (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
+    : option(Segment.t) =>
   switch (item) {
   | [] => None
   | [p, ..._] =>
     let key = (sort, Piece.id(p));
     switch (Swept.find_opt(remold_cache, key)) {
-    | Some((ps, r)) when same_pieces(ps, item) => r
+    | Some((ps, f, r))
+        when same_pieces(ps, item) && same_follows(f, follows) => r
     | last =>
       let r =
-        switch (last, remolded(~sort, item)) {
-        | (Some((_, Some(old))), Some(neu)) =>
-          Some(fst(Segment.restore_identity_dirty(old, neu)))
+        switch (last, remolded(~sort, ~follows, item)) {
+        | (Some((_, _, Some(old))), Some(neu)) =>
+          Some(Segment.restore_identity(old, neu))
         | (_, r) => r
         };
-      Swept.replace(remold_cache, key, (item, r));
+      Swept.replace(remold_cache, key, (item, follows, r));
       r;
     };
   };
@@ -3035,15 +3028,13 @@ type attempt = {
   line: option(int),
   first: bool,
   opened: bool,
-  cut: bool,
 };
 let same_attempt = (a: attempt, b: attempt): bool =>
   same_pieces(a.block, b.block)
   && same_follows(a.follows, b.follows)
   && Option.equal(Int.equal, a.line, b.line)
   && Bool.equal(a.first, b.first)
-  && Bool.equal(a.opened, b.opened)
-  && Bool.equal(a.cut, b.cut);
+  && Bool.equal(a.opened, b.opened);
 /* the attempts that turned out wrong at a unit, shortest first, by its first
    piece: a unit that needed the next ones before is not tried alone again.
    Only the same attempts are skipped, so that this changes no result */
@@ -3100,33 +3091,54 @@ let opener_reach = (~sort, above: list(unit_), seg: Segment.t): int => {
   /* backward from the closer: [n] units up. [below]: a linebreak lies
      between; [semi]: a `;` does; [gap]: one lies before the next content.
      [cut]: [rev] ends its unit, and the next starts on a new line: one
-     that starts mid-line would be read, alone, as starting it */
-  let rec go = (n, ~below, ~semi, ~gap, ~cut, rev: Segment.t, above) =>
+     that starts mid-line would be read, alone, as starting it. [ruled]: bare
+     rules lie between, whose `case` takes in the statements before them */
+  let rec go = (n, ~ruled, ~below, ~semi, ~gap, ~cut, rev: Segment.t, above) =>
     switch (rev, above) {
     | ([], []) => n
     | ([], [(unit, _), ...above]) =>
-      go(n + 1, ~below, ~semi, ~gap, ~cut=gap, List.rev(unit), above)
+      go(n + 1, ~ruled, ~below, ~semi, ~gap, ~cut=gap, List.rev(unit), above)
     | ([Secondary(_) as p, ...rest], _) =>
       let lb = Piece.is_linebreak(p);
-      go(n, ~below=below || lb, ~semi, ~gap=gap || lb, ~cut, rest, above);
+      go(
+        n,
+        ~ruled,
+        ~below=below || lb,
+        ~semi,
+        ~gap=gap || lb,
+        ~cut,
+        rest,
+        above,
+      );
     | ([Grout(_) | Projector(_), ...rest], _) =>
-      go(n, ~below, ~semi, ~gap=false, ~cut=false, rest, above)
+      go(n, ~ruled, ~below, ~semi, ~gap=false, ~cut=false, rest, above)
     | ([Tile(t) as p, ...rest], _) =>
-      let walled = below && opens_statement(t) && starts_line(rest, above);
+      let ruled = ruled || Tile.is_case_rule(t);
+      let walled =
+        !ruled && below && opens_statement(t) && starts_line(rest, above);
       let headed = !semi && member_head(p);
       let ended = at_members(sort) && Piece.is_semi(p);
       if (walled || headed || ended) {
         cut ? n - 1 : n;
       } else {
         let semi = semi || Piece.is_semi(p);
-        go(n, ~below, ~semi, ~gap=false, ~cut=false, rest, above);
+        go(n, ~ruled, ~below, ~semi, ~gap=false, ~cut=false, rest, above);
       };
     };
   switch (List.split_while(seg, ~f=p => !closer(p))) {
   | (_, []) => 0
   | (before, _) =>
     let rev = List.rev(before);
-    go(0, ~below=false, ~semi=false, ~gap=false, ~cut=false, rev, above);
+    go(
+      0,
+      ~ruled=false,
+      ~below=false,
+      ~semi=false,
+      ~gap=false,
+      ~cut=false,
+      rev,
+      above,
+    );
   };
 };
 
@@ -3152,22 +3164,19 @@ let ends_open = (seg: Segment.t): bool =>
   | None => false
   };
 
-/* a member that is a let chain is cut after each `in`. A part with an
-   unfinished form of its own is not cut from the parts before: alone it would
-   be read as starting a member, at its own line's level */
+/* a member that is a let chain is cut after each `in`, unless one of its parts
+   has an unfinished form of its own. Without the parts before, that one would be
+   read as starting a member, at its own line's level; and where its missing
+   delimiter goes depends on the parts after, as a gap counts only if it is the
+   member's one gap */
 let joined = (items: list(Segment.t)): list(Segment.t) =>
-  List.fold_left(items, ~init=[], ~f=(acc, item) =>
-    switch (acc) {
-    | [above, ...acc]
-        when
-          ends_open(above) && !List.is_empty(Segment.incomplete_tiles(item)) => [
-        above @ item,
-        ...acc,
-      ]
-    | acc => [item, ...acc]
-    }
-  )
-  |> List.rev;
+  List.group(items, ~break=(part, _) => !ends_open(part))
+  |> List.concat_map(~f=parts =>
+       List.exists(parts, ~f=part =>
+         !List.is_empty(Segment.incomplete_tiles(part))
+       )
+         ? [List.concat(parts)] : parts
+     );
 
 /* where the last part of a chain lacks its body, the next unit starts another
    member, which the slot does not hold (open_slots): such a unit ends its
@@ -3189,10 +3198,89 @@ let followed = (units: list(unit_)): list(unit_) => {
   go([], units);
 };
 
+/* How far an earlier damage reaches. What completion reads of a level is a
+   part of it (MemberLines.partition_segment), and only an unfinished form ends
+   one: so where a form is completed can depend on an unfinished form before it,
+   as far as that one's part goes, which is to the next line that is not
+   indented deeper, and not on anything beyond. Units with something to complete
+   are therefore completed together, with what lies between them, if one part
+   reaches into both. Bare rules take the whole of their part into the `case`
+   they get, unless they follow one that only lacks its `end` */
+let with_damage =
+    (~line: option(int), ~sort: Sort.t, units: list(unit_)): list(unit_) => {
+  let us = Array.of_list(units);
+  let bare = Array.map(us, ~f=((seg, _)) => has_bare_rule(~sort, seg));
+  let damaged =
+    Array.mapi(us, ~f=(i, (seg, _)) =>
+      bare[i] || !List.is_empty(Segment.incomplete_tiles(seg))
+    );
+  let count = Array.count(~f=Fn.id);
+  if (count(damaged) < 2 && count(bare) == 0) {
+    units;
+  } else {
+    let n = Array.length(us);
+    /* [glued[i]]: unit i is completed with the one before it */
+    let glued = Array.create(~len=n, false);
+    let ends = Array.create(~len=n, 0);
+    let _: int =
+      Array.foldi(
+        us,
+        ~init=0,
+        ~f=(i, at, (seg, _)) => {
+          ends[i] = at + List.length(seg);
+          ends[i];
+        },
+      );
+    /* the first of [seg]'s rules has no `case` before it */
+    let rec bare_rule = (seg: Segment.t) =>
+      switch (seg) {
+      | [Tile(t), ..._]
+          when
+            Tile.is_case(t) && Tile.has_end(Left, t) && !Tile.is_complete(t) =>
+        false
+      | [p, ...seg] => has_bare_rule(~sort, [p]) || bare_rule(seg)
+      | [] => false
+      };
+    let part = ((i, lo), (seg, _)) => {
+      let hi = lo + List.length(seg);
+      /* the units that the part reaches into: i to j */
+      let rec first = i => i < n && ends[i] <= lo ? first(i + 1) : i;
+      let i = first(i);
+      let rec last = j => j + 1 < n && ends[j] < hi ? last(j + 1) : j;
+      let j = last(i);
+      let (a, b) =
+        if (bare_rule(seg)) {
+          (i, j);
+        } else {
+          let rec up = a => a <= j && !damaged[a] ? up(a + 1) : a;
+          let rec down = b => b >= i && !damaged[b] ? down(b - 1) : b;
+          (up(i), down(j));
+        };
+      for (k in a + 1 to b) {
+        glued[k] = true;
+      };
+      (i, hi);
+    };
+    let _: (int, int) =
+      partition_segment(~line, List.concat_map(~f=fst, units))
+      |> List.fold_left(~init=(0, 0), ~f=part);
+    List.foldi(units, ~init=[], ~f=(i, acc, (seg, follows) as unit) =>
+      switch (acc) {
+      | [(above, _), ...acc] when glued[i] => [
+          (above @ seg, follows),
+          ...acc,
+        ]
+      | acc => [unit, ...acc]
+      }
+    )
+    |> List.rev;
+  };
+};
+
 let rec complete_item_uncached =
         (~line=None, ~sort, ~follows=None, item: Segment.t): completion_result =>
   switch (Segment.incomplete_tiles_deep(item)) {
-  | [] when !has_open_slot(~sort, ~follows, item) => {
+  | [] when !has_open_end(~sort, ~follows, item) => {
       completed_seg: item,
       shard_records: [],
       insertions: [],
@@ -3295,6 +3383,8 @@ and complete_members =
     | Some((items, put, line))
         when
           holds_all(items)
+          /* at the member's level a bare rule gets no `case` */
+          && !List.exists(~f=has_bare_rule(~sort=Exp), items)
           && !List.exists(~f=mod_semi, items)
           && !ends_unfinished(items) =>
       compose(~sort=Sort.Exp, ~line, items, put)
@@ -3302,6 +3392,38 @@ and complete_members =
     }
   };
 }
+
+/* [item] after an unfinished form, which molded it into its slot. Completion
+   of the whole re-molds the level once its tiles are complete, and only then
+   ends the members whose slots are left open: an operator before a member may
+   first be read as one there */
+and complete_opened =
+    (~line, ~sort, ~follows, item: Segment.t): completion_result =>
+  if (List.is_empty(Segment.incomplete_tiles_deep(item))) {
+    remolded_item(~sort, ~follows, item)
+    |> Option.value(~default=item)
+    |> complete_item(~line, ~sort, ~follows);
+  } else {
+    let r = complete_item(~line, ~sort, ~follows, item);
+    switch (remolded(~sort, ~follows, r.completed_seg)) {
+    | None => r
+    | Some(seg) =>
+      let ended = complete_item_uncached(~line, ~sort, ~follows, seg);
+      let shard_records = r.shard_records @ ended.shard_records;
+      {
+        completed_seg: ended.completed_seg,
+        shard_records,
+        insertions:
+          List.is_empty(ended.shard_records)
+            ? r.insertions
+            : derive_insertions(
+                ~original=item,
+                ~records=shard_records,
+                ended.completed_seg,
+              ),
+      };
+    };
+  }
 
 /* a level's slices completed one by one. Edge grout is cut debris only at
    a cut: the level's own ends keep theirs (a missing body at the end of
@@ -3347,13 +3469,12 @@ and complete_slices =
       ~init=[],
       units,
     )
-    |> List.rev;
-  /* [cut]: the unit starts where a member part ended its member */
+    |> List.rev
+    |> with_damage(~line, ~sort);
   let rec go =
           (
             ~first: bool,
             ~opened: bool,
-            ~cut: bool,
             ~line: option(int),
             units: list(unit_),
           )
@@ -3368,7 +3489,7 @@ and complete_slices =
           Swept.find_opt(wrong_attempts, (sort, Piece.id(p)))
           |> Option.value(~default=[])
         };
-      widen(~first, ~opened, ~cut, ~line, ~wrong=[], ~known, units);
+      widen(~first, ~opened, ~line, ~wrong=[], ~known, units);
     }
   /* the first unit, with as many of the next as it needs. [wrong]: the
      attempts before, last first; [known]: those that were wrong the last time,
@@ -3377,7 +3498,6 @@ and complete_slices =
       (
         ~first,
         ~opened,
-        ~cut,
         ~line,
         ~wrong: list(attempt),
         ~known: list(attempt),
@@ -3393,13 +3513,11 @@ and complete_slices =
         line,
         first,
         opened,
-        cut,
       };
       let with_next = (~known, (next, next_follows), more) =>
         widen(
           ~first,
           ~opened,
-          ~cut,
           ~line,
           ~wrong=[attempt, ...wrong],
           ~known,
@@ -3414,24 +3532,11 @@ and complete_slices =
   and complete_block =
       (~attempt, ~wrong, ~with_next, rest: list(unit_))
       : list(completion_result) => {
-    let { block, follows, line, first, opened, cut } = attempt;
-    let r = complete_item(~line, ~sort, ~follows, block);
-    /* a complete item comes back as it is, one completed as completion
-       read it alone */
+    let { block, follows, line, first, opened } = attempt;
     let r =
-      switch (
-        opened
-          ? List.is_empty(r.shard_records)
-              ? remolded_item(~sort, block)
-              : remolded(~sort, r.completed_seg)
-          : None
-      ) {
-      | Some(completed_seg) => {
-          ...r,
-          completed_seg,
-        }
-      | None => r
-      };
+      opened
+        ? complete_opened(~line, ~sort, ~follows, block)
+        : complete_item(~line, ~sort, ~follows, block);
     let last = List.is_empty(rest);
     /* a member part's end is its `;`, not a cut */
     let completed_seg =
@@ -3441,7 +3546,6 @@ and complete_slices =
         ~original=block,
         r.completed_seg,
       );
-    let completed_seg = cut ? drop_cut_grout(completed_seg) : completed_seg;
     let r = {
       ...r,
       completed_seg,
@@ -3477,7 +3581,6 @@ and complete_slices =
           ...go(
                ~first=false,
                ~opened,
-               ~cut=Option.is_some(follows),
                ~line=MemberLines.line_after(~line, block),
                rest,
              ),
@@ -3485,7 +3588,7 @@ and complete_slices =
       };
     };
   };
-  go(~first=true, ~opened=false, ~cut=false, ~line, units);
+  go(~first=true, ~opened=false, ~line, units);
 };
 
 let complete_items = (~sort, seg: Segment.t): completion_result => {

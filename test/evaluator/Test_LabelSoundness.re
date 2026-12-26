@@ -399,32 +399,6 @@ let rec fills = (~one_hole=false, ~values=[""], src: string): list(string) => {
   };
 };
 
-/* Which arms of its case are marked Redundant */
-let marked_arms = (map: Statics.Map.t, exp: Exp.t): list(bool) => {
-  let redundant = ref([]);
-  let _: Exp.t =
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) => {
-          switch (Exp.term_of(e)) {
-          | Match(_, rules) =>
-            redundant :=
-              List.map(rules, ~f=((p, _)) =>
-                switch (Statics.Map.lookup(Pat.rep_id(p), map)) {
-                | Some(info) =>
-                  List.exists(Info.marks_of(info), ~f=Mark.is_redundant)
-                | None => false
-                }
-              )
-          | _ => ()
-          };
-          continue(e);
-        },
-      exp,
-    );
-  redundant^;
-};
-
 /* The arms are numbered: arm i gives i */
 let coverage = (arms: list(string), arg: string, ty: string): verdict => {
   let program = arms =>

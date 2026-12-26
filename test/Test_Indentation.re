@@ -985,7 +985,7 @@ let reindent_at = (~root, ~name, ~init, ~goal): test_case(_) =>
       switch (FastParse.of_text(~root, init)) {
       | Some(seg) =>
         seg
-        |> Indentation.reindent_segment
+        |> Indentation.reindent_segment(~root)
         |> Zipper.unzip
         |> Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char)
       | None => fail("parse")
@@ -1002,7 +1002,7 @@ let typed_format = (~root, ~name, ~init, ~goal): test_case(_) =>
       name,
       goal,
       CorpusUtil.seg_of(~root, init)
-      |> Indentation.reindent_segment
+      |> Indentation.reindent_segment(~root)
       |> Printer.of_segment(~holes="", ~concave_holes=""),
     )
   );
@@ -1014,46 +1014,15 @@ let mod_root_indent = reindent_at(~root=Sort.Mod);
 /* [init] at [root] (the caret at ¦), then Enter: where the new line's
    caret lands */
 let enter_at = (~root, ~name, ~init, ~goal): test_case(_) =>
-  test_case(
-    name,
-    `Quick,
-    () => {
-      let (before, after) =
-        switch (StringUtil.plain_split(init, caret_char)) {
-        | [before, after] => (before, after)
-        | _ => fail("one caret: " ++ init)
-        };
-      let lines = Stdlib.String.split_on_char('\n', before);
-      let pt: Point.t = {
-        row: List.length(lines) - 1,
-        col: String.length(List.last_exn(lines)),
-      };
-      let go = (z: Zipper.t, a: Action.t) =>
-        switch (
-          Perform.go(
-            ~settings=default_settings,
-            ~statics=CachedStatics.empty,
-            ~syntax=CachedSyntax.init(z),
-            ~root,
-            a,
-            {
-              zipper: z,
-              col_target: None,
-            },
-          )
-        ) {
-        | Ok(z) => z
-        | Error(e) => fail(Action.Failure.show(e))
-        };
-      let z = Zipper.unzip(CorpusUtil.seg_of(~root, before ++ after));
-      let z = go(go(z, Move(Point(pt, None))), Insert("\n"));
-      check(
-        string,
-        name,
-        goal,
-        Printer.of_zipper(~holes=convex_char, ~caret=caret_char, z),
-      );
-    },
+  test_case(name, `Quick, () =>
+    check(
+      string,
+      name,
+      goal,
+      Insert("\n")
+      |> act_exn(~root, ~statics=CachedStatics.empty, caret_at(~root, init))
+      |> Printer.of_zipper(~holes=convex_char, ~caret=caret_char),
+    )
   );
 
 let module_indentation_tests = [
@@ -1190,6 +1159,7 @@ let module_indentation_tests = [
             ~holes="",
             ~concave_holes="",
             Indentation.reindent_segment(
+              ~root=Exp,
               CorpusUtil.seg_of(~root=Exp, program),
             ),
           ),
@@ -1201,6 +1171,19 @@ let module_indentation_tests = [
     ~name="Format: a member after a missing `;` at a Mod root",
     ~init="let f = fun x ->\nx + 1\nlet g = 2\ntype T = Int",
     ~goal="let f = fun x ->\n  x + 1\nlet g = 2\ntype T = Int",
+  ),
+  /* and the same with the `;` */
+  typed_format(
+    ~root=Sort.Mod,
+    ~name="Format: an expression after a missing `;` at a Mod root",
+    ~init="let f = fun x ->\n  x\n1 + 2",
+    ~goal="let f = fun x ->\n  x\n1 + 2",
+  ),
+  typed_format(
+    ~root=Sort.Mod,
+    ~name="Format: an expression after a member at a Mod root",
+    ~init="let f = fun x ->\n  x;\n1 + 2",
+    ~goal="let f = fun x ->\n  x;\n1 + 2",
   ),
   mod_root_indent(
     ~name="Mod root: members after a multi-line member stay at the top",
@@ -1460,7 +1443,7 @@ let level_map_tests = [
         |> string_to_ltr_actions
         |> perform(Zipper.init())
         |> Zipper.unselect_and_zip;
-      let levels = Indentation.level_map(seg);
+      let levels = Indentation.level_map(~root=Exp, seg);
       let printed =
         Printer.of_segment(
           ~holes=convex_char,

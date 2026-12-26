@@ -227,7 +227,9 @@ let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t => 
           siblings,
         }
         |> Relatives.reassemble
-        |> (r => Relatives.remold(r, root))
+        /* a delimiter that went to the form around the caret changes what
+           stands after that form: a `;` ends the member it completes */
+        |> (r => Relatives.remold_levels(r, root))
         |> Relatives.regrout(d);
       {
         ...z,
@@ -737,6 +739,8 @@ let directional_unselect = (d: Direction.t, z: t): t => {
   };
 };
 
+/* Leaves an Inner caret uncorrected: for callers that set the caret next, as a
+   jump does. Otherwise use Move.unselect_at_focus. */
 let unselect = (z: t): t =>
   List.is_empty(z.selection.content)
     ? z : directional_unselect(z.selection.focus, z);

@@ -230,8 +230,6 @@ module Set = {
   let add = (s, id) => Core.Set.Tree.add(~comparator=Key.comparator, s, id);
   let is_subset = (s, ~of_) =>
     Core.Set.Tree.is_subset(~comparator=Key.comparator, s, ~of_);
-  let union = (s1, s2) =>
-    Core.Set.Tree.union(~comparator=Key.comparator, s1, s2);
   let is_empty = Core.Set.Tree.is_empty;
   let to_list = Core.Set.Tree.to_list;
 };
