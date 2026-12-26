@@ -252,6 +252,14 @@ module View = {
       ],
     );
 
+  /* Not on the crash screen: it shows no code, so the page would ask to forget
+     its rows, and as Update.update drops that, ask again at each frame. */
+  let follow_rows = (model: Model.t): option(Update.t) =>
+    switch (current_exception^) {
+    | Some(_) => None
+    | None => Page.View.follow_rows(model.model.current.current)
+    };
+
   let view =
       (~get_log_and, ~inject: Update.t => Ui_effect.t(unit), model: Model.t) =>
     switch (current_exception^) {
