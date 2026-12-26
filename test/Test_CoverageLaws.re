@@ -300,14 +300,11 @@ let covered = (arms: list(C.t), v: C.t): bool =>
   List.exists(arms, ~f=matches(_, v));
 
 let law = (name, holds) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(~name, ~count=3000, arb_match, holds),
-  );
+  QuickAndSlow.law(~quick=500, ~count=3000, name, arb_match, holds);
 
 let tests = (
   "Pattern Coverage Laws",
-  [
+  List.concat([
     law("A match called complete has an arm for every value", ((ty, arms)) =>
       switch (check((ty, arms)).exhaustiveness) {
       | Exhaustive => List.for_all(values(ty), ~f=covered(arms))
@@ -362,5 +359,5 @@ let tests = (
         || List.mem(redundant_rows, idx, ~equal=Int.equal)
       );
     }),
-  ],
+  ]),
 );
