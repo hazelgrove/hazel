@@ -120,6 +120,14 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
       /* Default: local-first with parent fallback */
       switch (Form.Expansion.try_get(local_sort, t)) {
       | Some(_) => local_sort
+      /* what a `case` matches, and what stands between rules, is an
+         expression: a `let` there is not the enclosing module's. This mirrors
+         remold_rul, which also falls back to Exp */
+      | None
+          when
+            Sort.equal(local_sort, Sort.Rul)
+            && Option.is_some(Form.Expansion.try_get(Sort.Exp, t)) =>
+        Exp
       | None =>
         /* In Mod context, here or the parent's, try Exp since bare
            expressions are valid module items. This mirrors remold_mod
