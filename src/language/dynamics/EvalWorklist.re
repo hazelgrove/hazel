@@ -12,6 +12,56 @@ let is_chain = (exp: Exp.t) =>
   | _ => false
   };
 
+/* Whether what is inside runs only when this is applied. */
+let delays_body = (exp: Exp.t) =>
+  switch (Exp.term_of(exp)) {
+  | Fun(_)
+  | TypFun(_) => true
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | Let(_)
+  | Theorem(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | TyAlias(_)
+  | Use(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Seq(_)
+  | Test(_)
+  | HintedTest(_)
+  | Filter(_)
+  | Closure(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_)
+  | ModuleExp(_) => false
+  };
+
 /* Statics puts the same tail of the ancestor list on a whole subtree.
    Answer once per shared tail, just for this info map. Walk the actual
    list, including inserted type functions with no visible parent tile. */
@@ -26,13 +76,19 @@ let inside_function = (info_map: StaticsBase.Map.t) => {
       | None =>
         let seen = [ancestors, ...seen];
         switch (Id.Map.find(info_map, id)) {
-        | Some(
-            Info.InfoExp({ user_term: { term: Fun(_) | TypFun(_), _ }, _ }),
-          ) => (
+        | Some(InfoExp({ user_term, _ })) when delays_body(user_term) => (
             seen,
             true,
           )
-        | _ => go(seen, rest)
+        | Some(
+            InfoExp(_) | InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+            InfoMod(_) |
+            InfoSig(_) |
+            InfoMPat(_) |
+            InfoLabel(_) |
+            Secondary(_),
+          )
+        | None => go(seen, rest)
         };
       }
     };
@@ -65,7 +121,15 @@ let is_leaf = (info_map: StaticsBase.Map.t, id: Id.t, info: Info.t) =>
       | _ => false
       }
     }
-  | _ => false
+  | InfoDrv(_)
+  | InfoPat(_)
+  | InfoTyp(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => false
   };
 
 let pending_ids = (info_map: StaticsBase.Map.t): list(Id.t) => {

@@ -689,7 +689,8 @@ let key_nodes_test = () => {
             let result_statics = (cell: Web.CellEditor.Model.t) =>
               switch (cell.result.display) {
               | Evaluation(Calculated(Some((_, editor)))) => editor.statics
-              | _ => fail("expected a displayed result")
+              | Evaluation(Pending | Calculated(None))
+              | Stepper(_) => fail("expected a displayed result")
               };
             check(
               bool,
