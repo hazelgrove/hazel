@@ -2,10 +2,11 @@ open Util;
 
 /* Cache used by the incremental evaluator to skip re-evaluating sub-expressions
  * whose elaboration and free-variable dependencies haven't changed since the
- * previous run. Function bodies are a "deferred boundary": ids inside a closure
- * body are never cached (so calling a function twice re-runs the body). */
+ * previous run. Only what is evaluated in its place in the program is cached
+ * (Transition.stays_in_place). So the body of a function or a type function
+ * never is, and calling it twice runs it twice. */
 
-[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type projection =
   | TupleIndex(int, int)
   | ListIndex(int, int)
@@ -13,8 +14,7 @@ type projection =
   | ConsTail
   | ConstructorArg(string)
   | TupleLabel(Label.status)
-  /* The binding went through `p : ty`; the ascription changes the bound
-     value, so the type is part of the provenance. */
+  /* A value takes the type it is ascribed (Ascriptions). */
   | Ascribed(Typ.t);
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
@@ -39,7 +39,11 @@ let empty_reuse_map: reuse_map = Maps.StringMap.empty;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type entry('state) = {
-  prev_elab: Exp.t,
+  prev_program_term: Exp.t,
+  /* The type of the ascription that was pushed into the expression, if one
+     was. That rebuilds it under its own id (Ascriptions), so the result
+     depends on the type, which prev_program_term does not show. */
+  prev_ascribed: option(Typ.t),
   prev_reuse_map: reuse_map,
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
@@ -49,6 +53,10 @@ type entry('state) = {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('state) = {
   entries: Id.Map.t(entry('state)),
+  /* The expressions whose entries that evaluation took from the cache before
+     it instead of evaluating them. What is inside one of them is not named
+     here, though it has an entry too. */
+  reused: Id.Map.t(unit),
   /* Steps of the evaluation that produced this cache. */
   steps: int,
 };
@@ -67,16 +75,12 @@ type outbox('state) = {
 
 let empty: t('state) = {
   entries: Id.Map.empty,
+  reused: Id.Map.empty,
   steps: 0,
 };
 
 let empty_outbox: outbox('state) = {
   completed: empty,
-  current: None,
-};
-
-let outbox_of_completed = (completed: t('state)): outbox('state) => {
-  completed,
   current: None,
 };
 
@@ -91,11 +95,24 @@ let add_entry =
   entries: Id.Map.set(incr.entries, ~key=id, ~data=entry),
 };
 
+let add_reused =
+    (id: Id.t, entry: entry('state), incr: t('state)): t('state) => {
+  ...add_entry(id, entry, incr),
+  reused: Id.Map.set(incr.reused, ~key=id, ~data=()),
+};
+
 let add_outbox_entry =
     (id: Id.t, entry: entry('state), outbox: outbox('state))
     : outbox('state) => {
   ...outbox,
   completed: add_entry(id, entry, outbox.completed),
+};
+
+let add_outbox_reused =
+    (id: Id.t, entry: entry('state), outbox: outbox('state))
+    : outbox('state) => {
+  ...outbox,
+  completed: add_reused(id, entry, outbox.completed),
 };
 
 let set_outbox_current =
@@ -108,10 +125,11 @@ let set_outbox_current =
     }),
 };
 
+/* An entry of `stream` replaces one of `incr`. */
 let add_stream = (stream: t('state), incr: t('state)): t('state) => {
   ...incr,
   entries:
-    Id.Map.add_all(
+    Id.Map.merge_skewed(
       incr.entries, stream.entries, ~combine=(~key as _, _old, new_) =>
       new_
     ),
@@ -119,7 +137,16 @@ let add_stream = (stream: t('state), incr: t('state)): t('state) => {
 
 let merge_outbox =
     (stream: outbox('state), outbox: outbox('state)): outbox('state) => {
-  completed: add_stream(stream.completed, outbox.completed),
+  completed: {
+    ...add_stream(stream.completed, outbox.completed),
+    reused:
+      Id.Map.merge_skewed(
+        outbox.completed.reused,
+        stream.completed.reused,
+        ~combine=(~key as _, (), ()) =>
+        ()
+      ),
+  },
   /* A slice that only finished completed entries (or only stepped through
    * non-program ids) may omit current. Keep the prior in-flight publish so
    * mid-stream UI state does not flicker away between slices. */
@@ -149,10 +176,8 @@ let copy_descendant_entries =
 };
 
 /* Surface ids covered by cache entries: each entry short-circuits a subtree,
- * so expand via prev_elab rather than using only the map keys. Used by the
- * pending-eval worklist (to drop settled ids) and by the frozen debug tint
- * (to paint a reuse prediction). */
-let visible_ids = (incr: t('state)): list(Id.t) => {
+ * so expand via prev_program_term rather than using only the map keys. */
+let ids_under = (entries: Id.Map.t(entry('state))): list(Id.t) => {
   let acc = ref([]);
   let collect_subtree = (root: Exp.t): unit => {
     let f_exp = (continue, e: Exp.t): Exp.t => {
@@ -167,36 +192,55 @@ let visible_ids = (incr: t('state)): list(Id.t) => {
     let _ = TermBase.Exp.map_term(~f_exp, ~f_mod, root);
     ();
   };
-  Id.Map.iter(incr.entries, ~f=entry => collect_subtree(entry.prev_elab));
+  Id.Map.iter(entries, ~f=entry => collect_subtree(entry.prev_program_term));
   acc^;
 };
 
-/* Ids the UI should paint as "frozen" for a reuse plan / prediction. */
-let frozen_ids = (~incr: t('state)): list(Id.t) => visible_ids(incr);
+/* What has a result: the pending-eval worklist drops these. */
+let visible_ids = (incr: t('state)): list(Id.t) => ids_under(incr.entries);
 
-let equal_projection = (a: projection, b: projection): bool =>
-  switch (a, b) {
-  | (TupleIndex(i1, n1), TupleIndex(i2, n2))
-  | (ListIndex(i1, n1), ListIndex(i2, n2)) =>
-    Int.equal(i1, i2) && Int.equal(n1, n2)
+/* What was not evaluated again: the frozen debug tint paints these. */
+let frozen_ids = (incr: t('state)): list(Id.t) =>
+  ids_under(
+    Id.Map.filteri(incr.entries, ~f=(~key as id, ~data as _) =>
+      Id.Map.mem(incr.reused, id)
+    ),
+  );
+
+/* Whether a projection of an entry's reuse map is the one there is now.
+ *
+ * A type is compared as those in the program are: a result shows it as it is
+ * written, so types of one meaning are not enough.
+ *
+ * [PERF] Every read of a variable asks this of its type, so reuse_check gives
+ * a `same_typ` that remembers. */
+let equal_projection =
+    (~same_typ: (Typ.t, Typ.t) => bool, previous: projection, now: projection)
+    : bool =>
+  switch (previous, now) {
+  | (TupleIndex(n1, i1), TupleIndex(n2, i2))
+  | (ListIndex(n1, i1), ListIndex(n2, i2)) => n1 == n2 && i1 == i2
   | (ConsHead, ConsHead)
   | (ConsTail, ConsTail) => true
   | (ConstructorArg(c1), ConstructorArg(c2)) => String.equal(c1, c2)
   | (TupleLabel(l1), TupleLabel(l2)) => Label.equal_status(l1, l2)
-  | (Ascribed(t1), Ascribed(t2)) => Typ.fast_equal(t1, t2)
-  | (TupleIndex(_), _)
-  | (ListIndex(_), _)
-  | (ConsHead, _)
-  | (ConsTail, _)
-  | (ConstructorArg(_), _)
-  | (TupleLabel(_), _)
-  | (Ascribed(_), _) => false
+  | (Ascribed(t1), Ascribed(t2)) => same_typ(t1, t2)
+  | (
+      TupleIndex(_) | ListIndex(_) | ConsHead | ConsTail | ConstructorArg(_) |
+      TupleLabel(_) |
+      Ascribed(_),
+      TupleIndex(_) | ListIndex(_) | ConsHead | ConsTail | ConstructorArg(_) |
+      TupleLabel(_) |
+      Ascribed(_),
+    ) =>
+    false
   };
 
-let equal_provenance = (a: provenance, b: provenance): bool =>
+let equal_provenance =
+    (~same_typ: (Typ.t, Typ.t) => bool, a: provenance, b: provenance): bool =>
   Id.equal(a.source, b.source)
-  && List.equal(equal_projection, a.path, b.path)
-  && equal_flag(a.flag, b.flag);
+  && equal_flag(a.flag, b.flag)
+  && List.equal(equal_projection(~same_typ), a.path, b.path);
 
 let make_clean = (reuse_map: reuse_map): reuse_map =>
   Maps.StringMap.map(reuse_map, ~f=(prov: provenance) =>
@@ -206,48 +250,27 @@ let make_clean = (reuse_map: reuse_map): reuse_map =>
     }
   );
 
-let equal_reuse_map = (a: reuse_map, b: reuse_map): bool =>
-  Maps.StringMap.equal(equal_provenance, a, b);
+let equal_reuse_map =
+    (~same_typ: (Typ.t, Typ.t) => bool, a: reuse_map, b: reuse_map): bool =>
+  Maps.StringMap.equal(equal_provenance(~same_typ), a, b);
 
-/* `$hole` is a statics-only sentinel for unused-variable warnings. It is not
- * a runtime dependency, so it should not participate in reuse provenance. */
-let is_runtime_dependency = (name: string): bool =>
-  !String.equal(name, "$hole");
-
+/* The map for these names only. Where an expression is evaluated in its place,
+ * the map has the names that the environment has: it starts with those, and
+ * each step that binds a name there records its pattern (RecordPatMatch). So a
+ * name missing here is not bound, and an entry holds only while that stays so:
+ * equal_reuse_map tells a missing name from one that is there. Such names are
+ * variables that nothing binds, `$e` and `$v` in the pattern of a filter, and
+ * names from the co_ctx that a probe captures: `$hole`, or that of a recursive
+ * definition at the definition itself. */
 let restrict_to_co_ctx = (reuse_map: reuse_map, co_ctx: CoCtx.t): reuse_map =>
   List.fold_left(
     ~f=
       (projected, (name, _)) =>
-        if (!is_runtime_dependency(name)) {
-          projected;
-        } else {
-          switch (Maps.StringMap.find(reuse_map, name)) {
-          | Some(prov) =>
-            Maps.StringMap.set(projected, ~key=name, ~data=prov)
-          | None => projected
-          };
+        switch (Maps.StringMap.find(reuse_map, name)) {
+        | Some(prov) => Maps.StringMap.set(projected, ~key=name, ~data=prov)
+        | None => projected
         },
     ~init=empty_reuse_map,
-    VarMap.to_list(co_ctx),
-  );
-
-let reuse_map_for_co_ctx =
-    (reuse_map: reuse_map, co_ctx: CoCtx.t): option(reuse_map) =>
-  List.fold_left(
-    ~f=
-      (acc, (name, _)) =>
-        if (!is_runtime_dependency(name)) {
-          acc;
-        } else {
-          OptUtil.Syntax.(
-            {
-              let* projected = acc;
-              let+ prov = Maps.StringMap.find(reuse_map, name);
-              Maps.StringMap.set(projected, ~key=name, ~data=prov);
-            }
-          );
-        },
-    ~init=Some(empty_reuse_map),
     VarMap.to_list(co_ctx),
   );
 
@@ -300,7 +323,7 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
       ]
     | Parens(p)
     | Projector(_, p) => go(path, p)
-    | Asc(p, ty) => go([Ascribed(ty), ...path], p)
+    | Asc(p, t) => go([Ascribed(t), ...path], p)
     | Ap(ctr, p) =>
       switch (Pat.ctr_name(ctr)) {
       | Some(name) => go([ConstructorArg(name), ...path], p)
@@ -335,7 +358,7 @@ let with_pat_provenance =
     : reuse_map =>
   /* Domains are disjoint: remove_pat_bindings removes exactly the names
    * pat_provenance produces. Prefer the pattern's entry regardless. */
-  Maps.StringMap.add_all(
+  Maps.StringMap.merge_skewed(
     remove_pat_bindings(pat, reuse_map),
     pat_provenance(~source_id, ~flag, pat),
     ~combine=(~key as _, _outer, from_pat) =>
@@ -349,46 +372,48 @@ let update_maps_after_binding =
   with_pat_provenance(~source_id, ~flag, pat, reuse_map);
 };
 
-/* The incremental cache works only outside calls: no entry is recorded,
-   reused, or used to update the reuse map inside a function call. Every
-   site that depends on this rule asks this predicate (reuse_check below;
-   Evaluator's eval_1 for body_reuse_map, eval_4_reuse's shortcut and
-   eval_5_state_merge's isolated state for entries to record and replay),
-   so changing the rule here changes it everywhere. */
-let caches_here = (call_stack: CallStack.t): bool =>
-  List.is_empty(call_stack);
-
 let reuse_check =
     (
-      ~call_stack: CallStack.t,
+      ~same: Equality.equality,
       ~prev: t('state),
       ~reuse_map: reuse_map,
-      ~eval_info: EvalInfo.t,
+      ~program: EvalInfo.entry,
+      ~ascribed: option(Typ.t),
       ~id: Id.t,
     )
     : option(entry('state)) => {
   open OptUtil.Syntax;
 
-  let* () = Option.some_if(caches_here(call_stack) && !is_empty(prev), ());
+  let* () = Option.some_if(!is_empty(prev), ());
   let* entry = Id.Map.find(prev.entries, id);
-  let* info = EvalInfo.find_opt(id, eval_info);
 
-  let* current_reuse_map = reuse_map_for_co_ctx(reuse_map, info.co_ctx);
   let* () =
     Option.some_if(
-      equal_reuse_map(entry.prev_reuse_map, current_reuse_map),
+      equal_reuse_map(
+        ~same_typ=same.typ,
+        entry.prev_reuse_map,
+        restrict_to_co_ctx(reuse_map, program.co_ctx),
+      ),
       (),
     );
 
-  let elab_same =
-    Exp.fast_equal_with_annotations(entry.prev_elab, info.elab_term);
-  let* () = Option.some_if(elab_same, ());
+  let* () =
+    Option.some_if(
+      same.exp(entry.prev_program_term, program.program_term),
+      (),
+    );
+
+  let* () =
+    Option.some_if(
+      Option.equal(same.typ, entry.prev_ascribed, ascribed),
+      (),
+    );
 
   let* () =
     Option.some_if(
       EvalInfo.equal_probe_targets(
         entry.prev_probe_targets,
-        info.probe_targets,
+        program.probe_targets,
       ),
       (),
     );

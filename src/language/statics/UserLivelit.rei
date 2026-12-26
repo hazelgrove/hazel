@@ -10,11 +10,19 @@ let binder_name: Pat.t => option(string);
 let signature: (Ctx.t, Exp.t) => option(Typ.t);
 
 /* The marks on [def] in `let ^x = def` when [signature] gives it none. */
-let not_written_out: Exp.t => list(Mark.t);
+let not_module: Exp.t => list(Mark.t);
 
 /* The livelit `let ^name = def` binds, given the signature [signature] gave
-   [def], if any, and def elaborated, whose members the editor runs when
-   it has a signature. With none, its types are unknown. */
+   [def] and def elaborated, whose members the editor runs, if it gave one.
+   With none, its types are unknown. */
 let entry:
-  (Ctx.t, ~name: string, ~id: Util.Id.t, ~def_elab: Exp.t, option(Typ.t)) =>
+  (Ctx.t, ~name: string, ~id: Util.Id.t, option((Typ.t, Exp.t))) =>
   LivelitCtx.raw_livelit;
+
+/* The marks on a pattern variable and the ctx it is bound in, which binds it,
+   with what it adds: `^x` binds a livelit only as a let's whole pattern
+   ([binds_livelit]), and is marked anywhere else, where it shadows the
+   livelit ^x with one of unknown types. */
+let pattern_var:
+  (Ctx.t, ~binds_livelit: bool, ~var: string, ~id: Util.Id.t) =>
+  (list(Mark.t), Ctx.t);

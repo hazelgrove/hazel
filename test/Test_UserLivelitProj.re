@@ -234,7 +234,7 @@ let event_tests =
 let parameter_k = "Variable k is a function's parameter, which has a value only when the function is applied";
 
 /* The statics' message at such a definition, as ErrorPrint prints it. */
-let not_written_out = "Expected a module written out: a livelit is defined by { ... }";
+let not_module = "Expected a module expression: a livelit is defined by { ... }";
 
 let error_tests = [
   test_case(
@@ -274,7 +274,7 @@ let error_tests = [
               Test_Statics_Prelude.parse_exp(src),
             ),
           ),
-          ~f=String.is_substring(~substring=not_written_out),
+          ~f=String.is_substring(~substring=not_module),
         ),
       );
       let (view, _) = boxed(src);
@@ -283,9 +283,9 @@ let error_tests = [
         string,
         "what it says",
         "div[class=livelit-error,title="
-        ++ not_written_out
+        ++ not_module
         ++ "]('"
-        ++ not_written_out
+        ++ not_module
         ++ "')",
         Test_HazelDOM.shape(H.unsafe_convert_exn(view.inline)),
       );
@@ -351,7 +351,7 @@ let error_shape_table: list((string, string, string)) = [
   (
     "a definition not written out",
     "let ^dbl = 1 in ^^livelit(^dbl(1))",
-    not_written_out,
+    not_module,
   ),
   (
     "a dependency that loops",

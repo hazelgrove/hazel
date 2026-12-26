@@ -7,6 +7,9 @@ type label_status =
 let label_status: t('e) => label_status;
 /* Whether the entry's label is not known yet: a hole or a malformed label */
 let label_unknown: t('e) => bool;
+let is_explicit_nonlabel: t('e) => bool;
+let drop_explicit_nonlabel:
+  (~on_drop: 'e => 'e=?, list(t('e))) => list(t('e));
 
 /* A written label with its `=`, as Labeled holds them; None if none is
    written */
@@ -138,6 +141,7 @@ let with_inferred_label: (LabeledTuple.label, t('e)) => t('e);
 let find: (LabeledTuple.label, list(t('e))) => option('e);
 let eq_ids: list(t('e)) => list(Id.t);
 let value_at_eq: (Id.t, list(t('e))) => option('e);
+let value_at_label: (Id.t, list(t('e))) => option('e);
 let with_values: (list(t('e1)), list('e2)) => list(t('e2));
 let extension: (list(t('e)), list(t('e))) => list(t('e));
 

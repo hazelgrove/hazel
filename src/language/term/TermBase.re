@@ -201,8 +201,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
   let in_parts = (go, ty) => List.exists(typ_parts(ty), ~f=go);
   let rec go = (ty: typ_t) =>
     switch (ty.term) {
-    | ProofOf(_)
-    | Unknown(Hole(MultiHole(_))) => true
+    | ProofOf(_) => true
     | Sig(s) =>
       !through_signatures
       || ObjectTable.find_or_add(table, ty, () =>
@@ -214,7 +213,28 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
              ~f=in_item,
            )
          )
-    | Unknown(_)
+    | Unknown(Hole(MultiHole(tms))) =>
+      /* `Typ.ill_kinded(t)` wraps a type as `MultiHole([Typ(t)])`, which holds
+         no non-type terms unless `t` itself does. */
+      ObjectTable.find_or_add(table, ty, () =>
+        List.exists(
+          tms,
+          ~f=
+            fun
+            | Typ(inner) => go(inner)
+            | Exp(_)
+            | Pat(_)
+            | TPat(_)
+            | Rul(_)
+            | Drv(_)
+            | Mod(_)
+            | Sig(_)
+            | MPat(_)
+            | Label(_)
+            | Any(_) => true,
+        )
+      )
+    | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal)
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)
@@ -683,7 +703,8 @@ and Exp: {
         | Undefined => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | DynamicErrorHole(e, err) => DynamicErrorHole(exp_map_term(e), err)
-        | ListLit(ts) => ListLit(List.map(~f=exp_map_term, ts))
+        | ListLit((ts, t)) =>
+          ListLit((List.map(~f=exp_map_term, ts), typ_map_term(t)))
         | Fun(p, e, t, f) =>
           Fun(
             pat_map_term(p),
@@ -731,9 +752,10 @@ and Exp: {
         | Closure(env, e) => Closure(env, exp_map_term(e))
         | Parens(e) => Parens(exp_map_term(e))
         | Projector(data, e) => Projector(data, exp_map_term(e))
-        | Cons(e1, e2) => Cons(exp_map_term(e1), exp_map_term(e2))
-        | ListConcat(e1, e2) =>
-          ListConcat(exp_map_term(e1), exp_map_term(e2))
+        | Cons(e1, e2, t) =>
+          Cons(exp_map_term(e1), exp_map_term(e2), typ_map_term(t))
+        | ListConcat(e1, e2, t) =>
+          ListConcat(exp_map_term(e1), exp_map_term(e2), typ_map_term(t))
         | UnOp(op, e) => UnOp(op, exp_map_term(e))
         | BinOp(op, e1, e2) =>
           BinOp(op, exp_map_term(e1), exp_map_term(e2))
@@ -1128,19 +1150,45 @@ and Typ: {
       rec_call(node);
     };
     /* Nothing given has anything to do here. Most maps are of expressions, and
-       the types in those can be huge, with one object in many places. */
-    phys_equal(f_typ, continue)
-    && phys_equal(f_tpat, continue)
-    && phys_equal(f_label, continue)
-    && phys_equal(f_eq, continue)
-    && (
-      !holds_other_terms(x)
-      || phys_equal(f_pat, continue)
-      && phys_equal(f_sig, continue)
-      && phys_equal(f_mpat, continue)
-      && !holds_expressions(x)
-    )
-      ? x : f_typ(rec_call, x);
+       the types in those can be huge, with one object in many places. Even when
+       a type holds an expression or signature, visit each type object once so
+       shared DAGs stay linear under expression walks. */
+    if (phys_equal(f_typ, continue)
+        && phys_equal(f_tpat, continue)
+        && phys_equal(f_label, continue)
+        && phys_equal(f_eq, continue)) {
+      /* A signature is gone through only for what may be in it. */
+      let has_nothing_to_map = ty =>
+        !holds_other_terms(ty)
+        || phys_equal(f_pat, continue)
+        && phys_equal(f_sig, continue)
+        && phys_equal(f_mpat, continue)
+        && !holds_expressions(ty);
+      if (has_nothing_to_map(x)) {
+        x;
+      } else {
+        let table = ObjectTable.create();
+        let f_typ = (cont, ty) =>
+          has_nothing_to_map(ty)
+            ? ty : ObjectTable.find_or_add(table, ty, () => cont(ty));
+        Typ.map_term(
+          ~f_exp,
+          ~f_pat,
+          ~f_typ,
+          ~f_tpat,
+          ~f_rul,
+          ~f_mod,
+          ~f_sig,
+          ~f_mpat,
+          ~f_label,
+          ~f_eq,
+          ~f_any,
+          x,
+        );
+      };
+    } else {
+      f_typ(rec_call, x);
+    };
   };
 }
 and TPat: {

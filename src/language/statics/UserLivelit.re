@@ -56,10 +56,15 @@ module F = IdTagged.FreshGrammar;
    declared `type T = ?`: the module check then says it is missing, as for
    any member, and the members that mention it are still checked.
 
-   Only a module written out is a definition. Its types are read from what is
+   UpdateCmd, ViewCmd and HTML are always the builtins, named as the
+   builtins name them, which no type the definition or the program around it
+   declares can shadow: a helper `type HTML = String` does not change what
+   view is checked against.
+
+   Only a module expression is a definition. Its types are read from what is
    written, and a module literal may have members the signature does not list,
    its helpers, which the check leaves out. So any other definition, `let ^x =
-   m` or `let ^x = ({ ... } : S)`, is marked (not_written_out). */
+   m` or `let ^x = ({ ... } : S)`, is marked (not_module). */
 let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
   open OptUtil.Syntax;
   let+ items = Exp.module_items(Exp.strip_wrappers(def));
@@ -91,7 +96,11 @@ let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
        );
   let value = (name, ty) => F.Sig.sig_let(F.Pat.asc(F.Pat.var(name), ty));
   let model = F.Typ.var("Model");
-  let cmd = (name, ty) => F.Typ.typ_param_ap(F.Typ.var(name), ty);
+  /* A builtin type, by its builtin name (Builtins.ctx_entries), which
+     resolve_vars leaves as it is. */
+  let builtin = (name: string): Typ.t =>
+    (Var(TyVar.at(name, TyVar.Builtin)): Typ.term) |> Typ.fresh;
+  let cmd = (name, ty) => F.Typ.typ_param_ap(builtin(name), ty);
   let written =
     F.Typ.sig_(
       type_items
@@ -105,10 +114,7 @@ let signature = (ctx: Ctx.t, def: Exp.t): option(Typ.t) => {
             F.Typ.arrow(F.Typ.var("Action"), cmd("UpdateCmd", model)),
           ),
         ),
-        value(
-          "view",
-          F.Typ.arrow(model, cmd("ViewCmd", F.Typ.var("HTML"))),
-        ),
+        value("view", F.Typ.arrow(model, cmd("ViewCmd", builtin("HTML")))),
         value("expand", F.Typ.arrow(model, F.Typ.var("Expansion"))),
       ],
     );
@@ -123,32 +129,25 @@ let expansion = (~name: string, model: Exp.t): Exp.t =>
     model,
   );
 
-/* `let ^x = def` where def is not a module written out: marked at def, unless
+/* `let ^x = def` where def is not a module expression: marked at def, unless
    it is a hole, which is not yet written at all. */
-let not_written_out = (def: Exp.t): list(Mark.t) =>
+let not_module = (def: Exp.t): list(Mark.t) =>
   Exp.equal_cls(Exp.cls_of_term(Exp.strip_wrappers(def).term), EmptyHole)
-    ? [] : [Mark.LivelitDefNotWrittenOut];
+    ? [] : [Mark.LivelitDefNotModule];
 
-/* The livelit `let ^name = def` binds, where [livelit_sig] is the signature
-   [signature] gave the definition, if any, and [def_elab] is def
-   elaborated. Its types are those the signature declares, which the
-   definition was checked against. A definition that is not written out has
-   none: its types are unknown, so its uses are not marked again for what is
-   marked at the definition, and it has no members for the editor to run.
-   */
+/* The livelit `let ^name = def` binds, where [def] is the signature
+   [signature] gave the definition and def elaborated, if it gave one. Its
+   types are those the signature declares, which the definition was checked
+   against. A definition that is not a module expression has none: its types
+   are unknown, so its uses are not marked again for what is marked at the
+   definition, and it has no members for the editor to run. */
 let entry =
-    (
-      ctx: Ctx.t,
-      ~name: string,
-      ~id: Id.t,
-      ~def_elab: Exp.t,
-      livelit_sig: option(Typ.t),
-    )
+    (ctx: Ctx.t, ~name: string, ~id: Id.t, def: option((Typ.t, Exp.t)))
     : LivelitCtx.raw_livelit => {
   let members =
-    switch (Option.bind(livelit_sig, ~f=Typ.head_sig(ctx))) {
+    switch (Option.bind(def, ~f=((s, _)) => Typ.head_sig(ctx, s))) {
     | Some(s) => Typ.sig_members(s)
-    /* Not written out; [signature] makes any other a signature. */
+    /* Not a module expression; [signature] makes any other a signature. */
     | None => []
     };
   let member_type = name =>
@@ -159,12 +158,32 @@ let entry =
     id,
     model_t: member_type("Model"),
     expansion_t: member_type("Expansion"),
-    expand: model => Some(expansion(~name, model)),
+    expand: (~written as _, ~elab) => Some(expansion(~name, elab)),
     action_t: member_type("Action"),
     size: {
       ProjectorShape.horizontal: 24,
       vertical: Inline,
     },
-    impl: LivelitCtx.Defined(Option.map(livelit_sig, ~f=_ => def_elab)),
+    impl: LivelitCtx.Defined(Option.map(def, ~f=snd)),
   };
 };
+
+/* The marks on the pattern variable [var] and [ctx], where it is bound, with
+   what else it binds. As in PLDI '21, `^x` binds a livelit only as a let's
+   whole pattern ([binds_livelit]). Anywhere else it is marked, and shadows
+   the livelit ^x with one of unknown types: a use in its scope reads this
+   variable, so it is not checked against the livelit ^x names outside. */
+let pattern_var =
+    (ctx: Ctx.t, ~binds_livelit: bool, ~var: string, ~id: Id.t)
+    : (list(Mark.t), Ctx.t) =>
+  if (binds_livelit || !Token.is_livelit(var)) {
+    ([], ctx);
+  } else {
+    (
+      [Mark.LivelitBinderNotLet],
+      Ctx.extend(
+        ctx,
+        LivelitEntry(entry(ctx, ~name=Token.parse_livelit(var), ~id, None)),
+      ),
+    );
+  };

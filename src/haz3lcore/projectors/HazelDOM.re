@@ -42,7 +42,7 @@ let pair = d => {
   };
 };
 let each = (read, d) => {
-  let* items = unbox(ListLit, d);
+  let* (items, _) = unbox(ListLit, d);
   Option.all(List.map(items, ~f=read));
 };
 
@@ -520,9 +520,13 @@ let error_node = (): Node.t =>
 /* ~parent is the namespace d's parent makes its children in. */
 let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => {
   let attrs_of = d =>
-    Option.map(unbox(ListLit, d), ~f=List.map(~f=render_attr(dom)));
+    Option.map(unbox(ListLit, d), ~f=((attrs, _)) =>
+      List.map(attrs, ~f=render_attr(dom))
+    );
   let kids_of = (~parent, d) =>
-    Option.map(unbox(ListLit, d), ~f=List.map(~f=render_in(dom, ~parent)));
+    Option.map(unbox(ListLit, d), ~f=((kids, _)) =>
+      List.map(kids, ~f=render_in(dom, ~parent))
+    );
   let* (name, arg) = constructor_of(d);
   let* kind = lookup(elements, name);
   switch (kind, arg) {

@@ -64,7 +64,7 @@ let rec find_in_let =
       EmptyHole | Wild | Invalid(_) | MultiHole(_) | Atom(_) | LabelLit(_) |
       ListLit(_) |
       Constructor(_) |
-      Cons(_, _) |
+      Cons(_) |
       Ap(_, _),
       _,
     ) => l
@@ -80,7 +80,7 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
     l |> find_in_let(name, up, def) |> find_fn(name, body)
   | Theorem(up, def, body) =>
     l |> find_in_let(name, up, def) |> find_fn(name, body)
-  | ListLit(ul) =>
+  | ListLit((ul, _)) =>
     List.fold(ul, ~init=l, ~f=(acc, u1) => {find_fn(name, u1, acc)})
   | Tuple(entries) =>
     let ul = List.map(~f=TupleEntry.value, entries);
@@ -104,9 +104,9 @@ let rec find_fn = (name: string, uexp: Exp.t, l: list(Exp.t)): list(Exp.t) => {
   | Filter(_, u1) => l |> find_fn(name, u1)
   | Ap(_, u1, u2)
   | Seq(u1, u2)
-  | Cons(u1, u2)
+  | Cons(u1, u2, _)
   | TupleExtension(u1, u2)
-  | ListConcat(u1, u2)
+  | ListConcat(u1, u2, _)
   | BinOp(_, u1, u2) => l |> find_fn(name, u1) |> find_fn(name, u2)
   | If(u1, u2, u3) =>
     l |> find_fn(name, u1) |> find_fn(name, u2) |> find_fn(name, u3)
@@ -234,7 +234,7 @@ let rec var_mention = (name: string, uexp: Exp.t): bool => {
     || (var_mention_mpat(name, mp) ? false : var_mention(name, body))
   | Fun(args, body, _, _) =>
     var_mention_upat(name, args) ? false : var_mention(name, body)
-  | ListLit(l) => List.exists(l, ~f=var_mention(name))
+  | ListLit((l, _)) => List.exists(l, ~f=var_mention(name))
   | Tuple(entries) =>
     List.exists(entries, ~f=entry =>
       var_mention(name, TupleEntry.value(entry))
@@ -267,9 +267,9 @@ let rec var_mention = (name: string, uexp: Exp.t): bool => {
   | Asc(d, _) => var_mention(name, d)
   | Ap(_, u1, u2)
   | Seq(u1, u2)
-  | Cons(u1, u2)
+  | Cons(u1, u2, _)
   | TupleExtension(u1, u2)
-  | ListConcat(u1, u2)
+  | ListConcat(u1, u2, _)
   | BinOp(_, u1, u2) => var_mention(name, u1) || var_mention(name, u2)
   | DeferredAp(u1, us) =>
     var_mention(name, u1)
@@ -332,7 +332,7 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
     var_mention_upat(name, args) ? false : var_applied(name, body)
   | Forall(args, body) =>
     var_mention_upat(name, args) ? false : var_applied(name, body)
-  | ListLit(l) => List.exists(l, ~f=var_applied(name))
+  | ListLit((l, _)) => List.exists(l, ~f=var_applied(name))
   | Tuple(entries) =>
     List.exists(entries, ~f=entry =>
       var_applied(name, TupleEntry.value(entry))
@@ -377,9 +377,9 @@ let rec var_applied = (name: string, uexp: Exp.t): bool => {
         : List.exists(~f=u => var_applied(name, TupleEntry.value(u)), us)
     | _ => List.exists(~f=u => var_applied(name, TupleEntry.value(u)), us)
     }
-  | Cons(u1, u2)
+  | Cons(u1, u2, _)
   | Seq(u1, u2)
-  | ListConcat(u1, u2)
+  | ListConcat(u1, u2, _)
   | TupleExtension(u1, u2)
   | BinOp(_, u1, u2) => var_applied(name, u1) || var_applied(name, u2)
   | If(u1, u2, u3) =>
@@ -464,7 +464,7 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
     var_mention_upat(name, p) || var_mention(name, thm)
       ? false : tail_check(name, body)
   | ProofObject(_) => false
-  | ListLit(l) =>
+  | ListLit((l, _)) =>
     //If l has no recursive calls then true
     !List.exists(l, ~f=var_mention(name))
   | Tuple(entries) =>
@@ -490,9 +490,9 @@ let rec tail_check = (name: string, uexp: Exp.t): bool => {
   | DeferredAp(fn, args) =>
     tail_check(name, Ap(Forward, fn, Tuple(args) |> Exp.fresh) |> Exp.fresh)
   | Seq(u1, u2) => var_mention(name, u1) ? false : tail_check(name, u2)
-  | Cons(u1, u2)
+  | Cons(u1, u2, _)
   | TupleExtension(u1, u2)
-  | ListConcat(u1, u2)
+  | ListConcat(u1, u2, _)
   | BinOp(_, u1, u2) => !(var_mention(name, u1) || var_mention(name, u2))
   | If(u1, u2, u3) =>
     var_mention(name, u1)

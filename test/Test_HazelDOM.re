@@ -612,6 +612,8 @@ let livelit_tests = [
         );
         switch (sent^) {
         | [action] =>
+          /* Built with SetModel's own arrow type, applied it is a value. */
+          check(bool, "a value", true, ValueChecker.is_value(action));
           check(
             Test_Evaluator_Prelude.dhexp_typ,
             "new model",
@@ -752,7 +754,7 @@ let strip_tests = {
     Exp.deferral(InAp),
     Exp.undefined(),
     one,
-    Exp.list_lit([one]),
+    Exp.list_lit(~ty=Typ.int(), [one]),
     Exp.constructor("C", None),
     Exp.fn(x, one, None, None),
     Exp.typ_fun(TPat.var("a"), one, None),
@@ -776,8 +778,12 @@ let strip_tests = {
     Exp.seq(one, one),
     Exp.test(one),
     Exp.hinted_test(one, one),
-    Exp.cons(one, Exp.list_lit([])),
-    Exp.list_concat(Exp.list_lit([]), Exp.list_lit([])),
+    Exp.cons(~ty=Typ.int(), one, Exp.list_lit(~ty=Typ.int(), [])),
+    Exp.list_concat(
+      ~ty=Typ.int(),
+      Exp.list_lit(~ty=Typ.int(), []),
+      Exp.list_lit(~ty=Typ.int(), []),
+    ),
     Exp.un_op(Int(Minus), one),
     Exp.bin_op(Int(Plus), one, one),
     Exp.builtin_fun("int_of_string"),

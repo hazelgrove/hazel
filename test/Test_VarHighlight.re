@@ -1098,9 +1098,165 @@ let test_projection_label_disambiguates_module_and_type =
     },
   );
 
+let test_sig_module_binder_highlights_projection_label =
+  test_case(
+    "Sig: module declaration binder highlights qualified projection uses",
+    `Quick,
+    () => {
+      let info_map =
+        statics(
+          parse_exp(
+            "type S = { module M : { type T = Int } } in fun (x : S.M.T) -> x",
+          ),
+        );
+      let (mpat_id, mpat_info) =
+        Id.Map.fold(
+          info_map, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+          switch (acc) {
+          | Some(_) => acc
+          | None =>
+            switch (info) {
+            | InfoMPat({ user_term: { term: Var("M"), _ }, _ }) =>
+              Some((id, info))
+            | _ => None
+            }
+          }
+        )
+        |> Option.value_exn;
+      let label_id =
+        Id.Map.fold(
+          info_map, ~init=None, ~f=(~key as id, ~data as info: Info.t, acc) =>
+          switch (acc) {
+          | Some(_) => acc
+          | None =>
+            switch (info) {
+            | InfoLabel({ user_term: { term: Label("M"), _ }, _ }) =>
+              Some(id)
+            | _ => None
+            }
+          }
+        )
+        |> Option.value_exn;
+      let ids = highlight_ids(info_map, mpat_info);
+      check(bool, "highlights module M binder", true, has_id(ids, mpat_id));
+      check(bool, "highlights S.M.T label M", true, has_id(ids, label_id));
+    },
+  );
+
+/* A value member goes with its name in the module, or in the signature the
+   module was given: from the use, and from the name. */
+let test_value_member_highlight = {
+  let label = (info_map, name) =>
+    Id.Map.fold(
+      nodes(info_map), ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+      switch (info) {
+      | InfoLabel({ user_term: { term: Label(l), _ }, _ })
+          when String.equal(l, name) => [
+          info,
+          ...acc,
+        ]
+      | _ => acc
+      }
+    )
+    |> first("label " ++ name);
+  let check_member = (~name="x", src) => {
+    let info_map = statics(parse_exp(src));
+    let use = label(info_map, name);
+    let (site, binder) =
+      switch (find_var_binding(info_map, name)) {
+      | Some(found) => found
+      | None => fail("no binding of " ++ name ++ " in " ++ src)
+      };
+    check(
+      option(string),
+      "the use names the binder: " ++ src,
+      Some(Id.to_string(site)),
+      Statics.Map.binding_site_of(info_map, use)
+      |> Option.map(~f=Id.to_string),
+    );
+    check(
+      bool,
+      "the binder highlights the use: " ++ src,
+      true,
+      has_id(highlight_ids(info_map, binder), Info.id_of(use)),
+    );
+  };
+  test_case(
+    "Module: a value member and its name",
+    `Quick,
+    () => {
+      check_member("module M = { let x = 1 } in M.x");
+      check_member("let m = { let (x, y) = (1, 2) } in (m).x");
+      check_member("let m : { let x : Int } = ? in m.x");
+      check_member("type S = { let x : Int } in fun m : S -> m.x");
+      check_member("module M = { let x = 1 } in module N = M in N.x");
+      /* The names of what is kept stay those of the signature, or the module's
+         own, beside members that are left out. */
+      check_member(
+        "let f = fun (m : { let x : Int }) -> m.x in f({ let h = 1 })",
+      );
+      check_member("module M : { let x : Int } = { let h = 1 } in M.x");
+      check_member("module M = ({ let h = 1 } : { let x : Int }) in M.x");
+      check_member(
+        "module M = { let h = 1; let x = 2 } in module N = M in let n = N in n.x",
+      );
+      check_member("module M = { module I = { let x = 1 } } in M.I.x");
+      check_member(
+        ~name="i",
+        "module M = { module i = { let x = 1 } } in M.i.x",
+      );
+    },
+  );
+};
+
+/* A module that a signature declares, and the root of a path in an item after it. */
+let test_sig_module_highlight =
+  test_case(
+    "Module: a signature's module and the path after it",
+    `Quick,
+    () => {
+      let info_map =
+        nodes(
+          statics(
+            parse_exp(
+              "(undefined : { module B : { type T = Int }; let y : B.T })",
+            ),
+          ),
+        );
+      let having = (what, f) =>
+        first(what, List.filter(Id.Map.data(info_map), ~f));
+      let binder =
+        having("module B", info =>
+          switch (info) {
+          | InfoMPat({ user_term: { term: Var("B"), _ }, _ }) => true
+          | _ => false
+          }
+        );
+      let root =
+        having("path from B", info =>
+          switch (info) {
+          | InfoTyp({ user_term: { term: Var(x), _ }, _ }) =>
+            String.equal(TyVar.written(x), "B")
+          | _ => false
+          }
+        );
+      let both = [Info.id_of(binder), Info.id_of(root)];
+      List.iter([binder, root], ~f=at =>
+        check(
+          bool,
+          "each highlights both",
+          true,
+          List.for_all(both, ~f=has_id(highlight_ids(info_map, at))),
+        )
+      );
+    },
+  );
+
 let tests = (
   "VarHighlight",
   [
+    test_sig_module_highlight,
+    test_value_member_highlight,
     test_let_ref_to_binding,
     test_let_binding_to_refs,
     test_fun_param,
@@ -1125,7 +1281,64 @@ let tests = (
     test_ctr_def_named_like_its_type,
     test_bare_ctr_def_named_like_its_type,
     test_ctr_and_module_of_one_name,
+    test_case(
+      "Projected type label at caret is excluded from var-highlight overlays",
+      `Quick,
+      () => {
+        module H = Virtual_dom_test_helpers.Node_helpers;
+        let code = "module M = { type L(a) = (a, a) } in let x : M.L(Int) = (1, 2) in x";
+        let z0 =
+          Option.value_exn(Haz3lcore.Parser.to_zipper(~root=Exp, code));
+        let syntax = Haz3lcore.CachedSyntax.init(z0);
+        let (info_map, _) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            Haz3lcore.MakeTerm.from_zip_for_sem(z0, ~root=Exp).term,
+          );
+        let l_use_id =
+          Id.Map.fold(
+            info_map, ~init=None, ~f=(~key as _, ~data as info, acc) =>
+            switch (acc, info) {
+            | (Some(_), _) => acc
+            | (None, InfoLabel({ user_term: { term: Label("L"), _ }, _ })) =>
+              Some(Info.id_of(info))
+            | (
+                None,
+                InfoLabel(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) |
+                InfoTPat(_) |
+                InfoMod(_) |
+                InfoSig(_) |
+                InfoMPat(_) |
+                InfoDrv(_) |
+                Secondary(_),
+              ) =>
+              None
+            }
+          )
+          |> Option.value_exn;
+        let z_on_l =
+          Option.value_exn(Haz3lcore.Move.jump_to_tile(z0, l_use_id));
+        let overlay_count =
+          switch (
+            Web.VarHighlight.view(
+              ~measured=syntax.measured,
+              ~font_metrics=Web.FontMetrics.init,
+              ~info_map,
+              z_on_l,
+            )
+            |> H.unsafe_convert_exn
+          ) {
+          | Element({ children, _ }) => List.length(children)
+          | Text(_)
+          | Widget => fail("expected var-highlights container div")
+          };
+        /* Only the binding of L in module M should be highlighted, not L at the caret. */
+        check(int, "highlight count at M.L", 1, overlay_count);
+      },
+    ),
     test_sig_literal_projection_label_highlight,
     test_projection_label_disambiguates_module_and_type,
+    test_sig_module_binder_highlights_projection_label,
   ],
 );

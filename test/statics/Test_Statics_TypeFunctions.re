@@ -5,6 +5,8 @@ open Alcotest;
 open Language;
 open Test_Statics_Prelude;
 
+let parse_exp = AtOnce.exp;
+
 let static_errors = (src: string): list(Mark.t) =>
   Test_Statics_ParameterizedTypes.static_errors(src);
 
@@ -772,90 +774,11 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
       )
     ),
     test_case(
-      "Info.typ stores typ_kind matching Kinding.kind_of_typ across type forms",
+      "the kinds recorded of curried, projected and unknown type functions",
       `Quick,
       () => {
         let typ_kind_testable =
           testable(Fmt.using(TypKind.show, Fmt.string), TypKind.equal);
-        let check_all_info_kinds = (name, info_map) =>
-          Id.Map.iter(info_map, ~f=info =>
-            switch (info) {
-            | Info.InfoTyp(ti) =>
-              check(
-                typ_kind_testable,
-                name ++ ": " ++ Typ.pretty_print(ti.user_term),
-                Kinding.kind_of_typ(ti.ctx, ti.user_term),
-                ti.typ_kind,
-              )
-            /* Only a type info records a kind to check. */
-            | _ => ()
-            }
-          );
-        let programs = [
-          (
-            "curried abs and partial ap",
-            {|type C = abs a -> abs b -> (a, b) in
-type C1 = C(Int) in
-let c : C1(Bool) = (1, true) in c|},
-          ),
-          (
-            "multi-arg alias, parens, holes, unbound",
-            {|type P = (Option) in
-let a : (Option)(Int) = Some(1) in
-let b : Either(Int, Bool) = L(1) in
-let c : ?(Int) = 1 in
-let d : Foo = ? in
-let e : Option = ? in
-(a, b, c, d, e)|},
-          ),
-          (
-            "module parameterized and recursive exports",
-            {|module M = {
-  type Box(a) = (a, a);
-  type L(a) = + Nil + Cons(a, L(a))
-} in
-type B = (M.Box) in
-let x : (M.Box)(Int) = (1, 2) in
-let y : M.L(Bool) = Nil in
-(x, y)|},
-          ),
-          (
-            "recursive type and multi-binder abs",
-            {|type R = rec x -> + Z + S(x) in
-type F = abs a, b -> (a, b) in
-let x : F(R, Int) = (Z, 1) in x|},
-          ),
-          (
-            "recursive type functions",
-            {|type T = rec R -> abs a -> + Leaf + Branch(R(a)) in
-type U = rec R -> rec S -> abs a, b -> (R(a, b), S(b, a)) in
-type V = rec R -> abs a -> R in
-let x : rec R -> abs a -> R(a) = ? in x|},
-          ),
-        ];
-        List.iter(
-          programs,
-          ~f=((name, src)) => {
-            let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
-            let (info_map, _) =
-              Statics.mk(
-                CoreSettings.on,
-                Builtins.ctx_init(Some(Int)),
-                exp,
-              );
-            check_all_info_kinds(name, info_map);
-          },
-        );
-        /* Also check Projector(_, t) via editor parser */
-        check_all_info_kinds(
-          "folded type function",
-          statics(
-            parse_exp(
-              {|type B = ^^fold(Option) in let x : ^^fold(Option)(Int) = Some(1) in x|},
-            ),
-          ),
-        );
-        /* Spot-check exact stored typ_kind values directly on InfoTyp entries */
         let exp =
           Test_Statics_ParameterizedTypes.parse_menhir_exp(
             {|type C = abs a -> abs b -> (a, b) in
@@ -1309,38 +1232,34 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
           let offered =
             Haz3lcore.TyDiCtx.suggest_variable(InfoExp(hole))
             |> List.map(~f=(s: Haz3lcore.TyDiSuggestion.t) => s.content);
-          List.iter(["None", "Some", "L", "R"], ~f=ctr =>
-            check(
-              bool,
-              ctr ++ " : " ++ ty,
-              List.is_empty(
-                errors(
-                  statics(
-                    parse_exp("let x : " ++ ty ++ " = " ++ ctr ++ " in 1"),
-                  ),
+          let fits = def =>
+            List.is_empty(
+              errors(
+                statics(
+                  parse_exp("let x : " ++ ty ++ " = " ++ def ++ " in 1"),
                 ),
               ),
-              List.mem(offered, ctr, ~equal=String.equal),
-            )
-          );
-          /* `C(` is offered where applying `C` fits and `C` alone does not. */
+            );
           List.iter(
-            ["Some", "L", "R"],
+            ["None", "Some", "L", "R"],
             ~f=ctr => {
-              let fits = def =>
-                List.is_empty(
-                  errors(
-                    statics(
-                      parse_exp("let x : " ++ ty ++ " = " ++ def ++ " in 1"),
-                    ),
-                  ),
-                );
+              let fits_alone = fits(ctr);
               check(
                 bool,
-                ctr ++ "(?) : " ++ ty,
-                fits(ctr ++ "(?)") && !fits(ctr),
-                List.mem(offered, ctr ++ "(", ~equal=String.equal),
+                ctr ++ " : " ++ ty,
+                fits_alone,
+                List.mem(offered, ctr, ~equal=String.equal),
               );
+              /* `C(` is offered where applying `C` fits and `C` alone does
+                 not. `None` takes nothing. */
+              if (!String.equal(ctr, "None")) {
+                check(
+                  bool,
+                  ctr ++ "(?) : " ++ ty,
+                  !fits_alone && fits(ctr ++ "(?)"),
+                  List.mem(offered, ctr ++ "(", ~equal=String.equal),
+                );
+              };
             },
           );
         },

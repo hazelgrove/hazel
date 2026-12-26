@@ -34,13 +34,19 @@ type misfits = {
    unknown. With `any_kind`, ann may be a type
    function: the callee or an argument of an application. */
 let rec misfits =
-        (~any_kind=false, ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t)
+        (
+          ~any_kind=false,
+          ~known: Typ.t => option(TypKind.t),
+          ctx: Ctx.t,
+          ~ann: Typ.t,
+          ~ana: Typ.t,
+        )
         : option(misfits) => {
-  let ann_ty = TypeDecl.read(~any_kind, ctx, ann);
+  let ann_ty = TypeDecl.read(~any_kind, ~known, ctx, ann);
   switch (Typ.meet(ctx, ann_ty, ana)) {
   | Some(_) => None
   | None =>
-    let go = (ann, ana) => misfits(ctx, ~ann, ~ana);
+    let go = (ann, ana) => misfits(~known, ctx, ~ann, ~ana);
     let whole = (~labels=[], ()) => {
       labels,
       part: Some((ctx, ann, ana)),
@@ -151,17 +157,10 @@ let rec misfits =
             }
           )
           |> List.unzip;
-        let ctx =
-          List.fold(TPat.binders_of(ann_tp), ~init=ctx, ~f=(ctx, tp) =>
-            switch (TPat.tyvar_of_utpat(tp)) {
-            | Some(name) =>
-              Typ.bind_named(ctx, ~name, ~typ_kind, tp, Abstract)
-            | None => ctx
-            }
-          );
         misfits(
           ~any_kind,
-          ctx,
+          ~known,
+          Typ.bind_binders(~typ_kind, ctx, TPat.binders_of(ann_tp)),
           ~ann=ann_body,
           ~ana=Typ.subst_many(names, renamed, ana_body),
         );
@@ -182,7 +181,8 @@ let rec misfits =
             )
             && !TypDeferral.has_deferral(ann_arg)
             && !TypDeferral.has_deferral(ana_arg) =>
-        let go = (ann, ana) => misfits(~any_kind=true, ctx, ~ann, ~ana);
+        let go = (ann, ana) =>
+          misfits(~any_kind=true, ~known, ctx, ~ann, ~ana);
         switch (
           List.map2(
             TypDeferral.slots(ann_arg),
@@ -272,7 +272,7 @@ let rec misfits =
       | (TypParamAp(ann_fn, ann_arg), _) => in_application(ann_fn, ann_arg)
       | (Rec(ann_tp, ann_body), Rec(ana_tp, ana_body)) =>
         under_binders(
-          ~typ_kind=Kinding.kind_of_typ(ctx, ann_ty),
+          ~typ_kind=Kinding.kind_of_typ(~known, ctx, ann_ty),
           (ann_tp, ann_body),
           (ana_tp, ana_body),
         )
@@ -306,7 +306,7 @@ let rec misfits =
 
 let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
   let { labels, part } =
-    misfits(ctx, ~ann, ~ana)
+    misfits(~known=Map.kind_of(m), ctx, ~ann, ~ana)
     |> Option.value(
          ~default={
            labels: [],
@@ -332,7 +332,7 @@ let mark = (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
               ana,
               syn:
                 Typ.strip_wrappers(part)
-                |> TypeDecl.read(~any_kind=true, ctx),
+                |> TypeDecl.read(~any_kind=true, ~known=Map.kind_of(m), ctx),
               written_size:
                 switch (Typ.strip_wrappers(part).term) {
                 | Prod(entries) => Some(List.length(entries))

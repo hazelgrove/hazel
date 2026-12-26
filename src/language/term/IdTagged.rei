@@ -37,12 +37,16 @@ module IdTag: {
   /* Replace an invalid temp id with a fresh id, preserving secondary */
   let replace_temp: t => t;
   let rep_id: t => Util.Id.t;
+  /* A postfix in a hole keeps its opening token when ids are replaced. */
+  let hole_parens: Util.Id.t => t;
+  let is_hole_parens: t => bool;
   [@deriving eq]
   type annotation_entry = {
     lexeme: option(string),
     masks: list((list(int), list((int, int)))),
+    leading_plus: bool,
   };
-  let annotation_entry_of: t => annotation_entry;
+  let annotation_entry_of: (~leading_plus: bool, t) => annotation_entry;
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = Annotated.t('a, IdTag.t);
@@ -68,13 +72,38 @@ let unwrap: t('a) => ('a, 'b => Annotated.t('b, IdTag.t));
 let rep_id: Annotated.t('a, IdTag.t) => Util.Id.t;
 let fast_copy: (Util.Id.t, t('a)) => t('a);
 let ids: t('a) => list(Util.Id.t);
+
+/* A node that statics puts in has an implicit id (Id.derive_implicit), and can
+   have a second: that of its place in the program. A variable that is quantified
+   implicitly has for its place where it is first written. The second is the id
+   of another node, so it is not among the [own_ids], by which a node is found. */
+let own_ids: list(Util.Id.t) => list(Util.Id.t);
+
+/* Where the program has the node: its place if it has one, else itself. */
+let place: t('a) => Util.Id.t;
 let replace_temp: t('a) => t('a);
+
+/* Whether a term has the temporary id, so is nowhere in the program. */
+let is_temp: t('a) => bool;
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);
-type annotation_entry = IdTag.annotation_entry;
-let annotation_entry_of: t('a) => annotation_entry;
+/* What the nodes of a term are annotated with, in the order of a traversal.
+   `annotated` has those with a lexeme, a mask or a leading plus, the latest
+   first, each with
+   the number of nodes before it. */
+type annotation_trace = {
+  nodes: int,
+  annotated: list((int, IdTag.annotation_entry)),
+};
+let equal_annotation_trace: (annotation_trace, annotation_trace) => bool;
+let no_annotations: annotation_trace;
+/* leading_plus: ConstructorMap.has_leading_plus, for a sum type */
+let trace_node:
+  (~leading_plus: bool, annotation_trace, t('a)) => annotation_trace;
+/* The trace of what comes first, then of what comes after it. */
+let append_trace: (annotation_trace, annotation_trace) => annotation_trace;
+let same_annotation_entry: (t('a), t('a)) => bool;
 let with_annotation_trace:
-  (~trace: 'a => list(annotation_entry), ~eq: ('a, 'a) => bool, 'a, 'a) =>
-  bool;
+  (~trace: 'a => annotation_trace, ~eq: ('a, 'a) => bool, 'a, 'a) => bool;
 module FreshGrammar: {
   type exp = Grammar.exp_t(IdTag.t);
   type pat = Grammar.pat_t(IdTag.t);
@@ -121,7 +150,11 @@ module FreshGrammar: {
       (~ann: IdTag.t=?, Language__DrvGrammar.any_t(IdTag.t), DrvSort.t) =>
       Grammar.exp_t(IdTag.t);
     let list_lit:
-      (~ann: IdTag.t=?, list(Grammar.exp_t(IdTag.t))) =>
+      (
+        ~ann: IdTag.t=?,
+        ~ty: Grammar.typ_t(IdTag.t),
+        list(Grammar.exp_t(IdTag.t))
+      ) =>
       Grammar.exp_t(IdTag.t);
     let constructor:
       (~ann: IdTag.t=?, string, option(option(Grammar.typ_t(IdTag.t)))) =>
@@ -274,10 +307,20 @@ module FreshGrammar: {
       (~ann: IdTag.t=?, Grammar.projector_data, Grammar.exp_t(IdTag.t)) =>
       Grammar.exp_t(IdTag.t);
     let cons:
-      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      (
+        ~ann: IdTag.t=?,
+        ~ty: Grammar.typ_t(IdTag.t),
+        Grammar.exp_t(IdTag.t),
+        Grammar.exp_t(IdTag.t)
+      ) =>
       Grammar.exp_t(IdTag.t);
     let list_concat:
-      (~ann: IdTag.t=?, Grammar.exp_t(IdTag.t), Grammar.exp_t(IdTag.t)) =>
+      (
+        ~ann: IdTag.t=?,
+        ~ty: Grammar.typ_t(IdTag.t),
+        Grammar.exp_t(IdTag.t),
+        Grammar.exp_t(IdTag.t)
+      ) =>
       Grammar.exp_t(IdTag.t);
     let un_op:
       (~ann: IdTag.t=?, Operators.op_un, Grammar.exp_t(IdTag.t)) =>

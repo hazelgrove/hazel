@@ -22,7 +22,8 @@ let type_entries_kept = (ctx: Ctx.t): list(string) =>
       fun
       | Ctx.TVarEntry({ name, kind: Singleton(def), _ }) =>
         Some(TyVar.written(name) ++ " = " ++ Typ.pretty_print(def))
-      | TVarEntry({ name, kind: Abstract, _ }) => Some(TyVar.written(name))
+      | TVarEntry({ name, kind: Abstract | Called(_), _ }) =>
+        Some(TyVar.written(name))
       | VarEntry(_)
       | ConstructorEntry(_)
       | LivelitEntry(_) => None,

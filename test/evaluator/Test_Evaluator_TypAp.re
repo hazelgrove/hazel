@@ -2,6 +2,17 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+/* As in Test_Evaluator_Prelude, but read at once: the programs here are long. */
+let parse_exp = AtOnce.exp;
+let parse_and_evaluate = src => evaluate(elaborate(parse_exp(src)));
+let parse_and_evaluate_test = (~ignore_constructor_types=?, expected, actual) =>
+  evaluation_test(
+    ~ignore_constructor_types?,
+    expected ++ " == " ++ actual,
+    parse_exp(expected),
+    elaborate(parse_exp(actual)),
+  );
+
 /* Verify that a parameterized constructor applied at the expected type
    evaluates to a final `Constructor(_, Some(Some(specialized)))` form —
    i.e. the polymorphic constructor's implicit TypAp wrapper is fully
@@ -9,7 +20,7 @@ open Test_Evaluator_Prelude;
    ascription (no stuck `TypAp` wrapping, no free-constructor errors
    when the result is re-analyzed). */
 let evaluated_is_self_typed_ctr = (src: string, name: string): (bool, Exp.t) => {
-  let exp = Haz3lcore.Parser.to_term(src, ~root=Exp) |> Option.value_exn;
+  let exp = AtOnce.exp(src);
   let (_info_map, elab) =
     Statics.mk(CoreSettings.on, Language.Builtins.ctx_init(Some(Int)), exp);
   let evaluated =
@@ -467,8 +478,7 @@ let xs : List(Int) = Cons(0, Cons(1, Cons(2, Nil))) in xs|},
   + Nil
   + Cons(a, List((Int, a))) in
 let x : List(Int) = Cons(3, Cons((4, 4), Cons((5, (6, 7)), Nil))) in x|};
-        let exp =
-          Haz3lcore.Parser.to_term(src, ~root=Exp) |> Option.value_exn;
+        let exp = AtOnce.exp(src);
         let (_info_map, elab) =
           Statics.mk(
             CoreSettings.on,
@@ -515,8 +525,7 @@ let x : List(Int) = Cons(3, Cons((4, 4), Cons((5, (6, 7)), Nil))) in x|};
       () => {
         let src = {|type List(a) = + Nil + Cons(a, List(a)) in
 let x : List(Int) = Cons(0, Cons(10, Nil)) in x|};
-        let exp =
-          Haz3lcore.Parser.to_term(src, ~root=Exp) |> Option.value_exn;
+        let exp = AtOnce.exp(src);
         let (_info_map, elab) =
           Statics.mk(
             CoreSettings.on,
@@ -571,26 +580,30 @@ f@<Bool>(3)|},
     /* Built by hand: the parser does not put an annotation inside a broken
        pattern. */
     test_case(
-      "A broken binder's written annotation does not reach a type application",
+      "A type application reaches a broken binder's written annotation",
       `Quick,
       () => {
         open Language.IdTagged.FreshGrammar;
-        let annotated =
-          Pat.asc(
-            Pat.var("x"),
-            Typ.sig_([Sig.sig_let(Pat.asc(Pat.var("y"), Typ.var("T")))]),
-          );
-        let body =
+        let body = ty => {
+          let annotated =
+            Pat.asc(
+              Pat.var("x"),
+              Typ.sig_([Sig.sig_let(Pat.asc(Pat.var("y"), ty))]),
+            );
           Exp.let_(
             Pat.multi_hole([Language.Grammar.Pat(annotated)]),
             Exp.int(2),
             Exp.int(1),
           );
+        };
         evaluation_test(
-          "the broken binder matches anything",
-          parse_exp("1"),
+          "the broken binder is not decided",
+          elaborate(body(Typ.int())),
           elaborate(
-            Exp.typ_ap(Exp.typ_fun(TPat.var("T"), body, None), Typ.int()),
+            Exp.typ_ap(
+              Exp.typ_fun(TPat.var("T"), body(Typ.var("T")), None),
+              Typ.int(),
+            ),
           ),
         );
       },
@@ -672,7 +685,7 @@ f@<Bool>(3)|},
       check(
         string,
         "printed",
-        "(fun (x:((Int))):(Int) -> x, fun (y:((Bool))):(Bool) -> y)",
+        "(fun (x:Int):Int -> x, fun (y:Bool):Bool -> y)",
         printed_with_ascriptions(
           parse_and_evaluate(
             {|type T1 = String in
@@ -761,6 +774,65 @@ let g = fun (y : T) -> y in
         },
       )
     ),
+    /* A constructor is no tuple, so it is the entry of a tuple of one, at type
+       arguments too. */
+    test_case("a constructor where one label is expected", `Quick, () =>
+      List.iter(
+        [
+          ("let x : (l=Option(Int)) = None@<Int> in x", "(l=None)"),
+          ("let x : (l=Option(Int)) = Some@<Int>(3) in x", "(l=Some(3))"),
+          (
+            "module M = { type T(a) = + K(a) + J } in let x : (l=M.T(Int)) = J in x",
+            "(l=J)",
+          ),
+        ],
+        ~f=((src, value)) => {
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(
+              printed_with_ascriptions(parse_and_evaluate(src)),
+            ),
+          );
+        },
+      )
+    ),
+    test_case("`_=` in a tuple of a type with parameters", `Quick, () =>
+      List.iter(
+        [
+          (
+            "type P(a) = (_=a, b=Int) in let x : P(Bool) = (_=true, b=2) in x",
+            "(true, b=2)",
+          ),
+          (
+            "let f = typfun a -> fun x : a -> (_=x, _=x) in f@<Int>(3)",
+            "(3, 3)",
+          ),
+          (
+            "let f = typfun a -> fun x : a -> Some((_=x, 2)) in f@<Bool>(true)",
+            "Some(true, 2)",
+          ),
+          /* The mark makes it a tuple. */
+          (
+            "let f : poly a -> a -> (_=a) = typfun a -> fun x -> (_=x) in f@<Int>(3)",
+            "(_=3)",
+          ),
+        ],
+        ~f=((src, value)) => {
+          let without_spaces = String.filter(~f=c => !Char.equal(c, ' '));
+          check(
+            string,
+            src,
+            without_spaces(value),
+            without_spaces(
+              printed_with_ascriptions(parse_and_evaluate(src)),
+            ),
+          );
+        },
+      )
+    ),
     /* By whatever name and type a constructor is called, what it holds is of the
        type it takes. */
     test_case("a constructor called by a name", `Quick, () =>
@@ -828,9 +900,11 @@ let g = fun (y : T) -> y in
           ("type T = + C(Int) in (C : Int -> T)", "C"),
           ("type T = + C(Int) in (C : Int -> String)", "C:Int -> String"),
           ("type T = + C(Int) in (C : Bool -> T)", "C:Bool -> (+ C(Int))"),
+          /* No value of this `poly` type as it is, so under an implicit
+             `typfun`, which is not shown. */
           (
             "(Some : poly a -> Bool -> Option(Int))",
-            "Some:(poly a -> Bool -> (None + Some(Int)))",
+            "Some:Int -> (None + Some(Int)):Bool -> (None + Some(Int))",
           ),
           (
             "let x : poly a -> a -> Option(a) = Some in let f : ? = x in let g : poly b -> b -> Option(b) = f in g",
@@ -850,16 +924,17 @@ let g = fun (y : T) -> y in
           /* A function that is written is no constructor. */
           (
             "module M = { module C = fun (x : Int) -> (type T = + C(Int) in C(x)) } in M.C",
-            "fun (x:((Int))):(Int) -> (C(x))",
+            "fun (x:Int):Int -> (C(x))",
           ),
           /* Not applied, it is shown as it is written. */
           ("type T = + C(Int) + N in let f = C in [f, C]", "[C, C]"),
           ("let f : poly a -> a -> Option(a) = Some in f", "Some"),
-          /* Nor is one that waits for the rest of its argument, but nothing
-             else says what type it has. */
+          /* Nor is one that waits for the rest of its argument. */
+          ("type P = + Pair(Int, Int) in Pair(1, _)", "Pair(1, _)"),
+          /* Its type is shown if the rest can take a label from it. */
           (
-            "type P = + Pair(Int, Int) in Pair(1, _)",
-            "Pair(1, _):Int -> (+ Pair(Int, Int))",
+            "type P = + Pair(Int, b=Int) in Pair(1, b=_)",
+            "Pair(1, b=_):(b=Int) -> (+ Pair(Int, b=Int))",
           ),
         ],
         ~f=((src, value)) => {
@@ -987,6 +1062,10 @@ let g = fun (y : T) -> y in
           (
             "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g@<Int, String>((1, 2))",
             "(1, 2 : String)",
+          ),
+          (
+            "let f : ? = typfun ?, b -> fun x -> x in let g : poly b, c -> ? -> (b, c) = f in g",
+            "typfun b, b1 -> (fun x : (?) -> x) : ? -> (b, b1)",
           ),
         ],
         ~f=((src, value)) => {

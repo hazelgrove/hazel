@@ -4,11 +4,16 @@ let uexp_to_info_map:
     ~ctx: Ctx.t,
     ~ana: Typ.t=?,
     ~is_in_filter: bool=?,
-    ~is_ap_head: bool=?,
     ~only_type: bool=?,
-    ~ana_written: bool=?,
     ~ancestors: Info.ancestors,
     ~probe_ids: Util.Id.Map.t(unit)=?,
+    /* For ImplicitQuantification.wrap_exp: what the `let` that the term
+       defines quantifies it over, what names mean by the annotations it is
+       in, and the implicit `typfun`s already around
+       it. */
+    ~own_tvars: list(ImplicitQuantification.variable)=?,
+    ~scope: ImplicitQuantification.scope=?,
+    ~chain: ImplicitQuantification.chain=?,
     Exp.t,
     Map.t
   ) =>
@@ -19,20 +24,10 @@ let upat_to_info_map:
     ~ctx: Ctx.t,
     ~co_ctx: CoCtx.t,
     ~ancestors: Info.ancestors,
+    /* The variables the whole pattern binds more than once. Not given for a
+       whole pattern, only for a part of one. */
     ~duplicate_bindings: list(Var.t)=?,
     ~ana: Typ.t=?,
-    ~under_ascription: bool=?,
-    /* Whether this pattern is the head of a constructor application
-       pattern, i.e. the `C` of `C(p)`, possibly in parens. */
-    ~is_ap_head: bool=?,
-    /* Whether ana says more than is known of the value: a variable then casts
-       it. */
-    ~cast_variables: bool=?,
-    ~probe_ids: Util.Id.Map.t(unit)=?,
-    ~warn_unused: bool=?,
-    /* Whether a list's elements are analyzed again at what they all say of
-       their type; false only for a pattern that is elaborated */
-    ~refine_lists: bool=?,
     Pat.t,
     Map.t
   ) =>
@@ -47,16 +42,7 @@ let utyp_to_info_map:
   ) =>
   (Info.typ, Map.t);
 let utpat_to_info_map:
-  (
-    ~at_alias_head: bool=?,
-    ~alias_kind: TypKind.t=?,
-    ~ctx: Ctx.t,
-    ~ancestors: Info.ancestors,
-    ~warnings: list(Warning.list_item)=?,
-    ~duplicate_binders: list(TyVar.t)=?,
-    TPat.t,
-    Map.t
-  ) =>
+  (~ctx: Ctx.t, ~ancestors: Info.ancestors, TPat.t, Map.t) =>
   (Info.tpat, Map.t);
 let mk:
   (

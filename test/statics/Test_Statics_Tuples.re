@@ -151,6 +151,52 @@ module LetPatternLabels = {
       "fun (((x, (x, z))) : (Int, (a=(Int, Int)))) -> x + z",
       ["Duplicate variable", "Duplicate variable"],
     ),
+    /* Issue 3412: only one that stood in a tuple itself was marked. */
+    marks(
+      "A repeated variable is marked under ascriptions",
+      "fun (x : Int, x : Int) -> x",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
+    marks(
+      "A repeated variable is marked in a cons",
+      "fun (x::x) -> x",
+      ["Duplicate variable", "Duplicate variable", "Match is not exhaustive"],
+    ),
+    marks(
+      "A repeated variable is marked in a list",
+      "fun [x, x] -> x",
+      ["Duplicate variable", "Duplicate variable", "Match is not exhaustive"],
+    ),
+    marks(
+      "A repeated variable is marked under constructors",
+      "type T = +A(Int) in fun (A(x), A(x)) -> x",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
+    marks(
+      "A repeated variable is marked in a constructor's argument",
+      "type T = +A(Int, Int) in fun (A(x, x) : T) -> x",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
+    marks(
+      "A repeated variable is marked at two depths",
+      "fun (x, [(y, x : Int)]) -> y",
+      ["Duplicate variable", "Duplicate variable", "Match is not exhaustive"],
+    ),
+    marks(
+      "A repeated variable is marked in a rule",
+      "case [1, 2] | x::x::_ => x | _ => 0 end",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
+    /* Such a rule may not match, as any other with an error. */
+    marks(
+      "A rule after one that repeats a variable is not redundant",
+      "case [1] | [] => 0 | x::x => 1 | y::z => 2 end",
+      ["Duplicate variable", "Duplicate variable"],
+    ),
+    no_marks(
+      "A variable of an outer pattern is not repeated by an inner one",
+      "fun (x : Int) -> fun (x : Int, y : Int) -> x + y",
+    ),
     /* Doubling at each dot, this would not finish. */
     no_marks(
       "A long chain of dots on an unknown",
@@ -629,6 +675,7 @@ module ProbesInLabels = {
               info.probe_targets,
               SubexpProbeTargets.add_self(
                 ~is_probed=true,
+                ~captures=() => ["x"],
                 x_id,
                 SubexpProbeTargets.empty,
               ),
@@ -987,22 +1034,12 @@ module ProductProjection = {
     fully_consistent_typecheck(
       "Consistent Type-level product projection",
       {|type T = (a=Int, String) in 1 : T.a |},
-      Some(
-        prod_projection(
-          prod_entries([labeled("a", int()), Unlabeled(string())]),
-          Label.label("a"),
-        ),
-      ),
+      Some(int()),
     ),
     test_case("Inconsistent Type-level product projection", `Quick, () => {
       annotated_tree_test(
         {|type T = (a=Int, String) in "" : T.a |},
-        Typ.(
-          prod_projection(
-            prod_entries([labeled("a", int()), Unlabeled(string())]),
-            Label.label("a"),
-          )
-        ),
+        int(),
         FIError.(
           Exp.(
             ty_alias(
@@ -1041,10 +1078,7 @@ module ProductProjection = {
       FIError.(
         annotated_tree_test(
           {|type T = (a=Int, String) in 1 : T.b |},
-          prod_projection(
-            prod_entries([labeled("a", int()), Unlabeled(string())]),
-            IdTagged.FreshGrammar.Label.label("b"),
-          ),
+          unknown(Internal),
           FIError.Exp.(
             ty_alias(
               TPat.var("T"),
@@ -1203,6 +1237,32 @@ let tests = (
             true,
             Option.is_some(Id.Map.find(infos, tile.id)),
           )
+        );
+      },
+    ),
+    /* Each lift analyzes the value once, so nesting is linear. */
+    test_case(
+      "Nested lifts take time linear in their depth",
+      `Quick,
+      () => {
+        let depth = 20;
+        let typ =
+          List.fold(List.range(1, depth + 1), ~init="[Int]", ~f=(t, i) =>
+            "(l" ++ Int.to_string(i) ++ "=" ++ t ++ ")"
+          );
+        let values =
+          String.concat(~sep=", ", List.init(30, ~f=Int.to_string));
+        let start = Stdlib.Sys.time();
+        ignore(
+          statics(
+            parse_exp("let p : " ++ typ ++ " = [" ++ values ++ "] in 0"),
+          ),
+        );
+        check(
+          Alcotest.bool,
+          "under 10 s",
+          true,
+          Float.(Stdlib.Sys.time() - start < 10.0),
         );
       },
     ),
@@ -1370,6 +1430,18 @@ let tests = (
       ),
     ),
     fully_consistent_typecheck(
+      "Wide tuple lifted into a singleton label",
+      {|let x : (a=(Int, Int)) = (1, 2) in x|},
+      Some(prod_entries([labeled("a", parens(prod([int(), int()])))])),
+    ),
+    /* A hole can still be filled by a labeled value, so it keeps the whole
+       singleton as its type instead of being labeled now. */
+    fully_consistent_typecheck(
+      "Hole at a singleton labeled type",
+      {|? : (a=Int)|},
+      Some(prod_entries([labeled("a", int())])),
+    ),
+    fully_consistent_typecheck(
       "Singleton labeled argument function application with unknown type",
       {|(fun a=x->x)(a=1)|},
       Some(unknown(Internal)),
@@ -1402,6 +1474,16 @@ let tests = (
     fully_consistent_typecheck(
       "Singleton labeled argument not labeled in pattern",
       {|let x : (a=Int) -> Int = fun a -> a in x(2)|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "Singleton labeled argument annotated in pattern",
+      {|let x : (a=Int) -> Int = fun (a : Int) -> a in x(2)|},
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "Wide tuple pattern at a singleton labeled argument",
+      {|let x : (a=(Int, Int)) -> Int = fun (b, c) -> b in x((1, 2))|},
       Some(int()),
     ),
     test_case("Unknown label in last position", `Quick, () => {
@@ -1465,7 +1547,7 @@ let tests = (
     ),
     inconsistent_typecheck(
       "Repeated label ascribed to a labeled tuple type",
-      parse_exp({|((a=1, a=2) : (a=Int, b=Int))|}),
+      {|((a=1, a=2) : (a=Int, b=Int))|},
     ),
     test_case("Bad label projection", `Quick, () => {
       annotated_tree_test(

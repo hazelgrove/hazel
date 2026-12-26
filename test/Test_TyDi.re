@@ -2,15 +2,18 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 
-/* Build a zipper with caret at the indicated position (¦),
- * compute statics, and return TyDi's suggestion buffer. */
-let typed_with_ci = (code: string): (Zipper.t, option(Info.t)) => {
-  let actions = Test_Editing.mk(code);
-  let z = Test_Editing.perform(Zipper.init(), actions);
+let ci_at_caret = (z: Zipper.t): option(Info.t) => {
   let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  (z, Indicated.ci_for_completion(z, info_map));
+  Indicated.ci_for_completion(z, info_map);
+};
+
+/* Build a zipper with caret at the indicated position (¦),
+ * compute statics, and return TyDi's suggestion buffer. */
+let typed_with_ci = (code: string): (Zipper.t, option(Info.t)) => {
+  let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(code));
+  (z, ci_at_caret(z));
 };
 
 let tydi_suggest = (code: string): option(string) => {
@@ -25,7 +28,7 @@ let tydi_accept = (code: string): option(string) => {
   open Util.OptUtil.Syntax;
   let (z, ci) = typed_with_ci(code);
   let* z = TyDi.set_buffer(~ci, z);
-  let+ z = Buffer.buffer_accept(~ci, z);
+  let+ z = Buffer.buffer_accept(~ci, z, ~root=Exp);
   Test_Editing.printer(z);
 };
 
@@ -38,6 +41,97 @@ let tydi_test = (~name, ~code, ~expect) =>
   test_case(name, `Quick, () =>
     check(option(string), name, expect, tydi_suggest(code))
   );
+
+/* What xyz means by T is Bool, though T is redefined before the caret. */
+let shadowed_alias_tests = {
+  /* Typed in, each of these would take most of a second. */
+  let ci_when_loaded = code => ci_at_caret(Test_Editing.parse_zipper(code));
+  let test = (name, ~of_t, ~then_="let z : Int = xy¦", expect) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let (xyz, xyw) = of_t;
+        let ci =
+          ci_when_loaded(
+            "let v = 1 in type T = Bool in "
+            ++ xyz
+            ++ " in type T = Int in "
+            ++ xyw
+            ++ " in "
+            ++ then_,
+          );
+        let ci = Option.value_exn(ci);
+        let offered =
+          TyDiCtx.suggest_variable(ci)
+          @ TyDiCtx.suggest_lookahead_variable(ci)
+          |> List.map(~f=(s: TyDiSuggestion.t) => s.content);
+        check(
+          list(string),
+          "offered of xyw and xyz",
+          expect,
+          List.filter(offered, ~f=String.is_prefix(~prefix="xy")),
+        );
+      },
+    );
+  let vars = ("let xyz : T = true", "let xyw : T = 1");
+  let fields = (
+    "let xyz : (a=T, b=T) = (a=true, b=true)",
+    "let xyw : (a=T, b=T) = (a=1, b=1)",
+  );
+  [
+    test("A variable", ~of_t=vars, ["xyw"]),
+    test(
+      "An application",
+      ~of_t=(
+        "let xyz : Int -> T = fun n -> true",
+        "let xyw : Int -> T = fun n -> 1",
+      ),
+      ["xyw("],
+    ),
+    test("A member", ~of_t=fields, ["xyw.a", "xyw.b"]),
+    test(
+      "An application of a member",
+      ~of_t=(
+        "let xyz : (a=Int -> T, b=T) = (a=fun n -> true, b=true)",
+        "let xyw : (a=Int -> T, b=Int) = (a=fun n -> 1, b=1)",
+      ),
+      ["xyw.b", "xyw.a("],
+    ),
+    test(
+      "The first of a list",
+      ~of_t=vars,
+      ~then_="let z : [Int] = xy¦",
+      ["xyw::"],
+    ),
+    test(
+      "A variable used below its pattern",
+      ~of_t=("let f = fun (b : T) -> b", "let g = fun (b : T) -> b"),
+      ~then_="let (xy¦ : Int) = 1 in (f(xyz), g(xyw))",
+      ["xyw"],
+    ),
+    /* Its own type names no alias, but the expected one does. */
+    test_case(
+      "A livelit",
+      `Quick,
+      () => {
+        let offered = f => {
+          let ci =
+            ci_when_loaded(
+              "type T = Bool in let f = fun (b : T) -> b in type T = Int in let g = fun (b : T) -> b in "
+              ++ f
+              ++ "(xy¦)",
+            );
+          TyDiCtx.suggest_variable(Option.value_exn(ci))
+          |> List.map(~f=(s: TyDiSuggestion.t) => s.content)
+          |> List.filter(~f=String.is_prefix(~prefix="^"));
+        };
+        check(list(string), "for a Bool", [], offered("f"));
+        check(list(string), "for an Int", ["^slider"], offered("g"));
+      },
+    ),
+  ];
+};
 
 let dot_label_tests = (
   "TyDi.DotLabel",
@@ -273,6 +367,55 @@ let leading_form_tests = (
       ~name="of_alfa_exp suggested in unknown context",
       ~code="of_alfa_e¦",
       ~expect=Some("xp "),
+    ),
+  ],
+);
+
+/* Where a `poly` is expected, an introduction form gets an implicit `typfun`
+   (ImplicitQuantification), so it fits by the type under the `poly`. */
+let implicit_typfun_tests = (
+  "TyDi.ImplicitTypfun",
+  [
+    tydi_test(
+      ~name="fun, at a quantified annotation",
+      ~code="let id : a -> a = fu¦",
+      ~expect=Some("n "),
+    ),
+    tydi_test(
+      ~name="fun, at a written poly",
+      ~code="let id : poly a -> a -> a = fu¦",
+      ~expect=Some("n "),
+    ),
+    tydi_test(
+      ~name="a constructor without an argument",
+      ~code="type Color = + Red + Blue in let c : poly a -> Color = Re¦",
+      ~expect=Some("d"),
+    ),
+    tydi_test(
+      ~name="a constructor applied",
+      ~code="let o : Option(a) = Som¦",
+      ~expect=Some("e("),
+    ),
+    tydi_test(
+      ~name="the head of a list",
+      ~code="type Color = + Red + Blue in let c : poly a -> [Color] = Re¦",
+      ~expect=Some("d::"),
+    ),
+    tydi_test(
+      ~name="the first entry of a tuple",
+      ~code=
+        "type Color = + Red + Blue in let c : poly a -> (Color, Int) = Re¦",
+      ~expect=Some("d,"),
+    ),
+    tydi_test(
+      ~name="not a variable, which gets no typfun",
+      ~code="let number = 1 in let n : poly a -> Int = numb¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="not a form of another type",
+      ~code="let id : a -> a = tru¦",
+      ~expect=None,
     ),
   ],
 );
@@ -567,6 +710,21 @@ let type_tests = (
       ~expect=Some("ring"),
     ),
     tydi_test(
+      ~name="Signature item: type",
+      ~code="module M : { ty¦ } = ? in M",
+      ~expect=Some("pe "),
+    ),
+    tydi_test(
+      ~name="Signature item: let",
+      ~code="module M : { type T = Int; le¦ } = ? in M",
+      ~expect=Some("t "),
+    ),
+    tydi_test(
+      ~name="Signature item: module",
+      ~code="module M : { mod¦ } = ? in M",
+      ~expect=Some("ule "),
+    ),
+    tydi_test(
       ~name="Qualified type: dot label prefix match",
       ~code="module Mod = { type MyType = Int } in let x : Mod.My¦",
       ~expect=Some("Type"),
@@ -582,9 +740,66 @@ let type_tests = (
       ~expect=None,
     ),
     tydi_test(
+      ~name="Qualified type: through a second name of the module",
+      ~code=
+        "module Mod = { type MyType = Int } in module N = Mod in let x : N.My¦",
+      ~expect=Some("Type"),
+    ),
+    tydi_test(
+      ~name="Qualified type: one that the signature leaves out",
+      ~code=
+        "module Mod : { type T = Int } = { type T = Int; type MyType = Int } in let x : Mod.My¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Qualified type: one of a sub-module",
+      ~code=
+        "module P = { module Mod = { type MyType = Int } } in let x : P.Mod.My¦",
+      ~expect=Some("Type"),
+    ),
+    tydi_test(
       ~name="Qualified type: dot label no match",
       ~code="module Mod = { type MyType = Int } in let x : Mod.Z¦",
       ~expect=None,
+    ),
+    tydi_test(
+      ~name="A module's type function is offered with its parenthesis",
+      ~code=
+        "module M = { type ListM(a) = (a, a) } in let x : M.Li¦ = (1, 1) in x",
+      ~expect=Some("stM("),
+    ),
+    tydi_accept_test(
+      ~name="Accept: a module's type function takes its arguments",
+      ~code="module M = { type ListM(a) = (a, a) } in let x : M.Li¦",
+      ~expect=
+        Some("module M = { type ListM(a) = (a, a) } in let x : M.ListM(¦?"),
+    ),
+    tydi_test(
+      ~name="Another name for a module's type function",
+      ~code=
+        "module M = { type ListM(a) = (a, a); type Other = ListM } in let x : M.Ot¦",
+      ~expect=Some("her("),
+    ),
+    tydi_test(
+      ~name="A module's type function as an argument",
+      ~code="module M = { type ListM(a) = (a, a) } in let x : Option(M.Li¦",
+      ~expect=Some("stM("),
+    ),
+    tydi_test(
+      ~name="A module's type function stands alone where any kind fits",
+      ~code="module M = { type ListM(a) = (a, a) } in type T = M.Li¦",
+      ~expect=Some("stM"),
+    ),
+    tydi_test(
+      ~name="A module's type function that has its arguments already",
+      ~code="module M = { type ListM(a) = (a, a) } in let x : M.Li¦(Int)",
+      ~expect=Some("stM"),
+    ),
+    tydi_test(
+      ~name="A module's type of kind Type stands alone",
+      ~code=
+        "module M = { type ListM(a) = (a, a); type Single = Int } in let x : M.Si¦",
+      ~expect=Some("ngle"),
     ),
     tydi_test(
       ~name="A type function is offered with its parenthesis",
@@ -632,9 +847,39 @@ let type_tests = (
       ~expect=Some("em"),
     ),
     tydi_test(
+      ~name="A variable that the definition calls otherwise is not offered",
+      ~code="let f : poly elem -> elem -> elem = typfun b -> fun x : el¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="A variable of the annotation is offered in the definition",
+      ~code="let f : poly elem -> elem -> elem = fun x : el¦",
+      ~expect=Some("em"),
+    ),
+    tydi_test(
       ~name="No type is offered as a constructor's name",
       ~code="type Shape = + Opti¦",
       ~expect=None,
+    ),
+    tydi_test(
+      ~name="No base type is offered as a constructor's name",
+      ~code="type Shape = + In¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="No type keyword is offered as a constructor's name",
+      ~code="type Shape = + ab¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="abs is not offered where a proper type is expected",
+      ~code="let x : ab¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="abs is offered where any kind fits",
+      ~code="type Alias = ab¦",
+      ~expect=Some("s "),
     ),
   ],
 );
@@ -647,6 +892,18 @@ let suppression_tests = (
       ~name="Dot position suppresses general suggestions",
       ~code="let m : (x=Int) = (x=1) in let ab = 1 in m.a¦",
       ~expect=None /* "ab" from context is suppressed */
+    ),
+    tydi_test(
+      ~name="Dot position: a member that the signature leaves out",
+      ~code=
+        "module M : { let x : Int } = { let abc = 1; let x = abc } in M.a¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="Dot position: a member beside those left out, by a second name",
+      ~code=
+        "module M : { let abc : Int } = { let abd = 1; let abc = 2 } in module N = M in N.ab¦",
+      ~expect=Some("c"),
     ),
     /* A label is offered only the tuple's labels, so a prefix none of them
        extends gets no suggestion */
@@ -950,6 +1207,7 @@ let renamed_type_name_tests = (
 );
 
 let tests = [
+  ("TyDi.Shadowed", shadowed_alias_tests),
   renamed_type_name_tests,
   dot_label_tests,
   entry_label_tests,
@@ -958,6 +1216,7 @@ let tests = [
   operand_tests,
   leading_form_tests,
   operator_tests,
+  implicit_typfun_tests,
   golden_infix_tests,
   golden_const_mono_tests,
   golden_leading_tests,

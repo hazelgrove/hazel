@@ -55,6 +55,8 @@ let rec matches =
   let (act, idx) =
     switch (ctx) {
     | Term({ term: Filter(_, _), _ }) => (pact, pidx)
+    /* No filter picks out a filter form, only what is in it. Every other
+       form takes the newest action whose pattern it matches. */
     | _ => midx > pidx ? (mact, midx) : (pact, pidx)
     };
   let map = ((a, i, c), f) => {
@@ -168,21 +170,21 @@ let rec matches =
       | Parens(ctx) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         Parens(ctx) |> rewrap;
-      | ListLit(ctx, ds) =>
+      | ListLit(ctx, ds, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        ListLit(ctx, ds) |> rewrap;
-      | Cons1(ctx, d2) =>
+        ListLit(ctx, ds, ty) |> rewrap;
+      | Cons1(ctx, d2, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Cons1(ctx, d2) |> rewrap;
-      | Cons2(d1, ctx) =>
+        Cons1(ctx, d2, ty) |> rewrap;
+      | Cons2(d1, ctx, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        Cons2(d1, ctx) |> rewrap;
-      | ListConcat1(ctx, d2) =>
+        Cons2(d1, ctx, ty) |> rewrap;
+      | ListConcat1(ctx, d2, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        ListConcat1(ctx, d2) |> rewrap;
-      | ListConcat2(d1, ctx) =>
+        ListConcat1(ctx, d2, ty) |> rewrap;
+      | ListConcat2(d1, ctx, ty) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
-        ListConcat2(d1, ctx) |> rewrap;
+        ListConcat2(d1, ctx, ty) |> rewrap;
       | MultiHole(ctx, (dl, dr)) =>
         let+ ctx = matches(env, flt, ctx, exp, act, idx);
         MultiHole(ctx, (dl, dr)) |> rewrap;
@@ -211,13 +213,17 @@ let rec matches =
         ids: [Id.mk()],
       }),
     )
+  /* What was found inside stands, whatever the form. */
   | _ => (ract, ridx, rctx)
   };
 };
 
 let should_hide_eval_obj =
-    (~settings, x: EvalObj.t): (FilterAction.action, EvalObj.t) =>
-  if (should_hide_step_kind(~settings, x.knd)) {
+    (~settings: CoreSettings.t, x: EvalObj.t)
+    : (FilterAction.action, EvalObj.t) =>
+  if (should_hide_step_kind(~settings=settings.evaluation, x.knd)
+      || !settings.show_implicit_quantifiers
+      && ImplicitQuantification.is_implicit_typap(x.d_loc)) {
     (Eval, x);
   } else {
     let (act, _, ctx) =
@@ -314,7 +320,13 @@ module Decompose = {
       | Value => List.is_empty(rq_steps) ? Result.BoxedValue : r
       | Indet => List.is_empty(rq_steps) ? Result.Indet : r
       | Step(s)
-          when Poly.equal(s.kind, CompleteFilter) && !List.is_empty(rq_steps) =>
+          when
+            (
+              Poly.equal(s.kind, CompleteFilter)
+              || Poly.equal(s.kind, RemoveExplicitNonlabel)
+              || Poly.equal(s.kind, AscriptionAp)
+            )
+            && !List.is_empty(rq_steps) =>
         Result.Step(rq_steps)
       | Step(s) =>
         Result.Step([EvalObj.mk(Mark, env, undo, s.kind, s.at), ...rq_steps])
@@ -410,8 +422,7 @@ type status =
 
 let get_status = (~settings: CoreSettings.t, exp, env) => {
   let eos =
-    decompose(exp, env)
-    |> List.map(~f=should_hide_eval_obj(~settings=settings.evaluation)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
+    decompose(exp, env) |> List.map(~f=should_hide_eval_obj(~settings)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
   switch (
     List.find(~f=((x, _)) => FilterAction.equal_action(x, Eval), eos)
   ) {
@@ -427,16 +438,9 @@ let get_step_kind = (step: step): step_kind => step.knd;
 
 let take_step = (step: EvalObj.t) => {
   let+ next_expr = take_step(step.env, step.d_loc);
-  let next_expr = {
-    ...next_expr,
-    annotation:
-      IdTagged.IdTag.{
-        ids: step.d_loc |> IdTagged.ids,
-        secondary: empty_secondary,
-        incomplete: [],
-        lexeme: None,
-      },
-  };
+  /* Preserve [next_expr]'s own implicit-id classification rather than
+     overwriting its ids with [step.d_loc]'s (e.g. stepping a `Let` to an
+     implicit `TypFun` or an implicit `TypAp` to a plain `Constructor`). */
   let next_expr =
     EvalCtx.compose(step.ctx, next_expr)
     |> Substitution.in_exp(Environment.empty)
@@ -452,8 +456,7 @@ let refresh_step =
       step: persistent,
     ) => {
   let eos =
-    decompose(exp, env)
-    |> List.map(~f=should_hide_eval_obj(~settings=settings.evaluation)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
+    decompose(exp, env) |> List.map(~f=should_hide_eval_obj(~settings)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
   let* desired_id =
     ProofHacks.nth_exp(step.at_exp, step.exp_idx, exp)
     |> Option.map(~f=IdTagged.ids);

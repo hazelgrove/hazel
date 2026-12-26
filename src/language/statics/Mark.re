@@ -120,6 +120,12 @@ type t =
      string is the head name (or `"?"` if the head is a hole). */
   | TPatParamNotAtAliasHead(string)
   | TypFreeTypeVariable(string)
+  /* A variable of a definition's annotation, by the annotation's name, where
+     the `typfun` that the definition writes calls it otherwise. */
+  | TypVariableCalled({
+      name: string,
+      called: string,
+    })
   | TypKindMismatch({
       expected: TypKind.t,
       actual: TypKind.t,
@@ -170,8 +176,11 @@ type t =
   | Redundant
   | ExpectedConstructor
   | ExpectedStringLiteral
-  /* `let ^x = def` where def is not a module written out, `{ ... }`: on def. */
-  | LivelitDefNotWrittenOut
+  /* `let ^x = def` where def is not a module expression, `{ ... }`: on def. */
+  | LivelitDefNotModule
+  /* `^x` in a pattern but as a let's whole pattern: only `let ^x = { ... }`
+     binds a livelit (UserLivelit). On the variable. */
+  | LivelitBinderNotLet
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
   | DuplicateVar(string, Typ.t);
@@ -241,6 +250,7 @@ let syntax_mark: t => option(syntax_mark) =
   | TPatNotAVar(_)
   | TPatParamNotAtAliasHead(_)
   | TypFreeTypeVariable(_)
+  | TypVariableCalled(_)
   | TypKindMismatch(_)
   | TypParamApplyNonArrowKind(_)
   | TypParamApplyArityMismatch(_)
@@ -261,19 +271,21 @@ let syntax_mark: t => option(syntax_mark) =
   | Redundant
   | ExpectedConstructor
   | ExpectedStringLiteral
-  | LivelitDefNotWrittenOut
+  | LivelitDefNotModule
+  | LivelitBinderNotLet
   | DuplicateLabel(_)
   | DuplicateVar(_) => None;
 
 /* Determines whether a set of marks represents a syntax error (bad token or
    parse failure) as opposed to a static type error. Dispatches on sort because
-   Exp/Pat look at the highest-ranked mark, while Typ looks for any BadToken or
+   Exp/Pat/Label/Sig look at the highest-ranked mark, while Typ looks for any BadToken or
    TypParseFailure anywhere in the list. */
 let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   switch (sort) {
   | Exp
   | Pat
-  | Label =>
+  | Label
+  | Sig =>
     switch (Option.bind(highest(marks), ~f=syntax_mark)) {
     | Some(Token | Multi) => true
     | Some(TypParse)
@@ -296,6 +308,5 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   | TPat
   | Rul
   | Mod
-  | Sig
   | MPat => false
   };

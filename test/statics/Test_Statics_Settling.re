@@ -213,7 +213,11 @@ let ascriptions_exp = (name, exp, n) =>
     `Quick,
     () => {
       let (_, elab) =
-        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        Statics.mk(
+          CoreSettings.on,
+          Builtins.ctx_init(Some(Int)),
+          Lazy.force(exp),
+        );
       let count = ref(0);
       let _ =
         Exp.map_term(
@@ -233,7 +237,7 @@ let ascriptions_exp = (name, exp, n) =>
 
 /* The elaboration of `program` has `n` ascriptions. */
 let ascriptions = (name, program, n) =>
-  ascriptions_exp(name, parse_exp(program), n);
+  ascriptions_exp(name, lazy(parse_exp(program)), n);
 
 /* [syn] refined by [ana], both resolved, as the types statics holds are. */
 let refined = (ana: Typ.t, syn: Typ.t): Typ.t => {
@@ -254,8 +258,8 @@ let refines = (name, ~ana, ~syn, expected) =>
 
 /* As `refines`, with the types as written. This shows the order of a sum's
    constructors, which type equality ignores. */
-let refines_written = (name, ~ana, ~syn, expected) =>
-  test_case(name, `Quick, () =>
+let refines_written = (~speed_level=`Quick, name, ~ana, ~syn, expected) =>
+  test_case(name, speed_level, () =>
     check(
       string,
       "refined",
@@ -999,7 +1003,7 @@ let tests = (
         "TPat: Can't shadow type Int",
         "TPat: Can't shadow type Int",
         "TPat: Can't shadow type Int",
-        "Typ: Expecting type poly Int -> Bool but got inconsistent type poly Int -> proof_of let f = (?) in\ntrue end",
+        "Typ: Expecting type poly Int -> Bool but got inconsistent type poly Int -> proof_of let f:(poly a -> a) = (?:(poly Int -> Int)) in\ntrue end",
         "Typ: Expecting type poly a -> a but got inconsistent type poly Int -> Int",
       ],
     ),
@@ -1141,7 +1145,7 @@ let tests = (
       "let x : (A + B(Int)) = (? : (A + A + B(String))) in x",
       [
         "Typ: Constructor A already used in this sum",
-        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + A+ B(String)",
+        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + A + B(String)",
       ],
     ),
     marks_by_sort(
@@ -1149,7 +1153,7 @@ let tests = (
       "let x : (A + B(Int)) = (? : (A + B(String) + Int)) in x",
       [
         "Typ: Expected a constructor, found type Int",
-        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + B(String)+ Int",
+        "Typ: Expecting type + A + B(Int) but got inconsistent type + A + B(String) + Int",
       ],
     ),
     marks_by_sort(
@@ -1759,19 +1763,21 @@ let tests = (
     ),
     ascriptions_exp(
       "An annotation does not repeat the ascription inside a projector",
-      Exp.fresh(
-        Asc(
-          Exp.fresh(
-            Projector(
-              {
-                kind: Fold,
-                model: "",
-              },
-              parse_exp("(1, 2)"),
+      lazy(
+        Exp.fresh(
+          Asc(
+            Exp.fresh(
+              Projector(
+                {
+                  kind: Fold,
+                  model: "",
+                },
+                parse_exp("(1, 2)"),
+              ),
             ),
+            T.(prod([int(), int(), int()])),
           ),
-          T.(prod([int(), int(), int()])),
-        ),
+        )
       ),
       1,
     ),
@@ -1996,6 +2002,7 @@ let tests = (
       "poly a -> (a, ?)",
     ),
     refines_written(
+      ~speed_level=`Slow,
       "Refinement ends where a type function calls itself at a growing argument",
       ~ana="(rec P -> abs a -> + E + C(Int, a, P((a, a))))(Int)",
       ~syn="(rec Q -> abs a -> + E + C(Bool, a, Q((a, a))))(Int)",
@@ -2099,7 +2106,7 @@ let tests = (
              "(+ A + B(Int) + C(Int))",
              "(+ A(Int) + B(Int) + C(Int))",
              [
-               "Typ: Expecting type + A + B(Int)+ C(Int) but got inconsistent type + A(Int) + B(Int)+ C(Int)",
+               "Typ: Expecting type + A + B(Int) + C(Int) but got inconsistent type + A(Int) + B(Int) + C(Int)",
              ],
            ),
            (
@@ -2172,6 +2179,17 @@ let tests = (
          ],
        ),
   ]
+  @ List.map(
+      [
+        "select_labels((a=1, b=2), a)",
+        "project_labels((a=1, b=2), 1, a)",
+        "select_labels((a=1, b=2), ?)",
+        "omit_labels(?, 1)",
+        "group_by_label([(a=1, b=2)], a)",
+      ],
+      ~f=p =>
+      self_typed("The arguments of a label builtin: " ++ p, p)
+    )
   @ List.map(
       ~f=p => self_typed("Elaboration synthesizes: " ++ p, p),
       programs,

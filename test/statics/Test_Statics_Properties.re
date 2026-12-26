@@ -1,13 +1,5 @@
 open Language;
 open Test_Statics_Prelude;
-open Poly;
-
-let is_known_statics_failure = msg =>
-  List.exists(~f=(==)(msg), ["Recursion limit exceeded in all_ctrs_of_typ"])
-  || String.is_prefix(
-       msg,
-       ~prefix="all_ctrs_of_type called with a non-normalized type:",
-     );
 
 let qcheck_statics_does_not_crash =
   QCheck.Test.make(
@@ -18,12 +10,6 @@ let qcheck_statics_does_not_crash =
     switch (statics(exp)) {
     | _m => true
     | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
-    | exception (Failure(f) as e) =>
-      if (is_known_statics_failure(f)) {
-        true;
-      } else {
-        raise(e);
-      }
     }
   });
 
@@ -44,12 +30,6 @@ let qcheck_statics_outputs_closed_signatures =
         String.concat(~sep=", ", found),
       )
     | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
-    | exception (Failure(f) as e) =>
-      if (is_known_statics_failure(f)) {
-        true;
-      } else {
-        raise(e);
-      }
     }
   });
 
@@ -57,12 +37,6 @@ let safe_statics = (~ana=?, ~ctx=Builtins.ctx_init(Some(Int)), exp) => {
   switch (Statics.mk(~ana?, CoreSettings.on, ctx, exp)) {
   | result => `Ok(result)
   | exception Stack_overflow => `Skip
-  | exception (Failure(f) as e) =>
-    if (is_known_statics_failure(f)) {
-      `Skip;
-    } else {
-      raise(e);
-    }
   };
 };
 
@@ -142,7 +116,7 @@ let qcheck_elaboration_preserves_type =
     },
   );
 
-/* Enabled for the retained-type experiment. Compare semantic interfaces:
+/* Compare semantic interfaces:
    nested module declarations elaborate to value bindings, and signature
    member order is not semantic. Manifest members must still be present. */
 
@@ -249,13 +223,15 @@ let has_duplicate_sum_constructor = (info_map: Statics.Map.t): bool =>
        )
   );
 
-/* Whether the elaboration has `(x=e) : ?`. Values of different types where
+/* Whether the elaboration has `(x=e) : ?` or `(typfun a -> e) : ?`. Values of different types where
    `x=?` is expected are lifted, then ascribed `?` since they do not meet:
    `[(), ""]` at `[(x=?)]` is `[(x=()) : ?, (x="") : ?]`, of type `[?]`.
    Rechecked, the ascriptions are lifted once more, and the type is `[(x=?)]`.
+   So it is with a `typfun` that is put around the values where `poly a -> ?` is
+   expected: `[1.5, ()]` is `[(typfun a -> 1.5) : ?, (typfun a -> ()) : ?]`.
    Only a recheck of an elaborated term does this, no program: such terms are
    outside of the law. */
-let has_one_label_tuple_at_unknown =
+let has_lifted_value_at_unknown =
     (info_map: Statics.Map.t, exp: Language.Exp.t): bool => {
   let found = ref(false);
   let look = elab =>
@@ -266,7 +242,8 @@ let has_one_label_tuple_at_unknown =
             switch (e.term) {
             | Asc(d, { term: Unknown(_), _ }) =>
               switch (Exp.strip_wrappers(d).term) {
-              | Tuple([Labeled(_)]) => found := true
+              | Tuple([Labeled(_)])
+              | TypFun(_) => found := true
               | _ => ()
               }
             | _ => ()
@@ -286,7 +263,7 @@ let has_one_label_tuple_at_unknown =
    Discard whole programs with this diagnostic, not other static errors. */
 let differing_subs_in_domain = (info_map, exp) => {
   QCheck.assume(!has_duplicate_sum_constructor(info_map));
-  QCheck.assume(!has_one_label_tuple_at_unknown(info_map, exp));
+  QCheck.assume(!has_lifted_value_at_unknown(info_map, exp));
   differing_subs(info_map, exp);
 };
 
@@ -339,12 +316,6 @@ let qcheck_subexp_recheck_preserves_type =
     },
   );
 
-/* Stronger, synthesis-only property: the elaborated term should recover its
-   recorded type without the original analytic expectation. Disabled because
-   numeric negation and sum constructors can still depend on that expectation
-   when rechecked. The expectation-preserving property above is a separate,
-   weaker contract: elab_syn_ty itself can depend on ana, even though it is not
-   the final analyzed type. */
 let qcheck_subexp_synthesis_agrees =
   QCheck.Test.make(
     ~name="Sub-expression synthesis agrees with a fresh run",
@@ -362,6 +333,13 @@ let qcheck_subexp_synthesis_agrees =
     },
   );
 
+/* Stronger, synthesis-only property: the elaborated term should recover its
+   recorded type without the expectation it was analyzed under, which the
+   property above keeps.
+   Disabled: under a type function that it does not write, `() : (poly x -> x)`,
+   the `()` is recorded with the poly and gives its body `x` when checked again.
+   Around a parenthesized type definition the two can differ in parentheses
+   alone, `((?), (?))` and `(?, (?))` (seed 1). */
 let qcheck_subexp_synthesis_agrees_disabled =
   Alcotest.test_case(
     "Sub-expression synthesis agrees with a fresh run (disabled)", `Quick, () => {
@@ -490,7 +468,7 @@ let qcheck_types_resolved = (~name, ~count) =>
     },
   );
 
-/* Experimental contract: manifest type members remain in the stepped term. */
+/* Manifest type members remain in the stepped term. */
 let module_interface_preservation =
   Alcotest.test_case(
     "module elaboration retains the full manifest interface", `Quick, () => {
@@ -573,6 +551,13 @@ let recursive_equality_checks =
       let v = F.Typ.var;
       let rec_ = (n, t) => F.Typ.rec_(F.TPat.var(n), t);
       let poly = (n, t) => F.Typ.poly(F.TPat.var(n), t);
+      let poly_list = (n1, n2, n3, t) =>
+        F.Typ.poly(
+          TPat.fresh(
+            Tuple([F.TPat.var(n1), F.TPat.var(n2), F.TPat.var(n3)]),
+          ),
+          t,
+        );
       let list_ = t => Typ.fresh(List(t));
       let arrow = F.Typ.arrow;
       let int = F.Typ.int();
@@ -634,6 +619,18 @@ let recursive_equality_checks =
             poly("a", arrow(v("a"), v("a"))),
             poly("b", arrow(v("b"), v("b"))),
             true,
+          ),
+          (
+            "a repeated name is the last binder's",
+            poly_list("a", "b", "a", v("a")),
+            poly_list("c", "a", "b", v("b")),
+            true,
+          ),
+          (
+            "a binder of a list",
+            poly_list("a", "b", "c", v("a")),
+            poly_list("a", "b", "c", v("b")),
+            false,
           ),
           (
             "nested poly binding identity",
@@ -704,6 +701,86 @@ let recursive_equality_checks =
     },
   );
 
+/* Property: a constructor that nothing declares is marked where it stands,
+   whatever is expected there. Declared are the constructors of the sums written
+   anywhere in the program, and what the context has at the place itself: the
+   builtins' constructors, and variables such as modules. Returns the names of
+   the constructors that are neither declared nor marked. */
+let unmarked_undeclared =
+    (info_map: Statics.Map.t, exp: Language.Exp.t): list(string) => {
+  let declared = ref(String.Set.empty);
+  let f_typ = (continue, t: Typ.t) => {
+    switch (t.term) {
+    | Sum(variants) =>
+      List.iter(
+        variants,
+        ~f=
+          fun
+          | Variant(name, _, _) => declared := Set.add(declared^, name)
+          | BadEntry(_) => (),
+      )
+    /* only sums declare constructors */
+    | _ => ()
+    };
+    continue(t);
+  };
+  let _: Language.Exp.t = Exp.map_term(~f_typ, exp);
+  let unmarked = ref([]);
+  let look = (~may_be_variable, name, id) =>
+    switch (Statics.Map.lookup(id, info_map)) {
+    | None => ()
+    | Some(info) =>
+      let ctx = Info.ctx_of(info);
+      /* Under an inserted label, the marks are on what the label is put on. */
+      let marks = Info.marks_of(Info.pre_labeled_info(info));
+      let is_declared =
+        Set.mem(declared^, name)
+        || Option.is_some(Ctx.lookup_ctr(ctx, name))
+        || may_be_variable
+        && Option.is_some(Ctx.lookup_var(ctx, name));
+      if (!is_declared
+          && !List.mem(marks, Mark.FreeConstructor(name), ~equal=equal_mark)) {
+        unmarked := [name, ...unmarked^];
+      };
+    };
+  let f_exp = (continue, e: Language.Exp.t) => {
+    switch (e.term) {
+    | Constructor(name, _) =>
+      look(~may_be_variable=true, name, Exp.rep_id(e))
+    /* only constructors are looked for */
+    | _ => ()
+    };
+    continue(e);
+  };
+  let f_pat = (continue, p: Language.Pat.t) => {
+    switch (p.term) {
+    | Constructor(name, _) =>
+      look(~may_be_variable=false, name, Pat.rep_id(p))
+    /* only constructors are looked for */
+    | _ => ()
+    };
+    continue(p);
+  };
+  let _: Language.Exp.t = Exp.map_term(~f_exp, ~f_pat, exp);
+  unmarked^;
+};
+
+let qcheck_undeclared_constructors_are_marked =
+  QCheck.Test.make(
+    ~name="Every constructor that nothing declares is marked where it stands",
+    ~count=1000,
+    QCheck_Util.arb_exp(~minimal_idents=true, 50),
+    exp => {
+      check_no_violations(
+        ~violations=unmarked_undeclared,
+        ~show=Fn.id,
+        ~msg="no undeclared constructor is without a mark",
+        exp,
+      );
+      true;
+    },
+  );
+
 let tests = (
   "Statics.Properties",
   [
@@ -726,7 +803,86 @@ let tests = (
     analytic_expectation_regressions,
     recursive_member_recheck,
     recursive_equality_checks,
+    /* `fix` types itself from its binder, so the fixpoint a recursive
+       `let` elaborates to must carry the function's type there. */
+    Alcotest.test_case(
+      "A recursive let's fixpoint re-checks at the function's type", `Quick, () =>
+      check_elaboration_preserves_type(
+        parse_exp("let f = fun x -> f(x) in f"),
+      )
+    ),
+    /* A type written on the binder can say less than the definition's, which is
+       the one recorded: in `let f : Int -> ? = …` it is `Int -> Int`, and
+       the fixpoint is of type `Int -> ?`. */
+    Alcotest.test_case(
+      "A recursive definition's elaboration re-checks at the type recorded",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          "let f : ? = fun n -> if n == 0 then 0 else f(n - 1) in f",
+          "let f : Int -> ? = fun n -> if n == 0 then 0 else f(n - 1) in f",
+          /* 2892/F14, F15 */
+          "let (f : Int -> ?) = fun n -> if n == 0 then 0 else f(n - 1) in f",
+          "let (e : Int -> ?, o) = (fun n -> if n == 0 then 0 else o(n - 1), fun n -> e(n)) in (e, o)",
+          "let (e : Int -> ?, o : Int -> Int) = (fun n -> if n == 0 then 0 else o(n - 1), fun n -> e(n)) in (e, o)",
+          "let f = fun n -> if n == 0 then 0 else f(n - 1) in f",
+        ],
+        ~f=program =>
+        check_no_violations(
+          ~violations=differing_subs,
+          ~show=show_syn_disagreement,
+          ~msg=program,
+          parse_exp(program),
+        )
+      )
+    ),
+    Alcotest.test_case(
+      "Mutually recursive functions' fixpoint re-checks at their types",
+      `Quick,
+      () =>
+      check_elaboration_preserves_type(
+        parse_exp(
+          {|let (even, odd) = (
+  fun n -> if n == 0 then true else odd(n - 1),
+  fun n -> if n == 0 then false else even(n - 1)) in
+(even, odd)|},
+        ),
+      )
+    ),
+    Alcotest.test_case(
+      "A partly annotated recursive let's fixpoint re-checks at its type",
+      `Quick,
+      () => {
+        check_elaboration_preserves_type(
+          parse_exp("let f : Int -> ? = fun n -> f(n) + 1 in f"),
+        );
+        check_elaboration_preserves_type(
+          parse_exp(
+            {|let (f : Int -> Int, g) = (fun n -> g(n), fun n -> f(n)) in
+(f, g)|},
+          ),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "A polymorphic recursive function's fixpoint re-checks at its type",
+      `Quick,
+      () => {
+        check_elaboration_preserves_type(
+          parse_exp("let f = typfun A -> fun x : A -> f@<A>(x) in f"),
+        );
+        check_elaboration_preserves_type(
+          parse_exp(
+            {|let f : poly A -> A -> Int =
+  typfun A -> fun x -> f@<[A]>([x]) in
+f|},
+          ),
+        );
+      },
+    ),
     QCheck_alcotest.to_alcotest(qcheck_statics_does_not_crash),
+    QCheck_alcotest.to_alcotest(qcheck_undeclared_constructors_are_marked),
     QCheck_alcotest.to_alcotest(qcheck_statics_outputs_closed_signatures),
     QCheck_alcotest.to_alcotest(qcheck_elaboration_preserves_type),
     QCheck_alcotest.to_alcotest(qcheck_subexp_recheck_preserves_type),

@@ -14,9 +14,10 @@ module TPat = TermBase.TPat;
 /* Whether [slot], one argument of a type application, is deferred. As
    with `Exp.is_deferral`, only a bare `_` is: `(_)` is a parenthesized
    `_`, which statics marks as it does any `_` outside an argument slot. */
-let is_deferral = (slot: Typ.t): bool =>
+let rec is_deferral = (slot: Typ.t): bool =>
   switch (slot.term) {
   | Deferral => true
+  | Projector(_, inner) => is_deferral(inner)
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -30,7 +31,6 @@ let is_deferral = (slot: Typ.t): bool =>
   | Prod(_)
   | Label(_)
   | Parens(_)
-  | Projector(_)
   | Rec(_)
   | Poly(_)
   | TypeMember(_)

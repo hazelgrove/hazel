@@ -33,9 +33,10 @@ let syntax_error_sorts = () => {
   check(bool, "Pat IsMulti", true, is(Pat, [IsMulti]));
   check(bool, "Exp type error", false, is(Exp, [Free("x")]));
   check(bool, "Typ parse failure", true, is(Typ, [TypParseFailure]));
+  check(bool, "Sig IsMulti", true, is(Sig, [IsMulti]));
   check(bool, "Typ BadToken", true, is(Typ, [Free("x"), BadToken("$")]));
   /* The remaining sorts never count as syntax errors, whatever the marks. */
-  List.iter([Sort.Any, TPat, Rul, Mod, Sig, MPat, Drv(Exp)], ~f=s =>
+  List.iter([Sort.Any, TPat, Rul, Mod, MPat, Drv(Exp)], ~f=s =>
     check(
       bool,
       Sort.show(s) ++ " never",
@@ -171,8 +172,28 @@ let constructor_map_pairs = () => {
   check(bool, "equal: bad entries", true, eq([bad(1)], [bad(1)]));
   check(bool, "equal: other bad", false, eq([bad(1)], [bad(2)]));
   check(bool, "equal: other ctr", false, eq([a(None)], [b(None)]));
+  /* The order doesn't matter, and of a repeated constructor's entries only
+     the first counts, whether or not the two list them in the same order. */
+  let one_two = [a(Some(1)), b(Some(2))];
+  check(bool, "equal: other order", true, eq(one_two, List.rev(one_two)));
+  let repeated = x => [a(Some(1)), a(Some(x)), b(None)];
+  check(bool, "equal: repeated", true, eq(repeated(2), repeated(3)));
+  check(
+    bool,
+    "equal: repeated, other order",
+    true,
+    eq(repeated(2), [b(None), ...List.take(repeated(3), 2)]),
+  );
+  check(
+    bool,
+    "equal: repeated, other first",
+    false,
+    eq(repeated(2), [a(Some(4)), a(Some(2)), b(None)]),
+  );
   let meet =
-    ConstructorMap.meet(Int.equal, (x, y) => x == y ? Some(x) : None);
+    ConstructorMap.meet(~size=Fn.const(0), Int.equal, (x, y) =>
+      x == y ? Some(x) : None
+    );
   check(
     option(map),
     "meet: same payload",
@@ -390,10 +411,10 @@ let info_classes_modules = () => {
     |> List.dedup_and_sort(~compare=String.compare),
   );
   check(
-    bool,
-    "module infos are never errors",
-    false,
-    List.exists(module_infos, ~f=Info.is_error),
+    list(string),
+    "of module infos, only the broken signature item is an error",
+    ["Sig"],
+    List.filter(module_infos, ~f=Info.is_error) |> List.map(~f=Info.class_of),
   );
 };
 
@@ -439,7 +460,7 @@ let sum_up_to_aliases = () => {
   );
 };
 
-/* ReusePass.update_reuse_map_after_effects: only a pattern match binds;
+/* EvaluatorState.update_reuse_map_after_effects: only a pattern match binds;
    every other effect leaves the reuse map as it was. */
 let reuse_effects = () => {
   module F = IdTagged.FreshGrammar;
@@ -453,7 +474,7 @@ let reuse_effects = () => {
       ~reuse_map=IncrEval.empty_reuse_map,
     );
   let fold = (~rhs_reused=_ => true, effects) =>
-    ReusePass.update_reuse_map_after_effects(
+    EvaluatorState.update_reuse_map_after_effects(
       ~rhs_reused,
       ~reuse_map=seeded,
       effects,
@@ -463,7 +484,11 @@ let reuse_effects = () => {
       bool,
       name,
       true,
-      IncrEval.equal_reuse_map(seeded, fold(effects)),
+      IncrEval.equal_reuse_map(
+        ~same_typ=Equality.syntactic_with_annotations.typ,
+        seeded,
+        fold(effects),
+      ),
     );
   same("no effects", []);
   same(
@@ -496,7 +521,11 @@ let reuse_effects = () => {
     bool,
     "pattern match binds x",
     false,
-    IncrEval.equal_reuse_map(seeded, fold([pat_match])),
+    IncrEval.equal_reuse_map(
+      ~same_typ=Equality.syntactic_with_annotations.typ,
+      seeded,
+      fold([pat_match]),
+    ),
   );
   List.iter([true, false], ~f=reused =>
     check(
@@ -504,6 +533,7 @@ let reuse_effects = () => {
       "pattern match binds as update_maps_after_binding",
       true,
       IncrEval.equal_reuse_map(
+        ~same_typ=Equality.syntactic_with_annotations.typ,
         bind(reused),
         fold(
           ~rhs_reused=id => Id.equal(id, DHExp.rep_id(rhs)) && reused,
@@ -542,6 +572,6 @@ let tests = (
       info_classes_modules,
     ),
     test_case("Typ.fun_in sums", `Quick, sum_up_to_aliases),
-    test_case("ReusePass effect fold", `Quick, reuse_effects),
+    test_case("EvaluatorState effect fold", `Quick, reuse_effects),
   ],
 );
