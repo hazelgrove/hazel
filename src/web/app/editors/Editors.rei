@@ -23,6 +23,9 @@ module Model: {
   let gone_chats: (~from: t, t) => list((string, Agent.Persistent.t));
   let with_chats: (list((string, Agent.Persistent.t)), t) => t;
   let mode_string: t => string;
+  let open_editors:
+    t =>
+    option((Util.Id.t, CodeEditable.Model.t, list(CodeEditable.Model.t)));
   let supports_viewport_culling: t => bool;
   let editor_key: t => string;
   let extra_main_classes: t => list(string);

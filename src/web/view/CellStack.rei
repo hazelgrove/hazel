@@ -1,0 +1,42 @@
+open Util;
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type t = {
+  ids: list(Id.t),
+  panes: list((Id.t, CodeEditable.Model.t)),
+};
+let restore: list(Id.t) => t;
+let active: (t, Id.t) => bool;
+let refresh: (t, CellEditor.Model.t) => t;
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type action =
+  | Open(Id.t)
+  | Join
+  | Close(Id.t)
+  | Leave(Id.t, Direction.t)
+  | In(Id.t, CodeEditable.Update.t);
+let update:
+  (~settings: Settings.t, action, t, CellEditor.Model.t) =>
+  Updated.t((t, CellEditor.Model.t));
+
+module View: {
+  let view:
+    (
+      ~stack_action: action => Ui_effect.t(unit),
+      ~inject: CellEditor.Update.t => Ui_effect.t(unit),
+      ~selected: option(CellEditor.Selection.t),
+      ~dynamics: bool,
+      ~draw:
+        (
+          ~inject: CellEditor.Update.t => Ui_effect.t(unit),
+          ~escape: option(Direction.t => Ui_effect.t(unit)),
+          ~selected: option(CellEditor.Selection.t),
+          ~cull: bool,
+          ~status: bool,
+          CellEditor.Model.t
+        ) =>
+        Virtual_dom.Vdom.Node.t,
+      t,
+      CellEditor.Model.t
+    ) =>
+    list(Virtual_dom.Vdom.Node.t);
+};
