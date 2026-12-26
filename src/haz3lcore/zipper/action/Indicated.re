@@ -291,7 +291,10 @@ let entry_value =
  * Falls back to ci_of when no suitable left neighbor exists. */
 let ci_for_completion =
     (z: ZipperBase.t, info_map: PageStatics.t)
-    : option(Language.Statics.Info.t) =>
+    : option(Language.Statics.Info.t) => {
+  /* A witness supplied while waiting is not part of the term. In
+     particular it must not change the fallback indication at "=". */
+  let z = Zipper.clear_unparsed_buffer(z);
   switch (Siblings.neighbor(Left, z.relatives.siblings)) {
   | Some(p) when !Piece.is_secondary(p) && !Piece.is_grout(p) =>
     switch (PageStatics.lookup(Piece.id(p), info_map)) {
@@ -302,3 +305,4 @@ let ci_for_completion =
     }
   | _ => ci_of(z, info_map)
   };
+};

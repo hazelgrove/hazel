@@ -250,6 +250,7 @@ let item_programs = (~root): array(string) => {
     outer("  let a = 1;\n\n  #a\nb#\n  let b = 2;", "M.a"),
     "case x\n| 1 => 2\n| y => ",
     "module M = {\n  let x = 1;\n  let y = (2",
+    "let m = (length=1, x=2)" ++ sep ++ "\nm.le",
   |];
 };
 
