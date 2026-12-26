@@ -55,7 +55,7 @@ let nested = (~depth, level): Exp.t => {
      let takes in all that follows it, as the `, 1` of `(inner, 1)`, which would
      be lost with it: only one with no more than its `1` is replaced. */
   let inner = "let inner = 1 in 1";
-  /* Level 1 names its functions f1 and g1. A reference to the outermost
+  /* Level 1 names what it binds f1, g1 or y1. A reference to the outermost
      function f0 must stay f0, even when it is inside another definition. */
   let template = AtOnce.exp(level(1, inner));
   let put = (i, held) => {
@@ -63,6 +63,7 @@ let nested = (~depth, level): Exp.t => {
       switch (name) {
       | "f1" => "f" ++ Int.to_string(i)
       | "g1" => "g" ++ Int.to_string(i)
+      | "y1" => "y" ++ Int.to_string(i)
       | _ => name
       };
     let places = ref(0);
