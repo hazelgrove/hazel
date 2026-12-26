@@ -2,15 +2,18 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 
-/* Build a zipper with caret at the indicated position (¦),
- * compute statics, and return TyDi's suggestion buffer. */
-let typed_with_ci = (code: string): (Zipper.t, option(Info.t)) => {
-  let actions = Test_Editing.mk(code);
-  let z = Test_Editing.perform(Zipper.init(), actions);
+let ci_at_caret = (z: Zipper.t): option(Info.t) => {
   let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  (z, Indicated.ci_for_completion(z, info_map));
+  Indicated.ci_for_completion(z, info_map);
+};
+
+/* Build a zipper with caret at the indicated position (¦),
+ * compute statics, and return TyDi's suggestion buffer. */
+let typed_with_ci = (code: string): (Zipper.t, option(Info.t)) => {
+  let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(code));
+  (z, ci_at_caret(z));
 };
 
 let tydi_suggest = (code: string): option(string) => {
@@ -41,14 +44,16 @@ let tydi_test = (~name, ~code, ~expect) =>
 
 /* What xyz means by T is Bool, though T is redefined before the caret. */
 let shadowed_alias_tests = {
+  /* Typed in, each of these would take most of a second. */
+  let ci_when_loaded = code => ci_at_caret(Test_Editing.parse_zipper(code));
   let test = (name, ~of_t, ~then_="let z : Int = xy¦", expect) =>
     test_case(
       name,
       `Quick,
       () => {
         let (xyz, xyw) = of_t;
-        let (_, ci) =
-          typed_with_ci(
+        let ci =
+          ci_when_loaded(
             "let v = 1 in type T = Bool in "
             ++ xyz
             ++ " in type T = Int in "
@@ -111,8 +116,8 @@ let shadowed_alias_tests = {
       `Quick,
       () => {
         let offered = f => {
-          let (_, ci) =
-            typed_with_ci(
+          let ci =
+            ci_when_loaded(
               "type T = Bool in let f = fun (b : T) -> b in type T = Int in let g = fun (b : T) -> b in "
               ++ f
               ++ "(xy¦)",

@@ -2567,18 +2567,22 @@ let qcheck_remembering_equality_agrees = {
     count^ > 0 ? Some(visit(Some(n mod count^))) : None;
   };
   QuickAndSlow.law(
-    ~quick=250,
+    ~quick=200,
     ~count=2000,
     "Remembering comparisons does not change an answer",
     /* Small, so that there can be many: the rarer sorts of term need that, and
        the time grows with the square of the size. */
     QCheck.(
-      pair(
+      triple(
         QCheck_Util.arb_exp_full(~size=8, ~fuel=2, ~loose_rules=true, ()),
+        /* So few of the expressions have a type that some of its forms would
+           hardly be drawn. */
+        QCheck_Util.arb_typ_full(~size=8, ~fuel=2, ()),
         nat_small,
       )
     ),
-    ((e, n)) => {
+    ((e, t, n)) => {
+      let e = Exp.fresh(Asc(e, t));
       let versions =
         [Exp.map_term(e)]
         @ List.filter_map(
@@ -3006,34 +3010,28 @@ let test_pattern_annotation_edit = () => {
   );
 };
 
-/* A sum type is shown with its entries in the order in which they are written,
- * and with those that repeat a constructor. */
-let test_sum_annotation_edit = () => {
-  let edit_sum = (exp, change: Typ.t => Typ.t) =>
+/* A sum type is shown with its entries in the order in which they are written, */
+let test_reversed_sum_edit = () => {
+  let exp = parse_exp("let x : A + B = ? in x");
+  let reversed =
     Exp.map_term(
       ~f_typ=
         (continue, t: Typ.t) =>
           switch (t.term) {
-          | Sum(_) => change(t)
+          | Sum(entries) => {
+              ...t,
+              term: Sum(List.rev(entries)),
+            }
           /* There is only the one sum. */
           | _ => continue(t)
           },
       exp,
     );
-  let exp = parse_exp("let x : A + B = ? in x");
-  check_shown_edit(
-    exp,
-    edit_sum(exp, t =>
-      switch (t.term) {
-      | Sum(entries) => {
-          ...t,
-          term: Sum(List.rev(entries)),
-        }
-      /* edit_sum gives only a sum. */
-      | _ => t
-      }
-    ),
-  );
+  check_shown_edit(exp, reversed);
+};
+
+/* and with those that repeat a constructor. */
+let test_repeated_constructor_edit = () => {
   let exp = parse_exp("let x : A + A(Int) = ? in x");
   check_shown_edit(exp, replace_annotation(~from="Int", ~to_="String", exp));
 };
@@ -3068,16 +3066,18 @@ let test_provenance_tells_patterns_apart = () => {
     "(x, _) : (Int, Int)",
     "(x : Int, _)",
   ];
-  List.iteri(patterns, ~f=(i, p) =>
-    List.iteri(patterns, ~f=(j, q) =>
+  /* Parsed once each, not once for each pair */
+  let patterns = List.map(patterns, ~f=pat => (pat, provenance(pat)));
+  List.iteri(patterns, ~f=(i, (p, provenance_p)) =>
+    List.iteri(patterns, ~f=(j, (q, provenance_q)) =>
       check(
         bool,
         p ++ " and " ++ q,
         i == j,
         IncrEval.equal_reuse_map(
           ~same_typ=Equality.syntactic_with_annotations.typ,
-          provenance(p),
-          provenance(q),
+          provenance_p,
+          provenance_q,
         ),
       )
     )
@@ -3308,7 +3308,10 @@ let nan_edit_test =
           Exp.tuple([
             Exp.bool(eq),
             Exp.bool(true),
-            Exp.list_lit([Exp.float(head), Exp.float(Float.nan)]),
+            Exp.list_lit(
+              ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+              [Exp.float(head), Exp.float(Float.nan)],
+            ),
           ])
         );
       let (r1, _, incr1) = eval_incr(exp1);
@@ -4429,9 +4432,14 @@ let tests = (
       test_append_keeps_the_order_of_samples,
     ),
     test_case(
-      "Editing the entries of a sum type re-evaluates what shows it",
+      "Reversing the entries of a sum type re-evaluates what shows it",
       `Quick,
-      test_sum_annotation_edit,
+      test_reversed_sum_edit,
+    ),
+    test_case(
+      "Editing a repeated constructor re-evaluates what shows it",
+      `Quick,
+      test_repeated_constructor_edit,
     ),
     test_case(
       "Populates entries on fresh run",

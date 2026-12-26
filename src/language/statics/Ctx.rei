@@ -155,8 +155,6 @@ let get_var_entries: t => list(var_entry);
 let binding_of: (t, Var.t) => Binding.t;
 let is_base_typ: TyVar.t => bool;
 
-/* Remove as many oldest entries as prefix_ctx contains; no prefix check. */
-let subtract_prefix: (t, t) => option(t);
 /* ctx_after must extend ctx_before. */
 let added_bindings: (t, t) => t;
 let filter_shadowed: t => t;

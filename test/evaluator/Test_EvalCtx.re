@@ -91,22 +91,22 @@ let binary_frame_tests = [
       check_compose(
         "Cons1",
         in_frame(m => Cons1(m, a(), Typ.unknown(Internal))),
-        Exp.cons(hole_fill(), a()),
+        Exp.cons(~ty=Typ.unknown(Internal), hole_fill(), a()),
       );
       check_compose(
         "Cons2",
         in_frame(m => Cons2(a(), m, Typ.unknown(Internal))),
-        Exp.cons(a(), hole_fill()),
+        Exp.cons(~ty=Typ.unknown(Internal), a(), hole_fill()),
       );
       check_compose(
         "ListConcat1",
         in_frame(m => ListConcat1(m, a(), Typ.unknown(Internal))),
-        Exp.list_concat(hole_fill(), a()),
+        Exp.list_concat(~ty=Typ.unknown(Internal), hole_fill(), a()),
       );
       check_compose(
         "ListConcat2",
         in_frame(m => ListConcat2(a(), m, Typ.unknown(Internal))),
-        Exp.list_concat(a(), hole_fill()),
+        Exp.list_concat(~ty=Typ.unknown(Internal), a(), hole_fill()),
       );
       check_compose(
         "TupleExtension1",
@@ -273,7 +273,7 @@ let zipper_frame_tests = [
       in_frame(m =>
         ListLit(m, ([b(), a()], [c()]), Typ.unknown(Internal))
       ),
-      Exp.list_lit([a(), b(), hole_fill(), c()]),
+      Exp.list_lit(~ty=Typ.unknown(Internal), [a(), b(), hole_fill(), c()]),
     )
   ),
   test_case(
@@ -283,12 +283,12 @@ let zipper_frame_tests = [
       check_compose(
         "first",
         in_frame(m => ListLit(m, ([], [a(), b()]), Typ.unknown(Internal))),
-        Exp.list_lit([hole_fill(), a(), b()]),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [hole_fill(), a(), b()]),
       );
       check_compose(
         "last",
         in_frame(m => ListLit(m, ([b(), a()], []), Typ.unknown(Internal))),
-        Exp.list_lit([a(), b(), hole_fill()]),
+        Exp.list_lit(~ty=Typ.unknown(Internal), [a(), b(), hole_fill()]),
       );
     },
   ),
@@ -349,7 +349,11 @@ let structure_tests = [
       check_compose(
         "Cons1(BinOp2)",
         ctx,
-        Exp.cons(Exp.bin_op(plus, a(), hole_fill()), b()),
+        Exp.cons(
+          ~ty=Typ.unknown(Internal),
+          Exp.bin_op(plus, a(), hole_fill()),
+          b(),
+        ),
       );
     },
   ),

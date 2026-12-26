@@ -74,10 +74,7 @@ let split_error = (error: string): (string, string) =>
 
 /* Many times faster than typing the program into an editor, which only a form
    that is not in the language needs. */
-let read = (program: string): Exp.t =>
-  MenhirParser.Interface.parse_program(program)
-  |> MenhirParser.Conversion.Exp.of_menhir_ast
-  |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh());
+let read = Test_Statics_ParameterizedTypes.parse_menhir_exp;
 
 let outcome_of = (~around_a_hole: bool, exp: Exp.t): outcome => {
   let errors =
@@ -1424,6 +1421,12 @@ let at_signatures = [
       ),
       (
         None,
+        "a member bound again, at last with the wrong type",
+        "{ let x = 1; let x = true }",
+        Errors(["true: Expecting type Int but got inconsistent type Bool"]),
+      ),
+      (
+        None,
         "a missing member",
         "{ let z = 1 }",
         Errors([
@@ -2028,16 +2031,23 @@ let module_for_a_value =
 /* A signature and a module for it, drawn member by member: the module's is the
    right one or has a fault. */
 type member =
-  | Value(string, ty, fault)
+  | Value(line, ty, fault)
   | Type(string, ty, fault)
-  /* After `let` or `module`. */
-  | Module(string, string, list(member), fault)
+  | Module(line, list(member), fault)
+/* `let x` or `module X`, in the signature with its type or without. */
+and line = {
+  keyword: string,
+  name: string,
+  typed: bool,
+}
 and ty =
   | Int
   | Bool
   | List(ty)
   /* A type declared above, or one of a module above: `x0.T`. */
   | Named(string)
+  /* `a -> a`, for every `a`. */
+  | Implicit
 and fault =
   | Right
   | Missing
@@ -2051,9 +2061,12 @@ let rec ty_text =
   | Int => "Int"
   | Bool => "Bool"
   | List(ty) => "[" ++ ty_text(ty) ++ "]"
-  | Named(name) => name;
+  | Named(name) => name
+  | Implicit => "a -> a";
 
-let rec signature_text = (members: list(member)): string =>
+let rec signature_text = (members: list(member)): string => {
+  let line = ({ keyword, name, typed }, ty) =>
+    Some(keyword ++ " " ++ name ++ (typed ? " : " ++ ty : ""));
   "{ "
   ++ String.concat(
        ~sep="; ",
@@ -2062,15 +2075,15 @@ let rec signature_text = (members: list(member)): string =>
          ~f=
            fun
            | Value(_, _, Too_many)
-           | Module(_, _, _, Too_many) => None
-           | Value(x, ty, _) => Some("let " ++ x ++ " : " ++ ty_text(ty))
+           | Module(_, _, Too_many) => None
+           | Value(l, ty, _) => line(l, ty_text(ty))
            | Type(name, ty, _) =>
              Some("type " ++ name ++ " = " ++ ty_text(ty))
-           | Module(keyword, x, members, _) =>
-             Some(keyword ++ " " ++ x ++ " : " ++ signature_text(members)),
+           | Module(l, members, _) => line(l, signature_text(members)),
        ),
      )
   ++ " }";
+};
 
 /* What a type of a signature is where [types] are those declared above it. */
 let rec meant = (types, ty) =>
@@ -2079,6 +2092,7 @@ let rec meant = (types, ty) =>
   | Bool => Bool
   | List(ty) => List(meant(types, ty))
   | Named(name) => List.Assoc.find_exn(types, name, ~equal=String.equal)
+  | Implicit => Implicit
   };
 
 /* The types that a member declares for those after it: its own, or, if it is a
@@ -2087,7 +2101,7 @@ let rec declares = (types, member) =>
   switch (member) {
   | Value(_) => []
   | Type(name, ty, _) => [(name, meant(types, ty))]
-  | Module(_, x, members, _) =>
+  | Module({ name: x, _ }, members, _) =>
     List.fold(
       members,
       ~init=([], types),
@@ -2132,7 +2146,10 @@ let rec module_text = (~order=[], types, members: list(member)): string => {
     | List(ty) => "[" ++ value(types, ty) ++ "]"
     | Named(name) =>
       value(types, List.Assoc.find_exn(types, name, ~equal=String.equal))
+    | Implicit => "fun y -> y"
     };
+  let item = ({ keyword, name, _ }, def) =>
+    Some(keyword ++ " " ++ name ++ " = " ++ def);
   let (_, items) =
     List.fold_map(
       members,
@@ -2141,23 +2158,17 @@ let rec module_text = (~order=[], types, members: list(member)): string => {
         let item =
           switch (member) {
           | Value(_, _, Missing)
-          | Module(_, _, _, Missing)
+          | Module(_, _, Missing)
           | Type(_, _, Missing) => None
-          | Value(x, _, Wrong_kind)
-          | Module(_, x, _, Wrong_kind) => Some("type " ++ x ++ " = Int")
-          | Value(x, _, Too_many) => Some("let " ++ x ++ " = 1")
-          | Value(x, ty, Right) =>
-            Some("let " ++ x ++ " = " ++ value(types, ty))
-          | Value(x, _, Wrong_type)
-          | Module(_, x, _, Wrong_type) => Some("let " ++ x ++ " = \"\"")
-          | Module(keyword, x, members, Right | Too_many) =>
-            Some(
-              keyword
-              ++ " "
-              ++ x
-              ++ " = "
-              ++ module_text(~order, types, members),
-            )
+          | Value({ name, _ }, _, Wrong_kind)
+          | Module({ name, _ }, _, Wrong_kind) =>
+            Some("type " ++ name ++ " = Int")
+          | Value(l, _, Too_many) => item(l, "1")
+          | Value(l, ty, Right) => item(l, value(types, ty))
+          | Value(l, _, Wrong_type)
+          | Module(l, _, Wrong_type) => item(l, "\"\"")
+          | Module(l, members, Right | Too_many) =>
+            item(l, module_text(~order, types, members))
           | Type(name, ty, Right | Too_many) =>
             Some("type " ++ name ++ " = " ++ ty_text(ty))
           | Type(name, _, Wrong_type) => Some("type " ++ name ++ " = String")
@@ -2175,7 +2186,7 @@ let type_names = (member: member): list(string) =>
   switch (member) {
   | Value(_) => []
   | Type(name, _, _) => [name]
-  | Module(_, x, members, _) =>
+  | Module({ name: x, _ }, members, _) =>
     List.filter_map(
       members,
       ~f=
@@ -2208,17 +2219,34 @@ let gen_members: QCheck.Gen.t(list(member)) = {
             bool,
           ),
     ]);
+  /* A module's name may be capitalized or not. */
+  let line = (~depth, i) => {
+    let+ (keyword, case) =
+      oneof_list([("let", Fn.id), ("module", Fn.id), ("module", String.uppercase)])
+    and+ typed = oneof_weighted([(4, return(true)), (1, return(false))]);
+    {
+      keyword,
+      name: case(depth == 0 ? "y" : "x") ++ Int.to_string(i),
+      typed,
+    };
+  };
   /* A type may be declared again: the names below then mean the last. The names
      of a module's members are not those around it, which its types may use. */
   let rec members = (~depth, ~types, ~i, n) =>
     n == 0
       ? return([])
       : {
-        let x = (depth == 0 ? "y" : "x") ++ Int.to_string(i);
+        let* line = line(~depth, i);
         let* fault = fault;
         let* member =
           oneof_weighted([
-            (3, map(ty => Value(x, ty, fault), ty(types))),
+            (
+              3,
+              map(
+                ty => Value(line, ty, fault),
+                oneof_weighted([(4, ty(types)), (1, return(Implicit))]),
+              ),
+            ),
             (
               2,
               map2(
@@ -2241,9 +2269,8 @@ let gen_members: QCheck.Gen.t(list(member)) = {
             ),
             (
               depth == 0 ? 0 : 2,
-              map2(
-                (keyword, members) => Module(keyword, x, members, fault),
-                oneof_list(["let", "module"]),
+              map(
+                members => Module(line, members, fault),
                 int_range(1, 3) >>= members(~depth=depth - 1, ~types, ~i=0),
               ),
             ),
@@ -2280,7 +2307,7 @@ let rec declares_types_once = (members: list(member)): bool =>
     members,
     ~f=
       fun
-      | Module(_, _, members, _) => declares_types_once(members)
+      | Module(_, members, _) => declares_types_once(members)
       | Value(_)
       | Type(_) => true,
   )
@@ -2306,7 +2333,7 @@ let is_right = (members: list(member)): bool => {
         fun
         | Value(_, _, fault)
         | Type(_, _, fault) => Poly.equal(fault, Right)
-        | Module(_, _, members, fault) =>
+        | Module(_, members, fault) =>
           Poly.equal(fault, Right) && has_no_fault(members),
     );
   has_no_fault(members) && declares_types_once(members);
@@ -2321,14 +2348,14 @@ let gen_use = (members: list(member)): QCheck.Gen.t(string => string) => {
       members,
       ~f=
         fun
-        | Value(x, _, _) => [x]
+        | Value({ name, _ }, _, _) => [name]
         | Type(_) => []
-        | Module(_, x, members, _) =>
+        | Module({ name: x, _ }, members, _) =>
           List.filter_map(
             members,
             ~f=
               fun
-              | Value(y, _, _) => Some(x ++ "." ++ y)
+              | Value({ name, _ }, _, _) => Some(x ++ "." ++ name)
               | Type(_)
               | Module(_) => None,
           ),
@@ -2384,22 +2411,24 @@ let rec names_no_type_in_itself = (members: list(member)): bool =>
       let rec free = (
         fun
         | Int
-        | Bool => true
+        | Bool
+        | Implicit => true
         | List(ty) => free(ty)
         | Named(other) => !String.equal(name, other)
       );
       free(ty);
-    | Module(_, _, members, _) => names_no_type_in_itself(members)
+    | Module(_, members, _) => names_no_type_in_itself(members)
     | Value(_) => true
     }
   );
 
 /* By its name, by a name for that, by its path from a module, and as the
    signature of a member. The right module has no error. */
-let named_signature = (~name, ~count) =>
-  QCheck.Test.make(
-    ~name,
-    ~count,
+let named_signature =
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=1000,
+    "A module checked at a signature and at a name for it is the same",
     QCheck.make(
       QCheck.Gen.(
         let* members = gen_members;
@@ -2483,8 +2512,7 @@ let rec without_faults = (members: list(member)): list(member) =>
       fun
       | Value(x, ty, _) => Value(x, ty, Right)
       | Type(name, ty, _) => Type(name, ty, Right)
-      | Module(keyword, x, members, _) =>
-        Module(keyword, x, without_faults(members), Right),
+      | Module(l, members, _) => Module(l, without_faults(members), Right),
   );
 
 /* A right module, and a value of it at a type of it: as often as not its own. */
@@ -2508,7 +2536,7 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
   and+ second = oneof_list(["module C", "let c"]);
   let members = [
     Type("S", List(Int), Right),
-    Value("s", Named("S"), Right),
+    Value({ keyword: "let", name: "s", typed: true }, Named("S"), Right),
     ...members,
   ];
   let nth = (xs, i) => List.nth_exn(xs, i mod List.length(xs));
@@ -2517,7 +2545,7 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
       members,
       ~f=
         fun
-        | Value(x, _, _) => Some(x)
+        | Value({ name, _ }, _, _) => Some(name)
         | Type(_)
         | Module(_) => None,
     );
@@ -2566,10 +2594,11 @@ let by_names =
 
 /* `module B = A` and `let b = A` make no new module, nor does a third name: a
    value by one name is of a type by another as it is by one name for both. */
-let second_names = (~name, ~count) =>
-  QCheck.Test.make(
-    ~name,
-    ~count,
+let second_names =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=1000,
+    "A module by a second name is the same module",
     QCheck.make(gen_second_names, ~print=by_names(~at=0, ~value=0)),
     drawn => {
       QCheck.assume(names_no_type_in_itself(drawn.members));
@@ -2595,12 +2624,88 @@ let second_names = (~name, ~count) =>
     },
   );
 
+/* A name that a `let` can bind is said of a module as of a value. */
+let module_lines =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=1000,
+    "A `module` line is read as the `let` line of its name and type",
+    QCheck.make(
+      QCheck.Gen.(pair(pair(gen_members, gen_order), oneof_list(ways))),
+      ~print=(((members, order), (_, program))) =>
+      program(signature_text(members), "", module_text(~order, [], members))
+    ),
+    (((members, order), (_, program))) => {
+      let rec as_let = (members: list(member)): list(member) =>
+        List.map(
+          members,
+          ~f=
+            fun
+            | Value(l, ty, fault) => Value(let_line(l), let_ty(ty), fault)
+            | Module(l, members, fault) =>
+              Module(let_line(l), as_let(members), fault)
+            | Type(name, ty, fault) => Type(name, let_ty(ty), fault),
+        )
+      and let_line = l => {
+        ...l,
+        keyword: "let",
+        name: String.lowercase(l.name),
+      }
+      /* A path starts at the name of a module. */
+      and let_ty = ty =>
+        switch (ty) {
+        | List(ty) => List(let_ty(ty))
+        | Named(path) => Named(in_lower_case(path))
+        | Int
+        | Bool
+        | Implicit => ty
+        }
+      and in_lower_case = text =>
+        text
+        |> String.substr_replace_all(~pattern="X", ~with_="x")
+        |> String.substr_replace_all(~pattern="Y", ~with_="y");
+      let read = members =>
+        value_and_errors(
+          program(
+            signature_text(members),
+            "",
+            module_text(~order, [], members),
+          ),
+        );
+      /* Values and terms show the names. */
+      let as_let_shows = text =>
+        text
+        |> String.substr_replace_all(~pattern="module ", ~with_="let ")
+        |> in_lower_case;
+      let expected = read(as_let(members));
+      let found =
+        read(members)
+        |> List.map(~f=as_let_shows)
+        |> (
+          fun
+          | [] => []
+          | [value, ...errors] => [
+              value,
+              ...List.sort(errors, ~compare=String.compare),
+            ]
+        );
+      List.equal(String.equal, expected, found)
+      || QCheck.Test.fail_report(
+           String.concat(
+             ~sep="\n",
+             ["with let:"] @ expected @ ["with module:"] @ found,
+           ),
+         );
+    },
+  );
+
 /* Whether a signature leaves the type unknown: it is one of a member that only
    the module has. [scope]: the members before it, the nearest first. */
 let rec is_unknown = (scope: list(member), ty: ty): bool =>
   switch (ty) {
   | Int
   | Bool
+  | Implicit
   | List(_) => false
   | Named(path) => is_unknown_at(scope, String.split(path, ~on='.'))
   }
@@ -2612,10 +2717,16 @@ and is_unknown_at = (scope, path) =>
     true
   | ([Type(name, ty, _), ...before], [t]) when String.equal(name, t) =>
     is_unknown(before, ty)
-  | ([Module(_, name, _, Too_many), ..._], [m, _, ..._])
+  | (
+      [
+        Module({ name, _ }, _, Too_many) | Module({ name, typed: false, _ }, _, _),
+        ..._,
+      ],
+      [m, _, ..._],
+    )
       when String.equal(name, m) =>
     true
-  | ([Module(_, name, members, _), ...before], [m, ...[_, ..._] as rest])
+  | ([Module({ name, _ }, members, _), ...before], [m, ...[_, ..._] as rest])
       when String.equal(name, m) =>
     is_unknown_at(List.rev(members) @ before, rest)
   | ([Value(_) | Type(_) | Module(_), ...before], _) =>
@@ -2625,7 +2736,8 @@ and is_unknown_at = (scope, path) =>
 let rec mentions = (names: list(string), ty: ty): bool =>
   switch (ty) {
   | Int
-  | Bool => false
+  | Bool
+  | Implicit => false
   | List(ty) => mentions(names, ty)
   | Named(name) => List.mem(names, name, ~equal=String.equal)
   };
@@ -2644,7 +2756,7 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
   let is_missing =
     fun
     | Value(_, _, Missing | Wrong_kind)
-    | Module(_, _, _, Missing | Wrong_kind)
+    | Module(_, _, Missing | Wrong_kind)
     | Type(_, _, Missing) => true
     | Value(_)
     | Module(_)
@@ -2664,10 +2776,13 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
             /* One that the signature does not list is left out, as is one of a
                wrong kind, a type of its name. */
             | Value(_, _, Too_many | Wrong_kind)
-            | Module(_, _, _, Too_many | Wrong_kind) => (
+            | Module(_, _, Too_many | Wrong_kind) => (
                 redefined,
                 certain([]),
               )
+            /* Nothing is asked of its type. */
+            | Value({ typed: false, _ }, _, _)
+            | Module({ typed: false, _ }, _, _) => (redefined, certain([]))
             | Value(_, ty, Wrong_type) when is_unknown(scope, ty) => (
                 redefined,
                 certain([]),
@@ -2680,11 +2795,11 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
                 },
               )
             | Value(_, _, Wrong_type)
-            | Module(_, _, _, Wrong_type) => (
+            | Module(_, _, Wrong_type) => (
                 redefined,
                 certain(["\"\": ExpectationMismatch"]),
               )
-            | Module(_, _, members, Right) => (
+            | Module(_, members, Right) => (
                 redefined,
                 of_members(~around=scope, ~redefined, members),
               )
@@ -2758,10 +2873,11 @@ let errors_by_term = (program: string): list(string) => {
   );
 };
 
-let faults_are_errors = (~name, ~count) =>
-  QCheck.Test.make(
-    ~name,
-    ~count,
+let faults_are_errors =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=1000,
+    "Each fault of a module is one error, at the member, in any order",
     QCheck.make(
       QCheck.Gen.(pair(pair(gen_members, gen_order), oneof_list(ways))),
       ~print=(((members, order), (_, program))) =>
@@ -2808,10 +2924,11 @@ let faults_are_errors = (~name, ~count) =>
 
 /* A function that calls itself is analyzed more than once, at first for its type
    alone (only_type in Statics). */
-let in_a_recursive_function = (~name, ~count) =>
-  QCheck.Test.make(
-    ~name,
-    ~count,
+let in_a_recursive_function =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=1000,
+    "A module in a recursive function has the type and errors it has alone",
     QCheck.make(
       QCheck.Gen.(pair(pair(gen_members, gen_order), oneof_list(ways))),
       ~print=(((members, order), (_, program))) =>
@@ -2960,39 +3077,6 @@ let nested_definitions =
     work_at_levels(name, ~innermost="{ let x = 1 }", level)
   );
 
-/* Few programs in the quick run, and many in the slow one. */
-let laws =
-  List.concat_map(
-    [
-      (
-        "A module checked at a signature and at a name for it is the same",
-        8,
-        named_signature,
-      ),
-      (
-        "Each fault of a module is one error, at the member, in any order",
-        20,
-        faults_are_errors,
-      ),
-      ("A module by a second name is the same module", 5, second_names),
-      (
-        "A module in a recursive function has the type and errors it has alone",
-        15,
-        in_a_recursive_function,
-      ),
-    ],
-    ~f=((name, quick, law)) =>
-    [
-      QCheck_alcotest.to_alcotest(
-        ~speed_level=`Quick,
-        law(~name, ~count=quick),
-      ),
-      QCheck_alcotest.to_alcotest(
-        ~speed_level=`Slow,
-        law(~name=name ++ ", more", ~count=1000),
-      ),
-    ]
-  );
 
 let tests = (
   "Statics.ModuleDesign",
@@ -3022,5 +3106,9 @@ let tests = (
     ),
   ]
   @ nested_definitions
-  @ laws,
+  @ named_signature
+  @ second_names
+  @ module_lines
+  @ faults_are_errors
+  @ in_a_recursive_function,
 );

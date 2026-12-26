@@ -89,10 +89,11 @@ let builtins =
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
+                    (Pat.list_lit([]), list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
                       cons(
+                        ~ty=unknown(Internal),
                         ap(Forward, var("f"), var("x")),
                         ap(
                           Forward,
@@ -133,12 +134,13 @@ let builtins =
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
+                    (Pat.list_lit([]), list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
                       if_(
                         ap(Forward, var("f"), var("x")),
                         cons(
+                          ~ty=unknown(Internal),
                           var("x"),
                           ap(
                             Forward,
@@ -242,13 +244,14 @@ let builtins =
                     fn(
                       Pat.tuple([Pat.var("acc"), Pat.var("x")]),
                       Exp.list_concat(
+                        ~ty=unknown(Internal),
                         var("acc"),
                         ap(Forward, var("f"), var("x")),
                       ),
                       None,
                       None,
                     ),
-                    list_lit([]),
+                    list_lit(~ty=unknown(Internal), []),
                   ]),
                 ),
                 None,
@@ -339,7 +342,10 @@ let builtins =
                   [
                     (
                       Pat.list_lit([]),
-                      tuple([list_lit([]), list_lit([])]),
+                      tuple([
+                        list_lit(~ty=unknown(Internal), []),
+                        list_lit(~ty=unknown(Internal), []),
+                      ]),
                     ),
                     (
                       Pat.cons(
@@ -350,8 +356,8 @@ let builtins =
                         Pat.tuple([Pat.var("as"), Pat.var("bs")]),
                         ap(Forward, var("unzip"), var("xs")),
                         tuple([
-                          cons(var("a"), var("as")),
-                          cons(var("b"), var("bs")),
+                          cons(~ty=unknown(Internal), var("a"), var("as")),
+                          cons(~ty=unknown(Internal), var("b"), var("bs")),
                         ]),
                       ),
                     ),
@@ -384,12 +390,13 @@ let builtins =
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
+                    (Pat.list_lit([]), list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
                       list_concat(
+                        ~ty=unknown(Internal),
                         ap(Forward, var("reverse"), var("xs")),
-                        list_lit([var("x")]),
+                        list_lit(~ty=unknown(Internal), [var("x")]),
                       ),
                     ),
                   ],
@@ -421,14 +428,18 @@ let builtins =
                 Pat.tuple([Pat.var("xs"), Pat.var("n")]),
                 if_(
                   bin_op(Int(LessThanOrEqual), var("n"), int(0)),
-                  list_lit([]),
+                  list_lit(~ty=unknown(Internal), []),
                   match(
                     var("xs"),
                     [
-                      (Pat.list_lit([]), list_lit([])),
+                      (
+                        Pat.list_lit([]),
+                        list_lit(~ty=unknown(Internal), []),
+                      ),
                       (
                         Pat.cons(Pat.var("x"), Pat.var("xs")),
                         cons(
+                          ~ty=unknown(Internal),
                           var("x"),
                           ap(
                             Forward,
@@ -473,7 +484,10 @@ let builtins =
                   match(
                     var("xs"),
                     [
-                      (Pat.list_lit([]), list_lit([])),
+                      (
+                        Pat.list_lit([]),
+                        list_lit(~ty=unknown(Internal), []),
+                      ),
                       (
                         Pat.cons(Pat.var("x"), Pat.var("xs")),
                         ap(
@@ -712,13 +726,18 @@ let builtins =
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
-                    (Pat.list_lit([Pat.var("x")]), list_lit([var("x")])),
+                    (Pat.list_lit([]), list_lit(~ty=unknown(Internal), [])),
+                    (
+                      Pat.list_lit([Pat.var("x")]),
+                      list_lit(~ty=unknown(Internal), [var("x")]),
+                    ),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
                       cons(
+                        ~ty=unknown(Internal),
                         var("x"),
                         cons(
+                          ~ty=unknown(Internal),
                           var("sep"),
                           ap(
                             Forward,
@@ -754,7 +773,7 @@ let builtins =
               "cons",
               fn(
                 Pat.tuple([Pat.var("x"), Pat.var("xs")]),
-                cons(var("x"), var("xs")),
+                cons(~ty=unknown(Internal), var("x"), var("xs")),
                 None,
                 Some("cons+"),
               ),
@@ -967,7 +986,7 @@ let builtins =
               "append",
               fn(
                 Pat.tuple([Pat.var("xs"), Pat.var("ys")]),
-                list_concat(var("xs"), var("ys")),
+                list_concat(~ty=unknown(Internal), var("xs"), var("ys")),
                 None,
                 Some("append+"),
               ),
@@ -994,10 +1013,11 @@ let builtins =
                 match(
                   var("xss"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
+                    (Pat.list_lit([]), list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.cons(Pat.var("xs"), Pat.var("xss")),
                       list_concat(
+                        ~ty=unknown(Internal),
                         var("xs"),
                         ap(Forward, var("concat"), var("xss")),
                       ),
@@ -1047,10 +1067,14 @@ let builtins =
                       match(
                         var("xs"),
                         [
-                          (Pat.list_lit([]), list_lit([])),
+                          (
+                            Pat.list_lit([]),
+                            list_lit(~ty=unknown(Internal), []),
+                          ),
                           (
                             Pat.cons(Pat.var("x"), Pat.var("xs")),
                             cons(
+                              ~ty=unknown(Internal),
                               ap(
                                 Forward,
                                 var("f"),
@@ -1117,7 +1141,10 @@ let builtins =
                       match(
                         var("xs"),
                         [
-                          (Pat.list_lit([]), list_lit([])),
+                          (
+                            Pat.list_lit([]),
+                            list_lit(~ty=unknown(Internal), []),
+                          ),
                           (
                             Pat.cons(Pat.var("x"), Pat.var("xs")),
                             if_(
@@ -1127,6 +1154,7 @@ let builtins =
                                 tuple([var("i"), var("x")]),
                               ),
                               cons(
+                                ~ty=unknown(Internal),
                                 var("x"),
                                 ap(
                                   Forward,
@@ -1232,7 +1260,10 @@ let builtins =
                   [
                     (
                       Pat.list_lit([]),
-                      tuple([list_lit([]), list_lit([])]),
+                      tuple([
+                        list_lit(~ty=unknown(Internal), []),
+                        list_lit(~ty=unknown(Internal), []),
+                      ]),
                     ),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
@@ -1246,12 +1277,20 @@ let builtins =
                         if_(
                           ap(Forward, var("pred"), var("x")),
                           tuple([
-                            cons(var("x"), var("trues")),
+                            cons(
+                              ~ty=unknown(Internal),
+                              var("x"),
+                              var("trues"),
+                            ),
                             var("falses"),
                           ]),
                           tuple([
                             var("trues"),
-                            cons(var("x"), var("falses")),
+                            cons(
+                              ~ty=unknown(Internal),
+                              var("x"),
+                              var("falses"),
+                            ),
                           ]),
                         ),
                       ),
@@ -1294,7 +1333,10 @@ let builtins =
                       ap(
                         Forward,
                         var("rev_append"),
-                        tuple([var("xs"), cons(var("x"), var("ys"))]),
+                        tuple([
+                          var("xs"),
+                          cons(~ty=unknown(Internal), var("x"), var("ys")),
+                        ]),
                       ),
                     ),
                   ],
@@ -1490,11 +1532,11 @@ let builtins =
                   [
                     (
                       Pat.tuple([Pat.list_lit([]), Pat.wild()]),
-                      list_lit([]),
+                      list_lit(~ty=unknown(Internal), []),
                     ),
                     (
                       Pat.tuple([Pat.wild(), Pat.list_lit([])]),
-                      list_lit([]),
+                      list_lit(~ty=unknown(Internal), []),
                     ),
                     (
                       Pat.tuple([
@@ -1502,6 +1544,7 @@ let builtins =
                         Pat.cons(Pat.var("y"), Pat.var("ys")),
                       ]),
                       cons(
+                        ~ty=unknown(Internal),
                         ap(
                           Forward,
                           var("f"),
@@ -1714,12 +1757,13 @@ let builtins =
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
+                    (Pat.list_lit([]), list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
                       if_(
                         ap(Forward, var("pred"), var("x")),
                         cons(
+                          ~ty=unknown(Internal),
                           var("x"),
                           ap(
                             Forward,
@@ -1727,7 +1771,7 @@ let builtins =
                             tuple([var("xs"), var("pred")]),
                           ),
                         ),
-                        list_lit([]),
+                        list_lit(~ty=unknown(Internal), []),
                       ),
                     ),
                   ],
@@ -1762,7 +1806,7 @@ let builtins =
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
+                    (Pat.list_lit([]), list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
                       if_(
@@ -1772,7 +1816,7 @@ let builtins =
                           var("drop_while"),
                           tuple([var("xs"), var("pred")]),
                         ),
-                        cons(var("x"), var("xs")),
+                        cons(~ty=unknown(Internal), var("x"), var("xs")),
                       ),
                     ),
                   ],
@@ -1810,7 +1854,7 @@ let builtins =
                 match(
                   var("xs"),
                   [
-                    (Pat.list_lit([]), list_lit([])),
+                    (Pat.list_lit([]), list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
                       match(
@@ -1827,6 +1871,7 @@ let builtins =
                           (
                             Pat.ap(Option.pat_some, Pat.var("y")),
                             cons(
+                              ~ty=unknown(Internal),
                               var("y"),
                               ap(
                                 Forward,
@@ -2178,8 +2223,9 @@ let builtins =
                           var("i"),
                           var("n"),
                         ),
-                        list_lit([]),
+                        list_lit(~ty=unknown(Internal), []),
                         cons(
+                          ~ty=unknown(Internal),
                           ap(Forward, var("f"), var("i")),
                           ap(
                             Forward,
@@ -2439,7 +2485,10 @@ let builtins =
                   [
                     (
                       Pat.list_lit([]),
-                      tuple([list_lit([]), list_lit([])]),
+                      tuple([
+                        list_lit(~ty=unknown(Internal), []),
+                        list_lit(~ty=unknown(Internal), []),
+                      ]),
                     ),
                     (
                       Pat.cons(Pat.var("x"), Pat.var("xs")),
@@ -2456,7 +2505,11 @@ let builtins =
                             (
                               Pat.ap(Either.pat_left, Pat.var("y")),
                               tuple([
-                                cons(var("y"), var("lefts")),
+                                cons(
+                                  ~ty=unknown(Internal),
+                                  var("y"),
+                                  var("lefts"),
+                                ),
                                 var("rights"),
                               ]),
                             ),
@@ -2464,7 +2517,11 @@ let builtins =
                               Pat.ap(Either.pat_right, Pat.var("y")),
                               tuple([
                                 var("lefts"),
-                                cons(var("y"), var("rights")),
+                                cons(
+                                  ~ty=unknown(Internal),
+                                  var("y"),
+                                  var("rights"),
+                                ),
                               ]),
                             ),
                           ],
@@ -2594,8 +2651,16 @@ let go: ([?], [?], [?]) -> [?] =
                                         var("go"),
                                         tuple([
                                           var("xs"),
-                                          cons(var("y"), var("ys")),
-                                          cons(var("x"), var("acc")),
+                                          cons(
+                                            ~ty=unknown(Internal),
+                                            var("y"),
+                                            var("ys"),
+                                          ),
+                                          cons(
+                                            ~ty=unknown(Internal),
+                                            var("x"),
+                                            var("acc"),
+                                          ),
                                         ]),
                                       ),
                                     ),
@@ -2606,8 +2671,16 @@ let go: ([?], [?], [?]) -> [?] =
                                         var("go"),
                                         tuple([
                                           var("xs"),
-                                          cons(var("y"), var("ys")),
-                                          cons(var("x"), var("acc")),
+                                          cons(
+                                            ~ty=unknown(Internal),
+                                            var("y"),
+                                            var("ys"),
+                                          ),
+                                          cons(
+                                            ~ty=unknown(Internal),
+                                            var("x"),
+                                            var("acc"),
+                                          ),
                                         ]),
                                       ),
                                     ),
@@ -2617,9 +2690,17 @@ let go: ([?], [?], [?]) -> [?] =
                                         Forward,
                                         var("go"),
                                         tuple([
-                                          cons(var("x"), var("xs")),
+                                          cons(
+                                            ~ty=unknown(Internal),
+                                            var("x"),
+                                            var("xs"),
+                                          ),
                                           var("ys"),
-                                          cons(var("y"), var("acc")),
+                                          cons(
+                                            ~ty=unknown(Internal),
+                                            var("y"),
+                                            var("acc"),
+                                          ),
                                         ]),
                                       ),
                                     ),
@@ -2636,7 +2717,11 @@ let go: ([?], [?], [?]) -> [?] =
                       ap(
                         Forward,
                         var("go"),
-                        tuple([var("xs"), var("ys"), list_lit([])]),
+                        tuple([
+                          var("xs"),
+                          var("ys"),
+                          list_lit(~ty=unknown(Internal), []),
+                        ]),
                       ),
                     ),
                     None,
@@ -2653,11 +2738,20 @@ let go: ([?], [?], [?]) -> [?] =
                           [
                             (
                               Pat.list_lit([]),
-                              tuple([list_lit([]), list_lit([])]),
+                              tuple([
+                                list_lit(~ty=unknown(Internal), []),
+                                list_lit(~ty=unknown(Internal), []),
+                              ]),
                             ),
                             (
                               Pat.list_lit([Pat.var("x")]),
-                              tuple([list_lit([var("x")]), list_lit([])]),
+                              tuple([
+                                list_lit(
+                                  ~ty=unknown(Internal),
+                                  [var("x")],
+                                ),
+                                list_lit(~ty=unknown(Internal), []),
+                              ]),
                             ),
                             (
                               Pat.cons(
@@ -2668,8 +2762,16 @@ let go: ([?], [?], [?]) -> [?] =
                                 Pat.tuple([Pat.var("xs"), Pat.var("ys")]),
                                 ap(Forward, var("split"), var("ys")),
                                 tuple([
-                                  cons(var("x"), var("xs")),
-                                  cons(var("y"), var("ys")),
+                                  cons(
+                                    ~ty=unknown(Internal),
+                                    var("x"),
+                                    var("xs"),
+                                  ),
+                                  cons(
+                                    ~ty=unknown(Internal),
+                                    var("y"),
+                                    var("ys"),
+                                  ),
                                 ]),
                               ),
                             ),
@@ -2689,10 +2791,16 @@ let go: ([?], [?], [?]) -> [?] =
                           match(
                             var("xs"),
                             [
-                              (Pat.list_lit([]), list_lit([])),
+                              (
+                                Pat.list_lit([]),
+                                list_lit(~ty=unknown(Internal), []),
+                              ),
                               (
                                 Pat.list_lit([Pat.var("x")]),
-                                list_lit([var("x")]),
+                                list_lit(
+                                  ~ty=unknown(Internal),
+                                  [var("x")],
+                                ),
                               ),
                               (
                                 Pat.wild(),
@@ -2877,13 +2985,16 @@ let go: ([?], [?], [?]) -> [?] =
                         ap(
                           Forward,
                           var("append"),
-                          tuple([var("seen"), list_lit([var("x")])]),
+                          tuple([
+                            var("seen"),
+                            list_lit(~ty=unknown(Internal), [var("x")]),
+                          ]),
                         ),
                       ),
                       None,
                       None,
                     ),
-                    list_lit([]),
+                    list_lit(~ty=unknown(Internal), []),
                   ]),
                 ),
                 None,
@@ -3068,7 +3179,10 @@ let go: ([?], [?], [?]) -> [?] =
                                   [
                                     tuple([
                                       var("key"),
-                                      list_lit([var("x")]),
+                                      list_lit(
+                                        ~ty=unknown(Internal),
+                                        [var("x")],
+                                      ),
                                     ]),
                                   ],
                                 ),
@@ -3089,8 +3203,12 @@ let go: ([?], [?], [?]) -> [?] =
                                     tuple([
                                       var("k"),
                                       list_concat(
+                                        ~ty=unknown(Internal),
                                         var("g"),
-                                        list_lit([var("x")]),
+                                        list_lit(
+                                          ~ty=unknown(Internal),
+                                          [var("x")],
+                                        ),
                                       ),
                                     ]),
                                     var("acc_tail"),

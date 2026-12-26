@@ -2186,6 +2186,13 @@ let y : O.I.T = ? in y|},
               "module a = { type T = Int } in let id : poly a -> a -> a = typfun a -> fun x -> x in id(1)",
               ["e.g. id@<Int>"],
             ),
+            /* a `poly` that is not finished: a binder without a name takes a
+               type too, and `poly ?` does not say how many it takes */
+            (
+              "let k : poly a, ? -> a -> a = ? in k(1)",
+              ["e.g. k@<Int, Int>"],
+            ),
+            ("let k : poly ? -> Int = ? in k + 1", []),
             /* no type argument helps */
             ("let id : a -> a = fun x -> x in let y : Int = id in y", []),
             ("let f : Int -> Int = fun x -> x in let y : Int = f in y", []),

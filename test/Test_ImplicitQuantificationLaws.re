@@ -724,7 +724,7 @@ and gen_around =
     let uses =
       List.filter(used, ~f=writable(env))
       |> List.concat_map(~f=v =>
-           List.map([0, 1, 2, 3, 4, 5, 12, 13, 14, 15, 17, 18], ~f=i =>
+           List.map([0, 1, 2, 3, 4, 5, 12, 13, 14, 15, 17, 18, 19], ~f=i =>
              (i, name_of(v), v)
            )
          );
@@ -958,6 +958,16 @@ and gen_around =
         ++ "])) in ",
         ")",
       );
+    /* A use in an item of a module that is an expression alone. */
+    | 19 =>
+      around(
+        "(let "
+        ++ fresh(counter, "m")
+        ++ " = { ([] : ["
+        ++ a
+        ++ "]); let v = 1 } in ",
+        ")",
+      )
     /* 11 */
     | _ => inner(env, rs)
     };

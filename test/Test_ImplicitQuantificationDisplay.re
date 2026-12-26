@@ -368,6 +368,44 @@ let tests = (
       },
     ),
     test_case(
+      "inspector says how to apply a polymorphic value to types", `Quick, () =>
+      check(
+        bool,
+        "id(1)",
+        true,
+        inspect_exp(
+          ~show_implicit_quantifiers=false,
+          find_exp_info(
+            "let id : a -> a = fun x -> x in id(1)",
+            ~f=is_var("id"),
+          ),
+        )
+        |> H.inner_text
+        |> String.is_substring(
+             ~substring="apply it to type arguments, e.g. id@<Int>",
+           ),
+      )
+    ),
+    test_case(
+      "inspector shows the type that a `_` argument expects", `Quick, () =>
+      check(
+        string,
+        "of a function applied to types",
+        "Expecting type Int",
+        inspect_exp(
+          ~show_implicit_quantifiers=false,
+          find_exp_info(
+            "let f(x : a, y : b) = x in f@<Int, Bool>(_, true)", ~f=info =>
+            Exp.is_deferral(info.user_term)
+          ),
+        )
+        |> H.inner_text
+        /* The code view ends a line with a zero-width space. */
+        |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+        |> String.strip,
+      )
+    ),
+    test_case(
       "a type equal to the expected one shows an implicit poly unless both are implicit (2955/F13)",
       `Quick,
       () => {
@@ -1085,6 +1123,19 @@ let g : a -> b -> ? = f in g|},
           "only inserted @<Int> is dimmed when on",
           ["@< Int >"],
           implicit_quantifier_texts(mixed_on),
+        );
+
+        /* What is inside of one is dimmed with it, and not once more. */
+        let nested_on =
+          render_eval_result(
+            ~show_implicit_quantifiers=true,
+            {|let x : Option([Int]) = if ? then Some([1]) else None in x|},
+          );
+        check(
+          list(string),
+          "setting on dims each of the inserted @<...> once",
+          ["@< [ Int ] >", "@< [ Int ] >"],
+          implicit_quantifier_texts(nested_on),
         );
 
         /* Evaluated constructor `Some(1)` is not dimmed after specialization. */

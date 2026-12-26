@@ -1,13 +1,5 @@
 open Language;
 open Test_Statics_Prelude;
-open Poly;
-
-let is_known_statics_failure = msg =>
-  List.exists(~f=(==)(msg), ["Recursion limit exceeded in all_ctrs_of_typ"])
-  || String.is_prefix(
-       msg,
-       ~prefix="all_ctrs_of_type called with a non-normalized type:",
-     );
 
 let qcheck_statics_does_not_crash =
   QCheck.Test.make(
@@ -18,12 +10,6 @@ let qcheck_statics_does_not_crash =
     switch (statics(exp)) {
     | _m => true
     | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
-    | exception (Failure(f) as e) =>
-      if (is_known_statics_failure(f)) {
-        true;
-      } else {
-        raise(e);
-      }
     }
   });
 
@@ -44,12 +30,6 @@ let qcheck_statics_outputs_closed_signatures =
         String.concat(~sep=", ", found),
       )
     | exception Stack_overflow => true // TODO https://github.com/hazelgrove/hazel/issues/1622
-    | exception (Failure(f) as e) =>
-      if (is_known_statics_failure(f)) {
-        true;
-      } else {
-        raise(e);
-      }
     }
   });
 
@@ -57,12 +37,6 @@ let safe_statics = (~ana=?, ~ctx=Builtins.ctx_init(Some(Int)), exp) => {
   switch (Statics.mk(~ana?, CoreSettings.on, ctx, exp)) {
   | result => `Ok(result)
   | exception Stack_overflow => `Skip
-  | exception (Failure(f) as e) =>
-    if (is_known_statics_failure(f)) {
-      `Skip;
-    } else {
-      raise(e);
-    }
   };
 };
 
@@ -339,12 +313,6 @@ let qcheck_subexp_recheck_preserves_type =
     },
   );
 
-/* Stronger, synthesis-only property: the elaborated term should recover its
-   recorded type without the original analytic expectation. Disabled because
-   numeric negation and sum constructors can still depend on that expectation
-   when rechecked. The expectation-preserving property above is a separate,
-   weaker contract: elab_syn_ty itself can depend on ana, even though it is not
-   the final analyzed type. */
 let qcheck_subexp_synthesis_agrees =
   QCheck.Test.make(
     ~name="Sub-expression synthesis agrees with a fresh run",
@@ -362,6 +330,13 @@ let qcheck_subexp_synthesis_agrees =
     },
   );
 
+/* Stronger, synthesis-only property: the elaborated term should recover its
+   recorded type without the expectation it was analyzed under, which the
+   property above keeps.
+   Disabled: under a type function that it does not write, `() : (poly x -> x)`,
+   the `()` is recorded with the poly and gives its body `x` when checked again.
+   Around a parenthesized type definition the two can differ in parentheses
+   alone, `((?), (?))` and `(?, (?))` (seed 1). */
 let qcheck_subexp_synthesis_agrees_disabled =
   Alcotest.test_case(
     "Sub-expression synthesis agrees with a fresh run (disabled)", `Quick, () => {
@@ -573,6 +548,13 @@ let recursive_equality_checks =
       let v = F.Typ.var;
       let rec_ = (n, t) => F.Typ.rec_(F.TPat.var(n), t);
       let poly = (n, t) => F.Typ.poly(F.TPat.var(n), t);
+      let poly_list = (n1, n2, n3, t) =>
+        F.Typ.poly(
+          TPat.fresh(
+            Tuple([F.TPat.var(n1), F.TPat.var(n2), F.TPat.var(n3)]),
+          ),
+          t,
+        );
       let list_ = t => Typ.fresh(List(t));
       let arrow = F.Typ.arrow;
       let int = F.Typ.int();
@@ -634,6 +616,18 @@ let recursive_equality_checks =
             poly("a", arrow(v("a"), v("a"))),
             poly("b", arrow(v("b"), v("b"))),
             true,
+          ),
+          (
+            "a repeated name is the last binder's",
+            poly_list("a", "b", "a", v("a")),
+            poly_list("c", "a", "b", v("b")),
+            true,
+          ),
+          (
+            "a binder of a list",
+            poly_list("a", "b", "c", v("a")),
+            poly_list("a", "b", "c", v("b")),
+            false,
           ),
           (
             "nested poly binding identity",

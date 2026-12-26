@@ -180,8 +180,8 @@ let cast_in_program =
         d,
         ...List.concat_map(es, ~f=e => changed(TupleEntry.value(e))),
       ]
-    /* ascribe_argument and ascribe_element go into these only: any other term
-       is as it was, or has the cast around it. */
+    /* ascribe_parts goes into these only: any other term is as it was, or has
+       the cast around it. */
     | _ => []
     };
   let casted = cast(d, t);
@@ -661,14 +661,14 @@ and uexp_to_info_map =
 and uexp_to_info_map_core =
     (
       ~ctx: Ctx.t,
-      ~ana=syn,
+      ~ana,
       ~ana_written=false,
-      ~is_in_filter=false,
+      ~is_in_filter,
       ~is_ap_head=false,
       ~only_type: bool,
       ~ancestors,
-      ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
-      ~scope=ImplicitQuantification.empty_scope,
+      ~probe_ids: Id.Map.t(unit),
+      ~scope,
       ~chain=ImplicitQuantification.empty_chain,
       uexp: Exp.t,
       m: Map.t,
@@ -1741,7 +1741,7 @@ and uexp_to_info_map_core =
       let c =
         Operators.replace_literal(
           c,
-          Typ.is_ana_atom(ctx, ana),
+          MatchedTyp.atom(ctx, ana),
           ctx.use_mode,
         );
       switch (c) {
@@ -1778,8 +1778,6 @@ and uexp_to_info_map_core =
         m,
       );
     | ListLit((es, elem_ty)) =>
-      /* A value's list says what its elements were cast to. */
-      let elab_ty = settled_elem_typ(ctx, elem_ty);
       let ids = List.map(~f=Exp.rep_id, es);
       let inner_ana_ty = MatchedTyp.list_tolerant(ctx, ana);
       let anas = List.init(List.length(es), ~f=_ => inner_ana_ty);
@@ -1787,21 +1785,15 @@ and uexp_to_info_map_core =
       let syn_tys = List.map(~f=(e: Info.exp) => e.elab_syn_ty, es);
       let meet_ty =
         Typ.meet_all(
+          /* A value's list says what its elements were cast to. */
           ~empty=
-            Option.value(elab_ty, ~default=Unknown(Internal) |> Typ.temp),
+            settled_elem_typ(ctx, elem_ty)
+            |> Option.value(~default=Unknown(Internal) |> Typ.temp),
           ctx,
           syn_tys,
         );
-      /* Elements that agree with the type a value carries need not agree with
-         each other: `[1, "a"]` is a list of `?` once both are cast to it. */
       let meet_ty =
-        switch (meet_ty, elab_ty) {
-        | (None, Some(ty))
-            when List.for_all(syn_tys, ~f=Typ.is_consistent(ctx, ty)) =>
-          Some(ty)
-        | (None, _)
-        | (Some(_), _) => meet_ty
-        };
+        Option.first_some(meet_ty, carried_elem_typ(ctx, elem_ty, syn_tys));
       /* Checked against `[t]`, a literal is a list of `t` where it is
          written: its elements are cast to `t` and it carries `t`. Elements
          inconsistent with `t` keep their own meet, so the marks stay on
@@ -1887,9 +1879,7 @@ and uexp_to_info_map_core =
          keeps its names; the term holds it expanded (embedded_typ), one object
          for all the cells of a list. A term elaborated before has its element
          type already, as a list literal does. */
-      let recorded =
-        settled_elem_typ(ctx, elem_ty)
-        |> Option.filter(~f=Typ.is_consistent(ctx, hd.elab_syn_ty));
+      let recorded = carried_elem_typ(ctx, elem_ty, [hd.elab_syn_ty]);
       let elem_ty =
         Option.value_or_thunk(recorded, ~default=() =>
           Typ.all_ids_temp(hd.elab_syn_ty)
@@ -1953,17 +1943,10 @@ and uexp_to_info_map_core =
         );
       /* As for Cons. */
       let elem_meet =
-        switch (settled_elem_typ(ctx, elem_ty)) {
-        | Some(ty)
-            when
-              List.for_all(
-                [elem_ty1, elem_ty2],
-                ~f=Typ.is_consistent(ctx, ty),
-              ) =>
-          Some(ty)
-        | Some(_)
-        | None => elem_meet
-        };
+        Option.first_some(
+          carried_elem_typ(ctx, elem_ty, [elem_ty1, elem_ty2]),
+          elem_meet,
+        );
       let syn_ty =
         List(
           meet_syn_types(
@@ -2100,7 +2083,7 @@ and uexp_to_info_map_core =
         | (None, _)
         | (_, Bool(_)) => (op, None)
         | (Some(_), Int(_) | Nat(_) | Float(_) | SInt(_)) =>
-          switch (Typ.is_ana_atom(ctx, ana)) {
+          switch (MatchedTyp.atom(ctx, ana)) {
           | Some(Int | Nat | Float | SInt) as ana_cls => (
               Operators.replace_un_op_cls(op, ana_cls, None),
               None,
@@ -2113,7 +2096,7 @@ and uexp_to_info_map_core =
               Operators.replace_un_op_cls(
                 op,
                 None,
-                Typ.is_ana_atom(ctx, e_info.elab_syn_ty),
+                MatchedTyp.atom(ctx, e_info.elab_syn_ty),
               ),
               Some((e_info, e_elab, m)),
             );
@@ -3032,7 +3015,7 @@ and uexp_to_info_map_core =
           let (arg, arg_elab, m) = go(~ana=ty_in, arg, m);
           let (arg_elab, m) =
             cast_in_program(
-              (d, t) => ascribe_argument_of(ctx, ~fn=fn_elab, d, t, ty_in),
+              ascribe_argument_of(ctx, ~fn=fn_elab, ty_in),
               arg_elab,
               arg.elab_syn_ty,
               m,
@@ -3228,7 +3211,7 @@ and uexp_to_info_map_core =
                     Option.is_some(Exp.deferral_number(arg.user_term))
                       ? (elab, m)
                       : cast_in_program(
-                          (d, t) => ascribe_argument(ctx, d, t, ty_in),
+                          ascribe_argument(ctx, ty_in),
                           elab,
                           arg.elab_syn_ty,
                           m,
@@ -3535,7 +3518,14 @@ and uexp_to_info_map_core =
     | Theorem({ term: Var(_), _ } as p, e1, e2) =>
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
       let p' =
-        binder_info(~ana=Typ.resolve_vars(ctx, Typ.fresh(ProofOf(e1))), p);
+        binder_info(
+          ~ana=
+            ImplicitQuantification.resolve_written(
+              ctx,
+              Typ.fresh(ProofOf(e1)),
+            ),
+          p,
+        );
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, e2, m);
       let (p, p_elab, m) =
         go_pat(
@@ -3602,7 +3592,8 @@ and uexp_to_info_map_core =
       let (info, e_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e, m);
       add(
         ~elab_term=ProofObject(e_elab) |> rewrap,
-        ~elab_syn_ty=Typ.resolve_vars(ctx, Typ.temp(ProofOf(e))),
+        ~elab_syn_ty=
+          ImplicitQuantification.resolve_written(ctx, Typ.temp(ProofOf(e))),
         ~marks=[],
         /* Evaluation records the theorem with its variables' values. */
         ~co_ctx=info.co_ctx,
@@ -5053,7 +5044,7 @@ and upat_to_info_map =
       let c =
         Operators.replace_literal(
           c,
-          Typ.is_ana_atom(ctx, ana),
+          MatchedTyp.atom(ctx, ana),
           ctx.use_mode,
         ); // Replace literal if necessary due to `use`
       switch (c) {
@@ -5946,6 +5937,17 @@ and resolved_utyp_to_info_map_once =
     let err = (m: Mark.t): (list(Mark.t), option(Message.ok_typ)) => {
       ([m], None);
     };
+    /* Where entries are taken from this type, it is asked what it is, however
+       it is written: `(b=p).b` is the parameter `p`, which has none. An unknown
+       type may have them, or has its error where it is written. */
+    let has_entries = (message: Typ.t => Message.ok_typ) => {
+      let found = shape(m, ty);
+      switch (Typ.tuple_type(found)) {
+      | Entries(_)
+      | MayBeTuple => ok(message(found))
+      | NoTuple => err(TypWantProduct(found))
+      };
+    };
     /* [o], unless the type has a kind that is not expected here. */
     let ok_of_kind = o =>
       switch (kind_marks_for_expected_type(~expects, typ_kind)) {
@@ -5963,12 +5965,16 @@ and resolved_utyp_to_info_map_once =
       let projected = (found: option(Typ.t), missing) =>
         switch (found) {
         | Some(ty') =>
-          ok_of_kind(
+          let entry =
             Message.WHNormalizedTo({
               unnormalized: ty,
               whnormalized: ty',
-            }),
-          )
+            });
+          switch (ok_of_kind(entry)) {
+          | ([], _) when TypExpectation.equal(expects, ProductExpected) =>
+            has_entries(_ => entry)
+          | status => status
+          };
         | None => ok(Message.TypeUnderdetermined(missing))
         };
       switch (whole_path, path_sig(m, pty), l.term) {
@@ -6125,13 +6131,12 @@ and resolved_utyp_to_info_map_once =
       | (None, Some((name, None))) =>
         err(TypFreePathRoot(TyVar.written(name)))
       | (None, Some((_, Some(`TVar(_)))) | None) =>
-        switch (shape(m, ty), root) {
-        | ({ term: Prod(_), _ } as ty_prod, Some((name, _))) =>
-          ok(Message.TypeAlias(name, ty_prod))
-        | ({ term: Prod(_), _ } as ty_prod, None) =>
-          ok(Message.Type(ty_prod))
-        | (ty_n, _) => err(TypWantProduct(ty_n))
-        }
+        has_entries(found =>
+          switch (root) {
+          | Some((name, _)) => Message.TypeAlias(name, found)
+          | None => Message.Type(found)
+          }
+        )
       };
     | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(ty))
     | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
@@ -7256,7 +7261,7 @@ and type_item_to_info_map =
     |> Option.value_map(~default=[], ~f=((_, _, params)) => params);
   let ctx_def =
     List.fold_left(params, ~init=ctx, ~f=(ctx, param) =>
-      Typ.bind_tpat_abstract(~skip_base=true, ctx, param) |> fst
+      Typ.bind_tpat_abstract(~site=false, ~skip_base=true, ctx, param) |> fst
     );
   let (def, m) =
     utyp_to_info_map(

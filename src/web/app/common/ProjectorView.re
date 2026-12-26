@@ -463,7 +463,7 @@ let text_code = (segment): Node.t =>
 
 let flex_code =
     (
-      ~core_settings: Language.CoreSettings.t=Settings.Model.init.core,
+      ~core_settings: Language.CoreSettings.t,
       ~font_metrics,
       ~background=?,
       ~text_only=false,
