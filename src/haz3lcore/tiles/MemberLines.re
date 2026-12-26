@@ -405,6 +405,38 @@ let is_member_sep = (p: Piece.t): bool =>
   | Projector(_) => false
   };
 
+/* a separator that did end the member before it. A `;` that an unfinished form
+   reached, as in `let a = (1;`, is read as an expression's */
+let ends_member = (p: Piece.t): bool =>
+  is_member_sep(p)
+  && (
+    switch (p) {
+    | Tile(t) => at_members(Tile.mold(t).out)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => true
+    }
+  );
+
+/* does a member end before the line that [after] starts: at the `;` last on the
+   line above, or for a missing one at its grout, which stands anywhere between
+   that line's content and the next ([gap]: before [after]), across blank lines
+   too. [before]: the last content above. The rule by which Format
+   takes a line back to its level; completion reads the same separators
+   (member_at) */
+let ends_at_line =
+    (~members, ~before: option(Piece.t), ~gap, after: Segment.t): bool => {
+  let rec missing = (gap, ps: Segment.t) =>
+    switch (ps) {
+    | [Grout({ shape: Concave, _ }), ...ps] => missing(true, ps)
+    | [p, ...ps] when Piece.is_space(p) || Piece.is_linebreak(p) =>
+      missing(gap, ps)
+    | [_, ..._] => gap
+    | [] => false
+    };
+  Option.exists(before, ~f=ends_member) || members && missing(gap, after);
+};
+
 /* the member holding piece [i] of a member level, which starts at or
    after [floor]: its first content's index, and the level of the line
    that content is on */
@@ -531,7 +563,7 @@ let member_line_sort =
           ? last(j - 1) : Some(j);
   switch (b > 0 && Piece.is_linebreak(arr[b - 1]) ? last(b - 2) : None) {
   | None => None
-  | Some(j) when is_member_sep(arr[j]) || is_body_slot(arr[j]) => None
+  | Some(j) when ends_member(arr[j]) || is_body_slot(arr[j]) => None
   | Some(j) =>
     let rec opener = k =>
       k < 0
