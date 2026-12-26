@@ -1289,6 +1289,18 @@ body.sample-resizing * {
   display: inline-block;
 }
 
+/* Following the caret to the end of a wide line should not leave
+   the value off the left of the pane. A capped drawer still needs
+   its own vertical scrollport. */
+.program-value:has(> .drawer-body > .live-offside:not(.drawer-overflow)) {
+  overflow: visible;
+}
+.program-value > .drawer-body > .live-offside:not(.drawer-overflow) {
+  position: sticky;
+  left: 1em;
+  width: max-content;
+}
+
 /* a run under way: the ⇓ drawer still shows the last run's, dimmed after
    the usual delay */
 .below-wrapper.program-value {
