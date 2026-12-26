@@ -989,7 +989,7 @@ let elaborated = {
         ((raw, _)) => Test_LabelSoundness.without_unknowns(raw),
         Test_LabelSoundness.raw_named_by_type,
       );
-    /* Typing both displays dominates the cost. Even a single
+    /* Typing the printed program dominates the cost. Even a single
        recursive definition can expand to a page with casts. */
     let small = [
       (
@@ -1018,19 +1018,29 @@ let elaborated = {
             ),
             (1, map(snd, Test_LabelSoundness.sums_with_hole)),
           ];
-    QCheck.make(~print=Fn.id, oneof_weighted(programs));
+    QCheck.tup4(
+      QCheck.make(~print=Fn.id, oneof_weighted(programs)),
+      QCheck.bool,
+      QCheck.bool,
+      QCheck.bool,
+    );
   };
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=16,
     ~count=200,
     ~slow_cases=cases(~quick=false),
     "a displayed elaboration reads back",
     cases(~quick=true),
-    src => {
+    ((src, show_ascriptions, show_fixpoints, show_implicit_quantifiers)) => {
       let (info, elab) =
         StandaloneProgram.statics_and_elab(AtOnce.exp(src));
       QCheck.assume(List.is_empty(Test_Statics_Prelude.errors(info)));
-      elaboration_reads_back(elab);
+      elaboration_reads_back(
+        ~show_ascriptions,
+        ~show_fixpoints,
+        ~show_implicit_quantifiers,
+        elab,
+      );
     },
   );
 };

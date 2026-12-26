@@ -262,12 +262,13 @@ let print_reads_back = (~typed: option(string)=?, term: Exp.t): bool => {
   };
 };
 
-/* The term the display promises. Without casts the input type on a
-   function is hidden too, as is the fixpoint of a recursive binding.
-   A constructor's cast to its own type is silent in either view. */
-let displayed = (~show, e) => {
+/* Cast visibility also controls a function's input type. The fixpoint
+   of a recursive binding and implicit quantifiers have their own switches. */
+let displayed = (~settings: ExpToSegment.Settings.t, e) => {
   let e =
-    show ? e : ImplicitQuantification.strip_exp(e) |> DHExp.strip_ascriptions;
+    settings.show_implicit_quantifiers
+      ? e : ImplicitQuantification.strip_exp(e);
+  let e = settings.show_ascriptions ? e : DHExp.strip_ascriptions(e);
   Exp.map_term(
     ~f_exp=
       (continue, e) => {
@@ -277,10 +278,15 @@ let displayed = (~show, e) => {
             term,
           });
         switch (e.term) {
-        | Fun(p, body, Some(_), n) when !show =>
+        | Fun(p, body, Some(_), n) when !settings.show_ascriptions =>
           replace(Fun(p, body, None, n))
         | Let(p, { term: FixF(bound, def, _), _ }, body)
-            when !show && Pat.fast_equal(p, bound) =>
+            when
+              settings.hide_fixpoints
+              && Pat.fast_equal(
+                   StaticsBase.without_inserted_casts(p),
+                   StaticsBase.without_inserted_casts(bound),
+                 ) =>
           replace(Let(p, def, body))
         | Asc(x, t) when Ascriptions.says_nothing_new(x, t) => continue(x)
         /* Readers take a unary minus as integer negation until statics.
@@ -325,64 +331,65 @@ let module_bindings =
     _,
   );
 
-let elaboration_reads_back = (elab: Exp.t) =>
-  List.for_all(
-    [true, false],
-    ~f=show => {
-      /* As in CodeWithStatics and EvalResult, with bodies expanded so the
-         whole program is there to read. */
-      let settings =
-        ExpToSegment.Settings.of_core(
-          ~inline=false,
-          {
-            ...CoreSettings.on,
-            show_implicit_quantifiers: show,
-            evaluation: {
-              ...CoreSettings.Evaluation.init,
-              show_fn_bodies: true,
-              show_ascriptions: show,
-              show_fixpoints: show,
-              show_stepper_filters: true,
-            },
-          },
-        );
-      let print = e =>
-        ExpToSegment.exp_to_segment(~settings, e)
-        |> PrettySegment.prettify
-        |> print_seg;
-      let text = print(elab);
-      let expected = displayed(~show, elab);
-      let check = (parser, read) => {
-        let again = print(read);
-        let same = Printed.equal.exp(expected, module_bindings(read));
-        same
-        && String.equal(again, text)
-        || QCheck.Test.fail_reportf(
-             "%s (casts shown %b, same term %b)\n%s\nReprinted as\n%s",
-             parser,
-             show,
-             same,
-             text,
-             again,
-           );
-      };
-      let editor =
-        switch (Test_MenhirFuzz.make_term_parse(text)) {
-        | Some(e) => e
-        | None => QCheck.Test.fail_reportf("Editor cannot read %s", text)
-        };
-      check("editor", editor)
-      /* Menhir's bare AST forgets spellings such as the leading + of a
-         sum. Check its meaning even when the fast reader gives up. For the
-         second print use that reader, which restores them from the text. */
-      && Option.value_map(
-           Test_MenhirFuzz.menhir_parse(text), ~default=true, ~f=ast =>
-           Printed.equal.exp(editor, ast)
-           || QCheck.Test.fail_reportf("Menhir disagrees on %s", text)
-         )
-      && Option.value_map(
-           FastParse.of_text(~root=Exp, text), ~default=true, ~f=seg =>
-           check("FastParse", MakeTerm.go(seg).term)
-         );
-    },
-  );
+let elaboration_reads_back =
+    (
+      ~show_ascriptions,
+      ~show_fixpoints,
+      ~show_implicit_quantifiers,
+      elab: Exp.t,
+    ) => {
+  /* As in CodeWithStatics and EvalResult, with bodies expanded so the
+     whole program is there to read. */
+  let settings =
+    ExpToSegment.Settings.of_core(
+      ~inline=false,
+      {
+        ...CoreSettings.on,
+        show_implicit_quantifiers,
+        evaluation: {
+          ...CoreSettings.Evaluation.init,
+          show_fn_bodies: true,
+          show_ascriptions,
+          show_fixpoints,
+          show_stepper_filters: true,
+        },
+      },
+    );
+  let print = e =>
+    ExpToSegment.exp_to_segment(~settings, e)
+    |> PrettySegment.prettify
+    |> print_seg;
+  let text = print(elab);
+  let expected = displayed(~settings, elab);
+  let check = (parser, read) => {
+    let again = print(read);
+    let same = Printed.equal.exp(expected, module_bindings(read));
+    same
+    && String.equal(again, text)
+    || QCheck.Test.fail_reportf(
+         "%s (same term %b)\n%s\nReprinted as\n%s",
+         parser,
+         same,
+         text,
+         again,
+       );
+  };
+  let editor =
+    switch (Test_MenhirFuzz.make_term_parse(text)) {
+    | Some(e) => e
+    | None => QCheck.Test.fail_reportf("Editor cannot read %s", text)
+    };
+  check("editor", editor)
+  /* Menhir's bare AST forgets spellings such as the leading + of a
+     sum. Check its meaning even when the fast reader gives up. For the
+     second print use that reader, which restores them from the text. */
+  && Option.value_map(
+       Test_MenhirFuzz.menhir_parse(text), ~default=true, ~f=ast =>
+       Printed.equal.exp(editor, ast)
+       || QCheck.Test.fail_reportf("Menhir disagrees on %s", text)
+     )
+  && Option.value_map(
+       FastParse.of_text(~root=Exp, text), ~default=true, ~f=seg =>
+       check("FastParse", MakeTerm.go(seg).term)
+     );
+};
