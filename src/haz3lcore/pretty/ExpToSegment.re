@@ -5344,10 +5344,17 @@ let any_to_segment =
     | _ => p
     };
   };
-  let f_sig = (continue: Sig.t => Sig.t, item: Sig.t) =>
+  let rec f_sig = (continue: Sig.t => Sig.t, item: Sig.t) =>
     switch (item.term) {
-    /* its types are its own: see parenthesize_sig_item */
-    | SigLet(_) => item
+    /* The types its pattern ascribes are the item's own (see
+       parenthesize_sig_item), so f_pat is not for that pattern. What is in
+       these types is as in any other. */
+    | SigLet(_) =>
+      Sig.map_term(
+        ~f_exp=(_, e) => Exp.map_term(~f_exp, ~f_pat, ~f_sig, e),
+        ~f_typ=(_, t) => Typ.map_term(~f_exp, ~f_pat, ~f_sig, t),
+        item,
+      )
     | SigModule(_)
     | SigType(_)
     | Invalid(_)
