@@ -296,7 +296,9 @@ let same_dependencies = (~same_typ, entry, reuse_map, co_ctx) => {
           Maps.StringMap.find(reuse_map, y),
         );
       same && go(xs, ys);
-    | _ =>
+    | ([_, ..._], [_, ..._])
+    | ([_, ..._], [])
+    | ([], [_, ..._]) =>
       equal_reuse_map(
         ~same_typ,
         make_clean(
