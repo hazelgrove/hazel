@@ -9,6 +9,7 @@ module Model: {
   type settled = {
     failed: option(Language.ProgramResult.error),
     value: option(Language.Exp.t),
+    targets: Language.Sample.targets,
     probes: Language.Sample.Map.t,
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -44,6 +45,7 @@ module Model: {
     (
       option(settled),
       Language.ProgramResult.t(Language.Exp.t),
+      ~targets: Language.Sample.targets,
       Language.Sample.Map.t
     ) =>
     option(settled);

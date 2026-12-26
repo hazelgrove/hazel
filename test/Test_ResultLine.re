@@ -6,6 +6,7 @@ module M = Web.EvalResult.Model;
 /* the results' status line and the ⇓ drawer show the last finished run,
    and keep it while the next one goes */
 let settles = () => {
+  let settle = M.settle(~targets=Sample.no_targets);
   let v = Exp.fresh(EmptyHole);
   let ok: ProgramResult.t(Exp.t) = ResultOk(v);
   let fail: ProgramResult.t(Exp.t) = ResultFail(Timeout);
@@ -13,13 +14,8 @@ let settles = () => {
   let probes = Sample.Map.empty;
   let failed = (s: option(M.settled)) =>
     Option.map(s, ~f=(s: M.settled) => s.failed);
-  check(
-    bool,
-    "before any run",
-    true,
-    M.settle(None, pending, probes) == None,
-  );
-  let s = M.settle(None, ok, probes);
+  check(bool, "before any run", true, settle(None, pending, probes) == None);
+  let s = settle(None, ok, probes);
   check(bool, "a run", true, failed(s) == Some(None));
   check(
     bool,
@@ -27,25 +23,15 @@ let settles = () => {
     true,
     Option.bind(s, ~f=(s: M.settled) => s.value) == Some(v),
   );
-  check(
-    bool,
-    "kept while one runs",
-    true,
-    M.settle(s, pending, probes) == s,
-  );
-  let s = M.settle(s, fail, probes);
+  check(bool, "kept while one runs", true, settle(s, pending, probes) == s);
+  let s = settle(s, fail, probes);
   check(
     bool,
     "a failure",
     true,
     failed(s) == Some(Some(ProgramResult.Timeout)),
   );
-  check(
-    bool,
-    "kept while one runs",
-    true,
-    M.settle(s, pending, probes) == s,
-  );
+  check(bool, "kept while one runs", true, settle(s, pending, probes) == s);
 };
 
 /* a load can run the stand-in elaboration statics make while dynamics
@@ -118,9 +104,45 @@ let restored = () => {
   check(bool, "exercise", true, has_stepper(restore(false)));
 };
 
+/* `let (a, b) = ? in a` stops before its last line, and `1 + 2` does not:
+   not even while it runs for the first time after an edit gave it a new last
+   expression, or after its drawer was off. */
+let stops = () => {
+  open Test_UndoDuringRun;
+  let stopped = page => {
+    let { editor, result }: Web.CellEditor.Model.t = cell(page);
+    M.stopped(~tail=editor.editor.state.zipper.refractors.tail_target, result)
+    != None;
+  };
+  let settled = (page, finish) => {
+    refresh(page);
+    finish();
+  };
+  let toggle: Web.Page.Update.t = Globals(Set(TailProbe));
+  with_page((page, ~run as _, ~finish) => {
+    type_(page, "1");
+    settled(page, finish);
+    type_(page, "+2");
+    refresh(page);
+    check(bool, "a new last expression", false, stopped(page));
+    finish();
+    check(bool, "it ran", false, stopped(page));
+    act(page, toggle);
+    finish();
+    act(page, toggle);
+    check(bool, "its drawer back on", false, stopped(page));
+  });
+  with_page((page, ~run as _, ~finish) => {
+    type_(page, "let (a, b) = ? in a");
+    settled(page, finish);
+    check(bool, "stopped", true, stopped(page));
+  });
+};
+
 let tests = (
   "ResultLine",
   [
+    test_case("stopping early", `Quick, stops),
     test_case("restoring a stepper", `Quick, restored),
     test_case("the last finished run", `Quick, settles),
     test_case("the stand-in elaboration", `Quick, placeholder),

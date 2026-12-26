@@ -21,6 +21,8 @@ module Model = {
     failed: option(ProgramResult.error),
     /* the program's value, when it ran */
     value: option(Exp.t),
+    /* what the run was to sample: it says nothing of other terms */
+    targets: Sample.targets,
     probes: Sample.Map.t,
   };
 
@@ -77,6 +79,7 @@ module Model = {
       (
         settled: option(settled),
         r: ProgramResult.t(Exp.t),
+        ~targets: Sample.targets,
         probes: Sample.Map.t,
       )
       : option(settled) =>
@@ -85,12 +88,14 @@ module Model = {
       Some({
         failed: None,
         value: Some(value),
+        targets,
         probes,
       })
     | ResultFail(err) =>
       Some({
         failed: Some(err),
         value: None,
+        targets,
         probes,
       })
     | ResultPending(_) => settled
@@ -185,12 +190,15 @@ module Model = {
     | Stuck(Exp.t)
     | Failed(ProgramResult.error);
 
-  /* as of the last finished run, until this one gets a value there */
+  /* as of the last finished run, until this one gets a value there. That run
+     looked for no value at a last line that is new since, or whose drawer
+     was off. */
   let stopped = (~tail: option(Id.t), model: t): option(stop) =>
     switch (tail, model.settled) {
     | (Some(id), Some(s))
         when
-          !has_samples(id, s.probes)
+          Id.Map.mem(s.targets, id)
+          && !has_samples(id, s.probes)
           && !
                has_samples(
                  id,
@@ -710,6 +718,7 @@ module Update = {
           | ResultFail(err) => ResultFail(err)
           | ResultPending(phase) => ResultPending(phase)
           },
+          ~targets=Calc.get_value(targets),
           Calc.get_value(dynamics)
           |> Option.value_map(~default=Sample.Map.empty, ~f=(d: Dynamics.t) =>
                d.probe_map
