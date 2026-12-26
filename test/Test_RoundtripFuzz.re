@@ -221,6 +221,19 @@ let item_programs = (~root): array(string) => {
     outer("  let a = 1;\n\n  #a\nb#\n  let b = 2;", "M.a"),
     "case x\n| 1 => 2\n| y => ",
     "module M = {\n  let x = 1;\n  let y = (2",
+    "type T = +A + B(Int)"
+    ++ sep
+    ++ "\nlet x : T = A"
+    ++ sep
+    ++ "\ncase x\n| A => 1\n| B(n) => n\nend",
+    "test 1 == 1 end;\nlet a = 2" ++ sep ++ "\ntest a == 2 end",
+    "module M : {let a : Int; type T} = {\n  let a = 1;\n  type T = Int\n}"
+    ++ sep
+    ++ "\nuse M in\nhide 1 in\na",
+    outer(
+      "  test 1 == 1 end;\n  type T = Int;\n  let f = fun x -> if x then let z = 3 in\nz else 4",
+      "M.f",
+    ),
   |];
 };
 
