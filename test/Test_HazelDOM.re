@@ -597,6 +597,8 @@ let livelit_tests = [
         );
         switch (sent^) {
         | [action] =>
+          /* Built with SetModel's own arrow type, applied it is a value. */
+          check(bool, "a value", true, ValueChecker.is_value(action));
           check(
             Test_Evaluator_Prelude.dhexp_typ,
             "new model",
@@ -604,7 +606,7 @@ let livelit_tests = [
               tuple([string("2 + 2"), string("")])
             ),
             builtin("js").update(action, model),
-          )
+          );
         /* none, or more than one */
         | _ => fail("expected one action")
         };
