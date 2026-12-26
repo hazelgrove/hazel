@@ -202,6 +202,7 @@ let joined_parameter = (ctx, m, co_ctx, p, ana) =>
             InfoExp({ user_term: { term: Parens(_) | Projector(_), _ }, _ }) as wrapper,
           ) =>
           above(Info.id_of(wrapper))
+        /* Only transparent grouping preserves the entry id above. */
         | parent => Option.map(parent, ~f=info => (id, info))
         };
       let use_id = id;
@@ -220,6 +221,7 @@ let joined_parameter = (ctx, m, co_ctx, p, ana) =>
           | Prod(fields) =>
             let+ field = List.nth(fields, i);
             (typ_ctx, TupleEntry.value(field));
+          /* Only a product can give the type at a matched index. */
           | _ => None
           };
         | InfoExp({ user_term, elab_syn_ty, marks: [], typ_ctx, _ })
@@ -237,9 +239,12 @@ let joined_parameter = (ctx, m, co_ctx, p, ana) =>
                 Id.equal(Exp.rep_id(branch), child_id)
               )
                 ? Some(elab_syn_ty) : None
+            /* These are the only joins of sibling literals considered here. */
             | _ => None
             };
           (typ_ctx, ty);
+        /* A marked node, a non-expression or a use outside a tuple
+           supplies no successful enclosing join. */
         | _ => None
         };
       };
@@ -249,6 +254,7 @@ let joined_parameter = (ctx, m, co_ctx, p, ana) =>
     let uses = VarMap.lookup(co_ctx, name) |> Option.value(~default=[]);
     Typ.meet_all(~empty=ana, ctx, List.filter_map(uses, ~f=entry))
     |> Option.value(~default=ana);
+  /* Only a single unannotated variable gets this extra constraint. */
   | _ => ana
   };
 

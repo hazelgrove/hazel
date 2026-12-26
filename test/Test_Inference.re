@@ -737,10 +737,6 @@ let tuple_examples = {
       Ok("7"),
     ),
     (
-      "let f = fun x -> [(x,3),(true,4)] in f(1)",
-      Error("Number literal: ExpectationMismatch"),
-    ),
-    (
       apply ++ sub ++ c ++ on_point ++ "((if c then (10,3) else (b=1,a=2)),sub)",
       Ok("7"),
     ),
@@ -864,10 +860,6 @@ let tuple_examples = {
       Ok("[(b=1,a=2),(10,3),(a=1,b=2)]"),
     ),
     (
-      "let f = fun x -> [(a=x,b=3),(a=true,b=4)] in f(1)",
-      Error("Number literal: ExpectationMismatch"),
-    ),
-    (
       "let f = fun x -> case (x,3) | _ => (true,4) end in f(1)",
       Ok("(true,4)"),
     ),
@@ -887,10 +879,6 @@ let tuple_examples = {
     (
       id ++ n ++ "let p = (a=1) in id@<(a=Int)>(if true then n else p)",
       Ok("(a=5)"),
-    ),
-    (
-      "let f = fun x -> [((x,3),1),((true,4),2)] in f(1)",
-      Error("Number literal: ExpectationMismatch"),
     ),
   ];
 };
@@ -1365,6 +1353,23 @@ let tests = (
       "tuple arguments do not depend on ids",
       fresh_ids_change_nothing(~compare_elab=same_program),
     ),
+    /* Statics.joined_parameter is independent of type arguments. */
+    [test_case("a parameter used in joined tuple entries", `Quick, () =>
+      List.iter([
+    (
+      "let f = fun x -> [(x,3),(true,4)] in f(1)",
+      Error("Number literal: ExpectationMismatch"),
+    ),
+    (
+      "let f = fun x -> [(a=x,b=3),(a=true,b=4)] in f(1)",
+      Error("Number literal: ExpectationMismatch"),
+    ),
+    (
+      "let f = fun x -> [((x,3),1),((true,4),2)] in f(1)",
+      Error("Number literal: ExpectationMismatch"),
+    ),
+      ], ~f=check_tuple)
+    )],
     QuickAndSlow.law(
       ~quick=4,
       ~count=100,
