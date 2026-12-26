@@ -292,7 +292,7 @@ let probe_changes = n => {
   let initial = D.read(D.plain);
   let syntax =
     CachedSyntax.init(~root=Exp, D.program(~focus=sample_focus, initial));
-  let draw =
+  let data =
       (
         ~statics=statics,
         ~dynamics=dynamics,
@@ -323,9 +323,40 @@ let probe_changes = n => {
       ~editor_active,
       (),
     )
-    |> List.hd_exn
-    |> render;
+    |> List.hd_exn;
   };
+  let draw =
+      (
+        ~statics=?,
+        ~dynamics=?,
+        ~sample_focus=?,
+        ~editor_active=?,
+        ~drawer_mode=?,
+        (),
+      ) =>
+    render(
+      data(
+        ~statics?,
+        ~dynamics?,
+        ~sample_focus?,
+        ~editor_active?,
+        ~drawer_mode?,
+        (),
+      ),
+    );
+  let trace = (label, ()) =>
+    PV.split_views(
+      _ => Ui_effect.Ignore,
+      Ui_effect.Ignore,
+      Web.FontMetrics.init,
+      ~core_settings=Language.CoreSettings.on,
+      ~drawer=_ => Some(Virtual_dom.Vdom.Node.text(label)),
+      ~skip_inline=true,
+      data(),
+      [id],
+    )
+    |> fst
+    |> html;
   let old = S.s^;
   Exn.protect(
     ~finally=
@@ -337,6 +368,10 @@ let probe_changes = n => {
     ~f=
       () => {
         S.go(SetWindow(Many));
+        changes("a new step", trace("x + 1"), trace(Int.to_string(n)));
+        let misses = PV.ViewCache.misses^;
+        ignore(trace("done", ()));
+        check(int, "a step keeps its probe", misses, PV.ViewCache.misses^);
         let ready = () => draw();
         changes("statics", () => draw(~statics=Id.Map.empty, ()), ready);
         changes("dynamics", () => draw(~dynamics=Id.Map.empty, ()), ready);

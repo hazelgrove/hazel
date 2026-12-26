@@ -36,7 +36,11 @@ A probe drawer that opens, closes or changes height moves the code below it.
 keyboard, stays where it was on screen. The browser's own scroll anchoring may
 already have done so (Chromium and Firefox have it, Safari doesn't), so it
 measures where that stood before the render and after it, and scrolls by what
-is left of the difference.
+is left of the difference. If all the code was in view before the render, it
+stays where it was instead, so that its first line does not scroll away.
+
+A step taken or undone in a drawer's stepper moves no caret. It scrolls the
+newest step into view (`Updated.NewStep`, read in `Main.re`).
 
 Conflating these cases causes scroll jumps: you scroll away from the
 caret, click somewhere visible, and the viewport snaps back. Or you start

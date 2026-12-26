@@ -6,6 +6,12 @@ module Model: {
       )
     | Stepper(StepperView.Model.t);
   [@deriving (show({ with_path: false }), sexp, yojson)]
+  type settled = {
+    outcome: Util.Result.t(Language.Exp.t, Language.ProgramResult.error),
+    targets: Language.Sample.targets,
+    probes: Language.Sample.Map.t,
+  };
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     cached_settings: Util.Calc.saved(Language.CoreSettings.t),
     elab: Util.Calc.saved(Language.Exp.t),
@@ -22,8 +28,11 @@ module Model: {
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
     pending_eval_ids: list(Language.Id.t),
     asked: option(int),
+    settled: option(settled),
+    kept_tail: option((Language.Id.t, Language.Sample.Map.t)),
     display,
     theorems: Theorems.Model.t,
+    probe_steps: option(ProbeSteps.t),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
@@ -31,11 +40,26 @@ module Model: {
     theorems: Theorems.Model.persistent,
   };
   let init: t;
+  let settle:
+    (
+      option(settled),
+      Language.ProgramResult.t(Language.Exp.t),
+      ~targets: Language.Sample.targets,
+      Language.Sample.Map.t
+    ) =>
+    option(settled);
   let persist: t => persistent;
   let unpersist: persistent => t;
   let probe_results: t => option(Language.Sample.Map.t);
   let test_results: t => option(Language.TestResults.t);
-  let dynamics: t => Language.Dynamics.Map.t;
+  let dynamics:
+    (~tail: option(Language.Id.t)=?, t) => Language.Dynamics.Map.t;
+  /* How far a finished run got when it never reached [tail]. */
+  type stop =
+    | Stuck(Language.Exp.t)
+    | Failed(Language.ProgramResult.error);
+  let stopped: (~tail: option(Language.Id.t), t) => option(stop);
+
   let latest_incr_eval: t => Language.EvaluatorState.incr_eval;
   let eval_is_pending: t => bool;
   /* The run that `dynamics` come from. */
@@ -51,6 +75,7 @@ module Update: {
   type t =
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
+    | ProbeStepperAction(StepperView.Update.t)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(Language.ProgramResult.t(Language.ProgramResult.inner))
     | StartStreamingEval
@@ -66,6 +91,9 @@ module Update: {
       ~settings: Language.CoreSettings.t,
       ~queue_worker: option(WorkerServer.Request.value => int),
       ~pinned: option(list(Language.Id.t)),
+      ~result_row: bool=?,
+      ~tail: option(Language.Id.t)=?,
+      ~stepping: option(Language.Sample.span_ref)=?,
       Haz3lcore.CachedStatics.t,
       Model.t
     ) =>
@@ -76,6 +104,7 @@ module Selection: {
   type t =
     | Evaluation(CodeSelectable.Selection.t)
     | Stepper(StepperView.Focus.t)
+    | ProbeSteps(Language.Sample.span_ref, StepperView.Focus.t)
     | Theorems(Theorems.Focus.t);
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
@@ -103,6 +132,11 @@ module View: {
       option(('a, CodeSelectable.Model.t))
     ) =>
     Virtual_dom.Vdom.Node.t;
+  let dynamics:
+    (~tail: bool=?, ~toggle_tail: Ui_effect.t(unit)=?, Model.t) =>
+    Virtual_dom.Vdom.Node.t;
+  let stopped_view:
+    (~globals: Globals.t, Model.stop) => Virtual_dom.Vdom.Node.t;
   let footer:
     (
       ~globals: Globals.t,
@@ -137,6 +171,7 @@ module View: {
         [
           | `Custom(Virtual_dom.Vdom.Node.t)
           | `EvalResults
+          | `StatusLine
           | `JustTheorems
           | `NoResults
           | `NoTheorems

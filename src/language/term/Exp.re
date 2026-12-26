@@ -1353,3 +1353,52 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     );
   exp(e);
 };
+
+let value_rest = (e: t): option(t) =>
+  switch (e.term) {
+  | Let(_, _, rest)
+  | TyAlias(_, _, rest)
+  | ModuleExp(_, _, rest)
+  | Use(_, rest)
+  | Theorem(_, _, rest)
+  | Seq(_, rest)
+  | Filter(_, rest) => Some(rest)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | DrvQuote(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | LivelitName(_)
+  | Var(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Test(_)
+  | HintedTest(_)
+  | Closure(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Module(_) => None
+  };

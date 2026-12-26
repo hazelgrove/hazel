@@ -305,48 +305,8 @@ let value_positions = (e: Exp.t): list(Exp.t) =>
   | If(_, e1, e2) => [e1, e2]
   | Match(_, rules) => List.map(~f=snd, rules)
   | Parens(e)
-  | Projector(_, e)
-  | Let(_, _, e)
-  | Theorem(_, _, e)
-  | TyAlias(_, _, e)
-  | Use(_, e)
-  | Seq(_, e)
-  | Filter(_, e)
-  | ModuleExp(_, _, e) => [e]
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Fun(_)
-  | TypFun(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Dot(_)
-  | LivelitName(_)
-  | Var(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | Test(_)
-  | HintedTest(_)
-  | Closure(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | TupleExtension(_)
-  | Asc(_)
-  | Module(_) => []
+  | Projector(_, e) => [e]
+  | _ => Option.to_list(Exp.value_rest(e))
   };
 
 /* The entries of a tuple literal */

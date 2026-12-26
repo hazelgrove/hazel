@@ -97,6 +97,7 @@ module Focusable = {
 /* External info proivded to all projectors */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type info = {
+  program_value: bool,
   /* The id of the projector, equal to the id of the root
    * term of the syntax, provided directly here for convenience.
    * This is mostly intended to be used as a persistent unique

@@ -316,3 +316,73 @@ let update_autoprobe =
     |> set_anchors;
   };
 };
+
+/* Use the program MakeTerm already read. A module is itself a value:
+   its last binding is not the result of evaluating it. */
+let tail_id = (syntax: CachedSyntax.t): option(Id.t) => {
+  let rec tail = (e: Exp.t) =>
+    switch (Exp.value_rest(e)) {
+    | Some(rest) => tail(rest)
+    | None => Exp.rep_id(e)
+    };
+  List.is_empty(syntax.segment)
+    ? None : Some(tail(MakeTerm.go(syntax.segment).term));
+};
+
+/* the ⇓ toggle: one probe on the last expression, an open drawer with no
+   marks on the code. it follows the expression as it changes; a previous
+   anchor the auto-probe still holds goes back to a plain probe */
+let update_tail =
+    (
+      ~on: bool,
+      ~syntax: CachedSyntax.t,
+      ~info_map: Statics.Map.t,
+      z: Zipper.t,
+    )
+    : Zipper.t => {
+  let target = on ? tail_id(syntax) : None;
+  let prev = z.refractors.tail_target;
+  /* its entry keeps the drawer's own state (a menu, a rich view) */
+  let placed =
+    switch (target) {
+    | Some(id) =>
+      Id.Map.mem(z.refractors.multis.ephemerals, id)
+      || List.Assoc.mem(z.refractors.manuals, ~equal=Id.equal, id)
+    | None => true
+    };
+  if (Option.equal(Id.equal, target, prev) && placed) {
+    z;
+  } else {
+    let z =
+      Zipper.update_refractors(z, r =>
+        {
+          ...r,
+          tail_target: target,
+        }
+      )
+      |> ProbePerform.add_ids_from_multi_term(~syntax, ~info_map);
+    Zipper.update_ephemerals(
+      eph => {
+        let eph =
+          switch (prev) {
+          | Some(old)
+              when
+                !Option.equal(Id.equal, Some(old), target)
+                && Id.Map.mem(eph, old) =>
+            Id.Map.set(eph, ~key=old, ~data=Refractors.mk_entry(Probe))
+          | _ => eph
+          };
+        switch (target) {
+        | Some(id) when Id.Map.mem(eph, id) =>
+          Id.Map.set(
+            eph,
+            ~key=id,
+            ~data=Refractors.mk_entry(~model=ProbeProj.tail_model, Probe),
+          )
+        | _ => eph
+        };
+      },
+      z,
+    );
+  };
+};

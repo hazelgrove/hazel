@@ -810,8 +810,17 @@ module Refractors = {
         z: Zipper.t,
       )
       : list(Node.t) => {
+    let armed = ((id, entry: Refractors.entry)) =>
+      !
+        ProjectorInfo.is_program_value(
+          ~tail=z.refractors.tail_target,
+          id,
+          entry.kind,
+          entry.model,
+        );
     (
       z.refractors.manuals
+      |> List.filter(~f=armed)
       |> List.concat_map(~f=((id, entry: Refractors.entry)) =>
            refractor_arms(
              ~id,
@@ -826,6 +835,7 @@ module Refractors = {
     @ (
       z.refractors.multis.ephemerals
       |> Id.Map.to_alist
+      |> List.filter(~f=armed)
       |> List.concat_map(~f=((id, entry: Refractors.entry)) =>
            refractor_arms(
              ~id,

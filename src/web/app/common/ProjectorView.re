@@ -256,6 +256,7 @@ let send = (~activate=false, outlet: outlet, id, action) =>
 module ViewCache = {
   type entry = {
     sources: ProbeProj.sources(string),
+    program_value: bool,
     syntax: Segment.t,
     status: Model.status,
     font_metrics: FontMetrics.t,
@@ -291,6 +292,7 @@ module ViewCache = {
       e.sources,
       sources,
     )
+    && Bool.equal(e.program_value, data.info.program_value)
     && Poly.equal(e.core_settings, core_settings)
     && Poly.equal(e.open_menu, OpenMenu.of_probe(data.p.id))
     && Poly.equal(e.status, data.status)
@@ -397,12 +399,18 @@ let below_wrapper =
     (
       font_metrics: FontMetrics.t,
       origin_col: int,
+      ~program_value,
+      ~shared=false,
       ~rows: option(int),
       v: Node.t,
     ) =>
   div(
     ~attrs=[
-      Attr.classes(["below-wrapper"]),
+      Attr.classes(
+        ["below-wrapper"]
+        @ (program_value ? ["program-value"] : [])
+        @ (shared ? ["shared-line"] : []),
+      ),
       /* Gates the scroll-affordance fade (proj-probe.css .at-bottom). */
       Attr.on_scroll_js_of_ocaml(evt => {
         JsUtil.sync_at_bottom_class(evt);
@@ -617,6 +625,7 @@ let mk_view =
         {
           sources,
           syntax: info.syntax,
+          program_value: info.program_value,
           status,
           font_metrics,
           core_settings,
@@ -638,6 +647,8 @@ let split_views =
       make_active,
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
+      ~drawer: Id.t => option(Node.t)=_ => None,
+      ~share_with_proof: int => bool=_ => false,
       ~skip_inline: bool,
       { p, offside_base, measurement, status, _ } as projector_data: Model.projector_data,
       projector_list: list(Id.t),
@@ -665,6 +676,24 @@ let split_views =
       ~kind=p.kind,
       ~id=p.id,
     );
+  /* The web editor owns interactive drawer contents. Compose them after
+     the cached projector view so a new step needs no global invalidation. */
+  let views =
+    switch (drawer(p.id)) {
+    | Some(node) => {
+        ...views,
+        below: Some(node),
+        below_rows: None,
+      }
+    | None => views
+    };
+  let views =
+    projector_data.info.program_value
+      ? {
+        ...views,
+        offside: None,
+      }
+      : views;
   let line_view = {
     let offside_view =
       views.offside
@@ -680,14 +709,18 @@ let split_views =
       |> Option.to_list;
     let below_view =
       views.below
-      |> Option.map(
-           ~f=
-             below_wrapper(
-               font_metrics,
-               measurement.origin.col,
-               ~rows=views.below_rows,
-             ),
-         )
+      |> Option.map(~f=node => {
+           let program_value = projector_data.info.program_value;
+           below_wrapper(
+             font_metrics,
+             measurement.origin.col,
+             ~program_value,
+             ~shared=
+               !program_value && share_with_proof(measurement.origin.row),
+             ~rows=views.below_rows,
+             node,
+           );
+         })
       |> Option.to_list;
     wrapper(
       (skip_inline ? [] : [views.inline])

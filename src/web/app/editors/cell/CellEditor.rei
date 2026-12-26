@@ -21,7 +21,8 @@ module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | MainEditor(CodeEditable.Update.t)
-    | ResultAction(EvalResult.Update.t);
+    | ResultAction(EvalResult.Update.t)
+    | DrawerRows(Haz3lcore.CachedSyntax.content, int);
   type mode =
     | Editable
     | ReadOnly
@@ -36,6 +37,8 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
+      ~tail_probe: bool=?,
+      ~drawers: bool=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
       ~queue_worker: option(WorkerServer.Request.value => int),
@@ -75,6 +78,7 @@ module View: {
         [
           | `Custom(Virtual_dom.Vdom.Node.t)
           | `EvalResults
+          | `StatusLine
           | `JustTheorems
           | `NoResults
           | `NoTheorems

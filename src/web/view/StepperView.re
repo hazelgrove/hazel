@@ -45,6 +45,25 @@ module Update = {
     };
   };
 
+  /* take back the last step shown, skipping hidden steps to the one before
+     (what the panel's undo does for the current step) */
+  let undo = (model: Model.t): option(t) => {
+    let rec last_shown = (depth, m: StepperBase.step_model, found) =>
+      switch (m.next_step) {
+      | None => found
+      | Some(n) =>
+        last_shown(
+          depth + 1,
+          n,
+          Poly.equal(m.hidden, Calc.Calculated(true)) ? found : Some(depth),
+        )
+      };
+    let rec at = (depth, a: t) =>
+      depth == 0 ? a : at(depth - 1, StepperBase.NextStep(a));
+    last_shown(0, model.root, None)
+    |> Option.map(~f=depth => at(depth, StepperBase.RemoveStep));
+  };
+
   let calculate =
       (
         ~settings: Calc.t(CoreSettings.t),
@@ -123,4 +142,26 @@ module View = {
         model.root,
       );
   };
+};
+
+/* rows a stepper takes: one code block per step shown (just the current
+   one unless history is on) */
+let rows = (~settings: CoreSettings.t, s: Model.t): int => {
+  let rec go = (m: StepperBase.step_model) => {
+    let here =
+      switch (m.editor) {
+      | _ when !StepperBase.Stepper.this_step_shown(~settings, m) => 0
+      | Calc.Calculated(ed) =>
+        Haz3lcore.Measured.total_rows(ed.editor.syntax.measured)
+      | Calc.Pending => 1
+      };
+    here
+    + (
+      switch (m.next_step) {
+      | Some(n) => go(n)
+      | None => 0
+      }
+    );
+  };
+  max(1, go(s.root));
 };

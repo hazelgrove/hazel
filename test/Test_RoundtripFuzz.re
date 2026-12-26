@@ -206,6 +206,81 @@ let load = (~root, src) => {
   };
 };
 
+/* Closed, terminating programs. Compose the body of a function called
+   with different arguments, then vary its surroundings independently.
+   Several subterms end at one token (the rightmost operand). */
+let drawer_calls =
+  QCheck.Gen.(
+    map(
+      ((n, ops, proof)) => {
+        let body =
+          List.fold(ops, ~init="x", ~f=(e, k) =>
+            switch (k mod 6) {
+            | 0 => "(" ++ e ++ ") * 2"
+            | 1 => "let x = x + 1 in " ++ e
+            | 2 => "if x == 0 then 3 else " ++ e
+            | 3 => "(" ++ e ++ " : Int)"
+            | 4 => "let h = fun y -> y + x in h(" ++ e ++ ")"
+            | _ => e ++ " - " ++ Int.to_string(k)
+            }
+          );
+        let inside = proof ? "theorem local = 1 == 1 in\n" : "";
+        "let f = fun x -> "
+        ++ inside
+        ++ body
+        ++ " + 1 in\n"
+        ++ "f("
+        ++ Int.to_string(n)
+        ++ ") + f("
+        ++ Int.to_string(n + 1)
+        ++ ")";
+      },
+      triple(int_bound(10), list_size(int_bound(2), int_bound(17)), bool),
+    )
+  );
+
+let drawer_programs =
+  QCheck.make(
+    ~print=Fn.id,
+    QCheck.Gen.(
+      map(
+        ((calls, prefix, tail)) => {
+          let body =
+            switch (tail) {
+            | 0 => "{ " ++ calls ++ "; let x = 2 }"
+            | 1 => "module M = { let n = " ++ calls ++ " } in M.n"
+            | 2 => "let n = " ++ calls ++ " in test n == n end; (n, n + 1)"
+            | _ => calls
+            };
+          switch (prefix) {
+          | 0 => "theorem one = 1 == 1 in\n" ++ body
+          | 1 => "hide $e in\n" ++ body
+          | 2 => "theorem a = true in theorem b = true in\n" ++ body
+          | _ => body
+          };
+        },
+        triple(drawer_calls, int_bound(5), int_bound(7)),
+      )
+    ),
+  );
+
+/* Site choices follow the source, so a seed does not depend on UUID order.
+   A mask chooses any subset, a separate index chooses a sample to step. */
+let drawer_cases =
+  QCheck.(triple(drawer_programs, int_bound(0x3fffffff), int_bound(255)));
+let drawer_sites = (z: Zipper.t) => {
+  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  let (info, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  Segment.ids(Zipper.zip(z))
+  |> List.stable_dedup(~compare=Id.compare)
+  |> List.filter(~f=id => Option.is_some(Statics.Map.lookup_exp(id, info)));
+};
+let probes = (z, ids) => {
+  let entry = Refractors.mk_entry(~model=ProbeProj.tail_model, Probe);
+  Zipper.update_manuals(_ => List.map(ids, ~f=id => (id, entry)), z);
+};
+
 /* Small enough for the caret to reach every member. Include blank
    lines either side of comments, literal projectors and open forms. */
 let item_programs = (~root): array(string) => {
@@ -221,6 +296,8 @@ let item_programs = (~root): array(string) => {
     "let x = [1, 2]" ++ sep ++ "\nlet y = (x",
     "let f = fun x -> x" ++ sep ++ "\nf(2) + 3 * 4",
     "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
+    outer("  theorem one = 1 == 1 in 1;\n  let x = 2", "M.x"),
+    "theorem ok = 1 == 1 in\nlet n = 1 in\nn",
     outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
     outer("  let a = 1;\n  let b = ", "M.a"),
     outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),

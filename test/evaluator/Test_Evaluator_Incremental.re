@@ -134,6 +134,7 @@ let test_add_stream_keeps_the_streams_entry = () => {
             all: false,
             own: SubexpProbeTargets.empty,
             pin: None,
+            full: None,
           },
           value: parse_exp("1"),
           state,

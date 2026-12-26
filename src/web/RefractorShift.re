@@ -60,12 +60,15 @@ let before: ref(option(measurement)) = ref(None);
 
 /* Relative to #main, which the sample focus bar moves when it shows or
  * hides; JsUtil.setup_focus_bar_scroll_compensation answers for that. */
-let top_in_main = (el: Js.t(Dom_html.element)): option(float) =>
+let in_main = (el: Js.t(Dom_html.element)) =>
   Util.JsUtil.get_elem_by_id_opt("main")
-  |> Option.map(~f=main =>
-       Js.to_float(el##getBoundingClientRect##.top)
-       -. Js.to_float(main##getBoundingClientRect##.top)
-     );
+  |> Option.map(~f=main => {
+       let rect = el##getBoundingClientRect;
+       let top =
+         Js.to_float(rect##.top)
+         -. Js.to_float(main##getBoundingClientRect##.top);
+       (top, Js.to_float(rect##.height), main);
+     });
 
 /* A probe is measured by its projector, which stands on the probed term's
  * last row, and stays when a toggled drawer moves the samples (and the
@@ -94,7 +97,7 @@ let before_render =
       ? {
         open Util.OptUtil.Syntax;
         let* (anchor, el) = find_anchor();
-        let+ top = top_in_main(el);
+        let+ (top, _, _) = in_main(el);
         {
           anchor,
           el,
@@ -178,12 +181,23 @@ let update =
           if (EdgeScroll.is_active() || !Util.JsUtil.connected(el)) {
             0.;
           } else {
-            Option.value_map(top_in_main(el), ~default=0., ~f=new_top =>
+            Option.value_map(
+              in_main(el), ~default=0., ~f=((new_top, height, main)) =>
               shift(
                 ~anchor,
                 ~moved=new_top -. top,
+                /* When all the code fits where it started, keep its first
+                   line visible. There may still be room to scroll, e.g.
+                   under the last value. Undo any browser anchoring via
+                   [moved], as for a drawer below the caret. */
                 ~delta_rows=
-                  () => above_locus_delta_rows(~prev_rows, ~syntax, z),
+                  () =>
+                    Float.(
+                      top >= 0.
+                      && top
+                      +. height <= of_int(main##.clientHeight)
+                    )
+                      ? 0 : above_locus_delta_rows(~prev_rows, ~syntax, z),
                 ~row_height=font_metrics.row_height,
               )
             );

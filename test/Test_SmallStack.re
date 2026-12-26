@@ -21,6 +21,7 @@ let chain = (n: int, last: Exp.t): (Exp.t, EvalInfo.t) => {
         all: false,
         own: SubexpProbeTargets.empty,
         pin: None,
+        full: None,
       },
     };
     statics := Id.Map.set(statics^, ~key=Exp.rep_id(e), ~data=entry);

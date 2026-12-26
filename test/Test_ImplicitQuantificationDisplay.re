@@ -120,7 +120,11 @@ let probe_text_value = (code: string): string => {
       Id.Map.set(
         acc,
         ~key=id,
-        ~data=Sample.{ refs: Statics.Map.refs_in(info_map, id) },
+        ~data=
+          Sample.{
+            full: false,
+            refs: Statics.Map.refs_in(info_map, id),
+          },
       )
     );
   let (_, state) =
@@ -983,7 +987,10 @@ let g : b -> a -> ? = f in g|},
         let targets =
           Id.Map.singleton(
             probe_id,
-            Sample.{ refs: Statics.Map.refs_in(info_map, probe_id) },
+            Sample.{
+              full: false,
+              refs: Statics.Map.refs_in(info_map, probe_id),
+            },
           );
         let (_, eval_state) =
           Evaluator.evaluate(

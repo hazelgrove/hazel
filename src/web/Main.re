@@ -5,6 +5,7 @@ module Bonsai = Bonsai_web_proc.Bonsai;
 open Bonsai.Let_syntax;
 
 let scroll_to_caret = ref(true);
+let reveal_step = ref(false);
 
 /* Per-slide scroll memory for tutorial mode. Each slide remembers where the
    user last left it; revisiting a slide restores that scroll position, while
@@ -121,6 +122,7 @@ let apply =
   /* Runs before the re-render, so caret_in_view sees the layout the user is
      looking at, not the one this action is about to make. */
   switch (updated.scroll) {
+  | Updated.NewStep => reveal_step := true
   | Updated.Always => scroll_to_caret := true
   | IfCaretVisible when JsUtil.caret_in_view() => scroll_to_caret := true
   | IfCaretVisible
@@ -298,6 +300,24 @@ let start = default_model => {
           ~restore=pending_scroll_restore^,
           ~animate=globals.settings.core.statics,
         );
+        if (reveal_step^) {
+          reveal_step := false;
+          AfterLayout.scroll(
+            () => {
+              let steps =
+                Dom_html.document##querySelectorAll(
+                  Js.string(".steps-drawer .step-display"),
+                );
+              Js.Opt.to_option(steps##item(steps##.length - 1))
+              |> Option.iter(~f=el =>
+                   Js.Unsafe.coerce(el)##scrollIntoView(
+                     [%js { val block = Js.string("nearest") }],
+                   )
+                 );
+            },
+            (),
+          );
+        };
         scroll_to_caret := false;
         pending_scroll_restore := None;
         /* Seed culling before the first scroll. */
