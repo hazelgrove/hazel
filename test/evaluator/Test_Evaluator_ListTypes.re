@@ -692,25 +692,48 @@ let lifted_in_constructor = (rs): (string, string) => {
 let beside_lifted = (rs): (string, string) => {
   let f = Printf.sprintf;
   let one = xs => List.nth_exn(xs, below(List.length(xs), rs));
-  let value = one(["N", "D(1)", "D(?)"]);
+  /* A cast through D(?) must retain the first payload type when the
+     next one disagrees, even if C goes from R to its unrolling.
+     Bind the intermediate value so its casts cannot be combined first. */
+  let through_unknown = below(3, rs) == 0;
+  let value =
+    through_unknown ? one(["D(1)", "D(?)"]) : one(["N", "D(1)", "D(?)"]);
+  let unrolled =
+    through_unknown
+      ? one(["(a = R -> Int)", "(a = + Nil + Cons(R))"]) : "(a = R -> Int)";
   let sums =
-    List.init(2 + below(3, rs), ~f=_ =>
-      (
-        one(["R", "(a = R -> Int)", "(a = ? -> Int)"]),
-        one(["D(Int)", "D(?)", "D(String)", "D(Int)", "D(?)", "?"]),
-        one(["N", "N", "N", "M"]),
-      )
-    );
+    if (through_unknown) {
+      [
+        ("R", "D(Int)", "N"),
+        (unrolled, "D(?)", "N"),
+        (unrolled, "D(String)", "N"),
+      ];
+    } else {
+      List.init(2 + below(3, rs), ~f=_ =>
+        (
+          one(["R", "(a = R -> Int)", "(a = ? -> Int)"]),
+          one(["D(Int)", "D(?)", "D(String)", "D(Int)", "D(?)", "?"]),
+          one(["N", "N", "N", "M"]),
+        )
+      );
+    };
   let program = held =>
-    "type R = (a = R -> Int) in\n"
+    f("type R = %s in\n", unrolled)
     ++ String.concat(
          List.mapi(sums, ~f=(i, (c, d, n)) =>
            f("type S%d = + C(%s) + %s + %s in\n", i, held(c), d, n)
          ),
        )
-    ++ List.foldi(sums, ~init=value, ~f=(i, e, _) =>
-         f("((%s : ?) : S%d)", e, i)
-       );
+    ++ (
+      through_unknown
+        ? f(
+            "let x : S0 = %s in let y : S1 = (x : ?) in let z : S2 = (y : ?) in z",
+            value,
+          )
+        : List.foldi(sums, ~init=value, ~f=(i, e, _) =>
+            f("((%s : ?) : S%d)", e, i)
+          )
+    );
   (program(c => c), program(_ => "Int"));
 };
 
@@ -1056,7 +1079,7 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
   ]
   @ List.concat([
       law(
-        ~quick=25,
+        ~quick=15,
         ~count=2000,
         "random casts in a row",
         source(cast_often),
@@ -1084,7 +1107,7 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
         gives_the_same(~same=same_unrolled),
       ),
       law(
-        ~quick=8,
+        ~quick=6,
         ~count=1000,
         "a value beside one that may be lifted",
         two_programs(beside_lifted),
@@ -1122,7 +1145,7 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
         steps_lawfully,
       ),
       law(
-        ~quick=3,
+        ~quick=2,
         ~count=300,
         "a random list, step by step",
         source(random_list),

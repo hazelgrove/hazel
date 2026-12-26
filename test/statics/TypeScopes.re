@@ -34,6 +34,22 @@ let nothing_declared = {
 let var = (x: string): Typ.t => G.Typ.var(x);
 let is_ctr = Token.is_ctr;
 
+/* The outer parameter is used at the inner binder's type. Reusing a
+   binder id here must not make those two types agree. */
+let nested_binders = (~outer, ~inner, name) => {
+  let bind = (tp, x, body) =>
+    G.Exp.typ_fun(
+      tp,
+      G.Exp.fn(G.Pat.asc(G.Pat.var(x), var(name)), body, None, None),
+      None,
+    );
+  bind(
+    outer,
+    "x",
+    bind(inner, "y", G.Exp.asc(G.Exp.var("x"), var(name))),
+  );
+};
+
 /* [copies]: whether a `typfun` may have the very binder of one around it, as a
    copy of an expression that a step puts into the expression has. */
 let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
@@ -257,7 +273,15 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
       ),
     );
   };
-  int_range(1, 9) >>= exp(nothing_declared);
+  let nested = {
+    let+ name = oneof_list(names);
+    let outer = G.TPat.var(name);
+    nested_binders(~outer, ~inner=copies ? outer : G.TPat.var(name), name);
+  };
+  oneof_weighted([
+    (1, nested),
+    (6, int_range(1, 9) >>= exp(nothing_declared)),
+  ]);
 };
 
 let arb_program = (~copies=false, ()): QCheck.arbitrary(Exp.t) =>

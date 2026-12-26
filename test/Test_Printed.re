@@ -50,9 +50,8 @@ let numbers = List.map(~f=n => Grammar.Exp(Exp.int(n)));
 let is_normal_form = (any: Any.t): bool => {
   let apart = Any.written_apart(any);
   let equal = Printed.equal.any;
-  equal(any, apart)
-  && equal(any, Printed.form(any))
-  && equal(Printed.form(any), Printed.form(apart));
+  let form = Printed.form(any);
+  equal(any, apart) && equal(any, form) && equal(form, Printed.form(apart));
 };
 
 /* [e] with each type variable, at a binder or a use, one of
@@ -83,12 +82,12 @@ let with_shadowing = (e: Language.Exp.t, seed: int): Language.Exp.t => {
 };
 
 /* The first is the one test meant to take every form of term through `form`.
-   Its 300 deep terms, in the full run, reach nearly all; the 300 shallow ones of
+   Its 300 deep terms, in the full run, reach nearly all; the shorter terms of
    the quick run miss some more, mostly arithmetic operators, and which ones
    depends on the seed. */
 let normal_form_tests =
   QuickAndSlow.law(
-    ~quick=300,
+    ~quick=65,
     ~count=300,
     ~slow_cases=QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
     "the form of a term is a normal form",
@@ -109,18 +108,16 @@ let read = AtOnce.exp;
 
 /* Renamed type variables print by names that tell them apart, so a term with
    them equals its print read back. */
-let print_reads_back_test =
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name="a type with shadowing equals its print read back",
-      ~count=300,
-      QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
-      ty => {
-        let e = Exp.asc(Exp.int(1), Language.Typ.replace_temp(ty));
-        Printed.equal.exp(e, read(QCheck_Util.show_core_exp(e)));
-      },
-    ),
+let print_reads_back_tests =
+  QuickAndSlow.law(
+    ~quick=70,
+    ~count=300,
+    "a type with shadowing equals its print read back",
+    QCheck.make(~print=Language.Typ.show, Test_Typ.gen_shadowing),
+    ty => {
+      let e = Exp.asc(Exp.int(1), Language.Typ.replace_temp(ty));
+      Printed.equal.exp(e, read(QCheck_Util.show_core_exp(e)));
+    },
   );
 
 /* The law of `Printed.equal`: two programs are equal exactly when their prints
@@ -760,8 +757,6 @@ let tests = (
             true,
             Printed.equal.exp(read(a), read(b)),
           );
-        let differ = (a, b) =>
-          printing_keeps(a ++ " vs " ++ b, eq => eq.exp(read(a), read(b)));
         same("(`a`=1, 2)", "(a=1, 2)");
         same("x.`a`", "x.a");
         same("fun (`a`=x, y) -> 1", "fun (a=x, y) -> 1");
@@ -773,14 +768,23 @@ let tests = (
             l => "fun (" ++ l ++ "=x, y) -> 1",
             l => "1 : (" ++ l ++ "=Int, Bool)",
           ],
-          ~f=program =>
-          List.iteri(labels, ~f=(i, a) =>
-            List.iteri(labels, ~f=(j, b) =>
-              if (i < j) {
-                differ(program(a), program(b));
-              }
-            )
-          )
+          ~f=program => {
+            let terms =
+              List.map(
+                labels,
+                ~f=l => {
+                  let src = program(l);
+                  (src, read(src));
+                },
+              );
+            List.iteri(terms, ~f=(i, (a, x)) =>
+              List.iteri(terms, ~f=(j, (b, y)) =>
+                if (i < j) {
+                  printing_keeps(a ++ " vs " ++ b, eq => eq.exp(x, y));
+                }
+              )
+            );
+          },
         );
       },
     ),
@@ -884,13 +888,15 @@ let tests = (
           "1 then 2",
           "1 end 2",
         ];
-        List.iteri(joined, ~f=(i, a) =>
-          List.iteri(joined, ~f=(j, b) =>
+        /* Two readings so even a term compared with itself has distinct ids. */
+        let terms = List.map(joined, ~f=s => (s, read(s), read(s)));
+        List.iteri(terms, ~f=(i, (a, x, _)) =>
+          List.iteri(terms, ~f=(j, (b, _, y)) =>
             check(
               bool,
               a ++ " vs " ++ b,
               Int.equal(i, j),
-              Printed.equal.exp(read(a), read(b)),
+              Printed.equal.exp(x, y),
             )
           )
         );
@@ -1332,9 +1338,8 @@ let tests = (
         );
       },
     ),
-    print_reads_back_test,
-    Law.test(`Quick, ~sizes=[1, 2, 3], 10),
+    Law.test(`Quick, ~sizes=[1, 2, 3], 5),
     Law.test(`Slow, ~sizes=[1, 2, 3, 4, 4, 8], 500),
-    ...normal_form_tests,
+    ...print_reads_back_tests @ normal_form_tests,
   ],
 );

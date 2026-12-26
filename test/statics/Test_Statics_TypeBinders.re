@@ -462,23 +462,9 @@ let tests = (
       "a typfun in a copy of itself does not capture the outer's type",
       `Quick,
       () => {
-        let typfun = (tp, x, body) =>
-          TypeScopes.(
-            G.Exp.typ_fun(
-              tp,
-              G.Exp.fn(
-                G.Pat.asc(G.Pat.var(x), var("a")),
-                body,
-                None,
-                None,
-              ),
-              None,
-            )
-          );
         let errors = inner => {
           let outer = TypeScopes.G.TPat.var("a");
-          let x_at_a = TypeScopes.(G.Exp.asc(G.Exp.var("x"), var("a")));
-          typfun(outer, "x", typfun(inner(outer), "y", x_at_a))
+          TypeScopes.nested_binders(~outer, ~inner=inner(outer), "a")
           |> marks_of
           |> List.length;
         };
