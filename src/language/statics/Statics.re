@@ -1364,10 +1364,11 @@ and uexp_to_info_map_core =
       let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
 
       let (syn_v, marks_v) =
-        switch (Ctx.lookup_value(ctx, name)) {
-        | Some(Variable({ typ, _ })) => (typ, [])
-        /* A name written as a variable is no constructor's. */
-        | Some(Constructor(_))
+        /* A newer constructor of this name does not hide the variable: a module
+           reads its members by such names, also a module M beside
+           type T = + M + B. */
+        switch (Ctx.lookup_var(ctx, name)) {
+        | Some({ typ, _ }) => (typ, [])
         | None => (SynTy.unknown_internal(), [Mark.Free(name)])
         };
       add(
