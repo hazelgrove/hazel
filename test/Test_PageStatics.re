@@ -327,6 +327,34 @@ let tab = () => {
   require("stale Tab", Result.is_error(accept(stale)));
 };
 
+/* Tab can arrive in the same burst as the 'e'. It must do what it
+   would have done if the check had finished between the two keys. */
+let fast_tab = () => {
+  let ui = {
+    ...Web.Settings.Model.init,
+    core: settings,
+  };
+  let key = (action, model) =>
+    Web.CodeEditable.Update.update(~settings=ui, action, model).model;
+  let start =
+    Test_Editing.parse_zipper("let m = (length=1,x=2) in m.l¦")
+    |> Editor.Model.mk(~root=Exp)
+    |> Code.Model.mk
+    |> calculate(~is_edited=true, ~statics_mode=Force);
+  let typed = key(Perform(Insert("e")), start);
+  let commit = mode => {
+    let model = calculate(~is_edited=true, ~statics_mode=mode, typed);
+    let result = key(TAB, model);
+    Printer.of_segment(MakeTerm.semantic_source(result.editor.state.zipper));
+  };
+  let immediate = commit(Force);
+  require(
+    "accepted length",
+    String.is_suffix(immediate, ~suffix="m.length"),
+  );
+  Alcotest.(check(string, "Tab during debounce", immediate, commit(Defer)));
+};
+
 let tests = (
   "PageStatics",
   QuickAndSlow.law(
@@ -360,5 +388,8 @@ let tests = (
             );
       }),
     )
-  @ [Alcotest.test_case("Tab rechecks the offered suffix", `Quick, tab)],
+  @ [
+    Alcotest.test_case("Tab rechecks the offered suffix", `Quick, tab),
+    Alcotest.test_case("Tab during debounce", `Quick, fast_tab),
+  ],
 );
