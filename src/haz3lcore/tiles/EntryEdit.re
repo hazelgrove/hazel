@@ -226,6 +226,14 @@ let render = (~permutation=false, b, items) => {
                 ? first_gap
                 : List.is_empty(i.gap) || phys_equal(i.gap, first_gap)
                     ? fresh_gap(i.col) : i.gap;
+        /* The first newline is a boundary. If the item starts with
+           another newline, its indentation comes after that one. */
+        let gap = switch(gap,List.hd(i.above)) {
+        | ([lb,...indent],above) when Piece.is_linebreak(lb) =>
+          let blank=Option.exists(above,~f=Piece.is_linebreak);
+          blank ? [lb] : List.is_empty(indent) ? [lb,...spaces(i.col)] : gap
+        | _ => gap /* inline boundary */
+        };
         let term =
           Sort.equal(b.sort, Mod)
             ? k + 1 < count || b.terminated : Poly.equal(i.kind, Stmt);
@@ -316,7 +324,7 @@ let locate = (program, id) => {
 
 let arrive = (sort, col, i: item) => {
   let same = Sort.equal(sort, i.sort);
-  let shift = ps => col == i.col ? ps : Indentation.shift(col - i.col, ps);
+  let shift = ps => col == i.col ? ps : Indentation.shift(~keep_blank=true,col - i.col, ps);
   {
     ...i,
     sort,
@@ -431,7 +439,7 @@ let close = (i: item) =>
           && Id.equal(Piece.id(p), i.id)
           && List.for_all(tail, ~f=Piece.is_grout) => {
         ...i,
-        body: [p],
+        body: [SpaceNormalize.normalize_piece(p)],
       }
     | _ => refuse(Incomplete) /* other text would be swallowed */
     };
@@ -454,7 +462,8 @@ let apply = (program, ids, op) =>
         refuse(Result);
       }
     );
-    let first = List.hd_exn(taken);
+    let first = need(Missing,List.hd(taken));
+    let before = program;
     let (program, focus) =
       switch (op) {
       | Delete => (render(b, rest), Option.map(List.hd(rest), ~f=i => i.id))
@@ -462,7 +471,7 @@ let apply = (program, ids, op) =>
         let copies = List.map(taken, ~f=i => copy(close(i)));
         let (k, _) = target(b, List.last_exn(taken).id);
         let (left, right) = List.split_n(b.items, k + 1);
-        (render(b, left @ copies @ right), Some(List.hd_exn(copies).id));
+        (render(b, left @ copies @ right), Option.map(List.hd(copies),~f=i=>i.id));
       | Move(place) =>
         let dest =
           switch (place) {
@@ -512,7 +521,10 @@ let apply = (program, ids, op) =>
       | None => [Piece.mk_grout(Convex), ...program]
       };
     Ok({
-      program,
+      program: switch(op) {
+      | Move(_) => Indentation.follow_comments(~before=Indentation.comment_columns(before),program)
+      | Duplicate | Delete => program
+      },
       focus,
     });
   }) {

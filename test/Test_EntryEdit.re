@@ -309,6 +309,27 @@ let locality = {
     },
   );
 };
+/* Out past the module, then back to the original slot. Vary the
+   member, including the last, where the semicolon changes sides. */
+let crossing = QuickAndSlow.law(~quick=4,~count=90,
+  "a member out and back keeps its row, spelling and parse",
+  QCheck.int_bound(0xffffff), seed=>{
+    let (_,tokens,_)=Test_CompletionLaw.unfinished_members(~root=Exp,seed);
+    let seg=read(Test_CompletionLaw.Broken.text(tokens));
+    let m=List.hd_exn(rows(seg));
+    let k=seed mod List.length(m.children);
+    let a=List.nth_exn(m.children,k);
+    let out=edit(seg,[a.id],Move(After(m.id))).program;
+    let expected={...m,children:List.filter(m.children,~f=r=> !Id.equal(a.id,r.id))};
+    require("member out",out, String.equal(show([expected,a]),show(List.take(rows(out),2))) && Id.equal(a.id,List.nth_exn(rows(out),1).id));
+    reload(out);
+    let place=switch(List.nth(m.children,k+1)){
+    | Some(next)=> Before(next.id)
+    | None=> Into(m.id)
+    };
+    same(seg,edit(out,[a.id],Move(place)).program);
+    true;
+  });
 let tests = (
   "EntryEdit",
   [
@@ -317,6 +338,7 @@ let tests = (
     test_case("atomic refusals", `Quick, refusals),
   ]
   @ members
+  @ crossing
   @ copies
   @ locality
   @ history,

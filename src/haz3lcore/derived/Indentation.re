@@ -700,7 +700,7 @@ let resize_run = (n: int, spaces: Segment.t): Segment.t => {
 
 /* Uniformly shift the indentation of every line in the segment,
  * reusing existing space pieces where possible */
-let shift = (delta: int, seg: Segment.t): Segment.t =>
-  Segment.map_indents(seg, ~f=(~blank as _, _, spaces) =>
-    resize_run(max(0, List.length(spaces) + delta), spaces)
+let shift = (~keep_blank=false,delta: int, seg: Segment.t): Segment.t =>
+  Segment.map_indents(seg, ~f=(~blank, _, spaces) =>
+    keep_blank && blank ? spaces : resize_run(max(0, List.length(spaces) + delta), spaces)
   );
