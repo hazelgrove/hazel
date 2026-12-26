@@ -44,7 +44,7 @@ let to_start: Zipper.t => Zipper.t;
 let to_end: Zipper.t => Zipper.t;
 let to_linebreak_raw: (Util.Direction.t, Zipper.t) => option(Zipper.t);
 let to_linebreak: (Util.Direction.t, Zipper.t) => option(Zipper.t);
-let pre_unselect: (Action.move, ZipperBase.t) => ZipperBase.t;
+let unselect_at_focus: Zipper.t => Zipper.t;
 let skip_indent: (~fuel: int=?, Util.Direction.t, Zipper.t) => Zipper.t;
 let go:
   (
