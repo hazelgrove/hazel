@@ -15,7 +15,7 @@
 (library
  (name editorWork)
  (modules editorWork)
- (libraries haz3lcore))
+ (libraries haz3lcore js_of_ocaml))
 
 ; Also what the incremental laws in test/evaluator compare with
 
