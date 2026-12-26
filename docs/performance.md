@@ -270,6 +270,12 @@ after an action, not what the action costs. Timing the editor's real update
 path is part of the follow-up plan in
 [#2771](https://github.com/hazelgrove/hazel/issues/2771).
 
+Each timing round starts a fresh Node process. It runs `let100/cold`
+first, so V8 can still be compiling statics and syntax during the first
+measured pass, even after the untimed pass. Both passes use
+`EditorWork.fresh_copy` to give every piece a new id. Warming up V8
+therefore leaves the program cold.
+
 The PR defaults retain five timing rounds per side with one measured run
 after warmup, and one incremental round with one repetition over the full
 corpus. The report lets V8 schedule collections during incremental runs
