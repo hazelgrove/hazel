@@ -865,8 +865,9 @@ and Typ: {
        other capitalized name. Read them as MakeTerm does. */
     | TypVar(s) =>
       switch (Language.BaseAtom.typ_term_of(s)) {
-      | Some(DrvQuoteTy(sort)) => drv_typ(sort)
-      | _ => var(s)
+      | Some(term) =>
+        Language.Grammar.map_typ_annotation(_ => false, Language.Typ.temp(term))
+      | None => var(s)
       }
     | ParenTyp(t) => parens(of_menhir_ast(t))
     | TupleType([]) => prod([])
