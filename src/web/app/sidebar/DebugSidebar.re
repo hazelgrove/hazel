@@ -436,7 +436,7 @@ let label_inference_str = (li: option(Info.label_inference(_))): string =>
   | None => "None"
   | Some(SingletonLabelInference({ label, _ })) =>
     "SingletonLabelInference(" ++ label ++ ")"
-  | Some(MultiLabelInference({ reordered, introduced_labels })) =>
+  | Some(MultiLabelInference({ reordered, introduced_labels, matched: _ })) =>
     sprintf(
       "MultiLabelInference(reordered=%b, introduced=[%s])",
       reordered,

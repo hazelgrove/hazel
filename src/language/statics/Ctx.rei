@@ -26,6 +26,11 @@ type var_entry = {
   id: Id.t,
   typ: TermBase.typ_t,
   custom_statics: option(custom_statics),
+  /* The module this name is another name for, by its path: `A` after
+     `module B = A`, `P.I` after `let b = P.I`. None for a module of its own,
+     and for a value that is no module. Written by the module's first name
+     (Typ.canonical_path), which is bound where this one is. */
+  stands_for: option(TermBase.typ_t),
 };
 
 type tvar_entry = {
@@ -85,6 +90,9 @@ let extend_alias:
 let add_ctrs_with_params:
   (t, TyVar.t, list(list(TermBase.TPat.t)), TermBase.Typ.sum_map) => t;
 let set_use_mode: (t, option(Operators.mode)) => t;
+/* ctx where each of these names, the newest bound, is known to stand for that
+   module. */
+let note_modules: (list((TyVar.t, TermBase.typ_t)), t) => t;
 
 /* Whether a value of type [ty] may be a module, as far as the form of [ty]
    tells: a name may stand for the type of one. */

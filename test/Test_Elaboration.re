@@ -1638,6 +1638,7 @@ module EmbeddedTypes = {
           id: Id.mk(),
           typ: ty,
           custom_statics: None,
+          stands_for: None,
         }),
       );
     check(

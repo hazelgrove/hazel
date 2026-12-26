@@ -2,69 +2,29 @@
    signature expects of its items, what the body exports, and how the two
    compare. Signature types are closed (TypeDecl.close). */
 
-/* The type path that [e] is, if it is one: a module variable, or a member of
-   one, `M.P`. */
-let rec path_of = (ctx: Ctx.t, e: Exp.t): option(Typ.t) =>
+/* The variable that [e] is, as the root of a path. A capitalized one is parsed as
+   a constructor. */
+let path_root = (ctx: Ctx.t, e: Exp.t): option(Ctx.var_entry) =>
   switch (Exp.term_of(e)) {
-  | Parens(e) => path_of(ctx, e)
-  | Var(name) =>
-    switch (Ctx.lookup_value(ctx, name)) {
-    | Some(Variable({ name, _ })) =>
-      Some((Var(name): Typ.term) |> Typ.temp)
+  | Var(x)
+  | Constructor(x, _) =>
+    switch (Ctx.lookup_value(ctx, x)) {
+    | Some(Variable(entry)) => Some(entry)
     | Some(Constructor(_))
     | None => None
     }
-  | Dot(e, { term: Label(_) as label, _ }) =>
-    path_of(ctx, e)
-    |> Option.map(~f=path =>
-         ProdProjection(path, Label.temp(label)) |> Typ.temp
-       )
-  | Dot(
-      _,
-      { term: Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _ },
-    )
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Fun(_)
-  | TypFun(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | LivelitName(_)
-  | Let(_)
-  | Theorem(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | TyAlias(_)
-  | Use(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Closure(_)
-  | Projector(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Asc(_)
-  | Module(_)
-  | ModuleExp(_) => None
+  /* No other form is a variable. */
+  | _ => None
+  };
+
+let rec path_of = (~root: Exp.t => option(Typ.t), e: Exp.t): option(Typ.t) =>
+  switch (Exp.term_of(e)) {
+  | Parens(e)
+  | Projector(_, e) => path_of(~root, e)
+  | Dot(left, { term: Label(label), _ }) =>
+    path_of(~root, left) |> Option.map(~f=Typ.project(_, [label]))
+  /* Any other form is what a path starts at, if there is one. */
+  | _ => root(e)
   };
 
 let root_co_ctx = (ctx: Ctx.t, ~id: Id.t, x: TyVar.t): CoCtx.t =>

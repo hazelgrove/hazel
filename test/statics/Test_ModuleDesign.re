@@ -577,6 +577,71 @@ let names_for_showing =
        line("shown, " ++ name, program, expected)
      );
 
+/* A second name for a module, `module B = A` or `let b = A`, in every place a
+   type is checked; and what a type is called by the names that are left. */
+let m = "module M = { type T = Int; type L(a) = [a]; let x : T = 1; let l : L(T) = [2] } in\n";
+let second_names_shown =
+  [
+    (
+      "the second name hidden",
+      m
+      ++ "module N = M in\nlet y = N.x in\nmodule N = { type T = Bool } in\n(y : Bool)",
+      Errors(["y: Expecting type Bool but got inconsistent type M.T"]),
+    ),
+    (
+      "the first name hidden",
+      m
+      ++ "module N = M in\nlet y = M.l in\nmodule M = { type T = Bool } in\n(y : Bool)",
+      Errors(["y: Expecting type Bool but got inconsistent type N.L(N.T)"]),
+    ),
+    (
+      "two of three names hidden",
+      m
+      ++ "module N = M in\nlet k = N in\nlet y = k.x in\nlet k = 1 in\nmodule M = { let x = 1 } in\n(y : Bool)",
+      Errors(["y: Expecting type Bool but got inconsistent type N.T"]),
+    ),
+    (
+      "all names hidden",
+      m
+      ++ "module N = M in\nlet y = N.x in\nmodule N = { let x = 1 } in\nmodule M = { let x = 1 } in\n(y : Bool)",
+      Errors(["y: Expecting type Bool but got inconsistent type Int"]),
+    ),
+    (
+      "hidden, and another module with an equal type",
+      m
+      ++ "module K = { type T = Int } in\nmodule N = K in\nlet y = M.x in\nmodule M = { let x = 1 } in\n(y : Bool)",
+      Errors(["y: Expecting type Bool but got inconsistent type Int"]),
+    ),
+    (
+      "out of a block",
+      m ++ "let y = (module N = M in N.x) in\n(y : Bool)",
+      Errors(["y: Expecting type Bool but got inconsistent type M.T"]),
+    ),
+    (
+      "out of a case",
+      m ++ "let y = (case (M, 1) | (n, _) => n.x end) in\n(y : Bool)",
+      Errors(["y: Expecting type Bool but got inconsistent type M.T"]),
+    ),
+    (
+      "a part of a tuple",
+      m ++ "let (n, k) = (M, 1) in\nlet y = n.x in\nlet n = k in\n(y : Bool)",
+      Errors(["y: Expecting type Bool but got inconsistent type M.T"]),
+    ),
+    (
+      "a sub-module",
+      "module P = { "
+      ++ "module M = { type T = Int; let x : T = 1 } } in\nmodule Q = P in\nlet y = Q.M.x in\nmodule Q = { let x = 1 } in\n(y : Bool)",
+      Errors(["y: Expecting type Bool but got inconsistent type P.M.T"]),
+    ),
+    (
+      "a parameter",
+      "fun (m : { type T = Int; let x : T }) -> let n = m in let y = n.x in let n = 1 in (y : Bool)",
+      Errors(["y: Expecting type Bool but got inconsistent type m.T"]),
+    ),
+  ]
+  |> List.map(~f=((name, program, expected)) =>
+       line("a second name, " ++ name, program, expected)
+     );
 /* A type that a signature does not list has no name outside its module, though a
    member that is kept was written by it. */
 let names_left_out = {
@@ -647,6 +712,108 @@ let names_left_out = {
   ]
   |> List.map(~f=((name, program, expected)) =>
        line("the name of a type left out, " ++ name, program, expected)
+     );
+};
+
+/* Second names, and members that a signature leaves out: a signature that is
+   written makes a module of its own, which is not the one it was made of, and what
+   it leaves out is gone by every name. */
+let second_names_left_out = {
+  let wide = "type W = { let h : Int; let x : Int } in\nlet w : W = { let h = 1; let x = 2 } in\n";
+  let m = "module M = { type T = (Int, Int); let h = 1; let x : T = (1, 2) } in\n";
+  let s = "{ type T = (Int, Int); let x : T }";
+  let not_bool = (at, ty) =>
+    Errors([at ++ ": Expecting type Bool but got inconsistent type " ++ ty]);
+  let no_h = at =>
+    Errors([at ++ ": Module has no member h; its members are x"]);
+  [
+    (
+      "of a module with members left out",
+      "module M : { let x : Int } = { type T = Int; let x : T = 2 } in\nmodule N = M in\n(N.x, (? : N.T))",
+      Errors(["T: Module has no type member T"]),
+    ),
+    (
+      "that a signature is written at",
+      m ++ "module N : " ++ s ++ " = M in\nN.h",
+      no_h("h"),
+    ),
+    (
+      "in parentheses with the signature",
+      m ++ "module N = (M : " ++ s ++ ") in\nN.h",
+      no_h("h"),
+    ),
+    (
+      "of what a signature is written at, both hidden",
+      m
+      ++ "module N : "
+      ++ s
+      ++ " = M in\nmodule K = N in\nlet y = K.x in\nmodule K = {} in\nmodule N = {} in\n(y : Bool)",
+      not_bool("y", "(Int, Int)"),
+    ),
+    (
+      "of what a signature is written at, one hidden",
+      m
+      ++ "module N : "
+      ++ s
+      ++ " = M in\nmodule K = N in\nlet y = N.x in\nmodule N = {} in\n(y : Bool)",
+      not_bool("y", "K.T"),
+    ),
+    (
+      "among the members left out",
+      m
+      ++ "module P : { let x : (Int, Int) } = { module J = M; let x : J.T = J.x } in\n(P.x : Bool)",
+      not_bool("P.x", "(Int, Int)"),
+    ),
+    (
+      "of a module among those left out",
+      "module P : { module J : "
+      ++ s
+      ++ " } =\n{ module I = { type T = (Int, Int); let x : T = (1, 2); let h = 3 }; module J = I } in\n(P.J.x : Bool)",
+      not_bool("P.J.x", "P.J.T"),
+    ),
+    (
+      "for a member that lists less",
+      m ++ "module P : { module J : " ++ s ++ " } = { module J = M } in\nP.J.h",
+      no_h("h"),
+    ),
+    (
+      "for a member that lists less, as the program runs",
+      m ++ "module P : { module J : " ++ s ++ " } = { module J = M } in\nP",
+      Runs("{ module J = { type T = (Int, Int); let x = (1, 2) } }"),
+    ),
+    (
+      "where no signature is written",
+      m
+      ++ "module N = M in\nlet f = fun (m : { let x : (Int, Int) }) -> m.x in\nf(N)",
+      Errors([
+        "N: Expecting type { let x:(Int, Int) } but got inconsistent type { type T = (Int, Int); let h:Int; let x:T }; to leave out its other members, write the signature at the module, e.g. (m : S)",
+      ]),
+    ),
+    (
+      "in a module, for one with a wider signature",
+      wide
+      ++ "module M : { module J : { let x : Int }; let y : Int } =\n"
+      ++ "{ module I : W = w; module J = I; let y = I.h } in\n"
+      ++ "module K = M.J in\n(M.y, K.h)",
+      no_h("h"),
+    ),
+    (
+      "in a module, for one with a wider signature, as the program runs",
+      wide
+      ++ "module M : { module J : { let x : Int }; let y : Int } =\n"
+      ++ "{ module I : W = w; module J = I; let y = I.h } in\nM",
+      Runs("{ module J = { let x = 2 }; let y = 1 }"),
+    ),
+    (
+      "for a module inside, whose type keeps its name",
+      "module M = { module P = { type T = Bool; let x : T = true; let h = 1 } } in\n"
+      ++ "module N : { module P : { type T = Bool; let x : T } } = M in\n"
+      ++ "module K = N in\n(K.P.x : Int)",
+      Errors(["K.P.x: Expecting type Int but got inconsistent type K.P.T"]),
+    ),
+  ]
+  |> List.map(~f=((name, program, expected)) =>
+       line("a second name, " ++ name, program, expected)
      );
 };
 
@@ -1121,6 +1288,8 @@ let beside_left_out =
         "let a : { module P : { let x : Int; ? } } = { module P = { let h = 1; let x = 2; ? }$ } in a.P.h",
         "let m = { module P = { let h = 1; let x = 2; ? }$ } in let a : { module P : { let x : Int; ? } } = m in a.P.h",
         "(fun (a : { module P : { let x : Int; ? } }) -> a.P.h)({ module P = { let h = 1; let x = 2; ? }$ })",
+        "module M = { module P = { let h = 1; let x = 2; ? }$ } in module N : { module P : { let x : Int; ? } } = M in module K = N.P in K.h",
+        "module M : { module J : { let x : Int; ? } } = { module I = { let h = 1; let x = 2; ? }$; module J = I } in module K = M in K.J.h",
         "let m = { let f = fun n : Int -> { let x = n; ? }$ } in let a : { let f : Int -> ? } = m in (a.f(1) : { let x : Int }).x",
         "let m = { let xs = [{ let x = 1; ? }]$ } in let a : { let xs : [?] } = m in case a.xs | [p] => (p : { let x : Int }).x | _ => 0 end",
         "let m = { let p = ({ let x = 1; ? }, 1)$ } in let a : { let p : (?, Int) } = m in let (q, _) = a.p in (q : { let x : Int }).x",
@@ -2230,8 +2399,9 @@ let gen_members: QCheck.Gen.t(list(member)) = {
 };
 
 /* The value of a program, and its errors, each as its term and its kind: a
-   message shows a signature by its name where it has one. */
-let value_and_errors = (program: string): list(string) => {
+   message shows a signature by its name where it has one. Without [by_term], the
+   kinds alone. */
+let value_and_errors = (~by_term=true, program: string): list(string) => {
   let exp = read(program);
   let errors =
     Id.Map.fold(
@@ -2239,8 +2409,11 @@ let value_and_errors = (program: string): list(string) => {
       ~init=[],
       ~f=(~key as _, ~data as info: Info.t, acc) =>
       List.map(Info.marks_of(info), ~f=mark =>
-        on_one_line(Haz3lcore.ErrorPrint.term_string_of(info))
-        ++ ": "
+        (
+          by_term
+            ? on_one_line(Haz3lcore.ErrorPrint.term_string_of(info)) ++ ": "
+            : ""
+        )
         ++ Mark.Variants.to_name(mark)
       )
       @ acc
@@ -2319,6 +2492,33 @@ let gen_use = (members: list(member)): QCheck.Gen.t(string => string) => {
         ),
       ]);
 };
+
+/* A value [x] of the module [value] at the type [ty] of the module [at], in
+   each place a type is checked. */
+let used_at = (~signature, ~ty, ~x) => [
+  (~at, ~value) => Printf.sprintf("(%s.%s : %s.%s)", value, x, at, ty),
+  (~at, ~value) =>
+    Printf.sprintf("(let z : %s.%s = %s.%s in z)", at, ty, value, x),
+  (~at, ~value) =>
+    Printf.sprintf("(fun (z : %s.%s) -> z)(%s.%s)", at, ty, value, x),
+  (~at, ~value) =>
+    Printf.sprintf(
+      "(module Q : { let z : %s.%s } = { let z = %s.%s } in Q.z)",
+      at,
+      ty,
+      value,
+      x,
+    ),
+  (~at, ~value) =>
+    Printf.sprintf(
+      "(fun (q : %s) -> (q.%s : %s.%s))(%s)",
+      signature,
+      x,
+      at,
+      ty,
+      value,
+    ),
+];
 
 let gen_order: QCheck.Gen.t(list(int)) =
   QCheck.Gen.(list_size(return(4), int_range(0, 9)));
@@ -2404,6 +2604,166 @@ let named_signature =
                String.concat(
                  ~sep="\n",
                  [program, "written out:"] @ written @ ["by name:"] @ named,
+               ),
+             );
+        },
+      );
+    },
+  );
+
+let rec without_faults = (members: list(member)): list(member) =>
+  List.map(
+    members,
+    ~f=
+      fun
+      | Value(x, ty, _) => Value(x, ty, Right)
+      | Type(name, ty, _) => Type(name, ty, Right)
+      | Module(l, members, _) => Module(l, without_faults(members), Right),
+  );
+
+/* A right module, and a value of it at a type of it: as often as not its own. */
+type second_names = {
+  members: list(member),
+  ty: string,
+  x: string,
+  bind: (string, string, string => string) => string,
+  place: int,
+  binders: (string, string),
+};
+let gen_second_names: QCheck.Gen.t(second_names) = {
+  open QCheck.Gen;
+  let+ members = map(without_faults, gen_members)
+  and+ own = bool
+  and+ ty = int_range(0, 9)
+  and+ x = int_range(0, 9)
+  and+ (_, bind) = oneof_list(binders)
+  and+ place = int_range(0, 4)
+  and+ first = oneof_list(["module B", "let b"])
+  and+ second = oneof_list(["module C", "let c"]);
+  let members = [
+    Type("S", List(Int), Right),
+    Value(
+      {
+        keyword: "let",
+        name: "s",
+        typed: true,
+      },
+      Named("S"),
+      Right,
+    ),
+    ...members,
+  ];
+  let nth = (xs, i) => List.nth_exn(xs, i mod List.length(xs));
+  let values =
+    List.filter_map(
+      members,
+      ~f=
+        fun
+        | Value({ name, _ }, _, _) => Some(name)
+        | Type(_)
+        | Module(_) => None,
+    );
+  {
+    members,
+    ty: own ? "S" : nth(List.concat_map(members, ~f=type_names), ty),
+    x: own ? "s" : nth(values, x),
+    bind,
+    place,
+    binders: (first, second),
+  };
+};
+
+/* The module, a second name for it and a third for that; and in their scope the
+   value by the [value]th name at the type by the [at]th. */
+let by_names =
+    (
+      { members, ty, x, bind, place, binders: (first, second) },
+      ~at: int,
+      ~value: int,
+    )
+    : string => {
+  let signature = signature_text(members);
+  let bound = binder => List.last_exn(String.split(binder, ~on=' '));
+  bind(
+    signature,
+    module_text([], members),
+    name => {
+      let names = [name, bound(first), bound(second)];
+      Printf.sprintf(
+        "%s = %s in %s = %s in %s",
+        first,
+        name,
+        second,
+        bound(first),
+        List.nth_exn(
+          used_at(~signature, ~ty, ~x),
+          place,
+          ~at=List.nth_exn(names, at),
+          ~value=List.nth_exn(names, value),
+        ),
+      );
+    },
+  );
+};
+
+/* What is said of the member [x], taken by the second name or by the first, where
+   the second name is hidden. */
+let type_shown =
+    ({ members, x, bind, binders: (second, _), _ }, ~by_second): outcome =>
+  bind(
+    signature_text(members),
+    module_text([], members),
+    name => {
+      let bound = List.last_exn(String.split(second, ~on=' '));
+      Printf.sprintf(
+        "%s = %s in let r = %s.%s in %s = { let z = 1 } in (r : { let q : Int })",
+        second,
+        name,
+        by_second ? bound : name,
+        x,
+        second,
+      );
+    },
+  )
+  |> read
+  |> outcome_of(~around_a_hole=false);
+
+/* `module B = A` and `let b = A` make no new module, nor does a third name: a
+   value by one name is of a type by another as it is by one name for both. That
+   the types are known would do for this; that the name is one for `A`
+   (Ctx.var_entry's stands_for) shows where it is hidden, as its types go by `A`
+   then. */
+let second_names =
+  QuickAndSlow.law(
+    ~quick=5,
+    ~count=1000,
+    "A module by a second name is the same module",
+    QCheck.make(gen_second_names, ~print=by_names(~at=0, ~value=0)),
+    drawn => {
+      QCheck.assume(names_no_type_in_itself(drawn.members));
+      QCheck.assume(declares_types_once(drawn.members));
+      let by_first = type_shown(drawn, ~by_second=false);
+      let by_second = type_shown(drawn, ~by_second=true);
+      Alcotest.(check(list(string)))(
+        "hidden, " ++ by_names(drawn, ~at=0, ~value=1),
+        show_outcome(by_first),
+        show_outcome(by_second),
+      );
+      let expected =
+        value_and_errors(~by_term=false, by_names(drawn, ~at=0, ~value=0));
+      List.for_all(
+        List.cartesian_product([0, 1, 2], [0, 1, 2]),
+        ~f=((at, value)) => {
+          let program = by_names(drawn, ~at, ~value);
+          let found = value_and_errors(~by_term=false, program);
+          List.equal(String.equal, expected, found)
+          || QCheck.Test.fail_report(
+               String.concat(
+                 ~sep="\n",
+                 [program, "by one name:"]
+                 @ expected
+                 @ ["by two names:"]
+                 @ found,
                ),
              );
         },
@@ -2883,7 +3243,9 @@ let tests = (
   design
   @ paths
   @ names_for_showing
+  @ second_names_shown
   @ names_left_out
+  @ second_names_left_out
   @ type_members_that_differ
   @ wide_literals
   @ wide_modules
@@ -2906,6 +3268,7 @@ let tests = (
   ]
   @ nested_definitions
   @ named_signature
+  @ second_names
   @ module_lines
   @ faults_are_errors
   @ in_a_recursive_function,

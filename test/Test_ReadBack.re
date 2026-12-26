@@ -1153,6 +1153,14 @@ let elaborated = {
                 Test_Statics_Naming.gen_program,
               ),
             ),
+            /* A type by one name for the module and a value by another. */
+            (
+              2,
+              map(
+                Test_ModuleDesign.by_names(~at=1, ~value=2),
+                Test_ModuleDesign.gen_second_names,
+              ),
+            ),
             /* Module items survive elaboration, including nested binders.
                Draw the same members as the signature laws. */
             (

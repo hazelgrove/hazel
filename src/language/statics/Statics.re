@@ -102,6 +102,8 @@ type let_binding = {
   def_elab: Exp.t,
   ty_p: Typ.t,
   ctx_scope: Ctx.t,
+  /* The scope as it is where the pattern is bound at another type. */
+  ctx_scope_at: Typ.t => Ctx.t,
   is_rec: bool,
   /* Whether the definition was checked against what a signature around it
      expects. */
@@ -918,8 +920,9 @@ and uexp_to_info_map_core =
       ~probe_ids,
     );
   /* What the pattern of a binder binds, for the rule to check the scope with
-     before it has the co_ctx that the pattern's infos need. */
-  let binder_info =
+     before it has the co_ctx that the pattern's infos need; and the infos of its
+     parts, for the names of modules it binds. */
+  let binder_infos =
       (
         ~ctx=ctx,
         ~ancestors=ancestors_inclusive,
@@ -928,8 +931,8 @@ and uexp_to_info_map_core =
         ~ana=?,
         p,
       )
-      : Info.pat => {
-    let (info, _, _) =
+      : (Info.pat, Map.t) => {
+    let (info, _, m) =
       upat_to_info_map(
         ~only_type=true,
         ~ctx,
@@ -942,24 +945,36 @@ and uexp_to_info_map_core =
         p,
         Map.empty,
       );
-    info;
+    (info, m);
   };
+  let binder_info =
+      (~ctx=?, ~ancestors=?, ~is_synswitch=?, ~is_param=?, ~ana=?, p)
+      : Info.pat =>
+    fst(
+      binder_infos(~ctx?, ~ancestors?, ~is_synswitch?, ~is_param?, ~ana?, p),
+    );
   /* `let p = def` before the scope it binds over is analyzed. The
      definition is analyzed against the pattern's own type, the parts the
-     pattern leaves open taken from [ana_pat]: the signature's expectation
-     on the binding when it is a module item. [ctx_scope] binds the pattern
+     pattern leaves open taken from [expectation], the signature's on the
+     binding when it is a module item. [ctx_scope] binds the pattern
      at [ty_p], the definition's type met with that expectation. */
   let let_binding =
       (
         ~ctx,
         ~ancestors=ancestors_inclusive,
-        ~ana_pat: option(Typ.t)=None,
+        ~expectation: option(ModuleHelpers.pat_expectation)=None,
         ~settling=settling,
         p: Pat.t,
         def: Exp.t,
         m,
       )
       : (let_binding, Map.t) => {
+    let written_def = def;
+    let (ana_pat, declared) =
+      switch (expectation) {
+      | Some({ ty, names }) => (Some(ty), names)
+      | None => (None, [])
+      };
     let is_ascribed =
       switch (Pat.strip_wrappers(p).term) {
       | Asc(_) => true
@@ -1283,14 +1298,24 @@ and uexp_to_info_map_core =
       | Some(expected) =>
         Typ.meet(ctx, expected, def_ty) |> Option.value(~default=expected)
       };
-    let p_scope = binder_info(~ana=ty_p, p);
+    let ctx_scope_at = ty => {
+      let (p_scope, m_scope) = binder_infos(~ctx, ~ancestors, ~ana=ty, p);
+      ModuleNames.note(
+        ~ctx,
+        ~scope=p_scope.ctx,
+        ~declared,
+        (p, m_scope),
+        (written_def, m),
+      );
+    };
     (
       {
         p,
         def,
         def_elab,
         ty_p,
-        ctx_scope: p_scope.ctx,
+        ctx_scope: ctx_scope_at(ty_p),
+        ctx_scope_at,
         is_rec,
         is_checked: Option.is_some(ana_pat),
         own_ty: Typ.match_synswitch(p_syn_ty, def.syn_ty),
@@ -2438,6 +2463,10 @@ and uexp_to_info_map_core =
         ~label_inference=
           Some(
             LabeledTupleHelpers.derive_label_inference_info(
+              ~matched=
+                List.map(inferred_es, ~f=((_, entry)) =>
+                  Exp.rep_id(TupleEntry.value(entry))
+                ),
               original_labels,
               new_labels,
             ),
@@ -2538,7 +2567,12 @@ and uexp_to_info_map_core =
            member stands alone. No type path reaches a module inside a labeled
            tuple (`p.a`), so there it does too. */
         let self =
-          ModuleHelpers.path_of(ctx, e1_elab)
+          ModuleHelpers.path_of(e1_elab, ~root=e =>
+            ModuleHelpers.path_root(ctx, e)
+            |> Option.map(~f=({ name, _ }: Ctx.var_entry) =>
+                 Var(name) |> Typ.temp
+               )
+          )
           |> Option.filter(~f=path =>
                Option.is_some(Typ.path_sig(ctx, path))
              );
@@ -3657,14 +3691,23 @@ and uexp_to_info_map_core =
           ]),
         m,
       );
-    | Match(scrut, rules) =>
-      let (scrut, scrut_elab, m) = go(~ana=syn, scrut, m);
+    | Match(scrut_exp, rules) =>
+      let (scrut, scrut_elab, m) = go(~ana=syn, scrut_exp, m);
       let (ps, es) = List.unzip(rules);
 
       let branch_ids = List.map(~f=Exp.rep_id, es);
-      let ps' = List.map(~f=binder_info(~ana=scrut.elab_syn_ty), ps);
+      let (ps', ms_ps) =
+        List.map(~f=binder_infos(~ana=scrut.elab_syn_ty), ps) |> List.unzip;
 
-      let p_ctxs = List.map(~f=Info.pat_ctx, ps');
+      let p_ctxs =
+        List.map3_exn(ps, ps', ms_ps, ~f=(p, info, m_p) =>
+          ModuleNames.note(
+            ~ctx,
+            ~scope=Info.pat_ctx(info),
+            (p, m_p),
+            (scrut_exp, m),
+          )
+        );
       let (m, es_and_elabs) =
         List.fold_map(
           List.zip_exn(es, p_ctxs),
@@ -4002,15 +4045,7 @@ and uexp_to_info_map_core =
               ~settling=settling,
               expectation: option(ModuleHelpers.pat_expectation),
             ) =>
-          let_binding(
-            ~ctx,
-            ~ancestors,
-            ~settling,
-            ~ana_pat=Option.map(~f=e => e.ty, expectation),
-            p,
-            def,
-            m,
-          );
+          let_binding(~ctx, ~ancestors, ~settling, ~expectation, p, def, m);
         let expectation = expectation_of(expected);
         let (b, m) =
           switch (redefined) {
@@ -4032,10 +4067,12 @@ and uexp_to_info_map_core =
                 !b.is_checked || fits(expectation) || fits(as_(Fn.id));
               found := Id.Map.set(found^, ~key=id, ~data=is_of_either);
               /* One of neither is for the others what it was declared as. */
-              let ana = Option.map(~f=e => e.ty, expectation);
               let ctx_scope =
-                is_of_either
-                  ? b.ctx_scope : binder_info(~ctx, ~ancestors, ~ana?, p).ctx;
+                switch (expectation) {
+                | Some({ ty, _ }) when !is_of_either => b.ctx_scope_at(ty)
+                | Some(_)
+                | None => b.ctx_scope
+                };
               (
                 {
                   ...b,
@@ -5471,6 +5508,10 @@ and upat_to_info_map =
         ~label_inference=
           Some(
             LabeledTupleHelpers.derive_label_inference_info(
+              ~matched=
+                List.map(inferred_ps, ~f=((_, entry)) =>
+                  Pat.rep_id(TupleEntry.value(entry))
+                ),
               original_labels,
               new_labels,
             ),
