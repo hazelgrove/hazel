@@ -2453,7 +2453,6 @@ let go_mod_root_impl = (~masks=Id.Map.empty, seg: Segment.t): t =>
     },
   );
 
-let memo_by_size = ProgramMemo.by_size;
 let is_large_seg = ProgramMemo.is_large;
 
 let for_projection =
@@ -3205,11 +3204,11 @@ module Incr = {
             | [(_, next), ...tl] when !allows(lv.spans[i].hi) =>
               join(i + 1, List.rev_append(ps, held), next, tl)
             | []
-            | [_, ..._] =>
-              let entry = f(k, (key, List.rev_append(held, ps)));
-              loop(i + 1, rest, [entry, ...acc]);
+            | [_, ..._] => (i + 1, rest, List.rev_append(held, ps))
             };
-          join(k, [], ps, rest);
+          let (next, rest, joined) = join(k, [], ps, rest);
+          let entry = f(k, (key, joined));
+          loop(next, rest, [entry, ...acc]);
         };
       loop(0, keyed, []);
     };
@@ -3672,14 +3671,20 @@ let semantic_segment =
    With the result comes whether the source is large, for the table of
    zippers below: a caret move misses there, and is not to walk the source. */
 let of_semantic_source =
-  memo_by_size(
+  ProgramMemo.hinted(
     ~is_large=(_, (is_large, _)) => is_large,
-    ((seg: Segment.t, sort: Sort.t)) => {
+    (previous, (seg: Segment.t, sort: Sort.t)) => {
       let (completed, masks) = semantic_segment(~root=sort, seg);
       /* A complete item comes back as the pieces it was. Where all did, the
          source itself is kept, not a copy, and a lookup by it is quick. */
       let completed = Segment.ptr_eq(completed, seg) ? seg : completed;
-      let parsed = program(~root=sort, ~previous=seg, ~masks, completed);
+      let parsed =
+        program(
+          ~root=sort,
+          ~previous=Option.value(previous, ~default=seg),
+          ~masks,
+          completed,
+        );
       (
         is_large_seg(seg),
         (
@@ -3703,12 +3708,13 @@ let of_semantic_source =
    a member list, every other root at Exp. */
 let from_zip_for_sem_with_completion = {
   let of_zipper =
-    memo_by_size(
+    ProgramMemo.hinted(
       ~is_large=(_, (is_large, _)) => is_large,
-      ((z, sort)) => of_semantic_source((semantic_source(z), sort)),
+      (previous, (z, sort)) =>
+        of_semantic_source(previous, (semantic_source(z), sort)),
     );
-  (z: Zipper.t, ~root: Sort.t) =>
-    snd(of_zipper((z, Segment.root_sort(root))));
+  (~previous=?, z: Zipper.t, ~root: Sort.t) =>
+    snd(of_zipper(previous, (z, Segment.root_sort(root))));
 };
 
 let from_zip_for_sem = (z, ~root) =>

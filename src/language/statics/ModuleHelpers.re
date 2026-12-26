@@ -270,18 +270,18 @@ let rec expected_pat_type =
 
 /* The items a body exports: of several bindings of a name and kind, the
    last; an item that binds no member is kept. */
-let exports = (bound: list(Sig.t)): list(Sig.t) =>
-  List.rev(
-    Util.ListUtil.dedup_f(
-      (a, b) =>
-        switch (Sig.member_of_item(a), Sig.member_of_item(b)) {
-        | (Some(a), Some(b)) => Sig.same_kind(a, b)
-        | (None, _)
-        | (_, None) => false
-        },
-      List.rev(bound),
-    ),
+let exports = (bound: list(Sig.t)): list(Sig.t) => {
+  let seen = Hash_set.Poly.create();
+  List.fold_right(bound, ~init=[], ~f=(item, acc) =>
+    switch (Sig.member_of_item(item)) {
+    | Some(m) when Hash_set.mem(seen, Sig.member_key(m)) => acc
+    | Some(m) =>
+      Hash_set.add(seen, Sig.member_key(m));
+      [item, ...acc];
+    | None => [item, ...acc]
+    }
   );
+};
 
 /* The analyzed signature's items the module does not define. */
 let missing_items =

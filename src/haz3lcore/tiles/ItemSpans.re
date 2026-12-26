@@ -332,52 +332,57 @@ let raw_spans =
           : acc,
       );
     } else {
-      let next = (stop, r) => {
-        reach := Precedence.max;
-        upto := stop;
-        walk(stop, stop, ~operand=false, [r, ...acc]);
-      };
       /* a statement or member ending with the separator at [i] */
       let ends_at = i => {
         let head = run_head(start, i);
-        next(
-          ws_end(i + 1),
-          {
-            r_start: start,
-            r_stop: ws_end(i + 1),
-            r_cut: i + 1,
-            r_kind: Option.is_some(head) ? Def : Stmt,
-            r_head: head,
-            r_semi: Some(i),
-          },
-        );
+        Some({
+          r_start: start,
+          r_stop: ws_end(i + 1),
+          r_cut: i + 1,
+          r_kind: Option.is_some(head) ? Def : Stmt,
+          r_head: head,
+          r_semi: Some(i),
+        });
       };
-      switch (arr[i]) {
-      | Tile(t) as p when !at_mod && !operand && Segment.is_in_tile(p) =>
-        let stop = ws_end(i + 1);
-        next(
-          stop,
-          {
+      let ended =
+        switch (arr[i]) {
+        | Tile(t) as p when !at_mod && !operand && Segment.is_in_tile(p) =>
+          let stop = ws_end(i + 1);
+          Some({
             r_start: i,
             r_stop: stop,
             r_cut: i + 1,
             r_kind: in_kind(t),
             r_head: Some(i),
             r_semi: None,
-          },
-        );
-      | Tile(t) as p
-          when
-            Tile.is_semi(t)
-            && (!at_mod || Sort.equal(t.sort, Sort.Mod))
-            && reach_before(i) <= right_operand(p) =>
-        ends_at(i)
-      /* a Mod skel reads a concave grout as a member `;` */
-      | Grout({ shape: Concave, _ })
-          when at_mod && grout && reach_before(i) <= Precedence.mod_seq =>
-        ends_at(i)
-      | (Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p =>
-        walk(i + 1, start, ~operand=operand || !Piece.is_secondary(p), acc)
+          });
+        | Tile(t) as p
+            when
+              Tile.is_semi(t)
+              && (!at_mod || Sort.equal(t.sort, Sort.Mod))
+              && reach_before(i) <= right_operand(p) =>
+          ends_at(i)
+        /* a Mod skel reads a concave grout as a member `;` */
+        | Grout({ shape: Concave, _ })
+            when at_mod && grout && reach_before(i) <= Precedence.mod_seq =>
+          ends_at(i)
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => None
+        };
+      switch (ended) {
+      | None =>
+        walk(
+          i + 1,
+          start,
+          ~operand=operand || !Piece.is_secondary(arr[i]),
+          acc,
+        )
+      | Some(r) =>
+        reach := Precedence.max;
+        upto := r.r_stop;
+        walk(r.r_stop, r.r_stop, ~operand=false, [r, ...acc]);
       };
     };
   /* a function body's items start after its heads */

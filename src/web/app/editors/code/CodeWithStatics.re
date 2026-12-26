@@ -184,7 +184,9 @@ module Update = {
      * tool path OFFERED for this very program (CachedStatics.offered_for),
      * computed there for its error check — one statics pass per tool call
      * instead of several. */
-    let do_init = (editor: Editor.t) =>
+    /* Pass the state at refresh time. Closing over it would keep the
+       previous walk even in an undo entry, and chain deferred edits. */
+    let do_init = (~previous, editor: Editor.t) =>
       switch (
         ctx == None
         && ana == None
@@ -197,6 +199,7 @@ module Update = {
       | None =>
         PerfMetrics.time_statics(() =>
           CachedStatics.init(
+            ~previous,
             ~settings,
             ~stitch,
             ~ctx?,
@@ -223,21 +226,24 @@ module Update = {
        editor's source is unchanged. Implied-hole info must wait for refresh. */
     let statics =
       needs_refresh
-        ? do_init(editor)
+        ? do_init(~previous=statics, editor)
         : is_edited
             ? {
               ...statics,
               completion: None,
               catch_up:
                 Some(
-                  zipper =>
-                    do_init({
-                      ...editor,
-                      state: {
-                        ...editor.state,
-                        zipper,
+                  (previous, zipper) =>
+                    do_init(
+                      ~previous,
+                      {
+                        ...editor,
+                        state: {
+                          ...editor.state,
+                          zipper,
+                        },
                       },
-                    }),
+                    ),
                 ),
               outdated: true,
             }
@@ -265,11 +271,11 @@ module Update = {
     let editor = calculate_editor(statics, uncalculated);
 
     /* Editor.calculate may add/remove probes (autoprobe); re-init statics so
-     * probe_targets match. Compared against the statics computed above, so
-     * this fires only when calculate itself changed the probe set. */
+     * probe_targets match. Start from the walk just computed so moving
+     * the probe does not also recheck the edit a second time. */
     let refresh_if_differ = (editor: Editor.t, statics) =>
       probes_differ(editor.state.zipper, statics)
-        ? do_init(editor) : statics;
+        ? do_init(~previous=statics, editor) : statics;
     let statics = refresh_if_differ(editor, statics);
     /* Auto Probe placed its lines by statics from before an edit, and now they
      * have caught up: place them anew, or the run that starts now would lack

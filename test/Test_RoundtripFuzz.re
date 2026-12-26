@@ -204,6 +204,22 @@ let item_programs = (~root): array(string) => {
       : "module M = {\n" ++ body ++ "\n} in\n" ++ tail;
   let sep = Sort.equal(root, Mod) ? ";" : " in";
   [|
+    Sort.equal(root, Mod)
+      ? "let a = use Float in 1 + 2; a" : "use Float in let a = 1 + 2 in a",
+    "type T(a) = Either(a, _)(T(a))"
+    ++ sep
+    ++ " let h : a -> T = fun y -> 1"
+    ++ sep
+    ++ " let x : T(Int) = R(L(true))"
+    ++ sep
+    ++ " x",
+    "type F(a) = (a, a)"
+    ++ sep
+    ++ " let id : b -> b = fun x -> x"
+    ++ sep
+    ++ " let y : F(Int) = id((1,2))"
+    ++ sep
+    ++ " y",
     "let a = 1" ++ sep ++ "\nlet b = 2" ++ sep ++ "\na + b",
     "let a = (1,2)" ++ sep ++ "\n#hello#\n\nlet b = ",
     "let a = ^^slider(42)" ++ sep ++ "\n\nlet b = ^^fold(a)" ++ sep ++ "\nb",
@@ -211,6 +227,28 @@ let item_programs = (~root): array(string) => {
     "let f = fun x -> x" ++ sep ++ "\nf(2) + 3 * 4",
     "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
     outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
+    "type T = Int"
+    ++ sep
+    ++ " type U = T"
+    ++ sep
+    ++ " let a : U = 1"
+    ++ sep
+    ++ " type U = Bool"
+    ++ sep
+    ++ " let b = a"
+    ++ sep
+    ++ " b + 1",
+    "type T = + A + B(Int)" ++ sep ++ " let x = B(1)" ++ sep ++ " x",
+    "module M : { type T = Int; let x : T } = { type T = Int; let x = 1 }"
+    ++ sep
+    ++ " let y : M.T = M.x"
+    ++ sep
+    ++ " y",
+    "let p = (a=1,b=true)" ++ sep ++ " let y = p.a" ++ sep ++ " y",
+    outer(
+      "  module N = { type T = Float; let a = 1.0 };\n  let y : N.T = N.a",
+      "M.y",
+    ),
     outer("  let a = 1;\n  let b = ", "M.a"),
     outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
     outer("  let a = 1\n  let b = 2", "M.b"),

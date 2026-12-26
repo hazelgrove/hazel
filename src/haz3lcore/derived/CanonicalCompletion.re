@@ -2629,6 +2629,15 @@ and complete_segment_deep =
       seg: Segment.t,
     )
     : completion_result => {
+  /* Wrapping the selected `let` can leave its `=` and `in` as two
+     siblings. They are one incomplete tile. Join them before deciding
+     which delimiters to supply, or each supplies the other again. */
+  let seg =
+    List.contains_dup(
+      Segment.incomplete_tiles(seg), ~compare=(a: Tile.t, b: Tile.t) =>
+      Id.compare(a.id, b.id)
+    )
+      ? Segment.reassemble(seg) |> Segment.remold(~owed=[], _, sort) : seg;
   /* each child on the line of its tile, at [level]; a member list at its
      module's member level */
   let complete_children = (~level, t: Tile.t): list(completion_result) =>
@@ -3518,11 +3527,12 @@ and complete_slices =
             ~first: bool,
             ~opened: bool,
             ~line: option(int),
+            acc,
             units: list(Segment.t),
           )
           : list(completion_result) =>
     switch (units) {
-    | [] => []
+    | [] => List.rev(acc)
     | [seg, ...rest] =>
       let follows = List.find_map(rest, ~f=MemberLines.lead);
       let r =
@@ -3536,20 +3546,21 @@ and complete_slices =
           ~original=seg,
           r.completed_seg,
         );
-      [
-        {
-          ...r,
-          completed_seg,
-        },
-        ...go(
-             ~first=false,
-             ~opened=opened || !List.is_empty(Segment.incomplete_tiles(seg)),
-             ~line=MemberLines.line_after(~line, seg),
-             rest,
-           ),
-      ];
+      go(
+        ~first=false,
+        ~opened=opened || !List.is_empty(Segment.incomplete_tiles(seg)),
+        ~line=MemberLines.line_after(~line, seg),
+        [
+          {
+            ...r,
+            completed_seg,
+          },
+          ...acc,
+        ],
+        rest,
+      );
     };
-  go(~first=true, ~opened=false, ~line, units_of(~line, ~sort, items));
+  go(~first=true, ~opened=false, ~line, [], units_of(~line, ~sort, items));
 };
 
 let complete_items = (~sort, seg: Segment.t): completion_result => {

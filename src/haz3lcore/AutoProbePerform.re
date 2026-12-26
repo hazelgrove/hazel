@@ -6,8 +6,10 @@ open Language;
 
 /* Walk ancestors outermost-to-innermost, picking the def of the
  * enclosing Let / first component of a Seq / the bare expression at the cursor
- * (types aren't probeable); fall back to the cursor's own piece. A Test target
- * is rewritten to its body (unwrap_test) to probe the boolean condition. */
+ * (types aren't probeable); fall back to the cursor's own piece. Modules are
+ * walked into, so a member's def is picked as a top-level one is. A Test
+ * target is rewritten to its body (unwrap_test) to probe the boolean
+ * condition. */
 let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) => {
   open Language;
 
@@ -25,67 +27,125 @@ let toplevel_def_body_id = (~statics: Statics.Map.t, ~id: Id.t): option(Id.t) =>
 
   let probe_for_piece = (id: Id.t): option(Id.t) =>
     switch (Statics.Map.lookup(id, statics)) {
-    | Some(InfoExp({ user_term: { term: Let(_, def, _), _ }, _ })) =>
+    | Some(
+        InfoExp({
+          user_term: { term: Let(_, def, _) | ModuleExp(_, def, _), _ },
+          _,
+        }),
+      ) =>
       Some(IdTagged.rep_id(def))
     | Some(InfoExp({ user_term: { term: Seq(e1, _), _ }, _ })) =>
       Some(IdTagged.rep_id(e1))
     | Some(InfoExp({ user_term: { term: TyAlias(_), _ }, _ })) => None
     | Some(InfoExp({ user_term, _ })) => Some(IdTagged.rep_id(user_term))
-    | _ => None
+    | Some(
+        InfoMod({
+          user_term:
+            {
+              term:
+                ModLet(_, def) | ModRenamed(_, _, def) | ModuleMod(_, def),
+              _,
+            },
+          _,
+        }),
+      ) =>
+      Some(IdTagged.rep_id(def))
+    | Some(
+        InfoMod({
+          user_term:
+            {
+              term:
+                ModType(_) | ModExp(_) | ModVal(_) | Invalid(_) | EmptyHole |
+                MultiHole(_),
+              _,
+            },
+          _,
+        }) |
+        InfoPat(_) |
+        InfoTyp(_) |
+        InfoTPat(_) |
+        InfoDrv(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        InfoLabel(_) |
+        Secondary(_),
+      )
+    | None => None
     };
 
   let find_target = (starting_id: Id.t, ancestors: list(Id.t)): option(Id.t) => {
-    let len = List.length(ancestors);
+    let ancestors = Array.of_list(ancestors);
     let rec walk = (idx: int): option(Id.t) =>
       if (idx < 0) {
         None;
       } else {
-        let anc_id = List.nth_exn(ancestors, idx);
-        let child_id =
-          if (idx == 0) {
-            starting_id;
-          } else {
-            List.nth_exn(ancestors, idx - 1);
-          };
+        let anc_id = ancestors[idx];
+        let child_id = idx == 0 ? starting_id : ancestors[idx - 1];
+        let at = e => Id.equal(child_id, IdTagged.rep_id(e));
         switch (Statics.Map.lookup(anc_id, statics)) {
-        | Some(InfoExp({ user_term: { term: Let(_, def, body), _ }, _ })) =>
-          if (Id.equal(child_id, IdTagged.rep_id(body))) {
+        | Some(InfoExp({ user_term, _ })) =>
+          let rest = Exp.item_rest(user_term);
+          if (Option.exists(rest, ~f=at)) {
             walk(idx - 1);
           } else {
-            Some(IdTagged.rep_id(def));
-          }
-        | Some(InfoExp({ user_term: { term: Seq(e1, e2), _ }, _ })) =>
-          let e1_id = IdTagged.rep_id(e1);
-          let e2_id = IdTagged.rep_id(e2);
-          if (Id.equal(child_id, e1_id) || Id.equal(child_id, e2_id)) {
-            walk(idx - 1);
-          } else {
-            Some(e1_id);
+            switch (user_term.term) {
+            | Module(_) => walk(idx - 1)
+            | Let(_, def, _)
+            | ModuleExp(_, def, _) =>
+              at(def) && Exp.is_module(def)
+                ? walk(idx - 1) : Some(IdTagged.rep_id(def))
+            | Seq(e, _) =>
+              at(e) ? walk(idx - 1) : Some(IdTagged.rep_id(e))
+            | Theorem(_, def, _) => Some(IdTagged.rep_id(def))
+            | _ => Option.is_some(rest) ? None : Some(anc_id)
+            };
           };
-        | Some(InfoExp({ user_term: { term: TyAlias(_, _, body), _ }, _ })) =>
-          if (Id.equal(child_id, IdTagged.rep_id(body))) {
-            walk(idx - 1);
-          } else {
-            None;
-          }
-        | _ => Some(anc_id)
+        | Some(
+            InfoMod({
+              user_term:
+                {
+                  term:
+                    ModLet(_, def) | ModRenamed(_, _, def) |
+                    ModuleMod(_, def),
+                  _,
+                },
+              _,
+            }),
+          ) =>
+          at(def) && Exp.is_module(def)
+            ? walk(idx - 1) : Some(IdTagged.rep_id(def))
+        | Some(InfoMod({ user_term: { term: ModType(_), _ }, _ })) => None
+        | Some(
+            InfoMod({
+              user_term:
+                {
+                  term:
+                    ModExp(_) | ModVal(_) | Invalid(_) | EmptyHole |
+                    MultiHole(_),
+                  _,
+                },
+              _,
+            }) |
+            InfoPat(_) |
+            InfoTyp(_) |
+            InfoTPat(_) |
+            InfoDrv(_) |
+            InfoSig(_) |
+            InfoMPat(_) |
+            InfoLabel(_) |
+            Secondary(_),
+          )
+        | None => Some(anc_id)
         };
       };
-    walk(len - 1);
+    walk(Array.length(ancestors) - 1);
   };
 
   /* WORKAROUND: function-sugar reuses the surface Let's id, so it appears twice
    * in `ancestors`; the positional walk would then misread a cursor in the let
    * body as being in the def. Dedup adjacent ids. Remove once fixed in statics. */
-  let rec dedup_adjacent = (ids: list(Id.t)): list(Id.t) =>
-    switch (ids) {
-    | []
-    | [_] => ids
-    | [x, y, ...rest] =>
-      Id.equal(x, y)
-        ? dedup_adjacent([y, ...rest])
-        : [x, ...dedup_adjacent([y, ...rest])]
-    };
+  let dedup_adjacent = ids =>
+    List.remove_consecutive_duplicates(~equal=Id.equal, ids);
 
   switch (Statics.Map.lookup(id, statics)) {
   | Some(info) =>

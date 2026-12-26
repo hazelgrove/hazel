@@ -338,7 +338,7 @@ let test_quoted_vars = () => {
         list(string),
         code,
         sort(expected),
-        sort(List.map(Util.VarMap.to_list(info.co_ctx), ~f=fst)),
+        sort(List.map(CoCtx.to_list(info.co_ctx), ~f=fst)),
       );
     },
   );

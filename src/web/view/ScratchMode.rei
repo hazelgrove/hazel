@@ -44,7 +44,14 @@ module Model: {
   type persistent = (int, list(Scratchpad.persistent));
   let scratchpad_names: t => list(string);
   /* `model` as an undo entry holds it, with none of the assistant's state. */
-  let without_chats: t => t;
+  let for_history:
+    (
+      ~cell: CellEditor.Model.t => CellEditor.Model.t,
+      ~derivation:
+        DerivationExerciseMode.Model.t => DerivationExerciseMode.Model.t,
+      t
+    ) =>
+    t;
   /* The loaded slides of `from` that `model` no longer has, with their chats. */
   let gone_chats: (~from: t, t) => list((string, Agent.Persistent.t));
   /* `model` with these chats, on the slides of these names. */

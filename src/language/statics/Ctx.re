@@ -251,24 +251,37 @@ let add_name = (entry: entry, names: names): names => {
    remembers its answers, under polymorphic compare: what depends on the lookups
    made so far must not be in it. */
 let names_of_list: PhysMemo.t(list(entry), names) = PhysMemo.create();
-let rec names_of = (entries: list(entry)): names =>
-  switch (entries) {
-  | [] => no_names
-  | [entry, ...rest] =>
-    PhysMemo.find_or_add(
-      names_of_list,
-      entries,
-      ~compute=() => {
-        let names = add_name(entry, names_of(rest));
-        is_in_types(entry)
-          ? {
-            ...names,
-            type_scope: entries,
-          }
-          : names;
+/* The first lookup can be thousands of entries below the last one. */
+let names_of = (entries: list(entry)): names => {
+  let fill = (pending, names) =>
+    List.fold(
+      pending,
+      ~init=names,
+      ~f=(names, (entry, entries)) => {
+        let names = add_name(entry, names);
+        let names =
+          is_in_types(entry)
+            ? {
+              ...names,
+              type_scope: entries,
+            }
+            : names;
+        PhysMemo.set(names_of_list, entries, names);
+        names;
       },
-    )
-  };
+    );
+  let rec seek = (pending, entries) =>
+    switch (entries) {
+    | [] => fill(pending, no_names)
+    | [entry, ...rest] =>
+      switch (PhysMemo.find(names_of_list, entries)) {
+      | Some(names) => List.is_empty(pending) ? names : fill(pending, names)
+      | None => seek([(entry, entries), ...pending], rest)
+      }
+    };
+  seek([], entries);
+};
+
 let names = (ctx: t): names => names_of(ctx.entries);
 
 /* A ctx is written as its entries, without the size. */
@@ -566,7 +579,7 @@ let type_scope = (ctx: t): list(entry) => names(ctx).type_scope;
    at once, so the rebuilt ctxs are memoized and shared: mapping them all
    costs the number of distinct prefix cells, not the sum of their lengths. */
 let retail = (~from: t, ~onto: t): (t => option(t)) => {
-  let memo = PhysEntries.create(64);
+  let memo = PhysEntries.create(4);
   let rec go = (entries: list(entry)): option(t) =>
     if (phys_equal(entries, from.entries)) {
       Some(onto);

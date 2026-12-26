@@ -138,13 +138,13 @@ let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
       };
     // Find variables that appear in body_coctx but not in entire_coctx
     // Effectively takes the set difference of body_coctx and entire_coctx
-    VarMap.filter(
-      ((var_name, _)) => !VarMap.contains(entire_coctx, var_name),
+    CoCtx.filter(
+      ((var_name, _)) => !CoCtx.contains(entire_coctx, var_name),
       body_coctx,
     );
   | InfoMod({ co_ctx, scope_co_ctx, _ }) =>
-    VarMap.filter(
-      ((var_name, _)) => !VarMap.contains(co_ctx, var_name),
+    CoCtx.filter(
+      ((var_name, _)) => !CoCtx.contains(co_ctx, var_name),
       scope_co_ctx,
     )
   | _ =>
@@ -206,7 +206,7 @@ let get_refs_to_after_pattern_edit =
     let def_refs =
       switch (exp_to_info(def)) {
       | InfoExp({ co_ctx, _ }) =>
-        VarMap.filter(
+        CoCtx.filter(
           ((n, _)) => List.mem(old_names, n, ~equal=String.equal),
           co_ctx,
         )
@@ -218,14 +218,14 @@ let get_refs_to_after_pattern_edit =
       | InfoSig(_)
       | InfoMPat(_)
       | InfoLabel(_)
-      | Secondary(_) => []
+      | Secondary(_) => CoCtx.empty
       };
     let body_refs =
-      VarMap.filter(
+      CoCtx.filter(
         ((n, _)) => List.mem(head_names, n, ~equal=String.equal),
         body_coctx,
       );
-    def_refs @ body_refs;
+    CoCtx.union([def_refs, body_refs]);
   };
   switch (pre_edit_let_info, post_edit_let_info) {
   | (InfoExp(pre_let), InfoExp(term_after)) =>
@@ -257,16 +257,16 @@ let get_refs_to_after_pattern_edit =
         when is_sugar(p_old) && is_sugar(p_new) =>
       refs_after_sugar_edit(~p_old, ~def, ~body_coctx)
     | _ =>
-      VarMap.filter(
-        ((var_name, _)) => !VarMap.contains(entire_coctx, var_name),
+      CoCtx.filter(
+        ((var_name, _)) => !CoCtx.contains(entire_coctx, var_name),
         body_coctx,
       )
     };
   | (InfoMod(pre_item), InfoMod(item_after)) =>
     let body_coctx = item_after.scope_co_ctx;
     let unaffected = () =>
-      VarMap.filter(
-        ((var_name, _)) => !VarMap.contains(pre_item.co_ctx, var_name),
+      CoCtx.filter(
+        ((var_name, _)) => !CoCtx.contains(pre_item.co_ctx, var_name),
         body_coctx,
       );
     switch (pre_item.user_term.term) {
@@ -346,35 +346,14 @@ let name_occurs_within =
 let update_use_sites_of_var =
     (z: Zipper.t, co_ctx: CoCtx.t, old_name: string, new_name: string)
     : Zipper.t => {
-  /*
-   Updates the use sites of the given variables in the co-context.
-   */
-  // Iterate through all variables in the co-context
-  List.fold_left(
-    ~f=
-      (acc_z, (var_name, entries)) =>
-        // Only update variables that match the old_name
-        if (String.equal(var_name, old_name)) {
-          // Iterate through all entries (IDs) for this variable
-          List.fold_left(
-            ~f=
-              (acc_z', entry) => {
-                let id = entry.CoCtx.id;
-                switch (Select.tile(id, acc_z')) {
-                | Some(z') =>
-                  Parser.to_zipper(~root=Exp, ~zipper_init=z', new_name)
-                  |> Option.value(~default=z')
-                | None => acc_z'
-                };
-              },
-            ~init=acc_z,
-            entries,
-          );
-        } else {
-          acc_z;
-        },
-    ~init=z,
-    co_ctx,
+  List.fold(
+    CoCtx.uses(co_ctx, old_name), ~init=z, ~f=(z, entry: CoCtx.entry) =>
+    switch (Select.tile(entry.id, z)) {
+    | Some(next) =>
+      Parser.to_zipper(~root=Exp, ~zipper_init=next, new_name)
+      |> Option.value(~default=z)
+    | None => z
+    }
   );
 };
 

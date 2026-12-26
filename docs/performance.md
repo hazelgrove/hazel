@@ -424,9 +424,18 @@ growth rates hardly do.
 
 **The growth rate** is the `k` for which `a + b * n^k` passes through the last
 three sizes. Including the fixed cost `a` lets small programs show their growth.
-A stage fails when `k` is more than `tolerance` above what is expected of it: 1,
-linear, for every stage. (An edit should be near 0, but the editor still redoes
-statics and the syntax cache for the whole program, so it is held to 1 for now.)
+A stage fails when `k` is more than `tolerance` above the expected exponent.
+The eight stages expect linear growth. Editing still visits the chain and
+assembles the infos and syntax for the program.
+
+For the two let chains, module members and the typed module, the edit also
+counts **binding analyses per key**. This has exponent zero. V8 counts
+entries to `let_binding` in the same sample. After warmup the count must be
+one for a chain and two for a module (the member and its enclosing binding).
+A zero also fails, so renaming the function cannot silently disable the check.
+The live names family measures just statics, to isolate co-context unions
+from the evaluator's separate projection onto all live names.
+
 A stage that is far past its limit stops its family early, so that an
 exponential bug fails in seconds rather than hanging.
 

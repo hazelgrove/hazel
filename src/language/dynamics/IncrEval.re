@@ -263,15 +263,12 @@ let equal_reuse_map =
  * names from the co_ctx that a probe captures: `$hole`, or that of a recursive
  * definition at the definition itself. */
 let restrict_to_co_ctx = (reuse_map: reuse_map, co_ctx: CoCtx.t): reuse_map =>
-  List.fold_left(
-    ~f=
-      (projected, (name, _)) =>
-        switch (Maps.StringMap.find(reuse_map, name)) {
-        | Some(prov) => Maps.StringMap.set(projected, ~key=name, ~data=prov)
-        | None => projected
-        },
-    ~init=empty_reuse_map,
-    VarMap.to_list(co_ctx),
+  Maps.StringMap.fold(
+    co_ctx, ~init=empty_reuse_map, ~f=(~key, ~data as _, projected) =>
+    switch (Maps.StringMap.find(reuse_map, key)) {
+    | Some(data) => Maps.StringMap.set(projected, ~key, ~data)
+    | None => projected
+    }
   );
 
 // For builtins
