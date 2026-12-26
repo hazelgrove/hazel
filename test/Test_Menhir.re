@@ -920,6 +920,51 @@ let (parse_cases, agreement_cases, read_back_cases) =
           if_(bool(true), int(8), int(6)),
           "if true then 8 else 6",
         ),
+        test_case("A marked deferral keeps its indication", `Quick, () =>
+          List.iter(["f({{{_}}})", "f(1, {{{_}}})"], ~f=text =>
+            switch (
+              Conversion.Exp.of_menhir_ast(Interface.parse_program(text)).
+                term
+            ) {
+            | DeferredAp(_, args) =>
+              switch (List.last_exn(args)) {
+              | Unlabeled({ term: Deferral(InAp), annotation: true }) => ()
+              | _ => fail(text)
+              }
+            | _ => fail(text)
+            }
+          )
+        ),
+        gives_up_on_each_test(
+          "An unknown dynamic error goes to the editor",
+          [{|<<1 ? `Foo`>>|}],
+        ),
+        test_case("Known dynamic errors convert", `Quick, () =>
+          List.iter(
+            InvalidOperationError.all,
+            ~f=(error: InvalidOperationError.t) => {
+              let text =
+                "<<1 ? `"
+                ++ Sexplib.Sexp.to_string(
+                     InvalidOperationError.sexp_of_t(error),
+                   )
+                ++ "`>>";
+              switch (
+                Conversion.Exp.of_menhir_ast(Interface.parse_program(text)).
+                  term
+              ) {
+              | DynamicErrorHole(_, got) =>
+                check(
+                  Alcotest.bool,
+                  text,
+                  true,
+                  InvalidOperationError.equal(error, got),
+                )
+              | _ => fail(text)
+              };
+            },
+          )
+        ),
         full_parser_test(
           "Deferred Ap",
           deferred_ap(var("x"), [deferral(InAp)]),
