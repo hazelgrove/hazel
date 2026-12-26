@@ -31,15 +31,13 @@ module Update = {
       let f = m.editor.state.zipper.refractors.sample_focus;
       (f.pinned_stack, f.pinned_span);
     };
-    let (stack_b, span_b) = pin(before);
-    let (stack_a, span_a) = pin(u.model);
-    let changed =
-      !Option.equal(Language.CallStack.equal, stack_a, stack_b)
-      || !Option.equal(Language.Sample.equal_span_ref, span_a, span_b);
-    {
-      ...u,
-      historic: u.historic || changed,
-    };
+    let equal =
+      Tuple2.equal(
+        ~eq1=Option.equal(Language.CallStack.equal),
+        ~eq2=Option.equal(Language.Sample.equal_span_ref),
+      );
+    u.historic
+      ? u : Updated.step_if_changed(equal, pin(before), pin(u.model), u);
   };
 
   /* A SetModel is an undo step only if undo would visibly restore
@@ -59,11 +57,8 @@ module Update = {
           idx,
         );
       switch (old_model) {
-      | Some(old_model) when String.equal(old_model, new_model) => {
-          ...u,
-          historic: false,
-        }
-      | Some(_)
+      | Some(old_model) =>
+        Updated.step_if_changed(String.equal, old_model, new_model, u)
       | None => u
       };
     | Project(

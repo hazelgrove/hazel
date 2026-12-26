@@ -421,10 +421,13 @@ module Update = {
           ),
       };
     | SwitchConfig(i) =>
+      if (i != model.current) {
+        WorkerClient.cancel();
+      };
       Updated.return({
         ...model,
         current: i,
-      })
+      });
     | ResetCurrent =>
       let (config_type, _) = Model.get_current_config(model);
       let source = Model.default_source(config_type);

@@ -21,6 +21,85 @@ module Model = {
     | Config(_) => Config
     | Tutorial(_) => Tutorial;
 
+  /* Only scratchpads have an assistant (ScratchMode). */
+  let without_chats = (model: t): t =>
+    switch (model) {
+    | Scratch(m) => Scratch(ScratchMode.Model.without_chats(m))
+    | Documentation(m) => Documentation(ScratchMode.Model.without_chats(m))
+    | Tutorial(_)
+    | Exercises(_)
+    | Config(_) => model
+    };
+
+  let with_present_chats = (~from: t, model: t): t =>
+    switch (model) {
+    | Scratch(m) =>
+      let live =
+        switch (from) {
+        | Scratch(live) => Some(live)
+        | Documentation(_)
+        | Tutorial(_)
+        | Exercises(_)
+        | Config(_) => None
+        };
+      Scratch(ScratchMode.Persist.with_present_chats("scratch", ~live, m));
+    | Documentation(m) =>
+      let live =
+        switch (from) {
+        | Documentation(live) => Some(live)
+        | Scratch(_)
+        | Tutorial(_)
+        | Exercises(_)
+        | Config(_) => None
+        };
+      Documentation(ScratchMode.Persist.with_present_chats("doc", ~live, m));
+    | Tutorial(_)
+    | Exercises(_)
+    | Config(_) => model
+    };
+
+  let with_present_editing = (~from: t, model: t): t =>
+    switch (model) {
+    | Exercises(m) =>
+      let live =
+        switch (from) {
+        | Exercises(live) => Some(live)
+        | Scratch(_)
+        | Documentation(_)
+        | Tutorial(_)
+        | Config(_) => None
+        };
+      let restored = ExercisesMode.Model.with_present_editing(~live, m);
+      phys_equal(restored, m) ? model : Exercises(restored);
+    | Scratch(_)
+    | Documentation(_)
+    | Tutorial(_)
+    | Config(_) => model
+    };
+
+  /* See ScratchMode.Model.gone_chats. Slides of another mode are not gone, only
+     stored. */
+  let gone_chats = (~from: t, model: t) =>
+    switch (from, model) {
+    | (Scratch(from), Scratch(m))
+    | (Documentation(from), Documentation(m)) =>
+      ScratchMode.Model.gone_chats(~from, m)
+    | (
+        Scratch(_) | Documentation(_) | Tutorial(_) | Exercises(_) | Config(_),
+        _,
+      ) =>
+      []
+    };
+
+  let with_chats = (chats, model: t): t =>
+    switch (chats, model) {
+    | ([], _) => model
+    | (_, Scratch(m)) => Scratch(ScratchMode.Model.with_chats(chats, m))
+    | (_, Documentation(m)) =>
+      Documentation(ScratchMode.Model.with_chats(chats, m))
+    | (_, Tutorial(_) | Exercises(_) | Config(_)) => model
+    };
+
   let mode_string: t => string =
     fun
     | Scratch(_) => "Scratch"

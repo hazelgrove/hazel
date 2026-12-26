@@ -98,6 +98,15 @@ let test_superseded_evaluation = () => {
     elaborate: true,
     dynamics: true,
   };
+  /* The fake queue below never posts a batch. Start it as a real worker
+     request would, clearing cancellation left by earlier history tests. */
+  Web.WorkerClient.request(
+    [],
+    ~on_result=_ => (),
+    ~on_timeout=_ => (),
+    ~on_ack=_ => (),
+    ~on_stream=(_, _) => (),
+  );
   let requests = ref([]);
   let calculate = (model, term) =>
     Web.EvalResult.Update.calculate(
