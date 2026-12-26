@@ -389,14 +389,31 @@ let text = (e: Exp.t): string =>
 let differing =
     (~exactly=true, info_map: Statics.Map.t, elab: Exp.t): list(string) => {
   let said = Hashtbl.create((module Id));
-  /* What is said first of a node is of its parts. */
+  let differences = ref([]);
+  /* Parts that should be of one type and are not are wrong whatever statics
+     recorded, also in a node that it made, which it recorded nothing of. */
   let at = (e, says) =>
-    ignore(
-      Hashtbl.add(said, ~key=Exp.rep_id(e), ~data=(e, says)): [
+    switch (says) {
+    | Types(types) =>
+      differences :=
+        [
+          Printf.sprintf(
+            "%s\n  has parts of types %s",
+            text(e),
+            List.map(types, ~f=Typ.pretty_print)
+            |> String.concat(~sep=" and "),
+          ),
+          ...differences^,
+        ]
+    | Type(ty) =>
+      /* What is said first of an id is of the innermost node that has it. */
+      ignore(
+        Hashtbl.add(said, ~key=Exp.rep_id(e), ~data=(e, ty)): [
                                                                  | `Duplicate
                                                                  | `Ok
                                                                ],
-    );
+      )
+    };
   let builtins =
     List.filter_map(
       Builtins.ctx_init(Some(Operators.default_mode)).entries,
@@ -412,37 +429,29 @@ let differing =
         | LivelitEntry(_) => None,
     );
   ignore(type_of(~at, builtins, elab): found);
-  let differences = ref([]);
   Id.Map.iter(
     ~f=
       fun
-      | Info.InfoExp({ elab_term, elab_syn_ty, ctx, _ }) => {
+      | Info.InfoExp({ elab_term, elab_syn_ty, ctx, _ }) =>
+        switch (Hashtbl.find(said, Exp.rep_id(elab_term))) {
+        | None => ()
+        /* An ascription that is written takes the place of the one that was
+           put under it, and then the node is not as recorded, nor needs to
+           be. */
+        | Some((e, ty)) =>
           let recorded = Typ.normalize(ctx, elab_syn_ty);
-          let differ = (e, types) =>
+          if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
+              && Exp.fast_equal(e, elab_term)) {
             differences :=
               [
                 Printf.sprintf(
                   "%s\n  is of type %s\n  and statics says %s",
                   text(e),
-                  List.map(types, ~f=Typ.pretty_print)
-                  |> String.concat(~sep=" and "),
+                  Typ.pretty_print(ty),
                   Typ.pretty_print(recorded),
                 ),
                 ...differences^,
               ];
-          switch (Hashtbl.find(said, Exp.rep_id(elab_term))) {
-          | None => ()
-          /* Wrong whatever is recorded, which for a recursive function is not
-             the fixpoint. */
-          | Some((e, Types(types))) => differ(e, types)
-          /* An ascription that is written takes the place of the one that was
-             put under it, and then the node is not as recorded, nor needs to
-             be. */
-          | Some((e, Type(ty))) =>
-            if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
-                && Exp.fast_equal(e, elab_term)) {
-              differ(e, [ty]);
-            }
           };
         }
       | InfoDrv(_)
@@ -1462,10 +1471,48 @@ let parameter_binding_nothing =
     )
   );
 
+/* The function in the fixpoint of a recursive definition is a node that statics
+   made: it has no entry of its own in the info map. */
+let missing_cast_in_fixpoint =
+  Alcotest.(
+    test_case(
+      "a parameter cast missing in a fixpoint",
+      `Quick,
+      () => {
+        let exp =
+          Test_Statics_ParameterizedTypes.parse_menhir_exp(
+            "let f : Int -> Int = fun x -> f(x) in f",
+          );
+        let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+        let dropped = ref(0);
+        let f_exp = (continue, e: Exp.t): Exp.t =>
+          switch (e.term) {
+          | Fun({ term: Asc(p, _), _ }, body, ty, n) =>
+            incr(dropped);
+            continue({
+              ...e,
+              term: (Fun(p, body, ty, n): Exp.term),
+            });
+          /* the other forms take no parameter */
+          | _ => continue(e)
+          };
+        let elab = Exp.map_term(~f_exp, elab);
+        check(int, "casts dropped", 1, dropped^);
+        check(
+          bool,
+          "reported",
+          false,
+          List.is_empty(differing(info_map, elab)),
+        );
+      },
+    )
+  );
+
 let tests = (
   "Statics.ElabTypes",
   [
     parameter_binding_nothing,
+    missing_cast_in_fixpoint,
     label_from_the_type,
     label_not_known_yet,
     labels_of_the_type_only,

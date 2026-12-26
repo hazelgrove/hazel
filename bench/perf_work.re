@@ -121,37 +121,7 @@ let write_json = (out: option(string), json: Yojson.Safe.t): unit =>
     close_out(oc);
   };
 
-/* js_of_ocaml stubs Gc.counters. V8 precise coverage counts calls even
-   for hot functions. Local Inspector commands complete synchronously.
-   Sum only this bundle's function ranges, excluding Node and its GC. */
-let editor_calls = () => {
-  open Js_of_ocaml;
-  let count =
-    Js.Unsafe.pure_js_expr(
-      {|(function(run) {
-    const session = new (require("node:inspector").Session)();
-    session.connect();
-    function post(method, params) {
-      let response;
-      session.post("Profiler." + method, params || {}, function(error, data) {
-        response = {error, data};
-      });
-      if (!response || response.error) throw new Error("Inspector failed: " + method);
-      return response.data;
-    }
-    try {
-      post("enable");
-      post("startPreciseCoverage", {callCount:true, detailed:false});
-      run();
-      const scripts = post("takePreciseCoverage").result;
-      post("stopPreciseCoverage");
-      const bundle = scripts.find(s => s.url === require("node:url").pathToFileURL(__filename).href);
-      return bundle.functions.reduce((sum, f) => sum + f.ranges[0].count, 0);
-    } finally {
-      session.disconnect();
-    }
-  })|},
-    );
+let editor_calls = () =>
   EditorWork.(
     List.concat_map(
       n => {
@@ -164,16 +134,7 @@ let editor_calls = () => {
             let name = Printf.sprintf("let%d/%s", n, label);
             /* so that a crash or hang names the pass */
             Printf.eprintf("editor calls: %s\n%!", name);
-            let calls: int =
-              Js.Unsafe.fun_call(
-                count,
-                [|
-                  Js.Unsafe.inject(Js.wrap_callback(() => prime(changed))),
-                |],
-              );
-            if (calls <= 0) {
-              failwith("missing editor work counts");
-            };
+            let calls = function_calls(() => prime(changed));
             (name, `Int(calls));
           },
           [("move", move), ("edit", edit)],
@@ -182,7 +143,6 @@ let editor_calls = () => {
       [100, 500],
     )
   );
-};
 
 let () = {
   /* A mode of its own, run as a separate process: a profiling crash or hang
