@@ -1071,7 +1071,7 @@ let rec go_in =
         switch (
           Move.exit_current_splice(d, Zipper.rejoin_frame(around, frame))
         ) {
-        | None => Error(Cant_move)
+        | None => Error(Action.Failure.Cant_move)
         | Some(z) =>
           switch (
             go_in(
