@@ -945,7 +945,12 @@ let color =
       id: Id.t,
     ) =>
   switch (TermData.segment(id, syntax.term_data)) {
-  | Some(segment) =>
+  /* A term inside a projector is not on screen, but the explainer may still
+     ask to color it: with the caret on a fold it colors the parts of the
+     folded term. A segment is laid out whole or not at all, so its first
+     piece answers for it. */
+  | Some([first, ..._] as segment)
+      when Measured.is_laid_out(first, syntax.measured) =>
     of_segment(
       ~measured=syntax.measured,
       ~shape_map=syntax.shape_map,
@@ -955,6 +960,7 @@ let color =
       ~sweep,
       segment,
     )
+  | Some(_)
   | None => []
   };
 
