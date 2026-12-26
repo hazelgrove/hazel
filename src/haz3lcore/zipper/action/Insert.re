@@ -81,16 +81,12 @@ let member_head_sort = (t: Token.t, z: t, ~root): option(Sort.t) =>
     None;
   } else {
     let ancestors = z.relatives.ancestors;
-    switch (
-      MemberLines.member_line_sort(
-        ~sort=Ancestors.sort(root, ancestors),
-        ~line=() => line_of(ancestors),
-        fst(z.relatives.siblings),
-      )
-    ) {
-    | Some(sort) when heads_member(sort, t) => Some(sort)
-    | _ => None
-    };
+    MemberLines.member_line_sort(
+      ~sort=Ancestors.sort(root, ancestors),
+      ~line=() => line_of(ancestors),
+      fst(z.relatives.siblings),
+    )
+    |> Option.filter(~f=heads_member(_, t));
   };
 
 /* Determine the effective sort for insertion, considering both local and parent sorts.
