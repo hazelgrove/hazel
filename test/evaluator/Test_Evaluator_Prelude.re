@@ -156,43 +156,32 @@ let written_ids = (term: Exp.t): Id.Set.t => {
   ids^;
 };
 
-/* Checks that two runs of `term` have the same samples: at each probe, the
-   same values from the same calls with the same bindings, in the same order.
-   Not the times and the numbers of steps, which tell runs apart. Nor the id
-   of a call or of a binding that `term` does not have, see `written_ids`. None
-   are compared at the ids `except`. */
-let check_same_samples =
-    (
-      ~except: Id.Set.t=Id.Set.empty,
-      msg: string,
-      term: Exp.t,
-      expected: Sample.Map.t,
-      received: Sample.Map.t,
-    )
-    : unit => {
-  let ids = written_ids(term);
-  let equal_call = (c1: CallStack.frame, c2: CallStack.frame) =>
-    CallStack.equal_frame(c1, c2)
-    || !Id.Set.mem(ids, c1.id)
-    && !Id.Set.mem(ids, c2.id);
-  /* The bodies of the closures and fixpoints in `e`, without the environments */
-  let rec shown = (e: Exp.t): Exp.t =>
-    Exp.map_term(
-      ~f_exp=
-        (continue, e: Exp.t) =>
-          switch (e.term) {
-          | Closure(_, body) => shown(body)
-          | FixF(p, body, Some(_)) =>
-            continue({
-              ...e,
-              term: FixF(p, body, None),
-            })
-          /* Whatever other forms there are, only these two
-             carry an environment. */
-          | _ => continue(e)
-          },
-      e,
-    );
+/* The bodies of the closures and fixpoints in `e`, without the environments */
+let rec shown = (e: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, e: Exp.t) =>
+        switch (e.term) {
+        | Closure(_, body) => shown(body)
+        | FixF(p, body, Some(_)) =>
+          continue({
+            ...e,
+            term: FixF(p, body, None),
+          })
+        /* Whatever other forms there are, only these two
+           carry an environment. */
+        | _ => continue(e)
+        },
+    e,
+  );
+
+/* Whether two values are the same, and the names whose values in functions have
+   differed so far, which `shown` leaves out */
+type value_comparison = {
+  equal: (Exp.t, Exp.t) => bool,
+  held: ref(String.Set.t),
+};
+let value_comparison = (): value_comparison => {
   /* The environments of the closures and fixpoints in `e`, each with the names
      that the body reads from it. Those inside a body come before its own. */
   let environments = (e: Exp.t): list((Environment.t(Exp.t), list(Var.t))) => {
@@ -281,6 +270,32 @@ let check_same_samples =
       same;
     };
   };
+  {
+    equal: equal_exp,
+    held,
+  };
+};
+
+/* Checks that two runs of `term` have the same samples: at each probe, the
+   same values from the same calls with the same bindings, in the same order.
+   Not the times and the numbers of steps, which tell runs apart. Nor the id
+   of a call or of a binding that `term` does not have, see `written_ids`. None
+   are compared at the ids `except`. */
+let check_same_samples =
+    (
+      ~except: Id.Set.t=Id.Set.empty,
+      msg: string,
+      term: Exp.t,
+      expected: Sample.Map.t,
+      received: Sample.Map.t,
+    )
+    : unit => {
+  let ids = written_ids(term);
+  let equal_call = (c1: CallStack.frame, c2: CallStack.frame) =>
+    CallStack.equal_frame(c1, c2)
+    || !Id.Set.mem(ids, c1.id)
+    && !Id.Set.mem(ids, c2.id);
+  let { equal: equal_exp, held } = value_comparison();
   let equal_value = (v1: CallStack.elided_value, v2: CallStack.elided_value) =>
     switch (v1, v2) {
     | (Opaque, Opaque) => true

@@ -2867,6 +2867,31 @@ let test_same_samples_of_functions = () => {
   );
 };
 
+/* `fun n -> x`, and the same under a closure in which `x` is 1 */
+let bare_function =
+  IdTagged.FreshGrammar.(Exp.fn(Pat.var("n"), Exp.var("x"), None, None));
+let closed = (value, body) =>
+  IdTagged.FreshGrammar.(
+    Exp.closure(Environment.of_list([("x", Exp.int(value))]), body)
+  );
+
+/* The comparison itself, of values that the evaluator makes in different ways */
+let same_value = (e1, e2) => value_comparison().equal(e1, e2);
+let function_without_closure_differs = () =>
+  !same_value(bare_function, closed(1, bare_function))
+  && !same_value(closed(1, bare_function), bare_function);
+/* Directly under a closure a function may have the same one again. */
+let test_function_under_closure = () =>
+  check(
+    bool,
+    "with and without its own closure",
+    true,
+    same_value(
+      closed(1, bare_function),
+      closed(1, closed(1, bare_function)),
+    ),
+  );
+
 /* A module's id is on the tuple of its members, whose names are bound inside
  * the module, so what is at that id reads names that the module does not. */
 let test_module_member_edit = () => {
@@ -3452,6 +3477,15 @@ let tests = (
       "Samples of functions differ if the functions hold different values",
       `Quick,
       test_same_samples_of_functions,
+    ),
+    test_case(
+      "A function under a closure is the same with one of its own",
+      `Quick,
+      test_function_under_closure,
+    ),
+    known_fault(
+      "a function without its closure is taken for the same as with it",
+      function_without_closure_differs,
     ),
     test_case(
       "With all probes on, a probe of its own gets its bindings",
