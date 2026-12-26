@@ -11,6 +11,7 @@ type flight = {
   mutable reply: option(PageReply.t),
   mutable needs_refresh: bool,
   expects_value: bool,
+  grace: option(ref(bool)),
 };
 let current: ref(option(flight)) = ref(None);
 
@@ -99,6 +100,7 @@ let needs_refresh = (before: Editor.t, after: CodeEditable.Model.t) => {
 
 let prepare =
     (
+      ~refresh,
       ~autoprobe_mode,
       ~settings,
       ~show_incremental_deco,
@@ -155,7 +157,13 @@ let prepare =
     | Some(f) when Poly.equal(input.question, f.input.question) => (
         Option.value_map(
           f.reply,
-          ~default=statics,
+          ~default=
+            statics.mark_grace && !Option.exists(f.grace, ~f=r => r^)
+              ? {
+                ...statics,
+                mark_grace: false,
+              }
+              : statics,
           ~f=reply => {
             f.needs_refresh = false;
             PageReply.receive(~request_id=f.request_id, reply, statics);
@@ -220,8 +228,45 @@ let prepare =
           | _ => None
           }
         );
+      let waiting =
+        PageReply.waiting(~previous?, ~request_id, ~root, ~source, statics);
+      /* One deadline per displayed answer. A second edit while
+         waiting must not extend it. Leave 50 ms of the old 225 ms
+         pause for the page to apply the expiry. */
+      let grace =
+        switch (current^, previous, waiting.touched) {
+        | (Some(f), Some(_), Some(_))
+            when CachedStatics.outdated(statics) && Option.is_some(f.grace) =>
+          f.grace
+        | (_, _, Some(ids))
+            when
+              !Id.Map.is_empty(ids)
+              && (
+                List.exists(waiting.error_ids, ~f=Id.Map.mem(ids))
+                || List.exists(waiting.warning_ids, ~f=Id.Map.mem(ids))
+              ) =>
+          let active = ref(true);
+          after_ms^(
+            175,
+            () => {
+              active := false;
+              switch (current^) {
+              | Some(f)
+                  when
+                    live(f)
+                    && Option.exists(f.grace, ~f=phys_equal(active))
+                    && (f.needs_refresh || Option.is_none(f.reply)) =>
+                refresh()
+              | _ => ()
+              };
+            },
+          );
+          Some(active);
+        | _ => None
+        };
       current :=
         Some({
+          grace,
           request_id,
           view_id,
           input,
@@ -230,8 +275,6 @@ let prepare =
           needs_refresh: false,
           expects_value: !WorkerProgram.checks_only(outgoing),
         });
-      let waiting =
-        PageReply.waiting(~previous?, ~request_id, ~root, ~source, statics);
       let targets =
         Id.Map.map(input.probe_ids, ~f=() =>
           Language.Sample.empty_capture_spec
@@ -239,6 +282,7 @@ let prepare =
       (
         {
           ...waiting,
+          mark_grace: Option.exists(grace, ~f=r => r^),
           targets,
           probe_ids: input.probe_ids,
         },

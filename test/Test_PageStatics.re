@@ -459,6 +459,12 @@ let awaiting_edit = code => {
   (start, edit(edit(start)));
 };
 let calm_marks = () => {
+  let (two, changed) = awaiting_edit("let x = (other, bad¦) in x");
+  require(
+    "a sibling in the edited definition stays marked",
+    List.length(two.statics.error_ids) == 2
+    && List.length(Q.display_marks(Q.of_cache(changed.statics)).errors) == 1,
+  );
   let (start, waiting) =
     awaiting_edit("let y : Int = true in let b : Int = false¦ in b + y");
   let source = Q.of_cache(waiting.statics);
