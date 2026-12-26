@@ -414,6 +414,117 @@ let tests = (
       let z = at("#1 +\n2#", 1, 1) |> perform(_, [ToggleLineComment]);
       check(string, "uncommented", "1 +\n2", printed(z));
     }),
+    run("toggle a selected interior comment row", () => {
+      List.iter(
+        ["", " + 3"],
+        ~f=tail => {
+          let z = at("#a\nb\nc#" ++ tail, 1, 0);
+          let z =
+            Select.to_point(
+              ~measured=measure(z),
+              ~goal=
+                Point.{
+                  row: 1,
+                  col: 1,
+                },
+              z,
+            )
+            |> Option.value_exn;
+          let z = perform(z, [ToggleLineComment]);
+          check(
+            string,
+            "interior row only",
+            "#a#\nb\n#c#" ++ tail,
+            printed(z),
+          );
+          check(string, "selected row", "b", Insert.selected_text(z));
+        },
+      )
+    }),
+    run("toggle selected rows beside adjacent comments", () => {
+      List.iter(
+        [(true, "#x##a#\nb\n#c# + 3"), (false, "#a#\nb\n#c##x# + 3")],
+        ~f=((before, expected)) => {
+          let z = at("#a\nb\nc# + 3", before ? 0 : 2, before ? 0 : 2);
+          let z =
+            Zipper.insert_segment(
+              z,
+              [Piece.mk_secondary(Id.mk(), "#x#")],
+              ~root=Exp,
+            );
+          let z =
+            Move.to_point(
+              ~measured=measure(z),
+              ~goal=
+                Point.{
+                  row: 1,
+                  col: 0,
+                },
+              z,
+            )
+            |> Option.value_exn;
+          let z =
+            Select.to_point(
+              ~measured=measure(z),
+              ~goal=
+                Point.{
+                  row: 1,
+                  col: 1,
+                },
+              z,
+            )
+            |> Option.value_exn;
+          let z = perform(z, [ToggleLineComment]);
+          check(string, "retained comments", expected, printed(z));
+        },
+      )
+    }),
+    run("toggling an interior row preserves retained comment indentation", () => {
+      let z = at("#a\n  b\nc\nd\ne\n  f\ng#", 3, 0);
+      let z =
+        Select.to_point(
+          ~measured=measure(z),
+          ~goal=
+            Point.{
+              row: 3,
+              col: 1,
+            },
+          z,
+        )
+        |> Option.value_exn;
+      let z = perform(z, [ToggleLineComment]);
+      check(
+        string,
+        "retained rows",
+        "#a\n  b\nc#\nd\n#e\n  f\ng#",
+        printed(z),
+      );
+    }),
+    run(
+      "toggling an interior row in a nested comment preserves indentation", () => {
+      let z = at("let f = fun x ->\n  #a\n  b\nc# x in f", 2, 2);
+      let z =
+        Select.to_point(
+          ~measured=measure(z),
+          ~goal=
+            Point.{
+              row: 2,
+              col: 3,
+            },
+          z,
+        )
+        |> Option.value_exn;
+      let z = perform(z, [ToggleLineComment]);
+      check(
+        bool,
+        "original row indentation",
+        true,
+        String.is_prefix(
+          printed(z),
+          ~prefix="let f = fun x ->\n  #a#\n  b\n#c#",
+        ),
+      );
+    }),
     run(
       "toggle just before a multiline comment unwraps the entire comment", () => {
       let z = at("#1 +\n2# + 3", 0, 0) |> perform(_, [ToggleLineComment]);

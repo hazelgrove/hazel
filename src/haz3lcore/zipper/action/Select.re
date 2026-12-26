@@ -6,6 +6,8 @@ open Poly;
 let local = (d: Direction.t, z: t): option(t) =>
   if (z.caret == Outer) {
     Zipper.select(d, z);
+  } else if (!Selection.is_empty(z.selection)) {
+    Zipper.select(d, Zipper.Caret.set(Outer, z));
   } else if (d == Left) {
     z
     |> Zipper.Caret.set(Outer)
