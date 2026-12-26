@@ -2801,7 +2801,7 @@ module Incr = {
 
   /* go_incr: go's full record composed per item. per-item parses differ
      from go only in the frames of the levels cut into items, which
-     record_top_frame, fix_spine and the adopted ids' redo replay; parity
+     record_top_frame, compose_exp and the adopted ids' redo replay; parity
      with go_impl and go_mod_root_impl is checked in IncrementalCheck */
 
   /* strip the synthetic grouts from captured maps: go never sees them,
