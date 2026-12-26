@@ -180,10 +180,6 @@ let known: list(exception_) = {
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
-    /* Each rule has the sum type with its constructor, as an object of its own.
-       All those up to the edited rule are compared with the ones before the
-       edit. */
-    hold(2., Reeval, ["sum type"]),
   ]);
 };
 
@@ -192,6 +188,10 @@ let known: list(exception_) = {
    which takes far longer than what is measured; and it is statics alone that
    goes into a type hole. */
 let statics_only = ["nested type holes"];
+
+/* Families of which only the evaluation is measured: their text is as long at
+   every size, and grows nothing but a value. */
+let eval_only = ["growing list", "growing tree"];
 
 /* --- Fitting --- */
 
@@ -333,40 +333,44 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
     [(Statics, statics)];
   } else {
     let (state, eval) = count(() => evaluate(info, cached));
-    let (syntax_cache, syntax) =
-      count(() => EditorWork.syntax(zipper, cached));
+    if (List.mem(family.name, eval_only)) {
+      [(Eval, eval)];
+    } else {
+      let (syntax_cache, syntax) =
+        count(() => EditorWork.syntax(zipper, cached));
 
-    let caret = point_after(~sub=family.edit_after(n), text);
-    let model: Editor.Model.t = {
-      root: Exp,
-      state: {
-        zipper: with_caret_at(caret, syntax_cache.measured, zipper),
-        col_target: None,
-      },
-      syntax: syntax_cache,
+      let caret = point_after(~sub=family.edit_after(n), text);
+      let model: Editor.Model.t = {
+        root: Exp,
+        state: {
+          zipper: with_caret_at(caret, syntax_cache.measured, zipper),
+          col_target: None,
+        },
+        syntax: syntax_cache,
+      };
+      let model = calculate(~settings, ~is_edited=false, cached, model);
+      skip_uncounted();
+      let (edited, edit) =
+        count(() => {
+          let model = update(~settings, Insert("1"), cached, model);
+          let statics = statics_of(model.state.zipper);
+          ignore(calculate(~settings, ~is_edited=true, statics, model));
+          statics;
+        });
+      let edited_info = eval_info(edited);
+      skip_uncounted();
+      let (_, reeval) =
+        count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
+      [
+        (Parse, parse),
+        (MakeTerm, make_term),
+        (Statics, statics),
+        (Syntax, syntax),
+        (Eval, eval),
+        (Edit, edit),
+        (Reeval, reeval),
+      ];
     };
-    let model = calculate(~settings, ~is_edited=false, cached, model);
-    skip_uncounted();
-    let (edited, edit) =
-      count(() => {
-        let model = update(~settings, Insert("1"), cached, model);
-        let statics = statics_of(model.state.zipper);
-        ignore(calculate(~settings, ~is_edited=true, statics, model));
-        statics;
-      });
-    let edited_info = eval_info(edited);
-    skip_uncounted();
-    let (_, reeval) =
-      count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
-    [
-      (Parse, parse),
-      (MakeTerm, make_term),
-      (Statics, statics),
-      (Syntax, syntax),
-      (Eval, eval),
-      (Edit, edit),
-      (Reeval, reeval),
-    ];
   };
 };
 
