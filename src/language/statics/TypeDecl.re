@@ -167,6 +167,7 @@ let bind_sig_item = (ctx: Ctx.t, item: Sig.t): Ctx.t =>
     | None => ctx
     }
   | SigLet(_)
+  | SigModule(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => ctx

@@ -8,7 +8,17 @@ type cls =
 include (module type of TermBase.MPat);
 let fresh: term => t;
 let rep_id: t => Id.t;
-let names: t => list(Var.t);
+
+/* What the pattern says of a module: the name that it binds, if it is well
+   formed, the pattern of the name alone, and the type annotated. */
+type parts = {
+  name: option(Var.t),
+  name_pat: t,
+  typ: option(TermBase.Typ.t),
+};
+let parts: t => parts;
+let name: t => option(Var.t);
+
 let hole: list(TermBase.Any.t) => TermBase.MPat.term;
 let cls_of_term: Grammar.mpat_term('a) => cls;
 let temp: term => t;

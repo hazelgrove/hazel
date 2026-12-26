@@ -528,9 +528,15 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
       exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
     | None => "(static error)"
     }
+  /* So has a module's name. */
+  | InfoMPat({ ctx, cls, _ }) =>
+    switch (Mark.highest(marks)) {
+    | Some(m) =>
+      exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
+    | None => "(static error)"
+    }
   | InfoMod(_)
   | InfoSig(_)
-  | InfoMPat(_)
   | Secondary(_) => "(static error)"
   };
 
@@ -541,6 +547,13 @@ let term_string_of: Info.t => string =
   fun
   | InfoDrv({ term, _ }) => Print.term(Drv(term))
   | InfoExp({ user_term, _ }) => Print.term(Exp(user_term))
+  /* As it is written, without the label it is inferred to have. */
+  | InfoPat({
+      label_inference:
+        Some(SingletonLabelInference({ pre_labeled_info: written, _ })),
+      _,
+    }) =>
+    Print.term(Pat(written.user_term))
   | InfoPat({ user_term, _ }) => Print.term(Pat(user_term))
   | InfoTyp({ user_term, _ }) => Print.term(Typ(user_term))
   | InfoTPat({ user_term, _ }) => Print.term(TPat(user_term))
