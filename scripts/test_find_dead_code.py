@@ -181,6 +181,19 @@ class Marks(unittest.TestCase):
                     self.assertIn("src/A.re:2", errors[0])
                     self.assertIn("x", errors[0])
 
+    def test_mark_on_and_does_not_hide_its_binding(self):
+        path = "src/A.re"
+        line = 'and [@keep "by hand"] g = 2;'
+        col = line.index("g =")
+        occ = dead.Occurrence(path, 2, col, 2, col + 1, "g")
+        analyzer = dead.Analyzer({"A.1": {occ}}, {"A": [path]})
+        analyzer._contracted = set()
+        analyzer._src = {path: ["let rec f = 1", line]}
+        rows, _ = analyzer.run()
+        self.assertEqual([r["name"] for r in rows], ["g"])
+        self.assertFalse(dead.apply_marks(rows, [(path, 2, "g", "keep")]))
+        self.assertEqual(rows[0]["sup"], ["keep"])
+
     def test_invalid_marks(self):
         self.assertIn("reason", self.check("bad_keep")[0])
         self.assertIn("implementation", self.check("misplaced")[0])

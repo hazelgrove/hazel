@@ -33,7 +33,11 @@
   (:standard -linkall)))
 
 (cram
- (deps check_test_linkage.exe gen_bisect_exclude.exe show_ppx.exe dead_code_marks.exe))
+ (deps
+  check_test_linkage.exe
+  gen_bisect_exclude.exe
+  show_ppx.exe
+  dead_code_marks.exe))
 
 (executable
  (name dead_code_marks)

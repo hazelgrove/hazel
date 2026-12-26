@@ -25,6 +25,11 @@ let kind attr =
 
 let scan file =
   let owners = Hashtbl.create 16 in
+  let register name classify attrs =
+    List.iter
+      (fun a -> Hashtbl.replace owners a.attr_loc (name, classify))
+      attrs
+  in
   let visitor =
     object
       inherit Ast_traverse.iter as super
@@ -34,19 +39,23 @@ let scan file =
           let attrs = pat.ppat_attributes @ attrs in
           match pat.ppat_desc with
           | Ppat_constraint (p, _) -> bind attrs p
-          | Ppat_var name ->
-              List.iter (fun a -> Hashtbl.replace owners a.attr_loc name) attrs
+          | Ppat_var name -> register name kind attrs
           | _ -> ()
         in
         bind binding.pvb_attributes binding.pvb_pat;
         super#value_binding binding
+
+      method! value_description decl =
+        register decl.pval_name (fun _ -> "misplaced") decl.pval_attributes;
+        super#value_description decl
 
       method! attribute attr =
         match attr.attr_name.txt with
         | "keep" | "for_tests" ->
             let line, name, mark =
               match Hashtbl.find_opt owners attr.attr_loc with
-              | Some name -> (name.loc.loc_start.pos_lnum, name.txt, kind attr)
+              | Some (name, classify) ->
+                  (name.loc.loc_start.pos_lnum, name.txt, classify attr)
               | None ->
                   ( attr.attr_loc.loc_start.pos_lnum,
                     attr.attr_name.txt,
