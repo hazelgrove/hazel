@@ -302,6 +302,14 @@ module BinHoleChain = {
   let unsupported = () => raise(Failure("MultiHole not supported"));
 };
 
+/* An expression without the error marks around it, which don't print. */
+let rec unmarked = (e: IndicatedG.exp): IndicatedG.exp =>
+  switch (e.term) {
+  | Language.Grammar.DynamicErrorHole(e, _) => unmarked(e)
+  /* Any other form prints. */
+  | _ => e
+  };
+
 module rec Exp: {
   let of_menhir_ast: AST.exp => IndicatedG.exp;
   let of_core: IndicatedG.exp => AST.exp;
@@ -369,17 +377,18 @@ module rec Exp: {
       ap(Language.Operators.Reverse, of_menhir_ast(e2), of_menhir_ast(e1))
     | ApExp(e1, args) =>
       /* As MakeTerm reads it: a `_` argument, labeled or not, makes the
-         application partial, and each such `_` is an InAp deferral */
+         application partial, and each such `_` is an InAp deferral. An error
+         mark around it doesn't print. */
       let f = of_menhir_ast(e1);
       let arg = of_menhir_ast(args);
       let is_deferral = (e: IndicatedG.exp) =>
-        switch (e.term) {
+        switch (unmarked(e).term) {
         | Language.Grammar.Deferral(_) => true
+        | DynamicErrorHole(_)
         | Tuple(_)
         | EmptyHole
         | Invalid(_)
         | MultiHole(_)
-        | DynamicErrorHole(_)
         | DeferredAp(_)
         | Undefined
         | Var(_)
@@ -433,7 +442,7 @@ module rec Exp: {
           Language.Grammar.Labeled(eq, l, in_ap(e))
         | Unlabeled(e) => Unlabeled(in_ap(e))
       );
-      switch (arg.term) {
+      switch (unmarked(arg).term) {
       | Language.Grammar.Deferral(_) => deferred_ap(f, [in_ap(arg)])
       | Tuple(entries) when List.exists(entries, ~f=entry_is_deferral) => {
           term: DeferredAp(f, List.map(entries, ~f=entry_in_ap)),
@@ -632,7 +641,15 @@ module rec Exp: {
     | InvalidExp(s)
     | LivelitName(s) => IndicatedG.Label.invalid(s)
     /* one unlabeled entry is no tuple, here as anywhere */
-    | TupleExp([(Var(_) | Label(_)) as e]) => label_of_menhir_ast(e)
+    | TupleExp([
+        (
+          Var(_) | Label(_) | Constructor(_, None) | InvalidExp(_) |
+          LivelitName(_) |
+          Atom(_) |
+          Undefined
+        ) as e,
+      ]) =>
+      label_of_menhir_ast(e)
     | IndicationExp(l) => {
         ...label_of_menhir_ast(l),
         annotation: true,
@@ -906,10 +923,15 @@ and Typ: {
     /* Only a `TypTuple` groups arguments; any other type is one by itself. */
     | t => slot(t)
     }
-  /* An argument of `T(…)`, which a bare `_` defers */
+  /* An argument of `T(…)`, which a bare `_` defers. An error mark around it
+     doesn't print. */
   and param_slot = (arg: AST.typ): IndicatedG.typ =>
     switch (arg) {
     | ExplicitNonlabelType => deferral()
+    | IndicationTyp(t) => {
+        annotation: true,
+        term: param_slot(t).term,
+      }
     /* Only a bare `_` defers its slot. */
     | t => of_menhir_ast(t)
     }
@@ -1345,14 +1367,16 @@ and ModItem: {
       mod_let(Pat.of_menhir_ast(p), Exp.of_menhir_ast(e))
     | ModItemType(tp, t) =>
       mod_type(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(t))
-    /* MakeTerm parses a bare `?` module item as Mod.EmptyHole, not ModExp(?). */
-    | ModItemExp(EmptyHole) => empty_hole()
-    /* An invalid token in module position stays Mod.Invalid (not ModExp), as
-       in MakeTerm. */
-    | ModItemExp(InvalidExp(s)) => invalid(s)
-    /* Any expression can be a member; only the two above have a form of their
-       own in this sort. */
-    | ModItemExp(e) => mod_exp(Exp.of_menhir_ast(e))
+    | ModItemExp(e) =>
+      /* MakeTerm reads a module item that is a `?` or an invalid token as a
+         Mod-sorted hole, not an expression. */
+      let e = Exp.of_menhir_ast(e);
+      switch (unmarked(e).term) {
+      | EmptyHole => empty_hole()
+      | Invalid(s) => invalid(s)
+      /* Any other expression is a member as it is. */
+      | _ => mod_exp(e)
+      };
     | ModItemModule(mp, e) =>
       module_mod(MPat.of_menhir_ast(mp), Exp.of_menhir_ast(e))
     };
