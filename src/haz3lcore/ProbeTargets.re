@@ -118,9 +118,13 @@ let rec target_subterm_ids =
       ]
     | _ => [id]
     }
+  /* A type declaration has no runtime type of its own, but the
+     expression following it has a value. Resolve it before the guard. */
+  | Some(InfoExp({ user_term, _ })) as info =>
+    let target = Exp.runtime_id(user_term);
+    Info.is_typable_term(info) || !Id.equal(target, Exp.rep_id(user_term))
+      ? [target] : [];
   | info when !Info.is_typable_term(info) => []
-  /* rep_id: multi-tile forms (tuples, lists, case) must match between probe_map and the evaluator. */
-  | Some(InfoExp({ user_term, _ })) => [Exp.runtime_id(user_term)]
   | Some(InfoPat({ user_term, _ })) => [Pat.rep_id(user_term)]
   | _ => [id]
   };

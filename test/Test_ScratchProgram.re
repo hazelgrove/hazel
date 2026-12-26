@@ -333,7 +333,7 @@ let tests = (
       List.iter(
         [
           ("type T = Int in let x : T = 1 in x", "1"),
-          ("use Float in 1 + 2", "3."),
+          ("use Float in 1 + 2", "3.0"),
         ],
         ~f=((text, value)) =>
         List.iter(
