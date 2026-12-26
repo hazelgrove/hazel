@@ -81,8 +81,7 @@ let next_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
 let prev_content: (~skip: Piece.t => bool, t, int) => option((int, Piece.t));
 let is_padded: t => bool;
 module IDs: {
-  let replace: Piece.segment => t;
-  let replace_piece: (~id: Util.Id.t=?, Base.piece) => Piece.t;
+  let replace: Piece.segment => (t, Util.Id.Map.t(Util.Id.t));
   let all: Piece.segment => list(Util.Id.t);
   let all_piece: Base.piece => list(Util.Id.t);
 };
@@ -98,9 +97,20 @@ let to_string:
     Base.segment
   ) =>
   Language.Token.t;
+let has_more_pieces: (~than: int, t) => bool;
 module SecondaryCollection: {
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
   type secondary_map = Util.Id.Map.t(secondary_runs);
-  let collect: t => secondary_map;
+  /* A segment as collection read it: its pieces as an array, and its
+     skeleton at sort Exp unless it is nonconvex. */
+  type level = {
+    seg: t,
+    pieces: array(Piece.t),
+    skel: option(Skel.t),
+  };
+  /* By the id of a segment's first piece. */
+  type levels = Stdlib.Hashtbl.t(Util.Id.t, level);
+  /* Adds every segment it reads to [levels]. */
+  let collect: (~levels: levels, t) => secondary_map;
 };
 let ptr_eq: (t, t) => bool;

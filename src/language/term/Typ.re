@@ -1126,7 +1126,8 @@ let shared_binders =
 };
 
 /* ctx where the names [tp] binds stay as they are written. */
-let keep_written = (~arity=0, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
+let keep_written =
+    (~arity=0, ~kind=Ctx.Abstract, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
   List.fold(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
     switch (TPat.tyvar_of_utpat(b)) {
     | Some(name) =>
@@ -1136,7 +1137,7 @@ let keep_written = (~arity=0, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
           name,
           in_term: name,
           id: IdTagged.place(TPat.unwrap_parens(b)),
-          kind: Abstract,
+          kind,
           typ_kind: TypKind.of_param_count(arity),
         },
       )
@@ -1207,12 +1208,37 @@ type module_types =
 let rec module_types =
         (ctx: Ctx.t, ~under_typfun: Lazy.t(bool), def: TermBase.Exp.t)
         : option(module_types) => {
-  let types_of = name =>
-    switch (Ctx.lookup_tvar(ctx, TyVar.of_written(name))) {
-    | Some(Singleton(ty)) => Some(Types_of(ty))
-    | Some(Abstract | Called(_))
+  /* A module's types are bound under its name as written. A `type` of that
+     name, which a term that is walked binds as written too
+     (resolve_vars_in_decl), is none of them, and does not hide them. */
+  let of_module: Ctx.kind => option(module_types) =
+    fun
+    | Singleton({ term: Poly(_), _ })
+    | Abstract
+    | Called(_) => None
+    | Singleton(ty) => Some(Types_of(ty));
+  let types_of = name => {
+    let name = TyVar.of_written(name);
+    switch (Ctx.lookup_tvar(ctx, name)) {
     | None => None
+    | Some(kind) =>
+      switch (of_module(kind)) {
+      | Some(types) => Some(types)
+      | None =>
+        List.find_map(
+          ctx.entries,
+          ~f=
+            fun
+            | Ctx.TVarEntry(entry) when TyVar.equal(entry.name, name) =>
+              of_module(entry.kind)
+            | TVarEntry(_)
+            | VarEntry(_)
+            | ConstructorEntry(_)
+            | LivelitEntry(_) => None,
+        )
+      }
     };
+  };
   switch (def.term) {
   | Parens(def)
   | Projector(_, def) => module_types(ctx, ~under_typfun, def)
@@ -1282,26 +1308,24 @@ let bind_module_value = (ctx: Ctx.t, name: Var.t, id: Id.t): Ctx.t =>
     }),
   );
 
-/* Whether [ty], the annotation of a definition, puts it under a `typfun`. It is
-   read as written, through the names of aliases. [in_term]: whether its names
-   are the term's (Ctx.lookup_in_term); in an alias's definition they are those
-   of statics. */
-let rec annotation_puts_under_typfun =
-        (~in_term=true, ctx: Ctx.t, ty: t): bool =>
+/* The `poly` type that [ty] is, if it is one, through the names of aliases.
+   [ty] is read as written. [in_term]: whether its names are the term's
+   (Ctx.lookup_in_term); in an alias's definition they are those of [ctx]'s
+   entries. */
+let rec polytype = (~in_term=true, ctx: Ctx.t, ty: t): option(t) =>
   switch (ty.term) {
   | Parens(ty)
-  | Projector(_, ty) => annotation_puts_under_typfun(~in_term, ctx, ty)
-  | Poly(tp, body) => puts_under_typfun(tp, body)
+  | Projector(_, ty) => polytype(~in_term, ctx, ty)
+  | Poly(_) => Some(ty)
   | Var(x) =>
     let x =
       in_term ? Ctx.lookup_in_term(ctx, x) |> Option.value(~default=x) : x;
     switch (Ctx.lookup_tvar(ctx, x)) {
     /* A name by its definition, which names only earlier ones or itself. */
-    | Some(Singleton({ term: Var(y), _ })) when TyVar.equal(x, y) => false
-    | Some(Singleton(ty)) =>
-      annotation_puts_under_typfun(~in_term=false, ctx, ty)
+    | Some(Singleton({ term: Var(y), _ })) when TyVar.equal(x, y) => None
+    | Some(Singleton(ty)) => polytype(~in_term=false, ctx, ty)
     | Some(Abstract | Called(_))
-    | None => false
+    | None => None
     };
   | Unknown(_)
   | Atom(_)
@@ -1319,7 +1343,15 @@ let rec annotation_puts_under_typfun =
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | Sig(_) => false
+  | Sig(_) => None
+  };
+
+/* Whether [ty], the annotation of a definition, puts it under a `typfun`. */
+let annotation_puts_under_typfun = (ctx: Ctx.t, ty: t): bool =>
+  switch (polytype(ctx, ty)) {
+  | Some({ term: Poly(tp, body), _ }) => puts_under_typfun(tp, body)
+  | Some(_)
+  | None => false
   };
 
 /* What the walk below has to know of the definitions in an expression to tell
@@ -1724,7 +1756,17 @@ and resolve_vars_in_decl =
     | EmptyHole
     | MultiHole(_) => tp
     };
-  (ctx, with_params(tp), resolve_vars(~on_line, ~quantify, def_ctx, def));
+  let def = resolve_vars(~on_line, ~quantify, def_ctx, def);
+  /* Of the definition, only what an annotation that names it asks is kept. Its
+     names are resolved, so it is read by the entries' own. */
+  let ctx =
+    switch (params, polytype(~in_term=false, ctx, def)) {
+    | ([], Some(poly)) =>
+      keep_written(~kind=Singleton(poly), ctx, TPat.unwrap_parens(head))
+    | ([], None)
+    | ([_, ..._], _) => ctx
+    };
+  (ctx, with_params(tp), def);
 }
 and resolve_vars_in_sig =
     (~on_line, ~quantify, ctx: Ctx.t, items: list(TermBase.Sig.t))
@@ -3181,10 +3223,19 @@ type normal_forms = {
   steps: ref(int),
   reduced: TypWalk.visits(t),
   kept: TypWalk.visits(t),
-  applied: ObjectTable.t(t, Hashtbl.t(TypHash.t, list((t, t)))),
-  /* Whether a type was nested past the limit on the way, and came back as it
-     is, which is not its normal form: nothing around it is kept then. */
-  gave_up: ref(bool),
+  applied: ObjectTable.t(t, Hashtbl.t(TypHash.t, list(applied))),
+  /* How often a type was nested past the limit on the way, and came back as it
+     is, or one around such a type was found again. What is found while this
+     grows is no normal form. It is kept apart, for one call only (for_one_call):
+     from another place, the limit is further down. */
+  cuts: ref(int),
+  cut_reduced: TypWalk.visits(t),
+  cut_kept: TypWalk.visits(t),
+}
+and applied = {
+  arg: t,
+  given: t,
+  is_cut: bool,
 };
 let steps_to_keep = 50;
 let new_normal_forms = (~all_names=true, ()): normal_forms => {
@@ -3193,7 +3244,20 @@ let new_normal_forms = (~all_names=true, ()): normal_forms => {
   reduced: TypWalk.visits(),
   kept: TypWalk.visits(),
   applied: ObjectTable.create(),
-  gave_up: ref(false),
+  cuts: ref(0),
+  cut_reduced: TypWalk.visits(),
+  cut_kept: TypWalk.visits(),
+};
+
+/* Those to pass on in one call, of [forms] that outlive it. Applications are
+   found again by the hash of their arguments, which nothing drops, so they are
+   kept for one call too. */
+let for_one_call = (forms: normal_forms): normal_forms => {
+  ...forms,
+  applied: ObjectTable.create(),
+  cuts: ref(0),
+  cut_reduced: TypWalk.visits(),
+  cut_kept: TypWalk.visits(),
 };
 
 /* In the scope of a binder of these names. */
@@ -3202,6 +3266,8 @@ let under_names = (names: list(TyVar.t), forms: normal_forms): normal_forms => {
   reduced: TypWalk.under(names, forms.reduced),
   kept: TypWalk.under(names, forms.kept),
   applied: ObjectTable.create(),
+  cut_reduced: TypWalk.under(names, forms.cut_reduced),
+  cut_kept: TypWalk.under(names, forms.cut_kept),
 };
 
 /* Whether [ty] has a projection or an extension in it, or an application, which
@@ -3557,20 +3623,28 @@ and normalize =
   | ProofOf(_)
   | Sig(_) => normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty)
   }
-/* The normal form of [ty], found once. */
+/* The normal form of [ty], or what the limit leaves of it, found once. */
 and normalize_kept =
     (~rec_counter, ~expand, ~apply, ~forms, ctx: Ctx.t, ty: t): t => {
   let table = TypWalk.table_for([ty], apply ? forms.reduced : forms.kept);
+  let cut_table = () =>
+    TypWalk.table_for([ty], apply ? forms.cut_reduced : forms.cut_kept);
+  let before = forms.cuts^;
   switch (ObjectTable.find(table, ty)) {
   | Some(normal) => normal
   | None =>
-    let normal =
-      normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
-    if (! forms.gave_up^) {
+    switch (before > 0 ? ObjectTable.find(cut_table(), ty) : None) {
+    | Some(cut) =>
+      incr(forms.cuts);
+      cut;
+    | None =>
+      let normal =
+        normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
+      let table = forms.cuts^ == before ? table : cut_table();
       ObjectTable.set(table, ty, normal);
       ObjectTable.set(table, normal, normal);
-    };
-    normal;
+      normal;
+    }
   };
 }
 /* [arg], which the normal form [fn] is applied to, with what [fn] uses of it
@@ -3641,13 +3715,33 @@ and applied_once =
     let found = Hashtbl.find(of_fn, key) |> Option.value(~default=[]);
     /* The hash does not tell how a `?` came about. */
     switch (
-      List.find(found, ~f=((arg, _)) => Equality.syntactic.typ(arg, t2))
+      List.find(found, ~f=({ arg, _ }) => Equality.syntactic.typ(arg, t2))
     ) {
-    | Some((_, normal)) => Some(normal)
+    | Some({ given, is_cut, _ }) =>
+      if (is_cut) {
+        incr(forms.cuts);
+      };
+      Some(given);
     | None =>
+      let before = forms.cuts^;
       let given = give();
-      Option.iter(given, ~f=normal =>
-        Hashtbl.set(of_fn, ~key, ~data=[(t2, normal), ...found])
+      Option.iter(
+        given,
+        ~f=given => {
+          let is_cut = forms.cuts^ > before;
+          Hashtbl.set(
+            of_fn,
+            ~key,
+            ~data=[
+              {
+                arg: t2,
+                given,
+                is_cut,
+              },
+              ...found,
+            ],
+          );
+        },
       );
       given;
     };
@@ -3672,7 +3766,7 @@ and normalize_term =
   switch (term) {
   /* as in weak_head_normalize */
   | _ when rec_counter > 1000 =>
-    forms.gave_up := true;
+    incr(forms.cuts);
     ty;
   | Var(x) when expand(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
@@ -3775,27 +3869,20 @@ let weak_head_normalize =
     ~apply?,
     ~recursive_names?,
     ~on_variable?,
-    ~forms?,
+    ~forms=?Option.map(forms, ~f=for_one_call),
     ctx,
     ty,
   );
 
-let normal_form = (~forms: normal_forms, ctx: Ctx.t, ty: t): t => {
-  forms.gave_up := false;
+let normal_form = (~forms: normal_forms, ctx: Ctx.t, ty: t): t =>
   normalize_kept(
     ~rec_counter=0,
     ~expand=_ => true,
     ~apply=true,
-    /* Applications are found again by the hash of their arguments, which nothing
-       drops, so they are kept for one type only. */
-    ~forms={
-      ...forms,
-      applied: ObjectTable.create(),
-    },
+    ~forms=for_one_call(forms),
     ctx,
     ty,
   );
-};
 let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
   normalize(
     ~expand?,

@@ -994,7 +994,12 @@ let tests = (
           let printed = print_seg(exp_to_segment(project(rhs)));
           check(Alcotest.string, text, text, printed);
           let expected = project(parsed_rhs);
-          Test_MakeTerm.exp_check(expected, printed);
+          check(
+            option(testable(Exp.pp, Exp.fast_equal)),
+            printed,
+            Some(expected),
+            Parser.to_term(printed, ~root=Exp),
+          );
           Test_Menhir.menhir_matches(expected, printed);
         };
         let no_label = e => Label.multi_hole([Exp(e)]);
