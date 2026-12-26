@@ -708,9 +708,16 @@ and uexp_to_info_map_core =
       )
       : (Info.exp, Exp.t, Map.t) => {
     let met = Typ.meet(ctx, ana, elab_syn_ty);
+    let (elab_syn_ty, syn_ty, met) =
+      if (argument && Option.is_none(met)) {
+        switch (ModuleHelpers.argument_type(ctx,m,user_term,elab_syn_ty)) {
+        | Some(named) => (named,named,Typ.meet(ctx,ana,named))
+        | None => (elab_syn_ty,syn_ty,met)
+        }
+      } else { (elab_syn_ty,syn_ty,met) };
     let coerced =
       leaves_out && Option.is_none(met)
-        ? ModuleHelpers.at_written_signature(~self=?ModuleHelpers.path_of(ctx,program_term),ctx, ~ana, elab_syn_ty) : None;
+        ? ModuleHelpers.at_written_signature(~self=?ModuleHelpers.path_of(ctx,m,user_term),ctx, ~ana, elab_syn_ty) : None;
     let casts = casts(program_term);
     let (casts, elab_syn_ty, syn_ty, met) =
       switch (coerced) {
@@ -2365,7 +2372,7 @@ and uexp_to_info_map_core =
           ~init=([], [], m),
           ~f=((infos, elabs, m), ana, (inferred_label, entry)) => {
             let (value_info, value_elab, m) =
-              go(~ana=TupleEntry.value(ana), TupleEntry.value(entry), m);
+              go(~argument,~ana=TupleEntry.value(ana), TupleEntry.value(entry), m);
             let (value_info, m) =
               LabeledTupleStaticsHelpers.apply_inferred_label_exp(
                 ~inferred_label,
@@ -2609,7 +2616,7 @@ and uexp_to_info_map_core =
            member stands alone. No type path reaches a module inside a labeled
            tuple (`p.a`), so there it does too. */
         let self =
-          ModuleHelpers.path_of(ctx, e1_elab)
+          ModuleHelpers.path_of(ctx,m,info_e1.user_term)
           |> Option.filter(~f=path =>
                Option.is_some(Typ.path_sig(ctx, path))
              );
@@ -4064,15 +4071,8 @@ and uexp_to_info_map_core =
       let exported_by = (item: Mod.t): ModuleHelpers.exported =>
         Id.Map.find(exports, Mod.rep_id(item))
         |> Option.value(~default=ModuleHelpers.exports_nothing);
-      let export = (~siblings, inner, ty) => {
-        /* A returned module may give a local path another name.
-           Close references through that member while it is still in scope. */
-        let siblings = List.concat_map(siblings,~f=((x,root) as sibling) =>
-          switch(Ctx.lookup_var_named(inner,x)){
-          | Some({stands_for:Some({term:Var(other),_}),_}) => [sibling,(other,root)]
-          | _ => [sibling]
-          });
-        ModuleHelpers.exported_type(~inner, ~outer=ctx, ~siblings, ty);};
+      let export = (~siblings, inner, ty) =>
+        ModuleHelpers.exported_type(~inner, ~outer=ctx, ~siblings, ty);
       let add_item =
           (~ctx, ~marks=[], ~ty, ~co_ctx, ~scope_co_ctx, item: Mod.t, m) =>
         add_info(
@@ -4167,6 +4167,17 @@ and uexp_to_info_map_core =
                  (entry.name, Grammar.ValueRoot(label))
                )
           );
+        /* A module returned alongside a value of its hidden type gives
+           that type a name in the result. Close through the written name
+           before following aliases to a call outside the signature. */
+        let new_siblings = switch(new_siblings,Pat.strip_wrappers(p).term){
+          | ([(_,root)],Var(_)) => switch(ModuleHelpers.path_of(ctx,m,def)){
+            | Some({term:Var(name),_}) when Typ.is_module(ctx,b.ty_p) =>
+              [(name,root),...new_siblings]
+            | _ => new_siblings
+            }
+          | _ => new_siblings
+        };
         let (c, m) =
           go_rest(~ctx=b.ctx_scope, ~siblings=new_siblings @ siblings, m);
         let export_uses =

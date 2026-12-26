@@ -209,24 +209,15 @@ let programs: list((string, list(row))) = [
         }),
       ),
       row(
-        ~later=
-          Gives({
-            ty: "Int",
-            value: "1",
-          }),
         "made twice by one call",
         make ++ "let a = make(1) in\nlet b = make(1) in\na.read(b.start)",
-        Errors(["b.start: Expecting type a.T but got inconsistent type b.T"]),
+        Gives({ ty: "Int", value: "1" }),
       ),
       row(
-        ~later=
-          Errors([
-            "make(1).start: Expecting type Int but got inconsistent type make(1).T",
-          ]),
         "made, and used without a name",
         make ++ "make(1).start + 1",
         Errors([
-          "make(1).start: Type T is hidden, and its module has no name; name the module with let first",
+          "make(1).start: Expecting type Int but got inconsistent type make(1).T",
         ]),
       ),
     ],

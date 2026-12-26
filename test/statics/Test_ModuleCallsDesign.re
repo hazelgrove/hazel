@@ -4,32 +4,21 @@ open Test_HiddenTypesDesign;
 /* The type that a module is about is a parameter of its signature, `Ord(Int)`,
    and only what a module makes and hides is a type member. A call of a function
    that makes a module is then a path, `make_set@<Int>(IntOrd).T`: programs, and
-   what each is to give. Those that wait for nothing run in [tests]; [cases] has
-   all of them and is in no suite until calls in types are built. */
-
-type waits_for =
-  | Nothing
-  /* `(m : S)` leaves out the members that S does not list. */
-  | Written_signature
-  /* `type T` in a signature hides what T is, as in Test_HiddenTypesDesign. */
-  | Hidden_types
-  | Calls_in_types;
+   what each is to give. */
 
 type row = {
   name: string,
   program: string,
   gives,
-  waits_for,
   /* Another answer that is reasonable too, not the one proposed. */
   instead: option(gives),
 };
 
 let row =
-    (~waits_for=Nothing, ~instead=?, name, program, gives) => {
+    (~instead=?, name, program, gives) => {
   name,
   program,
   gives,
-  waits_for,
   instead,
 };
 
@@ -118,7 +107,6 @@ let programs: list((string, list(row))) = [
         int("1"),
       ),
       row(
-        ~waits_for=Hidden_types,
         "a result of another module's type",
         firsts ++ "A.read(first@<O.T>(O))",
         Errors([
@@ -126,7 +114,6 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~waits_for=Hidden_types,
         "a type argument that is another module's",
         firsts ++ "A.read(first@<A.T>(O))",
         Errors([
@@ -139,7 +126,6 @@ let programs: list((string, list(row))) = [
         int("2"),
       ),
       row(
-        ~waits_for=Hidden_types,
         "a later parameter of a hidden type",
         larger
         ++ "module M : { type T; let one : T; let two : T; let compare : (T, T) -> Int } = { type T = Int; let one = 1; let two = 2; let compare = fun (x : Int, y : Int) -> x - y } in\nmodule MOrd : Ord(M.T) = { let compare = M.compare } in\nlarger@<M.T>(MOrd, M.one, M.two)",
@@ -178,7 +164,6 @@ let programs: list((string, list(row))) = [
         int("1"),
       ),
       row(
-        ~waits_for=Hidden_types,
         "a function given that returns one module's type",
         counters_of
         ++ "let both : (poly t -> CounterOf(t) -> t) -> Int = fun f -> A.read(f@<A.T>(A)) + O.read(f@<O.T>(O)) in\nboth(typfun t -> fun m -> A.start)",
@@ -249,7 +234,6 @@ let programs: list((string, list(row))) = [
         int("1"),
       ),
       row(
-        ~waits_for=Hidden_types,
         "one of them shows its type",
         two
         ++ "module I = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n } in\nlet total : [Counter] -> Int = fun ms -> case ms | [] => 0 | m :: rest => m.read(m.next(m.start)) + total(rest) end in\ntotal([A, (I : Counter)])",
@@ -261,7 +245,6 @@ let programs: list((string, list(row))) = [
     "a module that shows a type, where it is to be hidden",
     [
       row(
-        ~waits_for=Hidden_types,
         "not written",
         counter
         ++ "module I = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n } in\nlet f = fun (m : Counter) -> m.read(m.next(m.start)) in\nf(I)",
@@ -298,7 +281,6 @@ let programs: list((string, list(row))) = [
         int("0"),
       ),
       row(
-        ~waits_for=Hidden_types,
         "with two arguments",
         boxes
         ++ "let a = box@<A.T>(A) in\nlet b = box@<O.T>(O) in\na.unwrap(b.wrap(O.start))",
@@ -307,14 +289,12 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~waits_for=Calls_in_types,
         "with a second name for the argument",
         boxes
         ++ "module B = A in\nlet a = box@<A.T>(A) in\nlet b = box@<B.T>(B) in\nA.read(a.unwrap(b.wrap(A.start)))",
         int("0"),
       ),
       row(
-        ~waits_for=Hidden_types,
         "with an argument that is hidden anew",
         boxes
         ++ "module B : Counter = A in\nlet a = box@<A.T>(A) in\nlet b = box@<B.T>(B) in\na.unwrap(b.wrap(B.start))",
@@ -323,14 +303,12 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~waits_for=Calls_in_types,
         "with a second name for the function",
         boxes
         ++ "let pack = box in\nlet a = box@<A.T>(A) in\nlet b = pack@<A.T>(A) in\nA.read(a.unwrap(b.wrap(A.start)))",
         int("0"),
       ),
       row(
-        ~waits_for=Hidden_types,
         "of another function that does the same",
         boxes
         ++ "let box2 : poly t -> CounterOf(t) -> Box(t) = typfun t -> fun m -> { type T = t; let wrap = fun x -> x; let unwrap = fun x -> x } in\nlet a = box@<A.T>(A) in\nlet b = box2@<A.T>(A) in\nA.read(a.unwrap(b.wrap(A.start)))",
@@ -339,7 +317,6 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~waits_for=Hidden_types,
         ~instead=int("0"),
         "of a function that only calls the other",
         boxes
@@ -349,7 +326,6 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~waits_for=Hidden_types,
         "of another function of the same name",
         boxes
         ++ "let a = box@<A.T>(A) in\nlet box : poly t -> CounterOf(t) -> Box(t) = typfun t -> fun m -> { type T = t; let wrap = fun x -> x; let unwrap = fun x -> x } in\nlet b = box@<A.T>(A) in\nA.read(a.unwrap(b.wrap(A.start)))",
@@ -358,14 +334,12 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~waits_for=Calls_in_types,
         "without a name, and in a type",
         boxes
         ++ "let x : box@<A.T>(A).T = box@<A.T>(A).wrap(A.start) in\nA.read(box@<A.T>(A).unwrap(x))",
         int("0"),
       ),
       row(
-        ~waits_for=Hidden_types,
         ~instead=int("0"),
         "in an if",
         boxes
@@ -375,7 +349,6 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~waits_for=Calls_in_types,
         "named by a case",
         boxes
         ++ "let a = box@<A.T>(A) in\ncase box@<A.T>(A) | b => A.read(a.unwrap(b.wrap(A.start))) end",
@@ -387,20 +360,17 @@ let programs: list((string, list(row))) = [
     "what the argument is",
     [
       row(
-        ~waits_for=Calls_in_types,
         "a constant",
         makes ++ "let a = make(1) in\nlet b = make(1) in\na.read(b.start)",
         int("1"),
       ),
       row(
-        ~waits_for=Hidden_types,
         "two constants, which decide what is hidden",
         two
         ++ "let pick = fun (b : Bool) -> if b then A else O in\nlet a = pick(true) in\nlet b = pick(false) in\na.read(b.start)",
         Errors(["b.start: Expecting type a.T but got inconsistent type b.T"]),
       ),
       row(
-        ~waits_for=Calls_in_types,
         ~instead=
           Errors([
             "b.start: Expecting type a.T but got inconsistent type b.T",
@@ -411,7 +381,6 @@ let programs: list((string, list(row))) = [
         int("1"),
       ),
       row(
-        ~waits_for=Hidden_types,
         ~instead=int("2"),
         "something else",
         makes ++ "make(1 + 1).read(make(1 + 1).start)",
@@ -427,14 +396,12 @@ let programs: list((string, list(row))) = [
         int("3"),
       ),
       row(
-        ~waits_for=Calls_in_types,
         "a type",
         make_ids
         ++ "let a = make_id@<Bool>(true) in\nlet b = make_id@<Bool>(true) in\na.show(b.of_int(7))",
         int("7"),
       ),
       row(
-        ~waits_for=Hidden_types,
         "two types",
         make_ids
         ++ "let a = make_id@<Bool>(true) in\nlet b = make_id@<Int>(1) in\na.show(b.of_int(7))",
@@ -443,7 +410,6 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~waits_for=Calls_in_types,
         "a type and another name for it",
         sets
         ++ "type N = Int in\nlet s = make_set@<Int>(IntOrd) in\nlet t = make_set@<N>(IntOrd) in\nt.list(s.add(1, s.empty))",
@@ -453,7 +419,6 @@ let programs: list((string, list(row))) = [
         }),
       ),
       row(
-        ~waits_for=Hidden_types,
         "a type and ?",
         sets
         ++ "let s = make_set@<Int>(IntOrd) in\nlet t = make_set@<?>(IntOrd) in\nt.list(s.add(1, s.empty))",
@@ -462,7 +427,6 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~waits_for=Calls_in_types,
         "a call in a type that does not end",
         counter
         ++ "let forever : Int -> Counter = fun n -> forever(n) in\nlet f = fun (x : forever(1).T) -> x in\n1",
@@ -474,7 +438,6 @@ let programs: list((string, list(row))) = [
     "a signature at the binding",
     [
       row(
-        ~waits_for=Hidden_types,
         "one call, two names with a signature",
         make_ids
         ++ "module UserId : Id = make_id@<Bool>(true) in\nmodule OrderId : Id = make_id@<Bool>(true) in\nOrderId.show(UserId.of_int(7))",
@@ -483,7 +446,6 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~waits_for=Hidden_types,
         "one module, two names with a signature",
         ids
         ++ "module UserId : Id = Plain in\nmodule OrderId : Id = Plain in\nOrderId.show(UserId.of_int(7))",
@@ -492,7 +454,6 @@ let programs: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~waits_for=Hidden_types,
         "a name with a signature, and the call",
         sets
         ++ "let s = make_set@<Int>(IntOrd) in\nlet t : SetOf(Int) = s in\nt.list(s.add(1, s.empty))",
@@ -515,7 +476,6 @@ let programs: list((string, list(row))) = [
     "what a reader sees",
     [
       row(
-        ~waits_for=Calls_in_types,
         "a call's type as the result",
         sets ++ "make_set@<Int>(IntOrd).empty",
         Gives({
@@ -524,7 +484,6 @@ let programs: list((string, list(row))) = [
         }),
       ),
       row(
-        ~waits_for=Calls_in_types,
         "a call's type in a message",
         sets ++ "make_set@<Int>(IntOrd).empty + 1",
         Errors([
@@ -537,7 +496,6 @@ let programs: list((string, list(row))) = [
     "what is left for a function type that names its parameter",
     [
       row(
-        ~waits_for=Hidden_types,
         "a value of the hidden type of a set that the function makes",
         sets
         ++ "let singleton = typfun a -> fun (o : Ord(a)) -> fun (x : a) -> let s = make_set@<a>(o) in s.add(x, s.empty) in\nlet s = make_set@<Int>(IntOrd) in\ns.list(singleton@<Int>(IntOrd)(3))",
@@ -647,7 +605,6 @@ let implicits: list((string, list(row))) = [
     "sets",
     [
       row(
-        ~waits_for=Calls_in_types,
         "made in two places",
         sets
         ++ "let s = (let t = make_set@<[Int]>(list_ord@<Int>(IntOrd)) in t.add([1], t.empty)) in\nlet u = make_set@<[Int]>(list_ord@<Int>(IntOrd)) in\nu.list(u.add([2], s))",
@@ -657,7 +614,6 @@ let implicits: list((string, list(row))) = [
         }),
       ),
       row(
-        ~waits_for=Calls_in_types,
         "made in two places, of two orderings",
         sets
         ++ "let s = (let t = make_set@<Int>(Down) in t.add(1, t.empty)) in\nlet u = make_set@<Int>(IntOrd) in\nu.list(u.add(2, s))",
@@ -666,7 +622,6 @@ let implicits: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~waits_for=Calls_in_types,
         "the same call twice",
         sets
         ++ "let s = make_set@<Int>(IntOrd) in\nlet t = make_set@<Int>(IntOrd) in\nt.list(s.add(1, s.empty))",
@@ -676,7 +631,6 @@ let implicits: list((string, list(row))) = [
         }),
       ),
       row(
-        ~waits_for=Hidden_types,
         "of two orderings",
         sets
         ++ "let s = make_set@<Int>(IntOrd) in\nlet t = make_set@<Int>(Down) in\nt.list(s.add(1, s.empty))",
@@ -685,7 +639,6 @@ let implicits: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~waits_for=Hidden_types,
         "a choice changed in one of two places",
         sets
         ++ "let s = make_set@<[Int]>(list_ord@<Int>(IntOrd)) in\nlet t = make_set@<[Int]>(list_ord@<Int>(Down)) in\nt.list(t.add([1], s.empty))",
@@ -777,7 +730,6 @@ let implicits: list((string, list(row))) = [
     "a module with more members",
     [
       row(
-        ~waits_for=Written_signature,
         "narrowed for a call",
         sorting_with_num ++ "sort@<Int>((Num : Ord(Int)))([3, 1, 2])",
         Gives({
@@ -786,7 +738,6 @@ let implicits: list((string, list(row))) = [
         }),
       ),
       row(
-        ~waits_for=Written_signature,
         "narrowed inside a call",
         sorting_with_num
         ++ "sort@<[Int]>(list_ord@<Int>((Num : Ord(Int))))([[2], [1, 3], [1]])",
@@ -796,7 +747,6 @@ let implicits: list((string, list(row))) = [
         }),
       ),
       row(
-        ~waits_for=Calls_in_types,
         "narrowed twice alike",
         sets_of_num
         ++ "let s = make_set@<Int>((Num : Ord(Int))) in\nlet t = make_set@<Int>((Num : Ord(Int))) in\nt.list(s.add(1, s.empty))",
@@ -806,7 +756,6 @@ let implicits: list((string, list(row))) = [
         }),
       ),
       row(
-        ~waits_for=Calls_in_types,
         "narrowed to what it is, beside itself",
         sets
         ++ "let s = make_set@<Int>(IntOrd) in\nlet t = make_set@<Int>((IntOrd : Ord(Int))) in\nt.list(s.add(1, s.empty))",
@@ -816,7 +765,6 @@ let implicits: list((string, list(row))) = [
         }),
       ),
       row(
-        ~waits_for=Calls_in_types,
         ~instead=
           Errors([
             "s.add(1, s.empty): Expecting type t.T but got inconsistent type s.T",
@@ -830,7 +778,6 @@ let implicits: list((string, list(row))) = [
         }),
       ),
       row(
-        ~waits_for=Calls_in_types,
         "narrowed in two steps",
         sets_of_num
         ++ "let s = make_set@<Int>(((Num : { let zero : Int; let compare : (Int, Int) -> Int }) : Ord(Int))) in\nlet t = make_set@<Int>((Num : Ord(Int))) in\nt.list(s.add(1, s.empty))",
@@ -840,7 +787,6 @@ let implicits: list((string, list(row))) = [
         }),
       ),
       row(
-        ~waits_for=Hidden_types,
         "another module that does the same",
         sets_of_num
         ++ "let s = make_set@<Int>(IntOrd) in\nlet t = make_set@<Int>((Num : Ord(Int))) in\nt.list(s.add(1, s.empty))",
@@ -849,21 +795,18 @@ let implicits: list((string, list(row))) = [
         ]),
       ),
       row(
-        ~waits_for=Hidden_types,
         "narrowed so that a type is hidden, twice",
         shift_hiding
         ++ "let a = shift((I : Counter)) in\nlet b = shift((I : Counter)) in\na.read(b.start)",
         Errors(["b.start: Expecting type a.T but got inconsistent type b.T"]),
       ),
       row(
-        ~waits_for=Calls_in_types,
         "narrowed so that a type is hidden, with a name",
         shift_hiding
         ++ "module J : Counter = I in\nlet a = shift(J) in\nlet b = shift(J) in\na.read(b.start)",
         int("1"),
       ),
       row(
-        ~waits_for=Written_signature,
         "narrowed so that its hidden type keeps its name",
         "type CounterOf(t) = { type T = t; let start : T; let next : T -> T; let read : T -> Int } in\nmodule Wide : { type T; let start : T; let next : T -> T; let read : T -> Int; let name : String } = { type T = Int; let start = 0; let next = fun (n : Int) -> n + 1; let read = fun (n : Int) -> n; let name = \"w\" } in\nlet first : poly t -> CounterOf(t) -> t = typfun t -> fun m -> m.start in\nWide.read(first@<Wide.T>((Wide : CounterOf(Wide.T))))",
         int("0"),
@@ -900,8 +843,7 @@ let rows =
     List.map(rows, ~f=row => (group ++ ": " ++ row.name, row))
   );
 
-/* What a row gives; [as_read] is the program as today's parser can read it. */
-let case = (~as_read, (name, { program, gives, instead, _ })) =>
+let case = ((name, { program, gives, instead, _ })) =>
   Alcotest.test_case(name, `Quick, () =>
     Alcotest.(check(list(string)))(
       program
@@ -911,24 +853,16 @@ let case = (~as_read, (name, { program, gives, instead, _ })) =>
            ++ ")"
          ),
       show(gives),
-      show(given(as_read(program))),
+      show(given(program)),
     )
   );
 
-let cases = List.map(rows, ~f=case(~as_read=Fn.id)) @ [steps_of_calls];
+let cases = List.map(rows, ~f=case) @ [steps_of_calls];
 
 let can_be_read = (program: string): bool =>
   switch (read(program)) {
   | _ => true
   | exception _ => false
-  };
-
-let waits_for_nothing = ((_, { waits_for, _ })) =>
-  switch (waits_for) {
-  | Nothing => true
-  | Written_signature
-  | Hidden_types
-  | Calls_in_types => false
   };
 
 let printed_paths = {
@@ -1008,24 +942,9 @@ let tests = (
         );
       },
     ),
-    ...List.filter(rows, ~f=waits_for_nothing)
-       |> List.map(~f=((_,row) as named) => {
-            /* Until evaluation erases the representation, use the original
-               stand-in only where a value is asked for. */
-            let as_read = switch(row.gives) {
-            | Errors(_) => Fn.id
-            | Gives(_) => Str.global_replace(Str.regexp("type T;"),"type T = ?;")
-            };
-            case(~as_read,named);
-          }),
   ] @ [Alcotest.test_case("names on both sides of an error", `Quick, () => {
       let program = sets ++ "make_set@<Int>(IntOrd).list(make_set@<Int>(Down).empty)";
       Alcotest.(check(list(string)))(program,["make_set @< Int > (Down).empty: Expecting type make_set@<Int>(IntOrd).T but got inconsistent type make_set@<Int>(Down).T"],show(given(program)));
     }),
-  ] @ printed_paths @ call_paths
-    @ List.filter_map(rows, ~f=((_,row) as named) =>
-      switch(row.waits_for,row.gives){
-      | (Calls_in_types,Errors(_)) => Some(case(~as_read=Fn.id,named))
-      | _ => None
-      }),
+  ] @ printed_paths @ cases @ call_paths,
 );

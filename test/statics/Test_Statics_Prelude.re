@@ -342,17 +342,19 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
              /* A hidden path may name the module that just went out of
                 scope. Require the exact binding site and the hidden member,
                 even for an erroneous escape and the program result. */
-             && !(switch(TyVar.site(x)){
-             | Some(Binder(id)) =>
-               switch(Id.Map.find(map,id)){
-               | Some(InfoPat(p)) =>
-                 TypWalk.somewhere(t =>
+             /* The argument may have been bound before the maker.
+                The maker's binding gives the result signature. */
+             && !TypWalk.somewhere(t =>
+               switch(Option.bind(Typ.long_path_root(t),~f=TyVar.site)){
+               | Some(Binder(id)) =>
+                 switch(Id.Map.find(map,id)){
+                 | Some(InfoPat(p)) =>
                    Option.exists(Typ.hidden_path(p.ctx,t),~f=((owner,_,_))=>
-                     List.mem(Typ.free_vars(owner),x,~equal=TyVar.equal)),ty)
+                     List.mem(Typ.free_vars(owner),x,~equal=TyVar.equal))
+                 | _ => false
+                 }
                | _ => false
-               }
-             | _ => false
-             })
+               },ty)
            )
            || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
            && !has_unbound(ty);

@@ -4,7 +4,7 @@ let hides: (Ctx.t,Typ.t) => bool;
 let as_expression: (Ctx.t,Typ.t) => option(Exp.t);
 
 /* The type path that an expression is, if it is one: `M`, `M.P`. */
-let path_of: (Ctx.t, Exp.t) => option(Typ.t);
+let path_of: (Ctx.t, StaticsBase.Map.t, Exp.t) => option(Typ.t);
 
 /* What the root of a type path, [x] in `x.T`, uses: the module it names, if it
    names one and not a type. */
@@ -78,3 +78,5 @@ let sealed:
     list(Sig.t)
   ) =>
   list(Sig.t);
+
+let argument_type: (Ctx.t,StaticsBase.Map.t,Exp.t,Typ.t) => option(Typ.t);

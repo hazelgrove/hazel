@@ -322,7 +322,11 @@ let expectation_message =
 
 /* What helps where a module has more members than are expected. */
 let fits_at_written_signature = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): bool =>
-  Option.is_some(ModuleHelpers.at_written_signature(ctx, ~ana, syn));
+  Option.is_some(ModuleHelpers.at_written_signature(ctx, ~ana, syn))
+  && (!ModuleHelpers.hides(ctx,ana) || switch(Typ.head_sig(ctx,ana),Typ.head_sig(ctx,syn)){
+    | (Some(want),Some(have)) => !List.is_empty(ModuleHelpers.missing_items(~ana_items=Sig.items(have),Sig.items(want)))
+    | _ => false
+  });
 let write_signature = "; to leave out its other members, write the signature at the module, e.g. (m : S)";
 
 let hidden_error: Mark.hidden_error => string =

@@ -54,8 +54,8 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
     };
   switch (e.term, analyzed) {
   | (Var(_) | Constructor(_) | Dot(_) | Atom(_) | Asc(_) | Ap(_) | TypAp(_),
-     Some({ctx,elab_term,marks:[],_})) =>
-    Option.value_map(ModuleHelpers.path_of(ctx,elab_term),~default=Nothing,
+     Some({ctx,marks:[],_})) =>
+    Option.value_map(ModuleHelpers.path_of(ctx,m,e),~default=Nothing,
       ~f=p=>Module(Typ.canonical_path(ctx,p)))
   | (Parens(inner),_) => named_by(m,inner)
   | (Module(items),_) =>

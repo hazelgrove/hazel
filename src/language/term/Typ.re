@@ -5234,6 +5234,9 @@ let leave_scope =
                   | Some(name) when Option.is_some(hidden_path(inner,ty)) =>
                     on_hidden((ty,name));
                     ty;
+                  /* A final result may already have left the scope of the
+                     maker. Its path remains for display only. */
+                  | Some(_) when !List.for_all(free_vars(ty),~f=is_bound(inner)) => ty
                   | Some(_) => go(path_definition(inner,ty))
                   };
                 | ProdProjection(_)
