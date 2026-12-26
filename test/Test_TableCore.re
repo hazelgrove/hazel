@@ -411,7 +411,7 @@ let tests = (
         let bare = [G.int(12345), G.tuple([G.int(1), G.int(2)])];
         let parsed = column =>
           switch (parse_exp(column).term) {
-          | ListLit(cells) => (column, cells)
+          | ListLit((cells, _)) => (column, cells)
           | _ => fail("not a list: " ++ column)
           };
         List.iter(

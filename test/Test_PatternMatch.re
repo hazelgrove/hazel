@@ -165,10 +165,12 @@ module Laws = {
       | List(ty) =>
         map2(
           (vs, tl) =>
-            List.fold_right(vs, ~init=tl, ~f=(v, tl) => Exp.cons(v, tl)),
+            List.fold_right(vs, ~init=tl, ~f=(v, tl) =>
+              Exp.cons(~ty=Typ.unknown(Internal), v, tl)
+            ),
           list_size(int_range(0, 1), gen_value(ty)),
           map(
-            vs => Exp.list_lit(vs),
+            vs => Exp.list_lit(~ty=Typ.unknown(Internal), vs),
             list_size(int_range(0, 2), gen_value(ty)),
           ),
         )
