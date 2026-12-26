@@ -13,8 +13,8 @@ open Haz3lcore;
    aliases, annotations that say less than is known (`?`), labels that an
    annotation gives to an expression without them, patterns of several names,
    recursive definitions, derivation terms that quote others, functions taken
-   out of a list of labeled tuples, modules of which only a type is used, and
-   values that are thrown away. No binder shadows
+   out of a list of labeled tuples, modules of which only a type is used,
+   empty cases, tests, and values that are thrown away. No binder shadows
    another, and a recursive call is on a smaller argument, so that every
    program terminates. A label can be written `_` or be a hole. The edit may
    well make the program ill typed. The law holds all the same. */
@@ -546,7 +546,9 @@ let gen_labeled_function = (scope: scope, st): (scope, string) => {
 
 /* A definition, and the scope after it */
 let gen_definition = (scope: scope, st): (scope, string) =>
-  if (percent(20, st)) {
+  if (percent(10, st)) {
+    (scope, "let _ : Void -> Int = fun v -> case v end in");
+  } else if (percent(20, st)) {
     gen_module_definition(scope, st);
   } else if (percent(15, st)) {
     gen_projected_definition(scope, st);
@@ -628,10 +630,30 @@ let gen_program = (st): string => {
          ~f=(scope, _) =>
          gen_definition(scope, st)
        );
+  /* A test can run once or once per call, even when the result itself
+     is unchanged by an edit. */
+  let tests =
+    List.init(
+      pick([0, 0, 1, 2], st),
+      ~f=_ => {
+        let number = () => gen_exp(scope, Int, 1, st);
+        let hint = pick(["", "hint \"a\" ", "hint \"b\" "], st);
+        let test = x => hint ++ "test " ++ x ++ " == " ++ number() ++ " end";
+        percent(50, st)
+          ? test(number()) ++ ";"
+          : Printf.sprintf(
+              "let _ = map([%s, %s], fun n -> %s) in",
+              number(),
+              number(),
+              test("n"),
+            );
+      },
+    );
   List.map(aliases, ~f=((name, t)) =>
     Printf.sprintf("type %s = %s in", name, show(t))
   )
   @ definitions
+  @ tests
   /* The result shows an expression, and all that was defined. */
   @ [
     Printf.sprintf(
@@ -1508,7 +1530,7 @@ let testable_as_shown =
 
 let edit_law =
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=1,
     ~count=1000,
     "Incremental eval agrees with fresh eval after each of a few edits",
     QCheck.make(
@@ -1544,7 +1566,7 @@ let edit_law =
         );
       Test_Evaluator_Properties.check_incremental_runs(
         ~step_limit=100_000,
-        ~testable=testable_as_shown,
+        ~same=Alcotest.equal(testable_as_shown),
         ~msg="Incremental eval and fresh eval agree",
         ~require_comparison=true,
         ~may_diverge=true,
@@ -1587,7 +1609,7 @@ let test_other_term_at_id = () =>
         own: own^,
       };
       Test_Evaluator_Properties.check_incremental_against_fresh(
-        ~testable=testable_as_shown,
+        ~same=Alcotest.equal(testable_as_shown),
         ~msg=src,
         ~require_comparison=true,
         ~probes_before=probes,
