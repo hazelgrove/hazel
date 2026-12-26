@@ -5,6 +5,8 @@ let of_cache: CachedStatics.t => t;
 /* For standalone, synchronous analyses without a page or problem lists (tools and tests). */
 let local: (~elaborated:Language.Exp.t=?, Language.Statics.Map.t) => t;
 let empty: t;
+/* A deferred check, distinct from a completed check with no entries. */
+let pending: t => bool;
 
 /* Current includes the case where the id has no information. Pending names
    the requested revision. No query consults another revision's data. */
@@ -30,11 +32,11 @@ let entry_value: (t,Language.Id.t) => option(Language.Any.t);
 let refine_sort: (~info_map:t,~id:Language.Id.t,Language.Sort.t) => Language.Sort.t;
 
 /* Resolve a use, including projected members. A jump does not enumerate uses. */
-let binding: (t,Language.Info.t) => answer(option(Language.Id.t));
-let binding_site_of: (t,Language.Info.t) => option(Language.Id.t);
+let binding: (t,Language.Id.t) => answer(option(Language.Id.t));
+let binding_site_of: (t,Language.Id.t) => option(Language.Id.t);
 let enclosing_let_of_binding: (~statics:t,~binding_id:Language.Id.t) => option(Language.Id.t);
 /* Other sites to highlight, excluding the indicated reference or binder. */
-let sites: (t,Language.Info.t) => answer(list(Language.Id.t));
+let sites: (t,Language.Id.t) => answer(list(Language.Id.t));
 
 /* Original ids, in checker order. ErrorSites chooses their visible positions.
    marks hides both lists while waiting. */

@@ -19,6 +19,7 @@ let of_cache = (s:CachedStatics.t):t =>
     elaborated:s.elaborated,
     problems:{errors:s.error_ids,warnings:s.warning_ids},
   });
+let pending = (s:t) => switch(s){ | Pending(_) => true | Current(_) => false};
 let empty = of_cache(CachedStatics.empty);
 let local = (~elaborated=CachedStatics.empty.elaborated, info_map) =>
   Current(0,{info_map,elaborated,problems:{errors:[],warnings:[]}});
@@ -61,11 +62,13 @@ let refine_sort = (~info_map as s: t, ~id, mold_out) =>
   | Pending(_) => mold_out
   | Current(_,s) => Info.refine_sort_from_mold(~info_map=s.info_map, ~id, mold_out)
   };
-let binding = (s,ci) => ask(s,s => Statics.Map.binding_site_of(s.info_map,ci));
-let binding_site_of = (s,ci) => optional(binding(s,ci));
+let binding = (s,id) => ask(s,s =>
+  Option.bind(Statics.Map.lookup(id,s.info_map),~f=Statics.Map.binding_site_of(s.info_map)));
+let binding_site_of = (s,id) => optional(binding(s,id));
 let enclosing_let_of_binding = (~statics, ~binding_id) =>
   optional(ask(statics,s => Statics.Map.enclosing_let_of_binding(~statics=s.info_map,~binding_id)));
-let sites = (s,ci) => ask(s,s => {
+let sites = (s,id) => ask(s,s =>
+  Option.value_map(Statics.Map.lookup(id,s.info_map),~default=[],~f=ci => {
   /* A projected type is indicated at the dot but its reference is the label. */
   let current_id = switch (ci:Info.t) {
   | InfoTyp({user_term:{term: ProdProjection(_,label),_},_}) => Label.rep_id(label)
@@ -73,7 +76,7 @@ let sites = (s,ci) => ask(s,s => {
   };
   Statics.Map.var_highlight_ids(s.info_map,ci)
   |> List.filter(~f=id => !Id.equal(id,current_id));
-});
+}));
 let problems = s => ask(s,s => s.problems);
 let marks = s => switch(problems(s)){
 | Current(_,p) => p

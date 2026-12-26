@@ -11,7 +11,8 @@ let buffer_clear = (z: Zipper.t): Zipper.t =>
 let set_tydi_buffer =
     (~root: Sort.t, ~seg=?, ci: option(Language.Info.t), z: Zipper.t)
     : Zipper.t =>
-  OptUtil.replace(TyDi.set_buffer(~root, ~seg?, ~ci), z);
+  /* A miss must also remove a suggestion from a previous check. */
+  OptUtil.replace(TyDi.set_buffer(~root, ~seg?, ~ci), Zipper.clear_unparsed_buffer(z));
 
 let set_llm_buffer = (z: Zipper.t, response: string): Zipper.t =>
   switch (
@@ -79,6 +80,12 @@ let go =
   switch (a) {
   | Set(TyDi) => Ok(set_tydi_buffer(~root, ~seg?, ci, z))
   | Set(LLM(response)) => Ok(set_llm_buffer(z, response))
+  | Accept when Poly.equal(z.selection.mode, Selection.Buffer(Unparsed))
+     && !Option.equal(String.equal, TyDi.get_unparsed_buffer(z),
+          TyDi.get_unparsed_buffer(set_tydi_buffer(~root,~seg?,ci,z))) =>
+    /* A context change can preserve both the piece id and the prefix.
+       Only commit what this site would offer now. */
+    Error(Action.Failure.CantAccept)
   | Accept =>
     buffer_accept(~root, ~ci, z)
     |> Result.of_option(~error=Action.Failure.CantAccept)

@@ -11,9 +11,9 @@ open Haz3lcore;
  * as the caret sweeps across binders/references. */
 let compute_caret_ids =
     (~info_map: PageStatics.t, z: Zipper.t): list(Id.t) => {
-  switch (Indicated.ci_of(z, info_map)) {
+  switch (Indicated.site(z)) {
   | _ when !Selection.is_empty(z.selection) => []
-  | Some(ci) => PageStatics.items(PageStatics.sites(info_map,ci))
+  | Some(id) => PageStatics.items(PageStatics.sites(info_map,id))
   | None => []
   };
 };

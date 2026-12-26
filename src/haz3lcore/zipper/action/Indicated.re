@@ -184,6 +184,13 @@ let direction = (z: ZipperBase.t): option(Direction.t) =>
 let index = (z: ZipperBase.t): option(Id.t) =>
   Option.map(for_index(z), ~f=({ piece, _ }) => Piece.id(piece));
 
+/* Secondary notation borrows context for the inspector, never a binding. */
+let site = z =>
+  Option.map(for_decoration(z),~f=({piece,_}) => Piece.id(piece));
+
+let binding = (z,source) =>
+  Option.bind(site(z),~f=PageStatics.binding_site_of(source));
+
 let ci_of =
     (z: ZipperBase.t, info_map: PageStatics.t)
     : option(Language.Statics.Info.t) =>
@@ -191,8 +198,8 @@ let ci_of =
    * look up the piece's info. If not (e.g. only secondary neighbors),
    * create a 'virtual' info map entry for the secondary notation,
    * borrowing semantic context from a nearby 'proxy' term. */
-  switch (for_decoration(z)) {
-  | Some({ piece, _ }) => PageStatics.lookup(Piece.id(piece), info_map)
+  switch (site(z)) {
+  | Some(id) => PageStatics.lookup(id, info_map)
   | None =>
     let sibs = ZipperBase.sibs_with_sel(z);
     let* cls =

@@ -224,7 +224,10 @@ module Update = {
      * Buffer(Set(TyDi)) path. TyDi reads the zip the syntax then takes,
      * when it sets no buffer, so their completions share the memo. */
     let source = PageStatics.of_cache(statics);
-    let tydi = settings.assist && settings.statics && is_edited;
+    /* A refresh can arrive without another key. Recompute the offer at
+       the present caret, including replacing a syntax-only witness. */
+    let arrived = PageStatics.pending(syntax.sources.statics) && !PageStatics.pending(source);
+    let tydi = settings.assist && settings.statics && (is_edited || arrived);
     let segment =
       tydi && state.zipper.selection.mode != Buffer(Unparsed)
         ? Some(Zipper.unselect_and_zip(state.zipper)) : None;

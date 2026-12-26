@@ -35,14 +35,12 @@ let get_fn_info =
         if (Option.is_some(Environment.lookup(Builtins.env_init, name))) {
           None;
         } else {
-          PageStatics.lookup(fn_id, info_map)
-          |> Option.bind(~f=PageStatics.binding_site_of(info_map));
+          PageStatics.binding_site_of(info_map,fn_id);
         };
       (Some(name), body_id);
     | Constructor(name, _) =>
       let body_id =
-        PageStatics.lookup(fn_id, info_map)
-        |> Option.bind(~f=PageStatics.binding_site_of(info_map));
+        PageStatics.binding_site_of(info_map,fn_id);
       (Some(name), body_id);
     | Fun(_) =>
       /* Anonymous function - the fn_exp itself is the body */

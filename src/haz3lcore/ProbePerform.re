@@ -558,9 +558,7 @@ let step_into_call =
           user_term: { term: Ap(_, { term: Var(_), _ } as fun_expr, _), _ },
           _,
         }) =>
-        let* ci_var =
-          PageStatics.lookup(IdTagged.rep_id(fun_expr), info_map);
-        PageStatics.binding_site_of(info_map,ci_var);
+        PageStatics.binding_site_of(info_map,IdTagged.rep_id(fun_expr));
       | _ => None
       };
     PageStatics.enclosing_let_of_binding(~statics=info_map, ~binding_id);
