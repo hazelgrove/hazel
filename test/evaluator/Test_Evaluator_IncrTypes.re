@@ -371,6 +371,35 @@ let test_typfun_moves = () => {
   );
 };
 
+/* A fixpoint is evaluated a second time under its id, with its environment. The
+   ascription that went into it still counts there: without that the entry of the
+   run before, of all of it, was taken for the second part alone. */
+let test_ascribed_fixpoint = () => {
+  /* Without the parentheses that its text needs */
+  let program = t =>
+    Test_Evaluator_Prelude.parse_exp(
+      Printf.sprintf("(fix \"\" -> ()) : %s", t),
+    )
+    |> Exp.map_term(~f_exp=(continue, e: Exp.t) =>
+         switch (e.term) {
+         | Parens(e) => continue(e)
+         /* No other form is one. */
+         | _ => continue(e)
+         }
+       );
+  let probes: Test_Evaluator_Prelude.probes = {
+    all: true,
+    own: [],
+  };
+  let exp = program("String");
+  let edited = with_types_of(program("?"), exp);
+  check_runs(
+    ~require_comparison=true,
+    ~may_diverge=false,
+    [(probes, exp), (probes, edited)],
+  );
+};
+
 let tests = (
   "Evaluator.IncrTypes",
   edit_law(
@@ -437,6 +466,11 @@ let tests = (
       "An edit moves a typfun that is left out past parentheses",
       `Quick,
       test_typfun_moves,
+    ),
+    Alcotest.test_case(
+      "The samples of a fixpoint when the type around it is edited",
+      `Quick,
+      test_ascribed_fixpoint,
     ),
     Test_Evaluator_Prelude.known_fault(
       "a probed module that gets a label has a sample too many",
