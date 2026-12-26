@@ -85,12 +85,7 @@ let check_status_and_editor =
   );
 };
 
-/* An edit is evaluated in the worker, and before that has finished another
-   comes. Meanwhile the marks of what was reused are of the evaluation that runs.
-   The next one gets the cache of the last that finished: entries hold for each
-   other only if one evaluation made or reused them all, and the unfinished one
-   has made only a part. */
-let test_superseded_evaluation = () => {
+let calculate = (~queue_worker=None, model, term) => {
   open Language;
   let settings = {
     ...CoreSettings.off,
@@ -98,18 +93,52 @@ let test_superseded_evaluation = () => {
     elaborate: true,
     dynamics: true,
   };
-  let requests = ref([]);
-  let calculate = (model, term) =>
-    Web.EvalResult.Update.calculate(
+  Web.EvalResult.Update.calculate(
+    ~settings,
+    ~queue_worker,
+    ~is_edited=true,
+    Haz3lcore.CachedStatics.init_from_term(
       ~settings,
+      ~is_dynamic_term=false,
+      term,
+    ),
+    model,
+  );
+};
+
+let test_after_empty_case = () => {
+  open Language;
+  let before =
+    Test_Evaluator_Prelude.parse_exp(
+      "let absurd : Void -> Int = fun v -> case v end in test 1 + 1 == 2 end",
+    );
+  let after =
+    Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=3, before);
+  let statuses = model =>
+    Web.EvalResult.Model.test_results(model)
+    |> Option.value_exn
+    |> (tests => List.map(tests.statuses, ~f=TestStatus.to_string));
+  let first = calculate(Web.EvalResult.Model.init, before);
+  check(list(string), "before", ["Pass"], statuses(first));
+  check(
+    list(string),
+    "after",
+    ["Fail"],
+    statuses(calculate(first, after)),
+  );
+};
+
+/* An edit is evaluated in the worker, and before that has finished another
+   comes. Meanwhile the marks of what was reused are of the evaluation that runs.
+   The next one gets the cache of the last that finished: entries hold for each
+   other only if one evaluation made or reused them all, and the unfinished one
+   has made only a part. */
+let test_superseded_evaluation = () => {
+  open Language;
+  let requests = ref([]);
+  let calculate =
+    calculate(
       ~queue_worker=Some(request => requests := [request, ...requests^]),
-      ~is_edited=true,
-      Haz3lcore.CachedStatics.init_from_term(
-        ~settings,
-        ~is_dynamic_term=false,
-        term,
-      ),
-      model,
     );
   let update = (model, term, action) =>
     calculate(
@@ -251,6 +280,11 @@ let tests = (
         ~status_classes=["pending", "pending-evaluating"],
         ResultPending(Evaluating),
       )
+    ),
+    test_case(
+      "an edit after an empty case updates the cell's tests",
+      `Quick,
+      test_after_empty_case,
     ),
     test_case(
       "an edit during an evaluation: marks and cache",
