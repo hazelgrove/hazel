@@ -40,8 +40,8 @@ let map_parts = (f: t => t, ty: t): t => {
     | Poly(tp, ty) => Poly(tp, f(ty))
     | TypAbs(tp, ty) => TypAbs(tp, f(ty))
     /* In the order of [parts]. */
-    | Path(Instantiate(l,r)) => Path(Instantiate(f(l), f(r)))
-    | Path(Narrow(l,r)) => Path(Narrow(f(l), f(r)))
+    | Path(Instantiate(l, r)) => Path(Instantiate(f(l), f(r)))
+    | Path(Narrow(l, r)) => Path(Narrow(f(l), f(r)))
     | TypParamAp(t1, t2) =>
       let t1 = f(t1);
       TypParamAp(t1, f(t2));
@@ -123,7 +123,7 @@ let types_in = (ty: t): list(t) =>
   switch (ty.term) {
   | TypParamAp(f, arg) when is_name(f) => [arg]
   | ProdProjection(m, _) when is_name(m) => []
-  | Path(Instantiate(p,t) | Narrow(p,t)) when is_name(p) => [t]
+  | Path(Instantiate(p, t) | Narrow(p, t)) when is_name(p) => [t]
   | Unknown(_) => []
   /* Each of its lines quantifies its own (ImplicitQuantification). */
   | Sig(_) => []

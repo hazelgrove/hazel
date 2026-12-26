@@ -158,12 +158,18 @@ let free_tvars = (~ctx: Ctx.t, tys: list(Typ.t)): list((string, Id.t)) =>
   /* In f(a).T the argument can be a value. Resolve ambiguous names
      before quantifying, so a value named a is still allowed alongside
      a free type variable a elsewhere in the annotation. */
-  List.concat_map(tys, ~f=ty => {
-    let uses = TypWalk.first_uses(ty);
-    List.exists(uses,~f=((x,_)) =>
-      Option.exists(TyVar.as_written(x),~f=name => quantifiable(name) && Option.is_some(Ctx.lookup_var(ctx,name))))
-      ? TypWalk.first_uses(Typ.resolve_vars(ctx,ty)) : uses;
-  })
+  List.concat_map(
+    tys,
+    ~f=ty => {
+      let uses = TypWalk.first_uses(ty);
+      List.exists(uses, ~f=((x, _)) =>
+        Option.exists(TyVar.as_written(x), ~f=name =>
+          quantifiable(name) && Option.is_some(Ctx.lookup_var(ctx, name))
+        )
+      )
+        ? TypWalk.first_uses(Typ.resolve_vars(ctx, ty)) : uses;
+    },
+  )
   |> List.filter_map(~f=((x, place)) =>
        TyVar.as_written(x)
        |> Option.filter(~f=is_free(ctx))
@@ -647,7 +653,7 @@ and compute_names_in = (part: Any.t): Names.t => {
         };
       List.fold_right(items, ~init=Names.empty, ~f=(item: Sig.t, after) =>
         switch (item.term) {
-        | SigType(_,None) => after
+        | SigType(_, None) => after
         | SigType(tp, Some(def)) => names_from_type(tp, def, after)
         /* These bind no type name. */
         | Invalid(_)

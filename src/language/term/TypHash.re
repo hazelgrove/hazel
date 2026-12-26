@@ -174,9 +174,10 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     let* hp = tpat(p);
     let+ ht = hash(t);
     combine(18, [hp, ht]);
-  | Path(Literal(a)) => Some(combine(34,[of_string(Atom.to_literal(a))]))
-  | Path(Instantiate(p,t)) => all(35,[p,t])
-  | Path(Narrow(p,t)) => all(36,[p,t])
+  | Path(Literal(a)) =>
+    Some(combine(34, [of_string(Atom.to_literal(a))]))
+  | Path(Instantiate(p, t)) => all(35, [p, t])
+  | Path(Narrow(p, t)) => all(36, [p, t])
   | TypParamAp(a, b) => all(19, [a, b])
   | TypTuple(ts) => all(20, ts)
   | Deferral => Some(tag(30))
@@ -227,7 +228,9 @@ and sig_item = (item: TermBase.Sig.t): option(t) => {
   | SigLet(p) => value(p)
   | SigModule({ term: Asc({ term: Var(x), _ }, ty), _ }) =>
     member(35, x, Some(ty))
-  | SigType(p,None) => let+ hp = tpat(p); combine(36,[hp]);
+  | SigType(p, None) =>
+    let+ hp = tpat(p);
+    combine(36, [hp]);
   | SigType(p, Some(ty)) =>
     let* hp = tpat(p);
     let+ h = hash(ty);

@@ -1610,12 +1610,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       | { annotation: { ids, _ }, term: MultiHole(_) } =>
         adopted_ids := ids @ adopted_ids^;
         (Sig(Open(flatten_sig(body))), ids);
-      | {
-          term:
-            Invalid(_) | SigLet(_) | SigType(_) |
-            SigModule(_),
-          _,
-        } =>
+      | { term: Invalid(_) | SigLet(_) | SigType(_) | SigModule(_), _ } =>
         ret(Sig(Open(flatten_sig(body))))
       }
     | ([(_id, tile)], []) =>
@@ -1634,7 +1629,12 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
         | (Some(term), _) => term
         | (_, (F(Tok("_")), [])) => Unknown(Hole(Invalid("_")))
         | (_, (F(Compound(ProofOf)), [Exp(exp)])) => ProofOf(exp)
-        | (_, (F(Tok(t)), [])) when Token.is_bool(t) || Token.is_int(t) || Token.is_float(t) || Token.is_string(t) =>
+        | (_, (F(Tok(t)), []))
+            when
+              Token.is_bool(t)
+              || Token.is_int(t)
+              || Token.is_float(t)
+              || Token.is_string(t) =>
           switch (fst(exp_term(tm))) {
           | Atom(a) => Path(Literal(a))
           | _ => hole(tm)
@@ -1665,8 +1665,8 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   | Post(l, tiles) as tm =>
     switch (tiles) {
     | ([(_, (F(Compound(ApExpTyp)), [Typ(arg)]))], []) =>
-      switch(l) {
-      | Typ(p) => ret(Path(Instantiate(p,typ_args(arg))))
+      switch (l) {
+      | Typ(p) => ret(Path(Instantiate(p, typ_args(arg))))
       | _ => ret(hole(tm))
       }
     /* `T(a)` / `T(a, b)`: type-level application. In a sum,
@@ -1748,7 +1748,8 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
   | Bin(Label(l), ([(id, (F(Compound(TupleLabeled)), []))], []), Typ(r)) =>
     /* as in exp_term */
     ret(Prod([Labeled(IdTagged.IdTag.mk_internal([id]), l, r)]))
-  | Bin(Typ(p), ([(_, (F(Compound(TypeAsc)), []))], []), Typ(t)) => ret(Path(Narrow(p,t)))
+  | Bin(Typ(p), ([(_, (F(Compound(TypeAsc)), []))], []), Typ(t)) =>
+    ret(Path(Narrow(p, t)))
   | Bin(Typ(l), ([(_id, (F(Compound(Dot)), []))], []), Label(r)) =>
     ret(ProdProjection(l, r))
   | Bin(Typ(t1), tiles, Typ(t2)) as tm
@@ -1978,7 +1979,7 @@ and sig_term: unsorted => TermBase.Sig.term = {
     ret(SigType(tp, Some(ty)))
   /* SigTypeAbstract: type T - an abstract type member */
   | Pre(([(_id, (F(Compound(SigTypeAbstract)), []))], []), TPat(tp)) =>
-    ret(SigType(tp,None))
+    ret(SigType(tp, None))
   /* SigModule: module m : S - the module name pattern is the body */
   | Pre(([(_id, (F(Compound(SigModule)), []))], []), MPat(mp)) =>
     ret(SigModule(mp))

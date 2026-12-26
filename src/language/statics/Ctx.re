@@ -33,7 +33,7 @@ type var_entry = {
      None for a fresh module or when the definition has no path. */
   stands_for: option(TermBase.typ_t),
   /* The same for paths through this module, by their labels. */
-  member_aliases: list((list(string),TermBase.typ_t)),
+  member_aliases: list((list(string), TermBase.typ_t)),
   /* Origin of an explicit seal, for explaining independently sealed views.
      This never participates in path comparison. */
   sealed_from: option(TermBase.typ_t),
@@ -685,7 +685,8 @@ let add_ctrs_with_params =
           id: List.hd_exn(ann.ids),
           typ: quantify_params(List.concat(param_groups), typ),
           custom_statics: None,
-          member_aliases: [],sealed_from:None,
+          member_aliases: [],
+          sealed_from: None,
           stands_for: None,
         }),
       );
@@ -694,18 +695,36 @@ let add_ctrs_with_params =
   );
 };
 
-let note_modules = (notes: list((TyVar.t, option(TermBase.typ_t),option(TermBase.typ_t),list((list(string),TermBase.typ_t)))), ctx: t): t => {
-  let notes = List.map(notes,~f=((name,path,sealed_from,members))=>(name,(path,sealed_from,members)));
+let note_modules =
+    (
+      notes:
+        list(
+          (
+            TyVar.t,
+            option(TermBase.typ_t),
+            option(TermBase.typ_t),
+            list((list(string), TermBase.typ_t)),
+          ),
+        ),
+      ctx: t,
+    )
+    : t => {
+  let notes =
+    List.map(notes, ~f=((name, path, sealed_from, members)) =>
+      (name, (path, sealed_from, members))
+    );
   let rec go = (notes, entries) =>
     switch (notes, entries) {
     | ([], _)
     | (_, []) => entries
     | ([_, ..._], [VarEntry(entry), ...rest]) =>
       switch (List.Assoc.find(notes, entry.name, ~equal=TyVar.equal)) {
-      | Some((module_,sealed_from,member_aliases)) => [
+      | Some((module_, sealed_from, member_aliases)) => [
           VarEntry({
             ...entry,
-            stands_for: module_,sealed_from,member_aliases,
+            stands_for: module_,
+            sealed_from,
+            member_aliases,
           }),
           ...go(
                List.Assoc.remove(notes, entry.name, ~equal=TyVar.equal),

@@ -223,7 +223,10 @@ let rows_of: family => list(row) =
       mk_post_c(LT, P.ap, Drv(Exp), [Drv(Exp)]),
       mk_post_c(LT, P.ap, Drv(Pat), [Drv(Pat)]),
     ]
-  | ApExpTyp => [mk_post_c(L, P.ap, Exp, [Typ]), mk_post_c(L, P.type_sum_ap, Typ, [Typ])]
+  | ApExpTyp => [
+      mk_post_c(L, P.ap, Exp, [Typ]),
+      mk_post_c(L, P.type_sum_ap, Typ, [Typ]),
+    ]
   | Case => [mk_op_c(L, Exp, [Rul]), mk_op_c(L, Drv(Exp), [Drv(Exp)])]
   | Test => [mk_op_c(L, Exp, [Exp])]
   | ProofOf => [mk_op_c(L, Typ, [Exp])]
@@ -561,7 +564,10 @@ let get_atomic_form: atomic_form => (Token.t => bool, list(Mold.t)) =
       Token.is_projector_invoke,
       [op(Exp), op(Pat), op(Typ), op(TPat)],
     )
-  | BoolLit => (Token.is_bool, [op(Exp), op(Pat), op(Typ), op(Drv(Exp))])
+  | BoolLit => (
+      Token.is_bool,
+      [op(Exp), op(Pat), op(Typ), op(Drv(Exp))],
+    )
   | UndefinedLit => (Token.is_undefined, [op(Exp), op(Pat)])
   | EmptyList => (Token.is_empty_list, [op(Exp), op(Pat), op(Drv(Exp))])
   | EmptyTuple => (

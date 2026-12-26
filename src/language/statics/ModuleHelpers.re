@@ -4,32 +4,42 @@
 
 /* A seal has a fresh identity even when the value underneath is named. */
 let hides_member = s =>
-  List.exists(Sig.items(s),~f=item => switch(Sig.member_of_item(item)){
-    | Some(Type(_,_,None)) => true
+  List.exists(Sig.items(s), ~f=item =>
+    switch (Sig.member_of_item(item)) {
+    | Some(Type(_, _, None)) => true
     | _ => false
-  });
-let hides = (ctx,t) => Option.exists(Typ.head_sig(ctx,t),~f=hides_member);
+    }
+  );
+let hides = (ctx, t) =>
+  Option.exists(Typ.head_sig(ctx, t), ~f=hides_member);
 
 /* Only a call whose parts all have names can itself be named. */
 
-let rec path_of = (ctx: Ctx.t, infos: StaticsBase.Map.t, e: Exp.t): option(Typ.t) => {
-  let path_of = path_of(ctx,infos);
+let rec path_of =
+        (ctx: Ctx.t, infos: StaticsBase.Map.t, e: Exp.t): option(Typ.t) => {
+  let path_of = path_of(ctx, infos);
   /* Elaboration erases hidden types in casts and type arguments. Read
      the checked argument from its written occurrence, before erasure. */
   let checked = t =>
-    switch(StaticsBase.Map.lookup_typ(Typ.rep_id(t),infos)){
+    switch (StaticsBase.Map.lookup_typ(Typ.rep_id(t), infos)) {
     | Some(info) => info.ty
-    | None => TypeDecl.close(ctx,Typ.resolve_vars(ctx,t))
+    | None => TypeDecl.close(ctx, Typ.resolve_vars(ctx, t))
     };
   switch (Exp.term_of(e)) {
-  | Parens(e) | Projector(_,e) => path_of( e)
-  | Asc(e,t) when !hides(ctx,checked(t)) => path_of(e)
+  | Parens(e)
+  | Projector(_, e) => path_of(e)
+  | Asc(e, t) when !hides(ctx, checked(t)) => path_of(e)
   | Atom(a) => Some(Typ.temp(Path(Literal(a))))
-  | Ap(_,f,a) =>
-    Option.map2(path_of(f),path_of(a),~f=(f,a)=>Typ.temp(TypParamAp(f,a)))
-  | TypAp(f,t) =>
-    Option.map(path_of(f),~f=f=>Typ.temp(Path(Instantiate(f,checked(t)))))
-  | Var(name) | Constructor(name,_) =>
+  | Ap(_, f, a) =>
+    Option.map2(path_of(f), path_of(a), ~f=(f, a) =>
+      Typ.temp(TypParamAp(f, a))
+    )
+  | TypAp(f, t) =>
+    Option.map(path_of(f), ~f=f =>
+      Typ.temp(Path(Instantiate(f, checked(t))))
+    )
+  | Var(name)
+  | Constructor(name, _) =>
     switch (Ctx.lookup_value(ctx, name)) {
     | Some(Variable({ name, _ })) =>
       Some((Var(name): Typ.term) |> Typ.temp)
@@ -37,7 +47,7 @@ let rec path_of = (ctx: Ctx.t, infos: StaticsBase.Map.t, e: Exp.t): option(Typ.t
     | None => None
     }
   | Dot(e, { term: Label(_) as label, _ }) =>
-    path_of( e)
+    path_of(e)
     |> Option.map(~f=path =>
          ProdProjection(path, Label.temp(label)) |> Typ.temp
        )
@@ -83,24 +93,28 @@ let rec path_of = (ctx: Ctx.t, infos: StaticsBase.Map.t, e: Exp.t): option(Typ.t
   | Module(_)
   | ModuleExp(_) => None
   };
-
 };
 
 /* Check written calls by the same rules as expression calls. Preserve ids
    so errors, inspector and completion all refer to the written parts. */
-let rec as_expression = (ctx, p:Typ.t): option(Exp.t) => {
-  let wrap = term: Exp.t => {annotation:p.annotation,term};
+let rec as_expression = (ctx, p: Typ.t): option(Exp.t) => {
+  let wrap = (term): Exp.t => {
+    annotation: p.annotation,
+    term,
+  };
   let go = as_expression(ctx);
-  switch(p.term){
+  switch (p.term) {
   | Var(x) => Some(wrap(Var(TyVar.written(x))))
   | Path(Literal(a)) => Some(wrap(Atom(a)))
-  | Path(Narrow(m,t)) when !hides(ctx,TypeDecl.close(ctx,t)) =>
-    Option.map(go(m),~f=e=>wrap(Asc(e,t)))
-  | Parens(p) => Option.map(go(p),~f=e=>wrap(Parens(e)))
-  | Projector(d,p) => Option.map(go(p),~f=e=>wrap(Projector(d,e)))
-  | ProdProjection(m,l) => Option.map(go(m),~f=e=>wrap(Dot(e,l)))
-  | TypParamAp(f,x) => Option.map2(go(f),go(x),~f=(f,x)=>wrap(Ap(Forward,f,x)))
-  | Path(Instantiate(f,t)) => Option.map(go(f),~f=f=>wrap(TypAp(f,t)))
+  | Path(Narrow(m, t)) when !hides(ctx, TypeDecl.close(ctx, t)) =>
+    Option.map(go(m), ~f=e => wrap(Asc(e, t)))
+  | Parens(p) => Option.map(go(p), ~f=e => wrap(Parens(e)))
+  | Projector(d, p) => Option.map(go(p), ~f=e => wrap(Projector(d, e)))
+  | ProdProjection(m, l) => Option.map(go(m), ~f=e => wrap(Dot(e, l)))
+  | TypParamAp(f, x) =>
+    Option.map2(go(f), go(x), ~f=(f, x) => wrap(Ap(Forward, f, x)))
+  | Path(Instantiate(f, t)) =>
+    Option.map(go(f), ~f=f => wrap(TypAp(f, t)))
   | _ => None
   };
 };
@@ -329,8 +343,7 @@ let missing_items =
   |> List.filter(~f=item =>
        switch (Sig.member_of_item(item)) {
        | Some(Val(x, _)) => Option.is_none(Sig.find_value(have, x))
-       | Some(Type(t, _, _)) =>
-         !Sig.has_type(have,t)
+       | Some(Type(t, _, _)) => !Sig.has_type(have, t)
        | None => false
        }
      );
@@ -344,8 +357,7 @@ let declared_items =
   |> List.filter(~f=item =>
        switch (Sig.member_of_item(item)) {
        | Some(Val(x, _)) => Option.is_some(Sig.find_value(want, x))
-       | Some(Type(t, _, _)) =>
-         Sig.has_type(want,t)
+       | Some(Type(t, _, _)) => Sig.has_type(want, t)
        | None => false
        }
      );
@@ -361,7 +373,7 @@ let left_in =
   let keeps_all = Sig.has_hole_item(ana_items);
   let stays = ({ root, _ }: Grammar.member_ref) =>
     switch (root) {
-    | TypeRoot(t) => keeps_all || Sig.has_type(want,t)
+    | TypeRoot(t) => keeps_all || Sig.has_type(want, t)
     | ValueRoot(x) =>
       (keeps_all || Option.is_some(Sig.find_value(want, x)))
       && !List.mem(narrowed, x, ~equal=String.equal)
@@ -397,36 +409,54 @@ let without_extra_members =
 /* A named argument supplies the hidden members of its own signature.
    Opening A at CounterOf(A.T) exposes only the name A.T. */
 let named_items = (path, items) =>
-  Typ.define_hidden(~by=(name,_)=>Some(Typ.project(path,[name])),items);
+  Typ.define_hidden(
+    ~by=(name, _) => Some(Typ.project(path, [name])),
+    items,
+  );
 
 let argument_type = (ctx, infos, e, ty) =>
-  switch(Typ.head_sig(ctx,ty)){
+  switch (Typ.head_sig(ctx, ty)) {
   | Some(s) when hides_member(s) =>
-    Option.map(path_of(ctx,infos,e),~f=path =>
-      Typ.temp(Sig(Closed(ClosedSig.of_items(named_items(path,Sig.items(s)))))))
+    Option.map(path_of(ctx, infos, e), ~f=path =>
+      Typ.temp(
+        Sig(Closed(ClosedSig.of_items(named_items(path, Sig.items(s))))),
+      )
+    )
   | _ => None
   };
 
 let at_written_signature =
-    (~self=?, ~is_inside=false, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): option(Typ.t) => {
+    (~self=?, ~is_inside=false, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t)
+    : option(Typ.t) => {
   /* Inside, a recursive type is not unfolded, so this ends. */
-  let rec go = (~self=?,~sig_of, ana, ty) =>
+  let rec go = (~self=?, ~sig_of, ana, ty) =>
     switch (sig_of(ana), sig_of(ty)) {
     | (Some(ana_sig), Some(ty_sig)) =>
       let written = ClosedSig.items(Sig.closed(ana_sig));
       let source = ClosedSig.items(Sig.closed(ty_sig));
-      let ty_items = switch(self){
-      | Some(path) => named_items(path,source)
-      | None => source
-      };
+      let ty_items =
+        switch (self) {
+        | Some(path) => named_items(path, source)
+        | None => source
+        };
       let own = Typ.sig_members(Closed(ClosedSig.of_items(ty_items)));
       /* Opening a declaration with a definition of another kind would
          lose the arity the signature promised, even for an unused type. */
-      let filled = Typ.define_hidden(~by=(name,params) =>
-        Sig.find_type_def(own,name) |> Option.filter(~f=def =>
-          TypKind.consistent(Sig.hidden_kind(params), Kinding.kind_of_typ(ctx,def))
-        ),written);
-      let ana_items = Typ.resolved_items(Closed(ClosedSig.of_items(filled)));
+      let filled =
+        Typ.define_hidden(
+          ~by=
+            (name, params) =>
+              Sig.find_type_def(own, name)
+              |> Option.filter(~f=def =>
+                   TypKind.consistent(
+                     Sig.hidden_kind(params),
+                     Kinding.kind_of_typ(ctx, def),
+                   )
+                 ),
+          written,
+        );
+      let ana_items =
+        Typ.resolved_items(Closed(ClosedSig.of_items(filled)));
       let expected = Sig.members(ana_items);
       let narrowed =
         List.filter_map(own, ~f=(m: Sig.member) =>
@@ -459,10 +489,17 @@ let at_written_signature =
              | None => item
              }
            );
-      let signature = items => Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
+      let signature = items =>
+        Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
       let kept = signature(items);
-      List.exists(written,~f=item => switch(item.term){ | SigType(_,None)=>true | _=>false })
-      && Typ.is_consistent(ctx,signature(filled),kept) ? ana : kept;
+      List.exists(written, ~f=item =>
+        switch (item.term) {
+        | SigType(_, None) => true
+        | _ => false
+        }
+      )
+      && Typ.is_consistent(ctx, signature(filled), kept)
+        ? ana : kept;
     | (None, _)
     | (_, None) => ty
     }
@@ -472,7 +509,8 @@ let at_written_signature =
     /* No other type is a signature. */
     | _ => None
     };
-  let kept = go(~self?,~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx), ana, ty);
+  let kept =
+    go(~self?, ~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx), ana, ty);
   Typ.is_consistent(ctx, ana, kept) ? Some(kept) : None;
 };
 

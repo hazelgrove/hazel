@@ -294,7 +294,8 @@ let rec misfits =
           ProofOf(_) |
           ProdProjection(_) |
           ProdExtension(_) |
-          Path(_) | TypeMember(_) |
+          Path(_) |
+          TypeMember(_) |
           Sig(_),
           _,
         ) =>

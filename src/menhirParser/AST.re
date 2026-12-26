@@ -853,12 +853,32 @@ let gen_typ_application = (n, gen_fn, gen_typ) =>
 let gen_module_path = {
   open QCheck.Gen;
   let* head = oneof_list(["make", "M", "Make"]);
-  let* ty = oneof_list([IntType, BoolType, UnknownType(EmptyHole), ArrayType(IntType)]);
+  let* ty =
+    oneof_list([
+      IntType,
+      BoolType,
+      UnknownType(EmptyHole),
+      ArrayType(IntType),
+    ]);
   let* n = int_bound(10);
-  let* arg = oneof_list([PathLiteral(Int(Bigint.of_int(n))),PathLiteral(Bool(n > 4)), PathLiteral(String("abc")),PathLiteral(Float(1.5)),TypVar("A"),PathAsc(TypVar("N"),TypVar("Ord"))]);
-  let f = PathInst(TypVar(head),ty);
-  let+ p = oneof_list([f,ProdProjection(f,TypVar("Inner")),TypParamAp(f,arg),TypParamAp(TypVar(head),arg)]);
-  ProdProjection(p,TypVar("T"));
+  let* arg =
+    oneof_list([
+      PathLiteral(Int(Bigint.of_int(n))),
+      PathLiteral(Bool(n > 4)),
+      PathLiteral(String("abc")),
+      PathLiteral(Float(1.5)),
+      TypVar("A"),
+      PathAsc(TypVar("N"), TypVar("Ord")),
+    ]);
+  let f = PathInst(TypVar(head), ty);
+  let+ p =
+    oneof_list([
+      f,
+      ProdProjection(f, TypVar("Inner")),
+      TypParamAp(f, arg),
+      TypParamAp(TypVar(head), arg),
+    ]);
+  ProdProjection(p, TypVar("T"));
 };
 
 /**
@@ -1382,7 +1402,8 @@ let rec standalone_typs = (t: typ): list(typ) =>
   switch (t) {
   | TupLabelType(_, inner) => standalone_typs(inner)
   | TypTuple(args) => List.concat_map(args, ~f=standalone_typs)
-  | PathLiteral(_) | PathAsc(_) => []
+  | PathLiteral(_)
+  | PathAsc(_) => []
   | PathInst(_)
   | ExplicitNonlabelType => []
   | ParenTyp(_)
@@ -2113,7 +2134,9 @@ and shrink_typ: QCheck.Shrink.t(typ) =
             let* shrunk2 = shrink_typ(t2);
             return(ArrowType(t1, shrunk2));
           }
-        | PathLiteral(_) | PathAsc(_) | PathInst(_) => Iter.empty
+        | PathLiteral(_)
+        | PathAsc(_)
+        | PathInst(_) => Iter.empty
         | TypParamAp(t1, t2) =>
           of_list([t1, ...standalone_typs(t2)])
           <+> {

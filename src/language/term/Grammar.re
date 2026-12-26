@@ -514,8 +514,12 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
       | Sig(Closed(items)) =>
         Sig(Closed(ClosedSig.map(map_sig_annotation(f), items)))
       | Path(Literal(a)) => Path(Literal(a))
-      | Path(Instantiate(p, t)) => Path(Instantiate(map_typ_annotation(f,p),map_typ_annotation(f,t)))
-      | Path(Narrow(p, t)) => Path(Narrow(map_typ_annotation(f,p),map_typ_annotation(f,t)))
+      | Path(Instantiate(p, t)) =>
+        Path(
+          Instantiate(map_typ_annotation(f, p), map_typ_annotation(f, t)),
+        )
+      | Path(Narrow(p, t)) =>
+        Path(Narrow(map_typ_annotation(f, p), map_typ_annotation(f, t)))
       | TypeMember(name) => TypeMember(name)
       },
     annotation: new_annotation,
@@ -607,7 +611,10 @@ and map_sig_annotation: 'a 'b. ('a => 'b, sig_t('a)) => sig_t('b) = (f, e) => {
         MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
       | SigLet(p) => SigLet(map_pat_annotation(f, p))
       | SigType(tp, t) =>
-        SigType(map_tpat_annotation(f, tp), Option.map(t, ~f=map_typ_annotation(f)))
+        SigType(
+          map_tpat_annotation(f, tp),
+          Option.map(t, ~f=map_typ_annotation(f)),
+        )
       | SigModule(mp) => SigModule(map_mpat_annotation(f, mp))
       },
     annotation: new_annotation,

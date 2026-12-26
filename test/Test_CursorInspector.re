@@ -110,8 +110,7 @@ let view_of = (~sidebar=false, ~inject_global, info: Info.t): H.t => {
             ~marks,
             ~ty,
           )
-        | InfoSig(info) =>
-          Web.CursorInspector.sig_view(~globals, info)
+        | InfoSig(info) => Web.CursorInspector.sig_view(~globals, info)
         | InfoLabel(info) =>
           Web.CursorInspector.label_info_view(~globals, info)
         | InfoPat({ cls, message, _ } as ip) =>
@@ -757,15 +756,39 @@ let module_path_links =
 let tests = (
   "CursorInspector",
   [
-    test_case("a call in a path shows the result signature",`Quick, () => {
-      let program = "let make : poly a -> Int -> { type Item = a } = ? in let x : make@<Bool>(1).Item = true in x";
-      let info = find(infos(program),~f=fun
-        | InfoTyp({user_term:{term:TypParamAp(_),_},_}) => true
-        | _ => false);
-      let shown=ref("");
-      ignore(inspect(~text_out=shown,info));
-      check(bool,shown^,true,in_order(["make","Bool","1","is a module with signature","Item","Bool"],shown^));
-    }),
+    test_case(
+      "a call in a path shows the result signature",
+      `Quick,
+      () => {
+        let program = "let make : poly a -> Int -> { type Item = a } = ? in let x : make@<Bool>(1).Item = true in x";
+        let info =
+          find(
+            infos(program),
+            ~f=
+              fun
+              | InfoTyp({ user_term: { term: TypParamAp(_), _ }, _ }) => true
+              | _ => false,
+          );
+        let shown = ref("");
+        ignore(inspect(~text_out=shown, info));
+        check(
+          bool,
+          shown^,
+          true,
+          in_order(
+            [
+              "make",
+              "Bool",
+              "1",
+              "is a module with signature",
+              "Item",
+              "Bool",
+            ],
+            shown^,
+          ),
+        );
+      },
+    ),
     module_path_links,
     module_member_views,
     left_out_names,
@@ -902,7 +925,12 @@ let tests = (
           };
         shows(
           "let m : { type T(a) } = ? in m",
-          ~is_at=at_sig(fun | SigType(_,None)=>true | _=>false),
+          ~is_at=
+            at_sig(
+              fun
+              | SigType(_, None) => true
+              | _ => false,
+            ),
           "Hidden type T(a)",
         );
         shows(

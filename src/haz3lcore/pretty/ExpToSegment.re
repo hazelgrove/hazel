@@ -1098,8 +1098,10 @@ and parenthesize_typ =
   let (term, rewrap) = Typ.unwrap(typ);
   switch (term) {
   // Indivisible forms dont' change
-  | Path(Instantiate(p,t)) => Path(Instantiate(parenthesize_typ(p),parenthesize_typ(t))) |> rewrap
-  | Path(Narrow(p,t)) => Path(Narrow(parenthesize_typ(p),parenthesize_typ(t))) |> rewrap
+  | Path(Instantiate(p, t)) =>
+    Path(Instantiate(parenthesize_typ(p), parenthesize_typ(t))) |> rewrap
+  | Path(Narrow(p, t)) =>
+    Path(Narrow(parenthesize_typ(p), parenthesize_typ(t))) |> rewrap
   | Path(Literal(_))
   | TypeMember(_)
   | Var(_)
@@ -1823,16 +1825,22 @@ let concat_segment =
       let left = Segment.last_string(seg1);
       let right = Segment.first_string(seg2);
       /* Keep paths in types compact, including after a type argument. */
-      if (should_add_space(left,right)
-          && !(in_type && (String.equal(right,"@<") ||
-             String.equal(left,">") && (String.equal(right,".") || String.equal(right,"("))))) {
+      if (should_add_space(left, right)
+          && !(
+               in_type
+               && (
+                 String.equal(right, "@<")
+                 || String.equal(left, ">")
+                 && (String.equal(right, ".") || String.equal(right, "("))
+               )
+             )) {
         list_append(
           seg1,
           list_append([Secondary(mk_space(Id.mk()))], seg2),
         );
       } else {
         list_append(seg1, seg2);
-      }
+      };
     }
   };
 
@@ -3281,7 +3289,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   let go = typ_to_pretty(~settings: Settings.t);
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   /* Use settings-aware concatenation and form building */
-  let (@) = concat_segment(~in_type=true,~secondary=settings.secondary);
+  let (@) = concat_segment(~in_type=true, ~secondary=settings.secondary);
   let mk_form = (~sort=Sort.Typ, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
   /* Wrap a segment with secondary from a variant annotation */
@@ -3393,13 +3401,19 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Var(v) =>
     wrap(typ, text_to_pretty(typ |> Typ.rep_id, Sort.Typ, TyVar.written(v)))
   /* A sibling member reads as its path in the signature. */
-  | Path(Literal(a)) => wrap(typ,text_to_pretty(Typ.rep_id(typ),Sort.Typ,Atom.to_literal(a)))
-  | Path(Instantiate(p,t)) =>
-    let+ p = go(p) and+ t = go(t);
-    wrap(typ,p @ [mk_form(ApExpTyp,Typ.rep_id(typ),[t])]);
-  | Path(Narrow(p,t)) =>
-    let+ p = go(p) and+ t = go(t);
-    wrap(typ,p @ [mk_form(TypeAsc,Typ.rep_id(typ),[])] @ t);
+  | Path(Literal(a)) =>
+    wrap(
+      typ,
+      text_to_pretty(Typ.rep_id(typ), Sort.Typ, Atom.to_literal(a)),
+    )
+  | Path(Instantiate(p, t)) =>
+    let+ p = go(p)
+    and+ t = go(t);
+    wrap(typ, p @ [mk_form(ApExpTyp, Typ.rep_id(typ), [t])]);
+  | Path(Narrow(p, t)) =>
+    let+ p = go(p)
+    and+ t = go(t);
+    wrap(typ, p @ [mk_form(TypeAsc, Typ.rep_id(typ), [])] @ t);
   | TypeMember(r) =>
     go(
       IdTagged.fast_copy(
@@ -3784,7 +3798,7 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
         @ mpat_to_seg(~settings, mp),
       ),
     )
-  | SigType(tp,None) =>
+  | SigType(tp, None) =>
     let+ tp = tpat_to_pretty(~settings, tp);
     wrap_item(
       item,

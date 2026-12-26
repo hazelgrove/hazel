@@ -701,7 +701,8 @@ let type_tests = (
     ),
     tydi_test(
       ~name="A type in a submodule of an instantiated module",
-      ~code="let m : poly a -> { module Inner : { type Item = a } } = ? in let t : m@<Int>.Inner.It¦",
+      ~code=
+        "let m : poly a -> { module Inner : { type Item = a } } = ? in let t : m@<Int>.Inner.It¦",
       ~expect=Some("em"),
     ),
     tydi_test(

@@ -445,7 +445,7 @@ let map_types_in_exp: (in_exp, Ctx.t, TermBase.Exp.t) => TermBase.Exp.t;
 let head_and_params: TPat.t => (TPat.t, list(TPat.t));
 
 /* Does the application in this path call a value? */
-let is_value_call: (Ctx.t,t) => bool;
+let is_value_call: (Ctx.t, t) => bool;
 /* The variable a type path (`m.T`, `m.P.T`) is rooted at. */
 let long_path_root: t => option(TyVar.t);
 /* A path (`B.I.T`) by the first name of the module it starts at: `A.I.T` where
@@ -743,7 +743,14 @@ let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
    outside its scope. An alias by itself stays, for the caller to substitute.
    Those in [keep] may stay named. */
 let leave_scope:
-  (~on_hidden: ((t,TyVar.t))=>unit=?,~keep: list(TyVar.t)=?, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
+  (
+    ~on_hidden: ((t, TyVar.t)) => unit=?,
+    ~keep: list(TyVar.t)=?,
+    ~inner: Ctx.t,
+    ~outer: Ctx.t,
+    t
+  ) =>
+  t;
 
 /* Members of a signature a type-level path may continue through
    (`M.P.T`), as a path is read: value members whose type is a
@@ -766,7 +773,9 @@ type fun_in = {
 let has_fun_up_to_aliases: (~on_visit: t => unit=?, Ctx.t, t) => bool;
 /* The first function in [ty], looked for as [has_fun_up_to_aliases] does.
    Functions have no equality, so a type with one in it cannot be compared. */
-let fun_in: (~on_hidden: ((t,t))=>unit=?,~on_visit: t => unit=?, Ctx.t, t) => option(fun_in);
+let fun_in:
+  (~on_hidden: ((t, t)) => unit=?, ~on_visit: t => unit=?, Ctx.t, t) =>
+  option(fun_in);
 
 /* Equality up to alias expansion, WITHOUT deep normalization: the decision
    procedure for `fast_equal(normalize(ctx, a), normalize(ctx, b))` that
@@ -915,8 +924,9 @@ let to_product: list(t) => t;
 let diff:
   (~ctx: Ctx.t=?, ~expanded_aliases: list(TyVar.t)=?, t, t) => list(Id.t);
 
-let hidden_path: (Ctx.t,t) => option((t,string,list(TPat.t)));
-let define_hidden: (~by: (string,list(TPat.t))=>option(t),list(Sig.t))=>list(Sig.t);
+let hidden_path: (Ctx.t, t) => option((t, string, list(TPat.t)));
+let define_hidden:
+  (~by: (string, list(TPat.t)) => option(t), list(Sig.t)) => list(Sig.t);
 
 /* Erase only selected hidden types in a normal form for evaluation. */
-let erase_hidden: (Ctx.t,t) => t;
+let erase_hidden: (Ctx.t, t) => t;

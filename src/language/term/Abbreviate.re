@@ -1409,7 +1409,9 @@ and abbreviate_sig_item = (item: Sig.t): Sig.t => {
         available := available^ - 4; /* "let " */
         SigLet(abbreviate_pat(p));
       }
-    | SigType(tp,None) => available := available^ - 5; SigType(abbreviate_tpat(tp),None);
+    | SigType(tp, None) =>
+      available := available^ - 5;
+      SigType(abbreviate_tpat(tp), None);
     | SigType(tp, Some(t)) =>
       if (available^ < 10) {
         available := available^ - ellipsis_cost;
@@ -1865,10 +1867,10 @@ and abbreviate_typ = (typ: Typ.t): Typ.t => {
         | `Cut(s) => Var(TyVar.of_written(s))
         }
       | Path(Literal(a)) => token(Atom.to_literal(a))
-      | Path(Instantiate(p,t)) =>
+      | Path(Instantiate(p, t)) =>
         available := available^ - 3;
         Path(Instantiate(abbreviate_typ(p), abbreviate_typ(t)));
-      | Path(Narrow(p,t)) =>
+      | Path(Narrow(p, t)) =>
         available := available^ - 5;
         Path(Narrow(abbreviate_typ(p), abbreviate_typ(t)));
       | TypeMember({ up, root, path }) =>

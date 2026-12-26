@@ -51,7 +51,9 @@ let bag = "module Bag : { type Elem = Int; type T; let empty : T; let add : (Ele
 let set = "module Set : { type T; let empty : T; let add : (Int, T) -> T } =\n  { type T = [Int]; let empty = []; let add(x, s) = x :: s } in\n";
 
 let db = "module Db : { type T; let get : T -> Int; let put : Int -> T } = { type T = Int; let get(n) = n; let put(n) = n } in\n";
-let views = db ++ "type Reader(t) = { let get : t -> Int } in type Writer(t) = { let put : Int -> t } in module Read : Reader(Db.T) = Db in module Write : Writer(Db.T) = Db in ";
+let views =
+  db
+  ++ "type Reader(t) = { let get : t -> Int } in type Writer(t) = { let put : Int -> t } in module Read : Reader(Db.T) = Db in module Write : Writer(Db.T) = Db in ";
 let programs: list((string, list(row))) = [
   (
     "hiding at all",
@@ -211,7 +213,10 @@ let programs: list((string, list(row))) = [
       row(
         "made twice by one call",
         make ++ "let a = make(1) in\nlet b = make(1) in\na.read(b.start)",
-        Gives({ ty: "Int", value: "1" }),
+        Gives({
+          ty: "Int",
+          value: "1",
+        }),
       ),
       row(
         "made, and used without a name",
@@ -423,13 +428,48 @@ let programs: list((string, list(row))) = [
       ),
     ],
   ),
-  ("sharing a type between views", [
-      row("views hiding the same member independently",db ++ "module Read : { type T; let get : T -> Int } = Db in module Write : { type T; let put : Int -> T } = Db in Read.get(Write.put(3))",Errors(["Write.put(3): These signatures hide T separately; write type T = Db.T or make the type a parameter of the signature"])),
-      row("sets made with different orders after the maker leaves", "type Order = { let before : (Int,Int) -> Bool } in type Set = { type T; let empty : T; let add : (Int,T) -> T } in let (up, down) = (let make = fun (o : Order) -> ({type T = [Int]; let empty = []; let add(x,s) = if o.before(x,0) then x :: s else s} : Set) in (make({let before(x,y) = x < y}), make({let before(x,y) = y < x}))) in up.add(1,down.empty)", Errors(["down.empty: Expecting type up.T but got inconsistent type down.T"])),
-      row("read what the other view wrote", views ++ "Read.get(Write.put(3))",Gives({ty:"Int",value:"3"})),
-      row("the parameter is still hidden",views ++ "Read.get(3)",Errors(["3: Expecting type Db.T but got inconsistent type Int"])),
-      row("read and write with a manifest member",db ++ "module Read : { type T = Db.T; let get : T -> Int } = Db in module Write : { type T = Db.T; let put : Int -> T } = Db in Read.get(Write.put(4))", Gives({ty:"Int",value:"4"})),
-  ]),
+  (
+    "sharing a type between views",
+    [
+      row(
+        "views hiding the same member independently",
+        db
+        ++ "module Read : { type T; let get : T -> Int } = Db in module Write : { type T; let put : Int -> T } = Db in Read.get(Write.put(3))",
+        Errors([
+          "Write.put(3): These signatures hide T separately; write type T = Db.T or make the type a parameter of the signature",
+        ]),
+      ),
+      row(
+        "sets made with different orders after the maker leaves",
+        "type Order = { let before : (Int,Int) -> Bool } in type Set = { type T; let empty : T; let add : (Int,T) -> T } in let (up, down) = (let make = fun (o : Order) -> ({type T = [Int]; let empty = []; let add(x,s) = if o.before(x,0) then x :: s else s} : Set) in (make({let before(x,y) = x < y}), make({let before(x,y) = y < x}))) in up.add(1,down.empty)",
+        Errors([
+          "down.empty: Expecting type up.T but got inconsistent type down.T",
+        ]),
+      ),
+      row(
+        "read what the other view wrote",
+        views ++ "Read.get(Write.put(3))",
+        Gives({
+          ty: "Int",
+          value: "3",
+        }),
+      ),
+      row(
+        "the parameter is still hidden",
+        views ++ "Read.get(3)",
+        Errors(["3: Expecting type Db.T but got inconsistent type Int"]),
+      ),
+      row(
+        "read and write with a manifest member",
+        db
+        ++ "module Read : { type T = Db.T; let get : T -> Int } = Db in module Write : { type T = Db.T; let put : Int -> T } = Db in Read.get(Write.put(4))",
+        Gives({
+          ty: "Int",
+          value: "4",
+        }),
+      ),
+    ],
+  ),
   (
     "to tell two answers apart",
     [
@@ -654,11 +694,18 @@ let cases =
       )
     )
   )
-  @ [steps_where_hidden,
-     Alcotest.test_case("an escaping value still runs", `Quick, () => {
-       let program = counter ++ "let (s, r) = (" ++ local ++ "(M.start, M.read)) in r(s)";
-       Alcotest.(check(string))(program, "0", value_of(read(program)));
-     })];
+  @ [
+    steps_where_hidden,
+    Alcotest.test_case(
+      "an escaping value still runs",
+      `Quick,
+      () => {
+        let program =
+          counter ++ "let (s, r) = (" ++ local ++ "(M.start, M.read)) in r(s)";
+        Alcotest.(check(string))(program, "0", value_of(read(program)));
+      },
+    ),
+  ];
 let tests = ("Statics.HiddenTypesDesign", cases);
 
 /* Use the module design generator's bindings, second names and ways of
@@ -674,67 +721,131 @@ let draw = {
   (names, seed, count, boxed);
 };
 
-let program = (~shown=false,~alias=true,~other=false,~misuse=false,
-    ((names:second_names),seed,count,boxed)) => {
-  let (second,_) = names.binders;
+let program =
+    (
+      ~shown=false,
+      ~alias=true,
+      ~other=false,
+      ~misuse=false,
+      (names: second_names, seed, count, boxed),
+    ) => {
+  let (second, _) = names.binders;
   let base = other ? "Bool" : "Int";
   let typ = boxed ? "[" ++ base ++ "]" : base;
   let initial = other ? "true" : Int.to_string(seed);
   let initial = boxed ? "[" ++ initial ++ "]" : initial;
-  let signature = "{ type T" ++ (shown ? " = " ++ typ : "") ++ "; let x : T; let next : T -> T; let read : T -> Int }";
-  let body = "{ type T = " ++ typ ++ "; let x = " ++ initial
+  let signature =
+    "{ type T"
+    ++ (shown ? " = " ++ typ : "")
+    ++ "; let x : T; let next : T -> T; let read : T -> Int }";
+  let body =
+    "{ type T = "
+    ++ typ
+    ++ "; let x = "
+    ++ initial
     ++ "; let next(t) = t; let read(t) = "
-    ++ (boxed ? "case t | [] => 0 | _ :: _ => 1 end" : other ? "if t then 1 else 0" : "t") ++ " }";
-  names.bind(signature,body,name=>with_alias(~nested=names.nested,second,name,b=>{
-    let path = alias ? b : name;
-    let rec apply = (i,x) => i == 0 ? x : name ++ ".next(" ++ apply(i - 1,x) ++ ")";
-    let value = path ++ ".x";
-    misuse ? value ++ " + 1" : {
-      /* The last place in used_at takes a fresh module parameter. Its
-         private type is different. Use the original module directly here. */
-      let typed = names.place == 4 ? value :
-        List.nth_exn(used_at(~signature,~ty="T",~x="x"),names.place,~at=name,~value=path);
-      name ++ ".read(" ++ apply(count,typed) ++ ")";
-    };
-  }));
+    ++ (
+      boxed
+        ? "case t | [] => 0 | _ :: _ => 1 end"
+        : other ? "if t then 1 else 0" : "t"
+    )
+    ++ " }";
+  names.bind(signature, body, name =>
+    with_alias(
+      ~nested=names.nested,
+      second,
+      name,
+      b => {
+        let path = alias ? b : name;
+        let rec apply = (i, x) =>
+          i == 0 ? x : name ++ ".next(" ++ apply(i - 1, x) ++ ")";
+        let value = path ++ ".x";
+        misuse
+          ? value ++ " + 1"
+          /* The last place in used_at takes a fresh module parameter. Its
+             private type is different. Use the original module directly here. */
+          : {
+            let typed =
+              names.place == 4
+                ? value
+                : List.nth_exn(
+                    used_at(~signature, ~ty="T", ~x="x"),
+                    names.place,
+                    ~at=name,
+                    ~value=path,
+                  );
+            name ++ ".read(" ++ apply(count, typed) ++ ")";
+          };
+      },
+    )
+  );
 };
 
 let laws = {
-  let law = (name,holds) => QuickAndSlow.law(~quick=2,~count=100,name,
-      QCheck.make(draw,~print=d=>program(d)), holds);
-  let accepted = source => switch(given(source)){
-    | Gives({ty,value}) => (ty,value)
-    | Errors(errors) => QCheck.Test.fail_report(source ++ "\n" ++ String.concat(~sep="\n",errors))
-  };
-  law("Changing a private representation preserves outside errors",d=>{
-    let errors = other => switch(given(program(~other,~misuse=true,d))){
-      | Errors(es)=>es
-      | Gives(_)=>[]
+  let law = (name, holds) =>
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      name,
+      QCheck.make(draw, ~print=d => program(d)),
+      holds,
+    );
+  let accepted = source =>
+    switch (given(source)) {
+    | Gives({ ty, value }) => (ty, value)
+    | Errors(errors) =>
+      QCheck.Test.fail_report(
+        source ++ "\n" ++ String.concat(~sep="\n", errors),
+      )
     };
-    let a=errors(false);
-    let b=errors(true);
-    !List.is_empty(a) && List.equal(String.equal,a,b)
-    || QCheck.Test.fail_report(String.concat(~sep="\n",["Int",...a] @ ["Bool",...b]));
+  law("Changing a private representation preserves outside errors", d => {
+    let errors = other =>
+      switch (given(program(~other, ~misuse=true, d))) {
+      | Errors(es) => es
+      | Gives(_) => []
+      };
+    let a = errors(false);
+    let b = errors(true);
+    !List.is_empty(a)
+    && List.equal(String.equal, a, b)
+    || QCheck.Test.fail_report(
+         String.concat(~sep="\n", ["Int", ...a] @ ["Bool", ...b]),
+       );
   })
-  @ law("Every use of a module without holes has a known type",d=>{
-    let source=program(d);
-    let m=Test_Statics_Prelude.statics(read(source));
-    let errors=Haz3lcore.ErrorPrint.all(m);
-    if(!List.is_empty(errors)){QCheck.Test.fail_report(String.concat(~sep="\n",errors));};
-    Id.Map.for_all(m,~f=fun
-      | Info.InfoExp({user_term:{term:Var(_) | Constructor(_) | Dot(_),_},syn_ty,elab_syn_ty,_}) => !Typ.has_unknown(syn_ty) && !Typ.has_unknown(elab_syn_ty)
-      | _=>true);
-  })
-  @ law("Showing a hidden definition preserves the result",d=>{
-    let (_,hidden)=accepted(program(d));
-    let (_,shown)=accepted(program(~shown=true,d));
-    String.equal(hidden,shown) || QCheck.Test.fail_report(hidden ++ " / " ++ shown);
-  })
-  @ law("Replacing a module alias preserves the type and value",d=>{
-    let (t,v)=accepted(program(d));
-    let (t2,v2)=accepted(program(~alias=false,d));
-    String.equal(t,t2) && String.equal(v,v2) || QCheck.Test.fail_report(String.concat(~sep=" / ",[t,v,t2,v2]));
-  });
+  @ law("Every use of a module without holes has a known type", d => {
+      let source = program(d);
+      let m = Test_Statics_Prelude.statics(read(source));
+      let errors = Haz3lcore.ErrorPrint.all(m);
+      if (!List.is_empty(errors)) {
+        QCheck.Test.fail_report(String.concat(~sep="\n", errors));
+      };
+      Id.Map.for_all(
+        m,
+        ~f=
+          fun
+          | Info.InfoExp({
+              user_term: { term: Var(_) | Constructor(_) | Dot(_), _ },
+              syn_ty,
+              elab_syn_ty,
+              _,
+            }) =>
+            !Typ.has_unknown(syn_ty) && !Typ.has_unknown(elab_syn_ty)
+          | _ => true,
+      );
+    })
+  @ law("Showing a hidden definition preserves the result", d => {
+      let (_, hidden) = accepted(program(d));
+      let (_, shown) = accepted(program(~shown=true, d));
+      String.equal(hidden, shown)
+      || QCheck.Test.fail_report(hidden ++ " / " ++ shown);
+    })
+  @ law("Replacing a module alias preserves the type and value", d => {
+      let (t, v) = accepted(program(d));
+      let (t2, v2) = accepted(program(~alias=false, d));
+      String.equal(t, t2)
+      && String.equal(v, v2)
+      || QCheck.Test.fail_report(String.concat(~sep=" / ", [t, v, t2, v2]));
+    });
 };
 
 /* A declaration promises its arity even when no later item uses the
@@ -742,26 +853,54 @@ let laws = {
    becomes available. Vary the ordering as for other module programs. */
 let shape_laws = {
   open QCheck.Gen;
-  let law = (name,draw,holds)=> QuickAndSlow.law(~quick=6,~count=100,name,QCheck.make(draw,~print=Fn.id),holds);
-  let head = n => List.nth_exn(["T","T(a)","T(a, b)"],n);
+  let law = (name, draw, holds) =>
+    QuickAndSlow.law(
+      ~quick=6,
+      ~count=100,
+      name,
+      QCheck.make(draw, ~print=Fn.id),
+      holds,
+    );
+  let head = n => List.nth_exn(["T", "T(a)", "T(a, b)"], n);
   let arity = {
-    let+ arity=int_range(0,2)
-    and+ delta=int_range(1,2)
-    and+ bound=bool;
-    let body="{ type " ++ head((arity+delta) mod 3) ++ " = Int }";
+    let+ arity = int_range(0, 2)
+    and+ delta = int_range(1, 2)
+    and+ bound = bool;
+    let body = "{ type " ++ head((arity + delta) mod 3) ++ " = Int }";
     (bound ? "module N = " ++ body ++ " in " : "")
-    ++ "module M : { type " ++ head(arity) ++ " } = " ++ (bound ? "N" : body) ++ " in 0";
+    ++ "module M : { type "
+    ++ head(arity)
+    ++ " } = "
+    ++ (bound ? "N" : body)
+    ++ " in 0";
   };
   let wrong_value = {
     let+ order = gen_order
-    and+ t=bool;
-    let items = ["type T = " ++ (t ? "Int" : "Bool"),"let x = " ++ (t ? "true" : "1")];
-    let items=List.hd_exn(order) mod 2 == 0 ? items : List.rev(items);
-    "module M : { type T; let x : T } = { " ++ String.concat(~sep="; ",items) ++ " } in 0";
+    and+ t = bool;
+    let items = [
+      "type T = " ++ (t ? "Int" : "Bool"),
+      "let x = " ++ (t ? "true" : "1"),
+    ];
+    let items = List.hd_exn(order) mod 2 == 0 ? items : List.rev(items);
+    "module M : { type T; let x : T } = { "
+    ++ String.concat(~sep="; ", items)
+    ++ " } in 0";
   };
-  let rejected = program => List.length(Haz3lcore.ErrorPrint.all(Test_Statics_Prelude.statics(read(program)))) == 1;
-  law("A hidden type requires the declared number of parameters",arity,rejected)
-  @ law("A hidden member is checked in either declaration order",wrong_value,rejected);
+  let rejected = program =>
+    List.length(
+      Haz3lcore.ErrorPrint.all(Test_Statics_Prelude.statics(read(program))),
+    )
+    == 1;
+  law(
+    "A hidden type requires the declared number of parameters",
+    arity,
+    rejected,
+  )
+  @ law(
+      "A hidden member is checked in either declaration order",
+      wrong_value,
+      rejected,
+    );
 };
 
-let law_tests = ("Statics.HiddenTypeLaws",laws @ shape_laws);
+let law_tests = ("Statics.HiddenTypeLaws", laws @ shape_laws);

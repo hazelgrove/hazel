@@ -117,11 +117,13 @@ and judge_form = (scope, ctx, ty) => {
   | Unknown(_)
   /* Only its signature says what it refers to. */
   | TypeMember(_) => as_written(Unknown)
-  | Path(Instantiate(p,t)) => proper(() => Path(Instantiate(proper_part(p),proper_part(t))))
-  | Path(Narrow(p,t)) => proper(() => Path(Narrow(proper_part(p),proper_part(t))))
+  | Path(Instantiate(p, t)) =>
+    proper(() => Path(Instantiate(proper_part(p), proper_part(t))))
+  | Path(Narrow(p, t)) =>
+    proper(() => Path(Narrow(proper_part(p), proper_part(t))))
   | Path(Literal(_)) => as_written(Type)
-  | TypParamAp(f,a) when Typ.is_value_call(ctx,ty) =>
-    proper(() => TypParamAp(proper_part(f),proper_part(a)))
+  | TypParamAp(f, a) when Typ.is_value_call(ctx, ty) =>
+    proper(() => TypParamAp(proper_part(f), proper_part(a)))
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_)
@@ -183,7 +185,13 @@ and judge_form = (scope, ctx, ty) => {
               rewrap(projection()),
             );
           switch (resolved.term) {
-          | ProdProjection(_) => Option.value_map(Typ.hidden_path(ctx,resolved),~default=TypKind.Type,~f=((_,_,params))=>Sig.hidden_kind(params))
+          | ProdProjection(_) =>
+            Option.value_map(
+              Typ.hidden_path(ctx, resolved),
+              ~default=TypKind.Type,
+              ~f=((_, _, params)) =>
+              Sig.hidden_kind(params)
+            )
           /* It has been reduced to the entry it takes. */
           | _ => kind_of_judged(scope, ctx, resolved)
           };

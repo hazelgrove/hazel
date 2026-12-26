@@ -110,7 +110,9 @@ let forms = (): list((string, Typ.t)) => [
     "signature",
     signature([
       sig_item(SigType(tvar("T"), Some(int_()))),
-      sig_item(SigType(tp(Param(tvar("P"), [tvar("q")])), Some(var("q")))),
+      sig_item(
+        SigType(tp(Param(tvar("P"), [tvar("q")])), Some(var("q"))),
+      ),
       sig_item(SigLet(IdTagged.fresh(Var("v"): Pat.term))),
       sig_item(Invalid("?")),
       sig_item(EmptyHole),
@@ -478,7 +480,9 @@ let law_tests = [
           t(
             Sig(
               Closed(
-                ClosedSig.of_items([sig_item(SigType(tvar("S"), Some(ty)))]),
+                ClosedSig.of_items([
+                  sig_item(SigType(tvar("S"), Some(ty))),
+                ]),
               ),
             ),
           ),
@@ -1413,7 +1417,9 @@ let coverage_tests =
             t(
               Sig(
                 Open([
-                  sig_item(SigType(p, Some(arrow(t(Var(renamed)), var("a"))))),
+                  sig_item(
+                    SigType(p, Some(arrow(t(Var(renamed)), var("a")))),
+                  ),
                   sig_item(SigLet(IdTagged.fresh(Var("v"): Pat.term))),
                   sig_item(EmptyHole),
                 ]),

@@ -1042,11 +1042,12 @@ let equality_with =
       Int.equal(m1.up, m2.up)
       && Grammar.equal_member_root(m1.root, m2.root)
       && List.equal(String.equal, m1.path, m2.path)
-    | (Path(Literal(a)), Path(Literal(b))) => Atom.equal(a,b)
-    | (Path(Instantiate(p,a)),Path(Instantiate(q,b)))
-    | (Path(Narrow(p,a)),Path(Narrow(q,b))) => typ'(p,q) && typ'(a,b)
+    | (Path(Literal(a)), Path(Literal(b))) => Atom.equal(a, b)
+    | (Path(Instantiate(p, a)), Path(Instantiate(q, b)))
+    | (Path(Narrow(p, a)), Path(Narrow(q, b))) =>
+      typ'(p, q) && typ'(a, b)
     | (Path(_), _)
-  | (TypeMember(_), _) => false
+    | (TypeMember(_), _) => false
 
     // Holes: equal if provenance is ignored
     | (Unknown(_), Unknown(_)) when ignore_unknown_provenance => true
@@ -1187,7 +1188,8 @@ let equality_with =
       |> Option.is_some
       |> binds_nothing
     | (SigLet(_), _) => None
-    | (SigType(tp1,None), SigType(tp2,None)) => tpat(~type_alpha=false,tp1,tp2)
+    | (SigType(tp1, None), SigType(tp2, None)) =>
+      tpat(~type_alpha=false, tp1, tp2)
     | (SigType(tp1, Some(t1)), SigType(tp2, Some(t2))) =>
       type_def(
         ~type_alpha=false,

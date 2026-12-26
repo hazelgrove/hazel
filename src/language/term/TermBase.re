@@ -1074,8 +1074,10 @@ and Typ: {
         | Var(_) => term
         | List(t) => List(typ_map_term(t))
         | TypAbs(tp, t) => TypAbs(tpat_map_term(tp), typ_map_term(t))
-        | Path(Instantiate(l,r)) => Path(Instantiate(typ_map_term(l), typ_map_term(r)))
-        | Path(Narrow(l,r)) => Path(Narrow(typ_map_term(l), typ_map_term(r)))
+        | Path(Instantiate(l, r)) =>
+          Path(Instantiate(typ_map_term(l), typ_map_term(r)))
+        | Path(Narrow(l, r)) =>
+          Path(Narrow(typ_map_term(l), typ_map_term(r)))
         | TypParamAp(t1, t2) =>
           TypParamAp(typ_map_term(t1), typ_map_term(t2))
         | TypTuple(ts) => TypTuple(List.map(~f=typ_map_term, ts))
@@ -1742,7 +1744,8 @@ and Sig: {
         | Invalid(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | SigLet(p) => SigLet(pat_map_term(p))
-        | SigType(tp, t) => SigType(tpat_map_term(tp), Option.map(t, ~f=typ_map_term))
+        | SigType(tp, t) =>
+          SigType(tpat_map_term(tp), Option.map(t, ~f=typ_map_term))
         | SigModule(mp) => SigModule(mpat_map_term(mp))
         },
     };
