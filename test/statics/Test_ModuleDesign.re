@@ -417,6 +417,20 @@ let paths =
       Runs("true"),
     ),
     (
+      "a type function that is not applied",
+      "type M(a) = { type T = a } in (1 : M.T)",
+      Errors([
+        "M: Expected a type, but found a type function of kind Type -> Type; apply it to type arguments, e.g. T(Int)",
+      ]),
+    ),
+    (
+      "a type function of tuples that is not applied",
+      "type M(a) = (b=a) in (1 : M.b)",
+      Errors([
+        "M: Expected a type, but found a type function of kind Type -> Type; apply it to type arguments, e.g. T(Int)",
+      ]),
+    ),
+    (
       "a type for a value",
       a ++ "A.T",
       Errors([

@@ -5950,23 +5950,24 @@ and resolved_utyp_to_info_map_once =
     let err = (m: Mark.t): (list(Mark.t), option(Message.ok_typ)) => {
       ([m], None);
     };
-    /* Where entries are taken from this type, it is asked what it is, however
-       it is written: `(b=p).b` is the parameter `p`, which has none. An unknown
-       type may have them, or has its error where it is written. */
-    let has_entries = (message: Typ.t => Message.ok_typ) => {
-      let found = shape(m, ty);
-      switch (Typ.tuple_type(found)) {
-      | Entries(_)
-      | MayBeTuple => ok(message(found))
-      | NoTuple => err(TypWantProduct(found))
-      };
-    };
     /* [o], unless the type has a kind that is not expected here. */
     let ok_of_kind = o =>
       switch (kind_marks_for_expected_type(~expects, typ_kind)) {
       | [] => ok(o)
       | [mark, ..._] => err(mark)
       };
+    /* Where entries are taken from this type, it is asked what it is, however
+       it is written: `(b=p).b` is the parameter `p`, which has none. An unknown
+       type may have them, or has its error where it is written; but one is also
+       unknown as it has no value yet: `P` in `P.b` after `type P(a) = (b=a)`. */
+    let has_entries = (message: Typ.t => Message.ok_typ) => {
+      let found = shape(m, ty);
+      switch (Typ.tuple_type(found)) {
+      | Entries(_)
+      | MayBeTuple => ok_of_kind(message(found))
+      | NoTuple => err(TypWantProduct(found))
+      };
+    };
     switch (expects, ty.term) {
     | (_, Unknown(Hole(Invalid(token)))) => err(BadToken(token))
     | (
