@@ -211,12 +211,19 @@ module Update = {
     /* An edit's refresh was deferred, and is not coming: undo restored this
      * state after the refresh had run (a pin made while it was waiting). */
     let refresh_missed =
-      Haz3lcore.CachedStatics.outdated(statics)
+      CachedStatics.outdated(statics)
       && statics_mode == StaticsMode.Normal
       && !StaticsDebounce.pending();
+    /* Turning Auto Probe on for the whole program needs the new lines
+       before the first run. A pending query cannot place them. */
+    let starting_all =
+      CachedStatics.outdated(statics)
+      && autoprobe_mode == AutoProbe.All
+      && !editor.state.zipper.refractors.autoprobe_all;
     let needs_refresh =
       statics_mode == StaticsMode.Force
       || refresh_missed
+      || starting_all
       || probes_differ(editor.state.zipper, statics)
       || is_edited
       && statics_mode != StaticsMode.Defer;
@@ -224,7 +231,9 @@ module Update = {
        editor's source is unchanged. Implied-hole info must wait for refresh. */
     let statics =
       needs_refresh
-        ? do_init(editor)
+        ? (!is_edited && CachedStatics.outdated(statics)
+           ? CachedStatics.finish(statics,()=>do_init(editor))
+           : do_init(editor))
         : is_edited
             ? {
               ...statics,
@@ -261,7 +270,7 @@ module Update = {
           editor,
         )
       );
-    let was_outdated = Haz3lcore.CachedStatics.outdated(statics);
+    let was_outdated = CachedStatics.outdated(statics);
     let uncalculated = editor;
     let editor = calculate_editor(statics, uncalculated);
 
@@ -276,7 +285,7 @@ module Update = {
      * have caught up: place them anew, or the run that starts now would lack
      * the edit's lines and another would follow. */
     let (editor, statics) =
-      if (was_outdated && !Haz3lcore.CachedStatics.outdated(statics)) {
+      if (was_outdated && !CachedStatics.outdated(statics)) {
         let editor = calculate_editor(statics, uncalculated);
         (editor, refresh_if_differ(editor, statics));
       } else {

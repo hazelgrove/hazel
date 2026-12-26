@@ -86,7 +86,10 @@ let delayed = (~root, previous, z) => {
       && hidden(Q.binding(source,id)) && hidden(Q.problems(source)) && hidden(Q.projection(source,id)));
   };
   blank(late);
-  if (CachedStatics.outdated(waiting.statics)) {blank(waiting.statics);};
+  if (CachedStatics.outdated(waiting.statics)) {
+    blank(waiting.statics);
+    ignore(current(waiting.statics.requested,Q.problems(Q.of_cache(arrived.statics))));
+  };
   if (!Poly.equal(shown(arrived),shown(now))) {
     QCheck.Test.fail_reportf("display differs at %s in %S",Sort.show(root),Printer.of_segment(now.editor.syntax.segment));
   };
@@ -132,8 +135,11 @@ let tests = (
     through_edits((~root)=>z=>agreement(~root,z)))
   @ QuickAndSlow.law(~quick=1,~count=100,"only current answers reach the page after an edit",cases,
     through_edits((~root)=>{
-      let before = ref(CachedStatics.empty);
-      z=>before:=delayed(~root,before^,z);
+      let before = ref(None);
+      z=>before:=Some(switch(before^) {
+      | None => CachedStatics.init(~settings,~root,~stitch=Fn.id,~is_dynamic_term=false,z)
+      | Some(previous) => delayed(~root,previous,z)
+      });
     }))
   @ [Alcotest.test_case("Tab rechecks the offered suffix",`Quick,tab)],
 );

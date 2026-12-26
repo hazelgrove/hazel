@@ -442,6 +442,11 @@ let editor_effects =
       z: Zipper.t,
     )
     : Zipper.t =>
+  /* Absence of an answer does not mean the definitions or the lines
+     have gone away. Keep the request, and place probes on refresh. */
+  if (PageStatics.pending(info_map)) {
+    request_edited_line(~syntax, ~info_map, z);
+  } else {
   z
   /* no change by the user: a focus and a request go along, and a pin stays */
   |> ProbePerform.move_probes_to_values(~info_map)
@@ -453,3 +458,4 @@ let editor_effects =
   |> update_auto_lines(~autoprobe_mode, ~syntax, ~info_map, ~dynamics)
   |> settle(~run, ~autoprobe_mode, ~dynamics, ~syntax, ~info_map)
   |> ProbePerform.maybe_reset_cursor(~autoprobe_mode);
+  };
