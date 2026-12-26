@@ -2,7 +2,7 @@ let experiment = () => {
   List.iter(["small", "chain", "large"], ~f=shape => {
     chain := String.equal(shape, "chain");
     List.iter([50, 200, 500], ~f=n => {
-      List.iter([0,1,2,3], ~f=rep => {
+      List.iter([0,1,2,3,4,5,6], ~f=rep => {
       let original = program_term(~large=String.equal(shape, "large"), n);
       let state = (term, i) => (term, i, List.nth_exn(fst(lets(term, [])), i));
       let trace = [state(original, 0), ...List.concat_map(edits(n), ~f=((_, k, v)) =>
