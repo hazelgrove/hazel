@@ -292,11 +292,7 @@ let at = (ctx, ty, groups) => {
 };
 
 let is_poly = (ctx, ty) =>
-  switch (Typ.weak_head_normalize(ctx, ty).term) {
-  | Poly(_) => true
-  /* Only a `poly` takes type arguments. */
-  | _ => false
-  };
+  ConstructorStaticsHelpers.is_poly(Typ.weak_head_normalize(ctx, ty));
 
 let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
   if (!is_poly(ctx, syn) || is_poly(ctx, ana)) {
