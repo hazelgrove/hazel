@@ -753,7 +753,8 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
 /* `ana` refined by every type written on the binder `p`, at any depth: one on the
    whole of it, and those on its parts, inside that one. Each says what it can
    of the names under it, so one that says less takes nothing away. Where one
-   conflicts with what is around it, it wins there, and is marked for it.
+   conflicts with what is written around it, it wins there, marked or not: a
+   `?` between the two hides the conflict from statics, not from evaluation.
    Nothing else marked on the binder -- a label that is unexpected, repeated or
    malformed, or a tuple's size -- changes ana.
 
@@ -770,8 +771,9 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
    `p` is the binder's elaboration, whose entries are in the order `ana` has
    them in, and `m` has its infos. */
 let rec refined_by_binder =
-        (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
-  let go = refined_by_binder(ctx, m);
+        (~inside_written: bool, ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t)
+        : Typ.t => {
+  let go = refined_by_binder(~inside_written, ctx, m);
   let unknown = Unknown(Internal) |> Typ.temp;
   let info = p => Map.lookup_pat(Pat.rep_id(p), m);
   /* Whether an entry's label is marked as one the tuple should not have:
@@ -900,14 +902,16 @@ let rec refined_by_binder =
     let ana =
       switch (info(p)) {
       /* Where the written type fits what its place expects, it is not what
-         conflicts with ana. */
+         conflicts with ana. Inside another written type it can be: its place
+         is only the type next to it, which may be a `?` that hides the
+         conflict with one further out. */
       | Some({ ana: place, syn_ty: written, _ }) =>
-        Typ.is_consistent(ctx, place, written)
+        !inside_written && Typ.is_consistent(ctx, place, written)
           ? fixed_typ(ctx, ana, written)
           : refined_where_consistent(ctx, ana, written)
       | None => ana
       };
-    go(ana, inner);
+    refined_by_binder(~inside_written=true, ctx, m, ana, inner);
   | (Tuple(ps), Unknown(_)) =>
     let open_entry = Grammar.Unlabeled(unknown);
     let is_repeated = has_repeated_label(ps);
@@ -991,6 +995,8 @@ let rec refined_by_binder =
     }
   };
 };
+
+let refined_by_binder = refined_by_binder(~inside_written=false);
 
 /* The type that the binder of a recursive `let` gives the names in it, where the
    definition is of type `ty`: all that is written on it, or on one of the

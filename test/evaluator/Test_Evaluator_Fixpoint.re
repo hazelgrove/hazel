@@ -65,6 +65,16 @@ let stops_at_the_cast = {
       recursive("around one that says less", "(f : ?) : Int -> Int", f),
       recursive("in two halves", "((f : Int -> ?) : ?) : ? -> Int", f),
       recursive(
+        "inside a `?`, in conflict with one around that",
+        "((f : Int -> Int) : ?) : Int -> String",
+        f,
+      ),
+      recursive(
+        "inside a `?`, in conflict with one part of a tuple's",
+        "(((f : Int -> Int) : ?), g) : (Int -> String, ?)",
+        two,
+      ),
+      recursive(
         "inside a labeled tuple's type",
         "(a=(f : Int -> Int), b=g) : (a=?, b=?)",
         "(a=" ++ f ++ ", b=fun x -> x)",
@@ -72,6 +82,12 @@ let stops_at_the_cast = {
       (
         "of a fix",
         "let f = fix ((f : Int -> Int) : ?) -> " ++ f ++ " in f(1)",
+      ),
+      (
+        "of a fix, in conflict with one around a `?`",
+        "let f = fix (((f : Int -> Int) : ?) : Int -> String) -> "
+        ++ f
+        ++ " in f(1)",
       ),
       (
         "of a fix of two names",
