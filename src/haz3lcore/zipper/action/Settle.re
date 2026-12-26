@@ -64,23 +64,14 @@ let around_caret =
   |> keep_inside;
 };
 
-/* As around_caret, where the tokens on both sides of the caret may be one now,
- * also once a hole between them is gone. */
-let merging = (~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root): Zipper.t => {
-  let merge = (~was, ~settled, z: Zipper.t): option(Zipper.t) =>
-    Insert.will_merge(z)
-    |> Option.map(~f=_ =>
-         z
-         |> Insert.merge_or_noop(~root)
-         |> around_caret(~was, ~settled, ~d=Left, ~root)
-       );
-  switch (merge(~was, ~settled, z)) {
-  | Some(z) => z
-  | None =>
-    let z = around_caret(~was, ~settled, ~d, z, ~root);
-    merge(~was=program(z), ~settled=[], z) |> Option.value(~default=z);
+/* Merge adjacent tokens, if possible, before settling the edit. */
+let merging = (~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root): Zipper.t =>
+  switch (Insert.will_merge(z)) {
+  | Some(_) =>
+    z |> Insert.merge_or_noop(~root)
+      |> around_caret(~was, ~settled, ~d=Left, ~root)
+  | None => around_caret(~was, ~settled, ~d, z, ~root)
   };
-};
 
 /* Settle with nothing selected, and select again what is left of what was. */
 let around_selection =

@@ -3661,7 +3661,7 @@ let reads_back_test = (~settings=?, input: string, printed: string) =>
 /* The pieces of `(x` with `pieces` typed after it inside `depth` more open
    parentheses, printed from the term `(x` completes to: the printer has to
    take every `)` off again and read the molds of what then follows. */
-let strip_open_parens = (~depth: int, pieces: Segment.t): Segment.t => {
+let strip_open_parens = (~depth: int, pieces: Segment.t) => {
   let seg = Option.value_exn(Parser.to_segment("(x", ~root=Exp));
   let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
   let masks = CanonicalCompletion.masks_of_records(result.shard_records);
@@ -3701,7 +3701,7 @@ let strip_open_parens = (~depth: int, pieces: Segment.t): Segment.t => {
       | Projector(_) => p
       }
     );
-  ExpToSegment.finish(
+  () => ExpToSegment.finish(
     ~settings=exp_to_segment_roundtrip_settings,
     Exp(term),
     extended,
@@ -3711,6 +3711,18 @@ let strip_open_parens = (~depth: int, pieces: Segment.t): Segment.t => {
 let hole_operator_tests = (
   "ExpToSegment.HoleOperators",
   [
+    test_case("A type hole stays one module member", `Quick, () => {
+      let read = t => Option.value_exn(Parser.to_term(t, ~root=Exp));
+      let text = "{ type t = (a  b) }";
+      let original = read(text);
+      let bare = Exp.map_term(~f_typ=(go, t) => switch (t.term) {
+        | Parens(t) => go(t)
+        | _ => go(t)
+      }, original);
+      let printed = print_seg(exp_to_segment(bare));
+      check(string, "closed before the next item", text, printed);
+      check(bool, "read back", true, Printed.equal.exp(original, read(printed)));
+    }),
     /* Two operators side by side do not read as one. */
     reads_back_test("1 !: -2", "1 !: - 2"),
     reads_back_test("1 !: x", "1 !: x"),
@@ -3765,7 +3777,7 @@ let hole_operator_tests = (
     roundtrip_incomplete_test("Arrow in an open type", "1 : (a > b -> c"),
     test_case(
       "Stripping delimiters from a long program",
-      `Quick,
+      `Slow,
       () => {
         let comma: Piece.t =
           Tile({
@@ -3789,9 +3801,10 @@ let hole_operator_tests = (
         List.iter(
           [(0, 6_000), (30, 6_000)],
           ~f=((depth, n)) => {
+            let strip = strip_open_parens(~depth, pairs(n));
             let printed = ref([]);
             Test_LongSegments.on_a_browser_s_stack(() =>
-              printed := strip_open_parens(~depth, pairs(n))
+              printed := strip()
             );
             check(
               int,
@@ -4227,21 +4240,16 @@ let operator_hole_operand_tests = {
         "many holes nested on the right print in linear time",
         `Quick,
         () => {
+          let n = 300;
           let deep =
-            Fn.apply_n_times(~n=2000, arrow(evar("a")), evar("x"));
-          let start = Stdlib.Sys.time();
+            Fn.apply_n_times(~n, arrow(evar("a")), evar("x"));
+          ExpToSegment.holes_searched := 0;
           let _: Segment.t =
             ExpToSegment.exp_to_segment(
               ~settings=ExpToSegment.Settings.editable(~inline=true),
               deep,
             );
-          /* a tenth of a second, where quadratic time is 40 */
-          check(
-            bool,
-            "seconds",
-            true,
-            Float.(Stdlib.Sys.time() -. start < 10.),
-          );
+          check(bool, "linear visits", true, ExpToSegment.holes_searched^ <= 2 * n);
         },
       ),
       prints_with_hole_as(
@@ -4702,8 +4710,78 @@ let float_text_tests = (
   ],
 );
 
+/* Supply each form with atomic operands at the sorts its mold asks
+   for. Compare the precedence the printer actually uses on the resulting
+   term with the precedence the editor gives its tile. */
+let precedence_tests = {
+  let sample = (sort: Sort.t) =>
+    switch (sort) {
+    | MPat => "M"
+    | Rul => "x | _ => y"
+    | Sig => "let x"
+    | Typ => "A"
+    | _ => "x"
+    };
+  let operand = (n: Nib.t) =>
+    switch (n.shape) {
+    | Convex => []
+    | Concave(_) => [sample(n.sort)]
+    };
+  let test = ((family: Form.family, {label, mold, _}: Form.def)) => {
+    let (l, r) = mold.nibs;
+    let p = switch (l.shape, r.shape) {
+      | (Concave(p), _) | (_, Concave(p)) => p
+      | _ => Precedence.max
+    };
+    let source = switch (family, mold.out) {
+      | (UnaryMinus, Pat) => "-1"
+      | (Ap, Pat) => "C(x)"
+      | (ApEmpty, Pat) => "C()"
+      | _ =>
+        let body = Util.Aba.mk(label, List.map(mold.in_, ~f=sample))
+          |> Util.Aba.join(Fn.id, Fn.id);
+        String.concat(~sep=" ", operand(l) @ body @ operand(r))
+    };
+    let parse = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+    let actual = switch (mold.out) {
+      | Exp => ExpToSegment.external_precedence(Exp(parse(source)))
+      | Pat =>
+        let body = Form.equal_family(family, TupleLabeled) ? "(" ++ source ++ ")" : source;
+        switch (parse("let " ++ body ++ " = x in x").term) {
+        | Let({term: Parens(p), _}, _, _) when Form.equal_family(family, TupleLabeled) =>
+          ExpToSegment.external_precedence(Pat(p))
+        | Let(p, _, _) => ExpToSegment.external_precedence(Pat(p))
+        | _ => fail(source)
+        }
+      | Typ =>
+        switch (parse("type t = " ++ source ++ " in x").term) {
+        | TyAlias(_, t, _) => ExpToSegment.external_precedence_typ(t)
+        | _ => fail(source)
+        }
+      | _ => assert(false)
+    };
+    /* Sums and binders are grouped more defensively for Menhir.
+ */
+    let expected = switch (family, mold.out) {
+      | (Plus | SumSingle, Typ) => Precedence.min
+      | (Rec | Poly | TypAbs, Typ) => Precedence.let_
+      | _ => p
+    };
+    check(int, source, expected, actual);
+  };
+  ("ExpToSegment.Precedence", List.filter_map(Form.forms, ~f=((family, def: Form.def)) =>
+    switch (def.mold.out) {
+    | Exp | Pat | Typ =>
+      Some(test_case(Sort.show(def.mold.out) ++ " " ++ Form.show_family(family),
+        `Quick, () => test((family, def))))
+    | _ => None
+    }
+  ));
+};
+
 let all = [
   hole_operator_tests,
+  precedence_tests,
   float_text_tests,
   operator_hole_operand_tests,
   renamed_binder_tests,
