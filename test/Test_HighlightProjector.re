@@ -335,6 +335,43 @@ let parenthesized =
     )
   );
 
+/* The text of a fold names the sort of what it hides */
+let hidden_sort =
+  test_case("a fold names what it hides", `Quick, () =>
+    List.iter(
+      places,
+      ~f=((kind, sort, source, token)) => {
+        let expected =
+          switch (sort) {
+          | "Exp" => "a function"
+          | "Pat" => "a pattern"
+          | "Typ" => "a type"
+          | "TPat" => "a type pattern"
+          | "Mod" => "a module item"
+          | "Sig" => "a signature item"
+          | "MPat" => "a module name"
+          | "Drv" => "a derivation-mode term"
+          /* A sort that `places` has no fold on */
+          | _ => fail("no word for " ++ sort)
+          };
+        if (ProjectorKind.equal(kind, Fold)) {
+          let z = parse(source);
+          let p = Option.value_exn(tile(token, Zipper.unselect_and_zip(z)));
+          let (_, pr) = Option.value_exn(project(kind, z, p));
+          check(
+            bool,
+            source ++ ": " ++ expected,
+            true,
+            String.is_prefix(
+              Web.ProjectorDoc.explanation(~code=code_of(pr), kind),
+              ~prefix="This fold hides " ++ expected ++ ",",
+            ),
+          );
+        };
+      },
+    )
+  );
+
 /* No other sort can have a kind than `places` says */
 let everywhere =
   test_case("every kind on every term of these programs", `Slow, () =>
@@ -518,7 +555,7 @@ let random =
 let tests = (
   "HighlightProjector",
   fixed
-  @ [every_kind, parenthesized, everywhere]
+  @ [every_kind, parenthesized, hidden_sort, everywhere]
   @ List.map(toggles, ~f=every_refractor)
   @ random,
 );
