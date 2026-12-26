@@ -49,12 +49,6 @@ let get_value = (x: t('a)): 'a =>
   | NewValue(x) => x
   };
 
-let map_if_new = (f: 'a => 'a, x: t('a)): t('a) =>
-  switch (x) {
-  | OldValue(x) => OldValue(x)
-  | NewValue(x) => OldValue(f(x))
-  };
-
 let is_new = (x: t('a)): bool =>
   switch (x) {
   | OldValue(_) => false
