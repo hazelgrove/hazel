@@ -5,8 +5,8 @@
    report compares and flags timings: docs/performance.md. Ported from
    David Moon's harness in #2161, without its per-phase hooks.
 
-   One invocation is one round: each benchmark runs --reps times after one
-   untimed run, and the median of the reps is written, in milliseconds, as
+   One invocation is one round: each benchmark runs --reps times after
+   warm-up, and the median of the reps is written, in milliseconds, as
    JSON. A benchmark that raises is left out of "results" and listed with
    its exception under "skipped"; the others still run.
 
@@ -174,10 +174,14 @@ let eval_benchmark = (path: string): bench => {
   };
 };
 
-/* Runs a benchmark reps times after an untimed run; the median of each
-   measurement. */
+/* V8 is still compiling the editor pipeline on the second pass of
+   let100/cold, the first benchmark in a fresh process. Warming the code
+   leaves the program cold because every run replaces all its ids. */
 let run_bench = (~reps: int, b: bench): list((string, float)) => {
-  ignore(b.run());
+  let warmups = b.name == "let100/cold" ? 5 : 1;
+  for (_ in 1 to warmups) {
+    ignore(b.run());
+  };
   let runs = List.init(reps, _ => b.run());
   List.map(
     ((label, _)) =>

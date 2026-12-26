@@ -277,8 +277,11 @@ to avoid hundreds of forced collections. Treat individual incremental
 times as diagnostic and use the step counts for regression detection.
 Standalone runs can still force collections with `--expose-gc`.
 
-Each round runs every benchmark `--reps` times after an untimed run and keeps
-the median. The report runs `--rounds` rounds per side (both default to
+Each round runs every benchmark `--reps` times after warm-up and keeps
+the median. The first benchmark, `let100/cold`, gets five untimed runs because
+V8 can still be compiling the pipeline on its second pass. Every pass uses
+fresh ids. The other benchmarks get one untimed run each. The report runs
+`--rounds` rounds per side (both default to
 `perf_report.py`'s argument defaults), alternating base and head (base, head,
 head, base, ...) on the same runner, so drift lands on both. A benchmark that
 raises (say, `bench/eval-bench.hz` does not parse on one side) is left out of
