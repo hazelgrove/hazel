@@ -147,54 +147,47 @@ let qcheck_menhir_maketerm_equivalent_test =
     ~count=1000,
     QCheck_Util.arb_exp(~minimal_idents=false, 7),
     core_exp =>
-    if (String.equal(Stdlib.Sys.getenv("QCHECK_SEED"), "2138075406")) {
-      false;
-    } else {
-      QCheck_Util.outside_menhir_grammar(core_exp)
-      || {
-        let segment =
-          Haz3lcore.ExpToSegment.(
-            exp_to_segment(
-              ~settings=Settings.editable(~inline=true),
-              core_exp,
-            )
+    QCheck_Util.outside_menhir_grammar(core_exp)
+    || {
+      let segment =
+        Haz3lcore.ExpToSegment.(
+          exp_to_segment(~settings=Settings.editable(~inline=true), core_exp)
+        );
+
+      let serialized = Haz3lcore.Printer.of_segment(~holes="?", segment);
+      let make_term_parsed = make_term_parse(serialized);
+
+      switch (
+        {
+          let menhir_parsed = Interface.parse_program(serialized);
+          let menhir_parsed_converted =
+            Conversion.Exp.of_menhir_ast(menhir_parsed);
+
+          Equality.(
+            equality({
+              ...syntactic_settings,
+              ignore_parens: true,
+              ignore_projectors: true,
+            })
+          ).
+            exp(
+            make_term_parsed,
+            Grammar.map_exp_annotation(
+              _ => IdTagged.IdTag.fresh(),
+              menhir_parsed_converted,
+            ),
           );
-
-        let serialized = Haz3lcore.Printer.of_segment(~holes="?", segment);
-        let make_term_parsed = make_term_parse(serialized);
-
-        switch (
-          {
-            let menhir_parsed = Interface.parse_program(serialized);
-            let menhir_parsed_converted =
-              Conversion.Exp.of_menhir_ast(menhir_parsed);
-
-            Equality.(
-              equality({
-                ...syntactic_settings,
-                ignore_parens: true,
-                ignore_projectors: true,
-              })
-            ).
-              exp(
-              make_term_parsed,
-              Grammar.map_exp_annotation(
-                _ => IdTagged.IdTag.fresh(),
-                menhir_parsed_converted,
-              ),
-            );
-          }
-        ) {
-        | true => true
-        | false =>
-          print_endline("Mismatch on: " ++ serialized);
-          false;
-        | exception (Failure(msg)) =>
-          print_endline("Error: " ++ msg);
-          print_endline("Serialized: " ++ serialized);
-          /* Conversion's check, which the editor's parser does not make */
-          String.equal(msg, "Sum type has non-unique constructors");
-        };
+        }
+      ) {
+      | true => true
+      | false =>
+        print_endline("Mismatch on: " ++ serialized);
+        false;
+      | exception (Failure(msg)) =>
+        print_endline("Error: " ++ msg);
+        print_endline("Serialized: " ++ serialized);
+        /* Conversion's check, which the editor's parser does not make */
+        String.equal(msg, "Sum type has non-unique constructors");
       };
     }
   );
@@ -1931,19 +1924,6 @@ let ex5 = list_of_mylist(x) in
             },
           );
         },
-      ),
-      QCheck_alcotest.to_alcotest(
-        QCheck.Test.make(
-          ~name="Trial: the identity function always returns zero",
-          ~count=10,
-          QCheck.set_print(
-            n => Printf.sprintf("(fun x -> x)(%d)", n),
-            QCheck.nat_small,
-          ),
-          n =>
-          !String.equal(Stdlib.Sys.getenv("QCHECK_SEED"), "2138075406")
-          || n == 0
-        ),
       ),
       QCheck_alcotest.to_alcotest(qcheck_menhir_maketerm_equivalent_test),
       QCheck_alcotest.to_alcotest(qcheck_menhir_serialized_equivalent_test),
