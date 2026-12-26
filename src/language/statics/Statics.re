@@ -106,7 +106,8 @@ type let_binding = {
   /* Whether the definition was checked against what a signature around it
      expects. */
   is_checked: bool,
-  /* The type the pattern is ascribed, its open parts the definition's. */
+  /* The type the pattern is ascribed, its open parts the definition's as it is
+     written: one with an error has the type expected of it otherwise. */
   own_ty: Typ.t,
 };
 
@@ -1292,7 +1293,7 @@ and uexp_to_info_map_core =
         ctx_scope: p_scope.ctx,
         is_rec,
         is_checked: Option.is_some(ana_pat),
-        own_ty: Typ.match_synswitch(p_syn_ty, def_ty),
+        own_ty: Typ.match_synswitch(p_syn_ty, def.syn_ty),
       },
       m,
     );
