@@ -551,6 +551,13 @@ let errors = [
       "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
     ],
   ),
+  /* The type of id's argument still contains a ?. Once it settles,
+     the first branch is wrong and there is no conflict at p. */
+  (
+    id
+    ++ "let p : (a, Int) -> a -> Int = fun _ -> fun _ -> 1 in p(if true then ((true,None),1) else id(((1,None),1)))(1,None)",
+    ["Expecting type Int but got inconsistent type Bool"],
+  ),
   /* A type that is found has no parentheses that it does not need. */
   (
     id
