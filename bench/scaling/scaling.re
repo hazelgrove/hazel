@@ -168,6 +168,8 @@ let known: list(exception_) = {
         "nested proof types",
       ],
     ),
+    /* Each nested call has a type as deep as the calls inside it. */
+    hold(2., Statics, ["nested named arguments"]),
     /* The first walk of each callback collects facts from all the
        definitions within it whose inputs are open. */
     hold(2., Statics, ["callback lets", "callback functions"]),
@@ -216,6 +218,7 @@ let statics_only = [
   "nested mismatched members",
   "callback lets",
   "callback functions",
+  "nested named arguments",
 ];
 
 /* Families of which only the evaluation is measured: their text is as long at

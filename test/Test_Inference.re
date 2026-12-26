@@ -1414,9 +1414,76 @@ let misapplied = rs => {
   ++ ")";
 };
 
+/* A normal form can share an argument between its name and its
+   expansion, as in type L(a) = [a]. Filling an unknown must keep
+   this sharing at every level. */
+let shared_arguments = () => {
+  let outer = Id.mk();
+  let inner = Id.mk();
+  let hole = id => Typ.temp(Unknown(Open(id, [])));
+  let ctx = Written.ctx;
+  let name = Typ.temp(Var(TyVar.of_written("L")));
+  let rec nest = n =>
+    if (n == 0) {
+      hole(inner);
+    } else {
+      let arg = nest(n - 1);
+      IdTagged.with_called(
+        [
+          {
+            name,
+            args: [arg],
+          },
+        ],
+        Typ.temp(List(arg)),
+      );
+    };
+  let ask = (id): Solver.unknown => {
+    id,
+    ctx,
+  };
+  let given = (id, given): Solver.fact =>
+    Fits({
+      ctx,
+      expected: hole(id),
+      given,
+      source: Value,
+    });
+  let rec shared = (ty: Typ.t) =>
+    switch (ty.term, Typ.names_of(ty)) {
+    | (List(element), [{ args: [arg], _ }]) =>
+      check(
+        bool,
+        "the name and the body share their argument",
+        true,
+        phys_equal(element, arg),
+      );
+      shared(element);
+    | (Atom(Int), _) => ()
+    | _ => fail("missing argument")
+    };
+  switch (
+    Solver.solve(
+      ~settle=false,
+      [ask(outer), ask(inner)],
+      [given(outer, nest(6)), given(inner, Typ.temp(Atom(Int)))],
+    )
+  ) {
+  | [Found(ty), _] => shared(ty)
+  | _ => fail("unsolved")
+  };
+};
+
 let tests = (
   "Inference",
   List.concat([
+    [
+      test_case(
+        "filling a shared argument keeps it shared",
+        `Quick,
+        shared_arguments,
+      ),
+    ],
     List.mapi(List.chunks_of(bad_calls, ~length=4), ~f=(i, calls) =>
       test_case(
         "bad calls report the ordinary argument error " ++ Int.to_string(i),

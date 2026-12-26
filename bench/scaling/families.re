@@ -267,6 +267,15 @@ let callbacks = (~fn, n) => {
   ++ go(0);
 };
 
+/* The result type at each level holds the same inner type in
+   the body of Option and in its name. */
+let nested_named_arguments = n =>
+  "let so : a -> Option(a) = fun x -> Some(x) in "
+  ++ "let no : Int -> Option(a) = fun _ -> None in "
+  ++ repeat(n, i => "[no(" ++ lit(i) ++ "), so(")
+  ++ "1"
+  ++ repeat(n, _ => ")]");
+
 /* theorem t0 = id(1000) == 1 in theorem t1 = id(1001) == 1 in ... 7 */
 let theorem_chain = (n: int): string =>
   with_id(
@@ -637,6 +646,13 @@ let all: list(t) = [
     text: nested_recursive,
     edit_after: middle_lit,
     largest: 16,
+    probed: false,
+  },
+  {
+    name: "nested named arguments",
+    text: nested_named_arguments,
+    edit_after: middle_lit,
+    largest: 32,
     probed: false,
   },
   {
