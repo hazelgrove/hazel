@@ -297,6 +297,8 @@ let displayed = (~show, e) => {
         /* A use of a module reads as a constructor until statics. */
         | Var(name) when Token.is_ctr(name) =>
           replace(Constructor(name, None))
+        /* Any other form is promised as it stands. One that prints as another
+           fails the law until it has a rule here. */
         | _ => continue(e)
         };
       },
@@ -317,6 +319,7 @@ let module_bindings =
             ...e,
             term: Let(MPat.to_pat(mp), def, body),
           })
+        /* No other form defines a module for a body. */
         | _ => continue(e)
         },
     _,
