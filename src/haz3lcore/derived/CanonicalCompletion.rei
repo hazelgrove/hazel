@@ -75,7 +75,6 @@ let derive_insertions:
 /* cumulative counts: observability for tests */
 let items_completed: ref(int);
 let items_by_member: ref(int);
-let items_widened: ref(int);
 /* the item re-molded at [sort] and regrouted against what [follows] it, when
    that changes it */
 let remolded:

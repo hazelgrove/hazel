@@ -26,9 +26,7 @@ let complete = (~sort: Sort.t, item: Segment.t): bool =>
 
 let check_parity = (~sort=Sort.Exp, name: string, seg: Segment.t): unit => {
   let whole = CanonicalCompletion.complete_segment_deep(~sort, seg);
-  let w0 = CanonicalCompletion.items_widened^;
   let items = CanonicalCompletion.complete_items(~sort, seg);
-  let widened = CanonicalCompletion.items_widened^ - w0;
   check(
     bool,
     name ++ ": completed segments equivalent",
@@ -75,37 +73,35 @@ let check_parity = (~sort=Sort.Exp, name: string, seg: Segment.t): unit => {
     List.sort(~compare, whole_insertions)
     == List.sort(~compare, items.insertions),
   );
-  /* items needing no completion keep their pieces, except the ones a
-     widening merged into an incomplete predecessor's block, or that an
-     open tile above molded into its slot */
-  let complete_items =
-    Segment.top_items(seg)
-    |> List.filter(~f=item =>
-         complete(~sort, item)
-         && Option.is_none(
-              CanonicalCompletion.remolded(~sort, ~follows=None, item),
-            )
-       );
-  let kept =
-    complete_items
-    |> List.filter(~f=item =>
-         List.for_all(
-           ~f=p => List.mem(items.completed_seg, p, ~equal=phys_equal),
-           item,
-         )
-       )
-    |> List.length;
-  check(
-    bool,
-    Stdlib.Printf.sprintf(
-      "%s: complete items physically kept (%d of %d, %d widened)",
-      name,
-      kept,
-      List.length(complete_items),
-      widened,
-    ),
-    true,
-    kept >= List.length(complete_items) - widened,
+  /* items needing no completion keep their pieces, except the ones that the
+     part of an unfinished form above reaches, or that it molded into its slot */
+  let unreached =
+    List.concat_map(
+      CanonicalCompletion.partition_segment(seg), ~f=((part, _)) =>
+      List.take_while(part, ~f=(p: Piece.t) =>
+        switch (p) {
+        | Tile(t) => Tile.is_complete(t)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => true
+        }
+      )
+    );
+  let all_in = (pieces, item) =>
+    List.for_all(item, ~f=p => List.mem(pieces, p, ~equal=phys_equal));
+  List.iteri(Segment.top_items(seg), ~f=(k, item) =>
+    if (complete(~sort, item)
+        && all_in(unreached, item)
+        && Option.is_none(
+             CanonicalCompletion.remolded(~sort, ~follows=None, item),
+           )) {
+      check(
+        bool,
+        Stdlib.Printf.sprintf("%s: item %d physically kept", name, k),
+        true,
+        all_in(items.completed_seg, item),
+      );
+    }
   );
   let n0 = CanonicalCompletion.items_completed^;
   let again = CanonicalCompletion.complete_items(~sort, seg);
@@ -234,21 +230,15 @@ let open_slot_case = ((tag, src), keys, ()) =>
     )
   };
 
-/* ---- per member: a module literal item, or a let-chain member,
-   completes member by member ---- */
+/* ---- per member: a module literal item completes member by member ---- */
 
 let insertions_sorted = (is: list(CanonicalCompletion.insertion)) =>
   List.sort(~compare, is);
 
-/* an incomplete item that may read per member: a module literal, or at a
-   Mod level a member that is a let chain */
+/* an incomplete item that may read per member: a module literal */
 let per_member = (~sort: Sort.t, item: Segment.t): bool =>
   !complete(~sort, item)
-  && (
-    Option.is_some(ItemSpans.module_item(~root=sort, item))
-    || Sort.equal(sort, Sort.Mod)
-    && Option.is_some(ItemSpans.chain_item(item))
-  );
+  && Option.is_some(ItemSpans.module_item(~root=sort, item));
 
 /* an item read per member as it reads whole: the same segment up to grout,
    shard records and insertions; its complete parts keep their
@@ -283,7 +273,7 @@ let rec check_item = (name: string, ~sort: Sort.t, item: Segment.t): int => {
     true,
     insertions_sorted(whole_insertions) == insertions_sorted(per.insertions),
   );
-  let parts = (~sort, what, before, after) => {
+  let members = (before, after) => {
     let kept = List.concat(after);
     List.fold_left(
       ~f=(+),
@@ -291,13 +281,12 @@ let rec check_item = (name: string, ~sort: Sort.t, item: Segment.t): int => {
       List.mapi(
         ~f=
           (k, part) =>
-            if (complete(~sort, part)) {
+            if (complete(~sort=Mod, part)) {
               check(
                 bool,
                 Stdlib.Printf.sprintf(
-                  "%s: complete %s %d keeps its pieces",
+                  "%s: complete member %d keeps its pieces",
                   name,
-                  what,
                   k,
                 ),
                 true,
@@ -307,10 +296,10 @@ let rec check_item = (name: string, ~sort: Sort.t, item: Segment.t): int => {
                 ),
               );
               0;
-            } else if (per_member(~sort, part)) {
+            } else if (per_member(~sort=Mod, part)) {
               check_item(
-                Stdlib.Printf.sprintf("%s %s %d", name, what, k),
-                ~sort,
+                Stdlib.Printf.sprintf("%s member %d", name, k),
+                ~sort=Mod,
                 part,
               );
             } else {
@@ -320,28 +309,20 @@ let rec check_item = (name: string, ~sort: Sort.t, item: Segment.t): int => {
       ),
     );
   };
-  let split = (f: Segment.t => option((list(Segment.t), _, _))) =>
-    switch (f(item), f(per.completed_seg)) {
-    | (Some((before, _, _)), Some((after, _, _))) => Some((before, after))
-    | (Some(_), None) => fail(name ++ ": completion lost its parts")
-    | (None, _) => None
-    };
+  let split = ItemSpans.module_item(~root=sort, ~line=None);
   if (!by_member) {
     0;
   } else {
-    switch (split(ItemSpans.module_item(~root=sort, ~line=None))) {
-    | Some((before, after)) => 1 + parts(~sort=Mod, "member", before, after)
-    | None =>
-      switch (split(ItemSpans.chain_item(~line=None))) {
-      | Some((before, after)) =>
-        1 + parts(~sort=Exp, "chain item", before, after)
-      | None => fail(name ++ ": read per member, but has no members")
-      }
+    switch (split(item), split(per.completed_seg)) {
+    | (Some((before, _, _)), Some((after, _, _))) =>
+      1 + members(before, after)
+    | (Some(_), None) => fail(name ++ ": completion lost its members")
+    | (None, _) => fail(name ++ ": read per member, but has no members")
     };
   };
 };
 
-/* every incomplete module literal or let-chain item of a program, and the
+/* every incomplete module literal item of a program, and the
    program itself (per item and per member, as whole): how many items were
    read per member */
 let check_members = (name: string, ~sort: Sort.t, seg: Segment.t): int => {
@@ -408,9 +389,8 @@ let member_programs = [
       "module M = {\n  let x = 1;\n  let a = 1 in\n  let b = (2 + 3) in\n  a + b;\n  let z = 4\n};\nM.x",
       ["(", ")"],
     )),
-    2,
+    1,
   ),
-  /* its open paren takes the member's `;`: the chain completes whole */
   (
     "a let chain's tail",
     Sort.Mod,
@@ -595,6 +575,85 @@ let sort_keyed_case = () => {
   same("Pat reading again", pat, Pat);
 };
 
+/* a form left open takes in its level to the end of its part, here to the end of
+   the program. It is completed with all of that at once, at the first reading
+   and after a key in any of its lines: a key costs no more than completing the
+   whole. Made from finished text, as loading an unfinished program this long
+   takes seconds */
+let left_open_case = (speed, n, (name, sep, open_form, line)) =>
+  test_case(
+    Stdlib.Printf.sprintf("a key in %s, of %d lines", name, n),
+    speed,
+    () => {
+      let lines =
+        List.init(n, ~f=k => "  " ++ line(k) ++ sep)
+        @ (String.is_empty(sep) ? [] : ["  1"]);
+      let completed = z => {
+        let before = CanonicalCompletion.items_completed^;
+        ignore(
+          CanonicalCompletion.complete_items(
+            ~sort=Exp,
+            MakeTerm.semantic_source(z),
+          ),
+        );
+        CanonicalCompletion.items_completed^ - before;
+      };
+      let act = (z, a) =>
+        Option.value_exn(Deletions.perform(~root=Sort.Exp, z, a));
+      let z =
+        Zipper.unzip(open_form("\n" ++ String.concat(~sep="\n", lines)));
+      check(int, "the first reading", 1, completed(z));
+      let _: Zipper.t =
+        List.fold_left(
+          [1, n / 2, n],
+          ~init=z,
+          ~f=(z, row) => {
+            let col =
+              String.length(List.nth_exn(lines, row - 1))
+              - String.length(sep);
+            let z =
+              act(
+                act(z, Move(Point(Util.Point.mk(~row, ~col), None))),
+                Insert("2"),
+              );
+            check(
+              int,
+              Stdlib.Printf.sprintf("a key in line %d", row),
+              1,
+              completed(z),
+            );
+            z;
+          },
+        );
+      ();
+    },
+  );
+let left_open = [
+  (
+    "a module without its `}`",
+    ";",
+    lines =>
+      CorpusUtil.seg_of("module M = {") @ CorpusUtil.seg_of(~root=Mod, lines),
+    Stdlib.Printf.sprintf("let a%d = 1"),
+  ),
+  (
+    "an open bracket",
+    " in",
+    lines => CorpusUtil.seg_of("(") @ CorpusUtil.seg_of(lines),
+    Stdlib.Printf.sprintf("let a%d = 1"),
+  ),
+  (
+    "a `case` without its `end`",
+    "",
+    lines =>
+      unclose(
+        ["case", "end"],
+        CorpusUtil.seg_of("case 1" ++ lines ++ "\nend"),
+      ),
+    Stdlib.Printf.sprintf("| %d => 1"),
+  ),
+];
+
 /* the per-item caches: a live set past the bound stays cached, and
    superseded versions don't grow the bound */
 let swept_live = () => {
@@ -672,6 +731,8 @@ let tests = (
           ),
       open_slot_tails,
     )
+  @ List.map(~f=left_open_case(`Quick, 30), left_open)
+  @ List.map(~f=left_open_case(`Slow, 200), left_open)
   @ [
     test_case("memo keyed by sort", `Quick, sort_keyed_case),
     test_case("a live set past the bound stays cached", `Quick, swept_live),

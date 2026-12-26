@@ -383,10 +383,10 @@ state gets a well-formed term with full statics. It is made item by item
 (`complete_items`): the program is divided at its items' ends, and an item with
 nothing missing, or one completed before, costs no more than a look. After any
 edit of a finished program this is read as the completion of the whole would be
-(`Test_CompletionLaw`). An unfinished item that needs what follows, such as an
-open bracket whose closer is there, or several that reach into each other, are
-completed together. A module's unfinished member ends at the next line that is
-indented no deeper, and so does an unfinished definition.
+(`Test_CompletionLaw`). An unfinished form is completed with all that it reaches
+into, up to the next line that is indented no deeper, at once: so a key costs no
+more than completing the whole, also in a module that has no `}` yet. A
+module's unfinished member and an unfinished definition end there.
 
 ## Roundtripping Segments and Terms
 

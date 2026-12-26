@@ -340,6 +340,22 @@ let partition_segment =
   };
 };
 
+/* a line opening with [head] continues the line above */
+let continues = (head: Piece.t): bool =>
+  switch (head) {
+  | Tile(t) =>
+    Sort.equal(Tile.mold(t).out, Sort.Rul)
+    || (
+      switch (Tile.shapes(t)) {
+      | (Concave(_), _) => true
+      | (Convex, _) => false
+      }
+    )
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+
 /* what follows a part of a level: its first content, and the
    indentation of that content's line */
 type follows = {
@@ -347,12 +363,25 @@ type follows = {
   head: Piece.t,
 };
 
-let same_follows = (a: option(follows), b: option(follows)): bool =>
+/* two that completion reads alike. The editor makes the tile that holds the
+   caret anew on every key */
+let same_follows = (a: option(follows), b: option(follows)): bool => {
+  let same_head = (a: Piece.t, b: Piece.t) =>
+    phys_equal(a, b)
+    || Bool.equal(is_member_head(a), is_member_head(b))
+    && Bool.equal(continues(a), continues(b))
+    && Option.equal(
+         ((l, _), (l', _)) => Nib.Shape.equal(l, l'),
+         Piece.shapes(a),
+         Piece.shapes(b),
+       );
   switch (a, b) {
   | (None, None) => true
-  | (Some(a), Some(b)) => a.indent == b.indent && phys_equal(a.head, b.head)
-  | _ => false
+  | (Some(a), Some(b)) => a.indent == b.indent && same_head(a.head, b.head)
+  | (None, Some(_))
+  | (Some(_), None) => false
   };
+};
 
 /* a partition's first content after its boundary, and its line's
    indentation. Concave grout there is boundary debris (sanitation drops
@@ -374,22 +403,6 @@ let lead = (seg: Segment.t): option(follows) => {
     };
   go(0, false, seg);
 };
-
-/* a line opening with [head] continues the line above */
-let continues = (head: Piece.t): bool =>
-  switch (head) {
-  | Tile(t) =>
-    Sort.equal(Tile.mold(t).out, Sort.Rul)
-    || (
-      switch (Tile.shapes(t)) {
-      | (Concave(_), _) => true
-      | (Convex, _) => false
-      }
-    )
-  | Grout(_)
-  | Secondary(_)
-  | Projector(_) => false
-  };
 
 /* a member level's separators: a `;`, or a concave grout (a missing `;`) */
 let is_member_sep = (p: Piece.t): bool =>
@@ -475,8 +488,7 @@ type unit_ = (Segment.t, option(follows));
 /* a member-level item cut where completion ends a member: the guess at a
    member's end, from layout, so an unfinished member's unit stops at the
    next member line instead of running on through every `;` its open form
-   reaches. Each part but the last carries what follows it; complete_slices
-   verifies each against its completion. [line]: the level of [item]'s
+   reaches. Each part but the last carries what follows it. [line]: the level of [item]'s
    first line, when it starts mid-line */
 let member_parts =
     (~line: option(int)=None, ~sort: Sort.t, item: Segment.t): list(unit_) =>
