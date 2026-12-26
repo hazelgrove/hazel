@@ -24,7 +24,8 @@ let both = (~quick, ~slow, name, test) => [
 ];
 
 /* A law that a quick run tries on [quick] random cases and the slow one on
-   [count], of [slow_cases] if some cases are too slow for the quick one. */
+   [count], of [slow_cases] if some cases are too slow for the quick one. Of the
+   cases that a law assumes away it lets nine in ten go by. */
 let law = (~quick, ~count, ~slow_cases=?, name, cases, holds) =>
   both(
     ~quick=(quick, cases),
@@ -33,6 +34,6 @@ let law = (~quick, ~count, ~slow_cases=?, name, cases, holds) =>
     (speed_level, name, (count, cases)) =>
     QCheck_alcotest.to_alcotest(
       ~speed_level,
-      QCheck.Test.make(~name, ~count, cases, holds),
+      QCheck.Test.make(~name, ~count, ~max_gen=count * 10, cases, holds),
     )
   );
