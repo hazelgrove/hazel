@@ -191,9 +191,41 @@ let broken_member = () => {
   ignore(check_program(~root, src, seg));
 };
 
+/* A broken member's ID belongs to a different term once the body has
+   more than one member. Keep the child and its IDs across that change. */
+let broken_body = () => {
+  let root = Sort.Mod;
+  let typed = s =>
+    CorpusUtil.typed_zipper(~root, s) |> Zipper.unselect_and_zip;
+  let seg = typed("module M = { : }");
+  ignore(check_program(~root, "single colon", seg));
+  let prefix = typed("let x = 1; 2") |> Segment.top_items |> List.hd_exn;
+  let more =
+    Zipper.MapPiece.of_segment(
+      fun
+      | Tile({ form: Compound(ModBody), children: [body], _ } as t) => [
+          Tile({
+            ...t,
+            children: [prefix @ body],
+          }),
+        ]
+      | p => [p],
+      seg,
+    );
+  check(bool, "a new sibling", false, same(seg, more));
+  ignore(
+    check_program(
+      ~root,
+      ~previous=(seg, Id.Map.empty, Id.Map.empty),
+      "with a sibling",
+      more,
+    ),
+  );
+};
 let tests = (
   "IncrementalSyntax",
   [
+    test_case("a module body absorbs a lone colon", `Quick, broken_body),
     test_case("a broken member keeps its own term", `Quick, broken_member),
     test_case("a cut in a left operand", `Quick, continuation),
     test_case("projectors in different members", `Quick, member_projectors),

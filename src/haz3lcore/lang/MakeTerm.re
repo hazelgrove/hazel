@@ -158,6 +158,22 @@ and mod_items_of_any = (~split, a: TermBase.Any.t): list(TermBase.Mod.t) =>
     ]
   };
 
+/* A module expression absorbs the IDs of its body's MultiHole. Usually
+   these are semicolons. A single malformed member (e.g. a lone colon)
+   can be a MultiHole too. These IDs belong to the enclosing level. */
+let module_body_ids = (m: Mod.t) =>
+  switch (m.term) {
+  | MultiHole(_) => m.annotation.ids
+  | ModLet(_, _)
+  | ModType(_, _)
+  | ModExp(_)
+  | ModuleMod(_, _)
+  | ModRenamed(_, _, _)
+  | ModVal(_, _)
+  | EmptyHole
+  | Invalid(_) => []
+  };
+
 /* Flatten a signature term into a list of signature items.
    Signature sequences (from semicolons) are stored as MultiHole([Sig(s1), Sig(s2)])
    during parsing and need to be flattened into a proper list for Sig(items).
@@ -1208,20 +1224,9 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       | (F(Tok(t)), []) when Token.is_var(t) => ret(Var(t))
       | (F(Tok(t)), []) when Token.is_ctr(t) => ret(Constructor(t, None))
       | (F(Compound(ModBody)), [Mod(body)]) =>
-        /* ModBody absorption: inner Mod's semicolon IDs become part of Module.
-           With flat Skel (ModSeq is chainable), body.annotation.ids contains
-           ALL semicolon IDs when body is MultiHole. These are absorbed so the
-           Module expression gets IDs = [curly_brace_id] @ [all_semicolon_ids].
-           IMPORTANT: Only absorb for MultiHole (multiple items with semicolons).
-           Single items have ModLet/ModType IDs that would conflict with expansion. */
-        switch (body) {
-        | { term: EmptyHole, _ } => ret(Module([body]))
-        | { annotation: { ids, _ }, term: MultiHole(_) } =>
-          adopted_ids := ids @ adopted_ids^;
-          (Module(flatten_mod(body)), ids);
-        /* Any other body is a single item, whatever it is. */
-        | _ => ret(Module(flatten_mod(body)))
-        }
+        let ids = module_body_ids(body);
+        adopted_ids := ids @ adopted_ids^;
+        (Module(flatten_mod(body)), ids);
       | (F(Compound(ModBody)), [Exp(body)]) => ret(Parens(body))
       | (F(Compound(Parens)), [kid]) =>
         /* A cross-sort kid (orphan-closer completion) parses at the
@@ -3063,7 +3068,10 @@ module Incr = {
           let first = ml.pieces[Aba.first_a(Skel.root(sk))];
           switch (sort, fst(Piece.sort(first)), m.term) {
           | (Mod, _, _)
-          | (_, Mod, _) => Mod(m)
+          | (_, Mod, _) =>
+            let leaf = Grammar.Mod(m);
+            below := TermMap.set_all(module_body_ids(m), leaf, below^);
+            leaf;
           | (_, Exp | Any, ModExp(e)) => Exp(e)
           | _ => raise(Recompose)
           };
@@ -3100,7 +3108,9 @@ module Incr = {
         Mod(m);
       };
       switch (t) {
-      | Leaf(_) => (kid(Mod, t), below^)
+      /* The enclosing call (or the module expression itself) registers
+         the root. Only terms below a separator go in [below]. */
+      | Leaf(_) => (kid(Mod, t), TermMap.empty)
       | Node(ps, ks) =>
         let top = node(~is_below=false, ps, ks);
         (top, below^);
@@ -3115,7 +3125,14 @@ module Incr = {
      supplies (its separators' terms and its top pieces' TermData), and
      those separators */
   let localize =
-      (~member: bool, ps: Segment.t, m: TermMap.t, td: TermData.t, adopted) => {
+      (
+        ~member: bool,
+        ~mods,
+        ps: Segment.t,
+        m: TermMap.t,
+        td: TermData.t,
+        adopted,
+      ) => {
     let tops =
       List.fold_left(
         ~f=
@@ -3139,6 +3156,12 @@ module Incr = {
     if (member) {
       let seps = ItemSpans.separators(ps);
       let m = List.fold_left(~f=Id.Map.remove, ~init=m, seps);
+      /* Like the separators, an absorbed root can change owner when
+         another item arrives, without a change in this item. */
+      let m =
+        List.fold(mods, ~init=m, ~f=(m, child) =>
+          List.fold(module_body_ids(child), ~init=m, ~f=Id.Map.remove)
+        );
       let td =
         Core.Set.Tree.fold(tops, ~init=td, ~f=(td, id) =>
           Id.Map.remove(td, id)
@@ -3406,7 +3429,7 @@ module Incr = {
     consolidate_adopted();
     let (m, td) = scrub(grouts, (map^, term_data^));
     let (f_map, f_td, f_adopted, f_seps) =
-      localize(~member, ps, m, td, adopted_ids^);
+      localize(~member, ~mods=f_mods, ps, m, td, adopted_ids^);
     /* the spine its parent grafts supplies the nodes down to its hole */
     let f_map =
       switch (graft, f_hole) {
@@ -3568,7 +3591,14 @@ module Incr = {
           fix_spine(Id.Map.remove(m, ph), rebuilt^)
           |> TermMap.set_all(e.annotation.ids, Mod(modexp));
         let (f_map, f_td, f_adopted, f_seps) =
-          localize(~member, ps, m, Id.Map.remove(td, ph), adopted_ids^);
+          localize(
+            ~member,
+            ~mods=f_mods,
+            ps,
+            m,
+            Id.Map.remove(td, ph),
+            adopted_ids^,
+          );
         let entry = {
           f_pieces: ps,
           f_term: IdTagged.mk_internal([Id.invalid], EmptyHole: Exp.term),
