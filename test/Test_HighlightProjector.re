@@ -49,6 +49,7 @@ let explain = (~caret_on=shown_projector, source: string) => {
     CachedSyntax.mk(
       ~info_map=statics.info_map,
       ~dyn_map=Dynamics.Map.empty,
+      ~show_implicit_quantifiers=false,
       z,
     );
   let id = Option.value_exn(caret_on(syntax.segment));
@@ -56,6 +57,7 @@ let explain = (~caret_on=shown_projector, source: string) => {
   let decision =
     Web.ExplainThis.decide(
       ~docs=Web.ExplainThisModel.init,
+      ~indicated=Indicated.index(z),
       Indicated.ci_of(z, statics.info_map),
     );
   fst(Web.ExplainThis.color_map_of(~globals, decision))
