@@ -66,6 +66,7 @@ let programs =
       "{ let x = 1; type T = Int; module M = { let y = 2 }; ?; 1abc }",
       "{ let x = 1 let y = 2 }",
       "{ let x = 1; Int }",
+      "1 : w { x } + 2",
       "{ let x = 1 1 @@ 2 }",
       "let s : { let x : Int; type T = Int; ?; 1abc } = ? in s",
       "let s : { let x : Int let y : Int } = ? in s",
@@ -536,6 +537,20 @@ let tests =
           {|{ 1; ^w^ @< (^_^) >; 2 }|},
         )
       ),
+      test_case(
+        "A hole split off a module item stands alone",
+        `Quick,
+        () => {
+          exp_check(parse_exp("{ module B = w; ? }"), "{ module B = w ? }");
+          exp_check(parse_exp("{ let x = 1; ^w^ }"), "{ let x = 1 ^w^ }");
+        },
+      ),
+      test_case("An unknown operator stays in one expression item", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp("x !!! y"))]),
+          "{ x !!! y }",
+        )
+      ),
       test_case("Parenthesized sequence as a module item", `Quick, () =>
         exp_check(
           module_([Mod.mod_exp(parse_exp({|(9; 8)|}))]),
@@ -653,11 +668,26 @@ x",
       test_case("Parenthesized Expression", `Quick, () =>
         exp_check(parens(int(0)), "(0)")
       ),
+      /* An unknown token's item is an expression, so a `:` after it is an
+       * ascription. */
+      test_case("Unknown token starts a module item: ascribed", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp({|^w^:(^_^)|}))]),
+          {|{ ^w^:(^_^) }|},
+        )
+      ),
       test_case("Floating operation", `Quick, () =>
         exp_check(bin_op(Float(Plus), float(1.0), float(2.0)), "1. +. 2.")
       ),
       test_case("Let Expression", `Quick, () =>
         exp_check(let_(Pat.var("x"), int(1), var("x")), "let x = 1 in x")
+      ),
+      /* `case`'s `| =>` molds as an expression's inside `{ }`. */
+      test_case("Case as a module item", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp({|case _ | _ => 1 end|}))]),
+          {|{ case _ | _ => 1 end }|},
+        )
       ),
       test_case("Function Application", `Quick, () =>
         exp_check(ap(Forward, var("f"), var("x")), "f(x)")
@@ -1343,8 +1373,7 @@ x",
         "Broken and cross-sort items in modules",
         `Quick,
         () => {
-          /* Valid items alongside an ascription (whose Typ operand takes
-             flatten_mod's cross-sort arm), an empty hole, an invalid token,
+          /* Valid items alongside an ascription, an empty hole, an invalid token,
              and a projector (which skel_of's concave-grout scan passes over). */
           let check_mod = (src, expected) => {
             switch (parse_exp(src).term) {
@@ -1358,8 +1387,8 @@ x",
             | _ => Alcotest.fail("expected a module: " ++ src)
             };
           };
-          check_mod("{ let x = 1; x : Int }", [ModLet, ModExp, ModExp]);
-          check_mod("{ let x = 1 1abc }", [ModLet, ModExp]);
+          check_mod("{ let x = 1; x : Int }", [ModLet, ModExp]);
+          check_mod("{ let x = 1 1abc }", [ModLet, Invalid]);
           /* A missing `;` leaves concave grout, which only a skeleton at Mod
              or Sig reads as an item separator: the one recorded at Exp must
              not be reused there. */
@@ -1375,19 +1404,28 @@ x",
           };
           check_mod("{ ^^check(true) }", [ModExp]);
           check_mod("{ let x = 1 ^^check(true) }", [ModLet, ModExp]);
-          /* Verify the Typ operand in `{ x : Int }` is wrapped in a cross-sort
-             MultiHole rather than dropped. */
-          switch (parse_exp("{ x : Int }").term) {
-          | Module([
-              { term: ModExp({ term: Var("x"), _ }), _ },
-              { term: ModExp({ term: MultiHole([Typ(_)]), _ }), _ },
-            ]) =>
+          /* An ascription now keeps its type. Give flatten_mod the two
+             children of a broken item directly to exercise its cross-sort arm. */
+          let body = Mod.multi_hole([Exp(var("x")), Typ(Typ.int())]);
+          let tile: Haz3lcore.MakeTerm.tile = (
+            Language.Id.mk(),
+            (F(Compound(ModBody)), [Mod(body)]),
+          );
+          switch (Haz3lcore.MakeTerm.exp_term(Op(([tile], [])))) {
+          | (
+              Module([
+                { term: ModExp({ term: Var("x"), _ }), _ },
+                { term: ModExp({ term: MultiHole([Typ(_)]), _ }), _ },
+              ]),
+              _,
+            ) =>
             ()
-          | _ =>
-            Alcotest.fail(
-              "expected { x : Int } to wrap Typ in a cross-sort ModExp hole",
-            )
+          | _ => Alcotest.fail("expected a cross-sort ModExp hole around Typ")
           };
+          exp_check(
+            module_([Mod.mod_exp(parse_exp("x : Int"))]),
+            "{ x : Int }",
+          );
         },
       ),
       test_case(
@@ -1990,6 +2028,33 @@ x",
           };
         },
       ),
+      ...List.map(
+           ~f=
+             (tok: string) =>
+               test_case(
+                 "Invalid token: " ++ tok,
+                 `Quick,
+                 () => {
+                   exp_check(invalid(tok), tok);
+                   exp_check(
+                     module_([Mod.invalid(tok)]),
+                     "{ " ++ tok ++ " }",
+                   );
+                   /* Term → text → term keeps the same invalid payload. */
+                   let printed =
+                     Haz3lcore.(
+                       ExpToSegment.exp_to_segment(
+                         ~settings=
+                           ExpToSegment.Settings.editable(~inline=true),
+                         invalid(tok),
+                       )
+                       |> Printer.of_segment(~holes="?", _)
+                     );
+                   exp_check(invalid(tok), printed);
+                 },
+               ),
+           MenhirParser.AST.invalid_token_examples,
+         ),
     ]
     @ fuzz_parse,
   );
