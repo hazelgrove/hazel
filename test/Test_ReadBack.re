@@ -1021,6 +1021,17 @@ let invalid_input_tests = (
         )
       )
     ),
+    test_case(
+      "A proof in the place of a binder keeps its keywords", `Quick, () =>
+      List.iter(
+        [
+          ("typfun (proof_object x end) -> x", "proof_object"),
+          ("typfun (theorem x = 1 in x) -> x", "theorem"),
+          ("module proof_object x end = 1 in 1", "proof_object"),
+        ],
+        ~f=check_kept,
+      )
+    ),
     ...typed_invalid_forms,
   ],
 );

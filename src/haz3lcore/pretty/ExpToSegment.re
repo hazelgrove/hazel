@@ -3414,6 +3414,15 @@ let negative_pat =
   };
 };
 
+/* MakeTerm.hosted_exp keeps a misplaced expression whole. Its own
+   tile delimits it already. Only a piece from inside a lost tile needs
+   the printer to supply parentheses around it. */
+let hosted_expression = (id, pieces: list(Any.t)) =>
+  switch (pieces) {
+  | [Exp(e)] => Id.equal(id, Exp.rep_id(e))
+  | _ => false
+  };
+
 /* A hole's printed pieces, whatever its sort: around the operator the hole
    is made of when it has one (MakeTerm.lone_op: a stranded prefix
    operator, or an infix one no form reads there), else side by side. */
@@ -3443,7 +3452,7 @@ let hole_pieces =
   /* A type binder's lone piece with no operator before it was inside a tile
      the term does not keep, `(a !!! b)`: bare, the hole would read back as
      the piece. */
-  | (None, [x]) when sort == TPat => [
+  | (None, [x]) when sort == TPat && !hosted_expression(rep_id, pieces) => [
       mk_form(~secondary, ~sort, Parens, rep_id, [x]),
     ]
   | (None, _)
@@ -4121,7 +4130,10 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
   /* A lone expression kid with no operator before it was inside a tile the
      term does not keep (`(M)`). Bare, `M` would read back as a binder; in
      parentheses it reads back as the same term. */
-  | MultiHole([Exp(_) as x]) when Option.is_none(op_lexeme(mp.annotation)) =>
+  | MultiHole([Exp(_) as x])
+      when
+        Option.is_none(op_lexeme(mp.annotation))
+        && !hosted_expression(MPat.rep_id(mp), [x]) =>
     let+ x = any_to_pretty(~settings, x);
     wrap(
       mp,

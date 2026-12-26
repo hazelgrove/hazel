@@ -2050,6 +2050,9 @@ and tpat_term: unsorted => TPat.term = {
     | _ => Some([tp])
     };
   fun
+  | tm when all_exp_only(~host=Sort.TPat, tm) =>
+    /* Keep the expression's delimiters, as in pat_term. */
+    ret(MultiHole([hosted_exp(exp(tm))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>
@@ -2239,6 +2242,9 @@ and mpat_term: unsorted => TermBase.MPat.term = {
   let ret = (term: TermBase.MPat.term) => term;
   let hole = unsorted => MPat.hole(hole_kids(unsorted));
   fun
+  | tm when all_exp_only(~host=Sort.MPat, tm) =>
+    /* Keep the expression's delimiters, as in pat_term. */
+    ret(MultiHole([hosted_exp(exp(tm))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Tok(t)), []))], [])
