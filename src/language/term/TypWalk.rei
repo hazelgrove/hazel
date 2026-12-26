@@ -22,21 +22,21 @@
 
    - Questions, by [somewhere] or a table of their own that lasts: free_vars,
      Typ.has_unknown, may_project, holds_sig, has_synswitch, TypHash.hash,
-     TermBase's holds_other_terms.
+     TermBase's holds_other_terms (also what FloatLitBits asks first).
    - Walks, by [each]: LabeledTupleStaticsHelpers.labels_in.
    - Maps, by [once]: Typ.all_ids_temp, replace_temp, forget_tokens,
      apply_written_abs, as_shown, resolve_vars (once under each binder, as it
      names binders apart from those around them), Exp.replace_all_ids,
-     TyDiForms.normalize_unknowns.
+     TyDiForms.normalize_unknowns. A walk by it: Exp.each_tag.
    - Recursions, by [visits]: Typ.subst, normalize, usage,
      has_fun_up_to_aliases, Kinding.kind_of_typ and erase_kind_errors, Equality
      and Typ.equal_up_to_aliases (what was found equal), Typ.match_synswitch
-     (what each pair became), and by a table of
+     (what each pair became), the types of a program in Statics
+     (resolved_utyp_to_info_map), and by a table of
      theirs Typ.reduce_within and size_up_to.
    - Two types side by side, by the hash of each (TypHash): Typ.meet. And one,
      by its hash: LabeledTupleStaticsHelpers.asks_for_labels.
-   - Typ.desugar_sig goes only into parts that have what it changes. Such parts
-     are as written, and small.
+   - Typ.desugar_sig goes only into parts that have what it changes, by [visits].
    - The head, step by step: Typ.weak_head_normalize, beta, unfold, unroll,
      unfold_recursive, non_contractive, get_sum_constructors, recursive_spine,
      TypDeferral.expand, MatchedTyp, ConstructorStaticsHelpers. A step can still
@@ -49,8 +49,9 @@
    - Written text, on purpose place by place, as each place has ids or a name of
      its own and the text is as long as that: Typ.uniquify_ids, all_ids, diff,
      show_vars_in, written_apart, pretty_print, resolve_vars's signatures,
-     Abbreviate, TypToSegment and ExpToSegment, Equality.annotation_trace, the
-     types of a program in Statics. For a name given to something at run time
+     Abbreviate, TypToSegment and ExpToSegment, Equality.annotation_trace. What
+     is shown to somebody is cut first (Typ.cut_to_show), and what goes into a
+     program is as it was written. For a name given to something at run time
      there is Typ.pretty_print_short. */
 
 type t = TermBase.Typ.t;

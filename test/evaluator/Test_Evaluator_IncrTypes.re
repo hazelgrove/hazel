@@ -522,6 +522,28 @@ let gen_module_definition = (scope: scope, st): (scope, string) => {
 let has_quotable = (scope: scope): bool =>
   List.exists(scope.vars, ~f=((_, t)) => Poly.equal(t, Quoted));
 
+/* A function of any type in a tuple of one label, with the quantifier and
+   perhaps the label left out, and a use of it at a type */
+let gen_labeled_function = (scope: scope, st): (scope, string) => {
+  let { args, result } = pick(signatures, st);
+  let t = List.fold_right(args, ~init=result, ~f=(t1, t2) => Arrow(t1, t2));
+  let at = instantiate(pick([Int, String, Bool], st), t);
+  let x = fresh(scope, at);
+  let body = gen_exp(scope, t, 2, st);
+  (
+    bind(scope, x, at),
+    Printf.sprintf(
+      "let p%s : (l=%s) = %s in\nlet %s : %s = p%s.l in",
+      x,
+      show(t),
+      percent(70, st) ? body : "(l=" ++ body ++ ")",
+      x,
+      show(at),
+      x,
+    ),
+  );
+};
+
 /* A definition, and the scope after it */
 let gen_definition = (scope: scope, st): (scope, string) =>
   if (percent(10, st)) {
@@ -532,6 +554,8 @@ let gen_definition = (scope: scope, st): (scope, string) =>
     gen_projected_definition(scope, st);
   } else if (percent(10, st)) {
     (scope, gen_thrown_away(scope, st) ++ " in");
+  } else if (percent(10, st)) {
+    gen_labeled_function(scope, st);
   } else if (percent(25, st)) {
     gen_recursive_definition(scope, st);
   } else if (percent(20, st)) {
@@ -559,19 +583,24 @@ let gen_definition = (scope: scope, st): (scope, string) =>
         ...scope,
         type_functions: [(f, signature), ...scope.type_functions],
       },
-      percent(70, st)
-        ? Printf.sprintf(
-            "let %s : poly a -> %s = typfun a -> %s in",
-            f,
-            show(t),
-            body,
-          )
-        : Printf.sprintf(
-            "let %s = typfun a -> (%s : %s) in",
-            f,
-            body,
-            show(t),
-          ),
+      switch (QCheck.Gen.int_range(0, 9, st)) {
+      | 0
+      | 1
+      | 2 =>
+        Printf.sprintf("let %s = typfun a -> (%s : %s) in", f, body, show(t))
+      /* The quantifiers are left out, and statics puts them in. */
+      | 3
+      | 4
+      | 5
+      | 6 => Printf.sprintf("let %s : %s = %s in", f, show(t), body)
+      | _ =>
+        Printf.sprintf(
+          "let %s : poly a -> %s = typfun a -> %s in",
+          f,
+          show(t),
+          body,
+        )
+      },
     );
   } else {
     let t = gen_ty(2, st);
