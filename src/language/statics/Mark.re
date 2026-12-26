@@ -70,6 +70,7 @@ type hidden_error =
   | Escapes(string, string)
   | Dependent(string, string)
   | Compare(string, string)
+  | Shadowed(string, string)
   | SeparateViews(string, string);
 
 [@deriving (show({ with_path: false }), sexp, yojson, variants)]

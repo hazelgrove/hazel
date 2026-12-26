@@ -41,8 +41,6 @@ type pat_expectation =
 let expected_pat_type:
   (~ctx: Ctx.t, list(Sig.member), Pat.t) => option(pat_expectation);
 
-/* Keep the last binding of each member name and kind. */
-let exports: list(Sig.t) => list(Sig.t);
 let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
 /* A module may have more members than the signature it is checked against in two
    cases, and the others are then left out, values and types alike:

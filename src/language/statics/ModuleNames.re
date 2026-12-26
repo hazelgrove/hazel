@@ -94,6 +94,7 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
       List.concat_map(items, ~f=item =>
         switch (StaticsBase.Map.lookup(Mod.rep_id(item), m)) {
         | Some(InfoMod({ exported_modules, _ })) => exported_modules
+        /* Only checked module items carry exported paths. */
         | _ => []
         }
       ),
@@ -263,6 +264,7 @@ let note =
     | (Asc({ term: Var(x), _ } as p, _), Module(path)) when is_bound(path) => [
         (TyVar.at(x, Binder(Pat.rep_id(p))), None, Some(path), []),
       ]
+    /* Only a direct annotation of a bound module records its source. */
     | _ => []
     };
   let all =
@@ -280,7 +282,7 @@ let note =
       ~f=
         fun
         | (x, Module(path)) => Some((x, path))
-        | _ => None,
+        | (_, Members(_) | Parts(_) | Nothing) => None,
     )
     |> List.stable_sort(~compare=((_, path1), (_, path2)) =>
          Int.compare(depth(path1), depth(path2))

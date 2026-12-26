@@ -680,6 +680,25 @@ let cases =
   )
   @ [
     steps_where_hidden,
+    Alcotest.test_case("a second module of the same name", `Quick, () =>
+      Alcotest.(check(list(string)))(
+        "shadow",
+        ["z: Expecting type A.T but got the type of another A"],
+        show(given(a ++ "let z = A.start in " ++ a ++ "A.read(z)")),
+      )
+    ),
+    Alcotest.test_case(
+      "a named implementation of a dependent signature", `Quick, () =>
+      Alcotest.(check(list(string)))(
+        "seal",
+        ["Int", "2"],
+        show(
+          given(
+            "let m = { type T = Int; type P = (T, Int); let n = 2 } in module M : { type T; type P = (T, Int); let n : Int } = m in M.n",
+          ),
+        ),
+      )
+    ),
     Alcotest.test_case(
       "a module cannot expose equality on its hidden values",
       `Quick,
@@ -703,7 +722,12 @@ let cases =
         Alcotest.(check(list(string)))(
           prefix,
           ["A.T", "0"],
-          show(given(prefix ++ "module A : { type T; let x : T } = { type T = Int; let x = 0 } in A.x")),
+          show(
+            given(
+              prefix
+              ++ "module A : { type T; let x : T } = { type T = Int; let x = 0 } in A.x",
+            ),
+          ),
         )
       )
     ),

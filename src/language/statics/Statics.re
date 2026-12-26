@@ -774,12 +774,26 @@ and uexp_to_info_map_core =
           open OptUtil.Syntax;
           let* (owner, name, _) = Typ.hidden_path(ctx, ty);
           let* root = Typ.long_path_root(owner);
-          let* entry = Ctx.lookup_var_named(ctx, root);
-          let+ original = entry.sealed_from;
-          (original, name, entry.typ);
+          let+ entry = Ctx.lookup_var_named(ctx, root);
+          (root, name, entry.sealed_from, entry.typ);
         };
         switch (view(ana), view(elab_syn_ty)) {
-        | (Some((source, name, a)), Some((other, label, b)))
+        | (Some((x, _, _, _)), Some((y, _, _, _)))
+            when
+              !TyVar.equal(x, y)
+              && String.equal(
+                   Typ.pretty_print(ana),
+                   Typ.pretty_print(elab_syn_ty),
+                 ) => [
+            Mark.HiddenType(
+              Shadowed(Typ.pretty_print(ana), TyVar.written(x)),
+            ),
+            ...marks,
+          ]
+        | (
+            Some((_, name, Some(source), a)),
+            Some((_, label, Some(other), b)),
+          )
             when
               String.equal(name, label)
               && Typ.fast_equal(source, other)
@@ -787,6 +801,7 @@ and uexp_to_info_map_core =
             Mark.HiddenType(SeparateViews(name, Typ.pretty_print(source))),
             ...marks,
           ]
+        /* All other mismatches use the ordinary type comparison. */
         | _ => marks @ [m]
         };
       };
@@ -4166,18 +4181,6 @@ and uexp_to_info_map_core =
         Id.Map.find(exports, Mod.rep_id(item))
         |> Option.value(~default=ModuleHelpers.exports_nothing);
       let export = (~siblings, ~at, inner, ty, m) => {
-        /* A returned module may give a local path another name.
-           Close references through that member while it is still in scope. */
-        let siblings =
-          List.concat_map(siblings, ~f=((x, root) as sibling) =>
-            switch (Ctx.lookup_var_named(inner, x)) {
-            | Some({ stands_for: Some({ term: Var(other), _ }), _ }) => [
-                sibling,
-                (other, root),
-              ]
-            | _ => [sibling]
-            }
-          );
         let (ty, m, escaped) =
           closing(
             ~at,
@@ -4280,8 +4283,20 @@ and uexp_to_info_map_core =
             |> Option.map(~f=entry => (label, entry))
           );
         let new_siblings =
-          List.map(entries, ~f=((label, entry: Ctx.var_entry)) =>
-            (entry.name, Grammar.ValueRoot(label))
+          /* Record both roots once, while we have the binding entry.
+             A returned module can give a local path another name. */
+          List.concat_map(
+            entries,
+            ~f=((label, entry: Ctx.var_entry)) => {
+              let root = Grammar.ValueRoot(label);
+              let sibling = (entry.name, root);
+              switch (entry.stands_for) {
+              | Some({ term: Var(other), _ }) => [sibling, (other, root)]
+              /* Only a direct alias adds a second root. */
+              | Some(_)
+              | None => [sibling]
+              };
+            },
           );
         let (c, m) =
           go_rest(~ctx=b.ctx_scope, ~siblings=new_siblings @ siblings, m);
@@ -4551,14 +4566,17 @@ and uexp_to_info_map_core =
               (
                 {
                   ...c,
-                  members: [
-                    Sig.type_item(
-                      ~id=TPat.rep_id(decl.binder),
-                      label,
-                      exported_ty,
-                    ),
-                    ...c.members,
-                  ],
+                  members:
+                    !exported
+                      ? c.members
+                      : [
+                        Sig.type_item(
+                          ~id=TPat.rep_id(decl.binder),
+                          label,
+                          exported_ty,
+                        ),
+                        ...c.members,
+                      ],
                   mismatched_types: mismatched @ c.mismatched_types,
                   co_ctx,
                 },
@@ -4633,11 +4651,13 @@ and uexp_to_info_map_core =
                 ~id=Mod.rep_id(item),
                 ~typ=e.elab_syn_ty,
               );
+            let exported =
+              List.mem(exported_by(item).values, x, ~equal=String.equal);
             let (c, m) =
               go_rest(
                 ~ctx=ctx_rest,
                 ~siblings=
-                  List.mem(exported_by(item).values, x, ~equal=String.equal)
+                  exported
                     ? [(name, Grammar.ValueRoot(x)), ...siblings] : siblings,
                 m,
               );
@@ -4653,12 +4673,23 @@ and uexp_to_info_map_core =
                 m,
               );
             let (ty, m) =
-              export(~siblings, ~at=Exp(e.user_term), ctx, e.elab_syn_ty, m);
+              exported
+                ? export(
+                    ~siblings,
+                    ~at=Exp(e.user_term),
+                    ctx,
+                    e.elab_syn_ty,
+                    m,
+                  )
+                : (e.elab_syn_ty, m);
             (
               with_item(
                 {
                   ...c,
-                  members: [Sig.item_of_member(Val(x, ty)), ...c.members],
+                  members:
+                    !exported
+                      ? c.members
+                      : [Sig.item_of_member(Val(x, ty)), ...c.members],
                   co_ctx,
                   probe_targets:
                     SubexpProbeTargets.union_all([
@@ -4720,7 +4751,8 @@ and uexp_to_info_map_core =
           };
         };
       let (c, m) = go_items(~ctx, ~siblings=[], items, m);
-      let have_items = ModuleHelpers.exports(c.members);
+      /* exported_names already selected the last binding in each namespace. */
+      let have_items = c.members;
       let m =
         switch (ana_items) {
         /* A direct argument must supply exactly the declared members. If it
@@ -4747,6 +4779,7 @@ and uexp_to_info_map_core =
                   Pat(p.user_term),
                   [ModuleExtraMember(name)],
                 )
+              /* A value can only be marked at its binding pattern. */
               | _ => m
               }
             | (None, SigType({ term: Var(x), _ } as tp, _)) =>
@@ -4757,11 +4790,14 @@ and uexp_to_info_map_core =
                   TPat(p.user_term),
                   [ModuleExtraMember(TyVar.written(x))],
                 )
+              /* A missing type binder has nowhere to attach the mark. */
               | _ => m
               }
+            /* Unfinished items have no declared name. */
             | _ => m
             }
           );
+        /* Only a complete direct argument must match exactly here. */
         | _ => m
         };
       let as_sig = items =>

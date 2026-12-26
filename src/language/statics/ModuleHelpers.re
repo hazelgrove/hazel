@@ -132,33 +132,39 @@ let exported_type =
       ~siblings: list((TyVar.t, Grammar.member_root)),
       ty: Typ.t,
     )
-    : Typ.t => {
-  let keep = List.map(siblings, ~f=fst);
-  let rec spell_out = (ty: Typ.t): Typ.t => {
-    let ty = Typ.leave_scope(~on_hidden, ~keep, ~inner, ~outer, ty);
-    let local =
-      List.find_map(Typ.free_vars(ty), ~f=x =>
-        List.mem(keep, x, ~equal=TyVar.equal)
-        || Option.is_some(Ctx.lookup_tvar(outer, x))
-          ? None
-          /* Not Ctx.lookup_alias, for which a module that roots a path is
-             an unbound type. */
-          : (
-            switch (Ctx.lookup_tvar(inner, x)) {
-            | Some(Singleton(def)) => Some((x, def))
-            | Some(Abstract | Called(_))
-            | None => None
-            }
-          )
-      );
-    switch (local) {
-    /* An alias is defined by older ones, so this ends. */
-    | Some((x, def)) => spell_out(Typ.subst(def, Var(x) |> TPat.fresh, ty))
-    | None => ty
+    : Typ.t =>
+  /* A closed type cannot refer to any sibling, even by another name.
+     Avoid walking the whole prefix for each such member. */
+  if (List.is_empty(Typ.mentioned_vars(ty))) {
+    ty;
+  } else {
+    let keep = List.map(siblings, ~f=fst);
+    let rec spell_out = (ty: Typ.t): Typ.t => {
+      let ty = Typ.leave_scope(~on_hidden, ~keep, ~inner, ~outer, ty);
+      let local =
+        List.find_map(Typ.free_vars(ty), ~f=x =>
+          List.mem(keep, x, ~equal=TyVar.equal)
+          || Option.is_some(Ctx.lookup_tvar(outer, x))
+            ? None
+            /* Not Ctx.lookup_alias, for which a module that roots a path is
+               an unbound type. */
+            : (
+              switch (Ctx.lookup_tvar(inner, x)) {
+              | Some(Singleton(def)) => Some((x, def))
+              | Some(Abstract | Called(_))
+              | None => None
+              }
+            )
+        );
+      switch (local) {
+      /* An alias is defined by older ones, so this ends. */
+      | Some((x, def)) =>
+        spell_out(Typ.subst(def, Var(x) |> TPat.fresh, ty))
+      | None => ty
+      };
     };
+    Typ.to_member_refs(~siblings, spell_out(ty));
   };
-  Typ.to_member_refs(~siblings, spell_out(ty));
-};
 
 /* An expectation on a binder pattern and the names it holds to it. */
 type pat_expectation = {
@@ -269,48 +275,25 @@ let rec expected_pat_type =
   };
 };
 
-/* The items a body exports: of several bindings of a name and kind, the
-   last; an item that binds no member is kept. */
-let exports = (bound: list(Sig.t)): list(Sig.t) =>
-  List.rev(
-    Util.ListUtil.dedup_f(
-      (a, b) =>
-        switch (Sig.member_of_item(a), Sig.member_of_item(b)) {
-        | (Some(a), Some(b)) => Sig.same_kind(a, b)
-        | (None, _)
-        | (_, None) => false
-        },
-      List.rev(bound),
-    ),
+/* Missing and retained members are opposite queries on the same
+   two namespaces. Index once, preserving the order of the items. */
+let select = (~present, among, items) => {
+  let members = Sig.members(among);
+  let values = String.Set.of_list(Sig.value_names(members));
+  let types = String.Set.of_list(Sig.type_names(members));
+  List.filter(items, ~f=item =>
+    switch (Sig.member_of_item(item)) {
+    | Some(Val(x, _)) => Bool.equal(present, Set.mem(values, x))
+    | Some(Type(t, _, _)) => Bool.equal(present, Set.mem(types, t))
+    | None => false
+    }
   );
-
-/* The analyzed signature's items the module does not define. */
-let missing_items =
-    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
-  let have = Sig.members(have);
-  ana_items
-  |> List.filter(~f=item =>
-       switch (Sig.member_of_item(item)) {
-       | Some(Val(x, _)) => Option.is_none(Sig.find_value(have, x))
-       | Some(Type(t, _, _)) => !Sig.has_type(have, t)
-       | None => false
-       }
-     );
 };
 
-/* The items of [have] the analyzed signature declares. */
-let declared_items =
-    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
-  let want = Sig.members(ana_items);
-  have
-  |> List.filter(~f=item =>
-       switch (Sig.member_of_item(item)) {
-       | Some(Val(x, _)) => Option.is_some(Sig.find_value(want, x))
-       | Some(Type(t, _, _)) => Sig.has_type(want, t)
-       | None => false
-       }
-     );
-};
+let missing_items = (~ana_items, have) =>
+  select(~present=false, have, ana_items);
+let declared_items = (~ana_items, have) =>
+  select(~present=true, ana_items, have);
 
 /* The items of [have] that the signature leaves a module: those it declares, or
    all if a hole item in it may declare any. One that mentions a member that is

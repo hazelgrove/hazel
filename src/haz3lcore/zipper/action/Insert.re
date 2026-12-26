@@ -148,11 +148,13 @@ let upgrade_bare_sig_type = (z: t): option(t) => {
     | ([_], [0]) =>
       let out = Tile.mold(t).out;
       out == Sort.TPat || out == Any;
+    /* Only an intact, single-token operand can name the type. */
     | _ => false
     };
   let are_params = (t: Tile.t) =>
     switch (Tile.label(t), t.shards) {
     | (["(", ")"], [0, 1]) => true
+    /* Only a complete pair can enclose the parameters. */
     | _ => false
     };
   /* What may still stand between `type` and the caret, right to left. */
@@ -167,6 +169,7 @@ let upgrade_bare_sig_type = (z: t): option(t) => {
     | [Tile({ form: Compound(SigTypeAbstract), _ } as t), ...rest]
         when Tile.mold(t).out == Sig =>
       Some((List.rev(rest), t, acc))
+    /* Any other piece breaks the adjacency required for an upgrade. */
     | _ => None
     };
   switch (find(~params=true, ~operand=true, [], List.rev(l))) {

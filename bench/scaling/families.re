@@ -65,6 +65,15 @@ let module_chain = (n: int): string =>
   )
   ++ Printf.sprintf("M%d.a", n - 1);
 
+/* All n values use one representation. Checking another value should
+   not require opening the whole signature again. */
+let wide_signature = n =>
+  "module M : { type T"
+  ++ repeat(n, i => Printf.sprintf("; let x%d : T", i))
+  ++ " } = { type T = Int"
+  ++ repeat(n, i => Printf.sprintf("; let x%d = %s", i, lit(i)))
+  ++ " } in M.x0";
+
 /* A sum type of n constructors, and a match with a rule for each. */
 let sum_type = (n: int): string =>
   "type T ="
@@ -478,6 +487,13 @@ let all: list(t) = [
     text: type_chain,
     edit_after: middle_lit,
     largest: 32,
+    probed: false,
+  },
+  {
+    name: "wide hidden signature",
+    text: wide_signature,
+    edit_after: middle_lit,
+    largest: 64,
     probed: false,
   },
   {

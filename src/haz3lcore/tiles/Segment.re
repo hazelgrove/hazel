@@ -363,6 +363,7 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
       |> List.filter(~f=((form, _)) =>
            switch (t.form, form) {
            | (Form.Compound(_), Form.Tok(_)) => false
+           /* All other remoldings preserve the keyword constraint. */
            | _ => true
            }
          )
