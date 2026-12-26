@@ -347,7 +347,7 @@ let late = () => {
       ~pinned=None,
       ~settings=CoreSettings.on,
       ~is_edited=true,
-      ~queue_worker=Some(_ => 0),
+      ~queue_worker=Some(_ => Web.WorkerClient.new_request_id()),
       fresh,
       done_,
     );
@@ -359,7 +359,7 @@ let late = () => {
       ~pinned=None,
       ~settings=CoreSettings.on,
       ~is_edited=false,
-      ~queue_worker=Some(_ => 0),
+      ~queue_worker=Some(_ => Web.WorkerClient.new_request_id()),
       fresh,
       Eval.Update.update(
         ~settings=Web.Settings.Model.init,
@@ -478,7 +478,7 @@ let run_worker = (checked, (fail, batch), ~observe) => {
         Some(
           request => {
             job := Some(request);
-            0;
+            Web.WorkerClient.new_request_id();
           },
         ),
       checked,
@@ -488,7 +488,6 @@ let run_worker = (checked, (fail, batch), ~observe) => {
     Eval.Update.update(~settings=Web.Settings.Model.init, action, model).model
     |> calculate(~is_edited=false);
   let pending = calculate(~is_edited=true, Eval.Model.init);
-  observe(pending);
   let { expr, eval_info_map, prev }: WorkerServer.Request.value =
     Option.value_exn(job^);
   let evaluation =
@@ -499,13 +498,16 @@ let run_worker = (checked, (fail, batch), ~observe) => {
       expr,
     );
   let rec advance = (model, batch, evaluation) => {
-    let stop = () => update(model, UpdateResult(ResultFail(Timeout)));
+    /* A timeout is possible at every point where an answer is pending.
+       Try it even when the generated run goes on to report more. */
+    let stopped = update(model, UpdateResult(ResultFail(Timeout)));
+    observe(model, stopped);
     switch (batch) {
-    | None when fail => stop()
+    | None when fail => stopped
     | _ =>
       let step_budget = Option.value(batch, ~default=500);
       switch (Evaluator.run_yielding_slice(~step_budget, evaluation)) {
-      | EvaluationCompleted(_) when fail => stop()
+      | EvaluationCompleted(_) when fail => stopped
       | EvaluationCompleted((result, state)) =>
         update(
           model,
@@ -518,12 +520,11 @@ let run_worker = (checked, (fail, batch), ~observe) => {
         )
       | EvaluationYielded(next) =>
         if (Option.is_none(batch)) {
-          stop();
+          stopped;
         } else {
           let model = update(model, StartStreamingEval);
           let stream = Evaluator.drain_streaming_outbox(next);
           let model = update(model, MergeStreamingEval(stream));
-          observe(model);
           advance(model, None, next);
         }
       };
@@ -615,7 +616,14 @@ let signs = (~root) => {
         );
         let checked = statics(~root, source);
         let marks = ref(stale);
-        let observe = evaluation => {
+        let finish = (phase, evaluation) => {
+          let done_ = draw(checked, evaluation, marks^);
+          if (!Tree.same_signs(done_, draw(checked, evaluation, Tree.empty))) {
+            fail(phase, show(rows));
+          };
+          done_;
+        };
+        let observe = (evaluation, stopped) => {
           marks := draw(checked, evaluation, marks^);
           let fresh = draw(checked, evaluation, Tree.empty);
           let reports =
@@ -637,12 +645,10 @@ let signs = (~root) => {
               };
             },
           );
+          ignore(finish("failed run", stopped));
         };
         let evaluation = run_worker(checked, run, ~observe);
-        let marks = draw(checked, evaluation, marks^);
-        if (!Tree.same_signs(marks, draw(checked, evaluation, Tree.empty))) {
-          fail(fst(run) ? "failed run" : "finished run", show(rows));
-        };
+        let marks = finish("finished run", evaluation);
         {
           entries,
           paths,
@@ -652,14 +658,15 @@ let signs = (~root) => {
           marks,
         };
       };
-      /* Start with a full run to have signs to keep or discard. The quick
-         run checks a short prefix. The full run checks every keystroke. */
+      /* Try the first batch before any signs can mask its results, then
+         run to completion to have signs to keep or discard. The quick run
+         checks a short prefix. The full run checks every keystroke. */
       let z =
         Fuzz.position(
           Zipper.unzip(CorpusUtil.seg_of(~root, programs[start])),
           left,
         );
-      let initial = check_edition(empty, (false, None), z);
+      let initial = check_edition(empty, (false, snd(first)), z);
       let steps = List.concat_map(ns, ~f=Fuzz.wide_edit);
       let steps = QuickAndSlow.is_quick_run ? List.take(steps, 2) : steps;
       ignore(
