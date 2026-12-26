@@ -15,6 +15,8 @@ open Language;
      labels; aliases of aliases, a recursive type, fields of a tuple as written,
      folds,
    - what leaves out a part (`if`, `case`, `&&`, `||`), with definitions in it,
+   - functions and modules that leave their quantifiers out, those of
+     Test_ImplicitQuantificationLaws, used with `@<...>`, mostly at two types,
    - derivation terms that quote others, functions taken out of a list of
      labeled tuples, modules of which only a type is used, and values that are
      thrown away.
@@ -40,6 +42,9 @@ type options = {
   own_label: bool,
   /* the type that a module defines is used after it, as `M.T` */
   module_types: bool,
+  /* definitions that leave their quantifiers out. Not in `gen_typed`, which does
+     not declare the aliases that their types are written with. */
+  quantifiers: bool,
   /* how many definitions there are at most at the top, and under 3 the fuel
      of expressions */
   size: int,
@@ -56,7 +61,10 @@ let parse: string => Exp.t;
 let arb: options => QCheck.arbitrary(Exp.t);
 
 /* A type and two expressions of it, after `types`, which declares sums and
-   aliases: mostly the type, or a part of it, is named by one. No type of which
+   aliases, some of them in a module: mostly the type, or a part of it, is named
+   by one. A module brings no constructors into scope, so there `value` is
+   ascribed. `alone` is a program of the value without that, whose types are not
+   in a module. No type of which
    a value keeps a cast to it: none with a function or a label that is a
    hole. */
 type typed = {
@@ -64,6 +72,7 @@ type typed = {
   typ: string,
   value: string,
   other: string,
+  alone: string,
 };
 let gen_typed: options => QCheck.Gen.t(typed);
 

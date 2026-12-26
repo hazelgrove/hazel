@@ -40,28 +40,6 @@ let testable_as_shown =
       exp,
   );
 
-/* Whether the laws compare all ascriptions of a function that is given to
-   another. Not until #2254 repairs the fault "an argument loses ascriptions when
-   a type before it gets a label", pinned below: the laws would fail at about one
-   in 3000 programs. Without it they leave out those in the argument of an
-   application that is stuck and, as a sample does not tell what its value is
-   given to, those of any function in a sample. */
-let arguments_ascribed = false;
-let rec as_compared = (~in_sample: bool, e: Exp.t): Exp.t => {
-  let f_exp = (continue, e: Exp.t): Exp.t =>
-    switch (e.term) {
-    | Ap(dir, f, arg) => {
-        ...e,
-        term:
-          Ap(dir, as_compared(~in_sample, f), DHExp.strip_ascriptions(arg)),
-      }
-    | Fun(_) when in_sample => DHExp.strip_ascriptions(e)
-    /* No other form is a function or gives it its argument. */
-    | _ => continue(e)
-    };
-  arguments_ascribed ? e : Exp.map_term(~f_exp, e);
-};
-
 /* Whether the laws compare the samples at a module that is put into a labeled
    entry, for a type that has the label. Not until #3439 repairs the fault "a
    probed module that gets a label has a sample too many", pinned below: an edit does
@@ -111,8 +89,6 @@ let check_runs =
   Test_Evaluator_Properties.check_incremental_runs(
     ~step_limit=100_000,
     ~testable=testable_as_shown,
-    ~as_compared=as_compared(~in_sample=false),
-    ~sample_as_compared=as_compared(~in_sample=true),
     ~samples_except,
     ~msg="Incremental eval and fresh eval agree",
     ~require_comparison,
@@ -126,10 +102,11 @@ let edit_law =
     (~check_entries=true, ~quick, ~count, ~require_comparison, programs, name) => {
   let changed = QuickAndSlow.aim("edited");
   let reused = QuickAndSlow.aim("reused a result");
+  let left_out = QuickAndSlow.aim("with a quantifier left out");
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[changed, reused],
+    ~aims=[changed, reused, left_out],
     "Incremental eval agrees with fresh eval after each of a few edits: "
     ++ name,
     QCheck.(
@@ -189,6 +166,11 @@ let edit_law =
       );
       if (has_reused^) {
         QuickAndSlow.reach(reused);
+      };
+      if (Test_ImplicitQuantificationLaws.inserts(
+            snd(StandaloneProgram.statics_and_elab(exp)),
+          )) {
+        QuickAndSlow.reach(left_out);
       };
       true;
     },
@@ -314,26 +296,25 @@ let with_types_of = (other: Exp.t, exp: Exp.t): Exp.t => {
   Exp.map_term(~f_typ=(_, _) => Queue.dequeue_exn(types), exp);
 };
 
-let is_same_as_fresh = (~probe_all=false, exp, edited): bool => {
+/* The type that is edited puts a labeled entry around the module, which was
+   evaluated already: its probe keeps the sample of that and gets another. #3439
+   does not put the entry there. See `labeled_modules_sampled`. */
+let probed_module_is_labeled = () => {
   let probes: Test_Evaluator_Prelude.probes = {
-    all: probe_all,
+    all: true,
     own: [],
   };
+  let exp = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (a=Int)");
+  let other = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (b=(a=Int))");
+  let runs = [(probes, exp), (probes, with_types_of(other, exp))];
   /* What the laws leave out has to be all that differs. */
-  check_runs(
-    ~require_comparison=true,
-    ~may_diverge=false,
-    [(probes, exp), (probes, edited)],
-  );
+  check_runs(~require_comparison=true, ~may_diverge=false, runs);
   switch (
-    Test_Evaluator_Properties.check_incremental_against_fresh(
+    Test_Evaluator_Properties.check_incremental_runs(
       ~testable=testable_as_shown,
       ~msg="known fault",
       ~require_comparison=true,
-      ~probes_before=probes,
-      ~probes_after=probes,
-      exp,
-      edited,
+      runs,
     )
   ) {
   | () => true
@@ -341,20 +322,9 @@ let is_same_as_fresh = (~probe_all=false, exp, edited): bool => {
   };
 };
 
-/* The type that is edited puts a labeled entry around the module, which was
-   evaluated already: its probe keeps the sample of that and gets another. #3439
-   does not put the entry there. See `labeled_modules_sampled`. */
-let probed_module_is_labeled = () => {
-  let exp = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (a=Int)");
-  let other = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (b=(a=Int))");
-  is_same_as_fresh(~probe_all=true, exp, with_types_of(other, exp));
-};
-
-/* The function that is given to the other does not get the ascriptions that it
-   has from scratch, which are of its own type: the step that gives it the label
-   leaves the finished argument in place, and the cache answers for it. #2254
-   makes that step one of an application. See `arguments_ascribed`. */
-let argument_loses_ascriptions = () => {
+/* The function that is given to the other has ascriptions of its own type, which
+   it gets again after an edit of that type (#2254). */
+let test_argument_ascriptions = () => {
   let program = (argument): Exp.t =>
     Test_Evaluator_Prelude.parse_exp(
       Printf.sprintf(
@@ -363,7 +333,18 @@ let argument_loses_ascriptions = () => {
       ),
     );
   let exp = program("(Int -> Int)");
-  is_same_as_fresh(exp, with_types_of(program("(a=(Int -> Int))"), exp));
+  let probes: Test_Evaluator_Prelude.probes = {
+    all: false,
+    own: [],
+  };
+  check_runs(
+    ~require_comparison=true,
+    ~may_diverge=false,
+    [
+      (probes, exp),
+      (probes, with_types_of(program("(a=(Int -> Int))"), exp)),
+    ],
+  );
 };
 
 let tests = (
@@ -423,9 +404,10 @@ let tests = (
       `Quick,
       test_module_probe_captures,
     ),
-    Test_Evaluator_Prelude.known_fault(
-      "an argument loses ascriptions when a type before it gets a label",
-      argument_loses_ascriptions,
+    Alcotest.test_case(
+      "An argument has its ascriptions when a type before it gets a label",
+      `Quick,
+      test_argument_ascriptions,
     ),
     Test_Evaluator_Prelude.known_fault(
       "a probed module that gets a label has a sample too many",

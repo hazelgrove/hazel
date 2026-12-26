@@ -7,6 +7,7 @@ type options = {
   quotations: bool,
   own_label: bool,
   module_types: bool,
+  quantifiers: bool,
   size: int,
 };
 let running = {
@@ -15,6 +16,7 @@ let running = {
   quotations: true,
   own_label: true,
   module_types: true,
+  quantifiers: true,
   size: 5,
 };
 
@@ -219,8 +221,9 @@ let define = (name: string, names: names): names => {
 };
 let add_alias = (scope: scope, name: string, t: ty): scope => {
   /* An alias of the recursive type gives its constructors again, which then
-     hide a module of the name. */
-  let constructors = Poly.equal(t, Numeral) ? ["M", "N"] : [];
+     hide a module of the name. One in a module, `M1.T`, does not. */
+  let constructors =
+    Poly.equal(t, Numeral) && !String.mem(name, '.') ? ["M", "N"] : [];
   let scope = hide([name, ...constructors], scope);
   {
     ...scope,
@@ -391,6 +394,52 @@ let gen_tuple_pattern =
     whole("a=" ++ x1, "b=" ++ x2, Labeled([("a", t1), ("b", t2)]))
   };
 };
+
+module Quantified = Test_ImplicitQuantificationLaws;
+
+/* The aliases that the types of `Quantified` are written with: what their names
+   start with, and the definitions */
+let quantified_aliases = (options: options): (string, list(string)) =>
+  options.module_types
+    ? ("lib.", [Quantified.alias_module])
+    : ("Q", Quantified.alias_declarations("Q"));
+
+let rec to_quantified = (t: ty): option(Quantified.typ) => {
+  let both = (t1, t2, ~f) =>
+    Option.map2(to_quantified(t1), to_quantified(t2), ~f);
+  switch (t) {
+  | Int => Some(Int)
+  | Bool => Some(Bool)
+  | List(t) =>
+    Option.map(to_quantified(t), ~f=(t): Quantified.typ => List(t))
+  | Pair(t1, t2) =>
+    both(t1, t2, ~f=(t1, t2): Quantified.typ => Pair(t1, t2))
+  | Arrow(t1, t2) =>
+    both(t1, t2, ~f=(t1, t2): Quantified.typ => Arrow(t1, t2))
+  | String
+  | Param
+  | Labeled(_)
+  | Sum(_)
+  | Numeral
+  | Quoted => None
+  };
+};
+let rec of_quantified = (t: Quantified.typ): ty =>
+  switch (t) {
+  | Int => Int
+  | Bool => Bool
+  | List(t) => List(of_quantified(t))
+  | Option(t) =>
+    let t = of_quantified(t);
+    Sum(
+      "Option(" ++ show(t) ++ ")",
+      [("None", None), ("Some", Some(t))],
+    );
+  | Pair(t1, t2) => Pair(of_quantified(t1), of_quantified(t2))
+  | Arrow(t1, t2) => Arrow(of_quantified(t1), of_quantified(t2))
+  | Alias(_, _, t) => of_quantified(t)
+  | Var(a) => failwith("a use of a type with the variable " ++ a)
+  };
 
 let digit = st => Int.to_string(QCheck.Gen.int_range(0, 9, st));
 
@@ -634,6 +683,8 @@ and gen_definition = (scope: scope, fuel, st): (scope, list(string)) => {
     List.exists(vars(scope), ~f=((_, t)) => Poly.equal(t, Quoted));
   if (percent(fuel > 1 ? 20 : 10, st)) {
     gen_module_definition(scope, fuel, st);
+  } else if (scope.options.quantifiers && percent(15, st)) {
+    gen_quantified_definition(scope, st);
   } else if (!List.is_empty(labeled_reads) && percent(15, st)) {
     gen_read_by_label(scope, pick(labeled_reads, st), st);
   } else if (scope.options.module_types && percent(5, st)) {
@@ -666,6 +717,72 @@ and gen_definition = (scope: scope, fuel, st): (scope, list(string)) => {
     let (binder, annotation) = gen_binder(scope, (x, t), st);
     let body = gen_for(defining(scope, [x], t), t, ~annotation, fuel, st);
     (bind(scope, x, t), [Printf.sprintf("let %s = %s", binder, body)]);
+  };
+}
+/* A function, or a module of some, whose quantifiers are left out, and variables
+   that are uses of it, of a function mostly two. A module is defined inside an
+   expression, as its name is always the same, and so is what is itself in a
+   module: a function can come with definitions that no signature has. */
+and gen_quantified_definition = (scope, st) => {
+  /* No other name of the program has a number as high. */
+  let counter = ref(1000 * (1 + scope.count));
+  let env: Quantified.env = {
+    values:
+      List.filter_map(variables(scope, ~quotable=false), ~f=((x, t)) =>
+        Option.map(to_quantified(t), ~f=t => (x, t))
+      ),
+    bound: [],
+    aliases: fst(quantified_aliases(scope.options)),
+  };
+  let fuel = QCheck.Gen.int_range(2, scope.options.size + 1, st);
+  let bind_use =
+      (~around="", ~name=name(~avoid=""), scope, (use: Quantified.src, t)) => {
+    let t = of_quantified(t);
+    let x = name(scope, t, st);
+    let (binder, _) = gen_binder(scope, (x, t), st);
+    let use = around ++ use.implicit;
+    let use = String.is_empty(around) ? use : "(" ++ use ++ ")";
+    (bind(scope, x, t), Printf.sprintf("let %s = %s", binder, use));
+  };
+  if (percent(25, st)) {
+    let (definition, uses) =
+      Quantified.gen_module(~ill=false, counter, env, fuel, st);
+    bind_use(~around=definition.implicit, scope, pick(uses, st))
+    |> (((scope, use)) => (scope, [use]));
+  } else {
+    let (definition, gen_use) =
+      Quantified.gen_definition(~ill=false, counter, env, fuel, st);
+    let first = gen_use(st);
+    if (Option.is_some(scope.within)) {
+      let (scope, use) = bind_use(~around=definition.implicit, scope, first);
+      (scope, [use]);
+    } else {
+      let definition =
+        String.chop_suffix_exn(definition.implicit, ~suffix=" in ");
+      let (scope, uses) =
+        if (percent(70, st)) {
+          /* A new name, as the second use reads what was in scope before. */
+          let new_name = (scope, _) =>
+            new_name(
+              {
+                ...scope,
+                options: {
+                  ...scope.options,
+                  shadows: false,
+                },
+              },
+              "x",
+              [],
+            );
+          let (scope, first) = bind_use(~name=new_name, scope, first);
+          let (scope, second) = bind_use(scope, gen_use(st));
+          (scope, [first, second]);
+        } else {
+          let (scope, use) = bind_use(scope, first);
+          (scope, [use]);
+        };
+      (scope, [definition, ...uses]);
+    };
   };
 }
 /* A function with its parameter on the left */
@@ -1156,10 +1273,14 @@ let gen = (options: options, st): string => {
       }
     );
   /* The result shows an expression, and all that was defined. */
-  written_out(types @ definitions)
-  ++ "("
-  ++ String.concat(~sep=", ", shown)
-  ++ ")";
+  let program =
+    written_out(types @ definitions)
+    ++ "("
+    ++ String.concat(~sep=", ", shown)
+    ++ ")";
+  let (prefix, aliases) = quantified_aliases(options);
+  String.is_substring(program, ~substring=prefix)
+    ? written_out(aliases) ++ program : program;
 };
 
 type typed = {
@@ -1167,6 +1288,7 @@ type typed = {
   typ: string,
   value: string,
   other: string,
+  alone: string,
 };
 /* Whether a cast of a value of type `t` to `t` can stay around it: that of a
    function does, and one with a label that is a hole */
@@ -1204,11 +1326,30 @@ and gen_two = (scope, part, types, st) => {
       st,
     );
   let (scope, outer) = gen_alias(scope, t, st);
-  {
-    types: written_out(types @ [outer]),
-    typ: named(scope, t, st),
-    value: gen_exp(scope, t, 1, st),
-    other: gen_exp(scope, t, 1, st),
+  let types = types @ [outer];
+  let typ = named(scope, t, st);
+  if (percent(30, st)) {
+    /* Without fuel no type is written in them. */
+    let value = gen_exp(scope, t, 0, st);
+    let of_module =
+      Str.global_replace(Str.regexp({|\b\([TU][0-9]*\|R\|S\)\b|}), {|L.\1|});
+    {
+      types: "module L = { " ++ String.concat(~sep="; ", types) ++ " } in\n",
+      typ: of_module(typ),
+      value: Printf.sprintf("(%s : %s)", value, of_module(typ)),
+      other: gen_exp(scope, t, 0, st),
+      alone: written_out(types) ++ value,
+    };
+  } else {
+    let types = written_out(types);
+    let value = gen_exp(scope, t, 1, st);
+    {
+      types,
+      typ,
+      value,
+      other: gen_exp(scope, t, 1, st),
+      alone: types ++ value,
+    };
   };
 };
 

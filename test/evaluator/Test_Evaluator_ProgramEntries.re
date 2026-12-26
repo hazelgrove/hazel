@@ -5,10 +5,11 @@
 
 let random_law = (~quick, ~count, name, programs) => {
   let changed = QuickAndSlow.aim("elaborated to another expression");
+  let left_out = QuickAndSlow.aim("with a quantifier left out");
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[changed],
+    ~aims=[changed, left_out],
     "An entry is of the program's expression: " ++ name,
     programs,
     exp => {
@@ -16,6 +17,9 @@ let random_law = (~quick, ~count, name, programs) => {
       let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
       if (!Language.Exp.fast_equal(elab, exp)) {
         QuickAndSlow.reach(changed);
+      };
+      if (Test_ImplicitQuantificationLaws.inserts(elab)) {
+        QuickAndSlow.reach(left_out);
       };
       true;
     },

@@ -6,10 +6,11 @@ open Language;
    members that have the name of a label (see Test_Evaluator_Properties). */
 let promise_law = {
   let long = QuickAndSlow.aim("took more than 20 steps");
+  let left_out = QuickAndSlow.aim("with a quantifier left out");
   QuickAndSlow.law(
     ~quick=5,
     ~count=500,
-    ~aims=[long],
+    ~aims=[long, left_out],
     "Random programs are well typed and end",
     Programs.arb({
       ...Programs.running,
@@ -24,6 +25,9 @@ let promise_law = {
         0,
         List.length(Statics.Map.error_ids(info_map)),
       );
+      if (Test_ImplicitQuantificationLaws.inserts(elab)) {
+        QuickAndSlow.reach(left_out);
+      };
       switch (
         Evaluator.evaluate_and_limit(
           ~env=Builtins.env_init,

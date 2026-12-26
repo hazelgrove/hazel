@@ -66,41 +66,75 @@ let testable_ignoring_ascriptions =
   );
 
 type stepped = {
-  evaluated: Exp.t,
-  /* None if the stepper took too many steps */
+  elaborated: Exp.t,
+  /* None if the evaluator took too many steps */
+  evaluated: option(Exp.t),
+  /* None if either did */
   stepped: option(Exp.t),
-  /* that the evaluator took */
-  step_count: int,
 };
 
 /* The results of the evaluator and of the stepper, if the evaluator needs at
    most `max_steps`: the stepper takes far longer for each. */
-let evaluated_and_stepped =
-    (~max_steps, ~choose=?, uexp: Exp.t): option(stepped) => {
-  let elab = elaborate(uexp);
+let evaluated_and_stepped = (~max_steps, ~choose=?, uexp: Exp.t): stepped => {
+  let elaborated = elaborate(uexp);
   /* The evaluator's limit is of its bounces, many for each step. */
   let step_limit = 100 * max_steps;
   switch (
-    Evaluator.evaluate_and_limit(~env=Builtins.env_init, ~step_limit, elab)
+    Evaluator.evaluate_and_limit(
+      ~env=Builtins.env_init,
+      ~step_limit,
+      elaborated,
+    )
   ) {
   | LimitedCompleted((evaluated, { step_count, _ }))
       when step_count <= max_steps =>
     /* As StepperView does. The two do not count alike, but neither takes many
        times as many. */
-    let program = Substitution.in_exp(Builtins.env_init, elab);
+    let program = Substitution.in_exp(Builtins.env_init, elaborated);
     let step_limit = 10 * max_steps;
     let stepped =
       switch (full_small_step_reduction(~step_limit, ~choose?, program)) {
       | LimitedCompleted((stepped, _)) => Some(stepped)
       | StepLimitExceeded => None
       };
-    Some({
-      evaluated,
+    {
+      elaborated,
+      evaluated: Some(evaluated),
       stepped,
-      step_count,
-    });
+    };
   | LimitedCompleted(_)
-  | StepLimitExceeded => None
+  | StepLimitExceeded => {
+      elaborated,
+      evaluated: None,
+      stepped: None,
+    }
+  };
+};
+
+/* How many programs a law of the stepper compared, and how many took too long
+   to; of each, those that leave a quantifier out. */
+type compared = {
+  aims: list(QuickAndSlow.aim),
+  count: stepped => unit,
+};
+let count_compared = (): compared => {
+  let both = what => (
+    QuickAndSlow.aim(what),
+    QuickAndSlow.aim(what ++ " with a quantifier left out"),
+  );
+  let (compared, compared_left_out) = both("compared");
+  let (too_long, too_long_left_out) = both("too long");
+  {
+    aims: [compared, compared_left_out, too_long, too_long_left_out],
+    count: ({ elaborated, stepped, _ }) => {
+      let (all, left_out) =
+        Option.is_some(stepped)
+          ? (compared, compared_left_out) : (too_long, too_long_left_out);
+      QuickAndSlow.reach(all);
+      if (Test_ImplicitQuantificationLaws.inserts(elaborated)) {
+        QuickAndSlow.reach(left_out);
+      };
+    },
   };
 };
 
@@ -114,22 +148,22 @@ let check_same_result =
    puts it in their place: they agree only if every part of a program sees the
    variables that it was written among. */
 let stepper_law = (~quick, ~count, name, programs) => {
-  let long = QuickAndSlow.aim("took more than 20 steps");
+  let compared = count_compared();
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[long],
+    ~aims=compared.aims,
     "Evaluator and stepper are consistent: " ++ name,
     programs,
     exp => {
-      switch (evaluated_and_stepped(~max_steps=300, exp)) {
-      | Some({ evaluated, stepped: Some(stepped), step_count }) =>
-        if (step_count > 20) {
-          QuickAndSlow.reach(long);
-        };
-        check_same_result(stepped, evaluated);
-      | Some({ stepped: None, _ }) => fail("the stepper took too many steps")
-      | None => ()
+      let result = evaluated_and_stepped(~max_steps=300, exp);
+      compared.count(result);
+      switch (result) {
+      | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
+        check_same_result(stepped, evaluated)
+      | { evaluated: Some(_), stepped: None, _ } =>
+        fail("the stepper took too many steps")
+      | { evaluated: None, _ } => ()
       };
       true;
     },
@@ -177,12 +211,12 @@ let evaluated_parts = (result: Exp.t): Exp.t => {
    use, and one that is in a function's body is not, so the results are compared
    without these; `stepper_law` compares them. The steps are drawn from `seed`. */
 let any_step_law = (~quick, ~count, name, programs) => {
-  let compared = QuickAndSlow.aim("compared");
+  let compared = count_compared();
   let other = QuickAndSlow.aim("took a step that is not the first");
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[compared, other],
+    ~aims=compared.aims @ [other],
     "Whichever offered step is taken, the result is the evaluator's: " ++ name,
     QCheck.(
       pair(programs, make(~print=Print.int, Gen.int_bound(1_000_000)))
@@ -200,9 +234,10 @@ let any_step_law = (~quick, ~count, name, programs) => {
           };
           List.nth(steps, n);
         };
-      switch (evaluated_and_stepped(~max_steps=100, ~choose, exp)) {
-      | Some({ evaluated, stepped: Some(stepped), _ }) =>
-        QuickAndSlow.reach(compared);
+      let result = evaluated_and_stepped(~max_steps=100, ~choose, exp);
+      compared.count(result);
+      switch (result) {
+      | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
         if (others^ > 0) {
           QuickAndSlow.reach(other);
         };
@@ -212,8 +247,8 @@ let any_step_law = (~quick, ~count, name, programs) => {
         );
       /* What is put in many places before it has its value can take any number
          of steps. */
-      | Some({ stepped: None, _ })
-      | None => ()
+      | { evaluated: None, _ }
+      | { stepped: None, _ } => ()
       };
       true;
     },
@@ -547,6 +582,7 @@ let pattern_equivalence_undecided_test =
 let cast_to_alias_law = {
   let compared = QuickAndSlow.aim("compared");
   let named = QuickAndSlow.aim("with an alias in the type");
+  let of_module = QuickAndSlow.aim("with one of a module");
   /* One that is stuck, as at a label that is a hole, can have casts in it, and
      keeps another around it. */
   let has_cast = (e: Exp.t): bool => {
@@ -565,26 +601,30 @@ let cast_to_alias_law = {
   QuickAndSlow.law(
     ~quick=10,
     ~count=300,
-    ~aims=[compared, named],
+    ~aims=[compared, named, of_module],
     "A branch cast to a type alias gives the branch's value",
     QCheck.make(
       ~print=
-        ({ types, typ, value, other }: Programs.typed) =>
+        ({ types, typ, value, other, _ }: Programs.typed) =>
           types ++ value ++ " and " ++ other ++ " : " ++ typ,
       Programs.gen_typed({
         ...Programs.running,
         shadows: true,
         /* See the known faults. */
         own_label: false,
+        quantifiers: false,
       }),
     ),
-    ({ types, typ, value, other }) => {
-      let result = src => evaluate(elaborate(Programs.parse(types ++ src)));
-      let expected = result(value);
+    ({ types, typ, value, other, alone }) => {
+      let result = src => evaluate(elaborate(Programs.parse(src)));
+      let expected = result(alone);
       if (!has_cast(expected)) {
         QuickAndSlow.reach(compared);
         if (Str.string_match(Str.regexp(".*[TU][0-9]*"), typ, 0)) {
           QuickAndSlow.reach(named);
+        };
+        if (String.is_substring(typ, ~substring="L.")) {
+          QuickAndSlow.reach(of_module);
         };
         check(
           testable_exp(~ignore_constructor_types=true, ()),
@@ -592,7 +632,8 @@ let cast_to_alias_law = {
           expected,
           result(
             Printf.sprintf(
-              "let known : %s = %s in\nlet unknown : ? = %s in\nif true then unknown else known",
+              "%slet known : %s = %s in\nlet unknown : ? = %s in\nif true then unknown else known",
+              types,
               typ,
               other,
               value,
@@ -688,9 +729,6 @@ let check_incremental_runs =
       ~step_limit: int=10000,
       ~compared: option(ref(int))=?,
       ~testable: testable(Exp.t),
-      /* What of a result is compared, and of the values in a sample */
-      ~as_compared: Exp.t => Exp.t=Fn.id,
-      ~sample_as_compared: Exp.t => Exp.t=Fn.id,
       /* The ids at which no samples are, of a program and its elaboration */
       ~samples_except: (Exp.t, Exp.t) => Id.Set.t=(_, _) => Id.Set.empty,
       ~msg: string,
@@ -751,9 +789,8 @@ let check_incremental_runs =
             Some(LimitedCompleted((e_incr, state_incr))),
           ) =>
           Option.iter(compared, ~f=incr);
-          check(testable, msg, as_compared(e_fresh), as_compared(e_incr));
+          check(testable, msg, e_fresh, e_incr);
           check_same_samples(
-            ~as_compared=sample_as_compared,
             ~except=samples_except(exp, elab),
             msg,
             exp,
