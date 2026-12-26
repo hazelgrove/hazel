@@ -123,6 +123,11 @@ let resolve = el => {
     | _ => None /* selection is local to the view */
     };
 };
+/* A Mac's delete key reports Backspace. */
+let command_key =
+  fun
+  | "Backspace" => "Delete"
+  | key => key;
 let command = (~edit, el, key) =>
   if (String.equal(key, "x")) {
     select(el);
@@ -279,10 +284,12 @@ let attrs = (t, ~edit) => [
     | ({ key: D(key), shift: Up, alt: Up, ctrl: Up, meta: Up, _ }, Some(el))
         when
           !has(el, "data-result")
-          && (
+          && {
+            let key = command_key(key);
             String.equal(key, "m")
-            || List.Assoc.mem(commands, key, ~equal=String.equal)
-          ) =>
+            || List.Assoc.mem(commands, key, ~equal=String.equal);
+          } =>
+      let key = command_key(key);
       Dom.preventDefault(evt);
       Dom_html.stopPropagation(evt);
       String.equal(key, "m") ? show(t, el) : command(~edit, el, key);
