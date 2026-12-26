@@ -41,7 +41,6 @@ module VarMap = VarMap;
 module ProjectorShape = ProjectorShape;
 module API = API;
 module OpenRouter = OpenRouter;
-module SafeTriangle = SafeTriangle;
 module SvgUtil = SvgUtil;
 
 // Used by [@deriving yojson]
