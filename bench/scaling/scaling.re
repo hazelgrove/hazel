@@ -169,8 +169,11 @@ let known: list(exception_) = {
         "nested derivations",
       ],
     ),
-    /* The fast parser (menhirParser) has no derivations, so
-       these are typed in a character at a time. */
+    /* A let looks for its names in all its definition holds, and so does
+       resolving the names in a type (Typ.resolve_vars). */
+    hold(2., Statics, ["nested type holes"]),
+    /* The fast parser (menhirParser) has no derivations, so these are typed in a
+       character at a time. */
     hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
