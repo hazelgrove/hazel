@@ -793,8 +793,7 @@ module Law = {
     | Add(ScratchMode.Update.new_slide_kind)
     | GoToMode(EditorMode.t);
 
-  /* Often enough an edit, a move, undo, another move and redo, which needs the
-     slides to be few. */
+  /* The slides are few, so that steps often come back to one. */
   let steps = {
     open QCheck.Gen;
     let step =
@@ -821,10 +820,30 @@ module Law = {
           ),
         ),
       ]);
+    /* What the law is most about, which few steps drawn one by one have: a redo
+       elsewhere than the undo, of an edit to a third place. */
+    let redo_elsewhere = {
+      let* i = int_bound(2);
+      let* before = list_size(int_bound(3), step);
+      let+ after = list_size(int_bound(3), step);
+      before
+      @ [
+        GoTo(i),
+        Edit,
+        GoTo((i + 1) mod 3),
+        Undo,
+        GoTo((i + 2) mod 3),
+        Redo,
+      ]
+      @ after;
+    };
     QCheck.make(
       ~print=QCheck.Print.list(show_step),
       ~shrink=QCheck.Shrink.list,
-      list_size(int_range(1, 25), step),
+      oneof_weighted([
+        (2, redo_elsewhere),
+        (1, list_size(int_range(1, 25), step)),
+      ]),
     );
   };
 
@@ -1079,7 +1098,7 @@ module Law = {
 
   let tests =
     QuickAndSlow.law(
-      ~quick=10,
+      ~quick=4,
       ~count=200,
       "what is off screen is stored as last seen",
       steps,

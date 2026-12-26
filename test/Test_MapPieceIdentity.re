@@ -277,6 +277,8 @@ module Case = {
     picks: (int, int, int),
   };
 
+  /* The generator of deep programs takes seconds to build, on its first use. */
+  let fuel = QuickAndSlow.is_quick_run ? Some(2) : None;
   let texts =
     QCheck.Gen.(
       oneof_weighted([
@@ -284,7 +286,7 @@ module Case = {
           3,
           map(
             Test_ParserPieces.exp_text,
-            Test_ParserPieces.arb_exp_text().gen,
+            Test_ParserPieces.arb_exp_text(~fuel?, ()).gen,
           ),
         ),
         (1, oneof_list(List.map(Test_Editing.unfinished_forms, ~f=fst))),
