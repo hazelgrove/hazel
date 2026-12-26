@@ -1481,6 +1481,258 @@ let gen_module = (~ill, counter, outside, fuel, rs): (src, list(src)) => {
   );
 };
 
+let definition_of = (f, params, t, e) =>
+  cat([
+    same("let " ++ f ++ " : "),
+    {
+      implicit: "",
+      explicit: "poly " ++ params ++ " -> ",
+    },
+    same(t ++ " = "),
+    {
+      implicit: "",
+      explicit: "typfun " ++ params ++ " -> ",
+    },
+    same(e ++ " in "),
+  ]);
+
+/* A list whose elements get their labels from a function parameter, a
+   variable in the list, or a result annotation. The type is chosen first.
+   After shuffling, a literal may leave out any of its labels. */
+let tuple_names = rs =>
+  Gen.shuffle_list(["a", "b", "c", "d"], rs)
+  |> List.take(_, 1 + Gen.int_bound(3, rs));
+let gen_flat_tuples = (~ill, rs): src => {
+  let names = tuple_names(rs);
+  let tuple = entries =>
+    cat([same("("), sep_by(", ", entries), same(")")]);
+  let point =
+    tuple(List.map(names, ~f=name => same(name ++ "=Int"))).implicit;
+  let number = () => gen_exp(~ill=false, ref(0), empty_env, 0, Int, rs);
+  let literal = (~omit, ~bad=false, ()) => {
+    let entries =
+      List.mapi(
+        Gen.shuffle_list(names, rs),
+        ~f=(i, name) => {
+          let value = bad && i == 0 ? same("false") : number();
+          omit && Gen.bool(rs) ? value : cat([same(name ++ "="), value]);
+        },
+      );
+    tuple(entries);
+  };
+  let one = List.length(names) == 1;
+  let omitted = () =>
+    one ? same("n") : tuple(List.map(names, ~f=_ => number()));
+  let branch = () =>
+    Gen.bool(rs)
+      ? cat([
+          same("(if true then "),
+          omitted(),
+          same(" else "),
+          literal(~omit=true, ()),
+          same(")"),
+        ])
+      : cat([
+          same("(case false | true => "),
+          literal(~omit=true, ()),
+          same(" | false => "),
+          omitted(),
+          same(" end)"),
+        ]);
+  /* Sometimes there is no type to decide between the literals. */
+  let source = Gen.int_bound(ill && !one ? 3 : 2, rs);
+  let entries = [
+    omitted(),
+    source == 3
+      ? literal(~omit=false, ()) : literal(~omit=true, ~bad=ill, ()),
+    Gen.bool(rs) ? branch() : literal(~omit=false, ()),
+  ];
+  let entries = source == 1 ? [same("p"), ...entries] : entries;
+  let elements =
+    cat([
+      same("["),
+      sep_by(", ", Gen.shuffle_list(entries, rs)),
+      same("]"),
+    ]);
+  /* With no parameter or result annotation the mixed list keeps [?]. */
+  let list_ty =
+    source == 3 || source == 1 && ill ? "[?]" : "[" ++ point ++ "]";
+  let (definition, call) =
+    if (source == 0) {
+      (
+        definition_of(
+          "run",
+          "x, y",
+          "([x], x -> y) -> [y]",
+          "fun (xs, f) -> case xs | [] => [] | h :: _ => [f(h)] end",
+        ),
+        cat([
+          same("run@<" ++ point ++ ",Int>("),
+          elements,
+          same(", read)"),
+        ]),
+      );
+    } else {
+      (
+        definition_of("same", "x", "x -> x", "fun x -> x"),
+        cat([same("same@<" ++ list_ty ++ ">("), elements, same(")")]),
+      );
+    };
+  cat([
+    definition,
+    one ? same("let n = 2 in ") : same(""),
+    switch (source) {
+    | 0 =>
+      same(
+        "let read : "
+        ++ point
+        ++ " -> Int = fun r -> r."
+        ++ List.hd_exn(names)
+        ++ " in ",
+      )
+    | 1 =>
+      cat([
+        same("let p : " ++ point ++ " = "),
+        literal(~omit=false, ()),
+        same(" in "),
+      ])
+    /* Only the function and variable draws need a definition here. */
+    | _ => same("")
+    },
+    same(source == 2 ? "let answer : " ++ list_ty ++ " = " : "let answer = "),
+    call,
+    same(" in answer"),
+  ]);
+};
+
+/* One labeled product under zero or more lists and pairs. The two
+   inhabitants need not put their variables at the same depth. */
+type shape =
+  | Point
+  | Elements(shape)
+  | Beside(shape, bool, bool);
+
+let gen_nested = (~mixed=false, rs) => {
+  let names = Gen.shuffle_list(["a", "b", "c"], rs);
+  let x = List.nth_exn(names, 0);
+  let y = List.nth_exn(names, 1);
+  let point = "(" ++ x ++ "=Int," ++ y ++ "=Int)";
+  let named = "(" ++ x ++ "=1," ++ y ++ "=2)";
+  let n = () => Int.to_string(Gen.int_bound(9, rs));
+  let rec draw = depth =>
+    depth == 0
+      ? Point
+      : Gen.bool(rs)
+          ? Elements(draw(depth - 1))
+          : Beside(draw(depth - 1), Gen.bool(rs), Gen.bool(rs));
+  let shape = draw(Gen.int_bound(3, rs));
+  let beside = (~named=false, left, a, b) => {
+    let b = named ? "n=" ++ b : b;
+    left ? "(" ++ a ++ "," ++ b ++ ")" : "(" ++ b ++ "," ++ a ++ ")";
+  };
+  let rec typ =
+    fun
+    | Point => point
+    | Elements(t) => "[" ++ typ(t) ++ "]"
+    | Beside(t, left, named) => beside(~named, left, typ(t), "Int");
+  let list = e => "[" ++ e ++ "]";
+  let singleton = e =>
+    Gen.oneof_list(
+      [list(e), "(" ++ e ++ " :: [])", "(" ++ list(e) ++ " @ [])"],
+      rs,
+    );
+  let branch = (a, b) =>
+    Gen.bool(rs)
+      ? "(if true then " ++ a ++ " else " ++ b ++ ")"
+      : "(case false | true => " ++ a ++ " | false => " ++ b ++ " end)";
+  let rec inhabit = (t, typed, leaf) => {
+    let term =
+      switch (t) {
+      | Point => leaf
+      | Elements(t) => singleton(inhabit(t, typed, leaf))
+      | Beside(t, left, named) =>
+        beside(~named, left, inhabit(t, typed, leaf), n())
+      };
+    let term = Gen.int_bound(6, rs) == 0 ? branch(term, term) : term;
+    typed && Gen.int_bound(3, rs) == 0
+      ? "(let v : " ++ typ(t) ++ " = " ++ term ++ " in v)" : term;
+  };
+  let ty = typ(shape);
+  let literal =
+    Gen.oneof_list(
+      [
+        "(" ++ n() ++ "," ++ n() ++ ")",
+        "(" ++ y ++ "=" ++ n() ++ "," ++ x ++ "=" ++ n() ++ ")",
+      ],
+      rs,
+    );
+  let value = same("let p = " ++ named ++ " in ");
+  let identity = definition_of("same", "x", "x -> x", "fun x -> x");
+  let call = (ty, arg) =>
+    cat([identity, value, same("same@<" ++ ty ++ ">(" ++ arg ++ ")")]);
+  let together = (a, b) => "[" ++ a ++ "," ++ b ++ "]";
+  if (mixed) {
+    /* Place the disagreement under the same lists and pairs on each
+       side. The enclosing list is allowed to have element type ?. */
+    let (a, b) =
+      Gen.oneof_list(
+        [
+          ("(let r = (a=1) in r)", "true"),
+          ("p", "(true,3)"),
+          ("(let w = (" ++ x ++ "=p) in w)", "(" ++ x ++ "=1," ++ y ++ "=2)"),
+          ("p", "(1,2,3)"),
+          ("p", "true"),
+          ("p", "(let u = (1,2) in u)"),
+          ("(let t = (x=[p],y=0) in t)", "([(true,3),(1,2)],1)"),
+          ("(let t = (x=p,y=0) in t)", "((let u=(1,2) in u),1)"),
+          ("p", "(" ++ y ++ "=false," ++ x ++ "=1)"),
+        ],
+        rs,
+      );
+    let a = inhabit(shape, false, a);
+    let a = Gen.bool(rs) ? "(let t = " ++ a ++ " in t)" : a;
+    let b = inhabit(shape, false, b);
+    call("[?]", Gen.bool(rs) ? together(a, b) : together(b, a));
+  } else {
+    let a = inhabit(shape, false, literal);
+    let b = inhabit(shape, true, "p");
+    let other = Gen.oneof_list(["true", n()], rs);
+    switch (Gen.int_bound(9, rs)) {
+    | 0 => call(ty, "(type T = " ++ ty ++ " in (" ++ b ++ " : T))")
+    | 1 => call("[?]", together("p", other))
+    | 2 => call("[?]", together(named, other))
+    | 3 => call(list(ty), "(" ++ a ++ " :: " ++ list(b) ++ ")")
+    | 4 => call(list(ty), "(" ++ list(a) ++ " @ " ++ list(b) ++ ")")
+    | 5 => call(ty, branch(a, b))
+    | 6 =>
+      cat([
+        definition_of("pair", "x", "(x,x) -> [x]", "fun (x,y) -> [x,y]"),
+        value,
+        same("pair@<" ++ ty ++ ">" ++ beside(Gen.bool(rs), a, b)),
+      ])
+    | 7 =>
+      /* Supply the constructor argument type from outside the constructor. */
+      cat([
+        identity,
+        same(
+          "let o : Option("
+          ++ ty
+          ++ ") = same@<Option("
+          ++ ty
+          ++ ")>(Some("
+          ++ a
+          ++ ")) in o",
+        ),
+      ])
+    /* All remaining draws exercise an ordinary list literal. */
+    | _ => call(list(ty), together(a, b))
+    };
+  };
+};
+
+let gen_tuples = (~ill, rs) =>
+  Gen.bool(rs) ? gen_flat_tuples(~ill, rs) : gen_nested(rs);
+
 let gen_program = (~ill, ~is_said): Gen.t(src) =>
   rs => {
     let counter = ref(0);
@@ -1495,20 +1747,6 @@ let gen_program = (~ill, ~is_said): Gen.t(src) =>
           ...empty_env,
           is_said,
         };
-    let definition_of = (f, params, t, e) =>
-      cat([
-        same("let " ++ f ++ " : "),
-        {
-          implicit: "",
-          explicit: "poly " ++ params ++ " -> ",
-        },
-        same(t ++ " = "),
-        {
-          implicit: "",
-          explicit: "typfun " ++ params ++ " -> ",
-        },
-        same(e ++ " in "),
-      ]);
     let (definition, uses) =
       Gen.int_bound(2, rs) == 0
         ? gen_module(~ill, counter, env, fuel, rs)
@@ -1534,7 +1772,12 @@ let gen_program = (~ill, ~is_said): Gen.t(src) =>
   };
 
 let programs = (~ill, ~is_said) =>
-  QCheck.make(gen_program(~ill, ~is_said), ~print=p =>
+  QCheck.make(
+    Gen.oneof_weighted([
+      (8, gen_program(~ill, ~is_said)),
+      (1, gen_tuples(~ill)),
+    ]),
+    ~print=p =>
     "left out: " ++ p.implicit ++ "\nwritten:  " ++ p.explicit
   );
 

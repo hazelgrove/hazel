@@ -630,6 +630,44 @@ let rec labels_missing_around =
   };
 };
 
+/* A join may take labels around the whole value. Its branches have
+   their own facts. A literal with its own labels must be read as written.
+   Keep the missing labels for statics to mark the offending entries. */
+let literal_type = (ctx, ~joined, ana, entries) =>
+  switch (labels_missing_around(ctx, ana, entries)) {
+  | Some(([l, ...ls], inner)) when !joined && has_own_labels(entries) =>
+    Error((l, ls, inner))
+  | Some((_, ty)) => Ok(Some(ty))
+  | None => Ok(None)
+  };
+
+/* Only a refused lift needs a special mark. Mismatches of individual
+   entries are reported by match_entries when the literal is checked. */
+let refused_labels = (ctx, ana, e) =>
+  literal_entries(Exp.strip_wrappers(e))
+  |> Option.bind(~f=entries =>
+       literal_type(ctx, ~joined=false, ana, entries)
+       |> Result.error
+       |> Option.map(~f=missing => (entries, missing))
+     );
+
+let match_literal = (ctx, ~joined, ana, entries) => {
+  open Util.OptUtil.Syntax;
+  let* ty =
+    literal_type(ctx, ~joined, ana, entries) |> Result.ok |> Option.join;
+  let (entries, fields) =
+    MatchedTyp.prod_strict(ctx, entries, TupleEntry.term_claim, ty);
+  let* fields = fields;
+  Option.some_if(
+    List.for_all2_exn(
+      fields,
+      entries,
+      ~f=Typ.entry_may_fit(~label_is_marked=false),
+    ),
+    (entries, fields),
+  );
+};
+
 /* The labels a tuple with these entries, analyzed against [ana], may have,
    if they are known. An open entry of [ana] may take a label [ana] lacks:
    while the tuple has no more such labels than [ana] has open entries, this
@@ -987,6 +1025,18 @@ let ascribe_partial_application =
   };
 };
 
+/* Only an unnamed entry can take a label from its field. */
+let infer_labels = (entries, fields) =>
+  List.map2_exn(fields, entries, ~f=(field, entry) =>
+    (
+      Typ.match_tup_label(field)
+      |> Option.bind(~f=((name, _)) =>
+           TupleEntry.inferred_label(name, entry)
+         ),
+      entry,
+    )
+  );
+
 /* Match a tuple's entries with the tuple type `ana` it is expected to be:
    each entry in the order it was matched in, with the label it is inferred to
    have, if any, and the entries' expected types in that order.
@@ -1032,25 +1082,12 @@ let match_entries =
     | Unlabeled(_) => TupleEntry.term_claim(entry)
     };
   let nothing_expected = Grammar.Unlabeled(Unknown(Internal) |> Typ.temp);
-  /* An unlabeled entry matched to a labeled field records the label it is
-     inferred to have. */
+  /* Only recovery needs to give repeated labels a separate claim. */
   let match_with_ana = entries => {
     let (entries, tys) = MatchedTyp.prod_strict(ctx, entries, claim, ana);
-    let unnamed = List.map(~f=entry => (None: option(string), entry));
     switch (tys) {
-    | None => (unnamed(entries), None)
-    | Some(fields) => (
-        List.map2_exn(fields, entries, ~f=(field, entry) =>
-          (
-            Typ.match_tup_label(field)
-            |> Option.bind(~f=((name, _)) =>
-                 TupleEntry.inferred_label(name, entry)
-               ),
-            entry,
-          )
-        ),
-        tys,
-      )
+    | None => (List.map(entries, ~f=entry => (None, entry)), None)
+    | Some(fields) => (infer_labels(entries, fields), tys)
     };
   };
   /* Its own error, if not one check_label sees */
@@ -1141,32 +1178,13 @@ let match_entries =
       }
     };
   let tys =
-    Option.value_or_thunk(
-      tys,
-      ~default=() => {
-        let is_labeled = (entry: TupleEntry.t('e)) =>
-          switch (entry) {
-          | Labeled(_) => true
-          | Unlabeled(_) => false
-          };
-        let has_labels = List.exists(entries, ~f=is_labeled);
-        List.mapi(
-          matched,
-          ~f=(i, (_, entry: TupleEntry.t('e))) => {
-            let part: Grammar.type_part =
-              switch (entry) {
-              | Labeled(_, { term: Label(name), _ }, _) => Field(name)
-              | Unlabeled(_) when !has_labels =>
-                Entry(i, List.length(entries))
-              /* Its place depends on the labels of the others. */
-              | Labeled(_)
-              | Unlabeled(_) => Other
-              };
-            Grammar.Unlabeled(Typ.part_of_unknown(part, ana));
-          },
-        );
-      },
-    );
+    Option.value_or_thunk(tys, ~default=() => {
+      List.map(matched, ~f=snd)
+      |> TupleEntry.paths
+      |> List.map(~f=part =>
+           Grammar.Unlabeled(Typ.part_of_unknown(part, ana))
+         )
+    });
   (matched, tys, fits_without_unexpected);
 };
 

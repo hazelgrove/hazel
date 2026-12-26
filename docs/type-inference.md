@@ -31,6 +31,24 @@ an `==`, only fills in what is not given, and is dropped where it disagrees, so
 that the error is where it is with `@<...>` written. Two things given that do not
 agree, as in `pair(1, true)` for `(a, a) -> a`, are an error at `pair`.
 
+A tuple literal can still take its labels from a type. In
+`map([(10, 3), (b=1, a=2)], sub)`, `sub` takes an `(a=Int, b=Int)`. On the
+next walk statics gives the first tuple its labels and puts the second in
+order, just as with that type written. The result is `[7, 1]`.
+
+This works at each part of a tuple or list. Suppose `p = (a=1, b=2)` and
+`pair : (a, a) -> [a]`. In `pair(([(10,3)],0), ([p],1))`, the first entry
+of each argument is a list. Its element type comes from `p`, so the result
+starts with `([(a=10,b=3)],0)`. The same rule applies across the branches
+of an `if` or a `case`, and through `::` and `@`.
+
+A type given by a variable, an annotation or a function result takes
+precedence at that part. One literal cannot give another its labels.
+Where the labels agree, the entries meet in place. When the types of
+values disagree, a list can still have element type `?`. For example,
+`id([p,true])` is `id@<[?]>([p,true])`. At `[?]` the elements keep
+their own labels.
+
 Where one part of a type does not fit, the others still say what they have
 (`Typ.unknown_parts`): with `f : (a, Int) -> a` and `p : (Int, Bool)`, `f(p)` is
 `f@<Int>(p)`, and the error is at `p`.
@@ -114,4 +132,11 @@ solve only the definition that changed. The rule above is what this needs.
 - The patterns of a `case` say nothing of its scrutinee.
 - A constructor's type arguments are still found by
   `ConstructorStaticsHelpers.instantiation_args_for`, from the type that is expected.
+  In `id([Some((1,2)), Some(p)])`, neither `Some` gives the other its
+  argument type. Write `id@<[Option((a=Int,b=Int))]>` to give the first
+  tuple those labels.
+- The outer use cannot change what an inner use found from its arguments.
+  In `apply(id((10,3)), sub)`, `id` has already chosen `(Int,Int)` when
+  `apply` sees the parameter type of `sub`. Write
+  `apply(id@<(a=Int,b=Int)>((10,3)), sub)` to make the two agree.
 - A definition without an annotation is not made polymorphic.

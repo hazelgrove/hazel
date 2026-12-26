@@ -258,12 +258,13 @@ let found_can_be_written = p => {
   );
 };
 
-let fresh_ids_change_nothing = p => {
+let fresh_ids_change_nothing = (~compare_elab=(_, _) => true, p) => {
   let { left_out, _ } = program_of(p);
   /* Both anew, as a term of several ids gets one, and an error is found by each. */
-  let (map, _) = checked(Exp.replace_all_ids(left_out));
-  let (map', _) = checked(Exp.replace_all_ids(left_out));
-  same_marks(map, map')
+  let (map, el) = checked(Exp.replace_all_ids(left_out));
+  let (map', el') = checked(Exp.replace_all_ids(left_out));
+  compare_elab(el, el')
+  && same_marks(map, map')
   && Written.same_lines(
        Written.types_of_names(map),
        Written.types_of_names(map'),
@@ -388,9 +389,7 @@ let means_what_is_written = p => {
 let same_errors = (~instances, left_out, written): bool => {
   let kinds = (~of_=Fn.id, map) =>
     List.map(marks_by_id(map), ~f=((id, mark)) =>
-      Id.to_string(of_(id))
-      ++ " "
-      ++ List.hd_exn(String.split(Mark.show(mark), ~on='('))
+      Id.to_string(of_(id)) ++ " " ++ Mark.Variants.to_name(mark)
     )
     |> List.sort(~compare=String.compare);
   let instance_of = id =>
@@ -708,6 +707,583 @@ let nested = [
   ),
 ];
 
+/* Compare with the program written at the type shown here, including the
+   errors on the very same terms. The examples without an application check
+   the rules we rely on when there is no type argument to find. */
+let point = "(a=Int, b=Int)";
+let apply = "let apply : (a, a -> b) -> b = fun (x, f) -> f(x) in ";
+let map_def = "let map : ([a], a -> b) -> [b] = fun (xs, f) -> case xs | [] => [] | x :: ys => f(x) :: map@<a, b>(ys, f) end in ";
+let sub = "let sub : " ++ point ++ " -> Int = fun (a=x, b=y) -> x - y in ";
+let p = "let p = (a=1, b=2) in ";
+let tuple_examples = {
+  let single = "let f : (a=Int) -> Int = fun (a=x) -> x in ";
+  let deep = "let deep : (a=(b=Int)) -> Int = fun (a=(b=x)) -> x in ";
+
+  let q = "let q = (b=1) in ";
+  let n = "let n = 5 in ";
+  let c = "let c = true in ";
+  let nest =
+    sub
+    ++ single
+    ++ "let nest : (u="
+    ++ point
+    ++ ", v=(a=Int)) -> Int = fun (u=x, v=y) -> sub(x) + f(y) in ";
+  let member = sub ++ "module M = { let minus = sub } in ";
+  let named =
+    sub ++ "type Point = " ++ point ++ " in let diff : Point -> Int = sub in ";
+  let on_point = "apply@<" ++ point ++ ",Int>";
+  let over_points = "map@<" ++ point ++ ",Int>";
+  let points = "id@<[" ++ point ++ "]>";
+  let keep = "let keep : [a] -> [a] = fun xs -> xs in ";
+  let mixed = "id@<[?]>";
+  [
+    (apply ++ sub ++ on_point ++ "((10,3),sub)", Ok("7")),
+    /* Learning the first argument of f moves the error from g to true. */
+    (
+      "let f : a -> (a, Int) -> Int = fun x -> fun p -> 0 in "
+      ++ "let g : a -> a -> a = fun x -> fun y -> x in "
+      ++ "f@<Int>(1)(g@<(Int,Int)>((1,2))((true,3)))",
+      Error("Boolean literal: ExpectationMismatch"),
+    ),
+    (map_def ++ sub ++ over_points ++ "([(10,3)],sub)", Ok("[7]")),
+    (
+      map_def ++ sub ++ over_points ++ "([(10,3),(b=1,a=2)],sub)",
+      Ok("[7,1]"),
+    ),
+    (
+      map_def ++ sub ++ over_points ++ "([(b=1,a=2),(10,3)],sub)",
+      Ok("[1,7]"),
+    ),
+    (map_def ++ single ++ n ++ "map@<(a=Int),Int>([n],f)", Ok("[5]")),
+    (id ++ p ++ points ++ "([(10,3),p])", Ok("[(a=10,b=3),(a=1,b=2)]")),
+    (id ++ p ++ points ++ "([p,(10,3)])", Ok("[(a=1,b=2),(a=10,b=3)]")),
+    (
+      id ++ mixed ++ "([(10,3),(b=1,a=2),(a=1,b=2)])",
+      Ok("[(10,3),(b=1,a=2),(a=1,b=2)]"),
+    ),
+    (
+      id ++ mixed ++ "([(a=1,b=2),(10,3),(b=1,a=2)])",
+      Ok("[(a=1,b=2),(10,3),(b=1,a=2)]"),
+    ),
+    (
+      id ++ mixed ++ "([(b=1,a=2),(a=1,b=2),(10,3)])",
+      Ok("[(b=1,a=2),(a=1,b=2),(10,3)]"),
+    ),
+    (
+      map_def ++ sub ++ over_points ++ "([(10,3,4)],sub)",
+      Error("Tuple literal: ExpectationMismatch"),
+    ),
+    ("let t : (a=(b=Int)) = (b=1) in t", Error("Label: InvalidLabel")),
+    (
+      apply ++ deep ++ "apply@<(a=(b=Int)),Int>((b=1),deep)",
+      Error("Label: InvalidLabel"),
+    ),
+    (apply ++ deep ++ q ++ "apply@<(a=(b=Int)),Int>(q,deep)", Ok("1")),
+    ("(a=1,b=2) :: [(10,3)]", Ok("[(a=1,b=2),(a=10,b=3)]")),
+    (
+      sub
+      ++ c
+      ++ "let g = fun f -> f(if c then (10,3) else (a=1,b=2)) in g(sub)",
+      Error("If expression: NoMeet"),
+    ),
+    (
+      sub
+      ++ c
+      ++ "let g = fun (f : (a=Int, b=Int) -> Int) -> f(if c then (10,3) else (a=1,b=2)) in g(sub)",
+      Ok("7"),
+    ),
+    (
+      apply ++ sub ++ c ++ on_point ++ "((if c then (10,3) else (b=1,a=2)),sub)",
+      Ok("7"),
+    ),
+    (
+      apply ++ sub ++ on_point ++ "((if false then (10,3) else (b=1,a=2)),sub)",
+      Ok("1"),
+    ),
+    (
+      id ++ p ++ c ++ "id@<(a=Int, b=Int)>(if c then (10,3) else p)",
+      Ok("(a=10,b=3)"),
+    ),
+    (
+      id ++ c ++ "id@<?>(if c then (10,3) else (a=1,b=2))",
+      Error("If expression: NoMeet"),
+    ),
+    (
+      apply
+      ++ sub
+      ++ p
+      ++ c
+      ++ on_point
+      ++ "((case c | true => (10,3) | false => p end),sub)",
+      Ok("7"),
+    ),
+    (
+      id
+      ++ p
+      ++ c
+      ++ "id@<(a=Int, b=Int)>(case c | true => (10,3) | false => p end)",
+      Ok("(a=10,b=3)"),
+    ),
+    (
+      apply
+      ++ nest
+      ++ "apply@<(u=(a=Int, b=Int),v=(a=Int)),Int>(((10,3),5),nest)",
+      Ok("12"),
+    ),
+    (
+      apply
+      ++ nest
+      ++ "apply@<(u=(a=Int, b=Int),v=(a=Int)),Int>((v=5,u=(b=3,10)),nest)",
+      Ok("12"),
+    ),
+    (
+      map_def
+      ++ p
+      ++ n
+      ++ nest
+      ++ "map@<(u=(a=Int, b=Int),v=(a=Int)),Int>([((10,3),n),(v=2,u=p)],nest)",
+      Ok("[12,1]"),
+    ),
+    (apply ++ sub ++ on_point ++ "((b=3,10),sub)", Ok("7")),
+    (apply ++ sub ++ on_point ++ "((a=10,3),sub)", Ok("7")),
+    (apply ++ sub ++ on_point ++ "((3,a=10),sub)", Ok("7")),
+    (apply ++ sub ++ on_point ++ "((b=3,a=10),sub)", Ok("7")),
+    (apply ++ member ++ on_point ++ "((10,3),M.minus)", Ok("7")),
+    (map_def ++ member ++ over_points ++ "([(10,3)],M.minus)", Ok("[7]")),
+    (apply ++ named ++ "apply@<Point,Int>((10,3),diff)", Ok("7")),
+    (
+      map_def ++ named ++ "map@<Point,Int>([(10,3),(b=1,a=2)],diff)",
+      Ok("[7,1]"),
+    ),
+    (
+      apply ++ sub ++ "apply@<(b=Int,a=Int),Int>((10,3),sub(b=_,a=_))",
+      Ok("-7"),
+    ),
+    (
+      map_def ++ sub ++ "map@<(b=Int,a=Int),Int>([(10,3)],sub(b=_,a=_))",
+      Ok("[-7]"),
+    ),
+    (
+      map_def ++ single ++ n ++ "map@<(a=Int),Int>([5,(a=3),n],f)",
+      Ok("[5,3,5]"),
+    ),
+    (
+      map_def ++ deep ++ q ++ "map@<(a=(b=Int)),Int>([q,(a=(b=2))],deep)",
+      Ok("[1,2]"),
+    ),
+    (apply ++ deep ++ "apply@<(a=(b=Int)),Int>(1,deep)", Ok("1")),
+    (
+      id ++ "let t : (a=Int, b=Int) = id@<(a=Int, b=Int)>(10,3) in t",
+      Ok("(a=10,b=3)"),
+    ),
+    (
+      id
+      ++ "let t : [(a=Int, b=Int)] = id@<[(a=Int, b=Int)]>([(10,3),(a=2,b=1)]) in t",
+      Ok("[(a=10,b=3),(a=2,b=1)]"),
+    ),
+    (
+      map_def ++ sub ++ over_points ++ "([(true,3)],sub)",
+      Error("Boolean literal: ExpectationMismatch"),
+    ),
+    (
+      apply ++ sub ++ on_point ++ "((10,false),sub)",
+      Error("Boolean literal: ExpectationMismatch"),
+    ),
+    (id ++ "id@<[(Int, Int)]>([(10,3),(4,2)])", Ok("[(10,3),(4,2)]")),
+    (id ++ points ++ "([(a=1,b=2),(a=3,b=4)])", Ok("[(a=1,b=2),(a=3,b=4)]")),
+    (
+      p ++ pair ++ "pair@<(a=Int, b=Int)>((10,3),p)",
+      Ok("[(a=10,b=3),(a=1,b=2)]"),
+    ),
+    (
+      id ++ p ++ points ++ "([(10,3),(b=1,a=2),p])",
+      Ok("[(a=10,b=3),(a=2,b=1),(a=1,b=2)]"),
+    ),
+    (
+      id ++ p ++ "id@<[[(a=Int, b=Int)]]>([[p],[(10,3)]])",
+      Ok("[[(a=1,b=2)],[(a=10,b=3)]]"),
+    ),
+    (
+      id ++ mixed ++ "([(10,3),(a=1,b=2),(b=1,a=2)])",
+      Ok("[(10,3),(a=1,b=2),(b=1,a=2)]"),
+    ),
+    (
+      id ++ mixed ++ "([(a=1,b=2),(b=1,a=2),(10,3)])",
+      Ok("[(a=1,b=2),(b=1,a=2),(10,3)]"),
+    ),
+    (
+      id ++ mixed ++ "([(b=1,a=2),(10,3),(a=1,b=2)])",
+      Ok("[(b=1,a=2),(10,3),(a=1,b=2)]"),
+    ),
+    (
+      "let f = fun x -> case (x,3) | _ => (true,4) end in f(1)",
+      Ok("(true,4)"),
+    ),
+    (keep ++ "keep@<?>([(1,2),(a=2,b=1)])", Ok("[(1,2),(a=2,b=1)]")),
+    (
+      keep ++ p ++ "keep@<" ++ point ++ ">([(1,2),p])",
+      Ok("[(a=1,b=2),(a=1,b=2)]"),
+    ),
+    (
+      id ++ p ++ points ++ "([(1,2),id@<" ++ point ++ ">(p)])",
+      Ok("[(a=1,b=2),(a=1,b=2)]"),
+    ),
+    (
+      id ++ p ++ "id@<[((a=Int,b=Int),Int)]>([((1,2),1),(p,2)])",
+      Ok("[((a=1,b=2),1),((a=1,b=2),2)]"),
+    ),
+    (
+      id ++ n ++ "let p = (a=1) in id@<(a=Int)>(if true then n else p)",
+      Ok("(a=5)"),
+    ),
+  ];
+};
+/* The written programs serve as the reference for the omitted calls. */
+let local_aliases = [
+  id ++ "id@<Int>((type T = Int in (1 : T)))",
+  map_def ++ "map@<Int,Int>([1], (type T = Int in fun (x : T) -> x))",
+  id ++ "id@<(+ A(Int))>((type T = + A(Int) in (A(1) : T)))",
+  id ++ "id@<[Int]>((type T = Int in [(1 : T)]))",
+  id ++ "id@<" ++ point ++ ">((type T = " ++ point ++ " in ((8,9) : T)))",
+];
+let inner_uses = [
+  id ++ p ++ "id@<[Option(" ++ point ++ ")]>([Some((1,2)),Some(p)])",
+  apply
+  ++ sub
+  ++ id
+  ++ "apply@<"
+  ++ point
+  ++ ",Int>(id@<"
+  ++ point
+  ++ ">((10,3)),sub)",
+];
+let nested_examples = {
+  let f = "let f : [?] -> Int = fun x -> 1 in ";
+  [
+    id ++ "id@<[?]>([1,true])",
+    id ++ p ++ "id@<[?]>([p,3])",
+    id ++ p ++ "id@<[?]>([p,true])",
+    id ++ "let r = (a=1) in id@<[?]>([r,true])",
+    id ++ "let r = (a=1) in id@<[?]>([true,r])",
+    id ++ "let r = (a=1) in id@<[?]>([[r],[true]])",
+    id ++ "let r = (a=1) in id@<[?]>([(r,1),(true,2)])",
+    id ++ "let r = (a=1) in id@<[(a=Int)]>([r,5])",
+    id ++ p ++ "let w = (a=p) in id@<[?]>([(a=3,b=4),w])",
+    id ++ p ++ "let w = (a=p) in id@<[?]>([(w,0),((b=4,a=3),1)])",
+    id ++ p ++ "let w = (a=p) in id@<[?]>([(3,b=4),w])",
+    id ++ p ++ "let w = (a=p) in id@<[(a=" ++ point ++ ")]>([(3,4),w])",
+    id
+    ++ p
+    ++ "let w = (a=p) in id@<[(a="
+    ++ point
+    ++ ")]>([(if true then p else p),w])",
+    id ++ p ++ "id@<[?]>([p,(true,3)])",
+    id ++ p ++ "id@<[?]>([p,(1,2,3)])",
+    id ++ p ++ "let t = (p,0) in let u = (1,2) in id@<[?]>([(u,1),t])",
+    id ++ p ++ "let t = (x=p,y=0) in let u = (1,2) in id@<[?]>([(u,1),t])",
+    id
+    ++ p
+    ++ "let t = (x=p,y=0) in id@<[(x="
+    ++ point
+    ++ ",y=Int)]>([((1,2),1),t])",
+    id ++ p ++ "let t = (x=[p],y=0) in id@<[?]>([([(true,3),(1,2)],1),t])",
+    id ++ p ++ "let t = [p] in let u = (1,2) in id@<[?]>([[u],t])",
+    id ++ "let u = (1,2) in id@<[?]>([u,true])",
+    id ++ p ++ "let q = (b=1,a=2) in id@<[?]>([p,q])",
+    "let xs : [?] = [(a=1,b=2),(b=2,a=1)] in xs",
+    f ++ "f([(a=1,b=2),true])",
+    f ++ "f([(a=1,b=2),(b=2,a=1)])",
+    "let xs : (c=[?]) = (c=[(a=1),(b=1)]) in xs",
+    f ++ "f([1,true])",
+    f ++ "f([(1,2),(true,3,4)])",
+    id ++ p ++ "id@<[" ++ point ++ "]>((10,3) :: [p])",
+    id ++ p ++ "id@<[" ++ point ++ "]>(p :: [(10,3)])",
+    map_def ++ sub ++ "map@<" ++ point ++ ",Int>((10,3) :: [],sub)",
+    map_def ++ sub ++ "map@<" ++ point ++ ",Int>([(10,3)] @ [],sub)",
+    id ++ p ++ "id@<[((" ++ point ++ ",Int),Int)]>([(((1,2),0),3),((p,0),4)])",
+    id ++ p ++ "id@<[([" ++ point ++ "],Int)]>([([(1,2)],3),([p],4)])",
+    id
+    ++ p
+    ++ "id@<[("
+    ++ point
+    ++ ",Int)]>([(if true then (1,2) else (3,4),3),(p,4)])",
+    id
+    ++ p
+    ++ "case id@<[(("
+    ++ point
+    ++ ",Int),Int)]>([(((1,2),0),3),((p,0),4)]) | ((r,_),_) :: _ => r.a | _ => 0 end",
+    pair ++ p ++ "pair@<(" ++ point ++ ",x=Int)>(((1,2),x=3),(p,x=4))",
+    id ++ p ++ "id@<[(" ++ point ++ ",x=Int)]>([((1,2),x=3),(p,x=4)])",
+    id ++ p ++ "id@<[(Int,x=Int," ++ point ++ ")]>([(0,x=3,(1,2)),(1,x=4,p)])",
+    pair ++ p ++ "pair@<[" ++ point ++ "]>([(1,2)],[p])",
+    pair ++ p ++ "pair@<(" ++ point ++ ",Int)>(((1,2),3),(p,4))",
+    id ++ p ++ "id@<(" ++ point ++ ",Int)>(if true then ((1,2),3) else (p,4))",
+    "let f = fun x -> [x,true] in f(1)",
+    "let f = fun (x,y) -> [(x,3),(true,4)] in f(1,0)",
+    "let f = fun y -> let x = y in [(x,3),(true,4)] in f(1)",
+    pair ++ p ++ "pair@<[[" ++ point ++ "]]>([[(8,9)]],[[p]])",
+    pair ++ p ++ "pair@<([" ++ point ++ "],Int)>(([(8,9)],0),([p],1))",
+    pair ++ p ++ "pair@<((" ++ point ++ ",Int),Int)>((((8,9),0),1),((p,1),2))",
+    id ++ p ++ "id@<[([" ++ point ++ "],Int)]>([([(8,9)] @ [],0),([p],1)])",
+    id ++ p ++ "id@<[([" ++ point ++ "],Int)]>([((8,9) :: [],0),([p],1)])",
+    id ++ p ++ "id@<[" ++ point ++ "]>([(8,9)] @ [p])",
+    id ++ p ++ "id@<[" ++ point ++ "]>([p] @ [(8,9)])",
+    id ++ p ++ "id@<[" ++ point ++ "]>((b=9,a=8) :: [p])",
+    id ++ p ++ "id@<[" ++ point ++ "]>(if true then [(8,9)] else [p])",
+    id
+    ++ p
+    ++ "id@<["
+    ++ point
+    ++ "]>(case true | true => [(8,9)] | false => [p] end)",
+    id
+    ++ p
+    ++ "id@<[("
+    ++ point
+    ++ ",Int)]>([((case true | true => (8,9) | false => (3,4) end),0),(p,1)])",
+    pair
+    ++ p
+    ++ "pair@<("
+    ++ point
+    ++ ","
+    ++ point
+    ++ ")>((p,(8,9)),((4,3),p))",
+    id ++ p ++ "let t = (p,0) in id@<[(" ++ point ++ ",Int)]>([((8,9),1),t])",
+    id ++ p ++ "let xs = [p] in id@<[[" ++ point ++ "]]>([[(8,9)],xs])",
+    id ++ p ++ "id@<[" ++ point ++ "]>([(b=8,a=9),p])",
+    id ++ p ++ "id@<[?]>([true,p,3])",
+    pair ++ p ++ "pair@<[" ++ point ++ "]>((8,9) :: [],[p])",
+    pair ++ p ++ "pair@<[" ++ point ++ "]>([(8,9)] @ [],[p])",
+    id ++ p ++ "id@<[(" ++ point ++ ",Int)]>([(p,0),((8,9),1)])",
+    id ++ p ++ "id@<[" ++ point ++ "]>([(if true then (8,9) else p),p])",
+    id
+    ++ "let f : [Option(a)] -> a -> a = fun xs -> fun x -> x in "
+    ++ "f@<(Int,Int)>(id@<[Option((Int,Int))]>([]))((1,2))",
+    id
+    ++ p
+    ++ "let f : [a] -> a -> a = fun xs -> fun x -> x in f@<"
+    ++ point
+    ++ ">(id@<["
+    ++ point
+    ++ "]>([p]))((1,2))",
+  ];
+};
+let check_tuple = ((src, expected)) => {
+  let { written, left_out, instances } = program_of(Written.same(src));
+  let (m, el) = checked(left_out);
+  let (m', _) = checked(written);
+  check(bool, src, true, same_errors(~instances, m, m'));
+  check(
+    list(string),
+    src,
+    [],
+    types_that_differ(~instances, ~holds=Typ.equal_up_to_aliases, m, m'),
+  );
+  switch (expected) {
+  | Ok(value) =>
+    check(list(string), src, [], messages(m));
+    check(
+      Test_Evaluator_Prelude.testable_exp(),
+      src,
+      Written.result(snd(checked(AtOnce.exp(value)))),
+      Written.result(el),
+    );
+  | Error(mark) =>
+    check(
+      list(string),
+      src,
+      [mark],
+      List.dedup_and_sort(Written.marks(m), ~compare=String.compare),
+    )
+  };
+};
+
+/* Inference.apply always bundles a group of arguments. The parser
+   leaves a group of one unbundled. */
+let single_arg =
+  Exp.map_term(~f_typ=(continue, ty) =>
+    switch (ty.term) {
+    | TypTuple([t]) => continue(t)
+    /* All other types, including larger groups, have the same form. */
+    | _ => continue(ty)
+    }
+  );
+/* Keep casts, tuple order, labels and the types carried by lists. */
+let same_program =
+  Equality.equality({
+    ...Equality.semantic_settings,
+    ignore_list_types: false,
+    ignore_explicit_unlabelling: false,
+  }).
+    exp;
+
+let tuples_as_written = (~well_typed=false, p) => {
+  let { written, left_out, instances } = program_of(p);
+  let (m, el) = checked(left_out);
+  let (m', el') = checked(written);
+  /* When both programs acquire the same spurious error (as at [?]),
+     comparing their marks alone cannot tell. */
+  (!well_typed || none("errors in written program", messages(m')))
+  && same_errors(~instances, m, m')
+  && none(
+       "different types",
+       types_that_differ(~instances, ~holds=Typ.equal_up_to_aliases, m, m'),
+     )
+  && (
+    same_program(single_arg(el), single_arg(el'))
+    || QCheck.Test.fail_reportf(
+         "different elaborations\n%s\n%s",
+         Test_Evaluator_Prelude.printed_with_ascriptions(el),
+         Test_Evaluator_Prelude.printed_with_ascriptions(el'),
+       )
+  )
+  && (
+    !List.is_empty(marks_by_id(m))
+    || same_result(Written.result(el), Written.result(el'))
+  );
+};
+
+/* The list has the same elements after a permutation. Compare by the ids
+   they kept, including the names and places of entries inside them. */
+let list_order = p => {
+  let { left_out, _ } = program_of(p);
+  let other =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) =>
+          switch (e.term) {
+          | ListLit(([x, ...xs], ty)) =>
+            continue({
+              ...e,
+              term: ListLit((xs @ [x], ty)),
+            })
+          | ListConcat(l, r, ty) =>
+            continue({
+              ...e,
+              term: ListConcat(r, l, ty),
+            })
+          | Cons(x, { term: ListLit(([y, ...ys], t)), _ } as tail, ty) =>
+            let tail: Exp.t = {
+              ...tail,
+              term: ListLit(([x, ...ys], t)),
+            };
+            continue({
+              ...e,
+              term: Cons(y, tail, ty),
+            });
+          /* Recurse through everything else to permute the lists inside. */
+          | _ => continue(e)
+          },
+      left_out,
+    );
+  let (m, _) = checked(left_out);
+  let (m', _) = checked(other);
+  let labels = (info: Info.exp) => (
+    info.inferred_label,
+    switch (info.label_inference) {
+    | Some(SingletonLabelInference({ label, _ })) => ([label], [])
+    | Some(MultiLabelInference({ introduced_labels, matched, _ })) => (
+        introduced_labels,
+        matched,
+      )
+    | None => ([], [])
+    },
+  );
+  same_errors(~instances=Id.Map.empty, m, m')
+  && Id.Map.for_alli(m, ~f=(~key as id, ~data as info) =>
+       switch (info) {
+       | InfoExp(info) =>
+         Statics.Map.lookup_exp(id, m')
+         |> Option.exists(~f=other =>
+              Poly.equal(labels(info), labels(other))
+            )
+       /* The permutation moves expressions. Only their labels and
+          entry order are compared here. */
+       | _ => true
+       }
+     );
+};
+
+let tuple_law = (~quick, name, holds) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count=300,
+    name,
+    QCheck.make(
+      rs => {
+        let ill = QCheck.Gen.bool(rs);
+        (!ill, Written.gen_tuples(~ill, rs));
+      },
+      ~print=((_, p: Written.src)) => p.implicit,
+    ),
+    holds,
+  );
+
+/* The other tuple tells what type x has. No label can come from it:
+   both literals already have the very same labels in the same places. */
+let joined = rs => {
+  module Gen = QCheck.Gen;
+  let labels = Written.tuple_names(rs);
+  let fields =
+    List.map(labels, ~f=l =>
+      List.length(labels) == 1 || Gen.bool(rs) ? l ++ "=" : ""
+    );
+  let i = Gen.int_bound(List.length(fields) - 1, rs);
+  let tuple = value =>
+    "("
+    ++ String.concat(
+         List.mapi(fields, ~f=(j, l) => l ++ (i == j ? value : "0")),
+         ~sep=", ",
+       )
+    ++ ")";
+  let (a, b) =
+    Gen.bool(rs)
+      ? (tuple("x"), tuple("true")) : (tuple("true"), tuple("x"));
+  let (a, b) =
+    Gen.bool(rs) ? ("(" ++ a ++ ",1)", "(" ++ b ++ ",2)") : (a, b);
+  let body =
+    Gen.oneof_list(
+      [
+        "[" ++ a ++ ", " ++ b ++ "]",
+        "if true then " ++ a ++ " else " ++ b,
+        "case false | true => " ++ a ++ " | false => " ++ b ++ " end",
+      ],
+      rs,
+    );
+  "let f = fun x -> " ++ body ++ " in f(1)";
+};
+let joined_entries = src => {
+  let (m, _) = checked(AtOnce.exp(src));
+  Written.same_lines(
+    Written.marks(m),
+    ["Number literal: ExpectationMismatch"],
+  );
+};
+
+/* Neither another literal, nor the meet of identical literals in
+   branches, gives a type to read the other argument against. Ordinary
+   list arguments must still disagree at the use too. */
+let disagreement = rs => {
+  module Gen = QCheck.Gen;
+  let (prefix, a, b) =
+    if (Gen.bool(rs)) {
+      ("let ys = [true] in ", "[1]", "ys");
+    } else {
+      let names =
+        Gen.shuffle_list(["a", "b", "c", "d"], rs)
+        |> List.take(_, 2 + Gen.int_bound(2, rs));
+      let tuple = f =>
+        "(" ++ String.concat(~sep=",", List.map(names, ~f)) ++ ")";
+      let labeled = tuple(n => n ++ "=1");
+      (
+        "",
+        tuple(_ => "1"),
+        "(if true then " ++ labeled ++ " else " ++ labeled ++ ")",
+      );
+    };
+  let (a, b) = Gen.bool(rs) ? (a, b) : (b, a);
+  pair ++ prefix ++ "pair(" ++ a ++ "," ++ b ++ ")";
+};
+
 /* A definition that has no use of its own, or stands where nothing is walked
    again, with such as have one inside of it, or one whose use says what those
    inside are given. An extra walk at each level would be 32 times the work at 10
@@ -918,39 +1494,155 @@ let tests = (
         },
       ),
     ],
+    List.mapi(List.chunks_of(tuple_examples, ~length=5), ~f=(i, examples) =>
+      test_case("tuple arguments " ++ Int.to_string(i), `Quick, () =>
+        List.iter(examples, ~f=check_tuple)
+      )
+    ),
+    [
+      test_case(
+        "written arguments inside other uses",
+        `Quick,
+        () => {
+          let waits =
+            id
+            ++ ap
+            ++ {|ap@<Int,Int>(fun x -> (let y = id@<Int>(x) in id@<Int>(y)), if true then 0 else "ill")|};
+          check(
+            bool,
+            waits,
+            true,
+            found_can_be_written(Written.same(waits)),
+          );
+          List.iter(inner_uses, ~f=src =>
+            check(
+              list(string),
+              src,
+              [],
+              messages(fst(checked(AtOnce.exp(src)))),
+            )
+          );
+        },
+      ),
+    ],
+    List.mapi(
+      List.chunks_of(local_aliases @ nested_examples, ~length=4),
+      ~f=(i, examples) =>
+      test_case("nested arguments " ++ Int.to_string(i), `Quick, () =>
+        List.iter(examples, ~f=src => {
+          check(
+            bool,
+            src,
+            true,
+            tuples_as_written(~well_typed=true, Written.same(src)),
+          )
+        })
+      )
+    ),
+    tuple_law(
+      ~quick=2,
+      "leaving out tuple arguments preserves the program",
+      ((well_typed, p)) =>
+      tuples_as_written(~well_typed, p)
+    ),
+    tuple_law(~quick=4, "list order preserves errors and labels", ((_, p)) =>
+      list_order(p)
+    ),
+    tuple_law(
+      ~quick=2,
+      "code after a tuple definition changes nothing in it",
+      ((_, p)) =>
+      code_after_changes_nothing(p)
+    ),
+    tuple_law(~quick=4, "tuple arguments do not depend on ids", ((_, p)) =>
+      fresh_ids_change_nothing(~compare_elab=same_program, p)
+    ),
+    QuickAndSlow.law(
+      ~quick=5,
+      ~count=300,
+      "inferring labels preserves acceptance of mixed lists",
+      QCheck.make(Written.gen_nested(~mixed=true), ~print=(p: Written.src) =>
+        p.implicit
+      ),
+      p => {
+        let { written, left_out, _ } = program_of(p);
+        !List.is_empty(messages(fst(checked(written))))
+        || none(
+             "errors after inferring labels",
+             messages(fst(checked(left_out))),
+           );
+      },
+    ),
+    /* Statics.joined_parameter is independent of type arguments. */
+    [
+      test_case("a parameter used in joined tuple entries", `Quick, () =>
+        List.iter(
+          [
+            (
+              "let f = fun x -> [(x,3),(true,4)] in f(1)",
+              Error("Number literal: ExpectationMismatch"),
+            ),
+            (
+              "let f = fun x -> [(a=x,b=3),(a=true,b=4)] in f(1)",
+              Error("Number literal: ExpectationMismatch"),
+            ),
+            (
+              "let f = fun x -> [((x,3),1),((true,4),2)] in f(1)",
+              Error("Number literal: ExpectationMismatch"),
+            ),
+          ],
+          ~f=check_tuple,
+        )
+      ),
+    ],
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "equal tuple labels join entries",
+      QCheck.make(joined, ~print=Fn.id),
+      joined_entries,
+    ),
+    QuickAndSlow.law(
+      ~quick=5,
+      ~count=100,
+      "a disagreement between arguments stays at the use",
+      QCheck.make(disagreement, ~print=Fn.id),
+      src =>
+      Written.same_lines(
+        Written.marks(fst(checked(AtOnce.exp(src)))),
+        ["Variable reference: TypeArgumentsNotFound"],
+      )
+    ),
     Written.law(
-      ~quick=7,
+      ~quick=2,
       "a program means what it does with its type arguments written out",
       ~ill=false,
       means_what_is_written,
     ),
     Written.law(
-      ~quick=7,
+      ~quick=2,
       ~is_said=true,
       "a program that says all other types is the one with its type arguments",
       ~ill=false,
       is_as_written,
     ),
     Written.law(
-      ~quick=6,
+      ~quick=4,
       "no type has an unknown that is looked for",
       ~ill=true,
       nothing_is_open,
     ),
     Written.law(
-      ~quick=6,
+      ~quick=3,
       "the type arguments that are found can be written",
       ~ill=true,
       found_can_be_written,
     ),
-    Written.law(
-      ~quick=5,
-      "no type argument depends on an id",
-      ~ill=true,
-      fresh_ids_change_nothing,
+    Written.law(~quick=3, "no type argument depends on an id", ~ill=true, p =>
+      fresh_ids_change_nothing(p)
     ),
     Written.law(
-      ~quick=3,
+      ~quick=2,
       /* A program is checked once for each of its definitions. */
       ~count=300,
       "code after a definition changes nothing in it",
@@ -958,7 +1650,7 @@ let tests = (
       code_after_changes_nothing,
     ),
     Written.law(
-      ~quick=6,
+      ~quick=2,
       "an elaborated program is checked as the program was",
       ~ill=false,
       elaborated_is_as_written,
