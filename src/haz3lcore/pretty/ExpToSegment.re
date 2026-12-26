@@ -5288,7 +5288,7 @@ let rec strip_synthesized_shards =
         List.exists(Form.base_molds(Tile.label(t)), ~f=mold =>
           !Nib.Shape.equal(fst(mold.nibs).shape, Convex)
         )
-      | [Grout(_) | Secondary(_) | Projector(_), ..._]
+      | [Grout(_) | Secondary(_) | Projector(_) | Splice(_), ..._]
       | [] => false
       };
     let on_next_line = (next: Segment.t) => {
@@ -5328,7 +5328,8 @@ let rec strip_synthesized_shards =
     /* the form is the operand of what follows, which cannot start a line but
        goes on the one before (CanonicalCompletion, PARTITION) */
     | [
-        Grout({ shape: Convex, _ }) | Tile(_) | Projector(_) | Secondary(_),
+        Grout({ shape: Convex, _ }) | Tile(_) | Projector(_) | Splice(_) |
+        Secondary(_),
         ..._,
       ] => (
         acc,

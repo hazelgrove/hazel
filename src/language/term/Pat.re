@@ -72,8 +72,7 @@ let rec without_types = (p: t): t => {
   | Parens(p) => without_types(p)
   | Projector(data, p) =>
     (Projector(data, without_types(p)): term) |> rewrap
-  | Splice(p) =>
-    (Splice(without_types(p)): term) |> rewrap
+  | Splice(p) => (Splice(without_types(p)): term) |> rewrap
   | Tuple(ps) =>
     let values = List.map(ps, ~f=TupleEntry.value);
     let values' = List.map(values, ~f=without_types);

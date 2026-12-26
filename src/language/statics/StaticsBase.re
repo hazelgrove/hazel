@@ -870,7 +870,8 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
    place expects, as that is what the body is checked against. */
 let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
   switch (p.term, MatchedTyp.head(ctx, ty).term) {
-  | (Parens(p) | Projector(_, p) | Splice(p), _) => binder_typ(ctx, m, ty, p)
+  | (Parens(p) | Projector(_, p) | Splice(p), _) =>
+    binder_typ(ctx, m, ty, p)
   | (Asc(_), _) =>
     switch (Map.lookup_pat(Pat.rep_id(p), m)) {
     | Some({ syn_ty, _ }) => syn_ty

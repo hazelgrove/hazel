@@ -106,7 +106,7 @@ let rescan_parent_shards = (relatives: Relatives.t): Relatives.t => {
   let try_absorb =
       (sibs: Siblings.t, target: Ancestor.tile_anc)
       : option((Ancestor.t, Siblings.t)) =>
-    switch (Ancestor.missing_middle_shards(target)) {
+    switch (Ancestor.missing_middle_shards(Tile(target))) {
     | [] => None
     | [_, ..._] =>
       let delimiter = i =>

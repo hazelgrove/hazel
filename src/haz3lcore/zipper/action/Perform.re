@@ -982,10 +982,7 @@ let go =
   switch (around, a) {
   | ([], _)
   /* These name a projector by its index, or a splice by its id. */
-  | (
-      _,
-      Project(_) | Move(SplicePoint(_)) | Select(Resize(SplicePoint(_))),
-    ) =>
+  | (_, Project(_) | Move(SplicePoint(_)) | Select(Resize(SplicePoint(_)))) =>
     run(~settings, ~statics, ~syntax, ~root, a, state)
   /* A point in the root frame, from its editor: the caret leaves the
      splice for it. */

@@ -6,8 +6,6 @@ type generation = (Ancestor.t, Siblings.t);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = list(generation);
 
-let empty = [];
-
 let parent: t => option(Ancestor.t) =
   fun
   | [] => None
@@ -31,7 +29,8 @@ let rec regrout = (ancs: t): t =>
   | [(Ancestor.Splice(_) | Ancestor.Projector(_), _), ..._] => ancs
   | [(Ancestor.Tile(a), sibs), ...ancs] =>
     let ((pre, l, trim_l), (trim_r, r, suf)) = Siblings.regrout(sibs);
-    let (l', r') = Tuple2.map(Ancestor.nibs(Ancestor.Tile(a)), ~f=Nib.shape);
+    let (l', r') =
+      Tuple2.map(Ancestor.nibs(Ancestor.Tile(a)), ~f=Nib.shape);
     let trim_l = Segment.Trim.regrout((l, l'), trim_l);
     let trim_r = Segment.Trim.regrout((r', r), trim_r);
     let pre = pre @ Segment.Trim.to_seg(trim_l);
