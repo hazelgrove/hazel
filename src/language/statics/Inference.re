@@ -122,7 +122,8 @@ let rec is_looking = (t: t): bool =>
   !List.is_empty(t.uses) || Option.exists(t.around, ~f=is_looking);
 
 let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
-  if (is_looking(t) && (Typ.is_open(expected) || Typ.is_open(given))) {
+  /* A deferred argument supplies no value, including no dynamic value. */
+  if (is_looking(t) && Option.is_none(Exp.deferral_number(e)) && (Typ.is_open(expected) || Typ.is_open(given))) {
     let source: Solver.source =
       switch (e.term) {
       | Tuple(_) => Literal
@@ -231,7 +232,7 @@ let unknown_id = (site: Id.t, i: int): Id.t =>
 let max_walks = 50;
 
 /* What the next walk knows more than [t] did. */
-let next = (t: t, ctx): known => {
+let next = (t: t, ctx, result): known => {
   let uses = List.rev(t.uses);
   let ask = (~settle) => {
     let unknowns =
@@ -258,7 +259,7 @@ let next = (t: t, ctx): known => {
           Id.Map.set(types, ~key=id, ~data=Some(StaticsBase.syn))
         | Found(ty) => Id.Map.set(types, ~key=id, ~data=Some(ty))
         | Waits
-        | Nothing
+        | Nothing(_)
         | Clash(_)
         | Endless
         | OutOfScope(_) => types
@@ -282,7 +283,7 @@ let next = (t: t, ctx): known => {
           | OutOfScope(ty) => Some((id, Mark.OutOfScope(ty)))
           | Found(_)
           | Waits
-          | Nothing => None
+          | Nothing(_) => None
           }
         )
         |> Id.Map.of_alist_exn;
@@ -313,11 +314,25 @@ let next = (t: t, ctx): known => {
           List.fold(answers, ~init=types, ~f=(types, (id, _)) =>
             Id.Map.set(types, ~key=id, ~data=None)
           );
-        let free = List.filter_map(answers,~f=((id,_)) =>
-          parameter(id) ? Some(id) : None);
+        /* Only classes visible in the result of this binding escape.
+           Equality comes from the solver, order from the result type. */
+        let classes = List.filter_map(answers,~f=((id,answer)) =>
+          switch(answer) {
+          | Nothing(root) => Some((id,root))
+          | _ => None
+          }) |> Id.Map.of_alist_exn;
+        let free = t.generalize ?
+          Solver.opens(result)
+          |> List.filter_map(~f=((id,path)) =>
+               List.is_empty(path) ? Id.Map.find(classes,id) : None)
+          |> ListUtil.dedup_f(Id.equal) : [];
         let variables = ImplicitQuantification.names_for(ctx,free);
-        let types = List.fold(variables,~init=types,~f=(types,(name,id)) =>
-          Id.Map.set(types,~key=id,~data=Some(Typ.temp(Var(name)))));
+        let types = Id.Map.fold(classes, ~init=types,
+          ~f=(~key as id, ~data as root, types) =>
+            switch(List.find(variables,~f=((_,place)) => Id.equal(root,place))) {
+            | Some((name,_)) => Id.Map.set(types,~key=id,~data=Some(Typ.temp(Var(name))))
+            | None => types
+            });
         {...t.known,types,variables};
       };
     };
@@ -357,7 +372,7 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
       solved,
       walked,
     };
-    let result = walk(t);
+    let ((info: Info.exp),_,_) as result = walk(t);
     switch (t.uses) {
     | _ when t.failed && !List.is_empty(known.variables) =>
       /* A use such as x.a can require a dynamic type without giving a
@@ -379,7 +394,7 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
           );
       };
       (result, t.facts);
-    | [_, ..._] => go(generalize, walks + 1, next(t, ctx))
+    | [_, ..._] => go(generalize, walks + 1, next(t, ctx,info.elab_syn_ty))
     };
   };
   go(
@@ -480,7 +495,7 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
               |> Option.map(~f=ty =>
                    Option.value_or_thunk(ty, ~default=() =>
                      Typ.temp(Unknown(Internal))
-                   )
+                   ) |> (ty => List.is_empty(t.known.variables) ? ty : Typ.resolve_vars(ctx,ty))
                  );
             unknowns := [(id, binder, found), ...unknowns^];
             Option.value_or_thunk(found, ~default=() =>

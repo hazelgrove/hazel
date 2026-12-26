@@ -38,13 +38,17 @@ type answer =
   /* It depends on what is not known yet. */
   | Waits
   /* No evidence. A supplied ? is Found(?), even at settlement. */
-  | Nothing
+  | Nothing(Id.t)
   /* Two arguments say otherwise. */
   | Clash(Typ.t, Typ.t)
   /* It would have itself in it. */
   | Endless
   /* It has a type variable in it that is not in scope at the use. */
   | OutOfScope(Typ.t);
+
+/* In textual order, including repeats. Nothing carries the representative
+   of the class, so equal arguments can be given a single binder. */
+let opens: Typ.t => list((Id.t,list(Grammar.type_part)));
 
 /* What each unknown is, by the facts. The answers are in the order of the
    unknowns, and never depend on an id. On that order and on that of the facts

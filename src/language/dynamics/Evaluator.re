@@ -345,6 +345,15 @@ let rec evaluate =
         env,
         exp: DHExp.t,
       ) => {
+    switch (exp.term) {
+    | TypFun(_, body, _) =>
+      let current: EvaluatorState.t = state^;
+      let tests = TestMap.delayed(body, current.tests);
+      if (!phys_equal(tests, current.tests)) {
+        state := {...current, tests};
+      };
+    | _ => ()
+    };
     /* Delegation law: at most one observation span per (source id,
      * call-stack instance). A delegating administrative step declares the
      * continuation (see eval_2); an evaluation matching a declared key

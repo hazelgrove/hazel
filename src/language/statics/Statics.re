@@ -1146,7 +1146,7 @@ and uexp_to_info_map_core =
     let (p, own_tvars) = ImplicitQuantification.quantify_pat(~ctx, ~def, p);
     let go_def =
       go(
-        ~generalize=List.is_empty(own_tvars) && !is_ascribed && Option.is_none(ana_pat) && Exp.is_fun(def) && Option.is_some(Pat.get_var(p)),
+        ~generalize=List.is_empty(own_tvars) && !is_ascribed && Option.is_none(ana_pat) && Option.is_some(Pat.get_var(p)),
         ~own_tvars,
         ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
         ~place=Inference.definition(definition, uexp),

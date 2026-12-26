@@ -32,7 +32,7 @@ type origin =
 type answer =
   | Found(Typ.t)
   | Waits
-  | Nothing
+  | Nothing(Id.t)
   | Clash(Typ.t, Typ.t)
   | Endless
   | OutOfScope(Typ.t);
@@ -649,7 +649,7 @@ let solve =
   List.map(unknowns, ~f=({ id, ctx }: unknown) =>
     switch (find(id)) {
     | None
-    | Some((_, { is: SameAs(_), _ })) => Nothing
+    | Some((_, { is: SameAs(_), _ })) => Nothing(id)
     /* An error shows its types. */
     | Some((_, { is: Failed(answer), ctx, _ })) =>
       switch (answer) {
@@ -658,11 +658,11 @@ let solve =
       | OutOfScope(ty) => OutOfScope(closed(filled(ctx, ty)))
       | Found(_)
       | Waits
-      | Nothing
+      | Nothing(_)
       | Endless => answer
       }
-    | Some((_, { is: Free, waits, is_told_later, _ })) =>
-      (waits || is_told_later) && !settle ? Waits : Nothing
+    | Some((representative, { is: Free, waits, is_told_later, _ })) =>
+      (waits || is_told_later) && !settle ? Waits : Nothing(representative)
     | Some((id, { is: Bound(ty), ctx: outer, waits, is_told_later })) =>
       let ty = filled(~within=[id], outer, ty);
       if (is_waiting(ty)

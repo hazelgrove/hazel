@@ -1457,7 +1457,7 @@ let tests = (
               given: Typ.temp(Unknown(Internal)),
             });
           switch (Solver.solve(~settle=true, [open_arg, supplied], [fact])) {
-          | [Nothing, Found(ty)] when Typ.is_unknown(ty) => ()
+          | [Nothing(_), Found(ty)] when Typ.is_unknown(ty) => ()
           | _ => fail("only the second argument was given a ?")
           };
         },

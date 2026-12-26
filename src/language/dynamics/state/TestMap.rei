@@ -14,12 +14,13 @@ let hints: list(report) => list(option(string));
 let lookup: (Util.Id.t, list(report)) => option(list(instance_report));
 let count_status: (TestStatus.t, list(report)) => int;
 
-/* The tests an evaluation has run, in the order in which each was last
-   evaluated. */
+/* Tests in evaluation order. An unused type abstraction registers each
+   test with no reports, displayed as indeterminate. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t;
 
 let empty: t;
+let delayed: (Exp.t,t) => t;
 
 /* Adds what a test gave, which moves the test to the end of `to_list`. */
 let extend: ((Util.Id.t, instance_report), t) => t;

@@ -11,7 +11,10 @@ type instance_report = {
 let get_status: instance_report => TestStatus.t = report => report.status;
 
 let joint_status: list(instance_report) => TestStatus.t = reports =>
-  TestStatus.join_all(List.map(~f=get_status, reports));
+  switch (reports) {
+  | [] => Indet
+  | _ => TestStatus.join_all(List.map(~f=get_status, reports))
+  };
 
 let get_hint: instance_report => option(string) = report => report.hint;
 
@@ -36,12 +39,28 @@ let count_status = (status, reports: list(report)) =>
    at every level of a program, so joining has to cost what the smaller one
    holds: hence neither a list nor grouped by test, which `to_list` does once at
    the end. */
-type t = Fdeque.t((Id.t, instance_report));
+type t = Fdeque.t((Id.t, option(instance_report)));
 
 let empty: t = Fdeque.empty;
 
-let extend = (report: (Id.t, instance_report), map: t): t =>
-  Fdeque.enqueue_back(map, report);
+let extend = ((id, report), map: t): t =>
+  Fdeque.enqueue_back(map, (id, Some(report)));
+
+/* A type abstraction delays its body. Remember the sites without inventing
+   an execution. The first actual result at the site decides its status. */
+let delayed = (body: Exp.t, map: t): t => {
+  let found = ref(map);
+  let f_exp = (continue, e: Exp.t) => {
+    switch (e.term) {
+    | Test(_) | HintedTest(_) =>
+      found := Fdeque.enqueue_back(found^, (Exp.rep_id(e), None))
+    | _ => ()
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, ~f_typ=(_,ty)=>ty, body));
+  found^;
+};
 
 let append = (first: t, last: t): t =>
   Fdeque.length(first) <= Fdeque.length(last)
@@ -61,7 +80,7 @@ let to_list = (map: t): list(report) => {
           Id.Map.set(
             instances,
             ~key=id,
-            ~data=[report, ...Option.value(later, ~default=[])],
+            ~data=Option.to_list(report) @ Option.value(later, ~default=[]),
           ),
         );
       },
@@ -71,7 +90,10 @@ let to_list = (map: t): list(report) => {
 
 let of_list = (reports: list(report)): t =>
   List.concat_map(reports, ~f=((id, instances)) =>
-    List.map(instances, ~f=report => (id, report))
+    switch(instances) {
+    | [] => [(id,None)]
+    | _ => List.map(instances, ~f=report => (id, Some(report)))
+    }
   )
   |> Fdeque.of_list;
 

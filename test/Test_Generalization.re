@@ -1,4 +1,5 @@
 open Alcotest;
+open Language;
 open Test_Statics_Prelude;
 
 module Written = Test_ImplicitQuantificationLaws;
@@ -12,7 +13,12 @@ let check_program = (~poly, src, expected) => {
     Written.result(snd(Test_Inference.checked(AtOnce.exp(expected)))),
     Written.result(elaborated),
   );
-  check(bool, src, poly, Written.inserts(elaborated));
+  let rec last = (e:Exp.t) => switch(e.term){
+    | Let(_,_,{term:Let(_),_} as body) => last(body)
+    | Let(_,def,_) => Written.inserts(def)
+    | _ => false
+  };
+  check(bool, src, poly, last(elaborated));
 };
 
 let functions = [
@@ -30,9 +36,51 @@ let functions = [
   (false, "let f(x : ?) = x in (f(1),f(true))", "(1,true)"),
 ];
 
+let compose = "let compose : (b -> c, a -> b) -> a -> c = fun (g,f) -> fun x -> g(f(x)) in let id : a -> a = fun x -> x in ";
+let take = "let take : ([a],Int) -> [a] = fun (xs,n) -> if n == 0 then [] else case xs | [] => [] | x :: ys => x :: take(ys,n - 1) end in ";
+let computed = [
+ (true,compose ++ "let both = compose(id,id) in (both(1),both(true))","(1,true)"),
+ (true,compose ++ "let both = compose(id,id) in both@<Bool>(true)","true"),
+ (false,compose ++ "let both = compose@<?, ?, ?>(id,id) in (both(1),both(true))","(1,true)"),
+ (false,compose ++ "let both : ? -> ? = compose(id,id) in (both(1),both(true))","(1,true)"),
+ (false,compose ++ "let both = compose(id@<?>,id@<?>) in (both(1),both(true))","(1,true)"),
+ (false,compose ++ "let both = compose(id@<?>,id) in (both(1),both(true))","(1,true)"),
+ (true,take ++ "let first3 = take(_, 3) in first3([1, 2, 3, 4])","[1,2,3]"),
+ (true,take ++ "let first3 = take(_, 3) in (first3([1, 2, 3, 4]), first3([\"a\"]))","([1,2,3],[\"a\"])"),
+ (true,"let keep : ([a],Int) -> [a] = fun (l,n) -> l in let f = keep(_,3) in (f([1]),f([\"a\"]))","([1],[\"a\"])"),
+ (true,"let f = if true then fun x -> x else fun x -> x in (f(1),f(true))","(1,true)"),
+ (false,"let id : a -> a = fun x -> x in let x = id(3) in x+x","6"),
+];
+
+let observed = [
+ Test_Evaluator_Probes.probe_line_test(
+  "computation repeated, both samples kept",
+  "let f = (^^probe(3); fun x -> x) in (f(1), f(true))", [(0,["3","3"])]),
+ Test_Evaluator_Probes.probe_line_test(
+  "ordinary computation keeps its single sample",
+  "let f = (^^probe(3); fun (x : ?) -> x) in (f(1), f(true))", [(0,["3"])]),
+];
+let counts = (~uses, ~failures, ~unfinished, src) =>
+ test_case("tests in " ++ src,`Quick, () => {
+   let (m,e) = Test_Inference.checked(AtOnce.exp(src));
+   check(list(string), src, [], messages(m));
+   let (_,state) = Evaluator.evaluate(~env=Builtins.env_init,e);
+   let results = TestResults.mk_results(EvaluatorState.get_tests(state));
+   check(int,"one site",1,results.total);
+   check(int,"failed",failures,results.failing);
+   check(int,"unfinished",unfinished,results.unfinished);
+   check(int,"reports",uses,List.length(snd(List.hd_exn(results.test_map))));
+ });
+let reports = [
+ counts(~uses=2,~failures=0,~unfinished=0,"let f = (test true end; fun x -> x) in (f(1),f(true))"),
+ counts(~uses=2,~failures=1,~unfinished=0,"let f = (test false end; fun x -> x) in (f(1),f(true))"),
+ counts(~uses=0,~failures=0,~unfinished=1,"let f = (test false end; fun x -> x) in 0"),
+ counts(~uses=0,~failures=0,~unfinished=1,"let f = typfun a -> (test false end; fun (x : a) -> x) in 0"),
+];
+
 let tests = (
   "Generalization",
-  List.map(functions, ~f=((poly, src, expected)) =>
+  observed @ reports @ List.map(functions @ computed, ~f=((poly, src, expected)) =>
     test_case(src, `Quick, () => check_program(~poly, src, expected))
   ),
 );
