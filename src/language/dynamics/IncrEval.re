@@ -157,21 +157,40 @@ let merge_outbox =
     },
 };
 
+/* A cache hit can cover the entire file. Use map_term's own continuations
+   to visit these expressions in the same order without keeping a browser
+   stack frame for each enclosing expression. */
+let iter_ids = (root: Exp.t, ~f) => {
+  let children = ref([]);
+  let defer = (continue, e) => {
+    children := [(continue, e), ...children^];
+    e;
+  };
+  let rec visit = pending =>
+    switch (pending) {
+    | [] => ()
+    | [(continue, e), ...rest] =>
+      f(Exp.rep_id(e));
+      children := [];
+      ignore(continue(e));
+      visit(List.rev_append(children^, rest));
+    };
+  ignore(TermBase.Exp.map_term(~f_exp=defer, root));
+  visit(children^);
+};
+
 let copy_descendant_entries =
     (~root_id: Id.t, ~root: Exp.t, ~prev: t('state), incr: t('state))
     : t('state) => {
   let acc = ref(incr);
-  let f_exp = (continue, e: Exp.t): Exp.t => {
-    let sub_id = Exp.rep_id(e);
+  iter_ids(root, ~f=sub_id =>
     if (!Id.equal(sub_id, root_id)) {
       switch (Id.Map.find(prev.entries, sub_id)) {
       | Some(sub_entry) => acc := add_entry(sub_id, sub_entry, acc^)
       | None => ()
       };
-    };
-    continue(e);
-  };
-  let _ = TermBase.Exp.map_term(~f_exp, root);
+    }
+  );
   acc^;
 };
 
@@ -179,15 +198,9 @@ let copy_descendant_entries =
  * so expand via prev_program_term rather than using only the map keys. */
 let ids_under = (entries: Id.Map.t(entry('state))): list(Id.t) => {
   let acc = ref([]);
-  let collect_subtree = (root: Exp.t): unit => {
-    let f_exp = (continue, e: Exp.t): Exp.t => {
-      acc := [Exp.rep_id(e), ...acc^];
-      continue(e);
-    };
-    let _ = TermBase.Exp.map_term(~f_exp, root);
-    ();
-  };
-  Id.Map.iter(entries, ~f=entry => collect_subtree(entry.prev_program_term));
+  Id.Map.iter(entries, ~f=entry =>
+    iter_ids(entry.prev_program_term, ~f=id => acc := [id, ...acc^])
+  );
   acc^;
 };
 
