@@ -202,10 +202,10 @@ let qcheck_subexp_synthesis_agrees =
     },
   );
 
-/* Disabled: a negation analyzed against Float keeps an Int `elab_term`, so the
-   two sides disagree -- `(()) +. - []` reports parent Float, fresh Int.
-   Module member types are a second witness class. Fails on ~0.3% of generated
-   programs. */
+/* Disabled: under a type function that it does not write, `() : (poly x -> x)`,
+   the `()` is recorded with the poly and gives its body `x` when checked again.
+   Around a parenthesized type definition the two can differ in parentheses
+   alone, `((?), (?))` and `(?, (?))` (seed 1). */
 let qcheck_subexp_synthesis_agrees_disabled =
   Alcotest.test_case(
     "Sub-expression synthesis agrees with a fresh run (disabled)", `Quick, () => {
