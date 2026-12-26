@@ -510,8 +510,6 @@ let rec bypass_parens_and_annot_pat = (pat: Pat.t) => {
   switch (pat.term) {
   | Parens(p)
   | Asc(p, _) => bypass_parens_and_annot_pat(p)
-  | Projector({ kind, _ }, p) when ProjectorKind.is_refractor(kind) =>
-    bypass_parens_and_annot_pat(p)
   | Projector(_)
   | Invalid(_)
   | EmptyHole
@@ -531,8 +529,6 @@ let rec bypass_parens_and_annot_pat = (pat: Pat.t) => {
 let rec bypass_parens_pat = (pat: Pat.t) => {
   switch (pat.term) {
   | Parens(p) => bypass_parens_pat(p)
-  | Projector({ kind, _ }, p) when ProjectorKind.is_refractor(kind) =>
-    bypass_parens_pat(p)
   | Projector(_)
   | Invalid(_)
   | EmptyHole
@@ -569,8 +565,6 @@ let binder_names = (tpat: TPat.t): list((string, Id.t)) =>
 let rec bypass_parens_typ = (typ: Typ.t) => {
   switch (typ.term) {
   | Parens(t) => bypass_parens_typ(t)
-  | Projector({ kind, _ }, t) when ProjectorKind.is_refractor(kind) =>
-    bypass_parens_typ(t)
   | Projector(_)
   | Unknown(_)
   | Atom(_)
@@ -1611,6 +1605,8 @@ let decide_code =
       | Constructor(v, _) => get_message(TerminalExp.ctr(v))
       | Module(_) => message_single(ModuleExp.single)
       | ModuleExp(_) => message_single(ModuleKeywordExp.single)
+      /* A refractor is kept beside the program, but `^^probe()` on an empty
+         hole makes a term (see Triggers.expand_projector) */
       | Projector({ kind, _ }, e) =>
         ProjectorKind.is_refractor(kind)
           ? get_message_exp(e.term) : projected(kind, Some(Exp(e)))
@@ -1712,7 +1708,6 @@ let decide_code =
       let typ_id = IdTagged.rep_id(ImplicitQuantification.strip_typ(typ));
       get_message(TypAnnPat.typann(~pat_id, ~typ_id));
     | Invalid(_) => Prose("Not a valid pattern")
-    /* The refractors are bypassed above */
     | Projector({ kind, _ }, p) => projected(kind, Some(Pat(p)))
     | Parens(_) =>
       // Shouldn't be hit?
@@ -1866,7 +1861,6 @@ let decide_code =
     /* bypassed above */
     | Parens(_) => NoDoc
     | Sig(_) => message_single(SigTyp.single)
-    /* The refractors are bypassed above */
     | Projector({ kind, _ }, t) => projected(kind, Some(Typ(t)))
     | DrvQuoteTy(Jdmt) =>
       Prose(

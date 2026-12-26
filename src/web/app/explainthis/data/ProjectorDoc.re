@@ -23,16 +23,30 @@ let hidden = (code: option(Any.t)): string => {
   what ++ ", which " ++ how;
 };
 
+/* Next to Fold, the only kind that can go on a pattern */
+let card = (code: option(Any.t)): string =>
+  switch (code) {
+  | Some(Pat(_)) => "A playing card or a hand of cards, as a pattern. A card stands for a pattern of a suit and a rank, such as `(Spades, _)`, where `_` matches any suit or rank, and a hand for a list of such patterns."
+  | Some(
+      Exp(_) | Typ(_) | TPat(_) | Mod(_) | Sig(_) | MPat(_) | Label(_) | Drv(_) |
+      Rul(_) |
+      Any(_),
+    )
+  | None => "A playing card or a hand of cards. A card stands for a tuple of its suit and rank, such as `(Spades, Jack)`, and a hand for a list of cards."
+  };
+
 /* The text for each kind of projector, as markdown. Those of the refractors
    are not shown today: their code stays on screen and is explained itself. */
 let explanation = (~code: option(Any.t), kind: ProjectorKind.t): string =>
   switch (kind) {
   | Fold =>
-    "This fold hides " ++ hidden(code) ++ ". Unfold it to see and edit it."
+    "This fold hides "
+    ++ hidden(code)
+    ++ ". Remove the fold to see and edit it."
   | Checkbox => "A checkbox for a boolean literal. It stands for `true` when it is checked and for `false` when it is not."
   | Slider => "A slider for a number literal. It stands for the number that it is set to."
   | SliderF => "A slider for a floating-point literal. It stands for the number that it is set to."
-  | Card => "A playing card or a hand of cards. A card stands for a tuple of its suit and rank, such as `(Spades, Jack)`, and a hand for a list of cards."
+  | Card => card(code)
   | Livelit => "A livelit is a live GUI widget. It stands for the value that is set with it."
   | TextArea => "A text box for a string literal. It stands for the string that is written in it, with its line breaks."
   | Table => "A table for a list of labeled tuples. Each row stands for a tuple, and the column headings are the labels."

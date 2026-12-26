@@ -274,6 +274,15 @@ let named = (name: string, label: Info.label): bool =>
   | _ => false
   };
 
+/* The words that a view shows */
+let words_of = (view: Virtual_dom.Vdom.Node.t): string =>
+  view
+  |> H.unsafe_convert_exn
+  |> H.inner_text
+  |> String.split_on_chars(~on=[' ', '\n'])
+  |> List.filter(~f=word => !String.is_empty(word))
+  |> String.concat(~sep=" ");
+
 /* The inspector's text with the caret at ¦ in [code] */
 let at_caret = (code: string): string => {
   let z = Test_Editing.parse_zipper(code);
@@ -293,11 +302,7 @@ let at_caret = (code: string): string => {
       entry_value: Haz3lcore.Indicated.entry_value(z, info_map),
     },
   )
-  |> H.unsafe_convert_exn
-  |> H.inner_text
-  |> String.split_on_chars(~on=[' ', '\n'])
-  |> List.filter(~f=word => !String.is_empty(word))
-  |> String.concat(~sep=" ");
+  |> words_of;
 };
 
 /* The inspector's text for the one expression or pattern of [code] that

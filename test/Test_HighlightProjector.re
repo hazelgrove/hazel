@@ -45,20 +45,27 @@ let parse = (source: string): Zipper.t =>
 let caret_at = (side: Util.Direction.t, z: Zipper.t, p: Piece.t): Zipper.t =>
   Option.value_exn(Move.jump_to_side_of_id(side, z, Piece.id(p)));
 
+let cursor_of =
+    ({ info_map, _ }: editor, z: Zipper.t)
+    : Web.Cursor.cursor(Web.Editors.Update.t) => {
+  ...Web.Cursor.empty,
+  info: Indicated.ci_of(z, info_map),
+  inspected: Indicated.presented_ci(z, info_map),
+  indicated_piece:
+    Indicated.for_decoration(z)
+    |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
+};
+
 /* As the sidebar asks, with the caret of `z` */
-let decide = ({ info_map, _ }: editor, z: Zipper.t): Web.ExplainThis.decision =>
+let decide = (e: editor, z: Zipper.t): Web.ExplainThis.decision => {
+  let cursor = cursor_of(e, z);
   Web.ExplainThis.decide(
     ~docs=Web.ExplainThisModel.init,
     ~indicated=Indicated.index(z),
-    ~projector=
-      Web.Cursor.indicated_projector({
-        ...Web.Cursor.empty,
-        indicated_piece:
-          Indicated.for_decoration(z)
-          |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
-      }),
-    Indicated.ci_of(z, info_map),
+    ~projector=Web.Cursor.indicated_projector(cursor),
+    cursor.info,
   );
+};
 
 let asked = (decision): list(Id.t) =>
   Id.Map.keys(fst(Web.ExplainThis.color_map_of(~globals, decision)));
@@ -301,6 +308,165 @@ let every_kind =
     },
   );
 
+/* === What the sidebar and the cursor inspector show === */
+
+let sidebar = (e: editor, z: Zipper.t): string => {
+  let cursor = cursor_of(e, z);
+  Web.ExplainThis.view(
+    ~globals,
+    ~inject=_ => Ui_effect.Ignore,
+    ~explainThisModel=Web.ExplainThisModel.init,
+    {
+      cursor: cursor.info,
+      indicated: Indicated.index(z),
+      projector: Web.Cursor.indicated_projector(cursor),
+      deduction: None,
+    },
+  )
+  |> Test_CursorInspector.words_of;
+};
+
+let inspector = (~globals=globals, cursor): string =>
+  Web.CursorInspector.view(~globals, cursor) |> Test_CursorInspector.words_of;
+
+let check_shows = (what: string, shown: string, part: string) =>
+  check(
+    bool,
+    what ++ " shows `" ++ part ++ "`: " ++ shown,
+    true,
+    String.is_substring(shown, ~substring=part),
+  );
+
+/* A projector on the tile with this token, and a part of its text */
+let texts = [
+  (
+    ProjectorKind.Fold,
+    "fun (a, b) -> a",
+    "fun",
+    "hides a function, which runs",
+  ),
+  (Fold, "1 + 2", "+", "hides an expression, which runs as usual."),
+  (Fold, "fun (a, b) -> a", "(", "hides a pattern, which is still part"),
+  (Fold, "let x : Int = ? in x", "Int", "hides a type, which"),
+  (Fold, "type T(a, b) = Int in ?", "(", "hides a type pattern, which"),
+  (Fold, "{ let x = 1 }", "let", "hides a module item, which"),
+  (Fold, "type S = { let x : Int } in ?", "let", "hides a signature item,"),
+  (Fold, "module M = ? in ?", "M", "hides a module name, which"),
+  (Fold, "1", "1", "Remove the fold to see and edit it."),
+  (Card, "(Spades, Jack)", "(", "stands for a tuple of its suit and rank"),
+  (Card, "fun (Spades, _) -> 1", "(", "stands for a pattern of a suit and"),
+];
+
+let sidebar_text =
+  test_case("the sidebar's title and text", `Quick, () =>
+    List.iter(
+      texts,
+      ~f=((kind, source, token, text)) => {
+        let z = parse(source);
+        let p = Option.value_exn(tile(token, Zipper.unselect_and_zip(z)));
+        let (z, pr) = Option.value_exn(project(kind, z, p));
+        let shown =
+          sidebar(editor_of(z), caret_at(Left, z, Projector(pr)));
+        check_shows(source, shown, ProjectorKind.label(kind));
+        check_shows(source, shown, text);
+      },
+    )
+  );
+
+/* The caret on the first of these pieces: the sidebar's text */
+let sidebar_at = (source: string, find, text: string) =>
+  test_case(
+    source,
+    `Quick,
+    () => {
+      let e = editor_of(parse(source));
+      let p = Option.value_exn(find(e.syntax.segment));
+      check_shows(source, sidebar(e, caret_at(Left, e.z, p)), text);
+    },
+  );
+
+/* The caret is on the parentheses, so the term says what is folded */
+let in_parentheses = [
+  sidebar_at("(^^fold(1 + 2))", tile("("), "hides an expression, which"),
+  sidebar_at(
+    "fun (^^fold((a, b))) -> 1",
+    tile("("),
+    "hides a pattern, which",
+  ),
+  sidebar_at(
+    "let x : (^^fold(Int)) = ? in x",
+    tile("("),
+    "hides a type, which",
+  ),
+];
+
+/* `^^probe()` on an empty hole makes a projector of a kind that leaves its
+   code on screen, so the hole is explained */
+let refractor_on_hole = [
+  sidebar_at("^^probe()", shown_projector, "Expression hole"),
+  sidebar_at("^^statics()", shown_projector, "Expression hole"),
+  sidebar_at(
+    "let ^^probe() = 1 in 2",
+    shown_projector,
+    "Expressions are not matched against",
+  ),
+];
+
+let inspector_label =
+  test_case(
+    "the cursor inspector's label",
+    `Quick,
+    () => {
+      List.iter(
+        [
+          ("^^fold(1 + 2)", "Projector (Fold)"),
+          ("fun ^^card((Spades, _)) -> 1", "Projector (Card)"),
+          ("let x : ^^fold(Int) = ? in x", "Projector (Fold)"),
+          ("type ^^fold(T(a, b)) = Int in ?", "Projector (Fold)"),
+        ],
+        ~f=((source, label)) => {
+          let e = editor_of(parse(source));
+          let p = Option.value_exn(shown_projector(e.syntax.segment));
+          let cursor = cursor_of(e, caret_at(Left, e.z, p));
+          check_shows(source, inspector(cursor), label);
+          /* An implied hole that is shown instead is not the projector */
+          let shown =
+            inspector(
+              ~globals={
+                ...globals,
+                settings: {
+                  ...globals.settings,
+                  quiver: true,
+                },
+              },
+              {
+                ...cursor,
+                editor_read_only: false,
+                implied_hole: Lazy.from_val(cursor.info),
+              },
+            );
+          check(
+            bool,
+            "an implied hole at " ++ source ++ ": " ++ shown,
+            false,
+            String.is_substring(shown, ~substring=label),
+          );
+        },
+      );
+      let e = editor_of(parse("1 + 2"));
+      let p = Option.value_exn(tile("+", e.syntax.segment));
+      check(
+        bool,
+        "no projector",
+        false,
+        String.is_substring(
+          inspector(cursor_of(e, caret_at(Left, e.z, p))),
+          ~substring="Projector",
+        ),
+      );
+    },
+  );
+
 /* No other sort can have a kind than `places` says */
 let everywhere =
   test_case("every kind on every term of these programs", `Slow, () =>
@@ -484,7 +650,9 @@ let random =
 let tests = (
   "HighlightProjector",
   fixed
-  @ [every_kind, everywhere]
+  @ [every_kind, everywhere, sidebar_text, inspector_label]
+  @ in_parentheses
+  @ refractor_on_hole
   @ List.map(toggles, ~f=every_refractor)
   @ random,
 );
