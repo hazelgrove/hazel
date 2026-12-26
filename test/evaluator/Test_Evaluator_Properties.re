@@ -890,9 +890,21 @@ let no_comparison = (~require_comparison: bool, reason: string): unit =>
     );
   };
 
+/* Both runs evaluate the same edited term, so a test has the same site id.
+   Keep the order of sites and of every execution at each site. */
+let test_reports = exp => {
+  let instance =
+    testable(TestMap.pp_instance_report, (a, b) =>
+      a.status == b.status
+      && a.hint == b.hint
+      && Alcotest.equal(exp, a.exp, b.exp)
+    );
+  list(pair(testable(Id.pp, Id.equal), list(instance)));
+};
+
 /* Runs the programs in turn, each with the cache of the run before it, and
-   checks that each after the first gives what it gives from scratch, its probes'
-   samples included. Skips and `require_comparison` as above. */
+   checks that each after the first gives what it gives from scratch, its test
+   reports and probe samples included. Skips and `require_comparison` as above. */
 let check_incremental_runs =
     (
       ~step_limit: int=10000,
@@ -952,6 +964,12 @@ let check_incremental_runs =
             Some(LimitedCompleted((e_incr, state_incr))),
           ) =>
           Option.iter(compared, ~f=incr);
+          check(
+            test_reports(testable),
+            msg ++ " (test reports)",
+            TestMap.to_list(state_fresh.tests),
+            TestMap.to_list(state_incr.tests),
+          );
           check(testable, msg, e_fresh, e_incr);
           check_same_samples(
             msg,

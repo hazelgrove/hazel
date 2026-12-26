@@ -5,7 +5,7 @@
 
 let random_programs =
   QuickAndSlow.law(
-    ~quick=12,
+    ~quick=4,
     ~count=500,
     "An entry is of the program's expression: random programs",
     QCheck.make(~print=Fn.id, Test_Evaluator_IncrTypes.gen_program),

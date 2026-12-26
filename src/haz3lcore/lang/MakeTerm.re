@@ -2199,6 +2199,9 @@ and rul = (unsorted): Rul.t => {
         get_secondary(ids),
       ),
   };
+  /* No rule tiles to adopt. Rul.ids uses the scrutinee's ids when
+     asked for the ids of rules without delimiters. */
+  let no_rules = () => mk_rules(e, [], []);
   switch (e) {
   | { term: MultiHole(_), _ } =>
     switch (unsorted) {
@@ -2210,11 +2213,11 @@ and rul = (unsorted): Rul.t => {
           List.zip_exn(ps, leading_clauses @ [last_clause]),
           ids(unsorted),
         )
-      | None => mk_rules(e, [], [Id.invalid])
+      | None => no_rules()
       }
-    | _ => mk_rules(e, [], [Id.invalid])
+    | _ => no_rules()
     }
-  | _ => mk_rules(e, [], [Id.invalid])
+  | _ => no_rules()
   };
 }
 
@@ -2968,7 +2971,7 @@ module Incr = {
     let term =
       switch (term) {
       | Some(term) => term
-      | None => IdTagged.mk_internal([Id.invalid], EmptyHole: Exp.term)
+      | None => raise(Recompose)
       };
     (term, terms);
   };
