@@ -1256,8 +1256,8 @@ let exp_mark_err_view =
   | DuplicateLabel(_, _)
   | DuplicateVar(_, _)
   | NoMeet(_)
-  | CompareFun(_) => common_from_core()
-  | ExpectationMismatch(_) => div_err(from_core())
+  | CompareFun(_)
+  | ExpectationMismatch(_) => common_from_core()
   | TypeArgumentsNotFound(arguments) =>
     div_err(
       parts_view(
