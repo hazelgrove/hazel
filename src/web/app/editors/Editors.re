@@ -139,25 +139,36 @@ module Model = {
     | Config(m) => "config:" ++ string_of_int(m.current)
     | Exercises(m) => "exercises:" ++ string_of_int(m.current);
 
-  /* Auxiliary classes on the main div, so CSS can target derivation-kind
-     scratchpads inside the unified Scratch/Documentation modes. */
-  let extra_main_classes = (model: t): list(string) => {
-    let scratchpad_kind_class = (m: ScratchMode.Model.t) => {
-      let current = List.nth_exn(m.scratchpads, m.current);
-      switch (current.kind) {
-      | Code(_) => []
-      | Drv(_) => ["Derivations"]
-      };
-    };
+  /* Only DerivationExerciseMode.View offers a rule palette. Its hidden
+     preview checks an example deduction each time its settings change. */
+  let shows_derivation = (model: t) =>
     switch (model) {
     | Scratch(m)
-    | Documentation(m) => scratchpad_kind_class(m)
+    | Documentation(m) =>
+      switch (List.nth_exn(m.scratchpads, m.current).kind) {
+      | Code(_) => false
+      | Drv(_) => true
+      }
+    | Exercises(m) =>
+      switch (ExercisesMode.Model.get_current(m)) {
+      | Derivation(_) => true
+      | Code(_)
+      | Theorem(_) => false
+      }
+    | Tutorial(_)
+    | Config(_) => false
+    };
+
+  /* Auxiliary classes on the main div, so CSS can target derivation-kind
+     scratchpads inside the unified Scratch/Documentation modes. */
+  let extra_main_classes = (model: t): list(string) =>
+    switch (model) {
+    | Scratch(_)
+    | Documentation(_) => shows_derivation(model) ? ["Derivations"] : []
     | Tutorial(_)
     | Exercises(_)
-    /* config slides are always Code, never derivations */
     | Config(_) => []
     };
-  };
 };
 
 /* Legacy-friendly wrapper for the Store.Mode key. Old persisted values

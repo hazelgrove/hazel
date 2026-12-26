@@ -25,6 +25,7 @@ module Model: {
   let mode_string: t => string;
   let supports_viewport_culling: t => bool;
   let editor_key: t => string;
+  let shows_derivation: t => bool;
   let extra_main_classes: t => list(string);
 };
 module StoreMode: {

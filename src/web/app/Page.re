@@ -1142,7 +1142,8 @@ module View = {
       sidebar,
       bottom_bar,
       ContextInspector.view(~globals, cursor.info),
-      HoverRuleSpec.view(~globals),
+      Editors.Model.shows_derivation(editors)
+        ? HoverRuleSpec.view(~globals) : Node.none,
     ];
   };
 
