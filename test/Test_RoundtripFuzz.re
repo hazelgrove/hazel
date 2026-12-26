@@ -164,6 +164,12 @@ let wide_edit = n =>
   switch (n mod 32) {
   | 16 => start_member("let b =")
   | 17 => start_member("type T =")
+  /* Clicking back across a definition reassembles its pieces before
+     the next key, unlike moving within the current token. */
+  | 18 => [
+      Action.Move(Point(Util.Point.mk(~row=0, ~col=n / 32 mod 16), None)),
+      Insert("7"),
+    ]
   | _ => [wide_action_of(n)]
   };
 
