@@ -61,6 +61,8 @@ let is_placeholder = (elaborated: Exp.t): bool =>
   switch (elaborated.term) {
   | Var(x) =>
     String.equal(x, statics_disabled) || String.equal(x, dynamics_disabled)
+  /* dh_err makes every stand-in, and makes only a Var: no other form, of
+     today or later, is one */
   | _ => false
   };
 
