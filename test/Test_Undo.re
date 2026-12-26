@@ -985,10 +985,11 @@ let tests = (
             Page.Update.get_editor(model.History.Model.current).rename,
           );
         let submit = (model, name) =>
-          step(
-            step(model, field(Cancel)),
-            field(Submit(draft(model), name)),
-          );
+          step(model, field(Submit(draft(model), name)));
+        let concurrent = step(opened, Globals(ActiveEditor(Paste(" "))));
+        let restored = step(concurrent,undo);
+        check(string,"intervening edit undone",text_of(start),text_of(restored));
+        check(bool,"undo does not reopen a field",true,Option.is_none(Page.Update.get_editor(restored.current).rename));
         let refused = submit(opened, "let");
         check(
           bool,

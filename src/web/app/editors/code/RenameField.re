@@ -140,10 +140,7 @@ let view = (~inject, ~font_metrics, editor: Editor.t, field) => {
         Js.Unsafe.coerce(
           Option.value_exn(Js.Opt.to_option(evt##.currentTarget)),
         );
-      /* Drop the transient field before the historic action snapshots
-         this page. Both updates render together, so a refusal keeps focus. */
-      let value = Js.to_string(el##.value);
-      Effect.Many([send(Cancel), inject(Submit(field, value))]);
+      send(Submit(field, Js.to_string(el##.value)));
     /* Text editing belongs to the native input. */
     | _ => Effect.Ignore
     };
