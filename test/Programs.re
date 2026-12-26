@@ -771,6 +771,23 @@ and gen_operation = (scope, t, fuel, st): string => {
       x,
       gen_exp(bind(scope, x, t1), t, fuel - 1, st),
     );
+  | Sum(_, constructors) when Option.is_none(of_option(t)) =>
+    /* A constructor given to a function */
+    switch (
+      List.filter_map(meant(constructors), ~f=((constructor, t1)) =>
+        Option.map(t1, ~f=t1 => (constructor, t1))
+      )
+    ) {
+    | [] => gen_intro(scope, t, fuel, st)
+    | [_, ..._] as taking =>
+      let (constructor, t1) = pick(taking, st);
+      Printf.sprintf(
+        "(fun (k : %s) -> k(%s))(%s)",
+        show(Arrow(t1, t)),
+        gen_exp(scope, t1, fuel - 1, st),
+        constructor,
+      );
+    }
   | Int => operation(["+", "-", "*"], Int)
   | String => operation(["++"], String)
   | Bool when percent(40, st) => operation(["<", "=="], Int)
