@@ -110,7 +110,13 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
         Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
 
       /* Build the syntax cache with statics */
-      let syntax = CachedSyntax.mk(zipper, ~info_map, ~dyn_map=Id.Map.empty);
+      let syntax =
+        CachedSyntax.mk(
+          ~show_implicit_quantifiers=true,
+          zipper,
+          ~info_map,
+          ~dyn_map=Id.Map.empty,
+        );
 
       /* Call MultiProbe to get probe term IDs using the sophisticated version.
          Use target_subterm_ids to narrow the anchor (e.g. Let/Module → def),
@@ -125,7 +131,7 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
                   target_id,
                   syntax.term_data,
                   syntax.terms,
-                  CachedSyntax.measured(syntax),
+                  syntax.measured,
                   info_map,
                 )
               ) {
@@ -157,12 +163,12 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
                 TermData.extreme_measures(
                   a,
                   syntax.term_data,
-                  CachedSyntax.measured(syntax),
+                  syntax.measured,
                 ),
                 TermData.extreme_measures(
                   b,
                   syntax.term_data,
-                  CachedSyntax.measured(syntax),
+                  syntax.measured,
                 ),
               ) {
               | (Some((_, ea)), Some((_, eb))) =>
@@ -331,6 +337,13 @@ x # no probe #|},
       {|let x = ( # x #
   brush = "a", # "a" #
   palette = 1 + 2 # 1 + 2 #
+) in
+x # no probe #|},
+  ),
+  test_probe_placement(
+    ~name="Multi-line record of one field - probe its value",
+    ~code={|let x = ( # x #
+  brush = "a" # "a" #
 ) in
 x # no probe #|},
   ),
@@ -603,7 +616,45 @@ in f(1, true)      # no probe #|},
   ),
 ];
 
+/* Whether a type probe can stand at each item of a module, by what the item
+   begins with. */
+let module_item_type_probe_tests = [
+  test_case(
+    "A type probe stands at a module's item that defines a value",
+    `Quick,
+    () => {
+      let program = "{ type T = Int; let x : T = 1; let f(y) = y; module N = { let z = 2 } }";
+      let zipper = Option.value_exn(Parser.to_zipper(~root=Exp, program));
+      let MakeTerm.{ term, _ } =
+        MakeTerm.go(Zipper.unselect_and_zip(zipper));
+      let (info_map, _) =
+        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+      let items =
+        Id.Map.to_alist(info_map)
+        |> List.filter_map(~f=((id, info: Info.t)) =>
+             switch (info) {
+             | InfoMod({ user_term: { term: ModType(_), _ }, _ }) =>
+               Some(("type", ProbePerform.can_statics(id, info_map)))
+             | InfoMod({ user_term: { term: ModLet(_), _ }, _ }) =>
+               Some(("let", ProbePerform.can_statics(id, info_map)))
+             | InfoMod({ user_term: { term: ModuleMod(_), _ }, _ }) =>
+               Some(("module", ProbePerform.can_statics(id, info_map)))
+             | _ => None
+             }
+           )
+        |> List.dedup_and_sort(~compare=Poly.compare);
+      check(
+        list(pair(string, bool)),
+        "each kind of item",
+        [("let", true), ("module", true), ("type", false)],
+        items,
+      );
+    },
+  ),
+];
+
 let tests = [
+  ("MultiProbe.ModuleItemTypes", module_item_type_probe_tests),
   ("MultiProbe.Basic", basic_tests),
   ("MultiProbe.FunctionSugar", function_sugar_tests),
   ("MultiProbe.DefaultSelection", nested_multiline_tests),

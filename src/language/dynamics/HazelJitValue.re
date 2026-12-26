@@ -158,6 +158,8 @@ module G =
     let default_value = () =>
       shared_ids^ ? shared_tag : IdTagged.IdTag.fresh();
   });
+/* A list's element type where none is known: ?, which every element has */
+let unknown_elt = (): Typ.t => G.Typ.unknown(G.TypeProvenance.internal());
 
 let unsupported = HazelJit.unsupported;
 
@@ -220,15 +222,14 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
             );
   | Atom(Bool(b)) => inject(Js.bool(b))
   | Atom(String(s)) => jstr(s)
-  | ListLit(vs) =>
+  | ListLit((vs, _)) =>
     List.fold_right(
       vs,
       ~f=(v, t) => cons(to_js(v), t),
       ~init=inject(Js.null),
     )
-  | Cons(h, t) => cons(to_js(h), to_js(t))
+  | Cons(h, t, _) => cons(to_js(h), to_js(t))
   | Tuple(vs) => tuple(vs)
-  | TupLabel(_) => tuple([v])
   | Constructor(name, _) => Js.Unsafe.obj([|("c", jstr(name))|])
   | Ap(Forward, { term: Constructor(name, _), _ }, arg) =>
     Js.Unsafe.obj([|("c", jstr(name)), ("v", to_js(arg))|])
@@ -241,17 +242,14 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
       ),
     );
   }
-and tuple = (vs: list(Exp.t)): Js.Unsafe.any => {
+and tuple = (vs: list(TupleEntry.t(Exp.t))): Js.Unsafe.any => {
+  /* (^ticket(761)) an explicitly unlabeled entry, (_=v), is the entry itself */
   let parts =
-    List.map(vs, ~f=(v: Exp.t) =>
-      switch (Exp.match_tup_label(v), Exp.term_of(v)) {
-      | (Some((l, v)), _) => (Some(l), to_js(v))
-      /* (^ticket(761)) an explicitly unlabeled entry, (_=v), is the entry itself (HazelJit.is_nonlabel) */
-      | (None, TupLabel(l, v)) when HazelJit.is_nonlabel(l) => (
-          None,
-          to_js(v),
-        )
-      | (None, _) => (None, to_js(v))
+    List.map(vs, ~f=entry =>
+      switch (TupleEntry.label_status(entry)) {
+      | Named(l) => (Some(l), to_js(TupleEntry.value(entry)))
+      | NoLabel => (None, to_js(TupleEntry.value(entry)))
+      | UnknownLabel => unsupported("a hole")
       }
     );
   let arr = Js.array(Array.of_list(List.map(parts, ~f=snd)));
@@ -282,7 +280,10 @@ let types_of = (c: HazelJit.compiled): types => {
 let rec shape = (ts: types, depth: int, t: Typ.t): option(Typ.t) =>
   switch (t.term) {
   | Parens(t)
-  | Rec(_, t) => shape(ts, depth, t)
+  | Rec(_, t)
+  /* a parameterized alias applied (UpdateCmd(a), say): its body, the parameter unread */
+  | TypAbs(_, t) => shape(ts, depth, t)
+  | TypParamAp(t, _) when depth < 8 => shape(ts, depth + 1, t)
   | Var(x) when depth < 8 =>
     switch (Stdlib.Hashtbl.find_opt(ts.aliases, TyVar.written(x))) {
     | Some(t) => shape(ts, depth + 1, t)
@@ -299,9 +300,6 @@ let whole = (f: float): Bigint.t =>
   Float.abs(f) < 1073741824.0
     ? Bigint.of_int(int_of_float(f))
     : Bigint.of_string(Printf.sprintf("%.0f", f));
-
-let shared_true = G.Exp.bool(true);
-let shared_false = G.Exp.bool(false);
 
 /* ~seen: the functions being carried back, outermost first: one met again inside itself is a recursive function (or
    one that captures itself through another), which a Hazel closure cannot hold as a plain value */
@@ -332,9 +330,7 @@ let rec of_js =
     | _ => G.Exp.big_int(n)
     };
   | "string" => G.Exp.string(Js.to_string(Js.Unsafe.coerce(v)))
-  /* one shared node per truth value, as the interpreter's values share the literals they came from: a tape of 25,600
-     cells carried back with a fresh node each was too large to send to the eval worker on every run (^ticket(1071)) */
-  | "boolean" => Js.to_bool(Js.Unsafe.coerce(v)) ? shared_true : shared_false
+  | "boolean" => G.Exp.bool(Js.to_bool(Js.Unsafe.coerce(v)))
   | "function" when has(v, "$k") =>
     /* a function the compiled code made: its Hazel function, closed over the values it captured, each carried back
        (with no type to go by) */
@@ -362,7 +358,13 @@ let rec of_js =
     unsupported(
       "a function in the answer that hazel-jit did not make (a builtin, say)",
     )
-  | "object" when is_null(v) => G.Exp.list_lit([])
+  | "object" when is_null(v) =>
+    let elt =
+      switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
+      | Some(List(t)) => t
+      | _ => unknown_elt()
+      };
+    G.Exp.list_lit(~ty=elt, []);
   | "object" when is_array(v) => of_tuple(~seen, ts, ty, v)
   | "object" when has(v, "c") =>
     let name = Js.to_string(Js.Unsafe.coerce(get(v, "c")));
@@ -392,7 +394,10 @@ let rec of_js =
       is_null(v)
         ? List.rev(acc)
         : walk(get(v, "t"), [of_js(~seen, ts, elt, get(v, "h")), ...acc]);
-    G.Exp.list_lit(walk(v, []));
+    G.Exp.list_lit(
+      ~ty=Option.value_or_thunk(elt, ~default=unknown_elt),
+      walk(v, []),
+    );
   | t => unsupported("a JS " ++ t ++ " in the answer")
   };
 }
@@ -405,10 +410,10 @@ and of_tuple = (~seen, ts: types, ty: option(Typ.t), v: Js.Unsafe.any): Exp.t =>
   let fields: list((option(string), option(Typ.t))) =
     switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
     | Some(Prod(tys)) when List.length(tys) == n =>
-      List.map(tys, ~f=(t: Typ.t) =>
-        switch (Typ.match_tup_label(t)) {
+      List.map(tys, ~f=entry =>
+        switch (Typ.match_tup_label(entry)) {
         | Some((l, t)) => (Some(l), Some(t))
-        | None => (None, Some(t))
+        | None => (None, Some(TupleEntry.value(entry)))
         }
       )
     | _ =>
@@ -448,12 +453,12 @@ and of_tuple = (~seen, ts: types, ty: option(Typ.t), v: Js.Unsafe.any): Exp.t =>
       ~f=(i, (l, t)) => {
         let e = of_js(~seen, ts, t, at(i));
         switch (l) {
-        | Some(l) => G.Exp.tup_label(G.Exp.label(l), e)
-        | None => e
+        | Some(l) => G.Exp.labeled(l, e)
+        | None => Grammar.Unlabeled(e)
         };
       },
     );
-  G.Exp.tuple(comps);
+  G.Exp.tuple_entries(comps);
 };
 
 /* ---- back as a diff (^ticket(709), a sub-experiment of ^ticket(694); Matthew, 2026-11-07: "the answer back (of_js) as a
@@ -571,28 +576,18 @@ let rec patch =
         let tys =
           switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
           | Some(Prod(tys)) when List.length(tys) == List.length(items) =>
-            List.map(tys, ~f=(t: Typ.t) =>
-              switch (Typ.match_tup_label(t)) {
-              | Some((_, t)) => Some(t)
-              | None => Some(t)
-              }
-            )
+            List.map(tys, ~f=entry => Some(TupleEntry.value(entry)))
           | _ => List.map(items, ~f=_ => None)
           };
-        G.Exp.tuple(
-          List.mapi(List.zip_exn(items, tys), ~f=(i, (e: Exp.t, t)) =>
+        G.Exp.tuple_entries(
+          List.mapi(List.zip_exn(items, tys), ~f=(i, (entry, t)) =>
             switch (List.Assoc.find(changes, ~equal=Int.equal, i)) {
-            | None => e
-            | Some(di) =>
-              switch (Exp.term_of(e)) {
-              | TupLabel(l, inner) =>
-                G.Exp.tup_label(l, patch(ts, t, inner, di))
-              | _ => patch(ts, t, e, di)
-              }
+            | None => entry
+            | Some(di) => TupleEntry.map(e => patch(ts, t, e, di), entry)
             }
           ),
         );
-      | ListLit(xs) when has(d, "l") =>
+      | ListLit((xs, lty)) when has(d, "l") =>
         let elt =
           switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
           | Some(List(t)) => Some(t)
@@ -640,7 +635,7 @@ let rec patch =
               unsupported("patch: an edit it does not know");
             }
           };
-        G.Exp.list_lit(go(js_list(get(d, "l")), xs, []));
+        G.Exp.list_lit(~ty=lty, go(js_list(get(d, "l")), xs, []));
       | _ => unsupported("patch: the diff does not fit the value")
       };
     };
@@ -781,78 +776,12 @@ let answer_of = (v: view, js: Js.Unsafe.any): result(Exp.t, string) =>
   | exception exn => Error(message(exn))
   };
 
-/* (foreign-ref design) ForeignStore's value under an id, as JS: what a
-   compiled view's foreign_get and $R.query (globalThis.hazelForeignRead)
-   read. undefined when nothing is stored, and the caller takes what the
-   ref carries. Each entry is converted once per store version. */
-let foreign_js: Stdlib.Hashtbl.t(string, (int, Js.Unsafe.any)) =
-  Stdlib.Hashtbl.create(4);
-let foreign_read = (id: string): option(Js.Unsafe.any) =>
-  switch (ForeignStore.find(id)) {
-  | None => None
-  | Some(v) =>
-    switch (Stdlib.Hashtbl.find_opt(foreign_js, id)) {
-    | Some((at, js)) when at == ForeignStore.version^ => Some(js)
-    | _ =>
-      let js = to_js(v);
-      Stdlib.Hashtbl.replace(foreign_js, id, (ForeignStore.version^, js));
-      Some(js);
-    }
-  };
-/* (^ticket(1071), recovering #3010's speed) foreign_set in a compiled update. Its writes wait here while the update
-   runs (HazelJitDOM.run_update puts them here, newest first, and reads its own writes back from here), and go to the
-   store only when the whole update has run compiled: one that stops part way runs again on the interpreter, from the
-   store as it was. */
-let foreign_pending: ref(list((string, Js.Unsafe.any))) = ref([]);
-let foreign_pending_read = (id: string): option(Js.Unsafe.any) =>
-  List.Assoc.find(foreign_pending^, id, ~equal=String.equal);
-
-/* A written JS value carried back as Hazel: as a diff against the Hazel value it replaces (the stored one, else the
-   ref's init), as a compiled update's new model is, so every part it did not change is the old value's own and a
-   number where a Float was stays a Float. With neither, read by its shape alone. */
-let foreign_write =
-    (ts: types, ~init: option(Exp.t), id: string, js: Js.Unsafe.any): unit => {
-  let e =
-    switch (ForeignStore.find(id), foreign_read(id)) {
-    | (Some(old), Some(old_js)) => patch(ts, None, old, diff(old_js, js))
-    | _ =>
-      switch (init) {
-      | Some(old) => patch(ts, None, old, diff(to_js(old), js))
-      | None => of_js(ts, None, js)
-      }
-    };
-  ForeignStore.set(id, e);
-  /* the next compiled read takes this JS value as it is, with no conversion */
-  Stdlib.Hashtbl.replace(foreign_js, id, (ForeignStore.version^, js));
-};
-
-/* The waiting writes, oldest first, so the last write to an id wins. ~model: the model the update was given, whose
-   ref (when the model is one) gives an id's init. */
-let foreign_commit = (ts: types, ~model: Exp.t): unit => {
-  let writes = List.rev(foreign_pending^);
-  foreign_pending := [];
-  let init_of = id =>
-    switch (ForeignStore.of_ref(model)) {
-    | Some((rid, init)) when String.equal(rid, id) => Some(init)
-    | _ => None
-    };
-  List.iter(writes, ~f=((id, js)) =>
-    foreign_write(ts, ~init=init_of(id), id, js)
-  );
-};
-
 /* (^ticket(715), ^report(45)'s next step 2) The definition's update, compiled, on a model and an action: when it answers
    Pure(new model), the new model carried back as a diff against the model it was given (patch: every part it did not
    change is that model's own, the same Hazel value), read by the definition's Model type when it names one. Any other
    command, or a diff that does not fit, is Error: the caller runs the update on the interpreter, as before. */
 let call_update =
-    (
-      ~run_cmd: option(Js.Unsafe.any => Js.Unsafe.any)=?,
-      v: view,
-      model: Exp.t,
-      action: Exp.t,
-    )
-    : result(Exp.t, string) => {
+    (v: view, model: Exp.t, action: Exp.t): result(Exp.t, string) => {
   let update = get(v.members, "update");
   if (typeof(update) != "function") {
     Error("the definition has no update member");
@@ -862,7 +791,6 @@ let call_update =
       ++ Js.to_string(Js.Unsafe.coerce(get(update, "$missing"))),
     );
   } else {
-    foreign_pending := [];
     switch (
       {
         let before = to_js(model);
@@ -884,33 +812,13 @@ let call_update =
             );
           patch(v.types, ty, model, diff(before, get(cmd, "v")));
         } else {
-          /* (foreign data) an update that reads and writes foreign data is
-             a command tree, not Pure: the caller's runner (HazelJitDOM's
-             run_update) runs its foreign commands in JS, down to the model */
-          switch (run_cmd) {
-          | Some(run) =>
-            let ty =
-              Option.map(
-                Stdlib.Hashtbl.find_opt(v.types.aliases, "Model"),
-                ~f=(t: Typ.t) =>
-                t
-              );
-            let m = patch(v.types, ty, model, diff(before, run(cmd)));
-            /* the whole update ran compiled: its foreign writes now */
-            foreign_commit(v.types, ~model);
-            m;
-          | None => unsupported("an update command other than Pure")
-          };
+          unsupported("an update command other than Pure");
         };
       }
     ) {
     | m => Ok(m)
-    | exception (HazelJit.Unsupported(why)) =>
-      foreign_pending := [];
-      Error(why);
-    | exception exn =>
-      foreign_pending := [];
-      Error(message(exn));
+    | exception (HazelJit.Unsupported(why)) => Error(why)
+    | exception exn => Error(message(exn))
     };
   };
 };
@@ -950,15 +858,3 @@ let with_budget = (f: unit => 'a): 'a => {
     raise(exn);
   };
 };
-
-let () =
-  Js.Unsafe.set(
-    Js.Unsafe.global,
-    "hazelForeignRead",
-    Js.wrap_callback((id: Js.t(Js.js_string), carried: Js.Unsafe.any) =>
-      switch (foreign_read(Js.to_string(id))) {
-      | Some(js) => js
-      | None => carried
-      }
-    ),
-  );

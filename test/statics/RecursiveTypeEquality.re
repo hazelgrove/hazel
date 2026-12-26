@@ -5,14 +5,17 @@ open Language;
 
 type binding =
   | Recursive(int)
-  | Universal(int);
+  /* Of a `poly` or an `abs`, which binder. */
+  | Universal(int, int);
 type node =
   | Link(int)
   | Leaf(Typ.t)
   | Shape(string, list(int))
   | Unordered(list(int))
-  | Forall(bool, int)
-  | Bound(int);
+  /* A `poly` or an `abs`, by its name, and whether each binder names a
+     variable. */
+  | Forall(string, list(bool), int)
+  | Bound(int, int);
 
 let graph = ty => {
   let nodes = Stdlib.Hashtbl.create(32);
@@ -27,6 +30,14 @@ let graph = ty => {
     Stdlib.Hashtbl.add(nodes, id, node);
     id;
   };
+  let labelled = (l: Label.t) =>
+    switch (l.term) {
+    | Label(name) => "label " ++ name
+    | ExplicitNonlabel => "no label"
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_) => "label hole"
+    };
   let rec build = (env, ty: Typ.t) => {
     let sub = build(env);
     let bind = (tp, binding) =>
@@ -34,35 +45,62 @@ let graph = ty => {
       | Some(n) => [(n, binding), ...env]
       | None => env
       };
+    /* A name is the last binder's of it: `poly (x, y, x) -> x` is
+       `poly (z, y, x) -> x`. */
+    let forall = (former, tp, body) => {
+      let id = alloc();
+      let names = List.map(TPat.binders_of(tp), ~f=TPat.tyvar_of_utpat);
+      let env =
+        List.foldi(names, ~init=env, ~f=(i, env, name) =>
+          switch (name) {
+          | Some(n) => [(n, Universal(id, i)), ...env]
+          | None => env
+          }
+        );
+      let body = build(env, body);
+      Stdlib.Hashtbl.add(
+        nodes,
+        id,
+        Forall(former, List.map(names, ~f=Option.is_some), body),
+      );
+      id;
+    };
     switch (ty.term) {
     | Rec(tp, body) =>
       let id = alloc();
       let body = build(bind(tp, Recursive(id)), body);
       Stdlib.Hashtbl.add(nodes, id, Link(body));
       id;
-    | Poly(tp, body) =>
-      let id = alloc();
-      let body = build(bind(tp, Universal(id)), body);
-      Stdlib.Hashtbl.add(
-        nodes,
-        id,
-        Forall(Option.is_some(TPat.tyvar_of_utpat(tp)), body),
-      );
-      id;
+    | Poly(tp, body) => forall("poly", tp, body)
+    | TypAbs(tp, body) => forall("abs", tp, body)
+    | TypParamAp(f, arg) =>
+      put(Shape("type application", [sub(f), sub(arg)]))
+    | TypTuple(ts) => put(Shape("type tuple", List.map(ts, ~f=sub)))
     | Var(n) =>
       switch (List.Assoc.find(env, n, ~equal=TyVar.equal)) {
       | Some(Recursive(id)) => put(Link(id))
-      | Some(Universal(id)) => put(Bound(id))
+      | Some(Universal(id, i)) => put(Bound(id, i))
       | None => put(Leaf(ty))
       }
     | Parens(t)
-    | Projector(_, t)
-    | Splice(t) => sub(t)
+    | Splice(t)
+    | Projector(_, t) => sub(t)
     | List(t) => put(Shape("list", [sub(t)]))
     | Arrow(a, b) => put(Shape("arrow", [sub(a), sub(b)]))
-    | Prod(ts) => put(Shape("product", List.map(ts, ~f=sub)))
-    | TupLabel(a, b) => put(Shape("labelled", [sub(a), sub(b)]))
-    | ProdProjection(a, b) => put(Shape("projection", [sub(a), sub(b)]))
+    | Prod(entries) =>
+      put(
+        Shape(
+          "product",
+          List.map(entries, ~f=entry =>
+            switch (entry) {
+            | Labeled(_, l, t) => put(Shape(labelled(l), [sub(t)]))
+            | Unlabeled(t) => sub(t)
+            }
+          ),
+        ),
+      )
+    | ProdProjection(t, l) =>
+      put(Shape("projection of " ++ labelled(l), [sub(t)]))
     | ProdExtension(a, b) => put(Shape("extension", [sub(a), sub(b)]))
     | Sum(variants) =>
       put(
@@ -82,13 +120,15 @@ let graph = ty => {
         ),
       )
     | Sig(s) =>
+      /* A member read on its own has the definitions of others in it, which may
+         be applied: `y(Int)` where `type y(a) = [a]`. */
+      let normal = Typ.normalize(Ctx.empty);
       let members =
         Typ.sig_members(s)
         |> List.map(~f=(m: Sig.member) =>
              switch (m) {
-             | Val(n, t) => ("value:" ++ n, Some(t))
-             | TypeManifest(n, t) => ("type:" ++ n, Some(t))
-             | TypeAbstract(n) => ("abstract type:" ++ n, None)
+             | Val(n, t) => ("value:" ++ n, normal(t))
+             | TypeManifest(n, t) => ("type:" ++ n, normal(t))
              }
            )
         |> List.sort(~compare=((a, _), (b, _)) => String.compare(a, b));
@@ -97,14 +137,14 @@ let graph = ty => {
           Sig.has_hole_item(Sig.items(s))
             ? "signature with hole" : "signature",
           List.map(members, ~f=((name, t)) =>
-            put(Shape(name, Option.to_list(Option.map(t, ~f=sub))))
+            put(Shape(name, [sub(t)]))
           ),
         ),
       );
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
-    | ExplicitNonlabel
+    | Deferral
     | Label(_)
     | ProofOf(_)
     | TypeMember(_) => put(Leaf(ty))
@@ -147,12 +187,13 @@ let equal = (a, b) => {
         let seen = [(a, b, bindings), ...seen];
         switch (na, nb) {
         | (Leaf(a), Leaf(b)) => Typ.fast_equal(a, b)
-        | (Bound(x), Bound(y)) =>
-          Option.equal(
-            Int.equal,
-            List.Assoc.find(bindings, x, ~equal=Int.equal),
-            Some(y),
-          )
+        | (Bound(x, i), Bound(y, j)) =>
+          Int.equal(i, j)
+          && Option.equal(
+               Int.equal,
+               List.Assoc.find(bindings, x, ~equal=Int.equal),
+               Some(y),
+             )
         | (Shape(x, xs), Shape(y, ys)) =>
           String.equal(x, y) && List.equal(go(seen, bindings), xs, ys)
         | (Unordered(xs), Unordered(ys)) =>
@@ -173,8 +214,9 @@ let equal = (a, b) => {
               )
             };
           match_all(xs, ys);
-        | (Forall(named_a, x), Forall(named_b, y)) =>
-          Bool.equal(named_a, named_b)
+        | (Forall(former_a, named_a, x), Forall(former_b, named_b, y)) =>
+          String.equal(former_a, former_b)
+          && List.equal(Bool.equal, named_a, named_b)
           && {
             let bindings =
               [

@@ -14,7 +14,7 @@ type update =
   | ReplaceCardInHand(int, CardTypes.card);
 let update: (CardTypes.state, update) => CardTypes.state;
 module SyntaxTerm: {
-  let put: (ProjectorBase.info, CardTypes.state) => option(Language.Any.t);
+  let put: (ProjectorBase.info, CardTypes.state) => option(Base.segment);
   let get_opt: Language.Any.t => option(CardTypes.state);
   let get: ProjectorBase.info => CardTypes.state;
   let width_of_any: ProjectorBase.info => int;

@@ -2,7 +2,7 @@
 
 These `.hzt` text files ARE the **Tutorial-mode** lessons (the gated,
 prompt-panel UI): they are embedded at compile time (ppx_blob, like the
-documentation slides) and parsed into `Tutorial.spec` records at startup.
+documentation slides) and parsed into `Tutorial.spec` records, each when first used.
 There is also an inverse (`tutorial-decode`) that turns compiled lessons
 back into this text format, and a verifier (`tutorial-verify`).
 
@@ -98,7 +98,7 @@ over every shipped lesson, so the CLI is for *diagnosing* a mismatch
 ## Source pointers
 
 `src/tutorialslides/Slides.re` (the embedded file list),
-`src/web/exercises/TutorialText.re` (text→spec, at startup),
+`src/web/exercises/TutorialText.re` (text→spec, on first use),
 `src/CLI/TutorialDecode.re` (spec→text + verify). The text round-trip
 engine is `src/haz3lcore/zipper/MarkerParse.re` (`to_text` / `of_text`, and
 the `¿`/`⧖` convention) over `src/haz3lcore/zipper/PersistentZipper.re`.

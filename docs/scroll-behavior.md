@@ -31,6 +31,13 @@ box's left edge. A derivation's conclusion has no such box. It never holds a
 probe sample either, so moving between samples (`SampleAnchor`) only ever
 scrolls a code box sideways.
 
+A probe drawer that opens, closes or changes height moves the code below it.
+`RefractorShift` scrolls `#main` so that the caret, or the probe that has the
+keyboard, stays where it was on screen. The browser's own scroll anchoring may
+already have done so (Chromium and Firefox have it, Safari doesn't), so it
+measures where that stood before the render and after it, and scrolls by what
+is left of the difference.
+
 Conflating these cases causes scroll jumps: you scroll away from the
 caret, click somewhere visible, and the viewport snaps back. Or you start
 a drag selection and the viewport lurches. The solution is to handle

@@ -1,16 +1,15 @@
 module Settings: {
-  [@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type panel =
     | LanguageDocumentation
     | HelpfulAssistant
     | Probes
-    | Projectors
     | LogControl
     | Problems
     | TaskReference
     | DebugInfo
     | Settings;
-  [@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
+  [@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
   type problem_category =
     Haz3lcore.ProblemCollection.problem_category =
       | Syntax | Hole | Static | Warning | Projector;

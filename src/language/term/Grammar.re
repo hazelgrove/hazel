@@ -10,7 +10,29 @@ type projector_data = {
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type deferral_position_t =
   | InAp
+  /* Only in elaborations: it takes this one of the arguments left */
+  | InApNth(int)
   | OutsideAp;
+
+/* A reference from an item of a closed signature to a member of a signature
+   around it, by where the member is: the one [root] names in the signature [up]
+   signatures out, 0 being the item's own, or, by [path], a type in that. For
+   the item of `y` in
+   `{ type T = Int; module I : { type U = Bool }; let y : (T, I.U) }` they are
+   `this.T` and `this.I.U`. A member is known by its label and by being a value
+   or a type, as those have names of their own, so it means the same in every
+   copy of the signature, and no name can capture it. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type member_root =
+  | ValueRoot(string)
+  | TypeRoot(string);
+
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type member_ref = {
+  up: int,
+  root: member_root,
+  path: list(string),
+};
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type any_t('a) =
@@ -23,7 +45,24 @@ type any_t('a) =
   | Mod(mod_t('a))
   | Sig(sig_t('a))
   | MPat(mpat_t('a))
+  | Label(label_t('a))
   | Any(unit)
+/* A tuple entry's label, or the field named on the right of a dot.
+   Declared before the sort terms so their constructors of the same name
+   (Label, ExplicitNonlabel, ...) stay the default when the type is unknown. */
+and label_term('a) =
+  | Invalid(string)
+  | EmptyHole
+  | MultiHole(list(any_t('a)))
+  | Label(string)
+  /* `_ = e`: an entry explicitly left unlabeled */
+  | ExplicitNonlabel
+and label_t('a) = Annotated.t(label_term('a), 'a)
+/* An entry of a tuple. A labeled entry's annotation holds its `=` tile's
+   id; the tuple, not the entry, owns that id in the statics map. */
+and tuple_entry('a, 'e) =
+  | Labeled('a, label_t('a), 'e)
+  | Unlabeled('e)
 and exp_term('a) =
   | Invalid(string)
   | EmptyHole
@@ -33,28 +72,54 @@ and exp_term('a) =
   | Undefined
   | Atom(Atom.t)
   | DrvQuote(DrvGrammar.any_t('a), DrvSort.t)
-  | ListLit(list(exp_t('a)))
+  /* The elements of a list, and their type.
+
+     INVARIANT: a cast to `t` leaves every element of a list that carries `t`
+     as it is, so evaluation skips it (Ascriptions.has_type). `?` is always
+     true. `[t]` is the type statics gave the term that made the list, so an
+     empty one has a type too. Under a variable, the list may carry more or
+     less than statics says there. A list as the user wrote it carries
+     `Unknown(SynSwitch)`, a type that statics is to settle: no elaborated list
+     has that, and so no value.
+
+     The forms that make a list keep this. Elaboration writes the element type
+     into them, and casts what they are made of where its type is another; what
+     statics says is of type `t` is taken to be. The
+     steps for Cons and ListConcat give the new list that type, and cast the
+     elements of a list that comes with another. A cast to `[t]` casts each
+     element and leaves `t`, whatever the list carried (Ascriptions). A builtin
+     written in Hazel is not elaborated: the lists it makes say themselves what
+     they are of, or are of `?` (BuiltinsUtil.imp_of_builtin).
+     The tests check that every elaboration has the type statics records
+     (Test_Statics_ElabTypes), and every list this (Test_Evaluator_ListTypes).
+     A builtin written in OCaml instead gives each list it makes the element
+     type that it, or its custom statics, declares, or `?`. Statics starts the
+     elements' meet from it, and falls back on it where they do not meet.
+
+     Only change detection (Exp.fast_equal) compares it: equal lists reached
+     along different paths carry different types. */
+  | ListLit((list(exp_t('a)), typ_t('a)))
   /* The type double-option field of this constructor is required to assign the correct
      statics to constructors after evaluation. In dynamic expressions `Some(None)` means
      that it is a free constructor, while Some(Some(t)) means it has type t. In user expressions
-     this field is None.*/
+     this field is None.
+
+     INVARIANT: a cast to `t` leaves the argument of a constructor that carries
+     `t -> s` as it is, so a cast of the whole to `s` has nothing to do
+     (Ascriptions.refinement). It is kept as that of a list is: elaboration casts
+     the argument where its type is another, a constructor that is not applied
+     where it stands is under a cast to its own type, and a cast that gives the
+     constructor another type casts the argument to what that takes. */
   | Constructor(string, option(option(typ_t('a))))
-  | Fun(pat_t('a), exp_t('a), option(typ_t('a)), option(Var.t)) // typ_t field is only used to display types in results
+  | Fun(pat_t('a), exp_t('a), option(typ_t('a)), option(Var.t)) // typ_t is the input's type, for display and for the cast of an argument that lacks its labels
   | TypFun(tpat_t('a), exp_t('a), option(Var.t))
-  | Tuple(list(exp_t('a)))
-  | Label(string)
-  | ExplicitNonlabel
-  | TupLabel(exp_t('a), exp_t('a))
-  | Dot(exp_t('a), exp_t('a))
+  | Tuple(list(tuple_entry('a, exp_t('a))))
+  /* A backtick label used as a value, e.g. an argument to select_labels */
+  | LabelLit(string)
+  | Dot(exp_t('a), label_t('a))
   | LivelitName(string)
   | Var(Var.t)
   | Let(pat_t('a), exp_t('a), exp_t('a))
-  /* `do p <- e in e'`: Figure 3's monadic bind, as syntax rather than
-     as a function, which is how the paper writes it. The typing rule
-     supplies the polymorphism a builtin `bind` would have needed:
-     e : M(a), p : a, e' : M(b) gives M(b), for M one of the two
-     command monads. */
-  | Bind(pat_t('a), exp_t('a), exp_t('a))
   | Theorem(pat_t('a), exp_t('a), exp_t('a))
   | ProofObject(exp_t('a))
   | Forall(pat_t('a), exp_t('a))
@@ -63,28 +128,21 @@ and exp_term('a) =
   | Use(typ_t('a), exp_t('a))
   | Ap(Operators.ap_direction, exp_t('a), exp_t('a))
   | TypAp(exp_t('a), typ_t('a))
-  | DeferredAp(exp_t('a), list(exp_t('a)))
+  | DeferredAp(exp_t('a), list(tuple_entry('a, exp_t('a))))
   | If(exp_t('a), exp_t('a), exp_t('a))
   | Seq(exp_t('a), exp_t('a))
   | Test(exp_t('a))
   | HintedTest(exp_t('a), exp_t('a))
-  /* `quote e end`: the expression e as code, a value of type Exp (PLDI
-     2021 Sec. 3.2, Fig. 3 l.56, where it is written `e` in backticks). The
-     body is never evaluated; a livelit's Macro expand returns it, and the
-     livelit mechanism decodes it at each use. */
-  | Quote(exp_t('a))
-  /* `unquote e end`, inside a quotation: e is an Exp in the scope the
-     quotation is written in, and its value -- code -- is spliced in where
-     the unquote sits (quasiquotation's antiquote). Elaborated away by
-     statics; the evaluator never sees one. */
-  | Unquote(exp_t('a))
   | Filter(stepper_filter_kind_t('a), exp_t('a))
   | Closure([@show.opaque] Environment.t(exp_t('a)), exp_t('a))
   | Parens(exp_t('a)) // (
   | Projector(projector_data, exp_t('a))
+  /* Code a projector holds in a splice, edited in a sub-editor of its own.
+     Transparent: it means what its content means. */
   | Splice(exp_t('a))
-  | Cons(exp_t('a), exp_t('a))
-  | ListConcat(exp_t('a), exp_t('a))
+  /* With the type of the elements of the list they make, as in ListLit. */
+  | Cons(exp_t('a), exp_t('a), typ_t('a))
+  | ListConcat(exp_t('a), exp_t('a), typ_t('a))
   | UnOp(Operators.op_un, exp_t('a))
   | BinOp(Operators.op_bin, exp_t('a), exp_t('a))
   | BuiltinFun(string)
@@ -99,15 +157,14 @@ and pat_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | Wild
-  | ExplicitNonlabel
   | Atom(Atom.t)
   | ListLit(list(pat_t('a)))
   | Constructor(string, option(option(typ_t('a)))) // see comment on constructor expressions
   | Cons(pat_t('a), pat_t('a))
   | Var(Var.t)
-  | Tuple(list(pat_t('a)))
-  | Label(string)
-  | TupLabel(pat_t('a), pat_t('a))
+  | Tuple(list(tuple_entry('a, pat_t('a))))
+  /* A backtick label matched as a value, e.g. `a` in a case arm */
+  | LabelLit(string)
   | Parens(pat_t('a))
   | Projector(projector_data, pat_t('a))
   | Splice(pat_t('a))
@@ -121,27 +178,36 @@ and typ_term('a) =
   | Var(TyVar.t)
   | List(typ_t('a))
   | Arrow(typ_t('a), typ_t('a))
-  | Sum(ConstructorMap.t(typ_t('a)))
-  | Prod(list(typ_t('a)))
-  | ExplicitNonlabel
+  | TypAbs(tpat_t('a), typ_t('a))
+  | TypParamAp(typ_t('a), typ_t('a))
+  /* The multiple type arguments of one application, only ever as the
+     argument of a `TypParamAp` (`T(a, b)`) or of a value-level `TypAp`
+     (`f@<Int, Bool>`); `T((a, b))` applies `T` to one argument, the
+     tuple. */
+  | TypTuple(list(typ_t('a)))
+  /* A `_` for an argument to be supplied later, only ever as a slot of a
+     `TypParamAp`'s argument: `T(String, _)` (TypDeferral). A `_` anywhere
+     else is no type, and is a hole. */
+  | Deferral
+  | Sum(ConstructorMap.ordered(typ_t('a)))
+  | Prod(list(tuple_entry('a, typ_t('a))))
+  /* the type of a backtick label value */
   | Label(string)
-  | TupLabel(typ_t('a), typ_t('a))
   | Parens(typ_t('a))
   | Projector(projector_data, typ_t('a))
   | Splice(typ_t('a))
   | Rec(tpat_t('a), typ_t('a))
   | Poly(tpat_t('a), typ_t('a))
   | ProofOf(exp_t('a))
-  | ProdProjection(typ_t('a), typ_t('a))
+  | ProdProjection(typ_t('a), label_t('a))
   | ProdExtension(typ_t('a), typ_t('a))
   | Sig(signature('a))
-  /* Inside a closed signature, the type member of that name declared by the
-     nearest enclosing signature item before this one. Only closing makes
-     it; it is not written, and prints as its name. */
-  | TypeMember(string)
+  /* Inside a closed signature, a type that an item before this one declares.
+     Only closing makes it; it is not written, and prints as its path. */
+  | TypeMember(member_ref)
 and typ_t('a) = Annotated.t(typ_term('a), 'a)
 /* A signature type as written, its items scoping sequentially (a later item
-   may mention an earlier type member), or closed (Typ.close). */
+   may mention an earlier type member), or closed (TypeDecl.close). */
 and signature('a) =
   | Open(list(sig_t('a)))
   | Closed(ClosedSig.t(sig_t('a)))
@@ -150,6 +216,10 @@ and tpat_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | Var(TyVar.t)
+  | Param(tpat_t('a), list(tpat_t('a)))
+  /* the binder list of `poly a, b -> …` (also `typfun`, `abs`) */
+  | Tuple(list(tpat_t('a)))
+  | Parens(tpat_t('a))
 and tpat_t('a) = Annotated.t(tpat_term('a), 'a)
 and rul_term('a) =
   | Invalid(string)
@@ -164,6 +234,10 @@ and mod_term('a) =
   | ModType(tpat_t('a), typ_t('a))
   | ModExp(exp_t('a))
   | ModuleMod(mpat_t('a), exp_t('a))
+  /* Dynamics only: a `let` item some of whose binders substitution renamed,
+     so that none captures a name of a value put under it. The list pairs each
+     new name with the label the member keeps. */
+  | ModRenamed(list((Var.t, Var.t)), pat_t('a), exp_t('a))
   /* Dynamics only: a binding whose definition has been evaluated. A module
      whose items are all ModVal is a module value. */
   | ModVal(Var.t, exp_t('a))
@@ -174,8 +248,6 @@ and sig_term('a) =
   | MultiHole(list(any_t('a)))
   | SigLet(pat_t('a))
   | SigType(tpat_t('a), typ_t('a))
-  /* `type T` with no definition: an abstract type member. */
-  | SigTypeAbstract(tpat_t('a))
   /* `module M : S` declares a sub-module member (the MPat carries the
      optional signature). */
   | SigModule(mpat_t('a))
@@ -220,7 +292,11 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
     | Atom(c) => Atom(c)
     | DrvQuote(d, s) => DrvQuote(DrvGrammar.map_any_annotation(f, d), s)
     | LivelitName(s) => LivelitName(s)
-    | ListLit(l) => ListLit(List.map(~f=x => map_exp_annotation(f, x), l))
+    | ListLit((l, t)) =>
+      ListLit((
+        List.map(~f=x => map_exp_annotation(f, x), l),
+        map_typ_annotation(f, t),
+      ))
     | Constructor(s, t) =>
       Constructor(
         s,
@@ -235,22 +311,16 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
       )
     | TypFun(p, e, v) =>
       TypFun(map_tpat_annotation(f, p), map_exp_annotation(f, e), v)
-    | Tuple(l) => Tuple(List.map(~f=x => map_exp_annotation(f, x), l))
-    | Label(l) => Label(l)
-    | ExplicitNonlabel => ExplicitNonlabel
-    | TupLabel(l, e) =>
-      TupLabel(map_exp_annotation(f, l), map_exp_annotation(f, e))
-    | Dot(e1, e2) =>
-      Dot(map_exp_annotation(f, e1), map_exp_annotation(f, e2))
+    | Tuple(l) =>
+      Tuple(
+        List.map(~f=map_tuple_entry_annotation(f, map_exp_annotation), l),
+      )
+    | LabelLit(l) => LabelLit(l)
+    | Dot(e, l) =>
+      Dot(map_exp_annotation(f, e), map_label_annotation(f, l))
     | Var(v) => Var(v)
     | Let(p, e1, e2) =>
       Let(
-        map_pat_annotation(f, p),
-        map_exp_annotation(f, e1),
-        map_exp_annotation(f, e2),
-      )
-    | Bind(p, e1, e2) =>
-      Bind(
         map_pat_annotation(f, p),
         map_exp_annotation(f, e1),
         map_exp_annotation(f, e2),
@@ -280,7 +350,7 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
     | DeferredAp(e, l) =>
       DeferredAp(
         map_exp_annotation(f, e),
-        List.map(~f=x => map_exp_annotation(f, x), l),
+        List.map(~f=map_tuple_entry_annotation(f, map_exp_annotation), l),
       )
     | If(e1, e2, e3) =>
       If(
@@ -291,8 +361,6 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
     | Seq(e1, e2) =>
       Seq(map_exp_annotation(f, e1), map_exp_annotation(f, e2))
     | Test(e) => Test(map_exp_annotation(f, e))
-    | Quote(e) => Quote(map_exp_annotation(f, e))
-    | Unquote(e) => Unquote(map_exp_annotation(f, e))
     | HintedTest(e1, h) =>
       HintedTest(map_exp_annotation(f, e1), map_exp_annotation(f, h))
     | Filter(k, e) =>
@@ -308,10 +376,18 @@ let rec map_exp_annotation: type a b. (a => b, exp_t(a)) => exp_t(b) =
     | Parens(e) => Parens(map_exp_annotation(f, e))
     | Projector(data, e) => Projector(data, map_exp_annotation(f, e))
     | Splice(e) => Splice(map_exp_annotation(f, e))
-    | Cons(e1, e2) =>
-      Cons(map_exp_annotation(f, e1), map_exp_annotation(f, e2))
-    | ListConcat(e1, e2) =>
-      ListConcat(map_exp_annotation(f, e1), map_exp_annotation(f, e2))
+    | Cons(e1, e2, t) =>
+      Cons(
+        map_exp_annotation(f, e1),
+        map_exp_annotation(f, e2),
+        map_typ_annotation(f, t),
+      )
+    | ListConcat(e1, e2, t) =>
+      ListConcat(
+        map_exp_annotation(f, e1),
+        map_exp_annotation(f, e2),
+        map_typ_annotation(f, t),
+      )
     | UnOp(op, e) => UnOp(op, map_exp_annotation(f, e))
     | BinOp(op, e1, e2) =>
       BinOp(op, map_exp_annotation(f, e1), map_exp_annotation(f, e2))
@@ -354,6 +430,7 @@ and map_any_annotation: 'a 'b. ('a => 'b, any_t('a)) => any_t('b) = (f, e) => {
   | Mod(m) => Mod(map_mod_annotation(f, m))
   | Sig(s) => Sig(map_sig_annotation(f, s))
   | MPat(mp) => MPat(map_mpat_annotation(f, mp))
+  | Label(l) => Label(map_label_annotation(f, l))
   | Any(_) => Any()
   };
 }
@@ -378,11 +455,11 @@ and map_pat_annotation: 'a 'b. ('a => 'b, pat_t('a)) => pat_t('b) = (f, e) => {
       | Cons(p1, p2) =>
         Cons(map_pat_annotation(f, p1), map_pat_annotation(f, p2))
       | Var(v) => Var(v)
-      | Tuple(l) => Tuple(List.map(~f=x => map_pat_annotation(f, x), l))
-      | ExplicitNonlabel => ExplicitNonlabel
-      | Label(l) => Label(l)
-      | TupLabel(p1, p2) =>
-        TupLabel(map_pat_annotation(f, p1), map_pat_annotation(f, p2))
+      | Tuple(l) =>
+        Tuple(
+          List.map(~f=map_tuple_entry_annotation(f, map_pat_annotation), l),
+        )
+      | LabelLit(l) => LabelLit(l)
       | Parens(p) => Parens(map_pat_annotation(f, p))
       | Projector(data, p) => Projector(data, map_pat_annotation(f, p))
       | Splice(p) => Splice(map_pat_annotation(f, p))
@@ -407,6 +484,12 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
       | List(t) => List(map_typ_annotation(f, t))
       | Arrow(t1, t2) =>
         Arrow(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
+      | TypAbs(tp, t) =>
+        TypAbs(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
+      | TypParamAp(t1, t2) =>
+        TypParamAp(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
+      | TypTuple(ts) =>
+        TypTuple(List.map(~f=x => map_typ_annotation(f, x), ts))
       | Parens(t) => Parens(map_typ_annotation(f, t))
       | Projector(data, t) => Projector(data, map_typ_annotation(f, t))
       | Splice(t) => Splice(map_typ_annotation(f, t))
@@ -415,15 +498,16 @@ and map_typ_annotation: 'a 'b. ('a => 'b, typ_t('a)) => typ_t('b) = (f, e) => {
       | Poly(tp, t) =>
         Poly(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
       | ProofOf(e) => ProofOf(map_exp_annotation(f, e))
-      | Prod(l) => Prod(List.map(~f=x => map_typ_annotation(f, x), l))
+      | Prod(l) =>
+        Prod(
+          List.map(~f=map_tuple_entry_annotation(f, map_typ_annotation), l),
+        )
       | Label(l) => Label(l)
-      | ExplicitNonlabel => ExplicitNonlabel
-      | TupLabel(t1, t2) =>
-        TupLabel(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
+      | Deferral => Deferral
       | Sum(m) =>
         Sum(ConstructorMap.map_preserving(map_typ_annotation(f), m))
-      | ProdProjection(t1, t2) =>
-        ProdProjection(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
+      | ProdProjection(t, l) =>
+        ProdProjection(map_typ_annotation(f, t), map_label_annotation(f, l))
       | ProdExtension(t1, t2) =>
         ProdExtension(map_typ_annotation(f, t1), map_typ_annotation(f, t2))
       | Sig(Open(items)) =>
@@ -447,6 +531,13 @@ and map_tpat_annotation: 'a 'b. ('a => 'b, tpat_t('a)) => tpat_t('b) =
       | MultiHole(l) =>
         MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
       | Var(s) => Var(s)
+      | Param(head, params) =>
+        Param(
+          map_tpat_annotation(f, head),
+          List.map(~f=x => map_tpat_annotation(f, x), params),
+        )
+      | Tuple(l) => Tuple(List.map(~f=x => map_tpat_annotation(f, x), l))
+      | Parens(tp) => Parens(map_tpat_annotation(f, tp))
       },
     annotation: new_annotation,
   };
@@ -491,6 +582,12 @@ and map_mod_annotation: 'a 'b. ('a => 'b, mod_t('a)) => mod_t('b) = (f, e) => {
       | ModExp(e) => ModExp(map_exp_annotation(f, e))
       | ModuleMod(mp, e) =>
         ModuleMod(map_mpat_annotation(f, mp), map_exp_annotation(f, e))
+      | ModRenamed(labels, p, e) =>
+        ModRenamed(
+          labels,
+          map_pat_annotation(f, p),
+          map_exp_annotation(f, e),
+        )
       | ModVal(x, e) => ModVal(x, map_exp_annotation(f, e))
       },
     annotation: new_annotation,
@@ -509,7 +606,6 @@ and map_sig_annotation: 'a 'b. ('a => 'b, sig_t('a)) => sig_t('b) = (f, e) => {
       | SigLet(p) => SigLet(map_pat_annotation(f, p))
       | SigType(tp, t) =>
         SigType(map_tpat_annotation(f, tp), map_typ_annotation(f, t))
-      | SigTypeAbstract(tp) => SigTypeAbstract(map_tpat_annotation(f, tp))
       | SigModule(mp) => SigModule(map_mpat_annotation(f, mp))
       },
     annotation: new_annotation,
@@ -532,6 +628,31 @@ and map_mpat_annotation: 'a 'b. ('a => 'b, mpat_t('a)) => mpat_t('b) =
       },
     annotation: new_annotation,
   };
+}
+and map_tuple_entry_annotation
+    :
+        'a 'b 'e1 'e2.
+        ('a => 'b, ('a => 'b, 'e1) => 'e2, tuple_entry('a, 'e1)) =>
+        tuple_entry('b, 'e2)
+       =
+    (f, map_value, entry) =>
+  switch (entry) {
+  | Labeled(a, l, v) =>
+    Labeled(f(a), map_label_annotation(f, l), map_value(f, v))
+  | Unlabeled(v) => Unlabeled(map_value(f, v))
+  }
+and map_label_annotation: 'a 'b. ('a => 'b, label_t('a)) => label_t('b) =
+    (f, e) => {
+  term:
+    switch (e.term) {
+    | Invalid(s) => Invalid(s)
+    | EmptyHole => EmptyHole
+    | MultiHole(l) =>
+      MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
+    | Label(s) => Label(s)
+    | ExplicitNonlabel => ExplicitNonlabel
+    },
+  annotation: f(e.annotation),
 }
 and map_stepper_filter_kind_annotation
     :
@@ -590,6 +711,29 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
         annotation: default_annotation(ann),
       });
   };
+  module Label = {
+    let invalid = (~ann=?, s): label_t(DefaultAnnotation.t) => {
+      term: Invalid(s),
+      annotation: default_annotation(ann),
+    };
+    let label = (~ann=?, name): label_t(DefaultAnnotation.t) => {
+      term: Label(name),
+      annotation: default_annotation(ann),
+    };
+    let explicit_non_label = (~ann=?, ()): label_t(DefaultAnnotation.t) => {
+      term: ExplicitNonlabel,
+      annotation: default_annotation(ann),
+    };
+    let empty_hole = (~ann=?, ()): label_t(DefaultAnnotation.t) => {
+      term: EmptyHole,
+      annotation: default_annotation(ann),
+    };
+    let multi_hole = (~ann=?, l): label_t(DefaultAnnotation.t) => {
+      term: MultiHole(l),
+      annotation: default_annotation(ann),
+    };
+  };
+
   module Exp = {
     type t = exp_t(DefaultAnnotation.t);
     let invalid = (~ann=?, s): exp_t(DefaultAnnotation.t) => {
@@ -652,8 +796,8 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: DrvQuote(d, s),
       annotation: default_annotation(ann),
     };
-    let list_lit = (~ann=?, l): exp_t(DefaultAnnotation.t) => {
-      term: ListLit(l),
+    let list_lit = (~ann=?, ~ty, l): exp_t(DefaultAnnotation.t) => {
+      term: ListLit((l, ty)),
       annotation: default_annotation(ann),
     };
     let constructor = (~ann=?, s, t): exp_t(DefaultAnnotation.t) => {
@@ -668,24 +812,38 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: TypFun(p, e, v),
       annotation: default_annotation(ann),
     };
-    let tuple = (~ann=?, l): exp_t(DefaultAnnotation.t) => {
-      term: Tuple(l),
+    /* an unlabeled tuple */
+    let tuple = (~ann=?, es): exp_t(DefaultAnnotation.t) => {
+      term: Tuple(List.map(~f=e => Unlabeled(e), es)),
       annotation: default_annotation(ann),
     };
-    let explicit_non_label = (~ann=?, ()): exp_t(DefaultAnnotation.t) => {
-      term: ExplicitNonlabel,
+    let tuple_entries = (~ann=?, entries): exp_t(DefaultAnnotation.t) => {
+      term: Tuple(entries),
       annotation: default_annotation(ann),
     };
-    let label = (~ann=?, l): exp_t(DefaultAnnotation.t) => {
-      term: Label(l),
+    let label_lit = (~ann=?, l): exp_t(DefaultAnnotation.t) => {
+      term: LabelLit(l),
       annotation: default_annotation(ann),
     };
-    let tup_label = (~ann=?, l, e): exp_t(DefaultAnnotation.t) => {
-      term: TupLabel(l, e),
-      annotation: default_annotation(ann),
-    };
-    let dot = (~ann=?, e1, e2): exp_t(DefaultAnnotation.t) => {
-      term: Dot(e1, e2),
+    /* An entry labeled with a name; ~ann is the `=` tile's */
+    let labeled =
+        (~ann=?, ~label_ann=?, name, e)
+        : tuple_entry(DefaultAnnotation.t, exp_t(DefaultAnnotation.t)) =>
+      Labeled(
+        default_annotation(ann),
+        {
+          term: Label(name),
+          annotation: default_annotation(label_ann),
+        },
+        e,
+      );
+    /* An entry with any label */
+    let labeled' =
+        (~ann=?, l, e)
+        : tuple_entry(DefaultAnnotation.t, exp_t(DefaultAnnotation.t)) =>
+      Labeled(default_annotation(ann), l, e);
+    let dot = (~ann=?, e, l): exp_t(DefaultAnnotation.t) => {
+      term: Dot(e, l),
       annotation: default_annotation(ann),
     };
     let tuple_extension = (~ann=?, e1, e2): exp_t(DefaultAnnotation.t) => {
@@ -706,10 +864,6 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let let_ = (~ann=?, p, e1, e2): exp_t(DefaultAnnotation.t) => {
       term: Let(p, e1, e2),
-      annotation: default_annotation(ann),
-    };
-    let bind_ = (~ann=?, p, e1, e2): exp_t(DefaultAnnotation.t) => {
-      term: Bind(p, e1, e2),
       annotation: default_annotation(ann),
     };
     let theorem = (~ann=?, p, e1, e2): exp_t(DefaultAnnotation.t) => {
@@ -744,8 +898,9 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: TypAp(e, t),
       annotation: default_annotation(ann),
     };
+    /* unlabeled arguments */
     let deferred_ap = (~ann=?, e, l): exp_t(DefaultAnnotation.t) => {
-      term: DeferredAp(e, l),
+      term: DeferredAp(e, List.map(~f=e => Unlabeled(e), l)),
       annotation: default_annotation(ann),
     };
     let if_ = (~ann=?, e1, e2, e3): exp_t(DefaultAnnotation.t) => {
@@ -758,14 +913,6 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let test = (~ann=?, e): exp_t(DefaultAnnotation.t) => {
       term: Test(e),
-      annotation: default_annotation(ann),
-    };
-    let quote = (~ann=?, e): exp_t(DefaultAnnotation.t) => {
-      term: Quote(e),
-      annotation: default_annotation(ann),
-    };
-    let unquote = (~ann=?, e): exp_t(DefaultAnnotation.t) => {
-      term: Unquote(e),
       annotation: default_annotation(ann),
     };
     let hinted_test = (~ann=?, e, h): exp_t(DefaultAnnotation.t) => {
@@ -788,12 +935,12 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Projector(data, e),
       annotation: default_annotation(ann),
     };
-    let cons = (~ann=?, e1, e2): exp_t(DefaultAnnotation.t) => {
-      term: Cons(e1, e2),
+    let cons = (~ann=?, ~ty, e1, e2): exp_t(DefaultAnnotation.t) => {
+      term: Cons(e1, e2, ty),
       annotation: default_annotation(ann),
     };
-    let list_concat = (~ann=?, e1, e2): exp_t(DefaultAnnotation.t) => {
-      term: ListConcat(e1, e2),
+    let list_concat = (~ann=?, ~ty, e1, e2): exp_t(DefaultAnnotation.t) => {
+      term: ListConcat(e1, e2, ty),
       annotation: default_annotation(ann),
     };
     let un_op = (~ann=?, op, e): exp_t(DefaultAnnotation.t) => {
@@ -888,22 +1035,36 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Var(v),
       annotation: default_annotation(ann),
     };
-    let tuple = (~ann=?, l): pat_t(DefaultAnnotation.t) => {
-      term: Tuple(l),
+    /* an unlabeled tuple */
+    let tuple = (~ann=?, ps): pat_t(DefaultAnnotation.t) => {
+      term: Tuple(List.map(~f=p => Unlabeled(p), ps)),
       annotation: default_annotation(ann),
     };
-    let explicit_non_label = (~ann=?, ()): pat_t(DefaultAnnotation.t) => {
-      term: ExplicitNonlabel,
+    let tuple_entries = (~ann=?, entries): pat_t(DefaultAnnotation.t) => {
+      term: Tuple(entries),
       annotation: default_annotation(ann),
     };
-    let label = (~ann=?, l): pat_t(DefaultAnnotation.t) => {
-      term: Label(l),
+    let label_lit = (~ann=?, l): pat_t(DefaultAnnotation.t) => {
+      term: LabelLit(l),
       annotation: default_annotation(ann),
     };
-    let tup_label = (~ann=?, p1, p2): pat_t(DefaultAnnotation.t) => {
-      term: TupLabel(p1, p2),
-      annotation: default_annotation(ann),
-    };
+    /* An entry labeled with a name; ~ann is the `=` tile's */
+    let labeled =
+        (~ann=?, ~label_ann=?, name, p)
+        : tuple_entry(DefaultAnnotation.t, pat_t(DefaultAnnotation.t)) =>
+      Labeled(
+        default_annotation(ann),
+        {
+          term: Label(name),
+          annotation: default_annotation(label_ann),
+        },
+        p,
+      );
+    /* An entry with any label */
+    let labeled' =
+        (~ann=?, l, p)
+        : tuple_entry(DefaultAnnotation.t, pat_t(DefaultAnnotation.t)) =>
+      Labeled(default_annotation(ann), l, p);
     let parens = (~ann=?, p): pat_t(DefaultAnnotation.t) => {
       term: Parens(p),
       annotation: default_annotation(ann),
@@ -968,24 +1129,64 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Arrow(t1, t2),
       annotation: default_annotation(ann),
     };
+    let typ_abs = (~ann=?, tp, t): typ_t(DefaultAnnotation.t) => {
+      term: TypAbs(tp, t),
+      annotation: default_annotation(ann),
+    };
+    let typ_param_ap = (~ann=?, t1, t2): typ_t(DefaultAnnotation.t) => {
+      term: TypParamAp(t1, t2),
+      annotation: default_annotation(ann),
+    };
+    let typ_tuple = (~ann=?, ts): typ_t(DefaultAnnotation.t) => {
+      term: TypTuple(ts),
+      annotation: default_annotation(ann),
+    };
     let sum = (~ann=?, m): typ_t(DefaultAnnotation.t) => {
       term: Sum(m),
       annotation: default_annotation(ann),
     };
-    let prod = (~ann=?, l): typ_t(DefaultAnnotation.t) => {
-      term: Prod(l),
+    /* an unlabeled product */
+    let prod = (~ann=?, ts): typ_t(DefaultAnnotation.t) => {
+      term: Prod(List.map(~f=t => Unlabeled(t), ts)),
       annotation: default_annotation(ann),
     };
-    let type_member = (~ann=?, name): typ_t(DefaultAnnotation.t) => {
-      term: TypeMember(name),
+    let prod_entries = (~ann=?, entries): typ_t(DefaultAnnotation.t) => {
+      term: Prod(entries),
+      annotation: default_annotation(ann),
+    };
+    /* An entry labeled with a name; ~ann is the `=` tile's */
+    let labeled =
+        (~ann=?, ~label_ann=?, name, t)
+        : tuple_entry(DefaultAnnotation.t, typ_t(DefaultAnnotation.t)) =>
+      Labeled(
+        default_annotation(ann),
+        {
+          term: Label(name),
+          annotation: default_annotation(label_ann),
+        },
+        t,
+      );
+    /* An entry with any label */
+    let labeled' =
+        (~ann=?, l, t)
+        : tuple_entry(DefaultAnnotation.t, typ_t(DefaultAnnotation.t)) =>
+      Labeled(default_annotation(ann), l, t);
+    let type_member =
+        (~ann=?, ~up=0, ~path=[], root): typ_t(DefaultAnnotation.t) => {
+      term:
+        TypeMember({
+          up,
+          root,
+          path,
+        }),
       annotation: default_annotation(ann),
     };
     let sig_ = (~ann=?, items): typ_t(DefaultAnnotation.t) => {
       term: Sig(Open(items)),
       annotation: default_annotation(ann),
     };
-    let prod_projection = (~ann=?, t1, t2): typ_t(DefaultAnnotation.t) => {
-      term: ProdProjection(t1, t2),
+    let prod_projection = (~ann=?, t, l): typ_t(DefaultAnnotation.t) => {
+      term: ProdProjection(t, l),
       annotation: default_annotation(ann),
     };
     let prod_extension = (~ann=?, t1, t2): typ_t(DefaultAnnotation.t) => {
@@ -996,12 +1197,8 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
       term: Label(l),
       annotation: default_annotation(ann),
     };
-    let explicit_non_label = (~ann=?, ()): typ_t(DefaultAnnotation.t) => {
-      term: ExplicitNonlabel,
-      annotation: default_annotation(ann),
-    };
-    let tup_label = (~ann=?, t1, t2): typ_t(DefaultAnnotation.t) => {
-      term: TupLabel(t1, t2),
+    let deferral = (~ann=?, ()): typ_t(DefaultAnnotation.t) => {
+      term: Deferral,
       annotation: default_annotation(ann),
     };
     let parens = (~ann=?, t): typ_t(DefaultAnnotation.t) => {
@@ -1045,6 +1242,18 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let var = (~ann=?, s): tpat_t(DefaultAnnotation.t) => {
       term: Var(TyVar.of_written(s)),
+      annotation: default_annotation(ann),
+    };
+    let param = (~ann=?, head, params): tpat_t(DefaultAnnotation.t) => {
+      term: Param(head, params),
+      annotation: default_annotation(ann),
+    };
+    let tuple = (~ann=?, tps): tpat_t(DefaultAnnotation.t) => {
+      term: Tuple(tps),
+      annotation: default_annotation(ann),
+    };
+    let parens = (~ann=?, tp): tpat_t(DefaultAnnotation.t) => {
+      term: Parens(tp),
       annotation: default_annotation(ann),
     };
   };
@@ -1118,10 +1327,6 @@ module Factory = (DefaultAnnotation: DefaultAnnotation) => {
     };
     let sig_module = (~ann=?, mp): sig_t(DefaultAnnotation.t) => {
       term: SigModule(mp),
-      annotation: default_annotation(ann),
-    };
-    let sig_type_abstract = (~ann=?, tp): sig_t(DefaultAnnotation.t) => {
-      term: SigTypeAbstract(tp),
       annotation: default_annotation(ann),
     };
   };

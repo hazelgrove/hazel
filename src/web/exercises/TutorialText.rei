@@ -1,12 +1,29 @@
 /* Building Tutorial.spec records from the .hzt lesson sources embedded by
    the tutorialslides library: the files are compiled in as raw text
-   (ppx_blob) and parsed here at startup, so editing a lesson means editing
-   its .hzt and rebuilding. The marker format is documented in
-   hazel-programs/tutorial/README.md; the inverse direction (spec -> text)
-   lives in src/CLI/TutorialDecode.re. */
+   (ppx_blob), so editing a lesson means editing its .hzt and rebuilding.
+   The marker format is documented in hazel-programs/tutorial/README.md; the
+   inverse direction (spec -> text) lives in src/CLI/TutorialDecode.re. */
+
+/* A lesson as it is before anyone opens it: what the menu and the store need.
+   Forcing `spec` parses its programs, once. */
+type lesson = {
+  id: Haz3lcore.Id.t,
+  title: string,
+  spec: Lazy.t(Tutorial.spec),
+};
+
+/* The lesson at an index of the list, from its filename and source. */
+let lesson_of: (int, (string, string)) => lesson;
+
+/* Whether a lesson's source has a solution, read as `lesson_of` reads it but
+   without parsing its programs. */
+let has_solution: string => bool;
 
 /* Every lesson in Tutorialslides.Slides.all, in that list's order. */
-let all: list(Tutorial.spec);
+let lessons: list(lesson);
+
+/* The spec of every lesson, which parses those not parsed yet. */
+let all: unit => list(Tutorial.spec);
 
 /* The title a lesson falls back to when its .hzt has no `@title`: the
    filename with its number kept and the rest title-cased, and any directory

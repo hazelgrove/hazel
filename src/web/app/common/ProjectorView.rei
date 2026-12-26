@@ -8,8 +8,7 @@ module ViewCache: {
     elaborated: option(Language.Exp.t),
     core_settings: Language.CoreSettings.t,
     settings_version: int,
-    app_version: int,
-    font_metrics: FontMetrics.t,
+    open_menu: option((string, Util.Menu.state)),
     status: Haz3lcore.ProjectorBase.View.status,
     model: string,
     view: Haz3lcore.ProjectorBase.View.t,
@@ -24,9 +23,7 @@ module ViewCache: {
       ~elaborated: option(Language.Exp.t),
       ~core_settings: Language.CoreSettings.t,
       ~status: Haz3lcore.ProjectorBase.View.status,
-      ~model: string,
-      ~app_version: int,
-      ~font_metrics: FontMetrics.t
+      ~model: string
     ) =>
     option(Haz3lcore.ProjectorBase.View.t);
   let store:
@@ -39,11 +36,11 @@ module ViewCache: {
       ~core_settings: Language.CoreSettings.t,
       ~status: Haz3lcore.ProjectorBase.View.status,
       ~model: string,
-      ~app_version: int,
-      ~font_metrics: FontMetrics.t,
       ~view: Haz3lcore.ProjectorBase.View.t
     ) =>
     unit;
+  /* Drop all views: for what the lookup does not compare. */
+  let clear: unit => unit;
   let hits: ref(int);
   let misses: ref(int);
   let log_frame: unit => unit;
@@ -52,16 +49,11 @@ let filter_by_visibility:
   (option(visible_rows), list('a), 'a => (int, int)) => list('a);
 module Model: {
   type status = Haz3lcore.ProjectorBase.View.status;
-  type layers =
-    | All
-    | OffsideOnly
-    | NoOffside;
   type projector_data = {
     p: Haz3lcore.Piece.projector,
     info: Haz3lcore.ProjectorBase.info,
     measurement: Haz3lcore.Measured.measurement,
     offside_base: int,
-    render_layers: layers,
     status,
     statics_map: Language.Statics.Map.t,
     dynamics_map: Language.Dynamics.Map.t,
@@ -89,7 +81,6 @@ module Model: {
   let mk:
     (
       ~syntax: Haz3lcore.CachedSyntax.t,
-      ~projector_list: list(Util.Id.t),
       ~indicated: option(Haz3lcore.Indicated.piece),
       ~statics: Language.Statics.Map.t,
       ~dynamics: Language.Dynamics.Map.t,
@@ -97,10 +88,24 @@ module Model: {
       ~editor_active: bool,
       ~elaborated: option(Language.Exp.t),
       ~error_ids: list(Util.Id.t),
-      ~warning_ids: list(Util.Id.t)
+      ~warning_ids: list(Util.Id.t),
+      ~frame: option(Util.Id.t)
     ) =>
     list(projector_data);
 };
+/* A segment as plain code, with no projectors or probes. */
+let simple_code:
+  (
+    ~core_settings: Language.CoreSettings.t=?,
+    ~background: bool=?,
+    ~bare: bool=?,
+    ~classes: Util.Id.t => list(string)=?,
+    FontMetrics.t,
+    Haz3lcore.Sort.t,
+    Haz3lcore.Segment.t
+  ) =>
+  Util.WebUtil.Node.t;
+/* The editor action a projector's external action stands for. */
 let handle:
   (
     int,
@@ -108,29 +113,35 @@ let handle:
     Haz3lcore.ProjectorBase.external_action
   ) =>
   Haz3lcore.Action.t;
-let default_render_splice:
+/* What draws a splice: a sub-editor, from CodeEditable. */
+type render_splice = Haz3lcore.Base.splice => Util.WebUtil.Node.t;
+/* A splice drawn as its code. */
+let static_splice:
   (
-    FontMetrics.t,
-    ~projector_idx: int,
-    ~splice_idx: int,
+    ~core_settings: Language.CoreSettings.t,
+    ~font_metrics: FontMetrics.t,
     Haz3lcore.Base.splice
   ) =>
   Util.WebUtil.Node.t;
-let chip_syntax:
-  (~font_metrics: FontMetrics.t, Haz3lcore.Base.projector) =>
-  Util.WebUtil.Node.t;
-let chip: (~open_panel: Ui_effect.t(unit)) => Util.WebUtil.Node.t;
+let mk_view:
+  (
+    Haz3lcore.Action.t => Ui_effect.t(unit),
+    Virtual_dom.Vdom.Effect.t(unit),
+    FontMetrics.t,
+    ~core_settings: Language.CoreSettings.t,
+    ~render_splice: render_splice=?,
+    Model.projector_data,
+    list(Util.Id.t)
+  ) =>
+  Haz3lcore.ProjectorBase.View.t;
 let split_views:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),
     Virtual_dom.Vdom.Effect.t(unit),
     FontMetrics.t,
     ~core_settings: Language.CoreSettings.t,
+    ~render_splice: render_splice=?,
     ~skip_inline: bool,
-    ~open_panel: Ui_effect.t(unit)=?,
-    ~render_splice:
-      (~projector_idx: int, ~splice_idx: int, Haz3lcore.Base.splice) =>
-      Util.WebUtil.Node.t,
     Model.projector_data,
     list(Util.Id.t)
   ) =>
@@ -143,24 +154,11 @@ let all:
     FontMetrics.t,
     ~core_settings: Language.CoreSettings.t,
     ~visible: visible_rows=?,
-    ~open_panel: Ui_effect.t(unit)=?,
-    ~render_splice:
-      (~projector_idx: int, ~splice_idx: int, Haz3lcore.Base.splice) =>
-      Util.WebUtil.Node.t
-        =?,
+    ~render_splice: render_splice=?,
     list(Model.projector_data),
     list(Util.Id.t)
   ) =>
   list(Util.WebUtil.Node.t);
-let sidebar_views:
-  (
-    Haz3lcore.Action.t => Ui_effect.t(unit),
-    FontMetrics.t,
-    ~core_settings: Language.CoreSettings.t,
-    list(Model.projector_data),
-    list(Util.Id.t)
-  ) =>
-  list((Haz3lcore.Base.projector, Util.WebUtil.Node.t));
 let key_handoff:
   (Haz3lcore.Editor.t, Util.Key.t, list(Util.Id.t)) =>
   option(Haz3lcore.Action.project);

@@ -7,14 +7,64 @@ open Parser
    anywhere else (incl. inside parens/brackets nested in braces) it is
    the Seq operator. Track it here so the parser sees two tokens.
    NB stateful across lexbufs is fine: each parse starts fresh via
-   reset_delims from Interface. *)
+   reset from Interface. *)
 let delim_stack : char list ref = ref []
-let reset_delims () = delim_stack := []
 let push_delim c = delim_stack := c :: !delim_stack
 let pop_delim () =
   match !delim_stack with [] -> () | _ :: tl -> delim_stack := tl
 let semi_token () =
   match !delim_stack with '{' :: _ -> MOD_SEMI | _ -> SEMI_COLON
+
+(* The hints still waiting for their `test`. The editor gives the next `test`
+   to the innermost of them, whatever parentheses, brackets or `end` lie
+   between: `hint (test 1 end) test 2 end` is no hinted test with a test in
+   its hint. As a token of its own, HINT_TEST cannot start a test there, so
+   the parser gives up. *)
+let open_hints = ref 0
+let hint_token () = Int.incr open_hints; HINT
+let test_token () =
+  if !open_hints > 0 then (Int.decr open_hints; HINT_TEST) else TEST
+
+(* The token before, and where it ended. *)
+let last_token = ref ("", 0)
+
+let reset () = delim_stack := []; open_hints := 0; last_token := ("", 0)
+
+(* Whether the editor reads two tokens otherwise for the gap between them.
+   Without one, it goes on with a token as long as it can: `x=-1` has the
+   operator `=-`, and `test$_$` is one name. With one, brackets hold a hole:
+   `[ ]` is a list of one. *)
+let gap_matters ~gap last next =
+  if gap then
+    match last, next with
+    | "[", "]" | "{", "}" -> true
+    | _ -> false
+  else
+    match last, next with
+    | "", _ | _, "" | "[", "]" | "{", "}" -> false
+    | _ ->
+      let first =
+        if Char.to_int next.[0] < 128 then String.prefix next 1
+        else fst (Language.Token.split_nth next 1) in
+      Language.Token.is_potential_token (last ^ first)
+
+(* Keywords matched after lexing an identifier rather than as rules of their
+   own: one more literal rule per keyword overflows ocamllex's transition
+   table, since names span UTF-8. Same result, since a rule-level keyword
+   only wins at equal length and longest match still lexes `theorems` as a
+   name. *)
+let ident_or_keyword = function
+  | "undefined" -> UNDEF
+  | "theorem" -> THEOREM
+  | "forall" -> FORALL
+  | "proof_object" -> PROOF_OBJECT
+  | "proof_of" -> PROOF_OF
+  (* Menhir has no derivation syntax, and the editor expands these words as
+     form openers rather than names or labels. *)
+  | "of_prop" | "of_ctx" | "of_jdmt"
+  | "of_alfa_exp" | "of_alfa_typ" | "of_alfa_pat" | "of_alfa_tpat" as k ->
+      raise (Failure ("Lex error: derivation keyword: '" ^ k ^ "'"))
+  | i -> IDENT i
 
 let advance_line lexbuf =
   let pos = lexbuf.lex_curr_p in
@@ -38,8 +88,12 @@ let float = ['0'-'9']+ '.' ['0'-'9']*
 (* negative ints are done through unop *)
 let int = ['0'-'9'] ['0'-'9']*
 
-let string = '"' ([^ '"' '\\'] | '\\' _)* '"'
-let quoted_label = '`' ([^ '`' '\\'] | '\\' [''' '\\'])* '`'
+(* As Token.is_string: on one line, and a backslash is a character like any
+   other. The editor writes a line break in a string as `\n`, so a program with
+   a real one is no program that it made, and is left to its own parser. *)
+let string = '"' [^ '"' '\n' '\r']* '"'
+(* Quoted labels stay on one line, matching Token.quoted_label_regexp. *)
+let quoted_label = '`' ([^ '`' '\\' '\n' '\r'] | '\\' [''' '\\'])* '`'
 
 let newline = '\r' | '\n' | "\r\n"
 
@@ -94,10 +148,10 @@ let utf8_3 =
 let nonascii = utf8_2 | utf8_3 | utf8_4
 let name_start = ['a'-'z' '_'] | nonascii
 let name_rest = ['a'-'z' 'A'-'Z' '0'-'9' '_'] | nonascii
-(* `'` continues a variable but not a constructor, as in the editor. *)
+(* `'` continues a name but does not start one, as in the editor. *)
 let var_rest = name_rest | '\''
 let identifier = name_start var_rest*
-let constructor_ident = ['A'-'Z'] name_rest*
+let constructor_ident = ['A'-'Z'] var_rest*
 let sexp_string = '`' [^'`']* '`'
 let ints = ['0'-'9']+
 let projector_invoke = "^^" ['a'-'z' 'A'-'Z' '0'-'9' '_']+
@@ -105,11 +159,16 @@ let projector_invoke = "^^" ['a'-'z' 'A'-'Z' '0'-'9' '_']+
    `^é` is a livelit in the editor, so it must be one token here too. *)
 let livelit_ident = '^' name_start name_rest*
 let comment = '#' [^ '#']* '#'
+(* Face-shaped invalid tiles (same set as AST.invalid_token_examples).
+   Exact matches so Menhir can round-trip MakeTerm Invalids; longest-match
+   keeps these ahead of `?`/`_`/`o`/unknown `^`. *)
+let invalid_face =
+  "^o^" | "^_^" | "^w^" | "o^o" | "?_?" | "$_$"
 
-rule token = 
+rule raw_token =
     parse 
-    | "undefined" { UNDEF }
-    | whitespace {token lexbuf }
+    | invalid_face as s { INVALID s }
+    | whitespace { raw_token lexbuf }
     | comment as text {
         (* The lexer consumes the whole block at once. Keep diagnostics for
            the following token on the correct line (including CRLF input). *)
@@ -129,9 +188,9 @@ rule token =
             pos_lnum = pos.pos_lnum + count;
             pos_bol = pos.pos_cnum - n + bol }
         end;
-        token lexbuf
+        raw_token lexbuf
       }
-    | newline { advance_line lexbuf; token lexbuf}
+    | newline { advance_line lexbuf; raw_token lexbuf }
     | ints as i { INT (Bigint.of_string i) }
     | float as f { FLOAT (parse_float_string f )}
     | string as s { STRING (String.sub s ~pos:1 ~len:(String.length s - 2)) }
@@ -142,9 +201,6 @@ rule token =
     | "false" { FALSE }
     | "module" { MODULE }
     | "let" { LET }
-    | "do" { DO }
-    | "quote" { QUOTE }
-    | "unquote" { UNQUOTE }
     | "in" { IN }
     | "end" { END }
     | "fun" { FUN }
@@ -161,7 +217,6 @@ rule token =
     | "{" { push_delim '{'; OPEN_CURLY }
     | "}" { pop_delim (); CLOSE_CURLY }
     | "->" { DASH_ARROW }
-    | "<-" { LEFT_ARROW }
     | "=>" { EQUAL_ARROW }
     | "=" { SINGLE_EQUAL }
     | "..." { TUPLE_EXTENSION }
@@ -176,6 +231,7 @@ rule token =
     | "/" { DIVIDE }
     | "**" {POWER}
     | "<" { LESS_THAN}
+    | "<<" { ERROR_HOLE }
     | "<=" { LESS_THAN_EQUAL }
     | ">" { GREATER_THAN }
     | ">=" { GREATER_THAN_EQUAL }
@@ -219,8 +275,8 @@ rule token =
     | "eval" {EVAL}
     (* Other *)
     | ";" { semi_token () }
-    | "test" {TEST}
-    | "hint" {HINT}
+    | "test" { test_token () }
+    | "hint" { hint_token () }
     | "|>" { PIPELINE }
     | "::" { CONS }
     | "@<" {TYP_AP_SYMBOL}
@@ -231,7 +287,8 @@ rule token =
     | "_" {WILD}
     | "use" {USE}
     | "fix" {FIX}
-    | "typfun" {TYP_FUN}
+    | "typfun" {TYP_FUN}        (* value-level type abstraction *)
+    | "abs" {TYP_ABS}     (* type-level type function (TypAbs) *)
     | "type" {TYP}
     | "~" {TILDE}
     | "/~" {SLASH_TILDE}
@@ -242,7 +299,29 @@ rule token =
     | "named_fun" {NAMED_FUN}
     | "poly" {POLY}
     | "rec" {REC}
-    | identifier as i { IDENT(i) }
+    | identifier as i { ident_or_keyword i }
     | constructor_ident as i { CONSTRUCTOR_IDENT(i)}
     | eof { EOF }
     | _ { raise (Failure ("Lex error: unknown char: '" ^ Lexing.lexeme lexbuf ^ "'")) }
+
+{
+(* A number whose token does not say how it was spelled, `007` or `1.`. *)
+let spelling_lost text = function
+  | INT i -> not (String.equal text (Language.Atom.to_literal (Int i)))
+  | FLOAT f -> not (String.equal text (Language.Atom.to_literal (Float f)))
+  | _ -> false
+
+(* The parser's token, or a failure where a gap, or its lack, makes the editor
+   read other tokens than these. After a dot is a label's place, where the
+   editor keeps a number as it is spelled. *)
+let token lexbuf =
+  let token = raw_token lexbuf in
+  let text = lexeme lexbuf in
+  let last, last_end = !last_token in
+  if gap_matters ~gap:(lexeme_start lexbuf > last_end) last text then
+    raise (Failure ("Lex error: the editor reads '" ^ last ^ "' and '" ^ text ^ "' otherwise here"));
+  if String.equal last "." && spelling_lost text token then
+    raise (Failure ("Lex error: the editor keeps the spelling of the label '" ^ text ^ "'"));
+  last_token := (text, lexeme_end lexbuf);
+  token
+}

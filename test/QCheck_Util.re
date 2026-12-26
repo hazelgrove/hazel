@@ -66,9 +66,47 @@ let core_exps = (menhir_arb: arbitrary(AST.exp)): arbitrary(Exp.t) =>
 let arb_exp = (~minimal_idents: bool, size: int) =>
   core_exps(AST.arb_exp(~minimal_idents, size));
 
+/* `exp` with every second `case` as a piece of a malformed expression. The rules
+   of a well-formed one are not a term of their own, and no text stands for
+   these: the only ones the Menhir AST cannot say. */
+let with_loose_rules = (exp: Exp.t): Exp.t => {
+  let cases = ref(0);
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) => {
+        let e: Exp.t = continue(e);
+        switch (e.term) {
+        | Match(scrutinee, rules) =>
+          incr(cases);
+          cases^ mod 2 == 0
+            ? e
+            : {
+              ...e,
+              term:
+                MultiHole([
+                  Rul(
+                    IdTagged.fresh(
+                      Rules(scrutinee, rules): TermBase.Rul.term,
+                    ),
+                  ),
+                ]),
+            };
+        /* Only a `case` has rules. */
+        | _ => e
+        };
+      },
+    exp,
+  );
+};
+
 /* Like arb_exp, over every Menhir AST constructor; see AST.arb_exp_full for
- * size. */
-let arb_exp_full = (~size=?, ()) => core_exps(AST.arb_exp_full(~size?, ()));
+ * size and fuel. With `loose_rules`, over every sort of term: for properties
+ * that neither print nor parse. */
+let arb_exp_full = (~size=?, ~fuel=?, ~loose_rules=false, ()) => {
+  let exps = core_exps(AST.arb_exp_full(~size?, ~fuel?, ()));
+  loose_rules
+    ? map(with_loose_rules, exps) |> set_print(show_core_exp) : exps;
+};
 
 /**
  * Render a type as editable syntax, for QCheck counterexamples and Alcotest
@@ -102,4 +140,133 @@ let core_typs = (menhir_arb: arbitrary(AST.typ)): arbitrary(Typ.t) =>
 let arb_typ = (~minimal_idents: bool, size: int) =>
   core_typs(AST.arb_typ(~minimal_idents, size));
 
-let arb_typ_full = (~size=?, ()) => core_typs(AST.arb_typ_full(~size?, ()));
+let arb_typ_full = (~size=?, ~fuel=?, ()) =>
+  core_typs(AST.arb_typ_full(~size?, ~fuel?, ()));
+
+/* Types that hold one object in many places, as statics makes them. arb_typ
+   makes a new object for each place.
+
+   A type is made step by step, each step of one or two of the types made
+   before, mostly of the latest: [n] steps are at most [n] objects and a few
+   leaves, and can be 2^n parts written out. Drawn as the steps, so that a
+   counterexample shrinks; [shared_typ] is the type, of new objects each time. */
+type shared_step = {
+  form: int,
+  /* How many steps ago what it is made of was made. */
+  fst: int,
+  snd: int,
+};
+
+let shared_forms: list((Typ.t, Typ.t) => Typ.term) = {
+  let labeled = (label: Label.term, ty): TupleEntry.t(Typ.t) =>
+    Labeled(IdTagged.IdTag.fresh(), IdTagged.fresh(label), ty);
+  let var = name => Typ.fresh(Var(TyVar.of_written(name)));
+  let binder = (name): TPat.t =>
+    IdTagged.fresh(Var(TyVar.of_written(name)): TPat.term);
+  let entry = (name, ty) =>
+    ConstructorMap.Variant(name, ConstructorMap.empty_variant_ann, ty);
+  [
+    (a, b) => Prod([Unlabeled(a), Unlabeled(b)]),
+    (a, b) => Prod([labeled(Label("a"), a), labeled(EmptyHole, b)]),
+    (a, b) => Arrow(a, b),
+    (a, b) => TypParamAp(var("F"), Typ.fresh(TypTuple([a, b]))),
+    (a, b) =>
+      Sum([entry("A", Some(a)), entry("N", None), entry("B", Some(b))]),
+    (a, b) => Rec(binder("R"), Typ.fresh(Arrow(a, b))),
+    (a, _) => List(a),
+    (a, _) => Parens(a),
+  ];
+};
+
+let shared_typ = (steps: list(shared_step)): Typ.t => {
+  let leaves: list(Typ.t) = [
+    Typ.fresh(Atom(Int)),
+    Typ.fresh(Unknown(Hole(EmptyHole))),
+    Typ.fresh(Var(TyVar.of_written("x"))),
+  ];
+  let nth = (made, n) => List.nth_exn(made, n mod List.length(made));
+  List.fold(steps, ~init=leaves, ~f=(made, { form, fst, snd }) =>
+    [
+      Typ.fresh(nth(shared_forms, form, nth(made, fst), nth(made, snd))),
+      ...made,
+    ]
+  )
+  |> List.hd_exn;
+};
+
+let arb_shared_typ = (~steps: int): arbitrary(list(shared_step)) => {
+  open Gen;
+  let ago =
+    oneof_weighted([(6, pure(0)), (2, pure(1)), (1, int_bound(8))]);
+  let step =
+    map3(
+      (form, fst, snd) =>
+        {
+          form,
+          fst,
+          snd,
+        },
+      int_bound(List.length(shared_forms) - 1),
+      ago,
+      ago,
+    );
+  make(
+    ~shrink=Shrink.list,
+    ~print=steps => show_core_typ(shared_typ(steps)),
+    list_size(int_bound(steps), step),
+  );
+};
+
+/* Replace the i-th whitespace run according to choices[i mod len]:
+   0 → single space, 1 → double space, 2 → newline, 3 → newline+indent,
+   4 → space, newline, space, 5 → a comment. String literals and quoted labels are left
+   untouched. */
+let fuzz_whitespace = (choices: array(int), s: string): string => {
+  let buf = Core.Buffer.create(String.length(s) + 32);
+  let n = String.length(s);
+  let n_choices = Array.length(choices);
+  let is_quote = c => Char.equal(c, '"') || Char.equal(c, '`');
+  let rec go = (i: int, run_idx: int, quote: option(char)) =>
+    if (i >= n) {
+      ();
+    } else {
+      let c = s.[i];
+      if (Option.is_some(quote)) {
+        Core.Buffer.add_char(buf, c);
+        switch (c) {
+        | c when Option.equal(Char.equal, quote, Some(c)) =>
+          go(i + 1, run_idx, None)
+        | _ => go(i + 1, run_idx, quote)
+        };
+      } else if (Char.equal(c, ' ')
+                 || Char.equal(c, '\n')
+                 || Char.equal(c, '\t')) {
+        /* consume the whole run */
+        let j = ref(i);
+        while (j^ < n
+               && (
+                 Char.equal(s.[j^], ' ')
+                 || Char.equal(s.[j^], '\n')
+                 || Char.equal(s.[j^], '\t')
+               )) {
+          incr(j);
+        };
+        let replacement =
+          switch (n_choices == 0 ? 0 : choices[run_idx mod n_choices]) {
+          | 0 => " "
+          | 1 => "  "
+          | 2 => "\n"
+          | 3 => "\n  "
+          | 5 => " #comment# "
+          | _ => " \n "
+          };
+        Core.Buffer.add_string(buf, replacement);
+        go(j^, run_idx + 1, None);
+      } else {
+        Core.Buffer.add_char(buf, c);
+        go(i + 1, run_idx, is_quote(c) ? Some(c) : None);
+      };
+    };
+  go(0, 0, None);
+  Core.Buffer.contents(buf);
+};

@@ -31,6 +31,7 @@ and tile = {
   children: list(segment),
 }
 and projector = ProjectorCore.t(segment)
+/* Code a projector holds for editing in a sub-editor of its own. */
 and splice = {
   [@equal (_, _) => true]
   id: Id.t,
@@ -115,8 +116,14 @@ and piece_to_string =
       ~projector_to_segment,
       t,
     )
-  | Grout({ shape: Concave, _ }) => concave_holes
-  | Grout({ shape: Convex, _ }) => holes
+  /* A hole printed as nothing leaves the spaces it stands in for. */
+  | Grout({ shape, spaces, _ }) =>
+    let hole =
+      switch (shape) {
+      | Concave => concave_holes
+      | Convex => holes
+      };
+    String.equal(hole, "") ? String.make(spaces, ' ') : hole;
   | Secondary(w) => Secondary.get_string(w.content)
   | Projector(p) =>
     segment_to_string(

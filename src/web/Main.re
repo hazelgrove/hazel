@@ -70,6 +70,34 @@ let seed_visible_rows =
   };
 };
 
+/* The editor that RefractorShift keeps in place, a key for it, and the drawer
+   rows of every cell on the page, as a drawer in one moves those below it.
+   In multi-cell views (tutorials, exercises) the cell being worked in need
+   not be get_editor's fixed one; the key names the cell so switching cells
+   rebaselines. */
+let shift_editor = (page: Page.Model.t) => {
+  let key = Editors.Model.editor_key(page.editors);
+  let (key, editor) =
+    switch (
+      Editors.Selection.get_cursor_info(
+        ~inject=_ => Ui_effect.Ignore,
+        ~selection=page.selection,
+        page.editors,
+      ).
+        editor
+    ) {
+    | Some(e) => (key ++ "/" ++ Editors.Selection.show(page.selection), e)
+    | None => (key, Page.Update.get_editor(page).editor)
+    };
+  let cells =
+    Page.Update.get_problem_editors(page)
+    |> List.concat_map(~f=snd)
+    |> List.map(~f=(cell: CodeEditable.Model.t) =>
+         cell.editor.syntax.refractor_rows
+       );
+  (key, editor, cells);
+};
+
 let apply =
     (
       model: CrashHandling.Model.t,
@@ -240,6 +268,7 @@ let start = default_model => {
       >= 0;
     JsUtil.focus_page();
     JsUtil.install_text_selection_guards();
+    Haz3lcore.ProbeProj.ResizeCursor.install();
     Haz3lcore.FocusEffect.install_press_tracking();
     /* Not while the crash screen is up: that would save the state that
        crashed, and every reload would crash again. Autosave already skips
@@ -287,12 +316,48 @@ let start = default_model => {
       },
     );
 
+  let%sub shift_editor = {
+    let%arr model = app_model;
+    shift_editor(model.model.current.current);
+  };
+  let%sub () =
+    Bonsai.Edge.before_display(
+      {
+        let%map (editor_key, editor, cells) = shift_editor;
+        Bonsai.Effect.of_sync_fun(
+          () =>
+            RefractorShift.before_render(
+              ~editor_key,
+              ~own=editor.syntax.refractor_rows,
+              ~cells,
+            ),
+          (),
+        );
+      },
+    );
+
   // Triggers after every update
   let after_display = {
     let%map model = app_model
+    and (shift_key, shift_editor, cells) = shift_editor
     and app_inject = app_inject;
     Bonsai.Effect.of_sync_fun(
       () => {
+        let font_metrics = model.model.current.current.globals.font_metrics;
+        /* First what completes the layout, as all else measures it.
+           Stagger multi-row offside displays clear of code and of each
+           other (top-down priority, first-fit), per code container; then
+           size the cells to their displays. */
+        ProbeStagger.update(~font_metrics);
+        ScrollWidth.fit_code_boxes();
+        /* Before anything scrolls: it undoes any scrolling since the render */
+        RefractorShift.update(
+          ~editor_key=shift_key,
+          ~font_metrics,
+          ~syntax=shift_editor.syntax,
+          ~cells,
+          shift_editor.state.zipper,
+        );
         if (scroll_to_caret.contents) {
           scroll_to_caret := false;
           JsUtil.scroll_cursor_into_view_if_needed();
@@ -312,24 +377,8 @@ let start = default_model => {
         Haz3lcore.FocusEffect.keep_focus();
         /* Scroll-compensate when focus bar appears/disappears */
         JsUtil.setup_focus_bar_scroll_compensation();
-        let editor =
-          Page.Update.get_editor(model.model.current.current).editor;
-        let zipper = editor.state.zipper;
-        let measured = Haz3lcore.CachedSyntax.measured(editor.syntax);
-        let font_metrics = model.model.current.current.globals.font_metrics;
-        RefractorShift.update(
-          ~editor_key=
-            Editors.Model.editor_key(model.model.current.current.editors),
-          ~font_metrics,
-          ~refractor_rows=editor.syntax.refractor_rows,
-          ~measured,
-          zipper,
-        );
-        /* stagger multi-row offside displays clear of code and of each
-           other (top-down priority, first-fit), per code container */
-        ProbeStagger.update(~font_metrics);
-        ScrollWidth.fit_code_boxes();
         SampleAnchor.consume();
+        OpenMenu.close_undrawn();
         /* Update floating elements (probe menus) to viewport coordinates,
            once what they hang from has its place */
         FloatingElement.setup_scroll_listener();

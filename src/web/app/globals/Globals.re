@@ -74,20 +74,8 @@ module Action = {
     | SetMetaDown(bool)
     | SetSettingsFilter(string)
     | UpdateVisibleRows(VisibleRows.t)
-    | AppViewMsg(Haz3lcore.Id.t, Language.DHExp.t) // route msg through update_fn
-    // InitAppView takes (id, source_result, model, update_fn, view_fn, subs_fn)
-    | InitAppView(
-        Haz3lcore.Id.t,
-        Language.DHExp.t,
-        Language.DHExp.t,
-        Language.DHExp.t,
-        Language.DHExp.t,
-        Language.DHExp.t,
-      )
-    | ToggleContextUnfold(string)
-    /* Gamma's right-click menu: open on an entry (its key, and where the
-       press was), or closed */
-    | SetContextMenu(option((string, int, int)))
+    /* Render again, for UI state held outside the model (OpenMenu) */
+    | Redraw
     | RethrowException
     | ClearException
     | RestoreLastKnownGood;
@@ -102,26 +90,8 @@ module Model = {
     font_metrics: FontMetrics.t,
     meta_down: bool,
     visible_rows: option(VisibleRows.t),
-    // MVU apps, keyed by app-projector syntax id; not persisted
-    apps: AppStore.t,
-    /* The documentation slide showing, when one is: what a copied link names,
-       and the only deck `?slide=` can address. Assembled per frame in
-       `Page.main_view`, which is the first place that knows both the mode and
-       the slide -- an editor does not know it is on a slide at all. */
-    slide_name: option(string),
-    /* The current mode's sidebar, assembled per frame in `Page.main_view`
-       like slide_name: each mode remembers its own sidebar, and an editor
-       does not know its mode. */
-    sidebar_state: SidebarModel.Settings.panel_state,
     /* the settings panel's filter text; not saved */
     settings_filter: string,
-    /* Gamma's entries shown whole, on several lines, by
-       ContextInspector.entry_key; not saved, as the keys hold a session's
-       ids */
-    context_unfolded: list(string),
-    /* Gamma's right-click menu, open on one entry (by entry_key) at a
-       point of the window; not saved */
-    context_menu: option((string, int, int)),
     // Calculated:
     color_highlights: option(ColorSteps.colorMap),
     // Other:
@@ -147,15 +117,7 @@ module Model = {
     font_metrics,
     meta_down: false,
     visible_rows: None,
-    apps: AppStore.empty,
-    slide_name: None,
-    sidebar_state: {
-      panel: LanguageDocumentation,
-      show: false,
-    },
     settings_filter: "",
-    context_unfolded: [],
-    context_menu: None,
     color_highlights: None,
     inject_global: _ =>
       failwith("Cannot use inject_global outside of the main view function!"),
@@ -178,10 +140,7 @@ module Model = {
   };
 
   let load = () => {
-    /* A link's `?panel=` and the rest sit over the stored settings: the
-       reader arriving is shown what the link is about, and everything they
-       have not been sent to stays as they left it. */
-    let settings = Settings.Store.load() |> DeepLink.settings;
+    let settings = Settings.Store.load();
     init(~settings, ());
   };
 

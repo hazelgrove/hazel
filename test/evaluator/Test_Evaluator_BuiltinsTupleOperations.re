@@ -2,9 +2,96 @@ open Alcotest;
 open Language;
 open Test_Evaluator_Prelude;
 
+/* A builtin applied to labeled arguments, which statics rejects, stays
+   unapplied */
+let stays_unapplied = (builtin, src) =>
+  test_case(src, `Quick, () =>
+    switch (parse_and_evaluate(src).term) {
+    | Ap(_, { term: BuiltinFun(name), _ }, _)
+        when String.equal(name, builtin) =>
+      ()
+    | _ => fail("the builtin was applied")
+    }
+  );
+/* The value `src` evaluates to re-checks at a type at least as precise as
+   the program's. */
+let keeps_its_type = (src: string) => {
+  let uexp = parse_exp(src);
+  let (statics, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
+  let ty = elaborated_type(statics, uexp);
+  let result = evaluate(elab);
+  let (statics', _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(None), result);
+  check(
+    bool,
+    src ++ ": the value keeps the program's type",
+    true,
+    switch (Statics.Map.ty_of(Exp.rep_id(result), statics')) {
+    | Some(ty') => Typ.is_more_precise(Ctx.empty, ty', ty)
+    | None => false
+    },
+  );
+};
+
+/* A tuple operation's result keeps the type the program declares. */
+module DeclaredTypes = {
+  open Alcotest;
+
+  let tests = [
+    test_case("to_lvs of an empty tuple keeps its declared type", `Quick, () =>
+      keeps_its_type("to_lvs(())")
+    ),
+    test_case(
+      "A group of group_by_label carries the type of the other entries",
+      `Quick,
+      () => {
+        let (_, elab) =
+          parse_exp({|group_by_label([(l="a", j=1, k=true)], `l`).a|})
+          |> StandaloneProgram.statics_and_elab;
+        check(
+          option(testable(Fmt.using(Typ.show, Fmt.string), Typ.equal)),
+          "element type",
+          Some(
+            IdTagged.FreshGrammar.Typ.(
+              prod_entries([labeled("j", int()), labeled("k", bool())])
+            ),
+          ),
+          switch (evaluate(elab).term) {
+          | ListLit(([_], ty)) => Some(ty)
+          /* Intentionally a wildcard: the group is a list of one, so any
+             other form fails. */
+          | _ => None
+          },
+        );
+      },
+    ),
+  ];
+};
+
 let tests = (
   "Evaluator.BuiltinsTupleOperations",
   [
+    stays_unapplied(
+      "group_by_label",
+      {|group_by_label(table=[(a="x", b=1)], key=`a`)|},
+    ),
+    test_case(
+      "fst and snd give an entry's value, whatever its label", `Quick, () =>
+      List.iter(
+        [
+          ("1", "let t = (a=1, b=2) in fst(t)"),
+          ("2", "let t = (a=1, b=2) in snd(t)"),
+          ("1", "fst((?=1, 2))"),
+          ("2", "(_=1, b=2) |> snd"),
+          ("[1]", "map([(a=1, b=2)], fst)"),
+        ],
+        ~f=((expected, program)) =>
+        parse_and_evaluate_test(expected, program)
+      )
+    ),
+    stays_unapplied("string_concat", {|string_concat(("a", b="c"))|}),
+    stays_unapplied("from_lvs", {|from_lvs([(label=1, value=3)])|}),
     test_case("Projection from list of labeled tuples", `Quick, () =>
       check(
         dhexp_typ,
@@ -161,6 +248,30 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
         );
       },
     ),
+    test_case("from_lvs gives each entry's = its own id", `Quick, () =>
+      switch (
+        parse_and_evaluate(
+          {|from_lvs([(label="col1", value=3), (label="col2", value=true)])|},
+        ).
+          term
+      ) {
+      | Tuple(entries) =>
+        let ids = TupleEntry.eq_ids(entries);
+        check(
+          Alcotest.bool,
+          "no = id is invalid",
+          false,
+          List.mem(ids, Id.invalid, ~equal=Id.equal),
+        );
+        check(
+          Alcotest.int,
+          "the = ids are distinct",
+          List.length(ids),
+          List.length(List.dedup_and_sort(ids, ~compare=Id.compare)),
+        );
+      | _ => fail("from_lvs did not build a tuple")
+      }
+    ),
     test_case(
       "From labeled values with empty list",
       `Quick,
@@ -187,17 +298,20 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
               ap(
                 Forward,
                 builtin_fun("from_lvs"),
-                list_lit([
-                  asc(
-                    tuple([tup_label(label("x"), int(1))]),
-                    Typ.(
-                      prod([
-                        tup_label(label("label"), string()),
-                        tup_label(label("value"), unknown(Internal)),
-                      ])
+                list_lit(
+                  ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+                  [
+                    asc(
+                      tuple_entries([labeled("x", int(1))]),
+                      Typ.(
+                        prod_entries([
+                          labeled("label", string()),
+                          labeled("value", unknown(Internal)),
+                        ])
+                      ),
                     ),
-                  ),
-                ]),
+                  ],
+                ),
               )
             )
           ),
@@ -270,6 +384,58 @@ filter@<(label=String, value=Bool)>(fun a,b ->b, lvs).label|};
         );
       },
     ),
+    test_case(
+      "Group by label to rows of an unlabeled singleton",
+      `Quick,
+      () => {
+        let program = {|group_by_label([(k="a", 1)], `k`)|};
+        check(
+          dhexp_typ,
+          program,
+          parse_exp({|(a=[(_=1)])|}),
+          parse_and_evaluate(program),
+        );
+      },
+    ),
+    /* a labeled deferral fills in a labeled argument */
+    test_case(
+      "A partial application with a labeled deferral fills its label",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ({|to_lvs(a=_)(1)|}, {|[(label="a", value=1)]|}),
+          ({|omit_all_labels(a=_)(1)|}, {|(_=1)|}),
+        ],
+        ~f=((program, expected)) =>
+        check(
+          dhexp_typ,
+          program,
+          parse_exp(expected),
+          parse_and_evaluate(program),
+        )
+      )
+    ),
+    test_case(
+      "A stray _ in a partial application's tuple is a hole", `Quick, () =>
+      parse_and_evaluate_test("(a=?)", "omit_labels((a=_, b=2), _)(`b`)")
+    ),
+    test_case(
+      "Partial application evaluates its argument's elaboration",
+      `Quick,
+      () => {
+        /* `g(2)` stands for `g(x=2)`, which only the elaboration says. */
+        let program = {|let g = fun (x=v) -> v + 1 in
+let f = select_labels((a=g(2), b=1), _) in f(`a`)|};
+        check(
+          dhexp_typ,
+          program,
+          parse_and_evaluate({|(a=3)|}),
+          parse_and_evaluate(program),
+        );
+      },
+    ),
     /* Module dot projection tests are in Test_Evaluator_Modules */
-  ],
+  ]
+  @ DeclaredTypes.tests,
 );

@@ -24,32 +24,29 @@ module Shards: {
   type t = list(shard);
   let split_by_row: t => list(t);
 };
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type splice_info = {size: Point.t};
 type t = {
   tiles: Util.Id.Map.t(Shards.t),
   grout: Util.Id.Map.t(measurement),
   secondary: Util.Id.Map.t(measurement),
   projectors: Util.Id.Map.t(measurement),
-  splices: Util.Id.Map.t(splice_info),
   rows: Rows.t,
   piece_rows: list(list(Piece.t)),
 };
 let empty: t;
 let total_rows: t => int;
+/* Each row's line number, from the top. None for a row that a projector
+   above it runs on into: it takes no number. */
+let line_numbers: t => list(option(int));
 let find_shards: (~msg: string=?, Tile.t, t) => Shards.t;
-let find_shards_opt: (Tile.t, t) => option(Shards.t);
-let find_splice_info: (~msg: string=?, Base.splice, t) => splice_info;
-let find_splice_info_opt: (Base.splice, t) => option(splice_info);
-let has_splice_info: (Util.Id.t, t) => bool;
-let find_splice_placeholder: (Base.splice, t) => measurement;
 let find_w: (~msg: string=?, Secondary.t, t) => measurement;
 let find_g: (~msg: string=?, Grout.t, t) => measurement;
 let find_pr: (~msg: string=?, Base.projector, t) => measurement;
 let find_pr_opt: (Base.projector, t) => option(measurement);
+/* Where a splice sits in its parent's frame: nowhere wide, as the
+   projector that holds it decides where it is drawn. */
+let find_splice_placeholder: (Base.splice, t) => measurement;
 let find_p: (~msg: string=?, Piece.t, t) => measurement;
 let find_opt_by_id: (Util.Id.t, t) => option(measurement);
-let find_by_id_quiet: (Util.Id.t, t) => option(measurement);
 let find_by_id: (Util.Id.t, t) => option(measurement);
 type row_content_ = {
   start_opt: option(int),
@@ -74,21 +71,17 @@ module MkDeferredLinebreaks:
 let small_cache_bound: int;
 let program_cache_bound: int;
 let of_segment:
-  (
-    ~in_splice: bool=?,
-    Segment.t,
-    Util.Id.Map.t(ProjectorCore.Shape.t),
-    Util.Id.Map.t(int)
-  ) =>
-  t;
+  (Segment.t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => t;
 let of_program_segment:
   (Segment.t, Util.Id.Map.t(ProjectorCore.Shape.t), Util.Id.Map.t(int)) => t;
-let last_row: t => int;
 let start_row_width: (measurement, t) => int;
+/* A segment's size measured on its own, as a splice's content is. */
 let segment_bbox:
-  (~shape_map: Util.Id.Map.t(ProjectorCore.Shape.t)=?, Segment.t) => Point.t;
-let splice_sizes: Segment.t => Util.Id.Map.t(Point.t);
-let splice_size_of: (Util.Id.Map.t(Point.t), Util.Id.t) => Point.t;
+  (~shape_map: Util.Id.Map.t(ProjectorCore.Shape.t)=?, Segment.t) =>
+  Util.Size.t;
+/* The size of every splice in a segment, nested ones too, by its id. */
+let splice_sizes: Segment.t => Util.Id.Map.t(Util.Size.t);
+let splice_size_of: (Util.Id.Map.t(Util.Size.t), Util.Id.t) => Util.Size.t;
 
 /* Internal comment newlines reset the column, unlike Point.add. Deferred
    projector rows belong at the first newline and are included in m.last. */

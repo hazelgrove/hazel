@@ -1594,6 +1594,30 @@ let high_level_node_map_tests = (
       },
     ),
     test_case(
+      "node at the caret does not depend on the spaces at an operator",
+      `Quick,
+      () => {
+        let node_at = (code: string): string => {
+          let z = Test_Editing.parse_zipper(code);
+          let info_map = mk_statics(z);
+          switch (HighLevelNodeMap.build(z, info_map)) {
+          | Some(node_map) =>
+            HighLevelNodeMap.node_of_cursor(node_map, z, info_map).name
+          | None => Alcotest.fail("Failed to build HighLevelNodeMap")
+          };
+        };
+        List.iter(
+          [
+            "let a = (let b = 1 in b) + ¦2 in a",
+            "let a = (let b = 1 in b)+¦2 in a",
+            "let a = (let b = 1 in b)+2¦ in a",
+          ],
+          ~f=code =>
+          check(string, code, "a", node_at(code))
+        );
+      },
+    ),
+    test_case(
       "path_to_id_opt returns None for missing path",
       `Quick,
       () => {
@@ -3394,9 +3418,8 @@ let tool_json_tests = (
       `Quick,
       () => {
         let tools = CompositionUtils.Public.tools;
-        /* 37 with read_docs: DocPacks is non-empty on this branch
-           (36 when the registry is empty and read_docs is not offered) */
-        check(int, "tool count", 37, List.length(tools));
+        /* 36 while DocPacks is empty (read_docs is not offered) */
+        check(int, "tool count", 36, List.length(tools));
       },
     ),
     test_case(
@@ -4983,6 +5006,37 @@ let fn_sugar_tests = (
         )
       ),
     test_case(
+      "a definition may name the type variables that its annotation quantifies",
+      `Quick,
+      () => {
+        check_rendered(
+          "implicit_poly_let",
+          "let id : a -> a = fun (x : a) -> x in id@<Int>(1)",
+          apply_and_render(
+            "let id : a -> a = fun x -> x in id@<Int>(1)",
+            Update(Definition, "id", "fun (x : a) -> x"),
+          ),
+        );
+        check_rendered(
+          "implicit_typfun_module",
+          "module M : poly a -> a -> Int = fun (x : a) -> 1 in M@<Int>(1)",
+          apply_and_render(
+            "module M : poly a -> a -> Int = fun x -> 1 in M@<Int>(1)",
+            Update(Definition, "M", "fun (x : a) -> 1"),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a definition that names another type variable is rejected", `Quick, () =>
+      expect_failure_mentioning(
+        "let id : a -> a = fun x -> x in id@<Int>(1)",
+        Update(Definition, "id", "fun (x : b) -> x"),
+        ["Type variable b is not bound"],
+        "implicit_poly_other_name",
+      )
+    ),
+    test_case(
       "place_probe on sugared fn path",
       `Quick,
       () => {
@@ -5151,12 +5205,72 @@ let whitespace_normalization_tests = (
    ============================================================ */
 
 /* Module MEMBER operations: paths descend into module literals
-   ("m/x", "^w/init"). The node map chains through the statics expansion
+   ("m/x"). The node map chains through the statics expansion
    (wrapper Let/TyAlias keyed by Mod item ids), so the same eight tools
    work at member granularity. */
 let module_member_tests = (
   "AgentTools.ModuleMembers",
   [
+    test_case(
+      "a module's definition is folded, a member or not",
+      `Quick,
+      () => {
+        let z = mk_zipper("module M = { module N = { let y = 2 } } in M");
+        let info_map = mk_statics(z);
+        let node_map =
+          HighLevelNodeMap.build(z, info_map) |> Option.value_exn;
+        List.iter(
+          ~f=
+            path =>
+              check(
+                option(string),
+                path,
+                Some("Module expression"),
+                HighLevelNodeMap.path_to_id_opt(node_map, path)
+                |> Option.bind(~f=Id.Map.find(info_map))
+                |> Option.bind(
+                     ~f=CompositionView.Local.Utils.def_id_of_binding,
+                   )
+                |> Option.bind(~f=Id.Map.find(info_map))
+                |> Option.map(~f=info =>
+                     Language.Cls.show(Language.Info.cls_of(info))
+                   ),
+              ),
+          ["M", "M/N"],
+        );
+      },
+    ),
+    test_case(
+      "syntax projector target of a member is its definition",
+      `Quick,
+      () => {
+        let code = "let m = { let x = 1; type T = Int; module N = { let y = 2 } } in m";
+        let z = mk_zipper(code);
+        let info_map = mk_statics(z);
+        let node_map =
+          HighLevelNodeMap.build(z, info_map) |> Option.value_exn;
+        let target = path =>
+          HighLevelNodeMap.path_to_syntax_projector_target_id_opt(
+            node_map,
+            path,
+          )
+          |> Option.bind(~f=Id.Map.find(info_map))
+          |> Option.map(~f=info =>
+               Language.Cls.show(Language.Info.cls_of(info))
+             );
+        List.iter(
+          ~f=
+            ((path, expected)) =>
+              check(option(string), path, Some(expected), target(path)),
+          [
+            ("m/x", "Number literal"),
+            ("m/T", "Base type"),
+            ("m/N", "Module expression"),
+            ("m/N/y", "Number literal"),
+          ],
+        );
+      },
+    ),
     test_case(
       "update_definition on a member",
       `Quick,
@@ -5169,22 +5283,6 @@ let module_member_tests = (
         check_rendered(
           "member_update_def",
           "let m = { let x = 5; let y = 2 } in m",
-          result,
-        );
-      },
-    ),
-    test_case(
-      "update_definition on a livelit member",
-      `Quick,
-      () => {
-        let result =
-          apply_and_render(
-            "let ^w = { let x = 1; let y = 2 } in 3",
-            Update(Definition, "^w/y", "9"),
-          );
-        check_rendered(
-          "livelit_member_update_def",
-          "let ^w = { let x = 1; let y = 9 } in 3",
           result,
         );
       },

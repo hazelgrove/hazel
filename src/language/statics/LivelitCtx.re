@@ -14,37 +14,43 @@ type action_exp = TermBase.Exp.t /* of type action_t */;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type send_action = action_exp => Ui_effect.t(unit);
 
+/* What a livelit draws: virtual DOM made in OCaml, or a value of type
+   HTML (BuiltinsADT.HTML) for HazelDOM to render, whose handlers make
+   the livelit's actions (action_exp). */
+type view =
+  | Vdom(Virtual_dom.Vdom.Node.t)
+  | Html(TermBase.Exp.t);
+/* How a livelit's uses run in the editor. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type impl =
+  /* Built in (Livelit.re): a new use's model, update and view are OCaml. */
+  | Builtin({
+      model_default: model_exp,
+      update: (action_exp, model_exp) => model_exp,
+      view: (model_exp, send_action) => view,
+    })
+  /* Defined in the program, `let ^name = def` (UserLivelit): def,
+     elaborated. Its members init, update and view are Hazel functions,
+     which the editor evaluates (UserLivelitEval). None when def is not a
+     module expression, which is marked at def: it has no members to run. */
+  | Defined(option(TermBase.Exp.t));
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type raw_livelit = {
   name: string,
   id: Id.t,
+  /* The variable a use's co-context records: a defined livelit's binder,
+     `^name`, which its expansion reads (UserLivelit.expansion), or a
+     builtin's name, as the statics recorded for every use before. */
+  use_var: string,
   model_t: TermBase.Typ.t,
-  model_default: model_exp,
   expansion_t: TermBase.Typ.t,
-  expand: model_exp => option(expansion_exp),
+  /* A use's expansion, given its model as written and as the statics
+     elaborated it: a builtin reads the model as written, and a defined
+     livelit's expansion runs it, so it takes it elaborated (elab). */
+  expand: (~written: model_exp, ~elab: model_exp) => option(expansion_exp),
   action_t: TermBase.Typ.t,
-  update: (action_exp, model_exp) => model_exp,
-  view: (model_exp, send_action) => Virtual_dom.Vdom.Node.t,
-  shape: ProjectorShape.t,
-  /* User-defined livelits only: the elaborated definition module, whose
-     members are init, update, view, expand (plus helpers). The projector
-     evaluates it at render time; `update`/`view` above are unused
-     placeholders in that case. */
-  user_def: option(TermBase.Exp.t),
-  /* A definition written `typfun A -> { ... }` takes a type argument:
-     its member types mention A, and it is used through an abbreviation
-     that supplies one, `let ^b = ^a@<T> in`. None for an ordinary
-     livelit, and for an abbreviation, whose types have T in place. */
-  tparam: option(string),
-  /* A definition written `fun p -> { ... }` takes value parameters, the
-     paper's (Sec. 2.4.1), and is used through an abbreviation that
-     supplies them, `let ^b = ^a(args) in`, whose arguments are closed.
-     false for an ordinary livelit, and for an abbreviation. */
-  vparam: bool,
-  /* What the livelit is at run time, where its expansion reaches its
-     definition: None is the variable `^name` its `let` binds; a module
-     member's is its projection, `Lib."^name"` (UserLivelit.requalify). */
-  runtime: option(TermBase.Exp.t),
+  size: ProjectorShape.t,
+  impl,
 };
 
 // referenced in docs/livelits.md
@@ -68,38 +74,38 @@ module type BuiltinLivelit = {
   let action_from_hazel: action_exp => option(action_t);
 
   let update: (action_t, model_t) => model_t;
-  let view:
-    (model_t, action_t => Ui_effect.t(unit)) => Virtual_dom.Vdom.Node.t;
-  let shape: ProjectorShape.t;
+  let view: (model_t, action_t => Ui_effect.t(unit)) => view;
+  let size: ProjectorShape.t;
 };
 
 /* Convert a BuiltinLivelit module into a rawLivelit record */
 let raw_of_builtin = (module B: BuiltinLivelit): raw_livelit => {
   name: B.name,
   id: Id.mk_str(B.name),
+  use_var: B.name,
   model_t: B.hazel_model_t,
-  model_default: B.model_to_hazel(B.model_default),
   expansion_t: B.hazel_expansion_t,
-  expand: (exp: model_exp) =>
-    B.model_from_hazel(exp)
+  expand: (~written, ~elab as _) =>
+    B.model_from_hazel(written)
     |> Option.map(~f=m => B.expand(m) |> B.expand_to_hazel),
   action_t: B.hazel_action_t,
-  update: (action: action_exp, model: model_exp) =>
-    B.model_to_hazel(
-      B.update(
-        B.action_from_hazel(action) |> Option.value_exn,
-        B.model_from_hazel(model) |> Option.value_exn,
-      ),
-    ),
-  view: (model: model_exp, send_action: send_action) => {
-    switch (B.model_from_hazel(model)) {
-    | Some(m) => B.view(m, action => send_action(B.action_to_hazel(action)))
-    | None => Virtual_dom.Vdom.Node.text("Error: invalid model")
-    };
-  },
-  shape: B.shape,
-  user_def: None,
-  tparam: None,
-  vparam: false,
-  runtime: None,
+  size: B.size,
+  impl:
+    Builtin({
+      model_default: B.model_to_hazel(B.model_default),
+      update: (action: action_exp, model: model_exp) =>
+        B.model_to_hazel(
+          B.update(
+            B.action_from_hazel(action) |> Option.value_exn,
+            B.model_from_hazel(model) |> Option.value_exn,
+          ),
+        ),
+      view: (model: model_exp, send_action: send_action) => {
+        switch (B.model_from_hazel(model)) {
+        | Some(m) =>
+          B.view(m, action => send_action(B.action_to_hazel(action)))
+        | None => Vdom(Virtual_dom.Vdom.Node.text("Error: invalid model"))
+        };
+      },
+    }),
 };

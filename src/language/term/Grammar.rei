@@ -6,7 +6,29 @@ type projector_data = {
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type deferral_position_t =
   | InAp
+  /* Only in elaborations: it takes this one of the arguments left */
+  | InApNth(int)
   | OutsideAp;
+/* A reference from an item of a closed signature to a member of a signature
+   around it, by where the member is: the one [root] names in the signature [up]
+   signatures out, 0 being the item's own, or, by [path], a type in that. For
+   the item of `y` in
+   `{ type T = Int; module I : { type U = Bool }; let y : (T, I.U) }` they are
+   `this.T` and `this.I.U`. A member is known by its label and by being a value
+   or a type, as those have names of their own, so it means the same in every
+   copy of the signature, and no name can capture it. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type member_root =
+  | ValueRoot(string)
+  | TypeRoot(string);
+
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type member_ref = {
+  up: int,
+  root: member_root,
+  path: list(string),
+};
+
 type any_t('a) =
   | Exp(exp_t('a))
   | Pat(pat_t('a))
@@ -17,7 +39,22 @@ type any_t('a) =
   | Mod(mod_t('a))
   | Sig(sig_t('a))
   | MPat(mpat_t('a))
+  | Label(label_t('a))
   | Any(unit)
+/* A tuple entry's label, or the field named on the right of a dot. */
+and label_term('a) =
+  | Invalid(string)
+  | EmptyHole
+  | MultiHole(list(any_t('a)))
+  | Label(string)
+  /* `_ = e`: an entry explicitly left unlabeled */
+  | ExplicitNonlabel
+and label_t('a) = Annotated.t(label_term('a), 'a)
+/* An entry of a tuple. A labeled entry's annotation holds its `=` tile's
+   id; the tuple, not the entry, owns that id in the statics map. */
+and tuple_entry('a, 'e) =
+  | Labeled('a, label_t('a), 'e)
+  | Unlabeled('e)
 and exp_term('a) =
   | Invalid(string)
   | EmptyHole
@@ -27,19 +64,17 @@ and exp_term('a) =
   | Undefined
   | Atom(Atom.t)
   | DrvQuote(DrvGrammar.any_t('a), DrvSort.t)
-  | ListLit(list(exp_t('a)))
+  | ListLit((list(exp_t('a)), typ_t('a)))
   | Constructor(string, option(option(typ_t('a))))
   | Fun(pat_t('a), exp_t('a), option(typ_t('a)), option(Var.t))
   | TypFun(tpat_t('a), exp_t('a), option(Var.t))
-  | Tuple(list(exp_t('a)))
-  | Label(string)
-  | ExplicitNonlabel
-  | TupLabel(exp_t('a), exp_t('a))
-  | Dot(exp_t('a), exp_t('a))
+  | Tuple(list(tuple_entry('a, exp_t('a))))
+  /* A backtick label used as a value, e.g. an argument to select_labels */
+  | LabelLit(string)
+  | Dot(exp_t('a), label_t('a))
   | LivelitName(string)
   | Var(Var.t)
   | Let(pat_t('a), exp_t('a), exp_t('a))
-  | Bind(pat_t('a), exp_t('a), exp_t('a))
   | Theorem(pat_t('a), exp_t('a), exp_t('a))
   | ProofObject(exp_t('a))
   | Forall(pat_t('a), exp_t('a))
@@ -48,20 +83,18 @@ and exp_term('a) =
   | Use(typ_t('a), exp_t('a))
   | Ap(Operators.ap_direction, exp_t('a), exp_t('a))
   | TypAp(exp_t('a), typ_t('a))
-  | DeferredAp(exp_t('a), list(exp_t('a)))
+  | DeferredAp(exp_t('a), list(tuple_entry('a, exp_t('a))))
   | If(exp_t('a), exp_t('a), exp_t('a))
   | Seq(exp_t('a), exp_t('a))
   | Test(exp_t('a))
   | HintedTest(exp_t('a), exp_t('a))
-  | Quote(exp_t('a))
-  | Unquote(exp_t('a))
   | Filter(stepper_filter_kind_t('a), exp_t('a))
   | Closure(Environment.t(exp_t('a)), exp_t('a))
   | Parens(exp_t('a))
   | Projector(projector_data, exp_t('a))
   | Splice(exp_t('a))
-  | Cons(exp_t('a), exp_t('a))
-  | ListConcat(exp_t('a), exp_t('a))
+  | Cons(exp_t('a), exp_t('a), typ_t('a))
+  | ListConcat(exp_t('a), exp_t('a), typ_t('a))
   | UnOp(Operators.op_un, exp_t('a))
   | BinOp(Operators.op_bin, exp_t('a), exp_t('a))
   | BuiltinFun(string)
@@ -76,15 +109,14 @@ and pat_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | Wild
-  | ExplicitNonlabel
   | Atom(Atom.t)
   | ListLit(list(pat_t('a)))
   | Constructor(string, option(option(typ_t('a))))
   | Cons(pat_t('a), pat_t('a))
   | Var(Var.t)
-  | Tuple(list(pat_t('a)))
-  | Label(string)
-  | TupLabel(pat_t('a), pat_t('a))
+  | Tuple(list(tuple_entry('a, pat_t('a))))
+  /* A backtick label matched as a value, e.g. `a` in a case arm */
+  | LabelLit(string)
   | Parens(pat_t('a))
   | Projector(projector_data, pat_t('a))
   | Splice(pat_t('a))
@@ -98,27 +130,36 @@ and typ_term('a) =
   | Var(TyVar.t)
   | List(typ_t('a))
   | Arrow(typ_t('a), typ_t('a))
-  | Sum(ConstructorMap.t(typ_t('a)))
-  | Prod(list(typ_t('a)))
-  | ExplicitNonlabel
+  | TypAbs(tpat_t('a), typ_t('a))
+  | TypParamAp(typ_t('a), typ_t('a))
+  /* The multiple type arguments of one application, only ever as the
+     argument of a `TypParamAp` (`T(a, b)`) or of a value-level `TypAp`
+     (`f@<Int, Bool>`); `T((a, b))` applies `T` to one argument, the
+     tuple. */
+  | TypTuple(list(typ_t('a)))
+  /* A `_` for an argument to be supplied later, only ever as a slot of a
+     `TypParamAp`'s argument: `T(String, _)` (TypDeferral). A `_` anywhere
+     else is no type, and is a hole. */
+  | Deferral
+  | Sum(ConstructorMap.ordered(typ_t('a)))
+  | Prod(list(tuple_entry('a, typ_t('a))))
+  /* the type of a backtick label value */
   | Label(string)
-  | TupLabel(typ_t('a), typ_t('a))
   | Parens(typ_t('a))
   | Projector(projector_data, typ_t('a))
   | Splice(typ_t('a))
   | Rec(tpat_t('a), typ_t('a))
   | Poly(tpat_t('a), typ_t('a))
   | ProofOf(exp_t('a))
-  | ProdProjection(typ_t('a), typ_t('a))
+  | ProdProjection(typ_t('a), label_t('a))
   | ProdExtension(typ_t('a), typ_t('a))
   | Sig(signature('a))
-  /* Inside a closed signature, the type member of that name declared by the
-     nearest enclosing signature item before this one. Only closing makes
-     it; it is not written, and prints as its name. */
-  | TypeMember(string)
+  /* Inside a closed signature, a type that an item before this one declares.
+     Only closing makes it; it is not written, and prints as its path. */
+  | TypeMember(member_ref)
 and typ_t('a) = Annotated.t(typ_term('a), 'a)
 /* A signature type as written, its items scoping sequentially (a later item
-   may mention an earlier type member), or closed (Typ.close). */
+   may mention an earlier type member), or closed (TypeDecl.close). */
 and signature('a) =
   | Open(list(sig_t('a)))
   | Closed(ClosedSig.t(sig_t('a)))
@@ -127,6 +168,10 @@ and tpat_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | Var(TyVar.t)
+  | Param(tpat_t('a), list(tpat_t('a)))
+  /* the binder list of `poly a, b -> …` (also `typfun`, `abs`) */
+  | Tuple(list(tpat_t('a)))
+  | Parens(tpat_t('a))
 and tpat_t('a) = Annotated.t(tpat_term('a), 'a)
 and rul_term('a) =
   | Invalid(string)
@@ -141,6 +186,10 @@ and mod_term('a) =
   | ModType(tpat_t('a), typ_t('a))
   | ModExp(exp_t('a))
   | ModuleMod(mpat_t('a), exp_t('a))
+  /* Dynamics only: a `let` item some of whose binders substitution renamed,
+     so that none captures a name of a value put under it. The list pairs each
+     new name with the label the member keeps. */
+  | ModRenamed(list((Var.t, Var.t)), pat_t('a), exp_t('a))
   /* Dynamics only: a binding whose definition has been evaluated. A module
      whose items are all ModVal is a module value. */
   | ModVal(Var.t, exp_t('a))
@@ -151,8 +200,6 @@ and sig_term('a) =
   | MultiHole(list(any_t('a)))
   | SigLet(pat_t('a))
   | SigType(tpat_t('a), typ_t('a))
-  /* `type T` with no definition: an abstract type member. */
-  | SigTypeAbstract(tpat_t('a))
   /* `module M : S` declares a sub-module member (the MPat carries the
      optional signature). */
   | SigModule(mpat_t('a))
@@ -189,6 +236,10 @@ let map_rul_annotation: ('a => 'b, rul_t('a)) => rul_t('b);
 let map_mod_annotation: ('a => 'b, mod_t('a)) => mod_t('b);
 let map_sig_annotation: ('a => 'b, sig_t('a)) => sig_t('b);
 let map_mpat_annotation: ('a => 'b, mpat_t('a)) => mpat_t('b);
+let map_tuple_entry_annotation:
+  ('a => 'b, ('a => 'b, 'e1) => 'e2, tuple_entry('a, 'e1)) =>
+  tuple_entry('b, 'e2);
+let map_label_annotation: ('a => 'b, label_t('a)) => label_t('b);
 let map_stepper_filter_kind_annotation:
   ('a => 'b, stepper_filter_kind_t('a)) => stepper_filter_kind_t('b);
 let map_type_provenance_annotation:
@@ -213,6 +264,19 @@ module Factory:
       let placeholder:
         (~ann: DefaultAnnotation.t=?, unit) =>
         DrvGrammar.any_t(DefaultAnnotation.t);
+    };
+    module Label: {
+      let invalid:
+        (~ann: DefaultAnnotation.t=?, string) => label_t(DefaultAnnotation.t);
+      let label:
+        (~ann: DefaultAnnotation.t=?, string) => label_t(DefaultAnnotation.t);
+      let explicit_non_label:
+        (~ann: DefaultAnnotation.t=?, unit) => label_t(DefaultAnnotation.t);
+      let empty_hole:
+        (~ann: DefaultAnnotation.t=?, unit) => label_t(DefaultAnnotation.t);
+      let multi_hole:
+        (~ann: DefaultAnnotation.t=?, list(any_t(DefaultAnnotation.t))) =>
+        label_t(DefaultAnnotation.t);
     };
     module Exp: {
       type t = exp_t(DefaultAnnotation.t);
@@ -261,7 +325,11 @@ module Factory:
         ) =>
         exp_t(DefaultAnnotation.t);
       let list_lit:
-        (~ann: DefaultAnnotation.t=?, list(exp_t(DefaultAnnotation.t))) =>
+        (
+          ~ann: DefaultAnnotation.t=?,
+          ~ty: typ_t(DefaultAnnotation.t),
+          list(exp_t(DefaultAnnotation.t))
+        ) =>
         exp_t(DefaultAnnotation.t);
       let constructor:
         (
@@ -287,25 +355,40 @@ module Factory:
           option(Var.t)
         ) =>
         exp_t(DefaultAnnotation.t);
+      /* an unlabeled tuple */
       let tuple:
         (~ann: DefaultAnnotation.t=?, list(exp_t(DefaultAnnotation.t))) =>
         exp_t(DefaultAnnotation.t);
-      let explicit_non_label:
-        (~ann: DefaultAnnotation.t=?, unit) => exp_t(DefaultAnnotation.t);
-      let label:
-        (~ann: DefaultAnnotation.t=?, string) => exp_t(DefaultAnnotation.t);
-      let tup_label:
+      let tuple_entries:
         (
           ~ann: DefaultAnnotation.t=?,
-          exp_t(DefaultAnnotation.t),
-          exp_t(DefaultAnnotation.t)
+          list(tuple_entry(DefaultAnnotation.t, exp_t(DefaultAnnotation.t)))
         ) =>
         exp_t(DefaultAnnotation.t);
+      let label_lit:
+        (~ann: DefaultAnnotation.t=?, string) => exp_t(DefaultAnnotation.t);
+      /* An entry labeled with a name; ~ann is the `=` tile's */
+      let labeled:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          ~label_ann: DefaultAnnotation.t=?,
+          string,
+          exp_t(DefaultAnnotation.t)
+        ) =>
+        tuple_entry(DefaultAnnotation.t, exp_t(DefaultAnnotation.t));
+      /* An entry with any label */
+      let labeled':
+        (
+          ~ann: DefaultAnnotation.t=?,
+          label_t(DefaultAnnotation.t),
+          exp_t(DefaultAnnotation.t)
+        ) =>
+        tuple_entry(DefaultAnnotation.t, exp_t(DefaultAnnotation.t));
       let dot:
         (
           ~ann: DefaultAnnotation.t=?,
           exp_t(DefaultAnnotation.t),
-          exp_t(DefaultAnnotation.t)
+          label_t(DefaultAnnotation.t)
         ) =>
         exp_t(DefaultAnnotation.t);
       let tuple_extension:
@@ -328,14 +411,6 @@ module Factory:
         ) =>
         exp_t(DefaultAnnotation.t);
       let let_:
-        (
-          ~ann: DefaultAnnotation.t=?,
-          pat_t(DefaultAnnotation.t),
-          exp_t(DefaultAnnotation.t),
-          exp_t(DefaultAnnotation.t)
-        ) =>
-        exp_t(DefaultAnnotation.t);
-      let bind_:
         (
           ~ann: DefaultAnnotation.t=?,
           pat_t(DefaultAnnotation.t),
@@ -399,6 +474,7 @@ module Factory:
           typ_t(DefaultAnnotation.t)
         ) =>
         exp_t(DefaultAnnotation.t);
+      /* unlabeled arguments */
       let deferred_ap:
         (
           ~ann: DefaultAnnotation.t=?,
@@ -431,12 +507,6 @@ module Factory:
           exp_t(DefaultAnnotation.t)
         ) =>
         exp_t(DefaultAnnotation.t);
-      let quote:
-        (~ann: DefaultAnnotation.t=?, exp_t(DefaultAnnotation.t)) =>
-        exp_t(DefaultAnnotation.t);
-      let unquote:
-        (~ann: DefaultAnnotation.t=?, exp_t(DefaultAnnotation.t)) =>
-        exp_t(DefaultAnnotation.t);
       let filter:
         (
           ~ann: DefaultAnnotation.t=?,
@@ -464,6 +534,7 @@ module Factory:
       let cons:
         (
           ~ann: DefaultAnnotation.t=?,
+          ~ty: typ_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t)
         ) =>
@@ -471,6 +542,7 @@ module Factory:
       let list_concat:
         (
           ~ann: DefaultAnnotation.t=?,
+          ~ty: typ_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t)
         ) =>
@@ -565,20 +637,35 @@ module Factory:
         pat_t(DefaultAnnotation.t);
       let var:
         (~ann: DefaultAnnotation.t=?, Var.t) => pat_t(DefaultAnnotation.t);
+      /* an unlabeled tuple */
       let tuple:
         (~ann: DefaultAnnotation.t=?, list(pat_t(DefaultAnnotation.t))) =>
         pat_t(DefaultAnnotation.t);
-      let explicit_non_label:
-        (~ann: DefaultAnnotation.t=?, unit) => pat_t(DefaultAnnotation.t);
-      let label:
-        (~ann: DefaultAnnotation.t=?, string) => pat_t(DefaultAnnotation.t);
-      let tup_label:
+      let tuple_entries:
         (
           ~ann: DefaultAnnotation.t=?,
-          pat_t(DefaultAnnotation.t),
-          pat_t(DefaultAnnotation.t)
+          list(tuple_entry(DefaultAnnotation.t, pat_t(DefaultAnnotation.t)))
         ) =>
         pat_t(DefaultAnnotation.t);
+      let label_lit:
+        (~ann: DefaultAnnotation.t=?, string) => pat_t(DefaultAnnotation.t);
+      /* An entry labeled with a name; ~ann is the `=` tile's */
+      let labeled:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          ~label_ann: DefaultAnnotation.t=?,
+          string,
+          pat_t(DefaultAnnotation.t)
+        ) =>
+        tuple_entry(DefaultAnnotation.t, pat_t(DefaultAnnotation.t));
+      /* An entry with any label */
+      let labeled':
+        (
+          ~ann: DefaultAnnotation.t=?,
+          label_t(DefaultAnnotation.t),
+          pat_t(DefaultAnnotation.t)
+        ) =>
+        tuple_entry(DefaultAnnotation.t, pat_t(DefaultAnnotation.t));
       let parens:
         (~ann: DefaultAnnotation.t=?, pat_t(DefaultAnnotation.t)) =>
         pat_t(DefaultAnnotation.t);
@@ -634,17 +721,64 @@ module Factory:
           typ_t(DefaultAnnotation.t)
         ) =>
         typ_t(DefaultAnnotation.t);
+      let typ_abs:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          tpat_t(DefaultAnnotation.t),
+          typ_t(DefaultAnnotation.t)
+        ) =>
+        typ_t(DefaultAnnotation.t);
+      let typ_param_ap:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          typ_t(DefaultAnnotation.t),
+          typ_t(DefaultAnnotation.t)
+        ) =>
+        typ_t(DefaultAnnotation.t);
+      let typ_tuple:
+        (~ann: DefaultAnnotation.t=?, list(typ_t(DefaultAnnotation.t))) =>
+        typ_t(DefaultAnnotation.t);
       let sum:
         (
           ~ann: DefaultAnnotation.t=?,
           ConstructorMap.t(typ_t(DefaultAnnotation.t))
         ) =>
         typ_t(DefaultAnnotation.t);
+      /* an unlabeled product */
       let prod:
         (~ann: DefaultAnnotation.t=?, list(typ_t(DefaultAnnotation.t))) =>
         typ_t(DefaultAnnotation.t);
+      let prod_entries:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          list(tuple_entry(DefaultAnnotation.t, typ_t(DefaultAnnotation.t)))
+        ) =>
+        typ_t(DefaultAnnotation.t);
+      /* An entry labeled with a name; ~ann is the `=` tile's */
+      let labeled:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          ~label_ann: DefaultAnnotation.t=?,
+          string,
+          typ_t(DefaultAnnotation.t)
+        ) =>
+        tuple_entry(DefaultAnnotation.t, typ_t(DefaultAnnotation.t));
+      /* An entry with any label */
+      let labeled':
+        (
+          ~ann: DefaultAnnotation.t=?,
+          label_t(DefaultAnnotation.t),
+          typ_t(DefaultAnnotation.t)
+        ) =>
+        tuple_entry(DefaultAnnotation.t, typ_t(DefaultAnnotation.t));
       let type_member:
-        (~ann: DefaultAnnotation.t=?, string) => typ_t(DefaultAnnotation.t);
+        (
+          ~ann: DefaultAnnotation.t=?,
+          ~up: int=?,
+          ~path: list(string)=?,
+          member_root
+        ) =>
+        typ_t(DefaultAnnotation.t);
       let sig_:
         (~ann: DefaultAnnotation.t=?, list(sig_t(DefaultAnnotation.t))) =>
         typ_t(DefaultAnnotation.t);
@@ -652,7 +786,7 @@ module Factory:
         (
           ~ann: DefaultAnnotation.t=?,
           typ_t(DefaultAnnotation.t),
-          typ_t(DefaultAnnotation.t)
+          label_t(DefaultAnnotation.t)
         ) =>
         typ_t(DefaultAnnotation.t);
       let prod_extension:
@@ -664,15 +798,8 @@ module Factory:
         typ_t(DefaultAnnotation.t);
       let label:
         (~ann: DefaultAnnotation.t=?, string) => typ_t(DefaultAnnotation.t);
-      let explicit_non_label:
+      let deferral:
         (~ann: DefaultAnnotation.t=?, unit) => typ_t(DefaultAnnotation.t);
-      let tup_label:
-        (
-          ~ann: DefaultAnnotation.t=?,
-          typ_t(DefaultAnnotation.t),
-          typ_t(DefaultAnnotation.t)
-        ) =>
-        typ_t(DefaultAnnotation.t);
       let parens:
         (~ann: DefaultAnnotation.t=?, typ_t(DefaultAnnotation.t)) =>
         typ_t(DefaultAnnotation.t);
@@ -713,6 +840,19 @@ module Factory:
         tpat_t(DefaultAnnotation.t);
       let var:
         (~ann: DefaultAnnotation.t=?, string) => tpat_t(DefaultAnnotation.t);
+      let param:
+        (
+          ~ann: DefaultAnnotation.t=?,
+          tpat_t(DefaultAnnotation.t),
+          list(tpat_t(DefaultAnnotation.t))
+        ) =>
+        tpat_t(DefaultAnnotation.t);
+      let tuple:
+        (~ann: DefaultAnnotation.t=?, list(tpat_t(DefaultAnnotation.t))) =>
+        tpat_t(DefaultAnnotation.t);
+      let parens:
+        (~ann: DefaultAnnotation.t=?, tpat_t(DefaultAnnotation.t)) =>
+        tpat_t(DefaultAnnotation.t);
     };
     module Rul: {
       let rul_invalid:
@@ -782,9 +922,6 @@ module Factory:
       let sig_module:
         (~ann: DefaultAnnotation.t=?, mpat_t(DefaultAnnotation.t)) =>
         sig_t(DefaultAnnotation.t);
-      let sig_type_abstract:
-        (~ann: DefaultAnnotation.t=?, tpat_t(DefaultAnnotation.t)) =>
-        sig_t(DefaultAnnotation.t);
     };
     module MPat: {
       let invalid:
@@ -836,6 +973,13 @@ module UnitGrammar: {
   module DrvGrammar: {
     let placeholder: (~ann: unit=?, unit) => DrvGrammar.any_t(unit);
   };
+  module Label: {
+    let invalid: (~ann: unit=?, string) => label_t(unit);
+    let label: (~ann: unit=?, string) => label_t(unit);
+    let explicit_non_label: (~ann: unit=?, unit) => label_t(unit);
+    let empty_hole: (~ann: unit=?, unit) => label_t(unit);
+    let multi_hole: (~ann: unit=?, list(any_t(unit))) => label_t(unit);
+  };
   module Exp: {
     type t = exp_t(unit);
     let invalid: (~ann: unit=?, string) => exp_t(unit);
@@ -856,7 +1000,8 @@ module UnitGrammar: {
     let drv_exp:
       (~ann: unit=?, Language__DrvGrammar.any_t(unit), DrvSort.t) =>
       exp_t(unit);
-    let list_lit: (~ann: unit=?, list(exp_t(unit))) => exp_t(unit);
+    let list_lit:
+      (~ann: unit=?, ~ty: typ_t(unit), list(exp_t(unit))) => exp_t(unit);
     let constructor:
       (~ann: unit=?, string, option(option(typ_t(unit)))) => exp_t(unit);
     let fn:
@@ -872,10 +1017,16 @@ module UnitGrammar: {
       (~ann: unit=?, tpat_t(unit), exp_t(unit), option(Var.t)) =>
       exp_t(unit);
     let tuple: (~ann: unit=?, list(exp_t(unit))) => exp_t(unit);
-    let explicit_non_label: (~ann: unit=?, unit) => exp_t(unit);
-    let label: (~ann: unit=?, string) => exp_t(unit);
-    let tup_label: (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
-    let dot: (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
+    let tuple_entries:
+      (~ann: unit=?, list(tuple_entry(unit, exp_t(unit)))) => exp_t(unit);
+    let label_lit: (~ann: unit=?, string) => exp_t(unit);
+    let labeled:
+      (~ann: unit=?, ~label_ann: unit=?, string, exp_t(unit)) =>
+      tuple_entry(unit, exp_t(unit));
+    let labeled':
+      (~ann: unit=?, label_t(unit), exp_t(unit)) =>
+      tuple_entry(unit, exp_t(unit));
+    let dot: (~ann: unit=?, exp_t(unit), label_t(unit)) => exp_t(unit);
     let tuple_extension:
       (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
     let var: (~ann: unit=?, Var.t) => exp_t(unit);
@@ -884,8 +1035,6 @@ module UnitGrammar: {
       (~ann: unit=?, Operators.ap_direction, exp_t(unit), exp_t(unit)) =>
       exp_t(unit);
     let let_:
-      (~ann: unit=?, pat_t(unit), exp_t(unit), exp_t(unit)) => exp_t(unit);
-    let bind_:
       (~ann: unit=?, pat_t(unit), exp_t(unit), exp_t(unit)) => exp_t(unit);
     let theorem:
       (~ann: unit=?, pat_t(unit), exp_t(unit), exp_t(unit)) => exp_t(unit);
@@ -914,8 +1063,6 @@ module UnitGrammar: {
     let test: (~ann: unit=?, exp_t(unit)) => exp_t(unit);
     let hinted_test:
       (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
-    let quote: (~ann: unit=?, exp_t(unit)) => exp_t(unit);
-    let unquote: (~ann: unit=?, exp_t(unit)) => exp_t(unit);
     let filter:
       (~ann: unit=?, stepper_filter_kind_t(unit), exp_t(unit)) =>
       exp_t(unit);
@@ -925,9 +1072,12 @@ module UnitGrammar: {
     let parens: (~ann: unit=?, exp_t(unit)) => exp_t(unit);
     let projector:
       (~ann: unit=?, projector_data, exp_t(unit)) => exp_t(unit);
-    let cons: (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
+    let cons:
+      (~ann: unit=?, ~ty: typ_t(unit), exp_t(unit), exp_t(unit)) =>
+      exp_t(unit);
     let list_concat:
-      (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
+      (~ann: unit=?, ~ty: typ_t(unit), exp_t(unit), exp_t(unit)) =>
+      exp_t(unit);
     let un_op: (~ann: unit=?, Operators.op_un, exp_t(unit)) => exp_t(unit);
     let bin_op:
       (~ann: unit=?, Operators.op_bin, exp_t(unit), exp_t(unit)) =>
@@ -960,9 +1110,15 @@ module UnitGrammar: {
     let cons: (~ann: unit=?, pat_t(unit), pat_t(unit)) => pat_t(unit);
     let var: (~ann: unit=?, Var.t) => pat_t(unit);
     let tuple: (~ann: unit=?, list(pat_t(unit))) => pat_t(unit);
-    let explicit_non_label: (~ann: unit=?, unit) => pat_t(unit);
-    let label: (~ann: unit=?, string) => pat_t(unit);
-    let tup_label: (~ann: unit=?, pat_t(unit), pat_t(unit)) => pat_t(unit);
+    let tuple_entries:
+      (~ann: unit=?, list(tuple_entry(unit, pat_t(unit)))) => pat_t(unit);
+    let label_lit: (~ann: unit=?, string) => pat_t(unit);
+    let labeled:
+      (~ann: unit=?, ~label_ann: unit=?, string, pat_t(unit)) =>
+      tuple_entry(unit, pat_t(unit));
+    let labeled':
+      (~ann: unit=?, label_t(unit), pat_t(unit)) =>
+      tuple_entry(unit, pat_t(unit));
     let parens: (~ann: unit=?, pat_t(unit)) => pat_t(unit);
     let projector:
       (~ann: unit=?, projector_data, pat_t(unit)) => pat_t(unit);
@@ -981,17 +1137,30 @@ module UnitGrammar: {
     let var: (~ann: unit=?, string) => typ_t(unit);
     let list: (~ann: unit=?, typ_t(unit)) => typ_t(unit);
     let arrow: (~ann: unit=?, typ_t(unit), typ_t(unit)) => typ_t(unit);
+    let typ_abs: (~ann: unit=?, tpat_t(unit), typ_t(unit)) => typ_t(unit);
+    let typ_param_ap:
+      (~ann: unit=?, typ_t(unit), typ_t(unit)) => typ_t(unit);
+    let typ_tuple: (~ann: unit=?, list(typ_t(unit))) => typ_t(unit);
     let sum: (~ann: unit=?, ConstructorMap.t(typ_t(unit))) => typ_t(unit);
     let prod: (~ann: unit=?, list(typ_t(unit))) => typ_t(unit);
-    let type_member: (~ann: unit=?, string) => typ_t(unit);
+    let prod_entries:
+      (~ann: unit=?, list(tuple_entry(unit, typ_t(unit)))) => typ_t(unit);
+    let labeled:
+      (~ann: unit=?, ~label_ann: unit=?, string, typ_t(unit)) =>
+      tuple_entry(unit, typ_t(unit));
+    let labeled':
+      (~ann: unit=?, label_t(unit), typ_t(unit)) =>
+      tuple_entry(unit, typ_t(unit));
+    let type_member:
+      (~ann: unit=?, ~up: int=?, ~path: list(string)=?, member_root) =>
+      typ_t(unit);
     let sig_: (~ann: unit=?, list(sig_t(unit))) => typ_t(unit);
     let prod_projection:
-      (~ann: unit=?, typ_t(unit), typ_t(unit)) => typ_t(unit);
+      (~ann: unit=?, typ_t(unit), label_t(unit)) => typ_t(unit);
     let prod_extension:
       (~ann: unit=?, typ_t(unit), typ_t(unit)) => typ_t(unit);
     let label: (~ann: unit=?, string) => typ_t(unit);
-    let explicit_non_label: (~ann: unit=?, unit) => typ_t(unit);
-    let tup_label: (~ann: unit=?, typ_t(unit), typ_t(unit)) => typ_t(unit);
+    let deferral: (~ann: unit=?, unit) => typ_t(unit);
     let parens: (~ann: unit=?, typ_t(unit)) => typ_t(unit);
     let projector:
       (~ann: unit=?, projector_data, typ_t(unit)) => typ_t(unit);
@@ -1005,6 +1174,10 @@ module UnitGrammar: {
     let empty_hole: (~ann: unit=?, unit) => tpat_t(unit);
     let multi_hole: (~ann: unit=?, list(any_t(unit))) => tpat_t(unit);
     let var: (~ann: unit=?, string) => tpat_t(unit);
+    let param:
+      (~ann: unit=?, tpat_t(unit), list(tpat_t(unit))) => tpat_t(unit);
+    let tuple: (~ann: unit=?, list(tpat_t(unit))) => tpat_t(unit);
+    let parens: (~ann: unit=?, tpat_t(unit)) => tpat_t(unit);
   };
   module Rul: {
     let rul_invalid: (~ann: unit=?, string) => rul_t(unit);
@@ -1030,7 +1203,6 @@ module UnitGrammar: {
     let sig_let: (~ann: unit=?, pat_t(unit)) => sig_t(unit);
     let sig_type: (~ann: unit=?, tpat_t(unit), typ_t(unit)) => sig_t(unit);
     let sig_module: (~ann: unit=?, mpat_t(unit)) => sig_t(unit);
-    let sig_type_abstract: (~ann: unit=?, tpat_t(unit)) => sig_t(unit);
   };
   module MPat: {
     let invalid: (~ann: unit=?, string) => mpat_t(unit);

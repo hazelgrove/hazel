@@ -30,15 +30,31 @@ module M: Projector = {
   type action =
     | Toggle;
 
-  let init = (_, _) =>
-    Some((default, None: option(ProjectorBase.init_override)));
+  /* A label is part of its tuple entry or projection, not a term to fold */
+  let init =
+      (any: Language.Any.t, _: Base.segment)
+      : option((model, option(init_override))) =>
+    switch (any) {
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Drv(_)
+    | Mod(_)
+    | Sig(_)
+    | MPat(_)
+    | Any(_) => Some((default, None))
+    | Label(_) => None
+    };
 
   let focusable = Focusable.non;
-  let dynamics = false;
   let elaborate_syntax = false;
 
-  let splice_rows = (_, _, _) => Id.Map.empty;
-
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
   let placeholder = (m, _, _) =>
     ProjectorCore.Shape.inline(Unicode.Width.columns_of_string(m.text));
   let update = (m, _, _) => {
@@ -46,7 +62,6 @@ module M: Projector = {
     expanded: !m.expanded,
   };
   let error = (_, _): option(ProjectorBase.error) => None;
-  let context_actions = (_, _, ~splice as _) => [];
 
   let hover_view = (view_seg: View.seg, m, info: info) => {
     let seg = Segment.unparenthesize(info.syntax);

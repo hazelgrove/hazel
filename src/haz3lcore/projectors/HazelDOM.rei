@@ -1,163 +1,60 @@
-type commit =
-  | State
-  | Syntax;
-let pp_commit: (Format.formatter, commit) => unit;
-let show_commit: commit => string;
-let commit_of_sexp: Sexp.t => commit;
-let sexp_of_commit: commit => Sexp.t;
-let commit_of_yojson: Yojson.Safe.t => commit;
-let yojson_of_commit: commit => Yojson.Safe.t;
-type gesture =
-  | Transient
-  | Commit;
-let pp_gesture: (Format.formatter, gesture) => unit;
-let show_gesture: gesture => string;
-let gesture_of_sexp: Sexp.t => gesture;
-let sexp_of_gesture: gesture => Sexp.t;
-let gesture_of_yojson: Yojson.Safe.t => gesture;
-let yojson_of_gesture: gesture => Yojson.Safe.t;
+open Virtual_dom.Vdom;
+open Language;
+
+/* Renders a value of type HTML (BuiltinsADT.HTML) to the page. */
+
+/* Where a fired handler's msg goes, and what a payload handler that
+   makes no msg (msg_of's error) does, given the handler and why. */
 type t = {
-  inject: (gesture, Language.TermBase.exp_t) => Ui_effect.t(unit),
-  view_term: Language.TermBase.exp_t => Virtual_dom__Node.t,
-  splice_view: string => option(Virtual_dom__Node.t),
-  commit,
+  inject: DHExp.t => Ui_effect.t(unit),
+  no_msg: (DHExp.t, string) => Ui_effect.t(unit),
+  /* A livelit's splice, by the id its ref names: with None, the splice's
+     code in its sub-editor; with Some(value), that value. None where the
+     host has no such splice, which draws a marked hole. */
+  splice_view: (string, option(DHExp.t)) => option(Node.t),
 };
-let pp: (Format.formatter, t) => unit;
-let show: t => string;
-let t_of_sexp: Sexp.t => t;
-let sexp_of_t: t => Sexp.t;
-let t_of_yojson: Yojson.Safe.t => t;
-let yojson_of_t: t => Yojson.Safe.t;
-let render_style_attr: Language.TermBase.exp_t => option(string);
-let render_styles: list(Language.TermBase.exp_t) => Virtual_dom__Attr.t;
-let dispatch:
-  (t, ~gesture: gesture=?, Language.TermBase.exp_t) => Ui_effect.t(unit);
-let payload_transform:
-  (Language.TermBase.exp_t, Language.TermBase.exp_t) => Language.TermBase.exp_t;
-let on_: (t, Language.TermBase.exp_t, 'a) => Ui_effect.t(unit);
-let on_payload:
-  (
-    t,
-    ~gesture: gesture=?,
-    string,
-    Language.TermBase.exp_t,
-    Language.TermBase.exp_t
-  ) =>
-  Ui_effect.t(unit);
-let on_input:
-  (t, ~gesture: gesture=?, Language.TermBase.exp_t, 'a, string) =>
-  Ui_effect.t(unit);
-let js_num: 'a => float;
-let on_mouse:
-  (
-    t,
-    ~gesture: gesture=?,
-    Language.TermBase.exp_t,
-    Js_of_ocaml.Js.t({
-      ..
-      altKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
-      button: Js_of_ocaml.Js.gen_prop({.. get: 'res }),
-      clientX: Js_of_ocaml.Js.gen_prop({.. get: 'res0 }),
-      clientY: Js_of_ocaml.Js.gen_prop({.. get: 'res1 }),
-      ctrlKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
-      metaKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
-      shiftKey: Js_of_ocaml.Js.gen_prop({.. get: Js_of_ocaml.Js.t(bool) }),
-    })
-  ) =>
-  Ui_effect.t(unit);
-let relative_xy:
-  Js_of_ocaml.Js.t({
-    ..
-    clientX: Js_of_ocaml.Js.gen_prop({.. get: 'res }),
-    clientY: Js_of_ocaml.Js.gen_prop({.. get: 'res0 }),
-    currentTarget:
-      Js_of_ocaml.Js.gen_prop({
-        ..
-        get: Js_of_ocaml.Js.opt(Js_of_ocaml.Js.t('a)),
-      }),
-    offsetX: Js_of_ocaml.Js.gen_prop({.. get: 'res1 }),
-    offsetY: Js_of_ocaml.Js.gen_prop({.. get: 'res2 }),
-  }) =>
-  (float, float);
-let px: float => Language.TermBase.exp_t;
-let relative_pos:
-  Js_of_ocaml.Js.t({
-    ..
-    clientX: Js_of_ocaml.Js.gen_prop({.. get: 'a }),
-    clientY: Js_of_ocaml.Js.gen_prop({.. get: 'b }),
-    currentTarget:
-      Js_of_ocaml.Js.gen_prop({
-        ..
-        get: Js_of_ocaml.Js.opt(Js_of_ocaml.Js.t('c)),
-      }),
-    offsetX: Js_of_ocaml.Js.gen_prop({.. get: 'd }),
-    offsetY: Js_of_ocaml.Js.gen_prop({.. get: 'e }),
-  }) =>
-  Language.TermBase.exp_t;
-let on_mouse_at:
-  (
-    t,
-    ~gesture: gesture=?,
-    string,
-    Language.TermBase.exp_t,
-    Js_of_ocaml.Js.t({
-      ..
-      clientX: Js_of_ocaml.Js.gen_prop({.. get: 'a }),
-      clientY: Js_of_ocaml.Js.gen_prop({.. get: 'b }),
-      currentTarget:
-        Js_of_ocaml.Js.gen_prop({
-          ..
-          get: Js_of_ocaml.Js.opt(Js_of_ocaml.Js.t('c)),
-        }),
-      offsetX: Js_of_ocaml.Js.gen_prop({.. get: 'd }),
-      offsetY: Js_of_ocaml.Js.gen_prop({.. get: 'e }),
-    })
-  ) =>
-  Ui_effect.t(unit);
-let capture_on_pointerdown: Virtual_dom__Attr.t;
-let on_wheel_at:
-  (
-    t,
-    Language.TermBase.exp_t,
-    Js_of_ocaml.Js.t({
-      ..
-      clientX: Js_of_ocaml.Js.gen_prop({.. get: 'a }),
-      clientY: Js_of_ocaml.Js.gen_prop({.. get: 'b }),
-      currentTarget:
-        Js_of_ocaml.Js.gen_prop({
-          ..
-          get: Js_of_ocaml.Js.opt(Js_of_ocaml.Js.t('c)),
-        }),
-      deltaX: Js_of_ocaml.Js.gen_prop({.. get: 'res }),
-      deltaY: Js_of_ocaml.Js.gen_prop({.. get: 'res0 }),
-      offsetX: Js_of_ocaml.Js.gen_prop({.. get: 'd }),
-      offsetY: Js_of_ocaml.Js.gen_prop({.. get: 'e }),
-    })
-  ) =>
-  Ui_effect.t(unit);
-let on_key:
-  (t, Language.TermBase.exp_t, Js_of_ocaml.Js.t('a)) => Ui_effect.t(unit);
-let render_attr: (t, Language.TermBase.exp_t) => Virtual_dom__Attr.t;
-let of_error: (bool, t, Language.TermBase.exp_t) => Virtual_dom__Node.t;
-let svg_tags: list(string);
-let is_svg_tag: string => bool;
-let render_elem:
-  (
-    ~elide_errors: bool=?,
-    t,
-    Language.Grammar.exp_t(Language.IdTagged.IdTag.t)
-  ) =>
-  Virtual_dom__Node.t;
-let attrs_and_elems:
-  (~elide_errors: bool, t, Language.TermBase.exp_t) =>
-  (list(Virtual_dom__Attr.t), list(Virtual_dom__Node.t));
-let attrs_only:
-  (t, Language.TermBase.exp_t) => (list(Virtual_dom__Attr.t), unit);
-let attrs_and_string:
-  (t, Language.TermBase.exp_t) =>
-  option((list(Virtual_dom__Attr.t), string));
-let node_body:
-  (~elide_errors: bool, t, Language.TermBase.exp_t) =>
-  option((string, list(Virtual_dom__Attr.t), list(Virtual_dom__Node.t)));
-let go:
-  (~elide_errors: bool=?, t, Language.TermBase.exp_t) => Virtual_dom__Node.t;
+
+/* A host with no splices. */
+let no_splices: (string, option(DHExp.t)) => option(Node.t);
+
+/* The msg a payload event makes: the handler applied to the payload,
+   evaluated; an error if evaluation raises, runs past a step limit, or
+   ends in something other than a value (a hole, an error hole). */
+let msg_of: (DHExp.t, DHExp.t) => result(DHExp.t, string);
+
+/* Which constructor a value is, and its argument, if it is a constructor
+   alone or applied. */
+let constructor_of: DHExp.t => option((string, option(DHExp.t)));
+
+/* The constructors drawn, by name: those of BuiltinsADT.HTML.t and
+   BuiltinsADT.HTML.attr. */
+let element_names: list(string);
+let attr_names: list(string);
+
+/* The namespace an element is made in. */
+type namespace =
+  | Html
+  | Svg;
+
+/* The namespace of Node(tag, attrs, children), from the namespace its
+   parent makes children in, as the browser's parser decides it: svg starts
+   SVG, and everything in SVG is SVG. */
+let namespace_of: (~parent: namespace, string) => namespace;
+
+/* The namespace an element makes its children in: its own, except that
+   foreignObject holds HTML. */
+let kids_namespace: (namespace, string) => namespace;
+
+/* Anything that is not a value of type HTML draws as a marked hole. */
+let render: (t, DHExp.t) => Node.t;
+
+/* What render draws, or None where it draws only the marked hole: the
+   whole value is not of type HTML. */
+let read: (t, DHExp.t) => option(Node.t);
+
+/* Keys typed into the box around what a livelit or projector draws stay
+   out of the editor, but a shortcut (Ctrl or Cmd held) reaches it: after
+   a drag a slider keeps focus, and Ctrl+Z must still undo the drag. A
+   text field (a textarea, a text input, a contenteditable element) keeps
+   its own shortcuts, as its undo. A slider is no text field. */
+let keep_keys: Attr.t;

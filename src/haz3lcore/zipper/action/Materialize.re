@@ -1,7 +1,9 @@
 open Util;
 
 /* Commit the virtual completion to the buffer: rebuild the zipper
- * around the materialized segment, caret re-anchored by neighbor id. */
+ * around the materialized segment, caret re-anchored by neighbor id. The
+ * whole program is put in, which the completion has put together and molded,
+ * so nothing around it is left to settle. */
 
 let rezip = (z: Zipper.t, seg: Segment.t): Zipper.t => {
   let anchor = Zipper.representative_piece(z);

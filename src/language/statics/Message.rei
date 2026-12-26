@@ -25,9 +25,6 @@ type exp =
      member: the dot's payload; the error is on the label. */
   | ModuleMemberNotFound(Mark.member_not_found)
   | ModuleMemberIsType(Var.t)
-  /* `t.y` where the tuple has no label y: the dot's payload; the error is
-     on the label. */
-  | TupleLabelNotFound(LabeledTuple.label, list(LabeledTuple.label))
   | Common(ok_common);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type pat =
@@ -37,16 +34,14 @@ type pat =
 type underdetermined_typ =
   | ProdExtensionUnderdetermined(list(Typ.t))
   | ProdProjectionMissingLabel(LabeledTuple.label, list(LabeledTuple.label))
+  /* What a projection's right is when it is not a name. */
+  | ProdProjectionBadLabel(Label.t)
   /* `M.T` or `M.P.T` where the module has no such member: the projection's
      payload; the error is on the label. */
   | ModuleMemberMissing(TypExpectation.module_member, Mark.member_not_found)
-  /* What a projection's right is when it is not a label. */
-  | ProdProjectionBadLabel(Typ.t)
   /* A projection whose left names neither a module nor a tuple type: the
      left's node says why, or its type is unknown. */
-  | ProdProjectionUnknownLeft(Typ.t)
-  /* `S.T` where S is a signature alias and T is abstract in it. */
-  | AbstractMemberOfSignature(Var.t);
+  | ProdProjectionUnknownLeft(Typ.t);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type ok_typ =
   | Variant(Constructor.t, Typ.t)
@@ -55,7 +50,10 @@ type ok_typ =
       unnormalized: Typ.t,
       whnormalized: Typ.t,
     })
+  | Kind(TypKind.t)
   | Type(Typ.t)
+  /* a type function (arrow kind), where one is allowed */
+  | TypeFunction(Typ.t, TypKind.t)
   /* A module path (`M`, `M.P`) on the left of a projection, and the
      module's signature; unknown for a value of unknown type, which may be a
      module. */
@@ -63,15 +61,20 @@ type ok_typ =
       path: Typ.t,
       signature: Typ.t,
     })
-  | EmptyLabel
-  /* `M.T` where T is abstract in M's signature: an opaque type. */
-  | PathAbstract(Typ.t)
+  | Default /* show just the class label, no extra message body */
   | TypeUnderdetermined(underdetermined_typ);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type ok_tpat =
   | Empty
-  | Var(string)
-  | Alias(string, Typ.t);
+  | Default /* show just the class label, no extra message body */
+  | TypeAlias({
+      name: string,
+      kind: TypKind.t,
+    })
+  | TypeParameter({
+      name: string,
+      kind: TypKind.t,
+    });
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t =
   | Exp(exp)

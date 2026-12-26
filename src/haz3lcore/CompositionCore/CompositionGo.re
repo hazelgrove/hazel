@@ -81,7 +81,15 @@ module Local = {
     let is_module_member = (node: node): bool =>
       switch (node.info) {
       | InfoMod(_) => true
-      | _ => false
+      | InfoDrv(_)
+      | InfoExp(_)
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | InfoLabel(_)
+      | Secondary(_) => false
       };
 
     let member_body_error = (what: string) =>
@@ -241,8 +249,8 @@ module Local = {
         switch (p) {
         | Secondary({ content: Whitespace(s) | Comment(s), _ }) => Some(s)
         | Grout(_)
-        | Projector(_)
-        | Splice(_) => None
+        | Splice(_)
+        | Projector(_) => None
         | Tile(t) =>
           let* shard = d == Left ? List.hd(t.shards) : List.last(t.shards);
           List.nth(Tile.label(t), shard);
@@ -252,9 +260,9 @@ module Local = {
         switch (d == Left ? List.last(l_sibs) : List.hd(r_sibs)) {
         | Some(p) => edge_token(Direction.toggle(d), p)
         | None =>
+          /* A splice or a projector around the caret has no token of its
+             own to fuse with. */
           let* a = Ancestors.parent(z.relatives.ancestors);
-          /* Projector/Splice ancestors have virtual boundaries: no
-             fusable token */
           let* a = Ancestor.is_tile(a);
           let* shard =
             d == Left ? List.last(fst(a.shards)) : List.hd(snd(a.shards));
@@ -803,13 +811,24 @@ module Local = {
                    | _ => false
                    }
                  )
-                 || List.exists(t.children, ~f=has_opener)
-               | Splice(sp) => has_opener(sp.content)
+                 || List.exists(~f=has_opener, t.children)
                | _ => false
                }
              );
         has_opener(segment) ? Some(w) : None;
       };
+
+    /* Settled here and not by Perform, as the statics of the program are asked
+       for next. */
+    let splice = (~d: Direction.t, ~root, z: Zipper.t, segment: Segment.t) =>
+      Zipper.insert_segment(
+        z,
+        pad_fusing_edges(
+          z,
+          EditIdentity.reuse(z.selection.content, segment),
+        ),
+      )
+      |> Settle.go(~was=z, ~d, ~root);
 
     let rec introduce =
             (
@@ -839,6 +858,12 @@ module Local = {
               ~root,
               String.strip(core),
             )
+            |> Option.bind(
+                 ~f=
+                   FastParse.as_typed(
+                     ~place=Insert.place(z, ~root=splice_root),
+                   ),
+               )
           : None
       ) {
       | Some(segment)
@@ -879,21 +904,14 @@ module Local = {
           };
         /* Keep a generated terminal hole after the inserted separator
            newline, matching the typing parser's fragment insertion. */
-        let z' =
-          Zipper.replace_selection(
-            Right,
-            pad_fusing_edges(
-              z,
-              EditIdentity.reuse(z.selection.content, segment),
-            ),
+        Ok(
+          splice(
+            ~d=keep_edge_ws ? Right : Left,
+            ~root=splice_root,
             z,
-          )
-          |> Zipper.unselect
-          |> Zipper.remold_regrout(
-               keep_edge_ws ? Left : Right,
-               ~root=splice_root,
-             );
-        Ok(z');
+            segment,
+          ),
+        );
       | None =>
         if (fast) {
           /* console-visible fallback telemetry (dev): which construct
@@ -920,7 +938,7 @@ module Local = {
             ++ string_of_int(max_chunk_chars)
             ++ "): it failed the batch parse, and chunks this size stall the editor in the recovering parser."
             ++ parse_hint()
-            ++ " Fix the syntax if the code was meant to be complete, or split the edit: insert a skeleton whose complex parts are holes (?), then fill each part with its own update_definition call — nested paths (\"f/helper\") and module member paths (\"M/view\", or \"^name/view\" for livelit members) address the parts directly.",
+            ++ " Fix the syntax if the code was meant to be complete, or split the edit: insert a skeleton whose complex parts are holes (?), then fill each part with its own update_definition call — nested paths (\"f/helper\") and module member paths (\"M/view\") address the parts directly.",
           ),
         );
       } else {
@@ -934,16 +952,7 @@ module Local = {
             ),
           )
         | Some(segment) =>
-          Ok(
-            Zipper.insert_segment(
-              z,
-              pad_fusing_edges(
-                z,
-                EditIdentity.reuse(z.selection.content, segment),
-              ),
-              ~root=splice_root,
-            ),
-          )
+          Ok(splice(~d=Left, ~root=splice_root, z, segment))
         | None =>
           Error(
             Action.Failure.Composition_action_failure(
@@ -974,7 +983,7 @@ module Local = {
       | Some(z') =>
         switch (Destruct.go(Local(Left, ByChar), z', ~root=Exp)) {
         | None => Error(Action.Failure.Cant_destruct)
-        | Some(z'') => Ok(z'')
+        | Some(z'') => Ok(Settle.go(~was=z, z'', ~root=Exp))
         }
       | None => Error(Action.Failure.Cant_select)
       };
@@ -1199,7 +1208,9 @@ module Local = {
                       seg,
                     );
                   did_change
-                    ? Zipper.replace_selection(focus, new_seg, z_sel') : new_z;
+                    ? Zipper.replace_and_select(focus, new_seg, z_sel')
+                      |> Settle.go(~was=new_z, ~root=Sort.Exp)
+                    : new_z;
                 };
               }) {
               | Failure(_) => new_z

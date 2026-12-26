@@ -60,11 +60,15 @@ module F =
     data |> sexp_of_t |> Sexplib.Sexp.to_string;
   };
 
-  let deserialize = (data: string, default: t) =>
+  /* `default` can be costly (a tutorial lesson's parses it), so it runs only
+     when there is nothing else to return. */
+  let deserialize = (data: string, default: unit => t) =>
     try(data |> Sexplib.Sexp.of_string |> t_of_sexp) {
+    /* Exceptions are an open type, and whichever one decoding raises, the
+       data is unreadable and only the default is left. */
     | _ =>
       print_endline("Could not deserialize " ++ key_to_string(key) ++ ".");
-      default;
+      default();
     };
 
   let save = (data: t): unit => {
@@ -81,11 +85,11 @@ module F =
      for migration of pre-existing data. */
   let load = (): t =>
     switch (HazelDB.kv_get(key_string)) {
-    | Some(data) => deserialize(data, default())
+    | Some(data) => deserialize(data, default)
     | None =>
       switch (legacy_get(key_string)) {
       | None => default()
-      | Some(data) => deserialize(data, default())
+      | Some(data) => deserialize(data, default)
       }
     };
 
@@ -100,7 +104,7 @@ module F =
     };
 
   let import = data => {
-    let data = deserialize(data, default());
+    let data = deserialize(data, default);
     save(data);
   };
 };

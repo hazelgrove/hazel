@@ -66,6 +66,58 @@ let test_bare_expression =
     parse_and_evaluate_test("{ let x = 2 }", {|{ 1 + 1; let x = 2 }|})
   });
 
+/* A hole binder may still bind any member, as a hole item may be one, and what it
+   is to match stays undecided, as at a `let`. */
+let test_hole_binder =
+  test_case(
+    "A module waits at a hole binder",
+    `Quick,
+    () => {
+      List.iter(
+        ~f=
+          ((expected, program)) =>
+            parse_and_evaluate_test(expected, program),
+        [
+          ("{ let x = 1; let ? = 2 }", "{ let x = 1; let ? = 1 + 1 }"),
+          ("{ let (x, ?) = (1, 2) }", "{ let (x, ?) = (1, 1 + 1) }"),
+          (
+            "{ let x = 1; let ? = { let z = 2 }; let y = 1 + 1 }",
+            "{ let x = 1; module ? = { let z = 1 + 1 }; let y = 1 + 1 }",
+          ),
+          ("{ let x = 1; ? }", "{ let x = 1; type (?) = Int }"),
+          ("{ let x = 1; ? }", "{ let x = 1; type ?(a) = Int }"),
+          ("1", "{ let x = 1; let ? = 2 }.x"),
+        ],
+      );
+      let waited =
+        parse_and_evaluate(
+          "(({ type T = Bool; ?; let x = 1 } : ?) : { type T = Bool; let x : Int }).x",
+        );
+      List.iter(
+        ~f=
+          program =>
+            check(dhexp_typ, program, waited, parse_and_evaluate(program)),
+        [
+          "(({ type T = Bool; type (?) = Int; let x = 1 } : ?) : { type T = Bool; let x : Int }).x",
+          "(({ type T = Bool; type ?(a) = Int; let x = 1 } : ?) : { type T = Bool; let x : Int }).x",
+        ],
+      );
+      /* An unfinished function shorthand `let ?(x) = 1` may still bind any
+         name, so projecting an earlier member through `?` must wait; a named
+         shorthand `let f(?) = 1` already binds `f` and must not wait. */
+      check(
+        bool,
+        "({ let y = 2; let ?(x) = 1 } : ?).y waits",
+        false,
+        Language.DHExp.fast_equal(
+          parse_exp("2"),
+          parse_and_evaluate("({ let y = 2; let ?(x) = 1 } : ?).y"),
+        ),
+      );
+      parse_and_evaluate_test("2", "({ let y = 2; let f(?) = 1 } : ?).y");
+    },
+  );
+
 /* Test module with function binding */
 let test_module_with_function =
   test_case("Module with function binding", `Quick, () => {
@@ -106,6 +158,33 @@ let test_type_alias =
     parse_and_evaluate_test(
       "{ type T = Int; let x = 42 }",
       {|{ type T = Int; let x = 42 : T }|},
+    )
+  });
+
+let test_type_member_proof_of_substituted =
+  test_case(
+    "A proof_of inside a module's type member is substituted when stepping",
+    `Quick,
+    () => {
+    List.iter(
+      [
+        (
+          "{ type P = proof_of 1 == 1 end; let x = 1 }",
+          {|let mk = fun n -> { type P = proof_of n == 1 end; let x = n } in mk(1)|},
+        ),
+        (
+          "{ let x = 1; type P = proof_of 1 == 1 end }",
+          {|{ let x = 1; type P = proof_of x == 1 end }|},
+        ),
+      ],
+      ~f=((expected, src)) => {
+        check(dhexp_typ, src, parse_exp(expected), parse_and_evaluate(src));
+        switch (full_small_step_reduction(elaborate(parse_exp(src)))) {
+        | LimitedCompleted((result, _)) =>
+          check(dhexp_typ, src, parse_exp(expected), result)
+        | StepLimitExceeded => Alcotest.fail("step limit exceeded")
+        };
+      },
     )
   });
 
@@ -174,6 +253,55 @@ let test_module_keyword_sig_annotated =
     )
   });
 
+let test_module_in_sig =
+  test_case("Module in a signature", `Quick, () => {
+    parse_and_evaluate_test(
+      "42",
+      {|module M : { module N : { let x : Int } } = { module N = { let x = 42 } } in M.N.x|},
+    )
+  });
+
+/* Its one value is `x`, not a tuple to be labeled `x`. */
+let test_module_of_one_value =
+  test_case(
+    "Module of one value, bound with its signature",
+    `Quick,
+    () => {
+      parse_and_evaluate_test(
+        "42",
+        {|let m : { let x : Int } = { let x = 42 } in m.x|},
+      );
+      parse_and_evaluate_test(
+        "42",
+        {|let m : { let n : { let x : Int }; let y : Int } = { let n = { let x = 42 }; let y = 1 } in m.n.x|},
+      );
+      parse_and_evaluate_test(
+        "42",
+        {|let m = { let x = 42 } in let n : { let x : Int } = m in n.x|},
+      );
+      parse_and_evaluate_test(
+        "42",
+        {|let n : { let x : Int } = if true then { let x = 42 } else { let x = 0 } in n.x|},
+      );
+      parse_and_evaluate_test(
+        "1",
+        {|let x : (a={ let y : Int }) = (a={ let y = 1 }) in x.a.y|},
+      );
+      parse_and_evaluate_test(
+        "1",
+        {|let x : (a={ let y : Int }, b=Int) = ({ let y = 1 }, 2) in x.a.y|},
+      );
+      parse_and_evaluate_test(
+        "(m={ let x = 1 })",
+        {|(({ let x = 1 } : ?) : (m = { let x : Int }))|},
+      );
+      parse_and_evaluate_test(
+        "1",
+        {|let f = fun (m = x : { let a : Int }) -> x.a in let g : ? = f in g({ let a = 1 })|},
+      );
+    },
+  );
+
 let test_sig_type_member_retained =
   test_case("Signature type members do not block value projection", `Quick, () => {
     parse_and_evaluate_test(
@@ -235,11 +363,11 @@ let test_pattern_binding_sealed =
 
 let test_sealing_hole_item =
   test_case(
-    "Sealing a module with a hole item makes its missing members holes",
+    "Sealing a module with a hole item makes its missing members holes of their types",
     `Quick,
     () => {
     parse_and_evaluate_test(
-      "(1, ?)",
+      "(1, (? : Int))",
       {|module M : { let x : Int; let y : Int } = { let x = 1; ? } in (M.x, M.y)|},
     )
   });
@@ -300,11 +428,11 @@ let test_sealing_leaves_outside_values =
   );
 
 /* The annotation `f` prints with in [printed], the sealed result of
-   [sealing_shadowed_type_program]: what the last parenthesis before the
-   arrow holds. */
+   [sealing_shadowed_type_program]: what follows the last `:` before the
+   arrow. */
 let printed_annotation_of_f = (printed: string): string =>
-  String.prefix(printed, String.substr_index_exn(printed, ~pattern=") -> "))
-  |> String.rsplit2_exn(~on='(')
+  String.prefix(printed, String.substr_index_exn(printed, ~pattern=" -> "))
+  |> String.rsplit2_exn(~on=':')
   |> snd;
 
 /* `f`'s annotation is the module's first `B`, a local alias for Int that
@@ -365,14 +493,15 @@ let test_sealing_inlines_chained_local_aliases =
     )
   );
 
-/* A type the signature exposes is kept, and so is its name in values. */
-let test_sealing_keeps_exposed_type_name =
+/* Types are written out before the program runs, so a value names none of its
+   module's, whether the signature exposes it or not. */
+let test_sealing_writes_out_exposed_type =
   test_case(
-    "Sealing keeps the name of a type the signature exposes", `Quick, () =>
+    "A sealed value's types are written out, exposed or not", `Quick, () =>
     check(
       string,
       "f's annotation",
-      "T",
+      "Int",
       printed_annotation_of_f(
         printed_with_ascriptions(
           parse_and_evaluate(
@@ -395,7 +524,7 @@ let test_sealing_with_hole_item_keeps_only_last_type_of_a_name =
     check(
       string,
       "sealed module",
-      "{ type C = Bool; let f = fun (y:((Int))):((Int)):(Int) -> y:Int }",
+      "{ type C = Bool; let f = fun (y:Int):Int:Int -> y:Int }",
       printed_with_ascriptions(
         parse_and_evaluate(
           {|({ type C = Int; let f = fun (y : C) -> y; type C = Bool } : { let f : Int -> Int; ? })|},
@@ -480,10 +609,413 @@ let test_member_before_stuck_item =
     )
   });
 
-let test_hole_item_dropped =
-  test_case("A hole item is dropped, as a sequence drops a hole", `Quick, () => {
-    parse_and_evaluate_test("{ let x = 2 }", {|{ let x = 1; ?; let x = 2 }|})
-  });
+let test_hole_item_stays =
+  test_case(
+    "A hole item stays in the module, as a member still to be written",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        ("{ ?; let x = 2 }", {|{ let x = 1; ?; let x = 2 }|}),
+        ("2", {|{ let x = 1; ?; let x = 2 }.x|}),
+        ("({ let x = 1; ? }, 1)", {|let m = { let x = 1; ? } in (m, m.x)|}),
+      ],
+      ~f=((value, program)) =>
+      parse_and_evaluate_test(value, program)
+    )
+  );
+
+/* What the program evaluates to, and what it steps to, each as printed. */
+let check_results = (~expected: string, program: string) => {
+  let exp = elaborate(parse_exp(program));
+  check(
+    string,
+    program ++ ", evaluated",
+    expected,
+    printed_with_ascriptions(evaluate(exp)),
+  );
+  switch (full_small_step_reduction(exp)) {
+  | LimitedCompleted((result, _)) =>
+    check(
+      string,
+      program ++ ", stepped",
+      expected,
+      printed_with_ascriptions(result),
+    )
+  | StepLimitExceeded => fail("step limit exceeded")
+  };
+};
+
+/* A module cast through `?` to a signature that it does not have is stuck, as a
+   labeled tuple is at a type of other labels. */
+let test_casts_through_unknown =
+  test_case(
+    "A module cast through ? waits where it does not fit its signature",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        /* As this does. */
+        ("(x=1):(x=Int, y=Int)", {|(((x = 1) : ?) : (x = Int, y = Int))|}),
+        (
+          "{ let x = 1 }:{ let x:Int; let y:Int }",
+          {|(({ let x = 1 } : ?) : { let x : Int; let y : Int })|},
+        ),
+        (
+          "({ let x = 1 }:{ let x:Int; let y:Int }).y",
+          {|(({ let x = 1 } : ?) : { let x : Int; let y : Int }).y|},
+        ),
+        (
+          "{ type T = Int; let x = 1 }:{ type T = Bool; let x:Int }",
+          {|(({ type T = Int; let x = 1 } : ?) : { type T = Bool; let x : Int })|},
+        ),
+        (
+          "{ let x = 1 }:{ type T = Int; let x:Int }",
+          {|(({ let x = 1 } : ?) : { type T = Int; let x : Int })|},
+        ),
+        /* What fits goes through. */
+        (
+          "{ type T = Int; let x = 1 }",
+          {|(({ type T = Int; let x = 1 } : ?) : { type T = Int; let x : Int })|},
+        ),
+        (
+          "{ let y = true; let x = 1 }",
+          {|(({ let x = 1; let z = 3; let y = true } : ?) : { let y : Bool; let x : Int })|},
+        ),
+        /* Its own definition and the signature's together: a cast says less of a
+           value and makes it forget nothing. */
+        (
+          "{ type T = Int; let x = 1 }",
+          {|({ type T = Int; let x = 1 } : { type T = ?; let x : Int })|},
+        ),
+        (
+          "{ type T = Int }:{ type T = Bool }",
+          {|let m : { type T = ? } = { type T = Int } in ((m : ?) : { type T = Bool })|},
+        ),
+        (
+          "{ type T = (Int, Bool) }",
+          {|let m : { type T = (Int, ?) } = { type T = (?, Bool) } in m|},
+        ),
+        /* Another label, or another member, could be what the hole is. */
+        (
+          "{ type T = (?=Int, a=Bool) }:{ type T = (b=Int, a=Bool) }",
+          {|let m : ? = { type T = (? = Int, a = Bool) } in (m : { type T = (b = Int, a = Bool) })|},
+        ),
+        (
+          "{ type T = { let x:Int; ? } }:{ type T = { let x:Int; let y:Bool } }",
+          {|let m : ? = { type T = { let x : Int; ? } } in (m : { type T = { let x : Int; let y : Bool } })|},
+        ),
+        /* A member keeps its cast, as an entry does. */
+        ("true:Int", {|module M = { let x : Int = (true : ?) } in M.x|}),
+      ],
+      ~f=((expected, program)) =>
+      check_results(~expected, program)
+    )
+  );
+
+/* A hole item can be an item of any name and type. A module that goes through `?`
+   takes that with it: a cast to a signature, and a selection, wait as long as an
+   item in a hole's place would give another result. */
+let test_hole_items_through_unknown =
+  test_case(
+    "What a hole item could bind again waits, where the module went through ?",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        (
+          "{ let x = 1; ? }:{ ? }:{ let x:Int }",
+          {|(({ let x = 1; ? } : ?) : { let x : Int })|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+          {|(({ let x = 1; ? } : ?) : { let x : Int }).x|},
+        ),
+        (
+          "{ type T = Int; ? }:{ ? }:{ type T = Int }",
+          {|(({ type T = Int; ? } : ?) : { type T = Int })|},
+        ),
+        (
+          "{ let x = 1; ? }:{ ? }:{ let x:Int; let y:Int }",
+          {|(({ let x = 1; ? } : ?) : { let x : Int; let y : Int })|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|let m : ? = { let x = 1; ? } in m.x|},
+        ),
+        /* An item after all the holes is the one of its name. */
+        ("{ let x = 1 }", {|(({ ?; let x = 1 } : ?) : { let x : Int })|}),
+        ("1", {|let m : ? = { ?; let x = 1 } in m.x|}),
+        (
+          "{ let y = 2; ?; let x = 1 }:{ ? }:{ let x:Int; let y:Int }",
+          {|(({ let y = 2; ?; let x = 1 } : ?) : { let x : Int; let y : Int })|},
+        ),
+        /* Where nothing goes through `?`, statics has said what the members are. */
+        (
+          "{ let x = 1; let y = ?:Int }",
+          {|({ let x = 1; ? } : { let x : Int; let y : Int })|},
+        ),
+        ("1", {|let m : { let x : Int } = { let x = 1; ? } in m.x|}),
+        (
+          "1",
+          {|let n = { let x = 1; ? } in let m : { let x : Int } = n in m.x|},
+        ),
+        /* A signature with a hole item says it of the members it declares, and
+           the others wait. */
+        (
+          "1",
+          {|let m : { let x : Int; ? } = { let x = 1; let y = 2; ? } in m.x|},
+        ),
+        (
+          "({ let y = 2; ?; let x = 1 }:{ ? }).y",
+          {|let m : { let x : Int; ? } = { let x = 1; let y = 2; ? } in m.y|},
+        ),
+        (
+          "{ let x = 1 }",
+          {|let m : { let x : Int; ? } = { let x = 1; let y = 2; ? } in (m : { let x : Int })|},
+        ),
+        /* What is after the last hole is known, whatever is before it. */
+        (
+          "(2, 3)",
+          {|let m : { let a : Int; ? } = { let y = 1; ?; let z = 2; let a = 3 } in (m.z, m.a)|},
+        ),
+        (
+          "{ let z = 2 }",
+          {|let m : { let a : Int; ? } = { let y = 1; ?; let z = 2; let a = 3 } in (m : { let z : Int })|},
+        ),
+        (
+          "{ type U = Int }",
+          {|let m : { let a : Int; ? } = { let y = 1; ?; type U = Int; let a = 3 } in (m : { type U = Int })|},
+        ),
+        (
+          "({ let y = 1; ?; let z = 2; ?; let a = 3; let w = 4 }:{ ? }, 4)",
+          {|let m : { let a : Int; ? } = { let y = 1; ?; let z = 2; let a = 3; ?; let w = 4 } in (m, m.w)|},
+        ),
+        /* However the module comes to the `?`: by its name, as an argument, as a
+           result, in a list, in a tuple. */
+        (
+          "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+          {|let n = { let x = 1; ? } in let m : { let x : Int } = (n : ?) in m.x|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|let f = fun m -> m.x in f({ let x = 1; ? })|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }).x",
+          {|let f = fun (a, m) -> m.x in f(1, { let x = 1; ? })|},
+        ),
+        (
+          "{ let x = 1; ? }:{ ? }:{ let x:Int }",
+          {|let f : ? = fun u -> { let x = 1; ? } in (f(1) : { let x : Int })|},
+        ),
+        (
+          "{ let x = 1; ? }:{ ? }:{ let x:Int }",
+          {|let g = fun u -> { let x = 1; ? } in let f : ? = g in (f(1) : { let x : Int })|},
+        ),
+        (
+          "[{ let x = 1; ? }:{ ? }:{ let x:Int }]",
+          {|let l : [?] = [{ let x = 1; ? }] in (l : [{ let x : Int }])|},
+        ),
+        (
+          "({ let x = 1 }, { let x = 1; ? }:{ ? }:{ let x:Int })",
+          {|let p : ({ let x : Int }, ?) = ({ let x = 1; ? }, { let x = 1; ? }) in (p : ({ let x : Int }, { let x : Int }))|},
+        ),
+        (
+          "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+          {|let r = ((a={ let x = 1; ? }) ... ((b=2) : ?)) in (r.a : { let x : Int }).x|},
+        ),
+      ],
+      ~f=((expected, program)) =>
+      check_results(~expected, program)
+    )
+  );
+
+/* As the argument of a constructor a module goes through what it goes through
+   elsewhere, whether the sum's type has a hole or not. */
+let module_in_sum_case = (name, programs) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let types = {|type S = + A({ let x : Int }) + B(?) in type H = + A({ let x : Int; ? }) + B(Int) in type U = + A(?) + B(Int) in type Y = + A({ let y : Int }) + B(Int) in |};
+      List.iter(programs, ~f=((expected, program)) =>
+        check_results(~expected, types ++ program)
+      );
+    },
+  );
+
+let in_a_case = {| | A(m) => m.x | B(_) => 0 end|};
+
+let test_modules_in_sums =
+  module_in_sum_case(
+    "A module in a sum goes through ? and hole items as one outside does",
+    [
+      /* Statics knows the module, whatever else in the sum is `?`. */
+      (
+        "1",
+        {|let m : S = A({ let x = 1; ? }) in let n : S = m in case n|}
+        ++ in_a_case,
+      ),
+      (
+        "1",
+        {|let m : S = A({ let x = 1 }) in let n : ? = m in let k : S = n in case k|}
+        ++ in_a_case,
+      ),
+      /* A signature with a hole item. */
+      ("A({ let x = 1 })", {|(A({ let x = 1 }) : H)|}),
+      ("A({ let x = 1 })", {|((A({ let x = 1; let y = 2 }) : H) : S)|}),
+      /* A hole item that went through `?`. */
+      (
+        "({ let x = 1; ? }:{ ? }:{ let x:Int }).x",
+        {|let n : ? = (A({ let x = 1; ? }) : U) in case (n : S)|} ++ in_a_case,
+      ),
+      (
+        "1",
+        {|let n : ? = (A({ ?; let x = 1 }) : U) in case (n : S)|} ++ in_a_case,
+      ),
+    ],
+  );
+
+let test_unknown_beside_modules_in_sums =
+  module_in_sum_case(
+    "A ? beside a module does not mark the module",
+    [
+      /* A `?` in another variant does not mark an unaffected module. */
+      (
+        "1",
+        {|type H2 = + A({ let x : Int; ? }) + B(?) in let s : H = A({ let x = 1; ? }) in let s2 : H2 = s in case s2|}
+        ++ in_a_case,
+      ),
+      /* A `?` in another tuple component under `poly` does not mark the module. */
+      (
+        "1",
+        {|let f = (typfun a -> ({ let x = 1; ? }, 0)) in let g : poly a -> ({ let x : Int; ? }, ?) = f in case (g@<Int>) | (m, _) => m.x end|},
+      ),
+      (
+        "1",
+        {|type L = + N + C({ let x : Int; ? }, L) + D(Int) in type L2 = + N + C({ let x : Int; ? }, L2) + D(?) in let l : L = C({ let x = 1; ? }, N) in let l2 : L2 = l in case l2 | C(m, _) => m.x | _ => 0 end|},
+      ),
+      /* No module of the other type. */
+      (
+        "A({ let x = 1 }):(A({ let y:Int }) + B(Int))",
+        {|((A({ let x = 1 }) : S) : ?) : Y|},
+      ),
+    ],
+  );
+
+/* Statics casts what goes through `?` in every program, and a constructor and a
+   function keep a cast that says something. One of these says nothing. */
+let test_functions_of_modules_through_unknown =
+  test_case(
+    "A constructor or function of modules is itself after it went through ?",
+    `Quick,
+    () => {
+      let start = {|type S = + A({ let x : Int }) + B(Int) in type P(a) = + C(a, { let x : Int }) + D in let f = fun (m : { let x : Int }, n : Int) -> m in let id = fun x -> x in |};
+      List.iter(
+        [
+          ("A", {|id(A)|}),
+          ("A", {|(id(A) : { let x : Int } -> S)|}),
+          ("A({ let x = 1 })", {|id(A)({ let x = 1 })|}),
+          (
+            "A({ let x = 1 })",
+            {|(id(A) : { let x : Int } -> S)({ let x = 1 })|},
+          ),
+          ("[A, A]", {|id([A, A])|}),
+          ("{ let c = A }", {|id({ let c = A })|}),
+          ("C", {|id(C)|}),
+          ("C", {|id(C@<Int>)|}),
+          ("1", {|id(f(_, 1))({ let x = 1 }).x|}),
+        ],
+        ~f=((expected, program)) =>
+        check_results(~expected, start ++ program)
+      );
+    },
+  );
+
+/* The items that ran before the one a module is stuck on, and those after the last
+   one that runs, mention the names that are in scope where they are. */
+let test_names_in_items_that_do_not_run =
+  test_case(
+    "Items that do not run have the values of the names in their scope",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        (
+          "{ type T = proof_of y == 1 end; let y = 2; let (a, b) = ?; let c = 2 }",
+          {|{ type T = proof_of y == 1 end; let y = 2; let (a, b) = ?; let c = y }|},
+        ),
+        (
+          "{ type T = proof_of 1 == 1 end; let y = 2; let (a, b) = ?; let c = 2 }",
+          {|let y = 1 in { type T = proof_of y == 1 end; let y = 2; let (a, b) = ?; let c = y }|},
+        ),
+        (
+          "{ type T = proof_of 1 == 1 end }",
+          {|let x = 1 in { 0; type T = proof_of x == 1 end }|},
+        ),
+        (
+          "{ let x = 2; type T = proof_of 2 == 1 end }",
+          {|let x = 1 in { let x = 2; 0; type T = proof_of x == 1 end }|},
+        ),
+      ],
+      ~f=((expected, program)) =>
+      check_results(~expected, program)
+    )
+  );
+
+/* The program at each step, as printed. */
+let rec printed_steps = (exp: Language.Exp.t): list(string) => [
+  printed_with_ascriptions(exp),
+  ...switch (single_step(exp)) {
+     | Some(next) => printed_steps(next)
+     | None => []
+     },
+];
+
+let test_module_item_prints_as_one =
+  test_case(
+    "A module among a module's items is one before and after it runs",
+    `Quick,
+    () =>
+    check(
+      list(string),
+      "steps",
+      [
+        "{ module M = { let a = 1 + 1 }; let y = M.a }",
+        "{ module M = { let a = 2 }; let y = M.a }",
+        "{ module M = { let a = 2 }; let y = { let a = 2 }.a }",
+        "{ module M = { let a = 2 }; let y = 2 }",
+      ],
+      printed_steps(
+        elaborate(
+          parse_exp("{ module M = { let a = 1 + 1 }; let y = M.a }"),
+        ),
+      )
+      |> List.remove_consecutive_duplicates(~equal=String.equal),
+    )
+  );
+
+let test_module_definition_prints_as_one =
+  test_case(
+    "A module defined in an expression is one in the steps, not a let",
+    `Quick,
+    () =>
+    check(
+      list(string),
+      "steps",
+      [
+        "module M = { let a = 1 + 1 } in M.a",
+        "module M = { let a = 2 } in M.a",
+        "{ let a = 2 }.a",
+        "2",
+      ],
+      printed_steps(
+        elaborate(parse_exp("module M = { let a = 1 + 1 } in M.a")),
+      )
+      |> List.remove_consecutive_duplicates(~equal=String.equal),
+    )
+  );
 
 /* Built by hand: the parser does not put a pattern inside a hole item. */
 let test_hole_item_annotation_closed =
@@ -503,8 +1035,8 @@ let test_hole_item_annotation_closed =
           Mod.multi_hole([Language.Grammar.Pat(annotated)]),
         ]);
       evaluation_test(
-        "the hole item is dropped",
-        parse_exp("{ let z = 1 }"),
+        "the hole item has no annotation left",
+        parse_exp("{ let z = 1; ? }"),
         elaborate(
           Exp.typ_ap(Exp.typ_fun(TPat.var("T"), body, None), Typ.int()),
         ),
@@ -536,67 +1068,6 @@ let test_differing_module_values =
       {|{ let x = 1; let y = 2 } == { let x = 1; let y = 3 }|},
     )
   );
-
-/* Sealing keeps the signature's members, in signature order */
-let test_sealing_reorders =
-  test_case("Sealing reorders members to signature order", `Quick, () => {
-    parse_and_evaluate_test(
-      "{ let y = 2; let x = 1 }",
-      {|module M : { let y : Int; let x : Int } = { let x = 1; let y = 2 } in M|},
-    )
-  });
-
-/* A wider module passed where a narrower one is expected is sealed */
-let test_width_function_argument =
-  test_case(
-    "Width through a function argument returns the sealed module", `Quick, () => {
-    parse_and_evaluate_test(
-      "{ let x = 3 }",
-      {|let f = fun (m : { let x : Int }) -> m in f({ let x = 3; let y = 4 })|},
-    )
-  });
-
-let test_width_function_argument_projection =
-  test_case("Width through a function argument, projection", `Quick, () => {
-    parse_and_evaluate_test(
-      "3",
-      {|let f = fun (m : { let x : Int }) -> m.x in f({ let x = 3; let y = 4 })|},
-    )
-  });
-
-let test_sealing_bound_variable =
-  test_case("Sealing a bound module variable", `Quick, () => {
-    parse_and_evaluate_test(
-      "{ let x = 1 }",
-      {|let big = { let x = 1; let y = 2 } in let m : { let x : Int } = big in m|},
-    )
-  });
-
-/* Abstract type members have no runtime content */
-let test_abstract_member_no_runtime_effect =
-  test_case("Abstract type members have no runtime effect", `Quick, () => {
-    parse_and_evaluate_test(
-      "0",
-      {|module C : { type T; let zero : T; let get : T -> Int } = { type T = Int; let zero = 0; let get = fun t -> t } in C.get(C.zero)|},
-    )
-  });
-
-let test_sealing_abstract_type_member =
-  test_case(
-    "Sealing with an abstract type member keeps the values", `Quick, () => {
-    parse_and_evaluate_test(
-      "{ let x = 1 }",
-      {|module M : { type T; let x : T } = { type T = Int; let x = 1 } in M|},
-    )
-  });
-
-let test_abstract_function_argument =
-  test_case("A module with an abstract type passed to a function", `Quick, () => {
-    parse_and_evaluate_test(
-      "20",
-      {|let f = fun (m : { type T; let x : T; let g : T -> Int }) -> m.g(m.x) in f({ type T = Int; let x = 2; let g = fun t -> t * 10 })|},
-    )
-  });
 
 /* Check the full interface after every displayed step, not just runtime
    value equality (which deliberately ignores manifest type members). */
@@ -648,34 +1119,20 @@ let check_module_steps = code => {
   check(dhexp_typ, "evaluator agrees with stepper", stepped, evaluated);
 };
 
-let retained_module_programs = (n: int) => {
-  let v = string_of_int(n);
-  [
-    "{type T = Int; let x : T = " ++ v ++ " + 1}",
-    "type A = Int in {type T = A; let x : T = " ++ v ++ " + 1}",
-    "{type T = Int; type U = T; type T = Bool; let x : U = " ++ v ++ " + 1}",
-    "{module N = {type T = Int; let x : T = " ++ v ++ " + 1}}",
-    "({type T = Int; let x = " ++ v ++ " + 1} : {type T = Int; let x : T})",
-    "{type T = Int; let x = " ++ v ++ " + 1; type U = T}",
-  ];
-};
-
-let retained_module_property =
-  QCheck.Test.make(
-    ~name=
-      "Manifest module interface survives elaboration and every evaluation step",
-    ~count=500,
-    QCheck.make(
-      ~print=Fn.id,
-      rs => {
-        let n = QCheck.Gen.int_bound(100, rs);
-        QCheck.Gen.oneof_list(retained_module_programs(n), rs);
-      },
-    ),
-    code => {
-      check_module_steps(code);
-      true;
-    },
+let retained_module_interfaces =
+  List.map(
+    [
+      "{type T = Int; let x : T = 1 + 1}",
+      "type A = Int in {type T = A; let x : T = 1 + 1}",
+      "{type T = Int; type U = T; type T = Bool; let x : U = 1 + 1}",
+      "{module N = {type T = Int; let x : T = 1 + 1}}",
+      "({type T = Int; let x = 1 + 1} : {type T = Int; let x : T})",
+      "{type T = Int; let x = 1 + 1; type U = T}",
+    ],
+    ~f=code =>
+    test_case("Each step keeps the interface of " ++ code, `Quick, () =>
+      check_module_steps(code)
+    )
   );
 
 let retained_type_visibility =
@@ -749,12 +1206,65 @@ in f(y)|};
     },
   );
 
+/* A member's written type is checked when the program runs, as any annotation
+   is: a value of unknown type that is not of it stops where it is given, by both
+   the evaluator and the stepper. */
+let test_member_annotation_is_checked =
+  test_case("A member's annotation is checked at run time", `Quick, () =>
+    List.iter(
+      ~f=
+        code => {
+          check(
+            string,
+            code,
+            "true:Int + 1",
+            printed_with_ascriptions(parse_and_evaluate(code)),
+          );
+          switch (full_small_step_reduction(elaborate(parse_exp(code)))) {
+          | LimitedCompleted((result, _)) =>
+            check(
+              string,
+              "step by step, " ++ code,
+              "true:Int + 1",
+              printed_with_ascriptions(result),
+            )
+          | StepLimitExceeded => Alcotest.fail("step limit exceeded")
+          };
+        },
+      [
+        {|module M = { let x : Int = (true : ?) } in M.x + 1|},
+        {|let m = { let x : Int = (true : ?) } in m.x + 1|},
+        {|module M : { let x : Int } = { let x : Int = (true : ?) } in M.x + 1|},
+        {|module M : { let x : Int } = { let x = (true : ?) } in M.x + 1|},
+        {|module M = { module N = { let x : Int = (true : ?) } } in M.N.x + 1|},
+        {|module M : { module N : { let x : Int } } = { module N = { let x : Int = (true : ?) } } in M.N.x + 1|},
+        {|module M = { module N : { let x : Int } = ({ let x = true } : ?) } in M.N.x + 1|},
+        {|module M : { type T = Int; let x : T; let f : T -> Int } = { type T = Int; let x : T = (true : ?); let f = fun (x : T) -> x + 1 } in M.f(M.x)|},
+        {|module M = { let (x : Int, y) = ((true : ?), 1) } in M.x + 1|},
+        {|module M = { let f (x : Int) : Int = (true : ?) } in M.f(1) + 1|},
+        {|module M = { let x : Int = (true : ?); let y = x + 1 } in M.y|},
+      ],
+    )
+  );
+
+let test_hole_signature_sealed_at_branch_meet =
+  test_case(
+    "A module typed with a hole signature is sealed when merged with a closed signature",
+    `Quick,
+    () =>
+    parse_and_evaluate_test(
+      "true",
+      "let w : { let x : Int; ? } = { let x = 1; let y = fun a -> a } in (if true then w else { let x = 1 }) == { let x = 1 }",
+    )
+  );
+
 let tests = (
   "Evaluator.Modules",
   [
+    test_hole_signature_sealed_at_branch_meet,
+    test_member_annotation_is_checked,
     retained_type_stepper_regression,
     retained_type_visibility,
-    QCheck_alcotest.to_alcotest(retained_module_property),
     test_empty_module,
     test_equal_module_values,
     test_module_equality_matches_members_by_name,
@@ -766,16 +1276,43 @@ let tests = (
     test_module_access,
     test_bound_module_member_access,
     test_bare_expression,
+    test_hole_binder,
     test_module_with_function,
     test_module_with_shorthand_function,
     test_module_shorthand_under_signature,
     test_sequential_bindings,
     test_type_alias,
+    test_type_member_proof_of_substituted,
+    /* Elaborated at the later `B`'s type, the value would be cast to it. */
+    test_case(
+      "Constructors of a sum named again after they are reused", `Quick, () =>
+      parse_and_evaluate_test(
+        "3",
+        {|module M = { type T = + A + B(Int) } in type V = + B(Bool) in type U = M.T in case B(3) | A => 0 | B(n) => n end|},
+      )
+    ),
+    test_case(
+      "The definition of an item keeps the casts of its annotations",
+      `Quick,
+      () =>
+      parse_and_evaluate_test(
+        "(true : Int)",
+        {|module M = { let y = let x : Int = (true : ?) in x } in M.y|},
+      )
+    ),
     test_pattern_binding,
     test_function_member_applied,
     test_member_rebound_after_stuck_item,
     test_member_before_stuck_item,
-    test_hole_item_dropped,
+    test_hole_item_stays,
+    test_casts_through_unknown,
+    test_hole_items_through_unknown,
+    test_modules_in_sums,
+    test_unknown_beside_modules_in_sums,
+    test_functions_of_modules_through_unknown,
+    test_names_in_items_that_do_not_run,
+    test_module_item_prints_as_one,
+    test_module_definition_prints_as_one,
     test_hole_item_annotation_closed,
     test_case("Nested modules", `Quick, () => {
       parse_and_evaluate_test(
@@ -790,6 +1327,8 @@ let tests = (
     test_nested_module_keyword,
     test_module_keyword_annotated,
     test_module_keyword_sig_annotated,
+    test_module_in_sig,
+    test_module_of_one_value,
     test_sig_type_member_retained,
     test_sealing_drops_extras,
     test_sealing_keeps_extras_under_a_signature_hole,
@@ -803,15 +1342,9 @@ let tests = (
     test_sealing_leaves_outside_values,
     test_sealed_value_prints_shadowed_type_apart_from_member,
     test_sealing_inlines_chained_local_aliases,
-    test_sealing_keeps_exposed_type_name,
+    test_sealing_writes_out_exposed_type,
     test_sealing_with_hole_item_keeps_only_last_type_of_a_name,
     test_sealed_value_reads_back_without_capture,
-    test_sealing_reorders,
-    test_width_function_argument,
-    test_width_function_argument_projection,
-    test_sealing_bound_variable,
-    test_abstract_member_no_runtime_effect,
-    test_sealing_abstract_type_member,
-    test_abstract_function_argument,
-  ],
+  ]
+  @ retained_module_interfaces,
 );

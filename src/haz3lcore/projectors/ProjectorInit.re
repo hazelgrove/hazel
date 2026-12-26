@@ -15,28 +15,25 @@ let to_module = (kind: ProjectorCore.Kind.t): (module Cooked) =>
   | TextArea => (module Cook(TextAreaProj.M))
   | Livelit => (module Cook(LivelitProj.M))
   | Card => (module Cook(CardProj.M))
-  | HTML => (module Cook(HTMLProj.M))
   | Keybinding => (module Cook(KeybindingProj.M))
   | Color => (module Cook(ColorProj.M))
   | Table => (module Cook(TableProj.M))
   | Csv => (module Cook(CSVProjector.M))
+  | HTML => (module Cook(HTMLProj.M))
   };
 
-/* Printer for Term init overrides, injected by ProjectorPerform at
- * module initialization. Resolving a Term override requires
- * ExpToSegment, but this module cannot depend on ExpToSegment: it is
- * reachable from ExpToSegment via MakeTerm -> ... -> Refractors ->
- * ProjectorInit. ProjectorPerform sits above both and registers the
- * real printer (the same conversion SetTerm uses, reusing splices
- * from the original syntax by id). If unregistered, Term overrides
- * degrade to keeping the selected syntax. */
+/* The printer of a Term init override, which ProjectorPerform sets as it
+ * is initialized. Printing a term needs ExpToSegment, which this module
+ * cannot depend on, as ExpToSegment reaches it (by MakeTerm, Refractors
+ * and on). ProjectorPerform is above both, and sets the printer SetTerm
+ * uses, which reuses the selected syntax's splices by id. Until it is
+ * set, a Term override keeps the selected syntax. From #2415. */
 let term_printer:
   ref((~original_syntax: Base.segment, Language.Any.t) => Base.segment) =
-  ref((~original_syntax, _term) => original_syntax);
+  ref((~original_syntax, _) => original_syntax);
 
-/* Resolve an init-returned syntax override against the selected
- * syntax: Term overrides are printed to a segment, Syntax overrides
- * are installed directly, and None keeps the selection. */
+/* The syntax a projector stores, from the selected syntax and what its
+ * [init] returned: a Term printed, a Syntax as it is, or the selection. */
 let resolve_override =
     (syntax: syntax, override: option(init_override)): syntax =>
   switch (override) {
@@ -45,54 +42,22 @@ let resolve_override =
   | Some(Term(term)) => term_printer^(~original_syntax=syntax, term)
   };
 
-/* Construct a Projector piece wrapping the given syntax segment.
- * The projector's [init] may optionally return a replacement for the
- * underlying syntax (e.g. to wrap list items in splices); see
- * ProjectorBase.init_override. */
-/* A projector showing its own syntax holds it as one splice, so its
-   sub-editor can edit it (see ProjectorBase.show_syntax): the one way into a
-   projector's syntax is through a splice. A splice prints as its content, so
-   the invoke token's `_syntax` is what re-makes it when text is loaded. */
-let spliced = (syntax: syntax): syntax =>
-  switch (syntax) {
-  | [Splice(_)] => syntax
-  | _ => [Piece.mk_splice(syntax)]
-  };
-
-let unspliced = (syntax: syntax): syntax =>
-  switch (syntax) {
-  | [Splice({ content, _ })] => content
-  | _ => syntax
-  };
-
+/* A Projector piece over the given syntax segment, or the syntax its
+ * [init] replaces it with (see ProjectorBase.init_override); None when
+ * the projector declines the term. */
 let init =
-    (
-      kind: ProjectorCore.Kind.t,
-      syntax: syntax,
-      ~placement=ProjectorCore.Placement.Inline,
-      ~show_syntax=false,
-      any: Language.Any.t,
-    )
+    (kind: ProjectorCore.Kind.t, syntax: syntax, any: Language.Any.t)
     : option(Base.piece) => {
   let (module P) = to_module(kind);
-  switch (P.init(any, syntax)) {
-  | None => None
-  | Some((model, override)) =>
-    /* The override lets a projector install its own syntax at init
-       (e.g. wrapping list items in splices); placement is the livelit
-       side's, saying whether the projector renders inline or docks. */
-    let syntax = resolve_override(syntax, override);
-    let syntax = show_syntax ? spliced(syntax) : syntax;
-    Some(
-      Projector(
-        ProjectorCore.mk(~placement, ~show_syntax, kind, syntax, model),
-      ),
-    );
-  };
+  P.init(any, syntax)
+  |> Option.map(~f=((model, override)): Base.piece =>
+       Projector(
+         ProjectorCore.mk(kind, resolve_override(syntax, override), model),
+       )
+     );
 };
 
-/* Like [init], but falls back to wrapping the syntax in no projector
- * (returning the original syntax as a segment) when init declines. */
+/* Like [init], but the syntax as it was when the projector declines. */
 let init_or_noop =
     (kind: ProjectorCore.Kind.t, syntax: syntax, any: Language.Any.t)
     : Base.segment =>
@@ -112,28 +77,14 @@ let init_or_noop_from_str =
   let (module P) = to_module(kind);
   switch (P.init(any, syntax)) {
   | None => syntax
-  | Some((_, override)) =>
-    let syntax = resolve_override(syntax, override);
-    [Projector(ProjectorCore.mk(kind, syntax, model_str))];
+  | Some((_, override)) => [
+      Projector(
+        ProjectorCore.mk(
+          kind,
+          resolve_override(syntax, override),
+          model_str,
+        ),
+      ),
+    ]
   };
 };
-
-/* Whether replacing model a with b is invisible to undo: equal models, or
- * ones differing only in a repaint counter. */
-let same_for_history = (kind: ProjectorCore.Kind.t, a: string, b: string) =>
-  switch (kind) {
-  | Probe => ProbeProj.same_for_history(a, b)
-  | Fold
-  | Statics
-  | Slider
-  | SliderF
-  | Checkbox
-  | TextArea
-  | Livelit
-  | Card
-  | Keybinding
-  | Color
-  | Table
-  | Csv
-  | HTML => String.equal(a, b)
-  };

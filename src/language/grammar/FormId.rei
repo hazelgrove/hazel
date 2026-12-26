@@ -19,11 +19,11 @@ type atomic_form =
   | EmptyTuple
   | EmptyModule
   | Deferral
-  | ExplicitNonlabel
   | TyVar
   | TyVarP
   | Ctr
   | MPatName
+  | LabelName
   | Type
   | InfixDelimiterPrefix;
 [@deriving (show({ with_path: false }), sexp, yojson, eq, enumerate)]
@@ -73,14 +73,13 @@ type family =
   | ApExpTyp
   | Case
   | Test
-  | Quote
-  | Unquote
   | ProofOf
   | ProofObject
   | HintedTest
   | Fun
   | Fix
   | TypFun
+  | TypAbs
   | Poly
   | Forall
   | Rec
@@ -114,15 +113,10 @@ type family =
   | Impl
   | If
   | Let
-  | Bind
   | Theorem
   | TypeAlias
   | ModBody
   | ModLet
-  /* SigTypeAbstract precedes ModType: `type` typed in a signature expands to
-     the bare form (Form.Expansion takes the first family that matches); `=`
-     then upgrades it (Insert.upgrade_bare_sig_type). */
-  | SigTypeAbstract
   | ModType
   | ModuleExp
   | ModuleMod
@@ -133,8 +127,9 @@ type t =
   | Compound(family)
   | Tok(Token.t)
   | TokInfix(Token.t);
-let label_of_family: family => Label.t;
-let label_of: t => Label.t;
+let begins_word: string => bool;
+let label_of_family: family => FormLabel.t;
+let label_of: t => FormLabel.t;
 let has_label_of: (t, family) => bool;
 let delims: list(Token.t);
 let bin_op_to_string: Operators.op_bin => Token.t;

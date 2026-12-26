@@ -43,6 +43,8 @@ let display_settings: ExpToSegment.Settings.t = {
   show_unknown_as_hole: true,
   use_literal_lexemes: false,
   hole_tiles: false,
+  show_implicit_quantifiers: true,
+  cut_types: false,
   project_tables: false,
 };
 
@@ -58,10 +60,10 @@ let rec id_shard_pairs = (seg: Segment.t): list((Id.t, int)) =>
   |> List.concat_map(~f=(p: Piece.t) =>
        switch (p) {
        | Tile(t) =>
-         List.map(t.shards, ~f=i => (t.id, i))
-         @ List.concat_map(t.children, ~f=id_shard_pairs)
+         List.map(~f=i => (t.id, i), t.shards)
+         @ List.concat_map(~f=id_shard_pairs, t.children)
        | Projector(pr) => id_shard_pairs(pr.syntax)
-       | Splice(sp) => id_shard_pairs(sp.content)
+       | Splice(s) => id_shard_pairs(s.content)
        | Grout(_)
        | Secondary(_) => []
        }
@@ -120,6 +122,51 @@ let eval_print_reassemble = (msg: string, program: string) => {
 let tests = (
   "ShardCrashRepro",
   [
+    test_case(
+      "duplicate implicit tiles keep their marker",
+      `Quick,
+      () => {
+        let id = Id.mk_implicit();
+        let tile =
+          exp_to_segment(parse_and_evaluate("1"))
+          |> List.find_map(
+               ~f=
+                 fun
+                 | Piece.Tile(t) =>
+                   Some(
+                     Piece.Tile({
+                       ...t,
+                       id,
+                     }),
+                   )
+                 | Projector(_)
+                 | Splice(_)
+                 | Grout(_)
+                 | Secondary(_) => None,
+             )
+          |> Option.value_exn;
+        let ids =
+          ExpToSegment.uniquify_repeated_tiles([tile, tile])
+          |> List.map(
+               ~f=
+                 fun
+                 | Piece.Tile(t) => t.id
+                 | Projector(_)
+                 | Splice(_)
+                 | Grout(_)
+                 | Secondary(_) => fail("expected only tiles"),
+             );
+        switch (ids) {
+        | [first, second] =>
+          check(bool, "original id", true, Id.equal(first, id));
+          check(bool, "fresh copy", false, Id.equal(second, id));
+          check(bool, "implicit copy", true, Id.is_implicit(second));
+        | []
+        | [_]
+        | [_, _, _, ..._] => fail("expected two tiles")
+        };
+      },
+    ),
     /* Minimal shape of the field crash: a lambda whose body contains a
      * free variable (`col` — exactly the transient state after deleting
      * `row` and typing `col` in task 30 before the rename is complete),
@@ -181,8 +228,8 @@ let eval_incr_with =
   let (info_map, elab) = statics_and_elab_with(~settings, exp);
   let eval_info =
     Language.EvalInfo.of_info_map(
-      ~probe_all=settings.probe_all,
       ~targets=Id.Map.empty,
+      ~probe_all=false,
       info_map,
     );
   let (result, state) =
@@ -276,7 +323,7 @@ let tests = {
  * keystrokes did not crash (Patrick, 01:53), but calculate reassembles
  * the SOURCE regardless of probes — so the corrupt segment cannot be the
  * source; it must be a probe-sample VALUE (rendered via
- * ProjectorInfo.utility.term_to_seg -> PrettySegment.prettify, which
+ * ProjectorInfo.utility.exp_to_seg -> PrettySegment.prettify, which
  * ends in Segment.reassemble — the "Exception during Calculate").
  * Samples are captured mid-eval (values NOT freshened) and incremental
  * adoption can replay prev-run fragments; an id-preserving edit that
@@ -360,8 +407,8 @@ let eval_incr_probes =
   let (info_map, elab) = statics_and_elab_with(~settings, exp);
   let eval_info =
     Language.EvalInfo.of_info_map(
-      ~probe_all=settings.probe_all,
       ~targets=Id.Map.empty,
+      ~probe_all=false,
       info_map,
     );
   let (result, state) =
@@ -425,15 +472,13 @@ let tests = {
 let pairs_of_siblings = ((l, r): Siblings.t) =>
   id_shard_pairs(l) @ id_shard_pairs(r);
 
-/* An ancestor is now one of three shapes. Only a tile ancestor owns
-   shards; a projector ancestor contributes the syntax flanking the
-   zipped splice, and a splice ancestor carries no segments of its own
-   (its projector context is the next generation up). */
 let pairs_of_ancestor = (a: Ancestor.t) =>
   switch (a) {
   | Tile(a) =>
-    List.map(fst(a.shards) @ snd(a.shards), ~f=i => (a.id, i))
-    @ List.concat_map(fst(a.children) @ snd(a.children), ~f=id_shard_pairs)
+    let own = List.map(~f=i => (a.id, i), fst(a.shards) @ snd(a.shards));
+    let kids =
+      List.concat_map(~f=id_shard_pairs, fst(a.children) @ snd(a.children));
+    own @ kids;
   | Projector(a) => id_shard_pairs(a.before) @ id_shard_pairs(a.after)
   | Splice(_) => []
   };
@@ -558,20 +603,17 @@ let check_zipper = (msg: string, z: Zipper.t) => {
   };
 };
 
-/* Parsed once for every case below: the typing parser is slow on task30,
-   and zippers are immutable. */
-let task30_zipper = lazy(Haz3lcore.Parser.to_zipper(~root=Exp, task30));
+/* Loaded as a slide is: typing task30 takes longer than the edits below. */
+let task30_zipper = () =>
+  PersistentZipper.of_slide_text(task30)
+  |> PersistentZipper.unpersist(~root=Exp);
 
 let action_fidelity_case = (msg: string, edit_actions: list(Action.t)) => {
   let settings = {
     ...Language.CoreSettings.on,
     probe_all: true,
   };
-  let z0 =
-    switch (Lazy.force(task30_zipper)) {
-    | Some(z) => z
-    | None => Alcotest.fail("task30 failed to parse")
-    };
+  let z0 = task30_zipper();
   let (bug_row, bug_col) = find_bug_token(task30);
   /* Selection over the `row` token, as every witness had. */
   let setup = [
@@ -607,7 +649,7 @@ let action_fidelity_case = (msg: string, edit_actions: list(Action.t)) => {
 
 /* ── Drawer-path variants (EXACT app display pipeline) ──────────────────
  * DrawerHeight.sample_rows (ProbeProj.re) is the code that actually runs
- * during Calculate: term_to_seg(~inline=false) on strip_ascriptions'd
+ * during Calculate: exp_to_seg(~inline=false) on strip_ascriptions'd
  * sample values, PrettySegment.prettify at the drawer width, then
  * Measured.of_segment. The cases above only exercised the INLINE form.
  * New ingredient: RECURSION. A recursive call stuck on a free variable
@@ -758,7 +800,7 @@ let grafted_dup_value = (): Language.Exp.t => {
   /* An if/then/else = a 3-shard tile, matching the field dump's
    * [0,1,2,0,1,2,...] signature. The SAME term object twice = shared ids. */
   let t = parse_exp("if 1 == 2 then 3 else 4");
-  Language.Exp.fresh(Tuple([t, t]));
+  Language.Exp.fresh(Tuple([Unlabeled(t), Unlabeled(t)]));
 };
 
 let dup_display_case = (msg: string) => {

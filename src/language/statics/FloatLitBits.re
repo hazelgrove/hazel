@@ -28,6 +28,7 @@ type acc = {
   envs: list(int),
   walked: int,
   seen: Id.Map.t(list((Environment.t(TermBase.exp_t), int))),
+  seen_typs: lazy_t(ObjectTable.t(TermBase.typ_t, int)),
 };
 
 type t = {
@@ -63,12 +64,11 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | EmptyHole
   | Deferral(_)
   | Undefined
-  | Label(_)
-  | ExplicitNonlabel
+  | LabelLit(_)
   | LivelitName(_)
   | Var(_)
   | BuiltinFun(_) => acc
-  /* DrvGrammar has no float payloads (its `NumLit` holds an int), so a
+  /* DrvGrammar has no float payloads (its `NumLit` holds an integer), so a
      quoted derivation holds no float literal. */
   | DrvQuote(_, _) => acc
   | MultiHole(l) => list(any, acc, l)
@@ -77,26 +77,22 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | Test(e)
   | Parens(e)
   | Splice(e)
-  | Quote(e)
-  | Unquote(e)
   | Projector(_, e)
   | UnOp(_, e) => exp(acc, e)
-  | ListLit(l)
-  | Tuple(l) => list(exp, acc, l)
+  | ListLit((l, t)) => typ(list(exp, acc, l), t)
+  | Tuple(l) => list(tuple_entry(exp), acc, l)
   | Constructor(_, t) => opt(opt(typ), acc, t)
   | Fun(p, e, t, _) => opt(typ, exp(pat(acc, p), e), t)
   | TypFun(tp, e, _) => exp(tpat(acc, tp), e)
-  | TupLabel(e1, e2)
-  | Dot(e1, e2)
+  | Dot(e, l) => label(exp(acc, e), l)
   | Seq(e1, e2)
   | HintedTest(e1, e2)
-  | Cons(e1, e2)
-  | ListConcat(e1, e2)
   | Ap(_, e1, e2)
   | BinOp(_, e1, e2)
   | TupleExtension(e1, e2) => exp(exp(acc, e1), e2)
+  | Cons(e1, e2, t)
+  | ListConcat(e1, e2, t) => typ(exp(exp(acc, e1), e2), t)
   | Let(p, e1, e2)
-  | Bind(p, e1, e2)
   | Theorem(p, e1, e2) => exp(exp(pat(acc, p), e1), e2)
   | Forall(p, e) => exp(pat(acc, p), e)
   | FixF(p, e, env) => opt(environment, exp(pat(acc, p), e), env)
@@ -104,7 +100,7 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | Use(t, e) => exp(typ(acc, t), e)
   | TypAp(e, t)
   | Asc(e, t) => typ(exp(acc, e), t)
-  | DeferredAp(e, l) => list(exp, exp(acc, e), l)
+  | DeferredAp(e, l) => list(tuple_entry(exp), exp(acc, e), l)
   | If(e1, e2, e3) => exp(exp(exp(acc, e1), e2), e3)
   | Filter(k, e) => exp(stepper_filter_kind(acc, k), e)
   | Closure(env, e) => exp(environment(acc, env), e)
@@ -113,6 +109,25 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | ModuleExp(mp, e1, e2) => exp(exp(mpat(acc, mp), e1), e2)
   }
 and rule = (acc, (p, e)) => exp(pat(acc, p), e)
+and tuple_entry
+    :
+        'e.
+        ((acc, 'e) => acc, acc, Grammar.tuple_entry(IdTagged.IdTag.t, 'e)) =>
+        acc
+       =
+    (f, acc, entry) =>
+  switch (entry) {
+  | Labeled(_, l, v) => f(label(acc, l), v)
+  | Unlabeled(v) => f(acc, v)
+  }
+and label = (acc, l: TermBase.label_t) =>
+  switch (l.term) {
+  | Invalid(_)
+  | EmptyHole
+  | Label(_)
+  | ExplicitNonlabel => acc
+  | MultiHole(l) => list(any, acc, l)
+  }
 and environment = (acc: acc, env: Environment.t(TermBase.exp_t)) =>
   switch (env) {
   | Empty => acc
@@ -142,28 +157,49 @@ and pat = (acc, p: TermBase.pat_t) =>
   | Invalid(_)
   | EmptyHole
   | Wild
-  | ExplicitNonlabel
   | Var(_)
-  | Label(_) => acc
+  | LabelLit(_) => acc
   | MultiHole(l) => list(any, acc, l)
-  | ListLit(l)
-  | Tuple(l) => list(pat, acc, l)
+  | ListLit(l) => list(pat, acc, l)
+  | Tuple(l) => list(tuple_entry(pat), acc, l)
   | Constructor(_, t) => opt(opt(typ), acc, t)
   | Cons(p1, p2)
-  | TupLabel(p1, p2)
   | Ap(p1, p2) => pat(pat(acc, p1), p2)
   | Parens(p)
   | Splice(p)
   | Projector(_, p) => pat(acc, p)
   | Asc(p, t) => typ(pat(acc, p), t)
   }
+/* Only an expression in a type holds a float. Most types have none, and can be
+   huge, with one object in many places; those that do can still share objects
+   as a DAG, so each walked type object is recorded once like an env node. */
 and typ = (acc, t: TermBase.typ_t) =>
+  if (!TermBase.holds_other_terms(t)) {
+    acc;
+  } else {
+    let seen_typs = Lazy.force(acc.seen_typs);
+    switch (ObjectTable.find(seen_typs, t)) {
+    | Some(k) => {
+        ...acc,
+        envs: [k, ...acc.envs],
+      }
+    | None =>
+      ObjectTable.set(seen_typs, t, acc.walked);
+      let acc = {
+        ...acc,
+        envs: [(-1), ...acc.envs],
+        walked: acc.walked + 1,
+      };
+      typ_with_terms(acc, t);
+    };
+  }
+and typ_with_terms = (acc, t: TermBase.typ_t) =>
   switch (t.term) {
   | Unknown(prov) => type_provenance(acc, prov)
   | Atom(_)
   | DrvQuoteTy(_)
   | Var(_)
-  | ExplicitNonlabel
+  | Deferral
   | TypeMember(_)
   | Label(_) => acc
   | List(t)
@@ -171,11 +207,13 @@ and typ = (acc, t: TermBase.typ_t) =>
   | Splice(t)
   | Projector(_, t) => typ(acc, t)
   | Arrow(t1, t2)
-  | TupLabel(t1, t2)
-  | ProdProjection(t1, t2)
+  | TypParamAp(t1, t2)
   | ProdExtension(t1, t2) => typ(typ(acc, t1), t2)
+  | ProdProjection(t, l) => label(typ(acc, t), l)
   | Sum(m) => list(variant, acc, m)
-  | Prod(l) => list(typ, acc, l)
+  | Prod(l) => list(tuple_entry(typ), acc, l)
+  | TypTuple(l) => list(typ, acc, l)
+  | TypAbs(tp, t)
   | Rec(tp, t)
   | Poly(tp, t) => typ(tpat(acc, tp), t)
   | ProofOf(e) => exp(acc, e)
@@ -192,13 +230,17 @@ and tpat = (acc, tp: TermBase.tpat_t) =>
   | EmptyHole
   | Var(_) => acc
   | MultiHole(l) => list(any, acc, l)
+  | Parens(tp) => tpat(acc, tp)
+  | Param(head, params) => list(tpat, tpat(acc, head), params)
+  | Tuple(l) => list(tpat, acc, l)
   }
 and mod_ = (acc, m: TermBase.mod_t) =>
   switch (m.term) {
   | Invalid(_)
   | EmptyHole => acc
   | MultiHole(l) => list(any, acc, l)
-  | ModLet(p, e) => exp(pat(acc, p), e)
+  | ModLet(p, e)
+  | ModRenamed(_, p, e) => exp(pat(acc, p), e)
   | ModType(tp, t) => typ(tpat(acc, tp), t)
   | ModExp(e) => exp(acc, e)
   | ModuleMod(mp, e) => exp(mpat(acc, mp), e)
@@ -211,7 +253,6 @@ and sig_ = (acc, s: TermBase.sig_t) =>
   | MultiHole(l) => list(any, acc, l)
   | SigLet(p) => pat(acc, p)
   | SigType(tp, t) => typ(tpat(acc, tp), t)
-  | SigTypeAbstract(tp) => tpat(acc, tp)
   | SigModule(mp) => mpat(acc, mp)
   }
 and mpat = (acc, mp: TermBase.mpat_t) =>
@@ -238,6 +279,7 @@ and any = (acc, a: TermBase.any_t) =>
   | Mod(m) => mod_(acc, m)
   | Sig(s) => sig_(acc, s)
   | MPat(mp) => mpat(acc, mp)
+  | Label(l) => label(acc, l)
   /* As for `DrvQuote` above: no float payloads in DrvGrammar. */
   | Drv(_)
   | Any () => acc
@@ -260,31 +302,25 @@ let ctx_entry = (acc, entry: Ctx.entry) =>
   | VarEntry({ typ: t, _ })
   | ConstructorEntry({ typ: t, _ }) => typ(acc, t)
   | TVarEntry({ kind: Singleton(t), _ }) => typ(acc, t)
-  | TVarEntry({ kind: Abstract, _ }) => acc
+  | TVarEntry({ kind: Abstract | Called(_), _ }) => acc
   | LivelitEntry({
       model_t,
-      model_default,
       expansion_t,
       action_t,
+      impl,
       name: _,
       id: _,
+      use_var: _,
       expand: _,
-      update: _,
-      view: _,
-      shape: _,
-      user_def,
-      tparam: _,
-      vparam: _,
-      runtime: _,
+      size: _,
     }) =>
-    opt(
-      exp,
-      typ(
-        typ(exp(typ(acc, model_t), model_default), expansion_t),
-        action_t,
-      ),
-      user_def,
-    )
+    let acc = typ(typ(typ(acc, model_t), expansion_t), action_t);
+    switch (impl) {
+    | LivelitCtx.Builtin({ model_default, update: _, view: _ }) =>
+      exp(acc, model_default)
+    | Defined(Some(def)) => exp(acc, def)
+    | Defined(None) => acc
+    };
   };
 
 let ctx = (acc, ctx: Ctx.t) => list(ctx_entry, acc, ctx.entries);
@@ -295,8 +331,10 @@ let of_key = (~ana: TermBase.typ_t, ~ctx as c: Ctx.t, e: TermBase.exp_t): t => {
     envs: [],
     walked: 0,
     seen: Id.Map.empty,
+    seen_typs: lazy(ObjectTable.create()),
   };
-  let { bits, envs, walked: _, seen: _ } = exp(ctx(typ(init, ana), c), e);
+  let { bits, envs, walked: _, seen: _, seen_typs: _ } =
+    exp(ctx(typ(init, ana), c), e);
   {
     bits,
     envs,

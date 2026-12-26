@@ -1,5 +1,8 @@
-exception Found(Exp.t);
 let find_exp_id: (Id.t, Exp.t) => option(Exp.t);
+/* The place of [e1], a subterm of [e2], among the subterms of [e2] equal to
+   it up to ascriptions. This is how a step names its term, so that it can be
+   found again once ids have changed: nth_exp(e1, exp_idx(e1, e2), e2) is the
+   subterm with [e1]'s id. Fails if [e2] has no such subterm. */
 let exp_idx: (Exp.t, Exp.t) => int;
 let nth_exp: (Exp.t, int, Exp.t) => option(Exp.t);
 let replace_exp_id: (Util.Id.t, Exp.t, Exp.t) => Exp.t;

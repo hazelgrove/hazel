@@ -167,14 +167,6 @@ module Persist = {
   type slide_meta = {
     current: int,
     names: list(string),
-    /* The default slide names this browser has already been offered.
-       It is what lets reconcile_names tell a slide the user has never
-       seen from one they deleted on purpose. Empty means "not recorded
-       yet" -- a meta written before reconciliation existed, or one an
-       import wrote; the defaults list is never itself empty, so the two
-       cases do not collide. */
-    [@sexp.default []] [@yojson.default []]
-    known_defaults: list(string),
   };
 
   let meta_key = (prefix: string): string => prefix ++ ":_meta";
@@ -258,20 +250,11 @@ module Persist = {
 
   let save_current = (prefix: string, model: Model.t): unit => {
     let names = Model.scratchpad_names(model);
-    /* Carry the offered-defaults record forward: the model does not hold
-       it, and dropping it here would let reconcile_names resurrect a
-       slide the user deleted after their first visit. */
-    let known_defaults =
-      switch (load_meta(prefix)) {
-      | Some(m) => m.known_defaults
-      | None => []
-      };
     save_meta(
       prefix,
       {
         current: model.current,
         names,
-        known_defaults,
       },
     );
     let sp = List.nth_exn(model.scratchpads, model.current);
@@ -401,119 +384,18 @@ module Persist = {
     };
   };
 
-  let index_of = (x: string, xs: list(string)): option(int) => {
-    let rec go = (i, xs) =>
-      switch (xs) {
-      | [] => None
-      | [y, ...ys] => String.equal(y, x) ? Some(i) : go(i + 1, ys)
-      };
-    go(0, xs);
-  };
-
-  /* A slide added to Slides.re used to be invisible to anyone who had
-     opened the mode before: the saved name list won outright, so it
-     stayed frozen at whatever it was on that browser's first visit.
-
-     Reconcile splices in the defaults this browser has not been offered
-     yet, each landing in its default-order position rather than at the
-     end -- so "Fumola / 0. Big picture" arrives before "1. Values", not
-     after "Derivations". Saved order, renames and user-added slides are
-     left where they are, [current] follows its slide by name, and a
-     default the user deleted stays deleted, since it is in
-     known_defaults. On a meta from before this existed, known_defaults
-     is empty and we seed it from the defaults still present, which costs
-     one resurrection of anything deleted before the upgrade. */
-  let reconcile_names =
-      (~default_names: list(string), meta: slide_meta): slide_meta => {
-    let known =
-      switch (meta.known_defaults) {
-      | [] =>
-        List.filter(default_names, ~f=n =>
-          List.mem(meta.names, n, ~equal=String.equal)
-        )
-      | known => known
-      };
-    let pending =
-      List.filter(default_names, ~f=n =>
-        !List.mem(known, n, ~equal=String.equal)
-      );
-    if (List.is_empty(pending)) {
-      {
-        ...meta,
-        known_defaults: default_names,
-      };
-    } else {
-      let present = n => List.mem(meta.names, n, ~equal=String.equal);
-      /* Anchor each new slide to the nearest default ahead of it that
-         this browser actually has, and emit it just after. That keeps it
-         beside the neighbour it is numbered against even if the saved
-         list has been reordered; nothing ahead of it means it goes
-         first. */
-      let anchor = (p: string): option(string) => {
-        let i = index_of(p, default_names) |> Option.value(~default=0);
-        let (_, found) =
-          List.fold_left(default_names, ~init=(0, None), ~f=((j, found), d) =>
-            (j + 1, j < i && present(d) ? Some(d) : found)
-          );
-        found;
-      };
-      let anchored = List.map(pending, ~f=p => (anchor(p), p));
-      let anchored_to = a =>
-        anchored
-        |> List.filter(~f=((x, _)) => Option.equal(String.equal, x, a))
-        |> List.map(~f=snd);
-      let names =
-        anchored_to(None)
-        @ List.concat_map(meta.names, ~f=n => [n, ...anchored_to(Some(n))]);
-      let current =
-        switch (
-          Option.bind(List.nth(meta.names, meta.current), ~f=n =>
-            index_of(n, names)
-          )
-        ) {
-        | Some(i) => i
-        | None => min(meta.current, max(List.length(names) - 1, 0))
-        };
-      {
-        current,
-        names,
-        known_defaults: default_names,
-      };
-    };
-  };
-
   let load_all =
       (
         prefix: string,
         ~settings,
         ~default_names: list(string),
         ~default_current: int,
-        ~reconcile: bool,
       )
       : Model.t => {
     let (current, names) =
       switch (load_meta(prefix)) {
-      | Some(meta) when reconcile =>
-        let reconciled = reconcile_names(~default_names, meta);
-        if (reconciled != meta) {
-          save_meta(prefix, reconciled);
-        };
-        (reconciled.current, reconciled.names);
       | Some(meta) => (meta.current, meta.names)
-      | None =>
-        /* Record the shipped list as offered now, so a slide deleted
-           later is not read back as one this browser never saw. */
-        if (reconcile) {
-          save_meta(
-            prefix,
-            {
-              current: default_current,
-              names: default_names,
-              known_defaults: default_names,
-            },
-          );
-        };
-        (default_current, default_names);
+      | None => (default_current, default_names)
       };
     Model.{
       current,
@@ -611,7 +493,6 @@ module Persist = {
         {
           current,
           names,
-          known_defaults: [],
         },
       );
       List.iter(
@@ -1127,14 +1008,18 @@ module Update = {
         model: Model.t,
       )
       : Model.t => {
-    let statics_mode =
-      CodeWithStatics.StaticsDebounce.consume(~is_edited, ~schedule_refresh=() =>
-        schedule_action(RefreshStatics)
-      );
-
     let scratchpad = List.nth_exn(model.scratchpads, model.current);
     switch (scratchpad.kind) {
     | Code({ editor, agent }) =>
+      /* Consumed per-kind: Drv slides delegate to
+         DerivationExerciseMode.Update.calculate, which consumes the shared
+         debounce itself; consuming it here too would swallow force_on_next
+         before RefreshStatics reaches the derivation. */
+      let statics_mode =
+        CodeWithStatics.StaticsDebounce.consume(
+          ~is_edited, ~schedule_refresh=() =>
+          schedule_action(RefreshStatics)
+        );
       let worker_request = ref([]);
       let queue_worker =
         Some(

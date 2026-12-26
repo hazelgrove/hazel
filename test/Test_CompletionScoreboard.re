@@ -56,8 +56,8 @@ let rec tokens = (seg: Segment.t): list(string) =>
         switch (p) {
         | Secondary(_)
         | Grout(_)
-        | Projector(_)
-        | Splice(_) => []
+        | Splice(_)
+        | Projector(_) => []
         | Tile(t) =>
           let rec interleave = (ls, chs) =>
             switch (ls, chs) {
@@ -74,7 +74,7 @@ let rec tokens = (seg: Segment.t): list(string) =>
 /* Delimiter-shard targets: every shard of every multi-token tile,
    with the caret point just after its last char */
 let targets = (z: Zipper.t): list((Token.t, Point.t)) => {
-  let measured = CachedSyntax.measured(CachedSyntax.init(z));
+  let measured = CachedSyntax.init(z).measured;
   let acc = ref([]);
   let rec walk = (sg: Segment.t) =>
     List.iter(
@@ -106,28 +106,12 @@ let targets = (z: Zipper.t): list((Token.t, Point.t)) => {
 /* Error-tolerant perform: a failed action makes the mutation
    inapplicable rather than failing the suite */
 let perform_soft = (z: Zipper.t, acts: list(Action.t)): option(Zipper.t) => {
-  let step = (z: Zipper.t, a: Action.t) => {
-    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-    let statics =
-      CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
-    switch (
-      Perform.go(
-        ~settings,
-        ~statics,
-        ~syntax=CachedSyntax.init(z),
-        a,
-        {
-          zipper: z,
-          col_target: None,
-        },
-        ~root=Sort.Exp,
-      )
-    ) {
+  let step = (z: Zipper.t, a: Action.t) =>
+    switch (Test_Editing.perform_one(~settings, a, z)) {
     | Ok(z) => Some(z)
     | Error(_) => None
     | exception _ => None
     };
-  };
   List.fold_left(
     ~f=(z, a) => Option.bind(z, ~f=z => step(z, a)),
     ~init=Some(z),
@@ -267,7 +251,7 @@ let run_class = (~prefix_only: bool, name: string, text: string): outcome => {
    result is delimiter-complete. */
 
 let closer_targets = (z: Zipper.t): list((Token.t, Point.t)) => {
-  let measured = CachedSyntax.measured(CachedSyntax.init(z));
+  let measured = CachedSyntax.init(z).measured;
   let acc = ref([]);
   let rec walk = (sg: Segment.t) =>
     List.iter(

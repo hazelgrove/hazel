@@ -26,7 +26,6 @@ let rec append_exp = (e1: Language.Exp.t, e2: Language.Exp.t): Language.Exp.t =>
   | DrvQuote(_)
   | ListLit(_)
   | TupleExtension(_)
-  | ExplicitNonlabel
   | Constructor(_)
   | Closure(_)
   | Fun(_)
@@ -34,8 +33,7 @@ let rec append_exp = (e1: Language.Exp.t, e2: Language.Exp.t): Language.Exp.t =>
   | FixF(_)
   | Forall(_)
   | Tuple(_)
-  | TupLabel(_)
-  | Label(_)
+  | LabelLit(_)
   | Dot(_)
   | Var(_)
   | Ap(_)
@@ -43,8 +41,6 @@ let rec append_exp = (e1: Language.Exp.t, e2: Language.Exp.t): Language.Exp.t =>
   | DeferredAp(_)
   | If(_)
   | Test(_)
-  | Quote(_)
-  | Unquote(_)
   | HintedTest(_)
   | Parens(_)
   | Projector(_)
@@ -69,9 +65,6 @@ let rec append_exp = (e1: Language.Exp.t, e2: Language.Exp.t): Language.Exp.t =>
   | Let(p, edef, ebody) =>
     let ebody' = append_exp(ebody, e2);
     mk(Let(p, edef, ebody'), e1);
-  | Bind(p, edef, ebody) =>
-    let ebody' = append_exp(ebody, e2);
-    mk(Bind(p, edef, ebody'), e1);
   | Theorem(p, thm, ebody) =>
     let ebody' = append_exp(ebody, e2);
     mk(Theorem(p, thm, ebody'), e1);

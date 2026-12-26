@@ -3,8 +3,28 @@
  * queries over statics/syntax; ProbePerform applies them. */
 open Language;
 
+/* A labeled entry of a tuple is no term, so it is never evaluated: at its `=`
+ * or its label, a probe is on its value. Any other id is itself. */
+let rec entry_to_value = (id: Id.t, info_map: Statics.Map.t): Id.t => {
+  let value =
+    switch (Statics.Map.lookup(id, info_map)) {
+    | Some(InfoLabel(_)) =>
+      Statics.Map.parent_term_of(info_map, id)
+      |> Option.bind(~f=Any.value_at_label(id))
+    | info =>
+      info
+      |> Option.bind(~f=Info.any_of)
+      |> Option.bind(~f=Any.value_at_eq(id))
+    };
+  switch (value) {
+  | Some(value) => entry_to_value(Any.rep_id(value), info_map)
+  | None => id
+  };
+};
+
 let rec target_subterm_ids =
-        (~drill_let=true, id: Id.t, info_map: Statics.Map.t) =>
+        (~drill_let=true, id: Id.t, info_map: Statics.Map.t) => {
+  let id = entry_to_value(id, info_map);
   switch (Statics.Map.lookup(id, info_map)) {
   | Some(InfoExp({ user_term: { term: Fun(pat, body, _, _), _ }, _ })) => [
       IdTagged.rep_id(body),
@@ -28,7 +48,7 @@ let rec target_subterm_ids =
       let def_targets =
         target_subterm_ids(~drill_let=false, IdTagged.rep_id(def), info_map);
       /* Function-sugar keeps params in the binder, so anchor the args pattern too. */
-      switch (Pat.function_sugar(pat)) {
+      switch (SugaredLet.detect(pat)) {
       | Some((_f_name, args, _ret_ty)) =>
         def_targets @ List.map(args, ~f=Pat.rep_id)
       | None => def_targets
@@ -48,7 +68,7 @@ let rec target_subterm_ids =
             IdTagged.rep_id(def),
             info_map,
           );
-        switch (Pat.function_sugar(pat)) {
+        switch (SugaredLet.detect(pat)) {
         | Some((_f_name, args, _ret_ty)) =>
           def_targets @ List.map(~f=Pat.rep_id, args)
         | None => def_targets
@@ -59,10 +79,12 @@ let rec target_subterm_ids =
       | ModType(_)
       | ModExp(_)
       | ModuleMod(_)
+      | ModRenamed(_)
       | ModVal(_) => target_subterm_ids(IdTagged.rep_id(def), info_map)
       }
     | Some(
         Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+        Label(_) |
         Any(_),
       )
     | None => []
@@ -99,6 +121,7 @@ let rec target_subterm_ids =
   | Some(InfoPat({ user_term, _ })) => [Pat.rep_id(user_term)]
   | _ => [id]
   };
+};
 
 type probe_status =
   | Manual(list(Id.t))
@@ -172,17 +195,12 @@ let ids_from_term =
       expansion_inputs^, ~f=((term_data, terms, measured, prev_info_map)) =>
       phys_equal(term_data, syntax.term_data)
       && phys_equal(terms, syntax.terms)
-      && phys_equal(measured, CachedSyntax.measured(syntax))
+      && phys_equal(measured, syntax.measured)
       && phys_equal(prev_info_map, info_map)
     );
   if (!inputs_stable) {
     expansion_inputs :=
-      Some((
-        syntax.term_data,
-        syntax.terms,
-        CachedSyntax.measured(syntax),
-        info_map,
-      ));
+      Some((syntax.term_data, syntax.terms, syntax.measured, info_map));
     expansion_results := [];
   };
   switch (List.Assoc.find(expansion_results^, id, ~equal=Id.equal)) {
@@ -193,7 +211,7 @@ let ids_from_term =
         id,
         syntax.term_data,
         syntax.terms,
-        CachedSyntax.measured(syntax),
+        syntax.measured,
         info_map,
       )
       |> Option.to_list
@@ -210,11 +228,7 @@ let sort_ids_lexically =
     List.filter_map(
       ~f=
         id =>
-          TermData.extreme_measures(
-            id,
-            syntax.term_data,
-            CachedSyntax.measured(syntax),
-          )
+          TermData.extreme_measures(id, syntax.term_data, syntax.measured)
           |> Option.map(~f=((start_pt: Measured.Point.t, _)) =>
                (id, start_pt.row, start_pt.col)
              ),

@@ -1,21 +1,97 @@
-# Lambda Calculus via evaluation by substitution #
+# ALGEBRAIC DATATYPES (ADTs) #
+
+# ADTs are (recursive) sum types. Section E covers parameterized types #
+# like Option(a) and Result(err, ok); for poly/typfun see Polymorphism. #
+
+
+# A. SUM TYPES AND CONSTRUCTORS #
+
+# The type Response can be constructed using one of three constructors #
+type Response =
+  + Approved
+  + Declined(String)
+  + Pending in
+
+# The constructors are introduced alongside type definitions as values #
+let r1 = Approved in # r1 : Response #
+
+# If the constructor has an argument, it has a function type #
+let r2 = Declined("no permission") in
+
+# The expected type can be used to disambiguate shadowed constructors #
+type Response' =
+  + Approved
+  + Declined in
+let r3 = Declined("does not work") in
+let r3 : Response = Declined("works") in
+
+
+# B. PATTERN MATCHING #
+
+# Pattern matching with case follows the same basic logic #
+# Patterns are considered in top-down order #
+let not_finally_declined(r : Response) =
+  case r
+  | Approved => true
+  | Declined(reason) =>
+    if reason == "resubmit" then true
+    else false
+  | Pending => true
+  end in
+
+# The coverage checker warns about exhaustiveness and redundancy issues #
+# (holes in patterns are handled as described in Yuan et al, OOPSLA 2023) #
+let declined(r: Response) =
+  case r
+  | Approved => false
+  | Declined(_) => true
+  | Approved => false
+  end in
+
+
+# C. STRUCTURAL EQUIVALENCE #
+
+# Type equivalence is structural in Hazel #
+# constructor order does not matter #
+type Response2 =
+  + Approved
+  + Pending
+  + Declined(String) in
+let x : Response = Pending in
+let y : Response2 = x in # no error, Response == Response2 #
+
+
+# D. RECURSIVE SUM TYPES #
+
+# As an example, let's define the lambda calculus #
 
 # An Expression is a variable, function, or application #
+# Notice that the function and application cases are recursive. #
 type Exp =
   + Var(String)
   + Lam(String, Exp)
   + Ap(Exp, Exp) in
 
-# Substitute Exp v for variable name in Exp e #
-let subst: (Exp, String, Exp) -> Exp =
-  fun (v, name, e) ->
-    case e
-    | Var(x) =>
-      if x == name then v else e
-    | Lam(x, body) =>
-      Lam(x, subst(v, name, body))
-    | Ap(f, arg) =>
-      Ap(subst(v, name, f), subst(v, name, arg)) end in
+# Recursive types can be written explicitly if you want #
+type Exp2 = rec Exp ->
+  + Var(String)
+  + Lam(String, Exp)
+  + Ap(Exp, Exp) in
+
+let e1 : Exp = Var("abc") in
+let e2 : Exp2 = e1 in # no error, Exp == Exp2 #
+
+# Substitute Exp v for variable x in Exp e #
+let subst(v: Exp, x: String, e: Exp): Exp =
+  case e
+  | Var(y) =>
+    if x == y then v else e
+  | Lam(y, body) =>
+    if x == y then e
+    else Lam(y, subst(v, x, body))
+  | Ap(f, arg) =>
+    Ap(subst(v, x, f), subst(v, x, arg))
+  end in
 
 # Evaluation can result in either an Exp or an Error #
 type Result =
@@ -37,33 +113,155 @@ let diverge: () -> Void =
 in
 
 # Evaluation by substitution #
-let go: Exp -> Result =
-  fun e ->
-    case e
-    | Var(_n) => Error("Free Variable")
-    | Lam(x, body) => Ok(Lam(x, body))
-    | Ap(e1,e2) =>
-      case go(e1)
-      | Ok(Lam(x, body))=>
-        case go(e2)
-        | Error(err) => Error(err)
-        | Ok(arg) => go(subst(arg, x, body)) end
-      | _ => Error("Not a Function") end end in
+let evaluate(e : Exp): Result =
+  case e
+  | Var(x) => Error("Free Variable: " ++ x)
+  | Lam(x, body) => Ok(Lam(x, body))
+  | Ap(e1, e2) =>
+    case evaluate(e1)
+    | Ok(Lam(x, body)) =>
+      case evaluate(e2)
+      | Error(err) => Error(err)
+      | Ok(arg) => evaluate(subst(arg, x, body))
+      end
+    | _ => Error("Not a Function")
+    end
+  end in
 
-test
-  go(Var("yo"))
-  == Error("Free Variable") end;
+let res1 = evaluate(Var("yo")) in
+let res2 = evaluate(Ap(Var("no"), Lam("bro", Var("bro")))) in
+let res3 = evaluate(Lam("yo", Var("yo"))) in
+let res4 = evaluate(Ap(Lam("yo", Var("yo")), Lam("bro", Var("bro")))) in
 
-test
-  go(Ap(Var("no"), Lam("bro", Var("bro"))))
-  == Error("Not a Function") end;
+test res1 == Error("Free Variable: yo") end;
+test res2 == Error("Not a Function") end;
+test res3 == Ok(Lam("yo", Var("yo"))) end;
+test res4 == Ok(Lam("bro", Var("bro"))) end;
 
-test
-  go(Lam("yo", Var("yo")))
-  == Ok(Lam("yo", Var("yo"))) end;
 
-test
-  go(Ap(Lam("yo", Var("yo")), Lam("bro", Var("bro"))))
-  == Ok(Lam("bro", Var("bro"))) end;
+# E. PARAMETERIZED TYPES #
+
+# A parameterized type is a type function: applying it to type #
+# arguments gives a type. Parameters are lowercase by convention. #
+
+# 1. Any type alias can take parameters #
+type Pair(a) = (a, a) in
+type Fn(a, b) = a -> b in
+let p : Pair(Int) = (1, 2) in
+let pos : Fn(Int, Bool) = fun n -> n > 0 in
+
+# 2. A parameterized ADT's constructors work at any type arguments; #
+# the expected type picks them, and payloads are checked against them #
+type Result(err, ok) =
+  + Error(err)
+  + Ok(ok) in
+let ok : Result(String, Int) = Ok(1) in
+let no : Result(Bool, Int) = Error(false) in
+
+# 3. Equivalence is structural: an applied type equals its expansion #
+let ok' : + Ok(Int) + Error(String) = ok in
+
+# 4. Matching works as for any sum type, with coverage checking #
+let get(r : Result(String, Int)) : Int =
+  case r
+  | Ok(n) => n
+  | Error(_) => 0
+  end in
+test get(ok) == 1 end;
+
+# 5. Option(a) and Either(a, b) are built in #
+let o : Option(Int) = Some(3) in
+let e : Either(Int, String) = R("right") in
+test o == Some(3) end;
+
+# 6. type Name(a, b) = body is sugar for type Name = abs a, b -> body #
+type Result2 = abs err, ok ->
+  + Error(err)
+  + Ok(ok) in
+let ok2 : Result2(String, Int) = ok in # same type #
+
+# 7. Nested abs is curried: apply one argument at a time #
+# Arity must match: Curried(String, Int) and Result(String)(Int) are errors #
+type Curried = abs err -> abs ok ->
+  + Error(err)
+  + Ok(ok) in
+let ok3 : Curried(String)(Int) = ok in
+type StringCurried = Curried(String) in
+let ok4 : StringCurried(Int) = ok in
+
+# 8. abs can also be applied inline #
+let p2 : (abs a -> (a, a))(Int) = p in
+
+# 9. Partial application: _ marks an argument to supply later. #
+# Result(String, _) is the type function abs ok -> Result(String, ok) #
+type StringResult = Result(String, _) in
+let ok5 : StringResult(Int) = ok in
+type IntResult = Result(_, Int) in
+let ok6 : IntResult(String) = ok in
+
+# 10. Several slots can be deferred; later arguments fill them in order #
+type Triple(a, b, c) = (a, b, c) in
+type IntTriple = Triple(Int, _, _) in
+type IntBoolTriple = IntTriple(Bool, _) in
+let t : IntBoolTriple(String) = (1, true, "s") in
+let ok7 : Result(String, _)(Int) = ok in # applied inline #
+
+# 11. Kinds: only kind Type has values. Result : (Type, Type) -> Type #
+# and Result(String, _) : Type -> Type are type functions, not types. #
+# Error: an unapplied type function is not a type #
+let bad : Result = Ok(1) in
+
+# 12. Limitation: parameters have kind Type, so a type function cannot #
+# be passed as a type argument (no higher-kinded types) #
+# Error: f is a type, not a type function #
+type Apply(f, a) = f(a) in
+
+# 13. Recursive parameterized types, implicitly or with rec #
+type Tree(a) =
+  + Leaf
+  + Node(Tree(a), a, Tree(a)) in
+let tr : Tree(Int) = Node(Leaf, 1, Node(Leaf, 2, Leaf)) in
+type Tree2 = abs a -> rec T ->
+  + Leaf
+  + Node(T, a, T) in
+let tr2 : Tree2(Int) = tr in # no error, Tree(Int) == Tree2(Int) #
+
+# The recursive type function itself can be written with rec, too. #
+# R is then a type function, like T, so its recursive use is R(a) #
+type T(a) =
+  + Leaf
+  + Branch(T(a)) in
+type T' = rec R -> abs a ->
+  + Leaf
+  + Branch(R(a)) in
+let b : T(Int) = Branch(Branch(Leaf)) in
+let b' : T'(Int) = b in # no error, T(Int) == T'(Int) #
+
+# 14. Recursion can be non-uniform: the recursive use changes the argument #
+type NUList(a) =
+  + Nil
+  + Cons(a, NUList((Int, a))) in
+let nu : NUList(String) =
+  Cons("a", Cons((1, "b"), Cons((1, (2, "c")), Nil))) in
+
+# 15. Modules can export parameterized types #
+module M = {
+  type Box(a) = (a, a);
+  type Res(err, ok) = + Fail(err) + Done(ok)
+} in
+let bx : M.Box(Int) = (1, 2) in
+type IntRes = M.Res(_, Int) in
+let d : IntRes(String) = Done(3) in
+
+# 16. abs vs poly: abs a -> T is a type function, applied in types: F(Int). #
+# poly a -> T is the type of polymorphic values (typfun), instantiated #
+# in expressions: e@<Int> (see Polymorphism): #
+let swap : poly a -> Pair(a) -> Pair(a) =
+  typfun a -> fun (x, y) -> (y, x) in
+test swap@<Int>(p) == (2, 1) end;
+
+# 17. Constructors are polymorphic values: Some : poly a -> a -> Option(a). #
+# The expected type usually instantiates them, but @<...> works too #
+test Some@<Int>(1) == Some(1) end;
 
 ¿
