@@ -235,9 +235,9 @@ let init = (value: Exp.t): result(Exp.t, string) =>
 let viewed: Stdlib.Hashtbl.t(Id.t, (Exp.t, Exp.t, result(Exp.t, string))) =
   Stdlib.Hashtbl.create(8);
 
-let view =
-    (~use: Id.t, value: Exp.t, model: Exp.t): result(Exp.t, string) => {
-  let same = ((v, m, _)) => phys_equal(v, value) && Exp.fast_equal(m, model);
+let view = (~use: Id.t, value: Exp.t, model: Exp.t): result(Exp.t, string) => {
+  let same = ((v, m, _)) =>
+    phys_equal(v, value) && Exp.fast_equal(m, model);
   switch (Stdlib.Hashtbl.find_opt(viewed, use)) {
   | Some((_, _, html) as last) when same(last) => html
   | Some(_)
