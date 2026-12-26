@@ -455,18 +455,20 @@ let candidate_allowed_by_let_hole =
  * statics have been computed), short-circuit to true so the candidate
  * set isn't wiped. The downstream calculate pass will re-run this
  * filter once statics are available. */
+/* An empty set of cursor details says nothing about row candidates.
+   Only the local check can tell if the whole map was empty. */
+let can_probe = (id, info_map) =>
+  PageStatics.resolve(
+    info_map,
+    ~local=
+      () =>
+        PageStatics.is_empty(info_map)
+        || Language.Info.is_typable_term(PageStatics.lookup(id, info_map)),
+    ~remote=r => !Id.Map.mem(r.unprobeable, id),
+  );
 let candidate_allowed_by_term_sort =
     (candidate_id: Id.t, env: selection_env): bool =>
-  PageStatics.is_empty(env.info_map)
-  || PageStatics.resolve(
-       env.info_map,
-       ~local=
-         () =>
-           Language.Info.is_typable_term(
-             PageStatics.lookup(candidate_id, env.info_map),
-           ),
-       ~remote=r => !Id.Map.mem(r.unprobeable, candidate_id),
-     );
+  can_probe(candidate_id, env.info_map);
 
 /* Never probe InfixDelimiterPrefix tiles (partial keywords like `th`
  * for `then`). These are transient typing artifacts. */

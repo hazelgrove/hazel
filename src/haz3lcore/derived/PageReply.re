@@ -191,7 +191,15 @@ let answer = (q, cache: CachedStatics.t) => {
         @ [ProbeTargets.entry_to_value(id, source)];
       },
     );
+  /* A separator can indicate a term under another of its ids. The
+     inspector can ask about the representative of the detail it got,
+     as on the space between two items of an unfinished module. */
   let ids = focus @ related;
+  let ids =
+    ids
+    @ List.filter_map(ids, ~f=id =>
+        Option.map(Q.lookup(id, source), ~f=Info.id_of)
+      );
   let bindings = collect(ids, Q.binding_site_of(source));
   let definitions_of =
     collect(values(bindings), binding_id =>
@@ -232,7 +240,7 @@ let answer = (q, cache: CachedStatics.t) => {
         data,
         ~init=(Id.Map.empty, Id.Map.empty),
         ~f=(~key as id, ~data as _, (functions, excluded)) =>
-        if (!Info.is_typable_term(Q.lookup(id, source))) {
+        if (!MultiProbe.can_probe(id, source)) {
           (functions, Id.Map.set(excluded, ~key=id, ~data=()));
         } else if (MultiProbe.has_function_type(id, source)) {
           (Id.Map.set(functions, ~key=id, ~data=()), excluded);

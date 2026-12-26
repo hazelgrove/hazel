@@ -464,6 +464,41 @@ let delivered = (~root, ~base, z) => {
         },
       );
     require("worker display", Poly.equal(shown(now), shown(arrived)));
+    let local = Q.of_cache(now.statics);
+    let remote = Q.of_cache(arrived.statics);
+    let cursor = Code.Model.get_cursor_info(now);
+    List.iter(
+      List.filter_opt([cursor.info, cursor.inspected, cursor.entry_value]),
+      ~f=info => {
+        let id = Info.id_of(info);
+        require(
+          "type shown at the cursor",
+          Option.equal(Typ.equal, Q.ty_of(id, local), Q.ty_of(id, remote)),
+        );
+      },
+    );
+    List.iter(
+      Option.value_map(Indicated.site(z), ~default=[], ~f=id =>
+        Q.items(Q.sites(local, id))
+      ),
+      ~f=id =>
+      require(
+        "highlight sort",
+        Option.equal(Sort.equal, Q.sort(local, id), Q.sort(remote, id)),
+      )
+    );
+    Id.Map.iter(now.editor.syntax.projectors, ~f=p =>
+      Option.iter(ProjectorInfo.projection_id(p), ~f=id =>
+        require(
+          "projected expression",
+          Option.equal(
+            Exp.fast_equal,
+            Q.optional(Q.projection(local, id)),
+            Q.optional(Q.projection(remote, id)),
+          ),
+        )
+      )
+    );
   | _ => QCheck.Test.fail_report("lost reply")
   };
 };
