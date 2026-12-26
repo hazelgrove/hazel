@@ -241,6 +241,16 @@ let rec find_with_handler = (event_name: string, node: H.t): option(H.t) =>
     }
   };
 
+/* The pull request's examples. */
+let design = {|let id : a -> a = fun x -> x in
+let swap = fun (p : (a, b)) -> case p | (x, y) => (y, x) end in
+let k(x : a)(y : b) : a = x in
+let g : poly a -> a -> a = fun x -> x in
+(id@<Int>(1), swap@<Int, Bool>((1, true)), k@<Int, Bool>(1)(true), g@<String>("s"))|};
+let map = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) ->
+case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in
+map@<Int, String>(string_of_int, [1, 2, 3])|};
+
 let tests = (
   "ImplicitQuantification.Display",
   [
@@ -1275,28 +1285,16 @@ let g : b -> a -> ? = f in g|},
       },
     ),
     test_case(
-      "the pull request's examples, with the setting off and on",
+      "the pull request's examples in the stepper",
       `Quick,
       () => {
-        let design = {|let id : a -> a = fun x -> x in
-let swap = fun (p : (a, b)) -> case p | (x, y) => (y, x) end in
-let k(x : a)(y : b) : a = x in
-let g : poly a -> a -> a = fun x -> x in
-(id@<Int>(1), swap@<Int, Bool>((1, true)), k@<Int, Bool>(1)(true), g@<String>("s"))|};
-        let map = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) ->
-case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in
-map@<Int, String>(string_of_int, [1, 2, 3])|};
         let design_off =
           render_stepper(~show_implicit_quantifiers=false, design);
-        let map_off = render_stepper(~show_implicit_quantifiers=false, map);
         check(
           list(string),
           "stepper, off",
           [],
-          List.concat_map(
-            [design_off, map_off],
-            ~f=implicit_quantifier_texts,
-          ),
+          implicit_quantifier_texts(design_off),
         );
         check(
           bool,
@@ -1315,6 +1313,20 @@ map@<Int, String>(string_of_int, [1, 2, 3])|};
           ],
           implicit_quantifier_texts(
             render_stepper(~show_implicit_quantifiers=true, design),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "the pull request's examples as results and in the inspector",
+      `Slow,
+      () => {
+        check(
+          list(string),
+          "stepper on map, off",
+          [],
+          implicit_quantifier_texts(
+            render_stepper(~show_implicit_quantifiers=false, map),
           ),
         );
         /* A bare `map` and the one in the recursive `map@<a, b>` */
