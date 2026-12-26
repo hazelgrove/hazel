@@ -219,7 +219,7 @@ let renamed = (before: CachedStatics.t, after: CachedStatics.t) => {
    identity in both directions, including under an unrelated rename. */
 let replacement = seed => {
   let (program, needle, repl, keeps_second) =
-    switch (seed mod 4) {
+    switch (seed mod 8) {
     | 0 => (
         "let a = 1 in let f = fun n -> n + a in f(2)",
         "1",
@@ -238,10 +238,34 @@ let replacement = seed => {
         "Float",
         false,
       )
-    | _ => (
+    | 3 => (
         "module M = { module N = { let x = 1; let y = x }; let p = N.y } in let b = M.p in b + 1",
         "1",
         "true",
+        false,
+      )
+    | 4 => (
+        "type S = { let x : Int; let y : Int } in module O = { module M : S = { let x = 1; let y = 2 } } in O.M.x",
+        "Int",
+        "Bool",
+        false,
+      )
+    | 5 => (
+        "type S = Aa + Bb in let h : S = Aa in case h | Aa => 1 | Bb => 2 end",
+        "Bb",
+        "Cc",
+        false,
+      )
+    | 6 => (
+        "use Float in let x = 1.0 + 2.0 in let y = x in y",
+        "Float",
+        "Int",
+        false,
+      )
+    | _ => (
+        "module M = { type T = Int; let x = 1 } in type U = M.T in let y : U = M.x in y",
+        "Int",
+        "Bool",
         false,
       )
     };
@@ -274,9 +298,7 @@ let law =
     "after edits, undo and redo every info agrees with a whole walk",
     QCheck.(pair(bool, int_bound(0xffffff))),
     ((members, seed)) => {
-      if (seed mod 8 < 4) {
-        replacement(seed);
-      };
+      replacement(seed);
       let root: Sort.t = members ? Mod : Exp;
       let rand = Stdlib.Random.State.make([|seed|]);
       let (tokens, gone) = Test_CompletionLaw.Broken.source(~root, seed);
