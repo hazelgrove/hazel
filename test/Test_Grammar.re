@@ -179,7 +179,9 @@ let check_generator_coverage =
       || List.exists(n, ~f=c => !Hash_set.mem(atoms, c))
     );
   let rec draw = left =>
-    if (left > 0 && (!until_reached || missing())) {
+    /* Scan the constructor lists once per batch. Every draw is still
+       visited, including the rest of the batch after the last new form. */
+    if (left > 0 && (!until_reached || left mod 64 != 0 || missing())) {
       QCheck.Gen.generate1(~rand, gen) |> sexp_of |> walk;
       draw(left - 1);
     } else {

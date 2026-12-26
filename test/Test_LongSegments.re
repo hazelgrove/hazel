@@ -72,24 +72,7 @@ let remold_tests =
 
 let concave = Nib.Shape.(concave(), concave());
 
-let tests = (
-  "Long segments",
-  remold_tests
-  @ [
-    safe(
-      "remold a pattern and a type inside an expression",
-      on_each(
-        [
-          lazy([tile(["a"]), tile([":"]), ...repeat(() => [tile(["B"])])]),
-          lazy([opening(["fun", "->"]), ...Lazy.force(words)]),
-        ],
-        Segment.remold(_, Sort.Exp),
-      ),
-    ),
-    safe(
-      "remold labels, and a child with none",
-      on_each(
-        [
+let label_segments = [
           lazy(repeat(() => [tile(["."]), tile(["a"])])),
           lazy(
             repeat(() =>
@@ -104,14 +87,30 @@ let tests = (
             ),
           ]),
           lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
+];
+
+let tests = (
+  "Long segments",
+  remold_tests
+  @ [
+    safe(
+      "remold a pattern and a type inside an expression",
+      on_each(
+        [
+          lazy([tile(["a"]), tile([":"]), ...repeat(() => [tile(["B"])])]),
+          lazy([opening(["fun", "->"]), ...Lazy.force(words)]),
         ],
-        seg => {
-          ignore(Segment.remold(seg, Sort.Typ));
-          ignore(Segment.remold(seg, Sort.Pat));
-          Segment.remold(seg, Sort.Exp);
-        },
+        Segment.remold(_, Sort.Exp),
       ),
     ),
+  ]
+  @ List.map([Sort.Typ, Pat, Exp], ~f=sort =>
+      safe(
+        "remold labels, and a child with none, as " ++ Sort.show(sort),
+        on_each(label_segments, Segment.remold(_, sort)),
+      )
+    )
+  @ [
     safe("regrout", on_each([words, lines], Segment.regrout(concave))),
     safe(
       "reassemble and rescan",
