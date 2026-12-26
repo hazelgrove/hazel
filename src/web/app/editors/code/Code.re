@@ -173,6 +173,7 @@ let view_tokens =
          strict sort equality with the statics-refined sort would spuriously
          flag judgments/contexts/propositions as inconsistent. */
       | (Drv(_), _) => true
+      /* Any other sort, a new one too, agrees with itself alone. */
       | _ => sort == actual
       }
     };
