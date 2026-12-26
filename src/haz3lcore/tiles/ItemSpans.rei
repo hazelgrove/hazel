@@ -42,9 +42,12 @@ type span = {
   /* the item without edge whitespace or its `;` */
   core: (int, int),
   /* its lines [lo, hi), None when it shares one: from its first line's
-     start, with that line's indentation and the comment lines directly above
+     start, with that line's indentation and the comment and blank lines above
      it, through the last linebreak after its end and what shares that line */
   lines: option((int, int)),
+  /* From the first attached comment or blank line to just past the
+     last inline comment, excluding the boundary space and indent. */
+  attached: (int,int),
   /* the indentation of the line its core starts on */
   base_col: int,
   /* a module literal's brace tile, whose child is the member level */

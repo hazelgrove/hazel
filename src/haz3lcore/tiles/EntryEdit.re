@@ -8,6 +8,7 @@ type op =
   | Move(place)
   | Duplicate
   | Delete;
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type refusal =
   | Missing
   | NotSiblings
@@ -15,6 +16,7 @@ type refusal =
   | InsideSelection
   | NoMemberForm
   | NotModule
+  | AlreadyThere
   | Incomplete;
 type change = {
   program: Segment.t,
@@ -26,6 +28,7 @@ module S = ItemSpans;
 
 let describe =
   fun
+  | AlreadyThere => "Already in this position"
   | Missing => "That row no longer exists"
   | NotSiblings => "Choose rows in one block"
   | Result => "The result stays last"
@@ -150,22 +153,7 @@ let block = (lv: S.level, finish) => {
            may be dropped or stay behind when the item moves. */
         let end_ = Option.is_some(sp.sep) ? b : trim(b);
         let stop = Option.value_map(sp.sep, ~default=end_, ~f=i => i + 1);
-        /* ItemSpans may count this comment in the following slice. */
-        let through =
-          skip(
-            p => Piece.is_secondary(p) && !Piece.is_linebreak(p),
-            stop,
-            n,
-          );
-        let rec comment_end = i =>
-          i > stop && Piece.is_space(arr[i - 1]) ? comment_end(i - 1) : i;
-        let last = comment_end(through);
-        let boundary = skip(Piece.is_space, start^, h);
-        let next =
-          boundary < h
-          && Piece.is_linebreak(arr[boundary])
-          && (k > 0 || start^ > 0 || Sort.equal(lv.sort, Mod))
-            ? skip(Piece.is_space, boundary + 1, h) : boundary;
+        let (next,last) = sp.attached;
         let id =
           switch (sp.kind) {
           | Def
@@ -255,6 +243,7 @@ let render = (~permutation=false, b, items) => {
         /* The first newline is a boundary. If the item starts with
            another newline, its indentation comes after that one. */
         let gap =
+          if (permutation && phys_equal(slots[k],i)) {gap;} else
           switch (gap, List.hd(i.above)) {
           | ([lb, ...indent], above) when Piece.is_linebreak(lb) =>
             let blank = Option.exists(above, ~f=Piece.is_linebreak);
@@ -450,14 +439,19 @@ let into = (b, k, i: item, taken) => {
 let keep_written = (~source, ~completed, ~touched, result) => {
   if (phys_equal(source,completed)) {result;} else {
     let key = ps => Piece.id(List.hd_exn(ps));
-    let cuts = ps => Id.Set.of_list(List.map(Segment.top_items(ps), ~f=key));
-    let (written_starts,read_starts) = (cuts(source),cuts(completed));
-    let groups = ps => List.group(ps,~break=(_,p)=>Id.Set.mem(written_starts,Piece.id(p)) && Id.Set.mem(read_starts,Piece.id(p)));
-    let index = ps => Id.Map.of_list(List.map(groups(ps),~f=xs=>(key(xs),xs)));
-    let written = index(source);
-    let was = index(completed);
-    List.concat_map(groups(result),~f=ps=>switch(Id.Map.find(written,key(ps)), Id.Map.find(was,key(ps))) {
-    | (Some(raw),Some(old)) when Segment.ptr_eq(old,ps) && !List.exists(Segment.IDs.all(raw), ~f=Id.Set.mem(touched)) => raw
+    /* A new delimiter can coalesce several written slices, or split
+       one. Align at ends present in both versions, allowing a new
+       leading space or hole in the following slice. */
+    let cuts = ps =>
+      Segment.top_items(ps) |> List.drop_last |> Option.value(~default=[])
+      |> List.map(~f=xs=>Piece.id(List.last_exn(xs))) |> Id.Set.of_list;
+    let (written,read) = (cuts(source),cuts(completed));
+    let parts = ps => List.group(ps,~break=(p,_)=>Id.Set.mem(written,Piece.id(p)) && Id.Set.mem(read,Piece.id(p)));
+    let (raw,old) = (parts(source),parts(completed));
+    if (List.length(raw)!=List.length(old)) {refuse(Incomplete);};
+    let originals = List.map2_exn(raw,old,~f=(raw,old)=>(key(old),(raw,old))) |> Id.Map.of_list;
+    List.group(result,~break=(_,p)=>Id.Map.mem(originals,Piece.id(p))) |> List.concat_map(~f=ps=>switch(Id.Map.find(originals,key(ps))) {
+    | Some((raw,old)) when Segment.ptr_eq(old,ps) && !List.exists(Segment.IDs.all(raw), ~f=Id.Set.mem(touched)) => raw
     | _ => ps /* moved boundary or edited content */
     });
   };
@@ -469,7 +463,7 @@ let apply = (~root, program, ids, op) =>
     /* The same per-item completion as MakeTerm.semantic_segment and Outline. */
     let completed = CanonicalCompletion.for_editor(~root, source).completed_seg;
     let program = if (Segment.ptr_eq(source,completed)) {source;} else {
-      fst(Segment.restore_identity_dirty(source,SpaceNormalize.go(completed)));
+      EditIdentity.restore(source,SpaceNormalize.go(completed));
     };
     let b = locate(~root, program, id);
     let selected = Id.Set.of_list(ids);
@@ -531,7 +525,11 @@ let apply = (~root, program, ids, op) =>
         let put = k =>
           if (phys_equal(b, to_)) {
             let (left, right) = List.split_n(rest, k);
-            render(~permutation=true, b, left @ taken @ right);
+            let order = left @ taken @ right;
+            if (List.equal((a:item,b:item)=> Id.equal(a.id,b.id), b.items,order)) {
+              refuse(AlreadyThere);
+            };
+            render(~permutation=true, b, order);
           } else {
             insert(to_, k, there.col, taken);
           };

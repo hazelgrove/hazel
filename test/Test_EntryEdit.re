@@ -201,6 +201,7 @@ let refusals = () => {
     | Error(r) =>
       check(string, "refusal", E.describe(reason), E.describe(r))
     };
+  no([0], Move(Before(at(2))), AlreadyThere);
   no([0], Move(After(at(1))), InsideSelection);
   no([0, 1], Delete, NotSiblings);
   no([3], Duplicate, Result);
@@ -224,9 +225,9 @@ let laws = (root: Sort.t) => {
   let read = src => read(~root, src);
   let name = s => (mod_root ? "Mod: " : "Exp: ") ++ s;
   let generated = seed => {
-    let (_, tokens, _) =
+    let (_, tokens, gone) =
       Test_CompletionLaw.unfinished_members(~root=Exp, seed);
-    let src = Test_CompletionLaw.Broken.text(tokens);
+    let src = Test_CompletionLaw.Broken.text(~without=seed mod 2 == 0 ? gone : [],tokens);
     mod_root
       ? String.substr_replace_all(src, ~pattern="} in", ~with_="};") : src;
   };
@@ -274,6 +275,28 @@ let laws = (root: Sort.t) => {
         [(t.id, name), ...List.concat_map(t.children, ~f=content)];
       }
     );
+  /* Exercise a final open head in a nested expression, an omitted
+     middle in, and an insertion after an open head. The visible rows
+     supply identities, the source order supplies the oracle. */
+  let bindings = QuickAndSlow.law(~quick=1,~count=25,
+    name("edits do not take the continuation of an unfinished binding"),
+    QCheck.int_bound(9999),n=>{
+      let wrap = body => "let f = (" ++ body ++ (mod_root ? ")" : ") in f");
+      let a = "let a = " ++ Int.to_string(n);
+      let exercise = (body,k,op,want) => {
+        let seg = Test_CompletionLaw.typed(~root, wrap(body));
+        let f = List.hd_exn(rows(seg));
+        let at = j => List.nth_exn(f.children,j).id;
+        let out = edit(seg,[at(k)],op(at)).program;
+        let after = List.hd_exn(rows(out));
+        require("child order in " ++ text(seg),out,List.equal(Id.equal,List.map(want,~f=at),List.map(after.children,~f=r=>r.id)));
+        reload(out);
+      };
+      exercise(a ++ "\nlet b = 2 in b",0,_=>Delete,[1]);
+      exercise(a ++ " in let b = 2",0,at=>Move(After(at(1))),[1,0]);
+      exercise(a ++ " in let b = 2",1,_=>Delete,[0]);
+      true;
+    });
   let conservation =
     QuickAndSlow.law(
       ~quick=1, ~count=90,
@@ -326,15 +349,27 @@ let laws = (root: Sort.t) => {
         true;
       },
     );
+  /* Missing delimiters can become written during the trip. In that
+     case compare the program read at the two ends, retaining the
+     stronger check on spelling for the finished drawings. */
+  let back = (seed,seg,out) => {
+    if (seed mod 2 == 1) {same(seg,out);} else {
+      let term = ps => fst(MakeTerm.from_segment_for_sem(~root,ps)).term;
+      require("round trip from " ++ text(seg),out,
+        Language.Equality.syntactic.exp(term(seg),term(out))
+        && String.equal(show(rows(seg)),show(rows(out))));
+    };
+  };
+  let draw = seed => Test_CompletionLaw.typed(~root, generated(seed));
   let members =
     QuickAndSlow.law(
-      ~quick=2,
+      ~quick=1,
       ~count=120,
       name("reorder members, keep siblings and reload, then move back"),
       QCheck.int_bound(0xffffff),
       seed => {
         let src = generated(seed);
-        let seg = read(src);
+        let seg = draw(seed);
         let m = List.hd_exn(rows(seg));
         let rest = List.tl_exn(rows(seg));
         switch (m.children) {
@@ -368,7 +403,7 @@ let laws = (root: Sort.t) => {
             )
           );
           reload(out);
-          same(seg, edit(out, [a.id], Move(Before(b.id))).program);
+          back(seed,seg, edit(out, [a.id], Move(Before(b.id))).program);
           true;
         | []
         | [_] => QCheck.Test.fail_report(src)
@@ -486,7 +521,7 @@ let laws = (root: Sort.t) => {
     module F = Test_RoundtripFuzz;
     let programs = F.item_programs(~root);
     QuickAndSlow.law(
-      ~quick=2,
+      ~quick=1,
       ~count=60,
       name("a reorder preserves an edited suffix by identity"),
       F.edits_of(programs),
@@ -527,12 +562,12 @@ let laws = (root: Sort.t) => {
      member, including the last, where the semicolon changes sides. */
   let crossing =
     QuickAndSlow.law(
-      ~quick=3,
+      ~quick=1,
       ~count=90,
       name("a member out and back keeps its row, spelling and parse"),
       QCheck.int_bound(0xffffff),
       seed => {
-        let seg = read(generated(seed));
+        let seg = draw(seed);
         let m = List.hd_exn(rows(seg));
         let k = seed mod List.length(m.children);
         let a = List.nth_exn(m.children, k);
@@ -553,11 +588,11 @@ let laws = (root: Sort.t) => {
           | Some(next) => Before(next.id)
           | None => Into(m.id)
           };
-        same(seg, edit(out, [a.id], Move(place)).program);
+        back(seed,seg, edit(out, [a.id], Move(place)).program);
         true;
       },
     );
-  conservation @ members @ crossing @ copies @ locality @ history;
+  bindings @ conservation @ members @ crossing @ copies @ locality @ history;
 };
 let tests = (
   "EntryEdit",

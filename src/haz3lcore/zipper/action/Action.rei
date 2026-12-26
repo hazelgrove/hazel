@@ -159,6 +159,7 @@ module Failure: {
     | CantReparse
     | CantAccept
     | CantIntroduce
+    | Entry_edit_failure(EntryEdit.refusal)
     | Composition_action_failure(string)
     | Cant_derive_local_AST_information;
   exception Exception(t);

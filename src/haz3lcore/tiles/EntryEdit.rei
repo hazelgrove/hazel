@@ -11,6 +11,7 @@ type op =
   | Move(place)
   | Duplicate
   | Delete;
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type refusal =
   | Missing
   | NotSiblings
@@ -18,6 +19,7 @@ type refusal =
   | InsideSelection
   | NoMemberForm
   | NotModule
+  | AlreadyThere
   | Incomplete;
 let describe: refusal => string;
 type change = {

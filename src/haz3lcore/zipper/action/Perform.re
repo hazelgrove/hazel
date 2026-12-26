@@ -891,7 +891,7 @@ let rec go =
     switch (EntryEdit.apply(~root, Zipper.unselect_and_zip(z), ids, op)) {
     | Error(why) =>
       Error(
-        Action.Failure.Composition_action_failure(EntryEdit.describe(why)),
+        Action.Failure.Entry_edit_failure(why),
       )
     | Ok({ program, focus }) =>
       let next = {

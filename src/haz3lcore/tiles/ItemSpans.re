@@ -44,9 +44,12 @@ type span = {
   /* the item without edge whitespace or its `;` */
   core: (int, int),
   /* its lines [lo, hi), None when it shares one: from its first line's
-     start, with that line's indentation and the comment lines directly above
+     start, with that line's indentation and the comment and blank lines above
      it, through the last linebreak after its end and what shares that line */
   lines: option((int, int)),
+  /* From the first attached comment or blank line to just past the
+     last inline comment, excluding the boundary space and indent. */
+  attached: (int,int),
   /* the indentation of the line its core starts on */
   base_col: int,
   /* a module literal's brace tile, whose child is the member level */
@@ -666,22 +669,16 @@ let build =
           | (Def | Use, None, None)
           | (Stmt | Tail, _, None) => Piece.id(arr[f])
           };
-        /* its first line's start, with the comment lines directly above */
-        let rec back_spaces = i =>
-          i > floor^ && Piece.is_space(arr[i - 1]) ? back_spaces(i - 1) : i;
-        let i = back_spaces(f);
-        let rec attach = lo =>
-          if (lo <= floor^) {
-            lo;
-          } else {
-            let rec back = (j, seen) =>
-              j > floor^
-              && (Piece.is_space(arr[j - 1]) || is_comment(arr[j - 1]))
-                ? back(j - 1, seen || is_comment(arr[j - 1])) : (j, seen);
-            let (j, seen) = back(lo - 1, false);
-            seen && line_start(j) ? attach(j) : lo;
-          };
-        let lo = line_start(i) ? attach(i) : f;
+        /* All comment lines and blank lines above, even when a blank
+           separates a heading from the definition. Inline comments go
+           with the preceding item. A function/rule head stays outside. */
+        let rec above = i =>
+          i > floor^ && Piece.is_secondary(arr[i-1]) ? above(i-1) : i;
+        let start = above(f);
+        let rec spaces = i => i < f && Piece.is_space(arr[i]) ? spaces(i+1) : i;
+        let i = spaces(start);
+        let lo = (!line_start(start) || k == 0 && Sort.equal(sort,Mod)) && i < f && Piece.is_linebreak(arr[i]) ? i+1 : start;
+        let leading = spaces(lo);
         let end_ =
           switch (hole) {
           | Some(g) when last => g + 1
@@ -691,22 +688,16 @@ let build =
               i > f && Piece.is_secondary(arr[i - 1]) ? back(i - 1) : i;
             back(r.r_stop);
           };
-        /* what shares its last line, then whitespace through its last
-           linebreak (the next line's indentation is the next item's) */
         let rec same_line = i =>
           i < len && (Piece.is_space(arr[i]) || is_comment(arr[i]))
             ? same_line(i + 1) : i;
         let s = same_line(end_);
-        let hi =
-          if (s < len && Piece.is_linebreak(arr[s])) {
-            let rec through = (i, at) =>
-              i < len && is_ws(arr[i])
-                ? through(i + 1, Piece.is_linebreak(arr[i]) ? i + 1 : at)
-                : at;
-            through(s, s + 1);
-          } else {
-            s;
-          };
+        let edge = Option.value_map(r.r_semi,~default=end_,~f=k=>k+1);
+        let rec trim = i => i>edge && Piece.is_space(arr[i-1]) ? trim(i-1) : i;
+        /* A trailing hole after a member separator belongs to layout,
+           never to the member that happens to precede it. */
+        let attached = (leading,trim(same_line(edge)));
+        let hi = s < len && Piece.is_linebreak(arr[s]) ? s+1 : s;
         floor := hi;
         let lines =
           line_start(lo)
@@ -730,6 +721,7 @@ let build =
           hi: last ? len : r.r_cut,
           core: (c0, c1),
           lines,
+          attached,
           base_col,
           body,
           sep: r.r_semi,
