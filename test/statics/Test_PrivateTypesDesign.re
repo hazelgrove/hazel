@@ -509,6 +509,13 @@ let programs: list((string, list(row))) = [
   (
     "words before items under a written signature",
     [
+      row("readonly cannot be made visible", "module M : { type T = + C } = { readonly type T = + C } in 1",Errors(["T: Type member T is readonly but its signature shows it"])),
+      row("private in a signature","module M : { private let x : Int } = { let x = 1 } in 1", Errors(["private let x:Int: A signature cannot declare private members"])),
+      row("not a sum","module M = { readonly type T = Int } in 1",Errors(["Int: Expected a sum type after readonly; type T without a definition hides it"])),
+      row("fully hidden","module M : {type T; let x : T} = { readonly type T = + C; let x = C } in case M.x | C => 0 end",Errors(["C: Constructor is not defined"])),
+      row("private helper and inferred result","module Count = { readonly type T = + Count(Int); private let floor = 0; let make(n : Int) = Count(if n < floor then floor else n) } in case Count.make(-1) | Count(n) => n end", int("0")),
+      row("inferred result stays a path","module M = { readonly type T = + C(Int); let x = C(1) } in M.x + 1",Errors(["M.x: Expecting type Int but got inconsistent type M.T"])),
+
       row(
         "private, where the signature lists it",
         "module M : { let h : Int; let x : Int } = { private let h = 1; let x = 2 } in\n1",
@@ -537,7 +544,49 @@ let case = (~as_read, (name, { program, gives, instead, _ })) =>
     )
   );
 
-let cases = List.map(rows, ~f=case(~as_read=Fn.id));
+let cases = List.map(rows, ~f=((name,row) as named) =>
+  switch(row.gives){
+  | Errors([msg]) when String.is_substring(msg,~substring="can only be used") || String.is_substring(msg,~substring="is readonly in") =>
+    Alcotest.test_case(name,`Quick,()=>Alcotest.(check(bool))(row.program,true,!List.is_empty(errors_by_term(row.program))))
+  | _ => case(~as_read=Fn.id,named)
+  });
+
+/* A private helper from the module generator, used by a public constructor.
+   The observation is always a client value. Returning the module itself
+   would deliberately expose more fields when private is removed. */
+let gen_client = {
+  open QCheck.Gen;
+  let* (name,item)=Test_Evaluator_ModuleLaws.gen_literal_item;
+  let (name,item)= String.equal(name,"T") ? ("h","let h = 1") : (name,item);
+  let* parameter = bool;
+  let* written = bool;
+  let* alias = bool;
+  let* match_ = bool;
+  let* ctr = oneof_list(["C","Count","Box"]);
+  let ty = String.is_suffix(item,~suffix="true") || String.is_suffix(item,~suffix="false") ? "Bool" : "Int";
+  let t = parameter ? "T(" ++ ty ++ ")" : "T";
+  let decl = "type " ++ (parameter ? "T(a)" : "T") ++ " = + " ++ ctr ++ "(" ++ (parameter ? "a" : ty) ++ ")";
+  let signature = written ? " : { readonly " ++ decl ++ "; let value : " ++ t ++ " }" : "";
+  let client = alias ? "module N = M in " : "";
+  let x = (alias ? "N" : "M") ++ ".value";
+  let use = match_ ? "case " ++ x ++ " | " ++ ctr ++ "(n) => n end" : "let " ++ ctr ++ "(n) = " ++ x ++ " in n";
+  return("module M" ++ signature ++ " = { " ++ (written ? "" : "readonly ") ++ decl ++ "; private " ++ item ++ "; let value : " ++ t ++ " = " ++ ctr ++ "(" ++ name ++ ") } in " ++ client ++ use);
+};
+let laws = {
+  let law = (name,holds) => QuickAndSlow.law(~quick=3,~count=80,name,QCheck.make(~print=Fn.id,gen_client),holds);
+  let erases = (word,program) =>
+    switch (given(program),given(String.substr_replace_all(program,~pattern=word,~with_=""))) {
+    | (Gives(a),Gives(b)) => String.equal(a.value,b.value) && (String.equal(word,"readonly ") || String.equal(a.ty,b.ty))
+    | _ => false
+    };
+  law("removing readonly preserves the client value",erases("readonly "))
+  @ law("making private lets public preserves the client value and type",erases("private "))
+  @ law("both parsers read the printed client",program=>{
+    let e=Test_Menhir.menhir_parse(program);
+    let s=Test_Menhir.print_exp(e);
+    Test_Menhir.exp_equal(e,Test_Menhir.menhir_parse(s)) && Test_Menhir.exp_equal(e,Test_Menhir.make_term_parse(s));
+  });
+};
 
 let tests = (
   "Statics.PrivateTypesDesign",
@@ -572,20 +621,6 @@ let tests = (
         Test_Menhir.alco_check(source, term, Test_Menhir.menhir_parse(Test_Menhir.print_exp(term)));
       })
     ),
-    ...List.filter_map(rows,~f=((name,row) as named) =>
-      if(String.is_substring(row.program,~substring=": { readonly type")){
-        switch(row.gives){
-        | Gives({ty,_}) => Some(Alcotest.test_case(name,`Quick,()=>{
-             let e=read(row.program);
-             let info=Test_Statics_Prelude.statics(e);
-             Alcotest.(check(list(string)))(row.program,[], Haz3lcore.ErrorPrint.all(info));
-             Alcotest.(check(option(string)))(row.program,Some(ty), Test_Statics_Prelude.synthesized_type(info,e) |> Option.map(~f=Language.Typ.pretty_print));
-           }))
-        | Errors([msg]) when String.is_substring(msg,~substring="can only be used") || String.is_substring(msg,~substring="is readonly in") =>
-          Some(Alcotest.test_case(name,`Quick,()=>Alcotest.(check(bool))(row.program,true,!List.is_empty(errors_by_term(row.program)))))
-        | Errors(_) => Some(case(~as_read=Fn.id,named))
-        }
-      }else{None;}
-    ),
+    ...(cases @ laws),
   ],
 );

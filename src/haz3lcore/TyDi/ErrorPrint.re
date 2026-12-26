@@ -714,6 +714,7 @@ let sig_not_an_item = "A signature item begins with let, type or module";
 
 let sig_mark_string: Mark.t => string =
   fun
+  | HiddenType(problem) => hidden_error(problem)
   | SigDuplicateMember(member) => {
       let (kind, name) =
         switch (member) {
@@ -734,7 +735,7 @@ let sig_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ModuleExtraMember(_) | HiddenType(_) | ModuleMissingMembers(_)
+  | ModuleExtraMember(_) | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | BadOperator(_)
@@ -777,6 +778,7 @@ let sig_mark_string: Mark.t => string =
 
 let tpat_mark_string: Mark.t => string =
   fun
+  | HiddenType(problem) => hidden_error(problem)
   | TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
   | TPatNotAVar(NotCapitalized | Other) => "Not a valid type name" //TODO: elaborate
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
@@ -795,7 +797,7 @@ let tpat_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ModuleExtraMember(_) | HiddenType(_) | ModuleMissingMembers(_)
+  | ModuleExtraMember(_) | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
   | ModuleTypeMemberMismatch(_)
