@@ -524,6 +524,15 @@ let folding = () => {
   };
   let open_ = view(slide, source);
   verify(open_, "a", ["1", "1"]);
+  let handles = node =>
+    H.select(node, ~selector=".outline-row[draggable] .outline-more")
+    |> List.length;
+  check(
+    int,
+    "actions on each definition, except the result",
+    4,
+    handles(open_),
+  );
   H.User_actions.click_on(
     H.select_first_exn(open_, ~selector=".outline-row[aria-current]"),
   );
@@ -547,6 +556,7 @@ let folding = () => {
   fold(open_);
   let closed = view(slide, edited);
   verify(closed, "M", ["2"]);
+  check(int, "hidden members have no handles", 2, handles(closed));
   let saved = Web.OutlineSidebar.folded(slide);
   verify(
     view(Web.OutlineSidebar.create(~folded=saved, ()), edited),

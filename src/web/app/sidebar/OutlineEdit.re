@@ -5,12 +5,12 @@ open Haz3lcore.EntryEdit;
 
 type element = Js.t(Dom_html.element);
 type t = {
-  mutable drag: option(element),
+  mutable drag: list(element),
   mutable mark: option(element),
   mutable anchor: option(string),
 };
 let create = () => {
-  drag: None,
+  drag: [],
   mark: None,
   anchor: None,
 };
@@ -64,8 +64,8 @@ let click = (~jump) =>
       jump(); /* ordinary click keeps the outline's jump */
     }
   );
-let send = (~edit, el, op) => {
-  let chosen = has(el, "aria-selected") ? selected() : [el];
+let selection = el => has(el, "aria-selected") ? selected() : [el];
+let send = (~edit, chosen, op) => {
   OutlineFollow.after_edit();
   reset();
   edit(List.filter_map(chosen, ~f=id), op);
@@ -80,27 +80,32 @@ let commands = [
   ("Delete", "Delete"),
   ("x", "Toggle selection"),
 ];
-let command = (~edit, el, key) => {
+let resolve = el => {
   let move = (where, other) => Option.map(other, ~f=i => Move(where(i)));
+  let siblings =
+    lazy(
+      all(
+        switch (parent(el)) {
+        | None => ".outline-row:not([data-parent])"
+        | Some(p) => ".outline-row[data-parent='" ++ p ++ "']"
+        },
+      )
+    );
   let nearby = before => {
     /* Scan from the outer edge of the selection even when it has
        gaps. The mounted rows already account for folded subtrees. */
-    let rows = all(".outline-row");
+    let rows = Lazy.force(siblings);
     let rows = before ? rows : List.rev(rows);
     let multi = has(el, "aria-selected");
     let rec loop = (prev, rs) =>
       switch (rs) {
       | [] => None
       | [r, ..._] when phys_equal(r, el) || multi && has(r, "aria-selected") => prev
-      | [r, ...rest] =>
-        loop(
-          sibling(el, r) && !has(r, "data-result") ? Some(r) : prev,
-          rest,
-        )
+      | [r, ...rest] => loop(!has(r, "data-result") ? Some(r) : prev, rest)
       };
     loop(None, rows);
   };
-  let op =
+  key =>
     switch (key) {
     | "k" => move(i => Before(i), Option.bind(nearby(true), ~f=id))
     | "j" => move(i => After(i), Option.bind(nearby(false), ~f=id))
@@ -115,13 +120,18 @@ let command = (~edit, el, key) => {
       move(i => After(i), Option.bind(parent(el), ~f=p => Id.of_string(p)))
     | "d" => Some(Duplicate)
     | "Delete" => Some(Delete)
-    | "x" =>
-      select(el);
-      None;
-    | _ => None /* only keys from commands are dispatched */
+    | _ => None /* selection is local to the view */
     };
-  Option.value_map(op, ~default=Effect.Ignore, ~f=op => send(~edit, el, op));
 };
+let command = (~edit, el, key) =>
+  if (String.equal(key, "x")) {
+    select(el);
+    Effect.Ignore;
+  } else {
+    Option.value_map(resolve(el, key), ~default=Effect.Ignore, ~f=op =>
+      send(~edit, selection(el), op)
+    );
+  };
 
 let menu_id = "outline-actions";
 let popover = (menu: element, method_) =>
@@ -130,6 +140,16 @@ let show = (t, el: element) => {
   t.anchor = Some(Js.to_string(el##.id));
   let menu = JsUtil.get_elem_by_id(menu_id);
   let box = el##getBoundingClientRect;
+  let action = resolve(el);
+  List.iter(all("#outline-actions button"), ~f=b =>
+    Option.iter(attr(b, "data-key"), ~f=key =>
+      if (String.equal(key, "x") || Option.is_some(action(key))) {
+        clear(b, "disabled");
+      } else {
+        set(b, "disabled", "");
+      }
+    )
+  );
   popover(menu, "showPopover");
   let px = i => Js.string(Int.to_string(max(0, i)) ++ "px");
   menu##.style##.left :=
@@ -147,7 +167,7 @@ let show = (t, el: element) => {
       ),
     );
   Js.Opt.iter(
-    menu##querySelector(Js.string("button")),
+    menu##querySelector(Js.string("button:enabled")),
     Haz3lcore.FocusEffect.focus_no_scroll,
   );
   Effect.Ignore;
@@ -182,6 +202,7 @@ let menu = (t, ~edit) =>
     List.map(commands, ~f=((key, title)) =>
       Node.button(
         ~attrs=[
+          Attr.create("data-key", key),
           Attr.on_click(_ => {
             popover(JsUtil.get_elem_by_id(menu_id), "hidePopover");
             Option.value_map(
@@ -205,12 +226,22 @@ let unmark = t => {
 };
 let stop = t => {
   unmark(t);
-  t.drag = None;
+  t.drag = [];
 };
+/* A branch owns its descendants even though its row is their sibling
+   in the DOM. Don't offer the inside of the drag as a destination. */
+let branch = el =>
+  has(el, "aria-expanded")
+    ? Option.value(JsUtil.closest(el, "[role=none]"), ~default=el) : el;
 let landing = (t, target, y) => {
   unmark(t);
   switch (t.drag, row(target)) {
-  | (Some(from), Some(el)) when !phys_equal(el, from) =>
+  | ([_, ..._] as from, Some(el))
+      when
+        !
+          List.exists(from, ~f=r =>
+            Js.to_bool(branch(r)##contains((el :> Js.t(Dom.node))))
+          ) =>
     let box = el##getBoundingClientRect;
     let f =
       (Js.to_float(y) -. Js.to_float(box##.top))
@@ -228,8 +259,8 @@ let landing = (t, target, y) => {
           };
         /* For an expanded branch, After is below its children. */
         let marker =
-          if (String.equal(mark, "after") && has(el, "aria-expanded")) {
-            Option.value(JsUtil.closest(el, "[role=none]"), ~default=el);
+          if (String.equal(mark, "after")) {
+            branch(el);
           } else {
             el;
           };
@@ -270,7 +301,7 @@ let attrs = (t, ~edit) => [
     }
   ),
   Attr.on_dragstart_js_of_ocaml(evt => {
-    t.drag = row(evt##.target);
+    t.drag = Option.value_map(row(evt##.target), ~default=[], ~f=selection);
     Js.Opt.iter(evt##.dataTransfer, d =>
       d##setData(Js.string("application/x-hazel-row"), Js.string("move"))
     );

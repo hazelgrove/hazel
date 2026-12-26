@@ -31,7 +31,8 @@ let folded = control => {
       );
 };
 
-let body = (~inject, ~toggle, ~problems, cell: CellEditor.Model.t, control) => {
+let body =
+    (~inject, ~edit, ~toggle, ~problems, cell: CellEditor.Model.t, control) => {
   let editor = cell.editor.editor;
   let syntax = editor.syntax;
   let terms =
@@ -63,7 +64,7 @@ let body = (~inject, ~toggle, ~problems, cell: CellEditor.Model.t, control) => {
           | Duplicate => None
           }
         );
-        inject(Globals.Action.ActiveEditor(EditEntries(ids, op)));
+        edit(Haz3lcore.Action.EditEntries(ids, op));
       },
     ~jump=
       id => {
@@ -142,7 +143,7 @@ let resize = (~inject: Globals.Action.t => Effect.t(unit), width) => {
   );
 };
 
-let view = (~globals: Globals.t, ~problems, ~toggle, cell, control) => {
+let view = (~globals: Globals.t, ~problems, ~edit, ~toggle, cell, control) => {
   let inject = globals.inject_global;
   let visible =
     switch (globals.settings.outline_visible) {
@@ -183,7 +184,7 @@ let view = (~globals: Globals.t, ~problems, ~toggle, cell, control) => {
     visible
       ? [
         button,
-        body(~inject, ~toggle, ~problems, cell, Lazy.force(control)),
+        body(~inject, ~edit, ~toggle, ~problems, cell, Lazy.force(control)),
         resize(~inject, width),
       ]
       : [button],

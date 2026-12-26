@@ -257,7 +257,12 @@
   font: 0.82em var(--code-font);
 }
 
-#outline-actions button:is(:hover, :focus-visible),
+#outline-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+#outline-actions button:enabled:is(:hover, :focus-visible),
 .outline-more:hover {
   background: var(--shard-selected);
 }
