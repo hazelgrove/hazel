@@ -243,6 +243,113 @@ let tests = (
         );
       },
     ),
+    /* A theorem's context has the program's use mode. */
+    test_case(
+      "a step shows an elaborated negation and its literal as they are",
+      `Quick,
+      () => {
+        let exp = IdTagged.FreshGrammar.Exp.(un_op(Int(Minus), int(1)));
+        let step =
+          mk_test_step(~step_kind=StepKindHelpers.mk_missing_step(), ());
+        let (model, _, _) =
+          test_calculate(
+            ~exp,
+            ~ctx=Builtins.ctx_init(Some(Float)),
+            ~ana=IdTagged.FreshGrammar.Typ.unknown(Internal),
+            step,
+          );
+        let editor = Calc.get_saved_exc(~print="editor", model.editor);
+        check(dhexp_typ, "shown term", exp, editor.statics.elaborated);
+      },
+    ),
+    /* The result's stepper has no use mode, and these terms are new. */
+    test_case(
+      "a term typed in the rewrite or induction editor is elaborated",
+      `Quick,
+      () => {
+        let editor =
+          InductionCaseHelpers.mk_pattern_editor("let x : Float = 1. in - x");
+        let errors_in = (step_kind: StepperBase.step_kind_model) => {
+          let (model, _, _) =
+            test_calculate(
+              ~exp=parse_exp("true"),
+              ~ctx=Builtins.ctx_init(None),
+              mk_test_step(~step_kind, ()),
+            );
+          let editor: Web.CodeWithStatics.Model.t =
+            switch (model.step_kind) {
+            | MissingStep({ open_box: RewritesOpen({ editor, _ }), _ }) => editor
+            | InductionStep({ scrut, _ }) => scrut
+            /* the step kinds below are the two above */
+            | _ => Alcotest.fail("expected an editor")
+            };
+          List.length(editor.statics.error_ids);
+        };
+        check(
+          int,
+          "errors in a rewrite",
+          0,
+          errors_in(
+            MissingStep({
+              ...Web.MissingStep.Model.init,
+              open_box:
+                RewritesOpen({
+                  editor,
+                  cached_exp: Calc.Pending,
+                  cached_result: None,
+                }),
+            }),
+          ),
+        );
+        check(
+          int,
+          "errors in an induction scrutinee",
+          0,
+          errors_in(
+            InductionCaseHelpers.mk_induction_with_cases(
+              ~scrut_str="let x : Float = 1. in - x",
+              ~cases=[],
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a literal in the pattern of an induction case takes the type matched on",
+      `Quick,
+      () => {
+        let step_kind =
+          InductionCaseHelpers.mk_induction_with_cases(
+            ~scrut_str="1.5",
+            ~cases=[
+              InductionCaseHelpers.mk_case(
+                ~pattern_str="1",
+                ~inner_exp=parse_exp("true"),
+                (),
+              ),
+            ],
+          );
+        let (model, _, _) =
+          test_calculate(
+            ~exp=parse_exp("true"),
+            ~ctx=Builtins.ctx_init(None),
+            mk_test_step(~step_kind, ()),
+          );
+        switch (model.step_kind) {
+        | InductionStep({ cases: [case], _ }) =>
+          switch (
+            Calc.get_saved_exc(~print="pattern", case.elab_pattern).term
+          ) {
+          | Atom(atom) =>
+            check(string, "literal", Atom.show(Float(1.)), Atom.show(atom))
+          /* the pattern typed above is a literal */
+          | _ => Alcotest.fail("expected a literal")
+          }
+        /* the step kind above has one case */
+        | _ => Alcotest.fail("expected one case")
+        };
+      },
+    ),
     // ============================================================
     // SingleStep tests
     // ============================================================
