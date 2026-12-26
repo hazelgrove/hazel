@@ -233,8 +233,18 @@ let rec setup_worker_message_handler = worker => {
           switch (latest_request^) {
           | None => retire_worker()
           | Some(latest) when latest.request.request_id == request_id =>
-            restart_worker();
-            fail_latest(latest);
+            /* A slide cannot finish its display without this check.
+               Once, reload the worker and resend the same request in
+               full, even if the user typed nothing after the crash. */
+            if (latest.ack_retries == 0
+                && List.exists(latest.request.batch, ~f=((_, v)) =>
+                     Option.is_some(v.Request.input.question)
+                   )) {
+              retry(latest);
+            } else {
+              restart_worker();
+              fail_latest(latest);
+            }
           | Some(latest) => retry(latest)
           }
         );

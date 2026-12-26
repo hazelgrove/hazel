@@ -1028,6 +1028,61 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "Replace a worker stopped during the current check",
+      `Quick,
+      () => {
+        let stopped = ref(true);
+        let order = messages =>
+          ! stopped^
+            ? messages
+            : List.filter(
+                messages, ~f=(message: WorkerServer.ServerMessage.t) =>
+                switch (message) {
+                | Ack(_)
+                | Checking(_) => true
+                | _ => false
+                }
+              );
+        WorkerClient.slides := true;
+        Exn.protect(
+          ~finally=
+            () => {
+              WorkerClient.slides := false;
+              SlideCheck.current := None;
+            },
+          ~f=
+            () =>
+              Test_WorkerServer.Loop.with_timers(advance =>
+                with_page(
+                  ~order,
+                  (page, ~run as _, ~finish) => {
+                    act(page, insert("1"));
+                    finish();
+                    check_shown(
+                      "worker went silent",
+                      ("1", "pending"),
+                      page,
+                    );
+                    WorkerServer.install_message_handler();
+                    stopped := false;
+                    advance(60001.);
+                    finish();
+                    check_shown("no new key needed", ("1", "1"), page);
+                    check(
+                      bool,
+                      "restored check",
+                      false,
+                      Haz3lcore.CachedStatics.outdated(
+                        cell(page).editor.statics,
+                      ),
+                    );
+                  },
+                )
+              ),
+        );
+      },
+    ),
     /* An import cancels what runs only once the file is read. */
     test_case("An unreadable import leaves the run alone", `Quick, () =>
       with_page((page, ~run as _, ~finish) => {
