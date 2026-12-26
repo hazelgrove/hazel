@@ -41,6 +41,16 @@ let vertical:
 let to_point:
   (~measured: Measured.t, ~goal: Util.Point.t, Zipper.t) => option(Zipper.t);
 let to_top: Zipper.t => Zipper.t;
+let enter_splice_by_id:
+  (
+    ~projectors: Util.Id.Map.t(Base.projector),
+    ~splice_id: Util.Id.t,
+    Zipper.t
+  ) =>
+  option(Zipper.t);
+let jump_to_id_anywhere:
+  (~projectors: Util.Id.Map.t(Base.projector), Zipper.t, Util.Id.t) =>
+  option(Zipper.t);
 let to_splice_point:
   (
     ~measured: Measured.t,

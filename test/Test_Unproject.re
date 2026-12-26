@@ -46,23 +46,25 @@ let contains = (text: string, sub: string): bool => {
   found^;
 };
 /* Every .hz under the livelit slides, one folder deep, with a projected
-   use in it. */
+   use in it. None where the folder is not to be found, as from the
+   directory test_run_node.js runs the suite in to list its cases: this
+   list is read as the suite is built, so a folder it cannot read would
+   stop every run there. "The livelit slides are found" fails then. */
 let slides = () => {
   let r = root();
   let hz = (sub, f) =>
     Filename.check_suffix(f, ".hz")
       ? [String.is_empty(sub) ? f : Filename.concat(sub, f)] : [];
-  Stdlib.Sys.readdir(r)
-  |> Array.to_list
-  |> List.sort(~compare)
+  let entries = dir =>
+    switch (Stdlib.Sys.readdir(dir)) {
+    | found => List.sort(~compare, Array.to_list(found))
+    | exception _ => []
+    };
+  entries(r)
   |> List.concat_map(~f=f => {
        let p = Filename.concat(r, f);
        Stdlib.Sys.is_directory(p)
-         ? Stdlib.Sys.readdir(p)
-           |> Array.to_list
-           |> List.sort(~compare)
-           |> List.concat_map(~f=hz(f))
-         : hz("", f);
+         ? List.concat_map(entries(p), ~f=hz(f)) : hz("", f);
      })
   |> List.filter(~f=f =>
        contains(read(Filename.concat(r, f)), "^^livelit(")
@@ -367,6 +369,9 @@ let tests = (
        )
      )
   |> List.append([
+       test_case("The livelit slides are found", `Quick, () =>
+         check(bool, "some slides", true, !List.is_empty(slides()))
+       ),
        test_case("Splices in Text", `Quick, splices_in_text),
        test_case("Emotion (Kids' Choice)", `Quick, kids_emotion),
        test_case("1990s Face", `Quick, nineties_face),

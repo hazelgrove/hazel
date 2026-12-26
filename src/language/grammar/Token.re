@@ -631,7 +631,7 @@ let of_projector_invoke_base = (input: t): option(t) =>
   );
 
 /* Does this token name a known projector kind? Checks the whole body modulo
-   placement, so a trigger carrying an option fails here even though its base
+   placement and `_syntax`, so a trigger carrying an option fails here even though its base
    names a kind — Triggers.is_refractor_trigger is the option-aware
    counterpart, which is why Triggers.expand_projector tries the refractor
    arm first.
@@ -639,7 +639,9 @@ let of_projector_invoke_base = (input: t): option(t) =>
      "^^probe_table"                             ==> false  (no such kind)
      "^^p" / "let" / "^^"                        ==> false */
 let is_projector_invoke = (str: t): bool =>
-  Option.exists(of_projector_invoke(str), ~f=ProjectorKind.is_name);
+  Option.exists(of_projector_invoke_parts(str), ~f=((body, _)) =>
+    ProjectorKind.is_name(body)
+  );
 
 /* The trigger token naming a kind, plus any option and placement suffixes.
    Suffix ORDER is load-bearing: the option is read from the first `_` of the

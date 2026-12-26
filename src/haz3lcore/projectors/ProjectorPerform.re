@@ -89,21 +89,24 @@ let remove = (seg: Base.segment, focus: Direction.t, z: Zipper.t): Zipper.t =>
   | _ => Zipper.replace_selection(focus, seg, z)
   };
 
-let rec unsplice_segment = (seg: Base.segment): Base.segment =>
-  List.concat_map(seg, ~f=(p: Base.piece) =>
-    switch (p) {
-    | Splice(s) => unsplice_segment(s.content)
-    | Tile(t) => [
-        Tile({
-          ...t,
-          children: List.map(~f=unsplice_segment, t.children),
-        }),
-      ]
-    | Projector(_)
-    | Grout(_)
-    | Secondary(_) => [p]
-    }
-  );
+let unsplice_segment = (seg: Base.segment): Base.segment => {
+  let rec go = (seg: Base.segment): Base.segment =>
+    List.concat_map(seg, ~f=(p: Base.piece) =>
+      switch (p) {
+      | Splice(s) => go(s.content)
+      | Tile(t) => [
+          Tile({
+            ...t,
+            children: List.map(~f=go, t.children),
+          }),
+        ]
+      | Projector(_)
+      | Grout(_)
+      | Secondary(_) => [p]
+      }
+    );
+  go(Segment.close_splices(seg));
+};
 
 let term_to_segment =
     (~original_syntax: Base.segment, ~preserve_splices: bool, term) =>
