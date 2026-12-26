@@ -5170,20 +5170,17 @@ let head_sig =
   | _ => None
   };
 
-/* M.F(A) can apply a type member F even though M is a value. Only
-   a value member can be called. */
+/* M.F(A) can apply a type member F even though M is a value. Look
+   through every application, including a deferred M.F(_, A)(B). */
 let is_value_call = (ctx, ty) =>
   may_be_value_call(ctx, ty)
-  && (
-    switch (term_of(ty)) {
-    | TypParamAp(f, _) =>
-      switch (term_of(strip_wrappers(f))) {
-      | ProdProjection(_) => Option.is_some(value_path_type(ctx, f))
-      | _ => true
-      }
+  && {
+    let (head, _) = head_and_args(ty);
+    switch (term_of(head)) {
+    | ProdProjection(_) => Option.is_some(value_path_type(ctx, head))
     | _ => true
-    }
-  );
+    };
+  };
 
 let path_sig = (ctx: Ctx.t, path: t): option(ClosedSig.t(Sig.t)) =>
   Option.bind(path_type(ctx, path), ~f=as_sig(ctx));

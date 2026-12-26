@@ -225,7 +225,7 @@ let design_tests =
           )
           ++ bind(c, "make(1)")
           ++ sprintf(" in (%s.read(%s.start), make(1).start)", c, c),
-          [(c ++ ".start", c ++ ".T"), ("make(1).start", "Int")],
+          [(c ++ ".start", c ++ ".T"), ("make(1).start", "make(1).T")],
           ~whole="(Int, Int)",
           ~value="(1, 1)",
         ),
