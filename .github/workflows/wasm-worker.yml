@@ -7,6 +7,7 @@ on:
     paths:
       - "src/**"
       - "bench/wasm/**"
+      - "test/Test_WasmWorker.re"
       - "dune*"
       - "hazel.opam.locked"
       - ".github/workflows/wasm-worker.yml"
@@ -55,3 +56,27 @@ jobs:
           export OCAMLPATH="$RUNNER_TEMP/wasm-tools/lib"
           dune build @src/web/www/wasm-worker bench/wasm/smoke.bc.js
           node bench/wasm/smoke.js
+      # The program above uses few of the worker's primitives. This sends every
+      # builtin and operator and random programs to it and to the page's own
+      # evaluator (test/README.md). In shards, as it takes a minute in one
+      # process; a missing worker fails here and is not skipped.
+      - name: Compare the worker's answers with the page's
+        env:
+          HAZEL_WASM_WORKER: ${{ github.workspace }}/_build/default/src/web/www/worker.bc.wasm.js
+        run: |
+          dune build test/haz3ltest.bc.js test/idb_stub.js
+          shards=4 pids=() failed=0
+          for ((i = 0; i < shards; i++)); do
+            HAZEL_TEST_SHARD=$i/$shards bash test/run_node.sh test '^WasmWorker$' \
+              >"$RUNNER_TEMP/wasm-$i.log" 2>&1 &
+            pids[i]=$!
+          done
+          for ((i = 0; i < shards; i++)); do
+            if wait "${pids[i]}"; then
+              grep -F 'Test Successful' "$RUNNER_TEMP/wasm-$i.log"
+            else
+              failed=1
+              cat "$RUNNER_TEMP/wasm-$i.log"
+            fi
+          done
+          exit "$failed"
