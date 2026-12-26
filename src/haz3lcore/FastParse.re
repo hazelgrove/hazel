@@ -511,6 +511,7 @@ let scaffold = ast => {
       | _ => raise(Mismatch)
       };
     } else {
+      /* The parser's tree, before conversion to Exp. See Exp.item_rest. */
       let next =
         switch (ast) {
         | Let(p, d, b) => Some(((e => Let(p, d, e)), b))

@@ -56,16 +56,7 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
     | Parts(_)
     | Nothing => Nothing
     }
-  | (
-      Parens(e) | Projector(_, e) | Let(_, _, e) | TyAlias(_, _, e) |
-      ModuleExp(_, _, e) |
-      Theorem(_, _, e) |
-      Use(_, e) |
-      Filter(_, e) |
-      Seq(_, e),
-      _,
-    ) =>
-    named_by(m, e)
+  | (Parens(e) | Projector(_, e), _) => named_by(m, e)
   | (Tuple(entries), Some({ label_inference, elab_syn_ty, _ })) =>
     switch (
       as_matched(~rep_id=Exp.rep_id, label_inference, entries),
@@ -76,40 +67,11 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
     /* One with a label twice has fewer fields than entries. */
     | (Some(_) | None, _) => Nothing
     }
-  | (
-      Var(_) | Constructor(_) | Dot(_) | Tuple(_) | Asc(_) | Module(_) | Ap(_) |
-      DeferredAp(_) |
-      TypAp(_) |
-      If(_) |
-      Match(_) |
-      ListLit(_) |
-      Cons(_) |
-      ListConcat(_) |
-      TupleExtension(_) |
-      Fun(_) |
-      TypFun(_) |
-      FixF(_) |
-      Forall(_) |
-      ProofObject(_) |
-      Test(_) |
-      HintedTest(_) |
-      UnOp(_) |
-      BinOp(_) |
-      BuiltinFun(_) |
-      Closure(_) |
-      Atom(_) |
-      DrvQuote(_) |
-      LivelitName(_) |
-      LabelLit(_) |
-      Deferral(_) |
-      Undefined |
-      Invalid(_) |
-      EmptyHole |
-      MultiHole(_) |
-      DynamicErrorHole(_),
-      _,
-    ) =>
-    Nothing
+  | _ =>
+    switch (Exp.item_rest(e)) {
+    | Some(body) => named_by(m, body)
+    | None => Nothing
+    }
   };
 };
 

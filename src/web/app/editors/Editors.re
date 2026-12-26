@@ -21,15 +21,82 @@ module Model = {
     | Config(_) => Config
     | Tutorial(_) => Tutorial;
 
-  /* Only scratchpads have an assistant (ScratchMode). */
-  let without_chats = (model: t): t =>
-    switch (model) {
-    | Scratch(m) => Scratch(ScratchMode.Model.without_chats(m))
-    | Documentation(m) => Documentation(ScratchMode.Model.without_chats(m))
-    | Tutorial(_)
-    | Exercises(_)
-    | Config(_) => model
+  /* A snapshot needs the answers for display, not the walk used to speed
+     up the next edit. Leave unopened lessons asleep. */
+  let for_history = (model: t): t => {
+    let cell = (c: CellEditor.Model.t) => {
+      let editor = c.editor;
+      let statics = editor.statics;
+      switch (statics.definitions) {
+      | None => c
+      | Some(_) => {
+          ...c,
+          editor: {
+            ...editor,
+            statics: {
+              ...statics,
+              definitions: None,
+            },
+          },
+        }
+      };
     };
+    let derivation = (d: DerivationExerciseMode.Model.t) => {
+      ...d,
+      cells: DerivationExercise.map_stitched((_, c) => cell(c), d.cells),
+    };
+    let exercise =
+        (e: ExercisesMode.Model.exercise): ExercisesMode.Model.exercise =>
+      switch (e) {
+      | Code(m) =>
+        Code({
+          ...m,
+          cells: CodeExercise.map_stitched((_, c) => cell(c), m.cells),
+        })
+      | Derivation(m) => Derivation(derivation(m))
+      | Theorem(m) =>
+        let { prelude, lemmas, theorem }: TheoremExerciseMode.Model.cells =
+          m.cells;
+        Theorem({
+          ...m,
+          cells: {
+            prelude: cell(prelude),
+            lemmas: cell(lemmas),
+            theorem: cell(theorem),
+          },
+        });
+      };
+    let lesson = (e: TutorialsMode.Exercise.t) =>
+      if (Lazy.is_val(e.model)) {
+        let m = Lazy.force(e.model);
+        TutorialsMode.Exercise.of_model({
+          ...m,
+          cells: Tutorial.map_stitched((_, c) => cell(c), m.cells),
+        });
+      } else {
+        e;
+      };
+    let scratch = ScratchMode.Model.for_history(~cell, ~derivation);
+    switch (model) {
+    | Scratch(m) => Scratch(scratch(m))
+    | Documentation(m) => Documentation(scratch(m))
+    | Tutorial(m) =>
+      Tutorial({
+        ...m,
+        exercises: List.map(m.exercises, ~f=lesson),
+      })
+    | Exercises(m) =>
+      Exercises({
+        ...m,
+        exercises: List.map(m.exercises, ~f=exercise),
+      })
+    | Config(m) =>
+      Config({
+        ...m,
+        configs: List.map(m.configs, ~f=((k, c)) => (k, cell(c))),
+      })
+    };
+  };
 
   let with_present_chats = (~from: t, model: t): t =>
     switch (model) {

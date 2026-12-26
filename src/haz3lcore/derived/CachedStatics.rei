@@ -30,7 +30,7 @@ type t = {
   targets: Language.Sample.targets,
   probe_ids: Util.Id.Map.t(unit),
   probe_all: bool,
-  catch_up: option(Zipper.t => t),
+  catch_up: option((t, Zipper.t) => t),
   /* The checked program and the program now in the editor. They differ
      only while an edit is waiting for statics. Ids can survive edits. */
   revision: int,

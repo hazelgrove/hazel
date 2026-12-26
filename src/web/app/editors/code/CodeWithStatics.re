@@ -179,12 +179,9 @@ module Update = {
      * tool path OFFERED for this very program (CachedStatics.offered_for),
      * computed there for its error check — one statics pass per tool call
      * instead of several. */
-    /* A deferred edit must not keep every earlier catch-up closure alive. */
-    let previous: CachedStatics.t = {
-      ...statics,
-      catch_up: None,
-    };
-    let do_init = (~previous=previous, editor: Editor.t) =>
+    /* Pass the state at refresh time. Closing over it would keep the
+       previous walk even in an undo entry, and chain deferred edits. */
+    let do_init = (~previous, editor: Editor.t) =>
       switch (
         ctx == None
         && ana == None
@@ -210,10 +207,10 @@ module Update = {
       };
     /* Probe placement can run the check twice on refresh. Both checks
        answer the same edit. */
-    let do_init = (~previous=previous, editor) => {
+    let finishing = !is_edited && CachedStatics.outdated(statics);
+    let do_init = (~previous, editor) => {
       let check = () => do_init(~previous, editor);
-      !is_edited && CachedStatics.outdated(statics)
-        ? CachedStatics.finish(statics, check) : check();
+      finishing ? CachedStatics.finish(previous, check) : check();
     };
     /* An edit's refresh was deferred, and is not coming: undo restored this
      * state after the refresh had run (a pin made while it was waiting). */
@@ -249,20 +246,23 @@ module Update = {
        that the current editor may have a different typing context. */
     let statics =
       needs_refresh
-        ? do_init(editor)
+        ? do_init(~previous=statics, editor)
         : is_edited && !remote
             ? {
               ...statics,
               catch_up:
                 Some(
-                  zipper =>
-                    do_init({
-                      ...editor,
-                      state: {
-                        ...editor.state,
-                        zipper,
+                  (previous, zipper) =>
+                    do_init(
+                      ~previous,
+                      {
+                        ...editor,
+                        state: {
+                          ...editor.state,
+                          zipper,
+                        },
                       },
-                    }),
+                    ),
                 ),
               requested: CachedStatics.fresh_revision(),
             }

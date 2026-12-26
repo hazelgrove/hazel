@@ -1220,6 +1220,55 @@ let module_items_as_written = (items: list(Mod.t)): list(Mod.t) => {
   out;
 };
 
+let item_rest = (e: t) =>
+  switch (e.term) {
+  | Let(_, _, body)
+  | ModuleExp(_, _, body)
+  | Theorem(_, _, body)
+  | TyAlias(_, _, body)
+  | Seq(_, body)
+  | Use(_, body)
+  | Filter(_, body) => Some(body)
+  | Module(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | ListLit(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Test(_)
+  | HintedTest(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Var(_)
+  | Constructor(_)
+  | Closure(_)
+  | DrvQuote(_)
+  | LivelitName(_) => None
+  };
+
 /* Written out by form, as map_term leaves out a constructor's type, a closure's
    environment and a derivation's terms. */
 let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
@@ -1293,21 +1342,12 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     | Module(_)
     | ModuleExp(_) => ()
     };
-    switch (e.term) {
-    | Let(_)
-    | ModuleExp(_)
-    | Seq(_)
-    | Use(_)
-    | TyAlias(_)
-    | Theorem(_)
-    | Filter(_) =>
+    switch (item_rest(e)) {
+    | Some(_) =>
       note(e.annotation);
       pending := [(() => ignore(continue(e))), ...pending^];
       e;
-    /* Only the forms above are put off, for the depth of the stack. Any other
-       is visited at once: which of the two it is does not change what is
-       visited. */
-    | _ => f(continue, e)
+    | None => f(continue, e)
     };
   }
   and f_pat = (continue, p: Pat.t): Pat.t => {

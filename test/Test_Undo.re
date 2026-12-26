@@ -1080,6 +1080,45 @@ let tests = (
       },
     ),
     test_case(
+      "undo and redo keep the answers but release the definition walk",
+      `Quick,
+      () => {
+        let statics = (m: History.Model.t) =>
+          Page.Update.get_editor(m.current).statics;
+        let edit = (m, s) => {
+          CodeWithStatics.StaticsDebounce.force_on_next := true;
+          calculate_with_scheduled(~is_edited=true, apply(m, insert(s)));
+        };
+        let restored = (original, m) => {
+          let st = statics(m);
+          check(
+            bool,
+            "live walk",
+            true,
+            Option.is_some(statics(original).definitions),
+          );
+          check(bool, "released walk", true, Option.is_none(st.definitions));
+          check(
+            bool,
+            "kept answers",
+            true,
+            phys_equal(st.info_map, statics(original).info_map),
+          );
+        };
+        let first = edit(mk_model(), "1");
+        let second = edit(first, "2");
+        let back = apply(second, undo);
+        restored(first, back);
+        restored(second, apply(back, redo));
+        check(
+          bool,
+          "new walk",
+          true,
+          Option.is_some(statics(edit(back, "3")).definitions),
+        );
+      },
+    ),
+    test_case(
       "edit then undo restores the original state",
       `Quick,
       () => {

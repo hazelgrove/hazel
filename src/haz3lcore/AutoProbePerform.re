@@ -74,56 +74,6 @@ let local_toplevel_def_body_id =
     | None => None
     };
 
-  /* a definition with items of its own, which the walk goes into */
-  let holds_items = (def: Exp.t): bool =>
-    switch (def.term) {
-    | Module(_) => true
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | DynamicErrorHole(_)
-    | Deferral(_)
-    | Undefined
-    | Atom(_)
-    | ListLit(_)
-    | Fun(_)
-    | TypFun(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | Dot(_)
-    | Let(_)
-    | Theorem(_)
-    | ProofObject(_)
-    | Forall(_)
-    | FixF(_)
-    | TyAlias(_)
-    | Use(_)
-    | Ap(_)
-    | TypAp(_)
-    | DeferredAp(_)
-    | If(_)
-    | Seq(_)
-    | Test(_)
-    | HintedTest(_)
-    | Filter(_)
-    | Parens(_)
-    | Projector(_)
-    | Cons(_)
-    | ListConcat(_)
-    | UnOp(_)
-    | BinOp(_)
-    | BuiltinFun(_)
-    | Match(_)
-    | TupleExtension(_)
-    | Asc(_)
-    | ModuleExp(_)
-    | Var(_)
-    | Constructor(_)
-    | Closure(_)
-    | DrvQuote(_)
-    | LivelitName(_) => false
-    };
-
   let find_target = (starting_id: Id.t, ancestors: list(Id.t)): option(Id.t) => {
     let ancestors = Array.of_list(ancestors);
     let rec walk = (idx: int): option(Id.t) =>
@@ -132,22 +82,25 @@ let local_toplevel_def_body_id =
       } else {
         let anc_id = ancestors[idx];
         let child_id = idx == 0 ? starting_id : ancestors[idx - 1];
-        /* the item after this one, or the items a definition holds */
-        let into = (def: Exp.t, body: Exp.t) =>
-          Id.equal(child_id, IdTagged.rep_id(body))
-          || Id.equal(child_id, IdTagged.rep_id(def))
-          && holds_items(def);
+        let at = e => Id.equal(child_id, IdTagged.rep_id(e));
         switch (PageStatics.lookup(anc_id, statics)) {
-        | Some(
-            InfoExp({
-              user_term:
-                { term: Let(_, def, body) | ModuleExp(_, def, body), _ },
-              _,
-            }),
-          ) =>
-          into(def, body) ? walk(idx - 1) : Some(IdTagged.rep_id(def))
-        | Some(InfoExp({ user_term: { term: Module(_), _ }, _ })) =>
-          walk(idx - 1)
+        | Some(InfoExp({ user_term, _ })) =>
+          let rest = Exp.item_rest(user_term);
+          if (Option.exists(rest, ~f=at)) {
+            walk(idx - 1);
+          } else {
+            switch (user_term.term) {
+            | Module(_) => walk(idx - 1)
+            | Let(_, def, _)
+            | ModuleExp(_, def, _) =>
+              at(def) && Exp.is_module(def)
+                ? walk(idx - 1) : Some(IdTagged.rep_id(def))
+            | Seq(e, _) =>
+              at(e) ? walk(idx - 1) : Some(IdTagged.rep_id(e))
+            | Theorem(_, def, _) => Some(IdTagged.rep_id(def))
+            | _ => Option.is_some(rest) ? None : Some(anc_id)
+            };
+          };
         | Some(
             InfoMod({
               user_term:
@@ -160,79 +113,10 @@ let local_toplevel_def_body_id =
               _,
             }),
           ) =>
-          Id.equal(child_id, IdTagged.rep_id(def)) && holds_items(def)
+          at(def) && Exp.is_module(def)
             ? walk(idx - 1) : Some(IdTagged.rep_id(def))
         | Some(InfoMod({ user_term: { term: ModType(_), _ }, _ })) => None
-        | Some(InfoExp({ user_term: { term: Seq(e1, e2), _ }, _ })) =>
-          let e1_id = IdTagged.rep_id(e1);
-          let e2_id = IdTagged.rep_id(e2);
-          if (Id.equal(child_id, e1_id) || Id.equal(child_id, e2_id)) {
-            walk(idx - 1);
-          } else {
-            Some(e1_id);
-          };
         | Some(
-            InfoExp({ user_term: { term: Theorem(_, def, body), _ }, _ }),
-          ) =>
-          Id.equal(child_id, IdTagged.rep_id(body))
-            ? walk(idx - 1) : Some(IdTagged.rep_id(def))
-        /* directives over the rest, which the walk goes on in */
-        | Some(
-            InfoExp({
-              user_term: { term: TyAlias(_, _, body) | Use(_, body), _ },
-              _,
-            }),
-          )
-        | Some(InfoExp({ user_term: { term: Filter(_, body), _ }, _ })) =>
-          if (Id.equal(child_id, IdTagged.rep_id(body))) {
-            walk(idx - 1);
-          } else {
-            None;
-          }
-        /* a form without items after it: the expression at the cursor */
-        | Some(
-            InfoExp({
-              user_term:
-                {
-                  term:
-                    Invalid(_) | EmptyHole | MultiHole(_) | DynamicErrorHole(_) |
-                    Deferral(_) |
-                    Undefined |
-                    Atom(_) |
-                    ListLit(_) |
-                    Fun(_) |
-                    TypFun(_) |
-                    Tuple(_) |
-                    LabelLit(_) |
-                    Dot(_) |
-                    ProofObject(_) |
-                    Forall(_) |
-                    FixF(_) |
-                    Ap(_) |
-                    TypAp(_) |
-                    DeferredAp(_) |
-                    If(_) |
-                    Test(_) |
-                    HintedTest(_) |
-                    Parens(_) |
-                    Projector(_) |
-                    Cons(_) |
-                    ListConcat(_) |
-                    UnOp(_) |
-                    BinOp(_) |
-                    BuiltinFun(_) |
-                    Match(_) |
-                    TupleExtension(_) |
-                    Asc(_) |
-                    Var(_) |
-                    Constructor(_) |
-                    Closure(_) |
-                    DrvQuote(_) |
-                    LivelitName(_),
-                  _,
-                },
-              _,
-            }) |
             InfoMod({
               user_term:
                 {
