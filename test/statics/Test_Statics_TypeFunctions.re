@@ -487,7 +487,8 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in id@<Opt>(Yes(1))|},
           ("", "poly a, ? -> (a, ?) -> a"),
           ("", "poly ? -> ? -> ?"),
         ];
-        let binders = ["a", "b", "c", "?"];
+        let binders =
+          QuickAndSlow.is_quick_run ? ["a", "?"] : ["a", "b", "c", "?"];
         List.iter(expected, ~f=((defs, ty)) =>
           List.iter(List.cartesian_product(binders, binders), ~f=((x, y)) =>
             if (String.equal(x, "?") || !String.equal(x, y)) {
@@ -1206,20 +1207,27 @@ let x : (C1(Bool), ?(Int), Foo) = ((1, true), 2, ?) in x|},
     test_case(
       "a constructor is suggested exactly where statics accepts it", `Quick, () =>
       List.iter(
-        [
-          "Option(Int)",
-          "Int -> Option(Int)",
-          "Bool -> Option(Int)",
-          "poly a -> Option(a)",
-          "poly a -> a -> Option(a)",
-          "poly a -> Int -> Option(a)",
-          "Either(Int, Bool)",
-          "Int -> Either(Int, Bool)",
-          "Bool -> Either(Int, Bool)",
-          "poly a, b -> a -> Either(a, b)",
-          "Int",
-          "[Option(Int)]",
-        ],
+        QuickAndSlow.is_quick_run
+          ? [
+            "Option(Int)",
+            "Int -> Option(Int)",
+            "poly a, b -> a -> Either(a, b)",
+            "Int",
+          ]
+          : [
+            "Option(Int)",
+            "Int -> Option(Int)",
+            "Bool -> Option(Int)",
+            "poly a -> Option(a)",
+            "poly a -> a -> Option(a)",
+            "poly a -> Int -> Option(a)",
+            "Either(Int, Bool)",
+            "Int -> Either(Int, Bool)",
+            "Bool -> Either(Int, Bool)",
+            "poly a, b -> a -> Either(a, b)",
+            "Int",
+            "[Option(Int)]",
+          ],
         ~f=ty => {
           let hole =
             info_where(

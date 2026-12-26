@@ -177,6 +177,7 @@ let tests = (
       ),
     ),
     safe(
+      ~speed_level=`Slow,
       "partition unfinished lines, with and without blank lines between",
       on_each(
         [

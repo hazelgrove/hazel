@@ -65,7 +65,7 @@ let tests = (
     ),
     test_case(
       "a long list is built and walked on the trampoline (quick)", `Quick, () =>
-      deep_list_test(2000)
+      deep_list_test(500)
     ),
     /* Passing a function value of unknown type to `map` (`? -> ?`) or wrapping
        its tuple argument in parentheses must not add per-element cast work. */

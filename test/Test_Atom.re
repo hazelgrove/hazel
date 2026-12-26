@@ -124,43 +124,42 @@ let tests = (
         Atom.to_literal(Float(5e-324)),
       )
     ),
-    /* `Quick, so that the quick tests check it too */
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      QCheck.Test.make(
-        ~name="Floats are equal exactly when they print alike",
-        ~count=1000,
-        QCheck.quad(any_float, short_digits, short_digits, exponent),
-        ((a, j, k, e)) => {
-          let sum = decimal(j, e) +. decimal(k, e);
-          List.iter(
-            [
-              (a, a),
-              (a, Stdlib.Float.succ(a)),
-              (a, Stdlib.Float.pred(a)),
-              (a, Float.neg(a)),
-              (0.0, (-0.0)),
-              (0.000017, 0.0000172),
-              (0.1 +. 0.2, 0.3),
-              (sum, float_of_string(Atom.to_literal(Float(sum)))),
-              /* the same sum, added in decimals */
-              (sum, decimal(j + k, e)),
-            ],
-            ~f=((x, y)) =>
-            if (!Float.is_inf(x) && !Float.is_inf(y)) {
-              let (a, b) = Atom.(Float(x), Float(y));
-              check(
-                bool,
-                Printf.sprintf("%.17g and %.17g", x, y),
-                String.equal(Atom.to_literal(a), Atom.to_literal(b)),
-                Atom.equal(a, b),
-              );
-            }
-          );
-          true;
-        },
-      ),
-    ),
+  ]
+  @ QuickAndSlow.law(
+      ~quick=200,
+      ~count=1000,
+      "Floats are equal exactly when they print alike",
+      QCheck.quad(any_float, short_digits, short_digits, exponent),
+      ((a, j, k, e)) => {
+        let sum = decimal(j, e) +. decimal(k, e);
+        List.iter(
+          [
+            (a, a),
+            (a, Stdlib.Float.succ(a)),
+            (a, Stdlib.Float.pred(a)),
+            (a, Float.neg(a)),
+            (0.0, (-0.0)),
+            (0.000017, 0.0000172),
+            (0.1 +. 0.2, 0.3),
+            (sum, float_of_string(Atom.to_literal(Float(sum)))),
+            /* the same sum, added in decimals */
+            (sum, decimal(j + k, e)),
+          ],
+          ~f=((x, y)) =>
+          if (!Float.is_inf(x) && !Float.is_inf(y)) {
+            let (a, b) = Atom.(Float(x), Float(y));
+            check(
+              bool,
+              Printf.sprintf("%.17g and %.17g", x, y),
+              String.equal(Atom.to_literal(a), Atom.to_literal(b)),
+              Atom.equal(a, b),
+            );
+          }
+        );
+        true;
+      },
+    )
+  @ [
     test_case(
       "conversions_from: Int has one entry per other class",
       `Quick,

@@ -537,7 +537,7 @@ let show_kinds = kinds =>
 
 let qcheck_well_kinded =
   QuickAndSlow.law(
-    ~quick=50,
+    ~quick=10,
     ~count=500,
     "A type made for a kind has it, and no kind error",
     arb_program(~wild=false),
@@ -637,7 +637,7 @@ let qcheck_one_mark = {
     "TypParamApplyNonArrowKind",
   ];
   QuickAndSlow.law(
-    ~quick=30,
+    ~quick=6,
     ~count=500,
     "One kind error gives one mark, and leaves the others as they are",
     QCheck.make(
@@ -692,7 +692,7 @@ let has_hole =
 
 let qcheck_recorded =
   QuickAndSlow.law(
-    ~quick=50,
+    ~quick=20,
     ~count=500,
     "The recorded kind of a type is that it has in its scope, and what is marked is erased",
     arb_program(~wild=true),

@@ -487,7 +487,7 @@ let fib_src = "let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in\nf
 let test_expensive_small_program_reuses = (): test_case(_) =>
   test_case(
     "an expensive small program reuses its last evaluation",
-    `Quick,
+    `Slow,
     () => {
       let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
       let (_, req1) = request(exp1);

@@ -87,6 +87,20 @@ let tests = (
           | _ => false
           };
         let words = List.filter(FormId.delims, ~f=Token.is_unqualified_var);
+        /* Exercise module item prefixes plus a sample of the rest in
+           quick runs. The full run checks every delimiter. */
+        let words =
+          QuickAndSlow.is_quick_run
+            ? List.filteri(words, ~f=(i, w) =>
+                i
+                % 5 == 0
+                || List.mem(
+                     ["let", "type", "module", "private", "readonly"],
+                     w,
+                     ~equal=String.equal,
+                   )
+              )
+            : words;
         check(
           list(string),
           "form words whose printed label does not read back",
@@ -100,8 +114,8 @@ let tests = (
           "form words quoted though they read back bare",
           [],
           List.filter(words, ~f=w =>
-            reads_as(w, w)
-            && !String.equal(Token.quote_label_when_necessary(w), w)
+            !String.equal(Token.quote_label_when_necessary(w), w)
+            && reads_as(w, w)
           ),
         );
       },

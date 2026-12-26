@@ -206,7 +206,7 @@ let gen_use = (scope): Gen.t((string, leaf)) =>
 let value_names = ["x", "x'", "y", "string_length"];
 
 /* An item: its text and what it adds, the newest first. */
-let rec gen_item = (~depth, scope): Gen.t((string, list(entry))) => {
+let rec gen_item = (~width, ~depth, scope): Gen.t((string, list(entry))) => {
   open Gen;
   let gen_let = {
     let* x = oneof_list(value_names);
@@ -261,7 +261,7 @@ let rec gen_item = (~depth, scope): Gen.t((string, list(entry))) => {
   };
   let gen_module = {
     let* m = oneof_list(["M", "T"]);
-    let* (text, entries) = gen_items(~depth=depth - 1, scope);
+    let* (text, entries) = gen_items(~width, ~depth=depth - 1, scope);
     return((
       "module " ++ m ++ " = { " ++ text ++ " }",
       [Value(m, Module(entries))],
@@ -302,16 +302,17 @@ let rec gen_item = (~depth, scope): Gen.t((string, list(entry))) => {
   );
 }
 /* Some items after each other, and what they define. */
-and gen_items = (~sep="; ", ~depth, scope): Gen.t((string, list(entry))) => {
+and gen_items =
+    (~sep="; ", ~width, ~depth, scope): Gen.t((string, list(entry))) => {
   open Gen;
   let rec go = (n, texts, entries) =>
     if (n == 0) {
       return((String.concat(~sep, List.rev(texts)), entries));
     } else {
-      let* (text, added) = gen_item(~depth, entries @ scope);
+      let* (text, added) = gen_item(~width, ~depth, entries @ scope);
       go(n - 1, [text, ...texts], added @ entries);
     };
-  let* n = int_range(1, 5);
+  let* n = int_range(1, width);
   go(n, [], []);
 };
 
@@ -322,10 +323,10 @@ type drawn = {
   leaves: list((string, leaf)),
 };
 
-let gen_drawn: Gen.t(drawn) = {
+let gen_drawn = (width): Gen.t(drawn) => {
   open Gen;
-  let* (outer, scope) = gen_items(~sep=" in ", ~depth=1, []);
-  let* (items, entries) = gen_items(~depth=1, scope);
+  let* (outer, scope) = gen_items(~width, ~sep=" in ", ~depth=1, []);
+  let* (items, entries) = gen_items(~width, ~depth=1, scope);
   let leaves =
     leaves_in([Value("Q", Module(entries))])
     /* Those of the modules in it as well. */
@@ -1662,6 +1663,7 @@ let test_running_is_linear =
     },
   );
 
+let drawn = width => QCheck.make(gen_drawn(width), ~print=show_drawn);
 let tests = (
   "Evaluator.ModuleLaws",
   List.concat([
@@ -1685,14 +1687,16 @@ let tests = (
       ~quick=1,
       ~count=100,
       "A module's members are what a model says, at each step",
-      QCheck.make(gen_drawn, ~print=show_drawn),
+      ~slow_cases=drawn(5),
+      drawn(2),
       is_as_modeled,
     ),
     QuickAndSlow.law(
       ~quick=2,
       ~count=100,
       "A module's value reads back as it is printed",
-      QCheck.make(gen_drawn, ~print=show_drawn),
+      ~slow_cases=drawn(5),
+      drawn(2),
       reads_back,
     ),
     QuickAndSlow.law(

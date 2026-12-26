@@ -239,7 +239,7 @@ let accepted_by_name = (literal): bool => {
 
 let law = (~print=print, name, holds) =>
   QuickAndSlow.law(
-    ~quick=75,
+    ~quick=20,
     ~count=300,
     name,
     QCheck.make(~print, literal),

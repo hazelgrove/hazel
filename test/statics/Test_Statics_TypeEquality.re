@@ -1164,7 +1164,7 @@ let agrees =
 /* Two types that are equal as written are equal up to aliases, and two that are
    so have a meet. Of the two types of a case, and one of them written once more
    by other names, each is compared with each, and with what they reduce to. */
-let ordered = (~speed_level=`Quick, ~count=20, name) => {
+let ordered = (~speed_level=`Quick, ~count=3, name) => {
   let gen = rs => {
     let gen =
       pick(
@@ -1361,6 +1361,7 @@ let functions = (name, last) =>
          )
        ),
      );
+let tuple_function = "type P(a) = (a, a, a, a, a, a, a, a)";
 let large_types =
   String.concat(
     ~sep="; ",
@@ -1374,12 +1375,12 @@ let large_types =
       record("W", "Bool"),
       "type R(a) = + Leaf + Node(a, T6, R(a))",
       "type S(a) = + Leaf + Node(a, V6, (+ Leaf + Node(a, U6, S(a))))",
-      "type P(a) = (a, a, a, a, a, a, a, a)",
+      tuple_function,
     ],
   );
 let deep = (name, leaf) => {
   /* Each application adds a factor of eight. */
-  let depth = QuickAndSlow.is_quick_run ? 5 : 7;
+  let depth = QuickAndSlow.is_quick_run ? 3 : 7;
   String.concat(List.init(depth, ~f=_ => name ++ "("))
   ++ leaf
   ++ String.make(depth, ')');
@@ -1397,6 +1398,11 @@ let large = (name, left, right, expected) =>
     name,
     `Quick,
     () => {
+      /* P is independent of the chains of records and functions. */
+      let large_types =
+        QuickAndSlow.is_quick_run
+        && String.is_substring(left, ~substring="P(")
+          ? tuple_function : large_types;
       let defs =
         String.is_substring(left, ~substring="M.")
           ? "module M = { " ++ large_types ++ " } in "

@@ -44,7 +44,13 @@ let tests = (
       () => {
         let code =
           "let big = ["
-          ++ String.concat(~sep=", ", List.init(850, ~f=string_of_int))
+          ++ String.concat(
+               ~sep=", ", /* Stay beyond the 3000-character recovery limit even with
+               fewer pieces on a quick run. */
+               QuickAndSlow.is_quick_run
+                 ? List.init(60, ~f=i => Printf.sprintf("\"%050d\"", i))
+                 : List.init(850, ~f=string_of_int),
+             )
           ++ "] in";
         check(
           bool,
@@ -67,7 +73,11 @@ let tests = (
           "let big = ("
           ++ String.concat(
                ~sep=", ",
-               List.init(500, ~f=i => Printf.sprintf("l%d=%d", i, i)),
+               QuickAndSlow.is_quick_run
+                 ? List.init(80, ~f=i =>
+                     Printf.sprintf("label%d=\"%032d\"", i, i)
+                   )
+                 : List.init(500, ~f=i => Printf.sprintf("l%d=%d", i, i)),
              )
           ++ ") in";
         check(

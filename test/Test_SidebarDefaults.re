@@ -1102,7 +1102,7 @@ let tests = (
     ),
     test_case(
       "a fresh visit shows each mode's default",
-      `Quick,
+      `Slow,
       fresh_visit_by_mode,
     ),
     test_case("a reset leaves each mode's default", `Slow, reset_by_mode),
@@ -1118,7 +1118,7 @@ let tests = (
     ),
     test_case(
       "Tutorial -> Edit Shortcuts -> Tutorial keeps both sidebars",
-      `Quick,
+      `Slow,
       config_round_trip_keeps_both_sidebars,
     ),
     test_case(

@@ -226,10 +226,10 @@ let step_through =
   go(100, exp);
 };
 
-let no_marks_when_stepped = (name, src) =>
+let no_marks_when_stepped = (~speed=`Quick, name, src) =>
   test_case(
     name,
-    `Quick,
+    speed,
     () => {
       let shown = ref(0);
       let on_state = (exp, _) => {
@@ -774,6 +774,7 @@ m.two@<Int>(4)|},
       "type L(a) = + Nil + Cons(a, L(a)) in let copy : poly a -> L(a) -> L(a) = typfun a -> fun l -> case l | Nil => Nil | Cons(h, t) => Cons(h, copy@<a>(t)) end in copy@<Int>(Cons(5, Nil))",
     ),
     no_marks_when_stepped(
+      ~speed=`Slow,
       "Stepper: an unrolled function of two type variables",
       "type L(a) = + Nil + Cons(a, L(a)) in let map : poly a, b -> (a -> b, L(a)) -> L(b) = typfun a, b -> fun (f, l) -> case l | Nil => Nil | Cons(h, t) => Cons(f(h), map@<a, b>(f, t)) end in map@<Int, String>(string_of_int, Cons(5, Nil))",
     ),
@@ -942,10 +943,13 @@ m.two@<Int>(4)|},
             ~on_state=(exp, _) => check_all(exp),
             /* Keep equal siblings and the pause directly on a redex.
                The full run also follows the recursive calls. */
-            pause_fac_program(
-              QuickAndSlow.is_quick_run
-                ? "fac(1) + fac(1)" : "fac(3) + fac(3)",
-            ),
+            QuickAndSlow.is_quick_run
+              ? elaborate(
+                  AtOnce.exp(
+                    "let f = fun (x : Int) -> x in pause f($v) in f(1) + f(1)",
+                  ),
+                )
+              : pause_fac_program("fac(3) + fac(3)"),
           );
         ();
       },

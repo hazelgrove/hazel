@@ -22,7 +22,7 @@ let tests = (
   [
     test_case(
       "boot hydrates only the current slide",
-      `Quick,
+      `Slow,
       () => {
         let settings = Language.CoreSettings.on;
         let names =

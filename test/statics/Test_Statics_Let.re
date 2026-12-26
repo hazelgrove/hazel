@@ -158,7 +158,7 @@ let rec gen_recursive_lets = (~fns, ~vars, size): QCheck.Gen.t(string) => {
    kept from one of them, or missing, shows here. */
 let uses_see_binder_types =
   QuickAndSlow.law(
-    ~quick=25,
+    ~quick=4,
     ~count=100,
     "every use of a variable has the type its binder records",
     QCheck.make(

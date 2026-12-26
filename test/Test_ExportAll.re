@@ -244,26 +244,25 @@ let edited_config = (): CM.Model.persistent => {
   /* A short program of the slide's kind of text: the whole built-in slide
      takes seconds to parse, and what is exported is the stored text. */
   let edited = "# my shortcuts #\nlet my_shortcuts =\n  ^^probe(1)\nin my_shortcuts";
-  CM.Model.persist(
-    CM.Model.unpersist(
-      ~settings,
+  let stored = (
+    1,
+    [
+      (CM.Model.persistence_key(ColorScheme), None),
       (
-        1,
-        [
-          (CM.Model.persistence_key(ColorScheme), None),
-          (
-            CM.Model.persistence_key(Shortcuts),
-            Some(
-              CellEditor.Model.from_persistent_zipper(
-                ~root=Exp,
-                Haz3lcore.PersistentZipper.of_slide_text(edited),
-              ),
-            ),
+        CM.Model.persistence_key(Shortcuts),
+        Some(
+          CellEditor.Model.from_persistent_zipper(
+            ~root=Exp,
+            Haz3lcore.PersistentZipper.of_slide_text(edited),
           ),
-        ],
+        ),
       ),
-    ),
+    ],
   );
+  /* The export tests use the stored zipper directly. In the full run
+     also normalize it through the live editor, loading the Colors slide. */
+  QuickAndSlow.is_quick_run
+    ? stored : CM.Model.persist(CM.Model.unpersist(~settings, stored));
 };
 
 let configuration_round_trips = () => {
@@ -402,7 +401,7 @@ let tests = (
     ),
     test_case(
       "derivation doc slides survive export + import",
-      `Quick,
+      `Slow,
       derivation_doc_slides_round_trip,
     ),
     test_case(

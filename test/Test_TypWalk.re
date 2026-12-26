@@ -746,11 +746,11 @@ let leaves = [
 ];
 
 /* Whole programs, checked, elaborated and run. */
-let program = (~errors=0, ~growth=?, name, src: int => string) =>
+let program = (~errors=0, ~growth=?, ~n=8, name, src: int => string) =>
   at_once(
     ~growth?,
     ~count=TypWalk.work,
-    ~n=8,
+    ~n,
     name,
     n => {
       let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src(n));
@@ -835,7 +835,10 @@ let programs = [
     ++ Printf.sprintf("let x : P%d(Int, Bool) = ? in 1", n)
   ),
   /* An entry of a recursive tuple type is normalized where it is taken. */
-  program("a program with entries of entries", n =>
+  program(
+    ~n=QuickAndSlow.is_quick_run ? 5 : 8,
+    "a program with entries of entries",
+    n =>
     entries(n, "type Box(t) = (x = (t, Box(t)))")
   ),
   program("a program with entries that drop entries", n =>

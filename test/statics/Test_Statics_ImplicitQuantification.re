@@ -2341,7 +2341,7 @@ let y : O.I.T = ? in y|},
           Printf.sprintf(
             "let f : %s -> Int -> Int = (%s + (let _ : [a%d] = [] in 1)); fun x -> x in f",
             polys,
-            tree(10),
+            tree(QuickAndSlow.is_quick_run ? 8 : 10),
             k,
           );
         let exp = AtOnce.exp(src);

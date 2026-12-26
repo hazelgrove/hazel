@@ -331,11 +331,7 @@ let tests = [
   (
     "ConfigurationMode.theme_key",
     [
-      test_case(
-        "untouched slide round-trips",
-        `Quick,
-        default_key_round_trips,
-      ),
+      test_case("untouched slide round-trips", `Slow, default_key_round_trips),
       /* Slow: each loads the edited Colors slide through the store */
       test_case("edited slide round-trips", `Slow, edited_key_round_trips),
       test_case("edited slide keys differently", `Slow, edited_key_differs),

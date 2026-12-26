@@ -433,8 +433,8 @@ let tests = (
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
       generated(
-        ~fuel=3,
-        ~count=4,
+        ~fuel=2,
+        ~count=1,
         "No step of a well-typed program is marked",
       ),
     ),

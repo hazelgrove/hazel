@@ -3606,13 +3606,13 @@ let break_and_restore_first_delimiter = ((form, _)) =>
     `Quick,
     () => {
       let first = List.hd_exn(String.split(form, ~on=' '));
+      let start =
+        perform(
+          Zipper.init(),
+          string_to_ltr_actions(form) @ [Move(Start)],
+        );
       let edit_at = (n, edit) =>
-        string_to_ltr_actions(form)
-        @ [Move(Start)]
-        @ mv_r(n)
-        @ edit
-        |> perform(Zipper.init())
-        |> check_reads_as(form);
+        mv_r(n) @ edit |> perform(start) |> check_reads_as(form);
       let backspace = Destruct(Local(Left, ByChar));
       List.iteri(
         Token.to_list(first),
@@ -3663,9 +3663,10 @@ let edit_unfinished_form = {
         )
       ),
     );
-  QCheck.Test.make(
-    ~name="Every short edit of an unfinished form has a term",
+  QuickAndSlow.law(
+    ~quick=8,
     ~count=40,
+    "Every short edit of an unfinished form has a term",
     arb,
     ((form, n, edits)) => {
       let edit = (z, action) =>
@@ -3716,7 +3717,7 @@ let unfinished_form_tests =
   ]
   @ List.map(unfinished_forms, ~f=type_before_and_finish)
   @ List.map(unfinished_forms, ~f=break_and_restore_first_delimiter)
-  @ [QCheck_alcotest.to_alcotest(~speed_level=`Quick, edit_unfinished_form)];
+  @ edit_unfinished_form;
 
 /* Segment paste cache tests.
  * These test the internal optimization where copy/paste reuses the

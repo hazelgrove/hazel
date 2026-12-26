@@ -62,7 +62,8 @@ let tests =
               let text = String.make(n, 'y') ++ " : (a=Int) ... B";
               exp_check(parens(parse_exp(text)), "(" ++ text ++ ")");
             },
-          List.range(80, 101),
+          QuickAndSlow.is_quick_run
+            ? [80, 83, 84, 85, 99, 100] : List.range(80, 101),
         )
       ),
       /* Test_ParserPieces finds wrong splits, but not that text is split too

@@ -135,6 +135,7 @@ let tests = (
       ),
     ),
     rejected(
+      ~speed=`Slow,
       "recursive calls that branch",
       two_lists("(N([a]), N((a, Int)))", "(O([a]), O((a, Bool)))", "Int"),
     ),
