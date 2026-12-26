@@ -85,7 +85,8 @@ let test_syntax = () => {
 let test_owns_caret = () => {
   let z = table();
   let ids = splice_ids(z);
-  let owns = (z, n) => SubEditor.owns_caret(sub(z, List.nth_exn(ids, n)), z);
+  let owns = (z, n) =>
+    SubEditor.owns_caret(sub(z, List.nth_exn(ids, n)), z);
   check(bool, "outside, no cell", false, owns(z, 0));
   let z = into(z, 1, 1);
   check(bool, "its own cell", true, owns(z, 1));
@@ -124,7 +125,10 @@ let test_reframe_action = () => {
     "a drag too",
     true,
     Action.equal(
-      SubEditor.reframe_action(sub(z, id), Select(Resize(Point(goal, None)))),
+      SubEditor.reframe_action(
+        sub(z, id),
+        Select(Resize(Point(goal, None))),
+      ),
       Select(Resize(SplicePoint(id, goal))),
     ),
   );

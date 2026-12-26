@@ -336,8 +336,8 @@ let rec pieces = (~hidden=_ => false, seg: Segment.t): list((Id.t, string)) =>
         ),
         ...List.concat_map(t.children, ~f=pieces(~hidden)),
       ]
-    | Grout({ id, shape: Convex }) => [(id, "?")]
-    | Grout({ id, shape: Concave }) => [(id, "~")]
+    | Grout({ id, shape: Convex, _ }) => [(id, "?")]
+    | Grout({ id, shape: Concave, _ }) => [(id, "~")]
     | Secondary(w) => [(w.id, Haz3lcore.Secondary.get_string(w.content))]
     | Projector(p) => [
         (p.id, ProjectorCore.Kind.name(p.kind)),
