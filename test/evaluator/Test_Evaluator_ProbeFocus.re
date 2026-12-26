@@ -142,6 +142,288 @@ clamp(150);
 clamp(-45);
 clamp(92)|};
 
+/* What the page does to a probe on a row, one step at a time. */
+[@deriving show({ with_path: false })]
+type step =
+  /* The projector's pointerdown sends Focus; then a click on a type probe's
+     arrow sends its new model, and one on a value the sample. */
+  | Click(int)
+  /* Pin the selected call, or unpin it. */
+  | Pin
+  /* Turn a value probe into a type probe, or the reverse. */
+  | Switch(int)
+  | Type_space;
+
+/* A program with at most one probe a row: a value or type probe where [kinds]
+ * says, and with [auto] a value probe of autoprobe on each row it leaves. */
+[@deriving show({ with_path: false })]
+type probed = {
+  code: string,
+  kinds: list((int, Haz3lcore.ProjectorCore.Kind.t)),
+  auto: bool,
+  steps: list(step),
+};
+
+/* Take the steps, and check after each that only value probes choose the
+ * selected call:
+ * - a click on a type probe leaves the sample focus as it was,
+ * - a click on a value probe with samples selects a call of that probe,
+ * - no step moves the focus to a sample of another kind of probe,
+ * - without a value probe nothing is selected,
+ * - a selected call shows at a value probe, if one has samples and no pin
+ *   holds the call. */
+let only_value_probes_select = (ed: editor, { kinds, auto, steps, _ }) => {
+  open Haz3lcore;
+  let settings = {
+    ...CoreSettings.on,
+    assist: false,
+  };
+  let statics = {
+    ...CachedStatics.empty,
+    info_map: ed.info_map,
+  };
+  let focus_of = (m: Editor.Model.t) =>
+    m.state.zipper.refractors.sample_focus;
+  let kind_at = (m: Editor.Model.t, id) =>
+    ProbePerform.refractor_kind(id, m.state.zipper);
+  let calculate = (~is_edited=false, m: Editor.Model.t) => {
+    let dynamics =
+      Id.Map.filter_keys(ed.dynamics, ~f=id =>
+        Option.is_some(kind_at(m, id))
+      );
+    Editor.Update.calculate(
+      ~settings,
+      ~autoprobe_mode=Off,
+      ~is_edited,
+      statics,
+      dynamics,
+      m,
+    );
+  };
+  let act = (~is_edited=false, m: Editor.Model.t, a: Action.t) =>
+    switch (Editor.Update.update(~settings, a, statics, ed.dynamics, m)) {
+    | Ok(m) => calculate(~is_edited, m)
+    | Error(e) => failf("%s", Action.Failure.show(e))
+    };
+  let with_zipper = (m: Editor.Model.t, f) =>
+    calculate({
+      ...m,
+      state: {
+        ...m.state,
+        zipper: f(m.state.zipper),
+      },
+    });
+  let click = (m: Editor.Model.t, id, kind: ProjectorCore.Kind.t) => {
+    let idx =
+      ProjectorPerform.refractor_list(m.state.zipper)
+      |> List.findi(~f=(_, id') => Id.equal(id, id'))
+      |> Option.value_exn
+      |> fst;
+    let before = focus_of(m);
+    let m = act(m, Project(Focus(idx, kind, None)));
+    switch (kind, samples_of(ed, id)) {
+    | (Statics, _) =>
+      let m = act(m, Project(SetModel(idx, kind, "Dynamic")));
+      if (!Sample.Focus.equal(before, focus_of(m))) {
+        fail("a click on a type probe changed the sample focus");
+      };
+      m;
+    | (_, []) => m
+    | (_, [first, ..._]) =>
+      switch (focus_of(m).anchor) {
+      /* Among autoprobe's probes, Focus alone may take one around this. */
+      | Some({ probe_id, _ }) when auto || Id.equal(probe_id, id) => ()
+      | _ => fail("a click on a value probe selected no call of it")
+      };
+      act(
+        m,
+        Project(
+          SampleFocus(
+            Capture(Sample.capture_of_sample(first), ap_id_of(ed, id)),
+          ),
+        ),
+      );
+    };
+  };
+  let take = (m: Editor.Model.t, step) => {
+    let toggle = (toggle, id) =>
+      with_zipper(m, toggle(~syntax=m.syntax, id, ed.info_map));
+    switch (step) {
+    | Click(row) =>
+      let id = probe_on_row(ed, row);
+      switch (kind_at(m, id)) {
+      | Some(kind) => click(m, id, kind)
+      | None => m
+      };
+    | Pin =>
+      switch (focus_of(m).call_stack) {
+      | [] => m
+      | stack => act(m, Project(SampleFocus(TogglePin(stack))))
+      }
+    | Switch(row) =>
+      let id = probe_on_row(ed, row);
+      switch (kind_at(m, id)) {
+      | Some(Statics) =>
+        toggle(
+          (~syntax, id, info_map) =>
+            ProbePerform.toggle_manual(~syntax, id, ~info_map),
+          id,
+        )
+      | Some(_) => toggle(ProbePerform.toggle_statics, id)
+      | None => m
+      };
+    | Type_space => act(~is_edited=true, m, Insert(" "))
+    };
+  };
+  let start = {
+    let z =
+      List.fold(kinds, ~init=ed.z, ~f=(z, (row, kind)) =>
+        Zipper.add_manual(probe_on_row(ed, row), kind, z)
+      );
+    let z =
+      auto
+        ? z
+        : Zipper.update_refractors(z, r =>
+            {
+              ...r,
+              multis: Refractors.init.multis,
+            }
+          );
+    calculate(Editor.Model.mk(z, ~root=Exp));
+  };
+  List.fold(
+    steps,
+    ~init=start,
+    ~f=(m, step) => {
+      let before = focus_of(m);
+      let m = take(m, step);
+      let after = focus_of(m);
+      switch (after.anchor) {
+      | Some({ probe_id, _ })
+          when
+            !Option.equal(Sample.equal_span_ref, before.anchor, after.anchor)
+            && !
+                 Poly.equal(
+                   kind_at(m, probe_id),
+                   Some(ProjectorCore.Kind.Probe),
+                 ) =>
+        failf("%s selected a call no value probe shows", show_step(step))
+      | _ => ()
+      };
+      let value_probe_samples =
+        ProjectorPerform.refractor_list(m.state.zipper)
+        |> List.filter(~f=id =>
+             Poly.equal(kind_at(m, id), Some(ProjectorCore.Kind.Probe))
+           )
+        |> List.map(~f=samples_of(ed))
+        |> List.filter(~f=samples => !List.is_empty(samples));
+      if (!List.is_empty(after.call_stack)
+          && Option.is_none(after.pinned_stack)
+          && !List.is_empty(value_probe_samples)
+          && !
+               List.exists(value_probe_samples, ~f=samples =>
+                 Option.is_some(
+                   Sample.Selection.most_aligned_index(
+                     ~ap_id=None,
+                     after,
+                     samples,
+                   ),
+                 )
+               )) {
+        failf("%s left a call that no value probe shows", show_step(step));
+      };
+      let has_value_probe =
+        !Id.Map.is_empty(m.state.zipper.refractors.multis.ids)
+        || List.exists(m.state.zipper.refractors.manuals, ~f=((_, entry)) =>
+             Poly.equal(entry.kind, ProjectorCore.Kind.Probe)
+           );
+      if (!has_value_probe && !Sample.Focus.equal(after, Sample.Focus.init)) {
+        failf(
+          "%s left a call selected without a value probe",
+          show_step(step),
+        );
+      };
+      m;
+    },
+  )
+  |> ignore;
+};
+
+let calls = "let f =\nfun n ->\nn\nin\nf(1)\n+ f(2)";
+
+/* The programs of the law, each with its number of rows and evaluated once. */
+let law_programs =
+  lazy(
+    [
+      (calls, [1, 2, 4, 5]),
+      (clamp, [0, 1, 2, 3, 4, 5, 7, 8, 9]),
+      (
+        "let f(x) =\nx + 1 in\nlet g(y) =\nf(y) * 2 in\ng(1);\ng(f(3))",
+        [0, 1, 2, 3, 4, 5],
+      ),
+    ]
+    |> List.map(~f=((code, rows)) => (code, (rows, load(code))))
+  );
+let loaded = code =>
+  List.Assoc.find_exn(Lazy.force(law_programs), code, ~equal=String.equal);
+
+let arb_probed = {
+  open QCheck.Gen;
+  let gen = {
+    let* (code, (rows, _)) = oneof_list(Lazy.force(law_programs));
+    let row = oneof_list(rows);
+    let* kinds =
+      List.map(rows, ~f=row =>
+        oneof_weighted([
+          (1, return([])),
+          (2, return([(row, Haz3lcore.ProjectorCore.Kind.Statics)])),
+          (1, return([(row, Haz3lcore.ProjectorCore.Kind.Probe)])),
+        ])
+      )
+      |> flatten_list
+      |> map(List.concat);
+    let+ auto = oneof_weighted([(3, return(false)), (1, return(true))])
+    and+ steps =
+      list_size(
+        int_range(1, 8),
+        oneof_weighted([
+          (5, map(r => Click(r), row)),
+          (1, return(Pin)),
+          (2, map(r => Switch(r), row)),
+          (1, return(Type_space)),
+        ]),
+      );
+    {
+      code,
+      kinds,
+      auto,
+      steps,
+    };
+  };
+  let shrink = p =>
+    QCheck.Iter.map(
+      steps =>
+        {
+          ...p,
+          steps,
+        },
+      QCheck.Shrink.list(p.steps),
+    );
+  QCheck.make(~print=show_probed, ~shrink, gen);
+};
+
+let only_value_probes_select_law =
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=400,
+    "only value probes choose the selected call",
+    arb_probed,
+    probed => {
+      only_value_probes_select(snd(loaded(probed.code)), probed);
+      true;
+    },
+  );
+
 let tests = (
   "Evaluator.ProbeFocus",
   [
@@ -174,5 +456,41 @@ let tests = (
         [[], [7, 8, 9]],
       )
     }),
-  ],
+    test_case("Only value probes choose the call: two programs", `Quick, () =>
+      List.iter(
+        [
+          {
+            code: calls,
+            kinds: [(2, Statics), (4, Probe)],
+            auto: false,
+            steps: [
+              /* nothing selected, then a call, then a pinned one */
+              Click(2),
+              Click(2),
+              Click(4),
+              Click(2),
+              Pin,
+              Click(2),
+              /* type probes only */
+              Switch(4),
+              Type_space,
+              Click(4),
+            ],
+          },
+          {
+            /* One call reaches row 2, another row 4: when the probe on row 2
+               turns into a type probe, the selected call is that of row 4. */
+
+            code: clamp,
+            kinds: [(2, Probe), (4, Probe)],
+            auto: false,
+            steps: [Click(2), Switch(2), Click(2)],
+          },
+        ],
+        ~f=probed =>
+        only_value_probes_select(snd(loaded(probed.code)), probed)
+      )
+    ),
+  ]
+  @ only_value_probes_select_law,
 );
