@@ -89,51 +89,50 @@ let integer_text =
   );
 
 let same_integer =
-  QCheck_alcotest.to_alcotest(
-    QCheck.Test.make(
-      ~name="Int, Nat and SInt read the same integer from a string",
-      ~count=500,
-      integer_text,
-      text => {
-        let int = of_string("int_of_string", text);
-        let expect = (name, expected) => {
-          let found = of_string(name, text);
-          String.equal(found, expected)
-          || QCheck.Test.fail_reportf(
-               "%s gives %s and Int %s",
-               name,
-               found,
-               int,
-             );
+  QuickAndSlow.law(
+    ~quick=100,
+    ~count=500,
+    "Int, Nat and SInt read the same integer from a string",
+    integer_text,
+    text => {
+      let int = of_string("int_of_string", text);
+      let expect = (name, expected) => {
+        let found = of_string(name, text);
+        String.equal(found, expected)
+        || QCheck.Test.fail_reportf(
+             "%s gives %s and Int %s",
+             name,
+             found,
+             int,
+           );
+      };
+      /* Int's own answer, but for a number that the type does not have */
+      let or_error = (has, error) =>
+        switch (Bigint.of_string_opt(int)) {
+        | Some(n) when !has(n) => InvalidOperationError.show(error)
+        | Some(_)
+        | None => int
         };
-        /* Int's own answer, but for a number that the type does not have */
-        let or_error = (has, error) =>
-          switch (Bigint.of_string_opt(int)) {
-          | Some(n) when !has(n) => InvalidOperationError.show(error)
-          | Some(_)
-          | None => int
-          };
-        List.for_all([Int.max_value, Int.max_value lsr 1], ~f=max =>
-          Test_Operators.with_max(
-            max,
-            () => {
-              let top = Bigint.of_int(max);
-              expect(
-                "nat_of_string",
-                or_error(n => Bigint.(n >= zero), NegativeNat),
-              )
-              && expect(
-                   "sint_of_string",
-                   or_error(
-                     n => Bigint.(n <= top && n >= - top - one),
-                     IntegerTooBig,
-                   ),
-                 );
-            },
-          )
-        );
-      },
-    ),
+      List.for_all([Int.max_value, Int.max_value lsr 1], ~f=max =>
+        Test_Operators.with_max(
+          max,
+          () => {
+            let top = Bigint.of_int(max);
+            expect(
+              "nat_of_string",
+              or_error(n => Bigint.(n >= zero), NegativeNat),
+            )
+            && expect(
+                 "sint_of_string",
+                 or_error(
+                   n => Bigint.(n <= top && n >= - top - one),
+                   IntegerTooBig,
+                 ),
+               );
+          },
+        )
+      );
+    },
   );
 
 let no_digits =
@@ -153,7 +152,6 @@ let no_digits =
 let tests = (
   "Atom",
   [
-    same_integer,
     no_digits,
     test_case("A float prints as a decimal that reads back as it", `Quick, () =>
       List.iter(
@@ -405,5 +403,6 @@ let tests = (
         );
       },
     ),
+    ...same_integer,
   ],
 );

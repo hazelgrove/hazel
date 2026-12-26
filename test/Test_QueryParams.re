@@ -139,44 +139,40 @@ let params_of = query =>
      );
 
 let only_that_one =
-  QCheck_alcotest.to_alcotest(
-    QCheck.Test.make(
-      ~name="Setting a parameter leaves the others, in their order",
-      ~count=300,
-      QCheck.make(
-        ~print=
-          ((params, (name, value))) =>
-            Printf.sprintf(
-              "?%s with %s",
-              query_of(params),
-              query_of([(name, value)]),
-            ),
-        QCheck.Gen.(pair(list_size(0 -- 5, param), param)),
-      ),
-      ((params, (name, value))) => {
-        let before = page ++ "?" ++ query_of(params);
-        let href = after(before, name, value);
-        let query =
-          Option.value(String.chop_prefix(href, ~prefix=page), ~default=href)
-          |> String.chop_prefix_if_exists(~prefix="?");
-        let others = List.filter(~f=((n, _)) => !String.equal(n, name));
-        let (_, read) = at(href, () => JsUtil.QueryParams.get_param(name));
-        let same =
-          List.equal(((a, x), (b, y)) =>
-            String.equal(a, b) && String.equal(x, y)
-          );
-        same(
-          others(params_of(query)),
-          others(params_of(query_of(params))),
-        )
-        && List.count(params_of(query), ~f=((n, _)) =>
-             String.equal(n, name)
-           )
-        == (Option.is_some(value) ? 1 : 0)
-        && Option.equal(String.equal, read, value)
-        || QCheck.Test.fail_reportf("gives %s", href);
-      },
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=300,
+    "Setting a parameter leaves the others, in their order",
+    QCheck.make(
+      ~print=
+        ((params, (name, value))) =>
+          Printf.sprintf(
+            "?%s with %s",
+            query_of(params),
+            query_of([(name, value)]),
+          ),
+      QCheck.Gen.(pair(list_size(0 -- 5, param), param)),
     ),
+    ((params, (name, value))) => {
+      let before = page ++ "?" ++ query_of(params);
+      let href = after(before, name, value);
+      let query =
+        Option.value(String.chop_prefix(href, ~prefix=page), ~default=href)
+        |> String.chop_prefix_if_exists(~prefix="?");
+      let others = List.filter(~f=((n, _)) => !String.equal(n, name));
+      let (_, read) = at(href, () => JsUtil.QueryParams.get_param(name));
+      let same =
+        List.equal(((a, x), (b, y)) =>
+          String.equal(a, b) && String.equal(x, y)
+        );
+      same(others(params_of(query)), others(params_of(query_of(params))))
+      && List.count(params_of(query), ~f=((n, _)) =>
+           String.equal(n, name)
+         )
+      == (Option.is_some(value) ? 1 : 0)
+      && Option.equal(String.equal, read, value)
+      || QCheck.Test.fail_reportf("gives %s", href);
+    },
   );
 
-let tests = ("QueryParams", [addresses, reading, only_that_one]);
+let tests = ("QueryParams", [addresses, reading, ...only_that_one]);
