@@ -2,7 +2,7 @@
  * Round-trip tests for the eval-worker encodings (issue #2368).
  *
  * Two things matter: Marshal (the active encoding) stays depth-proof through
- * structuredClone, and every encoding is isomorphic (decode ∘ encode = id) on a
+ * structuredClone, and every offered encoding is isomorphic (decode ∘ encode = id) on a
  * normal program. Deep failure of direct/sexp is NOT asserted — raw
  * structuredClone on a deep graph overflows V8's native stack and segfaults
  * node uncatchably (in-browser it throws a catchable RangeError; that asymmetry
@@ -77,15 +77,15 @@ let test_marshal_depth_proof = (): test_case(_) =>
     },
   );
 
-/* Every encoding is isomorphic on a normal program: decode ∘ encode preserves
- * the expression. */
-let test_isomorphic =
-    (~name: string, encoding: (module WorkerServer.ENCODING)): test_case(_) =>
+/* Check what the browser can actually clone against what the panel
+ * offers. Raw Wasm GC blocks fail at structuredClone itself. */
+let test_isomorphic = (encoding: WorkerServer.encoding): test_case(_) =>
   test_case(
-    name ++ ": isomorphic",
+    WorkerServer.show_encoding(encoding) ++ ": structured clone",
     `Quick,
     () => {
-      let rt = rt_of_encoding(encoding);
+      let rt = rt_of_encoding(WorkerServer.module_of_encoding(encoding));
+      let offered = List.mem(WorkerServer.cloneable_encodings, encoding, ~equal=WorkerServer.equal_encoding);
       let e =
         IdTagged.FreshGrammar.Exp.(
           tuple([parse("let x = [1, 2, 3] in x"), float(-0.0)])
@@ -95,7 +95,12 @@ let test_isomorphic =
           response: [("cell", Ok((e', _))), ..._],
           _,
         }) =>
-        check(bool, "decoded equals original", true, Exp.fast_equal(e, e'))
+        check(bool, "cloneable encoding is offered", true, offered);
+        check(bool, "decoded equals original", true, Exp.fast_equal(e, e'));
+      | exception exn when WorkerServer.equal_encoding(encoding, Direct) =>
+        let error_name = Js_of_ocaml.Js.Js_error.of_exn(exn) |> Option.map(~f=Js_of_ocaml.Js.Js_error.name);
+        check(option(string), "clone rejected the raw object", Some("DataCloneError"), error_name);
+        check(bool, "unavailable encoding is not offered", false, offered);
       | _ => fail("round-trip did not preserve response shape")
       };
     },
@@ -1096,9 +1101,9 @@ let tests = [
       test_marshal_depth_proof(),
       test_eval_time_round_trips(),
       test_span_yojson(),
-      test_isomorphic(~name="Marshal", (module WorkerServer.MarshalEncoding)),
-      test_isomorphic(~name="Direct", (module WorkerServer.DirectEncoding)),
-      test_isomorphic(~name="Sexp", (module WorkerServer.SexpEncoding)),
+      test_isomorphic(Marshal),
+      test_isomorphic(Direct),
+      test_isomorphic(Sexp),
     ],
   ),
 ];

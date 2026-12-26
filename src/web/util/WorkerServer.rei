@@ -62,6 +62,8 @@ type encoding =
   | Direct
   | Marshal
   | Sexp;
+/** Encodings supported by the page's structuredClone benchmark. */
+let cloneable_encodings: list(encoding);
 module type ENCODING = {
   type request;
   type response;

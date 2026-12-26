@@ -140,7 +140,7 @@ let encoding_toggle = (~globals: Globals.t, e: WorkerServer.encoding): Node.t =>
 let encoding_toggles = (~globals): Node.t =>
   div_c(
     "wm-toggles",
-    List.map(~f=encoding_toggle(~globals), WorkerServer.all_of_encoding),
+    List.map(~f=encoding_toggle(~globals), WorkerServer.cloneable_encodings),
   );
 
 /* The chips are this section's own control, so they sit outside the table body. */

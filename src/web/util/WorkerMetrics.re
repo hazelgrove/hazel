@@ -27,7 +27,7 @@ let set_encodings = (encodings: list(WorkerServer.encoding)): unit =>
 let active_encodings = (): list(WorkerServer.encoding) =>
   List.filter(
     ~f=e => List.mem(enabled_encodings^, e, ~equal=Poly.equal),
-    WorkerServer.all_of_encoding,
+    WorkerServer.cloneable_encodings,
   );
 
 /* One encoding measured in one direction. A stage's duration/size is None if it
