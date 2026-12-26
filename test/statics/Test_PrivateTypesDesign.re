@@ -851,22 +851,39 @@ let interface_laws = {
         ),
       both_reject("not exhaustive"),
     )
-  @ interface_law(
-      "functions in a payload preclude equality",
-      (around, path, c, n) =>
-        visible(
-          around(
+  @ List.concat_map(
+      [
+        ("a value", ".x", false),
+        ("its module", "", false),
+        ("a containing module", "", true),
+      ],
+      ~f=((name, field, nested)) => {
+        let compare = (payload, value, around, path, c, n) => {
+          let m =
             "{ readonly type T = + "
             ++ c
-            ++ "(Int -> Int); let x : T = "
+            ++ "("
+            ++ payload
+            ++ "); let x : T = "
             ++ c
-            ++ "(fun n -> "
-            ++ n
-            ++ ") }",
-            path ++ ".x == " ++ path ++ ".x",
-          ),
-        ),
-      both_reject("has no equality"),
+            ++ "("
+            ++ value(n)
+            ++ ") }";
+          let m = nested ? "{ module Inner = " ++ m ++ " }" : m;
+          let side = path ++ field;
+          visible(around(m, side ++ " == " ++ side));
+        };
+        interface_law(
+          "an integer payload permits equality on " ++ name,
+          compare("Int", Fn.id),
+          same_result,
+        )
+        @ interface_law(
+            "functions in a payload preclude equality on " ++ name,
+            compare("Int -> Int", n => "fun n -> " ++ n),
+            both_reject("has no equality"),
+          );
+      },
     )
   @ interface_law(
       "an inferred interface omits both modules' helpers",

@@ -5682,6 +5682,26 @@ let define_hidden = (~open_patterns=true, ~by, items) =>
     }
   );
 
+/* For observations of a whole module, a readonly sum tells us
+   the representation of a sibling's value just as it does after
+   projection. Leave fully abstract members hidden. */
+let open_readonly = ty =>
+  switch (term_of(ty)) {
+  | Sig(s)
+      when
+        Map.exists(
+          member_index(s).types,
+          ~f=
+            fun
+            | Hidden(_, Some(_)) => true
+            | Hidden(_, None)
+            | Visible(_) => false,
+        ) =>
+    let items = define_hidden(~by=(_, _) => None, Sig.items(s));
+    Sig(Closed(ClosedSig.of_items(items))) |> temp;
+  | _ => ty
+  };
+
 /* In evaluation a hidden path has no binding. A signature still
    declares what it hides until the cast checks that the module has it. */
 let erase_hidden = (ctx, ty) =>
@@ -5937,7 +5957,7 @@ let fun_in =
       on_hidden((member_as_written(member), None));
       None;
     | Sig(_) =>
-      List.find_map(members_of(ty), ~f=(member: Sig.member) =>
+      List.find_map(members_of(open_readonly(ty)), ~f=(member: Sig.member) =>
         switch (member) {
         | Val(x, ty) =>
           visit(ty)

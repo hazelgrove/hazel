@@ -962,5 +962,9 @@ let define_hidden:
   ) =>
   list(Sig.t);
 
+/* Show the representations of the readonly members of a closed
+   signature for checking equality and elaboration. */
+let open_readonly: t => t;
+
 /* Erase only selected hidden types in a normal form for evaluation. */
 let erase_hidden: (Ctx.t, t) => t;

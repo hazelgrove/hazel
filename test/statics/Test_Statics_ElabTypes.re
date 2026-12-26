@@ -481,17 +481,6 @@ let text = (e: Exp.t): string =>
   )
   |> EditingPrelude.print_seg;
 
-/* At a module boundary compare the representations that a value
-   holds. A readonly declaration supplies a sum to open. Abstract
-   declarations still hide their representation from this check. */
-let representation = (ty: Typ.t) =>
-  switch (ty.term) {
-  | Sig(s) =>
-    let items = Typ.define_hidden(~by=(_, _) => None, Sig.items(s));
-    Sig(Closed(ClosedSig.of_items(items))) |> temp;
-  | _ => ty
-  };
-
 /* The expressions of a program whose elaboration does not have the type that
    statics recorded, as text; without [exactly], or more. */
 let differing =
@@ -552,7 +541,7 @@ let differing =
              be. */
           | Some((e, Type(ty))) =>
             let compare = exactly ? agree : at_least;
-            if (!compare(representation(ty), representation(recorded))
+            if (!compare(Typ.open_readonly(ty), Typ.open_readonly(recorded))
                 && Exp.fast_equal(e, elab_term)) {
               differ(e, [ty]);
             };
