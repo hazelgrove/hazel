@@ -539,6 +539,61 @@ let hidden_paths = (n: int): (Ctx.t, Typ.t) => {
     t(Prod(List.map(hidden, ~f=name => Grammar.Unlabeled(member(name))))),
   );
 };
+/* Of two types that are one, with another name for each part. */
+let shared =
+  List.map(
+    [
+      ("doubled", doubled),
+      ("labeled", labeled),
+      ("functions", functions),
+      ("signatures", signature),
+      ("recursive", recursive),
+    ],
+    ~f=((shape, make)) =>
+    at_once(
+      ~count=looks,
+      ~n=10,
+      "names shared, " ++ shape,
+      n => {
+        let named = name => TyVar.of_written(name);
+        let ctx =
+          List.fold(["Age", "Size"], ~init=ctx, ~f=(ctx, name) =>
+            Ctx.extend_alias(ctx, named(name), Id.invalid, int_ty())
+          );
+        let by = name => make(n, t(Var(named(name))));
+        let a = by("Age");
+        ignore(Typ.shared_names(ctx, ~met=a, a, by("Size")));
+      },
+    )
+  )
+  @ [
+    at_once(
+      ~count=looks,
+      ~n=10,
+      "names shared, of arguments that differ",
+      n => {
+        let tag = TyVar.of_written("Tag");
+        let param = TPat.fresh(Var(TyVar.of_written("a")));
+        let ctx =
+          Ctx.extend_alias(
+            ctx,
+            tag,
+            Id.invalid,
+            t(TypAbs(param, int_ty())),
+          );
+        let applied = arg => t(TypParamAp(t(Var(tag)), arg));
+        ignore(
+          Typ.shared_names(
+            ctx,
+            ~met=int_ty(),
+            applied(doubled(n, int_ty())),
+            applied(t(Atom(Bool))),
+          ),
+        );
+      },
+    ),
+  ];
+
 /* Once under each binder: a resolved name is apart from those around it. */
 let resolved =
   List.map(
@@ -897,6 +952,7 @@ let tests = (
   "TypWalk",
   programs
   @ resolved
+  @ shared
   @ List.concat_map(shapes, ~f=((shape, make)) =>
       List.map(of_one, ~f=((name, f)) =>
         at_once(~count=looks, ~n=10, name ++ ", " ++ shape, n =>
