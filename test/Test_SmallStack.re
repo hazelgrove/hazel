@@ -29,7 +29,8 @@ let chain = (n: int, last: Exp.t): (Exp.t, EvalInfo.t) => {
   let program =
     Fn.apply_n_times(
       ~n,
-      body => noted(F.Exp.let_(F.Pat.var("x"), noted(F.Exp.int(1)), body)),
+      body =>
+        noted(F.Exp.let_(F.Pat.var("x"), noted(F.Exp.int(1)), body)),
       noted(last),
     );
   (
@@ -59,7 +60,12 @@ let reuse = () => {
   let n = 1000;
   let (program, _) as request = chain(n, F.Exp.int(0));
   let first = evaluate(request);
-  check(int, "each expression has an entry", 2 * n + 1, count(first.entries));
+  check(
+    int,
+    "each expression has an entry",
+    2 * n + 1,
+    count(first.entries),
+  );
 
   let again = evaluate(~prev=first, request);
   check(
