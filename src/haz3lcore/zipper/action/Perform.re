@@ -1047,6 +1047,14 @@ let rec go_in =
       },
     )
   | ([(splice, _), ..._], _) =>
+    /* Up and Down drop the selection first, as Move.go does, and go on
+       from there in the same step: else the first only drops it, and at a
+       splice's edge the caret does not leave. */
+    let frame =
+      switch (a) {
+      | Move(Vertical(_)) => Move.unselect_at_focus(frame)
+      | _ => frame
+      };
     let syntax =
       switch (
         Option.bind(Zipper.splice_context(state.zipper), ~f=id =>
