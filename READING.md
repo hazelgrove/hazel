@@ -44,7 +44,28 @@ Each program was run on both builds. "Sure" means reproduced, with the cause fou
   `(None : Option(?))` where it wrote `None` ("A bare None can itself be a polymorphic argument"), which
   took this very shape out of the generator.
 
-### 2. `None` beside an option is refused in `::`, `@`, and anything nested
+### 2. `None`, `Leaf` or `Nil` given to a polymorphic function together with an option or a tree is refused
+
+    let fold : ([a], b, (b, a) -> b) -> b = fun (xs, z, f) ->
+      case xs | [] => z | x :: r => fold(r, f(z, x), f) end in
+    fold([1, 5, 2], None, fun (acc : Option(Int), x : Int) -> Some(x))
+
+- Now: at `fold`: "Type argument b would be both poly a -> Option(a) and Option(Int); apply it to type arguments, e.g.
+  fold@<Int, poly a -> Option(a)>". Before: `Some(2) : Option(Int)`.
+- Also: the same `fold` with an unannotated step function (before: `Some(5)`); `fold([1, 2], Leaf, insert)` for
+  `insert : (Tree(Int), Int) -> Tree(Int)`; `let r : Tree(Bool) = get(Some(Node(Leaf, false, Leaf)), Leaf) in r` for
+  `get : (Option(a), a) -> a`; and with an annotation that says everything,
+  `let r : (Option(String), Bool) = id((None, false)) in r`: "Expecting type (Option(String), Bool) but got inconsistent
+  type ((poly a -> Option(a)), Bool)".
+- **Should:** "The list needs an instance of the polymorphic value `None` to go with the monomorphic `Some(3)`" is
+  as true for two arguments as for two elements. `fold(xs, [], f)` works. When the builtin `fold` gets its
+  type in the next step, this becomes the first thing a student meets.
+- **Place:** Statics.re, `instance` in `add`: at an open `?1` the `poly` meets, so `None` goes on as a `poly`, is *given* to
+  `b`, and `give` in Solver.re then has a `Clash`. The suggestion in the message is another error.
+- **Sure:** yes. `id` for `None` is the rule of step 1 ("the first `id` is found to give a `poly`").
+- **Repair:** see the end of point 3; it is one cause.
+
+### 3. `None` beside an option is refused in `::`, `@`, and anything nested
 
 All of these had no error before, and the right value.
 
@@ -78,3 +99,52 @@ All of these had no error before, and the right value.
   inside another expression it is a use, as `Some(3)` is, with its arguments looked for. That also decides
   `(None, 1)` and `Some(None)`; what it means for "missing" there is a question for the maintainer (below).
   At the least: `::` and `@` go through `Inference.meet_all`.
+
+### 4. Accepted without an error, and the value has a cast that failed: `None` beside something of unknown type
+
+    let f = fun x -> if true then x else None in f(Some(1))
+
+- Now: no error, type `poly a -> Option(a)`, value `Some(1) : (poly a -> Option(a))`. Before: `Some(1)`, `Option(?)`.
+- Also: `fun x -> [None, x]`, `fun xs -> None :: xs`, `fun g -> if false then None else g(1)`.
+- In a program that is not finished the hole is told the same: `[None, ?]` and `if c then None else ?` expect a
+  `poly a -> Option(a)` in the hole.
+- **Should:** row 39 of the table, `[None, ?, Some(3)]`, says how: `?` beside an option is an `Option`. The meet of
+  the `poly` and `?` is the `poly`, and no value of an option type goes through a cast to that.
+- **Place:** Inference.re, `at_join`: neighbors that are `?` are left out, and `Some(ana) when !Typ.is_unknown(ana)`.
+- **Sure:** yes. **Repair:** beside a `?` a bare constructor is a use whose arguments are `?` ("A given `?` gives `?`").
+
+### 5. `==` with `None` is refused where no type is known
+
+    let f = fun x -> x == None in (f(None), f(Some(1)))
+
+- Now: "Values of type poly a -> Option(a) cannot be compared: functions have no equality". Before: `(true, false)`.
+- Also: `None == None`; `(None, None) == (None, None)`; `(None, None) == (Some(1), None)`, where only the second
+  column does not say its type.
+- **Should:** `None` is no function, and the message says that it is one. `x == None` is an ordinary test.
+- **Place:** Statics.re, the polymorphic `==`, after `Inference.meet_all`. **Sure:** yes.
+- **Repair:** as in 4: at `==` a bare constructor is a use, at `?` where the other side is `?`.
+
+### 6. A constructor of a type that is not in scope by its own name, beside one at `?`, is refused
+
+    module M = { type T(a) = + Pack(a) + E; let e = E; let mk = fun x -> Pack(x) } in [M.e, M.mk(true)]
+
+- Now: at `M.e`: "Type argument a is not determined by this use". Before: `[E, Pack(true)]`. The same for a local type
+  whose values leave it. With the type in scope (`[E, mk(1)]`, or `[None, f(1)]` for `f = fun x -> Some(x)`) it is accepted
+  as `T(?)`, so the answer depends on where the type is declared.
+- **Should:** "A given `?` gives `?`", and "This includes a written `Option(?)`".
+- **Sure:** that it happens, yes; the place in the code I have not established.
+
+## Questions the design leaves open
+
+1. **Where is a bare `None` polymorphic?** The maintainer decided that it is. The document's examples are the whole program and
+   `let f : ? = Some`. As built it also is in a list, a tuple, an argument, a field and the result of a function, and
+   points 2 to 5 follow from that. The other reading, polymorphic only as the whole
+   of a definition, removes them, but then `[None, None]` has to be an error or a `[Option(?)]`.
+2. **Row 9 (`case None | ...` is a mismatch) reaches ordinary programs:** `let n = None in case n | None => 0 | Some(x) => x end`;
+   `let r = (name="a", age=None) in case r.age | ...`; `let f = fun (x : Int) -> None in case f(3) | ...`;
+   `case (None, Some(1)) | (None, Some(y)) => y | _ => 0 end`. All gave a value before. The message, "Expecting type
+   poly a -> Option(a) but got inconsistent type Option(?)", is at the *patterns*, which are right, once for each.
+   A scrutinee that is a `poly` could be a use.
+3. **A type argument that one helper does not use:** `let fail = fun m -> Error(m) in ... else fail("neg")` was accepted and is
+   now "a is not determined". That is the design ("a use must determine every parameter"), and with `Result` each
+   unannotated helper that returns only `Ok` or only `Error` now needs an annotation.
