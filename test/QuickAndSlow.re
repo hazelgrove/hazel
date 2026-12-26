@@ -1,5 +1,6 @@
-/* Whether this run leaves out the slow tests. These are the only two ways to ask
-   Alcotest for that. */
+/* Whether this run leaves out the slow tests, as `make` and CI ask for that. Flags
+   in one (`-vq`) are not seen: such a run only takes longer. Nor are tags, which
+   can bring slow tests back into a quick run. */
 let is_quick_run =
   Array.exists(Stdlib.Sys.argv, ~f=arg =>
     List.mem(["-q", "--quick-tests"], arg, ~equal=String.equal)
@@ -32,20 +33,23 @@ let reach = aim => aim.reached = aim.reached + 1;
 let reports: ref(list(string)) = ref([]);
 
 /* A law that a quick run tries on [quick] random cases and the slow one on
-   [count]. The slow one says how many it tried, and how many reached each of
-   [aims]. */
-let law = (~quick, ~count, ~aims=[], name, cases, holds) => {
-  let on = (speed_level, name, count, holds) =>
+   [count], of [slow_cases] if some cases are too slow for the quick one. Of the
+   cases that a law assumes away it lets nine in ten go by. The slow one says how
+   many it tried, and how many reached each of [aims]. */
+let law = (~quick, ~count, ~slow_cases=?, ~aims=[], name, cases, holds) => {
+  let on = (speed_level, name, count, cases, holds) =>
     QCheck_alcotest.to_alcotest(
       ~speed_level,
-      QCheck.Test.make(~name, ~count, cases, holds),
+      QCheck.Test.make(~name, ~count, ~max_gen=count * 10, cases, holds),
     );
   let tried = ref(0);
   let counted = case => {
     incr(tried);
     holds(case);
   };
-  let (slow_name, speed, run) = on(`Slow, name ++ ", more", count, counted);
+  let slow_cases = Option.value(slow_cases, ~default=cases);
+  let (slow_name, speed, run) =
+    on(`Slow, name ++ ", more", count, slow_cases, counted);
   let reported = () => {
     tried := 0;
     List.iter(aims, ~f=aim => aim.reached = 0);
@@ -65,5 +69,5 @@ let law = (~quick, ~count, ~aims=[], name, cases, holds) => {
         ]
     );
   };
-  [on(`Quick, name, quick, holds), (slow_name, speed, reported)];
+  [on(`Quick, name, quick, cases, holds), (slow_name, speed, reported)];
 };

@@ -179,6 +179,7 @@ let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
     )
   | SigLet(_)
   | SigType(_, _)
+  | SigModule(_)
   | EmptyHole
   | Invalid(_) => [s]
   };
@@ -624,7 +625,7 @@ let rec binder_of_tpat = (tpat: TPat.t): TPat.t =>
    defined operator stranded at a foreign sort (a Compound) counts too. */
 let op_lexeme = (f: Form.t): option(Token.t) =>
   switch (Form.label_of(f)) {
-  | [t] when t != " " => Some(t)
+  | [t] when !String.equal(t, " ") => Some(t)
   | _ => None
   };
 
@@ -1149,7 +1150,8 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
       switch (t) {
       | (F(f), []) when is_empty_tuple_form(f) => ret(Tuple([]))
       | (F(Tok(t)), []) when Token.is_wild(t) => ret(Deferral(OutsideAp))
-      | (F(Tok(t)), []) when Token.is_empty_list(t) => ret(ListLit([]))
+      | (F(Tok(t)), []) when Token.is_empty_list(t) =>
+        ret(ListLit(([], Typ.unsettled)))
       | (F(Tok(t)), []) when Token.is_empty_module(t) => ret(Module([]))
       | (F(Tok(t)), []) when Token.is_bool(t) =>
         ret(Atom(Bool(bool_of_string(t))))
@@ -1205,11 +1207,11 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
              printer's singleton-unwrap restores the id (adopting its
              ids as comma ids would strand them: a one-element list
              has no commas) */
-          ret(ListLit([body]))
+          ret(ListLit(([body], Typ.unsettled)))
         | { term: Tuple([]), _ } =>
           /* Unit literal body: [()] is a one-element list of unit, not
              an empty element list (#1792) */
-          ret(ListLit([body]))
+          ret(ListLit(([body], Typ.unsettled)))
         | { annotation: { ids, _ }, term: Tuple(es) } =>
           adopted_ids := ids @ adopted_ids^;
           let element =
@@ -1217,10 +1219,10 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
               ~tuple=(es): Exp.term => Tuple(es),
               ~any=e => Exp(e),
             );
-          (ListLit(List.map(~f=element, es)), ids);
+          (ListLit((List.map(~f=element, es), Typ.unsettled)), ids);
         /* Only a tuple's commas separate elements, so a body of any other
            form is the one element */
-        | term => ret(ListLit([term]))
+        | term => ret(ListLit(([term], Typ.unsettled)))
         };
       | (F(Compound(Test)), [Exp(test)]) => ret(Test(test))
       | (F(Compound(ProofObject)), [Exp(proof)]) =>
@@ -1437,12 +1439,12 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
           | F(Compound(FNotEquals)) => BinOp(Float(NotEquals), l, r)
           | F(Compound(LogicalAnd)) => BinOp(Bool(And), l, r)
           | F(Compound(LogicalOr)) => BinOp(Bool(Or), l, r)
-          | F(Compound(Cons)) => Cons(l, r)
+          | F(Compound(Cons)) => Cons(l, r, Typ.unsettled)
           | F(Compound(CellJoin)) => Seq(l, r)
           | F(Compound(StringConcat)) => BinOp(String(Concat), l, r)
           | F(Compound(TupleExtension)) => TupleExtension(l, r)
           | F(Compound(Pipeline)) => Ap(Reverse, r, l)
-          | F(Compound(ListConcat)) => ListConcat(l, r)
+          | F(Compound(ListConcat)) => ListConcat(l, r, Typ.unsettled)
           | F(f) when Option.is_some(op_lexeme(f)) =>
             /* Unknown infix operator: kids survive as a MultiHole and
                the operator token as its lexeme (printed back by
@@ -2024,6 +2026,9 @@ and sig_term: unsorted => TermBase.Sig.term = {
   /* SigType: type t = T - the tpat is inside the tile, type is the body */
   | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
     ret(SigType(tp, ty))
+  /* SigModule: module m : S - the module name pattern is the body */
+  | Pre(([(_id, (F(Compound(SigModule)), []))], []), MPat(mp)) =>
+    ret(SigModule(mp))
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
 and mpat = unsorted => {

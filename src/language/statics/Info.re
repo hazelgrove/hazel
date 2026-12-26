@@ -47,6 +47,25 @@ type label_inference('a) =
       introduced_labels: list(LabeledTuple.label),
     });
 
+/* That of a value lifted into a tuple of each of [labels], one in the other,
+   outermost first: the inspector reads all the labels from it. [entry] is the
+   info of the value, whose own is [within], with another one. */
+let singleton_label_inferences =
+    (
+      labels: list(LabeledTuple.label),
+      ~within: option(label_inference('a)),
+      ~entry: option(label_inference('a)) => 'a,
+    )
+    : option(label_inference('a)) =>
+  List.fold_right(labels, ~init=within, ~f=(label, label_inference) =>
+    Some(
+      SingletonLabelInference({
+        label,
+        pre_labeled_info: entry(label_inference),
+      }),
+    )
+  );
+
 /* What the elaborated program has at the id of an expression. Where no rule
    above it changed that, it is the same as in the expression's own Info. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -161,6 +180,7 @@ type mpat = {
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  marks: list(Mark.t),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -502,11 +522,11 @@ let marks_of: t => list(Mark.t) =
   | InfoPat({ marks, _ }) => marks
   | InfoTyp({ marks, _ })
   | InfoTPat({ marks, _ })
+  | InfoMPat({ marks, _ })
   | InfoLabel({ marks, _ }) => marks
   | InfoDrv(_) /* Drv errors are tracked separately via DrvInfo.error_of. */
   | InfoMod(_)
   | InfoSig(_)
-  | InfoMPat(_)
   | Secondary(_) => [];
 
 /* Determines whether any term is in an error hole. Drv info uses its own
@@ -645,9 +665,7 @@ let get_binding_site = (info: t): option(Id.t) => {
       }
     };
   switch (info) {
-  | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ }) =>
-    let* entry = Ctx.lookup_var(ctx, name);
-    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
+  | InfoExp({ user_term: { term: Var(name), _ }, ctx, _ })
   /* A capitalized name that statics found to be a variable, a module: its
      class says so, whatever constructors share the name. */
   | InfoExp({
@@ -656,8 +674,12 @@ let get_binding_site = (info: t): option(Id.t) => {
       ctx,
       _,
     }) =>
-    let* entry = Ctx.lookup_var(ctx, name);
-    Id.equal(entry.id, Id.invalid) ? None : Some(entry.id);
+    switch (Ctx.lookup_value(ctx, name)) {
+    | Some(Variable({ id, _ })) =>
+      Id.equal(id, Id.invalid) ? None : Some(id)
+    | Some(Constructor(_))
+    | None => None
+    }
   | InfoExp({ user_term: { term: Constructor(name, _), _ }, ctx, ana, _ }) =>
     ctr_binding_id(~ctx, ~ana, name)
   | InfoPat({ user_term: { term: Constructor(name, _), _ }, ctx, ana, _ }) =>

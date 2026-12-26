@@ -41,50 +41,7 @@ let testable_as_shown =
       exp,
   );
 
-/* Whether the laws compare the samples at a module that is put into a labeled
-   entry, for a type that has the label. Not until #3439 repairs the fault "a
-   probed module that gets a label has a sample too many", pinned below: an edit does
-   that at about one in 16000 programs. */
-let labeled_modules_sampled = false;
-let samples_except = (exp: Exp.t, elab: Exp.t): Id.Set.t => {
-  let ids_of = (is_one: Exp.t => bool, e: Exp.t): Id.Set.t => {
-    let found = ref(Id.Set.empty);
-    let f_exp = (continue, e: Exp.t): Exp.t => {
-      if (is_one(e)) {
-        found := List.fold(IdTagged.ids(e), ~init=found^, ~f=Id.Set.add);
-      };
-      continue(e);
-    };
-    ignore(Exp.map_term(~f_exp, e));
-    found^;
-  };
-  let is_module = (e: Exp.t) =>
-    switch (e.term) {
-    | Module(_) => true
-    /* No other form is a module as it is written. */
-    | _ => false
-    };
-  /* A module is elaborated to its definitions, and the entry around it has its
-     id. */
-  let is_labeled_entry = (e: Exp.t) =>
-    switch (e.term) {
-    /* The tuple that closes a module of one member, `(a=a)` */
-    | Tuple([Labeled(_, _, { term: Var(_), _ })]) => false
-    | Tuple([Labeled(_)]) => true
-    /* Only the entry of one label is made for a value without it. */
-    | _ => false
-    };
-  labeled_modules_sampled
-    ? Id.Set.empty
-    : {
-      let modules = ids_of(is_module, exp);
-      Id.Set.to_list(ids_of(is_labeled_entry, elab))
-      |> List.filter(~f=Id.Set.mem(modules))
-      |> List.fold(~init=Id.Set.empty, ~f=Id.Set.add);
-    };
-};
-
-/* As the laws compare, without the known faults */
+/* As the laws compare */
 let check_runs =
     (
       ~check_entries=?,
@@ -95,8 +52,7 @@ let check_runs =
     ) =>
   Test_Evaluator_Properties.check_incremental_runs(
     ~step_limit=100_000,
-    ~testable=testable_as_shown,
-    ~samples_except,
+    ~same=Alcotest.equal(testable_as_shown),
     ~msg="Incremental eval and fresh eval agree",
     ~require_comparison,
     ~may_diverge,
@@ -239,7 +195,7 @@ let test_other_term_at_id = () =>
         own: own^,
       };
       Test_Evaluator_Properties.check_incremental_against_fresh(
-        ~testable=testable_as_shown,
+        ~same=Alcotest.equal(testable_as_shown),
         ~msg=src,
         ~require_comparison=true,
         ~probes_before=probes,
@@ -264,7 +220,7 @@ let test_case_without_arms = () => {
     !Exp.fast_equal_with_annotations(exp, edited),
   );
   Test_Evaluator_Properties.check_incremental_against_fresh(
-    ~testable=testable_as_shown,
+    ~same=Alcotest.equal(testable_as_shown),
     ~msg="definitions swapped",
     ~require_comparison=true,
     exp,
@@ -328,30 +284,20 @@ let with_types_of = (other: Exp.t, exp: Exp.t): Exp.t => {
   Exp.map_term(~f_typ=(_, _) => Queue.dequeue_exn(types), exp);
 };
 
-/* The type that is edited puts a labeled entry around the module, which was
-   evaluated already: its probe keeps the sample of that and gets another. #3439
-   does not put the entry there. See `labeled_modules_sampled`. */
-let probed_module_is_labeled = () => {
+/* A type that is edited puts another labeled entry around a module, which was
+   evaluated already: its probe has one sample. */
+let test_probed_module_is_labeled = () => {
   let probes: Test_Evaluator_Prelude.probes = {
     all: true,
     own: [],
   };
   let exp = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (a=Int)");
   let other = Test_Evaluator_Prelude.parse_exp("{ let a = 7 } : (b=(a=Int))");
-  let runs = [(probes, exp), (probes, with_types_of(other, exp))];
-  /* What the laws leave out has to be all that differs. */
-  check_runs(~require_comparison=true, ~may_diverge=false, runs);
-  switch (
-    Test_Evaluator_Properties.check_incremental_runs(
-      ~testable=testable_as_shown,
-      ~msg="known fault",
-      ~require_comparison=true,
-      runs,
-    )
-  ) {
-  | () => true
-  | exception _ => false
-  };
+  check_runs(
+    ~require_comparison=true,
+    ~may_diverge=false,
+    [(probes, exp), (probes, with_types_of(other, exp))],
+  );
 };
 
 /* The body of a `let` is evaluated directly under a closure, which gives a
@@ -505,7 +451,7 @@ let test_labeled_test = () => {
   let edited =
     Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=3, exp);
   Test_Evaluator_Properties.check_incremental_against_fresh(
-    ~testable=testable_as_shown,
+    ~same=Alcotest.equal(testable_as_shown),
     ~msg="an argument edited",
     ~require_comparison=true,
     exp,
@@ -523,7 +469,7 @@ let tests = (
     "programs that run",
   )
   @ edit_law(
-      ~quick=2,
+      ~quick=1,
       ~count=400,
       ~require_comparison=true,
       Programs.arb({
@@ -594,9 +540,10 @@ let tests = (
       "a test that a type gives a label is reported at another id",
       labeled_test_has_its_id,
     ),
-    Test_Evaluator_Prelude.known_fault(
-      "a probed module that gets a label has a sample too many",
-      probed_module_is_labeled,
+    Alcotest.test_case(
+      "A probed module that gets a label",
+      `Quick,
+      test_probed_module_is_labeled,
     ),
     Alcotest.test_case(
       "A probed function that is the body of a let is sampled with its closure",

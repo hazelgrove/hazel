@@ -1254,6 +1254,30 @@ r + knob|};
   );
 };
 
+/* The `a` of the typfun is known by its place, so a type `a` declared above it
+ * leaves the elaborated term as it was. */
+let test_alias_above_reuses_type_function = () => {
+  let exp1 =
+    parse_exp("let id = typfun a -> fun (x : a) -> x in id@<Int>(3)");
+  let exp2 =
+    Exp.fresh(
+      TyAlias(
+        Var(TyVar.of_written("a")) |> TPat.fresh,
+        Atom(Bool) |> Typ.fresh,
+        exp1,
+      ),
+    );
+  let (_, _, incr1) = eval_incr(exp1);
+  let (r2, _, incr2) = eval_incr(~prev=incr1, exp2);
+  check(dhexp_typ, "result after the edit", parse_exp("3"), r2);
+  check(
+    bool,
+    "the whole program below is reused",
+    true,
+    directly_reused(Exp.rep_id(exp1), incr2),
+  );
+};
+
 let test_function_with_inner_recursive_let_reuses_after_unrelated_edit = () => {
   let src = {|let total = fun n ->
   let go : Int -> Int = fun i -> if i == 0 then 0 else i + go(i - 1) in
@@ -2315,7 +2339,9 @@ let lexeme_edit_test =
       let (r2, _, _) = eval_incr(~prev=incr1, exp2);
       let has_lex = (l, e: Exp.t) =>
         List.mem(
-          List.map(Exp.annotation_trace(e), ~f=(x: Exp.annotation_entry) =>
+          List.map(
+            Exp.annotation_trace(e).annotated,
+            ~f=((_, x: IdTagged.IdTag.annotation_entry)) =>
             x.lexeme
           ),
           Some(l),
@@ -3129,7 +3155,10 @@ let nan_edit_test =
           Exp.tuple([
             Exp.bool(eq),
             Exp.bool(true),
-            Exp.list_lit([Exp.float(head), Exp.float(Float.nan)]),
+            Exp.list_lit(
+              ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+              [Exp.float(head), Exp.float(Float.nan)],
+            ),
           ])
         );
       let (r1, _, incr1) = eval_incr(exp1);
@@ -3189,7 +3218,7 @@ let check_samples = (~probes_before, ~probes_after, exp: Exp.t, edited: Exp.t) =
   let prev = run(probes_before, exp).incr_eval;
   check_same_samples(
     "samples",
-    edited,
+    written_ids(edited),
     EvaluatorState.get_probes(run(probes_after, edited)),
     EvaluatorState.get_probes(run(~prev, probes_after, edited)),
   );
@@ -3215,7 +3244,7 @@ let test_same_samples_of_functions = () => {
     switch (
       check_same_samples(
         "samples",
-        edited,
+        written_ids(edited),
         samples(edited_elab, edited_info_map),
         before,
       )
@@ -3888,6 +3917,41 @@ let check_added_probe = (src, ()) => {
   );
 };
 
+/* Changes the `Int`s in a program's types to `String`, keeping every id: an
+   edit to an annotation alone. */
+let retype_int_to_string = (exp: Exp.t): Exp.t =>
+  TermBase.Exp.map_term(
+    ~f_typ=
+      (continue, t: Typ.t) =>
+        switch (t.term) {
+        | Atom(Int) => {
+            ...t,
+            term: Atom(String),
+          }
+        /* Intentionally a wildcard: only `Int` changes, and every other
+           type, leaf or not, goes to `continue`, the standard traversal,
+           which looks for `Int`s in its children. */
+        | _ => continue(t)
+        },
+    exp,
+  );
+
+/* Only the annotation changes, so the `[]` keeps its id while its
+   elaboration carries a new element type. */
+let test_list_annotation_edit = () => {
+  let exp = parse_exp("let xs : [Int] = [] in xs");
+  let (_, _, incr) = eval_incr(exp);
+  let (result, _, _) = eval_incr(~prev=incr, retype_int_to_string(exp));
+  let (statics, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(None), result);
+  check(
+    option(testable(Fmt.using(Typ.show, Fmt.string), Typ.fast_equal)),
+    "the result's type",
+    Some(List(Atom(String) |> Typ.fresh) |> Typ.fresh),
+    Statics.Map.ty_of(Exp.rep_id(result), statics),
+  );
+};
+
 let tests = (
   "Evaluator.Incremental",
   [
@@ -4034,6 +4098,11 @@ let tests = (
       "A type application is reused after an unrelated edit",
       `Quick,
       test_type_application_reuses_after_unrelated_edit,
+    ),
+    test_case(
+      "Editing a list's annotation re-evaluates the list it types",
+      `Quick,
+      test_list_annotation_edit,
     ),
     test_case(
       "Top-level cast call: incremental reuse preserves result",
@@ -4244,6 +4313,11 @@ let tests = (
       "RECURSION INSIDE: editing a shadowed outer binding does not redo the let around the inner recursive one",
       `Quick,
       test_inner_recursive_let_does_not_depend_on_shadowed_outer,
+    ),
+    test_case(
+      "TYPE VARIABLES: a type declared above does not redo a type function of a variable of its name",
+      `Quick,
+      test_alias_above_reuses_type_function,
     ),
     test_case(
       "THREE-RUN: leftmost `1+2` reuses on run 3 (1+2+3+4 -> 1+2+3+5 -> 1+2+4+5)",

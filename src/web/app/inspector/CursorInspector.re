@@ -248,7 +248,6 @@ let view_type =
       CodeViewable.view_typ_shown(
         ~globals,
         ~settings=code_view_settings,
-        ~ctx,
         ~together=Option.value(together, ~default=[typ]),
         ~link,
       ),
@@ -849,6 +848,31 @@ let rec automatic_inserted_labels_exp =
   | _ => []
   };
 
+/* The type of the tuple that a value is lifted into, given the info of the value
+   as written */
+let lifted_ty_exp = (info: Info.exp): option(Typ.t) => {
+  let rec labels = (info: Info.exp) =>
+    switch (info.label_inference) {
+    | Some(SingletonLabelInference({ label, pre_labeled_info })) => [
+        label,
+        ...labels(pre_labeled_info),
+      ]
+    /* A tuple's own entries have these. */
+    | Some(MultiLabelInference(_))
+    | None => []
+    };
+  switch (labels(info)) {
+  | [] => None
+  | labels =>
+    Some(
+      List.fold_right(
+        labels, ~init=Statics.refined_by_ana(info), ~f=(label, ty) =>
+        Prod([Typ.labeled_entry(label, ty)]) |> Typ.temp
+      ),
+    )
+  };
+};
+
 let rec automatic_inserted_labels_pat =
         (info: option(Info.pat)): list(string) =>
   switch (Option.bind(info, ~f=i => i.label_inference)) {
@@ -867,11 +891,7 @@ let exp_mark_err_view =
       [label] @ automatic_inserted_labels_exp(Some(pre_labeled_info))
     | _ => []
     };
-  let lifted_ty =
-    switch (info.label_inference) {
-    | Some(SingletonLabelInference(_)) => Some(Statics.refined_by_ana(info))
-    | _ => None
-    };
+  let lifted_ty = lifted_ty_exp(info);
   let inferred_label = info.inferred_label;
   let view_type = view_type(~globals, ~ctx=info.ctx, ~show_implicit=true);
   let view_any = view_any(~globals);
@@ -1145,11 +1165,7 @@ let exp_view =
     | Some(MultiLabelInference({ reordered, _ })) => reordered
     | _ => false
     };
-  let lifted_ty =
-    switch (info.label_inference) {
-    | Some(SingletonLabelInference(_)) => Some(Statics.refined_by_ana(info))
-    | _ => None
-    };
+  let lifted_ty = lifted_ty_exp(info);
   let inferred_label = info.inferred_label;
   let unsaid =
     switch (cls, info.user_term.term) {
@@ -1565,6 +1581,55 @@ let label_info_view = ({ user_term, cls, marks, dot_labels, _ }: Info.label) =>
     div_err([text("Invalid label")])
   };
 
+let mpat_view = (cls: Cls.t, marks: list(Mark.t)) =>
+  switch (Mark.highest(marks)) {
+  | None => div_ok([text(Cls.show(cls))])
+  | Some(DuplicateLabel(name, _)) => div_err(duplicate_label_view(name))
+  /* Not marks statics puts on a module's name. */
+  | Some(
+      BadToken(_) | IsMulti | InvalidLabel(_) | LabelNotFound(_) | BadLabel(_) |
+      BuiltinError(_) |
+      Free(_) |
+      IsBadPartialAp(_) |
+      InexhaustiveMatch(_) |
+      InvalidUseMode(_) |
+      BadTrivAp(_) |
+      DotOperatorRequiresTuple |
+      TupleExtensionRequiresTuples |
+      BadOperator(_) |
+      BadLivelitModel(_) |
+      BadTheorem(_) |
+      IsLivelitName(_) |
+      ExpectationMismatch(_) |
+      UnexpectedLabelSort(_) |
+      TPatShadowsType(_) |
+      TPatNotAVar(_) |
+      TPatParamNotAtAliasHead(_) |
+      TypFreeTypeVariable(_) |
+      TypVariableCalled(_) |
+      TypKindMismatch(_) |
+      TypParamApplyNonArrowKind(_) |
+      TypParamApplyArityMismatch(_) |
+      TypFunApplyArityMismatch(_) |
+      TypDuplicateConstructor(_) |
+      TypWantTypeFoundAp |
+      TypWantProduct(_) |
+      TypWantConstructorFoundType(_) |
+      TypWantConstructorFoundAp |
+      TypParseFailure |
+      IsDeferral(_) |
+      FreeConstructor(_) |
+      CtrPatMissingArg(_) |
+      CompareFun(_) |
+      NoMeet(_) |
+      Redundant |
+      ExpectedConstructor |
+      ExpectedStringLiteral |
+      DuplicateVar(_),
+    ) =>
+    div_err([text("Invalid module name")])
+  };
+
 /* A well-formed label of a tuple's entry, with its value's type: `b : Int` */
 let entry_view = (~globals, label: Info.label, value: Info.t): option(Node.t) => {
   open Util.OptUtil.Syntax;
@@ -1600,7 +1665,7 @@ let view_of_info =
   | Secondary(_) => wrapper(div([]))
   | InfoMod({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
   | InfoSig({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
-  | InfoMPat({ cls, _ }) => wrapper(div_ok([text(cls |> Cls.show)]))
+  | InfoMPat({ cls, marks, _ }) => wrapper(mpat_view(cls, marks))
   | InfoLabel(info) =>
     wrapper(
       Option.bind(entry_value, ~f=entry_view(~globals, info))

@@ -1601,12 +1601,13 @@ let smaller = (info_map: Statics.Map.t, e: Exp.t): list(Exp.t) => {
   ];
   let literals =
     switch (e.term, Statics.Map.ty_of(Exp.rep_id(e), info_map)) {
-    | (Atom(_) | ListLit([]), _) => []
+    | (Atom(_) | ListLit(([], _)), _) => []
     | (_, Some({ term: Atom(Int), _ })) =>
       literal(Atom(Int(Bigint.of_int(1))))
     | (_, Some({ term: Atom(Bool), _ })) => literal(Atom(Bool(true)))
     | (_, Some({ term: Atom(String), _ })) => literal(Atom(String("s")))
-    | (_, Some({ term: List(_), _ })) => literal(ListLit([]))
+    | (_, Some({ term: List(_), _ })) =>
+      literal(ListLit(([], Typ.fresh(Unknown(SynSwitch)))))
     /* A smaller part has to do for the other types. */
     | _ => []
     };

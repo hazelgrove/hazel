@@ -17,8 +17,8 @@ let info_map = (code: string): Statics.Map.t =>
     )
   };
 
-/* Programs where statics renames a shadowing type binder (Typ.unshadow),
-   each with an error mentioning a type it renamed. */
+/* Programs where a type binder shadows another, each with an error mentioning
+   a type one of the two is in. */
 let shadowing = [
   "typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> (t : T)",
   "typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> ((t, u) : (T, T))",
@@ -66,6 +66,22 @@ let check_has = (code: string, expected: string) => {
     );
   };
 };
+
+/* What is said of a program whose signature declares a module, `%` in it: the
+   same whether by `module` or by `let`. */
+let module_in_signature = (name, program, expected) =>
+  test_case(name, `Quick, () =>
+    List.iter(["module", "let"], ~f=keyword =>
+      check(
+        list(string),
+        keyword,
+        expected,
+        errors_of(
+          String.substr_replace_all(program, ~pattern="%", ~with_=keyword),
+        ),
+      )
+    )
+  );
 
 let marked = (code: string): list(string) =>
   errors_of(code) |> List.sort(~compare=String.compare);
@@ -641,6 +657,72 @@ let tests = [
           ],
           errors_of("let x : Int(Bool) = 1 in x"),
         )
+      ),
+    ],
+  ),
+  (
+    "ErrorPrint module in a signature",
+    [
+      module_in_signature(
+        "a definition of another type",
+        "module M : { % n : { let x : Int; let z : Bool }; let y : Int } = { % n = { let x = true; let z = true }; let y = 1 } in M",
+        [
+          "Error in term:\n  true\nNature of error: Expecting type Int but got inconsistent type Bool",
+        ],
+      ),
+      module_in_signature(
+        "a missing definition",
+        "module M : { % n : { let x : Int; let z : Bool }; let y : Int } = { % n = { let x = 1 }; let y = 1 } in M",
+        [
+          "Error in term:\n  { let x = 1 }\nNature of error: Expecting a tuple of 2 elements but got 1 element; missing label z",
+        ],
+      ),
+      module_in_signature(
+        "a missing module",
+        "module M : { % n : { let x : Int }; let y : Int } = { let y = 1 } in M",
+        [
+          "Error in term:\n  { let y = 1 }\nNature of error: Expecting a tuple of 2 elements but got 1 element; missing label n",
+        ],
+      ),
+      module_in_signature(
+        "an unbound type",
+        "module M : { % n : { let x : T; let z : Bool }; let y : Int } = { % n = { let x = 1; let z = true }; let y = 1 } in M",
+        [
+          "Error in term:\n  T\nNature of error: Type variable T is not bound",
+        ],
+      ),
+    ],
+  ),
+  (
+    "ErrorPrint shadowed types",
+    [
+      test_case(
+        "a shadowed type is told apart in a message of one type, and in a proposition",
+        `Quick,
+        () => {
+          check_has(
+            "type T = Int -> Int in let f : T = fun x -> x in type T = Int in f == f",
+            "values of type T~",
+          );
+          check_has(
+            "type T = Int in let f : T -> Int = fun x -> x in type T = Bool in f()",
+            "Function argument type \"T~",
+          );
+          check_has(
+            "let id = typfun a -> fun (x : a) -> x in type T = Int in theorem thm = id@<T>(1) == 1 in type T = Bool in (thm : proof_of id@<T>(1) == 1 end)",
+            "id @< T~",
+          );
+          /* The two propositions differ in the type of `z` alone. */
+          check_has(
+            "type n = Int in let p : proof_of (fun (z : n) -> true)(?) end = ? in type n = Bool in (p : proof_of (fun (z : n) -> true)(?) end)",
+            "z:(n~",
+          );
+          /* A module's name is not the type that has the same name. */
+          check_has(
+            "let id = typfun a -> fun (x : a) -> x in type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in id@<M.T>(M.x) end = 1 in p",
+            "id @< M.T >",
+          );
+        },
       ),
     ],
   ),

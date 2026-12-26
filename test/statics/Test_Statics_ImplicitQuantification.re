@@ -122,7 +122,9 @@ let implicit_typfun_ids = (exp: Exp.t): list(string) => {
           | TypFun(tp, _, _) when ImplicitQuantification.is_implicit_tpat(tp) =>
             /* (a single binder is the binder list itself) */
             let tpat_ids =
-              List.concat_map(~f=IdTagged.ids, [tp, ...TPat.binders_of(tp)])
+              List.concat_map([tp, ...TPat.binders_of(tp)], ~f=tp =>
+                IdTagged.(own_ids(ids(tp)))
+              )
               |> List.map(~f=Id.to_string)
               |> List.dedup_and_sort(~compare=String.compare);
             ids :=
@@ -165,8 +167,8 @@ let exp_forms: list((string, bool, Exp.term)) = {
   [
     ("a hole", true, EmptyHole),
     ("a literal", true, Atom(Bool(true))),
-    ("a list", true, ListLit([one])),
-    ("a cons", true, Cons(one, e)),
+    ("a list", true, ListLit(([one], Typ.unsettled))),
+    ("a cons", true, Cons(one, e, Typ.unsettled)),
     ("a tuple", true, Tuple([Unlabeled(one), Unlabeled(e)])),
     ("a function", true, Fun(p, e, None, None)),
     ("a module", true, Module(items)),
@@ -205,7 +207,7 @@ let exp_forms: list((string, bool, Exp.term)) = {
     ("a label", false, LabelLit("l")),
     ("a tuple of one label", true, Tuple([TupleEntry.labeled("l", e)])),
     ("a tuple extension", true, TupleExtension(e, e)),
-    ("a concatenation", true, ListConcat(e, e)),
+    ("a concatenation", true, ListConcat(e, e, Typ.unsettled)),
     ("a unary operation", true, UnOp(Int(Minus), one)),
     ("a binary operation", true, BinOp(Int(Plus), one, one)),
     ("a builtin", false, BuiltinFun("string_of_int")),
@@ -451,7 +453,8 @@ let tests = (
             list(string),
             name,
             expected,
-            ImplicitQuantification.free_tvars(~ctx=Ctx.empty, [t]),
+            ImplicitQuantification.free_tvars(~ctx=Ctx.empty, [t])
+            |> List.map(~f=fst),
           );
           /* The annotation of a `let` is quantified over just those. */
           let p = Pat.fresh(Asc(Pat.fresh(Var("x")), t));
@@ -1357,6 +1360,20 @@ y@<Int>|},
             "module N = { module M = fun (x : a) -> x } in N",
           ],
         );
+        /* Nor of a signature's line for a module. */
+        let line = (ty, rest) =>
+          stack
+          ++ "module N : { module M : "
+          ++ ty
+          ++ " } = { module M = { let empty = []; let push = fun x -> fun s -> x::s } } in "
+          ++ rest;
+        free_a(line("Stack(a)", "N"));
+        no_errors(
+          line(
+            "poly a -> Stack(a)",
+            "(N.M@<Int>).push(1)((N.M@<Int>).empty)",
+          ),
+        );
         List.iter(
           ~f=no_errors,
           [
@@ -1367,6 +1384,7 @@ y@<Int>|},
             stack ++ "module M : Stack(Int)" ++ def ++ "M.push(1)(M.empty)",
             "module M : { let id : a -> a } = { let id = fun x -> x } in M.id@<Int>(1)",
             "module N = { module M : { let id : a -> a } = { let id = fun x -> x } } in N.M.id@<Int>(1)",
+            "module N : { module M : { let id : a -> a } } = { module M = { let id = fun x -> x } } in N.M.id@<Int>(1)",
             "module M = { let id : a -> a = fun x -> x } in M.id@<Int>(1)",
             stack ++ "let m : Stack(a)" ++ def ++ "(m@<Int>).empty",
           ],
@@ -2327,7 +2345,7 @@ let y : O.I.T = ? in y|},
           );
         let exp = AtOnce.exp(src);
         let t0 = Stdlib.Sys.time();
-        let s = statics_only(exp);
+        let s = statics_unchecked(exp);
         let dt = Stdlib.Sys.time() -. t0;
         check(bool, "no static errors", true, List.is_empty(errors(s)));
         check(
@@ -2354,7 +2372,7 @@ let y : O.I.T = ? in y|},
           (
             "type a = Int in let f : poly a -> a -> a = typfun ? -> fun (x : a) -> (x : String) in f",
             [
-              "Expecting type poly a -> a -> a but got inconsistent type poly ? -> a' -> String",
+              "Expecting type poly a -> a -> a but got inconsistent type poly ? -> ? -> String",
             ],
           ),
           (
@@ -2367,7 +2385,7 @@ let y : O.I.T = ? in y|},
           (
             "type b = Int in let f : poly a, b -> a -> b -> a = typfun a -> fun x -> fun (y : b) -> (y : String) in f",
             [
-              "Expecting type poly a, b -> a -> b -> a but got inconsistent type poly a -> ? -> b' -> String",
+              "Expecting type poly a, b -> a -> b -> a but got inconsistent type poly a -> ? -> ? -> String",
             ],
           ),
           (

@@ -277,7 +277,8 @@ What meets in several files:
 - **Which binding quantifies.** A `let` does, and so does each `let` line of a
   signature, for itself: after
   `module M : { let id : a -> a } = { let id = fun x -> x }`, write
-  `M.id@<Int>(1)`. A `module` does not, and neither does a `type`. So with
+  `M.id@<Int>(1)`. A `module` does not, nor does a
+  signature's `module` line, and neither does a `type`. So with
   `type Stack(a) = { let empty : [a] }`, `module M : Stack(a) = …` has the error
   that `a` is not found. A polymorphic module is written out:
   `module M : poly a -> Stack(a) = …`.
@@ -597,12 +598,12 @@ type reaches its family by an alias, `Typ.unfold_once` puts the alias there:
 types, messages and the cursor inspector show a payload as the user would
 write it, and not as `(rec Tree -> (abs a -> …))(Int)`.
 
-This is as sound as an alias in any written type. Statics renames an alias
-apart from those it shadows, so its name has one meaning wherever it is in
-scope (a shadowed one is displayed with a tag, `Tree~077`), and substitutes
-its definition in a type that leaves its scope. A module's name has no such
-guarantee: a later module may take it, and an expected type that mentions it
-is then misread. So `M.Tree(Int)` unfolds to the `rec` form.
+This is as sound as an alias in any written type. Statics names each type
+variable by the place that binds it (`TyVar.at`), so its name has one meaning
+wherever it is in scope (a shadowed one is displayed with a tag, `Tree~077`),
+and substitutes its definition in a type that leaves its scope. A module's
+name has no such guarantee: a later module may take it, and an expected type
+that mentions it is then misread. So `M.Tree(Int)` unfolds to the `rec` form.
 
 ### Where this matters
 
@@ -624,10 +625,13 @@ is then misread. So `M.Tree(Int)` unfolds to the `rec` form.
 
 A type function that gives a labeled tuple is one at its arguments: with
 `type Box(a) = (x = a)`, a lone `1` at `Box(Int)` is lifted into `(x = 1)`. A
-recursive type that unrolls to a labeled tuple is one where a tuple is taken
-apart: at `.`, at `...` and by a pattern. But nothing is lifted into it: with
-`type B(a) = (v = [B(a)])`, `(v = [])` is a `B(Int)` and `[]` is not, as
-lifting into `type R = (x = R)` would have no end.
+recursive type that unrolls to a labeled tuple is one everywhere: where a tuple
+is taken apart, at `.`, at `...` and by a pattern, and where a value is lifted.
+With `type B(a) = (v = [B(a)])`, `[]` is lifted into `(v = [])` at `B(Int)`. So
+a type and its unrolling, which are equal, take the same values and give the same
+results, and two casts can be one to the meet of their types. Nothing is lifted
+into a type that is nothing but labels, such as `type R = (x = R)`: that would
+have no end, and the type has no values.
 
 The meet of two tuples lines their entries up by what each says of its label
 (`TupleEntry.line_up_all`), and then meets their types as any others. An entry

@@ -14,11 +14,13 @@ let suites =
       Test_ExportAll.tests,
       Test_DerivationSelection.tests,
       Test_Undo.tests,
+      Test_LivePage.tests,
       Test_SaveLeft.tests,
       Test_ResetExercise.tests,
       Test_FastParseCorpus.tests,
       Test_SlideErrors.tests,
       Test_FastParse.tests,
+      Test_SignatureTyping.tests,
       Test_MultilineComments.tests,
       Test_StringEnterProjector.tests,
       Test_MenhirFuzz.tests,
@@ -75,6 +77,7 @@ let suites =
     @ Test_AgentControlFlow.tests
     @ [Test_AgentUX.tests]
     @ Test_ExpToSegment.all
+    @ [Test_TyVar.tests]
     @ Test_Typ.tests
     @ Test_TypForms.tests
     @ Test_Statics.tests
@@ -161,10 +164,12 @@ let suites =
       Test_IncrEvalOverlay.tests,
     ]
     @ [Test_CheckboxProj.tests, Test_EvalResult.tests]
+    @ [Test_TypeProjToggle.tests]
     @ Test_ShortcutConfiguration.tests
     @ Test_ColorConfiguration.tests
     @ Test_ConfigurationMode.tests
     @ Test_BrowserCheck.tests
+    @ Test_LoadTimeline.tests
     @ [
       Test_SettingsPanel.tests,
       Test_SidebarDefaults.tests,

@@ -271,10 +271,20 @@ let classification_tests = [
         Typ.is_arrow_like,
       );
       check_holding(
-        "is_ana_atom",
-        ["int", "float", "string", "nat", "sint", "parens", "projector"],
+        "MatchedTyp.atom",
+        [
+          "int",
+          "float",
+          "string",
+          "nat",
+          "sint",
+          "parens",
+          "projector",
+          /* of an Int entry */
+          "projection",
+        ],
         ty =>
-        Option.is_some(Typ.is_ana_atom(ty))
+        Option.is_some(MatchedTyp.atom(Ctx.empty, ty))
       );
       check_holding(
         "has a variable free", ["var", "apply", "apply many", "deferred"], ty =>
@@ -548,14 +558,16 @@ let constructor_tests = [
     `Quick,
     () => {
       let trees = "type T(a) = + E + N(a, T(a)) in type A = T(Int) in type B = A in type R = + Z + S(R) in type Q = R in type P = Q";
-      let payload = (ctr, name) =>
-        switch (Typ.unfold_once(ctx_in(trees), var(name))) {
+      let payload = (ctr, name) => {
+        let ctx = ctx_in(trees);
+        switch (Typ.unfold_once(ctx, Typ.resolve_vars(ctx, var(name)))) {
         | Some({ term: Sum(sm), _ }) =>
           Option.join(ConstructorMap.get_entry(ctr, sm))
           |> Option.value_map(~default="none", ~f=Typ.pretty_print)
         /* Each of these unfolds to its sum. */
         | _ => "no sum"
         };
+      };
       check(string, "a function's use", "(Int, T(Int))", payload("N", "B"));
       /* A name for the type itself is as good as its own: the first is kept. */
       check(string, "a type's", "P", payload("S", "P"));
@@ -567,7 +579,11 @@ let constructor_tests = [
     () => {
       let ctx = ctx_in(aliases);
       let args = (ctr, ana) =>
-        ConstructorStaticsHelpers.instantiation_args_for(ctx, ctr, ana);
+        ConstructorStaticsHelpers.instantiation_args_for(
+          ctx,
+          ctr,
+          Typ.resolve_vars(ctx, ana),
+        );
       let check_args = (what, ctr, ana, expected) => {
         let got = args(ctr, ana);
         check(
@@ -783,7 +799,7 @@ let shape_tests = [
           check(bool, n, true, String.length(TPat.show_cls(cls)) > 0);
           ignore(Typ.pretty_print_tvar(p): string);
           ignore(Typ.bind_apart(ctx(), p): Ctx.t);
-          ignore(Typ.bind_tpat_abstract(ctx(), p));
+          ignore(Typ.bind_tpat_abstract(~site=false, ctx(), p));
         },
       );
     },
@@ -880,7 +896,7 @@ let endings = (): list((string, Any.t)) => {
     LabelLit("abc"),
     Constructor("Abc", None),
     Tuple([]),
-    ListLit([evar("abc")]),
+    ListLit(([evar("abc")], Typ.unsettled)),
     Parens(evar("abc")),
     Tuple([Unlabeled(evar("a")), Unlabeled(evar("b"))]),
     Ap(Forward, evar("f"), evar("a")),
@@ -915,6 +931,13 @@ let endings = (): list((string, Any.t)) => {
     ("mpat asc", MPat(mpat(Asc(mpat(Var("M")), var("abc"))))),
     ("sig let", Sig(sig_item(SigLet(pat(Var("abc")))))),
     ("sig type", Sig(sig_item(SigType(tvar("T"), var("abc"))))),
+    (
+      "sig module",
+      Sig(
+        sig_item(SigModule(mpat(Asc(mpat(Var("Name")), var("abc"))))),
+      ),
+    ),
+    ("sig module name", Sig(sig_item(SigModule(mpat(Var("Name")))))),
   ];
 };
 
@@ -979,6 +1002,7 @@ let programs = [
   "type P(a) = + N + C((a, P(a))) in (C((1, N)) : P(Int))",
   "(typfun a, b -> fun (x : a, y : b) -> (x, y))@<Int, Bool>",
   "let f : poly (a) -> a -> a = typfun (a) -> fun x : a -> x in f@<Int>",
+  "let x : { module M : { type T = Int }; module n } = ? in x",
 ];
 
 let menhir_tests = [
@@ -1150,10 +1174,13 @@ let elaboration_tests = [
       /* A name free only in a constructor's stored type is also avoided. */
       let annotated = (a, b) =>
         exp(
-          ListLit([
-            exp(Constructor("C", Some(Some(t(Var(first_candidate)))))),
-            exp(Asc(exp(Var("x")), tuple([a, b]))),
-          ]),
+          ListLit((
+            [
+              exp(Constructor("C", Some(Some(t(Var(first_candidate)))))),
+              exp(Asc(exp(Var("x")), tuple([a, b]))),
+            ],
+            Typ.unsettled,
+          )),
         );
       let swapped =
         DHExp.ty_subst_many(

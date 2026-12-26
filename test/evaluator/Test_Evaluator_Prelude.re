@@ -3,6 +3,8 @@ open Language;
 
 module UG = Grammar.UnitGrammar;
 
+/* Up to the names of type variables: an expected result is elaborated from a
+   program of its own, whose binders are at other places. */
 let testable_exp =
     (~ignore_constructor_types=false, ~ignore_dynamic_errors=false, ()) =>
   testable(
@@ -10,6 +12,7 @@ let testable_exp =
     Equality.(
       equality({
         ...syntactic_settings,
+        type_alpha: true,
         ignore_parens: true,
         ignore_function_names: true,
         ignore_function_types: true,
@@ -17,6 +20,7 @@ let testable_exp =
         ignore_explicit_unlabelling: true,
         ignore_dynamic_errors,
         ignore_constructor_types,
+        ignore_list_types: true,
       })
     ).
       exp,
@@ -42,12 +46,7 @@ let evaluation_test =
     evaluate(unevaluated),
   );
 
-let parse_exp = (s: string) => {
-  switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
-  | Some(e) => e
-  | None => Alcotest.fail("Failed to parse expression: " ++ s)
-  };
-};
+let parse_exp = AtOnce.exp;
 
 /* Build probe capture targets from a zipper's refractors: the union of the
  * manual and ephemeral probe ids, each paired with the refs visible at that
@@ -303,21 +302,18 @@ let value_comparison = (): value_comparison => {
   };
 };
 
-/* Checks that two runs of `term` have the same samples: at each probe, the
+/* Checks that two runs of the program have the same samples: at each probe, the
    same values from the same calls with the same bindings, in the same order.
    Not the times and the numbers of steps, which tell runs apart. Nor the id
-   of a call or of a binding that `term` does not have, see `written_ids`. None
-   are compared at the ids `except`. */
+   of a call or of a binding outside the program's `written_ids`. */
 let check_same_samples =
     (
-      ~except: Id.Set.t=Id.Set.empty,
       msg: string,
-      term: Exp.t,
+      ids: Id.Set.t,
       expected: Sample.Map.t,
       received: Sample.Map.t,
     )
     : unit => {
-  let ids = written_ids(term);
   let equal_call = (c1: CallStack.frame, c2: CallStack.frame) =>
     CallStack.equal_frame(c1, c2)
     || !Id.Set.mem(ids, c1.id)
@@ -370,7 +366,7 @@ let check_same_samples =
         | Ok(differences) => List.concat(differences)
         | Unequal_lengths => ["number of samples"]
         };
-      if (!List.is_empty(different) && !Id.Set.mem(except, id)) {
+      if (!List.is_empty(different)) {
         Alcotest.failf(
           "%s: at a probe the %s is not the same\nexpected: %s\nreceived: %s\ndifferent in functions: %s",
           msg,
@@ -482,6 +478,44 @@ let single_step = (~choose=List.hd, exp: Exp.t) => {
   };
 };
 
+/* The type of a program and, when it takes a step, the type of what the step
+   makes of it. That is checked with no use mode: it is elaborated already, and
+   the kinds of its numbers are decided. */
+let types_over_a_step = (uexp: Exp.t): option((Typ.t, Typ.t)) => {
+  let (statics, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
+  let before = elaborated_type(statics, uexp);
+  single_step(elab)
+  |> Option.map(~f=next => {
+       let (statics, _) =
+         Statics.mk(CoreSettings.on, Builtins.ctx_init(None), next);
+       switch (Statics.Map.ty_of(Exp.rep_id(next), statics)) {
+       | Some(after) => (before, after)
+       | None =>
+         fail("no type for the stepped " ++ QCheck_Util.show_core_exp(next))
+       };
+     });
+};
+
+/* A step makes a type no less precise. */
+let check_preserved = (~program: string, (before, after): (Typ.t, Typ.t)) =>
+  check(
+    bool,
+    program
+    ++ ": "
+    ++ QCheck_Util.show_core_typ(after)
+    ++ " (after a step) is at least as precise as "
+    ++ QCheck_Util.show_core_typ(before),
+    true,
+    Typ.is_more_precise(Ctx.empty, after, before),
+  );
+
+let one_step_preserves = (program: string) =>
+  switch (types_over_a_step(parse_exp(program))) {
+  | None => fail(program ++ ": expected a step")
+  | Some(types) => check_preserved(~program, types)
+  };
+
 let full_small_step_reduction =
     (~step_limit=1000, ~choose=?, exp: TermBase.exp_t)
     : Evaluator.limited_result => {
@@ -532,4 +566,111 @@ let full_preservation_test = (uexp: TermBase.exp_t): unit => {
       ++ Typ.show(new_ty),
     );
   };
+};
+
+let testable_core_exp =
+  testable(
+    Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
+    Equality.semantic.exp,
+  );
+
+/* Check that the evaluator and the stepper are consistent on `uexp`. A
+   reduction that doesn't finish within the limit is skipped — or, with
+   `require_comparison`, failed, so a test on a fixed term that stops reaching
+   the comparison says so instead of passing. Anything either raises is a
+   failure, statics' known one aside.
+
+   `step_limit` counts the stepper's steps. The evaluator counts trampoline
+   operations, of which a step takes a hundred or so (`(fun x -> x + 1)(1)`
+   is about 95): at the stepper's own limit it gave up on a quarter of
+   generated programs, the ones that compute the most. */
+type consistency =
+  | Compared
+  | NotFinished;
+
+let evaluator_stepper_consistency =
+    (
+      ~step_limit: int,
+      ~testable: testable(Exp.t),
+      ~msg: string,
+      elaborated_exp: Exp.t,
+    )
+    : consistency => {
+  let evaluator_limit = 1000 * step_limit;
+  switch (
+    Evaluator.evaluate_and_limit(
+      ~env=Builtins.env_init,
+      ~step_limit=evaluator_limit,
+      elaborated_exp,
+    ),
+    full_small_step_reduction(~step_limit, elaborated_exp),
+  ) {
+  | (LimitedCompleted((bigstep_exp, _)), LimitedCompleted(smallstep_exp)) =>
+    check(testable, msg, fst(smallstep_exp), bigstep_exp);
+    Compared;
+  /* The stepper finished within its steps, and the evaluator didn't within
+     ten times the operations they come to. */
+  | (StepLimitExceeded, LimitedCompleted(_)) =>
+    failf(
+      "the stepper finished within %d steps and the evaluator did not finish within %d operations",
+      step_limit,
+      evaluator_limit,
+    )
+  | (_, StepLimitExceeded) => NotFinished
+  };
+};
+
+let check_evaluator_stepper_consistent =
+    (
+      ~step_limit: int,
+      ~testable: testable(Exp.t),
+      ~msg: string,
+      ~require_comparison: bool,
+      uexp: Exp.t,
+    )
+    : unit => {
+  let elaborated_exp = elaborate(uexp);
+  switch (
+    evaluator_stepper_consistency(
+      ~step_limit,
+      ~testable,
+      ~msg,
+      elaborated_exp,
+    )
+  ) {
+  | Compared => ()
+  | NotFinished =>
+    if (require_comparison) {
+      failf(
+        "reduction did not terminate within %d steps, so nothing was compared; re-minimize the counterexample",
+        step_limit,
+      );
+    }
+  };
+};
+
+let stepper_agrees = (~testable=testable_core_exp, src: string) =>
+  check_evaluator_stepper_consistent(
+    ~step_limit=1000,
+    ~testable,
+    ~msg=src ++ ": small step and big step agree",
+    ~require_comparison=true,
+    parse_exp(src),
+  );
+
+let evaluates_to_type = (src: string, expected: Typ.term) => {
+  let result = parse_and_evaluate(src);
+  let (statics, _) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(None), result);
+  check(
+    option(
+      testable(
+        Fmt.using(QCheck_Util.show_core_typ, Fmt.string),
+        Typ.fast_equal,
+      ),
+    ),
+    src ++ ": the value's type",
+    Some(Typ.fresh(expected)),
+    Statics.Map.ty_of(Exp.rep_id(result), statics),
+  );
 };

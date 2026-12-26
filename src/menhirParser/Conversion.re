@@ -319,8 +319,13 @@ module rec Exp: {
       livelit_name(String.sub(l, ~pos=1, ~len=String.length(l) - 1))
     | Constructor(x, ty) =>
       constructor(x, Option.map(~f=Option.map(~f=Typ.of_menhir_ast), ty))
-    | Deferral => deferral(InAp)
-    | ListExp(l) => list_lit(List.map(~f=of_menhir_ast, l))
+    /* An application places its own (see ApExp) */
+    | Deferral => deferral(OutsideAp)
+    | ListExp(l) =>
+      list_lit(
+        ~ty=IndicatedG.Typ.unknown(SynSwitch),
+        List.map(~f=of_menhir_ast, l),
+      )
     | ParenExp(e) => parens(of_menhir_ast(e))
     | TupleExp([]) => tuple([])
     /* singleton labeled tuple `(a=1,)` stays a tuple */
@@ -503,9 +508,18 @@ module rec Exp: {
     | Test(e) => test(of_menhir_ast(e))
     | HintedTest(e, hint) =>
       hinted_test(of_menhir_ast(e), of_menhir_ast(hint))
-    | Cons(e1, e2) => cons(of_menhir_ast(e1), of_menhir_ast(e2))
+    | Cons(e1, e2) =>
+      cons(
+        ~ty=IndicatedG.Typ.unknown(SynSwitch),
+        of_menhir_ast(e1),
+        of_menhir_ast(e2),
+      )
     | ListConcat(e1, e2) =>
-      list_concat(of_menhir_ast(e1), of_menhir_ast(e2))
+      list_concat(
+        ~ty=IndicatedG.Typ.unknown(SynSwitch),
+        of_menhir_ast(e1),
+        of_menhir_ast(e2),
+      )
     | Filter(a, cond, body) =>
       let dcond = of_menhir_ast(cond);
       let dbody = of_menhir_ast(body);
@@ -669,7 +683,7 @@ module rec Exp: {
     | Var(x) => Var(x)
     | LivelitName(s) => LivelitName("^" ++ s)
     | Deferral(InAp | InApNth(_)) => Deferral
-    | ListLit(l) => ListExp(List.map(~f=of_core, l))
+    | ListLit((l, _)) => ListExp(List.map(~f=of_core, l))
     | Tuple(l) => TupleExp(List.map(~f=entry_of_core, l))
     | TupleExtension(e1, e2) => TupleExp([of_core(e1), of_core(e2)])
     | Let(p, e1, e2) => Let(Pat.of_core(p), of_core(e1), of_core(e2))
@@ -698,8 +712,8 @@ module rec Exp: {
     | Seq(e1, e2) => Seq(of_core(e1), of_core(e2))
     | Test(e) => Test(of_core(e))
     | HintedTest(e, hint) => HintedTest(of_core(e), of_core(hint))
-    | Cons(e1, e2) => Cons(of_core(e1), of_core(e2))
-    | ListConcat(e1, e2) => ListConcat(of_core(e1), of_core(e2))
+    | Cons(e1, e2, _) => Cons(of_core(e1), of_core(e2))
+    | ListConcat(e1, e2, _) => ListConcat(of_core(e1), of_core(e2))
     | Filter(Filter({ pat, act }), body) =>
       Filter(FilterAction.of_core(act), of_core(pat), of_core(body))
     | TypAp(e, ty) => TypAp(of_core(e), Typ.of_core(ty))
@@ -1350,6 +1364,7 @@ and SigItem: {
     | SigItemLet(p) => sig_let(Pat.of_menhir_ast(p))
     | SigItemType(tp, t) =>
       sig_type(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(t))
+    | SigItemModule(mp) => sig_module(MPat.of_menhir_ast(mp))
     };
   };
 
@@ -1357,6 +1372,7 @@ and SigItem: {
     switch (sig_.term) {
     | SigLet(p) => SigItemLet(Pat.of_core(p))
     | SigType(tp, t) => SigItemType(TPat.of_core(tp), Typ.of_core(t))
+    | SigModule(mp) => SigItemModule(MPat.of_core(mp))
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => SigItemLet(EmptyHolePat)

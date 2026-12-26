@@ -24,7 +24,7 @@ let view =
       ~settings=globals.settings,
       ~shape_map,
       ~refractor_rows,
-      ~font_metrics=globals.font_metrics,
+      ~font_metrics=globals.live.font_metrics,
       ~term_data,
       ~refine_sort,
       ~buffer_ids,
@@ -56,16 +56,9 @@ let view_typ_shown =
       ~ctx: Language.Ctx.t,
       ~together: list(Language.Typ.t),
       ~link: Id.t => list(Virtual_dom.Vdom.Attr.t)=_ => [],
-      ~implicit_tp: option(Language.TPat.t),
       typ: Language.Typ.t,
     )
     : Node.t => {
-  /* If an outermost implicit `poly` is shown before [typ], bind its variables
-     in [ctx] so occurrences in [typ] don't link to an outer binder of the
-     same written name. */
-  let ctx =
-    Option.value_map(implicit_tp, ~default=[], ~f=Language.TPat.binders_of)
-    |> Language.Typ.bind_binders(ctx);
   let (segment, vars) =
     TypToSegment.typ_to_segment_shown(
       ~settings,
@@ -106,8 +99,7 @@ let view_typ_with =
       ~of_constructor=false,
       ~ctx: Language.Ctx.t,
       ~show_implicit: bool,
-      ~plain:
-         (~implicit_tp: option(Language.TPat.t), Language.Typ.t) => Node.t,
+      ~plain: (~ctx: Language.Ctx.t, Language.Typ.t) => Node.t,
       typ: Language.Typ.t,
     )
     : Node.t => {
@@ -121,12 +113,13 @@ let view_typ_with =
     | _ => Language.ImplicitQuantification.split_implicit_poly(typ)
     };
   switch (split) {
-  | None => plain(~implicit_tp=None, typ)
+  | None => plain(~ctx, typ)
   /* Its names are read as the reader does, who sees no binder of them: one
      that means another binding there is tagged (Typ.show_vars_in). */
   | Some((tp, body)) when hide =>
-    let (_, _, body) = Language.Typ.under_binder(ctx, tp, body);
-    plain(~implicit_tp=None, body);
+    let (_, tp, body) = Language.Typ.under_binder(ctx, tp, body);
+    let ctx = Language.(Typ.bind_unseen(ctx, TPat.binders_of(tp)));
+    plain(~ctx, body);
   | Some((tp, body)) =>
     let names =
       Language.TPat.tyvars_of(tp) |> List.map(~f=Language.TyVar.written);
@@ -145,7 +138,12 @@ let view_typ_with =
           ],
           [Virtual_dom.Vdom.Node.text("poly " ++ binders ++ " ->")],
         ),
-        plain(~implicit_tp=Some(tp), body),
+        /* Its variables are bound in ctx, so that none links to an outer
+           binder of the same written name. */
+        plain(
+          ~ctx=Language.(Typ.bind_binders(ctx, TPat.binders_of(tp))),
+          body,
+        ),
       ],
     );
   };
@@ -169,15 +167,14 @@ let view_typ =
     ~ctx=Option.value(ctx, ~default=Language.Ctx.empty),
     ~show_implicit=Option.is_none(ctx),
     ~plain=
-      (~implicit_tp, plain_typ) =>
+      (~ctx as inner, plain_typ) =>
         switch (ctx) {
-        | Some(ctx) =>
+        | Some(_) =>
           view_typ_shown(
             ~globals,
             ~settings,
-            ~ctx,
+            ~ctx=inner,
             ~together=[typ],
-            ~implicit_tp,
             plain_typ,
           )
         | None =>

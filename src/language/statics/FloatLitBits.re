@@ -78,7 +78,7 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | Parens(e)
   | Projector(_, e)
   | UnOp(_, e) => exp(acc, e)
-  | ListLit(l) => list(exp, acc, l)
+  | ListLit((l, t)) => typ(list(exp, acc, l), t)
   | Tuple(l) => list(tuple_entry(exp), acc, l)
   | Constructor(_, t) => opt(opt(typ), acc, t)
   | Fun(p, e, t, _) => opt(typ, exp(pat(acc, p), e), t)
@@ -86,11 +86,11 @@ let rec exp = (acc, e: TermBase.exp_t) =>
   | Dot(e, l) => label(exp(acc, e), l)
   | Seq(e1, e2)
   | HintedTest(e1, e2)
-  | Cons(e1, e2)
-  | ListConcat(e1, e2)
   | Ap(_, e1, e2)
   | BinOp(_, e1, e2)
   | TupleExtension(e1, e2) => exp(exp(acc, e1), e2)
+  | Cons(e1, e2, t)
+  | ListConcat(e1, e2, t) => typ(exp(exp(acc, e1), e2), t)
   | Let(p, e1, e2)
   | Theorem(p, e1, e2) => exp(exp(pat(acc, p), e1), e2)
   | Forall(p, e) => exp(pat(acc, p), e)
@@ -247,6 +247,7 @@ and sig_ = (acc, s: TermBase.sig_t) =>
   | MultiHole(l) => list(any, acc, l)
   | SigLet(p) => pat(acc, p)
   | SigType(tp, t) => typ(tpat(acc, tp), t)
+  | SigModule(mp) => mpat(acc, mp)
   }
 and mpat = (acc, mp: TermBase.mpat_t) =>
   switch (mp.term) {

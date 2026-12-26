@@ -60,9 +60,7 @@ let fast_equal_eq =
 let fast_equal = fast_equal_eq.exp;
 let equal = fast_equal;
 
-type annotation_entry = IdTagged.annotation_entry;
-
-let annotation_trace = (e: t): list(annotation_entry) =>
+let annotation_trace = (e: t): IdTagged.annotation_trace =>
   Equality.annotation_trace(Exp(e));
 
 /* fast_equal plus annotation_trace. Recompute/caching gates must use this
@@ -79,6 +77,20 @@ let fast_equal_with_annotations =
         ignore_projectors: true,
       }),
     )
+  ).
+    exp;
+
+/* Whether two terms are the same term, one of them perhaps reached at
+   runtime: a list built along another path carries a different element
+   type, which is not part of the term. */
+let fast_equal_ignoring_list_types =
+  Equality.(
+    equality({
+      ...syntactic_settings,
+      ignore_parens: true,
+      ignore_projectors: true,
+      ignore_list_types: true,
+    })
   ).
     exp;
 
@@ -608,7 +620,7 @@ let number_deferrals =
     (args: list(TupleEntry.t(t))): list(TupleEntry.t(t)) =>
   List.folding_map(args, ~init=0, ~f=(n, arg) =>
     switch (TupleEntry.value(arg).term) {
-    | Deferral(InAp | OutsideAp) => (
+    | Deferral(InAp) => (
         n + 1,
         TupleEntry.map(
           (e: t) =>
@@ -619,7 +631,8 @@ let number_deferrals =
           arg,
         ),
       )
-    /* It has a number, or is an argument. */
+    /* It has a number, or is an argument. So is a stray `_` (OutsideAp), which
+       elaborates to a hole. */
     | _ => (n, arg)
     }
   );
@@ -719,7 +732,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
       map_term(
         ~f_exp=f,
         ~f_pat=f,
-        ~f_typ=TypWalk.once(f),
+        ~f_typ=TypWalk.once_in_term(f),
         ~f_tpat=f,
         ~f_rul=f,
         ~f_label=f,
@@ -1022,8 +1035,8 @@ let free_vars = (e: t): list(Var.t) => {
     | Deferral(_)
     | Undefined
     | Atom(_)
-    | ListLit(_)
     | Constructor(_)
+    | ListLit(_)
     | TypFun(_)
     | Tuple(_)
     | LabelLit(_)

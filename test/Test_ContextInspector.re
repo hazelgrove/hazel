@@ -24,13 +24,7 @@ let rec text = (node: H.t): string =>
    columns (name, separator, type), each trimmed, a space apart. */
 let render = (entry: Ctx.entry): string =>
   switch (
-    Web.ContextInspector.ctx_view(
-      ~globals,
-      {
-        use_mode: None,
-        entries: [entry],
-      },
-    )
+    Web.ContextInspector.ctx_view(~globals, Ctx.of_entries([entry]))
     |> H.unsafe_convert_exn
   ) {
   | Element({ children: [Element({ children: columns, _ })], _ }) =>
@@ -99,10 +93,11 @@ let types_at =
   let ctx = Info.ctx_of(info);
   /* The builtins, which are many, are the outermost, and are left out. */
   let builtins = List.length(Builtins.ctx_init(Some(Int)).entries);
-  let own: Ctx.t = {
-    ...ctx,
-    entries: List.take(ctx.entries, List.length(ctx.entries) - builtins),
-  };
+  let own =
+    Ctx.of_entries(
+      ~use_mode=ctx.use_mode,
+      List.take(ctx.entries, List.length(ctx.entries) - builtins),
+    );
   let globals =
     Web.Globals.Model.init(
       ~settings={
@@ -133,6 +128,9 @@ let types_at =
     |> Option.value(~default="no row " ++ name)
   );
 };
+
+/* Each row with its tags without the start of an id, which differs by the run. */
+let kinds_of_tag = List.map(~f=text_without_tag_ids);
 
 let tests = (
   "ContextInspector",
@@ -301,13 +299,14 @@ let tests = (
         let inner = "let g : poly c -> c -> c = typfun b -> fun z -> z in x in 1";
         check(
           list(string),
-          "one that an implicit poly binds",
-          ["x:a", "y:b'", "z:b"],
+          "one that is quantified implicitly",
+          ["x:a", "y:b~", "z:b"],
           types_at(
             "let f : a -> b -> a = fun x -> fun y -> " ++ inner,
             ~at="z",
             ["x:", "y:", "z:"],
-          ),
+          )
+          |> kinds_of_tag,
         );
         check(
           list(string),
@@ -315,13 +314,14 @@ let tests = (
           [
             "Bad:err -> Res(err, ok)",
             "Good:ok -> Res(err, ok)",
-            "Nope:Opt(a')",
+            "Nope:Opt(a~)",
           ],
           types_at(
             "type Res(err, ok) = + Bad(err) + Good(ok) in type Opt(a) = + Nope + Has(a) in type a = Int in let z = 1 in z",
             ~at="z",
             ["Bad:", "Good:", "Nope:"],
-          ),
+          )
+          |> kinds_of_tag,
         );
         check(
           bool,
@@ -338,13 +338,14 @@ let tests = (
         check(
           list(string),
           "but not an alias's parameter",
-          ["type R(b)=+ C(b)", "y:b'"],
+          ["type R(b)=+ C(b)", "y:b~"],
           types_at(
             "type R(b) = + C(b) in let f : a -> b -> a = fun x -> fun y -> "
             ++ inner,
             ~at="z",
             ["type R", "y:"],
-          ),
+          )
+          |> kinds_of_tag,
         );
       },
     ),
