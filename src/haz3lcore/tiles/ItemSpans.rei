@@ -101,6 +101,8 @@ type site =
 let brace_of: (array(Piece.t), site) => option((int, Tile.t));
 /* the span's definition body, if it is a definition */
 let site_of: (level, int) => option(site);
+/* A complete list or case and its contents. */
+let collection_child: Piece.t => option((Tile.t, Segment.t));
 /* A list or case in the item, and the path of tiles whose last
    children lead to its interior. */
 type interior = {

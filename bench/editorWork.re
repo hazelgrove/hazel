@@ -54,7 +54,11 @@ type definition =
   | Rules
   | Bindings
   | MemberBindings
-  | BindingsToRules;
+  | BindingsToRules
+  | LocalRows
+  | LocalElements
+  | LocalRules
+  | MemberLocalRows;
 let definitions = [
   Members,
   Elements,
@@ -63,6 +67,10 @@ let definitions = [
   Bindings,
   MemberBindings,
   BindingsToRules,
+  LocalRows,
+  LocalElements,
+  LocalRules,
+  MemberLocalRows,
 ];
 let name =
   fun
@@ -72,7 +80,11 @@ let name =
   | Rules => "case"
   | Bindings => "chain"
   | MemberBindings => "member-chain"
-  | BindingsToRules => "chain-case";
+  | BindingsToRules => "chain-case"
+  | LocalRows => "local-table"
+  | LocalElements => "local-list"
+  | LocalRules => "local-case"
+  | MemberLocalRows => "member-local-table";
 let literal = i => string_of_int(10000 + i);
 let local_body = n =>
   String.concat(
@@ -99,6 +111,25 @@ let definition = (shape, n) => {
     "let f = fun x -> case x\n"
     ++ lines("\n", Printf.sprintf("| %d => %s"))
     ++ "\n| _ => 0\nend in 0"
+  | LocalRows
+  | MemberLocalRows =>
+    let table =
+      "let prices = [\n"
+      ++ lines(",\n", Printf.sprintf("    (cost=%d, count=%s)"))
+      ++ "\n  ] in\n  x";
+    shape == LocalRows
+      ? "let f = fun x ->\n  " ++ table ++ "\nin 0"
+      : "module M = {\nlet f = fun x -> let g = fun y -> "
+        ++ table
+        ++ " in g;\nlet z = 1\n} in 0";
+  | LocalElements =>
+    "let f = fun x -> let xs = [\n"
+    ++ lines(",\n", (_, s) => "  " ++ s)
+    ++ "\n] in x in 0"
+  | LocalRules =>
+    "let f = fun x ->\n  let y = case x\n"
+    ++ lines("\n", Printf.sprintf("  | %d => %s"))
+    ++ "\n  | _ => 0\n  end in\n  [\n    y\n  ] in 0"
   | Bindings => member_function(n) ++ " in 0"
   | MemberBindings =>
     "module M = {\n" ++ member_function(n) ++ ";\nlet g = 1\n} in 0"

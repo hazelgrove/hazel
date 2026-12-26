@@ -803,7 +803,19 @@ let definition_test = (~root: Sort.t=Exp, shape) => {
   check(
     int,
     name ++ " program and definition skeletons",
-    Poly.equal(shape, EditorWork.MemberBindings) ? 3 : 2,
+    switch (shape) {
+    | EditorWork.MemberLocalRows => 5
+    | MemberBindings
+    | LocalRows
+    | LocalElements
+    | LocalRules => 3
+    | Bindings
+    | BindingsToRules
+    | Elements
+    | Rows
+    | Rules
+    | Members => 2
+    },
     MakeTerm.Incr.skels_kept^ - kept,
   );
   if (Poly.equal(shape, EditorWork.Bindings)) {
@@ -825,8 +837,12 @@ let definition_test = (~root: Sort.t=Exp, shape) => {
   let per_line =
     switch (shape) {
     | Members => 3
+    | LocalElements
     | Elements => 0
+    | MemberLocalRows
+    | LocalRows
     | Rows => 7
+    | LocalRules
     | Rules => 1
     | MemberBindings
     | Bindings
