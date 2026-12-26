@@ -1037,6 +1037,7 @@ let test_scratch_drv_refresh_statics = () => {
           ~settings=core_no_dyn,
           ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
           ~is_edited=false,
+          ~is_documentation=false,
           ~schedule_action=_ => (),
           scratch,
         );
@@ -1046,16 +1047,19 @@ let test_scratch_drv_refresh_statics = () => {
       let elab = goal_cell.editor.statics.elaborated;
       let eval_result =
         switch (
-          WorkerServer.evaluate_sync({
-            expr: elab,
-            eval_info_map:
-              EvalInfo.of_info_map(
-                ~probe_all=false,
-                ~targets=goal_cell.editor.statics.targets,
-                goal_cell.editor.statics.info_map,
-              ),
-            prev: IncrEval.empty,
-          })
+          WorkerServer.evaluate_sync(
+            ~prev=IncrEval.empty,
+            {
+              expr: elab,
+              eval_info_map:
+                EvalInfo.of_info_map(
+                  ~probe_all=false,
+                  ~targets=goal_cell.editor.statics.targets,
+                  goal_cell.editor.statics.info_map,
+                ),
+              doc: "",
+            },
+          )
         ) {
         | Ok((result, state)) =>
           ProgramResult.ResultOk(
@@ -1082,6 +1086,7 @@ let test_scratch_drv_refresh_statics = () => {
           ~settings=core_no_dyn,
           ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
           ~is_edited=false,
+          ~is_documentation=false,
           ~schedule_action=_ => (),
           scratch,
         );

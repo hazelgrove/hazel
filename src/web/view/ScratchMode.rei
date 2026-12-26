@@ -125,12 +125,14 @@ module Update: {
       Model.t
     ) =>
     Updated.t(Model.t);
+  let held_doc_key: (~is_documentation: bool, string) => string;
   let calculate:
     (
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t,
       ~schedule_action: t => unit,
       ~is_edited: bool,
+      ~is_documentation: bool,
       Model.t
     ) =>
     Model.t;

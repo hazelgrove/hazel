@@ -9,7 +9,10 @@ module Request = {
   type value = {
     expr: Language.Exp.t,
     eval_info_map: Language.EvalInfo.t,
-    prev: Language.EvaluatorState.incr_eval,
+    /* The document (slide, tutorial or exercise) the request is for. Keys
+       are positions within a document, so Held keeps a cache per document
+       and key. Empty for a caller with only one document. */
+    doc: string,
   };
   [@deriving (show, sexp, yojson)]
   type batch = list((key, value));
@@ -228,8 +231,10 @@ let error_response = exn =>
     Error(Language.ProgramResult.UnknownException(Exn.to_string(exn)));
   };
 
-let evaluate_sync = (req_value: Request.value): Response.value => {
-  let Request.{ expr, eval_info_map, prev } = req_value;
+let evaluate_sync =
+    (~prev: Language.EvaluatorState.incr_eval, req_value: Request.value)
+    : Response.value => {
+  let Request.{ expr, eval_info_map, _ } = req_value;
   switch (
     Language.Evaluator.evaluate(
       ~prev,
@@ -246,6 +251,92 @@ let evaluate_sync = (req_value: Request.value): Response.value => {
   };
 };
 
+/* The incremental cache from each document and key's last finished run.
+   The key's next request evaluates against it; responses leave it out.
+
+   At most max_keys caches are held. A new key past that bound takes the
+   place of the one cache used least recently, where finding a cache for a
+   request and keeping one from a run both count as use. A request finds
+   its document's caches before it keeps any, so the caches that go are
+   another document's, as long as the document in use has no more than
+   max_keys keys of its own. A cache that has gone costs its key one full
+   run, never a wrong answer. */
+module Held = {
+  let max_keys = 32;
+
+  type entry = {
+    mutable used: int,
+    cache: Language.EvaluatorState.incr_eval,
+  };
+
+  let table: Stdlib.Hashtbl.t((string, key), entry) =
+    Stdlib.Hashtbl.create(8);
+
+  /* counts uses; an entry's [used] is the count at its last one */
+  let uses = ref(0);
+  let next_use = (): int => {
+    uses := uses^ + 1;
+    uses^;
+  };
+
+  let clear = () => Stdlib.Hashtbl.reset(table);
+
+  let find = (~doc: string, key: key): Language.EvaluatorState.incr_eval =>
+    switch (Stdlib.Hashtbl.find_opt(table, (doc, key))) {
+    | Some(entry) =>
+      entry.used = next_use();
+      entry.cache;
+    | None => Language.IncrEval.empty
+    };
+
+  let drop_least_recently_used = () => {
+    let oldest =
+      Stdlib.Hashtbl.fold(
+        (k, entry: entry, oldest) =>
+          switch (oldest) {
+          | Some((_, used)) when used <= entry.used => oldest
+          | Some(_)
+          | None => Some((k, entry.used))
+          },
+        table,
+        None,
+      );
+    switch (oldest) {
+    | Some((k, _)) => Stdlib.Hashtbl.remove(table, k)
+    | None => ()
+    };
+  };
+
+  /* Keeps a finished run's cache and returns the response without it. */
+  let keep =
+      (~doc: string, key: key, response: Response.value): Response.value =>
+    switch (response) {
+    | Ok((result, state)) =>
+      if (Stdlib.Hashtbl.length(table) >= max_keys
+          && !Stdlib.Hashtbl.mem(table, (doc, key))) {
+        drop_least_recently_used();
+      };
+      Stdlib.Hashtbl.replace(
+        table,
+        (doc, key),
+        {
+          used: next_use(),
+          cache: state.incr_eval,
+        },
+      );
+      Ok((
+        result,
+        {
+          ...state,
+          incr_eval: Language.IncrEval.empty,
+        },
+      ));
+    | Error(_) =>
+      Stdlib.Hashtbl.remove(table, (doc, key));
+      response;
+    };
+};
+
 type evaluation_start =
   | Yielding(Language.Evaluator.yielding_evaluation)
   | CompletedImmediately(Response.value);
@@ -253,6 +344,7 @@ type evaluation_start =
 type running = {
   request_id: int,
   key,
+  doc: string,
   remaining: Request.batch,
   completed: Response.t,
   evaluation: Language.Evaluator.yielding_evaluation,
@@ -306,10 +398,11 @@ let incremental_min_statics = 2500;
 
 let incremental_min_prev_steps = 100_000;
 
-let wants_incremental = (req_value: Request.value): bool =>
+let wants_incremental =
+    (~prev: Language.EvaluatorState.incr_eval, req_value: Request.value): bool =>
   Util.Id.Map.length(req_value.eval_info_map.statics)
   >= incremental_min_statics
-  || req_value.prev.steps >= incremental_min_prev_steps;
+  || prev.steps >= incremental_min_prev_steps;
 
 /* the reuse plan computed for a batch item, handed to its evaluation so
    the pre-pass runs once per request (keyed by the item's expr identity:
@@ -320,10 +413,14 @@ let planned_reuse:
   ) =
   ref([]);
 
-let predict_reuse_for_request = ((key, req_value): (key, Request.value)) => {
-  let Request.{ expr, eval_info_map, prev } = req_value;
+let predict_reuse_for_request =
+    (
+      ~prev: Language.EvaluatorState.incr_eval,
+      (key, req_value): (key, Request.value),
+    ) => {
+  let Request.{ expr, eval_info_map, _ } = req_value;
   let stream =
-    if (!wants_incremental(req_value)) {
+    if (!wants_incremental(~prev, req_value)) {
       Language.IncrEval.empty;
     } else {
       switch (
@@ -365,12 +462,15 @@ let timed_eval: 'a. (unit => 'a) => 'a = f => {
   x;
 };
 
-let start_evaluation = (req_value: Request.value): evaluation_start => {
-  let Request.{ expr, eval_info_map, prev } = req_value;
+let start_evaluation =
+    (~prev: Language.EvaluatorState.incr_eval, req_value: Request.value)
+    : evaluation_start => {
+  let Request.{ expr, eval_info_map, _ } = req_value;
   let planned = take_planned_reuse(expr);
   switch (
     Language.Evaluator.start_yielding_evaluation(
-      ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
+      ~prev=
+        wants_incremental(~prev, req_value) ? prev : Language.IncrEval.empty,
       ~eval_info=eval_info_map,
       ~env=Language.Builtins.env_init,
       ~reuse_stream=?planned,
@@ -444,7 +544,15 @@ let post_reuse_plan = (model, request: Request.t) =>
     post_message(
       ServerMessage.ReusePlan({
         request_id: request.request_id,
-        initial: List.map(~f=predict_reuse_for_request, request.batch),
+        initial:
+          List.map(
+            ~f=
+              ((key, req_value) as item) => {
+                let Request.{ doc, _ } = req_value;
+                predict_reuse_for_request(~prev=Held.find(~doc, key), item);
+              },
+            request.batch,
+          ),
       }),
     );
   };
@@ -466,12 +574,14 @@ let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
     post_batch_result(model, request_id, completed);
     model;
   | [(key, req_value), ...remaining] =>
-    switch (timed_eval(() => start_evaluation(req_value))) {
+    let Request.{ doc, _ } = req_value;
+    let prev = Held.find(~doc, key);
+    switch (timed_eval(() => start_evaluation(~prev, req_value))) {
     | CompletedImmediately(response) =>
       evaluate_next_batch_item(
         model,
         request_id,
-        [(key, response), ...completed],
+        [(key, Held.keep(~doc, key, response)), ...completed],
         remaining,
       )
     | Yielding(evaluation) =>
@@ -481,13 +591,14 @@ let rec evaluate_next_batch_item = (model, request_id, completed, remaining) =>
           Running({
             request_id,
             key,
+            doc,
             remaining,
             completed,
             evaluation,
           }),
       };
       model;
-    }
+    };
   }
 and begin_latest_batch = model =>
   switch (model.latest_request) {
@@ -502,7 +613,10 @@ and finish_current_item = (model, running, response) =>
   evaluate_next_batch_item(
     model,
     running.request_id,
-    [(running.key, response), ...running.completed],
+    [
+      (running.key, Held.keep(~doc=running.doc, running.key, response)),
+      ...running.completed,
+    ],
     running.remaining,
   )
 and plan_latest_batch = model =>
@@ -541,12 +655,20 @@ and run_scheduled_slice = model => {
     | exception exn =>
       finish_current_item(model, running, error_response(exn))
     | EvaluationCompleted(value) =>
-      flush_stream_update(
-        model,
-        running.request_id,
-        running.key,
-        running.evaluation,
-      );
+      /* With no item left, finish_current_item posts the batch's Result
+         right here, and the client then reads this item from that result
+         (EvalResult drops the streamed outbox on ResultOk): a last Stream
+         would only copy the run's new cache entries across postMessage to
+         be discarded. With items left, the Result waits on them, so the
+         last Stream is what shows this item finished meanwhile. */
+      if (!List.is_empty(running.remaining)) {
+        flush_stream_update(
+          model,
+          running.request_id,
+          running.key,
+          running.evaluation,
+        );
+      };
       finish_current_item(model, running, Ok(value));
     | EvaluationYielded(evaluation) =>
       flush_stream_update(model, running.request_id, running.key, evaluation);

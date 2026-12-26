@@ -332,7 +332,19 @@ module Update = {
     let worker_request: ref(list((string, WorkerServer.Request.value))) =
       ref([]);
     let queue_worker = (pos, req_value: WorkerServer.Request.value) => {
-      worker_request := worker_request^ @ [(pos, req_value)];
+      /* each exercise its own document, so two exercises' prelude, lemmas
+         and theorem do not share the worker's caches (#2606 review) */
+      worker_request :=
+        worker_request^
+        @ [
+          (
+            pos,
+            {
+              ...req_value,
+              doc: "theorem:" ++ Id.to_string(model.id),
+            },
+          ),
+        ];
     };
 
     // Calculate each cell
