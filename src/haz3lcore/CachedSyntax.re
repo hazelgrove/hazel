@@ -1,4 +1,6 @@
 type t = {
+  root: Language.Sort.t,
+  result_probes: list(Language.Id.t),
   old: bool,
   segment: Segment.t,
   measured: Measured.t,
@@ -115,10 +117,18 @@ let mk_refractor_rows =
 };
 
 let mk =
-    (~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated=None, z): t => {
+    (
+      ~root=Language.Sort.Exp,
+      ~show_implicit_quantifiers,
+      ~info_map,
+      ~dyn_map,
+      ~elaborated=None,
+      z,
+    )
+    : t => {
   let segment = Zipper.unselect_and_zip(z);
-  let MakeTerm.{ term: _, terms, projectors, projector_list, term_data } =
-    MakeTerm.go(segment);
+  let MakeTerm.{ term, terms, projectors, projector_list, term_data } =
+    MakeTerm.go_at((root, segment));
   let (projector_shapes, projector_errors) =
     ProjectorInfo.ShapeMapSemantics.mk(
       ~show_implicit_quantifiers,
@@ -140,6 +150,8 @@ let mk =
   let measured =
     Measured.of_program_segment(segment, projector_shapes, refractor_rows);
   {
+    root,
+    result_probes: ScratchProgram.result_probes(~root, term),
     old: false,
     segment,
     term_data,
@@ -162,8 +174,9 @@ let mk =
 };
 
 /* (no dynamics, so no probe values to show) */
-let init = (z: Zipper.t) =>
+let init = (~root=?, z: Zipper.t) =>
   mk(
+    ~root?,
     z,
     ~show_implicit_quantifiers=false,
     ~info_map=Id.Map.empty,
@@ -247,7 +260,14 @@ let calculate =
     !phys_equal(z.refractors.manuals, old.cached_manuals)
     || !phys_equal(z.refractors.multis.ephemerals, old.cached_ephemerals);
   if (old.old) {
-    mk(z, ~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated);
+    mk(
+      ~root=old.root,
+      z,
+      ~show_implicit_quantifiers,
+      ~info_map,
+      ~dyn_map,
+      ~elaborated,
+    );
   } else if (!phys_equal(info_map, old.shape_info_map)
              || !
                   Bool.equal(

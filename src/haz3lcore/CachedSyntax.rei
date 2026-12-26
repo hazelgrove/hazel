@@ -1,4 +1,6 @@
 type t = {
+  root: Language.Sort.t,
+  result_probes: list(Language.Id.t),
   old: bool,
   segment: Segment.t,
   measured: Measured.t,
@@ -27,6 +29,7 @@ let t_of_yojson: Yojson.Safe.t => t;
 let refractor_syntax_piece: (Id.t, TermData.t) => Base.piece;
 let mk:
   (
+    ~root: Language.Sort.t=?,
     ~show_implicit_quantifiers: bool,
     ~info_map: Language.Statics.Map.t,
     ~dyn_map: Language.Dynamics.Map.t,
@@ -34,7 +37,7 @@ let mk:
     Zipper.t
   ) =>
   t;
-let init: Zipper.t => t;
+let init: (~root: Language.Sort.t=?, Zipper.t) => t;
 let mark_old: t => t;
 let elaborated_phys_eq:
   (option(Language.Exp.t), option(Language.Exp.t)) => bool;

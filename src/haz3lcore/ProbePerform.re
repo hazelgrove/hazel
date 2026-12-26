@@ -265,7 +265,8 @@ let add_ids_from_multi_term =
   let auto_ids =
     Id.Map.to_alist(z.refractors.multis.ids) |> List.map(~f=fst);
   let all_ids =
-    List.concat_map(~f=ids_from_term(~syntax, ~info_map), auto_ids);
+    syntax.result_probes
+    @ List.concat_map(~f=ids_from_term(~syntax, ~info_map), auto_ids);
   let z =
     Zipper.update_suppressed(
       suppressed =>

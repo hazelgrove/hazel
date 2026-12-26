@@ -32,7 +32,12 @@ let view =
   // rows for stale-path detection and cmd/ctrl-click jump targets.
   let node_map: option(HighLevelNodeMap.t) = {
     let z = code_with_statics.editor.state.zipper;
-    let info_map = CompositionGo.Public.mk_statics(z);
+    let info_map =
+      CompositionGo.Public.mk_statics_with(
+        ~root=code_with_statics.editor.root,
+        Language.CoreSettings.on,
+        z,
+      );
     HighLevelNodeMap.build(z, info_map);
   };
   let current_chat_id = chat_system.current;

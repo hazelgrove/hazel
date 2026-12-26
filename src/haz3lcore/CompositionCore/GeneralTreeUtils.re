@@ -351,7 +351,7 @@ let name_occurs_within =
 };
 
 let update_use_sites_of_var =
-    (z: Zipper.t, co_ctx: CoCtx.t, old_name: string, new_name: string)
+    (~root, z: Zipper.t, co_ctx: CoCtx.t, old_name: string, new_name: string)
     : Zipper.t => {
   /*
    Updates the use sites of the given variables in the co-context.
@@ -369,7 +369,7 @@ let update_use_sites_of_var =
                 let id = entry.CoCtx.id;
                 switch (Select.tile(id, acc_z')) {
                 | Some(z') =>
-                  Parser.to_zipper(~root=Exp, ~zipper_init=z', new_name)
+                  Parser.to_zipper(~root, ~zipper_init=z', new_name)
                   |> Option.value(~default=z')
                 | None => acc_z'
                 };
@@ -387,6 +387,7 @@ let update_use_sites_of_var =
 
 let update_use_sites_of_pat =
     (
+      ~root,
       ~z: Zipper.t,
       ~co_ctx: CoCtx.t,
       ~old_names: list(string),
@@ -416,7 +417,7 @@ let update_use_sites_of_pat =
     List.fold_left(
       ~f=
         (acc_z, (old_name, new_name)) =>
-          update_use_sites_of_var(acc_z, co_ctx, old_name, new_name),
+          update_use_sites_of_var(~root, acc_z, co_ctx, old_name, new_name),
       ~init=z,
       pairs,
     )

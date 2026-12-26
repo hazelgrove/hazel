@@ -142,7 +142,8 @@ module Local: {
 };
 module Public: {
   let mk_statics_with:
-    (Language.CoreSettings.t, Zipper.t) => Language.Statics.Map.t;
+    (~root: Language.Sort.t=?, Language.CoreSettings.t, Zipper.t) =>
+    Language.Statics.Map.t;
   let mk_statics: Zipper.t => Language.StaticsBase.Map.t;
   let go:
     (~syntax: CachedSyntax.t, ~z: Zipper.t, ~a: Action.Structural.t) =>

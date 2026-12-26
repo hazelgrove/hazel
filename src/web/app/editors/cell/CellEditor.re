@@ -125,6 +125,8 @@ module Update = {
     /* Calculate result (may produce new dynamics from worker) */
     let result =
       EvalResult.Update.calculate(
+        ~inline_results=
+          Haz3lcore.ScratchProgram.inline_results(editor.editor.root),
         ~settings={
           ...settings,
           assist: false,
@@ -237,6 +239,8 @@ module View = {
       ) => {
     let (footer, overlays) =
       EvalResult.View.view(
+        ~inline_results=
+          Haz3lcore.ScratchProgram.inline_results(model.editor.editor.root),
         ~globals={
           ...globals,
           settings: {

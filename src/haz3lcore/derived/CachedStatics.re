@@ -227,8 +227,9 @@ let entry = (~settings, z: Zipper.t, statics: t): cache_entry => {
   probes: probe_ids_of_zipper(z),
   statics,
 };
-let matches = (~settings, z: Zipper.t, e: cache_entry): bool =>
-  Poly.equal(settings, e.settings)
+let matches = (~root, ~settings, z: Zipper.t, e: cache_entry): bool =>
+  Option.exists(e.statics.completion, ~f=c => Sort.equal(root, c.root))
+  && Poly.equal(settings, e.settings)
   && Id.Map.equal(Unit.equal, probe_ids_of_zipper(z), e.probes)
   && Poly.compare(Zipper.unselect_and_zip(~erase_buffer=true, z), e.source)
   == 0;
@@ -239,12 +240,13 @@ let offer = (~settings, z: Zipper.t, st: t): unit => {
   offered := [e, ...List.filteri(offered^, ~f=(i, _) => i < 3)];
   remember(e);
 };
-let offered_for = (~settings, z: Zipper.t): option(t) =>
-  List.find(offered^, ~f=matches(~settings, z))
+let offered_for = (~root=Sort.Exp, ~settings, z: Zipper.t): option(t) =>
+  List.find(offered^, ~f=matches(~root, ~settings, z))
   |> Option.map(~f=e => e.statics);
-let for_zipper = (~settings, z: Zipper.t, st: t): option(t) =>
+let for_zipper = (~root=Sort.Exp, ~settings, z: Zipper.t, st: t): option(t) =>
   List.find(last_inits^, ~f=e =>
-    phys_equal(e.statics.info_map, st.info_map) && matches(~settings, z, e)
+    phys_equal(e.statics.info_map, st.info_map)
+    && matches(~root, ~settings, z, e)
   )
   |> Option.map(~f=_ => st);
 
@@ -276,10 +278,10 @@ let init =
       ),
     completion: Some(completion),
   };
-  /* The agent's handoff is only valid for the ordinary, unstitched Exp
+  /* The agent's handoff is only valid for the ordinary, unstitched
      editor. Contextual/analysis editors compute their own statics. */
   if (!is_dynamic_term
-      && Sort.equal(root, Sort.Exp)
+      && (Sort.equal(root, Sort.Exp) || Sort.equal(root, Sort.Mod))
       && Option.is_none(ctx)
       && Option.is_none(ana)
       && phys_equal(term, make_term_result.term)) {

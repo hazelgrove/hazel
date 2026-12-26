@@ -54,6 +54,7 @@ module Update: {
   let update: (~settings: Settings.t, t, Model.t) => Updated.t(Model.t);
   let calculate:
     (
+      ~inline_results: bool=?,
       ~settings: Language.CoreSettings.t,
       ~queue_worker: option(WorkerServer.Request.value => unit),
       ~is_edited: bool,
@@ -79,12 +80,14 @@ module View: {
   let error_msg: Language.ProgramResult.error => string;
   let result_bar:
     (
+      ~inline_results: bool=?,
       ~code_view: unit => option(Virtual_dom.Vdom.Node.t),
       Language.ProgramResult.t(Language.ProgramResult.inner)
     ) =>
     list(Virtual_dom.Vdom.Node.t);
   let live_eval:
     (
+      ~inline_results: bool=?,
       ~globals: Globals.t,
       ~signal: event => Ui_effect.t(unit),
       ~inject: Update.t => Ui_effect.t(unit),
@@ -96,6 +99,7 @@ module View: {
     Virtual_dom.Vdom.Node.t;
   let footer:
     (
+      ~inline_results: bool=?,
       ~globals: Globals.t,
       ~signal: event => Ui_effect.t(unit),
       ~inject: Update.t => Ui_effect.t(unit),
@@ -120,6 +124,7 @@ module View: {
     Util.WebUtil.Node.t;
   let view:
     (
+      ~inline_results: bool=?,
       ~globals: Globals.t,
       ~signal: event => Ui_effect.t(unit),
       ~inject: Update.t => Ui_effect.t(unit),

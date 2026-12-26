@@ -27,6 +27,7 @@ let name_occurs_within:
   bool;
 let update_use_sites_of_pat:
   (
+    ~root: Language.Sort.t,
     ~z: Zipper.t,
     ~co_ctx: Language.CoCtx.t,
     ~old_names: list(string),

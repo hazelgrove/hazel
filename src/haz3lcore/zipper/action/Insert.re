@@ -190,6 +190,41 @@ let upgrade_bare_sig_type = (z: t): option(t) => {
   };
 };
 
+/* At item position the prefix is ambiguous until the user types
+   "in". Reopen that item's last shard so ordinary shard matching puts
+   its definition inside the expression form. A pending inner "in"
+   always takes priority. */
+let reopen_item = (z: t) => {
+  let (l, r) = z.relatives.siblings;
+  let rec search = (after, rev: Segment.t) =>
+    switch (rev) {
+    | [] => z
+    | [p, ..._] when Piece.is_semi(p) => z
+    | [Tile(t), ...rest] when t.sort == Mod && Tile.is_complete(t) =>
+      let label = Tile.label(t) @ ["in"];
+      switch (Form.remold_candidates(label, Exp)) {
+      | [] => z
+      | _ =>
+        let (form, sort) = Form.classify_label(Exp, label);
+        let item: Piece.t =
+          Tile({
+            ...t,
+            form,
+            sort,
+          });
+        {
+          ...z,
+          relatives: {
+            ...z.relatives,
+            siblings: (List.rev_append(rest, [item, ...after]), r),
+          },
+        };
+      };
+    | [p, ...rest] => search([p, ...after], rest)
+    };
+  search([], List.rev(l));
+};
+
 /* Insert a new shard based on token `t` on the `d`-side of the caret */
 let insert_shard =
     (
@@ -204,6 +239,11 @@ let insert_shard =
   let z =
     String.equal(t, "=")
       ? Option.value(upgrade_bare_sig_type(z), ~default=z) : z;
+  let z =
+    String.equal(t, "in")
+    && Ancestors.sort(root, z.relatives.ancestors) == Mod
+    && Option.is_none(Zipper.find_missing_shard(t, z))
+      ? reopen_item(z) : z;
   if (Option.is_some(Zipper.find_missing_shard(t, z))) {
     let z = destroy_selection(z);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;

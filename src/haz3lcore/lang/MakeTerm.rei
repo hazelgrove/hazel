@@ -40,10 +40,12 @@ let pat_term: unsorted => (Language.Pat.term, list(Language.Id.t));
 let unsorted: (Language.Sort.t, Skel.t, Segment.t) => unsorted;
 let go_impl:
   (
+    ~root: Language.Sort.t=?,
     ~masks: Language.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask)=?,
     Segment.t
   ) =>
   t;
+let go_at: ((Language.Sort.t, Segment.t)) => t;
 let go: Core.Memo.fn(Segment.t, t);
 let for_projection:
   Core.Memo.fn(
@@ -52,6 +54,7 @@ let for_projection:
   );
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type completion_snapshot = {
+  root: Language.Sort.t,
   source: Segment.t,
   completed: Segment.t,
 };

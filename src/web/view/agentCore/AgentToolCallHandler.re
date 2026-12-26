@@ -51,7 +51,12 @@ let apply_overlay_action =
     )
     : Result.t((Model.t, CodeWithStatics.Model.t)) => {
   let z = editor.editor.state.zipper;
-  let info_map = CompositionGo.Public.mk_statics(z);
+  let info_map =
+    CompositionGo.Public.mk_statics_with(
+      ~root=editor.editor.root,
+      Language.CoreSettings.on,
+      z,
+    );
   switch (HighLevelNodeMap.build(z, info_map)) {
   | None =>
     Error(
@@ -60,7 +65,7 @@ let apply_overlay_action =
       ),
     )
   | Some(node_map) =>
-    let syntax = CachedSyntax.init(z);
+    let syntax = editor.editor.syntax;
     let (new_z, paths_to_expand, n_changed, unresolved) =
       List.fold_left(
         ~f=
@@ -96,8 +101,8 @@ let apply_overlay_action =
         ),
       );
     } else {
-      let new_z = Materialize.all(new_z, ~root=Exp);
-      let new_editor_model = Editor.Model.mk(new_z, ~root=Exp);
+      let new_z = Materialize.all(new_z, ~root=editor.editor.root);
+      let new_editor_model = Editor.Model.mk(new_z, ~root=editor.editor.root);
       let new_cws =
         CodeWithStatics.Model.mk(~dynamics=editor.dynamics, new_editor_model);
 
@@ -190,12 +195,17 @@ let update =
         ~settings=settings.core,
         ~is_dynamic_term=false,
         ~stitch=Fn.id,
-        ~root=Exp,
+        ~root=editor.editor.root,
         z,
       );
     let initial_info_map =
       switch (
-        CachedStatics.for_zipper(~settings=settings.core, z, editor.statics)
+        CachedStatics.for_zipper(
+          ~root=editor.editor.root,
+          ~settings=settings.core,
+          z,
+          editor.statics,
+        )
       ) {
       | Some(st) when !Id.Map.is_empty(st.info_map) => st.info_map
       | _ => full_statics(z).info_map
@@ -214,6 +224,8 @@ let update =
       );
     switch (
       CompositionGo.Local.PerformUtils.introduce(
+        ~root=editor.editor.root,
+        ~splice_root=editor.editor.root,
         ~fast=true,
         ~keep_edge_ws=true,
         z_at_boundary,
@@ -242,10 +254,11 @@ let update =
         let final_z =
           CompositionGo.Local.PerformUtils.normalize_top_level(
             ~before=z,
-            Materialize.all(new_z, ~root=Exp),
+            Materialize.all(new_z, ~root=editor.editor.root),
           )
           |> LocalReformat.go_region(~before_pieces);
-        let new_editor_model = Editor.Model.mk(final_z, ~root=Exp);
+        let new_editor_model =
+          Editor.Model.mk(final_z, ~root=editor.editor.root);
         let new_code_with_statics =
           CodeWithStatics.Model.mk(new_editor_model);
         CodeWithStatics.StaticsDebounce.force_on_next := true;

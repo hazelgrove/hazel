@@ -557,7 +557,7 @@ let parsed_of_text =
        as a braced module body, then unwrap the brace tile. Chunks with
        spliced separators (leading/trailing ;) fail the wrap parse and
        fall back — they are small. */
-    switch (attempt(~materialize, "{" ++ String.strip(text) ++ "}")) {
+    switch (attempt(~materialize, "{" ++ text ++ "}")) {
     | Some({
         segment: [Tile({ children: [inner], _ } as bt)],
         refractors,

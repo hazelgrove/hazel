@@ -15,7 +15,8 @@ let at_caret =
     if (!Poly.equal(source, snapshot.source)) {
       None; /* Includes annotation/context edits during the statics debounce. */
     } else {
-      let* chip = CompletionQuery.chip_at_caret(~seg=source, z);
+      let* chip =
+        CompletionQuery.chip_at_caret(~root=snapshot.root, ~seg=source, z);
       switch (chip.delimiters) {
       | [
           {

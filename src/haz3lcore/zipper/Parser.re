@@ -358,8 +358,13 @@ let fast_paste_blocker =
     Some("caret is inside a token");
   } else if (!List.is_empty(Zipper.local_missing_shards(z))) {
     Some("incomplete tiles (missing shards) at the caret");
-  } else if (Relatives.sort(~root, z.relatives) != Sort.Exp) {
-    Some("caret sort is not Exp");
+  } else if (!
+               List.mem(
+                 [Sort.Exp, Sort.Mod],
+                 Relatives.sort(~root, z.relatives),
+                 ~equal=Sort.equal,
+               )) {
+    Some("caret sort is not Exp or Mod");
   } else if (!has_balanced_delimiters(clipboard)) {
     Some("clipboard delimiters unbalanced");
   } else if (boundary_merges(clipboard, z)) {
@@ -385,7 +390,7 @@ let fast_paste =
       FastParse.parsed_of_text(
         ~materialize=Triggers.invoked_projector,
         ~collect_refractors=true,
-        ~root,
+        ~root=Relatives.sort(~root, z.relatives),
         clipboard,
       )
     ) {
@@ -422,7 +427,8 @@ let can_splice_paste = (clipboard: string, z: Zipper.t, ~root): bool => {
   && z.caret == Outer
   && List.is_empty(z.relatives.ancestors)
   && List.is_empty(Zipper.local_missing_shards(z))
-  && Relatives.sort(~root, z.relatives) == Sort.Exp
+  && Relatives.sort(~root, z.relatives) == root
+  && (root == Sort.Exp || root == Sort.Mod)
   && has_balanced_delimiters(clipboard)
   && !boundary_merges(clipboard, z);
 };

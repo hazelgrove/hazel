@@ -41,9 +41,17 @@ type cache_entry = {
 };
 let offered: ref(list(cache_entry));
 let offer: (~settings: Language.CoreSettings.t, Zipper.t, t) => unit;
-let offered_for: (~settings: Language.CoreSettings.t, Zipper.t) => option(t);
+let offered_for:
+  (~root: Language.Sort.t=?, ~settings: Language.CoreSettings.t, Zipper.t) =>
+  option(t);
 let for_zipper:
-  (~settings: Language.CoreSettings.t, Zipper.t, t) => option(t);
+  (
+    ~root: Language.Sort.t=?,
+    ~settings: Language.CoreSettings.t,
+    Zipper.t,
+    t
+  ) =>
+  option(t);
 let init:
   (
     ~settings: Language.CoreSettings.t,

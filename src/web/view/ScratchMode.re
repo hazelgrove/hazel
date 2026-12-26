@@ -108,7 +108,10 @@ module Scratchpad = {
   let blank_code = (name: string): t =>
     mk_code(
       ~name,
-      ~editor=CellEditor.Model.mk(Editor.Model.mk(Zipper.init(), ~root=Exp)),
+      ~editor=
+        CellEditor.Model.mk(
+          Editor.Model.mk(Zipper.init(), ~root=ScratchProgram.root),
+        ),
       (),
     );
 
@@ -540,7 +543,7 @@ let integrate_share =
     };
     let shared: CellEditor.Model.persistent = {
       editor: {
-        root: Exp,
+        root: ScratchProgram.root,
         zipper: shared,
       },
       result: EvalResult.Model.init |> EvalResult.Model.persist,
@@ -910,7 +913,9 @@ module Update = {
         let source =
           switch (is_documentation) {
           | false =>
-            CellEditor.Model.mk(Editor.Model.mk(Zipper.init(), ~root=Exp))
+            CellEditor.Model.mk(
+              Editor.Model.mk(Zipper.init(), ~root=ScratchProgram.root),
+            )
             |> CellEditor.Model.persist
           | true => Init.default_documentation_slide_name(scratchpad.name)
           };

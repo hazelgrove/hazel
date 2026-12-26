@@ -8,8 +8,10 @@ let empty_cell_editor_persistent = (~root): CellEditor.Model.persistent => {
   result: EvalResult.Model.init |> EvalResult.Model.persist,
 };
 
-let documentation_slides: list((string, PersistentZipper.t)) =
-  Docslides.Slides.all_slides @ B2t2.Slides.all_slides;
+let slides =
+  List.map(Docslides.Slides.all_slides, ~f=s => (ScratchProgram.root, s))
+  @ List.map(B2t2.Slides.all_slides, ~f=s => (Sort.Exp, s));
+let documentation_slides = List.map(slides, ~f=snd);
 
 /* LAZY: the CLI links this module (--linkall) and must not pay the
    all-slides unpersist at module init; the browser forces it on first
@@ -18,16 +20,21 @@ let startup: Lazy.t(PersistentData.t) =
   lazy({
     scratch: (
       0,
-      [("Scratchpad 1", empty_cell_editor_persistent(~root=Exp))],
+      [
+        (
+          "Scratchpad 1",
+          empty_cell_editor_persistent(~root=ScratchProgram.root),
+        ),
+      ],
     ),
     documentation: (
       0,
-      documentation_slides
-      |> List.map(~f=((name, content: PersistentZipper.t)) =>
+      slides
+      |> List.map(~f=((root, (name, content: PersistentZipper.t))) =>
            (
              name,
              {
-               editor: content |> Editor.Model.mk_persistent(~root=Exp),
+               editor: content |> Editor.Model.mk_persistent(~root),
                result: EvalResult.Model.init |> EvalResult.Model.persist,
              }: CellEditor.Model.persistent,
            )
@@ -45,7 +52,7 @@ let find_documentation_slide = (name: string) => {
 let default_documentation_slide_name =
     (name: string): CellEditor.Model.persistent => {
   Option.value_or_thunk(find_documentation_slide(name), ~default=() =>
-    empty_cell_editor_persistent(~root=Exp)
+    empty_cell_editor_persistent(~root=ScratchProgram.root)
   );
 };
 

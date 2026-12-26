@@ -54,4 +54,4 @@ type leaf =
   | LShard(Tile.t, int)
   | LPiece(Piece.t);
 let for_make_term: Segment.t => (Segment.t, list(shard_record));
-let for_editor: Core.Memo.fn(Segment.t, completion_result);
+let for_editor: (~root: Language.Sort.t=?, Segment.t) => completion_result;

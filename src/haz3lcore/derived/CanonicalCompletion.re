@@ -2721,8 +2721,8 @@ let for_make_term = (seg: Segment.t): (Segment.t, list(shard_record)) => {
   (result.completed_seg, result.shard_records);
 };
 
-let for_editor = (seg: Segment.t): completion_result => {
-  let result = complete_segment_deep(~sort=Sort.Exp, seg);
+let for_editor = ((root, seg)): completion_result => {
+  let result = complete_segment_deep(~sort=root, seg);
   {
     ...result,
     insertions:
@@ -2743,3 +2743,5 @@ let for_editor =
     ~cache_size_bound=64,
     for_editor,
   );
+
+let for_editor = (~root=Sort.Exp, seg) => for_editor((root, seg));

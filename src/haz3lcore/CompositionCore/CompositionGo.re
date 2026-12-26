@@ -742,10 +742,8 @@ module Local = {
     /* ~root: the sort the CODE is parsed at (Mod for module members, so
        their `;` is the member separator). ~splice_root: the sort of the
        program the result is spliced into — the whole zipper is remolded at
-       that root after the splice, and a scratch program's root is Exp
-       whatever the code's own root. Remolding the program at Mod re-derived
-       every mold from the wrong root: case rules inside a spliced member
-       came out with Any/Exp-sorted patterns (dungeon runs: `nth`). */
+       that root after the splice. A member may be inside a braced module
+       in an expression editor or at the root of a scratch slide. */
     /* one leading and/or one trailing `;` of a module-member chunk, with
        the whitespace between it and the member: (lead, core, trail) */
     let split_separators =
@@ -975,7 +973,7 @@ module Local = {
         )
       ) {
       | Some(z') =>
-        switch (Destruct.go(Local(Left, ByChar), z', ~root=Exp)) {
+        switch (Destruct.go(Local(Left, ByChar), z', ~root=syntax.root)) {
         | None => Error(Action.Failure.Cant_destruct)
         | Some(z'') => Ok(z'')
         }
@@ -1004,7 +1002,7 @@ module Local = {
       ) {
       | Some(z') =>
         // Paste the code over the selected tile
-        introduce(~root, ~fast=true, z', code)
+        introduce(~root, ~splice_root=syntax.root, ~fast=true, z', code)
       | None => Error(Action.Failure.Cant_select)
       };
     };
@@ -1100,6 +1098,7 @@ module Local = {
           | Ok(z) =>
             introduce(
               ~root,
+              ~splice_root=syntax.root,
               ~fast,
               ~keep_edge_ws=true,
               z,
@@ -1130,7 +1129,14 @@ module Local = {
       ) {
       | Some(z') =>
         switch (Move.by_token(d, z')) {
-        | Some(z'') => introduce(~fast=true, ~keep_edge_ws=true, z'', code)
+        | Some(z'') =>
+          introduce(
+            ~splice_root=syntax.root,
+            ~fast=true,
+            ~keep_edge_ws=true,
+            z'',
+            code,
+          )
         | None => Error(Action.Failure.Cant_move)
         }
       | None => Error(Action.Failure.Cant_select)
@@ -1180,7 +1186,7 @@ module Local = {
           | None =>
             let z_after_projectors =
               try({
-                let fresh_syn = CachedSyntax.init(new_z);
+                let fresh_syn = CachedSyntax.init(~root=syntax.root, new_z);
                 let binding_node = path_to_node(new_node_map, path);
                 let def_id = Utils.get_inner_term_id(Def, binding_node);
                 switch (
@@ -1349,6 +1355,7 @@ module Local = {
                   List.is_empty(old_names)
                     ? new_z
                     : GeneralTreeUtils.update_use_sites_of_pat(
+                        ~root=syntax.root,
                         ~z=new_z,
                         ~co_ctx=
                           GeneralTreeUtils.get_refs_to_after_pattern_edit(
@@ -1573,7 +1580,7 @@ module Local = {
           Ok(
             PerformUtils.normalize_top_level(
               ~before=z,
-              Materialize.all(new_z, ~root=Exp),
+              Materialize.all(new_z, ~root=syntax.root),
             ),
           )
         | Error(e) => Error(e)
@@ -1597,26 +1604,44 @@ module Local = {
 };
 
 module Public = {
-  let mk_statics_with = (settings: Language.CoreSettings.t, z: Zipper.t) =>
+  let mk_statics_with =
+      (~root=Sort.Exp, settings: Language.CoreSettings.t, z: Zipper.t) =>
     Language.(
       fst(
         Statics.mk(
           settings,
           Builtins.ctx_init(Some(Operators.default_mode)),
-          MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+          MakeTerm.from_zip_for_sem(z, ~root).term,
         ),
       )
     );
   let mk_statics = (z: Zipper.t): Language.StaticsBase.Map.t =>
     mk_statics_with(Language.CoreSettings.on, z);
-  let go = Local.go(~mk_statics, ~initial_info_map=None);
+  let go = (~syntax: CachedSyntax.t, ~z, ~a) =>
+    Local.go(
+      ~syntax,
+      ~z,
+      ~a,
+      ~mk_statics=
+        mk_statics_with(~root=syntax.root, Language.CoreSettings.on),
+      ~initial_info_map=None,
+    );
   /* With the editor's statics for this zipper in hand (CachedStatics.
      for_zipper), both maps of the error check are computed the editor's
      way — same settings — so the comparison stays fair while the initial
      pass is skipped. */
   let go_with_editor_statics =
-      (~settings: Language.CoreSettings.t, ~initial: CachedStatics.t) =>
+      (
+        ~settings: Language.CoreSettings.t,
+        ~initial: CachedStatics.t,
+        ~syntax: CachedSyntax.t,
+        ~z,
+        ~a,
+      ) =>
     Local.go(
+      ~syntax,
+      ~z,
+      ~a,
       ~mk_statics=
         z => {
           /* The full record, computed with the editor's settings and
@@ -1627,7 +1652,7 @@ module Public = {
               ~settings,
               ~is_dynamic_term=false,
               ~stitch=x => x,
-              ~root=Sort.Exp,
+              ~root=syntax.root,
               z,
             );
           CachedStatics.offer(~settings, z, full);
