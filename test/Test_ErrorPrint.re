@@ -17,8 +17,8 @@ let info_map = (code: string): Statics.Map.t =>
     )
   };
 
-/* Programs where statics renames a shadowing type binder (Typ.unshadow),
-   each with an error mentioning a type it renamed. */
+/* Programs where a type binder shadows another, each with an error mentioning
+   a type one of the two is in. */
 let shadowing = [
   "typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> (t : T)",
   "typfun T -> fun (t : T) -> typfun T -> fun (u : T) -> ((t, u) : (T, T))",
@@ -641,6 +641,39 @@ let tests = [
           ],
           errors_of("let x : Int(Bool) = 1 in x"),
         )
+      ),
+    ],
+  ),
+  (
+    "ErrorPrint shadowed types",
+    [
+      test_case(
+        "a shadowed type is told apart in a message of one type, and in a proposition",
+        `Quick,
+        () => {
+          check_has(
+            "type T = Int -> Int in let f : T = fun x -> x in type T = Int in f == f",
+            "values of type T~",
+          );
+          check_has(
+            "type T = Int in let f : T -> Int = fun x -> x in type T = Bool in f()",
+            "Function argument type \"T~",
+          );
+          check_has(
+            "let id = typfun a -> fun (x : a) -> x in type T = Int in theorem thm = id@<T>(1) == 1 in type T = Bool in (thm : proof_of id@<T>(1) == 1 end)",
+            "id @< T~",
+          );
+          /* The two propositions differ in the type of `z` alone. */
+          check_has(
+            "type n = Int in let p : proof_of (fun (z : n) -> true)(?) end = ? in type n = Bool in (p : proof_of (fun (z : n) -> true)(?) end)",
+            "z:(n~",
+          );
+          /* A module's name is not the type that has the same name. */
+          check_has(
+            "let id = typfun a -> fun (x : a) -> x in type M = Int in let p : proof_of module M = { type T = Bool; let x = true } in id@<M.T>(M.x) end = 1 in p",
+            "id @< M.T >",
+          );
+        },
       ),
     ],
   ),
