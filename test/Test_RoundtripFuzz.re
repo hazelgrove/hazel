@@ -320,6 +320,17 @@ let probes = (z, ids) => {
 
 /* Small enough for the caret to reach every member. Include blank
    lines either side of comments, literal projectors and open forms. */
+/* Two independently editable member lists with a common free name. */
+let two_modules = (~root) => {
+  let sep = Sort.equal(root,Mod) ? "; " : " in ";
+  String.concat(~sep,[
+    "let a = 1",
+    "module A = {let x = a; let y = x}",
+    "module B = {let z = a}",
+    "A.y + B.z",
+  ]);
+};
+
 let item_programs = (~root): array(string) => {
   let outer = (body, tail) =>
     Sort.equal(root, Mod)
@@ -350,6 +361,7 @@ let item_programs = (~root): array(string) => {
       outer("  let a = 1;\n\n  #a\nb#\n  let b = 2;", "M.a"),
       "case x\n| 1 => 2\n| y => ",
       "module M = {\n  let x = 1;\n  let y = (2",
+      two_modules(~root),
     |],
     programs_with_tests(~root),
   );

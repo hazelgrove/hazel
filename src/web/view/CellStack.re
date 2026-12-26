@@ -236,7 +236,10 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
         MainEditor(Perform(Move(Goal(TileId(id))))),
         whole,
       );
-    focus(select(s, id), result.model);
+    /* Opening a row outside a zoom is explicit navigation. Select
+       the requested cell in the new scope, before refresh. */
+    let (scope, _, _, _) = scope(s, result.model.editor.editor);
+    focus(select(scope, id), result.model);
   };
   let put = (id, local: CodeEditable.Model.t) => {
     let w = whole.editor.editor;

@@ -519,7 +519,7 @@ let compute = (~root, program, ids, op) =>
     let completed =
       CanonicalCompletion.for_editor(~root, source).completed_seg;
     let program =
-      if (Segment.ptr_eq(source, completed)
+      if (Segment.same_pieces(source, completed)
           || in_closed_prefix(~root, source, ids, op)) {
         source;
       } else {

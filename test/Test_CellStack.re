@@ -1205,6 +1205,7 @@ let crossing = () =>
       List.iter([a,b], ~f=i => check(bool,"open again",true,List.mem(ids(back), i, ~equal=Id.equal)));
       let zoom = step(m, act(Zoom(body)));
       let members = step(step(zoom, act(Open(y))), act(Open(x)));
+      assert_ids("open outside zoom",[a],ids(step(members,act(Open(a)))));
       let keeps = (m, chosen, op) => {
         let changed = step(m, edit_rows(chosen, op));
         check(bool, "program changed", false, String.equal(U.text_of(m), U.text_of(changed)));
@@ -1255,6 +1256,123 @@ let rename_use = () =>
     },
   );
 
+/* The control has no cells. Address rows by source order because a
+   duplicate mints different ids on each slide. Send character edits at
+   the same absolute point, regardless of which view chose the point. */
+let mixed = {
+  let programs = F.item_programs(~root=Exp);
+  let draw = F.edits_of(programs);
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=120,
+    "mixed edits agree with the slide and every visible cell is live",
+    draw,
+    ((i,n,ops)) => {
+      let src = n mod 2 == 0 ? F.two_modules(~root=Exp) : programs[i];
+      let trace = ref("start");
+      try(with_slide(~typed=n mod 2 == 1,src, (step, initial, _) => {
+        let rows = m =>
+          Outline.build(Outline.create(),editor(m).editor.syntax.segment)
+          |> OutlineHarness.flatten;
+        let attempt = (m,a) =>
+          try(step(m,a)) {
+          | Action.Failure.Exception(_) => m
+          };
+        let rec walk = (m,w,k,ops) =>
+          switch (ops) {
+          | [] => ()
+          | [op,...rest] =>
+            trace := "at " ++ Int.to_string(k) ++ " on " ++ U.text_of(m);
+            let fail = reason =>
+              QCheck.Test.fail_reportf("%s at step %d (draw %d) of %s\ncells %s\nslide %s", reason,k,op,src,U.text_of(m),U.text_of(w));
+            let before = rows(m);
+            let paired = List.zip_exn(before,rows(w));
+            let pick = (xs,seed) => List.nth_exn(xs,seed mod List.length(xs));
+            let choice = op / 16;
+            let each = f => (f(m,fst),f(w,snd));
+            let view = action => (attempt(m,act(action)),w);
+            let type_at = () => {
+              let (_,p,_) = site(m);
+              let control = step(w,main(point(p.row,p.col)));
+              let a = CodeEditable.Update.Perform(Insert(choice mod 2 == 0 ? "7" : "x"));
+              let here = switch (List.hd(stack(m).ids)) {
+              | None => main(a)
+              | Some(id) => act(In(id,a))
+              };
+              (attempt(m,here),attempt(control,main(a)));
+            };
+            let (changed,control) = try(switch (op mod 16, paired) {
+            | (0,_) when !List.is_empty(m.undo_stack) =>
+              (step(m,Globals(Undo)),step(w,Globals(Undo)))
+            | (0,_) => (m,w)
+            | (1,_) => view(ZoomOut)
+            | (2,_) when !List.is_empty(ids(m)) => view(Close(pick(ids(m),choice)))
+            | (2 | 3 | 4 | 5,_) | (_,[]) => type_at()
+            | (6,_) =>
+              let bodies = List.filter_map(before,~f=e => e.body);
+              List.is_empty(bodies) ? (m,w) : view(Zoom(pick(bodies,choice)))
+            | (7 | 8,_) => view(Open(fst(pick(paired,choice)).id))
+            | (9 | 10,_) =>
+              let target = pick(paired,choice);
+              each((m,get) => {
+                let id = get(target).id;
+                let opened = step(m,main(RenameField(Open(Some(id)))));
+                let draft = Option.value_exn(editor(opened).rename);
+                let edited = step(opened,main(RenameField(Submit(draft,"fresh" ++ Int.to_string(k)))));
+                Option.is_none(editor(edited).rename) ? edited : step(edited,main(RenameField(Cancel)));
+              })
+            | (tag,_) =>
+              let target = pick(paired,choice);
+              let dest = pick(paired,choice / List.length(paired));
+              each((m,get) => {
+                let d = get(dest).id;
+                let op: EntryEdit.op = switch(tag) {
+                | 11 => Delete
+                | 12 => Duplicate
+                | 13 => Move(Into(d))
+                | 14 => Move(After(d))
+                | _ => Move(Before(d))
+                };
+                attempt(m,edit_rows([get(target).id],op));
+              })
+            }) {
+            | exn => fail(Exn.to_string(exn))
+            };
+            if (!String.equal(U.text_of(changed),U.text_of(control))) {
+              QCheck.Test.fail_reportf("step %d, draw %d in %s gives %s instead of %s",k,op,src,U.text_of(changed),U.text_of(control));
+            };
+            let source = editor(changed).editor.syntax.segment;
+            List.iter(stack(changed).panes,~f=((id,local)) =>
+              switch (Segment.find_ctx(source,id)) {
+              | None => fail("missing cell")
+              | Some((_,_,p)) when !inside(id,changed) =>
+                switch (Segment.find_ctx(local.editor.syntax.segment,id)) {
+                | Some((_,_,q)) when Piece.identical(p,q) => ()
+                | _ => fail("stale cell")
+                }
+              | Some(_) => ()
+              }
+            );
+            if (!List.mem([1,6,7,8], op mod 16, ~equal=Int.equal)) {
+              Option.iter(stack(m).zoom,~f=id =>
+                if (List.exists(rows(changed),~f=e => Option.exists(e.body,~f=Id.equal(id))) && !inside(id,changed)) {
+                  fail("lost live zoom");
+                }
+              );
+            };
+            walk(changed,control,k+1,rest);
+          };
+        /* Zoom A and take its first member out, including undo. */
+        let ops = n mod 2 == 0 ? [6, 7+16*2, 14+16*9, 0, ...ops] : ops;
+        /* Mount both editors before a first rename asks for binding info. */
+        let initial = step(initial,main(Perform(Move(Start))));
+        walk(initial,initial,1,ops);
+      })) { | Skel.Nonconvex_segment => QCheck.Test.fail_report("nonconvex " ++ trace^ ++ " from " ++ src) };
+      true;
+    },
+  );
+};
+
 let tests = (
   "Cell stack",
   [
@@ -1273,6 +1391,7 @@ let tests = (
     ),
     test_case("listener before the first selected frame", `Quick, first_key),
   ]
+  @ mixed
   @ within_law
   @ zoom_law
   @ reversal
