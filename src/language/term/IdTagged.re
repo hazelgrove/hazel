@@ -65,13 +65,19 @@ module IdTag = {
        matches the term's value; None for rebuilt/internal terms. */
     lexeme: option(string),
     /* The names a type was written by, before they were written out, for
-       showing it (Naming); the outermost first, `U` before `T` in
-       `type U = T`. A `?` with two arguments: types of these names met, which
-       have none in common (Typ.shared_names). Empty for any other term. No part of what the type is:
+       showing it (Naming). No part of what the type is:
        comparison and hashing do not see it. */
     [@equal (_, _) => true]
-    called: list(called),
+    called: names,
   }
+  and names =
+    /* The outermost first, `U` before `T` in `type U = T`. Empty for any other
+       term, and for a type that no name was given to. */
+    | Names(list(called))
+    /* Types by different names met, which have none in common
+       (Typ.shared_names): the first two of these names, or the one whose
+       arguments differ. */
+    | Disagree(list(Grammar.typ_t(t)))
   /* A name (`T`, `M.T`), which says by the binding it refers to where it is
      from (TyVar), and what it was applied to: `Tag(Int)` has one argument,
      `R(a, b)(c)` two, the first of them a pair. */
@@ -88,7 +94,7 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    called: [],
+    called: Names([]),
   };
 
   /* Create annotation with invalid id and empty secondary (for temporary terms) */
@@ -98,7 +104,7 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    called: [],
+    called: Names([]),
   };
 
   let is_temp = ({ ids, _ }: t): bool =>
@@ -117,7 +123,7 @@ module IdTag = {
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
-    called: [],
+    called: Names([]),
   };
 
   /* Create annotation with specific ids and secondary.
@@ -134,7 +140,7 @@ module IdTag = {
     secondary,
     incomplete,
     lexeme,
-    called: [],
+    called: Names([]),
   };
 
   let rep_id = ({ ids, _ }: t) => List.hd_exn(ids);
@@ -323,8 +329,13 @@ let replace_temp = ({ term, annotation }: t('a)): t('a) => {
   annotation: IdTag.replace_temp(annotation),
 };
 
-let called = (x: t('a)): list(IdTag.called) => x.annotation.called;
-let with_called = (called: list(IdTag.called), x: t('a)): t('a) => {
+let names = (x: t('a)): IdTag.names => x.annotation.called;
+let called = (x: t('a)): list(IdTag.called) =>
+  switch (names(x)) {
+  | Names(names) => names
+  | Disagree(_) => []
+  };
+let with_names = (called: IdTag.names, x: t('a)): t('a) => {
   incr(built);
   {
     ...x,
@@ -334,6 +345,8 @@ let with_called = (called: list(IdTag.called), x: t('a)): t('a) => {
     },
   };
 };
+let with_called = (names: list(IdTag.called)): (t('a) => t('a)) =>
+  with_names(Names(names));
 
 type annotation_entry = IdTag.annotation_entry;
 /* What the nodes of a term are annotated with, in the order of a traversal:

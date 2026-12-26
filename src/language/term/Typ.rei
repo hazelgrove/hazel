@@ -829,6 +829,8 @@ let called_as: (Ctx.t, t, t) => t;
 /* The meet of all, by the names they share. */
 let meet_all: (~empty: t, Ctx.t, list(t)) => option(t);
 
+/* Whether all of them meet. */
+let all_consistent: (Ctx.t, list(t)) => bool;
 let is_consistent: (Ctx.t, t, t) => bool;
 
 /* Whether the first type says all that the second does: it is their meet. As

@@ -105,7 +105,6 @@ let sum_type_values = (n: int): string =>
      )
   ++ "] in\nxs";
 
-/* ((0 + 1000) + 1001) ... */
 /* Values of two names for one type, in turn, put together two at a time. */
 let names_that_meet = (n: int): string =>
   "type A = (Int, Int) in type B = (Int, Int) in "
@@ -115,6 +114,7 @@ let names_that_meet = (n: int): string =>
      )
   ++ "[]";
 
+/* ((0 + 1000) + 1001) ... */
 let nested_parens = (n: int): string =>
   repeat(n, _ => "(")
   ++ "0"

@@ -22,8 +22,13 @@ module IdTag: {
     secondary: secondary_runs,
     incomplete: incomplete_tiles,
     lexeme: option(string),
-    called: list(called),
+    called: names,
   }
+  /* What a type was written by: names, or two that disagree, where types of
+     different names met. */
+  and names =
+    | Names(list(called))
+    | Disagree(list(Grammar.typ_t(t)))
   /* A name a type was written by, and the arguments given to it. */
   and called = {
     name: Grammar.typ_t(t),
@@ -93,6 +98,9 @@ let replace_temp: t('a) => t('a);
 
 /* Whether a term has the temporary id, so is nowhere in the program. */
 let is_temp: t('a) => bool;
+let names: t('a) => IdTag.names;
+let with_names: (IdTag.names, t('a)) => t('a);
+/* The names, none where they disagree. */
 let called: t('a) => list(IdTag.called);
 let with_called: (list(IdTag.called), t('a)) => t('a);
 let derived: (~salt: string, Util.Id.t, 'a) => t('a);

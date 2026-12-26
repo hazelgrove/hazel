@@ -160,12 +160,18 @@ let note = (answers: ref(list(('a, bool))), b: 'a, answer: bool): bool => {
 /* Whether two types were written by the same names (`Age` and `Size` are shown,
    though both are `Int`), where [same] compares the types in a name. */
 let same_names = (same: (Typ.t, Typ.t) => bool, t1: Typ.t, t2: Typ.t): bool =>
-  List.equal(
-    (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
-      List.equal(same, [a.name, ...a.args], [b.name, ...b.args]),
-    IdTagged.called(t1),
-    IdTagged.called(t2),
-  );
+  switch (IdTagged.names(t1), IdTagged.names(t2)) {
+  | (Names(xs), Names(ys)) =>
+    List.equal(
+      (a: IdTagged.IdTag.called, b: IdTagged.IdTag.called) =>
+        List.equal(same, [a.name, ...a.args], [b.name, ...b.args]),
+      xs,
+      ys,
+    )
+  | (Disagree(xs), Disagree(ys)) => List.equal(same, xs, ys)
+  | (Names(_), Disagree(_))
+  | (Disagree(_), Names(_)) => false
+  };
 
 let has_leading_plus = (t: Typ.t): bool =>
   switch (t.term) {

@@ -833,7 +833,7 @@ module rec Exp: {
             secondary: IdTagged.IdTag.empty_secondary,
             incomplete: [],
             lexeme: None,
-            called: [],
+            called: Names([]),
           };
         },
         indicated_exp,

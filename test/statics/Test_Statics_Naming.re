@@ -1572,10 +1572,12 @@ type shape =
   | Two(shape, shape)
   | Many(shape)
   | Function(shape, shape)
-  | Maybe(shape);
+  | Maybe(shape)
+  | Any(shape)
+  | Tree;
 let rec gen_shape = (~fuel, rs): shape => {
   let sub = () => gen_shape(~fuel=fuel - 1, rs);
-  switch (fuel <= 0 ? 0 : below(7, rs)) {
+  switch (fuel <= 0 ? 0 : below(9, rs)) {
   | 2
   | 3 =>
     let first = sub();
@@ -1585,14 +1587,17 @@ let rec gen_shape = (~fuel, rs): shape => {
     let first = sub();
     Function(first, sub());
   | 6 => Maybe(sub())
+  | 7 => Any(sub())
+  | 8 => Tree
   | _ => Number
   };
 };
 
 /* A type of [shape]: one of the names in [names] that has it, or written out,
-   some with a part that says nothing. */
+   some with a part that says nothing. What is recursive has a name, [self]. */
 let rec gen_of_shape =
-        (~unknown=true, names: list((string, shape)), shape, rs): string => {
+        (~unknown=true, ~self=?, names: list((string, shape)), shape, rs)
+        : string => {
   let sub = shape => gen_of_shape(~unknown, names, shape, rs);
   let named = List.filter(names, ~f=((_, s)) => Poly.equal(s, shape));
   switch (below(10, rs)) {
@@ -1611,6 +1616,16 @@ let rec gen_of_shape =
       let first = sub(a);
       sprintf("(%s -> %s)", first, sub(b));
     | Maybe(a) => sprintf("Option(%s)", sub(a))
+    | Any(a) =>
+      let x = pick(["a", "b", "c"], rs);
+      sprintf("(poly %s -> %s -> %s)", x, x, sub(a));
+    | Tree =>
+      switch (self) {
+      | None => pick(["Tree", "Wood"], rs)
+      | Some(self) =>
+        let node = rest => sprintf("+ Leaf + Node(%s, %s)", sub(Number), rest);
+        below(2, rs) == 0 ? node(self) : node(node(self));
+      }
     }
   };
 };
@@ -1626,10 +1641,12 @@ type meeting = {
 let rec shapes_in = (shape: shape): list(shape) => [
   shape,
   ...switch (shape) {
-     | Number => []
+     | Number
+     | Tree => []
      | Two(a, b)
      | Function(a, b) => shapes_in(a) @ shapes_in(b)
      | Many(a)
+     | Any(a)
      | Maybe(a) => shapes_in(a)
      },
 ];
@@ -1663,13 +1680,15 @@ let gen_meeting = (~unknown, rs): meeting => {
     List.fold(
       List.init(2 + below(6, rs), ~f=Fn.id),
       ~init=(
-        "type Tag(a) = Int in type Both(a) = (a, a) in type Twice(a) = Both(a) in ",
+        "type Tag(a) = Int in type Both(a) = (a, a) in type Twice(a) = Both(a) in type Tree = + Leaf + Node(Int, Tree) in type Wood = + Leaf + Node(Int, + Leaf + Node(Int, Wood)) in ",
         [],
       ),
       ~f=((bindings, names), i) => {
         let of_ = pick(shapes_in(shape), rs);
-        let def = gen_of_shape(~unknown=false, names, of_, rs);
-        below(3, rs) == 0
+        let in_module = below(3, rs) == 0;
+        let self = in_module ? "T" : sprintf("N%d", i);
+        let def = gen_of_shape(~unknown=false, ~self, names, of_, rs);
+        in_module
           ? (
             sprintf("%smodule M%d = { type T = %s } in ", bindings, i, def),
             [(sprintf("M%d.T", i), of_), ...names],
