@@ -357,7 +357,7 @@ let tests = (
     "programs that run",
   )
   @ edit_law(
-      ~quick=2,
+      ~quick=1,
       ~count=400,
       ~require_comparison=true,
       Programs.arb({

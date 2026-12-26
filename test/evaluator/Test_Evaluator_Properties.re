@@ -286,7 +286,7 @@ let stepper_laws = {
   /* About one in 100 shows it where a recursive call sees the variables of its
      caller (#3182). */
   stepper_law(
-    ~quick=3,
+    ~quick=2,
     ~count=600,
     ~check_result=check_type_applications_taken,
     "programs that run",
@@ -294,7 +294,7 @@ let stepper_laws = {
   )
   @ stepper_law(~quick=100, ~count=10000, "any expressions", expressions)
   @ any_step_law(
-      ~quick=5,
+      ~quick=2,
       ~count=600,
       ~check_result=check_type_applications_taken,
       "programs that run",

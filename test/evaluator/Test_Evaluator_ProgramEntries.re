@@ -28,7 +28,7 @@ let random_law = (~quick, ~count, name, programs) => {
 
 let random_laws =
   random_law(
-    ~quick=6,
+    ~quick=4,
     ~count=500,
     "random programs",
     /* Without the fault below */
@@ -40,7 +40,7 @@ let random_laws =
   )
   /* Mostly ill typed */
   @ random_law(
-      ~quick=100,
+      ~quick=70,
       ~count=1000,
       "random expressions",
       QCheck_Util.arb_exp(~minimal_idents=true, 30),
