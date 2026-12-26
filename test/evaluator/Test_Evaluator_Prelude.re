@@ -182,94 +182,121 @@ type value_comparison = {
   held: ref(String.Set.t),
 };
 let value_comparison = (): value_comparison => {
-  /* The environments of the closures and fixpoints in `e`, each with the names
-     that the body reads from it. Those inside a body come before its own. */
-  let environments = (e: Exp.t): list((Environment.t(Exp.t), list(Var.t))) => {
-    let found = ref([]);
-    let rec without_closures = (e: Exp.t): Exp.t =>
-      Exp.map_term(
-        ~f_exp=
-          (continue, e: Exp.t) => {
-            let closure = (env, body: Exp.t): Exp.t => {
-              switch (Exp.free_vars(without_closures(body))) {
-              | [] => ()
-              | names => found := [(env, names), ...found^]
-              };
-              {
-                ...e,
-                term: EmptyHole,
-              };
-            };
-            switch (e.term) {
-            | Closure(env, body) => closure(env, body)
-            | FixF(p, body, Some(env)) =>
-              closure(
-                env,
+  /* What each name in `resolved` stands for: an environment and a name in it */
+  let read = Stdlib.Hashtbl.create(256);
+  /* `e` without environments, where each name that a function reads from one says
+     from which: that of the closest closure around it. So a function directly
+     under a closure is the same with one of its own and without, if both have
+     the same values (`omitted_closure` in the evaluator leaves it out there).
+     Substitution knows which names are free, and gets for each its new name. */
+  let resolved = (e: Exp.t): Exp.t => {
+    let names_in = (env, body: Exp.t): Environment.t(Exp.t) =>
+      switch (env) {
+      | Environment.Empty => env
+      | E({ id, _ }) =>
+        Exp.free_vars(body)
+        |> List.filter(~f=x => Option.is_some(Environment.lookup(env, x)))
+        |> List.map(~f=x => {
+             let name = x ++ "@" ++ Id.to_string(id);
+             Stdlib.Hashtbl.replace(read, name, (env, x));
+             (x, Exp.fresh(Var(name)));
+           })
+        |> Environment.of_list
+      };
+    Exp.map_term(
+      ~f_exp=
+        (continue, e: Exp.t) =>
+          switch (e.term) {
+          | Closure(env, body) =>
+            continue({
+              ...e,
+              term: Closure(names_in(env, body), body),
+            })
+          | FixF(p, body, Some(env)) =>
+            continue({
+              ...e,
+              term: FixF(p, body, Some(names_in(env, e))),
+            })
+          /* The names that a derivation quotes, as variables beside it: only
+             those are compared by what they stand for. */
+          | DrvQuote(drv, sort) =>
+            let names = DrvTermBase.Any.quoted_names(drv);
+            let unnamed =
+              DrvTermBase.Any.map_quoted(_ => DrvTermBase.Name("$"), drv);
+            IdTagged.FreshGrammar.Exp.(
+              tuple([
                 {
                   ...e,
-                  term: FixF(p, body, None),
+                  term: DrvQuote(unnamed, sort),
                 },
-              )
-            /* As in `shown` */
-            | _ => continue(e)
-            };
+                ...List.map(names, ~f=x => var(x)),
+              ])
+            );
+          /* As in `shown` */
+          | _ => continue(e)
           },
-        e,
-      );
-    ignore(without_closures(e));
-    List.rev(found^);
+      e,
+    )
+    |> Substitution.in_exp(Environment.empty);
   };
-  /* Functions are the same if their bodies are and hold the same values. An
-     environment has all that is in scope, and closures in it have their own:
-     only what a body reads is compared, and a name in two environments once.
-     Without that the time would be exponential in the depth of closures in
-     closures. */
+  /* Only what a function reads is compared, not all that is in scope, and a name
+     in two environments once: closures in an environment have their own, and
+     the time would be exponential in the depth of closures in closures. */
   let compared = Stdlib.Hashtbl.create(256);
   /* The names with different values in functions, which `shown` leaves out */
   let held = ref(String.Set.empty);
   let rec equal_exp = (e1: Exp.t, e2: Exp.t): bool =>
     phys_equal(e1, e2)
-    || Equality.semantic.exp(shown(e1), shown(e2))
-    && {
-      let same = ((env1, names1), (env2, names2)) =>
-        List.equal(String.equal, names1, names2)
-        && List.for_all(names1, ~f=equal_in(env1, env2));
-      /* Directly under a closure the evaluator leaves out that of a function,
-         and a value that is reused there has it (`omitted_closure`). So one
-         side may have closures that the other has not. */
-      let rec within = (fewer, more) =>
-        switch (fewer, more) {
-        | ([], _) => true
-        | ([_, ..._], []) => false
-        | ([a, ...fewer'], [b, ...more']) =>
-          same(a, b) ? within(fewer', more') : within(fewer, more')
-        };
-      let (envs1, envs2) = (environments(e1), environments(e2));
-      List.length(envs1) <= List.length(envs2)
-        ? within(envs1, envs2) : within(envs2, envs1);
+    || Equality.(
+         equality({
+           ...semantic_settings,
+           free_var_handler: Some((_, x, e2) => equal_free(x, e2)),
+         })
+       ).
+         exp(
+         resolved(e1),
+         resolved(e2),
+       )
+  /* Two names that are free in the values as they are resolved */
+  and equal_free = (name1: string, e2: Exp.t) =>
+    switch (e2.term) {
+    | Var(name2) =>
+      String.equal(name1, name2)
+      || (
+        switch (
+          Stdlib.Hashtbl.find_opt(read, name1),
+          Stdlib.Hashtbl.find_opt(read, name2),
+        ) {
+        | (Some((env1, x1)), Some((env2, x2))) =>
+          String.equal(x1, x2)
+          && equal_in((name1, env1), (name2, env2), x1)
+        /* One of them has no value. */
+        | (Some((_, x)), None)
+        | (None, Some((_, x))) =>
+          held := Set.add(held^, x);
+          false;
+        | (None, None) => false
+        }
+      )
+    /* Only a name is the same as one that is free. */
+    | _ => false
     }
-  and equal_in = (env1, env2, name) => {
-    let id =
-      fun
-      | Environment.Empty => None
-      | E({ id, _ }) => Some(id);
-    let key = (id(env1), id(env2), name);
-    switch (Stdlib.Hashtbl.find_opt(compared, key)) {
+  and equal_in = ((name1, env1), (name2, env2), x) =>
+    switch (Stdlib.Hashtbl.find_opt(compared, (name1, name2))) {
     | Some(same) => same
     | None =>
       let same =
         Option.equal(
           equal_exp,
-          Environment.lookup(env1, name),
-          Environment.lookup(env2, name),
+          Environment.lookup(env1, x),
+          Environment.lookup(env2, x),
         );
-      Stdlib.Hashtbl.replace(compared, key, same);
+      Stdlib.Hashtbl.replace(compared, (name1, name2), same);
       if (!same) {
-        held := Set.add(held^, name);
+        held := Set.add(held^, x);
       };
       same;
     };
-  };
   {
     equal: equal_exp,
     held,

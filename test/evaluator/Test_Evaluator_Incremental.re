@@ -2877,20 +2877,39 @@ let closed = (value, body) =>
 
 /* The comparison itself, of values that the evaluator makes in different ways */
 let same_value = (e1, e2) => value_comparison().equal(e1, e2);
-let function_without_closure_differs = () =>
-  !same_value(bare_function, closed(1, bare_function))
-  && !same_value(closed(1, bare_function), bare_function);
-/* Directly under a closure a function may have the same one again. */
-let test_function_under_closure = () =>
-  check(
-    bool,
-    "with and without its own closure",
+let test_same_value = () => {
+  let expect = (msg, same, e1, e2) => {
+    check(bool, msg, same, same_value(e1, e2));
+    check(bool, msg ++ ", the other way round", same, same_value(e2, e1));
+  };
+  let with_own = closed(1, bare_function);
+  let pair = (e1, e2) => IdTagged.FreshGrammar.Exp.tuple([e1, e2]);
+  expect("without a closure", false, bare_function, with_own);
+  expect(
+    "under a closure, with and without its own",
     true,
-    same_value(
-      closed(1, bare_function),
-      closed(1, closed(1, bare_function)),
-    ),
+    with_own,
+    closed(1, with_own),
   );
+  expect(
+    "under a closure, with another value in its own",
+    false,
+    with_own,
+    closed(1, closed(2, bare_function)),
+  );
+  expect(
+    "one of two, with another value in its own",
+    false,
+    closed(1, pair(bare_function, bare_function)),
+    closed(1, pair(closed(2, bare_function), bare_function)),
+  );
+  expect(
+    "both in a closure, or each in its own",
+    true,
+    closed(1, pair(bare_function, bare_function)),
+    pair(with_own, with_own),
+  );
+};
 
 /* A module's id is on the tuple of its members, whose names are bound inside
  * the module, so what is at that id reads names that the module does not. */
@@ -3479,13 +3498,9 @@ let tests = (
       test_same_samples_of_functions,
     ),
     test_case(
-      "A function under a closure is the same with one of its own",
+      "Functions are the same if they read the same values",
       `Quick,
-      test_function_under_closure,
-    ),
-    known_fault(
-      "a function without its closure is taken for the same as with it",
-      function_without_closure_differs,
+      test_same_value,
     ),
     test_case(
       "With all probes on, a probe of its own gets its bindings",
