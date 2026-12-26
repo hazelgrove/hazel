@@ -364,32 +364,32 @@ let elaboration_reads_back =
   let check = (parser, read) => {
     let again = print(read);
     let same = Printed.equal.exp(expected, module_bindings(read));
-    same
-    && String.equal(again, text)
-    || QCheck.Test.fail_reportf(
-         "%s (same term %b)\n%s\nReprinted as\n%s",
-         parser,
-         same,
-         text,
-         again,
-       );
+    if (!(same && String.equal(again, text))) {
+      QCheck.Test.fail_reportf(
+        "%s (same term %b)\n%s\nReprinted as\n%s",
+        parser,
+        same,
+        text,
+        again,
+      );
+    };
   };
   let editor =
     switch (Test_MenhirFuzz.make_term_parse(text)) {
     | Some(e) => e
     | None => QCheck.Test.fail_reportf("Editor cannot read %s", text)
     };
-  check("editor", editor)
+  check("editor", editor);
   /* Menhir's bare AST forgets spellings such as the leading + of a
      sum. Check its meaning even when the fast reader gives up. For the
      second print use that reader, which restores them from the text. */
-  && Option.value_map(
-       Test_MenhirFuzz.menhir_parse(text), ~default=true, ~f=ast =>
-       Printed.equal.exp(editor, ast)
-       || QCheck.Test.fail_reportf("Menhir disagrees on %s", text)
-     )
-  && Option.value_map(
-       FastParse.of_text(~root=Exp, text), ~default=true, ~f=seg =>
-       check("FastParse", MakeTerm.go(seg).term)
-     );
+  let menhir = Test_MenhirFuzz.menhir_parse(text);
+  Option.iter(menhir, ~f=ast =>
+    if (!Printed.equal.exp(editor, ast)) {
+      QCheck.Test.fail_reportf("Menhir disagrees on %s", text);
+    }
+  );
+  let fast = FastParse.of_text(~root=Exp, text);
+  Option.iter(fast, ~f=seg => check("FastParse", MakeTerm.go(seg).term));
+  (Option.is_some(menhir), Option.is_some(fast));
 };

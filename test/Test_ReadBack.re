@@ -1025,9 +1025,47 @@ let elaborated = {
       QCheck.bool,
     );
   };
+  /* The editor must read every print. Menhir has no quotations and
+     FastParse can also decline a text it cannot reproduce exactly.
+     Both normally miss about 5%. Check each rate after the full sample,
+     allowing 15% so a few quotations in a small sample do not decide it. */
+  let count = 200;
+  let reads = ref([]);
+  let with_coverage = ((name, speed, run)) =>
+    test_case(
+      name,
+      speed,
+      () => {
+        reads := [];
+        run();
+        if (Poly.equal(speed, `Slow)) {
+          let total = List.length(reads^);
+          let check_rate = (parser, read) => {
+            let missed = List.count(reads^, ~f=result => !read(result));
+            Printf.printf(
+              "%s declined %d/%d prints\n%!",
+              parser,
+              missed,
+              total,
+            );
+            if (total < count || 100 * missed > 15 * total) {
+              failf(
+                "%s declined %d of %d prints (at least %d prints, at most 15%% declined)",
+                parser,
+                missed,
+                total,
+                count,
+              );
+            };
+          };
+          check_rate("Menhir", fst);
+          check_rate("FastParse", snd);
+        };
+      },
+    );
   QuickAndSlow.law(
     ~quick=16,
-    ~count=200,
+    ~count,
     ~slow_cases=cases(~quick=false),
     "a displayed elaboration reads back",
     cases(~quick=true),
@@ -1035,14 +1073,18 @@ let elaborated = {
       let (info, elab) =
         StandaloneProgram.statics_and_elab(AtOnce.exp(src));
       QCheck.assume(List.is_empty(Test_Statics_Prelude.errors(info)));
-      elaboration_reads_back(
-        ~show_ascriptions,
-        ~show_fixpoints,
-        ~show_implicit_quantifiers,
-        elab,
-      );
+      let result =
+        elaboration_reads_back(
+          ~show_ascriptions,
+          ~show_fixpoints,
+          ~show_implicit_quantifiers,
+          elab,
+        );
+      reads := [result, ...reads^];
+      true;
     },
-  );
+  )
+  |> List.map(~f=with_coverage);
 };
 let tests = [
   valid_input_tests,
