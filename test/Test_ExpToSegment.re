@@ -4238,6 +4238,26 @@ let strip_open_parens = (~depth: int, pieces: Segment.t) => {
 let hole_operator_tests = (
   "ExpToSegment.HoleOperators",
   [
+    test_case("Negative integer at the head of a stuck call", `Quick, () =>
+      List.iter(
+        [true, false],
+        ~f=show_ascriptions => {
+          let text =
+            result_text(
+              ~show_ascriptions,
+              ~show_fixpoints=false,
+              "let x = -1 in x(3)",
+            );
+          check(string, "grouped", "(-1)(3)", text);
+          Test_Menhir.alco_check(
+            "application of a negative value",
+            AtOnce.exp("(-1)(3)"),
+            AtOnce.exp(text),
+          );
+        },
+      )
+    ),
+    reads_back_test("(a= -5)", "(a= -5)"),
     reads_back_test("debug (x in 1", "debug (x in 1"),
     test_case(
       "A missing type operand prints stably",

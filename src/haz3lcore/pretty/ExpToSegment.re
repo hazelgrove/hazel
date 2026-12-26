@@ -3970,13 +3970,12 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let+ e = go(operand);
     /* A negated literal is written as a negative literal prints, `-5`:
        the reader takes either text as the negation, so a negative result
-       reads back to something that prints the same. Not before a literal
-       that is itself negative, whose `-` would join this one (`--5` is
-       one unknown operator before a `5`). */
+       reads back to something that prints the same. concat_tight still
+       separates two minus signs, as in `- -5`. */
     let is_literal =
       switch (operand.term) {
       | Atom(Bool(_) | String(_)) => false
-      | Atom(a) => !Atom.is_negative(a)
+      | Atom(Int(_) | Float(_) | SInt(_) | Nat(_)) => true
       /* Only numeric atoms have a signed spelling. Any other expression,
          including a future prefix form, may start with an operator that
          would merge with the minus, so keep the normal separator. */
