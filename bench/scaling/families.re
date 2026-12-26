@@ -156,6 +156,36 @@ let module_members = (n: int): string => {
   );
 };
 
+/* Separate looking up the members from checking the module against a
+   signature. In the nested case every use also goes through M.N. */
+let module_values = n =>
+  String.concat(
+    "; ",
+    List.init(n, i => Printf.sprintf("let x%d = %s", i, lit(i))),
+  );
+
+let module_uses = (~nested, n) => {
+  let (body, path) =
+    nested ? ("module N = { " ++ module_values(n) ++ " }", "M.N")
+    : (module_values(n), "M");
+  "module M = { " ++ body ++ " } in\n"
+  ++ repeat(n, i => Printf.sprintf("let y%d = %s.x%d in\n", i, path, i))
+  ++ "0";
+};
+
+let module_checked = n =>
+  Printf.sprintf(
+    "module M : { %s } = { %s } in 0",
+    String.concat("; ", List.init(n, Printf.sprintf("let x%d : Int"))),
+    module_values(n),
+  );
+
+/* The definition that every annotation needs is at the end. */
+let module_type_uses = n =>
+  "module M = { " ++ module_values(n) ++ "; type T = Int } in\n"
+  ++ repeat(n, i => Printf.sprintf("let y%d : M.T = 0 in\n", i))
+  ++ "0";
+
 /* module M = {
      type T0 = Int; ... type T7 = Int;
      let x0 : (T0, ..., T7) = 1000; let x1 : (T0, ..., T7) = 1001; ... } in 0
@@ -558,6 +588,34 @@ let all: list(t) = [
     text: module_members,
     edit_after: middle_lit,
     largest: 64,
+    probed: false,
+  },
+  {
+    name: "module uses",
+    text: module_uses(~nested=false),
+    edit_after: middle_lit,
+    largest: 128,
+    probed: false,
+  },
+  {
+    name: "module checked",
+    text: module_checked,
+    edit_after: middle_lit,
+    largest: 128,
+    probed: false,
+  },
+  {
+    name: "module type uses",
+    text: module_type_uses,
+    edit_after: middle_lit,
+    largest: 128,
+    probed: false,
+  },
+  {
+    name: "nested module uses",
+    text: module_uses(~nested=true),
+    edit_after: middle_lit,
+    largest: 128,
     probed: false,
   },
   {
