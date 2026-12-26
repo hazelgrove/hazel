@@ -111,8 +111,6 @@
   display: none;
 }
 
-/* The space between the columns is the name's padding, not a column gap,
-   so the line above the total row runs unbroken across both. */
 #load-timeline .name {
   padding-right: 2em;
 }
