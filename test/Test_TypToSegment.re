@@ -14,7 +14,157 @@ open Language;
 
 /* The settings the projector prints with. Testing any other configuration
    would test something the projector never runs. */
-let settings = ProjectorInfo.seg_settings(~inline=true);
+let settings =
+  ProjectorInfo.seg_settings(~inline=true, ~show_implicit_quantifiers=true);
+
+let typ = (src: string): Typ.t =>
+  switch (
+    Parser.to_segment(src, ~root=Typ)
+    |> Option.map(~f=MakeTerm.for_projection)
+  ) {
+  | Some(Some(Typ(t))) => t
+  | _ => Alcotest.failf("could not parse the type `%s`", src)
+  };
+
+/* The three places that turn a signature into a labeled tuple type
+   (desugar_sig, normalize and the type printer) agree on what its type
+   members stand for (2955/F16). The names are as written: no
+   resolution has named them apart. */
+let signature_tests = [
+  test_case(
+    "a signature's type members are replaced by their definitions", `Quick, () =>
+    List.iter(
+      [
+        ("{ type T = Int; let x : T }", "(x=Int)"),
+        (
+          "{ type T = U; type U = Int; let x : T; let y : U }",
+          "(x=U, y=Int)",
+        ),
+        (
+          "{ type T = Int; type T = (T, T); let x : T }",
+          "(x=rec T -> (T, T))",
+        ),
+        ("{ let x : T; type T = Int; let y : T }", "(x=T, y=Int)"),
+        (
+          "{ type T = Int; let n : { type U = T; type T = Bool; let y : U; let z : T }; let w : T }",
+          "(n=(y=Int, z=Bool), w=Int)",
+        ),
+        ("{ type T = ?; let x : T }", "(x=?)"),
+        ("{ type T = Int; let x : poly T -> T }", "(x=poly T -> T)"),
+        ("{ type T = Int; let x }", "(x=?)"),
+        ("{ type T = Int }", "()"),
+        /* wherever in a type the signature is */
+        ("abs a -> { type T = a; let x : T }", "abs a -> (x=a)"),
+        ("rec t -> [{ type T = t; let x : T }]", "rec t -> [(x=t)]"),
+        ("poly a -> a -> { type T = a; let x : T }", "poly a -> a -> (x=a)"),
+        ("(+ A({ type T = Int; let x : T }) + B)", "A((x=Int)) + B"),
+      ],
+      ~f=((src, expected)) => {
+        let ty =
+          switch (Test_Statics_Prelude.parse_exp("? : " ++ src).term) {
+          | Asc(_, ty) => ty
+          /* the program is an ascription; any other parse is a failure */
+          | _ => failf("not an ascription: %s", src)
+          };
+        check(
+          string,
+          "desugar_sig " ++ src,
+          expected,
+          Typ.pretty_print(Typ.desugar_sig(Ctx.empty, ty)),
+        );
+        check(
+          string,
+          "normalize " ++ src,
+          expected,
+          Typ.pretty_print(Typ.normalize(~expand=_ => false, Ctx.empty, ty)),
+        );
+        let printed = ty =>
+          Printer.of_segment(
+            ~holes="?",
+            TypToSegment.typ_to_segment(~settings, ty),
+          );
+        check(
+          string,
+          "printed " ++ src,
+          printed(Typ.desugar_sig(Ctx.empty, ty)),
+          printed(ty),
+        );
+      },
+    )
+  ),
+  test_case(
+    "a signature inside a form that is not written as a type is replaced, too",
+    `Quick,
+    () => {
+      let sig_ = typ("{ type T = Int; let x : T }");
+      let record = Typ.desugar_sig(Ctx.empty, sig_);
+      check(string, "alone", "(x=Int)", Typ.pretty_print(record));
+      let label: Label.t = Label.temp(Label("x"));
+      List.iter(
+        [
+          ("a projection", ty => Typ.fresh(ProdProjection(ty, label))),
+          ("an extension", ty => Typ.fresh(ProdExtension(ty, ty))),
+          ("type arguments", ty => Typ.fresh(TypTuple([ty, ty]))),
+        ],
+        ~f=((name, form: Typ.t => Typ.t)) =>
+        check(
+          bool,
+          name,
+          true,
+          Typ.equal(form(record), Typ.desugar_sig(Ctx.empty, form(sig_))),
+        )
+      );
+    },
+  ),
+  test_case(
+    "a member with parameters is applied, or kept applied, as any type is",
+    `Quick,
+    () => {
+      let sig_ =
+        typ(
+          "{ type F(a) = [a]; let x : F(Int); let y : F(F(Int)); let f : F }",
+        );
+      let normalized = (~apply) =>
+        Typ.pretty_print(Typ.normalize(~apply, Ctx.empty, sig_));
+      check(
+        string,
+        "applied",
+        "(x=[Int], y=[[Int]], f=abs a -> [a])",
+        normalized(~apply=true),
+      );
+      /* Only the outermost application is kept. */
+      check(
+        string,
+        "kept",
+        "(x=(abs a -> [a])(Int), y=(abs a -> [a])([Int]), f=abs a -> [a])",
+        normalized(~apply=false),
+      );
+    },
+  ),
+  test_case(
+    "a member's definition is not captured by a binder at its use",
+    `Quick,
+    () => {
+      let ty =
+        switch (
+          Test_Statics_Prelude.parse_exp(
+            "? : { type T = a; let x : poly a -> (T, a) }",
+          ).
+            term
+        ) {
+        | Asc(_, ty) => Typ.desugar_sig(Ctx.empty, ty)
+        /* the program is an ascription; any other parse is a failure */
+        | _ => fail("not an ascription")
+        };
+      check(
+        list(string),
+        "free",
+        ["a"],
+        List.map(~f=TyVar.written, Typ.free_vars(ty)),
+      );
+    },
+  ),
+];
 
 /* The ids of the tiles alone. Code.re classes tiles and ignores Grout and
    Secondary, so this is the set of ids a decoration can actually colour. */
@@ -87,15 +237,6 @@ let group_regions =
 /* A type written as source, so a test reads as the type it is about. Not for
    types whose construction carries something the parser cannot express --
    constructor annotations, ids shared with a context. */
-let typ = (src: string): Typ.t =>
-  switch (
-    Parser.to_segment(src, ~root=Typ)
-    |> Option.map(~f=MakeTerm.for_projection)
-  ) {
-  | Some(Some(Typ(t))) => t
-  | _ => Alcotest.failf("could not parse the type `%s`", src)
-  };
-
 /* The regions of the printed type, each tagged with the classes Code.re
    would give it. */
 let classify_regions =
@@ -240,8 +381,10 @@ let alias_exact_match_test =
           Ctx.empty,
           {
             name: TyVar.of_written("MyList"),
+            in_term: TyVar.of_written("MyList"),
             id: Id.mk(),
             kind: Singleton(typ("[Int]")),
+            typ_kind: TypKind.Type,
           },
         );
       let result = classify_regions(~ctx, typ("MyList"), typ("[Int]"));
@@ -259,7 +402,9 @@ let alias_partial_diff_test =
           Ctx.empty,
           {
             name: TyVar.of_written("Pair"),
+            in_term: TyVar.of_written("Pair"),
             id: Id.mk(),
+            typ_kind: TypKind.Type,
             kind: Singleton(typ("(Int, ?)")),
           },
         );
@@ -307,8 +452,10 @@ let alias_on_dynamic_side_test =
           Ctx.empty,
           {
             name: TyVar.of_written("MyList"),
+            in_term: TyVar.of_written("MyList"),
             id: Id.mk(),
             kind: Singleton(typ("[Int]")),
+            typ_kind: TypKind.Type,
           },
         );
       let result = classify_regions(~ctx, typ("[Int]"), typ("MyList"));
@@ -318,7 +465,51 @@ let alias_on_dynamic_side_test =
     },
   );
 
+/* A single tuple type argument keeps its own parens even after
+   normalization drops the written ones: `T(Int, Bool)` would be two
+   arguments. */
+let tuple_argument_test =
+  test_case(
+    "Single tuple type argument prints doubly parenthesized",
+    `Quick,
+    () => {
+      let ty =
+        Typ.fresh(
+          TypParamAp(
+            Typ.fresh(Var(TyVar.of_written("List"))),
+            Typ.normalize(Ctx.empty, typ("(Int, Bool)")),
+          ),
+        );
+      let result = classify_regions(ty, ty);
+      check(
+        list(region),
+        "List((Int, Bool))",
+        [s("List((Int, Bool))")],
+        result,
+      );
+    },
+  );
+
+/* Several type arguments print as one comma-separated list. */
+let type_arguments_test =
+  test_case(
+    "Type arguments print as a list",
+    `Quick,
+    () => {
+      let result =
+        classify_regions(typ("Either(Int, ?)"), typ("Either(Int, Bool)"));
+      check(
+        list(region),
+        "Bool dynamic",
+        [s("Either(Int,"), d("Bool"), s(")")],
+        result,
+      );
+    },
+  );
+
 let region_tests = [
+  tuple_argument_test,
+  type_arguments_test,
   sum_partial_diff_test,
   sum_fully_diff_test,
   sum_same_test,
@@ -439,12 +630,13 @@ let count_tests =
         check_count(
           "a pair needs one separator",
           1,
-          Prod([int(), bool()]) |> Typ.temp,
+          Prod([Unlabeled(int()), Unlabeled(bool())]) |> Typ.temp,
         );
         check_count(
           "a triple needs two separators",
           2,
-          Prod([int(), bool(), string()]) |> Typ.temp,
+          Prod([Unlabeled(int()), Unlabeled(bool()), Unlabeled(string())])
+          |> Typ.temp,
         );
         check_count("Void prints from rep_id", 1, Sum([]) |> Typ.temp);
         check_count("Int prints from rep_id", 1, int());
@@ -504,7 +696,178 @@ let printed_vars = (~ctx=?, typ: Typ.t): list((string, string)) => {
   );
 };
 
+/* An implicit `poly a -> body`. */
+let implicit_poly = (body: Typ.t): Typ.t =>
+  IdTagged.mk_internal(
+    [Id.mk_implicit()],
+    Poly(
+      IdTagged.mk_internal(
+        [Id.mk_implicit()],
+        Var(TyVar.of_written("a")): TPat.term,
+      ),
+      body,
+    ): Typ.term,
+  );
+
+let applied_tests = [
+  test_case(
+    "written type functions are applied around and under an implicit poly",
+    `Quick,
+    () => {
+      let print = (~show_implicit_quantifiers, ty) => {
+        let segment =
+          TypToSegment.typ_to_segment(
+            ~settings=
+              ProjectorInfo.seg_settings(
+                ~inline=true,
+                ~show_implicit_quantifiers,
+              ),
+            ~ctx=Ctx.empty,
+            ty,
+          );
+        check(
+          bool,
+          "an id names two tiles",
+          false,
+          List.contains_dup(tile_ids(segment), ~compare=Id.compare),
+        );
+        Printer.of_segment(~holes="?", segment);
+      };
+      List.iter(
+        [
+          (
+            implicit_poly(typ("(abs b -> (b, b))([a])")),
+            "([a], [a])",
+            "poly a -> ([a], [a])",
+          ),
+          (
+            implicit_poly(
+              typ("{ type F(b) = (b, b); let x : F(a); let y : F(a) }"),
+            ),
+            "(x=(a, a), y=(a, a))",
+            "poly a -> (x=(a, a), y=(a, a))",
+          ),
+          /* What a type prints as decides what is outermost in it. */
+          (
+            Typ.temp(
+              TypParamAp(typ("abs b -> b"), implicit_poly(typ("a -> a"))),
+            ),
+            "a -> a",
+            "poly a -> a -> a",
+          ),
+          (
+            Typ.temp(
+              TypParamAp(
+                typ("abs b -> (b, b)"),
+                implicit_poly(typ("a -> a")),
+              ),
+            ),
+            "((poly a -> a -> a), (poly a -> a -> a))",
+            "((poly a -> a -> a), (poly a -> a -> a))",
+          ),
+        ],
+        ~f=((ty, hidden, shown)) => {
+          check(
+            string,
+            "hidden",
+            hidden,
+            print(~show_implicit_quantifiers=false, ty),
+          );
+          check(
+            string,
+            "shown",
+            shown,
+            print(~show_implicit_quantifiers=true, ty),
+          );
+        },
+      );
+    },
+  ),
+];
+
 let shown_var_tests = [
+  test_case(
+    "a signature's member is tagged at each of its uses",
+    `Quick,
+    () => {
+      /* `X` bound twice, both written `X`; the signature's items mean the
+         first. */
+      let x = TyVar.of_written("X");
+      let ctx =
+        List.fold(
+          [
+            (x, "5b7a0000-0000-4000-8000-000000000000"),
+            (
+              TyVar_Util.renamed("X", 1),
+              "077c0000-0000-4000-8000-000000000000",
+            ),
+          ],
+          ~init=Ctx.empty,
+          ~f=(ctx, (name, id)) =>
+          Ctx.extend_tvar(
+            ctx,
+            {
+              name,
+              in_term: x,
+              id: Id.v(id),
+              kind: Abstract,
+              typ_kind: TypKind.Type,
+            },
+          )
+        );
+      let shown = src => printed_vars(~ctx, typ(src));
+      check(
+        list(pair(string, string)),
+        "a member",
+        [("X", "X~5b7"), ("X", "X~5b7")],
+        shown("{ type T = X; let p : T; let q : T }"),
+      );
+      check(
+        list(pair(string, string)),
+        "a member with a parameter",
+        [("X", "X~5b7"), ("X", "X~5b7"), ("X", "X~5b7")],
+        shown("{ type F(a) = (a, X); let p : F(X); let q : F(Int) }"),
+      );
+    },
+  ),
+  test_case(
+    "of two variables, the one that its written name finds has no tag (2955/F14)",
+    `Quick,
+    () => {
+      /* `x : X`, and `y` of a variable that nobody can name. */
+      let x = TyVar.of_written("X");
+      let hidden = TyVar_Util.renamed("X", 1);
+      let ctx =
+        List.fold(
+          [
+            (x, "5b7a0000-0000-4000-8000-000000000000"),
+            (hidden, "077c0000-0000-4000-8000-000000000000"),
+          ],
+          ~init=Ctx.empty,
+          ~f=(ctx, (name, id)) =>
+          Ctx.extend_tvar(
+            ctx,
+            {
+              name,
+              in_term: name,
+              id: Id.v(id),
+              kind: Abstract,
+              typ_kind: TypKind.Type,
+            },
+          )
+        );
+      let var = x => Typ.temp(Var(x));
+      check(
+        list(pair(string, string)),
+        "both",
+        [("X", "X"), ("X", "X~077")],
+        printed_vars(
+          ~ctx,
+          Typ.temp(Prod([Unlabeled(var(x)), Unlabeled(var(hidden))])),
+        ),
+      );
+    },
+  ),
   test_case(
     "each binder shown is the tile printing it, even when the type repeats it",
     `Quick,
@@ -528,7 +891,9 @@ let shown_var_tests = [
         list(pair(string, string)),
         "each token printed for a type variable, and the name it shows",
         List.init(4, ~f=_ => ("E", "E")),
-        printed_vars(Prod([rec_e, rec_e]) |> Typ.temp),
+        printed_vars(
+          Prod([Unlabeled(rec_e), Unlabeled(rec_e)]) |> Typ.temp,
+        ),
       );
     },
   ),
@@ -544,7 +909,10 @@ let shown_var_tests = [
       let instance = (bound, arg) =>
         Poly(
           IdTagged.mk_internal([binder], Var(bound): TPat.term),
-          Prod([arg, IdTagged.mk_internal([use], Var(bound): Typ.term)])
+          Prod([
+            Unlabeled(arg),
+            Unlabeled(IdTagged.mk_internal([use], Var(bound): Typ.term)),
+          ])
           |> Typ.temp,
         )
         |> Typ.temp;
@@ -564,13 +932,17 @@ let shown_var_tests = [
               Ctx.empty,
               {
                 name: x,
+                in_term: x,
                 id: outer,
                 kind: Abstract,
+                typ_kind: TypKind.Type,
               },
             ),
           Prod([
-            instance(TyVar_Util.renamed("X", 1), Var(x) |> Typ.temp),
-            instance(x, Atom(Int) |> Typ.temp),
+            Unlabeled(
+              instance(TyVar_Util.renamed("X", 1), Var(x) |> Typ.temp),
+            ),
+            Unlabeled(instance(x, Atom(Int) |> Typ.temp)),
           ])
           |> Typ.temp,
         ),
@@ -589,17 +961,76 @@ let shown_var_tests = [
         printed_vars(
           Arrow(
             var("T"),
-            Prod([var("U"), List(var("T")) |> Typ.temp]) |> Typ.temp,
+            Prod([
+              Unlabeled(var("U")),
+              Unlabeled(List(var("T")) |> Typ.temp),
+            ])
+            |> Typ.temp,
           )
           |> Typ.temp,
         ),
       );
     },
   ),
+  test_case(
+    "types a type function's binder shadows are tagged apart once applied",
+    `Quick,
+    () => {
+      /* `X` bound twice, at sites whose ids start alike. Only the first is
+         shadowed until the `poly` binds an `X` around both. */
+      let x = TyVar.of_written("X");
+      let later = TyVar_Util.renamed("X", 1);
+      let ctx =
+        List.fold(
+          [
+            (x, "5b7a0000-0000-4000-8000-000000000000"),
+            (later, "5b7c0000-0000-4000-8000-000000000000"),
+          ],
+          ~init=Ctx.empty,
+          ~f=(ctx, (name, id)) =>
+          Ctx.extend_tvar(
+            ctx,
+            {
+              name,
+              in_term: name,
+              id: Id.v(id),
+              kind: Abstract,
+              typ_kind: TypKind.Type,
+            },
+          )
+        );
+      let var = x => Var(x) |> Typ.temp;
+      let (a, b) = (TyVar.of_written("a"), TyVar.of_written("b"));
+      let binder = x => Var(x) |> TPat.temp;
+      /* (abs a, b -> poly X -> (a, b))(X, X) */
+      let applied =
+        TypParamAp(
+          TypAbs(
+            Tuple([binder(a), binder(b)]) |> TPat.temp,
+            Poly(
+              binder(x),
+              Prod([Unlabeled(var(a)), Unlabeled(var(b))]) |> Typ.temp,
+            )
+            |> Typ.temp,
+          )
+          |> Typ.temp,
+          TypTuple([var(x), var(later)]) |> Typ.temp,
+        )
+        |> Typ.temp;
+      check(
+        list(pair(string, string)),
+        "each token printed for a type variable, and how it shows",
+        [("X", "X"), ("X", "X~5b7a"), ("X", "X~5b7c")],
+        printed_vars(~ctx, applied),
+      );
+    },
+  ),
 ];
 
 let tests = [
+  ("TypToSegment.Signatures", signature_tests),
   ("TypToSegment.Regions", region_tests),
+  ("TypToSegment.Applied", applied_tests),
   ("TypToSegment.ShownVars", shown_var_tests),
   (
     "TypToSegment.Ids",

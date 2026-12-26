@@ -25,6 +25,7 @@ type ColorOverrides = ^^fold((
   `chrome-background` = ColorValue,
   `chrome-heading` = ColorValue,
   `chrome-muted-text` = ColorValue,
+  `chrome-faint-text` = ColorValue,
   `chrome-toggle-track` = ColorValue,
   `editor-cell` = ColorValue,
   # the sort plate's chroma factor, and the lightness it is pinned to #
@@ -100,6 +101,7 @@ let sort_plate(c) =
       `background` = role.`chrome-background`,
       `heading` = role.`chrome-heading`,
       `muted-text` = role.`chrome-muted-text`,
+      `faint-text` = role.`chrome-faint-text`,
       `toggle-track` = role.`chrome-toggle-track`,
       `meter` = wash(p.`pattern`, 0.87, 1.),
       # the zebra stripe deliberately stays on `surface-2`: a fraction #
@@ -132,6 +134,7 @@ let sort_plate(c) =
       `pattern` = sort_plate(p.`pattern`),
       `type` = sort_plate(p.`type`),
       `type-pattern` = sort_plate(p.`type-pattern`),
+      `label` = sort_plate(p.`label`),
       `derivation` = wash(p.`success`, 0.04, 0.25),
       `module` = wash(p.`label`, 0.04, 0.25),
       `signature` = wash(p.`type`, 0.04, 0.25),
@@ -247,6 +250,7 @@ let light_roles(p : ColorPalette): ColorOverrides = ^^fold((
   `chrome-background` = p.`surface-1`,
   `chrome-heading` = p.`frame-3`,
   `chrome-muted-text` = p.`frame-2`,
+  `chrome-faint-text` = p.`frame-1`,
   `chrome-toggle-track` = p.`frame-3`,
   `editor-cell` = p.`code-background`,
   `cursor-tint` = 0.25,
@@ -325,6 +329,8 @@ let dark_roles(p : ColorPalette): ColorOverrides = ^^fold((
   # frame-2 and frame-3 sit at 40 and 55 here, both too close to the #
   # surface to read as text; muted is the ramp lifted, not stepped. #
   `chrome-muted-text` = color_with_lightness(p.`frame-3`, 66.),
+  # frame-1 is as light as an active cell here #
+  `chrome-faint-text` = color_with_lightness(p.`frame-1`, 45.),
   `chrome-toggle-track` = p.`frame-3`,
   `editor-cell` =
   color_with_lightness(color_saturate(p.`code-background`, 4. /. 3.), 30.),
@@ -498,6 +504,7 @@ let contrast_dark = ^^fold(let p = palette_of(
     `menu-hover` = color_with_lightness(p.`code-background`, 22.),
     `editor-cell` = color_with_lightness(p.`code-background`, 14.),
     `chrome-muted-text` = p.`frame-2`,
+    `chrome-faint-text` = p.`frame-1`,
     `cursor-tint` = 0.5,
     `cursor-level` = 28.,
     `step-next-level` = 27.,

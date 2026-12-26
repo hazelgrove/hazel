@@ -19,15 +19,10 @@ module G = IdTagged.FreshGrammar.Exp;
 let mk_table = (rows: list(list((string, Exp.t)))): Exp.t =>
   G.(
     list_lit(
-      List.map(
-        ~f=
-          fields =>
-            parens(
-              tuple(
-                List.map(~f=((l, v)) => tup_label(label(l), v), fields),
-              ),
-            ),
-        rows,
+      List.map(rows, ~f=fields =>
+        parens(
+          tuple_entries(List.map(~f=((l, v)) => labeled(l, v), fields)),
+        )
       ),
     )
   );
@@ -220,7 +215,7 @@ let registry_tests = [
         statics: None,
         dynamics: None,
         elaborated: None,
-        utility: ProjectorInfo.utility,
+        utility: ProjectorInfo.utility_shown,
       };
       let after_closing = (rid: string): option(string) => {
         let model =

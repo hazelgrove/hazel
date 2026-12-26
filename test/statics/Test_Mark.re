@@ -29,15 +29,15 @@ let ordered = (): list(Mark.t) => [
   }),
   BadToken("@"),
   BadLabel(hole_any()),
+  InvalidLabel("b", ["a"]),
+  UnexpectedLabelSort("a"),
   TPatNotAVar(NotCapitalized),
   TypFreeTypeVariable("a"),
-  TypParseFailure,
-  TupleLabelError({
-    malformed_labels: [hole_any()],
-    duplicate_labels: ["a"],
-    invalid_labels: ["b"],
-    typ: Typ.int(),
+  TypVariableCalled({
+    name: "a",
+    called: "b",
   }),
+  TypParseFailure,
   IsDeferral(InAp),
   FreeConstructor("C"),
   NoMeet(
@@ -57,6 +57,7 @@ let ordered = (): list(Mark.t) => [
   ExpectedConstructor,
   ExpectedStringLiteral,
   IsMulti,
+  DuplicateLabel("a", Typ.int()),
   DuplicateVar("x", Typ.int()),
 ];
 
@@ -158,9 +159,11 @@ let highest_tests = [
 
 let syntax_error_tests = [
   test_case(
-    "Exp/Pat: a bad token or multi-hole on top is a syntax error", `Quick, () => {
+    "Exp/Pat/Label: a bad token or multi-hole on top is a syntax error",
+    `Quick,
+    () => {
     List.iter(
-      [Sort.Exp, Sort.Pat],
+      [Sort.Exp, Sort.Pat, Sort.Label],
       ~f=sort => {
         let s = Sort.show(sort);
         check(

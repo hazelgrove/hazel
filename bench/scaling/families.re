@@ -11,6 +11,9 @@ type t = {
   edit_after: int => string,
   /* The largest size measured, a power of two and at least 4. */
   largest: int,
+  /* Whether to evaluate with a probe on every expression and pattern, as the
+     setting "probe all" does. */
+  probed: bool,
 };
 
 let repeat = (n: int, f: int => string): string =>
@@ -57,6 +60,26 @@ let sum_type = (n: int): string =>
   ++ repeat(n, i => Printf.sprintf("| C%d(x) => x + %s\n", i, lit(i)))
   ++ Printf.sprintf("end in\nf(C%d(1))", n - 1);
 
+/* type A = Int in type B = + L(A) + R(A) in type T = + C0(B) + C1(B) + ... in
+   let f : Int -> T = fun x -> C0(L(x)) in
+   let xs : [T] = [f(1000), f(1001), ...] in xs
+   n constructors and 4n expressions expected to be a T, each of a type that is
+   known. What statics asks about an expected type at each expression must not
+   go through all of it: work would grow as n^2. No tuple in T, so that asking
+   whether it has labels goes all the way (#2782). Calls rather than
+   constructors, whose own statics goes through T at each of them, and four
+   for each, so that they outweigh the definition of T, which also grows a
+   little faster than n: so its largest size is 16. */
+let sum_type_values = (n: int): string =>
+  "type A = Int in\ntype B = + L(A) + R(A) in\ntype T ="
+  ++ repeat(n, i => Printf.sprintf(" + C%d(B)", i))
+  ++ " in\nlet f : Int -> T = fun x -> C0(L(x)) in\nlet xs : [T] = ["
+  ++ String.concat(
+       ", ",
+       List.init(4 * n, i => Printf.sprintf("f(%s)", lit(i))),
+     )
+  ++ "] in\nxs";
+
 /* ((0 + 1000) + 1001) ... */
 let nested_parens = (n: int): string =>
   repeat(n, _ => "(")
@@ -76,86 +99,380 @@ let nested_lets = (n: int): string =>
        },
      );
 
-/* let f0 = fun x : Int -> if x < 1 then 1000 else (let f1 = ... in f1(1))
-     + f0(x - 1) in f0(1)
-   As nested functions, but each calls itself, so statics takes the recursive
-   path at every level. */
-let nested_recursive = (n: int): string => {
+/* (l0=1000, l1=1001, ...) */
+let labeled_tuple = (n: int): string =>
+  "("
+  ++ String.concat(
+       ", ",
+       List.init(n, i => Printf.sprintf("l%d=%s", i, lit(i))),
+     )
+  ++ ")";
+
+/* let f0 = fun PARAM -> BODY in f0(1), where BODY(0, inner) holds the same for
+   f1 as INNER, and so on, down to INNERMOST. DEF is given each function's
+   text, and ANNOTATION is written after each name. */
+let nested_called =
+    (
+      ~def: string => string=Fun.id,
+      ~annotation="",
+      ~param="x : Int",
+      ~innermost="x",
+      ~body: (int, string) => string,
+      n: int,
+    )
+    : string => {
   let rec go = i =>
     i == n
-      ? "x"
+      ? innermost
       : Printf.sprintf(
-          "let f%d = fun x : Int -> if x < 1 then %s else (%s) + f%d(x - 1) in f%d(1)",
+          "let f%d%s = %s in f%d(1)",
           i,
-          lit(i),
-          go(i + 1),
-          i,
+          annotation,
+          def(Printf.sprintf("fun %s -> %s", param, body(i, go(i + 1)))),
           i,
         );
   go(0);
 };
 
+/* test 1000 > 0 end; test 1001 > 0 end; ... 7 */
+let test_chain = (n: int): string =>
+  repeat(n, i => Printf.sprintf("test %s > 0 end;\n", lit(i))) ++ "7";
+
+/* As nested functions, but each calls itself, so statics takes the recursive
+   path at every level. */
+let call_inner = (i, inner) =>
+  Printf.sprintf(
+    "if x < 1 then %s else (%s) + f%d(x - 1)",
+    lit(i),
+    inner,
+    i,
+  );
+
+let nested_recursive = nested_called(~body=call_inner);
+
+/* Each returns a tuple with one labeled entry, which holds the next. */
+let nested_labeled_result =
+  nested_called(~innermost="(a=x)", ~body=(i, inner) =>
+    Printf.sprintf(
+      "(a=if x < 1 then %s else (%s).a + f%d(x - 1).a)",
+      lit(i),
+      inner,
+      i,
+    )
+  );
+
+/* The parameter is labeled. A call has the label, or leaves it out. */
+let nested_labeled_parameter =
+  nested_called(~param="(a=x : Int)", ~body=(i, inner) =>
+    Printf.sprintf(
+      "if x < 1 then %s else (%s) + f%d(a=x - 1)",
+      lit(i),
+      inner,
+      i,
+    )
+  );
+
+/* Where a type with one labeled field is expected, statics looks at the type of
+   what is there before it puts it into the tuple. In these three each such
+   place holds the next, in a definition or an argument, which are ascribed that
+   type. */
+
+/* let f0 : Int -> (a=Int) = fun x -> let f1 : Int -> (a=Int) = ... in f1(1)
+   in f0(1) */
+let nested_annotated_functions =
+  nested_called(~annotation=" : Int -> (a=Int)", ~body=(_, inner) => inner);
+
+/* let y0 : (a=Int) = let y1 : (a=Int) = ... 0 ... in y1.a + 1001
+   in y0.a + 1000 */
+let nested_annotated_lets = (n: int): string =>
+  repeat(n, i => Printf.sprintf("let y%d : (a=Int) = ", i))
+  ++ "0"
+  ++ repeat(
+       n,
+       i => {
+         let i = n - 1 - i;
+         Printf.sprintf(" in y%d.a + %s", i, lit(i));
+       },
+     );
+
+/* let f : (a=Int) -> Int = fun (a=x) -> x in f(1000 + f(1001 + ... 0)) */
+let nested_labeled_arguments = (n: int): string =>
+  "let f : (a=Int) -> Int = fun (a=x) -> x in "
+  ++ repeat(n, i => Printf.sprintf("f(%s + ", lit(i)))
+  ++ "0"
+  ++ repeat(n, _ => ")");
+
+/* Each calls itself, and holds the next in the definition of a variable that is
+   ascribed a type with one label. */
+let nested_labeled_definition =
+  nested_called(~body=(i, inner) =>
+    Printf.sprintf(
+      "if x < 1 then %s else let v : (a=Int) = 1 + (%s) in v.a + f%d(x - 1)",
+      lit(i),
+      inner,
+      i,
+    )
+  );
+
+/* let m0 : { let f : Int -> Int } = { let f(y : Int) : Int = ... + f(y - 1) }
+   in m0.f(1), where the ... holds the same for m1. The signature is a type with
+   one label too. */
+let nested_signatures = (n: int): string => {
+  let rec go = i =>
+    i == n
+      ? "0"
+      : Printf.sprintf(
+          "let m%d : { let f : Int -> Int } = { let f(y : Int) : Int = if y < 1 then %s else (%s) + f(y - 1) } in m%d.f(1)",
+          i,
+          lit(i),
+          go(i + 1),
+          i,
+        );
+  go(0);
+};
+
+/* Each first defines a helper whose parameter has the function's name, which
+   hides the function in the helper only. */
+let nested_shadowed =
+  nested_called(~body=(i, inner) =>
+    Printf.sprintf("let g(f%d) = 1 in %s", i, call_inner(i, inner))
+  );
+
+/* Each holds the next after a derivation, and does not call itself. A pass over
+   a derivation cannot stand in for one where the function has another type. */
+let nested_derivations =
+  nested_called(~body=(i, inner) =>
+    Printf.sprintf("let d = of_alfa_exp %s end in (%s)", lit(i), inner)
+  );
+
+/* let r = NESTED in [0, 1, ...], for a NESTED that evaluation does not go into:
+   the list is there to give that stage work that grows with n. */
+let beside_items = (nested: string, n: int): string =>
+  Printf.sprintf(
+    "let r = %s in %s",
+    nested,
+    EditorWork.items("[", "]", 4 * n),
+  );
+
+/* As nested recursive, but each function is ascribed a type that is not a
+   function's, so its let is not recursive, and calling it is stuck. */
+let nested_ascribed = (n: int): string =>
+  beside_items(
+    nested_called(~def=Printf.sprintf("((%s) : Int)"), ~body=call_inner, n),
+    n,
+  );
+
+/* Each function holds the next in a type, in what BINDING(inner) binds, and
+   evaluation does not go into types. */
+let nested_in_type = (binding: string => string, n: int): string => {
+  let body = (i, inner) =>
+    Printf.sprintf(
+      "let %s in if x < 1 then %s else f%d(x - 1)",
+      binding(inner),
+      lit(i),
+      i,
+    );
+  beside_items(nested_called(~body, n), n);
+};
+
+/* In a pattern's annotation, as a let looks at its pattern more often than at
+   its definition. */
+let nested_proof_types =
+  nested_in_type(Printf.sprintf("p : proof_of (%s) == 1 end = ?"));
+
+/* The type is a hole that holds the expression. Only a form that no type has
+   can stand there: the `(...)` of `Int (...)` are a type application's. */
+let nested_type_holes =
+  nested_in_type(Printf.sprintf("p = (? : test (%s) == 1 end)"));
+
 /* The slowest first: run.js starts them in this order, and a slow one started
    last would finish alone. */
 let all: list(t) = [
+  {
+    name: "nested derivations",
+    text: nested_derivations,
+    edit_after: middle_lit,
+    /* Its slow parse (see `known`) leaves no time for more. */
+    largest: 8,
+    probed: false,
+  },
+  {
+    name: "nested proof types",
+    text: nested_proof_types,
+    edit_after: middle_lit,
+    /* Its slow parse (see `known`) leaves no time for more. */
+    largest: 4,
+    probed: false,
+  },
   {
     name: "sum type",
     text: sum_type,
     edit_after: middle_lit,
     largest: 64,
+    probed: false,
+  },
+  {
+    name: "values of a sum type",
+    text: sum_type_values,
+    edit_after: n => lit(2 * n),
+    largest: 16,
+    probed: false,
   },
   {
     name: "function chain",
     text: function_chain,
     edit_after: middle_lit,
     largest: 32,
+    probed: false,
   },
   {
     name: "let chain",
     text: EditorWork.let_chain,
     edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
     largest: 64,
+    probed: false,
+  },
+  {
+    /* Only its evaluation differs from that of "let chain". */
+
+    name: "probed let chain",
+    text: EditorWork.let_chain,
+    edit_after: n => Printf.sprintf("x%d + 1", n / 2 - 1),
+    largest: 64,
+    probed: true,
+  },
+  {
+    name: "test chain",
+    text: test_chain,
+    edit_after: middle_lit,
+    largest: 64,
+    probed: false,
   },
   {
     name: "type chain",
     text: type_chain,
     edit_after: middle_lit,
     largest: 32,
+    probed: false,
   },
   {
     name: "nested lets",
     text: nested_lets,
     edit_after: middle_lit,
     largest: 64,
+    probed: false,
   },
   {
     name: "nested functions",
     text: EditorWork.nested_functions(~name=Printf.sprintf("f%d")),
     edit_after: n => Printf.sprintf("in f%d(x", n / 2),
     largest: 32,
+    probed: false,
   },
   {
     name: "nested parens",
     text: nested_parens,
     edit_after: middle_lit,
     largest: 64,
+    probed: false,
   },
   {
     name: "list",
     text: EditorWork.items("[", "]"),
     edit_after: n => Printf.sprintf(", %d", n / 2),
     largest: 64,
+    probed: false,
   },
   {
     name: "tuple",
     text: EditorWork.items("(", ")"),
     edit_after: n => Printf.sprintf(", %d", n / 2),
     largest: 64,
+    probed: false,
+  },
+  {
+    name: "labeled tuple",
+    text: labeled_tuple,
+    edit_after: middle_lit,
+    largest: 256,
+    probed: false,
   },
   {
     name: "nested recursive",
     text: nested_recursive,
     edit_after: middle_lit,
+    largest: 16,
+    probed: false,
+  },
+  {
+    name: "nested shadowed",
+    text: nested_shadowed,
+    edit_after: middle_lit,
+    largest: 16,
+    probed: false,
+  },
+  {
+    name: "nested ascribed",
+    text: nested_ascribed,
+    edit_after: middle_lit,
+    largest: 16,
+    probed: false,
+  },
+  {
+    name: "nested type holes",
+    text: nested_type_holes,
+    edit_after: middle_lit,
+    /* Its slow parse (see `statics_only`) leaves no time for more. */
     largest: 4,
+    probed: false,
+  },
+  {
+    name: "nested labeled result",
+    text: nested_labeled_result,
+    edit_after: middle_lit,
+    largest: 16,
+    probed: false,
+  },
+  {
+    name: "nested labeled parameter",
+    text: nested_labeled_parameter,
+    edit_after: middle_lit,
+    largest: 16,
+    probed: false,
+  },
+  {
+    name: "nested annotated functions",
+    text: nested_annotated_functions,
+    edit_after: n => Printf.sprintf("in f%d(1", n / 2),
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "nested annotated lets",
+    text: nested_annotated_lets,
+    edit_after: middle_lit,
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "nested labeled arguments",
+    text: nested_labeled_arguments,
+    edit_after: middle_lit,
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "nested labeled definition",
+    text: nested_labeled_definition,
+    edit_after: middle_lit,
+    largest: 16,
+    probed: false,
+  },
+  {
+    name: "nested signatures",
+    text: nested_signatures,
+    edit_after: middle_lit,
+    largest: 16,
+    probed: false,
   },
 ];

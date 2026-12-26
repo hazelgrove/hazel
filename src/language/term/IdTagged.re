@@ -83,6 +83,15 @@ module IdTag = {
     lexeme: None,
   };
 
+  let is_temp = ({ ids, _ }: t): bool =>
+    List.equal(Id.equal, ids, [Id.invalid]);
+
+  /* Replace an invalid temp id with a fresh id, preserving secondary */
+  let replace_temp = (tag: t): t => {
+    ...tag,
+    ids: is_temp(tag) ? [Id.mk()] : tag.ids,
+  };
+
   /* Create annotation with specific ids and empty secondary.
      Use for internally-generated terms that don't touch surface syntax. */
   let mk_internal = (ids: list(Id.t)): t => {
@@ -108,7 +117,7 @@ module IdTag = {
     lexeme,
   };
 
-  let rep_id = ({ ids, _ }: t) => List.hd(ids);
+  let rep_id = ({ ids, _ }: t) => List.hd_exn(ids);
 
   /* Display-significant, id-free projection of an annotation: lexemes
      (editing an unknown operator @@ -> @@@ changes display and
@@ -122,9 +131,11 @@ module IdTag = {
     lexeme: option(string),
     /* per incomplete tile: (present shards, [(shard, len)] prefixes) */
     masks: list((list(int), list((int, int)))),
+    /* a sum type written with one (ConstructorMap.has_leading_plus) */
+    leading_plus: bool,
   };
 
-  let annotation_entry_of = (ann: t): annotation_entry => {
+  let annotation_entry_of = (~leading_plus, ann: t): annotation_entry => {
     lexeme: ann.lexeme,
     masks:
       List.map(ann.incomplete, ~f=((_, m: incomplete_mask)) =>
@@ -133,6 +144,7 @@ module IdTag = {
           List.map(m.prefixes, ~f=(p: shard_prefix) => (p.shard, p.len)),
         )
       ),
+    leading_plus,
   };
 };
 
@@ -253,26 +265,45 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
 
 let ids = ({ annotation: { ids, _ }, _ }: t('a)) => ids;
 
+let is_temp = ({ annotation, _ }: t('a)): bool =>
+  IdTag.is_temp(annotation);
+
 /* Replace invalid temp ids with fresh ids, preserving secondary */
-let replace_temp =
-    ({ term, annotation: { ids, secondary, incomplete, lexeme } }: t('a))
-    : t('a) => {
+let replace_temp = ({ term, annotation }: t('a)): t('a) => {
   term,
-  annotation: {
-    ids: List.equal(Id.equal, ids, [Id.invalid]) ? [Id.mk()] : ids,
-    secondary,
-    incomplete,
-    lexeme,
-  },
+  annotation: IdTag.replace_temp(annotation),
 };
 
 type annotation_entry = IdTag.annotation_entry;
 
-let annotation_entry_of = (t: t(_)): annotation_entry =>
-  IdTag.annotation_entry_of(t.annotation);
+let annotation_entry_of = (~leading_plus, t: t(_)): annotation_entry =>
+  IdTag.annotation_entry_of(~leading_plus, t.annotation);
+
+/* Whether the entries of two nodes are equal, but for leading_plus, for which
+   it would need their terms. Hardly any node has a lexeme or
+   a mask, so this makes no entry for the others. */
+let same_annotation_entry =
+    ({ annotation: a, _ }: t(_), { annotation: b, _ }: t(_)): bool =>
+  switch (a, b) {
+  | (
+      { lexeme: None, incomplete: [], _ },
+      { lexeme: None, incomplete: [], _ },
+    ) =>
+    true
+  | (
+      { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },
+      { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },
+    ) =>
+    IdTag.equal_annotation_entry(
+      IdTag.annotation_entry_of(~leading_plus=false, a),
+      IdTag.annotation_entry_of(~leading_plus=false, b),
+    )
+  };
 
 /* Pair a structural equality with an in-order annotation trace check so
-   lexeme-only and tile-completion-only edits invalidate caches/reuse. */
+   lexeme-only and tile-completion-only edits invalidate caches/reuse.
+   A term is asked about itself first: the walks below are as long as the
+   term, and the traces build it again. */
 let with_annotation_trace =
     (
       ~trace: 'a => list(annotation_entry),
@@ -281,7 +312,9 @@ let with_annotation_trace =
       b: 'a,
     )
     : bool =>
-  eq(a, b) && List.equal(IdTag.equal_annotation_entry, trace(a), trace(b));
+  phys_equal(a, b)
+  || eq(a, b)
+  && List.equal(IdTag.equal_annotation_entry, trace(a), trace(b));
 
 module FreshGrammar =
   Grammar.Factory({

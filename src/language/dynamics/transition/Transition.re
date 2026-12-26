@@ -111,7 +111,6 @@ type step_kind =
   | TypFunAp
   | FunAp
   | DeferredAp
-  | AscriptionTypAp
   | AscriptionAp
   | BuiltinWrap
   | BuiltinAp(string)
@@ -130,7 +129,8 @@ type step_kind =
   | Ascription
   | RemoveTypeAlias
   | RemoveUse
-  | RemoveParens;
+  | RemoveParens
+  | RemoveExplicitNonlabel;
 
 /* Whether a step interprets the user's program (Proper) or performs
    implementation bookkeeping that the surface semantics treats as
@@ -182,10 +182,73 @@ let provenance_of_kind: step_kind => provenance =
   | BuiltinWrap
   | MarkIncomparable
   | RecordTheorem
-  | RemoveParens => Administrative({ may_delegate: false })
+  | RemoveParens
+  | RemoveExplicitNonlabel => Administrative({ may_delegate: false })
   | Ascription
-  | AscriptionTypAp
   | AscriptionAp => Administrative({ may_delegate: true });
+
+/* Whether what a step goes on with is evaluated in its place: as it stands
+   in the program, in the environment that the binders above it make. The
+   incremental cache works only there (see IncrEval.reuse_check): an entry
+   is kept under a program id and checked against the program, so it must
+   not depend on anything else.
+
+   The body of a function depends on the argument. The body of a type
+   function depends on the type argument, which is substituted into it, and
+   on the environment its closure carries, which is not the one at the
+   application. The same goes for a value already computed, when a step
+   builds an expression around it that evaluates it once more: its closures
+   are the program's functions, but their environments come from wherever
+   it was computed. An application through an ascribed function, or of an
+   ascribed constructor to a type, a projection from a list of labeled tuples
+   and the lookup of a fixpoint do that. For the steps that end in a value the
+   answer is not used. */
+let stays_in_place: step_kind => bool =
+  fun
+  | FunAp
+  | DeferredAp
+  | BuiltinAp(_)
+  | TypFunAp
+  | AscriptionAp
+  | Dot
+  | VarLookup => false
+  | InvalidStep
+  | Seq
+  | LetBind(_)
+  | TheoremBind
+  | RecordTheorem
+  | WrapClosure
+  | FixUnwrap
+  | FixClosure
+  | UpdateTest
+  | BuiltinWrap
+  | UnOp(_)
+  | BinOp(_)
+  | MarkIncomparable
+  | Conditional(_)
+  | Projection
+  | TupleExtension
+  | ListCons
+  | ListConcat
+  | CaseApply
+  | CompleteClosure
+  | CompleteFilter
+  | Ascription
+  | RemoveTypeAlias
+  | RemoveUse
+  | RemoveParens
+  | RemoveExplicitNonlabel => true;
+
+/* The type of the ascription that a step of `d` pushes into the expression
+   under it. What the step goes on with has that expression's id, but not
+   only its content (see Ascriptions). */
+let pushed_ascription = (kind: step_kind, d: DHExp.t): option(Typ.t) =>
+  switch (kind, DHExp.term_of(d)) {
+  | (Ascription, Asc(_, t)) => Some(t)
+  /* This is about one rule of the transitions, the one for an ascription.
+     Any other pair, of a new kind or form too, is not that rule. */
+  | _ => None
+  };
 
 type rule =
   | Step({
@@ -233,10 +296,51 @@ module type EV_MODE = {
   let otherwise: (Environment.t(Exp.t), 'a) => requirements(unit, 'a);
 };
 
+/* The environment in which a closed fixpoint's body runs: the same at every
+   recursive call. Kept for the FixF node, as each lookup of the fixpoint's
+   name gives that node a new id. */
+let unwrapped_envs: PhysMemo.t(Exp.term, Environment.t(Exp.t)) =
+  PhysMemo.create();
+
 module Transition = (EV: EV_MODE) => {
   open EV;
   open DHExp;
   open IdTagged.FreshGrammar.Exp;
+
+  /* req_all_final over the values of a tuple's (or deferred application's)
+     entries, giving the context builder each entry with its label */
+  let req_all_final_entries =
+      (
+        req,
+        wrap_ctx:
+          (
+            TupleEntry.t(EvalCtx.t),
+            (list(TupleEntry.t(DHExp.t)), list(TupleEntry.t(DHExp.t)))
+          ) =>
+          EvalCtx.t,
+        entries: list(TupleEntry.t(DHExp.t)),
+      ) =>
+    req_all_final(
+      req,
+      (ctx, (rev_left, right)) => {
+        /* rev_left holds the entries left of the hole, nearest first */
+        let n_left = List.length(rev_left);
+        let left = List.filteri(~f=(i, _) => i < n_left, entries);
+        let hole_and_right = List.filteri(~f=(i, _) => i >= n_left, entries);
+        switch (hole_and_right) {
+        | [hole, ...right_entries] =>
+          wrap_ctx(
+            TupleEntry.map(_ => ctx, hole),
+            (
+              List.rev(TupleEntry.with_values(left, List.rev(rev_left))),
+              TupleEntry.with_values(right_entries, right),
+            ),
+          )
+        | [] => ctx
+        };
+      },
+      List.map(~f=TupleEntry.value, entries),
+    );
 
   /* Helper function to wrap a closure around an expression. Required for functions, but also for
      things like if-then-else expressions where the scrutinee is indet, and for hole closures.
@@ -273,18 +377,71 @@ module Transition = (EV: EV_MODE) => {
     | _ => Exp.get_fn_name(d)
     };
 
-  /* Extract the definition-site ID from a function expression (including closures).
-     Used to enable jump-to-definition from the closure cursor bar even when the
-     app_id comes from built-in internal code (not in user's info_map). */
-  let rec get_fn_def_id_from_expr = (d: DHExp.t): option(Id.t) =>
+  /* The id of what a called function is defined as, for jumping there from the
+     closure cursor bar, also when the app_id comes from built-in code, which is
+     not in the program. Nor is an implicit `typfun`: what it is around is, under
+     the casts that statics and evaluation (Ascriptions) put on that. */
+  let rec get_fn_def_id_from_expr = (d: DHExp.t): option(Id.t) => {
+    let rec without_casts = (d: DHExp.t): DHExp.t =>
+      switch (d.term) {
+      | Asc(d, _) => without_casts(d)
+      /* Only an ascription is a cast. */
+      | _ => d
+      };
+    let rec written = (d: DHExp.t): DHExp.t =>
+      switch (ImplicitQuantification.split_implicit_typfun(d)) {
+      | Some(body) => written(without_casts(body))
+      | None => d
+      };
     switch (d.term) {
-    | Closure(_, e) => get_fn_def_id_from_expr(e)
     | Fun(_)
-    | TypFun(_) => Some(DHExp.rep_id(d))
-    | DeferredAp(d3, _) => get_fn_def_id_from_expr(d3)
-    | BuiltinFun(_) => None
-    | _ => Exp.get_fn_def_id(d)
+    | TypFun(_) => Some(DHExp.rep_id(written(d)))
+    | Closure(_, e)
+    | FixF(_, e, _)
+    | Parens(e)
+    | DeferredAp(e, _) => get_fn_def_id_from_expr(e)
+    /* Nothing else is a function that is written somewhere. */
+    | BuiltinFun(_)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Asc(_)
+    | Projector(_)
+    | Module(_)
+    | ModuleExp(_) => None
     };
+  };
 
   /* Transition for derivation terms is much narrower than for Hazel
      expressions: it is limited to (1) resolving variable references and
@@ -481,6 +638,24 @@ module Transition = (EV: EV_MODE) => {
       | `Substitution => f()
       };
 
+    /* If the call is stuck and asks for labels, a cast of its argument may give
+       them, and else shows them. */
+    let (let.show_labels) = ((dir, d1, d2), f: unit => rule) =>
+      switch (f()) {
+      | Indet =>
+        switch (Ascriptions.cast_to_labels(~fn=d1, d2)) {
+        | Some(d2) =>
+          Step({
+            expr: Ap(dir, d1, d2) |> rewrap,
+            side_effects: [],
+            kind: AscriptionAp,
+            is_value: false,
+          })
+        | None => Indet
+        }
+      | (Step(_) | Constructor | Value) as rule => rule
+      };
+
     let subst_env = (env, d) =>
       switch (mode) {
       | `Environment => generated(Closure(env, d))
@@ -613,21 +788,30 @@ module Transition = (EV: EV_MODE) => {
       });
     | FixF(dp, d1, fix_env) =>
       let. _ = otherwise(env, d);
-      let env' =
-        switch (Pat.is_var(dp)) {
-        | Some(v) => [
-            (v, FixF(Var(v) |> Pat.fresh, d1, fix_env) |> rewrap),
-          ]
-        | None =>
-          // If the pattern is not a single variable, we need to unpack the results of inner evaulations
-          List.map(
-            ~f=
-              (Binding.{ name: v, id: _ }) =>
-                (v, let_(dp, FixF(dp, d1, fix_env) |> rewrap, var(v))),
-            Pat.bindings(dp),
+      let bind_self =
+        Environment.add_bindings(
+          _,
+          switch (Pat.is_var(dp)) {
+          | Some(v) => [(v, d)]
+          | None =>
+            // If the pattern is not a single variable, we need to unpack the results of inner evaulations
+            List.map(
+              ~f=(Binding.{ name: v, id: _ }) => (v, let_(dp, d, var(v))),
+              Pat.bindings(dp),
+            )
+          },
+        );
+      /* The body runs where the fixpoint was closed, not where it was looked
+         up: a recursive call (or a builtin) must not see the caller's
+         bindings. Only substitution mode leaves fixpoints unclosed. */
+      let env'' =
+        switch (fix_env) {
+        | Some(closed) =>
+          PhysMemo.find_or_add(unwrapped_envs, term, ~compute=() =>
+            bind_self(closed)
           )
+        | None => bind_self(env)
         };
-      let env'' = Environment.add_bindings(env, env');
       Step({
         expr: subst_env(env'', d1),
         side_effects: [
@@ -688,67 +872,223 @@ module Transition = (EV: EV_MODE) => {
         kind: UpdateTest,
         is_value: true,
       });
-    | TypAp(d, tau) =>
+    | TypAp(inner, tau) =>
       let. _ = otherwise(env, d => TypAp(d, tau) |> rewrap)
-      and. d' = req_final(req(env), d => TypAp(d, tau) |> wrap_ctx, d);
-      let-unbox typfun = (TypFun, d');
-      switch (typfun) {
-      | TypFun(utpat, tfbody, name) =>
-        /* Rule ITTLam */
+      and. d' = req_final(req(env), d => TypAp(d, tau) |> wrap_ctx, inner);
+      let instantiate = (tpat, body) => {
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        DHExp.ty_subst_many(args, binders, body);
+      };
+      switch (Ascriptions.cast_constructor(d'), DHExp.term_of(d')) {
+      | (Some(({ term: Constructor(name, _), _ } as d'', tpat, body)), _) =>
+        /* Specialized as below, and its cast with it, in one step. */
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        let own = DHExp.constructor_type(generated(TypAp(d'', tau)));
+        let d'' = generated(Constructor(name, Some(own)));
+        let ty = Typ.subst_many(args, binders, body);
         Step({
           expr:
-            DHExp.assign_name_if_none(
-              /* Inherit name for user clarity */
-              DHExp.ty_subst(tau, utpat, tfbody),
-              Option.map(
-                ~f=x => x ++ "@<" ++ Typ.pretty_print(tau) ++ ">",
-                name,
+            Ascriptions.transition_multiple(generated(Asc(d'', ty)))
+            |> fast_copy(rep_id(d)),
+          side_effects: [],
+          kind: TypFunAp,
+          is_value: true,
+        });
+      /* Under a cast that failed, and one more. */
+      | (Some((d'', tpat, body)), _) =>
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        Step({
+          expr:
+            generated(
+              Asc(
+                TypAp(d'' |> fast_copy(Id.mk()), tau) |> rewrap,
+                Typ.subst_many(args, binders, body),
               ),
             ),
           side_effects: [],
-          kind: TypFunAp,
+          kind: AscriptionAp,
           is_value: false,
-        })
+        });
+      | (_, Constructor(name, Some(Some({ term: Poly(tpat, body), _ })))) =>
+        /* A polymorphic constructor is specialized in place, keeping the
+           enclosing `TypAp`'s id (`rewrap`, not `fresh`) so probes on
+           constructors (both implicit `None` and explicit `None@<Int>`)
+           preserve their identity through specialization. */
+        let (binders, args) = DHExp.type_args(tpat, tau);
+        Step({
+          expr:
+            Constructor(
+              name,
+              Some(Some(Typ.subst_many(args, binders, body))),
+            )
+            |> rewrap,
+          side_effects: [],
+          kind: TypFunAp,
+          is_value: true,
+        });
+      /* Only a polymorphic constructor is specialized in place; anything else
+         must be a type function, which the unboxing below checks. */
+      | (None, _) =>
+        let-unbox typfun = (TypFun, d');
+        switch (typfun) {
+        | TypFun(utpat, tfbody, name) =>
+          /* Rule ITTLam. */
+          Step({
+            expr:
+              DHExp.assign_name_if_none(
+                instantiate(utpat, tfbody),
+                Option.map(
+                  ~f=x => x ++ "@<" ++ Typ.pretty_print_short(tau) ++ ">",
+                  name,
+                ),
+              ),
+            /* Like a value call, the body depends on this invocation.
+               Its source ids alone cannot key the specialized values. */
+            side_effects: [
+              RecordStackFrame(name, None, get_fn_def_id_from_expr(d')),
+            ],
+            kind: TypFunAp,
+            is_value: false,
+          })
+        };
       };
     | DeferredAp(d1, ds) =>
-      let. _ = otherwise(env, (d1, ds) => DeferredAp(d1, ds) |> rewrap)
+      let. _ =
+        otherwise(env, (d1, vs) =>
+          DeferredAp(d1, TupleEntry.with_values(ds, vs)) |> rewrap
+        )
       and. _ =
         req_final(req(env), d1 => DeferredAp1(d1, ds) |> wrap_ctx, d1)
       and. _ =
-        req_all_final(
+        req_all_final_entries(
           req(env),
           (d2, ds) => DeferredAp2(d1, d2, ds) |> wrap_ctx,
           ds,
         );
-      Value;
+      /* A label not known yet is a hole in the value */
+      List.exists(~f=TupleEntry.label_unknown, ds) ? Indet : Value;
     | Ap(dir, d1, d2) =>
       let. _ = otherwise(env, (d1, d2) => Ap(dir, d1, d2) |> rewrap)
       and. d1' = req_final(req(env), d1 => Ap1(dir, d1, d2) |> wrap_ctx, d1)
       and. d2' =
         req_final(req(env), d2 => Ap2(dir, d1, d2) |> wrap_ctx, d2);
-      switch (d1'.term) {
-      | Asc(d1'', { term: Arrow(t1, t2), _ }) =>
+      let.show_labels _ = (dir, d1', d2');
+      let apply_deferred =
+          (~wrap_expr=Fun.id, ~kind: step_kind=DeferredAp, d3, d4s, arg) =>
+        /* Where the arguments go is not known before the label is. */
+        if (List.exists(d4s, ~f=TupleEntry.label_unknown)) {
+          Indet;
+        } else {
+          let d4s = Exp.number_deferrals(d4s);
+          let n_left =
+            List.count(d4s, ~f=entry =>
+              Exp.is_deferral(TupleEntry.value(entry))
+            );
+          let is_alone =
+            List.exists(d4s, ~f=entry =>
+              switch (entry) {
+              | Grammar.Unlabeled(d) => n_left == 1 && Exp.is_deferral(d)
+              | Labeled(_) => false
+              }
+            );
+          /* Statics has cast the rest to its type (partial_application): a
+             tuple, unless it is one argument without a label. */
+          let-unboxed rest =
+            is_alone
+              ? Unboxing.Matches([Grammar.Unlabeled(arg)])
+              : Unboxing.unbox(TupleEntriesN(n_left), arg);
+          let args =
+            List.map(d4s, ~f=entry =>
+              switch (Exp.deferral_number(TupleEntry.value(entry)), entry) {
+              | (None, _) => entry
+              | (Some(n), Unlabeled(_)) => List.nth_exn(rest, n)
+              | (Some(n), Labeled(_)) =>
+                TupleEntry.map(
+                  _ => TupleEntry.value(List.nth_exn(rest, n)),
+                  entry,
+                )
+              }
+            );
+          Step({
+            expr:
+              wrap_expr(
+                ap(
+                  Forward,
+                  d3,
+                  /* A single argument is a tuple only if something is written
+                     for its label, as in f(_=1). */
+                  switch (args) {
+                  | [Unlabeled(d)] => d
+                  | [Labeled(_)]
+                  | []
+                  | [_, _, ..._] => tuple_entries(args)
+                  },
+                ),
+              ),
+            /* record a call frame (carries fn_def_id) so a probe on a
+               partial-app call still gets args/step-into/jump-to-def */
+            side_effects: [
+              RecordStackFrame(
+                get_fn_name_from_expr(d3),
+                Some(arg),
+                get_fn_def_id_from_expr(d3),
+              ),
+            ],
+            kind,
+            is_value: false,
+          });
+        };
+      let ascription_ap_step = (d1'', t1, t2) =>
         Step({
           /* inner Ap reuses this redex's id (rewrap, not fresh) so the call
-             keeps identity through the cast — probes/step-into still resolve */
+             keeps identity through the cast — probes/step-into still resolve.
+             The callee is a value: under its own id it would be probed again. */
           expr:
             generated(
               Asc(
-                Ap(Forward, d1'', generated(Asc(d2', t1))) |> rewrap,
+                Ap(
+                  Forward,
+                  d1'' |> fast_copy(Id.mk()),
+                  generated(Asc(d2', t1)),
+                )
+                |> rewrap,
                 t2,
               ),
             ),
           side_effects: [],
-          kind: Ascription,
+          kind: AscriptionAp,
           is_value: false,
-        })
-      | _ =>
+        });
+      switch (Ascriptions.cast_function(d1')) {
+      | Some(({ term: DeferredAp(d3, d4s), _ } as d1'', t1, t2))
+          when Poly.equal(mode, `Environment) =>
+        /* Avoid re-evaluating the already-evaluated DeferredAp and its
+           captured arguments by casting the already-final argument and
+           applying the deferral directly. */
+        let d2'' = Ascriptions.transition_multiple(generated(Asc(d2', t1)));
+        switch (
+          apply_deferred(
+            ~wrap_expr=inner => generated(Asc(inner, t2)),
+            ~kind=AscriptionAp,
+            d3,
+            d4s,
+            d2'',
+          )
+        ) {
+        | Step(_) as step => step
+        | Constructor
+        | Value
+        | Indet => ascription_ap_step(d1'', t1, t2)
+        };
+      | Some((d1'', t1, t2)) => ascription_ap_step(d1'', t1, t2)
+      | None =>
         /* Extract function name and def ID before unboxing (unboxing discards them) */
         let fn_name = get_fn_name_from_expr(d1');
         let fn_def_id = get_fn_def_id_from_expr(d1');
         let-unbox unboxed_fun = (Fun, d1');
         switch (unboxed_fun) {
-        | Constructor(_) => Constructor
+        /* One that takes no argument is no function. */
+        | Constructor(_) => Ascriptions.is_nullary(d1') ? Indet : Constructor
         | FunEnv(dp, d3, replacement_env) =>
           let matches = matches(targets, dp, d2');
           switch (matches.matches) {
@@ -813,9 +1153,9 @@ module Transition = (EV: EV_MODE) => {
             let builtin =
               VarMap.lookup(Builtins.forms_init, ident)
               |> Option.value_or_thunk(~default=() => {
-                   /* This exception should never be raised because there is
-                      no way for the user to create a BuiltinFun. They are all
-                      inserted into the context before evaluation. */
+                   /* Never raised on an elaborated term: Builtins.env_init
+                      only makes a BuiltinFun of a name in forms_init, and
+                      Statics elaborates one of any other name to Invalid. */
                    raise(
                      EvaluatorError.Exception(InvalidBuiltin(ident)),
                    )
@@ -833,51 +1173,7 @@ module Transition = (EV: EV_MODE) => {
             | None => Indet
             };
           }
-        | DeferredAp(d3, d4s) =>
-          let n_args =
-            List.length(
-              List.filter(
-                ~f=fun
-                   | { term: Deferral(_), _ } => true
-                   | _ => false: Exp.t => bool,
-                d4s,
-              ),
-            );
-          let-unboxed args =
-            if (n_args == 1) {
-              Matches([d2']);
-            } else {
-              Unboxing.unbox(Tuple(n_args), d2');
-            };
-          let new_args = {
-            let rec go = (deferred, args) =>
-              switch ((deferred: list(Exp.t))) {
-              | [] => []
-              | [{ term: Deferral(_), _ }, ...deferred] =>
-                /* I can use List.hd_exn and List.tl_exn here because let-unbox ensure that
-                   there are the correct number of args */
-                [List.hd_exn(args), ...go(deferred, List.tl_exn(args))]
-              | [x, ...deferred] => [x, ...go(deferred, args)]
-              };
-            go(d4s, args);
-          };
-          Step({
-            expr:
-              ap(
-                Forward,
-                d3,
-                switch (new_args) {
-                | [{ term: TupLabel(_, _), _ }] => tuple(new_args)
-                | [d] => d
-                | _ => tuple(new_args)
-                },
-              ),
-            /* record a call frame (carries fn_def_id) so a probe on a
-               partial-app call still gets args/step-into/jump-to-def */
-            side_effects: [RecordStackFrame(fn_name, Some(d2'), fn_def_id)],
-            kind: DeferredAp,
-            is_value: false,
-          });
+        | DeferredAp(d3, d4s) => apply_deferred(d3, d4s, d2')
         };
       };
     | Deferral(_) =>
@@ -885,8 +1181,7 @@ module Transition = (EV: EV_MODE) => {
       Indet;
     | Atom(_)
     | LivelitName(_)
-    | Label(_)
-    | ExplicitNonlabel
+    | LabelLit(_)
     | Constructor(_)
     | BuiltinFun(_) =>
       let. _ = otherwise(env, d);
@@ -1030,109 +1325,125 @@ module Transition = (EV: EV_MODE) => {
           is_value: true,
         });
       };
-    | Dot(d1, d2) =>
-      let. _ = otherwise(env, (d1, d2) => Dot(d1, d2) |> rewrap)
-      and. d1' = req_final(req(env), d1 => Dot1(d1, d2) |> wrap_ctx, d1)
-      and. d2' = req_final(req(env), d2 => Dot2(d1, d2) |> wrap_ctx, d2);
-      switch (DHExp.term_of(d2')) {
-      | Label(name) as lab =>
+    | Dot(d1, l) =>
+      let. _ = otherwise(env, d1 => Dot(d1, l) |> rewrap)
+      and. d1' = req_final(req(env), d1 => Dot(d1, l) |> wrap_ctx, d1);
+      switch (l.term) {
+      | Label(name) =>
         switch (Unboxing.unbox(LabeledTupleProjection(name), d1')) {
-        | Matches(d1'') =>
-          switch (DHExp.term_of(d1'')) {
-          | Tuple(ds) =>
-            let projected =
-              List.filter_map(
-                ~f=
-                  d => {
-                    switch (Exp.match_tup_label(d)) {
-                    | Some((s, e)) when String.equal(name, s) => Some(e)
-                    | _ => None
-                    }
-                  },
-                ds,
-              );
+        | Matches(Entries(ds)) =>
+          let projected =
+            List.filter_map(ds, ~f=entry =>
+              Option.equal(
+                String.equal,
+                TupleEntry.known_label_name(entry),
+                Some(name),
+              )
+                ? Some(TupleEntry.value(entry)) : None
+            );
 
-            switch (projected) {
-            | [exp] =>
-              Step({
-                expr: exp,
-                side_effects: [],
-                kind: Dot,
-                /* d1 is req_final so all tuple elements are already values.
-                   Must be true to avoid re-entering evaluate on the projected
-                   value, which would trigger duplicate probe samples when the
-                   value carries a probe target ID. */
-                is_value: true,
-              })
-            | _ => Indet
-            };
-          | TupLabel(_, d) =>
-            LabeledTuple.has_same_labels(
-              Exp.match_tup_label(d1'),
-              Some((name, d)),
-            )
-              ? Step({
-                  expr: d,
-                  side_effects: [],
-                  kind: Dot,
-                  is_value: true,
-                })
-              : Indet
-          | ListLit(ds) =>
-            let mapped =
-              List.map(~f=d => generated(Dot(d, generated(lab))), ds);
-            let ls = generated(ListLit(mapped));
+          switch (projected) {
+          | [exp] =>
             Step({
-              expr: ls,
+              expr: exp,
               side_effects: [],
               kind: Dot,
-              is_value: false,
-            });
+              /* d1 is req_final so all tuple elements are already values.
+                 Must be true to avoid re-entering evaluate on the projected
+                 value, which would trigger duplicate probe samples when the
+                 value carries a probe target ID. */
+              is_value: true,
+            })
           | _ => Indet
-          }
-        | _ => Indet
+          };
+        | Matches(Elements(ds)) =>
+          /* Each projection gets its own copy of the label, made as
+             generated makes the projection: no two terms share an id */
+          let copy_label = () =>
+            IdTagged.fast_copy(
+              Id.Map.is_empty(targets) ? Id.invalid : Id.mk(),
+              l,
+            );
+          let mapped =
+            List.map(~f=d => generated(Dot(d, copy_label())), ds);
+          let ls = generated(ListLit(mapped));
+          Step({
+            expr: ls,
+            side_effects: [],
+            kind: Dot,
+            is_value: false,
+          });
+        | IndetMatch
+        | DoesNotMatch => Indet
         }
 
-      | _ => Indet
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | ExplicitNonlabel => Indet
       };
-    | TupLabel(label, d1) =>
-      let. _ = otherwise(env, d1 => TupLabel(label, d1) |> rewrap)
-      and. _ =
-        req_final(req(env), d1 => TupLabel(label, d1) |> wrap_ctx, d1);
-      Constructor;
     | Tuple(ds) =>
-      let. _ = otherwise(env, ds => Tuple(ds) |> rewrap)
-      and. _ =
-        req_all_final(req(env), (d1, ds) => Tuple(d1, ds) |> wrap_ctx, ds);
-      Constructor;
+      let unknown_label = List.exists(~f=TupleEntry.label_unknown, ds);
+      let drop_nonlabel =
+        !unknown_label
+        && List.length(ds) >= 2
+        && List.exists(~f=TupleEntry.is_explicit_nonlabel, ds);
+      let. _ =
+        otherwise(env, vs => Tuple(TupleEntry.with_values(ds, vs)) |> rewrap)
+      and. vs =
+        req_all_final_entries(
+          req(env),
+          (d1, ds) => Tuple(d1, ds) |> wrap_ctx,
+          ds,
+        );
+      /* An unlabeled entry and `_=` mean the same at run time; a tuple of one
+         entry needs the mark to be one. */
+      if (unknown_label) {
+        Indet;
+      } else if (drop_nonlabel) {
+        Step({
+          expr:
+            Tuple(
+              TupleEntry.drop_explicit_nonlabel(
+                TupleEntry.with_values(ds, vs),
+              ),
+            )
+            |> rewrap,
+          side_effects: [],
+          kind: RemoveExplicitNonlabel,
+          is_value: true,
+        });
+      } else {
+        Constructor;
+      };
     | TupleExtension(e1, e2) =>
       let. _ = otherwise(env, (e1, e2) => TupleExtension(e1, e2) |> rewrap)
       and. e1' =
         req_final(req(env), e1 => TupleExtension1(e1, e2) |> wrap_ctx, e1)
       and. e2' =
         req_final(req(env), e2 => TupleExtension2(e1, e2) |> wrap_ctx, e2);
-      let-unbox e1_entries = (LabeledTupleEntries, e1');
-      let-unbox e2_entries = (LabeledTupleEntries, e2');
-
-      let tuple: Grammar.exp_t(IdTagged.IdTag.t) =
-        tuple(
-          List.map(
-            ~f=
-              ((lab, d)) =>
-                switch (lab) {
-                | Some(l) => tup_label(label(l), d)
-                | None => d
-                },
-            LabeledTuple.extension(e1_entries, e2_entries),
-          ),
-        );
-
-      Step({
-        expr: tuple,
-        side_effects: [],
-        kind: TupleExtension,
-        is_value: true,
-      });
+      let-unbox e1_entries = (TupleEntries, e1');
+      let-unbox e2_entries = (TupleEntries, e2');
+      /* Wait while filling an unknown label could join two entries */
+      if (TupleEntry.extension_may_collide(
+            ~label_unknown=TupleEntry.label_unknown,
+            e1_entries,
+            e2_entries,
+          )) {
+        Indet;
+      } else {
+        Step({
+          expr:
+            tuple_entries(
+              TupleEntry.drop_explicit_nonlabel(
+                TupleEntry.extension(e1_entries, e2_entries),
+              ),
+            ),
+          side_effects: [],
+          kind: TupleExtension,
+          is_value: true,
+        });
+      };
     | Cons(d1, d2) =>
       let. _ = otherwise(env, (d1, d2) => Cons(d1, d2) |> rewrap)
       and. d1' = req_final(req(env), d1 => Cons1(d1, d2) |> wrap_ctx, d1)
@@ -1357,7 +1668,6 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | RemoveUse
   | InvalidStep
   | VarLookup => false
-  | AscriptionTypAp
   | AscriptionAp
   | Ascription => !settings.show_ascription_steps
   | FixUnwrap => !settings.show_fixpoints
@@ -1368,7 +1678,8 @@ let should_hide_step_kind = (~settings: CoreSettings.Evaluation.t) =>
   | FixClosure
   | MarkIncomparable
   | RecordTheorem
-  | RemoveParens => true;
+  | RemoveParens
+  | RemoveExplicitNonlabel => true;
 
 let stepper_justification: step_kind => string =
   fun
@@ -1408,7 +1719,6 @@ let stepper_justification: step_kind => string =
   | Projection => "projection" // TODO(Matt): We don't want to show projection to the user
   | InvalidStep => "error"
   | VarLookup => "variable lookup"
-  | AscriptionTypAp
   | AscriptionAp
   | Ascription => "ascription transition"
   | FixClosure => "fixpoint closure"
@@ -1418,6 +1728,7 @@ let stepper_justification: step_kind => string =
   | RemoveTypeAlias => "define type"
   | RemoveUse => "set use type"
   | RemoveParens => "remove parentheses"
+  | RemoveExplicitNonlabel => "drop explicit non-label"
   | Dot => "Labeled tuple access"
   | TupleExtension => "Tuple extension"
   | MarkIncomparable => "mark equality as incomparable";

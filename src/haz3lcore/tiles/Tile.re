@@ -9,9 +9,9 @@ exception Empty_tile;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = tile;
 
-let label = (t: t): Label.t => Form.label_of(t.form);
+let label = (t: t): FormLabel.t => Form.label_of(t.form);
 let mold = (t: t): Mold.t => Form.mold_of(t.form, t.sort);
-let has_label = (t: t, lbl: Label.t): bool => label(t) == lbl;
+let has_label = (t: t, lbl: FormLabel.t): bool => label(t) == lbl;
 let arity = (t: t): int => List.length(label(t));
 let token = (t: t, i: int): Token.t => List.nth_exn(label(t), i);
 /* The token of a single-token tile */
@@ -123,14 +123,21 @@ let shapes = (t: t) => {
   (l.shape, r.shape);
 };
 
-/* Whole-form left nib (unlike [nibs], ignores which shards are present) */
-let has_concave_left_nib = (t: t): bool =>
-  switch (mold(t).nibs) {
-  | ({ shape: Concave(_), _ }, _) => true
-  | _ => false
-  };
-
 let to_piece = t => Tile(t);
+
+/* Map a tile's children, keeping the tile itself (the same object) when
+   every child comes back as the same object. Segment.map_deep and
+   EditIdentity.restore share this rule, so callers can detect change with
+   phys_equal. */
+let map_children = (f: Base.segment => Base.segment, t: t): t => {
+  let children = ListUtil.map_keep(f, t.children);
+  phys_equal(children, t.children)
+    ? t
+    : {
+      ...t,
+      children,
+    };
+};
 
 let sorted_children = (t: t) => {
   let mold = mold(t);

@@ -39,19 +39,34 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = Tutorial.persistent_tutorial_mode;
 
-  let persist = (exercise: t, ~instructor_mode: bool) => {
+  /* Instructor mode decides what is shown and can be edited, not what is
+     saved. */
+  let persist = (exercise: t): persistent =>
     Tutorial.positioned_editors(exercise.editors)
-    |> List.filter(~f=((pos, _)) =>
-         Tutorial.is_editable(pos, ~instructor_mode)
-       )
-    |> List.map(~f=((pos, editor: Editor.t)) =>
-         (pos, editor.state.zipper |> PersistentZipper.persist)
-       );
-  };
+    |> List.filter_map(~f=((pos, editor: Editor.t)) => {
+         let zipper = editor.state.zipper;
+         (
+           switch (pos) {
+           | Tutorial.HiddenTests =>
+             PersistentZipper.persist_changed(
+               ~original=exercise.spec.hidden_tests.tests,
+               zipper,
+             )
+           | YourImpl => Some(PersistentZipper.persist(zipper))
+           }
+         )
+         |> Option.map(~f=persisted => (pos, persisted));
+       });
 
-  let unpersist = (~instructor_mode, positioned_zippers, spec) => {
-    let spec = Tutorial.unpersist(~instructor_mode, positioned_zippers, spec);
-    of_spec(~instructor_mode, spec);
+  let unpersist = (~instructor_mode, positioned_zippers, spec, ~settings) => {
+    let saved = Tutorial.unpersist(positioned_zippers, spec);
+    /* The editors hold the saved work; `spec` stays the lesson's own, which
+       is what a reset restores. */
+    let exercise = of_spec(~settings, ~instructor_mode, saved);
+    {
+      ...exercise,
+      spec,
+    };
   };
 
   let all_tests_passed = (exercise: t) => {
@@ -538,9 +553,9 @@ module View = {
             ~f=c => CellCommon.caption(c, ~rest=?subcaption),
             caption,
           ),
-        ~lines=true,
         /* the culling range is measured on the user cell; the instructor
            hidden-tests cell must not be culled with it */
+        ~lines=true,
         ~cull=this_pos == Tutorial.YourImpl,
         cell,
       );

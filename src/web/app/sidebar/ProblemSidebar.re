@@ -60,8 +60,7 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
       message,
       ip,
     )
-  | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
-    CursorInspector.typ_view(~globals, ~ctx, cls, ~marks, ~message, ~warnings)
+  | InfoTyp(info) => CursorInspector.typ_view(~globals, info)
   | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
     CursorInspector.tpat_view(
       ~globals,
@@ -75,6 +74,7 @@ let problem_status_view = (~globals, ci: Language.Info.t): Node.t =>
      defer entirely to the cursor inspector's drv_view rather than building
      a generic problem-row from cls/marks/message like the cases above. */
   | InfoDrv(ci) => DrvCursorInspector.drv_view(~globals, ci)
+  | InfoLabel(info) => CursorInspector.label_info_view(info)
   | InfoMod({ cls, _ })
   | InfoSig({ cls, _ })
   | InfoMPat({ cls, _ }) =>
@@ -279,7 +279,9 @@ let view =
       ~collection: Haz3lcore.ProblemCollection.problem_collection,
     )
     : Node.t => {
-  let cursor_id = Option.map(cursor.info, ~f=Language.Info.id_of);
+  /* What the inspector describes: for a projection with a wrong label that is
+     the label, which has the problem. */
+  let cursor_id = Option.map(cursor.inspected, ~f=Language.Info.id_of);
   let problems_settings = globals.settings.sidebar.problems;
   let group_has_problems = (g: problem_group) =>
     List.exists(

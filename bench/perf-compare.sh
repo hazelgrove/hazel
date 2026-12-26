@@ -11,8 +11,10 @@
 # again on exit), or an existing checkout directory, whose own bench/ files
 # are put back as they were on exit. Options not given take
 # bench/perf_report.py's defaults. Run from anywhere, with the opam switch
-# Hazel builds with. Leaves the report in OUT (default _perf/report):
-# report.md, report.json, significant, and the build logs.
+# Hazel builds with: loaded (dune on PATH), or else found by `opam exec`.
+# Leaves the report in OUT (default _perf/report): report.md, report.json,
+# significant, and the build logs. Fails, after writing them, if something
+# could not be measured (perf_report.py's `failures`).
 set -euo pipefail
 
 REPORT_OPTS=()
@@ -83,11 +85,6 @@ for f in $HARNESS; do
   if [ -f "$BASE/bench/$f" ]; then cp -p "$BASE/bench/$f" "$OWN/"; fi
 done
 own_harness() { [ -f "$OWN/dune" ] && [ -f "$OWN/$1.re" ]; }
-BASE_HAS_HARNESS=false
-if own_harness perf_work || own_harness perf_incr || own_harness hazel_bench; then
-  BASE_HAS_HARNESS=true
-fi
-
 use_own_harness() {
   for f in $HARNESS; do
     if [ -f "$OWN/$f" ]; then cp -p "$OWN/$f" "$BASE/bench/$f"; else rm -f "$BASE/bench/$f"; fi
@@ -105,22 +102,43 @@ restore_base() {
 }
 trap restore_base EXIT
 
+# dune directly where the switch is already loaded, as in CI, whose toolchain
+# setup puts no opam on PATH (setup-hazel-toolchain's fast path). A checkout
+# with a switch of its own is loaded only if that switch is. Otherwise opam
+# finds the switch, from the head checkout.
+switch_loaded() {
+  local prefix="${OPAM_SWITCH_PREFIX:-}"
+  [ -n "$prefix" ] && [ -x "$prefix/bin/dune" ] &&
+    case ":$PATH:" in *":$prefix/bin:"*) true ;; *) false ;; esac &&
+    { [ ! -d "$HEAD/_opam" ] || [ "$prefix" -ef "$HEAD/_opam" ]; }
+}
+if switch_loaded; then
+  DUNE=(dune)
+elif command -v opam >/dev/null; then
+  DUNE=(opam exec -- dune)
+else
+  echo "$0: no opam on PATH, and no opam switch with dune loaded" >&2
+  exit 1
+fi
+
 # Each bundle on its own, so one that does not compile leaves the other, and
 # copied out of _build as soon as it is built, so a later build in the same
-# checkout (the base's own harness) cannot replace or remove it. Stale
-# bundles are removed first so a failed build cannot report an old one.
-# opam runs from the head checkout, where its switch is found (CI's is local
-# to the workspace); --root keeps dune from climbing out of the base checkout
-# into an enclosing workspace.
+# checkout (the base's own harness) cannot replace or remove it. OUT's old
+# bundles are removed first, and one is copied only after its build succeeds,
+# so a failed build cannot report an old one. _build's are left alone: dune
+# does not make a deleted .bc.js again (dune 3.25, with or without the shared
+# cache): it ends with 0 and no file, which counts as a failed build here.
+# The build runs from the head checkout (see above); --root keeps dune from
+# climbing out of the base checkout into an enclosing workspace.
 rm -rf "$OUT/bundles"
 mkdir -p "$OUT/bundles/base" "$OUT/bundles/head"
 build() {
   local side="$1" dir="$2" target="$3" log_name="$4"
   local log="$OUT/build-$log_name-$target.log"
-  rm -f "$dir/_build/default/bench/$target.bc.js"
-  if (cd "$HEAD" && opam exec -- dune build --root "$dir" --profile release \
-        "./bench/$target.bc.js" >"$log" 2>&1); then
-    cp "$dir/_build/default/bench/$target.bc.js" "$OUT/bundles/$side/"
+  local bundle="$dir/_build/default/bench/$target.bc.js"
+  if (cd "$HEAD" && "${DUNE[@]}" build --root "$dir" --profile release \
+      "./bench/$target.bc.js" >"$log" 2>&1) && [ -f "$bundle" ]; then
+    cp "$bundle" "$OUT/bundles/$side/"
   else
     echo "bench/$target.bc.js did not build on the $log_name:" >&2
     tail -40 "$log" >&2
@@ -167,13 +185,15 @@ fi
 # Programs as paths relative to the head checkout, so they read the same in
 # both sides' results.
 cd "$HEAD"
-own_flag=()
-if $BASE_HAS_HARNESS; then own_flag=(--base-has-harness); fi
+own_flags=()
+for target in perf_work perf_incr hazel_bench; do
+  if own_harness "$target"; then own_flags+=(--base-own-harness "$target"); fi
+done
 python3 bench/perf_report.py \
   --base-bundles "$OUT/bundles/base" --head-bundles "$OUT/bundles/head" \
   --base-work-harness "$WORK_HARNESS" --base-incr-harness "$INCR_HARNESS" \
   --base-time-harness "$TIME_HARNESS" \
-  ${own_flag[@]+"${own_flag[@]}"} \
+  ${own_flags[@]+"${own_flags[@]}"} \
   --programs hazel-programs bench/eval-bench.hz \
   --eval-bench bench/eval-bench.hz \
   ${REPORT_OPTS[@]+"${REPORT_OPTS[@]}"} \

@@ -10,13 +10,47 @@ let settings = Language.CoreSettings.on;
 let export = () =>
   Export.mk_all(~core_settings=settings, ~instructor_mode=false, ~log="");
 
-let import = (all: Export.all) =>
+/* Building a lesson from its source is what takes the time of an export, of an
+   import and of loading Tutorial, which do it for each lesson. An export builds
+   none that is saved, so this saves all [but] some, with no programs... */
+let leave_out_lessons = (~but=[], ()) =>
+  List.iter(TutorialSettings.lessons, ~f=lesson =>
+    if (!List.mem(but, lesson.id, ~equal=Haz3lcore.Id.equal)) {
+      HazelDB.kv_save(
+        Store.key_to_string(Tutorial(lesson.id)),
+        Sexplib.Sexp.to_string(TutorialMode.Model.sexp_of_persistent([])),
+      );
+    }
+  );
+
+let exported_lessons = (all: Export.all): TutorialsMode.Store.exercise_export =>
+  all.tutorial
+  |> Sexplib.Sexp.of_string
+  |> TutorialsMode.Store.exercise_export_of_sexp;
+
+/* ... and this imports only what has programs. */
+let import = (all: Export.all) => {
+  let lessons = exported_lessons(all);
+  let all = {
+    ...all,
+    tutorial:
+      {
+        ...lessons,
+        exercise_data:
+          List.filter(lessons.exercise_data, ~f=((_, programs)) =>
+            !List.is_empty(programs)
+          ),
+      }
+      |> TutorialsMode.Store.sexp_of_exercise_export
+      |> Sexplib.Sexp.to_string,
+  };
   Export.import_all(
     ~import_log=_ => (),
     all |> Export.yojson_of_all |> Yojson.Safe.to_string,
     ~exercise_specs=ExerciseSettings.exercises,
-    ~tutorial_specs=TutorialSettings.lessons,
+    ~tutorial_lessons=TutorialSettings.lessons,
   );
+};
 
 let doc_names = (documentation: string): list(string) => {
   let (_, slides) =
@@ -28,6 +62,7 @@ let doc_names = (documentation: string): list(string) => {
 
 let derivation_doc_slides_exported = () => {
   HazelDB.kv_clear();
+  leave_out_lessons();
   let names = doc_names(export().documentation);
   List.iter(
     ~f=
@@ -44,17 +79,20 @@ let derivation_doc_slides_exported = () => {
 
 let derivation_doc_slides_round_trip = () => {
   HazelDB.kv_clear();
+  leave_out_lessons();
   let all = export();
   HazelDB.kv_clear();
   import(all);
   let m = Editors.Store.load_documentation(~settings);
+  let drv_names = Init.documentation_drv_slide_names();
   let kinds =
-    List.map(
-      ~f=
-        (sp: ScratchMode.Scratchpad.t) =>
-          ScratchMode.Persist.load_scratchpad(~settings, "doc", sp.name),
-      m.scratchpads,
-    );
+    m.scratchpads
+    |> List.filter(~f=(sp: ScratchMode.Scratchpad.t) =>
+         List.mem(drv_names, sp.name, ~equal=String.equal)
+       )
+    |> List.map(~f=(sp: ScratchMode.Scratchpad.t) =>
+         ScratchMode.Persist.load_scratchpad(~settings, "doc", sp.name)
+       );
   List.iter(
     ~f=
       drv =>
@@ -75,8 +113,119 @@ let derivation_doc_slides_round_trip = () => {
             kinds,
           ),
         ),
-    Init.documentation_drv_slide_names(),
+    drv_names,
   );
+};
+
+/* The program that Tutorial shows for a lesson, which is made of what
+   TutorialsMode loads from the store. */
+let lesson_code = (lesson: TutorialText.lesson): string => {
+  let programs =
+    List.Assoc.find_exn(
+      TutorialsMode.Store.load().exercise_data,
+      lesson.id,
+      ~equal=Haz3lcore.Id.equal,
+    );
+  let model =
+    TutorialMode.Model.unpersist(
+      ~settings,
+      ~instructor_mode=false,
+      programs,
+      Lazy.force(lesson.spec),
+    );
+  Haz3lcore.MarkerParse.to_text(model.editors.your_impl.state.zipper);
+};
+
+/* Tutorial mode is never entered before the export, so the store alone
+   carries the work, and untouched lessons come from their sources: [every]
+   other lesson, or one. */
+let tutorial_work_round_trips = (~every, ()) => {
+  HazelDB.kv_clear();
+  let work = "let saved_work = 1 in saved_work";
+  let lesson = List.nth_exn(TutorialSettings.lessons, 1);
+  let untouched = List.nth_exn(TutorialSettings.lessons, 2);
+  if (!every) {
+    leave_out_lessons(~but=[lesson.id, untouched.id], ());
+  };
+  TutorialMode.Model.unpersist(
+    ~settings,
+    ~instructor_mode=false,
+    [(Tutorial.YourImpl, Haz3lcore.PersistentZipper.of_text(work))],
+    Lazy.force(lesson.spec),
+  )
+  |> TutorialsMode.Store.save_exercise;
+  TutorialsMode.StoreTutorialKey.save(lesson.id);
+  let all = export();
+  check(
+    int,
+    "lessons exported with their programs",
+    every ? List.length(TutorialSettings.lessons) : 2,
+    List.count(exported_lessons(all).exercise_data, ~f=((_, programs)) =>
+      !List.is_empty(programs)
+    ),
+  );
+  HazelDB.kv_clear();
+  import(all);
+  check(
+    string,
+    "the current lesson",
+    Haz3lcore.Id.to_string(lesson.id),
+    Haz3lcore.Id.to_string(TutorialsMode.Store.load().cur_exercise),
+  );
+  check(string, "the saved work", work, lesson_code(lesson));
+  check(
+    string,
+    "an untouched lesson's own program",
+    Haz3lcore.MarkerParse.to_text(Lazy.force(untouched.spec).your_impl),
+    lesson_code(untouched),
+  );
+};
+
+/* Saved hidden tests stay in the store in either mode, but only an
+   instructor's export holds them. */
+let hidden_tests_are_exported_to_instructors_only = () => {
+  HazelDB.kv_clear();
+  let lesson = List.nth_exn(TutorialSettings.lessons, 1);
+  leave_out_lessons(~but=[lesson.id], ());
+  TutorialMode.Model.unpersist(
+    ~settings,
+    ~instructor_mode=true,
+    [
+      (
+        Tutorial.HiddenTests,
+        Haz3lcore.PersistentZipper.of_text("test 1 == 1 end"),
+      ),
+    ],
+    Lazy.force(lesson.spec),
+  )
+  |> TutorialsMode.Store.save_exercise;
+  let lessons_with_tests = (~instructor_mode) =>
+    TutorialsMode.Store.export(~settings, ~instructor_mode)
+    |> Sexplib.Sexp.of_string
+    |> TutorialsMode.Store.exercise_export_of_sexp
+    |> (data => data.exercise_data)
+    |> List.filter_map(~f=((id, programs)) =>
+         List.exists(programs, ~f=((pos, _)) =>
+           switch (pos) {
+           | Tutorial.HiddenTests => true
+           | YourImpl => false
+           }
+         )
+           ? Some(Haz3lcore.Id.to_string(id)) : None
+       );
+  check(
+    list(string),
+    "a student's export",
+    [],
+    lessons_with_tests(~instructor_mode=false),
+  );
+  check(
+    list(string),
+    "an instructor's export",
+    [Haz3lcore.Id.to_string(lesson.id)],
+    lessons_with_tests(~instructor_mode=true),
+  );
+  HazelDB.kv_clear();
 };
 
 module CM = ConfigurationMode;
@@ -92,15 +241,9 @@ let edited_slides = ((_, slides): CM.Model.persistent): list(string) =>
 /* A real edit to the Shortcuts slide, made current, normalized through
    persist the way the store holds it: Shortcuts Some(..), Colors None. */
 let edited_config = (): CM.Model.persistent => {
-  let text = ShortcutConfiguration.source.backup_text;
-  let edited =
-    Str.global_replace(Str.regexp_string("shortcuts"), "my_shortcuts", text);
-  check(
-    bool,
-    "the edit actually changed the source",
-    true,
-    !String.equal(edited, text),
-  );
+  /* A short program of the slide's kind of text: the whole built-in slide
+     takes seconds to parse, and what is exported is the stored text. */
+  let edited = "# my shortcuts #\nlet my_shortcuts =\n  ^^probe(1)\nin my_shortcuts";
   CM.Model.persist(
     CM.Model.unpersist(
       ~settings,
@@ -125,6 +268,7 @@ let edited_config = (): CM.Model.persistent => {
 
 let configuration_round_trips = () => {
   HazelDB.kv_clear();
+  leave_out_lessons();
   let edited = edited_config();
   check(
     list(string),
@@ -149,6 +293,7 @@ let configuration_round_trips = () => {
    export, so later default changes would never reach this user. */
 let untouched_configuration_stays_untouched = () => {
   HazelDB.kv_clear();
+  leave_out_lessons();
   let all = export();
   HazelDB.kv_clear();
   import(all);
@@ -175,6 +320,7 @@ let drop_configuration = (json: Yojson.Safe.t): Yojson.Safe.t =>
 /* exports made before the configuration field existed still import */
 let pre_configuration_export_imports = () => {
   HazelDB.kv_clear();
+  leave_out_lessons();
   let all =
     export()
     |> Export.yojson_of_all
@@ -186,19 +332,15 @@ let pre_configuration_export_imports = () => {
 /* ...and leave the Configuration already stored alone */
 let pre_configuration_import_keeps_configuration = () => {
   HazelDB.kv_clear();
+  leave_out_lessons();
   let old_export =
     export()
     |> Export.yojson_of_all
     |> drop_configuration
-    |> Yojson.Safe.to_string;
+    |> Export.all_of_yojson;
   let edited = edited_config();
   CM.StoreConfig.save(edited);
-  Export.import_all(
-    ~import_log=_ => (),
-    old_export,
-    ~exercise_specs=ExerciseSettings.exercises,
-    ~tutorial_specs=TutorialSettings.lessons,
-  );
+  import(old_export);
   check(
     string,
     "stored configuration is unchanged",
@@ -212,29 +354,36 @@ let pre_configuration_import_keeps_configuration = () => {
    not survive Share on this one. */
 let share_params_need_text = () => {
   HazelDB.kv_clear();
-  let slides =
-    List.map(
-      ~f=
-        (sp: ScratchMode.Scratchpad.t) =>
-          ScratchMode.Persist.load_scratchpad(~settings, "doc", sp.name),
-      Editors.Store.load_documentation(~settings).scratchpads,
+  /* One slide of each kind. */
+  let drv_names = Init.documentation_drv_slide_names();
+  let (drv_slides, code_slides) =
+    Editors.Store.load_documentation(~settings).scratchpads
+    |> List.partition_tf(~f=(sp: ScratchMode.Scratchpad.t) =>
+         List.mem(drv_names, sp.name, ~equal=String.equal)
+       );
+  let load = (slides: list(ScratchMode.Scratchpad.t)) =>
+    ScratchMode.Persist.load_scratchpad(
+      ~settings,
+      "doc",
+      List.hd_exn(slides).name,
     );
   let is_drv = (sp: ScratchMode.Scratchpad.t) =>
     switch (sp.kind) {
     | Drv(_) => true
     | Code(_) => false
     };
-  let drv =
-    List.find_exn(slides, ~f=is_drv) |> ScratchMode.Update.share_params;
+  let drv_slide = load(drv_slides);
+  check(bool, "a derivation slide", true, is_drv(drv_slide));
+  let drv = ScratchMode.Update.share_params(drv_slide);
   check(
     list(pair(string, option(string))),
     "derivation slide removes both",
     [("name", None), ("share", None)],
     drv,
   );
-  let code =
-    List.find_exn(slides, ~f=sp => !is_drv(sp))
-    |> ScratchMode.Update.share_params;
+  let code_slide = load(code_slides);
+  check(bool, "a code slide", false, is_drv(code_slide));
+  let code = ScratchMode.Update.share_params(code_slide);
   check(
     list(pair(string, bool)),
     "code slide sets both",
@@ -255,6 +404,21 @@ let tests = (
       "derivation doc slides survive export + import",
       `Quick,
       derivation_doc_slides_round_trip,
+    ),
+    test_case(
+      "tutorial work survives export + import before Tutorial is opened",
+      `Quick,
+      tutorial_work_round_trips(~every=false),
+    ),
+    test_case(
+      "tutorial work survives export + import, with every lesson",
+      `Slow,
+      tutorial_work_round_trips(~every=true),
+    ),
+    test_case(
+      "only an instructor's tutorial export holds hidden tests",
+      `Quick,
+      hidden_tests_are_exported_to_instructors_only,
     ),
     test_case(
       "configuration survives export + import",

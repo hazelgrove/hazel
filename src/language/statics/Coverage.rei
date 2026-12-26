@@ -55,7 +55,9 @@ module Ctr: {
     | Infinite
     | Finite(Map.t(arity));
   let arity_of: (t, all_ctrs) => arity;
-  let all_ctrs_of_typ: (~rec_count: int=?, Typ.t) => all_ctrs;
+  /* The constructors of a normalized type whose recursive structure is
+     exposed (Typ.unfold_recursive). */
+  let all_ctrs_of_typ: Typ.t => all_ctrs;
   let seen_all_ctrs: (Core.Set.t(M.t, 'a), all_ctrs) => bool;
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -115,14 +117,15 @@ module Submatrices: {
   let rev: t => t;
   let empty: t;
   let add_redundant_row_if: (bool, int, list(int)) => list(int);
-  let seen: (Matrix.t, Ctr.all_ctrs) => Seen.t;
+  let seen: (~may_miss: Core.Int.Set.t, Matrix.t, Ctr.all_ctrs) => Seen.t;
   let add_row:
     (int, list(Matrix.col), option(Matrix.t)) => option(Matrix.t);
   let add_col: (list('a), 'a) => list('a);
   let update_ctrs:
     (Ctr.t, int, list(Matrix.col), Ctr.Map.t(Matrix.t)) =>
     Ctr.Map.t(Matrix.t);
-  let of_matrix: (Matrix.t, Typ.t, Ctr.all_ctrs) => t;
+  let of_matrix:
+    (~may_miss: Core.Int.Set.t, Matrix.t, Typ.t, Ctr.all_ctrs) => t;
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type result = {

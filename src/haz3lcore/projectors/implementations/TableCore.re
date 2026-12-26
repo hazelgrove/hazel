@@ -16,6 +16,27 @@ let value_view = (utility: utility, view_seg, exp) => {
   Node.div(~attrs=[Attr.classes(["value"])], [view_seg(Sort.Exp, seg)]);
 };
 
+/* --- Heading Rendering --- */
+
+/* A heading is its label as code writes it, printed and drawn as a label in
+ * the editor is: the style sheets for code give it its font and color, and a
+ * name that needs backticks has them. */
+let heading_seg = (utility: utility, name: LabeledTuple.label): Segment.t =>
+  utility.label_to_seg(~inline=true, Label.temp(Label(name)));
+
+/* In code columns */
+let heading_width = (utility: utility, name: LabeledTuple.label): int =>
+  heading_seg(utility, name)
+  |> utility.seg_to_string
+  |> Unicode.Width.columns_of_string;
+
+let heading_view =
+    (utility: utility, view_seg, name: LabeledTuple.label): Node.t =>
+  Node.span(
+    ~attrs=[Attr.classes(["column-label"])],
+    [view_seg(Sort.Label, heading_seg(utility, name))],
+  );
+
 /* A column is numeric when every cell is printed as a number: a literal,
  * possibly negated, whatever value_view leaves out around it. Renderers
  * tag such columns (header included) with `numeric` so the stylesheet can
@@ -108,13 +129,13 @@ let rec uncounted = (abbreviated: Exp.t): option(int) => {
     );
   switch (abbreviated.term) {
   | Atom(_)
-  | Label(_) => Some(0)
-  | Invalid(s) when String.is_prefix(s, ~prefix=Abbreviate.flat_ellipses) =>
+  | LabelLit(_) => Some(0)
+  | Var(s) when String.is_prefix(s, ~prefix=Abbreviate.flat_ellipses) =>
     Some(0)
   | Parens(e) => uncounted(e)
-  | TupLabel(label, e) => all([label, e])
   | ListLit(es) => all(es)
-  | Tuple(es) => Option.map(all(es), ~f=(+)(2))
+  | Tuple(es) =>
+    Option.map(all(List.map(es, ~f=TupleEntry.value)), ~f=(+)(2))
   | _ => None
   };
 };
@@ -123,7 +144,8 @@ let rec uncounted = (abbreviated: Exp.t): option(int) => {
  * only those are that may be wider than the ones before them. */
 let column_widths = (utility: utility, rows: list(list(Exp.t))): list(int) => {
   let widest = (width: int, e: Exp.t): int => {
-    let (abbreviated, counted) = ProbeUtil.abbreviate(max_column_length, e);
+    let (abbreviated, counted) =
+      ProbeUtil.abbreviate(utility, max_column_length, e);
     switch (uncounted(abbreviated)) {
     | Some(more) when counted + more <= width => width
     | Some(_)
@@ -205,12 +227,13 @@ let table_preview =
 
 type table_data = (list(option(string)), list(list(Exp.t)));
 
-let rec extract_entry = (e: Exp.t): option((option(string), Exp.t)) =>
-  switch (e.term) {
-  | Parens(inner) => extract_entry(inner)
-  | TupLabel({ term: Label(l), _ }, v) => Some((Some(l), v))
-  | TupLabel({ term: EmptyHole, _ }, v) => Some((None, v))
-  | _ => None
+let extract_entry =
+    (entry: TupleEntry.t(Exp.t)): option((option(string), Exp.t)) =>
+  switch (entry) {
+  | Labeled(_, { term: Label(l), _ }, v) => Some((Some(l), v))
+  | Labeled(_, { term: EmptyHole, _ }, v) => Some((None, v))
+  | Labeled(_, { term: Invalid(_) | MultiHole(_) | ExplicitNonlabel, _ }, _)
+  | Unlabeled(_) => None
   };
 
 /* Peel Parens and push outer Asc wrappers into the tuple so labeled

@@ -319,6 +319,46 @@ let schemes_are_pairwise_distinct = () => {
   check(list(string), "no two schemes render identically", [], collisions);
 };
 
+/* Faint text can be read on every background it stands on, and is still
+   fainter there than muted text. Measured in OKLCh lightness points, the
+   perceptual axis the schemes are built on. */
+let faint_text_backgrounds = [
+  "cell-active",
+  "ui-bkg",
+  "surface-code",
+  "surface-raised",
+];
+
+let faint_text_is_legible_and_faint = () =>
+  List.iter(
+    ~f=
+      (((label, _, _), vars)) => {
+        let lightness = name =>
+          Stdlib.Scanf.sscanf(
+            List.Assoc.find_exn(vars, name, ~equal=String.equal),
+            "oklch(%f%%",
+            Fn.id,
+          );
+        let contrast = (text, bg) =>
+          Float.abs(lightness(text) -. lightness(bg));
+        check(
+          list(string),
+          label ++ ": backgrounds where faint text is lost, or not faint",
+          [],
+          List.filter(
+            ~f=
+              bg =>
+                Float.(
+                  contrast("text-faint", bg) < 8.
+                  || contrast("text-faint", bg) >= contrast("text-muted", bg)
+                ),
+            faint_text_backgrounds,
+          ),
+        );
+      },
+    Lazy.force(evaluated_schemes),
+  );
+
 /* The startup path rests on this: a slide that does not satisfy the contract
    must yield NO colors -- not a partial theme, and not an exception.
    `apply_theme_at_startup` reads `[]` as "change nothing", which keeps the
@@ -562,24 +602,30 @@ let render_theme_css = (): string => {
     )
     |> List.map(~f=((n, v)) => Printf.sprintf("  --%s: %s;\n", n, v))
     |> String.concat;
+  let stamp = Stdlib.Digest.to_hex(Stdlib.Digest.string(decls));
   {|/* GENERATED FILE -- DO NOT EDIT.
 
    Emitted from the Colors configuration slide (hazel-programs/config/colors.hz)
    by `make update-css-defaults`, which is checked by Test_ColorConfiguration.
    Any edit here is overwritten by the next run.
 
-   These are DEFAULTS. At startup the app evaluates the slide and writes every
-   one of these properties onto the document, so what a running editor shows
-   comes from the slide, not from this file. This is what the first frame uses,
-   before that happens, and what remains if the slide does not evaluate --
-   which is why it is the light scheme, byte-for-byte, rather than anything
-   hand-chosen.
+   These are the colors of the slide as committed, and the app embeds this file
+   to read them from it. At startup it writes every one of these properties
+   onto the document: with the values here, or, if the user has changed the
+   slide, with those their slide evaluates to. As a stylesheet this file is
+   what the first frame uses, before that happens, and what remains if a
+   changed slide does not evaluate -- which is why it is the light scheme,
+   byte-for-byte, rather than anything hand-chosen.
 
    What each name means is documented where it is decided: the role groups in
    colors.hz, and the fan-out table in src/web/util/ColorConfiguration.re.
-   See src/web/www/style/README.md for the whole dataflow. */
+   See src/web/www/style/README.md for the whole dataflow.
+
+   The first property is no color but a digest of the ones below. A cached
+   theme from beside another digest is out of date. */
 :root {
 |}
+  ++ Printf.sprintf("  --%s: %s;\n", CC.table_stamp_property, stamp)
   ++ decls
   ++ "}\n";
 };
@@ -592,6 +638,17 @@ let theme_css_is_current = () => {
     Out_channel.write_all(path, ~data=wanted);
     check(bool, "theme stylesheet rewritten (" ++ path ++ ")", true, true);
   } else {
+    /* The app does not evaluate the committed slide, but reads this table. */
+    check(
+      list(pair(string, string)),
+      "the app's table of the committed slide is what the slide evaluates to "
+      ++ "(run `make update-css-defaults`)",
+      List.sort(
+        ~compare=Tuple2.compare(~cmp1=String.compare, ~cmp2=String.compare),
+        scheme_vars(List.hd_exn(schemes)),
+      ),
+      Lazy.force(CC.committed_vars),
+    );
     let split = t => String.split(t, ~on='\n');
     let (e, a) = (split(wanted), split(In_channel.read_all(path)));
     check(
@@ -617,9 +674,10 @@ let tests = [
          path is lost they all take the quadratic one and the suite runs for
          minutes before anything says why.
 
-         Analyzing the slide is slow, so every case that analyzes it is
-         Slow; the quick set keeps the ones that only parse it or read the
-         table. */
+         Analyzing the slide is slow, so the cases that analyze it are Slow;
+         the quick set keeps the ones that only parse it or read the table.
+         The exception is the generated stylesheet: the app takes the
+         committed slide's colors from it, so it must not go stale. */
       test_case(
         "takes the fast parse path",
         `Quick,
@@ -643,7 +701,7 @@ let tests = [
       test_case("colors match golden", `Slow, colors_match_golden),
       test_case(
         "generated stylesheet is current",
-        `Slow,
+        `Quick,
         theme_css_is_current,
       ),
       test_case(
@@ -655,6 +713,11 @@ let tests = [
         "every scheme is complete and valid CSS",
         `Slow,
         every_scheme_is_complete_and_css,
+      ),
+      test_case(
+        "faint text is legible, and faint",
+        `Slow,
+        faint_text_is_legible_and_faint,
       ),
       test_case(
         "schemes are pairwise distinct",

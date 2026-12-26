@@ -21,9 +21,19 @@ module Print = {
   let settings =
     ExpToSegment.Settings.of_core(~inline=false, CoreSettings.off);
 
+  /* Types in error messages show outermost implicit `poly` quantifiers so
+     mismatches like `id(1)` read `poly a -> a -> a` rather than `a -> a`,
+     matching `CursorInspector.core_mark_err_view`. */
+  let typ_settings = {
+    ...settings,
+    show_implicit_quantifiers: true,
+  };
+
   /* User-written terms: an empty hole is shown as nothing. */
   let term = (term: Any.t): string =>
     term
+    |> ImplicitQuantification.strip_any
+    |> Any.with_types_cut
     |> Any.written_apart
     |> ExpToSegment.any_to_pretty(~settings)
     |> seg(~holes="");
@@ -35,7 +45,7 @@ module Print = {
   let typ_among =
       (show: Typ.t => (Typ.t, Id.Map.t(Typ.shown_var)), ty: Typ.t) => {
     let (segment, shown) =
-      TypToSegment.typ_to_segment_shown(~settings, ~show, ty);
+      TypToSegment.typ_to_segment_shown(~settings=typ_settings, ~show, ty);
     let tagged: ZipperBase.MapPiece.updater =
       fun
       | Tile(t) as piece =>
@@ -61,6 +71,27 @@ module Print = {
 
 let prn = sprintf;
 
+let string_of_label_parts =
+    (parts: list(LabeledTupleStaticsHelpers.message_part)): string =>
+  parts
+  |> List.map(
+       ~f=
+         fun
+         | LabeledTupleStaticsHelpers.Text(s) => s
+         | Label(l) => Token.quote_label_when_necessary(l),
+     )
+  |> String.concat(~sep="");
+
+/* The message, saying also that a label is at fault where the types it shows
+   do not tell */
+let with_hidden_label =
+    (ctx: Ctx.t, ~ana: option(Typ.t)=?, tys: list(Typ.t), message: string)
+    : string =>
+  switch (LabeledTupleStaticsHelpers.hidden_label_message(ctx, ~ana?, tys)) {
+  | Some(parts) => message ++ "; " ++ string_of_label_parts(parts)
+  | None => message
+  };
+
 /* Why `syn` does not fit `ana`: how their tuple shapes differ, if they do,
    or else the two types. */
 let expectation_message =
@@ -73,19 +104,19 @@ let expectation_message =
       ~syn,
     )
   ) {
-  | Some(message) => message
+  | Some(parts) => string_of_label_parts(parts)
   | None =>
     let shown = Typ.show_vars_in(~ctx, [ana, syn]);
     prn(
       "Expecting type %s but got inconsistent type %s",
       Print.typ_among(shown, ana),
       Print.typ_among(shown, syn),
-    );
+    )
+    |> with_hidden_label(ctx, ~ana, [syn]);
   };
 
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
-  let ana = Statics.ana_skip_explicit_nonlabel(ana);
   switch (m) {
   | BadLabel(_) => "Invalid label"
   | InvalidLabel(name, []) =>
@@ -105,10 +136,6 @@ let core_mark_string =
     )
   | DuplicateLabel(_, _) => "Duplicate label"
   | DuplicateVar(_, _) => "Duplicate variable"
-  | TupleLabelError({ malformed_labels: [], duplicate_labels: [], typ, _ }) =>
-    LabeledTupleStaticsHelpers.shape_mismatch_message(ctx, ~ana, ~syn=typ)
-    |> Option.value(~default="Invalid tuple label")
-  | TupleLabelError(_) => "Invalid tuple label"
   | UnexpectedLabelSort(_) => "Unexpected label sort"
   | BadToken(token) => prn("\"%s\" isn't a valid token", token)
   | IsMulti => "Broken expression"
@@ -121,15 +148,14 @@ let core_mark_string =
     expectation_message(~written_size?, ctx, ~ana, ~syn)
   | NoMeet(PolyEq, tys)
   | NoMeet(_, tys) when Typ.is_syn_switch(ana) =>
+    let tys = Typ.of_source(tys);
     prn(
       "Expecting %s to have consistent types but got types: %s",
       String.lowercase(Cls.elements_noun(cls)),
-      {
-        let tys = Typ.of_source(tys);
-        List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
-        |> String.concat(~sep=", ");
-      },
+      List.map(~f=Print.typ_among(Typ.show_vars_in(~ctx, tys)), tys)
+      |> String.concat(~sep=", "),
     )
+    |> with_hidden_label(ctx, tys);
   | NoMeet(wrap, _tys) =>
     let syn: Typ.t = SynTy.meet_of(wrap, Unknown(Internal) |> Typ.temp);
     switch (Typ.meet(ctx, ana, syn)) {
@@ -142,9 +168,7 @@ let core_mark_string =
       | _ => expectation_message(ctx, ~ana, ~syn)
       }
     };
-  /* Listed explicitly (no wildcard) so a new Mark.t constructor must be
-     given a message here. */
-  | ExplicitNonlabel
+  /* Sort-specific marks, printed by the callers */
   | BuiltinError(_)
   | Free(_)
   | IsBadPartialAp(_)
@@ -158,18 +182,22 @@ let core_mark_string =
   | BadLivelitModel(_)
   | BadTheorem(_)
   | IsLivelitName(_)
-  | IsDeferral(_)
   | TPatShadowsType(_)
   | TPatNotAVar(_)
+  | TPatParamNotAtAliasHead(_)
   | TypFreeTypeVariable(_)
+  | TypVariableCalled(_)
+  | TypKindMismatch(_)
+  | TypParamApplyNonArrowKind(_)
+  | TypParamApplyArityMismatch(_)
+  | TypFunApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
-  | TypDuplicateLabels(_)
   | TypWantTypeFoundAp
-  | TypWantLabel
   | TypWantProduct(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
+  | IsDeferral(_)
   | Redundant
   | ExpectedConstructor
   | ExpectedStringLiteral => "(static error)"
@@ -195,13 +223,15 @@ let drv_error: DrvInfo.error => string =
     );
 
 let exp_mark_to_string =
-    (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
+    (~cls: Cls.t, ~term: option(Exp.t)=?, ctx: Ctx.t, ana: Typ.t, m: Mark.t)
+    : string => {
   let common_from_core = () => core_mark_string(~cls, ctx, ana, m);
   switch (m) {
+  | Free("abs") when Typ.is_arrow(Typ.weak_head_normalize(ctx, ana)) => "Variable abs is not bound (for integer absolute value, use abs_int)"
   | Free(name) => "Variable " ++ name ++ " is not bound"
   | InexhaustiveMatch(_) => "Match is not exhaustive"
-  | IsDeferral(InAp) => "(internal)"
-  | IsDeferral(_) => "Unused deferral"
+  | IsDeferral(InAp | InApNth(_)) => "(internal)"
+  | IsDeferral(OutsideAp) => "Unused deferral"
   | IsBadPartialAp(NoDeferredArgs) => "Bad partial application"
   | IsBadPartialAp(ArityMismatch(_)) => "Bad partial application"
   | BuiltinError(ArgumentMustBeTuple) => "Argument must be a tuple"
@@ -239,39 +269,58 @@ let exp_mark_to_string =
   | BadLivelitModel(_) => "Bad internal livelit model"
   | BadTheorem(typ) =>
     prn("Theorem pattern is not of the form p : t, got %s", Print.typ(typ))
-  | LabelNotFound(_, _) => "Label not found"
+  | LabelNotFound(_) => "Label not found"
   | IsLivelitName({ name, _ }) =>
     switch (Ctx.lookup_livelit(ctx, name)) {
     | None => "Livelit unbound and not found"
     | Some(_) => "(internal)"
     }
+  | TypFunApplyArityMismatch({ expected, actual }) =>
+    prn(
+      "The polymorphic value takes %d type argument%s, got %d",
+      expected,
+      expected == 1 ? "" : "s",
+      actual,
+    )
   | TypFreeTypeVariable(_)
+  | TypVariableCalled(_)
+  | TypKindMismatch(_)
+  | TypParamApplyNonArrowKind(_)
+  | TypParamApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
-  | TypDuplicateLabels(_, _)
   | TypWantTypeFoundAp
-  | TypWantLabel
   | TypWantProduct(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
   | TPatShadowsType(_)
-  | TPatNotAVar(_) => "(internal)"
+  | TPatNotAVar(_)
+  | TPatParamNotAtAliasHead(_) => "(internal)"
   | Redundant
   | ExpectedConstructor
   | CtrPatMissingArg(_) => "(internal)"
   | FreeConstructor(_)
   | BadToken(_)
   | BadLabel(_)
-  | ExplicitNonlabel
   | UnexpectedLabelSort(_)
   | InvalidLabel(_, _)
-  | TupleLabelError(_)
   | IsMulti
   | DuplicateLabel(_, _)
   | DuplicateVar(_, _)
-  | ExpectationMismatch(_)
   | NoMeet(_)
   | CompareFun(_) => common_from_core()
+  | ExpectationMismatch({ ana, syn, _ }) =>
+    let example =
+      Option.bind(term, ~f=term =>
+        ImplicitQuantification.example_instantiation(ctx, term, ~ana, ~syn)
+      );
+    common_from_core()
+    ++ (
+      switch (example) {
+      | Some(example) => "; apply it to type arguments, e.g. " ++ example
+      | None => ""
+      }
+    );
   };
 };
 
@@ -294,7 +343,16 @@ let pat_marks_to_string =
 
 let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   switch (m) {
+  | TypFreeTypeVariable(name)
+      when ImplicitQuantification.is_left_out(ctx, name) =>
+    prn(
+      "Type variable %s is not bound; write typfun %s -> ... to bind it",
+      name,
+      name,
+    )
   | TypFreeTypeVariable(name) => prn("Type variable %s is not bound", name)
+  | TypVariableCalled({ name, called }) =>
+    prn("Type variable %s is called %s in this definition", name, called)
   | BadToken(token) => prn("\"%s\" isn't a valid type token", token)
   | TypWantConstructorFoundAp => "Expected a constructor, found application"
   | TypWantConstructorFoundType(ty) =>
@@ -302,26 +360,36 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | TypWantTypeFoundAp => "Constructor application must be in sum"
   | TypDuplicateConstructor(name) =>
     prn("Constructor %s already used in this sum", name)
-  | TypWantLabel => "Expected a label"
   | TypParseFailure => "Parse failure"
-  | InvalidLabel(name, labels) =>
-    prn(
-      "Label %s is not valid. Valid labels are: %s",
-      name,
-      String.concat(~sep=", ", labels),
-    )
-  | TypDuplicateLabels(labels, ty) =>
-    prn(
-      "Duplicate labels in type %s: %s",
-      Print.typ(ty),
-      String.concat(~sep=", ", labels),
-    )
-  | DuplicateLabel(name, _) => prn("Type %s is already defined", name)
   | TypWantProduct(ty) =>
     prn("Expected a tuple type, found type %s", Print.typ(ty))
+  | TypKindMismatch({ expected: Type, actual: Arrow(_) as actual }) =>
+    prn(
+      "Expected a type, but found a type function of kind %s; apply it to type arguments, e.g. %s",
+      TypKind.to_string(actual),
+      TypKind.example_application(~name="T", actual),
+    )
+  | TypKindMismatch({ expected, actual }) =>
+    prn(
+      "Expected kind %s, found kind %s",
+      TypKind.to_string(expected),
+      TypKind.to_string(actual),
+    )
+  | TypParamApplyNonArrowKind(_) => "Only type functions take type arguments"
+  | TypParamApplyArityMismatch({ expected, actual, _ }) =>
+    prn(
+      "The type function expects %d type argument%s, got %d",
+      expected,
+      expected == 1 ? "" : "s",
+      actual,
+    )
   | ExpectationMismatch({ ana, syn, written_size }) =>
     expectation_message(~written_size?, ctx, ~ana, ~syn)
-  /* Not marks statics puts on a type. */
+  | BadLabel(_) => "Invalid label"
+  /* Not marks statics puts on a type. The marks on a label in it are on the
+     label's own node. */
+  | InvalidLabel(_)
+  | DuplicateLabel(_)
   | BuiltinError(_)
   | Free(_)
   | IsBadPartialAp(_)
@@ -335,12 +403,11 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
   | BadLivelitModel(_)
   | BadTheorem(_)
   | IsLivelitName(_)
-  | BadLabel(_)
   | UnexpectedLabelSort(_)
-  | ExplicitNonlabel
   | TPatShadowsType(_)
   | TPatNotAVar(_)
-  | TupleLabelError(_)
+  | TPatParamNotAtAliasHead(_)
+  | TypFunApplyArityMismatch(_)
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
@@ -355,8 +422,15 @@ let typ_mark_string = (ctx: Ctx.t, m: Mark.t): string =>
 
 let tpat_mark_string: Mark.t => string =
   fun
-  | TPatNotAVar(_) => "Not a valid type name" //TODO: elaborate
+  | TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
+  | TPatNotAVar(NotCapitalized | Other) => "Not a valid type name" //TODO: elaborate
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
+  | DuplicateVar(name, _) => prn("Duplicate type variable %s", name)
+  | TPatParamNotAtAliasHead(name) =>
+    prn(
+      "%s(...) declares a parameterized type, which is only allowed as the name in a type alias",
+      name,
+    )
   | BuiltinError(_)
   | Free(_)
   | IsBadPartialAp(_)
@@ -375,17 +449,18 @@ let tpat_mark_string: Mark.t => string =
   | BadLabel(_)
   | InvalidLabel(_)
   | UnexpectedLabelSort(_)
-  | ExplicitNonlabel
   | TypFreeTypeVariable(_)
+  | TypVariableCalled(_)
+  | TypKindMismatch(_)
+  | TypParamApplyNonArrowKind(_)
+  | TypParamApplyArityMismatch(_)
+  | TypFunApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
-  | TypDuplicateLabels(_)
   | TypWantTypeFoundAp
-  | TypWantLabel
   | TypWantProduct(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
   | TypParseFailure
-  | TupleLabelError(_)
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
@@ -395,8 +470,7 @@ let tpat_mark_string: Mark.t => string =
   | ExpectedConstructor
   | ExpectedStringLiteral
   | IsMulti
-  | DuplicateLabel(_)
-  | DuplicateVar(_) => "(static error)";
+  | DuplicateLabel(_) => "(static error)";
 
 let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
   switch (info) {
@@ -405,9 +479,9 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
     | Some(err) => drv_error(err)
     | None => "(static error)"
     }
-  | InfoExp({ ctx, ana, cls, _ }) =>
+  | InfoExp({ ctx, ana, cls, user_term, _ }) =>
     switch (Mark.highest(marks)) {
-    | Some(m) => exp_mark_to_string(~cls, ctx, ana, m)
+    | Some(m) => exp_mark_to_string(~cls, ~term=user_term, ctx, ana, m)
     | None => "(static error)"
     }
   | InfoPat({ ctx, ana, cls, _ }) =>
@@ -430,7 +504,19 @@ let string_of_marks = (info: Info.t, marks: list(Mark.t)): string =>
       | None => ""
       }
     }
-  | _ => "(static error)"
+  /* A label has no expected type of its own; its marks read as they would
+     on the expression holding it. */
+  | InfoLabel({ ctx, cls, _ }) =>
+    switch (Mark.highest(marks)) {
+    | Some(IsMulti) => "Expected a single label"
+    | Some(m) =>
+      exp_mark_to_string(~cls, ctx, Unknown(Internal) |> Typ.temp, m)
+    | None => "(static error)"
+    }
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | Secondary(_) => "(static error)"
   };
 
 let format_error = (term, error) =>
@@ -446,6 +532,7 @@ let term_string_of: Info.t => string =
   | InfoMod({ user_term, _ }) => Print.term(Mod(user_term))
   | InfoSig({ user_term, _ }) => Print.term(Sig(user_term))
   | InfoMPat({ user_term, _ }) => Print.term(MPat(user_term))
+  | InfoLabel({ user_term, _ }) => Print.term(Label(user_term))
   | Secondary(_) => failwith("ChatLSP: term_string_of: Secondary");
 
 let all = (info_map: Statics.Map.t): list(string) => {

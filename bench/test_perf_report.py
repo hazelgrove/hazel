@@ -13,6 +13,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -55,8 +56,7 @@ def incr_program(name, scratch_ms, incr_ms, incr_steps=100, reused=50,
             "statics": 10, "prev_steps": scratch_steps,
             "scratch_steps": scratch_steps, "incr_steps": incr_steps,
             "reused_entries": 3, "reused_nodes": reused,
-            "scratch_ms": list(scratch_ms), "incr_ms": list(incr_ms),
-            "pass_ms": [x / 4 for x in incr_ms]}
+            "scratch_ms": list(scratch_ms), "incr_ms": list(incr_ms)}
 
 
 def incr_side(*rounds_of_programs):
@@ -91,6 +91,32 @@ def report(editor=None, work=None, incr=None, time=None, own=True):
 
 def opening(rep):
     return pr.render(rep).splitlines()[2]
+
+
+SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "perf_report.py")
+
+# Stand-ins for the three bundles; CRASH is replaced before writing them.
+WORK_STAND_IN = """
+    const fs = require('fs');
+    const args = process.argv.slice(2);
+    const out = args[args.indexOf('--out') + 1];
+    if (args[0] === '--editor-calls') {
+      if (CRASH) throw new Error('boom');
+      fs.writeFileSync(out, JSON.stringify({editor_calls: {m: 100}}));
+    } else {
+      fs.writeFileSync(out, JSON.stringify({editor_calls_supported: true,
+        programs: [{program: 'a.hz', status: 'ok', steps: 5}]}));
+    }"""
+WRITE_STAND_IN = """
+    const args = process.argv.slice(2);
+    if (CRASH) throw new Error('boom');
+    require('fs').writeFileSync(args[args.indexOf('--out') + 1], '%s');"""
+WITH_CRASH = {
+    "perf_work": WORK_STAND_IN,
+    "perf_incr": WRITE_STAND_IN % json.dumps(
+        {"programs": [incr_program("a.hz", [10.0], [5.0])]}),
+    "hazel_bench": WRITE_STAND_IN % json.dumps({"results": {"x": 1.0}})}
+STAND_INS = {t: js.replace("CRASH", "false") for t, js in WITH_CRASH.items()}
 
 
 class Verdict(unittest.TestCase):
@@ -155,9 +181,101 @@ class Verdict(unittest.TestCase):
     def test_nothing_compared(self):
         rep = report(**{key: compare(UNBUILT, UNBUILT)
                         for key, compare in self.COMPARE.items()})
-        self.assertEqual(pr.verdict(rep), "incomplete: editor work, evaluator work, "
-                                          "incremental re-evaluation, timings")
+        self.assertEqual(pr.verdict(rep), "unmeasured")
+        self.assertTrue(pr.render(rep).startswith("**⚠️ Nothing was measured.**"))
         self.assertNotIn("No significant change", pr.render(rep))
+
+
+class Failures(unittest.TestCase):
+    """The whole script, on stand-in bundles that run and compare: which
+    missing ones make it fail."""
+    ALL = list(pr.TARGETS)
+
+    def run_script(self, head, base, own, logs=()):
+        with tempfile.TemporaryDirectory() as tmp:
+            for side, built in (("head", head), ("base", base)):
+                os.mkdir(os.path.join(tmp, side))
+                for target in built:
+                    Path(tmp, side, f"{target}.bc.js").write_text(STAND_INS[target])
+            os.mkdir(os.path.join(tmp, "out"))
+            for name in logs:
+                Path(tmp, "out", f"build-{name}.log").write_text(
+                    "".join(f"{name} line {i}\n" for i in range(100)))
+            flags = [x for t in own for x in ("--base-own-harness", t)]
+            run = subprocess.run(
+                [sys.executable, SCRIPT, "--base-bundles", "base",
+                 "--head-bundles", "head", "--programs", ".", "--rounds", "1",
+                 "--out", "out"] + flags, cwd=tmp, capture_output=True, text=True)
+            return (run, Path(tmp, "out/significant").read_text().strip(),
+                    Path(tmp, "out/comment.md").read_text())
+
+    def test_everything_built(self):
+        run, verdict, comment = self.run_script(self.ALL, self.ALL, self.ALL)
+        self.assertEqual((run.returncode, verdict), (0, "false"), run.stderr)
+        self.assertIn("No significant change", comment)
+
+    def test_failures(self):
+        rest = ["perf_incr", "hazel_bench"]
+        for case, head, base, logs, which, why in (
+                ("head", rest, self.ALL, ["head-perf_work"],
+                 " for editor work, evaluator work",
+                 "`bench/perf_work.re` did not build on the head"),
+                ("base", self.ALL, rest, ["base-perf_work", "base-own-perf_work"],
+                 " for editor work, evaluator work",
+                 "`bench/perf_work.re` did not build on the base, neither"),
+                ("nothing", [], self.ALL, ["head-" + t for t in self.ALL], "",
+                 "`bench/hazel_bench.re` did not build on the head")):
+            with self.subTest(case):
+                run, verdict, comment = self.run_script(head, base, self.ALL, logs)
+                self.assertEqual((run.returncode, verdict), (1, "unmeasured"), run.stderr)
+                first = comment.splitlines()[0]
+                self.assertIn(f"Nothing was measured{which}.**", first)
+                self.assertIn(why, first)
+                self.assertNotIn("No significant change", comment)
+                self.assertIn(f"::error::Not measured: `bench/", run.stdout)
+                for name in logs:
+                    for text in (run.stdout, comment):
+                        self.assertIn(f"{name} line 99", text)
+                        self.assertNotIn(f"{name} line 0\n", text)
+
+    def test_failure_with_a_finding_in_the_rest_is_the_finding(self):
+        rep = report(work=pr.compare_work(work_side(a=1000), work_side(a=2000)))
+        rep["failures"] = [{"message": "x did not build", "targets": [], "logs": []}]
+        self.assertEqual(pr.verdict(rep), "true")
+        self.assertTrue(pr.render(rep).startswith("**⚠️ Nothing was measured"))
+
+    def test_base_from_before_the_harness(self):
+        for base, expected in ((self.ALL, "false"), ([], "unmeasured"),
+                               (["perf_incr"], "incomplete: editor work, "
+                                               "evaluator work, timings")):
+            with self.subTest(base=base):
+                run, verdict, comment = self.run_script(self.ALL, base, [])
+                self.assertEqual((run.returncode, verdict), (0, expected), run.stderr)
+                self.assertEqual("Nothing was measured." in comment.splitlines()[0],
+                                 expected == "unmeasured")
+
+    def test_nothing_compared_without_a_build_failure(self):
+        # everything built, and every run of the base crashes
+        with mock.patch.dict(STAND_INS, {t: "process.exit(3);" for t in self.ALL}):
+            run, verdict, comment = self.run_script(self.ALL, self.ALL, self.ALL)
+        self.assertEqual((run.returncode, verdict), (1, "unmeasured"), run.stderr)
+        self.assertIn("No comparison could be made", comment.splitlines()[0])
+
+    def test_nothing_compared_has_no_rest(self):
+        # every head harness crashes where the base's runs
+        with tempfile.TemporaryDirectory() as tmp:
+            for side in ("base", "head"):
+                os.mkdir(os.path.join(tmp, side))
+                for target in self.ALL:
+                    Path(tmp, side, f"{target}.bc.js").write_text(
+                        "process.exit(3);" if side == "head" else STAND_INS[target])
+            subprocess.run([sys.executable, SCRIPT, "--base-bundles", "base",
+                            "--head-bundles", "head", "--programs", ".",
+                            "--rounds", "1", "--out", "out"],
+                           cwd=tmp, capture_output=True)
+            first = Path(tmp, "out/comment.md").read_text().splitlines()[0]
+        self.assertIn("Significant change: the head's", first)
+        self.assertNotIn("in the rest", first)
 
 
 class EditorFailure(unittest.TestCase):
@@ -206,32 +324,11 @@ class EditorFailure(unittest.TestCase):
     def test_end_to_end(self):
         """The whole script, with stand-in harnesses, of which one crashes or
         is missing on one side."""
-        work = """
-            const fs = require('fs');
-            const args = process.argv.slice(2);
-            const out = args[args.indexOf('--out') + 1];
-            if (args[0] === '--editor-calls') {
-              if (CRASH) throw new Error('boom');
-              fs.writeFileSync(out, JSON.stringify({editor_calls: {m: 100}}));
-            } else {
-              fs.writeFileSync(out, JSON.stringify({editor_calls_supported: true,
-                programs: [{program: 'a.hz', status: 'ok', steps: 5}]}));
-            }"""
-        write = """
-            const args = process.argv.slice(2);
-            if (CRASH) throw new Error('boom');
-            require('fs').writeFileSync(args[args.indexOf('--out') + 1], '%s');"""
-        harnesses = {
-            "perf_work": work,
-            "perf_incr": write % json.dumps(
-                {"programs": [incr_program("a.hz", [10.0], [5.0])]}),
-            "hazel_bench": write % json.dumps({"results": {"x": 1.0}})}
-        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "perf_report.py")
         for broken, how, side, expected in (
                 (None, None, None, "false"),
                 ("perf_work", "crash", "base", "incomplete: editor work"),
                 ("perf_work", "crash", "head", "true"),
-                ("perf_work", "missing", "head", "incomplete: editor work, evaluator work"),
+                ("perf_work", "missing", "head", "unmeasured"),
                 ("perf_incr", "crash", "base", "incomplete: incremental re-evaluation"),
                 ("perf_incr", "crash", "head", "true"),
                 ("hazel_bench", "missing", "base", "incomplete: timings")):
@@ -239,15 +336,15 @@ class EditorFailure(unittest.TestCase):
                     tempfile.TemporaryDirectory() as tmp:
                 for s in ("base", "head"):
                     os.mkdir(os.path.join(tmp, s))
-                    for name, source in harnesses.items():
+                    for name in STAND_INS:
                         hit = (name, s) == (broken, side)
                         if not (hit and how == "missing"):
                             Path(tmp, s, f"{name}.bc.js").write_text(
-                                source.replace("CRASH", "true" if hit else "false"))
-                subprocess.run([sys.executable, script, "--base-bundles", "base",
+                                WITH_CRASH[name].replace("CRASH", "true" if hit else "false"))
+                subprocess.run([sys.executable, SCRIPT, "--base-bundles", "base",
                                 "--head-bundles", "head", "--programs", ".",
                                 "--rounds", "1", "--out", "out"],
-                               cwd=tmp, check=True, capture_output=True)
+                               cwd=tmp, capture_output=True)
                 self.assertEqual(Path(tmp, "out/significant").read_text(), expected + "\n")
                 work = json.loads(Path(tmp, "out/report.json").read_text())["work"]
                 if (broken, how) != ("perf_work", "missing"):
@@ -307,6 +404,99 @@ class CompareWork(unittest.TestCase):
         w = pr.compare_work(work_side(a="unparsed"), work_side(a=1000))
         self.assertFalse(w["significant"])
         self.assertTrue(w["programs"][0]["changed"])
+
+
+class BaseReadsAnotherProgram(unittest.TestCase):
+    """A base with more static errors than the head on the same program."""
+
+    def side(self, steps, errors):
+        side = work_side(a=steps)
+        side["programs"]["a"]["static_errors"] = errors
+        return side
+
+    def test_work_is_not_compared(self):
+        w = pr.compare_work(self.side(1640, 1), self.side(3251, 0))
+        self.assertFalse(w["significant"])
+        self.assertEqual(w["compared"], 0)
+        self.assertEqual(w["programs"][0]["base_status"], "static-errors")
+
+    def test_work_is_compared_otherwise(self):
+        for base, head in ((1, 1), (0, 1)):
+            w = pr.compare_work(self.side(1640, base), self.side(3251, head))
+            self.assertTrue(w["significant"], (base, head))
+
+    def test_incremental_is_not_compared(self):
+        old, new = (incr_program("a.hz", [10.0], [5.0], incr_steps=steps)
+                    for steps in (100, 900))
+        old["static_errors"], new["static_errors"] = 1, 0
+        i = pr.compare_incr(incr_side([old]), incr_side([new]))
+        self.assertFalse(i["significant"])
+        self.assertIsNone(i["programs"][0]["base"])
+        self.assertEqual(i["programs"][0]["base_status"], "static-errors")
+
+    def test_head_crash_or_mismatch_is_not_hidden(self):
+        base_work = self.side(1640, 1)
+        head_work = self.side("error: Failure", 0)
+        w = pr.compare_work(base_work, head_work)
+        self.assertTrue(w["significant"])
+        self.assertEqual(w["programs"][0]["base_status"], "ok")
+
+        old = dict(incr_program("a.hz", [10.0], [5.0]), static_errors=1)
+        for status in ("mismatch: final result", "error: Failure"):
+            with self.subTest(status=status):
+                bad = {"program": "a.hz", "status": status, "static_errors": 0}
+                i = pr.compare_incr(incr_side([old]), incr_side([bad]))
+                self.assertTrue(i["significant"])
+                self.assertEqual(i["skipped"], {})
+                self.assertEqual(i["programs"][0]["head_status"], status)
+        # Multi-round mismatch on head must not be hidden either.
+        ok_new = dict(incr_program("a.hz", [10.0], [5.0]), static_errors=0)
+        bad_r2 = {"program": "a.hz", "status": "mismatch: test results",
+                  "static_errors": 0}
+        i = pr.compare_incr(incr_side([old], [old]), incr_side([ok_new], [bad_r2]))
+        self.assertTrue(i["significant"])
+        self.assertEqual(i["skipped"], {})
+        # Ordinary skipped head statuses (e.g. indet) stay masked.
+        indet = {"program": "a.hz", "status": "indet", "static_errors": 0}
+        i = pr.compare_incr(incr_side([old]), incr_side([indet]))
+        self.assertFalse(i["significant"])
+        self.assertIn("base static-errors, head indet", i["skipped"])
+
+    def test_head_broken_matches_harness_and_round_statuses(self):
+        bench = Path(__file__).resolve().parent
+        for filename, header, broken, ordinary in (
+            ("perf_work.re", r"let \(status, steps\) =",
+             {"Failed"}, {"Steps", "OverLimit", "Unparsed"}),
+            ("perf_incr.re", r"let status = outcome =>",
+             {"Mismatch", "Failed"},
+             {"Measured", "NoLiteral", "ZeroSteps", "OverLimit", "Unparsed",
+              "Indeterminate", "FailedTest"}),
+        ):
+            text = (bench / filename).read_text()
+            match = re.search(header + r"\s*switch\s*\(outcome\)\s*\{([^}]+)\}", text)
+            self.assertIsNotNone(match, filename)
+            body = match.group(1)
+            arms = dict(re.findall(
+                r"\|\s*(\w+)(?:\([^)]*\))?\s*=>\s*\(?\s*\"([^\"]+)\"", body))
+            self.assertEqual(len(arms), len(re.findall(r"^\s*\|", body, re.M)),
+                             filename)
+            self.assertEqual(set(arms), broken | ordinary, filename)
+            for ctor, prefix in arms.items():
+                with self.subTest(file=filename, ctor=ctor):
+                    sample = prefix + "x" if ctor in broken else prefix
+                    self.assertEqual(pr.head_broken({"status": sample}),
+                                     ctor in broken)
+
+        good = incr_program("a.hz", [10.0], [5.0])
+        for p, kept in (
+            (dict(good, scratch_ms=[]), {}),
+            (dict(good, incr_steps="bad"), {}),
+            (dict(good, literal="2 -> 3"), good),
+            (dict(good, incr_steps=good["incr_steps"] + 1), good),
+        ):
+            status = pr.incr_round_status(p, kept)
+            with self.subTest(round_status=status):
+                self.assertTrue(pr.head_broken({"status": status}))
 
 
 class WorkSides(unittest.TestCase):
@@ -446,7 +636,6 @@ class CompareIncr(unittest.TestCase):
         self.assertEqual(agg["slower"], 1)
         self.assertAlmostEqual(agg["ratio"], 1.05)
         self.assertAlmostEqual(agg["total_ratio"], 45.5 / 30)
-        self.assertAlmostEqual(agg["pass_share"], 0.25)
 
     def test_samples_pooled_over_rounds(self):
         side = incr_side([incr_program("a.hz", [10.0], [5.0])],
@@ -556,7 +745,7 @@ class CompareIncr(unittest.TestCase):
         pr.render_incr(pr.compare_incr(base, head), lines, True,
                        {"key": "incr", "used": "head"})
         self.assertIn("| `a.hz` | `1 -> 2` | 5.00 / 10.0 | 0.50× "
-                      "| error: Failure | error: Failure | – | – | – |", lines)
+                      "| error: Failure | error: Failure | – | – |", lines)
 
     def test_skipped_on_both(self):
         side = incr_side([incr_program("a.hz", [10.0], [5.0]),

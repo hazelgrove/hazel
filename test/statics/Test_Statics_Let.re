@@ -3,26 +3,21 @@ open Test_Statics_Prelude;
 open FTemp;
 open Typ;
 
-/* Twelve let-bound functions, each holding the next
-   (EditorWork.nested_functions, which the scaling check in bench/scaling
-   counts at several depths). Every let used to analyze its definition up to
-   four times, so this took 4^n passes. NAME names the i-th function: helpers
-   that all shadow one another (`go`) or a builtin (`length`) are as fast. */
-let nested_lets_are_fast = (~name=Printf.sprintf("f%d"), what) =>
+let checks_in_seconds =
+    (~well_typed=true, ~speed=`Quick, name, program: unit => Exp.t) =>
   Alcotest.test_case(
-    Printf.sprintf("twelve nested %s check in a few seconds", what),
-    `Quick,
+    name,
+    speed,
     () => {
-      let code = EditorWork.nested_functions(~name, 12);
-      let exp = parse_exp(code);
+      let exp = program();
       let t0 = Stdlib.Sys.time();
-      let s = statics(exp);
+      let s = statics_only(exp);
       let dt = Stdlib.Sys.time() -. t0;
       Alcotest.check(
-        Alcotest.int,
+        Alcotest.bool,
         "no static errors",
-        0,
-        List.length(errors(s)),
+        well_typed,
+        List.is_empty(errors(s)),
       );
       Alcotest.check(
         Alcotest.option(testable_typ),
@@ -30,13 +25,512 @@ let nested_lets_are_fast = (~name=Printf.sprintf("f%d"), what) =>
         Some(int()),
         synthesized_type(s, exp),
       );
-      /* It took over 300 s when each let analyzed its definition up to
-         four times. */
       Alcotest.check(
         Alcotest.bool,
         Printf.sprintf("took %.1f s", dt),
         true,
         Float.(dt < 10.),
+      );
+    },
+  );
+
+/* Twelve let-bound functions, each holding the next
+   (EditorWork.nested_functions, which the scaling check in bench/scaling
+   counts at several depths). Every let used to analyze its definition up to
+   four times, so this took 4^n passes, over 300 s. NAME names the i-th
+   function: helpers that all shadow one another (`go`) or a builtin
+   (`length`) are as fast. */
+let nested_lets_are_fast = (~name=Printf.sprintf("f%d"), what) =>
+  checks_in_seconds(
+    Printf.sprintf("twelve nested %s check in a few seconds", what), () =>
+    AtOnce.exp(EditorWork.nested_functions(~name, 12))
+  );
+
+/* LEVEL(i, inner) is the i-th let of DEPTH, holding INNER, and the last holds
+   `x`. Each is read alone and then put into the one around it: read as one text,
+   those with a proof type or a derivation, which AtOnce has to type, took ten
+   times as long to read as to check. */
+let nested = (~depth, level): Exp.t => {
+  /* No type, wherever it stands, as a name in `Int (inner)` would be. But a
+     let takes in all that follows it, as the `, 1` of `(inner, 1)`, which would
+     be lost with it: only one with no more than its `1` is replaced. */
+  let inner = "let inner = 1 in 1";
+  let put = (outer, held) => {
+    let places = ref(0);
+    let exp =
+      Language.Exp.map_term(
+        ~f_exp=
+          (continue, e) =>
+            switch (Language.Exp.term_of(e)) {
+            | Let({ term: Var("inner"), _ }, _, { term: Atom(_), _ }) =>
+              places := places^ + 1;
+              held;
+            /* Any other expression may have it inside. */
+            | _ => continue(e)
+            },
+        AtOnce.exp(outer),
+      );
+    Alcotest.(check(int, "places for the inner let", 1, places^));
+    exp;
+  };
+  put(
+    "let x = 1 in " ++ inner,
+    List.init(depth - 1, ~f=i => level(i, inner))
+    |> List.fold_right(~init=AtOnce.exp(level(depth - 1, "x")), ~f=put),
+  );
+};
+
+/* The same for functions that call themselves, which took 3^n passes: over
+   a minute. The most expensive ones are left to the full run. */
+let nested_recursive_lets_are_fast =
+    (~well_typed=?, ~speed=?, ~depth=12, what, level) =>
+  checks_in_seconds(
+    ~well_typed?,
+    ~speed?,
+    Printf.sprintf("%d nested %s check in a few seconds", depth, what),
+    () =>
+    nested(~depth, level)
+  );
+
+/* Programs of let-bound functions that call themselves, each other and the
+   ones around them: annotated, unannotated and mutually recursive, some of
+   them ill typed. FNS and VARS are the names in scope. */
+let rec gen_recursive_lets = (~fns, ~vars, size): QCheck.Gen.t(string) => {
+  open QCheck.Gen;
+  let sp = Printf.sprintf;
+  let call = map2(sp("%s(%s - 1)"), oneof_list(fns), oneof_list(vars));
+  let leaf =
+    oneof_weighted([
+      (3, call),
+      (3, oneof_list(vars)),
+      (1, oneof_list(["1", "true", "?"])),
+    ]);
+  let smaller = (~fns=fns, ~vars=vars, ()) =>
+    gen_recursive_lets(~fns, ~vars, size - 1);
+  let one = {
+    let* f = oneof_list(["f", "g", "h"]);
+    let fns = [f, ...fns];
+    let* def = smaller(~fns, ~vars=["x", ...vars], ());
+    let* body = smaller(~fns, ());
+    oneof_list([
+      sp("let %s = fun x -> (%s) in %s", f, def, body),
+      sp("let %s = fun x : Int -> (%s) + %s(x - 1) in %s", f, def, f, body),
+      sp("let %s : Int -> Int = fun x -> (%s) in %s", f, def, body),
+      sp("let %s : Int -> Bool = fun x -> (%s) in %s", f, def, body),
+      sp("let %s : Int = fun x -> (%s) in %s", f, def, body),
+      sp("let %s(x: Int): Int = (%s) in %s", f, def, body),
+    ]);
+  };
+  let two = {
+    let fns = ["even", "odd", ...fns];
+    let* pat =
+      oneof_list([
+        "even, odd",
+        "even : Int -> Int, odd : Int -> Int",
+        "even, odd : Int -> Int",
+      ]);
+    let* def1 = smaller(~fns, ~vars=["x", ...vars], ());
+    let* def2 = smaller(~fns, ~vars=["y", ...vars], ());
+    let+ body = smaller(~fns, ());
+    sp("let (%s) = (fun x -> %s, fun y -> %s) in %s", pat, def1, def2, body);
+  };
+  size <= 0
+    ? leaf
+    : oneof_weighted([
+        (1, leaf),
+        (1, map2(sp("%s + (%s)"), leaf, smaller())),
+        (
+          1,
+          map3(
+            sp("if %s < 1 then %s else %s"),
+            oneof_list(vars),
+            leaf,
+            smaller(),
+          ),
+        ),
+        (4, one),
+        (1, two),
+      ]);
+};
+
+/* A let's early passes see its binders at other types than its final one (?
+   when unannotated), and may skip what is inside a definition, so an info
+   kept from one of them, or missing, shows here. */
+let uses_see_binder_types =
+  QuickAndSlow.law(
+    ~quick=30,
+    ~count=100,
+    "every use of a variable has the type its binder records",
+    QCheck.make(
+      ~print=Fn.id,
+      QCheck.Gen.(
+        int_range(1, 4)
+        >>= gen_recursive_lets(~fns=["string_of_int"], ~vars=["z"])
+        >|= Printf.sprintf("let z = 1 in %s")
+      ),
+    ),
+    code => {
+      let exp = AtOnce.exp(code);
+      let s = statics(exp);
+      let agrees = (use: Info.exp, x) =>
+        switch (Ctx.lookup_var(use.ctx, x)) {
+        | None => true
+        | Some({ id, typ, _ }) =>
+          Language.Typ.fast_equal(use.syn_ty, typ)
+          && (
+            switch (Statics.Map.lookup_pat(id, s)) {
+            | Some(binder) => Language.Typ.fast_equal(typ, binder.ty)
+            /* a builtin */
+            | None => true
+            }
+          )
+        };
+      let all_agree = ref(true);
+      let check_use = (continue, e: Exp.t) => {
+        switch (e.term) {
+        | Var(x) =>
+          all_agree :=
+            all_agree^
+            && Statics.Map.lookup_exp(Language.Exp.rep_id(e), s)
+            |> Option.exists(~f=use => agrees(use, x))
+        /* Only a variable is a use of one, whatever forms there are. */
+        | _ => ()
+        };
+        continue(e);
+      };
+      ignore(Language.Exp.map_term(~f_exp=check_use, exp));
+      all_agree^;
+    },
+  );
+
+/* --- The type-only pass --- */
+
+/* The expressions in EXP to which a pass for the type alone gives another type
+   than the full pass, each where it stands: with the ctx it has there, and
+   both with what is expected of it there and on its own. */
+let type_only_disagreements = (exp: Exp.t): list(string) => {
+  let s = statics(exp);
+  let found = ref([]);
+  let check = (e: Exp.t, ~ctx, ~ana) => {
+    let types = (~only_type) => {
+      let (info: Info.exp, _, _) =
+        Statics.uexp_to_info_map(
+          ~ctx,
+          ~ana,
+          ~only_type,
+          ~ancestors=[],
+          e,
+          Statics.Map.empty,
+        );
+      (info.elab_syn_ty, info.syn_ty);
+    };
+    let (elab, syn) = types(~only_type=false);
+    let (elab', syn') = types(~only_type=true);
+    if (!(
+          Language.Typ.fast_equal(elab, elab')
+          && Language.Typ.fast_equal(syn, syn')
+        )) {
+      let show = QCheck_Util.show_core_typ;
+      found :=
+        [
+          Printf.sprintf(
+            "%s: %s and %s, but %s and %s for the type alone",
+            QCheck_Util.show_core_exp(e),
+            show(elab),
+            show(syn),
+            show(elab'),
+            show(syn'),
+          ),
+          ...found^,
+        ];
+    };
+  };
+  let f_exp = (continue, e: Exp.t) => {
+    switch (Statics.Map.lookup_exp(Language.Exp.rep_id(e), s)) {
+    | Some({ ctx, ana, _ }) =>
+      check(e, ~ctx, ~ana);
+      check(e, ~ctx, ~ana=Unknown(SynSwitch) |> Language.Typ.temp);
+    /* in a type */
+    | None => ()
+    };
+    continue(e);
+  };
+  ignore(Language.Exp.map_term(~f_exp, exp));
+  found^;
+};
+
+let type_only_agrees = (what, code) =>
+  Alcotest.test_case(
+    "a pass for the type alone gives the full pass's type: " ++ what,
+    `Quick,
+    () =>
+    Alcotest.(check(list(string)))(
+      code,
+      [],
+      type_only_disagreements(parse_exp(code)),
+    )
+  );
+
+/* Programs of the forms a type-only pass leaves parts out of, and of those
+   beside them that it must not: lets whose variables are ascribed, in all, in
+   part or not at all, also with types that are partly unknown; labeled tuples
+   and fields; calls, some with a `_`; label builtins; modules with a
+   signature; cases, type functions, types named inside and functions that call
+   each other. Many are ill typed. */
+let gen_labeled = (size: int): QCheck.Gen.t(string) => {
+  open QCheck.Gen;
+  let sp = Printf.sprintf;
+  let name = oneof_list(["x", "y", "f", "g"]);
+  let ty =
+    oneof_list([
+      "Int",
+      "?",
+      "(a=Int)",
+      "(a=?)",
+      "(a=Int, b=Bool)",
+      "(a=Int, b=?)",
+      "(?, Int)",
+      "Int -> (a=Int)",
+      "Int -> ?",
+      "(a=Int) -> Int",
+      "(a=Int, b=Int) -> (a=Int)",
+      "[(a=Int)]",
+      "T",
+      "A",
+      "A -> (a=A)",
+      "poly A -> A -> (a=A)",
+    ]);
+  let leaf =
+    oneof_weighted([
+      (4, name),
+      (3, oneof_list(["1", "true", "?", "(a=1)", "(b=true, a=1)"])),
+    ]);
+  let rec go = size => size <= 0 ? leaf : compound(size)
+  and compound = size => {
+    let e = go(size - 1);
+    let small = go(size / 2);
+    let let_ = {
+      let* x = name;
+      let* y = name;
+      let* t = ty;
+      let* u = ty;
+      let* pat =
+        oneof_list([
+          x,
+          sp("%s : %s", x, t),
+          sp("(%s : %s)", x, t),
+          sp("(%s : %s, %s : %s)", x, t, y, u),
+          sp("(%s : %s, %s)", x, t, y),
+          sp("(a=%s : %s, b=%s : %s)", x, t, y, u),
+          sp("(%s, %s) : (%s, %s)", x, y, t, u),
+          sp("[%s : %s]", x, t),
+          sp("%s(%s : %s)", x, y, t),
+          sp("%s(%s : %s) : %s", x, y, t, u),
+          "_",
+        ]);
+      map2(sp("(let %s = %s in %s)", pat), e, e);
+    };
+    let call =
+      oneof([
+        map2(sp("%s(%s)"), small, e),
+        map2(sp("%s(a=%s)"), name, e),
+        map2(sp("%s(_, %s)"), name, e),
+        map2(sp("%s(b=_, a=%s)"), name, e),
+        map2(sp("%s(%s, _)"), small, e),
+      ]);
+    /* Mostly with labels to take, as without them all of these are ill typed. */
+    let labels =
+      oneof_weighted([(1, e), (3, map(sp("(a=%s, b=true)"), e))]);
+    let builtin =
+      oneof([
+        map(sp("project_labels(%s, `a`)"), labels),
+        map(sp("project_labels(%s, `b`, `a`)"), labels),
+        map(sp("select_labels(%s, `a`)"), labels),
+        map(sp("omit_labels(%s, `a`)"), labels),
+        map(sp("omit_all_labels(%s)"), labels),
+        map(sp("to_lvs(%s)"), labels),
+        map(sp("select_labels(%s, _)"), labels),
+      ]);
+    let module_ = {
+      let* x = name;
+      let* t = ty;
+      let* u = ty;
+      let* member =
+        oneof_list([x, sp("%s : %s", x, t), sp("%s(z : %s)", x, t)]);
+      let* m =
+        oneof_list([
+          "module M",
+          sp("module M : { let %s : %s }", x, u),
+          sp("let M : { let %s : %s }", x, u),
+        ]);
+      map2(sp("(%s = { let %s = %s } in %s)", m, member), e, e);
+    };
+    let mutual = {
+      let* t = ty;
+      let* u = ty;
+      let* pat =
+        oneof_list([
+          "(f, g)",
+          sp("(f : %s, g : %s)", t, u),
+          sp("(f : %s, g)", t),
+          sp("(f, g) : (%s, %s)", t, u),
+        ]);
+      let* body = oneof_list(["f(1)", "g(1).a", "(f, g)"]);
+      map2(
+        (f, g) =>
+          sp("(let %s = (fun x -> %s, fun y -> %s) in %s)", pat, f, g, body),
+        small,
+        small,
+      );
+    };
+    let other =
+      oneof([
+        map2(sp("(%s : %s)"), e, ty),
+        map(sp("(a=%s)"), e),
+        map2(sp("(a=%s, b=%s)"), small, e),
+        map(sp("%s.a"), e),
+        map3(sp("(fun %s : %s -> %s)"), name, ty, e),
+        map2(sp("(fun %s -> %s)"), name, e),
+        map3(sp("(if %s then %s else %s)"), small, small, e),
+        map2(sp("[%s, %s]"), small, e),
+        map(sp("M.%s"), name),
+        map3(sp("(case %s | (x : %s) => %s | y => y end)"), small, ty, e),
+        map2(sp("(case %s | (x, y) => %s | _ => x end)"), small, e),
+        map2(sp("(type T = %s in %s)"), ty, e),
+        map2(sp("(typfun A -> %s)@<%s>"), e, ty),
+        map(sp("(typfun A -> %s)"), e),
+        mutual,
+      ]);
+    oneof_weighted([
+      (1, leaf),
+      (4, let_),
+      (3, call),
+      (2, builtin),
+      (1, module_),
+      (3, other),
+    ]);
+  };
+  go(size) >|= sp("type T = (a=?) in %s");
+};
+
+/* The quick tests take more programs that are small: what the pass must not leave
+   out shows in those, and half of the time goes into the few large ones. */
+let type_only_law =
+  QuickAndSlow.law(
+    ~quick=25,
+    ~count=100,
+    "a pass for the type alone gives the full pass's type",
+    {
+      let largest = QuickAndSlow.is_quick_run ? 3 : 5;
+      QCheck.make(
+        ~print=Fn.id,
+        QCheck.Gen.(int_range(1, largest) >>= gen_labeled),
+      );
+    },
+    code =>
+    switch (type_only_disagreements(AtOnce.exp(code))) {
+    | [] => true
+    | [_, ..._] as found =>
+      QCheck.Test.fail_report(String.concat(~sep="\n", found))
+    }
+  );
+
+/* `f(true)`, where f takes an Int, is an error wherever it is written, and
+   whether or not another function is around f. USE holds it where the co_ctx
+   does not record it. */
+let recursive_use_is_checked = (what, use) =>
+  Alcotest.test_case(
+    "a recursive use is checked " ++ what,
+    `Quick,
+    () => {
+      let f = Printf.sprintf("let f = fun x : Int -> (%s) in f(1)", use);
+      let nested = Printf.sprintf("let k = fun y : Int -> (%s) in k(1)", f);
+      let error_count = code =>
+        List.length(errors(statics(parse_exp(code))));
+      Alcotest.check(Alcotest.int, "on its own", 1, error_count(f));
+      Alcotest.check(
+        Alcotest.int,
+        "in another function",
+        1,
+        error_count(nested),
+      );
+    },
+  );
+
+/* An ascribed definition's own type says whether its let is recursive: only
+   then is F in scope in it. The definition is `fun x -> f(x)`, ascribed TY,
+   and WRITE puts wrappers around that. */
+let ascription_decides = (~write=Fn.id, ty, ~recursive) => {
+  let def = write(Printf.sprintf("((fun x -> f(x)) : %s)", ty));
+  Alcotest.test_case(
+    Printf.sprintf(
+      "%s is %s",
+      def,
+      recursive ? "recursive" : "not recursive",
+    ),
+    `Quick,
+    () => {
+      let has_free_f = code =>
+        List.exists(errors(statics(parse_exp(code))), ~f=((_, marks)) =>
+          List.mem(marks, Language.Mark.Free("f"), ~equal=Poly.equal)
+        );
+      let code =
+        Printf.sprintf(
+          "type F = Int -> Int in type N = Int in let f = %s in 1",
+          def,
+        );
+      Alcotest.check(
+        Alcotest.bool,
+        "f is free",
+        !recursive,
+        has_free_f(code),
+      );
+      /* A let in a definition is also analyzed for its type alone. */
+      Alcotest.check(
+        Alcotest.bool,
+        "f is free, in another function",
+        !recursive,
+        has_free_f(
+          Printf.sprintf("let g = fun y -> (%s) + g(y) in 1", code),
+        ),
+      );
+    },
+  );
+};
+
+/* A derivation quotes the function around it, `$f`, which has a function's
+   type and not an ALFA expression's: an error, and one the co_ctx knows
+   nothing of. The early passes over an unannotated `$f` have it at `?`, where
+   it is none. */
+let quote_is_checked = (what, code) =>
+  Alcotest.test_case(
+    "a derivation's quote of the function around it is checked: " ++ what,
+    `Quick,
+    () =>
+    Alcotest.check(
+      Alcotest.int,
+      "errors",
+      1,
+      List.length(Statics.Map.error_ids(statics(parse_exp(code)))),
+    )
+  );
+
+/* A submodule can call itself too, by a name written as a constructor. */
+let submodule_use_is_checked = (what, use) =>
+  Alcotest.test_case(
+    "a submodule's recursive use is checked " ++ what,
+    `Quick,
+    () => {
+      let code =
+        Printf.sprintf(
+          "let m = {module F = fun x : Int -> (%s); let v = F(1)} in m.v",
+          use,
+        );
+      Alcotest.check(
+        Alcotest.int,
+        "errors",
+        1,
+        List.length(errors(statics(parse_exp(code)))),
       );
     },
   );
@@ -151,6 +645,7 @@ let binder_repaired_everywhere_inside = (name, code, kinds) =>
         | InfoMod(_) => [(info, "mod")]
         | InfoSig(_) => [(info, "sig")]
         | InfoMPat(_) => [(info, "mpat")]
+        | InfoLabel(_) => [(info, "label")]
         | Secondary(_) => [(info, "secondary")]
         | InfoDrv(_) => []
         };
@@ -248,6 +743,442 @@ let tests = (
       ~name=_ => "length",
       "helpers all named length, a builtin",
     ),
+    nested_recursive_lets_are_fast("recursive functions", (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x : Int -> if x < 1 then 1 else (%s) + f%d(x - 1) in f%d(1)",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      "annotated recursive functions", (i, inner) =>
+      Printf.sprintf(
+        "let f%d : Int -> Int = fun x -> (%s) + f%d(x - 1) in f%d(1)",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      "recursive functions that return a labeled tuple", (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x : Int -> (a=if x < 1 then 1 else (%s) + f%d(x - 1).a) in f%d(1).a",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      "recursive functions with a labeled parameter", (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun (a=x : Int) -> if x < 1 then 1 else (%s) + f%d(a=x - 1) in f%d(1)",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      ~speed=`Slow,
+      "recursive functions in a label builtin's tuple",
+      (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x : Int -> let (y, _) = project_labels((a=(%s), b=2), `a`, `b`) in y + f%d(x - 1) in f%d(1) + 1",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      ~well_typed=false,
+      ~speed=`Slow,
+      "recursive functions in the type of a list pattern's element",
+      (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x : Int -> let [p : proof_of (%s) == 1 end] = [?] in f%d(x - 1) in f%d(1) + 1",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    /* Where a type with one labeled field is expected, the type of what is
+       there is asked for first. */
+  ]
+  @ List.map(
+      ~f=
+        ((what, level)) =>
+          nested_recursive_lets_are_fast(~depth=20, what, level),
+      [
+        (
+          "functions annotated to return a labeled tuple",
+          (i, inner) =>
+            Printf.sprintf(
+              "let f%d : Int -> (a=Int) = fun x -> (%s) in f%d(1).a",
+              i,
+              inner,
+              i,
+            ),
+        ),
+        (
+          "functions with a labeled tuple as return type",
+          (i, inner) =>
+            Printf.sprintf(
+              "let f%d(x : Int) : (a=Int) = (%s) in f%d(1).a",
+              i,
+              inner,
+              i,
+            ),
+        ),
+        (
+          "lets annotated with a labeled tuple that is unknown in part",
+          (i, inner) =>
+            Printf.sprintf(
+              "let y%d : (a=(Int, ?)) = ((%s), 1) in let (y, _) = y%d.a in y",
+              i,
+              inner,
+              i,
+            ),
+        ),
+        (
+          "lets annotated with a labeled tuple",
+          (i, inner) =>
+            Printf.sprintf("let y%d : (a=Int) = (%s) in y%d.a", i, inner, i),
+        ),
+        (
+          "arguments for a labeled parameter",
+          (_, inner) => Printf.sprintf("(? : (a=Int) -> Int)(%s)", inner),
+        ),
+        (
+          "ascriptions to a labeled tuple",
+          (_, inner) => Printf.sprintf("((%s) : (a=Int)).a", inner),
+        ),
+      ],
+    )
+  @ [
+    nested_recursive_lets_are_fast(
+      "pairs of mutually recursive functions", (i, inner) =>
+      Printf.sprintf(
+        "let (f%d, g%d) = (fun x -> g%d(x) + (%s), fun x -> f%d(x) + 1) in f%d(1) + 1",
+        i,
+        i,
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      "recursive functions that call the outermost", (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x -> (%s) + f%d(x) + f0(x) in f%d(1) + 1",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      ~well_typed=false, "ill-typed recursive functions", (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x : Int -> (%s) + f%d(true) in f%d(1)",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      /* 2^n passes, not 3^n */
+      ~depth=16,
+      "recursive functions whose name is also a helper's parameter",
+      (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x : Int -> let g(f%d) = 1 in (%s) + f%d(x - 1) in f%d(1)",
+        i,
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    /* Each in a type of the one around it. */
+  ]
+  @ List.map(
+      [
+        (
+          "an ascription's proof type",
+          "(? : proof_of (",
+          ") == 1 end)",
+          true,
+          `Quick,
+        ),
+        (
+          "a type argument",
+          "(typfun a -> 1)@<proof_of (",
+          ") == 1 end>",
+          true,
+          `Slow,
+        ),
+        ("a hole in a type", "(? : Int (", "))", false, `Quick),
+      ],
+      ~f=((what, before, after, well_typed, speed)) =>
+      nested_recursive_lets_are_fast(
+        ~well_typed, ~speed, "recursive functions in " ++ what, (i, inner) =>
+        Printf.sprintf(
+          "let f%d = fun x : Int -> let _ = %s%s%s in f%d(x - 1) in f%d(1) + 1",
+          i,
+          before,
+          inner,
+          after,
+          i,
+          i,
+        )
+      )
+    )
+  @ [
+    nested_recursive_lets_are_fast(
+      "recursive functions in an annotation's proof type", (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x : Int -> let p : proof_of (%s) == 1 end = ? in f%d(x - 1) in f%d(1) + 1",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      /* 2^n passes, not 3^n */
+      ~depth=16,
+      ~speed=`Slow,
+      "recursive functions in a proof type under unary negation",
+      (i, inner) =>
+      Printf.sprintf(
+        "let f%d = fun x : Int -> let _ = -(let p : proof_of (%s) == 1 end = ? in 1) in f%d(x - 1) in f%d(1) + 1",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      ~well_typed=false,
+      /* 2^n passes, not 3^n */
+      ~depth=20,
+      "functions annotated with a type that is not a function's",
+      (i, inner) =>
+      Printf.sprintf(
+        "let f%d : Int = fun x -> (%s) + f%d(x) in f%d + 1",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      ~well_typed=false,
+      ~depth=20,
+      "functions ascribed a type that is not a function's",
+      (i, inner) =>
+      Printf.sprintf(
+        "let f%d = ((fun x -> (%s) + f%d(x)) : Int) in f%d + 1",
+        i,
+        inner,
+        i,
+        i,
+      )
+    ),
+    ascription_decides("Int", ~recursive=false),
+    ascription_decides("N", ~recursive=false),
+    ascription_decides("(F, F)", ~recursive=false),
+    ascription_decides("[?]", ~recursive=false),
+    ascription_decides("Int -> Int", ~recursive=true),
+    ascription_decides("Bool -> Int", ~recursive=true),
+    ascription_decides("F", ~recursive=true),
+    ascription_decides("?", ~recursive=true),
+    ascription_decides("? -> ?", ~recursive=true),
+    ascription_decides("Unbound", ~recursive=true),
+    ascription_decides(
+      ~write=Printf.sprintf("(^^fold(%s))"),
+      "Int",
+      ~recursive=false,
+    ),
+    ascription_decides(
+      ~write=Printf.sprintf("(^^fold(%s))"),
+      "F",
+      ~recursive=true,
+    ),
+    ascription_decides(
+      ~write=Printf.sprintf("(%s : Int)"),
+      "F",
+      ~recursive=false,
+    ),
+    ascription_decides(
+      ~write=Printf.sprintf("(%s : F)"),
+      "Int",
+      ~recursive=true,
+    ),
+    nested_recursive_lets_are_fast(
+      ~well_typed=false,
+      ~depth=20,
+      "functions with a derivation, annotated with a type that is not a function's",
+      (_, inner) =>
+      Printf.sprintf(
+        "let f : Int = fun x -> let d = of_alfa_exp 1 end in (%s) in 1",
+        inner,
+      )
+    ),
+    nested_recursive_lets_are_fast(
+      ~depth=20, ~speed=`Slow, "functions with a derivation", (_, inner) =>
+      Printf.sprintf(
+        "let f = fun x : Int -> let d = of_alfa_exp 1 end in (%s) in f(1)",
+        inner,
+      )
+    ),
+  ]
+  @ List.map(
+      ~f=((what, code)) => type_only_agrees(what, code),
+      [
+        /* The definition says the type. */
+        ("a let that is not ascribed", "let y = (a=1) in y"),
+        ("a let ascribed in part", "let (x : Int, y) = (1, (a=1)) in y"),
+        (
+          "a let ascribed in part, by a list",
+          "let (x : Int) :: y = [1, 2] in y",
+        ),
+        (
+          "a constructor's argument that is not ascribed",
+          "type S(b) = + C + D(b) in let d : S(Int) = D(1) in let D(x) = d in x",
+        ),
+        /* It does not. */
+        (
+          "a let with one name twice",
+          "let d : (b=?, ?) = ? in let (x : ?, b=x : Bool) = d in x",
+        ),
+        ("an annotated let", "let y : (a=Int) = 1 in y"),
+        ("an annotation of ?", "let y : ? = (a=1) in y"),
+        (
+          "a constructor's argument, ascribed",
+          "type S = + C + D((a=?)) in let D(x : ?) = D(1) in x",
+        ),
+        ("a constructor", "type S = + C + D(Int) in let C = C in (a=1)"),
+        ("a literal", "let (1, y : (a=?)) = (1, 1) in y"),
+        ("a hole as a pattern", "let (?, y : (a=?)) = (1, 1) in y"),
+        ("a partly unknown annotation", "let y : (a=?) = 1 in y"),
+        (
+          "a partly unknown annotation in an alias",
+          "type T = (a=?) in let y : T = 1 in y.a",
+        ),
+        (
+          "a partly unknown function type",
+          "let f : Int -> ? = fun x -> (a=x) in f(1)",
+        ),
+        ("ascribed parts", "let (x : ?, y : (a=?)) = (true, 1) in (y, x)"),
+        /* A module exports the types of its binders. */
+        ("a member with a partly unknown type", "{ let y : (a=?) = 1 }"),
+        (
+          "a member with a signature",
+          "let M : { let y : (a=?) } = { let y = 1 } in M.y",
+        ),
+        (
+          "a function member with a partly unknown signature",
+          "({ let f(x : Int) = (a=x) } : { let f : Int -> ? })",
+        ),
+        (
+          "a module with a signature",
+          "module M : { let y : (a=?) } = { let y = 1 } in M.y",
+        ),
+        ("a call", "let f : (a=Int) -> (b=Int) = ? in f(1)"),
+        ("a call of ?", "let f = ? in f(1)"),
+        (
+          "a call that takes one of two",
+          "let f : (a=Int, b=Bool) -> Int = ? in f(_, true)",
+        ),
+        (
+          "a call that takes one by its label",
+          "let f : (a=Int, b=Bool) -> Int = ? in f(b=_, a=1)",
+        ),
+        ("an ascription", "((a=1) : (a=?))"),
+        ("project_labels", "project_labels((a=1, b=true), `b`, `a`)"),
+        ("select_labels", "select_labels((a=1, b=true), `a`)"),
+        ("omit_labels", "omit_labels((a=1, b=true), `a`)"),
+        ("omit_all_labels", "omit_all_labels((a=1, b=true))"),
+        ("to_lvs", "to_lvs((a=1, b=2))"),
+        ("group_by_label", {|group_by_label([(a="x", b=1)], `a`)|}),
+        ("a partial project_labels", "project_labels((a=1, b=true), _)"),
+        /* Forms that leave nothing out, each around one that does. */
+        ("a case", "case ((a=1) : (a=?)) | z => z end"),
+        ("a sequence", "((1 : ?); ((a=1) : (a=?)))"),
+        ("a cons", "((a=1) : (a=?)) :: []"),
+        ("a concatenation", "[((a=1) : (a=?))] @ []"),
+        ("an extension", "((a=1) : (a=?)) ... (b=2)"),
+        ("a negation", "-(1 : ?)"),
+        ("a test", "test (true : ?) end"),
+        ("a use", "use Float in ((a=1) : (a=?))"),
+        (
+          "a type function, applied",
+          "(typfun A -> fun (x : A) -> ((a=x) : (a=?)))@<Int>(1)",
+        ),
+        ("a fixpoint", "(fix f : Int -> (a=?) -> fun x -> (a=x))(1)"),
+      ],
+    )
+  @ type_only_law
+  @ [
+    /* The argument that is given is looked at twice, once for its type alone. */
+    Test_TypWalk.at_once(
+      ~count=IdTagged.built, ~n=5, "nested calls with a `_`", n =>
+      List.init(n, ~f=Fn.id)
+      |> List.fold(~init="1", ~f=(inner, _) =>
+           Printf.sprintf("f(%s, _)(1)", inner)
+         )
+      |> Printf.sprintf("let f : ((a=Int), Int) -> Int = ? in %s")
+      |> AtOnce.exp
+      |> statics_only
+      |> ignore
+    ),
+  ]
+  @ [
+    quote_is_checked(
+      "unannotated",
+      "let $f = fun x : Int -> (let d = of_alfa_exp $f end in 1) in $f(1)",
+    ),
+    quote_is_checked(
+      "annotated and recursive",
+      "let $f : Int -> Int = fun x -> (let d = of_alfa_exp $f end in $f(x)) in $f(1)",
+    ),
+    recursive_use_is_checked(
+      "in a proof type",
+      "let p : proof_of f(true) == 1 end = ? in 1",
+    ),
+    recursive_use_is_checked(
+      "in a proof object",
+      "let p = proof_object f(true) == 1 end in 1",
+    ),
+    /* The parameters of function sugar are not in scope in its body. */
+  ]
+  @ List.map(["g(f)", "g(a)(f)", "g(a, f)", "g(f : Int) : Int"], ~f=binder =>
+      recursive_use_is_checked(
+        "after a function whose parameter has its name: " ++ binder,
+        Printf.sprintf(
+          "let %s = 1 in let p = proof_object f(true) == 1 end in 1",
+          binder,
+        ),
+      )
+    )
+  @ [
+    submodule_use_is_checked(
+      "in a proof type",
+      "let p : proof_of F(true) == 1 end = ? in 1",
+    ),
+    submodule_use_is_checked(
+      "in a proof object",
+      "let p = proof_object F(true) == 1 end in 1",
+    ),
     binder_inside(
       "inside its definition, a function has its synthesized type",
       "let foo = fun (x : Int) -> x + ? in foo(1)",
@@ -283,6 +1214,17 @@ let tests = (
       "a non-recursive let shadowing a builtin sees the builtin inside",
       "let length : Int = fun x -> ? in 1",
     ),
+    binder_inside(
+      "inside a nested recursive function, the outer one has its synthesized type",
+      "let foo = fun (x : Int) -> let go = fun (y : Int) -> go(y) + foo(?) in go(x) + 1 in foo(1)",
+      Some("Int -> Int"),
+    ),
+    binder_inside(
+      ~var="go",
+      "inside a nested recursive function, it has its synthesized type",
+      "let foo = fun (x : Int) -> let go = fun (y : Int) -> go(y) + foo(?) in go(x) + 1 in foo(1)",
+      Some("Int -> Int"),
+    ),
     binder_repaired_everywhere_inside(
       "inside its definition, every kind of info sees the function's type",
       {|let foo = fun (x : Int) ->
@@ -292,7 +1234,8 @@ let tests = (
           let a = (a = x) in
           case (a = x) | 0 => id@<Int>(M.z) | _ => s.z + a end
         in foo(1)|},
-      ["exp", "pat", "pre_labeled_info", "sig", "tpat", "typ"],
+      ["exp", "label", "pat", "pre_labeled_info", "sig", "tpat", "typ"],
     ),
-  ],
+  ]
+  @ uses_see_binder_types,
 );

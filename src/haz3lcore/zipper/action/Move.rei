@@ -19,6 +19,7 @@ let canonicalize_inner_unselect:
   (~locator: option(inner_locator), ~target_caret: CaretBase.t, Zipper.t) =>
   Zipper.t;
 let jump_to_id_indicated: (Zipper.t, Util.Id.t) => option(Zipper.t);
+let jump_to_tile: (Zipper.t, Util.Id.t) => option(Zipper.t);
 let to_next_grout: (Util.Direction.t, Zipper.t) => option(Zipper.t);
 let skip_refractor_dead_rows:
   (
@@ -43,7 +44,7 @@ let to_start: Zipper.t => Zipper.t;
 let to_end: Zipper.t => Zipper.t;
 let to_linebreak_raw: (Util.Direction.t, Zipper.t) => option(Zipper.t);
 let to_linebreak: (Util.Direction.t, Zipper.t) => option(Zipper.t);
-let pre_unselect: (Action.move, ZipperBase.t) => ZipperBase.t;
+let unselect_at_focus: Zipper.t => Zipper.t;
 let skip_indent: (~fuel: int=?, Util.Direction.t, Zipper.t) => Zipper.t;
 let go:
   (

@@ -29,8 +29,9 @@ let equal_builtin = (a: Mark.error_builtin, b: Mark.error_builtin) =>
   | (ToLvsMissingLabelsOnTuple(t1), ToLvsMissingLabelsOnTuple(t2)) =>
     Typ.fast_equal(t1, t2)
   | (ProjectLabelsMissingLabels(l1), ProjectLabelsMissingLabels(l2)) =>
-    l1 == l2
-  | (MissingLabels(l1), MissingLabels(l2)) => l1 == l2
+    List.equal(String.equal, l1, l2)
+  | (MissingLabels(l1), MissingLabels(l2)) =>
+    List.equal(String.equal, l1, l2)
   | (PivotLabelIsNotString(t1), PivotLabelIsNotString(t2)) =>
     Typ.fast_equal(t1, t2)
   | (ArgumentMustBeTuple, ArgumentMustBeTuple) => true
@@ -52,30 +53,11 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (BadToken(s1), BadToken(s2)) => String.equal(s1, s2)
   | (BadLabel(a1), BadLabel(a2)) => Any.fast_equal(a1, a2)
   | (InvalidLabel(l1, ls1), InvalidLabel(l2, ls2)) =>
-    String.equal(l1, l2) && ls1 == ls2
+    String.equal(l1, l2) && List.equal(String.equal, ls1, ls2)
   | (UnexpectedLabelSort(l1), UnexpectedLabelSort(l2)) =>
     String.equal(l1, l2)
-  | (
-      TupleLabelError({
-        malformed_labels: m1,
-        duplicate_labels: d1,
-        invalid_labels: i1,
-        typ: t1,
-      }),
-      TupleLabelError({
-        malformed_labels: m2,
-        duplicate_labels: d2,
-        invalid_labels: i2,
-        typ: t2,
-      }),
-    ) =>
-    List.equal(Any.fast_equal, m1, m2)
-    && d1 == d2
-    && i1 == i2
-    && Typ.fast_equal(t1, t2)
   | (IsMulti, IsMulti) => true
   | (FreeConstructor(c1), FreeConstructor(c2)) => Constructor.equal(c1, c2)
-  | (ExplicitNonlabel, ExplicitNonlabel) => true
   | (
       ExpectationMismatch({ ana: a1, syn: s1, written_size: w1 }),
       ExpectationMismatch({ ana: a2, syn: s2, written_size: w2 }),
@@ -104,8 +86,10 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (BadTrivAp(t1), BadTrivAp(t2)) => Typ.fast_equal(t1, t2)
   | (DotOperatorRequiresTuple, DotOperatorRequiresTuple) => true
   | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
-  | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
-    String.equal(l1, l2) && ls1 == ls2
+  | (LabelNotFound(h1, l1, ls1), LabelNotFound(h2, l2, ls2)) =>
+    Mark.equal_label_holder(h1, h2)
+    && String.equal(l1, l2)
+    && List.equal(String.equal, ls1, ls2)
   | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
   | (BadLivelitModel(t1), BadLivelitModel(t2)) => Typ.fast_equal(t1, t2)
   | (BadTheorem(t1), BadTheorem(t2)) => Typ.fast_equal(t1, t2)
@@ -114,12 +98,21 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (ExpectedConstructor, ExpectedConstructor) => true
   | (ExpectedStringLiteral, ExpectedStringLiteral) => true
   | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
+  | (
+      TypVariableCalled({ name: n1, called: c1 }),
+      TypVariableCalled({ name: n2, called: c2 }),
+    ) =>
+    String.equal(n1, n2) && String.equal(c1, c2)
+  | (
+      TypKindMismatch({ expected: e1, actual: a1 }),
+      TypKindMismatch({ expected: e2, actual: a2 }),
+    ) =>
+    TypKind.equal(e1, e2) && TypKind.equal(a1, a2)
+  | (TypParamApplyNonArrowKind(a), TypParamApplyNonArrowKind(b)) =>
+    TypKind.equal(a, b)
   | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
     Constructor.equal(c1, c2)
-  | (TypDuplicateLabels(ls1, t1), TypDuplicateLabels(ls2, t2)) =>
-    ls1 == ls2 && Typ.fast_equal(t1, t2)
   | (TypWantTypeFoundAp, TypWantTypeFoundAp) => true
-  | (TypWantLabel, TypWantLabel) => true
   | (TypWantProduct(t1), TypWantProduct(t2)) => Typ.fast_equal(t1, t2)
   | (TypWantConstructorFoundType(t1), TypWantConstructorFoundType(t2)) =>
     Typ.fast_equal(t1, t2)
@@ -128,8 +121,31 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (TPatShadowsType(s1, src1), TPatShadowsType(s2, src2)) =>
     String.equal(s1, s2) && src1 == src2
   | (TPatNotAVar(e1), TPatNotAVar(e2)) => e1 == e2
+  | (TPatParamNotAtAliasHead(s1), TPatParamNotAtAliasHead(s2)) => s1 == s2
+  | (
+      TypFunApplyArityMismatch({ expected: e1, actual: a1 }),
+      TypFunApplyArityMismatch({ expected: e2, actual: a2 }),
+    ) =>
+    e1 == e2 && a1 == a2
+  | (
+      TypParamApplyArityMismatch({
+        callee: c1,
+        callee_kind: k1,
+        expected: e1,
+        actual: a1,
+      }),
+      TypParamApplyArityMismatch({
+        callee: c2,
+        callee_kind: k2,
+        expected: e2,
+        actual: a2,
+      }),
+    ) =>
+    Typ.fast_equal(c1, c2) && TypKind.equal(k1, k2) && e1 == e2 && a1 == a2
   /* Mismatched constructors. Every constructor is listed on the left (no
-     wildcard) so a new Mark.t constructor must be compared above. */
+     wildcard) so a new Mark.t constructor must be compared above. The right
+     side is ignored because each like pair is matched above, and marks of
+     different constructors are never equal. */
   | (
       BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
       InvalidUseMode(_) |
@@ -146,19 +162,21 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       BadLabel(_) |
       InvalidLabel(_) |
       UnexpectedLabelSort(_) |
-      ExplicitNonlabel |
       TPatShadowsType(_) |
       TPatNotAVar(_) |
+      TPatParamNotAtAliasHead(_) |
       TypFreeTypeVariable(_) |
+      TypVariableCalled(_) |
+      TypKindMismatch(_) |
+      TypParamApplyNonArrowKind(_) |
+      TypParamApplyArityMismatch(_) |
+      TypFunApplyArityMismatch(_) |
       TypDuplicateConstructor(_) |
-      TypDuplicateLabels(_) |
       TypWantTypeFoundAp |
-      TypWantLabel |
       TypWantProduct(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |
-      TupleLabelError(_) |
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
@@ -187,8 +205,14 @@ let equal_issue = (a: issue, b: issue): bool =>
 let testable_issue: testable(issue) =
   testable(Fmt.using(show_issue, Fmt.string), equal_issue);
 
-let statics = term =>
+/* The map alone, for a test that takes the checker's time. */
+let statics_only = term =>
   fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
+
+let statics = term => {
+  ProgramEntries.check_in_full_run(term);
+  statics_only(term);
+};
 
 /* Test-only helpers for inspecting the statics map. Kept here rather than in
    StaticsBase since nothing in production code consumes them. */
@@ -210,6 +234,19 @@ let collect_errors = (map: Statics.Map.t): errors_map =>
     }
   );
 
+/* Visit every expression in `exp`, at any depth. */
+let iter_exp = (visit: Exp.t => unit, exp: Exp.t): unit =>
+  ignore(
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          visit(e);
+          continue(e);
+        },
+      exp,
+    ),
+  );
+
 /* The Info of an expression in `map` of the form `matches` picks out. */
 let info_where = (map: Statics.Map.t, matches: Exp.term => bool): Info.exp =>
   switch (
@@ -224,12 +261,7 @@ let info_where = (map: Statics.Map.t, matches: Exp.term => bool): Info.exp =>
   | None => fail("no expression of the expected form")
   };
 
-let parse_exp = (s: string) => {
-  switch (Haz3lcore.Parser.to_term(s, ~root=Exp)) {
-  | Some(e) => e
-  | None => Alcotest.fail("Failed to parse expression: " ++ s)
-  };
-};
+let parse_exp = AtOnce.exp;
 
 let parse_typ = (s: string): Typ.t =>
   switch (
@@ -239,6 +271,7 @@ let parse_typ = (s: string): Typ.t =>
   | Some(Typ(ty)) => ty
   | Some(
       Exp(_) | Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+      Label(_) |
       Any(_),
     )
   | None => Alcotest.fail("Failed to parse type: " ++ s)
@@ -329,12 +362,12 @@ let annotated_tree_test =
   );
 };
 
-let inconsistent_typecheck = (name, exp) => {
+let inconsistent_typecheck = (name, source) => {
   test_case(
     name,
     `Quick,
     () => {
-      let s = statics(exp);
+      let s = statics(parse_exp(source));
 
       let errors = List.map(errors(s), ~f=((_, ms)) => Marks(ms));
 
@@ -434,3 +467,15 @@ module FTemp =
     type t = IdTagged.IdTag.t;
     let default_value = (): IdTagged.IdTag.t => IdTagged.IdTag.temp();
   });
+
+/* Every marked node, of any kind: a tuple entry's label is its own node. */
+let marked = (map: Statics.Map.t): list(Info.t) =>
+  Statics.Map.error_ids(map)
+  |> List.filter_map(~f=id => Statics.Map.lookup(id, map));
+
+let messages = (map: Statics.Map.t): list(string) =>
+  marked(map)
+  |> List.map(~f=(info: Info.t) =>
+       Haz3lcore.ErrorPrint.string_of_marks(info, Info.marks_of(info))
+     )
+  |> List.sort(~compare=String.compare);

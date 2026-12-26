@@ -17,12 +17,18 @@ type fn = {
 };
 
 [@deriving (show({ with_path: false }), sexp)]
+type fixpoint = {
+  self: Var.t,
+  body: Exp.t,
+};
+
+[@deriving (show({ with_path: false }), sexp)]
 type hazel_fn = {
   name: string,
   arg: Typ.term,
   ret: Typ.term,
   str: string,
-  imp: Exp.t,
+  imp: fixpoint,
 };
 
 [@deriving (show({ with_path: false }), sexp)]
@@ -39,6 +45,11 @@ module Fresh = IdTagged.FreshGrammar;
 let fn_builtin = x => Fn(x);
 let const_builtin = x => Const(x);
 let hazel_fn_builtin = x => HazelFn(x);
+
+let fixpoint = (self: Var.t, body: Exp.t): fixpoint => {
+  self,
+  body,
+};
 
 let ctx_entry_of_builtin: builtin => Ctx.entry =
   fun
@@ -79,6 +90,18 @@ let form_of_builtin:
    the same ids in every process, and v5 so disjoint from Id.mk's v4 ones. */
 let with_stable_ids = (name: string, imp: Exp.t): Exp.t => {
   let count = ref(0);
+  let stable = (ann: IdTagged.IdTag.t): IdTagged.IdTag.t => {
+    ...ann,
+    ids:
+      List.map(
+        ~f=
+          _ => {
+            incr(count);
+            Id.mk_str("builtin " ++ name ++ " " ++ string_of_int(count^));
+          },
+        ann.ids,
+      ),
+  };
   let f
       :
           'a.
@@ -88,29 +111,33 @@ let with_stable_ids = (name: string, imp: Exp.t): Exp.t => {
       (continue, term) =>
     {
       ...term,
-      annotation: {
-        ...term.annotation,
-        ids:
-          List.map(
-            ~f=
-              _ => {
-                incr(count);
-                Id.mk_str(
-                  "builtin " ++ name ++ " " ++ string_of_int(count^),
-                );
-              },
-            term.annotation.ids,
-          ),
-      },
+      annotation: stable(term.annotation),
     }
     |> continue;
-  Exp.map_term(~f_exp=f, ~f_pat=f, ~f_typ=f, ~f_tpat=f, ~f_rul=f, imp);
+  Exp.map_term(
+    ~f_exp=f,
+    ~f_pat=f,
+    ~f_typ=f,
+    ~f_tpat=f,
+    ~f_rul=f,
+    ~f_label=f,
+    ~f_eq=stable,
+    imp,
+  );
 };
+
+let hazel_fn_term =
+    (~closure: option(Environment.t(Exp.t)), { name, imp, _ }: hazel_fn)
+    : Exp.t =>
+  with_stable_ids(
+    name,
+    Fresh.(Exp.fix_f(Pat.var(imp.self), imp.body, closure)),
+  );
 
 let imp_of_builtin: builtin => (string, TermBase.exp_t) =
   fun
   | Const({ name, imp, _ }) => (name, with_stable_ids(name, imp))
-  | HazelFn({ name, imp, _ }) => (name, with_stable_ids(name, imp))
+  | HazelFn(f) => (f.name, hazel_fn_term(~closure=None, f))
   | Fn({ name, _ }) => (
       name,
       with_stable_ids(name, Fresh.Exp.builtin_fun(name)),
@@ -184,8 +211,8 @@ let of_atom_builtin = ((name: string, b: Atom.builtin)): builtin => {
       name,
       arg:
         Prod([
-          Atom(k1 |> Atom.cls_of_kind) |> Typ.fresh,
-          Atom(k2 |> Atom.cls_of_kind) |> Typ.fresh,
+          Unlabeled(Atom(k1 |> Atom.cls_of_kind) |> Typ.fresh),
+          Unlabeled(Atom(k2 |> Atom.cls_of_kind) |> Typ.fresh),
         ]),
       ret: Atom(k3 |> Atom.cls_of_kind),
       imp:

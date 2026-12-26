@@ -8,8 +8,8 @@ there is none, as in the workflow's first test step, which runs before any
 bundle is built.
 
 With PERF_INCR_BUNDLE set, an editor profiler that crashes or hangs is a
-warning and a skip rather than a failure: the report has already run, and a
-failing job would keep its alert from being commented.
+warning and a skip rather than a failure: the report has already run, and says
+what it did not compare.
 """
 
 import json
@@ -47,7 +47,11 @@ class PerfIncr(unittest.TestCase):
             "branch.hz": "if true then 4 else 8",
             "string.hz": 'let x = 4 in (x, "last")',
             "tests.hz": "let f = fun x -> test x > 0 end in f(1); f(2); 3",
-            "failed.hz": "test 2 + 2 == 4 end",
+            "failed.hz": "test 2 + 2 == 5 end",
+            # The edit is to what the test expects, so the test fails after
+            # it: the program as written is what counts.
+            "expected.hz": "test 2 + 2 == 4 end",
+            "static.hz": "let x : NoSuchType = 1 in x",
             "unfinished.hz": "test 2 + 2 == ? end",
             "error.hz": "let zero = 0 in 9 / zero",
             "none.hz": "true",
@@ -85,18 +89,20 @@ class PerfIncr(unittest.TestCase):
         self.assertEqual(results["lambda.hz"]["literal"], "5 -> 6")
         self.assertEqual(results["projector.hz"]["literal"], "7 -> 8")
         for name in ("last.hz", "branch.hz", "string.hz", "tests.hz",
-                     "big.hz", "nan.hz", "lambda.hz", "projector.hz"):
+                     "big.hz", "nan.hz", "lambda.hz", "projector.hz",
+                     "expected.hz"):
             p = results[name]
             self.assertEqual(p["status"], "ok", name)
-            for field in ("scratch_ms", "incr_ms", "pass_ms"):
+            for field in ("scratch_ms", "incr_ms"):
                 self.assertEqual(len(p[field]), 2)
-            for prepass, total in zip(p["pass_ms"], p["incr_ms"]):
-                self.assertLessEqual(prepass, total)
         for name, status in (("failed.hz", "failed-test"), ("unfinished.hz", "indet"),
                              ("error.hz", "indet"), ("none.hz", "no-literal"),
                              ("zero.hz", "zero-steps")):
             self.assertEqual(results[name]["status"], status, name)
             self.assertNotIn("incr_ms", results[name])
+        self.assertEqual(results["expected.hz"]["literal"], "4 -> 5")
+        self.assertEqual(results["last.hz"]["static_errors"], 0)
+        self.assertGreater(results["static.hz"]["static_errors"], 0)
 
     def same_result(self, a, b):
         with tempfile.TemporaryDirectory() as tmp:
@@ -136,7 +142,7 @@ class PerfIncr(unittest.TestCase):
 WORK_HARNESS = HARNESS.with_name("perf_work.bc.js")
 
 
-@unittest.skipUnless(WORK_HARNESS.is_file(), "build bench/perf_work.bc.js first")
+@unittest.skipUnless(REQUIRED or WORK_HARNESS.is_file(), "build bench/perf_work.bc.js first")
 class PerfWorkEditor(unittest.TestCase):
     def calls(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -164,6 +170,29 @@ class PerfWorkEditor(unittest.TestCase):
         for action in ("move", "edit"):
             # a chain five times as long: counts follow the program's size
             self.assertGreater(first[f"let500/{action}"], 3 * first[f"let100/{action}"])
+
+    def test_static_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "ok.hz").write_text("let x = 2 + 3 in x + 41")
+            (Path(tmp) / "static.hz").write_text("let x : NoSuchType = 1 in x")
+            subprocess.run(
+                ["node", "--stack-size=8192", str(WORK_HARNESS),
+                 "--out", "work.json", "."],
+                cwd=tmp, check=True, capture_output=True)
+            results = {
+                Path(p["program"]).name: p
+                for p in json.loads((Path(tmp) / "work.json").read_text())["programs"]
+            }
+            self.assertEqual(results["ok.hz"]["status"], "ok")
+            self.assertEqual(results["ok.hz"]["static_errors"], 0)
+            self.assertGreater(results["static.hz"]["static_errors"], 0)
+            subprocess.run(
+                ["node", "--stack-size=8192", str(WORK_HARNESS),
+                 "--step-limit", "1", "--out", "over.json", "ok.hz"],
+                cwd=tmp, check=True, capture_output=True)
+            over, = json.loads((Path(tmp) / "over.json").read_text())["programs"]
+            self.assertEqual(over["status"], "over-limit")
+            self.assertEqual(over["static_errors"], 0)
 
 
 if __name__ == "__main__":

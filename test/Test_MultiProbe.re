@@ -110,7 +110,13 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
         Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
 
       /* Build the syntax cache with statics */
-      let syntax = CachedSyntax.mk(zipper, ~info_map, ~dyn_map=Id.Map.empty);
+      let syntax =
+        CachedSyntax.mk(
+          ~show_implicit_quantifiers=true,
+          zipper,
+          ~info_map,
+          ~dyn_map=Id.Map.empty,
+        );
 
       /* Call MultiProbe to get probe term IDs using the sophisticated version.
          Use target_subterm_ids to narrow the anchor (e.g. Let/Module → def),
@@ -331,6 +337,13 @@ x # no probe #|},
       {|let x = ( # x #
   brush = "a", # "a" #
   palette = 1 + 2 # 1 + 2 #
+) in
+x # no probe #|},
+  ),
+  test_probe_placement(
+    ~name="Multi-line record of one field - probe its value",
+    ~code={|let x = ( # x #
+  brush = "a" # "a" #
 ) in
 x # no probe #|},
   ),
