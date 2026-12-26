@@ -704,30 +704,32 @@ let cut_off =
           "what is cut off is not kept for later, of " ++ name,
           `Quick,
           () => {
-            let n = 6;
+            let n = 7;
             let (ctx, named) = chained(~functions, n);
-            let sizes = List.init(n + 1, ~f=Fn.id);
-            let normal =
-              List.map(sizes, ~f=i => Typ.normalize(ctx, named(i)));
+            let types = List.init(n + 1, ~f=named);
+            let normal = List.map(types, ~f=Typ.normalize(ctx));
             List.iter(
               List.range(980, 1003),
               ~f=depth => {
                 let forms = Typ.new_normal_forms();
-                /* Twice, as the first steps keep little. */
-                List.iter([1, 2], ~f=_ =>
-                  ignore(
-                    Typ.normal_form(~forms, ctx, lists(depth, named(n))),
-                  )
-                );
-                List.iter2_exn(sizes, normal, ~f=(i, normal) =>
+                /* Each beside the deep one too, where it can take over what was
+                   found there. */
+                let all =
+                  t(
+                    Prod(
+                      List.map([lists(depth, named(n)), ...types], ~f=ty =>
+                        Grammar.Unlabeled(ty)
+                      ),
+                    ),
+                  );
+                ignore(Typ.normal_form(~forms, ctx, all));
+                List.iteri(
+                  List.zip_exn(types, normal), ~f=(i, (ty, normal)) =>
                   check(
                     bool,
                     Printf.sprintf("%d, after one %d deep", i, depth),
                     true,
-                    Typ.fast_equal(
-                      Typ.normal_form(~forms, ctx, named(i)),
-                      normal,
-                    ),
+                    Typ.fast_equal(Typ.normal_form(~forms, ctx, ty), normal),
                   )
                 );
               },
@@ -738,6 +740,58 @@ let cut_off =
     },
   )
   @ [
+    /* `(abs f -> [[[[[f(Int)]]]]])(abs x -> (x, x))`: the function is known in full
+       from before, and only what it gives is cut off. */
+    test_case(
+      "an application that is cut off is not kept for later",
+      `Quick,
+      () => {
+        let f = TyVar.of_written("f");
+        let fn =
+          t(
+            TypAbs(
+              Var(f) |> TPat.temp,
+              lists(5, t(TypParamAp(t(Var(f)), int_ty()))),
+            ),
+          );
+        let arg =
+          t(
+            TypAbs(binder, t(Prod([Unlabeled(var()), Unlabeled(var())]))),
+          );
+        let applied = () => t(TypParamAp(fn, arg));
+        let normal = Typ.normalize(ctx, applied());
+        List.iter(
+          List.range(980, 1003),
+          ~f=depth => {
+            let forms = Typ.new_normal_forms();
+            /* So many steps that applications are kept */
+            let many =
+              t(
+                Prod(
+                  List.init(60, ~f=_ => Grammar.Unlabeled(t(Prod([])))),
+                ),
+              );
+            ignore(Typ.normal_form(~forms, ctx, many));
+            ignore(Typ.normal_form(~forms, ctx, fn));
+            let later = applied();
+            let both =
+              t(
+                Prod([
+                  Unlabeled(lists(depth, applied())),
+                  Unlabeled(later),
+                ]),
+              );
+            ignore(Typ.normal_form(~forms, ctx, both));
+            check(
+              bool,
+              Printf.sprintf("after one %d deep", depth),
+              true,
+              Typ.fast_equal(Typ.normal_form(~forms, ctx, later), normal),
+            );
+          },
+        );
+      },
+    ),
     test_case(
       "a part that is not cut off is kept",
       `Quick,
