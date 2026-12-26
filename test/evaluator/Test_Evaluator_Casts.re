@@ -212,35 +212,26 @@ let rec has_constructor = (v: value): bool =>
   | Int(_)
   | Bool(_) => false
   };
-let rec has_tuple = (v: value): bool =>
-  switch (v) {
-  | Tuple(_) => true
-  | List(vs) => List.exists(vs, ~f=has_tuple)
-  | Constructor(_, Some(v))
-  | Fun(_, v) => has_tuple(v)
-  | Constructor(_, None)
-  | Int(_)
-  | Bool(_) => false
-  };
-let rec has_label = (ty: typ): bool =>
-  switch (ty) {
-  | Tuple(entries)
-      when
-        List.exists(entries, ~f=((label, _)) =>
-          !Poly.equal(label, Unwritten)
-        ) =>
-    true
-  /* Any other has one, if a part of it has. */
-  | _ => List.exists(parts(ty), ~f=has_label)
-  };
 /* Whether a value can be written where nothing says its type. A constructor
-   would there be of the type declared last: one in another, or a tuple in it
-   that takes that type's labels, would not be the same value. */
+   would there be of the type declared last that has it: one in another, or a
+   value in it that takes that type's labels, would not be the same value.
+   `D(false)` is `D(x=false)` after `type T = + D(x=Bool)`. */
 let stands_alone = (defs: list(def), v: value): bool =>
   switch (v) {
-  | Constructor(_, Some(v)) =>
-    !has_constructor(v)
-    && !(has_tuple(v) && List.exists(defs, ~f=d => has_label(d.body)))
+  | Constructor(c, Some(payload)) =>
+    let declared =
+      List.rev(defs)
+      |> List.find_map(~f=({ arity, body }) =>
+           switch (body) {
+           | Sum(entries)
+           | Open(entries)
+               when List.Assoc.mem(entries, c, ~equal=String.equal) =>
+             Some(subst(List.init(arity, ~f=_ => Hole), body))
+           /* No other type has this constructor. */
+           | _ => None
+           }
+         );
+    !has_constructor(payload) && Option.for_all(declared, ~f=fits(~defs, v));
   | Constructor(_, None) => true
   | List(_)
   | Tuple(_)
@@ -707,6 +698,27 @@ let tests = (
   "Evaluator.Casts",
   [
     casts(~speed_level=`Quick, ~count=8, "a value cast from type to type"),
+    /* `if true then D(false) else m` is of the type declared last. */
+    Alcotest.test_case(
+      "a value beside one, after a type that would give it a label",
+      `Quick,
+      () => {
+        let declared = ty => {
+          arity: 0,
+          body: Sum([("D", Some(ty))]),
+        };
+        Alcotest.(check(bool))(
+          "comes out as it went in",
+          true,
+          holds({
+            defs: [declared(Hole), declared(Tuple([(Name("x"), Bool)]))],
+            start: Use(0, []),
+            value: Constructor("D", Some(Bool(false))),
+            steps: [Beside_in_branch(Use(0, []))],
+          }),
+        );
+      },
+    ),
     casts(
       ~speed_level=`Slow,
       ~count=3000,
