@@ -211,8 +211,27 @@ let run =
 let init = (value: Exp.t): result(Exp.t, string) =>
   run(~member="init", value, []);
 
-let view = (value: Exp.t, model: Exp.t): result(Exp.t, string) =>
-  run(~member="view", value, [model]);
+/* The last answer of view per use, by the use's id: the definition's value
+   and the model view was given, and what it answered. A redraw asks for a
+   use's drawing twice, for its box's size and for the box (LivelitProj),
+   and view runs once: the answer is reused while the value is the one
+   definition keeps (phys_equal) and the model reads the same
+   (Exp.fast_equal, which ignores ids). */
+let viewed: Stdlib.Hashtbl.t(Id.t, (Exp.t, Exp.t, result(Exp.t, string))) =
+  Stdlib.Hashtbl.create(8);
+
+let view =
+    (~use: Id.t, value: Exp.t, model: Exp.t): result(Exp.t, string) => {
+  let same = ((v, m, _)) => phys_equal(v, value) && Exp.fast_equal(m, model);
+  switch (Stdlib.Hashtbl.find_opt(viewed, use)) {
+  | Some((_, _, html) as last) when same(last) => html
+  | Some(_)
+  | None =>
+    let html = run(~member="view", value, [model]);
+    Stdlib.Hashtbl.replace(viewed, use, (value, model, html));
+    html;
+  };
+};
 
 let update =
     (value: Exp.t, model: Exp.t, action: Exp.t): result(Exp.t, string) =>

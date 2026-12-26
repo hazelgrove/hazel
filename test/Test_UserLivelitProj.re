@@ -568,6 +568,25 @@ let cache_tests = {
       },
     ),
     test_case(
+      "a use's view runs once for a model that reads the same",
+      `Quick,
+      () => {
+        let (statics_at, binder, def) =
+          defined(outside("^^livelit(^dbl(1))"));
+        let value = value(~statics_at, ~binder, def);
+        let use = Id.mk();
+        let view = model =>
+          UserLivelitEval.view(
+            ~use,
+            value,
+            IdTagged.FreshGrammar.Exp.int(model),
+          );
+        let first = view(1);
+        check(bool, "the same answer", true, phys_equal(first, view(1)));
+        check(bool, "another model's", false, phys_equal(first, view(2)));
+      },
+    ),
+    test_case(
       "a changed let the definition uses runs it again",
       `Quick,
       () => {

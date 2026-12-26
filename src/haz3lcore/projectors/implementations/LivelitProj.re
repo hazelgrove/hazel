@@ -177,6 +177,7 @@ module M: Projector = {
     | Some(def) =>
       switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
       | Some(model_elab) =>
+        let view = UserLivelitEval.view(~use=info.id);
         Result.bind(
           UserLivelitEval.definition(
             ~statics_at=info.statics_at,
@@ -184,10 +185,10 @@ module M: Projector = {
             def,
           ),
           ~f=value =>
-          Result.map(UserLivelitEval.view(value, model_elab), ~f=html =>
+          Result.map(view(value, model_elab), ~f=html =>
             (value, model_elab, html)
           )
-        )
+        );
       /* The statics elaborate every use's model in place. */
       | None => Error("No elaborated model")
       }
