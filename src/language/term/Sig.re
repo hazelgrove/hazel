@@ -31,8 +31,8 @@ let cls_of_term: Grammar.sig_term('a) => cls =
   | EmptyHole => EmptyHole
   | MultiHole(_) => MultiHole
   | SigLet(_) => SigLet
-  | SigType(_, None) => SigTypeAbstract
-  | SigType(_, Some(_)) => SigType
+  | SigType(_, _, None) => SigTypeAbstract
+  | SigType(_, _, Some(_)) => SigType
   | SigModule(_) => SigModule;
 
 let show_cls: cls => string =
@@ -53,8 +53,8 @@ let temp: term => t = term => {
 /* ==================== Member view ====================
    A signature type is a dependent record: later items may mention earlier
    type members by their bare name. Canonical items are
-   `SigLet(Asc(Var x, τ))`, `SigModule(Asc(Var m, τ))` and
-   `SigType(Var T, τ)`; a `module m : S` member is a value member. In a
+   `SigLet(Plain, Asc(Var x, τ))`, `SigModule(Plain, Asc(Var m, τ))` and
+   `SigType(Plain, Var T, τ)`; a `module m : S` member is a value member. In a
    closed signature (TypeDecl.close) every item declares a member, and no two
    members share a name and kind. */
 
@@ -113,12 +113,12 @@ let read_mpat = (mp: TermBase.MPat.t): reading =>
 
 let read_item = (item: t): reading =>
   switch (item.term) {
-  | SigLet(p) => read_pat(p)
-  | SigModule(mp) => read_mpat(mp)
-  | SigType({ term: Var(name), _ }, Some(ty)) =>
+  | SigLet(_, p) => read_pat(p)
+  | SigModule(_, mp) => read_mpat(mp)
+  | SigType(_, { term: Var(name), _ }, Some(ty)) =>
     Member(Type(TyVar.written(name), [], Some(ty)))
-  | SigType(tp,None) => switch(TermBase.TPat.alias_head(tp)) { | Some((name,_,params)) => Member(Type(TyVar.written(name),params,None)) | None => Incomplete}
-  | SigType(_, _)
+  | SigType(_, tp,None) => switch(TermBase.TPat.alias_head(tp)) { | Some((name,_,params)) => Member(Type(TyVar.written(name),params,None)) | None => Incomplete}
+  | SigType(_, _, _)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => Incomplete
@@ -171,7 +171,7 @@ let closed = (s: TermBase.signature): ClosedSig.t(t) =>
 let item_of_member = (m: member): t =>
   switch (m) {
   | Val(x, ty) => Build.Sig.sig_let(Build.Pat.asc(Build.Pat.var(x), ty))
-  | Type(name,params,None) => let head=Build.TPat.var(name); temp(SigType(List.is_empty(params) ? head : Build.TPat.param(head, params),None));
+  | Type(name,params,None) => let head=Build.TPat.var(name); temp(SigType(Plain, List.is_empty(params) ? head : Build.TPat.param(head, params),None));
   | Type(name, _, Some(ty)) => Build.Sig.sig_type(Build.TPat.var(name), ty)
   };
 
@@ -218,8 +218,8 @@ let declared_value = (item: t): option((Var.t, Id.t)) => {
     | Ap(_) => None
     };
   switch (item.term) {
-  | SigLet(p) => in_pat(p)
-  | SigModule(mp) => Option.both(MPat.name(mp), MPat.name_id(mp))
+  | SigLet(_, p) => in_pat(p)
+  | SigModule(_, mp) => Option.both(MPat.name(mp), MPat.name_id(mp))
   | SigType(_)
   | Invalid(_)
   | EmptyHole
@@ -294,17 +294,17 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
     | MultiHole(_) => mp
     };
   switch (item.term) {
-  | SigLet(p) => {
+  | SigLet(q, p) => {
       ...item,
-      term: SigLet(pat_map(p)),
+      term: SigLet(q, pat_map(p)),
     }
-  | SigType(tp, ty) => {
+  | SigType(q, tp, ty) => {
       ...item,
-      term: SigType(tp, Option.map(ty, ~f=f)),
+      term: SigType(q, tp, Option.map(ty, ~f=f)),
     }
-  | SigModule(mp) => {
+  | SigModule(q, mp) => {
       ...item,
-      term: SigModule(mpat_map(mp)),
+      term: SigModule(q, mpat_map(mp)),
     }
   | Invalid(_)
   | EmptyHole
@@ -323,7 +323,7 @@ let has_unknown_type = (item: t): bool =>
    variable. */
 let declared_by = (item: t): option((string, TyVar.t)) =>
   switch (item.term) {
-  | SigType(tp, _) =>
+  | SigType(_, tp, _) =>
     TermBase.TPat.alias_head(tp)
     |> Option.map(~f=((name, head, _)) =>
          (TyVar.written(name), TyVar.named_at(name, IdTagged.rep_id(head)))

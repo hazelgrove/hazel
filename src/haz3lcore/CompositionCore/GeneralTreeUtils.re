@@ -270,9 +270,9 @@ let get_refs_to_after_pattern_edit =
         body_coctx,
       );
     switch (pre_item.user_term.term) {
-    | ModLet(p_old, _) when is_sugar(p_old) =>
+    | ModLet(_, p_old, _) when is_sugar(p_old) =>
       switch (item_after.user_term.term) {
-      | ModLet(p_new, def) when is_sugar(p_new) =>
+      | ModLet(_, p_new, def) when is_sugar(p_new) =>
         refs_after_sugar_edit(~p_old, ~def, ~body_coctx)
       | Invalid(_)
       | EmptyHole

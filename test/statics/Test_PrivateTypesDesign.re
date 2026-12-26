@@ -1,12 +1,6 @@
 open Test_ModuleDesign;
 open Test_HiddenTypesDesign;
 
-/* `type T = private + Count(Int)` in a signature: a type of its own, as `type T`
-   is, whose constructors may stand in patterns outside of the module, and not in
-   expressions. Programs, and what each is to give. There is no such type yet, so
-   [cases] is in no suite. [tests] has those that give the same where the
-   signature shows the type, without `private`: these run. */
-
 type row = {
   name: string,
   program: string,
@@ -28,17 +22,16 @@ let row = (~as_shown=false, ~instead=?, ~stands_for=?, name, program, gives) => 
   stands_for,
 };
 
-/* The program without what makes a type member private or hidden, and with every
+/* The program without what makes a type member readonly, and with every
    member of a module in its signature. */
 let shown = (program: string): string =>
   List.fold(
-    ["private ", "hidden ", "readonly "], ~init=program, ~f=(program, word) =>
+    ["private ", "readonly "], ~init=program, ~f=(program, word) =>
     String.substr_replace_all(program, ~pattern=word, ~with_="")
   );
 
 /* Words before the items of a module say what the signature that it synthesizes
-   says of them: `private` leaves the item out, `hidden type T = Int` is `type T`
-   there, and a `readonly type` is one there. [around] is the program around the
+   says of them: `private` leaves the item out, and a `readonly type` is one there. [around] is the program around the
    module, which stands for the module without the words at that signature. */
 let qualified =
     (~as_shown=?, ~instead=?, name, items, signature, around, gives) =>
@@ -66,14 +59,14 @@ let counts = "type T = + Count(Int); let zero = Count(0); let make(n : Int) = Co
 let count_of = name =>
   "module "
   ++ name
-  ++ " : { type T = private + Count(Int); let zero : T; let make : Int -> T; let read : T -> Int } =\n  { "
+  ++ " : { readonly type T = + Count(Int); let zero : T; let make : Int -> T; let read : T -> Int } =\n  { "
   ++ counts
   ++ " } in\n";
 let count = count_of("M");
 let own = count ++ "type U = + Count(Bool) in\n";
-let tree = "module Tree : { type T = private + Leaf + Node(T, Int, T); let empty : T; let add : (Int, T) -> T; let size : T -> Int } =\n  { type T = + Leaf + Node(T, Int, T); let empty = Leaf; let add : (Int, T) -> T = fun (x, t) -> case t | Leaf => Node(Leaf, x, Leaf) | Node(l, y, r) => if x < y then Node(add(x, l), y, r) else if x > y then Node(l, y, add(x, r)) else t end; let size : T -> Int = fun t -> case t | Leaf => 0 | Node(l, _, r) => size(l) + 1 + size(r) end } in\n";
-let box = "module Box : { type T(a) = private + Box(a, Int); let make : poly a -> a -> T(a) } =\n  { type T(a) = + Box(a, Int); let make = typfun a -> fun (x : a) -> Box(x, 0) : T(a) } in\n";
-let short = "module Count = { type T = private + Count(Int); let make(n : Int) = Count(if n < 0 then 0 else n) } in\n";
+let tree = "module Tree : { readonly type T = + Leaf + Node(T, Int, T); let empty : T; let add : (Int, T) -> T; let size : T -> Int } =\n  { type T = + Leaf + Node(T, Int, T); let empty = Leaf; let add : (Int, T) -> T = fun (x, t) -> case t | Leaf => Node(Leaf, x, Leaf) | Node(l, y, r) => if x < y then Node(add(x, l), y, r) else if x > y then Node(l, y, add(x, r)) else t end; let size : T -> Int = fun t -> case t | Leaf => 0 | Node(l, _, r) => size(l) + 1 + size(r) end } in\n";
+let box = "module Box : { readonly type T(a) = + Box(a, Int); let make : poly a -> a -> T(a) } =\n  { type T(a) = + Box(a, Int); let make = typfun a -> fun (x : a) -> Box(x, 0) : T(a) } in\n";
+let short = "module Count = { readonly type T = + Count(Int); let make(n : Int) = Count(if n < 0 then 0 else n) } in\n";
 
 /* The message at a constructor in an expression. The function is named where the
    module has one that gives the type and takes none of it. */
@@ -84,23 +77,6 @@ let only_in_patterns_of_tree = name =>
   ++ name
   ++ " of Tree.T can only be used in patterns outside of Tree";
 let not_defined = "Count: Constructor is not defined";
-
-/* A module that hides an Int, and what its signature says. */
-let hides_int = "{ hidden type T = Int; let zero = 0; let start : T = 0; let make : Int -> T = fun n -> n; let one = make(1); let next = fun (n : T) -> n + 1; let read : T -> Int = fun n -> n }";
-let hides_int_signature = "{ type T; let zero : Int; let start : T; let make : Int -> T; let one : T; let next : T -> Int; let read : T -> Int }";
-let hiding_int = (~as_shown=?, name, body) =>
-  qualified(~as_shown?, name, hides_int, hides_int_signature, m =>
-    "module M = " ++ m ++ " in\n" ++ body
-  );
-let makes = (~as_shown=?, name, body) =>
-  qualified(
-    ~as_shown?,
-    name,
-    "{ hidden type T = Int; let start : T = n; let read : T -> Int = fun k -> k }",
-    "{ type T; let start : T; let read : T -> Int }",
-    m =>
-    "let make = fun (n : Int) -> " ++ m ++ " in\n" ++ body
-  );
 
 let programs: list((string, list(row))) = [
   (
@@ -239,7 +215,7 @@ let programs: list((string, list(row))) = [
       row(
         "the module given such a signature again",
         count
-        ++ "module N : { type T = private + Count(Int); let zero : T; let make : Int -> T; let read : T -> Int } = M in\nM.read(N.make(1))",
+        ++ "module N : { readonly type T = + Count(Int); let zero : T; let make : Int -> T; let read : T -> Int } = M in\nM.read(N.make(1))",
         Errors([
           "N.make(1): Expecting type M.T but got inconsistent type N.T",
         ]),
@@ -255,7 +231,7 @@ let programs: list((string, list(row))) = [
         count
         ++ "module N : { type T = + Count(Int); let zero : T; let make : Int -> T; let read : T -> Int } = M in\n1",
         Errors([
-          "M: Type member T is private in M but its signature declares + Count(Int)",
+          "M: Type member T is readonly in M but its signature declares + Count(Int)",
         ]),
       ),
       row(
@@ -317,23 +293,23 @@ let programs: list((string, list(row))) = [
       row(
         ~instead=int("1"),
         "an Int",
-        "module M : { type T = private Int; let make : Int -> T } = { type T = Int; let make(n : Int) = n } in\ncase M.make(3) | 3 => 1 | _ => 0 end",
+        "module M : { readonly type T = Int; let make : Int -> T } = { type T = Int; let make(n : Int) = n } in\ncase M.make(3) | 3 => 1 | _ => 0 end",
         Errors([
-          "Int: Expected a sum type after private; type T without a definition hides it",
+          "Int: Expected a sum type after readonly; type T without a definition hides it",
         ]),
       ),
       row(
         ~instead=int("3"),
         "a tuple",
-        "module M : { type T = private (Int, Int); let make : Int -> T } = { type T = (Int, Int); let make(n : Int) = (n, n) } in\nlet (a, _) = M.make(3) in\na",
+        "module M : { readonly type T = (Int, Int); let make : Int -> T } = { type T = (Int, Int); let make(n : Int) = (n, n) } in\nlet (a, _) = M.make(3) in\na",
         Errors([
-          "(Int, Int): Expected a sum type after private; type T without a definition hides it",
+          "(Int, Int): Expected a sum type after readonly; type T without a definition hides it",
         ]),
       ),
       row(
         ~as_shown=true,
         "a labeled tuple in a constructor",
-        "module M : { type T = private + Point((x=Int, y=Int)); let make : Int -> T } = { type T = + Point((x=Int, y=Int)); let make(n : Int) = Point((x=n, y=n)) } in\nlet Point(p) = M.make(3) in\np.x",
+        "module M : { readonly type T = + Point((x=Int, y=Int)); let make : Int -> T } = { type T = + Point((x=Int, y=Int)); let make(n : Int) = Point((x=n, y=n)) } in\nlet Point(p) = M.make(3) in\np.x",
         int("3"),
       ),
     ],
@@ -375,20 +351,22 @@ let programs: list((string, list(row))) = [
     [
       row(
         ~as_shown=true,
+        ~instead=int("1"),
         "a hole for the pattern",
         count ++ "case M.make(3) | ? => 1 end",
-        int("1"),
+        int("case Count(3) | ? => 1 end"),
       ),
       row(
         ~as_shown=true,
+        ~instead=int("1"),
         "a hole in the pattern",
         count ++ "case M.make(3) | Count(?) => 1 end",
-        int("1"),
+        int("case Count(3) | Count(?) => 1 end"),
       ),
       row(
         ~as_shown=true,
         "a hole for the definition",
-        "module M : { type T = private + Count(Int); let zero : T } = { type T = ?; let zero = Count(0) } in\ncase M.zero | Count(n) => n end",
+        "module M : { readonly type T = + Count(Int); let zero : T } = { type T = ?; let zero = Count(0) } in\ncase M.zero | Count(n) => n end",
         int("0"),
       ),
       row(
@@ -437,16 +415,16 @@ let programs: list((string, list(row))) = [
   (
     "the short ways to write one",
     [
-      /* `private` at a type item of a module without a signature stands for the
-         module at its own signature, with `private` there. */
+      /* `readonly` at a type item of a module without a signature stands for the
+         module at its own signature, with `readonly` there. */
       row(
         ~as_shown=true,
-        "private in a module without a signature",
+        "readonly in a module without a signature",
         short ++ "case Count.make(-3) | Count(n) => n end",
         int("0"),
       ),
       row(
-        "private in a module without a signature, constructing",
+        "readonly in a module without a signature, constructing",
         short ++ "let c : Count.T = Count(-3) in\n1",
         Errors([
           "Count: Constructor Count of Count.T can only be used in patterns outside of Count; Count.make makes one",
@@ -463,7 +441,7 @@ let programs: list((string, list(row))) = [
       row(
         ~as_shown=true,
         "the type and the module of one name, the constructor of another",
-        "module Count = { type T = private + C(Int); let make(n : Int) = C(n) } in\ntype Count = Count.T in\nlet c : Count = Count.make(3) in\nlet C(n) = c in\nn",
+        "module Count = { readonly type T = + C(Int); let make(n : Int) = C(n) } in\ntype Count = Count.T in\nlet c : Count = Count.make(3) in\nlet C(n) = c in\nn",
         int("3"),
       ),
       /* A sum type alone, as today: a type apart from Int that everybody makes,
@@ -491,73 +469,6 @@ let programs: list((string, list(row))) = [
     ],
   ),
   (
-    "hidden before a type item",
-    [
-      hiding_int(
-        ~as_shown=true,
-        "a member without a written type is an Int",
-        "M.zero + 1",
-        int("1"),
-      ),
-      hiding_int(
-        "and not the hidden type",
-        "M.read(M.zero)",
-        Errors(["M.zero: Expecting type M.T but got inconsistent type Int"]),
-      ),
-      hiding_int(
-        ~as_shown=true,
-        "a member with a written type",
-        "M.read(M.start)",
-        int("0"),
-      ),
-      hiding_int(
-        "a member with a written type is no Int",
-        "M.start + 1",
-        Errors(["M.start: Expecting type Int but got inconsistent type M.T"]),
-      ),
-      hiding_int(
-        ~as_shown=true,
-        "what a written type says goes on to other members",
-        "M.read(M.one)",
-        int("1"),
-      ),
-      hiding_int(
-        "a sum of the hidden type and an Int is an Int",
-        "M.read(M.next(M.start))",
-        Errors([
-          "M.next(M.start): Expecting type M.T but got inconsistent type Int",
-        ]),
-      ),
-      /* Today `a` is synthesized as Int and `b` as T: the last branch's name. */
-      qualified(
-        ~as_shown=true,
-        ~instead=
-          Errors(["M.a: Expecting type M.T but got inconsistent type Int"]),
-        "the order of branches does not matter",
-        "{ hidden type T = Int; let start : T = 1; let a = if true then start else 0; let b = if true then 0 else start; let read : T -> Int = fun n -> n }",
-        "{ type T; let start : T; let a : T; let b : T; let read : T -> Int }",
-        m => "module M = " ++ m ++ " in\nM.read(M.a) + M.read(M.b)",
-        int("1"),
-      ),
-      qualified(
-        ~as_shown=true,
-        "inside, it is its definition",
-        "{ hidden type T = Int; let zero : T = 0; let two = zero + 2; let down : T -> Int = fun n -> if n < 1 then 0 else 1 + down(n - 1); let make : Int -> T = fun n -> n + zero }",
-        "{ type T; let zero : T; let two : Int; let down : T -> Int; let make : Int -> T }",
-        m => "module M = " ++ m ++ " in\nM.down(M.make(M.two))",
-        int("2"),
-      ),
-      qualified(
-        ~as_shown=true,
-        "a recursive type, whose constructors name it",
-        "{ hidden type T = + Nil + Cons(Int, T); let empty = Nil; let add = fun (x : Int, l : T) -> Cons(x, l); let sum : T -> Int = fun l -> case l | Nil => 0 | Cons(x, r) => x + sum(r) end }",
-        "{ type T; let empty : T; let add : (Int, T) -> T; let sum : T -> Int }",
-        m => "module L = " ++ m ++ " in\nL.sum(L.add(3, L.add(1, L.empty)))",
-        int("4"),
-      ),
-    ],
-  ),
-  (
     "private before an item",
     [
       qualified(
@@ -573,23 +484,10 @@ let programs: list((string, list(row))) = [
         "{ private let h = fun (n : Int) -> n * 2; let twice = fun (n : Int) -> h(n) }",
         "{ let twice : Int -> Int }",
         m => "module M = " ++ m ++ " in\nM.h(4)",
-        Errors(["h: Module has no member h; its members are twice"]),
+        Errors(["h: Member h is private to M"]),
       ),
-      qualified(
-        ~as_shown=true,
-        "a type is left out, and hides nothing",
-        "{ private type H = + Count(Int); let make = fun (n : Int) -> Count(n) }",
-        "{ let make : Int -> + Count(Int) }",
-        m => "module M = " ++ m ++ " in\ncase M.make(3) | Count(n) => n end",
-        int("3"),
-      ),
-      row(
-        "a module whose hidden type another member has",
-        "module M = { private module P = { hidden type T = Int; let start : T = 1 }; let x = P.start } in\n1",
-        Errors([
-          "P.start: Type P.T is hidden, and P is not in scope outside; return it in a module together with P",
-        ]),
-      ),
+      row("private type","module M = { private type T = Int } in 1",Errors(["T: private can only precede let"])),
+      row("private module","module M = { private module P = {} } in 1",Errors(["P: private can only precede let"])),
     ],
   ),
   (
@@ -612,47 +510,9 @@ let programs: list((string, list(row))) = [
     "words before items under a written signature",
     [
       row(
-        ~instead=
-          Errors(["0: Expecting type T but got inconsistent type Int"]),
-        "the signature gives the types",
-        "module M : { type T; let zero : T; let read : T -> Int } = { hidden type T = Int; private let h = 1; let zero = 0; let read : T -> Int = fun n -> n } in\nM.read(M.zero)",
-        int("0"),
-      ),
-      row(
-        "hidden, where the signature shows it",
-        "module M : { type T = Int; let zero : T } = { hidden type T = Int; let zero = 0 } in\n1",
-        Errors(["T: Type member T is hidden but its signature shows it"]),
-      ),
-      row(
         "private, where the signature lists it",
         "module M : { let h : Int; let x : Int } = { private let h = 1; let x = 2 } in\n1",
         Errors(["h: Member h is private but its signature declares it"]),
-      ),
-    ],
-  ),
-  (
-    "words before items in a function's result",
-    [
-      makes(
-        ~as_shown=true,
-        "named",
-        "let a = make(1) in\na.read(a.start)",
-        int("1"),
-      ),
-      makes(
-        "hidden from the caller",
-        "let a = make(1) in\na.start + 1",
-        Errors(["a.start: Expecting type Int but got inconsistent type a.T"]),
-      ),
-      makes(
-        "of two calls",
-        "let a = make(1) in\nlet b = make(2) in\na.read(b.start)",
-        Errors(["b.start: Expecting type a.T but got inconsistent type b.T"]),
-      ),
-      row(
-        "two modules with different definitions in an if",
-        "let m = if true then { hidden type T = Int; let start : T = 1; let read : T -> Int = fun n -> n } else { hidden type T = Bool; let start : T = true; let read : T -> Int = fun b -> 7 } in\nm.read(m.start)",
-        int("1"),
       ),
     ],
   ),
@@ -662,32 +522,6 @@ let rows =
   List.concat_map(programs, ~f=((group, rows)) =>
     List.map(rows, ~f=row => (group ++ ": " ++ row.name, row))
   );
-
-/* Three ways to write such a type in a signature, for three modules. A pattern
-   item says one constructor, and is not read yet. */
-type notation = {
-  private_: string,
-  readonly: string,
-  patterns: string,
-};
-
-let notations = [
-  {
-    private_: "{ type T = private + Count(Int); let make : Int -> T }",
-    readonly: "{ readonly type T = + Count(Int); let make : Int -> T }",
-    patterns: "{ type T; pattern Count(Int) : T; let make : Int -> T }",
-  },
-  {
-    private_: "{ type T = private + Leaf + Node(T, Int, T); let empty : T; let add : (Int, T) -> T }",
-    readonly: "{ readonly type T = + Leaf + Node(T, Int, T); let empty : T; let add : (Int, T) -> T }",
-    patterns: "{ type T; pattern Leaf : T; pattern Node(T, Int, T) : T; let empty : T; let add : (Int, T) -> T }",
-  },
-  {
-    private_: "{ type T(a) = private + Box(a, Int); let make : poly a -> a -> T(a) }",
-    readonly: "{ readonly type T(a) = + Box(a, Int); let make : poly a -> a -> T(a) }",
-    patterns: "{ type T(a); pattern Box : poly a -> (a, Int) -> T(a); let make : poly a -> a -> T(a) }",
-  },
-];
 
 let case = (~as_read, (name, { program, gives, instead, _ })) =>
   Alcotest.test_case(name, `Quick, () =>
@@ -709,12 +543,12 @@ let tests = (
   "Statics.PrivateTypesDesign",
   [
     Alcotest.test_case(
-      "each program can be read without private, and has its own name",
+      "each program can be read with its modifiers, and has its own name",
       `Quick,
       () => {
         List.iter(rows, ~f=((name, { program, stands_for, _ })) =>
           List.iter([program, ...Option.to_list(stands_for)], ~f=program =>
-            switch (read(with_holes(shown(program)))) {
+            switch (read(program)) {
             | _ => ()
             | exception e =>
               Alcotest.fail(
@@ -730,15 +564,13 @@ let tests = (
         );
       },
     ),
-    Alcotest.test_case(
-      "private and readonly differ only in where the word stands", `Quick, () =>
-      List.iter(notations, ~f=({ private_, readonly, _ }) =>
-        Alcotest.(check(string))(
-          readonly,
-          shown(private_),
-          shown(readonly),
-        )
-      )
+    Alcotest.test_case("prefixes survive both parsers and printing", `Quick, () =>
+      List.iter(["module Count = { readonly type T = + Count(Int); private let h = 1; let x = Count(h) } in 1",
+        "module M : { readonly type T(a) = + C(a); let x : T(Int) } = ? in 1"], ~f=source => {
+        let term = Test_Menhir.menhir_parse(source);
+        Test_Menhir.alco_check(source, term, Test_Menhir.make_term_parse(source));
+        Test_Menhir.alco_check(source, term, Test_Menhir.menhir_parse(Test_Menhir.print_exp(term)));
+      })
     ),
     ...List.filter(rows, ~f=((_, { as_shown, _ })) => as_shown)
        |> List.map(~f=case(~as_read=shown)),

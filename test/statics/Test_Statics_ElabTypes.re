@@ -369,7 +369,7 @@ let rec type_of =
       let (_, members) =
         List.fold(items, ~init=(env, []), ~f=((env, members), item: Mod.t) =>
           switch (item.term) {
-          | ModType(tp, ty) => (
+          | ModType(_, tp, ty) => (
               env,
               switch (TPat.tyvar_of_utpat(tp)) {
               | Some(name) => [
@@ -379,8 +379,8 @@ let rec type_of =
               | None => [None, ...members]
               },
             )
-          | ModLet(_, def)
-          | ModuleMod(_, def) =>
+          | ModLet(_, _, def)
+          | ModuleMod(_, _, def) =>
             let def = type_of(~at, env, def);
             let vars =
               Option.value_map(

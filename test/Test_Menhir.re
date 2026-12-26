@@ -2317,9 +2317,9 @@ let shrink_and_convert_group = {
               e => ParenExp(e),
               e => IndicationExp(e),
               e => TupleExp([TupLabel(Label("x"), e)]),
-              e => Module([ModItemLet(WildPat, e)]),
+              e => Module([ModItemLet(Plain, WildPat, e)]),
               e => Module([ModItemExp(e)]),
-              e => Module([ModItemModule(VarMPat("M"), e)]),
+              e => Module([ModItemModule(Plain, VarMPat("M"), e)]),
             ],
             Test(Undefined),
             Undefined,
@@ -2327,14 +2327,14 @@ let shrink_and_convert_group = {
           check_inside(
             "module binder",
             shrink_exp,
-            [mp => Module([ModItemModule(mp, Undefined)])],
+            [mp => Module([ModItemModule(Plain, mp, Undefined)])],
             AscMPat(VarMPat("M"), VoidType),
             VarMPat("M"),
           );
           check_inside(
             "module binder of a signature",
             shrink_typ,
-            [mp => Sig([SigItemModule(mp)])],
+            [mp => Sig([SigItemModule(Plain, mp)])],
             AscMPat(VarMPat("M"), VoidType),
             VarMPat("M"),
           );
@@ -2352,8 +2352,8 @@ let shrink_and_convert_group = {
               t => ParenTyp(t),
               t => IndicationTyp(t),
               t => SumTyp([Variant("A", Some(t))]),
-              t => Sig([SigItemLet(AscPat(WildPat, t))]),
-              t => Sig([SigItemType(EmptyHoleTPat, t)]),
+              t => Sig([SigItemLet(Plain, AscPat(WildPat, t))]),
+              t => Sig([SigItemType(Plain, EmptyHoleTPat, t)]),
             ],
             ArrayType(VoidType),
             VoidType,
@@ -2604,8 +2604,8 @@ let shrink_and_convert_group = {
                 Var("x"),
               ),
               Module([
-                ModItemModule(EmptyHoleMPat, Var("x")),
-                ModItemModule(InvalidMPat("_"), Undefined),
+                ModItemModule(Plain, EmptyHoleMPat, Var("x")),
+                ModItemModule(Plain, InvalidMPat("_"), Undefined),
               ]),
             ],
           )

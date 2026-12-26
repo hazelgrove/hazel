@@ -1,4 +1,6 @@
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type modifier = Plain | Private | Readonly;
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type projector_data = {
   kind: ProjectorKind.t,
   model: string,
@@ -179,10 +181,10 @@ and mod_term('a) =
   | Invalid(string)
   | EmptyHole
   | MultiHole(list(any_t('a)))
-  | ModLet(pat_t('a), exp_t('a))
-  | ModType(tpat_t('a), typ_t('a))
+  | ModLet(modifier, pat_t('a), exp_t('a))
+  | ModType(modifier, tpat_t('a), typ_t('a))
   | ModExp(exp_t('a))
-  | ModuleMod(mpat_t('a), exp_t('a))
+  | ModuleMod(modifier, mpat_t('a), exp_t('a))
   /* Dynamics only: a `let` item some of whose binders substitution renamed,
      so that none captures a name of a value put under it. The list pairs each
      new name with the label the member keeps. */
@@ -195,11 +197,11 @@ and sig_term('a) =
   | Invalid(string)
   | EmptyHole
   | MultiHole(list(any_t('a)))
-  | SigLet(pat_t('a))
-  | SigType(tpat_t('a), option(typ_t('a)))
+  | SigLet(modifier, pat_t('a))
+  | SigType(modifier, tpat_t('a), option(typ_t('a)))
   /* `module M : S` declares a sub-module member (the MPat carries the
      optional signature). */
-  | SigModule(mpat_t('a))
+  | SigModule(modifier, mpat_t('a))
 and sig_t('a) = Annotated.t(sig_term('a), 'a)
 and mpat_term('a) =
   | Invalid(string)

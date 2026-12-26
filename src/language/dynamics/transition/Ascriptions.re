@@ -464,7 +464,7 @@ let seal =
     );
   let type_name = (item: Mod.t) =>
     switch (item.term) {
-    | ModType({ term: Var(n), _ }, _) => Some(TyVar.written(n))
+    | ModType(_, { term: Var(n), _ }, _) => Some(TyVar.written(n))
     | ModType(_)
     | Invalid(_)
     | EmptyHole
@@ -514,7 +514,7 @@ let seal =
             DHExp.ty_subst(~into_closures=true, def, tp, d)
           );
         switch (item.term) {
-        | ModType(tp, ty) =>
+        | ModType(_, tp, ty) =>
           let def = in_typ(ty);
           let dropped =
             List.filter(dropped, ~f=((tp', _)) =>
@@ -545,7 +545,7 @@ let seal =
             [
               {
                 ...item,
-                term: (ModType(tp, def): TermBase.mod_term),
+                term: (ModType(Plain, tp, def): TermBase.mod_term),
               },
               ...items,
             ],
@@ -577,7 +577,7 @@ let seal =
   let own_types =
     List.foldi(items, ~init=String.Map.empty, ~f=(i, types, item) =>
       switch (item.term, type_name(item)) {
-      | (ModType(_, ty), Some(name)) =>
+      | (ModType(_, _, ty), Some(name)) =>
         Map.set(types, ~key=name, ~data=(i, ty))
       | (ModType(_), None)
       | (
@@ -663,7 +663,7 @@ let seal =
                     type_member(name, ty)
                     |> Option.map(~f=ty =>
                          Mod.fresh(
-                           ModType(
+                           ModType(Plain,
                              TPat.fresh(Var(TyVar.of_written(name))),
                              ty,
                            ),

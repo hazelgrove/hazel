@@ -424,7 +424,7 @@ and closed_items =
       id,
     };
     switch (item.term) {
-    | SigType(tp, _) =>
+    | SigType(_, tp, _) =>
       TPat.alias_head(tp)
       |> Option.map(~f=((x, head, _)) => {
            let x = TyVar.written(x);
@@ -508,8 +508,8 @@ and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) =>
     ~f=(ctx, item: Sig.t) => {
       let shown = ctx => called(~fuel, ~definitions, new_scope(ctx));
       switch (item.term) {
-      | SigType(_,None) => (ctx,item)
-      | SigType(tp, Some(def)) =>
+      | SigType(_, _,None) => (ctx,item)
+      | SigType(_, tp, Some(def)) =>
         let (head, params) = Typ.head_and_params(tp);
         let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
         (ctx, Sig.map_typ(shown(inside), item));

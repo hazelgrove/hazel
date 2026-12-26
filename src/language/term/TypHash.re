@@ -221,11 +221,11 @@ and sig_item = (item: TermBase.Sig.t): option(t) => {
       combine(n, [of_string(x), h]);
     };
   switch (item.term) {
-  | SigLet(p) => value(p)
-  | SigModule({ term: Asc({ term: Var(x), _ }, ty), _ }) =>
+  | SigLet(_, p) => value(p)
+  | SigModule(_, { term: Asc({ term: Var(x), _ }, ty), _ }) =>
     member(35, x, Some(ty))
-  | SigType(p,None) => let+ hp = tpat(p); combine(36,[hp]);
-  | SigType(p, Some(ty)) =>
+  | SigType(_, p,None) => let+ hp = tpat(p); combine(36,[hp]);
+  | SigType(_, p, Some(ty)) =>
     let* hp = tpat(p);
     let+ h = hash(ty);
     combine(36, [hp, h]);

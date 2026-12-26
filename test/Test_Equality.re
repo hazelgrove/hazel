@@ -274,7 +274,7 @@ let tests = (
       `Quick,
       () => {
         let sig_ty = p =>
-          Language.Typ.temp(Sig(Open([Language.Sig.temp(SigLet(p))])));
+          Language.Typ.temp(Sig(Open([Language.Sig.temp(SigLet(Plain, p))])));
         let eq = (settings: Equality.equality, p1, p2) =>
           settings.typ(sig_ty(p1), sig_ty(p2));
         check(

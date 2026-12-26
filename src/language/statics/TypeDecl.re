@@ -203,7 +203,7 @@ and sig_item_scopes =
           };
         let ctx_after =
           switch (declares,read.term,Sig.member_of_item(read)) {
-          | (Some((_,name)),SigType(tp,None),Some(Type(_,params,None))) =>
+          | (Some((_,name)),SigType(_, tp,None),Some(Type(_,params,None))) =>
             Typ.bind_named(ctx,~name,~typ_kind=Sig.hidden_kind(params),fst(Typ.head_and_params(tp)),Abstract)
           | (Some(_),_,_) => Typ.bind_sig_value(ctx,read)
           | (None,_,_) => ctx
@@ -225,8 +225,8 @@ and sig_item_scopes =
         );
       };
       switch (written.term) {
-      | SigType(_,None) => value()
-      | SigType(tp, Some(def)) =>
+      | SigType(_, _,None) => value()
+      | SigType(_, tp, Some(def)) =>
         switch (resolve(ctx, tp, def)) {
         | None => value()
         | Some(decl) when Ctx.is_base_typ(decl.written) => (
@@ -261,7 +261,7 @@ and sig_item_scopes =
                 Option.is_some(declares)
                   ? Item({
                       ...written,
-                      term: SigType(TPat.rename(label, decl.binder), Some(typ)),
+                      term: SigType(Plain, TPat.rename(label, decl.binder), Some(typ)),
                     })
                   : Duplicate(Type(TyVar.written(label), [], Some(typ))),
               member:

@@ -2007,18 +2007,18 @@ let map_types_in_exp =
         item,
       );
     switch (term) {
-    | ModType(tp, def) =>
+    | ModType(q, tp, def) =>
       let (ctx, tp, def) = f_decl(ctx, tp, def);
-      (ctx, (ModType(tp, def): TermBase.Mod.term) |> rewrap);
-    | ModLet(p, def) =>
+      (ctx, (ModType(q, tp, def): TermBase.Mod.term) |> rewrap);
+    | ModLet(q, p, def) =>
       let (below, p, def) = binding(ctx, p, def);
-      (below, (ModLet(p, def): TermBase.Mod.term) |> rewrap);
+      (below, (ModLet(q, p, def): TermBase.Mod.term) |> rewrap);
     | ModRenamed(labels, p, def) =>
       let (below, p, def) = binding(ctx, p, def);
       (below, (ModRenamed(labels, p, def): TermBase.Mod.term) |> rewrap);
-    | ModuleMod(mp, def) =>
+    | ModuleMod(q, mp, def) =>
       let (below, mp, def) = module_binding(ctx, mp, def);
-      (below, (ModuleMod(mp, def): TermBase.Mod.term) |> rewrap);
+      (below, (ModuleMod(q, mp, def): TermBase.Mod.term) |> rewrap);
     | ModVal(x, _) => (keep_values_written(ctx, [x]), map())
     | ModExp(_)
     | Invalid(_)
@@ -2321,7 +2321,7 @@ and resolve_vars_in_items =
   Sig.declarations(items)
   |> List.folding_map(~init=ctx, ~f=(ctx, (item: Sig.t, declares)) =>
        switch (item.term) {
-       | SigType(tp, def) =>
+       | SigType(q, tp, def) =>
          let bound_as = kind =>
            switch (declares) {
            | Some((_, name)) => bind_named(ctx, ~name, tp, kind)
@@ -2331,7 +2331,7 @@ and resolve_vars_in_items =
          let def = Option.map(def,~f=resolve_vars(~on_line, ctx_def));
          let item: Sig.t = {
            ...item,
-           term: SigType(tp', def),
+           term: SigType(q, tp', def),
          };
          let (_, params) = head_and_params(tp);
          (bound_as(Option.value_map(def,~default=Ctx.Abstract,~f=kind_as_root(ctx_def, ~params))), item);
@@ -2342,9 +2342,9 @@ and resolve_vars_in_items =
        | MultiHole(_) =>
          let item: Sig.t =
            switch (item.term) {
-           | SigLet(p) => {
+           | SigLet(q, p) => {
                ...item,
-               term: SigLet(on_line(ctx, p)),
+               term: SigLet(q, on_line(ctx, p)),
              }
            | SigModule(_)
            | SigType(_)
@@ -2466,7 +2466,7 @@ let members_as_vars =
                       List.filter_map(
                         ClosedSig.items(items), ~f=(item: Sig.t) =>
                         switch (item.term) {
-                        | SigType(tp, _) =>
+                        | SigType(_, tp, _) =>
                           TPat.alias_head(tp)
                           |> Option.map(~f=((x, _, _)) =>
                                (Grammar.TypeRoot(TyVar.written(x)), x)
@@ -2647,8 +2647,8 @@ let show_vars_in_applied =
         ~f=(ctx, item) => {
           let of_type = Option.to_list(Sig.typ_of_item(item));
           switch (item.term) {
-          | SigType(_,None) => (ctx,[])
-          | SigType(tp, Some(def)) => in_decl(ctx, tp, def)
+          | SigType(_, _,None) => (ctx,[])
+          | SigType(_, tp, Some(def)) => in_decl(ctx, tp, def)
           | SigLet(_)
           | SigModule(_) => (
               bind_sig_value(ctx, item),
@@ -3038,7 +3038,7 @@ let written_apart_by =
       Sig.items(s)
       |> List.filter_map(~f=(item: Sig.t) =>
            switch (item.term) {
-           | SigType(tp, _) => List.hd(flatten_tpat(tp))
+           | SigType(_, tp, _) => List.hd(flatten_tpat(tp))
            | SigLet(_)
            | SigModule(_)
            | Invalid(_)
@@ -3059,7 +3059,7 @@ let written_apart_by =
     | Sig(s) =>
       List.concat_map(Sig.items(s), ~f=(item: Sig.t) =>
         switch (item.term) {
-        | SigType(tp, _) => flatten_tpat(tp)
+        | SigType(_, tp, _) => flatten_tpat(tp)
         | SigLet(_)
         | SigModule(_)
         | Invalid(_)
@@ -7897,7 +7897,7 @@ let rec print_written = (ty: t): string =>
   | Sig(s) =>
     let sig_item_str = (item: Sig.t) =>
       switch (item.term) {
-      | SigLet(p) =>
+      | SigLet(_, p) =>
         "let "
         ++ (
           switch (IdTagged.term_of(p)) {
@@ -7914,9 +7914,9 @@ let rec print_written = (ty: t): string =>
           | _ => "?"
           }
         )
-      | SigType(tp, t) =>
+      | SigType(_, tp, t) =>
         "type " ++ pretty_print_tvar(tp) ++ Option.value_map(t,~default="",~f=t=>" = " ++ print_written(t))
-      | SigModule(mp) => "module " ++ mpat_pretty_print(mp)
+      | SigModule(_, mp) => "module " ++ mpat_pretty_print(mp)
       | EmptyHole => "?"
       | Invalid(s) => s
       | MultiHole(_) => "?"

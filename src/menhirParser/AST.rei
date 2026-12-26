@@ -198,10 +198,10 @@ and exp =
   | Module(list(mod_item))
   | ModuleExp(mpat, exp, exp)
 and mod_item =
-  | ModItemLet(pat, exp)
-  | ModItemType(tpat, typ)
+  | ModItemLet(Language.Grammar.modifier, pat, exp)
+  | ModItemType(Language.Grammar.modifier, tpat, typ)
   | ModItemExp(exp)
-  | ModItemModule(mpat, exp)
+  | ModItemModule(Language.Grammar.modifier, mpat, exp)
 and mpat =
   | InvalidMPat(string)
   | EmptyHoleMPat
@@ -209,10 +209,10 @@ and mpat =
   | AscMPat(mpat, typ)
 [@deriving (show({ with_path: false }), sexp, eq)]
 and sig_item =
-  | SigItemLet(pat)
-  | SigItemType(tpat, typ)
-  | SigItemTypeAbstract(tpat)
-  | SigItemModule(mpat);
+  | SigItemLet(Language.Grammar.modifier, pat)
+  | SigItemType(Language.Grammar.modifier, tpat, typ)
+  | SigItemTypeAbstract(Language.Grammar.modifier, tpat)
+  | SigItemModule(Language.Grammar.modifier, mpat);
 let nonascii_name_chars: list(string);
 let nonascii_name_suffix: QCheck.Gen.t(string);
 let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string);

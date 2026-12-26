@@ -1462,13 +1462,13 @@ let looks_running = (n: int): int => {
         let name = Int.to_string(i);
         [
           Mod.fresh(
-            ModType(
+            ModType(Plain,
               TPat.fresh(Var(TyVar.of_written("T" ++ name))),
               Typ.temp(Atom(Int)),
             ),
           ),
           Mod.fresh(
-            ModLet(
+            ModLet(Plain,
               Pat.fresh(Var("x" ++ name)),
               Exp.fresh(Atom(Bool(true))),
             ),

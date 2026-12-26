@@ -702,7 +702,7 @@ x",
             Pat.asc(
               Pat.var("m"),
               Typ.sig_([
-                Language.Sig.fresh(SigType(TPat.var("T"), None)),
+                Language.Sig.fresh(SigType(Plain, TPat.var("T"), None)),
                 Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var("T"))),
               ]),
             ),
@@ -719,7 +719,7 @@ x",
         exp_check(
           ty_alias(
             TPat.var("S"),
-            Typ.sig_([Language.Sig.fresh(SigType(TPat.var("T"), None))]),
+            Typ.sig_([Language.Sig.fresh(SigType(Plain, TPat.var("T"), None))]),
             int(1),
           ),
           {|type S = { type T } in 1|},

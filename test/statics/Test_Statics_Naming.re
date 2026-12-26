@@ -414,9 +414,9 @@ let shown_tests = [
       })
       |> Typ.temp;
     let type_ = (x, def): Sig.t =>
-      SigType(Var(TyVar.of_written(x)) |> TPat.fresh, Some(def)) |> Sig.temp;
+      SigType(Plain, Var(TyVar.of_written(x)) |> TPat.fresh, Some(def)) |> Sig.temp;
     let value = (x, typ): Sig.t =>
-      SigLet(Asc(Var(x) |> Pat.fresh, typ) |> Pat.fresh) |> Sig.temp;
+      SigLet(Plain, Asc(Var(x) |> Pat.fresh, typ) |> Pat.fresh) |> Sig.temp;
     let sig_ = (items): Typ.t =>
       Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
     let int: Typ.t = Atom(Int) |> Typ.temp;
@@ -453,7 +453,7 @@ let shown_tests = [
     let (ctx, outer) = last(source("let it : M.T = ? in it"));
     let (_, inner) = last(source("let it : { type T = Bool } = ? in it"));
     let value = (x, typ): Sig.t =>
-      SigLet(Asc(Var(x) |> Pat.fresh, typ) |> Pat.fresh) |> Sig.temp;
+      SigLet(Plain, Asc(Var(x) |> Pat.fresh, typ) |> Pat.fresh) |> Sig.temp;
     let ty: Typ.t =
       Sig(
         Closed(ClosedSig.of_items([value("M", inner), value("y", outer)])),

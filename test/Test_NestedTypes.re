@@ -1025,7 +1025,7 @@ let walks = [
           Sig(
             Open([
               Sig.fresh(
-                SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), deep))),
+                SigLet(Plain, Pat.fresh(Asc(Pat.fresh(Var("a")), deep))),
               ),
             ]),
           ),
@@ -1086,7 +1086,7 @@ let walks = [
             Sig(
               Open([
                 Sig.fresh(
-                  SigLet(Pat.fresh(Asc(Pat.fresh(Var("a")), int_ty()))),
+                  SigLet(Plain, Pat.fresh(Asc(Pat.fresh(Var("a")), int_ty()))),
                 ),
               ]),
             ),

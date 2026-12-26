@@ -133,10 +133,10 @@ let rec flatten_mod = (m: TermBase.Mod.t): list(TermBase.Mod.t) =>
            | other => [Mod.of_exp(Exp.fresh(MultiHole([other])))],
        )
     |> List.concat
-  | ModLet(_, _)
-  | ModType(_, _)
+  | ModLet(_, _, _)
+  | ModType(_, _, _)
   | ModExp(_)
-  | ModuleMod(_, _)
+  | ModuleMod(_, _, _)
   | ModRenamed(_, _, _)
   | ModVal(_, _)
   | EmptyHole
@@ -169,7 +169,7 @@ let rec flatten_sig = (s: TermBase.Sig.t): list(TermBase.Sig.t) =>
        )
     |> List.concat
   | SigLet(_)
-  | SigType(_, _)
+  | SigType(_, _, _)
   | SigModule(_)
   | EmptyHole
   | Invalid(_) => [s]
@@ -1868,9 +1868,18 @@ and tpat_term: unsorted => TPat.term = {
 }
 /* Phase 1.2: Module parsing - placeholder implementation */
 and mod_ = unsorted => {
-  let term = mod_term(unsorted);
+  let (term,ids) = switch(unsorted){
+  | Pre(([(_,(F(Compound((Private | Readonly) as word)),[]))],[]), Mod(inner)) =>
+    let q: Grammar.modifier = word==Private ? Private : Readonly;
+    switch(inner.term){
+    | ModLet(Plain, p,d) => (Grammar.ModLet(q,p,d),ids(unsorted) @ IdTagged.ids(inner))
+    | ModuleMod(Plain, p,d) => (Grammar.ModuleMod(q,p,d),ids(unsorted) @ IdTagged.ids(inner))
+    | ModType(Plain, p,d) => (Grammar.ModType(q,p,d),ids(unsorted) @ IdTagged.ids(inner))
+    | _ => (mod_term(unsorted),ids(unsorted))
+    }
+  | _ => (mod_term(unsorted),ids(unsorted))
+  };
   let lexeme = take_lexeme();
-  let ids = ids(unsorted);
   return(m => Mod(m), ~lexeme, ids, term);
 }
 and mod_term: unsorted => TermBase.Mod.term = {
@@ -1908,13 +1917,13 @@ and mod_term: unsorted => TermBase.Mod.term = {
     }
   /* ModLet: let p = e - the pattern is inside the tile, expression is the body */
   | Pre(([(_id, (F(Compound(ModLet)), [Pat(p)]))], []), Exp(e)) =>
-    ret(ModLet(p, e))
+    ret(ModLet(Plain, p, e))
   /* ModuleMod: module M = e - MPat inside tile, expression is the body */
   | Pre(([(_id, (F(Compound(ModuleMod)), [MPat(mp)]))], []), Exp(e)) =>
-    ret(ModuleMod(mp, e))
+    ret(ModuleMod(Plain, mp, e))
   /* ModType: type t = T - the tpat is inside the tile, type is the body */
   | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
-    ret(ModType(tp, ty))
+    ret(ModType(Plain, tp, ty))
   /* Expression-level structures (binary ops, prefix, postfix) - wrap as ModExp */
   /* A projection's right side is a label. */
   | Bin(Exp(_), _, Exp(_) | Label(_)) as tm => ret(ModExp(exp(tm)))
@@ -1923,9 +1932,18 @@ and mod_term: unsorted => TermBase.Mod.term = {
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
 and sig_ = unsorted => {
-  let term = sig_term(unsorted);
+  let (term,ids) = switch(unsorted){
+  | Pre(([(_,(F(Compound((Private | Readonly) as word)),[]))],[]), Sig(inner)) =>
+    let q: Grammar.modifier = word==Private ? Private : Readonly;
+    switch(inner.term){
+    | SigLet(Plain, p) => (Grammar.SigLet(q,p),ids(unsorted) @ IdTagged.ids(inner))
+    | SigType(Plain, p,d) => (Grammar.SigType(q,p,d),ids(unsorted) @ IdTagged.ids(inner))
+    | SigModule(Plain, p) => (Grammar.SigModule(q,p),ids(unsorted) @ IdTagged.ids(inner))
+    | _ => (sig_term(unsorted),ids(unsorted))
+    }
+  | _ => (sig_term(unsorted),ids(unsorted))
+  };
   let lexeme = take_lexeme();
-  let ids = ids(unsorted);
   return(s => Sig(s), ~lexeme, ids, term);
 }
 and sig_term: unsorted => TermBase.Sig.term = {
@@ -1961,16 +1979,16 @@ and sig_term: unsorted => TermBase.Sig.term = {
     }
   /* SigLet: let p - the pattern is the body */
   | Pre(([(_id, (F(Compound(SigLet)), []))], []), Pat(p)) =>
-    ret(SigLet(p))
+    ret(SigLet(Plain, p))
   /* SigType: type t = T - the tpat is inside the tile, type is the body */
   | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
-    ret(SigType(tp, Some(ty)))
+    ret(SigType(Plain, tp, Some(ty)))
   /* SigTypeAbstract: type T - an abstract type member */
   | Pre(([(_id, (F(Compound(SigTypeAbstract)), []))], []), TPat(tp)) =>
-    ret(SigType(tp,None))
+    ret(SigType(Plain, tp,None))
   /* SigModule: module m : S - the module name pattern is the body */
   | Pre(([(_id, (F(Compound(SigModule)), []))], []), MPat(mp)) =>
-    ret(SigModule(mp))
+    ret(SigModule(Plain, mp))
   | (Bin(Exp(_), _, Exp(_) | Label(_)) | Pre(_, Exp(_)) | Post(Exp(_), _)) as tm =>
     hosted(tm)
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));

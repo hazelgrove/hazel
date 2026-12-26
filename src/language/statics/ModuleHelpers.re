@@ -97,7 +97,7 @@ let exported_names = (items: list(Mod.t)): Id.Map.t(exported) =>
       let values = Mod.labels(item);
       let type_ =
         switch (item.term) {
-        | ModType(tpat, _) =>
+        | ModType(_, tpat, _) =>
           TPat.head_name_of(tpat) |> Option.map(~f=TyVar.written)
         | Invalid(_)
         | EmptyHole
@@ -416,7 +416,7 @@ let at_written_signature =
            );
       let signature = items => Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
       let kept = signature(items);
-      List.exists(written,~f=item => switch(item.term){ | SigType(_,None)=>true | _=>false })
+      List.exists(written,~f=item => switch(item.term){ | SigType(_, _,None)=>true | _=>false })
       && Typ.is_consistent(ctx,signature(filled),kept) ? ana : kept;
     | (None, _)
     | (_, None) => ty

@@ -717,7 +717,7 @@ let equality_with =
     | (MultiHole(xs1), MultiHole(xs2)) =>
       binds_nothing(List.equal(any', xs1, xs2))
     | (MultiHole(_), _) => None
-    | (ModLet(p1, e1), ModLet(p2, e2)) =>
+    | (ModLet(q1, p1, e1), ModLet(q2, p2, e2)) when Grammar.equal_modifier(q1,q2) =>
       binds(
         pat_with(
           ~exp_alpha=false,
@@ -732,24 +732,24 @@ let equality_with =
       )
     /* An evaluated binding equals the literal binding `let x = e`, and, as it
        prints so if its name is capitalized, `module X = e` (ExpToSegment). */
-    | (ModVal(x1, e1), ModLet({ term: Var(x2), _ }, e2))
-    | (ModLet({ term: Var(x1), _ }, e1), ModVal(x2, e2))
-    | (ModVal(x1, e1), ModuleMod({ term: Var(x2), _ }, e2))
-    | (ModuleMod({ term: Var(x1), _ }, e1), ModVal(x2, e2))
+    | (ModVal(x1, e1), ModLet(_, { term: Var(x2), _ }, e2))
+    | (ModLet(_, { term: Var(x1), _ }, e1), ModVal(x2, e2))
+    | (ModVal(x1, e1), ModuleMod(_, { term: Var(x2), _ }, e2))
+    | (ModuleMod(_, { term: Var(x1), _ }, e1), ModVal(x2, e2))
     | (ModVal(x1, e1), ModVal(x2, e2)) =>
       String.equal(x1, x2)
         ? binds(Some(Alphas.singleton(x1, x1)), e1, e2) : None
     /* A renamed binder compares as the member it is: under the same label. */
     | (ModRenamed(ls1, p1, e1), ModRenamed(ls2, p2, e2)) =>
       binds(renamed((ls1, p1), (ls2, p2)), e1, e2)
-    | (ModRenamed(ls1, p1, e1), ModLet(p2, e2)) =>
+    | (ModRenamed(ls1, p1, e1), ModLet(_, p2, e2)) =>
       binds(renamed((ls1, p1), ([], p2)), e1, e2)
-    | (ModLet(p1, e1), ModRenamed(ls2, p2, e2)) =>
+    | (ModLet(_, p1, e1), ModRenamed(ls2, p2, e2)) =>
       binds(renamed(([], p1), (ls2, p2)), e1, e2)
     | (ModRenamed(_, _, _), _) => None
     | (ModVal(_, _), _) => None
-    | (ModLet(_, _), _) => None
-    | (ModType(tp1, t1), ModType(tp2, t2)) =>
+    | (ModLet(_, _, _), _) => None
+    | (ModType(q1, tp1, t1), ModType(q2, tp2, t2)) when Grammar.equal_modifier(q1,q2) =>
       type_def(
         ~type_alpha=false,
         ~equal_to=TypWalk.visits(),
@@ -761,10 +761,10 @@ let equality_with =
       |> Option.map(~f=alphas_typ' =>
            (alphas_exp, Alphas.combine(alphas_typ', alphas_typ))
          )
-    | (ModType(_, _), _) => None
+    | (ModType(_, _, _), _) => None
     | (ModExp(e1), ModExp(e2)) => binds_nothing(exp'(e1, e2))
     | (ModExp(_), _) => None
-    | (ModuleMod(mp1, e1), ModuleMod(mp2, e2)) =>
+    | (ModuleMod(q1, mp1, e1), ModuleMod(q2, mp2, e2)) when Grammar.equal_modifier(q1,q2) =>
       binds(
         mpat(
           ~exp_alpha=false,
@@ -777,7 +777,7 @@ let equality_with =
         e1,
         e2,
       )
-    | (ModuleMod(_, _), _) => None
+    | (ModuleMod(_, _, _), _) => None
     };
   }
   and pat =
@@ -1178,13 +1178,13 @@ let equality_with =
     | (MultiHole(xs1), MultiHole(xs2)) =>
       binds_nothing(List.equal(any', xs1, xs2))
     | (MultiHole(_), _) => None
-    | (SigLet(p1), SigLet(p2)) =>
+    | (SigLet(q1, p1), SigLet(q2, p2)) when Grammar.equal_modifier(q1,q2) =>
       pat_with(~exp_alpha=false, ~equal_to, alphas_exp, alphas_typ, p1, p2)
       |> Option.is_some
       |> binds_nothing
     | (SigLet(_), _) => None
-    | (SigType(tp1,None), SigType(tp2,None)) => tpat(~type_alpha=false,tp1,tp2)
-    | (SigType(tp1, Some(t1)), SigType(tp2, Some(t2))) =>
+    | (SigType(q1, tp1,None), SigType(q2, tp2,None)) when Grammar.equal_modifier(q1,q2) => tpat(~type_alpha=false,tp1,tp2)
+    | (SigType(q1, tp1, Some(t1)), SigType(q2, tp2, Some(t2))) when Grammar.equal_modifier(q1,q2) =>
       type_def(
         ~type_alpha=false,
         ~equal_to,
@@ -1193,8 +1193,8 @@ let equality_with =
         (tp1, t1),
         (tp2, t2),
       )
-    | (SigType(_, _), _) => None
-    | (SigModule(mp1), SigModule(mp2)) =>
+    | (SigType(_, _, _), _) => None
+    | (SigModule(q1, mp1), SigModule(q2, mp2)) when Grammar.equal_modifier(q1,q2) =>
       mpat(~exp_alpha=false, ~equal_to, alphas_exp, alphas_typ, mp1, mp2)
       |> Option.is_some
       |> binds_nothing

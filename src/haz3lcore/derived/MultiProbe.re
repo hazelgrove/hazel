@@ -222,7 +222,7 @@ let term_is_let = (term: Language.Any.t): bool =>
  * an expression that does have a value. */
 let term_is_mod_declaration = (term: Language.Any.t): bool =>
   switch (term) {
-  | Mod({ term: ModLet(_, _) | ModType(_, _) | ModuleMod(_, _), _ }) =>
+  | Mod({ term: ModLet(_, _, _) | ModType(_, _, _) | ModuleMod(_, _, _), _ }) =>
     true
   | Mod({
       term:

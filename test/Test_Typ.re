@@ -1599,14 +1599,14 @@ let bind_tvar_tests = {
               Sig(
                 Open([
                   Sig.fresh(
-                    SigLet(
+                    SigLet(Plain,
                       Pat.fresh(
                         Asc(Pat.fresh(Var("x")), var_at(use_let, t)),
                       ),
                     ),
                   ),
                   Sig.fresh(
-                    SigModule(
+                    SigModule(Plain,
                       MPat.fresh(
                         Asc(
                           MPat.fresh(Var("M")),
@@ -2646,7 +2646,7 @@ let sig_tests = {
     "Typ.Sig",
     [
       test_case("a hidden member has an owner and no definition", `Quick, () => {
-        let hidden = Sig.fresh(SigType(F.TPat.var("T"),None));
+        let hidden = Sig.fresh(SigType(Plain, F.TPat.var("T"),None));
         let s = close(ctx,sg([hidden,sv("x",F.Typ.var("T"))]));
         let bind = (ctx,name) => Typ.bind_var(ctx,~name,~id=Typ.rep_id(F.Typ.int()),~typ=s,());
         let (ctx,a)=bind(ctx,"A");
@@ -4817,7 +4817,7 @@ let binder_property_tests = {
                 };
               let (bound, own) =
                 switch (item.term, Sig.member_of_item(item)) {
-                | (SigType(tp, _), Some(Type(label, _, _))) =>
+                | (SigType(_, tp, _), Some(Type(label, _, _))) =>
                   let n = number();
                   (
                     [(TPat.tyvar_of_utpat(tp), n), ...bound],

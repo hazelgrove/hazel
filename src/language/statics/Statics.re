@@ -243,9 +243,9 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
   | Module(items) =>
     List.concat_map(items, ~f=(item: Mod.t) =>
       switch (item.term) {
-      | ModLet(p, def)
+      | ModLet(_, p, def)
       | ModRenamed(_, p, def) => of_binding(p, def)
-      | ModuleMod(mp, def) => of_binding(MPat.to_pat(mp), def)
+      | ModuleMod(_, mp, def) => of_binding(MPat.to_pat(mp), def)
       | ModType(_)
       | ModExp(_)
       | ModVal(_)
@@ -4188,7 +4188,7 @@ and uexp_to_info_map_core =
             go_items(~ctx, ~siblings, ~redefined, rest, m);
           let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
           switch (item.term) {
-          | ModLet(p, def) =>
+          | ModLet(_, p, def) =>
             let (binder, def) = SugaredLet.desugar(p, def);
             let (f, c, m) =
               binding_item(
@@ -4205,7 +4205,7 @@ and uexp_to_info_map_core =
                 m,
               );
             let m = FunctionSugar.add_binder_infos(m, ~user_pat=p);
-            (with_item(c, item, ModLet(f.p_elab, f.def_elab)), m);
+            (with_item(c, item, ModLet(Plain, f.p_elab, f.def_elab)), m);
           | ModRenamed(labels, p, def) =>
             let (f, c, m) =
               binding_item(
@@ -4225,7 +4225,7 @@ and uexp_to_info_map_core =
               with_item(c, item, ModRenamed(labels, f.p_elab, f.def_elab)),
               m,
             );
-          | ModuleMod(mp, def) =>
+          | ModuleMod(_, mp, def) =>
             let (f, c, m) =
               binding_item(
                 ~ctx,
@@ -4240,8 +4240,8 @@ and uexp_to_info_map_core =
                 def,
                 m,
               );
-            (with_item(c, item, ModLet(f.p_elab, f.def_elab)), m);
-          | ModType(tpat, def) =>
+            (with_item(c, item, ModLet(Plain, f.p_elab, f.def_elab)), m);
+          | ModType(_, tpat, def) =>
             switch (TypeDecl.resolve(ctx, tpat, def)) {
             /* Bound as a `type` alias is. The member is named by its label. */
             | Some(decl) when !Ctx.is_base_typ(decl.written) =>
@@ -4329,7 +4329,7 @@ and uexp_to_info_map_core =
                 with_item(
                   c,
                   item,
-                  ModType(
+                  ModType(Plain,
                     TPat.to_written(decl.binder),
                     embedded_typ(ctx, decl.typ),
                   ),
@@ -7251,14 +7251,14 @@ and mod_to_info_map =
     let (co_ctxs, _, m) =
       multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
     (CoCtx.union(co_ctxs), Mod(m_term), add_mod_info(m));
-  | ModLet(p, e)
+  | ModLet(_, p, e)
   | ModRenamed(_, p, e) =>
     let (co_ctx_e, _, m) =
       any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(e), m);
     let (co_ctx_p, _, m) =
       any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Pat(p), m);
     (CoCtx.union([co_ctx_e, co_ctx_p]), Mod(m_term), add_mod_info(m));
-  | ModType(tp, t) =>
+  | ModType(_, tp, t) =>
     let (co_ctx, m) =
       type_item_to_info_map(~only_type, ~ctx, ~ancestors, tp, t, m);
     (co_ctx, Mod(m_term), add_mod_info(m));
@@ -7267,7 +7267,7 @@ and mod_to_info_map =
     let (co_ctx, _, m) =
       any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Exp(e), m);
     (co_ctx, Mod(m_term), m);
-  | ModuleMod(mp, e) =>
+  | ModuleMod(_, mp, e) =>
     let (co_ctx_mp, _, m) =
       any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, MPat(mp), m);
     let (co_ctx_e, _, m) =
@@ -7337,7 +7337,7 @@ and sig_to_info_map =
     | MultiHole(_) => [IsMulti]
     | EmptyHole
     | SigLet(_)
-    | SigType(_, _)
+    | SigType(_, _, _)
     | SigModule(_) => []
     };
   let info =
@@ -7365,7 +7365,7 @@ and sig_to_info_map =
       |> Option.exists(~f=Info.is_syntax_error);
     let m = is_said ? add_missing_info(ids, info, m) : add_sig_info(m);
     (CoCtx.union(co_ctxs), Sig(s_term), m);
-  | SigLet(p) =>
+  | SigLet(_, p) =>
     let hole_co_ctx =
       CoCtx.singleton(
         "$hole",
@@ -7384,12 +7384,12 @@ and sig_to_info_map =
         m,
       );
     (p.typ_co_ctx, Sig(s_term), add_sig_info(m));
-  | SigType(tp,None) => let (head,m) = utpat_to_info_map(~only_type,~ctx,~ancestors,~at_alias_head=true,~alias_kind=Sig.hidden_kind(snd(Typ.head_and_params(tp))),tp,m); (head.co_ctx,Sig(s_term),add_sig_info(m));
-  | SigType(tp, Some(t)) =>
+  | SigType(_, tp,None) => let (head,m) = utpat_to_info_map(~only_type,~ctx,~ancestors,~at_alias_head=true,~alias_kind=Sig.hidden_kind(snd(Typ.head_and_params(tp))),tp,m); (head.co_ctx,Sig(s_term),add_sig_info(m));
+  | SigType(_, tp, Some(t)) =>
     let (co_ctx, m) =
       type_item_to_info_map(~only_type, ~ctx, ~ancestors, tp, t, m);
     (co_ctx, Sig(s_term), add_sig_info(m));
-  | SigModule(mp) =>
+  | SigModule(_, mp) =>
     let (co_ctx, _, m) =
       any_to_info_map(~only_type, ~ctx, ~ancestors, MPat(mp), m);
     (co_ctx, Sig(s_term), add_sig_info(m));

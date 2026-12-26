@@ -1612,7 +1612,7 @@ let mod_view =
        term view already names the class). */
     let subject =
       switch (user_term.term) {
-      | ModType(tp, _) =>
+      | ModType(_, tp, _) =>
         switch (TPat.alias_head(tp)) {
         | Some((name, _, _)) => code(TyVar.written(name))
         | None => text(Cls.show(cls))

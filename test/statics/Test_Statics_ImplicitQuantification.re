@@ -163,7 +163,7 @@ let exp_forms: list((string, bool, Exp.term)) = {
   let one = Exp.fresh(Atom(Int(Bigint.of_int(1))));
   let p = Pat.fresh(Var("x"));
   let t = Typ.fresh(Atom(Int));
-  let items = [Mod.fresh(ModLet(p, one))];
+  let items = [Mod.fresh(ModLet(Plain, p, one))];
   [
     ("a hole", true, EmptyHole),
     ("a literal", true, Atom(Bool(true))),
