@@ -136,7 +136,6 @@ let bind = (scope: scope, x: string, t: ty): scope => {
     | Bool
     | Param
     | List(_)
-    | Named(_)
     | Pair(_)
     | Arrow(_)
     | Quoted
@@ -158,7 +157,6 @@ let fresh = (scope: scope, t: ty): string =>
   | Bool
   | Param
   | List(_)
-  | Named(_)
   | Pair(_)
   | Arrow(_)
   | Labeled(_)
@@ -305,7 +303,6 @@ and gen_for = (scope, t, depth, st): string =>
   | Bool
   | Param
   | List(_)
-  | Named(_)
   | Pair(_)
   | Arrow(_)
   | Quoted
@@ -415,7 +412,6 @@ let gen_recursive_definition = (scope: scope, st): (scope, string) => {
       | Bool
       | Param
       | List(_)
-      | Named(_)
       | Pair(_)
       | Arrow(_)
       | Quoted

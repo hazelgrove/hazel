@@ -434,7 +434,6 @@ module Shrink = {
       | Entry(_) => empty
       | Parens(t) => return(t)
       | List(_)
-      | Named(_)
       | Arrow(_)
       | Tuple(_)
       | Record(_)

@@ -7418,7 +7418,9 @@ let defs_exclude_bodies_test = (text: string, expected: string) =>
           Language.IdTagged.rep_id(term),
           z,
         )
-        |> Option.map(~f=z => String.strip(Printer.selected_text(z)));
+        |> Option.map(~f=z =>
+             String.strip(Printer.copied(~shown=false, z).text)
+           );
       check(option(string), text, Some(expected), selected);
     },
   );

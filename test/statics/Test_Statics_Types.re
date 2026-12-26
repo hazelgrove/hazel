@@ -1436,23 +1436,19 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
     ),
     inconsistent_typecheck(
       "An Int is not an JS(Int)",
-      parse_exp("let x : JS(Int) = 3 in x"),
+      "let x : JS(Int) = 3 in x",
     ),
     inconsistent_typecheck(
       "JS(Int) is not JS(Float)",
-      parse_exp("let m : JS(Int) = pure(1) in let n : JS(Float) = m in 1"),
+      "let m : JS(Int) = pure(1) in let n : JS(Float) = m in 1",
     ),
     inconsistent_typecheck(
       "A set answers (), not Int",
-      parse_exp(
-        "let a = floats32(1) in let m : JS(Int) = set(cell(a, 0), 1.) in 1",
-      ),
+      "let a = floats32(1) in let m : JS(Int) = set(cell(a, 0), 1.) in 1",
     ),
     inconsistent_typecheck(
       "A Cell(Float) is not an JS(Float)",
-      parse_exp(
-        "let c : Cell(Float) = cell(floats32(1), 0) in let m : JS(Float) = c in 1",
-      ),
+      "let c : Cell(Float) = cell(floats32(1), 0) in let m : JS(Float) = c in 1",
     ),
     /* a record that can be written, Obj(T); a run with a scope, run_in : forall a -> (forall s
        -> ST(s, a)) -> a, whose answer's type is chosen outside the scope s, so an array made in the run cannot be it */
@@ -1463,13 +1459,11 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
     ),
     inconsistent_typecheck(
       "A field is named by a String",
-      parse_exp({|let o = obj((x = 1)) in field(o, 1)|}),
+      {|let o = obj((x = 1)) in field(o, 1)|},
     ),
     inconsistent_typecheck(
       "Obj(T) is not Cell(T)",
-      parse_exp(
-        {|let o : Obj((x = Int)) = obj((x = 1)) in let c : Cell((x = Int)) = o in 1|},
-      ),
+      {|let o : Obj((x = Int)) = obj((x = 1)) in let c : Cell((x = Int)) = o in 1|},
     ),
     fully_consistent_typecheck(
       ~normalize=true,
@@ -1479,35 +1473,27 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
     ),
     inconsistent_typecheck(
       "An array made in a run with a scope is not its answer",
-      parse_exp("run_in@<Float>(typfun s -> floats32_in@<s>(2))"),
+      "run_in@<Float>(typfun s -> floats32_in@<s>(2))",
     ),
     inconsistent_typecheck(
       "An array made in a run with a scope is not its answer, through a bind",
-      parse_exp(
-        "run_in@<Float>(typfun s -> bind_in@<s>@<Floats32In(s)>@<Floats32In(s)>(floats32_in@<s>(2), fun a -> pure_in@<s>@<Floats32In(s)>(a)))",
-      ),
+      "run_in@<Float>(typfun s -> bind_in@<s>@<Floats32In(s)>@<Floats32In(s)>(floats32_in@<s>(2), fun a -> pure_in@<s>@<Floats32In(s)>(a)))",
     ),
     inconsistent_typecheck(
       "A run's answer type cannot name its scope",
-      parse_exp("run_in@<Floats32In(s)>(typfun s -> floats32_in@<s>(2))"),
+      "run_in@<Floats32In(s)>(typfun s -> floats32_in@<s>(2))",
     ),
     inconsistent_typecheck(
       "An array of another scope is not one of this scope",
-      parse_exp(
-        "typfun t -> run_in@<Float>(typfun s -> bind_in@<s>@<Floats32In(t)>@<Float>(floats32_in@<s>(2), fun a -> pure_in@<s>@<Float>(1.)))",
-      ),
+      "typfun t -> run_in@<Float>(typfun s -> bind_in@<s>@<Floats32In(t)>@<Float>(floats32_in@<s>(2), fun a -> pure_in@<s>@<Float>(1.)))",
     ),
     inconsistent_typecheck(
       "A cell of the scope is not a run's answer",
-      parse_exp(
-        "run_in@<Float>(typfun s -> bind_in@<s>@<Floats32In(s)>@<CellIn(s, Float)>(floats32_in@<s>(2), fun a -> pure_in@<s>@<CellIn(s, Float)>(cell_in@<s>(a, 0))))",
-      ),
+      "run_in@<Float>(typfun s -> bind_in@<s>@<Floats32In(s)>@<CellIn(s, Float)>(floats32_in@<s>(2), fun a -> pure_in@<s>@<CellIn(s, Float)>(cell_in@<s>(a, 0))))",
     ),
     inconsistent_typecheck(
       "A cell's type cannot name the scope outside it",
-      parse_exp(
-        "run_in@<CellIn(s, Float)>(typfun s -> bind_in@<s>@<Floats32In(s)>@<CellIn(s, Float)>(floats32_in@<s>(2), fun a -> pure_in@<s>@<CellIn(s, Float)>(cell_in@<s>(a, 0))))",
-      ),
+      "run_in@<CellIn(s, Float)>(typfun s -> bind_in@<s>@<Floats32In(s)>@<CellIn(s, Float)>(floats32_in@<s>(2), fun a -> pure_in@<s>@<CellIn(s, Float)>(cell_in@<s>(a, 0))))",
     ),
     fully_consistent_typecheck(
       ~normalize=true,
@@ -1526,7 +1512,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
       () => {
         // This was https://github.com/hazelgrove/hazel/issues/1459 which used to crash statics.
         // With type-level application syntax, it is now a kind error rather than a parse failure.
-        let exp = parse_exp("type x = Int(Float) in let y : x =  1");
+        let exp = "type x = Int(Float) in let y : x =  1";
         let s = statics(exp);
         let marks = errors(s) |> List.map(~f=snd) |> List.concat;
 
@@ -1580,7 +1566,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
           Statics.mk(
             CoreSettings.on,
             Builtins.ctx_init(Some(Int)),
-            parse_exp("if - 1.5 then 1 else 2"),
+            "if - 1.5 then 1 else 2",
           );
         check(
           int,
