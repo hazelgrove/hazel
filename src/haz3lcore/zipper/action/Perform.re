@@ -353,6 +353,7 @@ let rec go =
           { zipper: z, col_target }: state,
         )
         : Action.Result.t(Zipper.t) => {
+  let source = PageStatics.of_cache(statics);
   let maybe_reassoc = Reassociate.go;
   /* Paste is a rare bulk edit that can leave incomplete delimiter forms
      anywhere in the pasted region, so it gets the thorough (full-relatives)
@@ -367,7 +368,7 @@ let rec go =
       z,
     )
     |> Option.bind(
-         ~f=Introduce.introduce(Indicated.ci_of(z, PageStatics.of_cache(statics))),
+         ~f=Introduce.introduce(Indicated.ci_of(z, source)),
        )
     |> return(CantIntroduce)
   /* A linebreak never splits a string or label: an expression string
@@ -376,11 +377,11 @@ let rec go =
       when
         String.contains(clipboard, '\n') && Zipper.within_string_or_label(z) =>
     String.substr_replace_all(clipboard, ~pattern="\r\n", ~with_="\n")
-    |> text_in_string(~elaborated=PageStatics.of_cache(statics), z)
+    |> text_in_string(~elaborated=source, z)
     |> return(CantPaste)
   | Insert(char)
       when String.contains(char, '\n') && Zipper.within_string_or_label(z) =>
-    text_in_string(~elaborated=PageStatics.of_cache(statics), z, char)
+    text_in_string(~elaborated=source, z, char)
     |> return(Cant_insert)
   | Paste(clipboard) =>
     let clipboard = Unicode.nfc_outside_strings(clipboard);
@@ -521,7 +522,7 @@ let rec go =
       Buffer.go(
         ~root,
         ~seg=?CachedSyntax.semantic_source(z, syntax),
-        ~ci=Indicated.ci_for_completion(z, PageStatics.of_cache(statics)),
+        ~ci=Indicated.ci_for_completion(z, source),
         a,
         z,
       )
@@ -533,7 +534,7 @@ let rec go =
       z,
       syntax.projector_list,
       ProjectorPerform.refractor_list(z),
-      ~elaborated=PageStatics.of_cache(statics),
+      ~elaborated=source,
       ~root,
     )
   | AdjustIndent(d, gate) =>
@@ -556,7 +557,7 @@ let rec go =
     }
   | Move(d) =>
     Move.go(
-      ~statics=PageStatics.of_cache(statics),
+      ~statics=source,
       /* Only NextProblem consumes this sequence. Even finding its holes
          walks the entire segment, including inside every definition. */
       ~problem_ids=
@@ -566,10 +567,10 @@ let rec go =
               /* A mark on syntax a projector folds away is reached at the
                  projector. */
               Sequence.filter_map(
-                Sequence.of_list(PageStatics.marks(PageStatics.of_cache(statics)).errors @ PageStatics.marks(PageStatics.of_cache(statics)).warnings),
+                {let marks = PageStatics.marks(source); Sequence.of_list(marks.errors @ marks.warnings)},
                 ~f=
                   ErrorSites.located(
-                    ~info_map=PageStatics.of_cache(statics),
+                    ~info_map=source,
                     ~measured=syntax.measured,
                   ),
               ),
@@ -654,12 +655,12 @@ let rec go =
     Select.select_enclosing_term(
       syntax.term_data,
       syntax.measured,
-      PageStatics.of_cache(statics),
+      source,
       z,
     )
     |> return(Cant_select)
   | Select(Smart(clicks, side)) =>
-    Select.smart(syntax.term_data, PageStatics.of_cache(statics), ~side, clicks, z)
+    Select.smart(syntax.term_data, source, ~side, clicks, z)
     |> return(Cant_select)
   | Select(Term(Id(id, d))) =>
     switch (
@@ -769,7 +770,7 @@ let rec go =
   | Insert(char) =>
     LocalReformat.around(~root, ~enabled=settings.auto_reindent, z, z =>
       z
-      |> Insert.go(char, ~ci=Indicated.ci_of(z, PageStatics.of_cache(statics)), ~root)
+      |> Insert.go(char, ~ci=Indicated.ci_of(z, source), ~root)
       |> Option.map(~f=maybe_reassoc)
     )
     |> return(Cant_insert)

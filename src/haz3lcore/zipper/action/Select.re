@@ -739,8 +739,8 @@ let parent_is_rule = (id: Id.t, z: t, info_map): option(Id.t) => {
   let parent_cls = {
     let* parent_id =
       PageStatics.parent(info_map, id);
-    let+ parent_statics = PageStatics.lookup(parent_id, info_map);
-    Language.Statics.Info.cls_of(parent_statics);
+    let+ parent_statics = PageStatics.optional(PageStatics.here(info_map,parent_id));
+    parent_statics.cls;
   };
   switch (is_inside_rule(z)) {
   | Some(rule_id) when parent_cls == Some(Exp(Match)) => Some(rule_id)

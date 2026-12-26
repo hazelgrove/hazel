@@ -29,6 +29,19 @@ let seg_root_id = (seg: Base.segment): option(Id.t) =>
   | _ => None
   };
 
+/* Both menu eligibility and placement try the written syntax first.
+   Only a projector opting into elaboration gets a second chance. */
+let init_model = (kind, any: Language.Any.t, ~elaborated) => {
+  let (module P) = ProjectorInit.to_module(kind);
+  switch(P.init(any),any) {
+  | (Some(_) as model,_) => model
+  | (None,Exp(exp)) when P.elaborate_syntax =>
+    let* term = PageStatics.optional(PageStatics.projection(elaborated, Language.Exp.rep_id(exp)));
+    P.init(Exp(term));
+  | (None,_) => None
+  };
+};
+
 /* Initialize a projector on a segment. For projectors with
  * elaborate_syntax=true, if the raw syntax doesn't pass init,
  * validates against the elaborated form but stores the original
@@ -40,21 +53,10 @@ let init =
       ~elaborated: PageStatics.t,
     )
     : option(syntax) => {
-  let (module P) = ProjectorInit.to_module(kind);
   let orig_piece = Segment.parenthesize(seg);
-  let any = MakeTerm.for_projection(seg);
-
-  /* Try raw syntax first; for elaborate_syntax projectors, fall back to the
-     elaborated form keyed by the term's id. */
-  switch (Option.bind(any, ~f=ProjectorInit.init(kind, orig_piece, _)), any) {
-  | (Some(_) as result, _) => result
-  | (None, Some(Exp(exp))) when P.elaborate_syntax =>
-    let* elab_exp =
-      PageStatics.optional(PageStatics.projection(elaborated,Language.Exp.rep_id(exp)));
-    let+ model_str = P.init(Exp(elab_exp));
-    Base.Projector(ProjectorCore.mk(kind, orig_piece, model_str));
-  | (None, _) => None
-  };
+  let* any = MakeTerm.for_projection(seg);
+  let+ model = init_model(kind,any,~elaborated);
+  Base.Projector(ProjectorCore.mk(kind,orig_piece,model));
 };
 
 /* Migrate a refractor from one ID to another (if present) */

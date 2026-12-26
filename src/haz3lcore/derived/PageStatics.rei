@@ -2,7 +2,7 @@
    identifies a check including root, context and settings, not a piece id. */
 type t;
 let of_cache: CachedStatics.t => t;
-/* For standalone, synchronous analyses without a page (tools and tests). */
+/* For standalone, synchronous analyses without a page or problem lists (tools and tests). */
 let local: (~elaborated:Language.Exp.t=?, Language.Statics.Map.t) => t;
 let empty: t;
 
@@ -14,9 +14,11 @@ let optional: answer(option('a)) => option('a);
 let items: answer(list('a)) => list('a);
 let enabled: answer(bool) => bool;
 
-/* The local inspector may need full detail at this id. */
-let here: (t, Language.Id.t) => answer(option(Language.Info.t));
-/* Optional details, absent also while waiting. Parent skips hidden ancestors. */
+/* Small facts for one id. ty is the elaborated expression type, matched
+   pattern type or module item type as defined by Statics.Map.ty_of. */
+type term = {cls:Language.Cls.t, sort:Language.Sort.t,ty:option(Language.Typ.t),error:bool,warning:bool};
+let here: (t, Language.Id.t) => answer(option(term));
+/* Local details (including context and user syntax, never wire data), absent also while waiting. Parent skips hidden ancestors. */
 let lookup: (Language.Id.t,t) => option(Language.Info.t);
 let lookup_exp: (Language.Id.t,t) => option(Language.Info.exp);
 let ty_of: (Language.Id.t,t) => option(Language.Typ.t);

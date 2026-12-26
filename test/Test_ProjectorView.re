@@ -34,8 +34,6 @@ let draw =
       ~dynamics=Id.Map.empty,
       ~sample_focus=Language.Sample.Focus.init,
       ~editor_active=true,
-      ~error_ids=[],
-      ~warning_ids=[],
     );
   e.listed := syntax.projector_list;
   Virtual_dom.Vdom.Node.div(
@@ -252,8 +250,6 @@ let table_changes = n => {
       ~dynamics=Id.Map.empty,
       ~sample_focus=Language.Sample.Focus.init,
       ~editor_active=true,
-      ~error_ids=[],
-      ~warning_ids=[],
     )
     |> List.hd_exn;
   let written = table(None);

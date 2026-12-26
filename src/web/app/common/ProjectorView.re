@@ -107,8 +107,6 @@ module Model = {
         ~sample_focus: Language.Sample.Focus.t,
         ~editor_active: bool,
         ~read_only: bool,
-        ~error_ids: list(Id.t),
-        ~warning_ids: list(Id.t),
       ) => {
     let { projectors, measured, term_data, selection_ids, _ }: CachedSyntax.t = syntax;
     /* Where the editor shows each error and warning. A projector hides its
@@ -123,8 +121,9 @@ module Model = {
             | None => shown
             }
           );
-    let errors_shown_at = shown_at(error_ids);
-    let warnings_shown_at = shown_at(warning_ids);
+    let marks = PageStatics.marks(statics);
+    let errors_shown_at = shown_at(marks.errors);
+    let warnings_shown_at = shown_at(marks.warnings);
     List.filter_map(
       ~f=
         ((id, _)) => {

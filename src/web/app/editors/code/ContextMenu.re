@@ -269,27 +269,9 @@ module Projectors = {
         kind: ProjectorCore.Kind.t,
       )
       : option(ProjectorCore.Kind.t) => {
-    let (module P) = ProjectorInit.to_module(kind);
     let* term = target_term(z, info_map);
-    switch (P.init(term)) {
-    | Some(_) => Some(kind)
-    | None =>
-      if (P.elaborate_syntax) {
-        switch (term) {
-        | Exp(exp) =>
-          let term_id = Language.Exp.rep_id(exp);
-          switch (PageStatics.optional(PageStatics.projection(info_map,term_id))) {
-          | Some(elab_exp) =>
-            let+ _ = P.init(Exp(elab_exp));
-            kind;
-          | None => None
-          };
-        | _ => None
-        };
-      } else {
-        None;
-      }
-    };
+    let+ _ = ProjectorPerform.init_model(kind,term,~elaborated=info_map);
+    kind;
   };
 
   let indicated_kind = (z: Zipper.t): option(ProjectorCore.Kind.t) => {

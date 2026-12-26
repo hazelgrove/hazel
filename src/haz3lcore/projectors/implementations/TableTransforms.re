@@ -66,19 +66,8 @@ let get_type_from_info = (info: info): option(Typ.t) =>
   | _ => None
   };
 
-let get_dynamic_type = (exp: Exp.t): option(Typ.t) => {
-  let (info_map, _) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-  IdTagged.rep_id(exp)
-  |> Id.Map.find(info_map, _)
-  |> Option.bind(
-       _,
-       ~f=
-         fun
-         | InfoExp(e) => Some(e.elab_syn_ty)
-         | _ => None,
-     );
-};
+let get_dynamic_type = (exp:Exp.t) =>
+  DynamicTypInfer.standalone_type(~ctx=Builtins.ctx_init(Some(Int)),exp);
 
 let can_move_column =
     (columns_opt: option(list(string)), column: string, left: bool) =>

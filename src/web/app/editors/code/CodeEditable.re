@@ -1031,8 +1031,6 @@ module View = {
           ~sample_focus=zipper.refractors.sample_focus,
           ~editor_active=selected,
           ~read_only,
-          ~error_ids=PageStatics.marks(PageStatics.of_cache(model.statics)).errors,
-          ~warning_ids=PageStatics.marks(PageStatics.of_cache(model.statics)).warnings,
         ),
         model.editor.syntax.projector_list,
       );

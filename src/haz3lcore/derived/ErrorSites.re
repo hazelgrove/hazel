@@ -24,7 +24,7 @@ let located =
    part of its syntax as the user sees it, so are drawn as part of its mark. */
 let enclosing_parens = (~info_map: PageStatics.t, id: Id.t): option(Id.t) =>
   switch (
-    Option.bind(PageStatics.lookup(id, info_map), ~f=Info.parent_id_of)
+    PageStatics.parent(info_map,id)
   ) {
   | Some(parent) =>
     switch (PageStatics.lookup(parent, info_map)) {

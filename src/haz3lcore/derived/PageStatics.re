@@ -1,15 +1,33 @@
 open Language;
-type t = CachedStatics.t;
+
 type answer('a) =
   | Current(int, 'a)
   | Pending(int);
 
-let of_cache = s => s;
-let local = (~elaborated=CachedStatics.empty.elaborated, info_map) => {...CachedStatics.empty, info_map, elaborated};
-let empty = CachedStatics.empty;
+type problems = {errors:list(Id.t),warnings:list(Id.t)};
+/* Keep neither a zipper nor the debounce's catch_up closure in a view cache.
+   In particular a pending source cannot retain the previous editor. */
+type data = {
+  info_map: Statics.Map.t,
+  elaborated: Exp.t,
+  problems,
+};
+type t = answer(data);
+let of_cache = (s:CachedStatics.t):t =>
+  CachedStatics.outdated(s) ? Pending(s.requested) : Current(s.revision,{
+    info_map:s.info_map,
+    elaborated:s.elaborated,
+    problems:{errors:s.error_ids,warnings:s.warning_ids},
+  });
+let empty = of_cache(CachedStatics.empty);
+let local = (~elaborated=CachedStatics.empty.elaborated, info_map) =>
+  Current(0,{info_map,elaborated,problems:{errors:[],warnings:[]}});
 
-let ask = (s: t, f) =>
-  CachedStatics.outdated(s) ? Pending(s.requested) : Current(s.revision, f(s));
+let ask = (source:t, f) =>
+  switch(source){
+  | Pending(r) => Pending(r)
+  | Current(r,data) => Current(r,f(data))
+  };
 
 let optional = fun
   | Current(_, v) => v
@@ -21,8 +39,16 @@ let enabled = fun
   | Current(_, b) => b
   | Pending(_) => false;
 
-let here = (s, id) => ask(s, s => Statics.Map.lookup(id, s.info_map));
-let lookup = (id, s) => optional(here(s, id));
+type term = {cls:Cls.t,sort:Sort.t,ty:option(Typ.t),error:bool,warning:bool};
+let here = (s,id) => ask(s,s =>
+  Option.map(Statics.Map.lookup(id,s.info_map),~f=info => {
+    cls:Info.cls_of(info),
+    sort:Info.sort_of(info),
+    ty:Statics.Map.ty_of(id,s.info_map),
+    error:Info.is_error(info),
+    warning:Info.is_warning(info),
+  }));
+let lookup = (id, s) => optional(ask(s, s => Statics.Map.lookup(id, s.info_map)));
 let parent = (s,id) => Option.bind(lookup(id,s), ~f=Info.parent_id_of);
 let parent_term_of = (s,id) => optional(ask(s,s => Statics.Map.parent_term_of(s.info_map,id)));
 let entry_value = (s,id) =>
@@ -31,7 +57,10 @@ let lookup_exp = (id,s) => optional(ask(s,s => Statics.Map.lookup_exp(id,s.info_
 let ty_of = (id,s) => optional(ask(s,s => Statics.Map.ty_of(id,s.info_map)));
 let ctx_of = (id,s) => Option.map(lookup(id,s), ~f=Info.ctx_of);
 let refine_sort = (~info_map as s: t, ~id, mold_out) =>
-  CachedStatics.outdated(s) ? mold_out : Info.refine_sort_from_mold(~info_map=s.info_map, ~id, mold_out);
+  switch(s) {
+  | Pending(_) => mold_out
+  | Current(_,s) => Info.refine_sort_from_mold(~info_map=s.info_map, ~id, mold_out)
+  };
 let binding = (s,ci) => ask(s,s => Statics.Map.binding_site_of(s.info_map,ci));
 let binding_site_of = (s,ci) => optional(binding(s,ci));
 let enclosing_let_of_binding = (~statics, ~binding_id) =>
@@ -45,14 +74,21 @@ let sites = (s,ci) => ask(s,s => {
   Statics.Map.var_highlight_ids(s.info_map,ci)
   |> List.filter(~f=id => !Id.equal(id,current_id));
 });
-type problems = {errors:list(Id.t),warnings:list(Id.t)};
-let problems = s => ask(s,s => {errors:s.error_ids,warnings:s.warning_ids});
+let problems = s => ask(s,s => s.problems);
 let marks = s => switch(problems(s)){
 | Current(_,p) => p
 | Pending(_) => {errors:[],warnings:[]}
 };
 let projection = (s,id) => ask(s,s => Exp.find_by_id(id,s.elaborated));
 let same = (s:t,t:t) =>
-  phys_equal(s.info_map,t.info_map) && phys_equal(s.elaborated,t.elaborated) && Bool.equal(CachedStatics.outdated(s),CachedStatics.outdated(t));
-let is_empty = (s:t) => CachedStatics.outdated(s) || Id.Map.is_empty(s.info_map);
-let count = (s:t) => CachedStatics.outdated(s) ? 0 : Id.Map.length(s.info_map);
+  switch(s,t){
+  | (Current(_,s),Current(_,t)) =>
+    phys_equal(s.info_map,t.info_map) && phys_equal(s.elaborated,t.elaborated)
+  | (Pending(_),Pending(_)) => true
+  | _ => false
+  };
+let is_empty = (s:t) => !enabled(ask(s,s => !Id.Map.is_empty(s.info_map)));
+let count = (s:t) => switch(s){
+| Pending(_) => 0
+| Current(_,s) => Id.Map.length(s.info_map)
+};

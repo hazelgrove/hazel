@@ -153,19 +153,8 @@ module Typ = {
       switch (Parser.to_term(token, ~root=Exp)) {
       | None => None
       | Some(term) =>
-        let (info_map, _) = Statics.mk(CoreSettings.on, Ctx.empty, term);
-        switch (Id.Map.find(info_map, Exp.rep_id(term))) {
-        | Some(InfoExp({ elab_syn_ty, _ })) =>
-          Some(normalize_unknowns(elab_syn_ty))
-        | Some(
-            InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) |
-            InfoSig(_) |
-            InfoMPat(_) |
-            InfoLabel(_) |
-            Secondary(_),
-          )
-        | None => None
-        };
+        DynamicTypInfer.standalone_type(~ctx=Ctx.empty,term)
+        |> Option.map(~f=normalize_unknowns)
       }
     ) {
     | _ => None

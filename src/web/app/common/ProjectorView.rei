@@ -49,9 +49,7 @@ module Model: {
       ~dynamics: Language.Dynamics.Map.t,
       ~sample_focus: Language.Sample.Focus.t,
       ~editor_active: bool,
-      ~read_only: bool,
-      ~error_ids: list(Util.Id.t),
-      ~warning_ids: list(Util.Id.t)
+      ~read_only: bool
     ) =>
     list(projector_data);
 };

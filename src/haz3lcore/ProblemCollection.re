@@ -64,6 +64,7 @@ let make_problem_context =
     row => row >= 0 && row < num_rows ? mapping[row] : None;
   };
   let info_map = PageStatics.of_cache(statics);
+  let marks = PageStatics.marks(info_map);
   let resolve_nearest = id => nearest_measured_id(~info_map, ~measured, id);
   let pos = id =>
     switch (
@@ -100,7 +101,7 @@ let make_problem_context =
           | _ => (syn, stat)
           },
       ~init=([], []),
-      PageStatics.marks(PageStatics.of_cache(statics)).errors,
+      marks.errors,
     );
   /* Collect warning ids with their info */
   let warning_ids =
@@ -114,7 +115,7 @@ let make_problem_context =
               Some((id, ci))
             | _ => None
             },
-        PageStatics.marks(PageStatics.of_cache(statics)).warnings,
+        marks.warnings,
       );
     } else {
       [];

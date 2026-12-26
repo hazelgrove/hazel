@@ -223,6 +223,7 @@ module Update = {
      * recompute is consistent with Perform.go's explicit
      * Buffer(Set(TyDi)) path. TyDi reads the zip the syntax then takes,
      * when it sets no buffer, so their completions share the memo. */
+    let source = PageStatics.of_cache(statics);
     let tydi = settings.assist && settings.statics && is_edited;
     let segment =
       tydi && state.zipper.selection.mode != Buffer(Unparsed)
@@ -232,7 +233,7 @@ module Update = {
         ? Buffer.set_tydi_buffer(
             ~root,
             ~seg=?segment,
-            Indicated.ci_for_completion(state.zipper, PageStatics.of_cache(statics)),
+            Indicated.ci_for_completion(state.zipper, source),
             state.zipper,
           )
         : state.zipper;
@@ -249,7 +250,7 @@ module Update = {
         ~segment?,
         ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
         zipper,
-        PageStatics.of_cache(statics),
+        source,
         new_dynamics,
         syntax,
       );
@@ -262,7 +263,7 @@ module Update = {
         ~autoprobe_mode,
         ~run,
         ~syntax,
-        ~info_map=PageStatics.of_cache(statics),
+        ~info_map=source,
         ~dynamics=new_dynamics,
         zipper,
       );
@@ -274,7 +275,7 @@ module Update = {
         ~root,
         ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
         zipper,
-        PageStatics.of_cache(statics),
+        source,
         new_dynamics,
         syntax,
       );

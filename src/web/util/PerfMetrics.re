@@ -207,6 +207,8 @@ let record_statics_counts =
     )
     : unit =>
   when_enabled(() => {
+    let source = Haz3lcore.PageStatics.of_cache(statics);
+    let marks = Haz3lcore.PageStatics.marks(source);
     let statics_outcome =
       switch (recompute, mode) {
       | (true, StaticsMode.Force) => Forced
@@ -217,9 +219,9 @@ let record_statics_counts =
     current :=
       {
         ...current^,
-        info_map_entries: Haz3lcore.PageStatics.count(Haz3lcore.PageStatics.of_cache(statics)),
-        errors: List.length(Haz3lcore.PageStatics.marks(Haz3lcore.PageStatics.of_cache(statics)).errors),
-        warnings: List.length(Haz3lcore.PageStatics.marks(Haz3lcore.PageStatics.of_cache(statics)).warnings),
+        info_map_entries: Haz3lcore.PageStatics.count(source),
+        errors: List.length(marks.errors),
+        warnings: List.length(marks.warnings),
         statics_outcome: Some(statics_outcome),
       };
   });
