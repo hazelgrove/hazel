@@ -660,25 +660,9 @@ and remold_typ_uni =
       )
     | Tile(t) when heads_member_of(parent_sorts, t) => (acc, shape, seg)
     | Tile(t) =>
-      /* If we encounter ; and Mod or Sig is a parent sort, return to let the parent
-         handle it as ModSeq/SigSeq. This handles cases like `type T = Int;` where ;
-         follows a Typ child of ModType or SigType. */
+      /* What is no type is the parent's: the `;` of `type T = Int;` is a
+         ModSeq or SigSeq */
       switch (remold_operand(Typ, shape, t, tl)) {
-      | None
-          when
-            Tile.is_semi(t)
-            && List.exists(
-                 ~f=
-                   fun
-                   | Sort.Mod
-                   | Sort.Sig => true
-                   | _ => false,
-                 parent_sorts,
-               ) => (
-          acc,
-          shape,
-          seg,
-        )
       | None => (acc, shape, seg)
       | Some(t) when !Tile.has_end(Right, t) => remold_unclosed(acc, t, tl)
       | Some(t)
