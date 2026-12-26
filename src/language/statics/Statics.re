@@ -2502,7 +2502,7 @@ and uexp_to_info_map_core =
                 ~init=m,
                 ~f=(m, (elab, (arg: Info.exp, ty_in))) => {
                   let (elab, m) =
-                    Exp.is_deferral(arg.user_term)
+                    Option.is_some(Exp.deferral_number(arg.user_term))
                       ? (elab, m)
                       : cast_in_program(
                           ascribe_argument(ctx, ty_in),
