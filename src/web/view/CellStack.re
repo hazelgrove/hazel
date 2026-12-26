@@ -292,7 +292,7 @@ let on_pane: CodeEditable.Update.t => bool =
   | TAB
   | DebugConsole(_) => false;
 
-let rec update = (~settings, action, s, whole: CellEditor.Model.t) => {
+let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
   open Updated;
   let stay = () => return_quiet((s, whole));
   let focus = (s, whole) => {
@@ -419,7 +419,7 @@ let rec update = (~settings, action, s, whole: CellEditor.Model.t) => {
   | Leave(id, d) => leave(id, d, None, stay)
   | Here(a) =>
     switch (List.find(s.ids, ~f=id => Option.is_some(pane(s, id)))) {
-    | Some(id) => update(~settings, In(id, a), s, whole)
+    | Some(id) => dispatch(~settings, In(id, a), s, whole)
     | None =>
       let* whole =
         CellEditor.Update.update(
@@ -432,7 +432,7 @@ let rec update = (~settings, action, s, whole: CellEditor.Model.t) => {
     }
   | In(id, a) =>
     switch (pane(s, id)) {
-    | None => on_pane(a) ? stay() : update(~settings, Here(a), s, whole)
+    | None => on_pane(a) ? stay() : dispatch(~settings, Here(a), s, whole)
     | Some(local) =>
       let was_active = active(s, id);
       let s = select(s, id);
@@ -539,6 +539,56 @@ let rec update = (~settings, action, s, whole: CellEditor.Model.t) => {
         );
       };
     }
+  };
+};
+
+/* A cell edit can split an item, or insert an entire new one. Follow
+   surviving pieces of the open panes and anything the edit added.
+   History follows survivors only: ids of temporarily absent items
+   already stay in s.ids, and a restored row may have been closed. */
+let follow = (~before=?, s, after: Editor.t) =>
+  if (List.is_empty(s.panes)) {
+    s;
+  } else {
+    let shown =
+      List.concat_map(s.panes, ~f=((_, p)) =>
+        Segment.ids(p.editor.syntax.segment)
+      )
+      |> Id.Set.of_list;
+    let old = Option.map(before, ~f=seg => Id.Set.of_list(Segment.ids(seg)));
+    let keep = id =>
+      Id.Set.mem(shown, id)
+      || Option.exists(old, ~f=ids => !Id.Set.mem(ids, id));
+    let (_, root, z, _) = scope(s, after);
+    let (cells, _, _) = divide(s, root, z);
+    let open_ = Id.Set.of_list(s.ids);
+    let added =
+      List.filter_map(cells, ~f=(c: Program.cell) =>
+        !Id.Set.mem(open_, c.id)
+        && List.exists(Segment.ids(Zipper.zip(c.zipper)), ~f=keep)
+          ? Some(c.id) : None
+      );
+    {
+      ...s,
+      ids: s.ids @ added,
+    };
+  };
+
+let update = (~settings, action, s, whole: CellEditor.Model.t) => {
+  let result = dispatch(~settings, action, s, whole);
+  if (result.is_edit) {
+    open Updated;
+    let* (s, editor) = result;
+    (
+      follow(
+        ~before=whole.editor.editor.syntax.segment,
+        s,
+        editor.editor.editor,
+      ),
+      editor,
+    );
+  } else {
+    result;
   };
 };
 

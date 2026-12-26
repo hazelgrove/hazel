@@ -602,15 +602,19 @@ module Persist = {
             )
           );
         let with_view = (stack, agent, outline): Scratchpad.t => {
-          ...s,
-          kind:
-            Code({
-              stack,
-              editor: CellStack.keep_zoom(stack, editor),
-              agent,
-              outline,
-            }),
+          let editor = CellStack.keep_zoom(stack, editor);
+          {
+            ...s,
+            kind:
+              Code({
+                stack: CellStack.follow(stack, editor.editor.editor),
+                editor,
+                agent,
+                outline,
+              }),
+          };
         };
+
         switch (loaded) {
         | Some({ kind: Code(l), _ } as slide) =>
           /* The page's own slide if it is the same, so that save_left finds it

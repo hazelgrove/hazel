@@ -1455,6 +1455,31 @@ let rename_use = () =>
 /* The control has no cells. Address rows by source order because a
    duplicate mints different ids on each slide. Send character edits at
    the same absolute point, regardless of which view chose the point. */
+/* A hidden line break belongs to the border between panes. */
+let visible = m => {
+  let s = stack(m);
+  let z = zipper(m);
+  let (root, z) =
+    switch (s.zoom) {
+    | None => (Sort.Exp, z)
+    | Some(id) => (Sort.Mod, fst(Option.value_exn(Program.within(id, z))))
+    };
+  (
+    if (List.is_empty(s.panes)
+        || Option.exists(s.zoom, ~f=CellStack.active(s))) {
+      Segment.ids(Zipper.zip(z));
+    } else {
+      Program.divide(~root, ~prefer=?List.hd(s.ids), Program.whole(z))
+      |> Program.cells
+      |> List.concat_map(~f=(c: Program.cell) =>
+           List.mem(ids(m), c.id, ~equal=Id.equal)
+             ? Segment.ids(Zipper.zip(c.zipper)) : []
+         );
+    }
+  )
+  |> Id.Set.of_list;
+};
+
 let mixed = {
   let programs = F.item_programs(~root=Exp);
   let draw = F.edits_of(programs);
@@ -1464,7 +1489,49 @@ let mixed = {
     "mixed edits agree with the slide and every visible cell is live",
     draw,
     ((i, n, ops)) => {
-      let src = n mod 2 == 0 ? F.two_modules(~root=Exp) : programs[i];
+      let (src, prefix) =
+        switch (n mod 4) {
+        | 0 => (
+            F.two_modules(~root=Exp),
+            List.map([6, 7 + 16 * 2, 14 + 16 * 9, 0], ~f=i => `Draw(i)),
+          )
+        | 1 => (
+            "let a = \nlet b = 4 in\na + b",
+            [
+              `Draw(7),
+              `At(point(0, 8)),
+              `Edit(Action.Insert("1")),
+              `Edit(Insert(" ")),
+              `Edit(Insert("i")),
+              `Edit(Insert("n")),
+              `Draw(0),
+              `Redo,
+            ],
+          )
+        | 2 when n mod 8 == 6 => (
+            "let a = 3 in\nlet b = 4 in\na + b",
+            [
+              `Draw(7),
+              `At(point(0, 12)),
+              `Edit(Destruct(Local(Left, ByChar))),
+              `Draw(0),
+              `Redo,
+            ],
+          )
+        | 2 => (
+            "let a = 3 in\nlet b = 4 in\na + b",
+            [
+              `Draw(7 + 16 * 2),
+              `Draw(7 + 16),
+              `At(Perform(Move(End))),
+              `Edit(Insert("\n")),
+              `Edit(Paste("let q = 7 in")),
+              `Draw(0),
+              `Redo,
+            ],
+          )
+        | _ => (programs[i], [])
+        };
       /* The corpus includes unfinished programs which need the typing
          parser. Also draw compact brace pairs as pasted. */
       with_slide(
@@ -1481,7 +1548,12 @@ let mixed = {
           let rec walk = (m, w, k, ops) =>
             switch (ops) {
             | [] => ()
-            | [op, ...rest] =>
+            | [draw, ...rest] =>
+              let op =
+                switch (draw) {
+                | `Draw(i) => i
+                | _ => (-1)
+                };
               let fail = reason =>
                 QCheck.Test.fail_reportf(
                   "%s at step %d (draw %d) of %s\ncells %s\nslide %s",
@@ -1499,13 +1571,10 @@ let mixed = {
               let choice = op / 16;
               let each = f => (f(m, fst), f(w, snd));
               let view = action => (attempt(m, act(action)), w);
-              let type_at = () => {
+              let type_at = (a: Action.t) => {
                 let (_, p, _) = site(m);
                 let control = step(w, main(point(p.row, p.col)));
-                let a =
-                  CodeEditable.Update.Perform(
-                    Insert(choice mod 2 == 0 ? "7" : "x"),
-                  );
+                let a = CodeEditable.Update.Perform(a);
                 let here =
                   switch (List.hd(stack(m).ids)) {
                   | None => main(a)
@@ -1516,6 +1585,16 @@ let mixed = {
               let (changed, control) =
                 try(
                   switch (op mod 16, paired) {
+                  | ((-1), _) =>
+                    switch (draw) {
+                    | `At(a) => view(Here(a))
+                    | `Edit(a) => type_at(a)
+                    | `Redo => (
+                        step(m, Globals(Redo)),
+                        step(w, Globals(Redo)),
+                      )
+                    | `Draw(_) => assert(false)
+                    }
                   | (0, _) when !List.is_empty(m.undo_stack) => (
                       step(m, Globals(Undo)),
                       step(w, Globals(Undo)),
@@ -1525,12 +1604,22 @@ let mixed = {
                   | (2, _) when !List.is_empty(ids(m)) =>
                     view(Close(pick(ids(m), choice)))
                   | (2 | 3 | 4 | 5, _)
-                  | (_, []) => type_at()
+                  | (_, []) =>
+                    type_at(Insert(choice mod 2 == 0 ? "7" : "x"))
                   | (6, _) =>
                     let bodies = List.filter_map(before, ~f=e => e.body);
                     List.is_empty(bodies)
                       ? (m, w) : view(Zoom(pick(bodies, choice)));
-                  | (7 | 8, _) => view(Open(fst(pick(paired, choice)).id))
+                  | (7 | 8, _) =>
+                    /* A jump can accept a pending completion. */
+                    let (a, b) = pick(paired, choice);
+                    (
+                      attempt(m, act(Open(a.id))),
+                      attempt(
+                        w,
+                        main(Perform(Move(Goal(TileId(b.id))))),
+                      ),
+                    );
                   | (9 | 10, _) =>
                     let target = pick(paired, choice);
                     each((m, get) => {
@@ -1590,6 +1679,32 @@ let mixed = {
                 );
               };
               let source = editor(changed).editor.syntax.segment;
+              if (!List.is_empty(ids(m))
+                  && (
+                    op < 0
+                    || List.mem([0, 3, 4, 5], op mod 16, ~equal=Int.equal)
+                  )) {
+                let was = visible(m);
+                let now = visible(changed);
+                let old =
+                  Id.Set.of_list(
+                    Segment.ids(editor(m).editor.syntax.segment),
+                  );
+                List.iter(Segment.ids(source), ~f=id =>
+                  if ((
+                        Id.Set.mem(was, id)
+                        || op
+                        mod 16 != 0
+                        && !Id.Set.mem(old, id)
+                      )
+                      && !Id.Set.mem(now, id)) {
+                    fail(
+                      "hid a visible or inserted piece in "
+                      ++ U.text_of(changed),
+                    );
+                  }
+                );
+              };
               List.iter(
                 stack(changed).panes,
                 ~f=((id, local)) => {
@@ -1678,9 +1793,7 @@ let mixed = {
               };
               walk(changed, control, k + 1, rest);
             };
-          /* Zoom A and take its first member out, including undo. */
-          let ops =
-            n mod 2 == 0 ? [6, 7 + 16 * 2, 14 + 16 * 9, 0, ...ops] : ops;
+          let ops = prefix @ List.map(ops, ~f=i => `Draw(i));
           /* Mount both editors before a first rename asks for binding info. */
           let initial = step(initial, main(Perform(Move(Start))));
           walk(initial, initial, 1, ops);
