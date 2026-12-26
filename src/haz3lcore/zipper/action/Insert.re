@@ -51,7 +51,7 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (FormLabel.t, Direction.t) => 
 /* [t] heads a member at [sort]: `let`, `type`, `module` at Mod */
 let heads_member = (sort: Sort.t, t: Token.t): bool =>
   switch (Form.Expansion.try_get(sort, t)) {
-  | Some((label, _)) => MemberLines.is_member_label(label)
+  | Some((label, _)) => Form.is_member_label(label)
   | None => false
   };
 
