@@ -810,5 +810,30 @@ let tests = (
         );
       },
     ),
+    /* Typing makes a token of each prefix, so a session sees ever more. */
+    test_case(
+      "the candidates kept per token do not grow with the tokens seen",
+      `Quick,
+      () => {
+        let molds = () =>
+          List.map(~f=t => Form.base_molds([t]), token_corpus);
+        let before = molds();
+        for (i in 1 to 30_000) {
+          ignore(Form.base_molds(["x" ++ Int.to_string(i)]));
+        };
+        check(
+          bool,
+          "fewer than 20000 kept",
+          true,
+          Form.remembered_tokens() < 20_000,
+        );
+        check(
+          list(list(mold_testable)),
+          "the same molds afterwards",
+          before,
+          molds(),
+        );
+      },
+    ),
   ],
 );
