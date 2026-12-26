@@ -145,12 +145,18 @@ let save_items = (mode, name, ~root, ~result, z) => {
   let key = slide_key(mode, name);
   let stamp = (root, result, z);
   let last = previous(content, key);
-  if (!Option.exists(last, ~f=((s, _)) => stamp_equal(s, stamp))) {
-    if (Option.is_none(last)) {
+  let unchanged = (((_, _, old) as s, saved)) =>
+    stamp_equal(s, stamp)
+    /* A recovery is a preview until the program changes. Do not
+       replace the remaining definitions on an autosave or a move. */
+    || Option.is_none(saved)
+    && Poly.equal(Zipper.zip(old), Zipper.zip(z));
+  if (!Option.exists(last, ~f=unchanged)) {
+    let prev = Option.bind(last, ~f=snd);
+    if (Option.is_none(prev)) {
       clear_items(key);
     };
-    let (items, saved) =
-      ItemPersist.save(~store=item_store, ~prev=Option.map(last, ~f=snd), z);
+    let (items, saved) = ItemPersist.save(~store=item_store, ~prev, z);
     let value =
       CodePersist({
         root,
@@ -165,7 +171,7 @@ let save_items = (mode, name, ~root, ~result, z) => {
       key,
       value,
     );
-    remember(content, key, (stamp, saved));
+    remember(content, key, (stamp, Some(saved)));
   };
 };
 
@@ -173,10 +179,8 @@ let load_slide_kind = (mode, name) => {
   let key = slide_key(mode, name);
   switch (stored(key)) {
   | Some(CodePersist({ root, result, items })) =>
-    Option.map(
-      ItemPersist.load(~store=item_store, ~root, items), ~f=((z, saved)) =>
-      CodePersist(((root, result, z), saved))
-    )
+    let (z, saved) = ItemPersist.load(~store=item_store, ~root, items);
+    Some(CodePersist(((root, result, z), saved)));
   | Some(DrvPersist(p)) => Some(DrvPersist(p))
   | None => None
   };
@@ -382,9 +386,7 @@ let load_slide = (~settings, mode: mode, name: string): Slide.t => {
   };
   switch (load_slide_kind(mode, name)) {
   | Some(CodePersist(((root, result, z) as stamp, saved))) =>
-    Option.iter(saved, ~f=s =>
-      remember(content, slide_key(mode, name), (stamp, s))
-    );
+    remember(content, slide_key(mode, name), (stamp, saved));
     let editor = CellEditor.Model.mk(Editor.Model.mk(z, ~root));
     code({
       ...editor,

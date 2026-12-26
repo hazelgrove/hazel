@@ -12,7 +12,6 @@ let keys: t => list(string);
    ids and removes those no longer named. */
 type saved;
 let save: (~store: store, ~prev: option(saved), Zipper.t) => (t, saved);
-/* A missing item fails the load. If the zipper format has changed, read
-   the backup text instead and return no reusable snapshot. */
-let load:
-  (~store: store, ~root: Sort.t, t) => option((Zipper.t, option(saved)));
+/* A failed decode falls back to the text, a missing item to a hole.
+   Only an exact load returns a snapshot safe for the next autosave. */
+let load: (~store: store, ~root: Sort.t, t) => (Zipper.t, option(saved));

@@ -168,43 +168,77 @@ let save = (~store, ~prev, z: Zipper.t) => {
   );
 };
 
-/* The sexp is one line. Keep the text independent of both decoders.
-   If either fails parse the entire backup once, with fresh, coherent ids. */
-let load = (~store, ~root, { roster, context: encoded }) =>
+/* A complete backup is still one program. Parse it together if the
+   zipper format has changed. If some text is missing too, keep readable
+   pieces (and their ids), with a hole for each missing definition. */
+let load = (~store, ~root, { roster, context: encoded }) => {
+  let records =
+    List.map(roster, ~f=id =>
+      Option.bind(store.get(item_key(id)), ~f=String.lsplit2(~on='\n'))
+    );
+  let read = raw => {
+    let (sexp, _) = Option.value_exn(raw);
+    switch (Segment.t_of_sexp(Sexplib.Sexp.of_string(sexp))) {
+    | [] => failwith("empty item")
+    | segment => segment
+    };
+  };
+  let context = () => context_of_sexp(Sexplib.Sexp.of_string(encoded));
   try({
-    let items =
-      List.map(
-        roster,
-        ~f=id => {
-          let raw = Option.value_exn(store.get(item_key(id)));
-          (id, Option.value_exn(String.lsplit2(raw, ~on='\n')));
-        },
-      );
-    Some(
-      try({
-        let slices =
-          List.map(items, ~f=((id, (raw, _))) =>
-            (id, Segment.t_of_sexp(Sexplib.Sexp.of_string(raw)))
-          );
-        let z =
-          restore(
-            context_of_sexp(Sexplib.Sexp.of_string(encoded)),
-            List.concat_map(slices, ~f=snd),
-          );
-        (
-          z,
-          Some({
-            slices,
-            manuals: z.refractors.manuals,
-          }),
-        );
-      }) {
-      | _ =>
-        let text =
-          String.concat(List.map(items, ~f=item => snd(snd(item)))) ++ "\n";
-        (PersistentZipper.from_backup_text(~root, text), None);
-      },
+    let slices =
+      List.map2_exn(roster, records, ~f=(id, raw) => (id, read(raw)));
+    let z = restore(context(), List.concat_map(slices, ~f=snd));
+    (
+      z,
+      Some({
+        slices,
+        manuals: z.refractors.manuals,
+      }),
     );
   }) {
-  | _ => None
+  | _ =>
+    let backup =
+      try({
+        let text =
+          String.concat(
+            List.map(records, ~f=r => snd(Option.value_exn(r))),
+          );
+        PersistentZipper.parse_text(
+          ~source="slide backup",
+          ~root,
+          text ++ "\n",
+        );
+      }) {
+      | _ => None
+      };
+    let partial = () => {
+      let last = List.length(records) - 1;
+      let whole =
+        List.concat_mapi(records, ~f=(i, raw) =>
+          try(read(raw)) {
+          | _ =>
+            let hole = Piece.mk_grout(Convex);
+            i == last
+              ? [hole]
+              : [hole, Piece.mk_tile((Compound(CellJoin), root), [])];
+          }
+        );
+      /* The old path and selection may no longer make sense. */
+      let z = Zipper.unzip(~direction=Left, whole);
+      try({
+        let (old, _, _, _) = context();
+        let ids = Hash_set.of_list((module Id.Key), Segment.IDs.all(whole));
+        Zipper.update_manuals(
+          _ =>
+            List.filter(old.refractors.manuals, ~f=((id, _)) =>
+              Hash_set.mem(ids, id)
+            ),
+          z,
+        );
+      }) {
+      | _ => z
+      };
+    };
+    (Option.value_or_thunk(backup, ~default=partial), None);
   };
+};

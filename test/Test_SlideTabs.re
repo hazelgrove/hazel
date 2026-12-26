@@ -157,9 +157,81 @@ let refused = () =>
     });
   });
 
+let recovery_case = () =>
+  List.iter(["missing", "damaged", "backup"], ~f=damage =>
+    DB.run(() => {
+      Work.save(Work.make(3, 2));
+      DB.drain();
+      DB.js(
+        {|
+        (function(kind) {
+          const key = [...disk.keys()].find(k => k.startsWith('item:') && disk.get(k).includes('let x1 ='));
+          if(!key) throw Error("middle item");
+          const body = disk.get(key);
+          if (kind === "missing") disk.delete(key);
+          else disk.set(key, "unreadable" + (kind === "backup" ? body.slice(body.indexOf('\n')) : ''));
+        })('|}
+        ++ damage
+        ++ "')",
+      );
+      DB.crash();
+      DB.drain();
+      DB.reset_count();
+      let loaded = Work.load();
+      let text =
+        switch (loaded.kind) {
+        | Code({ editor, _ }) =>
+          Haz3lcore.PersistentZipper.to_string(
+            editor.editor.editor.state.zipper,
+          )
+        | Drv(_) => assert(false)
+        };
+      List.iter(
+        [
+          "let x0 = 0 in",
+          String.equal(damage, "backup") ? "let x1 = x0 + 1 in" : "¿",
+          "x1 + 0",
+        ],
+        ~f=substring =>
+        Alcotest.(
+          check(
+            bool,
+            damage ++ " shows " ++ substring,
+            true,
+            String.is_substring(text, ~substring),
+          )
+        )
+      );
+      Work.save(loaded);
+      let moved = Work.act(Move(End), loaded);
+      Work.save(moved);
+      HazelDB.kv_journal(() => Work.save(moved));
+      DB.drain();
+      Alcotest.(
+        check(
+          int,
+          "no rewrite until an edit",
+          0,
+          DB.count("writes.length") + DB.entries(),
+        )
+      );
+      let edited = Work.type_key(moved);
+      Work.save(edited);
+      DB.drain();
+      another_tab(() =>
+        same_slide("first edit after recovery", edited, Work.load())
+      );
+    })
+  );
+
 let tests = (
   "SlideTabs",
   [
+    Alcotest.test_case(
+      "keep damaged slides until an edit",
+      `Quick,
+      recovery_case,
+    ),
     Alcotest.test_case("edit and switch after deletion", `Quick, () =>
       roster_case(~leave=true, true)
     ),

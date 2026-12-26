@@ -46,8 +46,7 @@ let round_trip = z => {
     |> Sexplib.Sexp.to_string
     |> Sexplib.Sexp.of_string
     |> ItemPersist.t_of_sexp;
-  let (restored, _) =
-    Option.value_exn(ItemPersist.load(~store, ~root=Exp, head));
+  let (restored, _) = ItemPersist.load(~store, ~root=Exp, head);
   check_zip(z, restored);
 };
 
@@ -73,8 +72,7 @@ let movement = {
       if (Poly.equal(Zipper.zip(z), Zipper.zip(moved))) {
         check(int, "no changed body", 0, sets(log));
       };
-      let (restored, _) =
-        Option.value_exn(ItemPersist.load(~store, ~root=Exp, head));
+      let (restored, _) = ItemPersist.load(~store, ~root=Exp, head);
       check_zip(moved, restored);
       true;
     },
@@ -145,8 +143,7 @@ let tests = (
         let z = parse(doc);
         let (head, _) = ItemPersist.save(~store, ~prev=None, z);
         check(int, "one module, two definitions and tail", 4, sets(log));
-        let (z, prev) =
-          Option.value_exn(ItemPersist.load(~store, ~root=Exp, head));
+        let (z, prev) = ItemPersist.load(~store, ~root=Exp, head);
         log := [];
         let (_, prev) = ItemPersist.save(~store, ~prev, z);
         check(int, "hydration keeps sharing", 0, sets(log));
@@ -169,8 +166,7 @@ let tests = (
           };
         let (head, _) = ItemPersist.save(~store, ~prev=Some(copied), fresh);
         check(int, "the same text with new ids", 4, sets(log));
-        let (restored, prev) =
-          Option.value_exn(ItemPersist.load(~store, ~root=Exp, head));
+        let (restored, prev) = ItemPersist.load(~store, ~root=Exp, head);
         check_zip(fresh, restored);
         log := [];
         let items = Segment.top_items(Zipper.zip(restored));
@@ -192,15 +188,26 @@ let tests = (
         List.iter(List.take(older, 2), ~f=key =>
           check(option(string), "discarded", None, store.get(key))
         );
-        let (restored, _) =
-          Option.value_exn(ItemPersist.load(~store, ~root=Exp, head'));
+        let (restored, _) = ItemPersist.load(~store, ~root=Exp, head');
         check_zip(next, restored);
         store.remove(List.hd_exn(ItemPersist.keys(head')));
+        let (partial, prev) = ItemPersist.load(~store, ~root=Exp, head');
+        check(bool, "partial recovery", true, Option.is_none(prev));
+        let items = Segment.top_items(Zipper.zip(partial));
         check(
           bool,
-          "missing body fails closed",
+          "a hole for the missing item",
           true,
-          Option.is_none(ItemPersist.load(~store, ~root=Exp, head')),
+          List.exists(List.hd_exn(items), ~f=Piece.is_grout),
+        );
+        check(
+          bool,
+          "intact pieces keep their ids",
+          true,
+          Poly.equal(
+            List.tl_exn(Segment.top_items(Zipper.zip(next))),
+            List.tl_exn(items),
+          ),
         );
       },
     ),
@@ -221,8 +228,7 @@ let tests = (
           store.set(key, "(older format)\n" ++ text);
         };
         corrupt(key);
-        let (backup, prev) =
-          Option.value_exn(ItemPersist.load(~store, ~root=Exp, head));
+        let (backup, prev) = ItemPersist.load(~store, ~root=Exp, head);
         check(bool, "discard stale sharing", true, Option.is_none(prev));
         check(
           string,
@@ -236,8 +242,7 @@ let tests = (
           ItemPersist.save(~store, ~prev=Some(saved), unpinned);
         check(int, "only the two pinned definitions changed", 2, sets(log));
         corrupt(List.last_exn(ItemPersist.keys(head)));
-        let (backup, _) =
-          Option.value_exn(ItemPersist.load(~store, ~root=Exp, head));
+        let (backup, _) = ItemPersist.load(~store, ~root=Exp, head);
         check(
           string,
           "no stale pin",
