@@ -718,25 +718,55 @@ let ordered = ((which, keys, deliveries)) => {
               take(0, Globals(ActiveEditor(Paste(source))));
               take(1, insert(first));
               take(2, Editors(Scratch(CellAction(MainEditor(command)))));
-              List.iteri(keys, ~f=(i, n) =>
-                take(
-                  i + 3,
+              let slide =
+                switch (history(page).current.editors) {
+                | Scratch({ current, _ }) => current
+                | _ => fail("expected scratch")
+                };
+              List.iteri(
+                keys,
+                ~f=(i, n) => {
+                  settle(page);
                   switch (n) {
-                  | 10 => Editors(Scratch(CellAction(MainEditor(TAB))))
-                  | 11 =>
-                    Globals(
-                      ActiveEditor(Move(Goal(BindingSiteOfIndicatedVar))),
+                  | 18 =>
+                    take(i + 3, Editors(Scratch(AddSlide)));
+                    take(i + 3, Editors(Scratch(SwitchSlide(slide))));
+                  | 19 => take(i + 3, Globals(Set(Dynamics)))
+                  | 20 =>
+                    /* Arrival schedules a refresh. Before the frame applies
+                       it, another key is already behind it in Bonsai's FIFO. */
+                    ignore(Test_WorkerServer.Loop.drain());
+                    page.receive();
+                    Queue.enqueue(page.scheduled, insert("2"));
+                  | 21 => Queue.enqueue(page.scheduled, insert("3"))
+                  | _ =>
+                    take(
+                      i + 3,
+                      switch (n) {
+                      | 10 => Editors(Scratch(CellAction(MainEditor(TAB))))
+                      | 11 =>
+                        Globals(
+                          ActiveEditor(
+                            Move(Goal(BindingSiteOfIndicatedVar)),
+                          ),
+                        )
+                      | 12 =>
+                        Globals(ActiveEditor(Move(Local(Left, ByChar))))
+                      | 13 => Globals(ActiveEditor(Probe(ToggleManual)))
+                      | 14 => insert("+")
+                      | 15 => Globals(ActiveEditor(Select(Term(Current))))
+                      | 16 => undo
+                      | 17 => redo
+                      | _ => insert(Int.to_string(n))
+                      },
                     )
-                  | 12 => Globals(ActiveEditor(Move(Local(Left, ByChar))))
-                  | 13 => Globals(ActiveEditor(Probe(ToggleManual)))
-                  | 14 => insert("+")
-                  | 15 => Globals(ActiveEditor(Select(Term(Current))))
-                  | 16 => undo
-                  | 17 => redo
-                  | _ => insert(Int.to_string(n))
-                  },
-                )
+                  };
+                },
               );
+              settle(page);
+              if (!remote) {
+                refresh(page);
+              };
               drain(12);
               let click_call = which == 8 && List.is_empty(keys);
               if (click_call) {
@@ -959,7 +989,8 @@ let no_answer = () => {
               let before = printed();
               act(page, Editors(Scratch(CellAction(MainEditor(TAB)))));
               act(page, insert("+"));
-              act(page, insert("2"));
+              /* This key is already in the browser queue when the deadline fires. */
+              Queue.enqueue(page.scheduled, insert("2"));
               advance(300.);
               check(
                 bool,
@@ -1226,14 +1257,228 @@ let command_rows =
   QCheck.(
     triple(
       int_bound(9),
-      list_size(Gen.int_range(1, 4), int_bound(17)),
+      map(
+        xs => [14, ...xs],
+        list_size(
+          Gen.int_range(1, 5),
+          oneof_weighted([
+            (5, int_bound(17)),
+            (2, always(18)),
+            (2, always(19)),
+            (3, always(20)),
+            (1, always(21)),
+          ]),
+        ),
+      )
+      |> set_print(Print.(list(int))),
       int_bound(255),
     )
   );
 
+/* Compare the exact same evaluation with and without caret questions.
+   Count calls to the worker's slice entry point, including preparation. */
+let no_extra_slices = ((moves, interval)) => {
+  module Loop = Test_WorkerServer.Loop;
+  let measure = count => {
+    let slices = ref(0);
+    WorkerClient.slide_mode := Slides;
+    Exn.protect(
+      ~finally=
+        () => {
+          WorkerClient.slide_mode := Local;
+          SlideCheck.reset();
+        },
+      ~f=
+        () =>
+          with_page((page, ~run as _, ~finish as _) => {
+            act(
+              page,
+              Globals(
+                ActiveEditor(
+                  Paste("let y = 1 in length(range(1, 3000)) + y"),
+                ),
+              ),
+            );
+            for (i in 1 to count) {
+              for (_ in 1 to interval) {
+                Loop.run_slice();
+                incr(slices);
+              };
+              page.receive();
+              settle(page);
+              act(
+                page,
+                i mod 2 == 1
+                  ? Globals(ActiveEditor(Move(Local(Left, ByChar))))
+                  : move_right,
+              );
+            };
+            slices := slices^ + Loop.drain();
+            page.receive();
+            settle(page);
+          }),
+    );
+    slices^;
+  };
+  let ordinary = measure(0);
+  let moved = measure(moves);
+  if (ordinary != moved) {
+    QCheck.Test.fail_reportf("%d slices became %d", ordinary, moved);
+  };
+  true;
+};
+let expedite = () => {
+  let timers = Queue.create();
+  let old = SlideCheck.after_ms^;
+  let sent = ref(0);
+  SlideCheck.after_ms := ((_, f) => Queue.enqueue(timers, f));
+  WorkerClient.slide_mode := Slides;
+  Exn.protect(
+    ~finally=
+      () => {
+        SlideCheck.after_ms := old;
+        SlideCheck.reset();
+        WorkerClient.slide_mode := Local;
+      },
+    ~f=
+      () =>
+        with_page(
+          ~transmit=
+            (send, r) => {
+              incr(sent);
+              send(r);
+            },
+          (page, ~run as _, ~finish) => {
+            act(
+              page,
+              Globals(ActiveEditor(Paste("let m = (length=1,x=2) in m."))),
+            );
+            finish();
+            act(page, insert("l"));
+            let before = sent^;
+            act(page, insert("e"));
+            check(int, "overtaken edit deferred", before, sent^);
+            act(page, Editors(Scratch(CellAction(MainEditor(TAB)))));
+            check(int, "waiting Tab posts immediately", before + 1, sent^);
+            Queue.iter(timers, ~f=f => f());
+            check(int, "timer does not post twice", before + 1, sent^);
+            finish();
+          },
+        ),
+  );
+};
+let bad_answer = repair => {
+  let old = SlideCommands.notice^;
+  let notices = ref([]);
+  SlideCommands.notice :=
+    (
+      text => {
+        notices := [text, ...notices^];
+        () => ();
+      }
+    );
+  WorkerClient.slide_mode := Slides;
+  Exn.protect(
+    ~finally=
+      () => {
+        SlideCheck.reset();
+        WorkerClient.slide_mode := Local;
+        SlideCommands.notice := old;
+      },
+    ~f=
+      () => {
+        let count = ref(0);
+        let order = messages =>
+          List.map(messages, ~f=(msg: WorkerServer.ServerMessage.t) =>
+            switch (msg) {
+            | Checked({ request_id, key, reply }) =>
+              incr(count);
+              if (count^ != 2) {
+                msg;
+              } else {
+                let reply =
+                  repair
+                    ? Option.map(reply, ~f=r =>
+                        Haz3lcore.PageReply.difference(((-10), r), r)
+                      )
+                    : None;
+                WorkerServer.ServerMessage.Checked({
+                  request_id,
+                  key,
+                  reply,
+                });
+              };
+            | _ => msg
+            }
+          );
+        with_page(
+          ~order,
+          (page, ~run as _, ~finish) => {
+            act(
+              page,
+              Globals(ActiveEditor(Paste("let m = (length=1,x=2) in m.l"))),
+            );
+            finish();
+            act(page, insert("e"));
+            act(page, Editors(Scratch(CellAction(MainEditor(TAB)))));
+            if (repair) {
+              finish();
+              finish();
+              check(int, "one full retry", 3, count^);
+              check(
+                bool,
+                "Tab completes after recovery",
+                true,
+                String.is_substring(
+                  text_of(history(page)),
+                  ~substring="m.length",
+                ),
+              );
+            } else {
+              finish();
+              let editor = cell(page).editor;
+              check(
+                option(string),
+                "terminal inspector",
+                Some("This program could not be checked."),
+                Haz3lcore.PageStatics.checking(
+                  Haz3lcore.PageStatics.of_cache(editor.statics),
+                ),
+              );
+              check(
+                bool,
+                "no command timer needed",
+                true,
+                !List.is_empty(notices^),
+              );
+              act(page, insert("+"));
+              check(
+                bool,
+                "input unblocked",
+                true,
+                String.is_substring(
+                  text_of(history(page)),
+                  ~substring="m.le+",
+                ),
+              );
+            };
+          },
+        );
+      },
+  );
+};
 let tests = (
   "Undo during a run",
   [
+    QCheck_alcotest.to_alcotest(
+      ~speed_level=`Slow,
+      QCheck.Test.make(
+        ~name="caret moves add no slices",
+        ~count=6,
+        QCheck.(pair(int_range(1, 6), int_range(1, 20))),
+        no_extra_slices,
+      ),
+    ),
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Slow,
       QCheck.Test.make(
@@ -1243,6 +1488,16 @@ let tests = (
         ordered,
       ),
     ),
+  ]
+  @ [
+    test_case("turning evaluation off after placing a probe", `Slow, () =>
+      ignore(ordered((2, [14, 19], 16)))
+    ),
+    test_case("Tab expedites an overtaken question", `Slow, expedite),
+    test_case("failed check ends the command", `Slow, () =>
+      bad_answer(false)
+    ),
+    test_case("wrong base retries once", `Slow, () => bad_answer(true)),
   ]
   @ QuickAndSlow.law(
       ~quick=1,

@@ -520,8 +520,12 @@ module Update = {
       dynamics
       |> {
         let.calc result = result
-        and.calc streaming_state = streaming_state;
+        and.calc streaming_state = streaming_state
+        and.calc settings = settings;
         switch (result, streaming_state) {
+        /* With evaluation off there is no next run to replace a saved
+           sample. Showing it would depend on how fast the last run was. */
+        | _ when !settings.dynamics => None
         | (ProgramResult.ResultPending(_), Some(state)) =>
           Some(dynamics_of_state(state))
         | (ProgramResult.ResultPending(_), None) =>
