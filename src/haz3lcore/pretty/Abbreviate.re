@@ -112,8 +112,9 @@ let hole = (x: Any.t): Any.t =>
   | Typ(_) => Typ(Typ.fresh(Unknown(Internal)))
   | TPat(_) => TPat(IdTagged.fresh(EmptyHole: TPat.term))
   | Label(_) => label(flat_ellipses)
-  | Mod(_) => Mod(IdTagged.fresh(EmptyHole: Mod.term))
-  | Sig(_) => Sig(IdTagged.fresh(EmptyHole: Sig.term))
+  /* As the item that stands for the rest of them: see [sequence]. */
+  | Mod(_) => Mod(IdTagged.fresh(Invalid(flat_ellipses): Mod.term))
+  | Sig(_) => Sig(IdTagged.fresh(Invalid(flat_ellipses): Sig.term))
   | MPat(_) => MPat(IdTagged.fresh(EmptyHole: MPat.term))
   | Rul(_) => Rul(IdTagged.fresh(Invalid(flat_ellipses): Rul.term))
   | Drv(_)
