@@ -154,6 +154,24 @@ let skip_subexpression_type = (e: Language.Exp.t): bool =>
   | _ => false
   };
 
+/* Statics records the type of an implicit typfun on its body, but leaves
+   the body's own elaboration there (Info.exp). Recheck the term that has
+   that type, including all the implicit binders already around it. */
+let rec with_implicit_typfuns = (m, info: Info.exp): Info.exp =>
+  switch (info.ancestors) {
+  | [id, ..._] when Util.Id.is_implicit(id) =>
+    switch (Statics.Map.lookup_exp(id, m)) {
+    | Some(parent)
+        when
+          Option.is_some(
+            ImplicitQuantification.split_implicit_typfun(parent.user_term),
+          ) =>
+      with_implicit_typfuns(m, parent)
+    | _ => info
+    }
+  | _ => info
+  };
+
 let syn_and_elab_of =
     (info_map: Statics.Map.t, exp: Language.Exp.t)
     : option((Typ.t, Typ.t, Ctx.t, Language.Exp.t)) =>
@@ -161,8 +179,10 @@ let syn_and_elab_of =
   /* A malformed-label wrapper can share the ids of its contents. Exclude
      the wrapper's recorded type even when reached through a child id. */
   | Some({ user_term, _ }) when skip_subexpression_type(user_term) => None
-  | Some({ elab_syn_ty, ana, ctx, elab_term, _ }) =>
-    Some((elab_syn_ty, ana, ctx, elab_term))
+  | Some(info) =>
+    let { elab_syn_ty, ana, typ_ctx, elab_term, _ }: Info.exp =
+      with_implicit_typfuns(info_map, info);
+    Some((elab_syn_ty, ana, typ_ctx, elab_term));
   | None => None
   };
 
@@ -188,7 +208,7 @@ let differing_subs =
                   Statics.Map.lookup_exp(Exp.rep_id(elab_term), m_elab)
                 ) {
                 | None => ()
-                | Some({ elab_syn_ty, ctx: elab_ctx, _ }) =>
+                | Some({ elab_syn_ty, typ_ctx: elab_ctx, _ }) =>
                   let fresh_ty =
                     elab_syn_ty |> Typ.normalize(elab_ctx) |> Typ.all_ids_temp;
                   if (!RecursiveTypeEquality.equal(parent_ty, fresh_ty)) {
@@ -500,7 +520,7 @@ let multihole_type_exclusion =
 
 let analytic_expectation_regressions =
   Alcotest.test_case(
-    "subexpression recheck retains numeric and sum expectations", `Quick, () => {
+    "subexpression recheck retains the recorded expectation", `Quick, () => {
     List.iter(
       [
         "() +. - []",
@@ -508,6 +528,12 @@ let analytic_expectation_regressions =
         "let x : Float = -5 in x",
         "type S = + A + B(Int) in (A : S)",
         "type S = + A + B(Float) in (B(-5) : S)",
+        "{} : (poly (x) -> (abs (y) -> ()))",
+        "{} : (poly x -> ?)",
+        "[] : (rec x -> ().x)(_, ())",
+        "[] : ?(_)",
+        "theorem y = () in y",
+        "proof_object () end",
       ],
       ~f=code =>
       check_no_violations(

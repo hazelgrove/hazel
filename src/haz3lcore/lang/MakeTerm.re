@@ -865,6 +865,17 @@ let all_exp_only = (~host: Sort.t, tm: unsorted): bool =>
   | heads => List.for_all(~f=is_exp_only_head(~host), heads)
   };
 
+/* Would the reader keep this printed expression whole in a hole of
+   the host sort? Check the root forms, as in all_exp_only. */
+let hosts_expression = (~host, seg: Segment.t) =>
+  try({
+    let roots = Segment.skel(seg) |> Skel.root |> Aba.get_as;
+    let pieces = Array.of_list(seg);
+    List.for_all(roots, ~f=i => is_exp_only_head(~host, head(pieces[i])));
+  }) {
+  | Skel.Nonconvex_segment => false
+  };
+
 /* What an operator joins among the items of a module or a signature: a `?`
    there is a hole of an expression, as the hole that a missing operand leaves
    is. */
@@ -960,6 +971,47 @@ let typ_param_args = (arg: Typ.t): Typ.t => {
   typ_args(arg) |> TypDeferral.map_slots(~f=defer_slot);
 };
 
+/* Skel gives grout in a module the precedence of a missing semicolon.
+   When the pieces after a definition still have the sort of its body,
+   the missing operator belongs inside the body instead. Group it there
+   before recording term ranges. A stray hole or invalid token, and a
+   following declaration, still start separate items. */
+let module_body = (skel: Skel.t, level: level): Skel.t =>
+  switch (skel) {
+  | Bin(Pre(header, body), (ops, middle) as join, last)
+      when List.for_all(ops, ~f=i => Piece.is_grout(level.pieces[i])) =>
+    let first = level.pieces[Aba.first_a(header)];
+    let (_, sort) = Piece.nib_sorts(first);
+    let in_body = part =>
+      switch (level.pieces[Aba.first_a(Skel.root(part))]) {
+      | Tile({ form: Tok(t), _ }) when is_hole_label(t) => false
+      | piece => Sort.equal(fst(Piece.sort(piece)), sort)
+      };
+    if (Sort.equal(fst(Piece.sort(first)), Mod)
+        && in_body(last)
+        && List.for_all(middle, ~f=in_body)) {
+      Pre(header, Bin(body, join, last));
+    } else {
+      skel;
+    };
+  /* Only a definition followed by grout can lose part of its body. */
+  | _ => skel
+  };
+
+let module_definition: unsorted => option(TermBase.Mod.term) =
+  fun
+  /* ModLet: let p = e - the pattern is inside the tile, expression is the body */
+  | Pre(([(_id, (F(Compound(ModLet)), [Pat(p)]))], []), Exp(e)) =>
+    Some(ModLet(p, e))
+  /* ModuleMod: module M = e - MPat inside tile, expression is the body */
+  | Pre(([(_id, (F(Compound(ModuleMod)), [MPat(mp)]))], []), Exp(e)) =>
+    Some(ModuleMod(mp, e))
+  /* ModType: type t = T - the tpat is inside the tile, type is the body */
+  | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
+    Some(ModType(tp, ty))
+  /* No other form binds a name in a module. */
+  | _ => None;
+
 let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
   switch (s) {
   | Drv(drv) =>
@@ -979,7 +1031,7 @@ let rec go_s = (s: Sort.t, skel: Skel.t, level: level): Any.t =>
   | Typ => Typ(typ(unsorted(Typ, skel, level)))
   | Exp => Exp(exp(unsorted(Exp, skel, level)))
   | Rul => Rul(rul(unsorted(Rul, skel, level)))
-  | Mod => Mod(mod_(unsorted(Mod, skel, level))) /* Phase 1.2: proper module parsing */
+  | Mod => Mod(mod_(unsorted(Mod, module_body(skel, level), level)))
   | Sig => Sig(sig_(unsorted(Sig, skel, level)))
   | MPat => MPat(mpat(unsorted(MPat, skel, level)))
   | Label =>
@@ -1269,7 +1321,22 @@ and exp = unsorted => {
 }
 and exp_term: unsorted => (Exp.term, list(Id.t)) = {
   let ret = (tm: Exp.term) => (tm, []);
-  let hole = unsorted => Exp.hole(hole_kids(unsorted));
+  /* An orphan closer can enclose a module definition in expression
+     parens. Keep the whole item, with secondary on the outer hole only. */
+  let hole = (tm: unsorted): Exp.term =>
+    switch (module_definition(tm)) {
+    | Some(item) =>
+      let ids = ids(tm);
+      let m =
+        IdTagged.mk(
+          ~incomplete=get_incomplete(ids),
+          ids,
+          IdTagged.IdTag.empty_secondary,
+          item,
+        );
+      MultiHole([Mod(m)]);
+    | None => Exp.hole(hole_kids(tm))
+    };
   fun
   | Op(tiles) as tm =>
     switch (tiles) {
@@ -2020,6 +2087,9 @@ and tpat_term: unsorted => TPat.term = {
     | _ => Some([tp])
     };
   fun
+  | tm when all_exp_only(~host=Sort.TPat, tm) =>
+    /* Keep the expression's delimiters, as in pat_term. */
+    ret(MultiHole([hosted_exp(exp(tm))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>
@@ -2118,6 +2188,11 @@ and mod_term: unsorted => TermBase.Mod.term = {
     };
   };
   fun
+  | Pre(_) as tm =>
+    switch (module_definition(tm)) {
+    | Some(item) => item
+    | None => as_mod_exp(tm)
+    }
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, tile)], []) =>
@@ -2144,19 +2219,10 @@ and mod_term: unsorted => TermBase.Mod.term = {
       ret(MultiHole(all_items));
     | None => ret(hole(Bin(Mod(m1), tiles, Mod(m2))))
     }
-  /* ModLet: let p = e - the pattern is inside the tile, expression is the body */
-  | Pre(([(_id, (F(Compound(ModLet)), [Pat(p)]))], []), Exp(e)) =>
-    ret(ModLet(p, e))
-  /* ModuleMod: module M = e - MPat inside tile, expression is the body */
-  | Pre(([(_id, (F(Compound(ModuleMod)), [MPat(mp)]))], []), Exp(e)) =>
-    ret(ModuleMod(mp, e))
-  /* ModType: type t = T - the tpat is inside the tile, type is the body */
-  | Pre(([(_id, (F(Compound(ModType)), [TPat(tp)]))], []), Typ(ty)) =>
-    ret(ModType(tp, ty))
   /* Wrap as ModExp whenever `exp` can form a real term (including
      `e:T` = Bin(Exp, Typ)); only true leftovers become a hole, which
      flatten_mod would split into separate items. */
-  | (Bin(_) | Pre(_) | Post(_)) as tm => ret(as_mod_exp(tm));
+  | (Bin(_) | Post(_)) as tm => ret(as_mod_exp(tm));
 }
 and sig_ = unsorted => {
   let term = sig_term(unsorted);
@@ -2174,6 +2240,21 @@ and sig_term: unsorted => TermBase.Sig.term = {
     | Some(op) =>
       set_lexeme(op);
       Sig.hole(joined_by_op(kids));
+    /* A gap can join a stranded expression to an explicit `?`, now
+       molded as a signature item. Keep the operands of that one broken
+       expression together. A declaration or a semicolon still splits it. */
+    | None
+        when
+          List.exists(kids, ~f=is_exp_kid)
+          && List.for_all(
+               root_heads(tm),
+               ~f=
+                 fun
+                 | F(Tok(" ")) => true
+                 | _ => false,
+             ) =>
+      let operands = joined_by_op(kids);
+      Sig.hole(List.for_all(operands, ~f=is_exp_kid) ? operands : kids);
     | None => Sig.hole(kids)
     };
   };
@@ -2233,6 +2314,9 @@ and mpat_term: unsorted => TermBase.MPat.term = {
   let ret = (term: TermBase.MPat.term) => term;
   let hole = unsorted => MPat.hole(hole_kids(unsorted));
   fun
+  | tm when all_exp_only(~host=Sort.MPat, tm) =>
+    /* Keep the expression's delimiters, as in pat_term. */
+    ret(MultiHole([hosted_exp(exp(tm))]))
   | Op(tiles) as tm =>
     switch (tiles) {
     | ([(_id, (F(Tok(t)), []))], [])

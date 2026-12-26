@@ -635,6 +635,28 @@ let qcheck_prepared_ids_are_sufficient =
 let count_tests =
   IdTagged.FreshGrammar.Typ.[
     test_case(
+      "A constructor inside a type hole has ids for name and argument",
+      `Quick,
+      () => {
+        let variant =
+          ConstructorMap.Variant(
+            "A",
+            ConstructorMap.empty_variant_ann,
+            Some(int()),
+          );
+        let hole = unknown(Hole(MultiHole([Typ(sum([variant]))])));
+        switch (PadIds.pad_typ_ids(hole).term) {
+        | Unknown(
+            Hole(
+              MultiHole([Typ({ term: Sum([Variant(_, ann, _)]), _ })]),
+            ),
+          ) =>
+          check(Alcotest.int, "name and argument", 2, List.length(ann.ids))
+        | _ => fail("lost the sum inside the hole")
+        };
+      },
+    ),
+    test_case(
       "necessary_ids matches what each form consumes",
       `Quick,
       () => {

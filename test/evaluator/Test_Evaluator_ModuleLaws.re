@@ -1076,6 +1076,12 @@ let gen_declarations = (~from=0, ~faulty=false, ()): Gen.t(declarations) => {
     ]);
   let* first =
     oneof_list(["A = " ++ type_at(4), "A = " ++ type_T(4), "B = M"]);
+  /* The second set of declarations in prints_as_it_reads needs types
+     distinct from the first. Otherwise B = M can bind a new B to the
+     very same outer M, and a type check can't tell the two Bs apart. */
+  let outer =
+    from > 0 && List.is_empty(outer) && String.equal(first, "B = M")
+      ? [A_type("M = " ++ type_T(3))] : outer;
   let* rest = flatten_list(List.map(List.range(0, n), ~f=gen));
   let* asked =
     oneof_list(
@@ -1283,6 +1289,38 @@ let declarations_reported =
     test_case("What is said of the declaration in " ++ program, `Quick, () =>
       check(list(string), program, expected, reported(program))
     )
+  );
+
+/* Two declarations of B may both name the same M. A tag distinguishes
+   the bindings even though removing it leaves a type that still fits. */
+let same_definition =
+  test_case(
+    "A shadowed alias of the same type still has a tag",
+    `Quick,
+    () => {
+      let program = around =>
+        "type M = { type T = Float } in type B = M in "
+        ++ "module M = { type T = Int } in module M = { type T = Bool } in "
+        ++ "let v : B.T = 1.5 in "
+        ++ "let bad = { type B = M; module M = { type T = [Bool] }; let r = v } in "
+        ++ around("bad");
+      let shown = Option.value_exn(shown_type(program));
+      check(bool, shown, true, String.is_substring(shown, ~substring="B~"));
+      check(
+        list(string),
+        "Both Bs name the same type",
+        [],
+        errors(
+          parse_exp(
+            program(e =>
+              "("
+              ++ e
+              ++ " : { type B = M; module M : { type T = [Bool] }; let r : B.T })"
+            ),
+          ),
+        ),
+      );
+    },
   );
 
 /* A type is printed as it would be written where it is shown: read there, it is the
@@ -1662,7 +1700,7 @@ let test_running_is_linear =
 let tests = (
   "Evaluator.ModuleLaws",
   List.concat([
-    [test_running_is_linear, ...declarations_reported],
+    [test_running_is_linear, same_definition, ...declarations_reported],
     QuickAndSlow.law(
       ~quick=1,
       ~count=100,

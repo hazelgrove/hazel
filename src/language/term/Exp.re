@@ -727,6 +727,8 @@ let (replace_all_ids, replace_all_ids_typ) = {
       annotation: fresh(exp.annotation),
     }
     |> continue;
+  let fresh_pat = (continue, original) =>
+    Pat.keep_inserted_cast(~original, f(continue, original));
   /* A type object gets new ids once, wherever it is. The ids are the nodes'
      own: a type variable is named by the site that bound it, whatever ids the
      copies of that binder have. */
@@ -734,7 +736,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
     e =>
       map_term(
         ~f_exp=f,
-        ~f_pat=f,
+        ~f_pat=fresh_pat,
         ~f_typ=TypWalk.once_in_term(f),
         ~f_tpat=f,
         ~f_rul=f,
@@ -748,7 +750,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
     ty =>
       Typ.map_term(
         ~f_exp=f,
-        ~f_pat=f,
+        ~f_pat=fresh_pat,
         ~f_typ=TypWalk.once(f),
         ~f_tpat=f,
         ~f_rul=f,

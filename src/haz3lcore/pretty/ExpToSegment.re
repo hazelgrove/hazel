@@ -1524,6 +1524,25 @@ and parenthesize_mod_item =
         ),
         payload(e),
       )
+    /* With the outer equals missing, `module M:S {let x=1} in e`
+       can have a bare keyword and a labeled expression as one item.
+       Parens around either make the keyword start a new binding. */
+    | ModExp(
+        {
+          term:
+            MultiHole([
+              Exp({ term: Var("let" | "module" | "type"), _ }) as word,
+              Exp(rhs),
+            ]),
+          _,
+        } as e,
+      )
+        when Option.is_none(op_lexeme(e.annotation)) =>
+      ModExp({
+        ...e,
+        term:
+          MultiHole([word, Exp(parenthesize(~already_paren=true, rhs))]),
+      })
     | ModExp(e) => ModExp(payload(e))
     | ModType(tp, t) =>
       ModType(
@@ -2389,6 +2408,12 @@ and parenthesize_label =
               ) => kids
             /* a name: bare, it would be the label */
             | (None, None, _) => [enclose(kid)]
+            /* A prefix such as `use T in` can take the next comma
+               into its body, as in [x.(use T in y), z]. */
+            | (None, Some(p), _)
+                when beside == Precedence.dot && p >= Precedence.if_ => [
+                enclose(kid),
+              ]
             /* Only the side facing the dot or equals sign competes with it.
                In x.a !!! -1 the minus on the far side cannot take the dot. */
             | (left, right, _) =>
@@ -2807,7 +2832,7 @@ let rec drv_exp_to_pretty =
   let content =
     switch (syntax |> Drv.Exp.term_of) {
     | Hole(h) => drv_type_hole_to_pretty(~settings, h)
-    | Quote(e) => text_to_pretty(id, Sort.Drv(sort), "$" ++ e)
+    | Quote(e) => text_to_pretty(id, Sort.Drv(sort), e)
     | Parens(e) =>
       let+ e = go(e, ~sort);
       [mk_form(Parens, id, [e])];
@@ -3084,7 +3109,7 @@ and drv_typ_to_pretty = (~settings: Settings.t, syntax: Drv.Typ.t): pretty => {
   let content =
     switch (syntax |> Drv.Typ.term_of) {
     | Hole(h) => drv_type_hole_to_pretty(~settings, h)
-    | Quote(e) => text_to_pretty(id, Sort.Drv(Exp), e)
+    | Quote(e) => text_to_pretty(id, Sort.Drv(Typ), e)
     | Parens(e) =>
       let+ e = go(e);
       [mk_form(Parens, id, [e])];
@@ -3117,7 +3142,7 @@ and drv_tpat_to_pretty = (~settings: Settings.t, syntax: Drv.TPat.t): pretty => 
   let content =
     switch (syntax |> Drv.TPat.term_of) {
     | Hole(h) => drv_type_hole_to_pretty(~settings, h)
-    | Quote(e) => text_to_pretty(id, Sort.Drv(Exp), e)
+    | Quote(e) => text_to_pretty(id, Sort.Drv(TPat), e)
     | Var(s) => text_to_pretty(id, Sort.Drv(TPat), s)
     };
   wrap_with_secondary(~secondary=settings.secondary, syntax, content);
@@ -3439,38 +3464,27 @@ let hole_pieces =
         ~f=((id, piece), after) =>
         [op_tile(id, sort, op)] @ piece @ after
       )
-  /* A type binder's lone piece with no operator before it was inside a tile
-     the term does not keep, `(a !!! b)`: bare, the hole would read back as
-     the piece. */
-  | (None, [x]) when sort == TPat => [
-      mk_form(~secondary, ~sort, Parens, rep_id, [x]),
-    ]
+  /* A binder's lone piece may come from inside a lost tile (`(a !!! b)`
+     or `(M)`). Restore those parens unless the reader keeps the expression
+     whole by its own delimiters, as with `proof_object x end`. Evaluation
+     can give the hole and its expression different ids. */
+  | (None, [x]) when sort == TPat || sort == MPat =>
+    let needs_parens =
+      switch (pieces) {
+      | [Exp(_)] => !MakeTerm.hosts_expression(~host=sort, x)
+      /* A module binder only loses a pair of expression parens. */
+      | _ => sort == TPat
+      };
+    if (needs_parens) {
+      let sort = sort == MPat ? Sort.Exp : TPat;
+      [mk_form(~secondary, ~sort, Parens, rep_id, [x])];
+    } else {
+      x;
+    };
   | (None, _)
   | (Some(_), []) => join_hole_pieces(~secondary, ann.ids, pieces, segs)
   };
 };
-
-/* The module name a `let` pattern binds when it is a capitalized variable,
-   with the type it is ascribed (`module M : T = …` elaborates to
-   `let M : T = …`). */
-let rec module_binder = (p: Pat.t): option(MPat.t) =>
-  switch (p.term) {
-  | Var(name) when Token.is_ctr(name) =>
-    Some({
-      annotation: p.annotation,
-      term: Var(name),
-    })
-  | Asc(inner, t) =>
-    module_binder(inner)
-    |> Option.map(~f=(inner: MPat.t): MPat.t =>
-         {
-           annotation: p.annotation,
-           term: Asc(inner, t),
-         }
-       )
-  /* a module binder is a name, ascribed or not */
-  | _ => None
-  };
 
 /* Assumes parentheses have already been added as necessary. */
 let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
@@ -3759,7 +3773,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   /* Elaboration turns `module M = e in body` into a `let` binding the
      variable `M`, which `let M` can't write: it reads as a constructor. */
   | Let(p, e1, e2) =>
-    switch (module_binder(p)) {
+    switch (MPat.of_pat(p)) {
     | Some(m) =>
       exp_to_pretty(
         ~settings,
@@ -4120,23 +4134,6 @@ and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
   | EmptyHole => item_hole_to_pretty(~settings, Sort.MPat, mp)
   | Invalid(tok) =>
     wrap(mp, invalid_to_pretty(MPat.rep_id(mp), Sort.MPat, tok))
-  /* A lone expression kid with no operator before it was inside a tile the
-     term does not keep (`(M)`). Bare, `M` would read back as a binder; in
-     parentheses it reads back as the same term. */
-  | MultiHole([Exp(_) as x]) when Option.is_none(op_lexeme(mp.annotation)) =>
-    let+ x = any_to_pretty(~settings, x);
-    wrap(
-      mp,
-      [
-        mk_form(
-          ~secondary=settings.secondary,
-          ~sort=Sort.Exp,
-          Parens,
-          MPat.rep_id(mp),
-          [x],
-        ),
-      ],
-    );
   | MultiHole(pieces) =>
     let+ segs = pieces |> List.map(~f=any_to_pretty(~settings)) |> all;
     wrap(

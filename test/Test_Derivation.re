@@ -282,6 +282,24 @@ let parse_drv_quote = (code: string): (Exp.t, Drv.Any.t) =>
     };
   };
 
+let test_printed_quote_sort = () => {
+  let settings = ExpToSegment.Settings.editable(~inline=true);
+  List.iter(
+    [
+      ("of_alfa_typ $t end", Sort.Drv(Typ)),
+      ("of_alfa_tpat $a end", Sort.Drv(TPat)),
+    ],
+    ~f=((code, expected)) => {
+      let (_, drv) = parse_drv_quote(code);
+      switch (ExpToSegment.any_to_segment(~settings, Drv(drv))) {
+      | [Tile(tile)] =>
+        check(string, code, Sort.show(expected), Sort.show(tile.sort))
+      | _ => failf("expected one abbreviation tile for %s", code)
+      };
+    },
+  );
+};
+
 let test_quoted_vars = () => {
   let cases = [
     ("of_alfa_exp fun x -> (x, 1) end", []),
@@ -1242,8 +1260,21 @@ let tests = (
     test_case("parse |- as Entail", `Quick, test_parse_entail),
     test_case("parse [A, B] as Ctx", `Quick, test_parse_ctx_literal),
     test_case("parse [] as empty Ctx", `Quick, test_parse_empty_ctx),
+    test_case("a quotation keeps its single dollar", `Quick, () =>
+      check(
+        string,
+        "printed",
+        "of_jdmt $a end",
+        print_drv(parse_prop("$a")),
+      )
+    ),
     test_case("parse large numbers", `Quick, test_parse_large_numbers),
     /* abbreviations */
+    test_case(
+      "Printed abbreviations keep their sort",
+      `Quick,
+      test_printed_quote_sort,
+    ),
     test_case("parse $a as Quote", `Quick, test_parse_dollar_var_is_quote),
     test_case(
       "parse $foo (longer name) as Quote",
