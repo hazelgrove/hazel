@@ -772,6 +772,7 @@ and drv_to_info_map =
 }
 and uexp_to_info_map =
     (
+      ~generalization=true,
       ~ctx: Ctx.t,
       ~ana=syn,
       ~is_in_filter=false,
@@ -804,10 +805,12 @@ and uexp_to_info_map =
       m: Map.t,
     )
     : (Info.exp, Exp.t, Map.t) => {
+  let generalize = generalization && generalize;
   let scope = ImplicitQuantification.enter(scope, uexp);
   let walk = (~only_type, m, definition) => {
     let go =
       uexp_to_info_map_core(
+        ~generalization,
         ~definition,
         ~is_in_filter,
         ~ana_written,
@@ -925,6 +928,7 @@ and uexp_to_info_map =
 }
 and uexp_to_info_map_core =
     (
+      ~generalization,
       ~definition: Inference.t,
       ~ctx: Ctx.t,
       ~ana,
@@ -1203,6 +1207,7 @@ and uexp_to_info_map_core =
     && !Inference.is_needed(definition, ctx, ~ana, uexp)
       ? (ignored_info(~ctx, ~ana, ~ancestors, uexp), uexp, m)
       : uexp_to_info_map(
+          ~generalization,
           ~ctx,
           ~ana,
           ~is_in_filter,
@@ -5033,6 +5038,7 @@ and uexp_to_info_map_core =
         );
       let (expanded_info, expanded_elab, m) =
         uexp_to_info_map_core(
+          ~generalization,
           ~definition,
           ~settling,
           ~ctx,
@@ -8030,9 +8036,17 @@ and label_to_info_map =
   };
 };
 
+/* The compatibility law compares both walks on the same input.
+   This walk cannot populate or read the cache for generalized definitions. */
+let without_generalization = (ctx,e) => {
+  let (_,elab,m) = uexp_to_info_map(~generalization=false,~ctx,~ancestors=[],e,Map.empty);
+  (m,elab);
+};
+
 /* Only a rule knows that what it goes to is applied, or written at a type. */
 let uexp_to_info_map =
   uexp_to_info_map(
+    ~generalization=true,
     ~is_ap_head=false,
     ~ana_written=false,
     ~generalize=false,

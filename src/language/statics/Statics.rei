@@ -53,3 +53,6 @@ let mk:
     Exp.t
   ) =>
   (Map.t, Exp.t);
+
+/* The reference walk for the compatibility law. */
+let without_generalization: (Ctx.t,Exp.t) => (Map.t,Exp.t);

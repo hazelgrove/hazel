@@ -108,3 +108,8 @@ let has_test: Exp.t => bool;
 let pick: list('a) => QCheck.Gen.t('a);
 let percent: int => QCheck.Gen.t(bool);
 let via_identity: (~project: bool, string, string) => string;
+
+type question = Known_and_dynamic | Module_as_value;
+let pick_dynamic: int => string;
+let as_module: int => string;
+let compatibility: int => QCheck.Gen.t((string, option(question), int));

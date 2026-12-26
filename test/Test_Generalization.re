@@ -690,9 +690,75 @@ let write_back = List.map(
       change_definition: false,
     }))),
 );
+/* The two open decisions in reading-generalize. Keep each example
+   separate from the random run, so a change of policy is visible. */
+let open_questions = [
+  /* Open 2a. The known argument wins and the dynamic Bool fails its cast. */
+  test_case("2a: a dynamic argument beside a known one", `Quick, () => {
+    let (m,e) = Written.checked(Programs.pick_dynamic(1));
+    check(bool, "Int at the condition", true,
+       List.exists(messages(m),~f=String.is_substring(_,~substring="Bool")));
+    let result = Programs.show(Written.result(e));
+    check(bool, result, true,String.is_substring(result,~substring="Int"));
+  }),
+  /* Open 2b. An ascription does not specialize a whole module's member. */
+  test_case("2b: a polymorphic member at a monomorphic signature", `Quick, () => {
+    let (m,e) = Written.checked(Programs.as_module(1));
+    check(bool,"marked signature",true,!List.is_empty(messages(m)));
+    check(Test_Evaluator_Prelude.testable_exp(),"call",AtOnce.exp("1"),Written.result(e));
+  }),
+];
+
+let compatibility = {
+  let checked = QuickAndSlow.aim("accepted before generalization");
+  let arb = size => {
+    let rec draw = rs => {
+      let (src,_,_) as p = Programs.compatibility(size,rs);
+      size == 1 && String.length(src)>140 ? draw(rs) : p;
+    };
+    QCheck.make(~print=((s,_,_))=>s,draw);
+  };
+  QuickAndSlow.law(~quick=1, ~count=100,~aims=[checked],~slow_cases=arb(3),
+    "base programs keep their values except 2a (known beside ?) and 2b (module as value)",
+    arb(1),
+    ((src, question, n)) => {
+      let both = exp => {
+        let (m,e) = Statics.without_generalization(Written.ctx,exp);
+        let (m',e') = Test_Inference.checked(exp);
+        (messages(m),Written.result(e),messages(m'),Written.result(e'));
+      };
+      let (base,v,marks,w) = both(Programs.parse(src));
+      QCheck.assume(List.is_empty(base));
+      QuickAndSlow.reach(checked);
+      /* A returned closure can carry the extra type binder and casts.
+         Compare what ran, including the results of calls and all data,
+         as the evaluator/stepper law does. */
+      let observed = Test_Evaluator_Properties.evaluated_parts;
+      if (!List.is_empty(marks) || !Test_Inference.same_result(observed(v),observed(w))) {
+          QCheck.Test.fail_reportf("%s\n%s\nbefore %s\nafter %s",src,String.concat(~sep="\n",marks),Programs.show(v),Programs.show(w));
+      };
+      /* Exercise the exceptions on their own, never use either to
+         excuse another difference in the program drawn above. */
+      switch(question) {
+      | None => true
+      | Some(which) =>
+        let src = switch(which) {
+        | Known_and_dynamic => Programs.pick_dynamic(n)
+        | Module_as_value => Programs.as_module(n)
+        };
+        let (base,v,marks,w) = both(AtOnce.exp(src));
+        List.is_empty(base) && !List.is_empty(marks) &&
+        switch(which) {
+        | Known_and_dynamic => !Test_Inference.same_result(v,w)
+        | Module_as_value => Test_Inference.same_result(v,w)
+        }
+      };
+    });
+};
+
 let tests = (
   "Generalization",
-  write_back @ patterns @ repairs @ alias_edits @ reuse
+  open_questions @ compatibility @ write_back @ patterns @ repairs @ alias_edits @ reuse
   @ [test_case("cost of repeated uses", `Slow, cost)]
   @ laws
   @ [
