@@ -1259,10 +1259,16 @@ module Update = {
             ),
           )
           : (
-            CodeWithStatics.StaticsDebounce.consume(
-              ~is_edited, ~schedule_refresh=() =>
-              schedule_action(RefreshStatics)
-            ),
+            /* A stepper or a failed worker needs a full local walk even
+               when the slide was already up to date. */
+            Option.is_some(editor.editor.statics.relations)
+            || Haz3lcore.CachedStatics.outdated(editor.editor.statics)
+            && Option.is_none(editor.editor.statics.catch_up)
+              ? StaticsMode.Force
+              : CodeWithStatics.StaticsDebounce.consume(
+                  ~is_edited, ~schedule_refresh=() =>
+                  schedule_action(RefreshStatics)
+                ),
             editor,
           );
       let new_ed =

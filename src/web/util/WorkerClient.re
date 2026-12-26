@@ -48,6 +48,11 @@ let new_request_id = (): int => {
 };
 let is_abandoned = (request_id: int): bool => request_id <= last_abandoned^;
 let latest_request: ref(option(latest)) = ref(None);
+/* A slide receives two independent answers. Result retires evaluation,
+   but must not discard a Checked still in transit. Retain only its
+   receiver, never a previous editor or a second request number. */
+let pending_check: ref(option((int, (key, Haz3lcore.PageReply.t) => unit))) =
+  ref(None);
 let ack_timeout_id = ref(None);
 let eval_timeout_id = ref(None);
 let eval_remaining = ref(eval_timeout_ms);
@@ -161,6 +166,7 @@ let post_evaluate = (worker, request: Request.t) => {
 let fail_latest = latest => {
   clear_timeouts();
   latest_request := None;
+  pending_check := None;
   EvalMetrics.record_timeout(~id=latest.request.request_id);
   latest.callbacks.on_timeout(latest.request.batch);
 };
@@ -169,6 +175,7 @@ let cancel = (~keep=false, ()): unit => {
   let running = Option.is_some(latest_request^);
   clear_timeouts();
   latest_request := None;
+  pending_check := None;
   last_abandoned := last_request_id^;
   /* A restored result may need no request at all. Stop any displaced
      run now. Release both copies only when we leave the cells. */
@@ -231,11 +238,12 @@ let rec setup_worker_message_handler = worker => {
           }
         );
       | ServerMessage.Checked({ key, request_id, reply }) =>
-        Option.iter(reply, ~f=r =>
-          with_latest(request_id, latest =>
-            latest.callbacks.on_checked(key, r)
-          )
-        );
+        switch (pending_check^, reply) {
+        | (Some((id, receive)), Some(answer)) when id == request_id =>
+          pending_check := None;
+          receive(key, answer);
+        | _ => ()
+        };
         clear_timer(check_timeout_id);
         Option.iter(
           latest_request^,
@@ -333,11 +341,18 @@ and start_ack_timeout = (~cold_start, latest) => {
     with_latest(latest.request.request_id, retry)
   );
 }
-and retry = latest => {
-  restart_worker();
+and retry = latest =>
   if (latest.ack_retries >= max_ack_retries) {
+    /* A worker can be constructed but never load its script. A slide
+       that exhausted cold starts switches to the no-worker path. */
+    if (Option.is_some(ack_timeout_id^) && slides^) {
+      unavailable := true;
+      slides := false;
+    };
+    retire_worker();
     fail_latest(latest);
   } else {
+    restart_worker();
     let latest = {
       ...latest,
       ack_retries: latest.ack_retries + 1,
@@ -348,8 +363,7 @@ and retry = latest => {
       start_eval_timeout(latest);
     };
     start_ack_timeout(~cold_start=true, latest);
-  };
-}
+  }
 
 /* Count Ack waits and all evaluation slices in the same budget, excluding
    only the time the worker spends preparing cells. */
@@ -458,6 +472,7 @@ let request =
     ack_retries: 0,
     repaired: false,
   };
+  pending_check := Some((request_id, callbacks.on_checked));
   latest_request := Some(latest);
   post_evaluate(get_worker(), latest.request);
   eval_remaining := eval_timeout_ms;

@@ -786,6 +786,7 @@ module Loop = {
       (
         ~transmit=(send, request) => send(request),
         ~before=_ => (),
+        ~order=Fn.id,
         f: (~receive: unit => unit) => unit,
       ) =>
     with_messages((~post, ~take_posted) => {
@@ -800,7 +801,7 @@ module Loop = {
       set_on_request(Js.Unsafe.inject(Js.wrap_callback(on_request)));
       let receive = () =>
         List.iter(
-          take_posted(),
+          order(take_posted()),
           ~f=message => {
             before(message);
             ignore(

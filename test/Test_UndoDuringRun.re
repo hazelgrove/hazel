@@ -69,11 +69,12 @@ let refresh = page => act(page, refresh_statics(page));
 
 /* f gets the page, a way to run some slices and hand the page what they post,
  * and one to run all that are left. */
-let with_page = (~transmit=?, f) =>
+let with_page = (~transmit=?, ~order=?, f) =>
   Test_SaveLeft.with_clean_store(
     () =>
       Test_WorkerServer.Loop.with_client(
         ~transmit?,
+        ~order?,
         (~receive) => {
           let page = {
             model: {
@@ -281,7 +282,40 @@ let check_cells = (page, ~seen, ~settled) => {
     cells(page),
     ~f=((key, { editor, result, _ }: CellEditor.Model.t)) => {
       let { elaborated, info_map, targets, _ }: Haz3lcore.CachedStatics.t =
-        editor.statics;
+        if (WorkerClient.slides^ && String.is_empty(key)) {
+          if (settled && Haz3lcore.CachedStatics.outdated(editor.statics)) {
+            fail("a slide never received its check");
+          };
+          let fresh =
+            Haz3lcore.CachedStatics.init(
+              ~settings=history(page).current.globals.settings.core,
+              ~is_dynamic_term=false,
+              ~root=editor.editor.root,
+              ~stitch=Fn.id,
+              editor.editor.state.zipper,
+            );
+          if (!Haz3lcore.CachedStatics.outdated(editor.statics)) {
+            open Haz3lcore;
+            let expected = PageStatics.of_cache(fresh);
+            let actual = PageStatics.of_cache(editor.statics);
+            let z = editor.editor.state.zipper;
+            let here = source =>
+              Option.map(
+                Indicated.ci_of(z, source),
+                ~f=Language.Info.cls_of,
+              );
+            if (!
+                  Poly.equal(
+                    (PageStatics.marks(expected), here(expected)),
+                    (PageStatics.marks(actual), here(actual)),
+                  )) {
+              fail("marks or inspector from another program");
+            };
+          };
+          fresh;
+        } else {
+          editor.statics;
+        };
       switch (EvalResult.Model.get_value(result)) {
       /* the statics' debounce holds back the run as well */
       | Some(_) when Haz3lcore.CachedStatics.outdated(editor.statics) => ()
@@ -582,6 +616,16 @@ let ordered = ((which, keys, deliveries)) => {
         Perform(Move(Goal(NextProblem(Right)))),
       )
     };
+  let order = messages => {
+    let (checks, others) =
+      List.partition_tf(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
+        switch (m) {
+        | Checked(_) => true
+        | _ => false
+        }
+      );
+    Int.bit_and(deliveries, 128) != 0 ? others @ checks @ checks : messages;
+  };
   let run = remote => {
     let answer = ref("");
     WorkerClient.slides := remote;
@@ -594,44 +638,47 @@ let ordered = ((which, keys, deliveries)) => {
         },
       ~f=
         () =>
-          with_page((page, ~run as _, ~finish) => {
-            let rec drain = budget => {
-              if (budget == 0) {
-                fail("worker requests never stopped");
+          with_page(
+            ~order,
+            (page, ~run as _, ~finish) => {
+              let rec drain = budget => {
+                if (budget == 0) {
+                  fail("worker requests never stopped");
+                };
+                finish();
+                if (Test_WorkerServer.Loop.queued^ > 0) {
+                  drain(budget - 1);
+                };
               };
-              finish();
-              if (Test_WorkerServer.Loop.queued^ > 0) {
-                drain(budget - 1);
+              let take = (i, action) => {
+                act(page, action);
+                if (!remote) {
+                  refresh(page);
+                };
+                if (!remote
+                    || Int.bit_and(deliveries, Int.shift_left(1, i)) != 0) {
+                  drain(12);
+                };
               };
-            };
-            let take = (i, action) => {
-              act(page, action);
-              if (!remote) {
-                refresh(page);
-              };
-              if (!remote
-                  || Int.bit_and(deliveries, Int.shift_left(1, i)) != 0) {
-                drain(12);
-              };
-            };
-            take(0, Globals(ActiveEditor(Paste(source))));
-            take(1, insert(first));
-            take(2, Editors(Scratch(CellAction(MainEditor(command)))));
-            List.iteri(keys, ~f=(i, n) =>
-              take(i + 3, insert(Int.to_string(n)))
-            );
-            drain(12);
-            let editor = cell(page).editor;
-            if (Haz3lcore.CachedStatics.outdated(editor.statics)) {
-              fail("unanswered check");
-            };
-            answer :=
-              Haz3lcore.Printer.of_zipper(
-                ~holes="?",
-                ~caret="|",
-                editor.editor.state.zipper,
+              take(0, Globals(ActiveEditor(Paste(source))));
+              take(1, insert(first));
+              take(2, Editors(Scratch(CellAction(MainEditor(command)))));
+              List.iteri(keys, ~f=(i, n) =>
+                take(i + 3, insert(Int.to_string(n)))
               );
-          }),
+              drain(12);
+              let editor = cell(page).editor;
+              if (Haz3lcore.CachedStatics.outdated(editor.statics)) {
+                fail("unanswered check");
+              };
+              answer :=
+                Haz3lcore.Printer.of_zipper(
+                  ~holes="?",
+                  ~caret="|",
+                  editor.editor.state.zipper,
+                );
+            },
+          ),
     );
     answer^;
   };
@@ -648,7 +695,7 @@ let command_rows =
     triple(
       int_bound(3),
       list_size(Gen.int_range(1, 4), int_bound(9)),
-      int_bound(127),
+      int_bound(255),
     )
   );
 
@@ -661,6 +708,24 @@ let tests = (
     command_rows,
     ordered,
   )
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=100,
+      "slide answers follow undo, settings and changes of slide",
+      sessions,
+      inputs => {
+        WorkerClient.slides := true;
+        Exn.protect(
+          ~finally=
+            () => {
+              WorkerClient.slides := false;
+              SlideCommands.clear();
+              SlideCheck.current := None;
+            },
+          ~f=() => ends_with_its_own_result(inputs),
+        );
+      },
+    )
   @ [
     /* An import cancels what runs only once the file is read. */
     test_case("An unreadable import leaves the run alone", `Quick, () =>
