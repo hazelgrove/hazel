@@ -55,10 +55,14 @@ let terms_have_right_sorts =
       ~f_mod=see(m => Grammar.Mod(m)),
       ~f_sig=see(s => Grammar.Sig(s)),
       ~f_mpat=see(mp => Grammar.MPat(mp)),
+      ~f_label=see(l => Grammar.Label(l)),
       term,
     );
   Util.Id.Map.for_alli(sorts^, ~f=(~key as id, ~data as sorts) =>
     switch (Util.Id.Map.find(terms, id)) {
+    /* The walk does not enter judgments. An edit can leave one half of a tile
+       in a judgment and the other outside it, both with the tile's id. */
+    | Some(Drv(_)) => true
     | Some(registered) =>
       List.mem(sorts, sort(registered), ~equal=String.equal)
     /* a term the parse built itself, which has no tile */
