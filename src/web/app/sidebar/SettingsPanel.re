@@ -199,7 +199,7 @@ let view =
       ~editors_inject: Editors.Update.t => Effect.t(unit),
     )
     : Node.t => {
-  let query = String.strip(globals.settings_filter);
+  let query = String.strip(globals.live.settings_filter);
   let body =
     List.filter_map(
       ~f=section_view(~globals, ~query),
@@ -226,7 +226,7 @@ let view =
                 "autocomplete",
                 Js_of_ocaml.Js.Unsafe.inject("off"),
               ),
-              Attr.value(globals.settings_filter),
+              Attr.value(globals.live.settings_filter),
               Attr.on_input_js_of_ocaml((_, v) =>
                 globals.inject_global(SetSettingsFilter(v))
               ),

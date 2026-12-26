@@ -5,6 +5,9 @@ count work: the same build gives the same answer on every run, so they can block
 a merge without false alarms. Timings do not have that property, so they stay in
 the **performance report**, which only advises.
 
+One more check runs with the performance tests, as it is the report's own
+comparison: that the evaluator's cache gives no [stale results](#stale-results).
+
 | | Budgets | Scaling check | Performance report |
 |---|---|---|---|
 | Where | `test/evaluator/Test_PerfBudgets.re` | `bench/scaling/` | `bench/`, `.github/workflows/perf-report.yml` |
@@ -35,6 +38,43 @@ named below rather than quoted, so that this page cannot drift from them. Most
 live at the top of `bench/perf_report.py`, and the report itself prints the
 values it used.
 
+## Stale results
+
+Evaluating a program again after an edit, with the cache of the run before it,
+must give what an evaluation from scratch gives: the same final result, and the
+same result of every test. `perf_incr.bc.js --compare hazel-programs` checks
+that for every program there and for two generated edits, once each and without
+timing or counting, and fails if one differs. It runs with `make test-perf`, so
+in the required `Fast checks`, and only on the pull request's own state: a fault
+that its base has does not stop a pull request that repairs it.
+
+It is the comparison that the performance report makes before it times a
+program ([below](#the-performance-report)), in the same function. A program that
+ends unfinished (`indet`) or with a failing test (`failed-test`) is compared,
+with what is inside its holes, and passes. One that does not parse, crashes or
+goes over the step limit fails, as nothing was compared. If only the run with the
+cache crashes or does not end, that is a wrong result like any other.
+
+A failure names the program, the edit and what differs, for example ``test 3 in
+the text, `test a == b end`: run 1 is Fail from scratch, Pass with the cache``. The cache then replayed an entry
+that the edit should have invalidated: look at what `EvalInfo` records for the
+expressions around the edited literal, and at `IncrEval`. To run it alone:
+
+```sh
+dune build ./bench/perf_incr.bc.js
+node --stack-size=8192 _build/default/bench/perf_incr.bc.js --compare FILE_OR_DIR...
+```
+
+`bench/sameResults.re` decides whether two results are the same, also for the
+incremental laws in `test/evaluator/`. Those take generated programs, and in the
+full tests up to three other edits of each program in `hazel-programs`
+(`Evaluator.IncrCorpus`), so a fault that only another edit shows is found there.
+
+`make test-perf` also checks the check: with `--stale`, the run with the cache
+gives what the programs in `bench/stale/` gave before the edit, and the output
+must be `bench/stale.expected`. If you change a message, run
+`dune promote bench/stale.expected`.
+
 ## The performance report
 
 `.github/workflows/perf-report.yml` runs on every ready-for-review pull request
@@ -42,7 +82,8 @@ into `dev` (drafts are skipped until marked ready), and again when a stacked
 pull request is retargeted to `dev`. It compares the PR head against its merge
 base with `dev` and shows up as the **Performance report** check. It is not a
 required check and should not be made one: wall time on a shared runner is too
-noisy to gate on. No result of a measurement turns it red. It goes red when it
+noisy to gate on. No result of a measurement turns it red. It goes red when the
+head gives a [wrong result](#stale-results) with the evaluator's cache, when it
 did not do its work (below), or when the tooling breaks.
 
 It can also be started by hand for one pull request (**Run workflow** on the
@@ -72,7 +113,9 @@ the base's ran counts as significant instead.
 
 The job **fails** if a harness does not build on the head; if it builds for
 the base neither as the head has it nor as the base has it; or if nothing was
-compared. The message names which and ends with the end of the build log. One
+compared. It also fails for a wrong result on the head, which the report keeps
+even if the harness stopped in a later round. For a harness, the message names
+which and ends with the end of the build log. One
 exception: a base from before a harness existed, which has no file of its own
 to build, is not a failure. When the job fails this way, or nothing was
 compared at all, the report starts with **Nothing was measured** (for the
@@ -160,14 +203,19 @@ with the same streaming bookkeeping as the eval worker.
 The benchmark exercises both paths regardless of the worker's size threshold
 (`WorkerServer.wants_incremental`).
 
-After both timers stop, the harness compares the final expressions with
-`Equality.semantic.exp` (counting a `nan` on both sides at the same place
-as equal) and checks the results of every test instance. A final result
+After both timers stop, the harness compares the final expressions and the
+results of every test instance (`bench/sameResults.re`: as `Equality.semantic`
+does, but a `nan` on both sides at the same place is equal, and two holes only
+if what is in them is). A final result
 counts as finished when it is a value in substitution mode, the form the
 evaluator returns it in.
-Disagreement produces a `mismatch` status naming the differing result.
+Disagreement produces a `mismatch` status naming the differing result. On
+the head that is a wrong result, not a measurement: the report opens the
+section with it, and it fails a required check ([Stale results](#stale-results)).
 Indeterminate results (including dynamic error holes) or unfinished tests
-produce `indet`. Matching failed assertions produce `failed-test`. These
+produce `indet`. A program with a test that fails as written produces
+`failed-test`. A test that fails only after the edit (the last literal is
+often what a test expects) does not, as long as both runs agree. These
 programs are excluded from the timing comparison. Separate untimed
 evaluations count trampoline steps on the prepared inputs.
 
@@ -188,7 +236,8 @@ summary adds the full table and the programs that crossed into or out of
 being slower.
 
 *Significant:* a program's incremental step count moves by the work
-counts' rule; a program measured on the base is not on the head; the head's
+counts' rule; the head gives a wrong result with the cache, also if the base
+does; a program measured on the base is not on the head; the head's
 harness crashes or hangs where the base's ran; or, with at least
 `TIME_MIN_ROUNDS` rounds a side (not the default), the median time ratio
 moves by more than `TIME_PCT` percent with the two sides' ranges of round
@@ -259,13 +308,20 @@ build is not an option, as the core libraries call JavaScript (for instance
 
 The measurement code is the PR's whenever it can be. `bench/perf-compare.sh`
 copies the head's `bench/dune`, `bench/editorWork.re`, `bench/editorWork.rei`,
-`bench/perf_work.re`, `bench/perf_incr.re` and `bench/hazel_bench.re` into the base checkout and builds each executable there
+`bench/sameResults.re`, `bench/sameResults.rei`, `bench/perf_work.re`, `bench/perf_incr.re` and `bench/hazel_bench.re` into the base checkout and builds each executable there
 and in the head; both sides run on the head's programs.
+
+So the base may be given a program it cannot read, for instance one in syntax
+that the PR adds. It then evaluates whatever it recovers, which may stop early
+or go wrong. Both harnesses record each program's number of static errors, and
+where the base has more than the head, its result is shown as `static-errors`
+and not compared.
 
 If the head's harness does not compile against the base, typically because
 the PR changes an API the harness calls and updates the harness to match, the
 base is built with its own harness instead, and the report says so (the two
-harnesses may then differ in what they measure). If that does not build
+harnesses may then differ in what they measure, and an older base harness
+without `static_errors` leaves the guard above off). If that does not build
 either, or the base has no harness (it predates this report, or `bench/`), that
 measurement is reported as not compared, and the rest of the report still runs.
 Only the first of these two turns the check red.
@@ -282,9 +338,10 @@ checks` and has to fix it in the same PR. The three bundles themselves are not
 part of `dune build`'s default target (nor of `make watch-test`), so nothing
 but the report, or asking for them by name, links them.
 
-The comparison and rendering (`bench/perf_report.py`) and the sticky comment
-(`bench/perf_comment.js`, run by the workflow's comment jobs) have tests,
-standard library only, which the workflow runs before measuring:
+The comparison and rendering (`bench/perf_report.py`), the sticky comment
+(`bench/perf_comment.js`, run by the workflow's comment jobs) and the builds in
+`bench/perf-compare.sh` (`bench/test_perf_compare.py`, which compiles nothing)
+have tests, standard library only, which the workflow runs before measuring:
 
 ```sh
 python3 -m unittest discover -s bench -p 'test_*.py'
@@ -390,7 +447,8 @@ stored for the merge base on `dev`, or for the nearest `dev` commit before it th
 has some from the same kind of machine. It is green, or grey when a total differs
 by more than `TOLD_PCT` percent and more than twice the spread. It says how much
 of that is tests the branch adds or drops, and names old ones that got slower
-(one or so may be there by chance). The summary of the job **Compare test times**
+(one or so may be there by chance), and the quick tests that are new or slower and
+take clearly more than one should (over 1.5 times `SLOW_TEST_S`). The summary of the job **Compare test times**
 has the tables, for forks too, which get no check of their own.
 
 ## Scaling benchmarks
