@@ -193,8 +193,9 @@ let tests = (
         () => ignore(Exp.fast_equal_with_annotations(elab, other): bool);
       },
     ),
-    /* The value is the only thing that has its types built again. A type is
-       another object where another name of it is known. */
+    /* The value is the only thing that has its types built again, and what a
+       closure in it held once more, as each expansion of a closure has its own
+       ids (Substitution.in_exp). */
     takes_each_once(
       "Evaluation",
       ~objects=4,

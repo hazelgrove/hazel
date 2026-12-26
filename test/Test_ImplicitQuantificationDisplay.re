@@ -242,6 +242,16 @@ let rec find_with_handler = (event_name: string, node: H.t): option(H.t) =>
     }
   };
 
+/* The pull request's examples. */
+let design = {|let id : a -> a = fun x -> x in
+let swap = fun (p : (a, b)) -> case p | (x, y) => (y, x) end in
+let k(x : a)(y : b) : a = x in
+let g : poly a -> a -> a = fun x -> x in
+(id@<Int>(1), swap@<Int, Bool>((1, true)), k@<Int, Bool>(1)(true), g@<String>("s"))|};
+let map = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) ->
+case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in
+map@<Int, String>(string_of_int, [1, 2, 3])|};
+
 let tests = (
   "ImplicitQuantification.Display",
   [
@@ -443,6 +453,40 @@ let tests = (
           ~f=((src, text)) =>
           check(string, src, text, shown(res ++ src))
         );
+        /* In a pattern as in an expression. */
+        let shown_in_pattern = src =>
+          Id.Map.fold(
+            statics(parse_exp(src)), ~init=[], ~f=(~key as _, ~data, acc) =>
+            switch (data) {
+            | InfoPat({ cls: Pat(Constructor), message, _ } as pat) => [
+                Web.CursorInspector.pat_view(
+                  ~globals=mk_globals(~show_implicit_quantifiers=false, ()),
+                  pat.cls,
+                  message,
+                  pat,
+                )
+                |> H.unsafe_convert_exn
+                |> words,
+                ...acc,
+              ]
+            /* Only constructors are asked for. */
+            | _ => acc
+            }
+          );
+        check(
+          list(string),
+          "in a pattern, nothing said",
+          [": err -> Res ( err , ok )"],
+          shown_in_pattern(res ++ "fun x -> case x | Bad(e) => 1 end"),
+        );
+        check(
+          list(string),
+          "in a pattern, said",
+          [": Int -> Res ( Int , Bool ) equals expected type"],
+          shown_in_pattern(
+            res ++ "fun (x : Res(Int, Bool)) -> case x | Bad(e) => 1 end",
+          ),
+        );
       },
     ),
     test_case(
@@ -534,7 +578,8 @@ let tests = (
           |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
           |> String.split(~on=' ')
           |> List.filter(~f=word => !String.is_empty(word))
-          |> String.concat(~sep=" ");
+          |> String.concat(~sep=" ")
+          |> text_without_tag_ids;
         List.iter(
           [
             (
@@ -564,21 +609,21 @@ let tests = (
               ": [ Int ] consistent with expected type [ ? ]",
             ),
             /* A name that means another binding there is tagged (a tag is text
-               of its own), by primes that make no name that is there. */
+               of its own) by the place where it is written. */
             (
               "id",
               "let id : a -> a = fun x -> x in type a = Int in id",
-              ": a ' -> a '",
+              ": a ~ -> a ~",
             ),
             (
               "g",
               "let f(x : a) : Int = let g = f in g@<a>(x) in 1",
-              ": a ' -> Int",
+              ": a ~ -> Int",
             ),
             (
               "p",
               "let f : (b, b') -> Int = fun p -> let g : poly b -> b -> Int = typfun b -> fun z -> let w = p in 1 in 1 in f",
-              ": ( b '' , b' )",
+              ": ( b ~ , b' )",
             ),
             /* The holes of `? -> ?` are drawn, and have no text. */
             (
@@ -1275,28 +1320,16 @@ let g : b -> a -> ? = f in g|},
       },
     ),
     test_case(
-      "the pull request's examples, with the setting off and on",
+      "the pull request's examples in the stepper",
       `Quick,
       () => {
-        let design = {|let id : a -> a = fun x -> x in
-let swap = fun (p : (a, b)) -> case p | (x, y) => (y, x) end in
-let k(x : a)(y : b) : a = x in
-let g : poly a -> a -> a = fun x -> x in
-(id@<Int>(1), swap@<Int, Bool>((1, true)), k@<Int, Bool>(1)(true), g@<String>("s"))|};
-        let map = {|let map : (a -> b, [a]) -> [b] = fun (f, xs) ->
-case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in
-map@<Int, String>(string_of_int, [1, 2, 3])|};
         let design_off =
           render_stepper(~show_implicit_quantifiers=false, design);
-        let map_off = render_stepper(~show_implicit_quantifiers=false, map);
         check(
           list(string),
           "stepper, off",
           [],
-          List.concat_map(
-            [design_off, map_off],
-            ~f=implicit_quantifier_texts,
-          ),
+          implicit_quantifier_texts(design_off),
         );
         check(
           bool,
@@ -1315,6 +1348,20 @@ map@<Int, String>(string_of_int, [1, 2, 3])|};
           ],
           implicit_quantifier_texts(
             render_stepper(~show_implicit_quantifiers=true, design),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "the pull request's examples as results and in the inspector",
+      `Slow,
+      () => {
+        check(
+          list(string),
+          "stepper on map, off",
+          [],
+          implicit_quantifier_texts(
+            render_stepper(~show_implicit_quantifiers=false, map),
           ),
         );
         /* A bare `map` and the one in the recursive `map@<a, b>` */

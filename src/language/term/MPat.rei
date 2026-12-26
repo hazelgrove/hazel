@@ -18,10 +18,11 @@ let name_id: t => option(Id.t);
 let has_hole: t => bool;
 let temp: term => t;
 /* The module name pattern as a value pattern, keeping its ids: a module
-   binding is a value binding, checked and matched as one. */
+   binding is a value binding, checked and matched as one. What `module` binds
+   is not quantified, though (ImplicitQuantification), so the name is marked, by
+   a second id, which is nowhere in the program: [names_module]. */
 let to_pat: t => TermBase.Pat.t;
-/* Whether [to_pat] made it of a name: what `module` binds is not quantified. */
-let is_module_name: TermBase.Pat.t => bool;
+let names_module: TermBase.Pat.t => bool;
 /* What to_pat makes of a capitalized name, as that name again; None for any
    other pattern. */
 let of_pat: TermBase.Pat.t => option(t);

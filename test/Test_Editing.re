@@ -36,7 +36,9 @@ let default_settings = {
  * statics, depend only on the caret-free source, so a state with the same
  * source as the last one derived (after a move or a selection) reuses its
  * statics, as the editor does. The last state outlives a perform call
- * because tests often chain states one action per call. */
+ * because tests often chain states one action per call. It can be that of
+ * another test with the same text, whose ids are others; Segment.equal does not
+ * look at them. */
 type derived = {
   source: Segment.t,
   statics: Lazy.t(CachedStatics.t),
@@ -55,6 +57,11 @@ let derive = (~settings: Language.CoreSettings.t, z: Zipper.t): derived => {
           && (
             phys_equal(last_z, z)
             || Segment.equal(last.source, Lazy.force(source))
+            && List.equal(
+                 Id.equal,
+                 Segment.ids(last.source),
+                 Segment.ids(Lazy.force(source)),
+               )
           ) => last
     | _ =>
       let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
@@ -347,16 +354,14 @@ let test_copy =
     name,
     `Quick,
     () => {
-      let actual =
-        Printer.selected_text(~holes=convex_char, ~shown=false, z());
+      let actual = Printer.copied(~holes=convex_char, ~shown=false, z()).text;
       check(testable(Fmt.string, String.equal), name, expected, actual);
     },
   );
 
-/* What Cmd+C writes to the clipboard: CodeEditable.copy_selection's
- * Printer call, trimmed the same way. */
+/* What Cmd+C writes to the clipboard. */
 let copied_text = (z: Zipper.t): string =>
-  Printer.selected_text(~refractors=z.refractors.manuals, ~shown=false, z);
+  Printer.copied(~shown=false, z).text;
 
 let test_with_settings = (~settings, ~name, ~acts, ~goal): test_case(_) =>
   test_case(name, `Quick, () =>
@@ -5365,7 +5370,7 @@ let char_selection_tests = [
         testable(Fmt.string, String.equal),
         "clipboard",
         "t x = tr",
-        Printer.selected_text(~holes=convex_char, ~shown=false, z),
+        Printer.copied(~holes=convex_char, ~shown=false, z).text,
       );
     },
   ),
@@ -5554,13 +5559,11 @@ let char_selection_tests = [
 /* Mirror CodeEditable.copy_selection: the clipboard text of the selection,
    cached as a segment when nothing was trimmed */
 let copy_selection = (z: Zipper.t): string => {
-  let segment = Printer.copied_segment(~shown=false, z);
-  let full = Printer.of_segment(~refractors=z.refractors.manuals, segment);
-  let str = Zipper.trim_selected_text(~printed=segment, z, full);
-  if (String.equal(str, full) && List.is_empty(z.refractors.manuals)) {
-    Parser.set_segment_cache(Some(segment), str);
+  let Printer.{ segment, text, is_whole } = Printer.copied(~shown=false, z);
+  if (is_whole && List.is_empty(z.refractors.manuals)) {
+    Parser.set_segment_cache(Some(segment), text);
   };
-  str;
+  text;
 };
 
 /* Paste [text] after [acts], with the segment cache cold, or warm with

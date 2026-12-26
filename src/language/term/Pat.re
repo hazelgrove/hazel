@@ -267,7 +267,7 @@ let rec get_num_of_vars = (pat: t) =>
 /* The ids p's statics info is stored under: a tuple also owns its
    entries' `=` tiles, as it owns its commas. A name or `_` is one token; that
    a `module` binds it is told by a second id, which owns nothing
-   (MPat.is_module_name). */
+   (MPat.to_pat). */
 let info_ids = (p: t): list(Id.t) =>
   switch (p.term) {
   | Tuple(entries) => IdTagged.ids(p) @ TupleEntry.eq_ids(entries)
