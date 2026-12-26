@@ -222,6 +222,9 @@ let reads_what_is_written =
       /* It is typed instead. */
       | None => QCheck.assume_fail()
       };
+    },
+  );
+
 /* the action syntax: what MakeTerm reads a program as (Language.ActSugar.view of
    its term), and the term printed back (ExpToSegment) read again as the same term */
 let read_fast = txt =>

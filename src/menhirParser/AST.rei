@@ -129,7 +129,6 @@ type typ =
   | ProdProjection(typ, typ)
   | ProdExtension(typ, typ)
   | Sig(list(sig_item))
-  | NamedType(string, list(typ))
 and sumterm =
   | Variant(string, option(typ))
   | BadEntry(typ)

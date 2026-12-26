@@ -171,7 +171,8 @@ let asks_for_labels = (ctx: Ctx.t, ana: Typ.t): bool => {
       )
     /* What is left is of a recursive family, or of a type variable. */
     | TypParamAp(fn, arg) => go(fn) || go(arg)
-    | TypTuple(args) => List.exists(args, ~f=go)
+    | TypTuple(args)
+    | Named(_, args) => List.exists(args, ~f=go)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)

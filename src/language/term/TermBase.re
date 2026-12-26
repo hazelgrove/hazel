@@ -256,6 +256,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | ProdExtension(_)
     | Arrow(_)
     | TypTuple(_)
+    | Named(_)
     | Sum(_) => ObjectTable.find_or_add(table, ty, () => in_parts(go, ty))
     | Prod(entries) =>
       ObjectTable.find_or_add(table, ty, () =>

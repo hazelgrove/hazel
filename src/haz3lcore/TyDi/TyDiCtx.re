@@ -456,6 +456,7 @@ let suggest_lookahead_variable =
     | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
+    | Named(_)
     | Deferral
     | Sum(_)
     | Label(_)
@@ -494,6 +495,7 @@ let suggest_lookahead_variable =
     | TypAbs(_)
     | TypParamAp(_)
     | TypTuple(_)
+    | Named(_)
     | Deferral
     | Sum(_)
     | Label(_)

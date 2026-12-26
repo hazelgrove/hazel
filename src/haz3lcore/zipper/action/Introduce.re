@@ -253,6 +253,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
         | TypAbs(_)
         | TypParamAp(_)
         | TypTuple(_)
+        | Named(_)
         | Deferral
         | Label(_)
         | Parens(_)

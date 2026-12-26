@@ -171,6 +171,7 @@ let free_vars_by =
     | Arrow(_)
     | TypParamAp(_)
     | TypTuple(_)
+    | Named(_)
     | Sig(Closed(_))
     | ProdExtension(_) =>
       ObjectTable.find_or_add(table, ty, () => of_parts(ty))

@@ -764,6 +764,7 @@ let rec holds_terms = (~in_binder=false, typ: Typ.t): bool => {
   /* What is in brackets is a type's. */
   | Parens(_)
   | TypTuple(_)
+  | Named(_)
   | Projector(_)
   | Splice(_)
   | ProofOf(_)

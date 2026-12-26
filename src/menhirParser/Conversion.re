@@ -914,7 +914,6 @@ and Typ: {
       prod_projection(of_menhir_ast(t1), label_of_menhir_ast(t2))
     | ProdExtension(t1, t2) =>
       prod_extension(of_menhir_ast(t1), of_menhir_ast(t2))
-    | NamedType(name, ts) => named(name, List.map(~f=of_menhir_ast, ts))
     | SumTyp(sumterms) =>
       open Language;
       let converted_terms: list(ConstructorMap.variant(IndicatedG.typ)) =

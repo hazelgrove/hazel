@@ -233,7 +233,8 @@ let update_cmd_payload = (ty: TermBase.Typ.t): option(TermBase.Typ.t) =>
         }
       );
     named("NewSplice") && named("SetSplice")
-      ? List.find_map(variants, ~f=(v: ConstructorMap.variant(TermBase.Typ.t)) =>
+      ? List.find_map(
+          variants, ~f=(v: ConstructorMap.variant(TermBase.Typ.t)) =>
           switch (v) {
           | Variant("Pure", _, Some(payload)) => Some(payload)
           | Variant(_)
@@ -4217,6 +4218,7 @@ and normalize =
   | Arrow(_)
   | TypParamAp(_)
   | TypTuple(_)
+  | Named(_)
   | ProdProjection(_)
   | ProdExtension(_)
   | Rec(_)

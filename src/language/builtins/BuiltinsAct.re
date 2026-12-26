@@ -779,7 +779,8 @@ let fns: list(fn) = [
       prod([
         st_of(var("s"), var("a")),
         arrow(var("a"), st_of(var("s"), var("b"))),
-      ]).term,
+      ]).
+        term,
     ret: Named("ST", [var("s"), var("b")]),
     imp: binary((m, k) => Some(ctr("%Bind", Fresh.Exp.tuple([m, k])))),
     custom_statics: None,

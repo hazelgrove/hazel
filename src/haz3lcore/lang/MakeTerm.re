@@ -2002,11 +2002,10 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
                 | Grammar.Unlabeled(_) => true
                 | Labeled(_) => false,
             )
-            &&
-            Option.value(
-              ~default=1,
-              Typ.parameterized_arity(TyVar.written(name)),
-            )
+            && Option.value(
+                 ~default=1,
+                 Typ.parameterized_arity(TyVar.written(name)),
+               )
             > 1
             && List.length(entries)
             == Option.value(

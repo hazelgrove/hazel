@@ -2801,6 +2801,7 @@ and uexp_to_info_map_core =
           | TypAbs(_)
           | TypParamAp(_)
           | TypTuple(_)
+          | Named(_)
           | Deferral
           | Label(_)
           | Rec(_)

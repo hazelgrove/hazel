@@ -815,7 +815,9 @@ let call_update =
           /* a JS(T) computation's nodes (%Pure, %Bind, %Get, ...) too: the
              update then runs on the interpreter, whose runner walks them
              (UserLivelitEval.walk_js) */
-          unsupported("an update command other than Pure");
+          unsupported(
+            "an update command other than Pure",
+          );
         };
       }
     ) {

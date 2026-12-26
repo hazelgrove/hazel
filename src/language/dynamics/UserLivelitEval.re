@@ -390,8 +390,7 @@ let rec walk =
         )
       | None => malformed("Bind")
       }
-    | None when Option.is_some(js_node(cmd)) =>
-      walk_js(~member, ~step, cmd)
+    | None when Option.is_some(js_node(cmd)) => walk_js(~member, ~step, cmd)
     | None =>
       let names = [
         "NewSplice",
