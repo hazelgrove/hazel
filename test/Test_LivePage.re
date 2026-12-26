@@ -138,7 +138,7 @@ let empty_slide =
 /* A small saved state, with an empty slide each in Scratch and Documentation.
    Export.mk_all would put in every lesson and exercise, which an import then
    builds. */
-let export = (mode: Haz3lcore.AutoProbe.t): string => {
+let small_export = (mode: Haz3lcore.AutoProbe.t): Export.all => {
   HazelDB.kv_clear();
   Settings.Store.save({
     ...Settings.Model.init,
@@ -169,8 +169,10 @@ let export = (mode: Haz3lcore.AutoProbe.t): string => {
     log: "()",
   };
   HazelDB.kv_clear();
-  all |> Export.yojson_of_all |> Yojson.Safe.to_string;
+  all;
 };
+let export = mode =>
+  small_export(mode) |> Export.yojson_of_all |> Yojson.Safe.to_string;
 let export_off = lazy(export(Off));
 let export_all = lazy(export(All));
 let export_of = (mode: Haz3lcore.AutoProbe.t): string =>
