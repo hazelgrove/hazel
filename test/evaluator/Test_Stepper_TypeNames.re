@@ -442,16 +442,16 @@ let generated = (~fuel, ~count, name) =>
     }
   );
 
-/* A recursive call under several type functions takes seconds to step
-   through. Keep the deeper programs in the full run. */
+/* A program takes up to a third of a second, so the quick tests try only a few,
+   and smaller ones. */
 let tests = (
   "Evaluator.StepperTypeNames",
   [
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
       generated(
-        ~fuel=2,
-        ~count=1,
+        ~fuel=3,
+        ~count=4,
         "No step of a well-typed program is marked",
       ),
     ),
