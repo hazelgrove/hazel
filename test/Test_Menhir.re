@@ -3162,6 +3162,20 @@ let shrink_and_convert_group = {
           |> List.filter(~f=x => !Float.is_finite(x)),
         )
       ),
+      test_case("Derivation types read back as base types", `Quick, () =>
+        List.iter(
+          DrvSort.all,
+          ~f=sort => {
+            let name = DrvSort.to_string(sort);
+            let t = Fresh.Typ.drv_typ(sort);
+            let text = "? : " ++ name;
+            let expected = Fresh.Exp.asc(Fresh.Exp.empty_hole(), t);
+            menhir_matches(expected, text);
+            alco_check(text, expected, make_term_read(text));
+            check(typ, name, TypVar(name), of_core(t));
+          },
+        )
+      ),
       /* Statics leaves SynSwitch types behind; Menhir's AST takes them as holes. */
       test_case("A SynSwitch type converts to a hole", `Quick, () =>
         check(

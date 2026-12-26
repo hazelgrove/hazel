@@ -861,7 +861,13 @@ and Typ: {
       | Internal => unknown(Internal)
       | EmptyHole => unknown(Hole(EmptyHole))
       }
-    | TypVar(s) => var(s)
+    /* The lexer gives derivation type names the same token as any
+       other capitalized name. Read them as MakeTerm does. */
+    | TypVar(s) =>
+      switch (Language.BaseAtom.typ_term_of(s)) {
+      | Some(DrvQuoteTy(sort)) => drv_typ(sort)
+      | _ => var(s)
+      }
     | ParenTyp(t) => parens(of_menhir_ast(t))
     | TupleType([]) => prod([])
     | TupleType([TupLabelType(_) as tl]) =>
@@ -1087,8 +1093,7 @@ and Typ: {
           constructors,
         );
       SumTyp(sumterms);
-    /* Same as DrvQuote in the Exp case: no menhir syntax for Drv types. */
-    | DrvQuoteTy(_) => raise(Failure("DrvQuoteTy not supported"))
+    | DrvQuoteTy(sort) => TypVar(Language.DrvSort.to_string(sort))
     | Projector(_, t) => of_core(t)
     | Sig(items) => Sig(List.map(~f=SigItem.of_core, items))
     };
