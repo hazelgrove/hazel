@@ -588,7 +588,7 @@ let check_zipper = (msg: string, z: Zipper.t) => {
   };
   /* Source reassembly as run by calculate (MakeTerm). */
   switch (MakeTerm.from_zip_for_sem(z, ~root=Exp)) {
-  | _ => ()
+  | data => data.term
   | exception (Failure(f)) => fail(msg ++ ": MakeTerm raised: " ++ f)
   | exception (Assert_failure(_)) =>
     fail(msg ++ ": MakeTerm raised Assert_failure")
@@ -614,18 +614,19 @@ let action_fidelity_case = (msg: string, edit_actions: list(Action.t)) => {
   ];
   let prev = ref(Language.IncrEval.empty);
   let step = (z, a) => {
-    let z' = Test_Editing.perform(z, [a]);
+    let z' =
+      switch (Test_Editing.perform_one(a, z)) {
+      | Ok(z) => z
+      | Error(err) => fail(Action.Failure.show(err))
+      };
     let step_msg = msg ++ " after " ++ Action.show(a);
-    check_zipper(step_msg, z');
+    let exp = check_zipper(step_msg, z');
     /* Live-editor-style recompute: probe_all eval threading prev. */
-    switch (MakeTerm.from_zip_for_sem(z', ~root=Exp).term) {
-    | exp =>
-      switch (eval_incr_probes(~settings, ~prev=prev^, exp)) {
+    switch (eval_incr_probes(~settings, ~prev=prev^, exp)) {
       | (_, samples, incr) =>
         prev := incr;
         check_sample_values(step_msg, samples);
       | exception _ => () /* eval failures are fine; crash is in display */
-      }
     };
     z';
   };
