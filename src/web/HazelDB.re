@@ -115,7 +115,12 @@ let warn = (~reopening=false, t) =>
   };
 
 let on_settle =
-    (t, st: IDBStore.store, ~aborted: unit => unit, committed: unit => unit) => {
+    (
+      ~saving=?,
+      st: IDBStore.store,
+      ~aborted: unit => unit,
+      committed: unit => unit,
+    ) => {
   st##.transaction##.oncomplete :=
     Ezjs_min.AOpt.def(Js.wrap_callback(_ => committed()));
   st##.transaction##.onabort :=
@@ -123,7 +128,7 @@ let on_settle =
       Js.wrap_callback(_ => {
         aborted();
         if (Ezjs_min.AOpt.test(st##.transaction##.error)) {
-          warn(t);
+          Option.iter(saving, ~f=t => warn(t));
         };
       }),
     );
@@ -290,7 +295,7 @@ let rec flush = t =>
     with_db(~failed, db =>
       if (current()) {
         let st = kv_store(db);
-        on_settle(t, st, ~aborted, () => finish(true));
+        on_settle(~saving=t, st, ~aborted, () => finish(true));
         queue_requests(t, st, view, changes, written);
       }
     );
@@ -483,23 +488,22 @@ let journal_items = ls =>
   |> List.filter_map(~f=k => Option.map(k, ~f=Js.to_string))
   |> List.filter(~f=String.is_prefix(~prefix=journal_prefix));
 
-let clear_table = (store, callback) => {
-  let t = tab^;
-  let aborted = () => {
-    t.suspended = false;
-    warn(t);
-  };
+let clear_failed = () =>
+  Util.JsUtil.alert(
+    "Hazel could not finish resetting the data in this browser. Please try again.",
+  );
+
+let clear_table = (~failed=clear_failed, store, callback) =>
   with_db(
-    ~failed=aborted,
+    ~failed,
     db => {
       let st = store(db);
-      on_settle(t, st, ~aborted, callback);
+      on_settle(st, ~aborted=failed, callback);
       IDBStore.clear(st);
     },
   );
-};
 
-let kv_clear = (~callback=() => (), ()) => {
+let clear_kv = (~failed=?, callback) => {
   Option.iter(local_storage(), ~f=ls =>
     List.iter(journal_items(ls), ~f=k => ls##removeItem(Js.string(k)))
   );
@@ -510,8 +514,9 @@ let kv_clear = (~callback=() => (), ()) => {
   t.failed = [];
   t.cache = KV.empty;
   t.committed = KV.empty;
-  clear_table(kv_store, callback);
+  clear_table(~failed?, kv_store, callback);
 };
+let kv_clear = (~callback=() => (), ()) => clear_kv(callback);
 
 /* Replay each independent patch in the very transaction which checked
    its bases. A refused patch remains for the next startup. A later patch
@@ -627,7 +632,7 @@ let kv_load_all =
                       };
                     };
                     on_settle(
-                      t,
+                      ~saving=t,
                       st,
                       ~aborted=() => finish(false),
                       () => finish(true),
@@ -675,7 +680,13 @@ let clear_all = (~callback, ()): unit => {
   }) {
   | _ => ()
   };
-  tab^.suspended = true;
+  let t = tab^;
+  t.suspended = true;
+  let failed = () =>
+    if (t.suspended) {
+      t.suspended = false;
+      clear_failed();
+    };
   let remaining = ref(2);
   let on_done = () => {
     decr(remaining);
@@ -683,6 +694,6 @@ let clear_all = (~callback, ()): unit => {
       callback();
     };
   };
-  kv_clear(~callback=on_done, ());
-  log_clear(~callback=on_done, ());
+  clear_kv(~failed, on_done);
+  clear_table(~failed, log_store, on_done);
 };

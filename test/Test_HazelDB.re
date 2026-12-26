@@ -455,6 +455,35 @@ let batch_tests = {
         kv_get("setting"),
       );
     }),
+    case("a refused reset warns about the reset and keeps the page", () => {
+      let reloaded = ref(false);
+      let reset = () => clear_all(~callback=() => reloaded := true, ());
+      reset();
+      DB.js("transactions[0].error = new Error('blocked')");
+      DB.abort();
+      DB.abort();
+      check(int, "one reset warning", 1, DB.count("alerts.length"));
+      check(int, "reset failed", 1, DB.count("+/reset/i.test(alerts[0])"));
+      DB.hold(0);
+      reset();
+      DB.js("opens[0].splice(0).forEach(f=>f(false))");
+      DB.hold(-1);
+      check(
+        int,
+        "refused open",
+        2,
+        DB.count("alerts.filter(s=>/reset/i.test(s)).length"),
+      );
+      check(bool, "page stays open", false, reloaded^);
+      kv_save("setting", "new");
+      DB.commit();
+      check(
+        int,
+        "can still save",
+        1,
+        DB.count("+(disk.get('setting')==='new')"),
+      );
+    }),
     case("a reset before reload suspends all saves", () => {
       kv_journal(() => save("two", "one"));
       let reloaded = ref(false);
