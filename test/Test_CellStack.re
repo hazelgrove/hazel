@@ -243,6 +243,70 @@ let zoom = () =>
     );
   });
 
+let leave_and_reload = () =>
+  with_slide(
+    "let a = 1 in\nmodule M = {module N = {let x = a}} in\nM.N.x",
+    (step, m, rows) => {
+    let outer = List.nth_exn(rows, 1);
+    let inner = Option.value_exn(List.hd_exn(outer.children).body);
+    let zoomed = step(m, act(Zoom(inner)));
+    assert_ids("nested module", [inner], ids(zoomed));
+    Editors.Store.save(~autosave=false, zoomed.current.editors);
+    let saved =
+      ScratchMode.Persist.load_scratchpad(
+        ~settings=zoomed.current.globals.settings.core,
+        "scratch",
+        "Cells",
+      );
+    let reloaded =
+      U.with_editors(
+        zoomed,
+        Scratch({
+          current: 0,
+          scratchpads: [saved],
+        }),
+      )
+      |> U.calculate_with_scheduled;
+    assert_ids("reload", [inner], ids(reloaded));
+    check(
+      bool,
+      "reload keeps the zoom",
+      true,
+      Option.exists(stack(reloaded).zoom, ~f=Id.equal(inner)),
+    );
+    let at_a =
+      step(
+        zoomed,
+        act(
+          In(
+            inner,
+            Perform(
+              Move(
+                Point(
+                  {
+                    row: 0,
+                    col: 8,
+                  },
+                  None,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    let jumped =
+      step(
+        at_a,
+        act(In(inner, Perform(Move(Goal(BindingSiteOfIndicatedVar))))),
+      );
+    check(
+      bool,
+      "F12 to an outer name leaves the zoom",
+      true,
+      Option.is_none(stack(jumped).zoom),
+    );
+  });
+
 /* Inserting a closer between members can move the following members
    out of the module. Continue typing wherever the caret ends up. */
 let closer =
@@ -290,6 +354,11 @@ let tests = (
   "Cell stack",
   [
     test_case("zoom, edit a member, zoom out", `Quick, zoom),
+    test_case(
+      "zoom: nested, reload, F12 to outside",
+      `Quick,
+      leave_and_reload,
+    ),
     test_case("edits, arrows, undo and reload", `Quick, page),
     test_case("step into a closed function", `Quick, step_into),
     test_case("a type error and a jump across cells", `Quick, jump),
