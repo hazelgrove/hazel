@@ -293,10 +293,6 @@ let hole_precedence =
   | (None, _) => Precedence.concave_grout
   };
 
-/* A sum read with a leading plus has an id for that plus too: n for n
-   variants, where a bare one (`A + B`) has its n - 1 separators'. One that an
-   evaluator built has a single id: from two variants on it prints bare, which
-   reads back as the same sum. */
 let quoted_label_lexeme =
     (~settings: Settings.t, ann: IdTagged.IdTag.t, label: string): string =>
   switch (settings.use_literal_lexemes ? ann.lexeme : None) {
@@ -335,17 +331,21 @@ let atom_lexeme =
    beside it competes with for the operand between them. None where nothing is
    open: at an atom or a delimiter, before a prefix (`fun x -> …`) and after a
    postfix (`f(…)`). */
-type sides = Direction.t => option(Precedence.t);
-let closed: sides = _ => None;
-let infix = (p): sides => _ => Some(p);
-let prefix = (p): sides =>
-  fun
-  | Left => None
-  | Right => Some(p);
-let postfix = (p): sides =>
-  fun
-  | Left => Some(p)
-  | Right => None;
+/* Inspect only the edge a neighbour needs. The last operand also
+   determines whether more text would be taken into an ascription. */
+type ending =
+  | InType
+  | ClosingAngle
+  | OtherEnd;
+type sides = {
+  open_at: Direction.t => option(Precedence.t),
+  last_token: unit => ending,
+};
+let closed = {open_at: _ => None, last_token: () => OtherEnd};
+let infix = p => {...closed, open_at: _ => Some(p)};
+let prefix = p => {...closed, open_at: fun | Left => None | Right => Some(p)};
+let postfix = p => {...closed, open_at: fun | Left => Some(p) | Right => None};
+let holes_searched = ref(0);
 let looser = (a: option(Precedence.t), b: option(Precedence.t)) =>
   Option.merge(a, b, ~f=Int.max);
 
@@ -356,7 +356,15 @@ let types_searched = ref(0);
 /* Use Precedence.re to work out where your construct goes here. Read off terms
    that have their parens already: whatever is left bare inside one binds at
    least as tightly as its own operator, except in a hole. */
-let rec sides = (piece: Any.t): sides =>
+let rec sides = (piece: Any.t): sides => {
+  let ending = (last: Any.t, edges) => {
+    ...edges,
+    last_token: () =>
+      switch (last) {
+      | Typ(_) => InType
+      | _ => sides(last).last_token()
+      },
+  };
   switch (piece) {
   | Exp(e) =>
     switch (e.term) {
@@ -364,36 +372,36 @@ let rec sides = (piece: Any.t): sides =>
     | Closure(_, e)
     | DynamicErrorHole(e, _) => sides(Exp(e))
 
-    | BinOp(op, _, _) => infix(Precedence.of_bin_op(op))
-    | Cons(_) => infix(Precedence.cons)
-    | ListConcat(_) => infix(Precedence.concat)
-    | TupleExtension(_) => infix(Precedence.plus)
+    | BinOp(op, _, r) => ending(Exp(r), infix(Precedence.of_bin_op(op)))
+    | Cons(_, r, _) => ending(Exp(r), infix(Precedence.cons))
+    | ListConcat(_, r, _) => ending(Exp(r), infix(Precedence.concat))
+    | TupleExtension(_, r) => ending(Exp(r), infix(Precedence.plus))
     | Dot(_) => infix(Precedence.dot)
-    | Asc(_, t) => before_type(Precedence.asc, t)
-    | Seq(_) => infix(Precedence.semi)
-    | Ap(Reverse, _, _) => infix(Precedence.eqs)
-    | Tuple([]) => closed // the atomic () token (#2296)
-    | Tuple([_]) => infix(Precedence.lab) // its `=` is its only tile
-    | Tuple(_) => infix(Precedence.comma)
-
+    | Asc(_, t) => ending(Typ(t), before_type(Precedence.asc, t))
+    | Seq(_, r) => ending(Exp(r), infix(Precedence.semi))
+    | Ap(Reverse, r, _) => ending(Exp(r), infix(Precedence.eqs))
+    | Tuple([]) => closed
+    | Tuple(es) =>
+      ending(Exp(TupleEntry.value(List.last_exn(es))),
+             infix(List.length(es) == 1 ? Precedence.lab : Precedence.comma))
+    | TypAp(_) => {...postfix(Precedence.ap), last_token: () => ClosingAngle}
     | Ap(Forward, _, _)
-    | TypAp(_)
     | DeferredAp(_) => postfix(Precedence.ap)
 
-    | UnOp(Bool(Not), _) => prefix(Precedence.not_)
-    | UnOp(Int(Minus) | Nat(Minus) | Float(Minus) | SInt(Minus), _) =>
-      prefix(Precedence.neg)
-    | If(_) => prefix(Precedence.if_)
-    | Fun(_)
-    | TypFun(_)
-    | FixF(_)
-    | Forall(_) => prefix(Precedence.fun_)
-    | Filter(_)
-    | TyAlias(_)
-    | Use(_)
-    | Let(_)
-    | Theorem(_)
-    | ModuleExp(_) => prefix(Precedence.let_)
+    | UnOp(Bool(Not), r) => ending(Exp(r), prefix(Precedence.not_))
+    | UnOp(Int(Minus) | Nat(Minus) | Float(Minus) | SInt(Minus), r) =>
+      ending(Exp(r), prefix(Precedence.neg))
+    | If(_, _, r) => ending(Exp(r), prefix(Precedence.if_))
+    | Fun(_, r, _, _)
+    | TypFun(_, r, _)
+    | FixF(_, r, _)
+    | Forall(_, r) => ending(Exp(r), prefix(Precedence.fun_))
+    | Filter(_, r)
+    | TyAlias(_, _, r)
+    | Use(_, r)
+    | Let(_, _, r)
+    | Theorem(_, _, r)
+    | ModuleExp(_, _, r) => ending(Exp(r), prefix(Precedence.let_))
 
     /* A negative literal is written with its minus and read as a negation,
        so it groups as one: `(-5)(x)`, `-5:Int`, `- (-5)`. */
@@ -426,11 +434,12 @@ let rec sides = (piece: Any.t): sides =>
     switch (p.term) {
     /* as in an expression: `fun (-5)(x) -> 1` */
     | Atom(a) when Atom.is_negative(a) => prefix(Precedence.neg)
-    | Cons(_) => infix(Precedence.cons)
-    | Asc(_, t) => before_type(Precedence.asc, t)
+    | Cons(_, r) => ending(Pat(r), infix(Precedence.cons))
+    | Asc(_, t) => ending(Typ(t), before_type(Precedence.asc, t))
     | Tuple([]) => closed
-    | Tuple([_]) => infix(Precedence.lab)
-    | Tuple(_) => infix(Precedence.comma)
+    | Tuple(ps) =>
+      ending(Pat(TupleEntry.value(List.last_exn(ps))),
+             infix(List.length(ps) == 1 ? Precedence.lab : Precedence.comma))
     | Ap(_) => postfix(Precedence.ap)
     | Atom(_)
     | EmptyHole
@@ -505,39 +514,47 @@ let rec sides = (piece: Any.t): sides =>
   | Any(_) => closed
   }
 
-/* An operator before a type, which has parens where it needs them, but see
-   holds_terms. */
-and before_type = (operator: Precedence.t, t: Typ.t): sides =>
-  fun
-  | Left => Some(operator)
-  | Right => {
-      incr(types_searched);
-      looser(Some(operator), sides(Typ(t), Right));
-    }
-
+}
+/* An ascription, extension or arrow can leave a looser operator
+   open inside its type. */
+and before_type = (operator: Precedence.t, t: Typ.t): sides => {
+  ...closed,
+  open_at: fun
+    | Left => Some(operator)
+    | Right => {
+        incr(types_searched);
+        looser(Some(operator), sides(Typ(t)).open_at(Right));
+      },
+}
 /* On either side a hole's outer piece may leave a looser operator open than its
    own: a prefix form takes in what comes after, a postfix form what comes
    before. */
 and hole_sides =
     (sort: Sort.t, ann: IdTagged.IdTag.t, pieces: list(Any.t)): sides => {
+  incr(holes_searched);
   let own = Some(hole_precedence(sort, ann, pieces));
-  /* A side is worked out when it is asked for: with the outer one of each
-     nested hole, a chain of them would take quadratic time. */
-  side =>
+  let last = lazy(sides(List.last_exn(pieces)));
+  let open_at = (side: Direction.t) =>
     switch (op_lexeme(ann), pieces, side) {
     | (_, [], _) => None
-    | (None, [piece], _) => sides(piece, side)
+    | (None, [piece], _) => sides(piece).open_at(side)
     | (Some(_), [_], Left) => None
-    | (_, [first, ..._], Left) => looser(own, sides(first, Left))
+    | (_, [first, ..._], Left) => looser(own, sides(first).open_at(Left))
     | (_, _, Right) when is_hole_application(ann, pieces) => None
-    | (_, [_, ..._], Right) =>
-      looser(own, sides(List.last_exn(pieces), Right))
+    | (_, [_, ..._], Right) => looser(own, Lazy.force(last).open_at(Right))
     };
+  let last_token = () =>
+    switch (sort, List.last(pieces)) {
+    | (Exp | Pat, Some(Typ(_))) => InType
+    | (Exp | Pat, Some(Exp(_) | Pat(_))) => Lazy.force(last).last_token()
+    | _ => OtherEnd
+    };
+  {open_at, last_token};
 };
 
 /* The loosest operator open on either side. */
 let external_precedence = (piece: Any.t): Precedence.t => {
-  let open_at = sides(piece);
+  let open_at = sides(piece).open_at;
   Option.value(
     looser(open_at(Left), open_at(Right)),
     ~default=Precedence.max,
@@ -620,7 +637,7 @@ let paren_param =
     (~parenthesization: Settings.parenthesization, pat: Pat.t): Pat.t =>
   switch (parenthesization, pat.term) {
   | (Defensive, Asc(_, t))
-      when Option.exists(sides(Typ(t), Right), ~f=p => p > Precedence.asc) =>
+      when Option.exists(sides(Typ(t)).open_at(Right), ~f=p => p > Precedence.asc) =>
     Pat.fresh(Parens(pat))
   /* no other pattern ends in a type of its own */
   | _ => pat
@@ -638,7 +655,7 @@ let rec holds_terms = (~in_binder=false, typ: Typ.t): bool => {
     (
       in_binder
       || !operator_ends_type(typ.annotation)
-      && Option.for_all(sides(Typ(typ), Left), ~f=p => p < Precedence.asc)
+      && Option.for_all(sides(Typ(typ)).open_at(Left), ~f=p => p < Precedence.asc)
     )
     && List.exists(pieces, ~f=piece =>
          switch (piece) {
@@ -730,123 +747,6 @@ let paren_typ_assoc_at =
     external_precedence_typ(typ) > internal_precedence
     && !(is_last && holds_terms(typ))
       ? Typ.fresh(Parens(typ)) : typ
-  };
-
-/* Whether a term's text ends inside a type, so that what is written after
-   it would be read into that type: an ascription, or a form whose last
-   operand is one (`():: "s":[()]`, `fun x -> y:T`). Read off a term that
-   has its parens already. */
-let rec ends_in_type = (e: Exp.t): bool =>
-  switch (e.term) {
-  | Asc(_) => true
-  | Fun(_, e, _, _)
-  | TypFun(_, e, _)
-  | FixF(_, e, _)
-  | Forall(_, e)
-  | Let(_, _, e)
-  | Theorem(_, _, e)
-  | TyAlias(_, _, e)
-  | Use(_, e)
-  | Filter(_, e)
-  | ModuleExp(_, _, e)
-  | If(_, _, e)
-  | Seq(_, e)
-  | BinOp(_, _, e)
-  | Cons(_, e, _)
-  | ListConcat(_, e, _)
-  | TupleExtension(_, e)
-  | UnOp(_, e)
-  | DynamicErrorHole(e, _)
-  | Closure(_, e)
-  /* `x |> f` */
-  | Ap(Reverse, e, _) => ends_in_type(e)
-  | Tuple(es) =>
-    switch (List.last(es)) {
-    | Some(e) => ends_in_type(TupleEntry.value(e))
-    | None => false
-    }
-  | MultiHole(pieces) =>
-    switch (List.last(pieces)) {
-    | Some(Exp(e)) => ends_in_type(e)
-    | Some(Pat(p)) => pat_ends_in_type(p)
-    | Some(Typ(_)) => true
-    | Some(
-        TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) | Label(_) |
-        Any(_),
-      )
-    | None => false
-    }
-  | Invalid(_)
-  | EmptyHole
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | ListLit(_)
-  | Constructor(_)
-  | LabelLit(_)
-  | LivelitName(_)
-  | Var(_)
-  | ProofObject(_)
-  /* what follows the `.` is one token or enclosed (parenthesize_label) */
-  | Dot(_)
-  | Ap(Forward, _, _)
-  | TypAp(_)
-  | DeferredAp(_)
-  | Test(_)
-  | HintedTest(_)
-  | Parens(_)
-  | Projector(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | Module(_) => false
-  }
-and pat_ends_in_type = (p: Pat.t): bool =>
-  switch (p.term) {
-  | Asc(_) => true
-  | Cons(_, p) => pat_ends_in_type(p)
-  | Tuple(ps) =>
-    switch (List.last(ps)) {
-    | Some(p) => pat_ends_in_type(TupleEntry.value(p))
-    | None => false
-    }
-  | MultiHole(pieces) =>
-    switch (List.last(pieces)) {
-    | Some(Exp(e)) => ends_in_type(e)
-    | Some(Pat(p)) => pat_ends_in_type(p)
-    | Some(Typ(_)) => true
-    | Some(
-        TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) | Label(_) |
-        Any(_),
-      )
-    | None => false
-    }
-  | Invalid(_)
-  | EmptyHole
-  | Wild
-  | Atom(_)
-  | ListLit(_)
-  | Constructor(_)
-  | Var(_)
-  | LabelLit(_)
-  | Parens(_)
-  | Projector(_)
-  | Ap(_) => false
-  };
-
-let piece_ends_in_type = (piece: Any.t): bool =>
-  switch (piece) {
-  | Exp(e) => ends_in_type(e)
-  | Pat(p) => pat_ends_in_type(p)
-  | Typ(_)
-  | TPat(_)
-  | Rul(_)
-  | Drv(_)
-  | Mod(_)
-  | Sig(_)
-  | MPat(_)
-  | Label(_)
-  | Any(_) => false
   };
 
 /* A following expression can start with syntax molded as a type.
@@ -960,39 +860,35 @@ let paren_juxtaposed =
     )
     : list(Any.t) => {
   let operator = hole_precedence(sort, ann, pieces);
-  /* Skel.mk goes to the right unless told otherwise. */
-  let associates =
-    Option.value(
-      Precedence.associativity(operator),
-      ~default=Direction.Right,
-    );
   let reads_bare = (side: Direction.t, open_: option(Precedence.t)) =>
-    switch (open_) {
-    | None => true
-    | Some(p) => p < operator || p == operator && side == associates
+    switch (side, open_) {
+    | (_, None) => true
+    | (Right, Some(p)) => Precedence.right_takes_operand(~left=operator, ~right=p)
+    | (Left, Some(p)) => !Precedence.right_takes_operand(~left=p, ~right=operator)
     };
   let after_operator = i =>
     i > 0 || List.length(pieces) == 1 && Option.is_some(op_lexeme(ann));
   let last = List.length(pieces) - 1;
   let operand = (i, piece) => {
-    let open_at = sides(piece);
+    let edges = sides(piece);
+    let open_at = edges.open_at;
     (!after_operator(i) || reads_bare(Right, open_at(Left)))
     && (i == last || reads_bare(Left, open_at(Right)))
-      ? piece : enclose(piece);
+      ? (piece, edges) : (enclose(piece), closed);
   };
-  let rec close_types = (pieces: list(Any.t)): list(Any.t) =>
+  let rec close_types = pieces =>
     switch (pieces) {
     /* A piece ending in a type would take in the pieces after it
        (`x:[Bool]  [1, 2]` reads `[1, 2]` into the type). A type is a piece of a
        term's hole only where it follows a type (the `y` of
        `fun x : Int  y -> 1`): parens would give it a term to follow. */
-    | [piece, next, ...rest] => [
-        piece_ends_in_type(piece) && !starts_in_type(next)
+    | [(piece, edges), ((next, _) as pair), ...rest] => [
+        edges.last_token() == InType && !starts_in_type(next)
           ? enclose(piece) : piece,
-        ...close_types([next, ...rest]),
+        ...close_types([pair, ...rest]),
       ]
-    | [_]
-    | [] => pieces
+    | [(piece, _)] => [piece]
+    | [] => []
     };
   switch (parenthesization) {
   | Structural => pieces
@@ -1000,7 +896,7 @@ let paren_juxtaposed =
     let pieces = List.mapi(pieces, ~f=operand);
     /* In a type binder a `:` is no ascription, and no type goes on after it. */
     operator_ends_type(ann) || Sort.equal(sort, TPat)
-      ? pieces : close_types(pieces);
+      ? List.map(pieces, ~f=fst) : close_types(pieces);
   };
 };
 
@@ -1390,8 +1286,9 @@ let rec parenthesize =
        Equality also needs the boundary: dropping a space would make >=. */
     let left = parenthesize(e1);
     let left =
-      switch (parenthesization, op, left.term) {
-      | (Defensive, Poly(Equals) | Float(Equals), TypAp(_)) =>
+      switch (parenthesization, op) {
+      | (Defensive, Poly(Equals) | Float(Equals))
+          when sides(Exp(left)).last_token() == ClosingAngle =>
         Exp.fresh(Parens(left))
       | _ => left
       };
@@ -2405,10 +2302,11 @@ and parenthesize_label =
         MultiHole(
           switch (parenthesization, kids) {
           | (Defensive, [kid]) =>
-            let open_at = sides(kid);
+            let edges = sides(kid);
+            let open_at = edges.open_at;
             switch (looser(open_at(Left), open_at(Right)), kid) {
             | (Some(loosest), _) =>
-              loosest >= beside ? [enclose(kid)] : kids
+              loosest >= beside || (beside == Precedence.lab && edges.last_token() == ClosingAngle) ? [enclose(kid)] : kids
             /* The float `infinity` is spelled as a name. */
             | (None, Exp({ term: Atom(a), _ }) | Pat({ term: Atom(a), _ }))
                 when Token.is_label_name(Atom.to_literal(a)) => [
@@ -5080,9 +4978,11 @@ let rec drop_crossed_parens =
         : Segment.t => {
   let rec is_open = (p: Piece.t) =>
     switch (p) {
-    | Tile(t) =>
-      !Tile.has_end(Left, t)
-      || !Tile.has_end(Right, t)
+    | Tile(t) => !Tile.has_end(Left, t)
+      /* An unfinished definition with an equals sign needs grouping
+         in a module, or it turns into a declaration. Its missing `in`
+         cannot take the closing paren. */
+      || (!Tile.has_end(Right, t) && !(Tile.is_definition_form(t) && Tile.r_shard(t) == 1))
       || List.exists(t.children, ~f=List.exists(~f=is_open))
     | Grout(_)
     | Secondary(_)
@@ -5157,31 +5057,7 @@ let heeding_grout =
    text, as the editor does: the `->` of `1 : (a > b -> c` is a type's, and that
    of `1 -> 2` no form's. Each run once, outermost first, as the sort of a child
    follows from its tile. */
-let rec remold_printed = (sort: Sort.t, seg: Segment.t): Segment.t =>
-  Segment.remold(seg, sort)
-  |> List.map(~f=(p: Piece.t) =>
-       switch (p) {
-       | Tile(t) when !List.is_empty(t.children) =>
-         let mold = Tile.mold(t);
-         let children =
-           List.mapi(
-             t.children,
-             ~f=(i, child) => {
-               let (_, r) =
-                 Mold.nibs(~index=List.nth_exn(t.shards, i), mold);
-               remold_printed(r.sort, child);
-             },
-           );
-         Piece.Tile({
-           ...t,
-           children,
-         });
-       | Tile(_)
-       | Grout(_)
-       | Secondary(_)
-       | Projector(_) => p
-       }
-     );
+let remold_printed = (sort, seg) => Segment.remold_deep(seg, sort);
 
 /* Takes the delimiters a term was read as missing out of its print, and with
    them what was printed only for their sake: the hole of an operand that is
@@ -5445,9 +5321,16 @@ let rec strip_synthesized_shards =
         };
         let emitted = join([before, [Piece.Tile(kept_tile)], after]);
         let acc =
-          is_exact || first == 0
-            ? List.rev_append(emitted, acc)
-            : append_spaced(~secondary, acc, emitted);
+          if (is_exact || first == 0) {
+            List.rev_append(emitted, acc);
+          } else if (Tile.has_label(t, Token.tuple_lbl) && !List.is_empty(acc)) {
+            /* Start the partition where the reader supplied the opening
+               paren. On one line the closer can also take the preceding
+               operand or function: x) and y) on successive lines. */
+            List.rev_append(emitted, [Piece.Secondary(mk_newline(Id.mk())), ...List.drop_while(acc, ~f=Piece.is_secondary)]);
+          } else {
+            append_spaced(~secondary, acc, emitted);
+          };
         let (acc, rest) =
           present(last_shard)
             ? (acc, rest)

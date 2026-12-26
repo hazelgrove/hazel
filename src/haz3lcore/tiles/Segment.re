@@ -1007,6 +1007,26 @@ and remold_mpat = (acc: t, shape, seg: t): t =>
     }
   };
 
+/* The segment with every tile molded again for its place, whether its sort
+   changed or not. */
+let rec remold_deep = (seg: t, sort: Sort.t): t =>
+  remold(seg, sort)
+  |> List.map(~f=(p: Piece.t) =>
+       switch (p) {
+       | Tile(t) when !List.is_empty(t.children) =>
+         Piece.Tile({
+           ...t,
+           children:
+             Tile.sorted_children(t)
+             |> List.map(~f=((sort, child)) => remold_deep(child, sort)),
+         })
+       | Tile(_)
+       | Grout(_)
+       | Secondary(_)
+       | Projector(_) => p
+       }
+     );
+
 /* `seg`, molded as what follows `pre` in something of sort `s`. `pre` is molded
    already, and `seg` does not change it (`settle` sees to that), but it says how `seg` starts:
    `Int` after `x :` is a type. Only its end does. All that follows a form

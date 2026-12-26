@@ -115,3 +115,8 @@ let collect_shard_masks:
 /* How often a type was searched for the operators open at its end: the work of
    parenthesizing it, for tests. */
 let types_searched: ref(int);
+/* Compared with Form.forms by the printer tests. */
+let external_precedence: Language.Any.t => Precedence.t;
+let external_precedence_typ: Language.Typ.t => Precedence.t;
+/* How many holes the precedence check inspected. */
+let holes_searched: ref(int);
