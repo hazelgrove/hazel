@@ -228,7 +228,7 @@ and type_part =
   | Param
   | Result
   | Element
-  /* At this place of so many, none with a label. */
+  /* Index and count among the unnamed entries of a tuple. */
   | Entry(int, int)
   | Field(string)
   /* Of the type constructor of this name, the argument at this place. */
