@@ -12,8 +12,7 @@
    their own, so the ids here name that form, not the type passed in.
 
    [ctx], what is in scope where the type is shown, says what it is called
-   there (Naming.called_here). By default it is what is in scope
-   everywhere, the builtins.
+   there (Naming.called_here).
 
    typ_to_segment prints a type so that it reads back. The others are for
    showing a type to a reader (see Typ.as_shown). */
@@ -21,11 +20,11 @@
 open Language;
 
 let typ_to_segment:
-  (~settings: ExpToSegment.Settings.t, ~ctx: Ctx.t=?, Typ.t) => Base.segment;
+  (~settings: ExpToSegment.Settings.t, ~ctx: Ctx.t, Typ.t) => Base.segment;
 
 /* typ_to_segment of [typ] as shown. */
 let typ_to_segment_for_view:
-  (~settings: ExpToSegment.Settings.t, ~ctx: Ctx.t=?, Typ.t) => Base.segment;
+  (~settings: ExpToSegment.Settings.t, ~ctx: Ctx.t, Typ.t) => Base.segment;
 
 /* Print [typ], with how each type variable token it printed shows, by
    the token's id, as [show] (see Typ.show_vars_in) says: [show] gives
@@ -42,12 +41,7 @@ let typ_to_segment_shown:
    for. The segment is the one printing those ids describe: preparing mints
    fresh paren ids, so printing again would not answer to them. */
 let typ_to_segment_with_diff_ids:
-  (
-    ~settings: ExpToSegment.Settings.t,
-    ~ctx: Ctx.t=?,
-    ~against: Typ.t,
-    Typ.t
-  ) =>
+  (~settings: ExpToSegment.Settings.t, ~ctx: Ctx.t, ~against: Typ.t, Typ.t) =>
   (Base.segment, Id.Set.t);
 
 /* Whether preparing [typ] gives every node the ids printing it consumes, so

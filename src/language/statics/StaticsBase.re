@@ -1453,34 +1453,13 @@ let at_unknown =
         : None;
     | (Sig(s), Sig(ana)) =>
       let anas = Typ.sig_members(ana);
-      let items =
-        List.map(Typ.resolved_items(s), ~f=item =>
-          (
-            item,
-            switch (Sig.member_of_item(item)) {
-            | Some(Val(x, ty)) =>
-              Option.bind(Sig.find_value(anas, x), ~f=ana => go(~ana, ty))
-            | Some(TypeManifest(_))
-            | None => None
-            },
-          )
+      let items = Typ.resolved_items(s);
+      let changed =
+        Sig.map_values(items, ~f=(x, ty) =>
+          Option.bind(Sig.find_value(anas, x), ~f=ana => go(~ana, ty))
         );
-      List.exists(items, ~f=((_, ty)) => Option.is_some(ty))
-        ? Some(
-            Sig(
-              Closed(
-                ClosedSig.of_items(
-                  List.map(items, ~f=((item, ty)) =>
-                    Option.value_map(ty, ~default=item, ~f=ty =>
-                      Sig.map_typ(_ => ty, item)
-                    )
-                  ),
-                ),
-              ),
-            )
-            |> Typ.temp,
-          )
-        : None;
+      List.equal(phys_equal, items, changed)
+        ? None : Some(Sig(Closed(ClosedSig.of_items(changed))) |> Typ.temp);
     | (Poly(tp, ty), Poly(tp', ana)) =>
       switch (Typ.shared_binders(ctx, tp, ty, tp', ana)) {
       | Some((tp, ty, ana)) =>
@@ -1653,7 +1632,7 @@ let ascribe_argument_of =
   Option.is_some(DHExp.constructor_type(fn))
     ? ascribe_element(ctx) : ascribe_argument(ctx);
 
-/* An elaborated constructor that takes an argument, or a type, cast to its own
+/* An elaborated constructor that takes a value argument, cast to its own
    type; any other term as it is. A constructor holds its argument as it is. So
    one that is not applied where it stands, where statics casts the argument, is
    under a cast to its own type, which evaluation never drops: whatever other
@@ -1661,7 +1640,7 @@ let ascribe_argument_of =
    (Ascriptions.cast_function). It is not one that `ascribe` inserted. */
 let ascribe_constructor = (d: Exp.t): Exp.t =>
   switch (DHExp.constructor_type(d)) {
-  | Some({ term: Arrow(_) | Poly(_), _ } as ty) =>
+  | Some(ty) when Typ.is_arrow(~under_polys=true, ty) =>
     IdTagged.derived(
       ~salt="constructor-type",
       Exp.rep_id(d),
@@ -1864,6 +1843,13 @@ let fold_patterns_with_modes =
     modes,
   );
 
+/* Whether a module's members that the expected signature does not list are left
+   out ([ModuleHelpers.narrowed]). */
+type leaves_out =
+  | Nothing
+  | At_signature
+  | If_written_out({has_hole: bool});
+
 module type ExpressionStatics = {
   let uexp_to_info_map:
     (
@@ -1896,7 +1882,7 @@ module type ExpressionStatics = {
       ~mark_mismatch: bool=?,
       ~refined_by_ana: bool=?,
       ~written_size: int=?,
-      ~leaves_out: bool=?,
+      ~leaves_out: leaves_out=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);

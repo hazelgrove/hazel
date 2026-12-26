@@ -20,8 +20,15 @@ stepper and the printer see an ordinary type application, and the setting
    unknown is left, and this walk is the result. It is the walk of
    `id@<Int>(1)`: types, errors and elaboration are those of that program.
 
-An argument that nothing says is an error at the use, and not `?`: the use is
-refused, and the last walk gives it its `poly` type and the error.
+When nothing more can be learned, a type argument with no evidence
+becomes `?`. For example, with `mk : a -> [b]`, `mk(1)` runs as
+`mk@<Int, ?>(1)`. The solver distinguishes this open `b` from one that
+was given a `?`. Both elaborate to `?` for now.
+
+If an argument cannot fit even then, the ordinary error stands at the
+argument, as in `len@<?>(3)` for `len : [a] -> Int`. Two incompatible
+answers, a type that would contain itself or one that would leave its
+scope still give an error at the use.
 
 ## Which fact counts
 
@@ -34,9 +41,24 @@ agree, as in `pair(1, true)` for `(a, a) -> a`, are an error at `pair`.
 A tuple literal can still take its labels from a type. In
 `map([(10, 3), (b=1, a=2)], sub)`, `sub` takes an `(a=Int, b=Int)`. On the
 next walk statics gives the first tuple its labels and puts the second in
-order, just as with that type written. The result is `[7, 1]`. A variable
-in the list can give the type too. One literal cannot give another its
-labels. Where the labels agree, the entries meet in place.
+order, just as with that type written. The result is `[7, 1]`.
+
+This works at each part of a tuple or list. Suppose `p = (a=1, b=2)` and
+`pair : (a, a) -> [a]`. In `pair(([(10,3)],0), ([p],1))`, the first entry
+of each argument is a list. Its element type comes from `p`, so the result
+starts with `([(a=10,b=3)],0)`. The same rule applies across the branches
+of an `if` or a `case`, and through `::` and `@`.
+
+A type given by a variable, an annotation or a function result takes
+precedence at that part. One literal cannot give another its labels.
+Where the labels agree, the entries meet in place. When the types of
+values disagree, a list can still have element type `?`. For example,
+`id([p,true])` is `id@<[?]>([p,true])`. At `[?]` the elements keep
+their own labels.
+
+Where one part of a type does not fit, the others still say what they have
+(`Typ.unknown_parts`): with `f : (a, Int) -> a` and `p : (Int, Bool)`, `f(p)` is
+`f@<Int>(p)`, and the error is at `p`.
 
 Where one use is an argument of another, the inner one is found first, from its own
 arguments, and is then given to the outer: in `pair(id(1), true)` `id` is
@@ -58,13 +80,19 @@ A given `?` gives `?`: `id(?)` is `id@<?>`, and `id([])` is `id@<[?]>`. An expec
 declaration, even if another type has a constructor with the same name.
 If it names the owning type applied to arguments, those are the
 constructor's arguments. This includes a written `Option(?)`.
-Otherwise the constructor has its declared type, and the same rule that
-instantiates `id` instantiates `Some`. A bare polymorphic value can stay
-polymorphic. For example `let f : ? = Some in f@<Int>(3)` returns `Some(3)`.
+Otherwise a constructor inside an expression is a use on the first walk.
+This includes a scrutinee, an argument and the body of a function.
+The same rule applies to a polymorphic sum reached through a name,
+as in `let n = None in case n | None => 0 | Some(x) => x end`.
+The use of `x` beside `0` determines the argument of `n`.
 
-A use must determine every parameter. For `Either(a,b)`, `L(1)` gives
-`Int` for `a` and reports that `b` is missing. In `[L(1), R(true)]` each
-element supplies the other's missing argument. A parameter may occur
+The whole of a definition can keep its polymorphic type. So can a constructor
+where a polymorphic type is expected, including the head of an explicit
+type application. For example `let f : ? = Some in f@<Int>(3)` returns `Some(3)`.
+
+For `Either(a,b)`, `L(1)` gives `Int` for `a` and leaves `b` open. It runs as
+`L@<Int,?>(1)`. In `[L(1), R(true)]` each element supplies the other's
+argument. A parameter may occur
 nowhere in the body of a type. Structural comparison then learns nothing
 about it. In `type P(a) = + E(Int) in let w : P(Int) = E(1) in [w,E(2)]`
 the solver can still read `Int` from the name `P(Int)` beside `E(2)`.
@@ -74,14 +102,14 @@ in `type T = rec R -> abs a -> rec S -> + Leaf + One(R(a)) + Two(S)`,
 `R` stands for `T` and `S` for `T(a)`. This lets `Two(Leaf)` at `T(Int)`
 give the same argument to both constructors.
 
-In `[None, Some(3)]`, the elements initially have no meet. The list needs
-an instance of the polymorphic value `None` to go with the monomorphic
-`Some(3)`. This can also happen at a branch, at equality, or in matching
-fields of tuples. Statics repeats the walk with that use known, so an
-enclosing call like `id([None, Some(3)])` never learns the failed meet.
-Where the other side is still open, the solver gets their ordinary
-agreement on the next walk. Where it is known, it supplies the expected
-type. A labeled type beside a payload can give it its labels, as in
+In `[None, Some(3)]`, the two uses have types `Option(?1)` and
+`Option(?2)` on the first walk. The list relates their arguments, and
+the payload supplies `Int`. This also works through `::`, `@`, branches,
+equality and nested expressions. No branch has to wait for the next one
+to discover the use. A polymorphic function such as `id` can still need
+the join itself to ask for an instance in `[id, fun (x : Int) -> x]`.
+
+A labeled type beside a payload can give it its labels, as in
 `p == Some((1,2))` for `p : Option((a=Int,b=Int))`.
 
 An inferred instance follows the name the other elements give the list
@@ -96,7 +124,8 @@ versions, errors and values.
 
 Each of these is solved by itself, with nothing left open at its end:
 
-- the definition of a `let` and of a module's item, and the first part of `e1; e2`;
+- the definition of a `let` and of a module's item, the statement of a `theorem`, and
+  the first part of `e1; e2`;
 - the scope of a `let`, `type`, `use` or `theorem`, where that `let` is itself all
   of a definition or of such a scope;
 - the whole program.
@@ -116,8 +145,10 @@ matter of the solver. In
     ap(fun x -> let y = id(x) in x + 1)
 
 for `ap : (a -> b) -> (a -> b)`, `x` has the type `a` of `ap`, which `x + 1` says is
-`Int`. The definition of `y` is solved for the `x` that it is given: at `?1` as
-`id@<?1>`, and at last, when `?1` is known, as `id@<Int>`. What holds is that the
+`Int`. While `x` has the open type `?1`, statics walks the definition of `y`
+for its type and facts as part of the enclosing walk. It solves the definition
+independently once `x` is known, finding `id@<Int>`. This keeps each level of
+nested callbacks from repeating the work of all those below it. The
 types and errors in a definition depend on it, on the type expected of it and on
 the types of the variables it uses, and on nothing else.
 
@@ -130,15 +161,16 @@ the types of the variables it uses, and on nothing else.
   around they do matter: the argument is what says it. `Inference.is_needed` has
   them walked where they can say something, and only there.
 - **Definitions in definitions.** A walk that is repeated repeats what is in it, so
-  that `n` nested definitions would be walked `2^n` times. The walk around keeps
-  what was found for each definition in it, with the types that depended on, and
-  one that begins with the same types is walked once.
+  that `n` nested definitions would be walked `2^n` times. So all that are in one
+  definition share what was found for each of them, with the types that depended
+  on, and one that begins with the same types is walked once. If it is given the
+  very same as at the last walk, not even that: what came of it is taken again.
 
 ## Cost
 
 A definition in which nothing is left out is walked once, and notes nothing. One
 with uses is walked once more, and again where a use only shows when another is known,
-as in `id(id)(1)`, where the first `id` is found to give a `poly`. After 100 walks the
+as in `id(id)(1)`, where the first `id` is found to give a `poly`. After 50 walks the
 uses that are left are refused with an error that says so.
 
 Statics walks the whole program at each edit, so there is nothing yet that would
@@ -147,9 +179,31 @@ solve only the definition that changed. The rule above is what this needs.
 ## What it does not do
 
 - It finds no arguments for a function that is expected where a `?` is, as `id` in
-  `map([1], id)` or `map([1], Some)` with the current builtin type.
+  `map([1], id)` with the current builtin type.
+  A polymorphic value passed through `?` still takes explicit type arguments.
+  When it meets a value argument instead, evaluation supplies one `?` per
+  type parameter first. So after `let f : ? = id in`, both `f(3)` and
+  `f@<Int>(3)` give 3.
 - A parameter without an annotation, in a function whose type is what is looked for,
   keeps a `?` that only its uses would say: `id(fun x -> x + 1)` is
   `id@<? -> Int>`, as the function alone is a `? -> Int`.
 - The patterns of a `case` say nothing of its scrutinee.
-- A definition without an annotation is not made polymorphic.
+- The outer use cannot change what an inner use found from its arguments.
+  In `apply(id((10,3)), sub)`, `id` has already chosen `(Int,Int)` when
+  `apply` sees the parameter type of `sub`. Write
+  `apply(id@<(a=Int,b=Int)>((10,3)), sub)` to make the two agree.
+## Next step
+
+Generalization of unannotated definitions belongs to the next step.
+For now `[None, None]` has type `[Option(?)]` and `length([None, None])`
+returns `2`. The solver keeps track of whether an argument had no
+evidence or was given an explicit `?`.
+
+The planned rule generalizes every unannotated let over its open variables,
+including a computed definition such as `let both = compose(id, id)`.
+Such a definition can run again at each instance. A definition with no open
+variables still runs once. Explicit arguments such as
+`compose@<?, ?, ?>(id, id)` or an annotation `? -> ?` keep the corresponding
+variables at `?`. An open variable inside an expression will run at `?`
+and the inspector will show a fresh name for it, avoiding names already
+in scope.

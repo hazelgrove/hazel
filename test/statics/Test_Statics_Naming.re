@@ -379,6 +379,23 @@ let shown_tests = [
     "module M = { type Tree(a) = + L + N(a, Tree(a)); let leaf : Tree(Int) = L } in let it = M.leaf in it",
     "M.Tree(Int)",
   ),
+  {
+    /* What a function gives is kept by its argument once a type is large. */
+
+    let many = String.concat(List.init(60, ~f=_ => "F(Int), "));
+    shows(
+      "Arguments that differ in their names alone, in a large type",
+      "type Age = Int in type Size = Int in type F(a) = (a, a) in let it : ("
+      ++ many
+      ++ "F(Age), F(Size)) = ? in it",
+      "(" ++ many ++ "F(Age), F(Size))",
+    );
+  },
+  shows(
+    "The name that a hidden name of a recursive type has for it",
+    "type V = + L + N(Int, V) in type R(b) = + L + N(b, R(b)) in module M = { type T = V; type U = R(Int); type F(b) = b } in let it : (M.T, M.U) = ? in module M = { type T = Int } in it",
+    "(V, R(Int))",
+  ),
   shows(
     "A signature with a member of the name of an outer alias",
     "type T = Bool in let it : { type U = T; type T = Int; let y : U; let z : T } = ? in it",
@@ -595,6 +612,7 @@ let result = (source: string): string => {
     );
   let value = Test_Evaluator_Prelude.evaluate(elab);
   Haz3lcore.ExpToSegment.exp_to_segment(
+    ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
     ~settings={
       ...
         Haz3lcore.ExpToSegment.Settings.of_core(
@@ -619,340 +637,27 @@ let result_tests = [
   results(
     "A function of a module, whose types are gone",
     "let m = { type T = Int; let f = fun (x : T) -> x } in m.f",
-    "fun (x:((Int))):(Int) -> x",
+    "fun (x:Int):Int -> x",
   ),
   results(
     "A builtin type",
     "type T = Int in fun (x : Option(T)) -> x",
-    "fun (x:((Option(Int)))):(Option(Int)) -> x",
+    "fun (x:(Option(Int))):(Option(Int)) -> x",
   ),
   results(
     "A builtin type inside a type function that binds its name",
     "type O = Option(Int) in typfun Option -> fun (x : (Option, O)) -> x",
-    "typfun Option -> fun (x:(((Option, (None + Some(Int)))))):((Option, (None + Some(Int)))) -> x",
+    "typfun Option -> fun (x:(Option, (None + Some(Int)))):(Option, (None + Some(Int))) -> x",
   ),
   results(
     "A builtin type inside a module value that shadows its name",
     "type T = Option(Int) in { type Option(a) = Bool; let f = fun (x : T) -> x }",
-    "{ type Option = abs a -> Bool; let f = fun (x:((None + Some(Int)))):(None + Some(Int)) -> x }",
+    "{ type Option = abs a -> Bool; let f = fun (x:(None + Some(Int))):(None + Some(Int)) -> x }",
   ),
   results(
     "A builtin type inside a module value that shadows its name with a plain type",
     "type T = Option(Int) in { type Option = Int; let f = fun (x : T) -> x }",
-    "{ type Option = Int; let f = fun (x:((None + Some(Int)))):(None + Some(Int)) -> x }",
-  ),
-];
-
-/* ==================== Names that meet ==================== */
-
-/* The names that disagree of [ty] or of a part of it, each two as the inspector
-   has them beside that type. */
-let note = (ctx: Ctx.t, ty: Typ.t): string => {
-  let notes = ref([]);
-  TypWalk.each(
-    ty =>
-      Naming.disagreement(ctx, ty)
-      |> Option.iter(~f=((x, y)) =>
-           notes := [shown(ctx, x) ++ " and " ++ shown(ctx, y), ...notes^]
-         ),
-    ty,
-  );
-  String.concat(~sep="; ", List.rev(notes^));
-};
-
-let named_as = (source: string): (string, string) => {
-  let (ctx, ty) = last(source);
-  (shown(ctx, ty), note(ctx, ty));
-};
-
-/* [its] are the same things put together in different ways: each is shown as
-   [ty], with [said] beside it. */
-let together = (name, ~said="", before, its, ty) =>
-  test(name, () =>
-    List.iter(
-      its,
-      ~f=it => {
-        let source = sprintf("%slet it = %s in it", before ++ " ", it);
-        Alcotest.(check(pair(string, string)))(
-          source,
-          (ty, said),
-          named_as(source),
-        );
-        /* The same written out, as an elaboration has it. */
-        let (ctx, own) = last(source);
-        Alcotest.(check(pair(string, string)))(
-          "written out: " ++ source,
-          (ty, said),
-          {
-            let ty = Typ.normalize(ctx, own);
-            (shown(ctx, ty), note(ctx, ty));
-          },
-        );
-      },
-    )
-  );
-
-let point_and_vector = "module Point = { type T = (Int, Int); let origin : T = (0, 0) } in module Vector = { type T = (Int, Int); let velocity : T = (1, 1) } in let p = Point.origin in let v = Vector.velocity in";
-let identities = "type Id = poly a -> a -> a in type Same = poly a -> a -> a in let f : Id = fun x -> x in let g : Same = fun x -> x in";
-let ages = "type Age = Int in type Size = Int in let a : Age = 1 in let s : Size = 2 in";
-let point_or_vector = "Point.T and Vector.T";
-let age_or_size = "Age and Size";
-
-let together_tests = [
-  together(
-    "Two names give the structure",
-    ~said=point_or_vector,
-    point_and_vector,
-    [
-      "[Point.origin, Vector.velocity]",
-      "[Vector.velocity, Point.origin]",
-      "[p, v, p]",
-      "p :: [v]",
-      "v :: [p]",
-      "[p] @ [v]",
-      "[v] @ [p]",
-      "[if true then p else v]",
-      "[case 1 | 1 => v | _ => p end]",
-    ],
-    "[(Int, Int)]",
-  ),
-  together(
-    "A third does not bring one of them back",
-    ~said=point_or_vector,
-    point_and_vector,
-    [
-      "p :: (v :: [p])",
-      "p :: (p :: [v])",
-      "v :: (p :: [p])",
-      "[p, if true then v else p]",
-      "[if true then (if true then p else v) else p]",
-      "([p] @ [v]) @ [p]",
-      "[(0, 0)] @ (p :: (v :: [p]))",
-    ],
-    "[(Int, Int)]",
-  ),
-  together(
-    "The same name stays, and stays beside none",
-    point_and_vector,
-    ["[p, p]", "[p, (1, 2)]", "[(1, 2), p]", "(1, 2) :: [p]", "p :: []"],
-    "[Point.T]",
-  ),
-  together(
-    "Of the whole type",
-    ~said=age_or_size,
-    ages,
-    ["if true then a else s", "if true then s else a"],
-    "Int",
-  ),
-  together(
-    "Two names of a polymorphic type",
-    ~said="Id and Same",
-    identities,
-    ["[f, g]", "[g, f]", "f :: [g]", "[g] @ [f]"],
-    "[poly a -> a -> a]",
-  ),
-  together(
-    "One name of a polymorphic type",
-    identities,
-    ["[f, f]", "f :: [f]"],
-    "[Id]",
-  ),
-  together(
-    "Each part has its own names",
-    ~said=age_or_size,
-    ages,
-    ["[(a, s), (s, s)]", "[(s, s), (a, s)]", "(a, s) :: [(s, s)]"],
-    "[(Int, Size)]",
-  ),
-  together(
-    "A name for another name is the same name",
-    ages ++ " type Years = Age in let y : Years = 3 in",
-    ["[a, y]", "[y, a]", "y :: [a]", "a :: (y :: [1])"],
-    "[Age]",
-  ),
-  together(
-    "What two names both stand for is a name of both",
-    "type Num = Int in type Years = Num in type Hours = Num in let n : Num = 1 in let y : Years = 1 in let h : Hours = 1 in",
-    ["[y, h]", "[h, y]", "[n, y, h]", "h :: (n :: [y])", "y :: (h :: [n])"],
-    "[Num]",
-  ),
-  together(
-    "Another name of the module",
-    point_and_vector ++ " module P = Point in",
-    ["[p, P.origin]", "[P.origin, p]"],
-    "[Point.T]",
-  ),
-  together(
-    "An inferred instance follows the written name",
-    "type Found = Option(Int) in let f : Found = None in let z : a -> Option(a) = fun x -> Some(x) in let n : Option(a) = None in",
-    [
-      "[f, None]",
-      "[None, f]",
-      "[f, Some(1)]",
-      "[Some(1), f]",
-      "[f, z(1)]",
-      "[n, f]",
-    ],
-    "[Found]",
-  ),
-  test("An inferred payload follows the name and labels", () => {
-    let before = "let p : Option((a=Int,b=Int)) = Some@<(a=Int,b=Int)>(a=1,b=2) in ";
-    List.iter(
-      [
-        "[p, Some((1,2))]",
-        "[Some((1,2)), p]",
-        "[p, Some@<(a=Int,b=Int)>((1,2))]",
-      ],
-      ~f=it => {
-        let exp = parse_exp(before ++ it);
-        let (infos, _) =
-          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
-        let info =
-          Statics.Map.lookup_exp(Exp.rep_id(exp), infos) |> Option.value_exn;
-        List.iter([info.syn_ty, info.elab_syn_ty], ~f=ty =>
-          Alcotest.(check(string))(
-            it,
-            "[Option((a=Int, b=Int))]",
-            Typ.pretty_print(ty),
-          )
-        );
-      },
-    );
-  }),
-  together(
-    "The arguments of one name",
-    ~said=age_or_size,
-    ages
-    ++ " let some_a = Some(a) in let some_s : Option(Size) = Some(s) in let o : Option(Age) = None in",
-    ["[o, some_s]", "[some_s, o]"],
-    "[Option(Int)]",
-  ),
-  together(
-    "What one says of an argument and the other does not",
-    "type Either(a, b) = + Left(a) + Right(b) in let l : Either(Int, ?) = Left(1) in let r : Either(?, Bool) = Right(true) in",
-    ["[l, r]", "[r, l]"],
-    "[Either(Int, Bool)]",
-  ),
-  together(
-    "Three names",
-    ~said=age_or_size,
-    ages ++ " type Weight = Int in let w : Weight = 3 in",
-    ["[a, s, w]", "[w, s, a]", "s :: (w :: [a])"],
-    "[Int]",
-  ),
-  together(
-    "A name hides what its parts are called",
-    ~said=age_or_size,
-    ages ++ " type Pair = (Age, Size) in let p : Pair = (a, s) in",
-    ["[p, (s, s)]", "[(s, s), p]"],
-    "[Pair]",
-  ),
-  together(
-    "What one name hides comes back when names disagree",
-    ~said="",
-    "type Pair(a) = (a, a) in type Same = Option((Int, Int)) in type Some = Same in type Other = Option((Int, Int)) in let pair : Option(Pair(Int)) = None in let same : Same = None in let some : Some = None in let other : Other = None in",
-    [
-      "([some] @ [pair, same]) @ [other]",
-      "([pair] @ [some, same]) @ [other]",
-      "[some] @ ([pair, same] @ [other])",
-      "[other, same, pair, some]",
-    ],
-    "[Option(Pair(Int))]",
-  ),
-  together(
-    "The names of an argument that the type has no use for",
-    ~said="",
-    "type Tag(a) = Int in type Age = Int in type One = Tag(Int) in type Two = Tag(Tag(One)) in let one : One = 1 in let two : Two = 2 in let tag : Tag(Age) = 3 in",
-    [
-      "[one, two, tag]",
-      "[two, tag] @ [one]",
-      "[one] @ [two, tag]",
-      "tag :: [two, one]",
-    ],
-    "[Tag(Int)]",
-  ),
-  together(
-    "The names cannot be read here",
-    "let it = (type Age = Int in type Size = Int in let a : Age = 1 in let s : Size = 2 in [a, s]) in",
-    ["it"],
-    "[Int]",
-  ),
-  together(
-    "A name that a module has for its own name",
-    "module M = { type T = Int; type U = T; let t : T = 1; let u : U = 2 } in",
-    ["[M.t, M.u]", "[M.u, M.t]"],
-    "[M.T]",
-  ),
-  together(
-    "An application that is its argument",
-    ~said="",
-    ages ++ " type F(a) = a in let x : F(Age) = 1 in let y : F(Size) = 2 in",
-    ["[x, y]", "[y, x]"],
-    "[F(Int)]",
-  ),
-  together(
-    "An application that is its argument, out of its scope",
-    ages,
-    [
-      "(type F(a) = a in let x : F(Age) = 1 in let y : F(Size) = 2 in [x, y])",
-      "(type F(a) = a in let x : F(Age) = 1 in let y : F(Size) = 2 in [y, x])",
-    ],
-    "[Int]",
-  ),
-  together(
-    "An argument that is not used, met where one says less",
-    ages
-    ++ " type F(a, b) = (a, Int) in let x : F(?, Age) = (?, 1) in let y : F(Int, ?) = (1, 1) in let z : F(Int, Size) = (1, 1) in",
-    ["[x, y, z]", "[x, z, y]", "[y, z, x]", "[z, y, x]"],
-    "[F(Int, Int)]",
-  ),
-  /* By which variable it is shown is not said. */
-  test("Two names of a recursive type, one unfolded further", () =>
-    List.iter(
-      ["B", "+ N + C(Int, B)"],
-      ~f=inner => {
-        let types =
-          sprintf(
-            "type A = + N + C(Int, A) in type B = + N + C(Int, %s) in let a : A = ? in let b : B = ? in ",
-            inner,
-          );
-        let noted = it =>
-          snd(named_as(sprintf("%slet it = %s in it", types, it)));
-        Alcotest.(check(string))("a, b", "A and B", noted("[a, b]"));
-        Alcotest.(check(string))("b, a", "A and B", noted("[b, a]"));
-      },
-    )
-  ),
-  together(
-    "Another name of the module that ends",
-    ~said="Other.T and Outer.T",
-    "module Outer = { type T = Int; let o : T = 1 } in module Other = { type T = Int; let x : T = 2 } in",
-    [
-      "(module N = Outer in let n : N.T = 1 in [n, Other.x])",
-      "(module N = Outer in let n : N.T = 1 in [Other.x, n])",
-    ],
-    "[Int]",
-  ),
-  together(
-    "A name at an unknown argument",
-    ~said="Both and Pair",
-    "type Both(a) = (a, a) in type Pair = (Int, Int) in let b : Both(?) = (?, ?) in let p : Pair = (1, 2) in",
-    ["[p, b]", "[b, p]"],
-    "[(Int, Int)]",
-  ),
-  test("Under a binder", () =>
-    List.iter(
-      ["[f, g]", "[g, f]"],
-      ~f=it => {
-        let (ctx, ty) =
-          last(
-            "type a = Int in type F(x) = (x, x) in type G(x) = (x, x) in let f : (poly a -> F(a)) = typfun a -> ? in let g : (poly a -> G(a)) = typfun a -> ? in let it = "
-            ++ it
-            ++ " in it",
-          );
-        Alcotest.(check(string))(it, "[poly a -> (a, a)]", shown(ctx, ty));
-      },
-    )
+    "{ type Option = Int; let f = fun (x:(None + Some(Int))):(None + Some(Int)) -> x }",
   ),
 ];
 
@@ -993,7 +698,7 @@ let binders = ref(0);
 
 let rec gen_type = (~fuel, names, rs): string => {
   let sub = names => gen_type(~fuel=fuel - 1, names, rs);
-  switch (fuel <= 0 ? below(4, rs) : below(14, rs)) {
+  switch (fuel <= 0 ? below(4, rs) : below(18, rs)) {
   | 0 => "Int"
   | 1 => "Bool"
   | 4
@@ -1007,6 +712,9 @@ let rec gen_type = (~fuel, names, rs): string => {
     incr(binders);
     let a = sprintf("a%d", binders^);
     sprintf("(poly %s -> %s)", a, sub(bind(a, ~types=[a], names)));
+  | 12 => sprintf("(+ A + B(%s))", sub(names))
+  | 13 => sprintf("(l=%s, m=%s)", sub(names), sub(names))
+  | 14 => "?"
   | 11 =>
     let x = pick(["T", "U"], rs);
     let def = sub(bind(x, names));
@@ -1016,10 +724,14 @@ let rec gen_type = (~fuel, names, rs): string => {
   };
 };
 
-/* A binding, and the names after it. A type's own name is not used in its
-   definition, where it would mean the type itself. A module can be bound to
-   another's name, by `module` or by `let`. [abstract]: also a variable that
-   stands for no type. */
+/* A definition of [itself], in which that is the type itself, if it is in it. */
+let gen_definition = (~itself, names, rs): string => {
+  let ty = gen_type(~fuel=2, names, rs);
+  below(4, rs) == 0 ? sprintf("+ Leaf + Node(%s, %s)", ty, itself) : ty;
+};
+
+/* A binding, and the names after it. A module can be bound to another's name, by
+   `module` or by `let`. [abstract]: also a variable that stands for no type. */
 let gen_binding = (~abstract, names, rs): (string, names) =>
   switch (below(abstract ? 5 : 4, rs)) {
   | 4 =>
@@ -1028,14 +740,22 @@ let gen_binding = (~abstract, names, rs): (string, names) =>
   | 0 =>
     let x = pick(["T", "U", "V"], rs);
     (
-      sprintf("type %s = %s in ", x, gen_type(~fuel=2, bind(x, names), rs)),
+      sprintf(
+        "type %s = %s in ",
+        x,
+        gen_definition(~itself=x, bind(x, names), rs),
+      ),
       bind(x, ~types=[x], names),
     );
   | 1 =>
     let f = pick(["F", "G"], rs);
     let inside = bind("b", ~types=["b"], bind(f, names));
     (
-      sprintf("type %s(b) = %s in ", f, gen_type(~fuel=2, inside, rs)),
+      sprintf(
+        "type %s(b) = %s in ",
+        f,
+        gen_definition(~itself=f ++ "(b)", inside, rs),
+      ),
       bind(f, ~families=[f], names),
     );
   | 2 when !List.is_empty(names.modules) =>
@@ -1140,128 +860,193 @@ let gen_program = rs => {
 };
 
 /* A type as it is written, where [ctx] is in scope. */
-let read = (ctx: Ctx.t, written: string): Typ.t =>
+let read = (ctx: Ctx.t, written: string): Typ.t => {
+  /* A sum that starts with `+` is no type after a `:` as it stands. */
+  let written =
+    String.is_prefix(written, ~prefix="+") ? "(" ++ written ++ ")" : written;
   switch (parse_exp("(? : " ++ written ++ ")")) {
   | { term: Asc(_, ty), _ }
   | { term: Parens({ term: Asc(_, ty), _ }), _ } =>
     TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty))
   | _ => Alcotest.fail("not an ascription: " ++ written)
   };
+};
 
-let law = (~count, name, holds) =>
-  QCheck_alcotest.to_alcotest(
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      QCheck.make(~print=source_of, gen_program),
-      program => {
-        let (ctx, ty) = last(source_of(program));
-        holds(program, ctx, ty);
-      },
-    ),
+let law = (~quick=3, ~count, name, holds) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    name,
+    QCheck.make(~print=source_of, gen_program),
+    program => {
+      let (ctx, ty) = last(source_of(program));
+      holds(program, ctx, ty);
+    },
   );
 
 let same = (what, a, b) =>
   String.equal(a, b)
   || QCheck.Test.fail_reportf("%s: %s, not %s", what, a, b);
 
-/* Whether what is shown reads as [ty]. No variable here stands for no type but
-   those bound in the type, so nothing needs a tag. */
-let reads_as = (ctx, ty, shown) =>
-  !String.exists(shown, ~f=c => Char.equal(c, '~') || Char.equal(c, '\''))
-  && Typ.equal_up_to_aliases(ctx, read(ctx, shown), ty)
-  || QCheck.Test.fail_reportf("shown as %s", shown);
+/* The names in [shown] with a tag, which tells them from the name as it is
+   read here. */
+let tagged = (shown: string): list(string) => {
+  let is_name = c => Char.is_alphanum(c) || Char.equal(c, '_');
+  String.to_list(shown)
+  |> List.fold(~init=("", []), ~f=((word, found), c) =>
+       is_name(c)
+         ? (word ++ Char.to_string(c), found)
+         : (
+           "",
+           Char.equal(c, '~') || Char.equal(c, '\'')
+             ? [word, ...found] : found,
+         )
+     )
+  |> snd;
+};
 
-let laws = [
-  law(
-    ~count=300,
-    "a type written out is shown as it was written, where it was",
-    (program, _, _) => {
-      let (ctx, ty) =
-        last(
-          source_of({
-            ...program,
-            after: "",
-          }),
+/* The recursive types that [ctx] has names for. */
+let recursive_names = (ctx: Ctx.t): list(string) =>
+  List.filter_map(
+    ctx.entries,
+    ~f=
+      fun
+      | Ctx.TVarEntry({ name, kind: Singleton(def), _ })
+          when Option.is_some(Typ.recursive_head(def)) =>
+        Some(TyVar.written(name))
+      | _ => None,
+  );
+
+/* Whether [shown], without a tag in it, reads as [ty]. A tuple's entry `(?)` is
+   shown without its parentheses. */
+let reads_as_shown = (ctx, ty, shown) => {
+  let as_shown = ty => Typ.as_shown(Typ.normalize(ctx, ty));
+  Typ.equal_up_to_aliases(ctx, as_shown(read(ctx, shown)), as_shown(ty));
+};
+
+/* Whether what is shown reads as [ty]. No variable here stands for no type but
+   those bound in the type, so a tag is only for a recursive type that is hidden
+   and has no other name. It is never written out as a `rec`, whose length has no
+   bound, where [ctx] has a name for it. */
+let reads_as = (ctx, ty, shown) =>
+  (
+    switch (tagged(shown)) {
+    | [] => reads_as_shown(ctx, ty, shown)
+    | [_, ..._] as names =>
+      List.for_all(
+        names,
+        ~f=List.mem(recursive_names(ctx), ~equal=String.equal),
+      )
+    }
+  )
+  && (
+    List.is_empty(recursive_names(ctx))
+    || !String.is_substring(shown, ~substring="rec ")
+  )
+  || QCheck.Test.fail_reportf(
+       "shown as %s\nread as %s\nis %s",
+       shown,
+       Typ.pretty_print(read(ctx, shown)),
+       Typ.pretty_print(ty),
+     );
+
+let laws =
+  List.concat([
+    law(
+      ~count=300,
+      "a type written out is shown as it was written, where it was",
+      (program, _, _) => {
+        let (ctx, ty) =
+          last(
+            source_of({
+              ...program,
+              after: "",
+            }),
+          );
+        /* The printer puts in the parentheses a type needs. */
+        let ty =
+          Typ.map_term(
+            ~f_typ=(continue, ty) => continue(Typ.strip_wrappers(ty)),
+            ty,
+          );
+        let as_written =
+          TyVar_Util.typ_as_written(ty)
+          |> Haz3lcore.ErrorPrint.Print.typ(~ctx=Ctx.empty)
+          |> one_line;
+        same("as it is", shown(ctx, ty), as_written)
+        && same(
+             "written out",
+             shown(ctx, Typ.normalize(ctx, ty)),
+             as_written,
+           );
+      },
+    ),
+    law(
+      ~count=600,
+      "what is shown, read where it is shown, is the type",
+      (_, ctx, ty) =>
+      reads_as(ctx, ty, shown(ctx, ty))
+      && reads_as(ctx, ty, shown(ctx, Typ.normalize(ctx, ty)))
+    ),
+    law(
+      ~count=300,
+      "what is shown where nothing is in scope has no name in it",
+      (_, ctx, ty) =>
+      reads_as(
+        Ctx.empty,
+        Typ.normalize(ctx, ty),
+        shown(Ctx.empty, Typ.normalize(ctx, ty)),
+      )
+    ),
+    law(
+      ~count=300,
+      "names change no comparison",
+      (_, ctx, ty) => {
+        let named = Typ.normalize(ctx, ty);
+        let plain = Typ.nameless(named);
+        switch (named.term, plain.term) {
+        | (Prod([a, b]), Prod([a', b'])) =>
+          let (a, b, a', b') =
+            TupleEntry.(value(a), value(b), value(a'), value(b'));
+          let same_meet = (m, m') => Option.equal(Typ.fast_equal, m, m');
+          Typ.fast_equal(named, plain)
+          && Bool.equal(
+               Typ.is_consistent(ctx, a, b),
+               Typ.is_consistent(ctx, a', b'),
+             )
+          && Bool.equal(
+               Typ.equal_up_to_aliases(ctx, a, b),
+               Typ.equal_up_to_aliases(ctx, a', b'),
+             )
+          && same_meet(Typ.meet(ctx, a, b), Typ.meet(ctx, a', b'));
+        | _ => QCheck.Test.fail_report("not a pair")
+        };
+      },
+    ),
+    law(
+      ~count=200,
+      "names change no result",
+      ({ before, written, _ }, _, _) => {
+        let casts =
+          List.concat_map(["1", "[true]", "(1, true)", "fun x -> x"], ~f=v =>
+            List.map(written, ~f=ty => sprintf("((%s : ?) : (%s))", v, ty))
+          );
+        let (_, elab) =
+          Statics.mk(
+            CoreSettings.on,
+            Builtins.ctx_init(Some(Int)),
+            parse_exp(
+              before ++ "[" ++ String.concat(~sep=", ", casts) ++ "]",
+            ),
+          );
+        let plain = Exp.map_term(~f_typ=(_, ty) => Typ.nameless(ty), elab);
+        Exp.fast_equal(
+          Test_Evaluator_Prelude.evaluate(elab),
+          Test_Evaluator_Prelude.evaluate(plain),
         );
-      /* The printer puts in the parentheses a type needs. */
-      let ty =
-        Typ.map_term(
-          ~f_typ=(continue, ty) => continue(Typ.strip_wrappers(ty)),
-          ty,
-        );
-      let as_written =
-        TyVar_Util.typ_as_written(ty)
-        |> Haz3lcore.ErrorPrint.Print.typ(~ctx=Ctx.empty)
-        |> one_line;
-      same("as it is", shown(ctx, ty), as_written)
-      && same("written out", shown(ctx, Typ.normalize(ctx, ty)), as_written);
-    },
-  ),
-  law(
-    ~count=600,
-    "what is shown, read where it is shown, is the type",
-    (_, ctx, ty) =>
-    reads_as(ctx, ty, shown(ctx, ty))
-    && reads_as(ctx, ty, shown(ctx, Typ.normalize(ctx, ty)))
-  ),
-  law(
-    ~count=300,
-    "what is shown where nothing is in scope has no name in it",
-    (_, ctx, ty) =>
-    reads_as(
-      Ctx.empty,
-      Typ.normalize(ctx, ty),
-      shown(Ctx.empty, Typ.normalize(ctx, ty)),
-    )
-  ),
-  law(
-    ~count=300,
-    "names change no comparison",
-    (_, ctx, ty) => {
-      let named = Typ.normalize(ctx, ty);
-      let plain = Typ.nameless(named);
-      switch (named.term, plain.term) {
-      | (Prod([a, b]), Prod([a', b'])) =>
-        let (a, b, a', b') =
-          TupleEntry.(value(a), value(b), value(a'), value(b'));
-        let same_meet = (m, m') => Option.equal(Typ.fast_equal, m, m');
-        Typ.fast_equal(named, plain)
-        && Bool.equal(
-             Typ.is_consistent(ctx, a, b),
-             Typ.is_consistent(ctx, a', b'),
-           )
-        && Bool.equal(
-             Typ.equal_up_to_aliases(ctx, a, b),
-             Typ.equal_up_to_aliases(ctx, a', b'),
-           )
-        && same_meet(Typ.meet(ctx, a, b), Typ.meet(ctx, a', b'));
-      | _ => QCheck.Test.fail_report("not a pair")
-      };
-    },
-  ),
-  law(
-    ~count=200,
-    "names change no result",
-    ({ before, written, _ }, _, _) => {
-      let casts =
-        List.concat_map(["1", "[true]", "(1, true)", "fun x -> x"], ~f=v =>
-          List.map(written, ~f=ty => sprintf("((%s : ?) : (%s))", v, ty))
-        );
-      let (_, elab) =
-        Statics.mk(
-          CoreSettings.on,
-          Builtins.ctx_init(Some(Int)),
-          parse_exp(before ++ "[" ++ String.concat(~sep=", ", casts) ++ "]"),
-        );
-      let plain = Exp.map_term(~f_typ=(_, ty) => Typ.nameless(ty), elab);
-      Exp.fast_equal(
-        Test_Evaluator_Prelude.evaluate(elab),
-        Test_Evaluator_Prelude.evaluate(plain),
-      );
-    },
-  ),
-];
+      },
+    ),
+  ]);
 
 /* ==================== Messages ==================== */
 
@@ -1332,6 +1117,19 @@ let between = (form: string, text: string): option(list(string)) => {
    if this one shows none. */
 let types_said =
     (mark: Mark.t, text: string): option((string, list((string, Typ.t)))) => {
+  /* What to do about it comes after the types. */
+  let text =
+    List.fold(
+      [
+        "; a function is polymorphic only where",
+        "; missing label",
+        "; unexpected label",
+      ],
+      ~init=text,
+      ~f=(text, pattern) =>
+      String.substr_index(text, ~pattern)
+      |> Option.value_map(~default=text, ~f=String.prefix(text))
+    );
   let said = (form, tys) =>
     between(form, text)
     |> Option.map(~f=found => (form, List.zip_exn(found, tys)));
@@ -1376,23 +1174,6 @@ let types_said =
   };
 };
 
-/* The names in [shown] with a tag, which tells them from the name as it is
-   read here. */
-let tagged = (shown: string): list(string) => {
-  let is_name = c => Char.is_alphanum(c) || Char.equal(c, '_');
-  String.to_list(shown)
-  |> List.fold(~init=("", []), ~f=((word, found), c) =>
-       is_name(c)
-         ? (word ++ Char.to_string(c), found)
-         : (
-           "",
-           Char.equal(c, '~') || Char.equal(c, '\'')
-             ? [word, ...found] : found,
-         )
-     )
-  |> snd;
-};
-
 /* Whether a signature in [ty] has a type member [name]. */
 let has_type_member = (ty: Typ.t, name: string): bool => {
   let found = ref(false);
@@ -1414,23 +1195,29 @@ let has_type_member = (ty: Typ.t, name: string): bool => {
 };
 
 /* A tag is for a variable that stands for no type, where another has its
-   name, at the error or in [ty] itself: there is no other way to write it. */
+   name, at the error or in [ty] itself: there is no other way to write it. And
+   for a recursive type whose name is hidden. */
 let needs_tag = (ctx: Ctx.t, ty: Typ.t, name: string): bool => {
   let ty = Typ.normalize(ctx, ty);
-  List.exists(Typ.free_vars(ty), ~f=x =>
-    String.equal(TyVar.written(x), name)
-    && (
-      !Option.exists(Typ.read_in(~as_root=false, ctx, x), ~f=TyVar.equal(x))
-      || has_type_member(ty, name)
-    )
-    && (
-      switch (Ctx.lookup_tvar(ctx, x)) {
-      | Some(Abstract | Called(_))
-      | None => true
-      | Some(Singleton(_)) => false
-      }
-    )
-  );
+  List.mem(recursive_names(ctx), name, ~equal=String.equal)
+  || List.exists(Typ.free_vars(ty), ~f=x =>
+       String.equal(TyVar.written(x), name)
+       && (
+         !
+           Option.exists(
+             Typ.read_in(~as_root=false, ctx, x),
+             ~f=TyVar.equal(x),
+           )
+         || has_type_member(ty, name)
+       )
+       && (
+         switch (Ctx.lookup_tvar(ctx, x)) {
+         | Some(Abstract | Called(_))
+         | None => true
+         | Some(Singleton(def)) => Option.is_some(Typ.recursive_head(def))
+         }
+       )
+     );
 };
 
 /* [ctx], with a name for each variable of [ty] that belongs to an implicit
@@ -1503,7 +1290,7 @@ let read_back = {
                   switch (tagged(shown)) {
                   | [] =>
                     let ctx = with_unnameable(ctx, ty);
-                    Typ.equal_up_to_aliases(ctx, read(ctx, shown), ty)
+                    reads_as_shown(ctx, ty, shown)
                     || QCheck.Test.fail_reportf(
                          "%s\nshows %s\nwhich is %s\nnot %s",
                          text,
@@ -1552,99 +1339,10 @@ let read_back = {
   );
 };
 
-/* ==================== Laws of names that meet ==================== */
-
-/* Shapes of types, so that any two of one shape meet. */
-type shape =
-  | Number
-  | Two(shape, shape)
-  | Many(shape)
-  | Function(shape, shape)
-  | Maybe(shape);
-let rec gen_shape = (~fuel, rs): shape => {
-  let sub = () => gen_shape(~fuel=fuel - 1, rs);
-  switch (fuel <= 0 ? 0 : below(7, rs)) {
-  | 2
-  | 3 =>
-    let first = sub();
-    Two(first, sub());
-  | 4 => Many(sub())
-  | 5 =>
-    let first = sub();
-    Function(first, sub());
-  | 6 => Maybe(sub())
-  | _ => Number
-  };
-};
-
-/* A type of [shape]: one of the names in [names] that has it, or written out,
-   some with a part that says nothing. */
-let rec gen_of_shape =
-        (~unknown=true, names: list((string, shape)), shape, rs): string => {
-  let sub = shape => gen_of_shape(~unknown, names, shape, rs);
-  let named = List.filter(names, ~f=((_, s)) => Poly.equal(s, shape));
-  switch (below(10, rs)) {
-  | 0 when unknown => "?"
-  | n when n < 7 && !List.is_empty(named) => fst(pick(named, rs))
-  | _ =>
-    switch (shape) {
-    | Number => below(6, rs) == 0 ? sprintf("Tag(%s)", sub(Number)) : "Int"
-    | Two(a, b) when Poly.equal(a, b) && below(2, rs) == 0 =>
-      sprintf("%s(%s)", pick(["Both", "Twice"], rs), sub(a))
-    | Two(a, b) =>
-      let first = sub(a);
-      sprintf("(%s, %s)", first, sub(b));
-    | Many(a) => sprintf("[%s]", sub(a))
-    | Function(a, b) =>
-      let first = sub(a);
-      sprintf("(%s -> %s)", first, sub(b));
-    | Maybe(a) => sprintf("Option(%s)", sub(a))
-    }
-  };
-};
-
-type meeting = {
+type instances = {
   bindings: string,
-  elements: list(string),
-  /* The elements as a list, put together in different ways. */
   ways: list(string),
 };
-
-/* The parts of [shape], itself among them. */
-let rec shapes_in = (shape: shape): list(shape) => [
-  shape,
-  ...switch (shape) {
-     | Number => []
-     | Two(a, b)
-     | Function(a, b) => shapes_in(a) @ shapes_in(b)
-     | Many(a)
-     | Maybe(a) => shapes_in(a)
-     },
-];
-
-/* [xs] in one list: each pair of neighbours can be put together first. */
-let rec gen_way = (xs: list(string), rs): string =>
-  switch (xs) {
-  | [] => "[]"
-  | [x] => pick([sprintf("[%s]", x), sprintf("(%s :: [])", x)], rs)
-  | [x, ...rest] =>
-    let (before, after) =
-      List.split_n(xs, 1 + below(List.length(xs) - 1, rs));
-    switch (below(5, rs)) {
-    | 0 => sprintf("[%s]", String.concat(~sep=", ", xs))
-    | 1 => sprintf("(%s :: %s)", x, gen_way(rest, rs))
-    | 2 =>
-      let first = gen_way(before, rs);
-      sprintf("(%s @ %s)", first, gen_way(after, rs));
-    | 3 =>
-      let first = gen_way(before, rs);
-      sprintf("(if true then %s else %s)", first, gen_way(after, rs));
-    | _ =>
-      let first = gen_way(before, rs);
-      sprintf("(case 1 | 1 => %s | _ => %s end)", first, gen_way(after, rs));
-    };
-  };
-
 let gen_instance = rs => {
   /* Compare the same join with and without the inferred element's
      ascription. Grouping into sublists would settle it on its own. */
@@ -1657,7 +1355,6 @@ let gen_instance = rs => {
         "type Found = Option(%s) in let f : Found = None in let z : a -> Option(a) = fun x -> Some(x) in let n : Option(a) = None in ",
         ty,
       ),
-    elements: ["f", use],
     ways: [
       sprintf("[f, (%s : Found)]", use),
       sprintf("[f, %s]", use),
@@ -1665,140 +1362,57 @@ let gen_instance = rs => {
     ],
   };
 };
-let gen_meeting = (~unknown, rs): meeting => {
-  let shape = gen_shape(~fuel=2, rs);
-  let (bindings, names) =
-    List.fold(
-      List.init(2 + below(6, rs), ~f=Fn.id),
-      ~init=(
-        "type Tag(a) = Int in type Both(a) = (a, a) in type Twice(a) = Both(a) in ",
-        [],
-      ),
-      ~f=((bindings, names), i) => {
-        let of_ = pick(shapes_in(shape), rs);
-        let def = gen_of_shape(~unknown=false, names, of_, rs);
-        below(3, rs) == 0
-          ? (
-            sprintf("%smodule M%d = { type T = %s } in ", bindings, i, def),
-            [(sprintf("M%d.T", i), of_), ...names],
+let instance_tests = [
+  test("An inferred payload follows the name and labels", () => {
+    let before = "let p : Option((a=Int,b=Int)) = Some@<(a=Int,b=Int)>(a=1,b=2) in ";
+    List.iter(
+      [
+        "[p, Some((1,2))]",
+        "[Some((1,2)), p]",
+        "[p, Some@<(a=Int,b=Int)>((1,2))]",
+      ],
+      ~f=it => {
+        let exp = parse_exp(before ++ it);
+        let (infos, _) =
+          Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+        let info =
+          Statics.Map.lookup_exp(Exp.rep_id(exp), infos) |> Option.value_exn;
+        List.iter([info.syn_ty, info.elab_syn_ty], ~f=ty =>
+          Alcotest.(check(string))(
+            it,
+            "[Option((a=Int, b=Int))]",
+            Typ.pretty_print(ty),
           )
-          : (
-            sprintf("%stype N%d = %s in ", bindings, i, def),
-            [(sprintf("N%d", i), of_), ...names],
-          );
+        );
       },
     );
-  let elements =
-    List.init(2 + below(3, rs), ~f=_ =>
-      sprintf("(? : %s)", gen_of_shape(~unknown, names, shape, rs))
-    );
-  {
-    bindings,
-    elements,
-    ways:
-      List.init(6, ~f=_ =>
-        gen_way(QCheck.Gen.shuffle_list(elements, rs), rs)
-      ),
-  };
-};
-let source_of_way = ({ bindings, _ }, way) =>
-  sprintf("%slet it = %s in it", bindings, way);
-
-let meeting_law = (~unknown, name, holds) =>
+  }),
+];
+let instances =
   QuickAndSlow.law(
-    ~quick=unknown ? 7 : 2,
-    ~count=300,
-    name,
-    QCheck.make(
-      ~print=
-        meeting =>
-          List.map(meeting.ways, ~f=source_of_way(meeting))
-          |> String.concat(~sep="\n"),
-      rs =>
-        !unknown && below(4, rs) == 0
-          ? gen_instance(rs) : gen_meeting(~unknown, rs),
+    ~quick=3,
+    ~count=80,
+    "an inferred instance follows the written name in either order",
+    QCheck.make(gen_instance, ~print=m =>
+      m.bindings ++ String.concat(m.ways, ~sep=", ")
     ),
-    holds,
-  );
-
-/* [ty] without the parentheses it was written in: they are no part of what it
-   is called, and stay or go by where it was taken from. */
-let without_parens: Typ.t => Typ.t =
-  Typ.map_term(~f_typ=(continue, ty) =>
-    switch (ty.term) {
-    | Parens(ty) => continue(ty)
-    /* Only parentheses are dropped. */
-    | _ => continue(ty)
-    }
-  );
-
-let same_in_all_ways = meeting => {
-  let shown =
-    List.map(
-      meeting.ways,
+    m =>
+    List.for_all(
+      m.ways,
       ~f=way => {
-        let (ctx, ty) = last(source_of_way(meeting, way));
-        (way, (shown(ctx, without_parens(ty)), note(ctx, ty)));
+        let (ctx, ty) = last(m.bindings ++ "let it = " ++ way ++ " in it");
+        String.equal(shown(ctx, ty), "[Found]");
       },
-    );
-  let (first, (ty, said)) = List.hd_exn(shown);
-  List.for_all(shown, ~f=((way, (ty', said'))) =>
-    String.equal(ty, ty')
-    && String.equal(said, said')
-    || QCheck.Test.fail_reportf(
-         "%s\nis %s (%s)\n%s\nis %s (%s)",
-         first,
-         ty,
-         said,
-         way,
-         ty',
-         said',
-       )
+    )
   );
-};
-
-let meeting_laws =
-  meeting_law(
-    ~unknown=false,
-    "the order in which types come together does not decide the name",
-    same_in_all_ways,
-  )
-  @ meeting_law(
-      ~unknown=true,
-      "names that are shared change no type",
-      ({ bindings, elements, _ }) => {
-        let (ctx, ty) =
-          last(
-            sprintf(
-              "%slet it = (%s) in it",
-              bindings,
-              String.concat(~sep=", ", elements),
-            ),
-          );
-        switch (ty.term) {
-        | Prod([a, b, ..._]) =>
-          let (a, b) = TupleEntry.(value(a), value(b));
-          Typ.equal_up_to_aliases(ctx, Typ.called_as(ctx, a, b), a)
-          && Option.for_all(Typ.meet(ctx, a, b), ~f=met =>
-               Typ.equal_up_to_aliases(
-                 ctx,
-                 Typ.shared_names(ctx, ~met, a, b),
-                 met,
-               )
-             );
-        | _ => QCheck.Test.fail_report("not a tuple")
-        };
-      },
-    );
-
 let tests = (
   "Statics.Naming",
   kept_tests
   @ unseen_tests
   @ shown_tests
   @ result_tests
-  @ together_tests
   @ laws
-  @ meeting_laws
-  @ read_back,
+  @ read_back
+  @ instance_tests
+  @ instances,
 );

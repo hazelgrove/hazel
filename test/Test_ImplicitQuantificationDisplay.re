@@ -255,15 +255,17 @@ let tests = (
   "ImplicitQuantification.Display",
   [
     test_case(
-      "the inspector distinguishes a missing argument from inconsistent elements",
+      "the inspector distinguishes an inferred unknown from inconsistent elements",
       `Quick,
       () => {
         let src = {|let id : a -> a = fun x -> x in let xs : [?] = [id, fun (x : ?) -> x] in xs|};
         let id = find_exp_info(src, ~f=is_var("id"));
+        /* A type hole is drawn by the editor. It has no inner text. */
+        check(string, src, "? -> ?", Typ.pretty_print(id.syn_ty));
         check(
           string,
           src,
-          "Type argument a is not determined by this use ; apply it to type arguments, e.g. id@<Int>",
+          ": -> equals expected type",
           inspect_exp(~show_implicit_quantifiers=false, id) |> words,
         );
         /* For a genuine conflict show the implicit poly even when hidden. */
@@ -444,10 +446,7 @@ let tests = (
         List.iter(
           [
             ("Bad", ": err -> Res ( err , ok )"),
-            (
-              "Good(3)",
-              "Type argument err is not determined by this use ; apply it to type arguments, e.g. Good@<Int, Int>",
-            ),
+            ("Good(3)", ": Int -> Res ( , Int )"),
             (
               "(Bad : Int -> Res(Int, Bool))",
               ": Int -> Res ( Int , Bool ) equals expected type",
@@ -497,8 +496,8 @@ let tests = (
       "inspector says how to apply a polymorphic value to types",
       `Quick,
       () => {
-        let src = "let mk : a -> [b] = fun _ -> [] in mk(true)";
-        let expected = "Type argument b is not determined by this use ; apply it to type arguments, e.g. mk@<Bool, Int>";
+        let src = "let mk : (a, a) -> [a] = fun (x, y) -> [x,y] in mk(true, 1)";
+        let expected = "Type argument a would be both Bool and Int ; apply it to type arguments, e.g. mk@<Bool>";
         check(
           string,
           src,
@@ -1544,6 +1543,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
                 (),
               ),
             ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=
                 ExpToSegment.Settings.of_core(~inline=true, on_fn_settings),
               stepped,

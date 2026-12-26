@@ -134,6 +134,13 @@ let fold_patterns_with_modes:
     list(Info.pat),
     list(Pat.t),
   );
+/* Whether a module's members that the expected signature does not list are left
+   out ([ModuleHelpers.narrowed]). */
+type leaves_out =
+  | Nothing
+  | At_signature
+  | If_written_out({has_hole: bool});
+
 module type ExpressionStatics = {
   let uexp_to_info_map:
     (
@@ -166,7 +173,7 @@ module type ExpressionStatics = {
       ~mark_mismatch: bool=?,
       ~refined_by_ana: bool=?,
       ~written_size: int=?,
-      ~leaves_out: bool=?,
+      ~leaves_out: leaves_out=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);

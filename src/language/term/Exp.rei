@@ -87,7 +87,6 @@ let number_deferrals: list(TupleEntry.t(t)) => list(TupleEntry.t(t));
 let get_num_of_functions: t => option(int);
 let replace_all_ids: t => t;
 let replace_all_ids_typ: Typ.t => Typ.t;
-let unfix: (t, Pat.t) => Grammar.exp_t(IdTagged.IdTag.t);
 let value_path: t => list(t);
 let get_fn_name: t => option(Var.t);
 let map_fn_name: (option(Var.t) => option(Var.t), t) => t;

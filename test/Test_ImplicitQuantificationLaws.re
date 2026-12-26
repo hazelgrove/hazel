@@ -462,16 +462,54 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
             t,
             rs,
           );
+    /* A function given a variable whose type fits its parameter's but for a part,
+       which says all the same what the type argument is. */
+    let misfit = () => {
+      let (f, y) = (fresh(counter, "f"), fresh(counter, "y"));
+      let t' = print(t');
+      let (param, typ, value) =
+        Gen.oneof_list(
+          [
+            ("(a, Int)", "(" ++ t' ++ ", Bool)", "(" ++ x ++ ", true)"),
+            ("[(Int, a)]", "[(Bool, " ++ t' ++ ")]", "[(true, " ++ x ++ ")]"),
+            (
+              "(Int -> (Int, a))",
+              "(Int -> (Bool, " ++ t' ++ "))",
+              "fun _ -> (true, " ++ x ++ ")",
+            ),
+            (
+              "Option((a, Int))",
+              "Option((" ++ t' ++ ", Bool))",
+              "Some((" ++ x ++ ", true))",
+            ),
+          ],
+          rs,
+        );
+      cat([
+        same("(let " ++ f ++ " : "),
+        {
+          implicit: "",
+          explicit: poly_of(["a"]),
+        },
+        same(param ++ " -> Int = "),
+        typfun_of(["a"]),
+        same("fun _ -> 1 in let " ++ y ++ " : " ++ typ ++ " = " ++ value),
+        same(" in let _ = " ++ f ++ "@<" ++ t' ++ ">(" ++ y ++ ") in "),
+        e,
+        same(")"),
+      ]);
+    };
     /* A wrong use, in a definition of its own or in that around. */
     let wrong = [value, same(" ++ \"ill\"")];
-    switch (env.is_said ? Gen.int_bound(7, rs) : 7) {
+    switch (env.is_said ? Gen.int_bound(8, rs) : 8) {
     | 0 =>
       cat([same("(let _ = "), ...wrong] @ [same(" in "), e, same(")")])
     | 1 =>
       cat(
         [same("(case "), ...wrong] @ [same(" | _ => "), e, same(" end)")],
       )
-    /* 2 to 7 */
+    | 2 => misfit()
+    /* 3 to 8 */
     | _ => e
     };
   };
@@ -1465,7 +1503,7 @@ let definition_of = (f, params, t, e) =>
 let tuple_names = rs =>
   Gen.shuffle_list(["a", "b", "c", "d"], rs)
   |> List.take(_, 1 + Gen.int_bound(3, rs));
-let gen_tuple_list = (~ill, rs): src => {
+let gen_flat_tuples = (~ill, rs): src => {
   let names = tuple_names(rs);
   let tuple = entries =>
     cat([same("("), sep_by(", ", entries), same(")")]);
@@ -1609,10 +1647,6 @@ let gen_constructor_tuple = (~ill, rs) => {
   );
 };
 
-let gen_tuples = (~ill, rs) =>
-  Gen.int_bound(2, rs) == 0
-    ? gen_constructor_tuple(~ill, rs) : gen_tuple_list(~ill, rs);
-
 /* Values of one sum can determine different parameters. A nullary
    constructor can get all of them from its neighbors. */
 let gen_constructors = rs => {
@@ -1674,6 +1708,108 @@ let gen_constructors = rs => {
     );
   with_constructors(prefix, body);
 };
+/* One labeled product under zero or more lists and pairs. The two
+   inhabitants need not put their variables at the same depth. */
+type shape =
+  | Point
+  | Elements(shape)
+  | Beside(shape, bool);
+
+let gen_nested = rs => {
+  let names = Gen.shuffle_list(["a", "b", "c"], rs);
+  let x = List.nth_exn(names, 0);
+  let y = List.nth_exn(names, 1);
+  let point = "(" ++ x ++ "=Int," ++ y ++ "=Int)";
+  let named = "(" ++ x ++ "=1," ++ y ++ "=2)";
+  let n = () => Int.to_string(Gen.int_bound(9, rs));
+  let rec draw = depth =>
+    depth == 0
+      ? Point
+      : Gen.bool(rs)
+          ? Elements(draw(depth - 1))
+          : Beside(draw(depth - 1), Gen.bool(rs));
+  let shape = draw(Gen.int_bound(3, rs));
+  let beside = (left, a, b) =>
+    left ? "(" ++ a ++ "," ++ b ++ ")" : "(" ++ b ++ "," ++ a ++ ")";
+  let rec typ =
+    fun
+    | Point => point
+    | Elements(t) => "[" ++ typ(t) ++ "]"
+    | Beside(t, left) => beside(left, typ(t), "Int");
+  let list = e => "[" ++ e ++ "]";
+  let singleton = e =>
+    Gen.oneof_list(
+      [list(e), "(" ++ e ++ " :: [])", "(" ++ list(e) ++ " @ [])"],
+      rs,
+    );
+  let branch = (a, b) =>
+    Gen.bool(rs)
+      ? "(if true then " ++ a ++ " else " ++ b ++ ")"
+      : "(case false | true => " ++ a ++ " | false => " ++ b ++ " end)";
+  let rec inhabit = (t, typed) => {
+    let term =
+      switch (t) {
+      | Point =>
+        typed
+          ? "p"
+          : Gen.oneof_list(
+              [
+                "(" ++ n() ++ "," ++ n() ++ ")",
+                "(" ++ y ++ "=" ++ n() ++ "," ++ x ++ "=" ++ n() ++ ")",
+              ],
+              rs,
+            )
+      | Elements(t) => singleton(inhabit(t, typed))
+      | Beside(t, left) => beside(left, inhabit(t, typed), n())
+      };
+    let term = Gen.int_bound(6, rs) == 0 ? branch(term, term) : term;
+    typed && Gen.int_bound(3, rs) == 0
+      ? "(let v : " ++ typ(t) ++ " = " ++ term ++ " in v)" : term;
+  };
+  let ty = typ(shape);
+  let a = inhabit(shape, false);
+  let b = inhabit(shape, true);
+  let value = same("let p = " ++ named ++ " in ");
+  let identity = definition_of("same", "x", "x -> x", "fun x -> x");
+  let call = (ty, arg) =>
+    cat([identity, value, same("same@<" ++ ty ++ ">(" ++ arg ++ ")")]);
+  let together = (a, b) => "[" ++ a ++ "," ++ b ++ "]";
+  let other = Gen.oneof_list(["true", n()], rs);
+  switch (Gen.int_bound(9, rs)) {
+  | 0 => call(ty, "(type T = " ++ ty ++ " in (" ++ b ++ " : T))")
+  | 1 => call("[?]", together("p", other))
+  | 2 => call("[?]", together(named, other))
+  | 3 => call(list(ty), "(" ++ a ++ " :: " ++ list(b) ++ ")")
+  | 4 => call(list(ty), "(" ++ list(a) ++ " @ " ++ list(b) ++ ")")
+  | 5 => call(ty, branch(a, b))
+  | 6 =>
+    cat([
+      definition_of("pair", "x", "(x,x) -> [x]", "fun (x,y) -> [x,y]"),
+      value,
+      same("pair@<" ++ ty ++ ">" ++ beside(Gen.bool(rs), a, b)),
+    ])
+  | 7 =>
+    /* Supply the constructor argument type from outside the constructor. */
+    cat([
+      identity,
+      same(
+        "let o : Option("
+        ++ ty
+        ++ ") = same@<Option("
+        ++ ty
+        ++ ")>(Some("
+        ++ a
+        ++ ")) in o",
+      ),
+    ])
+  | _ => call(list(ty), together(a, b))
+  };
+};
+
+let gen_tuples = (~ill, rs) =>
+  Gen.int_bound(2, rs) == 0
+    ? gen_constructor_tuple(~ill, rs)
+    : Gen.bool(rs) ? gen_flat_tuples(~ill, rs) : gen_nested(rs);
 
 let gen_program = (~ill, ~is_said): Gen.t(src) =>
   rs => {
@@ -1713,12 +1849,63 @@ let gen_program = (~ill, ~is_said): Gen.t(src) =>
     ]);
   };
 
+/* Each callback binds a value or a function whose definition uses
+   its argument. Leaving out the applications opens all those inputs
+   at once. The written version gives the result type at every depth. */
+let gen_callbacks = rs => {
+  let (ty, value) = Gen.bool(rs) ? ("Int", "2") : ("(a=Int)", "(a=2)");
+  let rec nest = (depth, arg) =>
+    if (depth == 0) {
+      (ty, arg);
+    } else {
+      let x = "x" ++ Int.to_string(depth);
+      let (result, body) = nest(depth - 1, x);
+      let (bind, use) =
+        Gen.bool(rs) ? ("fun (_ : Int) -> ", "y(0)") : ("", "y");
+      (
+        "[" ++ result ++ "]",
+        Printf.sprintf(
+          "umap@<%s,%s>([%s], fun %s -> let y = %s%s in %s)",
+          ty,
+          result,
+          arg,
+          x,
+          bind,
+          body,
+          use,
+        ),
+      );
+    };
+  cat([
+    definition_of(
+      "umap",
+      "a,b",
+      "([a], a -> b) -> [b]",
+      "fun (xs,f) -> case xs | [] => [] | x :: _ => [f(x)] end",
+    ),
+    same(snd(nest(Gen.int_range(2, 4, rs), value))),
+  ]);
+};
+
+/* The result parameter has no evidence. The input can be known
+   or get its type from a hole. */
+let gen_open_result = rs => {
+  let (ty, input) =
+    Gen.oneof_list([("Int", "1"), ("Bool", "true"), ("?", "?")], rs);
+  cat([
+    definition_of("empty", "a,b", "a -> [b]", "fun _ -> []"),
+    same("empty@<" ++ ty ++ ",?>(" ++ input ++ ")"),
+  ]);
+};
+
 let programs = (~ill, ~is_said) =>
   QCheck.make(
     Gen.oneof_weighted([
       (8, gen_program(~ill, ~is_said)),
       (1, gen_tuples(~ill)),
       (2, gen_constructors),
+      (1, gen_callbacks),
+      (1, gen_open_result),
     ]),
     ~print=p =>
     "left out: " ++ p.implicit ++ "\nwritten:  " ++ p.explicit

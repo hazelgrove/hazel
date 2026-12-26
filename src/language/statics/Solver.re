@@ -8,7 +8,7 @@ type unknown = {
 /* The type of a tuple literal may still change when it is checked again.
    A list or a branch gives the meet of its parts, which may include one. */
 type source =
-  | Literal(Id.t)
+  | Literal
   | Together
   | Value;
 
@@ -27,7 +27,7 @@ type origin =
   | PartOfUnknown
   | Expected
   | Joined
-  | FromLiteral(Id.t);
+  | FromLiteral;
 
 type answer =
   | Found(Typ.t)
@@ -60,38 +60,52 @@ let opens = (ty: Typ.t): list((Id.t, list(Grammar.type_part))) =>
     [];
   } else {
     let found = ref([]);
-    let f_typ = (continue, ty: Typ.t) => {
+    let note = (ty: Typ.t) => {
       switch (ty.term) {
       | Unknown(Open(id, path)) => found := [(id, path), ...found^]
       /* Any other form has them in its parts. */
       | _ => ()
       };
-      continue(ty);
     };
-    ignore(Typ.map_term(~f_typ, ty): Typ.t);
+    TypWalk.each(note, ty);
     List.rev(found^);
   };
 
 /* [ty] with [f] of the unknowns in it, where that is some type, also in the
    arguments of the names that its parts are called by. */
 let replace_opens =
-    (f: (Id.t, list(Grammar.type_part)) => option(Typ.t), ty: Typ.t): Typ.t => {
-  let rec go = (ty: Typ.t): Typ.t =>
-    !Typ.is_open(ty)
-      ? ty
-      : Typ.map_term(
-          ~f_typ=
-            (continue, ty: Typ.t) =>
-              switch (ty.term) {
-              | Unknown(Open(id, path)) =>
-                Option.value(f(id, path), ~default=ty)
-              /* Any other form has them in its parts. */
-              | _ => continue(Typ.map_names(~f=go, ty))
-              },
-          ty,
-        );
-  go(ty);
-};
+    (f: (Id.t, list(Grammar.type_part)) => option(Typ.t), ty: Typ.t): Typ.t =>
+  if (!Typ.is_open(ty)) {
+    ty;
+  } else {
+    /* Share this table between names and bodies. An argument often
+       occurs in both, including at every level of a nested type. */
+    let visits = TypWalk.visits_keeping(~after=0);
+    let rec go = (ty: Typ.t): Typ.t =>
+      !Typ.is_open(ty)
+        ? ty
+        : TypWalk.visit(visits, ty, () =>
+            switch (ty.term) {
+            | Unknown(Open(id, path)) =>
+              Option.value(f(id, path), ~default=ty)
+            /* An entry of a tuple that is a `?` stands in parentheses, which say
+               that it has no label (TupleEntry.close_type_if). What is found
+               for it needs none. */
+            | Parens({ term: Unknown(Open(id, path)), _ }) =>
+              switch (f(id, path)) {
+              | Some(found) when !Typ.is_unknown(found) => found
+              | Some(found) => {
+                  ...ty,
+                  term: Parens(found),
+                }
+              | None => ty
+              }
+            /* Any other form has them in its parts. */
+            | _ => TypWalk.map_parts(go, Typ.map_names(~f=go, ty))
+            }
+          );
+    go(ty);
+  };
 
 /* The part of [ty] that a rule takes when it comes to it, or None if that depends
    on more than [ty], as with the labels that a tuple is written with. */
@@ -141,9 +155,17 @@ let taken_out = (~inner: Ctx.t, ~outer: Ctx.t, ty: Typ.t): option(Typ.t) => {
     List.filter(Typ.free_vars(ty), ~f=x => !is_bound(outer, x));
   switch (left(ty)) {
   | [] => Some(ty)
-  | xs =>
-    List.exists(xs, ~f=x => Ctx.is_abstract(inner, x) || !is_bound(inner, x))
-      ? None : Some(Typ.leave_scope(~inner, ~outer, ty))
+  | _ =>
+    /* Like a module exporting a type, but with no siblings to refer to.
+       An abstract variable, even one exposed by expansion, cannot leave. */
+    let ty =
+      ModuleHelpers.exported_type(
+        ~inner,
+        ~outer,
+        ~siblings=Ctx.TyVarMap.empty,
+        ty,
+      );
+    List.is_empty(left(ty)) ? Some(ty) : None;
   };
 };
 
@@ -195,13 +217,18 @@ let solve =
       }
     );
   /* What is known of an unknown, or of a part of it. A rule that takes one apart
-     has only the part, and what that is should not wait for another walk. */
-  let known = (id: Id.t, path): option(Typ.t) =>
+     has only the part, and what that is should not wait for another walk. It is
+     read where [outer] is in scope, which a module that it names may not be; what
+     cannot be said there is left as it is, for [met] to say so. */
+  let known = (~outer: Ctx.t, id: Id.t, path): option(Typ.t) =>
     switch (find(id)) {
     | Some((_, { is: Bound(ty), ctx, _ })) =>
       List.fold(path, ~init=Some(ty), ~f=(ty, part) =>
         Option.bind(ty, ~f=part_of(ctx, _, part))
       )
+      |> Option.map(~f=ty =>
+           Option.value(taken_out(~inner=ctx, ~outer, ty), ~default=ty)
+         )
     | Some((_, { is: Free | Failed(_) | SameAs(_), _ }))
     | None => None
     };
@@ -254,8 +281,7 @@ let solve =
   let is_unsought = (ty: Typ.t) => Typ.is_unknown(ty) && !Typ.is_open(ty);
   let parts = (ctx, ty1, ty2) =>
     Typ.is_open(ty1) || Typ.is_open(ty2)
-      ? Option.value_map(Typ.meet_parts(ctx, ty1, ty2), ~default=[], ~f=snd)
-      : [];
+      ? Typ.unknown_parts(ctx, ty1, ty2) : [];
   /* The two passes below ask for the same parts. Compare the types
      once, preserving the order of facts for both passes. */
   let facts =
@@ -278,12 +304,13 @@ let solve =
         when
           !Typ.is_open(expected)
           && LabeledTupleStaticsHelpers.asks_for_labels(ctx, expected) => [
-        (id, (Expected, (ctx, expected))),
+        (id, ([], (Expected, (ctx, expected)))),
       ]
+    /* Only an open argument can receive labels. */
     | _ => []
     };
-  /* Keep each literal's own type until all the facts are in. Its
-     labels cannot settle another literal. */
+  /* Keep the path where each expression was checked. In particular the
+     type of a tuple entry may be given by a different argument. */
   let given_to =
     List.concat_map(
       facts,
@@ -298,49 +325,29 @@ let solve =
             List.concat_map(
               compared,
               ~f=((ctx, expected: Typ.t, given: Typ.t)) => {
-                let offer = (id, origin, ty) => (id, (origin, (ctx, ty)));
+                let offer = (id, path, origin, ty) => (
+                  id,
+                  (path, (origin, (ctx, ty))),
+                );
                 switch (expected.term) {
-                /* The tuple's entries have their own facts. Counting them
-                   again here would lose which ones were literals. */
-                | Unknown(Open(id, [])) =>
-                  switch (source) {
-                  | Literal(_) when !direct => []
-                  | Literal(site) => [offer(id, FromLiteral(site), given)]
-                  | Together => [offer(id, Joined, given)]
-                  | Value => [offer(id, direct ? Supplied : InType, given)]
-                  }
-                /* A type among the elements can say more than the meet of the
-                   elements as written. Only a list has just that one part. */
-                | Unknown(Open(id, [Element, ..._] as path))
-                    when
-                      Poly.equal(source, Value)
-                      && List.for_all(path, ~f=p =>
-                           Poly.equal(p, Grammar.Element)
-                         )
-                      && (
-                        Typ.is_unknown(given)
-                        && Typ.is_open(given)
-                        || Option.is_some(
-                             LabeledTupleStaticsHelpers.labels_of_ana(
-                               ctx,
-                               given,
-                             ),
-                           )
-                      ) =>
-                  let list =
-                    List.fold(path, ~init=given, ~f=(ty, _) =>
-                      Typ.temp(List(ty))
-                    );
-                  [offer(id, Supplied, list)];
+                | Unknown(Open(id, path)) =>
+                  let origin =
+                    switch (source) {
+                    | Literal => FromLiteral
+                    | Together => Joined
+                    | Value => direct ? Supplied : InType
+                    };
+                  [offer(id, path, origin, given)];
+                /* Only an open expected type takes evidence directly. */
                 | _ =>
                   switch (labels(ctx, expected, given), given.term) {
                   | ([_, ..._] as offers, _) => offers
-                  /* A type that has it is expected of an expression of unknown type. */
                   | ([], Unknown(_)) =>
                     List.filter_map(opens(expected), ~f=((id, path)) =>
                       List.is_empty(path)
-                        ? Some(offer(id, PartOfUnknown, given)) : None
+                        ? Some(offer(id, path, PartOfUnknown, given)) : None
                     )
+                  /* Neither side here is an unknown. */
                   | _ => []
                   }
                 };
@@ -350,49 +357,143 @@ let solve =
     )
     |> Id.Map.of_alist_multi;
   let preferred = givens => {
-    let of_kind = f => List.filter(givens, ~f=((origin, _)) => f(origin));
+    let of_kind = (xs, kind) =>
+      List.filter(xs, ~f=((origin, _)) => Poly.equal(origin, kind));
+    let joined = of_kind(givens, Joined);
+    let tuple =
+      !List.is_empty(joined)
+      && List.exists(givens, ~f=((_, (ctx, ty))) =>
+           LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty)
+         );
     let types =
-      of_kind(
-        fun
-        | Supplied
+      List.filter(givens, ~f=((origin, _)) =>
+        switch (origin) {
         | InType
-        | PartOfUnknown => true
-        | _ => false,
+        | Supplied => true
+        | Joined => !tuple
+        /* A part of an unknown has no type yet to outrank a literal. */
+        | PartOfUnknown
+        | Expected
+        | FromLiteral => false
+        }
       );
-    let joined = of_kind(Poly.equal(Joined));
-    let expected = of_kind(Poly.equal(Expected));
-    let singleton = ((_, (ctx, ty))) =>
+    let single = ((_, (ctx, ty))) =>
       Option.is_some(LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty));
-    let in_type = of_kind(Poly.equal(InType));
-    /* Where a field is expected, even a variable may be its value.
-       The next walk will say whether it is lifted. */
-    if (List.exists(in_type, ~f=singleton)) {
-      in_type;
-    } else if (List.is_empty(in_type) && List.exists(expected, ~f=singleton)) {
-      expected;
-    } else if (!List.is_empty(types)) {
-      let single = List.filter(types, ~f=singleton);
-      if (List.is_empty(in_type) && !List.is_empty(single)) {
-        single;
-      } else if (!List.is_empty(joined)
-                 && !
-                      List.exists(givens, ~f=((_, (ctx, ty))) =>
-                        LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty)
-                      )) {
-        /* No tuple to read again. Keep ordinary conflicts between
-           arguments, as in pair([1], booleans), at the use. */
-        givens;
-      } else {
-        types;
+    let parameters = of_kind(types, InType);
+
+    /* A parameter can ask for a field around even a variable. A failed
+       meet already has a mark on the list or branches. */
+    List.find(
+      [
+        List.exists(parameters, ~f=single) ? parameters : [],
+        List.is_empty(parameters) ? List.filter(types, ~f=single) : [],
+        List.is_empty(parameters)
+          ? List.filter(of_kind(givens, Expected), ~f=single) : [],
+        types,
+        of_kind(givens, Expected),
+        List.exists(joined, ~f=((_, (_, ty))) => Typ.is_unknown(ty))
+          ? joined : [],
+        givens,
+      ],
+      ~f=xs =>
+      !List.is_empty(xs)
+    )
+    |> Option.value(~default=[]);
+  };
+  /* Start with what statics found for the literal. At each part use what
+     the expressions checked there say together, if they agree. If they
+     don't, the list or branch keeps its original meet (possibly ?). */
+  let rec at_path = (resolve, ctx, offers) => {
+    let (here, below) =
+      List.partition_map(
+        offers,
+        ~f=
+          fun
+          | ([], given) => First(given)
+          | ([part, ...rest], given) => Second((part, (rest, given))),
+      );
+    /* Meet a part once, in the scope of the use. On disagreement
+       (e.g. [p,true]) leave the enclosing meet as statics found it. */
+    let children =
+      Map.Poly.of_alist_multi(below)
+      |> Map.filter_map(~f=offers => {
+           let types =
+             List.map(at_path(resolve, ctx, offers), ~f=((_, (inner, ty))) =>
+               taken_out(~inner, ~outer=ctx, resolve(inner, ty))
+             );
+           Option.all(types)
+           |> Option.bind(~f=Typ.meet_all(~empty=unknown_type, ctx))
+           |> Option.filter(
+                ~f=LabeledTupleStaticsHelpers.asks_for_labels(ctx),
+              );
+         });
+    let child = (part, original) =>
+      Map.find(children, part) |> Option.value(~default=original);
+    let refine = ((origin, (ctx, ty: Typ.t)) as given) =>
+      switch (origin) {
+      | InType
+      | Supplied
+      | PartOfUnknown
+      | Expected => given
+      | FromLiteral
+      | Joined =>
+        let ty =
+          switch (Typ.strip_wrappers(ty).term) {
+          | List(elem) => Typ.temp(List(child(Grammar.Element, elem)))
+          | Prod(fields) =>
+            let n = List.length(fields);
+            Typ.temp(
+              Prod(
+                List.mapi(
+                  fields,
+                  ~f=(i, field) => {
+                    let part: Grammar.type_part =
+                      switch (TupleEntry.known_label_name(field)) {
+                      | Some(name) => Field(name)
+                      | None => Entry(i, n)
+                      };
+                    Typ.map_entry(child(part), field);
+                  },
+                ),
+              ),
+            );
+          /* Only list and tuple literals take their types from parts. */
+          | _ => ty
+          };
+        (origin, (ctx, ty));
       };
-    } else if (!List.is_empty(expected)) {
-      expected;
-    } else if (List.exists(joined, ~f=((_, (_, ty))) => Typ.is_unknown(ty))) {
-      /* An unsuccessful meet has its own mark on the list or branches. */
-      joined;
+    if (Map.is_empty(children)) {
+      preferred(here);
     } else {
-      /* A successful meet of literals is still from literals. */
-      givens;
+      let refined = List.map(here, ~f=refine);
+      /* A failed branch meet has no shape to refine. Its alternatives
+         at this same path can now agree, e.g. ((1,2),3) and (p,4). */
+      let alternatives =
+        List.filter_map(
+          refined,
+          ~f=
+            fun
+            | (FromLiteral, (_, ty)) => Some(ty)
+            | (Joined | InType | Supplied | Expected | PartOfUnknown, _) =>
+              None,
+        );
+      preferred(
+        List.map(
+          refined,
+          ~f=
+            fun
+            | (Joined, (ctx, ty)) when Typ.is_unknown(ty) => (
+                Joined,
+                (
+                  ctx,
+                  Typ.meet_all(~empty=ty, ctx, alternatives)
+                  |> Option.value(~default=ty),
+                ),
+              )
+            /* Only a failed meet needs the types of the other alternatives. */
+            | given => given,
+        ),
+      );
     };
   };
   /* A use may be given what another one makes, `pair(id(1), true)`. That one is
@@ -402,18 +503,22 @@ let solve =
   let rec give = (id: Id.t): unit =>
     if (Id.Map.mem(cells^, id) && !Id.Map.mem(visited^, id)) {
       visited := Id.Map.set(visited^, ~key=id, ~data=());
+      let resolve = (outer, given) => {
+        List.iter(opens(given), ~f=((other, _)) => give(other));
+        replace_opens(known(~outer), given);
+      };
+      let ctx = Id.Map.find_exn(cells^, id).ctx;
       List.iter(
-        preferred(Id.Map.find_multi(given_to, id)),
+        at_path(resolve, ctx, Id.Map.find_multi(given_to, id)),
         ~f=((origin, (ctx, given))) => {
-          List.iter(opens(given), ~f=((other, _)) => give(other));
-          let given = replace_opens(known, given);
+          let given = resolve(ctx, given);
           switch (find(id), given.term) {
-          /* The parts of a `?` are `?`. What else is found to be given says what
-             its parts are in the next walk. */
-          | _
+          /* The parts of a `?` are `?`. If the whole has just become
+             known, wait for its parts before committing to a literal. */
+          | (Some((id, cell)), _)
               when
                 Poly.equal(origin, PartOfUnknown) && !Typ.is_unknown(given) =>
-            ()
+            set_waits(id, cell)
           | (Some((id, cell)), Unknown(Open(other, path)))
               when Option.is_some(find(other)) =>
             /* One that is not given anything is told below. */
@@ -446,7 +551,7 @@ let solve =
     let ty =
       switch (ty.term) {
       | Unknown(Open(other, [_, ..._] as path)) =>
-        Option.value(known(other, path), ~default=ty)
+        Option.value(known(~outer=ctx, other, path), ~default=ty)
       /* Any other type is what it says. */
       | _ => ty
       };
@@ -521,10 +626,7 @@ let solve =
     List.iter(compared, ~f=((ctx, part1, part2)) =>
       if (!is_unsought(part1) && !is_unsought(part2)) {
         switch (fact, part1.term) {
-        | (
-            Fits({ source: Literal(_) | Together, _ }),
-            Unknown(Open(_, [])),
-          ) =>
+        | (Fits({ source: Literal | Together, _ }), Unknown(Open(_, []))) =>
           ()
         | _ => agree(ctx, part1, part2)
         };
@@ -569,8 +671,8 @@ let solve =
         }
       | _ => (),
   );
-  /* What [ty] is with the unknowns that are found in it. */
-  let rec filled = (~within=[], ty: Typ.t): Typ.t =>
+  /* What [ty], of [ctx], is with the unknowns that are found in it. */
+  let rec filled = (~within=[], ctx: Ctx.t, ty: Typ.t): Typ.t =>
     replace_opens(
       (id, path) =>
         switch (find(id)) {
@@ -578,12 +680,20 @@ let solve =
         | Some((id, _)) =>
           /* What it is of itself is said nowhere else. */
           switch (
-            List.mem(within, id, ~equal=Id.equal) ? None : known(id, path)
+            List.mem(within, id, ~equal=Id.equal)
+              ? None : known(~outer=ctx, id, path)
           ) {
-          | Some(ty) => Some(filled(~within=[id, ...within], ty))
+          | Some(ty) => Some(filled(~within=[id, ...within], ctx, ty))
           | None => settle ? Some(unknown_type) : None
           }
         },
+      ty,
+    );
+  /* [ty] with nothing in it that is looked for here. A name can have an argument
+     that is in no part of the type. */
+  let closed = (ty: Typ.t): Typ.t =>
+    replace_opens(
+      (id, _) => Option.map(find(id), ~f=_ => unknown_type),
       ty,
     );
   let is_waiting = ty =>
@@ -592,26 +702,29 @@ let solve =
     switch (find(id)) {
     | None
     | Some((_, { is: SameAs(_), _ })) => Nothing
-    | Some((_, { is: Failed(answer), _ })) => answer
+    /* An error shows its types. */
+    | Some((_, { is: Failed(answer), ctx, _ })) =>
+      switch (answer) {
+      | Clash(ty1, ty2) =>
+        Clash(closed(filled(ctx, ty1)), closed(filled(ctx, ty2)))
+      | OutOfScope(ty) => OutOfScope(closed(filled(ctx, ty)))
+      | Found(_)
+      | Waits
+      | Nothing
+      | Endless => answer
+      }
     | Some((_, { is: Free, waits, is_told_later, _ })) =>
       (waits || is_told_later) && !settle ? Waits : Nothing
     | Some((id, { is: Bound(ty), ctx: outer, waits, is_told_later })) =>
-      let ty = filled(~within=[id], ty);
+      let ty = filled(~within=[id], outer, ty);
       if (is_waiting(ty)
           || !settle
           && (waits || is_told_later && Typ.has_unknown(ty))) {
         Waits;
       } else {
         switch (taken_out(~inner=outer, ~outer=ctx, ty)) {
-        | Some(ty) =>
-          /* A name can have an argument that is in no part of the type. */
-          Found(
-            replace_opens(
-              (id, _) => Option.map(find(id), ~f=_ => unknown_type),
-              ty,
-            ),
-          )
-        | None => OutOfScope(ty)
+        | Some(ty) => Found(closed(ty))
+        | None => OutOfScope(closed(ty))
         };
       };
     }

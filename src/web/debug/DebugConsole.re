@@ -58,6 +58,7 @@ let print =
       |> List.map(~f=sample =>
            sample.Language.Sample.value
            |> ExpToSegment.exp_to_segment(
+                ~ctx=ExpToSegment.in_scope_everywhere,
                 ~settings=
                   ExpToSegment.Settings.of_core(
                     ~inline=true,

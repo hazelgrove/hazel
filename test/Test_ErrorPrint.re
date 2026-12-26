@@ -349,6 +349,21 @@ let tests = [
   (
     "ErrorPrint.TypeNames",
     [
+      test_case(
+        "the reported term keeps its type annotation",
+        `Quick,
+        () => {
+          module Fresh = IdTagged.FreshGrammar;
+          check(
+            string,
+            "expression",
+            "1:Bool",
+            ErrorPrint.Print.term(
+              Exp(Fresh.Exp.asc(Fresh.Exp.int(1), Fresh.Typ.bool())),
+            ),
+          );
+        },
+      ),
       test_case("a renamed binder's own info shows it as written", `Quick, () =>
         List.iter(shadowing, ~f=code =>
           check(
@@ -581,12 +596,13 @@ let tests = [
         `Quick,
         () => {
           let tree = "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in ";
-          /* Shadowed where the payload is used: written out, as any such
-             type. */
+          /* Shadowed where the payload is used: tagged, as any such type. */
           reports(
             tree
             ++ "fun (t : Tree(Int)) -> type Tree(a) = + Bud(a) in case t | Node(l, _, _) => (l : Bool) | _ => true end",
-            "Expecting type Bool but got inconsistent type (rec Tree -> .*)(Int)$",
+            "Expecting type Bool but got inconsistent type Tree"
+            ++ tag
+            ++ "(Int)$",
           );
           /* Out of its scope: the type itself. */
           reports(
@@ -604,7 +620,9 @@ let tests = [
           reports(
             tree
             ++ "let t : M.Tree(Int) = Leaf in module M = { type Tree(a) = Int } in (t : Bool)",
-            "Expecting type Bool but got inconsistent type (rec Tree -> .*)(Int)$",
+            "Expecting type Bool but got inconsistent type M"
+            ++ tag
+            ++ ".Tree(Int)$",
           );
         },
       ),
@@ -680,10 +698,8 @@ let tests = [
             "let n : Int = None in n",
             "Expecting type Int but got inconsistent type poly a -> Option(a)",
           );
-          check_has(
-            "let f : a -> a = fun x -> x in [f, fun (x : ?) -> x]",
-            "Type argument a is not determined by this use; apply it to type arguments, e.g. f@<Int>",
-          );
+          let src = "let f : a -> a = fun x -> x in [f, fun (x : ?) -> x]";
+          check(list(string), src, [], errors_of(src));
         },
       ),
     ],
@@ -773,7 +789,7 @@ let tests = [
              scope, and the other is written out. */
           check_has(
             "type n = Int in let p : proof_of (fun (z : n) -> true)(?) end = ? in type n = Bool in (p : proof_of (fun (z : n) -> true)(?) end)",
-            "z:(Int)",
+            "z:Int",
           );
           /* A module's name is not the type that has the same name. */
           check_has(
@@ -877,13 +893,13 @@ let tests = [
         () => {
           let help = "; to leave out its other members, write the signature at the module, e\\.g\\. (m : S)";
           reports(
-            "type S = { let x : Int } in let w = { let h = 1; let x = 2 } in let f = fun (m : S) -> m.x in f(w)",
+            "type S = { let x : Int } in let w = { let h = 1; let x = 2 } in (fun (m : S) -> 0)(w)",
             "Expecting type S but got inconsistent type { let h:Int; let x:Int }"
             ++ help,
           );
           /* It would lack a member all the same. */
           reports(
-            "type S = { let x : Int } in let w = { let h = 1 } in let f = fun (m : S) -> m.x in f(w)",
+            "type S = { let x : Int } in let w = { let h = 1 } in (fun (m : S) -> 0)(w)",
             "Expecting type S but got inconsistent type { let h:Int }$",
           );
         },

@@ -26,6 +26,7 @@ type unboxed_tfun =
 
 [@deriving show({ with_path: false })]
 type unboxed_fun =
+  | NeedsTypes(TPat.t)
   | Constructor(string)
   | FunEnv(Pat.t, Exp.t, [@show.opaque] Environment.t(Exp.t))
   | FunNoEnv(Pat.t, Exp.t)
@@ -170,12 +171,22 @@ let rec unbox: type a. (unbox_request(a), DHExp.t) => unboxed(a) =
       when !Ascriptions.is_nullary(d) =>
     DoesNotMatch
   /* Function-like things can look like the following when values */
-  | (Fun, Constructor(name, _)) => Matches(Constructor(name)) // Perhaps we should check if the constructor actually is a function?
+  | (Fun, Constructor(_, Some(Some({ term: Poly(tp, _), _ })))) =>
+    Matches(NeedsTypes(tp))
+  | (Fun, Asc(_)) =>
+    switch (Ascriptions.cast_constructor(expr)) {
+    | Some((_, tp, _)) => Matches(NeedsTypes(tp))
+    | None => IndetMatch
+    }
+  | (Fun, Constructor(name, _)) => Matches(Constructor(name))
   | (Fun, Closure(env', { term: Fun(dp, d3, _, _), _ })) =>
     Matches(FunEnv(dp, d3, env'))
   | (Fun, Fun(dp, d3, _, _)) => Matches(FunNoEnv(dp, d3))
   | (Fun, BuiltinFun(name)) => Matches(BuiltinFun(name))
   | (Fun, DeferredAp(d1, ds)) => Matches(DeferredAp(d1, ds))
+
+  | (Fun, Closure(_, { term: TypFun(tp, _, _), _ }) | TypFun(tp, _, _)) =>
+    Matches(NeedsTypes(tp))
 
   /* TypFun-like things can look like the following when values */
   | (TypFun, Closure(env', { term: TypFun(utpat, tfbody, name), _ })) =>

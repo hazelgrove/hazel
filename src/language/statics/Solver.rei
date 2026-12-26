@@ -18,7 +18,7 @@ type unknown = {
 /* The type of a tuple literal may still change when it is checked again.
    A list or a branch gives the meet of its parts, which may include one. */
 type source =
-  | Literal(Id.t)
+  | Literal
   | Together
   | Value;
 
@@ -37,6 +37,7 @@ type answer =
   | Found(Typ.t)
   /* It depends on what is not known yet. */
   | Waits
+  /* No evidence. A supplied ? is Found(?), even at settlement. */
   | Nothing
   /* Two arguments say otherwise. */
   | Clash(Typ.t, Typ.t)

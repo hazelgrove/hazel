@@ -31,14 +31,22 @@ module Print = {
     show_implicit_quantifiers: true,
   };
 
-  /* User-written terms: an empty hole is shown as nothing. */
-  let term = (term: Any.t): string =>
+  /* A diagnostic quotes the user's term: with its annotations, even when
+     evaluation hides them, and with no parentheses but the user's. Empty
+     holes are shown as nothing. */
+  let term = (term: Any.t): string => {
+    let settings = {
+      ...settings,
+      show_ascriptions: true,
+      parenthesization: Structural,
+    };
     term
-    |> ImplicitQuantification.strip_any
-    |> Any.with_types_cut
-    |> Any.written_apart
-    |> ExpToSegment.any_to_pretty(~settings)
+    |> ExpToSegment.any_to_segment(
+         ~ctx=ExpToSegment.in_scope_everywhere,
+         ~settings,
+       )
     |> seg(~holes="");
+  };
 
   /* [ty], shown among other types as [show] says (see Naming.show): a
      type variable's tag follows its name, as `T~3f2` or `T'`. Types in
@@ -195,7 +203,6 @@ let type_arguments_not_found_parts =
       [Text("Type argument "), Code(name)]
       @ (
         switch (missing) {
-        | Unsaid => [Text(" is not determined by this use")]
         | SaidTwice(ty1, ty2) => [
             Text(" would be both "),
             Type(ty1),

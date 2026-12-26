@@ -110,6 +110,41 @@ let tests = (
     )
   )
   @ [
+    /* At ? the base checker already specializes a literal. Binding it at
+       its schema first sends the still-polymorphic value down the same path. */
+    test_case(
+      "constructors at their schema through ?",
+      `Quick,
+      () => {
+        let none = "let n : poly a -> Option(a) = None in let x : ? = n in ";
+        let some = "let s : poly a -> a -> Option(a) = Some in let x : ? = s in ";
+        let match_ = "case x | None => 0 | Some(y) => y end";
+        List.iter(
+          [
+            ("let x : ? = None in " ++ match_, "0"),
+            (none ++ "case x | None => true | _ => false end", "true"),
+            (none ++ match_, "0"),
+            (
+              none
+              ++ "let v : Option(Int) = x in case v | None => 0 | Some(y) => y end",
+              "0",
+            ),
+            (none ++ "x == x", "true"),
+            (none ++ "x == None@<Int>", "true"),
+            (none ++ "x@<Int> == None@<Int>", "true"),
+            (some ++ "x(3) == Some@<Int>(3)", "true"),
+            (some ++ "x@<Int>(3) == Some@<Int>(3)", "true"),
+          ],
+          ~f=((src, expected)) =>
+          check(
+            string,
+            src,
+            expected,
+            printed_with_ascriptions(parse_and_evaluate(src)),
+          )
+        );
+      },
+    ),
     /* A deferred type argument, `Result(String, _)`: the constructors
        instantiate at the arguments supplied later, and evaluation sees
        the same type as the full application. */
@@ -606,6 +641,7 @@ f@<Bool>(3)|},
         let print = exp =>
           Haz3lcore.ExpToSegment.(
             exp_to_segment(
+              ~ctx=in_scope_everywhere,
               ~settings=
                 Settings.of_core(~inline=true, Language.CoreSettings.off),
               exp,
@@ -658,7 +694,10 @@ f@<Bool>(3)|},
             ]),
             None,
           )
-          |> Haz3lcore.ExpToSegment.exp_to_segment(~settings)
+          |> Haz3lcore.ExpToSegment.exp_to_segment(
+               ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+               ~settings,
+             )
           |> EditingPrelude.print_seg,
         );
       },
@@ -674,7 +713,7 @@ f@<Bool>(3)|},
       check(
         string,
         "printed",
-        "(fun (x:((Int))):(Int) -> x, fun (y:((Bool))):(Bool) -> y)",
+        "(fun (x:Int):Int -> x, fun (y:Bool):Bool -> y)",
         printed_with_ascriptions(
           parse_and_evaluate(
             {|type T1 = String in
@@ -913,7 +952,7 @@ let g = fun (y : T) -> y in
           /* A function that is written is no constructor. */
           (
             "module M = { module C = fun (x : Int) -> (type T = + C(Int) in C(x)) } in M.C",
-            "fun (x:((Int))):(Int) -> (C(x))",
+            "fun (x:Int):Int -> (C(x))",
           ),
           /* Not applied, it is shown as it is written. */
           ("type T = + C(Int) + N in let f = C in [f, C]", "[C, C]"),

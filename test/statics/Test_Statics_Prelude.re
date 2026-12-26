@@ -62,14 +62,12 @@ let equal_type_argument = (a: Mark.type_argument, b: Mark.type_argument) =>
   && Option.equal(
        (a: Mark.missing, b: Mark.missing) =>
          switch (a, b) {
-         | (Unsaid, Unsaid)
          | (InItself, InItself)
          | (NotReached, NotReached) => true
          | (SaidTwice(a1, a2), SaidTwice(b1, b2)) =>
            typ_equal(a1, b1) && typ_equal(a2, b2)
          | (OutOfScope(a), OutOfScope(b)) => typ_equal(a, b)
-         | (Unsaid | InItself | SaidTwice(_) | OutOfScope(_) | NotReached, _) =>
-           false
+         | (InItself | SaidTwice(_) | OutOfScope(_) | NotReached, _) => false
          },
        a.missing,
        b.missing,
@@ -449,43 +447,6 @@ let errors = (map: Statics.Map.t): list((Id.t, list(Mark.t))) =>
     | ms => [(id, ms), ...acc]
     }
   );
-
-/* When a kind error erases an annotation, a use can also lack a
-   type argument. Check that diagnostic independently of mark order,
-   then leave all other marks for the usual comparison. */
-let check_arguments = (~arguments=?, name, marks: list(Mark.t)) =>
-  switch (arguments) {
-  | None => marks
-  | Some(args) =>
-    let expected =
-      List.map(args, ~f=((name, found)): Mark.type_argument =>
-        {
-          name,
-          found,
-          missing: Option.is_none(found) ? Some(Unsaid) : None,
-        }
-      );
-    let (uses, rest) =
-      List.partition_map(
-        marks,
-        ~f=
-          fun
-          | Mark.TypeArgumentsNotFound({ arguments, _ }) => First(arguments)
-          | mark => Second(mark),
-      );
-    let argument =
-      testable(
-        Fmt.using(Mark.show_type_argument, Fmt.string),
-        equal_type_argument,
-      );
-    check(
-      list(list(list(argument))),
-      name ++ " inferred arguments",
-      [[expected]],
-      uses,
-    );
-    rest;
-  };
 
 let collect_errors = (map: Statics.Map.t): errors_map =>
   Id.Map.filter_map(map, ~f=(info: Info.t) =>

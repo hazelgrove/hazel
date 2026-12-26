@@ -683,6 +683,7 @@ let print_drv = (d: Drv.Exp.t): string =>
   Grammar.DrvQuote(Exp(d), Jdmt)
   |> IdTagged.fresh
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
      )
   |> Printer.of_segment;

@@ -106,15 +106,6 @@ let sum_type_values = (n: int): string =>
   ++ "] in\nxs";
 
 /* ((0 + 1000) + 1001) ... */
-/* Values of two names for one type, in turn, put together two at a time. */
-let names_that_meet = (n: int): string =>
-  "type A = (Int, Int) in type B = (Int, Int) in "
-  ++ "let a : A = (1, 2) in let b : B = (3, 4) in "
-  ++ repeat(n, i =>
-       Printf.sprintf("%s :: (%s, 1) :: ", i mod 2 == 0 ? "a" : "b", lit(i))
-     )
-  ++ "[]";
-
 let nested_parens = (n: int): string =>
   repeat(n, _ => "(")
   ++ "0"
@@ -153,6 +144,31 @@ let module_members = (n: int): string => {
     each("; ", Printf.sprintf("let x%d : T")),
     each("; ", i => Printf.sprintf("let x%d = %s", i, lit(i))),
     each(", ", Printf.sprintf("M.x%d")),
+  );
+};
+
+/* module M = {
+     type T0 = Int; ... type T7 = Int;
+     let x0 : (T0, ..., T7) = 1000; let x1 : (T0, ..., T7) = 1001; ... } in 0
+   A module of 8 types and n values that each mention all of the types. What an
+   item exports is said by the names of the members before it, and these are not
+   to be gone through for each: work would grow as n^2. */
+let module_exports = (n: int): string => {
+  let types = List.init(8, Printf.sprintf("T%d"));
+  let values =
+    List.init(
+      n,
+      i => {
+        let ty = String.concat(", ", types);
+        Printf.sprintf("let x%d : (%s) = %s", i, ty, lit(i));
+      },
+    );
+  Printf.sprintf(
+    "module M = { %s } in 0",
+    String.concat(
+      "; ",
+      List.map(Printf.sprintf("type %s = Int"), types) @ values,
+    ),
   );
 };
 
@@ -205,6 +221,69 @@ let nested_called =
 /* test 1000 > 0 end; test 1001 > 0 end; ... 7 */
 let test_chain = (n: int): string =>
   repeat(n, i => Printf.sprintf("test %s > 0 end;\n", lit(i))) ++ "7";
+
+/* A definition that leaves out a type argument is walked by statics once more, and
+   with it all that is in it (docs/type-inference.md). In the next two, what is
+   inside, or after, is not to be gone through again: work would double with each
+   i. */
+let with_id = (text: string): string =>
+  "let id : a -> a = fun x -> x in\n" ++ text;
+
+/* let u0 = (let y = id(...) in y) + 1000 in u0
+   where the argument is the next. The definition of u leaves out nothing itself,
+   and that of y does. */
+let nested_type_arguments = (n: int): string => {
+  let rec go = i =>
+    i == n
+      ? "1"
+      : Printf.sprintf(
+          "let u%d = (let y = id((%s)) in y) + %s in u%d",
+          i,
+          go(i + 1),
+          lit(i),
+          i,
+        );
+  with_id(go(0));
+};
+
+/* Each definition depends on the callback's parameter, which still
+   has an open type on the first walk of the enclosing call. */
+let callbacks = (~fn, n) => {
+  let rec go = i => {
+    let xs = i == 0 ? "[(a=1)]" : Printf.sprintf("[x%d]", i - 1);
+    let body = i + 1 == n ? Printf.sprintf("x%d", i) : go(i + 1);
+    Printf.sprintf(
+      "umap(%s, fun x%d -> let y%d = %s%s in y%d%s)",
+      xs,
+      i,
+      i,
+      fn ? "fun _ -> " : "",
+      body,
+      i,
+      fn ? "(0)" : "",
+    );
+  };
+  "let umap : ([a], a -> b) -> [b] = fun (xs,f) -> case xs | [] => [] | x :: ys => f(x) :: umap@<a,b>(ys,f) end in "
+  ++ go(0);
+};
+
+/* The result type at each level holds the same inner type in
+   the body of Option and in its name. */
+let nested_named_arguments = n =>
+  "let so : a -> Option(a) = fun x -> Some(x) in "
+  ++ "let no : Int -> Option(a) = fun _ -> None in "
+  ++ repeat(n, i => "[no(" ++ lit(i) ++ "), so(")
+  ++ "1"
+  ++ repeat(n, _ => ")]");
+
+/* theorem t0 = id(1000) == 1 in theorem t1 = id(1001) == 1 in ... 7 */
+let theorem_chain = (n: int): string =>
+  with_id(
+    repeat(n, i =>
+      Printf.sprintf("theorem t%d = id(%s) == 1 in\n", i, lit(i))
+    )
+    ++ "7",
+  );
 
 /* As nested functions, but each calls itself, so statics takes the recursive
    path at every level. */
@@ -361,6 +440,19 @@ let nested_proof_types_with_types =
 let nested_type_holes =
   nested_in_type(Printf.sprintf("p = (? : test (%s) == 1 end)"));
 
+/* Modules in members of modules, each with a type that differs from its
+   signature's and a member that is of neither type:
+   (module M : { type T = Bool; let x : T; let z : Int } =
+     { type T = Int; let x = ...; let z = 1001 } in "") */
+let rec nested_mismatched_members = (n: int): string =>
+  n == 0
+    ? "\"\""
+    : Printf.sprintf(
+        "(module M : { type T = Bool; let x : T; let z : Int } =\n{ type T = Int; let x = %s; let z = %s } in \"\")",
+        nested_mismatched_members(n - 1),
+        lit(n),
+      );
+
 /* The slowest first: run.js starts them in this order, and a slow one started
    last would finish alone. */
 /* A value of a sum type that is given on from call to call, one constructor
@@ -394,11 +486,10 @@ let all: list(t) = [
     probed: false,
   },
   {
-    name: "nested proof types",
-    text: nested_proof_types,
+    name: "nested type holes",
+    text: nested_type_holes,
     edit_after: middle_lit,
-    /* Its slow parse (see `known`) leaves no time for more. */
-    largest: 4,
+    largest: 16,
     probed: false,
   },
   {
@@ -434,13 +525,6 @@ let all: list(t) = [
     text: growing_tree,
     edit_after: _ => "n - 1",
     largest: 16,
-    probed: false,
-  },
-  {
-    name: "names that meet",
-    text: names_that_meet,
-    edit_after: middle_lit,
-    largest: 32,
     probed: false,
   },
   {
@@ -530,10 +614,24 @@ let all: list(t) = [
     probed: false,
   },
   {
+    name: "nested mismatched members",
+    text: nested_mismatched_members,
+    edit_after: middle_lit,
+    largest: 32,
+    probed: false,
+  },
+  {
     name: "module members",
     text: module_members,
     edit_after: middle_lit,
     largest: 64,
+    probed: false,
+  },
+  {
+    name: "module exports",
+    text: module_exports,
+    edit_after: middle_lit,
+    largest: 1024,
     probed: false,
   },
   {
@@ -546,6 +644,41 @@ let all: list(t) = [
   {
     name: "nested recursive",
     text: nested_recursive,
+    edit_after: middle_lit,
+    largest: 16,
+    probed: false,
+  },
+  {
+    name: "nested named arguments",
+    text: nested_named_arguments,
+    edit_after: middle_lit,
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "callback lets",
+    text: callbacks(~fn=false),
+    edit_after: n => "y" ++ string_of_int(n / 2),
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "callback functions",
+    text: callbacks(~fn=true),
+    edit_after: n => "y" ++ string_of_int(n / 2),
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "nested type arguments",
+    text: nested_type_arguments,
+    edit_after: middle_lit,
+    largest: 16,
+    probed: false,
+  },
+  {
+    name: "theorem chain",
+    text: theorem_chain,
     edit_after: middle_lit,
     largest: 16,
     probed: false,
@@ -573,11 +706,10 @@ let all: list(t) = [
     probed: false,
   },
   {
-    name: "nested type holes",
-    text: nested_type_holes,
+    name: "nested proof types",
+    text: nested_proof_types,
     edit_after: middle_lit,
-    /* Its slow parse (see `statics_only`) leaves no time for more. */
-    largest: 4,
+    largest: 16,
     probed: false,
   },
   {

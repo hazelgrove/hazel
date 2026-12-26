@@ -167,6 +167,7 @@ let written_types = (exp: Exp.t): list(string) => {
 
 let printed = (exp: Exp.t): string =>
   Haz3lcore.ExpToSegment.exp_to_segment(
+    ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
     ~settings=
       Haz3lcore.ExpToSegment.Settings.of_core(
         ~inline=true,
@@ -488,6 +489,7 @@ let tests = (
             let rendered =
               exp
               |> Haz3lcore.ExpToSegment.exp_to_segment(
+                   ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
                    ~settings=
                      Haz3lcore.ExpToSegment.Settings.of_core(
                        ~inline=false,
@@ -968,6 +970,28 @@ m.two@<Int>(4)|},
         let steps = offered_steps(exp);
         check(bool, "steps are offered", false, List.is_empty(steps));
         List.iter(steps, ~f=check_refreshes_to_itself(exp));
+      },
+    ),
+    test_case(
+      "a call through ? steps through its type application",
+      `Quick,
+      () => {
+        let src = "let k : (a,b) -> b = fun (_,y) -> y in let f : ? = k in f(1,2)";
+        let applies = ref(false);
+        let on_state = (_, steps) =>
+          switch (steps) {
+          | [step, ..._]
+              when
+                Transition.equal_step_kind(
+                  EvaluatorStep.get_step_kind(step),
+                  TypFunAp,
+                ) =>
+            applies := true
+          | _ => ()
+          };
+        let result = step_through(~on_state, elaborate(AtOnce.exp(src)));
+        check(bool, "type application", true, applies^);
+        check(testable_exp(), src, AtOnce.exp("2"), result);
       },
     ),
     /* It casts its argument, which is no step that is shown. A type application is
