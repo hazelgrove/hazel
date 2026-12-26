@@ -319,12 +319,12 @@ let start_evaluation = (value: Request.value): evaluation_start => {
   let req_value = Request.prepare(value);
   let Request.{ expr, eval_info_map, prev } = req_value;
   switch (
-    Language.Evaluator.start_yielding_evaluation(
+    timed_eval(() => Language.Evaluator.start_yielding_evaluation(
       ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,
       ~eval_info=eval_info_map,
       ~env=Language.Builtins.env_init,
       expr,
-    )
+    ))
   ) {
   | exception exn => CompletedImmediately(error_response(exn))
   | evaluation => Yielding(evaluation)

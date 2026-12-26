@@ -207,7 +207,7 @@ let same_evaluation = () => {
 
 /* Start at source, unlike the small-stack evaluator unit test whose
    synthetic statics have already been built. */
-let long_program = () => {
+let long_requests = () => {
   /* Cut the meta runner and its tests, leaving the module definitions. */
   let lines = String.split_lines(CorpusUtil.mega_src("mega-4k.hz"));
   let prefix = List.take_while(lines, ~f=line => !String.is_prefix(line, ~prefix="module MetaRunner"));
@@ -220,11 +220,23 @@ let long_program = () => {
   let (_,edit)=change(page,2,{...v,input:{...v.input,program:Pieces(after,Exp)}});
   let bytes = WorkerServer.Active.encode_request(Evaluate(edit)) |> WorkerServer.Active.size_request |> Byte_units.bytes_int_exn;
   check(bool,"one key stays small",true,bytes < 1024);
+  [w,edit];
+};
+
+let check_long_result = replies => {
+  let messages = List.filter_map(replies, ~f=fun
+    /* The built worker has a real clock and may stream the last run. */
+    | WorkerServer.ServerMessage.Stream({request_id:2,_}) => None
+    | message => Test_WorkerServer.show_message(message));
+  check(list(string),"last expression",["ack 1","ack 2","result 2: 11"], messages);
+};
+
+let long_program = () => {
+  let requests = long_requests();
   Loop.with_wire((~send,~take_posted)=>{
-    send(w);
-    send(edit);
+    List.iter(requests, ~f=send);
     ignore(Loop.drain());
-    check(list(string),"last expression",["ack 1","ack 2","result 2: 11"], List.filter_map(take_posted(),~f=Test_WorkerServer.show_message));
+    check_long_result(take_posted());
   });
 };
 

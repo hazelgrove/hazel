@@ -5,7 +5,7 @@
 ; for a node with less stack. One stanza, as they share modules.
 
 (executables
- (names haz3ltest perf_budgets runner_standin small_stack)
+ (names haz3ltest perf_budgets runner_standin small_stack worker_stack)
  (flags
   (:standard -open Core))
  (libraries
@@ -186,6 +186,29 @@
  (deps
   (alias test-small-stack)))
 
+; Exercise the built worker, including its js_of_ocaml flags. A cold
+; type check of 4,000 lines is too slow for test-small-stack.
+(rule
+ (alias test-worker-stack)
+ (deps
+  (env_var NODE_OPTIONS)
+  (alias files-tests-read))
+ (action
+  (run
+   %{bin:node}
+   --stack-size=500
+   --require
+   ./%{dep:idb_stub.js}
+   --require
+   ./%{dep:worker_stack.js}
+   %{dep:worker_stack.bc.js}
+   %{dep:../src/web/worker.bc.js})))
+
+(alias
+ (name runtest)
+ (deps
+  (alias test-worker-stack)))
+
 ; Every module here compiles, but only those a runner reaches get linked: a
 ; test file nobody references would never run (issue #2329).
 ; Read the post-PPX trees Dune compiles (foo.re.pp.ml), as expansion can add
@@ -203,7 +226,8 @@
     haz3ltest
     perf_budgets
     runner_standin
-    small_stack))))
+    small_stack
+    worker_stack))))
 
 (alias
  (name test-linkage)
