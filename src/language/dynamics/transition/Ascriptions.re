@@ -477,13 +477,13 @@ let seal =
   let is_type_member = name =>
     List.exists(declared_members, ~f=(m: Sig.member) =>
       switch (m) {
-      | Type(member, _, _) => String.equal(member, name)
+      | Type(member, _) => String.equal(member, name)
       | Val(_) => false
       }
     );
   let type_name = (item: Mod.t) =>
     switch (item.term) {
-    | ModType({ term: Var(n), _ }, _) => Some(TyVar.written(n))
+    | ModType(_, { term: Var(n), _ }, _) => Some(TyVar.written(n))
     | ModType(_)
     | Invalid(_)
     | EmptyHole
@@ -533,7 +533,7 @@ let seal =
             DHExp.ty_subst(~into_closures=true, def, tp, d)
           );
         switch (item.term) {
-        | ModType(tp, ty) =>
+        | ModType(_, tp, ty) =>
           let def = in_typ(ty);
           let dropped =
             List.filter(dropped, ~f=((tp', _)) =>
@@ -564,7 +564,7 @@ let seal =
             [
               {
                 ...item,
-                term: (ModType(tp, def): TermBase.mod_term),
+                term: (ModType(Plain, tp, def): TermBase.mod_term),
               },
               ...items,
             ],
@@ -596,7 +596,7 @@ let seal =
   let own_types =
     List.foldi(items, ~init=String.Map.empty, ~f=(i, types, item) =>
       switch (item.term, type_name(item)) {
-      | (ModType(_, ty), Some(name)) =>
+      | (ModType(_, _, ty), Some(name)) =>
         Map.set(types, ~key=name, ~data=(i, ty))
       | (ModType(_), None)
       | (
@@ -652,8 +652,8 @@ let seal =
       | Val(x, _) =>
         (has_hole || Set.mem(names, x))
         && is_known(lazy(Set.mem(Lazy.force(after_holes), x)))
-      | Type(name, _, None) => Map.mem(own_types, name)
-      | Type(name, _, Some(ty)) =>
+      | Type(name, Hidden(_, _)) => Map.mem(own_types, name)
+      | Type(name, Visible(ty)) =>
         Option.is_some(type_member(name, ty))
         && is_known(
              lazy(
@@ -709,20 +709,22 @@ let seal =
              declared_members
              |> List.filter_map(~f=(m: Sig.member) =>
                   switch (m) {
-                  | Type(name, _, None) =>
+                  | Type(name, Hidden(_)) =>
                     Some(
                       Mod.fresh(
                         ModType(
+                          Plain,
                           TPat.fresh(Var(TyVar.of_written(name))),
                           Typ.temp(Unknown(Internal)),
                         ),
                       ),
                     )
-                  | Type(name, _, Some(ty)) =>
+                  | Type(name, Visible(ty)) =>
                     type_member(name, ty)
                     |> Option.map(~f=ty =>
                          Mod.fresh(
                            ModType(
+                             Plain,
                              TPat.fresh(Var(TyVar.of_written(name))),
                              ty,
                            ),

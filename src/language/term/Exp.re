@@ -1039,17 +1039,17 @@ let free_vars_with = (~include_builtins: bool, e: t): list(Var.t) => {
         ~f=(bound, item: Mod.t) => {
           let item: Mod.t =
             switch (item.term) {
-            | ModLet(p, def) =>
+            | ModLet(q, p, def) =>
               let (p, def) = SugaredLet.desugar(p, def);
               {
                 ...item,
-                term: ModLet(p, def),
+                term: ModLet(q, p, def),
               };
-            | ModuleMod(mp, def) =>
+            | ModuleMod(q, mp, def) =>
               let (mp, def) = MPat.desugar(mp, def);
               {
                 ...item,
-                term: ModuleMod(mp, def),
+                term: ModuleMod(q, mp, def),
               };
             | _ => item
             };

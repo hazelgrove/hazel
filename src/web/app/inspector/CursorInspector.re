@@ -1623,7 +1623,7 @@ let mod_view =
        term view already names the class). */
     let subject =
       switch (user_term.term) {
-      | ModType(tp, _) =>
+      | ModType(_, tp, _) =>
         switch (TPat.alias_head(tp)) {
         | Some((name, _, _)) => code(TyVar.written(name))
         | None => text(Cls.show(cls))
@@ -1732,6 +1732,8 @@ let tpat_view =
           text("Can't shadow existing type variable"),
           view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
         ])
+      | HiddenType(problem) =>
+        div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
       | TPatParamNotAtAliasHead(_) =>
         div_err([
           text("This form is only allowed as the head of a type alias"),
@@ -1777,7 +1779,6 @@ let tpat_view =
       | ExpectedConstructor
       | ExpectedStringLiteral
       | IsMulti
-      | HiddenType(_)
       | ModuleMissingMembers(_)
       | ModuleMemberNotFound(_)
       | ModuleMemberIsType(_)
@@ -1934,14 +1935,23 @@ let sig_view =
     switch (member) {
     | Some(Val(name, ty)) =>
       div_ok([code(name), text(":"), view_type(~globals, ~ctx, ty)])
-    | Some(Type(name, _, None)) =>
+    | Some(Type(name, Hidden(_, patterns))) =>
       let head =
         switch (user_term.term) {
-        | SigType(tp, _) => Typ.pretty_print_tvar(tp)
+        | SigType(_, tp, _) => Typ.pretty_print_tvar(tp)
         | _ => name
         };
-      div_ok([text("Hidden type "), code(head)]);
-    | Some(Type(name, _, Some(ty))) =>
+      switch (patterns) {
+      | None => div_ok([text("Hidden type "), code(head)])
+      | Some(sum) =>
+        div_ok([
+          text("Readonly type "),
+          code(head),
+          text(" = "),
+          view_type(~globals, ~ctx, sum),
+        ])
+      };
+    | Some(Type(name, Visible(ty))) =>
       div_ok([code(name), text("="), view_type(~globals, ~ctx, ty)])
     | None =>
       switch (cls) {
@@ -1953,13 +1963,15 @@ let sig_view =
     let (kind, name) =
       switch (member) {
       | Val(name, _) => ("Member ", name)
-      | Type(name, _, _) => ("Type member ", name)
+      | Type(name, _) => ("Type member ", name)
       };
     div_err([
       text(kind),
       code(name),
       text(" is declared more than once in this signature"),
     ]);
+  | Some(HiddenType(problem)) =>
+    div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
   | Some(SigLetNotAName) =>
     div_err([text(Haz3lcore.ErrorPrint.sig_let_not_a_name)])
   | Some(BadToken(_) | IsMulti) =>
@@ -1971,7 +1983,6 @@ let sig_view =
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
-      HiddenType(_) |
       ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |

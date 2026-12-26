@@ -1519,7 +1519,7 @@ let bind_var =
 
 let bind_sig_item = (ctx: Ctx.t, item: Sig.t) =>
   switch (item.term) {
-  | SigType(tp, None) =>
+  | SigType(_, tp, None) =>
     switch (TPat.alias_head(tp)) {
     | Some((written, head, params)) =>
       bind_named(
@@ -1538,7 +1538,7 @@ let bind_sig_item = (ctx: Ctx.t, item: Sig.t) =>
       bind_var(ctx, ~name, ~id, ~typ, ()) |> fst
     | _ => ctx
     }
-  | SigType(_, Some(_))
+  | SigType(_, _, Some(_))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => ctx
@@ -2050,18 +2050,18 @@ let map_types_in_exp =
         item,
       );
     switch (term) {
-    | ModType(tp, def) =>
+    | ModType(q, tp, def) =>
       let (ctx, tp, def) = f_decl(ctx, tp, def);
-      (ctx, (ModType(tp, def): TermBase.Mod.term) |> rewrap);
-    | ModLet(p, def) =>
+      (ctx, (ModType(q, tp, def): TermBase.Mod.term) |> rewrap);
+    | ModLet(q, p, def) =>
       let (below, p, def) = binding(ctx, p, def);
-      (below, (ModLet(p, def): TermBase.Mod.term) |> rewrap);
+      (below, (ModLet(q, p, def): TermBase.Mod.term) |> rewrap);
     | ModRenamed(labels, p, def) =>
       let (below, p, def) = binding(ctx, p, def);
       (below, (ModRenamed(labels, p, def): TermBase.Mod.term) |> rewrap);
-    | ModuleMod(mp, def) =>
+    | ModuleMod(q, mp, def) =>
       let (below, mp, def) = module_binding(ctx, mp, def);
-      (below, (ModuleMod(mp, def): TermBase.Mod.term) |> rewrap);
+      (below, (ModuleMod(q, mp, def): TermBase.Mod.term) |> rewrap);
     | ModVal(x, _) => (keep_values_written(ctx, [x]), map())
     | ModExp(_)
     | Invalid(_)
@@ -2455,7 +2455,7 @@ and resolve_vars_in_items =
   Sig.declarations(items)
   |> List.folding_map(~init=ctx, ~f=(ctx, (item: Sig.t, declares)) =>
        switch (item.term) {
-       | SigType(tp, def) =>
+       | SigType(q, tp, def) =>
          let bound_as = kind =>
            switch (declares) {
            | Some((_, name)) => bind_named(ctx, ~name, tp, kind)
@@ -2465,7 +2465,7 @@ and resolve_vars_in_items =
          let def = Option.map(def, ~f=resolve_vars(~on_line, ctx_def));
          let item: Sig.t = {
            ...item,
-           term: SigType(tp', def),
+           term: SigType(q, tp', def),
          };
          let (_, params) = head_and_params(tp);
          (
@@ -2485,9 +2485,9 @@ and resolve_vars_in_items =
        | MultiHole(_) =>
          let item: Sig.t =
            switch (item.term) {
-           | SigLet(p) => {
+           | SigLet(q, p) => {
                ...item,
-               term: SigLet(on_line(ctx, p)),
+               term: SigLet(q, on_line(ctx, p)),
              }
            | SigModule(_)
            | SigType(_)
@@ -2609,7 +2609,7 @@ let members_as_vars =
                       List.filter_map(
                         ClosedSig.items(items), ~f=(item: Sig.t) =>
                         switch (item.term) {
-                        | SigType(tp, _) =>
+                        | SigType(_, tp, _) =>
                           TPat.alias_head(tp)
                           |> Option.map(~f=((x, _, _)) =>
                                (Grammar.TypeRoot(TyVar.written(x)), x)
@@ -2796,8 +2796,8 @@ let show_vars_in_applied =
         ~f=(ctx, item) => {
           let of_type = Option.to_list(Sig.typ_of_item(item));
           switch (item.term) {
-          | SigType(tp, Some(def)) => in_decl(ctx, tp, def)
-          | SigType(_, None)
+          | SigType(_, tp, Some(def)) => in_decl(ctx, tp, def)
+          | SigType(_, _, None)
           | SigLet(_)
           | SigModule(_) => (
               bind_sig_item(ctx, item),
@@ -3189,7 +3189,7 @@ let written_apart_by =
       Sig.items(s)
       |> List.filter_map(~f=(item: Sig.t) =>
            switch (item.term) {
-           | SigType(tp, _) => List.hd(flatten_tpat(tp))
+           | SigType(_, tp, _) => List.hd(flatten_tpat(tp))
            | SigLet(_)
            | SigModule(_)
            | Invalid(_)
@@ -3210,7 +3210,7 @@ let written_apart_by =
     | Sig(s) =>
       List.concat_map(Sig.items(s), ~f=(item: Sig.t) =>
         switch (item.term) {
-        | SigType(tp, _) => flatten_tpat(tp)
+        | SigType(_, tp, _) => flatten_tpat(tp)
         | SigLet(_)
         | SigModule(_)
         | Invalid(_)
@@ -5242,6 +5242,38 @@ let hidden_path = (ctx: Ctx.t, ty: t) =>
   | _ => None
   };
 
+let readonly_definition = (ctx, head) =>
+  Util.OptUtil.Syntax.(
+    let* (path, name, _) = hidden_path(ctx, head);
+    let* module_type = path_type(ctx, path);
+    let* s = head_sig(ctx, module_type);
+    Sig.patterns(sig_members(~self=path, s), name)
+  );
+
+/* Unfold first, preserving the written name of an ordinary recursive
+   family. Only pattern consumers may then open a readonly path. Recursive
+   occurrences in its definition keep the path as their name. */
+let pattern_head = (ctx, ty) => {
+  Util.OptUtil.Syntax.(
+    let* ty = unfold_recursive(ctx, ty);
+    let (head, args) = head_and_args(ty);
+    switch (readonly_definition(ctx, head)) {
+    | None => Some(ty)
+    | Some(def) =>
+      let applied =
+        List.fold(args, ~init=def, ~f=(fn, arg) =>
+          temp(TypParamAp(fn, arg))
+        );
+      let body =
+        switch (recursive_spine(applied)) {
+        | Some(spine) => by_definition(~self=head, spine)
+        | None => applied
+        };
+      unfold_recursive(ctx, body);
+    };
+  );
+};
+
 /* Paths are compared by their names, not by the definition of a member.
    A new path form only has to say which names it has here. */
 let same_path = (~same_type, a, b) => {
@@ -5384,12 +5416,15 @@ let leave_scope =
 /* Open only the members this signature hides. The ordinary signature
    comparison checks the resulting types, including every value that uses
    the representation. An already abstract member remains abstract. */
-let define_hidden = (~by, items) =>
+let define_hidden = (~open_patterns=true, ~by, items) =>
   List.map(items, ~f=item =>
     switch (Sig.member_of_item(item)) {
-    | Some(Type(name, params, None)) =>
-      switch (by(name, params)) {
-      | Some(def) => Sig.item_of_member(Type(name, [], Some(def)))
+    | Some(Type(name, Hidden(params, patterns))) =>
+      switch (
+        open_patterns
+          ? Option.first_some(patterns, by(name, params)) : by(name, params)
+      ) {
+      | Some(def) => Sig.item_of_member(Type(name, Visible(def)))
       | None => item
       }
     | _ => item
@@ -5607,9 +5642,11 @@ let fun_in =
     | ProdExtension(_) =>
       let reduced = weak_head_normalize(ctx, ty);
       if (phys_equal(reduced, ty)) {
-        Option.iter(hidden_path(ctx, ty), ~f=((owner, _, _)) =>
-          on_hidden((ty, owner))
-        );
+        if (Option.is_none(readonly_definition(ctx, ty))) {
+          Option.iter(hidden_path(ctx, ty), ~f=((owner, _, _)) =>
+            on_hidden((ty, owner))
+          );
+        };
         None;
       } else {
         visit(reduced);
@@ -5729,11 +5766,12 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
                  | Val(x, t1) =>
                    Sig.find_value(my, x)
                    |> Option.value_map(~default=false, ~f=go(ctx, t1))
-                 | Type(n, ps, None) =>
-                   Option.exists(Sig.hidden_params(my, n), ~f=qs =>
+                 | Type(n, Hidden(ps, sum)) =>
+                   Option.exists(Sig.find_hidden(my, n), ~f=((qs, other)) =>
                      List.length(ps) == List.length(qs)
+                     && Option.equal(go(ctx), sum, other)
                    )
-                 | Type(n, _, Some(t1)) =>
+                 | Type(n, Visible(t1)) =>
                    Sig.find_type_def(my, n)
                    |> Option.value_map(~default=false, ~f=go(ctx, t1))
                  },
@@ -7324,17 +7362,22 @@ and meet_terms =
         switch (Sig.member_of_item(item)) {
         | None => Some((written, item, None))
         | Some(Val(x, ty)) => compared(ty, Sig.find_value(members2, x))
-        | Some(Type(x, ps, None)) =>
-          switch (Sig.hidden_params(members2, x)) {
-          | Some(qs) when List.length(ps) != List.length(qs) => None
+        | Some(Type(x, Hidden(ps, sum))) =>
+          switch (Sig.find_hidden(members2, x)) {
+          | Some((qs, _)) when List.length(ps) != List.length(qs) => None
+          | Some((_, other)) =>
+            switch (sum, other) {
+            | (Some(a), Some(b)) => compared(a, Some(b))
+            | (None, None) => Some((written, item, None))
+            | _ => None
+            }
           | None when Sig.has_type(members2, x) => None
-          | None
-          | Some(_) => Some((written, item, None))
+          | None => Some((written, item, None))
           }
-        | Some(Type(x, _, Some(_)))
+        | Some(Type(x, Visible(_)))
             when Option.is_some(Sig.hidden_params(members2, x)) =>
           None
-        | Some(Type(x, _, Some(ty))) =>
+        | Some(Type(x, Visible(ty))) =>
           compared(ty, Sig.find_type_def(members2, x))
         };
       };
@@ -7948,17 +7991,17 @@ let is_own_head = (ty: t): bool =>
    `Done(3)` at `M.Res(Int)`, which lacks an argument, is no unknown name:
    `M`'s constructors are found by the expected type alone. Only once, as
    `type T(a) = T(a, a)` holds itself. */
-let get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
+let get_sum_constructors =
+    (~pattern=false, ctx: Ctx.t, ty: t): option(sum_map) => {
   let held = (ty: t): t =>
     switch (term_of(ty)) {
     | Unknown(Hole(MultiHole([Typ(ty)]))) => ty
     /* Every other form is the type itself. */
     | _ => ty
     };
+  let unfold = pattern ? pattern_head : unfold_recursive;
   let unfolded =
-    Option.bind(unfold_recursive(ctx, ty), ~f=ty =>
-      unfold_recursive(ctx, held(ty))
-    );
+    Option.bind(unfold(ctx, ty), ~f=ty => unfold_recursive(ctx, held(ty)));
   Option.bind(unfolded, ~f=ty =>
     switch (term_of(ty)) {
     | Sum(sm) => Some(sm)
@@ -8227,7 +8270,7 @@ let rec print_written = (ty: t): string =>
   | Sig(s) =>
     let sig_item_str = (item: Sig.t) =>
       switch (item.term) {
-      | SigLet(p) =>
+      | SigLet(_, p) =>
         "let "
         ++ (
           switch (IdTagged.term_of(p)) {
@@ -8244,11 +8287,11 @@ let rec print_written = (ty: t): string =>
           | _ => "?"
           }
         )
-      | SigType(tp, t) =>
-        "type "
+      | SigType(q, tp, t) =>
+        (Grammar.equal_modifier(q, Readonly) ? "readonly type " : "type ")
         ++ pretty_print_tvar(tp)
         ++ Option.value_map(t, ~default="", ~f=t => " = " ++ print_written(t))
-      | SigModule(mp) => "module " ++ mpat_pretty_print(mp)
+      | SigModule(_, mp) => "module " ++ mpat_pretty_print(mp)
       | EmptyHole => "?"
       | Invalid(s) => s
       | MultiHole(_) => "?"

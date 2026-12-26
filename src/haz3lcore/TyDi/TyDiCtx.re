@@ -115,6 +115,30 @@ let bound_constructors =
     ctx.entries,
   );
 
+/* Constructors available only through the expected type have no binding
+   to enumerate. Use the same head and payload types as the pattern checker. */
+let pattern_constructors = (scope, ty): list(TyDiSuggestion.t) =>
+  Typ.get_sum_constructors(~pattern=true, scope, ty)
+  |> Option.value(~default=[])
+  |> List.filter_map(
+       ~f=
+         fun
+         | ConstructorMap.Variant(name, _, arg)
+             when Option.is_none(Ctx.lookup_ctr(scope, name)) =>
+           Some(
+             TyDiSuggestion.{
+               content: name ++ (Option.is_some(arg) ? "(" : ""),
+               strategy:
+                 Pat(
+                   Common(
+                     Option.is_some(arg) ? FromCtxAp(ty) : FromCtx(ty),
+                   ),
+                 ),
+             },
+           )
+         | _ => None,
+     );
+
 /* Suggest applying a function from the ctx which returns an appropriate type */
 let bound_aps =
     (~scope: Ctx.t, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
@@ -365,6 +389,7 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
     @ bound_constructor_aps(exp_position(scope_intro), ana_intro, ctx);
   | InfoPat({ ana, co_ctx, _ }) =>
     free_variables(~scope, ana, co_ctx)
+    @ pattern_constructors(scope, ana)
     @ bound_constructors(pat_position(scope), ana, ctx)
     @ bound_constructor_aps(pat_position(scope), ana, ctx)
   | InfoTyp({ expects, _ }) => bound_types(expects, ctx)

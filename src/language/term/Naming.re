@@ -78,8 +78,8 @@ let definitions_in =
         |> List.concat_map(~f=(member: Sig.member) => {
              let at = label => Typ.project(path, [label]);
              switch (member) {
-             | Type(_, _, None) => []
-             | Type(label, _, Some(def)) => [(at(label), def)]
+             | Type(_, Hidden(_, _)) => []
+             | Type(label, Visible(def)) => [(at(label), def)]
              | Val(label, typ) =>
                members_of(~depth=depth - 1, at(label), typ)
              };
@@ -441,7 +441,7 @@ and closed_items =
       id,
     };
     switch (item.term) {
-    | SigType(tp, _) =>
+    | SigType(_, tp, _) =>
       TPat.alias_head(tp)
       |> Option.map(~f=((x, head, _)) => {
            let x = TyVar.written(x);
@@ -525,11 +525,11 @@ and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) =>
     ~f=(ctx, item: Sig.t) => {
       let shown = ctx => called(~fuel, ~definitions, new_scope(ctx));
       switch (item.term) {
-      | SigType(tp, Some(def)) =>
+      | SigType(_, tp, Some(def)) =>
         let (head, params) = Typ.head_and_params(tp);
         let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);
         (ctx, Sig.map_typ(shown(inside), item));
-      | SigType(_, None)
+      | SigType(_, _, None)
       | SigLet(_)
       | SigModule(_)
       | Invalid(_)

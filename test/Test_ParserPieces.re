@@ -88,10 +88,10 @@ let arb_exp_text = {
 let member = ((kind, e, t)): AST.mod_item =>
   switch (kind) {
   | 0 => ModItemExp(e)
-  | 1 => ModItemLet(VarPat("x"), e)
-  | 2 => ModItemLet(AscPat(VarPat("x"), t), e)
-  | 3 => ModItemType(VarTPat("T"), t)
-  | _ => ModItemModule(VarMPat("M"), e)
+  | 1 => ModItemLet(Plain, VarPat("x"), e)
+  | 2 => ModItemLet(Plain, AscPat(VarPat("x"), t), e)
+  | 3 => ModItemType(Plain, VarTPat("T"), t)
+  | _ => ModItemModule(Plain, VarMPat("M"), e)
   };
 
 let body_text = ((members, inline)) =>

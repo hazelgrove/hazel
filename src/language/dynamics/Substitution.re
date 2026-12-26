@@ -239,11 +239,11 @@ and go_mod_items =
       ~f=((env, acc), item: Mod.t) => {
         let (env', item') =
           switch (item.term) {
-          | ModLet(p, e)
+          | ModLet(_, p, e)
           | ModRenamed(_, p, e) =>
             let (p, e) = SugaredLet.desugar(p, e);
-            binding(env, item, p, e, (p, e) => ModLet(p, e));
-          | ModuleMod(mp, e) =>
+            binding(env, item, p, e, (p, e) => ModLet(Plain, p, e));
+          | ModuleMod(_, mp, e) =>
             let (mp, e) = MPat.desugar(mp, e);
             let mp' =
               TermBase.MPat.map_term(
@@ -252,7 +252,7 @@ and go_mod_items =
                 mp,
               );
             binding(env, item, MPat.to_pat(mp), e, (_, e) =>
-              ModuleMod(mp', e)
+              ModuleMod(Plain, mp', e)
             );
           | ModVal(x, e) => (
               env,
@@ -268,11 +268,11 @@ and go_mod_items =
                 term: (ModExp(go(avoid, env, e)): Mod.term),
               },
             )
-          | ModType(tp, ty) => (
+          | ModType(_, tp, ty) => (
               env,
               {
                 ...item,
-                term: (ModType(tp, in_typ(avoid, env, ty)): Mod.term),
+                term: (ModType(Plain, tp, in_typ(avoid, env, ty)): Mod.term),
               },
             )
           | MultiHole(_) => (

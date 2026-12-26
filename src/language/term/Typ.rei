@@ -863,7 +863,10 @@ let unfold_recursive: (Ctx.t, t) => option(t);
    tuple, which can have duplicate labels to remove. */
 let is_own_head: t => bool;
 
-let get_sum_constructors: (Ctx.t, t) => option(sum_map);
+/* Like unfold_recursive, with the pattern view of a readonly path. */
+let pattern_head: (Ctx.t, t) => option(t);
+let readonly_definition: (Ctx.t, t) => option(t);
+let get_sum_constructors: (~pattern: bool=?, Ctx.t, t) => option(sum_map);
 
 let is_syn: t => bool;
 /* Exactly Unknown(SynSwitch), without is_syn's look-through. */
@@ -928,7 +931,12 @@ let diff:
 
 let hidden_path: (Ctx.t, t) => option((t, string, list(TPat.t)));
 let define_hidden:
-  (~by: (string, list(TPat.t)) => option(t), list(Sig.t)) => list(Sig.t);
+  (
+    ~open_patterns: bool=?,
+    ~by: (string, list(TPat.t)) => option(t),
+    list(Sig.t)
+  ) =>
+  list(Sig.t);
 
 /* Erase only selected hidden types in a normal form for evaluation. */
 let erase_hidden: (Ctx.t, t) => t;

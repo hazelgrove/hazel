@@ -118,15 +118,18 @@ let typ_of_sig_item = (item: sig_t): option(typ_t) => {
     | Ap(_) => None
     };
   switch (item.term) {
-  | SigLet(p) => of_pat(p)
-  | SigType(_, ty) => ty
-  | SigModule({ term: Asc(_, ty), _ }) => Some(ty)
-  | SigModule({
-      term:
-        Arguments(_) | TypeParams(_) | Var(_) | Invalid(_) | EmptyHole |
-        MultiHole(_),
+  | SigLet(_, p) => of_pat(p)
+  | SigType(_, _, ty) => ty
+  | SigModule(_, { term: Asc(_, ty), _ }) => Some(ty)
+  | SigModule(
       _,
-    })
+      {
+        term:
+          Arguments(_) | TypeParams(_) | Var(_) | Invalid(_) | EmptyHole |
+          MultiHole(_),
+        _,
+      },
+    )
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None
@@ -279,9 +282,9 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | MultiHole(_) => true
     | Invalid(_)
     | EmptyHole => false
-    | SigLet(p) => in_pat(p)
-    | SigType(tp, ty) => in_tpat(tp) || Option.exists(ty, ~f=go)
-    | SigModule(mp) => in_mpat(mp)
+    | SigLet(_, p) => in_pat(p)
+    | SigType(_, tp, ty) => in_tpat(tp) || Option.exists(ty, ~f=go)
+    | SigModule(_, mp) => in_mpat(mp)
     }
   and in_mpat = (mp: mpat_t) =>
     switch (mp.term) {
@@ -1632,10 +1635,12 @@ and Mod: {
         | EmptyHole
         | Invalid(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
-        | ModLet(p, e) => ModLet(pat_map_term(p), exp_map_term(e))
-        | ModType(tp, t) => ModType(tpat_map_term(tp), typ_map_term(t))
+        | ModLet(q, p, e) => ModLet(q, pat_map_term(p), exp_map_term(e))
+        | ModType(q, tp, t) =>
+          ModType(q, tpat_map_term(tp), typ_map_term(t))
         | ModExp(e) => ModExp(exp_map_term(e))
-        | ModuleMod(mp, e) => ModuleMod(mpat_map_term(mp), exp_map_term(e))
+        | ModuleMod(q, mp, e) =>
+          ModuleMod(q, mpat_map_term(mp), exp_map_term(e))
         | ModRenamed(labels, p, e) =>
           ModRenamed(labels, pat_map_term(p), exp_map_term(e))
         | ModVal(x, e) => ModVal(x, exp_map_term(e))
@@ -1768,10 +1773,10 @@ and Sig: {
         | EmptyHole
         | Invalid(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
-        | SigLet(p) => SigLet(pat_map_term(p))
-        | SigType(tp, t) =>
-          SigType(tpat_map_term(tp), Option.map(t, ~f=typ_map_term))
-        | SigModule(mp) => SigModule(mpat_map_term(mp))
+        | SigLet(q, p) => SigLet(q, pat_map_term(p))
+        | SigType(q, tp, t) =>
+          SigType(q, tpat_map_term(tp), Option.map(t, ~f=typ_map_term))
+        | SigModule(q, mp) => SigModule(q, mpat_map_term(mp))
         },
     };
     let rec_call = node => {

@@ -1132,7 +1132,7 @@ let tests = (
           eq.mod_(item(Exp.int(1)), item(Exp.int(2)))
         );
         let sig_item = t =>
-          Language.Sig.fresh(SigLet(Pat.asc(Pat.var("x"), t)));
+          Language.Sig.fresh(SigLet(Plain, Pat.asc(Pat.var("x"), t)));
         printing_loses("a signature item's parentheses", eq =>
           eq.sig_(sig_item(Typ.parens(Typ.int())), sig_item(Typ.int()))
         );

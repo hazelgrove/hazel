@@ -91,10 +91,11 @@ let rec open_for_colon = function
 %token <string> CONSTRUCTOR_IDENT
 %token <string> STRING
 %token <string> QUOTED_LABEL
-%token TRUE 
+%token TRUE
 %token FALSE
 %token <Bigint.t> INT
 %token <float> FLOAT
+%token PRIVATE READONLY
 %token LET
 %token USE
 %token MODULE
@@ -392,8 +393,8 @@ tupTypeEntry:
 // We don't support sum types without the leading plus in the parser syntax
 sumTyp:
     | PLUS; s = sumTerm; { [s] } %prec SUM_TYP
-    | PLUS; s = sumTerm; t = sumTyp { [s] @ t } 
-    
+    | PLUS; s = sumTerm; t = sumTyp { [s] @ t }
+
 typ:
     | c = CONSTRUCTOR_IDENT { TypVar(c) }
     | c = IDENT { TypVar(c) }
@@ -532,7 +533,7 @@ pat:
     | p1 = pat; COLON; t1 = typ;  { AscPat(p1, t1) } %prec PAT_ASC
     | p1 = pat; COLON; t1 = typ; CONCAVE_HOLE; q = patOnlyAtom { BinHolePat(AscPat(p1, t1), q) }
     (* | p1 = pat; AS; p2 = pat; { AsPat(p1, p2) } *)
-    | p1 = pat; CONS; p2 = pat { ConsPat(p1, p2) } 
+    | p1 = pat; CONS; p2 = pat { ConsPat(p1, p2) }
     | p1 = pat; CONCAVE_HOLE; p2 = pat { BinHolePat(p1, p2) }
     | p = nonAscriptingPat; { p }
 
@@ -587,7 +588,7 @@ ascTyp:
    Fun(x, Seq(1, 2))). Module member boundaries are safe regardless:
    the lexer emits MOD_SEMI for member separators, which no exp
    production consumes. *)
-funExp: 
+funExp:
     | FUN; p = funPat; DASH_ARROW; e1 = exp; { Fun (p, e1, None) } %prec BINDER_BODY
     | NAMED_FUN; name = expIdent; p = funPat; DASH_ARROW; e1 = exp { Fun (p, e1, Some(name)) } %prec BINDER_BODY
 
@@ -736,19 +737,24 @@ mpat:
         | EmptyHoleMPat -> AscMPat(mp, t)
       }
 
+%inline modifier:
+    | PRIVATE { Language.Grammar.Private }
+    | READONLY { Language.Grammar.Readonly }
+    | { Language.Grammar.Plain }
+
 modItem:
-    | LET; i = pat; SINGLE_EQUAL; e = modItemExp { ModItemLet(i, e) }
+    | q = modifier; LET; i = pat; SINGLE_EQUAL; e = modItemExp { ModItemLet(q, i, e) }
     (* Bare tuples, as at an expression let *)
-    | LET; p = bareTuplePat; SINGLE_EQUAL; e = modItemExp { ModItemLet(p, e) }
-    | LET; i = pat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(i, e) }
-    | LET; p = bareTuplePat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(p, e) }
-    | MODULE; mp = mpat; SINGLE_EQUAL; e = modItemExp { ModItemModule(mp, e) }
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { ModItemType(tp, ty) }
+    | q = modifier; LET; p = bareTuplePat; SINGLE_EQUAL; e = modItemExp { ModItemLet(q, p, e) }
+    | q = modifier; LET; i = pat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(q, i, e) }
+    | q = modifier; LET; p = bareTuplePat; SINGLE_EQUAL; e = bareTupleExp { ModItemLet(q, p, e) }
+    | q = modifier; MODULE; mp = mpat; SINGLE_EQUAL; e = modItemExp { ModItemModule(q, mp, e) }
+    | q = modifier; TYP; tp = tpat; SINGLE_EQUAL; ty = typ { ModItemType(q, tp, ty) }
     | e = modItemExp { ModItemExp(e) }
 
 sigItem:
-    | LET; p = pat { SigItemLet(p) }
-    | TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(tp, ty) }
-    | TYP; tp = tpat { SigItemTypeAbstract(tp) }
-    | MODULE; mp = mpat { SigItemModule(mp) }
+    | q = modifier; LET; p = pat { SigItemLet(q, p) }
+    | q = modifier; TYP; tp = tpat; SINGLE_EQUAL; ty = typ { SigItemType(q, tp, ty) }
+    | q = modifier; TYP; tp = tpat { SigItemTypeAbstract(q, tp) }
+    | q = modifier; MODULE; mp = mpat { SigItemModule(q, mp) }
 

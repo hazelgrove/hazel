@@ -6,27 +6,6 @@ open Test_HiddenTypesDesign;
    that makes a module is then a path, `make_set@<Int>(IntOrd).T`: programs, and
    what each is to give. */
 
-type row = {
-  name: string,
-  program: string,
-  gives,
-  /* Another answer that is reasonable too, not the one proposed. */
-  instead: option(gives),
-};
-
-let row = (~instead=?, name, program, gives) => {
-  name,
-  program,
-  gives,
-  instead,
-};
-
-let int = value =>
-  Gives({
-    ty: "Int",
-    value,
-  });
-
 let counter = "type Counter = { type T; let start : T; let next : T -> T; let read : T -> Int } in\n";
 let first_alone = "type CounterOf(t) = { type T = t; let start : T; let next : T -> T; let read : T -> Int } in\nlet first : poly t -> CounterOf(t) -> t = typfun t -> fun m -> m.start in\n";
 let ids = "type Id = { type T; let of_int : Int -> T; let show : T -> Int } in\nmodule Plain = { type T = Int; let of_int = fun (n : Int) -> n; let show = fun (n : Int) -> n } in\n";
@@ -898,25 +877,7 @@ let headers = {
   ];
 };
 
-let rows =
-  List.concat_map(
-    programs @ implicits @ [("Short headers", headers)], ~f=((group, rows)) =>
-    List.map(rows, ~f=row => (group ++ ": " ++ row.name, row))
-  );
-
-let case = ((name, { program, gives, instead, _ })) =>
-  Alcotest.test_case(name, `Quick, () =>
-    Alcotest.(check(list(string)))(
-      program
-      ++ Option.value_map(instead, ~default="", ~f=instead =>
-           "\n(the other answer: "
-           ++ String.concat(~sep="; ", show(instead))
-           ++ ")"
-         ),
-      show(gives),
-      show(given(program)),
-    )
-  );
+let rows = named_rows(programs @ implicits @ [("Short headers", headers)]);
 
 let cases = List.map(rows, ~f=case) @ [steps_of_calls];
 

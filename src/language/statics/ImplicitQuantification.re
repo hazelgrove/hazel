@@ -578,10 +578,10 @@ and compute_names_in = (part: Any.t): Names.t => {
     | Module(items) =>
       List.fold_right(items, ~init=Names.empty, ~f=(item: Mod.t, after) =>
         switch (item.term) {
-        | ModType(tp, def) => names_from_type(tp, def, after)
-        | ModLet(p, def)
+        | ModType(_, tp, def) => names_from_type(tp, def, after)
+        | ModLet(_, p, def)
         | ModRenamed(_, p, def) => names_from_let(p, def, after)
-        | ModuleMod(mp, def) => names_from_module(mp, def, after)
+        | ModuleMod(_, mp, def) => names_from_module(mp, def, after)
         /* These bind no type name and are not annotated. */
         | Invalid(_)
         | EmptyHole
@@ -650,8 +650,8 @@ and compute_names_in = (part: Any.t): Names.t => {
         };
       List.fold_right(items, ~init=Names.empty, ~f=(item: Sig.t, after) =>
         switch (item.term) {
-        | SigType(_, None) => after
-        | SigType(tp, Some(def)) => names_from_type(tp, def, after)
+        | SigType(_, _, None) => after
+        | SigType(_, tp, Some(def)) => names_from_type(tp, def, after)
         /* These bind no type name. */
         | Invalid(_)
         | EmptyHole

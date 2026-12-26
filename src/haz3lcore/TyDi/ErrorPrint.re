@@ -229,7 +229,7 @@ let free_type_parts = (~ctx: Ctx.t, name: Var.t): option(list(part)) =>
          |> Sig.members
          |> List.filter_map(~f=(member: Sig.member) =>
               switch (member) {
-              | Type(t, _, _) => Some(name ++ "." ++ t)
+              | Type(t, _) => Some(name ++ "." ++ t)
               | Val(_) => None
               }
             );
@@ -376,7 +376,29 @@ let hidden_error: Mark.hidden_error => string =
     ++ owner
     ++ "."
     ++ name
-    ++ " or make the type a parameter of the signature";
+    ++ " or make the type a parameter of the signature"
+  | ExpectedSum => "Expected a sum type after readonly; type T without a definition hides it"
+  | PatternOnly(ctr, owner, name, maker) =>
+    "Constructor "
+    ++ ctr
+    ++ " of "
+    ++ owner
+    ++ "."
+    ++ name
+    ++ " can only be used in patterns outside of "
+    ++ owner
+    ++ Option.value_map(maker, ~default="", ~f=x =>
+         "; " ++ owner ++ "." ++ x ++ " makes one"
+       )
+  | PrivateMember(name, owner) =>
+    "Member " ++ name ++ " is private to " ++ owner
+  | PrivateDeclared(name) =>
+    "Member " ++ name ++ " is private but its signature declares it"
+  | ExposedReadonly(name) =>
+    "Type member " ++ name ++ " is readonly but its signature shows it"
+  | MisplacedPrivate => "private can only precede let"
+  | PrivateInSignature => "A signature cannot declare private members"
+  | MisplacedReadonly => "readonly must precede a type with a sum definition";
 
 let core_mark_string =
     (~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {
@@ -744,11 +766,12 @@ let sig_not_an_item = "A signature item begins with let, type or module";
 
 let sig_mark_string: Mark.t => string =
   fun
+  | HiddenType(problem) => hidden_error(problem)
   | SigDuplicateMember(member) => {
       let (kind, name) =
         switch (member) {
         | Val(name, _) => ("Member", name)
-        | Type(name, _, _) => ("Type member", name)
+        | Type(name, _) => ("Type member", name)
         };
       prn("%s %s is declared more than once in this signature", kind, name);
     }
@@ -764,7 +787,6 @@ let sig_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | HiddenType(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
@@ -808,6 +830,7 @@ let sig_mark_string: Mark.t => string =
 
 let tpat_mark_string: Mark.t => string =
   fun
+  | HiddenType(problem) => hidden_error(problem)
   | TPatNotAVar(NotAParameter) => "Expected a type parameter, a name such as a"
   | TPatNotAVar(NotCapitalized | Other) => "Not a valid type name" //TODO: elaborate
   | TPatShadowsType(name, _) => "Can't shadow type " ++ name //TODO: elaborate
@@ -826,7 +849,6 @@ let tpat_mark_string: Mark.t => string =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | HiddenType(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)

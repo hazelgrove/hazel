@@ -26,9 +26,11 @@ inconsistent with each other. The reference slides `modules.hz` and
 
 An item is one of:
 
-- `let pat = exp`. Each variable of the pattern is a member.
+- `let pat = exp`. Each variable of the pattern is a member. Prefix the item
+  with `private` to keep these names local.
 - `type T = typ`. A type member may have parameters: `type Box(a) = (a, a)` is
   used as `M.Box(Int)` (`docs/parameterized-types.md`).
+- `readonly type T = + C(Int)` gives clients a pattern for reading a value.
 - `module M = exp`, which is `let M = exp` for a name that may be capitalized. A
   `let` cannot bind such a name, as it is read as a constructor. The same form
   binds a module in a program: `module M : { let x : Int } = { let x = 42 } in M.x`.
@@ -56,10 +58,50 @@ The definition of `first` means `let first = typfun a -> fun (x : a) ->
 fun (y : a) -> (x : a)`. A signature declares the whole type with
 `poly` and arrows, as in `let first : poly a -> a -> a -> a`.
 
+### Readonly sums and private values
+
+A module can let its clients inspect a value while controlling how they
+construct it. Here every count starts at zero or above.
+
+```
+module Count = {
+  readonly type T = + Count(Int);
+  private let floor = 0;
+  let make(n : Int) : T = Count(if n < floor then floor else n)
+} in
+case Count.make(3) | Count(n) => n end
+```
+
+The pattern reads the integer and the program gives `3`. Try `Count.make(-1)`
+to see the lower bound. In the body, `Count(3)` constructs a value. Outside,
+use `Count.make(3)` to create one. A matching constructor in an ordinary type
+you declare yourself remains available in expressions.
+
+The inferred signature is
+`{ readonly type T = + Count(Int); let make : Int -> T }`. A private let
+is in scope for the following items. Clients cannot select `Count.floor`.
+Only `let` can be private. A signature cannot declare a private value.
+When a public value needs a type from a private module, export that
+module too so that clients have a name for the type.
+
+A written signature can supply the `readonly` even when the module
+defines an ordinary sum.
+If the signature simply says `type T`, clients lose the patterns too.
+A signature cannot expose a readonly declaration as an ordinary sum.
+
+Readonly types have the identity of hidden types. A second name of the
+same module works with the original values. A separate module with the
+same constructors has its own type. A pattern gets its constructors from
+the type of the value it matches, including the parameters of a type such
+as `readonly type T(a) = + Box(a, Int)`. Recursive parts keep the module
+path. Coverage checks and equality work on these values. Stepping and
+probing show the values inside the module too. Try the **Readonly Types**
+reference slide.
+
 ## Signatures
 
-The items of a signature are `let x : typ`, `type T`, `type T = typ` and
-`module M : signature`. An item may mention the types and modules before it. A
+The items of a signature are `let x : typ`, `type T`, `type T = typ`,
+`readonly type T = + C(Int)` and `module M : signature`. An item may mention the types and modules before it. A
 value member without a type has type `?`. A signature declares a name once; values and
 modules share their names, and types have names of their own.
 
@@ -309,6 +351,12 @@ Two rules hold across the code:
   raises `Sig.OpenSignature`: it is a bug where the type was read, not a user's error.
 - **A label is not a binder.** Substitution may rename what an item binds, and the
   member keeps its label (`ModRenamed` in `Grammar.re`).
+
+A readonly member carries its sum on `Sig.Hidden`. The pattern checker,
+coverage and completion use `Typ.pattern_head` to open the sum while
+keeping recursive occurrences tied to the module path. Ordinary type
+comparison keeps that path abstract. A closed signature remembers omitted
+private names for diagnostics only.
 
 Start with `Sig.re` for the members of a signature. `TypeDecl.close` reads a written
 one, and `Typ.path_sig` follows a path. The checker's cases are `Module`, `ModuleExp`

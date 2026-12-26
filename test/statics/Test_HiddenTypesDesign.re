@@ -18,17 +18,26 @@ type row = {
   /* What it gives once a function's result can have a type of its parameter,
      and a call of a module's maker is a path: `makeSet(Up).S`. */
   later: option(gives),
+  /* An equivalent spelling with an explicit signature. */
+  stands_for: option(string),
   /* Another answer that is reasonable too, not the one proposed. */
   instead: option(gives),
 };
 
-let row = (~later=?, ~instead=?, name, program, gives) => {
+let row = (~later=?, ~instead=?, ~stands_for=?, name, program, gives) => {
   name,
   program,
   gives,
   later,
+  stands_for,
   instead,
 };
+
+let int = value =>
+  Gives({
+    ty: "Int",
+    value,
+  });
 
 let counter = "type Counter = { type T; let start : T; let next : T -> T; let read : T -> Int } in\n";
 let a =
@@ -709,32 +718,36 @@ let steps_where_hidden =
     },
   );
 
+let named_rows = groups =>
+  List.concat_map(groups, ~f=((group, rows)) =>
+    List.map(rows, ~f=row => (group ++ ": " ++ row.name, row))
+  );
+
+let case = ((name, { program, gives, later, instead, _ })) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let or_else = (what, gives) =>
+        Option.value_map(gives, ~default="", ~f=gives =>
+          Printf.sprintf(
+            "\n(%s: %s)",
+            what,
+            String.concat(~sep="; ", show(gives)),
+          )
+        );
+      Alcotest.(check(list(string)))(
+        program
+        ++ or_else("with functions that depend on modules", later)
+        ++ or_else("the other answer", instead),
+        show(gives),
+        show(given(program)),
+      );
+    },
+  );
+
 let cases =
-  List.concat_map(programs, ~f=((group, rows)) =>
-    List.map(rows, ~f=({ name, program, gives, later, instead }) =>
-      Alcotest.test_case(
-        group ++ ": " ++ name,
-        `Quick,
-        () => {
-          let or_else = (what, gives) =>
-            Option.value_map(gives, ~default="", ~f=gives =>
-              Printf.sprintf(
-                "\n(%s: %s)",
-                what,
-                String.concat(~sep="; ", show(gives)),
-              )
-            );
-          Alcotest.(check(list(string)))(
-            program
-            ++ or_else("with functions that depend on modules", later)
-            ++ or_else("the other answer", instead),
-            show(gives),
-            show(given(program)),
-          );
-        },
-      )
-    )
-  )
+  List.map(named_rows(programs), ~f=case)
   @ [
     steps_where_hidden,
     Alcotest.test_case(

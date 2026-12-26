@@ -1,4 +1,6 @@
 open Sexplib.Std;
+let gen_modifier =
+  QCheck.Gen.oneof_list(Language.Grammar.[Plain, Plain, Readonly, Private]);
 
 [@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type filter_action =
@@ -625,10 +627,10 @@ and exp =
   | ModuleExp(mpat, exp, exp)
 
 and mod_item =
-  | ModItemLet(pat, exp)
-  | ModItemType(tpat, typ)
+  | ModItemLet([@gen gen_modifier] Language.Grammar.modifier, pat, exp)
+  | ModItemType([@gen gen_modifier] Language.Grammar.modifier, tpat, typ)
   | ModItemExp(exp)
-  | ModItemModule(mpat, exp)
+  | ModItemModule([@gen gen_modifier] Language.Grammar.modifier, mpat, exp)
 
 /* A module binder, MakeTerm's MPat sort. */
 and mpat =
@@ -643,10 +645,10 @@ and mpat =
   | AscMPat(mpat, typ)
 
 and sig_item =
-  | SigItemLet(pat)
-  | SigItemType(tpat, typ)
-  | SigItemTypeAbstract(tpat)
-  | SigItemModule(mpat);
+  | SigItemLet([@gen gen_modifier] Language.Grammar.modifier, pat)
+  | SigItemType([@gen gen_modifier] Language.Grammar.modifier, tpat, typ)
+  | SigItemTypeAbstract([@gen gen_modifier] Language.Grammar.modifier, tpat)
+  | SigItemModule([@gen gen_modifier] Language.Grammar.modifier, mpat);
 
 /* The derived generators build their whole frequency tree before the first
  * draw, about positions^levels closures. Fuel halves at each level, so fuel
@@ -1096,13 +1098,15 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
                       oneof([
                         {
                           let* p = gen_pat_sized(size / 2);
+                          let* q = gen_modifier;
                           let+ e = self(size / 2);
-                          ModItemLet(p, e);
+                          ModItemLet(q, p, e);
                         },
                         {
                           let* tp = gen_tpat_alias;
+                          let* q = gen_modifier;
                           let+ t = gen_typ_sized(size / 2);
-                          ModItemType(tp, t);
+                          ModItemType(q, tp, t);
                         },
                       ]),
                   sizes,
@@ -1127,11 +1131,11 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
                 ~init=None,
                 ~f=(earlier, (item, name_earlier)) =>
                 switch (item, earlier) {
-                | (ModItemType(tp, t), Some(x)) when name_earlier => (
+                | (ModItemType(q, tp, t), Some(x)) when name_earlier => (
                     name_of(tp),
-                    ModItemType(tp, ArrowType(TypVar(x), t)),
+                    ModItemType(q, tp, ArrowType(TypVar(x), t)),
                   )
-                | (ModItemType(tp, _), _) => (name_of(tp), item)
+                | (ModItemType(_, tp, _), _) => (name_of(tp), item)
                 /* No other item names a type. */
                 | _ => (earlier, item)
                 }
@@ -1294,16 +1298,17 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                           {
                             let* x = gen_ident;
                             let+ t = self(size);
-                            SigItemLet(AscPat(VarPat(x), t));
+                            SigItemLet(Plain, AscPat(VarPat(x), t));
                           },
                           {
                             let* tp = gen_tpat;
+                            let* q = gen_modifier;
                             let+ t = self(size);
-                            SigItemType(tp, t);
+                            SigItemType(q, tp, t);
                           },
                           {
                             let+ tp = gen_tpat_alias(~minimal_idents);
-                            SigItemTypeAbstract(tp);
+                            SigItemTypeAbstract(Plain, tp);
                           },
                         ]),
                     sizes,
@@ -1908,9 +1913,9 @@ let rec shrink_exp: QCheck.Shrink.t(exp) =
             List.filter_map(
               ~f=
                 fun
-                | ModItemLet(_, e)
+                | ModItemLet(_, _, e)
                 | ModItemExp(e)
-                | ModItemModule(_, e) => Some(e)
+                | ModItemModule(_, _, e) => Some(e)
                 | ModItemType(_) => None,
               items,
             ),
@@ -1933,17 +1938,17 @@ and shrink_mod_item: QCheck.Shrink.t(mod_item) =
     (item: mod_item) =>
       Iter.(
         switch (item) {
-        | ModItemLet(p, e) =>
+        | ModItemLet(q, p, e) =>
           shrink_exp(e)
-          >|= ((e: exp) => ModItemLet(p, e))
-          <+> (shrink_pat(p) >|= ((p: pat) => ModItemLet(p, e)))
-        | ModItemType(tpat, t) =>
-          shrink_typ(t) >|= ((t: typ) => ModItemType(tpat, t))
+          >|= ((e: exp) => ModItemLet(q, p, e))
+          <+> (shrink_pat(p) >|= ((p: pat) => ModItemLet(q, p, e)))
+        | ModItemType(q, tpat, t) =>
+          shrink_typ(t) >|= ((t: typ) => ModItemType(q, tpat, t))
         | ModItemExp(e) => shrink_exp(e) >|= ((e: exp) => ModItemExp(e))
-        | ModItemModule(mp, e) =>
+        | ModItemModule(q, mp, e) =>
           shrink_exp(e)
-          >|= ((e: exp) => ModItemModule(mp, e))
-          <+> (shrink_mpat(mp) >|= ((mp: mpat) => ModItemModule(mp, e)))
+          >|= ((e: exp) => ModItemModule(q, mp, e))
+          <+> (shrink_mpat(mp) >|= ((mp: mpat) => ModItemModule(q, mp, e)))
         }
       )
   )
@@ -2257,12 +2262,13 @@ and shrink_sig_item: QCheck.Shrink.t(sig_item) =
     (item: sig_item) =>
       Iter.(
         switch (item) {
-        | SigItemLet(p) => shrink_pat(p) >|= ((p: pat) => SigItemLet(p))
+        | SigItemLet(q, p) =>
+          shrink_pat(p) >|= ((p: pat) => SigItemLet(q, p))
         | SigItemTypeAbstract(_) => Iter.empty
-        | SigItemType(tpat, t) =>
-          shrink_typ(t) >|= ((t: typ) => SigItemType(tpat, t))
-        | SigItemModule(mp) =>
-          shrink_mpat(mp) >|= ((mp: mpat) => SigItemModule(mp))
+        | SigItemType(q, tpat, t) =>
+          shrink_typ(t) >|= ((t: typ) => SigItemType(q, tpat, t))
+        | SigItemModule(q, mp) =>
+          shrink_mpat(mp) >|= ((mp: mpat) => SigItemModule(q, mp))
         }
       )
   );

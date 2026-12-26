@@ -260,6 +260,8 @@ let wild = "_";
 let is_wild = match(regexp("^" ++ wild ++ "$"));
 
 let keywords = [
+  "private",
+  "readonly",
   "fun",
   "let",
   "in",

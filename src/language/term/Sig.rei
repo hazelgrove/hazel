@@ -14,11 +14,16 @@ let hole: list(TermBase.Any.t) => TermBase.Sig.term;
 let cls_of_term: Grammar.sig_term('a) => cls;
 let temp: term => t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type exposure =
+  | Visible(TermBase.Typ.t)
+  /* The optional sum describes the patterns available through the path.
+     It never defines the member for type comparison or normalization. */
+  | Hidden(list(TermBase.TPat.t), option(TermBase.Typ.t));
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type member =
   | Val(Var.t, TermBase.Typ.t)
-  /* A definition includes its type abstractions. Only a declaration without
-     a definition carries the parameter patterns separately. */
-  | Type(Var.t, list(TermBase.TPat.t), option(TermBase.Typ.t));
+  | Type(Var.t, exposure);
 /* What a written item declares. */
 [@deriving show({ with_path: false })]
 type reading =
@@ -45,7 +50,7 @@ let closed: TermBase.signature => ClosedSig.t(t);
 let item_of_member: member => t;
 /* `type name = ty`, the member that the binder with [id] declares, for
    finding it from a path that names it. */
-let type_item: (~id: Id.t, string, TermBase.Typ.t) => t;
+let type_item: (~readonly: bool=?, ~id: Id.t, string, TermBase.Typ.t) => t;
 /* `let x : ty` — a value member, that the binder with [id] declares if given. */
 let val_item: (~id: Id.t=?, string, TermBase.Typ.t) => t;
 /* `module m : ty` — a sub-module member, that the binder with [id] declares
@@ -81,6 +86,13 @@ let same_kind: (member, member) => bool;
 let find_value: (list(member), string) => option(TermBase.Typ.t);
 let find_type_def: (list(member), string) => option(TermBase.Typ.t);
 
+let sum_body: TermBase.Typ.t => TermBase.Typ.t;
+let is_sum: TermBase.Typ.t => bool;
+let hidden_sum: TermBase.Typ.t => exposure;
+let patterns: (list(member), Var.t) => option(TermBase.Typ.t);
+let find_hidden:
+  (list(member), Var.t) =>
+  option((list(TermBase.TPat.t), option(TermBase.Typ.t)));
 let hidden_params: (list(member), string) => option(list(TermBase.TPat.t));
 let hidden_kind: list(TermBase.TPat.t) => TypKind.t;
 let has_type: (list(member), string) => bool;

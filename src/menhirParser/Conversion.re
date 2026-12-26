@@ -1387,10 +1387,14 @@ and ModItem: {
   open IndicatedG.Mod;
   let of_menhir_ast = (item: AST.mod_item): IndicatedG.mod_ => {
     switch (item) {
-    | ModItemLet(p, e) =>
-      mod_let(Pat.of_menhir_ast(p), Exp.of_menhir_ast(e))
-    | ModItemType(tp, t) =>
-      mod_type(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(t))
+    | ModItemLet(q, p, e) => {
+        term: ModLet(q, Pat.of_menhir_ast(p), Exp.of_menhir_ast(e)),
+        annotation: false,
+      }
+    | ModItemType(q, tp, t) => {
+        term: ModType(q, TPat.of_menhir_ast(tp), Typ.of_menhir_ast(t)),
+        annotation: false,
+      }
     | ModItemExp(EmptyHole) =>
       /* A bare `?` at module-item position has a dedicated
          `Mod.EmptyHole` term in the core grammar (used by MakeTerm).
@@ -1403,20 +1407,24 @@ and ModItem: {
          would receive via `wrap_item`'s `ModExp` branch). */
       empty_hole()
     | ModItemExp(e) => mod_exp(Exp.of_menhir_ast(e))
-    | ModItemModule(mp, e) =>
-      module_mod(MPat.of_menhir_ast(mp), Exp.of_menhir_ast(e))
+    | ModItemModule(q, mp, e) => {
+        term: ModuleMod(q, MPat.of_menhir_ast(mp), Exp.of_menhir_ast(e)),
+        annotation: false,
+      }
     };
   };
 
   let of_core = (mod_: IndicatedG.mod_): AST.mod_item => {
     switch (mod_.term) {
-    | ModLet(p, e)
-    | ModRenamed(_, p, e) => ModItemLet(Pat.of_core(p), Exp.of_core(e))
-    | ModType(tp, t) => ModItemType(TPat.of_core(tp), Typ.of_core(t))
+    | ModLet(q, p, e) => ModItemLet(q, Pat.of_core(p), Exp.of_core(e))
+    | ModRenamed(_, p, e) =>
+      ModItemLet(Plain, Pat.of_core(p), Exp.of_core(e))
+    | ModType(q, tp, t) => ModItemType(q, TPat.of_core(tp), Typ.of_core(t))
     | ModExp(e) => ModItemExp(Exp.of_core(e))
-    | ModuleMod(mp, e) => ModItemModule(MPat.of_core(mp), Exp.of_core(e))
+    | ModuleMod(q, mp, e) =>
+      ModItemModule(q, MPat.of_core(mp), Exp.of_core(e))
     | ModVal(x, e) =>
-      ModItemLet(Pat.of_core(IndicatedG.Pat.var(x)), Exp.of_core(e))
+      ModItemLet(Plain, Pat.of_core(IndicatedG.Pat.var(x)), Exp.of_core(e))
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => ModItemExp(EmptyHole)
@@ -1427,29 +1435,38 @@ and SigItem: {
   let of_menhir_ast: AST.sig_item => Language.Grammar.sig_t(bool);
   let of_core: Language.Grammar.sig_t(bool) => AST.sig_item;
 } = {
-  open IndicatedG.Sig;
   let of_menhir_ast = (item: AST.sig_item): Language.Grammar.sig_t(bool) => {
     switch (item) {
-    | SigItemLet(p) => sig_let(Pat.of_menhir_ast(p))
-    | SigItemTypeAbstract(tp) => {
-        term: SigType(TPat.of_menhir_ast(tp), None),
+    | SigItemLet(q, p) => {
+        term: SigLet(q, Pat.of_menhir_ast(p)),
         annotation: false,
       }
-    | SigItemType(tp, t) =>
-      sig_type(TPat.of_menhir_ast(tp), Typ.of_menhir_ast(t))
-    | SigItemModule(mp) => sig_module(MPat.of_menhir_ast(mp))
+    | SigItemTypeAbstract(q, tp) => {
+        term: SigType(q, TPat.of_menhir_ast(tp), None),
+        annotation: false,
+      }
+    | SigItemType(q, tp, t) => {
+        term:
+          SigType(q, TPat.of_menhir_ast(tp), Some(Typ.of_menhir_ast(t))),
+        annotation: false,
+      }
+    | SigItemModule(q, mp) => {
+        term: SigModule(q, MPat.of_menhir_ast(mp)),
+        annotation: false,
+      }
     };
   };
 
   let of_core = (sig_: Language.Grammar.sig_t(bool)): AST.sig_item => {
     switch (sig_.term) {
-    | SigLet(p) => SigItemLet(Pat.of_core(p))
-    | SigType(tp, None) => SigItemTypeAbstract(TPat.of_core(tp))
-    | SigType(tp, Some(t)) => SigItemType(TPat.of_core(tp), Typ.of_core(t))
-    | SigModule(mp) => SigItemModule(MPat.of_core(mp))
+    | SigLet(q, p) => SigItemLet(q, Pat.of_core(p))
+    | SigType(q, tp, None) => SigItemTypeAbstract(q, TPat.of_core(tp))
+    | SigType(q, tp, Some(t)) =>
+      SigItemType(q, TPat.of_core(tp), Typ.of_core(t))
+    | SigModule(q, mp) => SigItemModule(q, MPat.of_core(mp))
     | Invalid(_)
     | EmptyHole
-    | MultiHole(_) => SigItemLet(EmptyHolePat)
+    | MultiHole(_) => SigItemLet(Plain, EmptyHolePat)
     };
   };
 };

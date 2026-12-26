@@ -238,11 +238,11 @@ and mod_ = (acc, m: TermBase.mod_t) =>
   | Invalid(_)
   | EmptyHole => acc
   | MultiHole(l) => list(any, acc, l)
-  | ModLet(p, e)
+  | ModLet(_, p, e)
   | ModRenamed(_, p, e) => exp(pat(acc, p), e)
-  | ModType(tp, t) => typ(tpat(acc, tp), t)
+  | ModType(_, tp, t) => typ(tpat(acc, tp), t)
   | ModExp(e) => exp(acc, e)
-  | ModuleMod(mp, e) => exp(mpat(acc, mp), e)
+  | ModuleMod(_, mp, e) => exp(mpat(acc, mp), e)
   | ModVal(_, e) => exp(acc, e)
   }
 and sig_ = (acc, s: TermBase.sig_t) =>
@@ -250,10 +250,10 @@ and sig_ = (acc, s: TermBase.sig_t) =>
   | Invalid(_)
   | EmptyHole => acc
   | MultiHole(l) => list(any, acc, l)
-  | SigLet(p) => pat(acc, p)
-  | SigType(tp, None) => tpat(acc, tp)
-  | SigType(tp, Some(t)) => typ(tpat(acc, tp), t)
-  | SigModule(mp) => mpat(acc, mp)
+  | SigLet(_, p) => pat(acc, p)
+  | SigType(_, tp, None) => tpat(acc, tp)
+  | SigType(_, tp, Some(t)) => typ(tpat(acc, tp), t)
+  | SigModule(_, mp) => mpat(acc, mp)
   }
 and mpat = (acc, mp: TermBase.mpat_t) =>
   switch (mp.term) {

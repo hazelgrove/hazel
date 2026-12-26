@@ -32,7 +32,10 @@ module Delims = {
        )
     |> List.map(~f=token => token ++ leading_expander);
 
-  let leading_sig = Token.sort_uniq(leading(Sig) @ prefix_keywords(Sig));
+  let leading_sig =
+    Token.sort_uniq(leading(Sig) @ prefix_keywords(Sig))
+    |> List.filter(~f=word => word != "private ");
+  let leading_mod = Token.sort_uniq(leading(Mod) @ prefix_keywords(Mod));
   let leading_exp = leading(Exp);
   let leading_pat = leading(Pat);
   let leading_typ = leading(Typ);
@@ -49,6 +52,7 @@ module Delims = {
     | Exp => leading_exp
     | Pat => leading_pat
     | Typ => leading_typ
+    | Mod => leading_mod
     | Sig => leading_sig
     | Drv(Jdmt | Ctx | Prop | Exp) => leading_drv_exp
     | Drv(Typ) => leading_drv_typ

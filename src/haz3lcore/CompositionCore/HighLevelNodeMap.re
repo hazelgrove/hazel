@@ -253,10 +253,10 @@ module Namer = {
       }
     | InfoMod({ user_term: item, _ }) =>
       switch (item.term) {
-      | ModLet(pat, _)
+      | ModLet(_, pat, _)
       | ModRenamed(_, pat, _) => mk_name_from_pat(pat)
-      | ModType(tpat, _) => mk_name_from_tpat(tpat)
-      | ModuleMod(mp, _) => mk_name_from_mpat(mp)
+      | ModType(_, tpat, _) => mk_name_from_tpat(tpat)
+      | ModuleMod(_, mp, _) => mk_name_from_mpat(mp)
       | ModVal(name, _) => name
       | ModExp(_) => "{expression}"
       | Invalid(name) => name

@@ -316,6 +316,8 @@ let rows_of: family => list(row) =
   | Theorem => [mk_pre_c(L, P.let_, Exp, [Pat, Exp])]
   | TypeAlias => [mk_pre_c(L, P.let_, Exp, [TPat, Typ])]
   | ModBody => [mk_op_c(LT, Exp, [Mod]), mk_op_c(LT, Typ, [Sig])]
+  | Private
+  | Readonly => [mk_pre_c(L, P.let_, Mod, []), mk_pre_c(L, P.let_, Sig, [])]
   | ModLet => [mk_pre_c'(L, P.let_, Mod, [Pat], Exp)]
   | ModType => [
       mk_pre_c'(L, P.let_, Mod, [TPat], Typ),
