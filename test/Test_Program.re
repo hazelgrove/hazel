@@ -45,16 +45,20 @@ let partition =
     "a cut owns each piece once, even with missing delimiters",
   );
 
-let programs = F.item_programs(~root=Exp);
 let editing =
   QuickAndSlow.law(
     ~quick=1,
     ~count=300,
     "cell edits commute with join",
-    F.edits_of(programs),
-    ((start, left, ns)) => {
+    QCheck.(pair(bool, F.edits_of(F.item_programs(~root=Exp)))),
+    ((mod_root, (start, left, ns))) => {
+      let root = mod_root ? Sort.Mod : Exp;
+      let programs = F.item_programs(~root);
       let z =
-        F.position(CorpusUtil.seg_of(programs[start]) |> Zipper.unzip, left);
+        F.position(
+          CorpusUtil.seg_of(~root, programs[start]) |> Zipper.unzip,
+          left,
+        );
       let rec steps = (z, p, actions) => {
         check(z, p);
         switch (actions, Program.active(p)) {
@@ -66,13 +70,13 @@ let editing =
           let expected = ref(None);
           let next =
             Program.edit(
-              ~root=Exp,
+              ~root,
               cell,
               joined => {
                 if (!Poly.equal(z, joined)) {
                   QCheck.Test.fail_report("different edit site");
                 };
-                let result = F.apply(joined, a);
+                let result = F.apply_at(~root, joined, a);
                 expected := Some(result);
                 result;
               },
@@ -83,7 +87,7 @@ let editing =
       };
       steps(
         z,
-        Program.divide(~root=Exp, Program.whole(z)),
+        Program.divide(~root, Program.whole(z)),
         List.concat_map(ns, ~f=F.wide_edit),
       );
       true;
@@ -97,14 +101,16 @@ let elsewhere =
     ~quick=3,
     ~count=100,
     "typing in another cell changes that definition alone",
-    QCheck.(triple(int_bound(8), int_bound(8), int_bound(9))),
-    ((above, below, digit)) => {
-      let line = i => "let x" ++ Int.to_string(i) ++ " = 1 in\n";
+    QCheck.(quad(bool, int_bound(8), int_bound(8), int_bound(9))),
+    ((mod_root, above, below, digit)) => {
+      let root = mod_root ? Sort.Mod : Exp;
+      let sep = mod_root ? ";\n" : " in\n";
+      let line = i => "let x" ++ Int.to_string(i) ++ " = 1" ++ sep;
       let index = above + 1;
       let source =
         String.concat(List.init(index + below + 1, ~f=line)) ++ "0";
-      let initial = Zipper.unzip(CorpusUtil.seg_of(source));
-      let p = Program.divide(~root=Exp, Program.whole(initial));
+      let initial = Zipper.unzip(CorpusUtil.seg_of(~root, source));
+      let p = Program.divide(~root, Program.whole(initial));
       let c = List.nth_exn(Program.cells(p), index);
       let point = row =>
         Action.Move(
@@ -117,7 +123,7 @@ let elsewhere =
           ),
         );
       let local = Zipper.caret_to_start(Program.for_editor(c));
-      let measured = CachedSyntax.init(~root=Exp, local).measured;
+      let measured = CachedSyntax.init(~root, local).measured;
       let local =
         Option.value_exn(
           Move.to_point(
@@ -132,12 +138,13 @@ let elsewhere =
       let action = Action.Insert(Int.to_string(digit));
       let next =
         Program.edit(
-          ~root=Exp,
+          ~root,
           Program.from_editor(c, local),
-          z => F.apply(z, action),
+          z => F.apply_at(~root, z, action),
           p,
         );
-      let expected = F.apply(F.apply(initial, point(index)), action);
+      let expected =
+        F.apply_at(~root, F.apply_at(~root, initial, point(index)), action);
       let text = z => Printer.of_segment(Zipper.zip(z));
       check(initial, p);
       String.equal(text(Program.join(next)), text(expected))
