@@ -631,7 +631,13 @@ let inside = (shape, n, slow, (index, digit)) => {
   let needle = EditorWork.literal(index);
   let z = after_token(z, needle);
   let more: list(Action.t) =
-    slow ? [Destruct(Local(Left, ByChar)), Insert("(")] : [];
+    /* Pasting against the numeral can join the let to it and leave
+       a bare in among the pieces of the case. */
+    if (Poly.equal(shape, EditorWork.LocalRules) && !slow) {
+      [Paste("let y = 2 in\ny")];
+    } else {
+      slow ? [Destruct(Local(Left, ByChar)), Insert("(")] : [];
+    };
   ignore(draw_edits(z, [Action.Insert(string_of_int(digit)), ...more]));
   true;
 };

@@ -846,22 +846,25 @@ type interior = {
   path: list((int, Tile.t)),
   content: Segment.t,
 };
+let collection_child = (p: Piece.t) =>
+  switch (p) {
+  | Tile({ form: Compound(ListLit | Case), children: [content], _ } as t)
+      when Tile.is_complete(t) =>
+    Some((t, content))
+  /* Forms are open data. Only these two have elements or rules. */
+  | Tile(_)
+  | Secondary(_)
+  | Grout(_)
+  | Projector(_) => None
+  };
 let collection = (lv: level, k: int): option(interior) => {
-  let accept = (path, i, p: Piece.t) =>
-    switch (p) {
-    | Tile({ form: Compound(ListLit | Case), children: [content], _ } as t)
-        when Tile.is_complete(t) =>
-      Some({
+  let accept = (path, i, p) =>
+    Option.map(collection_child(p), ~f=((t, content)) =>
+      {
         path: path @ [(i, t)],
         content,
-      })
-    /* Forms are open data, so they cannot all be listed. None is always
-       right: the item is then read and measured without this split. */
-    | Tile(_)
-    | Secondary(_)
-    | Grout(_)
-    | Projector(_) => None
-    };
+      }
+    );
   if (k >= Array.length(lv.spans)) {
     None;
   } else {

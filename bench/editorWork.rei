@@ -21,7 +21,12 @@ type definition =
   | Rules
   | Bindings
   | MemberBindings
-  | BindingsToRules;
+  | BindingsToRules
+  | LocalRows
+  | LocalElements
+  | LocalRules
+  | MemberLocalRows
+  | InlineLocalRows;
 let definitions: list(definition);
 let name: definition => string;
 let literal: int => string;

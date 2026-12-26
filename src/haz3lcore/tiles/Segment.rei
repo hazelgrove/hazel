@@ -24,6 +24,8 @@ let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 /* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
    to its left */
 let label_fits_after: Nib.Shape.t => bool;
+/* Calls to [skel], for the editor work budgets. */
+let skels_built: ref(int);
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {
   type seg = t;
@@ -132,11 +134,14 @@ module SecondaryCollection: {
   type levels = Stdlib.Hashtbl.t(Util.Id.t, level);
   /* [levels] receives every level read on the way; [skel] is the top
      level's, if the caller has it. [child_read] can skip a parsed child
-     or supply its skeleton while collecting its secondary again. */
+     or supply its skeleton while collecting its secondary again.
+     [parsed_operand] names a prefix in this segment whose right
+     operand already has its secondary, like a skipped child. */
   let collect:
     (
       ~levels: levels,
       ~child_read: (Util.Id.t, t) => child=?,
+      ~parsed_operand: Util.Id.t=?,
       ~skel: Skel.t=?,
       t
     ) =>
