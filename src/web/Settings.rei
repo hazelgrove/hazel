@@ -19,6 +19,7 @@ module Model: {
     show_debug_panel: bool,
     explainThis: ExplainThisModel.Settings.t,
     sidebar: SidebarModel.Settings.t,
+    sidebar_width: int,
     /* Until the first explicit choice, show it where there is room. */
     outline_visible: option(bool),
     outline_width: int,
@@ -110,6 +111,7 @@ module Update: {
     | ShowDebugPanel
     | Evaluation(evaluation)
     | Sidebar(SidebarModel.Settings.action)
+    | SidebarWidth(int)
     | ShowOutline(bool)
     | OutlineWidth(int)
     | ExplainThis(ExplainThisModel.Settings.action)

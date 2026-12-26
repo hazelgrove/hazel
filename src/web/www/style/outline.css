@@ -1,6 +1,8 @@
 /* Left of the program and its focus bar. Both page bars stay full width. */
 #page:has(> #outline-sidebar) {
-  grid-template-columns: auto minmax(0, 1fr) fit-content(18em);
+  /* Even two panels saved at their widest leave the program and the
+     right-hand tabs in reach. Shrink the panels to fit on a small page. */
+  grid-template-columns: minmax(0, max-content) minmax(min(25vw, 18em), 1fr) minmax(0, max-content);
 }
 
 #page:has(> #outline-sidebar) > :is(#top-bar, #bottom-bar) {
@@ -13,6 +15,12 @@
 
 #page:has(> #outline-sidebar) > #sidebars {
   grid-column: 3;
+  min-width: 0;
+}
+
+#page:has(> #outline-sidebar) #side-bar {
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 #outline-sidebar {
@@ -21,7 +29,7 @@
   display: flex;
   flex-direction: column;
   position: relative;
-  max-width: 50vw;
+  max-width: min(50vw, 100%);
   min-width: 0;
   background: var(--surface-default);
   border-right: 1px solid var(--border-default);
@@ -70,17 +78,8 @@
   writing-mode: vertical-rl;
 }
 
-.outline-resize {
-  position: absolute;
+#outline-sidebar > .resize-handle {
   inset: 0 -3px 0 auto;
-  width: 6px;
-  z-index: 1;
-  cursor: col-resize;
-  touch-action: none;
-}
-
-.outline-resize:is(:hover, :active, :focus-visible) {
-  background: var(--border-default);
 }
 
 .outline-empty {
