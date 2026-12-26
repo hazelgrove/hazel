@@ -3091,33 +3091,54 @@ let opener_reach = (~sort, above: list(unit_), seg: Segment.t): int => {
   /* backward from the closer: [n] units up. [below]: a linebreak lies
      between; [semi]: a `;` does; [gap]: one lies before the next content.
      [cut]: [rev] ends its unit, and the next starts on a new line: one
-     that starts mid-line would be read, alone, as starting it */
-  let rec go = (n, ~below, ~semi, ~gap, ~cut, rev: Segment.t, above) =>
+     that starts mid-line would be read, alone, as starting it. [ruled]: bare
+     rules lie between, whose `case` takes in the statements before them */
+  let rec go = (n, ~ruled, ~below, ~semi, ~gap, ~cut, rev: Segment.t, above) =>
     switch (rev, above) {
     | ([], []) => n
     | ([], [(unit, _), ...above]) =>
-      go(n + 1, ~below, ~semi, ~gap, ~cut=gap, List.rev(unit), above)
+      go(n + 1, ~ruled, ~below, ~semi, ~gap, ~cut=gap, List.rev(unit), above)
     | ([Secondary(_) as p, ...rest], _) =>
       let lb = Piece.is_linebreak(p);
-      go(n, ~below=below || lb, ~semi, ~gap=gap || lb, ~cut, rest, above);
+      go(
+        n,
+        ~ruled,
+        ~below=below || lb,
+        ~semi,
+        ~gap=gap || lb,
+        ~cut,
+        rest,
+        above,
+      );
     | ([Grout(_) | Projector(_), ...rest], _) =>
-      go(n, ~below, ~semi, ~gap=false, ~cut=false, rest, above)
+      go(n, ~ruled, ~below, ~semi, ~gap=false, ~cut=false, rest, above)
     | ([Tile(t) as p, ...rest], _) =>
-      let walled = below && opens_statement(t) && starts_line(rest, above);
+      let ruled = ruled || Tile.is_case_rule(t);
+      let walled =
+        !ruled && below && opens_statement(t) && starts_line(rest, above);
       let headed = !semi && member_head(p);
       let ended = at_members(sort) && Piece.is_semi(p);
       if (walled || headed || ended) {
         cut ? n - 1 : n;
       } else {
         let semi = semi || Piece.is_semi(p);
-        go(n, ~below, ~semi, ~gap=false, ~cut=false, rest, above);
+        go(n, ~ruled, ~below, ~semi, ~gap=false, ~cut=false, rest, above);
       };
     };
   switch (List.split_while(seg, ~f=p => !closer(p))) {
   | (_, []) => 0
   | (before, _) =>
     let rev = List.rev(before);
-    go(0, ~below=false, ~semi=false, ~gap=false, ~cut=false, rev, above);
+    go(
+      0,
+      ~ruled=false,
+      ~below=false,
+      ~semi=false,
+      ~gap=false,
+      ~cut=false,
+      rev,
+      above,
+    );
   };
 };
 

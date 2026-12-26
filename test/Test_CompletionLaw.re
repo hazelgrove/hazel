@@ -961,6 +961,12 @@ let openers: list((string, Sort.t, string, string)) = [
     "let x = 1 in let y = 2 in\n3)",
     "let x = 1 in (let y = 2 in\n3)",
   ),
+  (
+    "over a line's `let` that the `case` of the rules below takes in",
+    Exp,
+    "2;\ncase 2\n\nlet y = 3 in 1\n| _ => 4 )",
+    "(2;\ncase 2end\n\ncaselet y = 3 in 1\n| _ => 4end )",
+  ),
 ];
 
 /* compared without the spaces, which an inserted word has none of */
@@ -1250,6 +1256,12 @@ let edits = [
     "let b = let y = 1 in\n  let x = 2 in 1;\nlet a = 1;",
     (2, 1),
     List.init(3, ~f=_ => Action.Destruct(Local(Left, ByChar))),
+  ),
+  (
+    "a member's `=` deleted, so that it takes that of the `let` after it",
+    "let a = let y = 1;\n  1 in\n  2;",
+    (0, 10),
+    List.init(4, ~f=_ => Action.Destruct(Local(Left, ByChar))),
   ),
 ];
 let edit_case = ((name, program, (row, col), keys)) =>
