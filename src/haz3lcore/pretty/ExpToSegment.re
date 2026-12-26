@@ -336,10 +336,28 @@ type sides = {
   open_at: Direction.t => option(Precedence.t),
   ends_in_type: unit => bool,
 };
-let closed = {open_at: _ => None, ends_in_type: () => false};
-let infix = p => {...closed, open_at: _ => Some(p)};
-let prefix = p => {...closed, open_at: fun | Left => None | Right => Some(p)};
-let postfix = p => {...closed, open_at: fun | Left => Some(p) | Right => None};
+let closed = {
+  open_at: _ => None,
+  ends_in_type: () => false,
+};
+let infix = p => {
+  ...closed,
+  open_at: _ => Some(p),
+};
+let prefix = p => {
+  ...closed,
+  open_at:
+    fun
+    | Left => None
+    | Right => Some(p),
+};
+let postfix = p => {
+  ...closed,
+  open_at:
+    fun
+    | Left => Some(p)
+    | Right => None,
+};
 let holes_searched = ref(0);
 let looser = (a: option(Precedence.t), b: option(Precedence.t)) =>
   Option.merge(a, b, ~f=Int.max);
@@ -377,8 +395,10 @@ let rec sides = (piece: Any.t): sides => {
     | Ap(Reverse, r, _) => ending(Exp(r), infix(Precedence.eqs))
     | Tuple([]) => closed
     | Tuple(es) =>
-      ending(Exp(TupleEntry.value(List.last_exn(es))),
-             infix(List.length(es) == 1 ? Precedence.lab : Precedence.comma))
+      ending(
+        Exp(TupleEntry.value(List.last_exn(es))),
+        infix(List.length(es) == 1 ? Precedence.lab : Precedence.comma),
+      )
     | Ap(Forward, _, _)
     | TypAp(_)
     | DeferredAp(_) => postfix(Precedence.ap)
@@ -431,8 +451,10 @@ let rec sides = (piece: Any.t): sides => {
     | Asc(_, t) => ending(Typ(t), before_type(Precedence.asc, t))
     | Tuple([]) => closed
     | Tuple(ps) =>
-      ending(Pat(TupleEntry.value(List.last_exn(ps))),
-             infix(List.length(ps) == 1 ? Precedence.lab : Precedence.comma))
+      ending(
+        Pat(TupleEntry.value(List.last_exn(ps))),
+        infix(List.length(ps) == 1 ? Precedence.lab : Precedence.comma),
+      )
     | Ap(_) => postfix(Precedence.ap)
     | Atom(_)
     | EmptyHole
@@ -455,7 +477,9 @@ let rec sides = (piece: Any.t): sides => {
     | Prod(_) => infix(Precedence.comma)
     | Arrow(_, t) => before_type(Precedence.type_arrow, t)
     | Sum([]) => closed // the atomic token Void
-    | Sum(variants) when ConstructorMap.has_leading_plus(~ids=t.annotation.ids, variants) => prefix(Precedence.or_)
+    | Sum(variants)
+        when ConstructorMap.has_leading_plus(~ids=t.annotation.ids, variants) =>
+      prefix(Precedence.or_)
     | Sum(_) => infix(Precedence.type_plus)
     | TypTuple([]) => closed
     | TypTuple(_) => infix(Precedence.comma)
@@ -505,14 +529,14 @@ let rec sides = (piece: Any.t): sides => {
   | Sig(_)
   | MPat(_)
   | Any(_) => closed
-  }
-
+  };
 }
 /* An ascription, extension or arrow can leave a looser operator
    open inside its type. */
 and before_type = (operator: Precedence.t, t: Typ.t): sides => {
   ...closed,
-  open_at: fun
+  open_at:
+    fun
     | Left => Some(operator)
     | Right => {
         incr(types_searched);
@@ -534,7 +558,8 @@ and hole_sides =
     | (Some(_), [_], Left) => None
     | (_, [first, ..._], Left) => looser(own, sides(first).open_at(Left))
     | (_, _, Right) when is_hole_application(ann, pieces) => None
-    | (_, [_, ..._], Right) => looser(own, Lazy.force(last).open_at(Right))
+    | (_, [_, ..._], Right) =>
+      looser(own, Lazy.force(last).open_at(Right))
     };
   let ends_in_type = () =>
     switch (sort, List.last(pieces)) {
@@ -542,7 +567,10 @@ and hole_sides =
     | (Exp | Pat, Some(Exp(_) | Pat(_))) => Lazy.force(last).ends_in_type()
     | _ => false
     };
-  {open_at, ends_in_type};
+  {
+    open_at,
+    ends_in_type,
+  };
 };
 
 /* The loosest operator open on either side. */
@@ -630,7 +658,10 @@ let paren_param =
     (~parenthesization: Settings.parenthesization, pat: Pat.t): Pat.t =>
   switch (parenthesization, pat.term) {
   | (Defensive, Asc(_, t))
-      when Option.exists(sides(Typ(t)).open_at(Right), ~f=p => p > Precedence.asc) =>
+      when
+        Option.exists(sides(Typ(t)).open_at(Right), ~f=p =>
+          p > Precedence.asc
+        ) =>
     Pat.fresh(Parens(pat))
   /* no other pattern ends in a type of its own */
   | _ => pat
@@ -648,7 +679,9 @@ let rec holds_terms = (~in_binder=false, typ: Typ.t): bool => {
     (
       in_binder
       || !operator_ends_type(typ.annotation)
-      && Option.for_all(sides(Typ(typ)).open_at(Left), ~f=p => p < Precedence.asc)
+      && Option.for_all(sides(Typ(typ)).open_at(Left), ~f=p =>
+           p < Precedence.asc
+         )
     )
     && List.exists(pieces, ~f=piece =>
          switch (piece) {
@@ -854,8 +887,10 @@ let paren_juxtaposed =
   let reads_bare = (side: Direction.t, open_: option(Precedence.t)) =>
     switch (side, open_) {
     | (_, None) => true
-    | (Right, Some(p)) => Precedence.right_takes_operand(~left=operator, ~right=p)
-    | (Left, Some(p)) => !Precedence.right_takes_operand(~left=p, ~right=operator)
+    | (Right, Some(p)) =>
+      Precedence.right_takes_operand(~left=operator, ~right=p)
+    | (Left, Some(p)) =>
+      !Precedence.right_takes_operand(~left=p, ~right=operator)
     };
   let after_operator = i =>
     i > 0 || List.length(pieces) == 1 && Option.is_some(op_lexeme(ann));
@@ -873,7 +908,7 @@ let paren_juxtaposed =
        (`x:[Bool]  [1, 2]` reads `[1, 2]` into the type). A type is a piece of a
        term's hole only where it follows a type (the `y` of
        `fun x : Int  y -> 1`): parens would give it a term to follow. */
-    | [(piece, edges), ((next, _) as pair), ...rest] => [
+    | [(piece, edges), (next, _) as pair, ...rest] => [
         edges.ends_in_type() && !starts_in_type(next)
           ? enclose(piece) : piece,
         ...close_types([pair, ...rest]),
@@ -1962,8 +1997,17 @@ and parenthesize_sig_item =
       term: (SigLet(p): Sig.term),
     };
   | SigModule(mp) =>
-    let mp = parenthesize_mpat(~parenthesization, ~show_filters, ~show_ascriptions, mp);
-    {...item, term: (SigModule(mp): Sig.term)};
+    let mp =
+      parenthesize_mpat(
+        ~parenthesization,
+        ~show_filters,
+        ~show_ascriptions,
+        mp,
+      );
+    {
+      ...item,
+      term: (SigModule(mp): Sig.term),
+    };
   | SigType(tp, t) =>
     let t =
       parenthesize_typ(~parenthesization, ~show_filters, ~show_ascriptions, t)
@@ -2284,22 +2328,31 @@ and parenthesize_label =
           switch (parenthesization, kids) {
           | (Defensive, [kid]) =>
             let open_at = sides(kid).open_at;
-            switch (looser(open_at(Left), open_at(Right)), kid) {
-            | (Some(loosest), _) =>
-              loosest >= beside ? [enclose(kid)] : kids
+            switch (open_at(Left), open_at(Right), kid) {
             /* The float `infinity` is spelled as a name. */
-            | (None, Exp({ term: Atom(a), _ }) | Pat({ term: Atom(a), _ }))
+            | (
+                None,
+                None,
+                Exp({ term: Atom(a), _ }) | Pat({ term: Atom(a), _ }),
+              )
                 when Token.is_label_name(Atom.to_literal(a)) => [
                 enclose(kid),
               ]
             | (
+                None,
                 None,
                 Exp({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
                 Pat({ term: Parens(_) | Tuple([]) | Atom(_), _ }) |
                 Typ({ term: Parens(_) | Prod([]), _ }),
               ) => kids
             /* a name: bare, it would be the label */
-            | (None, _) => [enclose(kid)]
+            | (None, None, _) => [enclose(kid)]
+            /* Only the side facing the dot or equals sign competes with it.
+               In x.a !!! -1 the minus on the far side cannot take the dot. */
+            | (left, right, _) =>
+              let facing = beside == Precedence.lab ? right : left;
+              Option.exists(facing, ~f=p => p >= beside)
+                ? [enclose(kid)] : kids;
             };
           | (Defensive | Structural, _) => kids
           },
@@ -3675,7 +3728,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
       and+ e2 = go(e2);
       let e2 = settings.inline ? e2 : [Secondary(mk_newline(Id.mk()))] @ e2;
       wrap(exp, [mk_form(Let, id, [p, e1])] @ e2);
-    };
+    }
   | Theorem(p, thm, e) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -4445,7 +4498,8 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
     wrap(typ, [mk_form(SumSingle, id, [])] @ t);
   | Sum([t, ...ts]) =>
     let n = PadIds.necessary_ids(typ);
-    let has_leading = ConstructorMap.has_leading_plus(~ids=IdTagged.ids(typ), [t, ...ts]);
+    let has_leading =
+      ConstructorMap.has_leading_plus(~ids=IdTagged.ids(typ), [t, ...ts]);
     /* The entries after the first, each behind its plus. Not List.concat,
        which would put no space before a plus. */
     let plus_entries = (ids, ts) =>
@@ -4895,11 +4949,13 @@ let rec drop_crossed_parens =
         : Segment.t => {
   let is_open = (p: Piece.t) =>
     switch (p) {
-    | Tile(t) => !Tile.has_end(Left, t)
+    | Tile(t) =>
+      !Tile.has_end(Left, t)
       /* An unfinished definition with an equals sign needs grouping
          in a module, or it turns into a declaration. Its missing `in`
          cannot take the closing paren. */
-      || (!Tile.has_end(Right, t) && !(Tile.is_definition_form(t) && Tile.r_shard(t) == 1))
+      || !Tile.has_end(Right, t)
+      && !(Tile.is_definition_form(t) && Tile.r_shard(t) == 1)
     | Grout(_)
     | Secondary(_)
     | Projector(_) => false
@@ -5213,11 +5269,16 @@ let any_to_segment =
     | Asc(x, _) when hidden_asc => x
     /* The fixpoint added by elaboration binds the same pattern, possibly
        with a cast inserted by cast_param. Compare before adding parens. */
-    | Let(p, {term: FixF(bound, def, _), _}, body)
-        when settings.hide_fixpoints &&
-          Pat.fast_equal(StaticsBase.without_inserted_casts(p),
-                         StaticsBase.without_inserted_casts(bound)) =>
-      {...e, term: Let(p, def, body)}
+    | Let(p, { term: FixF(bound, def, _), _ }, body)
+        when
+          settings.hide_fixpoints
+          && Pat.fast_equal(
+               StaticsBase.without_inserted_casts(p),
+               StaticsBase.without_inserted_casts(bound),
+             ) => {
+        ...e,
+        term: Let(p, def, body),
+      }
     | Asc(_)
     | Filter(Filter(_), _)
     | Invalid(_)
