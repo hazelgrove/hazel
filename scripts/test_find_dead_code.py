@@ -145,6 +145,24 @@ and related uids:{{}}
                     self.assertEqual([r["kind"] for r in rows if not r["sup"]], expected)
 
 
+class Bindings(unittest.TestCase):
+    def test_a_wrapped_type_does_not_hide_the_binding(self):
+        for source, expected in [
+            (["let x: int = 1;"], ["DEAD"]),
+            (["let x:", "  (~a: int=?) => int =", "  f;"], ["DEAD"]),
+            (["let x", "    : int =", "  1;"], ["DEAD"]),
+            (["let x: int;", "let y = 1;"], []),
+            (["let x:", "  (~a: int=?) => int;", "let y = 1;"], []),
+        ]:
+            with self.subTest(source=source):
+                occ = {"A.1": {dead.Occurrence("src/A.re", 1, 4, 1, 5, "x")}}
+                analyzer = dead.Analyzer(occ, {"A": ["src/A.re"]})
+                analyzer._src = {"src/A.re": source}
+                analyzer._contracted = set()
+                rows, _ = analyzer.run()
+                self.assertEqual([r["kind"] for r in rows], expected)
+
+
 class Marks(unittest.TestCase):
     def check(self, mark, *, test=False, live=False):
         path = "src/A.re"

@@ -100,9 +100,10 @@ FRAME_RE = re.compile(r"[{}, ]*(?:\d+ approx shapes: [ {},]*)?(?:and shapes for 
 # refmt puts an attribute after "and" on the same line. OCaml uses
 # let[@keep "..."]. The AST reader validates the attribute payload.
 BINDER = re.compile(r'^\s*(let|and)(?:\s*\[@(?:keep|for_tests)\b.*\])?\s+(rec\s+)?$')
-# ...and be followed by a real `=`. Rejects signature declarations inside inline
-# module types, e.g. `module Exp: { let pat_of_mpat: ... => AST.pat; }`.
-BINDS = re.compile(r"(?<![=<>!:+\-*/&|^])=(?![=>])")
+# ...and be followed by a real `=`, on a later line if refmt wraps the type.
+# Rejects signature declarations inside inline module types, e.g.
+# `module Exp: { let pat_of_mpat: (~a: int=?) => AST.pat; }`.
+BINDS = re.compile(r"(?<![=<>!:+\-*/&|^])=(?![=>?])")
 CHAIN = re.compile(r"^(let|type|module|exception|external|and|class)\b")
 CLOSER = re.compile(r"^[}\])>;]")
 
@@ -554,7 +555,8 @@ class Analyzer:
                 m = BINDER.match(line[:o.start])
                 if not m:
                     continue
-                if not BINDS.search(line[o.end:]):
+                _, last = self.span(path, o.line)
+                if not BINDS.search("\n".join([line[o.end:], *lines[o.line:last]])):
                     continue
                 if o.name[:1].isupper():  # `and Exp: {...}` in a module rec chain
                     continue
