@@ -201,7 +201,7 @@ let lengthen = program => {
    of their form, and both kinds of line ends. Each token is followed by a gap.
    The shrinker drops tokens. [often] are more likely than the others. */
 let tokens_text = ts => String.concat(List.map(~f=((t, g)) => t ++ g, ts));
-let arb_tokens = (~often=[], ()) => {
+let arb_tokens_with = (~often) => {
   let tokens = [
     "a",
     "1",
@@ -267,6 +267,8 @@ let arb_tokens = (~often=[], ()) => {
     |> set_print(tokens_text)
   );
 };
+
+let arb_tokens = arb_tokens_with(~often=[]);
 
 let same = (~min_segment_size=?, ~root=Sort.Exp, name, text) =>
   Alcotest.test_case(name, `Quick, () =>
@@ -393,7 +395,7 @@ let tests = (
       ~count=150,
       ~min_segment_size=1,
       ~root=Exp,
-      arb_tokens(),
+      arb_tokens,
       tokens_text,
     )
   @ [
@@ -412,7 +414,7 @@ let tests = (
       ~count=100,
       ~min_segment_size=1,
       ~root=Drv(Exp),
-      arb_tokens(),
+      arb_tokens,
       tokens_text,
     )
   @ law(
@@ -423,7 +425,7 @@ let tests = (
       ~min_segment_size=1,
       ~root=Mod,
       /* It is cut only after a member, that is at a [;]. */
-      arb_tokens(~often=[";", ";", ";", ";", ";", ";"], ()),
+      arb_tokens_with(~often=[";", ";", ";", ";", ";", ";"]),
       tokens_text,
     )
   @ law(

@@ -255,7 +255,12 @@
             document.removeEventListener("focusin", keepFocus, true);
             overlay.parentNode.removeChild(overlay);
             style.parentNode.removeChild(style);
-            /* With the modal gone the loading spinner shows; boot. */
+            /* With the modal gone the loading spinner shows; boot. If hazel.js
+               has not queued boot yet, end "browser warning" here so the wait
+               stops on click; otherwise boot() starts the next phase at once. */
+            if (window.hazelLoadPhase && waiters.length === 0) {
+              window.hazelLoadPhase("starting scripts");
+            }
             release();
           });
 
@@ -272,6 +277,8 @@
           document.body.appendChild(overlay);
           document.addEventListener("focusin", keepFocus, true);
           button.focus();
+          /* End "starting scripts" while the user reads the warning. */
+          if (window.hazelLoadPhase) window.hazelLoadPhase("browser warning");
         }
       })();
     </script>
@@ -291,8 +298,142 @@
           </div>
         </div>
         loading
+        <!-- Not a live region: the list is rebuilt ten times a second, and a
+             screen reader would read all of it out each time. -->
+        <div id="load-timeline"></div>
       </div>
     </div>
+    <!-- The load's phases and their times. Each phase runs from one mark to the
+         next: this script starts the first at navigation, and the browser
+         check (when shown) and Main.re mark the rest through hazelLoadPhase
+         (see LoadTimeline.re).
+         The list under the nut is an aid for a slow load: it stays empty until
+         SHOW_AFTER, then shows all phases so far. Most of the load is long
+         synchronous work on the main thread, where neither the timer runs nor
+         the page repaints, so each mark checks the time too. Bonsai's first
+         frame replaces the loading screen and the list with it.
+         The phases are recorded in any case, on window.hazelLoadTimeline,
+         which the developer sidebar's Loading section shows. Times are ms
+         after navigation (performance.now). "downloading" also gets the bytes
+         it transferred and their size as shown, or "from cache", where the
+         browser tells. The total ends at the first frame and leaves out the
+         work that follows it: deferred type checking (statics, postponed
+         225 ms by StaticsDebounce), evaluation in the worker, and the
+         re-renders they trigger.
+         test/Test_LoadTimeline.re runs this script, with the browser check's,
+         against a stubbed page. -->
+    <script id="load-timeline-script">
+      (function () {
+        var T = (window.hazelLoadTimeline = {
+          phases: [{ name: "downloading", start: 0, ms: null }],
+          total: null,
+          done: false,
+        });
+        var el = document.getElementById("load-timeline");
+        var loading = document.querySelector("#container .loading");
+        /* The oldest browsers that get the warning cannot list the resources. */
+        if (!el || !loading || !window.performance || !performance.getEntriesByType) return;
+        var SHOW_AFTER = 2000; /* ms after navigation */
+        var secs = function (ms) { return (ms / 1000).toFixed(1) + " s"; };
+        var current = function () { return T.phases[T.phases.length - 1]; };
+        /* What had been fetched when "downloading" ended. A file was
+           downloaded if transferSize exceeds both encodedBodySize (body
+           alone) and HEADERS: a download reports 300 bytes more than its body
+           (Resource Timing's fixed amount for headers), a file the server only
+           confirmed reports just the 300, which can be more than a small
+           style sheet has, and one taken from the cache unasked reports 0. */
+        var HEADERS = 300;
+        var measure = function (p, end) {
+          var files = performance.getEntriesByType("resource").filter(function (e) {
+            return e.responseEnd <= end && e.transferSize !== undefined && e.encodedBodySize > 0;
+          });
+          if (!files.length) return;
+          p.bytes = files.reduce(function (n, e) { return n + e.transferSize; }, 0);
+          var downloaded = files.some(function (e) { return e.transferSize > Math.max(e.encodedBodySize, HEADERS); });
+          p.size = !downloaded ? "from cache"
+            : p.bytes < 1e6 ? Math.round(p.bytes / 1e3) + " kB"
+            : (p.bytes / 1e6).toFixed(1) + " MB";
+        };
+        var row = function (cls, name, time) {
+          var a = document.createElement("span");
+          var b = document.createElement("span");
+          a.className = "name " + cls;
+          b.className = "time " + cls;
+          a.textContent = name;
+          b.textContent = time;
+          el.appendChild(a);
+          el.appendChild(b);
+        };
+        var render = function () {
+          var t = performance.now();
+          if (t <= SHOW_AFTER) return;
+          el.textContent = "";
+          T.phases.forEach(function (p) {
+            var running = p.ms === null;
+            var name = p.size ? p.name + " " + p.size : p.name;
+            row(running ? "running" : "", name, secs(running ? t - p.start : p.ms));
+          });
+        };
+        var close = function (t) {
+          var p = current();
+          if (p.ms === null) p.ms = t - p.start;
+        };
+        var timer = setInterval(render, 100);
+        window.hazelLoadPhase = function (name) {
+          if (T.done) return;
+          var t = performance.now(), p = current();
+          /* The first mark comes once hazel.js has run: split the time
+             before it at the moment hazel.js finished downloading. */
+          if (p.name === "downloading") {
+            var r = performance.getEntriesByType("resource").filter(function (e) {
+              return /\/hazel\.js(\?|$)/.test(e.name);
+            })[0];
+            if (r && r.responseEnd > p.start && r.responseEnd < t) {
+              p.ms = r.responseEnd - p.start;
+              measure(p, r.responseEnd);
+              T.phases.push({ name: "starting scripts", start: r.responseEnd, ms: null });
+            } else p.name = "loading scripts";
+          }
+          close(t);
+          T.phases.push({ name: name, start: t, ms: null });
+          render();
+        };
+        var finish = function () {
+          if (T.done) return;
+          var t = performance.now();
+          close(t);
+          T.total = t;
+          T.done = true;
+          clearInterval(timer);
+        };
+        /* The editor replaces the loading screen: that frame is drawn right
+           after the next animation frame callback, which ends the list. Not a
+           timeout after it: on the game slides, the work after the first
+           display holds a timeout back by seconds after the frame is on
+           screen. Browsers hold back requestAnimationFrame in a background
+           tab, so waiting for a frame there would let "drawing" and the total
+           grow until someone looks: end right away if document.hidden is
+           already true, and also if the tab becomes hidden before the
+           requested frame arrives. */
+        var watch = new MutationObserver(function () {
+          if (document.body.contains(loading)) return;
+          watch.disconnect();
+          if (document.hidden) { finish(); return; }
+          window.hazelLoadPhase("drawing");
+          var raf;
+          var done = function () {
+            cancelAnimationFrame(raf);
+            document.removeEventListener("visibilitychange", onHidden);
+            finish();
+          };
+          var onHidden = function () { if (document.hidden) done(); };
+          raf = requestAnimationFrame(done);
+          document.addEventListener("visibilitychange", onHidden);
+        });
+        watch.observe(document.body, { childList: true, subtree: true });
+        render();
+      })();
+    </script>
   </body>
   <ninja-keys id="ninja-keys" placeholder="Find Action" hideBreadcrumbs></ninja-keys>
   <ninja-keys id="ninja-keys-rules" placeholder="Switch Rule" hideBreadcrumbs openHotkey=""></ninja-keys>

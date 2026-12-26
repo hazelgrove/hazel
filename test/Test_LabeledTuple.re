@@ -354,41 +354,40 @@ let fills_keep_the_answer = (~shared_holes, every) => {
   each_pair(~every, tuples, check);
 };
 
-/* Laws of all small tuples: a quick run tries one in five of the largest ones,
-   or fewer where each takes longer */
+/* Laws of all small tuples: a quick run tries one in so many of the largest */
 let laws_of_small_tuples =
   List.concat_map(
     [
       (
         "Entries fit as arranged if they do in any order",
         arrange_finds_what_fits,
-        5,
+        11,
       ),
       (
         "Arranging gives a place that fits to as many entries as any order",
         arrange_fits_as_many_as_can,
-        5,
+        23,
       ),
       (
         "Entries arranged stay as they are: all small tuples",
         arrange_once_is_enough,
-        5,
+        17,
       ),
       /* 2782/F88 */
       (
         "Whether entries fit does not change as their label holes are filled",
         fills_keep_the_answer(~shared_holes=false),
-        5,
+        11,
       ),
       (
         "Nor where two holes at one place are one hole",
         fills_keep_the_answer(~shared_holes=true),
-        11,
+        23,
       ),
     ],
-    ~f=((name, law, every)) =>
+    ~f=((name, law, quick)) =>
     [
-      test_case(name, `Quick, () => law(every)),
+      test_case(name, `Quick, () => law(quick)),
       test_case(name ++ ", every pair", `Slow, () => law(1)),
     ]
   );
