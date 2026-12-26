@@ -1392,7 +1392,7 @@ module InvalidText = {
     "MakeTerm: invalid text",
     [
       /* Typed text the parser completes into a paren around a case rule. */
-      test_case("An unclosed paren before a case rule reads", `Quick, () =>
+      test_case("An unclosed paren before a case rule reads", `Slow, () =>
         List.iter(
           ["case x ( | a => 1 end", "case x (\n| a => 1 end"], ~f=text =>
           check(
@@ -1408,7 +1408,7 @@ module InvalidText = {
          the rules have no operand between them, which Skel.push_output can't
          handle. */
       test_case(
-        "Unfinished case rules after an unclosed paren read", `Quick, () =>
+        "Unfinished case rules after an unclosed paren read", `Slow, () =>
         List.iter(
           ["case (\n| _\n| end", "case ( => 1\n| _\n| end"],
           ~f=text => {

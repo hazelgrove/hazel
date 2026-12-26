@@ -1245,7 +1245,7 @@ let any_order = {
 };
 
 let example_case = ({ name, covers, examples, _ }: exception_) =>
-  Alcotest.test_case(name, `Quick, () =>
+  Alcotest.test_case(name, `Slow, () =>
     List.iter(
       examples,
       ~f=((example, failure)) => {
@@ -1930,10 +1930,10 @@ let no_fault_case = (text, edit) =>
   );
 
 /* Without a fault, and the same as the text read whole. */
-let edit_case = (text, edit) =>
+let edit_case = (speed, (text, edit)) =>
   Alcotest.test_case(
     show_edit((text, edit)),
-    `Slow,
+    speed,
     () => {
       let (after, z) = List.last_exn(steps(text, edit));
       Alcotest.(check(bool))(
@@ -2014,7 +2014,7 @@ let differences = ({ text, at, word, into }: change) => {
   (there, difference(text, read_whole(text), back));
 };
 
-let changed_case = ((text, word, into)) => {
+let changed_case = (speed, (text, word, into)) => {
   let change = {
     text,
     at: String.substr_index_exn(text, ~pattern=word),
@@ -2023,7 +2023,7 @@ let changed_case = ((text, word, into)) => {
   };
   Alcotest.test_case(
     show_change(change),
-    `Slow,
+    speed,
     () => {
       let (there, back) = differences(change);
       Alcotest.(check(pair(bool, bool)))(
@@ -2059,7 +2059,6 @@ let changed_words =
   @ [
     ("let x = 1 in x", "let", "lett"),
     ("let x = 1 in x", "let", "le"),
-    ("type t = Int in 1", "type", "types"),
     ("module M = {let x = 1} in M.x", "module", "modules"),
     ("fun x -> x", "fun", "fund"),
     ("fix x -> x", "fix", "fixe"),
@@ -2166,7 +2165,7 @@ let changed_word = {
       show_change(change)
     );
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=2,
     ~count=3000,
     ~slow_cases=cases(6),
     "read as the text read whole",
@@ -2423,7 +2422,6 @@ let edits = [
   ("(a = 1)", Cut(3, 5)),
   ("(1, `a-b` = 1)", Key(11, Left)),
   ("(a + b = 1)", Cut(2, 5)),
-  ("(e.a = 1)", Key(3, Left)),
   ("(e.b + a)", Cut(3, 6)),
   ("(a = 1)", Wrap(1, 2, "(")),
   ("1 : (a = Int)", Wrap(5, 6, "{")),
@@ -2963,7 +2961,9 @@ let tests = [
         },
       ),
     ]
-    @ List.map(edits, ~f=((text, edit)) => edit_case(text, edit))
+    /* Deleting the dot must join the two names. */
+    @ [edit_case(`Quick, ("(e.a = 1)", Key(3, Left)))]
+    @ List.map(edits, ~f=edit_case(`Slow, _))
     @ List.map(edits_out_of_order, ~f=((text, edit)) =>
         no_fault_case(text, edit)
       )
@@ -2979,7 +2979,10 @@ let tests = [
   ),
   (
     "Typing Order: Changed Words",
-    List.map(changed_words, ~f=changed_case) @ changed_word,
+    /* Losing the keyword frees the delimiters. Retyping it finds them again. */
+    [changed_case(`Quick, ("type t = Int in 1", "type", "types"))]
+    @ List.map(changed_words, ~f=changed_case(`Slow, _))
+    @ changed_word,
   ),
   ("Typing Order: Typed Last", List.map(typed_last, ~f=typed_last_case)),
   (

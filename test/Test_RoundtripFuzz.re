@@ -508,7 +508,7 @@ let retyped_case = text =>
 let hole_between_delimiters =
   Alcotest.test_case(
     "a hole between two operands that become delimiters",
-    `Quick,
+    `Slow,
     () => {
       let type_ = (s, z) =>
         String.to_list(s)
@@ -576,7 +576,7 @@ let letter_deleted_case = (before, extra, after) => {
 let deleted_in_an_unfinished_form =
   Alcotest.test_case(
     "a letter deleted in an unfinished form that holds another",
-    `Quick,
+    `Slow,
     () => {
       let text = "hint of_alfa_pat x end test a end";
       let z =
