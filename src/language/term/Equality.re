@@ -338,8 +338,10 @@ let equality_with =
     | (_, Projector(_, x)) when ignore_projectors => exp'(e1, x)
     | (Asc(x, _), _) when ignore_ascriptions => exp'(x, e2)
     | (_, Asc(x, _)) when ignore_ascriptions => exp'(e1, x)
-    | (Filter(_, x), _) when ignore_filters => exp'(x, e2)
-    | (_, Filter(_, x)) when ignore_filters => exp'(e1, x)
+    | (Filter(_, x), _) when ignore_filters =>
+      compare_rest(alphas_exp, alphas_typ, x, e2)
+    | (_, Filter(_, x)) when ignore_filters =>
+      compare_rest(alphas_exp, alphas_typ, e1, x)
 
     // Expression Wildcards:
     | (Constructor("$v", _), _) when Option.is_some(use_expr_wildcards) =>
