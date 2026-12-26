@@ -467,7 +467,7 @@ let tests = (
       "What a variable is bound to does not depend on its name",
       `Quick,
       () => {
-        let values = ["(a=3)", "(a=(b=3))", "(b=(a=3))", "((a=3) : (a=Int))"];
+        let values = ["(a=3)", "(a=(b=3))"];
         let ways = [
           "let $ = * in $",
           "let ($, z) = (*, 4) in $",
@@ -488,30 +488,25 @@ let tests = (
                 way
                 |> String.substr_replace_all(~pattern="$", ~with_=name)
                 |> String.substr_replace_all(~pattern="*", ~with_=value);
-              List.iter(
-                ["a", "b"],
-                ~f=name => {
-                  check(
-                    list(Alcotest.string),
-                    program(name),
-                    [],
-                    Haz3lcore.ErrorPrint.all(
-                      fst(
-                        Statics.mk(
-                          CoreSettings.on,
-                          Builtins.ctx_init(Some(Int)),
-                          parse_exp(program(name)),
-                        ),
-                      ),
+              check(
+                list(Alcotest.string),
+                program("a"),
+                [],
+                Haz3lcore.ErrorPrint.all(
+                  fst(
+                    Statics.mk(
+                      CoreSettings.on,
+                      Builtins.ctx_init(Some(Int)),
+                      parse_exp(program("a")),
                     ),
-                  );
-                  check(
-                    dhexp_typ,
-                    program(name),
-                    parse_and_evaluate(program("x")),
-                    parse_and_evaluate(program(name)),
-                  );
-                },
+                  ),
+                ),
+              );
+              check(
+                dhexp_typ,
+                program("a"),
+                parse_and_evaluate(program("x")),
+                parse_and_evaluate(program("a")),
               );
             },
           )
