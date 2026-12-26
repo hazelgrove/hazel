@@ -198,6 +198,66 @@ let without_form = (sort: Sort.t, t: Tile.t): Tile.t =>
     t;
   };
 
+/* The tiles of [seg] that hold the placeholder operator mold of a mid-form
+   keyword's proper prefix (`t` of `then`, `te` of `test`) as the first content
+   of their line, where no open form before them, nor [owed], expects that
+   keyword: each with its operand form, so it starts something new as any
+   variable there does, rather than continuing the line above. */
+let fresh_line_prefixes =
+    (~owed: list(Token.t), seg: t): Id.Map.t((Form.t, Sort.t)) => {
+  let begins = (tok, dt) =>
+    Token.length(tok) < Token.length(dt)
+    && String.sub(dt, ~pos=0, ~len=Token.length(tok)) == tok;
+  /* [expected]: the keywords that the forms so far wait for */
+  let rec go = (~expected, found, fresh, ps: t) =>
+    switch (ps) {
+    | [] => found
+    | [p, ...ps] when Piece.is_linebreak(p) =>
+      go(~expected, found, true, ps)
+    | [Secondary(_) as p, ...ps] when Piece.is_space(p) =>
+      go(~expected, found, fresh, ps)
+    | [Grout(_), ...ps] => go(~expected, found, fresh, ps)
+    | [Tile({ form: TokInfix(tok), id, sort, _ }), ...ps]
+        when
+          fresh
+          && Token.is_potential_operand(tok)
+          && List.mem(
+               Form.remold_candidates([tok], sort),
+               (Form.Tok(tok), sort),
+               ~equal=Poly.equal,
+             )
+          && !List.exists(~f=begins(tok), expected) =>
+      let found = Id.Map.set(found, ~key=id, ~data=(Form.Tok(tok), sort));
+      go(~expected, found, false, ps);
+    | [Tile(t), ...ps] =>
+      let r = Tile.r_shard(t);
+      let missing =
+        Tile.missing_shard_indices(t)
+        |> List.filter(~f=i => i > r)
+        |> List.map(~f=Tile.token(t));
+      go(~expected=missing @ expected, found, false, ps);
+    | [Secondary(_) | Projector(_), ...ps] => go(~expected, found, false, ps)
+    };
+  go(~expected=owed, Id.Map.empty, false, seg);
+};
+
+/* [t] heads a member of an enclosing member level in [parent_sorts]: a
+   sig's `let` or `module`, whose one-token label also spells a variable.
+   An operand below that level ends before it, as before the member's `;`,
+   and the member level takes it. Only the operand loops a sig member's
+   tail reaches check it: Pat (`let x`), Typ (`let x : Int`) and MPat
+   (`module N : {}`). No sig form ends in a TPat or an Exp, and under a
+   module the member labels (`let =`, `type =`, `module =`) already fail
+   to remold at an operand sort. */
+let heads_member_of = (parent_sorts: list(Sort.t), t: Tile.t): bool =>
+  Form.is_member_label(Tile.label(t))
+  && List.exists(
+       ~f=
+         ((_, m: Mold.t)) =>
+           List.mem(parent_sorts, m.out, ~equal=Poly.equal),
+       Form.compound_defs(Tile.label(t)),
+     );
+
 /* The [remold_*] functions go over a segment with [acc], what is already
    remolded, last piece first. Each recursion along the segment is a tail call:
    a segment can have tens of thousands of pieces, and a browser's stack does
@@ -336,6 +396,72 @@ and remold_owed = (acc: t, t: Tile.t, tl: t): t => {
   let (_, r) = Tile.nibs(t);
   remold_onto([Tile(t), ...acc], r.shape, tl, r.sort);
 }
+/* A whole level, as [remold], with each fresh-line prefix in its operand
+   form: a convex grout holds its place while the level is remolded, as a
+   variable there would */
+and remold_level = (~shape=?, ~owed: list(Token.t)=[], seg: t, s: Sort.t): t => {
+  let rec go = (pinned: Id.Map.t(Tile.t)) => {
+    let hold = (p: Piece.t) =>
+      switch (p) {
+      | Tile({ id, _ }) when Id.Map.mem(pinned, id) =>
+        Piece.Grout({
+          id,
+          shape: Convex,
+        })
+      | p => p
+      };
+    let restore = (p: Piece.t) =>
+      switch (p) {
+      | Grout({ id, _ }) when Id.Map.mem(pinned, id) =>
+        Piece.Tile(Id.Map.find_exn(pinned, id))
+      | p => p
+      };
+    let r =
+      Id.Map.is_empty(pinned)
+        ? remold(~shape?, seg, s)
+        : List.map(~f=restore, remold(~shape?, List.map(~f=hold, seg), s));
+    let fresh = fresh_line_prefixes(~owed, r);
+    if (Id.Map.is_empty(fresh)) {
+      r;
+    } else {
+      /* one that follows another may read as an operand because of it, and
+         shows as a prefix in the next pass only */
+      go(
+        List.fold_left(
+          ~f=
+            (pinned, p: Piece.t) =>
+              switch (p) {
+              | Tile(t) =>
+                switch (Id.Map.find(fresh, t.id)) {
+                | Some((form, sort)) =>
+                  let kept =
+                    Form.equal(t.form, form) && Sort.equal(t.sort, sort);
+                  Id.Map.set(
+                    pinned,
+                    ~key=t.id,
+                    ~data=
+                      kept
+                        ? t
+                        : {
+                          ...t,
+                          form,
+                          sort,
+                        },
+                  );
+                | None => pinned
+                }
+              | Grout(_)
+              | Secondary(_)
+              | Projector(_) => pinned
+              },
+          ~init=pinned,
+          seg,
+        ),
+      );
+    };
+  };
+  go(Id.Map.empty);
+}
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
   /* No form for this label in s: an incomplete tile with its first shard
@@ -392,7 +518,12 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
                   != List.nth_exn(orig_mold.in_, l)
                   || has_stale_label(child)
                 )) {
-              remold(child, List.nth_exn(remolded_mold.in_, l));
+              /* no ~owed: the child's next shard is present, so the
+                 parent owes nothing between them */
+              remold_level(
+                child,
+                List.nth_exn(remolded_mold.in_, l),
+              );
             } else {
               child;
             };
@@ -530,6 +661,7 @@ and remold_typ_uni =
         tl,
         parent_sorts,
       )
+    | Tile(t) when heads_member_of(parent_sorts, t) => (acc, shape, seg)
     | Tile(t) =>
       /* If we encounter ; and Mod or Sig is a parent sort, return to let the parent
          handle it as ModSeq/SigSeq. This handles cases like `type T = Int;` where ;
@@ -583,6 +715,7 @@ and remold_pat_uni =
         tl,
         parent_sorts,
       )
+    | Tile(t) when heads_member_of(parent_sorts, t) => (acc, shape, seg)
     | Tile(t) =>
       switch (remold_operand(Pat, shape, t, tl)) {
       | None => (acc, shape, seg)
@@ -1032,6 +1165,7 @@ and remold_mpat_uni =
         tl,
         parent_sorts,
       )
+    | Tile(t) when heads_member_of(parent_sorts, t) => (acc, shape, seg)
     | Tile(t) =>
       switch (remold_tile(MPat, shape, t)) {
       | None => (acc, shape, seg)
@@ -1093,6 +1227,9 @@ and remold_mpat = (acc: t, shape, seg: t): t =>
       }
     }
   };
+
+/* a tail is remolded within its level's walk; callers remold whole levels */
+let remold = remold_level;
 
 /* Note: This was previously memoized via Core.Memo.general(~cache_size_bound=10000, ...).
    The ~sort parameter (added for Mod/Sig grout precedence) broke the single-arg cache.
@@ -1524,14 +1661,20 @@ let rec map_deep = (f: t => t, seg: t): t =>
      );
 
 /* Replaces the run of spaces after each linebreak, in the tiles' children too.
+   [blank]: the line has nothing else, and another follows in its level.
    Stack-safe along the segment, like [fold_right]. */
-let map_indents = (~f: (Secondary.t, t) => t, seg: t): t => {
+let map_indents = (~f: (~blank: bool, Secondary.t, t) => t, seg: t): t => {
   let rec level = (acc: t, seg: t): t =>
     switch (seg) {
     | [] => List.rev(acc)
     | [Piece.Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
       let (spaces, rest) = split_space_run(rest);
-      level(List.rev_append(f(w, spaces), [p, ...acc]), rest);
+      let blank =
+        switch (rest) {
+        | [next, ..._] => Piece.is_linebreak(next)
+        | [] => false
+        };
+      level(List.rev_append(f(~blank, w, spaces), [p, ...acc]), rest);
     | [p, ...rest] => level([p, ...acc], rest)
     };
   map_deep(level([]), seg);

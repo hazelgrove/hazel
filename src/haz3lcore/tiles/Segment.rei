@@ -14,7 +14,8 @@ let global_missing_shards: t => list(Tile.t);
 let convex_grout: list(Piece.piece) => list(Grout.t);
 let snoc: (list('a), 'a) => list('a);
 let shape_affix: (Util.Direction.t, t, Nib.Shape.t) => Nib.Shape.t;
-let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
+/* [owed]: the delimiters unfinished forms around the segment still expect */
+let remold: (~shape: Nib.Shape.t=?, ~owed: list(Token.t)=?, t, Sort.t) => t;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 /* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
    to its left */
@@ -74,7 +75,7 @@ let restore_identity: (t, t) => t;
 /* whether the second, the first remolded, has the same tiles */
 let same_tiles: (t, t) => bool;
 let map_deep: (t => t, Piece.segment) => t;
-let map_indents: (~f: (Secondary.t, t) => t, t) => t;
+let map_indents: (~f: (~blank: bool, Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;
 let skip_secondary: Piece.t => bool;
 let skip_secondary_and_grout: Piece.t => bool;

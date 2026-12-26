@@ -388,6 +388,10 @@ open bracket whose closer is there, or several that reach into each other, are
 completed together. A module's unfinished member ends at the next line that is
 indented no deeper, and so does an unfinished definition.
 
+In a module, a missing `;` counts as a `;`: whatever is indented like a member
+stays in the module, also while its `}` is not typed yet, and a line back at the
+left edge ends the module.
+
 ## Roundtripping Segments and Terms
 
 Terms record enough provenance to print back the segment they came

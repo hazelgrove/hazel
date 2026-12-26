@@ -227,9 +227,16 @@ module Broken = {
     )
     |> List.concat;
 
-  let program = (r, ~root: Sort.t): list(token) =>
-    switch (root, int(r, 4)) {
-    | (Mod, _) => members(r, ~indent=0, 3)
+  /* [loads]: of the programs that the fast parser reads, so no `;` after the
+     last member, and always with a module */
+  let program = (~loads=false, r, ~root: Sort.t): list(token) => {
+    let members = (~indent) => {
+      let members =
+        members(r, ~indent, Sort.equal(root, Mod) && !loads ? 3 : 2);
+      loads ? List.drop_last_exn(members) : members;
+    };
+    switch (root, loads ? 0 : int(r, 4)) {
+    | (Mod, _) => members(~indent=0)
     | (_, 0) =>
       let delim = form();
       let brace = form();
@@ -239,7 +246,7 @@ module Broken = {
       @ word(" ")
       @ brace("{")
       @ word("\n  ")
-      @ members(r, ~indent=2, 2)
+      @ members(~indent=2)
       @ word("\n")
       @ brace("}")
       @ word(" ")
@@ -248,6 +255,7 @@ module Broken = {
       @ expression(r, ~indent=0, 1);
     | _ => expression(r, ~indent=0, 4)
     };
+  };
 
   let opens = token =>
     List.mem(
@@ -777,6 +785,47 @@ let members_law =
     "a module has every member written, unfinished or not",
   );
 
+/* a program typed key by key, and the same text loaded, are the same program */
+let loads_otherwise = (~root: Sort.t, seed: int): option(string) => {
+  let src =
+    Broken.text(
+      Broken.program(~loads=true, Stdlib.Random.State.make([|seed|]), ~root),
+    );
+  let completed = CanonicalCompletion.complete_items(~sort=root);
+  switch (CorpusUtil.parse(~root, src)) {
+  /* loaded by the parser that reads it key by key */
+  | None => None
+  | Some(loaded) =>
+    let typed =
+      MakeTerm.semantic_source(CorpusUtil.typed_zipper(~root, src));
+    let (typed, loaded) = (completed(typed), completed(loaded));
+    let (term_typed, term_loaded) = (term(~root, typed), term(~root, loaded));
+    if (Language.Equality.(syntactic.exp)(term_typed, term_loaded)) {
+      None;
+    } else {
+      let show = (how, r: CanonicalCompletion.completion_result, term) =>
+        "\n"
+        ++ how
+        ++ ", completed:\n"
+        ++ Printer.of_segment(~holes="?", ~concave_holes="~", r.completed_seg)
+        ++ "\nread as:\n"
+        ++ Language.Exp.show(term);
+      Some(
+        src
+        ++ show("typed", typed, term_typed)
+        ++ show("loaded", loaded, term_loaded),
+      );
+    };
+  };
+};
+let loaded_law =
+  holds(
+    ~quick=30,
+    ~count=1500,
+    ~differs=loads_otherwise,
+    "a program typed, and the same text loaded, are the same program",
+  );
+
 /* the smallest of each kind, and where the opener goes */
 let openers: list((string, Sort.t, string, string)) = [
   ("over a `;`", Exp, "1;\n2)", "(1;\n2)"),
@@ -1036,5 +1085,6 @@ let tests = (
   @ law
   @ one_edit_law
   @ kept_law
-  @ members_law,
+  @ members_law
+  @ loaded_law,
 );

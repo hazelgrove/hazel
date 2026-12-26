@@ -48,10 +48,56 @@ let expansion = (sort: Sort.t, t: Token.t, z: t): (FormLabel.t, Direction.t) => 
   };
 };
 
+/* [t] heads a member at [sort]: `let`, `type`, `module` at Mod */
+let heads_member = (sort: Sort.t, t: Token.t): bool =>
+  switch (Form.Expansion.try_get(sort, t)) {
+  | Some((label, _)) => MemberLines.is_member_label(label)
+  | None => false
+  };
+
+/* the level of the line the caret's level starts on, mid-line: a tile's
+   line's, and a member list's its module's member level */
+let rec line_of = (ancestors: Ancestors.t): option(int) =>
+  switch (ancestors) {
+  | [] => None
+  | [(a, (pre, _)), ...rest] =>
+    let level =
+      MemberLines.level_at(
+        ~line=line_of(rest),
+        Array.of_list(pre),
+        List.length(pre),
+      );
+    Some(
+      MemberLines.at_members(Ancestor.sort(a))
+        ? MemberLines.member_level(level) : level,
+    );
+  };
+
+/* a member head typed where a member line starts, after a member not open
+   on the right, starts a member there, as after the member's `;`: the
+   member level's sort, not the expression's the line follows */
+let member_head_sort = (t: Token.t, z: t, ~root): option(Sort.t) =>
+  if (!heads_member(Sort.Mod, t) && !heads_member(Sort.Sig, t)) {
+    None;
+  } else {
+    let ancestors = z.relatives.ancestors;
+    switch (
+      MemberLines.member_line_sort(
+        ~sort=Ancestors.sort(root, ancestors),
+        ~line=() => line_of(ancestors),
+        fst(z.relatives.siblings),
+      )
+    ) {
+    | Some(sort) when heads_member(sort, t) => Some(sort)
+    | _ => None
+    };
+  };
+
 /* Determine the effective sort for insertion, considering both local and parent sorts.
    Default: local-first (try local sort, fall back to parent).
    Special cases:
    - Semicolon with Mod parent prefers Mod (for ModSeq over CellJoin)
+   - A member head at a member line takes the member level's sort
    - Mod context (local, or the parent's when Mod can't expand the token)
      falls back to Exp since bare expressions are valid module items */
 let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
@@ -65,29 +111,29 @@ let effective_sort = (t: Token.t, z: t, ~root): Sort.t => {
     };
 
   /* Special case: semicolon inside module/sig context should be ModSeq/SigSeq, not CellJoin */
-  if (String.equal(t, ";")
-      && (parent_sort == Sort.Mod || parent_sort == Sort.Sig)) {
+  if (t == ";" && MemberLines.at_members(parent_sort)) {
     parent_sort;
   } else {
-    /* Default: local-first with parent fallback */
-    switch (Form.Expansion.try_get(local_sort, t)) {
-    | Some(_) => local_sort
+    switch (member_head_sort(t, z, ~root)) {
+    | Some(sort) => sort
     | None =>
-      /* In Mod context, here or the parent's, try Exp since bare
-         expressions are valid module items. This mirrors remold_mod
-         which also falls back to Exp. With a Mod parent, Mod's own
-         expansions (`let`, `type`, `module`) still win over Exp's. */
-      let local_mod = local_sort == Sort.Mod;
-      let parent_mod_no_expansion =
-        parent_sort == Sort.Mod
-        && Option.is_none(Form.Expansion.try_get(Sort.Mod, t));
-      switch (
-        local_mod || parent_mod_no_expansion
-          ? Form.Expansion.try_get(Exp, t) : None
-      ) {
-      | Some(_) => Exp
-      | None => parent_sort
-      };
+      /* Default: local-first with parent fallback */
+      switch (Form.Expansion.try_get(local_sort, t)) {
+      | Some(_) => local_sort
+      | None =>
+        /* In Mod context, here or the parent's, try Exp since bare
+           expressions are valid module items. This mirrors remold_mod
+           which also falls back to Exp. With a Mod parent, Mod's own
+           expansions (`let`, `type`, `module`) still win over Exp's. */
+        let in_parent_mod =
+          Sort.equal(parent_sort, Sort.Mod)
+          && Option.is_none(Form.Expansion.try_get(Sort.Mod, t));
+        let in_mod = Sort.equal(local_sort, Sort.Mod) || in_parent_mod;
+        switch (in_mod ? Form.Expansion.try_get(Exp, t) : None) {
+        | Some(_) => Exp
+        | None => parent_sort
+        };
+      }
     };
   };
 };
@@ -136,6 +182,78 @@ let insert_shard_core =
   };
 };
 
+/* A module's `let x = 1` is finished as it is, where an expression's waits for
+ * its `in`. So an `in` typed in the member that such a head starts makes it an
+ * expression's head, as the text `let x = 1 in x;` is read. [tok] is a token to
+ * insert, [head] the sort whose head can take it. */
+let retype_member_head =
+    (~head: Sort.t, ~tok: option(Token.t), z: t, ~root): t => {
+  let retyped = (t: Tile.t): option(Piece.t) => {
+    let shards = Tile.effective_label(t);
+    let* first = List.hd(shards);
+    let* (label, _) = Form.Expansion.try_get(head, first);
+    if (FormLabel.equal(label, shards @ Option.to_list(tok))) {
+      let (form, sort) = Form.classify_label(head, label);
+      Some(
+        Piece.Tile({
+          ...t,
+          form,
+          sort,
+        }),
+      );
+    } else {
+      None;
+    };
+  };
+  /* is what follows [rev] at a member level: the caret's own, or that of a `{`
+     that is not closed yet */
+  let in_members = (rev: Segment.t) =>
+    Sort.equal(Ancestors.sort(root, z.relatives.ancestors), Mod)
+    || List.exists(rev, ~f=(p: Piece.t) =>
+         switch (p) {
+         | Tile(t) => MemberLines.opens_members(t)
+         | Grout(_)
+         | Secondary(_)
+         | Projector(_) => false
+         }
+       );
+  let rec starts_member = (rev: Segment.t) =>
+    switch (rev) {
+    | [] => in_members([])
+    | [Secondary(_), ...rev] => starts_member(rev)
+    | [Tile(t), ..._] when MemberLines.opens_members(t) => true
+    | [(Tile(_) | Grout(_) | Projector(_)) as p, ...rev] =>
+      MemberLines.is_member_sep(p) && in_members(rev)
+    };
+  /* back to the nearest head that can take the token, in the caret's member: a
+     `;`, or a grout for a missing one, ends the member before. The grout at the
+     caret is there for the token's own place */
+  let rec go = (~at_caret, after: Segment.t, rev: Segment.t) =>
+    switch (rev) {
+    | [] => None
+    | [Tile(t) as p, ...before] =>
+      switch (retyped(t)) {
+      | Some(p) =>
+        starts_member(before)
+          ? Some(List.rev_append(before, [p, ...after])) : None
+      | None =>
+        MemberLines.is_member_sep(p)
+          ? None : go(~at_caret=false, [p, ...after], before)
+      }
+    | [Secondary(_) as p, ...before] => go(~at_caret, [p, ...after], before)
+    | [Grout(_) as p, ...before] =>
+      !at_caret && MemberLines.is_member_sep(p)
+        ? None : go(~at_caret, [p, ...after], before)
+    | [Projector(_) as p, ...before] =>
+      go(~at_caret=false, [p, ...after], before)
+    };
+  let (l, r) = z.relatives.siblings;
+  switch (go(~at_caret=true, [], List.rev(l))) {
+  | Some(l) => update_siblings(_ => (l, r), z)
+  | None => z
+  };
+};
+
 /* Insert a new shard based on token `t` on the `d`-side of the caret */
 let insert_shard =
     (
@@ -146,7 +264,8 @@ let insert_shard =
       z: t,
       ~root,
     )
-    : t =>
+    : t => {
+  let z = retype_member_head(~head=Exp, ~tok=Some(t), z, ~root);
   if (Option.is_some(Zipper.find_missing_shard(t, z))) {
     let z = destroy_selection(z);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;
@@ -161,6 +280,7 @@ let insert_shard =
       ~root,
     );
   };
+};
 
 /* Replace `d`-neighbor shard with a new one based on token `t`.
  * `~id` overrides the default id choice (adjacent monotile or fresh);
@@ -173,7 +293,17 @@ let replace_shard =
     | Some(id) => id
     | None => Zipper.adjacent_monotile_or_new_id(d, z)
     };
+  let replaced = Zipper.neighbor_token(d, z);
   let+ z = delete(d, z);
+  /* an `in` that turns out to begin a longer word, as `index`, gives the
+     member back the head it had */
+  let z =
+    switch (replaced) {
+    | Some("in") when String.is_prefix(t, ~prefix="in") && t != "in" =>
+      retype_member_head(~head=Mod, ~tok=None, z, ~root)
+    | Some(_)
+    | None => z
+    };
   insert_shard(~auto_indent, ~id, ~d, t, z, ~root);
 };
 

@@ -67,6 +67,13 @@ let seg_of = (~root: Sort.t=Exp, src: string): Segment.t =>
     }
   };
 
+/* typed into an empty editor key by key, as the editor reads it */
+let typed_zipper = (~root: Sort.t=Exp, src: string): Zipper.t =>
+  switch (Parser.to_zipper(~root, src)) {
+  | Some(z) => z
+  | None => Alcotest.fail("untypeable: " ++ src)
+  };
+
 /* a program's text, holes as the text parser's markers */
 let text_of = (seg: Segment.t): string =>
   MarkerParse.to_text(Zipper.unzip(seg));

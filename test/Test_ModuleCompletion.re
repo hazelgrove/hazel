@@ -59,18 +59,21 @@ let at_line = (~root: Sort.t, src: string, line: string): Zipper.t => {
   );
 };
 
-/* the program after each key of a new line typed at [z] */
+/* the program after each of [keys] typed at [z] */
+let after_keys = (~root: Sort.t, z: Zipper.t, keys: string): list(Zipper.t) =>
+  String.to_list(keys)
+  |> List.folding_map(
+       ~init=z,
+       ~f=(z, c) => {
+         let z = perform(~root, z, Insert(String.make(1, c)));
+         (z, z);
+       },
+     );
+let typed = (~root: Sort.t, z: Zipper.t, keys: string): Zipper.t =>
+  List.last(after_keys(~root, z, keys)) |> Option.value(~default=z);
+/* [keys] typed on a new line */
 let type_line = (~root: Sort.t, z: Zipper.t, keys: string): list(Zipper.t) =>
-  Stdlib.String.fold_left(
-    ((z, acc), c) => {
-      let z = perform(~root, z, Insert(String.make(1, c)));
-      (z, [z, ...acc]);
-    },
-    (z, []),
-    "\n" ++ keys,
-  )
-  |> snd
-  |> List.rev;
+  after_keys(~root, z, "\n" ++ keys);
 
 let text = (z: Zipper.t): string =>
   Printer.of_segment(
@@ -179,6 +182,14 @@ let completed_line = (z: Zipper.t): string =>
   | lines => String.concat(~sep=" / ", lines)
   };
 
+/* the program as its file has it: the characters typed, no holes */
+let unfinished = (z: Zipper.t): string =>
+  Printer.of_segment(
+    ~holes="",
+    ~concave_holes="",
+    Zipper.unselect_and_zip(~erase_buffer=true, z),
+  );
+
 let sibling = ((name, keys, expect), ()) => {
   let z0 = at_line(~root=Exp, counter, "  let start = 0;");
   let z = List.last_exn(type_line(~root=Exp, z0, keys));
@@ -190,6 +201,16 @@ let sibling = ((name, keys, expect), ()) => {
     name ++ ": completed",
     squash(expect),
     squash(completed_line(z)),
+  );
+  check(
+    string,
+    name ++ ": the same text loaded",
+    squash(expect),
+    squash(
+      completed_line(
+        Zipper.unzip(CorpusUtil.seg_of(~root=Exp, unfinished(z))),
+      ),
+    ),
   );
 };
 
@@ -572,9 +593,200 @@ let corpus_sweep = () =>
     );
   };
 
+/* ---- a member head typed at a member line after a member that isn't
+   open on the right starts a member, as after the member's `;`: the
+   missing `;` is the grout deleting one leaves, and nothing is
+   synthesized ---- */
+
+let counter_unfinished = "module Counter = {\n  let start = 0;\n  let next = (start + 1\n  let after = next + 1\n} in\nCounter.after";
+
+/* a signature's members: `let` and `module` head a member only there */
+let sig_counter = "module M : {\n  let x : Int\n} = {\n  let x = 1\n} in\nM.x";
+
+/* the last sig member ends in a pattern (an unannotated `let`) or a
+   module pattern's signature (a `module`), not a type */
+let sig_unannotated = "module M : {\n  let x\n} = {\n  let x = 1\n} in\nM.x";
+let sig_module = "module M : {\n  module N : {}\n} = {\n  module N = {}\n} in\n1";
+
+/* a member head typed (a prefix of a keyword, `t` of `type`, starts a
+   member as any variable does): the last state has [synth] shards
+   synthesized (an unfinished member's), and the line [marked] holding the
+   missing `;`'s grout */
+let member_head = ((name, root, src, after, keys, synth, marked), ()) => {
+  let z0 = at_line(~root, src, after);
+  let z = List.last_exn(type_line(~root, z0, keys));
+  check(
+    int,
+    name ++ ": synthesized",
+    synth,
+    List.length(
+      CanonicalCompletion.complete_items(
+        ~sort=root,
+        MakeTerm.semantic_source(z),
+      ).
+        shard_records,
+    ),
+  );
+  check(
+    bool,
+    name ++ ": the missing `;` marked",
+    true,
+    List.mem(
+      List.map(~f=String.strip, Stdlib.String.split_on_char('\n', text(z))),
+      marked,
+      ~equal=Poly.equal,
+    ),
+  );
+};
+
+/* remold ignores layout: a sig `let` typed on the same line as a sig
+   member, with no `;` between, also starts a member, as after a `;` */
+let sig_member_same_line = () => {
+  let z0 = at_line(~root=Sort.Exp, sig_counter, "  let x : Int");
+  let z =
+typed(~root=Sort.Exp, z0, " let y : Int");
+  check(
+    bool,
+    "the missing `;` marked between the members",
+    true,
+    List.mem(
+      List.map(~f=String.strip, Stdlib.String.split_on_char('\n', text(z))),
+      "let x : Int ~let y : Int",
+      ~equal=Poly.equal,
+    ),
+  );
+};
+
+let member_head_cases = [
+  (
+    "`let` after the last member",
+    Sort.Exp,
+    counter,
+    "  let after = next + 1",
+    "let z = 1",
+    0,
+    "~let z = 1",
+  ),
+  (
+    "`let` after the last member at a Mod root",
+    Sort.Mod,
+    counter_members,
+    "let after = next + 1",
+    "let z = 1",
+    0,
+    "~let z = 1",
+  ),
+  (
+    "`type` after the last member",
+    Sort.Exp,
+    counter,
+    "  let after = next + 1",
+    "type T = Int",
+    0,
+    "~type T = Int",
+  ),
+  (
+    "`module` after the last member",
+    Sort.Exp,
+    counter,
+    "  let after = next + 1",
+    "module N = {}",
+    0,
+    "~module N = {}",
+  ),
+  (
+    "a sig `let` after the last sig member",
+    Sort.Exp,
+    sig_counter,
+    "  let x : Int",
+    "let y : Int",
+    0,
+    "~let y : Int",
+  ),
+  (
+    "a sig `module` after the last sig member",
+    Sort.Exp,
+    sig_counter,
+    "  let x : Int",
+    "module N : {}",
+    0,
+    "~module N : {}",
+  ),
+  (
+    "a sig `let` after an unannotated sig `let`",
+    Sort.Exp,
+    sig_unannotated,
+    "  let x",
+    "let y : Int",
+    0,
+    "~let y : Int",
+  ),
+  (
+    "a sig `let` after a sig `module`",
+    Sort.Exp,
+    sig_module,
+    "  module N : {}",
+    "let y : Int",
+    0,
+    "~let y : Int",
+  ),
+  /* the unfinished member gets its `)` and `;`; z and after are apart by
+     the missing `;`'s grout */
+  (
+    "`let` between members, after an unfinished one",
+    Sort.Exp,
+    counter_unfinished,
+    "  let next = (start + 1",
+    "let z = 1",
+    2,
+    "~let z = 1~",
+  ),
+];
+
+/* ---- a mid-form keyword's prefix at a member line, no form above
+   expecting the keyword, starts a member as `l` does. An operator there,
+   or the keyword a form above expects, still continues the line above
+   ---- */
+
 let lines = (z: Zipper.t): list(string) =>
   List.map(~f=String.strip, Stdlib.String.split_on_char('\n', text(z)));
 
+let keyword_prefix = ((name, root, src, after), ()) => {
+  let zs = type_line(~root, at_line(~root, src, after), "test 1 == 1 end");
+  /* the line reads as after a missing `;`, as `l` there does */
+  List.iter(
+    ~f=
+      k =>
+        check(
+          bool,
+          Stdlib.Printf.sprintf(
+            "%s: %S starts its own line",
+            name,
+            String.sub("test", ~pos=0, ~len=k),
+          ),
+          true,
+          List.mem(
+            lines(List.nth_exn(zs, k)),
+            "~" ++ String.sub("test", ~pos=0, ~len=k),
+            ~equal=Poly.equal,
+          ),
+        ),
+    [1, 2, 3],
+  );
+};
+
+let keyword_prefix_cases = [
+  ("a module's last member", Sort.Exp, counter, "  let after = next + 1"),
+  (
+    "the last member at a Mod root",
+    Sort.Mod,
+    counter_members,
+    "let after = next + 1",
+  ),
+];
+
+/* what continues the line above joins its member at every key: no line
+   reads as after a missing `;` */
 let continues = ((name, root, src, after, keys), ()) => {
   let zs = type_line(~root, at_line(~root, src, after), keys);
   List.iteri(
@@ -641,12 +853,382 @@ let member_head_deeper = () => {
   );
 };
 
-/* ---- the member-line rule reads members the editor molded as members:
-   typed into an existing module, as above. Text read whole (loaded or
-   pasted) molds the `let` below an unfinished member as an expression's,
-   inside its open slot, so it is swallowed there, as on dev (typing top
-   to bottom is fixed in #2936; load and paste are a follow-up). Pinned so
-   a change to it is seen ---- */
+/* ---- a module typed whose `}` isn't typed yet: Enter starts each line of
+   its body at its member level, nested modules included, so a member
+   typed there is its own; completion closes it after its last member, and
+   the members below stay outside. A literal is typed into: the text
+   parser would pair its `}` with the unclosed `{` ---- */
+
+/* the caret's column */
+let caret_col = (z: Zipper.t): int => {
+  let printed =
+    Printer.of_zipper(~holes="?", ~concave_holes="~", ~caret="¦", z);
+  let line =
+    List.find_exn(
+      ~f=l => String.is_substring(~substring="¦", l),
+      Stdlib.String.split_on_char('\n', printed),
+    );
+  Str.search_forward(Str.regexp_string("¦"), line, 0);
+};
+
+let counter_mod = "module Counter = {\n  let start = 0;\n  let next = start + 1;\n  let after = next + 1\n};\nCounter.after";
+
+let unclosed_enter_cases = [
+  /* name, root, program, the line typed after, keys, the caret's column */
+  (
+    "in a literal",
+    Sort.Exp,
+    counter,
+    "  let start = 0;",
+    "\nmodule N = {\nlet a = 1\n",
+    4,
+  ),
+  (
+    "in a literal at a Mod root",
+    Sort.Mod,
+    counter_mod,
+    "  let start = 0;",
+    "\nmodule N = {\nlet a = 1\n",
+    4,
+  ),
+  (
+    "nested, in a literal",
+    Sort.Exp,
+    counter,
+    "  let start = 0;",
+    "\nmodule N = {\nmodule O = {\nlet a = 1\n",
+    6,
+  ),
+  (
+    "after a blank line, in a literal",
+    Sort.Exp,
+    counter,
+    "  let start = 0;",
+    "\nmodule N = {\nlet a = 1\n\n",
+    4,
+  ),
+];
+
+let unclosed_enter = ((name, root, src, after, keys, col), ()) =>
+  check(
+    int,
+    name,
+    col,
+    caret_col(typed(~root, at_line(~root, src, after), keys)),
+  );
+
+/* [n] lines of [text] from the one starting `module N` */
+let n_lines = (n: int, text: string): list(string) => {
+  let rec from = ls =>
+    switch (ls) {
+    | [] => []
+    | [l, ..._] when String.is_substring(~substring="module N", l) => List.take(ls, n)
+    | [_, ...ls] => from(ls)
+    };
+  from(Stdlib.String.split_on_char('\n', text));
+};
+
+let unclosed_flow = ((name, root, at, keys, lines, completed), ()) => {
+  let z =
+    typed(
+      ~root,
+      switch (at) {
+      | None => Zipper.init()
+      | Some((src, after)) => at_line(~root, src, after)
+      },
+      keys,
+    );
+  check(
+    list(string),
+    name ++ ": typed",
+    lines,
+    n_lines(List.length(lines), text(z)),
+  );
+  check(
+    list(string),
+    name ++ ": completed",
+    completed,
+    n_lines(
+      List.length(completed),
+      Printer.of_segment(
+        ~holes="?",
+        ~concave_holes="~",
+        CanonicalCompletion.complete_items(
+          ~sort=root,
+          MakeTerm.semantic_source(z),
+        ).
+          completed_seg,
+      ),
+    ),
+  );
+};
+
+let unclosed_flow_cases = [
+  /* name, root, the program and the line typed after (none: an empty
+     editor), keys; then N's lines as typed, N completed */
+  (
+    "at a Mod root",
+    Sort.Mod,
+    None,
+    "module N = {\nlet a = 1\nlet b = 2;",
+    ["module N = {", "  let a = 1", "  ~let b = 2;?"],
+    ["module N = {", "  let a = 1", "  ~let b = 2;?}"],
+  ),
+  (
+    "at a Mod root, members below",
+    Sort.Mod,
+    Some((counter_members, "let start = 0;")),
+    "\nmodule N = {\nlet a = 1\nlet b = 2;",
+    ["module N = {", "  let a = 1", "  ~let b = 2;", "let next = start + 1;"],
+    [
+      "module N = {",
+      "  let a = 1",
+      "  ~let b = 2};",
+      "let next = start + 1;",
+    ],
+  ),
+  (
+    "in a literal",
+    Sort.Exp,
+    Some((counter, "  let start = 0;")),
+    "\nmodule N = {\nlet a = 1\nlet b = 2;",
+    [
+      "  module N = {",
+      "    let a = 1",
+      "    ~let b = 2;",
+      "  let next = start + 1;",
+    ],
+    [
+      "  module N = {",
+      "    let a = 1",
+      "    ~let b = 2};",
+      "  let next = start + 1;",
+    ],
+  ),
+  (
+    "in a literal at a Mod root",
+    Sort.Mod,
+    Some((counter_mod, "  let start = 0;")),
+    "\nmodule N = {\nlet a = 1\nlet b = 2;",
+    [
+      "  module N = {",
+      "    let a = 1",
+      "    ~let b = 2;",
+      "  let next = start + 1;",
+    ],
+    [
+      "  module N = {",
+      "    let a = 1",
+      "    ~let b = 2};",
+      "  let next = start + 1;",
+    ],
+  ),
+  (
+    "a blank line between members",
+    Sort.Mod,
+    None,
+    "module N = {\nlet a = 1;\n\nlet b = 2;",
+    ["module N = {", "  let a = 1;", "  ", "  let b = 2;?"],
+    ["module N = {", "  let a = 1;", "  ", "  let b = 2;?}"],
+  ),
+  (
+    "a blank line between members, in a literal",
+    Sort.Exp,
+    Some((counter, "  let start = 0;")),
+    "\nmodule N = {\nlet a = 1;\n\nlet b = 2;",
+    [
+      "  module N = {",
+      "    let a = 1;",
+      "    ",
+      "    let b = 2;",
+      "  let next = start + 1;",
+    ],
+    [
+      "  module N = {",
+      "    let a = 1;",
+      "    ",
+      "    let b = 2};",
+      "  let next = start + 1;",
+    ],
+  ),
+  /* a member's `;` already put the line after it at the member level */
+  (
+    "`;` after each member",
+    Sort.Mod,
+    None,
+    "module N = {\nlet a = 1;\nlet b = 2;",
+    ["module N = {", "  let a = 1;", "  let b = 2;?"],
+    ["module N = {", "  let a = 1;", "  let b = 2;?}"],
+  ),
+  (
+    "`;` after each member, in a literal",
+    Sort.Exp,
+    Some((counter, "  let start = 0;")),
+    "\nmodule N = {\nlet a = 1;\nlet b = 2;",
+    [
+      "  module N = {",
+      "    let a = 1;",
+      "    let b = 2;",
+      "  let next = start + 1;",
+    ],
+    [
+      "  module N = {",
+      "    let a = 1;",
+      "    let b = 2};",
+      "  let next = start + 1;",
+    ],
+  ),
+];
+
+/* Format reads N's end as completion does: the members below stay outside
+   it, and the literal's `}` at its braces */
+let unclosed_format = () => {
+  let root = Sort.Exp;
+  let z =
+    typed(
+      ~root,
+      at_line(~root, counter, "  let start = 0;"),
+      "\nmodule N = {\nlet a = 1;\nlet b = 2;",
+    );
+  let formatted = perform(~root, z, Format(Indent));
+  check(string, "formatted", text(z), text(formatted));
+};
+
+/* ---- what reads a fresh line's keyword prefix, and the sort a non-member
+   head takes at a member line ---- */
+
+/* each tile of [seg], outermost first, with its children's */
+let rec all_tiles = (seg: Segment.t): list(Tile.t) =>
+  List.concat_map(
+    ~f=
+      (p: Piece.t) =>
+        switch (p) {
+        | Tile(t) => [t, ...List.concat_map(~f=all_tiles, t.children)]
+        | _ => []
+        },
+    seg,
+  );
+
+let tile_labeled = (z: Zipper.t, label: FormLabel.t): Tile.t =>
+  switch (
+    List.find(
+      ~f=(t: Tile.t) => FormLabel.equal(Tile.label(t), label),
+      all_tiles(Zipper.unselect_and_zip(z)),
+    )
+  ) {
+  | Some(t) => t
+  | None => fail("no tile " ++ String.concat(~sep=" ", label))
+  };
+
+/* a prefix of the keyword its parent still owes (`th` above a missing
+   `then`, before a typed `else`) is not pinned as an operand: it reads
+   on, as the keyword's prefix; with nothing owed, it starts its line */
+let owed_prefix = () => {
+  let root = Sort.Exp;
+  let typed = (src, after) =>
+    List.last_exn(type_line(~root, at_line(~root, src, after), "th"));
+  let owed = typed("let c = true in\nif c\nelse 2", "if c");
+  check(
+    bool,
+    "owed: `th` is `then`'s prefix",
+    true,
+    tile_labeled(owed, ["th"]).form == TokInfix("th"),
+  );
+  check(
+    list(string),
+    "owed: no line starts after a missing delimiter",
+    [],
+    List.filter(~f=l => String.length(l) > 0 && l.[0] == '~', lines(owed)),
+  );
+  let paid = typed("let c = true in\nif c then 1\nelse 2", "if c then 1");
+  check(
+    bool,
+    "nothing owed: `th` an operand",
+    true,
+    tile_labeled(paid, ["th"]).form == Tok("th"),
+  );
+  check(
+    bool,
+    "nothing owed: `th` starts its line",
+    true,
+    List.mem(lines(paid), "~th", ~equal=Poly.equal),
+  );
+};
+
+/* an expression form typed at a member line after a `type` member, which
+   has no Mod form, is an Exp item of the module, not part of the type */
+let exp_after_type = ((name, keys, label), ()) => {
+  let root = Sort.Exp;
+  let z =
+    List.last_exn(
+      type_line(
+        ~root,
+        at_line(
+          ~root,
+          "module M = {\n  type T = Int\n} in\nM",
+          "  type T = Int",
+        ),
+        keys,
+      ),
+    );
+  check(
+    bool,
+    name ++ ": Exp",
+    true,
+    Sort.equal(tile_labeled(z, label).sort, Sort.Exp),
+  );
+  check(
+    bool,
+    name ++ ": the type ends at its line",
+    true,
+    Sort.equal(tile_labeled(z, ["Int"]).sort, Sort.Typ),
+  );
+};
+
+let exp_after_type_cases = [
+  ("`fun`", "fun x -> x", ["fun", "->"]),
+  ("`if`", "if true then 1 else 2", ["if", "then", "else"]),
+];
+
+/* in a module whose `}` isn't typed, each prefix of `type` starts its own
+   line, as at a closed module's member line, and `type` a member */
+let unclosed_keyword_prefix = () => {
+  let root = Sort.Exp;
+  let zs =
+    type_line(
+      ~root,
+      at_line(
+        ~root,
+        "module M = {\n  let a = 1;\n  let b = 2",
+        "  let b = 2",
+      ),
+      "type T = Int",
+    );
+  List.iter(
+    ~f=
+      k =>
+        check(
+          bool,
+          Stdlib.Printf.sprintf(
+            "%S starts its own line",
+            String.sub("type", ~pos=0, ~len=k),
+          ),
+          true,
+          List.mem(
+            lines(List.nth_exn(zs, k)),
+            "~" ++ String.sub("type", ~pos=0, ~len=k),
+            ~equal=Poly.equal,
+          ),
+        ),
+    [1, 2, 3],
+  );
+  let t = tile_labeled(List.last_exn(zs), ["type", "="]);
+  check(bool, "`type` a member", true, Sort.equal(t.sort, Sort.Mod));
+};
+
+/* ---- an unfinished member ends at the next member line also in text read
+   whole (loaded or pasted): a head at a member line is a member's, though
+   the member above is open on its right ---- */
 
 let unfinished_counter = "module Counter = {\n  let start = 0;\n  let q = 1 +\n  let next = start + 1;\n  let after = next + 1\n} in\nCounter.after";
 
@@ -660,13 +1242,12 @@ let completed_lines = (~root: Sort.t, seg: Segment.t): list(string) =>
   |> List.map(~f=String.strip)
   |> List.filter(~f=l => !String.equal(l, ""));
 
-/* the members below read as a let-in chain in `q`'s definition */
-let swallowed = [
+let members_kept = [
   "module Counter = {",
   "let start = 0;",
-  "let q = 1 +",
-  "let next = start + 1;?in",
-  "let after = next + 1in?",
+  "let q = 1 +?;",
+  "let next = start + 1;",
+  "let after = next + 1",
   "} in",
   "Counter.after",
 ];
@@ -675,7 +1256,7 @@ let loaded = () =>
   check(
     list(string),
     "completed",
-    swallowed,
+    members_kept,
     completed_lines(~root=Exp, CorpusUtil.seg_of(unfinished_counter)),
   );
 
@@ -718,6 +1299,85 @@ let four_space_brace_line = () => {
   );
 };
 
+/* ---- a missing `;` counts as a `;` (MemberLines.is_member_sep): in a module
+   that is not closed, a line indented like a member stays in the module,
+   whatever it starts with; a line back at the left edge ends the module ---- */
+
+let after_missing_semi = ((line, completed), ()) =>
+  List.iter(
+    ~f=
+      ((root, closed)) =>
+        check(
+          list(string),
+          line ++ " at " ++ Sort.show(root),
+          ["module M = {", "let a = 1", "~" ++ completed ++ closed],
+          completed_lines(
+            ~root,
+            MakeTerm.semantic_source(
+              typed(
+                ~root,
+                Zipper.init(),
+                "module M = {\nlet a = 1\n" ++ line,
+              ),
+            ),
+          ),
+        ),
+    [(Sort.Mod, "}"), (Exp, "}in?")],
+  );
+
+let after_missing_semi_cases =
+  List.map(~f=l => (l, l), ["fun x -> x", "1 + 2", "t", "ty", "typ"]);
+
+let left_edge_ends = () =>
+  check(
+    list(string),
+    "completed",
+    ["module M = {", "let a = 1}in", "1 + 2"],
+    completed_lines(
+      ~root=Exp,
+      CorpusUtil.seg_of(~root=Exp, "module M = {\n  let a = 1\n1 + 2"),
+    ),
+  );
+
+/* the price of the rule: with its `} in` deleted, a module on one line keeps
+   what followed it, as a member after a missing `;` */
+let one_line_deleted = () =>
+  check(
+    list(string),
+    "completed",
+    ["module M = { let a = 1 ~M.a}in?"],
+    completed_lines(
+      ~root=Exp,
+      CorpusUtil.seg_of(~root=Exp, "module M = { let a = 1 M.a"),
+    ),
+  );
+
+/* ---- `let ... in` typed as a member: the head that a member's `let` has
+   takes the `in`, as in text read whole ---- */
+
+let typed_in = ((name, root, src), ()) =>
+  check(
+    list(string),
+    name,
+    completed_lines(~root, CorpusUtil.seg_of(~root, src)),
+    completed_lines(
+      ~root,
+      MakeTerm.semantic_source(typed(~root, Zipper.init(), src)),
+    ),
+  );
+
+let typed_in_cases = [
+  ("the only member", Sort.Exp, "module M = {\nlet b = 2 in b\n} in\n1"),
+  (
+    "after a member",
+    Exp,
+    "module M = {\nlet a = 1;\nlet b = 2 in b\n} in\n1",
+  ),
+  ("a chain", Mod, "let a = 1;\nlet b = 2 in let c = b in\nc;\nlet d = 3;"),
+  ("a type", Mod, "type T = Int in 1;\nlet d = 3;"),
+  ("a word that starts with `in`", Mod, "let b = 2 index;\nlet d = 3;"),
+];
+
 let tests = (
   "ModuleCompletion",
   List.map(
@@ -727,6 +1387,47 @@ let tests = (
     sibling_keys,
   )
   @ [test_case("a new let-chain link", `Quick, chain_link)]
+  @ [
+    test_case("an owed keyword's prefix reads on", `Quick, owed_prefix),
+    test_case(
+      "a keyword's prefix at a member line: a module whose `}` isn't typed",
+      `Quick,
+      unclosed_keyword_prefix,
+    ),
+  ]
+  @ List.map(
+      ~f=
+        ((name, _, _) as c) =>
+          test_case(
+            "an expression after a `type` member: " ++ name,
+            `Quick,
+            exp_after_type(c),
+          ),
+      exp_after_type_cases,
+    )
+  @ List.map(
+      ~f=
+        ((name, _, _, _, _, _, _) as c) =>
+          test_case("a member head: " ++ name, `Quick, member_head(c)),
+      member_head_cases,
+    )
+  @ [
+    test_case(
+      "a member head: a sig `let` on the same line as a sig member",
+      `Quick,
+      sig_member_same_line,
+    ),
+  ]
+  @ List.map(
+      ~f=
+        ((name, _, _, _) as c) =>
+          test_case(
+            "a keyword's prefix at a member line: " ++ name,
+            `Quick,
+            keyword_prefix(c),
+          ),
+      keyword_prefix_cases,
+    )
   @ List.map(
       ~f=
         ((name, f)) => test_case("a module's members: " ++ name, `Quick, f),
@@ -751,6 +1452,33 @@ let tests = (
   ]
   @ List.map(
       ~f=
+        ((name, _, _, _, _, _) as c) =>
+          test_case(
+            "Enter in a module whose `}` isn't typed: " ++ name,
+            `Quick,
+            unclosed_enter(c),
+          ),
+      unclosed_enter_cases,
+    )
+  @ List.map(
+      ~f=
+        ((name, _, _, _, _, _) as c) =>
+          test_case(
+            "a module typed, its `}` not yet: " ++ name,
+            `Quick,
+            unclosed_flow(c),
+          ),
+      unclosed_flow_cases,
+    )
+  @ [
+    test_case(
+      "Format keeps the members below a module whose `}` isn't typed",
+      `Quick,
+      unclosed_format,
+    ),
+  ]
+  @ List.map(
+      ~f=
         ((name, c)) =>
           test_case(
             "a member on the `{` line: " ++ name,
@@ -766,8 +1494,38 @@ let tests = (
       brace_nested,
     ),
   ]
+  @ List.map(
+      ~f=
+        ((line, _) as c) =>
+          test_case(
+            "a missing `;` counts as a `;`: " ++ line,
+            `Quick,
+            after_missing_semi(c),
+          ),
+      after_missing_semi_cases,
+    )
+  @ List.map(
+      ~f=
+        ((name, _, _) as c) =>
+          test_case(
+            "`let ... in` typed as a member: " ++ name,
+            `Quick,
+            typed_in(c),
+          ),
+      typed_in_cases,
+    )
   @ [
     test_case("an unfinished member in loaded text", `Quick, loaded),
+    test_case(
+      "a missing `;` counts as a `;`: the `} in` of a one-line module deleted",
+      `Quick,
+      one_line_deleted,
+    ),
+    test_case(
+      "a line at the left edge ends an open module",
+      `Quick,
+      left_edge_ends,
+    ),
     test_case(
       "members indented 4: a member on its own line",
       `Quick,
