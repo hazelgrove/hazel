@@ -1050,29 +1050,45 @@ let cold_editor_tests = {
   open Haz3lcore;
   open EditorWork;
   let budget = (name, ~budget, setup) =>
-    test_case(name, `Quick, () => {
-      let calls = function_calls(setup());
-      within_budget(name, ~what=Calls, ~budget, calls);
-    });
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let calls = function_calls(setup());
+        within_budget(name, ~what=Calls, ~budget, calls);
+      },
+    );
   let program = () => fresh_copy(zipper_of(let_chain(100)));
   [
-    budget("Cold MakeTerm", ~budget=980000, () => {
-      let z = program();
-      () => ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
-    }),
-    budget("Cold syntax after statics", ~budget=350000, () => {
-      let z = program();
-      let st = statics(z);
-      () => ignore(syntax(z, st));
-    }),
-    budget("Paste a list of 64 items", ~budget=323000, () => {
-      let z = Zipper.init();
-      let paste = [Action.Paste(items("[", "]", 64))];
-      /* Prime Form's per-token tables even when this test runs alone.
-         The measured paste builds a new program with fresh ids. */
-      ignore(perform(Zipper.init(), paste));
-      () => ignore(perform(z, paste));
-    }),
+    budget(
+      "Cold MakeTerm",
+      ~budget=980000,
+      () => {
+        let z = program();
+        () => ignore(MakeTerm.from_zip_for_sem(z, ~root=Exp));
+      },
+    ),
+    budget(
+      "Cold syntax after statics",
+      ~budget=350000,
+      () => {
+        let z = program();
+        let st = statics(z);
+        () => ignore(syntax(z, st));
+      },
+    ),
+    budget(
+      "Paste a list of 64 items",
+      ~budget=323000,
+      () => {
+        let z = Zipper.init();
+        let paste = [Action.Paste(items("[", "]", 64))];
+        /* Prime Form's per-token tables even when this test runs alone.
+           The measured paste builds a new program with fresh ids. */
+        ignore(perform(Zipper.init(), paste));
+        () => ignore(perform(z, paste));
+      },
+    ),
   ];
 };
 
