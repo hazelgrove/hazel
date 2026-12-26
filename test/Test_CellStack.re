@@ -1182,9 +1182,84 @@ let first_key = () =>
     );
   });
 
+let main = a => Page.Update.Editors(Scratch(CellAction(MainEditor(a))));
+let edit_rows = (ids, op) => main(Perform(EditEntries(ids, op)));
+
+let crossing = () =>
+  with_slide(
+    "module M = {let x = 1; let y = 2} in let a = 3 in let b = 4 in 0",
+    (step, m, rows) => {
+      let md = List.hd_exn(rows);
+      let body = Option.value_exn(md.body);
+      let x = List.hd_exn(md.children).id;
+      let y = List.last_exn(md.children).id;
+      let a = List.nth_exn(rows, 1).id;
+      let b = List.nth_exn(rows, 2).id;
+      let opened = step(step(m, act(Open(b))), act(Open(a)));
+      let moved = step(opened, edit_rows([a], Move(Before(md.id))));
+      assert_ids("open in source order", [a,b], ids(moved));
+      let into = step(opened, edit_rows([a,b], Move(Into(md.id))));
+      assert_ids("moved under the module", [md.id], ids(into));
+      let back = step(into, Globals(Undo));
+      check(string, "undo group", U.text_of(m), U.text_of(back));
+      List.iter([a,b], ~f=i => check(bool,"open again",true,List.mem(ids(back), i, ~equal=Id.equal)));
+      let zoom = step(m, act(Zoom(body)));
+      let members = step(step(zoom, act(Open(y))), act(Open(x)));
+      let keeps = (m, chosen, op) => {
+        let changed = step(m, edit_rows(chosen, op));
+        check(bool, "program changed", false, String.equal(U.text_of(m), U.text_of(changed)));
+        check(bool, "still zoomed", true, inside(body, changed));
+        check(bool, "neighbour stays open", true, List.mem(ids(changed), y, ~equal=Id.equal));
+        let restored = step(changed, Globals(Undo));
+        check(string, "undo", U.text_of(m), U.text_of(restored));
+        check(bool, "undo in zoom", true, inside(body,restored));
+        assert_ids("visible again", [x,y], ids(restored));
+        changed;
+      };
+      ignore(keeps(members, [x], Move(After(y))));
+      ignore(keeps(members, [x], Duplicate));
+      ignore(keeps(members, [x], Delete));
+      ignore(keeps(members, [a], Move(After(b))));
+      let out = keeps(members, [x], Move(After(md.id)));
+      assert_ids("no stale copy", [y], ids(out));
+      let emptied = step(out, edit_rows([y], Delete));
+      check(bool, "empty zoom", true, inside(body, emptied));
+      let restored = step(emptied, Globals(Undo));
+      assert_ids("last member restored", [y], ids(restored));
+      let gone = step(members, edit_rows([md.id], Delete));
+      check(bool,"deleted zoom",false,inside(body,gone));
+    },
+  );
+
+let rename_use = () =>
+  with_slide(
+    "let a = 1 in module M = {let x = a; let y = a} in a",
+    (step, m, rows) => {
+      let md = List.nth_exn(rows, 1);
+      let body = Option.value_exn(md.body);
+      let x = List.hd_exn(md.children).id;
+      let m = step(step(m, act(Zoom(body))), act(Open(x)));
+      let m = step(m, act(In(x,point(0,8))));
+      let field = a => act(In(x,RenameField(a)));
+      let opened = step(m, field(Open(None)));
+      let draft = Option.value_exn(editor(opened).rename);
+      check(string, "outer binding", "a", draft.name);
+      let changed = step(opened, field(Submit(draft,"n")));
+      check(string,"also closed uses","let n = 1 in module M = {let x = n; let y = n} in n",U.text_of(changed));
+      assert_ids("no new cells", [x], ids(changed));
+      check(bool,"same module",true,inside(body,changed));
+      let (_,before,_) = site(m);
+      let (_,after,_) = site(changed);
+      check(bool,"same position",true,Poly.equal(before,after));
+      check(string,"one undo",U.text_of(m),U.text_of(step(changed,Globals(Undo))));
+    },
+  );
+
 let tests = (
   "Cell stack",
   [
+    test_case("outline edits and undo keep the current scope", `Slow, crossing),
+    test_case("rename at a member use edits closed definitions", `Quick, rename_use),
     test_case("an unfinished brace offers no zoom", `Quick, unfinished),
     test_case(
       "backspace and delete stop before hidden braces",

@@ -1275,11 +1275,33 @@ let move_up =
 
 /* History stores the id before the row moves. On the next display the
    browser may have destroyed the original element altogether. */
+let zoom_button = () => {
+  let panel = Web.OutlineSidebar.create();
+  let md = List.hd_exn(of_text("module M = {} in 0"));
+  let show = body =>
+    Web.OutlineSidebar.view(
+      ~jump=_ => Ui_effect.Ignore,
+      ~toggle=_ => Ui_effect.Ignore,
+      ~marks=Tree.empty,
+      ~path=[],
+      panel,
+      [{...md,body}],
+    )
+    |> H.unsafe_convert_exn
+    |> H.select(~selector=".outline-row .open-cell")
+    |> List.length;
+  check(int,"unfinished",1,show(None));
+  check(int,"closed",2,show(md.body));
+  check(int,"reopened",1,show(None));
+};
+
 let row_focus = () => {
   module Js = Js_of_ocaml.Js;
   let js = Js.Unsafe.inject;
   let focus = ref(0);
   let id = Web.OutlineFollow.row_id(Id.mk());
+  let selected = ref([]);
+  let mounted = ref(true);
   let before =
     Js.Unsafe.obj([|
       ("id", js(Js.string(id))),
@@ -1300,20 +1322,31 @@ let row_focus = () => {
       ),
     |]);
   let after =
-    Js.Unsafe.obj([|("focus", js(Js.wrap_callback(() => incr(focus))))|]);
+    Js.Unsafe.obj([|
+      ("focus", js(Js.wrap_callback(() => incr(focus)))),
+      ("setAttribute", js(Js.wrap_callback((key,value) =>
+        selected := [(Js.to_string(key), Js.to_string(value)), ...selected^]
+      ))),
+    |]);
   let lookup = key =>
     String.equal(id, Js.to_string(key)) ? js(after) : js(Js.null);
   FakePage.with_props(
     FakePage.document(),
     [
       ("activeElement", js(before)),
+      ("querySelectorAll", js(Js.wrap_callback(_ => Js.Unsafe.obj([|
+        ("length", js(mounted^ ? 1 : 0)),
+        ("item", js(Js.wrap_callback(_ => before))),
+      |])))),
       ("getElementById", js(Js.wrap_callback(lookup))),
     ],
     () => {
       let snap = FocusEffect.capture();
+      mounted := false;
       FocusEffect.restore(snap);
       ignore(FocusEffect.execute(): bool);
       check(int, "focused the new row", 1, focus^);
+      check(list(pair(string,string)), "restored selection", [("aria-selected","true")], selected^);
     },
   );
 };
@@ -1321,6 +1354,7 @@ let row_focus = () => {
 let tests = (
   "EntryPath",
   [
+    test_case("closing brace changes the cached buttons", `Quick, zoom_button),
     test_case("a test after a dot", `Quick, after_dot),
     test_case("repeated names have their own paths", `Quick, repeated),
   ]

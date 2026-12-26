@@ -202,6 +202,7 @@ let same_title = (a: entry, b: entry) =>
   Id.equal(a.id, b.id)
   && Poly.equal(a.kind, b.kind)
   && Option.equal(Language.Cls.equal, a.cls, b.cls)
+  && Option.equal(Id.equal, a.body, b.body)
   && String.equal(a.label, b.label);
 let rec same_rows = (xs, ys) =>
   phys_equal(xs, ys)

@@ -35,9 +35,32 @@ let scope = (s, e: Editor.t) => {
     }
   };
 };
+let enter = (body, whole: CellEditor.Model.t) => {
+  let w = whole.editor.editor;
+  Move.jump_to_side_of_id(Left, w.state.zipper, body)
+  |> Option.bind(~f=Move.by_char(Right))
+  |> Option.map(~f=zipper =>
+       CellEditor.Model.with_editor(
+         {...w, state: {zipper, col_target: None}},
+         whole,
+       )
+     );
+};
+
+/* A row command can land outside the visible module, as can the old
+   caret restored by undo. Only explicit navigation should leave a live
+   zoom. If the brace itself is gone, scope will fall back to the slide. */
+let keep_zoom = (s, whole: CellEditor.Model.t) =>
+  switch (s.zoom) {
+  | Some(body) when Option.is_none(Program.within(body, whole.editor.editor.state.zipper)) =>
+    Option.value(enter(body,whole), ~default=whole)
+  | Some(_) | None => whole
+  };
 let divide = (s, root, z) =>
   switch (s.zoom) {
-  | Some(id) when active(s, id) || List.is_empty(Zipper.zip(z)) =>
+  | Some(id) when /* A temporarily empty member list also displays the body. Only
+       an explicit whole-module view has no member ids to restore. */
+      List.equal(Id.equal, s.ids, [id]) || List.is_empty(Zipper.zip(z)) =>
     let current: Program.cell = {
       root,
       id,
@@ -289,27 +312,10 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
   switch (action) {
   | ZoomOut => focus(empty, whole)
   | Zoom(body) =>
-    let w = whole.editor.editor;
-    switch (
-      Option.bind(
-        Move.jump_to_side_of_id(Left, w.state.zipper, body),
-        ~f=Move.by_char(Right),
-      )
-    ) {
+    switch (enter(body, whole)) {
     | None => stay()
-    | Some(zipper) =>
-      let editor = {
-        ...w,
-        state: {
-          zipper,
-          col_target: None,
-        },
-      };
-      focus(
-        restore(~zoom=body, [body]),
-        CellEditor.Model.with_editor(editor, whole),
-      );
-    };
+    | Some(editor) => focus(restore(~zoom=body, [body]), editor)
+    }
   | Join => join()
   | Open(id) => move(id)
   | Close(id) =>

@@ -52,21 +52,10 @@ let row = target =>
   Option.bind(Js.Opt.to_option(target), ~f=t =>
     JsUtil.closest(Js.Unsafe.coerce(t), ".outline-row")
   );
-let all = selector => {
-  let els = Dom_html.document##querySelectorAll(Js.string(selector));
-  List.filter_map(List.init(els##.length, ~f=Fn.id), ~f=i =>
-    Js.Opt.to_option(els##item(i))
-  );
-};
-let selected = () => all(".outline-row[aria-selected]");
-let reset = () => List.iter(selected(), ~f=r => clear(r, "aria-selected"));
-let selected_ids = () => List.filter_map(selected(), ~f=id);
-let mark_selected = ids =>
-  List.iter(ids, ~f=i =>
-    Option.iter(JsUtil.get_elem_by_id_opt(OutlineFollow.row_id(i)), ~f=r =>
-      set(r, "aria-selected", "true")
-    )
-  );
+module Focus = Haz3lcore.FocusEffect;
+let reset = () => Focus.select_page([]);
+let selected_ids = () => List.filter_map(Focus.page_selection(), ~f=id);
+let mark_selected = ids => Focus.select_page(List.map(ids, ~f=OutlineFollow.row_id));
 let block = (ctx, i) => Cmd.block(~entries=ctx.entries, ~paths=ctx.paths, i);
 let select = (t, ~range, el) =>
   switch (t.context, id(el)) {
@@ -79,7 +68,6 @@ let select = (t, ~range, el) =>
         block(ctx, i),
         i,
       );
-    reset();
     mark_selected(ids);
     t.anchor = Some(i);
     Haz3lcore.FocusEffect.focus_no_scroll(el);
@@ -148,7 +136,7 @@ let show = (t, el: element) => {
   let menu = JsUtil.get_elem_by_id(menu_id);
   let box = el##getBoundingClientRect;
   let ids = selection(el);
-  List.iter2_exn(all("#outline-actions button"), Cmd.commands, ~f=(b, cmd) =>
+  List.iter2_exn(JsUtil.query_all("#outline-actions button"), Cmd.commands, ~f=(b, cmd) =>
     switch (prepare(t, ids, cmd)) {
     | Ok(_) =>
       clear(b, "disabled");
