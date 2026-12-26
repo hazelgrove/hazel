@@ -276,8 +276,15 @@ let start = default_model => {
        saving then (CrashHandling drops actions during an exception). */
     JsUtil.on_page_leave(() =>
       if (Option.is_none(CrashHandling.current_exception^)) {
-        Option.iter(latest_page^, ~f=page =>
-          HazelDB.kv_journal(() => Page.Store.save(page))
+        Option.iter(
+          latest_page^,
+          ~f=page => {
+            /* Both pagehide and visibilitychange can fire on close. Do not
+               discard a successful journal entry to write it again. The next
+               update, e.g. after the tab resumes, sets latest_page again. */
+            HazelDB.kv_journal(() => Page.Store.save(page));
+            latest_page := None;
+          },
         );
       }
     );

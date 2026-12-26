@@ -103,11 +103,13 @@ let kv_get = key => KV.find(tab^.cache, key);
 let kv_keys = () => KV.keys(tab^.cache);
 let journaling = () => Option.is_some(tab^.journal);
 
-let warn = t =>
+let warn = (~reopening=false, t) =>
   if (!t.warned) {
     t.warned = true;
     Util.JsUtil.alert(
-      "Hazel could not save your latest changes in this browser. Export your work before closing the page and check the available storage.",
+      reopening
+        ? "Hazel could not save all changes before the page closed. Check your recent edits and the available storage in this browser."
+        : "Hazel could not save your latest changes in this browser. Export your work before closing the page and check the available storage.",
     );
   };
 
@@ -381,6 +383,26 @@ let fingerprint = (guards, entries, view) =>
   |> Stdlib.Digest.string
   |> Stdlib.Digest.to_hex;
 
+/* localStorage counts UTF-16 code units. On quota failure, two ASCII
+   characters fit in one, never a surrogate. A space after the sexp pads
+   an odd length. Only packed entries start with '!'. */
+let journal_string = (~pack, s: Js.t(Js.js_string)): Js.t(Js.js_string) =>
+  Js.Unsafe.fun_call(
+    Js.Unsafe.pure_js_expr(
+      {|(function(pack, s) {
+      if (pack) {
+        if (/[^\x00-\x7f]/.test(s)) return s;
+        return '!' + new TextDecoder('utf-16le').decode(new TextEncoder().encode(s.length % 2 ? s + ' ' : s));
+      }
+      if (s[0] !== '!') return s;
+      const bytes = new DataView(new ArrayBuffer(2 * (s.length - 1)));
+      for (let i = 1; i < s.length; i++) bytes.setUint16(2 * (i - 1), s.charCodeAt(i), true);
+      return new TextDecoder().decode(bytes);
+    })|},
+    ),
+    [|Js.Unsafe.inject(Js.bool(pack)), Js.Unsafe.inject(s)|],
+  );
+
 let kv_journal = save => {
   let t = tab^;
   let before = t.cache;
@@ -430,12 +452,18 @@ let kv_journal = save => {
                   sexp_of_patch((bases, guards, entries)),
                 );
               let key = journal_prefix ++ Util.Id.to_string(Util.Id.mk());
-              try(
-                {
-                  ls##setItem(Js.string(key), Js.string(text));
-                  t.entries = [key, ...t.entries];
-                }
-              ) {
+              try({
+                let put = s => ls##setItem(Js.string(key), s);
+                let s = Js.string(text);
+                try(put(s)) {
+                | _ =>
+                  try(put(journal_string(~pack=true, s))) {
+                  /* Browsers can suppress alerts during pagehide. */
+                  | _ => put(Js.string(""))
+                  }
+                };
+                t.entries = [key, ...t.entries];
+              }) {
               | _ => warn(t)
               };
             },
@@ -510,10 +538,16 @@ let kv_load_all = (~unreferenced=(~get as _, _) => [], callback) => {
               | [(ls, key), ...rest] =>
                 switch (Js.Opt.to_option(ls##getItem(key))) {
                 | None => next(rest)
+                | Some(text) when text##.length == 0 =>
+                  ls##removeItem(key);
+                  warn(~reopening=true, t);
+                  next(rest);
                 | Some(text) =>
                   let parse = () =>
                     patch_of_sexp(
-                      Sexplib.Sexp.of_string(Js.to_string(text)),
+                      Sexplib.Sexp.of_string(
+                        Js.to_string(journal_string(~pack=false, text)),
+                      ),
                     );
                   switch (parse()) {
                   | (bases, guards, entries)

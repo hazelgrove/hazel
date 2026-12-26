@@ -31,11 +31,12 @@ let fake_storage = () =>
       (function () {
         var items = {};
         globalThis.__fail_set = false;
+        globalThis.__limit = Infinity;
         Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: {
           get length() { return Object.keys(items).length; },
           key: function (i) { var k = Object.keys(items)[i]; return k === undefined ? null : k; },
           getItem: function (k) { return k in items ? items[k] : null; },
-          setItem: function (k, v) { if (globalThis.__fail_set) throw new Error("quota"); items[k] = v; },
+          setItem: function (k, v) { if (globalThis.__fail_set || v.length > globalThis.__limit) throw new Error("quota"); items[k] = v; },
           removeItem: function (k) { delete items[k]; },
           clear: function () { items = {}; },
         } });
@@ -259,6 +260,32 @@ let batch_tests = {
         Some("other tab"),
         kv_get("setting"),
       );
+    }),
+    case("a large patch can fit without losing its backup", () => {
+      DB.js("globalThis.__limit=900");
+      let even = String.make(1200, 'x');
+      let odd = even ++ "!";
+      kv_journal(() => {
+        kv_save("oversize", String.make(2200, 'x'));
+        kv_save("onea", even);
+        kv_save("oneb", odd);
+        kv_save("some", "small 🪴");
+      });
+      /* Chrome suppresses dialogs during pagehide. */
+      DB.js("alerts.length=0");
+      DB.crash();
+      DB.drain();
+      check(int, "warn on the next open", 1, DB.count("alerts.length"));
+      check(int, "consumed", 0, DB.entries());
+      check(option(string), "even length", Some(even), kv_get("onea"));
+      check(option(string), "odd length", Some(odd), kv_get("oneb"));
+      check(
+        option(string),
+        "independent save",
+        Some("small 🪴"),
+        kv_get("some"),
+      );
+      expect("one", ["oversize"]);
     }),
     case("a refused replay leaves independent changes intact", () => {
       kv_journal(() => {
