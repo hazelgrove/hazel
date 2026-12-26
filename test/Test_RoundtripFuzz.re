@@ -20,28 +20,12 @@ open Language;
 
 let settings = CoreSettings.on;
 
-let apply = (z: Zipper.t, a: Action.t): Zipper.t => {
-  let go = (a: Action.t, z: Zipper.t) => {
-    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-    let statics =
-      CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
-    Perform.go(
-      ~settings,
-      ~statics,
-      ~syntax=CachedSyntax.init(z),
-      a,
-      {
-        zipper: z,
-        col_target: None,
-      },
-    );
-  };
-  switch (go(a, z, ~root=Sort.Exp)) {
+let apply = (z: Zipper.t, a: Action.t): Zipper.t =>
+  switch (Test_Editing.perform_one(~settings, a, z)) {
   | Ok(z) => z
   | Error(_) => z
   | exception _ => z
   };
-};
 
 /* Character alphabet: enough to glom keywords (let/in/fun/case/end),
    operators (incl. unknown-op fodder), delimiters, holes, literals.
