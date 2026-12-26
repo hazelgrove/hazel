@@ -203,6 +203,7 @@ let gen_definition = {
   let+ keyword = oneof_list(["let f", "module F"])
   and+ item = bool
   and+ before = bool
+  and+ empty = bool
   and+ binders = oneof_list(["a", "a, b", "b, a", "a, a"])
   and+ after = bool
   and+ result = oneof_list(["", "a", "Int"])
@@ -213,13 +214,13 @@ let gen_definition = {
     ++ "@<"
     ++ binders
     ++ ">"
-    ++ (after ? "(x : a)" : "");
+    ++ (empty ? "()" : after ? "(x : a)" : "");
   let funs =
     (before ? "fun (x : Int) -> " : "")
     ++ "typfun "
     ++ binders
     ++ " -> "
-    ++ (after ? "fun (x : a) -> " : "");
+    ++ (empty ? "fun () -> " : after ? "fun (x : a) -> " : "");
   let call =
     name
     ++ (before ? "(2)" : "")
@@ -230,7 +231,7 @@ let gen_definition = {
       | _ => "@<Int, Bool>"
       }
     )
-    ++ (after ? "(3)" : "");
+    ++ (empty ? "()" : after ? "(3)" : "");
   let program = binding =>
     item
       ? "let r = { "
@@ -288,7 +289,8 @@ let roundtrip =
       let check = src => {
         let exp = Test_Menhir.menhir_parse(src);
         let printed = Test_Menhir.print_exp(exp);
-        Test_Menhir.exp_equal(exp, Test_Menhir.menhir_parse(printed))
+        Test_Menhir.exp_equal(exp, AtOnce.exp(src))
+        && Test_Menhir.exp_equal(exp, Test_Menhir.menhir_parse(printed))
         && Test_Menhir.exp_equal(exp, Test_Menhir.make_term_parse(printed))
         || QCheck.Test.fail_reportf("printed as %s", printed);
       };

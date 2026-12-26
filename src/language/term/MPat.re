@@ -105,6 +105,8 @@ let rec parameter = (~written=false, p: TermBase.Pat.t): TermBase.Pat.t =>
       ...p,
       term: Var(x),
     }
+  /* Only bare names in parameter slots change. Inside a constructor
+     or another value pattern, capitalized names remain constructors. */
   | _ => p
   };
 
