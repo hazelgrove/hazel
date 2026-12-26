@@ -1101,6 +1101,60 @@ let opened_case =
     )
   );
 
+/* a member that is a chain over some lines ends as a whole: its last part is
+   not read as a member that starts on its own line */
+let chain_case =
+  test_case("a member's chain, its last part unfinished", `Quick, () =>
+    completes(
+      ~root=Mod,
+      typed(~root=Mod, "let a = let y = 1 in\n  let z = 2 in (x;\n  "),
+      "let a = let y = 1 in\n  let z = 2 in (x;?)\n  ",
+    )
+  );
+
+/* an `in` goes where the member lacks an operator, though the next member
+   lacks one too */
+let next_gap_case =
+  test_case("an `in` missing before a member with a gap", `Quick, () =>
+    completes(
+      ~root=Mod,
+      typed(~root=Mod, "let a = let y = 1  2; 2\n  1;"),
+      "let a = let y = 1  in 2; 2\n  1;?",
+    )
+  );
+
+/* a grout whose neighbours were molded anew since is not kept where it no longer
+   fits: `+` starts a sum in a type, so an operator goes before it there, and as
+   an expression's it lacks its operand */
+let regrouted =
+  test_case(
+    "a grout that no longer fits is replaced",
+    `Quick,
+    () => {
+      let seg = typed(~root=Exp, "1 i + 2");
+      let concave = Nib.Shape.concave();
+      let again =
+        List.map(seg, ~f=(p: Piece.t) =>
+          switch (p) {
+          | Grout(g) =>
+            Piece.Grout({
+              ...g,
+              shape: Concave,
+            })
+          | Tile(_)
+          | Secondary(_)
+          | Projector(_) => p
+          }
+        )
+        |> Segment.regrout((concave, concave));
+      /* on either side of a space */
+      let text = seg =>
+        Printer.of_segment(~holes="?", ~concave_holes="~", seg)
+        |> String.filter(~f=c => !Char.equal(c, ' '));
+      check(string, "regrouted", text(seg), text(again));
+    },
+  );
+
 /* a space typed where the editor puts a grout is owed until the grout goes,
    here for a `=`. A program is read after every key, and the completion of
    `type T` has no use for the grout */
@@ -1178,7 +1232,14 @@ let tests = (
   @ List.map(~f=member_case, member_openers)
   @ List.map(~f=cut_case, cuts)
   @ List.map(~f=edit_case, edits)
-  @ [member_two_case, opened_case, owed_space]
+  @ [
+    member_two_case,
+    opened_case,
+    chain_case,
+    next_gap_case,
+    regrouted,
+    owed_space,
+  ]
   @ law
   @ one_edit_law
   @ kept_law
