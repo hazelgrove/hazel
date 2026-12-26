@@ -115,7 +115,41 @@ module Update = {
     | Buffer(Accept) => z.selection.mode == Buffer(Unparsed)
     | Insert(" ") =>
       Option.exists(TyDi.token_to_left(z), ~f=Language.Token.is_livelit)
-    | _ => false
+    /* Each by name: one that asks and is not above acts on no answer. */
+    | Probe(RemoveAll)
+    | Select(
+        All | PointToPoint(_) | Resize(_) | Tile(_) | Term(Id(_)) |
+        ToggleFocus |
+        SetFocus(_),
+      )
+    | Move(
+        Start | End | Line(_) | Local(_) | Vertical(_) | Point(_) |
+        Goal(Hole(_) | TileId(_)),
+      )
+    | Project(
+        SampleFocus(_) | RemoveIndicated | NewlineInString | JoinTextLines(_) |
+        SetSyntax(_) |
+        SetModel(_) |
+        ResetModel(_) |
+        Focus(_) |
+        Escape(_) |
+        EscapeToLineEnd(_),
+      )
+    | Buffer(Set(LLM(_)) | Clear)
+    | Insert(_)
+    | Reparse
+    | Paste(_)
+    | Copy
+    | Cut
+    | Unselect
+    | Destruct(_)
+    | Put_down
+    | ApplyCompletion(_)
+    | Format(_)
+    | AdjustIndent(_)
+    | ToggleLineComment
+    /* it looks for statics of this very program itself */
+    | Structural(_) => false
     };
 
   let with_current_statics = (model: Model.t): Model.t => {
