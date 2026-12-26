@@ -523,6 +523,13 @@ let examples = [
   (mk ++ "[mk(1), [1]]", "[[], [1]]"),
   (mk ++ "case mk(1) | [] => 0 | x :: _ => x end", "0"),
   (mk ++ "mk(1) == [1]", "false"),
+  /* What is found in a module's scope is read outside of it. */
+  (
+    id
+    ++ ap
+    ++ "ap(fun x -> (module M : { type T = Int; let b : T } = { type T = Int; let b = 1 } in id(M.b)), true)",
+    "1",
+  ),
   /* A definition's uses are solved in it, */
   (id ++ "let a = (let b = id(1) in id(b)) in id(a + 1)", "2"),
   (id ++ "let f = fun (x : Int) -> id(x) in f(3)", "3"),
@@ -558,6 +565,11 @@ let errors = [
     [
       "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
     ],
+  ),
+  /* A type of a name that nothing binds is given as a `?`. */
+  (
+    "let f : [C(a)] -> Int = fun _ -> 1 in let l : [C(Int)] = [] in f(l)",
+    ["Type variable C is not bound", "Type variable C is not bound"],
   ),
   /* The parts of an argument that fit say what they have, and the error is at
      the argument, */

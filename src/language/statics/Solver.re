@@ -191,13 +191,18 @@ let solve =
       }
     );
   /* What is known of an unknown, or of a part of it. A rule that takes one apart
-     has only the part, and what that is should not wait for another walk. */
-  let known = (id: Id.t, path): option(Typ.t) =>
+     has only the part, and what that is should not wait for another walk. It is
+     read where [outer] is in scope, which a module that it names may not be; what
+     cannot be said there is left as it is, for [met] to say so. */
+  let known = (~outer: Ctx.t, id: Id.t, path): option(Typ.t) =>
     switch (find(id)) {
     | Some((_, { is: Bound(ty), ctx, _ })) =>
       List.fold(path, ~init=Some(ty), ~f=(ty, part) =>
         Option.bind(ty, ~f=part_of(ctx, _, part))
       )
+      |> Option.map(~f=ty =>
+           Option.value(taken_out(~inner=ctx, ~outer, ty), ~default=ty)
+         )
     | Some((_, { is: Free | Failed(_) | SameAs(_), _ }))
     | None => None
     };
@@ -285,7 +290,7 @@ let solve =
         Id.Map.find_multi(given_to, id),
         ~f=((ctx, is_part, given)) => {
           List.iter(opens(given), ~f=((other, _)) => give(other));
-          let given = replace_opens(known, given);
+          let given = replace_opens(known(~outer=ctx), given);
           switch (find(id), given.term) {
           /* The parts of a `?` are `?`. What else is found to be given says what
              its parts are in the next walk. */
@@ -322,7 +327,7 @@ let solve =
     let ty =
       switch (ty.term) {
       | Unknown(Open(other, [_, ..._] as path)) =>
-        Option.value(known(other, path), ~default=ty)
+        Option.value(known(~outer=ctx, other, path), ~default=ty)
       /* Any other type is what it says. */
       | _ => ty
       };
@@ -409,8 +414,8 @@ let solve =
     },
   );
 
-  /* What [ty] is with the unknowns that are found in it. */
-  let rec filled = (~within=[], ty: Typ.t): Typ.t =>
+  /* What [ty], of [ctx], is with the unknowns that are found in it. */
+  let rec filled = (~within=[], ctx: Ctx.t, ty: Typ.t): Typ.t =>
     replace_opens(
       (id, path) =>
         switch (find(id)) {
@@ -418,9 +423,10 @@ let solve =
         | Some((id, _)) =>
           /* What it is of itself is said nowhere else. */
           switch (
-            List.mem(within, id, ~equal=Id.equal) ? None : known(id, path)
+            List.mem(within, id, ~equal=Id.equal)
+              ? None : known(~outer=ctx, id, path)
           ) {
-          | Some(ty) => Some(filled(~within=[id, ...within], ty))
+          | Some(ty) => Some(filled(~within=[id, ...within], ctx, ty))
           | None => settle ? Some(unknown_type) : None
           }
         },
@@ -440,11 +446,11 @@ let solve =
     | None
     | Some((_, { is: SameAs(_), _ })) => Nothing
     /* An error shows its types. */
-    | Some((_, { is: Failed(answer), _ })) =>
+    | Some((_, { is: Failed(answer), ctx, _ })) =>
       switch (answer) {
       | Clash(ty1, ty2) =>
-        Clash(closed(filled(ty1)), closed(filled(ty2)))
-      | OutOfScope(ty) => OutOfScope(closed(filled(ty)))
+        Clash(closed(filled(ctx, ty1)), closed(filled(ctx, ty2)))
+      | OutOfScope(ty) => OutOfScope(closed(filled(ctx, ty)))
       | Found(_)
       | Waits
       | Nothing
@@ -453,7 +459,7 @@ let solve =
     | Some((_, { is: Free, waits, is_told_later, _ })) =>
       (waits || is_told_later) && !settle ? Waits : Nothing
     | Some((id, { is: Bound(ty), ctx: outer, waits, is_told_later })) =>
-      let ty = filled(~within=[id], ty);
+      let ty = filled(~within=[id], outer, ty);
       if (is_waiting(ty)
           || !settle
           && (waits || is_told_later && Typ.has_unknown(ty))) {

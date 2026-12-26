@@ -6905,7 +6905,16 @@ and meet_terms =
     if (phys_equal(head1, ty1) && phys_equal(head2, ty2)) {
       None;
     } else {
-      switch (is_hole(head1, blocked1), is_hole(head2, blocked2)) {
+      let (is_hole1, is_hole2) = (
+        is_hole(head1, blocked1),
+        is_hole(head2, blocked2),
+      );
+      /* A type can be `?` for a name that is not bound, and have parts. */
+      if (is_hole1 && is_hole2) {
+        known.on_hole(ctx, ty1, head2);
+        known.on_hole(ctx, head1, ty2);
+      };
+      switch (is_hole1, is_hole2) {
       | (true, false) =>
         known.on_hole(ctx, head1, ty2);
         Some(Some(with_unknown(~flipped=false, ~bound, ctx, ty2)));
