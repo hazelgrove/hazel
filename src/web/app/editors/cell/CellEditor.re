@@ -240,7 +240,7 @@ module Update = {
         ~autoprobe_mode,
         ~dynamics=EvalResult.Model.dynamics(result),
         ~syntax=editor.editor.syntax,
-        ~info_map=editor.statics.info_map,
+        ~info_map=PageStatics.of_cache(editor.statics),
         editor.editor.state.zipper,
       )
       || dynamics_changed

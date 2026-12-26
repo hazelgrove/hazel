@@ -1634,7 +1634,7 @@ let probe_tydi = (acts: list(Action.t)): string => {
       ~is_dynamic_term=true,
       term,
     );
-  let ci = Indicated.ci_for_completion(z, statics.info_map);
+  let ci = Indicated.ci_for_completion(z, PageStatics.of_cache(statics));
   let tok = "tok:" ++ Option.value(TyDi.token_to_left(z), ~default="NONE");
   let ci_s =
     switch (ci) {

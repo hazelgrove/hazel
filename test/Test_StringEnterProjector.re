@@ -4,7 +4,7 @@ open Haz3lcore;
 let parse = Test_Editing.parse_with_caret;
 let convert = z => {
   let elaborated = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  ProjectorPerform.newline_in_string(z, ~elaborated) |> Option.value_exn;
+  ProjectorPerform.newline_in_string(z, ~elaborated=PageStatics.local(~elaborated,Id.Map.empty)) |> Option.value_exn;
 };
 let content = z =>
   switch (Zipper.generalized_neighbor(Right, z)) {
@@ -196,7 +196,7 @@ let tests = (
               "conversion refused",
               true,
               Option.is_none(
-                ProjectorPerform.insert_text_in_string(z, text, ~elaborated),
+                ProjectorPerform.insert_text_in_string(z, text, ~elaborated=PageStatics.local(~elaborated,Id.Map.empty)),
               ),
             );
           },
@@ -355,7 +355,7 @@ let tests = (
         );
         let elaborated = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
         let (z, _, offset) =
-          ProjectorPerform.newline_in_string(z, ~elaborated)
+          ProjectorPerform.newline_in_string(z, ~elaborated=PageStatics.local(~elaborated,Id.Map.empty))
           |> Option.value_exn;
         check(string, "text value", "ab\nef", content(z));
         check(int, "UTF-16 caret after newline", 3, offset);

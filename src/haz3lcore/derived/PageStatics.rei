@@ -3,7 +3,7 @@
 type t;
 let of_cache: CachedStatics.t => t;
 /* For standalone, synchronous analyses without a page (tools and tests). */
-let local: Language.Statics.Map.t => t;
+let local: (~elaborated:Language.Exp.t=?, Language.Statics.Map.t) => t;
 let empty: t;
 
 /* Current includes the case where the id has no information. Pending names

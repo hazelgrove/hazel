@@ -1324,7 +1324,7 @@ let tests = (
             Web.VarHighlight.view(
               ~measured=syntax.measured,
               ~font_metrics=Web.FontMetrics.init,
-              ~info_map,
+              ~info_map=Haz3lcore.PageStatics.local(info_map),
               z_on_l,
             )
             |> H.unsafe_convert_exn

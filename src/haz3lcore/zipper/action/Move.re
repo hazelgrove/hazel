@@ -497,7 +497,7 @@ let to_next_problem =
 
 let move_dispatch =
     (
-      ~statics: Language.Statics.Map.t,
+      ~statics: PageStatics.t,
       ~problem_ids: Sequence.t(Id.t),
       ~col_target: int,
       ~measured: Measured.t,
@@ -518,7 +518,7 @@ let move_dispatch =
   | Goal(TileId(id)) => jump_to_tile(z, id)
   | Goal(BindingSiteOfIndicatedVar) =>
     let* ci = Indicated.ci_of(z, statics);
-    let* binding_id = Language.Statics.Map.binding_site_of(statics, ci);
+    let* binding_id = PageStatics.binding_site_of(statics, ci);
     jump_to_tile(z, binding_id);
   };
 
@@ -564,7 +564,7 @@ let rec skip_indent = (~fuel=10000, d: Direction.t, z: t): t =>
 
 let go =
     (
-      ~statics: Language.Statics.Map.t,
+      ~statics: PageStatics.t,
       ~problem_ids: Sequence.t(Id.t),
       ~col_target: int,
       ~measured: Measured.t,

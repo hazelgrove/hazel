@@ -496,7 +496,7 @@ let probearium =
     (~globals: Globals.t, ~explain_this_inject, ~editor: CodeEditable.Model.t) => {
   let z = editor.editor.state.zipper;
   let indicated_id =
-    ProbeTargets.indicated(~info_map=editor.statics.info_map, z);
+    ProbeTargets.indicated(~info_map=PageStatics.of_cache(editor.statics), z);
   let indicated_has_manual =
     Option.exists(indicated_id, ~f=id =>
       List.exists(~f=((rid, _)) => rid == id, z.refractors.manuals)
@@ -508,7 +508,7 @@ let probearium =
        );
   let indicated_can_probe =
     Option.exists(indicated_id, ~f=id =>
-      switch (Statics.Map.lookup(id, editor.statics.info_map)) {
+      switch (PageStatics.lookup(id, PageStatics.of_cache(editor.statics))) {
       | Some(InfoExp(_) | InfoPat(_)) => true
       | Some(
           InfoDrv(_) | InfoTyp(_) | InfoTPat(_) | InfoMod(_) | InfoSig(_) |

@@ -220,8 +220,7 @@ module Update = {
       let model = opens ? with_current_statics(model) : model;
       let new_state =
         ContextMenu.WithContext.update(
-          ~info_map=model.statics.info_map,
-          ~elaborated=model.statics.elaborated,
+          ~info_map=PageStatics.of_cache(model.statics),
           ~zipper=model.editor.state.zipper,
           action,
           model.context_menu,
@@ -363,7 +362,7 @@ module Selection = {
     let z = model.editor.state.zipper;
     let refractors =
       z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
-    ProbeTargets.indicated(~info_map=model.statics.info_map, z)
+    ProbeTargets.indicated(~info_map=PageStatics.of_cache(model.statics), z)
     |> Option.bind(~f=id =>
          List.findi(refractors, ~f=(_, (rid, _)) => rid == id)
        )
@@ -531,7 +530,7 @@ module View = {
         ~expand_selection=false,
         ~root: Sort.t,
         ~syntax: CachedSyntax.t,
-        ~info_map: Language.Statics.Map.t,
+        ~info_map: PageStatics.t,
         ~globals: Globals.t,
         ~on_apply: option(Id.t => Ui_effect.t(unit))=None,
         z: Zipper.t,
@@ -554,7 +553,7 @@ module View = {
       Arms.Indicated.term(
         ~refine_sort=
           (id, mold_out) =>
-            Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out),
+            PageStatics.refine_sort(~info_map, ~id, mold_out),
         ~simple_indication=globals.settings.simple_indication,
         ~font_metrics=globals.font_metrics,
         ~syntax,
@@ -920,8 +919,7 @@ module View = {
           key_str =>
             ContextMenu.WithContext.handle_listener_key(
               ~takes,
-              ~info_map=model.statics.info_map,
-              ~elaborated=model.statics.elaborated,
+              ~info_map=PageStatics.of_cache(model.statics),
               ~zipper=model.editor.state.zipper,
               ~dispatch_menu=a => inject(ContextMenu(a)),
               ~dispatch_action=perform_from_menu,
@@ -937,7 +935,7 @@ module View = {
             ~expand_selection?,
             ~root=model.editor.root,
             ~syntax=model.editor.syntax,
-            ~info_map=model.statics.info_map,
+            ~info_map=PageStatics.of_cache(model.statics),
             ~globals,
             ~on_apply=
               Some(id => inject(Perform(ApplyCompletion(One(id))))),
@@ -964,8 +962,7 @@ module View = {
                   ~inject=perform_from_menu,
                   ~inject_menu=a => inject(ContextMenu(a)),
                   ~syntax=model.editor.syntax,
-                  ~info_map=model.statics.info_map,
-                  ~elaborated=model.statics.elaborated,
+                  ~info_map=PageStatics.of_cache(model.statics),
                   ~font_metrics=globals.font_metrics,
                   ~model=model.context_menu,
                   model.editor.state.zipper,
@@ -994,7 +991,7 @@ module View = {
           ),
         ~syntax=model.editor.syntax,
         ~indicated=Indicated.for_decoration(zipper),
-        ~statics=model.statics.info_map,
+        ~statics=PageStatics.of_cache(model.statics),
         ~dynamics,
         ~sample_focus=zipper.refractors.sample_focus,
         ~editor_active=selected,
@@ -1029,14 +1026,13 @@ module View = {
           ~owner=model.view_id,
           ~syntax=model.editor.syntax,
           ~indicated=Indicated.for_decoration(zipper),
-          ~statics=model.statics.info_map,
+          ~statics=PageStatics.of_cache(model.statics),
           ~dynamics,
           ~sample_focus=zipper.refractors.sample_focus,
           ~editor_active=selected,
           ~read_only,
-          ~elaborated=Some(model.statics.elaborated),
-          ~error_ids=model.statics.error_ids,
-          ~warning_ids=model.statics.warning_ids,
+          ~error_ids=PageStatics.marks(PageStatics.of_cache(model.statics)).errors,
+          ~warning_ids=PageStatics.marks(PageStatics.of_cache(model.statics)).warnings,
         ),
         model.editor.syntax.projector_list,
       );

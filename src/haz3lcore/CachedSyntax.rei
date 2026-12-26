@@ -1,6 +1,6 @@
 /* What the shapes and rows were found from. */
 type sources =
-  ProbeProj.sources((Refractors.RefractorList.t, Refractors.Map.t));
+  ProbeProj.sources((Refractors.RefractorList.t, Refractors.Map.t),PageStatics.t);
 type t = {
   old: bool,
   root: Sort.t,
@@ -30,9 +30,8 @@ let mk:
   (
     ~root: Sort.t,
     ~show_implicit_quantifiers: bool,
-    ~info_map: Language.Statics.Map.t,
+    ~info_map: PageStatics.t,
     ~dyn_map: Language.Dynamics.Map.t,
-    ~elaborated: option(Language.Exp.t)=?,
     Zipper.t
   ) =>
   t;
@@ -45,9 +44,8 @@ let calculate:
     ~segment: Segment.t=?,
     ~show_implicit_quantifiers: bool,
     Zipper.t,
-    Language.Statics.Map.t,
+    PageStatics.t,
     Language.Dynamics.Map.t,
-    ~elaborated: option(Language.Exp.t)=?,
     t
   ) =>
   t;

@@ -37,7 +37,7 @@ let init =
     (
       kind: ProjectorCore.Kind.t,
       seg: Base.segment,
-      ~elaborated: Language.Exp.t,
+      ~elaborated: PageStatics.t,
     )
     : option(syntax) => {
   let (module P) = ProjectorInit.to_module(kind);
@@ -50,7 +50,7 @@ let init =
   | (Some(_) as result, _) => result
   | (None, Some(Exp(exp))) when P.elaborate_syntax =>
     let* elab_exp =
-      Language.Exp.find_by_id(Language.Exp.rep_id(exp), elaborated);
+      PageStatics.optional(PageStatics.projection(elaborated,Language.Exp.rep_id(exp)));
     let+ model_str = P.init(Exp(elab_exp));
     Base.Projector(ProjectorCore.mk(kind, orig_piece, model_str));
   | (None, _) => None
@@ -259,7 +259,7 @@ let go =
       z: Zipper.t,
       projector_list: list(Id.t),
       refractor_list: list(Id.t),
-      ~elaborated: Language.Exp.t,
+      ~elaborated: PageStatics.t,
       ~root,
     )
     : result(ZipperBase.t, Action.Failure.t) => {
@@ -583,7 +583,7 @@ let with_selection_after_term =
 let try_place_syntax_projector =
     (
       ~term_data: TermData.t,
-      ~elaborated: Language.Exp.t,
+      ~elaborated: PageStatics.t,
       id: Id.t,
       kind: ProjectorCore.Kind.t,
       z: Zipper.t,
@@ -618,7 +618,7 @@ let try_place_syntax_projector =
 let try_toggle_syntax_projector =
     (
       ~term_data: TermData.t,
-      ~elaborated: Language.Exp.t,
+      ~elaborated: PageStatics.t,
       id: Id.t,
       kind: ProjectorCore.Kind.t,
       z: Zipper.t,

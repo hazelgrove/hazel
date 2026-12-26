@@ -142,7 +142,7 @@ type selection_env = {
   terms: TermMap.t,
   data: TermData.t,
   measured: Measured.t,
-  info_map: Language.Statics.Map.t,
+  info_map: PageStatics.t,
 };
 
 type row_context = {
@@ -256,12 +256,12 @@ let is_function_type = Language.Typ.is_arrow(~under_polys=true);
 /* Whether the term is a function: it synthesizes a function type, or a
    function is what it is expected to be, as for a `?`-typed term in a
    function's place. */
-let has_function_type = (id: Id.t, info_map: Language.Statics.Map.t): bool =>
-  switch (Language.Statics.Map.lookup_exp(id, info_map)) {
+let has_function_type = (id: Id.t, info_map: PageStatics.t): bool =>
+  switch (PageStatics.lookup_exp(id, info_map)) {
   | Some({ elab_syn_ty, ana, _ }) =>
     is_function_type(elab_syn_ty) || is_function_type(ana)
   | None =>
-    Language.Statics.Map.ty_of(id, info_map)
+    PageStatics.ty_of(id, info_map)
     |> Option.exists(~f=is_function_type)
   };
 
@@ -451,9 +451,9 @@ let candidate_allowed_by_let_hole =
  * filter once statics are available. */
 let candidate_allowed_by_term_sort =
     (candidate_id: Id.t, env: selection_env): bool =>
-  Id.Map.is_empty(env.info_map)
+  PageStatics.is_empty(env.info_map)
   || Language.Info.is_typable_term(
-       Language.Statics.Map.lookup(candidate_id, env.info_map),
+       PageStatics.lookup(candidate_id, env.info_map),
      );
 
 /* Never probe InfixDelimiterPrefix tiles (partial keywords like `th`
@@ -629,7 +629,7 @@ let ids_to_multiprobe =
       data: TermData.t,
       terms: TermMap.t,
       measured: Measured.t,
-      info_map: Language.Statics.Map.t,
+      info_map: PageStatics.t,
     )
     : option(list(option(Id.t))) => {
   let+ row_term_ids = get_row_term_ids_prioritized(id, data, measured);

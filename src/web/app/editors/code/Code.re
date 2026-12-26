@@ -397,11 +397,11 @@ module ChunkViews = {
   /* A move with the same maps skips the sort checks. Retain a single pair
      of maps here, never a whole program per entry. */
   let revision = {
-    let last = ref((Id.Map.empty, TermData.empty));
+    let last = ref((PageStatics.empty, TermData.empty));
     let rev = ref(0);
-    (info: Id.Map.t(Language.Info.t), data: TermData.t) => {
+    (info: PageStatics.t, data: TermData.t) => {
       let (i, d) = last^;
-      if (!phys_equal(i, info) || !phys_equal(d, data)) {
+      if (!PageStatics.same(i, info) || !phys_equal(d, data)) {
         last := (info, data);
         incr(rev);
       };
@@ -433,7 +433,7 @@ let view_chunked =
       ~refractor_rows: Id.Map.t(_),
       ~font_metrics: FontMetrics.t,
       ~term_data: TermData.t,
-      ~info_map: Id.Map.t(Language.Info.t),
+      ~info_map: PageStatics.t,
       ~buffer_ids: list(Id.t),
     )
     : list(Node.t) => {
@@ -447,7 +447,7 @@ let view_chunked =
       },
     );
   let refine_sort = (id, mold_out) =>
-    Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out);
+    PageStatics.refine_sort(~info_map, ~id, mold_out);
   let n = Array.length(measured.chunks);
   let buffer = lazy(buffer_chunks(measured, buffer_ids));
   let bare_folds = Id.Map.is_empty(shape_map);

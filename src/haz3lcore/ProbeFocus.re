@@ -170,14 +170,14 @@ let is_set = (z: Zipper.t): bool =>
 
 /* A probe that a run can still sample: a manual one is kept when its
  * expression is deleted. */
-let is_left = (~info_map: Statics.Map.t, id: Id.t, z: Zipper.t): bool =>
-  SampleFocusPerform.has_probe(id, z) && Id.Map.mem(info_map, id);
+let is_left = (~info_map: PageStatics.t, id: Id.t, z: Zipper.t): bool =>
+  SampleFocusPerform.has_probe(id, z) && Option.is_some(PageStatics.lookup(id,info_map));
 
 /* Whether this run can meet or end the pending request; see THE LIFE OF A
  * REQUEST. A probe that a finished run did not have, because it was just
  * added, is in the next one. */
 let request_due =
-    (~run: Dynamics.run, ~info_map: Statics.Map.t, z: Zipper.t): bool =>
+    (~run: Dynamics.run, ~info_map: PageStatics.t, z: Zipper.t): bool =>
   switch (z.refractors.pending_probe_cursor, run) {
   | (None, _)
   | (Some(_), Unsettled) => false
@@ -197,7 +197,7 @@ let is_lost =
     (
       ~run: Dynamics.run,
       ~autoprobe_mode: AutoProbe.t,
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       ~shown: Shown.t,
       z: Zipper.t,
     )
@@ -206,7 +206,7 @@ let is_lost =
     AutoProbe.equal(autoprobe_mode, Caret)
     && List.is_empty(shown.focus.calls)
     && !SampleFocusPerform.has_probe(id, z)
-    && Statics.Map.lookup(id, info_map)
+    && PageStatics.lookup(id, info_map)
     |> Option.exists(~f=info =>
          !
            List.exists([id, ...Info.ancestors_of(info)], ~f=id =>
@@ -239,7 +239,7 @@ let resolve_pending_probe_cursor =
       ~run: Dynamics.run,
       ~autoprobe_mode: AutoProbe.t,
       ~dynamics: Dynamics.Map.t,
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       z: Zipper.t,
     )
     : Zipper.t => {
@@ -292,7 +292,7 @@ let resolve_pending_probe_cursor =
 
 /* An automatic request for the caret's line. */
 let request_caret_line =
-    (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
+    (~syntax: CachedSyntax.t, ~info_map: PageStatics.t, z: Zipper.t): Zipper.t =>
   switch (ProbePerform.caret_line(~syntax, ~info_map, z)) {
   | Some(id) => SampleFocusPerform.set_pending_probe(~kind=Fill_gap, [id], z)
   | None => z
@@ -302,7 +302,7 @@ let request_caret_line =
  * statics are deferred it may not be there yet; the request then waits with no
  * line, for those that the refresh finds. */
 let request_edited_line =
-    (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
+    (~syntax: CachedSyntax.t, ~info_map: PageStatics.t, z: Zipper.t): Zipper.t =>
   z.refractors.line_edited
     ? z
       |> SampleFocusPerform.set_pending_probe(
@@ -320,7 +320,7 @@ let request_edited_line =
 
 /* An If_lost request is for the caret's line. */
 let request_if_lost =
-    (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
+    (~syntax: CachedSyntax.t, ~info_map: PageStatics.t, z: Zipper.t): Zipper.t =>
   switch (z.refractors.pending_probe_cursor) {
   | Some({ kind: If_lost, ids: [] }) =>
     switch (ProbePerform.caret_line(~syntax, ~info_map, z)) {
@@ -337,7 +337,7 @@ let update_auto_lines =
     (
       ~autoprobe_mode: AutoProbe.t,
       ~syntax: CachedSyntax.t,
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       ~dynamics: Dynamics.Map.t,
       z: Zipper.t,
     )
@@ -374,7 +374,7 @@ let drop_dead_focus =
       ~run: Dynamics.run,
       ~autoprobe_mode: AutoProbe.t,
       ~dynamics: Dynamics.Map.t,
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       z: Zipper.t,
     )
     : Zipper.t => {
@@ -401,7 +401,7 @@ let settle =
       ~autoprobe_mode: AutoProbe.t,
       ~dynamics: Dynamics.Map.t,
       ~syntax: CachedSyntax.t,
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       z: Zipper.t,
     )
     : Zipper.t => {
@@ -437,7 +437,7 @@ let editor_effects =
       ~autoprobe_mode: AutoProbe.t,
       ~run: Dynamics.run,
       ~syntax: CachedSyntax.t,
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       ~dynamics: Dynamics.Map.t,
       z: Zipper.t,
     )

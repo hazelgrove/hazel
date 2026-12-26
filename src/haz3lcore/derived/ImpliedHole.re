@@ -50,7 +50,7 @@ let at_caret =
             List.find(~f=p => !Piece.is_secondary(p), List.rev(child))
           ) {
           | Some(p) =>
-            let* info = Id.Map.find(statics.info_map, Piece.id(p));
+            let* info = PageStatics.lookup(Piece.id(p),PageStatics.of_cache(statics));
             switch (info) {
             | InfoExp({ user_term: { term: EmptyHole, _ }, _ })
             | InfoPat({ user_term: { term: EmptyHole, _ }, _ }) =>

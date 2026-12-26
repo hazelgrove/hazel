@@ -67,16 +67,16 @@ module Model = {
   let get_statics = (model: t) => model.statics;
 
   let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
-    info: Indicated.ci_of(model.editor.state.zipper, model.statics.info_map),
+    info: Indicated.ci_of(model.editor.state.zipper, PageStatics.of_cache(model.statics)),
     inspected:
       Indicated.presented_ci(
         model.editor.state.zipper,
-        model.statics.info_map,
+        PageStatics.of_cache(model.statics),
       ),
     entry_value:
       Indicated.entry_value(
         model.editor.state.zipper,
-        model.statics.info_map,
+        PageStatics.of_cache(model.statics),
       ),
     implied_hole: Lazy.from_val(None),
     indicated_piece:
@@ -88,7 +88,7 @@ module Model = {
     editor_action: x => Some(x),
     undo_action: None,
     redo_action: None,
-    error_ids: model.statics.error_ids,
+    error_ids: PageStatics.marks(PageStatics.of_cache(model.statics)).errors,
     contextual_actions: [],
   };
 
@@ -330,9 +330,9 @@ module View = {
         },
       _,
     }: Model.t = model;
-    let info_map = model.statics.info_map;
+    let info_map = PageStatics.of_cache(model.statics);
     let refine_sort = (id, mold_out) =>
-      Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out);
+      PageStatics.refine_sort(~info_map, ~id, mold_out);
     let code_text_view =
       div_c(
         "code",
@@ -370,13 +370,13 @@ module View = {
         ~syntax=model.editor.syntax,
         ~completion,
         ErrorSites.drawn(
-          ~info_map=model.statics.info_map,
+          ~info_map=PageStatics.of_cache(model.statics),
           ~measured=model.editor.syntax.measured,
-          model.statics.error_ids,
+          PageStatics.marks(PageStatics.of_cache(model.statics)).errors,
         ),
       );
     let warning_ids =
-      globals.settings.core.display_warnings ? model.statics.warning_ids : [];
+      globals.settings.core.display_warnings ? PageStatics.marks(PageStatics.of_cache(model.statics)).warnings : [];
     let warning_decos =
       Arms.Errors.of_ids(
         ~refine_sort,
@@ -386,7 +386,7 @@ module View = {
         ~syntax=model.editor.syntax,
         ~completion,
         ErrorSites.drawn(
-          ~info_map=model.statics.info_map,
+          ~info_map=PageStatics.of_cache(model.statics),
           ~measured=model.editor.syntax.measured,
           warning_ids,
         ),

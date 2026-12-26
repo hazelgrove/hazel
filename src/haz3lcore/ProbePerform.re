@@ -8,7 +8,7 @@ open ProbeTargets;
  * term's last row, and a row has one. On another row of such a term, the probe
  * of the term that the caret is at. */
 let caret_line =
-    (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t)
+    (~syntax: CachedSyntax.t, ~info_map: PageStatics.t, z: Zipper.t)
     : option(Id.t) => {
   let row = Zipper.Caret.point(syntax.measured, z).row;
   let is_on_row = id =>
@@ -26,7 +26,7 @@ let caret_line =
 let request_order =
     (
       ~syntax: CachedSyntax.t,
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       z: Zipper.t,
       ids: list(Id.t),
     )
@@ -63,7 +63,7 @@ let maybe_reset_cursor = (~autoprobe_mode: AutoProbe.t, z: Zipper.t): Zipper.t =
     ? SampleFocusPerform.reset(z) : z;
 
 let rm_multi =
-    (~drill: bool=true, ~info_map: Statics.Map.t, id: Id.t, z: Zipper.t)
+    (~drill: bool=true, ~info_map: PageStatics.t, id: Id.t, z: Zipper.t)
     : Zipper.t => {
   /* drill=false removes the id directly (must match how it was added). */
   let target_ids = drill ? target_subterm_ids(id, info_map) : [id];
@@ -93,7 +93,7 @@ let rm_manual = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
  * entry of a probed expression: put it on the value, with its state, unless
  * the value has one of its own. The focus and a request that waits go along. A
  * pin is a call, by the ids of applications, so it needs no change. */
-let move_probes_to_values = (~info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
+let move_probes_to_values = (~info_map: PageStatics.t, z: Zipper.t): Zipper.t => {
   let to_value = id => entry_to_value(id, info_map);
   let is_on_entry = ((id, _)) => !Id.equal(id, to_value(id));
   let move = manuals =>
@@ -208,7 +208,7 @@ let add_manual_targets =
 };
 
 let add_manual =
-    (~syntax: CachedSyntax.t, id: Id.t, info_map: Statics.Map.t, z: Zipper.t)
+    (~syntax: CachedSyntax.t, id: Id.t, info_map: PageStatics.t, z: Zipper.t)
     : Zipper.t =>
   switch (target_subterm_ids(id, info_map)) {
   | [] =>
@@ -218,7 +218,7 @@ let add_manual =
   };
 
 let toggle_manual =
-    (~syntax: CachedSyntax.t, id: Id.t, ~info_map: Statics.Map.t, z: Zipper.t)
+    (~syntax: CachedSyntax.t, id: Id.t, ~info_map: PageStatics.t, z: Zipper.t)
     : Zipper.t =>
   switch (probe_status(id, info_map, z.refractors)) {
   | Multi => rm_multi(~info_map, id, z) |> add_manual(~syntax, id, info_map)
@@ -257,7 +257,7 @@ let show_suppressed = (ids: list(Id.t), z: Zipper.t): Zipper.t =>
   |> SampleFocusPerform.set_pending_probe(~kind=Explicit, ids);
 
 let add_ids_from_multi_term =
-    (~syntax: CachedSyntax.t, ~info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
+    (~syntax: CachedSyntax.t, ~info_map: PageStatics.t, z: Zipper.t): Zipper.t => {
   let auto_ids =
     Id.Map.to_alist(z.refractors.multis.ids) |> List.map(~f=fst);
   let all_ids =
@@ -335,7 +335,7 @@ let add_ids_from_multi_term =
 let changing_probes =
     (
       ~syntax: CachedSyntax.t,
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       change: Zipper.t => Zipper.t,
       z: Zipper.t,
     )
@@ -370,7 +370,7 @@ let changing_probes =
 let new_lines_join_request =
     (
       ~syntax: CachedSyntax.t,
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       ~before: Id.Map.t(Refractors.entry),
       z: Zipper.t,
     )
@@ -399,7 +399,7 @@ let add_multi =
       ~drill: bool=true,
       ~request: option(Refractors.request_kind),
       ~syntax: CachedSyntax.t,
-      ~info_map: Statics.Map.t,
+      ~info_map: PageStatics.t,
       z: Zipper.t,
     )
     : Zipper.t => {
@@ -439,7 +439,7 @@ let add_multi =
 };
 
 let toggle_multi =
-    (~syntax: CachedSyntax.t, id: Id.t, info_map: Statics.Map.t, z: Zipper.t)
+    (~syntax: CachedSyntax.t, id: Id.t, info_map: PageStatics.t, z: Zipper.t)
     : Zipper.t =>
   switch (probe_status(id, info_map, z.refractors)) {
   | Multi => rm_multi(~info_map, id, z)
@@ -459,8 +459,8 @@ let toggle_multi =
   };
 
 /* Definition forms (Let/Test): the unified probe action uses a multi probe (per-line expansion) rather than manual. */
-let is_definition_form = (id: Id.t, info_map: Statics.Map.t): bool =>
-  switch (Statics.Map.lookup(id, info_map)) {
+let is_definition_form = (id: Id.t, info_map: PageStatics.t): bool =>
+  switch (PageStatics.lookup(id, info_map)) {
   | Some(InfoExp({ user_term: { term: Let(_, _, _), _ }, _ })) => true
   | Some(
       InfoExp({ user_term: { term: Test(_) | HintedTest(_, _), _ }, _ }),
@@ -474,7 +474,7 @@ let is_definition_form = (id: Id.t, info_map: Statics.Map.t): bool =>
    previously separate ToggleManual/ToggleMulti actions into a single
    context-sensitive action behind one keyboard shortcut (Cmd+E). */
 let toggle_probe =
-    (~syntax: CachedSyntax.t, id: Id.t, ~info_map: Statics.Map.t, z: Zipper.t)
+    (~syntax: CachedSyntax.t, id: Id.t, ~info_map: PageStatics.t, z: Zipper.t)
     : Zipper.t =>
   if (is_definition_form(id, info_map)) {
     /* Definition form: use multi probe */
@@ -509,14 +509,14 @@ let toggle_probe =
    pattern ids (one per argument group) to anchor separately.
    Climb to the enclosing Let (not parent_term_of: desugaring inserts Fun parents). */
 let function_sugar_param_anchors =
-    (info_map: Statics.Map.t, def_id: Id.t): list(Id.t) => {
+    (info_map: PageStatics.t, def_id: Id.t): list(Id.t) => {
   let anchors = {
-    let* ci = Statics.Map.lookup(def_id, info_map);
+    let* ci = PageStatics.lookup(def_id, info_map);
     let rec climb = (ancs: list(Id.t)): option(list(Id.t)) =>
       switch (ancs) {
       | [] => None
       | [anc_id, ...rest] =>
-        switch (Statics.Map.lookup(anc_id, info_map)) {
+        switch (PageStatics.lookup(anc_id, info_map)) {
         | Some(InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ })) =>
           /* Anchor params only when def_id is THIS let's def (the fn body); if it's the `in` body (a call site) the params are someone else's. Stop at the first let either way. */
           if (Id.equal(def_id, IdTagged.rep_id(def))) {
@@ -544,14 +544,14 @@ let step_into_call =
       ~syntax: CachedSyntax.t,
       ~caller: list(Id.t),
       ~frame: CallStack.frame,
-      info_map: Statics.Map.t,
+      info_map: PageStatics.t,
       z: Zipper.t,
     )
     : option(Zipper.t) => {
   let ap_id = frame.id;
   /* Tier 1 (static): resolve the fn via its name's let-binding (fn position is a let-bound var). */
   let static_body_id = {
-    let* ci_ap = Statics.Map.lookup(ap_id, info_map);
+    let* ci_ap = PageStatics.lookup(ap_id, info_map);
     let* binding_id =
       switch (ci_ap) {
       | InfoExp({
@@ -559,11 +559,11 @@ let step_into_call =
           _,
         }) =>
         let* ci_var =
-          Statics.Map.lookup(IdTagged.rep_id(fun_expr), info_map);
-        Info.get_binding_site(ci_var);
+          PageStatics.lookup(IdTagged.rep_id(fun_expr), info_map);
+        PageStatics.binding_site_of(info_map,ci_var);
       | _ => None
       };
-    Statics.Map.enclosing_let_of_binding(~statics=info_map, ~binding_id);
+    PageStatics.enclosing_let_of_binding(~statics=info_map, ~binding_id);
   };
   /* Tier 2 (dynamic): fall back to the frame's recorded fn_def_id, for higher-order calls where the static binding site is only a parameter. */
   let* body_id =
@@ -571,7 +571,7 @@ let step_into_call =
     | Some(id) => Some(id)
     | None => frame.fn_def_id
     };
-  let* ci_body = Statics.Map.lookup(body_id, info_map);
+  let* ci_body = PageStatics.lookup(body_id, info_map);
 
   /* Promote any multi probe on ap_id to manual so it persists across the jump. */
   let z =
@@ -632,10 +632,10 @@ let step_into_call =
 
 /* An item of a module has no type, but what it defines does: its type probe is
    there, as its value probe is. */
-let can_statics = (id: Id.t, info_map: Statics.Map.t): bool => {
+let can_statics = (id: Id.t, info_map: PageStatics.t): bool => {
   let id = ProbeTargets.entry_to_value(id, info_map);
-  let typable = id => Info.is_typable_term(Statics.Map.lookup(id, info_map));
-  switch (Statics.Map.lookup(id, info_map)) {
+  let typable = id => Info.is_typable_term(PageStatics.lookup(id, info_map));
+  switch (PageStatics.lookup(id, info_map)) {
   | Some(InfoMod(_)) =>
     switch (target_subterm_ids(id, info_map)) {
     | [] => false
@@ -647,7 +647,7 @@ let can_statics = (id: Id.t, info_map: Statics.Map.t): bool => {
 
 /* Type annotations don't support auto mode or pins. */
 let toggle_statics =
-    (id: Id.t, info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
+    (id: Id.t, info_map: PageStatics.t, z: Zipper.t): Zipper.t =>
   if (!can_statics(id, info_map)) {
     z;
   } else {
@@ -670,7 +670,7 @@ let toggle_statics =
 
 /** Ensure statics overlays are on for this binding; idempotent if already statics. */
 let place_statics_at =
-    (id: Id.t, info_map: Statics.Map.t, z: Zipper.t): Zipper.t =>
+    (id: Id.t, info_map: PageStatics.t, z: Zipper.t): Zipper.t =>
   if (!can_statics(id, info_map)) {
     z;
   } else {
@@ -693,7 +693,7 @@ let place_statics_at =
 
 /** Remove only statics manual entries for targets of this path; leaves probes intact. */
 let remove_statics_at =
-    (id: Id.t, info_map: Statics.Map.t, z: Zipper.t): Zipper.t => {
+    (id: Id.t, info_map: PageStatics.t, z: Zipper.t): Zipper.t => {
   let target_ids = target_subterm_ids(id, info_map);
   Zipper.update_manuals(
     manuals =>
@@ -727,13 +727,13 @@ let toggle_target =
 
 let go =
     (
-      ~statics as { info_map, _ }: CachedStatics.t,
+      ~statics: CachedStatics.t,
       ~syntax: CachedSyntax.t,
       a: Action.probe,
       z: Zipper.t,
     )
     : Zipper.t =>
-  z
+  {let info_map = PageStatics.of_cache(statics); z
   |> changing_probes(~syntax, ~info_map, z =>
        switch (a) {
        | ToggleManual =>
@@ -793,7 +793,7 @@ let go =
             )
          |> SampleFocusPerform.reset
        }
-     );
+     )};
 
 let refractor_kind = (id: Id.t, z: Zipper.t): option(ProjectorCore.Kind.t) => {
   Option.first_some(
@@ -803,5 +803,5 @@ let refractor_kind = (id: Id.t, z: Zipper.t): option(ProjectorCore.Kind.t) => {
   |> Option.map(~f=(entry: Refractors.entry) => entry.kind);
 };
 
-let can_probe = (id: Id.t, info_map: Statics.Map.t): bool =>
+let can_probe = (id: Id.t, info_map: PageStatics.t): bool =>
   !List.is_empty(target_subterm_ids(id, info_map));

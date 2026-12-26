@@ -13,9 +13,8 @@ let mk_info:
     ~show_implicit_quantifiers: bool,
     Piece.projector,
     ~sample_focus: Language.Sample.Focus.t,
-    ~statics: Language.Statics.Map.t,
-    ~dynamics: Language.Dynamics.Map.t,
-    ~elaborated: option(Language.Exp.t)
+    ~statics: PageStatics.t,
+    ~dynamics: Language.Dynamics.Map.t
   ) =>
   ProjectorBase.info;
 module ShapeMapSemantics: {
@@ -23,9 +22,8 @@ module ShapeMapSemantics: {
     (
       ~show_implicit_quantifiers: bool,
       Language.Sample.Focus.t,
-      Language.Statics.Map.t,
+      PageStatics.t,
       Language.Dynamics.Map.t,
-      ~elaborated: option(Language.Exp.t),
       Base.projector
     ) =>
     (ProjectorCore.Shape.t, option(ProjectorBase.error));
@@ -34,9 +32,8 @@ module ShapeMapSemantics: {
       ~show_implicit_quantifiers: bool,
       Language.Id.Map.t(Base.projector),
       ZipperBase.Refractor.t,
-      Language.Statics.Map.t,
-      Language.Dynamics.Map.t,
-      ~elaborated: option(Language.Exp.t)
+      PageStatics.t,
+      Language.Dynamics.Map.t
     ) =>
     (
       Language.Id.Map.t(ProjectorCore.Shape.t),

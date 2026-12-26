@@ -11,15 +11,8 @@ type result =
   | Success(Model.t, Updated.t(CellEditor.Model.t))
   | Failure(string);
 
-/** The elaborated form cached alongside [syntax], for projectors that key their
-    init off elaboration ([[ProjectorInit]]'s [elaborate_syntax] kinds, e.g.
-    table). Falls back to the empty elaboration, in which case such projectors
-    simply decline to attach. */
-let elaborated_of_syntax = (syntax: CachedSyntax.t): Language.Exp.t =>
-  Option.value(
-    syntax.sources.elaborated,
-    ~default=CachedStatics.empty.elaborated,
-  );
+/* Projector init uses the same checked source as its layout. */
+let elaborated_of_syntax = (syntax: CachedSyntax.t) => syntax.sources.statics;
 
 /** Shared dispatch for path-indexed overlay tools (probes, statics, syntax
     projectors). Each such tool takes a list of HighLevelNodeMap paths and
@@ -67,7 +60,7 @@ let apply_overlay_action =
           ((z, expanded, n_changed, unresolved), path) =>
             switch (resolve_path(node_map, path)) {
             | Some(id) =>
-              switch (perform(~info_map, ~syntax, z, id)) {
+              switch (perform(~info_map=PageStatics.local(info_map), ~syntax, z, id)) {
               | Some((z', should_expand)) =>
                 let expanded = should_expand ? [path, ...expanded] : expanded;
                 (z', expanded, n_changed + 1, unresolved);

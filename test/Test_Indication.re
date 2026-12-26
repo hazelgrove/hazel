@@ -1067,7 +1067,7 @@ let test_duplicate_label = () => {
   let editor = Test_ProblemCollection.editor_of_src("(a=1, a=2)");
   let info_map = Test_ProblemCollection.statics_of_editor(editor).info_map;
   let z = perform(editor.state.zipper, [Move(Start)] @ mv_r(7));
-  switch (Indicated.ci_of(z, info_map)) {
+  switch (Indicated.ci_of(z, PageStatics.local(info_map))) {
   | Some(info) =>
     check(
       string,

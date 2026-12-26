@@ -1,13 +1,12 @@
 /* The probes placed, and those of auto-probe, each entry with its model. */
 type models = (Refractors.RefractorList.t, Refractors.Map.t);
-type sources = ProbeProj.sources(models);
+type sources = ProbeProj.sources(models,PageStatics.t);
 
-let sources_of = (z: Zipper.t, info_map, dyn_map, ~elaborated): sources =>
+let sources_of = (z: Zipper.t, info_map, dyn_map): sources =>
   ProbeProj.sources(
     ~models=(z.refractors.manuals, z.refractors.multis.ephemerals),
     ~statics=info_map,
     ~dynamics=dyn_map,
-    ~elaborated,
     ~focus=z.refractors.sample_focus,
   );
 
@@ -95,7 +94,6 @@ let mk_refractor_rows =
       term_data: TermData.t,
       info_map,
       dyn_map,
-      ~elaborated: option(Language.Exp.t),
     )
     : Id.Map.t(int) => {
   let entries =
@@ -117,7 +115,6 @@ let mk_refractor_rows =
           ~sample_focus=z.refractors.sample_focus,
           ~statics=info_map,
           ~dynamics=dyn_map,
-          ~elaborated,
         );
       let (module P) = ProjectorInit.to_module(entry.kind);
       let shape = P.placeholder(entry.model, info);
@@ -147,7 +144,6 @@ let build =
       ~show_implicit_quantifiers,
       ~info_map,
       ~dyn_map,
-      ~elaborated=None,
       z: Zipper.t,
     )
     : t => {
@@ -166,7 +162,6 @@ let build =
       z.refractors,
       info_map,
       dyn_map,
-      ~elaborated,
     );
   let refractor_rows =
     switch (refractor_rows) {
@@ -178,7 +173,6 @@ let build =
         term_data,
         info_map,
         dyn_map,
-        ~elaborated,
       )
     };
   let measured =
@@ -202,7 +196,7 @@ let build =
     projector_list,
     shape_map: projector_shapes,
     refractor_rows,
-    sources: sources_of(z, info_map, dyn_map, ~elaborated),
+    sources: sources_of(z, info_map, dyn_map),
     projector_errors,
     missing_shards: Segment.global_missing_shards_incr(segment),
     shape_show_implicit_quantifiers: show_implicit_quantifiers,
@@ -210,13 +204,12 @@ let build =
 };
 
 let mk =
-    (~root, ~show_implicit_quantifiers, ~info_map, ~dyn_map, ~elaborated=?, z) =>
+    (~root, ~show_implicit_quantifiers, ~info_map, ~dyn_map, z) =>
   build(
     ~root,
     ~show_implicit_quantifiers,
     ~info_map,
     ~dyn_map,
-    ~elaborated?,
     z,
   );
 
@@ -226,7 +219,7 @@ let init = (~root, z: Zipper.t) =>
     ~root,
     z,
     ~show_implicit_quantifiers=false,
-    ~info_map=Id.Map.empty,
+    ~info_map=PageStatics.empty,
     ~dyn_map=Id.Map.empty,
   );
 
@@ -250,7 +243,6 @@ let refresh_shapes =
       z: Zipper.t,
       info_map,
       dyn_map,
-      ~elaborated=None,
       old: t,
     ) => {
   let (shape_map, projector_errors) =
@@ -260,7 +252,6 @@ let refresh_shapes =
       z.refractors,
       info_map,
       dyn_map,
-      ~elaborated,
     );
   let refractor_rows =
     mk_refractor_rows(
@@ -269,7 +260,6 @@ let refresh_shapes =
       old.term_data,
       info_map,
       dyn_map,
-      ~elaborated,
     );
   let refractor_rows =
     Id.Map.equal((==), refractor_rows, old.refractor_rows)
@@ -294,7 +284,7 @@ let refresh_shapes =
     projector_errors,
     measured,
     shape_show_implicit_quantifiers: show_implicit_quantifiers,
-    sources: sources_of(z, info_map, dyn_map, ~elaborated),
+    sources: sources_of(z, info_map, dyn_map),
   };
 };
 
@@ -319,15 +309,14 @@ let calculate =
       z: Zipper.t,
       info_map,
       dyn_map,
-      ~elaborated=None,
       old: t,
     ) => {
   let same =
     Bool.equal(show_implicit_quantifiers, old.shape_show_implicit_quantifiers)
-    && ProbeProj.same_sources(
+    && ProbeProj.same_sources(~same_statics=PageStatics.same,
          ~same_models,
          ~any_open=!Id.Map.is_empty(old.refractor_rows),
-         sources_of(z, info_map, dyn_map, ~elaborated),
+         sources_of(z, info_map, dyn_map),
          old.sources,
        );
   let same_root = Sort.equal(old.root, root);
@@ -352,7 +341,6 @@ let calculate =
       z,
       ~info_map,
       ~dyn_map,
-      ~elaborated,
       ~refractor_rows=?same_root && same ? Some(old.refractor_rows) : None,
     )
   | None =>
@@ -371,7 +359,6 @@ let calculate =
         z,
         info_map,
         dyn_map,
-        ~elaborated,
         old,
       );
     } else {

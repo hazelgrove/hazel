@@ -112,7 +112,7 @@ let rich_benches = () => {
         let st = statics(z);
         gc();
         let start = now();
-        let ci = Indicated.ci_for_completion(z, st.info_map);
+        let ci = Indicated.ci_for_completion(z, PageStatics.of_cache(st));
         let result = TyDi.set_buffer(~root=Exp, ~ci, z);
         let elapsed = now() -. start;
         if (Option.is_none(result)) {

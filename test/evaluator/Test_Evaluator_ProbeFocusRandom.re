@@ -692,7 +692,7 @@ let check_step = (s: session, step: step, before: state) => {
   let caret_line =
     Haz3lcore.ProbePerform.caret_line(
       ~syntax=ed.syntax,
-      ~info_map=ed.info_map,
+      ~info_map=Haz3lcore.PageStatics.local(ed.info_map),
       ed.z,
     );
   let none = {
@@ -1094,7 +1094,7 @@ let check_step = (s: session, step: step, before: state) => {
         ~autoprobe_mode=s.mode,
         ~dynamics=ed.dynamics,
         ~syntax=ed.syntax,
-        ~info_map=ed.info_map,
+        ~info_map=Haz3lcore.PageStatics.local(ed.info_map),
         ed.z,
       ),
   );

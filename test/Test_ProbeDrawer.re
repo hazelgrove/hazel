@@ -588,10 +588,9 @@ let projector_node =
           warning: false,
           read_only: false,
         },
-        statics_map: Statics.Map.empty,
+        statics_map: PageStatics.empty,
         dynamics_map: Dynamics.Map.empty,
         sample_focus: Sample.Focus.init,
-        elaborated: None,
       },
       [info.id],
     );
@@ -1786,7 +1785,7 @@ let tests = (
             ~root=Exp,
             ~show_implicit_quantifiers=true,
             z,
-            statics,
+            PageStatics.local(statics),
             samples,
             syntax,
           );
@@ -1798,7 +1797,7 @@ let tests = (
               CachedSyntax.mk(
                 ~root=Exp,
                 ~show_implicit_quantifiers=true,
-                ~info_map=statics,
+                ~info_map=PageStatics.local(statics),
                 ~dyn_map=samples,
                 z,
               );
@@ -1918,7 +1917,7 @@ let tests = (
               CachedSyntax.mk(
                 ~root=Exp,
                 ~show_implicit_quantifiers=true,
-                ~info_map=statics,
+                ~info_map=PageStatics.local(statics),
                 ~dyn_map=samples,
                 early,
               );
@@ -1929,7 +1928,7 @@ let tests = (
                 ~root=Exp,
                 ~show_implicit_quantifiers=true,
                 late,
-                statics,
+                PageStatics.local(statics),
                 samples,
                 before,
               );
@@ -1941,7 +1940,7 @@ let tests = (
                 ~root=Exp,
                 ~show_implicit_quantifiers=true,
                 early,
-                statics,
+                PageStatics.local(statics),
                 samples,
                 before,
               );
@@ -2478,9 +2477,8 @@ let tests = (
                ~root=Exp,
                ~show_implicit_quantifiers=true,
                z0,
-               info_map,
+               PageStatics.local(info_map),
                dyn_map,
-               ~elaborated=None,
              );
         let rows0 = reserved(syntax0);
         check(bool, "drawer is open", true, rows0 > 1);
@@ -2492,9 +2490,8 @@ let tests = (
                ~root=Exp,
                ~show_implicit_quantifiers=true,
                z0,
-               info_map,
+               PageStatics.local(info_map),
                dyn_map,
-               ~elaborated=None,
              );
         check(
           bool,
@@ -2512,9 +2509,8 @@ let tests = (
                ~root=Exp,
                ~show_implicit_quantifiers=true,
                z1,
-               info_map,
+               PageStatics.local(info_map),
                dyn_map,
-               ~elaborated=None,
              );
         check(int, "recomputes on focus change", 1, reserved(syntax2));
         /* Closing the drawer alongside an edit also recomputes. */
@@ -2525,9 +2521,8 @@ let tests = (
                ~root=Exp,
                ~show_implicit_quantifiers=true,
                z2,
-               info_map,
+               PageStatics.local(info_map),
                dyn_map,
-               ~elaborated=None,
              );
         check(int, "recomputes on model change", 0, reserved(syntax3));
       },

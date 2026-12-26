@@ -67,7 +67,7 @@ module Local = {
               z',
               [],
               [],
-              ~elaborated=CachedStatics.empty.elaborated,
+              ~elaborated=PageStatics.empty,
               ~root,
             )
           ) {

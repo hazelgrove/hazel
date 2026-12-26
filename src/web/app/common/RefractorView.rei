@@ -4,7 +4,7 @@ let mk_data:
     ~refractors: Haz3lcore.Zipper.Refractor.Map.t,
     ~syntax: Haz3lcore.CachedSyntax.t,
     ~indicated: option(Haz3lcore.Indicated.piece),
-    ~statics: Language.Statics.Map.t,
+    ~statics: Haz3lcore.PageStatics.t,
     ~dynamics: Language.Dynamics.Map.t,
     ~sample_focus: Language.Sample.Focus.t,
     ~editor_active: bool,

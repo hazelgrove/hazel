@@ -5,7 +5,7 @@ type answer('a) =
   | Pending(int);
 
 let of_cache = s => s;
-let local = info_map => {...CachedStatics.empty, info_map};
+let local = (~elaborated=CachedStatics.empty.elaborated, info_map) => {...CachedStatics.empty, info_map, elaborated};
 let empty = CachedStatics.empty;
 
 let ask = (s: t, f) =>
@@ -53,6 +53,6 @@ let marks = s => switch(problems(s)){
 };
 let projection = (s,id) => ask(s,s => Exp.find_by_id(id,s.elaborated));
 let same = (s:t,t:t) =>
-  phys_equal(s.info_map,t.info_map) && Bool.equal(CachedStatics.outdated(s),CachedStatics.outdated(t));
+  phys_equal(s.info_map,t.info_map) && phys_equal(s.elaborated,t.elaborated) && Bool.equal(CachedStatics.outdated(s),CachedStatics.outdated(t));
 let is_empty = (s:t) => CachedStatics.outdated(s) || Id.Map.is_empty(s.info_map);
 let count = (s:t) => CachedStatics.outdated(s) ? 0 : Id.Map.length(s.info_map);

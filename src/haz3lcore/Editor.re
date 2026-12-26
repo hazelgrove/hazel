@@ -129,9 +129,8 @@ module Update = {
             ~root,
             ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
             state.zipper,
-            old_statics.info_map,
+            PageStatics.of_cache(old_statics),
             old_dynamics,
-            ~elaborated=Some(old_statics.elaborated),
             syntax,
           );
         } else {
@@ -233,7 +232,7 @@ module Update = {
         ? Buffer.set_tydi_buffer(
             ~root,
             ~seg=?segment,
-            Indicated.ci_for_completion(state.zipper, statics.info_map),
+            Indicated.ci_for_completion(state.zipper, PageStatics.of_cache(statics)),
             state.zipper,
           )
         : state.zipper;
@@ -250,9 +249,8 @@ module Update = {
         ~segment?,
         ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
         zipper,
-        statics.info_map,
+        PageStatics.of_cache(statics),
         new_dynamics,
-        ~elaborated=Some(statics.elaborated),
         syntax,
       );
 
@@ -264,7 +262,7 @@ module Update = {
         ~autoprobe_mode,
         ~run,
         ~syntax,
-        ~info_map=statics.info_map,
+        ~info_map=PageStatics.of_cache(statics),
         ~dynamics=new_dynamics,
         zipper,
       );
@@ -276,9 +274,8 @@ module Update = {
         ~root,
         ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
         zipper,
-        statics.info_map,
+        PageStatics.of_cache(statics),
         new_dynamics,
-        ~elaborated=Some(statics.elaborated),
         syntax,
       );
 

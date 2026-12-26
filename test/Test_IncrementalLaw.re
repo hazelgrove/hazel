@@ -142,7 +142,7 @@ let recalculate = (~root, z, old: CachedSyntax.t) =>
     ~root,
     ~show_implicit_quantifiers=old.shape_show_implicit_quantifiers,
     z,
-    Id.Map.empty,
+    PageStatics.empty,
     Id.Map.empty,
     CachedSyntax.mark_old(old),
   );
@@ -314,7 +314,7 @@ let presentation =
         let measured = M.program(~root, seg, shape_map, refractor_rows);
         let sources = {
           ...original.sources,
-          statics: Id.Map.singleton(projector, Test_ProbeDrawer.statics),
+          statics: PageStatics.local(Id.Map.singleton(projector, Test_ProbeDrawer.statics)),
         };
         let syntax =
           recalculate(
@@ -457,9 +457,8 @@ let history = {
       CachedSyntax.mk(
         ~root,
         ~show_implicit_quantifiers=settings.core.show_implicit_quantifiers,
-        ~info_map,
+        ~info_map=PageStatics.of_cache(statics),
         ~dyn_map=dynamics,
-        ~elaborated=Some(statics.elaborated),
         z,
       );
     require(

@@ -1086,7 +1086,7 @@ module View = {
             /* the samples that it was last drawn with */
             current_editor.editor.syntax.sources.dynamics,
           ),
-        ~info_map=current_editor.statics.info_map,
+        ~info_map=Haz3lcore.PageStatics.of_cache(current_editor.statics),
       );
 
     /* Cull only in auto-probe mode (hundreds of probe views) and only for

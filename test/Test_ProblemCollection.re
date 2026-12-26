@@ -357,7 +357,7 @@ let tuple_mark_drawn_over_parens = (src: string, ()) => {
   );
   let drawn =
     Haz3lcore.ErrorSites.drawn(
-      ~info_map=statics.info_map,
+      ~info_map=Haz3lcore.PageStatics.of_cache(statics),
       ~measured=editor.syntax.measured,
       statics.error_ids,
     );
@@ -384,7 +384,7 @@ let parens_of_an_item = () => {
   let found =
     List.filter_map(Haz3lcore.Id.Map.keys(info_map), ~f=id =>
       Option.map(
-        Haz3lcore.ErrorSites.enclosing_parens(~info_map, id), ~f=parens =>
+        Haz3lcore.ErrorSites.enclosing_parens(~info_map=Haz3lcore.PageStatics.local(info_map), id), ~f=parens =>
         (id, parens)
       )
     );
@@ -406,7 +406,7 @@ let error_inside_fold_located_at_projector = (src: string, ()) => {
   | [error] =>
     let shown =
       Haz3lcore.ErrorSites.located(
-        ~info_map=statics.info_map,
+        ~info_map=Haz3lcore.PageStatics.of_cache(statics),
         ~measured=editor.syntax.measured,
         error,
       );
@@ -1235,8 +1235,8 @@ let test_active_row = () =>
             Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
           ~cursor={
             ...Web.Cursor.empty,
-            info: Haz3lcore.Indicated.ci_of(z, statics.info_map),
-            inspected: Haz3lcore.Indicated.presented_ci(z, statics.info_map),
+            info: Haz3lcore.Indicated.ci_of(z, Haz3lcore.PageStatics.of_cache(statics)),
+            inspected: Haz3lcore.Indicated.presented_ci(z, Haz3lcore.PageStatics.of_cache(statics)),
           },
           ~collection,
         )

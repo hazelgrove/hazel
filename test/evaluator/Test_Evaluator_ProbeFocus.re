@@ -66,7 +66,7 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
       ~root=Exp,
       z,
       ~show_implicit_quantifiers=false,
-      ~info_map,
+      ~info_map=Haz3lcore.PageStatics.local(info_map),
       ~dyn_map=Id.Map.empty,
     );
   let seg = Haz3lcore.Zipper.unselect_and_zip(z);
@@ -77,7 +77,7 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
       ~drill=false,
       ~request=None,
       ~syntax,
-      ~info_map,
+      ~info_map=Haz3lcore.PageStatics.local(info_map),
       z,
     );
   let syntax =
@@ -85,7 +85,7 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
       ~root=Exp,
       z,
       ~show_implicit_quantifiers=false,
-      ~info_map,
+      ~info_map=Haz3lcore.PageStatics.local(info_map),
       ~dyn_map=Id.Map.empty,
     );
   let z =
@@ -93,7 +93,7 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
     |> Haz3lcore.ProbePerform.add_suppression(
          List.map(~f=ephemeral_on_row(z, syntax), unprobed_rows),
        )
-    |> Haz3lcore.ProbePerform.add_ids_from_multi_term(~syntax, ~info_map)
+    |> Haz3lcore.ProbePerform.add_ids_from_multi_term(~syntax, ~info_map=Haz3lcore.PageStatics.local(info_map))
     /* start from a settled editor: no request in flight */
     |> Haz3lcore.SampleFocusPerform.clear_pending_probe_cursor;
   let targets = targets_of_zipper(z, info_map);
@@ -208,7 +208,7 @@ let effects =
     ~autoprobe_mode,
     ~run=Option.value(run, ~default=Dynamics.Finished(ed.targets)),
     ~syntax=ed.syntax,
-    ~info_map=ed.info_map,
+    ~info_map=Haz3lcore.PageStatics.local(ed.info_map),
     ~dynamics,
     z,
   );
@@ -234,7 +234,7 @@ let resolve = (ed: editor, z: Haz3lcore.Zipper.t): Haz3lcore.Zipper.t =>
     ~run=Finished(ed.targets),
     ~autoprobe_mode=Off,
     ~dynamics=ed.dynamics,
-    ~info_map=ed.info_map,
+    ~info_map=Haz3lcore.PageStatics.local(ed.info_map),
     z,
   );
 
@@ -670,7 +670,7 @@ module Live = {
       switch (
         Haz3lcore.ProbePerform.caret_line(
           ~syntax=ed.syntax,
-          ~info_map=ed.info_map,
+          ~info_map=Haz3lcore.PageStatics.local(ed.info_map),
           ed.z,
         )
       ) {
@@ -1334,14 +1334,14 @@ let tests = (
           Haz3lcore.ProbePerform.toggle_probe(
             ~syntax=ed.syntax,
             id,
-            ~info_map=ed.info_map,
+            ~info_map=Haz3lcore.PageStatics.local(ed.info_map),
             z,
           );
         /* the calculate after each action rebuilds the autoprobe lines */
         let recalc =
           Haz3lcore.ProbePerform.add_ids_from_multi_term(
             ~syntax=ed.syntax,
-            ~info_map=ed.info_map,
+            ~info_map=Haz3lcore.PageStatics.local(ed.info_map),
           );
         /* Cmd+E on the else line hides it; again shows it */
         let z = click(ed, ed.z, 0, 0) |> toggle |> recalc |> toggle |> recalc;
@@ -1489,7 +1489,7 @@ let tests = (
         let changing =
           Haz3lcore.ProbePerform.changing_probes(
             ~syntax=ed.syntax,
-            ~info_map=ed.info_map,
+            ~info_map=Haz3lcore.PageStatics.local(ed.info_map),
           );
         let z_other_rm =
           changing(
@@ -2020,7 +2020,7 @@ let tests = (
             ~run=Stopped,
             ~autoprobe_mode=Off,
             ~dynamics=ed.dynamics,
-            ~info_map=ed.info_map,
+            ~info_map=Haz3lcore.PageStatics.local(ed.info_map),
           );
         let never_ran = {
           ...ed,
@@ -2544,7 +2544,7 @@ let tests = (
               ~run=Finished(targets),
               ~autoprobe_mode=Off,
               ~dynamics=ed.dynamics,
-              ~info_map=ed.info_map,
+              ~info_map=Haz3lcore.PageStatics.local(ed.info_map),
               z,
             );
           check(
@@ -2917,7 +2917,7 @@ classify(5)|},
             |> Option.value_exn;
           Haz3lcore.ProbePerform.caret_line(
             ~syntax=ed.syntax,
-            ~info_map=ed.info_map,
+            ~info_map=Haz3lcore.PageStatics.local(ed.info_map),
             z,
           );
         };
@@ -3187,7 +3187,7 @@ classify(5)|},
             ~autoprobe_mode=All,
             ~dynamics=ed.dynamics,
             ~syntax=ed.syntax,
-            ~info_map=ed.info_map,
+            ~info_map=Haz3lcore.PageStatics.local(ed.info_map),
             z,
           );
         let z = click(ed, ed.z, 0, 0);
@@ -4816,7 +4816,7 @@ run(early, [30, 40, 50])|},
           let ed = Live.editor(Live.caret_to(row, col, t));
           Haz3lcore.ProbePerform.caret_line(
             ~syntax=ed.syntax,
-            ~info_map=ed.info_map,
+            ~info_map=Haz3lcore.PageStatics.local(ed.info_map),
             ed.z,
           );
         };
@@ -4890,7 +4890,7 @@ run(early, [30, 40, 50])|},
             ~autoprobe_mode=off,
             ~dynamics,
             ~syntax=ed.syntax,
-            ~info_map=ed.info_map,
+            ~info_map=Haz3lcore.PageStatics.local(ed.info_map),
             ed.z,
           );
         };

@@ -3,17 +3,17 @@
    parentheses alongside the tuple's own mark. */
 
 let located:
-  (~info_map: Language.Statics.Map.t, ~measured: Measured.t, Language.Id.t) =>
+  (~info_map: PageStatics.t, ~measured: Measured.t, Language.Id.t) =>
   option(Language.Id.t);
 
 /* The parentheses directly around the tuple or tuple type `id`, which are
    part of its syntax as the user sees it, so are drawn as part of its mark. */
 let enclosing_parens:
-  (~info_map: Language.Statics.Map.t, Language.Id.t) => option(Language.Id.t);
+  (~info_map: PageStatics.t, Language.Id.t) => option(Language.Id.t);
 
 let drawn:
   (
-    ~info_map: Language.Statics.Map.t,
+    ~info_map: PageStatics.t,
     ~measured: Measured.t,
     list(Language.Id.t)
   ) =>

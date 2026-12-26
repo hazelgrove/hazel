@@ -159,11 +159,10 @@ module DrawerHeight: {
   let drag_to: (drag, ~y: float, ~top: float, ~row_height: float) => drag;
 };
 /* All that the rows reserved for a drawer depend on: see ProbeProj.re. */
-type sources('models) = {
+type sources('models,'statics) = {
   models: 'models,
-  statics: Language.Statics.Map.t,
+  statics: 'statics,
   dynamics: Language.Dynamics.Map.t,
-  elaborated: option(Language.Exp.t),
   focus: Language.Sample.Focus.t,
   settings: Settings.settings,
   settings_version: int,
@@ -172,19 +171,19 @@ type sources('models) = {
 let sources:
   (
     ~models: 'models,
-    ~statics: Language.Statics.Map.t,
+    ~statics: 'statics,
     ~dynamics: Language.Dynamics.Map.t,
-    ~elaborated: option(Language.Exp.t),
     ~focus: Language.Sample.Focus.t
   ) =>
-  sources('models);
+  sources('models,'statics);
 /* `any_open`: whether any rows are reserved now. */
 let same_sources:
   (
     ~same_models: ('models, 'models) => bool,
+    ~same_statics: ('statics,'statics) => bool,
     ~any_open: bool,
-    sources('models),
-    sources('models)
+    sources('models,'statics),
+    sources('models,'statics)
   ) =>
   bool;
 let cursor_clss:

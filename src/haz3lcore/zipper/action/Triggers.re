@@ -103,7 +103,7 @@ let invoked_projector = (name: string, syntax: Segment.t): option(Piece.t) => {
   ProjectorPerform.init(
     kind,
     syntax,
-    ~elaborated=CachedStatics.empty.elaborated,
+    ~elaborated=PageStatics.empty,
   );
 };
 
@@ -242,7 +242,7 @@ let expand_livelit = (~ctx, z: t): option(t) =>
       ProjectorPerform.init(
         Livelit,
         seg,
-        ~elaborated=CachedStatics.empty.elaborated,
+        ~elaborated=PageStatics.empty,
       );
     Zipper.update_siblings(((_, r)) => (l @ [pr], r), z);
   | _ => None

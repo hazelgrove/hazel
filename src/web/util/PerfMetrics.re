@@ -217,9 +217,9 @@ let record_statics_counts =
     current :=
       {
         ...current^,
-        info_map_entries: Haz3lcore.Id.Map.length(statics.info_map),
-        errors: List.length(statics.error_ids),
-        warnings: List.length(statics.warning_ids),
+        info_map_entries: Haz3lcore.PageStatics.count(Haz3lcore.PageStatics.of_cache(statics)),
+        errors: List.length(Haz3lcore.PageStatics.marks(Haz3lcore.PageStatics.of_cache(statics)).errors),
+        warnings: List.length(Haz3lcore.PageStatics.marks(Haz3lcore.PageStatics.of_cache(statics)).warnings),
         statics_outcome: Some(statics_outcome),
       };
   });

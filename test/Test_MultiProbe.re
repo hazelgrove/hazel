@@ -115,14 +115,14 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
           ~root=Exp,
           ~show_implicit_quantifiers=true,
           zipper,
-          ~info_map,
+          ~info_map=PageStatics.local(info_map),
           ~dyn_map=Id.Map.empty,
         );
 
       /* Call MultiProbe to get probe term IDs using the sophisticated version.
          Use target_subterm_ids to narrow the anchor (e.g. Let/Module → def),
          matching the production pipeline in ProbePerform.add_multi. */
-      let target_ids = ProbeTargets.target_subterm_ids(root_id, info_map);
+      let target_ids = ProbeTargets.target_subterm_ids(root_id, PageStatics.local(info_map));
       let probe_ids =
         List.concat_map(
           ~f=
@@ -133,7 +133,7 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
                   syntax.term_data,
                   syntax.terms,
                   syntax.measured,
-                  info_map,
+                  PageStatics.local(info_map),
                 )
               ) {
               | Some(ids) => List.filter_opt(ids)
@@ -635,11 +635,11 @@ let module_item_type_probe_tests = [
         |> List.filter_map(~f=((id, info: Info.t)) =>
              switch (info) {
              | InfoMod({ user_term: { term: ModType(_), _ }, _ }) =>
-               Some(("type", ProbePerform.can_statics(id, info_map)))
+               Some(("type", ProbePerform.can_statics(id, PageStatics.local(info_map))))
              | InfoMod({ user_term: { term: ModLet(_), _ }, _ }) =>
-               Some(("let", ProbePerform.can_statics(id, info_map)))
+               Some(("let", ProbePerform.can_statics(id, PageStatics.local(info_map))))
              | InfoMod({ user_term: { term: ModuleMod(_), _ }, _ }) =>
-               Some(("module", ProbePerform.can_statics(id, info_map)))
+               Some(("module", ProbePerform.can_statics(id, PageStatics.local(info_map))))
              | _ => None
              }
            )

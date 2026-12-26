@@ -10,24 +10,24 @@ open Language;
    that folds it away. None if neither it nor any ancestor has one, as for a
    term in another editor's part of a spliced statics map. */
 let located =
-    (~info_map: Statics.Map.t, ~measured: Measured.t, id: Id.t): option(Id.t) => {
+    (~info_map: PageStatics.t, ~measured: Measured.t, id: Id.t): option(Id.t) => {
   let is_measured = id =>
     Option.is_some(Measured.find_opt_by_id(id, measured));
   is_measured(id)
     ? Some(id)
-    : Option.bind(Statics.Map.lookup(id, info_map), ~f=info =>
+    : Option.bind(PageStatics.lookup(id, info_map), ~f=info =>
         Info.find_ancestor(info, ~f=is_measured)
       );
 };
 
 /* The parentheses directly around the tuple or tuple type `id`, which are
    part of its syntax as the user sees it, so are drawn as part of its mark. */
-let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
+let enclosing_parens = (~info_map: PageStatics.t, id: Id.t): option(Id.t) =>
   switch (
-    Option.bind(Statics.Map.lookup(id, info_map), ~f=Info.parent_id_of)
+    Option.bind(PageStatics.lookup(id, info_map), ~f=Info.parent_id_of)
   ) {
   | Some(parent) =>
-    switch (Statics.Map.lookup(parent, info_map)) {
+    switch (PageStatics.lookup(parent, info_map)) {
     | Some(
         InfoExp({
           user_term: { term: Parens({ term: Tuple(_), _ } as tuple), _ },
@@ -67,7 +67,7 @@ let enclosing_parens = (~info_map: Statics.Map.t, id: Id.t): option(Id.t) =>
 
 /* The terms whose syntax draws the marks on `ids`, each once. */
 let drawn =
-    (~info_map: Statics.Map.t, ~measured: Measured.t, ids: list(Id.t))
+    (~info_map: PageStatics.t, ~measured: Measured.t, ids: list(Id.t))
     : list(Id.t) =>
   List.concat_map(ids, ~f=id =>
     switch (located(~info_map, ~measured, id)) {

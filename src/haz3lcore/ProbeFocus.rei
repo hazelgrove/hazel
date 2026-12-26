@@ -6,7 +6,7 @@ let is_due:
     ~autoprobe_mode: AutoProbe.t,
     ~dynamics: Language.Dynamics.Map.t,
     ~syntax: CachedSyntax.t,
-    ~info_map: Language.Statics.Map.t,
+    ~info_map: PageStatics.t,
     Zipper.t
   ) =>
   bool;
@@ -15,7 +15,7 @@ let resolve_pending_probe_cursor:
     ~run: Language.Dynamics.run,
     ~autoprobe_mode: AutoProbe.t,
     ~dynamics: Language.Dynamics.Map.t,
-    ~info_map: Language.Statics.Map.t,
+    ~info_map: PageStatics.t,
     Zipper.t
   ) =>
   Zipper.t;
@@ -29,7 +29,7 @@ let editor_effects:
     ~autoprobe_mode: AutoProbe.t,
     ~run: Language.Dynamics.run,
     ~syntax: CachedSyntax.t,
-    ~info_map: Language.Statics.Map.t,
+    ~info_map: PageStatics.t,
     ~dynamics: Language.Dynamics.Map.t,
     Zipper.t
   ) =>

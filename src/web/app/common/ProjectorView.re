@@ -48,14 +48,10 @@ module Model = {
     measurement: Measured.measurement,
     offside_base: int,
     status,
-    /* Map refs for view cache identity comparison. `elaborated` is the whole-
-     * editor elaborated Exp.t that P.view() may consume via info.elaborated;
-     * it must participate in the cache key since info.elaborated is derived
-     * from it. Refractors pass None. */
-    statics_map: Language.Statics.Map.t,
+    /* The query source includes the elaboration used for shapes. */
+    statics_map: PageStatics.t,
     dynamics_map: Language.Dynamics.Map.t,
     sample_focus: Language.Sample.Focus.t,
-    elaborated: option(Language.Exp.t),
   };
 
   type t = list(projector_data);
@@ -106,12 +102,11 @@ module Model = {
         ~owner,
         ~syntax: CachedSyntax.t,
         ~indicated: option(Indicated.piece),
-        ~statics: Language.Statics.Map.t,
+        ~statics: PageStatics.t,
         ~dynamics: Language.Dynamics.Map.t,
         ~sample_focus: Language.Sample.Focus.t,
         ~editor_active: bool,
         ~read_only: bool,
-        ~elaborated: option(Language.Exp.t),
         ~error_ids: list(Id.t),
         ~warning_ids: list(Id.t),
       ) => {
@@ -144,7 +139,6 @@ module Model = {
               ~sample_focus,
               ~statics,
               ~dynamics,
-              ~elaborated,
             );
           {
             owner,
@@ -168,7 +162,6 @@ module Model = {
             statics_map: statics,
             dynamics_map: dynamics,
             sample_focus,
-            elaborated,
           };
         },
       Id.Map.to_alist(projectors),
@@ -255,7 +248,7 @@ let send = (~activate=false, outlet: outlet, id, action) =>
 
 module ViewCache = {
   type entry = {
-    sources: ProbeProj.sources(string),
+    sources: ProbeProj.sources(string,PageStatics.t),
     syntax: Segment.t,
     status: Model.status,
     font_metrics: FontMetrics.t,
@@ -285,7 +278,7 @@ module ViewCache = {
         font_metrics,
         core_settings,
       ) =>
-    ProbeProj.same_sources(
+    ProbeProj.same_sources(~same_statics=PageStatics.same,
       ~same_models=String.equal,
       ~any_open=true,
       e.sources,
@@ -562,7 +555,6 @@ let mk_view =
       ~statics=data.statics_map,
       ~dynamics=data.dynamics_map,
       ~focus=data.sample_focus,
-      ~elaborated=data.elaborated,
     );
   switch (Swept.find_opt(ViewCache.cache, key)) {
   | Some(e)

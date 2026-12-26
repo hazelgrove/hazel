@@ -219,7 +219,7 @@ let tests = [
         () => {
           let z = zipper(let_input);
           let statics = checked(z);
-          let normal = Indicated.ci_of(z, statics.info_map);
+          let normal = Indicated.ci_of(z, PageStatics.of_cache(statics));
           let cursor: Cursor.cursor(unit) = {
             ...Cursor.empty,
             info: normal,
