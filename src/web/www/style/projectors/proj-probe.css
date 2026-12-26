@@ -1542,23 +1542,7 @@ body.sample-resizing * {
   letter-spacing: 0.02em;
 }
 
-/* the close sits in the gutter beside the first step, taking no row */
-.below-wrapper .steps-drawer > .rich-drawer-close {
-  left: 0;
-  right: auto;
-  width: 1em;
-  height: var(--row-height-px);
-  line-height: var(--row-height-px);
-}
-
-.below-wrapper .steps-drawer .steps-pending {
-  height: var(--row-height-px);
-  line-height: var(--row-height-px);
-  color: var(--text-muted);
-  font-style: italic;
-}
-
-/* --- A theorem's proof (ProofProj) --- */
+/* --- A theorem's proof (Theorems.View.view_one) --- */
 
 /* a header row, then one code block per step (Theorems.rows) */
 /* the drawer is the proof's one surface: no card inside it */
