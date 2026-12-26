@@ -8,16 +8,16 @@ open Language;
 let abbreviate_exp:
   (~render: Exp.t => (Segment.t, int), ~available: int=?, Exp.t) =>
   (Exp.t, Segment.t, int);
-let abbreviate_pat:
-  (~render: Pat.t => (Segment.t, int), ~available: int=?, Pat.t) =>
-  (Pat.t, int);
 
 /* Whether the first characters of a decimal show its size */
 let shows_size: string => bool;
 /** A number's text cut to `width` columns, so that it still shows its size */
 let shorten_number: (~width: int, string) => string;
 
-/* Exported for Test_Abbreviate. */
+/* These two are exported for the tests. */
+let abbreviate_pat:
+  (~render: Pat.t => (Segment.t, int), ~available: int=?, Pat.t) =>
+  (Pat.t, int);
 let abbreviate_typ:
   (~render: Typ.t => (Segment.t, int), ~available: int=?, Typ.t) =>
   (Typ.t, int);
