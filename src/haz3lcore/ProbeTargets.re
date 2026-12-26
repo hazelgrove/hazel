@@ -50,7 +50,7 @@ let rec target_subterm_ids =
       /* Function-sugar keeps params in the binder, so anchor the args pattern too. */
       switch (SugaredLet.detect(pat)) {
       | Some((_f_name, args, _ret_ty)) =>
-        def_targets @ List.map(args, ~f=Pat.rep_id)
+        def_targets @ SugaredLet.value_ids(args)
       | None => def_targets
       };
     };
@@ -70,7 +70,7 @@ let rec target_subterm_ids =
           );
         switch (SugaredLet.detect(pat)) {
         | Some((_f_name, args, _ret_ty)) =>
-          def_targets @ List.map(~f=Pat.rep_id, args)
+          def_targets @ SugaredLet.value_ids(args)
         | None => def_targets
         };
       | Invalid(_)

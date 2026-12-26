@@ -43,6 +43,7 @@ let add_binder_infos =
       );
     let rec add_spine = (pat: Pat.t, m) =>
       switch (IdTagged.term_of(pat)) {
+      | TypeParams(fn, _)
       | Ap(fn, _) => add_spine(fn, add_for(pat, m))
       | _ => m
       };

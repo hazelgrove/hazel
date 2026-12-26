@@ -149,14 +149,28 @@ let gen_sugar_and_fun = (size: int): QCheck.Gen.t((string, string)) => {
           4,
           {
             let* f = name;
-            let* params = list_size(int_range(1, 3), param);
+            let* params =
+              list_size(
+                int_range(1, 3),
+                oneof([
+                  param,
+                  return(("@<a>", "typfun a -> ")),
+                  return(("@<b, a>", "typfun b, a -> ")),
+                ]),
+              );
             let* returns = bool;
             let* (def, def') = smaller;
             let+ (body, body') = smaller;
             let args = String.concat(List.map(~f=fst, params));
             let funs =
               String.concat(
-                List.map(~f=((_, p)) => sp("fun %s -> ", p), params),
+                List.map(
+                  ~f=
+                    ((arg, p)) =>
+                      String.is_prefix(arg, ~prefix="@")
+                        ? p : sp("fun %s -> ", p),
+                  params,
+                ),
               );
             (
               sp(
@@ -184,9 +198,10 @@ let gen_sugar_and_fun = (size: int): QCheck.Gen.t((string, string)) => {
 
 /* Draw a definition with the calls that consume its parameters. Keep
    choosing from a small vocabulary so names can repeat and shadow. */
-let gen_definition = {
+let gen_definition = (~modules=true, ()) => {
   open QCheck.Gen;
-  let+ keyword = oneof_list(["let f", "module F"])
+  let+ keyword =
+    modules ? oneof_list(["let f", "module F"]) : return("let f")
   and+ item = bool
   and+ before = bool
   and+ binders = oneof_list(["a", "a, b", "b, a", "a, a"])
@@ -219,7 +234,12 @@ let gen_definition = {
     ++ (after ? "(3)" : "");
   let program = binding =>
     item
-      ? "{ " ++ keyword ++ binding ++ "; let v = " ++ call ++ " }"
+      ? "let r = { "
+        ++ keyword
+        ++ binding
+        ++ "; let v = "
+        ++ call
+        ++ " } in r.v"
       : keyword ++ binding ++ " in " ++ call;
   let asc = String.is_empty(result) ? "" : " : " ++ result;
   (
@@ -232,15 +252,18 @@ let gen_definition = {
   );
 };
 
-let definitions =
-  QCheck.make(~print=((s, l)) => s ++ "\n" ++ l, gen_definition);
+let definitions = (~modules=true, ()) =>
+  QCheck.make(
+    ~print=((s, l)) => s ++ "\n" ++ l,
+    gen_definition(~modules, ()),
+  );
 
 let roundtrip =
   QuickAndSlow.law(
     ~quick=6,
     ~count=60,
     "printed parameter lists read back in both parsers",
-    definitions,
+    definitions(),
     ((s, l)) => {
       let check = src => {
         let exp = Test_Menhir.menhir_parse(src);
@@ -313,6 +336,42 @@ let proof_types_agree = (name, ~errors as expected, theirs, ours) =>
     },
   );
 
+/* Compare marks as a multiset. The two headers put them in different places. */
+let meaning = src => {
+  let term = AtOnce.exp(src);
+  let (m, elab) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  let marks = List.concat_map(errors(m), ~f=snd);
+  (synthesized_type(m, term), marks, elab);
+};
+
+let parity =
+  QuickAndSlow.law(
+    ~quick=14,
+    ~count=100,
+    "short definitions have the type, errors and value of nested functions",
+    definitions(~modules=false, ()),
+    ((s, l)) => {
+      let (t, ms, e) = meaning(s);
+      let (u, ns, d) = meaning(l);
+      Alcotest.check(Alcotest.option(testable_typ), "type", u, t);
+      let count = (xs, m) => List.count(xs, ~f=equal_mark(m));
+      if (!List.for_all(ms @ ns, ~f=m => count(ms, m) == count(ns, m))) {
+        QCheck.Test.fail_reportf(
+          "marks differ: %s vs %s",
+          show_issue(Marks(ms)),
+          show_issue(Marks(ns)),
+        );
+      };
+      if (List.is_empty(ns)) {
+        Test_Evaluator_Prelude.(
+          Alcotest.check(dhexp_typ, "value", evaluate(d), evaluate(e))
+        );
+      };
+      true;
+    },
+  );
+
 let binding_tests =
   sugar_binds_as_fun
   @ [
@@ -333,6 +392,21 @@ let binding_tests =
 let tests = (
   "Statics.FunctionSugar",
   [
+    fully_consistent_typecheck(
+      "explicit type arguments keep their order",
+      "let first@<b, a>(x : a)(y : b) : a = x in first@<Bool, Int>(1)(true)",
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "recursive use sees the declared polymorphic result",
+      "let f@<a>(x : a)(n : Int) : a = if n == 0 then x else f@<a>(x)(n - 1) in f@<Int>(1)(2)",
+      Some(int()),
+    ),
+    fully_consistent_typecheck(
+      "a free name before typfun is still quantified",
+      "let f(x : b)@<a>(y : a) : b = x in f@<Int>(1)@<Bool>(true)",
+      Some(int()),
+    ),
     /* ===== Typechecking: sugar matches the desugared form ===== */
     fully_consistent_typecheck(
       "let f(x, y) = x + y in f(3, 4)",
@@ -515,5 +589,6 @@ let tests = (
     ),
   ]
   @ binding_tests
-  @ roundtrip,
+  @ roundtrip
+  @ parity,
 );

@@ -2086,6 +2086,15 @@ let map_types_in_exp =
         keep_values_written(ctx, Pat.bound_vars(SugaredLet.binder(p)));
       let rec spine = (p: TermBase.Pat.t): (Ctx.t, TermBase.Pat.t) =>
         switch (p.term) {
+        | TypeParams(fn, tp) =>
+          let (ctx, fn) = spine(fn);
+          (
+            f_binder(ctx, tp),
+            {
+              ...p,
+              term: TypeParams(fn, tp),
+            },
+          );
         | Ap(fn, arg) =>
           let (ctx, fn) = spine(fn);
           let (ctx, arg) = pat(ctx, arg);
@@ -2101,7 +2110,7 @@ let map_types_in_exp =
         };
       let (within, p) =
         switch (p.term) {
-        | Asc({ term: Ap(_), _ } as inner, ret) =>
+        | Asc({ term: Ap(_) | TypeParams(_), _ } as inner, ret) =>
           let (within, inner) = spine(inner);
           (
             within,

@@ -534,8 +534,10 @@ and names_from_def =
     |> Names.union(names)
   );
 }
-and names_from_let = (p, def, after) =>
-  names_from_def(Pat(p), Pat.bound_vars(p), written_type(p), def, after)
+and names_from_let = (p, def, after) => {
+  let (p, def) = SugaredLet.desugar(p, def);
+  names_from_def(Pat(p), Pat.bound_vars(p), written_type(p), def, after);
+}
 and names_from_module = (mp: MPat.t, def, after) => {
   let ty =
     switch (mp.term) {
