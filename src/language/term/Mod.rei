@@ -15,4 +15,3 @@ let rep_id: t => Id.t;
 let fresh: term => t;
 let hole: list(TermBase.Any.t) => TermBase.Mod.term;
 let cls_of_term: Grammar.mod_term('a) => cls;
-let temp: term => t;
