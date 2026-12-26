@@ -26,6 +26,7 @@ let unwrap: t => (term, term => t);
 let fresh: term => t;
 let hole: list(TermBase.Any.t) => TermBase.Pat.term;
 let strip_wrappers: t => t;
+let without_types: t => t;
 let ctr_name: Grammar.pat_t('a) => option(Constructor.t);
 let cls_of_term: Grammar.pat_term('a) => cls;
 let is_var: t => option(Var.t);

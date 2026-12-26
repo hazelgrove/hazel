@@ -271,10 +271,20 @@ let classification_tests = [
         Typ.is_arrow_like,
       );
       check_holding(
-        "is_ana_atom",
-        ["int", "float", "string", "nat", "sint", "parens", "projector"],
+        "MatchedTyp.atom",
+        [
+          "int",
+          "float",
+          "string",
+          "nat",
+          "sint",
+          "parens",
+          "projector",
+          /* of an Int entry */
+          "projection",
+        ],
         ty =>
-        Option.is_some(Typ.is_ana_atom(ty))
+        Option.is_some(MatchedTyp.atom(Ctx.empty, ty))
       );
       check_holding(
         "has a variable free", ["var", "apply", "apply many", "deferred"], ty =>

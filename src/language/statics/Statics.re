@@ -23,8 +23,11 @@ let custom_statics_of_head =
     (ctx: Ctx.t, fn: Exp.t): option(Ctx.custom_statics) =>
   switch (Exp.strip_wrappers(fn).term) {
   | Var(v) =>
-    Ctx.lookup_var(ctx, v)
-    |> Option.bind(_, ~f=(e: Ctx.var_entry) => e.custom_statics)
+    switch (Ctx.lookup_value(ctx, v)) {
+    | Some(Variable({ custom_statics, _ })) => custom_statics
+    | Some(Constructor(_))
+    | None => None
+    }
   | BuiltinFun(name) =>
     Ctx.lookup_var(Builtins.ctx_init(None), name)
     |> Option.bind(_, ~f=(e: Ctx.var_entry) => e.custom_statics)
@@ -1086,7 +1089,11 @@ and uexp_to_info_map_core =
     | Atom(c) =>
       // Replace literal if necessary due to `use` or ana
       let c =
-        Operators.replace_literal(c, Typ.is_ana_atom(ana), ctx.use_mode);
+        Operators.replace_literal(
+          c,
+          MatchedTyp.atom(ctx, ana),
+          ctx.use_mode,
+        );
       switch (c) {
       | Ok(c) =>
         let ty = Atom(Atom.cls_of_t(c)) |> Typ.temp;
@@ -1364,9 +1371,12 @@ and uexp_to_info_map_core =
       let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
 
       let (syn_v, marks_v) =
+        /* A newer constructor of this name does not hide the variable: a module
+           reads its members by such names, also a module M beside
+           type T = + M + B. */
         switch (Ctx.lookup_var(ctx, name)) {
+        | Some({ typ, _ }) => (typ, [])
         | None => (SynTy.unknown_internal(), [Mark.Free(name)])
-        | Some(var) => (var.typ, [])
         };
       add(
         ~elab_term=Var(name) |> rewrap,
@@ -1410,25 +1420,48 @@ and uexp_to_info_map_core =
       );
     | UnOp(op, e) =>
       let op = Operators.replace_un_op(op, ctx.use_mode); // Replace op if necessary due to `use`
-      /* Re-kind numeric negation by the analyzed class, else by the
-         operand's own class (peeked with a discarded pass) — mirrors
-         replace_literal, so `-1.5` and `let x: Float = -5` type as float
-         negation instead of locking the operand to Int. */
-      let op =
-        switch (Typ.is_ana_atom(ana)) {
-        | Some(_) as ana_cls => Operators.replace_un_op_cls(op, ana_cls, None)
-        | None =>
-          let (peek, _, _) = go(~ana=syn, ~only_type=true, e, Map.empty);
-          Operators.replace_un_op_cls(
-            op,
-            None,
-            Typ.is_ana_atom(peek.elab_syn_ty),
-          );
+      /* A numeric negation takes its kind from ana, else from its operand, so
+         `-1.5` is float negation. Only under an ambient mode: use_mode None
+         means the term is already elaborated, and its kind decided. */
+      let (op, peek) =
+        switch (ctx.use_mode, op) {
+        | (None, _)
+        | (_, Bool(_)) => (op, None)
+        | (Some(_), Int(_) | Nat(_) | Float(_) | SInt(_)) =>
+          switch (MatchedTyp.atom(ctx, ana)) {
+          | Some(Int | Nat | Float | SInt) as ana_cls => (
+              Operators.replace_un_op_cls(op, ana_cls, None),
+              None,
+            )
+          | Some(Bool | String)
+          | None =>
+            let (e_info, e_elab, _) =
+              go(~ana=syn, ~only_type=true, e, Map.empty);
+            (
+              Operators.replace_un_op_cls(
+                op,
+                None,
+                MatchedTyp.atom(ctx, e_info.elab_syn_ty),
+              ),
+              Some((e_info, e_elab, m)),
+            );
+          }
+        };
+      /* The peek tells the kind and no more: the operand is then checked
+         against that kind, as one part of it can decide the kind of another
+         (`- (if b then 1.5 else (fix x -> 5))`). Where only the type is asked for, the
+         kind is all there is to know. Without this, a negation within the
+         operand would be checked twice as often at each level. */
+      let check_operand = (~ana) =>
+        switch (peek) {
+        | Some(peek) when only_type => peek
+        | Some(_)
+        | None => go(~ana, e, m)
         };
       let op_semantics = Operators.semantics_of_un_op(op);
       switch (op_semantics) {
       | Undefined(msg) =>
-        let (e, e_elab, m) = go(~ana=syn, e, m);
+        let (e, e_elab, m) = check_operand(~ana=syn);
         add(
           ~elab_term=UnOp(op, e_elab) |> rewrap,
           ~elab_syn_ty=Unknown(Internal) |> Typ.temp,
@@ -1440,7 +1473,7 @@ and uexp_to_info_map_core =
       | Defined(ty_in, ty_out, _) =>
         let ty_in = Atom(Atom.cls_of_kind(ty_in)) |> Typ.temp;
         let ty_out = Atom(Atom.cls_of_kind(ty_out)) |> Typ.temp;
-        let (e, e_elab, m) = go(~ana=ty_in, e, m);
+        let (e, e_elab, m) = check_operand(~ana=ty_in);
         add(
           ~elab_term=UnOp(op, e_elab) |> rewrap,
           ~elab_syn_ty=ty_out,
@@ -2038,48 +2071,44 @@ and uexp_to_info_map_core =
     | Constructor(ctr, ty) =>
       let (syn_res, marks_res) =
         ConstructorStaticsHelpers.syn_marks_ctr(ctx, ctr, ana, ty);
-      let shadowing_var =
+      /* Where elaboration has recorded a type, the constructor is known. */
+      let stands_for =
         switch (ty) {
-        | None => Ctx.shadowing_var(ctx, ctr)
-        | Some(_) => None
+        | Some(Some(_)) => None
+        | Some(None)
+        | None => Ctx.lookup_value(ctx, ctr)
         };
-      switch (marks_res, shadowing_var) {
-      | ([FreeConstructor(name)], _)
-      | (_, Some({ name, _ })) =>
-        /* If not a known constructor, try looking up as a variable.
-           This supports capitalized module names like M.x where M is
-           parsed as Constructor but is actually a variable binding. */
-        switch (Ctx.lookup_var(ctx, name)) {
-        | Some({ typ, _ }) =>
-          let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
-          let (info, elab_term, m) =
-            add(
-              ~elab_term=Var(name) |> rewrap,
-              ~elab_syn_ty=typ,
-              ~marks=[],
-              ~co_ctx,
-              m,
-            );
-          let m =
-            add_info(
-              ids,
-              Info.InfoExp({
-                ...info,
-                cls: Exp(Var),
-              }),
-              m,
-            );
-          (info, elab_term, m);
-        | None =>
-          let elab_term = Constructor(ctr, Some(None)) |> rewrap;
+      switch (marks_res, stands_for) {
+      /* A module, whose name is written as a constructor's is */
+      | (_, Some(Variable({ name, typ, _ }))) =>
+        let co_ctx = CoCtx.singleton(name, Exp.rep_id(uexp), ana);
+        let (info, elab_term, m) =
           add(
-            ~elab_term,
-            ~elab_syn_ty=syn_res,
-            ~marks=marks_res,
-            ~co_ctx=CoCtx.empty,
+            ~elab_term=Var(name) |> rewrap,
+            ~elab_syn_ty=typ,
+            ~marks=[],
+            ~co_ctx,
             m,
           );
-        }
+        let m =
+          add_info(
+            ids,
+            Info.InfoExp({
+              ...info,
+              cls: Exp(Var),
+            }),
+            m,
+          );
+        (info, elab_term, m);
+      | ([FreeConstructor(_)], Some(Constructor(_)) | None) =>
+        let elab_term = Constructor(ctr, Some(None)) |> rewrap;
+        add(
+          ~elab_term,
+          ~elab_syn_ty=syn_res,
+          ~marks=marks_res,
+          ~co_ctx=CoCtx.empty,
+          m,
+        );
       | _ =>
         let ctor_ty_for_ann = embedded_typ(ctx, syn_res) |> Typ.all_ids_temp;
         /* The annotation the elaborated `Constructor` carries:
@@ -2476,7 +2505,7 @@ and uexp_to_info_map_core =
                 ~init=m,
                 ~f=(m, (elab, (arg: Info.exp, ty_in))) => {
                   let (elab, m) =
-                    Exp.is_deferral(arg.user_term)
+                    Option.is_some(Exp.deferral_number(arg.user_term))
                       ? (elab, m)
                       : cast_in_program(
                           ascribe_argument(ctx, ty_in),
@@ -2636,15 +2665,16 @@ and uexp_to_info_map_core =
       let (p, p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e.co_ctx, ~ana=mode_pat, p, m);
       let elab_syn_ty_fun = Arrow(p.ty, e.elab_syn_ty) |> Typ.temp;
-      /* Irrefutable patterns exhaust any type: skip the coverage check
-         and, more importantly, the deep normalize it requires. */
+      /* Once, for the coverage check and the elaboration: it can be large. */
+      let param_ty = embedded_typ(ctx, p.ty);
+      /* Irrefutable patterns exhaust any type: skip the coverage check. */
       let p_constraint = Info.pat_constraint(p);
       let marks_fun =
         if (Coverage.Constraint.is_irrefutable(p_constraint)) {
           [];
         } else {
           let Coverage.CheckMatrix.{ exhaustiveness, _ } =
-            Coverage.check([p_constraint], Typ.normalize(ctx, p.ty));
+            Coverage.check([p_constraint], param_ty);
           switch (exhaustiveness) {
           | Exhaustive => []
           | Inexhaustive(unseen_pattern) => [
@@ -2653,12 +2683,7 @@ and uexp_to_info_map_core =
           };
         };
       let elab_term =
-        Fun(
-          cast_param(ctx, p_elab, p.ty),
-          e_elab,
-          Some(embedded_typ(ctx, p.ty)),
-          n,
-        )
+        Fun(cast_param(ctx, p_elab, p.ty), e_elab, Some(param_ty), n)
         |> rewrap;
       add(
         ~elab_term,
@@ -2939,8 +2964,8 @@ and uexp_to_info_map_core =
           is_recursive(ctx, rec_check_ty);
         };
       /* The probe's analysis as if run in ONTO, the ctx of the final pass:
-         every ctx it recorded has its tail p_syn.ctx swapped for ONTO's
-         entries, in time proportional to the definition's size. None if the
+         every ctx it recorded has its tail p_syn.ctx swapped for ONTO,
+         in time proportional to the definition's size. None if the
          final pass could differ, or an info cannot be repaired that way. */
       let reuse_probe = (onto: Ctx.t): option((Info.exp, Exp.t, Map.t)) => {
         open OptUtil.Syntax;
@@ -2964,7 +2989,7 @@ and uexp_to_info_map_core =
           || Lazy.force(names_binders);
         let* () =
           !mentions_binders || Lazy.force(same_binders) ? Some() : None;
-        let retail = Ctx.retail(~from=p_syn.ctx.entries, ~onto=onto.entries);
+        let retail = Ctx.retail(~from=p_syn.ctx, ~onto);
         let* m =
           Id.Map.fold(
             m_def,
@@ -3125,9 +3150,16 @@ and uexp_to_info_map_core =
             let fun_id = Exp.rep_id(def_elab);
             let def_elab =
               IdTagged.fresh_deterministic(fun_id, def_elab.term);
+            /* `fix` types itself from its binder, so the binder says the type of
+               each name, and the body is cast to that type: checked again, or
+               unrolled by a step, the fixpoint keeps it. */
+            let fix_ty = binder_typ(ctx, m, ty_p_ana, p_elab);
+            let p_fix = cast_param(ctx, p_elab, fix_ty);
+            let def_elab =
+              ascribe(ctx, Some(fix_ty), def_elab, def.elab_syn_ty);
             IdTagged.mk_internal(
               [fun_id],
-              FixF(p_elab, def_elab, None): Exp.term,
+              FixF(p_fix, def_elab, None): Exp.term,
             );
           };
           /* The fixpoint binds the names that the function uses recursively. A
@@ -3275,18 +3307,12 @@ and uexp_to_info_map_core =
         go_pat(~is_synswitch=false, ~co_ctx=e'.co_ctx, ~ana, p, m);
       let pat_typ_refs = ModuleHelpers.collect_pat_type_refs(ctx, p);
       /* The elaborated binder keeps the type it is written with, so the
-         body is ascribed with what it was checked against, and the fix has
-         the binder's syn type. Where that does not fit ana, the binder is
-         marked for it, and the fix only settles on ana. The type is
-         normalized, as in any ascription: evaluation has no context to look
-         an alias up in. */
-      let elab_term =
-        FixF(
-          p_elab,
-          Asc(e_elab, embedded_typ(ctx, body_ana)) |> Exp.fresh,
-          env,
-        )
-        |> rewrap;
+         body is ascribed with what it was checked against, where its type is
+         another, and the fix has the binder's syn type. Where that does not
+         fit ana, the binder is marked for it, and the fix only settles on
+         ana. */
+      let body_elab = ascribe(ctx, Some(body_ana), e_elab, e'.elab_syn_ty);
+      let elab_term = FixF(p_elab, body_elab, env) |> rewrap;
       add(
         ~elab_term,
         ~elab_syn_ty=p'.syn_ty,
@@ -4125,7 +4151,11 @@ and upat_to_info_map =
       )
     | Atom(c) =>
       let c =
-        Operators.replace_literal(c, Typ.is_ana_atom(ana), ctx.use_mode); // Replace literal if necessary due to `use`
+        Operators.replace_literal(
+          c,
+          MatchedTyp.atom(ctx, ana),
+          ctx.use_mode,
+        ); // Replace literal if necessary due to `use`
       switch (c) {
       | Ok(Nat(nat)) =>
         add(
@@ -4600,18 +4630,15 @@ and upat_to_info_map =
     | Constructor(ctr, ty) =>
       let (syn_ctr, cms_ctr) =
         ConstructorStaticsHelpers.pat_typ(~is_ap_head, ctx, ctr, ana, ty);
+      /* The elaboration carries the type synthesized here, so checking it
+         again synthesizes the same; a free constructor has none, as in an
+         expression. */
       let elab_ty =
-        switch (
-          ConstructorStaticsHelpers.ctr_ana_typ(ctx, ana, ctr),
-          ConstructorStaticsHelpers.lookup_ctr_for_ana(ctx, ctr, ana),
-        ) {
-        | (Some(ana_ty), _) =>
-          Some(embedded_typ(ctx, ana_ty) |> Typ.all_ids_temp)
-        | (_, Some(_)) =>
-          Some(embedded_typ(ctx, syn_ctr) |> Typ.all_ids_temp)
-        /* With neither an expected type nor a constructor in scope, there is no
-           type to record. */
-        | (None, None) => None
+        switch (cms_ctr) {
+        | [FreeConstructor(_)] => None
+        /* any other mark is on a constructor that was found, so it has a
+           type */
+        | _ => Some(embedded_typ(ctx, syn_ctr) |> Typ.all_ids_temp)
         };
       add(
         ~elab_term=Constructor(ctr, Some(elab_ty)) |> rewrap,

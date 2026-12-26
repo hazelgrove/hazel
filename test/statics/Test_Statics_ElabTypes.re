@@ -15,9 +15,8 @@
    statics of its own (labels of tuples), tuple extension, names and
    constructors that are free, terms that did not parse, livelits, derivations,
    theorems and proofs, a partial application that a labeled argument is still to
-   come for. Modules and recursive functions are only in the programs
-   of the documentation, and type definitions only in front of the random
-   ones. */
+   come for. Modules are only in the programs of the documentation, and type
+   definitions only in front of the random ones. */
 
 open Language;
 open Test_Statics_TypeEquality;
@@ -203,13 +202,24 @@ let rec type_of =
       let def = go(def);
       type_of(~at, bound(p, def) @ env, body);
     | FixF(p, def, _) =>
-      /* It is bound to itself, by a pattern that has its type written. */
-      let written =
-        switch (Pat.strip_wrappers(p).term) {
-        | Asc(_, ty) => Some(ty)
-        | _ => None
-        };
-      type_of(~at, bound(p, written) @ env, def);
+      /* It is bound to itself, so it is of the type written on its binder, or of
+         `?`, and its body is cast to that. */
+      let written = Some(cast_by(p, unknown));
+      let names = bound(p, written);
+      /* A type written on a name is the name's in the type of the whole too,
+         though the definition says more. */
+      List.iter2_exn(
+        names,
+        bound(Pat.without_types(p), written),
+        ~f=((_, own), (_, whole)) =>
+        switch (own, whole) {
+        | (Some(own), Some(whole)) when !agree(own, whole) =>
+          at(e, Types([own, whole]))
+        | (Some(_), _)
+        | (None, _) => ()
+        }
+      );
+      one([written, type_of(~at, names @ env, def)]);
     /* It says what its parameter is, and has to cast its argument to that if
        it takes something of it. */
     | Fun(p, _, Some(ty), _)
@@ -379,14 +389,31 @@ let text = (e: Exp.t): string =>
 let differing =
     (~exactly=true, info_map: Statics.Map.t, elab: Exp.t): list(string) => {
   let said = Hashtbl.create((module Id));
-  /* What is said first of a node is of its parts. */
+  let differences = ref([]);
+  /* Parts that should be of one type and are not are wrong whatever statics
+     recorded, also in a node that it made, which it recorded nothing of. */
   let at = (e, says) =>
-    ignore(
-      Hashtbl.add(said, ~key=Exp.rep_id(e), ~data=(e, says)): [
+    switch (says) {
+    | Types(types) =>
+      differences :=
+        [
+          Printf.sprintf(
+            "%s\n  has parts of types %s",
+            text(e),
+            List.map(types, ~f=Typ.pretty_print)
+            |> String.concat(~sep=" and "),
+          ),
+          ...differences^,
+        ]
+    | Type(ty) =>
+      /* What is said first of an id is of the innermost node that has it. */
+      ignore(
+        Hashtbl.add(said, ~key=Exp.rep_id(e), ~data=(e, ty)): [
                                                                  | `Duplicate
                                                                  | `Ok
                                                                ],
-    );
+      )
+    };
   let builtins =
     List.filter_map(
       Builtins.ctx_init(Some(Operators.default_mode)).entries,
@@ -402,36 +429,29 @@ let differing =
         | LivelitEntry(_) => None,
     );
   ignore(type_of(~at, builtins, elab): found);
-  let differences = ref([]);
   Id.Map.iter(
     ~f=
       fun
-      | Info.InfoExp({ elab_term, elab_syn_ty, ctx, _ }) => {
+      | Info.InfoExp({ elab_term, elab_syn_ty, ctx, _ }) =>
+        switch (Hashtbl.find(said, Exp.rep_id(elab_term))) {
+        | None => ()
+        /* An ascription that is written takes the place of the one that was
+           put under it, and then the node is not as recorded, nor needs to
+           be. */
+        | Some((e, ty)) =>
           let recorded = Typ.normalize(ctx, elab_syn_ty);
-          /* An ascription that is written takes the place of the one that was
-             put under it, and then the node is not as recorded, nor needs to
-             be. */
-          let differ = (e, types) =>
-            if (Exp.fast_equal(e, elab_term)) {
-              differences :=
-                [
-                  Printf.sprintf(
-                    "%s\n  is of type %s\n  and statics says %s",
-                    text(elab_term),
-                    List.map(types, ~f=Typ.pretty_print)
-                    |> String.concat(~sep=" and "),
-                    Typ.pretty_print(recorded),
-                  ),
-                  ...differences^,
-                ];
-            };
-          switch (Hashtbl.find(said, Exp.rep_id(elab_term))) {
-          | None => ()
-          | Some((e, Types(types))) => differ(e, types)
-          | Some((e, Type(ty))) =>
-            if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))) {
-              differ(e, [ty]);
-            }
+          if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
+              && Exp.fast_equal(e, elab_term)) {
+            differences :=
+              [
+                Printf.sprintf(
+                  "%s\n  is of type %s\n  and statics says %s",
+                  text(e),
+                  Typ.pretty_print(ty),
+                  Typ.pretty_print(recorded),
+                ),
+                ...differences^,
+              ];
           };
         }
       | InfoDrv(_)
@@ -642,7 +662,126 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
     let rest = () => sub(like(ty, rs));
     let any = () =>
       pick([ty, Int, Bool, ...List.map(scope.vars, ~f=v => v.ty)], rs);
-    switch (below(34, rs)) {
+    switch (below(38, rs)) {
+    /* A recursive function, or two that call each other. The first argument
+       counts the calls down, so that each comes to an end. */
+    | 34
+    | 35
+    | 36
+    | 37 =>
+      let f = fresh(scope);
+      let g = f ++ "g";
+      let result = pick([ty, Int], rs);
+      let (t1, t2) = (any(), any());
+      let of_ = (t, result) =>
+        Arrow(Tuple([(Unwritten, Int), (Unwritten, t)]), result);
+      /* Gives its argument on, and takes a result of [calls] */
+      let fn = (t, result, ~calls: (string, typ, typ)) => {
+        let (callee, t', result') = calls;
+        let x = f ++ "n";
+        let scope = {
+          ...scope,
+          vars: [
+            {
+              name: x,
+              ty: t,
+            },
+            ...scope.vars,
+          ],
+        };
+        let r = f ++ "r";
+        sp(
+          "(fun (n, %s%s) -> if n < 1 then %s else let %s = %s(n - 1, %s) in %s)",
+          x,
+          below(2, rs) == 0 ? "" : " : " ++ print(like(t, rs)),
+          sub(~scope, like(result, rs)),
+          r,
+          callee,
+          sub(~scope, like(t', rs)),
+          sub(
+            ~scope={
+              ...scope,
+              vars: [
+                {
+                  name: r,
+                  ty: result',
+                },
+                ...scope.vars,
+              ],
+            },
+            like(result, rs),
+          ),
+        );
+      };
+      let typed = (f, ty) => sp("%s : %s", f, print(like(ty, rs)));
+      let (binder, def, vars) =
+        if (below(2, rs) == 0) {
+          let ty = of_(t1, result);
+          (
+            pick([f, typed(f, ty), sp("(%s)", typed(f, ty))], rs),
+            fn(t1, result, ~calls=(f, t1, result)),
+            [
+              {
+                name: f,
+                ty,
+              },
+            ],
+          );
+        } else {
+          let (tf, tg) = (of_(t1, result), of_(t2, ty));
+          (
+            pick(
+              [
+                sp("(%s, %s)", f, g),
+                sp("(%s, %s) : (%s, %s)", f, g, print(tf), print(tg)),
+                sp("(%s, %s)", typed(f, tf), g),
+                sp("((%s), %s)", typed(f, tf), typed(g, tg)),
+              ],
+              rs,
+            ),
+            sp(
+              "(%s, %s)",
+              fn(t1, result, ~calls=(g, t2, ty)),
+              fn(t2, ty, ~calls=(f, t1, result)),
+            ),
+            [
+              {
+                name: f,
+                ty: tf,
+              },
+              {
+                name: g,
+                ty: tg,
+              },
+            ],
+          );
+        };
+      let scope' = {
+        ...scope,
+        vars: vars @ scope.vars,
+      };
+      let body =
+        below(2, rs) == 0
+          ? sub(~scope=scope', ty)
+          : sp(
+              "(let r = %s(2, %s) in %s)",
+              f,
+              sub(like(t1, rs)),
+              sub(
+                ~scope={
+                  ...scope',
+                  vars: [
+                    {
+                      name: "r",
+                      ty: result,
+                    },
+                    ...scope'.vars,
+                  ],
+                },
+                ty,
+              ),
+            );
+      sp("(let %s = %s in %s)", binder, def, body);
     /* A constructor by a name, or taken for a function of another type, or given
        its arguments one by one. */
     | 20
@@ -1332,10 +1471,48 @@ let parameter_binding_nothing =
     )
   );
 
+/* The function in the fixpoint of a recursive definition is a node that statics
+   made: it has no entry of its own in the info map. */
+let missing_cast_in_fixpoint =
+  Alcotest.(
+    test_case(
+      "a parameter cast missing in a fixpoint",
+      `Quick,
+      () => {
+        let exp =
+          Test_Statics_ParameterizedTypes.parse_menhir_exp(
+            "let f : Int -> Int = fun x -> f(x) in f",
+          );
+        let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+        let dropped = ref(0);
+        let f_exp = (continue, e: Exp.t): Exp.t =>
+          switch (e.term) {
+          | Fun({ term: Asc(p, _), _ }, body, ty, n) =>
+            incr(dropped);
+            continue({
+              ...e,
+              term: (Fun(p, body, ty, n): Exp.term),
+            });
+          /* the other forms take no parameter */
+          | _ => continue(e)
+          };
+        let elab = Exp.map_term(~f_exp, elab);
+        check(int, "casts dropped", 1, dropped^);
+        check(
+          bool,
+          "reported",
+          false,
+          List.is_empty(differing(info_map, elab)),
+        );
+      },
+    )
+  );
+
 let tests = (
   "Statics.ElabTypes",
   [
     parameter_binding_nothing,
+    missing_cast_in_fixpoint,
     label_from_the_type,
     label_not_known_yet,
     labels_of_the_type_only,

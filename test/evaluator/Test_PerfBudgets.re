@@ -185,6 +185,10 @@ let nodes_test = () => {
      1,128 on 2026-12-22: the reuse check now compares the types that
      annotated variables have too, a few nodes for each variable read (the
      steps are the same 270).
+     792 nodes on 2026-12-24: a walk over a term skips the types in it that hold
+     no expression (#2891), and a cache hit copies the whole fixpoint of a
+     recursive let, its binder's type included, not only the function in it
+     (#2892).
      800 on 2026-12-20, after merging dev (#3011, as above). 799
      on 2026-12-18, with the nodes built through IdTagged.FreshGrammar
      counted (52 of them). 747 on 2026-12-14,
@@ -272,6 +276,52 @@ let typed_test = () => {
      IdTagged.FreshGrammar counted (21 of them; 21,142 without). 21,157 on 2026-12-14, with #2679 and map_term's rebuilds
      counted (21,155 without, 2026-10-16) */
   within_budget("nodes: typed rows", ~what=Nodes, ~budget=14_800, nodes);
+};
+
+/* Mutual recursion: a call unrolls the fixpoint and projects each function
+   from it by a `let` of the pattern (Transition's FixF). A pattern that casts
+   the tuple again there casts every function at every call. */
+let mutual_recursion = (~binder="(e, o)", calls: int) =>
+  Printf.sprintf(
+    {|let %s = (
+  fun n -> if n == 0 then true else o(n - 1),
+  fun n -> if n == 0 then false else e(n - 1)) in
+e(%d)|},
+    binder,
+    calls,
+  );
+
+let mutual_test = () => {
+  let work = (~binder=?, ()) => {
+    let (result, _, steps, nodes) =
+      work_and_nodes(parse_exp(mutual_recursion(~binder?, 200)));
+    check(dhexp_typ, "the program's value", parse_exp("true"), result);
+    (steps, nodes);
+  };
+  let (steps, nodes) = work();
+  /* 27,349 steps and 4,225 nodes on 2026-12-25 (as in the cold run); with the
+     binder's type on the projecting pattern too, twice the nodes */
+  within_budget("mutual recursion", ~budget=29_000, steps);
+  within_budget("nodes: mutual recursion", ~what=Nodes, ~budget=4_650, nodes);
+  /* 2892/F17: wherever the types are written, no call casts to them. With a
+     cast at each call it was 9,043 nodes. */
+  List.iter(
+    [
+      "(e, o) : (Int -> Bool, Int -> Bool)",
+      "(e : Int -> Bool, o : Int -> Bool)",
+      "((e : Int -> Bool), o)",
+      "^^fold((e : Int -> Bool, o : Int -> Bool))",
+    ],
+    ~f=binder => {
+      let (_, annotated) = work(~binder, ());
+      within_budget(
+        "nodes: mutual recursion, " ++ binder,
+        ~what=Nodes,
+        ~budget=nodes * 11 / 10,
+        annotated,
+      );
+    },
+  );
 };
 
 /* A list of a sum type that grows by a constructor at each call, through a typed
@@ -703,6 +753,46 @@ let caret_move_maketerm_test = () => {
   );
 };
 
+/* What the page walks to find which code still waits, while an evaluation of a
+   chain of n definitions runs: over all batches of results, each part of the
+   program once, when it is finished. Walking the rest of the chain again for
+   each `let` that finished froze the page for seconds on 2,000 lines. */
+let waiting_code_test = () =>
+  List.iter(
+    [100, 200],
+    ~f=n => {
+      let (_, batches, _) =
+        Test_Evaluator_Incremental.eval_in_batches(
+          ~step_budget=100,
+          ~prev=IncrEval.empty,
+          EditorWork.statics(EditorWork.zipper_of(EditorWork.let_chain(n))).
+            term,
+        );
+      check(
+        bool,
+        Printf.sprintf("many batches for %d definitions", n),
+        true,
+        List.length(batches) >= n / 10,
+      );
+      let (walked, _) =
+        List.fold(
+          batches,
+          ~init=(0, IncrEval.empty_outbox),
+          ~f=((walked, seen), batch) => {
+            let finished = seen.completed;
+            let ids = IncrEval.visible_ids(~finished, batch.completed);
+            (walked + List.length(ids), IncrEval.merge_outbox(batch, seen));
+          },
+        );
+      within_budget(
+        Printf.sprintf("waiting code: terms walked, %d definitions", n),
+        ~what=Nodes,
+        ~budget=n * 9,
+        walked,
+      );
+    },
+  );
+
 let tests = (
   "PerfBudgets",
   [
@@ -718,6 +808,11 @@ let tests = (
       "Typed rows crossing a typed parameter: steps and nodes within budget",
       `Quick,
       typed_test,
+    ),
+    test_case(
+      "Mutual recursion: steps and nodes within budget",
+      `Quick,
+      mutual_test,
     ),
     test_case(
       "An argument that grows from call to call: steps and nodes within budget",
@@ -758,6 +853,11 @@ let tests = (
       "Caret move: MakeTerm stays O(1) on an unchanged large subtree",
       `Quick,
       caret_move_maketerm_test,
+    ),
+    test_case(
+      "Waiting code: a batch walks only what it finished",
+      `Quick,
+      waiting_code_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",
