@@ -120,6 +120,12 @@ type t =
      string is the head name (or `"?"` if the head is a hole). */
   | TPatParamNotAtAliasHead(string)
   | TypFreeTypeVariable(string)
+  /* A variable of a definition's annotation, by the annotation's name, where
+     the `typfun` that the definition writes calls it otherwise. */
+  | TypVariableCalled({
+      name: string,
+      called: string,
+    })
   | TypKindMismatch({
       expected: TypKind.t,
       actual: TypKind.t,
@@ -241,6 +247,7 @@ let syntax_mark: t => option(syntax_mark) =
   | TPatNotAVar(_)
   | TPatParamNotAtAliasHead(_)
   | TypFreeTypeVariable(_)
+  | TypVariableCalled(_)
   | TypKindMismatch(_)
   | TypParamApplyNonArrowKind(_)
   | TypParamApplyArityMismatch(_)
@@ -267,13 +274,14 @@ let syntax_mark: t => option(syntax_mark) =
 
 /* Determines whether a set of marks represents a syntax error (bad token or
    parse failure) as opposed to a static type error. Dispatches on sort because
-   Exp/Pat look at the highest-ranked mark, while Typ looks for any BadToken or
+   Exp/Pat/Label/Sig look at the highest-ranked mark, while Typ looks for any BadToken or
    TypParseFailure anywhere in the list. */
 let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   switch (sort) {
   | Exp
   | Pat
-  | Label =>
+  | Label
+  | Sig =>
     switch (Option.bind(highest(marks), ~f=syntax_mark)) {
     | Some(Token | Multi) => true
     | Some(TypParse)
@@ -296,6 +304,5 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   | TPat
   | Rul
   | Mod
-  | Sig
   | MPat => false
   };

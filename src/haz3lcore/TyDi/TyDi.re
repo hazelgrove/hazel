@@ -43,6 +43,7 @@ let has_unknown_expectation = (ci: Info.t): bool =>
     | Unknown(_) => true
     | _ => false
     }
+  /* Whether nothing is known: any type but ? says something. */
   | _ => false
   };
 
@@ -101,6 +102,12 @@ let suggest_entry_labels = (~typed: option(string), ci: Info.t): list(t) => {
   };
 };
 
+/* A label as it is completed. The name of a type function that has to be applied
+ * comes with the parenthesis of its arguments, as in TyDiCtx.bound_types. */
+let label_completion = (labels_to_apply: list(string), label: string): string =>
+  List.mem(labels_to_apply, label, ~equal=String.equal)
+    ? label ++ "(" : label;
+
 /* ~prefix: the caller keeps only suggestions starting with it, so the
  * expensive ones that cannot are not computed. */
 let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
@@ -110,12 +117,13 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
    * recency bias in ctx. Revisit this later. I'm sorting before
    * combination because we want missing-shard suggestions to show up first */
   switch (ci) {
-  | InfoLabel({ dot_labels, _ }) when !List.is_empty(dot_labels) =>
+  | InfoLabel({ dot_labels, labels_to_apply, _ })
+      when !List.is_empty(dot_labels) =>
     List.map(
       ~f=
         label =>
           TyDiSuggestion.{
-            content: label,
+            content: label_completion(labels_to_apply, label),
             strategy: Exp(Common(FromCtx(Label(label) |> Typ.fresh))),
           },
       dot_labels,
@@ -199,6 +207,16 @@ let quoted_label_completion =
     (~ci: option(Info.t), z: Zipper.t, completion: Token.t): option(Token.t) => {
   let* tok_to_left = token_to_left(z);
   switch (ci) {
+  /* The name of a type, with a parenthesis that is not part of it */
+  | Some(InfoLabel({ labels_to_apply, _ }))
+      when
+        List.exists(labels_to_apply, ~f=label =>
+          String.equal(
+            label_completion(labels_to_apply, label),
+            tok_to_left ++ completion,
+          )
+        ) =>
+    None
   | Some(InfoLabel(_)) =>
     let label = tok_to_left ++ completion;
     let quoted = Token.quote_label_when_necessary(label);

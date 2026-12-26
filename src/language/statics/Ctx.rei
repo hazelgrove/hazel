@@ -11,7 +11,11 @@ type custom_statics =
 
 type kind =
   | Singleton(TermBase.typ_t)
-  | Abstract;
+  | Abstract
+  /* No type: a variable that a definition's annotation has, and that the
+     `typfun` the definition writes calls by this name instead
+     (ImplicitQuantification.call_otherwise). */
+  | Called(string);
 
 type var_entry = {
   /* A value is named by its binding site (see Typ.bind_var), as a type
@@ -45,11 +49,23 @@ type entry =
   | TVarEntry(tvar_entry)
   | LivelitEntry(LivelitCtx.raw_livelit);
 
+/* Maps by the name of a binding. */
+module TyVarMap: {
+  type t('a);
+  let empty: t('a);
+  let set: (t('a), ~key: TyVar.t, ~data: 'a) => t('a);
+  let find: (t('a), TyVar.t) => option('a);
+  let mem: (t('a), TyVar.t) => bool;
+};
+
+/* Private, as the size has to agree with the entries: build one with `extend`
+   and the functions below. It is written without it. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   pri {
     use_mode: option(Operators.mode), // None if elaboration has already occurred
     entries: list(entry),
+    size: int,
   };
 
 /* Entries are newest first. The use mode is absent after elaboration. */
@@ -69,22 +85,21 @@ let add_ctrs_with_params:
   (t, TyVar.t, list(list(TermBase.TPat.t)), TermBase.Typ.sum_map) => t;
 let set_use_mode: (t, option(Operators.mode)) => t;
 
-/* Index the builtin entries, the tail every statics ctx ends in, so a
-   lookup that reaches them answers in constant time. Builtins calls this
-   once, on the list it never changes afterwards; a lookup recognizes the
-   tail by physical equality. */
-let index_tail: list(entry) => unit;
+/* Whether a value of type [ty] may be a module, as far as the form of [ty]
+   tells: a name may stand for the type of one. */
+let may_be_module: TermBase.typ_t => bool;
+/* The entries of a ctx from the newest on that a type can name, a type or a module
+   that a path starts at: two ctxs for which this is one object read every type
+   alike. */
+let type_scope: t => list(entry);
+/* [retail(~from, ~onto)] maps a ctx that extends [from] (physically: a ctx some
+   analysis consed onto its entries) to [onto] extended by the same entries, and
+   anything else to None. It is for repairing every ctx of an analyzed subtree
+   at once, so the rebuilt ctxs are memoized and shared: mapping them all
+   costs the number of distinct prefix cells, not the sum of their lengths. */
+let retail: (~from: t, ~onto: t, t) => option(t);
 
-/* Whether lookups in a ctx reach the indexed tail (for tests). */
-let ends_in_indexed_tail: t => bool;
-
-/* [retail(~from, ~onto)] maps a ctx whose entries end in the list [from]
-   (physically: a ctx some analysis consed onto it) to the same ctx with
-   that tail swapped for [onto], and anything else to None. Rebuilt
-   prefixes are shared, so mapping every ctx of a subtree costs the number
-   of distinct prefix cells. */
-let retail: (~from: list(entry), ~onto: list(entry), t) => option(t);
-
+let lookup_tvar_entry: (t, TyVar.t) => option(tvar_entry);
 let lookup_tvar: (t, TyVar.t) => option(kind);
 let lookup_tvar_id: (t, TyVar.t) => option(Id.t);
 /* The kind of the type variable or alias NAME (`Type`, or an arrow kind
@@ -111,14 +126,15 @@ let lookup_ctr: (t, string) => option(var_entry);
 /* Expressions look up written names; resolved type paths use exact names. */
 let lookup_var: (t, string) => option(var_entry);
 let lookup_var_named: (t, TyVar.t) => option(var_entry);
-let newest_var_or_ctr:
-  (t, string) =>
-  option(
-    [
-      | `Var(var_entry)
-      | `Ctr(var_entry)
-    ],
-  );
+/* What a name stands for in an expression: its newest binding. Variables and
+   constructors are one namespace there, as a module's name is written as a
+   constructor's is, so a later binding of either kind shadows an earlier one
+   of the other. In a pattern a capitalized name is always a constructor
+   (`lookup_ctr`), and types have a namespace of their own. */
+type value =
+  | Variable(var_entry)
+  | Constructor(var_entry);
+let lookup_value: (t, string) => option(value);
 let newest_tvar_or_var:
   (t, TyVar.t) =>
   option(
@@ -139,8 +155,6 @@ let get_var_entries: t => list(var_entry);
 let binding_of: (t, Var.t) => Binding.t;
 let is_base_typ: TyVar.t => bool;
 
-/* Remove as many oldest entries as prefix_ctx contains; no prefix check. */
-let subtract_prefix: (t, t) => option(t);
 /* ctx_after must extend ctx_before. */
 let added_bindings: (t, t) => t;
 let filter_shadowed: t => t;

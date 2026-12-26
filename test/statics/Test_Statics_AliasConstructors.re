@@ -255,40 +255,36 @@ let chain = (~apply: bool): QCheck.arbitrary(chain) => {
 };
 
 let same_errors = (name, ~apply, ~direct) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(
-      ~name,
-      ~count=30,
-      chain(~apply),
-      chain => {
-        let through_chain = messages(program(chain));
-        let directly = messages(program(~direct=direct(chain), chain));
-        List.equal(String.equal, through_chain, directly)
-        || QCheck.Test.fail_reportf(
-             "through the chain:\n%s\ndirectly:\n%s",
-             String.concat(~sep="\n", through_chain),
-             String.concat(~sep="\n", directly),
-           );
-      },
-    ),
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=30,
+    name,
+    chain(~apply),
+    chain => {
+      let through_chain = messages(program(chain));
+      let directly = messages(program(~direct=direct(chain), chain));
+      List.equal(String.equal, through_chain, directly)
+      || QCheck.Test.fail_reportf(
+           "through the chain:\n%s\ndirectly:\n%s",
+           String.concat(~sep="\n", through_chain),
+           String.concat(~sep="\n", directly),
+         );
+    },
   );
 
 let tests = (
   "Statics.AliasConstructors",
   List.map(rows, ~f=row)
-  @ [
-    same_errors(
+  @ same_errors(
       "a sum named through a chain gives the errors of naming it directly",
       ~apply=false,
       ~direct=({ family, _ }) =>
       family ? "abs a -> + A + B(a)" : "+ A + B(Int)"
-    ),
-    same_errors(
+    )
+  @ same_errors(
       "an application on a chain gives the errors of naming no sum",
       ~apply=true,
       ~direct=_ =>
       "Int"
     ),
-  ],
 );

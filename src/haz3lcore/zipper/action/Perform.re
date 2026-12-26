@@ -343,21 +343,49 @@ let reindent_zipper = (z: Zipper.t): Zipper.t => {
   |> LocalReformat.follow_comments(~before=z);
 };
 
-let rec go =
-        (
-          ~settings: Language.CoreSettings.t,
-          ~statics: CachedStatics.t,
-          ~syntax: CachedSyntax.t,
-          ~root,
-          a: Action.t,
-          { zipper: z, col_target }: state,
-        )
-        : Action.Result.t(Zipper.t) => {
-  let maybe_reassoc = Reassociate.go;
-  /* Paste is a rare bulk edit that can leave incomplete delimiter forms
-     anywhere in the pasted region, so it gets the thorough (full-relatives)
-     reassociation guard rather than the cheap caret-local one. */
-  let maybe_reassoc_thorough = Reassociate.go_thorough;
+/* The action that `a` stands for where the caret is, and what it acts on */
+let resolve =
+    (~settings: Language.CoreSettings.t, a: Action.t, z: Zipper.t)
+    : (Action.t, Zipper.t) =>
+  switch (a) {
+  | Format(Preferred) => (
+      switch (settings.format_shortcut) {
+      | Nothing => Copy
+      | Indent => Format(Indent)
+      | Spaces => Format(Spacing)
+      | Breaks => Format(Pretty)
+      },
+      z,
+    )
+  /* a held shift during ordinary corrections must not dedent:
+     fall through to plain backspace */
+  | AdjustIndent(_, AtBoundary) when !at_line_leading_whitespace(z) => (
+      Destruct(Local(Left, ByChar)),
+      z,
+    )
+  /* What the assistant suggests is text for the place of the caret, as text
+     pasted there: it can go on with a word, or be a form's next delimiter. */
+  | Buffer(Accept) when z.selection.mode == Buffer(Parsed) => (
+      Paste(
+        Printer.of_segment(~holes="", ~concave_holes="", z.selection.content),
+      ),
+      Buffer.buffer_clear(z),
+    )
+  | Paste(clipboard) => (Paste(StringUtil.unix_linebreaks(clipboard)), z)
+  | _ => (a, z)
+  };
+
+/* What `a` does to the code. An edit is not settled yet (Settle). */
+let act =
+    (
+      ~settings: Language.CoreSettings.t,
+      ~statics: CachedStatics.t,
+      ~syntax: CachedSyntax.t,
+      ~root,
+      a: Action.t,
+      { zipper: z, col_target }: state,
+    )
+    : Action.Result.t(Zipper.t) => {
   switch (a) {
   | Introduce =>
     Select.current_term(
@@ -375,8 +403,7 @@ let rec go =
   | Paste(clipboard)
       when
         String.contains(clipboard, '\n') && Zipper.within_string_or_label(z) =>
-    String.substr_replace_all(clipboard, ~pattern="\r\n", ~with_="\n")
-    |> text_in_string(~elaborated=statics.elaborated, z)
+    text_in_string(~elaborated=statics.elaborated, z, clipboard)
     |> return(CantPaste)
   | Insert(char)
       when String.contains(char, '\n') && Zipper.within_string_or_label(z) =>
@@ -389,58 +416,41 @@ let rec go =
        the unselected characters first, as typing over it does
        (Insert.go), so every paste path below sees a token-aligned caret
        and never replaces the unselected rest of a token. */
+    let was = z;
     let z =
       Zipper.has_char_selection(z)
-        ? Zipper.normalize_and_destroy_selection(z) : z;
-    /* pasted material can complete enclosing tiles (the completion
-       trigger) AND carries its source indentation (the region
-       trigger re-indents the pasted lines themselves) */
-    let before = LocalReformat.snapshot(~enabled=settings.auto_reindent, z);
-    let before_pieces =
-      LocalReformat.snapshot_pieces(~enabled=settings.auto_reindent, z);
-    let comment_pieces =
-      LocalReformat.snapshot_pieces(
-        ~enabled=
-          String.contains(clipboard, '#')
-          && String.contains(clipboard, '\n')
-          && Zipper.equal_caret(z.caret, Outer),
-        z,
-      );
-    let finish = z =>
-      z
-      |> LocalReformat.follow_pasted_comments(~before_pieces=comment_pieces)
-      |> maybe_reassoc_thorough
-      |> LocalReformat.go(~before)
-      |> LocalReformat.go_region(~before_pieces);
-    switch (Parser.try_segment_paste(clipboard, z, ~root)) {
-    | Some(z) => Ok(finish(z))
+        ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
+    switch (Parser.try_segment_paste(clipboard, z)) {
+    | Some(z) => Ok(z)
     | None =>
       /* console-visible paste telemetry (dev): which parser ran and why */
       let n = string_of_int(String.length(clipboard)) ++ " chars";
       switch (Parser.fast_paste(clipboard, z, ~root)) {
       | Ok(z) =>
         print_endline("FastParse paste (" ++ n ++ "): linear path");
-        Ok(finish(z));
+        Ok(z);
       | Error(why) =>
         print_endline("FastParse paste fallback (" ++ n ++ "): " ++ why);
         (
           Parser.can_splice_paste(clipboard, z, ~root)
             ? Parser.splice_paste(clipboard, z, ~root)
-            : Parser.to_zipper(~root, ~zipper_init=z, clipboard)
+            /* Typed over what is selected, a bracket or a quote would go
+               around it, which pasted text replaces. */
+            : Parser.to_zipper(
+                ~root,
+                ~was,
+                ~zipper_init=
+                  Selection.is_empty(z.selection)
+                    ? z : Zipper.destroy_selection(z),
+                clipboard,
+              )
         )
-        |> Option.map(~f=finish)
         |> return(CantPaste);
       };
     };
   | Cut =>
-    /* System clipboard handling is done in Page.view handlers.
-       Deletion can COMPLETE a tile (removing junk between split
-       shards lets reassembly merge them), so the completion trigger
-       applies; ordinary un-settling deletions leave it silent. */
-    LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
-      Destruct.go(Local(Left, ByChar), z, ~root)
-    )
-    |> return(Cant_destruct)
+    /* System clipboard handling is done in Page.view handlers. */
+    Destruct.go(Local(Left, ByChar), z, ~root) |> return(Cant_destruct)
   | Copy =>
     /* System clipboard handling itself is done in Page.view handlers.
      * This doesn't change state but is included here for logging purposes */
@@ -455,46 +465,8 @@ let rec go =
       Printer.of_zipper(~holes="", z),
     )
     |> return(CantReparse)
-  | Format(Preferred) =>
-    switch (settings.format_shortcut) {
-    | Language.CoreSettings.FormatShortcut.Nothing => Ok(z)
-    | Language.CoreSettings.FormatShortcut.Indent =>
-      go(
-        ~settings,
-        ~statics,
-        ~syntax,
-        ~root,
-        Action.Format(Indent),
-        {
-          zipper: z,
-          col_target,
-        },
-      )
-    | Language.CoreSettings.FormatShortcut.Spaces =>
-      go(
-        ~settings,
-        ~statics,
-        ~syntax,
-        ~root,
-        Action.Format(Spacing),
-        {
-          zipper: z,
-          col_target,
-        },
-      )
-    | Language.CoreSettings.FormatShortcut.Breaks =>
-      go(
-        ~settings,
-        ~statics,
-        ~syntax,
-        ~root,
-        Action.Format(Pretty),
-        {
-          zipper: z,
-          col_target,
-        },
-      )
-    }
+  /* `resolve` leaves none */
+  | Format(Preferred) => Ok(z)
   | Format(Spacing) =>
     /* Re-indent, then canonicalize within-line spacing. Linebreaks
        and comments untouched; caret restored as in Format(Pretty). */
@@ -515,10 +487,11 @@ let rec go =
     )
     |> return(CantReparse);
   | Buffer(a) =>
-    /* accepting a TyDi suggestion inserts delimiter text like typing
-       it, but via a separate path from the Insert arm */
-    LocalReformat.around_res(~enabled=settings.auto_reindent, z, z =>
-      Buffer.go(~ci=Indicated.ci_for_completion(z, statics.info_map), a, z)
+    Buffer.go(
+      ~ci=Indicated.ci_for_completion(z, statics.info_map),
+      a,
+      z,
+      ~root,
     )
   | Project(a) =>
     ProjectorPerform.go(
@@ -530,24 +503,7 @@ let rec go =
       ~elaborated=statics.elaborated,
       ~root,
     )
-  | AdjustIndent(d, gate) =>
-    if (gate == Action.AtBoundary && !at_line_leading_whitespace(z)) {
-      /* a held shift during ordinary corrections must not dedent:
-         fall through to plain backspace */
-      go(
-        ~settings,
-        ~statics,
-        ~syntax,
-        ~root,
-        Action.Destruct(Local(Left, ByChar)),
-        {
-          zipper: z,
-          col_target,
-        },
-      );
-    } else {
-      Ok(adjust_indent_with_comments(~syntax, d, z));
-    }
+  | AdjustIndent(d, _) => Ok(adjust_indent_with_comments(~syntax, d, z))
   | Move(d) =>
     Move.go(
       ~statics=statics.info_map,
@@ -587,8 +543,7 @@ let rec go =
            )
        )
     |> return(Cant_move)
-  | Unselect(Some(d)) => Ok(Zipper.directional_unselect(d, z))
-  | Unselect(None) => Ok(Zipper.unselect(z))
+  | Unselect => Ok(Move.unselect_at_focus(z))
   | Select(Resize(Local(d, ByToken))) =>
     Select.local(d, z) |> return(Cant_select)
   | Select(Resize(Local(d, ByChar))) =>
@@ -646,8 +601,8 @@ let rec go =
       z,
     )
     |> return(Cant_select)
-  | Select(Smart(n)) =>
-    Select.smart(syntax.term_data, statics.info_map, n, z)
+  | Select(Smart(clicks, side)) =>
+    Select.smart(syntax.term_data, statics.info_map, ~side, clicks, z)
     |> return(Cant_select)
   | Select(Term(Id(id, d))) =>
     switch (
@@ -671,7 +626,6 @@ let rec go =
   | Select(ToggleFocus) => Ok(Zipper.toggle_focus(z))
   | Select(SetFocus(d)) => Ok(Zipper.set_focus(z, d))
   | Destruct(d) =>
-    /* see Cut: fires only on completion-by-deletion */
     let join =
       switch (d) {
       | Local(Left, ByChar) when settings.indentation_ux =>
@@ -715,10 +669,7 @@ let rec go =
             | `Other => Some(z)
             }
           );
-      LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
-        del_run(z) |> Option.map(~f=maybe_reassoc)
-      )
-      |> return(Cant_destruct);
+      del_run(z) |> return(Cant_destruct);
     | None =>
       let comment_join =
         switch (d, settings.indentation_ux, comment_indent_prefix(z)) {
@@ -746,20 +697,10 @@ let rec go =
         };
       switch (comment_join) {
       | Some(z) => Ok(z)
-      | None =>
-        LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
-          Destruct.go(d, z, ~root) |> Option.map(~f=maybe_reassoc)
-        )
-        |> return(Cant_destruct)
+      | None => Destruct.go(d, z, ~root) |> return(Cant_destruct)
       };
     };
-  | Insert(char) =>
-    LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
-      z
-      |> Insert.go(char, ~ci=Indicated.ci_of(z, statics.info_map), ~root)
-      |> Option.map(~f=maybe_reassoc)
-    )
-    |> return(Cant_insert)
+  | Insert(char) => z |> Insert.go(char, ~root) |> return(Cant_insert)
   | ApplyCompletion(Next) =>
     switch (
       CompletionQuery.chip_at_caret(z)
@@ -792,7 +733,7 @@ let rec go =
         List.map(
           ~f=
             fun
-            | Piece.Grout({ id, shape: Convex }) =>
+            | Piece.Grout({ id, shape: Convex, _ }) =>
               Piece.Tile({
                 id,
                 form: Tok(Token.implicit_hole_marker),
@@ -802,38 +743,45 @@ let rec go =
               })
             | p => p,
         );
-      LocalReformat.around(
-        ~enabled=settings.auto_reindent,
-        z,
-        z => {
-          let (l, r) = z.relatives.siblings;
-          let z = {
-            ...z,
-            relatives: {
-              ...z.relatives,
-              siblings: (protect(l), protect_right ? protect(r) : r),
-            },
-          };
-          Parser.to_zipper(~root, ~zipper_init=z, text)
-          |> Option.map(
-               ~f=
-                 ZipperBase.MapPiece.go(p =>
-                   switch (p) {
-                   | Tile({ id, form: Tok(marker), _ })
-                       when
-                         String.equal(marker, Token.implicit_hole_marker)
-                         && !List.mem(old_markers^, id, ~equal=Id.equal) => [
-                       Piece.Grout({
-                         id,
-                         shape: Convex,
-                       }),
-                     ]
-                   | p => [p]
-                   }
-                 ),
-             );
+      /* They come back as they were, with the spaces they owe. */
+      let protected =
+        List.filter_map(
+          Siblings.zip(z.relatives.siblings),
+          ~f=
+            fun
+            | Piece.Grout({ shape: Convex, id, _ } as g) => Some((id, g))
+            | Grout(_)
+            | Tile(_)
+            | Secondary(_)
+            | Projector(_) => None,
+        )
+        |> Id.Map.of_alist_exn;
+      let (l, r) = z.relatives.siblings;
+      let protected_z = {
+        ...z,
+        relatives: {
+          ...z.relatives,
+          siblings: (protect(l), protect_right ? protect(r) : r),
         },
-      )
+      };
+      Parser.to_zipper(~root, ~was=z, ~zipper_init=protected_z, text)
+      |> Option.map(
+           ~f=
+             ZipperBase.MapPiece.go(p =>
+               switch (p) {
+               | Tile({ id, form: Tok(marker), _ })
+                   when
+                     String.equal(marker, Token.implicit_hole_marker)
+                     && !List.mem(old_markers^, id, ~equal=Id.equal) => [
+                   Piece.Grout(
+                     Id.Map.find(protected, id)
+                     |> Option.value(~default=Grout.mk(~id, Convex)),
+                   ),
+                 ]
+               | p => [p]
+               }
+             ),
+         )
       |> return(Cant_put_down);
     }
   | ApplyCompletion(All) => Ok(Materialize.all(z, ~root))
@@ -841,21 +789,14 @@ let rec go =
     Materialize.one(z, ~root, id)
     |> Result.of_option(~error=Action.Failure.Cant_put_down)
   | Put_down =>
-    LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
-      Zipper.put_down(z, ~root)
-      |> Option.map(~f=space_put_down_boundary)
-      |> Option.map(~f=maybe_reassoc)
-    )
+    Zipper.put_down(z)
+    /* Settled first: where a hole goes, no space is needed. */
+    |> Option.map(~f=Settle.go(~was=z, ~root))
+    |> Option.map(~f=space_put_down_boundary)
     |> return(Cant_put_down)
   | Probe(a) => Ok(ProbePerform.go(~statics, ~syntax, a, z))
   | Format(Indent) => Ok(reindent_zipper(z))
-  | ToggleLineComment =>
-    /* uncommenting can restore delimiters that complete enclosing
-       forms; the comment-out direction leaves the trigger silent */
-    LocalReformat.around(~enabled=settings.auto_reindent, z, z =>
-      Comment.go(z, ~root)
-    )
-    |> return(Cant_destruct)
+  | ToggleLineComment => Comment.go(z, ~root) |> return(Cant_destruct)
   | Structural(a) =>
     /* the editor's statics stand in for the tool's initial pass when they
        describe this very program (CachedStatics.for_zipper); the new
@@ -866,19 +807,140 @@ let rec go =
         CompositionGo.Public.go_with_editor_statics(~settings, ~initial)
       | _ => CompositionGo.Public.go
       };
-    /* agent edits funnel pasted code through introduce with indentation
-       stripped; re-indent new lines like user Paste */
-    let before = LocalReformat.snapshot(~enabled=settings.auto_reindent, z);
-    let before_pieces =
-      LocalReformat.snapshot_pieces(~enabled=settings.auto_reindent, z);
-    switch (run(~syntax, ~z, ~a)) {
-    | Ok(z) =>
-      Ok(
+    run(~syntax, ~z, ~a);
+  };
+};
+
+/* The indentation to give what `a` completed or put in, from what the code is
+   before. That changes only whitespace, in which no form or sort can change. */
+let reformat =
+    (~settings: Language.CoreSettings.t, a: Action.t, z: Zipper.t)
+    : (Zipper.t => Zipper.t) => {
+  let pieces_before = () =>
+    LocalReformat.snapshot_pieces(~enabled=settings.auto_reindent, z);
+  /* Any edit can complete a form, a deletion too: removing junk between split
+     shards lets them come together. */
+  let completed = () =>
+    LocalReformat.go(
+      ~before=LocalReformat.snapshot(~enabled=settings.auto_reindent, z),
+    );
+  switch (a) {
+  | Insert(_)
+  | Cut
+  | Destruct(_)
+  | Buffer(_)
+  | ApplyCompletion(Next)
+  | Put_down
+  | ToggleLineComment => completed()
+  /* pasted material carries its source indentation (the region trigger
+     re-indents the pasted lines themselves) */
+  | Paste(clipboard) =>
+    let completed = completed();
+    let before_pieces = pieces_before();
+    let caret = Zipper.normalize_char_selection(z).caret;
+    let comment_pieces =
+      LocalReformat.snapshot_pieces(
+        ~enabled=
+          String.contains(clipboard, '#')
+          && String.contains(clipboard, '\n')
+          && Zipper.equal_caret(caret, Outer),
+        z,
+      );
+    (
+      z =>
         z
-        |> LocalReformat.go(~before)
-        |> LocalReformat.go_region(~before_pieces),
-      )
-    | Error(_) as e => e
+        |> LocalReformat.follow_pasted_comments(
+             ~before_pieces=comment_pieces,
+           )
+        |> completed
+        |> LocalReformat.go_region(~before_pieces)
+    );
+  /* agent edits funnel pasted code through introduce with indentation
+     stripped; re-indent new lines like user Paste */
+  | Structural(_) =>
+    let completed = completed();
+    let before_pieces = pieces_before();
+    (z => z |> completed |> LocalReformat.go_region(~before_pieces));
+  | Introduce
+  | Reparse
+  | Copy
+  | Format(_)
+  | AdjustIndent(_)
+  | ApplyCompletion(All | One(_))
+  | Project(_)
+  | Probe(_)
+  | Move(_)
+  | Select(_)
+  | Unselect => Fn.id
+  };
+};
+
+/* What `a` made of the settled `was`, settled */
+let settle =
+    (
+      ~statics: CachedStatics.t,
+      ~was: Zipper.t,
+      ~root,
+      a: Action.t,
+      z: Zipper.t,
+    )
+    : Zipper.t => {
+  let trigger = z =>
+    Settle.trigger(~ci=Indicated.ci_of(was, statics.info_map), z, ~root);
+  switch (a) {
+  /* Settled there already, to compute its statics */
+  | Structural(_) => z
+  | _ when !Action.is_edit(a) => z
+  | Paste(_) =>
+    /* Paste is a rare bulk edit that can leave incomplete delimiter forms
+       anywhere in the pasted region, so it gets the thorough (full-relatives)
+       reassociation guard rather than the cheap caret-local one.
+       What is pasted stands before the caret now, and is settled in itself,
+       whichever way it was read. */
+    Settle.go(
+      ~was,
+      ~settled=fst(z.relatives.siblings),
+      ~reassociate=Reassociate.go_thorough(~root),
+      z,
+      ~root,
+    )
+    |> trigger
+  | _ =>
+    /* New holes go where text will come next. That is after the caret, but
+       not where the edit works from left to right through what is there:
+       deletes forward, or splits or encloses it. */
+    let d: Direction.t =
+      switch (a, was.caret, was.selection.content) {
+      | (Destruct(Local(Right, _)) | ToggleLineComment, _, _)
+      | (Insert(_), Inner(_), []) => Left
+      | (Insert(c), _, [_, ..._]) when Token.is_string_or_comment_delim(c) =>
+        Left
+      | _ => Right
+      };
+    let z =
+      Settle.go(~was, ~d, ~reassociate=Reassociate.go(~root), z, ~root);
+    switch (a) {
+    | Insert(_) => trigger(z)
+    | _ => z
     };
   };
+};
+
+let go =
+    (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
+    : Action.Result.t(Zipper.t) => {
+  let (a, z) = resolve(~settings, a, state.zipper);
+  let reformat = reformat(~settings, a, z);
+  act(
+    ~settings,
+    ~statics,
+    ~syntax,
+    ~root,
+    a,
+    {
+      ...state,
+      zipper: z,
+    },
+  )
+  |> Result.map(~f=z' => settle(~statics, ~was=z, ~root, a, z') |> reformat);
 };

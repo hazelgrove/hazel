@@ -458,21 +458,21 @@ true => BoolExp colorings=[]|},
   (
     "fun-annot-pat",
     {|Int => IntTyp colorings=[]
-fun x:(Int) -> x => (FunctionExp Base) colorings=[x,x:(Int)]
-fun x:(Int) -> x => (FunctionExp Var) colorings=[x,x]
+fun x:Int -> x => (FunctionExp Base) colorings=[x,x:Int]
+fun x:Int -> x => (FunctionExp Var) colorings=[x,x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
-x:(Int) => TypAnnPat colorings=[Int,x]|},
+x:Int => TypAnnPat colorings=[Int,x]|},
   ),
   (
     "let-annot-pat",
     {|1 => IntExp colorings=[]
 Int => IntTyp colorings=[]
-let x:(Int) = 1 in x => (LetExp Base) colorings=[1,x]
-let x:(Int) = 1 in x => (LetExp Var) colorings=[1,x,x]
+let x:Int = 1 in x => (LetExp Base) colorings=[1,x]
+let x:Int = 1 in x => (LetExp Var) colorings=[1,x,x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
-x:(Int) => TypAnnPat colorings=[Int,x]|},
+x:Int => TypAnnPat colorings=[Int,x]|},
   ),
   (
     "ap-pat",
@@ -494,12 +494,12 @@ x => VarPat colorings=[]|},
     "typfun",
     {|a => VarTPat colorings=[]
 a => VarTyp colorings=[]
-fun x:(a) -> x => (FunctionExp Base) colorings=[x,x:(a)]
-fun x:(a) -> x => (FunctionExp Var) colorings=[x,x]
-typfun a -> fun x:(a) -> x => TypFunctionExp colorings=[a,fun x:(a) -> x]
+fun x:a -> x => (FunctionExp Base) colorings=[x,x:a]
+fun x:a -> x => (FunctionExp Var) colorings=[x,x]
+typfun a -> fun x:a -> x => TypFunctionExp colorings=[a,fun x:a -> x]
 x => VarExp colorings=[]
 x => VarPat colorings=[]
-x:(a) => TypAnnPat colorings=[a,x]|},
+x:a => TypAnnPat colorings=[a,x]|},
   ),
   (
     "param-alias",
@@ -761,9 +761,9 @@ y:(M.P.T) => TypAnnPat colorings=[M.P.T,y]
     "sig-module",
     {|1 => IntExp colorings=[]
 Int => IntTyp colorings=[]
-P => (no group doc)
+P => SigModuleDecl colorings=[]
 P => VarPat colorings=[]
-P:{ type T = Int } => (no group doc)
+P:{ type T = Int } => SigModuleDecl colorings=[]
 T => VarTPat colorings=[]
 let m:({ module P:{ type T = Int }; let x:Int }) = { module P = { type T = Int }; let x = 1 } in m => (LetExp Base) colorings=[m,{ module P = { type T = Int }; let x = 1 }]
 let m:({ module P:{ type T = Int }; let x:Int }) = { module P = { type T = Int }; let x = 1 } in m => (LetExp Var) colorings=[m,m,{ module P = { type T = Int }; let x = 1 }]
@@ -777,7 +777,7 @@ module P:{ type T = Int } => SigModuleDecl colorings=[]
 type T = Int => ModTypeDecl colorings=[]
 type T = Int => SigTypeDecl colorings=[]
 x => VarPat colorings=[]
-x:(Int) => TypAnnPat colorings=[Int,x]
+x:Int => TypAnnPat colorings=[Int,x]
 { module P = { type T = Int }; let x = 1 } => ModuleExp colorings=[]
 { module P:{ type T = Int }; let x:Int } => SigTyp colorings=[]
 { type T = Int } => ModuleExp colorings=[]
@@ -852,6 +852,36 @@ let type_name_cases =
     Alcotest.test_case("type names in " ++ src, `Quick, () =>
       Alcotest.(check(list(string)))(src, texts, texts_of_type_names(src))
     )
+  );
+
+let invalid_type_name =
+  Alcotest.test_case(
+    "an invalid type name",
+    `Quick,
+    () => {
+      let said =
+        Id.Map.data(info_map_of("type 1a = Int in 1"))
+        |> List.filter_map(~f=(info: Info.t) =>
+             switch (info) {
+             | InfoTPat(_) =>
+               switch (ET.decide(~docs, ~indicated=None, Some(info))) {
+               | Prose(text) => Some(text)
+               | Doc(_)
+               | Markdown(_)
+               | NoDoc
+               | DrvSyntax(_) => None
+               }
+             /* Only the type name is of interest. */
+             | _ => None
+             }
+           )
+        |> List.dedup_and_sort(~compare=String.compare);
+      Alcotest.(check(list(string)))(
+        "what is said of it",
+        ["This is not a valid type name."],
+        said,
+      );
+    },
   );
 
 /* Which doc groups the corpus actually reaches. A golden fingerprint only
@@ -1084,7 +1114,7 @@ let parameterized_types_vdom_case =
         | _ => Alcotest.fail("expected ExplainThis Doc decision")
         };
       let find_info = (src: string, pred: Info.t => bool): Info.t => {
-        let info_map = info_map_of(src);
+        let info_map = statics(AtOnce.exp(src));
         let found =
           Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
             Id.equal(id, Info.id_of(info)) && pred(info)
@@ -1616,6 +1646,28 @@ let parenthesized_binders = () =>
     },
   );
 
+/* An implicitly quantified annotation is explained as it is written: what
+   the explanation highlights is in the program (2955/F18). */
+let implicit_poly_annotation = () => {
+  let info_map = info_map_of("let id : a -> a = fun x -> x in id");
+  let colorings =
+    Id.Map.data(info_map)
+    |> List.concat_map(~f=(info: Info.t) =>
+         switch (info) {
+         | InfoPat({ user_term: { term: Asc(_, _), _ }, _ }) =>
+           List.concat_map(swept_docs(info), ~f=(d: ET.doc) => d.colorings)
+         /* only the annotated pattern's explanation is asked for */
+         | _ => []
+         }
+       );
+  Alcotest.(check(list(string)))(
+    "highlights",
+    ["a -> a", "id"],
+    List.map(colorings, ~f=((_, id)) => canonical_id(info_map, id))
+    |> List.sort(~compare=String.compare),
+  );
+};
+
 /* The head of `type T(a) = …` may be in parentheses, and is explained as the
    same declaration. */
 let parenthesized_alias_head = () => {
@@ -1857,6 +1909,11 @@ let tests = (
       negation_labels()
     ),
     Alcotest.test_case(
+      "an implicitly quantified annotation is highlighted (2955/F18)",
+      `Quick,
+      implicit_poly_annotation,
+    ),
+    Alcotest.test_case(
       "ExplainThis.decide picks the indicated labeled entry",
       `Quick,
       labeled_entry_docs,
@@ -1873,6 +1930,7 @@ let tests = (
     pairing_case,
     parameterized_types_vdom_case,
     capitalized_reference_case,
+    invalid_type_name,
     ...type_name_cases @ List.map(~f=golden_case, corpus),
   ],
 );

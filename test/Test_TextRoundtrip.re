@@ -43,11 +43,13 @@ let parse_or_fail = text =>
 let roundtripped_text = (z: Zipper.t): string =>
   MarkerParse.to_text(z) |> parse_or_fail |> MarkerParse.to_text;
 
-let slide_roundtrip_case = ((name, z): (string, Zipper.t)) =>
+/* `load` runs in the test, so that listing the tests parses no slide. */
+let slide_roundtrip_case = ((name, load): (string, unit => Zipper.t)) =>
   test_case(
     name,
     `Slow,
     () => {
+      let z = load();
       let before = MarkerParse.to_text(z);
       let after = roundtripped_text(z);
       check(
@@ -66,7 +68,7 @@ let slide_roundtrip_case = ((name, z): (string, Zipper.t)) =>
 let doc_slide_cases =
   Web.Init.documentation_slides
   |> List.map(~f=((name, p: PersistentZipper.t)) =>
-       (name, PersistentZipper.unpersist(p, ~root=Exp))
+       (name, () => PersistentZipper.unpersist(p, ~root=Exp))
      )
   |> List.map(~f=slide_roundtrip_case);
 
@@ -76,15 +78,24 @@ let doc_slide_cases =
    its own source. A hole regrout does not re-insert fails here.
    `hazel tutorial-verify --verbose` prints the diff. */
 let tutorial_lesson_cases =
-  Web.TutorialText.all
-  |> List.concat_map(~f=(spec: Web.Tutorial.spec) =>
+  List.zip_exn(Web.TutorialText.lessons, Tutorialslides.Slides.all)
+  |> List.concat_map(~f=((lesson: Web.TutorialText.lesson, (_, source))) => {
+       let spec = () => Lazy.force(lesson.spec);
        [
-         (spec.title ++ " (impl)", spec.your_impl),
-         (spec.title ++ " (tests)", spec.hidden_tests.tests),
-         ...Option.to_list(spec.solution)
-            |> List.map(~f=z => (spec.title ++ " (solution)", z)),
+         (lesson.title ++ " (impl)", () => spec().your_impl),
+         (lesson.title ++ " (tests)", () => spec().hidden_tests.tests),
        ]
-     )
+       @ (
+         Web.TutorialText.has_solution(source)
+           ? [
+             (
+               lesson.title ++ " (solution)",
+               () => Option.value_exn(spec().solution),
+             ),
+           ]
+           : []
+       );
+     })
   |> List.map(~f=slide_roundtrip_case);
 
 let text_fixed_point_case = (~name, text) =>
@@ -201,10 +212,12 @@ let render_exp_as_text = (exp: Language.Exp.t): string =>
   |> Printer.of_segment(~holes="?", _);
 
 let arb_exp_roundtrip =
-  QCheck.Test.make(
-    ~name="TextRoundtrip: parser-canonical exp text round-trips",
+  QuickAndSlow.law(
+    ~quick=2,
     ~count=50,
-    QCheck_Util.arb_exp(~minimal_idents=true, 5),
+    ~slow_cases=QCheck_Util.arb_exp_full(),
+    "TextRoundtrip: parser-canonical exp text round-trips",
+    QCheck_Util.arb_exp_full(~fuel=2, ~size=5, ()),
     exp => {
       let text = render_exp_as_text(exp);
       MarkerParse.of_text(~root=Exp, text)
@@ -732,8 +745,5 @@ let tests = [
   ("TextRoundtrip.EditedGroutFastSlow", fast_slow_cases),
   ("TextRoundtrip.DocSlides", doc_slide_cases),
   ("TextRoundtrip.TutorialLessons", tutorial_lesson_cases),
-  (
-    "TextRoundtrip.Property",
-    [QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_exp_roundtrip)],
-  ),
+  ("TextRoundtrip.Property", arb_exp_roundtrip),
 ];

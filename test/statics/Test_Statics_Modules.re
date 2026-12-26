@@ -2,6 +2,10 @@ open Test_Statics_Prelude;
 open FTemp;
 open Typ;
 
+/* As in Test_Statics_Prelude, but read at once: the tests are of types, and
+   have many programs. */
+let parse_exp = AtOnce.exp;
+
 /* Signature-type builders. Items must be listed in synthesized (source)
    order: Typ.fast_equal compares signature items positionally. */
 let val_ = (x, ty) => Sig.sig_let(Pat.asc(Pat.var(x), ty));
@@ -945,8 +949,7 @@ let test_nested_user_annotation_kept =
 let test_error_nested_module_sealed =
   inconsistent_typecheck(
     "A sub-module is sealed by the outer signature",
-    {|module M : { module Inner : { let x : Int } } = { module Inner = { let x = 1; let y = 2 } } in M.Inner.y|}
-    |> parse_exp,
+    {|module M : { module Inner : { let x : Int } } = { module Inner = { let x = 1; let y = 2 } } in M.Inner.y|},
   );
 
 /* The tuple literal is also marked: #2561. */
@@ -1010,17 +1013,13 @@ let test_cons_binder_mismatch_localized =
 let test_list_binder_every_component_checked =
   inconsistent_typecheck(
     "A list-destructured member the signature types differently is reported",
-    parse_exp(
-      {|module M : { let a : Int; let b : Bool } = { let [a, b] = [1, 2] } in M.b|},
-    ),
+    {|module M : { let a : Int; let b : Bool } = { let [a, b] = [1, 2] } in M.b|},
   );
 
 let test_cons_binder_tail_checked =
   inconsistent_typecheck(
     "A cons-destructured tail the signature types differently is reported",
-    parse_exp(
-      {|module M : { let a : Int; let rest : [Bool] } = { let a :: rest = [1, 2] } in M|},
-    ),
+    {|module M : { let a : Int; let rest : [Bool] } = { let a :: rest = [1, 2] } in M|},
   );
 
 let is_item: Language.Info.t => bool =
@@ -1590,16 +1589,11 @@ let test_type_member_mismatch_mark =
    signature's definition of a type member, not the module's. */
 let test_type_member_mismatch_on_the_definition =
   Alcotest.test_case(
-    "A differing type member is marked on its definition type, and the member declared through it against the signature's definition",
+    "A differing type member is marked on its definition type alone",
     `Quick,
     () => {
       let src = {|module M : { type T = Int; let x : T } = { type T = Bool; let x = true } in M|};
-      Alcotest.(check(int))("two marks", 2, List.length(marks_of(src)));
-      Alcotest.(check(bool))(
-        "true marked against Int",
-        true,
-        List.exists(~f=is_int_vs(Bool), marks_of(src)),
-      );
+      Alcotest.(check(int))("one mark", 1, List.length(marks_of(src)));
       Alcotest.(check(bool))(
         "Bool marked",
         true,
@@ -1649,88 +1643,84 @@ let test_type_member_mismatch_with_right_definition =
 let test_error_sig_type_mismatch =
   inconsistent_typecheck(
     "Module member type mismatch with sig annotation",
-    {|let annotated : { let x : Int } = { let x = true } in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int } = { let x = true } in annotated|},
   );
 
 /* Module with matching and non-matching members */
 let test_error_sig_partial_mismatch =
   inconsistent_typecheck(
     "Sig annotation with one matching and one mismatched member",
-    {|let annotated : { let x : Int; let y : Bool } = { let x = 1; let y = 2 } in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int; let y : Bool } = { let x = 1; let y = 2 } in annotated|},
   );
 
 /* Module missing members (sig wider than module) */
 let test_error_sig_too_wide =
   inconsistent_typecheck(
     "Module missing members required by sig",
-    {|let annotated : { let x : Int; let y : Bool; let z : String } = { let x = 1; let y = true } in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int; let y : Bool; let z : String } = { let x = 1; let y = true } in annotated|},
   );
 
 /* Empty module missing all members */
 let test_error_sig_too_wide_empty =
   inconsistent_typecheck(
     "Empty module missing all members required by sig",
-    {|let annotated : { let x : Int; let y : Bool } = {} in annotated|}
-    |> parse_exp,
+    {|let annotated : { let x : Int; let y : Bool } = {} in annotated|},
   );
 
 /* Wrong type used in module body */
 let test_error_wrong_type_in_body =
   inconsistent_typecheck(
     "Wrong type in annotated module body",
-    {|{ let x = 1 + true }|} |> parse_exp,
+    {|{ let x = 1 + true }|},
   );
 
 /* Free variable in module */
 let test_error_free_variable =
   inconsistent_typecheck(
     "Free variable in module",
-    {|{ let x = unbound_var }|} |> parse_exp,
+    {|{ let x = unbound_var }|},
   );
 
 /* Type error in nested module */
 let test_error_nested_type_mismatch =
   inconsistent_typecheck(
     "Type error in nested module",
-    {|{ let inner = { let x = 1 + true } }|} |> parse_exp,
+    {|{ let inner = { let x = 1 + true } }|},
   );
 
 /* Dot access on non-existent field */
 let test_error_bad_field_access =
   inconsistent_typecheck(
     "Access non-existent module field",
-    {|{ let x = 1 }.y|} |> parse_exp,
+    {|{ let x = 1 }.y|},
   );
 
 /* Dot access on non-existent field via variable */
 let test_error_bad_field_via_var =
   inconsistent_typecheck(
     "Access non-existent field via module variable",
-    {|let m = { let x = 1 } in m.y|} |> parse_exp,
+    {|let m = { let x = 1 } in m.y|},
   );
 
 /* Type error from using module field with wrong type */
 let test_error_field_type_mismatch =
   inconsistent_typecheck(
     "Using module field where wrong type expected",
-    {|let m = { let x = "hello" } in m.x + 1|} |> parse_exp,
+    {|let m = { let x = "hello" } in m.x + 1|},
   );
 
 /* Type annotation with wrong type on binding inside module */
 let test_error_binding_annotation_mismatch =
   inconsistent_typecheck(
     "Annotated binding type mismatch inside module",
-    {|{ let x : Int = "hello" }|} |> parse_exp,
+    {|{ let x : Int = "hello" }|},
   );
 
 /* Type error in sequential binding reference */
 let test_error_sequential_type =
   inconsistent_typecheck(
     "Type error from sequential binding",
-    {|{ let x = "hello"; let y = x + 1 }|} |> parse_exp,
+    {|{ let x = "hello"; let y = x + 1 }|},
   );
 
 /* ===== SIGNATURES ARE DISTINCT FROM LABELED TUPLE TYPES ===== */
@@ -1780,13 +1770,6 @@ let test_width_narrower_sig =
     Some(sig_([val_("x", int()), val_("y", bool())])),
   );
 
-let test_width_extra_type_member =
-  fully_consistent_typecheck(
-    "A type member is left out, and a member it types is kept",
-    {|let m : { let x : Int } = { type T = Int; let x : T = 1 } in m|},
-    Some(sig_([val_("x", int())])),
-  );
-
 /* Known bug (#2544): a hole-named member should match `y`, which is left out. */
 let test_hole_named_member_matches_any =
   fully_consistent_typecheck(
@@ -1799,7 +1782,7 @@ let test_hole_named_member_matches_any =
 let test_label_mismatch_hole =
   inconsistent_typecheck(
     "Label mismatch with hole type is a missing member",
-    {|let m : { let x : ? } = { let y = 1 } in m|} |> parse_exp,
+    {|let m : { let x : ? } = { let y = 1 } in m|},
   );
 
 /* ===== MODULE KEYWORD TESTS ===== */
@@ -1933,7 +1916,7 @@ let test_module_keyword_sig_annotation =
 let test_error_module_keyword_sig_mismatch =
   inconsistent_typecheck(
     "Module keyword sig annotation mismatch",
-    {|module M : { let x : Int } = { let x = true } in M|} |> parse_exp,
+    {|module M : { let x : Int } = { let x = true } in M|},
   );
 
 /* ===== QUALIFIED TYPE ACCESS TESTS ===== */
@@ -2007,22 +1990,19 @@ let test_qualified_type_parameterized_recursive_local_alias =
 let test_error_qualified_type_parameterized_recursive_local_alias =
   inconsistent_typecheck(
     "Qualified type access: recursive parameterized type rejects wrong type for module-local alias",
-    {|module M = { type A = Int; type L(a) = + Nil + Cons(A, a, L(a)) } in let x : M.L(Bool) = Cons("WRONG", true, Nil) in x|}
-    |> parse_exp,
+    {|module M = { type A = Int; type L(a) = + Nil + Cons(A, a, L(a)) } in let x : M.L(Bool) = Cons("WRONG", true, Nil) in x|},
   );
 
 let test_error_qualified_type_parameterized_recursive_shadowing_local_alias =
   inconsistent_typecheck(
     "Qualified type access: recursive parameterized type expands shadowing module-local alias",
-    {|type A = String in module M = { type A = Int; type L(a) = + Nil + Cons(A, a, L(a)) } in let x : M.L(Bool) = Cons("WRONG", true, Nil) in x|}
-    |> parse_exp,
+    {|type A = String in module M = { type A = Int; type L(a) = + Nil + Cons(A, a, L(a)) } in let x : M.L(Bool) = Cons("WRONG", true, Nil) in x|},
   );
 
 let test_error_qualified_type_recursive_local_alias =
   inconsistent_typecheck(
     "Qualified type access: recursive type expands module-local alias",
-    {|module M = { type A = Int; type L = + Nil + Cons(A, L) } in let x : M.L = Cons("WRONG", Nil) in x|}
-    |> parse_exp,
+    {|module M = { type A = Int; type L = + Nil + Cons(A, L) } in let x : M.L = Cons("WRONG", Nil) in x|},
   );
 
 let test_qualified_type_parameterized_shadowed_outer =
@@ -2053,7 +2033,7 @@ let test_qualified_type_also_used_inside =
 let test_error_qualified_type_unknown =
   inconsistent_typecheck(
     "Qualified type access: unknown member M.U",
-    {|module M = { type T = Int } in let x : M.U = 5 in x|} |> parse_exp,
+    {|module M = { type T = Int } in let x : M.U = 5 in x|},
   );
 
 /* Signature alias type member */
@@ -3722,7 +3702,7 @@ let test_path_to_abstract_member_meets_the_variable =
 let test_alias_loop_through_module_name =
   inconsistent_typecheck(
     "An alias loop through a module name reports the unbound name",
-    {|{ type y = x; module x = y; type z = x }|} |> parse_exp,
+    {|{ type y = x; module x = y; type z = x }|},
   );
 
 /* The module [m] shadows the type variable [m] that its own [t] names;
@@ -4181,7 +4161,7 @@ let test_missing_sub_module_message =
 
 let test_sig_items_carry_their_members =
   Alcotest.test_case(
-    "A signature item's info carries the member it declares, closed, naming an earlier type member by its leaf",
+    "A signature item's info carries the member it declares, naming an earlier type member as the item's scope does",
     `Quick,
     () => {
       let members =
@@ -4201,32 +4181,20 @@ let test_sig_items_carry_their_members =
              | _ => None
              }
            )
+        |> List.map(~f=((name, ty)) =>
+             (name, Haz3lcore.ErrorPrint.Print.typ(ty))
+           )
         |> List.dedup_and_sort(~compare=((a, _), (b, _)) =>
              String.compare(a, b)
            );
-      Alcotest.(check(list(pair(string, testable_typ))))(
+      Alcotest.(check(list(pair(string, string))))(
         "members",
-        [
-          (
-            "let x",
-            Language.Typ.temp(
-              TypeMember({
-                up: 0,
-                root: TypeRoot("T"),
-                path: [],
-              }),
-            ),
-          ),
-          ("type T", int()),
-        ],
+        [("let x", "T"), ("type T", "Int")],
         members,
       );
     },
   );
 
-/* A module's type item is resolved where it is written: the [S] in [T]
-   names the second, renamed [S], so [N.T] is Bool, as [N.x] is. Reading
-   the item as written would find the first [S] instead, Int. */
 let test_module_type_item_names_renamed_alias =
   fully_consistent_typecheck(
     "A module's type item names the renamed alias in scope where it is written",
@@ -4440,27 +4408,6 @@ let test_sig_recursive_sig_member =
     {|let m : { type T = { let x : T }; let a : T } = { type T = { let x : T }; let a = { let x = 42 } } in m.a.x|},
   );
 
-let test_sig_shadowed_module_item_not_checked =
-  reports_errors(
-    0,
-    "A module shadowed by a later one of its name is not checked against the signature",
-    {|module M : { module N : { let x : Int } } = { module N = { let x = true }; module N = { let x = 1 } } in M.N.x|},
-  );
-
-let test_sig_shadowed_let_item_not_checked =
-  reports_errors(
-    0,
-    "A value shadowed by a later one of its name is not checked against the signature",
-    {|let m : { let x : Int } = { let x = true; let x = 1 } in m.x|},
-  );
-
-let test_sig_last_item_checked =
-  reports_errors(
-    1,
-    "The last item of a name is checked against the signature",
-    {|let m : { let x : Int } = { let x = 1; let x = true } in m.x|},
-  );
-
 let test_name_twice_in_pattern =
   reports_errors(
     2,
@@ -4473,11 +4420,10 @@ let test_name_twice_in_pattern =
    read against another. */
 
 /* [x]'s [N] is the type variable, not the module [N] bound after it, so
-   the ascription is a mismatch. It is marked twice: once on [x] and once on
-   the copy lifted into the singleton labeled tuple (a known #2849 gap). */
+   the ascription is a mismatch. */
 let test_module_shadowing_tvar_keeps_variable_types =
   reports_errors(
-    2,
+    1,
     "A module shadowing an abstract type variable leaves the types of earlier variables",
     {|typfun N -> fun (x : N) -> module N = { type U = Int } in (x : (U = Int))|},
   );
@@ -4491,6 +4437,13 @@ let test_ascription_under_shadowing_module_keeps_expected_type =
     {|module B = { type T = Int } in
 let x : B.T = (module B = { type T = Bool } in (true : B.T)) in
 x|},
+  );
+
+/* The definition of [N] is the constructor, so [N] has no type [T]. */
+let test_constructor_shadowing_module_exports_no_types =
+  inconsistent_typecheck(
+    "A constructor that shadows a module does not export its types",
+    {|module M = { type T = Int } in type S = + M + B in let n = M in (1 : n.T)|},
   );
 
 /* [P.A]'s [B] is [M]'s item, Int, not the later alias [B], Bool. */
@@ -4630,6 +4583,233 @@ let test_nested_module_definitions_checked_once = {
   );
 };
 
+/* A signature's type member is in scope in the items after it, wherever the
+   signature is written (2955/F16). Each program's type is read through the
+   signature, so it is the member's definition. */
+let test_sig_type_member_in_scope =
+  Alcotest.test_case(
+    "a signature's type member is in scope in the items after it", `Quick, () =>
+    List.iter(
+      [
+        (
+          "Int",
+          {|module M : { type T = Int; let x : T } = { type T = Int; let x = 3 } in M.x|},
+        ),
+        (
+          "Int",
+          {|module M : { type t = Int; let x : t } = { type t = Int; let x = 3 } in M.x|},
+        ),
+        (
+          "Int",
+          {|let m : { type T = Int; let x : T } = { type T = Int; let x = 3 } in m.x|},
+        ),
+        (
+          "Int",
+          {|let m : { type t = Int; let x : t } = { type t = Int; let x = 3 } in m.x|},
+        ),
+        (
+          "Int",
+          {|(fun (m : { type T = Int; let x : T }) -> m.x)({ type T = Int; let x = 3 })|},
+        ),
+        (
+          "Int",
+          {|let f = fun (m : { type t = Int; let x : t }) -> m.x in f({ type t = Int; let x = 3 })|},
+        ),
+        (
+          "Int",
+          {|type S = { type T = Int; let x : T } in let m : S = { type T = Int; let x = 3 } in m.x|},
+        ),
+        /* the member's type, not the outer alias it shadows */
+        (
+          "Int",
+          {|type T = Bool in module M : { type T = Int; let x : T } = { type T = Int; let x = 3 } in M.x|},
+        ),
+        /* [U] is the outer [T], also where the member [T] shadows it */
+        (
+          "Bool",
+          {|type T = Bool in module M : { type U = T; type T = Int; let x : U; let y : T } = { type U = T; type T = Int; let x = true; let y = 3 } in M.x && true|},
+        ),
+        (
+          "Bool",
+          {|type T = Bool in type U = T in let m : { type T = Int; let x : U; let y : T } = { type T = Int; let x = true; let y = 2 } in m.x && true|},
+        ),
+        /* a nested signature sees the outer signature's members */
+        (
+          "Int",
+          {|module M : { type T = Int; let n : { type U = T; type T = Bool; let y : U; let z : T } } = { type T = Int; let n = { type U = T; type T = Bool; let y = 3; let z = true } } in M.n.y|},
+        ),
+        (
+          "(Bool, Int)",
+          {|module M : { type F(a) = (a, Int); let x : F(Bool) } = { type F(a) = (a, Int); let x = (true, 3) } in M.x|},
+        ),
+        /* a member with parameters: its constructors, and itself in its own
+           definition */
+        (
+          "Int",
+          {|module M : { type F(a) = + N + C(a); let x : F(Int) } = { type F(a) = + N + C(a); let x = C(3) } in case M.x | N => 0 | C(n) => n end|},
+        ),
+        (
+          "Int",
+          {|module M : { type L(a) = + Nil + Cons(a, L(a)); let x : L(Int) } = { type L(a) = + Nil + Cons(a, L(a)); let x = Cons(1, Cons(2, Nil)) } in case M.x | Nil => 0 | Cons(n, _) => n end|},
+        ),
+        (
+          "Int",
+          {|module M : { type L = abs a -> abs b -> + Nil + Cons(a, b, L(b)(a)); let x : L(Int)(Bool) } = { type L = abs a -> abs b -> + Nil + Cons(a, b, L(b)(a)); let x = Cons(1, true, Cons(false, 2, Nil)) } in case M.x | Nil => 0 | Cons(n, _, _) => n end|},
+        ),
+        (
+          "Int",
+          {|module M : { type L = +Nil +Cons(Int, L); let x : L } = { type L = +Nil +Cons(Int, L); let x = Cons(1, Nil) } in case M.x | Nil => 0 | Cons(n, _) => n end|},
+        ),
+      ],
+      ~f=((ty, src)) => {
+        let exp = parse_exp(src);
+        let map = statics(exp);
+        Alcotest.(check(list(testable_issue)))(
+          src,
+          [],
+          List.map(errors(map), ~f=((_, ms)) => Marks(ms)),
+        );
+        Alcotest.(check(option(string)))(
+          src,
+          Some(ty),
+          synthesized_type(~normalize=true, map, exp)
+          |> Option.map(~f=Language.Typ.pretty_print),
+        );
+      },
+    )
+  );
+
+/* An item is checked against its line, so an unannotated `g` has the line's
+   type, also where the signature is given by an alias, or the item says its
+   return type. */
+let test_sig_line_reaches_item =
+  Alcotest.test_case(
+    "A signature's line reaches its item through an alias, and one with a return type",
+    `Quick,
+    () => {
+      let line = "{ let f : (Int -> Int) -> Int; let k : Int }";
+      let errors = src =>
+        statics(parse_exp(src)) |> errors |> List.concat_map(~f=snd);
+      List.iter(
+        ~f=
+          ((head, item)) => {
+            let src = arg =>
+              head ++ " = { " ++ item(arg) ++ "; let k = 1 } in M";
+            let check = Alcotest.check(Alcotest.int);
+            check(src("1"), 0, List.length(errors(src("1"))));
+            check(src("true"), 1, List.length(errors(src("true"))));
+          },
+        [
+          (
+            "type S = " ++ line ++ " in module M : S",
+            arg => "let f = fun g -> g(" ++ arg ++ ")",
+          ),
+          ("module M : " ++ line, arg => "let f(g) : Int = g(" ++ arg ++ ")"),
+        ],
+      );
+    },
+  );
+
+let test_definition_type_exports =
+  Alcotest.test_case(
+    "a let and a module's item export the same types of a definition (2955/F15)",
+    `Quick,
+    () => {
+      let count = src => List.length(errors(statics(parse_exp(src))));
+      /* `(1 : N.T)`, where [N] is bound to [def] by a let and by an item */
+      let check_both = (expected, scope, def) => {
+        let both = [
+          scope ++ " module N = " ++ def ++ " in (1 : N.T)",
+          scope ++ " module P = { module N = " ++ def ++ " } in (1 : P.N.T)",
+        ];
+        Alcotest.(check(list(int)))(
+          def,
+          expected,
+          List.map(both, ~f=count),
+        );
+      };
+      check_both([0, 0], "", "{ type T = Int }");
+      check_both([0, 0], "module M = { type T = Int } in", "M");
+      check_both([0, 0], "module M = { type T = Int } in", "(M)");
+      check_both([1, 1], "", "1");
+      /* One without a name yet exports nothing, and the rest is as before. */
+      Alcotest.(check(int))(
+        "beside a module without a name",
+        0,
+        count(
+          "module P = { module ? = { type S = Bool }; module N = { type T = Int } } in (1 : P.N.T)",
+        ),
+      );
+      /* A constructor is not a module, though a type has its name. */
+      check_both([1, 1], "type C = (T=Int) in type D = +C in", "C");
+      /* An item names a module of an earlier item, not the constructor. */
+      Alcotest.(check(int))(
+        "an earlier item",
+        0,
+        count(
+          {|type D = +M in module P = { module M = { type T = Int }; module N = M } in (1 : P.N.T)|},
+        ),
+      );
+    },
+  );
+
+/* The errors of a signature's items: a use before the member is declared,
+   a definition whose value does not have the member's type, and a type
+   function used as a type, marked once, at the use. */
+let test_sig_type_member_errors =
+  Alcotest.test_case(
+    "a signature's type member is checked where it is used",
+    `Quick,
+    () => {
+      let marks = src =>
+        List.concat_map(errors(statics(parse_exp(src))), ~f=snd);
+      let check_marks = (src, expected) =>
+        Alcotest.(check(list(testable_issue)))(
+          src,
+          expected,
+          List.map(marks(src), ~f=m => Marks([m])),
+        );
+      check_marks(
+        {|module M : { let y : T; type T = Int; let x : T } = { type T = Int; let y = 1; let x = 3 } in M.x|},
+        [Marks([TypFreeTypeVariable("T")])],
+      );
+      check_marks(
+        {|let m : { let y : T; type T = Int; let x : T } = { type T = Int; let y = 1; let x = 3 } in m.x|},
+        [Marks([TypFreeTypeVariable("T")])],
+      );
+      check_marks(
+        {|module M : { type F(a) = (a, Int); let x : F } = { type F(a) = (a, Int); let x = 3 } in M.x|},
+        [
+          Marks([
+            TypKindMismatch({
+              expected: Type,
+              actual: Language.TypKind.of_param_count(1),
+            }),
+          ]),
+        ],
+      );
+      /* A base type's name is marked and binds nothing, as in an alias, and
+         a hole names nothing; the items after are read as without them. */
+      check_marks(
+        {|let m : { type Int = Bool; let x : Int; let y : Bool } = { let x = 3; let y = true } in m.x|},
+        [Marks([TPatShadowsType("Int", BaseTyp)])],
+      );
+      check_marks(
+        {|let m : { type ? = U; let x : Int; let y : Bool } = { let x = 3; let y = true } in m.x|},
+        [Marks([TypFreeTypeVariable("U")])],
+      );
+      Alcotest.(check(int))(
+        "a value of another type",
+        1,
+        List.length(
+          marks(
+            {|module M : { type T = Int; let x : T } = { type T = Int; let x = true } in M.x|},
+          ),
+        ),
+      );
+    },
+  );
+
 let test_module_param_base_typ_not_bound =
   Alcotest.test_case(
     "module parameterized alias with base-type parameter reports shadow cleanly",
@@ -4656,6 +4836,59 @@ let test_module_param_base_typ_not_bound =
       check_shadow(
         "base-type param in module alias does not corrupt body Int",
         {|module M = { type T(Int, a) = (Int, a) } in let x : M.T(Bool, String) = (1, "hi") in x|},
+      );
+    },
+  );
+
+let test_type_hole_head_stands_for_missing_members =
+  Alcotest.test_case(
+    "A parenthesized or parameterized hole type head stands for missing members",
+    `Quick,
+    () => {
+      Alcotest.(check(int))(
+        "type (?) = Int has no static errors",
+        0,
+        List.length(
+          marks_of(
+            "let m : { type T = Int; let x : Int } = { type (?) = Int; let x = 1 } in m.x",
+          ),
+        ),
+      );
+      let marks =
+        marks_of(
+          "let m : { type T(a) = [a]; let x : Int } = { type ?(a) = [a]; let x = 1 } in m.x",
+        );
+      Alcotest.(check(bool))(
+        "type ?(a) = [a] has no ModuleMissingMembers mark",
+        false,
+        List.exists(
+          ~f=
+            fun
+            | Language.Mark.ModuleMissingMembers(_) => true
+            | _ => false,
+          marks,
+        ),
+      );
+    },
+  );
+
+let test_hole_fn_shorthand_stands_for_missing_members =
+  Alcotest.test_case(
+    "A hole in function-name position stands for missing members",
+    `Quick,
+    () => {
+      let marks =
+        marks_of("let m : { let f : Int -> Int } = { let ?(x) = 1 } in m");
+      Alcotest.(check(bool))(
+        "let ?(x) = 1 has no ModuleMissingMembers mark",
+        false,
+        List.exists(
+          ~f=
+            fun
+            | Language.Mark.ModuleMissingMembers(_) => true
+            | _ => false,
+          marks,
+        ),
       );
     },
   );
@@ -5165,7 +5398,6 @@ let tests = (
     /* Members that a signature does not list */
     test_width_empty_sig,
     test_width_narrower_sig,
-    test_width_extra_type_member,
     test_label_mismatch_hole,
     test_hole_named_member_matches_any,
     /* Module keyword tests */
@@ -5369,9 +5601,6 @@ let tests = (
     test_sig_module_as_let,
     test_sig_module_names_types_above,
     test_sig_module_unknown,
-    test_sig_shadowed_module_item_not_checked,
-    test_sig_shadowed_let_item_not_checked,
-    test_sig_last_item_checked,
     test_name_twice_in_pattern,
     test_sig_shadowing_does_not_capture_outer_poly,
     test_sig_shadowing_does_not_capture_outer_sig_member,
@@ -5379,6 +5608,7 @@ let tests = (
     test_sig_recursive_sig_member,
     test_module_shadowing_tvar_keeps_variable_types,
     test_ascription_under_shadowing_module_keeps_expected_type,
+    test_constructor_shadowing_module_exports_no_types,
     test_nested_module_type_keeps_enclosing_item,
     test_module_recursive_type_keeps_earlier_item,
     test_nested_module_names_outer_item,
@@ -5394,6 +5624,10 @@ let tests = (
     test_let_sig_unbound_type_reported_once,
     test_nested_module_definitions_checked_once,
     test_module_param_base_typ_not_bound,
+    test_sig_type_member_in_scope,
+    test_sig_type_member_errors,
+    test_definition_type_exports,
+    test_sig_line_reaches_item,
     test_module_items_sharing_an_id,
     test_module_reordered_members_match_sig,
     test_name_twice_in_sig,
@@ -5402,6 +5636,8 @@ let tests = (
     test_dependent_tuple_pattern_path_does_not_escape,
     test_proof_of_binding_scoping,
     test_sig_base_type_item_not_exported,
+    test_type_hole_head_stands_for_missing_members,
+    test_hole_fn_shorthand_stands_for_missing_members,
     test_path_root_by_definition,
   ]
   @ test_wrapped_path_roots

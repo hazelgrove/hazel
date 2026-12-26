@@ -135,6 +135,11 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (LivelitDefNotWrittenOut, LivelitDefNotWrittenOut) => true
   | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
   | (
+      TypVariableCalled({ name: n1, called: c1 }),
+      TypVariableCalled({ name: n2, called: c2 }),
+    ) =>
+    String.equal(n1, n2) && String.equal(c1, c2)
+  | (
       TypKindMismatch({ expected: e1, actual: a1 }),
       TypKindMismatch({ expected: e2, actual: a2 }),
     ) =>
@@ -203,6 +208,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TPatNotAVar(_) |
       TPatParamNotAtAliasHead(_) |
       TypFreeTypeVariable(_) |
+      TypVariableCalled(_) |
       TypKindMismatch(_) |
       TypParamApplyNonArrowKind(_) |
       TypParamApplyArityMismatch(_) |
@@ -396,6 +402,7 @@ let checked: ObjectTable.t(Statics.Map.t, list(string)) =
   ObjectTable.create();
 
 let statics = term => {
+  ProgramEntries.check_in_full_run(term);
   let m = statics_unchecked(term);
   switch (ObjectTable.find_or_add(checked, m, () => unresolved_types(m))) {
   | [] => m
@@ -492,6 +499,8 @@ let annotate_static_errors = (exp: TermBase.exp_t, info_map: Statics.Map.t) => {
             ++ Id.show(List.hd_exn(ids)),
           )
         }
+      /* The type of a list as written, which is no part of the program. */
+      | None when List.mem(ids, Id.invalid, ~equal=Id.equal) => None
       | None =>
         Alcotest.fail(
           "No info found for the id: " ++ Id.show(List.hd_exn(ids)),
@@ -545,7 +554,29 @@ let annotated_tree_test =
         Grammar.map_exp_annotation(_ => (), term),
       );
       term;
-    | None => fresh(syntax)
+    | None =>
+      /* The type of a list is no part of the program: it has no id. */
+      let f_exp = (continue, e: TermBase.exp_t) =>
+        switch (e.term) {
+        | ListLit((es, _)) =>
+          continue({
+            ...e,
+            term: (ListLit((es, Typ.unsettled)): TermBase.exp_term),
+          })
+        | Cons(hd, tl, _) =>
+          continue({
+            ...e,
+            term: (Cons(hd, tl, Typ.unsettled): TermBase.exp_term),
+          })
+        | ListConcat(e1, e2, _) =>
+          continue({
+            ...e,
+            term: (ListConcat(e1, e2, Typ.unsettled): TermBase.exp_term),
+          })
+        /* Any other form makes no list. */
+        | _ => continue(e)
+        };
+      TermBase.Exp.map_term(~f_exp, fresh(syntax));
     };
   let s = statics(term);
   Alcotest.check(
@@ -562,12 +593,12 @@ let annotated_tree_test =
   );
 };
 
-let inconsistent_typecheck = (name, exp) => {
+let inconsistent_typecheck = (name, source) => {
   test_case(
     name,
     `Quick,
     () => {
-      let s = statics(exp);
+      let s = statics(parse_exp(source));
 
       let errors = List.map(errors(s), ~f=((_, ms)) => Marks(ms));
 
@@ -749,7 +780,7 @@ let open_signatures_of = (term: Exp.t): list(string) => {
       | ConstructorEntry({ typ, _ }) => check(where ++ " context", typ)
       | TVarEntry({ kind: Singleton(typ), _ }) =>
         check(where ++ " context", typ)
-      | TVarEntry({ kind: Abstract, _ })
+      | TVarEntry({ kind: Abstract | Called(_), _ })
       | LivelitEntry(_) => ()
       }
     );
@@ -797,3 +828,38 @@ let open_signatures_of = (term: Exp.t): list(string) => {
 
 let open_signatures = (source: string): list(string) =>
   open_signatures_of(parse_exp(source));
+
+/* Which arms of the only case in [exp] are marked redundant. */
+let marked_arms = (map: Statics.Map.t, exp: Exp.t): list(bool) => {
+  let matches = ref([]);
+  iter_exp(
+    e =>
+      switch (Exp.term_of(e)) {
+      | Match(_, rules) => matches := [rules, ...matches^]
+      /* Only a case has arms. */
+      | _ => ()
+      },
+    exp,
+  );
+  switch (matches^) {
+  | [rules] =>
+    List.map(rules, ~f=((p, _)) =>
+      switch (Statics.Map.lookup(Pat.rep_id(p), map)) {
+      | Some(info) => List.exists(Info.marks_of(info), ~f=Mark.is_redundant)
+      | None => Alcotest.fail("no info for " ++ Pat.show(p))
+      }
+    )
+  | [] => Alcotest.fail("no case")
+  | [_, _, ..._] => Alcotest.fail("several cases")
+  };
+};
+
+/* What a view shows, with each tag of a type variable (`a~3f2`) without the
+   start of its site's id, which differs by the run: `a~`. */
+let text_without_tag_ids = (text: string): string =>
+  switch (String.split(text, ~on='~')) {
+  | [] => text
+  | [first, ...rest] =>
+    [first, ...List.map(rest, ~f=String.lstrip(~drop=Char.is_hex_digit))]
+    |> String.concat(~sep="~")
+  };

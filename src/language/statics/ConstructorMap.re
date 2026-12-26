@@ -52,6 +52,13 @@ type ordered('a) = t('a);
 
 let equal_ordered = eq => List.equal(equal_constructor(eq));
 
+/* Whether a sum type was written with a leading plus. Only the number of its
+   ids says so: that parse has one for each variant, a bare `A + B` one for each
+   separator, and an evaluated sum a single one. One variant alone always has
+   the plus. */
+let has_leading_plus = (~ids: list(Id.t), m: t('a)): bool =>
+  List.length(m) <= 1 || List.length(ids) >= List.length(m);
+
 let is_empty = (x: t('a)): bool =>
   List.for_all(
     ~f=
@@ -141,8 +148,43 @@ let meet_entry =
   | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) => None
   };
 
+let has_payload = ((x, _): (variant('a), variant('a))): bool =>
+  switch (x) {
+  | Variant(_, _, Some(_)) => true
+  | Variant(_, _, None)
+  | BadEntry(_) => false
+  };
+
+/* The pairs that two sums share, each with its place, in an order that does not
+   depend on theirs: those with the smallest payloads first. */
+let smallest_first = (~size: 'a => int, pairs) => {
+  let placed = List.mapi(pairs, ~f=(place, pair) => (place, pair));
+  if (List.count(pairs, ~f=has_payload) < 2) {
+    placed;
+  } else {
+    let key = entry =>
+      switch (entry) {
+      | Variant(ctr, _, Some(payload)) => (size(payload), ctr)
+      | Variant(ctr, _, None) => (0, ctr)
+      | BadEntry(_) => (0, "")
+      };
+    List.map(
+      placed,
+      ~f=((_, (x, y)) as pair) => {
+        let (size, ctr) = key(x);
+        ((size + fst(key(y)), ctr), pair);
+      },
+    )
+    |> List.stable_sort(~compare=((a, _), (b, _)) =>
+         Tuple2.compare(~cmp1=Int.compare, ~cmp2=String.compare, a, b)
+       )
+    |> List.map(~f=snd);
+  };
+};
+
 let meet =
     (
+      ~size: 'a => int,
       eq: ('a, 'a) => bool,
       meet: ('a, 'a) => option('a),
       m1: t('a),
@@ -168,17 +210,21 @@ let meet =
     | _ when List.is_empty(left) && List.is_empty(right) => Some([])
     | _ => None
     };
-  /* Then the payloads, up to the first without a meet. */
-  let+ rev_entries =
+  /* Then the payloads, up to the first without a meet. A small one tells soon
+     what a recursive one may tell only after many calls, or not before the meet
+     gives up. */
+  let+ entries =
     OptUtil.fold_left_opt(
-      (entries, pair) => {
+      (entries, (place, pair)) => {
         let+ entry = meet_entry(meet, pair);
-        [entry, ...entries];
+        [(place, entry), ...entries];
       },
-      inter,
+      smallest_first(~size, inter),
       [],
     );
-  List.rev_append(rev_entries, unmatched);
+  let in_place =
+    List.sort(entries, ~compare=((a, _), (b, _)) => Int.compare(a, b));
+  List.map(in_place, ~f=snd) @ unmatched;
 };
 
 let match_synswitch =
@@ -207,24 +253,37 @@ let match_synswitch =
 };
 
 let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
-  switch (venn_regions(same_constructor(eq), m1, m2)) {
-  | (inter, [], []) =>
-    List.for_all(
-      ~f=
-        ((x, y)) =>
-          switch (x, y) {
-          | (Variant(_, _, Some(value1)), Variant(_, _, Some(value2))) =>
-            eq(value1, value2)
-          | (Variant(_, _, None), Variant(_, _, None)) => true
-          | (BadEntry(x), BadEntry(y)) => eq(x, y)
-          | (Variant(_, _, Some(_)), Variant(_, _, None) | BadEntry(_))
-          | (Variant(_, _, None), Variant(_, _, Some(_)) | BadEntry(_))
-          | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) =>
-            false
-          },
-      inter,
-    )
-  | _ => false
+  let equal_entry = (x, y) =>
+    switch (x, y) {
+    | (Variant(_, _, Some(value1)), Variant(_, _, Some(value2))) =>
+      eq(value1, value2)
+    | (Variant(_, _, None), Variant(_, _, None)) => true
+    | (BadEntry(x), BadEntry(y)) => eq(x, y)
+    | (Variant(_, _, Some(_)), Variant(_, _, None) | BadEntry(_))
+    | (Variant(_, _, None), Variant(_, _, Some(_)) | BadEntry(_))
+    | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) => false
+    };
+  let same_name = (x, y) =>
+    switch (x, y) {
+    | (Variant(ctr1, _, _), Variant(ctr2, _, _)) =>
+      Constructor.equal(ctr1, ctr2)
+    | (BadEntry(_), BadEntry(_) | Variant(_))
+    | (Variant(_), BadEntry(_)) => false
+    };
+  /* Most sums compared have the same constructors in the same order, and
+     finding each one's partner is quadratic. The result is the same: only a
+     constructor's first entry counts. */
+  if (List.equal(same_name, m1, m2)) {
+    List.for_alli(List.zip_exn(m1, m2), ~f=(i, (x, y)) =>
+      equal_entry(x, y) || List.exists(List.take(m1, i), ~f=same_name(x))
+    );
+  } else {
+    switch (venn_regions(same_constructor(eq), m1, m2)) {
+    | (inter, [], []) =>
+      List.for_all(inter, ~f=((x, y)) => equal_entry(x, y))
+    | (_, [_, ..._], _)
+    | (_, _, [_, ..._]) => false
+    };
   };
 };
 

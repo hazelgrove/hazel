@@ -166,10 +166,7 @@ let is_case_rule: t => bool =
 let mk_secondary = (id, content) => Secondary(Secondary.mk(id, content));
 
 let mk_grout = (~id=Id.mk(), shape: Grout.shape): t =>
-  grout({
-    id,
-    shape,
-  });
+  grout(Grout.mk(~id, shape));
 
 let mk_tile: ((Form.t, Sort.t), list(list(t))) => t =
     ((form, sort), children) =>

@@ -27,11 +27,12 @@ let find_hole_id = (e: Exp.t): option(Id.t) => {
   };
 };
 
-let introduction_test = (before: string, expected: string) => {
+/* The program with the form introduced at its first hole, and whether the
+   context menu offers that there. */
+let introduced = (before: string): (option(string), option(bool)) => {
   open Util.OptUtil.Syntax;
-
-  let serialized = {
-    open Haz3lcore;
+  open Haz3lcore;
+  let at_hole = {
     let* zip = Parser.to_zipper(before, ~root=Exp);
     let MakeTerm.{ term: exp, term_data, _ } =
       MakeTerm.from_zip_for_sem(zip, ~root=Exp);
@@ -45,17 +46,50 @@ let introduction_test = (before: string, expected: string) => {
         ~case_rules=false,
         zip,
       );
-    let (statics, _) =
+    let (statics, elaborated) =
       Statics.mk(
         CoreSettings.on,
         Builtins.ctx_init(Some(Operators.default_mode)),
         exp,
       );
-    let+ zip = Introduce.introduce(Indicated.ci_of(zip, statics), zip);
-    Printer.of_zipper(~holes="?", zip);
+    Some((zip, statics, elaborated));
   };
+  (
+    {
+      let* (zip, statics, _) = at_hole;
+      let+ introduced =
+        Introduce.introduce(Indicated.ci_of(zip, statics), zip);
+      let zip = Settle.go(~was=zip, introduced, ~root=Exp);
+      Printer.of_zipper(~holes="?", zip);
+    },
+    {
+      let+ (zip, info_map, elaborated) = at_hole;
+      Web.ContextMenu.view(
+        ~inject=_ => Ui_effect.Ignore,
+        ~inject_menu=_ => Ui_effect.Ignore,
+        ~syntax=CachedSyntax.init(zip),
+        ~info_map,
+        ~elaborated,
+        ~font_metrics=Web.FontMetrics.init,
+        ~model=Web.ContextMenu.Model.opened,
+        zip,
+      )
+      |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+      |> Virtual_dom_test_helpers.Node_helpers.inner_text
+      |> Core.String.is_substring(~substring="Introduce");
+    },
+  );
+};
 
-  check(option(string), "Introduce", Some(expected), serialized);
+let introduction_test = (before: string, expected: string) => {
+  let (after, offered) = introduced(before);
+  check(option(string), "Introduce", Some(expected), after);
+  check(option(bool), "offered in the menu", Some(true), offered);
+};
+let no_introduction_test = (before: string) => {
+  let (after, offered) = introduced(before);
+  check(option(string), "Introduce at " ++ before, None, after);
+  check(option(bool), "offered at " ++ before, Some(false), offered);
 };
 
 /* The type pattern with the caret right after what Introduce asks to put it
@@ -251,7 +285,7 @@ let tests =
           check(
             option(exp),
             "List",
-            Some(Exp.(list_lit([]))),
+            Some(Exp.(list_lit(~ty=Language.Typ.unsettled, []))),
             introduce_expression(Typ.(list(int()))),
           )
         }),
@@ -406,6 +440,45 @@ let tests =
               "let ? : +A(Int) = A(1) in 1",
               "let A(?) : +A(Int) = A(1) in 1",
             );
+          },
+        ),
+        test_case(
+          "A pattern does not take apart what an implicit quantifier is around",
+          `Quick,
+          () =>
+          no_introduction_test(
+            "let p : (a -> a, Int) = (fun x -> x, 1) in case p | ? => 1 end",
+          )
+        ),
+        test_case(
+          "The type under implicit quantifiers (2955/F28)",
+          `Quick,
+          () => {
+            introduction_test(
+              "let id : a -> a = ? in id",
+              "let id : a -> a = fun ? -> ? in id",
+            );
+            introduction_test(
+              "let p : (a, b) = ? in p",
+              "let p : (a, b) = (?, ?) in p",
+            );
+            introduction_test(
+              "module M : { let id : a -> a } = { let id = ? } in M",
+              "module M : { let id : a -> a } = { let id = fun ? -> ? } in M",
+            );
+            /* One that is written, if only in an alias, is still offered. */
+            introduction_test(
+              "type P = poly a -> a -> a in let f : P = ? in f",
+              "type P = poly a -> a -> a in let f : P = typfun a -> ? in f",
+            );
+          },
+        ),
+        test_case(
+          "Nothing is offered where the type under them has no form (2955/F34)",
+          `Quick,
+          () => {
+            no_introduction_test("let x : a = ? in x");
+            no_introduction_test("let x : Option(a) = ? in x");
           },
         ),
         test_case(

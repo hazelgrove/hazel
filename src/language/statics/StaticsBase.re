@@ -70,6 +70,32 @@ module Map = {
     Info.any_of(ci);
   };
 
+  /* Where the member `x` of `m.x` is declared: the name of that item in the
+     signature of the module, which is the module's own where it has none. */
+  let member_binding_site = (m: t, info: Info.t): option(Id.t) =>
+    switch (info, parent_ci_of(m, Info.id_of(info))) {
+    | (
+        InfoLabel({
+          cls: Exp(ModuleMember),
+          user_term: { term: Label(name), _ },
+          ctx,
+          _,
+        }),
+        Some(InfoExp({ user_term: { term: Dot(e, _), _ }, _ })),
+      ) =>
+      let* e_info = lookup(Exp.rep_id(e), m);
+      let* s =
+        switch (e_info) {
+        | InfoExp({ elab_syn_ty, _ }) => Typ.head_sig(ctx, elab_syn_ty)
+        /* A module is an expression. */
+        | _ => None
+        };
+      let* id = Sig.value_name_id(Sig.items(s), name);
+      Id.equal(id, Id.invalid) ? None : Some(id);
+    /* Only a member's name in an expression is one. */
+    | _ => None
+    };
+
   /* Where the label of a projection in a type is declared: for `T` in `M.T`
      the item of the module's signature, and for `x` in `R.x` the entry's own
      label. The parent holds what is projected from. A label the path goes on
@@ -112,19 +138,9 @@ module Map = {
                        String.equal(TyVar.written(x), name)
                      ) =>
               Some(TPat.rep_id(tp))
-            | SigModule(p)
-                when
-                  as_module
-                  && Option.exists(MPat.name(p), ~f=String.equal(name))
-                  && is_module_item(item) =>
-              MPat.name_id(p)
-            | SigLet(p) when as_module && is_module_item(item) =>
-              switch (Pat.bindings(SugaredLet.binder(p))) {
-              | [{ name: x, id, _ }] when String.equal(x, name) => Some(id)
-              | []
-              | [_]
-              | [_, _, ..._] => None
-              }
+            | SigModule(_)
+            | SigLet(_) when as_module && is_module_item(item) =>
+              Sig.value_name_id([item], name)
             | SigType(_)
             | SigModule(_)
             | SigLet(_)
@@ -157,20 +173,46 @@ module Map = {
      enclosing `ProdProjection`'s carrier — so we need the map to
      walk to it. Other forms route through the pure
      `Info.get_binding_site`. */
-  let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
+  let own_binding_site_of = (m: t, info: Info.t): option(Id.t) =>
     switch (Info.get_binding_site(info)) {
     | Some(_) as b => b
-    | None => label_binding_site(m, info)
+    | None =>
+      Option.first_some(
+        member_binding_site(m, info),
+        label_binding_site(m, info),
+      )
+    };
+
+  /* As own_binding_site_of, where a projected type (`M.T`) has the binding site
+     of its label: at the label, the caret indicates the projection. */
+  let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
+    switch (info) {
+    | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
+      Option.bind(
+        lookup(Label.rep_id(label), m),
+        ~f=own_binding_site_of(m),
+      )
+    | InfoTyp(_)
+    | InfoExp(_)
+    | InfoPat(_)
+    | InfoTPat(_)
+    | InfoDrv(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | Secondary(_) => own_binding_site_of(m, info)
     };
 
   /* Collect all infos whose binding site is `binding_id`, plus `binding_id`
-     itself. Deduplication is handled by accumulating into an `Id.Set`. */
+     itself. Of a projected type only the label is one, not the projection.
+     Deduplication is handled by accumulating into an `Id.Set`. */
   let ids_referencing_binding = (m: t, binding_id: Id.t): Id.Set.t =>
     Id.Map.fold(
       m,
       ~init=Id.Set.singleton(binding_id),
       ~f=(~key as id, ~data as info, acc) =>
-      switch (binding_site_of(m, info)) {
+      switch (own_binding_site_of(m, info)) {
       | Some(id') when Id.equal(id', binding_id) => Id.Set.add(acc, id)
       | _ => acc
       }
@@ -186,6 +228,7 @@ module Map = {
         switch (ci) {
         | Info.InfoPat({ user_term: { term: Var(_), _ }, _ })
         | Info.InfoTPat({ user_term: { term: Var(_), _ }, _ })
+        | Info.InfoMPat({ user_term: { term: Var(_), _ }, _ })
         | Info.InfoTyp({
             user_term: { term: Var(_), _ },
             expects:
@@ -194,7 +237,16 @@ module Map = {
             _,
           }) =>
           Some(Info.id_of(ci))
-        | _ => None
+        | InfoDrv(_)
+        | InfoExp(_)
+        | InfoPat(_)
+        | InfoTyp(_)
+        | InfoTPat(_)
+        | InfoMod(_)
+        | InfoSig(_)
+        | InfoMPat(_)
+        | InfoLabel(_)
+        | Secondary(_) => None
         }
       };
     Option.value_map(binding_id, ~default=[], ~f=binding_id =>
@@ -228,7 +280,15 @@ module Map = {
           )
             ? Some(IdTagged.rep_id(def)) : climb(rest)
         | InfoExp(_) => None
-        | _ => climb(rest)
+        | InfoDrv(_)
+        | InfoPat(_)
+        | InfoTyp(_)
+        | InfoTPat(_)
+        | InfoMod(_)
+        | InfoSig(_)
+        | InfoMPat(_)
+        | InfoLabel(_)
+        | Secondary(_) => climb(rest)
         };
       };
     climb(Info.ancestors_of(ci_binder));
@@ -252,6 +312,16 @@ module Map = {
     | _ => None
     };
 
+  /* Of a type as written, or as closed */
+  let kind_of = (m: t, ty: Typ.t): option(TypKind.t) =>
+    switch (lookup_typ(Typ.rep_id(ty), m)) {
+    | Some({ user_term, ty: closed, typ_kind, _ })
+        when phys_equal(user_term, ty) || phys_equal(closed, ty) =>
+      Some(typ_kind)
+    | Some(_)
+    | None => None
+    };
+
   let ty_of = (id: Id.t, m: t): option(Typ.t) =>
     switch (lookup(id, m)) {
     | Some(InfoExp({ elab_syn_ty, _ })) => Some(elab_syn_ty)
@@ -260,11 +330,106 @@ module Map = {
     | _ => None
     };
 
+  let replace_exp = (ids: list(Id.t), info: Info.exp, m: t): t => {
+    let info =
+      switch (Option.bind(List.hd(ids), ~f=lookup_exp(_, m))) {
+      | Some({ program, _ }) => {
+          ...info,
+          program,
+        }
+      | None => info
+      };
+    add_info(ids, InfoExp(info), m);
+  };
+
   let ctx_of = (id: Id.t, m: t): option(Ctx.t) =>
     Option.map(lookup(id, m), ~f=Info.ctx_of);
 
   let ancestors_of = (id: Id.t, m: t): list(Id.t) =>
     Option.value_map(lookup(id, m), ~default=[], ~f=Info.ancestors_of);
+};
+
+/* Records `info` in place of the Info of the expression with this id. An
+   expression with several ids, as a list has, has its Info at each. They stay
+   alike: what goes through the errors tells one from two by that. */
+let put_exp = (id: Id.t, info: Info.exp, m: Map.t): Map.t => {
+  let ids = Exp.info_ids(info.user_term);
+  let ids = List.mem(ids, id, ~equal=Id.equal) ? ids : [id, ...ids];
+  Map.add_info(ids, InfoExp(info), m);
+};
+
+/* Records the expressions in `path`, outermost first, as what the elaborated
+   program has at their ids. For in_program, and for a rule that cannot use it. */
+let record_program =
+    (~co_ctx=?, ~probe_targets=?, path: list(Exp.t), m: Map.t): Map.t => {
+  let with_more = (program: Info.program): Info.program => {
+    ...program,
+    co_ctx:
+      Option.value_map(co_ctx, ~default=program.co_ctx, ~f=co_ctx =>
+        CoCtx.union([program.co_ctx, co_ctx])
+      ),
+    probe_targets:
+      Option.value_map(probe_targets, ~default=program.probe_targets, ~f=more =>
+        SubexpProbeTargets.union_all([more, program.probe_targets])
+      ),
+  };
+  let adds_nothing = Option.is_none(co_ctx) && Option.is_none(probe_targets);
+  List.fold(
+    path,
+    ~init=([], m),
+    ~f=((around, m), e) => {
+      let id = Exp.rep_id(e);
+      switch (e.term, Map.lookup_exp(id, m)) {
+      | (_, Some({ program, _ } as info)) =>
+        let inserted = List.rev(around);
+        let is_recorded =
+          adds_nothing
+          && phys_equal(program.program_term, e)
+          && List.equal(phys_equal, program.inserted, inserted);
+        let recorded = () =>
+          put_exp(
+            id,
+            {
+              ...info,
+              program:
+                with_more({
+                  ...program,
+                  program_term: e,
+                  inserted,
+                }),
+            },
+            m,
+          );
+        ([], is_recorded ? m : recorded());
+      | (Asc(_) | FixF(_), None) => ([e, ...around], m)
+      /* Statics made this one, and evaluation finds no entry for it. */
+      | (_, None) => ([], m)
+      };
+    },
+  )
+  |> snd;
+};
+
+/* Changes `d`, the elaboration of an expression that has its Info, and records
+   the result in one step.
+
+   Info.program is what the elaborated program has at an id. The incremental
+   cache looks an entry up by the id of what it evaluates, and compares
+   Info.program there: the term, and what the term's names stand for. If the
+   program has something else there, an edit of the difference gives a stale
+   result. So a rule that changes an elaboration it got from a rule below, or
+   puts something around it under the same id, does it through here. Casts that
+   a rule puts around its parts need not: they have ids of their own, and
+   without an entry they are evaluated each time.
+
+   `co_ctx` and `probe_targets` are what these depend on besides what their
+   Infos say. Too much only costs reuse. test/ProgramEntries.re checks all
+   this. */
+let in_program =
+    (~co_ctx=?, ~probe_targets=?, change: Exp.t => Exp.t, d: Exp.t, m: Map.t)
+    : (Exp.t, Map.t) => {
+  let d = change(d);
+  (d, record_program(~co_ctx?, ~probe_targets?, Exp.value_path(d), m));
 };
 
 let set_marks_exp = (m: Map.t, e: Exp.t, marks: list(Mark.t)): Map.t =>
@@ -692,8 +857,52 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
   go(~seen=[], ctx, ana, syn);
 };
 
+/* The type that the binder of a recursive `let` gives the names in it, where the
+   definition is of type `ty`: a type that is written on it, or on one of the
+   functions of a tuple, as it is written, and `ty` where none is. `p` is the
+   binder's elaboration, and `m` has its infos.
+
+   Unlike fix_body_ana below, which goes through a binder too: here what is
+   written stays, though the definition says more. The names in
+   `let f : Int -> ? = …` are of type `Int -> ?`, whatever it returns. There, for
+   a `fix` as the user wrote it, what is written is made more precise by what the
+   place expects, as that is what the body is checked against. */
+let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
+  switch (p.term, MatchedTyp.head(ctx, ty).term) {
+  | (Parens(p) | Projector(_, p), _) => binder_typ(ctx, m, ty, p)
+  | (Asc(_), _) =>
+    switch (Map.lookup_pat(Pat.rep_id(p), m)) {
+    | Some({ syn_ty, _ }) => syn_ty
+    /* Not written, but inserted by elaboration. */
+    | None => ty
+    }
+  | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
+    Prod(
+      List.map2_exn(tys, ps, ~f=(ty, p) =>
+        TupleEntry.map(
+          ty => binder_typ(ctx, m, ty, TupleEntry.value(p)),
+          ty,
+        )
+      ),
+    )
+    |> Typ.temp
+  /* No type is written on these. One written on a part of any but a tuple is
+     a cast of that part, and a tuple gets here only where the definition's type
+     has no entry for each of its own. */
+  | (
+      Tuple(_) | Var(_) | Wild | Invalid(_) | EmptyHole | MultiHole(_) | Atom(_) |
+      ListLit(_) |
+      Constructor(_) |
+      Cons(_) |
+      LabelLit(_) |
+      Ap(_),
+      _,
+    ) => ty
+  };
+
 /* What a fix's body is checked against and ascribed with: `ana`, refined by
-   the types written on the binder, which win where they conflict with it.
+   the types written on the binder, which win where they conflict with it, but
+   not where they only say less: that is binder_typ, above.
    Nothing else marked on the binder -- a label that is unexpected, repeated or
    malformed, or a tuple's size -- changes it.
 
@@ -1044,10 +1253,33 @@ let prepend_pat_mark =
 
    Every rule that puts a type into an elaborated term does it through this
    function. The types statics records beside the term (`elab_syn_ty`) are
-   read in `ctx` and keep their names. */
-let embedded_typ = (ctx: Ctx.t, ty: Typ.t): Typ.t => Typ.normalize(ctx, ty);
+   read in `ctx` and keep their names.
+
+   Every cast and every list holds its whole type, so a type embedded many
+   times, a large sum say, is one object at all of them. What goes through an
+   elaboration then takes it once (TypWalk). */
+let embedded_typ: (Ctx.t, Typ.t) => Typ.t = {
+  /* VALID by the type names in scope, which the normal forms depend on. */
+  let of_scope = ObjectTable.create();
+  let of_empty_scope = Typ.new_normal_forms();
+  (ctx, ty) => {
+    let forms =
+      switch (Ctx.type_scope(ctx)) {
+      | [] => of_empty_scope
+      | [_, ..._] as scope =>
+        ObjectTable.find_or_add(of_scope, scope, Typ.new_normal_forms)
+      };
+    Typ.normal_form(~forms, ctx, ty);
+  };
+};
 
 let elab_ascription_salt = "elab-ascription";
+
+/* Whether a value of the one type needs no cast to the other. Settles the common
+   case before resolving anything: comparing normalized forms expands every alias
+   on both sides first. */
+let is_same_typ = (ctx: Ctx.t, t1: Typ.t, t2: Typ.t): bool =>
+  Typ.fast_equal(t1, t2) || Typ.equal_up_to_aliases(ctx, t1, t2);
 
 /* Casts to `ty`: `d`, of type `t`, cast to it unless the two are equal up to
    aliases. The cast's id derives from `d`'s, so that results are reused after an
@@ -1059,10 +1291,7 @@ let elab_ascription_salt = "elab-ascription";
 let cast_unless_equal = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
   let expanded = lazy(embedded_typ(ctx, ty) |> Typ.all_ids_temp);
   (d, t) =>
-    /* Settle the common case before resolving anything: equal types need no
-       ascription, and comparing normalized forms expands every alias on both
-       sides first. */
-    if (Typ.fast_equal(ty, t) || Typ.equal_up_to_aliases(ctx, ty, t)) {
+    if (is_same_typ(ctx, ty, t)) {
       d;
     } else {
       IdTagged.derived(
@@ -1095,7 +1324,7 @@ let holds_of_definitions =
            switch (Ctx.lookup_tvar(ctx, x), Ctx.lookup_var_named(ctx, x)) {
            | (Some(Singleton(def)), _) => go(def)
            | (_, Some({ typ, _ })) => go(typ)
-           | (Some(Abstract) | None, None) => false
+           | (Some(Abstract | Called(_)) | None, None) => false
            };
          }
        );
@@ -1233,34 +1462,13 @@ let at_unknown =
         : None;
     | (Sig(s), Sig(ana)) =>
       let anas = Typ.sig_members(ana);
-      let items =
-        List.map(Typ.resolved_items(s), ~f=item =>
-          (
-            item,
-            switch (Sig.member_of_item(item)) {
-            | Some(Val(x, ty)) =>
-              Option.bind(Sig.find_value(anas, x), ~f=ana => go(~ana, ty))
-            | Some(TypeManifest(_))
-            | None => None
-            },
-          )
+      let items = Typ.resolved_items(s);
+      let changed =
+        Sig.map_values(items, ~f=(x, ty) =>
+          Option.bind(Sig.find_value(anas, x), ~f=ana => go(~ana, ty))
         );
-      List.exists(items, ~f=((_, ty)) => Option.is_some(ty))
-        ? Some(
-            Sig(
-              Closed(
-                ClosedSig.of_items(
-                  List.map(items, ~f=((item, ty)) =>
-                    Option.value_map(ty, ~default=item, ~f=ty =>
-                      Sig.map_typ(_ => ty, item)
-                    )
-                  ),
-                ),
-              ),
-            )
-            |> Typ.temp,
-          )
-        : None;
+      List.equal(phys_equal, items, changed)
+        ? None : Some(Sig(Closed(ClosedSig.of_items(changed))) |> Typ.temp);
     | (Poly(tp, ty), Poly(tp', ana)) =>
       switch (Typ.shared_binders(ctx, tp, ty, tp', ana)) {
       | Some((tp, ty, ana)) =>
@@ -1337,55 +1545,101 @@ let at_unknown =
   };
 };
 
-/* Whether each entry of a tuple is for the field of `tys` at its place, whatever
-   its label holes are filled with. */
-let are_in_order = (es: list(TupleEntry.t(Exp.t)), tys): bool =>
-  switch (
-    TupleEntry.line_up_all(
-      List.map(es, ~f=TupleEntry.value_claim),
-      List.map(tys, ~f=Typ.label_claim),
-    )
-  ) {
-  | Fit(_) => List.length(es) == List.length(tys)
-  | MayFit(_)
-  | Misfit => false
-  };
+/* Casts to `ty` as ascribe does, for what is passed on: `d`, of type `t`, unless
+   `fits(t, ty)`. Of a tuple that is written out only the entries that do not fit
+   are cast, if the whole then fits: evaluation would cast each of them, and a
+   function that is cast for nothing casts its argument and its result at every
+   call. Applied to the type once and the result to each part.
 
-/* An argument `d`, of type `t`, cast to its parameter's type, unless it says as
-   much. What a callee takes for of its parameter's type is of it. Of a tuple
-   that is written out, only the entries that need it are cast, as evaluation
-   would cast each of them: a function that is cast for nothing casts its
-   argument and its result at every call. */
-let ascribe_argument = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty_in: Typ.t): Exp.t => {
-  let rec go = (d, t, ty_in) =>
-    if (Typ.is_more_precise(ctx, t, ty_in)) {
+   What is passed on differs in `fits` alone: see the two below. */
+let rec ascribe_parts =
+        (~fits: (Typ.t, Typ.t) => bool, ctx: Ctx.t, ty: Typ.t)
+        : ((Exp.t, Typ.t) => Exp.t) => {
+  let whole = ascribe(ctx, Some(ty));
+  let entries = ty =>
+    switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
+    | Entries(tys) => Some(tys)
+    | MayBeTuple
+    | NoTuple => None
+    };
+  let of_entries =
+    lazy(
+      Option.map(entries(ty), ~f=tys =>
+        (
+          tys,
+          List.map(tys, ~f=ty =>
+            ascribe_parts(~fits, ctx, TupleEntry.value(ty))
+          ),
+        )
+      )
+    );
+  let rec cast = (d, t) =>
+    if (fits(t, ty)) {
       d;
     } else {
       let (term, rewrap) = Exp.unwrap(d);
-      let entries = ty => Typ.tuple_type(MatchedTyp.head(ctx, ty));
-      switch (term, entries(t), entries(ty_in)) {
-      | (Tuple(es), Entries(ts), Entries(tys))
-          when List.length(es) == List.length(ts) && are_in_order(es, tys) =>
-        let tys =
-          List.map2_exn(ts, tys, ~f=(t, ty) =>
-            (TupleEntry.value(t), TupleEntry.value(ty))
-          );
-        Tuple(
-          List.map2_exn(es, tys, ~f=(entry, (t, ty)) =>
-            TupleEntry.map(go(_, t, ty), entry)
-          ),
-        )
-        |> rewrap;
-      /* Any other term, or labels that do not fit yet */
-      | _ => ascribe(ctx, Some(ty_in), d, t)
+      switch (term) {
+      | Parens(d) => Parens(cast(d, t)) |> rewrap
+      | Projector(data, d) => Projector(data, cast(d, t)) |> rewrap
+      | Tuple(es) =>
+        switch (entries(t), Lazy.force(of_entries)) {
+        | (Some(ts), Some((tys, casts)))
+            when
+              List.length(es) == List.length(ts)
+              && List.length(ts) == List.length(tys)
+              && fits(
+                   Prod(
+                     List.map2_exn(ts, tys, ~f=(t, ty) =>
+                       TupleEntry.map(_ => TupleEntry.value(ty), t)
+                     ),
+                   )
+                   |> Typ.temp,
+                   ty,
+                 ) =>
+          let ts = List.map(ts, ~f=TupleEntry.value);
+          Tuple(
+            List.map2_exn(
+              es, List.zip_exn(ts, casts), ~f=(entry, (t, cast)) =>
+              TupleEntry.map(cast(_, t), entry)
+            ),
+          )
+          |> rewrap;
+        /* Other labels, or an order, that only a cast gives it */
+        | (Some(_) | None, Some(_) | None) => whole(d, t)
+        }
+      /* Nothing else that is written out has entries. */
+      | _ => whole(d, t)
       };
     };
-  /* A parameter without a type is `?` to the callee. */
-  let (t, d) =
-    at_unknown(ctx, ~ana=Typ.synswitch_to_internal(ty_in), d, t)
-    |> Option.value(~default=(t, d));
-  go(d, t, ty_in);
+  cast;
 };
+
+/* For the argument of a function that takes a `ty`: what says as much as that,
+   or more, fits, as the callee takes it for of its parameter's type. */
+let ascribe_argument = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
+  let cast = ascribe_parts(~fits=Typ.is_more_precise(ctx), ctx, ty);
+  /* A parameter without a type is `?` to the callee. */
+  let ana = Typ.synswitch_to_internal(ty);
+  (d, t) => {
+    let (t, d) =
+      at_unknown(ctx, ~ana, d, t) |> Option.value(~default=(t, d));
+    cast(d, t);
+  };
+};
+
+/* For what goes into a list of `ty`, or into a constructor that takes a `ty`:
+   only what is of that very type fits, as a list says of its elements what they
+   are, and a constructor of its argument. */
+let ascribe_element = (ctx: Ctx.t): ((Typ.t, Exp.t, Typ.t) => Exp.t) =>
+  ascribe_parts(~fits=is_same_typ(ctx), ctx);
+
+/* For the argument of the elaborated `fn`, which takes a `ty`. A constructor
+   keeps it, and is taken at its word for what it is of (Grammar's Constructor);
+   any other function casts its parameter. */
+let ascribe_argument_of =
+    (ctx: Ctx.t, ~fn: Exp.t): ((Typ.t, Exp.t, Typ.t) => Exp.t) =>
+  Option.is_some(DHExp.constructor_type(fn))
+    ? ascribe_element(ctx) : ascribe_argument(ctx);
 
 /* An elaborated constructor that takes an argument, or a type, cast to its own
    type; any other term as it is. A constructor holds its argument as it is. So
@@ -1413,6 +1667,47 @@ let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
     Asc(p, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Pat.term,
   );
 
+/* Whether each variable of the elaborated `p` is bound to a value cast to `ty`,
+   or to its part of it, whatever `p` is matched on. */
+let rec casts_to = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): bool =>
+  switch (p.term, Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
+  | (_, Unknown(_)) => true
+  | (Asc(_, t), _) => is_same_typ(ctx, t, ty)
+  | (Parens(p) | Projector(_, p), _) => casts_to(ctx, p, ty)
+  | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
+    List.for_all2_exn(ps, tys, ~f=(p, ty) =>
+      casts_to(ctx, TupleEntry.value(p), TupleEntry.value(ty))
+    )
+  | (Ap(fn, p), _) when !List.is_empty(Pat.bindings(p)) =>
+    let payload = {
+      let* ctr = Pat.ctr_name(fn);
+      let* ctrs = Typ.get_sum_constructors(ctx, ty);
+      Option.join(ConstructorMap.get_entry(ctr, ctrs));
+    };
+    Option.exists(payload, ~f=casts_to(ctx, p));
+  /* Any other pattern casts none of what it binds, if it binds something. */
+  | _ => List.is_empty(Pat.bindings(p))
+  };
+
+/* `p`, the parameter of a function that says it takes a `ty`. Its argument may
+   be of any type that agrees with that, `?` among them. */
+let cast_param = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
+  casts_to(ctx, p, ty) ? p : ascribe_pat(ctx, p, ty);
+
+/* The element type of a list as its term has it, or None where the user wrote
+   the list and statics settles it. A list that a step gave may stand under a
+   binder of the same name as one in the type (Typ.resolve_vars). */
+let settled_elem_typ = (ctx: Ctx.t, elem_ty: Typ.t): option(Typ.t) =>
+  Typ.is_syn_switch(elem_ty) ? None : Some(Typ.resolve_vars(ctx, elem_ty));
+
+/* That type, if the parts of the list, whose elements are of `tys`, agree with
+   it. They need not agree with each other then: `[1, "a"]` is a list of `?` once
+   both are cast to it. */
+let carried_elem_typ =
+    (ctx: Ctx.t, elem_ty: Typ.t, tys: list(Typ.t)): option(Typ.t) =>
+  settled_elem_typ(ctx, elem_ty)
+  |> Option.filter(~f=ty => List.for_all(tys, ~f=Typ.is_consistent(ctx, ty)));
+
 /* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
    so the value has it whichever branch runs. Where they do not meet, as
    `marks` (the marks for their meet) say, `met` is `?` and each branch is
@@ -1424,18 +1719,52 @@ let ascribe_branch =
   List.is_empty(marks)
     ? ascribe(ctx, Some(met)) : cast_unless_equal(ctx, met);
 
+/* `d`, or the outermost of the casts around it, which come first */
+let with_casts = (d: Exp.t, casts: list(Exp.t)): Exp.t =>
+  List.hd(casts) |> Option.value(~default=d);
+
+/* The casts around `d` with those that `ascribe` puts around them, if any */
+let add_cast =
+    (ascribe: Exp.t => Exp.t, d: Exp.t, casts: list(Exp.t)): list(Exp.t) => {
+  let before = with_casts(d, casts);
+  let rec added = (after: Exp.t) =>
+    phys_equal(after, before)
+      ? []
+      : [
+        after,
+        ...switch (after.term) {
+           | Asc(inner, _) => added(inner)
+           /* `ascribe` changed the expression itself. */
+           | _ => []
+           },
+      ];
+  added(ascribe(before)) @ casts;
+};
+
+/* Whether an ascription with id `id`, of a term with id `inner`, was inserted
+   by elaboration. */
+let is_inserted = (id: Id.t, ~inner: Id.t): bool =>
+  Id.equal(id, Id.derive(~salt=elab_ascription_salt, inner));
+
 /* What `d` wraps, if `d` is an ascription that `ascribe` inserted. */
 let inserted_ascription = (d: Exp.t): option(Exp.t) =>
   switch (d.term) {
-  | Asc(inner, _)
-      when
-        Id.equal(
-          Exp.rep_id(d),
-          Id.derive(~salt=elab_ascription_salt, Exp.rep_id(inner)),
-        ) =>
+  | Asc(inner, _) when is_inserted(Exp.rep_id(d), ~inner=Exp.rep_id(inner)) =>
     Some(inner)
   | _ => None
   };
+
+/* An elaborated pattern with only the ascriptions the program writes. */
+let without_inserted_casts: Pat.t => Pat.t =
+  Pat.map_term(~f_pat=(continue, p) =>
+    switch (p.term) {
+    | Asc(inner, _)
+        when is_inserted(Pat.rep_id(p), ~inner=Pat.rep_id(inner)) =>
+      continue(inner)
+    /* Any other pattern is not such an ascription. */
+    | _ => continue(p)
+    }
+  );
 
 /* `d` without the ascription `ascribe` inserted on it, looking through
    parentheses and projectors for it. */
@@ -1498,16 +1827,8 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
 let fold_patterns_with_modes =
     (
       ~analyze:
-         (
-           ~ctx: Ctx.t,
-           ~ana: Typ.t,
-           ~duplicate_bindings: list(string),
-           Pat.t,
-           Map.t
-         ) =>
-         (Info.pat, Pat.t, Map.t),
+         (~ctx: Ctx.t, ~ana: Typ.t, Pat.t, Map.t) => (Info.pat, Pat.t, Map.t),
       ~ctx: Ctx.t,
-      ~duplicate_bindings=[],
       ps: list(Pat.t),
       modes,
       m,
@@ -1515,7 +1836,7 @@ let fold_patterns_with_modes =
   List.fold2_exn(
     ~f=
       ((ctx, tys, cons, m, infos, elabs), p, ana) =>
-        analyze(~ctx, ~ana, ~duplicate_bindings, p, m)
+        analyze(~ctx, ~ana, p, m)
         |> (
           ((info, elab, m)) => (
             info.ctx,
@@ -1530,6 +1851,13 @@ let fold_patterns_with_modes =
     ps,
     modes,
   );
+
+/* Whether a module's members that the expected signature does not list are left
+   out ([ModuleHelpers.narrowed]). */
+type leaves_out =
+  | Nothing
+  | At_signature
+  | If_written_out({has_hole: bool});
 
 module type ExpressionStatics = {
   let uexp_to_info_map:
@@ -1546,6 +1874,7 @@ module type ExpressionStatics = {
     (
       ~user_term: Exp.t=?,
       ~elab_term: Exp.t,
+      ~casts: Exp.t => list(Exp.t)=?,
       ~elab_syn_ty: Typ.t,
       ~syn_ty: Typ.t=?,
       ~marks: list(Mark.t)=?,
@@ -1562,6 +1891,7 @@ module type ExpressionStatics = {
       ~mark_mismatch: bool=?,
       ~refined_by_ana: bool=?,
       ~written_size: int=?,
+      ~leaves_out: leaves_out=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);

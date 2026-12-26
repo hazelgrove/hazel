@@ -62,6 +62,34 @@ let rec strip_wrappers = (p: t): t =>
   | Asc(_) => p
   };
 
+/* [p] without the types written on it or on the entries of its tuples, and the
+   parentheses they stand in. */
+let rec without_types = (p: t): t => {
+  let (term, rewrap) = IdTagged.unwrap(p);
+  switch (term) {
+  | Asc(p, _)
+  | Parens(p) => without_types(p)
+  | Projector(data, p) =>
+    (Projector(data, without_types(p)): term) |> rewrap
+  | Tuple(ps) =>
+    let values = List.map(ps, ~f=TupleEntry.value);
+    let values' = List.map(values, ~f=without_types);
+    List.for_all2_exn(values, values', ~f=phys_equal)
+      ? p : (Tuple(TupleEntry.with_values(ps, values')): term) |> rewrap;
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | Wild
+  | Atom(_)
+  | ListLit(_)
+  | Constructor(_)
+  | Cons(_)
+  | Var(_)
+  | LabelLit(_)
+  | Ap(_) => p
+  };
+};
+
 let rec ctr_name = (p: Grammar.pat_t('a)): option(Constructor.t) =>
   switch (p.term) {
   | Constructor(name, _) => Some(name)
@@ -131,8 +159,8 @@ let rec has_hole_binder = (pat: t): bool =>
   | MultiHole(_) => true
   | Parens(pat)
   | Projector(_, pat)
-  | Asc(pat, _)
-  | Ap(_, pat) => has_hole_binder(pat)
+  | Asc(pat, _) => has_hole_binder(pat)
+  | Ap(p1, p2) => has_hole_binder(p1) || has_hole_binder(p2)
   | Tuple(entries) =>
     List.exists(entries, ~f=entry =>
       has_hole_binder(TupleEntry.value(entry))
@@ -237,19 +265,21 @@ let rec get_num_of_vars = (pat: t) =>
   };
 
 /* The ids p's statics info is stored under: a tuple also owns its
-   entries' `=` tiles, as it owns its commas */
+   entries' `=` tiles, as it owns its commas. A name or `_` is one token; that
+   a `module` binds it is told by a second id, which owns nothing
+   (MPat.to_pat). */
 let info_ids = (p: t): list(Id.t) =>
   switch (p.term) {
   | Tuple(entries) => IdTagged.ids(p) @ TupleEntry.eq_ids(entries)
+  | Var(_)
+  | Wild => [IdTagged.rep_id(p)]
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
-  | Wild
   | Atom(_)
   | ListLit(_)
   | Constructor(_)
   | Cons(_)
-  | Var(_)
   | LabelLit(_)
   | Parens(_)
   | Projector(_)

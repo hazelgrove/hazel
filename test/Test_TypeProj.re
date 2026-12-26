@@ -6,17 +6,20 @@ open Language;
 open Test_Statics_Prelude;
 open Virtual_dom.Vdom;
 
-/* What the type probe shows on the last use of [x] in [code], with its
-   syntax views written as text. */
-let shown_on = (x: string, code: string): string => {
+/* What the type probe shows on the last use of [x] in [code], or on its binder,
+   with its syntax views written as text. */
+let shown_on = (~utility, ~on_binder=false, x: string, code: string): string => {
   let last_use =
     Id.Map.fold(
       statics(parse_exp(code)), ~init=None, ~f=(~key as _, ~data, found) =>
       switch (data) {
       | InfoExp({ user_term: { term: Var(y), _ }, _ })
-          when String.equal(x, y) =>
+          when !on_binder && String.equal(x, y) =>
         Some(data)
-      /* Only a use of the variable is probed. */
+      | InfoPat({ user_term: { term: Var(y), _ }, _ })
+          when on_binder && String.equal(x, y) =>
+        Some(data)
+      /* Only the variable is probed. */
       | _ => found
       }
     );
@@ -37,7 +40,7 @@ let shown_on = (x: string, code: string): string => {
           statics: Some(info),
           dynamics: None,
           elaborated: None,
-          utility: ProjectorInfo.utility,
+          utility,
         },
         local: _ => Effect.Ignore,
         parent: _ => Effect.Ignore,
@@ -72,9 +75,20 @@ let shown_on = (x: string, code: string): string => {
   };
 };
 
-let shows = (code: string, expected: string) =>
+let shows =
+    (~utility=ProjectorInfo.utility_shown, code: string, expected: string) =>
   test_case(code, `Quick, () =>
-    check(string, "shown type", expected, shown_on("q", code))
+    check(string, "shown type", expected, shown_on(~utility, "q", code))
+  );
+
+let shows_on_binder = (~utility, code: string, expected: string) =>
+  test_case("on the binder: " ++ code, `Quick, () =>
+    check(
+      string,
+      "shown type",
+      expected,
+      shown_on(~utility, ~on_binder=true, "q", code),
+    )
   );
 
 let tests = (
@@ -87,12 +101,47 @@ let tests = (
       "⇒(Int, Int)",
     ),
     shows(
+      "let q = (type Pair(a) = (a, Int) in ((1, 2) : Pair(?))) in q",
+      "⇒(?, Int)",
+    ),
+    shows(
+      "module M : { type Pair(a) = (a, Int); let q : Pair(?) } = { let q = (1, 2) } in let q = M.q in q",
+      "⇒M.Pair(?)",
+    ),
+    shows(
       "let q = (type Pair(a) = (a, a) in ((1, 2) : Pair(Int))) in (q : ?)",
       "⇐?",
     ),
     shows(
       "type Pair(a) = (a, a) in let q : Pair(Int) = (1, 2) in q",
       "⇒Pair(Int)",
+    ),
+    /* With the implicit quantifiers hidden, one still shows where the type
+       reads as another one without it. */
+    shows(
+      ~utility=ProjectorInfo.utility_hidden,
+      "let q : a -> a = fun x -> x in q",
+      "⇒a -> a",
+    ),
+    shows_on_binder(
+      ~utility=ProjectorInfo.utility_hidden,
+      "let q : a -> a = fun x -> x in q",
+      "⇐a -> a",
+    ),
+    shows(
+      ~utility=ProjectorInfo.utility_hidden,
+      "let q : a -> a = fun x -> x in type a = Int in q",
+      "⇒poly a -> a -> a",
+    ),
+    shows(
+      ~utility=ProjectorInfo.utility_hidden,
+      "let q(x : a) : Int = let g = q in g@<a>(x) in 1",
+      "⇒poly a -> a -> Int",
+    ),
+    shows(
+      ~utility=ProjectorInfo.utility_hidden,
+      "module M = { type Const(x, y) = x; let f : Const(Int, a) -> Int = fun x -> x } in let q = M.f in q",
+      "⇒M.Const(Int, a) -> Int",
     ),
   ],
 );

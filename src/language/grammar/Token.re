@@ -187,10 +187,7 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
    ASCII delimiters without changing UTF-8 bytes; hashes in strings or
    quoted labels must not open comments. */
 let trim_leading_code_whitespace = (s: string): string => {
-  let s =
-    s
-    |> StringUtil.replace(regexp("\r\n"), _, "\n")
-    |> StringUtil.replace(regexp("\r"), _, "\n");
+  let s = StringUtil.unix_linebreaks(s);
   let result = Buffer.create(String.length(s));
   let quote = ref(None);
   let escaped = ref(false);
@@ -361,12 +358,14 @@ let non_name_chars = operator_chars ++ excluded_chars;
  * byte-oriented, so `¿` in a class excludes its two bytes independently --
  * rejecting `¢ £ ± ¬` and anything ending 0xBF -- and `\s` rejects anything
  * containing byte 0xA0. */
+/* A name, or a number with a `.` in it. The number starts with a digit, as
+ * Menhir's does: `_.a` is a projection from `_`, not one token. */
 let is_potential_operand =
   unicode_match(
     unicode_regexp(
       "^([^"
       ++ non_name_chars
-      ++ "]+)$|^([0-9_]+\\.(?:[^"
+      ++ "]+)$|^([0-9][0-9_]*\\.(?:[^"
       ++ non_name_chars
       ++ {|\^\$]|\.)*)$|},
     ),
@@ -382,7 +381,7 @@ let begins_with_potential_operator =
   unicode_match(unicode_regexp("^[" ++ operator_chars ++ {|\^]+|}));
 
 let is_potential_token = t =>
-  if (match(regexp("^>"), t)) {
+  if (String.is_prefix(t, ~prefix=">")) {
     /* This case is necessary due to the ambiguity between operators
      * beginning with `>` and `>` as closing delimiter for type ap;.
      * e.g. `map@<a>==1 has an ambiguous lex otherwise*/
@@ -681,66 +680,3 @@ let mk_projector_invoke = (kind: ProjectorKind.t): string =>
 /* Unicode probe brackets for CLI text output */
 let probe_start = "⟦";
 let probe_end = "⟧";
-
-/* Whether ExpToSegment's auto-formatting puts a space between adjacent
-   tokens `s1` and `s2`; `left_sort` is the sort of the form `s1` opens.
-   Shared with Abbreviate, which charges exactly these spaces. */
-let should_add_space =
-    (~left_sort: Sort.t=Sort.Exp, s1: string, s2: string): bool =>
-  switch () {
-  | _ when String.is_suffix(s1, ~suffix="(") => false
-  | _ when String.is_suffix(s1, ~suffix="[") => false
-  | _ when String.is_prefix(s2, ~prefix=")") => false
-  | _ when String.is_prefix(s2, ~prefix="]") => false
-  | _ when String.is_prefix(s2, ~prefix=",") => false
-  | _ when String.is_prefix(s2, ~prefix=";") => false
-  | _ when String.is_prefix(s2, ~prefix=":") => false
-  | _ when String.is_suffix(s1, ~suffix="::") => true
-  | _ when String.is_suffix(s1, ~suffix=":") =>
-    /* After `:`, an operator character would lex into the same token (`:+`);
-       `$` also needs the gap. */
-    String.is_prefix(s2, ~prefix="$") || begins_with_potential_operator(s2)
-  | _ when String.is_suffix(s1, ~suffix=" ") => false
-  | _ when String.is_prefix(s2, ~prefix=" ") => false
-  | _ when String.is_suffix(s1, ~suffix="\n") => false
-  | _ when String.is_prefix(s2, ~prefix="\n") => false
-  | _
-      when
-        String.is_suffix(s1, ~suffix="PROJECTOR")
-        && String.is_prefix(s2, ~prefix="(") =>
-    false
-  | _
-      when
-        String.is_suffix(s1, ~suffix=")")
-        && String.is_prefix(s2, ~prefix="(") =>
-    false
-  | _
-      when
-        is_potential_operand(s1)
-        && !is_keyword_for_sort(left_sort, s1)
-        && String.is_prefix(s2, ~prefix="(") =>
-    false
-  | _ when String.is_suffix(s1, ~suffix="…") =>
-    /* Hack case for probe projector abbreviations */
-    false
-  | _
-      when
-        String.equal(s1, ".")
-        && (is_quoted_label(s2) || is_var(s2) || is_ctr(s2)) =>
-    false
-  | _
-      when
-        String.equal(s2, ".")
-        && (
-          is_quoted_label(s1)
-          || is_var(s1)
-          || is_ctr(s1)
-          || String.is_suffix(s1, ~suffix=")")
-          /* a module or signature literal projected: `{ let x = 1 }.x` */
-          || String.is_suffix(s1, ~suffix="}")
-        ) =>
-    false
-  /* A space is the default for any other pair, since gluing two tokens can
-     change how they lex. */
-  | _ => true
-  };

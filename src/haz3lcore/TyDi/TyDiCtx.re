@@ -1,17 +1,22 @@
 open TyDiSuggestion;
 open Language;
 
+/* Suggestions are listed from a ctx without shadowed names, but judged in
+ * [scope], the whole ctx of the place, as statics does: a type in it can
+ * mention a shadowed name. */
+
 /* For suggestions in patterns, suggest variables which
  * occur free in that pattern's scope. */
 let free_variables =
-    (expected_ty: Typ.t, ctx: Ctx.t, co_ctx: CoCtx.t): list(TyDiSuggestion.t) => {
+    (~scope: Ctx.t, expected_ty: Typ.t, co_ctx: CoCtx.t)
+    : list(TyDiSuggestion.t) => {
   List.filter_map(
     ~f=
       ((name, entries)) =>
-        switch (Ctx.lookup_var(ctx, name)) {
+        switch (Ctx.lookup_var(scope, name)) {
         | None =>
-          let meet_use_typ = CoCtx.meet(ctx, entries);
-          if (Typ.is_consistent(ctx, expected_ty, meet_use_typ)) {
+          let meet_use_typ = CoCtx.meet(scope, entries);
+          if (Typ.is_consistent(scope, expected_ty, meet_use_typ)) {
             Some({
               content: name,
               strategy: Pat(FromCoCtx(meet_use_typ)),
@@ -26,39 +31,44 @@ let free_variables =
 };
 
 /* For suggestsions in expressions, suggest variables from the ctx */
-let bound_variables = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
+let bound_variables =
+    (~scope: Ctx.t, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.filter_map(
     ~f=
       fun
       | Ctx.VarEntry({ typ, name, _ })
-          when Typ.is_consistent(ctx, ty_expect, typ) =>
+          when Typ.is_consistent(scope, ty_expect, typ) =>
         Some({
           content: TyVar.written(name),
           strategy: Exp(Common(FromCtx(typ))),
         })
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
 
-let bound_livelits = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
+let bound_livelits =
+    (~scope: Ctx.t, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.filter_map(
     ~f=
       fun
       | Ctx.LivelitEntry({ expansion_t, name, _ })
-          when Typ.is_consistent(ctx, ty_expect, expansion_t) =>
+          when Typ.is_consistent(scope, ty_expect, expansion_t) =>
         Some({
           content: "^" ++ name,
           strategy: Exp(Common(FromCtx(expansion_t))),
         })
-      | _ => None,
+      | LivelitEntry(_)
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_) => None,
     ctx.entries,
   );
 
 /* Where a constructor is suggested: the strategy its suggestion carries, and
-   the type statics gives a constructor there. That is judged in [scope], the
-   whole ctx of the place, as statics does: the ctx the suggestions are listed
-   from has no shadowed names, which types in it can mention, and lookups in it
-   go through every builtin. */
+   the type statics gives a constructor there, in [scope]. */
 type ctr_position = {
   scope: Ctx.t,
   wrap: strategy_common => strategy,
@@ -106,7 +116,8 @@ let bound_constructors =
   );
 
 /* Suggest applying a function from the ctx which returns an appropriate type */
-let bound_aps = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
+let bound_aps =
+    (~scope: Ctx.t, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
   List.filter_map(
     ~f=
       fun
@@ -116,14 +127,17 @@ let bound_aps = (ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
           _,
         })
           when
-            Typ.is_consistent(ctx, ty_expect, ty_out)
-            && !Typ.is_consistent(ctx, ty_expect, ty_arr) => {
+            Typ.is_consistent(scope, ty_expect, ty_out)
+            && !Typ.is_consistent(scope, ty_expect, ty_arr) => {
           Some({
             content: TyVar.written(name) ++ "(",
             strategy: Exp(Common(FromCtxAp(ty_out))),
           });
         }
-      | _ => None,
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => None,
     ctx.entries,
   );
 
@@ -159,11 +173,35 @@ let bound_constructor_aps =
     ctx.entries,
   );
 
+/* Suggest qualified member access: for variables with labeled tuple or
+ * module types, suggest Name.label for fields consistent with the expected
+ * type. E.g., if String has type { let empty : String; let length : String
+ * -> Int } and we expect String, suggest "String.empty".
+ *
+ * TODO: Only goes one level deep. Nested qualified access (A.B.x) would
+ * require recursive expansion. See also: List(Prod) types could generate
+ * qualified suggestions where field types are wrapped in List(...). */
+
+/* Whether `name.` can start a suggestion the caller will keep. The only
+ * caller, TyDi.set_buffer, keeps a suggestion only if it starts with the
+ * token left of the caret; a qualified one is `name.label...`, so that
+ * needs the token and `name.` to be prefixes one of the other. Checked
+ * before the entry's type is normalized, which is the cost here, for every
+ * variable in scope on every keystroke. No prefix: keep everything. */
+let could_qualify = (~prefix: option(string), name: string): bool =>
+  switch (prefix) {
+  | None => true
+  | Some(tok) =>
+    let head = name ++ ".";
+    String.is_prefix(head, ~prefix=tok)
+    || String.is_prefix(tok, ~prefix=head);
+  };
+
 /* The named fields of a labeled tuple type or the value members of a
  * signature type, with their types (a signature's own manifest type members
  * are substituted into its member types). */
-let named_fields = (ctx: Ctx.t, typ: Typ.t): list((string, Typ.t)) =>
-  switch (Typ.normalize(ctx, typ) |> Typ.term_of) {
+let members = (scope: Ctx.t, typ: Typ.t): list((LabeledTuple.label, Typ.t)) =>
+  switch (Typ.normalize(scope, typ) |> Typ.term_of) {
   | Prod(ts) => List.filter_map(~f=Typ.match_tup_label, ts)
   | Sig(s) =>
     Typ.sig_members(s)
@@ -195,52 +233,29 @@ let named_fields = (ctx: Ctx.t, typ: Typ.t): list((string, Typ.t)) =>
   | TypeMember(_) => []
   };
 
-/* Suggest qualified member access: for variables with labeled tuple or
- * module types, suggest Name.label for fields consistent with the expected
- * type. E.g., if String has type { let empty : String; let length : String
- * -> Int } and we expect String, suggest "String.empty".
- *
- * TODO: Only goes one level deep. Nested qualified access (A.B.x) would
- * require recursive expansion. See also: List(Prod) types could generate
- * qualified suggestions where field types are wrapped in List(...). */
-
-/* Whether `name.` can start a suggestion the caller will keep. The only
- * caller, TyDi.set_buffer, keeps a suggestion only if it starts with the
- * token left of the caret; a qualified one is `name.label...`, so that
- * needs the token and `name.` to be prefixes one of the other. Checked
- * before the entry's type is normalized, which is the cost here, for every
- * variable in scope on every keystroke. No prefix: keep everything. */
-let could_qualify = (~prefix: option(string), name: string): bool =>
-  switch (prefix) {
-  | None => true
-  | Some(tok) =>
-    let head = name ++ ".";
-    String.is_prefix(head, ~prefix=tok)
-    || String.is_prefix(tok, ~prefix=head);
-  };
-
 let bound_qualified =
-    (~prefix=?, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
+    (~scope: Ctx.t, ~prefix=?, ty_expect: Typ.t, ctx: Ctx.t)
+    : list(TyDiSuggestion.t) =>
   List.concat_map(
     ~f=
       fun
       | Ctx.VarEntry({ typ, name, _ })
           when could_qualify(~prefix, TyVar.written(name)) =>
-        named_fields(ctx, typ)
-        |> List.filter_map(~f=((label, field_ty)) =>
-             Typ.is_consistent(ctx, ty_expect, field_ty)
-               ? Some(
-                   TyDiSuggestion.{
-                     content:
-                       TyVar.written(name)
-                       ++ "."
-                       ++ Token.quote_label_when_necessary(label),
-                     strategy: Exp(Common(FromCtx(field_ty))),
-                   },
-                 )
-               : None
-           )
-      | _ => [],
+        List.filter_map(members(scope, typ), ~f=((label, field_ty)) =>
+          Typ.is_consistent(scope, ty_expect, field_ty)
+            ? Some({
+                content:
+                  TyVar.written(name)
+                  ++ "."
+                  ++ Token.quote_label_when_necessary(label),
+                strategy: Exp(Common(FromCtx(field_ty))),
+              })
+            : None
+        )
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => [],
     ctx.entries,
   );
 
@@ -249,54 +264,37 @@ let bound_qualified =
  * E.g., if String has (length=String->Int) and we expect Int,
  * suggest "String.length(". */
 let bound_qualified_aps =
-    (~prefix=?, ty_expect: Typ.t, ctx: Ctx.t): list(TyDiSuggestion.t) =>
+    (~scope: Ctx.t, ~prefix=?, ty_expect: Typ.t, ctx: Ctx.t)
+    : list(TyDiSuggestion.t) =>
   List.concat_map(
     ~f=
       fun
       | Ctx.VarEntry({ typ, name, _ })
           when could_qualify(~prefix, TyVar.written(name)) =>
-        named_fields(ctx, typ)
-        |> List.filter_map(~f=((label, field_ty: Typ.t)) =>
-             switch (field_ty.term) {
-             | Arrow(_, ty_out)
-                 when
-                   Typ.is_consistent(ctx, ty_expect, ty_out)
-                   && !Typ.is_consistent(ctx, ty_expect, field_ty) =>
-               Some(
-                 TyDiSuggestion.{
-                   content:
-                     TyVar.written(name)
-                     ++ "."
-                     ++ Token.quote_label_when_necessary(label)
-                     ++ "(",
-                   strategy: Exp(Common(FromCtxAp(ty_out))),
-                 },
-               )
-             | Unknown(_)
-             | Atom(_)
-             | DrvQuoteTy(_)
-             | Var(_)
-             | List(_)
-             | Arrow(_)
-             | Sum(_)
-             | Prod(_)
-             | Deferral
-             | Label(_)
-             | Parens(_)
-             | Projector(_)
-             | Rec(_)
-             | Poly(_)
-             | TypAbs(_)
-             | TypParamAp(_)
-             | TypTuple(_)
-             | ProofOf(_)
-             | ProdProjection(_)
-             | ProdExtension(_)
-             | TypeMember(_)
-             | Sig(_) => None
-             }
-           )
-      | _ => [],
+        List.filter_map(
+          members(scope, typ),
+          ~f=
+            fun
+            | (label, { term: Arrow(_, ty_out), _ } as field_ty)
+                when
+                  Typ.is_consistent(scope, ty_expect, ty_out)
+                  && !Typ.is_consistent(scope, ty_expect, field_ty) =>
+              Some({
+                content:
+                  TyVar.written(name)
+                  ++ "."
+                  ++ Token.quote_label_when_necessary(label)
+                  ++ "(",
+                strategy: Exp(Common(FromCtxAp(ty_out))),
+              })
+            /* Only a function is applied, and only an arrow is a function's
+               type. */
+            | (_, _) => None,
+        )
+      | VarEntry(_)
+      | ConstructorEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => [],
     ctx.entries,
   );
 
@@ -316,7 +314,8 @@ let bound_types =
   List.filter_map(
     ~f=
       fun
-      | Ctx.TVarEntry({ typ_kind, name, _ }) => {
+      | Ctx.TVarEntry({ kind: Called(_), _ }) => None
+      | TVarEntry({ typ_kind, name, _ }) => {
           let name = TyVar.written(name);
           switch (expects, typ_kind) {
           | (AnyKindExpected, Unknown | Type | Arrow(_))
@@ -351,19 +350,30 @@ let suggest_variable = (~prefix=?, ci: Info.t): list(TyDiSuggestion.t) => {
   let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
   switch (ci) {
   | InfoExp({ ana, _ }) =>
-    bound_variables(ana, ctx)
-    @ bound_livelits(ana, ctx)
-    @ bound_aps(ana, ctx)
-    @ bound_qualified(~prefix?, ana, ctx)
-    @ bound_qualified_aps(~prefix?, ana, ctx)
-    @ bound_constructors(exp_position(scope), ana, ctx)
-    @ bound_constructor_aps(exp_position(scope), ana, ctx)
+    /* A constructor, applied or not, is checked under the implicit typfuns
+       that an expected `poly` gives it; a variable or a function's
+       application is not. */
+    let (scope_intro, ana_intro) =
+      ImplicitQuantification.under_typfuns(scope, ana);
+    bound_variables(~scope, ana, ctx)
+    @ bound_livelits(~scope, ana, ctx)
+    @ bound_aps(~scope, ana, ctx)
+    @ bound_qualified(~scope, ~prefix?, ana, ctx)
+    @ bound_qualified_aps(~scope, ~prefix?, ana, ctx)
+    @ bound_constructors(exp_position(scope_intro), ana_intro, ctx)
+    @ bound_constructor_aps(exp_position(scope_intro), ana_intro, ctx);
   | InfoPat({ ana, co_ctx, _ }) =>
-    free_variables(ana, ctx, co_ctx)
+    free_variables(~scope, ana, co_ctx)
     @ bound_constructors(pat_position(scope), ana, ctx)
     @ bound_constructor_aps(pat_position(scope), ana, ctx)
   | InfoTyp({ expects, _ }) => bound_types(expects, ctx)
-  | _ => []
+  | InfoDrv(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => []
   };
 };
 
@@ -400,25 +410,31 @@ let suggest_lookahead_variable =
   let ctx = Ctx.filter_shadowed(ctx); /* Remove shadowing */
   switch (ci) {
   | InfoExp({ ana, _ }) =>
-    let exp_refs = ty =>
-      bound_variables(ty, ctx)
-      @ bound_qualified(~prefix?, ty, ctx)
+    /* A list or a tuple literal is checked under implicit typfuns, as in
+       suggest_variable; a comparison is not. */
+    let (scope_intro, ana_intro) =
+      ImplicitQuantification.under_typfuns(scope, ana);
+    let intro = (scope_intro, Ctx.filter_shadowed(scope_intro));
+    let exp_refs = (~within as (scope, ctx)=(scope, ctx), ty) =>
+      bound_variables(~scope, ty, ctx)
+      @ bound_qualified(~scope, ~prefix?, ty, ctx)
       @ bound_constructors(exp_position(scope), ty, ctx);
-    let exp_aps = ty =>
-      bound_aps(ty, ctx)
-      @ bound_qualified_aps(~prefix?, ty, ctx)
+    let exp_aps = (~within as (scope, ctx)=(scope, ctx), ty) =>
+      bound_aps(~scope, ty, ctx)
+      @ bound_qualified_aps(~scope, ~prefix?, ty, ctx)
       @ bound_constructor_aps(exp_position(scope), ty, ctx);
-    switch (ana |> Typ.term_of) {
+    /* Under a `poly`, a tuple type keeps its written parentheses. */
+    switch (Typ.strip_wrappers(ana_intro) |> Typ.term_of) {
     | List(ty) =>
-      List.map(~f=restrategize(" )::"), exp_aps(ty))
-      @ List.map(~f=restrategize("::"), exp_refs(ty))
+      List.map(~f=restrategize(" )::"), exp_aps(~within=intro, ty))
+      @ List.map(~f=restrategize("::"), exp_refs(~within=intro, ty))
     | Prod([entry, ...tys]) =>
       let ty = TupleEntry.value(entry);
       let commas =
         List.init(List.length(tys), ~f=_ => ",") |> String.concat(~sep=" ");
-      List.map(~f=restrategize(" )" ++ commas), exp_aps(ty))
-      @ List.map(~f=restrategize(commas), exp_refs(ty));
-    | Atom(Bool) =>
+      List.map(~f=restrategize(" )" ++ commas), exp_aps(~within=intro, ty))
+      @ List.map(~f=restrategize(commas), exp_refs(~within=intro, ty));
+    | Atom(Bool) when phys_equal(ana, ana_intro) =>
       /* TODO: Find a UI to make these less confusing */
       exp_refs(Atom(Int) |> Typ.fresh)
       @ exp_refs(Atom(SInt) |> Typ.fresh)
@@ -428,11 +444,32 @@ let suggest_lookahead_variable =
       @ exp_aps(Atom(Int) |> Typ.fresh)
       @ exp_aps(Atom(Float) |> Typ.fresh)
       @ exp_aps(Atom(String) |> Typ.fresh)
-    | _ => []
+    | Prod([])
+    | Atom(Bool)
+    | Atom(Int | SInt | Nat | Float | String)
+    | Unknown(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_)
+    | TypeMember(_) => []
     };
   | InfoPat({ ana, co_ctx, _ }) =>
     let pat_refs = ty =>
-      free_variables(ty, ctx, co_ctx)
+      free_variables(~scope, ty, co_ctx)
       @ bound_constructors(pat_position(scope), ty, ctx);
     let pat_aps = ty => bound_constructor_aps(pat_position(scope), ty, ctx);
     switch (ana |> Typ.term_of) {
@@ -445,9 +482,35 @@ let suggest_lookahead_variable =
         List.init(List.length(tys), ~f=_ => ",") |> String.concat(~sep=" ");
       List.map(~f=restrategize(" )" ++ commas), pat_aps(ty))
       @ List.map(~f=restrategize(commas), pat_refs(ty));
-    | _ => []
+    | Prod([])
+    | Unknown(_)
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Var(_)
+    | Arrow(_)
+    | TypAbs(_)
+    | TypParamAp(_)
+    | TypTuple(_)
+    | Deferral
+    | Sum(_)
+    | Label(_)
+    | Parens(_)
+    | Projector(_)
+    | Rec(_)
+    | Poly(_)
+    | ProofOf(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | Sig(_)
+    | TypeMember(_) => []
     };
-  | InfoTyp(_) => []
-  | _ => []
+  | InfoTyp(_)
+  | InfoDrv(_)
+  | InfoTPat(_)
+  | InfoMod(_)
+  | InfoSig(_)
+  | InfoMPat(_)
+  | InfoLabel(_)
+  | Secondary(_) => []
   };
 };
