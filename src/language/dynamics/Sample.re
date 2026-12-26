@@ -69,13 +69,24 @@ module Env = {
   let elide =
       (
         ~full=false,
-        ~preserve_ascriptions=false,
+        ~failed_test=false,
         env: Environment.t(Exp.t),
         d: DHExp.t,
       )
       : elided_value => {
-    let visible = preserve_ascriptions ? d : DHExp.strip_ascriptions(d);
-    let capture = (): elided_value => Val(Substitution.in_exp(env, visible));
+    let visible = failed_test ? d : DHExp.strip_ascriptions(d);
+    /* A failed test captures values automatically. A small closure can
+       duplicate its entire environment as it expands, before the sample
+       count limit applies. Keep its name if expansion exceeds the budget. */
+    let capture = (): elided_value =>
+      if (failed_test) {
+        switch (Substitution.in_exp_bounded(~max_nodes=4096, env, visible)) {
+        | Some(e) => Val(e)
+        | None => Opaque
+        };
+      } else {
+        Val(Substitution.in_exp(env, visible));
+      };
     switch (visible.term) {
     | Fun(_)
     | FixF(_)
@@ -130,7 +141,7 @@ module Env = {
   let mk_entry =
       (
         ~full=false,
-        ~preserve_ascriptions=false,
+        ~failed_test=false,
         env: Environment.t(Exp.t),
         {name, id, _}: Binding.t,
       ) =>
@@ -143,7 +154,7 @@ module Env = {
         };
       Some({
         binding,
-        value: elide(~full, ~preserve_ascriptions, env, d),
+        value: elide(~full, ~failed_test, env, d),
       });
     | None => None
     };
@@ -151,14 +162,11 @@ module Env = {
   let filter =
       (
         ~full=false,
-        ~preserve_ascriptions=false,
+        ~failed_test=false,
         env: Environment.t(Exp.t),
         bound_in: Binding.s,
       ) =>
-    List.filter_map(
-      ~f=mk_entry(~full, ~preserve_ascriptions, env),
-      bound_in,
-    );
+    List.filter_map(~f=mk_entry(~full, ~failed_test, env), bound_in);
 
   /* Remove opaque values (like function literals) from environment entries */
   let remove_opaques: list(entry) => list(entry) =
@@ -221,7 +229,7 @@ let mk =
   env:
     Env.filter(
       ~full=spec.full,
-      ~preserve_ascriptions=equal_origin(origin, FailedTest),
+      ~failed_test=equal_origin(origin, FailedTest),
       env,
       spec.refs,
     ),

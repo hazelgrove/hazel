@@ -142,6 +142,36 @@ let named_function = () => {
   expect("9 == 1", start |> forward |> forward);
 };
 
+/* The call returns immediately, but expanding its captured environment
+   duplicates every preceding function at each level. */
+let bounded_capture = () => {
+  let chain =
+    List.init(25, ~f=i =>
+      Printf.sprintf(
+        "let f%d = fun x -> if x == 0 then 0 else f%d(x) + f%d(x) in ",
+        i + 1,
+        i,
+        i,
+      )
+    )
+    |> String.concat(~sep="");
+  let cell =
+    run("let f0 = fun x -> x in " ++ chain ++ "test f25(0) == 1 end");
+  let sample = List.hd_exn(samples(cell));
+  check(
+    bool,
+    "oversized closure is elided",
+    true,
+    List.exists(sample.env, ~f=(e: Sample.Env.entry) =>
+      switch (e.value) {
+      | Opaque => String.equal(e.binding.name, "f25")
+      | Val(_) => false
+      }
+    ),
+  );
+  expect("f25(0) == 1", show(sample, cell));
+};
+
 let step_visibility = () => {
   let settings = CoreSettings.on;
   let count_clicks = (settings, src) => {
@@ -385,12 +415,7 @@ let stitched_replay = () => {
   let cell = run("test 4 + 1 == 3 end");
   let opened = show(List.hd_exn(samples(cell)), cell) |> forward;
   let stitch = (~source_edit, editor) =>
-    Cell.Model.with_stitched_editor(
-      ~is_edited=source_edit,
-      ~probe_edit=false,
-      editor,
-      opened,
-    )
+    Cell.Model.with_stitched_editor(~clear_replay=source_edit, editor, opened)
     |> calculate(~edited=source_edit);
   let source = cell.editor.editor;
   expect("5 == 3", stitch(~source_edit=false, source));
@@ -421,6 +446,20 @@ let stitched_replay = () => {
   );
 };
 
+let code_exercise_spec = () =>
+  Web.CodeExercise.blank_spec(
+    ~title="test",
+    ~module_name="Test",
+    ~point_distribution={
+      test_validation: 10,
+      mutation_testing: 40,
+      impl_grading: 50,
+    },
+    ~required_tests=0,
+    ~provided_tests=0,
+    ~num_wrong_impls=0,
+  );
+
 /* Drive each mode's real action routing. Evaluate the cell locally so the
    test doesn't need a browser worker. */
 let mode_replay = () => {
@@ -437,11 +476,22 @@ let mode_replay = () => {
   let source = run("test 4 + 1 == 3 end; 7");
   let replay = show(List.hd_exn(samples(source)), source) |> forward;
   let check_editable = (dispatch, get, model) => {
-    let stitch = (m, is_edited) => {
-      let (probe_edit, editor, cell) = get(m);
-      Cell.Model.with_stitched_editor(~is_edited, ~probe_edit, editor, cell)
-      |> calculate(~edited=is_edited);
+    let stitch = (~core=settings.core, m, is_edited) => {
+      let (clear_replay, editor, cell) = get(m);
+      Cell.Model.with_stitched_editor(~clear_replay, editor, cell)
+      |> calculate(~settings=core, ~edited=is_edited);
     };
+    List.iter(
+      [Settings.Update.Evaluation(ShowSettings), Evaluation(ShowRecord)],
+      ~f=action => {
+        let changed = Settings.Update.update(~action, ~settings);
+        check(bool, "stepper settings autosave", true, changed.is_edit);
+        expect(
+          "5 == 3",
+          stitch(~core=changed.model.core, model, changed.is_edit),
+        );
+      },
+    );
     let toggle: Updated.t(_) = dispatch(Action.ToggleManual, model);
     let kept = stitch(toggle.model, toggle.is_edit);
     check(
@@ -511,7 +561,7 @@ let mode_replay = () => {
           ),
         (m: M.Model.t) =>
           (
-            m.probe_edit,
+            m.clear_replay,
             Tutorial.main_editor_of_state(~selection=pos, m.editors),
             Tutorial.get_stitched(pos, m.cells),
           ),
@@ -544,8 +594,7 @@ let mode_replay = () => {
     check(bool, "probe action still autosaves", true, probe.is_edit);
     let restitch = (m: M.Model.t, edited) =>
       Cell.Model.with_stitched_editor(
-        ~is_edited=edited,
-        ~probe_edit=m.probe_edit,
+        ~clear_replay=m.clear_replay,
         cell.editor.editor,
         Tutorial.get_stitched(pos, m.cells),
       )
@@ -566,19 +615,7 @@ let mode_replay = () => {
   };
   {
     module M = CodeExerciseMode;
-    let spec =
-      CodeExercise.blank_spec(
-        ~title="test",
-        ~module_name="Test",
-        ~point_distribution={
-          test_validation: 10,
-          mutation_testing: 40,
-          impl_grading: 50,
-        },
-        ~required_tests=0,
-        ~provided_tests=0,
-        ~num_wrong_impls=0,
-      );
+    let spec = code_exercise_spec();
     {
       let pos = CodeExercise.YourImpl;
       let model =
@@ -598,7 +635,7 @@ let mode_replay = () => {
           ),
         (m: M.Model.t) =>
           (
-            m.probe_edit,
+            m.clear_replay,
             CodeExercise.main_editor_of_state(~selection=pos, m.editors),
             CodeExercise.get_stitched(pos, m.cells),
           ),
@@ -652,7 +689,7 @@ let mode_replay = () => {
         ),
       (m: M.Model.t) =>
         (
-          m.probe_edit,
+          m.clear_replay,
           DerivationExercise.main_editor_of_state(~selection=pos, m.editors),
           DerivationExercise.get_stitched(pos, m.cells),
         ),
@@ -684,9 +721,83 @@ let mode_replay = () => {
   );
 };
 
+let validation_replay = () => {
+  open Web;
+  module M = CodeExerciseMode;
+  let spec = code_exercise_spec();
+  let model =
+    M.Model.of_spec(~settings=CoreSettings.on, ~instructor_mode=false, spec);
+  let cell = run("let f = fun x -> x + 1 in test f(2) == 5 end");
+  let span = Sample.ref_of_sample(List.hd_exn(samples(cell)));
+  let open_at = (~instructor_mode, pos) => {
+    let settings = {
+      ...Settings.Model.init,
+      core: CoreSettings.on,
+      instructor_mode,
+    };
+    let model = {
+      ...model,
+      cells: CodeExercise.put_stitched(pos, model.cells, cell),
+    };
+    let updated =
+      M.Update.update(
+        ~settings,
+        ~schedule_action=_ => (),
+        Editor(pos, MainEditor(Perform(Probe(ShowSteps(span))))),
+        model,
+      );
+    CodeExercise.get_stitched(pos, updated.model.cells) |> calculate;
+  };
+  let student = open_at(~instructor_mode=false, YourTestsValidation);
+  check(
+    bool,
+    "student validation hides reference replay",
+    true,
+    Option.is_none(student.result.probe_steps),
+  );
+  let instructor = open_at(~instructor_mode=true, YourTestsValidation);
+  expect("2 + 1 == 5", instructor |> forward |> forward);
+  let hidden = M.Model.validation_cell(~instructor_mode=false, instructor);
+  check(
+    bool,
+    "student view has no open drawer",
+    true,
+    Option.is_none(zipper(hidden).refractors.stepping),
+  );
+  check(
+    bool,
+    "student view clears instructor replay",
+    true,
+    Option.is_none(hidden.result.probe_steps),
+  );
+  check(
+    bool,
+    "student view omits reference samples",
+    true,
+    Id.Map.is_empty(hidden.editor.dynamics)
+    && Id.Map.is_empty(EvalResult.Model.dynamics(hidden.result)),
+  );
+  check(
+    bool,
+    "grading retains the test report",
+    true,
+    Option.is_some(EvalResult.Model.test_results(hidden.result)),
+  );
+  expect(
+    "2 + 1 == 5",
+    open_at(~instructor_mode=false, YourTestsTesting) |> forward |> forward,
+  );
+};
+
 let tests = (
   "FailedTestReplay",
   [
+    test_case("Bound failed-test capture", `Quick, bounded_capture),
+    test_case(
+      "Protect reference solutions during validation",
+      `Quick,
+      validation_replay,
+    ),
     test_case("Stitched replay lifetime", `Quick, stitched_replay),
     test_case(
       "Replay routing in tutorials and exercises",

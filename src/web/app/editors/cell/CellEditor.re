@@ -47,28 +47,9 @@ module Model = {
 
   let to_string = (model: t) => model.editor |> CodeEditable.Model.to_string;
 
-  /* Probe actions count as edits for autosave. Carry that distinction
-     through the next stitch, including cells other than the action target. */
-  let preserves_replay_on_edit = (action: CodeEditable.Update.t) =>
-    switch (action) {
-    /* RemoveAll explicitly hides steps in Scratch, even when the failed
-       test marker survives. Do not restore the selection on stitching. */
-    | Perform(Probe(RemoveAll)) => false
-    | Perform(a) =>
-      switch (Action.edit_kind(a)) {
-      | ProbeEdit => true
-      | SourceEdit
-      | NoEdit => false
-      }
-    | TAB
-    | ContextMenu(_)
-    | DebugConsole(_) => false
-    };
-
   /* Exercises and tutorials stitch a cell around a separate source editor.
      Keep its replay selection with the cell that supplied the samples. */
-  let with_stitched_editor =
-      (~is_edited, ~probe_edit, editor: Editor.t, cell: t): t => {
+  let with_stitched_editor = (~clear_replay, editor: Editor.t, cell: t): t => {
     let previous = cell.editor.editor.state.zipper.refractors.stepping;
     let zipper =
       Zipper.update_refractors(editor.state.zipper, r =>
@@ -77,7 +58,7 @@ module Model = {
           stepping: previous,
         }
       )
-      |> ProbePerform.settle_selection(~source_edit=is_edited && !probe_edit);
+      |> ProbePerform.settle_selection(~source_edit=clear_replay);
     {
       ...cell,
       editor: {
@@ -102,6 +83,36 @@ module Update = {
   type t =
     | MainEditor(CodeEditable.Update.t)
     | ResultAction(EvalResult.Update.t);
+
+  /* Settings also request autosave. Only actions on the source editor
+     can invalidate replay across the cells stitched to that source. */
+  let update_source = (~settings, action, editor, cell: Model.t) => {
+    let updated =
+      CodeEditable.Update.update(
+        ~settings,
+        action,
+        {
+          ...cell.editor,
+          editor,
+        },
+      );
+    let clear_replay =
+      switch (action) {
+      | Perform(Probe(RemoveAll)) => true
+      | Perform(a) =>
+        switch (Action.edit_kind(a)) {
+        | SourceEdit => true
+        | ProbeEdit
+        | NoEdit => false
+        }
+      /* Tab can either move the caret or accept a completion. */
+      | TAB => updated.is_edit
+      | ContextMenu(_)
+      | DebugConsole(_) => false
+      };
+    let* editor = updated;
+    (editor, clear_replay);
+  };
 
   let update = (~settings, action, model: Model.t) => {
     switch (action) {

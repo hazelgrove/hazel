@@ -51,15 +51,6 @@ let step_start =
   let* info = Statics.Map.lookup_exp(span.probe_id, info_map);
   let* samples = Dynamics.Map.lookup(span.probe_id, dynamics);
   let* sample = List.find(samples, ~f=Sample.ref_matches(span));
-  let+ bindings =
-    sample.env
-    |> List.map(~f=(en: Sample.Env.entry) =>
-         switch (en.value) {
-         | Val(d) => Some((en.binding.name, d))
-         | Opaque => None
-         }
-       )
-    |> OptUtil.sequence;
   let failed_predicate =
     List.exists(samples, ~f=(s: Sample.t) =>
       Sample.equal_origin(s.origin, FailedTest)
@@ -114,9 +105,25 @@ let step_start =
     | Module(_)
     | ModuleExp(_) => false
     };
-  let (functions, values) =
-    List.partition_tf(bindings, ~f=((_, d)) =>
-      failed_predicate && is_function(d)
+  let+ (functions, values) =
+    List.fold_right(
+      sample.env,
+      ~init=Some(([], [])),
+      ~f=(en: Sample.Env.entry, acc) => {
+        let* (functions, values) = acc;
+        let name = en.binding.name;
+        switch (en.value) {
+        | Val(d) when failed_predicate && is_function(d) =>
+          Some(([(name, d), ...functions], values))
+        | Val(d) => Some((functions, [(name, d), ...values]))
+        /* An oversized failed-test binding stays symbolic. Bind it to itself
+           so a builtin with the same name cannot be evaluated in its place. */
+        | Opaque when Sample.equal_origin(sample.origin, FailedTest) =>
+          Some(([(name, Exp.fresh(Var(name))), ...functions], values))
+        /* An ordinary probe can still receive a full sample. */
+        | Opaque => None
+        };
+      },
     );
   (
     Substitution.in_exp(Environment.of_list(values), info.elab_term),

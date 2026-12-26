@@ -16,7 +16,7 @@ module Model = {
          2. The editors need to be `stitched` together before any cell calculations can be done */
     editors: Tutorial.p(Editor.t),
     cells: Tutorial.stitched(CellEditor.Model.t),
-    probe_edit: bool,
+    clear_replay: bool,
   };
   let of_spec = (~settings as _, ~instructor_mode as _: bool, spec) => {
     let editors =
@@ -35,7 +35,7 @@ module Model = {
       spec,
       editors,
       cells,
-      probe_edit: false,
+      clear_replay: false,
     };
   };
   [@deriving (show({with_path: false}), sexp, yojson)]
@@ -133,16 +133,11 @@ module Update = {
         | cell_editor => cell_editor
         | exception (Failure(_)) => CellEditor.Model.mk(editor)
         };
-      let* new_code_editor =
-        // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-        {
-          ...cell.editor,
-          editor,
-        }
-        |> CodeEditable.Update.update(~settings, action);
+      let* (new_code_editor, clear_replay) =
+        CellEditor.Update.update_source(~settings, action, editor, cell);
       {
         ...model,
-        probe_edit: CellEditor.Model.preserves_replay_on_edit(action),
+        clear_replay,
         editors:
           Tutorial.put_main_editor(
             ~selection=pos,
@@ -203,6 +198,7 @@ module Update = {
       let new_editor = Editor.Model.mk(spec, ~root=Exp);
       {
         ...model,
+        clear_replay: true,
         editors:
           Tutorial.put_main_editor(~selection=pos, model.editors, new_editor),
       }
@@ -216,6 +212,7 @@ module Update = {
         );
       {
         ...model,
+        clear_replay: true,
         editors: new_editors,
       }
       |> Updated.return;
@@ -255,8 +252,7 @@ module Update = {
       Tutorial.map2_stitched(
         (pos, {term, editor}: Tutorial.TermItem.t, cell: CellEditor.Model.t) =>
           CellEditor.Model.with_stitched_editor(
-            ~is_edited,
-            ~probe_edit=model.probe_edit,
+            ~clear_replay=model.clear_replay,
             editor,
             cell,
           )
@@ -339,7 +335,7 @@ module Update = {
       spec: model.spec,
       editors,
       cells,
-      probe_edit: false,
+      clear_replay: false,
     };
   };
 };

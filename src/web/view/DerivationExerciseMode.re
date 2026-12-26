@@ -48,7 +48,7 @@ module Model = {
     spec: DerivationExercise.spec,
     editors: DerivationExercise.p(Editor.t),
     cells: DerivationExercise.stitched(CellEditor.Model.t),
-    probe_edit: bool,
+    clear_replay: bool,
     verified_tree: DrvGrading.VerifiedTree.t,
     pos: DerivationExercise.pos,
     editing_flags,
@@ -73,7 +73,7 @@ module Model = {
       spec,
       editors,
       cells,
-      probe_edit: false,
+      clear_replay: false,
       verified_tree,
       editing_flags: editing_flags_false,
     };
@@ -302,15 +302,11 @@ module Update = {
         );
       /* Probe actions need the stitched cell's statics and samples. */
       let cell = DerivationExercise.get_stitched(pos, model.cells);
-      let* new_editor =
-        {
-          ...cell.editor,
-          editor,
-        }
-        |> CodeEditable.Update.update(~settings, action);
+      let* (new_editor, clear_replay) =
+        CellEditor.Update.update_source(~settings, action, editor, cell);
       {
         ...model,
-        probe_edit: CellEditor.Model.preserves_replay_on_edit(action),
+        clear_replay,
         pos,
         editors:
           DerivationExercise.put_main_editor(
@@ -381,6 +377,7 @@ module Update = {
         );
       {
         ...model,
+        clear_replay: true,
         editors: new_editors,
       }
       |> Updated.return;
@@ -409,8 +406,7 @@ module Update = {
             try({
               let cell = DerivationExercise.get_stitched(pos, model.cells);
               CellEditor.Model.with_stitched_editor(
-                ~is_edited,
-                ~probe_edit=model.probe_edit,
+                ~clear_replay=model.clear_replay,
                 editor,
                 cell,
               );
@@ -533,7 +529,7 @@ module Update = {
       ...model,
       editors,
       cells,
-      probe_edit: false,
+      clear_replay: false,
       verified_tree,
     };
   };
