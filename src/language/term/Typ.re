@@ -1342,16 +1342,6 @@ let read_at = (path, s, ~lookup, def) =>
     };
   };
 
-let definition_at = (~patterns=false, path, s, name) =>
-  switch (Map.find(member_index(s).types, name)) {
-  | Some(Visible(def)) when !patterns =>
-    Some(read_at(path, s, ~lookup=Sig.find_type_def(_, name), def))
-  | Some(Hidden(_, Some(def))) when patterns =>
-    Some(read_at(path, s, ~lookup=Sig.patterns(_, name), def))
-  | Some(Visible(_) | Hidden(_))
-  | None => None
-  };
-
 let value_members = (~self=?, s) => {
   let index = member_index(s);
   let find =
@@ -3978,17 +3968,20 @@ let may_project: t => bool =
     }
   );
 
-/* The members of the signature [ty], each read on its own (resolved_items),
-   found once for each signature. */
-let members_of: t => list(Sig.member) = {
+/* A compound definition can contain many occurrences of the same
+   sibling. Keep the sharing that resolved_items gives them, including
+   when reading one through its path. */
+let resolved_members = {
   let table = ObjectTable.create();
-  ty =>
-    switch (term_of(ty)) {
-    | Sig(s) => ObjectTable.find_or_add(table, ty, () => sig_members(s))
-    /* Only a signature has members. */
-    | _ => []
-    };
+  s => ObjectTable.find_or_add(table, s, () => sig_members(s));
 };
+
+let members_of = ty =>
+  switch (term_of(ty)) {
+  | Sig(s) => resolved_members(s)
+  /* Only a signature has members. */
+  | _ => []
+  };
 
 /* What a projection takes from a type (projection). [Blocked]: nothing yet, as
    there is an application in the way that was to be left as it is. */
@@ -4023,6 +4016,26 @@ let rec name_of = (ty: t): option(t) =>
   /* A member of a type written out, or by where it is in a signature, has no
      name that could be shown further out. */
   | _ => None
+  };
+
+/* A direct alias keeps its written path, for the name of the type.
+   In a compound definition, use the shared definitions of visible
+   siblings. Only references to hidden siblings still need an owner.
+   The pattern view needs just the one declared sum. */
+let definition_at = (~patterns=false, path, s, name) =>
+  switch (Map.find(member_index(s).types, name)) {
+  | Some(Visible(def)) when !patterns =>
+    let read = read_at(path, s, ~lookup=Sig.find_type_def(_, name));
+    let written = read(def);
+    if (!has_member_ref(def) || Option.is_some(name_of(written))) {
+      Some(written);
+    } else {
+      Sig.find_type_def(resolved_members(s), name) |> Option.map(~f=read);
+    };
+  | Some(Hidden(_, Some(def))) when patterns =>
+    Some(read_at(path, s, ~lookup=Sig.patterns(_, name), def))
+  | Some(Visible(_) | Hidden(_))
+  | None => None
   };
 
 let rec canonical_path = (ctx: Ctx.t, path: t): t => {
