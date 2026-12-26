@@ -46,23 +46,6 @@ let empty: t = Fdeque.empty;
 let extend = ((id, report), map: t): t =>
   Fdeque.enqueue_back(map, (id, Some(report)));
 
-/* A type abstraction delays its body. Remember the sites without inventing
-   an execution. The first actual result at the site decides its status. */
-let sites = (body: Exp.t): t => {
-  let found = ref(empty);
-  let f_exp = (continue, e: Exp.t) => {
-    switch (e.term) {
-    | Test(_)
-    | HintedTest(_) =>
-      found := Fdeque.enqueue_back(found^, (Exp.rep_id(e), None))
-    | _ => ()
-    };
-    continue(e);
-  };
-  ignore(Exp.map_term(~f_exp, ~f_typ=(_, ty) => ty, body));
-  found^;
-};
-
 let append = (first: t, last: t): t =>
   Fdeque.length(first) <= Fdeque.length(last)
     ? Fdeque.Back_to_front.fold(first, ~init=last, ~f=Fdeque.enqueue_front)
@@ -73,11 +56,30 @@ let append = (first: t, last: t): t =>
    a weak key so the answer goes away with the old program. */
 let delayed = {
   let known = PhysMemo.create();
-  (body, map) => {
+  let rec delayed = (body: Exp.t, map: t): t => {
     let tests = PhysMemo.find_or_add(known, body, ~compute=() => sites(body));
     phys_equal(tests, empty)
       ? map : phys_equal(map, empty) ? tests : append(map, tests);
+  }
+  and sites = (body: Exp.t): t => {
+    let found = ref(empty);
+    let f_exp = (continue, e: Exp.t) =>
+      switch (e.term) {
+      | TypFun(_, inner, _) =>
+        /* Also populate the cache of the nested abstraction. Otherwise
+           every enclosing abstraction walks its body again. */
+        found := delayed(inner, found^);
+        e;
+      | Test(_)
+      | HintedTest(_) =>
+        found := Fdeque.enqueue_back(found^, (Exp.rep_id(e), None));
+        continue(e);
+      | _ => continue(e)
+      };
+    ignore(Exp.map_term(~f_exp, ~f_typ=(_, ty) => ty, body));
+    found^;
   };
+  delayed;
 };
 
 let to_list = (map: t): list(report) => {

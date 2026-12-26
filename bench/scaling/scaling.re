@@ -153,6 +153,7 @@ let known: list(exception_) = {
         "nested parens",
         "nested lets",
         "nested functions",
+        "nested functions with an unbound name",
         "nested recursive",
         "nested type arguments",
         "nested shadowed",
@@ -168,6 +169,11 @@ let known: list(exception_) = {
         "nested proof types",
       ],
     ),
+    /* Each inferred type application substitutes in the whole remaining
+       body (Transition.instantiate, DHExp.ty_subst_many). An edit in the
+       middle changes the bodies around it as well. */
+    hold(2., Eval, ["nested functions with an unbound name"]),
+    hold(2., Reeval, ["nested functions with an unbound name"]),
     /* Each nested call has a type as deep as the calls inside it. */
     hold(2., Statics, ["nested named arguments"]),
     /* The first walk of each callback collects facts from all the
@@ -181,6 +187,7 @@ let known: list(exception_) = {
       Statics,
       [
         "nested functions",
+        "nested functions with an unbound name",
         "nested recursive",
         "nested shadowed",
         "nested labeled result",

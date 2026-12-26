@@ -169,6 +169,19 @@ let reports = [
         ...body,
         term: AtOnce.exp("0").term,
       };
+      let outer = AtOnce.exp("typfun a -> test true end");
+      switch (outer.term) {
+      | TypFun(_, inner, _) =>
+        let all = TestMap.delayed(outer, TestMap.empty);
+        check(int, "nested test", 1, List.length(TestMap.to_list(all)));
+        check(
+          bool,
+          "one scan for both bodies",
+          true,
+          phys_equal(all, TestMap.delayed(inner, TestMap.empty)),
+        );
+      | _ => fail("expected a type function")
+      };
       let sites = TestMap.delayed(body, TestMap.empty);
       check(int, "one site", 1, List.length(TestMap.to_list(sites)));
       check(

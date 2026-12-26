@@ -377,7 +377,17 @@ let rec evaluate =
     switch (exp.term) {
     | TypFun(_, body, _) =>
       let current: EvaluatorState.t = state^;
-      let tests = TestMap.delayed(body, current.tests);
+      /* A type substitution can copy this entire body. Its test sites
+         are still the ones in the current program. Even away from its
+         original place we can use them, never the old reports. */
+      let original =
+        in_place ? program : EvalInfo.find_opt(expr_id, eval_info);
+      let source =
+        switch (original) {
+        | Some({ program_term: { term: TypFun(_, source, _), _ }, _ }) => source
+        | _ => body
+        };
+      let tests = TestMap.delayed(source, current.tests);
       if (!phys_equal(tests, current.tests)) {
         state :=
           {
