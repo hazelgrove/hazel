@@ -177,7 +177,7 @@ module Update = {
         ~settings,
         ~autoprobe_mode=Haz3lcore.AutoProbe.Off,
         ~tail_probe=false,
-        ~proof_drawers=false,
+        ~drawers=false,
         ~is_edited,
         ~statics_mode=StaticsMode.Normal,
         ~queue_worker,
@@ -215,6 +215,7 @@ module Update = {
     /* Calculate result (may produce new dynamics from worker) */
     let result =
       EvalResult.Update.calculate(
+        ~result_row=!drawers,
         ~settings={
           ...settings,
           assist: false,
@@ -229,7 +230,7 @@ module Update = {
     /* A trace has a known minimum height before its first paint. A
        rendered panel may need more. Only live drawers own space. */
     let proofs =
-      proof_drawers && settings.dynamics
+      drawers && settings.dynamics
         ? Theorems.rows(
             ~measured=editor.editor.syntax.measured,
             ~settings,

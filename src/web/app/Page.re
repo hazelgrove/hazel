@@ -1045,9 +1045,6 @@ module View = {
           Some(
             EvalResult.View.dynamics(
               ~tail,
-              ~inject=
-                a =>
-                  inject(Editors(Scratch(CellAction(ResultAction(a))))),
               ~stopped=
                 tail
                 && Option.is_some(

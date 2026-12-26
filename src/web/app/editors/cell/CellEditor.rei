@@ -37,7 +37,7 @@ module Update: {
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t=?,
       ~tail_probe: bool=?,
-      ~proof_drawers: bool=?,
+      ~drawers: bool=?,
       ~is_edited: bool,
       ~statics_mode: StaticsMode.t=?,
       ~queue_worker: option(WorkerServer.Request.value => int),

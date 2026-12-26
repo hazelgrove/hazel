@@ -93,6 +93,7 @@ module Update: {
       ~queue_worker: option(WorkerServer.Request.value => int),
       ~is_edited: bool,
       ~pinned: option(list(Language.Id.t)),
+      ~result_row: bool=?,
       ~stepping: option(Language.Sample.span_ref)=?,
       Haz3lcore.CachedStatics.t,
       Model.t
@@ -133,7 +134,6 @@ module View: {
     Virtual_dom.Vdom.Node.t;
   let dynamics:
     (
-      ~inject: Update.t => Ui_effect.t(unit),
       ~tail: bool=?,
       ~toggle_tail: Ui_effect.t(unit)=?,
       ~stopped: bool=?,
@@ -149,7 +149,6 @@ module View: {
       ~inject: Update.t => Ui_effect.t(unit),
       ~selected: option(Selection.t),
       ~locked: bool,
-      ~status: bool=?,
       Model.t
     ) =>
     list(Virtual_dom.Vdom.Node.t);

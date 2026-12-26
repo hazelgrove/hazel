@@ -409,6 +409,7 @@ module Update = {
         ~queue_worker: option(WorkerServer.Request.value => int),
         ~is_edited: bool,
         ~pinned: option(list(Id.t)),
+        ~result_row=true,
         ~stepping: option(Language.Sample.span_ref)=None,
         statics: Haz3lcore.CachedStatics.t,
         {
@@ -622,6 +623,9 @@ module Update = {
     // Calculate the display
     let display =
       switch (display) {
+      /* A slide needs neither a second editor for its value nor a
+         whole-program stepper restored from an earlier session. */
+      | _ when !result_row => Model.Evaluation(Calc.Calculated(None))
       | Evaluation(ev_display) =>
         let ev_calc =
           ev_display
@@ -947,7 +951,6 @@ module View = {
   let dynamics =
       /* the ⇓ toggle: the last expression's value in a drawer below it */
       (
-        ~inject,
         ~tail=false,
         ~toggle_tail=Effect.Ignore,
         /* the run ended before the program's last line */
@@ -975,11 +978,6 @@ module View = {
       switch (result) {
       | ResultPending(_) => ["running"]
       | _ => []
-      };
-    let stepping =
-      switch (model.display) {
-      | Stepper(_) => ["on"]
-      | Evaluation(_) => []
       };
     let proofs =
       switch (outcome, Theorems.Model.get_score(model.theorems)) {
@@ -1027,21 +1025,7 @@ module View = {
           [text(msg)],
         ),
       ]
-      @ proofs
-      @ [
-        div(
-          ~attrs=[
-            Attr.classes(["dyn-chip", "dyn-step"] @ stepping),
-            Attr.title("Step through the evaluation"),
-            Attr.on_mousedown(e => {
-              e##preventDefault;
-              Effect.Ignore;
-            }),
-            Attr.on_click(_ => inject(Update.ToggleStepper)),
-          ],
-          [text("Step")],
-        ),
-      ],
+      @ proofs,
     );
   };
 
@@ -1052,14 +1036,10 @@ module View = {
         ~inject,
         ~selected: option(Selection.t),
         ~locked,
-        ~status=false,
         model: Model.t,
       ) =>
     switch (model.display) {
     | _ when !globals.settings.core.dynamics => []
-    /* the status is the inspector's (dynamics); the stepper still opens
-       here */
-    | Evaluation(_) when status => []
     | Evaluation(editor) => [
         live_eval(
           ~globals,
@@ -1131,8 +1111,7 @@ module View = {
            | `TestSigilsOnly
            | `TestResults
            | `EvalResults
-           /* the decks' results: the status in the inspector, no value
-              row; the stepper and proofs below */
+           /* Slide results live in the inspector and drawers. */
            | `StatusLine
            | `NoTheorems
            | `JustTheorems
@@ -1148,17 +1127,8 @@ module View = {
     | `NoTheorems
     | `JustTheorems when globals.settings.core.dynamics =>
       let result =
-        result_kind == `JustTheorems
-          ? []
-          : footer(
-              ~globals,
-              ~signal,
-              ~inject,
-              ~selected,
-              ~locked,
-              ~status=result_kind == `StatusLine,
-              model,
-            );
+        result_kind == `JustTheorems || result_kind == `StatusLine
+          ? [] : footer(~globals, ~signal, ~inject, ~selected, ~locked, model);
       let test_overlay = (editor: Haz3lcore.Editor.t) =>
         switch (Model.test_results(model)) {
         | Some(result) => [

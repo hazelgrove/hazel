@@ -90,9 +90,38 @@ let placeholder = () => {
   );
 };
 
+/* A slide saved with the old stepper still opens its program. The
+   same saved cell in an exercise keeps the stepper. */
+let restored = () => {
+  module Cell = Web.CellEditor.Model;
+  let cell = Test_ProofDrawers.cell("let x = 2 in x + 1");
+  let stepped =
+    Web.EvalResult.Update.update(
+      ~settings=Web.Settings.Model.init,
+      ToggleStepper,
+      cell.result,
+    );
+  let saved =
+    Cell.persist({
+      ...cell,
+      result: stepped.model,
+    });
+  let restore = on => Test_ProofDrawers.calc(~on, Cell.unpersist(saved));
+  let has_stepper = (c: Cell.t) =>
+    switch (c.result.display) {
+    | Stepper(_) => true
+    | Evaluation(_) => false
+    };
+  let slide = restore(true);
+  check(string, "source", Cell.to_string(cell), Cell.to_string(slide));
+  check(bool, "slide", false, has_stepper(slide));
+  check(bool, "exercise", true, has_stepper(restore(false)));
+};
+
 let tests = (
   "ResultLine",
   [
+    test_case("restoring a stepper", `Quick, restored),
     test_case("the last finished run", `Quick, settles),
     test_case("the stand-in elaboration", `Quick, placeholder),
   ],

@@ -14,7 +14,7 @@ let zipper = (src: string): Zipper.t =>
 let calc = (~on=true, ce) =>
   Web.CellEditor.Update.calculate(
     ~settings=CoreSettings.on,
-    ~proof_drawers=on,
+    ~drawers=on,
     ~is_edited=true,
     ~statics_mode=Force,
     ~queue_worker=None,

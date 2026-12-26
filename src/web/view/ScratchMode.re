@@ -1233,7 +1233,7 @@ module Update = {
           ~settings,
           ~autoprobe_mode,
           ~tail_probe,
-          ~proof_drawers=true,
+          ~drawers=true,
           ~is_edited,
           ~statics_mode,
           ~queue_worker=Some(EvalRequest.queue(requests, "")),
