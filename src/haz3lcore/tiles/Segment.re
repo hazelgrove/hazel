@@ -348,7 +348,10 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
         ),
       );
     let+ (form, sort) =
-      Option.first_some(List.find(forms, ~f=fits), List.hd(forms));
+      switch (forms) {
+      | [form] => Some(form)
+      | _ => Option.first_some(List.find(forms, ~f=fits), List.hd(forms))
+      };
     with_form(t, form, sort);
   };
   /* The `let` that is all of a signature item's form is no name where it has no
