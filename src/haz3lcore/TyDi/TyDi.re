@@ -17,11 +17,7 @@ let suggest_witnesses =
   switch (z.caret, z.relatives.siblings |> fst |> List.rev) {
   | (Outer, [Tile({ id, _ } as t), ..._]) when Tile.arity(t) == 1 =>
     let tok = Tile.token(t, 0);
-    let seg =
-      switch (seg) {
-      | Some(seg) => seg
-      | None => Zipper.unselect_and_zip(~erase_buffer=true, z)
-      };
+    let seg = Zipper.completion_source(~seg?, z);
     let result = CanonicalCompletion.for_editor(~root, seg);
     result.insertions
     |> List.filter_map(~f=(i: CanonicalCompletion.insertion) =>
