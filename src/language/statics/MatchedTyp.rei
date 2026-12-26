@@ -1,4 +1,7 @@
 let head: (Ctx.t, Typ.t) => Typ.t;
+/* The class of the atomic type that a type is, whether written as itself, by
+   an alias, or unfolded from a recursive type. */
+let atom: (Ctx.t, Typ.t) => option(Atom.cls);
 let arrow:
   (Ctx.t, Typ.t) =>
   option(

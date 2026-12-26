@@ -121,7 +121,8 @@ let replace_literal =
     (lit: Atom.t, ana: option(Atom.cls), use_mode: option(mode))
     : result(Atom.t, bad_literal) => {
   switch (lit, ana, use_mode) {
-  | (_, None, None) => Ok(lit)
+  /* Already elaborated: its kind was decided when the program was written. */
+  | (_, _, None) => Ok(lit)
   | (Int(n), Some(Int), _) => Ok(Int(n))
   | (Int(n), Some(Nat), _) => Ok(Nat(n))
   | (Int(n), Some(Float), _) => Ok(Float(Bigint.to_float(n)))
@@ -138,7 +139,6 @@ let replace_literal =
     | Some(i) => Ok(SInt(i))
     | None => Error(BadInt(Bigint.to_string(n)))
     }
-  | (Int(n), Some(Bool | String), None) => Ok(Int(n))
   | (SInt(n), _, _) => Ok(SInt(n))
   | (Float(n), _, _) => Ok(Float(n))
   | (Bool(b), _, _) => Ok(Bool(b))
