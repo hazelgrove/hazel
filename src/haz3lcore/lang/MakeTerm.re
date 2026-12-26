@@ -3441,19 +3441,14 @@ module Incr = {
               t.form == Compound(Let)
               && Sort.equal(List.last_exn(Tile.mold(t).in_), Exp) =>
           let kid = List.last_exn(t.children);
-          List.count(kid, ~f=Segment.is_in_tile) >= 3
+          List.exists(kid, ~f=Segment.is_in_tile)
             ? Some((t.id, ItemSpans.top(~root=Exp, kid), false)) : None;
         | Some(Run(h, lo, hi)) =>
           switch (lv.pieces[h]) {
           | Tile({ form: Compound(ModLet), id, _ }) =>
-            let rec chain = (i, seen) =>
-              seen >= 3
-              || i < hi
-              && chain(
-                   i + 1,
-                   Segment.is_in_tile(lv.pieces[i]) ? seen + 1 : seen,
-                 );
-            if (chain(lo, 0)) {
+            let rec chain = i =>
+              i < hi && (Segment.is_in_tile(lv.pieces[i]) || chain(i + 1));
+            if (chain(lo)) {
               /* Include trailing whitespace owned by the last operand. */
               let sp = lv.spans[k];
               let stop = Option.value(sp.sep, ~default=sp.hi);

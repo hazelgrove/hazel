@@ -743,6 +743,46 @@ let drawer_test = () => {
   within_budget("drawer, 200 runs", ~what=Nodes, ~budget=123, nodes^);
 };
 
+let change_number = (~root, name, n, seg) => {
+  open Haz3lcore;
+  let (edited, found) =
+    CorpusUtil.edit_token(
+      ~keep_id=true,
+      ~needle=EditorWork.literal(n / 2),
+      ~repl="77777",
+      seg,
+    );
+  check(bool, name ++ " edit", true, found);
+  let before = MakeTerm.program(~root, seg);
+  (before, edited);
+};
+
+let count_retained =
+    (before: Haz3lcore.MakeTerm.t, after: Haz3lcore.MakeTerm.t) =>
+  Id.Map.fold(after.terms, ~init=0, ~f=(~key, ~data, count) =>
+    Option.exists(Id.Map.find(before.terms, key), ~f=phys_equal(data))
+      ? count + 1 : count
+  );
+
+/* One local binding can own a table. The rows must still be separate
+   contributions to the program maps. */
+let short_chain = locals => {
+  open Haz3lcore;
+  let n = 16;
+  let table = EditorWork.definition(Rows, n);
+  let source =
+    "let f = fun x -> "
+    ++ (locals == 2 ? "let y = x in " : "")
+    ++ table
+    ++ " in 1";
+  let seg = CorpusUtil.seg_of(source);
+  let (before, edited) = change_number(~root=Exp, "local table", n, seg);
+  let after = MakeTerm.program(~root=Exp, ~previous=seg, edited);
+  let retained = count_retained(before, after);
+  Printf.printf("PERF %d locals: %d terms retained\n", locals, retained);
+  check(bool, "unchanged local rows", true, retained >= 7 * (n - 1));
+};
+
 /* Rebuilding a single chunk can still mean redrawing the entire file.
    Count the lines actually measured and the retained operands too. */
 let definition_test = (~root: Sort.t=Exp, shape) => {
@@ -758,15 +798,7 @@ let definition_test = (~root: Sort.t=Exp, shape) => {
           |> String.chop_suffix_exn(~suffix=" in 0")
         : EditorWork.definition(shape, n),
     );
-  let (edited, found) =
-    CorpusUtil.edit_token(
-      ~keep_id=true,
-      ~needle=EditorWork.literal(n / 2),
-      ~repl="77777",
-      seg,
-    );
-  check(bool, name ++ " edit", true, found);
-  let before = MakeTerm.program(~root, seg);
+  let (before, edited) = change_number(~root, name, n, seg);
   let added = MakeTerm.Incr.terms_added^;
   let kept = MakeTerm.Incr.skels_kept^;
   let after = MakeTerm.program(~root, ~previous=seg, edited);
@@ -788,11 +820,7 @@ let definition_test = (~root: Sort.t=Exp, shape) => {
       written <= n + 8,
     );
   };
-  let retained =
-    Id.Map.fold(after.terms, ~init=0, ~f=(~key, ~data, count) =>
-      Option.exists(Id.Map.find(before.terms, key), ~f=phys_equal(data))
-        ? count + 1 : count
-    );
+  let retained = count_retained(before, after);
   Printf.printf("PERF %s: %d terms retained\n", name, retained);
   /* A list keeps its grouping and lines. Only a closed segment
      (a row or a pattern) or an item also keeps its terms. */
@@ -841,6 +869,14 @@ let tests = (
   @ [
     test_case("One changed local definition at Mod", `Quick, () =>
       definition_test(~root=Mod, Bindings)
+    ),
+    test_case(
+      "Tables in short chains",
+      `Quick,
+      () => {
+        short_chain(1);
+        short_chain(2);
+      },
     ),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),

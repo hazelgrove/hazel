@@ -442,7 +442,7 @@ node bench/scaling/run.js _build/default/bench/scaling/scaling.bc.js \
 For a digit inside **one large definition**, use the same bundle and
 counter directly. Choose `module`, `list`, `table`, `case`, `chain`,
 `member-chain` or
-`chain-case` and a size of at least three (members, elements, rows, rules
+`chain-case` and a positive size (members, elements, rows, rules
 or local bindings). Use `member-chain` to put the function inside a module.
 
 ```sh
