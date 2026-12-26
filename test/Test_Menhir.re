@@ -137,8 +137,8 @@ let menhir_roundtrip_test = (name: string, source: string) =>
   );
 
 let menhir_maketerm_equivalent_test =
-    (~speed_level=`Quick, name: string, actual: string) =>
-  test_case(name, speed_level, () => {
+    (name: string, actual: string) =>
+  test_case(name, `Slow, () => {
     alco_check(
       "Menhir parse matches MakeTerm parse",
       make_term_parse(actual),
@@ -1673,7 +1673,6 @@ let (parse_cases, agreement_cases, read_back_cases) =
           {|type i = () in 0|},
         ),
         menhir_maketerm_equivalent_test(
-          ~speed_level=`Slow,
           "Altered Documentation Buffer: Basic Reference",
           {|
 let empty_hole = ? in
@@ -1777,7 +1776,6 @@ test 2 + 2 == 5 end;
     |},
         ),
         menhir_maketerm_equivalent_test(
-          ~speed_level=`Slow,
           "Altered Documentation Buffer: Projectors",
           {|
 let fold = (((((((((((()))))))))))) in
@@ -1797,7 +1795,6 @@ if true && (23 < int_of_float(51.00))
 then ______ else "its: " ++ box    |},
         ),
         menhir_maketerm_equivalent_test(
-          ~speed_level=`Slow,
           "Altered Documentation Buffer: Types & Static Errors",
           {|
 let _ = unbound in
@@ -1846,7 +1843,6 @@ let _: [Int] = 1::[2.0] in
 |},
         ),
         menhir_maketerm_equivalent_test(
-          ~speed_level=`Slow,
           "Altered Documentation Buffer: adt dynamics",
           {|
 type Exp =
@@ -1916,7 +1912,6 @@ Ok(Lam("bro", Var("bro")))) end
         ),
         menhir_maketerm_equivalent_test(
           // Variable names are renamed due to lexing overtaking e, t, p, and tp
-          ~speed_level=`Slow,
           "Altered Documentation Buffer: Polymorphism",
           {|let id = typfun A -> (fun (x : A) -> x) in
 let ex1 = id@<Int>(1) in

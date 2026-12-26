@@ -15,7 +15,7 @@ let jump_to = entry => Globals.Update.JumpToTile(Language.Ctx.get_id(entry));
 /* [ctx]: the context that the panel shows, which [entry] is in. */
 let context_entry_view =
     (~globals, ~ctx: Language.Ctx.t, entry: Language.Ctx.entry): Node.t => {
-  let view_type = (~ctx=ctx, ty) =>
+  let view_type = (~ctx=ctx, ~of_constructor=false, ty) =>
     CodeViewable.view_typ(
       ~globals,
       ~settings={
@@ -36,6 +36,7 @@ let context_entry_view =
         project_tables: false,
       },
       ~ctx,
+      ~of_constructor,
       ty,
     );
   let div_name = div(~attrs=[clss(["name"])]);
@@ -122,14 +123,21 @@ let context_entry_view =
   switch (entry) {
   | VarEntry({ name, typ, _ })
   | ConstructorEntry({ name, typ, _ }) =>
+    let of_constructor =
+      switch (entry) {
+      | ConstructorEntry(_) => true
+      | VarEntry(_)
+      | TVarEntry(_)
+      | LivelitEntry(_) => false
+      };
     div(
       ~attrs,
       [
         div_name([text(name)]),
         div_c("seperator", [text(":")]),
-        view_type(typ),
+        view_type(~of_constructor, typ),
       ],
-    )
+    );
   | TVarEntry(tvar_entry) => div(~attrs, view_tvar_entry(tvar_entry))
   | LivelitEntry({ name, expansion_t, _ }) =>
     div(
