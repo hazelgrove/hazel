@@ -59,7 +59,11 @@ let rec is_looking = (t: t): bool =>
   !List.is_empty(t.uses) || Option.exists(t.around, ~f=is_looking);
 
 let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
-  if (is_looking(t) && (Typ.is_open(expected) || Typ.is_open(given))) {
+  /* A deferred argument gives no type, even though the placeholder
+     has type ?. In xs |> map(_, f) the argument is xs. */
+  if (is_looking(t)
+      && (Typ.is_open(expected) || Typ.is_open(given))
+      && Option.is_none(Exp.deferral_number(e))) {
     let source: Solver.source =
       switch (e.term) {
       | Tuple(_) => Literal(Exp.rep_id(e))

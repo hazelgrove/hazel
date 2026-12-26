@@ -52,6 +52,27 @@ at `id(x)`. A use that is given a part that is not known yet waits for the next 
 A given `?` gives `?`: `id(?)` is `id@<?>`, and `id([])` is `id@<[?]>`. An expected
 `?` says nothing.
 
+## Builtins
+
+The list, option and pair functions use the same rule as a definition with a
+type annotation. For example, `map` has type `poly a, b -> ([a], a -> b) -> [b]`.
+In `map([1, 2], fun x -> x + 1)`, the list gives `a` and the body of the function
+gives `b`. The elaboration calls `map@<Int, Int>`. A builtin passed to another
+function can also be an instance, as in `map([[1], [2, 3]], length)`.
+
+`fst` and `snd` read by position. Their entry types are parameters and their
+labels are open, so `fst((x=1, y=true))` and `fst((1, true))` both give an
+`Int`. In `map([(x=1, y=true)], fst)` the list can supply both labels and types.
+A deferred argument `_` supplies no type. In `xs |> map(_, fun x -> x.a)` the
+type of `xs` determines the element type, and then the type of the field.
+
+Operations that compute a tuple from labels, such as `pivot_table`, still
+use gradual types.
+
+The [examples](../test/goldens/builtins.tsv) give the signatures, written
+calls, types and values. The tests remove the type arguments of functions
+and compare both programs. Constructor arguments stay written.
+
 ## A definition
 
 Each of these is solved by itself, with nothing left open at its end:
@@ -107,8 +128,8 @@ solve only the definition that changed. The rule above is what this needs.
 ## What it does not do
 
 - It finds no arguments for a function that is expected where a `?` is, as `id` in
-  `map([1], id)`, nor for one that only stands beside others, in a list or in the
-  branches of an `if` or a `case`: `[id, fun (x : Int) -> x]`.
+  `let f : ? -> Int = fun _ -> 1 in f(id)`, nor for one that only stands beside
+  others, in a list or in the branches of an `if` or a `case`: `[id, fun (x : Int) -> x]`.
 - A parameter without an annotation, in a function whose type is what is looked for,
   keeps a `?` that only its uses would say: `id(fun x -> x + 1)` is
   `id@<? -> Int>`, as the function alone is a `? -> Int`.

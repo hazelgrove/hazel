@@ -201,11 +201,38 @@ let laws =
          : []
      );
 
+/* A list literal supplies the labels and the arguments of a polymorphic
+   callback. Sometimes the callback reads a field instead. */
+let mapped_pair = rs => {
+  let x = Int.to_string(G.int_bound(99, rs));
+  let y = Bool.to_string(G.bool(rs));
+  let first = G.bool(rs);
+  let result = first ? "Int" : "Bool";
+  let read =
+    G.bool(rs)
+      ? (first ? "fst" : "snd") ++ "@<Int,Bool>"
+      : "fun p -> p." ++ (first ? "x" : "y");
+  let map = "map@<(x=Int,y=Bool)," ++ result ++ ">";
+  let xs = "[(x=" ++ x ++ ",y=" ++ y ++ ")]";
+  G.bool(rs)
+    ? xs ++ " |> " ++ map ++ "(_, " ++ read ++ ")"
+    : map ++ "(" ++ xs ++ ", " ++ read ++ ")";
+};
+let mapped =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=80,
+    "map a projection over labeled pairs",
+    QCheck.make(~print=Fn.id, mapped_pair),
+    preserves,
+  );
+
 let tests = (
   "BuiltinInference",
   [test_case("function in option", `Quick, comparison)]
   @ List.map(rows(), ~f=((name, _, _, _, _) as row) =>
       test_case(name, `Quick, () => example(row))
     )
+  @ mapped
   @ laws,
 );

@@ -353,6 +353,17 @@ let solve =
       if (List.is_empty(in_type) && !List.is_empty(single)) {
         single;
       } else if (!List.is_empty(joined)
+                 && List.for_all(types, ~f=((origin, (ctx, ty))) =>
+                      Poly.equal(origin, InType)
+                      && Typ.is_open(ty)
+                      && !Typ.is_unknown(ty)
+                      && !LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty)
+                    )) {
+        /* In map([(x=1,y=true)], fst), the callback leaves its labels
+           open and needs the entry types. The list already has both.
+           Keep its meet, without counting the literals again. */
+        types @ joined;
+      } else if (!List.is_empty(joined)
                  && !
                       List.exists(givens, ~f=((_, (ctx, ty))) =>
                         LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty)

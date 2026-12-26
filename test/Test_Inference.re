@@ -464,6 +464,7 @@ let pair = "let pair : (a, a) -> [a] = fun (x, y) -> [x, y] in ";
 /* What a program without errors is. */
 let examples = [
   (id ++ "id(1)", "1"),
+  (id ++ "map([1], id)", "[1]"),
   (id ++ "1 |> id", "1"),
   (id ++ "(id)(1)", "1"),
   (id ++ "id(id)(1)", "1"),
@@ -616,13 +617,6 @@ let errors = [
   (
     id ++ "let b : Bool = id(1) in b",
     ["Expecting type Bool but got inconsistent type Int"],
-  ),
-  /* A later step's. */
-  (
-    id ++ "map([1], id)",
-    [
-      "Type argument a is not determined by this use" ++ at_types ++ "id@<Int>",
-    ],
   ),
 ];
 
