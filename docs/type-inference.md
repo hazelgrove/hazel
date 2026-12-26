@@ -49,7 +49,8 @@ A given `?` gives `?`: `id(?)` is `id@<?>`, and `id([])` is `id@<[?]>`. An expec
 
 Each of these is solved by itself, with nothing left open at its end:
 
-- the definition of a `let` and of a module's item, and the first part of `e1; e2`;
+- the definition of a `let` and of a module's item, the statement of a `theorem`, and
+  the first part of `e1; e2`;
 - the scope of a `let`, `type`, `use` or `theorem`, where that `let` is itself all
   of a definition or of such a scope;
 - the whole program.
