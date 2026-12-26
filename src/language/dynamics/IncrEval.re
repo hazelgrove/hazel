@@ -175,24 +175,34 @@ let copy_descendant_entries =
   acc^;
 };
 
-/* Surface ids covered by cache entries: each entry short-circuits a subtree,
- * so expand via prev_program_term rather than using only the map keys. */
-let ids_under = (entries: Id.Map.t(entry('state))): list(Id.t) => {
+/* An entry covers the program below it, including expressions without an
+ * entry of their own. Each entry is rooted at its own id (Info.program),
+ * including inserted casts. Stop at another entry: either this batch walks
+ * it separately or an earlier batch already did. Evaluation publishes a
+ * result after its children, or only the root on reuse: copied descendants
+ * go into the cache, not the stream. */
+let ids_under =
+    (~finished=empty, entries: Id.Map.t(entry('state))): list(Id.t) => {
   let acc = ref([]);
-  let collect_subtree = (root: Exp.t): unit => {
-    let f_exp = (continue, e: Exp.t): Exp.t => {
-      acc := [Exp.rep_id(e), ...acc^];
-      continue(e);
-    };
-    let _ = TermBase.Exp.map_term(~f_exp, root);
-    ();
-  };
-  Id.Map.iter(entries, ~f=entry => collect_subtree(entry.prev_program_term));
+  Id.Map.iteri(
+    entries,
+    ~f=(~key as root_id, ~data as entry) => {
+      let f_exp = (continue, e: Exp.t): Exp.t => {
+        let id = Exp.rep_id(e);
+        acc := [id, ...acc^];
+        Id.equal(id, root_id)
+        || !(Id.Map.mem(entries, id) || Id.Map.mem(finished.entries, id))
+          ? continue(e) : e;
+      };
+      ignore(TermBase.Exp.map_term(~f_exp, entry.prev_program_term));
+    },
+  );
   acc^;
 };
 
 /* What has a result: the pending-eval worklist drops these. */
-let visible_ids = (incr: t('state)): list(Id.t) => ids_under(incr.entries);
+let visible_ids = (~finished, incr: t('state)): list(Id.t) =>
+  ids_under(~finished, incr.entries);
 
 /* What was not evaluated again: the frozen debug tint paints these. */
 let frozen_ids = (incr: t('state)): list(Id.t) =>
