@@ -624,12 +624,16 @@ let solve =
     };
   List.iter(facts, ~f=((fact, compared)) => {
     List.iter(compared, ~f=((ctx, part1, part2)) =>
-      if (!is_unsought(part1) && !is_unsought(part2)) {
-        switch (fact, part1.term) {
-        | (Fits({ source: Literal | Together, _ }), Unknown(Open(_, []))) =>
-          ()
-        | _ => agree(ctx, part1, part2)
-        };
+      switch (fact, part1.term) {
+      /* A ? in a sibling value is given, even when the sum has left
+         the scope of its name. An expected ? supplies no evidence. */
+      | (Alike(_), _) => agree(ctx, part1, part2)
+      | (Fits({ source: Literal | Together, _ }), Unknown(Open(_, []))) =>
+        ()
+      | (Fits(_), _) =>
+        if (!is_unsought(part1) && !is_unsought(part2)) {
+          agree(ctx, part1, part2);
+        }
       }
     )
   });

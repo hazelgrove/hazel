@@ -447,6 +447,29 @@ let pair = "let pair : (a, a) -> [a] = fun (x, y) -> [x, y] in ";
 
 /* What a program without errors is. */
 let examples = [
+  (
+    "module M = { type T(a) = + Pack(a) + E; let e = E; let mk = fun x -> Pack(x) } in [M.e, M.mk(true)]",
+    "type T(a) = + Pack(a) + E in [E@<?>, Pack@<?>(true)]",
+  ),
+  (
+    "let e = (type T(a) = + Pack(a) + E in E) in let mk = (type T(a) = + Pack(a) + E in fun x -> Pack(x)) in [mk(1),e]",
+    "type T(a) = + Pack(a) + E in [Pack@<?>(1), E@<?>]",
+  ),
+  ("let n = None in case n | None => 0 | Some(x) => x end", "0"),
+  (
+    "let r = (name=\"a\", age=None) in case r.age | None => 0 | Some(x) => x end",
+    "0",
+  ),
+  (
+    "let f = fun (x : Int) -> None in case f(3) | None => 0 | Some(x) => x end",
+    "0",
+  ),
+  ("case (None, Some(1)) | (None, Some(y)) => y | _ => 0 end", "1"),
+  (
+    "type Result(e,a) = + Error(e) + Ok(a) in let fail = fun m -> Error(m) in if false then Ok(1) else fail(\"neg\")",
+    "Error(\"neg\")",
+  ),
+  ("let n = (None) in n@<Int>", "None@<Int>"),
   ("let f : ? = Some in f@<Int>(3)", "Some@<Int>(3)"),
   (id ++ "id(1)", "1"),
   (id ++ "1 |> id", "1"),
@@ -1675,6 +1698,35 @@ let tests = (
           | [Nothing, Found(ty)] when Typ.is_unknown(ty) => ()
           | _ => fail("only the second argument was given a ?")
           };
+        },
+      ),
+      test_case(
+        "a ? beside an argument counts after the sum leaves its scope",
+        `Quick,
+        () => {
+          let ctx = Written.ctx;
+          let arg: Solver.unknown = {
+            ctx,
+            id: Id.mk(),
+          };
+          let pack = t =>
+            Typ.temp(
+              Sum([
+                ConstructorMap.Variant(
+                  "Pack",
+                  ConstructorMap.empty_variant_ann,
+                  Some(t),
+                ),
+              ]),
+            );
+          let open_sum = pack(Typ.temp(Unknown(Open(arg.id, []))));
+          let given = pack(Typ.temp(Unknown(Internal)));
+          List.iter([(open_sum, given), (given, open_sum)], ~f=((a, b)) =>
+            switch (Solver.solve(~settle=true, [arg], [Alike(ctx, a, b)])) {
+            | [Found(t)] when Typ.is_unknown(t) => ()
+            | _ => fail("the unknown payload was supplied")
+            }
+          );
         },
       ),
       test_case(
