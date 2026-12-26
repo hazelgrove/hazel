@@ -92,6 +92,8 @@ let delivery = () => {
     send(w1);
     send(w3);
     check(list(string),"lost change",["ack 1","resync"],List.filter_map(take_posted(),~f=shown));
+    send(w2);
+    check(list(string),"a missing edit also overtakes the old run",["resync"],drain());
     send(full);
     send(w2);
     check(int,"apply all queued edits before parsing",parsed,MakeTerm.Incr.full_analyzed^);
