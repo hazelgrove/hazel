@@ -1927,7 +1927,8 @@ let sig_view =
     switch (member) {
     | Some(Val(name, ty)) =>
       div_ok([code(name), text(":"), view_type(~globals, ~ctx, ty)])
-    | Some(TypeManifest(name, ty)) =>
+    | Some(Type(name,_,None)) => div_ok([text("Hidden type "),code(name)])
+    | Some(Type(name, _, Some(ty))) =>
       div_ok([code(name), text("="), view_type(~globals, ~ctx, ty)])
     | None =>
       switch (cls) {
@@ -1939,7 +1940,7 @@ let sig_view =
     let (kind, name) =
       switch (member) {
       | Val(name, _) => ("Member ", name)
-      | TypeManifest(name, _) => ("Type member ", name)
+      | Type(name, _, _) => ("Type member ", name)
       };
     div_err([
       text(kind),

@@ -291,7 +291,7 @@ let missing_items =
   |> List.filter(~f=item =>
        switch (Sig.member_of_item(item)) {
        | Some(Val(x, _)) => Option.is_none(Sig.find_value(have, x))
-       | Some(TypeManifest(t, _)) =>
+       | Some(Type(t, _, _)) =>
          Option.is_none(Sig.find_type_def(have, t))
        | None => false
        }
@@ -306,7 +306,7 @@ let declared_items =
   |> List.filter(~f=item =>
        switch (Sig.member_of_item(item)) {
        | Some(Val(x, _)) => Option.is_some(Sig.find_value(want, x))
-       | Some(TypeManifest(t, _)) =>
+       | Some(Type(t, _, _)) =>
          Option.is_some(Sig.find_type_def(want, t))
        | None => false
        }
@@ -371,7 +371,7 @@ let at_written_signature =
             Sig.find_value(expected, x)
             |> Option.filter(~f=ana => !Typ.is_consistent(ctx, ana, ty))
             |> Option.map(~f=ana => (x, go(~sig_of=sig_inside, ana, ty)))
-          | TypeManifest(_) => None
+          | Type(_) => None
           }
         );
       let ty_items = ClosedSig.items(Sig.closed(ty_sig));
@@ -392,7 +392,7 @@ let at_written_signature =
                |> Option.value_map(~default=item, ~f=ty =>
                     Sig.map_typ(_ => ty, item)
                   )
-             | Some(TypeManifest(_))
+             | Some(Type(_))
              | None => item
              }
            );
@@ -436,7 +436,7 @@ let leave_out = (ctx: Ctx.t, ~kept: Typ.t, d: Exp.t, ty: Typ.t): Exp.t => {
                /* assumed for a hole */
                | None => item
                }
-             | Some(TypeManifest(_))
+             | Some(Type(_))
              | None => item
              }
            );
@@ -474,13 +474,13 @@ let sealed =
         Typ.fast_equal(fixed, ty) ? item : Sig.map_typ(_ => fixed, item);
       | None => item
       }
-    | Some(TypeManifest(name, _))
+    | Some(Type(name, _, _))
         when List.exists(~f=String.equal(name), mismatched_types) =>
       switch (Sig.find_type_def(expected, name)) {
       | Some(expected) => Sig.map_typ(_ => expected, item)
       | None => item
       }
-    | Some(Val(_) | TypeManifest(_))
+    | Some(Val(_) | Type(_))
     | None => item
     }
   );

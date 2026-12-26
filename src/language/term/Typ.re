@@ -1198,11 +1198,16 @@ let resolved_items =
           ((members, acc), item: Sig.t) => {
             let item =
               Sig.map_typ(
-                map_member_refs(~f=(member, _) =>
+                map_member_refs(~f=(member, ref_ty) =>
                   switch (self) {
                   | Some(self) when !hidden_in_path(all, member) =>
                     let { root: ValueRoot(name) | TypeRoot(name), path, _ }: Grammar.member_ref = member;
                     project(self, [name, ...path]);
+                  /* With no owner yet this is still a bound member, not a hole. */
+                  | None when (switch(member.root){
+                    | TypeRoot(x) => Option.is_some(Sig.hidden_params(members,x))
+                    | ValueRoot(_) => false
+                  }) => ref_ty
                   /* A path to nothing is unknown, as any is. */
                   | Some(_)
                   | None =>
@@ -1494,7 +1499,7 @@ let bind_sig_value = (ctx: Ctx.t, item: Sig.t): Ctx.t =>
   | (Some(Val(_, typ)), Some((name, id))) =>
     bind_var(ctx, ~name, ~id, ~typ, ()) |> fst
   | (Some(Val(_)), None)
-  | (Some(TypeManifest(_)) | None, _) => ctx
+  | (Some(Type(_)) | None, _) => ctx
   };
 
 let bind_path_root = (ctx: Ctx.t, ~name: string, ~id: Id.t, ~typ: t) =>
@@ -3871,6 +3876,7 @@ let members_of: t => list(Sig.member) = {
 /* What a projection takes from a type (projection). [Blocked]: nothing yet, as
    there is an application in the way that was to be left as it is. */
 type projected =
+  | Hidden(list(TPat.t))
   | Projected(t)
   | Blocked
   | Nothing;
@@ -4057,6 +4063,7 @@ let rec weak_head_normalize =
       /* Any other type is only what it is defined as. */
       | _ => head
       };
+    | Hidden(_)
     | Blocked => ty
     | Nothing => Unknown(Internal) |> rewrap
     };
@@ -4140,12 +4147,12 @@ and projection =
       ~apply,
       ~on_variable,
       ~forms?,
-      ~within_path=false,
+      ~within_path=false, ~path=left,
       ctx,
       ty,
       label,
     )
-  | (Blocked | Nothing) as other => other
+  | (Hidden(_) | Blocked | Nothing) as other => other
   }
 /* The type a projection from [left] takes from: that of the module it names,
    if it names one, or else the type it is. A name is whichever of a type and a
@@ -4181,12 +4188,12 @@ and projected_from =
         ~apply,
         ~on_variable,
         ~forms?,
-        ~within_path=true,
+        ~within_path=true, ~path,
         ctx,
         ty,
         label,
       )
-    | (Blocked | Nothing) as other => other
+    | (Hidden(_) | Blocked | Nothing) as other => other
     }
   /* Any other form is a type, and no path. */
   | _ => Projected(left)
@@ -4198,7 +4205,7 @@ and project_named =
       ~apply,
       ~on_variable,
       ~forms: option(normal_forms)=?,
-      ~within_path,
+      ~within_path, ~path,
       ctx: Ctx.t,
       ty: t,
       label: string,
@@ -4222,6 +4229,7 @@ and project_named =
   | ProdExtension(_) when !apply => Blocked
   /* Any other head has what is picked from it, or does not. */
   | _ =>
+    let hidden = ref(None);
     let pick = ty =>
       switch (term_of(ty)) {
       | Prod(entries) => project_type(entries, label)
@@ -4232,13 +4240,20 @@ and project_named =
             ? Sig.find_value(members, label)
               |> Option.filter(~f=is_module(ctx))
             : None;
-        Option.first_some(inner_module, Sig.find_type_def(members, label));
+        hidden := Sig.hidden_params(members,label);
+        let def = Sig.find_type_def(members,label);
+        let def = switch (ty.term,def) {
+        | (Sig(s),Some(def)) when has_member_ref(def) =>
+          Sig.find_type_def(sig_members(~self=path,s),label)
+        | _ => def
+        };
+        Option.first_some(inner_module, def);
       /* Nothing else has entries or members. */
       | _ => None
       };
     switch (pick_entries(~on_variable, ~forms?, ctx, ~pick, named)) {
     | Some(ty) => Projected(ty)
-    | None => Nothing
+    | None => Option.value_map(hidden^,~default=Nothing,~f=ps=>Hidden(ps))
     };
   };
 }
@@ -4604,7 +4619,7 @@ and normalize_term =
         /* Any other is taken from where it is one object each time. */
         Option.exists(written, ~f=ty => Option.is_some(name_of(ty)))
           ? written : Sig.find_type_def(members_of(ty), name);
-      | (_, Projected(_) | Blocked | Nothing) => None
+      | (_, Projected(_) | Hidden(_) | Blocked | Nothing) => None
       };
     let reduct =
       Option.value_or_thunk(definition, ~default=() =>
@@ -4913,6 +4928,7 @@ let head_type = (ctx: Ctx.t, ty: t): t =>
 let path_type = (ctx: Ctx.t, path: t): option(t) =>
   switch (projected_from(ctx, path)) {
   | Projected(ty) => Some(ty)
+  | Hidden(_)
   | Blocked
   | Nothing => None
   };
@@ -4952,12 +4968,30 @@ let member_definition = (ctx: Ctx.t, ty: t): option(t) =>
       when Option.is_some(path_sig(ctx, path)) =>
     switch (projection(ctx, path, label)) {
     | Projected(def) => Some(def)
+    | Hidden(_)
     | Blocked
     | Nothing => None
     }
   /* No other form is a path. */
   | _ => None
   };
+
+let hidden_path = (ctx:Ctx.t,ty:t) =>
+  switch(term_of(ty)){
+  | ProdProjection(path,{term:Label(label),_}) =>
+    switch(projection(ctx,path,label)){
+    | Hidden(params) => Some((path,label,params))
+    | Projected(_) | Nothing | Blocked => None
+    }
+  | _ => None
+  };
+
+/* Paths are compared by their names, not by the definition of a member.
+   A new path form only has to say which names it has here. */
+let same_hidden = (ctx,a,b) =>
+  Option.is_some(hidden_path(ctx,a)) &&
+  List.exists(called_by(ctx,a),~f=left =>
+    List.exists(called_by(ctx,b),~f=right => fast_equal(left.name,right.name)));
 
 let path_definition = (ctx: Ctx.t, ty: t): t =>
   Option.value_or_thunk(member_definition(ctx, ty), ~default=() =>
@@ -5051,8 +5085,7 @@ let leave_scope =
                   is_applied_there(given) ? continue(ty) : go(given);
                 | ProdProjection(_) when escapes(ty) =>
                   let canonical = canonical_path(inner, ty);
-                  escapes(canonical)
-                    ? go(path_definition(inner, ty)) : canonical;
+                  if (!escapes(canonical)) {canonical;} else if (Option.is_some(hidden_path(inner,ty))) {ty;} else {go(path_definition(inner,ty));};
                 | ProdProjection(_)
                 | Unknown(_)
                 | Atom(_)
@@ -5287,7 +5320,7 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
                  ty,
                }
              )
-        | TypeManifest(_) => None
+        | Type(_) => None
         }
       )
     };
@@ -5362,6 +5395,7 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
       let a = weak_head_normalize(ctx, a);
       let b = weak_head_normalize(ctx, b);
       switch (term_of(a), term_of(b)) {
+      | (ProdProjection(_),ProdProjection(_)) => same_hidden(ctx,a,b)
       | (Var(n1), Var(n2)) => TyVar.equal(n1, n2) /* both unresolvable in ctx */
       | (Sig(Open(_)), _)
       | (_, Sig(Open(_))) => raise(Sig.OpenSignature)
@@ -5382,7 +5416,8 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
                  | Val(x, t1) =>
                    Sig.find_value(my, x)
                    |> Option.value_map(~default=false, ~f=go(ctx, t1))
-                 | TypeManifest(n, t1) =>
+                 | Type(n,ps,None) => Option.exists(Sig.hidden_params(my,n),~f=qs=>List.length(ps)==List.length(qs))
+                 | Type(n, _, Some(t1)) =>
                    Sig.find_type_def(my, n)
                    |> Option.value_map(~default=false, ~f=go(ctx, t1))
                  },
@@ -6969,7 +7004,14 @@ and meet_terms =
         switch (Sig.member_of_item(item)) {
         | None => Some((written, item, None))
         | Some(Val(x, ty)) => compared(ty, Sig.find_value(members2, x))
-        | Some(TypeManifest(x, ty)) =>
+        | Some(Type(x,ps,None)) =>
+          switch(Sig.hidden_params(members2,x)){
+          | Some(qs) when List.length(ps)!=List.length(qs) => None
+          | None when Sig.has_type(members2,x) => None
+          | None | Some(_) => Some((written,item,None))
+          }
+        | Some(Type(x, _, Some(_))) when Option.is_some(Sig.hidden_params(members2,x)) => None
+        | Some(Type(x, _, Some(ty))) =>
           compared(ty, Sig.find_type_def(members2, x))
         };
       };
@@ -6995,6 +7037,7 @@ and meet_terms =
               );
             let out =
               switch (met) {
+              | None when Sig.declares_type(item) => Some(written)
               | None => None
               | Some({ left: true, _ }) when same_before => Some(written)
               | Some({ ty, _ }) => Some(Sig.map_typ(_ => ty, item))
@@ -7047,6 +7090,7 @@ and meet_terms =
   /* Two types that are their own heads. */
   and of_forms = () =>
     switch (term_of(ty1), term_of(ty2)) {
+    | (ProdProjection(_),ProdProjection(_)) when same_hidden(ctx,ty1,ty2) => first
     | (
         Unknown(_) | Parens(_) | Projector(_) | ProdProjection(_) |
         ProdExtension(_),

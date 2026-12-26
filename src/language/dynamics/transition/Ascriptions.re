@@ -441,7 +441,7 @@ let seal =
     |> List.filter_map(~f=(m: Sig.member) =>
          switch (m) {
          | Val(x, ty) => Some((x, ty))
-         | TypeManifest(_) => None
+         | Type(_) => None
          }
        );
   let has_hole = Mod.has_hole_item(items);
@@ -458,7 +458,7 @@ let seal =
   let is_type_member = name =>
     List.exists(Typ.sig_members(s), ~f=(m: Sig.member) =>
       switch (m) {
-      | TypeManifest(member, _) => String.equal(member, name)
+      | Type(member, _, _) => String.equal(member, name)
       | Val(_) => false
       }
     );
@@ -610,7 +610,8 @@ let seal =
       | Val(x, _) =>
         (has_hole || Set.mem(names, x))
         && is_known(lazy(Set.mem(Lazy.force(after_holes), x)))
-      | TypeManifest(name, ty) =>
+      | Type(name,_,None) => Map.mem(own_types,name)
+      | Type(name, _, Some(ty)) =>
         Option.is_some(type_member(name, ty))
         && is_known(
              lazy(
@@ -657,7 +658,8 @@ let seal =
              Typ.sig_members(s)
              |> List.filter_map(~f=(m: Sig.member) =>
                   switch (m) {
-                  | TypeManifest(name, ty) =>
+                  | Type(_,_,None) => None
+                  | Type(name, _, Some(ty)) =>
                     type_member(name, ty)
                     |> Option.map(~f=ty =>
                          Mod.fresh(

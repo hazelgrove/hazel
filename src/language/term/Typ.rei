@@ -911,3 +911,5 @@ let to_product: list(t) => t;
    it; descending into a component starts over. */
 let diff:
   (~ctx: Ctx.t=?, ~expanded_aliases: list(TyVar.t)=?, t, t) => list(Id.t);
+
+let hidden_path: (Ctx.t,t) => option((t,string,list(TPat.t)));

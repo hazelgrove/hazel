@@ -112,7 +112,7 @@ let rec after_cast = (~from: found, ty: Typ.t): Typ.t =>
             Typ.is_syn_switch(ty)
               ? Option.value(from, ~default=ty) : after_cast(~from, ty);
           Sig.map_typ(_ => ty, item);
-        | Some(TypeManifest(_))
+        | Some(Type(_))
         | None => item
         }
       );
@@ -373,7 +373,7 @@ let rec type_of =
               env,
               switch (TPat.tyvar_of_utpat(tp)) {
               | Some(name) => [
-                  Some(Sig.TypeManifest(TyVar.written(name), ty)),
+                  Some(Sig.Type(TyVar.written(name), [], Some(ty))),
                   ...members,
                 ]
               | None => [None, ...members]

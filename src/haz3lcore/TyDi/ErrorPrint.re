@@ -229,7 +229,7 @@ let free_type_parts = (~ctx: Ctx.t, name: Var.t): option(list(part)) =>
          |> Sig.members
          |> List.filter_map(~f=(member: Sig.member) =>
               switch (member) {
-              | TypeManifest(t, _) => Some(name ++ "." ++ t)
+              | Type(t, _, _) => Some(name ++ "." ++ t)
               | Val(_) => None
               }
             );
@@ -692,7 +692,7 @@ let sig_mark_string: Mark.t => string =
       let (kind, name) =
         switch (member) {
         | Val(name, _) => ("Member", name)
-        | TypeManifest(name, _) => ("Type member", name)
+        | Type(name, _, _) => ("Type member", name)
         };
       prn("%s %s is declared more than once in this signature", kind, name);
     }

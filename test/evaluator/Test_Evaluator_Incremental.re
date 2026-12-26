@@ -4021,7 +4021,7 @@ let without_items =
                   List.filter(items, ~f=item =>
                     switch (Sig.member_of_item(item)) {
                     | Some(Val(name, _)) => is_kept(name)
-                    | Some(TypeManifest(_))
+                    | Some(Type(_))
                     | None => true
                     }
                   ),

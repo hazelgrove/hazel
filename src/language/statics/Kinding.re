@@ -178,7 +178,7 @@ and judge_form = (scope, ctx, ty) => {
               rewrap(projection()),
             );
           switch (resolved.term) {
-          | ProdProjection(_) => Type
+          | ProdProjection(_) => Option.value_map(Typ.hidden_path(ctx,resolved),~default=TypKind.Type,~f=((_,_,params))=>Sig.hidden_kind(params))
           /* It has been reduced to the entry it takes. */
           | _ => kind_of_judged(scope, ctx, resolved)
           };

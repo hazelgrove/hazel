@@ -202,7 +202,12 @@ and sig_item_scopes =
           | (Incomplete, _) => Item(Sig.map_typ(refer, read))
           };
         let ctx_after =
-          Option.is_some(declares) ? Typ.bind_sig_value(ctx, read) : ctx;
+          switch (declares,read.term,Sig.member_of_item(read)) {
+          | (Some((_,name)),SigType(tp,None),Some(Type(_,params,None))) =>
+            Typ.bind_named(ctx,~name,~typ_kind=Sig.hidden_kind(params),fst(Typ.head_and_params(tp)),Abstract)
+          | (Some(_),_,_) => Typ.bind_sig_value(ctx,read)
+          | (None,_,_) => ctx
+          };
         (
           after(ctx_after),
           {
@@ -258,10 +263,10 @@ and sig_item_scopes =
                       ...written,
                       term: SigType(TPat.rename(label, decl.binder), Some(typ)),
                     })
-                  : Duplicate(TypeManifest(TyVar.written(label), typ)),
+                  : Duplicate(Type(TyVar.written(label), [], Some(typ))),
               member:
                 Option.is_some(declares)
-                  ? Some(TypeManifest(TyVar.written(label), decl.typ))
+                  ? Some(Type(TyVar.written(label), [], Some(decl.typ)))
                   : None,
               /* A type's name is in scope in its own definition. */
               ctx: ctx_after,

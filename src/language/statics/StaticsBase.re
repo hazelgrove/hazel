@@ -1344,7 +1344,7 @@ let module_depth: Typ.t => int = {
             List.filter_map(Typ.sig_members(s), ~f=(m: Sig.member) =>
               switch (m) {
               | Val(_, ty) => Some(ty)
-              | TypeManifest(_) => None
+              | Type(_) => None
               }
             ),
           )
@@ -1469,7 +1469,7 @@ let at_unknown =
             switch (Sig.member_of_item(item)) {
             | Some(Val(x, ty)) =>
               Option.bind(Sig.find_value(anas, x), ~f=ana => go(~ana, ty))
-            | Some(TypeManifest(_))
+            | Some(Type(_))
             | None => None
             },
           )

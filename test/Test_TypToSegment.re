@@ -48,7 +48,7 @@ let members_read = (src: string): list((string, Typ.t)) => {
     |> List.filter_map(~f=(m: Sig.member) =>
          switch (m) {
          | Val(x, ty) => Some((x, ty))
-         | TypeManifest(_) => None
+         | Type(_) => None
          }
        )
   };

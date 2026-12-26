@@ -16,7 +16,9 @@ let temp: term => t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type member =
   | Val(Var.t, TermBase.Typ.t)
-  | TypeManifest(Var.t, TermBase.Typ.t);
+  /* A definition includes its type abstractions. Only a declaration without
+     a definition carries the parameter patterns separately. */
+  | Type(Var.t, list(TermBase.TPat.t), option(TermBase.Typ.t));
 /* What a written item declares. */
 [@deriving show({ with_path: false })]
 type reading =
@@ -78,3 +80,7 @@ let type_names: list(member) => list(string);
 let same_kind: (member, member) => bool;
 let find_value: (list(member), string) => option(TermBase.Typ.t);
 let find_type_def: (list(member), string) => option(TermBase.Typ.t);
+
+let hidden_params: (list(member),string) => option(list(TermBase.TPat.t));
+let hidden_kind: list(TermBase.TPat.t) => TypKind.t;
+let has_type: (list(member),string) => bool;

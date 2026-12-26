@@ -3979,10 +3979,10 @@ and uexp_to_info_map_core =
         Option.value_map(declared_items, ~default=[], ~f=items =>
           List.map(items, ~f=(item: Sig.t) =>
             switch (Sig.member_of_item(item)) {
-            | Some(TypeManifest(label, _))
+            | Some(Type(label, _, _))
                 when List.mem(redefined, label, ~equal=String.equal) =>
               Sig.map_typ(_ => Unknown(Internal) |> Typ.temp, item)
-            | Some(TypeManifest(_) | Val(_))
+            | Some(Type(_) | Val(_))
             | None => item
             }
           )
@@ -4066,7 +4066,7 @@ and uexp_to_info_map_core =
                   List.filter_map(exported, ~f=((x, label)) =>
                     String.equal(l, label) ? Some(Sig.Val(x, ty)) : None
                   )
-                | TypeManifest(_) => [m]
+                | Type(_) => [m]
                 },
             expected_with(redefined),
           );

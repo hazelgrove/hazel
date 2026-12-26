@@ -1,3 +1,4 @@
+open Util;
 [@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type cls =
   | Invalid
@@ -60,7 +61,9 @@ let temp: term => t = term => {
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type member =
   | Val(Var.t, TermBase.Typ.t)
-  | TypeManifest(Var.t, TermBase.Typ.t);
+  /* A definition includes its type abstractions. Only a declaration without
+     a definition carries the parameter patterns separately. */
+  | Type(Var.t, list(TermBase.TPat.t), option(TermBase.Typ.t));
 
 /* What a written item declares. */
 [@deriving show({ with_path: false })]
@@ -79,7 +82,7 @@ let rec read_pat = (p: TermBase.Pat.t): reading =>
   | Asc(p, ty) =>
     switch (read_pat(p)) {
     | Member(Val(x, _)) => Member(Val(x, ty))
-    | (Member(TypeManifest(_)) | Incomplete | NotAName) as reading => reading
+    | (Member(Type(_)) | Incomplete | NotAName) as reading => reading
     }
   | Var(x) => Member(Val(x, Build.Typ.unknown(Internal)))
   | EmptyHole
@@ -113,7 +116,8 @@ let read_item = (item: t): reading =>
   | SigLet(p) => read_pat(p)
   | SigModule(mp) => read_mpat(mp)
   | SigType({ term: Var(name), _ }, Some(ty)) =>
-    Member(TypeManifest(TyVar.written(name), ty))
+    Member(Type(TyVar.written(name), [], Some(ty)))
+  | SigType(tp,None) => switch(TermBase.TPat.alias_head(tp)) { | Some((name,_,params)) => Member(Type(TyVar.written(name),params,None)) | None => Incomplete}
   | SigType(_, _)
   | Invalid(_)
   | EmptyHole
@@ -167,7 +171,8 @@ let closed = (s: TermBase.signature): ClosedSig.t(t) =>
 let item_of_member = (m: member): t =>
   switch (m) {
   | Val(x, ty) => Build.Sig.sig_let(Build.Pat.asc(Build.Pat.var(x), ty))
-  | TypeManifest(name, ty) => Build.Sig.sig_type(Build.TPat.var(name), ty)
+  | Type(name,params,None) => let head=Build.TPat.var(name); temp(SigType(List.is_empty(params) ? head : Build.TPat.param(head, params),None));
+  | Type(name, _, Some(ty)) => Build.Sig.sig_type(Build.TPat.var(name), ty)
   };
 
 let named_by = (id: Id.t, name: Annotated.t('a, IdTagged.IdTag.t)) => {
@@ -310,7 +315,7 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
 let typ_of_item = TermBase.typ_of_sig_item;
 
 let has_unknown_type = (item: t): bool =>
-  Option.is_some(member_of_item(item)) && Option.is_none(typ_of_item(item));
+  (switch(item.term){ | SigType(_) => false | _ => true }) && Option.is_some(member_of_item(item)) && Option.is_none(typ_of_item(item));
 
 /* What an item of a signature as written declares, for the items after it: the
    name as written, which is its label, and the name its mentions have once they
@@ -366,7 +371,7 @@ let value_names = (ms: list(member)): list(Var.t) =>
     ~f=
       fun
       | Val(x, _) => Some(x)
-      | TypeManifest(_) => None,
+      | Type(_) => None,
     ms,
   );
 
@@ -374,7 +379,7 @@ let type_names = (ms: list(member)): list(Var.t) =>
   List.filter_map(
     ~f=
       fun
-      | TypeManifest(x, _) => Some(x)
+      | Type(x, _, _) => Some(x)
       | Val(_) => None,
     ms,
   );
@@ -384,9 +389,9 @@ let type_names = (ms: list(member)): list(Var.t) =>
 let same_kind = (a: member, b: member) =>
   switch (a, b) {
   | (Val(x, _), Val(y, _))
-  | (TypeManifest(x, _), TypeManifest(y, _)) => String.equal(x, y)
-  | (Val(_), TypeManifest(_))
-  | (TypeManifest(_), Val(_)) => false
+  | (Type(x, _, _), Type(y, _, _)) => String.equal(x, y)
+  | (Val(_), Type(_))
+  | (Type(_), Val(_)) => false
   };
 
 let find_value = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
@@ -395,7 +400,7 @@ let find_value = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
       fun
       | Val(x, ty) when String.equal(x, name) => Some(ty)
       | Val(_)
-      | TypeManifest(_) => None,
+      | Type(_) => None,
     ms,
   );
 
@@ -403,8 +408,16 @@ let find_type_def = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
   List.find_map(
     ~f=
       fun
-      | TypeManifest(x, ty) when String.equal(x, name) => Some(ty)
+      | Type(x, _, Some(ty)) when String.equal(x, name) => Some(ty)
       | Val(_)
-      | TypeManifest(_) => None,
+      | Type(_) => None,
     ms,
   );
+
+let hidden_params = (ms:list(member),name) =>
+  List.find_map(ms,~f=fun
+  | Type(x,params,None) when String.equal(x,name) => Some(params)
+  | Type(_) | Val(_) => None);
+
+let hidden_kind = params => TypKind.arrows(List.map(params, ~f=_=>TypKind.Type), Type);
+let has_type = (ms,name) => List.exists(ms,~f=fun | Type(x,_,_) => String.equal(x,name) | Val(_) => false);

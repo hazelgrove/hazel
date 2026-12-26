@@ -798,7 +798,8 @@ let open_signatures_of = (term: Exp.t): list(string) => {
       check_ctx("module item", ctx);
     | InfoSig({ member, ctx, _ }) =>
       switch (member) {
-      | Some(Val(_, ty) | TypeManifest(_, ty)) =>
+      | Some(Type(_,_,None)) => ()
+      | Some(Val(_, ty) | Type(_, _, Some(ty))) =>
         check("signature member", ty)
       | None => ()
       };
