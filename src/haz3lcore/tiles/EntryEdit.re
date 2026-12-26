@@ -194,7 +194,37 @@ let block = (lv: S.level, finish) => {
   };
 };
 
+/* An unfinished binding holds all that follows it. To be an item of its
+   own it needs its closing delimiter. Ask completion for just that tile,
+   and refuse when the binding also holds later items. */
+let close = (i: item) =>
+  if (Sort.equal(i.sort, Exp)
+      && Poly.equal(i.kind, Def)
+      && !Option.exists(List.hd(i.body), ~f=Segment.is_in_tile)) {
+    let ps =
+      need(
+        Incomplete,
+        CanonicalCompletion.materialize_one(~sort=Exp, i.body, i.id),
+      );
+    switch (ps) {
+    | [p, ...tail]
+        when
+          Segment.is_in_tile(p)
+          && Id.equal(Piece.id(p), i.id)
+          && List.for_all(tail, ~f=Piece.is_grout) => {
+        ...i,
+        body: [SpaceNormalize.normalize_piece(p)],
+      }
+    | _ => refuse(Incomplete) /* other text would be swallowed */
+    };
+  } else {
+    i;
+  };
+
 let render = (~permutation=false, b, items) => {
+  /* An open last binding would take in what now follows it. */
+  let items =
+    List.mapi(items, ~f=(k, i) => k + 1 < List.length(items) ? close(i) : i);
   /* For a permutation keep every boundary in place, including a
      missing member separator. No detour through an empty block. */
   let slots = Array.of_list(b.items);
@@ -423,33 +453,6 @@ let into = (b, k, i: item, taken) => {
     ),
   );
 };
-
-/* An unfinished binding holds all that follows it. To be an item of its
-   own it needs its closing delimiter. Ask completion for just that tile,
-   and refuse when the binding also holds later items. */
-let close = (i: item) =>
-  if (Sort.equal(i.sort, Exp)
-      && Poly.equal(i.kind, Def)
-      && !Option.exists(List.hd(i.body), ~f=Segment.is_in_tile)) {
-    let ps =
-      need(
-        Incomplete,
-        CanonicalCompletion.materialize_one(~sort=Exp, i.body, i.id),
-      );
-    switch (ps) {
-    | [p, ...tail]
-        when
-          Segment.is_in_tile(p)
-          && Id.equal(Piece.id(p), i.id)
-          && List.for_all(tail, ~f=Piece.is_grout) => {
-        ...i,
-        body: [SpaceNormalize.normalize_piece(p)],
-      }
-    | _ => refuse(Incomplete) /* other text would be swallowed */
-    };
-  } else {
-    i;
-  };
 
 let apply = (~root, program, ids, op) =>
   try({

@@ -87,6 +87,18 @@ let open_end = () => {
     true,
     Id.equal(id(seg, 0), id(out, 1)),
   );
+  /* On one line nothing but the `in` ends the open binding. */
+  let seg =
+    Option.value_exn(CorpusUtil.typed_seg("let x = 1 in let y = 2"));
+  let (x, y) = (id(seg, 0), id(seg, 1));
+  List.iter(
+    [
+      ([y], E.Duplicate, "let x, let y, let y"),
+      ([x], Move(After(y)), "let y, let x"),
+    ],
+    ~f=((ids, op, want)) =>
+    check(string, text(seg), want, show(rows(edit(seg, ids, op).program)))
+  );
 };
 /* An unfinished binding takes the rest of the program into itself, so
    it cannot be edited as if that rest belonged to it. */
