@@ -203,6 +203,50 @@ let uses_see_binder_types =
     },
   );
 
+/* The type that the cursor inspector shows for a name with types written at
+   several depths is the innermost, whatever form binds it. */
+let innermost_type_is_shown =
+  Alcotest.test_case("A name is of the type written closest to it", `Quick, () =>
+    List.iter(
+      [
+        "let ((f : Int -> Int), g) : (?, ?) = (fun n -> n, 1) in f(1)",
+        "let ((f : Int -> Int), g) : (?, ?) = (fun n -> f(n), fun x -> x) in f(1)",
+        "let (f : Int -> Int) : ? = fun n -> f(n) in f(1)",
+        "fun (((f : Int -> Int), g) : (?, ?)) -> f(1)",
+        "fix (((f : Int -> Int), g) : (?, ?)) -> (fun n -> f(n), fun x -> x)",
+      ],
+      ~f=code => {
+        let found = ref([]);
+        Id.Map.iter(
+          ~f=
+            fun
+            | Info.InfoPat({ user_term: { term: Var("f"), _ }, ty, _ })
+            | InfoExp({
+                user_term: { term: Var("f"), _ },
+                elab_syn_ty: ty,
+                _,
+              }) =>
+              found := [ty, ...found^]
+            | _ => (),
+          statics(parse_exp(code)),
+        );
+        let written = parse_typ("Int -> Int");
+        Alcotest.check(
+          Alcotest.list(testable_typ),
+          code,
+          List.map(found^, ~f=_ => written),
+          found^,
+        );
+        Alcotest.check(
+          Alcotest.bool,
+          "f is there",
+          true,
+          List.length(found^) > 1,
+        );
+      },
+    )
+  );
+
 /* --- The type-only pass --- */
 
 /* The expressions in EXP to which a pass for the type alone gives another type
@@ -1237,5 +1281,6 @@ let tests = (
       ["exp", "label", "pat", "pre_labeled_info", "sig", "tpat", "typ"],
     ),
   ]
+  @ [innermost_type_is_shown]
   @ uses_see_binder_types,
 );

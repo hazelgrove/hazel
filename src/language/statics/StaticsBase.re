@@ -982,7 +982,11 @@ let rec refined_by_binder =
       _,
     ) =>
     switch (info(p)) {
-    | Some({ syn_ty, _ }) => fixed_typ(ctx, ana, syn_ty)
+    | Some({ syn_ty, _ }) =>
+      /* A `?` that is written stays the written one: a value is cast to that,
+         and not to one that statics put (ascribe). */
+      let ty = fixed_typ(ctx, ana, syn_ty);
+      Typ.fast_equal(ty, ana) ? ana : ty;
     | None => ana
     }
   };
@@ -1001,10 +1005,11 @@ let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
   switch (p.term, MatchedTyp.head(ctx, ty).term) {
   | (Parens(p) | Projector(_, p), _) => binder_typ(ctx, m, ty, p)
   | (Asc(_), _) =>
-    Option.is_some(Map.lookup_pat(Pat.rep_id(p), m))
-      ? refined_by_binder(ctx, m, Unknown(Internal) |> Typ.temp, p)
-      /* Not written, but inserted by elaboration. */
-      : ty
+    switch (Map.lookup_pat(Pat.rep_id(p), m)) {
+    | Some({ syn_ty, _ }) => refined_by_binder(ctx, m, syn_ty, p)
+    /* Not written, but inserted by elaboration. */
+    | None => ty
+    }
   | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
     Prod(
       List.map2_exn(tys, ps, ~f=(ty, p) =>
