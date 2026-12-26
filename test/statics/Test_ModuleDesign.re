@@ -519,10 +519,7 @@ let type_members_that_differ = {
     (
       "another type that is of neither",
       m(~signature="type U = [T]", "type U = String"),
-      Errors([
-        differs("Int"),
-        differs(~at="String", ~name="U", "[Int]"),
-      ]),
+      Errors([differs("Int"), differs(~at="String", ~name="U", "[Int]")]),
     ),
   ]
   |> List.map(~f=((name, program, expected)) =>
@@ -2385,7 +2382,8 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
               switch (fault) {
               | Wrong_type => [name, ...others]
               | Right
-              | Too_many => may_be_text((texts, ty)) ? [name, ...others] : others
+              | Too_many =>
+                may_be_text((texts, ty)) ? [name, ...others] : others
               | Missing
               | Wrong_kind => others
               };
