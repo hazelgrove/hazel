@@ -216,59 +216,78 @@ let renamed = (before: CachedStatics.t, after: CachedStatics.t) => {
 
 /* A token replacement keeps the id, unlike delete followed by paste.
    Here we know exactly which definition can be kept. Exercise its
-   identity in both directions, including under an unrelated rename. */
-let replacement = seed => {
-  let (program, needle, repl, keeps_second) =
-    switch (seed mod 8) {
-    | 0 => (
-        "let a = 1 in let f = fun n -> n + a in f(2)",
-        "1",
-        Int.to_string(seed + 2),
-        true,
-      )
-    | 1 => (
-        "let a = 1 in let f = ? in f",
-        "a",
-        "v" ++ Int.to_string(seed),
-        true,
-      )
-    | 2 => (
-        "type T = Int in type U = T in let a : U = 1 in type U = Bool in let b = a in b + 1",
-        "Int",
-        "Float",
-        false,
-      )
-    | 3 => (
-        "module M = { module N = { let x = 1; let y = x }; let p = N.y } in let b = M.p in b + 1",
-        "1",
-        "true",
-        false,
-      )
-    | 4 => (
-        "type S = { let x : Int; let y : Int } in module O = { module M : S = { let x = 1; let y = 2 } } in O.M.x",
-        "Int",
-        "Bool",
-        false,
-      )
-    | 5 => (
-        "type S = Aa + Bb in let h : S = Aa in case h | Aa => 1 | Bb => 2 end",
-        "Bb",
-        "Cc",
-        false,
-      )
-    | 6 => (
-        "use Float in let x = 1.0 + 2.0 in let y = x in y",
-        "Float",
-        "Int",
-        false,
-      )
-    | _ => (
-        "module M = { type T = Int; let x = 1 } in type U = M.T in let y : U = M.x in y",
-        "Int",
-        "Bool",
-        false,
-      )
-    };
+   identity in both directions, including under an unrelated rename.
+   Each is a case of its own, so that a quick run has them all: what is
+   changed, the program, the token and its replacement, and whether the
+   second definition is kept. */
+let replacements = [
+  (
+    "a value of the same type",
+    "let a = 1 in let f = fun n -> n + a in f(2)",
+    "1",
+    "2",
+    true,
+  ),
+  ("a name that is not used", "let a = 1 in let f = ? in f", "a", "v", true),
+  (
+    "a type behind two aliases",
+    "type T = Int in type U = T in let a : U = 1 in type U = Bool in let b = a in b + 1",
+    "Int",
+    "Float",
+    false,
+  ),
+  (
+    "a member of a nested module",
+    "module M = { module N = { let x = 1; let y = x }; let p = N.y } in let b = M.p in b + 1",
+    "1",
+    "true",
+    false,
+  ),
+  (
+    "a named signature",
+    "type S = { let x : Int; let y : Int } in module O = { module M : S = { let x = 1; let y = 2 } } in O.M.x",
+    "Int",
+    "Bool",
+    false,
+  ),
+  (
+    "a constructor's name",
+    "type S = Aa + Bb in let h : S = Aa in case h | Aa => 1 | Bb => 2 end",
+    "Bb",
+    "Cc",
+    false,
+  ),
+  (
+    "the mode of operators",
+    "use Float in let x = 1.0 + 2.0 in let y = x in y",
+    "Float",
+    "Int",
+    false,
+  ),
+  (
+    "a type member",
+    "module M = { type T = Int; let x = 1 } in type U = M.T in let y : U = M.x in y",
+    "Int",
+    "Bool",
+    false,
+  ),
+  (
+    "a type that only the signature around names",
+    "type T = Int in module M : { let x : T } = { let x = 1 } in M.x",
+    "Int",
+    "Bool",
+    false,
+  ),
+  (
+    "a constructor that only a pattern names",
+    "type T = + A(Int) in let f = fun A(n) -> n in f",
+    "Int",
+    "Bool",
+    false,
+  ),
+];
+
+let replacement = ((_, program, needle, repl, keeps_second), ()) => {
   let seg = CorpusUtil.seg_of(program);
   let (new_seg, changed) =
     CorpusUtil.edit_token(~at=`First, ~keep_id=true, ~needle, ~repl, seg);
@@ -298,7 +317,6 @@ let law =
     "after edits, undo and redo every info agrees with a whole walk",
     QCheck.(pair(bool, int_bound(0xffffff))),
     ((members, seed)) => {
-      replacement(seed);
       let root: Sort.t = members ? Mod : Exp;
       let rand = Stdlib.Random.State.make([|seed|]);
       let (tokens, gone) = Test_CompletionLaw.Broken.source(~root, seed);
@@ -352,6 +370,28 @@ let law =
       true;
     },
   );
+
+/* Which of two declarations a path starts at is a matter of their order,
+   and neither changes. */
+let reordered = () => {
+  let items =
+    Segment.top_items(
+      CorpusUtil.seg_of(
+        "module A = { type T = Int } in type A = (T=Bool) in let f : A.T = 1 in f",
+      ),
+    );
+  let swapped =
+    switch (items) {
+    | [a, b, ...rest] => [b, a, ...rest]
+    | []
+    | [_] => fail("expected three items")
+    };
+  List.fold(
+    [items, swapped, items], ~init=CachedStatics.empty, ~f=(previous, items) =>
+    step(~root=Exp, previous, Zipper.unzip(List.concat(items)))
+  )
+  |> ignore;
+};
 
 let statement = () => {
   let seg = CorpusUtil.seg_of(~root=Mod, "let a = 1; a + 1; let b = 3");
@@ -450,10 +490,22 @@ let tests = (
         shared,
       ),
     ),
+    test_case(
+      "a type and a module of one name change places",
+      `Quick,
+      reordered,
+    ),
     test_case("a statement at Mod", `Quick, statement),
     test_case("a probe moves from binder to definition", `Quick, probe),
     test_case("4000 lets", `Slow, () => long(false)),
     test_case("4000 members", `Slow, () => long(true)),
   ]
+  @ List.map(replacements, ~f=((name, _, _, _, _) as r) =>
+      test_case(
+        "changed, undone and redone: " ++ name,
+        `Quick,
+        replacement(r),
+      )
+    )
   @ law,
 );
