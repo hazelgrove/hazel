@@ -8,7 +8,7 @@ open IdTagged.FreshGrammar;
    so these pin what Hazel computes for the cases where Stdlib's and Core's
    Float (or a careless swap) could differ. */
 
-let imp_of = (name: string): (DHExp.t => option(DHExp.t)) => {
+let imp_of = (name: string): (DHExp.t => BuiltinsUtil.outcome) => {
   let named = (f: BuiltinsUtil.fn) => String.equal(f.name, name);
   switch (List.find(~f=named, BuiltinsBase.numeric_fns)) {
   | Some(f) => f.imp
@@ -16,15 +16,16 @@ let imp_of = (name: string): (DHExp.t => option(DHExp.t)) => {
   };
 };
 
-let as_float = (d: option(DHExp.t)): float =>
+let as_float = (d: BuiltinsUtil.outcome): float =>
   switch (d) {
-  | Some(d) =>
+  | Some(Ok(d)) =>
     switch (Unboxing.unbox(Atom(Float), d)) {
     | Matches(f) => f
     | DoesNotMatch
     | IndetMatch =>
       failwith("expected a Float result, got " ++ DHExp.show(d))
     }
+  | Some(Error(_)) => failwith("builtin raised a dynamic error")
   | None => failwith("builtin did not reduce")
   };
 
@@ -189,17 +190,12 @@ let mod_tests = [
       [0., (-0.)],
       ~f=n => {
         let args = Exp.tuple([Exp.float(7.), Exp.float(n)]);
-        let expected =
-          Exp.dynamic_error_hole(
-            Exp.ap(Forward, Exp.builtin_fun("float_mod"), args),
-            DivideByZero,
-          );
         let is_div_by_zero =
-          Option.equal(
-            DHExp.fast_equal,
-            imp_of("float_mod", args),
-            Some(expected),
-          );
+          switch (imp_of("float_mod", args)) {
+          | Some(Error(DivideByZero)) => true
+          | Some(Error(_) | Ok(_))
+          | None => false
+          };
         check(bool, Fmt.str("float_mod(7., %g)", n), true, is_div_by_zero);
       },
     )

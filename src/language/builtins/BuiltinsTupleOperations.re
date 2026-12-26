@@ -70,7 +70,7 @@ let builtins: list(BuiltinsUtil.fn) = [
               TupleEntry.labeled(name, Fresh.Exp.list_lit(es))
             ),
         )
-        |> Option.map(~f=Exp.to_tuple);
+        |> Option.map(~f=entries => Ok(Exp.to_tuple(entries)));
       }),
     custom_statics: Some(GroupByLabel),
   },
@@ -108,7 +108,7 @@ let builtins: list(BuiltinsUtil.fn) = [
             )
           )
         );
-      Some(IdTagged.FreshGrammar.Exp.list_lit(unpivoted_entries));
+      Some(Ok(IdTagged.FreshGrammar.Exp.list_lit(unpivoted_entries)));
     },
     custom_statics: Some(Ctx.ToLvs),
   },
@@ -170,7 +170,7 @@ let builtins: list(BuiltinsUtil.fn) = [
           elems,
         );
 
-      Some(Exp.to_tuple(tuple_entries));
+      Some(Ok(Exp.to_tuple(tuple_entries)));
     },
     custom_statics: None,
   },
@@ -181,10 +181,12 @@ let builtins: list(BuiltinsUtil.fn) = [
     imp: d => {
       open OptUtil.Syntax;
       let+ (tup, labels) = tuple_and_labels(d);
-      LabelOperations.(
-        value(
-          project(~field=field_of(tup), List.map(labels, ~f=Option.some)),
-        )
+      Ok(
+        LabelOperations.(
+          value(
+            project(~field=field_of(tup), List.map(labels, ~f=Option.some)),
+          )
+        ),
       );
     },
     custom_statics: Some(Ctx.ProjectLabels),
@@ -196,10 +198,12 @@ let builtins: list(BuiltinsUtil.fn) = [
     imp: d => {
       open OptUtil.Syntax;
       let+ (tup, labels) = tuple_and_labels(d);
-      LabelOperations.(
-        value(
-          select(~field=field_of(tup), List.map(labels, ~f=Option.some)),
-        )
+      Ok(
+        LabelOperations.(
+          value(
+            select(~field=field_of(tup), List.map(labels, ~f=Option.some)),
+          )
+        ),
       );
     },
     custom_statics: Some(SelectLabels),
@@ -219,7 +223,7 @@ let builtins: list(BuiltinsUtil.fn) = [
       && List.exists(labels, ~f=label =>
            !List.mem(names, label, ~equal=String.equal)
          )
-        ? None : Some(LabelOperations.(value(omit(labels, entries))));
+        ? None : Some(Ok(LabelOperations.(value(omit(labels, entries)))));
     },
     custom_statics: Some(OmitLabels),
   },
@@ -229,7 +233,7 @@ let builtins: list(BuiltinsUtil.fn) = [
     ret: Unknown(Internal),
     imp: d => {
       let-unbox entries = (TupleEntries, d);
-      Some(LabelOperations.(value(omit_all(entries))));
+      Some(Ok(LabelOperations.(value(omit_all(entries)))));
     },
     custom_statics: Some(OmitAllLabels),
   },

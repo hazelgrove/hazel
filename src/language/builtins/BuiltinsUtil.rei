@@ -4,12 +4,16 @@ type const = {
   typ: Typ.term,
   imp: DHExp.t,
 };
+/* None if the argument doesn't (yet) determine the result, so the call is
+   indeterminate; Some(Error(_)) for a dynamic error, which the evaluator
+   reports by wrapping the call in an error hole. */
+type outcome = option(result(DHExp.t, InvalidOperationError.t));
 [@deriving (show({ with_path: false }), sexp)]
 type fn = {
   name: Var.t,
   arg: Typ.term,
   ret: Typ.term,
-  imp: DHExp.t => option(DHExp.t),
+  imp: DHExp.t => outcome,
   custom_statics: option(Ctx.custom_statics),
 };
 /* `fix self -> body`. Every builtin written in Hazel is one, even if it does
@@ -33,15 +37,14 @@ type builtin =
   | Fn(fn)
   | HazelFn(hazel_fn);
 [@deriving (show({ with_path: false }), sexp)]
-type forms = Util.VarMap.t_(DHExp.t => option(DHExp.t));
+type forms = Util.VarMap.t_(DHExp.t => outcome);
 module Fresh = IdTagged.FreshGrammar;
 let fn_builtin: fn => builtin;
 let const_builtin: const => builtin;
 let hazel_fn_builtin: hazel_fn => builtin;
 let fixpoint: (Var.t, Exp.t) => fixpoint;
 let ctx_entry_of_builtin: builtin => Ctx.entry;
-let form_of_builtin:
-  builtin => option((string, TermBase.exp_t => option(TermBase.exp_t)));
+let form_of_builtin: builtin => option((string, DHExp.t => outcome));
 /* The library term named `name` with ids that depend only on the name and
    node order, so every process (UI, evaluator workers) gives it the same
    ones. */
@@ -56,11 +59,7 @@ let extend: (Util.VarMap.t_(builtin), builtin) => Util.VarMap.t_(builtin);
 let to_map: list(builtin) => Util.VarMap.t_(builtin);
 let (let-unbox):
   ((Unboxing.unbox_request('a), DHExp.t), 'a => option('b)) => option('b);
-let binary:
-  ((DHExp.t, DHExp.t) => option(DHExp.t), DHExp.t) => option(DHExp.t);
-let ternary:
-  ((DHExp.t, DHExp.t, DHExp.t) => option(DHExp.t), DHExp.t) =>
-  option(DHExp.t);
-let float_op:
-  (float => float, DHExp.t) => option(Grammar.exp_t(IdTagged.IdTag.t));
+let binary: ((DHExp.t, DHExp.t) => outcome, DHExp.t) => outcome;
+let ternary: ((DHExp.t, DHExp.t, DHExp.t) => outcome, DHExp.t) => outcome;
+let float_op: (float => float, DHExp.t) => outcome;
 let of_atom_builtin: ((string, Atom.builtin)) => builtin;

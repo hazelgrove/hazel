@@ -7,6 +7,15 @@ let ord_eq_testable: testable(DHExp.t) =
     DHExp.term_of(a) == DHExp.term_of(b)
   );
 
+/* A builtin's outcome: indeterminate, a value, or a dynamic error. */
+let outcome_testable: testable(BuiltinsUtil.outcome) =
+  option(
+    result(
+      ord_eq_testable,
+      testable(InvalidOperationError.pp, InvalidOperationError.equal),
+    ),
+  );
+
 let invert_ord_tests = {
   let imp = BuiltinsADT.invert_ord.imp;
   [
@@ -15,25 +24,25 @@ let invert_ord_tests = {
     ),
     test_case("invert_ord(Lt) = Gt", `Quick, () =>
       check(
-        option(ord_eq_testable),
+        outcome_testable,
         "Lt -> Gt",
-        Some(BuiltinsADT.Ord.gt),
+        Some(Ok(BuiltinsADT.Ord.gt)),
         imp(BuiltinsADT.Ord.lt),
       )
     ),
     test_case("invert_ord(Gt) = Lt", `Quick, () =>
       check(
-        option(ord_eq_testable),
+        outcome_testable,
         "Gt -> Lt",
-        Some(BuiltinsADT.Ord.lt),
+        Some(Ok(BuiltinsADT.Ord.lt)),
         imp(BuiltinsADT.Ord.gt),
       )
     ),
     test_case("invert_ord(Eq) = Eq", `Quick, () =>
       check(
-        option(ord_eq_testable),
+        outcome_testable,
         "Eq -> Eq",
-        Some(BuiltinsADT.Ord.eq),
+        Some(Ok(BuiltinsADT.Ord.eq)),
         imp(BuiltinsADT.Ord.eq),
       )
     ),
@@ -63,25 +72,25 @@ let of_atom_compare_tests = {
     ),
     test_case("of_atom_compare: 1 < 2 returns Lt", `Quick, () =>
       check(
-        option(ord_eq_testable),
+        outcome_testable,
         "Lt",
-        Some(BuiltinsADT.Ord.lt),
+        Some(Ok(BuiltinsADT.Ord.lt)),
         fn.imp(pair(1, 2)),
       )
     ),
     test_case("of_atom_compare: 2 == 2 returns Eq", `Quick, () =>
       check(
-        option(ord_eq_testable),
+        outcome_testable,
         "Eq",
-        Some(BuiltinsADT.Ord.eq),
+        Some(Ok(BuiltinsADT.Ord.eq)),
         fn.imp(pair(2, 2)),
       )
     ),
     test_case("of_atom_compare: 3 > 2 returns Gt", `Quick, () =>
       check(
-        option(ord_eq_testable),
+        outcome_testable,
         "Gt",
-        Some(BuiltinsADT.Ord.gt),
+        Some(Ok(BuiltinsADT.Ord.gt)),
         fn.imp(pair(3, 2)),
       )
     ),

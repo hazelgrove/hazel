@@ -209,5 +209,45 @@ let tests = (
         parse_and_evaluate_test(expected, program)
       )
     ),
+    test_case("Builtins on floats, ints and colors return", `Quick, () =>
+      List.iter(
+        [
+          ("is_finite(1.0)", "true"),
+          ("is_infinite(infinity)", "true"),
+          ("is_nan(nan)", "true"),
+          ("abs(0 - 3)", "3"),
+          ("color_lightness(Transparent)", "0."),
+          ("color_lightness(color_mix(Transparent, Transparent, 0.5))", "0."),
+          /* a start past any machine integer finds nothing */
+          ({|string_search("a", "a", 99999999999999999999) + 1|}, "0"),
+        ],
+        ~f=((program, expected)) =>
+        parse_and_evaluate_test(expected, program)
+      )
+    ),
+    /* the parser has no syntax for Nat and SInt literals */
+    test_case(
+      "Builtins on Nat and SInt return",
+      `Quick,
+      () => {
+        let call = (name, a, b) =>
+          ap(Forward, builtin_fun(name), tuple([a, b]));
+        let n = i => nat(Bigint.of_int(i));
+        List.iter(
+          [
+            ("monus(2, 5)", n(0), call("monus", n(2), n(5))),
+            ("monus(5, 2)", n(3), call("monus", n(5), n(2))),
+            ("nat_mod(7, 2)", n(1), call("nat_mod", n(7), n(2))),
+            (
+              "sint_mod(7, 2)",
+              sint(1),
+              call("sint_mod", sint(7), sint(2)),
+            ),
+          ],
+          ~f=((msg, expected, d)) =>
+          evaluation_test(msg, expected, d)
+        );
+      },
+    ),
   ],
 );
