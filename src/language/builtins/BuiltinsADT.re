@@ -585,7 +585,11 @@ module SpliceFns = {
       fn_name,
       Exp.fn(
         param,
-        Exp.ap(Forward, Exp.constructor(name, None), Exp.tuple([given, pure])),
+        Exp.ap(
+          Forward,
+          Exp.constructor(name, None),
+          Exp.tuple([given, pure]),
+        ),
         None,
         Some(fn_name ++ "+"),
       ),
