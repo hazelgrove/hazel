@@ -2386,6 +2386,12 @@ and parenthesize_label =
               ) => kids
             /* a name: bare, it would be the label */
             | (None, None, _) => [enclose(kid)]
+            /* A prefix such as `use T in` can take the next comma
+               into its body, as in [x.(use T in y), z]. */
+            | (None, Some(p), _)
+                when beside == Precedence.dot && p >= Precedence.if_ => [
+                enclose(kid),
+              ]
             /* Only the side facing the dot or equals sign competes with it.
                In x.a !!! -1 the minus on the far side cannot take the dot. */
             | (left, right, _) =>

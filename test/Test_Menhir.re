@@ -3960,6 +3960,15 @@ let found_read_back = [
     AST.(Dot(Deferral, TupleExp([Atom(Int(Bigint.zero))]))),
   ),
   menhir_ast_roundtrip_test(
+    "A use after a dot stops at the next list element",
+    AST.(
+      ListExp([
+        Dot(Var("x"), Use(IntType, Var("x"))),
+        Atom(Int(Bigint.zero)),
+      ])
+    ),
+  ),
+  menhir_ast_roundtrip_test(
     "Unit after a dot",
     AST.(Dot(Deferral, TupleExp([]))),
   ),
