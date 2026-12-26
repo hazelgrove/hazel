@@ -172,11 +172,7 @@ module M: Projector = {
         switch (commit(msg, html)) {
         | Ok(new_html) =>
           let write =
-            parent(
-              SetSyntax(
-                info.utility.term_to_seg(~inline=true, Exp(new_html)),
-              ),
-            );
+            parent(SetSyntax(info.utility.exp_to_seg(~inline=true, new_html)));
           switch (model) {
           /* The message an earlier msg left goes once one writes. */
           | Some(_) => Effect.Many([local(Written), write])
