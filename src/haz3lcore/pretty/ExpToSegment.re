@@ -2797,7 +2797,7 @@ let rec drv_exp_to_pretty =
   let content =
     switch (syntax |> Drv.Exp.term_of) {
     | Hole(h) => drv_type_hole_to_pretty(~settings, h)
-    | Quote(e) => text_to_pretty(id, Sort.Drv(sort), "$" ++ e)
+    | Quote(e) => text_to_pretty(id, Sort.Drv(sort), e)
     | Parens(e) =>
       let+ e = go(e, ~sort);
       [mk_form(Parens, id, [e])];

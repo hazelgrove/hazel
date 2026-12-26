@@ -1242,6 +1242,14 @@ let tests = (
     test_case("parse |- as Entail", `Quick, test_parse_entail),
     test_case("parse [A, B] as Ctx", `Quick, test_parse_ctx_literal),
     test_case("parse [] as empty Ctx", `Quick, test_parse_empty_ctx),
+    test_case("a quotation keeps its single dollar", `Quick, () =>
+      check(
+        string,
+        "printed",
+        "of_jdmt $a end",
+        print_drv(parse_prop("$a")),
+      )
+    ),
     test_case("parse large numbers", `Quick, test_parse_large_numbers),
     /* abbreviations */
     test_case("parse $a as Quote", `Quick, test_parse_dollar_var_is_quote),
