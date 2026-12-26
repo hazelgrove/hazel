@@ -141,7 +141,9 @@ type probe =
   /* the call of this frame, made in that call */
   | StepInto(list(Id.t), Language.CallStack.frame)
   | Pin(list(Id.t))
-  | RemoveAll;
+  | RemoveAll
+  | ShowSteps(Language.Sample.span_ref)
+  | HideSteps;
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type destruct =
@@ -267,6 +269,8 @@ let is_edit: t => bool =
     /* these the focus only; a probe that they add is seen to by the targets
        (CodeWithStatics.calculate) */
     | StepInto(_)
+    | ShowSteps(_)
+    | HideSteps
     | Pin(_) => false
     };
 
@@ -313,6 +317,7 @@ let is_historic: t => bool =
     | Escape(_)
     | EscapeToLineEnd(_) => false
     }
+  | Probe(ShowSteps(_) | HideSteps) => false
   | Probe(_) => true;
 
 let should_animate: t => bool =

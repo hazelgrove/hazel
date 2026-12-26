@@ -602,6 +602,7 @@ module Update = {
                 dynamics: false,
               },
           ~autoprobe_mode=model.globals.settings.autoprobe_mode,
+          ~tail_probe=model.globals.settings.tail_probe,
           ~schedule_action=a => schedule_action(Editors(a)),
           ~is_edited,
           model.editors,
@@ -1033,7 +1034,40 @@ module View = {
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
     };
-    let bottom_bar = CursorInspector.view(~globals, cursor);
+    /* the slide program's dynamics, at the inspector's right end */
+    let dynamics =
+      switch (editors) {
+      | Scratch(m)
+      | Documentation(m) =>
+        switch (List.nth(m.scratchpads, m.current)) {
+        | Some({ kind: Code({ editor, _ }), dormant: false, _ })
+            when globals.settings.core.dynamics =>
+          let tail = globals.settings.tail_probe;
+          Some(
+            EvalResult.View.dynamics(
+              ~tail,
+              ~stopped=
+                tail
+                && Option.is_some(
+                     EvalResult.Model.stopped(
+                       ~tail=
+                         editor.editor.editor.state.zipper.refractors.
+                           tail_target,
+                       editor.result,
+                     ),
+                   ),
+              ~toggle_tail=inject(Globals(Set(TailProbe))),
+              editor.result,
+            ),
+          );
+        | Some({ kind: Code(_) | Drv(_), _ })
+        | None => None
+        }
+      | Config(_)
+      | Tutorial(_)
+      | Exercises(_) => None
+      };
+    let bottom_bar = CursorInspector.view(~globals, ~dynamics?, cursor);
     let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =
       Sidebar.view(

@@ -195,6 +195,29 @@ let edited =
   (moves @ actions, final);
 };
 
+/* Closed programs where evaluation reaches the result. Vary both the
+   surrounding bindings and which of them the last expression uses. */
+let drawer_programs =
+  QCheck.make(
+    ~print=Fn.id,
+    QCheck.Gen.(
+      map(
+        ((n, k)) => {
+          let x = Int.to_string(n);
+          switch (k) {
+          | 0 => "let x = " ++ x ++ " in x + 1"
+          | 1 => "module M = { let x = " ++ x ++ " } in M.x"
+          | 2 => "let f = fun x -> x * 2 in f(" ++ x ++ ")"
+          | 3 => "{ 1; let x = " ++ x ++ " }"
+          | 4 => "let x = " ++ x ++ " in test x == x end; (x, x + 1)"
+          | _ => "let x = " ++ x ++ " in if x == 0 then 0 else x - 1"
+          };
+        },
+        pair(int_bound(100), int_bound(5)),
+      )
+    ),
+  );
+
 /* Small enough for the caret to reach every member. Include blank
    lines either side of comments, literal projectors and open forms. */
 let item_programs = (~root): array(string) => {
@@ -210,6 +233,8 @@ let item_programs = (~root): array(string) => {
     "let x = [1, 2]" ++ sep ++ "\nlet y = (x",
     "let f = fun x -> x" ++ sep ++ "\nf(2) + 3 * 4",
     "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
+    outer("  theorem one = 1 == 1 in 1;\n  let x = 2", "M.x"),
+    "theorem ok = 1 == 1 in\nlet n = 1 in\nn",
     outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
     outer("  let a = 1;\n  let b = ", "M.a"),
     outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),

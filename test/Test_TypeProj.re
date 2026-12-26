@@ -35,6 +35,7 @@ let shown_on = (~utility, ~on_binder=false, x: string, code: string): string => 
       TypeProj.M.view({
         model,
         info: {
+          program_value: false,
           id: Info.id_of(info),
           syntax: [],
           statics: Some(info),

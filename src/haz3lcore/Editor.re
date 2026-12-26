@@ -199,6 +199,7 @@ module Update = {
             {
               ...r,
               line_edited: Action.is_program_edit(a),
+              stepping: Action.is_program_edit(a) ? None : r.stepping,
             }
           ),
       },
@@ -210,6 +211,7 @@ module Update = {
       (
         ~settings: Language.CoreSettings.t,
         ~autoprobe_mode: AutoProbe.t,
+        ~tail_probe=false,
         ~is_edited,
         /* the run that new_dynamics come from */
         ~run: Dynamics.run,
@@ -268,6 +270,30 @@ module Update = {
         ~dynamics=new_dynamics,
         zipper,
       );
+
+    let zipper =
+      AutoProbePerform.update_tail(
+        ~on=tail_probe && settings.dynamics,
+        ~syntax,
+        ~info_map=statics.info_map,
+        zipper,
+      );
+
+    /* A stepper closes with its probe, which auto-probe and the program's
+       drawer remove here, and any other action before. */
+    let zipper =
+      switch (zipper.refractors.stepping) {
+      | Some({ probe_id, _ })
+          when !SampleFocusPerform.has_probe(probe_id, zipper) =>
+        Zipper.update_refractors(zipper, r =>
+          {
+            ...r,
+            stepping: None,
+          }
+        )
+      | Some(_)
+      | None => zipper
+      };
 
     /* 4. Those can have moved the sample focus or placed probes, and the view
      * draws the drawers as they are now. */

@@ -42,6 +42,7 @@ let row_range =
 
 let mk_data =
     (
+      ~tail=None,
       ~owner,
       ~refractors: Zipper.Refractor.Map.t,
       ~syntax: CachedSyntax.t,
@@ -60,12 +61,36 @@ let mk_data =
   /* measure + cull BEFORE building per-refractor data: in All mode there are
    * hundreds of refractors but few on screen, so building all then discarding dominated cost */
   Id.Map.to_alist(refractors)
-  |> List.filter_map(~f=((id, entry)) =>
-       measurement_of_term(id, term_data, measured)
+  |> List.filter_map(~f=((id, entry: Refractors.entry)) =>
+       (
+         if (ProjectorInfo.is_program_value(~tail, id, entry.kind, entry.model)) {
+           /* After any trailing lines. The code box already includes the
+              extent of a display beyond its end (ScrollWidth). */
+           let last =
+             Util.Point.{
+               row: max(0, Measured.total_rows(measured) - 1),
+               col: 0,
+             };
+           Some(
+             Measured.{
+               origin: last,
+               last,
+             },
+           );
+         } else {
+           measurement_of_term(id, term_data, measured);
+         }
+       )
        |> Option.map(~f=measurement => (id, entry, measurement))
      )
   |> ProjectorView.filter_by_visibility(visible, _, ((id, _, measurement)) =>
-       row_range(~refractor_rows, id, measurement)
+       Option.equal(Id.equal, tail, Some(id))
+         ? (measurement.origin.row, Int.max_value)
+         : row_range(
+             ~refractor_rows,
+             CachedSyntax.rows_key(id, term_data),
+             measurement,
+           )
      )
   |> List.map(~f=((id, entry, measurement)) => {
        let syntax_piece = CachedSyntax.refractor_syntax_piece(id, term_data);
@@ -73,6 +98,7 @@ let mk_data =
        let info =
          /* as the shapes were computed */
          ProjectorInfo.mk_info(
+           ~tail,
            ~show_implicit_quantifiers=syntax.shape_show_implicit_quantifiers,
            p,
            ~sample_focus,
@@ -120,18 +146,13 @@ let all =
       inject: Action.t => Ui_effect.t(unit),
       make_active,
       font_metrics: FontMetrics.t,
+      ~drawer: Id.t => option(Node.t)=_ => None,
       ~core_settings: Language.CoreSettings.t,
-      ~visible: option(Globals.VisibleRows.t)=?,
-      ~refractor_rows: Id.Map.t(int)=Id.Map.empty,
       refractor_data: list(ProjectorView.Model.projector_data),
       refractor_list: list(Id.t),
     ) => {
-  /* usually a no-op (mk_data already culls); kept for callers without visibility info */
-  let get_row_range = (d: ProjectorView.Model.projector_data) =>
-    row_range(~refractor_rows, d.p.id, d.measurement);
   let (base_views, overlay_views) =
     refractor_data
-    |> ProjectorView.filter_by_visibility(visible, _, get_row_range)
     |> List.sort(~compare=ProjectorView.by_measurement)
     |> List.map(~f=data =>
          ProjectorView.split_views(
@@ -139,6 +160,7 @@ let all =
            make_active,
            font_metrics,
            ~core_settings,
+           ~drawer,
            ~skip_inline=true,
            data,
            refractor_list,
@@ -152,4 +174,41 @@ let all =
       [div_c("base", base_views), div_c("overlays", overlay_views)],
     ),
   ];
+};
+
+/* A proof has no probe, selection or syntax replacement. Its attachment
+   point is the theorem tile itself, including the closing shard. */
+let proofs = (~font_metrics, ~syntax: CachedSyntax.t, ~groups, ~view) => {
+  let nodes =
+    List.filter_map(
+      groups,
+      ~f=((id, group)) => {
+        open Util.OptUtil.Syntax;
+        let* m = Measured.find_opt_by_id(id, syntax.measured);
+        let+ node = view(id, group);
+        let at =
+          Measured.{
+            origin: m.last,
+            last: m.last,
+          };
+        Virtual_dom.Vdom.Node.div(
+          ~key="proof-" ++ Id.to_string(id),
+          ~attrs=[
+            Virtual_dom.Vdom.Attr.classes(["projector", "proof"]),
+            DecUtil.abs_style(at, ~font_metrics),
+          ],
+          [
+            ProjectorView.below_wrapper(
+              font_metrics,
+              m.last.col,
+              ~program_value=false,
+              ~rows=None,
+              node,
+            ),
+          ],
+        );
+      },
+    );
+  List.is_empty(nodes)
+    ? [] : [div_c("refractors", [div_c("base", nodes)])];
 };

@@ -129,7 +129,7 @@ module Page = {
       {|(() => {
         const page = {scroll: 300, cell: 700, probe: 100, connected: true};
         const at = (y, more) => ({
-          getBoundingClientRect: () => ({top: 50 + y()}),
+          getBoundingClientRect: () => ({top: 50 + y(), height: 400}),
           get isConnected() { return page.connected; }, ...more});
         page.main = at(() => 0);
         Object.defineProperty(page.main, "scrollTop", {
@@ -160,8 +160,15 @@ module Page = {
 
   /* How far the page has scrolled once the render is over. */
   let scrolled_by =
-      ({ probe, own_cell, grown, anchored, connected }: t): float => {
+      (~short=false, { probe, own_cell, grown, anchored, connected }: t)
+      : float => {
     let page = Js.Unsafe.fun_call(make, [||]);
+    if (short) {
+      Js.Unsafe.set(page, "scroll", 0.);
+      Js.Unsafe.set(page, "cell", 16.);
+      Js.Unsafe.set(Js.Unsafe.get(page, "main"), "clientHeight", 700);
+    };
+    let start = short ? 0. : 300.;
     let get = name => Js.Unsafe.get(page, name);
     let set = (name, v) => Js.Unsafe.set(page, name, v);
     /* a fresh editor, so that nothing carries over from another case */
@@ -215,10 +222,10 @@ module Page = {
         let after_render = render(drawer(10 + grown));
         let px = float_of_int(grown) *. row_height;
         own_cell ? set("probe", 100. +. px) : set("cell", 700. +. px);
-        set("scroll", 300. +. anchored);
+        set("scroll", start +. anchored);
         set("connected", Js.bool(connected));
         after_render();
-        get("scroll") -. 300.;
+        get("scroll") -. start;
       },
     );
   };
@@ -227,6 +234,26 @@ module Page = {
 let tests = (
   "RefractorShift",
   [
+    test_case(
+      "a short program keeps its first line when a proof opens", `Quick, () =>
+      List.iter([0., 25.], ~f=anchored =>
+        check(
+          float(0.01),
+          "no scroll",
+          0.,
+          Page.scrolled_by(
+            ~short=true,
+            {
+              probe: false,
+              own_cell: true,
+              grown: 1,
+              anchored,
+              connected: true,
+            },
+          ),
+        )
+      )
+    ),
     test_case("a drawer opening above the locus counts its rows", `Quick, () =>
       check(int, "delta", 3, delta(~locus_row=3, [], [("a", 3)]))
     ),

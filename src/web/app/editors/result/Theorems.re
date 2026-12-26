@@ -3,6 +3,16 @@ open Calc.Syntax;
 open Language;
 open Poly;
 
+/* proofs step with proof rules on, every step kept */
+let proof_core = (core: CoreSettings.t): CoreSettings.t => {
+  ...core,
+  evaluation: {
+    ...core.evaluation,
+    enable_proof: true,
+    stepper_history: true,
+  },
+};
+
 module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type theorem = {
@@ -30,6 +40,9 @@ module Model = {
   type t = {
     thm_map: Id.Map.t(theorem),
     thms: Calc.saved(list(Id.t)),
+    /* a proof drawer's step the pointer last went to, as ProbeSteps.focus:
+       its editors draw their selections and take the keys */
+    focus: option((int, StepperView.Focus.t)),
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -38,6 +51,7 @@ module Model = {
   let init = {
     thm_map: Id.Map.empty,
     thms: Calc.Pending,
+    focus: None,
   };
 
   let persist = (model: t): persistent => {
@@ -60,6 +74,7 @@ module Model = {
         }
       ),
     thms: Calc.Pending,
+    focus: None,
   };
 
   let get_score = (model: t): option((float, float)) => {
@@ -92,20 +107,14 @@ module Update = {
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
-    | TheoremUpdate(int, StepperView.Update.t);
+    | TheoremUpdate(int, StepperView.Update.t)
+    | TheoremFocus(option((int, StepperView.Focus.t)));
 
   let update = (~settings, action, model: Model.t): Updated.t(Model.t) => {
     let settings =
       Settings.Model.{
         ...settings,
-        core: {
-          ...settings.core,
-          evaluation: {
-            ...settings.core.evaluation,
-            enable_proof: true,
-            stepper_history: true,
-          },
-        },
+        core: proof_core(settings.core),
       };
     switch (action) {
     | TheoremUpdate(n, action) =>
@@ -134,6 +143,12 @@ module Update = {
         };
       | None => model |> Updated.raise_invalid_action
       };
+    | TheoremFocus(focus) =>
+      {
+        ...model,
+        focus,
+      }
+      |> Updated.return_quiet
     };
   };
 
@@ -142,20 +157,12 @@ module Update = {
         ~settings: Calc.t(CoreSettings.t),
         ~statics: Calc.t(Haz3lcore.CachedStatics.t),
         ~dynamics: Calc.t(option(Dynamics.t)),
-        { thm_map, thms }: Model.t,
+        { thm_map, thms, focus }: Model.t,
       ) => {
-    let settings' = {
-      ...Calc.get_value(settings),
-      evaluation: {
-        ...Calc.get_value(settings).evaluation,
-        enable_proof: true,
-        stepper_history: true,
-      },
-    };
     let settings =
       switch (settings) {
-      | OldValue(_) => Calc.OldValue(settings')
-      | NewValue(_) => Calc.NewValue(settings')
+      | OldValue(s) => Calc.OldValue(proof_core(s))
+      | NewValue(s) => Calc.NewValue(proof_core(s))
       };
     let thms =
       thms
@@ -166,16 +173,9 @@ module Update = {
           | None => []
           | Some(d) => d.theorems
           };
-        let theorems =
-          List.map(
-            ~f=
-              ((a, b, c, d)) => {
-                let d' = ProofRule.exp_to_rule(d);
-                (a, b, c, d');
-              },
-            theorems,
-          );
-        List.rev_map(~f=((id, _, _, _)) => id, theorems);
+        /* A theorem in a function is met at every call; it has one proof. */
+        List.rev_map(~f=((id, _, _, _)) => id, theorems)
+        |> List.stable_dedup(~compare=Id.compare);
       }
       |> Calc.old_if_same'(thms);
 
@@ -268,6 +268,7 @@ module Update = {
     Model.{
       thm_map,
       thms: thms |> Calc.save,
+      focus,
     };
   };
 };
@@ -298,8 +299,128 @@ module Focus = {
   };
 };
 
+/* A line reserves the maximum of the heights deferred to its end.
+   Put proofs that share it in one drawer, in evaluation order. The
+   extra rows change row numbers but never which tiles share a line. */
+type group = list((int, Id.t));
+let groups = (~measured, model: Model.t) =>
+  Calc.get_saved([], model.thms)
+  |> List.filter_mapi(~f=(idx, id) =>
+       Haz3lcore.Measured.find_opt_by_id(id, measured)
+       |> Option.map(~f=(m: Haz3lcore.Measured.measurement) =>
+            (m.last.row, (idx, id))
+          )
+     )
+  |> List.group(~break=((r, _), (s, _)) => r != s)
+  |> List.map(~f=g => (snd(List.hd_exn(g)) |> snd, List.map(g, ~f=snd)));
+
+let rows =
+    (~measured, ~settings: CoreSettings.t, model: Model.t): Id.Map.t(int) =>
+  groups(~measured, model)
+  |> List.fold(
+       ~init=Id.Map.empty,
+       ~f=(rows, (key, proofs)) => {
+         let data =
+           List.sum(
+             (module Int),
+             proofs,
+             ~f=((_, id)) => {
+               let thm = Id.Map.find_exn(model.thm_map, id);
+               1
+               + ProbeSteps.stepper_rows(
+                   ~settings=proof_core(settings),
+                   thm.stepper_view,
+                 );
+             },
+           );
+         Id.Map.set(rows, ~key, ~data);
+       },
+     );
+
 module View = {
   open WebUtil;
+
+  let proof_globals = (globals: Globals.t): Globals.t => {
+    ...globals,
+    settings: {
+      ...globals.settings,
+      core: proof_core(globals.settings.core),
+    },
+  };
+
+  /* a theorem's stepper: a step taking focus goes to [take_focus] */
+  let stepper = (~globals, ~take_focus, ~inject, ~selected, idx, stepper_view) =>
+    StepperView.View.view(
+      ~globals,
+      ~signal=
+        fun
+        | MakeActive(f) => take_focus((idx, f))
+        | HideStepper => Ui_effect.Ignore,
+      ~inject=a => inject(Update.TheoremUpdate(idx, a)),
+      ~selected=
+        switch (selected) {
+        | Some((idx', s)) when idx == idx' => Some(s)
+        | _ => None
+        },
+      ~is_toplevel=false,
+      stepper_view,
+    );
+
+  /* one theorem's proof, for its drawer: the steps drawer's title bar,
+     and its focus kept in the model, as the steps drawer's is */
+  let view_one =
+      (
+        ~globals: Globals.t,
+        ~inject: Update.t => Ui_effect.t(unit),
+        model: Model.t,
+        (idx, id),
+      )
+      : option(Node.t) => {
+    let globals = proof_globals(globals);
+    switch (Id.Map.find(model.thm_map, id)) {
+    | Some(thm) =>
+      let proven =
+        StepperView.Model.get_validity(thm.stepper_view) == Some(true);
+      Some(
+        div_c(
+          "theorem",
+          [
+            ProbeSteps.bar(
+              ~classes=["theorem-header"],
+              ~label="Proof",
+              ~name=thm.name,
+              ~status=[
+                Node.div(
+                  ~attrs=[
+                    Attr.classes([
+                      "theorem-status",
+                      proven ? "true" : "unknown",
+                    ]),
+                  ],
+                  [Node.text(proven ? "proven" : "incomplete")],
+                ),
+              ],
+              ~undo=
+                Option.map(
+                  ~f=a => inject(Update.TheoremUpdate(idx, a)),
+                  StepperView.Update.undo(thm.stepper_view),
+                ),
+              [],
+            ),
+            ...stepper(
+                 ~globals,
+                 ~take_focus=f => inject(Update.TheoremFocus(Some(f))),
+                 ~inject,
+                 ~selected=model.focus,
+                 idx,
+                 thm.stepper_view,
+               ),
+          ],
+        ),
+      );
+    | _ => None
+    };
+  };
 
   let view =
       (
@@ -309,20 +430,7 @@ module View = {
         ~selected: option(Focus.t),
         model: Model.t,
       ) => {
-    let globals = {
-      ...globals,
-      settings: {
-        ...globals.settings,
-        core: {
-          ...globals.settings.core,
-          evaluation: {
-            ...globals.settings.core.evaluation,
-            enable_proof: true,
-            stepper_history: true,
-          },
-        },
-      },
-    };
+    let globals = proof_globals(globals);
     switch (model.thms |> Calc.get_saved([])) {
     | [] => []
     | xs =>
@@ -354,23 +462,20 @@ module View = {
                   status,
                 ],
               );
-            let stepper =
-              StepperView.View.view(
-                ~globals,
-                ~signal=
-                  fun
-                  | MakeActive(f) => take_focus((idx, f))
-                  | HideStepper => Ui_effect.Ignore,
-                ~inject=a => inject(Update.TheoremUpdate(idx, a)),
-                ~selected=
-                  switch (selected) {
-                  | Some((idx', s)) when idx == idx' => Some(s)
-                  | _ => None
-                  },
-                ~is_toplevel=false,
-                stepper_view,
-              );
-            div_c("theorem", [header, ...stepper]);
+            div_c(
+              "theorem",
+              [
+                header,
+                ...stepper(
+                     ~globals,
+                     ~take_focus,
+                     ~inject,
+                     ~selected,
+                     idx,
+                     stepper_view,
+                   ),
+              ],
+            );
           },
         xs,
       )

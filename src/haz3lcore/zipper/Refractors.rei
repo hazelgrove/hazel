@@ -41,6 +41,12 @@ type t = {
   /* That anchor is the whole program's, which Auto Probe's All mode takes. */
   [@sexp.bool]
   autoprobe_all: bool,
+  [@sexp.option]
+  tail_target: option(Id.t),
+  [@sexp.option]
+  stepping: option(Language.Sample.span_ref),
+  [@sexp.default Id.Map.empty]
+  drawer_rows: Id.Map.t(int),
   pending_probe_cursor: option(pending_probe_cursor),
   /* The last action edited the program, and has not yet requested the focus
      for the line it edited. */

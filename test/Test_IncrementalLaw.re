@@ -573,11 +573,86 @@ let history = {
   );
 };
 
+/* A resize does not mark the syntax old. Exercise that path as well
+   as the ordinary edits, including edits that remove the theorem. */
+let drawers = {
+  let root = Sort.Exp;
+  let programs =
+    Array.map(Fuzz.item_programs(~root), ~f=s =>
+      "theorem two = 2 == 2 in\n" ++ s
+    );
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=35,
+    "after edits, opening, resizing and closing a drawer agrees with reopening the program",
+    Fuzz.edits_of(programs),
+    ((_, left, _) as case) => {
+      let prev = ref(None);
+      let observe = (_, z: Zipper.t) => {
+        let (id, syntax) =
+          switch (prev^) {
+          | None =>
+            let s = CachedSyntax.init(~root, z);
+            (Piece.id(List.hd_exn(s.segment)), s);
+          | Some((id, old)) => (id, recalculate(~root, z, old))
+          };
+        let change = (old, h) => {
+          let drawer_rows = h == 0 ? Id.Map.empty : Id.Map.singleton(id, h);
+          let z =
+            Zipper.update_refractors(z, r =>
+              {
+                ...r,
+                drawer_rows,
+              }
+            );
+          let next =
+            CachedSyntax.calculate(
+              ~root,
+              ~show_implicit_quantifiers=false,
+              z,
+              Id.Map.empty,
+              Id.Map.empty,
+              old,
+            );
+          let fresh = CachedSyntax.init(~root, z);
+          require(
+            "live drawers",
+            Id.Map.equal(
+              Int.equal,
+              next.refractor_rows,
+              fresh.refractor_rows,
+            ),
+          );
+          layout_agrees("drawer positions", fresh.measured, next.measured);
+          check(~root, z, next);
+          next;
+        };
+        let heights =
+          Option.is_none(prev^)
+            ? [2, 3 + left mod 4, 0, 2] : [1 + left mod 3];
+        prev := Some((id, List.fold(heights, ~init=syntax, ~f=change)));
+      };
+      ignore(
+        Fuzz.edited(
+          ~root,
+          ~load,
+          ~observe,
+          programs,
+          ~edit=n => [Fuzz.wide_action_of(n)],
+          case,
+        ),
+      );
+      true;
+    },
+  );
+};
+
 let tests = (
   "IncrementalLaw",
   after_edits(~root=Exp)
   @ after_edits(~root=Mod)
   @ operators
+  @ drawers
   @ presentation
   @ splices
   @ stray_closer

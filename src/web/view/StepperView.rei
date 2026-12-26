@@ -14,6 +14,8 @@ module Model: {
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = StepperBase.step_action;
+  /* Takes back the last step shown. */
+  let undo: Model.t => option(t);
   let update:
     (~settings: Settings.t, StepperBase.Stepper.action, Model.t) =>
     Updated.t(Model.t);

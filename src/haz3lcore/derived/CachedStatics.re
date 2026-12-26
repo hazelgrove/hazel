@@ -52,6 +52,20 @@ let up_to_date = (z: Zipper.t, s: t): t =>
 
 let dh_err = (error: string): DHExp.t => Var(error) |> DHExp.fresh;
 
+let statics_disabled = "Statics disabled";
+let dynamics_disabled = "Dynamics & Elaboration disabled";
+
+/* the elaboration's stand-in while statics or dynamics are off: what it
+   evaluates to is no run of the program */
+let is_placeholder = (elaborated: Exp.t): bool =>
+  switch (elaborated.term) {
+  | Var(x) =>
+    String.equal(x, statics_disabled) || String.equal(x, dynamics_disabled)
+  /* dh_err makes every stand-in, and makes only a Var: no other form, of
+     today or later, is one */
+  | _ => false
+  };
+
 /* Predicate for whether a term should be probed when ProbeAll is on.
  * Currently const true - probes all expressions / patterns */
 let should_probe = (info: Info.t): bool =>
@@ -123,7 +137,10 @@ let compute_targets =
           | None => []
           }
         };
-      let spec: Sample.capture_spec = { refs: refs };
+      let spec: Sample.capture_spec = {
+        refs,
+        full: false,
+      };
       Id.Map.set(acc, ~key=id, ~data=spec);
     },
   );
@@ -160,9 +177,9 @@ let init_from_term =
   let warning_ids = Statics.Map.warning_ids(info_map);
   let elaborated =
     switch () {
-    | _ when !settings.statics => dh_err("Statics disabled")
+    | _ when !settings.statics => dh_err(statics_disabled)
     | _ when !settings.dynamics && !settings.elaborate =>
-      dh_err("Dynamics & Elaboration disabled")
+      dh_err(dynamics_disabled)
     | _ => elaborated
     };
   /* A result or a step is shown, not evaluated, so nothing samples it: with

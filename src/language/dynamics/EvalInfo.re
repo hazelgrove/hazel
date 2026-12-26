@@ -22,10 +22,12 @@ type probing = {
   own: SubexpProbeTargets.t,
   /* if the expression is around the pinned call */
   pin: option(pin_witness),
+  full: option(Id.t),
 };
 
 let equal_probing = (a: probing, b: probing): bool =>
   Bool.equal(a.all, b.all)
+  && Option.equal(Id.equal, a.full, b.full)
   && SubexpProbeTargets.equal(a.own, b.own)
   && Option.equal(equal_pin_witness, a.pin, b.pin);
 
@@ -69,7 +71,7 @@ let of_targets = (targets: Sample.targets): t => {
 /* The applications that make up the pinned call, and what they are in:
  * outermost for the cached call itself, and any inner ones so that replacing
  * an inner call with a fresh id invalidates its enclosing definition too. */
-let around_pinned =
+let around_sites =
     (pinned: option(list(Id.t)), info_map: StaticsBase.Map.t)
     : (Id.Map.t(unit), option(pin_witness)) =>
   switch (pinned) {
@@ -115,7 +117,18 @@ let of_info_map =
       info_map: StaticsBase.Map.t,
     )
     : t => {
-  let (around_pinned, witness) = around_pinned(pinned, info_map);
+  let (around_pinned, witness) = around_sites(pinned, info_map);
+  /* At most one stepping site per editor. Just as with a pin, retake
+     the observations of that site and its ancestors (including casts). */
+  let full =
+    Id.Map.fold(
+      targets,
+      ~init=[],
+      ~f=(~key as id, ~data as spec: Sample.capture_spec, ids) =>
+      spec.full ? [id, ...ids] : ids
+    );
+  let (around_full, _) =
+    around_sites(List.is_empty(full) ? None : Some(full), info_map);
   let entry_of =
       (id, { co_ctx, probe_targets, _ }: Info.program, program_term) => {
     program_term,
@@ -123,6 +136,7 @@ let of_info_map =
     probing: {
       all: probe_all,
       own: probe_targets,
+      full: Id.Map.mem(around_full, id) ? List.hd(full) : None,
       pin: Id.Map.mem(around_pinned, id) ? witness : None,
     },
   };
