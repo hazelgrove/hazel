@@ -258,12 +258,13 @@ let found_can_be_written = p => {
   );
 };
 
-let fresh_ids_change_nothing = p => {
+let fresh_ids_change_nothing = (~compare_elab=(_, _) => true, p) => {
   let { left_out, _ } = program_of(p);
   /* Both anew, as a term of several ids gets one, and an error is found by each. */
-  let (map, _) = checked(Exp.replace_all_ids(left_out));
-  let (map', _) = checked(Exp.replace_all_ids(left_out));
-  same_marks(map, map')
+  let (map, el) = checked(Exp.replace_all_ids(left_out));
+  let (map', el') = checked(Exp.replace_all_ids(left_out));
+  compare_elab(el, el')
+  && same_marks(map, map')
   && Written.same_lines(
        Written.types_of_names(map),
        Written.types_of_names(map'),
@@ -683,6 +684,7 @@ let tuple_examples = {
   let on_point = "apply@<" ++ point ++ ",Int>";
   let over_points = "map@<" ++ point ++ ",Int>";
   let points = "id@<[" ++ point ++ "]>";
+  let keep = "let keep : [a] -> [a] = fun xs -> xs in ";
   let mixed = "id@<[?]>";
   [
     (apply ++ sub ++ on_point ++ "((10,3),sub)", Ok("7")),
@@ -860,6 +862,27 @@ let tuple_examples = {
       id ++ mixed ++ "([(b=1,a=2),(10,3),(a=1,b=2)])",
       Error("List literal: NoMeet"),
     ),
+    (
+      "let f = fun x -> [(a=x,b=3),(a=true,b=4)] in f(1)",
+      Error("Number literal: ExpectationMismatch"),
+    ),
+    (
+      "let f = fun x -> case (x,3) | _ => (true,4) end in f(1)",
+      Ok("(true,4)"),
+    ),
+    (keep ++ "keep@<?>([(1,2),(a=2,b=1)])", Error("List literal: NoMeet")),
+    (
+      keep ++ p ++ "keep@<" ++ point ++ ">([(1,2),p])",
+      Ok("[(a=1,b=2),(a=1,b=2)]"),
+    ),
+    (
+      id ++ p ++ points ++ "([(1,2),id@<" ++ point ++ ">(p)])",
+      Ok("[(a=1,b=2),(a=1,b=2)]"),
+    ),
+    (
+      id ++ p ++ "id@<[((a=Int,b=Int),Int)]>([((1,2),1),(p,2)])",
+      Ok("[((a=1,b=2),1),((a=1,b=2),2)]"),
+    ),
   ];
 };
 let check_tuple = ((src, expected)) => {
@@ -892,8 +915,6 @@ let check_tuple = ((src, expected)) => {
   };
 };
 
-/* Keep casts, tuple order, labels and the types carried by lists. The
-   inserted argument can have different parentheses and hole provenance. */
 /* Inference.apply always bundles a group of arguments. The parser
    leaves a group of one unbundled. */
 let single_arg =
@@ -903,6 +924,7 @@ let single_arg =
     | _ => continue(ty)
     }
   );
+/* Keep casts, tuple order, labels and the types carried by lists. */
 let same_program =
   Equality.equality({
     ...Equality.semantic_settings,
@@ -989,6 +1011,45 @@ let tuple_law = (~quick, name, holds) =>
     ),
     holds,
   );
+
+/* The other tuple tells what type x has. No label can come from it:
+   both literals already have the very same labels in the same places. */
+let joined = rs => {
+  module Gen = QCheck.Gen;
+  let labels = Written.tuple_names(rs);
+  let fields =
+    List.map(labels, ~f=l =>
+      List.length(labels) == 1 || Gen.bool(rs) ? l ++ "=" : ""
+    );
+  let i = Gen.int_bound(List.length(fields) - 1, rs);
+  let tuple = value =>
+    "("
+    ++ String.concat(
+         List.mapi(fields, ~f=(j, l) => l ++ (i == j ? value : "0")),
+         ~sep=", ",
+       )
+    ++ ")";
+  let (a, b) =
+    Gen.bool(rs)
+      ? (tuple("x"), tuple("true")) : (tuple("true"), tuple("x"));
+  let body =
+    Gen.oneof_list(
+      [
+        "[" ++ a ++ ", " ++ b ++ "]",
+        "if true then " ++ a ++ " else " ++ b,
+        "case false | true => " ++ a ++ " | false => " ++ b ++ " end",
+      ],
+      rs,
+    );
+  "let f = fun x -> " ++ body ++ " in f(1)";
+};
+let joined_entries = src => {
+  let (m, _) = checked(AtOnce.exp(src));
+  Written.same_lines(
+    Written.marks(m),
+    ["Number literal: ExpectationMismatch"],
+  );
+};
 
 let tests = (
   "Inference",
@@ -1133,7 +1194,7 @@ let tests = (
         },
       ),
     ],
-    List.mapi(List.chunks_of(tuple_examples, ~length=8), ~f=(i, examples) =>
+    List.mapi(List.chunks_of(tuple_examples, ~length=5), ~f=(i, examples) =>
       test_case("tuple arguments " ++ Int.to_string(i), `Quick, () =>
         List.iter(examples, ~f=check_tuple)
       )
@@ -1152,7 +1213,14 @@ let tests = (
     tuple_law(
       ~quick=4,
       "tuple arguments do not depend on ids",
-      fresh_ids_change_nothing,
+      fresh_ids_change_nothing(~compare_elab=same_program),
+    ),
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "equal tuple labels join entries",
+      QCheck.make(joined, ~print=Fn.id),
+      joined_entries,
     ),
     Written.law(
       ~quick=7,
@@ -1179,11 +1247,8 @@ let tests = (
       ~ill=true,
       found_can_be_written,
     ),
-    Written.law(
-      ~quick=5,
-      "no type argument depends on an id",
-      ~ill=true,
-      fresh_ids_change_nothing,
+    Written.law(~quick=5, "no type argument depends on an id", ~ill=true, p =>
+      fresh_ids_change_nothing(p)
     ),
     Written.law(
       ~quick=3,

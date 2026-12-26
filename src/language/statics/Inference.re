@@ -69,15 +69,9 @@ let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
       | _ => Value
       };
     /* A wrapper and what gives it its value have the same expectation. */
-    if (!(
-          Typ.is_open(expected)
-          && (
-            switch (LabeledTupleStaticsHelpers.value_positions(e)) {
-            | [_] => true
-            | _ => false
-            }
-          )
-        )) {
+    switch (LabeledTupleStaticsHelpers.value_positions(e)) {
+    | [_] when Typ.is_open(expected) => ()
+    | _ =>
       t.facts = [
         Fits({
           source,
@@ -86,7 +80,55 @@ let fits = (t, ctx, e: Exp.t, ~expected, ~given) =>
           given,
         }),
         ...t.facts,
-      ];
+      ]
+    };
+  };
+
+/* A list need not have a meet yet. Even inside an entry a type can
+   settle a literal: in [((1,2),3),(p,4)] the first entries have p's
+   type. Meet the outer tuples in place as usual, leaving out what the
+   inner literals alone say. Nothing is arranged here. */
+let nested_entries = (t, ctx, ~expected, elements) =>
+  if (is_looking(t)
+      && Typ.is_open(expected)
+      && Typ.is_unknown(MatchedTyp.list_tolerant(ctx, expected))) {
+    let unknown = Typ.temp(Unknown(Internal));
+    let omitted = ref(false);
+    let outer = (e: Info.exp) =>
+      switch (
+        Exp.strip_wrappers(e.user_term).term,
+        Typ.strip_wrappers(e.elab_syn_ty).term,
+      ) {
+      | (Tuple(entries), Prod(fields))
+          when List.length(entries) == List.length(fields) =>
+        let fields =
+          List.map2_exn(entries, fields, ~f=(entry, field) =>
+            switch (Exp.strip_wrappers(TupleEntry.value(entry)).term) {
+            | Tuple(_) =>
+              omitted := true;
+              TupleEntry.map(_ => unknown, field);
+            | _ => field
+            }
+          );
+        Some(Typ.temp(Prod(fields)));
+      | _ => None
+      };
+    switch (List.map(elements, ~f=outer) |> Option.all) {
+    | Some(tys) when omitted^ =>
+      switch (Typ.meet_all(~empty=unknown, ctx, tys)) {
+      | Some(ty) when !Typ.has_unknown(ty) =>
+        t.facts = [
+          Fits({
+            ctx,
+            expected,
+            given: Typ.temp(List(ty)),
+            source: Together,
+          }),
+          ...t.facts,
+        ]
+      | _ => ()
+      }
+    | _ => ()
     };
   };
 

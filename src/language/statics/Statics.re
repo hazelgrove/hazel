@@ -202,9 +202,9 @@ let joined_parameter = (ctx, m, co_ctx, p, ana) =>
             InfoExp({ user_term: { term: Parens(_) | Projector(_), _ }, _ }) as wrapper,
           ) =>
           above(Info.id_of(wrapper))
-        | parent => parent
+        | parent => Option.map(parent, ~f=info => (id, info))
         };
-      let* parent = above(id);
+      let* (child_id, parent) = above(id);
       switch (parent) {
       | InfoExp({
           label_inference: Some(MultiLabelInference({ matched, _ })),
@@ -212,15 +212,23 @@ let joined_parameter = (ctx, m, co_ctx, p, ana) =>
           _,
         }) =>
         let* (i, _) =
-          List.findi(matched, ~f=(_, child) => Id.equal(child, id));
-        let* whole = above(Info.id_of(parent));
+          List.findi(matched, ~f=(_, child) => Id.equal(child, child_id));
+        let* (tuple_id, whole) = above(Info.id_of(parent));
         switch (whole) {
         | InfoExp({ user_term, elab_syn_ty, marks: [], typ_ctx, _ }) =>
           let* ty =
             switch (user_term.term) {
-            | ListLit(_) => MatchedTyp.list_strict(typ_ctx, elab_syn_ty)
+            | ListLit(([_, _, ..._], _)) =>
+              MatchedTyp.list_strict(typ_ctx, elab_syn_ty)
             | If(_)
-            | Match(_) => Some(elab_syn_ty)
+            | Match(_) =>
+              /* The scrutinee of a case has no part in the meet. */
+              List.exists(
+                LabeledTupleStaticsHelpers.value_positions(user_term),
+                ~f=branch =>
+                Id.equal(Exp.rep_id(branch), tuple_id)
+              )
+                ? Some(elab_syn_ty) : None
             | _ => None
             };
           switch (MatchedTyp.head(typ_ctx, ty).term) {
@@ -1965,6 +1973,7 @@ and uexp_to_info_map_core =
       switch (meet_ty) {
       | None =>
         let unknown = Unknown(Internal) |> Typ.temp;
+        Inference.nested_entries(definition, ctx, ~expected=ana, es);
         let syn_no_meet = SynTy.meet_of(List, unknown);
         /* As in ascribe_branch: of one type, `?`, with the disagreement at the
            mark. */

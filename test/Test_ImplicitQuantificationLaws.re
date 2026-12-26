@@ -1461,10 +1461,11 @@ let definition_of = (f, params, t, e) =>
 /* A list whose elements get their labels from a function parameter, a
    variable in the list, or a result annotation. The type is chosen first.
    After shuffling, a literal may leave out any of its labels. */
+let tuple_names = rs =>
+  Gen.shuffle_list(["a", "b", "c", "d"], rs)
+  |> List.take(_, 1 + Gen.int_bound(3, rs));
 let gen_tuples = (~ill, rs): src => {
-  let names =
-    Gen.shuffle_list(["a", "b", "c", "d"], rs)
-    |> List.take(_, 1 + Gen.int_bound(3, rs));
+  let names = tuple_names(rs);
   let tuple = entries =>
     cat([same("("), sep_by(", ", entries), same(")")]);
   let point =
@@ -1500,10 +1501,12 @@ let gen_tuples = (~ill, rs): src => {
           omitted(),
           same(" end)"),
         ]);
-  let source = Gen.int_bound(2, rs);
+  /* Sometimes there is no type to decide between the literals. */
+  let source = Gen.int_bound(ill && !one ? 3 : 2, rs);
   let entries = [
     omitted(),
-    literal(~omit=true, ~bad=ill, ()),
+    source == 3
+      ? literal(~omit=false, ()) : literal(~omit=true, ~bad=ill, ()),
     Gen.bool(rs) ? branch() : literal(~omit=false, ()),
   ];
   let entries = source == 1 ? [same("p"), ...entries] : entries;
@@ -1513,7 +1516,7 @@ let gen_tuples = (~ill, rs): src => {
       sep_by(", ", Gen.shuffle_list(entries, rs)),
       same("]"),
     ]);
-  let list_ty = "[" ++ point ++ "]";
+  let list_ty = source == 3 ? "[?]" : "[" ++ point ++ "]";
   let (definition, call) =
     if (source == 0) {
       (

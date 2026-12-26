@@ -21,6 +21,14 @@ type fact =
     })
   | Alike(Ctx.t, Typ.t, Typ.t);
 
+type origin =
+  | InType
+  | Supplied
+  | PartOfUnknown
+  | Expected
+  | Joined
+  | FromLiteral(Id.t);
+
 type answer =
   | Found(Typ.t)
   | Waits
@@ -248,6 +256,9 @@ let solve =
     Typ.is_open(ty1) || Typ.is_open(ty2)
       ? Option.value_map(Typ.meet_parts(ctx, ty1, ty2), ~default=[], ~f=snd)
       : [];
+  /* Keep a literal's own type until all the facts are in. Its labels
+     cannot settle another literal. Where the literals are elements or
+     branches, statics has already found what they say together. */
   let given_to =
     List.concat_map(
       facts,
@@ -258,108 +269,116 @@ let solve =
             let direct = Typ.is_unknown(MatchedTyp.head(ctx, expected));
             List.concat_map(
               parts(ctx, expected, given),
-              ~f=((ctx, expected: Typ.t, given)) =>
-              switch (expected.term) {
-              /* The entries were each checked against their own field. Counting
-                 them again here would lose which ones were literals. */
-              | Unknown(Open(_, []))
-                  when !direct && !Poly.equal(source, Value) =>
-                []
-              | Unknown(Open(id, [])) => [
-                  (id, (ctx, false, given, source, direct)),
-                ]
-              /* A type among the elements of a list says what the list is,
-                 even when the elements as written have no meet. */
-              | Unknown(Open(id, [Element, ..._] as path))
-                  when
-                    Poly.equal(source, Value)
-                    && List.for_all(path, ~f=p =>
-                         Poly.equal(p, Grammar.Element)
-                       )
-                    && Option.is_some(
-                         LabeledTupleStaticsHelpers.labels_of_ana(ctx, given),
-                       ) =>
-                let ty =
-                  List.fold(path, ~init=given, ~f=(ty, _) =>
-                    Typ.temp(List(ty))
-                  );
-                [(id, (ctx, false, ty, source, direct))];
-              /* A type that has it is expected of an expression of unknown type. */
-              | _
-                  when
-                    Typ.is_unknown(given)
-                    && (!Typ.is_open(given) || Typ.is_open(expected)) =>
-                List.filter_map(opens(expected), ~f=((id, path)) =>
-                  List.is_empty(path)
-                    ? Some((id, (ctx, true, given, Value, direct))) : None
-                )
-              /* Neither is an unknown here. */
-              | _ =>
-                switch (given.term) {
-                | Unknown(Open(id, []))
+              ~f=((ctx, expected: Typ.t, given: Typ.t)) => {
+                let offer = (id, origin, ty) => (id, (origin, (ctx, ty)));
+                switch (expected.term) {
+                /* The tuple's entries have their own facts. Counting them
+                   again here would lose which ones were literals. */
+                | Unknown(Open(id, [])) =>
+                  switch (source) {
+                  | Literal(_) when !direct => []
+                  | Literal(site) => [offer(id, FromLiteral(site), given)]
+                  | Together => [offer(id, Joined, given)]
+                  | Value => [offer(id, direct ? Supplied : InType, given)]
+                  }
+                /* A type among the elements can say more than the meet of the
+                   elements as written. Only a list has just that one part. */
+                | Unknown(Open(id, [Element, ..._] as path))
                     when
-                      LabeledTupleStaticsHelpers.asks_for_labels(
-                        ctx,
-                        expected,
-                      ) => [
-                    (id, (ctx, false, expected, Together, false)),
-                  ]
-                | _ => []
-                }
-              }
+                      Poly.equal(source, Value)
+                      && List.for_all(path, ~f=p =>
+                           Poly.equal(p, Grammar.Element)
+                         )
+                      && (
+                        Typ.is_unknown(given)
+                        && Typ.is_open(given)
+                        || Option.is_some(
+                             LabeledTupleStaticsHelpers.labels_of_ana(
+                               ctx,
+                               given,
+                             ),
+                           )
+                      ) =>
+                  let list =
+                    List.fold(path, ~init=given, ~f=(ty, _) =>
+                      Typ.temp(List(ty))
+                    );
+                  [offer(id, Supplied, list)];
+                | _ =>
+                  switch (given.term) {
+                  | Unknown(Open(id, []))
+                      when
+                        !Typ.is_open(expected)
+                        && LabeledTupleStaticsHelpers.asks_for_labels(
+                             ctx,
+                             expected,
+                           ) => [
+                      offer(id, Expected, expected),
+                    ]
+                  /* A type that has it is expected of an expression of unknown type. */
+                  | Unknown(_) =>
+                    List.filter_map(opens(expected), ~f=((id, path)) =>
+                      List.is_empty(path)
+                        ? Some(offer(id, PartOfUnknown, given)) : None
+                    )
+                  | _ => []
+                  }
+                };
+              },
             );
           },
     )
     |> Id.Map.of_alist_multi;
-  /* A use may be given what another one makes, `pair(id(1), true)`. That one is
-     what its own arguments say, and an error if they do not agree with what is
-     beside is that of the use around. So it is found before. */
-  /* A type says how a literal is to be read. Where it is a single
-     field even a variable may be lifted into it. Leave both decisions to
-     the rule that checks the expression, in the next walk. */
   let preferred = givens => {
-    let (types, literals) =
-      List.partition_tf(givens, ~f=((_, _, _, source, _)) =>
-        Poly.equal(source, Value)
+    let of_kind = f => List.filter(givens, ~f=((origin, _)) => f(origin));
+    let types =
+      of_kind(
+        fun
+        | Supplied
+        | InType
+        | PartOfUnknown => true
+        | _ => false,
       );
-    let singles =
-      List.filter(types, ~f=((ctx, _, ty, _, direct)) =>
-        !direct
-        && Option.is_some(
-             LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty),
-           )
-      );
-    if (!List.is_empty(singles)) {
-      List.filter(types, ~f=((_, _, _, _, direct)) => !direct);
+    /* Where a field is expected, even a variable may be its value.
+       The next walk will say whether it is lifted. */
+    if (List.exists(types, ~f=((origin, (ctx, ty))) =>
+          Poly.equal(origin, InType)
+          && Option.is_some(
+               LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty),
+             )
+        )) {
+      List.filter(types, ~f=((origin, _)) => Poly.equal(origin, InType));
     } else if (!List.is_empty(types)) {
       types;
     } else {
-      let expected =
-        List.filter(literals, ~f=((_, _, _, _, direct)) => !direct);
-      let joined =
-        List.filter(literals, ~f=((_, _, _, source, _)) =>
-          Poly.equal(source, Together)
-        );
-      if (!List.is_empty(expected)) {
-        expected;
-      } else {
-        List.is_empty(joined) ? literals : joined;
+      let expected = of_kind(Poly.equal(Expected));
+      let joined = of_kind(Poly.equal(Joined));
+      switch (expected, joined) {
+      | ([_, ..._], _) => expected
+      | ([], [_, ..._]) => joined
+      | ([], []) => givens
       };
     };
   };
+  /* A use may be given what another one makes, `pair(id(1), true)`. That one is
+     what its own arguments say, and an error if they do not agree with what is
+     beside is that of the use around. So it is found before. */
   let visited = ref(Id.Map.empty);
   let rec give = (id: Id.t): unit =>
     if (Id.Map.mem(cells^, id) && !Id.Map.mem(visited^, id)) {
       visited := Id.Map.set(visited^, ~key=id, ~data=());
       List.iter(
         preferred(Id.Map.find_multi(given_to, id)),
-        ~f=((ctx, is_part, given, _, _)) => {
+        ~f=((origin, (ctx, given))) => {
           List.iter(opens(given), ~f=((other, _)) => give(other));
           let given = replace_opens(known, given);
           switch (find(id), given.term) {
           /* The parts of a `?` are `?`. What else is found to be given says what
              its parts are in the next walk. */
-          | _ when is_part && !Typ.is_unknown(given) => ()
+          | _
+              when
+                Poly.equal(origin, PartOfUnknown) && !Typ.is_unknown(given) =>
+            ()
           | (Some((id, cell)), Unknown(Open(other, path)))
               when Option.is_some(find(other)) =>
             /* One that is not given anything is told below. */
