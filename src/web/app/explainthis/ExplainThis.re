@@ -362,6 +362,7 @@ let expander_deco =
       | Base.Tile(t) => ["ci-header-" ++ Sort.to_string(Tile.mold(t).out)]
       | Grout(_)
       | Secondary(_)
+      | Splice(_)
       | Projector(_) => []
       };
 
@@ -679,6 +680,7 @@ let decide_deduction =
                      | Tile(_)
                      | Grout(_)
                      | Secondary(_)
+                     | Splice(_)
                      | Projector(_) => cont(piece)
                      }
                    }),
@@ -1170,6 +1172,7 @@ let decide =
         | Parens(_)
         | LabelLit(_)
         | Projector(_)
+        | Splice(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
       | LabelLit(name) => get_message(LabelTerm.labels(name))
@@ -1373,6 +1376,7 @@ let decide =
         | Invalid(_) => NoDoc // Shouldn't get hit
         | Parens(_)
         | Projector(_)
+        | Splice(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
       | Theorem(pat, thm, body) =>
@@ -1602,6 +1606,7 @@ let decide =
           : get_message(TerminalExp.ctr(v))
       | Module(_) => message_single(ModuleExp.single)
       | ModuleExp(_) => message_single(ModuleKeywordExp.single)
+      | Splice(e)
       | Projector(_, e) => get_message_exp(e.term)
       };
     get_message_exp(term.term);
@@ -1702,6 +1707,7 @@ let decide =
       get_message(TypAnnPat.typann(~pat_id, ~typ_id));
     | Invalid(_) => Prose("Not a valid pattern")
     | Parens(_)
+    | Splice(_)
     | Projector(_) =>
       // Shouldn't be hit?
       NoDoc
@@ -1862,6 +1868,7 @@ let decide =
     /* bypassed above */
     | Parens(_) => NoDoc
     | Sig(_) => message_single(SigTyp.single)
+    | Splice(_)
     | Projector(_) => NoDoc
     | DrvQuoteTy(Jdmt) =>
       Prose(

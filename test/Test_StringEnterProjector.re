@@ -17,7 +17,7 @@ let content = z =>
       true,
       ProjectorCore.Kind.equal(pr.kind, TextArea),
     );
-    Piece.unparenthesize(pr.syntax)
+    Segment.unparenthesize(pr.syntax)
     |> MakeTerm.for_projection
     |> Option.bind(~f=TextAreaProj.string_of)
     |> Option.value_exn;

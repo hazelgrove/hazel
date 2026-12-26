@@ -127,9 +127,9 @@ module M: Projector = {
     | Refused(string)
     | Written;
 
-  let init = (any: Any.t): option(model) =>
+  let init = (any: Any.t, _: Base.segment) =>
     switch (any) {
-    | Exp(e) when is_html(e) => Some(None)
+    | Exp(e) when is_html(e) => Some((None, None))
     | Exp(_)
     | Pat(_)
     | Typ(_)
@@ -149,7 +149,11 @@ module M: Projector = {
 
   /* A fixed box, core2's default size. core2 resized it by dragging, which
      needs the editor's cell size; dev's View.args doesn't carry that. */
-  let placeholder = (_, _) =>
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
+  let placeholder = (_, _, _) =>
     ProjectorCore.Shape.{
       horizontal: 40,
       vertical: Block(11),
@@ -187,6 +191,7 @@ module M: Projector = {
       let dom = {
         HazelDOM.inject,
         no_msg: (handler, err) => refuse(failure(handler, err)),
+        splice_view: HazelDOM.no_splices,
       };
       switch (HazelDOM.read(dom, html)) {
       | Some(drawn) =>

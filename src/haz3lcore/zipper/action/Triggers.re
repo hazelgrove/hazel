@@ -220,8 +220,11 @@ let refractor_to_invoke_text =
   | Color => refractor_to_invoke(kind, seg)
   };
 
+/* No unparenthesize here: projecting no longer wraps the syntax in
+   parens, so stripping a paren layer on the way back out would eat the
+   author's own parens instead of one we added. */
 let projector_to_invoke = (pr: Base.projector): Segment.t =>
-  refractor_to_invoke(pr.kind, Piece.unparenthesize(pr.syntax));
+  refractor_to_invoke(pr.kind, Segment.close_splices(pr.syntax));
 
 let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
@@ -233,14 +236,23 @@ let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
     let t = Tile.token(lt, 0);
     let* ll = Language.Ctx.lookup_livelit(ctx, Token.parse_livelit(t));
     /* A new use's model: a built-in's default, or what a defined livelit's
-       init answers. If init can't run, `^name` stays as typed. */
+       init answers, with the splices it makes written in (SpliceStore). If
+       init can't run, `^name` stays as typed. */
     let* model =
       switch (ll.impl) {
       | Language.LivelitCtx.Builtin({ model_default, _ }) =>
         Some(model_default)
       | Defined(Some(def)) =>
         Language.UserLivelitEval.definition(~statics_at, ~binder=ll.id, def)
-        |> Result.bind(~f=Language.UserLivelitEval.init)
+        |> Result.bind(~f=Language.UserLivelitEval.init_effects)
+        |> Result.map(~f=((model, effects)) =>
+             SpliceStore.write_model(
+               ~parse=SpliceStore.parse^,
+               ~effects,
+               ~existing=[],
+               model,
+             )
+           )
         |> Result.ok
       /* Not a module expression: no init to run. */
       | Defined(None) => None
@@ -304,11 +316,23 @@ let destruct = (z: t): option(t) =>
     let (l, _) = ListUtil.split_last(fst(z.relatives.siblings));
     let last =
       switch (kind, syntax) {
-      | (Livelit, Tile({ children: [[name, ..._]], _ })) => [name]
+      /* A livelit use, `^name(model)`, leaves its name: written bare, or
+         in the parens of a syntax saved before projectors took segments. */
+      | (
+          Livelit,
+          [
+            Tile({
+              form: Form.Compound(Parens),
+              children: [[name, ..._]],
+              _,
+            }),
+          ],
+        )
+      | (Livelit, [name, Tile(_)]) => [name]
       /* Wildcard is intentional: every projector kind is matched
-         explicitly in the arms below, and every non-livelit-tile syntax
-         shape delegates restoration to Piece.unparenthesize. */
-      | (Livelit, _) => Piece.unparenthesize(syntax)
+         explicitly in the arms below, and every other syntax is restored
+         with its splices dissolved into their code. */
+      | (Livelit, _) => ProjectorPerform.unsplice_segment(syntax)
       | (Fold, _)
       | (Probe, _)
       | (Statics, _)
@@ -321,7 +345,7 @@ let destruct = (z: t): option(t) =>
       | (Csv, _)
       | (HTML, _)
       | (Keybinding, _)
-      | (Color, _) => Piece.unparenthesize(syntax)
+      | (Color, _) => ProjectorPerform.unsplice_segment(syntax)
       };
     /* A probe on the projector is one on its code now. */
     replace_left(~l, last, z)

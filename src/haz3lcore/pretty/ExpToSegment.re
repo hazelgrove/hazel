@@ -460,6 +460,7 @@ let rec sides = (piece: Any.t): sides => {
     | LivelitName(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | ListLit(_)
     | Test(_)
     | HintedTest(_)
@@ -489,6 +490,7 @@ let rec sides = (piece: Any.t): sides => {
     | LabelLit(_)
     | ListLit(_)
     | Parens(_)
+    | Splice(_)
     | Projector(_) => closed
     | MultiHole(pieces) => hole_sides(Sort.Pat, p.annotation, pieces)
     }
@@ -520,6 +522,7 @@ let rec sides = (piece: Any.t): sides => {
     | Label(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | ProofOf(_)
     | List(_)
     | Sig(_) => closed
@@ -748,6 +751,7 @@ let rec holds_terms = (~in_binder=false, typ: Typ.t): bool => {
   | Parens(_)
   | TypTuple(_)
   | Projector(_)
+  | Splice(_)
   | ProofOf(_)
   | List(_)
   | Sig(_) => false
@@ -844,6 +848,7 @@ let rec starts_in_type = (piece: Any.t): bool =>
     | HintedTest(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | BuiltinFun(_)
     | Match(_)
     | Module(_)
@@ -962,6 +967,7 @@ let rec is_float_by_form = (exp: Exp.t): bool =>
   switch (Exp.term_of(exp)) {
   | Atom(Float(_)) => true
   | Parens(e)
+  | Splice(e)
   | Projector(_, e) => is_float_by_form(e)
   | UnOp(op, _) =>
     switch (Operators.semantics_of_un_op(op)) {
@@ -1298,6 +1304,8 @@ let rec parenthesize =
   | Parens(e) => Parens(parenthesize(~already_paren=true, e)) |> rewrap
   | Projector(data, e) =>
     Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
+  | Splice(e) =>
+    Splice(parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
   | Cons(e1, e2, ty) =>
     Cons(
       parenthesize(e1) |> paren_at(Precedence.cons),
@@ -1468,6 +1476,7 @@ and parenthesize_mod_item =
     /* Atomic or delimited forms and operators whose trailing operand
        has already been parenthesized at a tighter precedence. */
     | Projector(_)
+    | Splice(_)
     | Invalid(_)
     | EmptyHole
     | Deferral(_)
@@ -1607,6 +1616,8 @@ and parenthesize_pat =
   | Projector(data, p) =>
     Projector(data, parenthesize_pat(p) |> paren_pat_at(Precedence.min))
     |> rewrap
+  | Splice(p) =>
+    Splice(parenthesize_pat(p) |> paren_pat_at(Precedence.min)) |> rewrap
   | Cons(p1, p2) =>
     Cons(
       parenthesize_pat(p1) |> paren_pat_at(Precedence.cons),
@@ -1701,6 +1712,7 @@ and parenthesize_pat =
       | Label(_)
       | TypeMember(_)
       | Projector(_)
+      | Splice(_)
       | ProofOf(_)
       | Prod(_)
       | ProdProjection(_)
@@ -1789,6 +1801,8 @@ and parenthesize_typ =
   | Projector(data, t) =>
     Projector(data, parenthesize_typ(t) |> paren_typ_at(Precedence.min))
     |> rewrap
+  | Splice(t) =>
+    Splice(parenthesize_typ(t) |> paren_typ_at(Precedence.min)) |> rewrap
   /* A tuple or labeled element keeps parens of its own, `[(Int, String)]`:
      both parsers read it bare too, but bare it looks like a list of two
      types. */
@@ -2715,7 +2729,7 @@ let (@) = (seg1: Segment.t, seg2: Segment.t): Segment.t =>
 
 let fold_if = (condition, pieces) =>
   if (condition) {
-    let syntax =
+    let wrapped =
       mk_form(
         ~secondary=AutoFormat,
         ~sort=Sort.Exp,
@@ -2723,9 +2737,9 @@ let fold_if = (condition, pieces) =>
         Id.mk(),
         [pieces],
       );
-    switch (MakeTerm.for_projection([syntax])) {
+    switch (MakeTerm.for_projection([wrapped])) {
     | None => failwith("ExpToSegment.fold_if")
-    | Some(any) => [ProjectorInit.init_or_noop(Fold, syntax, any)]
+    | Some(any) => ProjectorInit.init_or_noop(Fold, pieces, any)
     };
   } else {
     pieces;
@@ -2745,14 +2759,6 @@ let without_fixpoint_mark = (name: string): string => {
 let fold_fun_if = (condition, f_name: string, pieces, exp) =>
   switch (condition) {
   | `Fold =>
-    let syntax =
-      mk_form(
-        ~secondary=AutoFormat,
-        ~sort=Sort.Exp,
-        Parens,
-        Id.mk(),
-        [pieces],
-      );
     let str =
       FoldProj.sexp_of_t({
         text: f_name,
@@ -2760,7 +2766,7 @@ let fold_fun_if = (condition, f_name: string, pieces, exp) =>
         always_render: true,
       })
       |> Sexplib.Sexp.to_string;
-    [ProjectorInit.init_or_noop_from_str(Fold, syntax, Exp(exp), str)];
+    ProjectorInit.init_or_noop_from_str(Fold, pieces, Exp(exp), str);
   | `Text =>
     let name =
       if (String.length(f_name) >= 2) {
@@ -2783,7 +2789,7 @@ let project_table_if = (should_project, pieces) =>
   if (should_project) {
     switch (MakeTerm.for_projection([pieces])) {
     | None => [pieces]
-    | Some(any) => [ProjectorInit.init_or_noop(Table, pieces, any)]
+    | Some(any) => ProjectorInit.init_or_noop(Table, [pieces], any)
     };
   } else {
     [pieces];
@@ -3930,24 +3936,29 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let unprojected = (seg: Segment.t): Segment.t =>
       switch (kind, e.term) {
       | (Table, ListLit(_)) =>
-        List.map(seg, ~f=(p: Piece.t) =>
+        List.concat_map(seg, ~f=(p: Piece.t) =>
           switch (p) {
           | Projector({ kind: Table, syntax, _ }) => syntax
           | Projector(_)
+          | Splice(_)
           | Tile(_)
           | Grout(_)
-          | Secondary(_) => p
+          | Secondary(_) => [p]
           }
         )
       /* Only a list becomes a table where it is printed (project_table_if). */
       | _ => seg
       };
     let+ inner_seg = go(e);
-    let syntax = Segment.parenthesize(unprojected(inner_seg));
+    let syntax = unprojected(inner_seg);
     wrap(
       exp,
       [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
     );
+  | Splice(e) =>
+    let id = exp |> Exp.rep_id;
+    let+ inner_seg = go(e);
+    wrap(exp, [Piece.mk_splice(~id, inner_seg)]);
   | Cons(e1, e2, _) =>
     // TODO: Add optional newlines
     let id = exp |> Exp.rep_id;
@@ -4295,11 +4306,15 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
   | Projector({ kind, model }, p) =>
     let id = pat |> Pat.rep_id;
     let+ inner_seg = go(p);
-    let syntax = Segment.parenthesize(inner_seg);
+    let syntax = inner_seg;
     wrap(
       pat,
       [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
     );
+  | Splice(p) =>
+    let id = pat |> Pat.rep_id;
+    let+ inner_seg = go(p);
+    wrap(pat, [Piece.mk_splice(~id, inner_seg)]);
   | MultiHole(pieces) =>
     let (piece_settings, pieces) =
       switch (settings.secondary, op_lexeme(pat.annotation), pieces) {
@@ -4514,11 +4529,15 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   | Projector({ kind, model }, t) =>
     let id = typ |> Typ.rep_id;
     let+ inner_seg = go(t);
-    let syntax = Segment.parenthesize(inner_seg);
+    let syntax = inner_seg;
     wrap(
       typ,
       [Piece.Projector(ProjectorCore.mk(~id, kind, syntax, model))],
     );
+  | Splice(t) =>
+    let id = typ |> Typ.rep_id;
+    let+ inner_seg = go(t);
+    wrap(typ, [Piece.mk_splice(~id, inner_seg)]);
   | Rec(tp, t) =>
     let id = typ |> Typ.rep_id;
     let+ tp = tpat_to_pretty(~settings: Settings.t, tp)
@@ -5092,6 +5111,7 @@ let rec drop_crossed_parens =
       || List.exists(t.children, ~f=List.exists(~f=is_open))
     | Grout(_)
     | Secondary(_)
+    | Splice(_)
     | Projector(_) => false
     };
   List.fold_left(seg, ~init=([], false), ~f=((before, dropped), p: Piece.t) =>
@@ -5118,6 +5138,7 @@ let rec drop_crossed_parens =
       };
     | Grout(_)
     | Secondary(_)
+    | Splice(_)
     | Projector(_) => (
         dropped ? append_spaced(~secondary, before, [p]) : [p, ...before],
         false,
@@ -5142,11 +5163,12 @@ let heeding_grout =
       let id = Id.mk();
       grout := Id.Map.set(grout^, ~key=id, ~data=g);
       switch (g.shape) {
-      | Convex => Projector(ProjectorCore.mk(~id, Fold, p, ""))
+      | Convex => Projector(ProjectorCore.mk(~id, Fold, [p], ""))
       | Concave => op_tile_of(id, (Form.Tok("!!!"), Sort.Any))
       };
     | Tile(_)
     | Secondary(_)
+    | Splice(_)
     | Projector(_) => p
     };
   let restore = (p: Piece.t): Piece.t =>
@@ -5199,6 +5221,7 @@ let rec strip_synthesized_shards =
     | Tile({ form: TokInfix(_) | Compound(_), _ })
     | Grout({ shape: Concave, _ })
     | Secondary(_)
+    | Splice(_)
     | Projector(_) => false
     };
   let (is_exact, spaced) =
@@ -5235,6 +5258,7 @@ let rec strip_synthesized_shards =
           | Secondary(_)
           | Tile(_)
           | Grout(_)
+          | Splice(_)
           | Projector(_) => p
           }
         );
@@ -5264,7 +5288,7 @@ let rec strip_synthesized_shards =
         List.exists(Form.base_molds(Tile.label(t)), ~f=mold =>
           !Nib.Shape.equal(fst(mold.nibs).shape, Convex)
         )
-      | [Grout(_) | Secondary(_) | Projector(_), ..._]
+      | [Grout(_) | Secondary(_) | Projector(_) | Splice(_), ..._]
       | [] => false
       };
     let on_next_line = (next: Segment.t) => {
@@ -5304,7 +5328,8 @@ let rec strip_synthesized_shards =
     /* the form is the operand of what follows, which cannot start a line but
        goes on the one before (CanonicalCompletion, PARTITION) */
     | [
-        Grout({ shape: Convex, _ }) | Tile(_) | Projector(_) | Secondary(_),
+        Grout({ shape: Convex, _ }) | Tile(_) | Projector(_) | Splice(_) |
+        Secondary(_),
         ..._,
       ] => (
         acc,
@@ -5478,7 +5503,8 @@ let rec strip_synthesized_shards =
       };
     | [Grout(_) as p, ...rest]
     | [Secondary(_) as p, ...rest]
-    | [Projector(_) as p, ...rest] => go([p, ...acc], rest)
+    | [Projector(_) as p, ...rest]
+    | [Splice(_) as p, ...rest] => go([p, ...acc], rest)
     };
   go([], seg);
 };
@@ -5589,7 +5615,12 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
     | Projector(pr) =>
       Projector({
         ...pr,
-        syntax: go_piece(pr.syntax),
+        syntax: go_seg(pr.syntax),
+      })
+    | Splice(s) =>
+      Splice({
+        ...s,
+        content: go_seg(s.content),
       })
     | Grout(_)
     | Secondary(_) => p
@@ -5673,6 +5704,7 @@ let any_to_segment =
     | HintedTest(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Cons(_)
     | ListConcat(_)
     | UnOp(_)
@@ -5751,3 +5783,69 @@ let any_to_segment =
 let exp_to_segment =
     (~already_paren=false, ~settings: Settings.t, exp: Exp.t): Segment.t =>
   any_to_segment(~already_paren, ~settings, Exp(exp));
+
+/* Every splice in a segment, by its id: in tile children, projector syntax
+ * and other splices' content. */
+let rec collect_splices = (acc: Id.Map.t(Piece.t), seg: Segment.t) =>
+  List.fold(seg, ~init=acc, ~f=(acc, p: Piece.t) =>
+    switch (p) {
+    | Splice(s) =>
+      collect_splices(Id.Map.set(acc, ~key=s.id, ~data=p), s.content)
+    | Tile(t) => List.fold(t.children, ~init=acc, ~f=collect_splices)
+    | Projector(pr) => collect_splices(acc, pr.syntax)
+    | Grout(_)
+    | Secondary(_) => acc
+    }
+  );
+
+/* Each splice in [seg] that [splices] has by its id, as [splices] has it:
+ * the splice and its code as the user has them. From #2415. */
+let rec reuse_splices =
+        (splices: Id.Map.t(Piece.t), seg: Segment.t): Segment.t =>
+  List.map(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Splice(s) =>
+      switch (Id.Map.find(splices, s.id)) {
+      | Some(original) => original
+      | None =>
+        Splice({
+          ...s,
+          content: reuse_splices(splices, s.content),
+        })
+      }
+    | Tile(t) =>
+      Tile({
+        ...t,
+        children: List.map(t.children, ~f=reuse_splices(splices)),
+      })
+    | Projector(pr) =>
+      Projector({
+        ...pr,
+        syntax: reuse_splices(splices, pr.syntax),
+      })
+    | Grout(_)
+    | Secondary(_) => p
+    }
+  );
+
+/* A term printed as a projector's syntax. With [~preserve_splices], a
+ * splice in the term whose id [original_syntax] has is the one there, with
+ * the code the user wrote in it, whatever the term holds in its place: a
+ * projector can rebuild the code around its splices and keep them. From
+ * #2415. */
+let any_to_projector_segment =
+    (
+      ~already_paren=false,
+      ~settings: Settings.t,
+      ~original_syntax: Segment.t,
+      ~preserve_splices: bool,
+      any: Any.t,
+    )
+    : Segment.t => {
+  let seg = any_to_segment(~already_paren, ~settings, any);
+  if (preserve_splices) {
+    reuse_splices(collect_splices(Id.Map.empty, original_syntax), seg);
+  } else {
+    seg;
+  };
+};

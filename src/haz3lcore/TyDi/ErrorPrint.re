@@ -7,7 +7,7 @@ let remove_projectors = (segment: Segment.t) =>
   //TODO: Remove this when splices is merged
   ZipperBase.MapPiece.of_segment(
     fun
-    | Projector(pr) => [pr.syntax]
+    | Projector(pr) => [Segment.parenthesize(pr.syntax)]
     | x => [x],
     segment,
   );
@@ -67,7 +67,9 @@ module Print = {
         | Some({ tag: None, _ })
         | None => [piece]
         }
-      | (Grout(_) | Secondary(_) | Projector(_)) as piece => [piece];
+      | (Grout(_) | Secondary(_) | Projector(_) | Splice(_)) as piece => [
+          piece,
+        ];
     /* A function in a proposition is in a projector, which the tags are not
        looked for in. */
     segment

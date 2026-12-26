@@ -87,6 +87,7 @@ let adt_node_ids = exp => {
     | Dot(e, _)
     | UnOp(_, e)
     | Parens(e)
+    | Splice(e)
     | Projector(_, e)
     | Asc(e, _)
     | Use(_, e)

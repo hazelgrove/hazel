@@ -106,13 +106,13 @@ let rec paren_after_hole_piece = (seg: Segment.t): bool =>
         | [] => false
         }
       | []
-      | [Grout(_) | Secondary(_) | Projector(_), ..._] => false
+      | [Grout(_) | Secondary(_) | Projector(_) | Splice(_), ..._] => false
       };
     opens_paren || paren_after_hole_piece(rest);
   | [Tile(t), ...rest] =>
     List.exists(t.children, ~f=paren_after_hole_piece)
     || paren_after_hole_piece(rest)
-  | [Grout(_) | Secondary(_) | Projector(_), ...rest] =>
+  | [Grout(_) | Secondary(_) | Projector(_) | Splice(_), ...rest] =>
     paren_after_hole_piece(rest)
   };
 

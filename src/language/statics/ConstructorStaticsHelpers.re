@@ -32,6 +32,7 @@ let ctr_ana_typ =
     | Label(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Rec(_)
     | Poly(_)
     | ProofOf(_)
@@ -138,6 +139,7 @@ let rec unfold_to_owner =
     let step = unfold_to_owner(~rec_counter=rec_counter + 1, ctx, ~owner);
     switch (ty.term) {
     | Parens(inner)
+    | Splice(inner)
     | Projector(_, inner) => step(inner)
     | Var(name) =>
       if (TyVar.equal(name, owner)) {
@@ -183,6 +185,7 @@ let rec unfold_to_owner =
         | Label(_)
         | Parens(_)
         | Projector(_)
+        | Splice(_)
         | Rec(_)
         | Poly(_)
         | TypeMember(_)
@@ -253,6 +256,7 @@ let rec schema_arrows = (ty: Typ.t): int =>
   | Label(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Rec(_)
   | TypeMember(_)
   | ProofOf(_)
@@ -290,6 +294,7 @@ let rec result_of_arrow_to_owner =
   | Label(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Rec(_)
   | Poly(_)
   | TypeMember(_)
@@ -317,6 +322,7 @@ let is_poly = (ty: Typ.t): bool =>
   | Label(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Rec(_)
   | TypeMember(_)
   | ProofOf(_)

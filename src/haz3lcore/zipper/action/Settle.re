@@ -7,7 +7,7 @@ open Util;
 let at_form_delimiter = (z: Zipper.t): bool =>
   switch (Siblings.neighbor(Right, z.relatives.siblings)) {
   | None
-  | Some(Grout(_) | Secondary(_) | Projector(_)) => false
+  | Some(Grout(_) | Secondary(_) | Projector(_) | Splice(_)) => false
   | Some(Tile(t)) =>
     switch (Tile.label(t)) {
     | [] => false

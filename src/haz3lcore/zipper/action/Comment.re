@@ -62,6 +62,7 @@ let uncommented_text = (seg: Segment.t): string => {
       | Secondary({ content: Whitespace(ws), _ }) => (false, ws)
       | Tile(_)
       | Grout(_)
+      | Splice(_)
       | Projector(_) => (row_start, "")
       }
     );

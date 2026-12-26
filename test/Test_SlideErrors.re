@@ -133,7 +133,7 @@ let errors_of = (src: string): list(error) => {
     Measured.of_program_segment(
       ZipperBase.MapPiece.of_segment(
         fun
-        | Projector(p) => [p.syntax]
+        | Projector(p) => p.syntax
         | piece => [piece],
         editor.syntax.segment,
       ),

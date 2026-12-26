@@ -73,6 +73,7 @@ let custom_statics_of_head =
   | Module(_)
   | ModuleExp(_)
   | Parens(_)
+  | Splice(_)
   | Projector(_) => None
   };
 
@@ -193,6 +194,7 @@ let cast_in_program =
   let rec changed = (d: Exp.t): list(Exp.t) =>
     switch (d.term) {
     | Parens(inner)
+    | Splice(inner)
     | Projector(_, inner) => [d, ...changed(inner)]
     | Tuple(es) => [
         d,
@@ -223,6 +225,7 @@ let rec ascribes_all_variables = (p: Pat.t): bool =>
   | LabelLit(_)
   | Constructor(_) => true
   | Parens(p)
+  | Splice(p)
   | Projector(_, p) => ascribes_all_variables(p)
   | Tuple(ps) =>
     List.for_all(ps, ~f=entry =>
@@ -318,6 +321,7 @@ let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
   | TupleExtension(_)
   /* The rule goes only to the let this stands for. */
   | ModuleExp(_)
+  | Splice(_)
   | Projector(_) => []
   };
 };
@@ -2069,6 +2073,17 @@ and uexp_to_info_map_core =
         ~probe_targets=e.probe_targets,
         m,
       );
+    | Splice(e) =>
+      let (e, e_elab, m) = go(~ana, ~ana_written, ~is_ap_head, e, m);
+      add(
+        ~elab_term=Splice(e_elab) |> rewrap,
+        ~elab_syn_ty=e.elab_syn_ty,
+        ~syn_ty=e.syn_ty,
+        ~marks=[],
+        ~co_ctx=e.co_ctx,
+        ~probe_targets=e.probe_targets,
+        m,
+      );
     | UnOp(op, e) =>
       let op = Operators.replace_un_op(op, ctx.use_mode); // Replace op if necessary due to `use`
       /* A numeric negation takes its kind from ana, else from its operand, so
@@ -2637,6 +2652,7 @@ and uexp_to_info_map_core =
             )
           | Parens(_)
           | Projector(_)
+          | Splice(_)
           | Atom(_)
           | DrvQuoteTy(_)
           | Var(_)
@@ -2661,6 +2677,7 @@ and uexp_to_info_map_core =
           dot(~cls=TupleProjection, ~label_marks=[], ~labels=[], unknown)
         | Parens(_)
         | Projector(_)
+        | Splice(_)
         | Atom(_)
         | DrvQuoteTy(_)
         | Var(_)
@@ -2918,8 +2935,17 @@ and uexp_to_info_map_core =
       | LivelitName(s) =>
         // refer to livelit context to find types
         switch (Ctx.lookup_livelit(ctx, s)) {
-        | Some({ expansion_t, model_t, expand, _ }) =>
+        | Some({ expansion_t, model_t, expand, impl, _ }) =>
           let (fn, fn_elab, m) = go(~ana=expansion_t, fn, m);
+          /* A defined livelit's splices are the client's code, written in
+             its model where Model says SpliceRef, so each is typed here, in
+             the client's scope, as the value of the ref to it. */
+          let arg =
+            switch (impl) {
+            | LivelitCtx.Defined(_) =>
+              UserLivelit.expose_splice_refs(~ctx, ~model_t, arg)
+            | LivelitCtx.Builtin(_) => arg
+            };
           let (arg, arg_elab, m) = go(~ana=model_t, arg, m);
 
           // try to expand
@@ -3881,6 +3907,7 @@ and uexp_to_info_map_core =
         | Label(_)
         | Parens(_)
         | Projector(_)
+        | Splice(_)
         | Rec(_)
         | Poly(_)
         | ProofOf(_)
@@ -5574,6 +5601,21 @@ and upat_to_info_map =
         ~constraint_=p.constraint_,
         m,
       );
+    | Splice(p) =>
+      let (p, p_elab, m) =
+        go(~ctx, ~ana, ~is_ap_head, ~livelit_binder, p, m);
+      add(
+        ~typ_co_ctx=p.typ_co_ctx,
+        ~elab_term=Splice(p_elab) |> rewrap,
+        ~rule_ty=p.ty,
+        ~mark_mismatch=false,
+        ~syn_ty=p.syn_ty,
+        ~marks=[],
+        ~ctx=p.ctx,
+        ~probe_targets=p.probe_targets,
+        ~constraint_=p.constraint_,
+        m,
+      );
     | Constructor(ctr, ty) =>
       let (syn_ctr, cms_ctr) =
         ConstructorStaticsHelpers.pat_typ(~is_ap_head, ctx, ctr, ana, ty);
@@ -5931,6 +5973,7 @@ and resolved_utyp_to_info_map_once =
       | Label(_)
       | Parens(_)
       | Projector(_)
+      | Splice(_)
       | Rec(_)
       | Poly(_)
       | TypAbs(_)
@@ -6149,6 +6192,7 @@ and resolved_utyp_to_info_map_once =
         | Label(_)
         | Parens(_)
         | Projector(_)
+        | Splice(_)
         | Rec(_)
         | Poly(_)
         | TypAbs(_)
@@ -6502,6 +6546,7 @@ and resolved_utyp_to_info_map_once =
     add(~co_ctx=t.co_ctx, ~ty=List(t.ty) |> rewrap, m);
   | Parens(t) => wrapping(t, t => Parens(t), m)
   | Projector(d, t) => wrapping(t, t => Projector(d, t), m)
+  | Splice(t) => wrapping(t, t => Splice(t), m)
   | Arrow(t1, t2) =>
     let (t1, m) = go(t1, m);
     let (t2, m) = go(t2, m);

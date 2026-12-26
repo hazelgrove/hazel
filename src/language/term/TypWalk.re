@@ -33,6 +33,7 @@ let map_parts = (f: t => t, ty: t): t => {
       Sig(Closed(ClosedSig.map(Sig.map_typ(f), items)))
     | Parens(ty) => Parens(f(ty))
     | Projector(data, ty) => Projector(data, f(ty))
+    | Splice(ty) => Splice(f(ty))
     | List(ty) => List(f(ty))
     | ProdProjection(ty, label) => ProdProjection(f(ty), label)
     | Rec(tp, ty) => Rec(tp, f(ty))
@@ -76,6 +77,7 @@ let rec is_name = (ty: t): bool =>
   switch (ty.term) {
   | Var(_) => true
   | Parens(t)
+  | Splice(t)
   | Projector(_, t) => is_name(t)
   | Unknown(_)
   | Atom(_)
@@ -121,6 +123,7 @@ let types_in = (ty: t): list(t) =>
   | Label(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Rec(_)
   | Poly(_)
   | ProofOf(_)
@@ -178,6 +181,7 @@ let free_vars_by =
     | Label(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | ProofOf(_)
     | ProdProjection(_)
     | Sig(Open(_))

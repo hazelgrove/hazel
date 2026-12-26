@@ -248,6 +248,7 @@ let adjust_indent_with_comments = (~syntax: CachedSyntax.t, d, z: Zipper.t) => {
           | Tile(t) => List.exists(t.children, ~f=contains_comment)
           | Secondary(_)
           | Grout(_)
+          | Splice(_)
           | Projector(_) => false
           },
       seg,
@@ -504,6 +505,26 @@ let act =
       ~root,
     )
   | AdjustIndent(d, _) => Ok(adjust_indent_with_comments(~syntax, d, z))
+  /* Dragging out a selection in a splice is not done yet: the caret goes
+     to the point. */
+  | Move(SplicePoint(splice_id, goal))
+  | Select(Resize(SplicePoint(splice_id, goal))) =>
+    switch (CachedSyntax.splice_opt(splice_id, syntax)) {
+    | None => Error(Cant_move)
+    | Some(splice) =>
+      Move.to_splice_point(
+        ~measured=splice.measured,
+        ~projectors=syntax.projectors,
+        ~splice_id,
+        ~goal,
+        z,
+      )
+      |> return(Cant_move)
+    }
+  /* An arrow into a projector with splices goes into the nearest one. */
+  | Move(Local(d, _))
+      when Option.is_some(Move.enter_neighbor_projector(d, z)) =>
+    Move.enter_neighbor_projector(d, z) |> return(Cant_move)
   | Move(d) =>
     Move.go(
       ~statics=statics.info_map,
@@ -753,6 +774,7 @@ let act =
             | Grout(_)
             | Tile(_)
             | Secondary(_)
+            | Splice(_)
             | Projector(_) => None,
         )
         |> Id.Map.of_alist_exn;
@@ -931,7 +953,7 @@ let settle =
   };
 };
 
-let go =
+let run =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
   let (a, z) = resolve(~settings, a, state.zipper);
@@ -949,3 +971,191 @@ let go =
   )
   |> Result.map(~f=z' => settle(~statics, ~was=z, ~root, a, z') |> reformat);
 };
+
+/* With the caret in a splice, an action acts on the splice's content as on a
+   program of its own, at the splice's sort and in its own measured frame,
+   and what it makes is put back in the splice. */
+let rec go_in =
+        (
+          ~exits: bool,
+          ~settings,
+          ~statics,
+          ~syntax: CachedSyntax.t,
+          ~root,
+          a: Action.t,
+          state,
+        )
+        : Action.Result.t(Zipper.t) => {
+  let (syntax_main, root_main) = (syntax, root);
+  let (frame, around) = Zipper.split_frame(state.zipper);
+  switch (around, a) {
+  /* The projector to remove is the one around the splice: the caret
+     leaves it for its right, where that projector is indicated. Leaving a
+     splice to the right goes into the projector's next splice, if it has
+     one, so the caret leaves splices until it is out of the projector. */
+  | ([_, ..._], Project(RemoveIndicated)) =>
+    let in_projector = (id, z: Zipper.t) =>
+      List.exists(z.relatives.ancestors, ~f=((a, _)) =>
+        switch (a) {
+        | Ancestor.Projector(pr) => Id.equal(pr.id, id)
+        | _ => false
+        }
+      );
+    let rec leave = (id, z) =>
+      switch (Move.exit_current_splice(Right, z)) {
+      | Some(z) when in_projector(id, z) => leave(id, z)
+      | z => z
+      };
+    let projector =
+      List.find_map(state.zipper.relatives.ancestors, ~f=((a, _)) =>
+        switch (a) {
+        | Ancestor.Projector(pr) => Some(pr.id)
+        | _ => None
+        }
+      );
+    switch (Option.bind(projector, ~f=id => leave(id, state.zipper))) {
+    | Some(zipper) =>
+      run(
+        ~settings,
+        ~statics,
+        ~syntax,
+        ~root,
+        a,
+        {
+          ...state,
+          zipper,
+        },
+      )
+    | None => run(~settings, ~statics, ~syntax, ~root, a, state)
+    };
+  | ([], _)
+  /* These name a projector by its index, or a splice by its id. */
+  | (_, Project(_) | Move(SplicePoint(_)) | Select(Resize(SplicePoint(_)))) =>
+    run(~settings, ~statics, ~syntax, ~root, a, state)
+  /* A point in the root frame, from its editor: the caret leaves the
+     splice for it. */
+  | (_, Move(Point(_)) | Select(Resize(Point(_)) | PointToPoint(_))) =>
+    run(
+      ~settings,
+      ~statics,
+      ~syntax,
+      ~root,
+      a,
+      {
+        ...state,
+        zipper: Move.to_top(state.zipper),
+      },
+    )
+  | ([(splice, _), ..._], _) =>
+    /* Up and Down drop the selection first, as Move.go does, and go on
+       from there in the same step: else the first only drops it, and at a
+       splice's edge the caret does not leave. */
+    let frame =
+      switch (a) {
+      | Move(Vertical(_)) => Move.unselect_at_focus(frame)
+      | _ => frame
+      };
+    let syntax =
+      switch (
+        Option.bind(Zipper.splice_context(state.zipper), ~f=id =>
+          CachedSyntax.splice_opt(id, syntax)
+        )
+      ) {
+      | Some(s) => {
+          ...syntax,
+          segment: s.segment,
+          measured: s.measured,
+        }
+      | None => syntax
+      };
+    let root = Ancestor.sort(splice);
+    let result =
+      run(
+        ~settings,
+        ~statics,
+        ~syntax,
+        ~root,
+        a,
+        {
+          ...state,
+          zipper: frame,
+        },
+      );
+    /* Up or Down that stays on the splice's row, as on its first row to
+       the row's start, leaves the splice. */
+    let row = z => Zipper.Caret.point(syntax.measured, z).row;
+    let result =
+      switch (a, result) {
+      | (Move(Vertical(_)), Ok(z)) when row(z) == row(frame) =>
+        Error(Action.Failure.Cant_move)
+      | _ => result
+      };
+    switch (result) {
+    | Ok(z) => Ok(Zipper.rejoin_frame(around, z))
+    | Error(_) as error when exits =>
+      /* At the splice's edge, a move leaves it. */
+      let exit = d =>
+        Move.exit_current_splice(d, state.zipper) |> return(Cant_move);
+      /* Up and Down drop the selection, which would otherwise be carried
+         out of the splice, and leave from the splice's edge, also when
+         the caret is in brackets or a token there. Then on from the
+         projector's edge in the frame around it, which may be another
+         splice: beside a projector of several rows the caret would
+         otherwise stay on its first row. */
+      let leave = (d: Util.Direction.t) => {
+        let frame = Move.unselect_at_focus(frame);
+        let frame = d == Left ? Move.to_start(frame) : Move.to_end(frame);
+        switch (
+          Move.exit_current_splice(d, Zipper.rejoin_frame(around, frame))
+        ) {
+        | None => Error(Action.Failure.Cant_move)
+        | Some(z) =>
+          switch (
+            go_in(
+              ~exits=false,
+              ~settings,
+              ~statics,
+              ~syntax=syntax_main,
+              ~root=root_main,
+              a,
+              {
+                ...state,
+                zipper: z,
+              },
+            )
+          ) {
+          | Ok(z) => Ok(z)
+          | Error(_) => Ok(z)
+          }
+        };
+      };
+      /* What is bound outside a splice is found there. */
+      let jump = id =>
+        Move.jump_to_id_anywhere(
+          ~projectors=syntax_main.projectors,
+          state.zipper,
+          id,
+        )
+        |> return(Cant_move);
+      switch (a) {
+      | Move(Local(d, _)) => exit(d)
+      | Move(Goal(TileId(id))) => jump(id)
+      | Move(Goal(BindingSiteOfIndicatedVar)) =>
+        switch (
+          Indicated.ci_of(frame, statics.info_map)
+          |> Option.bind(~f=Language.Info.get_binding_site)
+        ) {
+        | Some(id) => jump(id)
+        | None => error
+        }
+      | Move(Vertical(Up, _)) => leave(Left)
+      | Move(Vertical(Down, _)) => leave(Right)
+      | _ => error
+      };
+    | Error(_) as error => error
+    };
+  };
+};
+
+let go = (~settings, ~statics, ~syntax, ~root, a, state) =>
+  go_in(~exits=true, ~settings, ~statics, ~syntax, ~root, a, state);

@@ -90,6 +90,7 @@ let value_claim = (entry: t('e)): claim =>
 let rec type_unknown = (ty: TermBase.Typ.t): option(TermBase.type_provenance) =>
   switch (ty.term) {
   | Unknown(p) => Some(p)
+  | Splice(ty)
   | Projector(_, ty) => type_unknown(ty)
   | Parens(_)
   | Atom(_)

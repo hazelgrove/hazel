@@ -27,8 +27,8 @@ let shown_on = (~utility, ~on_binder=false, x: string, code: string): string => 
   | None => failf("no use of %s in: %s", x, code)
   | Some(info) =>
     let model =
-      switch (TypeProj.M.init(Exp(Exp.fresh(EmptyHole)))) {
-      | Some(model) => model
+      switch (TypeProj.M.init(Exp(Exp.fresh(EmptyHole)), [])) {
+      | Some((model, _)) => model
       | None => fail("the type probe applies to expressions")
       };
     let ProjectorBase.View.{ offside, _ } =
@@ -40,6 +40,7 @@ let shown_on = (~utility, ~on_binder=false, x: string, code: string): string => 
           statics: Some(info),
           dynamics: None,
           statics_at: _ => None,
+          dynamics_at: _ => None,
           elaborated: None,
           utility,
         },
@@ -55,6 +56,9 @@ let shown_on = (~utility, ~on_binder=false, x: string, code: string): string => 
             seg,
           ) =>
           Node.text(Printer.of_segment(~holes="?", seg)),
+        splice_view: _ => Virtual_dom.Vdom.Node.none,
+        splice_size: _ => Util.Size.zero,
+        splices: [],
         status: {
           kind: Statics,
           sort: Exp,

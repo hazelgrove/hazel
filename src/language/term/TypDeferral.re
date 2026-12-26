@@ -17,6 +17,7 @@ module TPat = TermBase.TPat;
 let rec is_deferral = (slot: Typ.t): bool =>
   switch (slot.term) {
   | Deferral => true
+  | Splice(inner)
   | Projector(_, inner) => is_deferral(inner)
   | Unknown(_)
   | Atom(_)
@@ -59,6 +60,7 @@ let group = (arg: Typ.t): option(list(Typ.t)) =>
   | Label(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Rec(_)
   | Poly(_)
   | TypeMember(_)
@@ -197,6 +199,7 @@ let expand_ap = (ty: Typ.t): option(Typ.t) =>
   | Label(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Rec(_)
   | Poly(_)
   | TypeMember(_)

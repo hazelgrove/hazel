@@ -3353,6 +3353,7 @@ let shard_theft_tests = [
             | Concave => "concave"
             },
           )
+        | Splice(_)
         | Projector(_) => "Proj"
         };
       let (l0, r0) = z0.relatives.siblings;
@@ -3397,7 +3398,9 @@ let shard_theft_tests = [
               let anc_info =
                 switch (z'.relatives.ancestors) {
                 | [] => "no ancestor"
-                | [(a, _), ..._] =>
+                | [(Projector(_), _), ..._] => "ancestor: projector"
+                | [(Splice(_), _), ..._] => "ancestor: splice"
+                | [(Tile(a), _), ..._] =>
                   let label = String.concat(~sep=",", Ancestor.label(a));
                   let (sl, sr) = a.shards;
                   let shards =
@@ -4791,7 +4794,8 @@ and tile_sorts_of_piece = (p: Piece.t): list((string, Sort.t)) =>
       List.map(~f=tok => (tok, Tile.mold(t).out), Tile.label(t));
     let child_sorts = List.concat_map(~f=tile_sorts_of_seg, t.children);
     label_sorts @ child_sorts;
-  | Projector({ syntax, _ }) => tile_sorts_of_piece(syntax)
+  | Projector({ syntax, _ }) => tile_sorts_of_seg(syntax)
+  | Splice({ content, _ }) => tile_sorts_of_seg(content)
   | Grout(_)
   | Secondary(_) => []
   };
@@ -7341,6 +7345,7 @@ let rec find_tile = (tok: string, seg: Segment.t): option(Tile.t) =>
     | Tile(t) => List.find_map(t.children, ~f=find_tile(tok))
     | Grout(_)
     | Secondary(_)
+    | Splice(_)
     | Projector(_) => None
     }
   );
@@ -7795,6 +7800,7 @@ let has_fold = (z: Zipper.t): bool =>
       (p: Piece.t) =>
         switch (p) {
         | Projector(pr) => Poly.equal(pr.kind, Fold)
+        | Splice(_)
         | Tile(_)
         | Grout(_)
         | Secondary(_) => false
@@ -8005,7 +8011,148 @@ let hole_parens_tests = {
   ];
 };
 
+/* ---------- Table projector splices ----------
+ *
+ * The table projector wraps each cell value in a splice at projection
+ * time (piece-level, so labels/formatting stay outside the splices),
+ * hosting an editable sub-editor per cell. From #2415. */
+
+let splices_of = (z: Zipper.t): list(Base.splice) =>
+  Segment.splices(Zipper.unselect_and_zip(z));
+
+let splice_text = (z: Zipper.t, idx: int): string =>
+  switch (List.nth(splices_of(z), idx)) {
+  | Some(s) =>
+    Printer.of_segment(
+      ~holes=convex_char,
+      ~concave_holes=concave_char,
+      s.content,
+    )
+  | None => Alcotest.fail("Missing splice at index " ++ string_of_int(idx))
+  };
+
+let table_splice_tests = [
+  test_case(
+    "projecting a labeled table literal wraps cell values in splices",
+    `Quick,
+    () => {
+      let z = mk_zipper("[(a=1, b=2), (a=3, b=4)]¦");
+      let z = perform(z, [Project(SetIndicated(Specific(Table)))]);
+      Alcotest.check(
+        Alcotest.int,
+        "splice count",
+        4,
+        List.length(splices_of(z)),
+      );
+      Alcotest.check(
+        Alcotest.string,
+        "first cell value",
+        "1",
+        splice_text(z, 0),
+      );
+      Alcotest.check(
+        Alcotest.string,
+        "last cell value",
+        "4",
+        splice_text(z, 3),
+      );
+    },
+  ),
+  test_case(
+    "editing a table cell splice edits that cell",
+    `Quick,
+    () => {
+      let z = mk_zipper("[(a=1, b=2), (a=3, b=4)]¦");
+      let z = perform(z, [Project(SetIndicated(Specific(Table)))]);
+      let splice_ids =
+        splices_of(z) |> List.map(~f=(s: Base.splice) => s.id);
+      let z =
+        perform(
+          z,
+          [
+            Move(
+              SplicePoint(
+                List.nth_exn(splice_ids, 1),
+                Point.{
+                  row: 0,
+                  col: 1,
+                },
+              ),
+            ),
+            Insert("2"),
+          ],
+        );
+      Alcotest.check(
+        Alcotest.string,
+        "edited cell",
+        "22",
+        splice_text(z, 1),
+      );
+    },
+  ),
+  test_case(
+    "removing a table with the caret in its cell keeps the edit",
+    `Quick,
+    () => {
+      let z = mk_zipper("[(a=1, b=2), (a=3, b=4)]¦");
+      let z = perform(z, [Project(SetIndicated(Specific(Table)))]);
+      let splice_ids =
+        splices_of(z) |> List.map(~f=(s: Base.splice) => s.id);
+      let z =
+        perform(
+          z,
+          [
+            Move(
+              SplicePoint(
+                List.nth_exn(splice_ids, 1),
+                Point.{
+                  row: 0,
+                  col: 1,
+                },
+              ),
+            ),
+            Insert("2"),
+            Project(RemoveIndicated),
+          ],
+        );
+      Alcotest.check(
+        Alcotest.string,
+        "unprojected edited table",
+        "[(a=1, b=22), (a=3, b=4)]¦",
+        printer(z),
+      );
+    },
+  ),
+  test_case(
+    "unprojecting a table restores the original text",
+    `Quick,
+    () => {
+      let z = mk_zipper("[(a=1, b=2), (a=3, b=4)]¦");
+      let z =
+        perform(
+          z,
+          [
+            Project(SetIndicated(Specific(Table))),
+            Project(RemoveIndicated),
+          ],
+        );
+      Alcotest.check(
+        Alcotest.int,
+        "no splices remain",
+        0,
+        List.length(splices_of(z)),
+      );
+      Alcotest.check(
+        Alcotest.string,
+        "unprojected table",
+        "[(a=1, b=2), (a=3, b=4)]¦",
+        printer(z),
+      );
+    },
+  ),
+];
 let tests = [
+  ("Editing.TableSplice", table_splice_tests),
   ("Editing.Fold", fold_tests),
   ("Editing.PendingDelim", pending_delim_tests),
   ("Editing.DelimPrefixClass", delim_prefix_class_tests),

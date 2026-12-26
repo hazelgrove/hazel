@@ -62,6 +62,7 @@ module Utils = {
     | Theorem(_, _, _)
     | ProofObject(_)
     | Forall(_, _)
+    | Splice(_)
     | Projector(_, _)
     | Var(_)
     | Module(_) => []
@@ -210,6 +211,7 @@ module Namer = {
     | Ap(pat1, _) => mk_name_from_pat(pat1)
     | Atom(_) => "{atom}"
     | Invalid(_) => "{invalid}"
+    | Splice(_)
     | Projector(_, _) => "{projector}"
     };
   };

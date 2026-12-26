@@ -46,6 +46,7 @@ let boundary_merges = (text: string, z: Zipper.t): bool => {
       | Grout(_)
       | Tile(_)
       | Secondary(_)
+      | Splice(_)
       | Projector(_) => false
       };
     let z =
@@ -221,7 +222,7 @@ let reads_alike = (shape: Nib.Shape.t, seg: Segment.t): bool => {
   let rec first_piece = (seg: Segment.t) =>
     switch (seg) {
     | [Secondary(_) | Grout(_), ...rest] => first_piece(rest)
-    | [(Tile(_) | Projector(_)) as p, ...rest] => Some((p, rest))
+    | [(Tile(_) | Projector(_) | Splice(_)) as p, ...rest] => Some((p, rest))
     | [] => None
     };
   Segment.label_fits_after(shape)
@@ -237,10 +238,11 @@ let reads_alike = (shape: Nib.Shape.t, seg: Segment.t): bool => {
         | Some((Tile(next), _)) =>
           !Tile.has_label_of(next, TupleLabeled)
           && !Triggers.is_refractor_invoke(next)
-        | Some((Projector(_) | Secondary(_) | Grout(_), _)) => true
+        | Some((Projector(_) | Splice(_) | Secondary(_) | Grout(_), _)) =>
+          true
         }
       )
-    | Some((Projector(_) | Secondary(_) | Grout(_), _)) => true
+    | Some((Projector(_) | Splice(_) | Secondary(_) | Grout(_), _)) => true
     }
   );
 };
@@ -294,6 +296,18 @@ let split_settled =
         Nib.Shape.equal(l, Convex) && Nib.Shape.equal(r, Convex);
       let next = at_root && is_operand ? Some((before, seg)) : next;
       go(~cut, ~next, ~at_root, ~due=false, ~shape=r, [p, ...before], rest);
+    /* A splice is an operand, as a convex projector is. */
+    | [Splice(_) as p, ...rest] =>
+      let next = at_root ? Some((before, seg)) : next;
+      go(
+        ~cut,
+        ~next,
+        ~at_root,
+        ~due=false,
+        ~shape=Convex,
+        [p, ...before],
+        rest,
+      );
     | [Tile(t), ..._]
         when
           !Tile.has_end(Right, t)

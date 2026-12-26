@@ -30,6 +30,41 @@ let unzip = (~direction: Direction.t=Right, seg: Segment.t): t => {
   refractors: Refractor.init,
 };
 
+/* The id of the innermost splice around the caret, if it is in one. */
+let splice_context = (z: t): option(Id.t) =>
+  List.find_map(z.relatives.ancestors, ~f=((a, _): Ancestors.generation) =>
+    Option.map(Ancestor.is_splice(a), ~f=(s: Ancestor.splice_anc) => s.id)
+  );
+
+/* The caret's own frame: the innermost splice around it, whose content is
+ * edited as a program of its own. The zipper of that program, and the frames
+ * from that splice out, which [rejoin_frame] puts back around it. With the
+ * caret in no splice, the frame is the program and nothing is around it. */
+let split_frame = (z: t): (t, Ancestors.t) => {
+  let (inner, outer) =
+    List.split_while(z.relatives.ancestors, ~f=((a, _)) =>
+      Option.is_none(Ancestor.is_splice(a))
+    );
+  (
+    {
+      ...z,
+      relatives: {
+        ...z.relatives,
+        ancestors: inner,
+      },
+    },
+    outer,
+  );
+};
+
+let rejoin_frame = (outer: Ancestors.t, z: t): t => {
+  ...z,
+  relatives: {
+    ...z.relatives,
+    ancestors: z.relatives.ancestors @ outer,
+  },
+};
+
 /* caret-to-start via a single structural rebuild: preserves refractors and
    avoids Move.to_start's slow per-token walk (too slow for many editors). */
 let caret_to_start = (z: t): t => {
@@ -69,9 +104,9 @@ let rescan_parent_shards = (relatives: Relatives.t): Relatives.t => {
    * it (Relatives.absorb). Returns the updated (target, sibs) or None if no
    * conversion happened. */
   let try_absorb =
-      (sibs: Siblings.t, target: Ancestor.t)
+      (sibs: Siblings.t, target: Ancestor.tile_anc)
       : option((Ancestor.t, Siblings.t)) =>
-    switch (Ancestor.missing_middle_shards(target)) {
+    switch (Ancestor.missing_middle_shards(Tile(target))) {
     | [] => None
     | [_, ..._] =>
       let delimiter = i =>
@@ -92,15 +127,17 @@ let rescan_parent_shards = (relatives: Relatives.t): Relatives.t => {
     };
 
   /* Walk ancestor chain: try to absorb converted shards from what stands
-   * inside each ancestor into it, outermost first. */
+   * inside each ancestor into it, outermost first. A splice is a program of
+   * its own, so the walk ends at the innermost one. */
   let rec go =
           (sibs: Siblings.t, ancestors: Ancestors.t)
           : option((Siblings.t, Ancestors.t)) =>
     switch (ancestors) {
-    | [] => None
-    | [(a, a_sibs), ...rest] =>
+    | []
+    | [(Ancestor.Splice(_) | Ancestor.Projector(_), _), ..._] => None
+    | [(Ancestor.Tile(tile) as a, a_sibs), ...rest] =>
       let outer = go(a_sibs, rest);
-      switch (try_absorb(sibs, a)) {
+      switch (try_absorb(sibs, tile)) {
       | None =>
         Option.map(outer, ~f=((a_sibs, rest)) =>
           (sibs, [(a, a_sibs), ...rest])

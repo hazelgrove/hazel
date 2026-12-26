@@ -101,11 +101,12 @@ let probe_updated =
   let (id, entry: Haz3lcore.Refractors.entry) =
     List.hd_exn(z.refractors.manuals);
   let (module P) = Haz3lcore.ProjectorInit.to_module(Probe);
-  let syntax: Haz3lcore.Base.piece =
+  let syntax: Haz3lcore.Base.segment = [
     Secondary({
       id: Haz3lcore.Id.mk(),
       content: Whitespace(" "),
-    });
+    }),
+  ];
   let info =
     Haz3lcore.ProjectorInfo.mk_info(
       ~show_implicit_quantifiers=false,

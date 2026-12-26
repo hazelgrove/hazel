@@ -200,7 +200,7 @@ let is_multiline_comment: option(Piece.t) => bool =
         Secondary.is_comment(w)
         && String.contains(Secondary.get_string(w.content), '\n') =>
     true
-  | Some(Secondary(_) | Tile(_) | Grout(_) | Projector(_))
+  | Some(Secondary(_) | Tile(_) | Grout(_) | Projector(_) | Splice(_))
   | None => false;
 
 let destroy_line_selection = (z: t): t =>
@@ -252,7 +252,7 @@ let delete_to_line_start = (z: t): option(t) => {
 let go_local =
     (d: Direction.t, chunk: Action.chunkiness, z: t, ~root): option(t) => {
   /* a projector is taken away by backspace right after it, not by deleting
-     what comes next */
+     what is selected or what comes next */
   let right_after_left_neighbor =
     switch (chunk) {
     | ByChar
@@ -261,7 +261,8 @@ let go_local =
     | ByToken => true
     };
   let stripped =
-    d == Left && right_after_left_neighbor ? Triggers.destruct(z) : None;
+    d == Left && right_after_left_neighbor && Selection.is_empty(z.selection)
+      ? Triggers.destruct(z) : None;
   switch (stripped) {
   | Some(z) => Some(z)
   | None =>

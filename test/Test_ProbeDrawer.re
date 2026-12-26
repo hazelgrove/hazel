@@ -64,6 +64,7 @@ let probe = (~focus=0, values: list(Exp.t)): ProjectorBase.info => {
         pinned_interval: None,
       }),
     statics_at: _ => None,
+    dynamics_at: _ => None,
     elaborated: None,
     utility: ProjectorInfo.utility_shown,
   };
@@ -79,7 +80,7 @@ let read = (model: ProbeProj.M.model): ProbeProj.probe_model =>
   model |> ProbeProj.M.sexp_of_model |> ProbeProj.probe_model_of_sexp;
 
 let plain: ProbeProj.M.model =
-  ProbeProj.M.init(Exp(G.int(1))) |> Option.value_exn;
+  ProbeProj.M.init(Exp(G.int(1)), []) |> Option.value_exn |> fst;
 
 let update = (info, action: ProbeProj.action, model): ProbeProj.M.model =>
   ProbeProj.M.update(
@@ -95,7 +96,7 @@ let view_as = (rid: string, value: Exp.t): ProbeProj.action => {
 };
 
 let drawer_rows = (info, model): int =>
-  switch (ProbeProj.M.placeholder(model, info).vertical) {
+  switch (ProbeProj.M.placeholder(model, info, _ => Util.Size.zero).vertical) {
   | Tab(n) => n
   | Inline
   | Block(_) => 0
@@ -130,6 +131,9 @@ let view =
         seg,
       ) =>
       Virtual_dom.Vdom.Node.text(Printer.of_segment(~holes="?", seg)),
+    splice_view: _ => Virtual_dom.Vdom.Node.none,
+    splice_size: _ => Util.Size.zero,
+    splices: [],
     status: {
       kind: Probe,
       sort: Exp,
@@ -999,10 +1003,12 @@ let tests = (
                   ProjectorCore.mk(
                     ~id=info.id,
                     Probe,
-                    Piece.Secondary({
-                      id: Id.mk(),
-                      content: Whitespace(" "),
-                    }),
+                    [
+                      Piece.Secondary({
+                        id: Id.mk(),
+                        content: Whitespace(" "),
+                      }),
+                    ],
                     Sexplib.Sexp.to_string(ProbeProj.M.sexp_of_model(plain)),
                   ),
                 info,

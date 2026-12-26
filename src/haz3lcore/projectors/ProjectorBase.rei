@@ -1,5 +1,5 @@
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type syntax = Base.piece;
+type syntax = Base.segment;
 type external_action =
   | SampleFocus(Action.sample_focus)
   | Probe(Action.probe)
@@ -7,6 +7,7 @@ type external_action =
   | Escape(Util.Direction.t)
   | EscapeToLineEnd(ProjectorCore.Kind.t)
   | SetSyntax(Base.segment)
+  | SetTerm(Language.Any.t, bool)
   | JoinTextLines(int, int, Util.Direction.t)
   | FocusById(Util.Id.t);
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -27,6 +28,7 @@ type utility = {
     ) =>
     (Base.segment, Language.Id.Set.t),
   seg_to_string: Base.segment => string,
+  string_to_exp: string => option(Language.Exp.t),
   lift_syntax:
     (~inline: bool, Language.Any.t => Language.Any.t, Base.segment) =>
     option(Base.segment),
@@ -50,10 +52,21 @@ type info = {
   statics: option(Language.Statics.Info.t),
   statics_at: Language.Id.t => option(Language.Statics.Info.t),
   dynamics: option(Language.Dynamics.Info.t),
+  dynamics_at: Language.Id.t => option(list(Language.Sample.t)),
   elaborated: option(Language.Exp.t),
   utility,
 };
 type error = {message: string};
+/* A context-menu item a projector contributes for its own splices. */
+type context_action = {
+  label: string,
+  action: external_action,
+};
+/* A replacement for the projector's underlying syntax, from [init]. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type init_override =
+  | Term(Language.Any.t)
+  | Syntax(Base.segment);
 module View: {
   type t = {
     inline: Virtual_dom.Vdom.Node.t,
@@ -84,9 +97,15 @@ module View: {
          pieces of code */
       ~bare: bool=?,
       Language.Sort.t,
-      list(syntax)
+      Base.segment
     ) =>
     Virtual_dom.Vdom.Node.t;
+  /* A splice's view, by its id: a sub-editor of its own. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type splice_view = Language.Id.t => Virtual_dom.Vdom.Node.t;
+  /* The size of a splice's content, measured in its own frame. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type splice_size = Language.Id.t => Util.Size.t;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type args('model, 'action) = {
     model: 'model,
@@ -94,6 +113,9 @@ module View: {
     local: 'action => Ui_effect.t(unit),
     parent: external_action => Ui_effect.t(unit),
     view_seg: seg,
+    splice_view,
+    splice_size,
+    splices: list(Base.splice),
     status,
     core_settings: Language.CoreSettings.t,
   };
@@ -112,13 +134,17 @@ module type Projector = {
   type model;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type action;
-  let init: Language.Any.t => option(model);
+  let init:
+    (Language.Any.t, Base.segment) => option((model, option(init_override)));
   let focusable: Focusable.t;
   let elaborate_syntax: bool;
   let view: View.args(model, action) => View.t;
-  let placeholder: (model, info) => ProjectorCore.Shape.t;
+  let placeholder: (model, info, View.splice_size) => ProjectorCore.Shape.t;
+  let splice_rows: (model, info, View.splice_size) => Language.Id.Map.t(int);
   let update: (model, info, action) => model;
   let error: (model, info) => option(error);
+  let context_actions:
+    (model, info, ~splice: Language.Id.t) => list(context_action);
 };
 module type Cooked = {
   type model = string;
@@ -135,12 +161,16 @@ module type Cooked = {
   let action_of_sexp: Sexplib0.Sexp.t => action;
   let yojson_of_action: action => Ppx_yojson_conv_lib.Yojson.Safe.t;
   let action_of_yojson: Ppx_yojson_conv_lib.Yojson.Safe.t => action;
-  let init: Language.Any.t => option(model);
+  let init:
+    (Language.Any.t, Base.segment) => option((model, option(init_override)));
   let focusable: Focusable.t;
   let elaborate_syntax: bool;
   let view: View.args(model, action) => View.t;
-  let placeholder: (model, info) => ProjectorCore.Shape.t;
+  let placeholder: (model, info, View.splice_size) => ProjectorCore.Shape.t;
+  let splice_rows: (model, info, View.splice_size) => Language.Id.Map.t(int);
   let update: (model, info, action) => model;
   let error: (model, info) => option(error);
+  let context_actions:
+    (model, info, ~splice: Language.Id.t) => list(context_action);
 };
 module Cook: (Projector) => Cooked;

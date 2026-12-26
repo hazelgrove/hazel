@@ -80,6 +80,7 @@ let rec parts = (seg: Segment.t): list(part) =>
         |> List.concat
       }
     | Projector(p) => parts(Triggers.projector_to_invoke(p))
+    | Splice(s) => parts(s.content)
     | Grout(_)
     | Secondary(_) => [Text(Printer.of_segment(~holes="?", [piece]))]
     }

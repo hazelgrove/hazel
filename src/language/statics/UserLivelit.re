@@ -211,3 +211,173 @@ let pattern_var =
     )
   | _ => ([], ctx)
   };
+
+/* Whether [ty] is a SpliceRef: by the name a model's type gives it, or by
+   the sum it stands for. */
+let is_splice_ref_ty = (ctx: Ctx.t, ty: Typ.t): bool => {
+  let rec named = (t: Typ.t) =>
+    switch (Typ.term_of(t)) {
+    | Var(v) => String.equal(TyVar.written(v), "SpliceRef")
+    | Parens(t) => named(t)
+    | _ => false
+    };
+  named(ty)
+  || (
+    switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
+    | Sum([ConstructorMap.Variant("SpliceRef", _, Some(_))]) => true
+    | _ => false
+    }
+  );
+};
+
+/* The splice a value is, under any parens around it, by its id. */
+let rec splice_id = (e: Exp.t): option(Id.t) =>
+  switch (e.term) {
+  | Splice(_) => Some(Exp.rep_id(e))
+  | Parens(inner) => splice_id(inner)
+  | _ => None
+  };
+
+/* A use's model argument with each splice where Model says SpliceRef read
+   as the ref to it, `SpliceRef(("<id>", <the splice>))`, before it is
+   analyzed.
+
+   A defined livelit's splices are kept in the program text: an update's
+   new and set splices are written into the use's model where their refs
+   are (SpliceStore), as the client's own code. So the code is typed in
+   the client's scope, as the ref's value, and runs there, and the ref
+   names the splice by its id. Parens where Model says SpliceRef, with no
+   splice in them, are a splice's text form, as a use printed as text
+   writes it, and the parens' id names it.
+
+   A rewrite of the argument, not a rule about splices: a splice anywhere
+   else is transparent, as a table's cells are. */
+let expose_splice_refs = (~ctx: Ctx.t, ~model_t: Typ.t, arg: Exp.t): Exp.t => {
+  let mk_ref = (id: Id.t, code: Exp.t): Exp.t =>
+    F.Exp.ap(
+      Operators.Forward,
+      F.Exp.constructor("SpliceRef", None),
+      F.Exp.tuple([F.Exp.string(Id.to_string(id)), code]),
+    );
+  let label_of = (l: Label.t): option(string) =>
+    switch (l.term) {
+    | Label(s) => Some(s)
+    | _ => None
+    };
+  let rec expose = (ty: Typ.t, v: Exp.t): Exp.t =>
+    switch (splice_id(v), v.term) {
+    | (Some(id), _) when is_splice_ref_ty(ctx, ty) => mk_ref(id, v)
+    | (Some(_), _) => v
+    | (None, Parens(_)) when is_splice_ref_ty(ctx, ty) =>
+      mk_ref(Exp.rep_id(v), v)
+    | (None, Parens(inner)) => {
+        ...v,
+        term: Parens(expose(ty, inner)),
+      }
+    | (None, Tuple(entries)) =>
+      switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
+      | Prod(tys) when List.length(tys) == List.length(entries) =>
+        let named = n =>
+          List.find_map(tys, ~f=entry =>
+            switch (entry) {
+            | Grammar.Labeled(_, l, t)
+                when Option.equal(String.equal, label_of(l), Some(n)) =>
+              Some(t)
+            | Grammar.Labeled(_)
+            | Grammar.Unlabeled(_) => None
+            }
+          );
+        let at = i =>
+          switch (List.nth_exn(tys, i)) {
+          | Grammar.Labeled(_, _, t)
+          | Grammar.Unlabeled(t) => t
+          };
+        {
+          ...v,
+          term:
+            Tuple(
+              List.mapi(entries, ~f=(i, entry) =>
+                switch (entry) {
+                | Grammar.Labeled(ann, l, e) =>
+                  let t =
+                    Option.value(
+                      Option.bind(label_of(l), ~f=named),
+                      ~default=at(i),
+                    );
+                  Grammar.Labeled(ann, l, expose(t, e));
+                | Grammar.Unlabeled(e) =>
+                  Grammar.Unlabeled(expose(at(i), e))
+                }
+              ),
+            ),
+        };
+      | _ => v
+      }
+    | (None, ListLit((xs, t))) =>
+      switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
+      | List(elt) => {
+          ...v,
+          term: ListLit((List.map(xs, ~f=expose(elt)), t)),
+        }
+      | _ => v
+      }
+    | (None, Ap(dir, { term: Constructor(name, _), _ } as c, payload)) =>
+      switch (Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
+      | Sum(variants) =>
+        switch (
+          List.find_map(variants, ~f=variant =>
+            switch (variant) {
+            | ConstructorMap.Variant(n, _, Some(t))
+                when String.equal(n, name) =>
+              Some(t)
+            | ConstructorMap.Variant(_)
+            | ConstructorMap.BadEntry(_) => None
+            }
+          )
+        ) {
+        | Some(t) => {
+            ...v,
+            term: Ap(dir, c, expose(t, payload)),
+          }
+        | None => v
+        }
+      | _ => v
+      }
+    | (None, _) => v
+    };
+  expose(model_t, arg);
+};
+
+/* The code of the splice [id] names in a model as expose_splice_refs left
+   it: the value of the ref to it. */
+let splice_code = (model: Exp.t, id: string): option(Exp.t) => {
+  let found = ref(None);
+  let names = (code: Exp.t) =>
+    String.equal(
+      Id.to_string(
+        Option.value(splice_id(code), ~default=Exp.rep_id(code)),
+      ),
+      id,
+    );
+  let _ =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e: Exp.t) =>
+          switch (found^, e.term) {
+          | (
+              None,
+              Ap(
+                _,
+                { term: Constructor("SpliceRef", _), _ },
+                { term: Tuple([_, Grammar.Unlabeled(code)]), _ },
+              ),
+            )
+              when names(code) =>
+            found := Some(code);
+            e;
+          | _ => continue(e)
+          },
+      model,
+    );
+  found^;
+};

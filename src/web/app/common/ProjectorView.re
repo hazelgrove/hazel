@@ -196,6 +196,10 @@ module Model = {
         ~elaborated: option(Language.Exp.t),
         ~error_ids: list(Id.t),
         ~warning_ids: list(Id.t),
+        /* The frame drawn: None for the root editor, Some(sid) for splice
+           sid's sub-editor. A projector in a splice is drawn by that
+           splice's frame alone, where it is measured. */
+        ~frame: option(Id.t),
       ) => {
     let { projectors, measured, term_data, selection_ids, _ }: CachedSyntax.t = syntax;
     /* Where the editor shows each error and warning. A projector hides its
@@ -212,6 +216,8 @@ module Model = {
       ~f=
         ((id, _)) => {
           let* p = Id.Map.find(projectors, id);
+          let* () =
+            CachedSyntax.frame_owns_id(frame, id, syntax) ? Some() : None;
           let+ measurement = Measured.find_pr_opt(p, measured);
           let info =
             /* as the shapes were computed */
@@ -333,6 +339,8 @@ let handle = (idx, kind, action: external_action): Action.t =>
   | Escape(d) => Project(Escape(idx, d))
   | EscapeToLineEnd(kind) => Project(EscapeToLineEnd(idx, kind))
   | SetSyntax(f) => Project(SetSyntax(idx, kind, f))
+  | SetTerm(term, keep_splices) =>
+    Project(SetTerm(idx, kind, term, keep_splices))
   | JoinTextLines(start, finish, d) =>
     Project(JoinTextLines(idx, start, finish, d))
   | SampleFocus(sc) => Project(SampleFocus(sc))
@@ -485,6 +493,17 @@ let flex_code =
       );
 };
 
+/* What draws a splice: a sub-editor of the main editor, from CodeEditable,
+   which ProjectorView cannot name. */
+type render_splice = Base.splice => Node.t;
+
+/* A splice drawn as its code, for a caller with no sub-editor to give. */
+let static_splice = (~core_settings, ~font_metrics, s: Base.splice): Node.t =>
+  div(
+    ~attrs=[Attr.classes(["splice"])],
+    [flex_code(~core_settings, ~font_metrics, Sort.Any, s.content)],
+  );
+
 /* Route top-level metadata to the projector view function. */
 let mk_view =
     (
@@ -492,6 +511,7 @@ let mk_view =
       make_active,
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
+      ~render_splice: option(render_splice)=?,
       {
         p,
         info,
@@ -505,12 +525,21 @@ let mk_view =
       projector_list: list(Id.t),
     )
     : View.t => {
+  let splices = Segment.direct_splices(p.syntax);
   /* A cached view keeps the same properties, which the vdom differ skips,
-   * hooks included. A checkbox needs its hook run at every patch. */
+   * hooks included. A checkbox needs its hook run at every patch. A view
+   * with splices draws their code and the caret in them, which its key
+   * does not hold, so it is drawn afresh. */
+  let cacheable =
+    switch (p.kind, splices) {
+    | (Checkbox, _)
+    | (_, [_, ..._]) => false
+    | (_, []) => true
+    };
   let cached: option(View.t) =
-    switch (p.kind) {
-    | Checkbox => None
-    | _ =>
+    switch (cacheable) {
+    | false => None
+    | true =>
       ViewCache.lookup(
         p.id,
         ~statics_map,
@@ -533,6 +562,12 @@ let mk_view =
       List.findi(projector_list, ~f=(_, x) => Id.equal(x, p.id))
       |> Option.map(~f=fst)
       |> Option.value_exn;
+    let splice_sizes = Measured.splice_sizes(p.syntax);
+    let render_splice =
+      Option.value(
+        render_splice,
+        ~default=static_splice(~core_settings, ~font_metrics),
+      );
     let view =
       P.view({
         model: p.model,
@@ -569,20 +604,31 @@ let mk_view =
             sort,
             segment,
           ),
+        splice_view: id =>
+          switch (
+            List.find(splices, ~f=(s: Base.splice) => Id.equal(s.id, id))
+          ) {
+          | Some(s) => render_splice(s)
+          | None => Node.none
+          },
+        splice_size: id => Measured.splice_size_of(splice_sizes, id),
+        splices,
         status,
         core_settings,
       });
-    ViewCache.store(
-      p.id,
-      ~statics_map,
-      ~dynamics_map,
-      ~sample_focus,
-      ~elaborated,
-      ~core_settings,
-      ~status,
-      ~model=p.model,
-      ~view,
-    );
+    if (cacheable) {
+      ViewCache.store(
+        p.id,
+        ~statics_map,
+        ~dynamics_map,
+        ~sample_focus,
+        ~elaborated,
+        ~core_settings,
+        ~status,
+        ~model=p.model,
+        ~view,
+      );
+    };
     view;
   };
 };
@@ -595,6 +641,7 @@ let split_views =
       make_active,
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
+      ~render_splice: option(render_splice)=?,
       ~skip_inline: bool,
       { p, offside_base, measurement, status, _ } as projector_data: Model.projector_data,
       projector_list: list(Id.t),
@@ -610,6 +657,7 @@ let split_views =
       make_active,
       font_metrics,
       ~core_settings,
+      ~render_splice?,
       projector_data,
       projector_list,
     );
@@ -665,6 +713,7 @@ let all =
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
       ~visible: option(visible_rows)=?,
+      ~render_splice: option(render_splice)=?,
       projector_data: list(Model.projector_data),
       projector_list: list(Id.t),
     ) => {
@@ -687,6 +736,7 @@ let all =
            split_views(
              ~skip_inline=false,
              ~core_settings,
+             ~render_splice?,
              inject,
              make_active,
              font_metrics,
@@ -760,13 +810,13 @@ let key_handoff =
     | Some(Left) =>
       switch (l) {
       | Some(Projector({ id, kind, _ })) => focus_projector(id, kind, Right)
-      | Some(Tile(_) | Grout(_) | Secondary(_))
+      | Some(Tile(_) | Grout(_) | Secondary(_) | Splice(_))
       | None => None
       }
     | Some(Right) =>
       switch (r) {
       | Some(Projector({ id, kind, _ })) => focus_projector(id, kind, Left)
-      | Some(Tile(_) | Grout(_) | Secondary(_))
+      | Some(Tile(_) | Grout(_) | Secondary(_) | Splice(_))
       | None => None
       }
     };

@@ -136,6 +136,7 @@ module View: {
       ~info_map: Language.Statics.Map.t,
       ~globals: Globals.t,
       ~on_apply: option(Util.Id.t => Ui_effect.t(unit))=?,
+      ~frame: option(Util.Id.t)=?,
       Haz3lcore.Zipper.t
     ) =>
     list(Util.WebUtil.Node.t);
@@ -163,6 +164,8 @@ module View: {
       ~expand_selection: bool=?,
       /* The code is a result, not a program: see CutTypes. */
       ~shown: bool,
+      /* Draw the model through one of its splices. */
+      ~sub_editor: option(SubEditor.t)=?,
       Model.t
     ) =>
     Virtual_dom.Vdom.Node.t;

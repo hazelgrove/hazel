@@ -2,6 +2,7 @@
 type head =
   | F(Form.t)
   | ProjWrap
+  | SpliceWrap
   | Sec;
 let head: Piece.t => head;
 [@deriving (show({ with_path: false }), sexp, yojson)]

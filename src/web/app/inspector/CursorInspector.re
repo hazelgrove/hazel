@@ -696,6 +696,7 @@ let typ_ok_view = (~globals, info: Info.typ, ok: Message.ok_typ) => {
     | Label(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Rec(_)
     | Poly(_)
     | TypAbs(_)

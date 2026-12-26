@@ -126,6 +126,7 @@ let name_of = (e: DHExp.t): option(string) =>
 let unwrap_one = (e: DHExp.t): DHExp.t =>
   switch (DHExp.term_of(e)) {
   | Parens(e)
+  | Splice(e)
   | Projector(_, e)
   | FixF(_, e, _) => e
   /* Every caller passes one of the wrappers above, so anything else means

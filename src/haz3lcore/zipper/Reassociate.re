@@ -286,7 +286,7 @@ let flatten_generation =
     : (Siblings.t, Id.Map.t((Id.t, list(int)))) => {
   let (left_dis, right_dis) = Ancestor.disassemble(ancestor);
   let (right_dis, fresh_map) =
-    freshen_ancestor_shards(ancestor.id, fresh_map, right_dis);
+    freshen_ancestor_shards(Ancestor.id(ancestor), fresh_map, right_dis);
   (
     Siblings.concat([siblings, (left_dis, right_dis), parent_sibs]),
     fresh_map,
@@ -355,6 +355,7 @@ let repair_fresh_ids =
            | Tile(_)
            | Grout(_)
            | Secondary(_)
+           | Splice(_)
            | Projector(_) => []
            }
          )
@@ -393,6 +394,7 @@ let repair_fresh_ids =
         }
       | Grout(_)
       | Secondary(_)
+      | Splice(_)
       | Projector(_) => ()
       }
     );
@@ -713,7 +715,7 @@ let flatten_and_repair = (~root, z: t): t => {
 
    What is selected, as after wrapping, is not among the siblings, so nothing
    can be told of what belongs together around it. */
-let go_with = (~thorough: bool, ~root, z: t): t =>
+let go_in_frame = (~thorough: bool, ~root, z: t): t =>
   if (!Selection.is_empty(z.selection)) {
     z;
   } else {
@@ -728,6 +730,18 @@ let go_with = (~thorough: bool, ~root, z: t): t =>
       needs_repair ? flatten_and_repair(~root, z) : z;
     };
   };
+
+/* In the caret's own frame: a splice is a program of its own, and taking
+   apart the frames of a splice and its projector would lose the projector. */
+let go_with = (~thorough: bool, ~root, z: t): t => {
+  let (frame, around) = Zipper.split_frame(z);
+  switch (around) {
+  | [] => go_in_frame(~thorough, ~root, z)
+  | [(splice, _), ..._] =>
+    go_in_frame(~thorough, ~root=Ancestor.sort(splice), frame)
+    |> Zipper.rejoin_frame(around)
+  };
+};
 
 let go = (~root, z: t): t => go_with(~thorough=false, ~root, z);
 

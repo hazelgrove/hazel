@@ -407,6 +407,7 @@ let term_id_of = (p: Piece.t, rel: Indicated.relation, z: t): option(Id.t) => {
   switch (p) {
   | Secondary(_) => None
   | Grout(_)
+  | Splice(_)
   | Projector(_) => Some(Piece.id(p))
   | Tile(t) =>
     switch (t.form, Zipper.parent(z)) {
@@ -424,7 +425,7 @@ let term_id_of = (p: Piece.t, rel: Indicated.relation, z: t): option(Id.t) => {
     | (Form.Compound(Rule), Some(Tile({ form: Form.Compound(Rule), _ })))
         when rel == Parent =>
       switch (z.relatives.ancestors) {
-      | [_, (gp, _), ..._] => Some(gp.id)
+      | [_, (gp, _), ..._] => Some(Ancestor.id(gp))
       | _ => None
       }
     | _ => Some(Piece.id(p))
@@ -574,6 +575,7 @@ let term_of_piece =
   | Tile(_)
   | Grout(_)
   | Projector(_)
+  | Splice(_)
   | Secondary(_) =>
     let* id = term_id_of(p, relation, z);
     term_by_extremes(id, term_data, z);

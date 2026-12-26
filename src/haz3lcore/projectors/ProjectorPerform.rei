@@ -1,6 +1,6 @@
 let init:
   (ProjectorCore.Kind.t, Base.segment, ~elaborated: Language.Exp.t) =>
-  option(ProjectorBase.syntax);
+  option(Base.piece);
 let can_newline_in_string: ZipperBase.t => bool;
 let insert_text_in_string:
   (ZipperBase.t, string, ~elaborated: Language.TermBase.exp_t) =>
@@ -15,6 +15,8 @@ let join_text_lines:
   (ZipperBase.t, Uuidm.t, int, int, Util.Direction.t) => option(ZipperBase.t);
 /* Migrate a refractor from one ID to another (if present) */
 let migrate_refractor: (Uuidm.t, Uuidm.t, ZipperBase.t) => ZipperBase.t;
+/* A projector's syntax with its splices dissolved into their code. */
+let unsplice_segment: Base.segment => Base.segment;
 /* The order refractor actions index into. */
 let refractor_list: ZipperBase.t => list(Uuidm.t);
 /* The model that SetModel(idx, kind, _) would replace, resolved as `go`

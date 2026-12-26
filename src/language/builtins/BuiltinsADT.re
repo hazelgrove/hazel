@@ -296,6 +296,10 @@ module HTML = {
   let elem_body = () => prod([list(var("Attr")), list(var("HTML"))]);
   /* Elements with attributes only: List(Attr) */
   let attrs_only = () => list(var("Attr"));
+  /* The builtin SpliceRef, which a program's own type of that name does not
+     change. */
+  let splice_ref = (): Typ.t =>
+    Var(TyVar.at("SpliceRef", TyVar.Builtin)) |> Typ.fresh;
 
   let t: Typ.t =
     rec_(
@@ -354,6 +358,10 @@ module HTML = {
            namespace from an svg down, but not inside a foreignObject, as
            the browser's parser makes it (HazelDOM.namespace_of). */
         ("Node", Some(prod([string(), attrs_only(), list(var("HTML"))]))),
+        /* A livelit's splice, by its ref: the client's code in a sub-editor
+           (editor), and the value it had in the run (result_view). */
+        ("Splice", Some(splice_ref())),
+        ("SpliceResult", Some(splice_ref())),
       ]),
     );
 
@@ -435,14 +443,189 @@ module HTML = {
 
 /* What a livelit's members answer with (PLDI 2021, Figure 3): `init` and
    `update` with an UpdateCmd, `view` with a ViewCmd. A command is a request to
-   the editor, so the two have different arms once splices come: only an
-   update may make a splice, and only a view may read one. Until then each has
-   just `Pure`, the answer itself, so a definition written now stays well typed
-   when they arrive. */
+   the editor, so the two have different arms (Sec. 3.2.4): only an update may
+   make or set a splice, and only a view may read one, since "the model should
+   not depend directly on which closure the user has selected".
+
+   Every command but Pure carries a continuation from its own answer, so a
+   sequence is a tree the editor walks (UpdateCmdRunner, ViewCmdRunner), and
+   Bind joins a command to what follows it without do syntax. A continuation
+   answers with a command of any payload, `?`: naming UpdateCmd(a) there would
+   make the alias refer to itself, and the payload is checked where the tree
+   ends, at Pure.
+
+   The types the arms name are the builtins, named as the builtins name them,
+   so a program's own `type SpliceRef = ...` does not change them. */
 module LivelitCmd = {
   let params: list(TPat.t) = [var_tpat("a")];
-  let body: Typ.t = sum_type([("Pure", Some(var_typ("a")))]);
-  let t: Typ.t = TypAbs(List.hd_exn(params), body) |> Typ.fresh;
+  let builtin = (name: string): Typ.t =>
+    Var(TyVar.at(name, TyVar.Builtin)) |> Typ.fresh;
+  let then_ = (answer: Typ.t): Typ.t => arrow(answer, unknown(Internal));
+  /* Option applied, as the kind of Option asks. */
+  let option = (payload: Typ.t): Typ.t =>
+    TypParamAp(builtin("Option"), payload) |> Typ.fresh;
+  let bind = (
+    "Bind",
+    Some(prod([unknown(Internal), then_(unknown(Internal))])),
+  );
+  let update_body: Typ.t =
+    sum_type([
+      ("Pure", Some(var_typ("a"))),
+      bind,
+      /* new_splice : (Typ, Option(String)) -> UpdateCmd(SpliceRef), the
+         code it starts with given as text */
+      (
+        "NewSplice",
+        Some(
+          prod([
+            prod([builtin("Typ"), option(string())]),
+            then_(builtin("SpliceRef")),
+          ]),
+        ),
+      ),
+      /* set_splice : (SpliceRef, String) -> UpdateCmd(()) */
+      (
+        "SetSplice",
+        Some(
+          prod([prod([builtin("SpliceRef"), string()]), then_(prod([]))]),
+        ),
+      ),
+    ]);
+  let view_body: Typ.t =
+    sum_type([
+      ("Pure", Some(var_typ("a"))),
+      bind,
+      /* eval_splice : SpliceRef -> ViewCmd(Option(Result)) */
+      (
+        "EvalSplice",
+        Some(
+          prod([builtin("SpliceRef"), then_(option(builtin("Result")))]),
+        ),
+      ),
+      /* editor : (SpliceRef, Dim) -> ViewCmd(HTML) */
+      (
+        "Editor",
+        Some(
+          prod([
+            prod([builtin("SpliceRef"), builtin("Dim")]),
+            then_(builtin("HTML")),
+          ]),
+        ),
+      ),
+      /* result_view : (SpliceRef, Dim) -> ViewCmd(Option(HTML)) */
+      (
+        "ResultView",
+        Some(
+          prod([
+            prod([builtin("SpliceRef"), builtin("Dim")]),
+            then_(option(builtin("HTML"))),
+          ]),
+        ),
+      ),
+    ]);
+  let update_t: Typ.t =
+    TypAbs(List.hd_exn(params), update_body) |> Typ.fresh;
+  let view_t: Typ.t = TypAbs(List.hd_exn(params), view_body) |> Typ.fresh;
+};
+
+/* The types a command names. */
+module Splices = {
+  /* A type, as a value: enough to name the type a splice holds. AnyT
+     declares none, and the splice is typed by its code. */
+  let typ: Typ.t =
+    sum_type([
+      ("IntT", None),
+      ("FloatT", None),
+      ("BoolT", None),
+      ("StringT", None),
+      ("AnyT", None),
+    ]);
+  /* A splice editor's size (Sec. 3.2.3): a fixed width in characters. */
+  let dim: Typ.t = sum_type([("FixedWidth", Some(int()))]);
+  /* What eval_splice answers with, when the splice was run. */
+  let result: Typ.t =
+    sum_type([("Val", Some(unknown(Internal))), ("Indet", None)]);
+  /* A handle to a splice: its id, and the value its code had in the run a
+     view reads, so a view and the refs it reads come from the same run. A
+     ref new_splice makes carries a hole. */
+  let splice_ref: Typ.t =
+    sum_type([("SpliceRef", Some(prod([string(), unknown(Internal)])))]);
+};
+
+/* new_splice, set_splice and eval_splice: each command with the
+   continuation that answers its own answer, so livelit code reads as calls,
+   `Bind(new_splice((IntT, None)), fun r -> ...)`, and a command alone is
+   one step. */
+module SpliceFns = {
+  module Exp = Fresh.Exp;
+  module Pat = Fresh.Pat;
+  let cmd = (name: string, answer: Typ.t): Typ.term =>
+    TypParamAp(LivelitCmd.builtin(name), answer);
+  /* `fun (x, y) -> Name(((x, y), fun r -> Pure(r)))`, or with one
+     argument `fun x -> Name((x, fun r -> Pure(r)))`. */
+  let wrap = (~fn_name: string, ~args: list(string), name: string) => {
+    let param =
+      switch (args) {
+      | [x] => Pat.var(x)
+      | xs => Pat.tuple(List.map(xs, ~f=Pat.var))
+      };
+    let given =
+      switch (args) {
+      | [x] => Exp.var(x)
+      | xs => Exp.tuple(List.map(xs, ~f=Exp.var))
+      };
+    let pure =
+      Exp.fn(
+        Pat.var("r"),
+        Exp.ap(Forward, Exp.constructor("Pure", None), Exp.var("r")),
+        None,
+        None,
+      );
+    fixpoint(
+      fn_name,
+      Exp.fn(
+        param,
+        Exp.ap(
+          Forward,
+          Exp.constructor(name, None),
+          Exp.tuple([given, pure]),
+        ),
+        None,
+        Some(fn_name ++ "+"),
+      ),
+    );
+  };
+  let builtins: list(hazel_fn) = [
+    {
+      name: "new_splice",
+      arg:
+        Prod([
+          Unlabeled(LivelitCmd.builtin("Typ")),
+          Unlabeled(LivelitCmd.option(string())),
+        ]),
+      ret: cmd("UpdateCmd", LivelitCmd.builtin("SpliceRef")),
+      str: {|fun (t, code) -> NewSplice(((t, code), fun r -> Pure(r)))|},
+      imp: wrap(~fn_name="new_splice", ~args=["t", "code"], "NewSplice"),
+    },
+    {
+      name: "set_splice",
+      arg:
+        Prod([
+          Unlabeled(LivelitCmd.builtin("SpliceRef")),
+          Unlabeled(string()),
+        ]),
+      ret: cmd("UpdateCmd", prod([])),
+      str: {|fun (s, code) -> SetSplice(((s, code), fun r -> Pure(r)))|},
+      imp: wrap(~fn_name="set_splice", ~args=["s", "code"], "SetSplice"),
+    },
+    {
+      name: "eval_splice",
+      arg: LivelitCmd.builtin("SpliceRef").term,
+      ret: cmd("ViewCmd", LivelitCmd.option(LivelitCmd.builtin("Result"))),
+      str: {|fun s -> EvalSplice((s, fun r -> Pure(r)))|},
+      imp: wrap(~fn_name="eval_splice", ~args=["s"], "EvalSplice"),
+    },
+  ];
 };
 
 module JSON = {
@@ -1018,8 +1201,17 @@ let parameterized_aliases: list((string, list(TPat.t), Typ.t, Typ.t)) = [
   ("Option", Option.params, Option.t, Option.body),
   ("Either", Either.params, Either.t, Either.body),
   ("JSON", [], JSON.t, JSON.t),
-  ("UpdateCmd", LivelitCmd.params, LivelitCmd.t, LivelitCmd.body),
-  ("ViewCmd", LivelitCmd.params, LivelitCmd.t, LivelitCmd.body),
+  (
+    "UpdateCmd",
+    LivelitCmd.params,
+    LivelitCmd.update_t,
+    LivelitCmd.update_body,
+  ),
+  ("ViewCmd", LivelitCmd.params, LivelitCmd.view_t, LivelitCmd.view_body),
+  ("Typ", [], Splices.typ, Splices.typ),
+  ("Dim", [], Splices.dim, Splices.dim),
+  ("Result", [], Splices.result, Splices.result),
+  ("SpliceRef", [], Splices.splice_ref, Splices.splice_ref),
   ("HTML", [], HTML.t, HTML.t),
   ("Attr", [], HTML.attr, HTML.attr),
   ("KeyMod", [], Shortcut.key_mod_typ, Shortcut.key_mod_typ),
@@ -1092,7 +1284,7 @@ let constructors: Ctx.t = {
   );
 };
 
-let builtins = Option.builtins;
+let builtins = Option.builtins @ SpliceFns.builtins;
 let constructor_entries = constructors.entries @ types;
 
 /* Build an Ord-returning compare builtin from an Atom.compare_entry, the

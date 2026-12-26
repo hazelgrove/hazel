@@ -101,7 +101,8 @@ let mk_entry = (~model=?, kind: ProjectorCore.Kind.t): entry => {
          ~default=
            () => {
              /* Create dummy syntax just to get the initial model string */
-             P.init(Exp(Language.IdTagged.FreshGrammar.Exp.tuple([])))
+             P.init(Exp(Language.IdTagged.FreshGrammar.Exp.tuple([])), [])
+             |> Option.map(~f=fst)
              |> OptUtil.get_or_fail("Refractor.mk_entry")
            },
          _,
@@ -113,8 +114,15 @@ let mk_entry = (~model=?, kind: ProjectorCore.Kind.t): entry => {
 };
 
 /* Construct full Base.projector from entry and id, for rendering.
- * Takes the actual syntax segment so projectors can access the
- * underlying term (needed for syntax rewriting in rich probes). */
+ * Takes the actual syntax so projectors can access the underlying term
+ * (needed for syntax rewriting in rich probes), in the storage wrapper
+ * CachedSyntax.refractor_syntax_piece gives it, which comes off here:
+ * a projector's syntax is the term's own segment. */
 let to_projector =
     (syntax: Base.piece, id: Id.t, entry: entry): Base.projector =>
-  ProjectorCore.mk(~id, entry.kind, syntax, entry.model);
+  ProjectorCore.mk(
+    ~id,
+    entry.kind,
+    Base.unparenthesize(syntax),
+    entry.model,
+  );

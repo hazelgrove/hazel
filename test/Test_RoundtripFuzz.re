@@ -1069,6 +1069,7 @@ let rec has_implied_operand = (seg: Segment.t): bool =>
     | Tile(t) => List.exists(t.children, ~f=has_implied_operand)
     | Grout({ shape: Concave, _ })
     | Secondary(_)
+    | Splice(_)
     | Projector(_) => false
     }
   );
@@ -1133,6 +1134,7 @@ let rec is_exception = (seg: Segment.t): bool => {
       | Tile(_)
       | Grout(_)
       | Secondary(_)
+      | Splice(_)
       | Projector(_) => false
       }
     );
@@ -1152,6 +1154,7 @@ let rec is_exception = (seg: Segment.t): bool => {
        | Tile(t) => List.exists(t.children, ~f=is_exception)
        | Grout(_)
        | Secondary(_)
+       | Splice(_)
        | Projector(_) => false
        }
      );
@@ -1203,7 +1206,7 @@ let rec has_marked_hole = (seg: Segment.t): bool =>
     true
   | [Tile(t), ...rest] =>
     List.exists(t.children, ~f=has_marked_hole) || has_marked_hole(rest)
-  | [Grout(_) | Secondary(_) | Projector(_), ...rest] =>
+  | [Grout(_) | Secondary(_) | Projector(_) | Splice(_), ...rest] =>
     has_marked_hole(rest)
   | [] => false
   };
@@ -1352,6 +1355,7 @@ let stray_operators =
           | Tile(t) => List.find_map(t.children, ~f=find(op))
           | Grout(_)
           | Secondary(_)
+          | Splice(_)
           | Projector(_) => None
           }
         );

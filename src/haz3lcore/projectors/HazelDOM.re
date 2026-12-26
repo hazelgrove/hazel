@@ -11,14 +11,17 @@ open IdTagged.FreshGrammar;
    constructors in the tables below are drawn; anything else draws as a
    marked hole, never as raw markup, so the sum types are the whole list
    of what a livelit may put on the page. From livelits-mvp-core2's
-   HazelDOM.re, without its splices and its app (State/Syntax) commits. */
+   HazelDOM.re, without its app (State/Syntax) commits. */
 
 /* Where a fired handler's msg goes, and what a handler that makes none
    does, given the handler and why. */
 type t = {
   inject: DHExp.t => Ui_effect.t(unit),
   no_msg: (DHExp.t, string) => Ui_effect.t(unit),
+  splice_view: (string, option(DHExp.t)) => option(Node.t),
 };
+
+let no_splices = (_, _) => None;
 
 /* A value's parts, read with Unboxing. An indet part (a hole, say) is no
    more drawable than a part of the wrong form. */
@@ -112,6 +115,7 @@ let is_value = (d: DHExp.t): bool =>
           | Closure(_)
           | Parens(_)
           | Projector(_)
+          | Splice(_)
           | Cons(_)
           | ListConcat(_)
           | UnOp(_)
@@ -415,7 +419,11 @@ type elem =
   /* no argument */
   | Break
   /* (tag, attrs, children) */
-  | Custom;
+  | Custom
+  /* SpliceRef((id, value)): the splice's code */
+  | SpliceCode
+  /* SpliceRef((id, value)): the value */
+  | SpliceValue;
 
 let elements: list((string, elem)) = [
   ("Text", Text),
@@ -475,6 +483,8 @@ let elements: list((string, elem)) = [
   ("Br", Break),
   ("Hr", Leaf(attrs => Node.create("hr", ~attrs, []))),
   ("Node", Custom),
+  ("Splice", SpliceCode),
+  ("SpliceResult", SpliceValue),
 ];
 
 let element_names: list(string) = List.map(~f=fst, elements);
@@ -569,6 +579,24 @@ let rec read_elem = (dom: t, ~parent: namespace, d: DHExp.t): option(Node.t) => 
     /* Tuple(3) unboxes only to three parts. */
     | _ => None
     };
+  /* Keyed, wrapper and all, so a redraw keeps the sub-editor it holds. */
+  | (SpliceCode, Some(arg)) =>
+    let* (id, _) = UserLivelitEval.of_splice_ref(arg);
+    let+ node = dom.splice_view(id, None);
+    Node.div(
+      ~key="livelit-splice-" ++ id,
+      ~attrs=[Attr.classes(["livelit-splice"])],
+      [node],
+    );
+  | (SpliceValue, Some(arg)) =>
+    let* (id, value) = UserLivelitEval.of_splice_ref(arg);
+    let+ node = dom.splice_view(id, Some(value));
+    Node.span(
+      ~key="livelit-splice-result-" ++ id,
+      ~attrs=[Attr.classes(["livelit-splice-result"])],
+      [node],
+    );
+  | (SpliceCode | SpliceValue, None)
   | (Text | Leaf(_) | Parent(_) | Labeled(_) | Custom, None)
   | (Break, Some(_)) => None
   };
@@ -606,13 +634,28 @@ let in_text_field = (evt): bool =>
     )
   );
 
+/* Whether a key event is aimed at a splice's sub-editor, whose keys are
+   the editor's own: they go up to the root editor, which acts on them in
+   the splice. Keys go to the element with focus, which is asked rather
+   than the event, whose target a test's made-up event may not have. */
+let in_splice_editor = (_evt): bool =>
+  Js_of_ocaml.Js.(
+    to_bool(
+      Unsafe.js_expr(
+        "(typeof document !== 'undefined' && document.activeElement !== null && typeof document.activeElement.closest === 'function' && document.activeElement.closest('.splice-editor') !== null)",
+      ),
+    )
+  );
+
 /* Keys typed into the box around what a livelit or projector draws stay
    out of the editor, but a shortcut (Ctrl or Cmd held) reaches it: after
    a drag a slider keeps focus, and Ctrl+Z must still undo the drag. A
    text field (a textarea, a text input, a contenteditable element) keeps
-   its own shortcuts, as its undo. A slider is no text field. */
+   its own shortcuts, as its undo. A slider is no text field. Keys typed
+   in a splice in the box, shortcuts and all, are the editor's. */
 let keep_keys: Attr.t =
   Attr.on_keydown(evt => {
     let shortcut = Key.ctrl_held(evt) || Key.meta_held(evt);
-    shortcut && !in_text_field(evt) ? Effect.Ignore : Effect.Stop_propagation;
+    in_splice_editor(evt) || shortcut && !in_text_field(evt)
+      ? Effect.Ignore : Effect.Stop_propagation;
   });

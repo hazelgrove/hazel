@@ -138,6 +138,7 @@ and judge_form = (scope, ctx, ty) => {
       kind: t.kind,
       typ: typ(() => rewrap(Parens(Lazy.force(t.typ)))),
     };
+  | Splice(t)
   | Projector(_, t) => part(t)
   | List(t) => proper(() => List(proper_part(t)))
   | Arrow(t1, t2) => proper(() => Arrow(proper_part(t1), proper_part(t2)))

@@ -22,7 +22,12 @@ and piece_to_copy = (piece: Piece.t): Piece.t =>
   | Projector(projector) =>
     Projector({
       ...projector,
-      syntax: piece_to_copy(projector.syntax),
+      syntax: to_copy(projector.syntax),
+    })
+  | Splice(s) =>
+    Splice({
+      ...s,
+      content: to_copy(s.content),
     })
   | Grout(_)
   | Secondary(_) => piece

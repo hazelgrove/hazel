@@ -381,6 +381,7 @@ let weave =
         String.equal(tok, implicit_hole)
           ? Piece.Grout(Grout.mk(~id=t.id, Convex)) : Piece.Tile(t),
       ];
+    | Splice(_)
     | Projector(_) => raise(Mismatch)
     | Tile(t) =>
       if (!Tile.is_complete(t)) {
@@ -551,6 +552,7 @@ let as_typed =
         switch (p) {
         | Piece.Secondary(_)
         | Grout(_)
+        | Splice(_)
         | Projector(_) => Some((None, place))
         | Tile(t) =>
           let mold = Tile.mold(t);

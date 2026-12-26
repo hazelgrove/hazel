@@ -322,6 +322,7 @@ let pat_provenance = (~source_id: Id.t, ~flag: flag, pat: Pat.t): reuse_map => {
         ),
       ]
     | Parens(p)
+    | Splice(p)
     | Projector(_, p) => go(path, p)
     | Asc(p, t) => go([Ascribed(t), ...path], p)
     | Ap(ctr, p) =>

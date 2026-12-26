@@ -141,6 +141,7 @@ let match_pattern =
       }
     };
   | Parens(p)
+  | Splice(p)
   | Projector(_, p) => recur(p, d)
   | Asc(p, t1) => recur(p, Ascriptions.cast(d, t1))
   };

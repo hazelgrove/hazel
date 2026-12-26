@@ -173,8 +173,8 @@ module M: Projector = {
     | None => AsOklch
     };
 
-  let init = (any: Language.Any.t) =>
-    Option.map(literal_of_any(any), ~f=_ => init_model);
+  let init = (any: Language.Any.t, _: Base.segment) =>
+    Option.map(literal_of_any(any), ~f=_ => (init_model, None));
 
   /* --- moving between the two representations --- */
 
@@ -403,7 +403,11 @@ module M: Projector = {
 
   /* Reserve the panel's room rather than overlap the code beneath. Both
      surfaces are a plane and a hue strip, so both fit one box. */
-  let placeholder = (model, _) =>
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
+  let placeholder = (model, _, _) =>
     model.open_
       ? ProjectorCore.Shape.{
           horizontal: 26,

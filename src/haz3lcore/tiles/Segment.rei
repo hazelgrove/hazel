@@ -59,8 +59,18 @@ let rescan: t => t;
 let set_free: (~opened: list(Util.Id.t), t, Sort.t) => t;
 let take_back: t => t;
 let trim_secondary: (Util.Direction.t, t) => t;
+let take_while_secondary: t => (t, t);
+let split_at_commas: t => Util.Aba.t(t, Piece.t);
 let edge_direction_of: (Util.Direction.t, t) => option(Util.Direction.t);
 let holes: Base.segment => list(Grout.t);
+/* Every splice in a segment, nested ones too: in tile children, projector
+   syntax and other splices' content. */
+let splices: Base.segment => list(Base.splice);
+/* The splices of a segment's own frame: not those in a projector in it. */
+let direct_splices: Base.segment => list(Base.splice);
+/* The projectors a segment's own frame draws: not those in a splice or in
+   another projector's syntax, which other frames draw. */
+let frame_projector_ids: Base.segment => list(Util.Id.t);
 let ids: t => list(Util.Id.t);
 let first_string: list(Piece.piece) => Token.t;
 let last_string: list(Piece.piece) => Language.Token.t;
@@ -68,6 +78,12 @@ let sort_of: (Skel.t, t) => Sort.t;
 let root_id: (Skel.t, t) => Util.Id.t;
 let deep_tile_complete: Piece.segment => bool;
 let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
+/* Each splice's code as it must be written where its borders do not show:
+   in parentheses where it would run into the code beside it. */
+let close_splices: t => t;
+/* Whether a splice's code would run into the code beside it where the
+   splice's borders do not show, so close_splices writes it in parentheses. */
+let splice_needs_parens: t => bool;
 let unparenthesize: t => t;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));

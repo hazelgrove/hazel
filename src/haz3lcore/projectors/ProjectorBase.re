@@ -11,10 +11,10 @@ open Language;
  * See zipper/projectors/ for examples
  * of currently available projectors */
 
-/* The type of syntax which a projector can replace.
- * Right now projectors can replace a single piece */
+/* The type of syntax which a projector can replace: a segment, the
+ * pieces of the term the projector stands for. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type syntax = Base.piece;
+type syntax = Base.segment;
 
 /* Global actions available to handlers in all projectors */
 type external_action =
@@ -24,6 +24,10 @@ type external_action =
   | Escape(Util.Direction.t) /* Pass focus to parent editor */
   | EscapeToLineEnd(ProjectorCore.Kind.t) /* Pass focus to parent editor, move to end of line */
   | SetSyntax(Base.segment) /* Set underlying syntax */
+  /* Set the underlying syntax to a term, printed. With [true], a splice in
+     the term whose id the old syntax has is the old splice, its code as
+     the user has it. */
+  | SetTerm(Any.t, bool)
   | JoinTextLines(int, int, Direction.t) /* Delete the final linebreak and return to a string */
   | FocusById(Util.Id.t); /* Focus a projector by its term id */
 
@@ -53,6 +57,8 @@ type utility = {
     (~inline: bool, ~ctx: Ctx.t, ~against: Typ.t, Typ.t) =>
     (Base.segment, Id.Set.t),
   seg_to_string: Base.segment => string,
+  /* Code as text, parsed as an expression: None if it does not parse. */
+  string_to_exp: string => option(Language.Exp.t),
   /* Lifts term->term functions to syntax->syntax. This will
    * proactively attempt to parenthesize resulting non-single
    * piece terms. As such, sorts that do not have parentheses
@@ -113,6 +119,9 @@ type info = {
    * disabled by the user; this case (None) must be
    * handled by projector authors */
   dynamics: option(Language.Dynamics.Info.t),
+  /* The samples of any probed term in the program, by its id: for a
+   * livelit's view, which reads the values its splices had in the run. */
+  dynamics_at: Id.t => option(list(Language.Sample.t)),
   /* The elaborated sub-expression at this projector's ID.
    * Available when statics/elaboration is enabled. The elaborated
    * form has labels inserted/rearranged by the elaborator. */
@@ -124,6 +133,26 @@ type info = {
 
 /* A projector-reported error, e.g. "can't render as table" */
 type error = {message: string};
+
+/* A context-menu item a projector contributes when the editor's context
+ * menu is opened with the caret in one of the projector's own splices
+ * (e.g. a table's row and column operations). Only the innermost projector
+ * holding the splice is asked, so for a table in a table's cell the menu
+ * shows the inner table's items. From #2415. */
+type context_action = {
+  label: string,
+  action: external_action,
+};
+
+/* A replacement for the projector's underlying syntax, returned by [init].
+ * A projector that changes its syntax as it is projected should prefer
+ * [Term]: the term it wants (e.g. list items in splices), which is printed
+ * to a segment as SetTerm does for later edits. [Syntax] is for a
+ * projector that needs to say which pieces. From #2415. */
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type init_override =
+  | Term(Any.t)
+  | Syntax(Base.segment);
 
 module View = {
   /* A projector has an inline view, which replaces the underlying
@@ -168,9 +197,18 @@ module View = {
          pieces of code */
       ~bare: bool=?,
       Sort.t,
-      list(syntax)
+      Base.segment
     ) =>
     Node.t;
+
+  /* The view of a splice, by its id: a sub-editor of its own. A thunk, so
+   * that only the splices a projector places are drawn. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type splice_view = Id.t => Node.t;
+
+  /* The size of a splice's content, measured in its own frame. */
+  [@deriving (show({ with_path: false }), sexp, yojson)]
+  type splice_size = Id.t => Util.Size.t;
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type args('model, 'action) = {
@@ -183,6 +221,13 @@ module View = {
     /* Creates a non-interactive embedded syntax view,
      * provided here to address a dependency cycle */
     view_seg: seg,
+    /* Views of the splices in this projector's syntax, for it to place */
+    splice_view,
+    /* Sizes of those splices' contents */
+    splice_size,
+    /* The splices in this projector's syntax, in order, not those of a
+     * projector in it */
+    splices: list(Base.splice),
     /* Parent editor context on the projector */
     status,
     /* Core settings for feature flags */
@@ -224,8 +269,13 @@ module type Projector = {
   type action;
   /* Init should return None if the projector doesn't want
    * to handle the provided term. Otherwise, it should
-   * return the desired initial state of the model. */
-  let init: Any.t => option(model);
+   * return the desired initial state of the model, and a
+   * replacement for the underlying syntax if it wants one.
+   * [init] is given the segment that was selected as well as
+   * its term. [Some(Term(t))] stores [t], printed, as the
+   * projector's syntax, as SetTerm does; [Some(Syntax(seg))]
+   * stores [seg]; [None] keeps the selected syntax. */
+  let init: (Any.t, Base.segment) => option((model, option(init_override)));
   /* Does this projector have some notion of internal
    * positions, whose handling should override the editor
    * caret & keyboard handlers? If so, provide handlers
@@ -266,12 +316,22 @@ module type Projector = {
   let elaborate_syntax: bool;
   /* Renders the DOM views for the projector */
   let view: View.args(model, action) => View.t;
-  /* The space left for the projector in the base editor */
-  let placeholder: (model, info) => ProjectorCore.Shape.t;
+  /* The space left for the projector in the base editor. A projector that
+   * draws its splices sizes itself around them, by [splice_size]. */
+  let placeholder: (model, info, View.splice_size) => ProjectorCore.Shape.t;
+  /* The row, from the top of the placeholder, at which each of the
+   * projector's splices is drawn, so that decorations of the root frame can
+   * line up with a splice's content. The empty map if it has no splices, or
+   * places them where rows say nothing. */
+  let splice_rows: (model, info, View.splice_size) => Id.Map.t(int);
   /* Update the local projector model given an action */
   let update: (model, info, action) => model;
   /* Report an error if the projector can't render properly */
   let error: (model, info) => option(error);
+  /* Context-menu items for the menu opened with the caret in the
+   * projector's splice [splice] (see context_action); [] if it has
+   * none. */
+  let context_actions: (model, info, ~splice: Id.t) => list(context_action);
 };
 
 /* A cooked projector is the same as the base module
@@ -290,7 +350,9 @@ module Cook = (C: Projector) : Cooked => {
   let deserialize_m = s => s |> Sexplib.Sexp.of_string |> C.model_of_sexp;
   let serialize_a = a => a |> C.sexp_of_action |> Sexplib.Sexp.to_string;
   let deserialize_a = s => s |> Sexplib.Sexp.of_string |> C.action_of_sexp;
-  let init = any => C.init(any) |> Option.map(~f=serialize_m);
+  let init = (any, syntax) =>
+    C.init(any, syntax)
+    |> Option.map(~f=((model, override)) => (serialize_m(model), override));
   let focusable = C.focusable;
   let elaborate_syntax = C.elaborate_syntax;
   let view = (args: View.args(model, action)) =>
@@ -300,6 +362,9 @@ module Cook = (C: Projector) : Cooked => {
       local: a => args.local(serialize_a(a)),
       parent: args.parent,
       view_seg: args.view_seg,
+      splice_view: args.splice_view,
+      splice_size: args.splice_size,
+      splices: args.splices,
       status: args.status,
       core_settings: args.core_settings,
     });
@@ -318,8 +383,13 @@ module Cook = (C: Projector) : Cooked => {
       Hashtbl.set(placeholder_models, ~key=s, ~data=m);
       m;
     };
-  let placeholder = m => m |> parse_model_memo |> C.placeholder;
+  let placeholder = (m, info, splice_size) =>
+    C.placeholder(parse_model_memo(m), info, splice_size);
+  let splice_rows = (m, info, splice_size) =>
+    C.splice_rows(parse_model_memo(m), info, splice_size);
   let update = (m, i, a) =>
     C.update(m |> deserialize_m, i, a |> deserialize_a) |> serialize_m;
   let error = (m, i) => C.error(m |> deserialize_m, i);
+  let context_actions = (m, i, ~splice) =>
+    C.context_actions(m |> deserialize_m, i, ~splice);
 };

@@ -186,6 +186,7 @@ let renamed_as_written =
           | LabelLit(_)
           | Parens(_)
           | Projector(_)
+          | Splice(_)
           | Ap(_)
           | Asc(_) => cont(p)
           },

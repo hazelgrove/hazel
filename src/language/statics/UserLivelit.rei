@@ -40,3 +40,14 @@ type binder =
 let pattern_var:
   (Ctx.t, ~livelit_binder: binder, ~var: string, ~id: Util.Id.t) =>
   (list(Mark.t), Ctx.t);
+
+/* Whether a type is SpliceRef, by name or by the sum it stands for. */
+let is_splice_ref_ty: (Ctx.t, Typ.t) => bool;
+
+/* A defined livelit's use's model argument, with each splice, or parens,
+   where Model says SpliceRef read as `SpliceRef(("<id>", <the code>))`, so
+   the code is typed and run in the client's scope as the ref's value. */
+let expose_splice_refs: (~ctx: Ctx.t, ~model_t: Typ.t, Exp.t) => Exp.t;
+
+/* The code of the splice an id names, in a model expose_splice_refs gave. */
+let splice_code: (Exp.t, string) => option(Exp.t);

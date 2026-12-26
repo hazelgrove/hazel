@@ -17,6 +17,7 @@ let head = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
 let rec atom = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {
   | Parens(ty)
+  | Splice(ty)
   | Projector(_, ty) => atom(ctx, ty)
   | Atom(cls) => Some(cls)
   | _ => None
@@ -147,6 +148,7 @@ let ana_ctr_decl = (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): ana_ctr_decl =
     | Label(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Rec(_)
     | Poly(_)
     | TypeMember(_)

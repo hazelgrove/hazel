@@ -363,7 +363,7 @@ let error_tests = [
 let shape = (src: string): ProjectorCore.Shape.t => {
   let (p, info) = Test_LivelitProj.info_of_first_projector(src);
   let (module P) = ProjectorInit.to_module(p.kind);
-  P.placeholder(p.model, info);
+  P.placeholder(p.model, info, _ => Util.Size.zero);
 };
 
 let rows = (shape: ProjectorCore.Shape.t): int =>
@@ -505,6 +505,40 @@ let init_tests = {
         );
       },
     ),
+    test_case(
+      "a new use's splices hold the code init's new_splice gives",
+      `Quick,
+      () => {
+        let program =
+          Test_UserLivelits.two(
+            "let x = 1 in ^^livelit(^two((lo=(x), hi=(2))))",
+          );
+        let text = started(program, "two");
+        check(
+          bool,
+          "hi=(9) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="hi=(9)"),
+        );
+      },
+    ),
+    test_case(
+      "new_splice, the helper, makes the splices as NewSplice does",
+      `Quick,
+      () => {
+        let program =
+          Test_UserLivelits.two_by_calls(
+            "let x = 1 in ^^livelit(^two((lo=(x), hi=(2))))",
+          );
+        let text = started(program, "two");
+        check(
+          bool,
+          "hi=(9) in " ++ text,
+          true,
+          String.is_substring(text, ~substring="hi=(9)"),
+        );
+      },
+    ),
     test_case("init that can't run here leaves the name as typed", `Quick, () =>
       check(
         string,
@@ -544,8 +578,8 @@ let cache_tests = {
     | Error(err) => fail(err)
     };
   let started_at = value =>
-    switch (UserLivelitEval.init(value)) {
-    | Ok(model) =>
+    switch (UserLivelitEval.init_effects(value)) {
+    | Ok((model, _)) =>
       ProjectorInfo.utility_shown.seg_to_string(
         ProjectorInfo.utility_shown.exp_to_seg(~inline=true, model),
       )
@@ -614,6 +648,128 @@ let cache_tests = {
   ];
 };
 
+/* The commands init and update answer, run for the splices they make and
+   set (UserLivelitEval.init_effects, update_effects): a model that is a
+   splice's ref, made and set by the helpers new_splice and set_splice. */
+let effect_tests = {
+  let program =
+    "let ^r = { type Model = SpliceRef; type Action = Int; type Expansion = Int; "
+    ++ "let init = new_splice((IntT, Some(\"1\"))); "
+    ++ "let update = fun m -> fun a -> Bind((set_splice((m, \"7\")), fun u -> Pure(m))); "
+    ++ "let view = fun m -> Pure(Text(\"n\")); "
+    ++ "let expand = fun m -> case m | SpliceRef((_, v)) => v end "
+    ++ "} in ^^livelit(^r((1)))";
+  let value = () => {
+    let (_, info) = Test_LivelitProj.info_of_first_projector(program);
+    switch (Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, "r")) {
+    | Some({ impl: Defined(Some(def)), id, _ }) =>
+      switch (
+        UserLivelitEval.definition(
+          ~statics_at=info.statics_at,
+          ~binder=id,
+          def,
+        )
+      ) {
+      | Ok(value) => value
+      | Error(err) => fail(err)
+      }
+    | Some({ impl: Defined(None) | Builtin(_), _ })
+    | None => fail("no defined livelit r in " ++ program)
+    };
+  };
+  [
+    test_case(
+      "init's new_splice makes a splice, and answers the ref to it",
+      `Quick,
+      () => {
+        let started = UserLivelitEval.init_effects(value());
+        switch (started) {
+        | Ok((model, [UserLivelitEval.NewSplice(id, code)])) =>
+          check(option(string), "the code", Some("1"), code);
+          check(
+            option(string),
+            "the ref's id",
+            Some(id),
+            Option.map(UserLivelitEval.of_splice_ref(model), ~f=fst),
+          );
+        | Ok(_) => fail("not one new splice")
+        | Error(err) => fail(err)
+        };
+      },
+    ),
+    test_case(
+      "update's set_splice sets the splice its ref names",
+      `Quick,
+      () => {
+        let model =
+          UserLivelitEval.splice_ref("s", IdTagged.FreshGrammar.Exp.int(3));
+        let action = IdTagged.FreshGrammar.Exp.int(0);
+        switch (UserLivelitEval.update_effects(value(), model, action)) {
+        | Ok((_, effects)) =>
+          check(
+            list(string),
+            "the effects",
+            [UserLivelitEval.show_splice_effect(SetSplice("s", "7"))],
+            List.map(effects, ~f=UserLivelitEval.show_splice_effect),
+          )
+        | Error(err) => fail(err)
+        };
+      },
+    ),
+  ];
+};
+
+/* A model an update answers, with the splices it makes or sets, written
+   into the use (SpliceStore): a ref becomes the splice it names. */
+let splice_store_tests = {
+  let id = Id.to_string(Id.mk());
+  let model =
+    IdTagged.FreshGrammar.Exp.tuple([
+      UserLivelitEval.splice_ref(id, IdTagged.FreshGrammar.Exp.empty_hole()),
+      IdTagged.FreshGrammar.Exp.int(3),
+    ]);
+  let written = (~existing, effects) =>
+    SpliceStore.write_model(
+      ~parse=SpliceStore.parse^,
+      ~effects,
+      ~existing,
+      model,
+    )
+    |> SpliceStore.splice_ids;
+  [
+    test_case("a new splice is written by its id", `Quick, () =>
+      check(
+        list(string),
+        "ids",
+        [id],
+        written(
+          ~existing=[],
+          [UserLivelitEval.NewSplice(id, Some("1 + 2"))],
+        ),
+      )
+    ),
+    test_case("a splice the use holds is written by its id", `Quick, () =>
+      check(list(string), "ids", [id], written(~existing=[id], []))
+    ),
+    test_case("a set splice is written with a fresh id", `Quick, () =>
+      check(
+        bool,
+        "a fresh id",
+        true,
+        switch (
+          written(~existing=[id], [UserLivelitEval.SetSplice(id, "7")])
+        ) {
+        | [other] => !String.equal(other, id)
+        | _ => false
+        },
+      )
+    ),
+    test_case("a ref to no splice of the use is left a value", `Quick, () =>
+      check(list(string), "ids", [], written(~existing=[], []))
+    ),
+  ];
+};
+
 let tests = (
   "UserLivelitProj",
   draw_tests
@@ -622,5 +778,7 @@ let tests = (
   @ shape_tests
   @ key_tests
   @ init_tests
-  @ cache_tests,
+  @ cache_tests
+  @ effect_tests
+  @ splice_store_tests,
 );

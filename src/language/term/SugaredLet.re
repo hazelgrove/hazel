@@ -67,6 +67,7 @@ let match_inner_binder =
     | Tuple(_)
     | LabelLit(_)
     | Parens(_)
+    | Splice(_)
     | Projector(_) => None
     };
   go(pat, []);
@@ -96,6 +97,7 @@ let detect =
     | LabelLit(_)
     | Parens(_)
     | Projector(_)
+    | Splice(_)
     | Ap(_) => (pat, None)
     };
   match_inner_binder(inner_pat)

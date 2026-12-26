@@ -102,6 +102,7 @@ let typ_of_sig_item = (item: sig_t): option(typ_t) => {
     switch (p.term) {
     | Asc(_, ty) => Some(ty)
     | Parens(p)
+    | Splice(p)
     | Projector(_, p) => of_pat(p)
     | Invalid(_)
     | EmptyHole
@@ -146,6 +147,7 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
   | Sig(Closed(items)) =>
     List.filter_map(ClosedSig.items(items), ~f=typ_of_sig_item)
   | Parens(ty)
+  | Splice(ty)
   | Projector(_, ty)
   | List(ty)
   | ProdProjection(ty, _)
@@ -243,6 +245,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
     | Var(_) => false
     | List(ty)
     | Parens(ty)
+    | Splice(ty)
     | Projector(_, ty) => go(ty)
     | ProdProjection(ty, label) => in_label(label) || go(ty)
     | Rec(tp, ty)
@@ -305,6 +308,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
           | Unlabeled(p) => in_pat(p),
       )
     | Parens(p)
+    | Splice(p)
     | Projector(_, p) => in_pat(p)
     | Asc(p, ty) => in_pat(p) || go(ty)
     };
@@ -752,6 +756,7 @@ and Exp: {
         | Closure(env, e) => Closure(env, exp_map_term(e))
         | Parens(e) => Parens(exp_map_term(e))
         | Projector(data, e) => Projector(data, exp_map_term(e))
+        | Splice(e) => Splice(exp_map_term(e))
         | Cons(e1, e2, t) =>
           Cons(exp_map_term(e1), exp_map_term(e2), typ_map_term(t))
         | ListConcat(e1, e2, t) =>
@@ -927,6 +932,7 @@ and Pat: {
           )
         | Parens(e) => Parens(pat_map_term(e))
         | Projector(data, p) => Projector(data, pat_map_term(p))
+        | Splice(p) => Splice(pat_map_term(p))
         | Asc(e, t) => Asc(pat_map_term(e), typ_map_term(t))
         },
     };
@@ -1084,6 +1090,7 @@ and Typ: {
           )
         | Parens(e) => Parens(typ_map_term(e))
         | Projector(data, t) => Projector(data, typ_map_term(t))
+        | Splice(t) => Splice(typ_map_term(t))
         | Arrow(t1, t2) => Arrow(typ_map_term(t1), typ_map_term(t2))
         | Sum(variants) =>
           Sum(

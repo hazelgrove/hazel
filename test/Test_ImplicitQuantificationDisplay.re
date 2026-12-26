@@ -901,11 +901,12 @@ let g : b -> a -> ? = f in g|},
           id: Id.mk(),
           kind: Probe,
           model: "",
-          syntax:
+          syntax: [
             Secondary({
               id: Id.invalid,
               content: Whitespace(""),
             }),
+          ],
         };
         let mk = show_implicit_quantifiers =>
           ProjectorInfo.mk_info(

@@ -45,7 +45,7 @@ let info_of_first_projector = (source: string) =>
 
 let width_of = ((p: Piece.projector, info)): int => {
   let (module P) = ProjectorInit.to_module(p.kind);
-  P.placeholder(p.model, info).horizontal;
+  P.placeholder(p.model, info, _ => Util.Size.zero).horizontal;
 };
 
 let placeholder_width = (source: string): int =>
@@ -111,8 +111,9 @@ let check_model = (msg: string, expected: Exp.t, any: Any.t) =>
 let projector_view =
     (~on_syntax, info: ProjectorBase.info, p: Piece.projector)
     : ProjectorBase.View.t => {
-  let model =
-    LivelitProj.M.init(Exp(exp_info(info).user_term)) |> Option.value_exn;
+  let (model, _) =
+    LivelitProj.M.init(Exp(exp_info(info).user_term), p.syntax)
+    |> Option.value_exn;
   LivelitProj.M.view({
     model,
     info,
@@ -120,6 +121,10 @@ let projector_view =
     parent: action => {
       switch (action) {
       | SetSyntax(segment) => on_syntax(segment)
+      /* A defined livelit's use with splices, written as a term. */
+      | SetTerm(Exp(e), _) =>
+        on_syntax(ProjectorInfo.utility_shown.exp_to_seg(~inline=true, e))
+      | SetTerm(_)
       | SampleFocus(_)
       | Probe(_)
       | Remove
@@ -139,6 +144,9 @@ let projector_view =
         _,
         _,
       ) => Virtual_dom.Vdom.Node.none,
+    splice_view: _ => Virtual_dom.Vdom.Node.none,
+    splice_size: _ => Util.Size.zero,
+    splices: [],
     status: {
       kind: p.kind,
       sort: Exp,
@@ -265,13 +273,13 @@ let tests = (
           bool,
           "doubly parenthesised",
           true,
-          Option.is_some(LivelitProj.M.init(init)),
+          Option.is_some(LivelitProj.M.init(init, [])),
         );
         check(
           bool,
           "not a livelit",
           true,
-          Option.is_none(LivelitProj.M.init(Exp(int_lit(1)))),
+          Option.is_none(LivelitProj.M.init(Exp(int_lit(1)), [])),
         );
       },
     ),

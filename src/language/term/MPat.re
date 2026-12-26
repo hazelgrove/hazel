@@ -91,6 +91,7 @@ let rec of_pat = (p: TermBase.Pat.t): option(t) => {
   | LabelLit(_)
   | Parens(_)
   | Projector(_)
+  | Splice(_)
   | Ap(_) => None
   };
 };

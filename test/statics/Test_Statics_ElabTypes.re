@@ -59,6 +59,7 @@ let rec bound = (p: Pat.t, ty: found): list((Var.t, found)) =>
   | Var(x) => [(x, ty)]
   | Asc(p, ty) => bound(p, Some(ty))
   | Parens(p)
+  | Splice(p)
   | Projector(_, p) => bound(p, ty)
   | Tuple(entries) =>
     let ps = List.map(entries, ~f=TupleEntry.value);
@@ -127,6 +128,7 @@ let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
   | Asc(_, ty) => ty
   | _ when List.is_empty(Pat.bindings(p)) => ty
   | Parens(p)
+  | Splice(p)
   | Projector(_, p) => cast_by(p, ty)
   | Tuple(ps) =>
     let tys =
@@ -191,6 +193,7 @@ let rec type_of =
       let from = go(e);
       Some(after_cast(~from, ty));
     | Parens(e)
+    | Splice(e)
     | Projector(_, e) => go(e)
     | Tuple(entries) =>
       let+ tys =

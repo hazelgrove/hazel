@@ -1107,6 +1107,7 @@ let rec token_sorts = (seg: Segment.t): list((string, Sort.t)) =>
         ]
       | Grout(_)
       | Secondary(_)
+      | Splice(_)
       | Projector(_) => [],
   );
 
