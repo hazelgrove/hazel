@@ -213,9 +213,12 @@ let refusal = ((old, by): renaming, reason: string): string => {
 
 /* A module exports the last item of a name in each namespace.
    Even without a path referring to it, a rename must not reveal an
-   earlier item or hide a different one. Only count the item's own
+   earlier item or hide a different one. SITES are the ids it writes to: with a
+   signature, a member is also declared in each body. Only count an item's own
    binders (a parameter or a local definition is not a member). */
-let member_collision = (m: Statics.Map.t, b: Binding.t, other) => {
+let member_collision =
+    (m: Statics.Map.t, sites: Id.Set.t, old: string, by: string)
+    : option(string) => {
   open Info;
   let members = (item: Mod.t) =>
     Mod.pat(item)
@@ -235,21 +238,23 @@ let member_collision = (m: Statics.Map.t, b: Binding.t, other) => {
          | _ => []
          }
        );
-  Statics.Map.ancestors_of(b.id, m)
+  Id.Set.to_list(sites)
+  |> List.concat_map(~f=site => Statics.Map.ancestors_of(site, m))
+  |> Id.Set.of_list
+  |> Id.Set.to_list
   |> List.find_map(~f=id =>
        switch (Statics.Map.lookup(id, m)) {
        | Some(InfoExp({ user_term: { term: Module(items), _ }, _ })) =>
-         let all = List.concat_map(items, ~f=members);
-         switch (List.find(all, ~f=((_, x)) => Id.equal(x.id, b.id))) {
-         | None => None
-         | Some((kind, _)) =>
-           List.find_map(all, ~f=((k, x)) =>
-             Bool.equal(k, kind)
-             && !Id.equal(x.id, b.id)
-             && (String.equal(x.name, b.name) || String.equal(x.name, other))
-               ? Some(x.name) : None
-           )
-         };
+         let (renamed, others) =
+           List.concat_map(items, ~f=members)
+           |> List.partition_tf(~f=((_, x: Binding.t)) =>
+                Id.Set.mem(sites, x.id)
+              );
+         List.find_map(others, ~f=((kind, x)) =>
+           List.exists(renamed, ~f=((k, _)) => Bool.equal(k, kind))
+           && (String.equal(x.name, old) || String.equal(x.name, by))
+             ? Some(x.name) : None
+         );
        /* Only an enclosing module has sibling items. */
        | _ => None
        }
@@ -330,7 +335,7 @@ let capture =
   let collision =
     Option.bind(old, ~f=(old: Binding.t) =>
       String.equal(old.name, by.name)
-        ? None : member_collision(before, old, by.name)
+        ? None : member_collision(before, uses_before, old.name, by.name)
     );
   if (Option.is_some(collision)) {
     Some(

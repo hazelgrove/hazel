@@ -336,6 +336,16 @@ let tests = (
       "module M = { let ¦x = 1; let y = 2 } in M.x",
       "y",
     ),
+    refuses(
+      ~name="module member collision, from the signature",
+      "module M : { let ¦x : Int } = { let y = 2; let x = 1 } in M.x",
+      "y",
+    ),
+    refuses(
+      ~name="module member collision, from a path",
+      "module M : { let x : Int } = { let y = 2; let x = 1 } in M.¦x",
+      "y",
+    ),
     test_case(
       "folds keep their syntax",
       `Quick,
