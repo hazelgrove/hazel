@@ -410,6 +410,10 @@ let tests = (
       ~min_segment_size=1,
       "1 : Int - 2 ; ^w^ @< (^_^) > ; let x = 1 ; fun (x, y) -> x ; type T = A + B ; 2 ",
     ),
+    /* Inside a form with no separator of its own sort, a cut is made only after
+       the same operator again: another one starts another run. */
+    same("another operator inside a `use`", "use. | a => 1"),
+    same("another operator inside a `test`", "test. | a => 1"),
     same("holes that owe a space", ~min_segment_size=1, "a b + + c ; ; d e "),
     same(
       "an unfinished form inside another that has its end",
