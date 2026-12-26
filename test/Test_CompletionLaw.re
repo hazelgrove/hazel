@@ -197,6 +197,15 @@ module Broken = {
     )
     |> List.concat;
 
+  /* a module's name, with its signature or without */
+  let named = (r, name) =>
+    word(
+      " "
+      ++ name
+      ++ " "
+      ++ pick(r, ["", "", ": { let a : Int; type T = Int } "]),
+    );
+
   let members = (~breaks=false, r, ~indent, depth): list(token) =>
     List.init(
       1 + int(r, 3),
@@ -217,7 +226,7 @@ module Broken = {
             @ delim("end")
           | 2 =>
             delim("module")
-            @ word(" N ")
+            @ named(r, "N")
             @ delim("=")
             @ word(" { let c = 1 }")
           | _ =>
@@ -252,7 +261,7 @@ module Broken = {
       let delim = form();
       let brace = form();
       delim("module")
-      @ word(" M ")
+      @ named(r, "M")
       @ delim("=")
       @ word(" ")
       @ brace("{")
