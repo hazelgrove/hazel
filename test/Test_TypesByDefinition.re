@@ -305,6 +305,26 @@ let law =
     },
   );
 
+let statement = () => {
+  let seg = CorpusUtil.seg_of(~root=Mod, "let a = 1; a + 1; let b = 3");
+  let (edited, changed) =
+    CorpusUtil.edit_token(~keep_id=true, ~needle="3", ~repl="4", seg);
+  check(bool, "edited", true, changed);
+  let before = step(~root=Mod, CachedStatics.empty, Zipper.unzip(seg));
+  let after = step(~root=Mod, before, Zipper.unzip(edited));
+  let expression = (st: CachedStatics.t) =>
+    switch (st.elaborated.term) {
+    | Module([_, { term: ModExp(e), _ }, ..._]) => e
+    | _ => fail("expected a statement")
+    };
+  check(
+    bool,
+    "kept statement",
+    true,
+    phys_equal(expression(before), expression(after)),
+  );
+};
+
 let tests = (
   "TypesByDefinition",
   [
@@ -344,6 +364,7 @@ let tests = (
         shared,
       ),
     ),
+    test_case("a statement at Mod", `Quick, statement),
     test_case("4000 lets", `Slow, () => long(false)),
     test_case("4000 members", `Slow, () => long(true)),
   ]

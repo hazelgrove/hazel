@@ -349,32 +349,36 @@ let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
    map starts empty, as for reuse_probe. In particular no lookup inside
    a definition can accidentally read an info from an earlier version. */
 type source = {
-  p: Pat.t,
+  syntax: DefinitionInputs.syntax,
   user_pat: option(Pat.t),
-  def: Exp.t,
   expectation: option(ModuleHelpers.pat_expectation),
   ana_written: bool,
   is_in_filter: bool,
 };
 
-type down = {
+type down('a) = {
   source,
   ctx: Ctx.t,
   ancestors: Info.ancestors,
   needs: Lazy.t(DefinitionInputs.t),
-  binding: let_binding,
+  binding: 'a,
   infos: Map.t,
 };
 
 type saved = {
-  down,
+  down: down(let_binding),
   uses: CoCtx.t,
   finished: let_finished,
   local: Map.t,
 };
 
+type statement = (Info.exp, Exp.t);
+type declaration = (TypeDecl.t, CoCtx.t, alias_binding);
+
 type cache = {
   bindings: Id.Map.t(saved),
+  statements: Id.Map.t(down(statement)),
+  declarations: Id.Map.t(down(declaration)),
   merged: Map.t,
   probes: Id.Map.t(unit),
 };
@@ -382,6 +386,8 @@ type cache = {
 type pass = {
   previous: cache,
   mutable bindings: Id.Map.t(saved),
+  mutable statements: Id.Map.t(down(statement)),
+  mutable declarations: Id.Map.t(down(declaration)),
   parents: PhysMemo.t(Info.ancestors, (Info.ancestors, bool)),
 };
 
@@ -484,8 +490,7 @@ let expected = (source: source) =>
   Option.map(source.expectation, ~f=e => e.ty);
 
 let source_equal = (a: source, b: source) =>
-  phys_equal(a.p, b.p)
-  && phys_equal(a.def, b.def)
+  DefinitionInputs.identical(a.syntax, b.syntax)
   && Option.equal(phys_equal, a.user_pat, b.user_pat)
   && phys_equal(a.expectation, b.expectation)
   && Bool.equal(a.ana_written, b.ana_written)
@@ -497,12 +502,13 @@ let source_equal = (a: source, b: source) =>
       FloatLitBits.of_key(
         ~ana=Option.value(expected(s), ~default=syn),
         ~ctx=Ctx.empty,
-        Exp.temp(Let(s.p, s.def, Exp.temp(EmptyHole))),
+        DefinitionInputs.key_term(s.syntax),
       );
     Poly.equal(bits(a), bits(b));
   };
 
-let reuse_down = (~pass, ~ctx, ~ancestors, source, d: down): option(down) => {
+let reuse_down =
+    (~pass, ~ctx, ~ancestors, ~map, source, d: down('a)): option(down('a)) => {
   open OptUtil.Syntax;
   let* () =
     source_equal(d.source, source)
@@ -526,21 +532,87 @@ let reuse_down = (~pass, ~ctx, ~ancestors, source, d: down): option(down) => {
         ? Option.some : replace_parents(~from=d.ancestors, ~onto=ancestors);
     let retail =
       same_scope ? Option.some : Ctx.retail(~from=d.ctx, ~onto=ctx);
-    let* ctx_scope = retail(d.binding.ctx_scope);
-    let* def = Info.map_exp_ctx(~parents, retail, d.binding.def);
+    let* binding = map(~parents, retail, d.binding);
     let+ infos = map_infos(~parents, retail, Map.empty, d.infos);
     {
       ...d,
       ancestors: same_path ? d.ancestors : ancestors,
       ctx,
-      binding: {
-        ...d.binding,
-        ctx_scope,
-        def,
-      },
+      binding,
       infos,
     };
   };
+};
+
+let analyze_opt = (~pass, ~ctx, ~ancestors, ~map, source, old, compute) =>
+  switch (
+    Option.bind(old, ~f=reuse_down(~pass, ~ctx, ~ancestors, ~map, source))
+  ) {
+  | Some(d) => Some((d, true))
+  | None =>
+    open OptUtil.Syntax;
+    let+ (binding, infos) = compute(Map.empty);
+    let needs =
+      lazy(
+        DefinitionInputs.inputs(
+          ~ctx,
+          ~expected=expected(source),
+          source.syntax,
+        )
+      );
+    (
+      {
+        source,
+        ctx,
+        ancestors,
+        needs,
+        binding,
+        infos,
+      },
+      false,
+    );
+  };
+
+let analyze = (~pass, ~ctx, ~ancestors, ~map, source, old, compute) =>
+  Option.value_exn(
+    analyze_opt(~pass, ~ctx, ~ancestors, ~map, source, old, m =>
+      Some(compute(m))
+    ),
+  );
+
+let map_binding = (~parents, retail, b: let_binding) => {
+  open OptUtil.Syntax;
+  let* ctx_scope = retail(b.ctx_scope);
+  let+ def = Info.map_exp_ctx(~parents, retail, b.def);
+  {
+    ...b,
+    ctx_scope,
+    def,
+  };
+};
+
+let map_statement = (~parents, retail, (info, elab)) =>
+  Option.map(Info.map_exp_ctx(~parents, retail, info), ~f=info =>
+    (info, elab)
+  );
+
+let map_declaration = (~parents, retail, (decl, co_ctx, a: alias_binding)) => {
+  open OptUtil.Syntax;
+  let* ctx_scope = retail(a.ctx_scope);
+  let* ctx = retail(a.def_info.ctx);
+  let+ ancestors = parents(a.def_info.ancestors);
+  (
+    decl,
+    co_ctx,
+    {
+      ctx_scope,
+      def_info: {
+        ...a.def_info,
+        ctx,
+        ancestors,
+      },
+    },
+  );
 };
 
 /* If a new analysis exported the same entries, keep the context itself.
@@ -865,73 +937,119 @@ and exp_step =
       uexp,
       m,
     ) => {
-  let (let+) = (next, finish) => Next(next, finish);
-  let scope = ImplicitQuantification.enter(scope, uexp);
-  let go =
-    uexp_to_info_map_core(
-      ~pass,
-      ~is_in_filter,
-      ~ana_written,
-      ~only_type,
-      ~ancestors,
-      ~probe_ids,
-      ~scope,
-    );
-  switch (
-    ImplicitQuantification.wrap_exp(
-      ~ctx,
-      ~ana,
-      ~own=own_tvars,
-      ~scope,
-      ~chain,
-      uexp,
-    )
-  ) {
-  | None => go(~ctx, ~ana, ~is_ap_head, uexp, m)
-  | Some((wrapped, chain)) =>
-    /* An implicit `typfun` (ImplicitQuantification): analyze the wrapper,
-       whose body is [uexp]. The user's term stands for the wrapper, so its
-       info reports the wrapper's types and the context they are read in; the
-       rest (marks, context, its own elaboration) stays the body's. */
-    let+ (info, elab, m) = (() => go(~ctx, ~ana, ~chain, wrapped, m));
-    /* A mismatch is the body's, and marked there: the wrapper, which
-       nothing shows, keeps none. One that the body does not have is shown on
-       it: an item of a module that binds another number of types than its
-       signature's line. */
-    let m =
-      Map.replace_exp(
-        IdTagged.ids(wrapped),
-        {
-          ...info,
-          marks: [],
+  /* A statement and the final expression have no finish of their own.
+     Only their ordinary synthesis, outside an annotation, stands alone. */
+  switch (standalone(~only_type, pass, uexp)) {
+  | Some(pass)
+      when
+        phys_equal(ana, syn)
+        && phys_equal(scope, ImplicitQuantification.empty_scope)
+        && !is_ap_head
+        && List.is_empty(own_tvars)
+        && phys_equal(chain, ImplicitQuantification.empty_chain) =>
+    let key = Exp.rep_id(uexp);
+    let source = {
+      syntax: Statement(uexp),
+      user_pat: None,
+      expectation: None,
+      ana_written,
+      is_in_filter,
+    };
+    let (down, _) =
+      analyze(
+        ~pass,
+        ~ctx,
+        ~ancestors,
+        ~map=map_statement,
+        source,
+        Id.Map.find(pass.previous.statements, key),
+        m => {
+          let (info, elab, m) =
+            uexp_to_info_map(
+              ~ctx,
+              ~ana,
+              ~ana_written,
+              ~is_in_filter,
+              ~probe_ids,
+              ~ancestors,
+              uexp,
+              m,
+            );
+          ((info, elab), m);
         },
-        m,
       );
-    switch (Map.lookup_exp(Exp.rep_id(uexp), m)) {
-    | Some(inner) =>
-      let shown: Info.exp = {
-        ...inner,
-        typ_ctx: info.typ_ctx,
-        ana: info.ana,
-        syn_ty: info.syn_ty,
-        elab_syn_ty: info.elab_syn_ty,
-        marks: inner.marks @ info.marks,
-        message: info.message,
+    pass.statements = Id.Map.set(pass.statements, ~key, ~data=down);
+    let (info, elab) = down.binding;
+    Done((info, elab, merge_infos(m, down.infos)));
+  | _ =>
+    let (let+) = (next, finish) => Next(next, finish);
+    let scope = ImplicitQuantification.enter(scope, uexp);
+    let go =
+      uexp_to_info_map_core(
+        ~pass,
+        ~is_in_filter,
+        ~ana_written,
+        ~only_type,
+        ~ancestors,
+        ~probe_ids,
+        ~scope,
+      );
+    switch (
+      ImplicitQuantification.wrap_exp(
+        ~ctx,
+        ~ana,
+        ~own=own_tvars,
+        ~scope,
+        ~chain,
+        uexp,
+      )
+    ) {
+    | None => go(~ctx, ~ana, ~is_ap_head, uexp, m)
+    | Some((wrapped, chain)) =>
+      /* An implicit `typfun` (ImplicitQuantification): analyze the wrapper,
+         whose body is [uexp]. The user's term stands for the wrapper, so its
+         info reports the wrapper's types and the context they are read in; the
+         rest (marks, context, its own elaboration) stays the body's. */
+      let+ (info, elab, m) = (() => go(~ctx, ~ana, ~chain, wrapped, m));
+      /* A mismatch is the body's, and marked there: the wrapper, which
+         nothing shows, keeps none. One that the body does not have is shown on
+         it: an item of a module that binds another number of types than its
+         signature's line. */
+      let m =
+        Map.replace_exp(
+          IdTagged.ids(wrapped),
+          {
+            ...info,
+            marks: [],
+          },
+          m,
+        );
+      switch (Map.lookup_exp(Exp.rep_id(uexp), m)) {
+      | Some(inner) =>
+        let shown: Info.exp = {
+          ...inner,
+          typ_ctx: info.typ_ctx,
+          ana: info.ana,
+          syn_ty: info.syn_ty,
+          elab_syn_ty: info.elab_syn_ty,
+          marks: inner.marks @ info.marks,
+          message: info.message,
+        };
+        let m = add_info(Exp.info_ids(uexp), InfoExp(shown), m);
+        /* What is around this has the wrapper in it, with the names and the
+           probes that the wrapper has. */
+        (
+          {
+            ...shown,
+            elab_term: elab,
+            co_ctx: info.co_ctx,
+            probe_targets: info.probe_targets,
+          },
+          elab,
+          m,
+        );
+      | None => (info, elab, m)
       };
-      let m = add_info(Exp.info_ids(uexp), InfoExp(shown), m);
-      /* What is around this has the wrapper in it, with the names and the
-         probes that the wrapper has. */
-      (
-        {
-          ...shown,
-          elab_term: elab,
-          co_ctx: info.co_ctx,
-          probe_targets: info.probe_targets,
-        },
-        elab,
-        m,
-      );
-    | None => (info, elab, m)
     };
   };
 }
@@ -1704,45 +1822,29 @@ and uexp_to_info_map_core =
     | Some(pass) =>
       let key = Pat.rep_id(p);
       let source = {
-        p,
+        syntax: Binding(p, def),
         user_pat,
-        def,
         expectation,
         ana_written,
         is_in_filter,
       };
       let old = Id.Map.find(pass.previous.bindings, key);
-      let kept =
-        Option.bind(old, ~f=s =>
-          reuse_down(~pass, ~ctx, ~ancestors, source, s.down)
-        );
-      let down =
-        Option.value_or_thunk(
-          kept,
-          ~default=() => {
+      let (down, kept) =
+        analyze(
+          ~pass,
+          ~ctx,
+          ~ancestors,
+          ~map=map_binding,
+          source,
+          Option.map(old, ~f=s => s.down),
+          m => {
             let (binding, infos) =
-              let_binding(~ctx, ~ancestors, ~expectation, p, def, Map.empty);
+              let_binding(~ctx, ~ancestors, ~expectation, p, def, m);
             let binding =
               Option.value_map(old, ~default=binding, ~f=s =>
                 share_scope(s, ctx, binding)
               );
-            let needs =
-              lazy(
-                DefinitionInputs.inputs(
-                  ~ctx,
-                  ~expected=expected(source),
-                  p,
-                  def,
-                )
-              );
-            {
-              source,
-              ctx,
-              ancestors,
-              needs,
-              binding,
-              infos,
-            };
+            (binding, infos);
           },
         );
       let complete = (uses, m) => {
@@ -1758,7 +1860,7 @@ and uexp_to_info_map_core =
             let (finished, local) = finish(down.binding, uses, down.infos);
             let finished =
               switch (old, kept) {
-              | (Some(s), Some(_)) => {
+              | (Some(s), true) => {
                   ...finished,
                   def_elab: s.finished.def_elab,
                 }
@@ -1809,6 +1911,63 @@ and uexp_to_info_map_core =
       m,
     );
   };
+  /* Member declarations and lexical aliases share their analysis.
+     The signature check still belongs to the module, after this step. */
+  let declaration = (~member, ~ctx, ~ancestors, p, def, m) => {
+    let compute = m =>
+      switch (TypeDecl.resolve(ctx, p, def)) {
+      | Some(decl) when !Ctx.is_base_typ(decl.written) =>
+        let warnings =
+          member ? [] : Warning.type_binding(ctx, decl.binder, decl.typ);
+        let (head, m) =
+          utpat_to_info_map(
+            ~only_type,
+            ~at_alias_head=true,
+            ~alias_kind=decl.kind,
+            ~ctx,
+            ~ancestors,
+            ~warnings,
+            p,
+            m,
+          );
+        let (a, m) = alias_binding(~ctx, ~ancestors, decl, m);
+        Some(((decl, head.co_ctx, a), m));
+      | Some(_)
+      | None => None
+      };
+    switch (pass) {
+    | None => compute(m)
+    | Some(_) when only_type => compute(m)
+    | Some(pass) =>
+      let key = TPat.rep_id(p);
+      let source = {
+        syntax: Alias(member, p, def),
+        user_pat: None,
+        expectation: None,
+        ana_written,
+        is_in_filter,
+      };
+      let old = Id.Map.find(pass.previous.declarations, key);
+      let down =
+        analyze_opt(
+          ~pass,
+          ~ctx,
+          ~ancestors,
+          ~map=map_declaration,
+          source,
+          old,
+          compute,
+        );
+      Option.map(
+        down,
+        ~f=((d, _)) => {
+          pass.declarations = Id.Map.set(pass.declarations, ~key, ~data=d);
+          (d.binding, merge_infos(m, d.infos));
+        },
+      );
+    };
+  };
+
   /* A value where a tuple of one label is expected is lifted into it:
 
        e <= ty  ~>  d
@@ -4066,8 +4225,12 @@ and uexp_to_info_map_core =
       let exported_by = (item: Mod.t): ModuleHelpers.exported =>
         Id.Map.find(exports, Mod.rep_id(item))
         |> Option.value(~default=ModuleHelpers.exports_nothing);
-      let export = (~siblings, inner, ty) =>
+      let export = (~siblings, inner, ty) => {
+        /* A type naming nothing cannot refer to a sibling. As in
+           Typ.to_member_refs, check before walking a long list of them. */
+        let siblings = List.is_empty(Typ.mentioned_vars(ty)) ? [] : siblings;
         ModuleHelpers.exported_type(~inner, ~outer=ctx, ~siblings, ty);
+      };
       let add_item =
           (~ctx, ~marks=[], ~ty, ~co_ctx, ~scope_co_ctx, item: Mod.t, m) =>
         add_info(
@@ -4300,20 +4463,8 @@ and uexp_to_info_map_core =
                 },
             )
           | ModType(tpat, def) =>
-            switch (TypeDecl.resolve(ctx, tpat, def)) {
-            /* Bound as a `type` alias is. The member is named by its label. */
-            | Some(decl) when !Ctx.is_base_typ(decl.written) =>
-              let (head, m) =
-                utpat_to_info_map(
-                  ~only_type,
-                  ~at_alias_head=true,
-                  ~alias_kind=decl.kind,
-                  ~ctx,
-                  ~ancestors,
-                  tpat,
-                  m,
-                );
-              let (a, m) = alias_binding(~ctx, ~ancestors, decl, m);
+            switch (declaration(~member=true, ~ctx, ~ancestors, tpat, def, m)) {
+            | Some(((decl, head_co_ctx, a), m)) =>
               let label = TyVar.written(decl.written);
               let exported = Option.is_some(exported_by(item).type_);
               /* The last declaration of the name is the member the signature
@@ -4368,7 +4519,7 @@ and uexp_to_info_map_core =
                   m,
                 );
               let co_ctx =
-                CoCtx.union([head.co_ctx, a.def_info.co_ctx, c.co_ctx]);
+                CoCtx.union([head_co_ctx, a.def_info.co_ctx, c.co_ctx]);
               let m =
                 add_item(
                   ~ctx,
@@ -4408,7 +4559,6 @@ and uexp_to_info_map_core =
                 },
                 m,
               );
-            | Some(_)
             | None =>
               let (co_ctx, m) =
                 type_item_to_info_map(
@@ -4725,7 +4875,7 @@ and uexp_to_info_map_core =
         m,
       );
     | Seq(e1, e2) =>
-      let (e1, e1_elab, m) = go(~ana=syn, e1, m);
+      let (e1, e1_elab, m) = go(~pass, ~ana=syn, e1, m);
       let+ (e2, e2_elab, m) = rest(e2, m);
       add(
         ~elab_term=Seq(e1_elab, e2_elab) |> rewrap,
@@ -4827,22 +4977,17 @@ and uexp_to_info_map_core =
         m,
       );
     | TyAlias(typat, utyp, body) =>
-      switch (TypeDecl.resolve(ctx, typat, utyp)) {
-      /* A base type's name is not an alias's: it is marked, and binds
-         nothing. */
-      | Some(decl) when !Ctx.is_base_typ(decl.written) =>
-        let (head, m) =
-          utpat_to_info_map(
-            ~only_type,
-            ~at_alias_head=true,
-            ~alias_kind=decl.kind,
-            ~ctx,
-            ~ancestors=ancestors_inclusive,
-            ~warnings=Warning.type_binding(ctx, decl.binder, decl.typ),
-            typat,
-            m,
-          );
-        let (a, m) = alias_binding(~ctx, decl, m);
+      switch (
+        declaration(
+          ~member=false,
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          typat,
+          utyp,
+          m,
+        )
+      ) {
+      | Some(((decl, head_co_ctx, a), m)) =>
         let+ (
           {
             co_ctx,
@@ -4866,11 +5011,10 @@ and uexp_to_info_map_core =
           ~elab_syn_ty=escape(ty_body),
           ~syn_ty=escape(syn_ty_body),
           ~marks=[],
-          ~co_ctx=CoCtx.union([head.co_ctx, a.def_info.co_ctx, co_ctx]),
+          ~co_ctx=CoCtx.union([head_co_ctx, a.def_info.co_ctx, co_ctx]),
           ~probe_targets,
           m,
         );
-      | Some(_)
       | None =>
         let (head, m) =
           utpat_to_info_map(
@@ -7988,6 +8132,8 @@ let incremental = (~previous, ~probe_ids, ctx, e) => {
     | Some(c) when Id.Map.equal(Unit.equal, c.probes, probe_ids) => c
     | _ => {
         bindings: Id.Map.empty,
+        statements: Id.Map.empty,
+        declarations: Id.Map.empty,
         merged: Map.empty,
         probes: probe_ids,
       }
@@ -7995,6 +8141,8 @@ let incremental = (~previous, ~probe_ids, ctx, e) => {
   let pass = {
     previous,
     bindings: Id.Map.empty,
+    statements: Id.Map.empty,
+    declarations: Id.Map.empty,
     parents: PhysMemo.create(),
   };
   let (_, elab, m) =
@@ -8018,6 +8166,8 @@ let incremental = (~previous, ~probe_ids, ctx, e) => {
     elab,
     {
       bindings: pass.bindings,
+      statements: pass.statements,
+      declarations: pass.declarations,
       merged,
       probes: probe_ids,
     },

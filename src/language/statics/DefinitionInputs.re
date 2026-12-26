@@ -6,9 +6,31 @@ type name =
   | Value(string)
   | Type(TyVar.t);
 
+type syntax =
+  | Binding(Pat.t, Exp.t)
+  | Statement(Exp.t)
+  | Alias(bool, TPat.t, Typ.t);
+
 type t = option(list(name));
 
-let inputs = (~ctx, ~expected, p: Pat.t, def: Exp.t): t => {
+let identical = (a, b) =>
+  switch (a, b) {
+  | (Binding(p, d), Binding(q, e)) => phys_equal(p, q) && phys_equal(d, e)
+  | (Statement(d), Statement(e)) => phys_equal(d, e)
+  | (Alias(m, p, d), Alias(n, q, e)) =>
+    Bool.equal(m, n) && phys_equal(p, q) && phys_equal(d, e)
+  | _ => false
+  };
+
+/* Use the ordinary term visitors for all the syntax of the item, leaving
+   out the following scope. Never checked or made part of the program. */
+let key_term =
+  fun
+  | Binding(p, d) => Exp.temp(Let(p, d, Exp.temp(Tuple([]))))
+  | Statement(e) => e
+  | Alias(_, p, d) => Exp.temp(TyAlias(p, d, Exp.temp(Tuple([]))));
+
+let inputs = (~ctx, ~expected, syntax): t => {
   let seen = ref([]);
   let opaque = ref(false);
   let rec need = name =>
@@ -154,8 +176,7 @@ let inputs = (~ctx, ~expected, p: Pat.t, def: Exp.t): t => {
     go(any);
   };
   Option.iter(expected, ~f=typ);
-  ignore(Pat.map_term(~f_exp, ~f_pat, ~f_typ, ~f_any, p));
-  ignore(Exp.map_term(~f_exp, ~f_pat, ~f_typ, ~f_any, def));
+  ignore(Exp.map_term(~f_exp, ~f_pat, ~f_typ, ~f_any, key_term(syntax)));
   opaque^ ? None : Some(seen^);
 };
 
