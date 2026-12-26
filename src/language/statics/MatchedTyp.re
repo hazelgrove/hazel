@@ -14,6 +14,14 @@ let head = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
         weak_head_normalize(ctx, ty)
       );
 
+let rec atom = (ctx, ty) =>
+  switch (term_of(head(ctx, ty))) {
+  | Parens(ty)
+  | Projector(_, ty) => atom(ctx, ty)
+  | Atom(cls) => Some(cls)
+  | _ => None
+  };
+
 let rec arrow = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {
   | Parens(ty) => arrow(ctx, ty)
