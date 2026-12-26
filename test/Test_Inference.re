@@ -891,6 +891,15 @@ let tuple_examples = {
       "let f = fun x -> [((x,3),1),((true,4),2)] in f(1)",
       Error("Number literal: ExpectationMismatch"),
     ),
+    /* An alias does not leave its scope: the argument is what it stands for. */
+    (
+      id ++ "id@<(a=Int, b=Int)>((type T = (a=Int, b=Int) in ((10,3) : T)))",
+      Ok("(a=10,b=3)"),
+    ),
+    (
+      id ++ "id@<[Int]>((type T = Int in type U = [T] in ([1] : U)))",
+      Ok("[1]"),
+    ),
   ];
 };
 let check_tuple = ((src, expected)) => {

@@ -135,17 +135,30 @@ let is_bound = (ctx: Ctx.t, x: TyVar.t): bool =>
   Option.is_some(Ctx.newest_tvar_or_var(ctx, x));
 
 /* [ty], of [inner], where [outer] is in scope, or None if it has a type variable
-   in it that is not. */
-let taken_out = (~inner: Ctx.t, ~outer: Ctx.t, ty: Typ.t): option(Typ.t) => {
-  let left = ty =>
-    List.filter(Typ.free_vars(ty), ~f=x => !is_bound(outer, x));
-  switch (left(ty)) {
+   in it that is not. An alias that is not is written out, as leave_scope leaves
+   that to its caller. */
+let rec taken_out = (~inner: Ctx.t, ~outer: Ctx.t, ty: Typ.t): option(Typ.t) =>
+  switch (List.filter(Typ.free_vars(ty), ~f=x => !is_bound(outer, x))) {
   | [] => Some(ty)
+  | xs
+      when
+        List.exists(xs, ~f=x =>
+          Ctx.is_abstract(inner, x) || !is_bound(inner, x)
+        ) =>
+    None
   | xs =>
-    List.exists(xs, ~f=x => Ctx.is_abstract(inner, x) || !is_bound(inner, x))
-      ? None : Some(Typ.leave_scope(~inner, ~outer, ty))
+    let ty = Typ.leave_scope(~inner, ~outer, ty);
+    let alias =
+      List.find_map(xs, ~f=x =>
+        Ctx.lookup_alias(inner, x) |> Option.map(~f=def => (x, def))
+      );
+    switch (alias) {
+    /* An alias is defined by older ones, so this ends. */
+    | Some((x, def)) =>
+      taken_out(~inner, ~outer, Typ.subst(def, Var(x) |> TPat.fresh, ty))
+    | None => Some(ty)
+    };
   };
-};
 
 let solve =
     (~settle: bool, unknowns: list(unknown), facts: list(fact))
