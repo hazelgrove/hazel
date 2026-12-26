@@ -343,11 +343,39 @@ let arb_tokens = (~often=[], ()) => {
     "(a)",
   ];
   let gaps = [" ", " ", " ", " ", " ", "\n", "\n", "\r\n", "  ", ""];
+  let any =
+    QCheck.(
+      list_size(
+        Gen.int_range(2, 14),
+        pair(oneof_list(often @ tokens), oneof_list(gaps)),
+      )
+    );
+  /* Two neighboring operators in an open form can start different sorts.
+     Put a top-level cut before them so [that_are_cut] keeps such cases. */
+  let operators =
+    QCheck.Gen.(
+      map3(
+        (op, next, gap) =>
+          [
+            ("1", " "),
+            (";", " "),
+            ("let", " "),
+            ("a", " "),
+            ("=", " "),
+            (op, " "),
+            (next, gap),
+            ("T", gap),
+            ("T", " "),
+            (")", " "),
+          ],
+        oneof_list([".", ":", "+"]),
+        oneof_list([".", ":", ","]),
+        oneof_list(gaps),
+      )
+    );
   QCheck.(
-    list_size(
-      Gen.int_range(2, 14),
-      pair(oneof_list(often @ tokens), oneof_list(gaps)),
-    )
+    any
+    |> set_gen(Gen.oneof_weighted([(8, gen(any)), (1, operators)]))
     |> set_print(tokens_text)
   );
 };
@@ -440,6 +468,13 @@ let tests = (
        the same operator again: another one starts another run. */
     same("another operator inside a `use`", "use. | a => 1"),
     same("another operator inside a `test`", "test. | a => 1"),
+    /* Both '.' and ':' are operators here, but the colon starts a type,
+       where the dot would expect a label. */
+    same(
+      "a type after a dot and a colon",
+      ~min_segment_size=1,
+      "let a = . :\nT\nT ) ",
+    ),
     same("holes that owe a space", ~min_segment_size=1, "a b + + c ; ; d e "),
     same(
       "an unfinished form inside another that has its end",
