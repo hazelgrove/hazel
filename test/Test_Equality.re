@@ -51,6 +51,48 @@ let tests = (
         );
       },
     ),
+    /* One sum type in both, whose `?` holds the expression `x`: bound by the
+       one function, free in the other. */
+    test_case(
+      "A sum type that mentions a variable is not the same under another binder",
+      `Quick,
+      () => {
+        let mentions_x =
+          Language.Typ.fresh(
+            Unknown(Hole(MultiHole([Exp(Exp.var("x"))]))),
+          );
+        let sum =
+          Language.Typ.fresh(
+            Sum([
+              Variant(
+                "C",
+                ConstructorMap.empty_variant_ann,
+                Some(mentions_x),
+              ),
+            ]),
+          );
+        let under = x =>
+          Exp.fn(Pat.var(x), Exp.asc(Exp.int(1), sum), None, None);
+        /* With alpha-equivalence, and what a `?` holds compared. */
+        let equality =
+          Equality.equality({
+            ...Equality.syntactic_settings,
+            exp_alpha: true,
+          });
+        check(
+          bool,
+          "fun x and fun x",
+          true,
+          equality.exp(under("x"), under("x")),
+        );
+        check(
+          bool,
+          "fun x and fun y",
+          false,
+          equality.exp(under("x"), under("y")),
+        );
+      },
+    ),
     /* A module item's pattern compares form by form. Each case builds two
        separate terms, so equality cannot come from sharing a value or an id. */
     test_case(
@@ -1297,6 +1339,128 @@ let tests = (
           parse("of_alfa_exp (1 + 2) end"),
         ),
       )
+    ),
+    /* Equality stops at a type that is one object on both sides, or that it
+       has found equal before (StaticsBase.embedded_typ makes such types). */
+    test_case(
+      "One type object under binders of other names is not equal",
+      `Quick,
+      () => {
+        open Language.Typ;
+        let var = x => fresh(Var(TyVar.of_written(x)));
+        let pair = () =>
+          fresh(Prod([Unlabeled(var("a")), Unlabeled(var("b"))]));
+        let poly = (x, ty) =>
+          fresh(Poly(Language.TPat.fresh(Var(TyVar.of_written(x))), ty));
+        let (one, copy) = (pair(), pair());
+        check(bool, "a copy is equal", true, fast_equal(one, copy));
+        let swapped = (msg, ty1, ty2) =>
+          check(
+            bool,
+            msg,
+            false,
+            fast_equal(
+              poly("a", poly("b", ty1)),
+              poly("b", poly("a", ty2)),
+            ),
+          );
+        swapped("one object", one, one);
+        swapped("a pair found equal before", one, copy);
+      },
+    ),
+    test_case(
+      "A type object that holds an expression is not equal under other binders",
+      `Quick,
+      () => {
+        let ty = () =>
+          Language.Typ.fresh(
+            Prod([
+              Unlabeled(
+                Language.Typ.fresh(
+                  Unknown(Hole(MultiHole([Exp(Exp.var("x"))]))),
+                ),
+              ),
+            ]),
+          );
+        let (one, copy) = (ty(), ty());
+        let settings = {
+          ...Equality.syntactic_settings,
+          exp_alpha: true,
+        };
+        let eq = Equality.equality(settings);
+        check(bool, "a copy is equal", true, eq.typ(one, copy));
+        let fn = (x, ty) =>
+          Exp.fn(Pat.var(x), Exp.asc(Exp.int(1), ty), None, None);
+        let bound_and_free = (msg, ty1, ty2) =>
+          check(bool, msg, false, eq.exp(fn("x", ty1), fn("y", ty2)));
+        bound_and_free("one object", one, one);
+        bound_and_free("a type found equal before", one, copy);
+        let env = n => Some(Environment.of_list([("x", Exp.int(n))]));
+        let in_envs = (n1, n2) =>
+          Equality.equality({
+            ...Equality.syntactic_settings,
+            env1: env(n1),
+            env2: env(n2),
+          }).
+            typ(
+            one,
+            one,
+          );
+        check(bool, "one object in equal environments", true, in_envs(1, 1));
+        check(bool, "one object in two environments", false, in_envs(1, 2));
+      },
+    ),
+    test_case(
+      "Annotations of a type that a term holds many times",
+      `Quick,
+      () => {
+        let spelled = (lexeme): Language.Typ.t => {
+          let ty = Language.Typ.fresh(Atom(Int));
+          {
+            ...ty,
+            annotation: {
+              ...ty.annotation,
+              lexeme,
+            },
+          };
+        };
+        let pair = lexeme =>
+          Language.Typ.fresh(
+            Prod([Unlabeled(spelled(lexeme)), Unlabeled(spelled(None))]),
+          );
+        let (plain, marked) = (pair(None), pair(Some("int")));
+        let casts = tys =>
+          Exp.tuple(List.map(tys, ~f=ty => Exp.asc(Exp.int(1), ty)));
+        let same = (tys1, tys2) =>
+          Language.Exp.fast_equal_with_annotations(
+            casts(tys1),
+            casts(tys2),
+          );
+        check(
+          bool,
+          "the same",
+          true,
+          same([plain, marked], [plain, marked]),
+        );
+        check(
+          bool,
+          "a copy",
+          true,
+          same([plain, marked], [pair(None), pair(Some("int"))]),
+        );
+        check(
+          bool,
+          "only the second is marked",
+          false,
+          same([plain, plain], [plain, marked]),
+        );
+        check(
+          bool,
+          "the other one is marked",
+          false,
+          same([marked, plain], [plain, marked]),
+        );
+      },
     ),
   ],
 );
