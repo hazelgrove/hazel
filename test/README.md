@@ -132,7 +132,21 @@ Other useful QCheck env vars:
 When the suite is split, both are printed to the shards' logs (see above), of
 which only failing ones are shown.
 
-### 5. The Nightly Extended Run
+### 5. The Random Seed on a Pull Request
+
+When enabled, **Random laws, seed N** tries just the QCheck laws at their
+usual counts. Rerunning the job draws the same cases. The fixed run at seed
+42 still blocks as before. Copy the command under the shrunk program in the
+job summary to replay a failure, or run
+`QCHECK_SEED=N HAZEL_TEST_LAWS=all ./run_tests` to try the whole seed.
+
+An old fault also failed at the merge base with `dev`. It leaves your check
+green. CI files it once in the **Extended Tests** issues. Forks get the
+summary and artifact only, so check for an open issue and file one if
+missing. A failure inherited only from a stacked PR's parent belongs on
+that parent branch.
+
+### 6. The Nightly Extended Run
 
 `make ci-extended` is the whole suite in long mode: it sets `QCHECK_LONG=1` and
 leaves `QCHECK_LONG_FACTOR` to the caller, so
@@ -143,8 +157,8 @@ QCHECK_LONG_FACTOR=100 make ci-extended
 
 runs every property a hundred times over. The `Extended Tests` workflow
 (`.github/workflows/extended-tests.yml`) runs it against `dev` every night with
-four new seeds, at factor 25, and at factor 100 on Sundays. This is where new
-counterexamples are looked for, since Full tests keeps the fixed seed.
+four new seeds, at factor 25, and at factor 100 on Sundays. It tries many more
+cases than the single extra seed on a pull request.
 
 Be aware of what the factor does *not* touch when you size it. Only the QCheck
 properties scale; the other `Slow`-tagged tests and the three "stats only"
