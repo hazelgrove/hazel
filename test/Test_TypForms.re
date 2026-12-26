@@ -585,11 +585,11 @@ let constructor_tests = [
     () => {
       let ctx = ctx_in(aliases);
       let args = (ctr, ana) =>
-        ConstructorStaticsHelpers.instantiation_args_for(
+        ConstructorStaticsHelpers.expected_instance(
           ctx,
           ctr,
           Typ.resolve_vars(ctx, ana),
-        );
+        ) |> Option.value_map(~default=[], ~f=((_, args, _)) => args);
       let check_args = (what, ctr, ana, expected) => {
         let got = args(ctr, ana);
         check(
@@ -631,29 +631,17 @@ let constructor_tests = [
         "no expected type",
         "Two",
         unknown(),
-        [unknown(), unknown()],
+        [],
       );
       check_args("monomorphic", "Red", var("Color"), []);
       check_args("undeclared", "Unbound", int_(), []);
-      /* Against any form, one argument per parameter, except that a `poly`
-         expected type leaves the constructor polymorphic. */
+      /* None of these forms names the owning alias. Patterns can
+         still match on a scrutinee whose type is unknown. */
       each((n, ana) => {
-        let arity = k => String.is_prefix(n, ~prefix="poly") ? 0 : k;
-        check(int, n, arity(1), List.length(args("Some", ana)));
-        check(int, n, arity(2), List.length(args("Two", ana)));
-        check(
-          int,
-          n ++ " in a pattern",
-          1,
-          List.length(
-            ConstructorStaticsHelpers.instantiation_args_for(
-              ~allow_poly=false,
-              ctx,
-              "Some",
-              ana,
-            ),
-          ),
-        );
+        check(int, n, 0, List.length(args("Some", ana)));
+        check(int, n, 0, List.length(args("Two", ana)));
+        let (pat, _) = ConstructorStaticsHelpers.pat_typ(~is_ap_head=true,ctx,"Some",ana,None);
+        check(bool, n ++ " in a pattern", true, Typ.is_arrow(pat));
         ignore(args("Some", arrow(int_(), ana)): list(Typ.t));
         ignore(
           args("Some", t(ProdProjection(ana, label_of(Label("x"))))):

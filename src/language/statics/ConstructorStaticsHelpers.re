@@ -90,21 +90,6 @@ let syn_marks_ctr =
     }
   };
 
-/* Type-parameter arity of a constructor's schema. A multi-parameter
-   alias has a single `Poly(TPat.Tuple([…]), …)` binder; arity is the
-   length of that tuple. */
-let schema_arity = (ty: Typ.t): int => {
-  let rec go = (ty: Typ.t, n) =>
-    switch (ty.term) {
-    | Poly(b, body) =>
-      let arity = List.length(TPat.binders_of(b));
-      go(body, n + arity);
-    /* Only a `Poly` quantifies, so the count ends at any other type. */
-    | _ => n
-    };
-  go(ty, 0);
-};
-
 /* Weak-head reduce [ty] until its head is [Var(owner)] (or a
    `TypParamAp` spine whose head is [Var(owner)]) or no further
    non-owner alias/projection/beta/unrolling step applies. Unlike
@@ -330,94 +315,38 @@ let args_of_owner =
   Option.map(args, ~f=List.concat_map(~f=TypDeferral.slots));
 };
 
-/* Instantiation args for a polymorphic constructor whose schema arity
-   is `n` and whose result-type's surface form names an owning alias.
-   Returns `[]` for monomorphic constructors and for the `Poly(_, _)`
-   analysis case (the surrounding `Statics.TypAp` will instantiate
-   explicitly). When the analysis target reduces to the owning alias's
-   `TypParamAp` spine with matching arity, returns those arguments;
-   otherwise falls back to an unknown for each argument, a part of what is
-   expected if that is one that is looked for, without stealing arguments from
-   unrelated expected types. */
-let instantiation_args_for =
-    (~allow_poly=true, ctx: Ctx.t, name: Constructor.t, ana: Typ.t)
-    : list(Typ.t) =>
-  switch (lookup_ctr_for_ana(ctx, name, ana)) {
-  | Some({ typ, _ }) when schema_arity(typ) > 0 =>
-    let arity = schema_arity(typ);
-    let unknowns = (of_: int => Typ.t) => List.init(arity, ~f=of_);
-    let unsaid = _ => Unknown(Internal) |> Typ.temp;
-    switch (Ctx.result_head_name_of(typ)) {
-    | None =>
-      allow_poly && is_poly(Typ.strip_wrappers(ana)) ? [] : unknowns(unsaid)
-    | Some(owner) =>
-      let ana_head = unfold_to_owner(ctx, ~owner, ana);
-      if (allow_poly && is_poly(ana_head)) {
-        [];
-      } else {
-        let arrows = schema_arrows(typ);
-        switch (args_of_owner(~arrows, ctx, ~owner, ana_head)) {
-        | Some(args) when List.length(args) == arity => args
-        | Some(_) => unknowns(unsaid)
-        | None =>
-          let result =
-            result_of_arrow_to_owner(ctx, ~owner, ~arrows, ana_head);
-          unknowns(i => Typ.part_of_unknown(Argument(owner, i), result));
-        };
-      };
-    };
-  | Some(_)
-  | None => []
-  };
+/* Only a matching result type supplies an instance here. Otherwise
+   expressions keep the schema for Inference.instantiate. */
+let expected_instance = (ctx, name, ana) =>
+  Util.OptUtil.Syntax.({
+    let* entry = lookup_ctr_for_ana(ctx, name, ana);
+    switch (entry.typ.term) {
+    | Poly(binder, body) =>
+      let* owner = Ctx.result_head_name_of(entry.typ);
+      let* args = args_of_owner(~arrows=schema_arrows(entry.typ), ctx, ~owner, ana);
+      let binders = TPat.binders_of(binder);
+      List.length(args) == List.length(binders)
+        ? Some((entry.typ, args, Typ.subst_many(args, binders, body))) : None;
+    | _ => None
+    }
+  });
 
-/* The schema of constructor [name] at [ana]'s type arguments, or [syn] when
-   it takes none there. */
-let at_type_args =
-    (~allow_poly, ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ~syn: Typ.t)
-    : Typ.t =>
-  switch (
-    lookup_ctr_for_ana(ctx, name, ana),
-    instantiation_args_for(~allow_poly, ctx, name, ana),
-  ) {
-  | (Some({ typ: { term: Poly(binder, body), _ }, _ }), [_, ..._] as args) =>
-    let binders = TPat.binders_of(binder);
-    List.length(args) == List.length(binders)
-      ? Typ.subst_many(args, binders, body) : syn;
-  /* Without a quantified schema and arguments for it, there is nothing to
-     instantiate. */
-  | (Some(_) | None, _) => syn
-  };
-
-let exp_typ_of_syn =
-    (
-      ctx: Ctx.t,
-      name: Constructor.t,
-      ana: Typ.t,
-      ty: option(option(Typ.t)),
-      ~syn: Typ.t,
-    )
-    : Typ.t =>
-  Option.is_none(ty)
-    ? at_type_args(~allow_poly=true, ctx, name, ana, ~syn) : syn;
-
-let typ_if_unsaid =
-    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t): option(Typ.t) =>
-  switch (
-    lookup_ctr_for_ana(ctx, name, ana),
-    instantiation_args_for(ctx, name, ana),
-  ) {
-  | (Some({ typ, _ }), [_, ..._] as args)
-      when List.for_all(args, ~f=Typ.is_unknown) =>
-    Some(typ)
-  | (Some(_) | None, _) => None
-  };
-
-let exp_typ =
-    (ctx: Ctx.t, name: Constructor.t, ana: Typ.t, ty: option(option(Typ.t)))
-    : (Typ.t, list(Mark.t)) => {
+let exp_typ = (ctx, name, ana, ty) => {
   let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
-  (exp_typ_of_syn(ctx, name, ana, ty, ~syn), marks);
+  switch (Option.is_none(ty) ? expected_instance(ctx, name, ana) : None) {
+  | Some((_, _, typ)) => (typ, marks)
+  | None => (syn, marks)
+  };
 };
+
+/* Patterns eliminate a sum. For an unknown scrutinee, project each
+   parameter from it, so a use of the bound variable can learn its type
+   in the same walk as the scrutinee. */
+let pattern_schema = (ctx, name, ana) =>
+  switch (lookup_ctr_for_ana(ctx, name, ana)) {
+  | Some({typ, _}) when is_poly(typ) && Option.is_none(expected_instance(ctx,name,ana)) => Some(typ)
+  | _ => None
+  };
 
 let pat_typ =
     (
@@ -429,13 +358,18 @@ let pat_typ =
     )
     : (Typ.t, list(Mark.t)) => {
   let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
-  /* When the expected type says nothing about a polymorphic constructor's
-     type arguments (`case o | Some(n) => …` with `o` unannotated), it is
-     used at unknown ones, as in expressions, rather than as its `poly`
-     schema. */
   let syn =
-    Option.is_none(ty) && is_poly(syn)
-      ? at_type_args(~allow_poly=false, ctx, name, ana, ~syn) : syn;
+    switch (ty, syn.term) {
+    | (None, Poly(binder, body)) =>
+      let binders = TPat.binders_of(binder);
+      let args = List.mapi(binders, ~f=(i, _) =>
+        switch (Ctx.result_head_name_of(syn)) {
+        | Some(owner) => Typ.part_of_unknown(Argument(owner,i), ana)
+        | None => Unknown(Internal) |> Typ.temp
+        });
+      Typ.subst_many(args, binders, body);
+    | _ => syn
+    };
   /* Only the head of a constructor application pattern may have an arrow
      type: a bare constructor pattern matches a value of the sum type, so a
      constructor that takes an argument needs one here, even when the

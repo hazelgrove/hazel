@@ -137,6 +137,21 @@ type checked_items = {
   probe_targets: SubexpProbeTargets.t,
 };
 
+let apply_instance = (ctx, user_term, program_term, args) =>
+  Inference.apply(
+            ~user_term,
+            program_term,
+            List.map(
+              args,
+              ~f=
+                List.map(~f=arg =>
+                  Kinding.erase_kind_errors(ctx, arg)
+                  |> embedded_typ(ctx)
+                  |> Typ.all_ids_temp
+                ),
+            ),
+          );
+
 /* The type the function of an application is analyzed at. A constructor
    is analyzed at its entry in the expected sum, so its application
    localizes errors as a constructor's does. A capitalized name that a
@@ -799,19 +814,7 @@ and uexp_to_info_map_core =
     let (program_term, elab_syn_ty, syn_ty, met) =
       switch (instance) {
       | Some((At(args), ty)) => (
-          Inference.apply(
-            ~user_term,
-            program_term,
-            List.map(
-              args,
-              ~f=
-                List.map(~f=arg =>
-                  Kinding.erase_kind_errors(ctx, arg)
-                  |> embedded_typ(ctx)
-                  |> Typ.all_ids_temp
-                ),
-            ),
-          ),
+          apply_instance(ctx, user_term, program_term, args),
           ty,
           phys_equal(syn_ty, elab_syn_ty)
             ? ty : Inference.at(ctx, syn_ty, args),
@@ -3028,72 +3031,17 @@ and uexp_to_info_map_core =
         );
       /* Whatever else is marked, the name is a constructor. */
       | (_, Some(Constructor(_)) | None) =>
-        let ctor_ty_for_ann = embedded_typ(ctx, syn_res) |> Typ.all_ids_temp;
-        /* The annotation the elaborated `Constructor` carries:
-           - Polymorphic ctx-schema constructors carry the schema
-             *normalized* — a `Poly` whose body exposes the
-             underlying `Rec`/`Sum` for every parameterized alias
-             reference. Lets re-statics meet constructor
-             annotations and ascriptions structurally even after
-             `get_sum_constructors`/`unroll` produces
-             `TypParamAp(Rec(…), Int)` residues from both sides.
-           - Monomorphic constructors use `ctor_ty_for_ann`, which
-             exposes their underlying `Sum` (and any hidden arrows
-             inside variants) for `DHExp.ty_comparable`.
-           - Prior explicit ascriptions (`ty = Some(Some(_))`) are
-             preserved as-is. */
-        let poly_schema =
-          switch (ConstructorStaticsHelpers.lookup_ctr_for_ana(ctx, ctr, ana)) {
-          | Some({ typ: { term: Poly(_), _ } as schema, _ }) =>
-            Some(embedded_typ(ctx, schema) |> Typ.all_ids_temp)
-          /* An alias without parameters: its constructors' types are not
-             quantified (Ctx.quantify_params). */
-          | Some(_)
-          | None => None
+        /* Keep the schema on the constructor. Both a type supplied by
+           the expected sum and one found by inference are applied by add. */
+        let (schema, instance_args, syn_ty) =
+          switch (Option.is_none(ty)
+            ? ConstructorStaticsHelpers.expected_instance(ctx, ctr, ana) : None) {
+          | Some(instance) => instance
+          | None => (syn_res, [], syn_res)
           };
-        let type_args =
-          Option.is_none(ty)
-            ? ConstructorStaticsHelpers.instantiation_args_for(ctx, ctr, ana)
-            : [];
-        let elab_term =
-          switch (type_args) {
-          | [] =>
-            let annotation =
-              switch (ty, poly_schema) {
-              | (Some(Some(_)), _) => ctor_ty_for_ann
-              | (_, Some(schema)) => schema
-              | (_, None) => ctor_ty_for_ann
-              };
-            Constructor(ctr, Some(Some(annotation))) |> rewrap;
-          | [_, ..._] =>
-            let schema =
-              switch (poly_schema) {
-              | Some(schema) => schema
-              | None => ctor_ty_for_ann
-              };
-            let elab_type_args =
-              List.map(type_args, ~f=arg =>
-                Kinding.erase_kind_errors(ctx, arg)
-                |> embedded_typ(ctx)
-                |> Typ.all_ids_temp
-              );
-            Inference.apply(
-              ~user_term=uexp,
-              Constructor(ctr, Some(Some(schema))) |> rewrap,
-              [elab_type_args],
-            );
-          };
-        /* The type the annotation gives it, at the type arguments. add refines it
-           by ana, which keeps names written there, `List(Int)`, for messages and
-           for the surrounding `Ap` to pass on to nested constructors. */
-        let syn_ty =
-          ConstructorStaticsHelpers.exp_typ_of_syn(
-            ctx,
-            ctr,
-            ana,
-            ty,
-            ~syn=syn_res,
-          );
+        let annotation = embedded_typ(ctx, schema) |> Typ.all_ids_temp;
+        let elab_term = Constructor(ctr, Some(Some(annotation))) |> rewrap;
+        let elab_term = List.is_empty(instance_args) ? elab_term : apply_instance(ctx, uexp, elab_term, [instance_args]);
         add(
           ~elab_term,
           ~casts=d => is_ap_head ? [] : add_cast(ascribe_constructor, d, []),

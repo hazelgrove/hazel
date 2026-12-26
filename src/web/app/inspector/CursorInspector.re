@@ -1292,14 +1292,6 @@ let exp_view =
     };
   let lifted_ty = lifted_ty_exp(info);
   let inferred_label = info.inferred_label;
-  let unsaid =
-    switch (cls, info.user_term.term) {
-    | (Exp(Constructor), Constructor(name, _)) =>
-      ConstructorStaticsHelpers.typ_if_unsaid(info.ctx, name, info.ana)
-    /* Only a constructor is used at type arguments without being applied to
-       them. A name written like one can be a module's: its class says so. */
-    | _ => None
-    };
   let marks = info.marks;
   switch (marks != []) {
   | false =>
@@ -1314,7 +1306,7 @@ let exp_view =
           ~reordered,
           ~introduced_labels,
           ~inferred_label,
-          ~unsaid,
+          ~unsaid=None,
           cls,
           Message.Syn(info.syn_ty),
         ),
@@ -1349,7 +1341,7 @@ let exp_view =
           ~reordered,
           ~introduced_labels,
           ~inferred_label,
-          ~unsaid,
+          ~unsaid=None,
           cls,
           ok,
         ),
@@ -1470,7 +1462,7 @@ let pat_view =
   let unsaid =
     switch (cls, info.user_term.term) {
     | (Pat(Constructor), Constructor(name, _)) =>
-      ConstructorStaticsHelpers.typ_if_unsaid(info.ctx, name, info.ana)
+      ConstructorStaticsHelpers.pattern_schema(info.ctx, name, info.ana)
     /* Only a constructor is used at type arguments without being applied to
        them. A name written like one can be a module's: its class says so. */
     | _ => None
