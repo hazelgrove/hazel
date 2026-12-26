@@ -247,6 +247,14 @@ class IndexHealth(unittest.TestCase):
         self.assertIn("too few", err.getvalue())
 
 
+class Files(unittest.TestCase):
+    def test_a_basename_in_several_libraries(self):
+        paths = [f"{d}/Slides.re" for d in ("src/docslides", "src/tutorialslides", "src/b2t2", "test")]
+        analyzer = dead.Analyzer({}, {"Slides": paths})
+        for lib, path in zip(("Docslides", "Tutorialslides", "B2t2", "HazelTests"), paths):
+            self.assertEqual(analyzer.deffile(f"{lib}__Slides.1"), path)
+
+
 class Suppressions(unittest.TestCase):
     def test_only_the_blank_exercise_templates_are_suppressed(self):
         for module, expected in [

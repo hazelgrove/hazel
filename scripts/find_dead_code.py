@@ -135,8 +135,11 @@ LIBDIR = {
     "language": "src/language",
     "haz3lcore": "src/haz3lcore",
     "b2t2": "src/b2t2",
+    "docslides": "src/docslides",
+    "tutorialslides": "src/tutorialslides",
     "menhirparser": "src/menhirParser",
     "web": "src/web",
+    "hazeltests": "test",
 }
 
 # Source path -> owning index, most specific first. Used for the freshness check.
@@ -425,7 +428,7 @@ class Analyzer:
             return cands[0]
         if not cands:
             return None
-        # Four basenames collide across libraries: Id, Sort, Secondary, Message.
+        # Some basenames are in several libraries, such as Id, Sort and Slides.
         if lib in LIBDIR:
             scoped = [p for p in cands if p.startswith(LIBDIR[lib] + "/")]
             if len(scoped) == 1:
