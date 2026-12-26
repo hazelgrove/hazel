@@ -116,29 +116,46 @@ let read_mpat = (mp: TermBase.MPat.t): reading =>
   | MultiHole(_) => Incomplete
   };
 
-let rec is_sum = (ty:TermBase.Typ.t) => switch(ty.term){
-| Rec(_,body) | TypAbs(_,body) | Parens(body) | Projector(_,body) => is_sum(body)
-| Sum(_) | Unknown(_) => true
-| _ => false
-};
-let hidden_sum = (ty:TermBase.Typ.t) => {
-  let rec parameters = (ty:TermBase.Typ.t) => switch(ty.term){
-  | Rec(_,body) => parameters(body)
-  | TypAbs(tp,_) => TermBase.TPat.binders_of(tp)
-  | _ => []
+/* Look through only the binders of a sum declaration. A hole can
+   become a sum while editing, but offers no constructors yet. */
+let rec sum_body = (ty: TermBase.Typ.t) =>
+  switch (ty.term) {
+  | Rec(_, body)
+  | TypAbs(_, body)
+  | Parens(body)
+  | Projector(_, body) => sum_body(body)
+  | _ => ty
   };
-  Hidden(parameters(ty),Some(ty));
+let is_sum = ty =>
+  switch (sum_body(ty).term) {
+  | Sum(_)
+  | Unknown(_) => true
+  | _ => false
+  };
+let hidden_sum = (ty: TermBase.Typ.t) => {
+  let rec parameters = (ty: TermBase.Typ.t) =>
+    switch (ty.term) {
+    | Rec(_, body) => parameters(body)
+    | TypAbs(tp, _) => TermBase.TPat.binders_of(tp)
+    | _ => []
+    };
+  Hidden(parameters(ty), Some(ty));
 };
 
 let read_item = (item: t): reading =>
   switch (item.term) {
   | SigLet(_, p) => read_pat(p)
   | SigModule(_, mp) => read_mpat(mp)
-  | SigType(Readonly, {term: Var(name),_}, Some(ty)) =>
+  | SigType(Readonly, { term: Var(name), _ }, Some(ty)) =>
     Member(Type(TyVar.written(name), hidden_sum(ty)))
   | SigType(_, { term: Var(name), _ }, Some(ty)) =>
     Member(Type(TyVar.written(name), Visible(ty)))
-  | SigType(_, tp,None) => switch(TermBase.TPat.alias_head(tp)) { | Some((name,_,params)) => Member(Type(TyVar.written(name), Hidden(params, None))) | None => Incomplete}
+  | SigType(_, tp, None) =>
+    switch (TermBase.TPat.alias_head(tp)) {
+    | Some((name, _, params)) =>
+      Member(Type(TyVar.written(name), Hidden(params, None)))
+    | None => Incomplete
+    }
   | SigType(_, _, _)
   | Invalid(_)
   | EmptyHole
@@ -192,8 +209,17 @@ let closed = (s: TermBase.signature): ClosedSig.t(t) =>
 let item_of_member = (m: member): t =>
   switch (m) {
   | Val(x, ty) => Build.Sig.sig_let(Build.Pat.asc(Build.Pat.var(x), ty))
-  | Type(name,Hidden(_,Some(ty))) => temp(SigType(Readonly,Build.TPat.var(name),Some(ty)))
-  | Type(name, Hidden(params, None)) => let head=Build.TPat.var(name); temp(SigType(Plain, List.is_empty(params) ? head : Build.TPat.param(head, params),None));
+  | Type(name, Hidden(_, Some(ty))) =>
+    temp(SigType(Readonly, Build.TPat.var(name), Some(ty)))
+  | Type(name, Hidden(params, None)) =>
+    let head = Build.TPat.var(name);
+    temp(
+      SigType(
+        Plain,
+        List.is_empty(params) ? head : Build.TPat.param(head, params),
+        None,
+      ),
+    );
   | Type(name, Visible(ty)) => Build.Sig.sig_type(Build.TPat.var(name), ty)
   };
 
@@ -205,8 +231,15 @@ let named_by = (id: Id.t, name: Annotated.t('a, IdTagged.IdTag.t)) => {
   },
 };
 
-let type_item = (~readonly=false,~id: Id.t, name: string, ty: TermBase.Typ.t): t =>
-  temp(SigType(readonly ? Readonly : Plain,named_by(id,Build.TPat.var(name)),Some(ty)));
+let type_item =
+    (~readonly=false, ~id: Id.t, name: string, ty: TermBase.Typ.t): t =>
+  temp(
+    SigType(
+      readonly ? Readonly : Plain,
+      named_by(id, Build.TPat.var(name)),
+      Some(ty),
+    ),
+  );
 
 /* `let x : ty` — a value member. */
 let val_item = (~id: Id.t=Id.invalid, name: Var.t, ty: TermBase.Typ.t): t =>
@@ -322,7 +355,7 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
     }
   | SigType(q, tp, ty) => {
       ...item,
-      term: SigType(q, tp, Option.map(ty, ~f=f)),
+      term: SigType(q, tp, Option.map(ty, ~f)),
     }
   | SigModule(q, mp) => {
       ...item,
@@ -337,7 +370,14 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
 let typ_of_item = TermBase.typ_of_sig_item;
 
 let has_unknown_type = (item: t): bool =>
-  (switch(item.term){ | SigType(_) => false | _ => true }) && Option.is_some(member_of_item(item)) && Option.is_none(typ_of_item(item));
+  (
+    switch (item.term) {
+    | SigType(_) => false
+    | _ => true
+    }
+  )
+  && Option.is_some(member_of_item(item))
+  && Option.is_none(typ_of_item(item));
 
 /* What an item of a signature as written declares, for the items after it: the
    name as written, which is its label, and the name its mentions have once they
@@ -436,11 +476,24 @@ let find_type_def = (ms: list(member), name: Var.t): option(TermBase.Typ.t) =>
     ms,
   );
 
-let find_hidden = (ms:list(member),name) =>
-  List.find_map(ms,~f=fun
-  | Type(x,Hidden(params,patterns)) when String.equal(x,name) => Some((params,patterns))
-  | Type(_) | Val(_) => None);
-let hidden_params = (ms,name) => Option.map(find_hidden(ms,name),~f=fst);
-let patterns = (ms,name) => Option.bind(find_hidden(ms,name),~f=snd);
+let find_hidden = (ms: list(member), name) =>
+  List.find_map(
+    ms,
+    ~f=
+      fun
+      | Type(x, Hidden(params, patterns)) when String.equal(x, name) =>
+        Some((params, patterns))
+      | Type(_)
+      | Val(_) => None,
+  );
+let hidden_params = (ms, name) => Option.map(find_hidden(ms, name), ~f=fst);
+let patterns = (ms, name) => Option.bind(find_hidden(ms, name), ~f=snd);
 let hidden_kind = params => TypKind.of_param_count(List.length(params));
-let has_type = (ms,name) => List.exists(ms,~f=fun | Type(x, _) => String.equal(x,name) | Val(_) => false);
+let has_type = (ms, name) =>
+  List.exists(
+    ms,
+    ~f=
+      fun
+      | Type(x, _) => String.equal(x, name)
+      | Val(_) => false,
+  );

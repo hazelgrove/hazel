@@ -142,7 +142,8 @@ let labels = (item: t): list(Var.t) =>
 let renamed_as_written =
     (labels: list((Var.t, Var.t)), p: TermBase.Pat.t, e: TermBase.Exp.t)
     : term =>
-  ModLet(Plain,
+  ModLet(
+    Plain,
     Pat.map_term(
       ~f_pat=
         (cont, p) =>
@@ -283,7 +284,10 @@ let split_pending = (items: list(t)): (list(t), option((t, list(t)))) => {
     switch (items) {
     | [] => (List.rev(prefix), None)
     | [
-        { term: ModVal(_, _) | ModType(_, _, _) | EmptyHole | MultiHole(_), _ } as item,
+        {
+          term: ModVal(_, _) | ModType(_, _, _) | EmptyHole | MultiHole(_),
+          _,
+        } as item,
         ...rest,
       ] =>
       go([item, ...prefix], rest)

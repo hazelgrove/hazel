@@ -110,7 +110,13 @@ let forms = (): list((string, Typ.t)) => [
     "signature",
     signature([
       sig_item(SigType(Plain, tvar("T"), Some(int_()))),
-      sig_item(SigType(Plain, tp(Param(tvar("P"), [tvar("q")])), Some(var("q")))),
+      sig_item(
+        SigType(
+          Plain,
+          tp(Param(tvar("P"), [tvar("q")])),
+          Some(var("q")),
+        ),
+      ),
       sig_item(SigLet(Plain, IdTagged.fresh(Var("v"): Pat.term))),
       sig_item(Invalid("?")),
       sig_item(EmptyHole),
@@ -232,7 +238,9 @@ let one_part_changed = (): list((string, Typ.t)) => [
   ),
   (
     "signature",
-    signature([sig_item(SigLet(Plain, IdTagged.fresh(Var("w"): Pat.term)))]),
+    signature([
+      sig_item(SigLet(Plain, IdTagged.fresh(Var("w"): Pat.term))),
+    ]),
   ),
 ];
 
@@ -478,7 +486,9 @@ let law_tests = [
           t(
             Sig(
               Closed(
-                ClosedSig.of_items([sig_item(SigType(Plain, tvar("S"), Some(ty)))]),
+                ClosedSig.of_items([
+                  sig_item(SigType(Plain, tvar("S"), Some(ty))),
+                ]),
               ),
             ),
           ),
@@ -931,19 +941,30 @@ let endings = (): list((string, Any.t)) => {
   @ List.map(tpats, ~f=p => ("tpat", TPat(tp(p)): Any.t))
   @ [
     ("mod type", Mod(mod_item(ModType(Plain, tvar("T"), var("abc"))))),
-    ("mod let", Mod(mod_item(ModLet(Plain, pat(Var("x")), evar("abc"))))),
+    (
+      "mod let",
+      Mod(mod_item(ModLet(Plain, pat(Var("x")), evar("abc")))),
+    ),
     ("mod exp", Mod(mod_item(ModExp(evar("abc"))))),
     ("mpat var", MPat(mpat(Var("Abc")))),
     ("mpat asc", MPat(mpat(Asc(mpat(Var("M")), var("abc"))))),
     ("sig let", Sig(sig_item(SigLet(Plain, pat(Var("abc")))))),
-    ("sig type", Sig(sig_item(SigType(Plain, tvar("T"), Some(var("abc")))))),
+    (
+      "sig type",
+      Sig(sig_item(SigType(Plain, tvar("T"), Some(var("abc"))))),
+    ),
     (
       "sig module",
       Sig(
-        sig_item(SigModule(Plain, mpat(Asc(mpat(Var("Name")), var("abc"))))),
+        sig_item(
+          SigModule(Plain, mpat(Asc(mpat(Var("Name")), var("abc")))),
+        ),
       ),
     ),
-    ("sig module name", Sig(sig_item(SigModule(Plain, mpat(Var("Name")))))),
+    (
+      "sig module name",
+      Sig(sig_item(SigModule(Plain, mpat(Var("Name"))))),
+    ),
   ];
 };
 
@@ -1413,8 +1434,16 @@ let coverage_tests =
             t(
               Sig(
                 Open([
-                  sig_item(SigType(Plain, p, Some(arrow(t(Var(renamed)), var("a"))))),
-                  sig_item(SigLet(Plain, IdTagged.fresh(Var("v"): Pat.term))),
+                  sig_item(
+                    SigType(
+                      Plain,
+                      p,
+                      Some(arrow(t(Var(renamed)), var("a"))),
+                    ),
+                  ),
+                  sig_item(
+                    SigLet(Plain, IdTagged.fresh(Var("v"): Pat.term)),
+                  ),
                   sig_item(EmptyHole),
                 ]),
               ),
@@ -1582,7 +1611,9 @@ let coverage_tests =
             | Any(_) => sig_item(MultiHole([thing]))
             };
           let ty =
-            t(Sig(Open([item, sig_item(SigLet(Plain, pat(Var("z"))))])));
+            t(
+              Sig(Open([item, sig_item(SigLet(Plain, pat(Var("z"))))])),
+            );
           for (i in 0 to 60 / every) {
             let budget = i * every;
             let (kept, _) = Abbreviate.abbreviate_typ(~available=budget, ty);

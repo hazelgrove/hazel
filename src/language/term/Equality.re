@@ -717,7 +717,8 @@ let equality_with =
     | (MultiHole(xs1), MultiHole(xs2)) =>
       binds_nothing(List.equal(any', xs1, xs2))
     | (MultiHole(_), _) => None
-    | (ModLet(q1, p1, e1), ModLet(q2, p2, e2)) when Grammar.equal_modifier(q1,q2) =>
+    | (ModLet(q1, p1, e1), ModLet(q2, p2, e2))
+        when Grammar.equal_modifier(q1, q2) =>
       binds(
         pat_with(
           ~exp_alpha=false,
@@ -749,7 +750,8 @@ let equality_with =
     | (ModRenamed(_, _, _), _) => None
     | (ModVal(_, _), _) => None
     | (ModLet(_, _, _), _) => None
-    | (ModType(q1, tp1, t1), ModType(q2, tp2, t2)) when Grammar.equal_modifier(q1,q2) =>
+    | (ModType(q1, tp1, t1), ModType(q2, tp2, t2))
+        when Grammar.equal_modifier(q1, q2) =>
       type_def(
         ~type_alpha=false,
         ~equal_to=TypWalk.visits(),
@@ -764,7 +766,8 @@ let equality_with =
     | (ModType(_, _, _), _) => None
     | (ModExp(e1), ModExp(e2)) => binds_nothing(exp'(e1, e2))
     | (ModExp(_), _) => None
-    | (ModuleMod(q1, mp1, e1), ModuleMod(q2, mp2, e2)) when Grammar.equal_modifier(q1,q2) =>
+    | (ModuleMod(q1, mp1, e1), ModuleMod(q2, mp2, e2))
+        when Grammar.equal_modifier(q1, q2) =>
       binds(
         mpat(
           ~exp_alpha=false,
@@ -1178,13 +1181,16 @@ let equality_with =
     | (MultiHole(xs1), MultiHole(xs2)) =>
       binds_nothing(List.equal(any', xs1, xs2))
     | (MultiHole(_), _) => None
-    | (SigLet(q1, p1), SigLet(q2, p2)) when Grammar.equal_modifier(q1,q2) =>
+    | (SigLet(q1, p1), SigLet(q2, p2)) when Grammar.equal_modifier(q1, q2) =>
       pat_with(~exp_alpha=false, ~equal_to, alphas_exp, alphas_typ, p1, p2)
       |> Option.is_some
       |> binds_nothing
     | (SigLet(_), _) => None
-    | (SigType(q1, tp1,None), SigType(q2, tp2,None)) when Grammar.equal_modifier(q1,q2) => tpat(~type_alpha=false,tp1,tp2)
-    | (SigType(q1, tp1, Some(t1)), SigType(q2, tp2, Some(t2))) when Grammar.equal_modifier(q1,q2) =>
+    | (SigType(q1, tp1, None), SigType(q2, tp2, None))
+        when Grammar.equal_modifier(q1, q2) =>
+      tpat(~type_alpha=false, tp1, tp2)
+    | (SigType(q1, tp1, Some(t1)), SigType(q2, tp2, Some(t2)))
+        when Grammar.equal_modifier(q1, q2) =>
       type_def(
         ~type_alpha=false,
         ~equal_to,
@@ -1194,7 +1200,8 @@ let equality_with =
         (tp2, t2),
       )
     | (SigType(_, _, _), _) => None
-    | (SigModule(q1, mp1), SigModule(q2, mp2)) when Grammar.equal_modifier(q1,q2) =>
+    | (SigModule(q1, mp1), SigModule(q2, mp2))
+        when Grammar.equal_modifier(q1, q2) =>
       mpat(~exp_alpha=false, ~equal_to, alphas_exp, alphas_typ, mp1, mp2)
       |> Option.is_some
       |> binds_nothing

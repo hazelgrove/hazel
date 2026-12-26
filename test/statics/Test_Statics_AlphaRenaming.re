@@ -151,7 +151,8 @@ module Print = {
       Sig([
         SigItemType(Plain, VarTPat("Element"), typ(side, t)),
         SigItemLet(Plain, AscPat(VarPat("p"), TypVar("Element"))),
-        SigItemModule(Plain,
+        SigItemModule(
+          Plain,
           AscMPat(
             VarMPat("Q"),
             Sig([

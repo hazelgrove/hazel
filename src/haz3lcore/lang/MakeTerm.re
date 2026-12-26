@@ -1610,12 +1610,7 @@ and typ_term: unsorted => (Typ.term, list(Id.t)) = {
       | { annotation: { ids, _ }, term: MultiHole(_) } =>
         adopted_ids := ids @ adopted_ids^;
         (Sig(Open(flatten_sig(body))), ids);
-      | {
-          term:
-            Invalid(_) | SigLet(_) | SigType(_) |
-            SigModule(_),
-          _,
-        } =>
+      | { term: Invalid(_) | SigLet(_) | SigType(_) | SigModule(_), _ } =>
         ret(Sig(Open(flatten_sig(body))))
       }
     | ([(_id, tile)], []) =>
@@ -1868,17 +1863,30 @@ and tpat_term: unsorted => TPat.term = {
 }
 /* Phase 1.2: Module parsing - placeholder implementation */
 and mod_ = unsorted => {
-  let (term,ids) = switch(unsorted){
-  | Pre(([(_,(F(Compound((Private | Readonly) as word)),[]))],[]), Mod(inner)) =>
-    let q: Grammar.modifier = word==Private ? Private : Readonly;
-    switch(inner.term){
-    | ModLet(Plain, p,d) => (Grammar.ModLet(q,p,d),ids(unsorted) @ IdTagged.ids(inner))
-    | ModuleMod(Plain, p,d) => (Grammar.ModuleMod(q,p,d),ids(unsorted) @ IdTagged.ids(inner))
-    | ModType(Plain, p,d) => (Grammar.ModType(q,p,d),ids(unsorted) @ IdTagged.ids(inner))
-    | _ => (mod_term(unsorted),ids(unsorted))
-    }
-  | _ => (mod_term(unsorted),ids(unsorted))
-  };
+  let (term, ids) =
+    switch (unsorted) {
+    | Pre(
+        ([(_, (F(Compound((Private | Readonly) as word)), []))], []),
+        Mod(inner),
+      ) =>
+      let q: Grammar.modifier = word == Private ? Private : Readonly;
+      switch (inner.term) {
+      | ModLet(Plain, p, d) => (
+          Grammar.ModLet(q, p, d),
+          ids(unsorted) @ IdTagged.ids(inner),
+        )
+      | ModuleMod(Plain, p, d) => (
+          Grammar.ModuleMod(q, p, d),
+          ids(unsorted) @ IdTagged.ids(inner),
+        )
+      | ModType(Plain, p, d) => (
+          Grammar.ModType(q, p, d),
+          ids(unsorted) @ IdTagged.ids(inner),
+        )
+      | _ => (mod_term(unsorted), ids(unsorted))
+      };
+    | _ => (mod_term(unsorted), ids(unsorted))
+    };
   let lexeme = take_lexeme();
   return(m => Mod(m), ~lexeme, ids, term);
 }
@@ -1932,17 +1940,30 @@ and mod_term: unsorted => TermBase.Mod.term = {
   | (Pre(_) | Post(_) | Bin(_)) as tm => ret(hole(tm));
 }
 and sig_ = unsorted => {
-  let (term,ids) = switch(unsorted){
-  | Pre(([(_,(F(Compound((Private | Readonly) as word)),[]))],[]), Sig(inner)) =>
-    let q: Grammar.modifier = word==Private ? Private : Readonly;
-    switch(inner.term){
-    | SigLet(Plain, p) => (Grammar.SigLet(q,p),ids(unsorted) @ IdTagged.ids(inner))
-    | SigType(Plain, p,d) => (Grammar.SigType(q,p,d),ids(unsorted) @ IdTagged.ids(inner))
-    | SigModule(Plain, p) => (Grammar.SigModule(q,p),ids(unsorted) @ IdTagged.ids(inner))
-    | _ => (sig_term(unsorted),ids(unsorted))
-    }
-  | _ => (sig_term(unsorted),ids(unsorted))
-  };
+  let (term, ids) =
+    switch (unsorted) {
+    | Pre(
+        ([(_, (F(Compound((Private | Readonly) as word)), []))], []),
+        Sig(inner),
+      ) =>
+      let q: Grammar.modifier = word == Private ? Private : Readonly;
+      switch (inner.term) {
+      | SigLet(Plain, p) => (
+          Grammar.SigLet(q, p),
+          ids(unsorted) @ IdTagged.ids(inner),
+        )
+      | SigType(Plain, p, d) => (
+          Grammar.SigType(q, p, d),
+          ids(unsorted) @ IdTagged.ids(inner),
+        )
+      | SigModule(Plain, p) => (
+          Grammar.SigModule(q, p),
+          ids(unsorted) @ IdTagged.ids(inner),
+        )
+      | _ => (sig_term(unsorted), ids(unsorted))
+      };
+    | _ => (sig_term(unsorted), ids(unsorted))
+    };
   let lexeme = take_lexeme();
   return(s => Sig(s), ~lexeme, ids, term);
 }
@@ -1985,7 +2006,7 @@ and sig_term: unsorted => TermBase.Sig.term = {
     ret(SigType(Plain, tp, Some(ty)))
   /* SigTypeAbstract: type T - an abstract type member */
   | Pre(([(_id, (F(Compound(SigTypeAbstract)), []))], []), TPat(tp)) =>
-    ret(SigType(Plain, tp,None))
+    ret(SigType(Plain, tp, None))
   /* SigModule: module m : S - the module name pattern is the body */
   | Pre(([(_id, (F(Compound(SigModule)), []))], []), MPat(mp)) =>
     ret(SigModule(Plain, mp))

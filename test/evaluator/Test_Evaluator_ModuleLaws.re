@@ -666,26 +666,27 @@ type with_hole = {
   through_unknown: bool,
 };
 
-let gen_literal_item: Gen.t((string, string)) = {
+let gen_literal = names => {
   open Gen;
-  let* name = oneof_list(["x", "y", "T"]);
+  let* name = oneof_list(names);
   let* n = int_bound(9);
   let* ty = oneof_list([Int, Bool]);
-  return((
-    name,
+  let text =
+    switch (ty) {
+    | Int => Int.to_string(n)
+    | Bool => Bool.to_string(n > 4)
+    };
+  let item =
     String.equal(name, "T")
-      ? "type T = " ++ ty_text(ty)
-      : "let "
-        ++ name
-        ++ " = "
-        ++ (
-          switch (ty) {
-          | Int => Int.to_string(n)
-          | Bool => Bool.to_string(n > 4)
-          }
-        ),
-  ));
+      ? "type T = " ++ ty_text(ty) : "let " ++ name ++ " = " ++ text;
+  return((name, item, ty_text(ty)));
 };
+
+let gen_literal_item: Gen.t((string, string)) =
+  Gen.map(
+    ((name, item, _)) => (name, item),
+    gen_literal(["x", "y", "T"]),
+  );
 
 /* A signature of some of the members. */
 let gen_sig: Gen.t(string) = {
@@ -1462,13 +1463,15 @@ let looks_running = (n: int): int => {
         let name = Int.to_string(i);
         [
           Mod.fresh(
-            ModType(Plain,
+            ModType(
+              Plain,
               TPat.fresh(Var(TyVar.of_written("T" ++ name))),
               Typ.temp(Atom(Int)),
             ),
           ),
           Mod.fresh(
-            ModLet(Plain,
+            ModLet(
+              Plain,
               Pat.fresh(Var("x" ++ name)),
               Exp.fresh(Atom(Bool(true))),
             ),

@@ -1,5 +1,8 @@
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
-type modifier = Plain | Private | Readonly;
+type modifier =
+  | Plain
+  | Private
+  | Readonly;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type projector_data = {
   kind: ProjectorKind.t,

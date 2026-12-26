@@ -249,7 +249,7 @@ and sig_ = (acc, s: TermBase.sig_t) =>
   | EmptyHole => acc
   | MultiHole(l) => list(any, acc, l)
   | SigLet(_, p) => pat(acc, p)
-  | SigType(_, tp,None) => tpat(acc,tp)
+  | SigType(_, tp, None) => tpat(acc, tp)
   | SigType(_, tp, Some(t)) => typ(tpat(acc, tp), t)
   | SigModule(_, mp) => mpat(acc, mp)
   }

@@ -202,11 +202,21 @@ and sig_item_scopes =
           | (Incomplete, _) => Item(Sig.map_typ(refer, read))
           };
         let ctx_after =
-          switch (declares,read.term,Sig.member_of_item(read)) {
-          | (Some((_,name)),SigType(_, tp,None),Some(Type(_, Hidden(params, _)))) =>
-            Typ.bind_named(ctx,~name,~typ_kind=Sig.hidden_kind(params),fst(Typ.head_and_params(tp)),Abstract)
-          | (Some(_),_,_) => Typ.bind_sig_value(ctx,read)
-          | (None,_,_) => ctx
+          switch (declares, read.term, Sig.member_of_item(read)) {
+          | (
+              Some((_, name)),
+              SigType(_, tp, None),
+              Some(Type(_, Hidden(params, _))),
+            ) =>
+            Typ.bind_named(
+              ctx,
+              ~name,
+              ~typ_kind=Sig.hidden_kind(params),
+              fst(Typ.head_and_params(tp)),
+              Abstract,
+            )
+          | (Some(_), _, _) => Typ.bind_sig_value(ctx, read)
+          | (None, _, _) => ctx
           };
         (
           after(ctx_after),
@@ -225,7 +235,7 @@ and sig_item_scopes =
         );
       };
       switch (written.term) {
-      | SigType(_, _,None) => value()
+      | SigType(_, _, None) => value()
       | SigType(q, tp, Some(def)) =>
         switch (resolve(ctx, tp, def)) {
         | None => value()
@@ -261,12 +271,23 @@ and sig_item_scopes =
                 Option.is_some(declares)
                   ? Item({
                       ...written,
-                      term: SigType(Sig.is_sum(typ) ? q : Plain, TPat.rename(label, decl.binder), Some(typ)),
+                      term:
+                        SigType(
+                          Sig.is_sum(typ) ? q : Plain,
+                          TPat.rename(label, decl.binder),
+                          Some(typ),
+                        ),
                     })
                   : Duplicate(Type(TyVar.written(label), Visible(typ))),
               member:
                 Option.is_some(declares)
-                  ? Some(Type(TyVar.written(label), Grammar.equal_modifier(q,Readonly) ? Sig.hidden_sum(decl.typ) : Sig.Visible(decl.typ)))
+                  ? Some(
+                      Type(
+                        TyVar.written(label),
+                        Grammar.equal_modifier(q, Readonly)
+                          ? Sig.hidden_sum(decl.typ) : Sig.Visible(decl.typ),
+                      ),
+                    )
                   : None,
               /* A type's name is in scope in its own definition. */
               ctx: ctx_after,

@@ -414,7 +414,8 @@ let shown_tests = [
       })
       |> Typ.temp;
     let type_ = (x, def): Sig.t =>
-      SigType(Plain, Var(TyVar.of_written(x)) |> TPat.fresh, Some(def)) |> Sig.temp;
+      SigType(Plain, Var(TyVar.of_written(x)) |> TPat.fresh, Some(def))
+      |> Sig.temp;
     let value = (x, typ): Sig.t =>
       SigLet(Plain, Asc(Var(x) |> Pat.fresh, typ) |> Pat.fresh) |> Sig.temp;
     let sig_ = (items): Typ.t =>

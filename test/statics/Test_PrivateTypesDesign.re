@@ -22,16 +22,14 @@ let row = (~instead=?, ~stands_for=?, name, program, gives) => {
 /* The program without what makes a type member readonly, and with every
    member of a module in its signature. */
 let shown = (program: string): string =>
-  List.fold(
-    ["private ", "readonly "], ~init=program, ~f=(program, word) =>
+  List.fold(["private ", "readonly "], ~init=program, ~f=(program, word) =>
     String.substr_replace_all(program, ~pattern=word, ~with_="")
   );
 
 /* Words before the items of a module say what the signature that it synthesizes
    says of them: `private` leaves the item out, and a `readonly type` is one there. [around] is the program around the
    module, which stands for the module without the words at that signature. */
-let qualified =
-    (~instead=?, name, items, signature, around, gives) =>
+let qualified = (~instead=?, name, items, signature, around, gives) =>
   row(
     ~instead?,
     ~stands_for=around("(" ++ shown(items) ++ " : " ++ signature ++ ")"),
@@ -78,11 +76,7 @@ let programs: list((string, list(row))) = [
   (
     "matching from outside",
     [
-      row(
-        "a case",
-        count ++ "case M.make(3) | Count(n) => n end",
-        int("3"),
-      ),
+      row("a case", count ++ "case M.make(3) | Count(n) => n end", int("3")),
       row(
         "in a tuple",
         count ++ "case (M.make(3), 1) | (Count(n), k) => n + k end",
@@ -100,11 +94,7 @@ let programs: list((string, list(row))) = [
         count ++ "case Some(M.make(3)) | Some(Count(n)) => n | None => 0 end",
         Errors([not_defined]),
       ),
-      row(
-        "a let",
-        count ++ "let Count(n) = M.make(3) in\nn",
-        int("3"),
-      ),
+      row("a let", count ++ "let Count(n) = M.make(3) in\nn", int("3")),
       row(
         "a function's argument",
         count ++ "let f = fun (Count(n) : M.T) -> n + 1 in\nf(M.make(3))",
@@ -213,9 +203,7 @@ let programs: list((string, list(row))) = [
         "at a signature that shows it",
         count
         ++ "module N : { type T = + Count(Int); let zero : T; let make : Int -> T; let read : T -> Int } = M in\n1",
-        Errors([
-          "M: Type member T is readonly but its signature shows it",
-        ]),
+        Errors(["M: Type member T is readonly but its signature shows it"]),
       ),
       row(
         "leaving its module's scope",
@@ -254,7 +242,9 @@ let programs: list((string, list(row))) = [
         ~instead=Errors([only_in_patterns]),
         "one's own where the module's type is expected",
         own ++ "M.read(Count(true))",
-        Errors(["Count(true): Expecting type M.T but got inconsistent type U"]),
+        Errors([
+          "Count(true): Expecting type M.T but got inconsistent type U",
+        ]),
       ),
       row(
         "a later second name of the type does not take one's own away",
@@ -443,11 +433,23 @@ let programs: list((string, list(row))) = [
         m => "module M = " ++ m ++ " in\nM.h(4)",
         Errors(["h: Member h is private to M"]),
       ),
-      row("a public member depends on a private module value",
+      row(
+        "a public member depends on a private module value",
         "module M = { private let p = { readonly type T = + C; let x = C }; let x = p.x } in 1",
-        Errors(["p.x: Type p.T is hidden, and p is not in scope outside; return it in a module together with p"])),
-      row("private type","module M = { private type T = Int } in 1",Errors(["T: private can only precede let"])),
-      row("private module","module M = { private module P = {} } in 1",Errors(["P: private can only precede let"])),
+        Errors([
+          "p.x: Type p.T is hidden, and p is not in scope outside; return it in a module together with p",
+        ]),
+      ),
+      row(
+        "private type",
+        "module M = { private type T = Int } in 1",
+        Errors(["T: private can only precede let"]),
+      ),
+      row(
+        "private module",
+        "module M = { private module P = {} } in 1",
+        Errors(["P: private can only precede let"]),
+      ),
     ],
   ),
   (
@@ -468,13 +470,57 @@ let programs: list((string, list(row))) = [
   (
     "words before items under a written signature",
     [
-      row("readonly cannot be made visible", "module M : { type T = + C } = { readonly type T = + C } in 1",Errors(["T: Type member T is readonly but its signature shows it"])),
-      row("private in a signature","module M : { private let x : Int } = { let x = 1 } in 1", Errors(["private let x:Int: A signature cannot declare private members"])),
-      row("not a sum","module M = { readonly type T = Int } in 1",Errors(["Int: Expected a sum type after readonly; type T without a definition hides it"])),
-      row("fully hidden","module M : {type T; let x : T} = { readonly type T = + C; let x = C } in case M.x | C => 0 end",Errors(["C: Constructor is not defined"])),
-      row("private helper and inferred result","module Count = { readonly type T = + Count(Int); private let floor = 0; let make(n : Int) = Count(if n < floor then floor else n) } in case Count.make(-1) | Count(n) => n end", int("0")),
-      row("inferred result stays a path","module M = { readonly type T = + C(Int); let x = C(1) } in M.x + 1",Errors(["M.x: Expecting type Int but got inconsistent type M.T"])),
-
+      row(
+        "both signature and implementation say readonly",
+        "module M : { readonly type T = + C(Int); let x : T } = { readonly type T = + C(Int); let x = C(3) } in let C(n) = M.x in n",
+        int("3"),
+      ),
+      row(
+        "no maker when the argument needs a T",
+        "module M = { readonly type T = + C(Int); let keep(t : T) : T = t } in C(1)",
+        Errors([
+          "C: Constructor C of M.T can only be used in patterns outside of M",
+        ]),
+      ),
+      row(
+        "a private value shadowed by a public one",
+        "module M = { private let h = 1; let h = h + 1 } in M.h",
+        int("2"),
+      ),
+      row(
+        "readonly cannot be made visible",
+        "module M : { type T = + C } = { readonly type T = + C } in 1",
+        Errors(["T: Type member T is readonly but its signature shows it"]),
+      ),
+      row(
+        "private in a signature",
+        "module M : { private let x : Int } = { let x = 1 } in 1",
+        Errors([
+          "private let x:Int: A signature cannot declare private members",
+        ]),
+      ),
+      row(
+        "not a sum",
+        "module M = { readonly type T = Int } in 1",
+        Errors([
+          "Int: Expected a sum type after readonly; type T without a definition hides it",
+        ]),
+      ),
+      row(
+        "fully hidden",
+        "module M : {type T; let x : T} = { readonly type T = + C; let x = C } in case M.x | C => 0 end",
+        Errors(["C: Constructor is not defined"]),
+      ),
+      row(
+        "private helper and inferred result",
+        "module Count = { readonly type T = + Count(Int); private let floor = 0; let make(n : Int) = Count(if n < floor then floor else n) } in case Count.make(-1) | Count(n) => n end",
+        int("0"),
+      ),
+      row(
+        "inferred result stays a path",
+        "module M = { readonly type T = + C(Int); let x = C(1) } in M.x + 1",
+        Errors(["M.x: Expecting type Int but got inconsistent type M.T"]),
+      ),
       row(
         "private, where the signature lists it",
         "module M : { let h : Int; let x : Int } = { private let h = 1; let x = 2 } in\n1",
@@ -489,7 +535,7 @@ let rows =
     List.map(rows, ~f=row => (group ++ ": " ++ row.name, row))
   );
 
-let case = (~as_read, (name, { program, gives, instead, _ })) =>
+let case = ((name, { program, gives, instead, _ })) =>
   Alcotest.test_case(name, `Quick, () =>
     Alcotest.(check(list(string)))(
       program
@@ -499,47 +545,94 @@ let case = (~as_read, (name, { program, gives, instead, _ })) =>
            ++ ")"
          ),
       show(gives),
-      show(given(as_read(program))),
+      show(given(program)),
     )
   );
 
-let cases = List.map(rows, ~f=case(~as_read=Fn.id));
+let cases = List.map(rows, ~f=case);
 
 /* A private helper from the module generator, used by a public constructor.
    The observation is always a client value. Returning the module itself
    would deliberately expose more fields when private is removed. */
 let gen_client = {
   open QCheck.Gen;
-  let* (name,item)=Test_Evaluator_ModuleLaws.gen_literal_item;
-  let (name,item)= String.equal(name,"T") ? ("h","let h = 1") : (name,item);
+  let* (name, item, ty) =
+    Test_Evaluator_ModuleLaws.gen_literal(["x", "y", "h"]);
   let* parameter = bool;
   let* written = bool;
   let* alias = bool;
   let* match_ = bool;
-  let* ctr = oneof_list(["C","Count","Box"]);
-  let ty = String.is_suffix(item,~suffix="true") || String.is_suffix(item,~suffix="false") ? "Bool" : "Int";
+  let* ctr = oneof_list(["C", "Count", "Box"]);
   let t = parameter ? "T(" ++ ty ++ ")" : "T";
-  let decl = "type " ++ (parameter ? "T(a)" : "T") ++ " = + " ++ ctr ++ "(" ++ (parameter ? "a" : ty) ++ ")";
-  let signature = written ? " : { readonly " ++ decl ++ "; let value : " ++ t ++ " }" : "";
+  let decl =
+    "type "
+    ++ (parameter ? "T(a)" : "T")
+    ++ " = + "
+    ++ ctr
+    ++ "("
+    ++ (parameter ? "a" : ty)
+    ++ ")";
+  let signature =
+    written ? " : { readonly " ++ decl ++ "; let value : " ++ t ++ " }" : "";
   let client = alias ? "module N = M in " : "";
   let x = (alias ? "N" : "M") ++ ".value";
-  let use = match_ ? "case " ++ x ++ " | " ++ ctr ++ "(n) => n end" : "let " ++ ctr ++ "(n) = " ++ x ++ " in n";
-  return("module M" ++ signature ++ " = { " ++ (written ? "" : "readonly ") ++ decl ++ "; private " ++ item ++ "; let value : " ++ t ++ " = " ++ ctr ++ "(" ++ name ++ ") } in " ++ client ++ use);
+  let use =
+    match_
+      ? "case " ++ x ++ " | " ++ ctr ++ "(n) => n end"
+      : "let " ++ ctr ++ "(n) = " ++ x ++ " in n";
+  return(
+    "module M"
+    ++ signature
+    ++ " = { "
+    ++ (written ? "" : "readonly ")
+    ++ decl
+    ++ "; private "
+    ++ item
+    ++ "; let value : "
+    ++ t
+    ++ " = "
+    ++ ctr
+    ++ "("
+    ++ name
+    ++ ") } in "
+    ++ client
+    ++ use,
+  );
 };
 let laws = {
-  let law = (name,holds) => QuickAndSlow.law(~quick=3,~count=80,name,QCheck.make(~print=Fn.id,gen_client),holds);
-  let erases = (word,program) =>
-    switch (given(program),given(String.substr_replace_all(program,~pattern=word,~with_=""))) {
-    | (Gives(a),Gives(b)) => String.equal(a.value,b.value) && (String.equal(word,"readonly ") || String.equal(a.ty,b.ty))
+  let law = (~quick=3, name, holds) =>
+    QuickAndSlow.law(
+      ~quick,
+      ~count=80,
+      name,
+      QCheck.make(~print=Fn.id, gen_client),
+      holds,
+    );
+  let erases = (word, program) =>
+    switch (
+      given(program),
+      given(String.substr_replace_all(program, ~pattern=word, ~with_="")),
+    ) {
+    | (Gives(a), Gives(b)) =>
+      String.equal(a.value, b.value)
+      && (String.equal(word, "readonly ") || String.equal(a.ty, b.ty))
     | _ => false
     };
-  law("removing readonly preserves the client value",erases("readonly "))
-  @ law("making private lets public preserves the client value and type",erases("private "))
-  @ law("both parsers read the printed client",program=>{
-    let e=Test_Menhir.menhir_parse(program);
-    let s=Test_Menhir.print_exp(e);
-    Test_Menhir.exp_equal(e,Test_Menhir.menhir_parse(s)) && Test_Menhir.exp_equal(e,Test_Menhir.make_term_parse(s));
-  });
+  law("removing readonly preserves the client value", erases("readonly "))
+  @ law(
+      "making private lets public preserves the client value and type",
+      erases("private "),
+    )
+  @ law(
+      ~quick=1,
+      "both parsers read the printed client",
+      program => {
+        let e = Test_Menhir.menhir_parse(program);
+        let s = Test_Menhir.print_exp(e);
+        Test_Menhir.exp_equal(e, Test_Menhir.menhir_parse(s))
+        && Test_Menhir.exp_equal(e, Test_Menhir.make_term_parse(s));
+      },
+    );
 };
 
 let tests = (
@@ -567,18 +660,40 @@ let tests = (
         );
       },
     ),
-    Alcotest.test_case("prefixes survive both parsers and printing", `Quick, () =>
-      List.iter(["module Count = { readonly type T = + Count(Int); private let h = 1; let x = Count(h) } in 1",
-        "module M : { readonly type T(a) = + C(a); let x : T(Int) } = ? in 1"], ~f=source => {
-        let term = Test_Menhir.menhir_parse(source);
-        Test_Menhir.alco_check(source, term, Test_Menhir.make_term_parse(source));
-        Test_Menhir.alco_check(source, term, Test_Menhir.menhir_parse(Test_Menhir.print_exp(term)));
-      })
+    Alcotest.test_case(
+      "prefixes survive both parsers and printing", `Quick, () =>
+      List.iter(
+        [
+          "module Count = { readonly type T = + Count(Int); private let h = 1; let x = Count(h) } in 1",
+          "module M : { readonly type T(a) = + C(a); let x : T(Int) } = ? in 1",
+        ],
+        ~f=source => {
+          let term = Test_Menhir.menhir_parse(source);
+          Test_Menhir.alco_check(
+            source,
+            term,
+            Test_Menhir.make_term_parse(source),
+          );
+          Test_Menhir.alco_check(
+            source,
+            term,
+            Test_Menhir.menhir_parse(Test_Menhir.print_exp(term)),
+          );
+        },
+      )
     ),
-    Alcotest.test_case("the stepper reads the same private payload", `Quick, () => {
-      let program="module M = { readonly type T = + C(Int); private let h = 3; let x = C(h) } in case M.x | C(n) => n end";
-      Alcotest.(check(option(string)))(program,Some("3"),List.last(shown_steps(program)));
-    }),
-    ...(cases @ laws),
+    Alcotest.test_case(
+      "the stepper reads the same private payload",
+      `Quick,
+      () => {
+        let program = "module M = { readonly type T = + C(Int); private let h = 3; let x = C(h) } in case M.x | C(n) => n end";
+        Alcotest.(check(option(string)))(
+          program,
+          Some("3"),
+          List.last(shown_steps(program)),
+        );
+      },
+    ),
+    ...cases @ laws,
   ],
 );

@@ -142,7 +142,7 @@ module type CheckMatrix = {
     exhaustiveness,
     redundant_rows,
   };
-  let check: (~ctx:Ctx.t=?,list(Constraint.t), Typ.t) => t;
+  let check: (~ctx: Ctx.t=?, list(Constraint.t), Typ.t) => t;
 };
 module CheckMatrix: CheckMatrix;
-let check: (~ctx:Ctx.t=?,list(Constraint.t), Typ.t) => CheckMatrix.t;
+let check: (~ctx: Ctx.t=?, list(Constraint.t), Typ.t) => CheckMatrix.t;

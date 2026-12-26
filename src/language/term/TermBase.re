@@ -1600,9 +1600,11 @@ and Mod: {
         | Invalid(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | ModLet(q, p, e) => ModLet(q, pat_map_term(p), exp_map_term(e))
-        | ModType(q, tp, t) => ModType(q, tpat_map_term(tp), typ_map_term(t))
+        | ModType(q, tp, t) =>
+          ModType(q, tpat_map_term(tp), typ_map_term(t))
         | ModExp(e) => ModExp(exp_map_term(e))
-        | ModuleMod(q, mp, e) => ModuleMod(q, mpat_map_term(mp), exp_map_term(e))
+        | ModuleMod(q, mp, e) =>
+          ModuleMod(q, mpat_map_term(mp), exp_map_term(e))
         | ModRenamed(labels, p, e) =>
           ModRenamed(labels, pat_map_term(p), exp_map_term(e))
         | ModVal(x, e) => ModVal(x, exp_map_term(e))
@@ -1736,7 +1738,8 @@ and Sig: {
         | Invalid(_) => term
         | MultiHole(things) => MultiHole(List.map(~f=any_map_term, things))
         | SigLet(q, p) => SigLet(q, pat_map_term(p))
-        | SigType(q, tp, t) => SigType(q, tpat_map_term(tp), Option.map(t, ~f=typ_map_term))
+        | SigType(q, tp, t) =>
+          SigType(q, tpat_map_term(tp), Option.map(t, ~f=typ_map_term))
         | SigModule(q, mp) => SigModule(q, mpat_map_term(mp))
         },
     };

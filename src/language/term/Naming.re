@@ -282,36 +282,45 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
   let (term, rewrap) = Typ.unwrap(ty);
   /* By one of [names], if one can be read here and is this type. */
   let by_name = (names: list(IdTagged.IdTag.called)): option(Typ.t) =>
-    List.find_map(names, ~f=({ name, args } as called) =>
+    List.find_map(names, ~f=({ name, args } as called)
       /* A cast through a hidden signature retains its bound name for
          display. That name is independent of names in the viewer's scope. */
-      if (switch(name.term){ | TypeMember(_)=>true | _=>false }) {
-        Some(applied({...called,args:List.map(args,~f=go)}));
-      } else if (can_read(ctx, name)) {
-        let by = {
-          ...called,
-          args:
-            List.map(args, ~f=arg =>
-              nameable_arg(
-                ~can_stay=is_free_var_readable(ctx),
-                ctx,
-                ~of_=ty,
-                Typ.apply_written_abs(arg),
+      =>
+        if (switch (name.term) {
+            | TypeMember(_) => true
+            | _ => false
+            }) {
+          Some(
+            applied({
+              ...called,
+              args: List.map(args, ~f=go),
+            }),
+          );
+        } else if (can_read(ctx, name)) {
+          let by = {
+            ...called,
+            args:
+              List.map(args, ~f=arg =>
+                nameable_arg(
+                  ~can_stay=is_free_var_readable(ctx),
+                  ctx,
+                  ~of_=ty,
+                  Typ.apply_written_abs(arg),
+                )
+              ),
+          };
+          same_type(ctx, applied(by), ty)
+            ? Some(
+                applied({
+                  name,
+                  args: List.map(by.args, ~f=go),
+                }),
               )
-            ),
-        };
-        same_type(ctx, applied(by), ty)
-          ? Some(
-              applied({
-                name,
-                args: List.map(by.args, ~f=go),
-              }),
-            )
-          : None;
-      } else {
-        None;
-      }
-    );
+            : None;
+        } else {
+          None;
+        }
+      );
   let otherwise = (~itself, ~written_out: unit => Typ.t): Typ.t => {
     let names = itself @ Typ.names_of(ty);
     switch (by_name(names)) {
@@ -512,7 +521,7 @@ and written_items = (~fuel, ~definitions, scope, items: list(Sig.t)) =>
     ~f=(ctx, item: Sig.t) => {
       let shown = ctx => called(~fuel, ~definitions, new_scope(ctx));
       switch (item.term) {
-      | SigType(_, _,None) => (ctx,item)
+      | SigType(_, _, None) => (ctx, item)
       | SigType(_, tp, Some(def)) =>
         let (head, params) = Typ.head_and_params(tp);
         let (inside, ctx) = Typ.bind_alias(ctx, head, ~params, def);

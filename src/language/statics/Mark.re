@@ -67,20 +67,20 @@ type member_not_found = {
 type hidden_error =
   | Unnamed(string)
   | SignatureOnly(string)
-  | Escapes(string,string)
-  | Dependent(string,string)
-  | Compare(string,string)
-  | SeparateViews(string,string)
+  | Escapes(string, string)
+  | Dependent(string, string)
+  | Compare(string, string)
+  | SeparateViews(string, string)
   | ExpectedSum
-  | PatternOnly(string,string,string,option(string))
-  | PrivateMember(string,string)
+  | PatternOnly(string, string, string, option(string))
+  | PrivateMember(string, string)
   | PrivateDeclared(string)
   | ExposedReadonly(string)
   | MisplacedPrivate
   | PrivateInSignature
   | MisplacedReadonly;
 
-[@deriving (show({with_path:false}),sexp,yojson,variants)]
+[@deriving (show({ with_path: false }), sexp, yojson, variants)]
 type t =
   | HiddenType(hidden_error)
   | ModuleExtraMember(string)
@@ -246,7 +246,8 @@ let syntax_mark: t => option(syntax_mark) =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
-  | ModuleExtraMember(_) | HiddenType(_)
+  | ModuleExtraMember(_)
+  | HiddenType(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)

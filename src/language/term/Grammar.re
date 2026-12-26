@@ -1,5 +1,8 @@
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
-type modifier = Plain | Private | Readonly;
+type modifier =
+  | Plain
+  | Private
+  | Readonly;
 open Util;
 
 /* Projector metadata for term-level projector wrappers */
@@ -599,7 +602,11 @@ and map_sig_annotation: 'a 'b. ('a => 'b, sig_t('a)) => sig_t('b) = (f, e) => {
         MultiHole(List.map(~f=x => map_any_annotation(f, x), l))
       | SigLet(q, p) => SigLet(q, map_pat_annotation(f, p))
       | SigType(q, tp, t) =>
-        SigType(q, map_tpat_annotation(f, tp), Option.map(t, ~f=map_typ_annotation(f)))
+        SigType(
+          q,
+          map_tpat_annotation(f, tp),
+          Option.map(t, ~f=map_typ_annotation(f)),
+        )
       | SigModule(q, mp) => SigModule(q, map_mpat_annotation(f, mp))
       },
     annotation: new_annotation,

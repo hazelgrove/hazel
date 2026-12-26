@@ -127,7 +127,10 @@ let graph = ty => {
         |> List.map(~f=(m: Sig.member) =>
              switch (m) {
              | Val(n, t) => ("value:" ++ n, normal(t))
-             | Type(n, Hidden(_, _)) => ("hidden:" ++ n, Typ.temp(Deferral))
+             | Type(n, Hidden(_, _)) => (
+                 "hidden:" ++ n,
+                 Typ.temp(Deferral),
+               )
              | Type(n, Visible(t)) => ("type:" ++ n, normal(t))
              }
            )

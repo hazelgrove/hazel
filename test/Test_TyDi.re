@@ -276,17 +276,64 @@ let variable_tests = (
   ],
 );
 
+/* Loading the module once keeps these tests about suggesting the name
+   at the caret. The item prefixes are also tested key by key below. */
+let loaded_test = (~name, ~code, ~expect) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z = Test_Editing.parse_zipper(code);
+      let actual =
+        Option.bind(
+          TyDi.set_buffer(~ci=ci_at_caret(z), z),
+          ~f=TyDi.get_unparsed_buffer,
+        );
+      check(option(string), name, expect, actual);
+    },
+  );
+
 let constructor_tests = (
   "TyDi.Constructors",
   [
-    tydi_test(~name="readonly pattern with a payload",~code="module M = { readonly type T = + Quartz(Int); let x = Quartz(3) } in case M.x | Qua¦",~expect=Some("rtz(")),
-    tydi_test(~name="readonly nullary pattern",~code="module M = { readonly type T = + Quartz; let x = Quartz } in case M.x | Qua¦",~expect=Some("rtz")),
-    tydi_test(~name="no readonly expressions",~code="module M = { readonly type T = + Quartz(Int) } in let x : M.T = Qua¦",~expect=None),
-    tydi_test(~name="readonly item",~code="module M : { readon¦ } = ? in M",~expect=Some("ly ")),
-    tydi_test(~name="private item",~code="module M = { priv¦ } in M",~expect=Some("ate ")),
-    tydi_test(~name="readonly module item",~code="module M = { let x = 1; readon¦ } in M",~expect=Some("ly ")),
-    tydi_test(~name="no modifier in a definition",~code="module M = { let x = priv¦ } in M",~expect=None),
-
+    loaded_test(
+      ~name="readonly pattern with a payload",
+      ~code=
+        "module M = { readonly type T = + Quartz(Int); let x = Quartz(3) } in case M.x | Qua¦",
+      ~expect=Some("rtz("),
+    ),
+    loaded_test(
+      ~name="readonly nullary pattern",
+      ~code=
+        "module M = { readonly type T = + Quartz; let x = Quartz } in case M.x | Qua¦",
+      ~expect=Some("rtz"),
+    ),
+    loaded_test(
+      ~name="no readonly expressions",
+      ~code=
+        "module M = { readonly type T = + Quartz(Int) } in let x : M.T = Qua¦",
+      ~expect=None,
+    ),
+    tydi_test(
+      ~name="readonly item",
+      ~code="module M : { readon¦ } = ? in M",
+      ~expect=Some("ly "),
+    ),
+    tydi_test(
+      ~name="private item",
+      ~code="module M = { priv¦ } in M",
+      ~expect=Some("ate "),
+    ),
+    tydi_test(
+      ~name="readonly module item",
+      ~code="module M = { let x = 1; readon¦ } in M",
+      ~expect=Some("ly "),
+    ),
+    tydi_test(
+      ~name="no modifier in a definition",
+      ~code="module M = { let x = priv¦ } in M",
+      ~expect=None,
+    ),
     tydi_test(
       ~name="Bool constructor: false",
       ~code="let x : Bool = fa¦",

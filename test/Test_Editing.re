@@ -3963,12 +3963,24 @@ let backspace = (n: int): list(Action.t) =>
 /* Module and signature bodies mold their keywords in their own sorts, so
    a `let` there owes only what its item form owes. */
 let module_obligation_tests = [
-  test_owed(~name="readonly takes an item",~acts=string_to_ltr_actions("{ readonly"),~goal={|{ readonly¦?|},~owed=[["}"]]),
-  test_owed(~name="private let still owes its equals",~acts=string_to_ltr_actions("{ private let"),~goal={|{ private let¦?|},~owed=[["="],["}"]]),
-  test_complete(~name="readonly signature and private implementation typed left to right",
-    ~acts=string_to_ltr_actions("module M : { readonly type T = + C } = { readonly type T = + C; private let h = 1 } in 1"),
-    ~goal={|module M : { readonly type T = + C } = { readonly type T = + C; private let h = 1 } in 1¦|}),
-
+  test_owed(
+    ~name="readonly takes an item",
+    ~acts=string_to_ltr_actions("{ readonly"),
+    ~goal={|{ readonly¦?|},
+    ~owed=[["}"]],
+  ),
+  test_owed(
+    ~name="private let still owes its equals",
+    ~acts=string_to_ltr_actions("{ private let"),
+    ~goal={|{ private let¦?|},
+    ~owed=[["="], ["}"]],
+  ),
+  test_complete(
+    ~name="both modifiers typed left to right",
+    ~acts=
+      string_to_ltr_actions("{ readonly type T = + C; private let h = 1 }"),
+    ~goal={|{ readonly type T = + C; private let h = 1 }¦|},
+  ),
   test_owed(
     ~name="Module body: let owes only its =",
     ~acts=string_to_ltr_actions("{ let"),

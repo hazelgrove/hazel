@@ -1412,7 +1412,8 @@ and parenthesize_mod =
     )
     |> rewrap
   | ModLet(q, p, e) =>
-    ModLet(q,
+    ModLet(
+      q,
       parenthesize_pat(~parenthesization, ~show_filters, ~show_ascriptions, p)
       |> paren_pat_at(~parenthesization, Precedence.min),
       definition(e),
@@ -1427,7 +1428,8 @@ and parenthesize_mod =
     )
     |> rewrap
   | ModType(q, tp, t) =>
-    ModType(q,
+    ModType(
+      q,
       parenthesize_tpat(
         ~parenthesization,
         ~show_filters,
@@ -3696,14 +3698,20 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
     wrap(tpat, [mk_form(Parens, id, [inner])]);
   };
 }
-and item_forms = (~settings: Settings.t, sort, ids, q: Grammar.modifier, family, kids) => {
- let form=mk_form(~secondary=settings.secondary,~sort);
- switch (q) {
- | Plain => [form(family,List.hd_exn(ids),kids)]
- | Private | Readonly =>
-    let ids=PadIds.pad_ids(2,ids);
-    concat_segment(~secondary=settings.secondary,[form(q==Private ? Private : Readonly,List.hd_exn(ids),[])],[form(family,List.last_exn(ids),kids)]);
- };
+and item_forms =
+    (~settings: Settings.t, sort, ids, q: Grammar.modifier, family, kids) => {
+  let form = mk_form(~secondary=settings.secondary, ~sort);
+  switch (q) {
+  | Plain => [form(family, List.hd_exn(ids), kids)]
+  | Private
+  | Readonly =>
+    let ids = PadIds.pad_ids(2, ids);
+    concat_segment(
+      ~secondary=settings.secondary,
+      [form(q == Private ? Private : Readonly, List.hd_exn(ids), [])],
+      [form(family, List.last_exn(ids), kids)],
+    );
+  };
 }
 and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   let (@) = concat_segment(~secondary=settings.secondary);
@@ -3722,11 +3730,19 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
   | ModLet(q, p, e) =>
     let+ p = pat_to_pretty(~settings, p)
     and+ e = exp_to_pretty(~settings, e);
-    wrap_item(item, item_forms(~settings,Sort.Mod,IdTagged.ids(item), q, ModLet, [p]) @ e);
+    wrap_item(
+      item,
+      item_forms(~settings, Sort.Mod, IdTagged.ids(item), q, ModLet, [p])
+      @ e,
+    );
   | ModType(q, tp, t) =>
     let+ tp = tpat_to_pretty(~settings, tp)
     and+ t = typ_to_pretty(~settings, t);
-    wrap_item(item, item_forms(~settings,Sort.Mod,IdTagged.ids(item), q, ModType, [tp]) @ t);
+    wrap_item(
+      item,
+      item_forms(~settings, Sort.Mod, IdTagged.ids(item), q, ModType, [tp])
+      @ t,
+    );
   | ModExp(e) =>
     /* No wrap_item: a bare-expression item's ModExp wrapper shares its rep id
        (hence its secondary) with the inner exp, whose own wrap already emits
@@ -3738,13 +3754,32 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
     let+ e = exp_to_pretty(~settings, e);
     wrap_item(
       item,
-      item_forms(~settings,Sort.Mod,IdTagged.ids(item), q, ModuleMod, [mp_seg]) @ e,
+      item_forms(
+        ~settings,
+        Sort.Mod,
+        IdTagged.ids(item),
+        q,
+        ModuleMod,
+        [mp_seg],
+      )
+      @ e,
     );
   /* An evaluated binding (dynamics only) displays as the item it came from. */
   | ModVal(x, e) =>
     let+ p = pat_to_pretty(~settings, Pat.fresh(Var(x)))
     and+ e = exp_to_pretty(~settings, e);
-    wrap_item(item, item_forms(~settings,Sort.Mod,IdTagged.ids(item), Plain, ModLet, [p]) @ e);
+    wrap_item(
+      item,
+      item_forms(
+        ~settings,
+        Sort.Mod,
+        IdTagged.ids(item),
+        Plain,
+        ModLet,
+        [p],
+      )
+      @ e,
+    );
   | EmptyHole => item_hole_to_pretty(~settings, Sort.Mod, item)
   | Invalid(s) =>
     p_just(
@@ -3762,24 +3797,39 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
   switch (item.term) {
   | SigLet(q, p) =>
     let+ p = pat_to_pretty(~settings, p);
-    wrap_item(item, item_forms(~settings,Sort.Sig,IdTagged.ids(item), q, SigLet, []) @ p);
+    wrap_item(
+      item,
+      item_forms(~settings, Sort.Sig, IdTagged.ids(item), q, SigLet, []) @ p,
+    );
   | SigType(q, tp, Some(t)) =>
     let+ tp = tpat_to_pretty(~settings, tp)
     and+ t = typ_to_pretty(~settings, t);
-    wrap_item(item, item_forms(~settings,Sort.Sig,IdTagged.ids(item), q, ModType, [tp]) @ t);
+    wrap_item(
+      item,
+      item_forms(~settings, Sort.Sig, IdTagged.ids(item), q, ModType, [tp])
+      @ t,
+    );
   | SigModule(q, mp) =>
     p_just(
       wrap_item(
         item,
-        item_forms(~settings,Sort.Sig,IdTagged.ids(item), q, SigModule, [])
+        item_forms(~settings, Sort.Sig, IdTagged.ids(item), q, SigModule, [])
         @ mpat_to_seg(~settings, mp),
       ),
     )
-  | SigType(q, tp,None) =>
+  | SigType(q, tp, None) =>
     let+ tp = tpat_to_pretty(~settings, tp);
     wrap_item(
       item,
-      item_forms(~settings,Sort.Sig,IdTagged.ids(item), q, SigTypeAbstract, []) @ tp,
+      item_forms(
+        ~settings,
+        Sort.Sig,
+        IdTagged.ids(item),
+        q,
+        SigTypeAbstract,
+        [],
+      )
+      @ tp,
     );
   | EmptyHole => item_hole_to_pretty(~settings, Sort.Sig, item)
   | Invalid(s) =>

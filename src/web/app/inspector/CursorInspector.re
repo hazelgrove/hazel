@@ -368,8 +368,12 @@ let core_mark_err_view =
 
     | DuplicateVar(name, _) => [text("Duplicate Variable:"), code(name)]
     | DuplicateLabel(name, _) => duplicate_label_view(name)
-    | ModuleExtraMember(name) => [text(Haz3lcore.ErrorPrint.extra_member(name))]
-    | HiddenType(problem) => [text(Haz3lcore.ErrorPrint.hidden_error(problem))]
+    | ModuleExtraMember(name) => [
+        text(Haz3lcore.ErrorPrint.extra_member(name)),
+      ]
+    | HiddenType(problem) => [
+        text(Haz3lcore.ErrorPrint.hidden_error(problem)),
+      ]
     | CompareFun(c) =>
       parts_view(~view_type, Haz3lcore.ErrorPrint.compare_fun_parts(c))
     | ExpectationMismatch({ ana, syn, written_size }) =>
@@ -846,8 +850,12 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | TypParseFailure => [text("Parse failure")]
   | TypWantProduct(ty) =>
     parts_view(~view_type, Haz3lcore.ErrorPrint.want_product_parts(ty))
-  | ModuleExtraMember(name) => [text(Haz3lcore.ErrorPrint.extra_member(name))]
-    | HiddenType(problem) => [text(Haz3lcore.ErrorPrint.hidden_error(problem))]
+  | ModuleExtraMember(name) => [
+      text(Haz3lcore.ErrorPrint.extra_member(name)),
+    ]
+  | HiddenType(problem) => [
+      text(Haz3lcore.ErrorPrint.hidden_error(problem)),
+    ]
   | ModuleTypeMemberNotFound(member, not_found) =>
     parts_view(
       ~view_type,
@@ -1018,7 +1026,9 @@ let exp_mark_err_view =
           DotOperatorRequiresTuple |
           TupleExtensionRequiresTuples |
           LabelNotFound(_) |
-          ModuleExtraMember(_) | HiddenType(_) | ModuleMissingMembers(_) |
+          ModuleExtraMember(_) |
+          HiddenType(_) |
+          ModuleMissingMembers(_) |
           ModuleMemberNotFound(_) |
           ModuleMemberIsType(_) |
           SigDuplicateMember(_) |
@@ -1175,8 +1185,10 @@ let exp_mark_err_view =
   | BadOperator(msg) => div_err([text("Invalid operator: "), text(msg)])
   | LabelNotFound(name, labels) =>
     div_err(label_not_found_view(~view_type, name, labels))
-  | ModuleExtraMember(name) => div_err([text(Haz3lcore.ErrorPrint.extra_member(name))])
-  | HiddenType(problem) => div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
+  | ModuleExtraMember(name) =>
+    div_err([text(Haz3lcore.ErrorPrint.extra_member(name))])
+  | HiddenType(problem) =>
+    div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
   | ModuleMissingMembers(names) =>
     div_err(
       parts_view(
@@ -1566,7 +1578,9 @@ let mod_view =
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
-      ModuleExtraMember(_) | HiddenType(_) | ModuleMissingMembers(_) |
+      ModuleExtraMember(_) |
+      HiddenType(_) |
+      ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |
@@ -1704,8 +1718,9 @@ let tpat_view =
     | None => div_err([text("(internal) missing type pattern mark")])
     | Some(m) =>
       switch (m) {
-      | ModuleExtraMember(name) => div_err([text(Haz3lcore.ErrorPrint.extra_member(name))])
-| TPatNotAVar(NotCapitalized) =>
+      | ModuleExtraMember(name) =>
+        div_err([text(Haz3lcore.ErrorPrint.extra_member(name))])
+      | TPatNotAVar(NotCapitalized) =>
         div_err([text("Not a valid type name")])
       | TPatNotAVar(NotAParameter) =>
         div_err([
@@ -1728,7 +1743,8 @@ let tpat_view =
           text("Can't shadow existing type variable"),
           view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
         ])
-      | HiddenType(problem) => div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
+      | HiddenType(problem) =>
+        div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
       | TPatParamNotAtAliasHead(_) =>
         div_err([
           text("This form is only allowed as the head of a type alias"),
@@ -1855,8 +1871,10 @@ let label_info_view =
         Haz3lcore.ErrorPrint.member_not_found_parts("member", not_found),
       ),
     )
-  | Some(ModuleExtraMember(name)) => div_err([text(Haz3lcore.ErrorPrint.extra_member(name))])
-  | Some(HiddenType(problem)) => div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
+  | Some(ModuleExtraMember(name)) =>
+    div_err([text(Haz3lcore.ErrorPrint.extra_member(name))])
+  | Some(HiddenType(problem)) =>
+    div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
   | Some(ModuleMemberIsType(name)) =>
     div_err(
       parts_view(Haz3lcore.ErrorPrint.module_member_is_type_parts(name)),
@@ -1923,21 +1941,28 @@ let label_info_view =
 
 /* A signature item: the member it declares, as a module item shows its
    own, or the error the signature attributes to it. */
-let sig_view = (~globals, {cls,marks,member,ctx,user_term,_}:Info.sig_)
-    : Node.t =>
+let sig_view =
+    (~globals, { cls, marks, member, ctx, user_term, _ }: Info.sig_): Node.t =>
   switch (Mark.highest(marks)) {
   | None =>
     switch (member) {
     | Some(Val(name, ty)) =>
       div_ok([code(name), text(":"), view_type(~globals, ~ctx, ty)])
     | Some(Type(name, Hidden(_, patterns))) =>
-      let head = switch(user_term.term){
-      | SigType(_,tp,_) => Typ.pretty_print_tvar(tp)
-      | _ => name
-      };
+      let head =
+        switch (user_term.term) {
+        | SigType(_, tp, _) => Typ.pretty_print_tvar(tp)
+        | _ => name
+        };
       switch (patterns) {
-      | None => div_ok([text("Hidden type "),code(head)])
-      | Some(sum) => div_ok([text("Readonly type "),code(head),text(" = "),view_type(~globals,~ctx,sum)])
+      | None => div_ok([text("Hidden type "), code(head)])
+      | Some(sum) =>
+        div_ok([
+          text("Readonly type "),
+          code(head),
+          text(" = "),
+          view_type(~globals, ~ctx, sum),
+        ])
       };
     | Some(Type(name, Visible(ty))) =>
       div_ok([code(name), text("="), view_type(~globals, ~ctx, ty)])
@@ -1958,7 +1983,8 @@ let sig_view = (~globals, {cls,marks,member,ctx,user_term,_}:Info.sig_)
       code(name),
       text(" is declared more than once in this signature"),
     ]);
-  | Some(HiddenType(problem)) => div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
+  | Some(HiddenType(problem)) =>
+    div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
   | Some(SigLetNotAName) =>
     div_err([text(Haz3lcore.ErrorPrint.sig_let_not_a_name)])
   | Some(BadToken(_) | IsMulti) =>
@@ -1970,7 +1996,8 @@ let sig_view = (~globals, {cls,marks,member,ctx,user_term,_}:Info.sig_)
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
-      ModuleExtraMember(_) | ModuleMissingMembers(_) |
+      ModuleExtraMember(_) |
+      ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       BadOperator(_) |
@@ -2035,7 +2062,9 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       BadTrivAp(_) |
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
-      ModuleExtraMember(_) | HiddenType(_) | ModuleMissingMembers(_) |
+      ModuleExtraMember(_) |
+      HiddenType(_) |
+      ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       SigDuplicateMember(_) |
@@ -2114,8 +2143,7 @@ let view_of_info =
   | Secondary(_) => wrapper(div([]))
   | InfoMod({ cls, user_term, marks, ty, ctx, _ }) =>
     wrapper(mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty))
-  | InfoSig(info) =>
-    wrapper(sig_view(~globals, info))
+  | InfoSig(info) => wrapper(sig_view(~globals, info))
   | InfoMPat({ cls, user_term, marks, _ }) =>
     wrapper(mpat_view(cls, user_term, marks))
   | InfoLabel(info) =>

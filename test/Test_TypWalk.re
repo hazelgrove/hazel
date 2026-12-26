@@ -85,7 +85,11 @@ let signature_of_type = (n: int, leaf: Typ.t): Typ.t =>
         Sig.temp(SigLet(Plain, Pat.fresh(Asc(Pat.fresh(Var(x)), both))));
       let declared =
         Sig.temp(
-          SigType(Plain, Var(TyVar.of_written("T")) |> TPat.fresh, Some(t(Atom(Int)))),
+          SigType(
+            Plain,
+            Var(TyVar.of_written("T")) |> TPat.fresh,
+            Some(t(Atom(Int))),
+          ),
         );
       t(
         Sig(
@@ -503,7 +507,13 @@ let hidden_paths = (n: int): (Ctx.t, Typ.t) => {
       Sig(
         Closed(
           ClosedSig.of_items([
-            Sig.temp(SigType(Plain, TPat.temp(Var(TyVar.of_written("T"))), Some(ty))),
+            Sig.temp(
+              SigType(
+                Plain,
+                TPat.temp(Var(TyVar.of_written("T"))),
+                Some(ty),
+              ),
+            ),
           ]),
         ),
       ),
@@ -522,7 +532,8 @@ let hidden_paths = (n: int): (Ctx.t, Typ.t) => {
           id: Id.invalid,
           typ: module_of(ty()),
           custom_statics: None,
-          member_aliases: [],sealed_from:None,
+          member_aliases: [],
+          sealed_from: None,
           stands_for: List.nth(stands_for, i) |> Option.map(~f=path),
         }),
       )
@@ -651,10 +662,15 @@ let resolved =
           );
         let items = [
           Sig.temp(
-            SigType(Plain, TPat.temp(Var(TyVar.of_written("T"))), Some(int_ty())),
+            SigType(
+              Plain,
+              TPat.temp(Var(TyVar.of_written("T"))),
+              Some(int_ty()),
+            ),
           ),
           Sig.temp(
-            SigLet(Plain,
+            SigLet(
+              Plain,
               Pat.fresh(Asc(Pat.fresh(Var("v")), doubled(n, leaf))),
             ),
           ),
@@ -674,8 +690,10 @@ let resolved =
               Closed(
                 ClosedSig.of_items([
                   Sig.temp(
-                    SigType(Plain,
-                      TPat.temp(Var(TyVar.of_written("T"))), Some(int_ty()),
+                    SigType(
+                      Plain,
+                      TPat.temp(Var(TyVar.of_written("T"))),
+                      Some(int_ty()),
                     ),
                   ),
                 ]),
@@ -690,7 +708,8 @@ let resolved =
               id: Id.invalid,
               typ: m_sig,
               custom_statics: None,
-              member_aliases: [],sealed_from:None,
+              member_aliases: [],
+              sealed_from: None,
               stands_for: None,
             }),
           );

@@ -1027,7 +1027,7 @@ module type CheckMatrix = {
     redundant_rows,
   };
 
-  let check: (~ctx:Ctx.t=?,list(Constraint.t), Typ.t) => t;
+  let check: (~ctx: Ctx.t=?, list(Constraint.t), Typ.t) => t;
 };
 
 module CheckMatrix: CheckMatrix = {
@@ -1118,8 +1118,9 @@ module CheckMatrix: CheckMatrix = {
 
   // We assume col_tys is already normalized.
   let rec check_matrix =
-          (~ctx,~may_miss: Int.Set.t, m: Matrix.t, col_tys: list(Typ.t)): result => {
-    let check_matrix = check_matrix(~ctx,~may_miss);
+          (~ctx, ~may_miss: Int.Set.t, m: Matrix.t, col_tys: list(Typ.t))
+          : result => {
+    let check_matrix = check_matrix(~ctx, ~may_miss);
     switch (col_tys) {
     | [] => failwith("Empty column types.")
     | [first_col_ty, ...rem_col_tys] =>
@@ -1127,7 +1128,7 @@ module CheckMatrix: CheckMatrix = {
          need not be a sum: `type R = (Bool, [R])` has a tuple. A loop unrolls to
          nothing, so nothing is known of its values. */
       let first_col_ty =
-        Typ.unfold_recursive(ctx,Typ.pattern_head(ctx,first_col_ty))
+        Typ.unfold_recursive(ctx, Typ.pattern_head(ctx, first_col_ty))
         |> Option.value(~default=Unknown(Internal) |> Typ.temp);
       switch (Ctr.all_ctrs_of_typ(first_col_ty)) {
       | Finite(map) when Ctr.Map.is_empty(map) =>
@@ -1245,14 +1246,14 @@ module CheckMatrix: CheckMatrix = {
   };
 
   // IMPORTANT: ty should already be fully normalized.
-  let check = (~ctx=Ctx.empty,xis: list(Constraint.t), ty: Typ.t): t => {
+  let check = (~ctx=Ctx.empty, xis: list(Constraint.t), ty: Typ.t): t => {
     let may_miss =
       List.filter_mapi(xis, ~f=(idx, xi) =>
         Constraint.may_miss(xi) ? Some(idx) : None
       )
       |> Int.Set.of_list;
     let { is_exhaustive, unseen_pattern, redundant_rows } =
-      check_matrix(~ctx,~may_miss, Matrix.of_constraints(xis), [ty]);
+      check_matrix(~ctx, ~may_miss, Matrix.of_constraints(xis), [ty]);
     {
       exhaustiveness:
         is_exhaustive

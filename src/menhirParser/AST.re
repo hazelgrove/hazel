@@ -1,5 +1,6 @@
 open Sexplib.Std;
-let gen_modifier = QCheck.Gen.oneof_list(Language.Grammar.[Plain, Plain, Readonly, Private]);
+let gen_modifier =
+  QCheck.Gen.oneof_list(Language.Grammar.[Plain, Plain, Readonly, Private]);
 
 [@deriving (show({ with_path: false }), sexp, qcheck, eq)]
 type filter_action =
@@ -1241,7 +1242,7 @@ and gen_typ_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(typ) =
                           {
                             let* tp = gen_tpat;
                             let* q = gen_modifier;
-                          let+ t = self(size);
+                            let+ t = self(size);
                             SigItemType(q, tp, t);
                           },
                           {
@@ -2191,7 +2192,8 @@ and shrink_sig_item: QCheck.Shrink.t(sig_item) =
     (item: sig_item) =>
       Iter.(
         switch (item) {
-        | SigItemLet(q, p) => shrink_pat(p) >|= ((p: pat) => SigItemLet(q, p))
+        | SigItemLet(q, p) =>
+          shrink_pat(p) >|= ((p: pat) => SigItemLet(q, p))
         | SigItemTypeAbstract(_) => Iter.empty
         | SigItemType(q, tpat, t) =>
           shrink_typ(t) >|= ((t: typ) => SigItemType(q, tpat, t))

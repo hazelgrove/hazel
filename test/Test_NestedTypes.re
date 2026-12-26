@@ -1086,7 +1086,10 @@ let walks = [
             Sig(
               Open([
                 Sig.fresh(
-                  SigLet(Plain, Pat.fresh(Asc(Pat.fresh(Var("a")), int_ty()))),
+                  SigLet(
+                    Plain,
+                    Pat.fresh(Asc(Pat.fresh(Var("a")), int_ty())),
+                  ),
                 ),
               ]),
             ),
