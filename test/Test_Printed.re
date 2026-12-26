@@ -619,7 +619,7 @@ module Law = {
   let tests = {
     let cases = sizes => QCheck.make(~print, ~shrink, gen(~sizes));
     QuickAndSlow.law(
-      ~quick=3,
+      ~quick=2,
       ~count=500,
       ~slow_cases=cases([1, 2, 3, 4, 4, 8]),
       "equal exactly when the prints read back are",

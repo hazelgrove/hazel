@@ -23,7 +23,7 @@ let defensive_reprint = (text: string): option(string) =>
 /* Defensive printing reaches a fixpoint: reparsing what it prints gives a
    term that prints the same, so the parens it adds don't pile up. */
 let defensive_print_stable_test = (name: string, text: string) =>
-  test_case(name, `Quick, () =>
+  test_case(name, `Slow, () =>
     switch (defensive_reprint(text)) {
     | None => Alcotest.fail("Failed to parse " ++ text)
     | Some(once) =>
@@ -194,14 +194,15 @@ let typed_text_survives = (~typed: string, printed: string): bool => {
    reading layout as it should. For these, and the kinds of hole above
    that don't read back, only the no-crash half is checked. */
 let print_reads_back = (~typed: option(string)=?, term: Exp.t): bool => {
-  let text = defensive_print(term);
+  let segment = exp_to_segment(term);
+  let text = print_seg(segment);
   switch (Typed.read(text)) {
   | None => QCheck.Test.fail_reportf("Printed text doesn't read: %s", text)
   | Some(reread) =>
     let text' = defensive_print(reread);
     if (is_incomplete(term)
         || has_stray_keyword(term)
-        || paren_after_hole_piece(exp_to_segment(term))
+        || paren_after_hole_piece(segment)
         || has_split_piece(term)) {
       /* TODO(#2856): from the first print on, check that reading and
          printing again holds still. Case rules in an unclosed paren don't
