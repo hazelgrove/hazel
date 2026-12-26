@@ -1478,7 +1478,7 @@ let bind_value =
       id,
       typ,
       custom_statics,
-      member_aliases: [],
+      member_aliases: [],sealed_from:None,
       stands_for: None,
     }),
   ),
@@ -1929,7 +1929,7 @@ let keep_values_written = (ctx: Ctx.t, names: list(Var.t)): Ctx.t =>
         id: Id.invalid,
         typ: Unknown(Internal) |> temp,
         custom_statics: None,
-        member_aliases: [],
+        member_aliases: [],sealed_from:None,
         stands_for: None,
       }),
     )
@@ -4071,7 +4071,11 @@ let rec weak_head_normalize =
       /* Any other type is only what it is defined as. */
       | _ => head
       };
-    | Hidden(_)
+    | Hidden(_) =>
+      switch(path_of(left)){
+      | Some((root,_)) when Option.is_some(Ctx.lookup_var_named(ctx,root)) => ty
+      | _ => Unknown(Internal) |> rewrap
+      }
     | Blocked => ty
     | Nothing => Unknown(Internal) |> rewrap
     };
@@ -5047,7 +5051,7 @@ let has_projection: t => bool =
   );
 
 let leave_scope =
-    (~keep: list(TyVar.t)=[], ~inner: Ctx.t, ~outer: Ctx.t, ty: t): t =>
+    (~on_hidden=ignore,~keep: list(TyVar.t)=[], ~inner: Ctx.t, ~outer: Ctx.t, ty: t): t =>
   if (!has_projection(ty)) {
     ty;
   } else {
@@ -5093,7 +5097,7 @@ let leave_scope =
                   is_applied_there(given) ? continue(ty) : go(given);
                 | ProdProjection(_) when escapes(ty) =>
                   let canonical = canonical_path(inner, ty);
-                  if (!escapes(canonical)) {canonical;} else if (Option.is_some(hidden_path(inner,ty))) {ty;} else {go(path_definition(inner,ty));};
+                  if (!escapes(canonical)) {canonical;} else if (Option.is_some(hidden_path(inner,ty))) {on_hidden(ty);ty;} else {go(path_definition(inner,ty));};
                 | ProdProjection(_)
                 | Unknown(_)
                 | Atom(_)
@@ -5160,7 +5164,7 @@ type fun_in = {
   ty: t,
 };
 
-let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
+let fun_in = (~on_hidden=ignore, ~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
   /* Substitution shares the argument. Later beta steps may rebuild it,
      preserving its annotation even if its contents changed. */
   let same_arg = (x: t, y: t) =>
@@ -5310,7 +5314,12 @@ let fun_in = (~on_visit=ignore, ctx: Ctx.t, ty: t): option(fun_in) => {
     /* What the projection names and the extension leaves, not the fields
        either drops. */
     | ProdProjection(_)
-    | ProdExtension(_) => visit(weak_head_normalize(ctx, ty))
+    | ProdExtension(_) =>
+      let reduced=weak_head_normalize(ctx,ty);
+      if(phys_equal(reduced,ty)){
+        Option.iter(hidden_path(ctx,ty),~f=((owner,_,_))=>on_hidden((ty,owner)));
+        None;
+      }else {visit(reduced);};
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)

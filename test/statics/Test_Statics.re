@@ -16,6 +16,7 @@ let tests =
     Test_Statics_Types.tests,
     Test_Statics_Modules.tests,
     Test_ModuleDesign.tests,
+    Test_HiddenTypesDesign.tests,
     Test_HiddenTypesDesign.checker_tests,
     Test_PrivateTypesDesign.tests,
     Test_Statics_TypeNames.tests,

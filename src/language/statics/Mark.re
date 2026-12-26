@@ -63,8 +63,19 @@ type member_not_found = {
    `Variants.to_rank` (derived by ppx_variants_conv), which returns the
    zero-based declaration index — so reordering this type reorders priority.
    Do not reorder without understanding the impact on error selection. */
-[@deriving (show({ with_path: false }), sexp, yojson, variants)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type hidden_error =
+  | Unnamed(string)
+  | SignatureOnly(string)
+  | Escapes(string,string)
+  | Dependent(string,string)
+  | Compare(string,string)
+  | SeparateViews(string,string)
+  | ExtraMember(string);
+
+[@deriving (show({with_path:false}),sexp,yojson,variants)]
 type t =
+  | HiddenType(hidden_error)
   | BuiltinError(error_builtin)
   | Free(Var.t)
   | IsBadPartialAp(error_partial_ap)
@@ -227,6 +238,7 @@ let syntax_mark: t => option(syntax_mark) =
   | DotOperatorRequiresTuple
   | TupleExtensionRequiresTuples
   | LabelNotFound(_)
+  | HiddenType(_)
   | ModuleMissingMembers(_)
   | ModuleMemberNotFound(_)
   | ModuleMemberIsType(_)
