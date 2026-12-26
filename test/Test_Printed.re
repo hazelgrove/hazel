@@ -129,7 +129,8 @@ let print_reads_back_test =
    Parentheses and projectors print, but `Printed.equal` does not compare them,
    so they are overlooked here too, by `Equality` and with nothing rewritten.
    `syntactic` does not look at the token of a hole, which prints and is a part
-   of the program, so that is compared beside it. */
+   of the program, so that is compared beside it. So is the one that a hole's
+   postfix `(…)` keeps: `1()` is one piece applied, `1` and `()` are two. */
 module Law = {
   let overlooking_parens =
     Equality.equality({
@@ -138,10 +139,15 @@ module Law = {
       ignore_projectors: true,
     });
 
-  /* The token of each hole, in order: `??`, or the `!!!` of `1 !!! 2`. */
+  /* The token of each hole, in order: `??`, or the `!!!` of `1 !!! 2`, and that
+     of each postfix `(…)` of a hole. */
   let hole_tokens = (e: Language.Exp.t): list(option(string)) => {
     let tokens = ref([]);
     let hole = (ann: IdTagged.IdTag.t) => tokens := [ann.lexeme, ...tokens^];
+    let postfix = (ann: IdTagged.IdTag.t) =>
+      if (IdTagged.IdTag.is_hole_parens(ann)) {
+        hole(ann);
+      };
     let _: Language.Exp.t =
       Language.Exp.map_term(
         ~f_exp=
@@ -149,8 +155,8 @@ module Law = {
             switch (e.term) {
             | EmptyHole
             | MultiHole(_) => hole(e.annotation)
-            /* Only holes are of interest, whatever else there is. */
-            | _ => ()
+            /* Of anything else only the postfix `(…)` is of interest. */
+            | _ => postfix(e.annotation)
             };
             continue(e);
           },
@@ -160,7 +166,7 @@ module Law = {
             | EmptyHole
             | MultiHole(_) => hole(p.annotation)
             /* As in an expression. */
-            | _ => ()
+            | _ => postfix(p.annotation)
             };
             continue(p);
           },
@@ -169,7 +175,7 @@ module Law = {
             switch (t.term) {
             | Unknown(Hole(EmptyHole | MultiHole(_))) => hole(t.annotation)
             /* As in an expression. */
-            | _ => ()
+            | _ => postfix(t.annotation)
             };
             continue(t);
           },
@@ -179,7 +185,7 @@ module Law = {
             | EmptyHole
             | MultiHole(_) => hole(tp.annotation)
             /* As in an expression. */
-            | _ => ()
+            | _ => postfix(tp.annotation)
             };
             continue(tp);
           },
@@ -280,6 +286,15 @@ module Law = {
   let holes = ["?", "??", "?a", "1x"];
   let odd_ops = ["!!!", "%%", "th", "el"];
 
+  /* An application where a type or a binder goes. It is none there, so a hole
+     keeps it. */
+  let applied = arg =>
+    map2(
+      (f, arg) => [f] @ arg,
+      oneof_list(["1", "1x", "2.5"]),
+      oneof([one(["()"]), parens(arg)]),
+    );
+
   let rec exp = n =>
     if (n <= 0) {
       one(["1", "2.5", "x", "fst", "A", "a", "true", "()"] @ holes);
@@ -317,6 +332,15 @@ module Law = {
           ),
         ),
         (3, map2((e, t) => e @ [":"] @ t, e, typ(n / 2))),
+        (1, map2((e, t) => e @ [":"] @ t, e, applied(e))),
+        (
+          1,
+          map2(
+            (tp, e) => ["type"] @ tp @ ["=", "Int", "in"] @ e,
+            applied(typ(n / 2)),
+            e,
+          ),
+        ),
         (
           1,
           map2(
@@ -364,6 +388,7 @@ module Law = {
         (4, parens(map(ts => ["+"] @ ts, entry))),
         (2, parens(between(entry, ["+"], entry))),
         (1, map(ts => ["poly", "a", "->"] @ ts, t)),
+        (1, map(ts => ["poly", "a", "->"] @ ts, applied(t))),
         (1, map(ts => ["rec", "a", "->"] @ ts, t)),
       ]);
     };
@@ -426,6 +451,18 @@ module Law = {
       };
     };
   };
+
+  /* The postfix `(…)`s of holes as pieces of their own, as when evaluation puts
+     a unit for the `x` of `w x`. */
+  let side_by_side =
+    Grammar.map_exp_annotation((ann: IdTagged.IdTag.t) =>
+      IdTagged.IdTag.is_hole_parens(ann)
+        ? {
+          ...ann,
+          lexeme: None,
+        }
+        : ann
+    );
 
   /* The program in forms that no text reads as, but that elaboration or
      evaluation makes. Each form is taken or not by the toss of a coin; the
@@ -631,7 +668,17 @@ module Law = {
         && Bool.equal(
              Printed.equal.exp(a, read_back(a)),
              same_read_back(a, read_back(a)),
-           );
+           )
+        /* Two programs drawn seldom differ in this alone. */
+        && {
+          let applied = program(fst(texts(case)));
+          let apart = side_by_side(applied);
+          same_reading(applied, apart)
+          || Bool.equal(
+               Printed.equal.exp(applied, apart),
+               same_read_back(applied, apart),
+             );
+        };
       },
     );
   };
@@ -679,10 +726,38 @@ let law_disguises_no_malformed_type =
     },
   );
 
+/* `?:1()` holds `1` applied to nothing, and with the mark gone the pieces `1`
+   and `()`, as from `?:1 x` with a unit put for `x`. */
+let postfix_unit_test =
+  test_case("a postfix unit in a hole vs a piece of its own", `Quick, () =>
+    List.iter(
+      ["?:1()", "?:1(2)", "type 1() = Int in 1"],
+      ~f=text => {
+        let applied = read(text);
+        let side_by_side = Law.side_by_side(applied);
+        let prints = List.map([applied, side_by_side], ~f=Law.show);
+        check(
+          bool,
+          "prints: " ++ String.concat(~sep=" and ", prints),
+          false,
+          List.all_equal(prints, ~equal=String.equal) |> Option.is_some,
+        );
+        check(bool, text, false, Printed.equal.exp(applied, side_by_side));
+        check(
+          bool,
+          text ++ ", itself",
+          true,
+          Printed.equal.exp(applied, read(text)),
+        );
+      },
+    )
+  );
+
 let tests = (
   "Printed",
   [
     law_tells_sums_apart,
+    postfix_unit_test,
     law_disguises_no_malformed_type,
     test_case(
       "Nat, SInt and Int literals and operators are equal",

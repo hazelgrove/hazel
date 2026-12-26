@@ -1069,6 +1069,53 @@ let tests = (
         );
       },
     ),
+    /* What the settings hide in an expression is hidden also in the types that
+       hold one, wherever the type stands. */
+    test_case(
+      "An expression in a type prints as it does alone",
+      `Quick,
+      () => {
+        let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
+        let settings = {
+          ...exp_to_segment_settings,
+          hide_fixpoints: true,
+        };
+        let without_ascriptions = {
+          ...settings,
+          show_ascriptions: false,
+        };
+        let print = (settings, text) =>
+          print_seg(ExpToSegment.exp_to_segment(~settings, read(text)));
+        let in_type = e => [
+          "type t = proof_of " ++ e ++ " end in 1",
+          "type s = { type t = proof_of " ++ e ++ " end } in 1",
+          "type s = { let x : proof_of " ++ e ++ " end } in 1",
+          "type s = { let (x : proof_of " ++ e ++ " end) } in 1",
+          "type s = { let x : { let y : proof_of " ++ e ++ " end } } in 1",
+        ];
+        List.iter(
+          [
+            (settings, "let f = fix f -> 1 in f", "let f = 1 in f"),
+            (
+              without_ascriptions,
+              "let (f : Int) = (1 : Int) in f",
+              "let (f) = (1) in f",
+            ),
+          ],
+          ~f=((settings, e, alone)) => {
+            check(string, e, alone, print(settings, e));
+            List.iter(in_type(e), ~f=text =>
+              check(
+                bool,
+                text ++ " prints as " ++ print(settings, text),
+                true,
+                String.is_substring(print(settings, text), ~substring=alone),
+              )
+            );
+          },
+        );
+      },
+    ),
     /* A singleton tuple has no comma, so its `=` is the one tile that can
        draw a mark on it, as on a value a cast failed on */
     test_case(
@@ -2235,6 +2282,10 @@ in f(42)|},
     /* Drv (of_* end) forms: drv builders/printers thread secondary; without
        this, PreserveExact printed glommed unparseable text (of_propTruthend) */
     roundtrip_text_test({|Drv: of_prop|}, {|of_prop Truth end|}),
+    roundtrip_text_test(
+      {|Drv: a quoted name|},
+      {|of_alfa_exp fun $p : $t -> $x end|},
+    ),
     roundtrip_text_test(
       {|Drv: of_alfa_exp spaced|},
       {|of_alfa_exp 1  +  2 end|},
