@@ -251,6 +251,23 @@ let journal_tests = [
     },
   ),
   test_case(
+    "a pending write is journaled though the leave does not save its key",
+    `Quick,
+    () => {
+      fresh();
+      saved("left", "v1");
+      /* a slide just left; the leave saves the one now on screen */
+      HazelDB.kv_save("left", "v2");
+      HazelDB.kv_journal(() => HazelDB.kv_save("on-screen", "v1"));
+      check(
+        option(string),
+        "journaled",
+        Some(HazelDB.journal_entry(~base=Some("v1"), "v2")),
+        get_item(HazelDB.journal_prefix ++ "left"),
+      );
+    },
+  ),
+  test_case(
     "an autosave committing after a leave rebases the entry",
     `Quick,
     () => {
