@@ -207,11 +207,6 @@ let add_new_slide =
   };
 };
 
-let switch_to = index => {
-  WorkerClient.cancel();
-  return(~historic=false, index);
-};
-
 let update =
     (
       ~schedule_action,
@@ -299,7 +294,7 @@ let update =
     CodeWithStatics.StaticsDebounce.force_on_next := true;
     model |> Updated.return_quiet(~recalculate=true);
   | SwitchSlide(i) =>
-    let* current = switch_to(i);
+    let* current = Paging.switch_to(i);
     SlideStore.hydrate_current(
       ~settings=settings.core,
       mode(~is_documentation),

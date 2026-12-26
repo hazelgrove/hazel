@@ -268,7 +268,7 @@ module Update = {
   let update =
       (~globals: Globals.t, ~schedule_action, action: t, model: Model.t) => {
     let switch_to = index => {
-      let* current = SlideActions.switch_to(index);
+      let* current = Paging.switch_to(index);
       {
         ...model,
         current,

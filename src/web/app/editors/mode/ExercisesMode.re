@@ -515,7 +515,7 @@ module Update = {
       }
       |> return;
     | (_, SwitchExercise(n)) =>
-      let* current = SlideActions.switch_to(n);
+      let* current = Paging.switch_to(n);
       {
         ...model,
         current,

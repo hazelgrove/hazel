@@ -28,9 +28,6 @@ type t =
   | DeleteSlide;
 /* Parameters to set for a program, or clear for a derivation. */
 let share_params: Slide.t => list((string, option(string)));
-/* Cancel work on the old slide and select this index without taking an
-   undo step. The caller opens the selected item according to its mode. */
-let switch_to: int => Updated.t(int);
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type new_slide_kind =
   | NewCode
