@@ -185,7 +185,10 @@ let suites =
       Test_ImplicitQuantificationDisplay.tests,
       Test_ImplicitQuantificationLaws.tests,
       Test_RefractorShift.tests,
-    ],
+    ]
+    @ [Test_SubEditor.tests]
+    @ Test_SpliceSessions.tests
+    @ [Test_SpliceSessions.hunt_tests],
   );
 
 SuiteRunner.run(suites);
