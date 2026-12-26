@@ -42,6 +42,7 @@ type stage =
      action, then statics and Editor.Update.calculate, which is what the
      editor recomputes (CodeWithStatics.Update.calculate) */
   | Edit
+  | Bindings
   /* evaluating the edited program with the cache of the evaluation before */
   | Reeval
   /* an edit with a `(`, which leaves an item unfinished: the action, then
@@ -56,6 +57,7 @@ let stage_name = (stage: stage): string =>
   | Syntax => "syntax"
   | Eval => "eval"
   | Edit => "edit"
+  | Bindings => "binding analyses per key"
   | Reeval => "re-eval"
   | Unfinished => "unfinished"
   };
@@ -63,6 +65,7 @@ let stage_name = (stage: stage): string =>
 /* The exponent k a stage should have, work growing like n^k. */
 let expected = (stage: stage): float =>
   switch (stage) {
+  | Bindings => 0.
   | Parse
   | MakeTerm
   | Statics
@@ -305,7 +308,15 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
     probe_all: family.probed,
   };
   /* As for a program: what is dynamic (a result, a step) gets no probes. */
-  let statics_of = EditorWork.statics(~settings, ~is_dynamic_term=false);
+  let statics_of = (~previous=CachedStatics.empty, z) =>
+    CachedStatics.init(
+      ~previous,
+      ~settings,
+      ~is_dynamic_term=false,
+      ~stitch=Fun.id,
+      ~root=Exp,
+      z,
+    );
   let eval_info = (cached: CachedStatics.t) => {
     if (family.probed && Id.Map.is_empty(cached.targets)) {
       failwith("scaling: nothing is probed in " ++ family.name);
@@ -370,10 +381,33 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       let (edited, edit) =
         count(() => {
           let model = update(~settings, Insert("1"), cached, model);
-          let statics = statics_of(model.state.zipper);
+          let statics = statics_of(~previous=cached, model.state.zipper);
           ignore(calculate(~settings, ~is_edited=true, statics, model));
           statics;
         });
+      /* The changed binding, and for a module its enclosing binding.
+         Ignore the size-two warmup, which types completion templates.
+         A zero means the coverage hook no longer sees the rule. */
+      let bindings =
+        switch (family.name) {
+        | "let chain"
+        | "probed let chain"
+        | "module members" =>
+          let calls: int =
+            Js_of_ocaml.Js.Unsafe.js_expr("globalThis.bindingCalls");
+          let expected = family.name == "module members" ? 2 : 1;
+          if (n > 2 && calls != expected) {
+            failwith(
+              Printf.sprintf(
+                "expected %d let_binding calls per key, saw %d",
+                expected,
+                calls,
+              ),
+            );
+          };
+          [(Bindings, calls)];
+        | _ => []
+        };
       let edited_info = eval_info(edited);
       skip_uncounted();
       let (_, reeval) =
@@ -387,6 +421,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
         (Edit, edit),
         (Reeval, reeval),
         (Unfinished, unfinished),
+        ...bindings,
       ];
     };
   };
