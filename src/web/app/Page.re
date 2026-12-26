@@ -837,7 +837,32 @@ module View = {
       );
     };
     [
-      Key.listener(~f=handle_key_event),
+      Key.listener(~f=key =>
+        switch (key) {
+        | {
+            key: D("o" | "O" | "ø"),
+            ctrl: Up,
+            alt: Down,
+            shift: Up,
+            meta: Up,
+            _,
+          } =>
+          switch (
+            OutlineFollow.enter(
+              ~show=inject(Globals(Set(ShowOutline(true)))),
+            )
+          ) {
+          | Some(effect) =>
+            Effect.Many([
+              Effect.Prevent_default,
+              Effect.Stop_propagation,
+              effect,
+            ])
+          | None => Effect.Ignore
+          }
+        | _ => handle_key_event(key)
+        }
+      ),
       /* A press on plain text leaves focus on #page itself. Don't move it
          on from here: that would cancel the text selection being started. */
       Attr.on_blur_js_of_ocaml(_ =>
@@ -1003,7 +1028,12 @@ module View = {
       | Documentation(m) =>
         switch (List.nth_exn(m.scratchpads, m.current).kind) {
         | Code({ editor, outline, _ }) =>
-          OutlineControl.view(~globals, editor, Lazy.force(outline))
+          OutlineControl.view(
+            ~globals,
+            ~toggle=id => inject(Editors(Scratch(FoldOutline(id)))),
+            editor,
+            outline,
+          )
         | Drv(_) => Node.none
         }
       | Tutorial(_)

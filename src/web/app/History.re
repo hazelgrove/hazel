@@ -38,7 +38,7 @@ module Update = {
   open Updated;
 
   /* Undo/redo keep the live environment (font metrics, held modifiers,
-     viewport) rather than the snapshot's: a snapshot from before the first
+     viewport and outline preferences): a snapshot from before the first
      font measurement, or before a zoom, holds stale metrics. The culling
      range belongs to the live editor, so it is kept only when the restored
      state shows the same editor; otherwise it is reset to None for
@@ -52,7 +52,23 @@ module Update = {
         Editors.Model.editor_key(state.editors),
       )
         ? f.visible_rows : None;
-    FontMetrics.equal(f.font_metrics, g.font_metrics)
+    let settings =
+      if (f.settings.outline_width == g.settings.outline_width
+          && Option.equal(
+               Bool.equal,
+               f.settings.outline_visible,
+               g.settings.outline_visible,
+             )) {
+        g.settings;
+      } else {
+        {
+          ...g.settings,
+          outline_width: f.settings.outline_width,
+          outline_visible: f.settings.outline_visible,
+        };
+      };
+    phys_equal(settings, g.settings)
+    && FontMetrics.equal(f.font_metrics, g.font_metrics)
     && Bool.equal(f.meta_down, g.meta_down)
     && Option.equal(Globals.VisibleRows.equal, visible_rows, g.visible_rows)
       ? state
@@ -60,6 +76,7 @@ module Update = {
         ...state,
         globals: {
           ...g,
+          settings,
           font_metrics: f.font_metrics,
           meta_down: f.meta_down,
           visible_rows,

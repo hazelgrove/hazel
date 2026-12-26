@@ -367,6 +367,35 @@ let tests = (
       },
     ),
     test_case(
+      "hiding and resizing the outline leave undo for the edit",
+      `Quick,
+      () => {
+        let initial = mk_model();
+        let m = apply(initial, insert("1"));
+        let m = apply(m, Globals(Set(ShowOutline(false))));
+        let m = apply(m, Globals(Set(OutlineWidth(321))));
+        let undone = apply(m, undo);
+        check(
+          string,
+          "undid the insertion",
+          text_of(initial),
+          text_of(undone),
+        );
+        check(
+          option(bool),
+          "still hidden",
+          Some(false),
+          undone.current.globals.settings.outline_visible,
+        );
+        check(
+          int,
+          "kept width",
+          321,
+          undone.current.globals.settings.outline_width,
+        );
+      },
+    ),
+    test_case(
       "undo keeps the visible rows within the same editor",
       `Quick,
       () => {

@@ -343,6 +343,100 @@ let late = () => {
   );
 };
 
+module H = Virtual_dom_test_helpers.Node_helpers;
+
+let folding = () => {
+  let slide = Web.OutlineSidebar.create();
+  let source =
+    CorpusUtil.seg_of(
+      "module M = { let a = bad; let b = missing } in let x = 4 in x",
+    );
+  let cache = Outline.create();
+  let rows = Outline.build(cache, source);
+  let a = List.nth_exn(flatten(rows), 1);
+  let actions = ref([]);
+  let inject = action => {
+    actions := [action, ...actions^];
+    Ui_effect.Ignore;
+  };
+  let view = (slide, source) => {
+    let rows = Outline.build(cache, source);
+    let paths = EntryPath.update(EntryPath.empty, rows);
+    let marks =
+      Tree.request(
+        ~source,
+        ~paths,
+        ~statics=statics(source),
+        ~evaluation=Eval.Model.init,
+        Tree.empty,
+      );
+    Web.OutlineSidebar.view(
+      ~inject,
+      ~toggle=
+        id => {
+          Web.OutlineSidebar.toggle(slide, id);
+          Ui_effect.Ignore;
+        },
+      ~marks,
+      ~path=EntryPath.of_piece(paths, a.id),
+      slide,
+      rows,
+    )
+    |> H.unsafe_convert_exn;
+  };
+  let verify = (node, label, counts) => {
+    let text = selector =>
+      H.select(node, ~selector)
+      |> List.map(~f=n => String.strip(H.inner_text(n)));
+    check(
+      list(string),
+      "marked",
+      [label],
+      text(".outline-row[aria-current] .outline-name"),
+    );
+    check(
+      list(string),
+      "one badge per visible owner",
+      counts,
+      text(".outline-errors"),
+    );
+  };
+  let fold = node => {
+    Js_of_ocaml.(
+      H.User_actions.click_on(
+        H.select_first_exn(node, ~selector=".outline-arrow"),
+        ~extra_event_fields=[
+          ("stopPropagation", Js.Unsafe.inject(Js.wrap_callback(() => ()))),
+        ],
+      )
+    );
+  };
+  let open_ = view(slide, source);
+  verify(open_, "a", ["1", "1"]);
+  H.User_actions.click_on(
+    H.select_first_exn(open_, ~selector=".outline-row[aria-current]"),
+  );
+  check(
+    bool,
+    "the marked row jumps to a",
+    true,
+    Poly.equal(actions^, [Web.Globals.Action.JumpToTile(a.id)]),
+  );
+  fold(open_);
+  let (edited, _) = CorpusUtil.edit_token(~needle="4", ~repl="5", source);
+  let closed = view(slide, edited);
+  verify(closed, "M", ["2"]);
+  let saved = Web.OutlineSidebar.folded(slide);
+  verify(
+    view(Web.OutlineSidebar.create(~folded=saved, ()), edited),
+    "M",
+    ["2"],
+  );
+  verify(view(Web.OutlineSidebar.create(), edited), "a", ["1", "1"]);
+  fold(closed);
+  verify(view(slide, edited), "a", ["1", "1"]);
+};
+
 let tests = (
   "EntryPath",
   [
@@ -351,5 +445,12 @@ let tests = (
   ]
   @ locations
   @ errors
-  @ [test_case("an old answer only annotates unchanged rows", `Quick, late)],
+  @ [
+    test_case("an old answer only annotates unchanged rows", `Quick, late),
+    test_case(
+      "a fold keeps errors and the caret on its own slide",
+      `Quick,
+      folding,
+    ),
+  ],
 );

@@ -87,6 +87,7 @@ module Update: {
     | AgentAction(Agent.Update.Action.t)
     | DrvAction(DerivationExerciseMode.Update.t)
     | SwitchSlide(int)
+    | FoldOutline(Util.Id.t)
     | ResetCurrent
     | InitImportScratchpad(Js_of_ocaml.Js.t(Js_of_ocaml.File.file))
     | FinishImportScratchpad(option(string))

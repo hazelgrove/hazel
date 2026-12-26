@@ -520,7 +520,11 @@ let settings_key = Store.key_to_string(Store.Settings);
 
 /* Every mode set to something other than its default */
 let customized =
-  Settings.Model.init
+  {
+    ...Settings.Model.init,
+    outline_visible: Some(false),
+    outline_width: 357,
+  }
   |> with_state(Tutorial, state(Settings, true))
   |> with_state(Scratch, state(Probes, true))
   |> with_state(Documentation, state(LogControl, false))
@@ -538,6 +542,14 @@ let store_round_trip = () => {
           Settings.Store.load(),
         );
         Settings.Store.save(customized);
+        let restored = Settings.Store.load();
+        check(
+          option(bool),
+          "hidden outline",
+          Some(false),
+          restored.outline_visible,
+        );
+        check(int, "outline width", 357, restored.outline_width);
         check_all_modes(
           "saved per-mode sidebars round-trip",
           mode => state_in(mode, customized),
@@ -567,7 +579,17 @@ let with_sidebar_fields =
     | List(_) => field
     };
   switch (Settings.Store.sexp_of_t(settings)) {
-  | List(fields) => List(List.map(fields, ~f=rewrite)) |> to_string
+  | List(fields) =>
+    /* These old records also predate the outline. */
+    let fields =
+      List.filter(
+        fields,
+        ~f=
+          fun
+          | List([Atom("outline_visible" | "outline_width"), _]) => false
+          | _ => true,
+      );
+    List(List.map(fields, ~f=rewrite)) |> to_string;
   | Atom(_) => fail("settings should serialize to a record")
   };
 };
@@ -608,6 +630,12 @@ let legacy_settings_load = () => {
           "legacy blob keeps other settings",
           false,
           loaded.captions,
+        );
+        check(
+          option(bool),
+          "let the window decide",
+          None,
+          loaded.outline_visible,
         );
         check_all_modes(
           "legacy blob loads per-mode defaults",

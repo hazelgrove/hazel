@@ -1,4 +1,7 @@
 open Haz3lcore;
+open Util;
+open Virtual_dom.Vdom;
+open Js_of_ocaml;
 
 /* One instance per code slide. Like its program, it survives a slide
    switch. Nothing here is part of the saved program. */
@@ -8,14 +11,21 @@ type t = {
   mutable marks: OutlineTree.t,
   panel: OutlineSidebar.cache,
 };
-let create = () => {
+let create = (~folded, ()) => {
   outline: Outline.create(),
   paths: EntryPath.empty,
   marks: OutlineTree.empty,
-  panel: OutlineSidebar.create(),
+  panel: OutlineSidebar.create(~folded, ()),
 };
 
-let view = (~globals: Globals.t, cell: CellEditor.Model.t, control) => {
+let toggle = (control, id) => OutlineSidebar.toggle(control.panel, id);
+let folded = control =>
+  OutlineSidebar.folded(control.panel)
+  |> List.filter(~f=id =>
+       !List.is_empty(EntryPath.of_piece(control.paths, id))
+     );
+
+let body = (~inject, ~toggle, cell: CellEditor.Model.t, control) => {
   let editor = cell.editor.editor;
   let entries = Outline.build(control.outline, editor.syntax.segment);
   control.paths = EntryPath.update(control.paths, entries);
@@ -27,15 +37,124 @@ let view = (~globals: Globals.t, cell: CellEditor.Model.t, control) => {
       ~evaluation=cell.result,
       control.marks,
     );
-  let marked =
-    EntryPath.at_caret(control.paths, editor.state.zipper)
-    |> List.last
-    |> Option.map(~f=(e: Outline.entry) => e.id);
   OutlineSidebar.view(
-    ~inject=globals.inject_global,
-    ~marked,
+    ~inject,
+    ~toggle,
+    ~path=EntryPath.at_caret(control.paths, editor.state.zipper),
     ~marks=control.marks,
     control.panel,
     entries,
+  );
+};
+
+let px = n => Int.to_string(n) ++ "px";
+
+/* Drag locally with pointer capture. Only the final size is a settings
+   change, so drawing the handle never asks the editor to recalculate. */
+let resize = (~inject: Globals.Action.t => Effect.t(unit), width) => {
+  let minimum = 144;
+  let maximum = max(minimum, min(672, Dom_html.window##.innerWidth / 2));
+  let clamp = n => max(minimum, min(maximum, n));
+  let set = w => inject(Set(OutlineWidth(clamp(w))));
+  let drag = (phase, evt) => {
+    let p = Pointer.Event.mk(evt);
+    let pointer = Pointer.Event.id_of(evt);
+    switch (Js.Opt.to_option(p.current_target)) {
+    | Some(handle)
+        when Poly.equal(phase, `Start) && Poly.equal(p.button, Left) =>
+      Dom.preventDefault(evt);
+      JsUtil.setPointerCapture(handle, pointer);
+      Effect.Ignore;
+    | Some(handle) when JsUtil.hasPointerCapture(handle, pointer) =>
+      let panel = JsUtil.get_elem_by_id("outline-sidebar");
+      let w = Poly.equal(phase, `Cancel) ? width : clamp(p.loc.col);
+      panel##.style##.width := Js.string(px(w));
+      switch (phase) {
+      | `End =>
+        JsUtil.releasePointerCapture(handle, pointer);
+        set(w);
+      | `Start
+      | `Move
+      | `Cancel => Effect.Ignore
+      };
+    | _ => Effect.Ignore
+    };
+  };
+  Node.div(
+    ~attrs=[
+      Attr.class_("outline-resize"),
+      Attr.tabindex(0),
+      Attr.title("Resize outline"),
+      Attr.create("role", "separator"),
+      Attr.create("aria-label", "Outline width"),
+      Attr.create("aria-orientation", "vertical"),
+      Attr.create("aria-valuemin", Int.to_string(minimum)),
+      Attr.create("aria-valuemax", Int.to_string(maximum)),
+      Attr.create("aria-valuenow", Int.to_string(clamp(width))),
+      Attr.on_pointerdown_js_of_ocaml(drag(`Start)),
+      Attr.on_pointermove_js_of_ocaml(drag(`Move)),
+      Attr.on_pointerup_js_of_ocaml(drag(`End)),
+      Attr.on_pointercancel_js_of_ocaml(drag(`Cancel)),
+      Attr.on_keydown_js_of_ocaml(evt =>
+        switch (Key.mk(KeyDown, evt).key) {
+        | D(("ArrowLeft" | "ArrowRight") as key) =>
+          Dom.preventDefault(evt);
+          Dom_html.stopPropagation(evt);
+          set(
+            clamp(width) + (String.equal(key, "ArrowRight") ? 16 : (-16)),
+          );
+        | _ => Effect.Ignore
+        }
+      ),
+    ],
+    [],
+  );
+};
+
+let view = (~globals: Globals.t, ~toggle, cell, control) => {
+  let inject = globals.inject_global;
+  let visible =
+    switch (globals.settings.outline_visible) {
+    | Some(v) => v
+    | None => Dom_html.window##.innerWidth >= 900
+    };
+  let width = globals.settings.outline_width;
+  let title = visible ? "Hide outline" : "Show outline";
+  let button =
+    Node.button(
+      ~attrs=[
+        Attr.id("outline-toggle"),
+        Attr.create("type", "button"),
+        Attr.title(title ++ " (Alt+O to focus)"),
+        Attr.create("aria-label", title),
+        Attr.create("aria-expanded", Bool.to_string(visible)),
+        Attr.create("aria-keyshortcuts", "Alt+O"),
+        Attr.on_click(_ => inject(Set(ShowOutline(!visible)))),
+      ],
+      [
+        Node.span([Node.text("Outline")]),
+        Node.span(
+          ~attrs=[Attr.class_("outline-collapse")],
+          [Node.text(visible ? {js|‹|js} : {js|›|js})],
+        ),
+      ],
+    );
+  Node.div(
+    ~key="outline",
+    ~attrs=[
+      Attr.id("outline-sidebar"),
+      Attr.tabindex(-1),
+      OutlineFollow.escape,
+      visible
+        ? Attr.create("style", "width: " ++ px(width))
+        : Attr.class_("closed"),
+    ],
+    visible
+      ? [
+        button,
+        body(~inject, ~toggle, cell, Lazy.force(control)),
+        resize(~inject, width),
+      ]
+      : [button],
   );
 };

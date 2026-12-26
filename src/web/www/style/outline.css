@@ -20,15 +20,27 @@
   grid-column: 1;
   display: flex;
   flex-direction: column;
-  width: min(14em, 28vw);
+  position: relative;
+  max-width: 50vw;
+  min-width: 0;
   background: var(--surface-default);
   border-right: 1px solid var(--border-default);
   color: var(--text-default);
   min-height: 0;
 }
 
-.outline-header {
+#outline-sidebar.closed {
+  width: 2em;
+}
+
+#outline-toggle {
   display: flex;
+  justify-content: space-between;
+  flex: none;
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-family: var(--ui-font);
   align-items: center;
   padding: 0.8em 1em;
   font-size: 0.8em;
@@ -36,6 +48,39 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-strong);
+}
+
+#outline-toggle:hover,
+.outline-arrow:hover {
+  background: var(--surface-raised);
+}
+
+.outline-collapse {
+  font-size: 1.45em;
+  line-height: 1;
+}
+
+#outline-sidebar.closed #outline-toggle {
+  flex-direction: column-reverse;
+  gap: 0.5em;
+  padding: 0.7em 0;
+}
+
+#outline-sidebar.closed #outline-toggle span:first-child {
+  writing-mode: vertical-rl;
+}
+
+.outline-resize {
+  position: absolute;
+  inset: 0 -3px 0 auto;
+  width: 6px;
+  z-index: 1;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.outline-resize:is(:hover, :active, :focus-visible) {
+  background: var(--border-default);
 }
 
 .outline-empty {
@@ -56,7 +101,7 @@
   display: flex;
   align-items: center;
   min-height: 1.9em;
-  padding: 0.15em 0.45em 0.15em calc(0.25em + var(--depth) * 1.2em);
+  padding: 0.15em 0.45em 0.15em calc(1.45em + var(--depth) * 1.25em);
   cursor: pointer;
   white-space: nowrap;
   border-radius: 0.25em;
@@ -70,12 +115,32 @@
   background: var(--shard-selected);
 }
 
+#outline-toggle:focus-visible,
+.outline-row:focus-visible {
+  outline: 2px solid var(--border-stronger);
+  outline-offset: -2px;
+}
+
+.outline-arrow {
+  flex: none;
+  width: 1.45em;
+  margin-left: -1.45em;
+  text-align: center;
+  line-height: 1.6em;
+  color: var(--text-strong);
+  user-select: none;
+}
+
 .outline-glyph {
   flex: none;
   width: 1.6em;
   font-weight: 600;
   text-align: center;
   color: var(--text-strong);
+}
+
+.outline-row[aria-expanded] .outline-name {
+  font-weight: 600;
 }
 
 .outline-name {

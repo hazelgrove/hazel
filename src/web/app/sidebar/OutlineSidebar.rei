@@ -1,9 +1,12 @@
 type cache;
-let create: unit => cache;
+let create: (~folded: list(Util.Id.t)=?, unit) => cache;
+let folded: cache => list(Util.Id.t);
+let toggle: (cache, Util.Id.t) => unit;
 let view:
   (
     ~inject: Globals.Action.t => Ui_effect.t(unit),
-    ~marked: option(Util.Id.t),
+    ~toggle: Util.Id.t => Ui_effect.t(unit),
+    ~path: list(Haz3lcore.Outline.entry),
     ~marks: OutlineTree.t,
     cache,
     Haz3lcore.Outline.t

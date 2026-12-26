@@ -97,11 +97,11 @@ module Scratchpad = {
     };
   };
 
-  let new_code = (editor, agent) =>
+  let new_code = (~folded=[], editor, agent) =>
     Code({
       editor,
       agent,
-      outline: lazy(OutlineControl.create()),
+      outline: lazy(OutlineControl.create(~folded, ())),
     });
 
   let mk_code = (~name, ~editor, ()): t => {
@@ -166,7 +166,8 @@ module Model = {
    Key layout:
      <prefix>:_meta         → slide_meta (current_index, names)
      <prefix>:<name>        → CellEditor.Model.persistent
-     <prefix>:<name>:agent  → Agent.Persistent.t */
+     <prefix>:<name>:agent  → Agent.Persistent.t
+     outline:<prefix>:<name> → ids of folded rows */
 module Persist = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type slide_meta = {
@@ -179,6 +180,20 @@ module Persist = {
     prefix ++ ":" ++ name;
   let agent_key = (prefix: string, name: string): string =>
     prefix ++ ":" ++ name ++ ":agent";
+
+  /* Keep the view preference out of exports and independent of the
+     format used to save programs. A slide saved here keeps its tile ids. */
+  [@deriving sexp]
+  type folds = list(Id.t);
+  let fold_key = (prefix, name) => "outline:" ++ slide_key(prefix, name);
+  let load_folds = (prefix, name) =>
+    switch (HazelDB.kv_get(fold_key(prefix, name))) {
+    | None => []
+    | Some(s) =>
+      try(folds_of_sexp(Sexplib.Sexp.of_string(s))) {
+      | _ => []
+      }
+    };
 
   let save_meta = (prefix: string, m: slide_meta): unit => {
     let key = meta_key(prefix);
@@ -265,7 +280,17 @@ module Persist = {
     let sp = List.nth_exn(model.scratchpads, model.current);
     switch (sp.dormant, sp.kind) {
     | (true, _) => () /* never write a placeholder over the stored slide */
-    | (false, Code({ editor, agent, _ })) =>
+    | (false, Code({ editor, agent, outline })) =>
+      if (Lazy.is_val(outline)) {
+        let folds = OutlineControl.folded(Lazy.force(outline));
+        let key = fold_key(prefix, sp.name);
+        if (!List.is_empty(folds) || Option.is_some(HazelDB.kv_get(key))) {
+          HazelDB.kv_save(
+            key,
+            sexp_of_folds(folds) |> Sexplib.Sexp.to_string,
+          );
+        };
+      };
       switch (CellEditor.Model.persist(editor)) {
       | e =>
         /* The slide blob carries the editor only; the conversation
@@ -341,7 +366,12 @@ module Persist = {
         |> CellEditor.Model.unpersist(~settings);
       Scratchpad.{
         name,
-        kind: new_code(editor, Agent.Persistent.unpersist(agent)),
+        kind:
+          new_code(
+            ~folded=load_folds(prefix, name),
+            editor,
+            Agent.Persistent.unpersist(agent),
+          ),
         dormant: false,
       };
     | Some(DrvPersist(p)) =>
@@ -566,6 +596,7 @@ module Update = {
     | AgentAction(Agent.Update.Action.t)
     | DrvAction(DerivationExerciseMode.Update.t)
     | SwitchSlide(int)
+    | FoldOutline(Util.Id.t)
     | ResetCurrent
     | InitImportScratchpad([@opaque] Js_of_ocaml.Js.t(Js_of_ocaml.File.file))
     | FinishImportScratchpad(option(string))
@@ -805,6 +836,14 @@ module Update = {
         };
       | Code(_) => model |> return_quiet
       };
+    | FoldOutline(id) =>
+      switch (List.nth_exn(model.scratchpads, model.current).kind) {
+      | Code({ outline, _ }) =>
+        OutlineControl.toggle(Lazy.force(outline), id);
+        /* Autosave this slide without checking it or taking an undo step. */
+        model |> Updated.return_quiet(~is_edit=true);
+      | Drv(_) => model |> return_quiet
+      }
     | RefreshStatics =>
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);
