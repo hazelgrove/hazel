@@ -31,15 +31,18 @@ let abbreviated_seg_of = (utility, available, exp) => {
 let width_at = (utility: utility, exp: Exp.t, budget: int): int =>
   abbreviated_seg_of(utility, budget, exp) |> snd;
 
-/* The largest budget from `lo` to `hi` that passes, or `lo` if none above it
-   does. `pass` must fail at every budget above one where it fails. */
-let rec last_passing = (pass: int => bool, lo: int, hi: int): int =>
+/* Given a passing lo, return a passing budget followed by a failure
+   or the end of the interval. There may be several such boundaries:
+   opening an earlier field can displace a later one and leave a gap.
+   Bisection keeps a passing left end and never discards a failing right
+   neighbour. Scanning for every crossing would print at every width. */
+let rec passing_boundary = (pass: int => bool, lo: int, hi: int): int =>
   if (lo >= hi) {
     lo;
   } else {
     let mid = (lo + hi + 1) / 2;
     pass(mid)
-      ? last_passing(pass, mid, hi) : last_passing(pass, lo, mid - 1);
+      ? passing_boundary(pass, mid, hi) : passing_boundary(pass, lo, mid - 1);
   };
 
 /* Bisects, as the shown width is not linear in the budget: Abbreviate cuts at
@@ -48,16 +51,16 @@ let budget_for_width = (utility: utility, ~width: int, exp: Exp.t): int => {
   let fits = budget => width_at(utility, exp, budget) <= width;
   let rec find_upper = (b: int): int =>
     b > 500 || !fits(b) ? b : find_upper(b * 2 + 1);
-  last_passing(fits, width, find_upper(max(1, width)));
+  passing_boundary(fits, width, find_upper(max(1, width)));
 };
 
 let wider_budget = (utility: utility, ~budget: int, exp: Exp.t): int => {
   let goal = width_at(utility, exp, budget) + 1;
   let (_, full) = seg_of_exp(utility, DHExp.strip_ascriptions(exp));
-  /* The budget after the last that falls short of the goal. Bisected: a cut
-     number can keep one width over hundreds of budgets. */
+  /* Cross a boundary to a wider rendering. A cut number can keep one
+     width over hundreds of budgets. */
   let short = b => width_at(utility, exp, b) < goal;
-  last_passing(short, goal - 1, full) + 1;
+  passing_boundary(short, goal - 1, full) + 1;
 };
 
 let narrower_budget = (utility: utility, ~budget: int, exp: Exp.t): int => {

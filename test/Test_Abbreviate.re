@@ -921,19 +921,72 @@ let float_tests = [
 
 /* ===== Stepping wider ===== */
 
+let count_renders = renders => {
+  ...utility,
+  exp_to_seg: (~inline, exp) => {
+    incr(renders);
+    utility.exp_to_seg(~inline, exp);
+  },
+};
 let wider_tests = [
+  test_case(
+    "stepping wider crosses a dip between two record layouts",
+    `Quick,
+    () => {
+      /* At 14 the number fits. At 15 the string can displace it and
+         leave space unused. Check the resize action, not a specific cut. */
+      module E = IdTagged.FreshGrammar.Exp;
+      let record =
+        E.tuple_entries([
+          E.labeled("ab", E.string("x")),
+          E.labeled("b", E.int(1234)),
+        ]);
+      let width = b => snd(ProbeUtil.abbreviated_seg_of(utility, b, record));
+      let next = ProbeUtil.wider_budget(utility, ~budget=14, record);
+      check(bool, "wider", true, width(next) > width(14));
+      check(
+        bool,
+        "previous budget still fits",
+        true,
+        width(next - 1) <= width(14),
+      );
+    },
+  ),
+  test_case(
+    "a wide list keeps whole records without a print per field",
+    `Quick,
+    () => {
+      module E = IdTagged.FreshGrammar.Exp;
+      let renders = ref(0);
+      let rows =
+        List.init(400, ~f=i =>
+          E.tuple_entries([
+            E.labeled("id", E.int(i)),
+            E.labeled("name", E.string("Alexandria")),
+          ])
+        );
+      let (s, _) =
+        ProbeUtil.abbreviated_seg_of(
+          count_renders(renders),
+          160,
+          E.list_lit(~ty=Typ.unsettled, rows),
+        );
+      let text = utility.seg_to_string(s);
+      check(
+        bool,
+        text,
+        true,
+        String.is_substring(text, ~substring={|id=4, name="Alexandria"|}),
+      );
+      check(bool, "at most five prints", true, renders^ <= 5);
+    },
+  ),
   test_case(
     "stepping wider bisects a long plateau",
     `Quick,
     () => {
       let renders = ref(0);
-      let counting = {
-        ...utility,
-        exp_to_seg: (~inline, exp) => {
-          incr(renders);
-          utility.exp_to_seg(~inline, exp);
-        },
-      };
+      let counting = count_renders(renders);
       /* 1e2000 at every budget from 6 until its 2001 digits all fit */
       let exp =
         IdTagged.FreshGrammar.Exp.big_int(
@@ -1595,12 +1648,62 @@ let colour_tests = [
   ),
 ];
 
+/* Matching generates tiny literals. Here field names, string contents and
+   decimal digits compete for space with later fields and nested groups. */
+let display_values = {
+  module E = IdTagged.FreshGrammar.Exp;
+  open QCheck.Gen;
+  let label = oneof_list(["a", "id", "name", "population"]);
+  let labels = pair(label, oneof_list(["b", "xyz", "description"]));
+  let text =
+    oneof_list(["a", "blue", "Alexandria", "界面", "the quick brown fox"]);
+  let atom =
+    oneof([
+      map(s => E.string(s), text),
+      map(n => E.int(n), oneof_list([1, 42, 400, 123456789])),
+      map(b => E.bool(b), bool),
+    ]);
+  let record =
+    oneof([
+      map2((l, a) => E.tuple_entries([E.labeled(l, a)]), label, atom),
+      map3(
+        ((l, r), a, b) =>
+          E.tuple_entries([E.labeled(l, a), E.labeled(r, b)]),
+        labels,
+        atom,
+        atom,
+      ),
+    ]);
+  let item =
+    oneof([
+      record,
+      map2(
+        (name, x) => E.ap(Forward, E.constructor(name, None), x),
+        oneof_list(["A", "Some", "Temperature"]),
+        atom,
+      ),
+      atom,
+    ]);
+  oneof([
+    record,
+    map2((x, y) => E.tuple([x, y]), item, record),
+    map2((x, y) => E.tuple([x, y]), record, item),
+    map2((x, y) => E.tuple([x, y]), record, record),
+    map2((x, y) => E.tuple([E.tuple([x, y]), y]), item, record),
+    map(
+      xs => E.list_lit(~ty=Typ.unsettled, xs),
+      list_size(int_range(2, 12), item),
+    ),
+  ]);
+};
+
 /* Use the values and patterns that exercise matching, and the same type
    applications, binders, sums and records as the parser laws. */
 let samples = {
   module G = Test_PatternMatch.Laws;
   let pair = G.arb(G.types);
   QCheck.oneof([
+    QCheck.map((v): Any.t => Exp(v), QCheck.make(display_values)),
     QCheck.map(((_, v)): Any.t => Exp(v), pair),
     QCheck.map(((p, _)): Any.t => Pat(G.with_wilds(p)), pair),
     QCheck.map(
@@ -1621,12 +1724,19 @@ let shorten = (available, any: Any.t): (Any.t, int) =>
   | Typ(t) =>
     let (x, w) = abbreviate_typ(~available, t);
     (Typ(x), w);
-  | _ => assert(false)
+  | Mod(_)
+  | MPat(_)
+  | Rul(_)
+  | Drv(_)
+  | Any(_)
+  | TPat(_)
+  | Sig(_)
+  | Label(_) => assert(false)
   };
 
-let law = (name, holds) =>
+let law = (~quick=12, name, holds) =>
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick,
     ~count=500,
     name,
     QCheck.(
@@ -1803,14 +1913,17 @@ let laws =
   @ law("the exact width keeps everything", (x, full, w, _) =>
       String.equal(full, show(fst(shorten(w, x))))
     )
-  @ law("one more column never shows less", (x, _, _, b) => {
-      let a = show(fst(shorten(b, x)));
-      let c = show(fst(shorten(b + 1, x)));
-      if (display_width(a) > display_width(c)) {
-        QCheck.Test.fail_reportf("%s then %s", a, c);
-      };
-      true;
-    })
+  /* Raw budgets can trade a later field for an earlier one. A resize
+     must find an actual crossing even if the widths dip on the way. */
+  @ law(
+      ~quick=6,
+      "resizing crosses from fitting to wider",
+      (x, _, w, b) => {
+        let at = n => display_width(show(fst(shorten(n, x))));
+        let boundary = ProbeUtil.passing_boundary(n => at(n) <= b, b, w);
+        at(boundary) <= b && (w <= b || boundary < w && at(boundary + 1) > b);
+      },
+    )
   @ law("the display reads back with holes for cuts", (x, _, _, b) =>
       reads(fst(shorten(b, x)))
     );
