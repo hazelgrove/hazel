@@ -1258,7 +1258,15 @@ let sample_primary_actions =
       | Some(InfoExp(_)) when !ctx.read_only => [
           show_steps_action(ctx, sample),
         ]
-      | _ => []
+      | Some(
+          InfoExp(_) | InfoDrv(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+          InfoMod(_) |
+          InfoSig(_) |
+          InfoMPat(_) |
+          InfoLabel(_) |
+          Secondary(_),
+        )
+      | None => []
       }
     )
     @ (include_rich ? rich_probe_items(ctx, sample) : []);
