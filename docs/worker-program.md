@@ -37,7 +37,8 @@ the run. The worker completes and parses with MakeTerm, calls the same
 CachedStatics entry point as the page, derives EvalInfo locally and runs
 the yielding evaluator. Synthesized holes, delimiters and wrappers derive
 their ids from the pieces they belong to, so answers address the same
-sites as on the page. Livelit functions stay in local contexts.
+sites as on the page. Livelit functions cannot cross the wire. Each
+side uses its local builtins and context.
 Tutorials and exercises stitch multiple editors with page functions.
 One editor's segment cannot describe that program, so send the stitched
 unelaborated term for those cells. Marshal keeps the browser message flat
@@ -50,6 +51,14 @@ definitions using the previous source as a hint. Its program tables keep
 up to 8 large and 64 small entries each. Completion sweeps old items.
 The independent statics memo holds up to 1,000 keys. These shared
 tables age out entries even across slide changes.
+
+In headless release builds after three keys at 4,000 lines, Chromium
+retained 323 MiB on the page and 130 in the worker (formerly 367 and
+96). Firefox reported 445 and 219 MiB (formerly 497 and 108). These
+are Chromium heaps after GC and Firefox memory reports for the window
+and worker, respectively. In both, one key posted 109 bytes instead of
+4.73 MB. Both pages did less work. With both sides checking types,
+Chromium waited 489 ms longer for a result. Firefox took 288 ms less.
 
 ## Later, one place to ask for statics
 

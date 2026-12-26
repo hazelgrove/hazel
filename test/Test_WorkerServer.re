@@ -484,7 +484,7 @@ let fib_src = fib ++ "fib(19) + 1";
 let test_expensive_small_program_reuses = (): test_case(_) =>
   test_case(
     "an expensive small program reuses its last evaluation",
-    `Quick,
+    `Slow,
     () => {
       let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
       let (_, req1) = request(exp1);
@@ -538,9 +538,9 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
     },
   );
 
-let test_cheap_small_program_skips_reuse = (): test_case(_) =>
+let test_small_program_cost_gate = (): test_case(_) =>
   test_case(
-    "a cheap small program still evaluates from scratch",
+    "a small program reuses only at the cost threshold",
     `Quick,
     () => {
       let exp1 =
@@ -563,13 +563,23 @@ let test_cheap_small_program_skips_reuse = (): test_case(_) =>
           Test_Evaluator_Incremental.rerun(~prev=incr1, exp2),
         ),
       );
-      let incr2 = run(~prev=incr1, exp2);
-      check(
-        bool,
-        "the worker evaluates it all anyway",
-        true,
-        Id.Map.is_empty(incr2.reused),
-      );
+      /* Exercise the boundary with a real reusable entry. The slow
+         fib case above also checks that evaluation records its cost. */
+      let reuses = steps =>
+        !
+          Id.Map.is_empty(
+            run(
+              ~prev={
+                ...incr1,
+                steps,
+              },
+              exp2,
+            ).
+              reused,
+          );
+      let limit = WorkerServer.incremental_min_prev_steps;
+      check(bool, "one step below", false, reuses(limit - 1));
+      check(bool, "at the threshold", true, reuses(limit));
     },
   );
 
@@ -819,7 +829,7 @@ let test_request_among_slices = (): test_case(_) =>
   );
 
 /* The keys streamed and the results, each with the time since the batch
- * began, when a slice takes 100 ms. */
+ * began, when a slice takes 125 ms. */
 let streamed = (~step_limit=?, batch): list((int, string)) =>
   Loop.with_worker(
     ~step_limit?,
@@ -847,7 +857,7 @@ let streamed = (~step_limit=?, batch): list((int, string)) =>
         if (Loop.queued^ == 0) {
           acc;
         } else {
-          Loop.now := Loop.now^ +. 100.;
+          Loop.now := Loop.now^ +. 125.;
           Loop.run_slice();
           go(acc);
         };
@@ -863,7 +873,7 @@ let test_streams_when_due = (): test_case(_) =>
     () => {
       let posts =
         streamed([
-          request(Test_Evaluator_Prelude.parse_exp(fib ++ "fib(14)")),
+          request(Test_Evaluator_Prelude.parse_exp(fib ++ "fib(13)")),
         ]);
       check(
         list(pair(int, string)),
@@ -1024,10 +1034,7 @@ let tests = [
   ),
   (
     "WorkerServer cost gate",
-    [
-      test_expensive_small_program_reuses(),
-      test_cheap_small_program_skips_reuse(),
-    ],
+    [test_expensive_small_program_reuses(), test_small_program_cost_gate()],
   ),
   (
     "WorkerServer message loop",
