@@ -57,7 +57,8 @@ let without_extra_members:
    [~is_inside]: as a module in another is asked about, whose recursive type is
    not unfolded. */
 let at_written_signature:
-  (~self: Typ.t=?, ~is_inside: bool=?, Ctx.t, ~ana: Typ.t, Typ.t) => option(Typ.t);
+  (~self: Typ.t=?, ~is_inside: bool=?, Ctx.t, ~ana: Typ.t, Typ.t) =>
+  option(Typ.t);
 
 /* An expression of type [ty] cast to [kept], which is [ty] without some members.
    The cast says nothing new of a member that stays as it is. One with a module in

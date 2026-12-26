@@ -294,10 +294,11 @@ let split_pending = (items: list(t)): (list(t), option((t, list(t)))) => {
 
 /* Evidence that a member has a hidden type is for displaying the
    module. Evaluation, projection and equality operate on the value. */
-let member_value = (d:TermBase.Exp.t) => switch(d.term){
-  | Asc(v,{term:Unknown(Internal),_}) => v
+let member_value = (d: TermBase.Exp.t) =>
+  switch (d.term) {
+  | Asc(v, { term: Unknown(Internal), _ }) => v
   | _ => d
-};
+  };
 
 let modval_defs = (items: list(t)): list(TermBase.Exp.t) =>
   List.filter_map(
@@ -323,13 +324,21 @@ let with_modval_defs =
   let rec go = (items: list(t), defs: list(TermBase.Exp.t)) =>
     switch (items, defs) {
     | ([{ term: ModVal(x, old), _ } as item, ...items], [d, ...defs]) =>
-      let d = switch(old.term){ | Asc(_,{term:Unknown(Internal),_} as ty) => {...old,term:(Asc(d,ty):TermBase.Exp.term)} | _=>d }; [
+      let d =
+        switch (old.term) {
+        | Asc(_, { term: Unknown(Internal), _ } as ty) => {
+            ...old,
+            term: (Asc(d, ty): TermBase.Exp.term),
+          }
+        | _ => d
+        };
+      [
         {
           ...item,
           term: (ModVal(x, d): term),
         },
         ...go(items, defs),
-      ]
+      ];
     | ([item, ...items], defs) => [item, ...go(items, defs)]
     | ([], _) => []
     };
@@ -346,7 +355,9 @@ let value_bindings =
     | EmptyHole
     | MultiHole(_) => bindings
     | ModVal(x, d) =>
-      Option.map(bindings, ~f=bindings => [(x, member_value(d)), ...bindings])
+      Option.map(bindings, ~f=bindings =>
+        [(x, member_value(d)), ...bindings]
+      )
     | Invalid(_)
     | ModLet(_, _, _)
     | ModRenamed(_, _, _)
@@ -392,7 +403,8 @@ let member = (items: list(t), name: Var.t): option(TermBase.Exp.t) => {
         ~f=
           (item: t) =>
             switch (item.term) {
-            | ModVal(x, d) when String.equal(x, name) => Some(member_value(d))
+            | ModVal(x, d) when String.equal(x, name) =>
+              Some(member_value(d))
             | ModVal(_, _)
             | Invalid(_)
             | EmptyHole

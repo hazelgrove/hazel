@@ -292,7 +292,8 @@ let gen_entry: QCheck.Gen.t(Ctx.entry) =
       id: Id.mk(),
       typ,
       custom_statics: None,
-      member_aliases: [],sealed_from:None,
+      member_aliases: [],
+      sealed_from: None,
       stands_for: None,
     };
     oneof_weighted([
@@ -478,7 +479,8 @@ let var = (name): Ctx.entry =>
     id: Id.mk(),
     typ: Typ.fresh_atom(Int),
     custom_statics: None,
-    member_aliases: [],sealed_from:None,
+    member_aliases: [],
+    sealed_from: None,
     stands_for: None,
   });
 

@@ -206,30 +206,29 @@ let design =
       ),
     ],
     ~f=((name, program, value, value_around_a_hole)) => {
-      [
-        line(
-          name ++ ", T given",
-          by_name(~signature=given, program),
-          Runs(value),
-        ),
-        line(
-          name ++ ", T given, written out",
-          written_out(~signature=given, program),
-          Runs(value),
-        ),
-        line(
-          name ++ ", T given as a hole",
-          by_name(~signature=with_hole, program),
-          Runs(value_around_a_hole),
-        ),
-        line(
-          name ++ ", T given as a hole, written out",
-          written_out(~signature=with_hole, program),
-          Runs(value_around_a_hole),
-        ),
-      ];
-    },
-  );
+    [
+      line(
+        name ++ ", T given",
+        by_name(~signature=given, program),
+        Runs(value),
+      ),
+      line(
+        name ++ ", T given, written out",
+        written_out(~signature=given, program),
+        Runs(value),
+      ),
+      line(
+        name ++ ", T given as a hole",
+        by_name(~signature=with_hole, program),
+        Runs(value_around_a_hole),
+      ),
+      line(
+        name ++ ", T given as a hole, written out",
+        written_out(~signature=with_hole, program),
+        Runs(value_around_a_hole),
+      ),
+    ]
+  });
 
 /* `a` is a type variable of the definition of `f`, which uses it: so it gets a
    `typfun`, in which `same` is not at its type yet. A module `a` does neither. */
@@ -842,7 +841,8 @@ let second_names_left_out = {
 };
 
 /* A literal can leave out helpers except when passed directly as an argument. */
-let extra_member = x => x ++ ": Module has members its signature does not declare: " ++ x;
+let extra_member = x =>
+  x ++ ": Module has members its signature does not declare: " ++ x;
 let wide_literals =
   [
     (
@@ -942,9 +942,7 @@ let wide_modules = {
   let p = "module P = { module I = { let h = 1; let x = 2 }; let y = 3 } in ";
   let wide = "{ type T = Int; let h:Int; let x:T }";
   let refused = (~found=wide, at) => [
-    at
-    ++ ": Expecting type { let x:Int } but got inconsistent type "
-    ++ found,
+    at ++ ": Expecting type { let x:Int } but got inconsistent type " ++ found,
   ];
   [
     /* Written */
@@ -1936,8 +1934,18 @@ let checked_at =
       List.concat_map(
         ways,
         ~f=((way, program)) => {
-          let expected = String.equal(way,"fun (m)") && !List.is_empty(extra) ?
-            Errors(List.map(extra,~f=extra_member) @ (switch(expected){ | Errors(es)=>es | _=>[]})) : expected;
+          let expected =
+            String.equal(way, "fun (m)") && !List.is_empty(extra)
+              ? Errors(
+                  List.map(extra, ~f=extra_member)
+                  @ (
+                    switch (expected) {
+                    | Errors(es) => es
+                    | _ => []
+                    }
+                  ),
+                )
+              : expected;
           let name = way ++ " : " ++ signature ++ ", " ++ name;
           [
             line(
@@ -2604,7 +2612,10 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
 
 /* A second path can also be a member of another module. */
 let with_alias = (~nested, binder, name, body) => {
-  let (prefix,path) = nested ? ("module P = { module Inner = " ++ name ++ " } in ", "P.Inner") : ("",name);
+  let (prefix, path) =
+    nested
+      ? ("module P = { module Inner = " ++ name ++ " } in ", "P.Inner")
+      : ("", name);
   let alias = List.last_exn(String.split(binder, ~on=' '));
   prefix ++ binder ++ " = " ++ path ++ " in " ++ body(alias);
 };
@@ -2619,15 +2630,23 @@ let by_names =
     )
     : string => {
   let signature = signature_text(members);
-  bind(
-    signature,
-    module_text([], members),
-    name => with_alias(~nested,first,name,b =>
-      with_alias(~nested=false,second,b,c=>{
-        let names = [name,b,c];
-        List.nth_exn(used_at(~signature,~ty,~x),place,~at=List.nth_exn(names,at),~value=List.nth_exn(names,value));
-      })
-    ),
+  bind(signature, module_text([], members), name =>
+    with_alias(~nested, first, name, b =>
+      with_alias(
+        ~nested=false,
+        second,
+        b,
+        c => {
+          let names = [name, b, c];
+          List.nth_exn(
+            used_at(~signature, ~ty, ~x),
+            place,
+            ~at=List.nth_exn(names, at),
+            ~value=List.nth_exn(names, value),
+          );
+        },
+      )
+    )
   );
 };
 
@@ -2800,7 +2819,7 @@ type errors_of_faults = {
   certain: list(string),
   possible: list(string),
 };
-let errors_of_faults = (~argument,members: list(member)): errors_of_faults => {
+let errors_of_faults = (~argument, members: list(member)): errors_of_faults => {
   let is_missing =
     fun
     | Value(_, _, Missing | Wrong_kind)
@@ -2809,7 +2828,7 @@ let errors_of_faults = (~argument,members: list(member)): errors_of_faults => {
     | Value(_)
     | Module(_)
     | Type(_) => false;
-  let rec of_members = (~argument,~around, ~redefined, members) => {
+  let rec of_members = (~argument, ~around, ~redefined, members) => {
     let certain = errors => {
       certain: errors,
       possible: [],
@@ -2821,9 +2840,15 @@ let errors_of_faults = (~argument,members: list(member)): errors_of_faults => {
         ~f=((scope, redefined), member) => {
           let (redefined, errors) =
             switch (member) {
-            | Value({name,_},_,Too_many) | Module({name,_},_,Too_many)
-                when argument && List.is_empty(around) && !List.exists(members,~f=is_missing) =>
-               (redefined,certain([name ++ ": ModuleExtraMember"]))
+            | Value({ name, _ }, _, Too_many)
+            | Module({ name, _ }, _, Too_many)
+                when
+                  argument
+                  && List.is_empty(around)
+                  && !List.exists(members, ~f=is_missing) => (
+                redefined,
+                certain([name ++ ": ModuleExtraMember"]),
+              )
             /* One that the signature does not list is left out, as is one of a
                wrong kind, a type of its name. */
             | Value(_, _, Too_many | Wrong_kind)
@@ -2852,7 +2877,12 @@ let errors_of_faults = (~argument,members: list(member)): errors_of_faults => {
               )
             | Module(_, members, Right) => (
                 redefined,
-                of_members(~argument=false,~around=scope, ~redefined, members),
+                of_members(
+                  ~argument=false,
+                  ~around=scope,
+                  ~redefined,
+                  members,
+                ),
               )
             | Type(name, ty, fault) =>
               let others =
@@ -2884,7 +2914,7 @@ let errors_of_faults = (~argument,members: list(member)): errors_of_faults => {
       possible: List.concat_map(errors, ~f=errors => errors.possible),
     };
   };
-  of_members(~argument,~around=[], ~redefined=[], members);
+  of_members(~argument, ~around=[], ~redefined=[], members);
 };
 
 /* The errors at each term, each as often as it is there. Those on types are left
@@ -2938,7 +2968,8 @@ let faults_are_errors =
       QCheck.assume(names_no_type_in_itself(members));
       /* A type declared twice is an error of the signature. */
       QCheck.assume(declares_types_once(members));
-      let { certain, possible } = errors_of_faults(~argument=String.equal(way,"fun (m)"),members);
+      let { certain, possible } =
+        errors_of_faults(~argument=String.equal(way, "fun (m)"), members);
       let found =
         errors_by_term(
           program(
