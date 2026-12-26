@@ -700,10 +700,7 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
     switch (Option.value_or_thunk(form, ~default=() => below(38, rs))) {
     /* A recursive function, or two that call each other. The first argument
        counts the calls down, so that each comes to an end. */
-    | 34
-    | 35
-    | 36
-    | 37 =>
+    | n when List.mem(recursive_forms, n, ~equal=Int.equal) =>
       let f = fresh(scope);
       let g = f ++ "g";
       let result = pick([ty, Int], rs);
