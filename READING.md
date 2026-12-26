@@ -102,3 +102,100 @@ One run each, so only the last row says something by itself; step 1 alone gives 
 - **Unfinished:** `{ ? }` as the module, `type T = ?` in the body, `?` in the signature.
 - **Editing:** 11 programs, each evaluated, edited with the ids kept, evaluated again from the cache, and edited back or on: 33 evaluations. Errors and value were always those of a fresh parse, and the later runs did reuse. The edits change which module `B` or `P.I` is, a value and the definition inside the hiding module, a call's argument, a constant, an ordering and a type argument.
 - **Older than step 1:** 80 modules named after one another overflow the command line tool's stack also on `60c2d8de07`, with types shown; with node's `--stack-size=8192` they pass.
+
+# Step 2: calls in types
+
+`Ord(a)`, `SetOf(a)`, `make_set`, `IntOrd` and `Down` are those of `docs/implicit-modules.md`. `make` is `fun (n : Int) -> ({ type T = Int; let start = n; … } : Counter)`.
+
+## Faults
+
+### 2.1 A signature that hides a type of an inner module no longer makes a new type (step 2 only; sure)
+
+```
+module P = { module I : S = { type T = Int; let x = 1; let f(n) = n } } in
+let q : { module I : S } = P in P.I.f(q.I.x)
+```
+
+- **Now:** accepted, 1. The same for `module Q : { … } = P`, for `(P : { module I : S })`, for two such seals of one `P` (`U.I.f(V.I.x)`), and in a call: with `g : { module I : S } -> S`, `g(P)` and `g((P : { module I : S }))` give one type.
+- **Should be:** `Expecting type P.I.T but got inconsistent type q.I.T`, as on `d35a9fddbf` and as with `let q : S = P` still today. `docs/implicit-modules.md`: "a signature that hides no type leaves the module what it was; one that hides a type makes a new one". Cyrus, 24 December: "one module given a signature twice gives two types".
+- **Where:** `ModuleHelpers.hides_member` (`ModuleHelpers.re:6`) looks at the signature's own items only. It decides for `path_of` (31), `as_expression` (109) and `ModuleNames.paths_of_vars` (`ModuleNames.re:148`).
+- **Repair:** go into members that are modules too, with an end for recursive types, as `sig_inside` has.
+- **Law:** "Changing a private representation preserves outside errors" does not see it, as the generators seal only at the top. Draw the signature around a module that contains the sealed one.
+
+### 2.2 A type function is refused when a value has its name (step 2 only; sure)
+
+```
+type s(a) = { type T = a } in let s = 1 in let x : s(Int).T = 1 in x
+```
+
+- **Now:** `Constructor application must be in sum`. Also with the `let` first, and where `s` is a function's parameter. On `d35a9fddbf`, and today without a value `s`, there is no error.
+- **Should be:** 1. `docs/modules.md`: "A type and a value of one name do not hide each other. A path starts at the later of the two that has members", and the value 1 has none.
+- **Where:** `Typ.value_root` (`Typ.re:2212`) asks only whether some value has the name. `may_be_value_call` (2220) and, for a path that starts at a name, `is_value_call` follow it.
+- **Repair:** let the rule that `M.T` uses (`Ctx.newest_tvar_or_var` and what has members) decide the head of a call as well.
+
+### 2.3 Comparing two chains of calls doubles with each binding (step 2 only; sure)
+
+With `g : S -> S -> S` and a module `M`:
+
+```
+let a0 = M in let a1 = g(a0)(a0) in let a2 = g(a1)(a1) in …
+let b0 = M in let b1 = g(b0)(b0) in let b2 = g(b1)(b1) in …
+a24.f(b24.x)
+```
+
+| Bindings in each chain | 2 | 20 | 21 | 22 | 23 | 24 |
+|---|---|---|---|---|---|---|
+| `analyze`, seconds | 1.5 | 2.6 | 4.2 | 5.8 | 11.8 | 18.5 |
+
+- With one chain (`a22.f(a22.x)`) it stays at 1.4: the path of `a24` has 2^24 leaves, but is shared in memory.
+- **Where:** `Typ.same_path` (`Typ.re:5227`) goes through both as trees.
+- **Repair:** `phys_equal` first, and remember the pairs already compared, as `equal_up_to_aliases` has to for recursive types.
+- **Test:** a program of this shape in the budgets of work.
+
+### 2.4 A maker bound again in its module: an error became a silent `?` (step 2 only; sure)
+
+`module P = { let mk = fun (n : Int) -> ({ type T = Int; let x = n } : S1); let z = mk(1).x; let mk = 3 } in (P.z + 1, !P.z)` has no error. On `d35a9fddbf` it said that the module has no name. The cause and the repair are those of 1.1; calls add a second way there.
+
+### 2.5 A path that is not allowed gets a message about sums (step 2; sure)
+
+| Written | Message |
+|---|---|
+| `make(1 + 1).T` | `Constructor application must be in sum`; and that `T`'s module has no name |
+| `make(-1).T` | `Constructor application must be in sum`; and `want make((? - 1)).T` |
+| `wrap((A : Counter)).T` | `Constructor application must be in sum` |
+| `let x : make(1) = …` | `Constructor application must be in sum` |
+
+- **Should be:** what `docs/modules.md` says: "For a computation such as `f(1 + 1)`, write `let m = f(1 + 1) in ...` and use `m.T`." For the third: a signature that hides makes a new module; name it first. For the fourth: a module is no type; its types are `make(1).T`.
+- **Where:** `Statics.re:6795` marks every case that `as_expression` returns `None` for with `TypWantTypeFoundAp`.
+- **Repair:** a mark of its own, from the part of the path that has no name.
+
+## Questions the design leaves open
+
+1. **Which arguments are constants.** "Only names, constants and calls of these are compared". `make(-1)` twice, `mk()` twice and `mk(1, 2)` twice are two types each; `mk(1)(2)` twice is one. A reader will take `-1` and `()` for constants. The tuple is the usual way to write two arguments in Hazel, and its parts are compared nowhere else either. I would allow all three; the cost is a tuple and a sign in paths and both parsers.
+2. **For Cyrus's first point of review** (does hole inference find both arguments?): `singleton(s)(3)` is refused, `singleton@<?, ?>(s)(3)` and `singleton@<Int, s.T>(s)(3)` give `[3]`. The advice in the error is `singleton@<Int, Int>`, which is not what fits here. On this branch a call does not put in type arguments at all, so this is to be asked again with #2955.
+
+## Small things
+
+- **`f(W)`, where `W` shows its `T` and `f` wants `Counter`:** step 2 rightly took away "to leave out its other members", as there are none, but now nothing says what helps: `(W : Counter)`, which works.
+- **`let x : 3 = 3`:** `Parse failure`, and `Expecting type 3 but got inconsistent type Int`. The literal was read, so the first is untrue. One message, that a literal is no type, is enough.
+- **`make().T`**, a path being typed: `Type variable make is not bound` (it is), `Unexpected label T`, `Broken expression`. The same in step 1.
+- **The type of a call is worked out in two places:** by the checker, and by `Typ.value_path_type` (`Typ.re`, from 4383), which its comment says. Nothing keeps them in step. A law: for each path the checker accepts, `value_path_type` is the type in its `Info`.
+- **Catch-alls on types we control, with no reason beside them:** `ModuleHelpers.re:10, 117, 424`, `ModuleNames.re:150`, `Typ.re:2222, 2315, 4400-4413, 5181, 5235`, `Statics.re:4301, 4303, 6778`. A new form of path would be "no path" without a word.
+
+## Tried, and right
+
+- **One type:** a second name for the function, the module it is in, the argument or a constant; `1 |> make`; curried calls; `let n : ? = 1`; `case 1 | x`; a function given as an argument; a path into the result (`mk(1).I.T`); a maker behind a signature; `Float` and `String` constants; `(Num : Ord(Int))` and `module N : Ord(Int) = Num`.
+- **Two types, with both names in the message:** `make(1)` and `make(2)`, `"a"` and `"b"`, `true` and `false`, `IntOrd` and `Down`, `make(?)` twice, `@<?>` and `@<Int>`, `make(if … )`, `make` bound again, `n` bound again as a parameter or in a `case`.
+- **Type arguments:** `M@<Age>.T` is `M@<Int>.T` and not `M@<Bool>.T`, also when `Age` has left its scope or its module.
+- **Leaving a scope:** `make(n).start` for a constant `n` becomes `make(1).T`; for a parameter it is refused; a local maker is named in the error; recursion with a call inside.
+- **Visible types** through a call; `M.F(Int).T` for a type function that is a member; a call in a signature; `==` on `make(1).start` (refused, by name); a wrong argument (one error); `f(1).T` where `f` gives an `Int`; `make.T`.
+- **`>.`** is still the comparison after `f@<Float>(3.)`.
+- **Long chains** of calls on plain numbers, 21 bindings, cost nothing.
+
+# What I did not do
+
+- I found no law that could not fail. I read the new laws and did not switch a repair off to see each one fail; the reports say the writers did.
+- I ran no test suite, `make ci-check` or performance comparison: no source changed, and both reports have those numbers.
+- Editing was tried on terms with their ids kept, not key by key and not in a browser. The inspector, completion and the stepper were read, not run. The slides were not checked again.
+- Programs with `Theorem`, livelits and probes were not tried. Implicit type parameters only as far as this branch puts them in, which is at definitions and not at calls.
+- 160 small programs, the 33 evaluations with edits, and the programs of growing size. The times are single runs of the command line tool.
