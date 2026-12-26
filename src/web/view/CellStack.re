@@ -274,6 +274,13 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
         | Up
         | Down => navigate()
         };
+      /* The end hole is not drawn, and is taken off again after the move:
+         stepping over it would leave the caret where it is. */
+      | Perform(Move(Local(Right, ByChar)))
+          when
+            Selection.is_empty(local.editor.state.zipper.selection)
+            && Program.before_padding(id, local.editor.state.zipper) =>
+        leave(id, Right, None, stay)
       | Perform(
           Move(Start | End | Line(_) | Vertical(_) | Local(_) | Point(_)) |
           Select(_) |

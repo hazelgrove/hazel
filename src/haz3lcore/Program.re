@@ -134,6 +134,13 @@ let has_padding = (id, seg) =>
   Option.exists(List.last(seg), ~f=p =>
     Id.equal(Piece.id(p), padding(id))
   );
+/* The caret is at the end of the program's part of the copy. */
+let before_padding = (id, z: Zipper.t) =>
+  switch (z.caret, z.relatives) {
+  | (Outer, { siblings: (_, [p]), ancestors: [] }) =>
+    Id.equal(Piece.id(p), padding(id))
+  | (Outer | Inner(_), _) => false
+  };
 
 let for_editor = c => {
   let shape =

@@ -21,3 +21,5 @@ let edit: (cell, Zipper.t => Zipper.t, t) => t;
 let for_editor: cell => Zipper.t;
 let from_editor: cell => cell;
 let has_padding: (Id.t, Segment.t) => bool;
+/* Whether only the temporary end hole is to the right of the caret. */
+let before_padding: (Id.t, Zipper.t) => bool;

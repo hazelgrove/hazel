@@ -51,6 +51,59 @@ let assert_ids = (label, expected, actual) =>
     List.map(actual, ~f=Id.to_string),
   );
 
+/* What a key does in the current editor, as its key listener dispatches it. */
+let press = (step, m, name) => {
+  let id = List.hd_exn(stack(m).ids);
+  let local = List.Assoc.find_exn(stack(m).panes, id, ~equal=Id.equal);
+  let key: Util.Key.t = {
+    key: D(name),
+    code: name,
+    sys: PC,
+    shift: Up,
+    meta: Up,
+    ctrl: Up,
+    alt: Up,
+  };
+  switch (CodeEditable.View.dispatch_key(~takes=_ => true, local, key)) {
+  | Escape(d) => step(m, act(Leave(id, d)))
+  | Action(a) => step(m, act(In(id, a)))
+  | Copy
+  | Cut
+  | Paste
+  | Ignore => fail(name ++ " does not move")
+  };
+};
+let point = (row, col): CodeEditable.Update.t =>
+  Perform(
+    Move(
+      Point(
+        {
+          row,
+          col,
+        },
+        None,
+      ),
+    ),
+  );
+
+let arrows = () =>
+  with_slide("let x = 1 in\nlet y = x + 1 in\ny", (step, m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let y = List.nth_exn(rows, 1).id;
+    let both = step(step(m, act(Open(y))), act(Open(x)));
+    let at_end = step(both, act(In(x, point(0, 12))));
+    let next = press(step, at_end, "ArrowRight");
+    check(bool, "right goes on", true, CellStack.active(stack(next), y));
+    let back = press(step, next, "ArrowLeft");
+    check(bool, "left goes back", true, CellStack.active(stack(back), x));
+    let down = press(step, at_end, "ArrowDown");
+    check(bool, "down goes on", true, CellStack.active(stack(down), y));
+    /* No editor follows the last one: the caret stays at its end. */
+    let last = step(both, act(In(y, point(1, 16))));
+    let stay = press(step, last, "ArrowRight");
+    check(bool, "right stays", true, CellStack.active(stack(stay), y));
+  });
+
 let page = () =>
   with_slide("let x = 1 in\nlet y = x + 1 in\ny", (step, m, rows) => {
     let x = List.hd_exn(rows).id;
@@ -181,6 +234,7 @@ let tests = (
   "Cell stack",
   [
     test_case("edits, arrows, undo and reload", `Quick, page),
+    test_case("arrow keys at the edges of an editor", `Quick, arrows),
     test_case("step into a closed function", `Quick, step_into),
     test_case("a type error and a jump across cells", `Quick, jump),
   ],
