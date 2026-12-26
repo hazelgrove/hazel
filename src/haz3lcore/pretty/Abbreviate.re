@@ -76,7 +76,8 @@ let prefix = (width, s) => {
   let clusters = Unicode.to_list(s);
   let rec take = (left, xs, acc) =>
     switch (xs) {
-    | [] | [_] => String.concat(List.rev([flat_ellipses, ...acc]))
+    | []
+    | [_] => String.concat(List.rev([flat_ellipses, ...acc]))
     | [x, ...xs] =>
       let rest = left - Unicode.Width.columns_of_cluster(x);
       rest < 0 ? take(0, [], acc) : take(rest, xs, [x, ...acc]);
@@ -88,11 +89,17 @@ let prefix = (width, s) => {
    red. For a cut field name the recorded spelling tells label_to_seg to
    leave the backticks off. */
 let exp = (s): Any.t => Exp(Exp.fresh(Var(s)));
-let pat = (s): Any.t => Pat(IdTagged.fresh(Var(s):Pat.term));
+let pat = (s): Any.t => Pat(IdTagged.fresh(Var(s): Pat.term));
 let typ = (s): Any.t => Typ(Typ.fresh(Var(TyVar.of_written(s))));
 let label = (s): Any.t => {
   let annotation = IdTagged.IdTag.fresh();
-  Label({term: Label(s), annotation: {...annotation, lexeme: Some(s)}});
+  Label({
+    term: Label(s),
+    annotation: {
+      ...annotation,
+      lexeme: Some(s),
+    },
+  });
 };
 
 let hole = (x: Any.t): Any.t =>
@@ -101,15 +108,16 @@ let hole = (x: Any.t): Any.t =>
   | Pat(_) => pat(flat_ellipses)
   /* A type variable can be the name in a sum. TermBase maps that name
      as a variable, and replacing it by another form loses its argument. */
-  | Typ({term: Var(_), _}) => typ(flat_ellipses)
+  | Typ({ term: Var(_), _ }) => typ(flat_ellipses)
   | Typ(_) => Typ(Typ.fresh(Unknown(Internal)))
-  | TPat(_) => TPat(IdTagged.fresh(EmptyHole:TPat.term))
+  | TPat(_) => TPat(IdTagged.fresh(EmptyHole: TPat.term))
   | Label(_) => label(flat_ellipses)
-  | Mod(_) => Mod(IdTagged.fresh(EmptyHole:Mod.term))
-  | Sig(_) => Sig(IdTagged.fresh(EmptyHole:Sig.term))
-  | MPat(_) => MPat(IdTagged.fresh(EmptyHole:MPat.term))
-  | Rul(_) => Rul(IdTagged.fresh(Invalid(flat_ellipses):Rul.term))
-  | Drv(_) | Any(_) => x
+  | Mod(_) => Mod(IdTagged.fresh(EmptyHole: Mod.term))
+  | Sig(_) => Sig(IdTagged.fresh(EmptyHole: Sig.term))
+  | MPat(_) => MPat(IdTagged.fresh(EmptyHole: MPat.term))
+  | Rul(_) => Rul(IdTagged.fresh(Invalid(flat_ellipses): Rul.term))
+  | Drv(_)
+  | Any(_) => x
   };
 
 let as_exp = x => Option.value_exn(Any.is_exp(x));
@@ -125,18 +133,36 @@ let layer = (root, f: Any.t => Any.t) => {
       first := false;
       descend(x);
     } else {
-      unwrap(f((wrap(x): Any.t)));
+      unwrap(f(wrap(x): Any.t));
     };
   Any.map_term(
-    ~f_exp=visit(x=>Exp(x), as_exp),
-    ~f_pat=visit(x=>Pat(x), as_pat),
-    ~f_typ=visit(x=>Typ(x), as_typ),
-    ~f_tpat=visit(x=>TPat(x), x=>Option.value_exn(Any.is_tpat(x))),
-    ~f_mod=visit(x=>Mod(x), x=>Option.value_exn(Any.is_mod(x))),
-    ~f_sig=visit(x=>Sig(x), x=>Option.value_exn(Any.is_sig(x))),
-    ~f_mpat=visit(x=>MPat(x), fun | MPat(x)=>x | _=>assert(false)),
-    ~f_rul=visit(x=>Rul(x), fun | Rul(x)=>x | _=>assert(false)),
-    ~f_label=visit(x=>Label(x), fun | Label(x)=>x | _=>assert(false)),
+    ~f_exp=visit(x => Exp(x), as_exp),
+    ~f_pat=visit(x => Pat(x), as_pat),
+    ~f_typ=visit(x => Typ(x), as_typ),
+    ~f_tpat=visit(x => TPat(x), x => Option.value_exn(Any.is_tpat(x))),
+    ~f_mod=visit(x => Mod(x), x => Option.value_exn(Any.is_mod(x))),
+    ~f_sig=visit(x => Sig(x), x => Option.value_exn(Any.is_sig(x))),
+    ~f_mpat=
+      visit(
+        x => MPat(x),
+        fun
+        | MPat(x) => x
+        | _ => assert(false),
+      ),
+    ~f_rul=
+      visit(
+        x => Rul(x),
+        fun
+        | Rul(x) => x
+        | _ => assert(false),
+      ),
+    ~f_label=
+      visit(
+        x => Label(x),
+        fun
+        | Label(x) => x
+        | _ => assert(false),
+      ),
     root,
   );
 };
@@ -145,23 +171,39 @@ let layer = (root, f: Any.t => Any.t) => {
    probe names. Projectors and casts don't appear in samples. */
 let rec value = (e: Exp.t): Exp.t =>
   switch (e.term) {
-  | Projector(_, x) | Asc(x, _) | Closure(_, x) => value(x)
-  | Fun(_, _, _, name) => Exp.fresh(Var("<" ++ Option.value(name,~default="function") ++ ">"))
+  | Projector(_, x)
+  | Asc(x, _)
+  | Closure(_, x) => value(x)
+  | Fun(_, _, _, name) =>
+    Exp.fresh(Var("<" ++ Option.value(name, ~default="function") ++ ">"))
   | BuiltinFun(name) => Exp.fresh(Var("<" ++ name ++ ">"))
-  | DynamicErrorHole(_, error) => Exp.fresh(Invalid("<" ++ InvalidOperationError.show(error) ++ ">"))
+  | DynamicErrorHole(_, error) =>
+    Exp.fresh(Invalid("<" ++ InvalidOperationError.show(error) ++ ">"))
   | DrvQuote(_) => Exp.fresh(Var("<drv term>"))
   /* These types are evaluation metadata. They can be much larger than the
      value, and are never printed. */
-  | ListLit((xs,_)) => {...e,term:ListLit((xs,Typ.unsettled))}
-  | Cons(a,b,_) => {...e,term:Cons(a,b,Typ.unsettled)}
-  | ListConcat(a,b,_) => {...e,term:ListConcat(a,b,Typ.unsettled)}
-  | Constructor(c,_) => {...e,term:Constructor(c,None)}
+  | ListLit((xs, _)) => {
+      ...e,
+      term: ListLit((xs, Typ.unsettled)),
+    }
+  | Cons(a, b, _) => {
+      ...e,
+      term: Cons(a, b, Typ.unsettled),
+    }
+  | ListConcat(a, b, _) => {
+      ...e,
+      term: ListConcat(a, b, Typ.unsettled),
+    }
+  | Constructor(c, _) => {
+      ...e,
+      term: Constructor(c, None),
+    }
   | _ => e
   };
 
 let rec pattern = (p: Pat.t) =>
   switch (p.term) {
-  | Asc(p,_) => pattern(p)
+  | Asc(p, _) => pattern(p)
   | _ => p
   };
 
@@ -171,31 +213,62 @@ let rec pattern = (p: Pat.t) =>
 exception Large;
 let guard = limit => {
   let left = ref(4 * limit + 8);
-  () => {decr(left); if(left^ < 0){raise(Large);};};
+  () => {
+    decr(left);
+    if (left^ < 0) {
+      raise(Large);
+    };
+  };
 };
 let whole = (limit, node) => {
-  let check=guard(limit);
+  let check = guard(limit);
   let step = (k, x) => {
     check();
     k(x);
   };
   /* Probe cleanup applies to values. In particular a signature's
      ascribed patterns belong to the type and must keep their types. */
-  let runtime = switch(node){ | Exp(_)=>true | _=>false };
-  try({let prepared=Any.map_term(
-    ~f_exp=(k,x)=>step(k,runtime ? value(x) : x),
-    ~f_pat=(k,x)=>step(k,runtime ? pattern(x) : x),
-    ~f_typ=step, ~f_tpat=step, ~f_mod=step, ~f_mpat=step, ~f_sig=step, ~f_rul=step,
-    ~f_label=(k,x)=>step(k,{...x,annotation:{...x.annotation,lexeme:None}}),
-    node,
-  ); Some(runtime ? prepared : node);}) { | Large => None };
+  let runtime =
+    switch (node) {
+    | Exp(_) => true
+    | _ => false
+    };
+  try({
+    let prepared =
+      Any.map_term(
+        ~f_exp=(k, x) => step(k, runtime ? value(x) : x),
+        ~f_pat=(k, x) => step(k, runtime ? pattern(x) : x),
+        ~f_typ=step,
+        ~f_tpat=step,
+        ~f_mod=step,
+        ~f_mpat=step,
+        ~f_sig=step,
+        ~f_rul=step,
+        ~f_label=
+          (k, x) =>
+            step(
+              k,
+              {
+                ...x,
+                annotation: {
+                  ...x.annotation,
+                  lexeme: None,
+                },
+              },
+            ),
+        node,
+      );
+    Some(runtime ? prepared : node);
+  }) {
+  | Large => None
+  };
 };
 
 /* List cells don't carry their length. Count the spine once, never visiting
    the elements. Remember the answer only while that spine is live. */
 let length = () => {
   let memo = PhysMemo.create();
-  xs => PhysMemo.find_or_add(memo,xs,~compute=()=>List.length(xs));
+  xs => PhysMemo.find_or_add(memo, xs, ~compute=() => List.length(xs));
 };
 let list_length = length();
 let tuple_length = length();
@@ -203,120 +276,274 @@ let tuple_length = length();
 /* A sequence can replace its tail with a single child. Lists and tuples of
    values keep the number omitted. Types and patterns use an unnumbered
    ellipsis. Restrict the ids too: the printer pads a sequence's comma ids. */
-type sequence = { count: int, build: (int, bool) => Any.t, even: bool };
+let count_note = n => flat_ellipses ++ "+" ++ string_of_int(n);
+type sequence = {
+  count: int,
+  build: (int, bool) => Any.t,
+  even: bool,
+};
 let sequence = (limit, node: Any.t): option(sequence) => {
   let make = (~even=false, ~count=?, xs, put, last) => {
-    let count = Option.value_or_thunk(count,~default=()=>List.length(List.take(xs,limit+1)));
+    let count =
+      Option.value_or_thunk(count, ~default=() =>
+        List.length(List.take(xs, limit + 1))
+      );
     let build = (n, numbered) => {
-      let mark = numbered ? flat_ellipses ++ "+" ++ string_of_int(count-n) : flat_ellipses;
-      (put(n == count ? xs : List.take(xs,n) @ [last(mark)]): Any.t);
+      let mark = numbered ? count_note(count - n) : flat_ellipses;
+      (put(n == count ? xs : List.take(xs, n) @ [last(mark)]): Any.t);
     };
-    Some({count, build, even});
+    Some({
+      count,
+      build,
+      even,
+    });
   };
-  let ann = (a:IdTagged.IdTag.t) => {...a,ids:List.take(a.ids,limit+1)};
+  let ann = (a: IdTagged.IdTag.t) => {
+    ...a,
+    ids: List.take(a.ids, limit + 1),
+  };
   let e = s => as_exp(exp(s));
   let p = s => as_pat(pat(s));
   let t = s => as_typ(typ(s));
   switch (node) {
-  | Exp({term:ListLit(([_,..._] as xs,ty)),annotation}) =>
-    make(~count=list_length(xs),xs,ys=>Exp({term:ListLit((ys,ty)),annotation:ann(annotation)}),e)
-  | Exp({term:Tuple([_,..._] as xs),annotation}) =>
-    let even = List.for_all(List.take(xs,limit),~f=fun | Grammar.Labeled(_)=>true | _=>false);
-    make(~count=tuple_length(xs),~even,xs,ys=>Exp({term:Tuple(ys),annotation:ann(annotation)}),s=>Unlabeled(e(s)))
-  | Pat({term:ListLit(xs),annotation}) =>
-    make(xs,ys=>Pat({term:ListLit(ys),annotation:ann(annotation)}),s=>p(s))
-  | Pat({term:Tuple(xs),annotation}) =>
-    make(xs,ys=>Pat({term:Tuple(ys),annotation:ann(annotation)}),s=>Unlabeled(p(s)))
-  | Typ({term:Prod(xs),annotation}) =>
-    make(xs,ys=>Typ({term:Prod(ys),annotation:ann(annotation)}),s=>Unlabeled(t(s)))
-  | Typ({term:TypTuple(xs),annotation}) =>
-    make(xs,ys=>Typ({term:TypTuple(ys),annotation:ann(annotation)}),t)
-  | Typ({term:Sum(xs),annotation}) =>
-    make(xs,ys=>Typ({term:Sum(ys),annotation:ann(annotation)}),s=>ConstructorMap.Variant(s,ConstructorMap.empty_variant_ann,None))
-  | Typ({term:Sig(xs),annotation}) =>
-    make(xs,ys=>Typ({term:Sig(ys),annotation:ann(annotation)}),s=>IdTagged.fresh(Invalid(s):Sig.term))
-  | Exp({term:Module(xs),annotation}) =>
-    make(xs,ys=>Exp({term:Module(ys),annotation:ann(annotation)}),s=>IdTagged.fresh(Invalid(s):Mod.term))
+  | Exp({ term: ListLit(([_, ..._] as xs, ty)), annotation }) =>
+    make(
+      ~count=list_length(xs),
+      xs,
+      ys =>
+        Exp({
+          term: ListLit((ys, ty)),
+          annotation: ann(annotation),
+        }),
+      e,
+    )
+  | Exp({ term: Tuple([_, ..._] as xs), annotation }) =>
+    let even =
+      List.for_all(
+        List.take(xs, limit),
+        ~f=
+          fun
+          | Grammar.Labeled(_) => true
+          | _ => false,
+      );
+    make(
+      ~count=tuple_length(xs),
+      ~even,
+      xs,
+      ys =>
+        Exp({
+          term: Tuple(ys),
+          annotation: ann(annotation),
+        }),
+      s => Unlabeled(e(s)),
+    );
+  | Pat({ term: ListLit(xs), annotation }) =>
+    make(
+      xs,
+      ys =>
+        Pat({
+          term: ListLit(ys),
+          annotation: ann(annotation),
+        }),
+      s => p(s),
+    )
+  | Pat({ term: Tuple(xs), annotation }) =>
+    make(
+      xs,
+      ys =>
+        Pat({
+          term: Tuple(ys),
+          annotation: ann(annotation),
+        }),
+      s => Unlabeled(p(s)),
+    )
+  | Typ({ term: Prod(xs), annotation }) =>
+    make(
+      xs,
+      ys =>
+        Typ({
+          term: Prod(ys),
+          annotation: ann(annotation),
+        }),
+      s => Unlabeled(t(s)),
+    )
+  | Typ({ term: TypTuple(xs), annotation }) =>
+    make(
+      xs,
+      ys =>
+        Typ({
+          term: TypTuple(ys),
+          annotation: ann(annotation),
+        }),
+      t,
+    )
+  | Typ({ term: Sum(xs), annotation }) =>
+    make(
+      xs,
+      ys =>
+        Typ({
+          term: Sum(ys),
+          annotation: ann(annotation),
+        }),
+      s => ConstructorMap.Variant(s, ConstructorMap.empty_variant_ann, None),
+    )
+  | Typ({ term: Sig(xs), annotation }) =>
+    make(
+      xs,
+      ys =>
+        Typ({
+          term: Sig(ys),
+          annotation: ann(annotation),
+        }),
+      s => IdTagged.fresh(Invalid(s): Sig.term),
+    )
+  | Exp({ term: Module(xs), annotation }) =>
+    make(
+      xs,
+      ys =>
+        Exp({
+          term: Module(ys),
+          annotation: ann(annotation),
+        }),
+      s => IdTagged.fresh(Invalid(s): Mod.term),
+    )
   | _ => None
   };
 };
 
 module AbbrevBudget = {
   let split_evenly = (~total, ~parts) =>
-    List.init(parts,~f=i=>total/parts+(i < total mod parts ? 1 : 0));
+    List.init(parts, ~f=i => total / parts + (i < total mod parts ? 1 : 0));
 };
 
 /* Slots have distinct ids even when the original term shares children.
    Reading those ids from the segment avoids depending on the order in
    which OCaml evaluates constructor arguments. */
-type slot = { original: Any.t, mutable shown: Any.t };
+type slot = {
+  original: Any.t,
+  mutable shown: Any.t,
+};
 
-let skeleton = (limit,node) => {
+let skeleton = (limit, node) => {
   /* A sequence of empty slots says little about a list of strings, lists
      or constructor applications. Reserve their smallest recognizable forms
-     before filling the earlier items. A one-column literal already fits. */
-  let minimum = (x:Any.t): Any.t =>
-    switch ((node:Any.t),x) {
-    | (Exp({term:ListLit(_),_}),Exp({term:Atom(a),annotation:{lexeme:None,_}}))
-        when columns(Atom.to_literal(a)) == ellipsis_cost => x
-    | (Exp({term:ListLit(_),_}),Exp({term:Atom(String(_)),_})) =>
+     before filling the earlier items. A small number no wider
+     than a count is more useful whole. Include these in the prefix trial
+     together so a row of numbers doesn't cost one print per number. */
+  let minimum = (x: Any.t): Any.t =>
+    switch (node: Any.t, x) {
+    | (
+        Exp({ term: ListLit(_), _ }),
+        Exp({ term: Atom((Int(_) | Nat(_) | SInt(_)) as a), _ }),
+      )
+        when columns(Atom.to_literal(a)) <= columns(count_note(1)) => x
+    | (Exp({ term: ListLit(_), _ }), Exp({ term: Atom(String(_)), _ })) =>
       Exp(Exp.fresh(Atom(String(flat_ellipses))))
-    | (Exp({term:ListLit(_),_}),Exp({term:ListLit(([_,..._],_)),_})) =>
-      Exp(Exp.fresh(ListLit(([as_exp(exp(flat_ellipses))],Typ.unsettled))))
-    | (Exp({term:ListLit(_),_}),Exp({term:Ap(Forward,{term:Constructor(_),_},_),_})) =>
-      Exp(Exp.fresh(Ap(Forward,as_exp(exp(flat_ellipses)),as_exp(exp(flat_ellipses)))))
+    | (
+        Exp({ term: ListLit(_), _ }),
+        Exp({ term: ListLit(([_, ..._], _)), _ }),
+      ) =>
+      Exp(
+        Exp.fresh(ListLit(([as_exp(exp(flat_ellipses))], Typ.unsettled))),
+      )
+    | (
+        Exp({ term: ListLit(_), _ }),
+        Exp({ term: Ap(Forward, { term: Constructor(_), _ }, _), _ }),
+      ) =>
+      Exp(
+        Exp.fresh(
+          Ap(
+            Forward,
+            as_exp(exp(flat_ellipses)),
+            as_exp(exp(flat_ellipses)),
+          ),
+        ),
+      )
     | _ => hole(x)
     };
   /* Stop even on variadic syntax with no prefix policy, such as a case
      expression with thousands of rules in a proof. */
-  let check=guard(limit);
+  let check = guard(limit);
   let pending = ref([]);
-  let bare = layer(node, original=>{
-    check();
-    let shown =
-      switch (original) {
-      /* The tail marker already stands for everything omitted. */
-      | Exp({term:Var(n),_}) when String.is_prefix(n,~prefix=flat_ellipses) => original
-      | _ => minimum(original)
-      };
-    pending := [{original,shown},...pending^];
-    shown;
-  });
+  let bare =
+    layer(
+      node,
+      original => {
+        check();
+        let shown =
+          switch (original) {
+          /* The tail marker already stands for everything omitted. */
+          | Exp({ term: Var(n), _ })
+              when String.is_prefix(n, ~prefix=flat_ellipses) => original
+          | _ => minimum(original)
+          };
+        pending :=
+          [
+            {
+              original,
+              shown,
+            },
+            ...pending^,
+          ];
+        shown;
+      },
+    );
   let slots = List.rev(pending^);
   let fill = () => {
     let rest = ref(slots);
-    layer(node,_=>{
-      let slot = List.hd_exn(rest^);
-      rest := List.tl_exn(rest^);
-      slot.shown;
-    });
+    layer(
+      node,
+      _ => {
+        let slot = List.hd_exn(rest^);
+        rest := List.tl_exn(rest^);
+        slot.shown;
+      },
+    );
   };
-  (bare,List.filter(slots,~f=s=> !phys_equal(s.original,s.shown)),fill);
+  (bare, List.filter(slots, ~f=s => !phys_equal(s.original, s.shown)), fill);
 };
 
 /* Text cuts only. The quotes, if any, come from the printer too. */
-let token = (node:Any.t): option(int=>Any.t) => {
-  let cut = (make,s) => Some(w=>make(prefix(w,s)));
+let token = (node: Any.t): option(int => Any.t) => {
+  let cut = (make, s) => Some(w => make(prefix(w, s)));
   let atom = (var, make, a) =>
-    switch (a:Atom.t) {
+    switch ((a: Atom.t)) {
     | String(s) =>
       let quotes = columns(Atom.to_literal(String("")));
-      Some(w=>w <= quotes ? var(flat_ellipses) : make(String(prefix(w-quotes,s)):Atom.t))
-    | Bool(_) => cut(var,Atom.to_literal(a))
-    | _ => Some(width=>var(shorten_number(~width,Atom.to_literal(a))))
+      Some(
+        w =>
+          w <= quotes
+            ? var(flat_ellipses)
+            : make(String(prefix(w - quotes, s)): Atom.t),
+      );
+    | Bool(_) => cut(var, Atom.to_literal(a))
+    | _ => Some(width => var(shorten_number(~width, Atom.to_literal(a))))
     };
   switch (node) {
-  | Exp({term:Atom(a),_}) => atom(exp,a=>Exp(Exp.fresh(Atom(a))),a)
-  | Pat({term:Atom(a),_}) => atom(pat,a=>Pat(IdTagged.fresh(Atom(a):Pat.term)),a)
-  | Exp({term:Invalid(s),_}) => cut(s=>Exp(Exp.fresh(Invalid(s))),s)
-  | Pat({term:Invalid(s),_}) => cut(s=>Pat(IdTagged.fresh(Invalid(s):Pat.term)),s)
-  | Exp({term:Var(s)|Constructor(s,_)|LabelLit(s)|LivelitName(s),_}) => cut(exp,s)
-  | Exp({term:Undefined,_}) => cut(exp,Token.undefined)
-  | Pat({term:Var(s)|Constructor(s,_)|LabelLit(s),_}) => cut(pat,s)
-  | Typ({term:Var(x),_}) => cut(typ,TyVar.written(x))
-  | Typ({term:Label(s),_}) => cut(typ,s)
-  | TPat({term:Var(x),_}) => cut(s=>TPat(TPat.fresh(Var(TyVar.of_written(s)))),TyVar.written(x))
-  | Label({term:Label(s)|Invalid(s),_}) => cut(label,s)
+  | Exp({ term: Atom(a), _ }) =>
+    atom(exp, a => Exp(Exp.fresh(Atom(a))), a)
+  | Pat({ term: Atom(a), _ }) =>
+    atom(pat, a => Pat(IdTagged.fresh(Atom(a): Pat.term)), a)
+  | Exp({ term: Invalid(s), _ }) =>
+    cut(s => Exp(Exp.fresh(Invalid(s))), s)
+  | Pat({ term: Invalid(s), _ }) =>
+    cut(s => Pat(IdTagged.fresh(Invalid(s): Pat.term)), s)
+  | Exp({
+      term: Var(s) | Constructor(s, _) | LabelLit(s) | LivelitName(s),
+      _,
+    }) =>
+    cut(exp, s)
+  | Exp({ term: Undefined, _ }) => cut(exp, Token.undefined)
+  | Pat({ term: Var(s) | Constructor(s, _) | LabelLit(s), _ }) =>
+    cut(pat, s)
+  | Typ({ term: Var(x), _ }) => cut(typ, TyVar.written(x))
+  | Typ({ term: Label(s), _ }) => cut(typ, s)
+  | TPat({ term: Var(x), _ }) =>
+    cut(
+      s => TPat(TPat.fresh(Var(TyVar.of_written(s)))),
+      TyVar.written(x),
+    )
+  | Label({ term: Label(s) | Invalid(s), _ }) => cut(label, s)
   | _ => None
   };
 };
@@ -326,141 +553,189 @@ let token = (node:Any.t): option(int=>Any.t) => {
    bisecting. A single unnamed field would add an explicit _=, and a
    singleton group of arguments would become a different application. */
 let group = (room, node, offer) => {
-        let trial = x => {
-          switch(try(Some(skeleton(room,x))){ | Large=>None }) {
-           | None=>None
-           | Some((bare,slots,fill))=>Option.map(offer(bare),~f=seg=>(seg,slots,fill))
-          };
+  let trial = x => {
+    switch (
+      try(Some(skeleton(room, x))) {
+      | Large => None
+      }
+    ) {
+    | None => None
+    | Some((bare, slots, fill)) =>
+      Option.map(offer(bare), ~f=seg => (seg, slots, fill))
+    };
+  };
+
+  switch (sequence(room, node)) {
+  | None => (false, trial(node))
+  | Some({ count, build, even }) =>
+    let numbered =
+      switch (node) {
+      | Exp({ term: ListLit(_) | Tuple(_), _ }) => true
+      | _ => false
+      };
+    let cap = min(count, room);
+
+    let rec search = (lo, hi, found) =>
+      if (lo > hi) {
+        found;
+      } else {
+        let mid = (lo + hi) / 2;
+        switch (trial(build(mid, numbered))) {
+        | Some(_) as yes => search(mid + 1, hi, yes)
+        | None => search(lo, mid - 1, found)
         };
+      };
 
-          switch (sequence(room,node)) {
-          | None => (false,trial(node))
-          | Some({count,build,even}) =>
-            let numbered =
-              switch (node) {
-              | Exp({term:ListLit(_)|Tuple(_),_}) => true
-              | _ => false
-              };
-            let cap = min(count,room);
-
-            let rec search = (lo,hi,found) =>
-              if (lo > hi) {found;} else {
-                let mid = (lo+hi)/2;
-                switch (trial(build(mid,numbered))) {
-                | Some(_) as yes => search(mid+1,hi,yes)
-                | None => search(lo,mid-1,found)
-                };
-              };
-
-            let least = switch (node) {
-              | Exp({term:Tuple(_),_}) | Pat({term:Tuple(_),_})
-              | Typ({term:Prod(_)|TypTuple(_),_}) => 1
-              | _ => 0
-            };
-            let found =
-              switch (trial(build(cap,numbered))) {
-              | Some(_) as yes => yes
-              | None => search(least,cap-1,None)
-              };
-            let selected=switch(found,node){
-            | (None, Exp({term:ListLit(_),_}))=>trial(build(0,false))
-            | _=>found
-            };
-            (even,selected);
-          };
+    let least =
+      switch (node) {
+      | Exp({ term: Tuple(_), _ })
+      | Pat({ term: Tuple(_), _ })
+      | Typ({ term: Prod(_) | TypTuple(_), _ }) => 1
+      | _ => 0
+      };
+    let found =
+      switch (trial(build(cap, numbered))) {
+      | Some(_) as yes => yes
+      | None => search(least, cap - 1, None)
+      };
+    let selected =
+      switch (found, node) {
+      | (None, Exp({ term: ListLit(_), _ })) => trial(build(0, false))
+      | _ => found
+      };
+    (even, selected);
+  };
 };
 
 /* The printer determines the order. A record shares the extra space
    between fields, paying for a label before filling its value. */
-let in_order = (budget,used,even,seg,slots,visit) => {
-          let by_id = List.fold(slots,~init=Id.Map.empty,~f=(m,s)=>Id.Map.set(m,~key=Any.rep_id(s.shown),~data=s));
-          let ordered = List.filter_map(Segment.ids(seg),~f=Id.Map.find(by_id));
-          if(even) {
-            let pairs = List.chunks_of(ordered,~length=2);
-            let budgets=AbbrevBudget.split_evenly(~total=budget-used^,~parts=List.length(pairs));
-            List.iter2_exn(pairs,budgets,~f=(pair,extra)=>{
-              let until=used^ + extra;
-              List.iter(pair,~f=slot=>visit(until,slot));
-            });
-          } else {List.iter(ordered,~f=slot=>visit(budget,slot));};
+let in_order = (budget, used, even, seg, slots, visit) => {
+  let by_id =
+    List.fold(slots, ~init=Id.Map.empty, ~f=(m, s) =>
+      Id.Map.set(m, ~key=Any.rep_id(s.shown), ~data=s)
+    );
+  let ordered = List.filter_map(Segment.ids(seg), ~f=Id.Map.find(by_id));
+  if (even) {
+    let pairs = List.chunks_of(ordered, ~length=2);
+    let budgets =
+      AbbrevBudget.split_evenly(
+        ~total=budget - used^,
+        ~parts=List.length(pairs),
+      );
+    List.iter2_exn(
+      pairs,
+      budgets,
+      ~f=(pair, extra) => {
+        let until = used^ + extra;
+        List.iter(pair, ~f=slot => visit(until, slot));
+      },
+    );
+  } else {
+    List.iter(ordered, ~f=slot => visit(budget, slot));
+  };
 };
 
 /* A successful trial carries the segment along, so the caller doesn't need
    to print the winning candidate again. */
 let shorten = (~render, available, root) => {
-  let limit = max(1,available);
+  let limit = max(1, available);
   let best = ref(None);
   let used = ref(0);
-  let try_show = (budget,node) => {
-    let (seg,width)=render(node);
+  let try_show = (budget, node) => {
+    let (seg, width) = render(node);
     if (width <= budget) {
-      best := Some((node,seg,width));
+      best := Some((node, seg, width));
       used := width;
       Some(seg);
-    } else {None;};
+    } else {
+      None;
+    };
   };
   let rec grow = (budget, put, original, credit) => {
     let node =
-      switch (original:Any.t) {
-      | Exp(e)=>Exp(value(e))
-      | Pat(p)=>Pat(pattern(p))
-      | _=>original
+      switch ((original: Any.t)) {
+      | Exp(e) => Exp(value(e))
+      | Pat(p) => Pat(pattern(p))
+      | _ => original
       };
     let offer = put(budget);
     /* A runtime numeric literal has no recorded lexeme. Its exact token
        comes from Atom.to_literal. Skip building a segment for thousands of
        digits only to discard it at every step of a drag. */
-    let room = budget-used^ + credit;
-    let too_long = switch (node) {
-    | Exp({term:Atom((Int(_) | SInt(_) | Nat(_) | Float(_)) as a),annotation:{lexeme:None,_}}) =>
-      columns(Atom.to_literal(a)) > room
-    | _ => false
-    };
-    if (too_long || !Option.exists(whole(room,node),~f=x=>Option.is_some(offer(x)))) {
+    let room = budget - used^ + credit;
+    let too_long =
+      switch (node) {
+      | Exp({
+          term: Atom((Int(_) | SInt(_) | Nat(_) | Float(_)) as a),
+          annotation: { lexeme: None, _ },
+        }) =>
+        columns(Atom.to_literal(a)) > room
+      | _ => false
+      };
+    if (too_long
+        || !
+             Option.exists(whole(room, node), ~f=x =>
+               Option.is_some(offer(x))
+             )) {
       switch (token(node)) {
       | Some(cut) =>
         /* A cut may itself need a space next to another token. */
         let rec fit = w =>
-          if (w > 0 && Option.is_none(offer(cut(w)))) {fit(w-1);};
+          if (w > 0 && Option.is_none(offer(cut(w)))) {
+            fit(w - 1);
+          };
         fit(room);
       | None =>
-        let (even, parts) = group(room,node,offer);
-        Option.iter(parts,~f=((seg,slots,fill))=>{
-          let visit = (budget,slot) => {
-            let put_child = (budget,x)=>{
-              let prev=slot.shown;
-              slot.shown = x;
-              let next = put(budget,fill());
-              if (Option.is_none(next)) {slot.shown = prev;};
-              next;
+        let (even, parts) = group(room, node, offer);
+        Option.iter(
+          parts,
+          ~f=((seg, slots, fill)) => {
+            let visit = (budget, slot) => {
+              let put_child = (budget, x) => {
+                let prev = slot.shown;
+                slot.shown = x;
+                let next = put(budget, fill());
+                if (Option.is_none(next)) {
+                  slot.shown = prev;
+                };
+                next;
+              };
+              let credit =
+                switch (slot.shown) {
+                | Exp({ term: Atom(String(_) as a), _ }) =>
+                  columns(Atom.to_literal(a))
+                | _ => ellipsis_cost
+                };
+              grow(budget, put_child, slot.original, credit);
             };
-            let credit = switch (slot.shown) {
-              | Exp({term:Atom(String(_) as a),_})=>columns(Atom.to_literal(a))
-              | _ => ellipsis_cost
-            };
-            grow(budget,put_child,slot.original,credit);
-          };
-          in_order(budget,used,even,seg,slots,visit);
-        });
+            in_order(budget, used, even, seg, slots, visit);
+          },
+        );
       };
     };
   };
-  grow(limit,try_show,root,0);
+  grow(limit, try_show, root, 0);
   switch (best^) {
-  | Some(answer)=>answer
-  | None=>let x=hole(root);let (s,w)=render(x);(x,s,w)
+  | Some(answer) => answer
+  | None =>
+    let x = hole(root);
+    let (s, w) = render(x);
+    (x, s, w);
   };
 };
 
-let abbreviate_exp = (~render, ~available=12,e) => {
-  let (x,seg,w)=shorten(~render=x=>render(as_exp(x)),available,Exp(e));
-  (as_exp(x),seg,w);
+let abbreviate_exp = (~render, ~available=12, e) => {
+  let (x, seg, w) =
+    shorten(~render=x => render(as_exp(x)), available, Exp(e));
+  (as_exp(x), seg, w);
 };
-let abbreviate_pat = (~render, ~available=12,p) => {
-  let (x,_,w)=shorten(~render=x=>render(as_pat(x)),available,Pat(p));
-  (as_pat(x),w);
+let abbreviate_pat = (~render, ~available=12, p) => {
+  let (x, _, w) =
+    shorten(~render=x => render(as_pat(x)), available, Pat(p));
+  (as_pat(x), w);
 };
-let abbreviate_typ = (~render, ~available=12,t) => {
-  let (x,_,w)=shorten(~render=x=>render(as_typ(x)),available,Typ(t));
-  (as_typ(x),w);
+let abbreviate_typ = (~render, ~available=12, t) => {
+  let (x, _, w) =
+    shorten(~render=x => render(as_typ(x)), available, Typ(t));
+  (as_typ(x), w);
 };

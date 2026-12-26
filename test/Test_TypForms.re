@@ -851,7 +851,6 @@ let shape_tests = [
   ),
 ];
 
-
 let show_typ = (ty: Typ.t): string =>
   Haz3lcore.ExpToSegment.any_to_segment(
     ~settings=Test_Abbreviate.abbrev_settings,
@@ -954,20 +953,26 @@ let abbreviate_tests =
       forms(),
       ~f=((_, ty)) => {
         abbreviated_typ(ty);
-        abbreviated_typ(arrow(ty, int_()));
-        abbreviated_typ(arrow(int_(), ty));
-        abbreviated_typ(t(List(ty)));
-        abbreviated_typ(t(Sig([sig_item(SigType(tvar("T"), ty))])));
+        if (every == 1) {
+          abbreviated_typ(arrow(ty, int_()));
+          abbreviated_typ(arrow(int_(), ty));
+          abbreviated_typ(t(List(ty)));
+          abbreviated_typ(t(Sig([sig_item(SigType(tvar("T"), ty))])));
+        };
       },
     );
   })
   @ [
-    test_case("a list type applied to unit needs a space", `Quick, () => {
-      let unit = () => tuple([]);
-      let ty = t(TypParamAp(t(List(unit())),unit()));
-      check(string,"full","[()] (())",show_typ(ty));
-      abbreviated_typ(ty);
-    }),
+    test_case(
+      "a list type applied to unit needs a space",
+      `Quick,
+      () => {
+        let unit = () => tuple([]);
+        let ty = t(TypParamAp(t(List(unit())), unit()));
+        check(string, "full", "[()] (())", show_typ(ty));
+        abbreviated_typ(ty);
+      },
+    ),
     test_case(
       "an ample budget keeps a signature ending in any term whole", `Quick, () =>
       List.iter(
@@ -983,7 +988,7 @@ let abbreviate_tests =
 
 let qcheck_room_enough =
   QuickAndSlow.law(
-    ~quick=250,
+    ~quick=80,
     ~count=1000,
     "With room enough, a type is kept as it is",
     QCheck_Util.arb_typ(~minimal_idents=true, 12),
@@ -1366,9 +1371,10 @@ let show_any = (any: Any.t): string =>
 
 /* Every budget yields a rendering, and an ample one the whole term, except
    that a function the printer folds is shown as `<function>`. */
-let sweep_exp = (e: Exp.t) => {
+let sweep_exp = (~every, e: Exp.t) => {
   let full = show_any(Exp(e));
-  for (budget in 0 to String.length(full) + 3) {
+  for (i in 0 to (String.length(full) + 3) / every) {
+    let budget = i * every;
     let (kept, _) = Test_Abbreviate.abbreviate_exp(~available=budget, e);
     check(bool, full, true, !String.is_empty(show_any(Exp(kept))));
   };
@@ -1530,20 +1536,21 @@ let coverage_tests =
         t(ProdProjection(var("t"), label_of(Label("abc")))),
       )
     ),
-    test_case(
-      "projections and module items of each shape abbreviate", `Quick, () =>
+  ]
+  @ at_budgets(
+      "projections and module items of each shape abbreviate", (~every) => {
+      let sweep_exp = sweep_exp(~every);
       List.iter(
         shapes,
         ~f=source => {
-          let e = Test_Abbreviate.parse(source);
+          let e = AtOnce.exp(source);
           sweep_exp(exp(Dot(e, label_of(Label("abc")))));
           sweep_exp(
             exp(Module([mod_item(ModExp(e)), mod_item(EmptyHole)])),
           );
         },
-      )
-    ),
-  ]
+      );
+    })
   @ at_budgets("signatures of each item abbreviate at every budget", (~every) =>
       List.iter(
         endings()
@@ -1569,7 +1576,8 @@ let coverage_tests =
           let ty = t(Sig([item, sig_item(SigLet(pat(Var("z"))))]));
           for (i in 0 to 60 / every) {
             let budget = i * every;
-            let (kept, _) = Test_Abbreviate.abbreviate_typ(~available=budget, ty);
+            let (kept, _) =
+              Test_Abbreviate.abbreviate_typ(~available=budget, ty);
             let shown = show_any(Typ(kept));
             check(bool, n, true, !String.is_empty(shown));
             check(

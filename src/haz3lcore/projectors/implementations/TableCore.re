@@ -121,7 +121,9 @@ let table_view =
 
 let column_widths = (utility: utility, rows: list(list(Exp.t))): list(int) => {
   let widest = (width: int, e: Exp.t): int =>
-    width >= max_column_length ? width : max(width,snd(ProbeUtil.abbreviate(utility,max_column_length,e)));
+    width >= max_column_length
+      ? width
+      : max(width, snd(ProbeUtil.abbreviate(utility, max_column_length, e)));
   switch (rows) {
   | [] => []
   | [first, ..._] =>

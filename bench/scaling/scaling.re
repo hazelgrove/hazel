@@ -76,7 +76,9 @@ let expected = (stage: stage): float =>
      this when it no longer does. */
   | Edit => 1.
   /* The evaluator goes through everything on the way to the edit again. */
-  | Reeval | ProbeWidth | ProbeSamples => 1.
+  | Reeval
+  | ProbeWidth
+  | ProbeSamples => 1.
   | ProbeValue => 0.
   };
 
@@ -626,45 +628,69 @@ let self_test = () => {
 let probe = "probe display";
 let probe_rows = () => {
   module E = IdTagged.FreshGrammar.Exp;
-  let list = n => E.list_lit(~ty=Typ.unsettled,List.init(n,i=>E.int(i mod 10)));
-  let show = (w,x) => ignore(ProbeUtil.abbreviated_seg_of(ProjectorInfo.utility_shown,w,x));
+  let list = n =>
+    E.list_lit(~ty=Typ.unsettled, List.init(n, i => E.int(i mod 10)));
+  let show = (w, x) =>
+    ignore(ProbeUtil.abbreviated_seg_of(ProjectorInfo.utility_shown, w, x));
   let row = (stage, sizes, prepare) => {
-    let points = List.map(n=>{
-      let run=prepare(n);
-      skip_uncounted();
-      (n,snd(count(run)));
-    },sizes);
-    {family:probe,stage,points};
+    let points =
+      List.map(
+        n => {
+          let run = prepare(n);
+          skip_uncounted();
+          (n, snd(count(run)));
+        },
+        sizes,
+      );
+    {
+      family: probe,
+      stage,
+      points,
+    };
   };
   let data = list(10000);
-  show(20,data);
+  show(20, data);
   [
-    row(ProbeValue,[625,1250,2500,5000,10000],n=>{
-      let x=list(n);
-      show(12,x);
-      ()=>show(20,x);
-    }),
-    row(ProbeWidth,[8,16,32,64,128],n=>()=>show(n,data)),
-    row(ProbeSamples,[16,32,64,128,256],n=>{
-      let xs = List.init(n,i=>E.tuple([E.int(i),E.bool(true)]));
-      ()=>List.iter(show(20),xs);
-    }),
+    row(
+      ProbeValue,
+      [625, 1250, 2500, 5000, 10000],
+      n => {
+        let x = list(n);
+        show(12, x);
+        () => show(20, x);
+      },
+    ),
+    row(ProbeWidth, [8, 16, 32, 64, 128], (n, ()) => show(n, data)),
+    row(
+      ProbeSamples,
+      [16, 32, 64, 128, 256],
+      n => {
+        let xs = List.init(n, i => E.tuple([E.int(i), E.bool(true)]));
+        () => List.iter(show(20), xs);
+      },
+    ),
   ];
 };
 
 let check = (~verbose: bool, name: string) => {
-  let rows = if(name == probe){probe_rows();} else {
-  let family =
-    switch (List.find_opt((f: Families.t) => f.name == name, Families.all)) {
-    | Some(family) => family
-    | None =>
-      Printf.eprintf("scaling: no family named \"%s\"\n", name);
-      exit(2);
+  let rows =
+    if (name == probe) {
+      probe_rows();
+    } else {
+      let family =
+        switch (
+          List.find_opt((f: Families.t) => f.name == name, Families.all)
+        ) {
+        | Some(family) => family
+        | None =>
+          Printf.eprintf("scaling: no family named \"%s\"\n", name);
+          exit(2);
+        };
+      /* What the pipeline sets up on first use (the builtins' context, say)
+         should not count towards the smallest size. */
+      ignore(measure(family, 2));
+      climb(family, smallest(family), []);
     };
-  /* What the pipeline sets up on first use (the builtins' context, say)
-     should not count towards the smallest size. */
-  ignore(measure(family, 2));
-  climb(family, smallest(family), []); };
   if (verbose) {
     List.iter(
       row =>

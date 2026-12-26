@@ -5,8 +5,12 @@ open Language;
 /** Pass the same inline renderer used to show the result. Returns the
     abbreviated value, its segment and the columns it takes. `~available` defaults to
     12 columns. */
-let abbreviate_exp: (~render:Exp.t=>(Segment.t,int),~available: int=?, Exp.t) => (Exp.t, Segment.t,int);
-let abbreviate_pat: (~render:Pat.t=>(Segment.t,int),~available: int=?, Pat.t) => (Pat.t, int);
+let abbreviate_exp:
+  (~render: Exp.t => (Segment.t, int), ~available: int=?, Exp.t) =>
+  (Exp.t, Segment.t, int);
+let abbreviate_pat:
+  (~render: Pat.t => (Segment.t, int), ~available: int=?, Pat.t) =>
+  (Pat.t, int);
 
 /* Whether the first characters of a decimal show its size */
 let shows_size: string => bool;
@@ -14,7 +18,9 @@ let shows_size: string => bool;
 let shorten_number: (~width: int, string) => string;
 
 /* Exported for Test_Abbreviate. */
-let abbreviate_typ: (~render:Typ.t=>(Segment.t,int),~available: int=?, Typ.t) => (Typ.t, int);
+let abbreviate_typ:
+  (~render: Typ.t => (Segment.t, int), ~available: int=?, Typ.t) =>
+  (Typ.t, int);
 module AbbrevBudget: {
   let split_evenly: (~total: int, ~parts: int) => list(int);
 };
