@@ -836,7 +836,12 @@ and uexp_to_info_map_core =
     /* A polymorphic value where another type is expected goes on as the
        instance that its use asks for. */
     let instance =
-      Option.is_none(met) && mark_mismatch
+      mark_mismatch && (Option.is_none(met) ||
+        switch(user_term.term, elab_syn_ty.term) {
+        | (Var(_) | Dot(_), Poly(tp,_)) =>
+          List.exists(TPat.binders_of(tp),~f=b => Id.is_implicit(IdTagged.place(b)))
+        | _ => false
+        })
         ? Inference.instantiate(
             definition,
             ctx,

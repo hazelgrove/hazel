@@ -333,6 +333,11 @@ let next = (t: t, ctx, result): known => {
             | Some((name,_)) => Id.Map.set(types,~key=id,~data=Some(Typ.temp(Var(name))))
             | None => types
             });
+        /* Unlike an annotation's name, an inferred one has no written
+           place. A bare reference to such a binding still denotes an
+           ordinary value, even in a synthesizing position. */
+        let variables = List.map(variables,~f=((name,id)) =>
+          (name,Id.derive_implicit(~salt="inferred-place",id)));
         {...t.known,types,variables};
       };
     };

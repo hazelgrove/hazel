@@ -609,11 +609,11 @@ let errors = [
     ++ {|ap(fun x -> (module M = { let v = x } in let y = id(M.v) in y ++ "a"), 3)|},
     ["Expecting type String but got inconsistent type Int"],
   ),
-  /* The function is written without a type. */
+  /* No variable to quantify. */
   (
-    "let f = fun x -> x in f@<Int>(1)",
+    "let f = fun (x : ?) -> x in f@<Int>(1)",
     [
-      "Expecting type poly ? -> ? but got inconsistent type ? -> ?; a function is polymorphic only where its type is written, e.g. f : a -> a",
+      "Expecting type poly ? -> ? but got inconsistent type ? -> ?; a polymorphic function can have a type such as f : a -> a",
     ],
   ),
   /* As with `@<Int>`: what is given counts, and not what is expected. */

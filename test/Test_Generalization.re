@@ -4,7 +4,7 @@ open Test_Statics_Prelude;
 
 module Written = Test_ImplicitQuantificationLaws;
 
-let check_program = (~poly, src, expected) => {
+let check_value = (src, expected) => {
   let (map, elaborated) = Test_Inference.checked(AtOnce.exp(src));
   check(list(string), src, [], messages(map));
   check(
@@ -13,6 +13,10 @@ let check_program = (~poly, src, expected) => {
     Written.result(snd(Test_Inference.checked(AtOnce.exp(expected)))),
     Written.result(elaborated),
   );
+  elaborated;
+};
+let check_program = (~poly,src,expected) => {
+  let elaborated = check_value(src,expected);
   let rec last = (e:Exp.t) => switch(e.term){
     | Let(_,_,{term:Let(_),_} as body) => last(body)
     | Let(_,def,_) => Written.inserts(def)
@@ -78,9 +82,17 @@ let reports = [
  counts(~uses=0,~failures=0,~unfinished=1,"let f = typfun a -> (test false end; fun (x : a) -> x) in 0"),
 ];
 
+let modules = [
+ ("module M = { let id(x) = x } in (M.id@<Int>(1), M.id(true))","(1,true)"),
+ ("module M = { let id = fun x -> x; let f = id(1) } in (M.f, M.id(true))","(1,true)"),
+ (compose ++ "module M = { let both = compose(id,id) } in (M.both@<Int>(1), M.both(true))","(1,true)"),
+ ("module M : { let id : ? -> ? } = { let id(x) = x } in (M.id(1), M.id(true))","(1,true)"),
+] |> List.map(~f=((src,expected)) =>
+ test_case(src,`Quick, () => ignore(check_value(src,expected))));
+
 let tests = (
   "Generalization",
-  observed @ reports @ List.map(functions @ computed, ~f=((poly, src, expected)) =>
+  observed @ reports @ modules @ List.map(functions @ computed, ~f=((poly, src, expected)) =>
     test_case(src, `Quick, () => check_program(~poly, src, expected))
   ),
 );

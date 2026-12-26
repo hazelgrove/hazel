@@ -388,7 +388,7 @@ let what_helps = (ctx: Ctx.t, ~ana: Typ.t, ~syn: Typ.t): string =>
                Typ.weak_head_normalize(ctx, ana),
              )
              && Typ.is_arrow(Typ.weak_head_normalize(ctx, syn))) {
-    "; a function is polymorphic only where its type is written, e.g. f : a -> a";
+    "; a polymorphic function can have a type such as f : a -> a";
   } else {
     "";
   };
