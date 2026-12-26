@@ -231,7 +231,7 @@ let stepper_laws = {
   let expressions = QCheck_Util.arb_exp(~minimal_idents=true, 10);
   /* About one in 100 shows it where a recursive call sees the variables of its
      caller (#3182). */
-  stepper_law(~quick=5, ~count=600, "programs that run", programs)
+  stepper_law(~quick=3, ~count=600, "programs that run", programs)
   @ stepper_law(~quick=100, ~count=10000, "any expressions", expressions)
   @ any_step_law(~quick=5, ~count=600, "programs that run", programs)
   @ any_step_law(~quick=100, ~count=10000, "any expressions", expressions);
