@@ -61,6 +61,7 @@ let suites =
       Test_PatternMatch.tests,
       Test_Equality.tests,
       Test_Printed.tests,
+      Test_Programs.tests,
       Test_Substitution.tests,
       Test_MapPieceIdentity.tests,
       Test_TypHash.tests,
@@ -142,6 +143,7 @@ let suites =
       Test_ObsBench.tests,
       Test_Ascriptions.tests,
       Test_LabelSoundness.tests,
+      Test_TypeSafety.tests,
       Test_LabeledFamilies.tests,
       Test_LabeledLiteral.tests,
     ]
