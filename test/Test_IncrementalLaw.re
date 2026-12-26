@@ -664,11 +664,13 @@ let definitions =
 type local_edit =
   | Head
   | Unfinished
+  | Broken
   | Replace;
 let local_edits = (edit, n, (index, digit)) => {
   let root = Sort.Exp;
   let member = EditorWork.member_function(n);
-  let source = "module M = {\nmodule N = {\n" ++ member ++ "\n}\n} in 0";
+  let source =
+    "module M = {\nmodule N = {\n" ++ member ++ ";\nlet g = 1\n}\n} in 0";
   let z = load(~root, source);
   let digit = string_of_int(digit);
   let number = EditorWork.literal(index);
@@ -692,6 +694,28 @@ let local_edits = (edit, n, (index, digit)) => {
         [Destruct(Local(Left, ByToken))],
       );
     require("deleted a local value", !contains(z, number));
+  | Broken =>
+    /* Changing "in" into a name leaves a missing operator in the
+       member, where the enclosing module determines its precedence. */
+    let row = n + 2;
+    let col = String.length(List.nth_exn(String.split_lines(source), row));
+    let at =
+      EditorWork.perform(
+        z,
+        [
+          Move(
+            Point(
+              {
+                row,
+                col,
+              },
+              None,
+            ),
+          ),
+        ],
+      );
+    let (z, _) = draw_edits(at, [Insert(digit)]);
+    require("changed the last in", contains(z, "in" ++ digit));
   | Replace =>
     let select = (row, col) =>
       Action.Select(
@@ -723,6 +747,7 @@ let nested_edits =
       (Head, "edit a local head"),
       (Unfinished, "leave a local definition unfinished"),
       (Replace, "replace a chain and restore it"),
+      (Broken, "turn the last in into a name"),
     ],
     ~f=((edit, description)) => {
       let law = (speed_level, n) =>

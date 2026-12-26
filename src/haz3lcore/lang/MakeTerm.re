@@ -327,19 +327,20 @@ let level_of = (seg: Segment.t): level => {
   };
 };
 
+let has_concave_grout =
+  Array.exists(~f=(p: Piece.t) =>
+    switch (p) {
+    | Grout({ shape: Concave, _ }) => true
+    | Grout({ shape: Convex, _ })
+    | Tile(_)
+    | Secondary(_)
+    | Projector(_) => false
+    }
+  );
+
 /* Segment.skel(~sort, level.seg). The collected skeleton is at sort Exp, and
  * only Mod and Sig read a segment differently: at a concave grout. */
 let skel_of = (~sort: Sort.t, level: level): Skel.t => {
-  let has_concave_grout =
-    Array.exists(~f=(p: Piece.t) =>
-      switch (p) {
-      | Grout({ shape: Concave, _ }) => true
-      | Grout({ shape: Convex, _ })
-      | Tile(_)
-      | Secondary(_)
-      | Projector(_) => false
-      }
-    );
   switch (level.skel) {
   | Some(skel)
       when
@@ -3454,7 +3455,12 @@ module Incr = {
               let stop = Option.value(sp.sep, ~default=sp.hi);
               let seg =
                 Array.to_list(Array.sub(lv.pieces, ~pos=lo, ~len=stop - lo));
-              Some((id, ItemSpans.top(~root=Exp, seg), true));
+              /* The member and its right operand share a skeleton.
+                 A missing operator binds differently at Mod and Exp,
+                 so leave that run to the member parser. */
+              let inner = ItemSpans.top(~root=Exp, seg);
+              has_concave_grout(inner.pieces)
+                ? None : Some((id, inner, true));
             } else {
               None;
             };
