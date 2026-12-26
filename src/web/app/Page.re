@@ -97,8 +97,7 @@ module Update = {
     switch (model.editors) {
     | Scratch(m) => get_scratchpad_editor(m)
     | Documentation(m) => get_scratchpad_editor(m)
-    | Tutorial(m) =>
-      List.nth_exn(m.exercises, m.current).cells.user_impl.editor
+    | Tutorial(m) => TutorialsMode.Model.get_current(m).cells.user_impl.editor
     | Exercises(m) => ExercisesMode.Model.get_editor(m)
     | Config(m) => (List.nth_exn(m.configs, m.current) |> snd).editor
     };
@@ -128,10 +127,7 @@ module Update = {
     | Scratch(m) => scratchpad_editors(m)
     | Documentation(m) => scratchpad_editors(m)
     | Tutorial(m) => [
-        (
-          None,
-          [List.nth_exn(m.exercises, m.current).cells.user_impl.editor],
-        ),
+        (None, [TutorialsMode.Model.get_current(m).cells.user_impl.editor]),
       ]
     | Exercises(m) =>
       ExercisesMode.Model.get_problem_editors(
@@ -335,7 +331,7 @@ module Update = {
         ~import_log,
         data,
         ~exercise_specs=ExerciseSettings.exercises,
-        ~tutorial_specs=TutorialSettings.lessons,
+        ~tutorial_lessons=TutorialSettings.lessons,
       );
       /* the imported color scheme: the theme is applied at startup, not
          by whichever mode is open */
