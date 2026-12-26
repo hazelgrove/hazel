@@ -659,6 +659,241 @@ let nested = [
   ),
 ];
 
+/* Compare with the program written at the type shown here, including the
+   errors on the very same terms. The examples without an application check
+   the rules we rely on when there is no type argument to find. */
+let tuple_examples = {
+  let point = "(a=Int, b=Int)";
+  let apply = "let apply : (a, a -> b) -> b = fun (x, f) -> f(x) in ";
+  let map_def = "let map : ([a], a -> b) -> [b] = fun (xs, f) -> case xs | [] => [] | x :: ys => f(x) :: map@<a, b>(ys, f) end in ";
+  let sub = "let sub : " ++ point ++ " -> Int = fun (a=x, b=y) -> x - y in ";
+  let single = "let f : (a=Int) -> Int = fun (a=x) -> x in ";
+  let deep = "let deep : (a=(b=Int)) -> Int = fun (a=(b=x)) -> x in ";
+  let p = "let p = (a=1, b=2) in ";
+  let q = "let q = (b=1) in ";
+  let n = "let n = 5 in ";
+  let c = "let c = true in ";
+  let nest =
+    sub
+    ++ single
+    ++ "let nest : (u="
+    ++ point
+    ++ ", v=(a=Int)) -> Int = fun (u=x, v=y) -> sub(x) + f(y) in ";
+  let member = sub ++ "module M = { let minus = sub } in ";
+  let named =
+    sub ++ "type Point = " ++ point ++ " in let diff : Point -> Int = sub in ";
+  let on_point = "apply@<" ++ point ++ ",Int>";
+  let over_points = "map@<" ++ point ++ ",Int>";
+  let points = "id@<[" ++ point ++ "]>";
+  let mixed = "id@<[?]>";
+  [
+    (apply ++ sub ++ on_point ++ "((10,3),sub)", Ok("7")),
+    (map_def ++ sub ++ over_points ++ "([(10,3)],sub)", Ok("[7]")),
+    (
+      map_def ++ sub ++ over_points ++ "([(10,3),(b=1,a=2)],sub)",
+      Ok("[7,1]"),
+    ),
+    (
+      map_def ++ sub ++ over_points ++ "([(b=1,a=2),(10,3)],sub)",
+      Ok("[1,7]"),
+    ),
+    (map_def ++ single ++ n ++ "map@<(a=Int),Int>([n],f)", Ok("[5]")),
+    (id ++ p ++ points ++ "([(10,3),p])", Ok("[(a=10,b=3),(a=1,b=2)]")),
+    (id ++ p ++ points ++ "([p,(10,3)])", Ok("[(a=1,b=2),(a=10,b=3)]")),
+    (
+      id ++ mixed ++ "([(10,3),(b=1,a=2),(a=1,b=2)])",
+      Error("List literal: NoMeet"),
+    ),
+    (
+      id ++ mixed ++ "([(a=1,b=2),(10,3),(b=1,a=2)])",
+      Error("List literal: NoMeet"),
+    ),
+    (
+      id ++ mixed ++ "([(b=1,a=2),(a=1,b=2),(10,3)])",
+      Error("List literal: NoMeet"),
+    ),
+    (
+      map_def ++ sub ++ over_points ++ "([(10,3,4)],sub)",
+      Error("Tuple literal: ExpectationMismatch"),
+    ),
+    ("let t : (a=(b=Int)) = (b=1) in t", Error("Label: InvalidLabel")),
+    (
+      apply ++ deep ++ "apply@<(a=(b=Int)),Int>((b=1),deep)",
+      Error("Label: InvalidLabel"),
+    ),
+    (apply ++ deep ++ q ++ "apply@<(a=(b=Int)),Int>(q,deep)", Ok("1")),
+    ("(a=1,b=2) :: [(10,3)]", Ok("[(a=1,b=2),(a=10,b=3)]")),
+    (
+      sub
+      ++ c
+      ++ "let g = fun f -> f(if c then (10,3) else (a=1,b=2)) in g(sub)",
+      Error("If expression: NoMeet"),
+    ),
+    (
+      sub
+      ++ c
+      ++ "let g = fun (f : (a=Int, b=Int) -> Int) -> f(if c then (10,3) else (a=1,b=2)) in g(sub)",
+      Ok("7"),
+    ),
+    (
+      "let f = fun x -> [(x,3),(true,4)] in f(1)",
+      Error("Number literal: ExpectationMismatch"),
+    ),
+    (
+      apply ++ sub ++ c ++ on_point ++ "((if c then (10,3) else (b=1,a=2)),sub)",
+      Ok("7"),
+    ),
+    (
+      apply ++ sub ++ on_point ++ "((if false then (10,3) else (b=1,a=2)),sub)",
+      Ok("1"),
+    ),
+    (
+      id ++ p ++ c ++ "id@<(a=Int, b=Int)>(if c then (10,3) else p)",
+      Ok("(a=10,b=3)"),
+    ),
+    (
+      id ++ c ++ "id@<?>(if c then (10,3) else (a=1,b=2))",
+      Error("If expression: NoMeet"),
+    ),
+    (
+      apply
+      ++ sub
+      ++ p
+      ++ c
+      ++ on_point
+      ++ "((case c | true => (10,3) | false => p end),sub)",
+      Ok("7"),
+    ),
+    (
+      id
+      ++ p
+      ++ c
+      ++ "id@<(a=Int, b=Int)>(case c | true => (10,3) | false => p end)",
+      Ok("(a=10,b=3)"),
+    ),
+    (
+      apply
+      ++ nest
+      ++ "apply@<(u=(a=Int, b=Int),v=(a=Int)),Int>(((10,3),5),nest)",
+      Ok("12"),
+    ),
+    (
+      apply
+      ++ nest
+      ++ "apply@<(u=(a=Int, b=Int),v=(a=Int)),Int>((v=5,u=(b=3,10)),nest)",
+      Ok("12"),
+    ),
+    (
+      map_def
+      ++ p
+      ++ n
+      ++ nest
+      ++ "map@<(u=(a=Int, b=Int),v=(a=Int)),Int>([((10,3),n),(v=2,u=p)],nest)",
+      Ok("[12,1]"),
+    ),
+    (apply ++ sub ++ on_point ++ "((b=3,10),sub)", Ok("7")),
+    (apply ++ sub ++ on_point ++ "((a=10,3),sub)", Ok("7")),
+    (apply ++ sub ++ on_point ++ "((3,a=10),sub)", Ok("7")),
+    (apply ++ sub ++ on_point ++ "((b=3,a=10),sub)", Ok("7")),
+    (apply ++ member ++ on_point ++ "((10,3),M.minus)", Ok("7")),
+    (map_def ++ member ++ over_points ++ "([(10,3)],M.minus)", Ok("[7]")),
+    (apply ++ named ++ "apply@<Point,Int>((10,3),diff)", Ok("7")),
+    (
+      map_def ++ named ++ "map@<Point,Int>([(10,3),(b=1,a=2)],diff)",
+      Ok("[7,1]"),
+    ),
+    (
+      apply ++ sub ++ "apply@<(b=Int,a=Int),Int>((10,3),sub(b=_,a=_))",
+      Ok("-7"),
+    ),
+    (
+      map_def ++ sub ++ "map@<(b=Int,a=Int),Int>([(10,3)],sub(b=_,a=_))",
+      Ok("[-7]"),
+    ),
+    (
+      map_def ++ single ++ n ++ "map@<(a=Int),Int>([5,(a=3),n],f)",
+      Ok("[5,3,5]"),
+    ),
+    (
+      map_def ++ deep ++ q ++ "map@<(a=(b=Int)),Int>([q,(a=(b=2))],deep)",
+      Ok("[1,2]"),
+    ),
+    (apply ++ deep ++ "apply@<(a=(b=Int)),Int>(1,deep)", Ok("1")),
+    (
+      id ++ "let t : (a=Int, b=Int) = id@<(a=Int, b=Int)>(10,3) in t",
+      Ok("(a=10,b=3)"),
+    ),
+    (
+      id
+      ++ "let t : [(a=Int, b=Int)] = id@<[(a=Int, b=Int)]>([(10,3),(a=2,b=1)]) in t",
+      Ok("[(a=10,b=3),(a=2,b=1)]"),
+    ),
+    (
+      map_def ++ sub ++ over_points ++ "([(true,3)],sub)",
+      Error("Boolean literal: ExpectationMismatch"),
+    ),
+    (
+      apply ++ sub ++ on_point ++ "((10,false),sub)",
+      Error("Boolean literal: ExpectationMismatch"),
+    ),
+    (id ++ "id@<[(Int, Int)]>([(10,3),(4,2)])", Ok("[(10,3),(4,2)]")),
+    (id ++ points ++ "([(a=1,b=2),(a=3,b=4)])", Ok("[(a=1,b=2),(a=3,b=4)]")),
+    (
+      p ++ pair ++ "pair@<(a=Int, b=Int)>((10,3),p)",
+      Ok("[(a=10,b=3),(a=1,b=2)]"),
+    ),
+    (
+      id ++ p ++ points ++ "([(10,3),(b=1,a=2),p])",
+      Ok("[(a=10,b=3),(a=2,b=1),(a=1,b=2)]"),
+    ),
+    (
+      id ++ p ++ "id@<[[(a=Int, b=Int)]]>([[p],[(10,3)]])",
+      Ok("[[(a=1,b=2)],[(a=10,b=3)]]"),
+    ),
+    (
+      id ++ mixed ++ "([(10,3),(a=1,b=2),(b=1,a=2)])",
+      Error("List literal: NoMeet"),
+    ),
+    (
+      id ++ mixed ++ "([(a=1,b=2),(b=1,a=2),(10,3)])",
+      Error("List literal: NoMeet"),
+    ),
+    (
+      id ++ mixed ++ "([(b=1,a=2),(10,3),(a=1,b=2)])",
+      Error("List literal: NoMeet"),
+    ),
+  ];
+};
+let check_tuple = ((src, expected)) => {
+  let { written, left_out, instances } = program_of(Written.same(src));
+  let (m, el) = checked(left_out);
+  let (m', _) = checked(written);
+  check(bool, src, true, same_errors(~instances, m, m'));
+  check(
+    list(string),
+    src,
+    [],
+    types_that_differ(~instances, ~holds=Typ.equal_up_to_aliases, m, m'),
+  );
+  switch (expected) {
+  | Ok(value) =>
+    check(list(string), src, [], messages(m));
+    check(
+      Test_Evaluator_Prelude.testable_exp(),
+      src,
+      Written.result(snd(checked(AtOnce.exp(value)))),
+      Written.result(el),
+    );
+  | Error(mark) =>
+    check(
+      list(string),
+      src,
+      [mark],
+      List.dedup_and_sort(Written.marks(m), ~compare=String.compare),
+    )
+  };
+};
+
 let tests = (
   "Inference",
   List.concat([
@@ -802,6 +1037,11 @@ let tests = (
         },
       ),
     ],
+    List.mapi(List.chunks_of(tuple_examples, ~length=8), ~f=(i, examples) =>
+      test_case("tuple arguments " ++ Int.to_string(i), `Quick, () =>
+        List.iter(examples, ~f=check_tuple)
+      )
+    ),
     Written.law(
       ~quick=7,
       "a program means what it does with its type arguments written out",
