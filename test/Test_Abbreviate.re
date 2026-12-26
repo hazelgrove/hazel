@@ -1757,6 +1757,29 @@ let reads = kept => {
   true;
 };
 
+let annotation_tests = [
+  test_case(
+    "a signature in a value keeps its types, cut or whole",
+    `Quick,
+    () => {
+      let value = parse("f@<{let x : Int; let y : String}>(1)");
+      let shown = budget =>
+        utility.seg_to_string(
+          fst(ProbeUtil.abbreviated_seg_of(utility, budget, value)),
+        );
+      let whole = shown(100);
+      check(string, "whole", "f @< { let x:Int; let y:String } > (1)", whole);
+      /* A name without its type would look like all that the item says. */
+      for (budget in 1 to display_width(whole)) {
+        let shown = shown(budget);
+        List.iter(["let x;", "let x }", "let y;", "let y }"], ~f=substring =>
+          check(bool, shown, false, String.is_substring(shown, ~substring))
+        );
+      };
+    },
+  ),
+];
+
 let laws =
   law("printed width agrees and never exceeds the limit", (x, _, _, b) => {
     let (y, n) = shorten(b, x);
@@ -1794,5 +1817,6 @@ let tests = (
   @ count_annotation_tests
   @ unit_cost_atom_tests
   @ module_abbreviation_tests
+  @ annotation_tests
   @ laws,
 );

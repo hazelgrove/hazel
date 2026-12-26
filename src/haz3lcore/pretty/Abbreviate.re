@@ -220,25 +220,29 @@ let guard = limit => {
     };
   };
 };
-let whole = (limit, node) => {
+let whole = (~cleanup, limit, node) => {
   let check = guard(limit);
   let step = (k, x) => {
     check();
     k(x);
   };
   /* Probe cleanup applies to values. In particular a signature's
-     ascribed patterns belong to the type and must keep their types. */
-  let runtime =
-    switch (node) {
-    | Exp(_) => true
-    | _ => false
-    };
+     ascribed patterns belong to the type and must keep their types,
+     also where the type is part of a value. */
+  let cleaning = ref(cleanup);
+  let step_typ = (k, x) => {
+    let outside = cleaning^;
+    cleaning := false;
+    let x = step(k, x);
+    cleaning := outside;
+    x;
+  };
   try({
     let prepared =
       Any.map_term(
-        ~f_exp=(k, x) => step(k, runtime ? value(x) : x),
-        ~f_pat=(k, x) => step(k, runtime ? pattern(x) : x),
-        ~f_typ=step,
+        ~f_exp=(k, x) => step(k, cleaning^ ? value(x) : x),
+        ~f_pat=(k, x) => step(k, cleaning^ ? pattern(x) : x),
+        ~f_typ=step_typ,
         ~f_tpat=step,
         ~f_mod=step,
         ~f_mpat=step,
@@ -258,7 +262,7 @@ let whole = (limit, node) => {
             ),
         node,
       );
-    Some(runtime ? prepared : node);
+    Some(cleanup ? prepared : node);
   }) {
   | Large => None
   };
@@ -710,12 +714,21 @@ let shorten = (~render, available, root) => {
       None;
     };
   };
-  let rec grow = (budget, put, original, credit) => {
-    let node =
+  let rec grow = (~cleanup, budget, put, original, credit) => {
+    /* As in [whole], nothing inside a type is cleaned up. */
+    let (cleanup, node) =
       switch ((original: Any.t)) {
-      | Exp(e) => Exp(value(e))
-      | Pat(p) => Pat(pattern(p))
-      | _ => original
+      | Exp(e) => (cleanup, cleanup ? Exp(value(e)) : original)
+      | Pat(p) => (cleanup, cleanup ? Pat(pattern(p)) : original)
+      | Typ(_) => (false, original)
+      | TPat(_)
+      | Rul(_)
+      | Drv(_)
+      | Mod(_)
+      | Sig(_)
+      | MPat(_)
+      | Label(_)
+      | Any(_) => (cleanup, original)
       };
     let offer = put(budget);
     /* A runtime numeric literal has no recorded lexeme. Its exact token
@@ -741,7 +754,7 @@ let shorten = (~render, available, root) => {
     };
     if (many_items || too_long
         || !
-             Option.exists(whole(room, node), ~f=x =>
+             Option.exists(whole(~cleanup, room, node), ~f=x =>
                Option.is_some(offer(x))
              )) {
       switch (token(node)) {
@@ -773,7 +786,7 @@ let shorten = (~render, available, root) => {
                   columns(Atom.to_literal(a))
                 | _ => ellipsis_cost
                 };
-              grow(budget, put_child, slot.original, credit);
+              grow(~cleanup, budget, put_child, slot.original, credit);
             };
             in_order(budget, used, even, seg, slots, visit);
           },
@@ -781,7 +794,7 @@ let shorten = (~render, available, root) => {
       };
     };
   };
-  grow(limit, try_show, root, 0);
+  grow(~cleanup=true, limit, try_show, root, 0);
   switch (best^) {
   | Some(answer) => answer
   | None =>
