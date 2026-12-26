@@ -340,7 +340,11 @@ let tests = (
           ["let x in ", "if a else b ; ", "type T in ", ") ; "],
           ~f=first => {
             let text = first ++ rest;
-            Alcotest.(check(bool))(first, true, is_cut(~min_segment_size=1, text, ~root=Exp));
+            Alcotest.(check(bool))(
+              first,
+              true,
+              is_cut(~min_segment_size=1, text, ~root=Exp),
+            );
             Alcotest.(check(bool))(
               first,
               true,
