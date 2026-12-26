@@ -21,6 +21,7 @@ type move =
   | Local(Util.Direction.t, chunkiness)
   | Vertical(vertical, chunkiness)
   | Point(Util.Point.t, option(chunkiness))
+  | SplicePoint(Util.Id.t, Util.Point.t)
   | Goal(goal);
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type rel =

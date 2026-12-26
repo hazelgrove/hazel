@@ -1814,6 +1814,21 @@ let rec splices = (segment: t): list(Base.splice) =>
     segment,
   );
 
+/* The splices of this segment's own frame: in tile children and in other
+ * splices' content, but not in a projector in it, whose splices are its
+ * own. */
+let rec direct_splices = (segment: t): list(Base.splice) =>
+  List.concat_map(
+    ~f=
+      fun
+      | Piece.Secondary(_)
+      | Grout(_)
+      | Projector(_) => []
+      | Splice(s) => [s, ...direct_splices(s.content)]
+      | Tile(t) => List.concat_map(~f=direct_splices, t.children),
+    segment,
+  );
+
 /* Projectors visible in this segment's own frame: those in the segment or
  * inside tile children, but not across splice or projector boundaries
  * (those belong to other frames). */

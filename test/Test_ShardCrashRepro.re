@@ -472,12 +472,16 @@ let tests = {
 let pairs_of_siblings = ((l, r): Siblings.t) =>
   id_shard_pairs(l) @ id_shard_pairs(r);
 
-let pairs_of_ancestor = (a: Ancestor.t) => {
-  let own = List.map(~f=i => (a.id, i), fst(a.shards) @ snd(a.shards));
-  let kids =
-    List.concat_map(~f=id_shard_pairs, fst(a.children) @ snd(a.children));
-  own @ kids;
-};
+let pairs_of_ancestor = (a: Ancestor.t) =>
+  switch (a) {
+  | Tile(a) =>
+    let own = List.map(~f=i => (a.id, i), fst(a.shards) @ snd(a.shards));
+    let kids =
+      List.concat_map(~f=id_shard_pairs, fst(a.children) @ snd(a.children));
+    own @ kids;
+  | Projector(a) => id_shard_pairs(a.before) @ id_shard_pairs(a.after)
+  | Splice(_) => []
+  };
 
 let zipper_pairs = (z: Zipper.t): list((Id.t, int)) =>
   id_shard_pairs(z.selection.content)

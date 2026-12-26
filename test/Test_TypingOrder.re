@@ -218,16 +218,21 @@ let print =
 /* How many characters of the text are left of the caret. */
 let offset = (z: Zipper.t): int => {
   let left_of = ((a, (pre, _)): Ancestors.generation): Segment.t =>
-    pre
-    @ [
-      Piece.Tile({
-        id: a.id,
-        form: a.form,
-        sort: a.sort,
-        shards: fst(a.shards),
-        children: fst(a.children),
-      }),
-    ];
+    switch (a) {
+    | Tile(a) =>
+      pre
+      @ [
+        Piece.Tile({
+          id: a.id,
+          form: a.form,
+          sort: a.sort,
+          shards: fst(a.shards),
+          children: fst(a.children),
+        }),
+      ]
+    | Projector(a) => pre @ a.before
+    | Splice(_) => pre
+    };
   let whole =
     List.map(~f=left_of, z.relatives.ancestors)
     @ [fst(z.relatives.siblings)]

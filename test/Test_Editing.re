@@ -3398,7 +3398,9 @@ let shard_theft_tests = [
               let anc_info =
                 switch (z'.relatives.ancestors) {
                 | [] => "no ancestor"
-                | [(a, _), ..._] =>
+                | [(Projector(_), _), ..._] => "ancestor: projector"
+                | [(Splice(_), _), ..._] => "ancestor: splice"
+                | [(Tile(a), _), ..._] =>
                   let label = String.concat(~sep=",", Ancestor.label(a));
                   let (sl, sr) = a.shards;
                   let shards =

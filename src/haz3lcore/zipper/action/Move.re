@@ -185,13 +185,14 @@ let relatives_beside_id =
               | [c, ...after] => (c, after)
               | [] => failwith("relatives_beside_id: child index")
               };
-            let anc: Ancestor.t = {
-              id: t.id,
-              form: t.form,
-              sort: t.sort,
-              shards: ListUtil.split_n(k + 1, t.shards),
-              children: (before, after),
-            };
+            let anc =
+              Ancestor.Tile({
+                id: t.id,
+                form: t.form,
+                sort: t.sort,
+                shards: ListUtil.split_n(k + 1, t.shards),
+                children: (before, after),
+              });
             switch (in_seg(c, [(anc, sibs), ...ancestors])) {
             | Some(_) as found => found
             | None => child(k + 1)
@@ -388,6 +389,136 @@ let to_point = (~measured: Measured.t, ~goal: Point.t, z: t): option(t) =>
     |> Option.value(~default=z),
   );
 
+/* Out of the splice the caret is in, at its [d] edge: into the next
+ * splice of the same projector that way, or else out beside the
+ * projector. */
+let exit_current_splice = (d: Direction.t, z: t): option(t) => {
+  let+ relatives = Relatives.exit_splice(d, unselect(z).relatives);
+  {
+    ...z,
+    selection: Selection.mk([]),
+    caret: Outer,
+    relatives: Relatives.reassemble(relatives),
+  };
+};
+
+/* Into the projector beside the caret on side [d], if it has splices:
+ * moving right lands at the left edge of its first splice, moving left at
+ * the right edge of its last. A projector without splices is passed whole,
+ * as a piece. */
+let enter_neighbor_projector = (d: Direction.t, z: t): option(t) =>
+  switch (z.caret, Selection.is_empty(z.selection)) {
+  | (Outer, true) =>
+    switch (Relatives.pop(d, z.relatives)) {
+    | Some((Projector(pr), rs)) =>
+      Relatives.enter_projector(d, pr, rs.siblings, rs.ancestors)
+      |> Option.map(~f=relatives =>
+           {
+             ...z,
+             relatives,
+           }
+         )
+    | _ => None
+    }
+  | (Outer, false)
+  | (Inner(_), _) => None
+  };
+
+/* The caret at the far left of the whole program, out of any splice. */
+let to_top = (z: t): t => {
+  let z = unselect(z);
+  {
+    ...z,
+    caret: Outer,
+    relatives: {
+      siblings: (Segment.empty, Zipper.zip(z)),
+      ancestors: [],
+    },
+  };
+};
+
+/* Into the splice [splice_id], wherever it is: its projector may be in
+ * another projector's splice, so that one is entered first. The caret lands
+ * at the splice's left edge. */
+let rec enter_splice_by_id =
+        (~projectors: Id.Map.t(Base.projector), ~splice_id: Id.t, z: t)
+        : option(t) => {
+  let bindings = Id.Map.to_alist(projectors);
+  /* The projector whose own syntax holds the splice, not through another
+     projector in it */
+  let* (pr_id, _) =
+    List.find(bindings, ~f=((_, pr: Base.projector)) =>
+      List.exists(Segment.direct_splices(pr.syntax), ~f=(s: Base.splice) =>
+        Id.equal(s.id, splice_id)
+      )
+    );
+  /* The splice that projector is in, if any */
+  let parent_splice =
+    bindings
+    |> List.concat_map(~f=((_, pr: Base.projector)) =>
+         Segment.direct_splices(pr.syntax)
+       )
+    |> List.find(~f=(s: Base.splice) =>
+         List.exists(
+           Segment.frame_projector_ids(s.content),
+           ~f=Id.equal(pr_id),
+         )
+       );
+  let* z =
+    switch (parent_splice) {
+    | Some(s) => enter_splice_by_id(~projectors, ~splice_id=s.id, z)
+    | None => Some(to_top(z))
+    };
+  let at_host = ((_, r): Zipper.neighbors) =>
+    switch (r) {
+    | Some(p) => Id.equal(Piece.id(p), pr_id)
+    | None => false
+    };
+  let* z =
+    at_host(Zipper.generalized_neighbors(z))
+      ? Some(z) : do_until(move(Right), at_host, z);
+  switch (Relatives.pop(Right, z.relatives)) {
+  | Some((Projector(pr), rs)) when Id.equal(pr.id, pr_id) =>
+    let+ relatives =
+      Relatives.enter_projector(
+        ~pred=(s: Base.splice) => Id.equal(s.id, splice_id),
+        Right,
+        pr,
+        rs.siblings,
+        rs.ancestors,
+      );
+    {
+      ...z,
+      caret: Outer,
+      relatives,
+    };
+  | _ => None
+  };
+};
+
+/* The caret at [goal] in the frame of splice [splice_id], entering it first
+ * if the caret is not in it already. [measured] is the splice's own. */
+let to_splice_point =
+    (
+      ~measured: Measured.t,
+      ~projectors: Id.Map.t(Base.projector),
+      ~splice_id: Id.t,
+      ~goal: Point.t,
+      z: t,
+    )
+    : option(t) => {
+  let* z =
+    switch (Zipper.splice_context(z)) {
+    | Some(id) when Id.equal(id, splice_id) => Some(unselect(z))
+    | Some(_)
+    | None => enter_splice_by_id(~projectors, ~splice_id, z)
+    };
+  /* A point is reached by walking the caret, which stays in the splice. */
+  let (frame, around) = Zipper.split_frame(z);
+  let+ frame = to_point(~measured, ~goal, frame);
+  Zipper.rejoin_frame(around, frame);
+};
+
 let to_start: t => t = do_to_extreme(local(ByToken, Left));
 
 let to_end: t => t = do_to_extreme(local(ByToken, Right));
@@ -514,6 +645,8 @@ let move_dispatch =
   | Line(d) => to_linebreak(d, z)
   | Vertical(d, _) => vertical(~measured, ~refractor_rows, ~col_target, d, z)
   | Point(goal, _) => to_point(~measured, ~goal, z)
+  /* Needs the splice's own measured, which Perform has. */
+  | SplicePoint(_) => None
   | Goal(Hole(d)) => to_next_grout(d, z)
   | Goal(NextProblem(d)) => to_next_problem(~measured, ~problem_ids, d, z)
   | Goal(TileId(id)) => jump_to_tile(z, id)
@@ -533,6 +666,7 @@ let pre_unselect = (a: Action.move, z: t): t => {
     | End
     | Line(_)
     | Point(_)
+    | SplicePoint(_)
     | Goal(_) => z.selection.focus
     };
   let landing_at_anchor = d != z.selection.focus;

@@ -34,6 +34,10 @@ type move =
    * Move(Point(...)), which always lands the caret at the closest
    * grid position. */
   | Point(Point.t, option(chunkiness))
+  /* A point in a splice's own frame, from that splice's sub-editor, whose
+   * coordinates are its own: the caret goes into the splice, if it is not
+   * there already, and to the point there. */
+  | SplicePoint([@equal (_, _) => true] Id.t, Point.t)
   | Goal(goal);
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]

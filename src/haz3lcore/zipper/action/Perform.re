@@ -505,6 +505,26 @@ let act =
       ~root,
     )
   | AdjustIndent(d, _) => Ok(adjust_indent_with_comments(~syntax, d, z))
+  /* Dragging out a selection in a splice is not done yet: the caret goes
+     to the point. */
+  | Move(SplicePoint(splice_id, goal))
+  | Select(Resize(SplicePoint(splice_id, goal))) =>
+    switch (CachedSyntax.splice_opt(splice_id, syntax)) {
+    | None => Error(Cant_move)
+    | Some(splice) =>
+      Move.to_splice_point(
+        ~measured=splice.measured,
+        ~projectors=syntax.projectors,
+        ~splice_id,
+        ~goal,
+        z,
+      )
+      |> return(Cant_move)
+    }
+  /* An arrow into a projector with splices goes into the nearest one. */
+  | Move(Local(d, _))
+      when Option.is_some(Move.enter_neighbor_projector(d, z)) =>
+    Move.enter_neighbor_projector(d, z) |> return(Cant_move)
   | Move(d) =>
     Move.go(
       ~statics=statics.info_map,
@@ -933,7 +953,7 @@ let settle =
   };
 };
 
-let go =
+let run =
     (~settings, ~statics, ~syntax, ~root, a: Action.t, state)
     : Action.Result.t(Zipper.t) => {
   let (a, z) = resolve(~settings, a, state.zipper);
@@ -950,4 +970,76 @@ let go =
     },
   )
   |> Result.map(~f=z' => settle(~statics, ~was=z, ~root, a, z') |> reformat);
+};
+
+/* With the caret in a splice, an action acts on the splice's content as on a
+   program of its own, at the splice's sort and in its own measured frame,
+   and what it makes is put back in the splice. */
+let go =
+    (~settings, ~statics, ~syntax: CachedSyntax.t, ~root, a: Action.t, state)
+    : Action.Result.t(Zipper.t) => {
+  let (frame, around) = Zipper.split_frame(state.zipper);
+  switch (around, a) {
+  | ([], _)
+  /* These name a projector by its index, or a splice by its id. */
+  | (
+      _,
+      Project(_) | Move(SplicePoint(_)) | Select(Resize(SplicePoint(_))),
+    ) =>
+    run(~settings, ~statics, ~syntax, ~root, a, state)
+  /* A point in the root frame, from its editor: the caret leaves the
+     splice for it. */
+  | (_, Move(Point(_)) | Select(Resize(Point(_)))) =>
+    run(
+      ~settings,
+      ~statics,
+      ~syntax,
+      ~root,
+      a,
+      {
+        ...state,
+        zipper: Move.to_top(state.zipper),
+      },
+    )
+  | ([(splice, _), ..._], _) =>
+    let syntax =
+      switch (
+        Option.bind(Zipper.splice_context(state.zipper), ~f=id =>
+          CachedSyntax.splice_opt(id, syntax)
+        )
+      ) {
+      | Some(s) => {
+          ...syntax,
+          segment: s.segment,
+          measured: s.measured,
+        }
+      | None => syntax
+      };
+    let root = Ancestor.sort(splice);
+    switch (
+      run(
+        ~settings,
+        ~statics,
+        ~syntax,
+        ~root,
+        a,
+        {
+          ...state,
+          zipper: frame,
+        },
+      )
+    ) {
+    | Ok(z) => Ok(Zipper.rejoin_frame(around, z))
+    | Error(_) as error =>
+      /* At the splice's edge, a move leaves it. */
+      let exit = d =>
+        Move.exit_current_splice(d, state.zipper) |> return(Cant_move);
+      switch (a) {
+      | Move(Local(d, _)) => exit(d)
+      | Move(Vertical(Up, _)) => exit(Left)
+      | Move(Vertical(Down, _)) => exit(Right)
+      | _ => error
+      };
+    };
+  };
 };

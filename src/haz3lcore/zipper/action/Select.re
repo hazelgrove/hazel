@@ -425,7 +425,7 @@ let term_id_of = (p: Piece.t, rel: Indicated.relation, z: t): option(Id.t) => {
     | (Form.Compound(Rule), Some(Tile({ form: Form.Compound(Rule), _ })))
         when rel == Parent =>
       switch (z.relatives.ancestors) {
-      | [_, (gp, _), ..._] => Some(gp.id)
+      | [_, (gp, _), ..._] => Some(Ancestor.id(gp))
       | _ => None
       }
     | _ => Some(Piece.id(p))

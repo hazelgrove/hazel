@@ -64,6 +64,8 @@ let holes: Base.segment => list(Grout.t);
 /* Every splice in a segment, nested ones too: in tile children, projector
    syntax and other splices' content. */
 let splices: Base.segment => list(Base.splice);
+/* The splices of a segment's own frame: not those in a projector in it. */
+let direct_splices: Base.segment => list(Base.splice);
 /* The projectors a segment's own frame draws: not those in a splice or in
    another projector's syntax, which other frames draw. */
 let frame_projector_ids: Base.segment => list(Util.Id.t);

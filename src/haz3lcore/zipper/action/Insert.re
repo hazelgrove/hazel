@@ -22,9 +22,13 @@ let place = (z: t, ~root): Form.Expansion.place => {
             },
         fst(z.relatives.siblings),
       )
-      || Option.exists(Ancestors.parent(z.relatives.ancestors), ~f=a =>
-           Form.has_label_of(a.form, Case)
-         )
+      || (
+        switch (Ancestors.parent(z.relatives.ancestors)) {
+        | Some(Tile(a)) => Form.has_label_of(a.form, Case)
+        | Some(Projector(_) | Splice(_))
+        | None => false
+        }
+      )
     ),
 };
 
@@ -516,13 +520,14 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
       relatives;
   let label = delimiter_label(char);
   let (form, sort) = Form.classify_label(sort, label);
-  let ancestor: Ancestor.t = {
-    id: Id.mk(),
-    form,
-    sort,
-    shards: ([0], [1]),
-    children: ([], []),
-  };
+  let ancestor =
+    Ancestor.Tile({
+      id: Id.mk(),
+      form,
+      sort,
+      shards: ([0], [1]),
+      children: ([], []),
+    });
   /* Re-ID incomplete shards in the content whose counterparts remain
    * outside, beside or around it. Wrapping places these at different nesting
    * levels, and shared IDs would cause MakeTerm to create duplicate
@@ -533,7 +538,7 @@ let wrap_balanced = (char: string, z: t, ~root): t => {
       |> Segment.incomplete_tiles
       |> List.map(~f=(t: Tile.t) => t.id)
     )
-    @ List.map(outside.ancestors, ~f=((a, _)) => a.id);
+    @ List.map(outside.ancestors, ~f=((a, _)) => Ancestor.id(a));
   let content =
     List.map(
       ~f=

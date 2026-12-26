@@ -138,20 +138,20 @@ let move_to_id_anc = (z: t, (id, shard, child_idx)): option(t) => {
   let z = move_to_start(z);
   let rec go = (z: t, best: option(t)): option(t) => {
     let match_opt =
-      List.find(
-        ~f=
-          (a: Ancestors.generation) =>
-            Id.equal(fst(a).id, id)
-            && Option.equal(
-                 Int.equal,
-                 fst(a).shards |> fst |> List.hd,
-                 shard,
-               ),
-        z.relatives.ancestors,
+      List.find_map(z.relatives.ancestors, ~f=((a, _): Ancestors.generation) =>
+        switch (Ancestor.is_tile(a)) {
+        | Some(a)
+            when
+              Id.equal(a.id, id)
+              && Option.equal(Int.equal, a.shards |> fst |> List.hd, shard) =>
+          Some(a)
+        | Some(_)
+        | None => None
+        }
       );
     let (best, found_exact) =
       switch (match_opt) {
-      | Some((anc, _)) =>
+      | Some(anc) =>
         let current_child = List.length(fst(anc.children));
         if (current_child == child_idx) {
           (Some(z), true);
@@ -161,12 +161,17 @@ let move_to_id_anc = (z: t, (id, shard, child_idx)): option(t) => {
             | None => true
             | Some(best_z) =>
               switch (
-                List.find(
-                  ~f=(a: Ancestors.generation) => Id.equal(fst(a).id, id),
+                List.find_map(
                   best_z.relatives.ancestors,
+                  ~f=((a, _): Ancestors.generation) =>
+                  switch (Ancestor.is_tile(a)) {
+                  | Some(a) when Id.equal(a.id, id) => Some(a)
+                  | Some(_)
+                  | None => None
+                  }
                 )
               ) {
-              | Some((best_anc, _)) =>
+              | Some(best_anc) =>
                 current_child > List.length(fst(best_anc.children))
               | None => true
               }
@@ -281,11 +286,13 @@ let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
   let predecessor_ids = collect_predecessor_ids(z);
   let ancestor_ids =
     z.relatives.ancestors
-    |> List.map(~f=((anc: Ancestor.t, _sibs)) =>
-         (
-           anc.id,
-           anc.shards |> fst |> List.hd,
-           List.length(fst(anc.children)),
+    |> List.filter_map(~f=((anc: Ancestor.t, _sibs)) =>
+         Option.map(Ancestor.is_tile(anc), ~f=(anc: Ancestor.tile_anc) =>
+           (
+             anc.id,
+             anc.shards |> fst |> List.hd,
+             List.length(fst(anc.children)),
+           )
          )
        );
   let selection_anchor = get_selection_anchor_info(~cursor_edge, z);

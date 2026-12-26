@@ -40,6 +40,23 @@ let vertical:
   option(ZipperBase.t);
 let to_point:
   (~measured: Measured.t, ~goal: Util.Point.t, Zipper.t) => option(Zipper.t);
+/* Out of the splice the caret is in, at its [d] edge. */
+let exit_current_splice: (Util.Direction.t, Zipper.t) => option(Zipper.t);
+/* Into the projector beside the caret on side [d], if it has splices. */
+let enter_neighbor_projector:
+  (Util.Direction.t, Zipper.t) => option(Zipper.t);
+/* The caret at the far left of the whole program, out of any splice. */
+let to_top: Zipper.t => Zipper.t;
+/* The caret at a point in a splice's own frame, entering it if need be. */
+let to_splice_point:
+  (
+    ~measured: Measured.t,
+    ~projectors: Util.Id.Map.t(Base.projector),
+    ~splice_id: Util.Id.t,
+    ~goal: Util.Point.t,
+    Zipper.t
+  ) =>
+  option(Zipper.t);
 let to_start: Zipper.t => Zipper.t;
 let to_end: Zipper.t => Zipper.t;
 let to_linebreak_raw: (Util.Direction.t, Zipper.t) => option(Zipper.t);
