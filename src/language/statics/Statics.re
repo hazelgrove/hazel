@@ -2634,15 +2634,16 @@ and uexp_to_info_map_core =
       let (p, p_elab, m) =
         go_pat(~is_synswitch=false, ~co_ctx=e.co_ctx, ~ana=mode_pat, p, m);
       let elab_syn_ty_fun = Arrow(p.ty, e.elab_syn_ty) |> Typ.temp;
-      /* Irrefutable patterns exhaust any type: skip the coverage check
-         and, more importantly, the deep normalize it requires. */
+      /* Once, for the coverage check and the elaboration: it can be large. */
+      let param_ty = embedded_typ(ctx, p.ty);
+      /* Irrefutable patterns exhaust any type: skip the coverage check. */
       let p_constraint = Info.pat_constraint(p);
       let marks_fun =
         if (Coverage.Constraint.is_irrefutable(p_constraint)) {
           [];
         } else {
           let Coverage.CheckMatrix.{ exhaustiveness, _ } =
-            Coverage.check([p_constraint], Typ.normalize(ctx, p.ty));
+            Coverage.check([p_constraint], param_ty);
           switch (exhaustiveness) {
           | Exhaustive => []
           | Inexhaustive(unseen_pattern) => [
@@ -2651,12 +2652,7 @@ and uexp_to_info_map_core =
           };
         };
       let elab_term =
-        Fun(
-          cast_param(ctx, p_elab, p.ty),
-          e_elab,
-          Some(embedded_typ(ctx, p.ty)),
-          n,
-        )
+        Fun(cast_param(ctx, p_elab, p.ty), e_elab, Some(param_ty), n)
         |> rewrap;
       add(
         ~elab_term,
