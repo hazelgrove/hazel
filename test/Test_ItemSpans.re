@@ -139,8 +139,9 @@ let sub = (arr: array(Piece.t), a: int, b: int): string =>
     Array.to_list(Array.sub(arr, ~pos=a, ~len=max(0, b - a))),
   );
 
-/* one level: its slices partition it, each core lies in its slice, and
-   base_col is the indentation of the line the core starts on */
+/* The slices partition the level, each core lies in its slice and
+   base_col is the indentation of the line the core starts on. A line
+   claimed for layout belongs to at most one item. */
 let check_level =
     (
       ~name: string,
@@ -162,6 +163,7 @@ let check_level =
       ),
       ...t.diffs,
     ];
+  let line_end = ref(0);
   Array.iteri(
     ~f=
       (k, sp: S.span) => {
@@ -171,6 +173,15 @@ let check_level =
         if (!lo_ok || !hi_ok || !(sp.lo <= c0 && c0 <= c1 && c1 <= sp.hi)) {
           diff(Stdlib.Printf.sprintf("span %d breaks the partition", k));
         };
+        Option.iter(
+          sp.lines,
+          ~f=((a, b)) => {
+            if (a < line_end^ || a >= b) {
+              diff(Stdlib.Printf.sprintf("span %d repeats a line", k));
+            };
+            line_end := b;
+          },
+        );
         let id = Piece.id(lv.pieces[c0]);
         if (Stdlib.Hashtbl.find_opt(indent_of, id) != Some(sp.base_col)) {
           diff(
@@ -506,6 +517,19 @@ let incomplete = () => {
         CorpusUtil.incomplete_programs,
       ),
     );
+  /* Insert a stray closer before a comment. The missing semicolon
+     before the comment and the blank line after it end one member. */
+  let root = Sort.Mod;
+  let z =
+    Zipper.unzip(~direction=Left, CorpusUtil.seg_of(~root, "#h#\n\n1"));
+  let z = Test_RoundtripFuzz.apply_at(~root, z, Insert("}"));
+  check_program(
+    ~ends=Read,
+    t,
+    ~name="closer before a comment",
+    ~root,
+    Zipper.unselect_and_zip(z),
+  );
   report("incomplete", t);
   check(int, "diffs", 0, List.length(t.diffs));
 };
