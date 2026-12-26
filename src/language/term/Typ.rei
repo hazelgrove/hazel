@@ -605,8 +605,7 @@ let resolved_items:
    is bound as and what it is called, made a reference to the member by where it
    is:
    `T` is `this.T`, and a path `I.T` from the module `I` is `this.I.T`. */
-let to_member_refs:
-  (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
+let to_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
 
 /* A reference to a sibling member as it reads in the signature: `T`, `I.T`. */
 let member_as_written: Grammar.member_ref => t;

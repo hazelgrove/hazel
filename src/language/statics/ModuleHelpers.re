@@ -135,8 +135,7 @@ let exported_type =
   let keep = Ctx.TyVarMap.mem(siblings);
   let leave = Typ.leave_scope(~keep, ~inner, ~outer);
   Typ.spell_out(leave(ty), ~def=x =>
-    keep(x)
-    || Option.is_some(Ctx.lookup_tvar(outer, x))
+    keep(x) || Option.is_some(Ctx.lookup_tvar(outer, x))
       ? None
       /* Not Ctx.lookup_alias, for which a module that roots a path is
          an unbound type. */
