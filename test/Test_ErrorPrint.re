@@ -304,6 +304,21 @@ let tests = [
   (
     "ErrorPrint.TypeNames",
     [
+      test_case(
+        "the reported term keeps its type annotation",
+        `Quick,
+        () => {
+          module Fresh = IdTagged.FreshGrammar;
+          check(
+            string,
+            "expression",
+            "1:Bool",
+            ErrorPrint.Print.term(
+              Exp(Fresh.Exp.asc(Fresh.Exp.int(1), Fresh.Typ.bool())),
+            ),
+          );
+        },
+      ),
       test_case("a renamed binder's own info shows it as written", `Quick, () =>
         List.iter(shadowing, ~f=code =>
           check(
@@ -715,7 +730,7 @@ let tests = [
           /* The two propositions differ in the type of `z` alone. */
           check_has(
             "type n = Int in let p : proof_of (fun (z : n) -> true)(?) end = ? in type n = Bool in (p : proof_of (fun (z : n) -> true)(?) end)",
-            "z:(n~",
+            "z:n~",
           );
           /* A module's name is not the type that has the same name. */
           check_has(
