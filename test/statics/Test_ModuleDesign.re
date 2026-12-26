@@ -200,7 +200,7 @@ let programs = [
 ];
 
 /* The members of `Counter`, as a value of it shows. */
-let counter_value = "{ type T = Int; let start = 0; let next = fun n:((Int)):(Int) -> (n + 1):Int; let read = fun n:((Int)):(Int) -> n:Int }";
+let counter_value = "{ type T = Int; let start = 0; let next = fun n:(Int):(Int) -> (n + 1):Int; let read = fun n:(Int):(Int) -> n:Int }";
 /* The same where the signature is a hole at `type T`: the module's own definition
    of T stays, and its other members are cast to the signature's types. */
 let counter_value_around_a_hole = "{ type T = Int; let start = 0; let next = fun n:(?) -> n + 1; let read = fun n:(?) -> n }";
@@ -573,7 +573,7 @@ let names_for_showing =
     (
       "a result, whose types have no name outside",
       "module M = { type T = Int; type O = Option(T); let f = fun (x : O) -> (x : O) } in\nM.f",
-      Runs("fun (x:((Option(Int)))):(Option(Int)) -> (x:Option(Int))"),
+      Runs("fun (x:(Option(Int))):(Option(Int)) -> (x:Option(Int))"),
     ),
   ]
   |> List.map(~f=((name, program, expected)) =>

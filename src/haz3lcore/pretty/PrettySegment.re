@@ -1467,6 +1467,74 @@ let prettify =
   |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));
 };
 
+/* === One line === */
+
+/* Whether prettify, where nothing has to break, puts a space between two
+   neighbors in a segment. */
+let spaced = (prev: Piece.t, next: Piece.t): bool =>
+  !(
+    Piece.is_comma(next)
+    || Piece.is_semi(next)
+    || Piece.is_dot(next)
+    || Piece.is_dot(prev)
+    /* applied to what is in the brackets */
+    || is_right_convex(prev)
+    && is_paren_or_bracket(next)
+  );
+
+/* The segment as prettify gives it where nothing has to break, and with a
+   space for each break it always makes. One walk, as nothing has to be fitted:
+   a doc would look through the rest of a segment at each `let`, which is
+   quadratic for a chain of them. A token's own line breaks, a string's, are
+   all that remain. */
+let rec on_one_line = (seg: Segment.t): Segment.t => {
+  let space = () => Piece.secondary(Secondary.mk_space(Id.mk()));
+  let rec go = (acc, pieces: list(Piece.t)) =>
+    switch (acc, pieces) {
+    | (_, []) => List.rev(acc)
+    | ([], [p, ...rest]) => go([tile_on_one_line(p)], rest)
+    | ([prev, ..._], [p, ...rest]) =>
+      let acc = spaced(prev, p) ? [space(), ...acc] : acc;
+      go([tile_on_one_line(p), ...acc], rest);
+    };
+  go([], strip_whitespace(seg));
+}
+and tile_on_one_line = (p: Piece.t): Piece.t =>
+  switch (p) {
+  | Tile({ children: [_, ..._], _ } as t) =>
+    let padded = (child: Segment.t): Segment.t => {
+      let space = Piece.secondary(Secondary.mk_space(Id.mk()));
+      [space, ...child] @ [Piece.secondary(Secondary.mk_space(Id.mk()))];
+    };
+    let child = (seg: Segment.t): Segment.t => {
+      let line = on_one_line(seg);
+      switch (t.form) {
+      | Compound(Parens | Ap | ListLit | ApExpTyp) => line
+      | Compound(ModBody) =>
+        switch (delimited_breaks(t, seg).edge) {
+        | HardBreak => padded(line)
+        | _ => line
+        }
+      /* airtight: any other form has words around its children */
+      | _ => padded(line)
+      };
+    };
+    Tile({
+      ...t,
+      children: List.map(t.children, ~f=child),
+    });
+  /* Printer expands a projector back into its invocation, including the
+     syntax it wraps. Its line breaks must be flattened too. */
+  | Projector(pr) =>
+    Projector({
+      ...pr,
+      syntax: tile_on_one_line(pr.syntax),
+    })
+  | Tile({ children: [], _ })
+  | Grout(_)
+  | Secondary(_) => p
+  };
+
 /* === Legacy API (used by ExpToSegment.re) === */
 
 type pretty = Segment.t;

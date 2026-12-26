@@ -176,6 +176,7 @@ let render_eval_result =
     Web.EvalResult.Update.calculate(
       ~settings=globals.settings.core,
       ~queue_worker=None,
+      ~pinned=None,
       ~is_edited=true,
       st,
       Web.EvalResult.Model.init,
@@ -917,6 +918,7 @@ let g : b -> a -> ? = f in g|},
           };
         let drawer_model =
           ProbeProj.sexp_of_probe_model({
+            ...ProbeProj.init_probe_model,
             active_renderer: None,
             drawer_mode: true,
             auto_rich: false,
@@ -1581,6 +1583,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
           let data =
             Web.RefractorView.mk_data(
               ~owner=0,
+              ~read_only=false,
               ~refractors,
               ~syntax,
               ~indicated=None,

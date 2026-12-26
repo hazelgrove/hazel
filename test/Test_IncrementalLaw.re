@@ -308,16 +308,21 @@ let presentation =
       let heights = 1 + n mod 3;
       let z = Zipper.unzip(seg);
       let original = CachedSyntax.init(~root, z);
-      /* A new frame can change only the display sizes. Return from
-         that state to the sizes given by the current program. */
+      /* Discard the previous frame's statics. Its display sizes can
+         change even though we keep the same program. */
       let refresh = (shape_map, refractor_rows) => {
         let measured = M.program(~root, seg, shape_map, refractor_rows);
+        let sources = {
+          ...original.sources,
+          statics: Id.Map.singleton(projector, Test_ProbeDrawer.statics),
+        };
         let syntax =
           recalculate(
             ~root,
             z,
             {
               ...original,
+              sources,
               shape_map,
               refractor_rows,
               measured,
@@ -433,13 +438,13 @@ let change_root = () => {
 let history = {
   module H = Test_Undo;
   module D = Web.CodeWithStatics.StaticsDebounce;
-  let calculate = (~refresh, m) => {
+  let calculate = (~refresh, ~is_edited, m) => {
     D.force_on_next := refresh;
     let m =
       Web.History.Update.calculate(
         ~schedule_action=_ => (),
         ~dynamics=false,
-        ~is_edited=!refresh,
+        ~is_edited,
         m,
       );
     let { editor, statics, dynamics, _ }: Web.CodeWithStatics.Model.t =
@@ -474,7 +479,13 @@ let history = {
   };
   let segment = (m: Web.History.Model.t) =>
     Web.Page.Update.get_editor(m.current).editor.syntax.segment;
-  let edit = (m, action) => H.apply(m, Globals(ActiveEditor(action)));
+  let step = (~refresh=false, m, action) => {
+    let updated = H.update(m, action);
+    calculate(~refresh, ~is_edited=updated.is_edit, updated.model);
+  };
+  let edit = (~refresh=false, m, action: Action.t) =>
+    step(~refresh, m, Globals(ActiveEditor(action)));
+  let refresh = calculate(~refresh=true, ~is_edited=false);
   let programs = Fuzz.item_programs(~root=Exp);
   let examples = [|
     "table-api-properties-nrows.hz",
@@ -487,9 +498,9 @@ let history = {
           "hazel-programs/docs/b2t2/" ++ examples[i - Array.length(programs)],
         );
   let roundtrip = (prior, current) => {
-    let back = H.apply(current, H.undo) |> calculate(~refresh=false);
+    let back = step(current, H.undo);
     require("undo restores ids", same(segment(prior), segment(back)));
-    let again = H.apply(back, H.redo) |> calculate(~refresh=false);
+    let again = step(back, H.redo);
     require("redo restores ids", same(segment(current), segment(again)));
     again;
   };
@@ -517,21 +528,18 @@ let history = {
           () => {
             let head = "let x = " ++ string_of_int(n);
             let source = head ++ " in\n" ++ paste(index);
-            let start =
-              edit(H.mk_model(), Paste("0")) |> calculate(~refresh=true);
+            let start = edit(~refresh=true, H.mk_model(), Paste("0"));
             let start = edit(start, Select(All));
             let info = (m: Web.History.Model.t) =>
               Web.Page.Update.get_editor(m.current).statics.info_map;
             let before = info(start);
-            let pending =
-              edit(start, Paste(source)) |> calculate(~refresh=false);
+            let pending = edit(start, Paste(source));
             require("statics pending", phys_equal(before, info(pending)));
             require(
               "paste changed the code",
               !same(segment(start), segment(pending)),
             );
-            let ready =
-              roundtrip(start, pending) |> calculate(~refresh=true);
+            let ready = roundtrip(start, pending) |> refresh;
             require(
               "late statics arrived",
               !phys_equal(before, info(ready)),
@@ -552,12 +560,12 @@ let history = {
                   ),
                 ),
               );
-            let typed = edit(at, Insert("7")) |> calculate(~refresh=false);
+            let typed = edit(at, Insert("7"));
             require(
               "key changed the pasted program",
               !same(segment(at), segment(typed)),
             );
-            ignore(roundtrip(at, typed) |> calculate(~refresh=true));
+            ignore(roundtrip(at, typed) |> refresh);
             true;
           },
       );

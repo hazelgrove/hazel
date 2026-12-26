@@ -619,27 +619,27 @@ let result_tests = [
   results(
     "A function of a module, whose types are gone",
     "let m = { type T = Int; let f = fun (x : T) -> x } in m.f",
-    "fun (x:((Int))):(Int) -> x",
+    "fun (x:(Int)):(Int) -> x",
   ),
   results(
     "A builtin type",
     "type T = Int in fun (x : Option(T)) -> x",
-    "fun (x:((Option(Int)))):(Option(Int)) -> x",
+    "fun (x:(Option(Int))):(Option(Int)) -> x",
   ),
   results(
     "A builtin type inside a type function that binds its name",
     "type O = Option(Int) in typfun Option -> fun (x : (Option, O)) -> x",
-    "typfun Option -> fun (x:(((Option, (None + Some(Int)))))):((Option, (None + Some(Int)))) -> x",
+    "typfun Option -> fun (x:(Option, (None + Some(Int)))):(Option, (None + Some(Int))) -> x",
   ),
   results(
     "A builtin type inside a module value that shadows its name",
     "type T = Option(Int) in { type Option(a) = Bool; let f = fun (x : T) -> x }",
-    "{ type Option = abs a -> Bool; let f = fun (x:((None + Some(Int)))):(None + Some(Int)) -> x }",
+    "{ type Option = abs a -> Bool; let f = fun (x:(None + Some(Int))):(None + Some(Int)) -> x }",
   ),
   results(
     "A builtin type inside a module value that shadows its name with a plain type",
     "type T = Option(Int) in { type Option = Int; let f = fun (x : T) -> x }",
-    "{ type Option = Int; let f = fun (x:((None + Some(Int)))):(None + Some(Int)) -> x }",
+    "{ type Option = Int; let f = fun (x:(None + Some(Int))):(None + Some(Int)) -> x }",
   ),
 ];
 

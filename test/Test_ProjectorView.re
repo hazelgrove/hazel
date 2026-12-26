@@ -27,6 +27,7 @@ let draw =
   let data =
     PV.Model.mk(
       ~owner=e.owner,
+      ~read_only=false,
       ~syntax,
       ~indicated=None,
       ~statics=Id.Map.empty,
@@ -245,6 +246,7 @@ let table_changes = n => {
   let table = elaborated =>
     PV.Model.mk(
       ~owner=0,
+      ~read_only=false,
       ~syntax,
       ~indicated=None,
       ~statics=Id.Map.empty,
@@ -279,15 +281,17 @@ let table_changes = n => {
 let probe_changes = n => {
   module D = Test_ProbeDrawer;
   module S = ProbeProj.Settings;
-  let seg = CorpusUtil.seg_of(string_of_int(n));
-  let id = Piece.id(List.hd_exn(seg));
-  let syntax = CachedSyntax.init(~root=Exp, Zipper.unzip(seg));
   let values = [D.G.int(n), D.G.int(n + 10)];
-  let at = focus => Option.value_exn(D.probe(~focus, values).dynamics);
-  let samples = at(0).samples;
+  let probe = D.probe(values);
+  let id = probe.id;
+  let run = D.dynamics_of(probe);
+  let samples = run.samples;
   let statics = Id.Map.singleton(id, D.statics);
   let dynamics = Id.Map.singleton(id, samples);
-  let sample_focus = at(0).sample_focus;
+  let sample_focus = run.shown.focus;
+  let initial = D.read(D.plain);
+  let syntax =
+    CachedSyntax.init(~root=Exp, D.program(~focus=sample_focus, initial));
   let draw =
       (
         ~statics=statics,
@@ -297,7 +301,6 @@ let probe_changes = n => {
         ~drawer_mode=false,
         (),
       ) => {
-    let initial = D.read(D.plain);
     let model =
       ProbeProj.sexp_of_probe_model({
         ...initial,
@@ -310,6 +313,7 @@ let probe_changes = n => {
     };
     Web.RefractorView.mk_data(
       ~owner=0,
+      ~read_only=false,
       ~refractors=Id.Map.singleton(id, entry),
       ~syntax,
       ~indicated=None,
@@ -337,7 +341,11 @@ let probe_changes = n => {
         changes("statics", () => draw(~statics=Id.Map.empty, ()), ready);
         changes("dynamics", () => draw(~dynamics=Id.Map.empty, ()), ready);
         changes("sample focus", ready, () =>
-          draw(~sample_focus=at(1).sample_focus, ())
+          draw(
+            ~sample_focus=
+              D.dynamics_of(D.probe(~focus=1, values)).shown.focus,
+            (),
+          )
         );
         changes("model", ready, () => draw(~drawer_mode=true, ()));
         let menu = ProbeProj.sample_menu(id, List.hd_exn(samples));

@@ -3705,8 +3705,7 @@ let statics_refractor_tests = (
           switch (HighLevelNodeMap.Public.path_to_id_opt(nm, "x")) {
           | None => Alcotest.fail("expected path x")
           | Some(id) =>
-            let syntax = CachedSyntax.init(~root=Exp, z);
-            let z2 = ProbePerform.place_statics_at(~syntax, id, info_map, z);
+            let z2 = ProbePerform.place_statics_at(id, info_map, z);
             switch (ProbeTargets.probe_status(id, info_map, z2.refractors)) {
             | Statics(_) => ()
             | _ =>
@@ -3833,8 +3832,7 @@ let agent_tools_with_projectors_tests = (
           switch (HighLevelNodeMap.Public.path_to_id_opt(nm, "v")) {
           | None => Alcotest.fail("expected path v")
           | Some(id) =>
-            let syntax = CachedSyntax.init(~root=Exp, z);
-            let z2 = ProbePerform.place_statics_at(~syntax, id, info_map, z);
+            let z2 = ProbePerform.place_statics_at(id, info_map, z);
             switch (ProbeTargets.probe_status(id, info_map, z2.refractors)) {
             | Statics(_) => ()
             | _ =>

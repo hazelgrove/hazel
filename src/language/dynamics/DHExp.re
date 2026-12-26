@@ -15,42 +15,6 @@ let fast_copy: (Id.t, t) => t = IdTagged.fast_copy;
 
 let mk = (ids, term): t => IdTagged.mk_internal(ids, term);
 
-let rec strip_ascriptions =
-  map_term(
-    ~f_pat=
-      (continue, t) =>
-        switch (t.term) {
-        | Asc(p, _) => strip_ascriptions_pat(p)
-        | _ => continue(t)
-        },
-    ~f_exp=
-      (continue, exp) => {
-        switch (term_of(exp)) {
-        /* Remove Asciptions */
-        | Asc(d, _) => strip_ascriptions(d)
-        | _ => continue(exp)
-        }
-      },
-    _,
-  )
-and strip_ascriptions_pat = (p: Pat.t): Pat.t => {
-  Pat.map_term(
-    ~f_pat=
-      (continue, t) =>
-        switch (t.term) {
-        | Asc(p, _) => strip_ascriptions_pat(p)
-        | _ => continue(t)
-        },
-    ~f_exp=
-      (continue, t) =>
-        switch (t.term) {
-        | Asc(e, _) => strip_ascriptions(e)
-        | _ => continue(t)
-        },
-    p,
-  );
-};
-
 let assign_name_if_none = (t, name) =>
   map_fn_name(
     fun

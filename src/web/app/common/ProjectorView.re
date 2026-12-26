@@ -81,6 +81,7 @@ module Model = {
       (
         p: Base.projector,
         ~editor_active: bool,
+        ~read_only: bool,
         ~indicated: option(Indicated.piece),
         ~selection_ids: list(Id.t),
         ~error: bool,
@@ -94,6 +95,7 @@ module Model = {
     warning,
     kind: p.kind,
     editor_active,
+    read_only,
     indication: editor_active ? indication(indicated, id) : None,
     selected:
       editor_active ? List.mem(selection_ids, id, ~equal=Id.equal) : false,
@@ -108,6 +110,7 @@ module Model = {
         ~dynamics: Language.Dynamics.Map.t,
         ~sample_focus: Language.Sample.Focus.t,
         ~editor_active: bool,
+        ~read_only: bool,
         ~elaborated: option(Language.Exp.t),
         ~error_ids: list(Id.t),
         ~warning_ids: list(Id.t),
@@ -155,6 +158,7 @@ module Model = {
                 p,
                 ~sort=TermData.sort(id, term_data),
                 ~editor_active,
+                ~read_only,
                 ~indicated,
                 ~selection_ids,
                 ~error=Id.Set.mem(errors_shown_at, id),
@@ -189,7 +193,7 @@ let projector_clss =
     (
       ~view_error: bool=false,
       ~id: Id.t,
-      { kind, sort, indication, selected, error, warning, editor_active }: Model.status,
+      { kind, sort, indication, selected, error, warning, editor_active, _ }: Model.status,
     ) =>
   ["projector", ProjectorCore.Kind.name(kind), Sort.show(sort)]
   @ (selected ? ["selected"] : [])
@@ -205,6 +209,33 @@ let projector_clss =
     | None => []
     }
   );
+
+/* Whether a cell that takes no edits makes the view of this kind of projector
+ * inert: the browser leaves it out of presses, keys, focus and text selection,
+ * and a press reaches the cell's code under it, which selects and copies the
+ * projector like any other code. Every new kind has to answer.
+ * Those that are not made inert have something to read that needs the browser:
+ * text to select, a sample to copy, a fold to open. What they ask of the
+ * program is dropped in mk_view, so a control of theirs that moves by itself
+ * has to look at `status.read_only`. */
+let inert_when_read_only = (kind: ProjectorCore.Kind.t): bool =>
+  switch (kind) {
+  | Checkbox
+  | Slider
+  | SliderF
+  | Card
+  | Csv
+  | Keybinding
+  | Color => true
+  /* For now: a livelit may well have something to use without an edit, which
+   * needs a design of its own (#3516). */
+  | Livelit => true
+  | Fold
+  | Probe
+  | Statics
+  | TextArea
+  | Table => false
+  };
 
 /* The same syntax can appear in two editors. While an editor keeps a
    view, its event handlers must follow the current action dispatcher
@@ -224,10 +255,11 @@ let send = (~activate=false, outlet: outlet, id, action) =>
 
 module ViewCache = {
   type entry = {
-    data: Model.projector_data,
+    sources: ProbeProj.sources(string),
+    syntax: Segment.t,
+    status: Model.status,
     font_metrics: FontMetrics.t,
     core_settings: Language.CoreSettings.t,
-    settings_version: int,
     open_menu: option((string, Menu.state)),
     outlet: ref(outlet),
     view: View.t,
@@ -242,20 +274,29 @@ module ViewCache = {
     Swept.next_view(cache);
   };
 
+  /* Even a closed probe shows a sample, so focus and window changes
+     always matter for its view. The row count can skip those checks
+     when no drawer is open. */
   let matches =
-      (e: entry, data: Model.projector_data, font_metrics, core_settings) =>
-    phys_equal(e.data.statics_map, data.statics_map)
-    && phys_equal(e.data.dynamics_map, data.dynamics_map)
-    && Language.Sample.Focus.equal(e.data.sample_focus, data.sample_focus)
-    && CachedSyntax.elaborated_phys_eq(e.data.elaborated, data.elaborated)
+      (
+        e: entry,
+        sources,
+        data: Model.projector_data,
+        font_metrics,
+        core_settings,
+      ) =>
+    ProbeProj.same_sources(
+      ~same_models=String.equal,
+      ~any_open=true,
+      e.sources,
+      sources,
+    )
     && Poly.equal(e.core_settings, core_settings)
-    && e.settings_version == ProbeProj.Settings.version^
     && Poly.equal(e.open_menu, OpenMenu.of_probe(data.p.id))
-    && Poly.equal(e.data.status, data.status)
-    && String.equal(e.data.p.model, data.p.model)
+    && Poly.equal(e.status, data.status)
     && FontMetrics.equal(e.font_metrics, font_metrics)
     /* Include ids and grout too. A move can re-zip identical syntax. */
-    && Segment.same_pieces(e.data.info.syntax, data.info.syntax);
+    && Segment.same_pieces(e.syntax, data.info.syntax);
 };
 
 /* Keyed by projector id: under culling a scroll step adds/removes probes at
@@ -303,6 +344,8 @@ let view_wrapper =
         }
       ),
       DecUtil.abs_style(measurement, ~font_metrics),
+      status.read_only && inert_when_read_only(kind)
+        ? Attr.create("inert", "") : Attr.empty,
     ],
     views,
   );
@@ -317,6 +360,7 @@ let handle = (idx, kind, action: external_action): Action.t =>
   | JoinTextLines(start, finish, d) =>
     Project(JoinTextLines(idx, start, finish, d))
   | SampleFocus(sc) => Project(SampleFocus(sc))
+  | ResetModel(model) => Project(ResetModel(idx, kind, model))
   | Probe(p) => Probe(p)
   | FocusById(_) => failwith("FocusById: intercepted in parent closure")
   };
@@ -349,7 +393,13 @@ let offside_wrapper =
   );
 
 /* below view at pane col 0: shift back by origin.col (wrapper sits at the projector's col) */
-let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
+let below_wrapper =
+    (
+      font_metrics: FontMetrics.t,
+      origin_col: int,
+      ~rows: option(int),
+      v: Node.t,
+    ) =>
   div(
     ~attrs=[
       Attr.classes(["below-wrapper"]),
@@ -361,9 +411,21 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
       Attr.create(
         "style",
         Printf.sprintf(
-          "position: absolute; top: %fpx; left: %fpx;",
+          "position: absolute; top: %fpx; left: %fpx;%s",
           font_metrics.row_height,
           -. (font_metrics.col_width *. float_of_int(origin_col)),
+          /* in code-line units, as the content is (font_metrics.row_height
+             can differ in the last decimal and show a needless scrollbar),
+             plus the 2px top border (border-box; proj-probe.css) and 1px more
+             that a card takes */
+          switch (rows) {
+          | Some(n) =>
+            Printf.sprintf(
+              " max-height: calc(%d * var(--line-height) * var(--base-font-size) + 3px);",
+              n,
+            )
+          | None => ""
+          },
         ),
       ),
     ],
@@ -466,6 +528,14 @@ let flex_code =
       );
 };
 
+/* What an action that is a projector's own does to it, as part of the drag that
+ * is going on, if one is. */
+let local_action = (idx: int, p: Piece.projector, info: info, a): Action.t => {
+  let (module P) = ProjectorInit.to_module(p.kind);
+  let new_model = P.update(p.model, info, a);
+  Project(SetModel(idx, p.kind, new_model, DragStep.current^));
+};
+
 /* Route top-level metadata to the projector view function. */
 let mk_view =
     (
@@ -486,10 +556,19 @@ let mk_view =
     make_active,
     listed: projector_list,
   };
+  let sources =
+    ProbeProj.sources(
+      ~models=p.model,
+      ~statics=data.statics_map,
+      ~dynamics=data.dynamics_map,
+      ~focus=data.sample_focus,
+      ~elaborated=data.elaborated,
+    );
   switch (Swept.find_opt(ViewCache.cache, key)) {
   | Some(e)
       when
-        cacheable && ViewCache.matches(e, data, font_metrics, core_settings) =>
+        cacheable
+        && ViewCache.matches(e, sources, data, font_metrics, core_settings) =>
     incr(ViewCache.hits);
     e.outlet := current;
     e.view;
@@ -502,14 +581,14 @@ let mk_view =
       P.view({
         model: p.model,
         info,
-        local: a => {
-          let new_model = P.update(p.model, info, a);
-          send(outlet^, p.id, idx =>
-            Project(SetModel(idx, p.kind, new_model))
-          );
-        },
+        /* In a read-only cell even a local update can have effects. */
+        local: a =>
+          status.read_only
+            ? Effect.Ignore
+            : send(outlet^, p.id, idx => local_action(idx, p, info, a)),
         parent: a =>
           switch (a) {
+          | _ when status.read_only => Effect.Ignore
           | FocusById(id) =>
             send(~activate=true, outlet^, id, idx =>
               Project(Focus(idx, Probe, None))
@@ -536,10 +615,11 @@ let mk_view =
         ViewCache.cache,
         key,
         {
-          data,
+          sources,
+          syntax: info.syntax,
+          status,
           font_metrics,
           core_settings,
-          settings_version: ProbeProj.Settings.version^,
           open_menu: OpenMenu.of_probe(p.id),
           outlet,
           view,
@@ -600,7 +680,14 @@ let split_views =
       |> Option.to_list;
     let below_view =
       views.below
-      |> Option.map(~f=below_wrapper(font_metrics, measurement.origin.col))
+      |> Option.map(
+           ~f=
+             below_wrapper(
+               font_metrics,
+               measurement.origin.col,
+               ~rows=views.below_rows,
+             ),
+         )
       |> Option.to_list;
     wrapper(
       (skip_inline ? [] : [views.inline])

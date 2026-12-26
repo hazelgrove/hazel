@@ -117,6 +117,8 @@ let get_stitched: (pos, stitched('a)) => 'a;
 let map2_stitched:
   ((pos, 'a, 'b) => 'c, stitched('a), stitched('b)) => stitched('c);
 let put_stitched: (pos, stitched('a), 'a) => stitched('a);
+/* The editors, each from the cell at its own position. */
+let unstitch: (p('a), stitched('a)) => p('a);
 let stitch_term: p(Haz3lcore.Editor.t) => stitched(TermItem.t);
 let key_for_statics: pos => string;
 let pos_of_key: string => pos;
@@ -133,6 +135,7 @@ let blank_spec:
     ~num_wrong_impls: int
   ) =>
   spec;
-let persist: (state, ~instructor_mode: bool) => persistent_state;
-let unpersist:
-  (persistent_state, ~spec: spec, ~instructor_mode: bool) => state;
+let persist: (state, ~spec: spec) => persistent_state;
+/* What a student's export holds: nothing only an instructor can edit. */
+let students_part: (persistent_state, ~spec: spec) => persistent_state;
+let unpersist: (persistent_state, ~spec: spec) => state;
