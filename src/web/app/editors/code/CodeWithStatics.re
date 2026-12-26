@@ -68,22 +68,27 @@ module Model = {
 
   let get_cursor_info = (model: t): Cursor.cursor(Action.t) => {
     let info_map = PageStatics.of_cache(model.statics);
+    let indicated_piece =
+      Indicated.for_decoration(model.editor.state.zipper)
+      |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece);
     {
       info: Indicated.ci_of(model.editor.state.zipper, info_map),
-      checking: PageStatics.pending(info_map),
+      checking:
+        PageStatics.checking(
+          ~terms=model.editor.syntax.terms,
+          ~id=?Option.map(indicated_piece, ~f=Piece.id),
+          info_map,
+        ),
       inspected: Indicated.presented_ci(model.editor.state.zipper, info_map),
       entry_value: Indicated.entry_value(model.editor.state.zipper, info_map),
       implied_hole: Lazy.from_val(None),
-      indicated_piece:
-        Indicated.for_decoration(model.editor.state.zipper)
-        |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
+      indicated_piece,
       selection: Some(model.editor.state.zipper.selection.content),
       editor: Some(model.editor),
       editor_read_only: true,
       editor_action: x => Some(x),
       undo_action: None,
       redo_action: None,
-      error_ids: PageStatics.marks(info_map).errors,
       contextual_actions: [],
     };
   };

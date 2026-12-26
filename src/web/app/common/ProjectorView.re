@@ -132,6 +132,7 @@ module Model = {
           let info =
             /* as the shapes were computed */
             ProjectorInfo.mk_info(
+              ~terms=syntax.terms,
               ~show_implicit_quantifiers=
                 syntax.shape_show_implicit_quantifiers,
               p,
@@ -548,7 +549,7 @@ let mk_view =
      not use the previous context to change syntax or select a type. */
   let read_only =
     status.read_only
-    || info.checking
+    || Option.is_some(info.checking)
     && (p.kind == Livelit || p.kind == Statics || p.kind == Probe);
   let current = {
     inject,

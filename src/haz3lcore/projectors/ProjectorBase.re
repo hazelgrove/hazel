@@ -111,7 +111,7 @@ type info = {
    * information. Statics may be disabled by the user;
    * this case (None) must be handled by projector authors */
   statics: option(Language.Statics.Info.t),
-  checking: bool,
+  checking: option(string),
   /* Dynamic information about the syntax including
    * live values of the syntax. Dynamics may be
    * disabled by the user; this case (None) must be

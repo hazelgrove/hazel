@@ -9,6 +9,10 @@ let local: (~elaborated: Language.Exp.t=?, Language.Statics.Map.t) => t;
 let empty: t;
 /* A deferred check, distinct from a completed check with no entries. */
 let pending: t => bool;
+/* Pending text for the inspector and type probe, naming only a class
+   available from this revision's syntax. None after the check. */
+let checking:
+  (~terms: TermMap.t=?, ~id: Language.Id.t=?, t) => option(string);
 
 type answer('a) =
   | Current(int, 'a)

@@ -171,12 +171,12 @@ module M: Projector = {
       ~attrs=[
         Attr.classes(["type-cell"]),
         Attr.title(
-          checking
+          Option.is_some(checking)
             ? "Checking this expression"
             : "No type information for this expression",
         ),
       ],
-      [text(checking ? "Checking…" : "unavailable")],
+      [text(Option.value(checking, ~default="unavailable"))],
     );
 
   let update = (model, info, a: action) => {
@@ -204,10 +204,10 @@ module M: Projector = {
               Attr.classes(["offside"]),
               Attr.on_double_click_js_of_ocaml(_ => local(ToggleDisplay)),
             ],
-            switch (info.statics) {
-            | _ when info.checking => [unavailable_view(true)]
-            | None => [unavailable_view(false)]
-            | Some(statics) =>
+            switch (info.checking, info.statics) {
+            | (Some(_), _)
+            | (None, None) => [unavailable_view(info.checking)]
+            | (None, Some(statics)) =>
               let { glyph, description, content } =
                 reading(~samples=samples_of(info), model, statics);
               [

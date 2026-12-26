@@ -2159,27 +2159,6 @@ let info_for_view = (~quiver: bool, cursor: Cursor.cursor('action)) =>
   | None => cursor.inspected
   };
 
-/* The current syntax, even when the previous check has the same id. */
-let pending_class = (cursor: Cursor.cursor(_)) => {
-  open Util.OptUtil.Syntax;
-  let* editor = cursor.editor;
-  let* id = Cursor.indicated_id(cursor);
-  let* term = Id.Map.find(editor.syntax.terms, id);
-  switch (term) {
-  | Exp(e) => Some(Cls.Exp(Exp.cls_of_term(e.term)))
-  | Pat(p) => Some(Cls.Pat(Pat.cls_of_term(p.term)))
-  | Typ(t) => Some(Cls.Typ(Typ.cls_of_term(t.term)))
-  | TPat(p) => Some(Cls.TPat(TPat.cls_of_term(p.term)))
-  | Mod(m) => Some(Cls.Mod(Mod.cls_of_term(m.term)))
-  | MPat(p) => Some(Cls.MPat(MPat.cls_of_term(p.term)))
-  | Sig(s) => Some(Cls.Sig(Sig.cls_of_term(s.term)))
-  | Label(l) => Some(Cls.Label(Label.cls_of_term(l.term)))
-  | Rul(_) => Some(Cls.Rul(Rule))
-  | Drv(d) => Some(Cls.Drv(Drv.Any.cls_of(d)))
-  | Any () => None
-  };
-};
-
 let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
   let bar_view = div(~attrs=[Attr.id("bottom-bar")]);
   let err_view = err =>
@@ -2199,13 +2178,8 @@ let view = (~globals: Globals.t, cursor: Cursor.cursor(Editors.Update.t)) => {
     };
   switch (info_for_view(~quiver=globals.settings.quiver, cursor)) {
   | _ when !globals.settings.core.statics => div_empty
-  | None when cursor.checking =>
-    err_view(
-      Option.value_map(pending_class(cursor), ~default="Checking…", ~f=cls =>
-        Cls.show(cls) ++ " · Checking…"
-      ),
-    )
-  | None => err_view("Whitespace or Comment")
+  | None =>
+    err_view(Option.value(cursor.checking, ~default="Whitespace or Comment"))
   | Some(ci) =>
     /* Show projector error instead of normal status,
      * unless there's a statics error (which takes priority) */

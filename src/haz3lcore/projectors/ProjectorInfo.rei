@@ -10,6 +10,7 @@ let utility_shown: ProjectorBase.utility;
 let utility_hidden: ProjectorBase.utility;
 let mk_info:
   (
+    ~terms: TermMap.t=?,
     ~show_implicit_quantifiers: bool,
     Piece.projector,
     ~sample_focus: Language.Sample.Focus.t,

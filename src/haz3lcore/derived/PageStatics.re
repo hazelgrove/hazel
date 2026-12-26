@@ -31,6 +31,33 @@ let of_cache = (s: CachedStatics.t): t => {
   touched: s.touched,
 };
 let pending = s => !Int.equal(s.revision, s.requested);
+/* The current syntax, even when the previous check has the same id. */
+let checking = (~terms=Id.Map.empty, ~id=?, s) =>
+  if (!pending(s)) {
+    None;
+  } else {
+    let cls = (term: Any.t) =>
+      switch (term) {
+      | Exp(e) => Some(Cls.Exp(Exp.cls_of_term(e.term)))
+      | Pat(p) => Some(Cls.Pat(Pat.cls_of_term(p.term)))
+      | Typ(t) => Some(Cls.Typ(Typ.cls_of_term(t.term)))
+      | TPat(p) => Some(Cls.TPat(TPat.cls_of_term(p.term)))
+      | Mod(m) => Some(Cls.Mod(Mod.cls_of_term(m.term)))
+      | MPat(p) => Some(Cls.MPat(MPat.cls_of_term(p.term)))
+      | Sig(s) => Some(Cls.Sig(Sig.cls_of_term(s.term)))
+      | Label(l) => Some(Cls.Label(Label.cls_of_term(l.term)))
+      | Rul(_) => Some(Cls.Rul(Rule))
+      | Drv(d) => Some(Cls.Drv(Drv.Any.cls_of(d)))
+      | Any () => None
+      };
+    let term = Option.bind(id, ~f=Id.Map.find(terms));
+    Some(
+      Option.value_map(
+        Option.bind(term, ~f=cls), ~default="Checking…", ~f=cls =>
+        Cls.show(cls) ++ " · Checking…"
+      ),
+    );
+  };
 let empty = of_cache(CachedStatics.empty);
 let local = (~elaborated=empty.elaborated, info_map) => {
   ...empty,

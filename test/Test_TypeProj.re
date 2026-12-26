@@ -9,7 +9,7 @@ open Virtual_dom.Vdom;
 /* What the type probe shows on the last use of [x] in [code], or on its binder,
    with its syntax views written as text. */
 let shown_on =
-    (~checking=false, ~utility, ~on_binder=false, x: string, code: string)
+    (~checking=None, ~utility, ~on_binder=false, x: string, code: string)
     : string => {
   let last_use =
     Id.Map.fold(
@@ -102,9 +102,9 @@ let tests = (
       check(
         string,
         "waiting",
-        "Checking…",
+        "Number literal · Checking…",
         shown_on(
-          ~checking=true,
+          ~checking=Some("Number literal · Checking…"),
           ~utility=ProjectorInfo.utility_shown,
           "q",
           "let q = 1 in q",

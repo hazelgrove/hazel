@@ -102,6 +102,7 @@ let utility_hidden =
 
 let mk_info =
     (
+      ~terms=?,
       ~show_implicit_quantifiers: bool,
       p: Piece.projector,
       ~sample_focus: Sample.Focus.t,
@@ -113,7 +114,7 @@ let mk_info =
   {
     id: p.id,
     syntax: Piece.unparenthesize(p.syntax),
-    checking: PageStatics.pending(statics),
+    checking: PageStatics.checking(~terms?, ~id=p.id, statics),
     statics: info,
     dynamics:
       Dynamics.Map.lookup(p.id, dynamics)

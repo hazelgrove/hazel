@@ -15,8 +15,8 @@ let current = (revision, answer) =>
   | _ => QCheck.Test.fail_report("missing or wrong revision")
   };
 
-/* Compare with the checker and the old highlighting convention, including
-   the selected label of a projected type. Use all ids, not just binders. */
+/* Compare answers with the checker and check the group of names from
+   every member. Include ids that are neither binders nor uses. */
 let agreement = (~root, z) => {
   let s =
     CachedStatics.init(
@@ -165,7 +165,7 @@ let shown = (model: Code.Model.t) => {
     detail(cursor.info),
     detail(cursor.inspected),
     detail(cursor.entry_value),
-    cursor.error_ids,
+    cursor.checking,
     Q.marks(s),
     panel(~syntax=model.editor.syntax, model.statics),
     Indicated.binding(z, s),
@@ -205,7 +205,8 @@ let delayed = (~root, previous, z) => {
       Option.is_none(cursor.info)
       && Option.is_none(cursor.inspected)
       && Option.is_none(cursor.entry_value)
-      && List.is_empty(cursor.error_ids)
+      && Option.is_some(cursor.checking)
+      && List.is_empty(Q.marks(source).errors)
       && List.is_empty(Q.marks(source).warnings)
       && (
         Option.is_some(st.touched)
@@ -635,7 +636,7 @@ let tests = (
   @ QuickAndSlow.law(
       ~quick=1,
       ~count=100,
-      "only current answers reach the page after an edit",
+      "commands wait and the display catches up after an edit",
       cases,
       through_edits((~root) => {
         let before = ref(None);

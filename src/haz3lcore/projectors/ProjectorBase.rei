@@ -55,7 +55,7 @@ type info = {
   id: Language.Id.t,
   syntax: Base.segment,
   statics: option(Language.Statics.Info.t),
-  checking: bool,
+  checking: option(string),
   dynamics: option(Language.Dynamics.Info.t),
   elaborated: option(Language.Exp.t),
   utility,

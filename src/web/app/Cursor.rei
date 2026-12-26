@@ -1,6 +1,6 @@
 type cursor('update) = {
   info: option(Language.Info.t),
-  checking: bool,
+  checking: option(string),
   inspected: option(Language.Info.t),
   /* The value of the tuple entry whose label is inspected, if it is one. */
   entry_value: option(Language.Info.t),
@@ -12,7 +12,6 @@ type cursor('update) = {
   editor_action: Haz3lcore.Action.t => option('update),
   undo_action: option('update),
   redo_action: option('update),
-  error_ids: list(Util.Id.t),
   contextual_actions: list(ContextualAction.t),
 };
 let map: ('a => 'b, cursor('a)) => cursor('b);

@@ -4646,7 +4646,7 @@ run(early, [30, 40, 50])|},
                 shown:
                   Shown.of_run(ed.z.refractors.sample_focus, ed.dynamics),
               }),
-            checking: false,
+            checking: None,
             elaborated: None,
             utility: Haz3lcore.ProjectorInfo.utility_shown,
           };

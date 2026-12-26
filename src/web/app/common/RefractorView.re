@@ -73,6 +73,7 @@ let mk_data =
        let info =
          /* as the shapes were computed */
          ProjectorInfo.mk_info(
+           ~terms=syntax.terms,
            ~show_implicit_quantifiers=syntax.shape_show_implicit_quantifiers,
            p,
            ~sample_focus,
