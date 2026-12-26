@@ -88,15 +88,14 @@ let exported_type =
     (
       ~inner: Ctx.t,
       ~outer: Ctx.t,
-      ~siblings: list((TyVar.t, Grammar.member_root)),
+      ~siblings: Ctx.TyVarMap.t(Grammar.member_root),
       ty: Typ.t,
     )
     : Typ.t => {
-  let keep = List.map(siblings, ~f=fst);
+  let keep = Ctx.TyVarMap.mem(siblings);
   let leave = Typ.leave_scope(~keep, ~inner, ~outer);
   Typ.spell_out(leave(ty), ~def=x =>
-    List.mem(keep, x, ~equal=TyVar.equal)
-    || Option.is_some(Ctx.lookup_tvar(outer, x))
+    keep(x) || Option.is_some(Ctx.lookup_tvar(outer, x))
       ? None
       /* Not Ctx.lookup_alias, for which a module that roots a path is
          an unbound type. */

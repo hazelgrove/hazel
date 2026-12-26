@@ -596,12 +596,13 @@ let tests = [
         `Quick,
         () => {
           let tree = "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in ";
-          /* Shadowed where the payload is used: written out, as any such
-             type. */
+          /* Shadowed where the payload is used: tagged, as any such type. */
           reports(
             tree
             ++ "fun (t : Tree(Int)) -> type Tree(a) = + Bud(a) in case t | Node(l, _, _) => (l : Bool) | _ => true end",
-            "Expecting type Bool but got inconsistent type (rec Tree -> .*)(Int)$",
+            "Expecting type Bool but got inconsistent type Tree"
+            ++ tag
+            ++ "(Int)$",
           );
           /* Out of its scope: the type itself. */
           reports(
@@ -619,7 +620,9 @@ let tests = [
           reports(
             tree
             ++ "let t : M.Tree(Int) = Leaf in module M = { type Tree(a) = Int } in (t : Bool)",
-            "Expecting type Bool but got inconsistent type (rec Tree -> .*)(Int)$",
+            "Expecting type Bool but got inconsistent type M"
+            ++ tag
+            ++ ".Tree(Int)$",
           );
         },
       ),
