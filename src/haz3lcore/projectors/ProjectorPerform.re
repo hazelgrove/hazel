@@ -83,6 +83,27 @@ let remove = (seg: Base.segment, focus: Direction.t, z: Zipper.t): Zipper.t =>
   | _ => Zipper.replace_and_select(focus, seg, z)
   };
 
+/* A projector's syntax with its splices dissolved into their code, in
+   parentheses where it would otherwise run into the code beside it. */
+let unsplice_segment = (seg: Base.segment): Base.segment => {
+  let rec go = (seg: Base.segment): Base.segment =>
+    List.concat_map(seg, ~f=(p: Base.piece) =>
+      switch (p) {
+      | Splice(s) => go(s.content)
+      | Tile(t) => [
+          Tile({
+            ...t,
+            children: List.map(~f=go, t.children),
+          }),
+        ]
+      | Projector(_)
+      | Grout(_)
+      | Secondary(_) => [p]
+      }
+    );
+  go(Segment.close_splices(seg));
+};
+
 let update_piece =
     (f: Base.projector => Base.projector, id: Id.t, piece: Base.piece)
     : Base.segment =>
@@ -300,7 +321,7 @@ let go =
         | Some(term_id) => migrate_refractor(pr.id, term_id, z)
         | None => z
         };
-      Some(remove(pr.syntax, focus, z));
+      Some(remove(unsplice_segment(pr.syntax), focus, z));
     | [Projector(pr)] =>
       /* Switch projector kind: migrate refractor to new projector */
       let+ piece = init(kind, pr.syntax, ~elaborated);
@@ -336,7 +357,7 @@ let go =
         | Some(term_id) => migrate_refractor(pr.id, term_id, z)
         | None => z
         };
-      Some(remove(pr.syntax, focus, z));
+      Some(remove(unsplice_segment(pr.syntax), focus, z));
     | _ => None
     };
   };
@@ -625,7 +646,7 @@ let try_toggle_syntax_projector =
         | Some(term_id) => migrate_refractor(pr.id, term_id, z)
         | None => z
         };
-      Some(remove(pr.syntax, focus, z));
+      Some(remove(unsplice_segment(pr.syntax), focus, z));
     | [Projector(pr)] =>
       let* piece = init(kind, pr.syntax, ~elaborated);
       let z =
@@ -658,7 +679,7 @@ let try_remove_syntax_projector =
         | Some(term_id) => migrate_refractor(pr.id, term_id, z)
         | None => z
         };
-      Some(remove(pr.syntax, focus, z));
+      Some(remove(unsplice_segment(pr.syntax), focus, z));
     | _ => None
     }
   );

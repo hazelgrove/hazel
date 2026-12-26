@@ -76,6 +76,9 @@ let sort_of: (Skel.t, t) => Sort.t;
 let root_id: (Skel.t, t) => Util.Id.t;
 let deep_tile_complete: Piece.segment => bool;
 let parenthesize: (~sort: Sort.t=?, t) => Piece.t;
+/* Each splice's code as it must be written where its borders do not show:
+   in parentheses where it would run into the code beside it. */
+let close_splices: t => t;
 let unparenthesize: t => t;
 let split_space_run: t => (list(Piece.t), t);
 let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));

@@ -224,7 +224,7 @@ let refractor_to_invoke_text =
    parens, so stripping a paren layer on the way back out would eat the
    author's own parens instead of one we added. */
 let projector_to_invoke = (pr: Base.projector): Segment.t =>
-  refractor_to_invoke(pr.kind, pr.syntax);
+  refractor_to_invoke(pr.kind, Segment.close_splices(pr.syntax));
 
 let expand_livelit = (~ctx, ~statics_at, z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.rev) {
@@ -321,9 +321,9 @@ let destruct = (z: t): option(t) =>
         )
       | (Livelit, [name, Tile(_)]) => [name]
       /* Wildcard is intentional: every projector kind is matched
-         explicitly in the arms below, and every other syntax shape is
-         restored as it is. */
-      | (Livelit, _) => syntax
+         explicitly in the arms below, and every other syntax is restored
+         with its splices dissolved into their code. */
+      | (Livelit, _) => ProjectorPerform.unsplice_segment(syntax)
       | (Fold, _)
       | (Probe, _)
       | (Statics, _)
@@ -336,7 +336,7 @@ let destruct = (z: t): option(t) =>
       | (Csv, _)
       | (HTML, _)
       | (Keybinding, _)
-      | (Color, _) => syntax
+      | (Color, _) => ProjectorPerform.unsplice_segment(syntax)
       };
     /* A probe on the projector is one on its code now. */
     replace_left(~l, last, z)
