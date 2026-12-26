@@ -1,0 +1,48 @@
+name: Compare statics with dev
+on:
+  push:
+    branches: [experiment/adapton-v9-statics]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - uses: actions/checkout@v4
+        with:
+          ref: 003843e50c773cb4115891fb9c432ce5127b15d5
+          path: .inputs/exp
+          sparse-checkout: test/Test_StaticsAdapton.re
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Adapton/adapton-ml
+          ref: f9d9d5429b8ce5a980d08f63e5b73b3a933924d0
+          path: .inputs/ml
+          persist-credentials: false
+      - run: |
+          git ls-files | grep -E '/(DefStatics|Statics|Test_Statics|Ctx|CoreSettings)\.re$' || true
+          cp -R .inputs/ml/src .inputs/exp/src-adapton
+          mkdir -p .inputs/exp/src
+          mv .inputs/exp/src-adapton .inputs/exp/src/adapton_ml
+          printf '(library (name adapton) (flags (:standard -w -a)))\n' > .inputs/exp/src/adapton_ml/dune
+          python3 .experiment17/build.py .inputs dev
+          dune build test/haz3ltest.bc.js test/idb_stub.js --profile dev
+      - run: |
+          ulimit -s unlimited
+          node --max-old-space-size=8192 --stack-size=500000 --require ./_build/default/test/idb_stub.js ./_build/default/test/haz3ltest.bc.js test StaticsAdapton -v | tee statics.log
+          grep '^HAZ17 ' statics.log
+        shell: bash
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: statics
+          path: |
+            statics.log
+            test/Test_StaticsAdapton.re
