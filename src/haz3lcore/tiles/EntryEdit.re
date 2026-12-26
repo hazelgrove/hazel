@@ -42,7 +42,7 @@ let need = (why, value) =>
   | Some(x) => x
   };
 
-let space = () => Piece.Secondary(Secondary.mk_space(Id.mk()));
+let space = SpaceNormalize.space;
 let newline = () => Piece.Secondary(Secondary.mk_newline(Id.mk()));
 let spaces = Indentation.make_indent_spaces;
 let semi = sort => Piece.mk_tile(Form.classify_label(sort, [";"]), []);
@@ -228,12 +228,14 @@ let render = (~permutation=false, b, items) => {
                     ? fresh_gap(i.col) : i.gap;
         /* The first newline is a boundary. If the item starts with
            another newline, its indentation comes after that one. */
-        let gap = switch(gap,List.hd(i.above)) {
-        | ([lb,...indent],above) when Piece.is_linebreak(lb) =>
-          let blank=Option.exists(above,~f=Piece.is_linebreak);
-          blank ? [lb] : List.is_empty(indent) ? [lb,...spaces(i.col)] : gap
-        | _ => gap /* inline boundary */
-        };
+        let gap =
+          switch (gap, List.hd(i.above)) {
+          | ([lb, ...indent], above) when Piece.is_linebreak(lb) =>
+            let blank = Option.exists(above, ~f=Piece.is_linebreak);
+            blank
+              ? [lb] : List.is_empty(indent) ? [lb, ...spaces(i.col)] : gap;
+          | _ => gap /* inline boundary */
+          };
         let term =
           Sort.equal(b.sort, Mod)
             ? k + 1 < count || b.terminated : Poly.equal(i.kind, Stmt);
@@ -264,7 +266,7 @@ let brace = (t: Tile.t, members): Piece.t =>
 
 /* Only build a level for the containing segment. Segment.find_ctx gives
    the segment, but not its parent sort or a way to put the edits back. */
-let locate = (program, id) => {
+let locate = (~root, program, id) => {
   let rec search = (sort, seg: Segment.t, finish) =>
     List.find_mapi(seg, ~f=(i, p) =>
       if (Id.equal(Piece.id(p), id)) {
@@ -319,12 +321,13 @@ let locate = (program, id) => {
         };
       }
     );
-  need(Missing, search(Exp, program, Fn.id));
+  need(Missing, search(root, program, Fn.id));
 };
 
 let arrive = (sort, col, i: item) => {
   let same = Sort.equal(sort, i.sort);
-  let shift = ps => col == i.col ? ps : Indentation.shift(~keep_blank=true,col - i.col, ps);
+  let shift = ps =>
+    col == i.col ? ps : Indentation.shift(~keep_blank=true, col - i.col, ps);
   {
     ...i,
     sort,
@@ -447,10 +450,10 @@ let close = (i: item) =>
     i;
   };
 
-let apply = (program, ids, op) =>
+let apply = (~root, program, ids, op) =>
   try({
     let id = need(Missing, List.hd(ids));
-    let b = locate(program, id);
+    let b = locate(~root, program, id);
     let selected = Id.Set.of_list(ids);
     let chose = (i: item) => Id.Set.mem(selected, i.id);
     let (taken, rest) = List.partition_tf(b.items, ~f=chose);
@@ -462,16 +465,27 @@ let apply = (program, ids, op) =>
         refuse(Result);
       }
     );
-    let first = need(Missing,List.hd(taken));
+    let first = need(Missing, List.hd(taken));
     let before = program;
     let (program, focus) =
       switch (op) {
-      | Delete => (render(b, rest), Option.map(List.hd(rest), ~f=i => i.id))
+      | Delete =>
+        /* Keep the caret near the cut even when many rows precede it. */
+        let (before, after) = List.split_while(b.items, ~f=i => !chose(i));
+        let next =
+          switch (List.find(after, ~f=i => !chose(i))) {
+          | Some(_) as found => found
+          | None => List.last(before)
+          };
+        (render(b, rest), Option.map(next, ~f=i => i.id));
       | Duplicate =>
         let copies = List.map(taken, ~f=i => copy(close(i)));
         let (k, _) = target(b, List.last_exn(taken).id);
         let (left, right) = List.split_n(b.items, k + 1);
-        (render(b, left @ copies @ right), Option.map(List.hd(copies),~f=i=>i.id));
+        (
+          render(b, left @ copies @ right),
+          Option.map(List.hd(copies), ~f=i => i.id),
+        );
       | Move(place) =>
         let dest =
           switch (place) {
@@ -491,7 +505,7 @@ let apply = (program, ids, op) =>
           | (Some((k, there)), Before(_) | After(_)) => (b, k, there)
           | _ =>
             /* The destination might be an ancestor of the source. */
-            let to_ = locate(render(b, rest), dest);
+            let to_ = locate(~root, render(b, rest), dest);
             let (k, there) = target(to_, dest);
             (to_, k, there);
           };
@@ -521,10 +535,16 @@ let apply = (program, ids, op) =>
       | None => [Piece.mk_grout(Convex), ...program]
       };
     Ok({
-      program: switch(op) {
-      | Move(_) => Indentation.follow_comments(~before=Indentation.comment_columns(before),program)
-      | Duplicate | Delete => program
-      },
+      program:
+        switch (op) {
+        | Move(_) =>
+          Indentation.follow_comments(
+            ~before=Indentation.comment_columns(before),
+            program,
+          )
+        | Duplicate
+        | Delete => program
+        },
       focus,
     });
   }) {

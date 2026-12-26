@@ -8,8 +8,8 @@ let read = CorpusUtil.seg_of;
 let text = CorpusUtil.text_of;
 let rows = seg => Outline.build(Outline.create(), seg);
 let id = (seg, n) => List.nth_exn(flatten(rows(seg)), n).id;
-let edit = (seg, ids, op) =>
-  switch (E.apply(seg, ids, op)) {
+let edit = (~root=Sort.Exp, seg, ids, op) =>
+  switch (E.apply(~root, seg, ids, op)) {
   | Ok(change) => change
   | Error(why) => failf("%s in %s", E.describe(why), text(seg))
   };
@@ -92,7 +92,7 @@ let refusals = () => {
   let seg = read("module M = {let x = 1} in theorem t = true in 0");
   let at = id(seg);
   let no = (ns, op, reason) =>
-    switch (E.apply(seg, List.map(ns, ~f=at), op)) {
+    switch (E.apply(~root=Exp, seg, List.map(ns, ~f=at), op)) {
     | Ok(_) => fail("unexpected edit")
     | Error(r) =>
       check(string, "refusal", E.describe(reason), E.describe(r))
@@ -107,229 +107,287 @@ let require = (why, seg, ok) =>
   if (!ok) {
     QCheck.Test.fail_reportf("%s\n%s", why, text(seg));
   };
-let same = (want, got) =>
-  require(
-    "expected " ++ text(want),
-    got,
-    String.equal(text(want), text(got))
-    && Test_RoundtripFuzz.roundtrips(got),
-  );
-let reload = seg => {
-  let loaded = read(text(seg));
-  require(
-    "reload",
-    seg,
-    String.equal(show(rows(seg)), show(rows(loaded)))
-    && Language.Equality.(
-         equality({
-           ...syntactic_settings,
-           ignore_parens: false,
-         }).
-           exp
-       )(
-         MakeTerm.go(seg).term,
-         MakeTerm.go(loaded).term,
-       )
-    && Test_RoundtripFuzz.roundtrips(seg),
-  );
-  same(seg, loaded);
-};
+/* Outline and the expression printer take expression roots. Put the
+   same raw member pieces under braces only for those observers. */
+let laws = (root: Sort.t) => {
+  let mod_root = Sort.equal(root, Mod);
+  let observe = seg =>
+    mod_root
+      ? [Piece.mk_tile((Form.Compound(ModBody), Exp), [seg])] : seg;
+  let rows = seg =>
+    mod_root ? List.hd_exn(rows(observe(seg))).children : rows(seg);
+  let edit = edit(~root);
+  let id = (seg, k) => List.nth_exn(flatten(rows(seg)), k).id;
+  let read = src => read(~root, src);
+  let name = s => (mod_root ? "Mod: " : "Exp: ") ++ s;
+  let generated = seed => {
+    let (_, tokens, _) =
+      Test_CompletionLaw.unfinished_members(~root=Exp, seed);
+    let src = Test_CompletionLaw.Broken.text(tokens);
+    mod_root
+      ? String.substr_replace_all(src, ~pattern="} in", ~with_="};") : src;
+  };
+  let same = (want, got) =>
+    require(
+      "expected " ++ text(want),
+      got,
+      String.equal(text(want), text(got))
+      && Test_RoundtripFuzz.roundtrips(observe(got)),
+    );
+  let reload = seg => {
+    let loaded = read(text(seg));
+    require(
+      "reload",
+      seg,
+      String.equal(show(rows(seg)), show(rows(loaded)))
+      && Language.Equality.(
+           equality({
+             ...syntactic_settings,
+             ignore_parens: false,
+           }).
+             exp
+         )(
+           MakeTerm.go(observe(seg)).term,
+           MakeTerm.go(observe(loaded)).term,
+         )
+      && Test_RoundtripFuzz.roundtrips(observe(seg)),
+    );
+    same(seg, loaded);
+  };
 
-let members =
-  QuickAndSlow.law(
-    ~quick=6,
-    ~count=120,
-    "reorder members, keep siblings and reload, then move back",
-    QCheck.int_bound(0xffffff),
-    seed => {
-      module B = Test_CompletionLaw.Broken;
-      let (_, tokens, _) =
-        Test_CompletionLaw.unfinished_members(~root=Exp, seed);
-      let src = B.text(tokens);
-      let seg = read(src);
-      let m = List.hd_exn(rows(seg));
-      let rest = List.tl_exn(rows(seg));
-      switch (m.children) {
-      | [a, b, ...others] =>
-        let out = edit(seg, [a.id], Move(After(b.id))).program;
-        let expected = [
-          {
-            ...m,
-            children: [b, a, ...others],
-          },
-          ...rest,
-        ];
-        require(
-          "order " ++ show(expected),
-          out,
-          List.equal(
-            Id.equal,
-            List.map(flatten(expected), ~f=r => r.id),
-            List.map(flatten(rows(out)), ~f=r => r.id),
-          ),
-        );
-        let piece = (s, id) => {
-          let (_, _, p) = Option.value_exn(Segment.find_ctx(s, id));
-          p;
-        };
-        List.iter([a, b, ...others @ rest], ~f=r =>
+  let members =
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=120,
+      name("reorder members, keep siblings and reload, then move back"),
+      QCheck.int_bound(0xffffff),
+      seed => {
+        let src = generated(seed);
+        let seg = read(src);
+        let m = List.hd_exn(rows(seg));
+        let rest = List.tl_exn(rows(seg));
+        switch (m.children) {
+        | [a, b, ...others] =>
+          let out = edit(seg, [a.id], Move(After(b.id))).program;
+          let expected = [
+            {
+              ...m,
+              children: [b, a, ...others],
+            },
+            ...rest,
+          ];
           require(
-            "sharing",
+            "order " ++ show(expected),
             out,
-            phys_equal(piece(seg, r.id), piece(out, r.id)),
-          )
+            List.equal(
+              Id.equal,
+              List.map(flatten(expected), ~f=r => r.id),
+              List.map(flatten(rows(out)), ~f=r => r.id),
+            ),
+          );
+          let piece = (s, id) => {
+            let (_, _, p) = Option.value_exn(Segment.find_ctx(s, id));
+            p;
+          };
+          List.iter([a, b, ...others @ rest], ~f=r =>
+            require(
+              "sharing",
+              out,
+              phys_equal(piece(seg, r.id), piece(out, r.id)),
+            )
+          );
+          reload(out);
+          same(seg, edit(out, [a.id], Move(Before(b.id))).program);
+          true;
+        | []
+        | [_] => QCheck.Test.fail_report(src)
+        };
+      },
+    );
+
+  let copies =
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=150,
+      name("fresh copy of a drawn body, deleting it restores the source"),
+      QCheck_Util.arb_program(),
+      e => {
+        open Language;
+        let pat = Pat.fresh(Var("a"));
+        let seg =
+          if (mod_root) {
+            switch (
+              of_exp(Exp.fresh(Module([Mod.fresh(ModLet(pat, e))])))
+            ) {
+            | [Tile({ children: [members], _ })] => members
+            | _ => fail("expected a literal module from the generator")
+            };
+          } else {
+            of_exp(Exp.fresh(Let(pat, e, Exp.fresh(Var("a")))));
+          };
+
+        let a = id(seg, 0);
+        let { program, focus } = edit(seg, [a], Duplicate);
+        let copy = Option.value_exn(focus);
+        let (_, _, p) = Option.value_exn(Segment.find_ctx(program, copy));
+        let old = Id.Set.of_list(Segment.IDs.all(seg));
+        require(
+          "fresh ids",
+          program,
+          !List.exists(Segment.IDs.all_piece(p), ~f=Id.Set.mem(old)),
+        );
+        let (x, y) = (
+          List.hd_exn(rows(seg)),
+          List.nth_exn(rows(program), 1),
+        );
+        require("copy", program, String.equal(show([x]), show([y])));
+        let back = edit(program, [copy], Delete).program;
+        require("delete copy", back, Segment.ptr_eq(seg, back));
+        true;
+      },
+    );
+
+  let history =
+    QuickAndSlow.law(
+      ~quick=1,
+      ~count=20,
+      name("one undo for a selection"),
+      QCheck.int_bound(9999),
+      n => {
+        module H = Test_Undo;
+        let act = (a: Action.t): Web.Page.Update.t =>
+          Globals(ActiveEditor(a));
+        let code =
+          read(
+            "let x = "
+            ++ Int.to_string(n)
+            ++ (
+              mod_root
+                ? "; let y = x; let z = y" : " in let y = x in let z = y in z"
+            ),
+          );
+        let editor =
+          Web.CellEditor.Model.mk(
+            Editor.Model.mk(~root, Zipper.unzip(code)),
+          );
+        let slide =
+          Web.ScratchMode.Scratchpad.mk_code(~name="test", ~editor, ());
+        let before =
+          H.with_editors(
+            H.mk_model(),
+            Scratch({
+              current: 0,
+              scratchpads: [slide],
+            }),
+          );
+        let source = (m: Web.History.Model.t) =>
+          Zipper.unselect_and_zip(
+            Web.Page.Update.get_editor(m.current).editor.state.zipper,
+          );
+        let seg = source(before);
+        let at = id(seg);
+        List.iter(
+          [E.Move(After(at(2))), Duplicate, Delete],
+          ~f=op => {
+            let after =
+              H.apply(before, act(EditEntries([at(0), at(1)], op)));
+            require(
+              "edited",
+              seg,
+              !String.equal(H.text_of(before), H.text_of(after))
+              && H.undo_len(after) == H.undo_len(before)
+              + 1,
+            );
+            require(
+              "undo",
+              seg,
+              Segment.equiv_mod_grout(seg, source(H.apply(after, H.undo))),
+            );
+          },
+        );
+        true;
+      },
+    );
+
+  /* Keep the entire state reached by the editor fuzzer after two movable
+     definitions. Even a broken, unprintable suffix must stay untouched. */
+  let locality = {
+    module F = Test_RoundtripFuzz;
+    let programs = F.item_programs(~root);
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=60,
+      name("a reorder preserves an edited suffix by identity"),
+      F.edits_of(programs),
+      drawing => {
+        let (_, z) = F.edited(~root, programs, ~edit=F.wide_edit, drawing);
+        let tail = MakeTerm.semantic_source(z);
+        let head =
+          List.drop_last_exn(
+            read(
+              mod_root
+                ? "let x = 1;\nlet y = 2;\n0" : "let x = 1 in\nlet y = 2 in\n0",
+            ),
+          );
+        let ids =
+          List.filter_map(head, ~f=p =>
+            (
+              mod_root ? MemberLines.is_member_head(p) : Segment.is_in_tile(p)
+            )
+              ? Some(Piece.id(p)) : None
+          );
+        let out =
+          edit(
+            head @ tail,
+            [List.hd_exn(ids)],
+            Move(After(List.last_exn(ids))),
+          ).
+            program;
+        require(
+          "changed suffix",
+          out,
+          Segment.ptr_eq(tail, List.drop(out, List.length(head))),
+        );
+        true;
+      },
+    );
+  };
+  /* Out past the module, then back to the original slot. Vary the
+     member, including the last, where the semicolon changes sides. */
+  let crossing =
+    QuickAndSlow.law(
+      ~quick=3,
+      ~count=90,
+      name("a member out and back keeps its row, spelling and parse"),
+      QCheck.int_bound(0xffffff),
+      seed => {
+        let seg = read(generated(seed));
+        let m = List.hd_exn(rows(seg));
+        let k = seed mod List.length(m.children);
+        let a = List.nth_exn(m.children, k);
+        let out = edit(seg, [a.id], Move(After(m.id))).program;
+        let expected = {
+          ...m,
+          children: List.filter(m.children, ~f=r => !Id.equal(a.id, r.id)),
+        };
+        require(
+          "member out",
+          out,
+          String.equal(show([expected, a]), show(List.take(rows(out), 2)))
+          && Id.equal(a.id, List.nth_exn(rows(out), 1).id),
         );
         reload(out);
-        same(seg, edit(out, [a.id], Move(Before(b.id))).program);
+        let place =
+          switch (List.nth(m.children, k + 1)) {
+          | Some(next) => Before(next.id)
+          | None => Into(m.id)
+          };
+        same(seg, edit(out, [a.id], Move(place)).program);
         true;
-      | _ => QCheck.Test.fail_report(src)
-      };
-    },
-  );
-
-let copies =
-  QuickAndSlow.law(
-    ~quick=8,
-    ~count=150,
-    "fresh copy of a drawn body, deleting it restores the source",
-    QCheck_Util.arb_program(),
-    e => {
-      open Language;
-      let seg =
-        of_exp(
-          Exp.fresh(Let(Pat.fresh(Var("a")), e, Exp.fresh(Var("a")))),
-        );
-      let a = id(seg, 0);
-      let { program, focus } = edit(seg, [a], Duplicate);
-      let copy = Option.value_exn(focus);
-      let (_, _, p) = Option.value_exn(Segment.find_ctx(program, copy));
-      let old = Id.Set.of_list(Segment.IDs.all(seg));
-      require(
-        "fresh ids",
-        program,
-        !List.exists(Segment.IDs.all_piece(p), ~f=Id.Set.mem(old)),
-      );
-      let (x, y) = (
-        List.hd_exn(rows(seg)),
-        List.nth_exn(rows(program), 1),
-      );
-      require("copy", program, String.equal(show([x]), show([y])));
-      let back = edit(program, [copy], Delete).program;
-      require("delete copy", back, Segment.ptr_eq(seg, back));
-      true;
-    },
-  );
-
-let history =
-  QuickAndSlow.law(
-    ~quick=2,
-    ~count=20,
-    "one undo for a selection",
-    QCheck.int_bound(9999),
-    n => {
-      module H = Test_Undo;
-      let act = (a: Action.t): Web.Page.Update.t =>
-        Globals(ActiveEditor(a));
-      let before =
-        H.mk_model()
-        |> (m => H.apply(m, act(Select(All))))
-        |> (
-          m =>
-            H.apply(
-              m,
-              act(
-                Paste(
-                  "let x = "
-                  ++ Int.to_string(n)
-                  ++ " in let y = x in let z = y in z",
-                ),
-              ),
-            )
-        );
-      let source = (m: Web.History.Model.t) =>
-        Zipper.unselect_and_zip(
-          Web.Page.Update.get_editor(m.current).editor.state.zipper,
-        );
-      let seg = source(before);
-      let at = id(seg);
-      List.iter(
-        [E.Move(After(at(2))), Duplicate, Delete],
-        ~f=op => {
-          let after =
-            H.apply(before, act(EditEntries([at(0), at(1)], op)));
-          require(
-            "edited",
-            seg,
-            !String.equal(H.text_of(before), H.text_of(after))
-            && H.undo_len(after) == H.undo_len(before)
-            + 1,
-          );
-          require(
-            "undo",
-            seg,
-            Segment.equiv_mod_grout(seg, source(H.apply(after, H.undo))),
-          );
-        },
-      );
-      true;
-    },
-  );
-
-/* Keep the entire state reached by the editor fuzzer after two movable
-   definitions. Even a broken, unprintable suffix must stay untouched. */
-let locality = {
-  module F = Test_RoundtripFuzz;
-  let programs = F.item_programs(~root=Exp);
-  QuickAndSlow.law(
-    ~quick=3,
-    ~count=60,
-    "a reorder preserves an edited suffix by identity",
-    F.edits_of(programs),
-    drawing => {
-      let (_, z) = F.edited(programs, ~edit=F.wide_edit, drawing);
-      let tail = MakeTerm.semantic_source(z);
-      let head = List.drop_last_exn(read("let x = 1 in\nlet y = 2 in\n0"));
-      let ids =
-        List.filter_map(head, ~f=p =>
-          Segment.is_in_tile(p) ? Some(Piece.id(p)) : None
-        );
-      let out =
-        edit(
-          head @ tail,
-          [List.hd_exn(ids)],
-          Move(After(List.last_exn(ids))),
-        ).
-          program;
-      require(
-        "changed suffix",
-        out,
-        Segment.ptr_eq(tail, List.drop(out, List.length(head))),
-      );
-      true;
-    },
-  );
+      },
+    );
+  members @ crossing @ copies @ locality @ history;
 };
-/* Out past the module, then back to the original slot. Vary the
-   member, including the last, where the semicolon changes sides. */
-let crossing = QuickAndSlow.law(~quick=4,~count=90,
-  "a member out and back keeps its row, spelling and parse",
-  QCheck.int_bound(0xffffff), seed=>{
-    let (_,tokens,_)=Test_CompletionLaw.unfinished_members(~root=Exp,seed);
-    let seg=read(Test_CompletionLaw.Broken.text(tokens));
-    let m=List.hd_exn(rows(seg));
-    let k=seed mod List.length(m.children);
-    let a=List.nth_exn(m.children,k);
-    let out=edit(seg,[a.id],Move(After(m.id))).program;
-    let expected={...m,children:List.filter(m.children,~f=r=> !Id.equal(a.id,r.id))};
-    require("member out",out, String.equal(show([expected,a]),show(List.take(rows(out),2))) && Id.equal(a.id,List.nth_exn(rows(out),1).id));
-    reload(out);
-    let place=switch(List.nth(m.children,k+1)){
-    | Some(next)=> Before(next.id)
-    | None=> Into(m.id)
-    };
-    same(seg,edit(out,[a.id],Move(place)).program);
-    true;
-  });
 let tests = (
   "EntryEdit",
   [
@@ -337,9 +395,6 @@ let tests = (
     test_case("open end", `Quick, open_end),
     test_case("atomic refusals", `Quick, refusals),
   ]
-  @ members
-  @ crossing
-  @ copies
-  @ locality
-  @ history,
+  @ laws(Exp)
+  @ laws(Mod),
 );

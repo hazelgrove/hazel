@@ -24,4 +24,5 @@ type change = {
   program: Segment.t,
   focus: option(Id.t),
 };
-let apply: (Segment.t, list(Id.t), op) => Core.result(change, refusal);
+let apply:
+  (~root: Sort.t, Segment.t, list(Id.t), op) => Core.result(change, refusal);
