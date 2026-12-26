@@ -11,6 +11,8 @@ let root_for_file = path =>
 /* The proposed slide result policy. Tests already have their own status
    decorations. Sample each other expression at its own source id. */
 let inline_results = root => Sort.equal(root, Sort.Mod);
+let shown_inline = (~inline_results, exp) =>
+  inline_results && ValueChecker.is_value(exp);
 let result_probes = (~root, term: Exp.t) =>
   switch (inline_results(root), term.term) {
   | (true, Module(items)) =>

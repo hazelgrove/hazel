@@ -420,7 +420,10 @@ module Update = {
             let.calc settings = settings
             and.calc result = result;
             switch (result) {
-            | ResultOk(_) when inline_results => None
+            | ResultOk({ result: exp, _ })
+                when
+                  Haz3lcore.ScratchProgram.shown_inline(~inline_results, exp) =>
+              None
             | ResultOk({ result: exp, _ }) =>
               /* Evaluation always produces an Exp-sorted value (Drv-sorted
                  subterms only appear wrapped in DrvQuote, which is itself Exp),
@@ -642,7 +645,13 @@ module View = {
     Node.(
       div(
         ~attrs=[Attr.classes(["cell-item", "cell-result"])],
-        result_bar(~inline_results, ~code_view, result)
+        /* An inline value has no result editor. A stuck program
+           keeps its editor. Reuse that decision on every render. */
+        result_bar(
+          ~inline_results=inline_results && Option.is_none(editor),
+          ~code_view,
+          result,
+        )
         @ (
           locked
             ? []

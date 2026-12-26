@@ -267,6 +267,36 @@ let tests = (
         );
       },
     ),
+    test_case("Only completed modules hide the result bar", `Quick, () => {
+      List.iter(
+        [
+          ("let x = 1; x", true),
+          ("let ; let y = 2; y", false),
+          ("theorem _ = true; let y = 2; y", false),
+          ("let Some(x) = None; 3", false),
+          ("let (a, 1) = (1, 2); 3", false),
+        ],
+        ~f=((text, expected)) => {
+          let term = MakeTerm.from_zip_for_sem(load(text), ~root).term;
+          let (_, elab) =
+            statics_with_probes(
+              ~check_entries=false,
+              {
+                all: false,
+                own: [],
+              },
+              term,
+            );
+          let result = evaluate(elab);
+          check(
+            bool,
+            text,
+            expected,
+            ScratchProgram.shown_inline(~inline_results=true, result),
+          );
+        },
+      )
+    }),
     test_case("One expression is a slide", `Quick, () =>
       List.iter(
         ["1 + 2", "(fun x -> x)(3)", "let x = 1 in x + 2"],
