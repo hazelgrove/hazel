@@ -39,16 +39,14 @@ module Ord = {
 
 /* `Option` and `Either` are parameterized in the prelude:
 
-        Option : (Type) -> Type   ≡   abs a -> + None + Some(a)
-        Either : (Type, Type) -> Type
-                                    ≡   abs a, b -> + L(a) + R(b)
+     Option : (Type) -> Type   ≡   abs a -> + None + Some(a)
+     Either : (Type, Type) -> Type
+                                 ≡   abs a, b -> + L(a) + R(b)
 
-      The user's ctx holds them as `TypAbs`-bodied alias entries with
-      `(Type, …) -> Type` kind, and the constructors get polymorphic
-      schemas (`Some : poly a -> a -> Option(a)`, etc.) via
-      `Ctx.add_ctrs_with_params`.
-
-   */
+   The user's ctx holds them as `TypAbs`-bodied alias entries with
+   `(Type, …) -> Type` kind, and the constructors get polymorphic
+   schemas (`Some : poly a -> a -> Option(a)`, etc.) via
+   `Ctx.add_ctrs_with_params`. */
 let var_typ = (name: string): Typ.t =>
   Var(TyVar.of_written(name)) |> Typ.fresh;
 let var_tpat = (name: string): TPat.t => builtin_binder(name);

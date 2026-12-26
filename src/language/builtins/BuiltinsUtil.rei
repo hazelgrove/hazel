@@ -35,6 +35,7 @@ type builtin =
 [@deriving (show({ with_path: false }), sexp)]
 type forms = Util.VarMap.t_(DHExp.t => option(DHExp.t));
 module Fresh = IdTagged.FreshGrammar;
+let positional_pair: (Typ.t, Typ.t) => Typ.t;
 let fn_builtin: fn => builtin;
 let const_builtin: const => builtin;
 let hazel_fn_builtin: hazel_fn => builtin;

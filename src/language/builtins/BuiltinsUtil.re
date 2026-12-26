@@ -42,6 +42,13 @@ type forms = VarMap.t_(DHExp.t => option(DHExp.t));
 
 module Fresh = IdTagged.FreshGrammar;
 
+/* A pair read by position accepts any labels. Its consumer does not
+   reproduce the pair, so no result type needs to remember the labels. */
+let positional_pair = (a, b) => {
+  let entry = ty => Fresh.Typ.labeled'(Label.positional(), ty);
+  Fresh.Typ.prod_entries([entry(a), entry(b)]);
+};
+
 let fn_builtin = x => Fn(x);
 let const_builtin = x => Const(x);
 let hazel_fn_builtin = x => HazelFn(x);

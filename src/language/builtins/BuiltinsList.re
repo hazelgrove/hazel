@@ -304,7 +304,7 @@ let builtins =
              | ((a,b) :: xs) => let (as, bs) = unzip(xs) in ((a :: as), (b ::bs))
            end|},
       name: "unzip",
-      arg: List(prod([a, b])),
+      arg: List(positional_pair(a, b)),
       ret: Prod([Unlabeled(list(a)), Unlabeled(list(b))]),
       imp: {
         Fresh.(
@@ -2108,7 +2108,7 @@ let builtins =
              | (k, v) :: xs => if k == key then v else assoc(xs, key)
            end|},
       name: "assoc",
-      arg: Prod([Unlabeled(list(prod([a, b]))), Unlabeled(a)]),
+      arg: Prod([Unlabeled(list(positional_pair(a, b))), Unlabeled(a)]),
       ret: Typ.term_of(b),
       imp: {
         Fresh.(
@@ -2152,7 +2152,7 @@ let builtins =
              | (k, v) :: xs => if k == key then Some(v) else assoc_opt(xs, key)
            end|},
       name: "assoc_opt",
-      arg: Prod([Unlabeled(list(prod([a, b]))), Unlabeled(a)]),
+      arg: Prod([Unlabeled(list(positional_pair(a, b))), Unlabeled(a)]),
       ret: Typ.term_of(Option.applied(b)),
       imp: {
         Fresh.(
@@ -2196,7 +2196,7 @@ let builtins =
              | (k, _) :: xs => if k == key then true else mem_assoc(xs, key)
            end|},
       name: "mem_assoc",
-      arg: Prod([Unlabeled(list(prod([a, b]))), Unlabeled(a)]),
+      arg: Prod([Unlabeled(list(positional_pair(a, b))), Unlabeled(a)]),
       ret: Atom(Bool),
       imp: {
         Fresh.(

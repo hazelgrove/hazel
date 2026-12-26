@@ -378,6 +378,21 @@ let solve =
         | FromLiteral => false
         }
       );
+    /* An open parameter (fst or fun (x=a,y=b) -> b in map) needs
+       the list's entry types. Use its meet where the labels already
+       fit. Otherwise let the next walk give the literals their labels. */
+    let types =
+      tuple
+      && !List.is_empty(types)
+      && List.for_all(types, ~f=((origin, (ctx, ty))) =>
+           Poly.equal(origin, InType)
+           && Typ.is_open(ty)
+           && !Typ.is_unknown(ty)
+           && List.for_all(joined, ~f=((_, (_, other))) =>
+                Typ.is_consistent(ctx, ty, other)
+              )
+         )
+        ? types @ joined : types;
     let single = ((_, (ctx, ty))) =>
       Option.is_some(LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty));
     let parameters = of_kind(types, InType);

@@ -1071,7 +1071,8 @@ let same_program =
   }).
     exp;
 
-let agrees_as_written = (~well_typed=false, { written, left_out, instances }: program) => {
+let agrees_as_written =
+    (~well_typed=false, { written, left_out, instances }: program) => {
   let (m, el) = checked(left_out);
   let (m', el') = checked(written);
   /* When both programs acquire the same spurious error (as at [?]),
@@ -1096,7 +1097,8 @@ let agrees_as_written = (~well_typed=false, { written, left_out, instances }: pr
   );
 };
 
-let tuples_as_written = (~well_typed=false, p) => agrees_as_written(~well_typed, program_of(p));
+let tuples_as_written = (~well_typed=false, p) =>
+  agrees_as_written(~well_typed, program_of(p));
 
 /* The list has the same elements after a permutation. Compare by the ids
    they kept, including the names and places of entries inside them. */

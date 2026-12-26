@@ -19,50 +19,31 @@ let examples =
 
 let rows =
   lazy(
-    Or_error.try_with(() =>
-      In_channel.read_lines(Golden.path("builtins.tsv"))
-      |> List.tl_exn
-      |> List.map(~f=line =>
-           switch (String.split(line, ~on='\t')) {
-           | [name, _, signature, src, ty, value] => (
-               name,
-               (signature, src, ty, value),
-             )
-           | _ => fail(line)
-           }
-         )
-    )
+    In_channel.read_lines(Golden.path("builtins.tsv"))
+    |> List.tl_exn
+    |> List.map(~f=line =>
+         switch (String.split(line, ~on='\t')) {
+         | [name, signature, src, ty, value] => (
+             name,
+             (signature, src, ty, value),
+           )
+         | _ => fail(line)
+         }
+       )
   );
 
-/* Report a missing or unreadable table once, and skip its dependent cases. */
 let check_rows = () =>
   check(
     list(string),
     "examples in builtins.tsv",
     List.sort(examples, ~compare=String.compare),
     Lazy.force(rows)
-    |> Or_error.ok_exn
     |> List.map(~f=fst)
     |> List.sort(~compare=String.compare),
   );
 
 let row = name =>
-  List.Assoc.find_exn(
-    Lazy.force(rows) |> Or_error.ok_exn,
-    name,
-    ~equal=String.equal,
-  );
-
-/* Skip before entering QCheck. A skip inside a generator is a failure. */
-let needs_table = ((name, speed, run)) => (
-  name,
-  speed,
-  () =>
-    switch (Lazy.force(rows)) {
-    | Error(_) => skip()
-    | Ok(_) => run()
-    },
-);
+  List.Assoc.find_exn(Lazy.force(rows), name, ~equal=String.equal);
 
 /* Remove applications even on functions passed as arguments and under
    partial application. Leave constructor arguments written. */
@@ -339,6 +320,190 @@ let hidden_pair = rs => {
   "let p : ? = " ++ pair ++ " in " ++ pick ++ "@<?,?>(p)";
 };
 
+/* The source of the callback can be a gradual parameter, a partial
+   application, or a pair whose fields are read by position. */
+let calls = [
+  ("let apply = fun f -> f([1,2]) in apply(length)", "2"),
+  ("let apply = fun (f,xs) -> f(xs) in apply(head,[1,2])", "1"),
+  ("let apply = fun f -> f([1,2]) in length |> apply", "2"),
+  (
+    "let compose = fun (f,g) -> fun x -> f(g(x)) in compose(length,reverse)([1,2])",
+    "2",
+  ),
+  ("let twice = fun f -> fun x -> f(f(x)) in twice(tail)([1,2,3])", "[3]"),
+  (
+    "let flip = fun f -> fun (x,y) -> f(y,x) in flip(append)([1],[2])",
+    "[2,1]",
+  ),
+  (
+    "let mymap = fun (f,xs) -> case xs | [] => [] | x :: ys => f(x) :: mymap(f,ys) end in mymap(length,[[1],[]])",
+    "[1,0]",
+  ),
+  (
+    "let myfold = fun (f,z,xs) -> case xs | [] => z | x :: ys => myfold(f,f(z,x),ys) end in myfold(append,[],[[1],[2]])",
+    "[1,2]",
+  ),
+  (
+    "let count = fun (xs,p) -> length(filter(xs,p)) in count([[],[1],[]],is_empty)",
+    "2",
+  ),
+  ("let f : ? = reverse in f([1,2])", "[2,1]"),
+  ("type T = + H(?) in case H(length) | H(f) => f([1]) end", "1"),
+  ("case Some(length) | Some(f) => f([1]) | None => 0 end", "1"),
+  (
+    "let fs : [?] = [length] in case fs | f :: _ => f([1]) | [] => 0 end",
+    "1",
+  ),
+  ("let (f,xs) : (?,?) = (length,[1]) in f(xs)", "1"),
+  ("module M = { let run = fun f -> f([1]) } in M.run(length)", "1"),
+  ("let first3 = take(_,3) in first3([1,2,3,4])", "[1,2,3]"),
+  ("let first3 : [a] -> [a] = take(_,3) in first3([1,2,3,4])", "[1,2,3]"),
+  ("let first3 = take(_,3) in 1", "1"),
+  ("let f = drop(_,1) in f([1,2])", "[2]"),
+  ("let f = nth(_,1) in f([1,2])", "2"),
+  ("let f = zip(_,[1,2]) in f([true,false])", "[(true,1),(false,2)]"),
+  ("let f = map(_,fun xs -> length(xs)) in f([[1],[]])", "[1,0]"),
+  ("let f = fun n -> take(_,n) in f(1)([2,3])", "[2]"),
+  ("let f = map(_,length) in f([[1],[]])", "[1,0]"),
+  ("let f = map(_,fst) in f([(1,true)])", "[1]"),
+  ("let on12 = map([1,2],_) in on12(fun x -> x + 1)", "[2,3]"),
+  ("let f = map(_,_) in f([1],fun x -> x + 1)", "[2]"),
+  ("let sizes = fun xss -> map(xss,length) in sizes([[1],[]])", "[1,0]"),
+  ("let f = fun ps -> map(ps,fst) in f([(1,true)])", "[1]"),
+  ("let f = fun xss -> filter(xss,is_empty) in f([[1],[]])", "[[]]"),
+  ("let f = fun xss -> flat_map(xss,reverse) in f([[1,2],[]])", "[2,1]"),
+  ("let xs : ? = [[1]] in map(xs,length)", "[1]"),
+  ("map([],length)", "[]"),
+  ("map([],fst)", "[]"),
+  ("let apply = fun (f : ? -> ?) -> f([1,2]) in apply(length)", "2"),
+  ("let f : ? -> ? = reverse in f([1,2])", "[2,1]"),
+  ("let table = [(key=\"a\",value=1)] in assoc(table,\"a\")", "1"),
+  ("assoc_opt(to_lvs(a=1,b=2),\"a\")", "Some@<Int>(1)"),
+  ("mem_assoc([(key=\"a\",value=1)],\"a\")", "true"),
+  ("let rows = [(x=1,y=true)] in unzip(rows)", "([1],[true])"),
+  (
+    "type Row = (name=String,age=Int) in let rows : [Row] = [(\"A\",3)] in split(rows)",
+    "([\"A\"],[3])",
+  ),
+];
+
+let call = ((src, expected)) =>
+  test_case(
+    src,
+    `Quick,
+    () => {
+      let (m, el) = I.checked(AtOnce.exp(src));
+      check(list(string), src, [], messages(m));
+      check(
+        E.testable_exp(~ignore_constructor_types=true, ()),
+        src,
+        W.result(snd(I.checked(AtOnce.exp(expected)))),
+        W.result(el),
+      );
+    },
+  );
+
+let bad_calls = [
+  "map@<?,?>(fun x -> x + 1,[1,2])",
+  "fold_left@<?,?>([1,2],fun (a,b) -> a + b)",
+  "map@<?,?>([1],fun x -> x,3)",
+  "length@<?>(3)",
+  "head@<?>((1,2))",
+  "fst@<?,?>(1,2,3)",
+];
+
+let nested =
+  Test_TypWalk.at_once(
+    ~count=IdTagged.built,
+    ~n=5,
+    ~growth=6,
+    "let in each map callback",
+    depth => {
+      let src =
+        List.fold_right(List.init(depth, ~f=Fn.id), ~init="x", ~f=(i, body) =>
+          "map(["
+          ++ (i == 0 ? "(a=1)" : "x")
+          ++ "], fun x -> let y = "
+          ++ body
+          ++ " in y)"
+        );
+      check(
+        list(string),
+        src,
+        [],
+        messages(fst(I.checked(AtOnce.exp(src)))),
+      );
+    },
+  );
+
+/* Generate two closed programs. The reference functions have no type
+   annotations. The other program passes the corresponding library value
+   through the same context, with no type applications to erase. */
+let gradual = rs => {
+  let n = Int.to_string(G.int_bound(99, rs));
+  let xs = "[" ++ n ++ ",1]";
+  let pair = "(x=" ++ n ++ ",y=true)";
+  let (name, fn, arg) =
+    G.oneof_list(
+      [
+        (
+          "length",
+          "fun xs -> case xs | [] => 0 | _ :: ys => 1 + size(ys) end",
+          xs,
+        ),
+        ("is_empty", "fun xs -> case xs | [] => true | _ => false end", xs),
+        ("fst", "fun (x,_) -> x", pair),
+        ("snd", "fun (_,y) -> y", pair),
+        ("take(_,1)", "fun xs -> case xs | x :: _ => [x] | [] => [] end", xs),
+        (
+          "unzip",
+          "fun ps -> case ps | (x,y) :: _ => ([x],[y]) end",
+          "[" ++ pair ++ "]",
+        ),
+      ],
+      rs,
+    );
+  let context =
+    G.oneof_list(
+      [
+        "let apply = fun f -> f(" ++ arg ++ ") in apply",
+        "let apply = fun (f : ?) -> f(" ++ arg ++ ") in apply",
+        "let apply = fun f -> case [f] | g :: _ => "
+        ++ arg
+        ++ " |> g | [] => ? end in apply",
+        "let apply = fun f -> map([" ++ arg ++ "],f) in apply",
+      ],
+      rs,
+    );
+  let use =
+    G.oneof_list(
+      [
+        f => context ++ "(" ++ f ++ ")",
+        f => "let run = fun xs -> map(xs," ++ f ++ ") in run([" ++ arg ++ "])",
+        f => "let run = map(_," ++ f ++ ") in run([" ++ arg ++ "])",
+        f => "map([" ++ arg ++ "]," ++ f ++ ")",
+      ],
+      rs,
+    );
+  ("let size = " ++ fn ++ " in " ++ use("size"), use(name));
+};
+
+let same_value = ((own, builtin)) => {
+  let run = src => {
+    let (m, e) = I.checked(AtOnce.exp(src));
+    let v = W.result(e);
+    if (!I.none("errors", messages(m)) || !ValueChecker.is_value(v)) {
+      QCheck.Test.fail_reportf(
+        "%s stopped at %s",
+        src,
+        E.printed_with_ascriptions(v),
+      );
+    };
+    v;
+  };
+  I.same_result(run(own), run(builtin));
+};
+
 let tests = (
   "BuiltinInference",
   [
@@ -346,7 +511,7 @@ let tests = (
     test_case("builtin table", `Quick, check_rows),
   ]
   @ List.map(examples, ~f=name =>
-      needs_table(test_case(name, `Quick, () => example(name)))
+      test_case(name, `Quick, () => example(name))
     )
   @ mapped
   @ QuickAndSlow.law(
@@ -363,5 +528,19 @@ let tests = (
       QCheck.make(~print=Fn.id, hidden_pair),
       preserves,
     )
-  @ List.map(laws, ~f=needs_table),
+  @ laws
+  @ List.map(calls, ~f=call)
+  @ [nested]
+  @ List.map(bad_calls, ~f=src =>
+      test_case(src, `Quick, () =>
+        check(bool, src, true, I.bad_argument(src))
+      )
+    )
+  @ QuickAndSlow.law(
+      ~quick=4,
+      ~count=160,
+      "unannotated functions agree with builtin values",
+      QCheck.make(~print=((a, b)) => a ++ "\n" ++ b, gradual),
+      same_value,
+    ),
 );

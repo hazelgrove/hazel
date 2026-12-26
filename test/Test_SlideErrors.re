@@ -32,7 +32,9 @@ let meant: list(meant) = [
   },
   {
     slide: "b2t2/errors-using-tables-brownjellybeans.hz",
-    count: 1,
+    /* JellyAnon has no color field, and keep needs a JellyAnon where
+       filter receives an arbitrary row. */
+    count: 2,
     part: None,
   },
   {

@@ -95,8 +95,12 @@ labels are open, so `fst((x=1, y=true))` and `fst((1, true))` both give an
 In `xs |> map(_, fun x -> x.a)` the
 type of `xs` determines the element type, and then the type of the field.
 
-The [builtin examples](../test/goldens/builtins.tsv) give the old and new
-signatures, then a call with its type arguments, result type and value.
+The pairs read by `assoc`, `assoc_opt`, `mem_assoc`, `unzip` and `split`
+also accept any labels. `remove_assoc` returns pairs, so its input must
+have the same unlabeled type as its output.
+
+The [builtin examples](../test/goldens/builtins.tsv) give each signature,
+a call with its type arguments, the result type and value.
 In these signatures `?=` denotes an implicit slot for any label. Unlike
 a hole written in a program, it never has to wait for a label at a cast.
 
