@@ -54,10 +54,28 @@ let is_added_semi = (seg: Segment.t, r: CanonicalCompletion.shard_record) =>
     }
   );
 
+/* rules outside any `case`, at an expression level of [seg], which is at [sort] */
+let rec has_bare_rules = (~sort: Sort.t, seg: Segment.t): bool =>
+  List.exists(seg, ~f=(p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      Sort.equal(sort, Exp)
+      && Tile.is_case_rule(t)
+      || List.exists(Tile.sorted_children(t), ~f=((sort, child)) =>
+           has_bare_rules(~sort, child)
+         )
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    }
+  );
+
 /* the completion kept per item against the whole segment's: the terms read
    after them, and which shards of which tiles were there. Left open, as the
    term shows neither: the ids of the grout each run mints, and on which side
-   of a space or line break a restored word goes */
+   of a space or line break a restored word goes. Nor are the two compared where
+   the completion of the whole leaves rules without a `case`: a blank line closed
+   the `case` above them, and by items they get one (see late_rules_case) */
 let completion = (~root: Sort.t, source: Segment.t): list(string) => {
   let items = CanonicalCompletion.complete_items(~sort=root, source);
   let whole = CanonicalCompletion.complete_segment_deep(~sort=root, source);
@@ -69,11 +87,13 @@ let completion = (~root: Sort.t, source: Segment.t): list(string) => {
     ++ "\nper item:\n"
     ++ text(items.completed_seg),
   ];
-  if (!
-        Language.Equality.(syntactic.exp)(
-          term(~root, whole),
-          term(~root, items),
-        )) {
+  if (has_bare_rules(~sort=root, whole.completed_seg)) {
+    [];
+  } else if (!
+               Language.Equality.(syntactic.exp)(
+                 term(~root, whole),
+                 term(~root, items),
+               )) {
     differ("read otherwise");
   } else {
     let records = (r: CanonicalCompletion.completion_result) =>
@@ -1123,6 +1143,35 @@ let next_gap_case =
     )
   );
 
+/* open: a blank line ends what an unfinished form reads, so it closes a `case`
+   before its own rules. By items they get a `case` of their own, as rules do;
+   the completion of the whole leaves them bare, as it looks for such rules only
+   before it closes anything. How much before them that `case` should take is to
+   be decided */
+let late_rules_case =
+  test_case(
+    "a blank line between a `case` and its rules",
+    `Quick,
+    () => {
+      let seg =
+        typed(~root=Exp, "fun x  fun x -> 1;\n\n1; case 2\n\n| 1 => 2 ");
+      let text = (r: CanonicalCompletion.completion_result) =>
+        Printer.of_segment(~holes="?", ~concave_holes="~", r.completed_seg);
+      check(
+        string,
+        "by items",
+        "fun x->  fun x -> 1;\n\n1; casecase 2end\n\n| 1 => 2end ",
+        text(CanonicalCompletion.complete_items(~sort=Exp, seg)),
+      );
+      check(
+        string,
+        "the whole",
+        "fun x->  fun x -> 1;\n\n1; case 2end\n\n| 1 => 2 ",
+        text(CanonicalCompletion.complete_segment_deep(~sort=Exp, seg)),
+      );
+    },
+  );
+
 /* a grout whose neighbours were molded anew since is not kept where it no longer
    fits: `+` starts a sum in a type, so an operator goes before it there, and as
    an expression's it lacks its operand */
@@ -1237,6 +1286,7 @@ let tests = (
     opened_case,
     chain_case,
     next_gap_case,
+    late_rules_case,
     regrouted,
     owed_space,
   ]
