@@ -7,6 +7,15 @@ This directory contains the test suite for the Hazel project.
 - **Test Framework:** [Alcotest](https://github.com/mirage/alcotest)
 - **Execution:** Tests are run via `make` commands or the `run_tests` script.
 
+## Random Programs and Edits
+
+A property-based law about programs that run draws them from `Programs.re`: well
+typed programs that end, with options for what a law must leave out or wants
+besides, and smaller ones when it fails. `ProgramEdits.re` edits any program as
+a person does, ids kept, and puts probes on it. If a law misses a fault as no
+program or edit has the shape, add the shape there: every law gains it.
+`QCheck_Util.arb_exp` draws expressions of all forms, most of them ill typed.
+
 ## How to Run Tests
 
 ### 1. Using Make
@@ -192,6 +201,9 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   quadratic, and often most of a test's time.
 - `QuickAndSlow.law` tries a law on a few random cases in the quick run and on
   all in the slow one, which can also draw cases of its own (`~slow_cases`).
+  The full run ends with a line for each law showing how many cases it tried
+  and how many reached what the law is about (its `aims`). Look at it when
+  you change a generator.
 - A check that a shared helper makes on the programs of many tests adds up over
   the whole suite. `QuickAndSlow.is_quick_run` lets it wait for the full run, as
   `ProgramEntries.check_in_full_run` does.
