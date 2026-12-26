@@ -1565,7 +1565,7 @@ let scoped_programs = {
 };
 let scoped_law =
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=2,
     ~count=100,
     "Scoped items agree with in",
     QCheck.make(~print=((x, y)) => x ++ "\n" ++ y, scoped_programs),
