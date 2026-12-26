@@ -50,6 +50,39 @@ let placed = (src, n, ()) => {
   check(bool, "off", true, Id.Map.is_empty(rows(calc(~on=false, ce))));
 };
 
+/* a probe on the theorem itself takes nothing from its proof */
+let probed = () => {
+  let ce = cell("theorem a = 1 + 1 == 2 in\nlet x = 5 in\nx");
+  let id = List.hd(Util.Calc.get_saved([], ce.result.theorems.thms));
+  let zipper =
+    Zipper.update_refractors(ce.editor.editor.state.zipper, r =>
+      {
+        ...r,
+        manuals: [(id, Refractors.mk_entry(Probe))],
+      }
+    );
+  let with_probe =
+    calc({
+      ...ce,
+      editor: {
+        ...ce.editor,
+        editor: {
+          ...ce.editor.editor,
+          state: {
+            ...ce.editor.editor.state,
+            zipper,
+          },
+        },
+      },
+    });
+  check(
+    option(int),
+    "its rows",
+    Id.Map.find(rows(ce), id),
+    Id.Map.find(rows(with_probe), id),
+  );
+};
+
 let step_focus = () => {
   let ce = cell("theorem a = 1 + 1 == 2 in\n1");
   let focus = Some((0, Web.StepperBase.Here()));
@@ -102,6 +135,7 @@ let tests = (
         check(int, "both proofs", height(split), height(two));
       },
     ),
+    test_case("a probe on a theorem", `Quick, probed),
     test_case("a proof step takes focus", `Quick, step_focus),
   ],
 );

@@ -3,6 +3,7 @@ type models = (
   Refractors.RefractorList.t,
   Refractors.Map.t,
   option(Id.t),
+  option(Language.Sample.span_ref),
   Id.Map.t(int),
 );
 type sources = ProbeProj.sources(models);
@@ -13,6 +14,7 @@ let sources_of = (z: Zipper.t, info_map, dyn_map, ~elaborated): sources =>
       z.refractors.manuals,
       z.refractors.multis.ephemerals,
       z.refractors.tail_target,
+      z.refractors.stepping,
       z.refractors.drawer_rows,
     ),
     ~statics=info_map,
@@ -25,11 +27,12 @@ let sources_of = (z: Zipper.t, info_map, dyn_map, ~elaborated): sources =>
  * filters them), but not an entry that stays as it is. */
 let same_models =
     (
-      (manuals, ephemerals, tail, rows): models,
-      (manuals', ephemerals', tail', rows'),
+      (manuals, ephemerals, tail, stepping, rows): models,
+      (manuals', ephemerals', tail', stepping', rows'),
     ) =>
   Id.Map.equal(Int.equal, rows, rows')
   && Option.equal(Id.equal, tail, tail')
+  && Option.equal(Language.Sample.equal_span_ref, stepping, stepping')
   && List.equal(
        ((id, entry), (id', entry')) =>
          Id.equal(id, id') && phys_equal(entry, entry'),
@@ -132,11 +135,16 @@ let mk_refractor_rows =
     )
     : Id.Map.t(int) => {
   let entries = refractor_entries(z.refractors);
-  /* A proof is attached to the theorem tile (its last shard is "in").
-     Only a probe steps a whole expression, whose end can be farther on. */
+  let steps = id =>
+    Option.exists(z.refractors.stepping, ~f=span =>
+      Id.equal(span.probe_id, id)
+    );
+  /* A proof is attached to the theorem tile (its last shard is "in"), which
+     can have a probe of its own. Only a probe steps a whole expression, whose
+     end can be farther on. */
   let proofs =
     Id.Map.filteri(z.refractors.drawer_rows, ~f=(~key, ~data as _) =>
-      !Id.Map.mem(entries, key) && Id.Map.mem(term_data, key)
+      !steps(key) && Id.Map.mem(term_data, key)
     );
   Id.Map.fold(
     entries,
@@ -157,7 +165,7 @@ let mk_refractor_rows =
       if (info.program_value) {
         rows;
       } else {
-        switch (Id.Map.find(z.refractors.drawer_rows, id)) {
+        switch (steps(id) ? Id.Map.find(z.refractors.drawer_rows, id) : None) {
         | Some(n) => reserve(id, term_data, n, rows)
         | None =>
           let (module P) = ProjectorInit.to_module(entry.kind);

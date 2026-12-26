@@ -5,6 +5,7 @@ type sources =
       Refractors.RefractorList.t,
       Refractors.Map.t,
       option(Id.t),
+      option(Language.Sample.span_ref),
       Id.Map.t(int),
     ),
   );

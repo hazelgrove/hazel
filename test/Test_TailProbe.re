@@ -387,20 +387,26 @@ let rows_shared_end = () => {
   let (_, syntax) = analysed(z);
   let whole = Option.get(AutoProbePerform.tail_id(syntax));
   let last = CachedSyntax.rows_key(whole, syntax.term_data);
-  let rows = (tall, short) => {
+  let rows = stepped => {
     let entry = Refractors.mk_entry(~model=ProbeProj.tail_model, Probe);
     let z =
       Zipper.update_refractors(z, r =>
         {
           ...r,
           manuals: [(whole, entry), (last, entry)],
-          drawer_rows: Id.Map.of_alist_exn([(tall, 7), (short, 2)]),
+          stepping:
+            Some({
+              probe_id: stepped,
+              stack: [],
+              opened: None,
+            }),
+          drawer_rows: Id.Map.singleton(stepped, 7),
         }
       );
     Id.Map.find(reserved(z), last);
   };
-  check(option(int), "the whole's", Some(7), rows(whole, last));
-  check(option(int), "its last operand's", Some(7), rows(last, whole));
+  check(option(int), "the whole's", Some(7), rows(whole));
+  check(option(int), "its last operand's", Some(7), rows(last));
 };
 
 let agrees = src => {
