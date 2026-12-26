@@ -48,6 +48,16 @@ type entry =
   | ConstructorEntry(var_entry)
   | TVarEntry(tvar_entry)
   | LivelitEntry(LivelitCtx.raw_livelit);
+
+/* Maps by the name of a binding. */
+module TyVarMap: {
+  type t('a);
+  let empty: t('a);
+  let set: (t('a), ~key: TyVar.t, ~data: 'a) => t('a);
+  let find: (t('a), TyVar.t) => option('a);
+  let mem: (t('a), TyVar.t) => bool;
+};
+
 /* Private, as the size has to agree with the entries: build one with `extend`
    and the functions below. It is written without it. */
 [@deriving (show({ with_path: false }), sexp, yojson)]

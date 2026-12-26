@@ -28,13 +28,13 @@ let without_lookalikes =
     (
       ctx: Ctx.t,
       ~members: list(string),
-      ~siblings: list((TyVar.t, Grammar.member_root)),
+      ~siblings: Ctx.TyVarMap.t(Grammar.member_root),
       ty: Typ.t,
     )
     : Typ.t =>
   Typ.spell_out(ty, ~def=x =>
     List.mem(members, TyVar.written(x), ~equal=String.equal)
-    && !List.Assoc.mem(siblings, x, ~equal=TyVar.equal)
+    && !Ctx.TyVarMap.mem(siblings, x)
     && Ctx.is_alias(ctx, x)
       ? Ctx.lookup_alias(ctx, x) : None
   );
@@ -207,7 +207,7 @@ and sig_item_scopes =
     );
   List.folding_map(
     declarations,
-    ~init=(ctx, []),
+    ~init=(ctx, Ctx.TyVarMap.empty),
     ~f=((ctx, siblings), (written, declares)) => {
       let refer = ty =>
         without_lookalikes(ctx, ~members, ~siblings, ty)
@@ -218,7 +218,7 @@ and sig_item_scopes =
         | Some((label, name)) =>
           let root: Grammar.member_root =
             Sig.declares_type(written) ? TypeRoot(label) : ValueRoot(label);
-          (ctx, [(name, root), ...siblings]);
+          (ctx, Ctx.TyVarMap.set(siblings, ~key=name, ~data=root));
         | None => (ctx, siblings)
         };
       let value = () => {

@@ -3872,15 +3872,18 @@ and uexp_to_info_map_core =
             List.map(~f=Mod.label(item), e.names)
           );
         let (b, m) = let_binding(~ctx, ~ancestors, ~ana_pat, p, def, m);
-        let new_siblings =
-          List.filter_map(exported, ~f=((x, label)) =>
+        let with_these =
+          List.fold(exported, ~init=siblings, ~f=(siblings, (x, label)) =>
             Ctx.lookup_var(b.ctx_scope, x)
-            |> Option.map(~f=(entry: Ctx.var_entry) =>
-                 (entry.name, Grammar.ValueRoot(label))
+            |> Option.value_map(~default=siblings, ~f=(entry: Ctx.var_entry) =>
+                 Ctx.TyVarMap.set(
+                   siblings,
+                   ~key=entry.name,
+                   ~data=Grammar.ValueRoot(label),
+                 )
                )
           );
-        let (c, m) =
-          go_rest(~ctx=b.ctx_scope, ~siblings=new_siblings @ siblings, m);
+        let (c, m) = go_rest(~ctx=b.ctx_scope, ~siblings=with_these, m);
         let export_uses =
           exported
           |> List.map(~f=((name, _)) =>
@@ -3940,7 +3943,7 @@ and uexp_to_info_map_core =
                 ~ctx,
                 /* The members the items before these export: the name each is
                    bound as, and its label. */
-                ~siblings: list((TyVar.t, Grammar.member_root)),
+                ~siblings: Ctx.TyVarMap.t(Grammar.member_root),
                 items: list(Mod.t),
                 m,
               )
@@ -4063,7 +4066,11 @@ and uexp_to_info_map_core =
                   ~ctx=d.ctx_scope,
                   ~siblings=
                     exported
-                      ? [(decl.name, Grammar.TypeRoot(label)), ...siblings]
+                      ? Ctx.TyVarMap.set(
+                          siblings,
+                          ~key=decl.name,
+                          ~data=Grammar.TypeRoot(label),
+                        )
                       : siblings,
                   m,
                 );
@@ -4176,7 +4183,8 @@ and uexp_to_info_map_core =
                 ~ctx=ctx_rest,
                 ~siblings=
                   exported
-                    ? [(name, Grammar.ValueRoot(x)), ...siblings] : siblings,
+                    ? Ctx.TyVarMap.set(siblings, ~key=name, ~data=Grammar.ValueRoot(x))
+                    : siblings,
                 m,
               );
             let co_ctx =
@@ -4263,7 +4271,7 @@ and uexp_to_info_map_core =
             );
           };
         };
-      let (c, m) = go_items(~ctx, ~siblings=[], items, m);
+      let (c, m) = go_items(~ctx, ~siblings=Ctx.TyVarMap.empty, items, m);
       let have_items = c.members;
       let as_sig = items =>
         Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
