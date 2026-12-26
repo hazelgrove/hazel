@@ -265,7 +265,7 @@ let delayed = (~root, previous, z) => {
 
 let cases =
   Fuzz.edits(
-    ~steps=5,
+    ~steps=QuickAndSlow.is_quick_run ? 1 : 5,
     QCheck.int_bound(Array.length(Fuzz.item_programs(~root=Exp)) - 1),
   );
 let through_edits = (check, inputs) => {
@@ -276,6 +276,7 @@ let through_edits = (check, inputs) => {
       ignore(
         Fuzz.edited(
           ~root,
+          ~load=Test_IncrementalLaw.load,
           ~observe=(_, z) => observe(z),
           Fuzz.item_programs(~root),
           ~edit=n => [Fuzz.wide_action_of(n)],
@@ -547,18 +548,30 @@ let pending_inspector = () => {
    Run the same edit both ways. Deliver the result before or after a move
    to another word, and sometimes move back. */
 let tails =
-  QuickAndSlow.is_quick_run ? [|"n"|] : Fuzz.item_programs(~root=Exp);
+  QuickAndSlow.is_quick_run ? [|""|] : Fuzz.item_programs(~root=Exp);
 let interleaved = {
   module Live = Test_Evaluator_ProbeFocus.Live;
   let act = Live.act(~autoprobe_mode=Off);
   let finish = Live.finish(~autoprobe_mode=Off);
-  let code = "let length = 1 in\nlet miss = le in\nlet n = 1 in\nlet views = (^^probe_drawer(n), ^^table([(x=1,y=2)]), ^^livelit(^slider(50))) in\n";
+  let code = tail => {
+    let views = "(^^probe_drawer(length), ^^table([(x=1,y=2)]), ^^livelit(^slider(50)))";
+    "let length = 1 in\nlet miss = le in\n"
+    ++ (
+      String.is_empty(tail)
+        ? views : "let views = " ++ views ++ " in\n" ++ tail
+    );
+  };
   let point = (row, col) => Action.Move(Point(Live.point(row, col), None));
   let started =
     Array.map(tails, ~f=tail =>
       lazy(
-        Live.load(~autoprobe_mode=Off, code ++ tail)
-        |> act(point(2, 9))
+        Live.load(
+          ~autoprobe_mode=Off,
+          ~parse=
+            PersistentZipper.parse_text(~root=Exp, ~source="delayed check"),
+          code(tail),
+        )
+        |> act(point(0, 14))
         |> act(Insert("2"))
       )
     );
@@ -591,7 +604,7 @@ let interleaved = {
       switch (moves) {
       | 0 => t
       | 1 => act(point(1, 13), t)
-      | _ => t |> act(point(1, 13)) |> act(point(2, 11))
+      | _ => t |> act(point(1, 13)) |> act(point(0, 16))
       };
     let immediate =
       edit(
@@ -652,14 +665,14 @@ let interleaved = {
 let tests = (
   "PageStatics",
   QuickAndSlow.law(
-    ~quick=1,
+    ~quick=3,
     ~count=100,
     "answers agree with direct reads at both roots",
     cases,
     through_edits((~root, z) => agreement(~root, z)),
   )
   @ QuickAndSlow.law(
-      ~quick=1,
+      ~quick=3,
       ~count=100,
       "commands wait and the display catches up after an edit",
       cases,
