@@ -1,11 +1,16 @@
-let seg_settings: (~inline: bool) => ExpToSegment.Settings.t;
-let utility: ProjectorBase.utility;
+let seg_settings:
+  (~inline: bool, ~show_implicit_quantifiers: bool) => ExpToSegment.Settings.t;
+/* What a projector converts with, with the "Implicit quantifiers" setting
+   on and off. */
+let utility_shown: ProjectorBase.utility;
+let utility_hidden: ProjectorBase.utility;
 /* The pinned span's step interval, when a sample resolves it. */
 let pinned_interval:
   (~sample_focus: Language.Sample.Focus.t, Language.Dynamics.Map.t) =>
   option((int, int));
 let mk_info:
   (
+    ~show_implicit_quantifiers: bool,
     Piece.projector,
     ~sample_focus: Language.Sample.Focus.t,
     ~statics: Language.Statics.Map.t,
@@ -16,6 +21,7 @@ let mk_info:
 module ShapeMapSemantics: {
   let from_semantics:
     (
+      ~show_implicit_quantifiers: bool,
       Language.Sample.Focus.t,
       Language.Statics.Map.t,
       Language.Dynamics.Map.t,
@@ -25,6 +31,7 @@ module ShapeMapSemantics: {
     (ProjectorCore.Shape.t, option(ProjectorBase.error));
   let mk:
     (
+      ~show_implicit_quantifiers: bool,
       Language.Id.Map.t(Base.projector),
       ZipperBase.Refractor.t,
       Language.Statics.Map.t,
