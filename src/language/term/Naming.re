@@ -283,7 +283,11 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
   /* By one of [names], if one can be read here and is this type. */
   let by_name = (names: list(IdTagged.IdTag.called)): option(Typ.t) =>
     List.find_map(names, ~f=({ name, args } as called) =>
-      if (can_read(ctx, name)) {
+      /* A cast through a hidden signature retains its bound name for
+         display. That name is independent of names in the viewer's scope. */
+      if (switch(name.term){ | TypeMember(_)=>true | _=>false }) {
+        Some(applied({...called,args:List.map(args,~f=go)}));
+      } else if (can_read(ctx, name)) {
         let by = {
           ...called,
           args:

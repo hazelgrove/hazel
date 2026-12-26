@@ -913,3 +913,7 @@ let diff:
   (~ctx: Ctx.t=?, ~expanded_aliases: list(TyVar.t)=?, t, t) => list(Id.t);
 
 let hidden_path: (Ctx.t,t) => option((t,string,list(TPat.t)));
+let define_hidden: (~by: (string,list(TPat.t))=>option(t),list(Sig.t))=>list(Sig.t);
+
+/* Erase only selected hidden types in a normal form for evaluation. */
+let erase_hidden: (Ctx.t,t) => t;
