@@ -145,7 +145,15 @@ let fit =
     let writes = List.map(with_displays(), ~f=measure);
     () => List.iter(writes, ~f=write => write());
   });
-let fit_code_boxes = (): unit =>
-  if (!List.is_empty(with_displays())) {
+/* Avoid walking the cells on idle pages. Do run once after the last
+   display leaves to release the space it reserved. */
+let had_displays = ref(false);
+let fit_code_boxes = (): unit => {
+  let any = cls =>
+    Dom_html.document##getElementsByClassName(Js.string(cls))##.length > 0;
+  let displayed = any("offside-wrapper") || any("below-wrapper");
+  if (displayed || had_displays^) {
     fit();
   };
+  had_displays := displayed;
+};

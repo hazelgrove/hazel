@@ -73,6 +73,7 @@ let suites =
       Test_NestedTypes.tests,
       Test_CodeScroll.tests,
       Test_CaretReveal.tests,
+      Test_AfterLayout.tests,
     ]
     @ Test_Unicode.tests
     @ Test_WorkerServer.tests

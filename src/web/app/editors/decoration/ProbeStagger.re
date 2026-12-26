@@ -44,32 +44,25 @@ let parse_row_ends = (s: Js.t(Js.js_string)): array(int) =>
   |> List.map(~f=s => Option.value(int_of_string_opt(s), ~default=0))
   |> Array.of_list;
 
-/* each container's last attribute and its parse: a frame that didn't
-   change its lines reuses it */
-let parsed:
-  ref(list((Js.t(Dom_html.element), Js.t(Js.js_string), array(int)))) =
-  ref([]);
-
+/* The row ends belong to this editor. Reuse the parse while the attribute
+   is unchanged and let PhysMemo release it with the container. */
+let parsed = Util.PhysMemo.create();
 let row_ends_of_container = (el: Js.t(Dom_html.element)): array(int) =>
   Js.Opt.case(
     el##getAttribute(Js.string(row_ends_attr_name)),
     () => [||],
-    s =>
-      switch (
-        List.find(parsed^, ~f=((c, a, _)) =>
-          phys_equal(c, el) && phys_equal(a, s)
-        )
-      ) {
-      | Some((_, _, ends)) => ends
+    s => {
+      let previous =
+        Util.PhysMemo.find_or_add(parsed, el, ~compute=() => ref(None));
+      switch (previous^) {
+      | Some((attr, ends)) when Js.equals(attr, s) => ends
+      | Some(_)
       | None =>
         let ends = parse_row_ends(s);
-        parsed :=
-          [
-            (el, s, ends),
-            ...List.filter(parsed^, ~f=((c, _, _)) => !phys_equal(c, el)),
-          ];
+        previous := Some((s, ends));
         ends;
-      },
+      };
+    },
   );
 
 type item = {
@@ -80,9 +73,16 @@ type item = {
   h_px: float,
 };
 
-/* each display's rendered border-box size, read once it first shows and
-   again when AfterLayout's observer reports it changed */
-let sizes: ref(list((Js.t(Dom_html.element), (float, float)))) = ref([]);
+/* Watching begins before the first size report. A display may disappear
+   between the two, or have a zero border box and get no initial report. */
+type size =
+  | Unwatched
+  | Waiting
+  | Measured(float, float);
+
+let sizes = Util.PhysMemo.create();
+let size_of = (el: Js.t(Dom_html.element)): ref(size) =>
+  Util.PhysMemo.find_or_add(sizes, el, ~compute=() => ref(Unwatched));
 
 let read_size = (el: Js.t(Dom_html.element)): (float, float) => {
   let rect = el##getBoundingClientRect;
@@ -105,12 +105,8 @@ let items_of_container =
           () => None,
           s => int_of_string_opt(Js.to_string(s)),
         );
-      switch (
-        attr("data-row"),
-        attr("data-ocol"),
-        List.Assoc.find(sizes^, el, ~equal=phys_equal),
-      ) {
-      | (Some(row), Some(origin_col), Some((w_px, h_px))) =>
+      switch (attr("data-row"), attr("data-ocol"), (size_of(el))^) {
+      | (Some(row), Some(origin_col), Measured(w_px, h_px)) =>
         items :=
           [
             {
@@ -122,7 +118,8 @@ let items_of_container =
             },
             ...items^,
           ]
-      | (Some(_), Some(_), None) => unknown := [el, ...unknown^]
+      | (Some(_), Some(_), Unwatched | Waiting) =>
+        unknown := [el, ...unknown^]
       | (None, _, _)
       | (_, None, _) => ()
       };
@@ -150,8 +147,8 @@ let solve =
     let row_ends = row_ends_of_container(container);
     let row_end = (r: int): int =>
       r >= 0 && r < Array.length(row_ends) ? row_ends[r] : 0;
-    /* (first row, last row, left col, right col) of placed displays */
-    let occupied: ref(list((int, int, int, int))) = ref([]);
+    /* (last row, left col, right col) of displays that still reach this row */
+    let occupied: ref(list((int, int, int))) = ref([]);
     List.iter(
       ~f=
         (it: item) => {
@@ -173,12 +170,13 @@ let solve =
           /* first-fit: slide into the leftmost gap at or after the floor —
              a display can sit BEFORE one from a row above when the overhang
              above leaves room (no unnecessary staggering) */
+          /* We visit the rows in order. Once a display ends above this
+             row it cannot constrain any of the rows to come. */
+          occupied :=
+            List.filter(occupied^, ~f=((last, _, _)) => last >= it.row);
           let blockers =
             occupied^
-            |> List.filter(~f=((a, b, _, _)) =>
-                 !(last_row < a || b < it.row)
-               )
-            |> List.map(~f=((_, _, l, r)) => (l, r))
+            |> List.map(~f=((_, l, r)) => (l, r))
             |> List.sort(~compare=((l1, _), (l2, _)) => compare(l1, l2));
           let x = ref(floor_col^);
           List.iter(
@@ -194,7 +192,7 @@ let solve =
           let left_px =
             font_metrics.col_width *. float_of_int(x^ - it.origin_col);
           placed := [(it.el, sprintf("%.1fpx", left_px)), ...placed^];
-          occupied := [(it.row, last_row, x^, x^ + w_cols), ...occupied^];
+          occupied := [(last_row, x^, x^ + w_cols), ...occupied^];
         },
       items,
     );
@@ -225,73 +223,76 @@ let place_all = (): list(Js.t(Dom_html.element)) => {
       switch (items_of_container(c)) {
       | (items, []) =>
         List.iter(~f=place, solve(~font_metrics=metrics^, c, items))
-      | (_, els) => unknown := els @ unknown^
+      | (_, [_, ..._] as els) => unknown := els @ unknown^
       }
     );
   };
   unknown^;
 };
 
-/* reads sizes, then places again */
-let measure = (els: list(Js.t(Dom_html.element))): Util.AfterLayout.write => {
-  List.iter(
-    ~f=
-      el =>
+/* One list for releasing subscriptions, including the displays still
+   waiting for their first measurement. Lookups during placement use the
+   per-element cells above. */
+let watched: ref(list(Js.t(Dom_html.element))) = ref([]);
+
+let measure = els =>
+  switch (els) {
+  | [] => (() => ())
+  | [_, ..._] =>
+    List.iter(els, ~f=el =>
+      if (Util.JsUtil.connected(el)) {
+        let (w, h) = read_size(el);
+        size_of(el) := Measured(w, h);
+      }
+    );
+    (() => ignore(place_all()));
+  };
+let watcher = Util.AfterLayout.watcher(measure);
+
+let release_detached = () =>
+  if (!List.for_all(watched^, ~f=Util.JsUtil.connected)) {
+    watched :=
+      List.filter(watched^, ~f=el =>
         if (Util.JsUtil.connected(el)) {
-          sizes :=
-            [
-              (el, read_size(el)),
-              ...List.Assoc.remove(sizes^, el, ~equal=phys_equal),
-            ];
-        },
-    els,
-  );
-  () => ignore(place_all());
-};
+          true;
+        } else {
+          Util.AfterLayout.unwatch(watcher, el);
+          size_of(el) := Unwatched;
+          false;
+        }
+      );
+  };
 
-let watcher = lazy(Util.AfterLayout.watcher(measure));
-
-/* new displays awaiting the scheduled measure: at most one is queued, so
-   a hidden tab, where after_display still runs (Incr_dom's setTimeout
-   fallback) but no layout pass does, doesn't pile up reads */
-let unmeasured: ref(list(Js.t(Dom_html.element))) = ref([]);
+/* Watchers read first. Only the displays that received no report
+   (including 0×0 ones) still need measuring in the scheduled read. */
+let measure_new =
+  Util.AfterLayout.once(() => {
+    release_detached();
+    List.filter(watched^, ~f=el =>
+      switch ((size_of(el))^) {
+      | Waiting => true
+      | Unwatched
+      | Measured(_) => false
+      }
+    )
+    |> measure;
+  });
 
 let update = (~font_metrics: FontMetrics.t): unit => {
   metrics := font_metrics;
-  sizes :=
-    List.filter(
-      ~f=
-        ((el, _)) =>
-          Util.JsUtil.connected(el)
-          || {
-            Util.AfterLayout.unwatch(Lazy.force(watcher), el);
-            false;
-          },
-      sizes^,
+  release_detached();
+  if (Dom_html.document##getElementsByClassName(Js.string("offside-wrapper"))##.length
+      > 0) {
+    List.iter(place_all(), ~f=el =>
+      switch ((size_of(el))^) {
+      | Waiting
+      | Measured(_) => ()
+      | Unwatched =>
+        size_of(el) := Waiting;
+        watched := [el, ...watched^];
+        Util.AfterLayout.watch(watcher, el);
+        measure_new();
+      }
     );
-  parsed :=
-    List.filter(~f=((c, _, _)) => Util.JsUtil.connected(c), parsed^);
-  /* new displays: watched for size changes from now, and measured once
-     the browser has laid them out. The observer reports a newly watched
-     element too, so most are read twice in that pass; the scheduled read
-     is for the 0×0 ones, which it doesn't report and which would
-     otherwise keep their container unplaced */
-  switch (place_all()) {
-  | [] => ()
-  | els =>
-    List.iter(~f=Util.AfterLayout.watch(Lazy.force(watcher)), els);
-    let queued = unmeasured^;
-    unmeasured :=
-      List.filter(els, ~f=el => !List.mem(queued, el, ~equal=phys_equal))
-      @ queued;
-    switch (queued) {
-    | [] =>
-      Util.AfterLayout.schedule(() => {
-        let els = unmeasured^;
-        unmeasured := [];
-        measure(els);
-      })
-    | [_, ..._] => ()
-    };
   };
 };
