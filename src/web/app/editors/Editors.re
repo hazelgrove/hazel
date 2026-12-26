@@ -29,7 +29,7 @@ module Model = {
     | Tutorial(_) => "Tutorial"
     | Exercises(_) => "Exercises";
 
-  /* Whether the page keeps the range of visible rows (Globals.visible_rows):
+  /* Whether the page keeps the range of visible rows (globals.live.visible_rows):
      while automatic probes are on or code waits for evaluation, both of which
      draw much for each row. The range is measured on ONE code container (the
      first cell not opted out via CellEditor ~cull=false), so only modes that
