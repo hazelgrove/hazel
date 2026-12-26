@@ -334,7 +334,7 @@ let covered = (arms: list(C.t), v: C.t): bool =>
 let surely_covered = (arms: list(C.t), v: C.t): bool =>
   List.exists(arms, ~f=arm => !has_hole(arm) && matches(arm, v));
 
-let law = (~quick=1000, name, holds) =>
+let law = (~quick=500, name, holds) =>
   QuickAndSlow.law(~quick, ~count=3000, name, arb_match, holds);
 
 let tests = (

@@ -904,6 +904,7 @@ let tests = (
       )
     ),
     nested_recursive_lets_are_fast(
+      /* 2^n passes, not 3^n */
       ~depth=16,
       "recursive functions whose name is also a helper's parameter",
       (i, inner) =>
@@ -962,6 +963,7 @@ let tests = (
       )
     ),
     nested_recursive_lets_are_fast(
+      /* 2^n passes, not 3^n */
       ~depth=16,
       ~speed=`Slow,
       "recursive functions in a proof type under unary negation",
