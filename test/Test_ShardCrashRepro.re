@@ -497,11 +497,28 @@ let zipper_dups = (z: Zipper.t): list((Id.t, int)) => {
   );
 };
 
-let task30 = {xyz|type Plant = String in
+/* The longest replay calls the same nested mapi directly in quick
+   runs. The other two replays and every full run go through update. */
+let task30 = (~direct) => {
+  let types = {xyz|type Plant = String in
 type Grove = [[Plant]] in
 type Row = Int in
 type Col = Int in
-type Model = (
+|xyz};
+  let set_cell = {xyz|let setCell(grove: Grove, row: Row, _col: Col, plant: Plant): Grove =
+  mapi(grove, fun (i, r) ->
+    if i == row
+    then mapi(r, fun (j, c) ->
+      if j == row
+      then plant
+      else c)
+    else r)
+in
+|xyz};
+  direct
+    ? types ++ set_cell ++ {|setCell([["", "", ""], ["", "", ""]], 1, 2, "t")|}
+    : types
+      ++ {xyz|type Model = (
   grove = Grove,
   currentSeed = Plant,
   seedInventory = [Plant]
@@ -520,16 +537,9 @@ let init: Model = (
   currentSeed = "s",
   seedInventory = ["s", "t", "u"]
 ) in
-let setCell(grove: Grove, row: Row, _col: Col, plant: Plant): Grove =
-  mapi(grove, fun (i, r) ->
-    if i == row
-    then mapi(r, fun (j, c) ->
-      if j == row
-      then plant
-      else c)
-    else r)
-in
-let updateGrove(m: Model, f: Grove -> Grove): Model =
+|xyz}
+      ++ set_cell
+      ++ {xyz|let updateGrove(m: Model, f: Grove -> Grove): Model =
   (
     grove = f(m.grove),
     currentSeed = m.currentSeed,
@@ -553,6 +563,7 @@ let run(init: Model, actions: [Action]): Model =
   fold_left(actions, fun (m, a) -> update(m, a), init)
 in
 run(init, [SelectSeed(1), PlantSeed(1, 2)])|xyz};
+};
 
 /* Locate the `row` token on the seeded-bug line (`if j == row`). */
 let find_bug_token = (prog: string): (int, int) => {
@@ -596,16 +607,18 @@ let check_zipper = (msg: string, z: Zipper.t) => {
 };
 
 /* Loaded as a slide is: typing task30 takes longer than the edits below. */
-let task30_zipper = () =>
+let task30_zipper = task30 =>
   PersistentZipper.of_slide_text(task30)
   |> PersistentZipper.unpersist(~root=Exp);
 
-let action_fidelity_case = (msg: string, edit_actions: list(Action.t)) => {
+let action_fidelity_case =
+    (~direct=false, msg: string, edit_actions: list(Action.t)) => {
   let settings = {
     ...Language.CoreSettings.on,
     probe_all: true,
   };
-  let z0 = task30_zipper();
+  let task30 = task30(~direct);
+  let z0 = task30_zipper(task30);
   let (bug_row, bug_col) = find_bug_token(task30);
   /* Selection over the `row` token, as every witness had. */
   let setup = [
@@ -623,10 +636,10 @@ let action_fidelity_case = (msg: string, edit_actions: list(Action.t)) => {
     let exp = check_zipper(step_msg, z');
     /* Live-editor-style recompute: probe_all eval threading prev. */
     switch (eval_incr_probes(~settings, ~prev=prev^, exp)) {
-      | (_, samples, incr) =>
-        prev := incr;
-        check_sample_values(step_msg, samples);
-      | exception _ => () /* eval failures are fine; crash is in display */
+    | (_, samples, incr) =>
+      prev := incr;
+      check_sample_values(step_msg, samples);
+    | exception _ => () /* eval failures are fine; crash is in display */
     };
     z';
   };
@@ -854,7 +867,7 @@ let tests = {
   (name, cases @ drawer_tests);
 };
 
-/* Quick despite their cost (each replays its edits on the 56-line task30
+/* Quick despite their cost (each replays its edits on the task30
    program, evaluating it with every probe on after each step): they pin
    user-reported crashes, and merges are gated on the quick set only */
 let fidelity_tests = [
@@ -872,6 +885,7 @@ let fidelity_tests = [
   ),
   test_case("task30: select, delete, retype, rapid delete (P3)", `Quick, () =>
     action_fidelity_case(
+      ~direct=QuickAndSlow.is_quick_run,
       "select+del+retype+del",
       [
         Action.Destruct(Local(Left, ByChar)),
