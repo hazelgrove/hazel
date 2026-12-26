@@ -245,6 +245,11 @@ let variable_tests = (
   "TyDi.Variables",
   [
     tydi_test(
+      ~name="A type parameter completes inside a later parameter",
+      ~code="let id@<elem>(x : el¦) = x in id",
+      ~expect=Some("em"),
+    ),
+    tydi_test(
       ~name="Complete variable prefix",
       ~code="let myvar = 5 in my¦",
       ~expect=Some("var"),

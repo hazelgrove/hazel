@@ -959,6 +959,28 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             Let(p, e1, e2);
           },
           {
+            /* Draw definition headers as well as applications. */
+            let* tp = gen_tpat_binder;
+            let* x = gen_ident;
+            let* m = bool;
+            let* def = self((n - 1) / 3);
+            let+ body = self((n - 1) / 3);
+            m
+              ? ModuleExp(
+                  ArgumentsMPat(
+                    TypeParamsMPat(VarMPat("M"), tp),
+                    VarPat(x),
+                  ),
+                  def,
+                  body,
+                )
+              : Let(
+                  ApPat(TypeParamsPat(VarPat("f"), tp), VarPat(x)),
+                  def,
+                  body,
+                );
+          },
+          {
             let* p = gen_pat_sized((n - 1) / 2);
             let+ e = self((n - 1) / 2);
             Fun(p, e, None);

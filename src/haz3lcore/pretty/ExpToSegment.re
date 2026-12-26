@@ -3016,6 +3016,7 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   };
 }
 and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
+  let (@) = concat_segment(~secondary=settings.secondary);
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   let post = (inner, form, children) =>
     mpat_to_seg(~settings, inner)

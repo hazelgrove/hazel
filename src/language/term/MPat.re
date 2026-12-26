@@ -92,6 +92,11 @@ let rec parameter = (~written=false, p: TermBase.Pat.t): TermBase.Pat.t =>
       ...p,
       term: Parens(parameter(~written, inner)),
     }
+  | Tuple(entries) => {
+      ...p,
+      term:
+        Tuple(List.map(entries, ~f=TupleEntry.map(parameter(~written)))),
+    }
   | Var(x) when written && Token.is_ctr(x) => {
       ...p,
       term: Constructor(x, None),
@@ -113,19 +118,27 @@ let names_module = (p: TermBase.Pat.t): bool =>
 /* The value pattern that a module's name is elaborated to, as that name. None
    for any other pattern: a `let` binds no capitalized name. */
 let rec of_pat = (p: TermBase.Pat.t): option(t) => {
-  let at = (term: term) =>
-    IdTagged.fast_copy(IdTagged.rep_id(p), IdTagged.fresh(term));
+  let at = (term: term): t => {
+    ...p,
+    term,
+  };
   switch (p.term) {
   | Var(name) when Token.is_ctr(name) || names_module(p) =>
-    Some(at(Var(name)))
+    Some({
+      term: Var(name),
+      annotation: {
+        ...p.annotation,
+        ids: [IdTagged.rep_id(p)],
+      },
+    })
   | Asc(inner, typ) =>
-    of_pat(inner)
-    |> Option.map(~f=inner =>
-         {
-           ...p,
-           term: (Asc(inner, typ): term),
-         }
-       )
+    Option.map(of_pat(inner), ~f=inner => at(Asc(inner, typ)))
+  | TypeParams(inner, tp) =>
+    Option.map(of_pat(inner), ~f=inner => at(TypeParams(inner, tp)))
+  | Ap(inner, arg) =>
+    Option.map(of_pat(inner), ~f=inner =>
+      at(Arguments(inner, parameter(~written=true, arg)))
+    )
   | Var(_)
   | Invalid(_)
   | EmptyHole
@@ -139,20 +152,6 @@ let rec of_pat = (p: TermBase.Pat.t): option(t) => {
   | LabelLit(_)
   | Parens(_)
   | Projector(_) => None
-  | TypeParams(inner, tp) =>
-    Option.map(of_pat(inner), ~f=inner =>
-      {
-        ...p,
-        term: (TypeParams(inner, tp): term),
-      }
-    )
-  | Ap(inner, arg) =>
-    Option.map(of_pat(inner), ~f=inner =>
-      {
-        ...p,
-        term: (Arguments(inner, parameter(~written=true, arg)): term),
-      }
-    )
   };
 };
 
@@ -164,10 +163,13 @@ let rec to_pat = (mp: t): TermBase.Pat.t => {
   switch (mp.term) {
   | Var(name) =>
     let id = rep_id(mp);
-    IdTagged.mk_internal(
-      [id, module_name_id(id)],
-      Var(name): TermBase.Pat.term,
-    );
+    {
+      term: Var(name),
+      annotation: {
+        ...mp.annotation,
+        ids: [id, module_name_id(id)],
+      },
+    };
   | Arguments(inner, p) => at(Ap(to_pat(inner), parameter(p)))
   | TypeParams(inner, tp) => at(TypeParams(to_pat(inner), tp))
   | Asc(inner, typ) => at(Asc(to_pat(inner), typ))

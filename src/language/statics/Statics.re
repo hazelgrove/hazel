@@ -7412,16 +7412,18 @@ and mpat_to_info_map =
       }),
       m,
     );
-  switch (mp_term.term) {
-  | Invalid(_)
-  | Arguments(_)
-  | TypeParams(_)
-  | EmptyHole
-  | Var(_) => (CoCtx.empty, MPat(mp_term), add_mpat_info(m))
-  | MultiHole(tms) =>
+  let broken = (tms): (CoCtx.t, Any.t, Map.t) => {
     let (co_ctxs, _, m) =
       multi(~only_type, ~ctx, ~ancestors, ~probe_ids, m, tms);
     (CoCtx.union(co_ctxs), MPat(mp_term), add_mpat_info(m));
+  };
+  switch (mp_term.term) {
+  | Invalid(_)
+  | EmptyHole
+  | Var(_) => (CoCtx.empty, MPat(mp_term), add_mpat_info(m))
+  | Arguments(mp, p) => broken([MPat(mp), Pat(p)])
+  | TypeParams(mp, tp) => broken([MPat(mp), TPat(tp)])
+  | MultiHole(tms) => broken(tms)
   | Asc(inner, typ) =>
     let (co_ctx_inner, _, m) =
       any_to_info_map(

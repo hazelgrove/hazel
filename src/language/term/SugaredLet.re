@@ -1,6 +1,6 @@
 open Grammar;
 
-/* Function-definition syntactic sugar for `let`-bindings.
+/* Function-definition syntactic sugar for `let` and `module` bindings.
 
    Hazel supports a user-facing shorthand for defining functions:
 
@@ -19,14 +19,15 @@ open Grammar;
        let f = fun (x: Int, y) -> (x + y : Ret)
 
    and a curried binder, `let f(x: Int)(y: Int) = x + y`, gives one function
-   per argument pattern. The `let` items of a module have the same sugar.
+   per argument pattern. Module names go through MPat.to_pat first.
+   Both kinds of definition work the same way inside a module.
 
    Each `@<a, b>` on the same spine adds one `TypFun` with both binders,
    in the order written.
 
    The surface parser produces `Let(Ap(Var(f), args), def, body)` (optionally
-   wrapped in `Asc(_, ret_ty)`). Statics elaborates it away: its `Let` and
-   `ModLet` cases check the desugared binding. But terms that are not elaborated, such as
+   wrapped in `Asc(_, ret_ty)`). Statics checks the desugared binding.
+   But terms that are not elaborated, such as
    the proposition in a `proof_of` type, keep it, so whatever follows the
    binding structure of a `let` has to go through `desugar` (or `binder`) too:
    `f` is bound in the body, and the parameters in the definition. This file

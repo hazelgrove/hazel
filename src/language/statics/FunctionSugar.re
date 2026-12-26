@@ -4,7 +4,7 @@ include SugaredLet;
 
 /* After statics has processed the binding, the info map is missing
    entries for ids that only exist in the shorthand's binder pattern --
-   each `Ap` on the spine (`f(x)(y)` has an inner `f(x)` node the caret
+   each `Ap` or `TypeParams` on the spine (`f(x)(y)` has an inner `f(x)` node the caret
    can rest on) and the optional outer `Asc(..., ret_ty)`. Populate those
    entries using the info already computed for the function name, since
    both sub-trees denote the same binder and share type and context with

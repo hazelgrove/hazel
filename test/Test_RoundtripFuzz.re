@@ -192,6 +192,8 @@ let label_programs = [|
   "(a=1, b=2)",
   "e.a",
   "f(a=x).b",
+  "let f@<a>(v=x:a) = x in f",
+  "module M@<a>(X:S) = X.v in M",
   "a=1",
   "let t : T.a = ? in t",
   "let (a=x, b=y) : (a=Int, b=T) = e in x",

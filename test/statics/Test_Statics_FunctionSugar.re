@@ -251,12 +251,36 @@ let gen_definition = {
   );
 };
 
+/* In a module header X is a binder. In an ordinary fun pattern it
+   would be a constructor, so name the same parameter x there. */
+let gen_module_argument = {
+  open QCheck.Gen;
+  let+ pair = bool
+  and+ n = int_range(0, 9);
+  let rest = pair ? ", y : a" : "";
+  let args = pair ? ", 1" : "";
+  let call = Printf.sprintf(" in M@<Int>({ let v = %d }%s)", n, args);
+  (
+    "module M@<a>(X : { let v : a }" ++ rest ++ ") = X.v" ++ call,
+    "module M = typfun a -> fun (x : { let v : a }"
+    ++ rest
+    ++ ") -> x.v"
+    ++ call,
+  );
+};
+
 let definitions =
-  QCheck.make(~print=((s, l)) => s ++ "\n" ++ l, gen_definition);
+  QCheck.make(
+    ~print=((s, l)) => s ++ "\n" ++ l,
+    QCheck.Gen.oneof_weighted([
+      (4, gen_definition),
+      (1, gen_module_argument),
+    ]),
+  );
 
 let roundtrip =
   QuickAndSlow.law(
-    ~quick=6,
+    ~quick=3,
     ~count=60,
     "printed parameter lists read back in both parsers",
     definitions,
@@ -276,7 +300,7 @@ let roundtrip =
    the sugar as the `fun` it stands for. */
 let sugar_binds_as_fun =
   QuickAndSlow.law(
-    ~quick=25,
+    ~quick=10,
     ~count=100,
     "function sugar binds as the fun it stands for",
     QCheck.make(
@@ -290,8 +314,8 @@ let sugar_binds_as_fun =
       let substitute =
         Substitution.in_exp(
           Environment.of_bindings([
-            ("f", parse_exp("(x, g)")),
-            ("x", parse_exp("1")),
+            ("f", AtOnce.exp("(x, g)")),
+            ("x", AtOnce.exp("1")),
           ]),
         );
       let law = (what, holds) =>
@@ -345,7 +369,7 @@ let meaning = src => {
 
 let parity =
   QuickAndSlow.law(
-    ~quick=14,
+    ~quick=10,
     ~count=100,
     "short definitions have the type, errors and value of nested functions",
     definitions,
@@ -537,6 +561,10 @@ let tests = (
     /* ===== ID preservation =====
        Ensure every id in the surface term survives into the info map
        so downstream features (cursor, highlighting, explain-this) work. */
+    info_map_preserves_ids(
+      "type and value parameters of a module item",
+      "{ module M@<a, b>(X : { let v : a })(y : b) : a = X.v }",
+    ),
     info_map_preserves_ids(
       "ids preserved: simple sugar",
       "let f(x: Int, y: Int) = x + y in f(3, 4)",

@@ -65,7 +65,7 @@ type reading =
   | Member(member)
   /* A hole or invalid piece where the member would be named. */
   | Incomplete
-  /* A `let` whose pattern is not a name, `let (a, b) : (Int, Int)`. */
+  /* A declaration whose pattern is not a name, `let (a, b) : (Int, Int)`. */
   | NotAName;
 
 /* The name is read under the same wrappers as its annotation. */
@@ -93,25 +93,12 @@ let rec read_pat = (p: TermBase.Pat.t): reading =>
   | Ap(_) => NotAName
   };
 
-let read_mpat = (mp: TermBase.MPat.t): reading =>
-  switch (mp.term) {
-  | Var(x) => Member(Val(x, Build.Typ.unknown(Internal)))
-  | Asc(inner, ty) =>
-    switch (MPat.name(inner)) {
-    | Some(x) => Member(Val(x, ty))
-    | None => Incomplete
-    }
-  | Arguments(_)
-  | TypeParams(_)
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_) => Incomplete
-  };
-
 let read_item = (item: t): reading =>
   switch (item.term) {
   | SigLet(p) => read_pat(p)
-  | SigModule(mp) => read_mpat(mp)
+  /* Only definitions take parameters. A signature declares a name
+     with its whole type, including any explicit poly and arrows. */
+  | SigModule(mp) => read_pat(MPat.to_pat(mp))
   | SigType({ term: Var(name), _ }, ty) =>
     Member(TypeManifest(TyVar.written(name), ty))
   | SigType(_, _)
@@ -215,7 +202,7 @@ let declared_value = (item: t): option((Var.t, Id.t)) => {
     };
   switch (item.term) {
   | SigLet(p) => in_pat(p)
-  | SigModule(mp) => Option.both(MPat.name(mp), MPat.name_id(mp))
+  | SigModule(mp) => in_pat(MPat.to_pat(mp))
   | SigType(_)
   | Invalid(_)
   | EmptyHole

@@ -330,6 +330,12 @@ let cls_label = (info: t): string =>
     | UnOp(op, _) => Operators.show_unop(op)
     | _ => Cls.show(cls)
     }
+  | (
+      Pat(ApFunc),
+      InfoPat({ user_term: { term: TypeParams(_, tp), _ }, _ }),
+    ) =>
+    List.length(TPat.binders_of(tp)) > 1
+      ? "Type parameters" : "Type parameter"
   | (TPat(Var), InfoTPat(tpat)) when is_type_parameter(tpat) => "Type parameter"
   | (TPat(Var) as cls, InfoTPat({ message, _ })) =>
     switch (message) {
