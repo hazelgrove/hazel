@@ -2464,6 +2464,22 @@ let gen_any: QCheck.Gen.t(Language.Exp.t) = {
         parts(0, entry(part)),
       ),
       map(E.parens, part),
+      /* Ascriptions on both sides of a projector. The reference printer
+         below strips them in two passes, the drawer in one. */
+      map(
+        v =>
+          E.asc(
+            E.projector(
+              {
+                kind: Fold,
+                model: "",
+              },
+              E.asc(v, Language.Typ.unsettled),
+            ),
+            Language.Typ.unsettled,
+          ),
+        part,
+      ),
     ]);
   };
   oneof([any, 1 -- 3 >>= form]);

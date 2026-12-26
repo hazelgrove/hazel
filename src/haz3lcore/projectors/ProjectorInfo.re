@@ -77,6 +77,8 @@ let utility_in =
     exp_to_seg: (~inline, exp) => term_to_seg(inline, Exp(exp)),
     printed_term:
       ExpToSegment.printed_term(~ctx, ~settings=seg_settings(~inline=true)),
+    printed_to_seg: (~inline, exp) =>
+      ExpToSegment.printed_to_segment(~settings=seg_settings(~inline), exp),
     label_to_seg: (~inline, label) => term_to_seg(inline, Label(label)),
     typ_to_seg: (~inline, ~ctx, typ) => typ_to_seg(inline, ctx, typ),
     typ_to_seg_with_diff_ids: (~inline, ~ctx, ~against, typ) =>

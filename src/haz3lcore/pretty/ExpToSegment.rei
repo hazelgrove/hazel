@@ -117,6 +117,9 @@ let printed_term:
     Language.Exp.t
   ) =>
   Language.Exp.t;
+/* A subtree of printed_term already has names, cuts and parentheses in
+   the context of the whole expression. Only lay it out. */
+let printed_to_segment: (~settings: Settings.t, Language.Exp.t) => Segment.t;
 let exp_to_segment:
   (
     ~already_paren: bool=?,

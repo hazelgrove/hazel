@@ -17,8 +17,7 @@ let seg_of_exp = (utility: utility, exp: Exp.t): (Segment.t, int) => {
 
 let abbreviate = (utility: utility, available: int, exp: Exp.t): (Exp.t, int) =>
   exp
-  |> DHExp.strip_ascriptions
-  |> Exp.strip_projectors
+  |> Exp.strip_for_probe
   |> (
     utility.show_implicit_quantifiers
       ? Fun.id : ImplicitQuantification.strip_exp

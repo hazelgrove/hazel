@@ -4223,15 +4223,21 @@ let printed_term =
   | _ => assert(false)
   };
 
-let any_to_segment =
-    (~already_paren=false, ~settings, ~ctx=in_scope_everywhere, any) => {
-  let any = printed_any(~already_paren, ~settings, ~ctx, any);
+let segment_of_printed = (~settings, any) => {
   let p = any_to_pretty(~settings, any);
   p
   |> PrettySegment.select
   |> strip_if_incomplete(any)
   |> uniquify_repeated_tiles;
 };
+
+let printed_to_segment = (~settings, exp) =>
+  segment_of_printed(~settings, Exp(exp));
+
+let any_to_segment =
+    (~already_paren=false, ~settings, ~ctx=in_scope_everywhere, any) =>
+  printed_any(~already_paren, ~settings, ~ctx, any)
+  |> segment_of_printed(~settings);
 
 let exp_to_segment =
     (

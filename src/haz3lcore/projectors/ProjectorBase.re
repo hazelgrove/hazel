@@ -43,6 +43,8 @@ type utility = {
   /* The expression whose forms exp_to_seg prints one for one: see
      ExpToSegment.printed_term */
   printed_term: Exp.t => Exp.t,
+  /* Render a part of printed_term without preparing it a second time. */
+  printed_to_seg: (~inline: bool, Exp.t) => Base.segment,
   /* Convert a label to a segment, in backticks if its name needs them */
   label_to_seg: (~inline: bool, Label.t) => Base.segment,
   /* Convert a type to a segment, in the form every type is shown in (see

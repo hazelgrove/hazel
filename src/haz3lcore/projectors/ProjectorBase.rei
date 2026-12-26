@@ -20,6 +20,8 @@ type utility = {
   /* The expression whose forms exp_to_seg prints one for one: see
      ExpToSegment.printed_term */
   printed_term: Language.Exp.t => Language.Exp.t,
+  /* Render a part of printed_term without preparing it a second time. */
+  printed_to_seg: (~inline: bool, Language.Exp.t) => Base.segment,
   label_to_seg: (~inline: bool, Language.Label.t) => Base.segment,
   typ_to_seg:
     (~inline: bool, ~ctx: Language.Ctx.t, Language.Typ.t) => Base.segment,

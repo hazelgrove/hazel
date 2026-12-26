@@ -270,11 +270,7 @@ let rec build_printed =
 };
 
 let build = (u: ProjectorBase.utility, value: Exp.t): node =>
-  value
-  |> DHExp.strip_ascriptions
-  |> Exp.strip_projectors
-  |> u.printed_term
-  |> build_printed(u, ~up=[]);
+  value |> Exp.strip_for_probe |> u.printed_term |> build_printed(u, ~up=[]);
 
 /* Without a line break, but for those inside a token: a string's. */
 let leaf_text = (u: ProjectorBase.utility, n: node): string =>
@@ -283,7 +279,7 @@ let leaf_text = (u: ProjectorBase.utility, n: node): string =>
   | None =>
     /* by the pretty-printer, whose spacing an opened group has too */
     let t =
-      u.exp_to_seg(~inline=true, n.exp)
+      u.printed_to_seg(~inline=true, n.exp)
       |> PrettySegment.on_one_line
       |> u.seg_to_string;
     n.text = Some(t);
@@ -708,7 +704,8 @@ let pretty = (u: ProjectorBase.utility, n: node, width: int): pretty =>
   | Some(p) when p.width == width => p
   | _ =>
     let seg =
-      u.exp_to_seg(~inline=false, n.exp) |> PrettySegment.prettify(~width);
+      u.printed_to_seg(~inline=false, n.exp)
+      |> PrettySegment.prettify(~width);
     /* counted in the text, as Measured gives a string one row */
     let lines = String.split(u.seg_to_string(seg), ~on='\n');
     let p = {
