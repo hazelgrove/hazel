@@ -1,0 +1,149 @@
+open Alcotest;
+open Haz3lcore;
+
+let format = z => Test_Editing.perform(z, [Format(Pretty)]);
+let read = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+let text = z => Printer.of_segment(~holes="", MakeTerm.semantic_source(z));
+
+/* Cmd-S never adds or removes parentheses. Even the extent of an
+   unfinished pair matters: (1) beside 2 and (1 beside 2) differ only in
+   where that pair closes. */
+let same = Language.Equality.syntactic.exp;
+
+let example = (~expected=?, name, input) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z =
+        Test_Editing.perform(
+          Zipper.init(),
+          Test_LocalReformat.type_all(input),
+        );
+      let pretty = format(z);
+      check(bool, "same reading", true, same(read(z), read(pretty)));
+      Option.iter(expected, ~f=want =>
+        check(string, "text", want, text(pretty))
+      );
+      check(string, "stable", text(pretty), text(format(pretty)));
+    },
+  );
+
+/* Keep the smaller malformed programs from the printing law, including
+   two expressions side by side. A lost final delimiter matters especially
+   when there is another line for the unfinished form to swallow. */
+let programs = (~size, ~fuel) => {
+  open QCheck.Gen;
+  let exp = QCheck.gen(QCheck_Util.arb_exp_full(~size, ~fuel, ()));
+  let printed = map(ReadBack.defensive_print, exp);
+  let changed = map2(Mistyped.text, nat_small, exp);
+  let prefix = {
+    let* text = printed;
+    let chars = Token.to_list(text);
+    let+ n = int_bound(List.length(chars));
+    String.concat(List.take(chars, n));
+  };
+  let broken = {
+    let* n = oneof([pure(0), int_bound(size)]);
+    let* (first, next) = Test_Printed.Law.unfinished(n);
+    let gaps = tokens => {
+      let+ gaps =
+        list_size(
+          pure(List.length(tokens)),
+          oneof_list([" ", " ", " ", "\n", "\n  "]),
+        );
+      List.map2_exn(tokens, gaps, ~f=(t, gap) => t ++ gap)
+      |> String.concat
+      |> String.rstrip;
+    };
+    map2((a, b) => a ++ "\n" ++ b, gaps(first), gaps(next));
+  };
+  let pieces =
+    map(
+      Test_ParserPieces.tokens_text,
+      QCheck.gen(Test_ParserPieces.arb_tokens()),
+    );
+  QCheck.make(
+    ~print=Printf.sprintf("%S"),
+    oneof_weighted([
+      (1, printed),
+      (2, changed),
+      (1, prefix),
+      (2, pieces),
+      (5, broken),
+    ]),
+  );
+};
+
+let contents = z =>
+  MakeTerm.semantic_source(z)
+  |> Segment.map_deep(
+       List.filter_map(~f=(p: Piece.t) =>
+         switch (p) {
+         | Secondary({ content: Comment(text), _ } as w) =>
+           /* Indentation moves continuation rows along with the opening #. */
+           Some(
+             Piece.Secondary({
+               ...w,
+               content:
+                 Comment(
+                   Token.map_continuation_indents(~f=(_, _) => 0, text),
+                 ),
+             }),
+           )
+         | _ => Piece.is_whitespace(p) ? None : Some(p)
+         }
+       ),
+     );
+
+let holds = input => {
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, input));
+  let once = format(z);
+  let twice = format(once);
+  let fail = why =>
+    QCheck.Test.fail_reportf(
+      "%s: %S -> %S -> %S",
+      why,
+      text(z),
+      text(once),
+      text(twice),
+    );
+  (same(read(z), read(once)) || fail("reading"))
+  && (
+    EditingPrelude.equal_segment(contents(z), contents(once))
+    || fail("pieces")
+  )
+  && (
+    EditingPrelude.equal_segment(
+      MakeTerm.semantic_source(once),
+      MakeTerm.semantic_source(twice),
+    )
+    || fail("layout")
+  );
+};
+
+let law =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=400,
+    ~slow_cases=programs(~size=3, ~fuel=3),
+    "pretty keeps the reading and settles in one pass",
+    programs(~size=1, ~fuel=1),
+    holds,
+  );
+
+let tests = [
+  (
+    "Format reading",
+    [
+      example("missing end", "case x\n| 1 => 2\n3"),
+      example("missing closing paren", "(1\n2"),
+      example(
+        ~expected="if true then 2",
+        "space after then (#3052)",
+        "if true then 2",
+      ),
+    ]
+    @ law,
+  ),
+];
