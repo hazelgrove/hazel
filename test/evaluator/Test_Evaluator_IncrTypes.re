@@ -83,6 +83,11 @@ let samples_except = (exp: Exp.t, elab: Exp.t): Id.Set.t => {
     };
 };
 
+/* Whether a sampled function always has the values that it reads. Not until the
+   fault "a probed function that is the body of a let is sampled without its
+   closure", pinned below, is repaired. */
+let functions_sampled_closed = false;
+
 /* As the laws compare, without the known faults */
 let check_runs =
     (
@@ -96,6 +101,7 @@ let check_runs =
     ~step_limit=100_000,
     ~testable=testable_as_shown,
     ~samples_except,
+    ~samples_may_lack_closure=!functions_sampled_closed,
     ~msg="Incremental eval and fresh eval agree",
     ~require_comparison,
     ~may_diverge,
@@ -351,6 +357,48 @@ let probed_module_is_labeled = () => {
   };
 };
 
+/* The body of a `let` is evaluated directly under a closure, which gives a
+   function there its values, so it gets none of its own. The entry in the cache
+   has the closure (`omitted_closure` in the evaluator), but the sample at the
+   function was recorded before that, without: it does not say what `x` is. The
+   edit puts the function there; from scratch its sample then lacks the closure,
+   and the one that is reused has it. */
+let sampled_function_has_closure = () => {
+  let probes: Test_Evaluator_Prelude.probes = {
+    all: true,
+    own: [],
+  };
+  let exp =
+    Test_Evaluator_Prelude.parse_exp("let x = 1 in ((fun n -> x), 2)");
+  /* Around the function */
+  let edited =
+    Exp.map_term(
+      ~f_exp=
+        (continue, e: Exp.t) =>
+          switch (e.term) {
+          | Fun(_) =>
+            IdTagged.FreshGrammar.(Exp.let_(Pat.var("y"), Exp.int(5), e))
+          /* The program has one function. */
+          | _ => continue(e)
+          },
+      exp,
+    );
+  let runs = [(probes, exp), (probes, edited)];
+  /* What the laws leave out has to be all that differs. */
+  check_runs(~require_comparison=true, ~may_diverge=false, runs);
+  switch (
+    Test_Evaluator_Properties.check_incremental_runs(
+      ~testable=testable_as_shown,
+      ~msg="known fault",
+      ~require_comparison=true,
+      runs,
+    )
+  ) {
+  | () => true
+  | exception _ => false
+  };
+};
+
 /* The function that is given to the other has ascriptions of its own type, which
    it gets again after an edit of that type (#2254). */
 let test_argument_ascriptions = () => {
@@ -544,6 +592,10 @@ let tests = (
     Test_Evaluator_Prelude.known_fault(
       "a probed module that gets a label has a sample too many",
       probed_module_is_labeled,
+    ),
+    Test_Evaluator_Prelude.known_fault(
+      "a probed function that is the body of a let is sampled without its closure",
+      sampled_function_has_closure,
     ),
   ],
 );
