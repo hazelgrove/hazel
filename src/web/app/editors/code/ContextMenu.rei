@@ -6,6 +6,7 @@ module Model = Util.Menu;
 
 type command =
   | Perform(Haz3lcore.Action.t)
+  | RenameSymbol
   | PasteFromClipboard;
 
 /* Whether an editor that takes these commands takes no edits: every one that

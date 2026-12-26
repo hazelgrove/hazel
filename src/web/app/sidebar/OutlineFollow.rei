@@ -3,6 +3,7 @@ open Virtual_dom.Vdom;
 let enter: (~show: Effect.t(unit)) => option(Effect.t(unit));
 let escape: Attr.t;
 let row_id: Util.Id.t => string;
+let focused_row: unit => option(Util.Id.t);
 let keys:
   (
     ~parent: option(Util.Id.t),

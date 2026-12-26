@@ -16,6 +16,7 @@ module Update = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Perform(Action.t)
+    | RenameField(RenameField.action)
     | TAB
     | ContextMenu(ContextMenu.Model.action)
     | DebugConsole(string);
@@ -142,6 +143,7 @@ module Update = {
             ...model,
             editor,
             context_menu: None,
+            rename: None,
           }
         | Error(err) => raise(Action.Failure.Exception(err))
       )
@@ -209,6 +211,41 @@ module Update = {
         ? Animation.request([Animation.Actions.move("caret")]) : ();
 
       perform(action, model);
+    | RenameField(Open(row)) =>
+      let model = with_current_statics(model);
+      let rename = RenameField.start(row, model.editor, model.statics);
+      Updated.return_quiet({
+        ...model,
+        context_menu: None,
+        rename: Some(rename),
+      });
+    | RenameField(Cancel) =>
+      Updated.return_quiet({
+        ...model,
+        rename: None,
+      })
+    | RenameField(Submit(field, name)) =>
+      switch (field.site) {
+      | None => Updated.return_quiet(model)
+      | Some(_) when String.equal(field.name, name) =>
+        Updated.return_quiet({
+          ...model,
+          rename: None,
+        })
+      | Some(site) =>
+        switch (perform(RenameAt(site, name), model)) {
+        | updated => updated
+        | exception (Action.Failure.Exception(CantRename(reason))) =>
+          Updated.return_quiet({
+            ...model,
+            rename:
+              Some({
+                ...field,
+                error: Some(reason),
+              }),
+          })
+        }
+      }
     | DebugConsole(key) =>
       DebugConsole.print(~settings, model, key);
       model |> Updated.return_quiet;
@@ -321,38 +358,48 @@ module Selection = {
         ),
     }
     |> Cursor.with_actions(
-         offers([
-           /* Navigation */
-           (Move(Goal(BindingSiteOfIndicatedVar)), GoToDefinition),
-           (Move(Goal(NextProblem(Left))), GoToPreviousProblem),
-           (Move(Goal(NextProblem(Right))), GoToNextProblem),
-           /* Selection */
-           (Select(Term(Current)), SelectCurrentTerm),
-           (Select(All), SelectAll),
-           (Select(ToggleFocus), ToggleSelectionFocus),
-           (Select(SetFocus(Left)), SetSelectionFocusLeft),
-           (Select(SetFocus(Right)), SetSelectionFocusRight),
-           (
-             Select(Resize(Local(Left, ByToken))),
-             ExtendSelectionLeftByToken,
-           ),
-           (
-             Select(Resize(Local(Right, ByToken))),
-             ExtendSelectionRightByToken,
-           ),
-           /* Projection */
-           (Project(SetIndicated(Specific(Fold))), Fold),
-           (Probe(ToggleManual), Probe),
-           (Probe(ToggleStatics), Statics),
-           (Project(SetIndicated(ChooseLivelit)), Livelit),
-           /* Editor tools */
-           (Buffer(Set(TyDi)), TydiAssistant),
-           (Reparse, ReparseCurrentEditor),
-           (Introduce, Introduce),
-           (Format(Indent), ReIndent),
-           (Format(Spacing), NormalizeSpacing),
-           (Format(Pretty), PrettyPrint),
-         ]),
+         (
+           takes(RenameSymbol)
+             ? [
+               ContextualAction.of_shortcut(
+                 ~action=inject(RenameField(Open(None))),
+                 RenameSymbol,
+               ),
+             ]
+             : []
+         )
+         @ offers([
+             /* Navigation */
+             (Move(Goal(BindingSiteOfIndicatedVar)), GoToDefinition),
+             (Move(Goal(NextProblem(Left))), GoToPreviousProblem),
+             (Move(Goal(NextProblem(Right))), GoToNextProblem),
+             /* Selection */
+             (Select(Term(Current)), SelectCurrentTerm),
+             (Select(All), SelectAll),
+             (Select(ToggleFocus), ToggleSelectionFocus),
+             (Select(SetFocus(Left)), SetSelectionFocusLeft),
+             (Select(SetFocus(Right)), SetSelectionFocusRight),
+             (
+               Select(Resize(Local(Left, ByToken))),
+               ExtendSelectionLeftByToken,
+             ),
+             (
+               Select(Resize(Local(Right, ByToken))),
+               ExtendSelectionRightByToken,
+             ),
+             /* Projection */
+             (Project(SetIndicated(Specific(Fold))), Fold),
+             (Probe(ToggleManual), Probe),
+             (Probe(ToggleStatics), Statics),
+             (Project(SetIndicated(ChooseLivelit)), Livelit),
+             /* Editor tools */
+             (Buffer(Set(TyDi)), TydiAssistant),
+             (Reparse, ReparseCurrentEditor),
+             (Introduce, Introduce),
+             (Format(Indent), ReIndent),
+             (Format(Spacing), NormalizeSpacing),
+             (Format(Pretty), PrettyPrint),
+           ]),
        );
   };
 
@@ -532,6 +579,7 @@ module View = {
 
   let deco =
       (
+        ~rename,
         ~expand_selection=false,
         ~root: Sort.t,
         ~syntax: CachedSyntax.t,
@@ -581,6 +629,7 @@ module View = {
         globals.color_highlights,
       ),
       VarHighlight.view(
+        ~ids=?Option.map(rename, ~f=(r: RenameField.t) => r.ids),
         ~measured=syntax.measured,
         ~font_metrics=globals.font_metrics,
         ~info_map,
@@ -909,6 +958,7 @@ module View = {
           paste_from_clipboard(),
           inject(ContextMenu(ContextMenu.Model.Close)),
         ])
+      | RenameSymbol => inject(RenameField(Open(None)))
       | Perform(a) => inject(Perform(a))
       };
     /* Sync document-level listeners (click-outside + keyboard) for the
@@ -938,6 +988,7 @@ module View = {
     let edit_decos =
       selected
         ? deco(
+            ~rename=model.rename,
             ~expand_selection?,
             ~root=model.editor.root,
             ~syntax=model.editor.syntax,
@@ -1067,7 +1118,17 @@ module View = {
       @ [Node.div(~attrs=[Attr.classes(["code-deco"])], edit_decos)]
       @ [Node.div(~attrs=[Attr.classes(["overlays"])], overlays)]
       @ projectors
-      @ refractors_model;
+      @ refractors_model
+      @ Option.value_map(model.rename, ~default=[], ~f=field =>
+          [
+            RenameField.view(
+              ~inject=a => inject(RenameField(a)),
+              ~font_metrics=globals.font_metrics,
+              model.editor,
+              field,
+            ),
+          ]
+        );
     let code_view =
       CodeWithStatics.View.view(
         ~globals,

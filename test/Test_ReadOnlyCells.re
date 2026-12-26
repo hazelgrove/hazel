@@ -196,7 +196,11 @@ let test_entries_leave_text = () => {
                 | Action({ enabled: false, _ }) => None
                 | Action({ label, action: Perform(a), _ }) =>
                   Some((label, a))
-                | Action({ label, action: PasteFromClipboard, _ }) =>
+                | Action({
+                    label,
+                    action: RenameSymbol | PasteFromClipboard,
+                    _,
+                  }) =>
                   fail(label ++ " is offered")
                 | Submenu({ label, _ }) => fail(label ++ " is offered")
                 | Divider => None
@@ -1587,6 +1591,7 @@ module Projectors = {
           Reparse,
           Put_down,
           Introduce,
+          Rename("n"),
           ApplyCompletion(All),
           Format(Pretty),
           AdjustIndent(Right, Always),

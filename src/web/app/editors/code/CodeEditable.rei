@@ -4,6 +4,7 @@ module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Perform(Haz3lcore.Action.t)
+    | RenameField(RenameField.action)
     | TAB
     | ContextMenu(ContextMenu.Model.action)
     | DebugConsole(string);
@@ -145,6 +146,7 @@ module View: {
   };
   let deco:
     (
+      ~rename: option(RenameField.t),
       ~expand_selection: bool=?,
       ~root: Haz3lcore.Sort.t,
       ~syntax: Haz3lcore.CachedSyntax.t,

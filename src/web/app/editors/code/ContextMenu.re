@@ -68,6 +68,7 @@ module Shortcuts = {
  * the view layer supplies the text (see CodeEditable.perform_from_menu). */
 type command =
   | Perform(Action.t)
+  | RenameSymbol
   | PasteFromClipboard;
 
 let is_read_only = (~takes: command => bool): bool =>
@@ -435,7 +436,8 @@ let get_sections =
     /* Section 2: Clipboard */
     clipboard_data(z),
     /* Section 3: Refactoring */
-    introduce_data(ci),
+    [command_item(ShortcutAction.label(RenameSymbol), RenameSymbol)]
+    @ introduce_data(ci),
     /* Section 4: Probes/Statics (refractors) */
     refractor_actions_data(~ci, info_map, z),
     /* Section 5: Projectors (fold, livelits) */

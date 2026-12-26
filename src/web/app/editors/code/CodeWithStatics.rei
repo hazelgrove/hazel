@@ -8,6 +8,7 @@ module Model: {
        the very same program and share measurements. Not persisted. */
     view_id: int,
     context_menu: context_menu_state,
+    rename: option(RenameField.t),
     statics: Haz3lcore.CachedStatics.t,
     dynamics: Language.Dynamics.Map.t,
   };

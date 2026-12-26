@@ -51,6 +51,7 @@ module Update = {
         RenameAt(_) |
         ToggleLineComment,
       )
+    | RenameField(_)
     | DebugConsole(_)
     | TAB => None;
 
@@ -60,6 +61,7 @@ module Update = {
   let takes_command: ContextMenu.command => bool =
     fun
     | Perform(action) => Option.is_some(convert_action(Perform(action)))
+    | RenameSymbol
     | PasteFromClipboard => false;
 
   let calculate = CodeEditable.Update.calculate;

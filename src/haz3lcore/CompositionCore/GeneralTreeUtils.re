@@ -344,9 +344,7 @@ let capture =
       refusal(
         renaming,
         List.exists(lost, ~f=refers)
-          ? "a use of it is in the scope of another binding of \""
-            ++ by.name
-            ++ "\", and would refer to that one."
+          ? "a use would refer to another \"" ++ by.name ++ "\"."
           : "a use of it would no longer be in its scope.",
       ),
     );
@@ -356,7 +354,7 @@ let capture =
         renaming,
         "a use of \""
         ++ by.name
-        ++ "\" in its scope does not refer to this binding, and then would.",
+        ++ "\" would refer to this definition instead.",
       ),
     );
   } else if (Id.Map.existsi(before, ~f=(~key, ~data as prev) =>

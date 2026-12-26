@@ -33,6 +33,7 @@ type t =
   | Statics
   | Livelit
   | Introduce
+  | RenameSymbol
   | ReIndent
   | NormalizeSpacing
   | PrettyPrint

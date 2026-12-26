@@ -24,6 +24,7 @@ module Model = {
        the very same program and share measurements. Not persisted. */
     view_id: int,
     context_menu: context_menu_state,
+    rename: option(RenameField.t),
     statics: CachedStatics.t,
     dynamics: Language.Dynamics.Map.t,
   };
@@ -46,6 +47,7 @@ module Model = {
     statics,
     dynamics,
     context_menu: None,
+    rename: None,
   };
 
   let mk_from_exp =
@@ -166,7 +168,7 @@ module Update = {
         ~run: Language.Dynamics.run,
         ~is_dynamic_term,
         ~ana=?,
-        { editor, statics, view_id, context_menu, _ }: Model.t,
+        { editor, statics, view_id, context_menu, rename, _ }: Model.t,
       )
       : Model.t => {
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
@@ -295,6 +297,7 @@ module Update = {
       dynamics,
       view_id,
       context_menu,
+      rename,
     };
   };
 };

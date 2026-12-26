@@ -4514,7 +4514,7 @@ let rename_and_path_safety_tests = (
         expect_failure_mentioning(
           "let x = 1 in let y = 2 in x + y",
           Update(Pattern, "x", "y"),
-          ["a use of it is in the scope of another binding of \"y\""],
+          ["a use would refer to another \"y\""],
           "rename_to_shadowing_name",
         )
       ),
@@ -4526,7 +4526,7 @@ let rename_and_path_safety_tests = (
         expect_failure_mentioning(
           "let a = 1 in let b = 2 in a + b",
           Update(Pattern, "b", "a"),
-          ["a use of \"a\" in its scope does not refer to this binding"],
+          ["a use of \"a\" would refer to this definition instead"],
           "rename_captures_outer_reference",
         )
       ),

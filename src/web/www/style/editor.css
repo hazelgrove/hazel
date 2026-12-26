@@ -685,3 +685,49 @@ svg:has(.child-line) {
   white-space: pre;
   opacity: 0.45;
 }
+
+/* The name is edited at its code measurement or the focused tree row. */
+.rename-field {
+  position: fixed;
+  z-index: 1000;
+  width: min(18em, calc(100vw - 8px));
+  pointer-events: auto;
+  line-height: 1.35;
+  color: var(--text-strong);
+  font: inherit;
+  white-space: normal;
+}
+.rename-field input {
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  background: var(--surface-default);
+  padding: 2px 4px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+}
+.rename-field input:focus {
+  outline: 2px solid var(--border-default);
+}
+.rename-field:has(#rename-reason:not(:empty)) input {
+  border-color: var(--border-error);
+}
+#rename-reason:not(:empty) {
+  padding: 6px 8px;
+  border: 1px solid var(--border-error);
+  border-radius: 4px;
+  margin-top: 4px;
+  background: var(--surface-raised);
+  color: var(--text-default);
+  font: 0.85em/1.45 var(--ui-font);
+  overflow-wrap: anywhere;
+}
+.rename-field.in-outline {
+  width: min(12em, 38vw);
+  font: 0.8em var(--code-font);
+}
+.rename-field.in-code {
+  font: 1em var(--code-font);
+  width: min(12em, calc(100vw - 8px));
+}

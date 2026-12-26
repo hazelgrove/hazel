@@ -123,6 +123,7 @@ module Update = {
               Some(CodeSelectable.Update.Move(Goal(NextProblem(Right))))
             | Perform(_)
             | ContextMenu(_)
+            | RenameField(_)
             | DebugConsole(_) => CodeSelectable.Update.convert_action(action)
             };
           switch (selection_action) {
