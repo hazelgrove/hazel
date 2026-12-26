@@ -1141,12 +1141,12 @@ let decide_code =
             ~fallback=basic,
             FunctionExp.functions_ctr(~pat_id, ~body_id, ~name=v),
           )
-        | Projector(_) =>
-          basic(FunctionExp.functions_base(~pat_id, ~body_id))
+        /* Nothing more to say of the pattern; the last two are bypassed */
+        | Projector(_)
         | Invalid(_)
-        | Parens(_)
         | LabelLit(_)
-        | Asc(_) => NoDoc // Shouldn't get hit?
+        | Parens(_)
+        | Asc(_) => basic(FunctionExp.functions_base(~pat_id, ~body_id))
         };
       | LabelLit(name) => get_message(LabelTerm.labels(name))
       | Dot(tup, lab) =>
@@ -1338,11 +1338,12 @@ let decide_code =
             ~fallback=basic,
             LetExp.lets_ctr(~def_id, ~pat_id, ~name=v, ~body_id),
           )
+        /* Nothing more to say of the pattern; the last two are bypassed */
+        | Projector(_)
+        | Invalid(_)
         | LabelLit(_)
-        | Invalid(_) => NoDoc // Shouldn't get hit
-        | Projector(_) => basic(LetExp.lets_base(~def_id, ~pat_id))
         | Parens(_)
-        | Asc(_) => NoDoc // Shouldn't get hit?
+        | Asc(_) => basic(LetExp.lets_base(~def_id, ~pat_id))
         };
       | Theorem(pat, thm, body) =>
         let pat_id = IdTagged.rep_id(pat);

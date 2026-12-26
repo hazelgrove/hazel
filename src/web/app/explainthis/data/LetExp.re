@@ -805,7 +805,7 @@ let lets_curried_funap =
   ],
 };
 
-/* For a pattern of which no more is to be said, such as a folded one */
+/* For a pattern of which no more is to be said, such as a folded or an invalid one */
 let lets_base = (~def_id: Id.t, ~pat_id: Id.t): group =>
   singleton(let_base_exp(~def_id, ~pat_id));
 let lets_emptyhole = (~def_id: Id.t, ~pat_id: Id.t): group => {

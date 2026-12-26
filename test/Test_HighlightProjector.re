@@ -165,6 +165,18 @@ let fixed = [
     "fun ^^fold((a, b)) -> 1",
     colored(["1", "^^fold((a, b))"]),
   ),
+  case(
+    "definition of a folded pattern",
+    ~caret_on=tile("let"),
+    "let ^^fold((a, b)) = ? in 1",
+    colored(["?", "^^fold((a, b))"]),
+  ),
+  case(
+    "invalid pattern",
+    ~caret_on=tile("fun"),
+    "fun 1x -> 1",
+    colored(["1", "1x"]),
+  ),
   /* The form around a folded type pattern still asks: see Highlight.color */
   case(
     "folded type pattern seen from outside",
@@ -370,6 +382,7 @@ let programs = [|
   "(^^keybinding(Unbound), ^^color(Oklch(1.0, 0.1, 0.2)), ^^livelit(^slider(50)))",
   "type T(a, b) = (a, b) in let f : poly a -> a -> a = typfun a -> fun x : a -> x in f",
   "let m = { let x = 1; type T = Int; let y = x } in m.y",
+  "type ^^fold(P(a, b)) = a in typfun ^^fold((a, b)) -> fun x : a -> x",
   "module M : { let x : Int } = { let x = ^^probe(1) } in M.x",
 |];
 
