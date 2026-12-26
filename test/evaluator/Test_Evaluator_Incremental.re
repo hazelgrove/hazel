@@ -882,6 +882,17 @@ let test_match_untaken_arm_edit_reuses = () => {
   );
 };
 
+let test_value_after_empty_case = () => {
+  let before =
+    parse_exp("let absurd : Void -> Int = fun v -> case v end in 1");
+  let (info, _) = statics_and_elab(before);
+  check(bool, "no rule tile", false, Id.Map.mem(info, Id.invalid));
+  let (_, _, prev) = eval_incr(before);
+  let (value, _, _) =
+    eval_incr(~prev, replace_int_lit(~from=1, ~to_=2, before));
+  check(dhexp_typ, "the edited body", parse_exp("2"), value);
+};
+
 /* Match: editing the TAKEN arm produces the new value. */
 let test_match_taken_arm_edit_updates = () => {
   let src = "case 0 | 0 => 11 | _ => 22 end";
@@ -3207,7 +3218,7 @@ let check_samples = (~probes_before, ~probes_after, exp: Exp.t, edited: Exp.t) =
   let prev = run(probes_before, exp).incr_eval;
   check_same_samples(
     "samples",
-    edited,
+    written_ids(edited),
     EvaluatorState.get_probes(run(probes_after, edited)),
     EvaluatorState.get_probes(run(~prev, probes_after, edited)),
   );
@@ -3233,7 +3244,7 @@ let test_same_samples_of_functions = () => {
     switch (
       check_same_samples(
         "samples",
-        edited,
+        written_ids(edited),
         samples(edited_elab, edited_info_map),
         before,
       )
@@ -3269,6 +3280,88 @@ let test_same_samples_of_functions = () => {
       "let x = 1 in let y = 2 in let g = fun n -> x in let h = ^^probe(g) in 5",
     ),
   );
+};
+
+/* `fun n -> x`, and the same under a closure in which `x` is 1 */
+let bare_function =
+  IdTagged.FreshGrammar.(Exp.fn(Pat.var("n"), Exp.var("x"), None, None));
+let closed = (value, body) =>
+  IdTagged.FreshGrammar.(
+    Exp.closure(Environment.of_list([("x", Exp.int(value))]), body)
+  );
+
+/* The comparison itself, of values that the evaluator makes in different ways */
+let same_value = (e1, e2) => value_comparison().equal(e1, e2);
+let test_same_value = () => {
+  let expect = (msg, same, e1, e2) => {
+    check(bool, msg, same, same_value(e1, e2));
+    check(bool, msg ++ ", the other way round", same, same_value(e2, e1));
+  };
+  let with_own = closed(1, bare_function);
+  let pair = (e1, e2) => IdTagged.FreshGrammar.Exp.tuple([e1, e2]);
+  expect("without a closure", false, bare_function, with_own);
+  expect(
+    "under a closure, with and without its own",
+    true,
+    with_own,
+    closed(1, with_own),
+  );
+  expect(
+    "under a closure, with another value in its own",
+    false,
+    with_own,
+    closed(1, closed(2, bare_function)),
+  );
+  expect(
+    "one of two, with another value in its own",
+    false,
+    closed(1, pair(bare_function, bare_function)),
+    closed(1, pair(closed(2, bare_function), bare_function)),
+  );
+  expect(
+    "both in a closure, or each in its own",
+    true,
+    closed(1, pair(bare_function, bare_function)),
+    pair(with_own, with_own),
+  );
+  /* A derivation term reads the names that it quotes. */
+  let quoting =
+    IdTagged.FreshGrammar.Exp.(
+      fn(
+        IdTagged.FreshGrammar.Pat.var("n"),
+        Exp.fresh(DrvQuote(Exp(Drv.Exp.fresh(Quote("x"))), Exp)),
+        None,
+        None,
+      )
+    );
+  expect(
+    "a quoted name with the same value",
+    true,
+    closed(1, quoting),
+    closed(1, quoting),
+  );
+  expect(
+    "a quoted name with another value",
+    false,
+    closed(1, quoting),
+    closed(2, quoting),
+  );
+  /* Each function reads the one before it twice, so there are 2^60 ways down. */
+  let rec nested = depth =>
+    depth == 0
+      ? with_own
+      : IdTagged.FreshGrammar.(
+          Exp.closure(
+            Environment.of_list([("x", nested(depth - 1))]),
+            Exp.fn(
+              Pat.var("n"),
+              Exp.tuple([Exp.var("x"), Exp.var("x")]),
+              None,
+              None,
+            ),
+          )
+        );
+  expect("closures within closures", true, nested(60), nested(60));
 };
 
 /* A module's id is on the tuple of its members, whose names are bound inside
@@ -3898,6 +3991,11 @@ let tests = (
       test_same_samples_of_functions,
     ),
     test_case(
+      "Functions are the same if they read the same values",
+      `Quick,
+      test_same_value,
+    ),
+    test_case(
       "With all probes on, a probe of its own gets its bindings",
       `Quick,
       test_own_probe_gets_bindings_with_all_probes,
@@ -4145,6 +4243,11 @@ let tests = (
       "Match: untaken-arm edit preserves result and reuses",
       `Quick,
       test_match_untaken_arm_edit_reuses,
+    ),
+    test_case(
+      "Editing the value after an empty case",
+      `Quick,
+      test_value_after_empty_case,
     ),
     test_case(
       "Match: taken-arm edit produces new value",

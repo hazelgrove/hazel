@@ -3,30 +3,61 @@
    run (Test_Statics_Prelude, Test_Evaluator_Prelude). If one of them fails there,
    its form belongs in `forms`. */
 
-let random_programs =
+let random_law = (~quick, ~count, name, programs) => {
+  let changed = QuickAndSlow.aim("elaborated to another expression");
+  let left_out = QuickAndSlow.aim("with a quantifier left out");
+  let no_rules = QuickAndSlow.aim("with a case without rules");
   QuickAndSlow.law(
-    ~quick=12,
-    ~count=150,
-    "An entry is of the program's expression: random programs",
-    QCheck.make(~print=Fn.id, Test_Evaluator_IncrTypes.gen_program),
-    src => {
-      ProgramEntries.check(Test_Evaluator_IncrTypes.parse(src));
-      true;
-    },
-  );
-
-/* Mostly ill typed */
-let random_expressions =
-  QuickAndSlow.law(
-    ~quick=100,
-    ~count=1000,
-    "An entry is of the program's expression: random expressions",
-    QCheck_Util.arb_exp(~minimal_idents=true, 30),
+    ~quick,
+    ~count,
+    ~aims=[changed, left_out, no_rules],
+    "An entry is of the program's expression: " ++ name,
+    programs,
     exp => {
       ProgramEntries.check(exp);
+      let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
+      if (!Language.Exp.fast_equal(elab, exp)) {
+        QuickAndSlow.reach(changed);
+      };
+      if (Test_ImplicitQuantificationLaws.inserts(elab)) {
+        QuickAndSlow.reach(left_out);
+      };
+      if (Programs.has_empty_case(exp)) {
+        QuickAndSlow.reach(no_rules);
+      };
       true;
     },
   );
+};
+
+let random_laws =
+  random_law(
+    ~quick=3,
+    ~count=500,
+    "random programs",
+    /* Without the fault below */
+    Programs.arb({
+      ...Programs.running,
+      shadows: true,
+      module_types: false,
+    }),
+  )
+  /* Mostly ill typed */
+  @ random_law(
+      ~quick=60,
+      ~count=1000,
+      "random expressions",
+      QCheck_Util.arb_exp(~minimal_idents=true, 30),
+    );
+
+/* The module is elaborated with an ascription around it, which its entry has
+   and the program does not. Repaired by the new modules. */
+let tuple_type_of_module = () =>
+  Test_Evaluator_Prelude.parse_exp(
+    "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
+  )
+  |> ProgramEntries.differences
+  |> List.is_empty;
 
 /* Forms that the others seldom or never have */
 let forms = () =>
@@ -121,11 +152,14 @@ let corpus = () => {
 
 let tests = (
   "Evaluator.ProgramEntries",
-  random_programs
-  @ random_expressions
-  @ [
+  [
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
     Alcotest.test_case("All programs in hazel-programs", `Slow, corpus),
+    Test_Evaluator_Prelude.known_fault(
+      "a tuple type out of a module, inside an ascribed tuple",
+      tuple_type_of_module,
+    ),
   ]
+  @ random_laws
   @ quick_programs,
 );

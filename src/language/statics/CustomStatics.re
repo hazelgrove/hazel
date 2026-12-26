@@ -322,7 +322,7 @@ let type_of_arguments = (arguments: list((Exp.t, Typ.t))): Typ.t =>
 let retype_argument =
     (arg_info: Info.exp, ~elab_syn_ty: Typ.t, ~syn_ty: Typ.t, m: Map.t) =>
   Map.replace_exp(
-    Exp.info_ids(arg_info.user_term),
+    Exp.rep_id(arg_info.user_term),
     {
       ...arg_info,
       elab_syn_ty,

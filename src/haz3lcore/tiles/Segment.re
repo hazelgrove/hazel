@@ -1771,20 +1771,31 @@ let split_space_run = (seg: t): (list(Piece.t), t) => {
   go([], seg);
 };
 
+/* Sharing check: the same list, or the same objects element for element. */
+let ptr_eq = (a: t, b: t): bool =>
+  phys_equal(a, b)
+  || List.length(a) == List.length(b)
+  && List.for_all2_exn(a, b, ~f=phys_equal);
+
 /* Apply a segment-level transform top-down, recursing into the tile
-   children of the transformed result */
-let rec map_deep = (f: t => t, seg: t): t =>
-  f(seg)
-  |> List.map(~f=(p: Piece.t) =>
-       switch (p) {
-       | Tile(t) =>
-         Piece.Tile({
-           ...t,
-           children: List.map(~f=map_deep(f), t.children),
-         })
-       | p => p
-       }
-     );
+   children of the transformed result. Identity-preserving: a tile whose
+   children all come back as the same objects is kept, and so is a segment
+   whose pieces all do (see ZipperBase.MapPiece). */
+let rec map_deep = (f: t => t, seg: t): t => {
+  let out =
+    f(seg)
+    |> List.map(~f=(p: Piece.t) =>
+         switch (p) {
+         | Tile(t) =>
+           let t' = Tile.map_children(map_deep(f), t);
+           phys_equal(t', t) ? p : Piece.Tile(t');
+         | Grout(_)
+         | Projector(_)
+         | Secondary(_) => p
+         }
+       );
+  ptr_eq(out, seg) ? seg : out;
+};
 
 /* The segment, its holes owing no spaces (see Grout.t) */
 let without_owed_spaces: t => t =
@@ -1816,6 +1827,25 @@ let map_indents = (~f: (Secondary.t, t) => t, seg: t): t => {
     | [p, ...rest] => level([p, ...acc], rest)
     };
   map_deep(level([]), seg);
+};
+
+/* Whether a segment has more than THAN pieces, its tiles' children and its
+   projectors' syntax included. Stops counting there. */
+let has_more_pieces = (~than: int, seg: t): bool => {
+  let rec left = (n: int, seg: t): int =>
+    switch (seg) {
+    | [p, ...rest] when n >= 0 => left(left_after(n - 1, p), rest)
+    | [_, ..._]
+    | [] => n
+    }
+  and left_after = (n: int, p: Piece.t): int =>
+    switch (p) {
+    | Tile({ children, _ }) => List.fold_left(~f=left, ~init=n, children)
+    | Projector({ syntax, _ }) => left_after(n, syntax)
+    | Grout(_)
+    | Secondary(_) => n
+    };
+  left(than, seg) < 0;
 };
 
 /* Deep search for the piece with the given id: its containing segment,
@@ -1895,37 +1925,47 @@ let is_padded = (seg: t): bool =>
   };
 
 module IDs = {
-  /* Assign new ids for every piece in segment */
-  let rec replace = (seg: t): t => List.map(~f=replace_piece, seg)
-  and replace_piece = (~id=?, p: Piece.t): Piece.t => {
-    let id = Option.value(~default=Id.mk(), id);
-    switch (p) {
-    | Tile(t) =>
-      Tile({
-        ...t,
-        children: List.map(~f=replace, t.children),
-        id,
-      })
-    | Grout(grout) =>
-      Grout({
-        ...grout,
-        id,
-      })
-    | Secondary(w) =>
-      Secondary({
-        ...w,
-        id,
-      })
-    | Projector(p) =>
-      /* Need to keep projector and contained piece id in-sync */
-      let id = Id.mk();
-      let syntax = replace_piece(~id, p.syntax);
-      Projector({
-        ...p,
-        syntax,
-        id,
-      });
-    };
+  /* Assign new ids for every piece in segment, one new id for each old one:
+     pieces that shared an id (the shards of an unfinished form, a projector
+     and its syntax) still do. Also returns the renaming. */
+  let replace = (seg: t): (t, Id.Map.t(Id.t)) => {
+    let renaming = ref(Id.Map.empty);
+    let fresh = id =>
+      switch (Id.Map.find(renaming^, id)) {
+      | Some(id) => id
+      | None =>
+        let new_id = Id.mk();
+        renaming := Id.Map.set(renaming^, ~key=id, ~data=new_id);
+        new_id;
+      };
+    let rec segment = (seg: t): t => List.map(~f=piece, seg)
+    and piece = (p: Piece.t): Piece.t =>
+      switch (p) {
+      | Tile(t) =>
+        Tile({
+          ...t,
+          children: List.map(~f=segment, t.children),
+          id: fresh(t.id),
+        })
+      | Grout(grout) =>
+        Grout({
+          ...grout,
+          id: fresh(grout.id),
+        })
+      | Secondary(w) =>
+        Secondary({
+          ...w,
+          id: fresh(w.id),
+        })
+      | Projector(p) =>
+        Projector({
+          ...p,
+          syntax: piece(p.syntax),
+          id: fresh(p.id),
+        })
+      };
+    let seg = segment(seg);
+    (seg, renaming^);
   };
 
   /* Get all piece ids in the segment */
@@ -1952,6 +1992,32 @@ module SecondaryCollection = {
   /* A segment as an array, since a skeleton names its pieces by index:
      List.nth for each of them would be quadratic. */
   type pieces = array(Piece.t);
+
+  /* A segment as collection read it, for the parse after it to read again:
+     its pieces, and its skeleton at sort Exp unless it is nonconvex. */
+  type level = {
+    seg: t,
+    pieces,
+    skel: option(Skel.t),
+  };
+  type levels = Stdlib.Hashtbl.t(Id.t, level);
+
+  let read = (levels: levels, seg: t): level => {
+    let level = {
+      seg,
+      pieces: Array.of_list(seg),
+      skel:
+        switch (skel(seg)) {
+        | skel => Some(skel)
+        | exception Skel.Nonconvex_segment => None
+        },
+    };
+    switch (seg) {
+    | [p, ..._] => Stdlib.Hashtbl.replace(levels, Piece.id(p), level)
+    | [] => ()
+    };
+    level;
+  };
 
   /* Collect secondary pieces immediately before index `idx` in segment */
   let collect_before = (seg: pieces, idx: int): list(Secondary.t) => {
@@ -1988,10 +2054,14 @@ module SecondaryCollection = {
   };
 
   /* Recursively collect secondary from a segment (for compound tile children). */
-  let rec collect_from_seg = (child_seg: t, acc: secondary_map): secondary_map =>
-    try(collect_from_skel(Array.of_list(child_seg), skel(child_seg), acc)) {
-    | Skel.Nonconvex_segment => acc
-    }
+  let rec collect_from_seg =
+          (levels: levels, child_seg: t, acc: secondary_map): secondary_map => {
+    let level = read(levels, child_seg);
+    switch (level.skel) {
+    | Some(skel) => collect_from_skel(levels, level.pieces, skel, acc)
+    | None => acc
+    };
+  }
   /* Recursively collect secondary for all terms in the skeleton.
 
      IMPORTANT: To avoid duplication, we use selective collection based on
@@ -2010,7 +2080,8 @@ module SecondaryCollection = {
      An owned boundary is at the node's own root, so there is no need to walk
      down the skeleton for its range. */
   and collect_from_skel =
-      (seg: pieces, skel: Skel.t, acc: secondary_map): secondary_map => {
+      (levels: levels, seg: pieces, skel: Skel.t, acc: secondary_map)
+      : secondary_map => {
     let root = Skel.root(skel);
 
     /* Determine which boundaries this node "owns" based on skeleton type */
@@ -2046,7 +2117,9 @@ module SecondaryCollection = {
             switch (seg[idx]) {
             | Tile({ children, _ }) =>
               List.fold_left(
-                ~f=(acc, child_seg) => collect_from_seg(child_seg, acc),
+                ~f=
+                  (acc, child_seg) =>
+                    collect_from_seg(levels, child_seg, acc),
                 ~init=acc,
                 children,
               )
@@ -2054,7 +2127,7 @@ module SecondaryCollection = {
               /* Projectors wrap their content in parentheses. Extract the inner
                  segment and recursively collect secondary from it. */
               let inner_seg = Piece.unparenthesize(syntax);
-              collect_from_seg(inner_seg, acc);
+              collect_from_seg(levels, inner_seg, acc);
             | Grout(_)
             | Secondary(_) => acc
             },
@@ -2066,7 +2139,7 @@ module SecondaryCollection = {
     let children = Aba.get_bs(root);
     let acc =
       List.fold_left(
-        ~f=(acc, child) => collect_from_skel(seg, child, acc),
+        ~f=(acc, child) => collect_from_skel(levels, seg, child, acc),
         ~init=acc,
         children,
       );
@@ -2074,23 +2147,15 @@ module SecondaryCollection = {
     /* Process left/right sub-skeletons for Pre/Post/Bin */
     switch (skel) {
     | Skel.Op(_) => acc
-    | Skel.Pre(_, right) => collect_from_skel(seg, right, acc)
-    | Skel.Post(left, _) => collect_from_skel(seg, left, acc)
+    | Skel.Pre(_, right) => collect_from_skel(levels, seg, right, acc)
+    | Skel.Post(left, _) => collect_from_skel(levels, seg, left, acc)
     | Skel.Bin(left, _, right) =>
-      let acc = collect_from_skel(seg, left, acc);
-      collect_from_skel(seg, right, acc);
+      let acc = collect_from_skel(levels, seg, left, acc);
+      collect_from_skel(levels, seg, right, acc);
     };
   };
 
   /* Main entry point: collect outer secondary for all terms in segment */
-  let collect = (seg: t): secondary_map =>
-    try(collect_from_skel(Array.of_list(seg), skel(seg), Id.Map.empty)) {
-    | Skel.Nonconvex_segment => Id.Map.empty
-    };
+  let collect = (~levels: levels, seg: t): secondary_map =>
+    collect_from_seg(levels, seg, Id.Map.empty);
 };
-
-/* Sharing check used by scoped structural cleanup. */
-let ptr_eq = (a: t, b: t): bool =>
-  phys_equal(a, b)
-  || List.length(a) == List.length(b)
-  && List.for_all2_exn(a, b, ~f=phys_equal);

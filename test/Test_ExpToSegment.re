@@ -994,7 +994,12 @@ let tests = (
           let printed = print_seg(exp_to_segment(project(rhs)));
           check(Alcotest.string, text, text, printed);
           let expected = project(parsed_rhs);
-          Test_MakeTerm.exp_check(expected, printed);
+          check(
+            option(testable(Exp.pp, Exp.fast_equal)),
+            printed,
+            Some(expected),
+            Parser.to_term(printed, ~root=Exp),
+          );
           Test_Menhir.menhir_matches(expected, printed);
         };
         let no_label = e => Label.multi_hole([Exp(e)]);
@@ -2331,6 +2336,10 @@ in f(42)|},
     /* Drv (of_* end) forms: drv builders/printers thread secondary; without
        this, PreserveExact printed glommed unparseable text (of_propTruthend) */
     roundtrip_text_test({|Drv: of_prop|}, {|of_prop Truth end|}),
+    roundtrip_text_test(
+      {|Drv: a quoted name|},
+      {|of_alfa_exp fun $p : $t -> $x end|},
+    ),
     roundtrip_text_test(
       {|Drv: of_alfa_exp spaced|},
       {|of_alfa_exp 1  +  2 end|},

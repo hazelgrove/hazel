@@ -1909,6 +1909,30 @@ let tests = (
       },
     ),
     test_case(
+      "a signature's items and a module's name are called what they are",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("type S = { ty¦pe T = Int } in 1", "Type declaration"),
+          (
+            "type S = { mod¦ule M : { let x : Int } } in 1",
+            "Module declaration",
+          ),
+          ("type S = { module M¦ : { let x : Int } } in 1", "Module name"),
+        ],
+        ~f=((code, called)) => {
+          let shown = at_caret(code);
+          check(
+            bool,
+            code ++ " shows: " ++ shown,
+            true,
+            String.is_substring(shown, ~substring=called),
+          );
+        },
+      )
+    ),
+    test_case(
       "a module's name that a signature has already is a duplicate label",
       `Quick,
       () =>
@@ -1966,6 +1990,7 @@ let tests = (
       "a value lifted into a one-field labeled tuple shows the tuple's type",
       `Quick,
       () => {
+        let words = String.split(~on=' ');
         let lifted = (info: Info.t): bool =>
           switch (info) {
           | InfoExp({ label_inference: Some(SingletonLabelInference(_)), _ })
@@ -2051,6 +2076,31 @@ let tests = (
             (
               "let f : (a=Int) -> Int = fun (a : Int) -> a in f((a=1))",
               ["Int", "(", "a", "=", "Int", ")", "a"],
+            ),
+            /* Every label missing around a literal with one of its own */
+            (
+              "let r : (a=(c=Int)) = (c=1) in r",
+              words("( c = Int ) ( a = ( c = Int ) ) a"),
+            ),
+            (
+              "let r : (a=(b=(c=Int))) = (c=1) in r",
+              words("( c = Int ) ( a = ( b = ( c = Int ) ) ) a b"),
+            ),
+            (
+              "let r : (a=(b=(d=(c=Int)))) = (c=1) in r",
+              words("( c = Int ) ( a = ( b = ( d = ( c = Int ) ) ) ) a b d"),
+            ),
+            (
+              "(fun (c=1) -> 1) : (a=(c=Int)) -> Int",
+              words("( c = Int ) ( a = ( c = Int ) ) a"),
+            ),
+            (
+              "(fun (c=1) -> 1) : (a=(b=(c=Int))) -> Int",
+              words("( c = Int ) ( a = ( b = ( c = Int ) ) ) a b"),
+            ),
+            (
+              "(fun (c=1) -> 1) : (a=(b=(d=(c=Int)))) -> Int",
+              words("( c = Int ) ( a = ( b = ( d = ( c = Int ) ) ) ) a b d"),
             ),
           ],
           ~f=((code, expected)) => {

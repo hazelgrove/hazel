@@ -125,6 +125,20 @@ let shapes = (t: t) => {
 
 let to_piece = t => Tile(t);
 
+/* Map a tile's children, keeping the tile itself (the same object) when
+   every child comes back as the same object. Segment.map_deep and
+   EditIdentity.restore share this rule, so callers can detect change with
+   phys_equal. */
+let map_children = (f: Base.segment => Base.segment, t: t): t => {
+  let children = ListUtil.map_keep(f, t.children);
+  phys_equal(children, t.children)
+    ? t
+    : {
+      ...t,
+      children,
+    };
+};
+
 /* Where a delimiter is missing, a child has the sort of the slot that it
    starts in, as for Segment.remold. */
 let sorted_children = (t: t) => {

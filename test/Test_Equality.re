@@ -1283,6 +1283,33 @@ let tests = (
       )
     ),
     test_case(
+      "The names that a derivation term quotes are renamed with their binder",
+      `Quick,
+      () => {
+        let f = (x, y) =>
+          parse(
+            Printf.sprintf("fun $%s -> (of_alfa_exp $%s + $z end)", x, y),
+          );
+        List.iter(
+          [
+            (f("x", "x"), f("y", "y"), true),
+            (f("x", "x"), f("y", "x"), false),
+            (f("x", "y"), f("y", "y"), false),
+            (f("x", "u"), f("y", "u"), true),
+          ],
+          ~f=((a, b, same)) =>
+          check(
+            bool,
+            QCheck_Util.show_core_exp(a)
+            ++ " and "
+            ++ QCheck_Util.show_core_exp(b),
+            same,
+            Equality.semantic.exp(a, b),
+          )
+        );
+      },
+    ),
+    test_case(
       "Derivation quotes that differ in one place are unequal", `Quick, () =>
       List.iter(
         [
