@@ -1126,7 +1126,15 @@ let resolved = (skel, level) =>
 let between = (left, right) => {
   let (_, l) = Piece.nib_sorts(left);
   let (r, _) = Piece.nib_sorts(right);
-  Sort.equal(l, r) ? l : Sort.Any;
+  /* An omitted separator chains with a written one. The latter still
+     fixes the sort of their shared operand, as in { a ? = Float; let x }. */
+  if (Sort.equal(l, r) || Sort.is_member_list(l) && Piece.is_grout(right)) {
+    l;
+  } else if (Sort.is_member_list(r) && Piece.is_grout(left)) {
+    r;
+  } else {
+    Sort.Any;
+  };
 };
 let sides = root => {
   let (l, _) = Option.value_exn(Piece.nibs(Aba.first_a(root)));
@@ -3954,6 +3962,9 @@ let of_semantic_source =
       );
     },
   );
+
+let from_segment_for_sem = (source, ~root) =>
+  snd(of_semantic_source((source, Segment.root_sort(root))));
 
 /* Keyed on the zipper and the sort. Memoizing the curried function on the
    zipper alone cached only its partial application, so every call reran

@@ -126,6 +126,13 @@ let has_end = (d: Direction.t, t) =>
   | Right => r_shard(t) == arity(t) - 1
   };
 
+/* A missing = leaves a member's binder open, but only until its
+   semicolon. The following member starts in Mod, even on the same line. */
+let open_member_name = (t: t) =>
+  Sort.equal(t.sort, Mod)
+  && !has_end(Right, t)
+  && Form.is_member_label(label(t));
+
 let nibs = (t: t) => {
   let (l, _) = Mold.nibs(~index=l_shard(t), mold(t));
   let (_, r) = Mold.nibs(~index=r_shard(t), mold(t));

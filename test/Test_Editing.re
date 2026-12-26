@@ -5156,6 +5156,23 @@ let sel_l = (n: int): list(Action.t) =>
   List.init(n, ~f=_ => Action.Select(Resize(Local(Left, ByChar))));
 
 let char_selection_tests = [
+  /* The selection takes a comment delimiter and the operand beside it.
+     Retyping # steps over the surviving comment. The operand needs a
+     hole even though no new token was inserted. */
+  test(
+    ~name="Close a comment after selecting through the following hole",
+    ~acts=
+      mk({|x=¦|})
+      @ [Insert("#")]
+      @ sel_r(1)
+      @ [Select(Resize(Line(Right))), Insert("#")],
+    ~goal={|x=##¦?|},
+  ),
+  test(
+    ~name="Close a comment after selecting back through the operand",
+    ~acts=mk({|x=1¦|}) @ [Insert("#")] @ sel_l(2) @ [Insert("#")],
+    ~goal={|x=##¦?|},
+  ),
   /* A. Intra-token selections */
   test(
     ~name="Select 1 char right from start of identifier",

@@ -769,18 +769,37 @@ let try_wrap_selection =
     None;
   };
 
+/* Normalizing a selection across tokens restores a cut quote or hash.
+   Typing that delimiter closes the surviving token. A delimiter typed
+   beside an intact token still starts a new one, as in "a""b". */
+let closes_selection = (char, z: t) =>
+  switch (z.selection.content) {
+  | [first, _, ..._] as content =>
+    let (l, r) = char_selection_offsets(z);
+    let closes = p =>
+      Option.exists(
+        Piece.token_of(p),
+        ~f=Token.closing_stringlit_or_comment(char),
+      );
+    Option.is_some(l)
+    && closes(first)
+    || Option.is_some(r)
+    && closes(List.last_exn(content));
+  | _ => false
+  };
+
 let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
   /* If there's a selection, try wrapping before falling through */
-  switch (
-    !List.is_empty(z.selection.content)
-      ? try_wrap_selection(~auto_indent, char, z, ~root) : None
-  ) {
+  let replacing = !List.is_empty(z.selection.content);
+  switch (replacing ? try_wrap_selection(~auto_indent, char, z, ~root) : None) {
   | Some(z) => Some(z)
   | None =>
     /* Normal path: normalize char selection then delete (if any) */
-    let z =
-      !List.is_empty(z.selection.content)
-        ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
+    let closing =
+      replacing
+      && Token.is_string_or_comment_delim(char)
+      && closes_selection(char, z);
+    let z = replacing ? Zipper.normalize_and_destroy_selection(z, ~root) : z;
     switch (z.caret, neighbor_tokens(z)) {
     /* If we try to insert a quote inside an existing string, or a #
      * in a comment, we are instead moved to the righthand side of
@@ -788,6 +807,9 @@ let go = (~auto_indent: bool, char: string, z: t, ~root): option(t) => {
      * current parsing approach including Paste */
     | (_, (_, Some(t))) when Token.closing_stringlit_or_comment(char, t) =>
       z |> Caret.set(Outer) |> Zipper.move(Right)
+    | (Outer, (Some(t), _))
+        when closing && Token.closing_stringlit_or_comment(char, t) =>
+      Some(z)
     | (Inner(idx), (_, Some(t))) =>
       let idx = idx + 1;
       let char =

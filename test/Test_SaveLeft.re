@@ -651,11 +651,11 @@ let busy = (m: History.Model.t): History.Model.t => {
   let on_screen = List.nth_exn(scratchpads, current);
   let on_screen =
     switch (on_screen.kind) {
-    | Code({ editor, _ }) => {
+    | Code(code) => {
         ...on_screen,
         kind:
           Code({
-            editor,
+            ...code,
             agent: {
               ...agent,
               awaiting_response: Some(agent.chat_system.current),
@@ -693,6 +693,118 @@ let leaving_a_busy_conversation =
     check(bool, "left to a later autosave", false, stored());
     let _: History.Model.t = run(m, Editors(Scratch(AddSlide)));
     check(bool, "stored on leaving", true, stored());
+  });
+
+/* Save through the page, then get both the ids and folds from the
+   newly loaded slide. No ids from the first session are passed to it. */
+let reload_folds =
+  with_clean_store(() => {
+    let module_row = m => {
+      Haz3lcore.(
+        switch (slide_on_page(m).kind) {
+        | Drv(_) => fail("expected a code slide")
+        | Code({ editor, outline, _ }) =>
+          let source =
+            MakeTerm.semantic_source(editor.editor.editor.state.zipper);
+          let rows = Outline.build(Outline.create(), source);
+          switch (rows) {
+          | [
+              { kind: Module, children: [{ kind: Module, id, _ }, ..._], _ },
+              ..._,
+            ] => (
+              id,
+              Lazy.force(outline),
+            )
+          | _ => fail("missing nested module: " ++ OutlineHarness.show(rows))
+          };
+        }
+      );
+    };
+    let reload = (m, folded) => {
+      let (id, previous) = module_row(m);
+      let m = run(m, Editors(Scratch(FoldOutline(id))));
+      Page.Store.save(m.current);
+      let restored = History.Model.load();
+      let (id, outline) = module_row(restored);
+      check(bool, "a new outline", false, phys_equal(previous, outline));
+      check(
+        bool,
+        "the restored member's fold",
+        true,
+        List.equal(
+          Util.Id.equal,
+          folded ? [id] : [],
+          OutlineControl.folded(outline),
+        ),
+      );
+      restored;
+    };
+    let text = "module M = {module N = {let x = 1}} in M.N.x";
+    let m = run(open_in(Scratch), Globals(ActiveEditor(Paste(text))));
+    let m = reload(m, true);
+    ignore(reload(m, false));
+  });
+
+let focus_command =
+  with_clean_store(() => {
+    let offered = (m: History.Model.t) => {
+      let cursor =
+        Page.Selection.get_cursor_info(
+          ~inject=_ => Ui_effect.Ignore,
+          ~selection=m.current.selection,
+          m.current,
+        );
+      List.count(cursor.contextual_actions, ~f=(a: ContextualAction.t) =>
+        Poly.equal(a.id, FocusOutline) && Option.is_some(a.update_action)
+      );
+    };
+    let m = open_in(Scratch);
+    check(int, "code slide", 1, offered(m));
+    check(
+      int,
+      "derivation slide",
+      0,
+      offered(run(m, Editors(Scratch(AddDrvSlide)))),
+    );
+    check(int, "documentation", 1, offered(open_in(Documentation)));
+    check(int, "tutorial", 0, offered(open_in(Tutorial)));
+  });
+
+/* The folds are stored under the slide's name, and the outline may not have
+   been shown since the slide was loaded. */
+let folds_follow_a_rename =
+  with_clean_store(() => {
+    let folds =
+      Sexplib.Sexp.to_string(
+        Sexplib.Std.sexp_of_list(Util.Id.sexp_of_t, [Util.Id.mk()]),
+      );
+    Page.Store.save(open_in(Scratch).current);
+    HazelDB.kv_save("outline:scratch:Scratchpad 1", folds);
+    let loaded =
+      ScratchMode.Persist.load_scratchpad(
+        ~settings=Language.CoreSettings.on,
+        "scratch",
+        "Scratchpad 1",
+      );
+    ScratchMode.Persist.save_current(
+      ~autosave=false,
+      "scratch",
+      {
+        current: 0,
+        scratchpads: [
+          {
+            ...loaded,
+            name: "Renamed",
+          },
+        ],
+      },
+    );
+    check(
+      option(string),
+      "stored under the new name",
+      Some(folds),
+      HazelDB.kv_get("outline:scratch:Renamed"),
+    );
   });
 
 let mode_menu_value = (m: History.Model.t): option(string) => {
@@ -1376,6 +1488,9 @@ let tests = (
       slide_names_keep_the_keys_apart,
     ),
     quick("leaving a busy conversation", leaving_a_busy_conversation),
+    quick("reloading a folded then unfolded member", reload_folds),
+    quick("offer Focus Outline only on code slides", focus_command),
+    quick("folds follow a renamed slide", folds_follow_a_rename),
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
   ]
   @ Law.tests,

@@ -1091,6 +1091,18 @@ x",
         | _ => Alcotest.fail("expected a module")
         }
       ),
+      test_case("An unfinished module name ends at its semicolon", `Quick, () =>
+        switch (parse_exp("{ module x; module y = () }").term) {
+        | Module(items) =>
+          check(
+            Alcotest.(list(string)),
+            "item forms",
+            ["ModuleMod", "ModuleMod"],
+            List.map(~f=mod_form, items),
+          )
+        | _ => Alcotest.fail("expected a module")
+        }
+      ),
       test_case("Signature items stay apart across a missing `;`", `Quick, () =>
         switch (
           parse_exp({|let s : { let x : Int let y : Int } = ? in s|}).term

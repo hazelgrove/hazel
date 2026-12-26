@@ -2032,6 +2032,68 @@ let tests = (
       },
     ),
     test_case(
+      "hiding the outline and resizing both panels leave undo for the edit",
+      `Quick,
+      () => {
+        let initial = mk_model();
+        let m = apply(initial, insert("1"));
+        let m = apply(m, Globals(Set(ShowOutline(false))));
+        let m = apply(m, Globals(Set(OutlineWidth(321))));
+        let m = apply(m, Globals(Set(SidebarWidth(507))));
+        let undone = apply(m, undo);
+        check(
+          string,
+          "undid the insertion",
+          text_of(initial),
+          text_of(undone),
+        );
+        check(
+          option(bool),
+          "still hidden",
+          Some(false),
+          undone.current.globals.settings.outline_visible,
+        );
+        check(
+          int,
+          "kept width",
+          321,
+          undone.current.globals.settings.outline_width,
+        );
+        check(
+          int,
+          "kept sidebar width",
+          507,
+          undone.current.globals.settings.sidebar_width,
+        );
+      },
+    ),
+    test_case(
+      "undoing a reset brings back the outline with its folds",
+      `Quick,
+      () => {
+        let outline = (m: History.Model.t) =>
+          switch (m.current.editors) {
+          | Scratch({ scratchpads, current }) =>
+            switch (List.nth_exn(scratchpads, current).kind) {
+            | Code({ outline, _ }) => outline
+            | Drv(_) => fail("expected a code slide")
+            }
+          | Documentation(_)
+          | Exercises(_)
+          | Tutorial(_)
+          | Config(_) => fail("expected scratch mode")
+          };
+        let initial = apply(mk_model(), insert("1"));
+        let reset = apply(initial, Editors(Scratch(ResetCurrent)));
+        check(
+          bool,
+          "the same outline",
+          true,
+          phys_equal(outline(initial), outline(apply(reset, undo))),
+        );
+      },
+    ),
+    test_case(
       "undo keeps the visible rows within the same editor",
       `Quick,
       () => {

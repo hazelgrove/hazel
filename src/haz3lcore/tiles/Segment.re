@@ -1039,6 +1039,11 @@ and remold_mod = (acc: t, shape, seg: t): t =>
           let (acc, shape, rest) = remold_exp_uni(acc, shape, seg, [Mod]);
           remold_mod(acc, shape, rest);
         }
+      | Some(t) when Tile.open_member_name(t) =>
+        let (name, rest) = List.split_while(tl, ~f=p => !Piece.is_semi(p));
+        let acc = remold_after_tile(Mod, acc, t, name);
+        /* Only a semicolon can follow, with its one Mod mold. */
+        remold_mod(acc, Convex, rest);
       | Some(t) when !Tile.has_end(Right, t) =>
         remold_after_tile(Mod, acc, t, tl)
       | Some(t) =>
@@ -1268,7 +1273,11 @@ let remold_after = (~owed, pre: t, seg: t, s: Sort.t): t => {
           | Projector(_) => expected
           }
         );
-      (inside, shape, sort, owed);
+      /* Keep the member head in the walk. Its binder can end at a
+         semicolon already in the prefix or newly added in seg. */
+      Tile.open_member_name(t)
+        ? ([Piece.Tile(t), ...inside], Nib.Shape.concave(), Sort.Mod, owed)
+        : (inside, shape, sort, owed);
     | None => (pre, Nib.Shape.concave(), s, owed)
     };
   let rec restart = (i, found, ps: t) =>

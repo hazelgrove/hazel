@@ -5335,7 +5335,12 @@ let rec strip_synthesized_shards =
         | ([x, ...xs'], [y, ...ys']) =>
           x == y ? is_subsequence(xs', ys') : is_subsequence(xs, ys')
         };
-      switch (Id.Map.find(masks, t.id)) {
+      /* A missing member separator has no spelling in the source.
+         A formatted display must write it to preserve the item boundary
+         when the line break is lost. */
+      let mask =
+        !is_exact && Tile.is_semi(t) ? None : Id.Map.find(masks, t.id);
+      switch (mask) {
       | Some({ present: [], _ }) =>
         /* Fully synthetic tile (e.g. the case/end wrapped around an
            orphaned rule chain): drop it, splice out all children */

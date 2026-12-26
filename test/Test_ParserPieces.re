@@ -67,6 +67,10 @@ let lines_text = (~mistyped, (lines, seed)) => {
         ++ members
         ++ "\n} in M.x",
       )
+    | 1 when mistyped && seed mod 40 == 21 => (
+        None,
+        "module M = {module N; module P = (); " ++ members ++ "} in M.x",
+      )
     | 1 => (None, "module M = {\n" ++ members ++ "\n} in M.x")
     | 2 => (None, "let f = fun x -> (\n" ++ lets ++ ") in f(1)")
     | 3 => (None, "case x\n" ++ joined("\n", e => "| 1 => " ++ e) ++ "\nend")
@@ -158,21 +162,10 @@ let is_cut = (~min_segment_size=?, text, ~root) =>
   | None => false
   };
 
-/* A dynamic error hole is stripped before printing, but the parenthesizer,
-   which strips it, does not go into modules, and the printer raises on one it
-   finds there. So strip them here, everywhere. */
-let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
-  switch (e.term) {
-  | DynamicErrorHole(inner, _) => strip_error_hole(continue, inner)
-  /* Every other form is kept, with the stripping done inside it: also right
-     for a form added later. */
-  | _ => continue(e)
-  };
-
 let print_program = (~inline, e: AST.exp): string =>
   Conversion.Exp.of_menhir_ast(e)
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
-  |> Exp.map_term(~f_exp=strip_error_hole)
+  |> Exp.map_term(~f_exp=QCheck_Util.strip_error_hole)
   |> ExpToSegment.exp_to_segment(
        ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=ExpToSegment.Settings.editable(~inline),

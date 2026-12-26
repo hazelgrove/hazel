@@ -317,3 +317,104 @@ let fuzz_whitespace = (choices: array(int), s: string): string => {
   go(0, 0, None);
   Core.Buffer.contents(buf);
 };
+
+/* Dynamic errors have no spelling in editable syntax. Parenthesizing
+   normally discards them but does not visit every position, e.g. the
+   hint of a test. Strip them everywhere before printing a program. */
+let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | DynamicErrorHole(inner, _) => strip_error_hole(continue, inner)
+  /* Every other form is kept, with the stripping done inside it: also right
+     for a form added later. */
+  | _ => continue(e)
+  };
+
+/* [arb_exp_full] draws every form, but rarely a long chain with members
+   before and after a local binding. Put its expressions in those positions
+   too, including statements in member position. Keep the unwrapped cases,
+   and some behind a fold, where the enclosing item owns their errors. */
+let arb_program = (~root=Sort.Exp, ()) => {
+  let fold = e => {
+    let model =
+      FoldProj.M.init(Exp(e))
+      |> Option.value_exn
+      |> FoldProj.M.sexp_of_model
+      |> Sexplib.Sexp.to_string;
+    Exp.fresh(
+      Projector(
+        {
+          kind: Fold,
+          model,
+        },
+        e,
+      ),
+    );
+  };
+  let program = ((shape, e)) => {
+    let e = Exp.map_term(~f_exp=strip_error_hole, e);
+    let rec module_ = (depth, def) =>
+      depth == 0
+        ? def
+        : Exp.fresh(
+            Module([
+              Mod.fresh(
+                ModType(
+                  TPat.fresh(Var(TyVar.of_written("T"))),
+                  Typ.fresh_atom(Int),
+                ),
+              ),
+              Mod.fresh(
+                ModLet(Pat.fresh(Var("x")), module_(depth - 1, def)),
+              ),
+              Mod.fresh(ModExp(Exp.fresh(Test(Exp.fresh(Var("x")))))),
+            ]),
+          );
+    let after =
+      Exp.fresh(
+        Theorem(
+          Pat.fresh(Var("a")),
+          Exp.fresh(Atom(Bool(true))),
+          Exp.fresh(
+            Let(
+              Pat.fresh(Var("y")),
+              Exp.fresh(Var("x")),
+              Exp.fresh(Var("y")),
+            ),
+          ),
+        ),
+      );
+    /* At Mod draw a real list of members, including chains read
+       as a single member. A program can finish on a declaration. */
+    let members = items => Exp.fresh(Module(items));
+    let statement = e =>
+      Sort.equal(root, Mod) ? members([Mod.of_exp(e)]) : e;
+    switch (shape) {
+    | `Plain => statement(e)
+    | `Fold => statement(fold(module_(1, e)))
+    | `Statements =>
+      members([Mod.of_exp(e), Mod.of_exp(Exp.fresh(Var("last")))])
+    | `Members(depth) when Sort.equal(root, Mod) =>
+      let name = MPat.fresh(Var("M"));
+      let mod_ = Mod.fresh(ModuleMod(name, module_(depth, e)));
+      switch (depth) {
+      | 1 => module_(depth, e)
+      | 2 => members([mod_, Mod.of_exp(after)])
+      | _ =>
+        members([mod_, Mod.fresh(ModLet(Pat.fresh(Var("last")), after))])
+      };
+    | `Members(depth) =>
+      Exp.fresh(ModuleExp(MPat.fresh(Var("M")), module_(depth, e), after))
+    };
+  };
+  let shapes =
+    oneof_list([
+      `Plain,
+      `Members(1),
+      `Members(2),
+      `Members(3),
+      `Fold,
+      `Statements,
+    ]);
+  map(program, pair(shapes, arb_exp_full(~size=10, ~fuel=2, ())))
+  |> set_print(show_core_exp);
+};

@@ -152,6 +152,26 @@ let wide_action_of = (n: int): Action.t => {
   };
 };
 
+/* Random single characters rarely finish a keyword. Also try the
+   whole edit of starting a new member after a line, including the
+   open slot before the user types its value. */
+let start_member = text =>
+  [Action.Move(Line(Right)), Insert(Token.linebreak)]
+  @ List.map(String.to_list(text), ~f=c => Action.Insert(String.of_char(c)));
+
+let wide_edit = n =>
+  switch (n mod 32) {
+  | 16 => start_member("let b =")
+  | 17 => start_member("type T =")
+  /* Clicking back across a definition reassembles its pieces before
+     the next key, unlike moving within the current token. */
+  | 18 => [
+      Action.Move(Point(Util.Point.mk(~row=0, ~col=n / 32 mod 16), None)),
+      Insert("7"),
+    ]
+  | _ => [wide_action_of(n)]
+  };
+
 /* Edits of one of these programs: which, how many tokens from its end the
    caret starts, and what each edit is drawn from. */
 let edits_of = (programs: array(string)) =>
@@ -164,6 +184,20 @@ let edits_of = (programs: array(string)) =>
       list_size(Gen.int_range(1, 8), no_shrink(int_bound(1000000))),
     )
   );
+
+/* Choose the starting caret with the same token move as Move.go.
+   No selection or edit yet. Going through [apply] here would compute
+   statics and layout up to 24 times before the first key. */
+let rec position = (z, n) =>
+  n == 0
+    ? z
+    : (
+      switch (Move.by_token(Left, z)) {
+      | Some(next) => position(next, n - 1)
+      | None => z
+      }
+    );
+
 /* [observe] sees the initial state at the chosen site and every edit,
    outside [apply_at]'s handling of inapplicable actions. */
 let edited =
@@ -179,7 +213,7 @@ let edited =
   let moves = List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)));
   let actions = List.concat_map(ns, ~f=edit);
   let z = load(~root, programs[start]);
-  let z = List.fold_left(moves, ~f=apply_at(~root), ~init=z);
+  let z = position(z, left);
   observe(None, z);
   let final =
     List.fold_left(
@@ -281,6 +315,20 @@ let probes = (z, ids) => {
   Zipper.update_manuals(_ => List.map(ids, ~f=id => (id, entry)), z);
 };
 
+/* Give an edit a chance both to disturb one check and to leave another
+   untouched. There are results before and after definitions with errors. */
+let programs_with_tests = (~root) => {
+  let sep = Sort.equal(root, Mod) ? "; " : " in ";
+  [|
+    "test true end; test false end; let x = missing" ++ sep ++ "x",
+    "module M = {let a = bad; test true end; let b = missing}"
+    ++ sep
+    ++ "test false end; 0",
+    "let x = 1" ++ sep ++ "test x == 1 end; test x == 2 end; y",
+    "let f(x) = test x > 0 end; x" ++ sep ++ "f(1); f(0); test true end",
+  |];
+};
+
 /* Small enough for the caret to reach every member. Include blank
    lines either side of comments, literal projectors and open forms. */
 let item_programs = (~root): array(string) => {
@@ -289,40 +337,43 @@ let item_programs = (~root): array(string) => {
       ? "module M = {\n" ++ body ++ "\n};\n" ++ tail
       : "module M = {\n" ++ body ++ "\n} in\n" ++ tail;
   let sep = Sort.equal(root, Mod) ? ";" : " in";
-  [|
-    "let a = 1" ++ sep ++ "\nlet b = 2" ++ sep ++ "\na + b",
-    "let a = (1,2)" ++ sep ++ "\n#hello#\n\nlet b = ",
-    "let a = ^^slider(42)" ++ sep ++ "\n\nlet b = ^^fold(a)" ++ sep ++ "\nb",
-    "let x = [1, 2]" ++ sep ++ "\nlet y = (x",
-    "let f = fun x -> x" ++ sep ++ "\nf(2) + 3 * 4",
-    "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
-    outer("  theorem one = 1 == 1 in 1;\n  let x = 2", "M.x"),
-    "theorem ok = 1 == 1 in\nlet n = 1 in\nn",
-    outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
-    outer("  let a = 1;\n  let b = ", "M.a"),
-    outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
-    outer("  let a = 1\n  let b = 2", "M.b"),
-    outer(
-      "  module N = {\n    let x = 1;\n    let y = 2\n  };\n  3",
-      "M.N.x",
-    ),
-    outer("  let a = 1;\n\n  #a\nb#\n  let b = 2;", "M.a"),
-    "case x\n| 1 => 2\n| y => ",
-    "module M = {\n  let x = 1;\n  let y = (2",
-    "type T = +A + B(Int)"
-    ++ sep
-    ++ "\nlet x : T = A"
-    ++ sep
-    ++ "\ncase x\n| A => 1\n| B(n) => n\nend",
-    "test 1 == 1 end;\nlet a = 2" ++ sep ++ "\ntest a == 2 end",
-    "module M : {let a : Int; type T} = {\n  let a = 1;\n  type T = Int\n}"
-    ++ sep
-    ++ "\nuse M in\nhide 1 in\na",
-    outer(
-      "  test 1 == 1 end;\n  type T = Int;\n  let f = fun x -> if x then let z = 3 in\nz else 4",
-      "M.f",
-    ),
-  |];
+  Array.append(
+    [|
+      "let a = 1" ++ sep ++ "\nlet b = 2" ++ sep ++ "\na + b",
+      "let a = (1,2)" ++ sep ++ "\n#hello#\n\nlet b = ",
+      "let a = ^^slider(42)" ++ sep ++ "\n\nlet b = ^^fold(a)" ++ sep ++ "\nb",
+      "let x = [1, 2]" ++ sep ++ "\nlet y = (x",
+      "let f = fun x -> x" ++ sep ++ "\nf(2) + 3 * 4",
+      "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
+      outer("  theorem one = 1 == 1 in 1;\n  let x = 2", "M.x"),
+      "theorem ok = 1 == 1 in\nlet n = 1 in\nn",
+      outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
+      outer("  let a = 1;\n  let b = ", "M.a"),
+      outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
+      outer("  let a = 1\n  let b = 2", "M.b"),
+      outer(
+        "  module N = {\n    let x = 1;\n    let y = 2\n  };\n  3",
+        "M.N.x",
+      ),
+      outer("  let a = 1;\n\n  #a\nb#\n  let b = 2;", "M.a"),
+      "case x\n| 1 => 2\n| y => ",
+      "module M = {\n  let x = 1;\n  let y = (2",
+      "type T = +A + B(Int)"
+      ++ sep
+      ++ "\nlet x : T = A"
+      ++ sep
+      ++ "\ncase x\n| A => 1\n| B(n) => n\nend",
+      "test 1 == 1 end;\nlet a = 2" ++ sep ++ "\ntest a == 2 end",
+      "module M : {let a : Int; type T} = {\n  let a = 1;\n  type T = Int\n}"
+      ++ sep
+      ++ "\nuse M in\nhide 1 in\na",
+      outer(
+        "  test 1 == 1 end;\n  type T = Int;\n  let f = fun x -> if x then let z = 3 in\nz else 4",
+        "M.f",
+      ),
+    |],
+    programs_with_tests(~root),
+  );
 };
 
 /* A closer can take earlier members into its operand. Keep at least
@@ -552,6 +603,7 @@ let edited_items = {
           ("1", string_of_int(10 + n)),
           ("2", string_of_int(10 + n)),
           ("a", "arg"),
+          ("x", "arg"),
         ]);
       let (previous, masks) = MakeTerm.semantic_segment(~root=Exp, before);
       ignore(MakeTerm.program(~root=Exp, ~masks, previous));

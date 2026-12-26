@@ -107,7 +107,7 @@ let verdict = (text: string): verdict =>
 let print_loose = (e: AST.exp): string =>
   Conversion.Exp.of_menhir_ast(e)
   |> Grammar.map_exp_annotation(_ => IdTagged.IdTag.fresh())
-  |> Exp.map_term(~f_exp=Test_ParserPieces.strip_error_hole)
+  |> Exp.map_term(~f_exp=QCheck_Util.strip_error_hole)
   |> ExpToSegment.exp_to_segment(
        ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings={

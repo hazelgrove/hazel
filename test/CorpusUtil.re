@@ -250,13 +250,7 @@ let edit_token =
   (seg', !phys_equal(seg', seg));
 };
 
-/* the level under span [k]: a module literal's members, or the items of a
-   member that is a let chain */
-let children = (lv: ItemSpans.level, k: int): option(ItemSpans.level) =>
-  switch (ItemSpans.members(lv, k)) {
-  | Some(_) as members => members
-  | None => ItemSpans.chain(lv, k)
-  };
+let children = ItemSpans.children;
 
 /* the level's items, in order */
 let slices = (lv: ItemSpans.level): list(Segment.t) =>

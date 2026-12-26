@@ -1646,8 +1646,12 @@ let place_trailing_shards =
     | Tile(t) => Tile.is_case_rule(t)
     | _ => false
     };
-  let wall_position = (seg: Segment.t, ~from: int): option(int) =>
-    List.findi(seg, ~f=(j, p) => j >= from && is_rule_piece(p))
+  let wall_position = (seg: Segment.t, ~from: int, ~member): option(int) =>
+    /* As for find_trailing_site, a member's missing = cannot take a
+       later member into its name, even where the name has no sort frontier. */
+    List.findi(seg, ~f=(j, p) =>
+      j >= from && (is_rule_piece(p) || member && Piece.is_semi(p))
+    )
     |> Option.map(~f=fst);
   /* The first rule after the `case` [t] at [pos] that is not its own: one on a
      line indented less than the rules before, or than the `case` itself, which
@@ -1745,7 +1749,13 @@ let place_trailing_shards =
                   Tile.is_case(t)
                     ? outer_rule(seg, ~pos)
                     : Sort.equal(l_nib.sort, Sort.Rul)
-                        ? None : wall_position(seg, ~from=cursor);
+                        ? None
+                        : wall_position(
+                            seg,
+                            ~from=cursor,
+                            ~member=
+                              at_members(sort) && Tile.open_member_name(t),
+                          );
                 switch (sort_clip, wall) {
                 | (Some(a), Some(b)) => Some(min(a, b))
                 | (Some(a), None) => Some(a)

@@ -14,9 +14,9 @@
    once, in Segment.is_in_tile. Below the top level completion divides by
    [module_item].
 
-   Parse and layout both start at [top] and use [members]. Layout
-   can break at member lines ([Read]) and inside a member's [chain].
-   Parsing follows written separators, as in a whole-program parse. */
+   Parse, layout and outline start at [top] and use [members].
+   Layout and outline can break at member lines ([Read]) and inside
+   a member's [chain]. Parsing follows written separators. */
 
 let completion_slices: Segment.t => list(Segment.t);
 
@@ -56,11 +56,10 @@ type span = {
 };
 
 /* where a member level's items end. Written: at its member `;`s that no
-   open form before takes. Read: also where an unfinished member meets its
-   member line (MemberLines, where completion ends it), so an open form
-   stays in its member. Layout uses Read. Parsing, cells, outline edits
-   and completion use Written. They differ only at a member
-   level holding an unfinished member */
+   open form before takes. Read also ends an unfinished member on its
+   member line (MemberLines, where completion ends it) and recognizes
+   a missing semicolon's grout when the parser reads it as a separator.
+   Layout and outline use Read, parsing and completion use Written. */
 [@deriving eq]
 type ends =
   | Written
@@ -107,13 +106,23 @@ let site_of: (level, int) => option(site);
 let separators: Segment.t => list(Util.Id.t);
 /* levels built, cumulative: observability for tests */
 let built: ref(int);
+/* Recompute the spans of a level from its pieces and surrounding
+   indentation without reading or updating the cache. */
+let rebuild: level => level;
 /* the top level of a program rooted at [root] (Mod, else Exp); its member
    levels end their items as it does */
 let top: (~ends: ends=?, ~root: Sort.t, Segment.t) => level;
+/* The brace of a module literal, whose child holds members.
+   A signature has the same delimiters but is not a module literal. */
+let module_body: Piece.t => option(Tile.t);
 /* the span's member level, if it is a module literal */
 let members: (level, int) => option(level);
 /* the span's let chain, if it is a module member that is one */
 let chain: (level, int) => option(level);
+/* The level under the span, either its members or its let chain. */
+let children: (level, int) => option(level);
+/* The item without edge whitespace or its separator. */
+let core: (level, int) => Segment.t;
 /* the level's partition, each slice keyed by its span's anchor */
 let keyed: level => list((Util.Id.t, Segment.t));
 /* a lone module literal item: its member slices, the item with a new

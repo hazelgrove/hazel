@@ -514,13 +514,81 @@ let toggle_show_on_referenceless_tutorial_slide = () =>
     );
   });
 
+/* Exercise the key handlers on the actual separators. Moving the left
+   and right edges in opposite directions must save the same width. */
+let resize_keys = () => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  open Js_of_ocaml;
+  let resize = (side, width, key) => {
+    let saved = ref(None);
+    let save = w => {
+      saved := Some(w);
+      Ui_effect.Ignore;
+    };
+    let handle =
+      PanelResize.view(~side, ~minimum=300, ~maximum=500, ~save, width)
+      |> H.unsafe_convert_exn;
+    let js = Js.Unsafe.inject;
+    let ignore = js(Js.wrap_callback(() => ()));
+    H.trigger(
+      handle,
+      ~event_name="onkeydown",
+      ~extra_fields=[
+        ("key", js(Js.string(key))),
+        ("code", js(Js.string(key))),
+        ("shiftKey", js(Js._false)),
+        ("ctrlKey", js(Js._false)),
+        ("altKey", js(Js._false)),
+        ("metaKey", js(Js._false)),
+        ("preventDefault", ignore),
+        ("stopPropagation", ignore),
+      ],
+    );
+    saved^;
+  };
+  List.iter(
+    [(301, 300, 317), (400, 384, 416), (499, 483, 500)],
+    ~f=((start, smaller, larger)) => {
+      check(
+        option(int),
+        "shrink outline",
+        Some(smaller),
+        resize(Left, start, "ArrowLeft"),
+      );
+      check(
+        option(int),
+        "shrink sidebar",
+        Some(smaller),
+        resize(Right, start, "ArrowRight"),
+      );
+      check(
+        option(int),
+        "grow outline",
+        Some(larger),
+        resize(Left, start, "ArrowRight"),
+      );
+      check(
+        option(int),
+        "grow sidebar",
+        Some(larger),
+        resize(Right, start, "ArrowLeft"),
+      );
+    },
+  );
+};
+
 /* Persistence */
 
 let settings_key = Store.key_to_string(Store.Settings);
 
 /* Every mode set to something other than its default */
 let customized =
-  Settings.Model.init
+  {
+    ...Settings.Model.init,
+    outline_visible: Some(false),
+    outline_width: 357,
+    sidebar_width: 482,
+  }
   |> with_state(Tutorial, state(Settings, true))
   |> with_state(Scratch, state(Probes, true))
   |> with_state(Documentation, state(LogControl, false))
@@ -538,6 +606,15 @@ let store_round_trip = () => {
           Settings.Store.load(),
         );
         Settings.Store.save(customized);
+        let restored = Settings.Store.load();
+        check(
+          option(bool),
+          "hidden outline",
+          Some(false),
+          restored.outline_visible,
+        );
+        check(int, "outline width", 357, restored.outline_width);
+        check(int, "sidebar width", 482, restored.sidebar_width);
         check_all_modes(
           "saved per-mode sidebars round-trip",
           mode => state_in(mode, customized),
@@ -1091,6 +1168,11 @@ let tutorial_highlighting_follows_the_lessons_reference = () =>
 let tests = (
   "SidebarDefaults",
   [
+    test_case(
+      "panel edges mirror one another and respect both limits",
+      `Quick,
+      resize_keys,
+    ),
     test_case(
       "Settings.Model.init has per-mode defaults",
       `Quick,
