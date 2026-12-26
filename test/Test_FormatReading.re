@@ -1,0 +1,355 @@
+open Alcotest;
+open Haz3lcore;
+
+let format = z => Test_Editing.perform(z, [Format(Pretty)]);
+let read = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+let text = z => Printer.of_segment(~holes="", MakeTerm.semantic_source(z));
+
+/* Cmd-S never adds or removes parentheses. Even the extent of an
+   unfinished pair matters: (1) beside 2 and (1 beside 2) differ only in
+   where that pair closes. */
+let same = Language.Equality.syntactic.exp;
+
+let example = (~auto_indent=true, ~expected=?, name, input) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let z =
+        Settle.type_text(
+          ~auto_indent,
+          Token.to_list(input),
+          Zipper.init(),
+          ~root=Exp,
+        )
+        |> Option.value_exn;
+      let pretty = format(z);
+      check(bool, "same reading", true, same(read(z), read(pretty)));
+      Option.iter(expected, ~f=want =>
+        check(string, "text", want, text(pretty))
+      );
+      check(string, "stable", text(pretty), text(format(pretty)));
+    },
+  );
+
+/* These unfinished forms end at a flush expression. Exercise the same
+   boundary in a tile child, including the body of a hanging function. */
+let unfinished = {
+  open QCheck.Gen;
+  let atom = oneof_list(["1", "2", "x", "true", "foo"]);
+  let* a = atom;
+  let* b = atom;
+  let* next = atom;
+  let* (open_, close) =
+    oneof_list([
+      ("", ""),
+      ("(", ")"),
+      ("[", "]"),
+      ("let v = ", " in v"),
+      ("let f = fun x -> ", " in f"),
+      ("let f = fun x -> ", ""),
+    ]);
+  let* prefix =
+    oneof_list([
+      "case   x\n| 1 => ",
+      String.equal(open_, "(") ? "[" : "(",
+      "if x then ",
+    ]);
+  let* gap = oneof_list(["\n", "\n\n"]);
+  let+ n = int_range(2, 5);
+  open_
+  ++ prefix
+  ++ a
+  ++ String.make(n, ' ')
+  ++ "+   "
+  ++ b
+  ++ gap
+  ++ next
+  ++ close;
+};
+
+/* When the second element wraps it must stay inside the unfinished
+   list or call, even after a prefix or infix operator. */
+let wrapped_items = {
+  open QCheck.Gen;
+  let* start = oneof_list(["[", "fun x -> fun y -> map(", "ys |> map("]);
+  let+ n = int_range(40, 60);
+  "let xs = "
+  ++ start
+  ++ String.make(n, 'a')
+  ++ ",    "
+  ++ String.make(n, 'b')
+  ++ " in xs";
+};
+
+let progress = {
+  let cases = QCheck.make(~print=Printf.sprintf("%S"));
+  QuickAndSlow.law(
+    ~quick=7,
+    ~count=200,
+    "extra spaces disappear even with an unfinished tile",
+    ~slow_cases=
+      cases(
+        QCheck.Gen.oneof_weighted([(4, unfinished), (1, wrapped_items)]),
+      ),
+    cases(unfinished),
+    input => {
+      let z = Option.value_exn(Parser.to_zipper(~root=Exp, input));
+      let pretty = format(z);
+      /* Printing an operator hole as a space would count it as padding. */
+      let out =
+        Printer.of_segment(
+          ~holes="?",
+          ~concave_holes="~",
+          MakeTerm.semantic_source(pretty),
+        );
+      let lines = String.split_lines(out);
+      let clean =
+        lines
+        |> List.for_all(~f=line =>
+             !String.is_substring(String.lstrip(line), ~substring="  ")
+           );
+      let kept_blank =
+        !String.is_substring(input, ~substring="\n\n")
+        || List.exists(lines, ~f=line => String.is_empty(String.strip(line)));
+      clean && kept_blank || QCheck.Test.fail_reportf("%S -> %S", input, out);
+    },
+  );
+};
+
+/* Keep the smaller malformed programs from the printing law, including
+   two expressions side by side. A lost final delimiter matters especially
+   when there is another line for the unfinished form to swallow. */
+let programs = (~size, ~fuel) => {
+  open QCheck.Gen;
+  let exp = QCheck.gen(QCheck_Util.arb_exp_full(~size, ~fuel, ()));
+  let printed = map(ReadBack.defensive_print, exp);
+  let changed = map2(Mistyped.text, nat_small, exp);
+  let prefix = {
+    let* text = printed;
+    let chars = Token.to_list(text);
+    let+ n = int_bound(List.length(chars));
+    String.concat(List.take(chars, n));
+  };
+  let broken = {
+    let* n = oneof([pure(0), int_bound(size)]);
+    let* (first, next) = Test_Printed.Law.unfinished(n);
+    let gaps = tokens => {
+      let+ gaps =
+        list_size(
+          pure(List.length(tokens)),
+          oneof_list([" ", " ", "   ", "\n", "\n  ", "\n\n"]),
+        );
+      List.map2_exn(tokens, gaps, ~f=(t, gap) => t ++ gap)
+      |> String.concat
+      |> String.rstrip;
+    };
+    map2((a, b) => a ++ "\n" ++ b, gaps(first), gaps(next));
+  };
+  let pieces =
+    map(
+      Test_ParserPieces.tokens_text,
+      QCheck.gen(Test_ParserPieces.arb_tokens()),
+    );
+  /* The body has to break. Replacing spaces inside the parameter
+     must not change whether the header fits next to the binding. */
+  let binding = {
+    let+ spaces = int_range(2, 12);
+    "let f = fun"
+    ++ String.make(spaces, ' ')
+    ++ "x -> x + x + x + x + x + x in f";
+  };
+  let inputs =
+    oneof_weighted([
+      (2, binding),
+      (1, printed),
+      (2, changed),
+      (1, prefix),
+      (2, pieces),
+      (5, broken),
+      (2, unfinished),
+    ]);
+  QCheck.make(
+    ~print=
+      ((input, width)) => Printf.sprintf("%S at width %d", input, width),
+    pair(inputs, int_range(6, 32)),
+  );
+};
+
+let contents = z =>
+  MakeTerm.semantic_source(z)
+  |> Segment.map_deep(
+       List.filter_map(~f=(p: Piece.t) =>
+         switch (p) {
+         | Secondary({ content: Comment(text), _ } as w) =>
+           /* Indentation moves continuation rows along with the opening #. */
+           Some(
+             Piece.Secondary({
+               ...w,
+               content:
+                 Comment(
+                   Token.map_continuation_indents(~f=(_, _) => 0, text),
+                 ),
+             }),
+           )
+         | Secondary({ content: Whitespace(_), _ }) => None
+         | Tile(_)
+         | Grout(_)
+         | Projector(_) => Some(p)
+         }
+       ),
+     );
+
+let check_format = (format, z) => {
+  let once = format(z);
+  let twice = format(once);
+  let fail = why =>
+    QCheck.Test.fail_reportf(
+      "%s: %S -> %S -> %S",
+      why,
+      text(z),
+      text(once),
+      text(twice),
+    );
+  (same(read(z), read(once)) || fail("reading"))
+  && (Segment.equal(contents(z), contents(once)) || fail("pieces"))
+  && (
+    EditingPrelude.equal_segment(
+      MakeTerm.semantic_source(once),
+      MakeTerm.semantic_source(twice),
+    )
+    || fail("layout")
+  );
+};
+
+let holds = ((input, width)) => {
+  let z = Option.value_exn(Parser.to_zipper(~root=Exp, input));
+  /* Also exercise the width parameter that Cmd-S leaves at its default. */
+  let narrow = z =>
+    CaretPreserving.transform(z, seg =>
+      seg |> SpaceNormalize.go |> PrettySegment.prettify(~width)
+    );
+  /* A refused command leaves the buffer alone. The progress law and
+     examples separately require successful edits. */
+  let command = z =>
+    switch (Test_Editing.perform_one(Format(Pretty), z)) {
+    | Ok(out) => out
+    | Error(CantFormat) => z
+    | Error(err) => QCheck.Test.fail_report(Action.Failure.message(err))
+    };
+  check_format(command, z) && check_format(narrow, z);
+};
+
+let law =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=400,
+    ~slow_cases=programs(~size=3, ~fuel=3),
+    "pretty keeps the reading and settles in one pass",
+    programs(~size=1, ~fuel=1),
+    holds,
+  );
+
+/* Read the original indentation as the editor does. Normalizing it
+   first masks width decisions that depend on spaces inside tiles. */
+let corpus = () => {
+  let files =
+    ["hazel-programs", "../hazel-programs"]
+    |> List.concat_map(~f=ParsedCorpus.find_hz)
+    |> List.dedup_and_sort(~compare=String.compare);
+  if (List.is_empty(files)) {
+    fail("no .hz files under hazel-programs");
+  };
+  List.iter(
+    files,
+    ~f=path => {
+      let seg =
+        In_channel.read_all(path)
+        |> PersistentZipper.parse_text(~source=path, ~root=Exp)
+        |> Option.value_exn
+        |> Zipper.unselect_and_zip(~erase_buffer=true);
+      let once = PrettySegment.prettify(seg);
+      let twice = PrettySegment.prettify(once);
+      if (!EditingPrelude.equal_segment(once, twice)) {
+        fail("formatting twice changed " ++ path);
+      };
+    },
+  );
+};
+
+let tests = [
+  (
+    "Format reading",
+    [
+      example(
+        ~expected="case x\n| 1 => 2 + 3\n 4",
+        "missing end",
+        "case x\n| 1 => 2+3\n4",
+      ),
+      example(
+        ~expected="let c = case 1\n| 1 => 2 + 3\nend\n c",
+        "missing in after a case",
+        "let c = case 1 | 1 => 2+3 end\nc",
+      ),
+      example(
+        ~auto_indent=false,
+        ~expected="(\n  case x\n  | 1 => 2 + 3\n   4\n)",
+        "unfinished case in parentheses",
+        "(case x\n| 1 => 2+3\n4)",
+      ),
+      example(
+        ~auto_indent=false,
+        ~expected="[\n  ( 1 + 2\n   3\n]",
+        "unfinished parentheses in a list",
+        "[(1+2\n3]",
+      ),
+      example(
+        ~auto_indent=false,
+        ~expected="let f = fun x ->\n  ( 1 + 2\n   3 in\nf",
+        "unfinished parentheses in a function body",
+        "let f = fun x -> (1+2\n3 in f",
+      ),
+      example(
+        ~auto_indent=false,
+        ~expected="let half = fun x -> if x > 60 then x / 2\n half(85)",
+        "the next line stays outside both the if and the definition",
+        "let half = fun x -> if x > 60 then x / 2\nhalf(85)",
+      ),
+      example("missing closing paren", "(1\n2"),
+      example(
+        ~expected="if true then 2 + 3",
+        "still format the body of an unfinished if",
+        "if true then 2+3",
+      ),
+      example(
+        ~expected="if true then 2",
+        "space after then (#3052)",
+        "if true then 2",
+      ),
+      test_case(
+        "Cmd-S explains a refused layout",
+        `Quick,
+        () => {
+          let z = Option.value_exn(Parser.to_zipper(~root=Exp, "(1; 2"));
+          switch (Test_Editing.perform_one(Format(Pretty), z)) {
+          | Error(CantFormat as err) =>
+            check(
+              bool,
+              "names the unfinished part",
+              true,
+              String.is_substring(
+                Action.Failure.message(err),
+                ~substring="unfinished",
+              ),
+            )
+          | Error(err) => fail(Action.Failure.message(err))
+          | Ok(out) => fail("unexpected success: " ++ text(out))
+          };
+        },
+      ),
+    ]
+    @ progress
+    @ law
+    @ [test_case("formatting the corpus twice", `Slow, corpus)],
+  ),
+];

@@ -97,62 +97,6 @@ let rec shallow_complete_segment = (seg: Segment.t): Segment.t => {
   go([], seg);
 };
 
-/* Find the shortest prefix of the segment containing all incomplete tiles
- * followed by two consecutive linebreaks (aka a blank line) */
-let incomplete_subseg_before_blank_line =
-    (seg: Segment.t): option((Segment.t, Segment.t)) => {
-  let rec find_split_point =
-          (seg: Segment.t, acc: Segment.t, incomplete_before: bool)
-          : option((Segment.t, Segment.t)) => {
-    switch (seg) {
-    | [] => None
-    | [Secondary(w1) as p, Secondary(w2), ...rest]
-        when Secondary.is_linebreak(w1) && Secondary.is_linebreak(w2) =>
-      let incomplete_before = incomplete_before || !Piece.is_complete(p);
-      if (incomplete_before) {
-        /* Note: Leaves one linebreak in and one out (empty line) */
-        Some((
-          List.rev([Piece.Secondary(w1), ...acc]),
-          [Secondary(w2), ...rest],
-        ));
-      } else {
-        find_split_point(
-          rest,
-          [Secondary(w2), Secondary(w1), ...acc],
-          incomplete_before,
-        );
-      };
-    | [p, ...rest] =>
-      find_split_point(
-        rest,
-        [p, ...acc],
-        incomplete_before || !Piece.is_complete(p),
-      )
-    };
-  };
-  find_split_point(seg, [], false);
-};
-
-/* When a segment is incomplete, we try to complete it before calculating
- * indentation. This is necessarily a heuristic process. One obvious way
- * would be to consider dropping the missing shards at the cursor, but making
- * this calcuation cursor-sensitive (and hence active on movement) is
- * potentially expensive and janky. Thus we use a different indication
- * of user intent: leaving a blank line. In effect, this attempts to
- * completes the segment in the specific case where all incomplete tiles
- * in the segment are found before a blank line (two consecutive linebreaks).
- * There are many cases where this won't apply, but it is sufficient to
- * ensure non-janky left-to-right entry of a new definition seperated
- * from the rest of the existing below bidelimited context by an empty line,
- * assuming that the below bidelimited context doesn't contain incomplete
- * tiles at the top level. */
-let complete_segment = (seg: Segment.t): Segment.t => {
-  switch (incomplete_subseg_before_blank_line(seg)) {
-  | None => shallow_complete_segment(seg)
-  | Some((before, after)) => shallow_complete_segment(before) @ after
-  };
-};
-
 /* An incomplete case rule is just the `|` without the `=>`.
  * This has shards [0] instead of [0, 1]. */
 let is_incomplete_case_rule = (p: Piece.t): bool =>
@@ -214,6 +158,16 @@ let is_incrementor = (p: Piece.t): bool =>
 /* Exception for short-circuit lookup of single linebreak's indentation */
 exception Found_indent(int);
 
+/* The walk consumes the canonical completion's partitioner — the same
+   layout-intent reading that decides what the surfaced completion
+   absorbs — so indent suggestions agree with the completion about
+   which lines belong to an unclosed construct. Lines with content
+   partition by their actual layout; a contentless line is no evidence
+   (~absorb_empty_lines): the fresh line Enter just made stays inside
+   the open construct, where typing will land. Within a partition the
+   walk keeps its shallow absorb-reading rather than the completed
+   geometry: an owed closer's position is flexible, so it is not a
+   wall for next-line typing. */
 /* Adds each linebreak's level in `seg` to `into`. `go` only ever `set`s into
    the accumulator and never reads it, so threading it down through the
    children is the same as merging each child's map back up. Keep it that way:
@@ -227,7 +181,13 @@ let rec go =
           seg: Segment.t,
         )
         : Id.Map.t(int) => {
-  let complete_trimmed_seg = complete_segment(trim_non_content(seg));
+  CanonicalCompletion.partition_segment(~absorb_empty_lines=true, seg)
+  |> List.fold_left(~init=into, ~f=(into, (part, _)) =>
+       go_part(~not_top, ~target_id?, ~into, base, part)
+     );
+}
+and go_part = (~not_top, ~target_id=?, ~into, base, seg) => {
+  let complete_trimmed_seg = shallow_complete_segment(trim_non_content(seg));
   let context = compute_context(complete_trimmed_seg);
   /* Mark pieces whose immediate predecessor (in the trimmed segment)
      is a linebreak: a run of linebreaks must share one indent, not
@@ -335,38 +295,15 @@ let rec go =
   map;
 };
 
-/* The walk consumes the canonical completion's partitioner — the same
-   layout-intent reading that decides what the surfaced completion
-   absorbs — so indent suggestions agree with the completion about
-   which lines belong to an unclosed construct. Lines with content
-   partition by their actual layout; a contentless line is no evidence
-   (~absorb_empty_lines): the fresh line Enter just made stays inside
-   the open construct, where typing will land. Within a partition the
-   walk keeps its shallow absorb-reading rather than the completed
-   geometry: an owed closer's position is flexible, so it is not a
-   wall for next-line typing. */
-let partitions = (seg: Segment.t): list(Segment.t) =>
-  CanonicalCompletion.partition_segment(~absorb_empty_lines=true, seg)
-  |> List.map(~f=fst);
-
 let level_map = (seg: Segment.t): Id.Map.t(int) =>
-  seg
-  |> partitions
-  |> List.fold_left(
-       ~f=(into, part) => go(~not_top=false, ~into, 0, part),
-       ~init=Id.Map.empty,
-     );
+  go(~not_top=false, 0, seg);
 
 /* Look up indentation for a single linebreak by ID.
  * Uses exception-based short-circuit for efficiency. */
 let level_of = (~target_id: Id.t, seg: Segment.t): int =>
   try(
     {
-      seg
-      |> partitions
-      |> List.iter(~f=part =>
-           ignore(go(~not_top=false, ~target_id, 0, part))
-         );
+      ignore(go(~not_top=false, ~target_id, 0, seg));
       0;
     }
   ) {
@@ -377,17 +314,6 @@ let level_of = (~target_id: Id.t, seg: Segment.t): int =>
 
 /* === Helper functions for user-managed indentation === */
 
-/* Drop trailing space pieces from a segment (spaces at the end, before linebreak) */
-let drop_trailing_spaces = (seg: Segment.t): Segment.t => {
-  let rec drop_trailing = (rev_seg: Segment.t): Segment.t =>
-    switch (rev_seg) {
-    | [Piece.Secondary(s), ...rest] when Secondary.is_space(s) =>
-      drop_trailing(rest)
-    | _ => rev_seg
-    };
-  seg |> List.rev |> drop_trailing |> List.rev;
-};
-
 /* Strip trailing spaces before each linebreak in a segment.
    Also processes tile children recursively. */
 let strip_trailing_whitespace = (seg: Segment.t): Segment.t => {
@@ -396,9 +322,8 @@ let strip_trailing_whitespace = (seg: Segment.t): Segment.t => {
       switch (seg) {
       | [] => List.rev(acc)
       | [Piece.Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
-        /* Before emitting linebreak, strip trailing spaces from accumulated */
-        let acc_stripped = drop_trailing_spaces(List.rev(acc));
-        go([p, ...List.rev(acc_stripped)], rest);
+        /* acc is already reversed, with any trailing spaces at its head. */
+        go([p, ...List.drop_while(acc, ~f=Piece.is_space)], rest)
       | [p, ...rest] => go([p, ...acc], rest)
       };
     go([], seg);

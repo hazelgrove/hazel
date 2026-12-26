@@ -1259,7 +1259,9 @@ let deleted_opener_tests = [
       check(
         string,
         "no extra indent",
-        "let go =\n   x ->\n    x\nin\ngo(1)",
+        /* The flush x starts a new partition in the binding child.
+           The leftover arrow no longer indents it as a function body. */
+        "let go =\n   x ->\n  x\nin\ngo(1)",
         Printer.of_zipper(~holes=convex_char, ~concave_holes=concave_char, z),
       );
     },

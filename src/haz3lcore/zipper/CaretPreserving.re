@@ -256,7 +256,9 @@ let reposition_cursor =
 /* Apply a segment transformation while preserving caret position.
    Saves cursor state, unzips to segment, applies the transform,
    re-zips, and repositions the cursor using layered fallback. */
-let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
+let try_transform =
+    (z: Zipper.t, f: Segment.t => option(Segment.t)): option(Zipper.t) => {
+  open OptUtil.Syntax;
   /* id_init: the piece the cursor is tracked against; d_init: which
      side of it the cursor sits; cursor_edge: for a selection, which
      edge of the selection that puts the cursor at after reposition */
@@ -290,7 +292,7 @@ let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
   let selection_anchor = get_selection_anchor_info(~cursor_edge, z);
 
   let current_seg = Zipper.unselect_and_zip(z);
-  let new_seg = f(current_seg);
+  let+ new_seg = f(current_seg);
   let z = Zipper.unzip(~direction=Left, new_seg);
 
   let z = {
@@ -313,3 +315,6 @@ let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
   | _ => z
   };
 };
+
+let transform = (z, f) =>
+  try_transform(z, seg => Some(f(seg))) |> Option.value_exn;
