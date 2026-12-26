@@ -1128,7 +1128,7 @@ module CheckMatrix: CheckMatrix = {
          need not be a sum: `type R = (Bool, [R])` has a tuple. A loop unrolls to
          nothing, so nothing is known of its values. */
       let first_col_ty =
-        Typ.unfold_recursive(ctx, Typ.pattern_head(ctx, first_col_ty))
+        Typ.pattern_head(ctx, first_col_ty)
         |> Option.value(~default=Unknown(Internal) |> Typ.temp);
       switch (Ctr.all_ctrs_of_typ(first_col_ty)) {
       | Finite(map) when Ctr.Map.is_empty(map) =>

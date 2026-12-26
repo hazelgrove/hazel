@@ -5054,21 +5054,28 @@ let readonly_definition = (ctx, head) =>
     Sig.patterns(sig_members(~self=path, s), name)
   );
 
-/* Only pattern consumers open a readonly sum. Its recursive occurrences
-   refer to the path, including when the sum is a family. */
+/* Unfold first, preserving the written name of an ordinary recursive
+   family. Only pattern consumers may then open a readonly path. Recursive
+   occurrences in its definition keep the path as their name. */
 let pattern_head = (ctx, ty) => {
-  let ty = weak_head_normalize(ctx, ty);
-  let (head, args) = head_and_args(ty);
-  switch (readonly_definition(ctx, head)) {
-  | None => ty
-  | Some(def) =>
-    let applied =
-      List.fold(args, ~init=def, ~f=(fn, arg) => temp(TypParamAp(fn, arg)));
-    switch (recursive_spine(applied)) {
-    | Some(spine) => by_definition(~self=head, spine)
-    | None => applied
+  Util.OptUtil.Syntax.(
+    let* ty = unfold_recursive(ctx, ty);
+    let (head, args) = head_and_args(ty);
+    switch (readonly_definition(ctx, head)) {
+    | None => Some(ty)
+    | Some(def) =>
+      let applied =
+        List.fold(args, ~init=def, ~f=(fn, arg) =>
+          temp(TypParamAp(fn, arg))
+        );
+      let body =
+        switch (recursive_spine(applied)) {
+        | Some(spine) => by_definition(~self=head, spine)
+        | None => applied
+        };
+      unfold_recursive(ctx, body);
     };
-  };
+  );
 };
 
 /* Paths are compared by their names, not by the definition of a member.
@@ -7793,11 +7800,9 @@ let get_sum_constructors =
     /* Every other form is the type itself. */
     | _ => ty
     };
-  let ty = pattern ? pattern_head(ctx, ty) : ty;
+  let unfold = pattern ? pattern_head : unfold_recursive;
   let unfolded =
-    Option.bind(unfold_recursive(ctx, ty), ~f=ty =>
-      unfold_recursive(ctx, held(ty))
-    );
+    Option.bind(unfold(ctx, ty), ~f=ty => unfold_recursive(ctx, held(ty)));
   Option.bind(unfolded, ~f=ty =>
     switch (term_of(ty)) {
     | Sum(sm) => Some(sm)
