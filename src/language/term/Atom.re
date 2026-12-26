@@ -170,9 +170,14 @@ let to_sint = n =>
   SInt.of_bigint(n)
   |> Result.of_option(~error=InvalidOperationError.IntegerTooBig);
 
-/* Zarith accepts empty digits as zero, including after a base prefix.
-   Require a digit and keep the sign before the prefix. */
-let missing_digits = StringUtil.regexp("^[+-]?(0[xXbBoO]([+-]|$)|$)");
+let to_nat = n =>
+  Bigint.(n < zero) ? Error(InvalidOperationError.NegativeNat) : Ok(n);
+
+/* The integer a string stands for, whichever type then takes it: Zarith's rule,
+   by which no digits are zero ("", "-", "0x"). */
+let integer_of_string = v =>
+  Bigint.of_string_opt(v)
+  |> Result.of_option(~error=InvalidOperationError.InvalidOfString);
 
 let convert =
     (type a, type b, from: kind(a), to_: kind(b), v: a)
@@ -180,8 +185,7 @@ let convert =
   switch (from, to_) {
   | (Int, Int) => Ok(v)
   | (Int, SInt) => to_sint(v)
-  | (Int, Nat) =>
-    Bigint.(v < zero) ? Error(InvalidOperationError.NegativeNat) : Ok(v)
+  | (Int, Nat) => to_nat(v)
   | (Int, Float) => Ok(Bigint.to_float(v))
   | (Int, Bool) => Ok(!Bigint.equal(v, Bigint.zero))
   | (Int, String) => Ok(Bigint.to_string(v))
@@ -221,24 +225,9 @@ let convert =
   | (Bool, String) => Ok(string_of_bool(v))
 
   | (String, String) => Ok(v)
-  | (String, SInt) when StringUtil.match(missing_digits, v) =>
-    Error(InvalidOperationError.InvalidOfString)
-  | (String, SInt) =>
-    switch (Bigint.of_string_opt(v)) {
-    | Some(i) => to_sint(i)
-    | None => Error(InvalidOperationError.InvalidOfString)
-    }
-  | (String, Int) =>
-    switch (Bigint.of_string_opt(v)) {
-    | Some(i) => Ok(i)
-    | None => Error(InvalidOperationError.InvalidOfString)
-    }
-  | (String, Nat) =>
-    switch (Bigint.of_string_opt(v)) {
-    | Some(i) =>
-      Bigint.(i < zero) ? Error(InvalidOperationError.NegativeNat) : Ok(i)
-    | None => Error(InvalidOperationError.InvalidOfString)
-    }
+  | (String, Int) => integer_of_string(v)
+  | (String, SInt) => Result.bind(integer_of_string(v), ~f=to_sint)
+  | (String, Nat) => Result.bind(integer_of_string(v), ~f=to_nat)
   | (String, Float) =>
     switch (float_of_string_opt(v)) {
     | Some(f) => Ok(f)
