@@ -14,7 +14,7 @@ comparison: that the evaluator's cache gives no [stale results](#stale-results).
 | Catches | the evaluator doing more work on a small fixed program, or a key building terms | a stage's work growing too fast with the size of the program | changes against the merge base in work and time, over more programs |
 | Measures | steps taken, term nodes built, statics runs | how often each block of code ran | counts and wall time |
 | Blocks a merge | yes | yes | no |
-| Takes, once built | about 4 s | about 10 s | several minutes, mostly its two builds |
+| Takes, once built | about 6 s | about 10 s | several minutes, mostly its two builds |
 | Run it | `make test-perf` | `make test-perf`, or alone with `dune build @scaling` | `bench/perf-compare.sh origin/dev` |
 | To accept a deliberate change | raise the budget | add the stage to `known` in `scaling.re`, or raise its exponent there | nothing to do; explain it in the pull request |
 | Details | [test README](../test/README.md#performance-budgets) | [Scaling benchmarks](#scaling-benchmarks) | [below](#the-performance-report) |

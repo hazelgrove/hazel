@@ -793,6 +793,85 @@ let waiting_code_test = () =>
     },
   );
 
+/* The work of parsing a program after an edit, and again without one, is the
+   same whichever other programs the memo tables hold. Every round is the same
+   program with other ids, edited twice: ids decide which programs share
+   a bucket of a hash table, so a lookup that may compare the program with its
+   old versions, or not, shows as rounds that differ. The ids are made from
+   fixed names, so the counts are the same on every run. */
+let edit_among_others_test = () => {
+  open Haz3lcore;
+  let named = (round: int, z: Zipper.t): Zipper.t => {
+    let n = ref(0);
+    let id = () => {
+      incr(n);
+      Util.Id.mk_str(Printf.sprintf("%d/%d", round, n^));
+    };
+    let rename = (p: Piece.t): Segment.t => [
+      switch (p) {
+      | Tile(t) =>
+        Tile({
+          ...t,
+          id: id(),
+        })
+      | Grout(g) =>
+        Grout({
+          ...g,
+          id: id(),
+        })
+      | Secondary(w) =>
+        Secondary({
+          ...w,
+          id: id(),
+        })
+      | Projector(_) => p
+      },
+    ];
+    ZipperBase.MapPiece.go(rename, z);
+  };
+  let parse = z => {
+    ignore(MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp));
+    ignore(MakeTerm.go(Zipper.unselect_and_zip(z)));
+  };
+  let program = EditorWork.zipper_of(EditorWork.let_chain(100));
+  let edited = EditorWork.(perform(program, edit));
+  let twice = EditorWork.(perform(edited, edit @ [Insert("2")]));
+  let versions = i => List.map([program, edited, twice], ~f=named(i));
+  let round = (i: int): list(int) => {
+    let versions = versions(i);
+    parse(List.hd_exn(versions));
+    List.concat_map(
+      List.tl_exn(versions),
+      ~f=z => {
+        let calls = () => EditorWork.function_calls(() => parse(z));
+        let first = calls();
+        [first, calls()];
+      },
+    );
+  };
+  /* Fill the tables, which hold 8 large programs. */
+  List.iter([4, 5, 6], ~f=i => List.iter(versions(i), ~f=parse));
+  /* Few rounds, but among them are ones that share a bucket of 16, and ones
+     that do not. */
+  let rounds = List.map([7, 8, 9, 10], ~f=round);
+  List.iter2_exn(
+    ["1st edit", "1st edit again", "2nd edit", "2nd edit again"],
+    List.transpose_exn(rounds),
+    ~f=(name, calls) => {
+      let least = List.reduce_exn(calls, ~f=min);
+      let most = List.reduce_exn(calls, ~f=max);
+      let counts = Printf.sprintf("%s: %d to %d calls", name, least, most);
+      Printf.printf("PERF among others, %s\n", counts);
+      check(
+        bool,
+        counts ++ ", within 1%",
+        true,
+        (most - least) * 100 < least,
+      );
+    },
+  );
+};
+
 let tests = (
   "PerfBudgets",
   [
@@ -858,6 +937,11 @@ let tests = (
       "Waiting code: a batch walks only what it finished",
       `Quick,
       waiting_code_test,
+    ),
+    test_case(
+      "Edit: MakeTerm's work does not depend on the other programs kept",
+      `Quick,
+      edit_among_others_test,
     ),
     test_case(
       "Counting under a step limit: same count, or none",
