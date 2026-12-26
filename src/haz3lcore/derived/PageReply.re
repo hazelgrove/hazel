@@ -90,14 +90,8 @@ type patch = {
   previous: int,
   removed: list(Id.t),
   reuse_marks: bool,
-  contexts: list((Id.t, Id.t)),
+  removed_scopes: list(int),
 };
-
-[@deriving (show({ with_path: false }), sexp, yojson)]
-type detail =
-  | Full
-  | WithoutBuiltins
-  | Decoration;
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
@@ -105,14 +99,93 @@ type t = {
   patch: option(patch),
   errors: list(Id.t),
   warnings: list(Id.t),
-  details: list((Id.t, detail, Info.t)),
+  /* A lexical scope extends one earlier scope by one binding. The use
+     mode stays in the detail. Zero names empty and -1 names builtins. */
+  scopes: IntMap.t((int, Ctx.t)),
+  details: list((Id.t, list(int), Info.t)),
   relations: CachedStatics.relations,
 };
 
-/* Contexts share the built-in suffix. Strip it once per distinct prefix
-   and reattach the local suffix at delivery. A context without this suffix
-   (e.g. a closed environment) travels unchanged. */
 let builtins = Builtins.ctx_init(Some(Int));
+/* Share physical tails before interning equal extensions. A rename in
+   the outermost scope changes one entry, even for thousands of errors.
+   Info.map_ctx visits nested label inferences in the same order both ways. */
+let pack = infos => {
+  let tails = PhysMemo.create();
+  let numbers = Hashtbl.Poly.create();
+  let scopes = ref(IntMap.empty);
+  let rec index = entries =>
+    if (phys_equal(entries, builtins.entries)) {
+      (-1);
+    } else {
+      switch (entries) {
+      | [] => 0
+      | [binding, ...rest] =>
+        PhysMemo.find_or_add(
+          tails,
+          entries,
+          ~compute=() => {
+            let parent = index(rest);
+            Hashtbl.find_or_add(
+              numbers,
+              (parent, binding),
+              ~default=() => {
+                let n = Hashtbl.length(numbers) + 1;
+                scopes :=
+                  IntMap.add(
+                    n,
+                    (parent, Ctx.extend(Ctx.empty, binding)),
+                    scopes^,
+                  );
+                n;
+              },
+            );
+          },
+        )
+      };
+    };
+  let details =
+    List.map(
+      Id.Map.to_alist(infos),
+      ~f=((id, info)) => {
+        let refs = ref([]);
+        let save = (c: Ctx.t) => {
+          refs := [index(c.entries), ...refs^];
+          Some(Ctx.set_use_mode(Ctx.empty, c.use_mode));
+        };
+        let short = Option.value_exn(Info.map_ctx(save, info));
+        (id, List.rev(refs^), short);
+      },
+    );
+  (scopes^, details);
+};
+let unpack = reply => {
+  let scopes =
+    Array.create(~len=IntMap.cardinal(reply.scopes) + 1, Ctx.empty);
+  let get = n => n == (-1) ? builtins : scopes[n];
+  IntMap.iter(
+    (n, (parent, one)) =>
+      scopes[n] = Ctx.extend(get(parent), List.hd_exn(one.Ctx.entries)),
+    reply.scopes,
+  );
+  List.fold(
+    reply.details,
+    ~init=Id.Map.empty,
+    ~f=(map, (id, refs, short)) => {
+      let remaining = ref(refs);
+      let load = (c: Ctx.t) => {
+        let ctx = get(List.hd_exn(remaining^));
+        remaining := List.tl_exn(remaining^);
+        Some(Ctx.set_use_mode(ctx, c.use_mode));
+      };
+      Id.Map.set(
+        map,
+        ~key=id,
+        ~data=Option.value_exn(Info.map_ctx(load, short)),
+      );
+    },
+  );
+};
 let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
   let source = Q.of_cache(cache);
   let { PageStatics.errors, warnings } = Q.marks(source);
@@ -307,53 +380,21 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
     ids
     @ Option.to_list(Option.map(implied, ~f=snd))
     @ values(definitions_of);
-  let requested = Id.Map.of_list(List.map(ids, ~f=id => (id, ())));
+
   let ids =
     ids
     @ problems
     @ List.filter_map(problems, ~f=id =>
         ErrorSites.enclosing_parens(~info_map=source, id)
       );
-  let strip = Ctx.retail(~from=builtins, ~onto=Ctx.empty);
-  let details =
-    Id.Map.to_alist(collect(ids, id => Q.optional(Q.lookup(id, source))))
-    |> List.map(~f=((id, info)) =>
-         switch (info) {
-         /* The unused-variable warning names its binder. Renaming a
-            different binder may change the entire context while changing
-            nothing drawn. Only a display query can see this record. */
-         | Info.InfoPat(
-             { warnings: [Pat(UnusedVar(_))], marks: [], _ } as p,
-           )
-             when !Id.Map.mem(requested, id) => (
-             id,
-             Decoration,
-             Info.InfoPat({
-               ...p,
-               ctx: Ctx.empty,
-             }),
-           )
-         | InfoExp(_)
-         | InfoPat(_)
-         | InfoTyp(_)
-         | InfoTPat(_)
-         | InfoDrv(_)
-         | InfoMod(_)
-         | InfoSig(_)
-         | InfoMPat(_)
-         | InfoLabel(_)
-         | Secondary(_) =>
-           switch (Info.map_ctx(strip, info)) {
-           | Some(short) => (id, WithoutBuiltins, short)
-           | None => (id, Full, info)
-           }
-         }
-       );
+  let (scopes, details) =
+    pack(collect(ids, id => Q.optional(Q.lookup(id, source))));
   {
     forms: include_forms ? Some(TyDiForms.Typ.tables()) : None,
     patch: None,
     errors,
     warnings,
+    scopes,
     details,
     relations: {
       implied,
@@ -385,35 +426,26 @@ let difference = ((previous, before), after) => {
   let fresh = index(after.details);
   let removed =
     List.filter(Id.Map.keys(old), ~f=id => !Id.Map.mem(fresh, id));
-  let contexts = ref([]);
   let details =
-    List.filter_map(after.details, ~f=((id, short, info) as entry) =>
-      switch (Id.Map.find(old, id)) {
-      | Some(prev) when Poly.compare(prev, (short, info)) == 0 => None
-      | _ =>
-        /* The indicated token can acquire a fresh id. Its lexical context is
-           often the same one we just sent for its parent or previous spelling. */
-        let ctx = Info.ctx_of(info);
-        let from =
-          List.find(before.details, ~f=((_, _, other)) =>
-            Poly.compare(ctx, Info.ctx_of(other)) == 0
-          );
-        switch (from) {
-        | Some((source, _, _)) =>
-          switch (
-            Info.map_ctx(
-              c => Poly.compare(c, ctx) == 0 ? Some(Ctx.empty) : None,
-              info,
-            )
-          ) {
-          | Some(smaller) =>
-            contexts := [(id, source), ...contexts^];
-            Some((id, short, smaller));
-          | None => Some(entry)
-          }
-        | None => Some(entry)
-        };
-      }
+    List.filter(after.details, ~f=((id, refs, info)) =>
+      !
+        Option.exists(Id.Map.find(old, id), ~f=prev =>
+          Poly.compare(prev, (refs, info)) == 0
+        )
+    );
+  let removed_scopes =
+    List.filter_map(IntMap.bindings(before.scopes), ~f=((n, _)) =>
+      IntMap.mem(n, after.scopes) ? None : Some(n)
+    );
+  let scopes =
+    IntMap.fold(
+      (n, v, acc) =>
+        Option.exists(IntMap.find_opt(n, before.scopes), ~f=prev =>
+          Poly.compare(prev, v) == 0
+        )
+          ? acc : IntMap.add(n, v, acc),
+      after.scopes,
+      IntMap.empty,
     );
   let reuse_marks =
     Poly.equal(before.errors, after.errors)
@@ -425,8 +457,9 @@ let difference = ((previous, before), after) => {
         previous,
         removed,
         reuse_marks,
-        contexts: contexts^,
+        removed_scopes,
       }),
+    scopes,
     errors: reuse_marks ? [] : after.errors,
     warnings: reuse_marks ? [] : after.warnings,
     details,
@@ -438,24 +471,18 @@ let expand = (base, reply) =>
   | (Some(p), Some((revision, before))) when p.previous == revision =>
     let old = index(before.details);
     let kept = List.fold(p.removed, ~init=old, ~f=Id.Map.remove);
-    let contexts = Id.Map.of_list(p.contexts);
+    let scopes =
+      List.fold(p.removed_scopes, ~init=before.scopes, ~f=(m, n) =>
+        IntMap.remove(n, m)
+      );
+    let scopes = IntMap.fold(IntMap.add, reply.scopes, scopes);
     let all =
-      List.fold(
-        reply.details,
-        ~init=kept,
-        ~f=(map, (id, short, info)) => {
-          let info =
-            switch (Id.Map.find(contexts, id)) {
-            | None => info
-            | Some(from) =>
-              let ctx = Info.ctx_of(snd(Id.Map.find_exn(old, from)));
-              Option.value_exn(Info.map_ctx(_ => Some(ctx), info));
-            };
-          Id.Map.set(map, ~key=id, ~data=(short, info));
-        },
+      List.fold(reply.details, ~init=kept, ~f=(map, (id, refs, info)) =>
+        Id.Map.set(map, ~key=id, ~data=(refs, info))
       );
     Some({
       ...reply,
+      scopes,
       patch: None,
       errors: p.reuse_marks ? before.errors : reply.errors,
       warnings: p.reuse_marks ? before.warnings : reply.warnings,
@@ -471,22 +498,6 @@ let receive = (~request_id, reply, pending: CachedStatics.t) =>
   if (!CachedStatics.outdated(pending) || pending.requested != request_id) {
     pending;
   } else {
-    let attach = Ctx.retail(~from=Ctx.empty, ~onto=builtins);
-    let (info_map, decorations) =
-      List.fold(
-        reply.details,
-        ~init=(Id.Map.empty, Id.Map.empty),
-        ~f=((m, decorations), (id, kind, info)) =>
-        switch (kind) {
-        | Decoration => (m, Id.Map.set(decorations, ~key=id, ~data=info))
-        | Full
-        | WithoutBuiltins =>
-          let data =
-            Poly.equal(kind, WithoutBuiltins)
-              ? Option.value_exn(Info.map_ctx(attach, info)) : info;
-          (Id.Map.set(m, ~key=id, ~data), decorations);
-        }
-      );
     {
       ...pending,
       revision: request_id,
@@ -494,8 +505,7 @@ let receive = (~request_id, reply, pending: CachedStatics.t) =>
       relations: Some(reply.relations),
       error_ids: reply.errors,
       warning_ids: reply.warnings,
-      info_map,
-      decorations,
+      info_map: unpack(reply),
     };
   };
 

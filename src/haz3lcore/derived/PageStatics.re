@@ -14,7 +14,6 @@ type t = {
   pending: bool,
   requested: int,
   info_map: Statics.Map.t,
-  decorations: Statics.Map.t,
   elaborated: Exp.t,
   problems,
   completion: option(MakeTerm.completion_snapshot),
@@ -25,7 +24,6 @@ let of_cache = (s: CachedStatics.t): t => {
   pending: CachedStatics.outdated(s),
   requested: s.requested,
   info_map: s.info_map,
-  decorations: s.decorations,
   elaborated: s.elaborated,
   completion: s.completion,
   problems: {
@@ -170,11 +168,7 @@ let display_info = (use, id, s) =>
   if (!display(use, s, id)) {
     None;
   } else {
-    switch (use, Statics.Map.lookup(id, s.info_map)) {
-    | (Decoration, None) => Statics.Map.lookup(id, s.decorations)
-    | (Decoration, Some(_) as info)
-    | (Layout | Suggestion, info) => info
-    };
+    Statics.Map.lookup(id, s.info_map);
   };
 let related = (s, local, remote) =>
   switch (s.relations) {
@@ -333,7 +327,6 @@ let marks = s =>
 let projection = (s, id) => ask(s, s => projected(s, id));
 let same = (s, t) =>
   phys_equal(s.info_map, t.info_map)
-  && phys_equal(s.decorations, t.decorations)
   && phys_equal(s.elaborated, t.elaborated)
   && phys_equal(s.relations, t.relations)
   && phys_equal(s.touched, t.touched)

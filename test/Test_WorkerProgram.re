@@ -544,7 +544,7 @@ let long_requests = () => {
     );
   let rest =
     List.init(3999 - List.length(prefix), ~f=i =>
-      "let x" ++ Int.to_string(i) ++ " = 1 in"
+      "let x" ++ Int.to_string(i) ++ rhs
     );
   let segment =
     CorpusUtil.seg_of(String.concat(~sep="\n", prefix @ rest @ ["1"]));
@@ -609,9 +609,8 @@ let long_program = () => {
 
 /* Renaming the first unused binder changes every following context.
    None of the following warnings needs another copy of that context. */
-let many_warnings = () => {
-  let n = 2000;
-  let lines = List.init(n, ~f=i => "let x" ++ Int.to_string(i) ++ " = 1 in");
+let many_problems = (n, rhs) => {
+  let lines = List.init(n, ~f=i => "let x" ++ Int.to_string(i) ++ rhs);
   let source = CorpusUtil.seg_of(String.concat(~sep="\n", lines @ ["0"]));
   let z = Zipper.unzip(~direction=Left, source);
   let step = (z, a) =>
@@ -656,6 +655,17 @@ let many_warnings = () => {
       },
     );
   check(int, "all warnings", n, List.length(page.warning_ids));
+  List.iter(last.error_ids @ last.warning_ids, ~f=id =>
+    check(
+      bool,
+      "expanded lexical context",
+      true,
+      Poly.equal(
+        Option.map(Id.Map.find(last.info_map, id), ~f=Info.ctx_of),
+        Option.map(Id.Map.find(page.info_map, id), ~f=Info.ctx_of),
+      ),
+    )
+  );
   let names = s =>
     List.map(page.warning_ids, ~f=id =>
       PageStatics.display_info(Decoration, id, PageStatics.of_cache(s))
@@ -685,7 +695,12 @@ let tests = (
   "WorkerProgram",
   edit_law
   @ [
-    test_case("the first of 2000 warnings", `Slow, many_warnings),
+    test_case("rename before 100 errors", `Slow, () =>
+      many_problems(100, " : Int = true in")
+    ),
+    test_case("the first of 2000 warnings", `Slow, () =>
+      many_problems(2000, " = 1 in")
+    ),
     test_case("a parameterized constructor and its pattern", `Quick, () =>
       replay(
         ~root=Exp,
