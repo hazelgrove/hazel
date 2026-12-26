@@ -1200,6 +1200,9 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     tag;
   };
   let drv = d => ignore(DrvGrammar.map_any_annotation(note, d));
+  /* This is a visit, so we can ignore the result of continue. Resume
+     item chains from a work list, even inside module members. */
+  let pending = ref([]);
   let rec f_exp = (continue, e: t): t => {
     switch (e.term) {
     | Constructor(_, Some(Some(ty))) => typ(ty)
@@ -1249,7 +1252,19 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     | Module(_)
     | ModuleExp(_) => ()
     };
-    f(continue, e);
+    switch (e.term) {
+    | Let(_)
+    | ModuleExp(_)
+    | Seq(_)
+    | Use(_)
+    | TyAlias(_)
+    | Theorem(_)
+    | Filter(_) =>
+      note(e.annotation);
+      pending := [(() => ignore(continue(e))), ...pending^];
+      e;
+    | _ => f(continue, e)
+    };
   }
   and f_pat = (continue, p: Pat.t): Pat.t => {
     switch (p.term) {
@@ -1323,4 +1338,13 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
       ),
     );
   exp(e);
+  let rec drain = () =>
+    switch (pending^) {
+    | [] => ()
+    | [resume, ...rest] =>
+      pending := rest;
+      resume();
+      drain();
+    };
+  drain();
 };

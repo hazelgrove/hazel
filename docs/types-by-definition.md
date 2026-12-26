@@ -54,3 +54,13 @@ dependency checks, any scope and signature work, and analysis of changed
 definitions. This does not bound the size of co-contexts or types. Check
 the result after each edit against a fresh whole walk, and count actual
 definition analyses separately from wall time.
+
+## When hole inference lands
+
+The editor owns one previous walk. A worker or second editor starts its
+own. The decision to store a definition belongs at one boundary. With
+inference, ask there whether the definition or scope is solved alone
+(`Alone`). A scope `Within` an enclosing definition must run with it.
+Publish only the final walk after solving, never a result with an open
+unknown. The solver's repeated walks can use the same check of the
+source, expectation and names against the current context.
