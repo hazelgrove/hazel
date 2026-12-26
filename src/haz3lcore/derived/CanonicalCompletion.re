@@ -2577,10 +2577,7 @@ and complete_segment_deep =
          complete_segment_deep(
            ~use_indent_heuristic,
            ~only_tile,
-           ~line=
-             Some(
-               at_members(sort) ? MemberLines.member_level(level) : level,
-             ),
+           ~line=Some(MemberLines.child_level(sort, level)),
            ~sort,
            child,
          )

@@ -67,10 +67,7 @@ let rec line_of = (ancestors: Ancestors.t): option(int) =>
         Array.of_list(pre),
         List.length(pre),
       );
-    Some(
-      MemberLines.at_members(Ancestor.sort(a))
-        ? MemberLines.member_level(level) : level,
-    );
+    Some(MemberLines.child_level(Ancestor.sort(a), level));
   };
 
 /* a member head typed where a member line starts, after a member not open
