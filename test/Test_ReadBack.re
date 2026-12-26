@@ -976,4 +976,60 @@ let invalid_input_tests = (
   ],
 );
 
-let tests = [valid_input_tests, invalid_input_tests];
+let elaborated = {
+  /* The grammar gives breadth, the stepper recursive type functions
+     and constructors, the evaluator casts and quotations. Draw labels
+     from programs where the type supplies them and from partial calls.
+     Only count programs that statics accepts. */
+  let cases = (~quick) => {
+    open QCheck.Gen;
+    let grammar = QCheck_Util.arb_exp_full(~fuel=quick ? 1 : 3, ~size=6, ());
+    let named =
+      map(
+        ((raw, _)) => Test_LabelSoundness.without_unknowns(raw),
+        Test_LabelSoundness.raw_named_by_type,
+      );
+    /* Typing both displays dominates the cost. Even a single
+       recursive definition can expand to a page with casts. */
+    let small = [
+      (3, Test_Stepper_TypeNames.program(~fuel=quick ? 0 : 2)),
+      (1, Test_LabelSoundness.builtin_partial_application),
+      (4, map(QCheck_Util.show_core_exp, grammar.gen)),
+    ];
+    let programs =
+      quick
+        ? small
+        : [(2, named), ...small]
+          @ [
+            (3, Test_Evaluator_IncrTypes.gen_program),
+            (2, Test_LabelSoundness.program),
+            (
+              1,
+              map(
+                Test_LabelSoundness.without_unknowns,
+                Test_LabelSoundness.raw_partial_application,
+              ),
+            ),
+            (1, map(snd, Test_LabelSoundness.sums_with_hole)),
+          ];
+    QCheck.make(~print=Fn.id, oneof_weighted(programs));
+  };
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=200,
+    ~slow_cases=cases(~quick=false),
+    "a displayed elaboration reads back",
+    cases(~quick=true),
+    src => {
+      let (info, elab) =
+        StandaloneProgram.statics_and_elab(AtOnce.exp(src));
+      QCheck.assume(List.is_empty(Test_Statics_Prelude.errors(info)));
+      elaboration_reads_back(elab);
+    },
+  );
+};
+let tests = [
+  valid_input_tests,
+  invalid_input_tests,
+  ("ReadBack: elaborated", elaborated),
+];

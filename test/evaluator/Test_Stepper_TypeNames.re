@@ -16,6 +16,7 @@ type tyvar = {
 type typ =
   | Int
   | Bool
+  | Float
   | Var(tyvar)
   | List(typ)
   | Pair(typ, typ)
@@ -83,6 +84,7 @@ let program = (~fuel, random): string => {
       switch (ty) {
       | Int => Some("Int")
       | Bool => Some("Bool")
+      | Float => Some("Float")
       | Var(v) =>
         List.exists(visible, ~f=t => Poly.equal(t, Binder(v)))
           ? Some(v.name) : None
@@ -153,8 +155,19 @@ let program = (~fuel, random): string => {
       switch (ty) {
       | Int => Int.to_string(below(10))
       | Bool => pick(["true", "false"])
+      /* A minus the reader can recognize by its operand, and one whose
+         operand only statics knows is a float. */
+      | Float =>
+        let f = Int.to_string(below(10)) ++ ".0";
+        pick(["-" ++ f, "-(" ++ f ++ " : Float)"]);
       | Var(_) => pick(held)
-      | List(ty) => below(4) == 0 ? "[]" : "[" ++ small(scope, ty) ++ "]"
+      | List(ty) =>
+        switch (below(4)) {
+        | 0 => "[]"
+        | 1 => "(" ++ small(scope, ty) ++ " :: [])"
+        | 2 => "([" ++ small(scope, ty) ++ "] @ [])"
+        | _ => "[" ++ small(scope, ty) ++ "]"
+        }
       | Pair(t1, t2) =>
         "(" ++ small(scope, t1) ++ ", " ++ small(scope, t2) ++ ")"
       | Option(ty) =>
@@ -388,7 +401,11 @@ let program = (~fuel, random): string => {
     values: [],
   };
   Printf.sprintf("type L(%s) = + Nil + Cons(%s, L(%s)) in ", p, p, p)
-  ++ value(~fuel, scope, pick([Int, Bool, Pair(Int, Bool), List(Int)]));
+  ++ value(
+       ~fuel,
+       scope,
+       pick([Int, Bool, Float, Pair(Int, Bool), List(Int)]),
+     );
 };
 
 /* Takes the first step on offer until there is none, checking each term on
@@ -425,16 +442,16 @@ let generated = (~fuel, ~count, name) =>
     }
   );
 
-/* A program takes up to a third of a second, so the quick tests try only a few,
-   and smaller ones. */
+/* A recursive call under several type functions takes seconds to step
+   through. Keep the deeper programs in the full run. */
 let tests = (
   "Evaluator.StepperTypeNames",
   [
     QCheck_alcotest.to_alcotest(
       ~speed_level=`Quick,
       generated(
-        ~fuel=3,
-        ~count=4,
+        ~fuel=2,
+        ~count=1,
         "No step of a well-typed program is marked",
       ),
     ),

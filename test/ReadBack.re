@@ -261,3 +261,125 @@ let print_reads_back = (~typed: option(string)=?, term: Exp.t): bool => {
     };
   };
 };
+
+/* The term the display promises. Without casts the input type on a
+   function is hidden too, as is the fixpoint of a recursive binding.
+   A constructor's cast to its own type is silent in either view. */
+let displayed = (~show, e) => {
+  let e =
+    show ? e : ImplicitQuantification.strip_exp(e) |> DHExp.strip_ascriptions;
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) => {
+        let replace = term =>
+          continue({
+            ...e,
+            term,
+          });
+        switch (e.term) {
+        | Fun(p, body, Some(_), n) when !show =>
+          replace(Fun(p, body, None, n))
+        | Let(p, { term: FixF(bound, def, _), _ }, body)
+            when !show && Pat.fast_equal(p, bound) =>
+          replace(Let(p, def, body))
+        | Asc(x, t) when Ascriptions.says_nothing_new(x, t) => continue(x)
+        /* Readers take a unary minus as integer negation until statics.
+           Where the operand does not tell, the print spells it as subtraction
+           from negative zero (including the sign, for 0.0). */
+        | UnOp(Float(Minus), x) =>
+          if (ExpToSegment.is_float_by_form(x)) {
+            replace(UnOp(Int(Minus), x));
+          } else {
+            let zero =
+              IdTagged.FreshGrammar.Exp.(un_op(Int(Minus), float(0.0)));
+            replace(BinOp(Float(Minus), zero, x));
+          }
+        /* A use of a module reads as a constructor until statics. */
+        | Var(name) when Token.is_ctr(name) =>
+          replace(Constructor(name, None))
+        | _ => continue(e)
+        };
+      },
+    e,
+  );
+};
+
+/* Elaboration has made each module definition a let. The reader knows
+   module names as such only at the binder. Use the conversion statics uses
+   there, keeping both the name and any type it has. */
+let module_bindings =
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        switch (e.term) {
+        | ModuleExp(mp, def, body) =>
+          continue({
+            ...e,
+            term: Let(MPat.to_pat(mp), def, body),
+          })
+        | _ => continue(e)
+        },
+    _,
+  );
+
+let elaboration_reads_back = (elab: Exp.t) =>
+  List.for_all(
+    [true, false],
+    ~f=show => {
+      /* As in CodeWithStatics and EvalResult, with bodies expanded so the
+         whole program is there to read. */
+      let settings =
+        ExpToSegment.Settings.of_core(
+          ~inline=false,
+          {
+            ...CoreSettings.on,
+            show_implicit_quantifiers: show,
+            evaluation: {
+              ...CoreSettings.Evaluation.init,
+              show_fn_bodies: true,
+              show_ascriptions: show,
+              show_fixpoints: show,
+              show_stepper_filters: true,
+            },
+          },
+        );
+      let print = e =>
+        ExpToSegment.exp_to_segment(~settings, e)
+        |> PrettySegment.prettify
+        |> print_seg;
+      let text = print(elab);
+      let expected = displayed(~show, elab);
+      let check = (parser, read) => {
+        let again = print(read);
+        let same = Printed.equal.exp(expected, module_bindings(read));
+        same
+        && String.equal(again, text)
+        || QCheck.Test.fail_reportf(
+             "%s (casts shown %b, same term %b)\n%s\nReprinted as\n%s",
+             parser,
+             show,
+             same,
+             text,
+             again,
+           );
+      };
+      let editor =
+        switch (Test_MenhirFuzz.make_term_parse(text)) {
+        | Some(e) => e
+        | None => QCheck.Test.fail_reportf("Editor cannot read %s", text)
+        };
+      check("editor", editor)
+      /* Menhir's bare AST forgets spellings such as the leading + of a
+         sum. Check its meaning even when the fast reader gives up. For the
+         second print use that reader, which restores them from the text. */
+      && Option.value_map(
+           Test_MenhirFuzz.menhir_parse(text), ~default=true, ~f=ast =>
+           Printed.equal.exp(editor, ast)
+           || QCheck.Test.fail_reportf("Menhir disagrees on %s", text)
+         )
+      && Option.value_map(
+           FastParse.of_text(~root=Exp, text), ~default=true, ~f=seg =>
+           check("FastParse", MakeTerm.go(seg).term)
+         );
+    },
+  );
