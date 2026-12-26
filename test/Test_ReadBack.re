@@ -152,6 +152,55 @@ let typed_invalid_forms = {
      );
 };
 
+/* In a hole, a form after an ascription. The type ends where the form begins:
+   parentheses around the ascription would make it an argument of what comes
+   before, be it another piece or a module's name without its `=`. */
+let forms_after_a_type =
+  test_case("Forms after an ascription in a hole", `Quick, () =>
+    List.iter(
+      [
+        "test 1 end",
+        "hint \"a\" test 1 end",
+        "case 1 | _ => 2 end",
+        "if 1 then 2 else 3",
+        "fun y -> 1",
+        "typfun a -> 1",
+        "fix y -> 1",
+        "let y = 1 in 2",
+        "type t = Int in 2",
+        "use Int in 2",
+        "module M = 1 in 2",
+        "theorem y = 1 in 2",
+        "proof_object 1 end",
+        "of_jdmt |- A end",
+        "undefined",
+        "^slider",
+        "true",
+        "1",
+      ],
+      ~f=form =>
+      List.iter(
+        [
+          "w ? : x " ++ form,
+          "fun w ? : x " ++ form ++ " -> 1",
+          "module w ? : `x` " ++ form ++ " in 1",
+        ],
+        ~f=typed =>
+        switch (Typed.read(typed)) {
+        | None => Alcotest.fail("Unreadable: " ++ typed)
+        | Some(term) =>
+          let printed = defensive_print(term);
+          check(
+            bool,
+            typed ++ " reads back from " ++ printed,
+            true,
+            Option.exists(Typed.read(printed), ~f=Printed.equal.exp(term)),
+          );
+        }
+      )
+    )
+  );
+
 let print = s =>
   switch (Parser.to_term(s, ~root=Exp)) {
   | Some(term) =>
@@ -304,6 +353,7 @@ let check_reprint = ((text, printed)) => {
 let invalid_input_tests = (
   "ReadBack: invalid input",
   [
+    forms_after_a_type,
     defensive_print_stable_test(
       "Multihole as a module item's definition",
       "module M = { let x = 1 2 } in M",

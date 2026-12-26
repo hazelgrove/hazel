@@ -799,7 +799,8 @@ let paren_typ_assoc_at =
       ? Typ.fresh(Parens(typ)) : typ
   };
 
-/* A following expression can start with syntax molded as a type.
+/* Whether a piece reads the same bare after one that ends in a type.
+   A following expression can start with syntax molded as a type.
    In `x:a b(c) + 1` the left operand of `+` still holds the type pieces
    of `b(c)`. Closing the ascription would make them expressions. */
 let rec starts_in_type = (piece: Any.t): bool =>
@@ -825,37 +826,38 @@ let rec starts_in_type = (piece: Any.t): bool =>
     /* A literal is no type, so it reads the same after one (`x:Int  2`). */
     | Atom(Int(_) | SInt(_) | Nat(_) | Float(_) | String(_)) =>
       external_precedence(Exp(e)) == Precedence.max
-    | MultiHole([])
-    | ListLit(_)
-    | Invalid(_)
-    | EmptyHole
-    | Deferral(_)
-    | Undefined
+    /* Nor do these start with anything a type could go on with. */
     | Atom(Bool(_))
-    | DrvQuote(_)
-    | Constructor(_)
-    | LabelLit(_)
+    | Undefined
     | LivelitName(_)
-    | Var(_)
+    | DrvQuote(_)
     | ProofObject(_)
     | Test(_)
     | HintedTest(_)
-    | Parens(_)
-    | Projector(_)
-    | BuiltinFun(_)
     | Match(_)
-    | Module(_)
+    | If(_)
     | Fun(_)
     | TypFun(_)
     | FixF(_)
-    | Forall(_)
     | Let(_)
     | Theorem(_)
     | TyAlias(_)
     | Use(_)
     | Filter(_)
-    | ModuleExp(_)
-    | If(_)
+    | ModuleExp(_) => true
+    | MultiHole([])
+    | ListLit(_)
+    | Invalid(_)
+    | EmptyHole
+    | Deferral(_)
+    | Constructor(_)
+    | LabelLit(_)
+    | Var(_)
+    | Parens(_)
+    | Projector(_)
+    | BuiltinFun(_)
+    | Module(_)
+    | Forall(_)
     | UnOp(_)
     | Tuple(_)
     | DynamicErrorHole(_)
@@ -928,16 +930,21 @@ let paren_juxtaposed =
     && (i == last || reads_bare(Left, open_at(Right)))
       ? (piece, edges) : (enclose(piece), closed);
   };
-  let rec close_types = pieces =>
+  /* Parens after grout read as a call, so without an operator only the first
+     piece can take them. */
+  let can_enclose = i => i == 0 || Option.is_some(op_lexeme(ann));
+  let rec close_types = (i, pieces) =>
     switch (pieces) {
     /* A piece ending in a type would take in the pieces after it
        (`x:[Bool]  [1, 2]` reads `[1, 2]` into the type). A type is a piece of a
        term's hole only where it follows a type (the `y` of
        `fun x : Int  y -> 1`): parens would give it a term to follow. */
     | [(piece, edges), (next, _) as pair, ...rest] => [
-        edges.last_token() == InType && !starts_in_type(next)
+        can_enclose(i)
+        && edges.last_token() == InType
+        && !starts_in_type(next)
           ? enclose(piece) : piece,
-        ...close_types([pair, ...rest]),
+        ...close_types(i + 1, [pair, ...rest]),
       ]
     | [(piece, _)] => [piece]
     | [] => []
@@ -948,7 +955,7 @@ let paren_juxtaposed =
     let pieces = List.mapi(pieces, ~f=operand);
     /* In a type binder a `:` is no ascription, and no type goes on after it. */
     operator_ends_type(ann) || Sort.equal(sort, TPat)
-      ? List.map(pieces, ~f=fst) : close_types(pieces);
+      ? List.map(pieces, ~f=fst) : close_types(0, pieces);
   };
 };
 
