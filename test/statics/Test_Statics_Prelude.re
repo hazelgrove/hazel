@@ -316,14 +316,12 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
          ty,
          () => {
            let free = Typ.free_vars(ty);
-           !List.exists(free, ~f=of_module)
-           && (
-             List.exists(free, ~f=x =>
-               Option.is_none(Ctx.lookup_tvar(ctx, x))
-             )
-             || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
-             && !has_unbound(ty)
-           );
+           List.exists(free, ~f=x =>
+             !of_module(x) && Option.is_none(Ctx.lookup_tvar(ctx, x))
+           )
+           || !List.exists(free, ~f=of_module)
+           && !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
+           && !has_unbound(ty);
          },
        );
   Id.Map.fold(
