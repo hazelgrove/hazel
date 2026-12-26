@@ -13,7 +13,8 @@ let is_chain = (exp: Exp.t) =>
   };
 
 let is_inside_function = (info_map: StaticsBase.Map.t, info: Info.t) =>
-  Info.ancestors_of(info)
+  /* An inserted `typfun` delays its body as a written one does. */
+  Info.all_ancestors_of(info)
   |> List.exists(~f=ancestor_id =>
        switch (Id.Map.find(info_map, ancestor_id)) {
        | Some(Info.InfoExp({ user_term, _ })) =>

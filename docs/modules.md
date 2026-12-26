@@ -191,16 +191,16 @@ let M = { let x = 1 } in M.x      -- WRONG: M parsed as Constructor pattern
 
 The statics has a fallback: if a capitalized name isn't a known constructor, it checks variable bindings. So `M.x` works in the body.
 
-### Type declarations in signatures don't work
+### Type declarations in signatures are not checked against the module
 
-Sig-level `type T = Int` entries are parsed but ignored during desugaring to labeled tuples. Only `let` entries in signatures contribute to the desugared type. This means:
+A signature's `type T = Int` is in scope in the items after it, which are checked at its definition (see Sig Desugaring). The module itself is not checked to declare `T`, or to declare it as `Int`:
 
 ```
--- This doesn't check T properly:
-let m : { type T = Int; let x : T } = { type T = Int; let x = 1 }
+-- No error, though the module declares no T:
+let m : { type T = Int; let x : T } = { let x = 1 }
 ```
 
-The `type T = Int` in the signature is simply dropped.
+A type member is always written with a definition: `type T` alone is not a form, and in `type T = ?` the member is the unknown type.
 
 ### Labeled tuple edge cases
 
@@ -276,7 +276,7 @@ let m : { let x : Int } = { let x = true }
   -- Error appears on `true` (type mismatch: Bool vs Int)
 ```
 
-Without this, type errors would appear on the synthetic tuple node which has no surface representation, making them invisible to the user. The `extract_ana_labels` function in `ModuleHelpers.re` handles stripping Parens and extracting the label-to-type mapping.
+Without this, type errors would appear on the synthetic tuple node which has no surface representation, making them invisible to the user. The `extract_ana_labels` function in `ModuleHelpers.re` extracts the label-to-type mapping, also of a signature given by an alias. The added annotation has an implicit id, so that it does not count as one of the item: the item cannot name the type variables of its line (see *Implicit quantification* in `parameterized-types.md`).
 
 ### Sig Desugaring
 
@@ -285,6 +285,14 @@ Sig types in annotations are desugared to labeled tuples via `Typ.desugar_sig`:
 ```
 { let x : Int; let y : Bool }  -->  (x=Int, y=Bool)
 ```
+
+A type member is in scope in its own definition and in the items after it, nested signatures included. The labeled tuple has no place for it, so each use is replaced by the type it stands for: its definition, recursive if it mentions itself, or a type function if it has parameters. The substitution avoids capture, and a later member of the same name shadows an earlier one:
+
+```
+{ type T = Int; let x : T; let f : T -> T }  -->  (x=Int, f=Int -> Int)
+```
+
+`Typ.normalize`, statics and the type printer all go through `desugar_sig`. Before that, when statics reads a written signature (`ImplicitQuantification.resolve_written`), each `let` line quantifies the type variables that nothing binds there, so `{ let id : a -> a }` desugars to `(id=poly a -> a -> a)`. The module itself is not quantified. A free name in a `type` line is unbound.
 
 This is a targeted transformation that only converts Sig nodes to Prod, preserving Parens and other type structure. It replaces `Typ.normalize` in the Asc cases to avoid stripping Parens wrappers from non-Sig type annotations.
 
@@ -309,10 +317,16 @@ Resolution uses the existing `ProdProjection` normalization: `M.T` parses as `Pr
 
 **Module aliasing in `collect_type_exports`**: `ModuleMod(Geo, Geometry)` where the RHS is a variable reference (not a literal module body) resolves the RHS variable's TVarEntry to propagate its type exports into the parent module's exports.
 
+**Parameterized type aliases inside modules**: `module M = { type T(a) = +A(a) +B }` exports `T` with kind `(Type) -> Type`. `collect_type_exports` mirrors the parameterized-`TyAlias` statics: it builds a `TypAbs`-chain (the type-level type function) over the params (wrapped in `Rec` if self-referential) and stores it in the exports tuple. `M.T(Int)` then normalizes through the existing `TypParamAp` higher-kinded reduction — `weak_head_normalize` resolves the projection to the `TypAbs`/`Rec` form and β-reduces with the supplied argument.
+
+For this resolution to work, `dot` precedence (10) must be tighter than `type_sum_ap` (11), so `M.T(Int)` parses as `(M.T)(Int)` rather than `M.(T(Int))`. `Kinding.judge` for `ProdProjection(_)` resolves the projection through `weak_head_normalize` before reading the kind, so a parameterized export reports `(Type, …) -> Type` instead of an unconditional `Type`.
+
+**Constructors declared inside modules** are not added to the outer ctx as `ConstructorEntry` records — modules export only type aliases. So when `Cons(0) : M.List` is used outside the module, `Ctx.lookup_ctr` returns nothing. The type-checker handles this via `ctr_ana_typ` (which walks the analysis target's `get_sum_constructors`), and `Info.get_binding_site` mirrors the same path for var-highlight: peel `Arrow` layers from the constructor's analysis target (constructor-as-function position), call `Typ.get_sum_constructors`, find the variant by name, and use the variant's `ann.ids[0]` (the original declaration's tile id) as the binding-site id.
+
 **Known limitations** (require TypeMember enrichment — see `plans/module-future-work.md`):
 - Module-typed function parameters: `fun (m : { type T; let x : T }) -> m.T`
 - Function return values: `let m = some_fn() in m.T`
-- Signature type preservation: `SigType` entries dropped by `desugar_sig`
+- Signature type preservation: `desugar_sig` replaces a `SigType` entry's uses by its definition and keeps no member
 
 ### Sort Fallback Patterns
 
