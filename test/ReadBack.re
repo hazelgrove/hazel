@@ -72,16 +72,9 @@ let is_incomplete = some_annotation(~f=ann => !List.is_empty(ann.incomplete));
    TODO(#2856): check that these read back, not only that they don't
    crash. */
 let has_stray_keyword = {
-  let keywords =
-    List.concat_map(Form.forms, ~f=((_, def: Form.def)) =>
-      switch (def.label) {
-      | [_, ...rest] => List.filter(rest, ~f=Token.is_potential_operand)
-      | [] => []
-      }
-    );
   some_annotation(~f=ann =>
     switch (ann.lexeme) {
-    | Some(l) => List.mem(keywords, l, ~equal=String.equal)
+    | Some(l) => List.mem(Form.infix_delimiter_words, l, ~equal=String.equal)
     | None => false
     }
   );

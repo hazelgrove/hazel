@@ -1071,6 +1071,20 @@ let invalid_input_tests = (
         );
       },
     ),
+    test_case("A whole delimiter on a fresh line reprints stably", `Quick, () =>
+      List.iter(
+        ["x ?\nthen !!!\n?", "x ?\nthen !!!\n?\nelse ()"],
+        ~f=text => {
+          let printed = defensive_print(Option.value_exn(Typed.read(text)));
+          check(
+            string,
+            text,
+            printed,
+            defensive_print(Option.value_exn(Typed.read(printed))),
+          );
+        },
+      )
+    ),
     test_case("An unmatched closer keeps the start of its operand", `Quick, () =>
       List.iter(["x )\ny ) != z", "fun x -> (a, b) = b, c\n)"], ~f=text =>
         check(
