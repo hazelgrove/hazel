@@ -4,7 +4,7 @@
 # abstract over a type a, and e@<T> to supply a type argument. #
 
 # All of these can usually be left out: #
-# let id : a -> a = fun x -> x in id(1) (see section H). #
+# let id = fun x -> x in id(1) (see sections H and J). #
 
 
 # A. TYPE ABSTRACTION AND INSTANTIATION #
@@ -16,7 +16,7 @@ let id : poly a -> a -> a = typfun a -> fun x -> x in
 test id@<Int>(1) == 1 end;
 test id@<String>("hi") == "hi" end;
 
-# 3. Instantiation gives an ordinary value; id(1) without it is an error #
+# 3. Instantiation gives an ordinary value. id(1) infers the same Int. #
 let id_int : Int -> Int = id@<Int> in
 
 # 4. Without a poly annotation, annotate parameters with the type variable #
@@ -216,5 +216,26 @@ test g@<Int>@<String>("s") == "s" end; # the inner a wins #
 # 28. poly vs abs: poly a -> T is the type of polymorphic values. #
 # abs a -> T is a type function, applied in types and with no values #
 # of its own (see Parameterized Types in the ADTs docs) #
+
+# J. DEFINITIONS WITHOUT ANNOTATIONS #
+
+# 29. Nothing in echo says what x must be. Hazel gives echo the type #
+# a -> a, with a fresh choice of a at each use. Try inspecting both calls. #
+let echo(x) = x in
+test (echo(1), echo(true)) == (1, true) end;
+test echo@<String>("hi") == "hi" end;
+
+# 30. A computation can leave a type open too. Each use of twice #
+# computes compose again, once at Int here and once at Bool. #
+let compose : (y -> z, x -> y) -> x -> z =
+  fun (g, f) -> fun x -> g(f(x)) in
+let twice = compose(echo, echo) in
+test twice(3) == 3 end;
+test twice(true) end;
+
+# 31. Write ? to keep a shared, dynamically typed function. #
+# This time compose runs just once. #
+let shared : ? -> ? = compose(echo, echo) in
+test (shared(3), shared(true)) == (3, true) end;
 
 ¿

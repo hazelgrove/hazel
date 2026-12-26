@@ -49,6 +49,7 @@ let solve:
   ) =>
   (Info.exp, Exp.t, StaticsBase.Map.t);
 
+let computed: t => bool;
 let variables: t => list(ImplicitQuantification.variable);
 let parameter: (t, Ctx.t, Pat.t, Typ.t) => Typ.t;
 /* For the cursor only. The last walk ran at ? for these arguments. */

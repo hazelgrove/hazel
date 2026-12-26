@@ -3,6 +3,7 @@ open Util;
 /* What is known of the unknowns of a definition, and the uses that have been
    refused, by the id of the expression. */
 type known = {
+  computed:bool,
   /* Only when arguments default, the previous walk can still say which
      parts of a type came from the same question. */
   display: option((StaticsBase.Map.t,Id.Map.t(Id.t))),
@@ -13,6 +14,7 @@ type known = {
   refused: Id.Map.t(list((Id.t, Mark.missing))),
 };
 let nothing_known = {
+  computed:false,
   display:None,
   variables: [],
   types: Id.Map.empty,
@@ -126,6 +128,7 @@ let displayed = (t: t, ctx, site) => {
   };
 };
 
+let computed = (t:t) => t.known.computed;
 let variables = (t: t) => t.known.variables;
 let note_error = (t: t) => t.failed = true;
 
@@ -411,6 +414,16 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
       /* A use such as x.a can require a dynamic type without giving a
          type to x. Check it as before instead of introducing a mark. */
       go(false,1,nothing_known)
+    | [] when !known.computed && !List.is_empty(info.marks)
+      && ConstructorStaticsHelpers.is_poly(Typ.weak_head_normalize(ctx,ana))
+      && !Typ.is_consistent(ctx,ana,info.syn_ty)
+      && (switch (Exp.strip_wrappers(term).term) {
+          | Ap(_) => true
+          | _ => false
+        }) =>
+      /* An application can itself produce a poly. Only when it didn't
+         can we read a written scheme as abstracting the computation. */
+      go(false,1,{...nothing_known,computed:true})
     | [] =>
       /* Also where a walk began with what one for the type alone found, which
          leaves out parts with uses of their own. Before that one in the list,

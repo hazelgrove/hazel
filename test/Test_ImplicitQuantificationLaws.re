@@ -2110,7 +2110,7 @@ let quantify = p => fst(ImplicitQuantification.quantify_pat(~ctx, p));
 
 let wrap = (~scope, ~ana, e: Exp.t): option(Exp.t) =>
   ImplicitQuantification.(
-    wrap_exp(~ctx, ~ana, ~own=[], ~scope, ~chain=empty_chain, e)
+    wrap_exp(~computed=false,~ctx, ~ana, ~own=[], ~scope, ~chain=empty_chain, e)
   )
   |> Option.map(~f=fst);
 

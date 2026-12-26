@@ -1066,6 +1066,7 @@ let cast_on = (t: Typ.t, d: DHExp.t): option(DHExp.t) => {
 let has_type = (d: DHExp.t, t: Typ.t): bool =>
   switch (DHExp.term_of(d), Typ.term_of(t)) {
   | (Atom(value), Atom(cls)) => Atom.equal_cls(Atom.cls_of_t(value), cls)
+  | (DrvQuote(_,sort),DrvQuoteTy(expected)) => DrvSort.equal(sort,expected)
   | (ListLit((_, ty0)), List(ty)) => Typ.fast_equal(ty0, ty)
   | (
       Ap(
@@ -1231,6 +1232,7 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
           ? e
           : IdTagged.fast_copy(DHExp.rep_id(e), Tuple(es') |> DHExp.fresh),
       );
+    | (DrvQuote(_),DrvQuoteTy(_))
     | (Atom(_), Atom(_)) => has_type(e, t_unrolled) ? Some(e) : None
     | (LabelLit(l), Label(l')) when String.equal(l, l') => Some(e)
     /* A list's elements have been cast to the type it carries. Without

@@ -688,6 +688,7 @@ and uexp_to_info_map =
       ImplicitQuantification.wrap_exp(
         ~ctx,
         ~ana,
+        ~computed=Inference.computed(definition) && (switch(place){ | Alone(_) => true | _ => false }),
         ~own=generalize ? Inference.variables(definition) : own_tvars,
         ~scope,
         ~chain,

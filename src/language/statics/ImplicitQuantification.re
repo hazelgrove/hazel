@@ -1004,6 +1004,7 @@ let wrap_exp =
     (
       ~ctx: Ctx.t,
       ~ana: Typ.t,
+      ~computed,
       ~own: list(variable),
       ~scope: scope,
       ~chain: chain,
@@ -1046,7 +1047,7 @@ let wrap_exp =
                },
              );
         };
-      here
+      computed || here
         ? Some((
             mk_typfun(
               ~depth=chain.depth,
