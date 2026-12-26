@@ -4,8 +4,12 @@ let transition_multiple: DHExp.t => DHExp.t;
    if that shows, or gives, the labels it asks for */
 let cast_to_labels: (~fn: DHExp.t, DHExp.t) => option(DHExp.t);
 
-/* Whether [ty_rec], unrolled, is consistent with [ty]. A self-loop has no
-   unrolling and is consistent with nothing. */
+/* [ty] with its recursive structure exposed, as statics finds a sum
+   (Typ.unfold_recursive); None for a self-loop. */
+let unroll: Typ.t => option(Typ.t);
+
+/* Whether [ty_rec], unrolled, meets [ty] for good. A self-loop has no
+   unrolling and meets nothing. */
 let unrolled_consistent: (Typ.t, Typ.t) => bool;
 let consistent_by_hash: (Typ.t, Typ.t) => bool;
 
@@ -13,3 +17,18 @@ let consistent_by_hash: (Typ.t, Typ.t) => bool;
 let forget_known_types: unit => unit;
 let known_to_have: (DHExp.t, Typ.t) => bool;
 let remember_has: (Obj.t, TypHash.t) => unit;
+
+/* A function under a cast that stays on it, with the argument and result type it
+   is cast to, unrolled if the type is recursive; None if [d] is no such cast. */
+let cast_function: DHExp.t => option((DHExp.t, Typ.t, Typ.t));
+
+/* The same for a constructor that takes types: their binders, and its type under
+   them. */
+let cast_constructor: DHExp.t => option((DHExp.t, TPat.t, Typ.t));
+
+/* Whether a cast of an expression, a constructor that takes an argument or a type,
+   says nothing that the constructor does not. */
+let says_nothing_new: (DHExp.t, Typ.t) => bool;
+
+/* Whether an expression is a constructor that takes no argument. */
+let is_nullary: DHExp.t => bool;

@@ -1,5 +1,4 @@
 open Haz3lcore;
-open Util;
 
 /* A CodeEditor that's been restricted to only performing selection with
    mouse/keyboard, no edits to the actual code. */
@@ -12,7 +11,7 @@ module Update = {
   type t =
     | Move(Action.move)
     | Select(Action.select)
-    | Unselect(option(Util.Direction.t))
+    | Unselect
     | Copy;
 
   let update = (~settings, action: t, model: Model.t): Updated.t(Model.t) => {
@@ -20,7 +19,7 @@ module Update = {
       switch (action) {
       | Move(move) => Perform(Move(move))
       | Select(select) => Perform(Select(select))
-      | Unselect(dir) => Perform(Unselect(dir))
+      | Unselect => Perform(Unselect)
       | Copy => Perform(Copy)
       };
     CodeEditable.Update.update(~settings, action', model);
@@ -31,7 +30,7 @@ module Update = {
     // These actions are allowed in a CodeSelectable
     | Perform(Move(move)) => Some(Move(move))
     | Perform(Select(select)) => Some(Select(select))
-    | Perform(Unselect(dir)) => Some(Unselect(dir))
+    | Perform(Unselect) => Some(Unselect)
     | Perform(Copy) => Some(Copy)
 
     // These actions are not allowed in a CodeSelectable
@@ -100,5 +99,8 @@ module View = {
     };
 
   let view = (~edit_mode) =>
-    CodeEditable.View.view(~edit_mode=wrap_edit_mode(edit_mode));
+    CodeEditable.View.view(
+      ~read_only=true,
+      ~edit_mode=wrap_edit_mode(edit_mode),
+    );
 };

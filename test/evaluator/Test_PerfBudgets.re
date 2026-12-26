@@ -161,13 +161,14 @@ let edit_test = () => {
 let nodes_test = () => {
   let exp = Lazy.force(benchmark);
   let (_, prev, _, cold) = work_and_nodes(exp);
-  /* 17,738 nodes on 2026-12-20, after merging dev (#3011: the one
+  /* 15,937 nodes on 2026-12-25: a recursive call no longer binds its
+     fixpoint again. 17,738 on 2026-12-20, after merging dev (#3011: the one
      Substitution.in_exp an evaluation makes, Evaluator.finish's, first
      walks its value for Exp.free_vars, with map_term, one node more).
      17,737 on 2026-12-18, with the nodes built through
      IdTagged.FreshGrammar counted (301 of them; 17,436 without). 17,466 on 2026-12-14, map_term's rebuilds counted (17,464
      without, 2026-10-16) */
-  within_budget("nodes: cold run", ~what=Nodes, ~budget=19_500, cold);
+  within_budget("nodes: cold run", ~what=Nodes, ~budget=17_500, cold);
   let edited = replace_int_lit(~from=1000, ~to_=2000, exp);
   let (_, _, _, rerun) = work_and_nodes(~prev, edited);
   /* 800 nodes on 2026-12-20, after merging dev (#3011, as above). 799
@@ -223,11 +224,40 @@ let typed_test = () => {
   within_budget("typed rows", ~budget=102_000, steps);
   /* 15,762 nodes on 2026-12-24, with has_type (#2681): the rows and their
      tails, once known to have the type, are not pushed through again.
-     21,164 nodes on 2026-12-20, after merging dev (#3011, as in the
+     16,738 on 2026-12-25 on dev, without it (as in the cold run; 18,762
+     before). 21,164 on 2026-12-20, after merging dev (#3011, as in the
      cold run). 21,163 on 2026-12-18, with the nodes built through
      IdTagged.FreshGrammar counted (21 of them; 21,142 without). 21,157 on 2026-12-14, with #2679 and map_term's rebuilds
      counted (21,155 without, 2026-10-16) */
   within_budget("nodes: typed rows", ~what=Nodes, ~budget=17_338, nodes);
+};
+
+/* A call casts an argument only if it does not have its parameter's type. The
+   cast of the others is work that no result shows: a tuple cast as a whole, for
+   one entry of an unknown type, also cast the function below to `? -> ?`, and
+   with that the argument and the result of each call of it. Now `xs` alone is
+   cast, which takes as long however many elements it has. */
+let needless_casts_test = () => {
+  let steps = (~ty, ~n) => {
+    let (_, _, steps) =
+      work(
+        parse_exp(
+          Printf.sprintf(
+            "let xs : %s = [%s] in map(xs, fun n : Int -> n + 1)",
+            ty,
+            String.concat(~sep=", ", List.init(n, ~f=Int.to_string)),
+          ),
+        ),
+      );
+    steps;
+  };
+  let steps_of_cast = n => steps(~ty="?", ~n) - steps(~ty="[Int]", ~n);
+  check(
+    int,
+    "the cast of a list of 20 takes the steps of that of a list of 2",
+    steps_of_cast(2),
+    steps_of_cast(20),
+  );
 };
 
 /* The performance report's work counter (bench/perf_work.re) counts under
@@ -412,6 +442,11 @@ let tests = (
       "Typed rows crossing a typed parameter: steps and nodes within budget",
       `Quick,
       typed_test,
+    ),
+    test_case(
+      "Casts that change nothing take no steps",
+      `Quick,
+      needless_casts_test,
     ),
     test_case(
       "Caret move and deferred key: no nodes, no statics",

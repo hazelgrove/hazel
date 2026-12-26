@@ -106,9 +106,31 @@ jobs:
       - uses: ./.github/actions/setup-hazel-toolchain
         id: toolchain
 
+      # Processor time varies by half between GitHub's machines, instructions
+      # hardly at all (docs/performance.md, "Test times"). Where perf cannot be
+      # had, only times are kept.
+      - name: Set up perf
+        if: ${{ runner.environment == 'github-hosted' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          tools="linux-tools-$(uname -r)"
+          sudo apt-get install -yq "$tools" || { sudo apt-get update -q && sudo apt-get install -yq "$tools"; }
+          sudo sysctl kernel.perf_event_paranoid=1
+          perf stat -e instructions:u true
+          echo "HAZEL_TEST_COUNT_INSTRUCTIONS=1" >> "$GITHUB_ENV"
+
       # alcotest's -q filter skips Slow-tagged tests, which include every QCheck
       # property and dominate the full suite's runtime.
+      #
+      # A self-hosted runner keeps dune's cache between runs, so there a run that
+      # already passed on the same inputs (test/dune) is answered from it, with
+      # its JUnit report and without test times. GitHub's machines start with an
+      # empty cache. Only this step: with `enabled`, dune would keep the pass of
+      # the performance tests too.
       - name: Run quick tests
+        env:
+          DUNE_CACHE: ${{ runner.environment == 'self-hosted' && 'enabled' || 'enabled-except-user-rules' }}
         run: make ci-test-quick
         timeout-minutes: 20
 
@@ -131,12 +153,37 @@ jobs:
           # use-actions-summary stays true: a check run would join whichever of
           # the commit's check suites GitHub picks, which used to be Deploy's.
 
+      # What the build and the tests above cost (docs/performance.md, "Test
+      # times"), from dune's trace of the build, which the next build replaces.
+      # `Test times` in ci.yml compares it with dev's.
+      - name: Measure test times
+        id: times
+        if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
+        continue-on-error: true
+        run: python3 bench/test_times.py measure --head "$GITHUB_SHA" --github-output
+
+      - name: Keep test times
+        if: ${{ !cancelled() && steps.times.outcome == 'success' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          # Looked up by this name, on dev.
+          name: test-times-${{ steps.times.outputs.kind }}-${{ github.sha }}
+          path: test-times.json
+          retention-days: 30
+          overwrite: true
+
+      # Only what no noise can reach fails: one test or module far over the rest.
+      - name: Test time limits
+        if: ${{ !cancelled() && steps.times.outcome == 'success' }}
+        run: python3 bench/test_times.py limits test-times.json
+
       # The tests that count work (docs/performance.md): the evaluator's budgets
       # and the scaling check. In this job to reuse its build, and to block a
       # merge without a required check of their own; a step of their own, so
       # that a failure names itself, and run even if the quick tests failed.
-      # Last, because dune deletes files it does not know from _build/default
-      # when it starts, such as the JUnit report that the step above reads.
+      # Last, because this build replaces dune's trace of the one above, which
+      # `Measure test times` reads.
       - name: Performance tests
         if: ${{ !cancelled() && steps.toolchain.outcome == 'success' }}
         run: make ci-test-perf
@@ -164,15 +211,19 @@ jobs:
       #
       # QCheck draws from test/run_node.sh's fixed seed, so a red run is down to
       # the change under test. Extended Tests tries new seeds.
+      #
+      # With coverage, a new HAZEL_TEST_RERUN: a result that dune has kept
+      # (test/README.md) writes none.
       - name: Run tests
         env:
           # An env var rather than inline ${{ }}: one step covers both modes.
           COVERAGE: ${{ inputs.upload-coverage }}
         run: |
           if [ "$COVERAGE" = true ]; then
-            dune runtest --force --instrument-with bisect_ppx
+            HAZEL_TEST_RERUN="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+              dune runtest --instrument-with bisect_ppx
           else
-            dune runtest --force
+            dune runtest
           fi
         timeout-minutes: 60
 
