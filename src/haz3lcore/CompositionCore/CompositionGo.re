@@ -600,13 +600,17 @@ module Local = {
     /* The edit's old program supplies boundary witnesses and sharing.
        Unchanged subtrees are skipped; only new joins receive formatting.
        Unchanged results avoid reconstruction; rebuilt results retain overlays. */
-    let normalize_top_level = (~before=?, z: Zipper.t): Zipper.t => {
+    let normalize_top_level = (~root, ~before=?, z: Zipper.t): Zipper.t => {
       let after = Zipper.unselect_and_zip(z);
       let old =
         Option.value_map(before, ~default=[], ~f=Zipper.unselect_and_zip);
       let next =
-        after
-        |> normalize_top_level_whitespace(~before=old)
+        (
+          root == Sort.Mod
+            ? clean_member_separators(~before=old, after)
+              |> normalize_member_whitespace(~before=old)
+            : normalize_top_level_whitespace(~before=old, after)
+        )
         |> normalize_module_bodies(~before=old)
         |> EditIdentity.restore(Option.is_none(before) ? after : old, _);
       Segment.ptr_eq(next, after)
@@ -1153,6 +1157,30 @@ module Local = {
         ~syntax: CachedSyntax.t,
         ~mk_statics: Zipper.t => StaticsBase.Map.t,
       ) => {
+    /* Separators have no high-level node. Prefer the path. A pattern
+       rename can change that path while preserving the binding tile.
+       A whole clause can replace both name and tile. */
+    let replacement = (path, old, nodes, z, info) =>
+      switch (path_to_id_opt(nodes, path)) {
+      | Some(_) => path_to_node(nodes, path)
+      | None =>
+        switch (Id.Map.find(nodes, id_of(old))) {
+        | Some(node) => node
+        | None when Utils.is_module_member(old) =>
+          /* Replacing the whole clause can also rename it. Its position
+             under the enclosing module still identifies the new node. */
+          let parent = List.drop_last(old.path);
+          Id.Map.data(nodes)
+          |> List.find(~f=(n: node) =>
+               n.sibling_idx == old.sibling_idx
+               && List.drop_last(n.path) == parent
+             )
+          |> OptUtil.get_or_fail(
+               "No replacement binding at the edited position",
+             );
+        | None => node_of_cursor(nodes, z, info)
+        }
+      };
     switch (e) {
     | Update(Definition, path, code) =>
       let initial_node = path_to_node(initial_node_map, path);
@@ -1273,7 +1301,14 @@ module Local = {
         switch (build(new_z, new_info_map)) {
         | None => Error(Action.Failure.Cant_derive_local_AST_information)
         | Some(new_node_map) =>
-          let new_node = node_of_cursor(new_node_map, new_z, new_info_map);
+          let new_node =
+            replacement(
+              path,
+              initial_node,
+              new_node_map,
+              new_z,
+              new_info_map,
+            );
           switch (
             PerformUtils.static_error_check(
               ~edit_action=e,
@@ -1413,7 +1448,14 @@ module Local = {
               ~initial_info_map,
               ~initial_node=Some(initial_node),
               ~new_info_map,
-              ~new_node=node_of_cursor(new_node_map, new_z, new_info_map),
+              ~new_node=
+                replacement(
+                  path,
+                  initial_node,
+                  new_node_map,
+                  new_z,
+                  new_info_map,
+                ),
             )
           ) {
           | Some(e) =>
@@ -1581,6 +1623,7 @@ module Local = {
         | Ok(new_z) =>
           Ok(
             PerformUtils.normalize_top_level(
+              ~root=syntax.root,
               ~before=z,
               Materialize.all(new_z, ~root=syntax.root),
             ),

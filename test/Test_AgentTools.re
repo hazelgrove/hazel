@@ -6,8 +6,8 @@ open CompositionActions;
 open Util;
 open Poly;
 
-let mk_zipper = (code: string): Zipper.t => {
-  switch (Parser.to_zipper(~root=Exp, code)) {
+let mk_zipper = (~root=Sort.Exp, code: string): Zipper.t => {
+  switch (Parser.to_zipper(~root, code)) {
   | Some(z) => z
   | None => Alcotest.fail("Failed to parse: " ++ code)
   };
@@ -25,13 +25,13 @@ let mk_statics = (z: Zipper.t): StaticsBase.Map.t =>
 let render_zipper = (z: Zipper.t): string =>
   Printer.of_zipper(~holes="?", z);
 
-let run_agent_action = (code: string, a: Action.Structural.t) => {
-  let z = mk_zipper(code);
+let run_agent_action = (~root=Sort.Exp, code: string, a: Action.Structural.t) => {
+  let z = mk_zipper(~root, code);
   Perform.go(
     ~settings=CoreSettings.on,
     ~statics=CachedStatics.empty,
-    ~syntax=CachedSyntax.init(z),
-    ~root=Exp,
+    ~syntax=CachedSyntax.init(~root, z),
+    ~root,
     Structural(a),
     {
       zipper: z,
@@ -84,6 +84,7 @@ let run_insert_at_program_boundary =
          re-indent like the dispatch path. */
       Ok(
         CompositionGo.Local.PerformUtils.normalize_top_level(
+          ~root=Exp,
           ~before=z,
           Materialize.all(new_z, ~root=Exp),
         )
@@ -136,8 +137,9 @@ let check_rendered_exact = (name: string, expected: string, actual: string) => {
   );
 };
 
-let apply_and_render = (code: string, a: Action.Structural.t): string => {
-  switch (run_agent_action(code, a)) {
+let apply_and_render =
+    (~root=Sort.Exp, code: string, a: Action.Structural.t): string => {
+  switch (run_agent_action(~root, code, a)) {
   | Ok(z) => render_zipper(z)
   | Error(err) =>
     Alcotest.fail(
@@ -5210,7 +5212,40 @@ let whitespace_normalization_tests = (
    work at member granularity. */
 let module_member_tests = (
   "AgentTools.ModuleMembers",
-  [
+  List.concat_mapi(
+    ["x", "y", "z"],
+    ~f=(i, name) => {
+      let items = ["let x = 1", "let y = 2", "let z = 3"];
+      let (left, rest) = List.split_n(items, i);
+      let item = List.hd_exn(rest);
+      let right = List.tl_exn(rest);
+      let join = String.concat(~sep="; ");
+      let test = (action, expected) =>
+        test_case("Slide " ++ Action.Structural.show(action), `Quick, () =>
+          check_rendered(
+            name,
+            join(left @ expected @ right),
+            apply_and_render(~root=ScratchProgram.root, join(items), action),
+          )
+        );
+      [
+        test(Update(Definition, name, "4"), ["let " ++ name ++ " = 4"]),
+        test(
+          Update(Pattern, name, "w"),
+          ["let w = " ++ Int.to_string(i + 1)],
+        ),
+        test(
+          Update(BindingClause, name, "let " ++ name ++ " = 4"),
+          ["let " ++ name ++ " = 4"],
+        ),
+        test(Update(BindingClause, name, "let w = 4"), ["let w = 4"]),
+        test(Delete(BindingClause, name), []),
+        test(Insert(Before, name, "let w = 4"), ["let w = 4", item]),
+        test(Insert(After, name, "let w = 4"), [item, "let w = 4"]),
+      ];
+    },
+  )
+  @ [
     test_case(
       "a module's definition is folded, a member or not",
       `Quick,

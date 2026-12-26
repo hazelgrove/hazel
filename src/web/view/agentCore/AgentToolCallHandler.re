@@ -253,6 +253,7 @@ let update =
       } else {
         let final_z =
           CompositionGo.Local.PerformUtils.normalize_top_level(
+            ~root=editor.editor.root,
             ~before=z,
             Materialize.all(new_z, ~root=editor.editor.root),
           )

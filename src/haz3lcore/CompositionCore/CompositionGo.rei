@@ -52,7 +52,8 @@ module Local: {
       (~before: list(Piece.t)=?, Segment.t) => Segment.t;
     let normalize_module_bodies:
       (~before: Segment.t=?, Segment.t) => Segment.t;
-    let normalize_top_level: (~before: Zipper.t=?, Zipper.t) => Zipper.t;
+    let normalize_top_level:
+      (~root: Sort.t, ~before: Zipper.t=?, Zipper.t) => Zipper.t;
     let reserved_words: list(Language.Token.t);
     let identifier_words: string => list(string);
     let find_reserved_binder: string => option(string);
