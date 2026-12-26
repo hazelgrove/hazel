@@ -1126,7 +1126,8 @@ let shared_binders =
 };
 
 /* ctx where the names [tp] binds stay as they are written. */
-let keep_written = (~arity=0, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
+let keep_written =
+    (~arity=0, ~kind=Ctx.Abstract, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
   List.fold(TPat.binders_of(tp), ~init=ctx, ~f=(ctx, b) =>
     switch (TPat.tyvar_of_utpat(b)) {
     | Some(name) =>
@@ -1136,7 +1137,7 @@ let keep_written = (~arity=0, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
           name,
           in_term: name,
           id: IdTagged.place(TPat.unwrap_parens(b)),
-          kind: Abstract,
+          kind,
           typ_kind: TypKind.of_param_count(arity),
         },
       )
@@ -1207,12 +1208,37 @@ type module_types =
 let rec module_types =
         (ctx: Ctx.t, ~under_typfun: Lazy.t(bool), def: TermBase.Exp.t)
         : option(module_types) => {
-  let types_of = name =>
-    switch (Ctx.lookup_tvar(ctx, TyVar.of_written(name))) {
-    | Some(Singleton(ty)) => Some(Types_of(ty))
-    | Some(Abstract | Called(_))
+  /* A module's types are bound under its name as written. A `type` of that
+     name, which a term that is walked binds as written too
+     (resolve_vars_in_decl), is none of them, and does not hide them. */
+  let of_module: Ctx.kind => option(module_types) =
+    fun
+    | Singleton({ term: Poly(_), _ })
+    | Abstract
+    | Called(_) => None
+    | Singleton(ty) => Some(Types_of(ty));
+  let types_of = name => {
+    let name = TyVar.of_written(name);
+    switch (Ctx.lookup_tvar(ctx, name)) {
     | None => None
+    | Some(kind) =>
+      switch (of_module(kind)) {
+      | Some(types) => Some(types)
+      | None =>
+        List.find_map(
+          ctx.entries,
+          ~f=
+            fun
+            | Ctx.TVarEntry(entry) when TyVar.equal(entry.name, name) =>
+              of_module(entry.kind)
+            | TVarEntry(_)
+            | VarEntry(_)
+            | ConstructorEntry(_)
+            | LivelitEntry(_) => None,
+        )
+      }
     };
+  };
   switch (def.term) {
   | Parens(def)
   | Projector(_, def) => module_types(ctx, ~under_typfun, def)
@@ -1282,26 +1308,24 @@ let bind_module_value = (ctx: Ctx.t, name: Var.t, id: Id.t): Ctx.t =>
     }),
   );
 
-/* Whether [ty], the annotation of a definition, puts it under a `typfun`. It is
-   read as written, through the names of aliases. [in_term]: whether its names
-   are the term's (Ctx.lookup_in_term); in an alias's definition they are those
-   of statics. */
-let rec annotation_puts_under_typfun =
-        (~in_term=true, ctx: Ctx.t, ty: t): bool =>
+/* The `poly` type that [ty] is, if it is one, through the names of aliases.
+   [ty] is read as written. [in_term]: whether its names are the term's
+   (Ctx.lookup_in_term); in an alias's definition they are those of [ctx]'s
+   entries. */
+let rec polytype = (~in_term=true, ctx: Ctx.t, ty: t): option(t) =>
   switch (ty.term) {
   | Parens(ty)
-  | Projector(_, ty) => annotation_puts_under_typfun(~in_term, ctx, ty)
-  | Poly(tp, body) => puts_under_typfun(tp, body)
+  | Projector(_, ty) => polytype(~in_term, ctx, ty)
+  | Poly(_) => Some(ty)
   | Var(x) =>
     let x =
       in_term ? Ctx.lookup_in_term(ctx, x) |> Option.value(~default=x) : x;
     switch (Ctx.lookup_tvar(ctx, x)) {
     /* A name by its definition, which names only earlier ones or itself. */
-    | Some(Singleton({ term: Var(y), _ })) when TyVar.equal(x, y) => false
-    | Some(Singleton(ty)) =>
-      annotation_puts_under_typfun(~in_term=false, ctx, ty)
+    | Some(Singleton({ term: Var(y), _ })) when TyVar.equal(x, y) => None
+    | Some(Singleton(ty)) => polytype(~in_term=false, ctx, ty)
     | Some(Abstract | Called(_))
-    | None => false
+    | None => None
     };
   | Unknown(_)
   | Atom(_)
@@ -1319,7 +1343,15 @@ let rec annotation_puts_under_typfun =
   | ProofOf(_)
   | ProdProjection(_)
   | ProdExtension(_)
-  | Sig(_) => false
+  | Sig(_) => None
+  };
+
+/* Whether [ty], the annotation of a definition, puts it under a `typfun`. */
+let annotation_puts_under_typfun = (ctx: Ctx.t, ty: t): bool =>
+  switch (polytype(ctx, ty)) {
+  | Some({ term: Poly(tp, body), _ }) => puts_under_typfun(tp, body)
+  | Some(_)
+  | None => false
   };
 
 /* What the walk below has to know of the definitions in an expression to tell
@@ -1724,7 +1756,17 @@ and resolve_vars_in_decl =
     | EmptyHole
     | MultiHole(_) => tp
     };
-  (ctx, with_params(tp), resolve_vars(~on_line, ~quantify, def_ctx, def));
+  let def = resolve_vars(~on_line, ~quantify, def_ctx, def);
+  /* Of the definition, only what an annotation that names it asks is kept. Its
+     names are resolved, so it is read by the entries' own. */
+  let ctx =
+    switch (params, polytype(~in_term=false, ctx, def)) {
+    | ([], Some(poly)) =>
+      keep_written(~kind=Singleton(poly), ctx, TPat.unwrap_parens(head))
+    | ([], None)
+    | ([_, ..._], _) => ctx
+    };
+  (ctx, with_params(tp), def);
 }
 and resolve_vars_in_sig =
     (~on_line, ~quantify, ctx: Ctx.t, items: list(TermBase.Sig.t))
