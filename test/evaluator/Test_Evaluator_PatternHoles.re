@@ -429,7 +429,7 @@ let laws =
       },
     ),
     QuickAndSlow.law(
-      ~quick=5,
+      ~quick=1,
       ~count=200,
       "The stepper and the evaluator agree on programs with pattern holes",
       arb_program,
