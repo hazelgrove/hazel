@@ -2475,19 +2475,10 @@ let law =
 
 /* A law whose programs are too costly for that: [quick] of them in the quick run,
    and all in the full one. */
-let costly_law = (~quick, name, ~count, ~enough, ~print, gen, verdict) => [
-  law(~tries=quick, name, ~count, ~enough, ~print, gen, verdict),
-  law(
-    ~speed_level=`Slow,
-    ~tries=count,
-    name ++ ", more",
-    ~count,
-    ~enough,
-    ~print,
-    gen,
-    verdict,
-  ),
-];
+let costly_law = (~quick, name, ~count, ~enough, ~print, gen, verdict) =>
+  QuickAndSlow.both(~quick, ~slow=count, name, (speed_level, name, tries) =>
+    law(~speed_level, ~tries, name, ~count, ~enough, ~print, gen, verdict)
+  );
 
 /* The programs that showed the laws to be broken; each has to say something */
 let holds = (name, verdict) =>

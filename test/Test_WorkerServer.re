@@ -485,65 +485,64 @@ let fib_17_id = (elab: Exp.t): Id.t => {
    threshold. */
 let fib_src = "let fib = fun x -> if x < 1 then 1 else fib(x-1) + fib(x-2) in\nfib(17) + 1";
 
+/* Crossing 100,000 steps for real takes over half a second. The quick test
+   below gives the same edit costs on both sides of that boundary. */
 let test_expensive_small_program_reuses = (): test_case(_) =>
   test_case(
-    /* Crossing 100,000 steps for real takes over half a second. The quick
-       test below gives the same edit costs on both sides of that boundary. */
+    "an expensive small program reuses its last evaluation",
+    `Slow,
+    () => {
+      let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
+      let (_, req1) = request(exp1);
+      check(
+        bool,
+        "small enough that the size gate alone would skip incremental",
+        true,
+        Id.Map.length(req1.eval_info_map.statics)
+        < WorkerServer.incremental_min_statics,
+      );
+      let incr1 = run_request(req1);
+      check(
+        bool,
+        "cold run has nothing to reuse",
+        true,
+        Id.Map.is_empty(incr1.reused),
+      );
+      /* the cold run went from scratch (no prev) and still recorded entries */
+      let cold_steps = incr1.steps;
+      check(
+        bool,
+        Printf.sprintf(
+          "cold run is over the cost threshold (%d steps)",
+          cold_steps,
+        ),
+        true,
+        cold_steps >= WorkerServer.incremental_min_prev_steps,
+      );
 
-      "an expensive small program reuses its last evaluation",
-      `Slow,
-      () => {
-        let exp1 = Test_Evaluator_Prelude.parse_exp(fib_src);
-        let (_, req1) = request(exp1);
-        check(
-          bool,
-          "small enough that the size gate alone would skip incremental",
-          true,
-          Id.Map.length(req1.eval_info_map.statics)
-          < WorkerServer.incremental_min_statics,
-        );
-        let incr1 = run_request(req1);
-        check(
-          bool,
-          "cold run has nothing to reuse",
-          true,
-          Id.Map.is_empty(incr1.reused),
-        );
-        /* the cold run went from scratch (no prev) and still recorded entries */
-        let cold_steps = incr1.steps;
-        check(
-          bool,
-          Printf.sprintf(
-            "cold run is over the cost threshold (%d steps)",
-            cold_steps,
-          ),
-          true,
-          cold_steps >= WorkerServer.incremental_min_prev_steps,
-        );
+      let exp2 = set_addend(2, exp1);
+      let (_, req2) = request(~prev=incr1, exp2);
+      let fib_id = fib_17_id(req2.expr);
+      let incr2 = run_request(req2);
+      check(
+        bool,
+        "the edit reuses fib(17)",
+        true,
+        Id.Map.mem(incr2.reused, fib_id),
+      );
+      /* replayed entries carry their steps, so the gate stays on */
+      check(int, "cost survives reuse", cold_steps, incr2.steps);
 
-        let exp2 = set_addend(2, exp1);
-        let (_, req2) = request(~prev=incr1, exp2);
-        let fib_id = fib_17_id(req2.expr);
-        let incr2 = run_request(req2);
-        check(
-          bool,
-          "the edit reuses fib(17)",
-          true,
-          Id.Map.mem(incr2.reused, fib_id),
-        );
-        /* replayed entries carry their steps, so the gate stays on */
-        check(int, "cost survives reuse", cold_steps, incr2.steps);
-
-        let exp3 = set_addend(3, exp2);
-        let incr3 = run(~prev=incr2, exp3);
-        check(
-          bool,
-          "and the next edit reuses fib(17) again",
-          true,
-          Id.Map.mem(incr3.reused, fib_id),
-        );
-      },
-    );
+      let exp3 = set_addend(3, exp2);
+      let incr3 = run(~prev=incr2, exp3);
+      check(
+        bool,
+        "and the next edit reuses fib(17) again",
+        true,
+        Id.Map.mem(incr3.reused, fib_id),
+      );
+    },
+  );
 
 let test_cheap_small_program_skips_reuse = (): test_case(_) =>
   test_case(
