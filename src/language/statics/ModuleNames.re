@@ -64,7 +64,7 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
   | (Dot(left, { term: Label(label), _ }), Some({ ctx, elab_syn_ty, _ }))
       when Typ.is_module(ctx, elab_syn_ty) =>
     switch (named_by(m, left)) {
-    | Module(path) => Module(Typ.project(path, [label]))
+    | Module(path) => Module(Typ.canonical_path(ctx,Typ.project(path, [label])))
     | Members(_)
     | Parts(_)
     | Nothing => Nothing

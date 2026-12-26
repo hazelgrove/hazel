@@ -2554,6 +2554,7 @@ type second_names = {
   x: string,
   bind: (string, string, string => string) => string,
   place: int,
+  nested: bool,
   binders: (string, string),
 };
 let gen_second_names: QCheck.Gen.t(second_names) = {
@@ -2564,6 +2565,7 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
   and+ x = int_range(0, 9)
   and+ (_, bind) = oneof_list(binders)
   and+ place = int_range(0, 4)
+  and+ nested = bool
   and+ first = oneof_list(["module B", "let b"])
   and+ second = oneof_list(["module C", "let c"]);
   let members = [
@@ -2595,40 +2597,37 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
     x: own ? "s" : nth(values, x),
     bind,
     place,
+    nested,
     binders: (first, second),
   };
+};
+
+/* A second path can also be a member of another module. */
+let with_alias = (~nested, binder, name, body) => {
+  let (prefix,path) = nested ? ("module P = { module Inner = " ++ name ++ " } in ", "P.Inner") : ("",name);
+  let alias = List.last_exn(String.split(binder, ~on=' '));
+  prefix ++ binder ++ " = " ++ path ++ " in " ++ body(alias);
 };
 
 /* The module, a second name for it and a third for that; and in their scope the
    value by the [value]th name at the type by the [at]th. */
 let by_names =
     (
-      { members, ty, x, bind, place, binders: (first, second) },
+      { members, ty, x, bind, place, nested, binders: (first, second) },
       ~at: int,
       ~value: int,
     )
     : string => {
   let signature = signature_text(members);
-  let bound = binder => List.last_exn(String.split(binder, ~on=' '));
   bind(
     signature,
     module_text([], members),
-    name => {
-      let names = [name, bound(first), bound(second)];
-      Printf.sprintf(
-        "%s = %s in %s = %s in %s",
-        first,
-        name,
-        second,
-        bound(first),
-        List.nth_exn(
-          used_at(~signature, ~ty, ~x),
-          place,
-          ~at=List.nth_exn(names, at),
-          ~value=List.nth_exn(names, value),
-        ),
-      );
-    },
+    name => with_alias(~nested,first,name,b =>
+      with_alias(~nested=false,second,b,c=>{
+        let names = [name,b,c];
+        List.nth_exn(used_at(~signature,~ty,~x),place,~at=List.nth_exn(names,at),~value=List.nth_exn(names,value));
+      })
+    ),
   );
 };
 
