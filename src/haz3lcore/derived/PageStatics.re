@@ -115,6 +115,13 @@ let related = (s, local, remote) =>
   | None => local()
   | Some(r) => remote(r)
   };
+/* Run queries over the local walk in the worker. On the page the
+   corresponding relation contains only the requested sites. */
+let resolve = (s: t, ~local, ~remote) =>
+  switch (s) {
+  | Current(_, data) => related(data, local, remote)
+  | Pending(_) => local()
+  };
 let definition_body = (s, id) =>
   optional(
     ask(s, s =>

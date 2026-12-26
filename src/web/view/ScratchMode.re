@@ -972,7 +972,7 @@ module Update = {
               )
             | ResultAction(_) => false
             } =>
-        Updated.return_quiet(model)
+        Updated.return_quiet(~recalculate=true, model)
       | Code({ editor, agent }) =>
         let* new_ed =
           CellEditor.Update.update(~settings, ~mode=Editable, a, editor);
@@ -1252,6 +1252,7 @@ module Update = {
           ? (
             StaticsMode.Remote,
             SlideCheck.prepare(
+              ~autoprobe_mode,
               ~settings,
               ~show_incremental_deco,
               ~requests,

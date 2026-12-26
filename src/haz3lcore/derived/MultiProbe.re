@@ -264,6 +264,13 @@ let has_function_type = (id: Id.t, info_map: PageStatics.t): bool =>
     PageStatics.ty_of(id, info_map) |> Option.exists(~f=is_function_type)
   };
 
+let has_function_type = (id, info_map) =>
+  PageStatics.resolve(
+    info_map,
+    ~local=() => has_function_type(id, info_map),
+    ~remote=r => Id.Map.mem(r.functions, id),
+  );
+
 let term_spans_multiple_rows =
     (id: Id.t, data: TermData.t, measured: Measured.t): bool =>
   TermData.extreme_measures(id, data, measured)
@@ -451,8 +458,14 @@ let candidate_allowed_by_let_hole =
 let candidate_allowed_by_term_sort =
     (candidate_id: Id.t, env: selection_env): bool =>
   PageStatics.is_empty(env.info_map)
-  || Language.Info.is_typable_term(
-       PageStatics.lookup(candidate_id, env.info_map),
+  || PageStatics.resolve(
+       env.info_map,
+       ~local=
+         () =>
+           Language.Info.is_typable_term(
+             PageStatics.lookup(candidate_id, env.info_map),
+           ),
+       ~remote=r => !Id.Map.mem(r.unprobeable, candidate_id),
      );
 
 /* Never probe InfixDelimiterPrefix tiles (partial keywords like `th`

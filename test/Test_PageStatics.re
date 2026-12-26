@@ -383,7 +383,14 @@ let delivered = (~root, ~base, z) => {
         prev: IncrEval.empty,
       },
     );
-  let reply = PageReply.answer(PageReply.question(waiting.editor), cache);
+  let reply =
+    PageReply.answer(
+      {
+        ...PageReply.question(waiting.editor),
+        probe_sites: Some([]),
+      },
+      cache,
+    );
   let full = reply;
   let reply =
     Option.value_map(base^, ~default=full, ~f=previous =>
@@ -423,6 +430,30 @@ let delivered = (~root, ~base, z) => {
     require("displaced", phys_equal(receive(late), late));
     let statics = receive(waiting.statics);
     require("duplicate", phys_equal(receive(statics), statics));
+    let probes = st => {
+      let info_map = Q.of_cache(st);
+      let current = AutoProbePerform.current_toplevel_def(info_map, z);
+      let rows =
+        Option.map(current, ~f=id =>
+          (
+            ProbePerform.function_sugar_param_anchors(info_map, id),
+            ProbeTargets.ids_from_term(
+              ~syntax=now.editor.syntax,
+              ~info_map,
+              id,
+            ),
+          )
+        );
+      let indicated =
+        Option.map(Indicated.index(z), ~f=id =>
+          ProbeTargets.target_subterm_ids(id, info_map)
+        );
+      (current, rows, indicated);
+    };
+    require(
+      "probe and parameter anchors and lines",
+      Poly.equal(probes(statics), probes(now.statics)),
+    );
     let arrived =
       calculate(
         ~is_edited=false,

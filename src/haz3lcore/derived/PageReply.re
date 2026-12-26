@@ -10,6 +10,8 @@ type question = {
   check_only: bool,
   show_incremental_deco: bool,
   previous: option(int),
+  probe_sites: option(list(Id.t)),
+  ancestor: option(Id.t),
   slot: option((Id.t, int)),
   indicated: option(Id.t),
   nearby: list(Id.t),
@@ -41,6 +43,11 @@ let question = (~source=?, editor: Editor.t) => {
     check_only: false,
     show_incremental_deco: false,
     previous: None,
+    probe_sites: Id.Map.is_empty(z.refractors.multis.ids) ? None : Some([]),
+    ancestor:
+      Option.map(List.hd(z.relatives.ancestors), ~f=((ancestor, _)) =>
+        ancestor.id
+      ),
     slot:
       ImpliedHole.slot(
         ~root=editor.root,
@@ -58,6 +65,13 @@ let question = (~source=?, editor: Editor.t) => {
         piece_id(right),
         piece_id(Siblings.neighbor(Left, z.relatives.siblings)),
         selection,
+        Option.bind(selection, ~f=_ =>
+          TermData.get_root_id_using_ranges(
+            z.selection.content,
+            syntax.term_data,
+            syntax.measured,
+          )
+        ),
       ])
       @ syntax.projector_list,
     projections:
@@ -115,7 +129,10 @@ let answer = (q, cache: CachedStatics.t) => {
       )
     );
   let focus =
-    Option.to_list(q.indicated) @ q.nearby @ Id.Map.keys(cache.probe_ids);
+    Option.to_list(q.indicated)
+    @ q.nearby
+    @ Option.value(q.probe_sites, ~default=[])
+    @ Id.Map.keys(cache.probe_ids);
   let definition_bodies =
     collect(
       List.filter_map(focus, ~f=Q.parent(source)),
@@ -169,6 +186,51 @@ let answer = (q, cache: CachedStatics.t) => {
     collect(values(bindings), binding_id =>
       Q.enclosing_let_of_binding(~statics=source, ~binding_id)
     );
+  let anchor_sites =
+    Option.is_none(q.probe_sites)
+      ? []
+      : Option.to_list(q.indicated) @ q.nearby @ Option.to_list(q.ancestor);
+  let toplevel =
+    collect(anchor_sites, id =>
+      AutoProbePerform.toplevel_def_body_id(~statics=source, ~id)
+    );
+  let probe_ids = focus @ values(definitions_of) @ values(toplevel);
+  let params =
+    collect(
+      values(toplevel)
+      @ values(definitions_of)
+      @ Option.value(q.probe_sites, ~default=[]),
+      id =>
+      switch (ProbePerform.function_sugar_param_anchors(source, id)) {
+      | [] => None
+      | args => Some(args)
+      }
+    );
+  let targets_of =
+    collect(probe_ids @ List.concat(values(params)), id =>
+      Some(ProbeTargets.target_subterm_ids(id, source))
+    );
+  /* Row layout is local. MultiProbe asks just two type questions of
+     candidates in TermData. Send the exceptions to the ordinary case
+     (a probeable non-function) only while placing or showing multis. */
+  let (functions, unprobeable) =
+    switch (q.probe_sites, cache.completion) {
+    | (Some(_), Some({ root, source: pieces, _ })) =>
+      let (_, data, _, _) = MakeTerm.syntax_data(~root, pieces);
+      Id.Map.fold(
+        data,
+        ~init=(Id.Map.empty, Id.Map.empty),
+        ~f=(~key as id, ~data as _, (functions, excluded)) =>
+        if (!Info.is_typable_term(Q.lookup(id, source))) {
+          (functions, Id.Map.set(excluded, ~key=id, ~data=()));
+        } else if (MultiProbe.has_function_type(id, source)) {
+          (Id.Map.set(functions, ~key=id, ~data=()), excluded);
+        } else {
+          (functions, excluded);
+        }
+      );
+    | _ => (Id.Map.empty, Id.Map.empty)
+    };
   let problems = errors @ warnings;
   let ids =
     ids
@@ -194,6 +256,12 @@ let answer = (q, cache: CachedStatics.t) => {
     details,
     relations: {
       implied,
+      probe_sites: q.probe_sites,
+      targets_of,
+      toplevel,
+      params,
+      functions,
+      unprobeable,
       definition_bodies,
       sites,
       sorts,

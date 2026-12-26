@@ -10,7 +10,8 @@ open Language;
  * walked into, so a member's def is picked as a top-level one is. A Test
  * target is rewritten to its body (unwrap_test) to probe the boolean
  * condition. */
-let toplevel_def_body_id = (~statics: PageStatics.t, ~id: Id.t): option(Id.t) => {
+let local_toplevel_def_body_id =
+    (~statics: PageStatics.t, ~id: Id.t): option(Id.t) => {
   open Language;
 
   let unwrap_test = (id: Id.t): Id.t =>
@@ -275,6 +276,13 @@ let toplevel_def_body_id = (~statics: PageStatics.t, ~id: Id.t): option(Id.t) =>
   | None => None
   };
 };
+
+let toplevel_def_body_id = (~statics, ~id) =>
+  PageStatics.resolve(
+    statics,
+    ~local=() => local_toplevel_def_body_id(~statics, ~id),
+    ~remote=r => Id.Map.find(r.toplevel, id),
+  );
 
 let clear_autoprobe =
     (~syntax: CachedSyntax.t, ~info_map: PageStatics.t, z: Zipper.t): Zipper.t =>

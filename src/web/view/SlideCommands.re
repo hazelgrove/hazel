@@ -4,7 +4,7 @@ open Js_of_ocaml;
 /* Only commands can start a wait. Subsequent keys belong behind the
    command, including another command which might start its own wait. */
 type wait = {
-  request_id: int,
+  mutable request_id: int,
   view_id: int,
   cursor: Zipper.t,
   command: CodeEditable.Update.t,
@@ -35,6 +35,25 @@ let clear = () => {
   dismiss := (() => ());
 };
 
+/* Step into can name a dynamically chosen function far from the caret.
+   The other gestures may need the row candidates for a new multi. */
+let probe_sites = (key: CodeEditable.Update.t) =>
+  switch (key) {
+  | Perform(Probe(Pin(call))) => Some(call)
+  | Perform(Probe(StepInto(_, frame))) =>
+    Some([frame.id, ...Option.to_list(frame.fn_def_id)])
+  | Perform(Probe(ToggleManual | ToggleAuto | ToggleStatics)) => Some([])
+  | _ => None
+  };
+let needs_probe_sites = (key, statics: CachedStatics.t) =>
+  switch (probe_sites(key), statics.relations) {
+  | (Some(ids), Some(r)) =>
+    !
+      Option.exists(r.probe_sites, ~f=sites =>
+        List.is_empty(ids) || Poly.equal(sites, ids)
+      )
+  | _ => false
+  };
 let hold = (~arm, action, model: CodeEditable.Model.t) => {
   let z = model.editor.state.zipper;
   let request_id = model.statics.requested;
@@ -49,7 +68,10 @@ let hold = (~arm, action, model: CodeEditable.Model.t) => {
   | _ =>
     clear();
     if (WorkerClient.slides^
-        && CachedStatics.outdated(model.statics)
+        && (
+          CachedStatics.outdated(model.statics)
+          || needs_probe_sites(action, model.statics)
+        )
         && Option.is_none(model.statics.catch_up)
         && requires(action, z)) {
       let wait = {

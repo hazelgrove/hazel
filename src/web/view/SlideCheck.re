@@ -40,7 +40,13 @@ let policy =
   );
 
 let prepare =
-    (~settings, ~show_incremental_deco, ~requests, cell: CellEditor.Model.t)
+    (
+      ~autoprobe_mode,
+      ~settings,
+      ~show_incremental_deco,
+      ~requests,
+      cell: CellEditor.Model.t,
+    )
     : CellEditor.Model.t => {
   let result = cell.result;
   let { editor, statics, view_id, _ }: CodeEditable.Model.t = cell.editor;
@@ -66,6 +72,26 @@ let prepare =
       && !WorkerClient.is_abandoned(f.request_id)
       && WorkerProgram.same_input(input, f.input)
     );
+  let command =
+    Option.filter(SlideCommands.pending^, ~f=w =>
+      w.view_id == view_id && w.request_id == statics.requested
+    );
+  let probe_sites =
+    switch (
+      Option.bind(command, ~f=w => SlideCommands.probe_sites(w.command))
+    ) {
+    | Some(_) as sites => sites
+    | None when !AutoProbe.equal(autoprobe_mode, Off) => Some([])
+    | None => question.probe_sites
+    };
+  let question = {
+    ...question,
+    probe_sites,
+  };
+  let input = {
+    ...input,
+    question: Some(question),
+  };
   let (statics, result) =
     switch (same) {
     | Some(f) when Poly.equal(input.question, f.input.question) => (
@@ -112,6 +138,11 @@ let prepare =
               Util.Calc.get_saved(Language.IncrEval.empty, result.incr_eval),
           },
         );
+      /* A command may enlarge the current question without changing
+         the program. Its original deadline and cursor still apply. */
+      if (Option.is_some(same)) {
+        Option.iter(command, ~f=w => w.request_id = request_id);
+      };
       let previous =
         Option.bind(current^, ~f=f =>
           switch (f.input.program) {

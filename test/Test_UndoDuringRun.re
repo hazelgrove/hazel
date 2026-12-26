@@ -610,6 +610,10 @@ let ordered = ((which, keys, deliveries)) => {
         Perform(Move(Goal(BindingSiteOfIndicatedVar))),
       )
     | 2 => ("let y = 1 in y + ", "2", Perform(Probe(ToggleManual)))
+    | 3 => ("let x = 1 in x + ", "1", Perform(Select(Term(Current))))
+    | 4 => ("let f : Int -> Int = ", "?", Perform(Introduce))
+    | 5 => ("^slide", "r", Perform(Insert(" ")))
+    | 6 => ("let f(x) = x + 1 in f(2) + ", "1", Perform(Probe(ToggleAuto)))
     | _ => (
         "let x = 1 in x + tru",
         "e",
@@ -671,12 +675,16 @@ let ordered = ((which, keys, deliveries)) => {
               if (Haz3lcore.CachedStatics.outdated(editor.statics)) {
                 fail("unanswered check");
               };
+              let z = editor.editor.state.zipper;
+              let probes = Haz3lcore.CachedStatics.probe_ids_of_zipper(z);
               answer :=
-                Haz3lcore.Printer.of_zipper(
-                  ~holes="?",
-                  ~caret="|",
-                  editor.editor.state.zipper,
-                );
+                Int.to_string(Util.Id.Map.length(probes))
+                ++ " probes, "
+                ++ Haz3lcore.Printer.of_zipper(
+                     ~holes="?",
+                     ~caret="|",
+                     editor.editor.state.zipper,
+                   );
             },
           ),
     );
@@ -693,7 +701,7 @@ let ordered = ((which, keys, deliveries)) => {
 let command_rows =
   QCheck.(
     triple(
-      int_bound(3),
+      int_bound(7),
       list_size(Gen.int_range(1, 4), int_bound(9)),
       int_bound(255),
     )

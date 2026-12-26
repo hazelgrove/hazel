@@ -4,6 +4,12 @@ open Language;
 /* Relations that cannot be recovered from individual inspector records. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type relations = {
+  probe_sites: option(list(Util.Id.t)),
+  targets_of: Util.Id.Map.t(list(Util.Id.t)),
+  toplevel: Util.Id.Map.t(Util.Id.t),
+  params: Util.Id.Map.t(list(Util.Id.t)),
+  functions: Util.Id.Map.t(unit),
+  unprobeable: Util.Id.Map.t(unit),
   implied: option(((Util.Id.t, int), Util.Id.t)),
   definition_bodies: Util.Id.Map.t(Util.Id.t),
   sites: Util.Id.Map.t(list(Util.Id.t)),
