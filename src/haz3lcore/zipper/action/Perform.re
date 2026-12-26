@@ -989,6 +989,25 @@ let rec go_in =
   let (syntax_main, root_main) = (syntax, root);
   let (frame, around) = Zipper.split_frame(state.zipper);
   switch (around, a) {
+  /* The projector to remove is the one around the splice: the caret
+     leaves the splice for its right, where that projector is
+     indicated. */
+  | ([_, ..._], Project(RemoveIndicated)) =>
+    switch (Move.exit_current_splice(Right, state.zipper)) {
+    | Some(zipper) =>
+      run(
+        ~settings,
+        ~statics,
+        ~syntax,
+        ~root,
+        a,
+        {
+          ...state,
+          zipper,
+        },
+      )
+    | None => run(~settings, ~statics, ~syntax, ~root, a, state)
+    }
   | ([], _)
   /* These name a projector by its index, or a splice by its id. */
   | (_, Project(_) | Move(SplicePoint(_)) | Select(Resize(SplicePoint(_)))) =>
