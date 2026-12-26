@@ -312,6 +312,8 @@ let item_programs = (~root): array(string) => {
       "  test 1 == 1 end;\n  type T = Int;\n  let f = fun x -> if x then let z = 3 in\nz else 4",
       "M.f",
     ),
+    "let j = of_jdmt a |- b end" ++ sep ++ " j",
+    "let f(x) = x + 1" ++ sep ++ " f(^^probe(3))",
     outer("  type T = Int", "let x : M.T = 1" ++ sep ++ "\nx + x"),
   |];
 };

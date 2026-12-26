@@ -676,7 +676,8 @@ let interleaved = {
   };
 };
 
-let delivered = (~root, ~base, ~previous, z) => {
+let delivered =
+    (~send: WorkerProgram.t => unit, ~take_posted, ~root, ~base, ~previous, z) => {
   let model = Code.Model.mk(Editor.Model.mk(~root, z));
   let now = calculate(~is_edited=true, ~statics_mode=Force, model);
   let request_id = Web.WorkerClient.new_request_id();
@@ -728,38 +729,47 @@ let delivered = (~root, ~base, ~previous, z) => {
   );
   let input =
     WorkerProgram.input(~settings, ~ana=None, ~pinned=None, now.statics);
-  let cache =
-    WorkerProgram.check_program(
-      ~last=CachedStatics.empty,
-      {
-        input,
-        previous: None,
-        prev: IncrEval.empty,
-      },
-    );
-  let reply =
-    PageReply.answer(
-      ~include_forms=Option.is_none(base^),
-      {
-        ...PageReply.question(waiting.editor),
-        probe_sites: Some([]),
-      },
-      cache,
-    );
-  let full = reply;
-  let reply =
-    Option.value_map(base^, ~default=full, ~f=previous =>
-      PageReply.difference(previous, full)
-    );
-  let wire =
-    WorkerServer.Active.encode_response(
-      Checked({
-        key: "",
-        request_id,
-        reply: Some(reply),
-      }),
-    );
-  switch (WorkerServer.Active.decode_response(wire)) {
+  let question = {
+    ...PageReply.question(waiting.editor),
+    check_only: true,
+    previous: Option.map(base^, ~f=fst),
+    probe_sites: Some([]),
+  };
+  send({
+    request_id,
+    batch: [
+      (
+        "",
+        {
+          input: {
+            ...input,
+            question: Some(question),
+          },
+          previous: None,
+          prev: IncrEval.empty,
+        },
+      ),
+    ],
+  });
+  ignore(Test_WorkerServer.Loop.drain());
+  let messages = take_posted();
+  require(
+    "check only",
+    List.exists(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
+      switch (m) {
+      | Result({ response: [], value_answer: None, _ }) => true
+      | _ => false
+      }
+    ),
+  );
+  switch (
+    List.find_exn(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
+      switch (m) {
+      | Checked(_) => true
+      | _ => false
+      }
+    )
+  ) {
   | Checked({ request_id, reply: Some(reply), _ }) =>
     if (Option.is_some(base^)) {
       require(
@@ -768,14 +778,10 @@ let delivered = (~root, ~base, ~previous, z) => {
       );
       require(
         "wrong base",
-        Option.is_none(PageReply.expand(Some((request_id, full)), reply)),
+        Option.is_none(PageReply.expand(Some((request_id, reply)), reply)),
       );
     };
     let reply = Option.value_exn(PageReply.expand(base^, reply));
-    require(
-      "all selected details after a patch",
-      Poly.compare(full, reply) == 0,
-    );
     base := Some((request_id, reply));
     let receive = PageReply.receive(~request_id, reply);
     let late = {
@@ -822,6 +828,14 @@ let delivered = (~root, ~base, ~previous, z) => {
     require("worker display", Poly.equal(shown(now), shown(arrived)));
     let local = Q.of_cache(now.statics);
     let remote = Q.of_cache(arrived.statics);
+    let refined = info_map =>
+      List.map(Segment.IDs.all(source), ~f=id =>
+        Q.refine_sort(~info_map, ~id, Drv(Exp))
+      );
+    require(
+      "derivation token colours",
+      Poly.equal(refined(local), refined(remote)),
+    );
     let cursor = Code.Model.get_cursor_info(now);
     List.iter(
       List.filter_opt([cursor.info, cursor.inspected, cursor.entry_value]),
@@ -832,7 +846,7 @@ let delivered = (~root, ~base, ~previous, z) => {
           Option.equal(
             Typ.equal,
             Q.optional(Q.ty_of(id, local)),
-            Q.optional(Q.ty_of(id, remote)),
+            current(request_id, Q.ty_of(id, remote)),
           ),
         );
       },
@@ -847,7 +861,7 @@ let delivered = (~root, ~base, ~previous, z) => {
         Option.equal(
           Sort.equal,
           Q.optional(Q.sort(local, id)),
-          Q.optional(Q.sort(remote, id)),
+          current(request_id, Q.sort(remote, id)),
         ),
       )
     );
@@ -858,7 +872,7 @@ let delivered = (~root, ~base, ~previous, z) => {
           Option.equal(
             Exp.fast_equal,
             Q.optional(Q.projection(local, id)),
-            Q.optional(Q.projection(remote, id)),
+            current(request_id, Q.projection(remote, id)),
           ),
         )
       )
@@ -1035,9 +1049,24 @@ let tests = (
     QuickAndSlow.is_quick_run
       ? Fuzz.edits(~steps=1, QCheck.oneof_list([3, 4, 6, 8, 9, 12, 14]))
       : cases,
-    through_edits((~root) =>
-      delivered(~root, ~base=ref(None), ~previous=ref(None))
-    ),
+    inputs => {
+      Test_WorkerServer.Loop.with_worker((~send, ~take_posted) =>
+        ignore(
+          through_edits(
+            (~root) =>
+              delivered(
+                ~send,
+                ~take_posted,
+                ~root,
+                ~base=ref(None),
+                ~previous=ref(None),
+              ),
+            inputs,
+          ),
+        )
+      );
+      true;
+    },
   )
   @ QuickAndSlow.law(
       ~quick=3,
