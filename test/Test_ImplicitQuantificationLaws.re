@@ -1681,6 +1681,8 @@ let gen_nested = (~mixed=false, rs) => {
           ("p", "(1,2,3)"),
           ("p", "true"),
           ("p", "(let u = (1,2) in u)"),
+          ("(let t = (x=[p],y=0) in t)", "([(true,3),(1,2)],1)"),
+          ("(let t = (x=p,y=0) in t)", "((let u=(1,2) in u),1)"),
           ("p", "(" ++ y ++ "=false," ++ x ++ "=1)"),
         ],
         rs,

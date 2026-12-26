@@ -137,11 +137,6 @@ let part_of = (ctx: Ctx.t, ty: Typ.t, part: Grammar.type_part): option(Typ.t) =>
     };
   };
 
-let at_parts = (ctx, ty, path) =>
-  List.fold(path, ~init=Some(ty), ~f=(ty, part) =>
-    Option.bind(ty, ~f=part_of(ctx, _, part))
-  );
-
 let is_bound = (ctx: Ctx.t, x: TyVar.t): bool =>
   Option.is_some(Ctx.newest_tvar_or_var(ctx, x));
 
@@ -220,7 +215,9 @@ let solve =
   let known = (~outer: Ctx.t, id: Id.t, path): option(Typ.t) =>
     switch (find(id)) {
     | Some((_, { is: Bound(ty), ctx, _ })) =>
-      at_parts(ctx, ty, path)
+      List.fold(path, ~init=Some(ty), ~f=(ty, part) =>
+        Option.bind(ty, ~f=part_of(ctx, _, part))
+      )
       |> Option.map(~f=ty =>
            Option.value(taken_out(~inner=ctx, ~outer, ty), ~default=ty)
          )
@@ -371,66 +368,97 @@ let solve =
     )
     |> Option.value(~default=[]);
   };
-  /* A type can label a part of a list only if the other expressions
-     could be checked there. Use the same arrangement of literal entries
-     as statics. A value can only take a label around the whole value. */
-  let rec fits = (ctx, ~literal, expected, given) =>
-    Typ.is_consistent(ctx, expected, given)
-    || (
-      switch (Typ.strip_wrappers(given).term) {
-      | Prod(entries) when literal =>
-        Option.exists(
-          LabeledTupleStaticsHelpers.labels_missing_around(
-            ctx,
-            expected,
-            entries,
-          ),
-          ~f=((_, ty)) => {
-            let (entries, fields) =
-              MatchedTyp.prod_strict(ctx, entries, TupleEntry.term_claim, ty);
-            Option.exists(fields, ~f=fields =>
-              List.for_all2_exn(fields, entries, ~f=(field, entry) =>
-                TupleEntry.may_line_up(
-                  Typ.label_claim(field),
-                  TupleEntry.term_claim(entry),
+  /* The facts about a part and the facts about each of its children. */
+  let level = offers => {
+    let (here, below) =
+      List.partition_map(
+        offers,
+        ~f=
+          fun
+          | ([], given) => First(given)
+          | ([part, ...rest], given) => Second((part, (rest, given))),
+      );
+    (here, Map.Poly.of_alist_multi(below));
+  };
+  /* Follow the original entry through the same arrangement as statics.
+     For [(u,1),t] with t = (x=p,y=0), the facts at Entry(0,2) say that
+     u is a value. It cannot take labels inside it, even though a tuple
+     literal with the same type could. */
+  let rec fits_all = (resolve, ctx, offers, ty) => {
+    let (here, below) = level(offers);
+    /* All literals at this path share the facts about their children.
+       Check each child just once against a given field type. */
+    let checked = ref(Map.Poly.empty);
+    let child = (part, expected, given) =>
+      switch (Map.find(below, part)) {
+      | None => Typ.is_consistent(ctx, expected, given)
+      | Some(offers) =>
+        let seen = Map.find_multi(checked^, part);
+        List.mem(seen, expected, ~equal=Typ.equal)
+        || {
+          checked := Map.add_multi(checked^, ~key=part, ~data=expected);
+          fits_all(resolve, ctx, offers, expected);
+        };
+      };
+    let rec fits = (~literal, expected, given) =>
+      /* A list can already have type [?] because its elements disagree.
+         Check the elements before accepting a more specific type. */
+      Typ.is_unknown(expected)
+      || (
+        switch (Typ.strip_wrappers(given).term) {
+        | Prod(entries) when literal =>
+          Option.exists(
+            LabeledTupleStaticsHelpers.labels_missing_around(
+              ctx,
+              expected,
+              entries,
+            ),
+            ~f=((_, ty)) => {
+              let claim = ((_, e)) => TupleEntry.term_claim(e);
+              let (entries, fields) =
+                MatchedTyp.prod_strict(
+                  ctx,
+                  List.zip_exn(TupleEntry.paths(entries), entries),
+                  claim,
+                  ty,
+                );
+              Option.exists(fields, ~f=fields =>
+                List.for_all2_exn(fields, entries, ~f=(field, (part, entry)) =>
+                  TupleEntry.may_line_up(
+                    Typ.label_claim(field),
+                    TupleEntry.term_claim(entry),
+                  )
+                  && child(
+                       part,
+                       TupleEntry.value(field),
+                       TupleEntry.value(entry),
+                     )
                 )
-                && fits(
-                     ctx,
-                     ~literal,
-                     TupleEntry.value(field),
-                     TupleEntry.value(entry),
-                   )
-              )
-            );
-          },
-        )
-      /* Anything other than a tuple literal may be a field's value.
-         Only list literals can also take labels on their elements. */
-      | _ =>
-        switch (
-          LabeledTupleStaticsHelpers.sole_labeled_field(ctx, expected),
-          Typ.strip_wrappers(given).term,
-        ) {
-        | (Some((_, _, inner)), _) => fits(ctx, ~literal, inner, given)
-        | (None, List(elem)) when literal =>
-          Option.exists(MatchedTyp.list_strict(ctx, expected), ~f=ty =>
-            fits(ctx, ~literal, ty, elem)
+              );
+            },
           )
-        /* No field around it or elements inside it to relabel. */
-        | (None, _) => false
+        /* Any value can take a label around it. Only a list literal
+           can also take labels on its elements. */
+        | _ =>
+          switch (
+            LabeledTupleStaticsHelpers.sole_labeled_field(ctx, expected),
+            Typ.strip_wrappers(given).term,
+          ) {
+          | (Some((_, _, inner)), _) =>
+            Typ.is_consistent(ctx, expected, given)
+            || fits(~literal, inner, given)
+          | (None, List(elem)) when literal =>
+            Option.exists(MatchedTyp.list_strict(ctx, expected), ~f=ty =>
+              child(Grammar.Element, ty, elem)
+            )
+          /* No field around it or elements inside it to relabel. */
+          | (None, _) => Typ.is_consistent(ctx, expected, given)
+          }
         }
-      }
-    );
-  /* A literal may contain a variable. For [(u,1),t] where t is (p,0),
-     the type of p must fit u as a value, even if a literal with u's
-     type would fit. Check the evidence already recorded at each path. */
-  let fits_all = (resolve, ctx, offers, ty) =>
-    List.for_all(offers, ~f=((path, (origin, (inner, other)))) => {
-      switch (at_parts(ctx, ty, path)) {
-      /* Where adding labels changes the path, the enclosing tuple's
-         arrangement decides which entry goes where. */
-      | None => true
-      | Some(expected) =>
+      );
+    List.for_all(
+      here,
+      ~f=((origin, (inner, other))) => {
         let literal =
           switch (origin) {
           | Joined
@@ -442,26 +470,20 @@ let solve =
           };
         Option.exists(
           taken_out(~inner, ~outer=ctx, resolve(inner, other)),
-          ~f=fits(ctx, ~literal, expected),
+          ~f=fits(~literal, ty),
         );
-      }
-    });
+      },
+    );
+  };
   /* Start with what statics found for the literal. At each part use what
      the expressions checked there say together, if they agree. If they
      don't, the list or branch keeps its original meet (possibly ?). */
   let rec at_path = (resolve, ctx, offers) => {
-    let (here, below) =
-      List.partition_map(
-        offers,
-        ~f=
-          fun
-          | ([], given) => First(given)
-          | ([part, ...rest], given) => Second((part, (rest, given))),
-      );
+    let (here, below) = level(offers);
     /* Meet a part once, in the scope of the use. On disagreement
        (e.g. [p,true]) leave the enclosing meet as statics found it. */
     let children =
-      Map.Poly.of_alist_multi(below)
+      below
       |> Map.filter_map(~f=offers => {
            let types =
              List.map(at_path(resolve, ctx, offers), ~f=((_, (inner, ty))) =>
