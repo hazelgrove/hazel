@@ -10,6 +10,10 @@ module Request = {
     expr: Language.Exp.t,
     eval_info_map: Language.EvalInfo.t,
     prev: Language.EvaluatorState.incr_eval,
+    /* The editor's foreign store (ForeignStore.snapshot): the program's
+       queries read the store, and the worker has none of its own
+       (^ticket(1071)). */
+    foreign: list((string, Language.Exp.t)),
   };
   [@deriving (show, sexp, yojson)]
   type batch = list((key, value));
@@ -216,7 +220,8 @@ let error_response = exn =>
   };
 
 let evaluate_sync = (req_value: Request.value): Response.value => {
-  let Request.{ expr, eval_info_map, prev } = req_value;
+  let Request.{ expr, eval_info_map, prev, foreign } = req_value;
+  Language.ForeignStore.replace_all(foreign);
   switch (
     Language.Evaluator.evaluate(
       ~prev,
@@ -310,7 +315,9 @@ let timed_eval: 'a. (unit => 'a) => 'a = f => {
 };
 
 let start_evaluation = (req_value: Request.value): evaluation_start => {
-  let Request.{ expr, eval_info_map, prev } = req_value;
+  let Request.{ expr, eval_info_map, prev, foreign } = req_value;
+  /* the worker's store becomes the editor's copy, before the run */
+  Language.ForeignStore.replace_all(foreign);
   switch (
     Language.Evaluator.start_yielding_evaluation(
       ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,

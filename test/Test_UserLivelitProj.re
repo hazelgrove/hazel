@@ -719,6 +719,149 @@ let effect_tests = {
   ];
 };
 
+/* (foreign-ref design) Foreign data lives in ForeignStore, not in the
+   text: init's foreign_new and update's foreign_set write the store when the
+   run reaches its model, the ref in the model keeps the value it started
+   from, and foreign_get, in an update or a view, and foreign_query read the
+   store. */
+let foreign_tests = {
+  module P = Test_Evaluator_Prelude;
+  let program =
+    "let ^f = { type Model = ForeignRef; type Action = Int; type Expansion = Int; "
+    ++ "let init = foreign_new(1); "
+    ++ "let update = fun m -> fun a -> Bind((foreign_get(m), fun n -> "
+    ++ "Bind((foreign_set((m, n + a)), fun u -> Pure(m))))); "
+    ++ "let view = fun m -> Bind((foreign_get(m), fun n -> "
+    ++ "Pure(Text(string_of_int(n))))); "
+    ++ "let expand = fun m -> 0 "
+    ++ "} in ^^livelit(^f(ForeignRef((\"f0\", 1))))";
+  let value = () => {
+    let (_, info) = Test_LivelitProj.info_of_first_projector(program);
+    switch (Ctx.lookup_livelit(Test_LivelitProj.exp_info(info).ctx, "f")) {
+    | Some({ impl: Defined(Some(def)), id, _ }) =>
+      switch (
+        UserLivelitEval.definition(
+          ~statics_at=info.statics_at,
+          ~binder=id,
+          def,
+        )
+      ) {
+      | Ok(value) => value
+      | Error(err) => fail(err)
+      }
+    | Some({ impl: Defined(None) | Builtin(_), _ })
+    | None => fail("no defined livelit f in " ++ program)
+    };
+  };
+  let int = IdTagged.FreshGrammar.Exp.int;
+  [
+    test_case(
+      "init's foreign_new stores its value under a fresh id", `Quick, () =>
+      switch (UserLivelitEval.init_effects(value())) {
+      | Ok((model, [])) =>
+        switch (UserLivelitEval.of_foreign_ref(model)) {
+        | Some((id, _)) =>
+          check(
+            option(P.dhexp_typ),
+            "the store",
+            Some(int(1)),
+            ForeignStore.find(id),
+          )
+        | None => fail("the model is not a ForeignRef")
+        }
+      | Ok(_) => fail("init made splices")
+      | Error(err) => fail(err)
+      }
+    ),
+    test_case(
+      "update reads and writes the store, and view reads it",
+      `Quick,
+      () => {
+        let value = value();
+        let model = UserLivelitEval.foreign_ref("f-update", int(1));
+        switch (UserLivelitEval.update_effects(value, model, int(4))) {
+        | Ok((_, [])) => ()
+        | Ok(_) => fail("update made splices")
+        | Error(err) => fail(err)
+        };
+        check(
+          option(P.dhexp_typ),
+          "1 + 4 stored",
+          Some(int(5)),
+          ForeignStore.find("f-update"),
+        );
+        switch (UserLivelitEval.view(~use=Id.mk(), value, model)) {
+        | Ok(html) =>
+          check(
+            P.testable_exp(~ignore_constructor_types=true, ()),
+            "the view drew the stored value",
+            P.parse_and_evaluate("Text(\"5\")"),
+            html,
+          )
+        | Error(err) => fail(err)
+        };
+      },
+    ),
+    test_case("foreign_query reads the store", `Quick, () => {
+      ForeignStore.set("q-store", int(5));
+      check(
+        P.dhexp_typ,
+        "the stored value, projected",
+        int(6),
+        P.parse_and_evaluate(
+          "foreign_query(ForeignRef((\"q-store\", 1)), fun x -> x + 1, 1.)",
+        ),
+      );
+      check(
+        P.dhexp_typ,
+        "an id with nothing stored reads the ref's own value",
+        int(4),
+        P.parse_and_evaluate(
+          "foreign_query(ForeignRef((\"q-never\", 3)), fun x -> x + 1, 1.)",
+        ),
+      );
+    }),
+    /* (^ticket(1071)) a field read or a case on a query value elaborates
+       to foreign_query, so it reads the store */
+    test_case("a read of a query elaborates to foreign_query", `Quick, () => {
+      let q =
+        "let q = (foreign_ref = ForeignRef((\"q-read\", 3)), period = 1., "
+        ++ "project = fun x : Int -> (n = x, m = x + 1)) in ";
+      let calls = src =>
+        String.is_substring(
+          Exp.show(P.elaborate(P.parse_exp(q ++ src))),
+          ~substring="foreign_query",
+        );
+      check(bool, "a field read", true, calls("q.n"));
+      check(
+        bool,
+        "a case",
+        true,
+        calls("case q | (n = a, m = b) => a + b end"),
+      );
+      check(
+        P.dhexp_typ,
+        "the field, before a write",
+        int(3),
+        P.parse_and_evaluate(q ++ "q.n"),
+      );
+      ForeignStore.set("q-read", int(10));
+      check(
+        P.dhexp_typ,
+        "the field, after a write",
+        int(11),
+        P.parse_and_evaluate(q ++ "q.m"),
+      );
+      check(
+        P.dhexp_typ,
+        "the case, after a write",
+        int(21),
+        P.parse_and_evaluate(q ++ "case q | (n = a, m = b) => a + b end"),
+      );
+    }),
+  ];
+};
+
 /* A model an update answers, with the splices it makes or sets, written
    into the use (SpliceStore): a ref becomes the splice it names. */
 let splice_store_tests = {
@@ -780,5 +923,6 @@ let tests = (
   @ init_tests
   @ cache_tests
   @ effect_tests
+  @ foreign_tests
   @ splice_store_tests,
 );

@@ -91,6 +91,9 @@ module Color: {
 /* A prelude alias entry; PARAMS (default none) give its kind. */
 let create_type_alias: (~params: list(TPat.t)=?, string, Typ.t) => Ctx.entry;
 let builtins: list(BuiltinsUtil.hazel_fn);
+/* %foreign_value((id, init)): ForeignStore's value under id, else init */
+let foreign_value_name: string;
+let foreign_value: BuiltinsUtil.fn;
 let constructor_entries: list(Ctx.entry);
 let of_atom_compare: ((string, Atom.compare_entry)) => BuiltinsUtil.fn;
 let invert_ord: BuiltinsUtil.fn;

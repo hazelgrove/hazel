@@ -21,6 +21,9 @@ module Model = {
     cached_settings: Calc.saved(CoreSettings.t),
     elab: Calc.saved(Exp.t),
     cached_targets: Calc.saved(Sample.targets), /* Input targets for cache invalidation */
+    /* ForeignStore.version at the last run: a write to foreign data runs
+       the program again, since its queries read the store (^ticket(1071)) */
+    cached_foreign: Calc.saved(int),
     result: Calc.t(ProgramResult.t(ProgramResult.inner)),
     dynamics: Calc.saved(option(Dynamics.t)),
     /* The cache that the last finished evaluation left. */
@@ -42,6 +45,7 @@ module Model = {
     cached_settings: Calc.Pending,
     elab: Calc.Pending,
     cached_targets: Calc.Pending,
+    cached_foreign: Calc.Pending,
     result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
     dynamics: Calc.Pending,
     incr_eval: Calc.Pending,
@@ -68,6 +72,7 @@ module Model = {
         cached_settings: Calc.Pending,
         elab: Calc.Pending,
         cached_targets: Calc.Pending,
+        cached_foreign: Calc.Pending,
         result: Calc.NewValue(ProgramResult.awaiting_worker_ack),
         dynamics: Calc.Pending,
         incr_eval: Calc.Pending,
@@ -251,6 +256,7 @@ module Update = {
           cached_settings,
           elab,
           cached_targets,
+          cached_foreign,
           result,
           dynamics,
           incr_eval,
@@ -273,13 +279,17 @@ module Update = {
         statics.targets,
         cached_targets,
       );
+    let foreign = Calc.set(Language.ForeignStore.version^, cached_foreign);
 
     /* Previous incremental map, if the last evaluation produced one. Pull
      * from the saved field so it survives intermediate pending states
      * (during which `result` itself is ResultPending). What an evaluation
      * that an edit cut short has sent is not added: entries hold for each
      * other only when one evaluation made or reused them all. */
-    let prev_incr = incr_eval |> Calc.get_saved(IncrEval.empty);
+    /* a cache from before a foreign write may hold a query's old answer */
+    let prev_incr =
+      Calc.is_new(foreign)
+        ? IncrEval.empty : incr_eval |> Calc.get_saved(IncrEval.empty);
     /* Project statics to the serializable slice the incremental evaluator
      * needs. The raw info_map can't cross postMessage because LivelitCtx
      * entries contain OCaml closures. Lazy so unchanged updates skip
@@ -298,7 +308,8 @@ module Update = {
         let.calc_t elab = elab
         // TODO[Matt]: We could make this more fine-grained, we only care about one setting
         and.calc settings = settings
-        and.calc _ = targets;
+        and.calc _ = targets
+        and.calc _ = foreign;
         switch (queue_worker) {
         // Dynamics is off:
         | _ when !settings.dynamics => ProgramResult.awaiting_worker_ack
@@ -308,6 +319,7 @@ module Update = {
             expr: elab,
             eval_info_map: Lazy.force(eval_info_map),
             prev: prev_incr,
+            foreign: Language.ForeignStore.snapshot(),
           });
           ProgramResult.awaiting_worker_ack;
         // Using the main thread:
@@ -317,6 +329,7 @@ module Update = {
               expr: elab,
               eval_info_map: Lazy.force(eval_info_map),
               prev: prev_incr,
+              foreign: Language.ForeignStore.snapshot(),
             })
           ) {
           | Ok((exp, state)) =>
@@ -487,6 +500,7 @@ module Update = {
         cached_settings: settings |> Calc.save,
         elab: elab |> Calc.save,
         cached_targets: targets |> Calc.save,
+        cached_foreign: foreign |> Calc.save,
         result: result |> Calc.make_old,
         dynamics: dynamics |> Calc.save,
         incr_eval: incr_eval |> Calc.save,

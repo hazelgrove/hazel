@@ -7,6 +7,7 @@ module Request: {
     expr: Language.Exp.t,
     eval_info_map: Language.EvalInfo.t,
     prev: Language.EvaluatorState.incr_eval,
+    foreign: list((string, Language.Exp.t)),
   };
   [@deriving (show, sexp, yojson)]
   type batch = list((key, value));

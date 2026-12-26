@@ -46,7 +46,13 @@ let no_splices: view_handlers;
 let splice_ref: (string, Exp.t) => Exp.t;
 let of_splice_ref: Exp.t => option((string, Exp.t));
 
-/* init and update, with the splice effects they ask for, in order. */
+/* `ForeignRef((id, value))`, and the id and value a ref holds. */
+let foreign_ref: (string, Exp.t) => Exp.t;
+let of_foreign_ref: Exp.t => option((string, Exp.t));
+
+/* init and update, with the splice effects they ask for, in order. Their
+   foreign writes (foreign_new, foreign_set) go to ForeignStore when they
+   run to their model. */
 let init_effects: Exp.t => result((Exp.t, list(splice_effect)), string);
 let update_effects:
   (Exp.t, Exp.t, Exp.t) => result((Exp.t, list(splice_effect)), string);

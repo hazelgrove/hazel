@@ -16,7 +16,8 @@ let primitives =
   @ List.map(~f=fn_builtin, BuiltinsBase.numeric_fns)
   @ List.map(~f=const_builtin, BuiltinsBase.numeric_constants)
   @ List.map(~f=fn_builtin, BuiltinsTupleOperations.builtins)
-  @ List.map(~f=fn_builtin, BuiltinsColor.builtins);
+  @ List.map(~f=fn_builtin, BuiltinsColor.builtins)
+  @ [fn_builtin(BuiltinsADT.foreign_value)];
 
 let builtins =
   List.sort(

@@ -1136,6 +1136,7 @@ let test_scratch_drv_refresh_statics = () => {
                 goal_cell.editor.statics.info_map,
               ),
             prev: IncrEval.empty,
+            foreign: [],
           })
         ) {
         | Ok((result, state)) =>
