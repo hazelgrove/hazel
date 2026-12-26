@@ -1,4 +1,3 @@
-open Util;
 open Haz3lcore;
 
 /* A splice's sub-editor: a view of the main editor through one splice. The

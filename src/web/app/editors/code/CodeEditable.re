@@ -1131,10 +1131,7 @@ module View = {
       !is_sub
       && (globals.settings.show_incremental_deco || pending_eval_ids != []);
     let incr_eval_deco =
-      incr_eval_overlay_for(
-        ~incr_eval,
-        ~show=show_incr_eval,
-        incr_eval =>
+      incr_eval_overlay_for(~incr_eval, ~show=show_incr_eval, incr_eval =>
         Highlight.incr_eval(
           ~font_metrics=globals.font_metrics,
           ~syntax=model.editor.syntax,

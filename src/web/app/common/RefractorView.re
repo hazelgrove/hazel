@@ -62,7 +62,9 @@ let mk_data =
   /* measure + cull BEFORE building per-refractor data: in All mode there are
    * hundreds of refractors but few on screen, so building all then discarding dominated cost */
   Id.Map.to_alist(refractors)
-  |> List.filter(~f=((id, _)) => CachedSyntax.frame_owns_id(frame, id, syntax))
+  |> List.filter(~f=((id, _)) =>
+       CachedSyntax.frame_owns_id(frame, id, syntax)
+     )
   |> List.filter_map(~f=((id, entry)) =>
        measurement_of_term(id, term_data, measured)
        |> Option.map(~f=measurement => (id, entry, measurement))

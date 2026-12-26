@@ -511,7 +511,7 @@ let mk_view =
       make_active,
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
-      ~render_splice: render_splice=?,
+      ~render_splice: option(render_splice)=?,
       {
         p,
         info,
@@ -641,7 +641,7 @@ let split_views =
       make_active,
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
-      ~render_splice: render_splice=?,
+      ~render_splice: option(render_splice)=?,
       ~skip_inline: bool,
       { p, offside_base, measurement, status, _ } as projector_data: Model.projector_data,
       projector_list: list(Id.t),
@@ -713,7 +713,7 @@ let all =
       font_metrics: FontMetrics.t,
       ~core_settings: Language.CoreSettings.t,
       ~visible: option(visible_rows)=?,
-      ~render_splice: render_splice=?,
+      ~render_splice: option(render_splice)=?,
       projector_data: list(Model.projector_data),
       projector_list: list(Id.t),
     ) => {

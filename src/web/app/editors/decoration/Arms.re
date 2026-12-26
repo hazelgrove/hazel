@@ -799,7 +799,8 @@ module Refractors = {
         z: Zipper.t,
       )
       : list(Node.t) => {
-    let in_frame = ((id, _)) => CachedSyntax.frame_owns_id(frame, id, syntax);
+    let in_frame = ((id, _)) =>
+      CachedSyntax.frame_owns_id(frame, id, syntax);
     (
       z.refractors.manuals
       |> List.filter(~f=in_frame)

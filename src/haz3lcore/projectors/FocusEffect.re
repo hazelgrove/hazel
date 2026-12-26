@@ -254,7 +254,8 @@ let install_press_tracking = (): unit => {
           | None => ()
           };
           switch (kept_splice^) {
-          | Some(id) => splice_pressed_elsewhere := pressed_outside(id, target)
+          | Some(id) =>
+            splice_pressed_elsewhere := pressed_outside(id, target)
           | None => ()
           };
         | None => ()
@@ -358,7 +359,9 @@ let keep_splice_focus = (): unit => {
         switch (JsUtil.get_elem_in_selected_cell(id)) {
         | Some(wrapper) =>
           switch (
-            Js.Opt.to_option(wrapper##querySelector(Js.string(".sub-editor")))
+            Js.Opt.to_option(
+              wrapper##querySelector(Js.string(".sub-editor")),
+            )
           ) {
           | Some(sub) => focus_no_scroll(sub)
           | None => kept_splice := None
