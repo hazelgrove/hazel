@@ -14,6 +14,7 @@ let exp_to_segment_settings: ExpToSegment.Settings.t = {
   show_unknown_as_hole: true,
   use_literal_lexemes: true,
   hole_tiles: false,
+  show_implicit_quantifiers: true,
   project_tables: false,
 };
 
@@ -1353,6 +1354,18 @@ f(2)",
     ~name="unary minus junction preserved as authored",
     ~input="(-2, -  3)",
     ~expected="(-2, - 3)",
+    (),
+  ),
+  test_respace(
+    ~name="type-position keyword abs as expression callee hugs parens",
+    ~input="let abs = fun x -> x in abs (1)",
+    ~expected="let abs = fun x -> x in abs(1)",
+    (),
+  ),
+  test_respace(
+    ~name="type-position keyword abs in type keeps space before binder parens",
+    ~input="type F = abs  (a, b) -> (a, b) in 1",
+    ~expected="type F = abs (a, b) -> (a, b) in 1",
     (),
   ),
 ];

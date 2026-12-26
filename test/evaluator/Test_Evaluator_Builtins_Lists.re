@@ -261,6 +261,41 @@ let tests = (
         {|find_map([1, 3, 5], fun x -> if int_mod(x, 2) == 0 then Some(x * 2) else None)|},
       )
     ),
+    test_case("find_map nested in a branch of find_map", `Quick, () =>
+      parse_and_evaluate_test(
+        ~ignore_constructor_types=true,
+        {|Some(2)|},
+        {|find_map([1], fun r -> if r == 1 then find_map([1, 2], fun x -> if x == 2 then Some(x) else None) else None)|},
+      )
+    ),
+    /* Annotated like the builtin, whose result has type ?. */
+    test_case("user-written find_map nested in a branch of itself", `Quick, () =>
+      parse_and_evaluate_test(
+        ~ignore_constructor_types=true,
+        {|Some(2)|},
+        {|let my_find_map : ([?], ? -> ?) -> ? = fun (xs, f) ->
+            case xs
+            | [] => None
+            | x :: xs =>
+              case f(x)
+              | None => my_find_map(xs, f)
+              | Some(y) => Some(y)
+              end
+            end in
+          my_find_map([1], fun r -> if r == 1 then my_find_map([1, 2], fun x -> if x == 2 then Some(x) else None) else None)|},
+      )
+    ),
+    test_case("other builtins given a branch cast to an option", `Quick, () =>
+      parse_and_evaluate_test(
+        ~ignore_constructor_types=true,
+        {|([2], Some(2), Some(3))|},
+        {|(
+            filter_map([1], fun r -> if r == 1 then find_opt([1, 2], fun x -> x == 2) else None),
+            find_mapi([1], fun (i, r) -> if r == 1 then hd_opt([2]) else None),
+            fold_left([1, 2], fun (acc, x) -> case acc | Some(y) => Some(y + x) | None => if x == 1 then option_map(Some(0), fun z -> z + x) else None end, None)
+          )|},
+      )
+    ),
     test_case("find_mapi found element", `Quick, () =>
       parse_and_evaluate_test(
         ~ignore_constructor_types=true,
@@ -353,28 +388,28 @@ let tests = (
         {|remove_assoc([(1, 10), (2, 42), (3, 30)], 5)|},
       )
     ),
-    test_case("partition_map with Left and Right values", `Quick, () =>
+    test_case("partition_map with L and R values", `Quick, () =>
       parse_and_evaluate_test(
         {|([2, 4], [1, 3])|},
-        {|partition_map([1, 2, 3, 4], fun x -> if int_mod(x, 2) == 0 then Left(x) else Right(x))|},
+        {|partition_map([1, 2, 3, 4], fun x -> if int_mod(x, 2) == 0 then L(x) else R(x))|},
       )
     ),
-    test_case("partition_map with all Left values", `Quick, () =>
+    test_case("partition_map with all L values", `Quick, () =>
       parse_and_evaluate_test(
         {|([1, 2, 3], [])|},
-        {|partition_map([1, 2, 3], fun x -> Left(x))|},
+        {|partition_map([1, 2, 3], fun x -> L(x))|},
       )
     ),
-    test_case("partition_map with all Right values", `Quick, () =>
+    test_case("partition_map with all R values", `Quick, () =>
       parse_and_evaluate_test(
         {|([], [1, 2, 3])|},
-        {|partition_map([1, 2, 3], fun x -> Right(x))|},
+        {|partition_map([1, 2, 3], fun x -> R(x))|},
       )
     ),
     test_case("partition_map with empty list", `Quick, () =>
       parse_and_evaluate_test(
         {|([], [])|},
-        {|partition_map([], fun x -> Left(x))|},
+        {|partition_map([], fun x -> L(x))|},
       )
     ),
     test_case("sort empty list", `Quick, () =>

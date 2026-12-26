@@ -21,11 +21,17 @@ This directory contains the test suite for the Hazel project.
     make test-quick
     ```
 
+- **Run the performance tests, which neither of the above includes:**
+    ```sh
+    make test-perf
+    ```
+
 ### 2. Using the run_tests Script
 
 The `run_tests` script builds with dune and then invokes the test runner,
-forwarding any CLI arguments. Use this when you need to filter tests by
-group or number:
+forwarding any CLI arguments. Skipped test (`[SKIP]`) lines are hidden by
+default; pass `--show-skips` or set `SHOW_SKIPS=1` to include them. Use this
+when you need to filter tests by group or number:
 
 - **Run all tests:**
     ```sh
@@ -42,9 +48,64 @@ group or number:
     ./run_tests test 'Evaluator' 19
     ```
 
+- **Include `[SKIP]` lines in the output:**
+    ```sh
+    ./run_tests --show-skips test 'Evaluator' 19
+    SHOW_SKIPS=1 ./run_tests test 'Evaluator' 19
+    ```
+
 - For more CLI options, refer to the [Alcotest documentation](https://github.com/mirage/alcotest).
 
-### 3. Scaling QCheck Counts at Runtime
+### 3. Running in Parallel
+
+The full and quick suites are split between Node.js processes, each running
+every Nth test case. Only a summary and the logs of failing shards are printed;
+each run keeps all its logs in a directory under `_build/haz3ltest-shards/`.
+Alcotest numbers the cases of each shard separately, so to rerun a failure use
+the `./run_tests` command printed after it, which includes any `QCHECK_SEED`,
+`QCHECK_LONG`, `QCHECK_LONG_FACTOR` and `QCHECK_COUNT` in effect. With
+`--show-skips`, the `[SKIP]` lines of passing shards are printed too, with each
+shard's own numbering.
+
+A shard that crashes before its JUnit report is complete fails the run. The
+merged report then has a failing entry for it, `every shard leaves a complete
+report`, with its exit code and where its log is. The printed totals count only
+the tests that were reported, and are followed by the number of such shards.
+
+- `HAZEL_TEST_SHARDS=<n>` sets the number of processes. The default is
+  `DUNE_JOBS` if that is set, otherwise the number of cores, up to 16. Either is
+  lowered to one process per 3 GiB of memory available when the run starts, as
+  each peaks at about 2.8 GB. That is `MemAvailable` on Linux, and the free,
+  inactive and speculative pages of `vm_stat` on macOS. If neither can be read,
+  the limit is 4 processes.
+- `HAZEL_TEST_SHARDS=1` runs everything in one process with Alcotest's full
+  output. So does passing `run_tests` any argument other than `--show-skips`,
+  `-q` or `--quick-tests` (Alcotest has no `--quick`).
+  Arguments or `ALCOTEST_*` variables that Alcotest rejects fail with its own
+  exit status, 124, or with 1 if the run was split. A run that starts no test
+  fails too, unless it asked for `--help` or a list. One shard of a split run
+  may start none; the run then fails only if no shard ran a test.
+
+Dune keeps the result of a `dune build @test-quick`, `@runtest` or `@test-perf`
+that passed and gives it again, without a word, unless a file or a setting that
+changes the result differs (`test/dune` lists the settings). To run any of them
+again although nothing did, set `HAZEL_TEST_RERUN` to a value not used before,
+as in `HAZEL_TEST_RERUN=$(date +%s) make test-quick`; dune's `--force` reruns
+only `@test-perf`. A kept result restores the JUnit report (`junit_tests.xml`
+from `runtest`, `junit_tests_quick.xml` from `test-quick`, both in
+`_build/default/test/`) but writes no coverage.
+
+In CI, Fast checks' quick tests take a kept result on the self-hosted runners,
+which keep dune's cache between runs; GitHub's machines keep none. Coverage,
+Full tests with coverage and the nightly run set `HAZEL_TEST_RERUN`.
+
+State that outlives a test, such as a global cache, is only shared with the
+other tests in the same shard, so a test must neither rely on an earlier one
+having run nor break if one has. Coverage can differ by a few points between
+shard counts for this reason: some lines only run when an unrelated test has
+already filled a cache.
+
+### 4. Scaling QCheck Counts at Runtime
 
 Every QCheck property test declares a `~count` in source, but those counts can
 be multiplied at runtime via environment variables — no source edits needed:
@@ -63,11 +124,15 @@ defaults (which would slow down regular CI/dev runs).
 
 Other useful QCheck env vars:
 
-- `QCHECK_SEED=<int>` — reproduce a previous run by reusing its random seed
-  (the seed is printed at the start of each run).
+- `QCHECK_SEED=<int>` — reproduce a previous run by reusing its random seed.
+  `run_node.sh` sets it to 42 if it is unset, so local runs and CI's Full tests
+  draw the same cases every time. Each process prints the seed when it starts.
 - `QCHECK_VERBOSE=1` — print each generated case.
 
-### 4. The Weekly Extended Run
+When the suite is split, both are printed to the shards' logs (see above), of
+which only failing ones are shown.
+
+### 5. The Nightly Extended Run
 
 `make ci-extended` is the whole suite in long mode: it sets `QCHECK_LONG=1` and
 leaves `QCHECK_LONG_FACTOR` to the caller, so
@@ -77,9 +142,9 @@ QCHECK_LONG_FACTOR=100 make ci-extended
 ```
 
 runs every property a hundred times over. The `Extended Tests` workflow
-(`.github/workflows/extended-tests.yml`) does exactly that against `dev` every
-Sunday — long enough to turn a property that fails on one seed in a few hundred
-into one you can actually see.
+(`.github/workflows/extended-tests.yml`) runs it against `dev` every night with
+four new seeds, at factor 25, and at factor 100 on Sundays. This is where new
+counterexamples are looked for, since Full tests keeps the fixed seed.
 
 Be aware of what the factor does *not* touch when you size it. Only the QCheck
 properties scale; the other `Slow`-tagged tests and the three "stats only"
@@ -88,15 +153,14 @@ the factor on top of that constant, and so falls well short of N times the
 normal suite at factor N. To size a factor against a time budget, time the
 suite at two factors and divide the difference by the gap between them.
 
-It fixes the seed rather than letting QCheck pick one, and prints the whole
-`QCHECK_*` command to the run's job summary, so a failure there reproduces
-locally verbatim. It gates nothing; a red run is a bug report, not a broken
-build.
+It gates nothing; a red run is a bug report, not a broken build. Each failing
+property gets an issue of its own, with later failures as comments, giving the
+seeds and the `QCHECK_*` commands that reproduce them locally.
 
 ## Architecture
 
-- **`test/dune`** defines the test executable and two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests). The `Makefile` targets invoke these aliases.
-- **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place.
+- **`test/dune`** defines the test executable and two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and two small executables: `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check, and `runner_standin.re`, for the test of the runner (below). The `Makefile` targets invoke these aliases.
+- **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts, and `SuiteRunner.re`, which holds what `haz3ltest.re` does with arguments, shards and exit statuses. It runs that on `runner_standin.re`, three cases that start in under a second, and starts `haz3ltest` once.
 - **`run_tests`** builds with dune, then calls `run_node.sh` directly, which allows it to forward arbitrary CLI arguments to the test runner.
 
 ## Test File Structure
@@ -108,42 +172,81 @@ build.
 ## Adding New Tests
 
 - To add a new test, create a new file named `Test_<Feature>.re` or add to an existing file.
+- List a file that a test opens by path in the `files-tests-read` alias of
+  `test/dune`; otherwise a change to that file alone does not rerun the suite.
+- Link a new file's tests into `haz3ltest.re`, or into a suite it already runs
+  (e.g. `statics/Test_Statics.re`). Dune compiles every file here but links
+  only what `haz3ltest.re` or `perf_budgets.re` reaches. Both `@runtest` and
+  `@test-quick` use `ocamldep -modules` to check for unreachable tests. Run the check and its
+  regression tests alone with `dune build @test/test-linkage`.
 - Use the [Alcotest](https://github.com/mirage/alcotest) API for defining test cases.
 - Tag a test `` `Slow `` if it is heavy next to the rest of the quick set:
   about half a second on CI, where the `` `Quick `` tests (CI's Fast checks)
   should stay under a minute in all. Your own machine can be twice as fast or
   slow, so compare with other tests rather than the clock. Full tests run
   everything.
+- Read a long or a random program with `AtOnce.exp`, unless the test is about
+  typing it. `Parser.to_term` types it one character after another, which is
+  quadratic, and often most of a test's time.
+- `QuickAndSlow.law` tries a law on a few random cases in the quick run and on
+  all in the slow one.
 - Utility functions for property-based testing are in `QCheck_Util.re`.
 
 ## Performance Budgets
 
-`evaluator/Test_PerfBudgets.re` (quick suite) fails CI when the evaluator does
-more work than its budget. It counts the steps the evaluator's trampoline
-takes, not time, so a count is the same on every machine and run. It holds:
+`evaluator/Test_PerfBudgets.re` (run by `make test-perf`) fails CI when the
+evaluator does more work than its budget. It counts work, not time, so a count is the same on
+every machine and run, in two ways: the steps the evaluator's trampoline takes,
+and the term nodes it builds (`IdTagged.built`: each term made fresh, copied or
+rewrapped, each node built with an `IdTagged.FreshGrammar` constructor, and
+each node a `TermBase` `map_term` rebuilds), since a step that copies a whole
+value is one step but many nodes.
+It holds steps and nodes for:
 
 - a cold run of a small benchmark program (recursion, list traversals, case
-  matches), and
+  matches),
 - a re-run after editing a literal nothing else reads, which must reuse the
-  earlier results: it has its own budget and must also stay under 5% of the
-  cold run.
+  earlier results: it has its own budgets and must also stay under 5% of the
+  cold run's steps, and
+- a list of labeled tuples passed repeatedly through a typed parameter
+  (`typed_rows`), which should cross as itself rather than be copied (#2679):
+  a copy costs no extra steps, so only its node budget would catch it.
+
+It also holds the editor to no nodes, and no new statics, for a caret move and
+for a key pressed while statics waits, at 100 and at 400 bindings, with and
+without `probe_all`: work at every key that nothing needs.
 
 Each budget is a ratchet, and the failure message says which way it tripped:
 
 - **Over budget** means a performance regression. Find it, or, if the extra
-  steps are legitimate (e.g. a semantics change), raise the budget in
+  work is legitimate (e.g. a semantics change), raise the budget in
   `Test_PerfBudgets.re` and give the reason in the commit message.
 - **More than a quarter under budget** also fails, as a stale budget. Lower it
   in the same change (the message suggests a value), so the improvement is
   recorded.
 
-The test log prints each count (`PERF …`). Step counts can't see a step that
+`make test-perf` prints each count (`PERF …`). The counts can't see a step that
 got slower, such as extra work inside one step, so time evaluator hot-path
 changes separately (e.g. `hazel bench-eval` before and after).
 
-These budgets are the merge gate. Pull requests into `dev` also get the
-advisory **Performance report** check, which covers more programs and times
-the editor and evaluator; see [docs/performance.md](../docs/performance.md).
+The budgets and the scaling check (`bench/scaling/`) are the performance tests:
+they count work, block merges, and run with `make test-perf`, not with the quick
+or the full suite. [docs/performance.md](../docs/performance.md) has the table of
+what each kind of performance test is for, how long it takes, how to run it and
+how to accept a deliberate change, including the advisory **Performance report**.
+
+## Source Maps
+
+The test bundle is linked without a source map, which would nearly double its
+size and is read by every test process as it starts. Coverage does not use it,
+and node's stack traces name lines of `haz3ltest.bc.js` either way:
+`--enable-source-maps` does not take up the map that dune writes. For a tool
+that does read it (a debugger, or node's `module.SourceMap` over a CPU
+profile), link it in again:
+
+```sh
+HAZEL_TEST_SOURCE_MAP=--source-map dune build test/haz3ltest.bc.js --profile dev
+```
 
 ## Troubleshooting
 
@@ -173,3 +276,5 @@ the editor and evaluator; see [docs/performance.md](../docs/performance.md).
 - CI status can be viewed on the repository main page.
 - The test suite uses [junit_alcotest](https://github.com/Khady/ocaml-junit) to generate a `junit.xml` report, which is picked up by CI for test result reporting.
 - Coverage information is uploaded to [Codecov](https://about.codecov.io/) to provide coverage metrics on pull requests.
+- The line-by-line report is also kept for 30 days as a run artifact, `coverage-quick` (the `Coverage` job: the quick tests, on pushes to `dev` and to branches with an open PR into `dev`, and when a PR into `dev` is opened, reopened or retargeted to it, unless its head commit has a `Coverage` run already) or `coverage-full` (Full tests: merge queue and `dev` only), except on fork PRs and pre-land runs. It is one Coveralls JSON file, `<artifact>.json`: `git.head.id` is the commit measured (a PR's head commit on a branch push, but the queue's merge commit in the merge queue), and each of `source_files` has a repo path `name` and a `coverage` entry per line (`null`: nothing instrumented; `0`: some code on the line never ran), though the lexer and parser are listed as their generated `Lexer.ml` and `Parser.ml`, whose lines don't match `Lexer.mll` and `Parser.mly`, and the build-generated `src/web/util/CoverageHook.re` isn't in the repo.
+  Fetch it with `gh run download <run-id> -n coverage-quick`, finding the run with `gh run list --commit <full-sha>` (workflow `CI`, or `PR coverage` for a PR opened after its last push). If that lists several runs, only one that ran the job, with its quick (or full) tests passing, has the artifact; a run that reused an earlier pass skipped the job. For a commit on `dev`, look for `coverage-quick` in the push's run and `coverage-full` in the merge queue's first.

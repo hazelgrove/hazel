@@ -22,6 +22,11 @@ let meta_type: Typ.t = sum_type([("$e", None), ("$v", None)]);
 
 module Ord = {
   let t: Typ.t = sum_type([("Lt", None), ("Eq", None), ("Gt", None)]);
+  /* `Ord` (the surface name). Used in builtin function signatures
+     so the cursor inspector displays `(?, ?) -> Ord` rather than
+     `(?, ?) -> + Lt + Eq + Gt`. Not parameterized, so the named
+     form is just `Var("Ord")`. */
+  let named: Typ.t = (Var(TyVar.of_written("Ord")): Typ.term) |> Typ.fresh;
 
   open IdTagged.FreshGrammar;
   let lt = Exp.constructor("Lt", Some(Some(t)));
@@ -32,39 +37,72 @@ module Ord = {
   let gt_pat = Pat.constructor("Gt", Some(Some(t)));
 };
 
-module Either = {
-  let t: Typ.t =
-    sum_type([
-      ("Left", Some(Unknown(Internal) |> Typ.fresh)),
-      ("Right", Some(Unknown(Internal) |> Typ.fresh)),
-    ]);
+/* `Option` and `Either` are parameterized in the prelude:
 
-  open IdTagged.FreshGrammar;
-  let pat_left =
-    Pat.constructor("Left", Some(Some(arrow(unknown(SynSwitch), t))));
-  let pat_right =
-    Pat.constructor("Right", Some(Some(arrow(unknown(SynSwitch), t))));
-};
+     Option : (Type) -> Type   ≡   abs a -> + None + Some(a)
+     Either : (Type, Type) -> Type
+                                 ≡   abs a, b -> + L(a) + R(b)
+
+   The user's ctx holds them as `TypAbs`-bodied alias entries with
+   `(Type, …) -> Type` kind, and the constructors get polymorphic
+   schemas (`Some : poly a -> a -> Option(a)`, etc.) via
+   `Ctx.add_ctrs_with_params`.
+
+   The prelude functions (`option_map`, `option_bind`, etc.) stay
+   *gradually typed* rather than polymorphic — their signatures use
+   the applied form `Option(?)` / `Either(?, ?)` (which normalizes
+   to a `Sum` whose payloads are `?`), and the constructor
+   annotations baked into their `imp` Exps follow suit. */
+let var_typ = (name: string): Typ.t =>
+  Var(TyVar.of_written(name)) |> Typ.fresh;
+let var_tpat = (name: string): TPat.t => builtin_binder(name);
+let unknown_internal = Unknown(Internal) |> Typ.fresh;
 
 module Option = {
-  let t: Typ.t =
-    sum_type([
-      ("None", None),
-      ("Some", Some(Unknown(Internal) |> Typ.fresh)),
-    ]);
+  let params: list(TPat.t) = [var_tpat("a")];
+  /* `+ None + Some(a)` — the alias body before the `TypAbs`
+     wrapping. Used to derive both the stored alias type and the
+     constructor map. */
+  let body: Typ.t =
+    sum_type([("None", None), ("Some", Some(var_typ("a")))]);
+  /* The full parameterized alias type stored in the ctx:
+     `TypAbs(a, body)` (kind `(Type) -> Type`). */
+  let t: Typ.t = TypAbs(List.hd_exn(params), body) |> Typ.fresh;
+  /* `Option(?)` — gradually-typed instance. Used in builtin
+     function signatures (so the cursor inspector displays
+     `(Option(?), ? -> ?) -> Option(?)` rather than the noisy
+     `(+ None + Some(?), ? -> ?) -> + None + Some(?)`). The
+     parameterized alias itself (`t` above) is what's registered in
+     the user's typing ctx; the runtime annotations on the BUILTIN
+     constructors are monomorphic-with-`?` because the BUILTIN
+     functions are gradually typed. */
+  let applied: Typ.t =
+    TypParamAp(var_typ("Option"), unknown_internal) |> Typ.fresh;
+  /* Normalized form `Sum[None, Some(?)]` used as constructor
+     annotations baked into BUILTIN `imp` Exps. The runtime
+     constructor-match and `DHExp.ty_comparable` traversals don't
+     carry a ctx, so they can't resolve `Var("Option")` —
+     pre-normalize here. */
+  let applied_normalized: Typ.t =
+    sum_type([("None", None), ("Some", Some(unknown_internal))]);
 
   open IdTagged.FreshGrammar;
 
-  // Confirm that we want the type on the constructors for both expressions and patterns
-  let none = Exp.constructor("None", Some(Some(t)));
+  let none = Exp.constructor("None", Some(Some(applied_normalized)));
 
   let some =
-    Exp.constructor("Some", Some(Some(arrow(unknown(SynSwitch), t))));
+    Exp.constructor(
+      "Some",
+      Some(Some(arrow(unknown_internal, applied_normalized))),
+    );
 
-  let pat_none = Pat.constructor("None", Some(Some(t)));
+  let pat_none = Pat.constructor("None", Some(Some(applied_normalized)));
 
   let pat_some =
-    Pat.constructor("Some", Some(Some(arrow(unknown(SynSwitch), t))));
+    Pat.constructor(
+      "Some",
+      Some(Some(arrow(unknown_internal, applied_normalized))),
+    );
 
   let builtins: list(hazel_fn) = [
     {
@@ -73,13 +111,17 @@ module Option = {
                | Some(x) => Some(f(x))
              end|},
       name: "option_map",
-      arg: Prod([t, arrow(unknown(Internal), unknown(Internal))]),
-      ret: Unknown(Internal),
+      arg:
+        Prod([
+          Unlabeled(applied),
+          Unlabeled(arrow(unknown_internal, unknown_internal)),
+        ]),
+      ret: applied.term,
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("option_map"),
+            fixpoint(
+              "option_map",
               fn(
                 Pat.tuple([Pat.var("opt"), Pat.var("f")]),
                 match(
@@ -95,7 +137,6 @@ module Option = {
                 None,
                 Some("option_map+"),
               ),
-              None,
             )
           )
         );
@@ -107,13 +148,17 @@ module Option = {
                | Some x => f(x)
              end|},
       name: "option_bind",
-      arg: Prod([t, arrow(unknown(Internal), unknown(Internal))]),
-      ret: Unknown(Internal),
+      arg:
+        Prod([
+          Unlabeled(applied),
+          Unlabeled(arrow(unknown_internal, applied)),
+        ]),
+      ret: applied.term,
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("option_bind"),
+            fixpoint(
+              "option_bind",
               fn(
                 Pat.tuple([Pat.var("opt"), Pat.var("f")]),
                 match(
@@ -129,7 +174,6 @@ module Option = {
                 None,
                 Some("option_bind+"),
               ),
-              None,
             )
           )
         );
@@ -137,8 +181,8 @@ module Option = {
     },
     {
       name: "option_to_list",
-      arg: t.term,
-      ret: List(unknown(Internal)),
+      arg: applied.term,
+      ret: List(unknown_internal),
       str: {|fix option_to_list -> fun opt -> case opt
                | None => []
                | Some x => [x]
@@ -146,8 +190,8 @@ module Option = {
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("option_to_list"),
+            fixpoint(
+              "option_to_list",
               fn(
                 Pat.var("opt"),
                 match(
@@ -163,13 +207,49 @@ module Option = {
                 None,
                 Some("option_to_list+"),
               ),
-              None,
             )
           )
         );
       },
     },
   ];
+};
+
+module Either = {
+  let params: list(TPat.t) = [var_tpat("a"), var_tpat("b")];
+  let body: Typ.t =
+    sum_type([("L", Some(var_typ("a"))), ("R", Some(var_typ("b")))]);
+  /* `TypAbs(Tuple([a, b]), body)` — the parameterized alias stored
+     in the ctx with kind `(Type, Type) -> Type`. */
+  let t: Typ.t = {
+    let tuple_binder: TPat.t = Tuple(params) |> TPat.fresh;
+    TypAbs(tuple_binder, body) |> Typ.fresh;
+  };
+  /* `Either(?, ?)` — gradually-typed instance used in builtin
+     function signatures. Surface form for nice display. */
+  let applied: Typ.t = {
+    let args: Typ.t =
+      TypTuple([unknown_internal, unknown_internal]) |> Typ.fresh;
+    TypParamAp(var_typ("Either"), args) |> Typ.fresh;
+  };
+  /* Normalized form for runtime constructor annotations. */
+  let applied_normalized: Typ.t =
+    sum_type([
+      ("L", Some(unknown_internal)),
+      ("R", Some(unknown_internal)),
+    ]);
+
+  open IdTagged.FreshGrammar;
+  let pat_left =
+    Pat.constructor(
+      "L",
+      Some(Some(arrow(unknown_internal, applied_normalized))),
+    );
+  let pat_right =
+    Pat.constructor(
+      "R",
+      Some(Some(arrow(unknown_internal, applied_normalized))),
+    );
 };
 
 module JSON = {
@@ -241,14 +321,14 @@ module Shortcut = {
   open Sexplib.Std;
   open Ppx_yojson_conv_lib.Yojson_conv.Primitives;
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type key_mod =
     | Meta
     | Ctrl
     | Shift
     | Alt;
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type binding =
     | Unbound
     | Bound(list(key_mod), string);
@@ -394,7 +474,7 @@ module Color = {
   open Sexplib.Std;
   open Ppx_yojson_conv_lib.Yojson_conv.Primitives;
 
-  [@deriving (show({with_path: false}), sexp, yojson, eq)]
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
   type t =
     | Oklch(float, float, float)
     | Fade(t, float)
@@ -407,21 +487,29 @@ module Color = {
   let ctr = (name: string): Exp.t =>
     IdTagged.FreshGrammar.Exp.constructor(name, None);
 
-  let rec exp_of: t => Exp.t =
-    fun
-    | Transparent => ctr("Transparent")
-    | Oklch(l, c, h) =>
+  /* The color as a value, which is what the color builtins return. Unlike
+     `ctr`, which writes syntax, its constructors carry their type, as they do
+     in every elaborated term: a cast to ColorValue comes off a constructor
+     only if that type agrees. */
+  let rec exp_of: t => Exp.t = {
+    let applied = (name, arg) =>
       IdTagged.FreshGrammar.Exp.(
-        ap(Forward, ctr("Oklch"), tuple([float(l), float(c), float(h)]))
-      )
-    | Rgb(r, g, b) =>
-      IdTagged.FreshGrammar.Exp.(
-        ap(Forward, ctr("Rgb"), tuple([int(r), int(g), int(b)]))
-      )
-    | Fade(inner, a) =>
-      IdTagged.FreshGrammar.Exp.(
-        ap(Forward, ctr("Fade"), tuple([exp_of(inner), float(a)]))
+        ap(
+          Forward,
+          constructor(name, Some(Some(arrow(unknown(SynSwitch), typ)))),
+          arg,
+        )
       );
+    IdTagged.FreshGrammar.Exp.(
+      fun
+      | Transparent => constructor("Transparent", Some(Some(typ)))
+      | Oklch(l, c, h) =>
+        applied("Oklch", tuple([float(l), float(c), float(h)]))
+      | Rgb(r, g, b) => applied("Rgb", tuple([int(r), int(g), int(b)]))
+      | Fade(inner, a) =>
+        applied("Fade", tuple([exp_of(inner), float(a)]))
+    );
+  };
 
   /* Strip ascriptions first: a builtin's result carries an ascription to its
      declared return type, so `color_with_lightness(...)` decodes as
@@ -561,9 +649,8 @@ module Color = {
     let (lc, mc, sc) = (l_ *. l_ *. l_, m_ *. m_ *. m_, s_ *. s_ *. s_);
     let byte = v =>
       int_of_float(
-        Stdlib.Float.round(
-          Stdlib.Float.min(1., Stdlib.Float.max(0., srgb_of_linear(v)))
-          *. 255.,
+        HazelFloat.round(
+          HazelFloat.clamp(srgb_of_linear(v), ~lo=0., ~hi=1.) *. 255.,
         ),
       );
     (
@@ -601,8 +688,8 @@ module Color = {
 
   let rgb_of_hsv = ((h, s, v): (float, float, float)): (int, int, int) => {
     let h = Float.mod_float(Float.mod_float(h, 360.) +. 360., 360.);
-    let s = Stdlib.Float.min(1., Stdlib.Float.max(0., s));
-    let v = Stdlib.Float.min(1., Stdlib.Float.max(0., v));
+    let s = HazelFloat.clamp(s, ~lo=0., ~hi=1.);
+    let v = HazelFloat.clamp(v, ~lo=0., ~hi=1.);
     let sector = h /. 60.;
     let i = int_of_float(Float.round_down(sector));
     let f = sector -. Float.round_down(sector);
@@ -620,7 +707,7 @@ module Color = {
       | 4 => (t, p, v)
       | _ => (v, p, q)
       };
-    let byte = x => int_of_float(Stdlib.Float.round(x *. 255.));
+    let byte = x => int_of_float(HazelFloat.round(x *. 255.));
     (byte(r), byte(g), byte(b));
   };
 
@@ -638,8 +725,8 @@ module Color = {
       float_of_int(g) /. 255.,
       float_of_int(b) /. 255.,
     );
-    let mx = Stdlib.Float.max(rf, Stdlib.Float.max(gf, bf));
-    let mn = Stdlib.Float.min(rf, Stdlib.Float.min(gf, bf));
+    let mx = HazelFloat.max(rf, HazelFloat.max(gf, bf));
+    let mn = HazelFloat.min(rf, HazelFloat.min(gf, bf));
     let d = mx -. mn;
     let h =
       if (Float.equal(d, 0.)) {
@@ -670,8 +757,8 @@ module Color = {
     let s = String.strip(String.lowercase(s));
     let hex_digit = c =>
       switch (c) {
-      | '0' .. '9' => Some(Stdlib.Char.code(c) - 48)
-      | 'a' .. 'f' => Some(Stdlib.Char.code(c) - 87)
+      | '0' .. '9' => Some(Char.to_int(c) - 48)
+      | 'a' .. 'f' => Some(Char.to_int(c) - 87)
       | _ => None
       };
     /* The length check has to gate the indexing, not sit beside it in a
@@ -724,48 +811,74 @@ module Color = {
     };
 };
 
-// List of type aliases to add to the context
-let type_aliases: list((string, Typ.t)) = [
-  ("Ord", Ord.t),
-  ("Option", Option.t),
-  ("Either", Either.t),
-  ("JSON", JSON.t),
-  ("KeyMod", Shortcut.key_mod_typ),
-  ("Shortcut", Shortcut.typ),
-  ("ColorValue", Color.typ),
-  ("$Meta", meta_type),
+/* Type aliases registered in the prelude ctx, with their type
+   parameters (none for most; [a] for `Option`, [a, b] for `Either`) so
+   their constructors get matching polymorphic schemas
+   (`Some : poly a -> a -> Option(a)`) via `add_ctrs_with_params`. The
+   stored type of a parameterized alias is its `abs` (`Option.t`); the
+   constructors come from its body. */
+let parameterized_aliases: list((string, list(TPat.t), Typ.t, Typ.t)) = [
+  ("Ord", [], Ord.t, Ord.t),
+  ("Option", Option.params, Option.t, Option.body),
+  ("Either", Either.params, Either.t, Either.body),
+  ("JSON", [], JSON.t, JSON.t),
+  ("KeyMod", [], Shortcut.key_mod_typ, Shortcut.key_mod_typ),
+  ("Shortcut", [], Shortcut.typ, Shortcut.typ),
+  ("ColorValue", [], Color.typ, Color.typ),
+  ("$Meta", [], meta_type, meta_type),
 ];
 
-let create_type_alias = (name: string, typ: Typ.t): Ctx.entry =>
+let create_type_alias =
+    (~params: list(TPat.t)=[], name: string, typ: Typ.t): Ctx.entry =>
   Ctx.TVarEntry({
     name: TyVar.of_written(name),
+    in_term: TyVar.of_written(name),
     id: Id.invalid,
     kind: Ctx.Singleton(typ),
+    typ_kind: TypKind.of_param_count(List.length(params)),
   });
 
-// Convert type aliases to context entries
+/* TVarEntries for each alias, with the kind matching the param count
+   (`Type` for n=0, `(Type) -> Type` for n=1, etc.). */
 let types: list(Ctx.entry) =
-  List.map(~f=((name, typ)) => create_type_alias(name, typ), type_aliases);
+  List.map(
+    ~f=
+      ((name, params, typ, _body)) => create_type_alias(~params, name, typ),
+    parameterized_aliases,
+  );
 
-// Add constructors for type aliases to the context
+/* Constructor entries. For each parameterized alias, register its
+   constructors with the params so they get polymorphic schemas
+   (`Some : poly a -> a -> Option(a)`, etc.). For non-parameterized
+   aliases (Ord, $Meta), `add_ctrs_with_params` with `params=[]`
+   collapses to the original `add_ctrs` behavior. */
 let constructors: Ctx.t = {
   List.fold_left(
     ~f=
-      (ctx, (name, typ)) => {
+      (ctx, (name, params, _typ, body)) => {
         let cons_map =
-          switch (Typ.term_of(typ)) {
+          switch (Typ.term_of(body)) {
           | Sum(cons_map) => cons_map
           | Rec(_, tbody) =>
             switch (Typ.term_of(tbody)) {
             | Sum(cons_map) => cons_map
-            | _ => failwith("Type alias must be a sum type")
+            /* Builtin ADTs are all sum types, so any other body under `rec` is
+               a mistake in the builtin's definition. */
+            | _ => failwith("Type alias body must be a sum type")
             }
-          | _ => failwith("Type alias must be a sum type")
+          /* Builtin ADTs are all sum types, so any other body is a mistake in
+             the builtin's definition. */
+          | _ => failwith("Type alias body must be a sum type")
           };
-        Ctx.add_ctrs(ctx, TyVar.of_written(name), cons_map);
+        Ctx.add_ctrs_with_params(
+          ctx,
+          TyVar.of_written(name),
+          List.is_empty(params) ? [] : [params],
+          cons_map,
+        );
       },
     ~init=Ctx.empty,
-    type_aliases,
+    parameterized_aliases,
   );
 };
 
@@ -780,8 +893,8 @@ let of_atom_compare =
   let ty = Typ.fresh_atom(Atom.cls_of_kind(kind));
   BuiltinsUtil.{
     name,
-    arg: Prod([ty, ty]),
-    ret: Ord.t.term,
+    arg: Prod([Unlabeled(ty), Unlabeled(ty)]),
+    ret: Ord.named.term,
     imp:
       binary((d1, d2) => {
         let-unbox n1 = (Atom(kind), d1);
@@ -803,8 +916,8 @@ let of_atom_compare =
 let invert_ord: BuiltinsUtil.fn =
   BuiltinsUtil.{
     name: "invert_ord",
-    arg: Ord.t.term,
-    ret: Ord.t.term,
+    arg: Ord.named.term,
+    ret: Ord.named.term,
     imp: d =>
       switch (DHExp.term_of(d)) {
       | Constructor("Lt", _) => Some(Ord.gt)

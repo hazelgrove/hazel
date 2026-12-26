@@ -1,6 +1,6 @@
 /* A Merkle hash of a type: computed from its constructor and its children's
    hashes, ignoring ids, so two copies of the same type hash alike. Each type
-   object's hash is remembered in a JS WeakMap keyed by the object itself, so
+   object's hash is remembered in a table by the object itself, so
    asking again about an object already seen is one lookup, and a type built
    from parts already seen costs only its new nodes.
 
@@ -28,8 +28,6 @@
    count, so alpha-equivalent types hash differently: a missed reuse, never a
    wrong one. An Unknown's provenance does not count; callers whose answer
    depends on it must not use this. */
-open Js_of_ocaml;
-
 type t = (int, int, int);
 
 let mask = 0x3FFFFFFF;
@@ -66,40 +64,51 @@ let of_int = (n: int): t => (
    first time it is seen, a number of its own, from 2^20 up so no tag
    (n * 1009 + 17, n small) meets one; and the number hashed as an int. Two
    names hash alike only if they are the same name. */
-let interned: Stdlib.Hashtbl.t(string, int) = Stdlib.Hashtbl.create(256);
+let interned: Hashtbl.t(string, int) =
+  Hashtbl.create(~size=256, (module String));
 let of_string = (s: string): t =>
   of_int(
-    switch (Stdlib.Hashtbl.find_opt(interned, s)) {
+    switch (Hashtbl.find(interned, s)) {
     | Some(n) => n
     | None =>
-      let n = 0x100000 + Stdlib.Hashtbl.length(interned);
-      Stdlib.Hashtbl.add(interned, s, n);
+      let n = 0x100000 + Hashtbl.length(interned);
+      Hashtbl.set(interned, ~key=s, ~data=n);
       n;
     },
   );
-module TyVarTbl =
-  Stdlib.Hashtbl.Make({
-    type t = TyVar.t;
-    let equal = TyVar.equal;
-    let hash = (x: TyVar.t) => Stdlib.Hashtbl.hash(TyVar.written(x));
-  });
-let interned_tyvars: TyVarTbl.t(int) = TyVarTbl.create(256);
+let interned_tyvars: Hashtbl.t(TyVar.t, int) =
+  Hashtbl.create(~size=256, (module TyVar));
 let of_tyvar = (x: TyVar.t): t =>
   of_int(
-    switch (TyVarTbl.find_opt(interned_tyvars, x)) {
+    switch (Hashtbl.find(interned_tyvars, x)) {
     | Some(n) => n
     | None =>
-      let n = 0x100000 + TyVarTbl.length(interned_tyvars);
-      TyVarTbl.add(interned_tyvars, x, n);
+      let n = 0x100000 + Hashtbl.length(interned_tyvars);
+      Hashtbl.set(interned_tyvars, ~key=x, ~data=n);
       n;
     },
   );
 let tag = (n: int): t => of_int(n * 1009 + 17);
+/* The fold starts from the tag and the number of parts, so two arities are
+   apart before the first part. Otherwise a parent's running hash can equal
+   the hash of a child made of its first parts, and mixing the child in xors
+   a value with itself: (A, B, (A, B)) hashed to (0, 0, 0). The number is
+   offset by 2^29 to keep it from any tag or interned name: an arity equal
+   to the tag would start the fold at zero. */
 let combine = (n: int, parts: list(t)): t =>
-  List.fold(parts, ~init=tag(n), ~f=mix);
+  List.fold(
+    parts,
+    ~init=mix(tag(n), of_int(0x20000000 lor List.length(parts))),
+    ~f=mix,
+  );
 
-/* The WeakMap, made on first use. Only under js_of_ocaml: elsewhere
-   [hash] gives None and callers compute as if there were no cache. */
+/* Each object's hash. VALID for good: names are hashed as they are, by numbers
+   that are never given again ([interned]), and ids are left out. So who keeps an
+   answer by hash has to see to two things: that the names in the types mean the
+   same wherever it is asked, and that the answer is right for types with other
+   ids and another provenance of `?`. Only under js_of_ocaml: elsewhere nothing is remembered,
+   and [hash] gives None, so that callers compute as if there were no cache. */
+let hashes: ObjectTable.t(TermBase.Typ.t, option(t)) = ObjectTable.create();
 let on_js =
   switch (Stdlib.Sys.backend_type) {
   | Other("js_of_ocaml") => true
@@ -107,54 +116,25 @@ let on_js =
   | Bytecode
   | Other(_) => false
   };
-let table: Lazy.t(Js.Unsafe.any) =
-  lazy(Js.Unsafe.new_obj(Js.Unsafe.get(Js.Unsafe.global, "WeakMap"), [||]));
-
-let remembered = (ty: TermBase.Typ.t): option(option(t)) => {
-  let v: Js.Optdef.t(option(t)) =
-    Js.Unsafe.meth_call(
-      Lazy.force(table),
-      "get",
-      [|Js.Unsafe.inject(ty)|],
-    );
-  Js.Optdef.to_option(v);
-};
-let remember = (ty: TermBase.Typ.t, h: option(t)): option(t) => {
-  ignore(
-    Js.Unsafe.meth_call(
-      Lazy.force(table),
-      "set",
-      [|Js.Unsafe.inject(ty), Js.Unsafe.inject(h)|],
-    ),
-  );
-  h;
-};
 
 let rec hash = (ty: TermBase.Typ.t): option(t) =>
-  if (!on_js) {
-    None;
-  } else {
-    switch (remembered(ty)) {
-    | Some(h) => h
-    | None => remember(ty, compute(ty))
-    };
-  }
+  on_js ? ObjectTable.find_or_add(hashes, ty, () => compute(ty)) : None
 and compute = (ty: TermBase.Typ.t): option(t) => {
   open Util.OptUtil.Syntax;
   let all = (n, tys) => {
-    let+ hs = Util.OptUtil.sequence(List.map(tys, ~f=hash));
+    let+ hs = Option.all(List.map(tys, ~f=hash));
     combine(n, hs);
   };
   switch (ty.term) {
   | Unknown(_) => Some(tag(1))
-  | Atom(c) => Some(combine(2, [of_int(Stdlib.Hashtbl.hash(c))]))
-  | DrvQuoteTy(s) => Some(combine(3, [of_int(Stdlib.Hashtbl.hash(s))]))
+  | Atom(c) => Some(combine(2, [of_int(Hashtbl.hash(c))]))
+  | DrvQuoteTy(s) => Some(combine(3, [of_int(Hashtbl.hash(s))]))
   | Var(x) => Some(combine(4, [of_tyvar(x)]))
   | List(t) => all(5, [t])
   | Arrow(a, b) => all(6, [a, b])
   | Sum(m) =>
     let+ entries =
-      Util.OptUtil.sequence(
+      Option.all(
         List.map(
           ~f=
             (v: ConstructorMap.variant(TermBase.Typ.t)) =>
@@ -171,10 +151,10 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
         ),
       );
     combine(7, entries);
-  | Prod(ts) => all(8, ts)
-  | ExplicitNonlabel => Some(tag(9))
+  | Prod(ts) =>
+    let+ entries = Option.all(List.map(ts, ~f=entry));
+    combine(8, entries);
   | Label(l) => Some(combine(10, [of_string(l)]))
-  | TupLabel(a, b) => all(11, [a, b])
   | Parens(t) => all(12, [t])
   | Rec(p, t) =>
     let* hp = tpat(p);
@@ -184,17 +164,61 @@ and compute = (ty: TermBase.Typ.t): option(t) => {
     let* hp = tpat(p);
     let+ ht = hash(t);
     combine(15, [hp, ht]);
-  | ProdProjection(a, b) => all(16, [a, b])
+  | ProdProjection(t, l) =>
+    let* ht = hash(t);
+    let+ hl = label(l);
+    combine(16, [ht, hl]);
   | ProdExtension(a, b) => all(17, [a, b])
+  | TypAbs(p, t) =>
+    let* hp = tpat(p);
+    let+ ht = hash(t);
+    combine(18, [hp, ht]);
+  | TypParamAp(a, b) => all(19, [a, b])
+  | TypTuple(ts) => all(20, ts)
+  | Deferral => Some(tag(30))
   | Projector(_)
   | ProofOf(_)
   | Sig(_) => None
   };
 }
-and tpat = (p: TermBase.TPat.t): option(t) =>
-  switch (p.term) {
-  | Var(x) => Some(combine(21, [of_tyvar(x)]))
-  | EmptyHole => Some(tag(22))
-  | Invalid(s) => Some(combine(23, [of_string(s)]))
+/* A labeled entry differs from its value alone, and an explicit `_ =`
+   from no label at all: types equal only up to these hash apart, which
+   costs a missed reuse and never a wrong one. */
+and entry =
+    (e: Grammar.tuple_entry(IdTagged.IdTag.t, TermBase.Typ.t)): option(t) =>
+  switch (e) {
+  | Unlabeled(t) => hash(t)
+  | Labeled(_, l, t) =>
+    open Util.OptUtil.Syntax;
+    let* hl = label(l);
+    let+ ht = hash(t);
+    combine(11, [hl, ht]);
+  }
+and label = (l: TermBase.Label.t): option(t) =>
+  switch (l.term) {
+  | Label(name) => Some(combine(27, [of_string(name)]))
+  | ExplicitNonlabel => Some(tag(9))
+  | EmptyHole => Some(tag(28))
+  | Invalid(s) => Some(combine(29, [of_string(s)]))
   | MultiHole(_) => None
-  };
+  }
+and tpat = (p: TermBase.TPat.t): option(t) => {
+  Util.OptUtil.Syntax.(
+    switch (p.term) {
+    | Var(x) => Some(combine(21, [of_tyvar(x)]))
+    | EmptyHole => Some(tag(22))
+    | Invalid(s) => Some(combine(23, [of_string(s)]))
+    | Param(head, ps) =>
+      let* hh = tpat(head);
+      let+ hps = Option.all(List.map(ps, ~f=tpat));
+      combine(24, [hh, ...hps]);
+    | Tuple(ps) =>
+      let+ hps = Option.all(List.map(ps, ~f=tpat));
+      combine(25, hps);
+    | Parens(p) =>
+      let+ hp = tpat(p);
+      combine(26, [hp]);
+    | MultiHole(_) => None
+    }
+  );
+};

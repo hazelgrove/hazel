@@ -1,5 +1,4 @@
 open Haz3lcore;
-open Util;
 
 /* A CodeEditor that's been restricted to only performing selection with
    mouse/keyboard, no edits to the actual code. */
@@ -8,11 +7,11 @@ open Util;
 module Model = CodeEditable.Model;
 
 module Update = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Move(Action.move)
     | Select(Action.select)
-    | Unselect(option(Util.Direction.t))
+    | Unselect
     | Copy;
 
   let update = (~settings, action: t, model: Model.t): Updated.t(Model.t) => {
@@ -20,7 +19,7 @@ module Update = {
       switch (action) {
       | Move(move) => Perform(Move(move))
       | Select(select) => Perform(Select(select))
-      | Unselect(dir) => Perform(Unselect(dir))
+      | Unselect => Perform(Unselect)
       | Copy => Perform(Copy)
       };
     CodeEditable.Update.update(~settings, action', model);
@@ -31,7 +30,7 @@ module Update = {
     // These actions are allowed in a CodeSelectable
     | Perform(Move(move)) => Some(Move(move))
     | Perform(Select(select)) => Some(Select(select))
-    | Perform(Unselect(dir)) => Some(Unselect(dir))
+    | Perform(Unselect) => Some(Unselect)
     | Perform(Copy) => Some(Copy)
 
     // These actions are not allowed in a CodeSelectable
@@ -55,7 +54,7 @@ module Update = {
 };
 
 module Selection = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = CodeEditable.Selection.t;
   let get_cursor_info = (~inject, ~selection, model) =>
     CodeEditable.Selection.get_cursor_info(
@@ -86,7 +85,7 @@ module View = {
       : EditMode.t(CodeEditable.Update.t, unit) =>
     switch (edit_mode) {
     | ReadOnly => ReadOnly
-    | Editable({inject, escape, take_focus, focus}) =>
+    | Editable({ inject, escape, take_focus, focus }) =>
       Editable({
         inject: a =>
           switch (Update.convert_action(a)) {
@@ -100,5 +99,8 @@ module View = {
     };
 
   let view = (~edit_mode) =>
-    CodeEditable.View.view(~edit_mode=wrap_edit_mode(edit_mode));
+    CodeEditable.View.view(
+      ~read_only=true,
+      ~edit_mode=wrap_edit_mode(edit_mode),
+    );
 };

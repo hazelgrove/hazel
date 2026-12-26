@@ -72,6 +72,28 @@ let lex_with_gaps = (src: string): option((list(tok), string)) => {
   go();
 };
 
+/* Float literals lose their source spelling through the menhir AST (the
+   printer emits e.g. "400.0" for source "400.000"). Accept spellings of the
+   same float, the sign of zero included — the SOURCE token is what lands, so
+   MakeTerm re-reads the source spelling and meaning is preserved. Both sides
+   must be float-syntax (dot/exponent): an int/float pair is a genuine sort
+   difference and must still mismatch. */
+let float_equal_toks = (a: string, b: string): bool => {
+  let float_value = (s: string): option(float) =>
+    String.exists(
+      ~f=
+        c => Char.equal(c, '.') || Char.equal(c, 'e') || Char.equal(c, 'E'),
+      s,
+    )
+      ? float_of_string_opt(s) : None;
+  switch (float_value(a), float_value(b)) {
+  | (Some(x), Some(y)) => FloatUtil.same(x, y)
+  | (None, None)
+  | (None, Some(_))
+  | (Some(_), None) => false
+  };
+};
+
 /* A gap string becomes Secondary pieces: comments whole, whitespace
    char-by-char (matching what typing produces). */
 let gap_pieces = (gap: string): list(Piece.t) => {
@@ -150,24 +172,6 @@ let weave =
      handful, flip priorities and land provenance first. Members: float
      spellings, label quoting, optional leading sum +, nullary f() vs
      f(()). */
-  /* Float literals lose their source spelling through the menhir AST
-     (the printer emits e.g. "400.000000" for source "400.0"). Accept
-     value-equal float spellings — the SOURCE token is what lands, so
-     MakeTerm re-reads the source spelling and meaning is preserved.
-     Both sides must be float-syntax (dot/exponent): an int/float pair
-     is a genuine sort difference and must still mismatch. */
-  let float_value = (s: string): option(float) =>
-    String.exists(
-      ~f=
-        c => Char.equal(c, '.') || Char.equal(c, 'e') || Char.equal(c, 'E'),
-      s,
-    )
-      ? float_of_string_opt(s) : None;
-  let float_equal_toks = (a: string, b: string): bool =>
-    switch (float_value(a), float_value(b)) {
-    | (Some(x), Some(y)) => Float.equal(x, y)
-    | _ => false
-    };
   /* The printer quotes labels only when necessary; a source label may
      carry backticks the reprint drops. Source spelling lands. (The
      both-plain and both-quoted arms only see unequal spellings — equal
@@ -271,15 +275,14 @@ let weave =
       ~f=Language.ProjectorKind.of_name_opt,
     );
   let trigger_is_refractor = (trigger: string): bool =>
-    switch (trigger_kind(trigger)) {
-    | Some(kind) => Language.ProjectorKind.is_refractor(kind)
-    | None => false
-    };
+    Option.exists(
+      trigger_kind(trigger),
+      ~f=Language.ProjectorKind.is_refractor,
+    );
   let trigger_is_projector = (trigger: string): bool =>
-    switch (trigger_kind(trigger)) {
-    | Some(kind) => !Language.ProjectorKind.is_refractor(kind)
-    | None => false
-    };
+    Option.exists(trigger_kind(trigger), ~f=kind =>
+      !Language.ProjectorKind.is_refractor(kind)
+    );
   let rec weave_seg = (seg: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
     | Some((head, rest)) =>
@@ -313,7 +316,7 @@ let weave =
           Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []),
           ...tail,
         ];
-      | [Tile({children: [[Tile(unit_tile)]], _} as ap_tile), ...rest]
+      | [Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile), ...rest]
           when
             Tile.is_paren_shaped(ap_tile)
             && Tile.is_empty_tuple_shaped(unit_tile)
@@ -504,6 +507,7 @@ let attempt =
           /* a source `?` lands as the explicit hole TILE; `¿` (the
              MarkerParse marker, lexed like ?) becomes Grout in zip */
           hole_tiles: true,
+          show_implicit_quantifiers: true,
         };
       switch (ExpToSegment.exp_to_segment(~settings, term)) {
       | exception _ => None
@@ -554,7 +558,10 @@ let parsed_of_text =
        spliced separators (leading/trailing ;) fail the wrap parse and
        fall back — they are small. */
     switch (attempt(~materialize, "{" ++ String.strip(text) ++ "}")) {
-    | Some({segment: [Tile({children: [inner], _} as bt)], refractors})
+    | Some({
+        segment: [Tile({ children: [inner], _ } as bt)],
+        refractors,
+      })
         when Tile.has_label(bt, ["{", "}"]) =>
       Ok({
         segment: inner,

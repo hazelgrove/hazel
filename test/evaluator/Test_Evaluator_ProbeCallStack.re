@@ -65,7 +65,7 @@ in ^^probe(f(1)); ^^probe(f(2))|},
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -86,7 +86,7 @@ in ^^probe(f(1)); ^^probe(f(2))|},
       | _ =>
         fail(
           "Expected exactly 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -119,7 +119,7 @@ in ^^probe(celsius(72.)); ^^probe(celsius(100.))|},
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -146,7 +146,7 @@ in f(5)|});
       | _ =>
         fail(
           "Expected exactly 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -176,7 +176,7 @@ in f(1); f(2)|});
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -212,15 +212,15 @@ in ^^probe(f(5))|});
           app_sample.call_stack,
         );
         check(
-          bool,
+          int,
           "Inner probe should have one app_id in call_stack",
-          true,
-          List.length(inner_sample.call_stack) == 1,
+          1,
+          List.length(inner_sample.call_stack),
         );
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -249,7 +249,7 @@ in m.f(5)|},
       | _ =>
         fail(
           "Expected exactly 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -274,7 +274,7 @@ in m.f(3)|},
       | _ =>
         fail(
           "Expected exactly 1 sample, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -305,7 +305,7 @@ in m.f(1); m.f(2)|},
       | _ =>
         fail(
           "Expected exactly 2 samples, got "
-          ++ Stdlib.string_of_int(List.length(samples)),
+          ++ Int.to_string(List.length(samples)),
         )
       };
     },
@@ -340,7 +340,7 @@ let step_into_frame_tests = [
       let term_kind = (info_map, id): string =>
         switch (Statics.Map.lookup(id, info_map)) {
         | None => "NOT_IN_MAP"
-        | Some(Info.InfoExp({user_term: {term, _}, _})) =>
+        | Some(Info.InfoExp({ user_term: { term, _ }, _ })) =>
           switch (term) {
           | Fun(_) => "Fun"
           | TypFun(_) => "TypFun"
@@ -380,12 +380,13 @@ let step_into_frame_tests = [
           | None => false
           | Some(id) =>
             switch (Statics.Map.lookup(id, info_map)) {
-            | Some(Info.InfoExp({user_term: {term: Fun(_), _}, _})) => true
+            | Some(Info.InfoExp({ user_term: { term: Fun(_), _ }, _ })) =>
+              true
             | _ => false
             }
           };
         let total = List.length(samples);
-        let ok = List.length(List.filter(~f=resolves, samples));
+        let ok = List.count(samples, ~f=resolves);
         check(int, label ++ ": resolved [" ++ dump ++ "]", total, ok);
       };
       /* annotated let-bound fn (like crop-plotter's setCell) via deferred */
@@ -544,6 +545,214 @@ go(3)|},
   ),
 ];
 
+/* Every id in a term, in traversal order. */
+let ids_of_term = (e: Exp.t): list(Id.t) => {
+  let acc = ref([]);
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, t) => {
+    acc := List.rev_append(t.annotation.ids, acc^);
+    continue(t);
+  };
+  let f_eq = (ann: IdTagged.IdTag.t) => {
+    acc := List.rev_append(ann.ids, acc^);
+    ann;
+  };
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=f,
+      ~f_pat=f,
+      ~f_typ=f,
+      ~f_tpat=f,
+      ~f_rul=f,
+      ~f_label=f,
+      ~f_eq,
+      e,
+    );
+  List.rev(acc^);
+};
+
+/* The term with every id replaced by a fresh Id.mk one, as another process
+ * building it would mint. */
+let with_fresh_ids = (e: Exp.t): Exp.t => {
+  let f_eq = (ann: IdTagged.IdTag.t): IdTagged.IdTag.t => {
+    ...ann,
+    ids: List.map(~f=_ => Id.mk(), ann.ids),
+  };
+  let f
+      :
+          'a.
+          (IdTagged.t('a) => IdTagged.t('a), IdTagged.t('a)) =>
+          IdTagged.t('a)
+         =
+      (continue, t) =>
+    {
+      ...t,
+      annotation: f_eq(t.annotation),
+    }
+    |> continue;
+  Exp.map_term(
+    ~f_exp=f,
+    ~f_pat=f,
+    ~f_typ=f,
+    ~f_tpat=f,
+    ~f_rul=f,
+    ~f_label=f,
+    ~f_eq,
+    e,
+  );
+};
+
+let library_term = (name: string): Exp.t =>
+  switch (Environment.lookup(Builtins.env_init, name)) {
+  | Some(e) => e
+  | None => fail("no builtin " ++ name)
+  };
+
+/* The call stacks of every sample, evaluating with the given library. */
+let stacks_with =
+    (env: Environment.t(Exp.t), (elaborated, targets)): list(list(Id.t)) => {
+  let (_, state) =
+    Evaluator.evaluate(
+      ~eval_info=EvalInfo.of_targets(targets),
+      ~env,
+      elaborated,
+    );
+  EvaluatorState.get_probes(state)
+  |> Id.Map.to_alist
+  |> List.concat_map(~f=snd)
+  |> List.map(~f=(s: Sample.t) => CallStack.ids_of_stack(s.call_stack));
+};
+
+/* Calls made inside a library function (map calling its callback, or
+ * itself on the rest of the list) are frames with ids from the library's
+ * own terms. Iterations differ by depth, not by fresh ids. */
+let library_frames_test = (name: string, code: string) =>
+  test_case(
+    "Frames inside " ++ name ++ " are the same in every run, and its own ids",
+    `Quick,
+    () => {
+      let (_term, elaborated, info_map, targets) = parse_with_probes(code);
+      let first = stacks_with(Builtins.env_init, (elaborated, targets));
+      check(int, "three iterations", 3, List.length(first));
+      check(
+        bool,
+        "a second run gives the same frame ids",
+        true,
+        first == stacks_with(Builtins.env_init, (elaborated, targets)),
+      );
+      let library_frames =
+        List.concat(first)
+        |> List.dedup_and_sort(~compare=Id.compare)
+        |> List.filter(~f=id => Statics.Map.lookup(id, info_map) == None);
+      let lib_ids = ids_of_term(library_term(name));
+      check(
+        bool,
+        "some frames are calls inside " ++ name,
+        true,
+        library_frames != [],
+      );
+      check(
+        bool,
+        "every such frame is an id of " ++ name ++ "'s term",
+        true,
+        List.for_all(
+          ~f=id => List.mem(lib_ids, id, ~equal=Id.equal),
+          library_frames,
+        ),
+      );
+    },
+  );
+
+let library_frame_tests = [
+  library_frames_test("map", {|map([1, 2, 3], fun x -> ^^probe(x + 1))|}),
+  library_frames_test(
+    "fold_left",
+    {|fold_left([10, 20, 30], fun (acc, x) -> ^^probe(acc + x), 0)|},
+  ),
+  test_case(
+    "Library ids do not depend on the process that built the library",
+    `Quick,
+    () => {
+      /* Each process builds the library once with its own random ids;
+         rebuilding map's term with fresh ids stands in for another one. */
+      let map = library_term("map");
+      let elsewhere = with_fresh_ids(map);
+      check(
+        bool,
+        "the stand-in has other ids",
+        false,
+        ids_of_term(elsewhere) == ids_of_term(map),
+      );
+      check(
+        bool,
+        "its stable ids are the same",
+        true,
+        ids_of_term(BuiltinsUtil.with_stable_ids("map", elsewhere))
+        == ids_of_term(map),
+      );
+      let record = parse_exp("(a=1, b=2).a");
+      let stable = e =>
+        ids_of_term(BuiltinsUtil.with_stable_ids("record", e));
+      check(
+        bool,
+        "nor do those of labels and their `=`",
+        true,
+        stable(with_fresh_ids(record)) == stable(record),
+      );
+      /* Id.mk mints version 4 UUIDs; stable ids are version 5 */
+      check(
+        bool,
+        "no session ids",
+        true,
+        List.for_all(
+          ~f=id => Char.equal(Id.to_string(id).[14], '5'),
+          ids_of_term(map),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Frames inside library calls match across evaluator processes",
+    `Quick,
+    () => {
+      /* A restarted evaluator worker builds the whole library again. */
+      let program = {
+        let (_term, elaborated, _info_map, targets) =
+          parse_with_probes(
+            {|map([[1, 2], [3]], fun row -> map(row, fun n -> ^^probe(n)))|},
+          );
+        (elaborated, targets);
+      };
+      let library = (~stable: bool) =>
+        Builtins.builtins
+        |> List.map(~f=b => {
+             let (name, imp) = BuiltinsUtil.imp_of_builtin(b);
+             let imp = with_fresh_ids(imp);
+             (name, stable ? BuiltinsUtil.with_stable_ids(name, imp) : imp);
+           })
+        |> List.fold(~init=Environment.empty, ~f=Environment.extend);
+      let here = stacks_with(Builtins.env_init, program);
+      check(
+        bool,
+        "same frames in the new process",
+        true,
+        here == stacks_with(library(~stable=true), program),
+      );
+      check(
+        bool,
+        "(with per-process ids they would all differ)",
+        false,
+        here == stacks_with(library(~stable=false), program),
+      );
+    },
+  ),
+];
+
 let tests = (
   "Evaluator.ProbeCallStack",
   List.concat([
@@ -553,5 +762,6 @@ let tests = (
     module_function_tests,
     step_into_frame_tests,
     span_suppression_tests,
+    library_frame_tests,
   ]),
 );

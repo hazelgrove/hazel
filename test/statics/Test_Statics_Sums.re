@@ -3,6 +3,27 @@ open FTemp;
 open Typ;
 open Util;
 
+/* Issue 1547: checks that the program reports exactly one
+   CtrPatMissingArg("B") and exactly `extra` other marks, across all sorts. */
+let ctr_pat_missing_arg = (~extra=0, name, code) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let marks =
+        errors(statics(parse_exp(code))) |> List.concat_map(~f=snd);
+      let (missing, others) =
+        List.partition_tf(
+          marks,
+          ~f=equal_mark(Language.Mark.CtrPatMissingArg("B")),
+        );
+      Alcotest.(
+        check(int, "CtrPatMissingArg(B) reports", 1, List.length(missing))
+      );
+      Alcotest.(check(int, "other marks", extra, List.length(others)));
+    },
+  );
+
 let tests = (
   "Statics.Sums",
   [
@@ -69,21 +90,21 @@ end
       // #err: invalid type name#
       {|
     type (?, ?) = ? in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "not a sum",
       // #err: invalid type name#
       {|
     type NotASum = NotInSum(Bool) in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "shadows base type",
       // #err: shadows base type#
       {|
     type Bool = ? in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "unbound type var",
@@ -92,7 +113,7 @@ end
     type BadCons =
       + Um(Unbound)
     in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "base type instead of constructor",
@@ -101,7 +122,7 @@ end
     type BadCons =
       + Bool
     in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "base type instead of constructor in ap",
@@ -110,7 +131,7 @@ end
     type BadCons =
       + Int(Int)
     in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "parenthesis instead of constructor",
@@ -119,7 +140,7 @@ end
     type BadCons =
       + (?)(Int)
     in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "ap instead of constructor",
@@ -128,7 +149,7 @@ end
     type BadCons =
       + A(Bool)(Int)
     in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "unbound type var in compound alias",
@@ -136,8 +157,7 @@ end
       {|
     type CompoundAlias = (Int, Anonymous + Sum) in
     let _ = (1, Sum) in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     fully_consistent_typecheck(
       "analytic sum types",
@@ -153,8 +173,7 @@ end
       {|
     type Yorp = Int -> (Inside + Ouside) in
     let _ = fun _ -> Inside in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     fully_consistent_typecheck(
       "analytic sum types in function",
@@ -170,8 +189,7 @@ end
       {|
     type Gargs = [BigGuy + Small] in
     let _ = BigGuy in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     fully_consistent_typecheck(
       "analytic sum types in sum",
@@ -194,7 +212,7 @@ end
       // #err: not bound#
       {|
     let a:Bad = 0 in a == 0
-    |} |> parse_exp,
+    |},
     ),
     fully_consistent_typecheck(
       "analytic shadowing",
@@ -224,14 +242,14 @@ end
       // #err: incons with arrow#
       {|
     let _ = 2(1) in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "undefined constructor",
       // #err: cons undefined#
       {|
     let _ = Undefined(1) in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "type incons with string",
@@ -244,15 +262,14 @@ end
       + C(Bool->Bool)
     in
     let _ = B("lol") in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "constructor missing argument",
       // #err: type incons#
       {|
     let _ : +Yo(Bool) = Yo in ?
-    |} |> parse_exp,
+    |},
     ),
     fully_consistent_typecheck(
       "pattern constructor tests: happy",
@@ -273,19 +290,82 @@ end
     |},
       Some(int()),
     ),
+    /* Issue 1547: a constructor that takes an argument cannot be used
+       as a pattern without one, whatever the scrutinee's type. */
+    ctr_pat_missing_arg(
+      ~extra=1, // the pattern's type T is not the scrutinee's Int -> T
+      "constructor pattern missing argument: arrow scrutinee",
+      {|
+    type T = +A + B(Int) in
+    let x : Int -> T = ? in
+    case x | B => 1 | A => 2 end
+    |},
+    ),
+    ctr_pat_missing_arg(
+      "constructor pattern missing argument: unknown scrutinee",
+      {|
+    type T = +A + B(Int) in
+    case ? | B => 1 | A => 2 end
+    |},
+    ),
+    ctr_pat_missing_arg(
+      "constructor pattern missing argument: sum scrutinee",
+      {|
+    type T = +A + B(Int) in
+    case (A : T) | B => 1 | A => 2 end
+    |},
+    ),
+    /* An ascription is not an application head, so `(B : Int -> T)` as a
+       bare pattern is still missing its argument. */
+    ctr_pat_missing_arg(
+      ~extra=1, // the head's Int -> T is not the scrutinee's T
+      "constructor pattern missing argument: ascribed head",
+      {|
+    type T = +A + B(Int) in
+    case (A : T) | (B : Int -> T) => 1 | A => 2 end
+    |},
+    ),
+    /* A parameterized type's constructor has a `poly` schema, instantiated
+       before the missing-argument check. */
+    ctr_pat_missing_arg(
+      "constructor pattern missing argument: parameterized sum scrutinee",
+      {|
+    type T(a) = +A + B(a) in
+    let x : T(Int) = A in
+    case x | B => 1 | _ => 2 end
+    |},
+    ),
+    ctr_pat_missing_arg(
+      "constructor pattern missing argument: parameterized, unknown scrutinee",
+      {|
+    type T(a) = +A + B(a) in
+    case ? | B => 1 | _ => 2 end
+    |},
+    ),
+    fully_consistent_typecheck(
+      "applied and nullary constructor patterns on sum and arrow scrutinees",
+      {|
+    type T = +A + B(Int) in
+    let f : Int -> T = ? in
+    case f | g => 0 end +
+    case (A : T) | A => 1 | (B)(n) => n end +
+    case (A : T) | ^^fold(B)(n) => n | _ => 0 end
+    |},
+      Some(int()),
+    ),
     inconsistent_typecheck(
       "pattern constructor tests: errors",
       // #err: incons with arrow#
       {|
     let 2(1) = 3 in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "pattern constructor tests: undefined",
       // #err: cons undefined#
       {|
     let NotDefined(1) = 3 in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "pattern constructor tests: type incons",
@@ -293,8 +373,7 @@ end
       {|
     type YoDawg =  Yo(Int) + Bo(Int)+ Dawg(Bool) in
     let Yo = Dawg in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "pattern constructor tests: type incons",
@@ -302,8 +381,7 @@ end
       {|
     type YoDawg =  Yo(Int) + Bo(Int)+ Dawg(Bool) in
     let Yo(true) = Dawg(true) in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "pattern constructor tests: type incons",
@@ -311,8 +389,7 @@ end
       {|
     type YoDawg =  Yo(Int) + Bo(Int)+ Dawg(Bool) in
     let Yo: YoDawg = Yo(1) in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "pattern constructor tests: type incons",
@@ -320,8 +397,7 @@ end
       {|
     type YoDawg =  Yo(Int) + Bo(Int)+ Dawg(Bool) in
     let Yo(1): +Yo = Yo in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "pattern constructor tests: type incons",
@@ -329,64 +405,63 @@ end
       {|
     type YoDawg =  Yo(Int) + Bo(Int)+ Dawg(Bool) in
     let Yo(1): +Yo(Bool) = Yo(true) in ?
-    |}
-      |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "constructor with unneeded argument",
       // #err: type incons#
       {|
     let _ : +Yo = Yo("lol") in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "duplicate variables in patterns",
       // #err: type incons#
       {|
     case (1,2,3) | (x, y, x) => 0 end
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "duplicate variables in patterns with nested tuples",
       // #err: type incons#
       {|
     case (1,(2,3),4) | (x, (x,y), z) => 0 end
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "duplicate variables in patterns with labels",
       // #err: type incons#
       {|
     case (1,(2,3),4) | (x=1, (x,y), z) => 0 end
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "duplicate variables in patterns with let expressions",
       // #err: type incons#
       {|
     let (x,x) = 1,2 in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "duplicate variables in patterns in functions",
       // #err: type incons#
       {|
     fun x,x -> = 1 in ?
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "duplicate variables in patterns in labeled tuples",
       // #err: type incons#
       {|
     let (x=a, x=(b, c)) = ? in
-    |} |> parse_exp,
+    |},
     ),
     inconsistent_typecheck(
       "duplicate variables in patterns in labeled tuples #2",
       // #err: type incons#
       {|
     let (x, x=(x, y)) = ? in
-    |} |> parse_exp,
+    |},
     ),
     fully_consistent_typecheck(
       "duplicate variable tests: happy",
@@ -469,6 +544,124 @@ end
       {|let s : +A({let x : Int}) = A({let x = 42}) in 0|},
       Some(int()),
     ),
+    /* Issue #1612: a free constructor is an error, so like any other error
+       it synthesizes the unknown type. It used to synthesize a sum
+       containing itself, which then defined it for whatever was checked
+       against that type, here the other occurrence. */
+    reports_errors(
+      2,
+      "free constructor bound to itself",
+      {|let Undefined = Undefined in 1|},
+    ),
+    reports_errors(
+      2,
+      "free constructor matched against itself",
+      {|case Undefined | Undefined => 1 end|},
+    ),
+    reports_errors(
+      1,
+      "free constructor in a branch does not clash with the other branch",
+      {|if true then false else Undefined|},
+    ),
+    /* A constructor that only the type inside a singleton label declares is
+       free when synthesized, and is still lifted under the label. A law in
+       Test_LabelSoundness says so of applications, branches and patterns. */
+    fully_consistent_typecheck(
+      "constructor lifted into a singleton labeled tuple",
+      {|let x : (a=(+A+B)) = A in 1|},
+      Some(int()),
+    ),
+    /* A module's name is written as a constructor is, and a module may be the
+       tuple itself */
+    fully_consistent_typecheck(
+      "module that is the singleton labeled tuple is not lifted",
+      {|module M = { let a = 1 } in let y : (a=Int) = M in y.a|},
+      Some(int()),
+    ),
+    /* Lifting nested constructor applications or patterns under singleton
+       labels does not run the synthesis pre-pass, so work is linear in depth
+       rather than exponential and errors inside arguments are not duplicated
+       from a discarded pre-pass. */
+    Alcotest.test_case(
+      "nested constructor applications under singleton labels are linear",
+      `Quick,
+      () => {
+        let work = depth => {
+          let body =
+            List.fold(List.range(0, depth), ~init="Z", ~f=(s, _) =>
+              "A(" ++ s ++ ")"
+            );
+          let exp =
+            parse_exp(
+              "type t = +A((a=t)) + Z in let x : (a=t) = " ++ body ++ " in 1",
+            );
+          let before = Language.IdTagged.built^;
+          let _ = statics(exp);
+          Float.of_int(Language.IdTagged.built^ - before);
+        };
+        Alcotest.check(
+          Alcotest.bool,
+          "work at depth 12 is under 3 times that at 6",
+          true,
+          Float.(work(12) < 3. * work(6)),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "nested constructor patterns under singleton labels are linear",
+      `Quick,
+      () => {
+        let work = depth => {
+          let pat =
+            List.fold(List.range(0, depth), ~init="Z", ~f=(s, _) =>
+              "A(" ++ s ++ ")"
+            );
+          let exp =
+            parse_exp(
+              "type t = +A((a=t)) + Z in let f : (a=t) -> Int = fun "
+              ++ pat
+              ++ " -> 1 in 1",
+            );
+          let before = Language.IdTagged.built^;
+          let _ = statics(exp);
+          Float.of_int(Language.IdTagged.built^ - before);
+        };
+        Alcotest.check(
+          Alcotest.bool,
+          "work at depth 12 is under 3 times that at 6",
+          true,
+          Float.(work(12) < 3. * work(6)),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "lifted constructor application does not leak errors from a discarded synthesis pass",
+      `Quick,
+      () => {
+        let lifted =
+          errors(
+            statics(
+              parse_exp(
+                {|let x : (a=(+A(Int))) = A(let y : (b=Int) = "hi" in 1) in 1|},
+              ),
+            ),
+          );
+        let plain =
+          errors(
+            statics(
+              parse_exp(
+                {|let x : +A(Int) = A(let y : (b=Int) = "hi" in 1) in 1|},
+              ),
+            ),
+          );
+        Alcotest.check(
+          Alcotest.int,
+          "same error count with and without outer singleton label",
+          List.length(plain),
+          List.length(lifted),
+        );
+      },
+    ),
     // ======================== KNOWN BUGS ==============================
     skip_known_bug(
       // inconsistent_typecheck(
@@ -477,7 +670,6 @@ end
       {|
     type badTypeName = ? in ?
     |},
-      // |> parse_exp,
     ),
     // Issue #1609
     skip_known_bug(
@@ -489,7 +681,6 @@ end
       + notvalid
     in ?
     |},
-      // |> parse_exp,
     ),
   ],
 );

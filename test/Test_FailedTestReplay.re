@@ -169,7 +169,18 @@ let bounded_capture = () => {
       }
     ),
   );
-  expect("f25(0) == 1", show(sample, cell));
+  let opened = show(sample, cell);
+  switch (opened.result.probe_steps) {
+  | Some(ps) =>
+    check(
+      option(string),
+      "explains which binding was too large",
+      Some("f25"),
+      ps.unavailable,
+    );
+    check(bool, "no unusable stepper", true, Option.is_none(ps.exp));
+  | None => fail("Expected the unavailable replay drawer")
+  };
 };
 
 let step_visibility = () => {
@@ -226,11 +237,11 @@ let edit_to_pass = () => {
   expect("2 + 2 == 5", open_cell);
   let check_hint = () =>
     switch (Util.Calc.get_value(open_cell.result.result)) {
-    | ResultOk({state, _}) =>
+    | ResultOk({ state, _ }) =>
       check(
-        list(string),
+        list(option(string)),
         "the test report retains the hint",
-        ["Try again"],
+        [Some("Try again")],
         EvaluatorState.get_tests(state) |> TestMap.hints,
       )
     | _ => fail("Expected completed test results")
@@ -307,6 +318,7 @@ let failure_marker = () => {
       );
     let info =
       ProjectorInfo.mk_info(
+        ~show_implicit_quantifiers=false,
         Refractors.to_projector(piece, id, entry),
         ~test_drawer=entry.test_drawer,
         ~stepping=refractors.stepping,
@@ -484,7 +496,13 @@ let mode_replay = () => {
     List.iter(
       [Settings.Update.Evaluation(ShowSettings), Evaluation(ShowRecord)],
       ~f=action => {
-        let changed = Settings.Update.update(~action, ~settings);
+        let changed =
+          Settings.Update.update(
+            ~mode=Scratch,
+            ~tutorial_reference_available=false,
+            ~action,
+            ~settings,
+          );
         check(bool, "stepper settings autosave", true, changed.is_edit);
         expect(
           "5 == 3",
@@ -546,7 +564,7 @@ let mode_replay = () => {
       M.Model.of_spec(
         ~settings=settings.core,
         ~instructor_mode=false,
-        List.hd_exn(TutorialSettings.lessons),
+        Lazy.force(List.hd_exn(TutorialSettings.lessons).spec),
       );
     {
       let pos = Tutorial.YourImpl;
@@ -691,7 +709,9 @@ let mode_replay = () => {
         (
           m.clear_replay,
           DerivationExercise.main_editor_of_state(~selection=pos, m.editors),
-          DerivationExercise.get_stitched(pos, m.cells),
+          Option.value_exn(
+            DerivationExercise.get_stitched_opt(pos, m.cells),
+          ),
         ),
       {
         ...model,
@@ -710,7 +730,8 @@ let mode_replay = () => {
     exercise(
       (a, m) =>
         M.Update.update(~settings, ~schedule_action, Editor(pos, a), m),
-      (m: M.Model.t) => DerivationExercise.get_stitched(pos, m.cells),
+      (m: M.Model.t) =>
+        Option.value_exn(DerivationExercise.get_stitched_opt(pos, m.cells)),
       (c, m: M.Model.t) =>
         {
           ...m,

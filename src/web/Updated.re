@@ -6,7 +6,7 @@ open Util;
    visible caret visible but not pull the view back to a caret the user has
    scrolled away from. NewStep scrolls a drawer's newest step into view
    instead, once the drawer has its rows. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type scroll =
   | Never
   | Always
@@ -25,7 +25,7 @@ let merge_scroll = (a: scroll, b: scroll): scroll =>
   | (Never, Never) => Never
   };
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = {
   model: 'a,
   is_edit: bool, // Should the editor autosave after this action?

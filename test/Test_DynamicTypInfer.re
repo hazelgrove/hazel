@@ -9,7 +9,7 @@ let evaluate_probes = (code: string): (Sample.Map.t, Statics.Map.t) => {
   switch (Parser.to_zipper(~root=Exp, code)) {
   | None => failf("did not parse: %s", code)
   | Some(z) =>
-    let MakeTerm.{term, _} = MakeTerm.from_zip_for_sem(z, ~root=Exp);
+    let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
     let probe_ids =
       Id.Map.merge_skewed(
         Id.Map.map(Id.Map.of_list(z.refractors.manuals), ~f=_ => ()),
@@ -71,7 +71,11 @@ let first_probe_samples_and_ctx = (code: string): (list(Sample.t), Ctx.t) => {
    a term dump. */
 let typ_to_string = (ty: Typ.t): string =>
   TypToSegment.typ_to_segment(
-    ~settings=ProjectorInfo.seg_settings(~inline=true),
+    ~settings=
+      ProjectorInfo.seg_settings(
+        ~inline=true,
+        ~show_implicit_quantifiers=true,
+      ),
     ty,
   )
   |> Printer.of_segment(~holes="?");
@@ -192,6 +196,19 @@ in let f = fun b -> ^^probe(if b then A(1) else B(2))
 in [f(true), f(false)]|},
     Some("+ A(Int) + B(Int)"),
   ),
+  /* Regression (2955/F5): probing an implicitly instantiated polymorphic
+     constructor must capture the specialized value, not the unspecialized
+     `poly` schema before `TypAp` reduction. */
+  dynamic_typ_test(
+    "Polymorphic nullary constructor None specializes dynamic type",
+    {|let x : Option(Int) = ^^probe(None) in x|},
+    Some("+ None + Some(Int)"),
+  ),
+  dynamic_typ_test(
+    "Polymorphic payload constructor Some specializes dynamic type",
+    {|let x : Option(Int) = ^^probe(Some)(1) in x|},
+    Some("Int -> (+ None + Some(Int))"),
+  ),
 ];
 
 /* === Colouring the printed dynamic type === */
@@ -199,7 +216,7 @@ in [f(true), f(false)]|},
 /* When statics knew nothing, the whole type came from runtime, so every tile
    of the printed segment must be green.
 
-   Driven through segment_and_dynamic_ids with ProjectorInfo.utility, the
+   Driven through segment_and_dynamic_ids with ProjectorInfo.utility_shown, the
    composition the projector runs, because the ids that reach the printer
    come from statics -- which stamps every node with the same Id.invalid.
    QCheck_Util.arb_typ mints a distinct id per node, so a generator cannot
@@ -218,7 +235,9 @@ let uncoloured_tiles_test = (name: string, code: string) =>
       let (seg, dynamic_ids) =
         DynamicTypInfer.segment_and_dynamic_ids(
           ~typ_to_seg_with_diff_ids=
-            ProjectorInfo.utility.typ_to_seg_with_diff_ids(~inline=true),
+            ProjectorInfo.utility_shown.typ_to_seg_with_diff_ids(
+              ~inline=true,
+            ),
           ~ctx,
           ~static_typ=Typ.fresh(Unknown(Internal)),
           ~dynamic_typ,
@@ -229,7 +248,7 @@ let uncoloured_tiles_test = (name: string, code: string) =>
         [],
         Test_TypToSegment.tile_ids(seg)
         |> List.filter(~f=id => !Id.Set.mem(dynamic_ids, id))
-        |> List.map(~f=id => Id.str8(id)),
+        |> List.map(~f=Id.str8),
       );
     },
   );

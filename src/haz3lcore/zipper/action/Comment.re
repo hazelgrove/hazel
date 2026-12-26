@@ -1,4 +1,5 @@
 open Zipper;
+open Util;
 open Poly;
 
 /* Classification of a line's content with respect to comments */
@@ -46,19 +47,19 @@ let uncommented_text = (seg: Segment.t): string => {
   let (_, parts) =
     List.fold_map(seg, ~init=false, ~f=(row_start, p: Piece.t) =>
       switch (p) {
-      | Secondary({content: Language.Secondary.Comment(text), _}) => (
+      | Secondary({ content: Language.Secondary.Comment(text), _ }) => (
           false,
           dedent_rows(
             String.sub(text, ~pos=1, ~len=String.length(text) - 2),
           ),
         )
-      | Secondary({content: Whitespace(ws), _})
+      | Secondary({ content: Whitespace(ws), _ })
           when String.equal(ws, Token.linebreak) => (
           true,
           ws,
         )
-      | Secondary({content: Whitespace(_), _}) when row_start => (true, "")
-      | Secondary({content: Whitespace(ws), _}) => (false, ws)
+      | Secondary({ content: Whitespace(_), _ }) when row_start => (true, "")
+      | Secondary({ content: Whitespace(ws), _ }) => (false, ws)
       | Tile(_)
       | Grout(_)
       | Projector(_) => (row_start, "")
@@ -72,21 +73,12 @@ let insert_text = (z: t, text: string, ~root): t =>
   if (String.length(text) == 0) {
     z;
   } else {
-    let result =
-      Token.to_list(text)
-      |> List.fold_left(
-           ~f=
-             (z_opt, c) =>
-               switch (z_opt) {
-               | None => None
-               | Some(z) => Insert.go(c, z, ~root)
-               },
-           ~init=Some(z),
-         );
-    switch (result) {
-    | Some(z) => z
-    | None => z
-    };
+    OptUtil.fold_left_opt(
+      (z, c) => Insert.go(c, z, ~root),
+      Token.to_list(text),
+      z,
+    )
+    |> Option.value(~default=z);
   };
 
 /* Select the current line's content, excluding line breaks.
@@ -96,15 +88,9 @@ let insert_text = (z: t, text: string, ~root): t =>
  * covers any leading indent. */
 let select_line = (z: t): t => {
   let z = Zipper.unselect(z);
-  let z =
-    switch (Move.to_linebreak_raw(Left, z)) {
-    | Some(z) => z
-    | None => z
-    };
-  switch (Select.to_linebreak(Right, z)) {
-  | Some(z) => z
-  | None => z
-  };
+  z
+  |> OptUtil.replace(Move.to_linebreak_raw(Left))
+  |> OptUtil.replace(Select.to_linebreak(Right));
 };
 
 /* Remove the selected pieces whole. A line selection can end inside a
@@ -129,21 +115,17 @@ let select_blank_comment_row = (z: t): t =>
   | _ => z
   };
 
-/* Drop a line selection, caret at its end. The selection may end inside
- * a multiline comment, so its inner caret must be re-anchored there. */
-let unselect_line = (z: t): t => Move.pre_unselect(Line(Right), z);
-
 /* Toggle comment for a single line at the caret position */
 let toggle_single = (z: t, ~root): option(t) => {
   let z = select_line(z) |> select_blank_comment_row;
-  if (z.selection.content == []) {
+  if (List.is_empty(z.selection.content)) {
     Some(Zipper.unselect(z));
   } else {
     switch (classify(z.selection.content)) {
     | Code => Insert.try_wrap_selection("#", z, ~root)
     | Comment => uncomment(z, ~root)
     | Empty
-    | Mixed => Some(unselect_line(z))
+    | Mixed => Some(Move.unselect_at_focus(z))
     };
   };
 };
@@ -183,11 +165,7 @@ let classify_lines = (seg: Segment.t): line_class => {
  * Move back to start of first line, then select forward to end of
  * last line, so the toggled region remains selected. */
 let reselect_lines = (z: t, num_newlines: int): t => {
-  let or_stay = (f, z) =>
-    switch (f(z)) {
-    | Some(z) => z
-    | None => z
-    };
+  let or_stay = OptUtil.replace;
   /* Move to start of current (last) line. Use raw variant so we land
    * at the literal line edge (not past leading indent), keeping the
    * subsequent Select.to_linebreak symmetric. */
@@ -226,21 +204,13 @@ let toggle_multi = (z: t, ~root): option(t) => {
    * Must set focus to match the extension direction,
    * since to_linebreak moves the focus end. */
   let z = Zipper.set_focus(z, Left);
-  let z =
-    switch (Select.to_linebreak(Left, z)) {
-    | Some(z) => z
-    | None => z
-    };
+  let z = OptUtil.replace(Select.to_linebreak(Left), z);
   let z = Zipper.set_focus(z, Right);
-  let z =
-    switch (Select.to_linebreak(Right, z)) {
-    | Some(z) => z
-    | None => z
-    };
+  let z = OptUtil.replace(Select.to_linebreak(Right), z);
   let content = z.selection.content;
   switch (classify_lines(content)) {
   | Empty
-  | Mixed => Some(unselect_line(z))
+  | Mixed => Some(Move.unselect_at_focus(z))
   | Code =>
     /* Comment each line: destroy selection, split on newlines,
      * wrap each line in #...#, re-insert with newlines between */
@@ -276,5 +246,5 @@ let toggle_multi = (z: t, ~root): option(t) => {
  * No selection → toggle current line.
  * With selection → toggle all lines the selection spans. */
 let go = (z: t, ~root): option(t) =>
-  z.selection.content != []
+  !List.is_empty(z.selection.content)
     ? toggle_multi(z, ~root) : toggle_single(z, ~root);

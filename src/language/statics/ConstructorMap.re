@@ -3,13 +3,13 @@ open Util;
 
 /* Secondary runs type - duplicated here from IdTagged to avoid dependency cycle.
    Stores (before, after) pairs for round-tripping whitespace/comments. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type secondary_runs = (list(Secondary.t), list(Secondary.t));
 
 let empty_secondary: secondary_runs = ([], []);
 
 /* Annotation for variants - stores ids and secondary for round-tripping. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type variant_ann = {
   ids: list(Id.t),
   secondary: secondary_runs,
@@ -26,12 +26,12 @@ let mk_variant_ann = (~ids, ~secondary=empty_secondary, ()): variant_ann => {
 
 /* Variant now stores full annotation to preserve secondary for round-tripping.
    Previously stored only list(Id.t), losing whitespace information. */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type variant('a) =
   | Variant(Constructor.t, variant_ann, option('a))
   | BadEntry('a);
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t('a) = list(variant('a));
 
 let equal_constructor =
@@ -46,6 +46,11 @@ let equal_constructor =
   | (BadEntry(_), Variant(_))
   | (Variant(_), BadEntry(_)) => false
   };
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type ordered('a) = t('a);
+
+let equal_ordered = eq => List.equal(equal_constructor(eq));
 
 let is_empty = (x: t('a)): bool =>
   List.for_all(
@@ -85,14 +90,14 @@ let has_good_entry = (x: t('a)): bool =>
   );
 
 let free_variables = (f, m) =>
-  m
-  |> List.map(
-       ~f=
-         fun
-         | Variant(_, _, Some(value)) => f(value)
-         | _ => [],
-     )
-  |> List.concat;
+  List.concat_map(
+    m,
+    ~f=
+      fun
+      | Variant(_, _, Some(value))
+      | BadEntry(value) => f(value)
+      | Variant(_, _, None) => [],
+  );
 
 /* computes all three regions of a venn diagram of two sets represented as lists */
 let venn_regions =
@@ -127,7 +132,13 @@ let meet_entry =
       when Constructor.equal(ctr1, ctr2) =>
     Some(Variant(ctr1, ids1, None))
   | (BadEntry(x), BadEntry(_)) => Some(BadEntry(x))
-  | _ => None
+  /* Different constructors (the guards above failed), an arity mismatch, or
+     a good entry against a bad one. */
+  | (Variant(_, _, Some(_)), Variant(_, _, Some(_)))
+  | (Variant(_, _, None), Variant(_, _, None))
+  | (Variant(_, _, Some(_)), Variant(_, _, None) | BadEntry(_))
+  | (Variant(_, _, None), Variant(_, _, Some(_)) | BadEntry(_))
+  | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) => None
   };
 
 let meet =
@@ -139,24 +150,35 @@ let meet =
     )
     : option(t('a)) => {
   let (inter, left, right) = venn_regions(same_constructor(eq), m1, m2);
-  let meet_entries = List.filter_map(~f=meet_entry(meet), inter);
-  if (List.length(meet_entries) == List.length(inter)) {
+  /* The constructors are compared before any payload: they decide most
+     mismatches, and to meet the payloads of two recursive types is to
+     unfold them. First, that each has a payload on both sides or on
+     neither; then the entries only one side has. */
+  let* _ = OptUtil.traverse(meet_entry((value, _) => Some(value)), inter);
+  let* unmatched =
     switch (
       has_good_entry(left),
       has_bad_entry(m1),
       has_good_entry(right),
       has_bad_entry(m2),
     ) {
-    | (_, true, _, true) => Some(meet_entries @ left @ right)
-    | (false, true, _, _) => Some(meet_entries @ right)
-    | (_, _, false, true) => Some(meet_entries @ left)
-    | _ when List.is_empty(left) && List.is_empty(right) =>
-      Some(meet_entries)
+    | (_, true, _, true) => Some(left @ right)
+    | (false, true, _, _) => Some(right)
+    | (_, _, false, true) => Some(left)
+    | _ when List.is_empty(left) && List.is_empty(right) => Some([])
     | _ => None
     };
-  } else {
-    None;
-  };
+  /* Then the payloads, up to the first without a meet. */
+  let+ rev_entries =
+    OptUtil.fold_left_opt(
+      (entries, pair) => {
+        let+ entry = meet_entry(meet, pair);
+        [entry, ...entries];
+      },
+      inter,
+      [],
+    );
+  List.rev_append(rev_entries, unmatched);
 };
 
 let match_synswitch =
@@ -174,7 +196,11 @@ let match_synswitch =
         fun
         | (Variant(ctr, ids, Some(value1)), Variant(_, _, Some(value2))) =>
           Variant(ctr, ids, Some(match_synswitch(value1, value2)))
-        | (v, _) => v,
+        | (Variant(_, _, Some(_)) as v, Variant(_, _, None) | BadEntry(_))
+        | (
+            (Variant(_, _, None) | BadEntry(_)) as v,
+            Variant(_, _, Some(_)) | Variant(_, _, None) | BadEntry(_),
+          ) => v,
       inter,
     );
   inter' @ left;
@@ -191,22 +217,15 @@ let equal = (eq: ('a, 'a) => bool, m1: t('a), m2: t('a)) => {
             eq(value1, value2)
           | (Variant(_, _, None), Variant(_, _, None)) => true
           | (BadEntry(x), BadEntry(y)) => eq(x, y)
-          | _ => false
+          | (Variant(_, _, Some(_)), Variant(_, _, None) | BadEntry(_))
+          | (Variant(_, _, None), Variant(_, _, Some(_)) | BadEntry(_))
+          | (BadEntry(_), Variant(_, _, Some(_)) | Variant(_, _, None)) =>
+            false
           },
       inter,
     )
   | _ => false
   };
-};
-
-let map = (type a, f: option(a) => option(a), m: t(a)): t(a) => {
-  List.map(
-    ~f=
-      fun
-      | Variant(ctr, args, value) => Variant(ctr, args, f(value))
-      | BadEntry(value) => BadEntry(value),
-    m,
-  );
 };
 
 let map_preserving = (type a, type b, f: a => b, m: t(a)): t(b) => {
@@ -232,3 +251,32 @@ let get_entry = (ctr, m) =>
       | BadEntry(_) => None,
     m,
   );
+
+let refine = (refine: ('a, 'a) => 'a, ~ana: t('a), ~syn: t('a)): t('a) => {
+  let refined =
+    List.filter_map(
+      ~f=
+        fun
+        | Variant(ctr, ann, Some(syn_arg)) as entry =>
+          switch (get_entry(ctr, ana)) {
+          | Some(Some(ana_arg)) =>
+            Some(Variant(ctr, ann, Some(refine(ana_arg, syn_arg))))
+          /* Without an argument on both sides, there is nothing to refine:
+             the constructor itself is what conflicts. */
+          | Some(None)
+          | None => Some(entry)
+          }
+        | Variant(_, _, None) as entry => Some(entry)
+        | BadEntry(_) => None,
+      syn,
+    );
+  let only_ana =
+    List.filter(
+      ~f=
+        fun
+        | Variant(ctr, _, _) => Option.is_none(get_entry(ctr, syn))
+        | BadEntry(_) => true,
+      ana,
+    );
+  has_bad_entry(syn) ? refined @ only_ana : refined;
+};

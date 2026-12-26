@@ -1,10 +1,10 @@
 open Util;
 
 // make an enum
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = string;
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type bad_token_cls =
   | Other
   | BadInt;
@@ -271,9 +271,44 @@ let keywords = [
   "else",
   "hint",
   "module",
+  /* The words that open a form and may be followed by a parenthesis
+     (`typfun (a, b) -> …`): listing them keeps the space before the `(` */
+  "fix",
+  "typfun",
+  "forall",
+  "hide",
+  "eval",
+  "pause",
+  "debug",
+  "use",
 ];
 
+/* Keywords reserved only in type position: valid as variables and record
+   labels in expressions/patterns, so kept out of the global [keywords] list. */
+let typ_keywords = ["poly", "abs", "rec"];
+
 let is_keyword = match(regexp("^(" ++ concat("|", keywords) ++ ")$"));
+let is_typ_keyword =
+  match(regexp("^(" ++ concat("|", typ_keywords) ++ ")$"));
+
+let is_keyword_for_sort = (sort: Sort.t, t: t): bool =>
+  is_keyword(t)
+  || (
+    switch (sort) {
+    | Typ
+    | Drv(Typ) => is_typ_keyword(t)
+    | Any
+    | Pat
+    | TPat
+    | Rul
+    | Exp
+    | Mod
+    | Sig
+    | MPat
+    | Label
+    | Drv(Jdmt | Ctx | Prop | Exp | Pat | TPat) => false
+    }
+  );
 
 /* ASCII identifier-ish character classes (byte-based; a non-ASCII
  * leading byte counts as non-wordish) */
@@ -397,7 +432,7 @@ let uppercase_chars = {|\p{Lu}\p{Lt}|};
 
 /* What may continue a name: every name character except the ASCII
  * modifier-ish ones, which only ever prefix or suffix a token. `'` is
- * allowed in vars but not constructors, matching the ASCII behaviour. What
+ * allowed in vars and capitalized names but may not start a name. What
  * may START a name additionally excludes digits, so `1abc` is not a name. */
 let name_start_class = "[^" ++ non_name_chars ++ {|0-9'?\^\$]|};
 let name_rest_class = "[^" ++ non_name_chars ++ {|'?\^\$]|};
@@ -418,38 +453,87 @@ let parse_livelit = (str): string =>
     "invalid form";
   };
 
-/* Plain name; `$`-prefixed name (either case); module-qualified name. */
+/* Plain name or `$`-prefixed name (either case) */
+let unqualified_var_pattern =
+  "(^"
+  ++ lowercase_start
+  ++ var_rest_class
+  ++ "*$)|(^\\$"
+  ++ name_start_class
+  ++ var_rest_class
+  ++ "*$)";
+let qualified_var_pattern =
+  "(^"
+  ++ uppercase_start
+  ++ var_rest_class
+  ++ "*\\."
+  ++ lowercase_start
+  ++ var_rest_class
+  ++ "*$)";
 let var_regexp =
-  unicode_regexp(
-    "(^"
-    ++ lowercase_start
-    ++ var_rest_class
-    ++ "*$)|(^\\$"
-    ++ name_start_class
-    ++ var_rest_class
-    ++ "*$)|(^"
-    ++ uppercase_start
-    ++ var_rest_class
-    ++ "*\\."
-    ++ lowercase_start
-    ++ var_rest_class
-    ++ "*$)",
-  );
-let is_var = str =>
-  !is_bool(str)
-  && !is_undefined(str)
-  && !is_livelit(str)
-  && !is_wild(str)
-  && unicode_match(var_regexp, str);
+  unicode_regexp(unqualified_var_pattern ++ "|" ++ qualified_var_pattern);
+let unqualified_var_regexp = unicode_regexp(unqualified_var_pattern);
+let is_reserved_atom = str =>
+  is_bool(str) || is_undefined(str) || is_livelit(str) || is_wild(str);
+let is_var = str => !is_reserved_atom(str) && unicode_match(var_regexp, str);
+let is_unqualified_var = str =>
+  !is_reserved_atom(str) && unicode_match(unqualified_var_regexp, str);
 
+/* Constructor / module / type names accept trailing primes (`Result'`). */
 let capitalized_name_regexp =
-  unicode_regexp("^" ++ uppercase_start ++ name_rest_class ++ "*$");
+  unicode_regexp("^" ++ uppercase_start ++ var_rest_class ++ "*$");
 let is_ctr = unicode_match(capitalized_name_regexp);
 
-/* Keywords pass is_var but cannot lex as an identifier in label position,
-   so they need the quotes too (#2512). */
+/* The words a form uses as a delimiter that lex as their form where a
+   label of an expression, a pattern or a type belongs, so a label named one
+   prints quoted. Other form words, as val, read back as labels and print
+   bare. A test keeps this in step with FormId.delims, which this module
+   cannot see. */
+let label_breaking_words = [
+  "abs",
+  "case",
+  "debug",
+  "else",
+  "eval",
+  "fix",
+  "forall",
+  "fun",
+  "hide",
+  "hint",
+  "if",
+  "in",
+  "let",
+  "module",
+  "of_alfa_exp",
+  "of_alfa_pat",
+  "of_alfa_tpat",
+  "of_alfa_typ",
+  "of_ctx",
+  "of_jdmt",
+  "of_prop",
+  "pause",
+  "poly",
+  "proof_object",
+  "proof_of",
+  "rec",
+  "test",
+  "then",
+  "theorem",
+  "type",
+  "typfun",
+  "use",
+];
+
+/* A tuple or projection label written without quotes. Module-qualified
+   names lex as projections and keywords as keywords, so either needs the
+   quotes (#2512). */
+let is_label_name = t =>
+  (is_unqualified_var(t) || is_ctr(t)) && !is_keyword(t);
+
 let quote_label_when_necessary = (l: string): string =>
-  (is_var(l) || is_ctr(l)) && !is_keyword(l) ? l : label_quote(l);
+  is_label_name(l) && !List.mem(label_breaking_words, l, ~equal=String.equal)
+    ? l : label_quote(l);
+
 /* Atom type names recognized by MakeTerm as Atom(...) in Typ sort,
  * plus "Void" and the Drv* names recognized as DrvQuoteTy(sort).
  * Derived from BaseAtom.table, the single home for these spellings. */
@@ -499,12 +583,11 @@ let const_mono_delims =
   @ bools
   @ [undefined, wild, empty_list, empty_tuple, empty_module, empty_string];
 
-let bad_token_cls: string => bad_token_cls =
-  t =>
-    switch () {
-    | _ when is_bad_int(t) => BadInt
-    | _ => Other
-    };
+let bad_token_cls: string => bad_token_cls = t =>
+  switch () {
+  | _ when is_bad_int(t) => BadInt
+  | _ => Other
+  };
 
 /* Explicit hole syntax */
 
@@ -564,19 +647,10 @@ let of_projector_invoke = (input: t): option(t) =>
      "probe_table" ==> ("probe", Some("table"))
      "probe_a_b"   ==> ("probe", Some("a_b")) */
 let split_invoke_opt = (body: t): (t, option(t)) =>
-  switch (StringUtil.split_first(~on='_', body)) {
+  switch (String.lsplit2(body, ~on='_')) {
   | Some((base, opt)) => (base, Some(opt))
   | None => (body, None)
   };
-
-/* The option a trigger token selects, if it carries one.
-   "^^probe_table" ==> Some("table")
-   "^^probe"       ==> None
-   "let"           ==> None   (not a trigger at all) */
-let of_projector_invoke_opt = (input: t): option(t) =>
-  Option.bind(of_projector_invoke(input), ~f=body =>
-    snd(split_invoke_opt(body))
-  );
 
 /* The kind name a trigger token names, with any option stripped.
    "^^probe_table" ==> Some("probe")
@@ -596,10 +670,7 @@ let of_projector_invoke_base = (input: t): option(t) =>
      "^^probe_table"        ==> false  (no kind is named "probe_table")
      "^^p" / "let" / "^^"   ==> false */
 let is_projector_invoke = (str: t): bool =>
-  switch (of_projector_invoke(str)) {
-  | Some(name) => ProjectorKind.is_name(name)
-  | None => false
-  };
+  Option.exists(of_projector_invoke(str), ~f=ProjectorKind.is_name);
 
 /* The trigger token naming a kind. Never carries an option suffix; callers
    that want one (Triggers.refractor_to_invoke) append `_opt` themselves.

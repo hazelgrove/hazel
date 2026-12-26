@@ -15,7 +15,12 @@ let syntax = (z: Zipper.t): CachedSyntax.t => {
   let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, z);
+  CachedSyntax.mk(
+    ~show_implicit_quantifiers=false,
+    ~info_map,
+    ~dyn_map=Id.Map.empty,
+    z,
+  );
 };
 
 let update = (~on, z: Zipper.t): Zipper.t =>

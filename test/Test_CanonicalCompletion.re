@@ -4,10 +4,12 @@ open Poly;
 
 /* Test helpers */
 
+/* Fmt.string, not Alcotest.string: failures print multi-line printer
+   output as-is instead of as one escaped line. */
+let string_testable = testable(Fmt.string, String.equal);
+
 let segment_testable =
   testable(Fmt.using(Segment.show, Fmt.string), Segment.equal);
-
-let string_testable = testable(Fmt.string, String.equal);
 
 /* Parse a string to a segment */
 let parse_segment = (s: string): option(Segment.t) => {
@@ -758,7 +760,7 @@ in x|},
 
 let run_baseline_tests =
   baseline_tests
-  |> List.map(~f=({name, input, expected, _}) =>
+  |> List.map(~f=({ name, input, expected, _ }) =>
        test_case(
          name,
          `Quick,
@@ -772,7 +774,7 @@ let run_baseline_tests =
 
 let run_completion_tests = (tests: list(completion_test)) =>
   tests
-  |> List.map(~f=({name, input, expected, expected_no_sep}) => {
+  |> List.map(~f=({ name, input, expected, expected_no_sep }) => {
        /* Use expected_no_sep if available, otherwise expected */
        let expected_output = Option.value(expected_no_sep, ~default=expected);
        test_case(
@@ -1491,7 +1493,7 @@ let probe_raw = (acts: list(Action.t)): string => {
             Some(
               Printf.sprintf(
                 "%s[%s]",
-                String.concat(~sep="", Tile.effective_label(t)),
+                String.concat(Tile.effective_label(t)),
                 String.concat(
                   ~sep=",",
                   List.map(~f=string_of_int, t.shards),
@@ -1600,11 +1602,7 @@ let probe_tydi = (acts: list(Action.t)): string => {
       term,
     );
   let ci = Indicated.ci_for_completion(z, statics.info_map);
-  let tok =
-    switch (TyDi.token_to_left(z)) {
-    | None => "tok:NONE"
-    | Some(t) => "tok:" ++ t
-    };
+  let tok = "tok:" ++ Option.value(TyDi.token_to_left(z), ~default="NONE");
   let ci_s =
     switch (ci) {
     | None => "ci:NONE"
@@ -1614,10 +1612,7 @@ let probe_tydi = (acts: list(Action.t)): string => {
     switch (TyDi.set_buffer(~ci, z)) {
     | None => "buf:NONE"
     | Some(z') =>
-      switch (TyDi.get_unparsed_buffer(z')) {
-      | None => "buf:???"
-      | Some(t) => "buf:" ++ t
-      }
+      "buf:" ++ Option.value(TyDi.get_unparsed_buffer(z'), ~default="???")
     };
   String.concat(~sep=" | ", [tok, ci_s, buf]);
 };
@@ -1688,20 +1683,20 @@ let rule_selection_tests = [
     ~name="triple-click mid rule selects rule sans trailing whitespace",
     ~acts=
       Test_Editing.mk("case x\n| 1 =>¦ 2\n| 3 => 4\nend")
-      @ [Select(Smart(2)), Select(Smart(3))],
+      @ [Select(Smart(2, Right)), Select(Smart(3, Right))],
     ~expected="| 1 => 2",
   ),
   sel_case(
     ~name="triple-click last rule stops at body end",
     ~acts=
       Test_Editing.mk("case x\n| 1 => 2\n| 3 =>¦ 4\nend")
-      @ [Select(Smart(2)), Select(Smart(3))],
+      @ [Select(Smart(2, Right)), Select(Smart(3, Right))],
     ~expected="| 3 => 4",
   ),
 ];
 
 /* Tab dispatch: the caret pinned to a quiver chip discharges that
-   obligation via obligation_at_caret -> ApplyCompletion(One) — no
+   obligation via ApplyCompletion(One) — no
    inline buffer needed (buffers only appear on edits; Tab must work
    after pure movement too). */
 let move_l = Action.Move(Local(Left, ByChar));
@@ -1716,18 +1711,8 @@ let tab_once = (z: Zipper.t): option(Zipper.t) =>
 let tab_dispatch = (~tabs=1, acts: list(Action.t)): string => {
   let z = Test_Editing.perform(Zipper.init(), acts);
   let rec go = (z, k) =>
-    k <= 0
-      ? Some(z)
-      : (
-        switch (tab_once(z)) {
-        | Some(z) => go(z, k - 1)
-        | None => None
-        }
-      );
-  switch (go(z, tabs)) {
-  | None => "NONE"
-  | Some(z) => Test_Editing.printer(z)
-  };
+    k <= 0 ? Some(z) : Option.bind(tab_once(z), ~f=z => go(z, k - 1));
+  go(z, tabs) |> Option.value_map(~default="NONE", ~f=Test_Editing.printer);
 };
 
 let tab_case = (~name, ~acts, ~tabs=1, ~expected, ()) =>
@@ -1796,9 +1781,7 @@ let tab_dispatch_tests = [
    program modulo whitespace. Guards the type-it-for-me / make-it-so
    split from semantic drift. */
 let strip_ws = (s: string): string =>
-  Stdlib.String.to_seq(s)
-  |> Seq.filter(c => c != ' ' && c != '\n')
-  |> Stdlib.String.of_seq;
+  String.filter(s, ~f=c => !Char.equal(c, ' ') && !Char.equal(c, '\n'));
 
 let tabs_vs_materialize = (~name, ~acts, ()) =>
   test_case(
@@ -2057,8 +2040,11 @@ let clippable_guard_tests = {
            backup molds (Form.symbolic_delim_prefixes = `-`, `=`) reach
            the InfixDelimiterPrefix atomic, which molds at all four
            sorts. Re-decided: both frontiers stay far from vacuous, so
-           clippable_sort stands. */
-        "Exp 67/88 | Pat 9/88 | Typ 15/88 | TPat 4/88 | Rul 1/88",
+           clippable_sort stands.
+           88 -> 89 families, Typ 15 -> 16, TPat 4 -> 5: #2254 split the
+           value-level `typfun` (Exp) from the type-level `abs` (now Typ),
+           and gave tpats comma and application molds (`T(a, b)`). */
+        "Exp 67/89 | Pat 9/89 | Typ 16/89 | TPat 5/89 | Rul 1/89",
         table,
       )
     ),
@@ -2138,9 +2124,7 @@ let depth_count_tests = [
     `Slow,
     () => {
       let seg =
-        must_parse(
-          String.concat(~sep="", List.init(30, ~f=_ => "let x = ")) ++ "1",
-        );
+        must_parse(String.concat(List.init(30, ~f=_ => "let x = ")) ++ "1");
       let r = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
       check(
         Alcotest.int,

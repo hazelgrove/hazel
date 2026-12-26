@@ -1,25 +1,27 @@
 open Util;
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type warning_pat =
   | UnusedVar(string);
 //  | ShadowedVar(string, string)
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type warning_typ =
   /* A type defined as itself: no value has it. */
   | NonContractive(string);
 
-[@deriving (show({with_path: false}), sexp, yojson, eq)]
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type list_item =
   | Pat(warning_pat)
   | TPat(warning_typ)
   | Typ(warning_typ);
 
-/* The warnings for binding type alias [name] to [def]. */
-let type_binding = (name: TyVar.t, def: Typ.alias_def): list(list_item) =>
+/* The warnings for binding type alias [name] to [def] where [ctx] is in
+   scope. */
+let type_binding =
+    (ctx: Ctx.t, name: TyVar.t, def: Typ.alias_def): list(list_item) =>
   switch (def) {
-  | Recursive(ty) when Option.is_some(Typ.non_contractive(ty)) => [
+  | Recursive(ty) when Option.is_some(Typ.non_contractive(ctx, ty)) => [
       TPat(NonContractive(TyVar.written(name))),
     ]
   | Recursive(_)
@@ -30,8 +32,8 @@ let type_binding = (name: TyVar.t, def: Typ.alias_def): list(list_item) =>
    Of nested binders, only the one the body reduces to is warned:
    `rec x -> rec y -> x` on the outer type, `rec x -> rec y -> y` and
    `rec x -> rec x -> x` on the inner one. */
-let rec_type = (binder: TPat.t, ty): list(list_item) =>
-  switch (TPat.tyvar_of_utpat(binder), Typ.non_contractive(ty)) {
+let rec_type = (ctx: Ctx.t, binder: TPat.t, ty): list(list_item) =>
+  switch (TPat.tyvar_of_utpat(binder), Typ.non_contractive(ctx, ty)) {
   | (Some(name), Some(loop))
       when Id.equal(TPat.rep_id(loop), TPat.rep_id(binder)) => [
       Typ(NonContractive(TyVar.written(name))),

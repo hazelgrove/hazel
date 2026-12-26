@@ -16,7 +16,15 @@ let analysed = (z: Zipper.t) => {
   let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  (info_map, CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, z));
+  (
+    info_map,
+    CachedSyntax.mk(
+      ~show_implicit_quantifiers=false,
+      ~info_map,
+      ~dyn_map=Id.Map.empty,
+      z,
+    ),
+  );
 };
 
 let text = (syntax: CachedSyntax.t, id: Id.t): string =>
@@ -40,14 +48,8 @@ let update = (~on, z: Zipper.t): Zipper.t => {
 
 /* the rows [z]'s drawers reserve under the code */
 let reserved = (z: Zipper.t) => {
-  let (info_map, syntax) = analysed(z);
-  CachedSyntax.mk_refractor_rows(
-    z,
-    syntax.term_data,
-    info_map,
-    Dynamics.Map.empty,
-    ~elaborated=None,
-  );
+  let (_, syntax) = analysed(z);
+  syntax.refractor_rows;
 };
 
 /* by the predicate the views use */
@@ -296,7 +298,14 @@ let rows_follow_role = () => {
     Id.Map.is_empty(syntax.refractor_rows),
   );
   let off = update(~on=false, z);
-  let syntax = CachedSyntax.calculate(off, info_map, Id.Map.empty, syntax);
+  let syntax =
+    CachedSyntax.calculate(
+      ~show_implicit_quantifiers=false,
+      off,
+      info_map,
+      Id.Map.empty,
+      syntax,
+    );
   check(
     bool,
     "its own once ⇓ is off",

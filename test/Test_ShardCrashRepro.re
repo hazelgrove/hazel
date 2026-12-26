@@ -43,6 +43,7 @@ let display_settings: ExpToSegment.Settings.t = {
   show_unknown_as_hole: true,
   use_literal_lexemes: false,
   hole_tiles: false,
+  show_implicit_quantifiers: true,
   project_tables: false,
 };
 
@@ -68,12 +69,12 @@ let rec id_shard_pairs = (seg: Segment.t): list((Id.t, int)) =>
 
 let duplicate_pairs = (seg: Segment.t): list((Id.t, int)) => {
   let pairs = id_shard_pairs(seg);
-  let tbl = Stdlib.Hashtbl.create(64);
+  let tbl = Hash_set.Poly.create(~size=64, ());
   List.filter(
     ~f=
       pair => {
-        let seen = Stdlib.Hashtbl.mem(tbl, pair);
-        Stdlib.Hashtbl.replace(tbl, pair, ());
+        let seen = Hash_set.mem(tbl, pair);
+        Hash_set.add(tbl, pair);
         seen;
       },
     pairs,
@@ -119,6 +120,49 @@ let eval_print_reassemble = (msg: string, program: string) => {
 let tests = (
   "ShardCrashRepro",
   [
+    test_case(
+      "duplicate implicit tiles keep their marker",
+      `Quick,
+      () => {
+        let id = Id.mk_implicit();
+        let tile =
+          exp_to_segment(parse_and_evaluate("1"))
+          |> List.find_map(
+               ~f=
+                 fun
+                 | Piece.Tile(t) =>
+                   Some(
+                     Piece.Tile({
+                       ...t,
+                       id,
+                     }),
+                   )
+                 | Projector(_)
+                 | Grout(_)
+                 | Secondary(_) => None,
+             )
+          |> Option.value_exn;
+        let ids =
+          ExpToSegment.uniquify_repeated_tiles([tile, tile])
+          |> List.map(
+               ~f=
+                 fun
+                 | Piece.Tile(t) => t.id
+                 | Projector(_)
+                 | Grout(_)
+                 | Secondary(_) => fail("expected only tiles"),
+             );
+        switch (ids) {
+        | [first, second] =>
+          check(bool, "original id", true, Id.equal(first, id));
+          check(bool, "fresh copy", false, Id.equal(second, id));
+          check(bool, "implicit copy", true, Id.is_implicit(second));
+        | []
+        | [_]
+        | [_, _, _, ..._] => fail("expected two tiles")
+        };
+      },
+    ),
     /* Minimal shape of the field crash: a lambda whose body contains a
      * free variable (`col` — exactly the transient state after deleting
      * `row` and typing `col` in task 30 before the rename is complete),
@@ -275,7 +319,7 @@ let tests = {
  * keystrokes did not crash (Patrick, 01:53), but calculate reassembles
  * the SOURCE regardless of probes — so the corrupt segment cannot be the
  * source; it must be a probe-sample VALUE (rendered via
- * ProjectorInfo.utility.term_to_seg -> PrettySegment.prettify, which
+ * ProjectorInfo.utility.exp_to_seg -> PrettySegment.prettify, which
  * ends in Segment.reassemble — the "Exception during Calculate").
  * Samples are captured mid-eval (values NOT freshened) and incremental
  * adoption can replay prev-run fragments; an id-preserving edit that
@@ -293,10 +337,7 @@ let sample_to_seg = (v: Language.Exp.t): Segment.t =>
   ExpToSegment.any_to_segment(~settings=projector_display_settings, Exp(v));
 
 let check_sample_values = (msg: string, probes: Language.Sample.Map.t) => {
-  let all: list(Language.Sample.t) =
-    Id.Map.fold(probes, ~init=[], ~f=(~key as _, ~data as ss, acc) =>
-      acc @ ss
-    );
+  let all: list(Language.Sample.t) = List.concat(Id.Map.data(probes));
   List.iteri(
     ~f=
       (n, sample: Language.Sample.t) => {
@@ -444,12 +485,12 @@ let zipper_pairs = (z: Zipper.t): list((Id.t, int)) =>
 
 let zipper_dups = (z: Zipper.t): list((Id.t, int)) => {
   let pairs = zipper_pairs(z);
-  let tbl = Stdlib.Hashtbl.create(256);
+  let tbl = Hash_set.Poly.create(~size=256, ());
   List.filter(
     ~f=
       pair => {
-        let seen = Stdlib.Hashtbl.mem(tbl, pair);
-        Stdlib.Hashtbl.replace(tbl, pair, ());
+        let seen = Hash_set.mem(tbl, pair);
+        Hash_set.add(tbl, pair);
         seen;
       },
     pairs,
@@ -603,7 +644,7 @@ let action_fidelity_case = (msg: string, edit_actions: list(Action.t)) => {
 
 /* ── Drawer-path variants (EXACT app display pipeline) ──────────────────
  * DrawerHeight.sample_rows (ProbeProj.re) is the code that actually runs
- * during Calculate: term_to_seg(~inline=false) on strip_ascriptions'd
+ * during Calculate: exp_to_seg(~inline=false) on strip_ascriptions'd
  * sample values, PrettySegment.prettify at the drawer width, then
  * Measured.of_segment. The cases above only exercised the INLINE form.
  * New ingredient: RECURSION. A recursive call stuck on a free variable
@@ -626,10 +667,7 @@ let drawer_seg_of_value = (v: Language.Exp.t): Segment.t =>
   );
 
 let check_sample_values_drawer = (msg: string, probes: Language.Sample.Map.t) => {
-  let all: list(Language.Sample.t) =
-    Id.Map.fold(probes, ~init=[], ~f=(~key as _, ~data as ss, acc) =>
-      acc @ ss
-    );
+  let all: list(Language.Sample.t) = List.concat(Id.Map.data(probes));
   List.iteri(
     ~f=
       (n, sample: Language.Sample.t) => {
@@ -757,7 +795,7 @@ let grafted_dup_value = (): Language.Exp.t => {
   /* An if/then/else = a 3-shard tile, matching the field dump's
    * [0,1,2,0,1,2,...] signature. The SAME term object twice = shared ids. */
   let t = parse_exp("if 1 == 2 then 3 else 4");
-  Language.Exp.fresh(Tuple([t, t]));
+  Language.Exp.fresh(Tuple([Unlabeled(t), Unlabeled(t)]));
 };
 
 let dup_display_case = (msg: string) => {

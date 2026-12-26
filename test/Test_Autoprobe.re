@@ -4,67 +4,23 @@
 open Alcotest;
 open Haz3lcore;
 open Language;
-open Action;
 open Poly;
-
-let caret_char = "¦";
-
-let string_to_ltr_actions = (s: string): list(Action.t) =>
-  s |> Token.to_list |> List.map(~f=c => Action.Insert(c));
-
-let mv_l = (n: int): list(Action.t) =>
-  List.init(n, ~f=_ => Action.Move(Local(Left, ByChar)));
-
-let perform = (zip: Zipper.t, actions: list(Action.t)): Zipper.t => {
-  let perform = (a: Action.t, z: Zipper.t) =>
-    Perform.go(
-      ~settings=Language.CoreSettings.off,
-      ~statics=CachedStatics.empty,
-      ~syntax=CachedSyntax.init(z),
-      ~root=Exp,
-      a,
-      {
-        zipper: z,
-        col_target: None,
-      },
-    );
-  List.fold_left(
-    ~f=
-      (z: Zipper.t, a: Action.t) =>
-        switch (perform(a, z)) {
-        | Ok(z) => z
-        | Error(err) =>
-          Alcotest.fail("Failed on action: " ++ Action.Failure.show(err))
-        },
-    ~init=zip,
-    actions,
-  );
-};
-
-let mk = (init: string): list(Action.t) => {
-  let rec split =
-          (before: list(string), rest: list(string))
-          : (list(string), list(string)) =>
-    switch (rest) {
-    | [] => Alcotest.fail("No caret in: " ++ init)
-    | [hd, ...tl] =>
-      String.equal(hd, caret_char)
-        ? (List.rev(before), tl) : split([hd, ...before], tl)
-    };
-  let (before, after) = split([], Token.to_list(init));
-  let s = Token.of_list(before @ after);
-  string_to_ltr_actions(s) @ mv_l(List.length(after));
-};
 
 let probed_str = (z: Zipper.t): string => {
   let root_segment = Zipper.unselect_and_zip(z);
-  let MakeTerm.{term, _} = MakeTerm.go(root_segment);
+  let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   switch (AutoProbePerform.current_toplevel_def(info_map, z)) {
   | None => "<none>"
   | Some(id) =>
-    let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, z);
+    let syntax =
+      CachedSyntax.mk(
+        ~show_implicit_quantifiers=true,
+        ~info_map,
+        ~dyn_map=Id.Map.empty,
+        z,
+      );
     switch (TermData.segment(id, syntax.term_data)) {
     | Some(seg) => Printer.of_segment(~holes=" ", seg)
     | None => "<id not in term_data: " ++ Id.to_string(id) ++ ">"
@@ -77,7 +33,7 @@ let auto = (~name, ~input, ~probed) =>
     name,
     `Quick,
     () => {
-      let z = mk(input) |> perform(Zipper.init());
+      let z = Test_Indication.(mk(input) |> perform(Zipper.init()));
       check(
         testable(Fmt.string, String.equal),
         probed,
@@ -89,7 +45,7 @@ let auto = (~name, ~input, ~probed) =>
 
 let param_anchor_str = (z: Zipper.t): string => {
   let root_segment = Zipper.unselect_and_zip(z);
-  let MakeTerm.{term, _} = MakeTerm.go(root_segment);
+  let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   switch (AutoProbePerform.current_toplevel_def(info_map, z)) {
@@ -98,7 +54,13 @@ let param_anchor_str = (z: Zipper.t): string => {
     switch (ProbePerform.function_sugar_param_anchors(info_map, def_id)) {
     | [] => "<none>"
     | ids =>
-      let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, z);
+      let syntax =
+        CachedSyntax.mk(
+          ~show_implicit_quantifiers=true,
+          ~info_map,
+          ~dyn_map=Id.Map.empty,
+          z,
+        );
       ids
       |> List.map(~f=id =>
            switch (TermData.segment(id, syntax.term_data)) {
@@ -116,7 +78,7 @@ let param = (~name, ~input, ~param) =>
     name,
     `Quick,
     () => {
-      let z = mk(input) |> perform(Zipper.init());
+      let z = Test_Indication.(mk(input) |> perform(Zipper.init()));
       check(
         testable(Fmt.string, String.equal),
         param,
@@ -286,10 +248,16 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
     | None => fail("parse: " ++ program)
     };
   let root_segment = Zipper.unselect_and_zip(zipper);
-  let MakeTerm.{term, _} = MakeTerm.go(root_segment);
+  let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, zipper);
+  let syntax =
+    CachedSyntax.mk(
+      ~show_implicit_quantifiers=true,
+      ~info_map,
+      ~dyn_map=Id.Map.empty,
+      zipper,
+    );
   let render = id =>
     switch (TermData.segment(id, syntax.term_data)) {
     | Some(seg) => Printer.of_segment(~holes=" ", seg)
@@ -299,13 +267,14 @@ let step_into_resolution = (~fn: string, program: string): (string, string) => {
     Id.Map.fold(info_map, ~init=None, ~f=(~key as _id, ~data as info, acc) =>
       switch (acc, info) {
       | (Some(_), _) => acc
-      | (None, Info.InfoExp({user_term: {term: Ap(_, fexpr, _), _}, _})) =>
+      | (
+          None,
+          Info.InfoExp({ user_term: { term: Ap(_, fexpr, _), _ }, _ }),
+        ) =>
         switch (IdTagged.term_of(fexpr)) {
         | Var(n) when n == fn =>
-          switch (Statics.Map.lookup(IdTagged.rep_id(fexpr), info_map)) {
-          | Some(ci_var) => Info.get_binding_site(ci_var)
-          | None => None
-          }
+          Statics.Map.lookup(IdTagged.rep_id(fexpr), info_map)
+          |> Option.bind(~f=Info.get_binding_site)
         | _ => None
         }
       | _ => acc
@@ -378,6 +347,95 @@ let step_into_tests = [
   ),
 ];
 
+/* The syntax that each call in [program] records as the definition of what it
+   calls, for all expressions probed. */
+let called_definitions = (program: string): list(string) => {
+  let zipper =
+    switch (Parser.to_zipper(~root=Exp, program)) {
+    | Some(z) => z
+    | None => fail("parse: " ++ program)
+    };
+  let syntax = CachedSyntax.init(zipper);
+  let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(zipper, ~root=Exp);
+  let (info_map, elaborated) =
+    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
+  let targets =
+    Id.Map.filter_mapi(info_map, ~f=(~key as id, ~data as info) =>
+      switch (info) {
+      | InfoExp(_) =>
+        Some(
+          Sample.{
+            full: false,
+            refs: Statics.Map.refs_in(info_map, id),
+          },
+        )
+      | InfoPat(_)
+      | InfoTyp(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoLabel(_)
+      | InfoMPat(_)
+      | InfoDrv(_)
+      | Secondary(_) => None
+      }
+    );
+  let (_, state) =
+    Evaluator.evaluate(
+      ~eval_info=EvalInfo.of_targets(targets),
+      ~env=Builtins.env_init,
+      elaborated,
+    );
+  let ids =
+    Id.Map.fold(
+      EvaluatorState.get_probes(state),
+      ~init=[],
+      ~f=(~key as _, ~data as samples, ids) =>
+      List.concat_map(samples, ~f=(sample: Sample.t) =>
+        List.filter_map(sample.call_stack, ~f=(frame: CallStack.frame) =>
+          frame.fn_def_id
+        )
+      )
+      @ ids
+    );
+  List.map(ids, ~f=id =>
+    switch (TermData.segment(id, syntax.term_data)) {
+    | Some(seg) => Printer.of_segment(~holes="?", seg)
+    | None => "nowhere"
+    }
+  )
+  |> List.dedup_and_sort(~compare=String.compare);
+};
+
+let called_definition = (~name, ~program, ~definitions) =>
+  test_case(name, `Quick, () =>
+    check(list(string), program, definitions, called_definitions(program))
+  );
+
+let called_definition_tests = [
+  called_definition(
+    ~name="a value that is quantified implicitly",
+    ~program="let xs : [a] = [] in xs@<Int>",
+    ~definitions=["[]"],
+  ),
+  called_definition(
+    ~name="a function that is quantified implicitly",
+    ~program="let id : a -> a = fun x -> x in id@<Int>(1)",
+    ~definitions=["fun x -> x"],
+  ),
+  called_definition(
+    ~name="a recursive function that is quantified implicitly",
+    ~program=
+      "let last : [a] -> Int = fun x -> case x | [] => 0 | h :: t => last@<a>(t) end in last@<Int>([1])",
+    ~definitions=["fun x -> case x | [] => 0 | h :: t => last@<a>(t) end"],
+  ),
+  called_definition(
+    ~name="a written typfun and what is in it",
+    ~program="let id = typfun a -> fun (x : a) -> x in id@<Int>(1)",
+    ~definitions=["fun (x : a) -> x", "typfun a -> fun (x : a) -> x"],
+  ),
+];
+
 /* "All" mode: one root multiprobe expands to a probe per source row across
  * the whole program. Unlike Test_MultiProbe, which narrows via
  * target_subterm_ids (covering only the first definition). */
@@ -388,10 +446,16 @@ let all_probed_strs = (program: string): list(string) => {
     | None => fail("parse: " ++ program)
     };
   let root_segment = Zipper.unselect_and_zip(zipper);
-  let MakeTerm.{term, _} = MakeTerm.go(root_segment);
+  let MakeTerm.{ term, _ } = MakeTerm.go(root_segment);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let syntax = CachedSyntax.mk(~info_map, ~dyn_map=Id.Map.empty, zipper);
+  let syntax =
+    CachedSyntax.mk(
+      ~show_implicit_quantifiers=true,
+      ~info_map,
+      ~dyn_map=Id.Map.empty,
+      zipper,
+    );
   switch (AutoProbePerform.program_root_id(syntax)) {
   | None => []
   | Some(root_id) =>
@@ -422,6 +486,16 @@ let all_mode_tests = [
     ~probed=["x + 1", "f(1)", "f(2)"],
   ),
   all(
+    ~name="a function that is quantified implicitly: its body, too",
+    ~input="let f = fun (x : a) -> x in\nlet g : a -> a = fun x -> x in\n1",
+    ~probed=["x", "x", "1"],
+  ),
+  all(
+    ~name="a function with a written typfun: its body, too",
+    ~input="let f = typfun a -> fun (x : a) -> x in\n1",
+    ~probed=["x", "1"],
+  ),
+  all(
     ~name="bare expression: single probe on the whole expression",
     ~input="1 + 2",
     ~probed=["1 + 2"],
@@ -433,11 +507,268 @@ let all_mode_tests = [
   ),
 ];
 
+/* What the cell samples with probe_all on (CachedStatics.targets) */
+let probe_all_settings = probe_all => {
+  let base = Web.Settings.Model.init;
+  {
+    ...base,
+    core: {
+      ...base.core,
+      probe_all,
+    },
+  };
+};
+
+let calculate_cell =
+    (~probe_all=true, ~is_edited, ~statics_mode=Web.StaticsMode.Normal, cell) =>
+  Web.CellEditor.Update.calculate(
+    ~settings=probe_all_settings(probe_all).core,
+    ~is_edited,
+    ~statics_mode,
+    ~queue_worker=None,
+    ~stitch=Fn.id,
+    cell,
+  );
+
+let cell_of = (input: string): Web.CellEditor.Model.t =>
+  Test_Indication.(mk(input) |> perform(Zipper.init()))
+  |> Editor.Model.mk(~root=Exp)
+  |> Web.CellEditor.Model.mk;
+
+let targets_of = (cell: Web.CellEditor.Model.t): Sample.targets =>
+  cell.editor.statics.targets;
+
+let fresh_targets = (~probe_all, cell: Web.CellEditor.Model.t): Sample.targets =>
+  CachedStatics.init(
+    ~settings=probe_all_settings(probe_all).core,
+    ~is_dynamic_term=false,
+    ~stitch=Fn.id,
+    ~root=Exp,
+    cell.editor.editor.state.zipper,
+  ).
+    targets;
+
+let check_targets = (name, expected, actual) =>
+  check(
+    bool,
+    name,
+    true,
+    Id.Map.equal(Sample.equal_capture_spec, expected, actual),
+  );
+
+let perform_cell = (~probe_all=true, a: Action.t, cell) =>
+  Web.CellEditor.Update.update(
+    ~settings=probe_all_settings(probe_all),
+    MainEditor(Perform(a)),
+    cell,
+  ).
+    model;
+
+/* INPUT analyzed, then KEYS typed before the pause that statics waits for */
+let typed_and_waiting = (~probe_all=true, input: string, keys: list(string)) => {
+  let loaded = cell_of(input) |> calculate_cell(~probe_all, ~is_edited=true);
+  let waiting =
+    List.fold(keys, ~init=loaded, ~f=(cell, key) =>
+      cell
+      |> perform_cell(~probe_all, Insert(key))
+      |> calculate_cell(~probe_all, ~is_edited=true, ~statics_mode=Defer)
+    );
+  (loaded, waiting);
+};
+
+/* ⌘E on a term typed since statics last ran: statics catches up first, or
+   nothing is known of the term and no probe is placed. A caret move still
+   waits. */
+let probe_on_new_term = (~probe_all, ()) => {
+  let (_, waiting) =
+    typed_and_waiting(~probe_all, "let x = 1 in x¦", ["+", "3"]);
+  let step = (a, cell) =>
+    cell
+    |> perform_cell(~probe_all, a)
+    |> calculate_cell(
+         ~probe_all,
+         ~is_edited=Action.is_edit(a),
+         ~statics_mode=Defer,
+       );
+  let moved =
+    waiting
+    |> step(Move(Local(Left, ByChar)))
+    |> step(Move(Local(Right, ByChar)));
+  check(
+    bool,
+    "a caret move does not run statics",
+    true,
+    phys_equal(
+      waiting.editor.statics.info_map,
+      moved.editor.statics.info_map,
+    ),
+  );
+  let probed = step(Probe(ToggleManual), moved);
+  check(
+    int,
+    "a probe was placed",
+    1,
+    List.length(probed.editor.editor.state.zipper.refractors.manuals),
+  );
+};
+
+/* What the context menu shows */
+let menu_text = (cell: Web.CellEditor.Model.t): string => {
+  let { editor, statics, context_menu, _ }: Web.CodeWithStatics.Model.t =
+    cell.editor;
+  Web.ContextMenu.view(
+    ~inject=_ => Virtual_dom.Vdom.Effect.Ignore,
+    ~inject_menu=_ => Virtual_dom.Vdom.Effect.Ignore,
+    ~syntax=editor.syntax,
+    ~info_map=statics.info_map,
+    ~elaborated=statics.elaborated,
+    ~font_metrics=Web.FontMetrics.init,
+    ~model=context_menu,
+    editor.state.zipper,
+  )
+  |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+  |> Virtual_dom_test_helpers.Node_helpers.inner_text;
+};
+
+/* The right click toggles the menu. Opened on a term typed since statics
+   last ran, it offers what it would after the pause. */
+let menu_on_new_term = (~probe_all, ()) => {
+  let (_, waiting) =
+    typed_and_waiting(~probe_all, "let x = 1 in x¦", ["+", "3"]);
+  let toggle = cell =>
+    Web.CellEditor.Update.update(
+      ~settings=probe_all_settings(probe_all),
+      MainEditor(ContextMenu(Toggle)),
+      cell,
+    ).
+      model;
+  let after_pause =
+    waiting
+    |> calculate_cell(~probe_all, ~is_edited=false, ~statics_mode=Force)
+    |> toggle
+    |> menu_text;
+  check(
+    bool,
+    "there is a probe to add",
+    true,
+    String.is_substring(after_pause, ~substring="Add probe"),
+  );
+  let opened = toggle(waiting);
+  check(string, "the same within it", after_pause, menu_text(opened));
+  let closed = toggle(opened);
+  check(
+    bool,
+    "toggled again, closed",
+    false,
+    Web.CodeWithStatics.Model.context_menu_is_open(closed.editor),
+  );
+};
+
+let pause_tests = [
+  test_case(
+    "a probe on a term typed before the pause",
+    `Quick,
+    probe_on_new_term(~probe_all=false),
+  ),
+  test_case(
+    "the same with probe_all on",
+    `Quick,
+    probe_on_new_term(~probe_all=true),
+  ),
+  test_case(
+    "the context menu on a term typed before the pause",
+    `Quick,
+    menu_on_new_term(~probe_all=false),
+  ),
+  test_case(
+    "the same menu with probe_all on",
+    `Quick,
+    menu_on_new_term(~probe_all=true),
+  ),
+];
+
+let probe_all_tests = [
+  test_case(
+    "new code is a target after the pause in typing",
+    `Quick,
+    () => {
+      let (loaded, waiting) =
+        typed_and_waiting("let x = 1 in x¦", ["+", "3"]);
+      check_targets(
+        "the same while statics waits",
+        targets_of(loaded),
+        targets_of(waiting),
+      );
+      let refreshed =
+        calculate_cell(~is_edited=false, ~statics_mode=Force, waiting);
+      check(
+        bool,
+        "more after the pause",
+        true,
+        Id.Map.length(targets_of(refreshed))
+        > Id.Map.length(targets_of(loaded)),
+      );
+      check_targets(
+        "all of the new program",
+        fresh_targets(~probe_all=true, refreshed),
+        targets_of(refreshed),
+      );
+    },
+  ),
+  test_case(
+    "a probe placed before the pause does not wait for it",
+    `Quick,
+    () => {
+      let (_, waiting) = typed_and_waiting("let x = 1¦ in x", ["2"]);
+      let probed =
+        waiting
+        |> perform_cell(Probe(ToggleManual))
+        |> calculate_cell(~is_edited=true, ~statics_mode=Defer);
+      check(
+        int,
+        "a probe was placed",
+        1,
+        Id.Map.length(probed.editor.statics.probe_ids),
+      );
+      check(
+        bool,
+        "statics ran for it",
+        false,
+        phys_equal(
+          waiting.editor.statics.info_map,
+          probed.editor.statics.info_map,
+        ),
+      );
+    },
+  ),
+  test_case(
+    "switching probe_all changes the targets without an edit",
+    `Quick,
+    () => {
+      let off =
+        cell_of("let x = 1 in x + 2¦")
+        |> calculate_cell(~probe_all=false, ~is_edited=true);
+      check(int, "none when off", 0, Id.Map.length(targets_of(off)));
+      let on = calculate_cell(~is_edited=false, off);
+      check_targets(
+        "every term when on",
+        fresh_targets(~probe_all=true, on),
+        targets_of(on),
+      );
+      let off = calculate_cell(~probe_all=false, ~is_edited=false, on);
+      check(int, "none when off again", 0, Id.Map.length(targets_of(off)));
+    },
+  ),
+];
+
 let tests = [
   ("Autoprobe.All", all_mode_tests),
+  ("Autoprobe.ProbeAll", probe_all_tests),
+  ("Autoprobe.Pause", pause_tests),
   ("Autoprobe.BasicLet", basic_let_tests),
   ("Autoprobe.ParamAnchor", param_anchor_tests),
   ("Autoprobe.StepInto", step_into_tests),
+  ("Autoprobe.CalledDefinition", called_definition_tests),
   ("Autoprobe.NestedLet", nested_let_tests),
   ("Autoprobe.Seq", seq_tests),
   ("Autoprobe.FunctionSugar", function_sugar_tests),

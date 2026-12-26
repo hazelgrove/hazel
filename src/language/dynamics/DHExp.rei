@@ -1,0 +1,22 @@
+include (module type of {
+  include Exp;
+});
+let term_of: t => term;
+let fast_copy: (Util.Id.t, t) => t;
+let mk: (list(Util.Id.t), Grammar.exp_term(IdTagged.IdTag.t)) => t;
+let strip_ascriptions: Grammar.exp_t(IdTagged.IdTag.t) => TermBase.Exp.t;
+let assign_name_if_none: (t, option(Var.t)) => t;
+/* Capture-avoiding substitution for a single binder, including the types
+   stored on constructors. */
+let ty_subst: (Typ.t, TPat.t, t) => t;
+/* Substitute each type for its binder, simultaneously (as
+   Typ.subst_many); the lists must have the same length. */
+let ty_subst_many: (list(Typ.t), list(TPat.t), t) => t;
+/* The binders of [tpat] paired with the type arguments of `e@<tau>`: one
+   each from a `TypTuple` of matching length, or `tau` itself for a single
+   binder; on an arity mismatch the binders are taken at unknown. */
+let type_args: (TPat.t, Typ.t) => (list(TPat.t), list(Typ.t));
+let constructor_type: t => option(Typ.t);
+let ty_comparable:
+  (Grammar.exp_t(IdTagged.IdTag.t), Grammar.exp_t(IdTagged.IdTag.t)) => bool;
+let poly_equal: (t, t) => option(bool);

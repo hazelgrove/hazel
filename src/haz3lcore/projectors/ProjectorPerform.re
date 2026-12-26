@@ -74,6 +74,8 @@ let replace_selection_and_unselect =
     (piece: Base.piece, focus: Direction.t, z: Zipper.t): Zipper.t =>
   z
   |> Zipper.replace_selection(focus, [piece])
+  /* an offset into the replaced token means nothing in the new piece */
+  |> Zipper.Caret.set(Outer)
   |> Zipper.directional_unselect(focus);
 
 let remove = (piece: Base.piece, focus: Direction.t, z: Zipper.t): Zipper.t => {
@@ -113,7 +115,7 @@ let string_range = (z: Zipper.t) => {
     | _ => None
     };
   switch (candidate) {
-  | Some((Tile({form: Tok(token), _} as tile), start, finish))
+  | Some((Tile({ form: Tok(token), _ } as tile), start, finish))
       when Token.is_string(token) =>
     let body = Token.strip_quotes(token);
     if (start >= 0 && finish <= Token.length(body)) {
@@ -388,15 +390,20 @@ let go =
     | None => Error(Cant_project)
     | Some(id) =>
       Util.AgentPulse.projector_commit := true;
-      /* Strip trailing whitespace/newlines before parenthesizing,
-       * as lift_syntax(~inline=false) may append trailing newlines */
+      /* Trim padding added by lift_syntax(~inline=false), then wrap.
+       * Only refractors (which sit on ordinary source syntax, with no
+       * storage wrapper) drop an existing paren layer first. A syntax
+       * projector's stored syntax gets an extra wrapper that mk_info
+       * removes, so its value keeps its own parens: stripping a card
+       * tuple's here would leave its next view a bare comma sequence. */
+      let is_refractor = ProjectorCore.Kind.is_refractor(kind);
       let trimmed_seg =
-        seg
-        |> Segment.unparenthesize
-        |> Segment.trim_secondary(Right)
-        |> Segment.trim_secondary(Left);
-      let parenthesized_piece = Segment.parenthesize(trimmed_seg);
-      if (ProjectorCore.Kind.is_refractor(kind)) {
+        seg |> Segment.trim_secondary(Right) |> Segment.trim_secondary(Left);
+      let parenthesized_piece =
+        Segment.parenthesize(
+          is_refractor ? Segment.unparenthesize(trimmed_seg) : trimmed_seg,
+        );
+      if (is_refractor) {
         let parenthesized_seg = [parenthesized_piece];
         let manual_model =
           List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)
@@ -492,7 +499,7 @@ let go =
         | Some(focus) => focus(id)
         | None => ()
         };
-        let z = Option.value(~default=z, Move.jump_to_id_indicated(z, id));
+        let z = Option.value(~default=z, Move.jump_to_tile(z, id));
         /* pending_probe_cursor so sample focus follows the newly focused probe
            (a click's later Capture overrides with the specific sample) */
         let z =

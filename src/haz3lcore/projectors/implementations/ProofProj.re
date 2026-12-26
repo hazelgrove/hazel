@@ -8,22 +8,22 @@ open Virtual_dom.Vdom;
 
 /* the theorem whose proof this drawer shows: its own anchor, unless the
    drawer sits under a theorem cell's statement */
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   [@default None]
   theorem: option(Id.t),
 };
 
 let model_string = (~theorem=?, ()): string =>
-  {theorem: theorem} |> sexp_of_t |> Sexplib.Sexp.to_string;
+  { theorem: theorem } |> sexp_of_t |> Sexplib.Sexp.to_string;
 
 let theorem_of = (m: t, info: info): Id.t =>
   Option.value(m.theorem, ~default=info.id);
 
 module M: Projector = {
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type model = t;
-  [@deriving (show({with_path: false}), sexp, yojson)]
+  [@deriving (show({ with_path: false }), sexp, yojson)]
   type action = unit;
 
   let init = _ => None;
@@ -35,7 +35,7 @@ module M: Projector = {
   let update = (m, _, ()) => m;
   let error = (_, _): option(ProjectorBase.error) => None;
 
-  let view = ({model, info, drawers, _}: View.args(model, action)) => {
+  let view = ({ model, info, drawers, _ }: View.args(model, action)) => {
     let theorem = theorem_of(model, info);
     View.{
       inline: Node.div([]),

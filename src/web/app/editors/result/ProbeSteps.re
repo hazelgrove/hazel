@@ -3,12 +3,14 @@ open Language;
 
 /* The stepper a probe drawer shows for one sample. */
 
-[@deriving (show({with_path: false}), sexp, yojson)]
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
   span: Sample.span_ref,
   /* None until the sample is there with its function values, which a
      sample keeps only while its probe steps */
   exp: option(Exp.t),
+  [@default None]
+  unavailable: option(string),
   /* Kept in the stepper's environment so a failed predicate starts with
      f(2), even when the editor folds the definition of f. */
   [@default []]
@@ -25,6 +27,7 @@ type t = {
 let init = (span: Sample.span_ref): t => {
   span,
   exp: None,
+  unavailable: None,
   functions: [],
   stepper: StepperView.Model.init,
   dirty: false,
@@ -40,13 +43,17 @@ let rec steps = (a: StepperView.Update.t): bool =>
   | _ => true
   };
 
+type start =
+  | Ready(Exp.t, list((string, Exp.t)))
+  | Unavailable(string);
+
 let step_start =
     (
       ~info_map: Statics.Map.t,
       ~dynamics: Dynamics.Map.t,
       span: Sample.span_ref,
     )
-    : option((Exp.t, list((string, Exp.t)))) => {
+    : option(start) => {
   open OptUtil.Syntax;
   let* info = Statics.Map.lookup_exp(span.probe_id, info_map);
   let* samples = Dynamics.Map.lookup(span.probe_id, dynamics);
@@ -75,9 +82,7 @@ let step_start =
     | ListLit(_)
     | Constructor(_)
     | Tuple(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | TupLabel(_)
+    | LabelLit(_)
     | Dot(_)
     | LivelitName(_)
     | Var(_)
@@ -105,34 +110,41 @@ let step_start =
     | Module(_)
     | ModuleExp(_) => false
     };
-  let+ (functions, values) =
-    List.fold_right(
-      sample.env,
-      ~init=Some(([], [])),
-      ~f=(en: Sample.Env.entry, acc) => {
-        let* (functions, values) = acc;
-        let name = en.binding.name;
-        switch (en.value) {
-        | Val(d) when failed_predicate && is_function(d) =>
-          Some(([(name, d), ...functions], values))
-        | Val(d) => Some((functions, [(name, d), ...values]))
-        /* An oversized failed-test binding stays symbolic. Bind it to itself
-           so a builtin with the same name cannot be evaluated in its place. */
-        | Opaque when Sample.equal_origin(sample.origin, FailedTest) =>
-          Some(([(name, Exp.fresh(Var(name))), ...functions], values))
-        /* An ordinary probe can still receive a full sample. */
-        | Opaque => None
-        };
-      },
+  let missing =
+    List.find_map(sample.env, ~f=(en: Sample.Env.entry) =>
+      switch (en.value) {
+      | Opaque => Some(en.binding.name)
+      | Val(_) => None
+      }
     );
-  (
-    Substitution.in_exp(Environment.of_list(values), info.elab_term),
-    functions,
-  );
+  switch (missing) {
+  | Some(name) when Sample.equal_origin(sample.origin, FailedTest) =>
+    Some(Unavailable(name))
+  /* An ordinary probe can still receive a full sample. */
+  | Some(_) => None
+  | None =>
+    let bindings =
+      List.filter_map(sample.env, ~f=(en: Sample.Env.entry) =>
+        switch (en.value) {
+        | Val(d) => Some((en.binding.name, d))
+        | Opaque => None
+        }
+      );
+    let (functions, values) =
+      List.partition_tf(bindings, ~f=((_, d)) =>
+        failed_predicate && is_function(d)
+      );
+    Some(
+      Ready(
+        Substitution.in_exp(Environment.of_list(values), info.elab_term),
+        functions,
+      ),
+    );
+  };
 };
 
 let ctx =
-  SemanticCtx.of_ctx_and_env(Builtins.ctx_init(None), Builtins.closure_env);
+  SemanticCtx.of_ctx_and_env(Builtins.ctx_init(None), Builtins.env_init);
 
 /* the drawer's stepper, recalculated only when its sample, its settings
    or its own state changed; a new one redraws the probe views */
@@ -154,10 +166,23 @@ let calculate =
       | _ => init(span)
       };
     /* a run in progress may lack the sample: keep the last one */
-    let (exp, functions) =
+    let (ps, exp, functions) =
       switch (step_start(~info_map, ~dynamics, span)) {
-      | Some((e, fs)) => (Some(e), fs)
-      | None => (ps.exp, ps.functions)
+      | Some(Ready(e, fs)) => (
+          Option.is_some(ps.unavailable) ? init(span) : ps,
+          Some(e),
+          fs,
+        )
+      | Some(Unavailable(name)) =>
+        let ps =
+          Option.equal(String.equal, ps.unavailable, Some(name))
+            ? ps
+            : {
+              ...init(span),
+              unavailable: Some(name),
+            };
+        (ps, None, []);
+      | None => (ps, ps.exp, ps.functions)
       };
     let same_functions =
       List.equal(
@@ -201,7 +226,7 @@ let calculate =
           | ([_, ..._], Some(info)) =>
             SemanticCtx.of_ctx_and_env(
               info.ctx,
-              Environment.add_bindings(Builtins.closure_env, functions),
+              Environment.add_bindings(Builtins.env_init, functions),
             )
           | ([], _)
           | (_, None) => ctx
@@ -280,7 +305,7 @@ let stepper_rows = (~settings: CoreSettings.t, s: StepperView.Model.t): int => {
 /* the title bar's row, then the steps */
 let rows = (~settings: CoreSettings.t, ps: t): int =>
   switch (ps.exp) {
-  | None => 1
+  | None => Option.is_some(ps.unavailable) ? 2 : 1
   | Some(_) => 1 + stepper_rows(~settings, ps.stepper)
   };
 
@@ -399,9 +424,36 @@ let view =
       ps: t,
     )
     : option(Virtual_dom.Vdom.Node.t) =>
-  switch (ps.exp) {
-  | None => None
-  | Some(_) =>
+  switch (ps.unavailable, ps.exp) {
+  | (Some(name), _) =>
+    Virtual_dom.Vdom.(
+      Some(
+        WebUtil.div_c(
+          "probe-stepper-frame",
+          [
+            bar(
+              ~label="Replay unavailable",
+              ~name=stepped,
+              ~undo=None,
+              run_picker
+              @ [
+                Node.button(
+                  ~attrs=[
+                    Attr.classes(["steps-bar-close"]),
+                    Attr.title("Close the stepper"),
+                    Attr.on_click(_ => close),
+                  ],
+                  [Node.text("×")],
+                ),
+              ],
+            ),
+            Node.text("The value of " ++ name ++ " was too large to record."),
+          ],
+        ),
+      )
+    )
+  | (None, None) => None
+  | (None, Some(_)) =>
     open Virtual_dom.Vdom;
     open Node;
     let evaluation = globals.settings.core.evaluation;

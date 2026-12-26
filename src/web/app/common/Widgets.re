@@ -6,7 +6,7 @@ let button = (~clss=[], ~tooltip="", icon, action) =>
   div(
     ~attrs=[
       Util.WebUtil.clss(["icon"] @ clss),
-      Attr.on_mousedown(action),
+      Attr.on_mousedown_js_of_ocaml(action),
       Attr.title(tooltip),
     ],
     [icon],
@@ -14,7 +14,7 @@ let button = (~clss=[], ~tooltip="", icon, action) =>
 
 let button_named = (~tooltip="", icon, action) =>
   div(
-    ~attrs=[clss(["named-menu-item"]), Attr.on_click(action)],
+    ~attrs=[clss(["named-menu-item"]), Attr.on_click_js_of_ocaml(action)],
     [button(icon, _ => Effect.Ignore), div([text(tooltip)])],
   );
 
@@ -23,14 +23,14 @@ let button_d = (~tooltip="", icon, action, ~disabled: bool) =>
     ~attrs=[
       clss(["icon"] @ (disabled ? ["disabled"] : [])),
       Attr.title(tooltip),
-      Attr.on_mousedown(_ => unless(disabled, action)),
+      Attr.on_mousedown_js_of_ocaml(_ => unless(disabled, action)),
     ],
     [icon],
   );
 
 let link = (~tooltip="", icon, url) =>
-  div(
-    ~attrs=[clss(["icon"])],
+  div_c(
+    "icon",
     [
       a(
         ~attrs=Attr.[href(url), title(tooltip), create("target", "_blank")],
@@ -43,15 +43,10 @@ let toggle = (~tooltip="", label, active, action) =>
   div(
     ~attrs=[
       clss(["toggle-switch"] @ (active ? ["active"] : [])),
-      Attr.on_pointerdown(action),
+      Attr.on_pointerdown_js_of_ocaml(action),
       Attr.title(tooltip),
     ],
-    [
-      div(
-        ~attrs=[clss(["toggle-knob"])],
-        [span(~attrs=[clss(["toggle-label"])], [text(label)])],
-      ),
-    ],
+    [div_c("toggle-knob", [text(label)])],
   );
 
 let toggle_named = (~name="", ~tooltip=?, icon, active, action) => {
@@ -64,7 +59,7 @@ let toggle_named = (~name="", ~tooltip=?, icon, active, action) => {
     ~attrs=
       [
         clss(["named-menu-item"] @ (active ? ["active"] : [])),
-        Attr.on_pointerdown(action),
+        Attr.on_pointerdown_js_of_ocaml(action),
       ]
       @ tooltip_attrs,
     [
@@ -88,8 +83,8 @@ let file_select_button_named =
         ~on_input,
         (),
       ),
-      div(
-        ~attrs=[clss(["named-menu-item"])],
+      div_c(
+        "named-menu-item",
         [
           div(~attrs=[clss(["icon"]), Attr.title(tooltip)], [icon]),
           text(tooltip),
