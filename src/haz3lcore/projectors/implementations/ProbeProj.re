@@ -2197,30 +2197,25 @@ module SteadyValues = {
     let below =
       switch (a.term, b.term) {
       | (Atom(_), Atom(_)) => true
-      | (ListLit(xs), ListLit(ys)) => all(same_annotations, xs, ys)
+      | (ListLit((xs, _)), ListLit((ys, _))) =>
+        all(same_annotations, xs, ys)
       | (Tuple(xs), Tuple(ys)) => all(same_entry_annotations, xs, ys)
       | (Parens(x), Parens(y)) => same_annotations(x, y)
       | (LabelLit(_), LabelLit(_)) => true
       | _ =>
-        List.equal(
-          IdTagged.IdTag.equal_annotation_entry,
+        IdTagged.equal_annotation_trace(
           Exp.annotation_trace(a),
           Exp.annotation_trace(b),
         )
       };
-    below
-    && IdTagged.IdTag.equal_annotation_entry(
-         IdTagged.annotation_entry_of(~leading_plus=false, a),
-         IdTagged.annotation_entry_of(~leading_plus=false, b),
-       );
+    below && IdTagged.same_annotation_entry(a, b);
   }
   and same_entry_annotations =
       (a: TupleEntry.t(Exp.t), b: TupleEntry.t(Exp.t)): bool =>
     switch (a, b) {
     | (Unlabeled(x), Unlabeled(y)) => same_annotations(x, y)
     | (Labeled(_, l, x), Labeled(_, m, y)) =>
-      List.equal(
-        IdTagged.IdTag.equal_annotation_entry,
+      IdTagged.equal_annotation_trace(
         Equality.annotation_trace(Label(l)),
         Equality.annotation_trace(Label(m)),
       )

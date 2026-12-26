@@ -44,6 +44,9 @@ let temp: term => t = term => {
   annotation: IdTagged.IdTag.temp(),
 };
 
+/* The element type of a list as the user writes it, which statics settles. */
+let unsettled: t = temp(Unknown(SynSwitch));
+
 let all_ids_temp = {
   let f
       :
@@ -1557,6 +1560,23 @@ let rec past_ctrs =
     ty,
   );
 
+/* Whether a variable is used or bound in [ty], or may be: not looked at where it
+   holds other terms. */
+let names_vars: t => bool =
+  somewhere(ty =>
+    TermBase.holds_other_terms(ty)
+    || (
+      switch (term_of(ty)) {
+      | Var(_)
+      | Rec(_)
+      | Poly(_)
+      | TypAbs(_) => true
+      /* No other form uses or binds one itself. */
+      | _ => false
+      }
+    )
+  );
+
 let written_apart_by =
     (
       ~exp_binder: TermBase.Exp.t => option(TPat.t),
@@ -1573,6 +1593,9 @@ let written_apart_by =
       x: 'a,
     )
     : 'a => {
+  /* A type with no variable prints as it is, wherever it is. */
+  let if_vars = (walk, continue, ty) =>
+    names_vars(ty) ? walk(continue, ty) : ty;
   /* Every type variable in a node, each use and each binder, as [map]
      walks a node of its sort. */
   let vars_by = (map, node) => {
@@ -1588,10 +1611,10 @@ let written_apart_by =
           past_ctrs(
             ~f_exp=(continue, exp) => continue(exp),
             ~f_tpat,
-            (continue, ty) => {
+            if_vars((continue, ty) => {
               Option.iter(var_of(ty), ~f=note);
               continue(ty);
-            },
+            }),
           ),
         ~f_tpat,
         node,
@@ -1672,14 +1695,14 @@ let written_apart_by =
           past_ctrs(
             ~f_exp,
             ~f_tpat=(continue, tp) => continue(tp),
-            (continue, ty) => {
+            if_vars((continue, ty) => {
               Option.iter(var_of(ty), ~f=y =>
                 if (!List.mem(bound^, y, ~equal=TyVar.equal)) {
                   free := [y, ...free^];
                 }
               );
               under(typ_binders(ty), () => continue(ty));
-            },
+            }),
           ),
         node,
       );
@@ -1759,18 +1782,22 @@ let written_apart_by =
       map(
         ~f_exp,
         ~f_typ=
-          past_ctrs(~f_exp, ~f_tpat, (continue, ty) =>
-            switch (var_of(ty)) {
-            | Some(x) =>
-              let (_, rewrap) = Annotated.unwrap(ty);
-              continue(
-                (Var(TyVar.of_written(printed(x))): term) |> rewrap,
-              );
-            | None =>
-              within(typ_binders(ty), lazy(free_of_typ(ty)), () =>
-                continue(ty)
-              )
-            }
+          past_ctrs(
+            ~f_exp,
+            ~f_tpat,
+            if_vars((continue, ty) =>
+              switch (var_of(ty)) {
+              | Some(x) =>
+                let (_, rewrap) = Annotated.unwrap(ty);
+                continue(
+                  (Var(TyVar.of_written(printed(x))): term) |> rewrap,
+                );
+              | None =>
+                within(typ_binders(ty), lazy(free_of_typ(ty)), () =>
+                  continue(ty)
+                )
+              }
+            ),
           ),
         ~f_tpat,
         x,
@@ -2536,7 +2563,19 @@ type normal_forms = {
   steps: ref(int),
   reduced: TypWalk.visits(t),
   kept: TypWalk.visits(t),
-  applied: ObjectTable.t(t, Hashtbl.t(TypHash.t, list((t, t)))),
+  applied: ObjectTable.t(t, Hashtbl.t(TypHash.t, list(applied))),
+  /* How often a type was nested past the limit on the way, and came back as it
+     is, or one around such a type was found again. What is found while this
+     grows is no normal form. It is kept apart, for one call only (for_one_call):
+     from another place, the limit is further down. */
+  cuts: ref(int),
+  cut_reduced: TypWalk.visits(t),
+  cut_kept: TypWalk.visits(t),
+}
+and applied = {
+  arg: t,
+  given: t,
+  is_cut: bool,
 };
 let steps_to_keep = 50;
 let new_normal_forms = (~all_names=true, ()): normal_forms => {
@@ -2545,6 +2584,20 @@ let new_normal_forms = (~all_names=true, ()): normal_forms => {
   reduced: TypWalk.visits(),
   kept: TypWalk.visits(),
   applied: ObjectTable.create(),
+  cuts: ref(0),
+  cut_reduced: TypWalk.visits(),
+  cut_kept: TypWalk.visits(),
+};
+
+/* Those to pass on in one call, of [forms] that outlive it. Applications are
+   found again by the hash of their arguments, which nothing drops, so they are
+   kept for one call too. */
+let for_one_call = (forms: normal_forms): normal_forms => {
+  ...forms,
+  applied: ObjectTable.create(),
+  cuts: ref(0),
+  cut_reduced: TypWalk.visits(),
+  cut_kept: TypWalk.visits(),
 };
 
 /* In the scope of a binder of these names. */
@@ -2553,6 +2606,8 @@ let under_names = (names: list(TyVar.t), forms: normal_forms): normal_forms => {
   reduced: TypWalk.under(names, forms.reduced),
   kept: TypWalk.under(names, forms.kept),
   applied: ObjectTable.create(),
+  cut_reduced: TypWalk.under(names, forms.cut_reduced),
+  cut_kept: TypWalk.under(names, forms.cut_kept),
 };
 
 /* Whether [ty] has a projection or an extension in it, or an application, which
@@ -2908,18 +2963,28 @@ and normalize =
   | ProofOf(_)
   | Sig(_) => normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty)
   }
-/* The normal form of [ty], found once. */
+/* The normal form of [ty], or what the limit leaves of it, found once. */
 and normalize_kept =
     (~rec_counter, ~expand, ~apply, ~forms, ctx: Ctx.t, ty: t): t => {
   let table = TypWalk.table_for([ty], apply ? forms.reduced : forms.kept);
+  let cut_table = () =>
+    TypWalk.table_for([ty], apply ? forms.cut_reduced : forms.cut_kept);
+  let before = forms.cuts^;
   switch (ObjectTable.find(table, ty)) {
   | Some(normal) => normal
   | None =>
-    let normal =
-      normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
-    ObjectTable.set(table, ty, normal);
-    ObjectTable.set(table, normal, normal);
-    normal;
+    switch (before > 0 ? ObjectTable.find(cut_table(), ty) : None) {
+    | Some(cut) =>
+      incr(forms.cuts);
+      cut;
+    | None =>
+      let normal =
+        normalize_term(~rec_counter, ~expand, ~apply, ~forms, ctx, ty);
+      let table = forms.cuts^ == before ? table : cut_table();
+      ObjectTable.set(table, ty, normal);
+      ObjectTable.set(table, normal, normal);
+      normal;
+    }
   };
 }
 /* [arg], which the normal form [fn] is applied to, with what [fn] uses of it
@@ -2990,13 +3055,33 @@ and applied_once =
     let found = Hashtbl.find(of_fn, key) |> Option.value(~default=[]);
     /* The hash does not tell how a `?` came about. */
     switch (
-      List.find(found, ~f=((arg, _)) => Equality.syntactic.typ(arg, t2))
+      List.find(found, ~f=({ arg, _ }) => Equality.syntactic.typ(arg, t2))
     ) {
-    | Some((_, normal)) => Some(normal)
+    | Some({ given, is_cut, _ }) =>
+      if (is_cut) {
+        incr(forms.cuts);
+      };
+      Some(given);
     | None =>
+      let before = forms.cuts^;
       let given = give();
-      Option.iter(given, ~f=normal =>
-        Hashtbl.set(of_fn, ~key, ~data=[(t2, normal), ...found])
+      Option.iter(
+        given,
+        ~f=given => {
+          let is_cut = forms.cuts^ > before;
+          Hashtbl.set(
+            of_fn,
+            ~key,
+            ~data=[
+              {
+                arg: t2,
+                given,
+                is_cut,
+              },
+              ...found,
+            ],
+          );
+        },
       );
       given;
     };
@@ -3020,7 +3105,9 @@ and normalize_term =
   let (term, rewrap) = unwrap(ty);
   switch (term) {
   /* as in weak_head_normalize */
-  | _ when rec_counter > 1000 => ty
+  | _ when rec_counter > 1000 =>
+    incr(forms.cuts);
+    ty;
   | Var(x) when expand(x) =>
     switch (Ctx.lookup_alias(ctx, x)) {
     | Some(ty) =>
@@ -3122,11 +3209,20 @@ let weak_head_normalize =
     ~apply?,
     ~recursive_names?,
     ~on_variable?,
-    ~forms?,
+    ~forms=?Option.map(forms, ~f=for_one_call),
     ctx,
     ty,
   );
 
+let normal_form = (~forms: normal_forms, ctx: Ctx.t, ty: t): t =>
+  normalize_kept(
+    ~rec_counter=0,
+    ~expand=_ => true,
+    ~apply=true,
+    ~forms=for_one_call(forms),
+    ctx,
+    ty,
+  );
 let normalize = (~expand=?, ~apply=?, ctx: Ctx.t, ty: t): t =>
   normalize(
     ~expand?,
