@@ -17,8 +17,8 @@ let select:
   (t, list((string, list('case)))) => list((string, list((int, 'case))));
 
 /* The command that runs one case alone, from its suite's title and its index
-   in the full suite, setting the QCHECK_* variables [getenv] has so that it
-   draws the same values. It clears HAZEL_TEST_SHARD: in a shell that exports
-   it, the index would be counted within that shard. */
+   before sharding, keeping HAZEL_TEST_LAWS and the QCHECK_* settings so that
+   it numbers the same cases and draws the same values. It clears
+   HAZEL_TEST_SHARD so an exported value cannot renumber the cases. */
 let rerun_command:
   (~getenv: string => option(string), ~title: string, ~index: int) => string;

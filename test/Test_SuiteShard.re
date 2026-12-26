@@ -117,6 +117,7 @@ let rerun = () =>
 let rerun_qcheck = () => {
   let env = [
     ("HOME", "/root"),
+    ("HAZEL_TEST_LAWS", "all"),
     ("QCHECK_LONG_FACTOR", "100"),
     ("QCHECK_LONG", "1"),
     ("QCHECK_SEED", "7"),
@@ -124,7 +125,7 @@ let rerun_qcheck = () => {
   check(
     string,
     "the QCheck variables that are set",
-    "HAZEL_TEST_SHARD= "
+    "HAZEL_TEST_SHARD= HAZEL_TEST_LAWS='all' "
     ++ "QCHECK_SEED='7' QCHECK_LONG='1' QCHECK_LONG_FACTOR='100' "
     ++ "./run_tests test '^A$' 0",
     SuiteShard.rerun_command(

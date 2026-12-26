@@ -67,7 +67,9 @@ def report(path, status):
 
 
 def command(seed, key):
-    return f"QCHECK_SEED={seed} HAZEL_TEST_LAWS={shlex.quote(' :: '.join(key))} ./run_tests"
+    # An explicit 'test' asks run_node.sh for one process. A lone law
+    # would otherwise start a whole set of empty shards beside it.
+    return f"QCHECK_SEED={seed} HAZEL_TEST_LAWS={shlex.quote(' :: '.join(key))} ./run_tests test"
 
 
 def run_laws(root, seed, key=None):
@@ -77,7 +79,7 @@ def run_laws(root, seed, key=None):
                    HAZEL_TEST_LAWS=" :: ".join(key) if key else "all")
         args = ["bash", "test/run_node.sh"]
         if key:
-            env["HAZEL_TEST_SHARDS"] = "1"
+            args.append("test")
         log = Path(tmp) / "run.log"
         # Stop the whole process group, including any Node shards.
         with log.open("w") as out:
@@ -87,7 +89,7 @@ def run_laws(root, seed, key=None):
         print(output, flush=True)
         if status in (124, 137, -9):
             raise Incomplete("the law run timed out or was killed")
-        if key and status == 3 and "No such law: " in output:
+        if key and status == 3 and "No such law: " + env["HAZEL_TEST_LAWS"] in output:
             return {}
         cases = report(path, status)
         if key and set(cases) != {key}:
@@ -96,7 +98,7 @@ def run_laws(root, seed, key=None):
 
 
 def build_base(sha):
-    if not re.fullmatch("[0-9a-f]{40}", sha):
+    if not sha or not re.fullmatch("[0-9a-f]{40}", sha):
         raise Incomplete("the merge base is missing")
     root = Path("_laws") / sha
     if subprocess.run(["git", "cat-file", "-e", sha], stderr=subprocess.DEVNULL).returncode:
@@ -184,6 +186,9 @@ def compare(seed, head, parent, dev, build=build_base, replay=run_laws):
             f"````\n{detail.strip()}\n````\n\n```sh\n{command(seed, key)}\n```\n")
     if len(old):
         ET.ElementTree(old).write("old-laws.xml", encoding="unicode")
+        if "GITHUB_OUTPUT" in os.environ:
+            with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                print("old=true", file=out)
     return green
 
 

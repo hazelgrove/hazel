@@ -87,8 +87,9 @@ jobs:
           fi
 
       - name: Keep confirmed dev failures, including on forks
-        if: ${{ !cancelled() && hashFiles('old-laws.xml') != '' }}
+        if: ${{ !cancelled() && steps.laws.outputs.old == 'true' }}
         id: upload
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: old-laws
@@ -97,6 +98,7 @@ jobs:
 
   report:
     name: Report old faults
+    continue-on-error: true
     needs: [seed, laws]
     # A fork has a read-only token. Its summary and artifact have the same
     # details. File old faults even if another law broke on this PR.

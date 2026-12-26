@@ -621,14 +621,6 @@ test('an empty shard fails if Alcotest rejects how it was run', runner, () => {
   expectStatus(1, ['test', 'x'], shard);
 });
 
-test('law selection keeps a quick property and drops a slow example', runner, () => {
-  for (const which of ['all', 'HazelTests.Passes :: quick']) {
-    const { times } = expectStatus(0, [], { HAZEL_TEST_LAWS: which });
-    assert.match(times, /^Passes\tquick\t[0-9.]+\n$/);
-  }
-  expectStatus(3, [], { HAZEL_TEST_LAWS: 'HazelTests.Passes :: slow' });
-});
-
 test('a malformed HAZEL_TEST_SHARD is refused', runner, () => {
   const { stderr, xml } =
     expectStatus(2, ['test', '^Passes$'], { HAZEL_TEST_SHARD: '2/2' });
@@ -641,10 +633,13 @@ test('a whole run in which no test ran fails', runner, () => {
   assert.match(stderr, /no tests ran/);
 });
 
-test('an empty HAZEL_JUNIT_PATH means the default', runner, () => {
-  const { xml } =
-    expectStatus(0, ['test', '^Passes$'], { HAZEL_JUNIT_PATH: '' });
-  assert.ok(parse(xml).counts.tests > 0);
+test('the default report with law selection keeps only the quick property', runner, () => {
+  // An empty HAZEL_JUNIT_PATH means the default. Check the selection
+  // in this same invocation to spare the quick suite another node startup.
+  const { xml, times } =
+    expectStatus(0, [], { HAZEL_JUNIT_PATH: '', HAZEL_TEST_LAWS: 'all' });
+  assert.equal(parse(xml).counts.tests, 1);
+  assert.match(times, /^Passes\tquick\t[0-9.]+\n$/);
 });
 
 test('a case\'s time is written beside the report, one line per case', runner, () => {

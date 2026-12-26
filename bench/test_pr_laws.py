@@ -25,7 +25,7 @@ class Check(unittest.TestCase):
         replay = Mock(side_effect=replies)
         with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
             with contextlib.redirect_stdout(io.StringIO()), patch.dict(
-                    "os.environ", GITHUB_STEP_SUMMARY="summary"):
+                    "os.environ", GITHUB_STEP_SUMMARY="summary", GITHUB_OUTPUT="output"):
                 ok = laws.compare(123, head, "parent" if stacked else "dev", "dev", build, replay)
             xml = Path("old-laws.xml")
             self.old = xml.read_text() if xml.exists() else ""
@@ -48,7 +48,7 @@ class Check(unittest.TestCase):
             self.assertEqual(self.calls, [("dev", 123, LAW)])
             line = next(s for s in self.summary.splitlines() if s.startswith("QCHECK_SEED"))
             self.assertEqual(shlex.split(line), ["QCHECK_SEED=123",
-                             "HAZEL_TEST_LAWS=HazelTests.A :: a law's name", "./run_tests"])
+                             "HAZEL_TEST_LAWS=HazelTests.A :: a law's name", "./run_tests", "test"])
 
     def test_mixed_failures_only_file_the_dev_result(self):
         build = Mock(return_value="dev")
@@ -111,6 +111,19 @@ class Reports(unittest.TestCase):
                      '<testcase name="x" classname="group"/>']:
             with self.assertRaises(laws.Incomplete):
                 self.read(case)
+
+    def test_only_an_explicit_absence_means_a_new_law(self):
+        def missing(args, *, env, stdout, **kwargs):
+            self.assertEqual(env["QCHECK_SEED"], "123")
+            self.assertEqual(env["HAZEL_TEST_LAWS"], " :: ".join(LAW))
+            stdout.write("No such law: " + env["HAZEL_TEST_LAWS"] + "\n")
+            return Mock(returncode=3)
+
+        with contextlib.redirect_stdout(io.StringIO()), patch("subprocess.run", side_effect=missing):
+            self.assertEqual(laws.run_laws(Path("."), 123, LAW), {})
+        with patch("subprocess.run", return_value=Mock(returncode=3)):
+            with self.assertRaisesRegex(laws.Incomplete, "no complete report"):
+                laws.run_laws(Path("."), 123, LAW)
 
     def test_timeout_cannot_be_a_pass_or_a_missing_law(self):
         with patch("subprocess.run", return_value=Mock(returncode=124)):
