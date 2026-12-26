@@ -169,11 +169,11 @@ module M: Projector = {
       )
       : result((Exp.t, Exp.t, Exp.t), string) =>
     switch (def) {
-    /* The statics' own message for the definition (ErrorPrint's
-       livelit_not_module_parts, which a projector can't reach):
-       it gives no members to run. */
+    /* The statics' own message for the definition: it gives no members to
+       run. */
     | None =>
-      Error("Expected a module expression: a livelit is defined by { ... }")
+      let (words, code) = UserLivelit.not_module_message;
+      Error(words ++ code);
     | Some(def) =>
       switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
       | Some(model_elab) =>

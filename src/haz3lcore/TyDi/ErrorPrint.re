@@ -215,10 +215,10 @@ let dot_requires_module_or_tuple_parts: list(part) = [
   Text("Expected a module or tuple on the left of the dot"),
 ];
 
-let livelit_not_module_parts: list(part) = [
-  Text("Expected a module expression: a livelit is defined by "),
-  Code("{ ... }"),
-];
+let livelit_not_module_parts: list(part) = {
+  let (words, code) = UserLivelit.not_module_message;
+  [Text(words), Code(code)];
+};
 
 let livelit_binder_parts: list(part) = [
   Text("A livelit name binds only as a let's whole pattern: "),

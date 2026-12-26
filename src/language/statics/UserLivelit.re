@@ -129,6 +129,14 @@ let expansion = (~name: string, model: Exp.t): Exp.t =>
     model,
   );
 
+/* What the mark on such a def says, in words and then the code they end
+   with: the statics' message (ErrorPrint) and the box at a use that can't
+   be drawn (LivelitProj) both say it. */
+let not_module_message = (
+  "Expected a module expression: a livelit is defined by ",
+  "{ ... }",
+);
+
 /* `let ^x = def` where def is not a module expression: marked at def, unless
    it is a hole, which is not yet written at all. */
 let not_module = (def: Exp.t): list(Mark.t) =>
