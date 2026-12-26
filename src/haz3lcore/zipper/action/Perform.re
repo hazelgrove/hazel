@@ -990,10 +990,30 @@ let rec go_in =
   let (frame, around) = Zipper.split_frame(state.zipper);
   switch (around, a) {
   /* The projector to remove is the one around the splice: the caret
-     leaves the splice for its right, where that projector is
-     indicated. */
+     leaves it for its right, where that projector is indicated. Leaving a
+     splice to the right goes into the projector's next splice, if it has
+     one, so the caret leaves splices until it is out of the projector. */
   | ([_, ..._], Project(RemoveIndicated)) =>
-    switch (Move.exit_current_splice(Right, state.zipper)) {
+    let in_projector = (id, z: Zipper.t) =>
+      List.exists(z.relatives.ancestors, ~f=((a, _)) =>
+        switch (a) {
+        | Ancestor.Projector(pr) => Id.equal(pr.id, id)
+        | _ => false
+        }
+      );
+    let rec leave = (id, z) =>
+      switch (Move.exit_current_splice(Right, z)) {
+      | Some(z) when in_projector(id, z) => leave(id, z)
+      | z => z
+      };
+    let projector =
+      List.find_map(state.zipper.relatives.ancestors, ~f=((a, _)) =>
+        switch (a) {
+        | Ancestor.Projector(pr) => Some(pr.id)
+        | _ => None
+        }
+      );
+    switch (Option.bind(projector, ~f=id => leave(id, state.zipper))) {
     | Some(zipper) =>
       run(
         ~settings,
@@ -1007,7 +1027,7 @@ let rec go_in =
         },
       )
     | None => run(~settings, ~statics, ~syntax, ~root, a, state)
-    }
+    };
   | ([], _)
   /* These name a projector by its index, or a splice by its id. */
   | (_, Project(_) | Move(SplicePoint(_)) | Select(Resize(SplicePoint(_)))) =>
