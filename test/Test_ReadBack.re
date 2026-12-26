@@ -69,8 +69,7 @@ let depends_on_layout = (text, term) =>
                     }
                   ),
               );
-         let (completed, records) = CanonicalCompletion.for_make_term(src);
-         let masks = CanonicalCompletion.masks_of_records(records);
+         let (masks, completed) = Test_RoundtripFuzz.complete(src);
          let flat = MakeTerm.go_impl(~masks, completed).term;
          !Printed.equal.exp(holes_as_text(term), holes_as_text(flat))
          || ends_string^;
@@ -1137,12 +1136,23 @@ let elaborated = {
       (1, Test_LabelSoundness.builtin_partial_application),
       (4, map(QCheck_Util.show_core_exp, grammar.gen)),
     ];
+    /* Programs draws quotation values throughout a program, including
+       inside modules. Keep those editor-only forms in the sample, with
+       most draws in the language shared by all three readers. */
+    let evaluator = st =>
+      Programs.gen(
+        {
+          ...Programs.running,
+          quotations: Programs.percent(20, st),
+        },
+        st,
+      );
     let programs =
       quick
         ? small
         : [(2, named), ...small]
           @ [
-            (3, Test_Evaluator_IncrTypes.gen_program),
+            (3, evaluator),
             (2, Test_LabelSoundness.program),
             (
               1,
@@ -1266,5 +1276,30 @@ let tests = [
   ("ReadBack: module definitions", missing_semicolon),
   valid_input_tests,
   invalid_input_tests,
-  ("ReadBack: elaborated", elaborated),
+  (
+    "ReadBack: elaborated",
+    [
+      test_case(
+        "A hidden cast also reserves its type names",
+        `Quick,
+        () => {
+          let (_, elab) =
+            StandaloneProgram.statics_and_elab(
+              AtOnce.exp(
+                "let f : poly t0 -> poly t1 -> t0 -> t1 -> t1 = typfun t1 -> fun x -> fun y -> y in f",
+              ),
+            );
+          ignore(
+            elaboration_reads_back(
+              ~show_ascriptions=false,
+              ~show_fixpoints=false,
+              ~show_implicit_quantifiers=false,
+              elab,
+            ),
+          );
+        },
+      ),
+      ...elaborated,
+    ],
+  ),
 ];

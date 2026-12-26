@@ -2,10 +2,7 @@ open Alcotest;
 open Haz3lcore;
 open Web;
 
-let lesson = title =>
-  List.find_exn(TutorialText.all(), ~f=(s: Tutorial.spec) =>
-    String.equal(s.title, title)
-  );
+let lesson = title => OneLessonPage.lesson(title);
 
 let with_settings = f => {
   let saved = ProbeProj.Settings.s^;

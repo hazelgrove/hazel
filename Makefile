@@ -98,8 +98,8 @@ test-quick:
 	dune build @ocaml-index @src/fmt @test/fmt @test-quick --auto-promote --profile dev
 
 # The performance tests that count work, and so block merges: the evaluator's
-# budgets and the scaling check (docs/performance.md). No other test target runs
-# them.
+# budgets and the scaling check (docs/performance.md); and the check that the
+# evaluator's cache gives no stale results. No other test target runs them.
 test-perf:
 	dune build @test-perf --profile dev
 

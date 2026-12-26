@@ -501,16 +501,19 @@ let go =
         | None => ()
         };
         let z = Option.value(~default=z, Move.jump_to_tile(z, id));
-        /* pending_probe_cursor so sample focus follows the newly focused probe
-           (a click's later Capture overrides with the specific sample) */
-        let z =
-          Zipper.update_refractors(z, r =>
-            {
-              ...r,
-              pending_probe_cursor: Some([id]),
-            }
-          );
-        Ok(z);
+        /* Sample focus follows the newly focused probe, if it is one that
+           chooses it (a click's later Capture overrides with the specific
+           sample) */
+        Ok(
+          Refractors.chooses_focus(id, z.refractors)
+            ? Zipper.update_refractors(z, r =>
+                {
+                  ...r,
+                  pending_probe_cursor: Some([id]),
+                }
+              )
+            : z,
+        );
       | Some(Right) =>
         let (module P) = ProjectorInit.to_module(kind);
         switch (P.focusable.keyboard) {

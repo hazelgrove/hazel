@@ -118,12 +118,15 @@ let arb_body_text = (~fuel=?, ()) =>
 
 /* The law over texts that are cut: any other is read in one piece, which says
    nothing. So each case is drawn again until it is cut, which takes three draws
-   or so, and fails if it never is. Typing a text whole is quadratic, and a few
+   or so, and fails if it never is. From 500 draws up also check how often
+   a raw draw is cut. On shorter runs that share varies too much by seed.
+   Typing a text whole is quadratic, and a few
    long ones take nearly all of the time: the quick tests try [quick] of
    [cases], and the full ones [count] of [slow_cases], if these are longer. */
 let law =
     (
       ~name,
+      ~min_cut_percent,
       ~quick,
       ~count,
       ~slow_cases=?,
@@ -132,10 +135,13 @@ let law =
       cases,
       to_text,
     ) => {
+  let (total, cut) = (ref(0), ref(0));
   let that_are_cut = cases => {
     let rec draw = (tries, rand) => {
+      Int.incr(total);
       let case = QCheck.gen(cases, rand);
       if (is_cut(~min_segment_size?, to_text(case), ~root)) {
+        Int.incr(cut);
         case;
       } else if (tries > 1) {
         draw(tries - 1, rand);
@@ -153,7 +159,32 @@ let law =
     that_are_cut(cases),
     case =>
     reads_as_whole(~min_segment_size?, to_text(case), ~root)
-  );
+  )
+  |> List.map(~f=((name, speed, run)) =>
+       Alcotest.test_case(
+         name,
+         speed,
+         args => {
+           total := 0;
+           cut := 0;
+           run(args);
+           Printf.printf("%s: %d of %d texts were cut\n", name, cut^, total^);
+           if (total^ >= 500) {
+             Alcotest.(check(bool))(
+               "enough texts were cut",
+               true,
+               cut^ * 100 >= total^ * min_cut_percent,
+             );
+           } else {
+             Alcotest.(check(bool))(
+               "at least one text was cut",
+               true,
+               cut^ > 0,
+             );
+           };
+         },
+       )
+     );
 };
 
 /* The program repeated with [;] between, until one [;] is past the default
@@ -170,7 +201,7 @@ let lengthen = program => {
    of their form, and both kinds of line ends. Each token is followed by a gap.
    The shrinker drops tokens. [often] are more likely than the others. */
 let tokens_text = ts => String.concat(List.map(~f=((t, g)) => t ++ g, ts));
-let arb_tokens = (~often=[], ()) => {
+let arb_tokens_with = (~often) => {
   let tokens = [
     "a",
     "1",
@@ -236,6 +267,8 @@ let arb_tokens = (~often=[], ()) => {
     |> set_print(tokens_text)
   );
 };
+
+let arb_tokens = arb_tokens_with(~often=[]);
 
 let same = (~min_segment_size=?, ~root=Sort.Exp, name, text) =>
   Alcotest.test_case(name, `Quick, () =>
@@ -357,11 +390,12 @@ let tests = (
   ]
   @ law(
       ~name="any tokens, cut everywhere",
+      ~min_cut_percent=20,
       ~quick=4,
       ~count=150,
       ~min_segment_size=1,
       ~root=Exp,
-      arb_tokens(),
+      arb_tokens,
       tokens_text,
     )
   @ [
@@ -375,25 +409,28 @@ let tests = (
   ]
   @ law(
       ~name="any tokens in a derivation, cut everywhere",
+      ~min_cut_percent=10,
       ~quick=4,
       ~count=100,
       ~min_segment_size=1,
       ~root=Drv(Exp),
-      arb_tokens(),
+      arb_tokens,
       tokens_text,
     )
   @ law(
       ~name="any tokens in a module body, cut everywhere",
+      ~min_cut_percent=5,
       ~quick=4,
       ~count=100,
       ~min_segment_size=1,
       ~root=Mod,
       /* It is cut only after a member, that is at a [;]. */
-      arb_tokens(~often=[";", ";", ";", ";", ";", ";"], ()),
+      arb_tokens_with(~often=[";", ";", ";", ";", ";", ";"]),
       tokens_text,
     )
   @ law(
       ~name="Exp programs, cut everywhere",
+      ~min_cut_percent=40,
       ~quick=3,
       ~count=20,
       ~slow_cases=arb_exp_text(),
@@ -404,6 +441,7 @@ let tests = (
     )
   @ law(
       ~name="module bodies, cut everywhere",
+      ~min_cut_percent=90,
       ~quick=1,
       ~count=20,
       ~slow_cases=arb_body_text(),
@@ -414,6 +452,7 @@ let tests = (
     )
   @ law(
       ~name="long texts, default pieces",
+      ~min_cut_percent=60,
       ~quick=1,
       ~count=5,
       ~slow_cases=arb_exp_text(),

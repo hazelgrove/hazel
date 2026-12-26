@@ -2761,10 +2761,7 @@ let derive_insertions =
 let complete_virtually = (seg: Segment.t): completion_result =>
   complete_segment_deep(~sort=Sort.Exp, Segment.without_owed_spaces(seg));
 
-let for_make_term = (seg: Segment.t): (Segment.t, list(shard_record)) => {
-  let result = complete_virtually(seg);
-  (result.completed_seg, result.shard_records);
-};
+let for_make_term = complete_virtually;
 
 let for_editor = (seg: Segment.t): completion_result => {
   let result = complete_virtually(seg);

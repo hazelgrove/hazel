@@ -85,12 +85,100 @@ let check_status_and_editor =
   );
 };
 
-/* An edit is evaluated in the worker, and before that has finished another
-   comes. Meanwhile the marks of what was reused are of the evaluation that runs.
-   The next one gets the cache of the last that finished: entries hold for each
-   other only if one evaluation made or reused them all, and the unfinished one
-   has made only a part. */
-let test_superseded_evaluation = () => {
+/* A cell with a result, so that its editor is cached. */
+let cached_result_cell = (): Web.CellEditor.Model.t => {
+  let settings = Web.Settings.Model.init;
+  let z = Haz3lcore.Parser.to_zipper(~root=Exp, "1 + 1") |> Option.value_exn;
+  let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
+  Web.CellEditor.Model.mk(editor)
+  |> Web.CellEditor.Update.calculate(
+       ~settings=settings.core, ~is_edited=true, ~queue_worker=None, ~stitch=x =>
+       x
+     );
+};
+
+let with_result =
+    (
+      result: Language.ProgramResult.t(Language.ProgramResult.inner),
+      cell: Web.CellEditor.Model.t,
+    )
+    : Web.CellEditor.Model.t => {
+  let settings = Web.Settings.Model.init;
+  Web.CellEditor.Update.update(
+    ~settings,
+    ResultAction(UpdateResult(result)),
+    cell,
+  ).
+    model
+  |> Web.CellEditor.Update.calculate(
+       ~settings=settings.core, ~is_edited=false, ~queue_worker=None, ~stitch=x =>
+       x
+     );
+};
+
+let check_hidden_result = () => {
+  let cell_ok = cached_result_cell();
+  let cell_pending = with_result(ResultPending(Evaluating), cell_ok);
+  let cell_fail = with_result(ResultFail(Timeout), cell_pending);
+  let cursor_of = (cell: Web.CellEditor.Model.t) =>
+    Web.EvalResult.Selection.get_cursor_info(
+      ~inject=_ => Ui_effect.Ignore,
+      ~selection=Evaluation(),
+      cell.result,
+    );
+  check(
+    bool,
+    "ok result exposes cursor editor",
+    true,
+    Option.is_some(cursor_of(cell_ok).editor),
+  );
+  check(
+    bool,
+    "pending result keeps cached cursor editor",
+    true,
+    Option.is_some(cursor_of(cell_pending).editor),
+  );
+  let fail_cursor = cursor_of(cell_fail);
+  check(
+    bool,
+    "failed result hides cursor editor",
+    false,
+    Option.is_some(fail_cursor.editor),
+  );
+  check(
+    int,
+    "failed result exposes no contextual actions",
+    0,
+    List.length(fail_cursor.contextual_actions),
+  );
+};
+
+let check_result_hidden_by_settings = () => {
+  let settings = {
+    ...Web.Settings.Model.init.core,
+    dynamics: false,
+  };
+  let cell =
+    cached_result_cell()
+    |> Web.CellEditor.Update.calculate(
+         ~settings, ~is_edited=false, ~queue_worker=None, ~stitch=x =>
+         x
+       );
+  let cursor =
+    Web.EvalResult.Selection.get_cursor_info(
+      ~inject=_ => Ui_effect.Ignore,
+      ~selection=Evaluation(),
+      cell.result,
+    );
+  check(
+    bool,
+    "evaluation off hides cursor editor",
+    false,
+    Option.is_some(cursor.editor),
+  );
+};
+
+let calculate = (~queue_worker=None, model, term) => {
   open Language;
   let settings = {
     ...CoreSettings.off,
@@ -98,18 +186,52 @@ let test_superseded_evaluation = () => {
     elaborate: true,
     dynamics: true,
   };
-  let requests = ref([]);
-  let calculate = (model, term) =>
-    Web.EvalResult.Update.calculate(
+  Web.EvalResult.Update.calculate(
+    ~settings,
+    ~queue_worker,
+    ~is_edited=true,
+    Haz3lcore.CachedStatics.init_from_term(
       ~settings,
+      ~is_dynamic_term=false,
+      term,
+    ),
+    model,
+  );
+};
+
+let test_after_empty_case = () => {
+  open Language;
+  let before =
+    Test_Evaluator_Prelude.parse_exp(
+      "let absurd : Void -> Int = fun v -> case v end in test 1 + 1 == 2 end",
+    );
+  let after =
+    Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=3, before);
+  let statuses = model =>
+    Web.EvalResult.Model.test_results(model)
+    |> Option.value_exn
+    |> (tests => List.map(tests.statuses, ~f=TestStatus.to_string));
+  let first = calculate(Web.EvalResult.Model.init, before);
+  check(list(string), "before", ["Pass"], statuses(first));
+  check(
+    list(string),
+    "after",
+    ["Fail"],
+    statuses(calculate(first, after)),
+  );
+};
+
+/* An edit is evaluated in the worker, and before that has finished another
+   comes. Meanwhile the marks of what was reused are of the evaluation that runs.
+   The next one gets the cache of the last that finished: entries hold for each
+   other only if one evaluation made or reused them all, and the unfinished one
+   has made only a part. */
+let test_superseded_evaluation = () => {
+  open Language;
+  let requests = ref([]);
+  let calculate =
+    calculate(
       ~queue_worker=Some(request => requests := [request, ...requests^]),
-      ~is_edited=true,
-      Haz3lcore.CachedStatics.init_from_term(
-        ~settings,
-        ~is_dynamic_term=false,
-        term,
-      ),
-      model,
     );
   let update = (model, term, action) =>
     calculate(
@@ -251,6 +373,21 @@ let tests = (
         ~status_classes=["pending", "pending-evaluating"],
         ResultPending(Evaluating),
       )
+    ),
+    test_case(
+      "a failed run says nothing of the last result's editor",
+      `Quick,
+      check_hidden_result,
+    ),
+    test_case(
+      "with evaluation off, nothing is said of the last result's editor",
+      `Quick,
+      check_result_hidden_by_settings,
+    ),
+    test_case(
+      "an edit after an empty case updates the cell's tests",
+      `Quick,
+      test_after_empty_case,
     ),
     test_case(
       "an edit during an evaluation: marks and cache",
