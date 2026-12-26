@@ -439,10 +439,11 @@ let tests = (
         parse_exp("let f = fun x -> f(x) in f"),
       )
     ),
-    /* The type recorded for the definition is its fixpoint's: the type
-       written on the binder, though the definition's says more. */
+    /* A type written on the binder can say less than the definition's, which is
+       the one recorded: in `let f : Int -> ? = …` it is `Int -> Int`, and
+       the fixpoint is of type `Int -> ?`. */
     Alcotest.test_case(
-      "The type recorded for a recursive definition is its fixpoint's",
+      "A recursive definition's elaboration re-checks at the type recorded",
       `Quick,
       () =>
       List.iter(

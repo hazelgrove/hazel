@@ -272,14 +272,8 @@ let insert = (~ci: option(Language.Info.t), z: t): t => {
 
 /* These are just alternate conditional deletion logic, for a Backspace right
  * after a projector: any other deletes something else. */
-let destruct = (d: Direction.t, z: t): option(t) =>
+let destruct = (z: t): option(t) =>
   switch (z.relatives.siblings |> fst |> List.last) {
-  | _
-      when
-        Direction.equal(d, Right)
-        || !equal_caret(z.caret, Outer)
-        || !Selection.is_empty(z.selection) =>
-    None
   | Some(Projector({ id, syntax, kind, _ })) =>
     let (l, _) = ListUtil.split_last(fst(z.relatives.siblings));
     let last =

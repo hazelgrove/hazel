@@ -64,7 +64,7 @@ let tests = (
         ),
         (
           "1",
-          "module M : { module n : a -> a } = { module n = fun x -> x } in M.n@<Int>(1)",
+          "module M : { module n : poly a -> a -> a } = { module n = fun x -> x } in M.n@<Int>(1)",
         ),
         (
           "1",
@@ -181,7 +181,10 @@ let tests = (
       ])
     ),
     test_case("a quantified module definition can be instantiated", `Quick, () =>
-      parse_and_evaluate_test("[]", {|module m : [a] = [] in m@<Int>|})
+      parse_and_evaluate_test(
+        "[]",
+        {|module m : poly a -> [a] = [] in m@<Int>|},
+      )
     ),
     test_case(
       "a signature's type member is not a variable to quantify (2955/F16)",
@@ -460,7 +463,7 @@ len@<Bool>(Cons(true, Cons(false, Nil)))|},
         /* As the same definitions at a `let`, which keep it, each should be
            `1` or `true` cast to the annotation. */
         have_values([
-          ("1", "module M : a -> a = (1 : ?) in M"),
+          ("1", "module M : poly a -> a -> a = (1 : ?) in M"),
           ("1", "module M : { let f : a -> a } = { let f = (1 : ?) } in M.f"),
           ("true", "module M = { let x : Int = (true : ?) } in M.x"),
         ]);

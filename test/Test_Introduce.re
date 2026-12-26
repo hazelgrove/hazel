@@ -442,6 +442,14 @@ let tests =
           },
         ),
         test_case(
+          "A pattern does not take apart what an implicit quantifier is around",
+          `Quick,
+          () =>
+          no_introduction_test(
+            "let p : (a -> a, Int) = (fun x -> x, 1) in case p | ? => 1 end",
+          )
+        ),
+        test_case(
           "The type under implicit quantifiers (2955/F28)",
           `Quick,
           () => {
