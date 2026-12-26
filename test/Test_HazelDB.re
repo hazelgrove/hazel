@@ -551,7 +551,255 @@ let journal_tests = [
   ),
 ];
 
+/* The browser is asynchronous. Give each transaction a private copy and
+   let tests decide when it commits, aborts, or disappears with the page.
+   Record the actual put and delete requests, even redundant ones. */
+module DB = {
+  let js = s => ignore(Js_of_ocaml.Js.Unsafe.eval_string(s));
+  let count = (s): int => Js_of_ocaml.Js.Unsafe.eval_string(s);
+  let install = () =>
+    js(
+      {|
+    globalThis.disk = new Map();
+    globalThis.writes = [];
+    globalThis.transactions = [];
+    globalThis.oldOpen = indexedDB.open;
+    (function() {
+      const request = result => ({result, set onsuccess(f) { if (f) f({}) }});
+      indexedDB.open = () => request({
+        transaction() {
+          const values = new Map(disk);
+          const tx = {
+            values, abort() { tx.onabort({}) },
+            objectStore() { return {
+              transaction: tx,
+              getAllKeys() { return request([...values.keys()]) },
+              getAll() { return request([...values.values()]) },
+              get(k) { return request(values.get(k)) },
+              put(v,k) { writes.push([k,v]); values.set(k,v); return request(k) },
+              delete(k) { writes.push([k,'']); values.delete(k); return request() },
+              clear() { values.clear(); return request() }
+            }}
+          };
+          transactions.push(tx);
+          return tx;
+        }
+      });
+    })()
+  |},
+    );
+  let commit = () =>
+    js(
+      {|
+    (function(t) { globalThis.disk=t.values; if(t.oncomplete) t.oncomplete({}) })(transactions.shift())
+  |},
+    );
+  let abort = () => js("transactions.shift().abort()");
+  let pending = () => count("transactions.length");
+  let entries = () => count("localStorage.length");
+  let reset_count = () => js("writes.length=0");
+  let load = () => HazelDB.kv_load_all(_ => ());
+  let crash = () => {
+    /* Forget the volatile state, keeping the disk and the journal. */
+    js("globalThis.savedStorage=localStorage");
+    fresh();
+    HazelDB.kv_clear();
+    fresh();
+    js(
+      "transactions.length=0; localStorage=savedStorage; delete globalThis.savedStorage",
+    );
+    load();
+  };
+  let run = test => {
+    fresh();
+    install();
+    Fun.protect(
+      ~finally=
+        () => {
+          fresh();
+          HazelDB.kv_clear();
+          js(
+            {|
+          indexedDB.open=oldOpen;
+          for(const k of ['oldOpen','transactions','writes','disk']) delete globalThis[k];
+        |},
+          );
+          fresh();
+        },
+      () => {
+        HazelDB.kv_clear();
+        commit();
+        test();
+      },
+    );
+  };
+};
+
+let batch_tests = {
+  open HazelDB;
+  let save = (name, old) =>
+    kv_batch(() => {
+      kv_save(name, "body " ++ name);
+      kv_batch(() => kv_save("head", name));
+      kv_remove(old);
+    });
+  let expect = (name, gone) => {
+    check(option(string), "list", Some(name), kv_get("head"));
+    check(option(string), "body", Some("body " ++ name), kv_get(name));
+    List.iter(gone, ~f=k => check(option(string), k, None, kv_get(k)));
+  };
+  let case = (name, f) =>
+    test_case(name, `Quick, () =>
+      DB.run(() => {
+        save("one", "unused");
+        DB.commit();
+        DB.reset_count();
+        f();
+      })
+    );
+  [
+    case("one transaction, even with removals and nesting", () => {
+      try(
+        kv_batch(() => {
+          save("two", "one");
+          expect("two", ["one"]);
+          raise(Exit);
+        })
+      ) {
+      | Exit => ()
+      };
+      expect("one", ["two"]);
+      check(int, "nothing queued", 0, DB.pending());
+      save("two", "one");
+      check(int, "one batch", 1, DB.pending());
+      check(int, "two puts and a delete", 3, DB.count("writes.length"));
+      DB.abort();
+      expect("two", ["one"]);
+      check(
+        int,
+        "no partial write",
+        1,
+        DB.count("+disk.has('one') - +disk.has('two')"),
+      );
+      kv_batch(() => ()); /* the next save needs no changes */
+      DB.commit();
+      DB.load();
+      expect("two", ["one"]);
+    }),
+    case("a later save reusing a write that aborts", () => {
+      save("two", "one");
+      kv_batch(() => kv_save("head", "uses two"));
+      DB.abort();
+      DB.commit();
+      DB.load();
+      check(option(string), "list", Some("uses two"), kv_get("head"));
+      check(
+        option(string),
+        "earlier put",
+        Some("body two"),
+        kv_get("two"),
+      );
+      check(option(string), "earlier removal", None, kv_get("one"));
+    }),
+    case("a second tab collected a reused item", () => {
+      DB.js("disk.delete('one'); disk.set('head','other')");
+      kv_batch(() => kv_save(~dependencies=() => ["one"], "head", "edited"));
+      DB.commit();
+      DB.load();
+      check(option(string), "restored", Some("body one"), kv_get("one"));
+    }),
+    case("journal replay is one transaction and survives an abort", () => {
+      kv_journal(() => save("two", "one"));
+      expect("one", ["two"]);
+      check(int, "one entry", 1, DB.entries());
+      DB.crash();
+      expect("two", ["one"]);
+      check(int, "same transaction as the read", 1, DB.pending());
+      DB.abort();
+      check(int, "kept", 1, DB.entries());
+      DB.crash();
+      DB.commit();
+      check(int, "consumed", 0, DB.entries());
+      DB.load();
+      expect("two", ["one"]);
+    }),
+    case("a newer list rejects the whole journal", () => {
+      kv_journal(() => save("two", "one"));
+      DB.js("disk.set('head','other')");
+      DB.crash();
+      check(option(string), "other tab", Some("other"), kv_get("head"));
+      check(
+        option(string),
+        "no deletion",
+        Some("body one"),
+        kv_get("one"),
+      );
+      check(option(string), "no orphan", None, kv_get("two"));
+      check(int, "discarded", 0, DB.entries());
+    }),
+    case("lost, committed and queued writes at close", () => {
+      List.iter(
+        [0, 1, 2],
+        ~f=n => {
+          save("two", "one");
+          kv_batch(() => kv_save("left", "also pending"));
+          kv_journal(() => save("three", "two"));
+          for (_i in 1 to n) {
+            DB.commit();
+          };
+          DB.crash();
+          DB.commit();
+          expect("three", ["two", "one"]);
+          check(
+            option(string),
+            "off screen",
+            Some("also pending"),
+            kv_get("left"),
+          );
+          kv_batch(() => {
+            save("one", "three");
+            kv_remove("left");
+          });
+          DB.commit();
+        },
+      )
+    }),
+    case("a partial match of separate pending bases is stale", () => {
+      save("two", "one");
+      kv_journal(() => save("three", "two"));
+      DB.js("disk.set('head','two')"); /* no body 'two' */
+      DB.crash();
+      check(option(string), "no new body", None, kv_get("three"));
+      check(option(string), "kept", Some("body one"), kv_get("one"));
+    }),
+    case("hide, undo, hide again or exceed quota", () => {
+      kv_journal(() => save("two", "one"));
+      kv_journal(() => save("one", "two"));
+      check(int, "undo", 0, DB.entries());
+      kv_journal(() => save("two", "one"));
+      set_fail(true);
+      kv_journal(() => save("three", "one"));
+      DB.crash();
+      expect("one", ["two", "three"]);
+    }),
+    case("clear discards old batches and a new save follows the clear", () => {
+      save("two", "one");
+      kv_journal(() => save("three", "two"));
+      kv_clear();
+      check(int, "discarded", 0, DB.entries());
+      kv_journal(() => save("four", "two"));
+      DB.commit();
+      DB.commit();
+      DB.crash();
+      DB.commit();
+      DB.load();
+      expect("four", ["one", "two", "three"]);
+    }),
+  ];
+};
+
 let tests = [
+  ("HazelDB.batch", batch_tests),
   ("HazelDB.db_name_for_branch", name_tests),
   ("HazelDB.journal", journal_tests),
 ];

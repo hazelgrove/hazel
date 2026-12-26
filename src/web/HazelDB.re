@@ -42,8 +42,11 @@ let log_store = (db: db): IDBStore.store =>
 let kv_store = (db: db): IDBStore.store =>
   IDBStore.store(~mode=READWRITE, db, kv_table);
 
-let with_db = (f): unit => {
-  let error = _: unit => print_endline("ERROR: HazelDB.open");
+let with_db = (~failed=() => (), f): unit => {
+  let error = _: unit => {
+    failed();
+    print_endline("ERROR: HazelDB.open");
+  };
   let upgrade = (db: db, e: db_upgrade): unit =>
     if (e.new_version >= 1 && e.old_version == 0) {
       ignore(IDBStore.create(db, log_table));
@@ -198,9 +201,202 @@ let kv_cleared = (): unit => {
 
 /* === KV operations === */
 
-let kv_save = (key: string, value: string): unit =>
+/* A batch is a small overlay on the cache. Keep one transaction in flight
+   and coalesce later changes by key. If it aborts the next flush still has
+   every write it depended on, including those the editor now skips. */
+module KV = Util.Maps.StringMap;
+type change = {
+  value: option(string),
+  dependencies: option(unit => list(string)),
+};
+type batch = KV.t(change);
+let writing: ref(batch) = ref(KV.empty);
+let waiting: ref(batch) = ref(KV.empty);
+let staged: ref(option(batch)) = ref(None);
+let final_batch: ref(batch) = ref(KV.empty);
+
+let overlay = (a, b) =>
+  KV.is_empty(a)
+    ? b
+    : KV.is_empty(b) ? a : KV.add_all(a, b, ~combine=(~key as _, _, v) => v);
+let apply = (view, changes) =>
+  KV.fold(changes, ~init=view, ~f=(~key, ~data, view) =>
+    KV.change(view, key, ~f=_ => data.value)
+  );
+
+let rec flush = (~store=?, ~after=() => (), ()) =>
+  if (KV.is_empty(writing^) && !KV.is_empty(waiting^)) {
+    let changes = waiting^;
+    let view = cache^;
+    writing := changes;
+    waiting := KV.empty;
+    let aborted = () =>
+      if (phys_equal(writing^, changes)) {
+        let more = !KV.is_empty(waiting^);
+        waiting := overlay(changes, waiting^);
+        writing := KV.empty;
+        if (more) {
+          flush();
+        };
+      };
+    let start = (st: IDBStore.store) => {
+      on_settle(st, ~aborted, () =>
+        if (phys_equal(writing^, changes)) {
+          committed := apply(committed^, changes);
+          writing := KV.empty;
+          after();
+          flush();
+        }
+      );
+      let put = (key, v) => IDBStore.put(~key, st, v);
+      /* A different tab can have replaced a list and collected items
+         this tab is reusing. Read the old list before replacing it, in
+         the same transaction. Only on a mismatch restore those items. */
+      let check = (key, keys) =>
+        IDBStore.get(
+          st,
+          found =>
+            if (!Option.equal(String.equal, found, KV.find(committed^, key))) {
+              List.iter(keys(), ~f=k =>
+                if (!KV.mem(changes, k)) {
+                  put(k, KV.find_exn(view, k));
+                }
+              );
+            },
+          IDBStore.K(key),
+        );
+      /* A synchronous exception while queuing requests must abort too. */
+      try(
+        KV.iteri(
+          changes,
+          ~f=(~key, ~data) => {
+            Option.iter(data.dependencies, ~f=check(key));
+            switch (data.value) {
+            | Some(v) => put(key, v)
+            | None => IDBStore.delete(st, IDBStore.K(key))
+            };
+          },
+        )
+      ) {
+      | _ => st##.transaction##abort
+      };
+    };
+    switch (store) {
+    | Some(st) => start(st)
+    | None => with_db(~failed=aborted, db => start(kv_store(db)))
+    };
+  };
+
+/* One setItem for all outstanding batches, including deletions. A tab
+   replaces only its own entry on a second hide. Nothing else uses keys
+   in this namespace. */
+let batch_prefix = journal_prefix ++ "@batch ";
+let batch_key =
+  lazy(
+    Js_of_ocaml.Js.string(batch_prefix ++ Util.Id.to_string(Util.Id.mk()))
+  );
+let has_entry = ref(false);
+let drop_batch = () =>
+  if (has_entry^) {
+    has_entry := false;
+    Option.iter(local_storage(), ~f=ls =>
+      ls##removeItem(Lazy.force(batch_key))
+    );
+  };
+
+[@deriving sexp]
+type patch = (list(string), list((string, option(string))));
+
+/* A digest of the old values in patch order. The database may have
+   committed either outstanding transaction after the page stopped
+   running callbacks. Accept only a whole such snapshot, never a mixture
+   of bases that match key by key. */
+let fingerprint = (entries, view) =>
+  List.map(entries, ~f=((k, _)) => journal_base(KV.find(view, k)))
+  |> String.concat(~sep=" ")
+  |> Stdlib.Digest.string
+  |> Stdlib.Digest.to_hex;
+
+let journal_batch = () => {
+  let changes = overlay(overlay(writing^, waiting^), final_batch^);
+  final_batch := KV.empty;
+  if (KV.is_empty(changes)) {
+    drop_batch();
+  } else {
+    Option.iter(
+      local_storage(),
+      ~f=ls => {
+        let entries = KV.to_alist(KV.map(changes, ~f=c => c.value));
+        let base = Int.equal(pending_clears^, 0) ? committed^ : KV.empty;
+        let bases =
+          List.map(
+            [base, apply(base, writing^), cache^],
+            ~f=fingerprint(entries),
+          );
+        let text = Sexplib.Sexp.to_string(sexp_of_patch((bases, entries)));
+        try(
+          {
+            ls##setItem(Lazy.force(batch_key), Js_of_ocaml.Js.string(text));
+            has_entry := true;
+          }
+        ) {
+        | _ => drop_batch()
+        };
+      },
+    );
+  };
+};
+
+let kv_batch = (f: unit => unit) =>
+  if (! saves_suspended^) {
+    switch (staged^) {
+    | Some(_) => f()
+    | None =>
+      let before = cache^;
+      staged := Some(KV.empty);
+      switch (f()) {
+      | exception exn =>
+        cache := before;
+        staged := None;
+        raise(exn);
+      | () =>
+        let changes = Option.value_exn(staged^);
+        staged := None;
+        if (journaling^) {
+          cache := before;
+          final_batch := overlay(final_batch^, changes);
+        } else {
+          drop_batch();
+          waiting := overlay(waiting^, changes);
+          flush();
+        };
+      };
+    };
+  };
+
+let change = (~dependencies=?, key, value) =>
+  if (!Option.equal(String.equal, KV.find(cache^, key), value)) {
+    cache := KV.change(cache^, key, ~f=_ => value);
+    staged :=
+      Some(
+        KV.set(
+          Option.value_exn(staged^),
+          ~key,
+          ~data={
+            value,
+            dependencies,
+          },
+        ),
+      );
+  };
+
+let kv_remove = key => kv_batch(() => change(key, None));
+
+let kv_save = (~dependencies=?, key: string, value: string): unit =>
   if (saves_suspended^) {
     ();
+  } else if (Option.is_some(staged^)) {
+    change(~dependencies?, key, Some(value));
   } else if (journaling^) {
     let same = m =>
       Option.equal(
@@ -215,6 +411,16 @@ let kv_save = (key: string, value: string): unit =>
     } else {
       journal_set(key, value);
     };
+  } else if (Option.equal(String.equal, KV.find(cache^, key), Some(value))
+             && (
+               !settled(key)
+               || Option.equal(
+                    String.equal,
+                    KV.find(committed^, key),
+                    Some(value),
+                  )
+             )) {
+    journal_drop(key);
   } else {
     cache := Util.Maps.StringMap.set(cache^, ~key, ~data=value);
     journal_drop(key);
@@ -242,8 +448,13 @@ let kv_journal = (save: unit => unit): unit => {
         Option.iter(Util.Maps.StringMap.find(cache^, key), ~f=kv_save(key))
       );
       save();
+      journal_batch();
     },
-    ~finally=() => journaling := false,
+    ~finally=
+      () => {
+        journaling := false;
+        final_batch := KV.empty;
+      },
   );
 };
 
@@ -254,32 +465,73 @@ let journal_items = ls =>
   |> List.filter_map(~f=k => Option.map(k, ~f=Js_of_ocaml.Js.to_string))
   |> List.filter(~f=String.is_prefix(~prefix=journal_prefix));
 
-/* Moves a previous page's journal into the cache and the database, dropping
-   entries whose base the database no longer holds. A replayed entry stays in
-   localStorage until its write commits (kv_committed drops it), so a reload
-   during startup, before the page-leave flush is set up, doesn't lose it. */
-let recover_journal = (): unit =>
+/* Check the journal against the just-read snapshot. Queue all selected
+   batches on the very transaction that took the snapshot. Entries stay
+   until commit, including when the browser closes again during startup. */
+let recover = (~store=?, ()) =>
   switch (local_storage()) {
   | None => ()
   | Some(ls) =>
     let n = String.length(journal_prefix);
+    let replayed = ref([]);
+    /* A still open tab can have hidden again since the read. */
+    let consume = ((jk, text)) =>
+      Js_of_ocaml.Js.Opt.iter(ls##getItem(jk), now =>
+        if (String.equal(Js_of_ocaml.Js.to_string(now), text)) {
+          ls##removeItem(jk);
+        }
+      );
+    let batch = (jk, text) =>
+      switch (patch_of_sexp(Sexplib.Sexp.of_string(text))) {
+      | (bases, entries)
+          when
+            List.mem(
+              bases,
+              fingerprint(entries, cache^),
+              ~equal=String.equal,
+            ) =>
+        let ops =
+          KV.of_list(entries)
+          |> KV.map(~f=value =>
+               {
+                 value,
+                 dependencies: None,
+               }
+             );
+        waiting := overlay(waiting^, ops);
+        cache := apply(cache^, ops);
+        replayed := [(jk, text), ...replayed^];
+      | exception _
+      | _ => consume((jk, text))
+      };
     journal_items(ls)
     |> List.iter(~f=k => {
          let jk = Js_of_ocaml.Js.string(k);
-         let key = String.sub(k, ~pos=n, ~len=String.length(k) - n);
-         let base = journal_base(Util.Maps.StringMap.find(committed^, key));
-         Js_of_ocaml.Js.Opt.iter(ls##getItem(jk), entry =>
-           switch (String.lsplit2(Js_of_ocaml.Js.to_string(entry), ~on='\n')) {
-           | Some((entry_base, value)) when String.equal(entry_base, base) =>
-             kv_save(key, value);
-             /* Kept, with the same base, until the write commits */
-             journal_set(key, value);
-           | Some(_)
-           | None => ls##removeItem(jk)
-           }
+         Js_of_ocaml.Js.Opt.iter(
+           ls##getItem(jk),
+           entry => {
+             let text = Js_of_ocaml.Js.to_string(entry);
+             if (String.is_prefix(k, ~prefix=batch_prefix)) {
+               batch(jk, text);
+             } else {
+               let key = String.drop_prefix(k, n);
+               let base = journal_base(KV.find(committed^, key));
+               switch (String.lsplit2(text, ~on='\n')) {
+               | Some((entry_base, value))
+                   when String.equal(entry_base, base) =>
+                 kv_save(key, value);
+                 journal_set(key, value);
+               | Some(_)
+               | None => ls##removeItem(jk)
+               };
+             };
+           },
          );
        });
+    flush(~store?, ~after=() => List.iter(replayed^, ~f=consume), ());
   };
+
+let recover_journal = () => recover();
 
 let kv_get = (key: string): option(string) =>
   Util.Maps.StringMap.find(cache^, key);
@@ -291,6 +543,9 @@ let kv_clear = (~callback=() => (), ()): unit => {
       ls##removeItem(Js_of_ocaml.Js.string(k))
     )
   );
+  has_entry := false;
+  writing := KV.empty;
+  waiting := KV.empty;
   journaled := Util.Maps.StringMap.empty;
   cache := Util.Maps.StringMap.empty;
   incr(pending_clears);
@@ -302,23 +557,23 @@ let kv_clear = (~callback=() => (), ()): unit => {
   });
 };
 
-/* Load all KV entries at once via cursor fold. Populates the cache
-   and returns the pairs to the callback. Called once at startup. */
+/* Both requests see the same key order and snapshot. A cursor costs
+   a separate trip through the event loop per definition. */
 let kv_load_all = (callback: list((string, string)) => unit): unit =>
   with_db(db => {
     let error = _ => print_endline("ERROR: HazelDB.kv_load_all");
-    IDBStore.fold(
-      ~error,
-      kv_store(db),
-      (key, value, acc) => [(key, value), ...acc],
-      [],
-      pairs => {
-        cache := Util.Maps.StringMap.of_list(pairs);
-        committed := cache^;
-        recover_journal();
-        /* Hand back the recovered view, not the pre-recovery `pairs`. */
-        callback(Util.Maps.StringMap.to_alist(cache^));
-      },
+    let st = kv_store(db);
+    IDBStore.get_all_keys(~error, st, keys =>
+      IDBStore.get_all(
+        ~error,
+        st,
+        values => {
+          cache := KV.of_list(List.zip_exn(keys, values));
+          committed := cache^;
+          recover(~store=st, ());
+          callback(KV.to_alist(cache^));
+        },
+      )
     );
   });
 

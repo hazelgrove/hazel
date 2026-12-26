@@ -319,7 +319,19 @@ module IDBStore: {
 };
 type db = Ezjs_min.t(Ezjs_idb.Types.iDBDatabase);
 let db_name_for_branch: string => string;
-let kv_save: (string, string) => unit;
+/* Puts and removals in one batch land in one IndexedDB transaction,
+   all or none. Reads see preceding changes immediately. Nested calls
+   join the outer batch. If its callback raises the cache rolls back and
+   nothing is queued. Failed transactions are retried on the next save.
+   During kv_journal, a batch and any outstanding batches are recorded
+   together and replayed only against a whole matching database snapshot.
+   kv_clear is a separate operation, outside a batch. */
+let kv_batch: (unit => unit) => unit;
+let kv_remove: string => unit;
+/* In a batch, a value can name other, immutable values. If another tab
+   replaced the old value and collected any of those keys, the transaction
+   restores them from the cache. The list is needed only on a conflict. */
+let kv_save: (~dependencies: unit => list(string)=?, string, string) => unit;
 let kv_get: string => option(string);
 let kv_clear: (~callback: unit => unit=?, unit) => unit;
 let kv_load_all: (list((string, string)) => unit) => unit;
