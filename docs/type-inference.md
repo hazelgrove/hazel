@@ -31,6 +31,11 @@ an `==`, only fills in what is not given, and is dropped where it disagrees, so
 that the error is where it is with `@<...>` written. Two things given that do not
 agree, as in `pair(1, true)` for `(a, a) -> a`, are an error at `pair`.
 
+Where one use is an argument of another, the inner one is found first, from its own
+arguments, and is then given to the outer: in `pair(id(1), true)` `id` is
+`id@<Int>`, and only `pair` has an error. What the outer one says of the inner one is
+expected.
+
 A given `?` gives `?`: `id(?)` is `id@<?>`, and `id([])` is `id@<[?]>`. An expected
 `?` says nothing.
 
