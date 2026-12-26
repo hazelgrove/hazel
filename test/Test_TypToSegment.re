@@ -186,12 +186,12 @@ let group_regions =
 /* The regions of the printed type, each tagged with the classes Code.re
    would give it. */
 let classify_regions =
-    (~ctx: option(Ctx.t)=?, static_typ: Typ.t, dynamic_typ: Typ.t)
+    (~ctx=ExpToSegment.in_scope_everywhere, static_typ: Typ.t, dynamic_typ: Typ.t)
     : list((string, list(string))) => {
   let (segment, dynamic_ids) =
     TypToSegment.typ_to_segment_with_diff_ids(
       ~settings,
-      ~ctx?,
+      ~ctx,
       ~against=static_typ,
       dynamic_typ,
     );

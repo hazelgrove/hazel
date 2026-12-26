@@ -483,11 +483,11 @@ let cuts = [
     "a cut type differs only where the types do",
     `Quick,
     () => {
-      let differing = (~ctx=?, against, ty) => {
+      let differing = (~ctx=ExpToSegment.in_scope_everywhere, against, ty) => {
         let (segment, ids) =
           TypToSegment.typ_to_segment_with_diff_ids(
             ~settings=inline,
-            ~ctx?,
+            ~ctx,
             ~against,
             ty,
           );

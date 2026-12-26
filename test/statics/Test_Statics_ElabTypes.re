@@ -447,8 +447,7 @@ let rec type_of =
 
 let text = (e: Exp.t): string =>
   Haz3lcore.ExpToSegment.(
-    exp_to_segment(
-      ~settings={
+    exp_to_segment(~ctx=in_scope_everywhere, ~settings={
         ...
           Settings.of_core(
             ~inline=true,

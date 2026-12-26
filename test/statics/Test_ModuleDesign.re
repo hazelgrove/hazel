@@ -646,6 +646,9 @@ let names_left_out = {
   ]
   |> List.map(~f=((name, program, expected)) =>
        line("the name of a type left out, " ++ name, program, expected)
+     );
+};
+
 /* A type that the module defines otherwise than its signature is marked once, at
    its definition. The members after it may be of either type, and only one that
    is of neither is marked too. */
