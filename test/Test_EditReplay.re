@@ -8,12 +8,14 @@ let copy = (x: 'a): 'a => Marshal.from_bytes(Marshal.to_bytes(x, []), 0);
 
 /* Use the actual result of Perform as the oracle. Apply the edit
    separately to both copies, carrying the results into the next step.
-   Poly.equal checks every id, including those of whitespace and grout. */
+   Poly.equal checks every id, including those of whitespace and grout.
+   Undo is the edit back, and redo the edit forward again. An edit from
+   the first program stands for several keys sent as one. */
 let law =
   QuickAndSlow.law(
-    ~quick=2,
+    ~quick=1,
     ~count=250,
-    "the same edits give the same pieces and ids after every action",
+    "edits, their undo and several as one give the same pieces and ids",
     edits(~steps=16, QCheck.(pair(bool, no_shrink(int_bound(0xffffff))))),
     (((mod_root, seed), left, ns)) => {
       let root: Sort.t = mod_root ? Mod : Exp;
@@ -22,28 +24,38 @@ let law =
         Test_CompletionLaw.Broken.(
           text(program(~loads=mod_root, rng, ~root))
         );
+      let send = (what, action, ~before, ~after, other) => {
+        let edit = EditIdentity.between(~before, ~after);
+        let first = EditIdentity.apply(edit, before);
+        let second = EditIdentity.apply(copy(edit), other);
+        if (!Poly.equal(after, first) || !Poly.equal(first, second)) {
+          QCheck.Test.fail_reportf(
+            "On %S, %s %s:\nexpected %s\nfirst %s\nsecond %s",
+            text,
+            what,
+            Action.show(action),
+            Segment.show(after),
+            Segment.show(first),
+            Segment.show(second),
+          );
+        };
+        (first, second);
+      };
       let copies = ref(None);
       let observe = (action, z) => {
         let after = MakeTerm.semantic_source(z);
         switch (copies^, action) {
-        | (None, None) => copies := Some((after, copy(after)))
-        | (Some((before, other)), Some(a)) =>
-          let edit = EditIdentity.between(~before, ~after);
-          let first = EditIdentity.apply(edit, before);
-          let second = EditIdentity.apply(copy(edit), other);
-          if (!Poly.equal(after, first) || !Poly.equal(first, second)) {
-            QCheck.Test.fail_reportf(
-              "On %S after %s:\nexpected %s\nfirst %s\nsecond %s",
-              text,
-              Action.show(a),
-              Segment.show(after),
-              Segment.show(first),
-              Segment.show(second),
-            );
-          };
-          copies := Some((first, second));
-        /* Only the first observation has no action and no copies. */
-        | _ => assert(false)
+        | (None, None) =>
+          copies := Some((after, copy(after), (after, copy(after))))
+        | (Some((start, other_start, (before, other))), Some(a)) =>
+          let (first, second) = send("after", a, ~before, ~after, other);
+          let (undone, other) =
+            send("undoing", a, ~before=first, ~after=before, second);
+          let next = send("redoing", a, ~before=undone, ~after, other);
+          ignore(send("all up to", a, ~before=start, ~after, other_start));
+          copies := Some((start, other_start, next));
+        | (None, Some(_))
+        | (Some(_), None) => assert(false)
         };
       };
       let load = (~root, text) =>
@@ -138,10 +150,77 @@ let rename = () => {
   );
 };
 
+let too_short = () => {
+  let source = CorpusUtil.seg_of("1 + 2");
+  let edit = EditIdentity.between(~before=source, ~after=[]);
+  check(
+    bool,
+    "refused",
+    true,
+    switch (EditIdentity.apply(edit, List.take(source, 1))) {
+    | exception (Invalid_argument(_)) => true
+    | _ => false
+    },
+  );
+};
+
+let far_rename = () => {
+  let text =
+    "let x = 1 in\n"
+    ++ String.concat(
+         List.init(38, ~f=i => "let v" ++ Int.to_string(i) ++ " = 1 in\n"),
+       )
+    ++ "x";
+  let z = Zipper.unzip(CorpusUtil.seg_of(text));
+  let before = MakeTerm.semantic_source(z);
+  let after =
+    act(z, Structural(Update(Pattern, "x", "y")))
+    |> MakeTerm.semantic_source;
+  let (other, received) = replay(before, after);
+  let bytes = x => Bytes.length(Marshal.to_bytes(x, []));
+  let size = bytes(EditIdentity.between(~before, ~after));
+  let kept =
+    List.count(List.zip_exn(other, received), ~f=((a, b)) =>
+      phys_equal(a, b)
+    );
+  check(
+    int,
+    "only the binder and use changed",
+    List.length(before) - 2,
+    kept,
+  );
+  check(bool, "a small edit", true, size < 1024);
+};
+
+let separated = () => {
+  let before = CorpusUtil.seg_of("1 + 2");
+  let after = CorpusUtil.seg_of("3 + ") @ before @ CorpusUtil.seg_of(" + 4");
+  let (other, received) = replay(before, after);
+  List.iter(other, ~f=p =>
+    check(
+      bool,
+      "kept across insertions",
+      true,
+      List.mem(received, p, ~equal=phys_equal),
+    )
+  );
+  let (other, received) = replay(after, before);
+  List.iter(received, ~f=p =>
+    check(
+      bool,
+      "kept across deletions",
+      true,
+      List.mem(other, p, ~equal=phys_equal),
+    )
+  );
+};
+
 let tests = (
   "Edit replay",
   law
   @ [
+    test_case("a rename across 40 lines", `Slow, far_rename),
+    test_case("separated insertions and deletions", `Quick, separated),
     test_case(
       "one key in a module keeps its other members",
       `Quick,
@@ -151,6 +230,11 @@ let tests = (
       "cached paste over identical text, replayed cold",
       `Quick,
       paste,
+    ),
+    test_case(
+      "a copy without the replaced pieces is refused",
+      `Quick,
+      too_short,
     ),
     test_case("a rename can be applied without statics", `Quick, rename),
   ],

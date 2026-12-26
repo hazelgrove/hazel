@@ -12,7 +12,10 @@ let at_caret =
       z: Zipper.t,
     )
     : option(Language.Info.t) =>
-  if (!Zipper.equal_caret(z.caret, Outer) || !Selection.is_empty(z.selection)) {
+  /* A deferred edit can change the context even for identical source. */
+  if (CachedStatics.outdated(statics)
+      || !Zipper.equal_caret(z.caret, Outer)
+      || !Selection.is_empty(z.selection)) {
     None;
   } else {
     let* snapshot = statics.completion;

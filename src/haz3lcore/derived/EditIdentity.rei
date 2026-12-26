@@ -4,7 +4,8 @@ let restore: (Segment.t, Segment.t) => Segment.t;
 
 /* An edit of the source (MakeTerm.semantic_source), including all ids,
    independent of the caret, layout, clipboard and statics. Derive it once
-   from what the page did. Apply it to any exact copy of [before]. */
+   from what the page did. A list of relative changes skips surviving
+   pieces between edits. Apply it to any exact copy of [before]. */
 [@deriving sexp]
 type edit;
 let between: (~before: Segment.t, ~after: Segment.t) => edit;

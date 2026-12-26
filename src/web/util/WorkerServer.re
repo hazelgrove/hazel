@@ -22,7 +22,11 @@ module Response = {
 module ClientMessage = {
   [@deriving sexp]
   type t =
-    | Evaluate(Request.posted);
+    | Evaluate(Request.posted)
+    | Cancel({
+        request_id: int,
+        keep: bool,
+      });
 };
 
 module ServerMessage = {
@@ -58,6 +62,8 @@ module ServerMessage = {
   type t =
     | NeedFull(ack)
     | Ack(ack)
+    | Checking(ack)
+    | Checked(ack)
     | Stream(stream)
     | Result(result)
     /* The worker's coverage counters so far, after each Result; see
@@ -284,7 +290,8 @@ let initial_model = {
 
 /* Worker execution model (two phases per request):
  * 1. Instant `Ack` — liveness only.
- * 2. Eval slices — `Stream` updates, then `Result`.
+ * 2. Each cell announces Checking and Checked around preparation.
+ *    Eval slices — `Stream` updates, then `Result`.
  * Each message replaces the pending or running batch. A queued slice
  * reads the current runtime, never the one that scheduled it. */
 
@@ -415,7 +422,15 @@ let rec evaluate_next_batch_item =
       copies: Request.finished(model.copies, request_id, completed),
     };
   | [(key, req_value), ...remaining] =>
-    switch (start_evaluation(req_value)) {
+    /* While this cell parses and checks, even a new request's Ack
+       must wait. Always end this phase, including on a cell error. */
+    post_message(Checking({ request_id: request_id }));
+    switch (
+      Fun.protect(
+        ~finally=() => post_message(Checked({ request_id: request_id })),
+        () => start_evaluation(req_value),
+      )
+    ) {
     | exception exn =>
       /* A preparation failure belongs to this cell. Keep its siblings running. */
       evaluate_next_batch_item(
@@ -456,7 +471,7 @@ let rec evaluate_next_batch_item =
           }),
       };
       model;
-    }
+    };
   }
 and finish_current_item = (model, running, response) => {
   let unposted =
@@ -594,19 +609,10 @@ let install_message_handler = (~step_limit=total_step_limit, ()) => {
       commit(run_scheduled_slice(~step_limit, current));
     });
 
-  let on_request = (req: Active.request): unit => {
-    let ClientMessage.Evaluate(posted) = Active.decode_request(req);
+  let evaluate = (posted: Request.posted) => {
     let request_id = posted.request_id;
-    /* A zero-cell revision retires the previous page, even if no new
-       cell asks for an evaluation. Keep the queued slice, if any. */
     if (request_id < model^.revision) {
       post_message(NeedFull({ request_id: request_id }));
-    } else if (List.is_empty(posted.batch)) {
-      commit({
-        ...initial_model,
-        revision: request_id,
-        slice_already_scheduled: model^.slice_already_scheduled,
-      });
     } else {
       switch (Request.receive(model^.copies, posted)) {
       | None =>
@@ -646,5 +652,20 @@ let install_message_handler = (~step_limit=total_step_limit, ()) => {
     };
   };
 
-  Js_of_ocaml.Worker.set_onmessage(on_request);
+  Js_of_ocaml.Worker.set_onmessage(req =>
+    switch (Active.decode_request(req)) {
+    | Evaluate(posted) => evaluate(posted)
+    | Cancel({ request_id, keep }) =>
+      /* A queued slice will see Idle, or the next request. An undo
+         within the same editor keeps the last source and caches. */
+      if (request_id > model^.revision) {
+        commit({
+          ...model^,
+          runtime: Idle,
+          revision: request_id,
+          copies: keep ? model^.copies : Request.empty,
+        });
+      }
+    }
+  );
 };

@@ -619,7 +619,7 @@ module Loop = {
 
   /* Run f with the globals a worker has. f gets a way to send a request, and
    * the messages posted to the page since it last asked. */
-  let with_wire = (~step_limit=?, f) => {
+  let with_messages = (~step_limit=?, f) => {
     let posted = ref([]);
     let globals = [
       ("onmessage", Js.Unsafe.inject(Js.null)),
@@ -661,7 +661,7 @@ module Loop = {
     /* those of the worker before */
     queued := 0;
     WorkerServer.install_message_handler(~step_limit?, ());
-    let send = (request: WorkerProgram.posted) =>
+    let post = message =>
       ignore(
         Js.Unsafe.meth_call(
           Js.Unsafe.global,
@@ -671,7 +671,7 @@ module Loop = {
               (
                 "data",
                 Js.Unsafe.inject(
-                  WorkerServer.Active.encode_request(Evaluate(request)),
+                  WorkerServer.Active.encode_request(message),
                 ),
               ),
             |]),
@@ -684,8 +684,13 @@ module Loop = {
       posted := [];
       messages;
     };
-    Exn.protect(~f=() => f(~send, ~take_posted), ~finally=() => set(saved));
+    Exn.protect(~f=() => f(~post, ~take_posted), ~finally=() => set(saved));
   };
+
+  let with_wire = (~step_limit=?, f) =>
+    with_messages(~step_limit?, (~post, ~take_posted) =>
+      f(~send=request => post(Evaluate(request)), ~take_posted)
+    );
 
   let with_worker = (~step_limit=?, f) =>
     with_wire(~step_limit?, (~send, ~take_posted) =>
@@ -712,40 +717,106 @@ module Loop = {
       drain(~ran=ran + 1, ());
     };
 
+  /* Advance the page's deadlines alongside the worker clock without
+     waiting for real seconds. A cancelled timer cannot fire. */
+  let with_timers = f => {
+    let timers = ref([]);
+    let next = ref(0);
+    let install = (name, fn) => {
+      let original = Js.Unsafe.get(Js.Unsafe.global, name);
+      Js.Unsafe.set(Js.Unsafe.global, name, fn);
+      () => Js.Unsafe.set(Js.Unsafe.global, name, original);
+    };
+    let set =
+      install(
+        "setTimeout",
+        Js.wrap_callback((fn, ms) => {
+          incr(next);
+          timers :=
+            [(next^, now^ +. Js.float_of_number(ms), fn), ...timers^];
+          next^;
+        }),
+      );
+    let remove = id =>
+      timers := List.filter(timers^, ~f=((k, _, _)) => k != id);
+    let clear = install("clearTimeout", Js.wrap_callback(remove));
+    let rec advance_to = end_time =>
+      switch (
+        List.min_elt(timers^, ~compare=((_, a, _), (_, b, _)) =>
+          Float.compare(a, b)
+        )
+      ) {
+      | Some((id, due, fn)) when Float.(due <= end_time) =>
+        remove(id);
+        now := due;
+        ignore(Js.Unsafe.fun_call(fn, [||]));
+        advance_to(end_time);
+      | None
+      | Some(_) => now := end_time
+      };
+    let saved = now^;
+    Exn.protect(
+      ~f=() => f(ms => advance_to(now^ +. ms)),
+      ~finally=
+        () => {
+          now := saved;
+          set();
+          clear();
+        },
+    );
+  };
+
+  let restart = () => {
+    queued := 0;
+    WorkerServer.install_message_handler();
+    Js_of_ocaml.Js.Unsafe.meth_call(
+      Web.WorkerClient.get_worker(),
+      "onerror",
+      [|Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.null)|],
+    )
+    |> ignore;
+  };
+
   /* Run f with this worker as the one that WorkerClient talks to. f gets a way
    * to hand the page what the worker has posted. */
   let with_client =
       (
         ~transmit=(send, request) => send(request),
+        ~before=_ => (),
         f: (~receive: unit => unit) => unit,
       ) =>
-    with_wire((~send, ~take_posted) => {
+    with_messages((~post, ~take_posted) => {
       let set_on_request = value =>
         Js.Unsafe.set(Js.Unsafe.global, "on_worker_request", value);
       let on_request = (_, message) => {
-        let WorkerServer.ClientMessage.Evaluate(request) =
-          WorkerServer.Active.decode_request(message);
-        transmit(send, request);
+        switch (WorkerServer.Active.decode_request(message)) {
+        | Cancel(_) as msg => post(msg)
+        | Evaluate(request) => transmit(r => post(Evaluate(r)), request)
+        };
       };
       set_on_request(Js.Unsafe.inject(Js.wrap_callback(on_request)));
       let receive = () =>
-        List.iter(take_posted(), ~f=message =>
-          ignore(
-            Js.Unsafe.meth_call(
-              Web.WorkerClient.get_worker(),
-              "onmessage",
-              [|
-                Js.Unsafe.obj([|
-                  (
-                    "data",
-                    Js.Unsafe.inject(
-                      WorkerServer.Active.encode_response(message),
+        List.iter(
+          take_posted(),
+          ~f=message => {
+            before(message);
+            ignore(
+              Js.Unsafe.meth_call(
+                Web.WorkerClient.get_worker(),
+                "onmessage",
+                [|
+                  Js.Unsafe.obj([|
+                    (
+                      "data",
+                      Js.Unsafe.inject(
+                        WorkerServer.Active.encode_response(message),
+                      ),
                     ),
-                  ),
-                |]),
-              |],
-            ),
-          )
+                  |]),
+                |],
+              ),
+            );
+          },
         );
       Exn.protect(
         ~f=() => f(~receive),
@@ -760,6 +831,8 @@ module Loop = {
 
 let show_message = (msg: WorkerServer.ServerMessage.t): option(string) =>
   switch (msg) {
+  | Checking(_)
+  | Checked(_) => None
   | NeedFull(_) => Some("resync")
   | Ack({ request_id }) => Some(Printf.sprintf("ack %d", request_id))
   | Stream({ request_id, _ }) =>
@@ -850,6 +923,8 @@ let streamed = (~step_limit=?, batch): list((int, string)) =>
                 Some((Float.to_int(Loop.now^), key))
               | Result(_) => Some((Float.to_int(Loop.now^), "result"))
               | NeedFull(_) => fail("unexpected resync")
+              | Checking(_)
+              | Checked(_)
               | Ack(_)
               | Coverage(_) => None
               }

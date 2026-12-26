@@ -223,6 +223,15 @@ let edited =
   (moves @ actions, final);
 };
 
+let option_program = (~root) => {
+  let sep = Sort.equal(root, Mod) ? ";\n" : " in\n";
+  "type Opt(a) = N + S(a)"
+  ++ sep
+  ++ "let x : Opt(Int) = S(1)"
+  ++ sep
+  ++ "case x | N => 0 | S(n) => n end";
+};
+
 /* Small enough for the caret to reach every member. Include blank
    lines either side of comments, literal projectors and open forms. */
 let item_programs = (~root): array(string) => {
@@ -251,6 +260,7 @@ let item_programs = (~root): array(string) => {
     "case x\n| 1 => 2\n| y => ",
     "module M = {\n  let x = 1;\n  let y = (2",
     "let m = (length=1, x=2)" ++ sep ++ "\nm.le",
+    option_program(~root),
   |];
 };
 

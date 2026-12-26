@@ -34,7 +34,8 @@ let with_latest: (int, latest => unit) => unit;
      carry the key along, and the page wait for a program it no longer has.
    A reset or an edit that keeps the keys needs none: the new cells ask under
    the same keys. */
-let cancel: unit => unit;
+/* Pass ~keep=true only when history restores the same cells. */
+let cancel: (~keep: bool=?, unit) => unit;
 /* A number for a new request. */
 let new_request_id: unit => int;
 /* Whether the page has cancelled since this request. */

@@ -25,11 +25,27 @@ let stage = (~root=Sort.Exp, z) => {
   );
 };
 let wire = (w: posted) => {
-  let WorkerServer.ClientMessage.Evaluate(w) =
+  let decoded =
     WorkerServer.Active.decode_request(
       WorkerServer.Active.encode_request(Evaluate(w)),
     );
-  w;
+  switch (decoded) {
+  | Evaluate(w) => w
+  | Cancel(_) => fail("lost evaluation")
+  };
+};
+
+/* Constructor schemas can mint fresh ids inside type annotations.
+   Compare the elaborated syntax including those types, and all ids
+   that locate expression and pattern samples on the page. */
+let sites = expr => {
+  let ids = ref([]);
+  let note = (next, node) => {
+    ids := [IdTagged.ids(node), ...ids^];
+    next(node);
+  };
+  ignore(Exp.map_term(~f_exp=note, ~f_pat=note, expr));
+  ids^;
 };
 
 let replay = (~root, programs, (start, left, actions)) => {
@@ -96,7 +112,14 @@ let replay = (~root, programs, (start, left, actions)) => {
           probe_ids: Id.Map.set(v.input.probe_ids, ~key=Id.mk(), ~data=()),
         },
       });
-    same("elaboration ids", Poly.equal(prepared.expr, page.elaborated));
+    same(
+      "elaboration",
+      Equality.syntactic_with_annotations.exp(prepared.expr, page.elaborated),
+    );
+    same(
+      "expression and pattern ids",
+      Poly.equal(sites(prepared.expr), sites(page.elaborated)),
+    );
   };
   ignore(
     edited(
@@ -118,7 +141,7 @@ let replay = (~root, programs, (start, left, actions)) => {
 let edit_law = {
   Test_RoundtripFuzz.(
     QuickAndSlow.law(
-      ~quick=2,
+      ~quick=1,
       ~count=150,
       "wire replay preserves source, completion, term and elaboration through undo and redo",
       edits(
@@ -212,12 +235,15 @@ let delivery = () => {
       List.filter_map(take_posted(), ~f=shown),
     );
   });
-  Loop.with_wire((~send, ~take_posted) => {
+  Loop.with_messages((~post, ~take_posted) => {
+    let send = req => post(Evaluate(req));
     send(w1);
-    send({
-      request_id: 2,
-      batch: [],
-    });
+    post(
+      Cancel({
+        request_id: 2,
+        keep: false,
+      }),
+    );
     send(
       w2
       |> (
@@ -305,14 +331,7 @@ let repair = () => {
       receive();
       /* The fault arrives after the ack, before the first slice. The
          replacement has a fresh message loop and no source or cache. */
-      Loop.queued := 0;
-      WorkerServer.install_message_handler();
-      Js_of_ocaml.Js.Unsafe.meth_call(
-        Client.get_worker(),
-        "onerror",
-        [|Js_of_ocaml.Js.Unsafe.inject(Js_of_ocaml.Js.null)|],
-      )
-      |> ignore;
+      Loop.restart();
       ignore(Loop.drain());
       receive();
       check(
@@ -331,6 +350,82 @@ let repair = () => {
   );
 };
 
+let checking = () => {
+  module Client = Web.WorkerClient;
+  Loop.with_timers(advance => {
+    let during = ref(None);
+    let before = (msg: WorkerServer.ServerMessage.t) =>
+      switch (msg) {
+      | Checked(_) =>
+        let action = during^;
+        during := None;
+        Option.iter(action, ~f=f => f());
+      /* Only hold the message that ends the check. */
+      | _ => ()
+      };
+    Loop.with_client(
+      ~before,
+      (~receive) => {
+        let original = Client.get_worker();
+        let results = ref([]);
+        let expired = ref([]);
+        let ask = n =>
+          Client.request(
+            ~request_id=Client.new_request_id(),
+            [("x", program(Int.to_string(n)))],
+            ~on_ack=_ => (),
+            ~on_stream=(_, _) => (),
+            ~on_timeout=_ => expired := [n, ...expired^],
+            ~on_result=_ => results := [n, ...results^],
+          );
+        let check_for = (n, f) => {
+          ask(n);
+          receive();
+          during := Some(f);
+          Loop.run_slice();
+          receive();
+          check(
+            bool,
+            "saw the end of preparation",
+            true,
+            Option.is_none(during^),
+          );
+        };
+        check_for(
+          1,
+          () => {
+            ask(2);
+            advance(26000.);
+            check(
+              bool,
+              "a new key waited for checking",
+              true,
+              phys_equal(original, Client.get_worker()),
+            );
+          },
+        );
+        receive();
+        ignore(Loop.drain());
+        receive();
+        check(list(int), "only the new run finished", [2], results^);
+        check_for(
+          3,
+          () => {
+            advance(26000.);
+            check(list(int), "checking has its own budget", [], expired^);
+          },
+        );
+        advance(20001.);
+        check(list(int), "a stuck evaluation still expires", [3], expired^);
+        Loop.queued := 0;
+        WorkerServer.install_message_handler();
+        check_for(4, () => advance(61000.));
+        check(list(int), "a stuck check still expires", [4, 3], expired^);
+      },
+    );
+  });
+};
+
 let same_evaluation = () => {
   let z =
     CorpusUtil.typed_zipper(
@@ -339,7 +434,8 @@ let same_evaluation = () => {
   let z2 = Test_RoundtripFuzz.apply(z, Insert("2"));
   let sent = ref(empty);
   let prev = ref(IncrEval.empty);
-  Loop.with_wire((~send, ~take_posted) => {
+  Loop.with_messages((~post, ~take_posted) => {
+    let send = request => post(Evaluate(request));
     let run = (n, z) => {
       let (page, v) = stage(z);
       let expected =
@@ -366,6 +462,8 @@ let same_evaluation = () => {
             | Ack(_)
             | Stream(_)
             | Coverage(_)
+            | Checking(_)
+            | Checked(_)
             | NeedFull(_) => None,
         );
       sent := finished(copies, n, response);
@@ -408,8 +506,8 @@ let same_evaluation = () => {
       };
     };
     run(1, z);
-    /* Finish in the worker, then type before that answer reaches the
-       page. Revision three must still reuse the first run. */
+    /* Finish in the worker, then undo before that answer reaches the
+       page. Redo must still reuse the first run after cancellation. */
     let (posted, w) =
       change(
         sent^,
@@ -423,7 +521,13 @@ let same_evaluation = () => {
     ignore(Loop.drain());
     ignore(take_posted());
     sent := posted;
-    run(3, z2);
+    post(
+      Cancel({
+        request_id: 3,
+        keep: true,
+      }),
+    );
+    run(4, z2);
   });
 };
 
@@ -505,6 +609,13 @@ let tests = (
   "WorkerProgram",
   edit_law
   @ [
+    test_case("a parameterized constructor and its pattern", `Quick, () =>
+      replay(
+        ~root=Exp,
+        [|Test_RoundtripFuzz.option_program(~root=Exp)|],
+        (0, 0, []),
+      )
+    ),
     test_case("implicit labels on expressions and patterns", `Quick, () =>
       List.iter(
         [
@@ -523,6 +634,7 @@ let tests = (
         (0, 9, [69690, 855680, 799342]),
       )
     ),
+    test_case("deadlines while a check is in progress", `Quick, checking),
     test_case("one repair and cold restart", `Quick, repair),
     test_case(
       "same results, tests, probes and reuse",

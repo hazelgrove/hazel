@@ -34,13 +34,12 @@ let split_change = (~equal, old, fresh) => {
     switch (old, fresh) {
     | ([a, ...aa], [b, ...bb]) when equal(a, b) =>
       prefix(aa, bb, [a, ...acc])
-    /* Stop at the first difference or the end of either list. */
+    /* Stop at a difference or the end of either segment. */
     | _ => (List.rev(acc), old, fresh)
     };
   let (pre, old, fresh) = prefix(old, fresh, []);
   let (suf, old, fresh) = prefix(List.rev(old), List.rev(fresh), []);
-  let (old, fresh) = (List.rev(old), List.rev(fresh));
-  (pre, old, fresh, suf);
+  (pre, List.rev(old), List.rev(fresh), List.rev(suf));
 };
 
 let rec reuse = (old: Segment.t, fresh: Segment.t): Segment.t =>
@@ -51,7 +50,7 @@ let rec reuse = (old: Segment.t, fresh: Segment.t): Segment.t =>
     let middle =
       List.length(old) == List.length(fresh)
         ? List.map2_exn(old, fresh, ~f=reuse_piece) : fresh;
-    pre @ middle @ List.rev(suf);
+    pre @ middle @ suf;
   }
 and reuse_piece = (old: Piece.t, fresh: Piece.t): Piece.t =>
   if (same_piece(old, fresh)) {
@@ -112,61 +111,113 @@ let restore = (before: Segment.t, after: Segment.t): Segment.t => {
   Segment.ptr_eq(before, next) ? before : next;
 };
 
-/* Record the pieces the action actually changed. This works even for
-   paste from a local clipboard cache and for actions decided by types.
-   Positions count pieces, not ids: shards can share an id. */
+/* Each skip counts unchanged pieces after the preceding change. Shards
+   can share an id, so positions on the wire always count pieces. */
 [@deriving sexp]
-type edit =
-  | Same
+type edit = list(change)
+and change =
   | Replace(int, int, Segment.t)
   | Inside(int, list(edit));
 
+let key = (p: Piece.t) => (
+  Piece.id(p),
+  switch (p) {
+  | Tile(t) => t.shards
+  | Grout(_)
+  | Projector(_)
+  | Secondary(_) => []
+  },
+);
+
 let rec between = (~before: Segment.t, ~after: Segment.t): edit =>
   if (Segment.ptr_eq(before, after)) {
-    Same;
+    [];
   } else {
     let (prefix, old, fresh, _) =
       split_change(~equal=Piece.identical, before, after);
-    let start = List.length(prefix);
-    switch (old, fresh) {
-    | ([], []) => Same
-    /* A key in a module need not replace the whole module. */
-    | ([Piece.Tile(a)], [Piece.Tile(b)])
-        when
-          Id.equal(a.id, b.id)
-          && Tile.same_shape(a, b)
-          && List.length(a.children) == List.length(b.children) =>
-      Inside(
-        start,
-        List.map2_exn(a.children, b.children, ~f=(before, after) =>
-          between(~before, ~after)
-        ),
-      )
-    /* Only a single surviving tile can be patched from within. */
-    | _ => Replace(start, List.length(old), fresh)
-    };
+    /* Match surviving pieces in order even when insertions or deletions
+       shifted them. Only the untrimmed middle needs an index. A move
+       behind the read position is sent as fresh syntax. */
+    let length = List.length(old);
+    let positions = Stdlib.Hashtbl.create(length);
+    List.iteri(old, ~f=(i, p) =>
+      Stdlib.Hashtbl.replace(positions, key(p), (i, p))
+    );
+    let flush = (changes, skip, count, added) =>
+      count == 0 && List.is_empty(added)
+        ? (changes, skip)
+        : ([Replace(skip, count, List.rev(added)), ...changes], 0);
+    let rec scan = (changes, skip, pos, added, pieces) =>
+      switch (pieces) {
+      | [] => List.rev(fst(flush(changes, skip, length - pos, added)))
+      | [p, ...ps] =>
+        switch (Stdlib.Hashtbl.find_opt(positions, key(p))) {
+        | Some((i, q)) when i >= pos && Piece.identical(p, q) =>
+          let (changes, skip) = flush(changes, skip, i - pos, added);
+          scan(changes, skip + 1, i + 1, [], ps);
+        | Some((i, Tile(a))) when i >= pos =>
+          switch (p) {
+          | Tile(b)
+              when
+                Tile.same_shape(a, b)
+                && List.length(a.children) == List.length(b.children) =>
+            let (changes, skip) = flush(changes, skip, i - pos, added);
+            let children =
+              List.map2_exn(a.children, b.children, ~f=(before, after) =>
+                between(~before, ~after)
+              );
+            scan([Inside(skip, children), ...changes], 0, i + 1, [], ps);
+          | Tile(_)
+          | Secondary(_)
+          | Grout(_)
+          | Projector(_) => scan(changes, skip, pos, [p, ...added], ps)
+          }
+        /* Only a surviving tile can be patched from within. */
+        | None
+        | Some((_, Tile(_) | Secondary(_) | Grout(_) | Projector(_))) =>
+          scan(changes, skip, pos, [p, ...added], ps)
+        }
+      };
+    scan([], List.length(prefix), 0, [], fresh);
   };
 
-let rec apply = (edit, before: Segment.t): Segment.t =>
-  switch (edit) {
-  | Same => before
-  | Replace(start, count, pieces) =>
-    let (prefix, rest) = Util.ListUtil.split_n(start, before);
-    prefix @ pieces @ List.drop(rest, count);
-  | Inside(start, edits) =>
-    let (prefix, rest) = Util.ListUtil.split_n(start, before);
-    switch (rest) {
-    | [Piece.Tile(t), ...tail] =>
-      let children = List.map2_exn(edits, t.children, ~f=apply);
-      prefix
-      @ [
-        Piece.Tile({
-          ...t,
-          children,
-        }),
-        ...tail,
-      ];
-    /* An Inside edit requires the tile it was computed against. */
-    | _ => invalid_arg("EditIdentity.apply: expected the original tile")
+let rec apply = (edit, before: Segment.t): Segment.t => {
+  let rec loop = (rev, rest, changes) =>
+    switch (changes) {
+    | [] => List.rev_append(rev, rest)
+    | [change, ...tail] =>
+      let skip =
+        switch (change) {
+        | Replace(n, _, _)
+        | Inside(n, _) => n
+        };
+      let (prefix, rest) = Util.ListUtil.split_n(skip, rest);
+      let rev = List.rev_append(prefix, rev);
+      switch (change) {
+      | Replace(_, count, pieces) =>
+        /* Unlike List.drop, split_n fails on a copy that is too short. */
+        let (_, suffix) = Util.ListUtil.split_n(count, rest);
+        loop(List.rev_append(pieces, rev), suffix, tail);
+      | Inside(_, edits) =>
+        switch (rest) {
+        | [Piece.Tile(t), ...suffix] =>
+          let children = List.map2_exn(edits, t.children, ~f=apply);
+          loop(
+            [
+              Piece.Tile({
+                ...t,
+                children,
+              }),
+              ...rev,
+            ],
+            suffix,
+            tail,
+          );
+        | []
+        | [Secondary(_) | Grout(_) | Projector(_), ..._] =>
+          invalid_arg("EditIdentity.apply: expected the original tile")
+        }
+      };
     };
-  };
+  loop([], before, edit);
+};
