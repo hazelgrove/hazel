@@ -1214,6 +1214,7 @@ module Update = {
                   Code({
                     ...code,
                     editor: data,
+                    stack: CellStack.restore([]),
                   }),
               },
               model.scratchpads,
@@ -1267,6 +1268,7 @@ module Update = {
                   Code({
                     ...code,
                     editor: new_data,
+                    stack: CellStack.restore([]),
                   }),
               },
               model.scratchpads,

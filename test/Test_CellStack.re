@@ -1866,6 +1866,47 @@ let clipboard = () =>
     );
   });
 
+let replace = () =>
+  with_slide("module M = {let x = 1; let y = x} in M.y", (step, m, rows) => {
+    let md = List.hd_exn(rows);
+    let opened = step(m, act(Open(md.id)));
+    let zoomed =
+      step(
+        step(m, act(Zoom(Option.value_exn(md.body)))),
+        act(Open(List.hd_exn(md.children).id)),
+      );
+    let data =
+      U.scratchpad_of(m).editor
+      |> CellEditor.Model.persist
+      |> CellEditor.Model.sexp_of_persistent
+      |> Sexplib.Sexp.to_string;
+    let whole = m => {
+      assert_ids("no saved cells", [], stack(m).ids);
+      assert_ids("no panes", [], ids(m));
+      check(bool, "no zoom", true, Option.is_none(stack(m).zoom));
+    };
+    List.iter([opened, zoomed], ~f=before => {
+      List.iter(
+        [
+          ScratchMode.Update.ResetCurrent,
+          FinishImportScratchpad(Some(data)),
+        ],
+        ~f=a => {
+          let after = step(before, Editors(Scratch(a)));
+          whole(after);
+          let restored = step(after, Globals(Undo));
+          check(
+            string,
+            "previous program",
+            U.text_of(before),
+            U.text_of(restored),
+          );
+          whole(restored);
+        },
+      )
+    });
+  });
+
 let tests = (
   "Cell stack",
   [
@@ -1928,6 +1969,7 @@ let tests = (
     test_case("step into a closed function", `Quick, step_into),
     test_case("a type error and a jump across cells", `Quick, jump),
     test_case("select all and copy or cut in one frame", `Quick, clipboard),
+    test_case("reset and import forget cells and zoom", `Quick, replace),
   ]
   @ closer,
 );
