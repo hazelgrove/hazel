@@ -224,8 +224,8 @@ let eval_incr_with =
   let (info_map, elab) = statics_and_elab_with(~settings, exp);
   let eval_info =
     Language.EvalInfo.of_info_map(
-      ~probe_all=settings.probe_all,
       ~targets=Id.Map.empty,
+      ~probe_all=false,
       info_map,
     );
   let (result, state) =
@@ -403,8 +403,8 @@ let eval_incr_probes =
   let (info_map, elab) = statics_and_elab_with(~settings, exp);
   let eval_info =
     Language.EvalInfo.of_info_map(
-      ~probe_all=settings.probe_all,
       ~targets=Id.Map.empty,
+      ~probe_all=false,
       info_map,
     );
   let (result, state) =

@@ -439,7 +439,7 @@ let sum_up_to_aliases = () => {
   );
 };
 
-/* ReusePass.update_reuse_map_after_effects: only a pattern match binds;
+/* EvaluatorState.update_reuse_map_after_effects: only a pattern match binds;
    every other effect leaves the reuse map as it was. */
 let reuse_effects = () => {
   module F = IdTagged.FreshGrammar;
@@ -453,7 +453,7 @@ let reuse_effects = () => {
       ~reuse_map=IncrEval.empty_reuse_map,
     );
   let fold = (~rhs_reused=_ => true, effects) =>
-    ReusePass.update_reuse_map_after_effects(
+    EvaluatorState.update_reuse_map_after_effects(
       ~rhs_reused,
       ~reuse_map=seeded,
       effects,
@@ -463,7 +463,11 @@ let reuse_effects = () => {
       bool,
       name,
       true,
-      IncrEval.equal_reuse_map(seeded, fold(effects)),
+      IncrEval.equal_reuse_map(
+        ~same_typ=Equality.syntactic_with_annotations.typ,
+        seeded,
+        fold(effects),
+      ),
     );
   same("no effects", []);
   same(
@@ -496,7 +500,11 @@ let reuse_effects = () => {
     bool,
     "pattern match binds x",
     false,
-    IncrEval.equal_reuse_map(seeded, fold([pat_match])),
+    IncrEval.equal_reuse_map(
+      ~same_typ=Equality.syntactic_with_annotations.typ,
+      seeded,
+      fold([pat_match]),
+    ),
   );
   List.iter([true, false], ~f=reused =>
     check(
@@ -504,6 +512,7 @@ let reuse_effects = () => {
       "pattern match binds as update_maps_after_binding",
       true,
       IncrEval.equal_reuse_map(
+        ~same_typ=Equality.syntactic_with_annotations.typ,
         bind(reused),
         fold(
           ~rhs_reused=id => Id.equal(id, DHExp.rep_id(rhs)) && reused,
@@ -542,6 +551,6 @@ let tests = (
       info_classes_modules,
     ),
     test_case("Typ.has_fun_up_to_aliases sums", `Quick, sum_up_to_aliases),
-    test_case("ReusePass effect fold", `Quick, reuse_effects),
+    test_case("EvaluatorState effect fold", `Quick, reuse_effects),
   ],
 );

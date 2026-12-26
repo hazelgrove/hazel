@@ -2209,8 +2209,8 @@ module SteadyValues = {
       };
     below
     && IdTagged.IdTag.equal_annotation_entry(
-         IdTagged.annotation_entry_of(a),
-         IdTagged.annotation_entry_of(b),
+         IdTagged.annotation_entry_of(~leading_plus=false, a),
+         IdTagged.annotation_entry_of(~leading_plus=false, b),
        );
   }
   and same_entry_annotations =
