@@ -343,6 +343,23 @@ let late = () => {
     );
   let waiting =
     request(~syntax, ~paths, ~statics=fresh, ~evaluation=pending, reduced);
+  /* The run ends without an answer, so no test has a current result. */
+  let failed =
+    Eval.Update.calculate(
+      ~pinned=None,
+      ~settings=CoreSettings.on,
+      ~is_edited=false,
+      ~queue_worker=Some(_ => 0),
+      fresh,
+      Eval.Update.update(
+        ~settings=Web.Settings.Model.init,
+        UpdateResult(ResultFail(Timeout)),
+        pending,
+      ).
+        model,
+    );
+  let stopped =
+    request(~syntax, ~paths, ~statics=fresh, ~evaluation=failed, waiting);
   let current =
     request(
       ~syntax,
@@ -389,6 +406,7 @@ let late = () => {
     [0, 0, 1, 0, 0, 0],
     [None, Some("Fail")],
   );
+  expect("failed run", changed, stopped, [0, 0, 1, 0, 0, 0], [None, None]);
   expect(
     "new run",
     changed,
