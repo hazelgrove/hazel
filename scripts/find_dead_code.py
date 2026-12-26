@@ -100,9 +100,10 @@ FRAME_RE = re.compile(r"[{}, ]*(?:\d+ approx shapes: [ {},]*)?(?:and shapes for 
 # refmt puts an attribute after "and" on the same line. OCaml uses
 # let[@keep "..."]. The AST reader validates the attribute payload.
 BINDER = re.compile(r'^\s*(let|and)(?:\s*\[@(?:keep|for_tests)\b.*\])?\s+(rec\s+)?$')
-# ...and be followed by a real `=`. Rejects signature declarations inside inline
-# module types, e.g. `module Exp: { let pat_of_mpat: ... => AST.pat; }`.
-BINDS = re.compile(r"(?<![=<>!:+\-*/&|^])=(?![=>])")
+# ...and be followed by a real `=`, on a later line if refmt wraps the type.
+# Rejects signature declarations inside inline module types, e.g.
+# `module Exp: { let pat_of_mpat: (~a: int=?) => AST.pat; }`.
+BINDS = re.compile(r"(?<![=<>!:+\-*/&|^])=(?![=>?])")
 CHAIN = re.compile(r"^(let|type|module|exception|external|and|class)\b")
 CLOSER = re.compile(r"^[}\])>;]")
 
@@ -129,31 +130,39 @@ ENTRY_FILES = {"src/CLI/Cli.re", "src/web/Main.re", "src/web/Worker.re"}
 # Copied into place by Makefile:29-35; they look orphaned but are not.
 ENTRY_GLOB = re.compile(r"^src/web/exercises/settings/(ExerciseSettings|TutorialSettings)")
 
-LIBDIR = {
+# src/web/util/dune copies one of these to CoverageHook.re, whose locations name the copy.
+COPIED_FILES = {
+    "src/web/util/CoverageHook.disabled.re",
+    "src/web/util/CoverageHook.enabled.re",
+}
+
+# Dune library names identify both their index and their wrapped module uids.
+LIBRARIES = {
     "util": "src/util",
     "language": "src/language",
     "haz3lcore": "src/haz3lcore",
     "b2t2": "src/b2t2",
-    "menhirparser": "src/menhirParser",
+    "docslides": "src/docslides",
+    "tutorialslides": "src/tutorialslides",
+    "menhirParser": "src/menhirParser",
     "web": "src/web",
+    "hazelTests": "test",
 }
+
+LIBDIR = {name.lower(): path for name, path in LIBRARIES.items()}
 
 # Source path -> owning index, most specific first. Used for the freshness check.
 INDEX_OWNERS = [
     ("src/web/Main.re", "src/web/.main.eobjs/cctx.ocaml-index"),
     ("src/web/Worker.re", "src/web/.worker.eobjs/cctx.ocaml-index"),
     ("src/web/WorkerServer.re", "src/web/.workerServer.objs/cctx.ocaml-index"),
-    ("src/util/", "src/util/.util.objs/cctx.ocaml-index"),
-    ("src/language/", "src/language/.language.objs/cctx.ocaml-index"),
-    ("src/haz3lcore/", "src/haz3lcore/.haz3lcore.objs/cctx.ocaml-index"),
-    ("src/b2t2/", "src/b2t2/.b2t2.objs/cctx.ocaml-index"),
-    ("src/menhirParser/", "src/menhirParser/.menhirParser.objs/cctx.ocaml-index"),
     ("src/CLI/", "src/CLI/.cli.eobjs/cctx.ocaml-index"),
-    ("src/web/", "src/web/.web.objs/cctx.ocaml-index"),
     ("test/haz3ltest.re", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
     ("test/perf_budgets.re", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
     ("test/runner_standin.re", "test/.haz3ltest.eobjs/cctx.ocaml-index"),
-    ("test/", "test/.hazelTests.objs/cctx.ocaml-index"),
+] + [
+    (path + "/", f"{path}/.{name}.objs/cctx.ocaml-index")
+    for name, path in LIBRARIES.items()
 ]
 
 
@@ -424,7 +433,7 @@ class Analyzer:
             return cands[0]
         if not cands:
             return None
-        # Four basenames collide across libraries: Id, Sort, Secondary, Message.
+        # Some basenames are in several libraries, such as Id, Sort and Slides.
         if lib in LIBDIR:
             scoped = [p for p in cands if p.startswith(LIBDIR[lib] + "/")]
             if len(scoped) == 1:
@@ -533,6 +542,7 @@ class Analyzer:
         return "module", mods
 
     def run(self):
+        indexed_files = set()
         contracted = self.contracted_modules()
         rows = []
         skipped = collections.Counter()
@@ -545,29 +555,34 @@ class Analyzer:
             if not path.endswith((".re", ".ml")) or lines is None:
                 skipped["no-impl-source"] += 1
                 continue
-
             cands = []
             for o in occs:
-                if o.path != path or o.line != o.end_line or not self.is_real(o):
+                if o.path != path:
+                    continue
+                # A client can mention the uid even when its owner is missing.
+                indexed_files.add(path)
+                if o.line != o.end_line or not self.is_real(o):
                     continue
                 line = lines[o.line - 1]
                 m = BINDER.match(line[:o.start])
                 if not m:
                     continue
-                if not BINDS.search(line[o.end:]):
-                    continue
                 if o.name[:1].isupper():  # `and Exp: {...}` in a module rec chain
                     continue
                 if m.group(1) == "and" and self.chain_head(path, o.line) != "let":
                     continue
-                cands.append(o)
+                _, last = self.span(path, o.line)
+                if BINDS.search(line[o.end:]) or any(
+                    BINDS.search(lines[i]) for i in range(o.line, last)
+                ):
+                    cands.append((o, last))
             if not cands:
                 skipped["not-a-let-binding"] += 1
                 continue
 
-            d = min(cands, key=lambda o: (o.line, o.start))
+            d, hi = min(cands, key=lambda pair: (pair[0].line, pair[0].start))
             name = d.name
-            lo, hi = self.span(path, d.line)
+            lo = d.line
             interface = self.interface(path)
             declarations = {
                 o for o in occs
@@ -630,7 +645,25 @@ class Analyzer:
                     n_test_uses=len(in_test),
                 )
             )
+        self.check_files(indexed_files)
         return rows, skipped
+
+    def check_files(self, indexed_files):
+        """Each source file with a let must be in an index under its own path. A
+        library's missing index, or a basename that deffile cannot tell apart, would
+        otherwise leave its definitions unchecked."""
+        missing = sorted(
+            path
+            for paths in self.by_mod.values()
+            for path in paths
+            if path not in indexed_files
+            and path not in COPIED_FILES
+            and any(re.match(r"\s*let\b", line) for line in self.src(path) or [])
+        )
+        if missing:
+            die(f"{len(missing)} source file(s) are in no index, so they were not checked: "
+                f"{', '.join(missing[:10])}. Rebuild @ocaml-index. If a basename is in "
+                "several libraries, add the library to LIBRARIES.")
 
 
 def check_coverage(counts):
@@ -684,10 +717,10 @@ def apply_marks(rows, marks):
     return errors
 
 
-def unmarked(rows, known):
+def unmarked(rows):
     errors = []
     for row in rows:
-        if row["sup"] or (known and key(row) in known):
+        if row["sup"]:
             continue
         where = f'{row["file"]}:{row["line"]} {row["qual"]}'
         if row["kind"] == "TEST-ONLY":
@@ -771,10 +804,6 @@ def fmt_markdown(rows, include_tests):
     return "\n".join(out)
 
 
-def key(r):
-    return f"{r['file']}::{r['qual']}"
-
-
 def main():
     ap = argparse.ArgumentParser(
         description="Find definitions nothing references, via ocaml-index.",
@@ -794,14 +823,10 @@ and the blank exercise templates. See the module docstring for details.""",
     ap.add_argument(
         "--include-tests", action="store_true", help="also report dead code in test/"
     )
-    ap.add_argument("--baseline", metavar="FILE", help="known findings, one key per line")
     ap.add_argument(
         "--check",
         action="store_true",
         help="fail on unmarked values, stale marks or invalid attributes",
-    )
-    ap.add_argument(
-        "--write-baseline", metavar="FILE", help="write current findings as a baseline"
     )
     args = ap.parse_args()
 
@@ -822,11 +847,7 @@ and the blank exercise templates. See the module docstring for details.""",
     check_coverage(analyzer.counts)
     errors = apply_marks(rows, read_marks(analyzer.marked_files))
     if args.check:
-        known = set()
-        if args.baseline:
-            with open(args.baseline) as f:
-                known = {ln.strip() for ln in f if ln.strip()}
-        errors.extend(unmarked(rows, known))
+        errors.extend(unmarked(rows))
         if errors:
             die("\n" + "\n".join(sorted(errors)), 1)
         print(f"Checked {analyzer.counts['src']} source and {analyzer.counts['test']} test "
@@ -834,13 +855,6 @@ and the blank exercise templates. See the module docstring for details.""",
         return
     for error in errors:
         print(error, file=sys.stderr)
-
-    if args.write_baseline:
-        kept = [r for r in rows if not r["sup"]]
-        with open(args.write_baseline, "w") as f:
-            f.write("\n".join(sorted(key(r) for r in kept)) + "\n")
-        print(f"wrote {len(kept)} entries to {args.write_baseline}", file=sys.stderr)
-        return
 
     if args.format == "json":
         json.dump(rows, sys.stdout, indent=1)

@@ -213,7 +213,8 @@ run in parallel:
 
 - **Static checks** — `scripts/check-interfaces.sh`, formatting and
   `make ci-check`, a `release`-profile build where unused variables and the like
-  are errors (under `dev` they are warnings).
+  are errors (under `dev` they are warnings), then `make check-dead-code`
+  ([Finding unused definitions](#finding-unused-definitions)).
 - **Fast checks** — the suite without `Slow`-tagged tests (so without QCheck
   properties), then the performance tests, which count work
   (`make test-perf`; see [docs/performance.md](docs/performance.md)).

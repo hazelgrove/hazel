@@ -20,6 +20,8 @@ let kind attr =
         ] )
     when String.trim reason <> "" ->
       "keep"
+  (* The visitor calls [kind] only for keep and for_tests. Reject every
+     payload shape except the two accepted above. *)
   | "keep", _ -> "bad_keep"
   | _ -> "bad_for_tests"
 
@@ -40,6 +42,8 @@ let scan file =
           match pat.ppat_desc with
           | Ppat_constraint (p, _) -> bind attrs p
           | Ppat_var name -> register name kind attrs
+          (* We check named let bindings only. Leave marks on other patterns
+             unregistered so [attribute] reports them as misplaced. *)
           | _ -> ()
         in
         bind binding.pvb_attributes binding.pvb_pat;

@@ -145,6 +145,24 @@ and related uids:{{}}
                     self.assertEqual([r["kind"] for r in rows if not r["sup"]], expected)
 
 
+class Bindings(unittest.TestCase):
+    def test_a_wrapped_type_does_not_hide_the_binding(self):
+        for source, expected in [
+            (["let x: int = 1;"], ["DEAD"]),
+            (["let x:", "  (~a: int=?) => int =", "  f;"], ["DEAD"]),
+            (["let x", "    : int =", "  1;"], ["DEAD"]),
+            (["let x: int;", "let y = 1;"], []),
+            (["let x:", "  (~a: int=?) => int;", "let y = 1;"], []),
+        ]:
+            with self.subTest(source=source):
+                occ = {"A.1": {dead.Occurrence("src/A.re", 1, 4, 1, 5, "x")}}
+                analyzer = dead.Analyzer(occ, {"A": ["src/A.re"]})
+                analyzer._src = {"src/A.re": source}
+                analyzer._contracted = set()
+                rows, _ = analyzer.run()
+                self.assertEqual([r["kind"] for r in rows], expected)
+
+
 class Marks(unittest.TestCase):
     def check(self, mark, *, test=False, live=False):
         path = "src/A.re"
@@ -160,7 +178,7 @@ class Marks(unittest.TestCase):
         analyzer._contracted = set()
         rows, _ = analyzer.run()
         marks = [(path, 2, name, mark)] if mark else []
-        return dead.apply_marks(rows, marks) + dead.unmarked(rows, set())
+        return dead.apply_marks(rows, marks) + dead.unmarked(rows)
 
     def test_the_mark_must_follow_the_callers(self):
         for mark, test, live, valid in [
@@ -202,7 +220,7 @@ class Marks(unittest.TestCase):
     def test_one_mark_cannot_cover_another_binding(self):
         marks = [("src/A.re", 1, "x", "keep")]
         rows = [dict(file="src/A.re", line=3, name="x", qual="M.x", kind="DEAD", sup=[])]
-        errors = dead.apply_marks(rows, marks) + dead.unmarked(rows, set())
+        errors = dead.apply_marks(rows, marks) + dead.unmarked(rows)
         self.assertEqual(len(errors), 2)
         self.assertIn("M.x", " ".join(errors))
 
@@ -227,6 +245,27 @@ class IndexHealth(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
             dead.check_coverage({"src": 1, "test": 1, "exports": 1})
         self.assertIn("too few", err.getvalue())
+
+
+class Files(unittest.TestCase):
+    def test_a_client_use_cannot_replace_the_owners_index(self):
+        own = dead.Occurrence("src/A.re", 1, 4, 1, 5, "x")
+        use = dead.Occurrence("src/B.re", 1, 8, 1, 11, "A.x")
+        analyzer = dead.Analyzer({"A.1": {use}}, {"A": ["src/A.re"]})
+        analyzer._src = {"src/A.re": ["let x = 1;"], "src/B.re": ["let y = A.x;"]}
+        analyzer._contracted = set()
+        with contextlib.redirect_stderr(io.StringIO()) as err, self.assertRaises(SystemExit):
+            analyzer.run()
+        self.assertIn("src/A.re", err.getvalue())
+        analyzer.occ["A.1"].add(own)
+        rows, _ = analyzer.run()
+        self.assertEqual(rows, [])
+
+    def test_a_basename_in_several_libraries(self):
+        paths = [f"{d}/Slides.re" for d in ("src/docslides", "src/tutorialslides", "src/b2t2", "test")]
+        analyzer = dead.Analyzer({}, {"Slides": paths})
+        for lib, path in zip(("Docslides", "Tutorialslides", "B2t2", "HazelTests"), paths):
+            self.assertEqual(analyzer.deffile(f"{lib}__Slides.1"), path)
 
 
 class Suppressions(unittest.TestCase):
