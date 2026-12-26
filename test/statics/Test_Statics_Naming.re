@@ -958,6 +958,13 @@ let together_tests = [
     ],
     "[Int] -> Bool",
   ),
+  together(
+    "The values of a labeled tuple",
+    ~said=age_or_size,
+    ages,
+    ["to_lvs((x=a, y=s))", "to_lvs((x=s, y=a))"],
+    "[(label=String, value=Int)]",
+  ),
   test("Under a binder", () =>
     List.iter(
       ["[f, g]", "[g, f]"],
