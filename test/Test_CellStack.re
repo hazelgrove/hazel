@@ -1348,6 +1348,32 @@ let crossing = () =>
     check(bool, "undo keeps current view", false, inside(body, back));
   });
 
+/* The caret of a row edit and of its undo is outside the zoom. */
+let edit_outside = () =>
+  with_slide(
+    "module M = {let x = 1; let y = 2} in let a = 3 in 0", (step, m, rows) => {
+    let md = List.hd_exn(rows);
+    let x = List.hd_exn(md.children).id;
+    let y = List.last_exn(md.children).id;
+    let a = List.nth_exn(rows, 1).id;
+    let zoom = step(m, act(Zoom(Option.value_exn(md.body))));
+    let only_y = step(zoom, act(Open(y)));
+    let moved = step(only_y, edit_rows([a], Move(Before(md.id))));
+    assert_ids("the active member stays", [y], ids(moved));
+    assert_ids("also on undo", [y], ids(step(moved, Globals(Undo))));
+    let cleared = step(only_y, edit_rows([x, y], Delete));
+    assert_ids(
+      "the same member after emptying",
+      [y],
+      ids(step(cleared, Globals(Undo))),
+    );
+    assert_ids(
+      "Open leaves the zoom",
+      [a],
+      ids(step(only_y, act(Open(a)))),
+    );
+  });
+
 /* An edit of the program from outside its cells: the assistant's tools
    and its restored versions leave the caret elsewhere. */
 let assistant = () =>
@@ -1586,6 +1612,34 @@ let mixed = {
                     fail("lost live zoom");
                   }
                 );
+                /* What was open and is still an item of this level. */
+                let level =
+                  switch (stack(changed).zoom) {
+                  | None =>
+                    Outline.build(
+                      Outline.create(),
+                      editor(changed).editor.syntax.segment,
+                    )
+                  | Some(body) =>
+                    List.find(rows(changed), ~f=e =>
+                      Option.exists(e.body, ~f=Id.equal(body))
+                    )
+                    |> Option.value_map(~default=[], ~f=(e: Outline.entry) =>
+                         e.children
+                       )
+                  };
+                if (Option.equal(
+                      Id.equal,
+                      stack(m).zoom,
+                      stack(changed).zoom,
+                    )) {
+                  List.iter(ids(m), ~f=id =>
+                    if (List.exists(level, ~f=e => Id.equal(e.id, id))
+                        && !List.mem(ids(changed), id, ~equal=Id.equal)) {
+                      fail("closed a live cell");
+                    }
+                  );
+                };
               };
               walk(changed, control, k + 1, rest);
             };
@@ -1611,6 +1665,7 @@ let tests = (
       crossing,
     ),
     test_case("the assistant's edits keep the zoom", `Quick, assistant),
+    test_case("an edit outside the zoom", `Quick, edit_outside),
     test_case(
       "rename at a member use edits closed definitions",
       `Quick,

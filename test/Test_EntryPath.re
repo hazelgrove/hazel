@@ -1056,6 +1056,7 @@ let row_events = () => {
   let program = CorpusUtil.seg_of("module M = {} in theorem t = true in 0");
   let entries = Outline.build(Outline.create(), program);
   let paths = EntryPath.update(EntryPath.empty, entries);
+  let send = ref((_, _) => fail("dispatched a refused edit"));
   let node =
     Web.OutlineSidebar.view(
       ~context={
@@ -1066,7 +1067,7 @@ let row_events = () => {
       },
       ~jump=_ => Ui_effect.Ignore,
       ~toggle=_ => Ui_effect.Ignore,
-      ~edit=(_, _) => fail("dispatched a refused edit"),
+      ~edit=(ids, op) => send^(ids, op),
       ~marks=Tree.empty,
       ~path=[],
       Web.OutlineSidebar.create(),
@@ -1107,8 +1108,12 @@ let row_events = () => {
   let buttons = List.map(Cmd.commands, ~f=_ => element([]));
   let select = selector => {
     let rows =
-      String.equal(Js.to_string(selector), "#outline-actions button")
-        ? buttons : [];
+      switch (Js.to_string(selector)) {
+      | "#outline-actions button" => buttons
+      | ".history-focus[aria-selected]" =>
+        Js.Opt.test(Js.Unsafe.get(t, "aria-selected")) ? [t] : []
+      | _ => []
+      };
     Js.Unsafe.obj([|
       ("length", js(List.length(rows))),
       ("item", js(Js.wrap_callback(i => List.nth_exn(rows, i)))),
@@ -1124,8 +1129,11 @@ let row_events = () => {
       ("hidePopover", js(Js.wrap_callback(() => opened := false))),
       ("querySelector", js(Js.wrap_callback(_ => Js.null))),
     |]);
-  let by_id = id =>
-    String.equal(Js.to_string(id), "outline-actions") ? popover : t;
+  let asked = ref("");
+  let by_id = id => {
+    asked := Js.to_string(id);
+    String.equal(asked^, "outline-actions") ? popover : t;
+  };
   let trigger = (node, event_name, target, fields) =>
     H.trigger(
       node,
@@ -1200,6 +1208,30 @@ let row_events = () => {
         Js.Opt.test(Js.Unsafe.get(m, "data-drop")),
       );
       trigger(tree, "ondrop", m, [("clientY", js(50))]);
+      /* History must still see the chosen rows when the edit runs. The
+         focus then goes to where the edit put them. */
+      let chosen = () => Js.Opt.test(Js.Unsafe.get(t, "aria-selected"));
+      let focus = ref(None);
+      send :=
+        (
+          (ids, op) => {
+            check(bool, "chosen while the edit runs", true, chosen());
+            focus :=
+              Result.ok(EntryEdit.apply(~root=Exp, program, ids, op))
+              |> Option.bind(~f=(c: EntryEdit.change) => c.focus);
+            Ui_effect.Ignore;
+          }
+        );
+      Js.Unsafe.set(t, "aria-selected", js(Js.string("true")));
+      press(tree, "d");
+      FakePage.layout();
+      check(bool, "cleared after it", false, chosen());
+      check(
+        option(string),
+        "focus on the copy",
+        Option.map(focus^, ~f=Web.OutlineFollow.row_id),
+        Some(asked^),
+      );
     },
   );
 };
