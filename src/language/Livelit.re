@@ -114,7 +114,10 @@ module Slider: BuiltinLivelit = {
   let action_to_hazel: action_t => action_exp = (action: action_t) =>
     switch (action) {
     | SetModel(n) =>
-      HtmlValue.set_model(Typ.fresh(Atom(Int)), DHExp.fresh(Atom(Int(n))))
+      HtmlValue.set_model(
+        Typ.fresh(Atom(Int)),
+        DHExp.fresh(Atom(Int(n))),
+      )
     };
   let action_from_hazel: action_exp => option(action_t) =
       (action: action_exp) => {
@@ -207,7 +210,10 @@ module Emotion: BuiltinLivelit = {
   let action_to_hazel: action_t => action_exp = (action: action_t) =>
     switch (action) {
     | SetModel(n) =>
-      HtmlValue.set_model(Typ.fresh(Atom(Int)), DHExp.fresh(Atom(Int(n))))
+      HtmlValue.set_model(
+        Typ.fresh(Atom(Int)),
+        DHExp.fresh(Atom(Int(n))),
+      )
     };
 
   let action_from_hazel: action_exp => option(action_t) =
