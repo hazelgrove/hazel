@@ -1910,7 +1910,7 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
 let no_faults = {
   let cases = size => QCheck.make(gen_edit(~size), ~print=show_edit);
   QuickAndSlow.law(
-    ~quick=3,
+    ~quick=6,
     ~count=5000,
     ~slow_cases=cases(6),
     "leave no stale molds or holes",
@@ -2401,8 +2401,6 @@ let edits_out_of_order = [
   ("let 1 typfun a in = t -> a", Over(Typed, 15, 16, "x")),
   ("let 1 typfun a in = t -> a", Over(Pasted, 15, 16, "x")),
   ("let 1 typfun a in = t -> a", Over(Typed, 15, 16, "\"")),
-  /* An `end` that is not the derivation's, which would cross the `if`. */
-  ("if 1 a else a end", Type(5, "of_alfa_exp ")),
   /* Its term once raised: the form's middle put before its beginning. */
   ("let x = 1", Type(3, "l")),
   /* 2888/F48: a suggestion beside a hole. */
@@ -2945,7 +2943,27 @@ let typed_last = [
 let tests = [
   (
     "Typing Order: Edits",
-    List.map(edits, ~f=((text, edit)) => edit_case(text, edit))
+    [
+      Alcotest.test_case(
+        "An if cannot take its else across a derivation",
+        `Quick,
+        () => {
+          let (_, z) =
+            List.last_exn(
+              steps("if 1 a else a end", Type(5, "of_alfa_exp ")),
+            );
+          let seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+          Alcotest.(check(list(int)))(
+            "end closes the derivation",
+            [0, 1],
+            List.find_map_exn(readings(seg), ~f=((token, (_, _, shards))) =>
+              String.equal(token, "of_alfa_exp") ? Some(shards) : None
+            ),
+          );
+        },
+      ),
+    ]
+    @ List.map(edits, ~f=((text, edit)) => edit_case(text, edit))
     @ List.map(edits_out_of_order, ~f=((text, edit)) =>
         no_fault_case(text, edit)
       )
