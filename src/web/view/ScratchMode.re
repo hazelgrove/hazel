@@ -526,28 +526,28 @@ module Persist = {
 };
 
 let integrate_share =
-    (~settings: Language.CoreSettings.t, model: Model.t): Model.t => {
+    (
+      ~get_param=JsUtil.QueryParams.get_param,
+      ~settings: Language.CoreSettings.t,
+      model: Model.t,
+    )
+    : Model.t => {
   let share_name =
-    JsUtil.QueryParams.get_param("name")
-    |> Option.value(~default="Unknown Share");
-  switch (JsUtil.QueryParams.get_param("share")) {
+    get_param("name") |> Option.value(~default="Unknown Share");
+  switch (get_param("share")) {
   | None => model
   | Some(data) =>
     let shared_text = data |> StringUtil.decompress;
-    /* zipper: "" = the intentional text path (share links carry only
-       text); a non-empty sentinel would take the sexp arm and print the
-       stale-serialization warning on every share-link load */
-    let shared: PersistentZipper.t = {
-      zipper: "",
-      backup_text: shared_text,
-    };
-    let shared: CellEditor.Model.persistent = {
-      editor: {
-        root: ScratchProgram.root,
-        zipper: shared,
-      },
-      result: EvalResult.Model.init |> EvalResult.Model.persist,
-    };
+    let root =
+      switch (get_param("root")) {
+      | Some("exp") => Sort.Exp
+      | _ => ScratchProgram.root
+      };
+    let shared =
+      CellEditor.Model.from_persistent_zipper(
+        ~root,
+        PersistentZipper.of_text(shared_text ++ "\n"),
+      );
     let new_sp =
       Scratchpad.mk_code(
         ~name=share_name,
@@ -602,18 +602,22 @@ module Update = {
 
   /* What Share does to the URL's query params for a slide, in order; `None`
      removes one. A derivation slide has no shareable text, so it removes
-     both, lest an earlier slide's link be copied as this one's. */
+     all three, lest an earlier slide's link be copied as this one's. */
   let share_params =
       (scratchpad: Scratchpad.t): list((string, option(string))) =>
     switch (scratchpad.kind) {
     | Code({ editor, _ }) => [
         ("name", Some(scratchpad.name)),
         (
+          "root",
+          Some(Sort.equal(editor.editor.editor.root, Exp) ? "exp" : "mod"),
+        ),
+        (
           "share",
           Some(editor |> CellEditor.Model.to_string |> StringUtil.compress),
         ),
       ]
-    | Drv(_) => [("name", None), ("share", None)]
+    | Drv(_) => [("name", None), ("root", None), ("share", None)]
     };
 
   let encode_scratch_slide = (model: Model.t): unit =>

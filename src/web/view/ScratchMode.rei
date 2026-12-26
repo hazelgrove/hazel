@@ -76,7 +76,13 @@ module Persist: {
     (string, ~default_names: list(string), ~default_current: int) => string;
   let import_all: (string, string) => unit;
 };
-let integrate_share: (~settings: Language.CoreSettings.t, Model.t) => Model.t;
+let integrate_share:
+  (
+    ~get_param: string => option(string)=?,
+    ~settings: Language.CoreSettings.t,
+    Model.t
+  ) =>
+  Model.t;
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
