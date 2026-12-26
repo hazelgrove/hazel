@@ -282,6 +282,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     List.find_map(names, ~f=({ name, args } as called) =>
       if (switch (name.term) {
           | TypeMember(_) => true
+          /* All other names must be readable in the current context. */
           | _ => false
           }) {
         Some(

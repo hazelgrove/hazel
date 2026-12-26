@@ -1263,7 +1263,7 @@ let prepend_pat_mark =
    Every cast and every list holds its whole type, so a type embedded many
    times, a large sum say, is one object at all of them. What goes through an
    elaboration then takes it once (TypWalk). */
-let embedded_typ: (Ctx.t, Typ.t) => Typ.t = {
+let normalized_typ: (Ctx.t, Typ.t) => Typ.t = {
   /* VALID by the type names in scope, which the normal forms depend on. */
   let of_scope = ObjectTable.create();
   let of_empty_scope = Typ.new_normal_forms();
@@ -1274,9 +1274,11 @@ let embedded_typ: (Ctx.t, Typ.t) => Typ.t = {
       | [_, ..._] as scope =>
         ObjectTable.find_or_add(of_scope, scope, Typ.new_normal_forms)
       };
-    Typ.normal_form(~forms, ctx, ty) |> Typ.erase_hidden(ctx);
+    Typ.normal_form(~forms, ctx, ty);
   };
 };
+let embedded_typ = (ctx, ty) =>
+  normalized_typ(ctx, ty) |> Typ.erase_hidden(ctx);
 
 let elab_ascription_salt = "elab-ascription";
 

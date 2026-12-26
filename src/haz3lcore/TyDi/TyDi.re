@@ -159,6 +159,7 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
           )
         | _ => []
         }
+      /* Other slots already get forms for their own sort. */
       | _ => []
       };
     let forms =

@@ -2140,8 +2140,19 @@ and mod_ = unsorted => {
           Grammar.ModType(q, p, d),
           modified_item_ids(unsorted, inner.annotation),
         )
+      /* A qualifier on an expression is one broken item. Represent the
+         word as the same unfinished prefix the expression parser sees.
+         Otherwise flatten_mod would silently discard it as a separator. */
+      | ModExp(e) =>
+        let ids = ids(unsorted);
+        let lexeme = Some(q == Private ? "private" : "readonly");
+        let broken =
+          return(e => Exp(e), ~lexeme, ids, Grammar.MultiHole([Exp(e)]));
+        (Grammar.ModExp(broken), ids);
+      /* Only the three binding forms take a single prefix. */
       | _ => (mod_term(unsorted), ids(unsorted))
       };
+    /* All other item syntax is read by mod_term. */
     | _ => (mod_term(unsorted), ids(unsorted))
     };
   let lexeme = take_lexeme();
@@ -2251,8 +2262,10 @@ and sig_ = unsorted => {
           Grammar.SigModule(q, p),
           modified_item_ids(unsorted, inner.annotation),
         )
+      /* Only an unqualified declaration can take this prefix. */
       | _ => (sig_term(unsorted), ids(unsorted))
       };
+    /* All other signature syntax is read by sig_term. */
     | _ => (sig_term(unsorted), ids(unsorted))
     };
   let lexeme = take_lexeme();

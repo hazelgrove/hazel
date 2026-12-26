@@ -426,11 +426,16 @@ let hidden_error: Mark.hidden_error => string =
     "Member " ++ name ++ " is private to " ++ owner
   | PrivateDeclared(name) =>
     "Member " ++ name ++ " is private but its signature declares it"
+  | ReboundReadonly(name) =>
+    "This member needs readonly type "
+    ++ name
+    ++ ", but a later declaration replaces "
+    ++ name
   | ExposedReadonly(name) =>
     "Type member " ++ name ++ " is readonly but its signature shows it"
-  | MisplacedPrivate => "private can only precede let"
+  | MisplacedPrivate => "private can only precede let in a module"
   | PrivateInSignature => "A signature cannot declare private members"
-  | MisplacedReadonly => "readonly must precede a type with a sum definition";
+  | MisplacedReadonly => "readonly must precede a type with a sum definition in a module or signature";
 
 let core_mark_string =
     (~term=?, ~cls: Cls.t, ctx: Ctx.t, ana: Typ.t, m: Mark.t): string => {

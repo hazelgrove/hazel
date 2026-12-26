@@ -209,6 +209,7 @@ let exported_names = (items: list(Mod.t)): Id.Map.t(exported) =>
 
 let exported_type =
     (
+      ~on_local,
       ~on_hidden,
       ~inner: Ctx.t,
       ~outer: Ctx.t,
@@ -228,7 +229,9 @@ let exported_type =
            an unbound type. */
         : (
           switch (Ctx.lookup_tvar(inner, x)) {
-          | Some(Singleton(def)) => Some(leave(def))
+          | Some(Singleton(def)) =>
+            on_local(x);
+            Some(leave(def));
           | Some(Abstract | Called(_))
           | None => None
           }
@@ -350,13 +353,10 @@ let rec expected_pat_type =
 /* Missing and retained members are opposite queries on the same
    two namespaces. Index once, preserving the order of the items. */
 let select = (~present, among, items) => {
-  let members = Sig.members(among);
-  let values = String.Set.of_list(Sig.value_names(members));
-  let types = String.Set.of_list(Sig.type_names(members));
+  let index = Sig.index_members(Sig.members(among));
   List.filter(items, ~f=item =>
     switch (Sig.member_of_item(item)) {
-    | Some(Val(x, _)) => Bool.equal(present, Set.mem(values, x))
-    | Some(Type(t, _)) => Bool.equal(present, Set.mem(types, t))
+    | Some(member) => Bool.equal(present, Sig.contains(index, member))
     | None => false
     }
   );

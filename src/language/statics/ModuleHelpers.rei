@@ -27,9 +27,11 @@ let exported_names: list(Mod.t) => Id.Map.t(exported);
    states it. [inner] is in scope at the item and [outer] at the module. A
    mention of a member an earlier item exports, given in [siblings] as the name
    it is bound as and its label, refers to the member (Typ.to_member_refs). Any
-   other name the body binds is spelled out. */
+   other name the body binds is spelled out. [on_local] records each such
+   expansion. [on_hidden] reports a path whose owner would escape. */
 let exported_type:
   (
+    ~on_local: TyVar.t => unit,
     ~on_hidden: ((Typ.t, TyVar.t)) => unit,
     ~inner: Ctx.t,
     ~outer: Ctx.t,

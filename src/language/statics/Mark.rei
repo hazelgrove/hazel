@@ -66,6 +66,7 @@ type hidden_error =
   | PatternOnly(string, string, string, option(string))
   | PrivateMember(string, string)
   | PrivateDeclared(string)
+  | ReboundReadonly(string)
   | ExposedReadonly(string)
   | MisplacedPrivate
   | PrivateInSignature

@@ -638,7 +638,7 @@ let unit_cost_atom_tests = [
   ),
 ];
 
-/* The budgets exercise three different shapes. Build each module
+/* The budgets exercise different shapes. Build each module
    once, then check every width against the same expression. */
 let module_width_tests = {
   open IdTagged.FreshGrammar;
@@ -694,6 +694,19 @@ let module_width_tests = {
           "{ let x0 = 0; let x1 = 1; let x2 = 2; let x3 = 3; let x4 = 4; let x5 = 5; let x6 = 6; let x7 = 7; let x8 = 8; let x9 = 9 }",
         ),
       ],
+    ),
+    widths(
+      "modified items",
+      () =>
+        [
+          Language.Mod.fresh(
+            ModLet(Private, Pat.var("helper"), Exp.int(1)),
+          ),
+          Language.Mod.fresh(
+            ModType(Readonly, TPat.var("Tree"), Typ.int()),
+          ),
+        ],
+      [],
     ),
     widths(
       "longer names",

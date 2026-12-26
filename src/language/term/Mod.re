@@ -355,7 +355,7 @@ let with_modval_defs =
             ...old,
             term: (Asc(d, ty): TermBase.Exp.term),
           }
-        /* All plain values are replaced directly. */
+        /* Only the evidence wrapper above survives replacement of the value. */
         | _ => d
         };
       [

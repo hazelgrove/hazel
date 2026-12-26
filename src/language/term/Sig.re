@@ -122,12 +122,14 @@ let rec sum_body = (ty: TermBase.Typ.t) =>
   | TypAbs(_, body)
   | Parens(body)
   | Projector(_, body) => sum_body(body)
+  /* Only wrappers and binders can lead to a sum body. */
   | _ => ty
   };
 let is_sum = ty =>
   switch (sum_body(ty).term) {
   | Sum(_)
   | Unknown(_) => true
+  /* Only a sum or an unfinished definition permits readonly. */
   | _ => false
   };
 let hidden_sum = (ty: TermBase.Typ.t) => {
@@ -135,6 +137,7 @@ let hidden_sum = (ty: TermBase.Typ.t) => {
     switch (ty.term) {
     | Rec(_, body) => parameters(body)
     | TypAbs(tp, _) => TermBase.TPat.binders_of(tp)
+    /* Only an abstraction binds parameters here. */
     | _ => []
     };
   Hidden(parameters(ty), Some(ty));
@@ -171,6 +174,24 @@ let member_of_item = (item: t): option(member) =>
 
 let members = (items: list(t)): list(member) =>
   List.filter_map(~f=member_of_item, items);
+
+/* As in find_value and find_type_def, the first declaration wins. */
+let index_members = declared =>
+  List.fold_right(
+    declared,
+    ~init=(String.Map.empty, String.Map.empty),
+    ~f=(member: member, (types, values)) =>
+    switch (member) {
+    | Type(key, data) => (Map.set(types, ~key, ~data), values)
+    | Val(key, data) => (types, Map.set(values, ~key, ~data))
+    }
+  );
+
+let contains = ((types, values), member: member) =>
+  switch (member) {
+  | Type(x, _) => Map.mem(types, x)
+  | Val(x, _) => Map.mem(values, x)
+  };
 
 /* A hole item could declare any member. */
 let is_hole = (item: t): bool =>

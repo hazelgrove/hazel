@@ -697,11 +697,41 @@ let named_rows = groups =>
     List.map(rows, ~f=row => (group ++ ": " ++ row.name, row))
   );
 
-let case = ((name, { program, gives, later, instead, _ })) =>
+/* A written signature knows only that the label is absent. An inferred
+   one also knows why. Keep checking the precise diagnostic in the row. */
+let observation =
+  fun
+  | Gives({ value, _ }) => [("value", value)]
+  | Errors(errors) =>
+    List.map(errors, ~f=error =>
+      switch (String.lsplit2(error, ~on=':')) {
+      | Some((site, message))
+          when
+            String.is_substring(message, ~substring=" is private to ")
+            || String.is_substring(
+                 message,
+                 ~substring="Module has no member ",
+               ) => (
+          site,
+          "missing member",
+        )
+      | _ => ("error", error)
+      }
+    );
+
+let case = ((name, { program, gives, later, instead, stands_for, _ })) =>
   Alcotest.test_case(
     name,
     `Quick,
     () => {
+      let actual = given(program);
+      Option.iter(stands_for, ~f=source =>
+        Alcotest.(check(list(pair(string, string))))(
+          source,
+          observation(given(source)),
+          observation(actual),
+        )
+      );
       let or_else = (what, gives) =>
         Option.value_map(gives, ~default="", ~f=gives =>
           Printf.sprintf(
@@ -715,7 +745,7 @@ let case = ((name, { program, gives, later, instead, _ })) =>
         ++ or_else("with functions that depend on modules", later)
         ++ or_else("the other answer", instead),
         show(gives),
-        show(given(program)),
+        show(actual),
       );
     },
   );

@@ -455,6 +455,7 @@ let seal =
       s: TermBase.signature,
     )
     : option(DHExp.t) => {
+  let* bindings = Mod.value_bindings(items);
   let declared_members = Typ.sig_members(s);
   let members =
     List.filter_map(
@@ -673,21 +674,23 @@ let seal =
   /* Substitution keeps each item's kind, so whether the module is a
      value is read before it: a module still evaluating is not walked. */
   let picked =
-    switch (Mod.value_bindings(items)) {
-    | None => None
-    | Some(bindings) when !fits(bindings) => None
-    | Some(_) =>
+    if (!fits(bindings)) {
+      None;
+    } else {
       let items = substituted();
       Mod.value_bindings(items)
       |> Option.map(~f=bindings => {
+           let by_name =
+             List.fold_right(
+               bindings, ~init=String.Map.empty, ~f=((key, data), index) =>
+               Map.set(index, ~key, ~data)
+             );
            let declared =
              members
              |> List.map(~f=((x, declared: Typ.t)) => {
                   let ty = private_cast(declared);
                   let d =
-                    switch (
-                      Util.ListUtil.assoc_opt_by(String.equal, x, bindings)
-                    ) {
+                    switch (Map.find(by_name, x)) {
                     /* A cast that only leaves out other members
                        (ModuleHelpers.leave_out). */
                     | Some(v) when Typ.is_syn_switch(ty) => v
@@ -700,7 +703,7 @@ let seal =
                     switch (Typ.term_of(fst(Typ.head_and_args(declared)))) {
                     | TypeMember(_) =>
                       DHExp.fresh(Asc(d, Typ.temp(Unknown(Internal))))
-                    /* All other heads have no private wrapper to keep. */
+                    /* Only an abstract head needs separate evidence. */
                     | _ => d
                     };
                   Mod.fresh(ModVal(x, d));

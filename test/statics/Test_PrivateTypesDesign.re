@@ -397,6 +397,23 @@ let programs: list((string, list(row))) = [
     "private before an item",
     [
       qualified(
+        "whole module",
+        "{ private let h = 42; let x = 1 }",
+        "{ let x : Int }",
+        m => "module M = " ++ m ++ " in M",
+        Gives({
+          ty: "{ let x : Int }",
+          value: "{ let x = 1 }",
+        }),
+      ),
+      qualified(
+        "module equality",
+        "{ private let h = fun n -> n; let x = 1 }",
+        "{ let x : Int }",
+        m => "module M = " ++ m ++ " in M == M",
+        bool("true"),
+      ),
+      qualified(
         "used inside",
         "{ private let h = fun (n : Int) -> n * 2; let twice = fun (n : Int) -> h(n) }",
         "{ let twice : Int -> Int }",
@@ -432,12 +449,12 @@ let programs: list((string, list(row))) = [
       row(
         "private type",
         "module M = { private type T = Int } in 1",
-        Errors(["T: private can only precede let"]),
+        Errors(["T: private can only precede let in a module"]),
       ),
       row(
         "private module",
         "module M = { private module P = {} } in 1",
-        Errors(["P: private can only precede let"]),
+        Errors(["P: private can only precede let in a module"]),
       ),
     ],
   ),
@@ -487,6 +504,23 @@ let programs: list((string, list(row))) = [
         "a private value shadowed by a public one",
         "module M = { private let h = 1; let h = h + 1 } in M.h",
         int("2"),
+      ),
+      row(
+        "a nested readonly constructor is still only a pattern",
+        "module M = { module N = { readonly type T = + C; let x = C } } in C",
+        Errors([
+          "C: Constructor C of M.N.T can only be used in patterns outside of M.N",
+        ]),
+      ),
+      row(
+        "two matching paths give no unique constructor hint",
+        "module A = { readonly type T = + C } in module B = { readonly type T = + C } in C",
+        Errors(["C: Constructor is not defined"]),
+      ),
+      row(
+        "a hole does not expose a readonly sum",
+        "module M : { type T = ?; let x : T } = { readonly type T = + C(Int); let x = C(1) } in 1",
+        int("1"),
       ),
       row(
         "readonly cannot be made visible",
@@ -653,6 +687,7 @@ let gen_client = {
   let* alias = bool;
   let* maker = bool;
   let* match_ = bool;
+  let* pair = bool;
   let* ctr = oneof_list(["C", "Count", "Box"]);
   let t = parameter ? "T(" ++ ty ++ ")" : "T";
   let decl =
@@ -663,41 +698,197 @@ let gen_client = {
     ++ "("
     ++ (parameter ? "a" : ty)
     ++ ")";
+  let second = pair ? "; type P = (" ++ t ++ ", Int)" : "";
+  let value_ty = pair ? "P" : t;
   let signature =
-    written ? " : { readonly " ++ decl ++ "; let value : " ++ t ++ " }" : "";
+    written
+      ? " : { readonly "
+        ++ decl
+        ++ second
+        ++ "; let value : "
+        ++ value_ty
+        ++ " }"
+      : "";
   let owner = maker ? "F(1)" : "M";
   let client = alias ? "module N = " ++ owner ++ " in " : "";
   let x = (alias ? "N" : owner) ++ ".value";
   let use =
-    match_
-      ? "case " ++ x ++ " | " ++ ctr ++ "(n) => n end"
-      : "let " ++ ctr ++ "(n) = " ++ x ++ " in n";
+    pair
+      ? "case " ++ x ++ " | (" ++ ctr ++ "(n), _) => n end"
+      : match_
+          ? "case " ++ x ++ " | " ++ ctr ++ "(n) => n end"
+          : "let " ++ ctr ++ "(n) = " ++ x ++ " in n";
   return(
     (maker ? "module F(k : Int)" : "module M")
     ++ signature
     ++ " = { "
     ++ (written ? "" : "readonly ")
     ++ decl
+    ++ second
     ++ "; private "
     ++ item
     ++ "; let value : "
-    ++ t
-    ++ " = "
+    ++ value_ty
+    ++ (pair ? " = (" : " = ")
     ++ ctr
     ++ "("
     ++ name
-    ++ ") } in "
+    ++ (pair ? "), 2) } in " : ") } in ")
     ++ client
     ++ use,
   );
 };
+/* Compare the same observation through two interfaces. For a rejected
+   client the spelling of the type may differ, but the reason must agree. */
+let interface_law = (name, make, same) => {
+  let cases = {
+    open QCheck.Gen;
+    let* ctr = oneof_list(["Box", "C", "K"]);
+    let* n = int_range(0, 9);
+    let* alias = bool;
+    let path = alias ? "N" : "M";
+    let around = (m, use) =>
+      "module M = " ++ m ++ " in " ++ (alias ? "module N = M in " : "") ++ use;
+    let (source, other) = make(around, path, ctr, Int.to_string(n));
+    return((source, other));
+  };
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=40,
+    name,
+    QCheck.make(~print=((a, b)) => a ++ "\n" ++ b, cases),
+    ((a, b)) =>
+    same(given(a), given(b))
+  );
+};
+
+let same_result = (a, b) =>
+  switch (a, b) {
+  | (Gives(a), Gives(b)) => String.equal(a.value, b.value)
+  | _ => false
+  };
+let both_reject = (reason, a, b) =>
+  List.for_all(
+    [a, b],
+    ~f=
+      fun
+      | Errors([error]) => String.is_substring(error, ~substring=reason)
+      | Errors(_)
+      | Gives(_) => false,
+  );
+
+let interface_laws = {
+  let visible = source => (
+    source,
+    String.substr_replace_all(source, ~pattern="readonly ", ~with_=""),
+  );
+  interface_law(
+    "a visible pair can name its readonly sibling",
+    (_around, path, c, n) => {
+      let t = "type T = + " ++ c ++ "(Int)";
+      let make = (pair, ty) =>
+        "module M : { readonly "
+        ++ t
+        ++ pair
+        ++ "; let p : "
+        ++ ty
+        ++ " } = { "
+        ++ t
+        ++ pair
+        ++ "; let p = ("
+        ++ c
+        ++ "(0), "
+        ++ n
+        ++ ") } in "
+        ++ (String.equal(path, "M") ? "" : "module N = M in ")
+        ++ "let (_, k) = "
+        ++ path
+        ++ ".p in k";
+      (make("; type P = (T, Int)", "P"), make("", "(T, Int)"));
+    },
+    same_result,
+  )
+  @ interface_law(
+      "a second member preserves constructor coverage",
+      (around, path, c, n) => {
+        let make = (pair, ty) =>
+          around(
+            "{ readonly type T = + "
+            ++ c
+            ++ "(Int)"
+            ++ pair
+            ++ "; let p : "
+            ++ ty
+            ++ " = ("
+            ++ c
+            ++ "("
+            ++ n
+            ++ "), 2) }",
+            "case " ++ path ++ ".p | (" ++ c ++ "(a), b) => a + b end",
+          );
+        (make("; type P = (T, Int)", "P"), make("", "(T, Int)"));
+      },
+      same_result,
+    )
+  @ interface_law(
+      "constructor parameters require the same coverage",
+      (around, path, c, n) =>
+        visible(
+          around(
+            "{ readonly type T = + Empty + "
+            ++ c
+            ++ "(Int); let x : T = "
+            ++ c
+            ++ "("
+            ++ n
+            ++ ") }",
+            "let f = fun (Empty : "
+            ++ path
+            ++ ".T) -> 0 in f("
+            ++ path
+            ++ ".x)",
+          ),
+        ),
+      both_reject("not exhaustive"),
+    )
+  @ interface_law(
+      "functions in a payload preclude equality",
+      (around, path, c, n) =>
+        visible(
+          around(
+            "{ readonly type T = + "
+            ++ c
+            ++ "(Int -> Int); let x : T = "
+            ++ c
+            ++ "(fun n -> "
+            ++ n
+            ++ ") }",
+            path ++ ".x == " ++ path ++ ".x",
+          ),
+        ),
+      both_reject("has no equality"),
+    )
+  @ interface_law(
+      "an inferred interface omits both modules' helpers",
+      (around, path, _, n) => {
+        let m = h => "{ private let h = " ++ h ++ "; let x = " ++ n ++ " }";
+        let use = a =>
+          around(
+            a(m("1")),
+            "module B = " ++ a(m("2")) ++ " in " ++ path ++ " == B",
+          );
+        (use(Fn.id), use(m => "(" ++ shown(m) ++ " : { let x : Int })"));
+      },
+      same_result,
+    );
+};
 let laws = {
-  let law = (~quick=3, name, holds) =>
+  let law = (~quick=2, ~gen=gen_client, name, holds) =>
     QuickAndSlow.law(
       ~quick,
       ~count=80,
       name,
-      QCheck.make(~print=Fn.id, gen_client),
+      QCheck.make(~print=Fn.id, gen),
       holds,
     );
   let erases = (word, program) =>
@@ -717,6 +908,22 @@ let laws = {
     )
   @ law(
       ~quick=1,
+      /* Even an illegal prefix belongs to the item it diagnoses. */
+      ~gen=
+        QCheck.Gen.(
+          oneof([
+            gen_client,
+            {
+              let* prefix = oneof_list(["private", "readonly"]);
+              let+ n = int_range(1, 9);
+              "{ "
+              ++ prefix
+              ++ " module P = { let x = "
+              ++ Int.to_string(n)
+              ++ " } }";
+            },
+          ])
+        ),
       "both parsers read the printed client",
       program => {
         Test_Menhir.check_printed_term(read(program));
@@ -784,6 +991,96 @@ let tests = (
         );
       },
     ),
-    ...cases @ laws,
+    Alcotest.test_case(
+      "the stepper returns the public module",
+      `Quick,
+      () => {
+        let body = "{ private let h = 42; let x = 1 }";
+        Alcotest.(check(option(string)))(
+          "module value",
+          Some("{ let x = 1 }"),
+          List.last(shown_steps(body)),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "an edit to a private helper changes the exported value",
+      `Quick,
+      () => {
+        open Test_Evaluator_Incremental;
+        let source =
+          read("module M = { private let h = 42; let x = h + 1 } in M");
+        let edited = replace_int_lit(~from=42, ~to_=2, source);
+        let (_, _, cache) = eval_incr(source);
+        let (result, _, _) = eval_incr(~prev=cache, edited);
+        let (fresh, _, _) = eval_incr(read("{ let x = 3 }"));
+        Alcotest.check(
+          Test_Evaluator_Prelude.dhexp_typ,
+          "public value after edit",
+          fresh,
+          result,
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "a misplaced prefix has one error on the word", `Quick, () =>
+      List.iter(
+        [
+          (
+            "private let x = 1 in x",
+            "private can only precede let in a module",
+          ),
+          (
+            "readonly type T = + C in C",
+            "readonly must precede a type with a sum definition in a module or signature",
+          ),
+          (
+            "{ private 3; let x = 1 }",
+            "private can only precede let in a module",
+          ),
+        ],
+        ~f=((source, expected)) => {
+          let errors =
+            Test_Menhir.make_term_parse(source)
+            |> Test_Statics_Prelude.statics
+            |> Haz3lcore.ErrorPrint.all
+            |> List.map(~f=e => snd(split_error(e)));
+          Alcotest.(check(list(string)))(source, [expected], errors);
+        },
+      )
+    ),
+    Alcotest.test_case(
+      "a shadowed readonly declaration cannot escape", `Quick, () =>
+      switch (
+        given(
+          "module M = { readonly type T = + C(Int); let read(c : T) = (case c | C(n) => n end); type T = Bool } in M.read(C(-5))",
+        )
+      ) {
+      | Errors([error])
+          when
+            String.is_substring(
+              error,
+              ~substring="This member needs readonly type T",
+            ) =>
+        ()
+      | result => Alcotest.fail(String.concat(~sep="\n", show(result)))
+      }
+    ),
+    Alcotest.test_case(
+      "a view with the right type path diagnoses its wrong value", `Quick, () =>
+      switch (
+        given(
+          "module M = { readonly type T = + C(Int); let y = 2 } in module N : { type T = M.T; let y : Bool } = M in N.y",
+        )
+      ) {
+      | Errors([error])
+          when
+            String.is_substring(error, ~substring="y:Bool")
+            && String.is_substring(error, ~substring="y:Int") =>
+        ()
+      | result => Alcotest.fail(String.concat(~sep="\n", show(result)))
+      }
+    ),
+    ...cases @ laws @ interface_laws,
   ],
 );

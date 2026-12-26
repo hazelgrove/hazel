@@ -489,11 +489,13 @@ let maker = (members, name) => {
     switch (Typ.term_of(Typ.strip_wrappers(ty))) {
     | Poly(_, body) => makes(applied, body)
     | Arrow(input, output) => !needs(input) && makes(true, output)
+    /* Only arrows and quantifiers introduce arguments. */
     | _ =>
       applied
       && (
         switch (Typ.term_of(Typ.callee(ty))) {
         | TypeMember(r) => refers(r)
+        /* Other heads do not name this sibling. */
         | _ => false
         }
       )
@@ -503,6 +505,7 @@ let maker = (members, name) => {
     ~f=
       fun
       | Sig.Val(x, ty) when makes(false, ty) => Some(x)
+      /* Only a value can be called as a maker. */
       | _ => None,
   );
 };
@@ -514,6 +517,7 @@ let pattern_only = (ctx: Ctx.t, ctr, ana) => {
     let declares = ty =>
       switch (Typ.term_of(Sig.sum_body(ty))) {
       | Sum(cs) => Option.is_some(ConstructorMap.get_entry(ctr, cs))
+      /* Only a sum declares constructors. */
       | _ => false
       };
     switch (Sig.patterns(members, name)) {
@@ -534,6 +538,7 @@ let pattern_only = (ctx: Ctx.t, ctr, ana) => {
   let ty =
     switch (Typ.term_of(Typ.weak_head_normalize(ctx, ana))) {
     | Arrow(_, result) => result
+    /* Only a function expectation describes the result separately. */
     | _ => ana
     };
   switch (
@@ -544,17 +549,45 @@ let pattern_only = (ctx: Ctx.t, ctr, ana) => {
       from(path, name, Sig.members(ClosedSig.items(items)))
     )
   | None =>
-    List.find_map(
-      Ctx.filter_shadowed(ctx).entries,
-      ~f=
-        fun
-        | VarEntry({ typ: { term: Sig(s), _ }, name, _ }) => {
-            let members = Sig.members(Sig.items(s));
-            List.find_map(Sig.type_names(members), ~f=label =>
-              from(Typ.temp(Var(name)), label, members)
-            );
+    /* Two paths with this constructor would make the hint ambiguous.
+       Shared submodules need visiting at most twice, even when their
+       parents have several names too. */
+    let visits = ObjectTable.create();
+    let rec search = (path, s) => {
+      let seen = Option.value(ObjectTable.find(visits, s), ~default=0);
+      if (seen >= 2) {
+        [];
+      } else {
+        ObjectTable.set(visits, s, seen + 1);
+        let members = Sig.members(Sig.items(s));
+        List.concat_map(members, ~f=(member: Sig.member) =>
+          switch (member) {
+          | Type(label, Hidden(_, Some(_))) =>
+            Option.to_list(from(path, label, members))
+          | Val(label, { term: Sig(inner), _ }) =>
+            search(Typ.project(path, [label]), inner)
+          | Type(_)
+          | Val(_) => []
           }
-        | _ => None,
-    )
+        );
+      };
+    };
+    switch (
+      List.concat_map(
+        Ctx.filter_shadowed(ctx).entries,
+        ~f=
+          fun
+          | VarEntry({ typ: { term: Sig(s), _ }, name, _ }) =>
+            search(Typ.temp(Var(name)), s)
+          | VarEntry(_)
+          | TVarEntry(_)
+          | LivelitEntry(_)
+          | ConstructorEntry(_) => [],
+      )
+    ) {
+    | [hint] => Some(hint)
+    | []
+    | [_, _, ..._] => None
+    };
   };
 };
