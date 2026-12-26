@@ -1115,7 +1115,7 @@ let gen_members: QCheck.Gen.t(list(member)) = {
 
 /* The value of a program, and its errors, each as its term and its kind: a
    message shows a signature by its name where it has one. */
-let value_and_errors = (program: string): list(string) => {
+let value_and_errors = (~normalize=Fn.id, program: string): list(string) => {
   let exp = read(program);
   let errors =
     Id.Map.fold(
@@ -1129,8 +1129,11 @@ let value_and_errors = (program: string): list(string) => {
       )
       @ acc
     )
+    /* Normalize before taking the set: X10 and x10 in different nested
+       modules can both become the same invalid label in the let form. */
+    |> List.map(~f=normalize)
     |> List.dedup_and_sort(~compare=String.compare);
-  [value_of(exp), ...errors];
+  [normalize(value_of(exp)), ...errors];
 };
 
 let gen_order: QCheck.Gen.t(list(int)) =
@@ -1213,14 +1216,6 @@ let module_lines =
         keyword: "let",
         name: String.lowercase(l.name),
       };
-      let read = members =>
-        value_and_errors(
-          program(
-            signature_text(members),
-            "",
-            module_text(~order, [], members),
-          ),
-        );
       /* Values and terms show the names, and which `poly`s are written. */
       let as_let_shows = text =>
         text
@@ -1230,18 +1225,17 @@ let module_lines =
              ~pattern="(poly a -> a -> a)",
              ~with_="a -> a",
            );
-      let expected = read(as_let(members)) |> List.map(~f=as_let_shows);
-      let found =
-        read(members)
-        |> List.map(~f=as_let_shows)
-        |> (
-          fun
-          | [] => []
-          | [value, ...errors] => [
-              value,
-              ...List.sort(errors, ~compare=String.compare),
-            ]
+      let read = members =>
+        value_and_errors(
+          ~normalize=as_let_shows,
+          program(
+            signature_text(members),
+            "",
+            module_text(~order, [], members),
+          ),
         );
+      let expected = read(as_let(members));
+      let found = read(members);
       List.equal(String.equal, expected, found)
       || QCheck.Test.fail_report(
            String.concat(
