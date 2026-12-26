@@ -1,0 +1,24 @@
+; Keep the optional compiler out of the ordinary site build. The executable
+; shares Main and the web library with the JavaScript page.
+(rule
+ (alias default)
+ (action (progn)))
+
+(copy_files# ../web/Main.re)
+
+(executable
+ (name main)
+ (flags
+  (:standard -open Core))
+ (modules Main)
+ (libraries core ppx_yojson_conv.expander web)
+ (modes wasm)
+ (preprocess
+  (pps
+   ppx_fuse_fun
+   ppx_yojson_conv
+   js_of_ocaml-ppx
+   ppx_let
+   ppx_sexp_conv
+   ppx_deriving.show
+   bonsai.ppx_bonsai)))

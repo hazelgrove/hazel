@@ -297,5 +297,13 @@
   <ninja-keys id="ninja-keys" placeholder="Find Action" hideBreadcrumbs></ninja-keys>
   <ninja-keys id="ninja-keys-rules" placeholder="Switch Rule" hideBreadcrumbs openHotkey=""></ninja-keys>
 
-  <script src="hazel.js"></script>
+  <script>
+    (function () {
+      var page = typeof URLSearchParams === "function" &&
+        new URLSearchParams(location.search).get("wasm") === "page";
+      var script = document.createElement("script");
+      script.src = page ? "main.bc.wasm.js" : "hazel.js";
+      document.body.appendChild(script);
+    })();
+  </script>
 </html>

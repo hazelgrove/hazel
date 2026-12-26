@@ -45,3 +45,27 @@
    prebundle.js
    --bundle
    --outfile=bundled.js)))
+
+; ?wasm=page selects the Wasm page and worker together.
+(rule
+ (enabled_if %{bin-available:wasm_of_ocaml})
+ (action (copy ../../wasmPage/main.bc.wasm.js main.bc.wasm.js)))
+
+(rule
+ (enabled_if %{bin-available:wasm_of_ocaml})
+ (targets
+  (dir main.bc.wasm.assets))
+ (deps ../../wasmPage/main.bc.wasm.js)
+ (action
+  (bash
+   "mkdir main.bc.wasm.assets && cp ../../wasmPage/main.bc.wasm.assets/*.wasm main.bc.wasm.assets/")))
+
+(alias
+ (name wasm-page)
+ (enabled_if %{bin-available:wasm_of_ocaml})
+ (deps
+  (alias default)
+  (alias wasm-worker)
+  (source_tree .)
+  main.bc.wasm.js
+  main.bc.wasm.assets))
