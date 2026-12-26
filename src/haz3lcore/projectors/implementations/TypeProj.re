@@ -40,17 +40,16 @@ module M: Projector = {
   type action =
     | ToggleDisplay;
 
-  let init = (any: Any.t, _) => {
-    let none_seg: option(ProjectorBase.init_override) = None;
+  let init =
+      (any: Any.t, _: Base.segment): option((model, option(init_override))) => {
     switch (any) {
     | Exp(_)
-    | Pat(_) => Some((Expected, none_seg))
-    | Any () => Some((Expected, none_seg)) /* Grout don't have sorts rn */
+    | Pat(_) => Some((Expected, None))
+    | Any () => Some((Expected, None)) /* Grout don't have sorts rn */
     | _ => None
     };
   };
 
-  let dynamics = false;
   let elaborate_syntax = false;
   let focusable = Focusable.non;
 
@@ -159,7 +158,7 @@ module M: Projector = {
         ((id => Id.Set.mem(dynamic_ids, id) ? ["dynamic"] : []), seg);
       | OfTyp(typ) => (
           (_ => []),
-          utility.term_to_seg(~inline=true, Typ(typ)),
+          utility.typ_to_seg(~inline=true, ~ctx, typ),
         )
       };
     div(
@@ -190,11 +189,12 @@ module M: Projector = {
     };
   };
 
-  let splice_rows = (_, _, _) => Id.Map.empty;
-
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
   let placeholder = (_, _, _) => ProjectorCore.Shape.default;
   let error = (_, _): option(ProjectorBase.error) => None;
-  let context_actions = (_, _, ~splice as _) => [];
 
   let view = ({ model, info, local, view_seg, _ }: View.args(model, action)) =>
     View.{
@@ -219,7 +219,7 @@ module M: Projector = {
                   content,
                   info.utility,
                   view_seg,
-                  ~ctx=Info.ctx_of(statics),
+                  ~ctx=Info.typ_ctx_of(statics),
                 ),
               ];
             },

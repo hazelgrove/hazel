@@ -11,10 +11,8 @@ open Language;
  * See zipper/projectors/ for examples
  * of currently available projectors */
 
-/* The type of syntax which a projector can replace.
- * A projector's syntax is a segment (list of pieces) which may
- * contain Splice pieces whose contents are separately-editable
- * sub-regions. */
+/* The type of syntax which a projector can replace: a segment, the
+ * pieces of the term the projector stands for. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type syntax = Base.segment;
 
@@ -25,10 +23,11 @@ type external_action =
   | Remove /* Remove projector entirely */
   | Escape(Util.Direction.t) /* Pass focus to parent editor */
   | EscapeToLineEnd(ProjectorCore.Kind.t) /* Pass focus to parent editor, move to end of line */
-  | ToggleSyntax /* Show/hide this projector's own syntax below its UI */
   | SetSyntax(Base.segment) /* Set underlying syntax */
-  | SetTerm(Any.t, bool) /* Set underlying term, optionally preserving original splices */
-  | Unproject(Base.segment) /* Replace this projector with a segment: a livelit turned back into code */
+  /* Set the underlying syntax to a term, printed. With [true], a splice in
+     the term whose id the old syntax has is the old splice, its code as
+     the user has it. */
+  | SetTerm(Any.t, bool)
   | JoinTextLines(int, int, Direction.t) /* Delete the final linebreak and return to a string */
   | FocusById(Util.Id.t); /* Focus a projector by its term id */
 
@@ -38,9 +37,19 @@ type external_action =
 type utility = {
   /* Convert a segment to a term */
   seg_to_term: Base.segment => option(Any.t),
-  /* Convert a term to a segment */
-  term_to_seg: (~inline: bool, Any.t) => Base.segment,
-  /* Convert a type to a segment, reporting the ids of the tokens that
+  /* Whether implicit quantifiers / type instantiations are shown */
+  show_implicit_quantifiers: bool,
+  /* Convert an expression to a segment that shows it. A long type in it can be
+   * cut (Typ.cut_to_show), so syntax with types in it is set by lift_syntax. */
+  exp_to_seg: (~inline: bool, Exp.t) => Base.segment,
+  /* Convert a label to a segment, in backticks if its name needs them */
+  label_to_seg: (~inline: bool, Label.t) => Base.segment,
+  /* Convert a type to a segment, in the form every type is shown in (see
+   * TypToSegment) where [ctx] is in scope. There is no converter for terms
+   * of any sort, as it would show a type in another form than the cursor
+   * inspector does. */
+  typ_to_seg: (~inline: bool, ~ctx: Ctx.t, Typ.t) => Base.segment,
+  /* The same for a type, reporting the ids of the tokens that
    * [against] does not account for -- for a projector that colours the parts
    * of a type some other type did not supply. The two come together because
    * the ids name nodes preparing adds, and describe that one segment. */
@@ -48,18 +57,14 @@ type utility = {
     (~inline: bool, ~ctx: Ctx.t, ~against: Typ.t, Typ.t) =>
     (Base.segment, Id.Set.t),
   seg_to_string: Base.segment => string,
+  /* Code as text, parsed as an expression: None if it does not parse. */
+  string_to_exp: string => option(Language.Exp.t),
   /* Lifts term->term functions to syntax->syntax. This will
    * proactively attempt to parenthesize resulting non-single
    * piece terms. As such, sorts that do not have parentheses
    * (currently all degenerate cases) will throw an error */
   lift_syntax:
     (~inline: bool, Any.t => Any.t, Base.segment) => option(Base.segment),
-  /* Lifts term->term functions over the projector's syntax term. */
-  lift_term: (Any.t => Any.t, Base.segment) => option(Any.t),
-  /* Parse text as an expression, with the fast parser; None when it does
-     not parse cleanly. For a projector that takes code typed into one of
-     its own inputs (a livelit's params panel). */
-  string_to_exp: string => option(Exp.t),
 };
 
 module Focusable = {
@@ -105,14 +110,18 @@ type info = {
    * information. Statics may be disabled by the user;
    * this case (None) must be handled by projector authors */
   statics: option(Language.Statics.Info.t),
+  /* The statics of any term in the program, by its id: for a projector
+   * whose syntax means something only with terms elsewhere, as a defined
+   * livelit's use needs its definition and the lets that uses. */
+  statics_at: Id.t => option(Language.Statics.Info.t),
   /* Dynamic information about the syntax including
    * live values of the syntax. Dynamics may be
    * disabled by the user; this case (None) must be
    * handled by projector authors */
   dynamics: option(Language.Dynamics.Info.t),
-  /* Samples recorded at an arbitrary id — e.g. a subterm this projector's
-   * instrumentation targeted, like a livelit use's model argument */
-  dynamics_at: Util.Id.t => option(list(Language.Sample.t)),
+  /* The samples of any probed term in the program, by its id: for a
+   * livelit's view, which reads the values its splices had in the run. */
+  dynamics_at: Id.t => option(list(Language.Sample.t)),
   /* The elaborated sub-expression at this projector's ID.
    * Available when statics/elaboration is enabled. The elaborated
    * form has labels inserted/rearranged by the elaborator. */
@@ -125,22 +134,21 @@ type info = {
 /* A projector-reported error, e.g. "can't render as table" */
 type error = {message: string};
 
-/* A context-menu item a projector contributes when the editor's
- * context menu is opened with the caret inside one of the projector's
- * own splices (e.g. table row/column operations). Only the innermost
- * projector owning the splice is consulted, so for a table nested in a
- * table cell the menu shows the inner table's actions. */
+/* A context-menu item a projector contributes when the editor's context
+ * menu is opened with the caret in one of the projector's own splices
+ * (e.g. a table's row and column operations). Only the innermost projector
+ * holding the splice is asked, so for a table in a table's cell the menu
+ * shows the inner table's items. From #2415. */
 type context_action = {
   label: string,
   action: external_action,
 };
 
-/* A replacement for the projector's underlying syntax, returned by
- * [init]. Projectors that transform their syntax at projection time
- * should prefer [Term]: provide the desired term (e.g. list items
- * wrapped in splices) and the framework prints it to a segment,
- * exactly as SetTerm does for later edits. [Syntax] is the escape
- * hatch for projectors that need piece-level control. */
+/* A replacement for the projector's underlying syntax, returned by [init].
+ * A projector that changes its syntax as it is projected should prefer
+ * [Term]: the term it wants (e.g. list items in splices), which is printed
+ * to a segment as SetTerm does for later edits. [Syntax] is for a
+ * projector that needs to say which pieces. From #2415. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type init_override =
   | Term(Any.t)
@@ -170,14 +178,13 @@ module View = {
   type status = {
     kind: ProjectorCore.Kind.t,
     sort: Sort.t, /* What sort does the parent editor attribute to the projector? */
+    /* Is the parent editor the selected one? Exercises may draw a program,
+     * and so a projector, in two cells. */
+    editor_active: bool,
     indication: option(Direction.t), /* Is the parent editor caret adjacent? */
     selected: bool, /* Is the projector contained within a selection? */
     error: bool, /* Is there an error mark on the projector? */
-    warning: bool, /* Is there a warning mark on the projector? */
-    /* Inline (in-place) or Sidebar (docked). Read by projectors whose UI
-       differs between the two — a docked panel owns its own width, so
-       width-resize affordances make no sense there. */
-    placement: ProjectorCore.Placement.t,
+    warning: bool /* Is there a warning mark on the projector? */
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -186,21 +193,22 @@ module View = {
       ~background: bool=?,
       ~classes: Id.t => list(string)=?,
       ~text_only: bool=?,
+      /* Only the box and the tokens in it: a third less DOM, for many small
+         pieces of code */
+      ~bare: bool=?,
       Sort.t,
       Base.segment
     ) =>
     Node.t;
 
-  /* Thunk returning the view for a splice by its id. Thunked so that
-   * expensive splice rendering only happens for splices the projector
-   * actually places in its view. */
+  /* The view of a splice, by its id: a sub-editor of its own. A thunk, so
+   * that only the splices a projector places are drawn. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type splice_view = Id.t => Node.t;
 
-  /* Intrinsic bounding box size of a splice's content, in the splice's
-   * own coordinate frame. */
+  /* The size of a splice's content, measured in its own frame. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type splice_size = Id.t => Util.Point.t;
+  type splice_size = Id.t => Util.Size.t;
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type args('model, 'action) = {
@@ -208,31 +216,22 @@ module View = {
     info,
     /* A callback for the projector's own actions */
     local: 'action => Ui_effect.t(unit),
-    /* `local` without an undo entry (Action.SetModelQuiet). For drags: send
-       the first tick via `local` so undo restores the pre-gesture state, the
-       rest via this. */
-    local_quiet: 'action => Ui_effect.t(unit),
     /* A callback for parent editor actions */
     parent: external_action => Ui_effect.t(unit),
     /* Creates a non-interactive embedded syntax view,
      * provided here to address a dependency cycle */
     view_seg: seg,
-    /* Thunked splice views; call to render an inner editor for a splice
-     * contained in this projector's syntax */
+    /* Views of the splices in this projector's syntax, for it to place */
     splice_view,
-    /* Intrinsic size of a splice's content */
+    /* Sizes of those splices' contents */
     splice_size,
-    /* All splice children of this projector in document order */
+    /* The splices in this projector's syntax, in order, not those of a
+     * projector in it */
     splices: list(Base.splice),
     /* Parent editor context on the projector */
     status,
     /* Core settings for feature flags */
     core_settings: Language.CoreSettings.t,
-    /* The editor's cell size in CSS pixels (from web-side FontMetrics, hence
-       passed as two floats). Placeholders are measured in cells, so these
-       convert pixel gestures to model dimensions. */
-    col_width: float,
-    row_height: float,
   };
 
   let mk = (~overlay=None, ~offside=None, ~below=None, ~error=false, inline) => {
@@ -270,33 +269,25 @@ module type Projector = {
   type action;
   /* Init should return None if the projector doesn't want
    * to handle the provided term. Otherwise, it should
-   * return the desired initial state of the model, along with
-   * an optional replacement for the underlying syntax. [init]
-   * receives the original [Base.segment] the user selected (in
-   * addition to the parsed term). When the second component is
-   * [Some(Term(t))], the framework prints [t] and stores the result
-   * as the projector's syntax (the same path SetTerm uses); this is
-   * the preferred way to transform the underlying syntax at init
-   * time (e.g. to wrap list items in splices). [Some(Syntax(seg))]
-   * installs [seg] directly for projectors that need piece-level
-   * control. Return [None] to keep the selected syntax unchanged. */
+   * return the desired initial state of the model, and a
+   * replacement for the underlying syntax if it wants one.
+   * [init] is given the segment that was selected as well as
+   * its term. [Some(Term(t))] stores [t], printed, as the
+   * projector's syntax, as SetTerm does; [Some(Syntax(seg))]
+   * stores [seg]; [None] keeps the selected syntax. */
   let init: (Any.t, Base.segment) => option((model, option(init_override)));
   /* Does this projector have some notion of internal
    * positions, whose handling should override the editor
    * caret & keyboard handlers? If so, provide handlers
    * here (see Focusable for more information) */
   let focusable: Focusable.t;
-  /* If dynamics is true, this projector will be
-   * instrumented with a probe to collect dynamic
-   * information during evaluation */
-  let dynamics: bool;
   /* Whether this projector needs type-elaborated syntax.
    *
    * Some projectors (e.g. TableProj) require syntactic features
    * that only exist after elaboration — for example, auto-labels
-   * inserted by `LabeledTuple.rearrange` during type-directed
+   * inserted by `Typ.align_entries` during type-directed
    * elaboration. Without elaboration, a list of unlabeled tuples
-   * like `[("Alice", 12)]` has no `TupLabel` nodes, so the
+   * like `[("Alice", 12)]` has no labeled entries, so the
    * projector can't determine column headers.
    *
    * When this flag is true:
@@ -325,26 +316,21 @@ module type Projector = {
   let elaborate_syntax: bool;
   /* Renders the DOM views for the projector */
   let view: View.args(model, action) => View.t;
-  /* The space left for the projector in the base editor. The projector
-   * receives [splice_size] so that it may size itself around its splice
-   * children; splice sizes are intrinsic (independent of the layout of
-   * the parent projector) and may be looked up by splice id. */
+  /* The space left for the projector in the base editor. A projector that
+   * draws its splices sizes itself around them, by [splice_size]. */
   let placeholder: (model, info, View.splice_size) => ProjectorCore.Shape.t;
-  /* The vertical position (row offset from the top of the placeholder
-   * block) at which each of the projector's direct splices is laid out
-   * on screen. Lets frame-level decorations (e.g. a probe's offside
-   * sample view) line up with a splice's contents without knowing the
-   * projector's internal layout. Return the empty map if the projector
-   * has no splices or lays them out unpredictably (offsets then
-   * default to the top of the block). */
+  /* The row, from the top of the placeholder, at which each of the
+   * projector's splices is drawn, so that decorations of the root frame can
+   * line up with a splice's content. The empty map if it has no splices, or
+   * places them where rows say nothing. */
   let splice_rows: (model, info, View.splice_size) => Id.Map.t(int);
   /* Update the local projector model given an action */
   let update: (model, info, action) => model;
   /* Report an error if the projector can't render properly */
   let error: (model, info) => option(error);
-  /* Context-menu items contributed when the menu is opened with the
-   * caret inside the projector's splice [splice] (see context_action).
-   * Return [] if the projector has no splice-local actions. */
+  /* Context-menu items for the menu opened with the caret in the
+   * projector's splice [splice] (see context_action); [] if it has
+   * none. */
   let context_actions: (model, info, ~splice: Id.t) => list(context_action);
 };
 
@@ -364,17 +350,16 @@ module Cook = (C: Projector) : Cooked => {
   let deserialize_m = s => s |> Sexplib.Sexp.of_string |> C.model_of_sexp;
   let serialize_a = a => a |> C.sexp_of_action |> Sexplib.Sexp.to_string;
   let deserialize_a = s => s |> Sexplib.Sexp.of_string |> C.action_of_sexp;
-  let init = (any, seg) =>
-    C.init(any, seg) |> Option.map(~f=((m, seg)) => (serialize_m(m), seg));
+  let init = (any, syntax) =>
+    C.init(any, syntax)
+    |> Option.map(~f=((model, override)) => (serialize_m(model), override));
   let focusable = C.focusable;
-  let dynamics = C.dynamics;
   let elaborate_syntax = C.elaborate_syntax;
   let view = (args: View.args(model, action)) =>
     C.view({
       model: deserialize_m(args.model),
       info: args.info,
       local: a => args.local(serialize_a(a)),
-      local_quiet: a => args.local_quiet(serialize_a(a)),
       parent: args.parent,
       view_seg: args.view_seg,
       splice_view: args.splice_view,
@@ -382,8 +367,6 @@ module Cook = (C: Projector) : Cooked => {
       splices: args.splices,
       status: args.status,
       core_settings: args.core_settings,
-      col_width: args.col_width,
-      row_height: args.row_height,
     });
   /* Memoize the per-refractor sexp parse by exact model string (called on
    * every shape refresh, mostly with unchanged strings). Bounded cache. */

@@ -17,7 +17,7 @@ let testable_exp = testable(Fmt.using(Exp.show, Fmt.string), Exp.fast_equal);
    type, its signatures closed. */
 let expected_typ = (ty: Typ.t): Typ.t => {
   let ctx = Builtins.ctx_init(Some(Int));
-  Typ.close(ctx, Typ.resolve_vars(ctx, ty));
+  TypeDecl.close(ctx, Typ.resolve_vars(ctx, ty));
 };
 
 [@deriving show({ with_path: false })]
@@ -44,8 +44,9 @@ let equal_builtin = (a: Mark.error_builtin, b: Mark.error_builtin) =>
   | (ToLvsMissingLabelsOnTuple(t1), ToLvsMissingLabelsOnTuple(t2)) =>
     typ_equal(t1, t2)
   | (ProjectLabelsMissingLabels(l1), ProjectLabelsMissingLabels(l2)) =>
-    l1 == l2
-  | (MissingLabels(l1), MissingLabels(l2)) => l1 == l2
+    List.equal(String.equal, l1, l2)
+  | (MissingLabels(l1), MissingLabels(l2)) =>
+    List.equal(String.equal, l1, l2)
   | (PivotLabelIsNotString(t1), PivotLabelIsNotString(t2)) =>
     typ_equal(t1, t2)
   | (ArgumentMustBeTuple, ArgumentMustBeTuple) => true
@@ -70,30 +71,11 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (BadToken(s1), BadToken(s2)) => String.equal(s1, s2)
   | (BadLabel(a1), BadLabel(a2)) => Any.fast_equal(a1, a2)
   | (InvalidLabel(l1, ls1), InvalidLabel(l2, ls2)) =>
-    String.equal(l1, l2) && ls1 == ls2
+    String.equal(l1, l2) && List.equal(String.equal, ls1, ls2)
   | (UnexpectedLabelSort(l1), UnexpectedLabelSort(l2)) =>
     String.equal(l1, l2)
-  | (
-      TupleLabelError({
-        malformed_labels: m1,
-        duplicate_labels: d1,
-        invalid_labels: i1,
-        typ: t1,
-      }),
-      TupleLabelError({
-        malformed_labels: m2,
-        duplicate_labels: d2,
-        invalid_labels: i2,
-        typ: t2,
-      }),
-    ) =>
-    List.equal(Any.fast_equal, m1, m2)
-    && d1 == d2
-    && i1 == i2
-    && typ_equal(t1, t2)
   | (IsMulti, IsMulti) => true
   | (FreeConstructor(c1), FreeConstructor(c2)) => Constructor.equal(c1, c2)
-  | (ExplicitNonlabel, ExplicitNonlabel) => true
   | (
       ExpectationMismatch({ ana: a1, syn: s1, written_size: w1 }),
       ExpectationMismatch({ ana: a2, syn: s2, written_size: w2 }),
@@ -121,7 +103,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (DotOperatorRequiresTuple, DotOperatorRequiresTuple) => true
   | (TupleExtensionRequiresTuples, TupleExtensionRequiresTuples) => true
   | (LabelNotFound(l1, ls1), LabelNotFound(l2, ls2)) =>
-    String.equal(l1, l2) && ls1 == ls2
+    String.equal(l1, l2) && List.equal(String.equal, ls1, ls2)
   | (ModuleMissingMembers(ns1), ModuleMissingMembers(ns2)) =>
     List.equal(String.equal, ns1, ns2)
   | (ModuleMemberNotFound(nf1), ModuleMemberNotFound(nf2)) =>
@@ -137,8 +119,6 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       TypWantModule({ name: n2, typ: t2 }),
     ) =>
     String.equal(n1, n2) && typ_equal(t1, t2)
-  | (TypAbstractMemberOfSignature(a), TypAbstractMemberOfSignature(b)) =>
-    String.equal(a, b)
   | (TypFreePathRoot(n1), TypFreePathRoot(n2)) => String.equal(n1, n2)
   | (
       ModuleTypeMemberMismatch({ name: n1, expected: e1, actual: a1 }),
@@ -147,22 +127,30 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
     String.equal(n1, n2) && typ_equal(e1, e2) && typ_equal(a1, a2)
   | (BadOperator(s1), BadOperator(s2)) => String.equal(s1, s2)
   | (BadLivelitModel(t1), BadLivelitModel(t2)) => typ_equal(t1, t2)
-  | (
-      BadLivelitExpansion({ declared: d1, actual: a1 }),
-      BadLivelitExpansion({ declared: d2, actual: a2 }),
-    ) =>
-    typ_equal(d1, d2) && typ_equal(a1, a2)
   | (BadTheorem(t1), BadTheorem(t2)) => typ_equal(t1, t2)
   | (Redundant, Redundant) => true
   | (CtrPatMissingArg(a), CtrPatMissingArg(b)) => Constructor.equal(a, b)
   | (ExpectedConstructor, ExpectedConstructor) => true
+  | (ExpectedStringLiteral, ExpectedStringLiteral) => true
+  | (LivelitDefNotModule, LivelitDefNotModule) => true
+  | (LivelitBinderNotLet, LivelitBinderNotLet) => true
+  | (LivelitInModule, LivelitInModule) => true
   | (TypFreeTypeVariable(a), TypFreeTypeVariable(b)) => String.equal(a, b)
+  | (
+      TypVariableCalled({ name: n1, called: c1 }),
+      TypVariableCalled({ name: n2, called: c2 }),
+    ) =>
+    String.equal(n1, n2) && String.equal(c1, c2)
+  | (
+      TypKindMismatch({ expected: e1, actual: a1 }),
+      TypKindMismatch({ expected: e2, actual: a2 }),
+    ) =>
+    TypKind.equal(e1, e2) && TypKind.equal(a1, a2)
+  | (TypParamApplyNonArrowKind(a), TypParamApplyNonArrowKind(b)) =>
+    TypKind.equal(a, b)
   | (TypDuplicateConstructor(c1), TypDuplicateConstructor(c2)) =>
     Constructor.equal(c1, c2)
-  | (TypDuplicateLabels(ls1, t1), TypDuplicateLabels(ls2, t2)) =>
-    ls1 == ls2 && typ_equal(t1, t2)
   | (TypWantTypeFoundAp, TypWantTypeFoundAp) => true
-  | (TypWantLabel, TypWantLabel) => true
   | (TypWantProduct(t1), TypWantProduct(t2)) => typ_equal(t1, t2)
   | (TypWantConstructorFoundType(t1), TypWantConstructorFoundType(t2)) =>
     typ_equal(t1, t2)
@@ -171,13 +159,31 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (TPatShadowsType(s1, src1), TPatShadowsType(s2, src2)) =>
     String.equal(s1, s2) && src1 == src2
   | (TPatNotAVar(e1), TPatNotAVar(e2)) => e1 == e2
-  | (BadMacroExpansion(_), BadMacroExpansion(_)) => a == b
-  | (InvalidLivelitDef(e1), InvalidLivelitDef(e2)) => e1 == e2
-  | (LivelitNeedsTypeArgument(n1), LivelitNeedsTypeArgument(n2))
-  | (LivelitNeedsArguments(n1), LivelitNeedsArguments(n2)) =>
-    String.equal(n1, n2)
+  | (TPatParamNotAtAliasHead(s1), TPatParamNotAtAliasHead(s2)) => s1 == s2
+  | (
+      TypFunApplyArityMismatch({ expected: e1, actual: a1 }),
+      TypFunApplyArityMismatch({ expected: e2, actual: a2 }),
+    ) =>
+    e1 == e2 && a1 == a2
+  | (
+      TypParamApplyArityMismatch({
+        callee: c1,
+        callee_kind: k1,
+        expected: e1,
+        actual: a1,
+      }),
+      TypParamApplyArityMismatch({
+        callee: c2,
+        callee_kind: k2,
+        expected: e2,
+        actual: a2,
+      }),
+    ) =>
+    typ_equal(c1, c2) && TypKind.equal(k1, k2) && e1 == e2 && a1 == a2
   /* Mismatched constructors. Every constructor is listed on the left (no
-     wildcard) so a new Mark.t constructor must be compared above. */
+     wildcard) so a new Mark.t constructor must be compared above. The right
+     side is ignored because each like pair is matched above, and marks of
+     different constructors are never equal. */
   | (
       BuiltinError(_) | Free(_) | IsBadPartialAp(_) | InexhaustiveMatch(_) |
       InvalidUseMode(_) |
@@ -200,23 +206,24 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       BadLabel(_) |
       InvalidLabel(_) |
       UnexpectedLabelSort(_) |
-      ExplicitNonlabel |
       TPatShadowsType(_) |
       TPatNotAVar(_) |
+      TPatParamNotAtAliasHead(_) |
       TypFreeTypeVariable(_) |
+      TypVariableCalled(_) |
+      TypKindMismatch(_) |
+      TypParamApplyNonArrowKind(_) |
+      TypParamApplyArityMismatch(_) |
+      TypFunApplyArityMismatch(_) |
       TypDuplicateConstructor(_) |
-      TypDuplicateLabels(_) |
       TypWantTypeFoundAp |
-      TypWantLabel |
       TypWantProduct(_) |
       ModuleTypeMemberNotFound(_) |
       TypWantModule(_) |
       TypFreePathRoot(_) |
-      TypAbstractMemberOfSignature(_) |
       TypWantConstructorFoundType(_) |
       TypWantConstructorFoundAp |
       TypParseFailure |
-      TupleLabelError(_) |
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
@@ -224,14 +231,13 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
       NoMeet(_) |
       Redundant |
       ExpectedConstructor |
+      ExpectedStringLiteral |
+      LivelitDefNotModule |
+      LivelitBinderNotLet |
+      LivelitInModule |
       IsMulti |
       DuplicateLabel(_) |
-      DuplicateVar(_) |
-      BadLivelitExpansion(_) |
-      BadMacroExpansion(_) |
-      InvalidLivelitDef(_) |
-      LivelitNeedsTypeArgument(_) |
-      LivelitNeedsArguments(_),
+      DuplicateVar(_),
       _,
     ) =>
     false
@@ -249,8 +255,171 @@ let equal_issue = (a: issue, b: issue): bool =>
 let testable_issue: testable(issue) =
   testable(Fmt.using(show_issue, Fmt.string), equal_issue);
 
-let statics = term =>
+/* Whether a type has a name in it, free or bound. */
+let has_names: Typ.t => bool =
+  TypWalk.somewhere((ty: Typ.t) =>
+    switch (ty.term) {
+    | Var(_)
+    | TypeMember(_)
+    | Poly(_)
+    | TypAbs(_)
+    | Rec(_)
+    | Sig(_)
+    | ProofOf(_)
+    /* A hole can hold types. */
+    | Unknown(_) => true
+    | Atom(_)
+    | DrvQuoteTy(_)
+    | Label(_)
+    | Deferral
+    | Parens(_)
+    | Projector(_)
+    | Splice(_)
+    | List(_)
+    | Arrow(_)
+    | Sum(_)
+    | Prod(_)
+    | ProdProjection(_)
+    | ProdExtension(_)
+    | TypParamAp(_)
+    | TypTuple(_) => false
+    }
+  );
+
+/* The types statics gives a term that name a type variable its context does
+   not bind. Statics resolves every name in a type that enters it to the binding
+   it means, and calls one that nothing binds unknown: a name left over is read
+   as unknown, so nothing that is checked against it is an error. */
+let unresolved_types = (map: Statics.Map.t): list(string) => {
+  /* In the proposition of a proof type, a name with an error that nothing binds
+     it is left as written. That matches no binder, but resolving it again below
+     a binder of its name, as is done here, would. */
+  let unbound =
+    Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+      switch (info) {
+      | InfoTyp({
+          user_term: { term: Var(x), _ },
+          marks: [TypFreeTypeVariable(_) | TypFreePathRoot(_), ..._],
+          _,
+        }) => [
+          x,
+          ...acc,
+        ]
+      | InfoTyp(_)
+      | InfoPat(_)
+      | InfoExp(_)
+      | InfoDrv(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | InfoLabel(_)
+      | Secondary(_) => acc
+      }
+    );
+  let has_unbound = (ty: Typ.t): bool => {
+    let found = ref(false);
+    let f_typ = (continue, ty: Typ.t) => {
+      switch (ty.term) {
+      | Var(x) when List.mem(unbound, x, ~equal=TyVar.equal) => found := true
+      /* The names of any other form are in a type inside. */
+      | _ => ()
+      };
+      continue(ty);
+    };
+    ignore(Typ.map_term(~f_typ, ty));
+    found^;
+  };
+  /* One type is recorded at many terms, so it is asked about once in a ctx. */
+  let in_ctx = ObjectTable.create();
+  let unresolved = (ctx: Ctx.t, ty) =>
+    has_names(ty)
+    && ObjectTable.find_or_add(
+         ObjectTable.find_or_add(in_ctx, ctx.entries, ObjectTable.create),
+         ty,
+         () => {
+           let free = Typ.free_vars(ty);
+           /* The root of a type path is the variable a module is bound to. */
+           List.exists(free, ~f=x =>
+             Option.is_none(Ctx.lookup_tvar(ctx, x))
+             && Option.is_none(Ctx.lookup_var_named(ctx, x))
+           )
+           || !Typ.fast_equal(Typ.resolve_vars(ctx, ty), ty)
+           && !has_unbound(ty);
+         },
+       );
+  Id.Map.fold(
+    map,
+    ~init=[],
+    ~f=(~key as _, ~data as info: Info.t, acc) => {
+      let of_types = (ctx, tys) =>
+        List.filter(tys, ~f=((_, ty)) => unresolved(ctx, ty))
+        |> List.map(~f=((role, ty)) =>
+             Cls.show(Info.cls_of(info))
+             ++ ", "
+             ++ role
+             ++ ": "
+             ++ Typ.show(ty)
+           );
+      switch (info) {
+      | InfoExp({ ctx, ana, syn_ty, elab_syn_ty, _ }) =>
+        of_types(
+          ctx,
+          [("ana", ana), ("syn_ty", syn_ty), ("elab_syn_ty", elab_syn_ty)],
+        )
+        @ acc
+      | InfoPat({ ctx, ana, syn_ty, ty, _ }) =>
+        of_types(ctx, [("ana", ana), ("syn_ty", syn_ty), ("ty", ty)])
+        @ acc
+      | InfoTyp({
+          ctx,
+          user_term: { term: Var(x), _ } as ty,
+          expects: TypeExpected | AnyKindExpected,
+          marks: [],
+          _,
+        })
+          when Option.is_none(Ctx.lookup_tvar(ctx, x)) => [
+          "a name with no error: " ++ Typ.show(ty),
+          ...acc,
+        ]
+      | InfoTyp(_)
+      | InfoDrv(_)
+      | InfoTPat(_)
+      | InfoMod(_)
+      | InfoSig(_)
+      | InfoMPat(_)
+      | InfoLabel(_)
+      | Secondary(_) => acc
+      };
+    },
+  );
+};
+
+/* Statics without the check for unresolved types, which is worth its time once
+   for a program: for laws that draw from the programs of another, and for tests
+   of the time that statics takes. */
+let statics_unchecked = (term): Statics.Map.t =>
   fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term));
+
+/* Statics gives the same map for a term it is asked about again, whose types
+   are then not gone through again. */
+let checked: ObjectTable.t(Statics.Map.t, list(string)) =
+  ObjectTable.create();
+
+let statics = term => {
+  ProgramEntries.check_in_full_run(term);
+  let m = statics_unchecked(term);
+  switch (ObjectTable.find_or_add(checked, m, () => unresolved_types(m))) {
+  | [] => m
+  | unresolved =>
+    Alcotest.fail(
+      "Types that statics did not resolve:
+"
+      ++ String.concat(~sep="
+", unresolved),
+    )
+  };
+};
 
 /* Test-only helpers for inspecting the statics map. Kept here rather than in
    StaticsBase since nothing in production code consumes them. */
@@ -270,6 +439,19 @@ let collect_errors = (map: Statics.Map.t): errors_map =>
     | [] => None
     | ms => Some(ms)
     }
+  );
+
+/* Visit every expression in `exp`, at any depth. */
+let iter_exp = (visit: Exp.t => unit, exp: Exp.t): unit =>
+  ignore(
+    Exp.map_term(
+      ~f_exp=
+        (continue, e) => {
+          visit(e);
+          continue(e);
+        },
+      exp,
+    ),
   );
 
 /* The Info of an expression in `map` of the form `matches` picks out. */
@@ -301,6 +483,7 @@ let parse_typ = (s: string): Typ.t =>
   | Some(Typ(ty)) => ty
   | Some(
       Exp(_) | Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) | MPat(_) |
+      Label(_) |
       Any(_),
     )
   | None => Alcotest.fail("Failed to parse type: " ++ s)
@@ -321,6 +504,8 @@ let annotate_static_errors = (exp: TermBase.exp_t, info_map: Statics.Map.t) => {
             ++ Id.show(List.hd_exn(ids)),
           )
         }
+      /* The type of a list as written, which is no part of the program. */
+      | None when List.mem(ids, Id.invalid, ~equal=Id.equal) => None
       | None =>
         Alcotest.fail(
           "No info found for the id: " ++ Id.show(List.hd_exn(ids)),
@@ -374,7 +559,29 @@ let annotated_tree_test =
         Grammar.map_exp_annotation(_ => (), term),
       );
       term;
-    | None => fresh(syntax)
+    | None =>
+      /* The type of a list is no part of the program: it has no id. */
+      let f_exp = (continue, e: TermBase.exp_t) =>
+        switch (e.term) {
+        | ListLit((es, _)) =>
+          continue({
+            ...e,
+            term: (ListLit((es, Typ.unsettled)): TermBase.exp_term),
+          })
+        | Cons(hd, tl, _) =>
+          continue({
+            ...e,
+            term: (Cons(hd, tl, Typ.unsettled): TermBase.exp_term),
+          })
+        | ListConcat(e1, e2, _) =>
+          continue({
+            ...e,
+            term: (ListConcat(e1, e2, Typ.unsettled): TermBase.exp_term),
+          })
+        /* Any other form makes no list. */
+        | _ => continue(e)
+        };
+      TermBase.Exp.map_term(~f_exp, fresh(syntax));
     };
   let s = statics(term);
   Alcotest.check(
@@ -391,12 +598,12 @@ let annotated_tree_test =
   );
 };
 
-let inconsistent_typecheck = (name, exp) => {
+let inconsistent_typecheck = (name, source) => {
   test_case(
     name,
     `Quick,
     () => {
-      let s = statics(exp);
+      let s = statics(parse_exp(source));
 
       let errors = List.map(errors(s), ~f=((_, ms)) => Marks(ms));
 
@@ -496,7 +703,19 @@ module FTemp =
     let default_value = (): IdTagged.IdTag.t => IdTagged.IdTag.temp();
   });
 
-/* A signature is open as written, and statics closes it (Typ.close)
+/* Every marked node, of any kind: a tuple entry's label is its own node. */
+let marked = (map: Statics.Map.t): list(Info.t) =>
+  Statics.Map.error_ids(map)
+  |> List.filter_map(~f=id => Statics.Map.lookup(id, map));
+
+let messages = (map: Statics.Map.t): list(string) =>
+  marked(map)
+  |> List.map(~f=(info: Info.t) =>
+       Haz3lcore.ErrorPrint.string_of_marks(info, Info.marks_of(info))
+     )
+  |> List.sort(~compare=String.compare);
+
+/* A signature is open as written, and statics closes it (TypeDecl.close)
    wherever the type it is part of is well formed: no type statics uses,
    in the info map, its contexts or the elaborated term, is an open
    signature. Where a type is a sort error (a signature in a label's
@@ -523,9 +742,6 @@ let open_signatures_of = (term: Exp.t): list(string) => {
             | Sig(Open(_)) =>
               found := [where, ...found^];
               continue(t);
-            | TupLabel(label, body) when !Language.Typ.is_label_form(label) =>
-              check(where, body);
-              t;
             | Sum(variants) =>
               List.iter(variants, ~f=variant =>
                 switch (variant) {
@@ -544,18 +760,22 @@ let open_signatures_of = (term: Exp.t): list(string) => {
             | List(_)
             | Arrow(_)
             | Prod(_)
-            | ExplicitNonlabel
+            | Deferral
             | Label(_)
-            | TupLabel(_)
             | Parens(_)
             | Projector(_)
             | Splice(_)
             | Rec(_)
             | Poly(_)
             | ProdProjection(_)
-            | ProdExtension(_)
-            | TypeMember(_) => continue(t)
+            | TypeMember(_)
+            | TypAbs(_)
+            | TypParamAp(_)
+            | TypTuple(_)
+            | ProdExtension(_) => continue(t)
             },
+        /* What stands for a label is no type, whatever it was written as. */
+        ~f_label=(_, l) => l,
         ty,
       ),
     );
@@ -566,7 +786,7 @@ let open_signatures_of = (term: Exp.t): list(string) => {
       | ConstructorEntry({ typ, _ }) => check(where ++ " context", typ)
       | TVarEntry({ kind: Singleton(typ), _ }) =>
         check(where ++ " context", typ)
-      | TVarEntry({ kind: Abstract, _ })
+      | TVarEntry({ kind: Abstract | Called(_), _ })
       | LivelitEntry(_) => ()
       }
     );
@@ -588,13 +808,13 @@ let open_signatures_of = (term: Exp.t): list(string) => {
       switch (member) {
       | Some(Val(_, ty) | TypeManifest(_, ty)) =>
         check("signature member", ty)
-      | Some(TypeAbstract(_))
       | None => ()
       };
       check_ctx("signature item", ctx);
     | InfoTPat({ ctx, _ }) => check_ctx("type pattern", ctx)
     | InfoMPat({ ctx, _ }) => check_ctx("module pattern", ctx)
     | Secondary({ ctx, _ }) => check_ctx("secondary", ctx)
+    | InfoLabel({ ctx, _ }) => check_ctx("label", ctx)
     | InfoDrv(_) => ()
     }
   );
@@ -614,3 +834,38 @@ let open_signatures_of = (term: Exp.t): list(string) => {
 
 let open_signatures = (source: string): list(string) =>
   open_signatures_of(parse_exp(source));
+
+/* Which arms of the only case in [exp] are marked redundant. */
+let marked_arms = (map: Statics.Map.t, exp: Exp.t): list(bool) => {
+  let matches = ref([]);
+  iter_exp(
+    e =>
+      switch (Exp.term_of(e)) {
+      | Match(_, rules) => matches := [rules, ...matches^]
+      /* Only a case has arms. */
+      | _ => ()
+      },
+    exp,
+  );
+  switch (matches^) {
+  | [rules] =>
+    List.map(rules, ~f=((p, _)) =>
+      switch (Statics.Map.lookup(Pat.rep_id(p), map)) {
+      | Some(info) => List.exists(Info.marks_of(info), ~f=Mark.is_redundant)
+      | None => Alcotest.fail("no info for " ++ Pat.show(p))
+      }
+    )
+  | [] => Alcotest.fail("no case")
+  | [_, _, ..._] => Alcotest.fail("several cases")
+  };
+};
+
+/* What a view shows, with each tag of a type variable (`a~3f2`) without the
+   start of its site's id, which differs by the run: `a~`. */
+let text_without_tag_ids = (text: string): string =>
+  switch (String.split(text, ~on='~')) {
+  | [] => text
+  | [first, ...rest] =>
+    [first, ...List.map(rest, ~f=String.lstrip(~drop=Char.is_hex_digit))]
+    |> String.concat(~sep="~")
+  };

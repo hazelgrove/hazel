@@ -12,7 +12,7 @@ let x_asc = ty => F.Pat.asc(F.Pat.var("x"), ty);
 let val_typ = (x, item: Sig.t): option(Typ.t) =>
   switch (Sig.member_of_item(item)) {
   | Some(Val(y, ty)) when String.equal(x, y) => Some(ty)
-  | Some(Val(_) | TypeManifest(_) | TypeAbstract(_))
+  | Some(Val(_) | TypeManifest(_))
   | None => None
   };
 
@@ -46,14 +46,18 @@ let member_tests = (
         ),
       )
     ),
-    test_case("a `let` item's annotation under a label", `Quick, () =>
+    /* It declares a member by name, and this names a field of what it is
+       matched with. */
+    test_case("a `let` item with a label declares nothing", `Quick, () =>
       check(
         option(typ),
-        "x : Int",
-        Some(int),
+        "no x",
+        None,
         val_typ(
           "x",
-          F.Sig.sig_let(F.Pat.tup_label(F.Pat.label("a"), x_asc(int))),
+          F.Sig.sig_let(
+            F.Pat.tuple_entries([F.Pat.labeled("a", x_asc(int))]),
+          ),
         ),
       )
     ),

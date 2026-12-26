@@ -2,75 +2,83 @@
     Keeps copy aligned with [[Language.ProjectorKind]] where possible. */
 open Language;
 
-let probe_tools_crossref =
-  "Runtime probes are **refractors** (GUI overlays on bindings), not livelit projectors. "
-  ++ "When probes are active, the agent view shows evaluated values inline as `≡`. "
-  ++ "See the system prompt **Projectors and the agent view** for folds, statics overlays, "
-  ++ "and livelit kinds (checkbox, slider, csv, …).";
-
-let refractors_vs_syntax_sentence =
-  "**Refractors** (Probe, Statics) are additive overlays on existing syntax; "
-  ++ "**syntax projectors** / **livelits** (checkbox, slider, card, csv, text, livelit, fold) "
-  ++ "replace or wrap pieces in the program structure for alternate editing UIs.";
-
+/** The description of kind [k]; its heading is [ProjectorKind.name(k)], added in [uniq_livelit_lines]. */
 let livelit_line = (k: ProjectorKind.t): option(string) =>
   switch (k) {
   | Csv =>
     Some(
-      "- **csv** — CSV **file import** UI. Attaches only when the definition is the **empty list** `[]`; after placement, import fills it with row/tuple syntax. Non-empty lists (e.g. `[1, 2, 3]`) **cannot** take this projector.",
+      "CSV **file import** UI. Attaches only when the definition is the **empty list** `[]`; after placement, import fills it with row/tuple syntax. Non-empty lists (e.g. `[1, 2, 3]`) **cannot** take this projector.",
     )
   | Card =>
     Some(
-      "- **card** — **Playing-card** editor: a tuple `(Suit, Rank)` such as `(Hearts, Ace)` or a list of those tuples. **Not** for records, modules, or `{ let …; … }` blocks.",
+      "**Playing-card** editor: a tuple `(Suit, Rank)` such as `(Hearts, Ace)` or a list of those tuples. **Not** for records, modules, or `{ let …; … }` blocks.",
     )
-  | Checkbox => Some("- **checkbox** — Toggle UI for boolean literals.")
-  | Slider => Some("- **slider** — Numeric literal editor (integer).")
-  | SliderF =>
-    Some("- **sliderf** — Numeric literal editor (floating-point).")
-  | TextArea => Some("- **text** — Multiline string literal editor.")
+  | Checkbox => Some("Toggle UI for boolean literals.")
+  | Slider => Some("Numeric literal editor (integer).")
+  | SliderF => Some("Numeric literal editor (floating-point).")
+  | TextArea => Some("Multiline string literal editor.")
   | Livelit =>
-    Some(
-      "- **livelit** — Shows a livelit's GUI at a use `^name(model)`. Programs can DEFINE their own livelits — `let ^name = { type Model; type Action; type Expansion; init; update; view; expand } in ...` — giving any data type an embedded editing widget; write uses as `^^livelit(^name(model))`. Call `read_docs(\"livelits\")` before defining one.",
-    )
+    Some("Custom livelit projector for structured literal editing.")
   | Table =>
     Some(
-      "- **table** — Spreadsheet-style editor for a **list of labeled tuples** sharing the same labels; the labels become column headers. Attaches off the **elaborated** form, so it can apply where the surface syntax alone is not yet a table.",
+      "Spreadsheet-style editor for a **list of labeled tuples** sharing the same labels; the labels become column headers. Attaches off the **elaborated** form, so it can apply where the surface syntax alone is not yet a table.",
     )
   | HTML =>
     Some(
-      "- **html** — Renders an HTML-valued expression live. An `(init, update, view, subs)` tuple runs as an interactive **app** the user can operate in place; make the app tuple the program's final expression, written as `^^html((init, update, view, subs))`. Call `read_docs(\"mvu\")` before building one.",
+      "Draws an `HTML` value written in the program, such as `Div([], [Text(\"hi\")])`. Its event handlers are functions from that `HTML` to new `HTML`; firing one writes the result back into the program.",
     )
   | Keybinding =>
     Some(
-      "- **keybinding** — Key-capture editor for a string literal holding a keyboard shortcut; records the next chord pressed and commits it as the literal.",
+      "Key-capture editor for a string literal holding a keyboard shortcut; records the next chord pressed and commits it as the literal.",
     )
   | Color =>
     Some(
-      "- **color** — Color picker for an `Oklch(l, c, h)` literal: a swatch plus lightness, chroma and hue sliders. Attaches only to that constructor applied to three float literals.",
+      "Color picker for an `Oklch(l, c, h)` literal: a swatch plus lightness, chroma and hue sliders. Attaches only to that constructor applied to three float literals.",
     )
   | Fold
   | Probe
   | Statics => None
   };
 
-let uniq_livelit_lines: list(string) = {
-  let (lines, _) =
-    List.fold_left(
-      ~f=
-        ((acc_lines, seen), k) =>
-          if (List.mem(seen, k, ~equal=Poly.equal)) {
-            (acc_lines, seen);
-          } else {
-            switch (livelit_line(k)) {
-            | Some(line) => ([line, ...acc_lines], [k, ...seen])
-            | None => (acc_lines, [k, ...seen])
-            };
-          },
-      ~init=([], []),
-      ProjectorKind.livelit_projectors,
-    );
-  List.rev(lines);
-};
+/** The kinds [place_syntax_projector] accepts: what the editor's projector
+    menu offers (fold, then [ProjectorKind.livelit_projectors]), by [ProjectorKind.name]. */
+let menu_kind_names: list(string) =
+  List.map(
+    ~f=ProjectorKind.name,
+    Util.ListUtil.dedup([
+      ProjectorKind.Fold,
+      ...ProjectorKind.livelit_projectors,
+    ]),
+  );
+
+let menu_kind_names_text: string = String.concat(~sep=", ", menu_kind_names);
+
+let probe_tools_crossref =
+  "Runtime probes are **refractors** (GUI overlays on bindings), not livelit projectors. "
+  ++ "When probes are active, the agent view shows evaluated values inline as `≡`. "
+  ++ "See the system prompt **Projectors and the agent view** for folds, statics overlays, "
+  ++ "and livelit kinds ("
+  ++ menu_kind_names_text
+  ++ ").";
+
+let refractors_vs_syntax_sentence =
+  "**Refractors** (Probe, Statics) are additive overlays on existing syntax; "
+  ++ "**syntax projectors** / **livelits** ("
+  ++ menu_kind_names_text
+  ++ ") replace or wrap pieces in the program structure for alternate editing UIs.";
+
+let uniq_livelit_lines: list(string) =
+  List.filter_map(
+    ~f=
+      k =>
+        Option.map(
+          ~f=
+            description =>
+              "- **" ++ ProjectorKind.name(k) ++ "** — " ++ description,
+          livelit_line(k),
+        ),
+    Util.ListUtil.dedup(ProjectorKind.livelit_projectors),
+  );
 
 /** Lines to splice into [[CompositionPrompt]] (markdown-friendly). */
 let blurb_for_composition_prompt: list(string) = {
@@ -102,7 +110,9 @@ let blurb_for_composition_prompt: list(string) = {
     "",
     "### Syntax projector tools (Filbert)",
     "`place_syntax_projector(kind, paths)`, `remove_syntax_projector(paths)`, and `toggle_syntax_projector(kind, paths)` apply **syntax projector** UIs to the term selected by each path.",
-    "`kind` must be a menu projector name (`fold`, `slider`, `sliderf`, `check`, `text`, `card`, `csv`, `table`, `livelit`) — not `probe` or `statics` (those use the probe/statics tools).",
+    "`kind` must be a menu projector name ("
+    ++ menu_kind_names_text
+    ++ ") — not `probe` or `statics` (those use the probe/statics tools).",
     "",
     "**CRITICAL — livelits are not automatic:** Ordinary Hazel code (`let speed = 50`, `let is_active = true`, list literals, records) renders as **plain text** until you call **`place_syntax_projector`**.",
     "If the user asks how livelits work, or wants sliders/checkboxes/CSV editors/text boxes, you **must** call `place_syntax_projector` with the right `kind` on each binding path (e.g. `slider` on `\"speed\"`, `check` on `\"is_active\"`, `text` on `\"message\"`, `csv` only when the RHS is `[]`, `card` only on playing-card tuples/lists—see livelit lines above; nested paths like `\"config/volume\"`).",
@@ -116,7 +126,9 @@ let blurb_for_composition_prompt: list(string) = {
 let blurb_for_compaction: list(string) = [
   "**Projectors**: **Folds** display as `⋱` (collapsed defs; expand/collapse in the full prompt).",
   "**Refractors** overlay bindings: **probes** show runtime values (`≡` in context); **statics** add a type overlay in the GUI.",
-  "**Livelits** are alternate UIs for literals (checkbox, slider/sliderf, text, card, csv, table, livelit, plus fold in the menu).",
+  "**Livelits** are alternate UIs for literals and structured values; the menu kinds are ("
+  ++ menu_kind_names_text
+  ++ ").",
   "**Agent tools**: `place_syntax_projector` / `remove_syntax_projector` / `toggle_syntax_projector` (see full prompt).",
   "Full detail lives in Filbert’s live system prompt **Projectors and the agent view** section (this excerpt may be truncated).",
 ];

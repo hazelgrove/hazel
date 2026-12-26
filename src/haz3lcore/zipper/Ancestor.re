@@ -6,7 +6,7 @@ exception Empty_shard_affix;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type step = int;
 
-/* A Tile-shaped ancestor: the caret is inside one of a tile's children. */
+/* A tile around the caret: the caret is in one of the tile's children. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tile_anc = {
   [@equal (_, _) => true]
@@ -17,33 +17,23 @@ type tile_anc = {
   children: (list(Segment.t), list(Segment.t)),
 };
 
-/* A Projector-shaped ancestor carries the projector context surrounding
- * the splice the caret is currently in. The projector's full syntax is
- * recovered by splicing the currently-zipped Splice piece between
- * [before] and [after]. Any other pieces of projector.syntax (including
- * sibling splices) live in these two segments. */
+/* A projector around the caret, which is in one of its splices. Its whole
+ * syntax is [before], the splice the caret is in (zipped from the frames
+ * below), and [after]; its other pieces, other splices among them, are in
+ * those two. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type proj_anc = {
   [@equal (_, _) => true]
   id: Id.t,
   kind: ProjectorCore.Kind.t,
   model: string,
-  /* Carried so that zipping back out of the splice rebuilds the projector
-     as it was: without them, a caret in a splice reset a docked projector
-     to inline and hid a livelit's shown syntax. */
-  [@sexp.default ProjectorCore.Placement.Inline] [@yojson.default
-                                                   ProjectorCore.Placement.Inline
-                                                 ]
-  placement: ProjectorCore.Placement.t,
-  [@sexp.default false] [@yojson.default false]
-  show_syntax: bool,
   before: Segment.t,
   after: Segment.t,
 };
 
-/* A Splice-shaped ancestor: caret is directly inside a splice's content.
- * The parent projector context lives in the next-up generation as a
- * Projector ancestor. */
+/* A splice around the caret: the caret is in its content, which is edited
+ * as a program of its own. The projector holding it is a frame further
+ * up. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type splice_anc = {
   [@equal (_, _) => true]
@@ -66,19 +56,16 @@ let id: t => Id.t =
 let is_tile: t => option(tile_anc) =
   fun
   | Tile(a) => Some(a)
-  | _ => None;
-
-let is_projector: t => option(proj_anc) =
-  fun
-  | Projector(a) => Some(a)
-  | _ => None;
+  | Projector(_)
+  | Splice(_) => None;
 
 let is_splice: t => option(splice_anc) =
   fun
   | Splice(a) => Some(a)
-  | _ => None;
+  | Tile(_)
+  | Projector(_) => None;
 
-let label = (a: tile_anc): Label.t => Form.label_of(a.form);
+let label = (a: tile_anc): FormLabel.t => Form.label_of(a.form);
 let mold = (a: tile_anc): Mold.t => Form.mold_of(a.form, a.sort);
 
 // TODO(d) revisit naming w.r.t. outer vs inner shards
@@ -87,18 +74,15 @@ let l_shard = (a: tile_anc) =>
 let r_shard = (a: tile_anc) =>
   List.last(snd(a.shards)) |> OptUtil.get_or_raise(Empty_shard_affix);
 
-let tile_nibs = (a: tile_anc) => {
-  let (l, _) = Mold.nibs(~index=l_shard(a), mold(a));
-  let (_, r) = Mold.nibs(~index=r_shard(a), mold(a));
-  (l, r);
-};
-
 let nibs = (a: t): (Nib.t, Nib.t) =>
   switch (a) {
-  | Tile(a) => tile_nibs(a)
+  | Tile(a) =>
+    let (l, _) = Mold.nibs(~index=l_shard(a), mold(a));
+    let (_, r) = Mold.nibs(~index=r_shard(a), mold(a));
+    (l, r);
+  /* A projector or a splice is convex from outside. */
   | Projector(_)
   | Splice(_) =>
-    /* Projector and Splice ancestors are opaque Convex/Convex. */
     Nib.(
       {
         shape: Convex,
@@ -111,13 +95,11 @@ let nibs = (a: t): (Nib.t, Nib.t) =>
     )
   };
 
-/* Zip a child segment back up into the parent piece.
- * - Tile: wrap child in the tile at the caret position.
- * - Splice: produce a Splice piece whose content is the child.
- * - Projector: produce a Projector piece whose syntax is before ++ child ++ after.
- *   (This is used when zipping a Projector frame whose child is the already-
- *   zipped Splice segment; [before]/[after] surround it in projector syntax.) */
-let zip = (child: Segment.t, a: t): Base.piece =>
+/* The piece a frame is, around the child segment the caret is in: a tile
+ * around one of its children, a splice around its content, or a projector
+ * around its syntax, of which the child is the part between [before] and
+ * [after]. */
+let zip = (child: Segment.t, a: t): Piece.t =>
   switch (a) {
   | Tile({ id, form, sort, shards, children }) =>
     Base.Tile({
@@ -128,16 +110,9 @@ let zip = (child: Segment.t, a: t): Base.piece =>
       children: fst(children) @ [child, ...snd(children)],
     })
   | Splice({ id, _ }) => Piece.mk_splice(~id, child)
-  | Projector({ id, kind, model, placement, show_syntax, before, after }) =>
+  | Projector({ id, kind, model, before, after }) =>
     Base.Projector(
-      ProjectorCore.mk(
-        ~id,
-        ~placement,
-        ~show_syntax,
-        kind,
-        before @ child @ after,
-        model,
-      ),
+      ProjectorCore.mk(~id, kind, before @ child @ after, model),
     )
   };
 
@@ -145,8 +120,8 @@ let sort = (a: t): Sort.t =>
   switch (a) {
   | Tile(a) =>
     let (pre, _suf) = a.shards;
-    switch (List.last(pre)) {
-    | Some(i) =>
+    switch (ListUtil.split_last_opt(pre)) {
+    | Some((_, i)) =>
       let (_, l) = Mold.nibs(~index=i, mold(a));
       /* Use the right nib of the last left shard: this is the
        * sort of the child immediately after the caret's left
@@ -161,11 +136,8 @@ let sort = (a: t): Sort.t =>
   | Splice({ sort, _ }) => sort
   };
 
-/* Disassemble returns the siblings this ancestor contributes when its
- * "shards" are broken back into pieces. For tiles this splits shards/kids
- * into two segments. For Projector/Splice ancestors there is nothing to
- * disassemble — the caret can only enter/exit them atomically — so we
- * return empty siblings. */
+/* The siblings a frame's own shards and children make. A projector or a
+ * splice is entered and left whole, so it has none. */
 let disassemble = (a: t): Siblings.t =>
   switch (a) {
   | Tile({ id, form, sort, shards, children: (kids_l, kids_r) }) =>
@@ -195,6 +167,8 @@ let missing_middle_shards = (a: t): list(Tile.t) =>
   };
 
 let reassemble = (match_l: Aba.t(Tile.t, Segment.t) as 'm, match_r: 'm): t => {
+  // TODO(d) bit hacky, need to do a flip/orientation pass
+  // let match_l = Aba.map_b(Segment.rev, match_l);
   let (t_l, t_r) = Tile.(reassemble(match_l), reassemble(match_r));
   assert(t_l.id == t_r.id);
   Tile({

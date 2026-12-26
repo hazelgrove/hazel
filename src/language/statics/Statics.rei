@@ -1,25 +1,19 @@
 include (module type of StaticsBase);
-/* How many times each expression is analyzed, by its id, with the
-   expression itself; off (None) except under `hazel analyze
-   --count-passes`. */
-let pass_counts: ref(option(Stdlib.Hashtbl.t(Util.Id.t, (int, Exp.t))));
-let multi:
-  (
-    ~ctx: Ctx.t,
-    ~ancestors: Info.ancestors,
-    ~probe_ids: Util.Id.Map.t(unit)=?,
-    Map.t,
-    list(Any.t)
-  ) =>
-  (list(CoCtx.t), list(Any.t), Map.t);
 let uexp_to_info_map:
   (
     ~ctx: Ctx.t,
     ~ana: Typ.t=?,
-    ~coercible: bool=?,
     ~is_in_filter: bool=?,
+    ~only_type: bool=?,
     ~ancestors: Info.ancestors,
     ~probe_ids: Util.Id.Map.t(unit)=?,
+    /* For ImplicitQuantification.wrap_exp: what the `let` that the term
+       defines quantifies it over, what names mean by the annotations it is
+       in, and the implicit `typfun`s already around
+       it. */
+    ~own_tvars: list(ImplicitQuantification.variable)=?,
+    ~scope: ImplicitQuantification.scope=?,
+    ~chain: ImplicitQuantification.chain=?,
     Exp.t,
     Map.t
   ) =>
@@ -30,14 +24,10 @@ let upat_to_info_map:
     ~ctx: Ctx.t,
     ~co_ctx: CoCtx.t,
     ~ancestors: Info.ancestors,
+    /* The variables the whole pattern binds more than once. Not given for a
+       whole pattern, only for a part of one. */
     ~duplicate_bindings: list(Var.t)=?,
     ~ana: Typ.t=?,
-    ~under_ascription: bool=?,
-    /* Whether this pattern is the head of a constructor application
-       pattern, i.e. the `C` of `C(p)`, possibly in parens. */
-    ~is_ap_head: bool=?,
-    ~probe_ids: Util.Id.Map.t(unit)=?,
-    ~warn_unused: bool=?,
     Pat.t,
     Map.t
   ) =>
@@ -52,14 +42,7 @@ let utyp_to_info_map:
   ) =>
   (Info.typ, Map.t);
 let utpat_to_info_map:
-  (
-    ~ctx: Ctx.t,
-    ~ancestors: Info.ancestors,
-    ~alias_def: Typ.t=?,
-    ~warnings: list(Warning.list_item)=?,
-    TPat.t,
-    Map.t
-  ) =>
+  (~ctx: Ctx.t, ~ancestors: Info.ancestors, TPat.t, Map.t) =>
   (Info.tpat, Map.t);
 let mk:
   (

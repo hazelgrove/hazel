@@ -5,11 +5,8 @@ type cls =
   | MultiHole
   | SigLet
   | SigType
-  | SigTypeAbstract
   | SigModule;
 include (module type of TermBase.Sig);
-let fast_equal: (t, t) => bool;
-let fast_equal_with_annotations: (t, t) => bool;
 let fresh: term => t;
 let rep_id: t => Id.t;
 let hole: list(TermBase.Any.t) => TermBase.Sig.term;
@@ -18,8 +15,7 @@ let temp: term => t;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type member =
   | Val(Var.t, TermBase.Typ.t)
-  | TypeManifest(Var.t, TermBase.Typ.t)
-  | TypeAbstract(Var.t);
+  | TypeManifest(Var.t, TermBase.Typ.t);
 /* What a written item declares. */
 [@deriving show({ with_path: false })]
 type reading =
@@ -35,7 +31,7 @@ let members: list(t) => list(member);
 let is_hole: t => bool;
 let has_hole_item: list(t) => bool;
 /* An open signature reached an operation that reads its members' types.
-   Those read closed signatures only; Typ.close makes one where a type is
+   Those read closed signatures only; TypeDecl.close makes one where a type is
    read from the syntax, so an open one here is a bug in that reading. */
 exception OpenSignature;
 /* The items of a signature in either reading, for a syntactic walk that
@@ -44,22 +40,45 @@ let items: TermBase.signature => list(t);
 /* The items of a closed signature, for an operation that reads their types. */
 let closed: TermBase.signature => ClosedSig.t(t);
 let item_of_member: member => t;
-/* `module m : ty` — a sub-module member. */
-let module_item: (string, TermBase.Typ.t) => t;
+/* `type name = ty`, the member that the binder with [id] declares, for
+   finding it from a path that names it. */
+let type_item: (~id: Id.t, string, TermBase.Typ.t) => t;
+/* `let x : ty` — a value member, that the binder with [id] declares if given. */
+let val_item: (~id: Id.t=?, string, TermBase.Typ.t) => t;
+/* `module m : ty` — a sub-module member, that the binder with [id] declares
+   if given. */
+let module_item: (~id: Id.t=?, string, TermBase.Typ.t) => t;
+/* The value that an item declares, and the id of the pattern that names it. */
+let declared_value: t => option((string, Id.t));
+/* The id of the name that declares a value member, `Id.invalid` where nothing
+   in the program does. */
+let value_name_id: (list(t), string) => option(Id.t);
 /* Apply [f] to the type carried by a well-formed item, keeping the item's
    form (`let`, `type` or `module`). An item written without a type, `let x`,
    is read as `let x : ?`: [f] is applied to `?`, and the item is ascribed
    the result unless that is still `?`. */
 let map_typ: (TermBase.Typ.t => TermBase.Typ.t, t) => t;
+/* The items, a value member at the type that [f] gives for its name and type, if
+   it gives one. */
+let map_values:
+  (~f: (Var.t, TermBase.Typ.t) => option(TermBase.Typ.t), list(t)) =>
+  list(t);
 /* The type an item is written with, the one [map_typ] maps. */
 let typ_of_item: t => option(TermBase.Typ.t);
+/* Whether it declares a member and is written without a type, which is then
+   `?`. */
+let has_unknown_type: t => bool;
+/* The items of a signature as written, each with what it declares for those
+   after it: its label, and the name [Typ.resolve_vars] gives its mentions. The
+   first item of a name and kind is the member; a later one declares nothing, so
+   the name goes on meaning the first. */
+let declarations: list(t) => list((t, option((string, TyVar.t))));
+/* Whether what an item declares is a type, not a value. */
+let declares_type: t => bool;
 let value_names: list(member) => list(string);
 let type_names: list(member) => list(string);
 /* Whether two members are the same name of the same kind: values and
    modules share a namespace, type members have their own. */
 let same_kind: (member, member) => bool;
 let find_value: (list(member), string) => option(TermBase.Typ.t);
-/* The first type member named [name], manifest or abstract. */
-let find_type: (list(member), string) => option(member);
-/* The definition of the last MANIFEST type member named [name]. */
 let find_type_def: (list(member), string) => option(TermBase.Typ.t);

@@ -24,6 +24,16 @@ let get_elem_by_selector = selector => {
   );
 };
 
+/* Projectors take their DOM ids from the syntax, and Exercises draw the same
+ * syntax in two cells. So the id of one is looked up in the selected cell,
+ * which is the one the user works in. Not for use before the render that
+ * follows a click, which may select another cell: see FocusEffect.schedule. */
+let get_elem_in_selected_cell = (id: string): option(Js.t(Dom_html.element)) =>
+  Dom_html.document##querySelector(
+    Js.string(Printf.sprintf(".code-editor.selected [id='%s']", id)),
+  )
+  |> Js.Opt.to_option;
+
 let get_child_with_class = (element: Js.t(Dom_html.element), className) => {
   let rec loop = (sibling: option(Js.t(Dom_html.element))) =>
     switch (sibling) {
@@ -310,48 +320,6 @@ let sync_at_bottom_class = (evt: Js.t(Dom_html.event)): unit =>
       el##.classList##remove(Js.string("at-bottom"));
     };
   };
-/* Play a short tone via Web Audio: one oscillator through a gain envelope
-   (short attack/release so start/stop don't click). One AudioContext is
-   created lazily and shared; resume() every call since browsers keep the
-   context suspended until the first user gesture — tones fired before any
-   gesture (e.g. from a timer) are silently dropped by the browser. */
-let play_tone = (~freq: float, ~ms: float): unit =>
-  Js.Unsafe.fun_call(
-    Js.Unsafe.pure_js_expr(
-      "(function(freq, ms){
-         var w = window;
-         var C = w.AudioContext || w.webkitAudioContext;
-         if (!C) return;
-         var ctx = w.__hazelAudioCtx || (w.__hazelAudioCtx = new C());
-         if (ctx.state === 'suspended') ctx.resume();
-         var t = ctx.currentTime;
-         var dur = Math.max(ms, 1) / 1000;
-         var osc = ctx.createOscillator();
-         var gain = ctx.createGain();
-         osc.frequency.value = freq;
-         gain.gain.setValueAtTime(0, t);
-         gain.gain.linearRampToValueAtTime(0.2, t + 0.01);
-         gain.gain.setValueAtTime(0.2, t + Math.max(dur - 0.03, 0.01));
-         gain.gain.linearRampToValueAtTime(0, t + dur);
-         osc.connect(gain);
-         gain.connect(ctx.destination);
-         osc.start(t);
-         osc.stop(t + dur + 0.01);
-       })",
-    ),
-    [|Js.Unsafe.inject(freq), Js.Unsafe.inject(ms)|],
-  );
-
-let say = (text: string): unit =>
-  Js.Unsafe.fun_call(
-    Js.Unsafe.pure_js_expr(
-      "(function(s){
-         if (typeof speechSynthesis === 'undefined') return;
-         speechSynthesis.speak(new SpeechSynthesisUtterance(s));
-       })",
-    ),
-    [|Js.Unsafe.inject(Js.string(text))|],
-  );
 
 let element_to_node = (element: Js.t(Dom_html.element)): Js.t(Dom.node) =>
   Js.Unsafe.coerce(element);
@@ -698,6 +666,25 @@ let delay = (delay: float, callback: unit => unit) => {
   ();
 };
 
+/* Scroll #main by dy to cancel a layout shift. scrollTop lands on whole px
+ * and x.5 rounds up, so the remainder carries into the next call; dropping
+ * it left code a pixel low under the focus bar and crept the page across
+ * drawer round trips. */
+let main_scroll_carry = ref(0.);
+let scroll_main_by = (dy: float): unit =>
+  Js.Opt.iter(
+    Dom_html.document##getElementById(Js.string("main")),
+    main => {
+      let st: float = Js.Unsafe.get(main, Js.string("scrollTop"));
+      let target = st +. dy +. main_scroll_carry^;
+      Js.Unsafe.set(main, Js.string("scrollTop"), target);
+      let landed: float = Js.Unsafe.get(main, Js.string("scrollTop"));
+      /* rounding only; a clamp at either scroll end isn't carried */
+      main_scroll_carry :=
+        Float.(abs(target -. landed) < 1.) ? target -. landed : 0.;
+    },
+  );
+
 /* Scroll compensation for sample focus bar:
  * When the bar's height changes (appearing/disappearing), adjust #main's
  * scrollTop so visible code doesn't shift. Only compensates when scrolled
@@ -736,7 +723,7 @@ let setup_focus_bar_scroll_compensation = () =>
           let scroll_top: float =
             Js.Unsafe.get(main, Js.string("scrollTop"));
           if (Float.(delta != 0.0) && Float.(scroll_top > 0.0)) {
-            Js.Unsafe.set(main, Js.string("scrollTop"), scroll_top +. delta);
+            scroll_main_by(delta);
           };
         });
       let observer =
@@ -744,7 +731,20 @@ let setup_focus_bar_scroll_compensation = () =>
           Js.Unsafe.global##._ResizeObserver,
           [|Js.Unsafe.inject(callback)|],
         );
-      Js.Unsafe.meth_call(observer, "observe", [|Js.Unsafe.inject(bar)|]);
+      /* border-box: the bar's border appears before its height starts to
+         animate, and get_height measures the border box */
+      Js.Unsafe.meth_call(
+        observer,
+        "observe",
+        [|
+          Js.Unsafe.inject(bar),
+          Js.Unsafe.inject(
+            Js.Unsafe.obj([|
+              ("box", Js.Unsafe.inject(Js.string("border-box"))),
+            |]),
+          ),
+        |],
+      );
     | _ => ()
     };
   };
@@ -902,37 +902,6 @@ module QueryParams = {
     };
   };
 
-  /* Drop the fragment, which is a mode of its own (`#debug`) and never part
-     of a link to a place in the document. */
-  let clear_fragment = (url: Url.url): Url.url =>
-    switch (url) {
-    | Http(u) =>
-      Http({
-        ...u,
-        hu_fragment: "",
-      })
-    | Https(u) =>
-      Https({
-        ...u,
-        hu_fragment: "",
-      })
-    | File(u) =>
-      File({
-        ...u,
-        fu_fragment: "",
-      })
-    };
-
-  /* This page with exactly these parameters: the link to hand someone else,
-     rather than the one in the address bar, which still carries whatever
-     parameters brought this reader here. */
-  let url_with = (args: list((string, string))): string =>
-    switch (Url.Current.get()) {
-    | None => ""
-    | Some(url) =>
-      url |> clear_fragment |> set_arguments(_, args) |> Url.string_of_url
-    };
-
   let set_param = (name: string, value: option(string)) => {
     Url.Current.get()
     |> Option.iter(~f=url => {
@@ -957,9 +926,9 @@ module QueryParams = {
   };
 };
 
-/* Navigate between probe elements in document order.
-   Finds all .live-offside[tabindex] elements, sorts by visual position,
-   and focuses the next/previous one relative to current_id.
+/* Navigate between the probe elements of a cell in document order.
+   Finds the .live-offside[tabindex] elements in the focused one's editor,
+   sorts them by visual position, and focuses the next/previous one.
    When ~skip_unaligned is true, skips probes whose data-cursor-aligned
    attribute is not "true" (i.e. probes with no samples related to
    the current cursor).
@@ -968,17 +937,21 @@ module QueryParams = {
 let navigate_probes =
     (
       ~skip_unaligned: bool=false,
-      current_id: string,
       direction: [
         | `Up
         | `Down
       ],
     )
     : option(Id.t) => {
-  let elements =
-    Dom_html.document##querySelectorAll(
-      Js.string(".live-offside[tabindex]"),
-    );
+  open OptUtil.Syntax;
+  let closest = (el: Js.t(Dom_html.element), selector: string) =>
+    Js.Opt.to_option(el##closest(Js.string(selector)));
+  let probes = ".live-offside[tabindex]";
+  let* current =
+    Js.Opt.to_option(Dom_html.document##.activeElement)
+    |> Option.bind(~f=closest(_, probes));
+  let* editor = closest(current, ".code-editor");
+  let elements = editor##querySelectorAll(Js.string(probes));
   let len = elements##.length;
   /* Collect elements with their bounding rects */
   let items = ref([]);
@@ -1009,12 +982,10 @@ let navigate_probes =
   let current_idx = ref(-1);
   List.iteri(
     ~f=
-      (i, (el, _, _)) => {
-        let id: string = Js.to_string(el##.id);
-        if (String.equal(id, current_id)) {
+      (i, (el, _, _)) =>
+        if (phys_equal(el, Js.Unsafe.coerce(current))) {
           current_idx := i;
-        };
-      },
+        },
     sorted,
   );
   /* Find target, optionally skipping unaligned probes */

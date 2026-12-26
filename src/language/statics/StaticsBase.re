@@ -59,45 +59,6 @@ module Map = {
     | _ => []
     };
 
-  /* Collect all infos whose binding site is `binding_id`, plus `binding_id`
-     itself. Deduplication is handled by accumulating into an `Id.Set`. */
-  let ids_referencing_binding = (m: t, binding_id: Id.t): Id.Set.t =>
-    Id.Map.fold(
-      m,
-      ~init=Id.Set.singleton(binding_id),
-      ~f=(~key as id, ~data as info, acc) =>
-      switch (Info.get_binding_site(info)) {
-      | Some(id') when Id.equal(id', binding_id) => Id.Set.add(acc, id)
-      | _ => acc
-      }
-    );
-
-  /* IDs to highlight for a variable/type/constructor reference:
-   * all infos that resolve to the same binding site id, plus the binding id. */
-  let var_highlight_ids = (m: t, ci: Info.t): list(Id.t) => {
-    let binding_id =
-      switch (Info.get_binding_site(ci)) {
-      | Some(_) as b => b
-      | None =>
-        switch (ci) {
-        | Info.InfoPat({ user_term: { term: Var(_), _ }, _ })
-        | Info.InfoTPat({ user_term: { term: Var(_), _ }, _ })
-        | Info.InfoTyp({
-            user_term: { term: Var(_), _ },
-            expects:
-              TypExpectation.ConstructorExpected(_, _) |
-              TypExpectation.VariantExpected(_),
-            _,
-          }) =>
-          Some(Info.id_of(ci))
-        | _ => None
-        }
-      };
-    Option.value_map(binding_id, ~default=[], ~f=binding_id =>
-      Id.Set.to_list(ids_referencing_binding(m, binding_id))
-    );
-  };
-
   let parent_ci_of = (map: t, id: Id.t): option(Info.t) => {
     let* ci = lookup(id, map);
     let* parent_id = Info.parent_id_of(ci);
@@ -107,6 +68,190 @@ module Map = {
   let parent_term_of = (map: t, id: Id.t): option(Any.t) => {
     let* ci = parent_ci_of(map, id);
     Info.any_of(ci);
+  };
+
+  /* Where the member `x` of `m.x` is declared: the name of that item in the
+     signature of the module, which is the module's own where it has none. */
+  let member_binding_site = (m: t, info: Info.t): option(Id.t) =>
+    switch (info, parent_ci_of(m, Info.id_of(info))) {
+    | (
+        InfoLabel({
+          cls: Exp(ModuleMember),
+          user_term: { term: Label(name), _ },
+          ctx,
+          _,
+        }),
+        Some(InfoExp({ user_term: { term: Dot(e, _), _ }, _ })),
+      ) =>
+      let* e_info = lookup(Exp.rep_id(e), m);
+      let* s =
+        switch (e_info) {
+        | InfoExp({ elab_syn_ty, _ }) => Typ.head_sig(ctx, elab_syn_ty)
+        /* A module is an expression. */
+        | _ => None
+        };
+      let* id = Sig.value_name_id(Sig.items(s), name);
+      Id.equal(id, Id.invalid) ? None : Some(id);
+    /* Only a member's name in an expression is one. */
+    | _ => None
+    };
+
+  /* Where the label of a projection in a type is declared: for `T` in `M.T`
+     the item of the module's signature, and for `x` in `R.x` the entry's own
+     label. The parent holds what is projected from. A label the path goes on
+     from is a module's if there is one, and the last one a type's
+     (Typ.projected_from). */
+  let label_binding_site = (m: t, info: Info.t): option(Id.t) => {
+    let* (name, ctx) =
+      switch (info) {
+      | InfoLabel({ user_term: { term: Label(name), _ }, ctx, _ }) =>
+        Some((name, ctx))
+      /* Only the label of a projection names a declaration elsewhere. */
+      | _ => None
+      };
+    let* (carrier, goes_on) =
+      switch (parent_ci_of(m, Info.id_of(info))) {
+      | Some(
+          InfoTyp({
+            ty: { term: ProdProjection(carrier, _), _ },
+            expects,
+            _,
+          }),
+        ) =>
+        Some((carrier, TypExpectation.equal(expects, ProductExpected)))
+      /* A label beside no projection, as in `(x=Int)`, declares itself. */
+      | _ => None
+      };
+    let* id =
+      switch (Typ.path_sig(ctx, carrier)) {
+      | Some(items) =>
+        let resolved = Typ.resolved_items(Closed(items));
+        let is_module_item = (item: Sig.t) =>
+          Option.exists(Sig.typ_of_item(item), ~f=Typ.is_module(ctx));
+        let declared = (~as_module) =>
+          List.find_map(resolved, ~f=(item: Sig.t) =>
+            switch (item.term) {
+            | SigType(tp, _)
+                when
+                  !as_module
+                  && Option.exists(TPat.head_name_of(tp), ~f=x =>
+                       String.equal(TyVar.written(x), name)
+                     ) =>
+              Some(TPat.rep_id(tp))
+            | SigModule(_)
+            | SigLet(_) when as_module && is_module_item(item) =>
+              Sig.value_name_id([item], name)
+            | SigType(_)
+            | SigModule(_)
+            | SigLet(_)
+            | Invalid(_)
+            | EmptyHole
+            | MultiHole(_) => None
+            }
+          );
+        Option.first_some(
+          goes_on ? declared(~as_module=true) : None,
+          declared(~as_module=false),
+        );
+      | None =>
+        let* entries = Typ.path_prod(ctx, carrier);
+        List.find_map(entries, ~f=(entry: TupleEntry.t(Typ.t)) =>
+          switch (entry) {
+          | Labeled(_, { term: Label(l), _ } as label, _)
+              when String.equal(l, name) =>
+            Some(Label.rep_id(label))
+          | Labeled(_)
+          | Unlabeled(_) => None
+          }
+        );
+      };
+    Id.equal(id, Id.invalid) ? None : Some(id);
+  };
+
+  /* Map-aware binding-site lookup. For `Label`s in projection
+     position the binding lives outside the term itself — in the
+     enclosing `ProdProjection`'s carrier — so we need the map to
+     walk to it. Other forms route through the pure
+     `Info.get_binding_site`. */
+  let own_binding_site_of = (m: t, info: Info.t): option(Id.t) =>
+    switch (Info.get_binding_site(info)) {
+    | Some(_) as b => b
+    | None =>
+      Option.first_some(
+        member_binding_site(m, info),
+        label_binding_site(m, info),
+      )
+    };
+
+  /* As own_binding_site_of, where a projected type (`M.T`) has the binding site
+     of its label: at the label, the caret indicates the projection. */
+  let binding_site_of = (m: t, info: Info.t): option(Id.t) =>
+    switch (info) {
+    | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
+      Option.bind(
+        lookup(Label.rep_id(label), m),
+        ~f=own_binding_site_of(m),
+      )
+    | InfoTyp(_)
+    | InfoExp(_)
+    | InfoPat(_)
+    | InfoTPat(_)
+    | InfoDrv(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | Secondary(_) => own_binding_site_of(m, info)
+    };
+
+  /* Collect all infos whose binding site is `binding_id`, plus `binding_id`
+     itself. Of a projected type only the label is one, not the projection.
+     Deduplication is handled by accumulating into an `Id.Set`. */
+  let ids_referencing_binding = (m: t, binding_id: Id.t): Id.Set.t =>
+    Id.Map.fold(
+      m,
+      ~init=Id.Set.singleton(binding_id),
+      ~f=(~key as id, ~data as info, acc) =>
+      switch (own_binding_site_of(m, info)) {
+      | Some(id') when Id.equal(id', binding_id) => Id.Set.add(acc, id)
+      | _ => acc
+      }
+    );
+
+  /* IDs to highlight for a variable/type/constructor reference:
+   * all infos that resolve to the same binding site id, plus the binding id. */
+  let var_highlight_ids = (m: t, ci: Info.t): list(Id.t) => {
+    let binding_id =
+      switch (binding_site_of(m, ci)) {
+      | Some(_) as b => b
+      | None =>
+        switch (ci) {
+        | Info.InfoPat({ user_term: { term: Var(_), _ }, _ })
+        | Info.InfoTPat({ user_term: { term: Var(_), _ }, _ })
+        | Info.InfoMPat({ user_term: { term: Var(_), _ }, _ })
+        | Info.InfoTyp({
+            user_term: { term: Var(_), _ },
+            expects:
+              TypExpectation.ConstructorExpected(_, _) |
+              TypExpectation.VariantExpected(_),
+            _,
+          }) =>
+          Some(Info.id_of(ci))
+        | InfoDrv(_)
+        | InfoExp(_)
+        | InfoPat(_)
+        | InfoTyp(_)
+        | InfoTPat(_)
+        | InfoMod(_)
+        | InfoSig(_)
+        | InfoMPat(_)
+        | InfoLabel(_)
+        | Secondary(_) => None
+        }
+      };
+    Option.value_map(binding_id, ~default=[], ~f=binding_id =>
+      Id.Set.to_list(ids_referencing_binding(m, binding_id))
+    );
   };
 
   /* Starting from a binding site id (possibly inside a deep pattern),
@@ -124,18 +269,26 @@ module Map = {
         switch (ci) {
         | InfoExp({ user_term: { term: Let(pat, def, _), _ }, _ })
         | InfoMod({ user_term: { term: ModLet(pat, def), _ }, _ }) =>
-          /* Pat.bindings drops the function-definition sugar's name: match
-             that binding too, else the enclosing let is never found. */
-          let binds = Pat.bindings(pat) @ Pat.bindings(Pat.binder(pat));
-          List.exists(binds, ~f=(b: Binding.t) => Id.equal(b.id, binding_id))
-            ? Some(IdTagged.rep_id(def)) : climb(rest);
+          List.exists(
+            ~f=(b: Binding.t) => Id.equal(b.id, binding_id),
+            Pat.bindings(SugaredLet.binder(pat)),
+          )
+            ? Some(IdTagged.rep_id(def)) : climb(rest)
         | InfoMod({ user_term: { term: ModuleMod(mp, def), _ }, _ }) =>
           List.exists(Pat.bindings(MPat.to_pat(mp)), ~f=(b: Binding.t) =>
             Id.equal(b.id, binding_id)
           )
             ? Some(IdTagged.rep_id(def)) : climb(rest)
         | InfoExp(_) => None
-        | _ => climb(rest)
+        | InfoDrv(_)
+        | InfoPat(_)
+        | InfoTyp(_)
+        | InfoTPat(_)
+        | InfoMod(_)
+        | InfoSig(_)
+        | InfoMPat(_)
+        | InfoLabel(_)
+        | Secondary(_) => climb(rest)
         };
       };
     climb(Info.ancestors_of(ci_binder));
@@ -159,6 +312,16 @@ module Map = {
     | _ => None
     };
 
+  /* Of a type as written, or as closed */
+  let kind_of = (m: t, ty: Typ.t): option(TypKind.t) =>
+    switch (lookup_typ(Typ.rep_id(ty), m)) {
+    | Some({ user_term, ty: closed, typ_kind, _ })
+        when phys_equal(user_term, ty) || phys_equal(closed, ty) =>
+      Some(typ_kind)
+    | Some(_)
+    | None => None
+    };
+
   let ty_of = (id: Id.t, m: t): option(Typ.t) =>
     switch (lookup(id, m)) {
     | Some(InfoExp({ elab_syn_ty, _ })) => Some(elab_syn_ty)
@@ -167,6 +330,18 @@ module Map = {
     | _ => None
     };
 
+  let replace_exp = (ids: list(Id.t), info: Info.exp, m: t): t => {
+    let info =
+      switch (Option.bind(List.hd(ids), ~f=lookup_exp(_, m))) {
+      | Some({ program, _ }) => {
+          ...info,
+          program,
+        }
+      | None => info
+      };
+    add_info(ids, InfoExp(info), m);
+  };
+
   let ctx_of = (id: Id.t, m: t): option(Ctx.t) =>
     Option.map(lookup(id, m), ~f=Info.ctx_of);
 
@@ -174,11 +349,94 @@ module Map = {
     Option.value_map(lookup(id, m), ~default=[], ~f=Info.ancestors_of);
 };
 
+/* Records `info` in place of the Info of the expression with this id. An
+   expression with several ids, as a list has, has its Info at each. They stay
+   alike: what goes through the errors tells one from two by that. */
+let put_exp = (id: Id.t, info: Info.exp, m: Map.t): Map.t => {
+  let ids = Exp.info_ids(info.user_term);
+  let ids = List.mem(ids, id, ~equal=Id.equal) ? ids : [id, ...ids];
+  Map.add_info(ids, InfoExp(info), m);
+};
+
+/* Records the expressions in `path`, outermost first, as what the elaborated
+   program has at their ids. For in_program, and for a rule that cannot use it. */
+let record_program =
+    (~co_ctx=?, ~probe_targets=?, path: list(Exp.t), m: Map.t): Map.t => {
+  let with_more = (program: Info.program): Info.program => {
+    ...program,
+    co_ctx:
+      Option.value_map(co_ctx, ~default=program.co_ctx, ~f=co_ctx =>
+        CoCtx.union([program.co_ctx, co_ctx])
+      ),
+    probe_targets:
+      Option.value_map(probe_targets, ~default=program.probe_targets, ~f=more =>
+        SubexpProbeTargets.union_all([more, program.probe_targets])
+      ),
+  };
+  let adds_nothing = Option.is_none(co_ctx) && Option.is_none(probe_targets);
+  List.fold(
+    path,
+    ~init=([], m),
+    ~f=((around, m), e) => {
+      let id = Exp.rep_id(e);
+      switch (e.term, Map.lookup_exp(id, m)) {
+      | (_, Some({ program, _ } as info)) =>
+        let inserted = List.rev(around);
+        let is_recorded =
+          adds_nothing
+          && phys_equal(program.program_term, e)
+          && List.equal(phys_equal, program.inserted, inserted);
+        let recorded = () =>
+          put_exp(
+            id,
+            {
+              ...info,
+              program:
+                with_more({
+                  ...program,
+                  program_term: e,
+                  inserted,
+                }),
+            },
+            m,
+          );
+        ([], is_recorded ? m : recorded());
+      | (Asc(_) | FixF(_), None) => ([e, ...around], m)
+      /* Statics made this one, and evaluation finds no entry for it. */
+      | (_, None) => ([], m)
+      };
+    },
+  )
+  |> snd;
+};
+
+/* Changes `d`, the elaboration of an expression that has its Info, and records
+   the result in one step.
+
+   Info.program is what the elaborated program has at an id. The incremental
+   cache looks an entry up by the id of what it evaluates, and compares
+   Info.program there: the term, and what the term's names stand for. If the
+   program has something else there, an edit of the difference gives a stale
+   result. So a rule that changes an elaboration it got from a rule below, or
+   puts something around it under the same id, does it through here. Casts that
+   a rule puts around its parts need not: they have ids of their own, and
+   without an entry they are evaluated each time.
+
+   `co_ctx` and `probe_targets` are what these depend on besides what their
+   Infos say. Too much only costs reuse. test/ProgramEntries.re checks all
+   this. */
+let in_program =
+    (~co_ctx=?, ~probe_targets=?, change: Exp.t => Exp.t, d: Exp.t, m: Map.t)
+    : (Exp.t, Map.t) => {
+  let d = change(d);
+  (d, record_program(~co_ctx?, ~probe_targets?, Exp.value_path(d), m));
+};
+
 let set_marks_exp = (m: Map.t, e: Exp.t, marks: list(Mark.t)): Map.t =>
   switch (Map.lookup(Exp.rep_id(e), m)) {
   | Some(Info.InfoExp(info)) =>
     Map.add_info(
-      IdTagged.ids(info.user_term),
+      Exp.info_ids(info.user_term),
       InfoExp({
         ...info,
         marks,
@@ -192,7 +450,7 @@ let append_mark_exp = (m: Map.t, e: Exp.t, extra: list(Mark.t)): Map.t =>
   switch (Map.lookup(Exp.rep_id(e), m)) {
   | Some(Info.InfoExp(info)) =>
     Map.add_info(
-      IdTagged.ids(info.user_term),
+      Exp.info_ids(info.user_term),
       InfoExp({
         ...info,
         marks: info.marks @ extra,
@@ -202,33 +460,146 @@ let append_mark_exp = (m: Map.t, e: Exp.t, extra: list(Mark.t)): Map.t =>
   | _ => m
   };
 
-let set_label_sort_exp = (m: Map.t, e: Exp.t, label_sort: bool): Map.t =>
-  switch (Map.lookup(Exp.rep_id(e), m)) {
-  | Some(Info.InfoExp(info)) =>
+let set_marks_label = (m: Map.t, l: Label.t, marks: list(Mark.t)): Map.t =>
+  switch (Map.lookup(Label.rep_id(l), m)) {
+  | Some(Info.InfoLabel(info)) =>
     Map.add_info(
       IdTagged.ids(info.user_term),
-      InfoExp({
+      InfoLabel({
         ...info,
-        label_sort,
+        marks,
       }),
       m,
     )
-  | _ => m
+  | Some(
+      InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+      InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      Secondary(_),
+    )
+  | None => m
   };
 
-let set_dot_labels_exp =
-    (m: Map.t, e: Exp.t, dot_labels: list(string)): Map.t =>
-  switch (Map.lookup(Exp.rep_id(e), m)) {
-  | Some(Info.InfoExp(info)) =>
-    Map.add_info(
-      IdTagged.ids(info.user_term),
-      InfoExp({
-        ...info,
-        dot_labels,
-      }),
-      m,
+/* Add marks to the type `t`'s info, which then has no ok message. None if
+   `t` has no info of its own. */
+let append_mark_typ =
+    (m: Map.t, t: Typ.t, extra: list(Mark.t)): option(Map.t) =>
+  switch (Map.lookup(Typ.rep_id(t), m)) {
+  | Some(Info.InfoTyp(info)) =>
+    Some(
+      Map.add_info(
+        Typ.info_ids(info.user_term),
+        InfoTyp({
+          ...info,
+          marks: info.marks @ extra,
+          message: None,
+        }),
+        m,
+      ),
     )
-  | _ => m
+  | Some(
+      InfoExp(_) | InfoPat(_) | InfoDrv(_) | InfoTPat(_) | InfoMod(_) |
+      InfoSig(_) |
+      InfoMPat(_) |
+      InfoLabel(_) |
+      Secondary(_),
+    )
+  | None => None
+  };
+
+/* append_mark_exp for whichever sort `any` is; sorts without marks on their
+   info are left alone */
+let append_mark_any = (m: Map.t, any: Any.t, extra: list(Mark.t)): Map.t =>
+  switch (any) {
+  | Exp(e) => append_mark_exp(m, e, extra)
+  | Pat(p) =>
+    switch (Map.lookup(Pat.rep_id(p), m)) {
+    | Some(Info.InfoPat(info)) =>
+      Map.add_info(
+        Pat.info_ids(info.user_term),
+        InfoPat({
+          ...info,
+          marks: info.marks @ extra,
+        }),
+        m,
+      )
+    | Some(
+        InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoTyp(_) | InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        Secondary(_),
+      )
+    | None => m
+    }
+  | Typ(t) => append_mark_typ(m, t, extra) |> Option.value(~default=m)
+  | Label(l) =>
+    switch (Map.lookup(Label.rep_id(l), m)) {
+    | Some(Info.InfoLabel(info)) =>
+      Map.add_info(
+        IdTagged.ids(info.user_term),
+        InfoLabel({
+          ...info,
+          marks: info.marks @ extra,
+        }),
+        m,
+      )
+    | Some(
+        InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        Secondary(_),
+      )
+    | None => m
+    }
+  | TPat(tp) =>
+    switch (Map.lookup(TPat.rep_id(tp), m)) {
+    | Some(Info.InfoTPat(info)) =>
+      Map.add_info(
+        IdTagged.ids(info.user_term),
+        InfoTPat({
+          ...info,
+          marks: info.marks @ extra,
+          message: None,
+        }),
+        m,
+      )
+    | Some(
+        InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        Secondary(_),
+      )
+    | None => m
+    }
+  | MPat(mp) =>
+    switch (Map.lookup(MPat.rep_id(mp), m)) {
+    | Some(Info.InfoMPat(info)) =>
+      Map.add_info(
+        IdTagged.ids(info.user_term),
+        InfoMPat({
+          ...info,
+          marks: info.marks @ extra,
+        }),
+        m,
+      )
+    | Some(
+        InfoLabel(_) | InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) |
+        InfoTPat(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        Secondary(_),
+      )
+    | None => m
+    }
+  | Rul(_)
+  | Drv(_)
+  | Mod(_)
+  | Sig(_)
+  | Any(_) => m
   };
 
 let map_m = (f, xs, m: Map.t) =>
@@ -245,20 +616,12 @@ let map_m2 = (f, xs, ys, m: Map.t) =>
 
 let syn = Unknown(SynSwitch) |> Typ.temp;
 
-/* The relation the subsumption step checks between the expectation and the
-   synthesized type: consistency, or at a coercion site (`coercible`, set by
-   an ascription, an annotated binder or an application argument on its
-   operand) coercive subtyping, which seals a wider module. */
-let subsume = (~coercible, ctx: Ctx.t, ana: Typ.t, syn: Typ.t): option(Typ.t) =>
-  coercible
-    ? Typ.coercion(ctx, ~from=syn, ~to_=ana) : Typ.meet(ctx, ana, syn);
-
 /* Type after hole fixing: best type consistent with analysis expectation and
-   statics synthetic type. On failure, prefer syn under synthesis and ana
-   under analysis. */
-let fixed_typ =
-    (~coercible=false, ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
-  switch (subsume(~coercible, ctx, ana, elab_syn_ty)) {
+   statics synthetic type ([met], their Typ.meet). On meet failure, prefer syn
+   under synthesis and ana under analysis. */
+let settled_typ =
+    (~met: option(Typ.t), ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
+  switch (met) {
   | Some(ty) => ty
   | None =>
     if (Typ.is_syn_plus(ana)) {
@@ -268,137 +631,282 @@ let fixed_typ =
     }
   };
 
-/* `syn` refined by `ana` where the two agree: their meet if they have one;
-   otherwise, for products of one size, arrows, lists, entries whose labels
-   agree or of which only one has a label, the arguments of the constructors
-   two sums share, or the bodies of two `poly` or two `rec` types read under
-   one binder, each part refined on its own; otherwise `syn`. A `rec` type is
-   read as its unrolling beside a type of another form. So a binder that
-   conflicts with `ana` in one part still has what `ana` expects of the
-   others.
+let fixed_typ = (ctx: Ctx.t, ana: Typ.t, elab_syn_ty: Typ.t): Typ.t =>
+  settled_typ(~met=Typ.meet(ctx, ana, elab_syn_ty), ana, elab_syn_ty);
 
-   `seen` holds the pairs being refined through an unrolling on the way here,
-   as in Typ.meet. At a pair in it, the types only repeat, and `syn` is kept
-   as it is. */
-let rec refined_where_consistent =
-        (~seen: list((Typ.t, Typ.t))=[], ctx: Ctx.t, ana: Typ.t, syn: Typ.t)
-        : Typ.t =>
-  switch (Typ.meet(ctx, ana, syn)) {
-  | Some(ty) => ty
-  | None =>
-    let refine = refined_where_consistent(~seen, ctx);
-    let under_binder = (ana_tp, ana_body, syn_tp, syn_body) => {
-      let tp = Typ.shared_binder(ana_tp, syn_tp);
-      let o = Typ.open_binder(ctx, tp);
-      (
-        tp,
-        o.leave(
-          refined_where_consistent(
-            ~seen,
-            o.ctx,
-            o.enter(ana_body),
-            o.enter(syn_body),
-          ),
-        ),
-      );
-    };
-    let ana_head = Typ.weak_head_normalize(ctx, ana);
-    let syn_head = Typ.weak_head_normalize(ctx, syn);
-    switch (ana_head.term, syn_head.term) {
-    | (TupLabel(ana_label, ana_ty), TupLabel(syn_label, syn_ty)) =>
-      switch (Typ.meet(ctx, ana_label, syn_label)) {
-      | Some(label) => TupLabel(label, refine(ana_ty, syn_ty)) |> Typ.temp
-      | None => syn
-      }
-    /* A label on one side only is all that conflicts there: it is set
-       aside, as match_entries does, and the types are refined. */
-    | (_, TupLabel(syn_label, syn_ty)) =>
-      TupLabel(syn_label, refine(ana, syn_ty)) |> Typ.temp
-    | (TupLabel(_, ana_ty), _) => refine(ana_ty, syn)
-    | (Prod(anas), Prod(syns)) when List.length(anas) == List.length(syns) =>
-      /* Paired by label where they share one, as a tuple's entries are,
-         and otherwise in order. The result keeps syn's order. */
-      let anas =
-        LabeledTuple.rearrange(
-          Typ.match_tup_label, Typ.match_tup_label, syns, anas, (_, ana) =>
-          ana
+/* Whether two callees of type applications are the same type function, though
+   possibly at other arguments: `Result(String)` and `Result(Int)` are. */
+let rec same_type_function = (ctx: Ctx.t, fn1: Typ.t, fn2: Typ.t): bool =>
+  Typ.equal_up_to_aliases(ctx, fn1, fn2)
+  || (
+    switch (Typ.strip_wrappers(fn1).term, Typ.strip_wrappers(fn2).term) {
+    | (TypParamAp(fn1, _), TypParamAp(fn2, _)) =>
+      same_type_function(ctx, fn1, fn2)
+    /* Only an application has a callee of its own. */
+    | _ => false
+    }
+  );
+
+/* How many times refined_where_consistent unrolls a type function that calls
+   itself. Its argument can double each time. */
+let max_refining_unrollings = 8;
+
+/* `syn` refined by `ana` where the two agree: their meet if they have one;
+   otherwise, for products of one size (entry by entry, unless the two have
+   different labels), arrows, lists, the arguments of the constructors two
+   sums share, those of one type function applied twice, or the bodies of two
+   `poly`, two `abs` or two `rec` types read under one binder, each part
+   refined on its own; otherwise `syn`. A recursive type is read as its
+   unrolling beside a type of another form. So a binder that conflicts with
+   `ana` in one part still has what `ana` expects of the others.
+
+   `seen` holds the pairs being refined through an unrolling on the way here.
+   At a pair in it, the types only repeat, and `syn` is kept as it is. A type
+   function that calls itself at an argument that grows, `P((a, a))` in `P(a)`,
+   never repeats: `unrollings` is how many are left, in all. */
+let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
+  let unrollings = ref(max_refining_unrollings);
+  let rec go =
+          (~seen: list((Typ.t, Typ.t)), ctx: Ctx.t, ana: Typ.t, syn: Typ.t)
+          : Typ.t =>
+    switch (Typ.meet(ctx, ana, syn)) {
+    | Some(ty) => ty
+    | None =>
+      let refine = go(~seen, ctx);
+      let under_binders = (form, (ana_tp, ana_body), (syn_tp, syn_body)) =>
+        switch (Typ.shared_binders(ctx, ana_tp, ana_body, syn_tp, syn_body)) {
+        | Some((tp, ana_body, syn_body)) =>
+          form(tp, go(~seen, Typ.bind_apart(ctx, tp), ana_body, syn_body))
+          |> Typ.temp
+        /* They bind different numbers of variables. */
+        | None => syn
+        };
+      let refine_entry = (ana, syn) => {
+        let refined = TupleEntry.map(refine(TupleEntry.value(ana)), syn);
+        /* As in a meet, `?` takes no label where either says so. */
+        Typ.closed_if(
+          Typ.is_closed(ana) || Typ.is_closed(syn),
+          switch (
+            TupleEntry.line_up(Typ.label_claim(ana), Typ.label_claim(syn))
+          ) {
+          | Agree(slot)
+          | NotKnownYet(slot) =>
+            TupleEntry.with_slot(slot, TupleEntry.value(refined))
+          | Differ =>
+            switch (
+              TupleEntry.known_label_name(ana),
+              TupleEntry.known_label_name(syn),
+            ) {
+            | (Some(_), Some(_)) => syn
+            /* A label on one side only is all that conflicts there: it is set
+               aside, as match_entries does, and the types are refined. */
+            | (Some(_), None)
+            | (None, Some(_) | None) => refined
+            }
+          },
         );
-      Prod(List.map2_exn(anas, syns, ~f=refine)) |> Typ.temp;
-    | (Arrow(ana_in, ana_out), Arrow(syn_in, syn_out)) =>
-      Arrow(refine(ana_in, syn_in), refine(ana_out, syn_out)) |> Typ.temp
-    | (List(ana_elem), List(syn_elem)) =>
-      List(refine(ana_elem, syn_elem)) |> Typ.temp
-    | (Sum(ana_ctrs), Sum(syn_ctrs)) =>
-      Sum(ConstructorMap.refine(refine, ~ana=ana_ctrs, ~syn=syn_ctrs))
-      |> Typ.temp
-    | (Poly(ana_tp, ana_body), Poly(syn_tp, syn_body)) =>
-      let (tp, body) = under_binder(ana_tp, ana_body, syn_tp, syn_body);
-      Poly(tp, body) |> Typ.temp;
-    | (Rec(ana_tp, ana_body), Rec(syn_tp, syn_body)) =>
-      let (tp, body) = under_binder(ana_tp, ana_body, syn_tp, syn_body);
-      Rec(tp, body) |> Typ.temp;
-    /* A rec type is its unrolling, whatever form the other type has. */
-    | (Rec(_), _)
-    | (_, Rec(_))
-        when
-          !
-            List.exists(seen, ~f=((ana, syn)) =>
-              Typ.fast_equal(ana, ana_head) && Typ.fast_equal(syn, syn_head)
-            ) =>
-      switch (Typ.unroll(ana_head), Typ.unroll(syn_head)) {
-      | (Some(ana_unrolled), Some(syn_unrolled)) =>
+      };
+      let is_recursive = ty => Option.is_some(Typ.recursive_head(ty));
+      let is_application = (ty: Typ.t) =>
+        switch (ty.term) {
+        | TypParamAp(_) => true
+        /* Every other form is none. */
+        | _ => false
+        };
+      let is_seen = (ana, syn) =>
+        List.exists(seen, ~f=((ana', syn')) =>
+          Typ.fast_equal(ana', ana) && Typ.fast_equal(syn', syn)
+        );
+      let unapplied = ty => Typ.weak_head_normalize(~apply=false, ctx, ty);
+      let by_arguments =
+        switch (unapplied(ana).term, unapplied(syn).term) {
+        | (TypParamAp(ana_fn, ana_arg), TypParamAp(syn_fn, syn_arg))
+            when same_type_function(ctx, ana_fn, syn_fn) =>
+          switch (
+            List.map2(
+              TypDeferral.slots(ana_arg),
+              TypDeferral.slots(syn_arg),
+              ~f=refine,
+            )
+          ) {
+          | Ok([arg]) =>
+            Some(TypParamAp(refine(ana_fn, syn_fn), arg) |> Typ.temp)
+          | Ok(args) =>
+            Some(
+              TypParamAp(refine(ana_fn, syn_fn), TypTuple(args) |> Typ.temp)
+              |> Typ.temp,
+            )
+          | Unequal_lengths => None
+          }
+        /* Any other two types have no arguments to compare. */
+        | _ => None
+        };
+      switch (by_arguments) {
+      | Some(ty) => ty
+      | None =>
+        let ana_head = Typ.weak_head_normalize(ctx, ana);
+        let syn_head = Typ.weak_head_normalize(ctx, syn);
         let refined =
-          refined_where_consistent(
-            ~seen=[(ana_head, syn_head), ...seen],
-            ctx,
-            ana_unrolled,
-            syn_unrolled,
-          );
-        Typ.fast_equal(refined, syn_unrolled) ? syn : refined;
-      /* A type with no unrolling has no parts. */
-      | (None, _)
-      | (_, None) => syn
-      }
-    /* Nothing of ana is lost by keeping syn here:
-       - Two forms that differ conflict as a whole: no part of one answers to
-         a part of the other. Nor do the entries of products of different sizes
-         line up.
-       - Atom, DrvQuoteTy, Label, ExplicitNonlabel, and a Var that is still
-         one once normalized have no parts. ProofOf holds an expression, which
-         either is the one expected or is not.
-       - Unknown meets every type, so it does not get here.
-       - Parens, Projector, ProdProjection and ProdExtension are normalized
-         away.
-       - Sig is desugared to a product where a written type enters statics.
-       - Rec gets here only where it repeats a pair in `seen`. */
-    | (
-        Prod(_) | Arrow(_) | Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) |
-        List(_) |
-        Sum(_) |
-        ExplicitNonlabel |
-        Label(_) |
-        Parens(_) |
-        Splice(_) |
-        Projector(_) |
-        Rec(_) |
-        Poly(_) |
-        ProofOf(_) |
-        ProdProjection(_) |
-        ProdExtension(_) |
-        Sig(_) |
-        TypeMember(_),
-        _,
-      ) => syn
+          switch (ana_head.term, syn_head.term) {
+          | (Prod(anas), Prod(syns))
+              when List.length(anas) == List.length(syns) =>
+            /* Paired by label where they share one, as a tuple's entries are,
+               and otherwise in order. The result keeps syn's order. */
+            let anas =
+              TupleEntry.arrange(
+                ~place=Typ.label_claim,
+                ~entry=Typ.label_claim,
+                syns,
+                anas,
+              );
+            Prod(List.map2_exn(anas, syns, ~f=refine_entry)) |> Typ.temp;
+          | (Arrow(ana_in, ana_out), Arrow(syn_in, syn_out)) =>
+            Arrow(refine(ana_in, syn_in), refine(ana_out, syn_out))
+            |> Typ.temp
+          | (List(ana_elem), List(syn_elem)) =>
+            List(refine(ana_elem, syn_elem)) |> Typ.temp
+          | (Sum(ana_ctrs), Sum(syn_ctrs)) =>
+            Sum(ConstructorMap.refine(refine, ~ana=ana_ctrs, ~syn=syn_ctrs))
+            |> Typ.temp
+          | (Poly(ana_tp, ana_body), Poly(syn_tp, syn_body)) =>
+            under_binders(
+              (tp, body) => Poly(tp, body),
+              (ana_tp, ana_body),
+              (syn_tp, syn_body),
+            )
+          | (TypAbs(ana_tp, ana_body), TypAbs(syn_tp, syn_body)) =>
+            under_binders(
+              (tp, body) => TypAbs(tp, body),
+              (ana_tp, ana_body),
+              (syn_tp, syn_body),
+            )
+          | (Rec(ana_tp, ana_body), Rec(syn_tp, syn_body)) =>
+            under_binders(
+              (tp, body) => Rec(tp, body),
+              (ana_tp, ana_body),
+              (syn_tp, syn_body),
+            )
+          /* A recursive type is its unrolling, whatever form the other type
+             has. */
+          | (Rec(_) | TypParamAp(_), _)
+          | (_, Rec(_) | TypParamAp(_))
+              when
+                (is_recursive(ana_head) || is_recursive(syn_head))
+                && !is_seen(ana_head, syn_head)
+                && (
+                  !(is_application(ana_head) || is_application(syn_head))
+                  || unrollings^ > 0
+                ) =>
+            if (is_application(ana_head) || is_application(syn_head)) {
+              unrollings := unrollings^ - 1;
+            };
+            switch (Typ.unroll(ctx, ana_head), Typ.unroll(ctx, syn_head)) {
+            | (Some(ana_unrolled), Some(syn_unrolled)) =>
+              let refined =
+                go(
+                  ~seen=[(ana_head, syn_head), ...seen],
+                  ctx,
+                  ana_unrolled,
+                  syn_unrolled,
+                );
+              Typ.fast_equal(refined, syn_unrolled) ? syn : refined;
+            /* A type with no unrolling has no parts. */
+            | (None, _)
+            | (_, None) => syn
+            };
+          /* Nothing of ana is lost by keeping syn here:
+             - Two forms that differ conflict as a whole: no part of one answers
+               to a part of the other. Nor do the entries of products of
+               different sizes line up, or the arguments of two type functions.
+             - Atom, DrvQuoteTy, Label, Deferral, and a Var that is still
+               one once normalized have no parts. ProofOf holds an expression,
+               which either is the one expected or is not.
+             - Unknown meets every type, so it does not get here.
+             - Parens, Projector, ProdProjection and ProdExtension are normalized
+               away.
+             - Two signatures are kept apart whole: each is a module's type as it
+               was written.
+             - TypTuple is only ever the arguments of an application.
+             - A recursive type gets here only where it repeats a pair in `seen`,
+               or once there are no `unrollings` left. */
+          | (
+              Prod(_) | Arrow(_) | Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) |
+              List(_) |
+              Sum(_) |
+              Deferral |
+              Label(_) |
+              Parens(_) |
+              Projector(_) |
+              Splice(_) |
+              Rec(_) |
+              Poly(_) |
+              TypAbs(_) |
+              TypParamAp(_) |
+              TypTuple(_) |
+              ProofOf(_) |
+              ProdProjection(_) |
+              ProdExtension(_) |
+              TypeMember(_) |
+              Sig(_),
+              _,
+            ) => syn
+          };
+        /* By its names where nothing refines it. */
+        Typ.fast_equal(refined, syn_head) ? syn : refined;
+      };
     };
+  go(~seen=[], ctx, ana, syn);
+};
+
+/* The type that the binder of a recursive `let` gives the names in it, where the
+   definition is of type `ty`: a type that is written on it, or on one of the
+   functions of a tuple, as it is written, and `ty` where none is. `p` is the
+   binder's elaboration, and `m` has its infos.
+
+   Unlike fix_body_ana below, which goes through a binder too: here what is
+   written stays, though the definition says more. The names in
+   `let f : Int -> ? = …` are of type `Int -> ?`, whatever it returns. There, for
+   a `fix` as the user wrote it, what is written is made more precise by what the
+   place expects, as that is what the body is checked against. */
+let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
+  switch (p.term, MatchedTyp.head(ctx, ty).term) {
+  | (Parens(p) | Projector(_, p) | Splice(p), _) =>
+    binder_typ(ctx, m, ty, p)
+  | (Asc(_), _) =>
+    switch (Map.lookup_pat(Pat.rep_id(p), m)) {
+    | Some({ syn_ty, _ }) => syn_ty
+    /* Not written, but inserted by elaboration. */
+    | None => ty
+    }
+  | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
+    Prod(
+      List.map2_exn(tys, ps, ~f=(ty, p) =>
+        TupleEntry.map(
+          ty => binder_typ(ctx, m, ty, TupleEntry.value(p)),
+          ty,
+        )
+      ),
+    )
+    |> Typ.temp
+  /* No type is written on these. One written on a part of any but a tuple is
+     a cast of that part, and a tuple gets here only where the definition's type
+     has no entry for each of its own. */
+  | (
+      Tuple(_) | Var(_) | Wild | Invalid(_) | EmptyHole | MultiHole(_) | Atom(_) |
+      ListLit(_) |
+      Constructor(_) |
+      Cons(_) |
+      LabelLit(_) |
+      Ap(_),
+      _,
+    ) => ty
   };
 
 /* What a fix's body is checked against and ascribed with: `ana`, refined by
-   the types written on the binder, which win where they conflict with it.
-   Nothing else marked on the binder -- a label that is unexpected, repeated,
-   malformed or empty, or a tuple's size -- changes it. One exception: a type
-   written under a malformed or empty label does not win over `ana`. Its value
-   is checked against `?`, so no conflict shows there. The binder is marked
-   already: on a malformed label or, under an empty one, on its entry.
+   the types written on the binder, which win where they conflict with it, but
+   not where they only say less: that is binder_typ, above.
+   Nothing else marked on the binder -- a label that is unexpected, repeated or
+   malformed, or a tuple's size -- changes it.
 
    It is defined by recursion on the binder. Where ana is open, the type has
    the binder's own form, with its parts open in turn. The syn type of a tuple
@@ -411,22 +919,29 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
   let go = fix_body_ana(ctx, m);
   let unknown = Unknown(Internal) |> Typ.temp;
   let info = p => Map.lookup_pat(Pat.rep_id(p), m);
-  let is_marked = p =>
-    Option.exists(info(p), ~f=(info: Info.pat) =>
-      !List.is_empty(info.marks)
-    );
-  /* Whether what is expected of an entry has a label, and so a place for the
-     entry's own. */
-  let expects_label = p =>
-    Option.exists(info(p), ~f=(info: Info.pat) =>
-      Option.is_some(Typ.match_tup_label(info.ana))
-    );
-  /* Whether an entry has no place in ana: its label is unexpected, or repeats
-     one that has the place. */
-  let is_extra = p =>
-    Option.is_some(Pat.match_tup_label(p))
-    && is_marked(p)
-    && !expects_label(p);
+  /* Whether an entry's label is marked as one the tuple should not have:
+     unexpected, or repeated */
+  let label_is_marked = (entry: TupleEntry.t(Pat.t)) =>
+    switch (entry) {
+    | Labeled(_, { term: Label(_), _ } as l, _) =>
+      switch (Map.lookup(Label.rep_id(l), m)) {
+      | Some(InfoLabel({ marks, _ })) => !List.is_empty(marks)
+      | Some(
+          InfoDrv(_) | InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) |
+          InfoMod(_) |
+          InfoSig(_) |
+          InfoMPat(_) |
+          Secondary(_),
+        )
+      | None => false
+      }
+    | Labeled(
+        _,
+        { term: Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _ },
+        _,
+      )
+    | Unlabeled(_) => false
+    };
   let has_written_type = p => {
     let found = ref(false);
     let _ =
@@ -442,18 +957,48 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
       );
     found^;
   };
-  /* `ty`, an entry of a tuple type, refined by the binder's entry there. A
-     label that has no place is left out, though ty may be open and so would
-     take it. Where it is only a guess that this is the entry's place, its form
-     says nothing, but a type written on it does. */
-  let entry = (~is_guess, ty, p) =>
-    if (is_guess && !has_written_type(p)) {
+  /* Whether the entry's label is on another entry of the binder's too */
+  let has_repeated_label = (ps: list(TupleEntry.t(Pat.t))) => {
+    let repeated =
+      LabeledTuple.get_duplicate_labels(TupleEntry.get_label, ps);
+    entry =>
+      Option.exists(
+        TupleEntry.known_label_name(entry),
+        ~f=List.mem(repeated, ~equal=String.equal),
+      );
+  };
+  /* `ty`, an entry of a tuple type, refined by the binder's entry there. Only
+     a name that is on no other entry and is not marked says what the label is:
+     any other label is left out, though ty may be open and so would take it.
+     Where it is only a guess that this is the entry's place, its form says
+     nothing, but a type written on it does. */
+  let entry =
+      (
+        ~is_guess,
+        ~is_repeated: TupleEntry.t(Pat.t) => bool,
+        ty: TupleEntry.t(Typ.t),
+        p: TupleEntry.t(Pat.t),
+      )
+      : TupleEntry.t(Typ.t) =>
+    if (is_guess && !has_written_type(TupleEntry.value(p))) {
       ty;
     } else {
-      switch (Pat.match_tup_label(p), Typ.match_tup_label(ty)) {
-      | (Some((_, value)), None) when !expects_label(p) => go(ty, value)
-      | (Some(_) | None, Some(_) | None) => go(ty, p)
-      };
+      let refined = go(TupleEntry.value(ty), TupleEntry.value(p));
+      let claim: TupleEntry.claim =
+        switch (TupleEntry.known_label_name(p)) {
+        | Some(name) when !label_is_marked(p) && !is_repeated(p) =>
+          Written(IdTagged.IdTag.temp(), Label.temp(Label(name)))
+        | Some(_)
+        | None => Open
+        };
+      Typ.closed_if(
+        Typ.is_closed(ty),
+        switch (TupleEntry.line_up(Typ.label_claim(ty), claim)) {
+        | Agree(slot)
+        | NotKnownYet(slot) => TupleEntry.with_slot(slot, refined)
+        | Differ => TupleEntry.map(_ => refined, ty)
+        },
+      );
     };
   /* The elements of a list binder, and the binder of the rest of the list,
      if it has one. */
@@ -470,13 +1015,11 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
     | EmptyHole
     | MultiHole(_)
     | Wild
-    | ExplicitNonlabel
     | Atom(_)
     | Constructor(_)
     | Var(_)
     | Tuple(_)
-    | Label(_)
-    | TupLabel(_)
+    | LabelLit(_)
     | Ap(_)
     | Asc(_) => ([], Some(p))
     };
@@ -498,7 +1041,7 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
     Typ.fast_equal(ty, ana_head) ? ana : ty;
   };
   switch (p.term, ana_head.term) {
-  | (Parens(p) | Splice(p) | Projector(_, p), _) => go(ana, p)
+  | (Parens(p) | Projector(_, p) | Splice(p), _) => go(ana, p)
   | (Asc(_), _) =>
     switch (info(p)) {
     /* Where the written type fits what its place expects, it is not what
@@ -509,35 +1052,34 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
         : refined_where_consistent(ctx, ana, written)
     | None => ana
     }
-  | (TupLabel(_, value), TupLabel(label, ty)) =>
-    rebuilt(TupLabel(label, go(ty, value)))
-  | (TupLabel(_, value), Unknown(_)) =>
-    /* An empty label is yet to be written: it has no name, and no mark. */
-    switch (Pat.match_tup_label(p)) {
-    | Some((name, _)) when !is_marked(p) =>
-      TupLabel(Label(name) |> Typ.temp, go(unknown, value)) |> Typ.temp
-    | Some(_)
-    | None => go(ana, value)
-    }
-  /* The label is left out, whatever else ana is: only TupLabel has a place
-     for one, and only Unknown is open to it. */
-  | (TupLabel(_, value), _) => go(ana, value)
   | (Tuple(ps), Unknown(_)) =>
-    Prod(List.map(ps, ~f=go(unknown))) |> Typ.temp
+    let open_entry = Grammar.Unlabeled(unknown);
+    let is_repeated = has_repeated_label(ps);
+    Prod(List.map(ps, ~f=entry(~is_guess=false, ~is_repeated, open_entry)))
+    |> Typ.temp;
   | (Tuple(ps), Prod(tys)) =>
     /* Which entry of a tuple of the wrong size stands where is a guess, and
        so is the place of one whose label is repeated or has none. */
     let same_size = List.length(ps) == List.length(tys);
-    let repeated = LabeledTuple.get_duplicate_labels(Pat.match_tup_label, ps);
-    let is_repeated = p =>
-      Option.exists(
-        Pat.get_label(p),
-        ~f=List.mem(repeated, ~equal=String.equal),
-      );
+    /* Whether the marked labels are all that is wrong with the tuple, each on
+       a place without one, as match_entries has it */
+    let fits =
+      same_size
+      && List.for_all2_exn(tys, ps, ~f=(ty, p) =>
+           Typ.entry_may_fit(~label_is_marked=label_is_marked(p), ty, p)
+         );
+    /* An entry whose label has no place in ana */
+    let is_extra = p => label_is_marked(p) && !fits;
+    let is_repeated = has_repeated_label(ps);
     let ps = same_size ? ps : List.filter(ps, ~f=p => !is_extra(p));
     switch (
       List.map2(tys, ps, ~f=(ty, p) =>
-        entry(~is_guess=!same_size || is_extra(p) || is_repeated(p), ty, p)
+        entry(
+          ~is_guess=!same_size || is_extra(p) || is_repeated(p),
+          ~is_repeated,
+          ty,
+          p,
+        )
       )
     ) {
     | Ok(tys) => rebuilt(Prod(tys))
@@ -558,30 +1100,30 @@ let rec fix_body_ana = (ctx: Ctx.t, m: Map.t, ana: Typ.t, p: Pat.t): Typ.t => {
   /* Two forms that differ conflict as a whole. */
   | (
       Tuple(_) | ListLit(_) | Cons(_),
-      Prod(_) | List(_) | TupLabel(_) | Arrow(_) | Atom(_) | DrvQuoteTy(_) |
-      Var(_) |
-      Sum(_) |
-      ExplicitNonlabel |
+      Prod(_) | List(_) | Arrow(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | Sum(_) |
+      Deferral |
       Label(_) |
       Parens(_) |
-      Splice(_) |
       Projector(_) |
+      Splice(_) |
       Rec(_) |
       Poly(_) |
+      TypAbs(_) |
+      TypParamAp(_) |
+      TypTuple(_) |
       ProofOf(_) |
       ProdProjection(_) |
       ProdExtension(_) |
-      Sig(_) |
-      TypeMember(_),
+      TypeMember(_) |
+      Sig(_),
     ) => ana
   /* No other pattern has a part of its own to be compared with ana's,
      whatever ana is: a constructor's argument is expected to have the
      constructor's type. */
   | (
-      Invalid(_) | EmptyHole | MultiHole(_) | Wild | ExplicitNonlabel | Atom(_) |
-      Constructor(_) |
+      Invalid(_) | EmptyHole | MultiHole(_) | Wild | Atom(_) | Constructor(_) |
       Var(_) |
-      Label(_) |
+      LabelLit(_) |
       Ap(_),
       _,
     ) =>
@@ -610,7 +1152,7 @@ let patch_syn_tys_exp = (m: Map.t, e: Exp.t, new_syn_ty: Typ.t): Map.t =>
   switch (Map.lookup(Exp.rep_id(e), m)) {
   | Some(Info.InfoExp(info)) =>
     Map.add_info(
-      IdTagged.ids(info.user_term),
+      Exp.info_ids(info.user_term),
       InfoExp({
         ...info,
         elab_syn_ty: new_syn_ty,
@@ -621,14 +1163,6 @@ let patch_syn_tys_exp = (m: Map.t, e: Exp.t, new_syn_ty: Typ.t): Map.t =>
   | _ => m
   };
 
-/* Strip TupLabel(ExplicitNonlabel, _) wrappers on expectation. */
-let rec ana_skip_explicit_nonlabel = (ty_ana: Typ.t): Typ.t =>
-  switch (ty_ana.term) {
-  | TupLabel({ term: ExplicitNonlabel, _ }, ana_inner) =>
-    ana_skip_explicit_nonlabel(ana_inner)
-  | _ => ty_ana
-  };
-
 /* Whether a list whose elements do not meet, so that it synthesizes
    `syn_no_meet`, is marked for it. In synthesis it is: nothing else gives
    its elements a type. Against an expectation its elements were each checked
@@ -636,21 +1170,15 @@ let rec ana_skip_explicit_nonlabel = (ty_ana: Typ.t): Typ.t =>
    expectation is not a list, and the mark says the list does not fit. */
 let should_emit_nomeet_mark =
     (ctx: Ctx.t, ana: Typ.t, syn_no_meet: Typ.t): bool => {
-  let ana = ana_skip_explicit_nonlabel(ana);
-  Typ.is_syn_switch(ana)
-  || Option.is_none(
-       Typ.meet(ctx, ana, ana_skip_explicit_nonlabel(syn_no_meet)),
-     );
+  Typ.is_syn_switch(ana) || Option.is_none(Typ.meet(ctx, ana, syn_no_meet));
 };
 
 let syn_ana_ok_common =
-    (~coercible=false, ctx: Ctx.t, ty_ana: Typ.t, syn_ty: Typ.t)
-    : Message.ok_common => {
-  let ana = ana_skip_explicit_nonlabel(ty_ana);
+    (~met: option(Typ.t), ana: Typ.t, syn_ty: Typ.t): Message.ok_common =>
   if (Typ.is_syn_switch(ana)) {
     Message.Syn(syn_ty);
   } else {
-    switch (subsume(~coercible, ctx, ana, syn_ty)) {
+    switch (met) {
     | None =>
       Message.Ana(
         Message.Inconsistent({
@@ -668,258 +1196,21 @@ let syn_ana_ok_common =
       )
     };
   };
-};
 
 let expectation_mismatch_mark =
-    (
-      ~coercible=false,
-      ~written_size=?,
-      ctx: Ctx.t,
-      ana: Typ.t,
-      elab_syn_ty: Typ.t,
-    )
-    : option(Mark.t) => {
-  let ana' = ana_skip_explicit_nonlabel(ana);
-  let syn' = ana_skip_explicit_nonlabel(elab_syn_ty);
-  if (Typ.is_syn_switch(ana')) {
-    None;
-  } else {
-    switch (subsume(~coercible, ctx, ana', syn')) {
-    | Some(_) => None
-    | None =>
-      Some(
-        Mark.ExpectationMismatch({
-          ana: ana',
-          syn: syn',
-          written_size,
-        }),
-      )
-    };
-  };
-};
-
-/* The smallest part of the written type `ann` that holds everything in it
-   that does not fit `ana`, with the part of ana it was expected to be. Steps
-   into parentheses, lists, arrows, labels, tuples whose entries line up,
-   sums with the same constructors (order-insensitive) and matching argument
-   presence, and `rec`/`poly` (`forall`) binders (alpha-renaming ana's binder
-   to ann's and binding it abstractly), while ann and ana agree in form and
-   only one of the parts within does not fit. Written-side type variables and
-   aliases, projections, projectors, signatures, proof types, and forms that
-   differ are marked whole (type application should be added with #2254).
-   None if ann fits ana. `_=` entries in ann are read as their types. */
-let rec misfit_part =
-        (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t): option((Typ.t, Typ.t)) => {
-  let ana = ana_skip_explicit_nonlabel(ana);
-  /* ann is as written, its names resolved; meet compares the type it
-     stands for, as statics reads it (utyp_to_ty_and_info_map). */
-  let read =
-    Typ.close(ctx, ann)
-    |> Typ.forget_projectors
-    |> Typ.unbound_to_unknown(ctx);
-  switch (Typ.meet(ctx, read, ana)) {
+    (~written_size=?, ~met: option(Typ.t), ana: Typ.t, elab_syn_ty: Typ.t)
+    : option(Mark.t) =>
+  switch (met) {
   | Some(_) => None
   | None =>
-    let go = (ann, ana) => misfit_part(ctx, ~ann, ~ana);
-    /* The part within that holds every misfit, if only one part does. */
-    let only = parts =>
-      switch (List.filter_opt(parts)) {
-      | [part] => Some(part)
-      | _ => None
-      };
-    let label = (ty: Typ.t) =>
-      Typ.match_tup_optional_label(ty)
-      |> Option.bind(~f=((label, _)) => label);
-    /* Argument type pairs for two sums that have the same constructor set
-       (without duplicates or bad entries) and carry an argument on both
-       sides or neither; None otherwise. */
-    let sum_args =
-        (anns: ConstructorMap.t(Typ.t), anas: ConstructorMap.t(Typ.t)) =>
-      switch (
-        ConstructorMap.venn_regions(
-          ConstructorMap.same_constructor(Typ.equal),
-          anns,
-          anas,
-        )
-      ) {
-      | (inter, [], [])
-          when
-            List.length(inter) == List.length(anns)
-            && List.length(inter) == List.length(anas) =>
-        List.fold_right(inter, ~init=Some([]), ~f=(pair, acc) =>
-          switch (acc, pair) {
-          | (None, _) => None
-          | (
-              Some(pairs),
-              (
-                ConstructorMap.Variant(_, _, Some(ann)),
-                ConstructorMap.Variant(_, _, Some(ana)),
-              ),
-            ) =>
-            Some([(ann, ana), ...pairs])
-          | (
-              Some(pairs),
-              (
-                ConstructorMap.Variant(_, _, None),
-                ConstructorMap.Variant(_, _, None),
-              ),
-            ) =>
-            Some(pairs)
-          | (
-              Some(_),
-              (
-                ConstructorMap.Variant(_, _, Some(_)),
-                ConstructorMap.Variant(_, _, None),
-              ) |
-              (
-                ConstructorMap.Variant(_, _, None),
-                ConstructorMap.Variant(_, _, Some(_)),
-              ) |
-              (ConstructorMap.BadEntry(_), _) |
-              (_, ConstructorMap.BadEntry(_)),
-            ) =>
-            None
-          }
-        )
-      | _ => None
-      };
-    /* Step into the bodies of matching `Rec` or `Poly` binders under ann's
-       binder, opened (as Typ.meet opens binders, so it meets only itself).
-       Both bodies refer to their binder by number, so entering both under
-       ann's binder reads ana's references to its own binder as ann's
-       written name. None (mark whole) where the misfit could not be said
-       in ann's terms: ann's binder is `?` and ana's body uses its binder,
-       or ann's binder names a base type, which it cannot bind. */
-    let under_binder = (ann_tp, ann_body, ana_tp, ana_body) => {
-      let uses_binder = (tp, body) => {
-        let o = Typ.open_binder(ctx, tp);
-        List.exists(Typ.free_vars(o.enter(body)), ~f=x =>
-          Option.is_none(Ctx.lookup_tvar(ctx, x))
-          && Option.is_some(Ctx.lookup_tvar(o.ctx, x))
-        );
-      };
-      switch (TPat.tyvar_of_utpat(ann_tp)) {
-      | Some(name)
-          when Ctx.is_base_typ(TyVar.of_written(TyVar.written(name))) =>
-        None
-      | None when uses_binder(ana_tp, ana_body) => None
-      | Some(_)
-      | None =>
-        let o = Typ.open_binder(ctx, ann_tp);
-        misfit_part(o.ctx, ~ann=o.enter(ann_body), ~ana=o.enter(ana_body));
-      };
-    };
-    let within =
-      switch (ann.term, Typ.weak_head_normalize(ctx, ana).term) {
-      | (Parens(inner), _)
-      | (Splice(inner), _)
-      | (TupLabel({ term: ExplicitNonlabel, _ }, inner), _) =>
-        go(inner, ana)
-      | (List(ann), List(ana)) => go(ann, ana)
-      | (Arrow(ann_in, ann_out), Arrow(ana_in, ana_out)) =>
-        only([go(ann_in, ana_in), go(ann_out, ana_out)])
-      | (TupLabel(ann_label, ann), TupLabel(ana_label, ana))
-          when Typ.fast_equal(ann_label, ana_label) =>
-        go(ann, ana)
-      | (Prod(anns), Prod(anas))
-          when
-            List.length(anns) == List.length(anas)
-            && List.for_all2_exn(anns, anas, ~f=(ann, ana) =>
-                 Poly.equal(label(ann), label(ana))
-               ) =>
-        only(List.map2_exn(anns, anas, ~f=go))
-      | (Sum(anns), Sum(anas)) =>
-        Option.bind(sum_args(anns, anas), ~f=pairs =>
-          only(List.map(pairs, ~f=((ann, ana)) => go(ann, ana)))
-        )
-      | (Rec(ann_tp, ann_body), Rec(ana_tp, ana_body))
-      | (Poly(ann_tp, ann_body), Poly(ana_tp, ana_body)) =>
-        under_binder(ann_tp, ann_body, ana_tp, ana_body)
-      /* Forms that differ, and written-side type variables/aliases,
-         projections/extensions, projectors, signatures, and proof types, are
-         marked whole. Type application should be added with #2254. */
-      | (
-          List(_) | Arrow(_) | TupLabel(_) | Prod(_) | Sum(_) | Rec(_) | Poly(_) |
-          Unknown(_) |
-          Atom(_) |
-          DrvQuoteTy(_) |
-          Var(_) |
-          ExplicitNonlabel |
-          Label(_) |
-          Projector(_) |
-          ProofOf(_) |
-          ProdProjection(_) |
-          ProdExtension(_) |
-          Sig(_) |
-          TypeMember(_),
-          _,
-        ) =>
-        None
-      };
-    Some(Option.value(within, ~default=(ann, ana)));
-  };
-};
-
-/* Add marks to the type `t`'s info, which then has no ok message. None if
-   `t` has no info of its own. */
-let append_mark_typ =
-    (m: Map.t, t: Typ.t, extra: list(Mark.t)): option(Map.t) =>
-  switch (Map.lookup(Typ.rep_id(t), m)) {
-  | Some(Info.InfoTyp(info)) =>
     Some(
-      Map.add_info(
-        IdTagged.ids(info.user_term),
-        InfoTyp({
-          ...info,
-          marks: info.marks @ extra,
-          message: None,
-        }),
-        m,
-      ),
+      Mark.ExpectationMismatch({
+        ana,
+        syn: elab_syn_ty,
+        written_size,
+      }),
     )
-  | Some(
-      InfoExp(_) | InfoPat(_) | InfoDrv(_) | InfoTPat(_) | InfoMod(_) |
-      InfoSig(_) |
-      InfoMPat(_) |
-      Secondary(_),
-    )
-  | None => None
   };
-
-/* Mark where the written type `ann` keeps an ascription from fitting `ana`:
-   on the smallest part of `ann` that holds what does not fit, or on the
-   whole of it if that part has no info of its own. Says whether it was
-   marked: if not, the ascription is marked instead. */
-let mark_misfit_ascription =
-    (ctx: Ctx.t, ~ann: Typ.t, ~ana: Typ.t, m: Map.t): (bool, Map.t) => {
-  let ana = ana_skip_explicit_nonlabel(ana);
-  let candidates =
-    Option.to_list(misfit_part(ctx, ~ann, ~ana)) @ [(ann, ana)];
-  switch (
-    List.find_map(candidates, ~f=((part, ana)) =>
-      append_mark_typ(
-        m,
-        part,
-        [
-          ExpectationMismatch({
-            ana,
-            syn: Typ.strip_wrappers(part) |> ana_skip_explicit_nonlabel,
-            written_size:
-              switch (Typ.strip_wrappers(part).term) {
-              | Prod(entries) => Some(List.length(entries))
-              /* Only a Prod is written with entries. For any other form, one
-                 added later too, the message counts the type it stands for. */
-              | _ => None
-              },
-          }),
-        ],
-      )
-    )
-  ) {
-  | Some(m) => (true, m)
-  | None => (false, m)
-  };
-};
 
 /* Lightweight pat update: prepend a mark and update dependent fields. */
 let prepend_pat_mark =
@@ -953,91 +1244,474 @@ let prepend_pat_mark =
   };
 };
 
-/* The builtin modules' types by their paths (`Html.T`, `Attr.T`, ...), and
-   what each path resolves to in the builtin context. An ascription holding
-   one of these types written out, as a Rec of ~7800 nodes, is about 87 KB
-   marshaled to the eval worker, and each copy is its own value, so none is
-   shared: every `[]` in a recursive Html builder carried one. The path is
-   compact, one shared value, and the evaluator resolves an ascription's
-   type in the builtin context (Ascriptions.set_ctx), whatever the program
-   binds. */
-let builtin_type_paths: Lazy.t(list((Typ.t, Typ.t))) =
-  lazy({
-    let ctx = Builtins.ctx_init(None);
-    List.concat_map(
-      BuiltinsADT.HtmlModules.homes,
-      ~f=((_alias, (m, t))) => {
-        /* named as statics names it: its root by the builtin site */
-        let path = Typ.resolve_vars(ctx, BuiltinsADT.HtmlModules.path(m, t));
-        let resolved = Typ.weak_head_normalize(ctx, path);
-        switch (Typ.term_of(resolved)) {
-        /* As it resolves, with its own references still paths, and fully
-           normalized, every alias inside expanded: the form statics
-           usually hands an ascription. */
-        | Rec(_)
-        | Sum(_) => [
-            (resolved, path),
-            (Typ.normalize(ctx, resolved), path),
-          ]
-        | _ => []
-        };
-      },
-    );
-  });
+/* `ty`, a type of `ctx`, as elaboration embeds it in a term: in a cast or
+   an ascription, on a function or a constructor, as a type argument.
 
-/* A type for embedding in an elaboration, with each builtin module type
-   written out replaced by its path. Bottom up: once the types inside are
-   paths, `Html.T` written out is the form it resolves to, whose own
-   references (`Attr.T`, ...) are paths too. */
-let compact_builtin_types = (ty: Typ.t): Typ.t => {
-  let paths = Lazy.force(builtin_type_paths);
-  Typ.map_term(
-    ~f_typ=
-      (continue, t: Typ.t) => {
-        let t = continue(t);
-        switch (Typ.term_of(t)) {
-        | Rec(_)
-        | Sum(_) =>
-          switch (List.find(paths, ~f=((r, _)) => Typ.fast_equal(r, t))) {
-          | Some((_, path)) => path
-          | None => t
-          }
-        | _ => t
-        };
-      },
-    ty,
-  );
+   INVARIANT: a type embedded in an elaborated term means the same in the
+   empty context. Evaluation reads types there, so a type name it meets is
+   one it can never resolve, and a cast to it is stuck. So every name of an
+   alias is resolved here, the predefined ones (`Option`, `JSON`) too, which
+   evaluation does not know either. The names left are the type variables of
+   the `typfun`s around the term, for which evaluation substitutes, and
+   those the type binds itself.
+
+   Every rule that puts a type into an elaborated term does it through this
+   function. The types statics records beside the term (`elab_syn_ty`) are
+   read in `ctx` and keep their names.
+
+   Every cast and every list holds its whole type, so a type embedded many
+   times, a large sum say, is one object at all of them. What goes through an
+   elaboration then takes it once (TypWalk). */
+let embedded_typ: (Ctx.t, Typ.t) => Typ.t = {
+  /* VALID by the type names in scope, which the normal forms depend on. */
+  let of_scope = ObjectTable.create();
+  let of_empty_scope = Typ.new_normal_forms();
+  (ctx, ty) => {
+    let forms =
+      switch (Ctx.type_scope(ctx)) {
+      | [] => of_empty_scope
+      | [_, ..._] as scope =>
+        ObjectTable.find_or_add(of_scope, scope, Typ.new_normal_forms)
+      };
+    Typ.normal_form(~forms, ctx, ty);
+  };
 };
 
 let elab_ascription_salt = "elab-ascription";
 
-/* `d`, of type `t`, cast to `ty` unless the two are equal up to aliases. The
-   cast's id derives from `d`'s, and its type is canonical, like every type
-   embedded in an elaboration (see Typ.canonicalize). */
-let cast_unless_equal = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty: Typ.t): Exp.t =>
-  /* Settle the common case before resolving anything: equal types need no
-     ascription, and comparing normalized forms expands every alias on both
-     sides first. */
-  if (Typ.fast_equal(ty, t) || Typ.equal_up_to_aliases(ctx, ty, t)) {
-    d;
-  } else {
-    let ty =
-      Typ.canonicalize(ctx, ty) |> compact_builtin_types |> Typ.all_ids_temp;
-    IdTagged.derived(
-      ~salt=elab_ascription_salt,
-      Exp.rep_id(d),
-      Asc(d, ty): Exp.term,
-    );
+/* Whether a value of the one type needs no cast to the other. Settles the common
+   case before resolving anything: comparing normalized forms expands every alias
+   on both sides first. */
+let is_same_typ = (ctx: Ctx.t, t1: Typ.t, t2: Typ.t): bool =>
+  Typ.fast_equal(t1, t2) || Typ.equal_up_to_aliases(ctx, t1, t2);
+
+/* Casts to `ty`: `d`, of type `t`, cast to it unless the two are equal up to
+   aliases. The cast's id derives from `d`'s, so that results are reused after an
+   edit.
+
+   Expanding `ty` (embedded_typ) can cost far more than the cast, so it is done
+   once, for the first part that needs it: a rule that casts several parts to one
+   type applies this to the type once and the result to each part. */
+let cast_unless_equal = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
+  let expanded = lazy(embedded_typ(ctx, ty) |> Typ.all_ids_temp);
+  (d, t) =>
+    if (is_same_typ(ctx, ty, t)) {
+      d;
+    } else {
+      IdTagged.derived(
+        ~salt=elab_ascription_salt,
+        Exp.rep_id(d),
+        Asc(d, Lazy.force(expanded)): Exp.term,
+      );
+    };
+};
+
+/* Casts to `ty` if there is one, except to the internal `?`. Applied to parts
+   as cast_unless_equal is. */
+let ascribe = (ctx: Ctx.t, ty: option(Typ.t)): ((Exp.t, Typ.t) => Exp.t) =>
+  switch (ty) {
+  | Some({ term: Unknown(Internal), _ })
+  | None => ((d, _) => d)
+  | Some(ty) => cast_unless_equal(ctx, ty)
   };
 
-/* `d`, of type `t`, cast to `t'` if there is one, except to the internal `?`. */
-let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
-  switch (t') {
-  | Some({ term: Unknown(Internal), _ })
-  | None => d
-  | Some(ty) => cast_unless_equal(ctx, d, t, ty)
+/* Whether [holds] is true of [ty], or of what a name in it stands for. */
+let holds_of_definitions =
+    (ctx: Ctx.t, ~holds: Typ.t => bool, ty: Typ.t): bool => {
+  let seen = ref([]);
+  let rec go = ty =>
+    holds(ty)
+    || List.exists(Typ.free_vars(ty), ~f=x =>
+         !List.mem(seen^, x, ~equal=TyVar.equal)
+         && {
+           seen := [x, ...seen^];
+           switch (Ctx.lookup_tvar(ctx, x), Ctx.lookup_var_named(ctx, x)) {
+           | (Some(Singleton(def)), _) => go(def)
+           | (_, Some({ typ, _ })) => go(typ)
+           | (Some(Abstract | Called(_)) | None, None) => false
+           };
+         }
+       );
+  go(ty);
+};
+
+/* How many modules are in each other in a value of type [ty], a normalized one. */
+let module_depth: Typ.t => int = {
+  /* VALID for good: it is asked of the type alone. */
+  let table = ObjectTable.create();
+  let rec go = ty =>
+    ObjectTable.find_or_add(table, ty, () =>
+      switch (Typ.term_of(ty)) {
+      | Sig(s) =>
+        1
+        + deepest(
+            List.filter_map(Typ.sig_members(s), ~f=(m: Sig.member) =>
+              switch (m) {
+              | Val(_, ty) => Some(ty)
+              | TypeManifest(_) => None
+              }
+            ),
+          )
+      /* What a function takes is no part of it. */
+      | Arrow(_, ty) => go(ty)
+      /* Any other form has one only in its parts. */
+      | _ => deepest(TypWalk.parts(ty))
+      }
+    )
+  and deepest = tys =>
+    List.fold(tys, ~init=0, ~f=(n, ty) => max(n, go(ty)));
+  go;
+};
+
+/* [ty] with `{ ? }` for each module that is in [level] others, or in fewer if none
+   is in it. Those around it are signatures of their members, of which nothing else
+   is said, with a hole item, so that a cast to this type leaves their items. */
+let without_modules = (): ((~level: int, Typ.t) => Typ.t) => {
+  let visits_at = Typ.visits_by_depth();
+  let rec go = (~level, ty) =>
+    TypWalk.visit(visits_at(level), ty, () =>
+      switch (Typ.term_of(ty)) {
+      /* What a function takes is as it was: only its results come from it. */
+      | Arrow(ty_in, ty) => Arrow(ty_in, go(~level, ty)) |> Typ.temp
+      | Sig(s) =>
+        level == 0 || module_depth(ty) == 1
+          ? Typ.any_module
+          : {
+            let items =
+              List.map(Typ.resolved_items(s), ~f=item =>
+                Sig.map_typ(
+                  ty =>
+                    !Sig.declares_type(item) && module_depth(ty) > 0
+                      ? go(~level=level - 1, ty)
+                      : Unknown(Internal) |> Typ.temp,
+                  item,
+                )
+              );
+            Sig(
+              Closed(
+                ClosedSig.of_items(
+                  Sig.has_hole_item(items)
+                    ? items : items @ [Sig.temp(EmptyHole)],
+                ),
+              ),
+            )
+            |> Typ.temp;
+          }
+      /* Any other form has one only in its parts. */
+      | _ => TypWalk.map_parts(go(~level), ty)
+      }
+    );
+  go;
+};
+
+/* An expression [d] of type [ty] where [ana] is expected, if that leaves unknown
+   what the members of a module are: with `{ ? }` for each module where [ana] has
+   `?`, the type it has there, and [d] cast to it. Whether such a module has a hole
+   item is not in its type, and evaluation has to know which of those went through
+   `?` (Ascriptions.through_unknown); of any other module it drops the cast. A
+   module in another is cast first, as the cast to `{ ? }` says nothing of it. The
+   cast is not one that `ascribe` inserted, as a written `: ?` does not repeat it. */
+let at_unknown =
+    (ctx: Ctx.t, ~ana: Typ.t, d: Exp.t, ty: Typ.t): option((Typ.t, Exp.t)) => {
+  let without_modules = without_modules();
+  let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
+  /* Both normalized. None if it stays as it is. [visits]: those of this level. */
+  let rec go = (~visits, ~level, ~ana, ty) =>
+    TypWalk.visit_pair(visits, ty, ana, () =>
+      Typ.knows_a_module(ty) ? within(~visits, ~level, ~ana, ty) : None
+    )
+  and within = (~visits, ~level, ~ana, ty) => {
+    let go_with = (~visits) => go(~visits, ~level);
+    let go = go(~visits, ~level);
+    switch (
+      Typ.term_of(Typ.strip_wrappers(ty)),
+      Typ.term_of(Typ.strip_wrappers(ana)),
+    ) {
+    | (_, Unknown(SynSwitch)) => None
+    | (_, Unknown(_)) => Some(without_modules(~level, ty))
+    | (Arrow(ty_in, ty), Arrow(_, ana)) =>
+      go(~ana, ty) |> Option.map(~f=ty => Arrow(ty_in, ty) |> Typ.temp)
+    | (List(ty), List(ana)) =>
+      go(~ana, ty) |> Option.map(~f=ty => List(ty) |> Typ.temp)
+    | (Prod(tys), Prod(anas))
+        when
+          List.length(tys) == List.length(anas)
+          && (
+            switch (
+              TupleEntry.line_up_all(
+                List.map(tys, ~f=Typ.label_claim),
+                List.map(anas, ~f=Typ.label_claim),
+              )
+            ) {
+            | Fit(_) => true
+            | MayFit(_)
+            | Misfit => false
+            }
+          ) =>
+      let changed =
+        List.map2_exn(tys, anas, ~f=(entry, ana) =>
+          go(~ana=TupleEntry.value(ana), TupleEntry.value(entry))
+        );
+      List.exists(changed, ~f=Option.is_some)
+        ? Some(
+            Prod(
+              List.map2_exn(tys, changed, ~f=(entry, ty) =>
+                Option.value_map(ty, ~default=entry, ~f=ty =>
+                  TupleEntry.map_type(_ => ty, entry)
+                )
+              ),
+            )
+            |> Typ.temp,
+          )
+        : None;
+    | (Sig(s), Sig(ana)) =>
+      let anas = Typ.sig_members(ana);
+      let items = Typ.resolved_items(s);
+      let changed =
+        Sig.map_values(items, ~f=(x, ty) =>
+          Option.bind(Sig.find_value(anas, x), ~f=ana => go(~ana, ty))
+        );
+      List.equal(phys_equal, items, changed)
+        ? None : Some(Sig(Closed(ClosedSig.of_items(changed))) |> Typ.temp);
+    | (Poly(tp, ty), Poly(tp', ana)) =>
+      switch (Typ.shared_binders(ctx, tp, ty, tp', ana)) {
+      | Some((tp, ty, ana)) =>
+        go_with(~visits=TypWalk.under(TPat.tyvars_of(tp), visits), ~ana, ty)
+        |> Option.map(~f=ty => Poly(tp, ty) |> Typ.temp)
+      | None => None
+      }
+    | (Sum(sm), Sum(ana_sm)) =>
+      let ana_has_hole = ConstructorMap.has_bad_entry(ana_sm);
+      let changed =
+        List.map(
+          sm,
+          ~f=
+            fun
+            | ConstructorMap.Variant(c, ann, Some(ty)) => {
+                let ana_ty =
+                  switch (ConstructorMap.get_entry(c, ana_sm)) {
+                  | Some(Some(ana_ty)) => Some(ana_ty)
+                  | Some(None) => None
+                  | None => ana_has_hole ? Some(unknown) : None
+                  };
+                let ty' = Option.bind(ana_ty, ~f=ana => go(~ana, ty));
+                (
+                  Option.is_some(ty'),
+                  ConstructorMap.Variant(
+                    c,
+                    ann,
+                    Some(Option.value(ty', ~default=ty)),
+                  ),
+                );
+              }
+            | ConstructorMap.Variant(_, _, None) as v => (false, v)
+            | ConstructorMap.BadEntry(ty) as entry =>
+              switch (ana_has_hole ? go(~ana=unknown, ty) : None) {
+              | Some(ty') => (true, ConstructorMap.BadEntry(ty'))
+              | None => (false, entry)
+              },
+        );
+      List.exists(changed, ~f=fst)
+        ? Some(Sum(List.map(changed, ~f=snd)) |> Typ.temp) : None;
+    /* Two types of any other forms do not show that a module goes where [ana] has
+       a `?`, and a module that does not must not wait: recursive types, and
+       tuples whose entries are not lined up yet. */
+    | _ => None
+    };
+  };
+  /* Most programs have no such module, and are not normalized for this. */
+  if (Typ.is_syn_switch(ana)
+      || !holds_of_definitions(ctx, ~holds=Typ.knows_a_module, ty)
+      || !holds_of_definitions(ctx, ~holds=Typ.has_unknown, ana)) {
+    None;
+  } else {
+    let ana = Typ.normalize(ctx, ana);
+    let ty = Typ.normalize(ctx, ty);
+    List.range(0, module_depth(ty))
+    |> List.rev
+    |> List.filter_map(~f=level =>
+         go(~visits=TypWalk.visits(), ~level, ~ana, ty)
+       )
+    |> List.fold(
+         ~init=None,
+         ~f=(cast, ty) => {
+           let d = Option.value_map(cast, ~default=d, ~f=snd);
+           Some((
+             ty,
+             IdTagged.derived(
+               ~salt="went-through-unknown",
+               Exp.rep_id(d),
+               Asc(d, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Exp.term,
+             ),
+           ));
+         },
+       );
   };
 };
+
+/* Casts to `ty` as ascribe does, for what is passed on: `d`, of type `t`, unless
+   `fits(t, ty)`. Of a tuple that is written out only the entries that do not fit
+   are cast, if the whole then fits: evaluation would cast each of them, and a
+   function that is cast for nothing casts its argument and its result at every
+   call. Applied to the type once and the result to each part.
+
+   What is passed on differs in `fits` alone: see the two below. */
+let rec ascribe_parts =
+        (~fits: (Typ.t, Typ.t) => bool, ctx: Ctx.t, ty: Typ.t)
+        : ((Exp.t, Typ.t) => Exp.t) => {
+  let whole = ascribe(ctx, Some(ty));
+  let entries = ty =>
+    switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
+    | Entries(tys) => Some(tys)
+    | MayBeTuple
+    | NoTuple => None
+    };
+  let of_entries =
+    lazy(
+      Option.map(entries(ty), ~f=tys =>
+        (
+          tys,
+          List.map(tys, ~f=ty =>
+            ascribe_parts(~fits, ctx, TupleEntry.value(ty))
+          ),
+        )
+      )
+    );
+  let rec cast = (d, t) =>
+    if (fits(t, ty)) {
+      d;
+    } else {
+      let (term, rewrap) = Exp.unwrap(d);
+      switch (term) {
+      | Parens(d) => Parens(cast(d, t)) |> rewrap
+      | Projector(data, d) => Projector(data, cast(d, t)) |> rewrap
+      | Splice(d) => Splice(cast(d, t)) |> rewrap
+      | Tuple(es) =>
+        switch (entries(t), Lazy.force(of_entries)) {
+        | (Some(ts), Some((tys, casts)))
+            when
+              List.length(es) == List.length(ts)
+              && List.length(ts) == List.length(tys)
+              && fits(
+                   Prod(
+                     List.map2_exn(ts, tys, ~f=(t, ty) =>
+                       TupleEntry.map(_ => TupleEntry.value(ty), t)
+                     ),
+                   )
+                   |> Typ.temp,
+                   ty,
+                 ) =>
+          let ts = List.map(ts, ~f=TupleEntry.value);
+          Tuple(
+            List.map2_exn(
+              es, List.zip_exn(ts, casts), ~f=(entry, (t, cast)) =>
+              TupleEntry.map(cast(_, t), entry)
+            ),
+          )
+          |> rewrap;
+        /* Other labels, or an order, that only a cast gives it */
+        | (Some(_) | None, Some(_) | None) => whole(d, t)
+        }
+      /* Nothing else that is written out has entries. */
+      | _ => whole(d, t)
+      };
+    };
+  cast;
+};
+
+/* For the argument of a function that takes a `ty`: what says as much as that,
+   or more, fits, as the callee takes it for of its parameter's type. */
+let ascribe_argument = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
+  let cast = ascribe_parts(~fits=Typ.is_more_precise(ctx), ctx, ty);
+  /* A parameter without a type is `?` to the callee. */
+  let ana = Typ.synswitch_to_internal(ty);
+  (d, t) => {
+    let (t, d) =
+      at_unknown(ctx, ~ana, d, t) |> Option.value(~default=(t, d));
+    cast(d, t);
+  };
+};
+
+/* For what goes into a list of `ty`, or into a constructor that takes a `ty`:
+   only what is of that very type fits, as a list says of its elements what they
+   are, and a constructor of its argument. */
+let ascribe_element = (ctx: Ctx.t): ((Typ.t, Exp.t, Typ.t) => Exp.t) =>
+  ascribe_parts(~fits=is_same_typ(ctx), ctx);
+
+/* For the argument of the elaborated `fn`, which takes a `ty`. A constructor
+   keeps it, and is taken at its word for what it is of (Grammar's Constructor);
+   any other function casts its parameter. */
+let ascribe_argument_of =
+    (ctx: Ctx.t, ~fn: Exp.t): ((Typ.t, Exp.t, Typ.t) => Exp.t) =>
+  Option.is_some(DHExp.constructor_type(fn))
+    ? ascribe_element(ctx) : ascribe_argument(ctx);
+
+/* An elaborated constructor that takes an argument, or a type, cast to its own
+   type; any other term as it is. A constructor holds its argument as it is. So
+   one that is not applied where it stands, where statics casts the argument, is
+   under a cast to its own type, which evaluation never drops: whatever other
+   cast it comes to, the argument is cast to what it takes
+   (Ascriptions.cast_function). It is not one that `ascribe` inserted. */
+let ascribe_constructor = (d: Exp.t): Exp.t =>
+  switch (DHExp.constructor_type(d)) {
+  | Some({ term: Arrow(_) | Poly(_), _ } as ty) =>
+    IdTagged.derived(
+      ~salt="constructor-type",
+      Exp.rep_id(d),
+      Asc(d, ty): Exp.term,
+    )
+  | Some(_)
+  | None => d
+  };
+
+/* A pattern `p` whose value is first cast to [ty]. */
+let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
+  IdTagged.derived(
+    ~salt=elab_ascription_salt,
+    Pat.rep_id(p),
+    Asc(p, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Pat.term,
+  );
+
+/* Whether each variable of the elaborated `p` is bound to a value cast to `ty`,
+   or to its part of it, whatever `p` is matched on. */
+let rec casts_to = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): bool =>
+  switch (p.term, Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
+  | (_, Unknown(_)) => true
+  | (Asc(_, t), _) => is_same_typ(ctx, t, ty)
+  | (Parens(p) | Projector(_, p) | Splice(p), _) => casts_to(ctx, p, ty)
+  | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
+    List.for_all2_exn(ps, tys, ~f=(p, ty) =>
+      casts_to(ctx, TupleEntry.value(p), TupleEntry.value(ty))
+    )
+  | (Ap(fn, p), _) when !List.is_empty(Pat.bindings(p)) =>
+    let payload = {
+      let* ctr = Pat.ctr_name(fn);
+      let* ctrs = Typ.get_sum_constructors(ctx, ty);
+      Option.join(ConstructorMap.get_entry(ctr, ctrs));
+    };
+    Option.exists(payload, ~f=casts_to(ctx, p));
+  /* Any other pattern casts none of what it binds, if it binds something. */
+  | _ => List.is_empty(Pat.bindings(p))
+  };
+
+/* `p`, the parameter of a function that says it takes a `ty`. Its argument may
+   be of any type that agrees with that, `?` among them. */
+let cast_param = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
+  casts_to(ctx, p, ty) ? p : ascribe_pat(ctx, p, ty);
+
+/* The element type of a list as its term has it, or None where the user wrote
+   the list and statics settles it. A list that a step gave may stand under a
+   binder of the same name as one in the type (Typ.resolve_vars). */
+let settled_elem_typ = (ctx: Ctx.t, elem_ty: Typ.t): option(Typ.t) =>
+  Typ.is_syn_switch(elem_ty) ? None : Some(Typ.resolve_vars(ctx, elem_ty));
+
+/* That type, if the parts of the list, whose elements are of `tys`, agree with
+   it. They need not agree with each other then: `[1, "a"]` is a list of `?` once
+   both are cast to it. */
+let carried_elem_typ =
+    (ctx: Ctx.t, elem_ty: Typ.t, tys: list(Typ.t)): option(Typ.t) =>
+  settled_elem_typ(ctx, elem_ty)
+  |> Option.filter(~f=ty => List.for_all(tys, ~f=Typ.is_consistent(ctx, ty)));
 
 /* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
    so the value has it whichever branch runs. Where they do not meet, as
@@ -1045,23 +1719,57 @@ let ascribe = (ctx: Ctx.t, d: Exp.t, t: Typ.t, t': option(Typ.t)) => {
    cast to it all the same: the elaboration is then well-typed, with the
    disagreement at the mark. */
 let ascribe_branch =
-    (ctx: Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, d: Exp.t, t: Typ.t)
-    : Exp.t =>
+    (ctx: Ctx.t, ~marks: list(Mark.t), ~met: Typ.t)
+    : ((Exp.t, Typ.t) => Exp.t) =>
   List.is_empty(marks)
-    ? ascribe(ctx, d, t, Some(met)) : cast_unless_equal(ctx, d, t, met);
+    ? ascribe(ctx, Some(met)) : cast_unless_equal(ctx, met);
+
+/* `d`, or the outermost of the casts around it, which come first */
+let with_casts = (d: Exp.t, casts: list(Exp.t)): Exp.t =>
+  List.hd(casts) |> Option.value(~default=d);
+
+/* The casts around `d` with those that `ascribe` puts around them, if any */
+let add_cast =
+    (ascribe: Exp.t => Exp.t, d: Exp.t, casts: list(Exp.t)): list(Exp.t) => {
+  let before = with_casts(d, casts);
+  let rec added = (after: Exp.t) =>
+    phys_equal(after, before)
+      ? []
+      : [
+        after,
+        ...switch (after.term) {
+           | Asc(inner, _) => added(inner)
+           /* `ascribe` changed the expression itself. */
+           | _ => []
+           },
+      ];
+  added(ascribe(before)) @ casts;
+};
+
+/* Whether an ascription with id `id`, of a term with id `inner`, was inserted
+   by elaboration. */
+let is_inserted = (id: Id.t, ~inner: Id.t): bool =>
+  Id.equal(id, Id.derive(~salt=elab_ascription_salt, inner));
 
 /* What `d` wraps, if `d` is an ascription that `ascribe` inserted. */
 let inserted_ascription = (d: Exp.t): option(Exp.t) =>
   switch (d.term) {
-  | Asc(inner, _)
-      when
-        Id.equal(
-          Exp.rep_id(d),
-          Id.derive(~salt=elab_ascription_salt, Exp.rep_id(inner)),
-        ) =>
+  | Asc(inner, _) when is_inserted(Exp.rep_id(d), ~inner=Exp.rep_id(inner)) =>
     Some(inner)
   | _ => None
   };
+
+/* An elaborated pattern with only the ascriptions the program writes. */
+let without_inserted_casts: Pat.t => Pat.t =
+  Pat.map_term(~f_pat=(continue, p) =>
+    switch (p.term) {
+    | Asc(inner, _)
+        when is_inserted(Pat.rep_id(p), ~inner=Pat.rep_id(inner)) =>
+      continue(inner)
+    /* Any other pattern is not such an ascription. */
+    | _ => continue(p)
+    }
+  );
 
 /* `d` without the ascription `ascribe` inserted on it, looking through
    parentheses and projectors for it. */
@@ -1088,9 +1796,7 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
     | Fun(_)
     | TypFun(_)
     | Tuple(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | TupLabel(_)
+    | LabelLit(_)
     | Dot(_)
     | LivelitName(_)
     | Var(_)
@@ -1119,9 +1825,6 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
     | TupleExtension(_)
     | Asc(_)
     | Module(_)
-    | Bind(_)
-    | Quote(_)
-    | Unquote(_)
     | ModuleExp(_) => d
     };
   };
@@ -1130,16 +1833,8 @@ let rec without_inserted_ascription = (d: Exp.t): Exp.t =>
 let fold_patterns_with_modes =
     (
       ~analyze:
-         (
-           ~ctx: Ctx.t,
-           ~ana: Typ.t,
-           ~duplicate_bindings: list(string),
-           Pat.t,
-           Map.t
-         ) =>
-         (Info.pat, Pat.t, Map.t),
+         (~ctx: Ctx.t, ~ana: Typ.t, Pat.t, Map.t) => (Info.pat, Pat.t, Map.t),
       ~ctx: Ctx.t,
-      ~duplicate_bindings=[],
       ps: list(Pat.t),
       modes,
       m,
@@ -1147,7 +1842,7 @@ let fold_patterns_with_modes =
   List.fold2_exn(
     ~f=
       ((ctx, tys, cons, m, infos, elabs), p, ana) =>
-        analyze(~ctx, ~ana, ~duplicate_bindings, p, m)
+        analyze(~ctx, ~ana, p, m)
         |> (
           ((info, elab, m)) => (
             info.ctx,
@@ -1162,6 +1857,13 @@ let fold_patterns_with_modes =
     ps,
     modes,
   );
+
+/* Whether a module's members that the expected signature does not list are left
+   out ([ModuleHelpers.narrowed]). */
+type leaves_out =
+  | Nothing
+  | At_signature
+  | If_written_out({has_hole: bool});
 
 module type ExpressionStatics = {
   let uexp_to_info_map:
@@ -1178,6 +1880,7 @@ module type ExpressionStatics = {
     (
       ~user_term: Exp.t=?,
       ~elab_term: Exp.t,
+      ~casts: Exp.t => list(Exp.t)=?,
       ~elab_syn_ty: Typ.t,
       ~syn_ty: Typ.t=?,
       ~marks: list(Mark.t)=?,
@@ -1190,11 +1893,11 @@ module type ExpressionStatics = {
       ~message: Message.t=?,
       ~label_inference: option(Info.label_inference(Info.exp))=?, // TODO[Matt]: combine with message
       ~inferred_label: option(string)=?,
-      ~label_sort: bool=?,
-      ~dot_labels: list(string)=?,
       ~cls: Cls.t=?,
       ~mark_mismatch: bool=?,
+      ~refined_by_ana: bool=?,
       ~written_size: int=?,
+      ~leaves_out: leaves_out=?,
       Map.t
     ) =>
     (Info.exp, Exp.t, Map.t);

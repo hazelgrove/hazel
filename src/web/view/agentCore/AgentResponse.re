@@ -93,7 +93,6 @@ let handle_llm_response =
         {
           model: step.model,
           is_edit: acc.is_edit || step.is_edit,
-          save: acc.save || step.save,
           recalculate: acc.recalculate || step.recalculate,
           scroll: Updated.merge_scroll(acc.scroll, step.scroll),
           logged: acc.logged || step.logged,

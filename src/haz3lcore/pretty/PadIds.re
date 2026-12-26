@@ -66,7 +66,8 @@ let necessary_ids: Typ.t => int = ty =>
   | Prod([]) => 1
   | Sum([]) => 1
   /* one id per separator */
-  | Prod(tys) => List.length(tys) - 1
+  | Prod(entries) => List.length(entries) - 1
+  | TypTuple(tys) => List.length(tys) - 1
   /* one id per variant; the single-variant form prints from rep_id */
   | Sum(tys) => max(1, List.length(tys))
   /* rep_id for the braces, then one id per `;` between items */
@@ -75,6 +76,19 @@ let necessary_ids: Typ.t => int = ty =>
   | Unknown(Hole(MultiHole(es))) => max(0, List.length(es) - 1)
   /* every other form prints from rep_id alone */
   | _ => 1
+  };
+
+/* Ids a printed type pattern consumes: one per comma of a binder list,
+   and for `T(a, b)` the application's then one per comma. */
+let necessary_tpat_ids: TPat.t => int = tp =>
+  switch (tp.term) {
+  | Tuple(tps) => List.length(tps) - 1
+  | Param(_, params) => 1 + max(0, List.length(params) - 1)
+  | Var(_)
+  | Parens(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => 1
   };
 
 /* Ids a printed variant consumes. */
@@ -102,82 +116,46 @@ let pad_variant_ann =
   | BadEntry(_) => v
   };
 
-let rec pad_variant_anns = (ty: Typ.t): Typ.t => {
-  let term: Typ.term =
-    switch (ty.term) {
-    | Sum(variants) =>
-      Sum(
-        List.map(
-          ~f=
-            fun
-            | ConstructorMap.Variant(c, ann, payload) => {
-                let v =
-                  ConstructorMap.Variant(
-                    c,
-                    ann,
-                    Option.map(~f=pad_variant_anns, payload),
-                  );
-                pad_variant_ann(v);
-              }
-            | ConstructorMap.BadEntry(t) =>
-              ConstructorMap.BadEntry(pad_variant_anns(t)),
-          variants,
-        ),
-      )
-    | Arrow(t1, t2) => Arrow(pad_variant_anns(t1), pad_variant_anns(t2))
-    | Prod(ts) => Prod(List.map(~f=pad_variant_anns, ts))
-    | List(t) => List(pad_variant_anns(t))
-    | TupLabel(t1, t2) =>
-      TupLabel(pad_variant_anns(t1), pad_variant_anns(t2))
-    | Parens(t) => Parens(pad_variant_anns(t))
-    | Rec(tp, t) => Rec(tp, pad_variant_anns(t))
-    | Poly(tp, t) => Poly(tp, pad_variant_anns(t))
-    | Projector(d, t) => Projector(d, pad_variant_anns(t))
-    | Splice(t) => Splice(pad_variant_anns(t))
-    | ProdProjection(t1, t2) =>
-      ProdProjection(pad_variant_anns(t1), pad_variant_anns(t2))
-    | ProdExtension(t1, t2) =>
-      ProdExtension(pad_variant_anns(t1), pad_variant_anns(t2))
-    | Sig(Open(items)) =>
-      Sig(Open(List.map(~f=Sig.map_typ(pad_variant_anns), items)))
-    | Sig(Closed(items)) =>
-      Sig(Closed(ClosedSig.map(Sig.map_typ(pad_variant_anns), items)))
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Label(_)
-    | ExplicitNonlabel
-    | Var(_)
-    | TypeMember(_)
-    | ProofOf(_) => ty.term
-    };
-  {
-    ...ty,
-    term,
-  };
-};
-
-let pad_typ_ids = (ty: Typ.t): Typ.t => {
-  let ty =
-    Typ.map_term(
-      ~f_typ=
-        (cont, ty) => {
-          let current_ids = ty.annotation.ids;
-          let needed_ids = necessary_ids(ty);
-          let ids =
-            current_ids
-            @ List.init(max(0, needed_ids - List.length(current_ids)), ~f=_ =>
-                Id.mk()
-              );
-          cont({
-            ...ty,
-            annotation: {
-              ...ty.annotation,
-              ids,
-            },
-          });
-        },
-      ty,
-    );
-  pad_variant_anns(ty);
-};
+let pad_typ_ids: Typ.t => Typ.t =
+  Typ.map_term(
+    ~f_typ=
+      (cont, ty) => {
+        let current_ids = ty.annotation.ids;
+        let needed_ids = necessary_ids(ty);
+        let ids =
+          current_ids
+          @ List.init(max(0, needed_ids - List.length(current_ids)), ~f=_ =>
+              Id.mk()
+            );
+        let term: Typ.term =
+          switch (ty.term) {
+          | Sum(variants) => Sum(List.map(~f=pad_variant_ann, variants))
+          /* Only a sum has variants. */
+          | term => term
+          };
+        cont({
+          term,
+          annotation: {
+            ...ty.annotation,
+            ids,
+          },
+        });
+      },
+    ~f_tpat=
+      (cont, tp) => {
+        let current_ids = tp.annotation.ids;
+        let needed_ids = necessary_tpat_ids(tp);
+        cont({
+          ...tp,
+          annotation: {
+            ...tp.annotation,
+            ids:
+              current_ids
+              @ List.init(
+                  max(0, needed_ids - List.length(current_ids)), ~f=_ =>
+                  Id.mk()
+                ),
+          },
+        });
+      },
+  );

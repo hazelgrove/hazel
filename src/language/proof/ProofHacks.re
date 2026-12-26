@@ -1,70 +1,50 @@
 open Util;
 open OptUtil.Syntax;
 
-exception Found(Exp.t);
-
 // Find a subexpression by id (delegates to Exp.find_by_id)
 let find_exp_id = Exp.find_by_id;
 
-// Given an expression e1 that appears in e2, count the occurrences
-// (up to `Equality.ignoring_ascriptions`) that precede e1 in pre-order,
-// i.e. both earlier occurrences and enclosing ones. Matches are
-// descended into, as e1 may sit inside an occurrence that is equal to
-// it only up to the wrappers equality ignores, e.g. a `pause` filter
-// directly around a redex (#2331), or the `e : t` that substitution into
-// a mismatched annotation leaves around a copy of e (#2790). `nth_exp`
-// must count the same way.
-let exp_idx = (e1: Exp.t, e2: Exp.t) => {
-  let n = ref(0);
-  switch (
+/* The subterms of [e2] that are equal to [e1] up to ascriptions, each before
+   those inside it. A term equal to [e1] may hold others, and either can be the
+   one meant: `x : Int` and the `x` in it are both occurrences of `x`, and so
+   are a `pause` filter directly around a redex and the redex (#2331), or the
+   `e : t` that substitution into a mismatched annotation leaves around a copy
+   of `e` (#2790). */
+let occurrences = (e1: Exp.t, e2: Exp.t): list(Exp.t) => {
+  let found = ref([]);
+  let _: Exp.t =
     Exp.map_term(
       ~f_exp=
-        (cont, exp) =>
-          if (Id.equal(Exp.rep_id(exp), Exp.rep_id(e1))) {
-            raise(Found(exp));
-          } else {
-            if (Equality.ignoring_ascriptions.exp(exp, e1)) {
-              n := n^ + 1;
-            };
-            cont(exp);
-          },
+        (cont, exp) => {
+          if (Equality.ignoring_ascriptions.exp(exp, e1)) {
+            found := [exp, ...found^];
+          };
+          cont(exp);
+        },
       e2,
+    );
+  List.rev(found^);
+};
+
+let exp_idx = (e1: Exp.t, e2: Exp.t): int => {
+  let occurrences = occurrences(e1, e2);
+  switch (
+    List.findi(occurrences, ~f=(_, exp) =>
+      Id.equal(Exp.rep_id(exp), Exp.rep_id(e1))
     )
   ) {
-  | exception (Found(_)) => n^
-  | _ =>
+  | Some((idx, _)) => idx
+  | None =>
     failwith(
       "exp_idx: e1 not found in e2 (found "
-      ++ string_of_int(n^)
+      ++ string_of_int(List.length(occurrences))
       ++ " matches)",
     )
   };
 };
 
-// Find the (n+1)th occurence of e1 in e2, counting as `exp_idx` does
-let nth_exp = (e1: Exp.t, n: int, e2: Exp.t) => {
-  let count = ref(0);
-  switch (
-    Exp.map_term(
-      ~f_exp=
-        (cont, exp) =>
-          if (Equality.ignoring_ascriptions.exp(exp, e1)) {
-            if (count^ == n) {
-              raise(Found(exp));
-            } else {
-              count := count^ + 1;
-              cont(exp);
-            };
-          } else {
-            cont(exp);
-          },
-      e2,
-    )
-  ) {
-  | exception (Found(x)) => Some(x)
-  | _ => None
-  };
-};
+let nth_exp = (e1: Exp.t, n: int, e2: Exp.t): option(Exp.t) =>
+  List.nth(occurrences(e1, e2), n);
 
 let replace_exp_id = (id: Id.t, exp: Exp.t, new_exp: Exp.t) =>
   Exp.map_term(
@@ -91,16 +71,15 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   /* `_` in expression position parses as a deferral */
   | Deferral(_) => rewrap(Wild)
   | Atom(a) => rewrap(Atom(a))
-  | ListLit(xs) => rewrap(ListLit(List.map(~f=exp_to_pat, xs)))
+  | ListLit((xs, _)) => rewrap(ListLit(List.map(~f=exp_to_pat, xs)))
   | Constructor(c, t) => rewrap(Constructor(c, t))
-  | Cons(e1, e2) => rewrap(Cons(exp_to_pat(e1), exp_to_pat(e2)))
+  | Cons(e1, e2, _) => rewrap(Cons(exp_to_pat(e1), exp_to_pat(e2)))
   | Var(x) => rewrap(Var(x))
-  | Tuple(xs) => rewrap(Tuple(List.map(~f=exp_to_pat, xs)))
-  | Label(l) => rewrap(Label(l))
-  | ExplicitNonlabel => rewrap(ExplicitNonlabel)
-  | TupLabel(l, e) => rewrap(TupLabel(exp_to_pat(l), exp_to_pat(e)))
+  | Tuple(xs) => rewrap(Tuple(List.map(~f=TupleEntry.map(exp_to_pat), xs)))
+  | LabelLit(l) => rewrap(LabelLit(l))
   | Parens(e) => rewrap(Parens(exp_to_pat(e)))
   | Projector(data, e) => rewrap(Projector(data, exp_to_pat(e)))
+  | Splice(e) => rewrap(Splice(exp_to_pat(e)))
   | Ap(_, e1, e2) => rewrap(Ap(exp_to_pat(e1), exp_to_pat(e2)))
   | Asc(e, t1) => rewrap(Asc(exp_to_pat(e), t1))
   | DynamicErrorHole(_)
@@ -132,10 +111,6 @@ let rec exp_to_pat = (exp: Exp.t): Pat.t => {
   | Match(_)
   | TupleExtension(_)
   | Module(_)
-  | Bind(_)
-  | Quote(_)
-  | Unquote(_)
-  | Splice(_)
   | ModuleExp(_) => MultiHole([Exp(exp)]) |> Pat.fresh
   };
 };
@@ -152,19 +127,19 @@ let rec pat_to_exp = (pat: Pat.t): Exp.t => {
   | MultiHole(xs) => rewrap(MultiHole(xs))
   | Wild => rewrap(Atom(Bool(true)))
   | Atom(a) => rewrap(Atom(a))
-  | ListLit(xs) => rewrap(ListLit(List.map(~f=pat_to_exp, xs)))
+  | ListLit(xs) =>
+    rewrap(ListLit((List.map(~f=pat_to_exp, xs), Typ.unsettled)))
   | Constructor(c, t) => rewrap(Constructor(c, t))
-  | Cons(e1, e2) => rewrap(Cons(pat_to_exp(e1), pat_to_exp(e2)))
+  | Cons(e1, e2) =>
+    rewrap(Cons(pat_to_exp(e1), pat_to_exp(e2), Typ.unsettled))
   | Var(x) => rewrap(Var(x))
-  | Tuple(xs) => rewrap(Tuple(List.map(~f=pat_to_exp, xs)))
+  | Tuple(xs) => rewrap(Tuple(List.map(~f=TupleEntry.map(pat_to_exp), xs)))
   | Parens(e) => rewrap(Parens(pat_to_exp(e)))
   | Projector(data, e) => rewrap(Projector(data, pat_to_exp(e)))
   | Splice(e) => rewrap(Splice(pat_to_exp(e)))
   | Ap(e1, e2) => rewrap(Ap(Forward, pat_to_exp(e1), pat_to_exp(e2)))
   | Asc(e, t1) => rewrap(Asc(pat_to_exp(e), t1))
-  | Label(l) => rewrap(Label(l))
-  | ExplicitNonlabel => rewrap(ExplicitNonlabel)
-  | TupLabel(l, e) => rewrap(TupLabel(pat_to_exp(l), pat_to_exp(e)))
+  | LabelLit(l) => rewrap(LabelLit(l))
   };
 };
 
@@ -183,12 +158,6 @@ let rec remove_wrapping_function = (exp: Exp.t): Pat.t => {
 let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) => {
   let rec dhpat_var_entry =
           (dhpat: DHPat.t, ty: Typ.t): option(list(Ctx.entry)) => {
-    let ty' = ty;
-    let ty =
-      switch (ty.term) {
-      | TupLabel(_, ty) => ty
-      | _ => ty
-      };
     switch (dhpat |> Pat.term_of) {
     | Var(name) =>
       let entry =
@@ -199,37 +168,30 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
           custom_statics: None,
         });
       Some([entry]);
-    | Label(name) =>
+    | LabelLit(name) =>
       Typ.equal(ty, Label(name) |> Typ.temp) ? Some([]) : None
-    | ExplicitNonlabel =>
-      raise(
-        Failure(
-          "dhpat_extend_ctx ExplicitNonlabel shouldn't show up since they should only show up in in tuplabels below",
-        ),
-      )
-    | TupLabel({ term: ExplicitNonlabel, _ }, dhpat) =>
-      dhpat_var_entry(dhpat, ty)
-    | TupLabel(_, dp1) =>
-      switch (ty'.term) {
-      | TupLabel(_, ty2)
-          when
-            LabeledTuple.has_same_labels(
-              DHPat.match_tup_label(dhpat),
-              Typ.match_tup_label(ty'),
-            ) =>
-        dhpat_var_entry(dp1, ty2)
-      | TupLabel(_, _) => None
-      | _ => dhpat_var_entry(dp1, ty)
-      }
     | Tuple(l1) =>
-      let (l1, ts) =
-        MatchedTyp.prod(ctx, l1, Pat.match_tup_label, ty, (name, b) =>
-          TupLabel(Label(name) |> Pat.fresh, b) |> Pat.fresh
-        );
-      let* l =
-        List.map2_exn(l1, ts, ~f=(dhp, typ) => {dhpat_var_entry(dhp, typ)})
-        |> Option.all;
-      Some(List.concat(l));
+      let (l1, ts) = MatchedTyp.prod(ctx, l1, TupleEntry.term_claim, ty);
+      switch (
+        TupleEntry.line_up_all(
+          List.map(l1, ~f=TupleEntry.term_claim),
+          List.map(ts, ~f=Typ.label_claim),
+        )
+      ) {
+      | Misfit => None
+      /* A label not known yet may still be filled to fit */
+      | Fit(_)
+      | MayFit(_) =>
+        let* l =
+          List.map2_exn(l1, ts, ~f=(entry, field) =>
+            dhpat_var_entry(
+              TupleEntry.value(entry),
+              TupleEntry.value(field),
+            )
+          )
+          |> Option.all;
+        Some(List.concat(l));
+      };
     | Cons(dhp1, dhp2) =>
       let* t = MatchedTyp.list_strict(ctx, ty);
       let* l1 = dhpat_var_entry(dhp1, t);
@@ -251,8 +213,8 @@ let dhpat_extend_ctx = (dhpat: DHPat.t, ty: Typ.t, ctx: Ctx.t): option(Ctx.t) =>
     | Invalid(_)
     | MultiHole(_) => Some([])
     | Parens(dhp)
-    | Projector(_, dhp)
-    | Splice(dhp) => dhpat_var_entry(dhp, ty)
+    | Splice(dhp)
+    | Projector(_, dhp) => dhpat_var_entry(dhp, ty)
     | Atom(c) =>
       Typ.equal(ty, Atom(Atom.cls_of_t(c)) |> Typ.temp) ? Some([]) : None
     | Constructor(_) => Some([]) // TODO: make this stricter
@@ -284,19 +246,18 @@ let rec get_inductive_hypotheses = (m, t, pat) => {
     @ get_inductive_hypotheses_inner(m, t, e2)
   | Var(_) => []
   | Tuple(xs) =>
-    List.concat_map(~f=get_inductive_hypotheses_inner(m, t, _), xs)
+    List.concat_map(
+      ~f=x => get_inductive_hypotheses_inner(m, t, TupleEntry.value(x)),
+      xs,
+    )
   | Parens(e)
-  | Projector(_, e)
-  | Splice(e) => get_inductive_hypotheses_inner(m, t, e)
+  | Splice(e)
+  | Projector(_, e) => get_inductive_hypotheses_inner(m, t, e)
   | Ap(e1, e2) =>
     get_inductive_hypotheses_inner(m, t, e1)
     @ get_inductive_hypotheses_inner(m, t, e2)
   | Asc(e, _) => get_inductive_hypotheses_inner(m, t, e)
-  | Label(_) => []
-  | TupLabel(l, e) =>
-    get_inductive_hypotheses_inner(m, t, l)
-    @ get_inductive_hypotheses_inner(m, t, e)
-  | ExplicitNonlabel => []
+  | LabelLit(_) => []
   };
 }
 and get_inductive_hypotheses_inner' = (m, t, pat) => {
@@ -310,22 +271,20 @@ and get_inductive_hypotheses_inner = (m, t, pat) =>
      counts as a hypothesis. */
   switch (pat |> Pat.term_of) {
   | Parens(x)
+  | Splice(x)
   | Projector(_, x)
   | Asc(x, _) => get_inductive_hypotheses_inner(m, t, x)
-  | Splice(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_)
   | Wild
-  | ExplicitNonlabel
   | Atom(_)
   | ListLit(_)
   | Constructor(_)
   | Cons(_)
   | Var(_)
   | Tuple(_)
-  | Label(_)
-  | TupLabel(_)
+  | LabelLit(_)
   | Ap(_) => get_inductive_hypotheses_inner'(m, t, pat)
   };
 
@@ -404,6 +363,8 @@ let rec replace_exp =
             |> rewrap;
           }
         | Let(p, e1, e2) =>
+          let (p, e1) = SugaredLet.desugar(p, e1);
+          let exp = Let(p, e1, e2) |> rewrap;
           if (is_bound(p)) {
             if (uses_blacklist_var(
                   exp,
@@ -419,26 +380,7 @@ let rec replace_exp =
             |> rewrap;
           } else {
             continue(exp);
-          }
-        /* A binder like Let's: the pattern's names reach e2 only, so the
-           same restriction applies to the command and not to the body. */
-        | Bind(p, e1, e2) =>
-          if (is_bound(p)) {
-            if (uses_blacklist_var(
-                  exp,
-                  restrict_blacklist(p, blacklist_vars),
-                )) {
-              raise(BlacklistVarFound);
-            };
-            Bind(
-              p,
-              replace_exp(e1, restrict_blacklist(p, blacklist_vars)),
-              e2,
-            )
-            |> rewrap;
-          } else {
-            continue(exp);
-          }
+          };
         | FixF(p, e, env) =>
           if (is_bound(p)) {
             if (uses_blacklist_var(exp, blacklist_vars)) {
@@ -520,8 +462,7 @@ let rec replace_exp =
         | TypFun(_)
         | Tuple(_)
         | TupleExtension(_)
-        | Label(_)
-        | TupLabel(_, _)
+        | LabelLit(_)
         | Dot(_, _)
         | LivelitName(_)
         | TyAlias(_)
@@ -532,22 +473,19 @@ let rec replace_exp =
         | If(_, _, _)
         | Seq(_, _)
         | Test(_)
-        | Quote(_)
-        | Unquote(_)
         | HintedTest(_, _)
         | Filter(_)
         | Closure(_)
         | Parens(_)
         | Projector(_)
         | Splice(_)
-        | Cons(_, _)
-        | ListConcat(_, _)
+        | Cons(_)
+        | ListConcat(_)
         | UnOp(_, _)
         | BinOp(_, _, _)
         | BuiltinFun(_)
         | ProofObject(_)
         | Asc(_, _)
-        | ExplicitNonlabel
         | Module(_)
         | ModuleExp(_) => continue(exp)
         };

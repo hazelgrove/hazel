@@ -3,112 +3,96 @@ open Alcotest;
 open Language;
 open IdTagged.FreshGrammar;
 
-/* + A(Int) + A(String): ill-formed but reachable from surface syntax, and the
-   repeated name is what made ConstructorMap.venn_regions pair the variants up
-   in reverse (Hashtbl.add/find_opt are LIFO), so the sum compared unequal to a
-   copy of itself. */
-let dup_ctr_sum = () =>
-  Typ.sum([
-    ConstructorMap.Variant(
-      "A",
-      ConstructorMap.empty_variant_ann,
-      Some(Typ.int()),
-    ),
-    ConstructorMap.Variant(
-      "A",
-      ConstructorMap.empty_variant_ann,
-      Some(Typ.string()),
-    ),
-  ]);
-
-/* A structurally identical but physically distinct value, via a sexp round
-   trip. Equality bugs of the venn_regions kind only show up against a copy:
-   comparing a value with itself can short-circuit on physical equality. */
-let copy_of = (t: Language.Typ.t): Language.Typ.t =>
-  t
-  |> Language.Typ.sexp_of_t
-  |> Sexplib.Sexp.to_string
-  |> Sexplib.Sexp.of_string
-  |> Language.Typ.t_of_sexp;
-
-let ctx = Builtins.ctx_init(None);
-
-/* Type equality and normalization had no property coverage: Test_Equality was
-   unit tests only, and Statics.Properties either checks for absence of crashes
-   or gathers statistics without asserting. The venn_regions bug — a sum
-   comparing unequal to a copy of itself, which surfaced as spurious type
-   errors while typing a variant — reached the editor and was caught only
-   incidentally, by the evaluator/stepper confluence property. */
-let qcheck_equal_copy =
-  QCheck.Test.make(
-    ~name="a type equals a distinct copy of itself",
-    ~count=2000,
-    QCheck_Util.arb_typ(~minimal_idents=true, 15),
-    t =>
-    Language.Typ.fast_equal(t, copy_of(t))
-  );
-
-/* The user-visible face of the same property: a type must meet itself. */
-let qcheck_meet_self =
-  QCheck.Test.make(
-    ~name="a type meets a distinct copy of itself",
-    ~count=2000,
-    QCheck_Util.arb_typ(~minimal_idents=true, 15),
-    t =>
-    Option.is_some(Language.Typ.meet(ctx, t, copy_of(t)))
-  );
-
-/* venn_regions paired by hashtable order, so asymmetry is the shape of bug
-   worth pinning, not just the one instance of it. */
-let qcheck_symmetric =
-  QCheck.Test.make(
-    ~name="type equality is symmetric",
-    ~count=2000,
-    QCheck.pair(
-      QCheck_Util.arb_typ(~minimal_idents=true, 12),
-      QCheck_Util.arb_typ(~minimal_idents=true, 12),
-    ),
-    ((a, b)) =>
-    Bool.equal(Language.Typ.fast_equal(a, b), Language.Typ.fast_equal(b, a))
-  );
-
-/* StaticsBase.fresh_ascription skips normalization when the two types are
-   already equal. That is only sound if equal types normalize equally. */
-let qcheck_normalize_preserves_equality =
-  QCheck.Test.make(
-    ~name="equal types normalize equally",
-    ~count=2000,
-    QCheck_Util.arb_typ(~minimal_idents=true, 12),
-    t => {
-      let t' = copy_of(t);
-      !Language.Typ.fast_equal(t, t')
-      || Language.Typ.fast_equal(
-           Language.Typ.normalize(ctx, t),
-           Language.Typ.normalize(ctx, t'),
-         );
-    },
-  );
-
-let qcheck_normalize_idempotent =
-  QCheck.Test.make(
-    ~name="normalize is idempotent",
-    ~count=2000,
-    QCheck_Util.arb_typ(~minimal_idents=true, 12),
-    t => {
-      let n = Language.Typ.normalize(ctx, t);
-      Language.Typ.fast_equal(n, Language.Typ.normalize(ctx, n));
-    },
-  );
-
 /* A module whose single item is `let <p> = 1`. */
 let mod_with = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
 /* The pattern `(l=x)`. */
-let label_pat = (l, x) =>
-  Pat.tuple([Pat.tup_label(Pat.label(l), Pat.var(x))]);
+let label_pat = (l, x) => Pat.tuple_entries([Pat.labeled(l, Pat.var(x))]);
+
+/* Each parse gives its terms new ids. */
+let parse = (text: string): TermBase.Exp.t =>
+  Haz3lcore.Parser.to_term(~root=Exp, text) |> Option.value_exn;
 
 let tests = (
   "Equality",
   [
+    test_case(
+      "Semantic: a pattern's `_=` field equals the bare pattern",
+      `Quick,
+      () => {
+        let labeled =
+          Pat.tuple_entries([
+            Pat.labeled'(Label.explicit_non_label(), Pat.var("x")),
+            Unlabeled(Pat.var("y")),
+          ]);
+        let bare = Pat.tuple([Pat.var("x"), Pat.var("y")]);
+        check(
+          bool,
+          "let (_=x, y) = 1 in x === let (x, y) = 1 in x",
+          true,
+          Equality.semantic.exp(
+            Exp.let_(labeled, Exp.int(1), Exp.var("x")),
+            Exp.let_(bare, Exp.int(1), Exp.var("x")),
+          ),
+        );
+        check(
+          bool,
+          "{ let (_=x, y) = 1 } === { let (x, y) = 1 }",
+          true,
+          Equality.semantic.exp(mod_with(labeled), mod_with(bare)),
+        );
+        check(
+          bool,
+          "syntactic still tells them apart",
+          false,
+          Equality.syntactic.exp(
+            Exp.let_(labeled, Exp.int(1), Exp.var("x")),
+            Exp.let_(bare, Exp.int(1), Exp.var("x")),
+          ),
+        );
+      },
+    ),
+    /* One sum type in both, whose `?` holds the expression `x`: bound by the
+       one function, free in the other. */
+    test_case(
+      "A sum type that mentions a variable is not the same under another binder",
+      `Quick,
+      () => {
+        let mentions_x =
+          Language.Typ.fresh(
+            Unknown(Hole(MultiHole([Exp(Exp.var("x"))]))),
+          );
+        let sum =
+          Language.Typ.fresh(
+            Sum([
+              Variant(
+                "C",
+                ConstructorMap.empty_variant_ann,
+                Some(mentions_x),
+              ),
+            ]),
+          );
+        let under = x =>
+          Exp.fn(Pat.var(x), Exp.asc(Exp.int(1), sum), None, None);
+        /* With alpha-equivalence, and what a `?` holds compared. */
+        let equality =
+          Equality.equality({
+            ...Equality.syntactic_settings,
+            exp_alpha: true,
+          });
+        check(
+          bool,
+          "fun x and fun x",
+          true,
+          equality.exp(under("x"), under("x")),
+        );
+        check(
+          bool,
+          "fun x and fun y",
+          false,
+          equality.exp(under("x"), under("y")),
+        );
+      },
+    ),
     /* A module item's pattern compares form by form. Each case builds two
        separate terms, so equality cannot come from sharing a value or an id. */
     test_case(
@@ -139,8 +123,8 @@ let tests = (
           );
         };
         let nonlabel = () =>
-          Pat.tuple([
-            Pat.tup_label(Pat.explicit_non_label(), Pat.var("x")),
+          Pat.tuple_entries([
+            Pat.labeled'(Label.explicit_non_label(), Pat.var("x")),
           ]);
         both(
           "(a=x) vs (b=x)",
@@ -351,33 +335,6 @@ let tests = (
           Equality.semantic.exp(
             mod_with(c(Typ.int)),
             mod_with(c(Typ.string)),
-          ),
-        );
-      },
-    ),
-    test_case(
-      "sum with a repeated constructor name equals a copy of itself",
-      `Quick,
-      () => {
-        check(
-          bool,
-          "+ A(Int) + A(String) === + A(Int) + A(String)",
-          true,
-          Equality.semantic.typ(dup_ctr_sum(), dup_ctr_sum()),
-        );
-        check(
-          bool,
-          "+ A(Int) + A(String) !== + A(Int)",
-          false,
-          Equality.semantic.typ(
-            dup_ctr_sum(),
-            Typ.sum([
-              ConstructorMap.Variant(
-                "A",
-                ConstructorMap.empty_variant_ann,
-                Some(Typ.int()),
-              ),
-            ]),
           ),
         );
       },
@@ -618,13 +575,13 @@ let tests = (
           Exp.module_exp(
             MPat.var("M"),
             Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-            Exp.dot(Exp.var("M"), Exp.label("x")),
+            Exp.dot(Exp.var("M"), Label.label("x")),
           );
         let e2 =
           Exp.module_exp(
             MPat.var("N"),
             Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-            Exp.dot(Exp.var("N"), Exp.label("x")),
+            Exp.dot(Exp.var("N"), Label.label("x")),
           );
         /* MPat supports alpha-equivalence: M and N are just binders,
            so module M = ... in M.x === module N = ... in N.x */
@@ -644,13 +601,13 @@ let tests = (
           Exp.module_exp(
             MPat.var("M"),
             Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-            Exp.dot(Exp.var("M"), Exp.label("x")),
+            Exp.dot(Exp.var("M"), Label.label("x")),
           );
         let e2 =
           Exp.module_exp(
             MPat.var("M"),
             Exp.module_([Mod.mod_let(Pat.var("x"), Exp.int(1))]),
-            Exp.dot(Exp.var("M"), Exp.label("x")),
+            Exp.dot(Exp.var("M"), Label.label("x")),
           );
         check(
           bool,
@@ -704,8 +661,8 @@ let tests = (
         let labeled =
           Exp.module_([
             Mod.mod_let(
-              Pat.tuple([Pat.tup_label(Pat.label("a"), Pat.var("x"))]),
-              Exp.tuple([Exp.tup_label(Exp.label("a"), Exp.int(1))]),
+              Pat.tuple_entries([Pat.labeled("a", Pat.var("x"))]),
+              Exp.tuple_entries([Exp.labeled("a", Exp.int(1))]),
             ),
           ]);
         check(
@@ -713,29 +670,6 @@ let tests = (
           "{let (a=x) = (a=1)} === {let (a=x) = (a=1)}",
           true,
           Language.Exp.fast_equal(labeled, labeled),
-        );
-      },
-    ),
-    test_case(
-      "abstract signature members compare by name",
-      `Quick,
-      () => {
-        let s = t =>
-          Typ.sig_([
-            Sig.sig_type_abstract(TPat.var(t)),
-            Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var(t))),
-          ]);
-        check(
-          bool,
-          "{ type T; let x : T } === { type T; let x : T }",
-          true,
-          Equality.semantic.typ(s("T"), s("T")),
-        );
-        check(
-          bool,
-          "{ type T; let x : T } !== { type U; let x : U }",
-          false,
-          Equality.semantic.typ(s("T"), s("U")),
         );
       },
     ),
@@ -891,7 +825,7 @@ let tests = (
         check_completion_gate(
           ~label="Exp (Water(5 -> Water(5))",
           ~blind_eq=Language.Exp.fast_equal,
-          ~aware_eq=Language.Exp.fast_equal_with_annotations,
+          ~aware_eq=Language.Equality.syntactic_with_annotations.exp,
           ~to_any=e => Exp(e),
           ~incomplete_1=parse_completed("Water(5"),
           ~incomplete_2=parse_completed("Water(5"),
@@ -900,7 +834,7 @@ let tests = (
         check_completion_gate(
           ~label="Exp ((5 -> (5))",
           ~blind_eq=Language.Exp.fast_equal,
-          ~aware_eq=Language.Exp.fast_equal_with_annotations,
+          ~aware_eq=Language.Equality.syntactic_with_annotations.exp,
           ~to_any=e => Exp(e),
           ~incomplete_1=parse_completed("(5"),
           ~incomplete_2=parse_completed("(5"),
@@ -996,8 +930,8 @@ let tests = (
           );
         check_completion_gate(
           ~label="Sig (let x : [Int -> let x : [Int])",
-          ~blind_eq=Language.Sig.fast_equal,
-          ~aware_eq=Language.Sig.fast_equal_with_annotations,
+          ~blind_eq=Language.Equality.syntactic.sig_,
+          ~aware_eq=Language.Equality.syntactic_with_annotations.sig_,
           ~to_any=s => Sig(s),
           ~incomplete_1=sig_inc1,
           ~incomplete_2=sig_inc2,
@@ -1063,6 +997,77 @@ let tests = (
       },
     ),
     test_case(
+      "TPat.map_term forwards ~f_mod, ~f_sig, ~f_mpat through Param, Tuple, and Parens",
+      `Quick,
+      () => {
+        let mod_node = Mod.empty_hole();
+        let sig_node = Sig.empty_hole();
+        let mpat_node = MPat.empty_hole();
+        let hole_with_all =
+          TPat.multi_hole([Mod(mod_node), Sig(sig_node), MPat(mpat_node)]);
+        let check_callbacks = (label: string, tp: Language.TPat.t) => {
+          let saw_mod = ref(0);
+          let saw_sig = ref(0);
+          let saw_mpat = ref(0);
+          let _ =
+            Language.TPat.map_term(
+              ~f_mod=
+                (cont, m) => {
+                  incr(saw_mod);
+                  cont(m);
+                },
+              ~f_sig=
+                (cont, s) => {
+                  incr(saw_sig);
+                  cont(s);
+                },
+              ~f_mpat=
+                (cont, mp) => {
+                  incr(saw_mpat);
+                  cont(mp);
+                },
+              tp,
+            );
+          check(int, label ++ ": f_mod called", 1, saw_mod^);
+          check(int, label ++ ": f_sig called", 1, saw_sig^);
+          check(int, label ++ ": f_mpat called", 1, saw_mpat^);
+        };
+        check_callbacks(
+          "Param",
+          Language.TPat.fresh(Param(TPat.var("T"), [hole_with_all])),
+        );
+        check_callbacks(
+          "Tuple",
+          Language.TPat.fresh(Tuple([TPat.var("a"), hole_with_all])),
+        );
+        check_callbacks(
+          "Parens",
+          Language.TPat.fresh(Parens(hole_with_all)),
+        );
+      },
+    ),
+    test_case(
+      "Semantic equality ignores how an unknown label was written",
+      `Quick,
+      () => {
+        let entry = l => Typ.prod_entries([Typ.labeled'(l, Typ.int())]);
+        let hole = () => entry(Label.empty_hole());
+        let invalid = () => entry(Label.invalid("1x"));
+        check(
+          bool,
+          "semantic",
+          true,
+          Equality.semantic.typ(hole(), invalid()),
+        );
+        check(
+          bool,
+          "syntactic",
+          false,
+          Equality.syntactic.typ(hole(), invalid()),
+        );
+      },
+    ),
+    test_case(
       "Floats compare by bits, with every NaN alike",
       `Quick,
       () => {
@@ -1097,6 +1102,419 @@ let tests = (
           "a NaN with another payload is nan",
           true,
           Util.FloatUtil.same(other_nan, Float.nan),
+        );
+      },
+    ),
+    test_case(
+      "Syntactic: a sum's entries compare in order, every one of them",
+      `Quick,
+      () =>
+      List.iter(
+        [
+          ("A + B", "B + A"),
+          ("A + A", "+ A"),
+          /* Only the first entry of a constructor has a meaning. */
+          ("A + A(Int)", "A + A(String)"),
+          ("A + B + ?", "A + ? + B"),
+        ],
+        ~f=((a, b)) => {
+          let sum = text => parse("1 : (" ++ text ++ ")");
+          let equal = (eq: Equality.equality, a, b) =>
+            eq.exp(sum(a), sum(b));
+          let vs = a ++ " vs " ++ b;
+          check(bool, a, true, equal(Equality.syntactic, a, a));
+          check(bool, vs, false, equal(Equality.syntactic, a, b));
+          check(
+            bool,
+            vs ++ " (semantic)",
+            true,
+            equal(Equality.semantic, a, b),
+          );
+        },
+      )
+    ),
+    test_case(
+      "A malformed type pattern compares its pieces, not only their count",
+      `Quick,
+      () => {
+        let b = "type A B = Int in 1";
+        let c = "type A C = Int in 1";
+        check(
+          bool,
+          "two parses of the same text are equal",
+          true,
+          Equality.syntactic.exp(parse(b), parse(b)),
+        );
+        check(
+          bool,
+          "type A B vs type A C (syntactic)",
+          false,
+          Equality.syntactic.exp(parse(b), parse(c)),
+        );
+        /* Semantic equality matches all holes, so these two as well; the
+           incremental cache compares syntactically. */
+      },
+    ),
+    test_case(
+      "A renamed piece of a malformed type pattern changes the elaboration",
+      `Quick,
+      () => {
+        /* The incremental cache compares elaborations, by the comparison that
+           remembers. A type alias is gone from its elaboration; these forms
+           keep their type pattern. */
+        let elaborated = text =>
+          snd(
+            Statics.mk(
+              CoreSettings.on,
+              Builtins.ctx_init(Some(Int)),
+              parse(text),
+            ),
+          );
+        let same = (a, b) =>
+          Equality.syntactic_with_annotations_remembering().exp(
+            elaborated(a),
+            elaborated(b),
+          );
+        List.iter(
+          ~f=
+            ((b, c)) => {
+              check(bool, b ++ " twice", true, same(b, b));
+              check(bool, b ++ " vs " ++ c, false, same(b, c));
+            },
+          [
+            ("typfun A B -> 1", "typfun A C -> 1"),
+            (
+              "fun x : (rec A B -> Int) -> 1",
+              "fun x : (rec A C -> Int) -> 1",
+            ),
+          ],
+        );
+      },
+    ),
+    test_case(
+      "A malformed rule compares its pieces, not only their count",
+      `Quick,
+      () => {
+        /* The parser builds no malformed rule, so make one directly. */
+        let rule = n => Rul.rul_hole([Grammar.Exp(Exp.int(n))]);
+        check(
+          bool,
+          "the same piece",
+          true,
+          Equality.syntactic.rul(rule(1), rule(1)),
+        );
+        check(
+          bool,
+          "another piece",
+          false,
+          Equality.syntactic.rul(rule(1), rule(2)),
+        );
+      },
+    ),
+    /* `type T(a) = t in e`: the parameters scope over `t` alone, and `T` over
+       `t` and `e`. */
+    test_case(
+      "type aliases are equal up to renaming their binders",
+      `Quick,
+      () => {
+        let parse = src =>
+          switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+          | Some(e) => e
+          | None => fail("Failed to parse: " ++ src)
+          };
+        let same = (expected, src1, src2) => {
+          let (e1, e2) = (parse(src1), parse(src2));
+          let name = src1 ++ "  vs  " ++ src2;
+          check(bool, name, expected, Equality.semantic.exp(e1, e2));
+          check(
+            bool,
+            name ++ " (swapped)",
+            expected,
+            Equality.semantic.exp(e2, e1),
+          );
+        };
+        same(true, "type T(a) = a in 0", "type T(b) = b in 0");
+        same(
+          true,
+          "type T(a, b) = (a, b) in 0",
+          "type T(b, a) = (b, a) in 0",
+        );
+        same(
+          false,
+          "type T(a, b) = (a, b) in 0",
+          "type T(a, b) = (b, a) in 0",
+        );
+        same(
+          true,
+          "type T(a) = + N + C(a, T(a)) in 0",
+          "type S(b) = + N + C(b, S(b)) in 0",
+        );
+        same(true, "type T = + A(T) in 0", "type S = + A(S) in 0");
+        /* The parameter against an outer type of the other's name. */
+        same(
+          false,
+          "typfun a -> type T(a) = a in 0",
+          "typfun a -> type T(b) = a in 0",
+        );
+        same(
+          false,
+          "typfun a -> type T(b) = a in 0",
+          "typfun a -> type T(b) = b in 0",
+        );
+        /* A parameter is out of scope after the definition. */
+        same(
+          true,
+          "typfun a -> type T(a) = Int in (? : a)",
+          "typfun b -> type T(a) = Int in (? : b)",
+        );
+      },
+    ),
+    test_case(
+      "a type member's name is its label, and its parameters are binders",
+      `Quick,
+      () => {
+        let parse = src =>
+          switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+          | Some(e) => e
+          | None => fail("Failed to parse: " ++ src)
+          };
+        let same = (expected, src1, src2) =>
+          check(
+            bool,
+            src1 ++ "  vs  " ++ src2,
+            expected,
+            Equality.semantic.exp(parse(src1), parse(src2)),
+          );
+        same(true, "{ type T(a) = a }", "{ type T(b) = b }");
+        same(false, "{ type T = Int }", "{ type S = Int }");
+        same(
+          true,
+          "(? : { type T(a) = a; let x : T(Int) })",
+          "(? : { type T(b) = b; let x : T(Int) })",
+        );
+        /* The member, not the outer alias, is what later items name. */
+        same(
+          true,
+          "type T = Int in { type T = Bool; let x : T = true }",
+          "type S = Int in { type T = Bool; let x : T = true }",
+        );
+        same(
+          true,
+          "type T = Int in (? : { type T = Bool; let x : T })",
+          "type S = Int in (? : { type T = Bool; let x : T })",
+        );
+      },
+    ),
+    test_case("Two parses of one derivation quote are equal", `Quick, () =>
+      List.iter(
+        [
+          "of_alfa_exp 12345678901 end",
+          "of_prop A /\\ B end",
+          "of_alfa_exp 1 + ? end",
+          "of_alfa_typ rec A -> A end",
+          "of_alfa_typ rec ? -> Num end",
+          "of_alfa_exp (1 + 2 end",
+        ],
+        ~f=text => {
+          let (a, b) = (parse(text), parse(text));
+          check(
+            bool,
+            text ++ " (syntactic)",
+            true,
+            Equality.syntactic.exp(a, b),
+          );
+          check(
+            bool,
+            text ++ " (semantic)",
+            true,
+            Equality.semantic.exp(a, b),
+          );
+          check(
+            bool,
+            text ++ " (with annotations)",
+            true,
+            Equality.syntactic_with_annotations.exp(a, b),
+          );
+        },
+      )
+    ),
+    test_case(
+      "Derivation quotes that differ in one place are unequal", `Quick, () =>
+      List.iter(
+        [
+          ("of_alfa_exp 12345678901 end", "of_alfa_exp 12345678902 end"),
+          ("of_alfa_exp 1 + 2 end", "of_alfa_exp 1 - 2 end"),
+          ("of_prop A /\\ B end", "of_prop A /\\ C end"),
+          ("of_alfa_exp 1 + ? end", "of_alfa_exp 1 + 2 end"),
+          ("of_alfa_typ rec A -> A end", "of_alfa_typ rec B -> B end"),
+        ],
+        ~f=((one, other)) => {
+          let (a, b) = (parse(one), parse(other));
+          let msg = one ++ " vs " ++ other;
+          check(
+            bool,
+            msg ++ " (syntactic)",
+            false,
+            Equality.syntactic.exp(a, b),
+          );
+          check(
+            bool,
+            msg ++ " (semantic)",
+            false,
+            Equality.semantic.exp(a, b),
+          );
+        },
+      )
+    ),
+    test_case(
+      "A derivation term that is not quoted compares the same way",
+      `Quick,
+      () => {
+        let truth = () => Grammar.Drv(Exp(Drv.Exp.fresh(Truth)));
+        let falsity = Grammar.Drv(Exp(Drv.Exp.fresh(Falsity)));
+        check(bool, "same", true, Equality.syntactic.any(truth(), truth()));
+        check(
+          bool,
+          "different",
+          false,
+          Equality.syntactic.any(truth(), falsity),
+        );
+      },
+    ),
+    /* A recompute gate must see a change that only the printer can see. */
+    test_case(
+      "A tile completed inside a derivation quote counts with annotations",
+      `Quick,
+      () =>
+      check(
+        bool,
+        "with annotations",
+        false,
+        Equality.syntactic_with_annotations.exp(
+          parse("of_alfa_exp (1 + 2 end"),
+          parse("of_alfa_exp (1 + 2) end"),
+        ),
+      )
+    ),
+    /* Equality stops at a type that is one object on both sides, or that it
+       has found equal before (StaticsBase.embedded_typ makes such types). */
+    test_case(
+      "One type object under binders of other names is not equal",
+      `Quick,
+      () => {
+        open Language.Typ;
+        let var = x => fresh(Var(TyVar.of_written(x)));
+        let pair = () =>
+          fresh(Prod([Unlabeled(var("a")), Unlabeled(var("b"))]));
+        let poly = (x, ty) =>
+          fresh(Poly(Language.TPat.fresh(Var(TyVar.of_written(x))), ty));
+        let (one, copy) = (pair(), pair());
+        check(bool, "a copy is equal", true, fast_equal(one, copy));
+        let swapped = (msg, ty1, ty2) =>
+          check(
+            bool,
+            msg,
+            false,
+            fast_equal(
+              poly("a", poly("b", ty1)),
+              poly("b", poly("a", ty2)),
+            ),
+          );
+        swapped("one object", one, one);
+        swapped("a pair found equal before", one, copy);
+      },
+    ),
+    test_case(
+      "A type object that holds an expression is not equal under other binders",
+      `Quick,
+      () => {
+        let ty = () =>
+          Language.Typ.fresh(
+            Prod([
+              Unlabeled(
+                Language.Typ.fresh(
+                  Unknown(Hole(MultiHole([Exp(Exp.var("x"))]))),
+                ),
+              ),
+            ]),
+          );
+        let (one, copy) = (ty(), ty());
+        let settings = {
+          ...Equality.syntactic_settings,
+          exp_alpha: true,
+        };
+        let eq = Equality.equality(settings);
+        check(bool, "a copy is equal", true, eq.typ(one, copy));
+        let fn = (x, ty) =>
+          Exp.fn(Pat.var(x), Exp.asc(Exp.int(1), ty), None, None);
+        let bound_and_free = (msg, ty1, ty2) =>
+          check(bool, msg, false, eq.exp(fn("x", ty1), fn("y", ty2)));
+        bound_and_free("one object", one, one);
+        bound_and_free("a type found equal before", one, copy);
+        let env = n => Some(Environment.of_list([("x", Exp.int(n))]));
+        let in_envs = (n1, n2) =>
+          Equality.equality({
+            ...Equality.syntactic_settings,
+            env1: env(n1),
+            env2: env(n2),
+          }).
+            typ(
+            one,
+            one,
+          );
+        check(bool, "one object in equal environments", true, in_envs(1, 1));
+        check(bool, "one object in two environments", false, in_envs(1, 2));
+      },
+    ),
+    test_case(
+      "Annotations of a type that a term holds many times",
+      `Quick,
+      () => {
+        let spelled = (lexeme): Language.Typ.t => {
+          let ty = Language.Typ.fresh(Atom(Int));
+          {
+            ...ty,
+            annotation: {
+              ...ty.annotation,
+              lexeme,
+            },
+          };
+        };
+        let pair = lexeme =>
+          Language.Typ.fresh(
+            Prod([Unlabeled(spelled(lexeme)), Unlabeled(spelled(None))]),
+          );
+        let (plain, marked) = (pair(None), pair(Some("int")));
+        let casts = tys =>
+          Exp.tuple(List.map(tys, ~f=ty => Exp.asc(Exp.int(1), ty)));
+        let same = (tys1, tys2) =>
+          Language.Exp.fast_equal_with_annotations(
+            casts(tys1),
+            casts(tys2),
+          );
+        check(
+          bool,
+          "the same",
+          true,
+          same([plain, marked], [plain, marked]),
+        );
+        check(
+          bool,
+          "a copy",
+          true,
+          same([plain, marked], [pair(None), pair(Some("int"))]),
+        );
+        check(
+          bool,
+          "only the second is marked",
+          false,
+          same([plain, plain], [plain, marked]),
+        );
+        check(
+          bool,
+          "the other one is marked",
+          false,
+          same([marked, plain], [plain, marked]),
         );
       },
     ),

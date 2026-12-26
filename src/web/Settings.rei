@@ -30,7 +30,6 @@ module Model: {
     show_incremental_deco: bool,
     shortcut_overrides: list((string, option(string))),
     simple_indication: bool,
-    inspector_expanded: bool,
   };
   let init: t;
   let completion_display: t => CompletionDisplay.t;
@@ -62,7 +61,6 @@ module Store: {
   let key: Store.key;
   let key_string: string;
   let serialize: t => string;
-  let deserialize: (string, t) => t;
   let save: t => unit;
   let reset: unit => t;
   let load: unit => t;
@@ -107,6 +105,7 @@ module Update: {
     | Sidebar(SidebarModel.Settings.action)
     | ExplainThis(ExplainThisModel.Settings.action)
     | DisplayWarnings
+    | ShowImplicitQuantifiers
     | FlipAnimations
     | CompletionDisplay(CompletionDisplay.t)
     | AutoprobeMode
@@ -118,8 +117,7 @@ module Update: {
     | ShowRowLines
     | ShowIncrementalDeco
     | SetShortcutOverrides(list((string, option(string))))
-    | SimpleIndication
-    | InspectorExpanded;
+    | SimpleIndication;
   /* `mode` is the current editor mode, whose sidebar ToggleShow and
      SwitchPanel act on. */
   let update:

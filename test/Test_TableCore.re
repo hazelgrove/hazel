@@ -82,6 +82,16 @@ let assert_table_shape =
   };
 };
 
+let assert_numeric_columns =
+    (msg: string, expected: list(bool), exp: Language.Exp.t) =>
+  switch (TableCore.parse_table(exp)) {
+  | Some((_headers, rows)) =>
+    Alcotest.(
+      check(list(bool), msg, expected, TableCore.numeric_columns(rows))
+    )
+  | None => Alcotest.fail(msg ++ ": parse_table returned None")
+  };
+
 /* --- Splice-cell tests --- */
 
 let parse_segment_exn = (s: string): Segment.t =>
@@ -96,8 +106,13 @@ let splice_of_segment_exn = (seg: Segment.t): Segment.t =>
   | None => Alcotest.fail("splice_table_cells declined")
   };
 
+/* As text: splices printed as where their borders do not show */
 let seg_text = (seg: Segment.t): string =>
-  Printer.of_segment(~holes="?", ~concave_holes="~", seg);
+  Printer.of_segment(
+    ~holes="?",
+    ~concave_holes="~",
+    Segment.close_splices(seg),
+  );
 
 let splice_texts = (seg: Segment.t): list(string) =>
   Segment.direct_splices(seg)
@@ -191,67 +206,6 @@ let splice_tests = [
         }
       | _ => Alcotest.fail("spliced syntax no longer parses as a term")
       };
-    },
-  ),
-  test_case(
-    "rename_label rewrites every row and only label prefixes",
-    `Quick,
-    () => {
-      let seg =
-        parse_segment_exn({|[(name="Alice", age=12), (name="Bob", age=17)]|})
-        |> splice_of_segment_exn;
-      Alcotest.(
-        check(
-          list(string),
-          "renameable labels",
-          ["name", "age"],
-          TableCore.renameable_labels(seg),
-        )
-      );
-      let renamed =
-        switch (TableCore.rename_label(seg, ~from="age", ~to_="years")) {
-        | Some(seg) => seg
-        | None => Alcotest.fail("rename_label declined")
-        };
-      Alcotest.(
-        check(
-          string,
-          "text after rename",
-          {|[(name="Alice", years=12), (name="Bob", years=17)]|},
-          seg_text(renamed),
-        )
-      );
-      Alcotest.(
-        check(
-          bool,
-          "keyword rejected",
-          true,
-          TableCore.rename_label(seg, ~from="age", ~to_="let")
-          |> Option.is_none,
-        )
-      );
-      Alcotest.(
-        check(
-          bool,
-          "invalid token rejected",
-          true,
-          TableCore.rename_label(seg, ~from="age", ~to_="not a name")
-          |> Option.is_none,
-        )
-      );
-      /* Auto-labeled tables (no syntactic labels) have no renameable
-       * columns — their headers come from the type. */
-      let unlabeled =
-        parse_segment_exn({|[("Alice", 12), ("Bob", 17)]|})
-        |> splice_of_segment_exn;
-      Alcotest.(
-        check(
-          list(string),
-          "unlabeled table has no renameable columns",
-          [],
-          TableCore.renameable_labels(unlabeled),
-        )
-      );
     },
   ),
   test_case(
@@ -375,6 +329,57 @@ let splice_tests = [
       };
     },
   ),
+  test_case(
+    "cells survive a trip through text unchanged",
+    `Quick,
+    () => {
+      /* A splice prints `(...)` around content that would run into the
+       * code beside it; splicing the reparsed text must drop exactly
+       * those parentheses (and keep ones the content itself has, like
+       * `(z)`), so that copy/paste, Reparse and slide export don't add a
+       * pair per trip. From #2415 (2415/F17). */
+      let src = "[(a=x + 1, b=f(y), d=(z), e= -1, g=(1, 5))]";
+      let spliced = parse_segment_exn(src) |> splice_of_segment_exn;
+      let cells = ["x + 1", "f(y)", "(z)", "-1", "1, 5"];
+      Alcotest.(check(list(string), "cells", cells, splice_texts(spliced)));
+      let printed = seg_text(spliced);
+      let respliced = parse_segment_exn(printed) |> splice_of_segment_exn;
+      Alcotest.(
+        check(
+          list(string),
+          "cells after print and reparse",
+          cells,
+          splice_texts(respliced),
+        )
+      );
+      Alcotest.(
+        check(string, "printed again", printed, seg_text(respliced))
+      );
+    },
+  ),
+  test_case(
+    "padding inside a parenthesized cell value stays outside the cell",
+    `Quick,
+    () => {
+      /* `( 1, 5 )` and `(1, 5)` are the same cell: the whitespace (and
+       * any comment) just inside the parentheses goes beside the splice,
+       * as it does for an unparenthesized value. From #2415 (2415/F20). */
+      let src = "[(a=( 1, 5 ), b=(f(y), z #c# ))]";
+      let spliced = parse_segment_exn(src) |> splice_of_segment_exn;
+      let cells = ["1, 5", "f(y), z"];
+      Alcotest.(check(list(string), "cells", cells, splice_texts(spliced)));
+      let printed = seg_text(spliced);
+      let respliced = parse_segment_exn(printed) |> splice_of_segment_exn;
+      Alcotest.(
+        check(
+          list(string),
+          "cells after print and reparse",
+          cells,
+          splice_texts(respliced),
+        )
+      );
+    },
+  ),
 ];
 
 let tests = (
@@ -461,6 +466,284 @@ let tests = (
           ["name", "age", "score"],
           2,
           exp,
+        );
+      },
+    ),
+    test_case(
+      "Numeric columns: number literals, not strings or bools",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            {|type Row = (name=String, n=Int, x=Float, ok=Bool) in
+              let t : [Row] = [("a", 1, 1.5, true), ("b", 2, 0., false)] in t|},
+          );
+        assert_numeric_columns(
+          "numeric flags",
+          [false, true, true, false],
+          exp,
+        );
+      },
+    ),
+    test_case(
+      "Numeric columns: a hole leaves its column unaligned",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            {|type Row = (name=String, age=Int, score=Int) in
+              let t : [Row] = [
+                ("Alice", 12, ?),
+                ("Bob", 17, 9)
+              ] in t|},
+          );
+        assert_numeric_columns("hole in score", [false, true, false], exp);
+      },
+    ),
+    test_case(
+      "Numeric columns: negative literals",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            {|type Row = (a=Int, b=Float, c=Int, d=Int) in
+              let t : [Row] = [(-5, -1.5, -2, 1), (3, 2., 4, 2)] in t|},
+          );
+        assert_numeric_columns(
+          "negative literals",
+          [true, true, true, true],
+          exp,
+        );
+      },
+    ),
+    test_case(
+      "Numeric columns: a number is one in parentheses or with a type, too",
+      `Quick,
+      () => {
+        let columns = (msg, src) =>
+          assert_numeric_columns(
+            msg,
+            [false, true],
+            elaborate_and_find_list(src),
+          );
+        columns(
+          "parentheses",
+          {|type Row = (name=String, age=Int) in
+            let t : [Row] = [("a", (5)), ("b", 2)] in t|},
+        );
+        columns(
+          "a type",
+          "let t = [(name=\"a\", age=(-5 : Int)), (name=\"b\", age=2)] in t",
+        );
+      },
+    ),
+    test_case(
+      "Numeric columns: negation of a non-literal is not numeric",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            {|type Row = (a=Int, b=Bool) in
+              let t : [Row] = [(-(1 + 2), !true), (3, false)] in t|},
+          );
+        assert_numeric_columns("negated expression", [false, false], exp);
+      },
+    ),
+    test_case(
+      "a number column is marked in its header and its cells alike",
+      `Quick,
+      () => {
+        module H = Virtual_dom_test_helpers.Node_helpers;
+        let exp =
+          elaborate_and_find_list(
+            {|type Row = (name=String, score=Int) in
+              let t : [Row] = [("a", 1), ("b", -20)] in t|},
+          );
+        let info: ProjectorBase.info = {
+          id: Id.mk(),
+          syntax: [],
+          statics: None,
+          dynamics: None,
+          statics_at: _ => None,
+          dynamics_at: _ => None,
+          elaborated: Some(exp),
+          utility: ProjectorInfo.utility_shown,
+        };
+        let table =
+          TableProj.M.view({
+            model: fst(TableProj.M.init(Exp(exp), []) |> Option.value_exn),
+            info,
+            local: _ => Ui_effect.Ignore,
+            parent: _ => Ui_effect.Ignore,
+            view_seg:
+              (
+                ~background as _=?,
+                ~classes as _=?,
+                ~text_only as _=?,
+                ~bare as _=?,
+                _,
+                _,
+              ) => Virtual_dom.Vdom.Node.none,
+            splice_view: _ => Virtual_dom.Vdom.Node.none,
+            splice_size: _ => Util.Size.zero,
+            splices: [],
+            status: {
+              kind: Table,
+              sort: Exp,
+              editor_active: true,
+              indication: None,
+              selected: false,
+              error: false,
+              warning: false,
+            },
+            core_settings: Language.CoreSettings.on,
+          }).
+            inline
+          |> H.unsafe_convert_exn;
+        let numeric = tag =>
+          H.select(table, ~selector="tr " ++ tag)
+          |> List.map(~f=H.has_class(~cls="numeric"));
+        check(list(bool), "header", [false, true], numeric("th"));
+        check(
+          list(bool),
+          "cells",
+          [false, true, false, true],
+          numeric("td"),
+        );
+      },
+    ),
+    test_case(
+      "a heading is drawn and counted as code writes its label",
+      `Quick,
+      () => {
+        let exp =
+          elaborate_and_find_list(
+            "let t = [(total=1, `unit price`=2, `let`=3)] in t",
+          );
+        let info: ProjectorBase.info = {
+          id: Id.mk(),
+          syntax: [],
+          statics: None,
+          statics_at: _ => None,
+          dynamics_at: _ => None,
+          dynamics: None,
+          elaborated: Some(exp),
+          utility: ProjectorInfo.utility_shown,
+        };
+        let model =
+          TableProj.M.init(Exp(exp), [])
+          |> Option.map(~f=fst)
+          |> Option.value_exn;
+        /* what is drawn as a label */
+        let drawn = ref([]);
+        let _ =
+          TableProj.M.view({
+            model,
+            info,
+            local: _ => Ui_effect.Ignore,
+            parent: _ => Ui_effect.Ignore,
+            view_seg:
+              (
+                ~background as _=?,
+                ~classes as _=?,
+                ~text_only as _=?,
+                ~bare as _=?,
+                sort,
+                seg,
+              ) => {
+              if (Language.Sort.equal(sort, Label)) {
+                drawn :=
+                  drawn^ @ [ProjectorInfo.utility_shown.seg_to_string(seg)];
+              };
+              Virtual_dom.Vdom.Node.none;
+            },
+            splice_view: _ => Virtual_dom.Vdom.Node.none,
+            splice_size: _ => Util.Size.zero,
+            splices: [],
+            status: {
+              kind: Table,
+              sort: Exp,
+              editor_active: true,
+              indication: None,
+              selected: false,
+              error: false,
+              warning: false,
+            },
+            core_settings: Language.CoreSettings.on,
+          });
+        let headings = ["total", "`unit price`", "`let`"];
+        check(list(string), "drawn", headings, drawn^);
+        /* Each column is as wide as its heading here, and has 3 of padding;
+           the frame has 4 */
+        let columns =
+          List.fold(headings, ~init=0, ~f=(n, h) =>
+            n + String.length(h) + 3
+          );
+        check(
+          int,
+          "reserved width",
+          columns + 4,
+          TableProj.M.placeholder(model, info, _ => Util.Size.zero).horizontal,
+        );
+      },
+    ),
+    test_case(
+      "a column is as wide as its widest cell is when printed",
+      `Quick,
+      () => {
+        let columns = [
+          "[1, 22, 333]",
+          "[(1, 2), (-17, 30), (100, 30)]",
+          {|["a", "abcdefghijklmnopqrstuvwxyz", "abc"]|},
+          "[[1], [1, 2, 3, 4, 5, 6, 7, 8, 9], [77]]",
+          "[Some((1, 2)), None, Some((10, 2))]",
+          "[((1, 2), 3), ((1, 2), 30), ((10, 20), 3)]",
+          "[1, fun x -> x]",
+          "[1, string_of_int]",
+          "[[1], [fun x -> x, 2]]",
+          "[1, ?, 1 / 0, x]",
+          "[A, Foo(1), Bar((1, 2))]",
+          "[-1, -22]",
+          "[(a=1, b=2), (a=1, b=22)]",
+          "[(averylongname=1, b=2), (a=1, b=22)]",
+          "[1.5, 2., -10.25]",
+          "[true, false]",
+        ];
+        /* values have no Parens: the printer puts them around a tuple */
+        module G = Language.IdTagged.FreshGrammar.Exp;
+        let bare = [G.int(12345), G.tuple([G.int(1), G.int(2)])];
+        let parsed = column =>
+          switch (parse_exp(column).term) {
+          | ListLit((cells, _)) => (column, cells)
+          | _ => fail("not a list: " ++ column)
+          };
+        List.iter(
+          [("bare tuple", bare), ...List.map(columns, ~f=parsed)],
+          ~f=((column, cells)) => {
+            let printed =
+              List.map(cells, ~f=e =>
+                ProjectorInfo.utility_shown
+                |> ProbeUtil.abbreviated_seg_of(
+                     _,
+                     TableCore.max_column_length,
+                     e,
+                   )
+                |> snd
+              );
+            let widths = order =>
+              TableCore.column_widths(
+                ProjectorInfo.utility_shown,
+                List.map(order(cells), ~f=e => [e]),
+              );
+            let widest = [List.fold(printed, ~init=0, ~f=max)];
+            check(list(int), column, widest, widths(Fn.id));
+            check(
+              list(int),
+              column ++ " reversed",
+              widest,
+              widths(List.rev),
+            );
+          },
         );
       },
     ),

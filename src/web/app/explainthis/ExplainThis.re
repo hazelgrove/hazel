@@ -338,7 +338,7 @@ let expander_deco =
         TermData.extreme_measures(
           id,
           editor.syntax.term_data,
-          Haz3lcore.CachedSyntax.measured(editor.syntax),
+          editor.syntax.measured,
         )
       ) {
       | Some((origin, _)) => origin
@@ -438,7 +438,7 @@ let example_view =
       ~examples: list(ExplainThisForm.example),
       ~model: ExplainThisModel.t,
     ) => {
-  examples == []
+  List.is_empty(examples)
     ? []
     : [
       div(
@@ -508,7 +508,6 @@ let curried_spine = (pat: Pat.t): option((Pat.t, list(Pat.t))) => {
 let rec bypass_parens_and_annot_pat = (pat: Pat.t) => {
   switch (pat.term) {
   | Parens(p)
-  | Splice(p)
   | Asc(p, _) => bypass_parens_and_annot_pat(p)
   | _ => pat
   };
@@ -516,8 +515,7 @@ let rec bypass_parens_and_annot_pat = (pat: Pat.t) => {
 
 let rec bypass_parens_pat = (pat: Pat.t) => {
   switch (pat.term) {
-  | Parens(p)
-  | Splice(p) => bypass_parens_pat(p)
+  | Parens(p) => bypass_parens_pat(p)
   | _ => pat
   };
 };
@@ -526,10 +524,22 @@ let rec bypass_parens_pat = (pat: Pat.t) => {
 let nth_rep_id = (elements, n) =>
   IdTagged.rep_id(List.nth_exn(elements, n));
 
+/* The variables a binder binds, as names and ids (`?` for a hole). */
+let binder_names = (tpat: TPat.t): list((string, Id.t)) =>
+  TPat.binders_of(tpat)
+  |> List.map(~f=(b: TPat.t) =>
+       (
+         TPat.tyvar_of_utpat(b)
+         |> Option.map(~f=TyVar.written)
+         |> Option.value(~default="?"),
+         IdTagged.rep_id(b),
+       )
+     );
+
 let rec bypass_parens_typ = (typ: Typ.t) => {
   switch (typ.term) {
-  | Parens(t)
-  | Splice(t) => bypass_parens_typ(t)
+  | Parens(t) => bypass_parens_typ(t)
+  /* Any form but parentheses is what they would be around. */
   | _ => typ
   };
 };
@@ -778,8 +788,42 @@ let get_color_map_deduction =
     )
   );
 
+/* The labeled entry whose `=` the cursor is on */
+let entry_at_eq =
+    (~indicated: option(Id.t), entries: list(TupleEntry.t('v)))
+    : option((Label.t, 'v)) =>
+  List.find_map(
+    ~f=
+      (entry: TupleEntry.t('v)) =>
+        switch (entry, indicated) {
+        | (Labeled(eq, l, v), Some(id))
+            when List.exists(~f=Id.equal(id), eq.ids) =>
+          Some((l, v))
+        | (Labeled(_) | Unlabeled(_), _) => None
+        },
+    entries,
+  );
+
+/* The labeled entry whose `=` tile is indicated. The `=` belongs to its
+   tuple, so the tuple's info is what the cursor finds; a singleton's `=` is
+   the tuple's only tile. */
+let indicated_labeled_entry =
+    (~indicated: option(Id.t), entries: list(TupleEntry.t('v)))
+    : option((Label.t, 'v)) =>
+  switch (entries) {
+  | [Labeled(_, l, v)] => Some((l, v))
+  | []
+  | [Unlabeled(_)]
+  | [_, _, ..._] => entry_at_eq(~indicated, entries)
+  };
+
 let decide =
-    (~docs: ExplainThisModel.t, info: option(Statics.Info.t)): decision => {
+    (
+      ~docs: ExplainThisModel.t,
+      ~indicated: option(Id.t),
+      info: option(Statics.Info.t),
+    )
+    : decision => {
   let get_specificity_level = group_id =>
     Option.map(
       ~f=(form: ExplainThisForm.form) => form.id,
@@ -806,7 +850,7 @@ let decide =
       /* A form carries its own colorings; `~colorings` overrides them for the
          least specific form of a group, which is shared across a family of
          groups and so is not built for this particular call site. */
-      let colorings = colorings == [] ? doc.colorings : colorings;
+      let colorings = List.is_empty(colorings) ? doc.colorings : colorings;
       Doc({
         group,
         form: doc,
@@ -850,39 +894,74 @@ let decide =
     | Mod(ModLet) => message_single(ModLetDecl.single)
     | Mod(ModType) => message_single(ModTypeDecl.single)
     | Mod(ModuleMod) => message_single(ModuleKeywordDecl.single)
-    | _ => Prose("Module item")
+    | Mod(Invalid | EmptyHole | MultiHole | ModExp | ModVal)
+    | Drv(_)
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Secondary(_)
+    | Sig(_)
+    | MPat(_)
+    | Label(_) => Prose("Module item")
     }
   | Some(InfoSig({ cls, _ })) =>
     switch (cls) {
     | Sig(SigLet) => message_single(SigLetDecl.single)
     | Sig(SigType) => message_single(SigTypeDecl.single)
     | Sig(SigModule) => message_single(SigModuleDecl.single)
-    | Sig(SigTypeAbstract) => message_single(SigTypeAbstractDecl.single)
-    | _ => Prose("Signature item")
+    | Sig(Invalid | EmptyHole | MultiHole)
+    /* Not classes of a signature item. */
+    | Drv(_)
+    | Exp(_)
+    | Pat(_)
+    | Typ(_)
+    | TPat(_)
+    | Rul(_)
+    | Secondary(_)
+    | Mod(_)
+    | MPat(_)
+    | Label(_) => Prose("Signature item")
     }
-  | Some(InfoMPat(_)) => Prose("Module name")
+  /* The name of `module M : S` in a signature. */
+  | Some(InfoMPat({ user_term: { term: Var(_) | Asc(_), _ }, _ })) =>
+    message_single(SigModuleDecl.single)
   | Some(
-      InfoExp({
-        user_term: { term: Label(name), _ },
-        cls: Exp(ModuleMember),
+      InfoMPat({
+        user_term: { term: Invalid(_) | EmptyHole | MultiHole(_), _ },
         _,
       }),
     ) =>
-    get_message(LabelTerm.module_member(name, ~what="member"))
+    Prose("Module name")
+  | Some(InfoLabel({ user_term, cls, _ })) =>
+    switch (user_term.term, cls) {
+    | (Label(name), Exp(ModuleMember)) =>
+      get_message(LabelTerm.module_member(name, ~what="member"))
+    | (Label(name), Typ(ModuleMember)) =>
+      get_message(
+        LabelTerm.module_member(
+          name,
+          ~what=TypExpectation.module_member_to_string(TypeMember),
+        ),
+      )
+    | (Label(name), Typ(ModuleRef)) =>
+      get_message(
+        LabelTerm.module_member(
+          name,
+          ~what=TypExpectation.module_member_to_string(SubModule),
+        ),
+      )
+    | (Label(name), _) => get_message(LabelTerm.labels(name))
+    | (Invalid(_) | EmptyHole | MultiHole(_) | ExplicitNonlabel, _) =>
+      Prose(Cls.show(cls))
+    }
   | Some(InfoExp({ user_term: term, cls, _ })) =>
     let rec get_message_exp = (term): decision =>
       switch ((term: Exp.term)) {
       | DrvQuote(_) =>
         Markdown(
           "A derivation-mode quotation embeds a derivation-mode term into a regular expression. There are 5 forms of quotation:\n1) `of_jdmt`\n2) `of_ctx`\n3) `of_prop`\n4) `of_alfa_exp`\n5) `of_alfa_typ`",
-        )
-      | Unquote(_) =>
-        Markdown(
-          "An antiquotation, inside a quotation: its body is an `Exp` computed where the quotation is written, and that code is spliced in here. Outside a quotation it is an error.",
-        )
-      | Quote(_) =>
-        Markdown(
-          "A quotation is code as a value, of type `Exp`. The body is not evaluated. A livelit's `Macro` expand returns a quotation, which is applied to the livelit's splices at each use. The body is checked in the builtin context only, so it cannot name a variable bound in your program: an expansion must be closed.",
         )
       | Invalid(_) => Prose("Not a valid expression")
       | DynamicErrorHole(_)
@@ -900,25 +979,42 @@ let decide =
       | EmptyHole => get_message(HoleExp.empty_hole_exps)
       | MultiHole(_children) => get_message(HoleExp.multi_hole_exps)
       | TyAlias(ty_pat, ty_def, _body) =>
-        let tpat_id = IdTagged.rep_id(ty_pat);
         let def_id = IdTagged.rep_id(ty_def);
-        get_message(TyAliasExp.tyalias_exps(~tpat_id, ~def_id));
+        switch (TPat.unwrap_parens(ty_pat).term) {
+        | Param(head, params) =>
+          get_message(
+            TyAliasExp.param_tyalias_exps(
+              ~head_id=IdTagged.rep_id(head),
+              ~param_ids=List.map(~f=IdTagged.rep_id, params),
+              ~def_id,
+            ),
+          )
+        | Var(_)
+        | Tuple(_)
+        | Parens(_)
+        | Invalid(_)
+        | EmptyHole
+        | MultiHole(_) =>
+          let tpat_id = IdTagged.rep_id(ty_pat);
+          get_message(TyAliasExp.tyalias_exps(~tpat_id, ~def_id));
+        };
       | Undefined => get_message(UndefinedExp.undefined_exps)
       | Deferral(_) => get_message(TerminalExp.deferral_exps)
-      | ExplicitNonlabel => Prose("Explicitly unlabeled entry")
       | Atom(Bool(b)) => get_message(TerminalExp.bool_exps(b))
       | Atom(Int(i)) => get_message(TerminalExp.int_exps(i))
       | Atom(SInt(i)) => get_message(TerminalExp.sint_exps(i))
       | Atom(Float(f)) => get_message(TerminalExp.float_exps(f))
       | Atom(String(s)) => get_message(TerminalExp.string_exps(s))
       | Atom(Nat(i)) => get_message(TerminalExp.nat_exps(i))
-      | ListLit(terms) =>
+      | ListLit((terms, _)) =>
         get_message(ListExp.listlits(~n=List.length(terms)))
       | TypFun(tpat, body, _) =>
-        let tpat_id = IdTagged.rep_id(tpat);
-        let body_id = IdTagged.rep_id(body);
-        /* TODO: More could be done here probably for different patterns. */
-        get_message(TypFunctionExp.type_functions_basic(~tpat_id, ~body_id));
+        get_message(
+          TypFunctionExp.typ_funs(
+            ~binders=binder_names(tpat),
+            ~body_id=IdTagged.rep_id(body),
+          ),
+        )
       | Fun(pat, body, _, _) =>
         /* The generic fallback form describes the *unbypassed* pattern, while
            the specific forms below describe the pattern with parens and
@@ -1015,16 +1111,17 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_var(~pat_id, ~body_id, ~name=var),
           )
-        | Tuple([{ term: TupLabel(l, p), _ }]) =>
+        | Tuple([Labeled(_, l, p)]) =>
           let group =
             FunctionExp.functions_tuplabel(
-              ~label_id=Pat.rep_id(l),
+              ~label_id=Label.rep_id(l),
               ~label_pat_id=Pat.rep_id(p),
               ~pat_id,
               ~body_id,
             );
           leveled(~fallback=basic, group);
-        | Tuple(elements) =>
+        | Tuple(entries) =>
+          let elements = List.map(~f=TupleEntry.value, entries);
           let n = List.length(elements);
           switch (n) {
           | 2 =>
@@ -1071,59 +1168,65 @@ let decide =
             ~fallback=basic,
             FunctionExp.functions_ctr(~pat_id, ~body_id, ~name=v),
           )
-        | TupLabel(_)
         | Invalid(_)
         | Parens(_)
-        | Label(_)
-        | ExplicitNonlabel
+        | LabelLit(_)
         | Projector(_)
         | Splice(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
-      | Label(name) => get_message(LabelTerm.labels(name))
-      | TupLabel(l, e) =>
-        get_message(
-          TupLabelExp.labeled_exps(
-            ~label_id=Exp.rep_id(l),
-            ~exp_id=Exp.rep_id(e),
-          ),
-        )
+      | LabelLit(name) => get_message(LabelTerm.labels(name))
       | Dot(left, lab) =>
         Cls.equal(cls, Exp(ModuleProjection))
           ? get_message(
               DotExp.module_dot_exp(
-                ~member_id=Exp.rep_id(lab),
+                ~member_id=Label.rep_id(lab),
                 ~module_id=Exp.rep_id(left),
               ),
             )
           : get_message(
               DotExp.dot_exp(
-                ~lab_id=Exp.rep_id(lab),
+                ~lab_id=Label.rep_id(lab),
                 ~tup_id=Exp.rep_id(left),
               ),
             )
-      | Tuple(terms) =>
-        let n = List.length(terms);
-        let basic = group =>
+      | Tuple(entries) =>
+        switch (indicated_labeled_entry(~indicated, entries)) {
+        /* the cursor is on this labeled entry's `=` */
+        | Some((l, e)) =>
           get_message(
-            ~explanation=TupleExp.tuple_exp_explanation(~n),
-            group,
-          );
-        switch (n) {
-        | 2 =>
-          let exp1_id = nth_rep_id(terms, 0);
-          let exp2_id = nth_rep_id(terms, 1);
-          leveled(~fallback=basic, TupleExp.tuples2(~exp1_id, ~exp2_id, ~n));
-        | 3 =>
-          let exp1_id = nth_rep_id(terms, 0);
-          let exp2_id = nth_rep_id(terms, 1);
-          let exp3_id = nth_rep_id(terms, 2);
-          leveled(
-            ~fallback=basic,
-            TupleExp.tuples3(~exp1_id, ~exp2_id, ~exp3_id, ~n),
-          );
-        | _ => basic(TupleExp.tuples(~n))
-        };
+            TupLabelExp.labeled_exps(
+              ~label_id=Label.rep_id(l),
+              ~exp_id=Exp.rep_id(e),
+            ),
+          )
+        | None =>
+          let terms = List.map(~f=TupleEntry.value, entries);
+          let n = List.length(terms);
+          let basic = group =>
+            get_message(
+              ~explanation=TupleExp.tuple_exp_explanation(~n),
+              group,
+            );
+          switch (n) {
+          | 2 =>
+            let exp1_id = nth_rep_id(terms, 0);
+            let exp2_id = nth_rep_id(terms, 1);
+            leveled(
+              ~fallback=basic,
+              TupleExp.tuples2(~exp1_id, ~exp2_id, ~n),
+            );
+          | 3 =>
+            let exp1_id = nth_rep_id(terms, 0);
+            let exp2_id = nth_rep_id(terms, 1);
+            let exp3_id = nth_rep_id(terms, 2);
+            leveled(
+              ~fallback=basic,
+              TupleExp.tuples3(~exp1_id, ~exp2_id, ~exp3_id, ~n),
+            );
+          | _ => basic(TupleExp.tuples(~n))
+          };
+        }
       | Var(n) => get_message(TerminalExp.var_exps(n))
       | Let(pat, def, body) =>
         let pat = bypass_parens_and_annot_pat(pat);
@@ -1159,7 +1262,6 @@ let decide =
             ~fallback=basic,
             LetExp.lets_sint(~def_id, ~pat_id, ~i, ~body_id),
           )
-        // TODO Make sure everywhere printing the float literal print it prettier
         | Atom(Float(f)) =>
           leveled(
             ~fallback=basic,
@@ -1206,7 +1308,8 @@ let decide =
             ~fallback=basic,
             LetExp.lets_var(~def_id, ~pat_id, ~name=var, ~body_id),
           )
-        | Tuple(elements) =>
+        | Tuple(entries) =>
+          let elements = List.map(~f=TupleEntry.value, entries);
           let n = List.length(elements);
           /* The middle level describes the tuple generically, so unlike the
              other fallbacks it substitutes its own explanation. */
@@ -1269,9 +1372,7 @@ let decide =
             ~fallback=basic,
             LetExp.lets_ctr(~def_id, ~pat_id, ~name=v, ~body_id),
           )
-        | TupLabel(_)
-        | ExplicitNonlabel
-        | Label(_)
+        | LabelLit(_)
         | Invalid(_) => NoDoc // Shouldn't get hit
         | Parens(_)
         | Projector(_)
@@ -1305,9 +1406,12 @@ let decide =
           ),
         )
       | TypAp(f, typ) =>
-        let f_id = IdTagged.rep_id(f);
-        let typ_id = IdTagged.rep_id(typ);
-        get_message(TypAppExp.typfunaps(~f_id, ~typ_id));
+        get_message(
+          TypAppExp.typfunaps(
+            ~f_id=IdTagged.rep_id(f),
+            ~typ_ids=List.map(~f=IdTagged.rep_id, TypDeferral.slots(typ)),
+          ),
+        )
 
       | Ap(Forward, x, arg) =>
         let x_id = IdTagged.rep_id(x);
@@ -1319,42 +1423,57 @@ let decide =
         | (None, _) => basic(AppExp.funaps(~x_id, ~arg_id))
         };
       | DeferredAp(x, args) =>
-        let x_id = IdTagged.rep_id(x);
-        let supplied_id = Id.mk();
-        let deferred_id = {
-          let deferral = List.find_exn(args, ~f=Exp.is_deferral);
-          IdTagged.rep_id(deferral);
-        };
-        /* Unlike every other branch, this one hand-builds its color map rather
-           than deriving it from the explanation's links, so it rides along on
-           the decision. Only the code highlighter reads it; the sidebar renders
-           this doc exactly like any other. */
-        let color_map = {
-          let color_fn = List.nth_exn(ColorSteps.child_colors, 0);
-          let color_supplied = List.nth_exn(ColorSteps.child_colors, 1);
-          let color_deferred = List.nth_exn(ColorSteps.child_colors, 2);
-          let add = (mapping, arg: Exp.t) => {
-            let arg_id = IdTagged.rep_id(arg);
-            Haz3lcore.Id.Map.set(
-              mapping,
-              ~key=arg_id,
-              ~data=Exp.is_deferral(arg) ? color_deferred : color_supplied,
-            );
+        /* A partial application's arguments are its own entries, so their
+           `=` tiles are its own: on one, explain the entry, as a tuple does */
+        switch (entry_at_eq(~indicated, args)) {
+        | Some((l, e)) =>
+          get_message(
+            TupLabelExp.labeled_exps(
+              ~label_id=Label.rep_id(l),
+              ~exp_id=Exp.rep_id(e),
+            ),
+          )
+        | None =>
+          let args = List.map(~f=TupleEntry.value, args);
+          let x_id = IdTagged.rep_id(x);
+          let supplied_id = Id.mk();
+          let deferred_id = {
+            let deferral = List.find_exn(args, ~f=Exp.is_deferral);
+            IdTagged.rep_id(deferral);
           };
-          let mapping = Haz3lcore.Id.Map.singleton(x_id, color_fn);
-          let mapping = List.fold_left(~f=add, ~init=mapping, args);
-          (mapping, List.length(args) + 1);
-        };
-        switch (
-          get_message(AppExp.deferredaps(~x_id, ~supplied_id, ~deferred_id))
-        ) {
-        | Doc(doc) =>
-          Doc({
-            ...doc,
-            color_map: Some(color_map),
-          })
-        | other => other
-        };
+          /* Unlike every other branch, this one hand-builds its color map rather
+             than deriving it from the explanation's links, so it rides along on
+             the decision. Only the code highlighter reads it; the sidebar renders
+             this doc exactly like any other. */
+          let color_map = {
+            let color_fn = List.nth_exn(ColorSteps.child_colors, 0);
+            let color_supplied = List.nth_exn(ColorSteps.child_colors, 1);
+            let color_deferred = List.nth_exn(ColorSteps.child_colors, 2);
+            let add = (mapping, arg: Exp.t) => {
+              let arg_id = IdTagged.rep_id(arg);
+              Haz3lcore.Id.Map.set(
+                mapping,
+                ~key=arg_id,
+                ~data=Exp.is_deferral(arg) ? color_deferred : color_supplied,
+              );
+            };
+            let mapping = Haz3lcore.Id.Map.singleton(x_id, color_fn);
+            let mapping = List.fold_left(~f=add, ~init=mapping, args);
+            (mapping, List.length(args) + 1);
+          };
+          switch (
+            get_message(
+              AppExp.deferredaps(~x_id, ~supplied_id, ~deferred_id),
+            )
+          ) {
+          | Doc(doc) =>
+            Doc({
+              ...doc,
+              color_map: Some(color_map),
+            })
+          | other => other
+          };
+        }
       | If(cond, then_, else_) =>
         let cond_id = IdTagged.rep_id(cond);
         let then_id = IdTagged.rep_id(then_);
@@ -1364,10 +1483,6 @@ let decide =
         let exp1_id = IdTagged.rep_id(left);
         let exp2_id = IdTagged.rep_id(right);
         get_message(SeqExp.seqs(~exp1_id, ~exp2_id));
-      | Bind(pat, cmd, _body) =>
-        let pat_id = IdTagged.rep_id(bypass_parens_and_annot_pat(pat));
-        let cmd_id = IdTagged.rep_id(cmd);
-        get_message(BindExp.binds(~pat_id, ~cmd_id));
       | Filter(Filter({ act: (Step, One), pat }), body) =>
         message_single(
           FilterExp.filter_pause(
@@ -1405,7 +1520,7 @@ let decide =
         let hint_id = IdTagged.rep_id(hint);
         let body_id = IdTagged.rep_id(body);
         get_message(HintedTestExp.tests(~hint_id, ~body_id));
-      | Cons(hd, tl) =>
+      | Cons(hd, tl, _) =>
         let hd_id = IdTagged.rep_id(hd);
         let tl_id = IdTagged.rep_id(tl);
         get_message(ListExp.listcons(~hd_id, ~tl_id));
@@ -1413,7 +1528,7 @@ let decide =
         let x_id = IdTagged.rep_id(x);
         let y_id = IdTagged.rep_id(y);
         get_message(TupleExp.tuple_extensions(~x_id, ~y_id));
-      | ListConcat(xs, ys) =>
+      | ListConcat(xs, ys, _) =>
         let xs_id = IdTagged.rep_id(xs);
         let ys_id = IdTagged.rep_id(ys);
         get_message(ListExp.listconcats(~xs_id, ~ys_id));
@@ -1491,8 +1606,8 @@ let decide =
           : get_message(TerminalExp.ctr(v))
       | Module(_) => message_single(ModuleExp.single)
       | ModuleExp(_) => message_single(ModuleKeywordExp.single)
+      | Splice(e)
       | Projector(_, e) => get_message_exp(e.term)
-      | Splice(e) => get_message_exp(e.term)
       };
     get_message_exp(term.term);
   | Some(InfoPat({ user_term: term, _ })) =>
@@ -1532,34 +1647,44 @@ let decide =
       | _ => basic(ListPat.cons(~hd_id, ~tl_id))
       };
     | Var(v) => get_message(TerminalPat.var(v))
-    | ExplicitNonlabel => Prose("Explicitly unlabeled entry")
-    | Label(name) => get_message(LabelTerm.labels(name))
-    | TupLabel(l, p) =>
-      get_message(
-        TupLabelPat.labeled_pats(
-          ~label_id=Pat.rep_id(l),
-          ~pat_id=Pat.rep_id(p),
-        ),
-      )
-    | Tuple(elements) =>
-      let n = List.length(elements);
-      let basic = group =>
-        get_message(~explanation=TuplePat.tuple_pat_explanation(~n), group);
-      switch (n) {
-      | 2 =>
-        let elem1_id = nth_rep_id(elements, 0);
-        let elem2_id = nth_rep_id(elements, 1);
-        leveled(~fallback=basic, TuplePat.tuple2(~elem1_id, ~elem2_id, ~n));
-      | 3 =>
-        let elem1_id = nth_rep_id(elements, 0);
-        let elem2_id = nth_rep_id(elements, 1);
-        let elem3_id = nth_rep_id(elements, 2);
-        leveled(
-          ~fallback=basic,
-          TuplePat.tuple3(~elem1_id, ~elem2_id, ~elem3_id, ~n),
-        );
-      | _ => basic(TuplePat.tuple(~n))
-      };
+    | LabelLit(name) => get_message(LabelTerm.labels(name))
+    | Tuple(entries) =>
+      switch (indicated_labeled_entry(~indicated, entries)) {
+      /* the cursor is on this labeled entry's `=` */
+      | Some((l, p)) =>
+        get_message(
+          TupLabelPat.labeled_pats(
+            ~label_id=Label.rep_id(l),
+            ~pat_id=Pat.rep_id(p),
+          ),
+        )
+      | None =>
+        let elements = List.map(~f=TupleEntry.value, entries);
+        let n = List.length(elements);
+        let basic = group =>
+          get_message(
+            ~explanation=TuplePat.tuple_pat_explanation(~n),
+            group,
+          );
+        switch (n) {
+        | 2 =>
+          let elem1_id = nth_rep_id(elements, 0);
+          let elem2_id = nth_rep_id(elements, 1);
+          leveled(
+            ~fallback=basic,
+            TuplePat.tuple2(~elem1_id, ~elem2_id, ~n),
+          );
+        | 3 =>
+          let elem1_id = nth_rep_id(elements, 0);
+          let elem2_id = nth_rep_id(elements, 1);
+          let elem3_id = nth_rep_id(elements, 2);
+          leveled(
+            ~fallback=basic,
+            TuplePat.tuple3(~elem1_id, ~elem2_id, ~elem3_id, ~n),
+          );
+        | _ => basic(TuplePat.tuple(~n))
+        };
+      }
     | Ap(x, arg) =>
       let x_id = IdTagged.rep_id(x);
       let arg_id = IdTagged.rep_id(arg);
@@ -1577,16 +1702,17 @@ let decide =
     | Constructor(con, _) => get_message(TerminalPat.ctr(con))
     | Asc(pat, typ) =>
       let pat_id = IdTagged.rep_id(pat);
-      let typ_id = IdTagged.rep_id(typ);
+      /* the annotation as written: an implicit `poly` is not on screen */
+      let typ_id = IdTagged.rep_id(ImplicitQuantification.strip_typ(typ));
       get_message(TypAnnPat.typann(~pat_id, ~typ_id));
     | Invalid(_) => Prose("Not a valid pattern")
     | Parens(_)
-    | Projector(_)
-    | Splice(_) =>
+    | Splice(_)
+    | Projector(_) =>
       // Shouldn't be hit?
       NoDoc
     }
-  | Some(InfoTyp({ user_term: term, cls, expects, _ } as typ_info)) =>
+  | Some(InfoTyp({ user_term: term, cls, _ } as typ_info)) =>
     let typ = bypass_parens_typ(term);
     switch (typ.term) {
     | _ when Typ.is_void(typ) => get_message(TerminalTyp.void)
@@ -1603,14 +1729,47 @@ let decide =
     | List(elem) =>
       let elem_id = IdTagged.rep_id(elem);
       get_message(ListTyp.list(~elem_id));
-    | Poly(tpat, typ) =>
-      let tpat_id = IdTagged.rep_id(tpat);
-      let tbody_id = IdTagged.rep_id(typ);
-      get_message(PolyTyp.poly(~tpat_id, ~tbody_id));
+    | Poly(tpat, body) =>
+      get_message(
+        PolyTyp.poly(
+          ~binders=binder_names(tpat),
+          ~tbody_id=IdTagged.rep_id(body),
+        ),
+      )
+    | TypAbs(tpat, body) =>
+      get_message(
+        TypAbsTyp.typabs(
+          ~binders=binder_names(tpat),
+          ~tbody_id=IdTagged.rep_id(body),
+          ~kind=TypKind.to_string(typ_info.typ_kind),
+        ),
+      )
+    | TypParamAp(callee, arg) when TypDeferral.has_deferral(arg) =>
+      get_message(
+        TypParamApTyp.deferred_typ_param_aps(
+          ~callee_id=IdTagged.rep_id(callee),
+          ~slots=
+            List.map(TypDeferral.slots(arg), ~f=slot =>
+              (IdTagged.rep_id(slot), TypDeferral.is_deferral(slot))
+            ),
+          ~kind=TypKind.to_string(typ_info.typ_kind),
+        ),
+      )
+    | TypParamAp(callee, arg) =>
+      get_message(
+        TypParamApTyp.typ_param_aps(
+          ~callee_id=IdTagged.rep_id(callee),
+          ~arg_ids=List.map(~f=IdTagged.rep_id, TypDeferral.slots(arg)),
+        ),
+      )
+    | TypTuple(args) =>
+      get_message(
+        TypParamApTyp.typ_argss(~arg_ids=List.map(~f=IdTagged.rep_id, args)),
+      )
     | Rec(tpat, typ) =>
       let tpat_id = IdTagged.rep_id(tpat);
       let tbody_id = IdTagged.rep_id(typ);
-      get_message(RecTyp.rec_(~tpat_id, ~tbody_id));
+      get_message(RecTyp.rec_(~tpat_id, ~tbody_id, ~kind=typ_info.typ_kind));
     | ProofOf(exp) =>
       let body_id = IdTagged.rep_id(exp);
       get_message(ProofOfTyp.proof_of(~body_id));
@@ -1636,70 +1795,81 @@ let decide =
             ~arrow_result_id=result_id,
           ),
         );
+      /* The function takes one argument, whatever it returns. */
       | _ => basic(ArrowTyp.arrow(~arg_id, ~result_id))
       };
-    | Label(name) =>
-      switch (expects) {
-      | ModuleMemberExpected(member, _) =>
+    | Label(name) => get_message(LabelTerm.labels(name))
+    | Prod(entries) =>
+      switch (indicated_labeled_entry(~indicated, entries)) {
+      /* the cursor is on this labeled entry's `=` */
+      | Some((l, t)) =>
         get_message(
-          LabelTerm.module_member(
-            name,
-            ~what=TypExpectation.module_member_to_string(member),
+          TupLabelTyp.labeled_typs(
+            ~label_id=Label.rep_id(l),
+            ~typ_id=Typ.rep_id(t),
           ),
         )
-      | TypeExpected
-      | LabelExpected(_)
-      | LabelProjectionExpected(_)
-      | ProductExpected
-      | ConstructorExpected(_)
-      | VariantExpected(_) => get_message(LabelTerm.labels(name))
+      | None =>
+        let elements = List.map(~f=TupleEntry.value, entries);
+        let n = List.length(elements);
+        let basic = group =>
+          get_message(
+            ~explanation=TupleTyp.tuple_typ_explanation(~n),
+            group,
+          );
+        switch (elements) {
+        /* `tuple0` has a single form, so the selected form is always
+           `tuple0_typ` — there is no other level to fall back to. */
+        | [] => get_message(TupleTyp.tuple0)
+        | [elem1, elem2] =>
+          leveled(
+            ~fallback=basic,
+            TupleTyp.tuple2(
+              ~elem1_id=Typ.rep_id(elem1),
+              ~elem2_id=Typ.rep_id(elem2),
+              ~n,
+            ),
+          )
+        | [elem1, elem2, elem3] =>
+          leveled(
+            ~fallback=basic,
+            TupleTyp.tuple3(
+              ~elem1_id=Typ.rep_id(elem1),
+              ~elem2_id=Typ.rep_id(elem2),
+              ~elem3_id=Typ.rep_id(elem3),
+              ~n,
+            ),
+          )
+        | _ => basic(TupleTyp.tuple(~n))
+        };
       }
-    | TupLabel(l, t) =>
-      get_message(
-        TupLabelTyp.labeled_typs(
-          ~label_id=Typ.rep_id(l),
-          ~typ_id=Typ.rep_id(t),
-        ),
-      )
-    | Prod(elements) =>
-      let n = List.length(elements);
-      let basic = group =>
-        get_message(~explanation=TupleTyp.tuple_typ_explanation(~n), group);
-      switch (n) {
-      /* `tuple0` has a single form, so the selected form is always
-         `tuple0_typ` — there is no other level to fall back to. */
-      | 0 => get_message(TupleTyp.tuple0)
-      | 2 =>
-        let elem1_id = nth_rep_id(elements, 0);
-        let elem2_id = nth_rep_id(elements, 1);
-        leveled(~fallback=basic, TupleTyp.tuple2(~elem1_id, ~elem2_id, ~n));
-      | 3 =>
-        let elem1_id = nth_rep_id(elements, 0);
-        let elem2_id = nth_rep_id(elements, 1);
-        let elem3_id = nth_rep_id(elements, 2);
-        leveled(
-          ~fallback=basic,
-          TupleTyp.tuple3(~elem1_id, ~elem2_id, ~elem3_id, ~n),
-        );
-      | _ => basic(TupleTyp.tuple(~n))
-      };
     | Var(c) when Info.typ_is_constructor_expected(typ_info) =>
       get_message(SumTyp.sum_typ_nullary_constructor_defs(TyVar.written(c)))
     | Var(v) when Cls.equal(cls, Typ(ModuleRef)) =>
       get_message(ModulePathTyp.module_ref(TyVar.written(v)))
-    | Var(v) => get_message(TerminalTyp.var(TyVar.written(v)))
-    | TypeMember(v) => get_message(TerminalTyp.var(v))
+    | Var(v) =>
+      get_message(
+        TerminalTyp.var(
+          ~is_variable=Info.is_type_variable(typ_info, v),
+          TyVar.written(v),
+        ),
+      )
+    | TypeMember({ root: TypeRoot(name), path: [], _ }) =>
+      get_message(TerminalTyp.var(~is_variable=false, name))
+    | TypeMember(_) => get_message(DotTyp.module_dot)
     | Sum(_) => get_message(SumTyp.labelled_sum_typs)
     | Unknown(Hole(Invalid(_))) => Prose("Not a type or type operator")
     | ProdProjection(_) when Cls.equal(cls, Typ(ModuleProjection)) =>
       get_message(DotTyp.module_dot)
     | ProdProjection(_) => get_message(DotTyp.dot)
+    | Deferral => get_message(TypParamApTyp.deferral_typs)
+    | ProdExtension(_) =>
+      Prose("A product type with the entries of another product type added")
+    /* bypassed above */
+    | Parens(_) => NoDoc
     | Sig(_) => message_single(SigTyp.single)
-    | ExplicitNonlabel
-    | ProdExtension(_)
-    | Parens(_)
-    | Projector(_)
-    | Splice(_) => NoDoc
+    | Splice(_)
+    | Projector(_) => NoDoc
     | DrvQuoteTy(Jdmt) =>
       Prose(
         "`DrvJdmt` is the type of derivation-mode judgements. Quote a judgement with `of_jdmt` to embed it as an expression.",
@@ -1730,11 +1900,43 @@ let decide =
       )
     };
   | Some(InfoTPat(info)) =>
-    switch (info.user_term.term) {
-    | Invalid(_) => Prose("Type names must begin with a capital letter")
+    switch (TPat.unwrap_parens(info.user_term).term) {
+    | Invalid(_) =>
+      let is_parameter =
+        List.exists(
+          info.marks,
+          ~f=
+            fun
+            | Mark.TPatNotAVar(NotAParameter) => true
+            /* Only that mark is sought. */
+            | _ => false,
+        );
+      Prose(
+        is_parameter
+          ? "A type parameter must be a name, such as `a`."
+          : "This is not a valid type name.",
+      );
     | EmptyHole => get_message(HoleTPat.empty_hole_tpats)
     | MultiHole(_) => get_message(HoleTPat.multi_hole_tpats)
-    | Var(v) => get_message(VarTPat.var_typ_pats(TyVar.written(v)))
+    | Var(v) =>
+      get_message(
+        VarTPat.var_typ_pats(
+          ~is_variable=Info.is_type_parameter(info),
+          TyVar.written(v),
+        ),
+      )
+    | Param(head, params) =>
+      get_message(
+        ParamTPat.param_tpats(
+          ~head_id=IdTagged.rep_id(head),
+          ~param_ids=List.map(~f=IdTagged.rep_id, params),
+        ),
+      )
+    | Tuple(tps) =>
+      get_message(
+        TupleTPat.tuple_tpats(~binder_ids=List.map(~f=IdTagged.rep_id, tps)),
+      )
+    | Parens(_) => NoDoc
     }
   | Some(InfoDrv({ term, _ })) =>
     let (syntax, msg) =
@@ -1865,88 +2067,23 @@ let get_color_map =
       ~mode: EditorMode.t,
       ~tutorial_reference_available: bool,
       ~explainThisModel: ExplainThisModel.t,
+      ~indicated: option(Id.t),
       info,
     ) =>
   narrow_color_map(~globals, ~mode, ~tutorial_reference_available, () =>
-    fst(color_map_of(~globals, decide(~docs=explainThisModel, info)))
+    fst(
+      color_map_of(
+        ~globals,
+        decide(~docs=explainThisModel, ~indicated, info),
+      ),
+    )
   );
 
 type info = {
   cursor: option(Statics.Info.t),
+  /* The indicated tile, which picks a labeled entry out of its tuple */
+  indicated: option(Id.t),
   deduction: info_deduction,
-};
-
-/* The livelit use at the cursor, as the syntax it is: its GUI stands in
-   for that syntax in the editor, so this is where a reader sees the
-   model the use carries, splices included. None elsewhere.
-
-   A model with several fields is laid out one field per line, which is
-   how it reads on a projector; code does not wrap, so a one-line use of
-   Color would run off the sidebar. Each field is printed on its own, so
-   the lines are real code, highlighted as code. */
-let livelit_use_syntax = (~globals: Globals.t, info: option(Info.t)) => {
-  let rec strip = (e: Exp.t): Exp.t =>
-    switch (e.term) {
-    | Parens(e)
-    | Projector(_, e) => strip(e)
-    | _ => e
-    };
-  let code = (e: Exp.t) =>
-    ExpToSegment.exp_to_segment(
-      e,
-      ~settings=
-        ExpToSegment.Settings.of_core(~inline=true, globals.settings.core),
-    )
-    |> CodeViewable.view_segment(~globals);
-  let line = (~indent=false, parts) =>
-    div(
-      ~attrs=[clss(["livelit-use-line"] @ (indent ? ["indent"] : []))],
-      parts,
-    );
-  let punct = s => span(~attrs=[clss(["livelit-use-punct"])], [text(s)]);
-  switch (info) {
-  | Some(InfoExp({ user_term, _ })) =>
-    switch (strip(user_term)) {
-    | { term: Ap(Forward, { term: LivelitName(name), _ }, model), _ } as use =>
-      switch (strip(model).term) {
-      | Tuple([_, _, ..._] as fields) =>
-        let n = List.length(fields);
-        Some(
-          div(
-            ~attrs=[clss(["livelit-use-lines"])],
-            [line([punct("^" ++ name ++ "(")])]
-            @ List.mapi(fields, ~f=(i, f: Exp.t) =>
-                line(
-                  ~indent=true,
-                  /* A labeled field printed on its own loses the
-                     spaces the printer puts around `=` inside a tuple,
-                     so its label and value are printed apart. */
-                  (
-                    switch (f.term) {
-                    | TupLabel({ term: Label(name), _ }, v) => [
-                        span(
-                          ~attrs=[clss(["livelit-use-label"])],
-                          [text(name)],
-                        ),
-                        punct(" = "),
-                        code(v),
-                      ]
-                    | TupLabel(l, v) => [code(l), punct(" = "), code(v)]
-                    | _ => [code(f)]
-                    }
-                  )
-                  @ (i < n - 1 ? [punct(",")] : []),
-                )
-              )
-            @ [line([punct(")")])],
-          ),
-        );
-      | _ => Some(code(use))
-      }
-    | _ => None
-    }
-  | _ => None
-  };
 };
 
 let view =
@@ -1958,14 +2095,13 @@ let view =
     ) => {
   // This gets the info from the infomap before singleton autolabelling
   let info_cursor = Option.map(~f=Info.pre_labeled_info, info.cursor);
-  let this_use = livelit_use_syntax(~globals, info_cursor);
   let (syn_form, (explanation, _), example) =
     view_doc(
       ~globals,
       ~inject,
       ~docs=explainThisModel,
       ~info=info_cursor,
-      decide(~docs=explainThisModel, info_cursor),
+      decide(~docs=explainThisModel, ~indicated=info.indicated, info_cursor),
     );
   let (syn_form_Drv, (explanation_Drv, _), _) =
     view_deduction(
@@ -2020,25 +2156,9 @@ let view =
       ),
     ]
     @ (
-      switch (this_use) {
-      | Some(code) => [
-          section(~section_clss="livelit-use", ~title="This use", [code]),
-        ]
-      | None => []
-      }
-    )
-    @ (
-      example == []
+      List.is_empty(example)
         ? []
-        : [
-          section(
-            ~section_clss="examples",
-            /* Beside the use at the cursor, the generic example is the
-               other one. */
-            ~title=Option.is_some(this_use) ? "Another example" : "Examples",
-            example,
-          ),
-        ]
+        : [section(~section_clss="examples", ~title="Examples", example)]
     ),
   );
 };

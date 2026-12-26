@@ -38,20 +38,260 @@ let tests =
   Fresh.(
     "MakeTerm",
     Exp.[
+      test_case(
+        "An unknown operator starts an expression item",
+        `Quick,
+        () => {
+          exp_check(
+            parse_exp("{ ? !!! type e = ?; 1 }"),
+            "{ !!! type e = ?; 1 }",
+          );
+          exp_check(
+            parse_exp("1 : { let x; ? !!! let y }"),
+            "1 : { let x; !!! let y }",
+          );
+        },
+      ),
       test_case("Integer Literal", `Quick, () => exp_check(int(0), "0")),
+      /* Text over 100 characters is parsed in pieces split at whitespace; a
+         split must not separate a type's `...` from its operand. */
+      test_case("A long ascription parses as a short one does", `Quick, () =>
+        List.iter(
+          ~f=
+            n => {
+              let text = String.make(n, 'y') ++ " : (a=Int) ... B";
+              exp_check(parens(parse_exp(text)), "(" ++ text ++ ")");
+            },
+          List.range(80, 101),
+        )
+      ),
+      /* Test_ParserPieces finds wrong splits, but not that text is split too
+         late or not at all, which is only slow. The bar is the split. */
+      test_case("Where long text is split", `Quick, () =>
+        List.iter(
+          ~f=
+            text => {
+              let print =
+                Haz3lcore.Printer.of_segment(
+                  ~holes="",
+                  ~concave_holes="",
+                  ~refractors=[],
+                );
+              let typed =
+                String.substr_replace_all(text, ~pattern="|", ~with_="");
+              let z =
+                Option.value_exn(
+                  Haz3lcore.Parser.to_zipper(~root=Exp, typed),
+                );
+              check(
+                Alcotest.string,
+                text,
+                text,
+                switch (Haz3lcore.Parser.split_settled(~root=Exp, z)) {
+                | None => print(Haz3lcore.Zipper.unselect_and_zip(z))
+                | Some((settled, z)) =>
+                  print(settled)
+                  ++ "|"
+                  ++ print(Haz3lcore.Zipper.unselect_and_zip(z))
+                },
+              );
+            },
+          [
+            /* after a tile that expects an operand */
+            "let a = 1 in| ",
+            "let a = 1 in # comment #| ",
+            "a + |^^fold(b) ",
+            "^^fold(a) |^^fold(b) ",
+            "a : ^^fold(b) ^^fold(c) ",
+            /* before the last operand */
+            "f (1) |f (1) ",
+            "a; |1 ",
+            "a; |b c ",
+            /* but not before a name that an `=` can still follow, if only at
+               the start of a text would that make it a label */
+            "a; ",
+            "a; b ",
+            "a |b c ",
+            "a; |b + c ",
+            "a, |b ",
+            /* not inside what is not complete, */
+            "a;| (b; c; ",
+            "a;| let b = c; ",
+            /* nor where a type can follow */
+            "a : b c ",
+            "a; |b : (c) ... d ",
+          ],
+        )
+      ),
       test_case("Float literal", `Quick, () =>
         exp_check(float(2.000000), "2.000000")
       ),
       test_case("Empty Hole", `Quick, () => exp_check(empty_hole(), "?")),
+      /* A token no sort reads ends no run: the items around it keep an
+       * expression's sorts, and `;` inside parens stays a sequence. */
+      test_case(
+        "Unknown token starts a module item: applied to a type", `Quick, () =>
+        exp_check(
+          module_([
+            Mod.mod_exp(int(1)),
+            Mod.mod_exp(parse_exp({|^w^ @< (^_^) >|})),
+            Mod.mod_exp(int(2)),
+          ]),
+          {|{ 1; ^w^ @< (^_^) >; 2 }|},
+        )
+      ),
+      test_case(
+        "A hole split off a module item stands alone",
+        `Quick,
+        () => {
+          exp_check(parse_exp("{ module B = w; ? }"), "{ module B = w ? }");
+          exp_check(parse_exp("{ let x = 1; ^w^ }"), "{ let x = 1 ^w^ }");
+        },
+      ),
+      test_case("An unknown operator stays in one expression item", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp("x !!! y"))]),
+          "{ x !!! y }",
+        )
+      ),
+      test_case("Parenthesized sequence as a module item", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp({|(9; 8)|}))]),
+          {|{ (9; 8) }|},
+        )
+      ),
+      /* An expression item reads as it does anywhere else: what follows its
+       * first tile is remolded at the sort that tile leads into, so a binder
+       * is a pattern. */
+      test_case("Module item: function over a pair", `Quick, () =>
+        exp_check(
+          module_([
+            Mod.mod_exp(parse_exp({|fun (x, y) -> x + y|})),
+            Mod.mod_exp(int(3)),
+          ]),
+          {|{ fun (x, y) -> x + y; 3 }|},
+        )
+      ),
+      test_case("Module item: function with a typed binder", `Quick, () =>
+        exp_check(
+          module_([
+            Mod.mod_exp(parse_exp({|fun x : Int -> x|})),
+            Mod.mod_exp(int(3)),
+          ]),
+          {|{ fun x : Int -> x; 3 }|},
+        )
+      ),
+      /* A missing type is a hole, and `-` after it subtracts, as `+` adds. */
+      test_case("Subtraction after a missing type", `Quick, () =>
+        exp_check(parse_exp("1 : ? - 2"), "1 : - 2")
+      ),
+      /* An operator none of whose molds fits, for want of an operand before
+       * it, is still the one it is after a written hole. */
+      test_case("Operator after a missing type or pattern", `Quick, () =>
+        List.iter(
+          ~f=((bare, written)) => exp_check(parse_exp(written), bare),
+          [("1 : .a", "1 : ?.a"), ("fun (=a) -> 1", "fun (?=a) -> 1")],
+        )
+      ),
+      /* A form keeps the sorts it has on its own where it was molded as
+       * something else while being typed: in the pattern of an unfinished
+       * `fun`, or as an item of a signature. */
+      test_case(
+        "A form in an odd place reads as on its own",
+        `Quick,
+        () => {
+          open Haz3lcore;
+          let read = text =>
+            Option.value_exn(Parser.to_segment(text, ~root=Exp));
+          let rec holds = (form: Piece.t, seg: Segment.t): bool =>
+            List.exists(seg, ~f=(p: Piece.t) =>
+              EditingPrelude.equal_piece(form, p)
+              || (
+                switch (p) {
+                | Tile(t) => List.exists(t.children, ~f=holds(form))
+                | Grout(_)
+                | Secondary(_)
+                | Splice(_)
+                | Projector(_) => false
+                }
+              )
+            );
+          List.iter(
+            ~f=
+              ((form, text)) =>
+                Alcotest.(check(bool))(
+                  form ++ " in " ++ text,
+                  true,
+                  holds(List.hd_exn(read(form)), read(text)),
+                ),
+            [
+              ("case x | y => z end", "fun case x | y => z end"),
+              ("(9; 8)", "1 : { (9; 8) }"),
+            ],
+          );
+        },
+      ),
+      /* What follows a delimiter no rule reads fits its right side: `(x)`
+       * after `->` is an operand, with no hole before it. */
+      test_case(
+        "Parens after a stray arrow in a case",
+        `Quick,
+        () => {
+          let text = "case 1 -> (x) end";
+          let seg =
+            Option.value_exn(Haz3lcore.Parser.to_segment(text, ~root=Exp));
+          Alcotest.(check(string))(
+            "no hole",
+            text,
+            Haz3lcore.Printer.of_segment(~holes="?", ~refractors=[], seg),
+          );
+        },
+      ),
       test_case("Free Variable", `Quick, () => exp_check(var("x"), "x")),
+      test_case("Variable with prime", `Quick, () =>
+        exp_check(var("x'"), "x'")
+      ),
+      test_case("Variable with double prime", `Quick, () =>
+        exp_check(var("x''"), "x''")
+      ),
+      test_case("Constructor with prime", `Quick, () =>
+        exp_check(constructor("Some'", None), "Some'")
+      ),
+      test_case("Type alias with prime", `Quick, () =>
+        exp_check(
+          ty_alias(
+            TPat.var("T'"),
+            Typ.int(),
+            let_(Pat.asc(Pat.var("x"), Typ.var("T'")), int(3), var("x")),
+          ),
+          "type T' = Int in
+let x : T' = 3 in
+x",
+        )
+      ),
       test_case("Parenthesized Expression", `Quick, () =>
         exp_check(parens(int(0)), "(0)")
+      ),
+      /* An unknown token's item is an expression, so a `:` after it is an
+       * ascription. */
+      test_case("Unknown token starts a module item: ascribed", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp({|^w^:(^_^)|}))]),
+          {|{ ^w^:(^_^) }|},
+        )
       ),
       test_case("Floating operation", `Quick, () =>
         exp_check(bin_op(Float(Plus), float(1.0), float(2.0)), "1. +. 2.")
       ),
       test_case("Let Expression", `Quick, () =>
         exp_check(let_(Pat.var("x"), int(1), var("x")), "let x = 1 in x")
+      ),
+      /* `case`'s `| =>` molds as an expression's inside `{ }`. */
+      test_case("Case as a module item", `Quick, () =>
+        exp_check(
+          module_([Mod.mod_exp(parse_exp({|case _ | _ => 1 end|}))]),
+          {|{ case _ | _ => 1 end }|},
+        )
       ),
       test_case("Function Application", `Quick, () =>
         exp_check(ap(Forward, var("f"), var("x")), "f(x)")
@@ -125,7 +365,7 @@ let tests =
           let_(
             Pat.asc(
               Pat.var("x"),
-              Typ.(parens(prod([tup_label(label("l"), string())]))),
+              Typ.(parens(prod_entries([labeled("l", string())]))),
             ),
             parens(string("a")),
             var("x"),
@@ -137,12 +377,12 @@ let tests =
         exp_check(
           let_(
             Pat.var("x"),
-            parens(tuple([tup_label(label("l"), int(32))])),
+            parens(tuple_entries([labeled("l", int(32))])),
             let_(
               Pat.(
                 asc(
                   var("y"),
-                  Typ.(parens(prod([tup_label(label("l"), int())]))),
+                  Typ.(parens(prod_entries([labeled("l", int())]))),
                 )
               ),
               var("x"),
@@ -156,9 +396,9 @@ let tests =
       test_case("Multiple labels tuple", `Quick, () =>
         exp_check(
           parens(
-            tuple([
-              tup_label(label("l"), int(32)),
-              tup_label(label("l2"), string("")),
+            tuple_entries([
+              labeled("l", int(32)),
+              labeled("l2", string("")),
             ]),
           ),
           {|(l=32, l2="")|},
@@ -172,18 +412,18 @@ let tests =
                 var("x"),
                 Typ.(
                   parens(
-                    prod([
-                      tup_label(label("l"), int()),
-                      tup_label(label("l2"), string()),
+                    prod_entries([
+                      labeled("l", int()),
+                      labeled("l2", string()),
                     ]),
                   )
                 ),
               )
             ),
             parens(
-              tuple([
-                tup_label(label("l"), int(32)),
-                tup_label(label("l2"), string("")),
+              tuple_entries([
+                labeled("l", int(32)),
+                labeled("l2", string("")),
               ]),
             ),
             var("x"),
@@ -193,36 +433,36 @@ let tests =
       ),
       test_case("Unparenthesized labeled tuple element in list", `Quick, () => {
         exp_check(
-          list_lit([tuple([tup_label(label("l"), int(32))]), int(1)]),
+          list_lit(
+            ~ty=Language.Typ.unsettled,
+            [tuple_entries([labeled("l", int(32))]), int(1)],
+          ),
           {|[l=32, 1]|},
         )
       }),
       test_case("Malformed label in singleton tuple", `Quick, () =>
         exp_check(
-          parens(tuple([tup_label(multi_hole([Exp(int(1))]), int(3))])),
+          parens(tuple_entries([labeled'(Label.invalid("1"), int(3))])),
           "(1=3)",
         )
       ),
       test_case("Quoted label in tuple", `Quick, () =>
-        exp_check(tuple([tup_label(label("a"), int(3))]), "(`a`=3)")
+        exp_check(tuple_entries([labeled("a", int(3))]), "(`a`=3)")
       ),
       test_case("Quoted label in projection", `Quick, () =>
-        exp_check(dot(empty_hole(), label("a")), "?.`a`")
+        exp_check(dot(empty_hole(), Label.label("a")), "?.`a`")
       ),
       test_case(
         "Quoted label with non-alpha characters",
         `Quick,
         () => {
-          exp_check(dot(empty_hole(), label("a-b_c")), "?.`a-b_c`");
+          exp_check(dot(empty_hole(), Label.label("a-b_c")), "?.`a-b_c`");
           exp_check(
-            tuple([
-              tup_label(label(" "), int(1)),
-              tup_label(label(""), int(2)),
-            ]),
+            tuple_entries([labeled(" ", int(1)), labeled("", int(2))]),
             "(` `=1, ``=2)",
           );
           exp_check(
-            tuple([tup_label(label("multi word label"), int(1))]),
+            tuple_entries([labeled("multi word label", int(1))]),
             "(`multi word label`=1)",
           );
         },
@@ -232,7 +472,11 @@ let tests =
         exp_check(
           tuple_extension(
             tuple([]),
-            ap(Forward, var("from_lvs"), list_lit([])),
+            ap(
+              Forward,
+              var("from_lvs"),
+              list_lit(~ty=Language.Typ.unsettled, []),
+            ),
           ),
           {|() ... from_lvs([])|},
         )
@@ -240,7 +484,7 @@ let tests =
       test_case("Quoted label in pattern", `Quick, () =>
         exp_check(
           fn(
-            Pat.(tuple([tup_label(label("a"), empty_hole())])),
+            Pat.(tuple_entries([labeled("a", empty_hole())])),
             empty_hole(),
             None,
             None,
@@ -252,14 +496,14 @@ let tests =
         exp_check(
           ty_alias(
             TPat.var("t"),
-            Typ.(prod([tup_label(label("a"), Typ.int())])),
+            Typ.(prod_entries([labeled("a", Typ.int())])),
             empty_hole(),
           ),
           {|type t = (`a`=Int) in ?|},
         )
       ),
       test_case("Dot projection with Quoted label", `Quick, () =>
-        exp_check(dot(empty_hole(), label("a")), "? . `a`")
+        exp_check(dot(empty_hole(), Label.label("a")), "? . `a`")
       ),
       test_case("Scientific notation floating point", `Quick, () =>
         exp_check(float(1.2e30), "1.2e30")
@@ -269,7 +513,10 @@ let tests =
           ap(
             Forward,
             var("group_by_label"),
-            tuple([label("l"), list_lit([])]),
+            tuple([
+              label_lit("l"),
+              list_lit(~ty=Language.Typ.unsettled, []),
+            ]),
           ),
           {|group_by_label(`l`,  [])|},
         )
@@ -289,11 +536,8 @@ let tests =
             empty_hole(),
             Typ.(
               prod_extension(
-                prod([tup_label(label("a"), int()), string()]),
-                prod([
-                  tup_label(label("b"), int()),
-                  tup_label(label("c"), float()),
-                ]),
+                prod_entries([labeled("a", int()), Unlabeled(string())]),
+                prod_entries([labeled("b", int()), labeled("c", float())]),
               )
             ),
           ),
@@ -302,16 +546,16 @@ let tests =
       ),
       test_case("Singleton unlabeled tuple", `Quick, () =>
         exp_check(
-          tuple([tup_label(explicit_non_label(), int(1))]),
+          tuple_entries([labeled'(Label.explicit_non_label(), int(1))]),
           "(_ = 1)",
         )
       ),
       test_case("Multiple unlabeled tuple entries", `Quick, () =>
         exp_check(
-          tuple([
-            tup_label(explicit_non_label(), int(1)),
-            tup_label(explicit_non_label(), int(2)),
-            tup_label(explicit_non_label(), int(3)),
+          tuple_entries([
+            labeled'(Label.explicit_non_label(), int(1)),
+            labeled'(Label.explicit_non_label(), int(2)),
+            labeled'(Label.explicit_non_label(), int(3)),
           ]),
           "(_ = 1, _ = 2, _ = 3)",
         )
@@ -320,7 +564,9 @@ let tests =
         exp_check(
           asc(
             empty_hole(),
-            Typ.(prod([tup_label(explicit_non_label(), int())])),
+            Typ.(
+              prod_entries([labeled'(Label.explicit_non_label(), int())])
+            ),
           ),
           "? : (_=Int)",
         )
@@ -328,8 +574,12 @@ let tests =
       test_case("Explicit unlabeled in pattern", `Quick, () =>
         exp_check(
           let_(
-            Pat.(tuple([tup_label(explicit_non_label(), var("x"))])),
-            tuple([tup_label(explicit_non_label(), int(1))]),
+            Pat.(
+              tuple_entries([
+                labeled'(Label.explicit_non_label(), var("x")),
+              ])
+            ),
+            tuple_entries([labeled'(Label.explicit_non_label(), int(1))]),
             var("x"),
           ),
           {|let (_=x) = (_=1) in x|},
@@ -344,6 +594,40 @@ let tests =
           module_([Mod.mod_let(Pat.var("x"), int(1))]),
           {|{ let x = 1 }|},
         )
+      ),
+      /* The right side of a `.` is a label, not an expression. */
+      test_case("Module with a projection as its last member", `Quick, () =>
+        exp_check(
+          module_([
+            Mod.mod_let(Pat.var("x"), int(1)),
+            Mod.mod_exp(dot(var("x"), Label.label("a"))),
+          ]),
+          {|{ let x = 1; x.a }|},
+        )
+      ),
+      /* The left side of a labeled entry's `=` is a label, not an expression. */
+      test_case(
+        "Module with a lone labeled entry as a member",
+        `Quick,
+        () => {
+          exp_check(
+            module_([
+              Mod.mod_exp(
+                tuple_entries([labeled'(Label.label("a"), int(1))]),
+              ),
+            ]),
+            {|{ a = 1 }|},
+          );
+          exp_check(
+            module_([
+              Mod.mod_let(Pat.var("x"), int(1)),
+              Mod.mod_exp(
+                tuple_entries([labeled'(Label.label("a"), int(2))]),
+              ),
+            ]),
+            {|{ let x = 1; a = 2 }|},
+          );
+        },
       ),
       test_case("Module with multiple bindings", `Quick, () =>
         exp_check(
@@ -365,7 +649,10 @@ let tests =
       ),
       test_case("Module dot access", `Quick, () =>
         exp_check(
-          dot(module_([Mod.mod_let(Pat.var("x"), int(1))]), label("x")),
+          dot(
+            module_([Mod.mod_let(Pat.var("x"), int(1))]),
+            Label.label("x"),
+          ),
           {|{ let x = 1 }.x|},
         )
       ),
@@ -380,6 +667,30 @@ let tests =
           {|{ let m = { let y = 1 } }|},
         )
       ),
+      test_case(
+        "Signature with a module",
+        `Quick,
+        () => {
+          let sig_typ = items => Language.Typ.fresh(Sig(Open(items)));
+          exp_check(
+            asc(
+              int(1),
+              sig_typ([
+                Sig.sig_module(
+                  MPat.asc(
+                    MPat.var("M"),
+                    sig_typ([
+                      Sig.sig_let(Pat.asc(Pat.var("x"), Typ.int())),
+                    ]),
+                  ),
+                ),
+                Sig.sig_module(MPat.var("n")),
+              ]),
+            ),
+            {|1 : { module M : { let x : Int }; module n }|},
+          );
+        },
+      ),
       /* Note: M.x parses as Dot(Constructor("M"), Label("x")) because
          MakeTerm produces Constructor for capitalized names in expression
          position. The capitalized-to-Var fallback happens during statics. */
@@ -388,7 +699,7 @@ let tests =
           module_exp(
             MPat.var("M"),
             module_([Mod.mod_let(Pat.var("x"), int(1))]),
-            dot(constructor("M", None), label("x")),
+            dot(constructor("M", None), Label.label("x")),
           ),
           {|module M = { let x = 1 } in M.x|},
         )
@@ -398,13 +709,74 @@ let tests =
           module_exp(
             MPat.var("m"),
             module_([Mod.mod_let(Pat.var("x"), int(1))]),
-            dot(var("m"), label("x")),
+            dot(var("m"), Label.label("x")),
           ),
           {|module m = { let x = 1 } in m.x|},
         )
       ),
       test_case("Module with bare expression", `Quick, () =>
         exp_check(module_([Mod.mod_exp(int(42))]), {|{ 42 }|})
+      ),
+      /* Multi-binder typfun: bare comma-separated and parenthesized
+         binder lists both parse to a single `TypFun(TPat.Tuple([…]),
+         …)`. A single parenthesized binder collapses to the bare
+         tpat. */
+      test_case("typfun with bare multi-binder", `Quick, () =>
+        exp_check(
+          typ_fun(
+            TPat.tuple([TPat.var("a"), TPat.var("b")]),
+            empty_hole(),
+            None,
+          ),
+          {|typfun a, b -> ?|},
+        )
+      ),
+      test_case("typfun with parenthesized multi-binder", `Quick, ()
+        /* The parens around the binder list are preserved in the AST
+           as a `Parens` wrapper around the `Tuple`, so the
+           structured-editor display can round-trip them. Semantics
+           (`TPat.binders_of`, `Typ.subst`, reduction) look through
+           `Parens`. */
+        =>
+          exp_check(
+            typ_fun(
+              TPat.parens(TPat.tuple([TPat.var("a"), TPat.var("b")])),
+              empty_hole(),
+              None,
+            ),
+            {|typfun (a, b) -> ?|},
+          )
+        ),
+      test_case("typfun with parenthesized single-binder", `Quick, () =>
+        exp_check(
+          typ_fun(TPat.parens(TPat.var("a")), empty_hole(), None),
+          {|typfun (a) -> ?|},
+        )
+      ),
+      /* Type-level type function `abs a -> body` (TypAbs), the
+         prefix-binder spelling of `type T(a) = body`. */
+      test_case("abs (type-level) single-binder", `Quick, () =>
+        exp_check(
+          ty_alias(
+            TPat.var("Id"),
+            Typ.typ_abs(TPat.var("a"), Typ.var("a")),
+            empty_hole(),
+          ),
+          {|type Id = abs a -> a in ?|},
+        )
+      ),
+      test_case("abs (type-level) with multi-binder", `Quick, () =>
+        exp_check(
+          ty_alias(
+            TPat.var("Pair"),
+            Typ.typ_abs(
+              TPat.tuple([TPat.var("a"), TPat.var("b")]),
+              Typ.prod([Typ.var("a"), Typ.var("b")]),
+            ),
+            empty_hole(),
+          ),
+          {|type Pair = abs a, b -> (a, b) in ?|},
+        )
       ),
       /* Regression: the semantic term was keyed on the whole zipper, caret
        * included, so Tutorial mode, which restitches its program on every
@@ -496,35 +868,6 @@ let tests =
             ),
           )
         }
-      ),
-      test_case("Signature with abstract type member", `Quick, () =>
-        exp_check(
-          let_(
-            Pat.asc(
-              Pat.var("m"),
-              Typ.sig_([
-                Sig.sig_type_abstract(TPat.var("T")),
-                Sig.sig_let(Pat.asc(Pat.var("x"), Typ.var("T"))),
-              ]),
-            ),
-            module_([
-              Mod.mod_type(TPat.var("T"), Typ.int()),
-              Mod.mod_let(Pat.var("x"), int(1)),
-            ]),
-            var("m"),
-          ),
-          {|let m : { type T; let x : T } = { type T = Int; let x = 1 } in m|},
-        )
-      ),
-      test_case("Signature with only an abstract type member", `Quick, () =>
-        exp_check(
-          ty_alias(
-            TPat.var("S"),
-            Typ.sig_([Sig.sig_type_abstract(TPat.var("T"))]),
-            int(1),
-          ),
-          {|type S = { type T } in 1|},
-        )
       ),
       test_case("Signature with module item", `Quick, () =>
         exp_check(
@@ -682,8 +1025,8 @@ let tests =
                     ...List.concat_map(t.children, ~f=collect_tiles),
                   ]
                 | Haz3lcore.Piece.Projector(p) => collect_tiles(p.syntax)
+                | Haz3lcore.Piece.Splice(s) => collect_tiles(s.content)
                 | Haz3lcore.Piece.Grout(_)
-                | Haz3lcore.Piece.Splice(_)
                 | Haz3lcore.Piece.Secondary(_) => [],
             );
           /* Direct classify_label at non-Exp sorts: stored sort is Any,
@@ -721,8 +1064,8 @@ let tests =
               );
             | Haz3lcore.Piece.Grout(_)
             | Haz3lcore.Piece.Secondary(_)
-            | Haz3lcore.Piece.Splice(_)
-            | Haz3lcore.Piece.Projector(_) =>
+            | Haz3lcore.Piece.Projector(_)
+            | Haz3lcore.Piece.Splice(_) =>
               Alcotest.fail(name ++ ": expected Tile")
             };
             let remolded =
@@ -838,5 +1181,431 @@ let tests =
           );
         },
       ),
+      test_case(
+        "Folded multi-binder TPat parses without errors",
+        `Quick,
+        () => {
+          let check_no_errors = (src: string) => {
+            let term = parse_exp(src);
+            let (info_map, _) =
+              Language.Statics.mk(
+                Language.CoreSettings.on,
+                Language.Builtins.ctx_init(Some(Int)),
+                term,
+              );
+            let errors =
+              Language.Id.Map.fold(
+                info_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+                Language.Info.is_error(info)
+                  ? [Language.Cls.show(Language.Info.cls_of(info)), ...acc]
+                  : acc
+              );
+            check(
+              Alcotest.list(Alcotest.string),
+              src ++ " has no static errors",
+              [],
+              errors,
+            );
+          };
+          check_no_errors(
+            "let f : poly ^^fold(a, b) -> (a, b) -> (b, a) = typfun ^^fold(a, b) -> fun (x : a, y : b) -> (y, x) in f",
+          );
+          check_no_errors(
+            "type Fn = abs ^^fold(a, b) -> (a, b) in let x : Fn(Int, Bool) = (1, true) in x",
+          );
+          check_no_errors(
+            "type Pair(^^fold(a, b)) = (a, b) in let x : Pair(Int, Bool) = (1, true) in x",
+          );
+        },
+      ),
+      test_case(
+        "Folded deferred type argument parses without errors",
+        `Quick,
+        () => {
+          let check_no_errors = (src: string) => {
+            let term = parse_exp(src);
+            let (info_map, _) =
+              Language.Statics.mk(
+                Language.CoreSettings.on,
+                Language.Builtins.ctx_init(Some(Int)),
+                term,
+              );
+            let errors =
+              Language.Id.Map.fold(
+                info_map, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+                Language.Info.is_error(info)
+                  ? [Language.Cls.show(Language.Info.cls_of(info)), ...acc]
+                  : acc
+              );
+            check(
+              Alcotest.list(Alcotest.string),
+              src ++ " has no static errors",
+              [],
+              errors,
+            );
+          };
+          check_no_errors(
+            "type Pair(a, b) = (a, b) in type Partial = Pair(Int, ^^fold(_)) in let x : Partial(Bool) = (1, true) in x",
+          );
+          check_no_errors(
+            "type Pair(a, b) = (a, b) in type Partial = Pair(^^fold(_), _) in let x : Partial(Int, Bool) = (1, true) in x",
+          );
+        },
+      ),
+      test_case(
+        "labeled constructor payload `=` tiles stay owned by the payload tuple in TermMap and TermData",
+        `Quick,
+        () => {
+          let src = "type T = + C(a = Int, b = Bool) in ?";
+          let z =
+            switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
+            | Some(z) => z
+            | None => Alcotest.fail("Failed to parse: " ++ src)
+            };
+          let seg = Haz3lcore.Zipper.zip(z);
+          let measured =
+            Haz3lcore.Measured.of_segment(
+              seg,
+              Haz3lcore.ProjectorCore.Shape.Map.empty,
+              Language.Id.Map.empty,
+            );
+          let Haz3lcore.MakeTerm.{ term, terms, term_data, _ } =
+            Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
+          let (payload_id, eq_ids) =
+            switch (term.term) {
+            | Language.Grammar.TyAlias(
+                _,
+                {
+                  term:
+                    Language.Grammar.Sum([
+                      Language.ConstructorMap.Variant(
+                        "C",
+                        _,
+                        Some(
+                          { term: Language.Grammar.Prod(entries), _ } as payload,
+                        ),
+                      ),
+                    ]),
+                  _,
+                },
+                _,
+              ) => (
+                Language.Typ.rep_id(payload),
+                Language.TupleEntry.eq_ids(entries),
+              )
+            | _ => Alcotest.fail("Expected sum type with labeled payload")
+            };
+          check(Alcotest.int, "two `=` tiles", 2, List.length(eq_ids));
+          let payload_range =
+            Haz3lcore.TermData.extreme_measures(
+              payload_id,
+              term_data,
+              measured,
+            );
+          List.iter(
+            eq_ids,
+            ~f=eq_id => {
+              let mapped_id =
+                Language.Any.rep_id(Language.Id.Map.find_exn(terms, eq_id));
+              check(
+                Alcotest.bool,
+                "syntax.terms maps `=` to the payload tuple",
+                true,
+                Language.Id.equal(payload_id, mapped_id),
+              );
+              let eq_range =
+                Haz3lcore.TermData.extreme_measures(
+                  eq_id,
+                  term_data,
+                  measured,
+                );
+              check(
+                Alcotest.bool,
+                "TermData range of `=` matches payload tuple range",
+                true,
+                Option.equal(
+                  ((a1, b1), (a2, b2)) =>
+                    Haz3lcore.Measured.Point.equal(a1, a2)
+                    && Haz3lcore.Measured.Point.equal(b1, b2),
+                  payload_range,
+                  eq_range,
+                ),
+              );
+            },
+          );
+        },
+      ),
+      test_case(
+        "type application argument list maps comma tile to TypTuple in TermMap",
+        `Quick,
+        () => {
+          let src = "type Pair(a, b) = (a, b) in let x : Pair(a = Int, b = Bool) = ? in x";
+          let z =
+            switch (Haz3lcore.Parser.to_zipper(~root=Exp, src)) {
+            | Some(z) => z
+            | None => Alcotest.fail("Failed to parse: " ++ src)
+            };
+          let Haz3lcore.MakeTerm.{ term, terms, _ } =
+            Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp);
+          let args_id =
+            switch (term.term) {
+            | Language.Grammar.TyAlias(
+                _,
+                _,
+                {
+                  term:
+                    Language.Grammar.Let(
+                      {
+                        term:
+                          Language.Grammar.Asc(
+                            _,
+                            {
+                              term:
+                                Language.Grammar.TypParamAp(
+                                  _,
+                                  { term: Language.Grammar.TypTuple(_), _ } as args,
+                                ),
+                              _,
+                            },
+                          ),
+                        _,
+                      },
+                      _,
+                      _,
+                    ),
+                  _,
+                },
+              ) =>
+              Language.Typ.rep_id(args)
+            | _ => Alcotest.fail("Expected TypParamAp with TypTuple args")
+            };
+          switch (Language.Id.Map.find_exn(terms, args_id)) {
+          | Language.Grammar.Typ({ term: Language.Grammar.TypTuple(_), _ }) =>
+            ()
+          | other =>
+            Alcotest.fail(
+              "Expected TypTuple in TermMap, got: "
+              ++ Language.Any.show(other),
+            )
+          };
+        },
+      ),
+      /* An unknown operator joining a module item's operands stays one
+         item, an expression holding the operator, so it prints. */
+      test_case(
+        "Unknown operator in a module item",
+        `Quick,
+        () => {
+          let one_item = (e: Language.Exp.t) =>
+            switch (e.term) {
+            | Module([{ term: ModExp(_), _ }]) => ()
+            /* This assertion requires exactly one expression item. Any
+               other shape, including a future item kind, fails it. */
+            | _ =>
+              Alcotest.fail(
+                "expected one expression item: " ++ Language.Exp.show(e),
+              )
+            };
+          let e = parse_exp("{ x !!! y }");
+          one_item(e);
+          let printed =
+            Haz3lcore.(
+              ExpToSegment.exp_to_segment(
+                ~settings=ExpToSegment.Settings.editable(~inline=true),
+                e,
+              )
+              |> Printer.of_segment(~holes="?", _)
+            );
+          check(Alcotest.string, "printed", "{ x !!! y }", printed);
+          one_item(parse_exp(printed));
+        },
+      ),
+      ...List.map(
+           ~f=
+             (tok: string) =>
+               test_case(
+                 "Invalid token: " ++ tok,
+                 `Quick,
+                 () => {
+                   exp_check(invalid(tok), tok);
+                   exp_check(
+                     module_([Mod.invalid(tok)]),
+                     "{ " ++ tok ++ " }",
+                   );
+                   /* Term → text → term keeps the same invalid payload. */
+                   let printed =
+                     Haz3lcore.(
+                       ExpToSegment.exp_to_segment(
+                         ~settings=
+                           ExpToSegment.Settings.editable(~inline=true),
+                         invalid(tok),
+                       )
+                       |> Printer.of_segment(~holes="?", _)
+                     );
+                   exp_check(invalid(tok), printed);
+                 },
+               ),
+           MenhirParser.AST.invalid_token_examples,
+         ),
     ],
   );
+
+/* Reading text with errors in it: what the editor and the CLI make of it,
+   with nothing printed (or the print only checked for crashing). */
+module InvalidText = {
+  open Language;
+  open ReadBack;
+
+  let tests = (
+    "MakeTerm: invalid text",
+    [
+      /* Typed text the parser completes into a paren around a case rule. */
+      test_case("An unclosed paren before a case rule reads", `Slow, () =>
+        List.iter(
+          ["case x ( | a => 1 end", "case x (\n| a => 1 end"], ~f=text =>
+          check(
+            bool,
+            "read " ++ text,
+            true,
+            Option.is_some(Typed.read(text)),
+          )
+        )
+      ),
+      /* Completing a rule's `=>` turns the gap after its pattern from a
+         juxtaposition into the rule's body: the grout there changes shape, or
+         the rules have no operand between them, which Skel.push_output can't
+         handle. */
+      test_case(
+        "Unfinished case rules after an unclosed paren read", `Slow, () =>
+        List.iter(
+          ["case (\n| _\n| end", "case ( => 1\n| _\n| end"],
+          ~f=text => {
+            let term = Typed.read(text);
+            check(bool, "read " ++ text, true, Option.is_some(term));
+            let term = Option.value_exn(term);
+            /* something is missing from each, so of printing only that it
+               doesn't crash and that a reprint reads is checked */
+            check(bool, "incomplete " ++ text, true, is_incomplete(term));
+            check(bool, "prints " ++ text, true, print_reads_back(term));
+          },
+        )
+      ),
+      /* The next two tests require the exact shapes below. Any other term
+         or list of items fails the check. */
+      /* A word that starts a keyword (`th` of `then`) is no operator of an
+         expression: after an ascription's type it joins what is around it
+         at the type's sort, so what follows it is read as a type. */
+      test_case("A keyword's prefix after an ascription's type", `Quick, () =>
+        check(
+          bool,
+          "what follows `th` in 1 : Int th x is a type",
+          true,
+          switch (Option.value_exn(Typed.read("1 : Int th x")).term) {
+          | MultiHole([_, Typ(_)]) => true
+          | _ => false
+          },
+        )
+      ),
+      /* An unknown operator after a declaration's name joins the name to
+         what follows it, so the declaration is of a hole and `a` is not
+         declared, where a space leaves `let a` an item of its own. */
+      test_case(
+        "An unknown operator after a declaration's name",
+        `Quick,
+        () => {
+          let items = (text: string): list(Sig.term) =>
+            switch (Option.value_exn(Typed.read(text)).term) {
+            | Asc(_, { term: Sig(items), _ }) =>
+              List.map(Sig.items(items), ~f=(item: Sig.t) => item.term)
+            | _ => []
+            };
+          check(
+            bool,
+            "joined by an operator",
+            true,
+            switch (items("1 : { let a !!! let b }")) {
+            | [SigLet({ term: MultiHole(_), _ })] => true
+            | _ => false
+            },
+          );
+          check(
+            bool,
+            "joined by a space",
+            true,
+            switch (items("1 : { let a let b }")) {
+            | [SigLet({ term: Var("a"), _ }), SigLet({ term: Var("b"), _ })] =>
+              true
+            | _ => false
+            },
+          );
+        },
+      ),
+      /* A signature that is one hole (an operator's, or an expression's form
+         stranded there) keeps that hole's ids for the hole: the ids a
+         signature takes from its body are its `;`s. */
+      test_case("A one-hole signature shares no id with its hole", `Quick, () =>
+        List.iter(
+          [
+            "1 : { x !!! y }",
+            "1 : { if a then b else c }",
+            "1 : { let a !!! let b }",
+          ],
+          ~f=text => {
+            let term = Option.value_exn(Typed.read(text));
+            let of_sigs = ref([]);
+            let of_others = ref([]);
+            let other = (continue, x) => {
+              of_others := IdTagged.ids(x) @ of_others^;
+              continue(x);
+            };
+            let _ =
+              Exp.map_term(
+                ~f_typ=
+                  (continue, t) => {
+                    switch (t.term) {
+                    | Sig(_) => of_sigs := IdTagged.ids(t) @ of_sigs^
+                    /* Every non-signature id must be disjoint from the signature. */
+                    | _ => of_others := IdTagged.ids(t) @ of_others^
+                    };
+                    continue(t);
+                  },
+                ~f_exp=other,
+                ~f_pat=other,
+                ~f_sig=other,
+                term,
+              );
+            check(
+              bool,
+              "a signature in " ++ text,
+              false,
+              List.is_empty(of_sigs^),
+            );
+            check(
+              bool,
+              text,
+              false,
+              List.exists(of_sigs^, ~f=id =>
+                List.mem(of_others^, id, ~equal=Id.equal)
+              ),
+            );
+          },
+        )
+      ),
+      /* TODO(#2856): read the hole back whole, not paired with the `let`. */
+      test_case(
+        "A keyword joining a hole pairs with an enclosing form", `Quick, () =>
+        check(
+          bool,
+          "the hole reads back whole",
+          false,
+          !
+            is_incomplete(
+              Option.value_exn(Typed.read("let _ = (1 in 2) in 3")),
+            ),
+        )
+      ),
+    ],
+  );
+};
+
+let invalid_text_tests = InvalidText.tests;

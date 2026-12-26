@@ -65,80 +65,8 @@ let format_hazel = (implicit_hole: string, width, path) => {
   };
 };
 
-/* The --count-passes report: how many analyses statics made of each
-   expression, as a histogram, and the most-analyzed expressions with
-   where they are in the source. */
-let report_pass_counts =
-    (
-      ~source: string,
-      measured: Haz3lcore.Measured.t,
-      counts: Stdlib.Hashtbl.t(Util.Id.t, (int, Language.Exp.t)),
-    ) => {
-  let entries =
-    Stdlib.Hashtbl.fold(
-      (id, (n, _), acc) => [(id, n), ...acc],
-      counts,
-      [],
-    );
-  let distinct = List.length(entries);
-  let total = List.fold(entries, ~init=0, ~f=(acc, (_, n)) => acc + n);
-  Printf.printf(
-    "passes: %d analyses of %d expressions (%.2f per expression)\n",
-    total,
-    distinct,
-    float_of_int(total) /. float_of_int(max(distinct, 1)),
-  );
-  let hist = Stdlib.Hashtbl.create(16);
-  List.iter(entries, ~f=((_, n)) =>
-    Stdlib.Hashtbl.replace(
-      hist,
-      n,
-      1 + Option.value(~default=0, Stdlib.Hashtbl.find_opt(hist, n)),
-    )
-  );
-  Stdlib.Hashtbl.fold((n, k, acc) => [(n, k), ...acc], hist, [])
-  |> List.sort(
-       ~compare=Tuple2.compare(~cmp1=Int.compare, ~cmp2=Int.compare),
-     )
-  |> List.iter(~f=((n, k)) =>
-       Printf.printf("  analyzed %4dx: %6d expressions\n", n, k)
-     );
-  let lines = Diagnostic.lines_of_string(source);
-  let top =
-    List.filter(entries, ~f=((_, n)) => n > 1)
-    |> List.sort(~compare=((_, a), (_, b)) => Int.compare(b, a));
-  let rec take = (k, xs) =>
-    switch (xs) {
-    | [x, ...rest] when k > 0 => [x, ...take(k - 1, rest)]
-    | _ => []
-    };
-  /* Several ids share a line; show each line once, at its largest count. */
-  let seen = Stdlib.Hashtbl.create(16);
-  let shown =
-    List.filter_map(top, ~f=((id, n)) =>
-      switch (Haz3lcore.Measured.find_by_id(id, measured)) {
-      | Some({ origin, _ }) when !Stdlib.Hashtbl.mem(seen, origin.row) =>
-        Stdlib.Hashtbl.add(seen, origin.row, ());
-        let text =
-          origin.row < Array.length(lines)
-            ? String.strip(lines[origin.row]) : "";
-        let text =
-          String.length(text) > 70
-            ? String.sub(text, ~pos=0, ~len=70) ++ "..." : text;
-        Some(
-          Printf.sprintf("  %4dx  line %4d  %s", n, origin.row + 1, text),
-        );
-      | _ => None
-      }
-    );
-  if (!List.is_empty(shown)) {
-    print_endline("most analyzed (one per line):");
-    List.iter(take(25, shown), ~f=print_endline);
-  };
-};
-
 let analyze_hazel =
-    (show_warnings: bool, count_passes: bool, path: string)
+    (show_warnings: bool, path: string)
     : [>
         | `Error(bool, string)
         | `Ok(unit)
@@ -166,65 +94,44 @@ let analyze_hazel =
       );
 
     /* Run static analysis */
-    if (count_passes) {
-      Statics.pass_counts := Some(Stdlib.Hashtbl.create(4096));
-    };
     let (static_map, _) =
       Statics.mk(
         CoreSettings.on,
         Builtins.ctx_init(Some(Operators.default_mode)),
         term,
       );
-    switch (Statics.pass_counts^) {
-    | Some(counts) =>
-      Statics.pass_counts := None;
-      report_pass_counts(~source=program, measured, counts);
-    | None => ()
-    };
 
-    /* Get errors with their infos for line numbers. A term with several ids
-       is in the map once per id, so each diagnostic is kept once per term;
-       two terms under one fold print the same text, and both are kept. */
-    let formatted_errors =
-      Id.Map.fold(static_map, ~init=[], ~f=(~key as _id, ~data as info, acc) =>
-        switch (
-          Diagnostic.format_error_with_location(
-            ~source=program,
-            ~path,
-            ~info_map=static_map,
-            measured,
-            info,
-          )
-        ) {
-        | None => acc
-        | Some(err) => [(err, Info.id_of(info)), ...acc]
-        }
+    /* A term is in the map under each of its ids, a large tuple under many, and
+       is formatted once, for the one that stands for it (Map.error_ids). Two
+       terms under one fold print the same text, and both are kept. */
+    let format_each = (format: Info.t => option(string)) =>
+      Id.Map.fold(static_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
+        Id.equal(id, Info.id_of(info))
+          ? Option.to_list(format(info)) @ acc : acc
       )
-      |> List.dedup_and_sort(~compare=Poly.compare)
-      |> List.map(~f=fst);
+      |> List.sort(~compare=String.compare);
+
+    let formatted_errors =
+      format_each(
+        Diagnostic.format_error_with_location(
+          ~source=program,
+          ~path,
+          ~info_map=static_map,
+          measured,
+        ),
+      );
 
     let formatted_warnings =
-      if (show_warnings) {
-        Id.Map.fold(
-          static_map, ~init=[], ~f=(~key as _id, ~data as info, acc) =>
-          switch (
+      show_warnings
+        ? format_each(
             Diagnostic.format_warning_with_location(
               ~source=program,
               ~path,
               ~info_map=static_map,
               measured,
-              info,
-            )
-          ) {
-          | None => acc
-          | Some(w) => [(w, Info.id_of(info)), ...acc]
-          }
-        )
-        |> List.dedup_and_sort(~compare=Poly.compare)
-        |> List.map(~f=fst);
-      } else {
-        [];
-      };
+            ),
+          )
+        : [];
 
     let print_diagnostics = (label, items) =>
       switch (items) {
@@ -313,8 +220,8 @@ let format_test_result =
   let status = TestMap.joint_status(reports);
   let hint =
     switch (reports) {
-    | [{ hint, _ }, ..._] when hint != "No hint available." => Some(hint)
-    | _ => None
+    | [{ hint, _ }, ..._] => hint
+    | [] => None
     };
 
   /* Skip passing tests unless verbose */
@@ -433,11 +340,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
 
     /* Probe ids up front — statics needs them too, since instrumentation
        (e.g. the livelit view fold-in) happens during elaboration */
-    let base_probe_ids =
-      Haz3lcore.CachedStatics.probe_ids_of_zipper(
-        ~projectors=make_term_result.projectors,
-        zipper,
-      );
+    let base_probe_ids = Haz3lcore.CachedStatics.probe_ids_of_zipper(zipper);
 
     /* Run statics to get info_map and the (instrumented) elaboration */
     let (info_map, elaborated) =
@@ -453,7 +356,12 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
       if (auto) {
         /* Build syntax cache for MultiProbe */
         let syntax =
-          Haz3lcore.CachedSyntax.mk(zipper, ~info_map, ~dyn_map=Id.Map.empty);
+          Haz3lcore.CachedSyntax.mk(
+            ~show_implicit_quantifiers=false,
+            zipper,
+            ~info_map,
+            ~dyn_map=Id.Map.empty,
+          );
         let root_id =
           Haz3lcore.Segment.root_id(
             Haz3lcore.Segment.skel(segment),
@@ -465,7 +373,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
             root_id,
             syntax.term_data,
             syntax.terms,
-            Haz3lcore.CachedSyntax.measured(syntax),
+            syntax.measured,
             info_map,
           )
         ) {
@@ -497,6 +405,7 @@ let probe_hazel = (auto: bool, many: bool, path: string): unit => {
     let sample_map =
       Haz3lcore.CachedStatics.compute_targets(
         ~settings=CoreSettings.on,
+        ~term,
         ~info_map,
         ~probe_ids,
       );
@@ -629,18 +538,10 @@ let analyze_cmd = {
     let doc = "Also report warnings (e.g. unused variables).";
     Arg.(value & flag & info(["W", "warnings"], ~doc));
   };
-  let count_passes_arg = {
-    let doc = "Report how many times statics analyzed each expression: a histogram, and the most-analyzed source lines. In a one-pass checker every count is 1.";
-    Arg.(value & flag & info(["count-passes"], ~doc));
-  };
   let info = Cmd.info("analyze", ~doc);
   Cmd.v(
     info,
-    Term.ret(
-      Term.(
-        const(analyze_hazel) $ warnings_arg $ count_passes_arg $ input_arg
-      ),
-    ),
+    Term.ret(Term.(const(analyze_hazel) $ warnings_arg $ input_arg)),
   );
 };
 

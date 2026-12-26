@@ -187,10 +187,7 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
    ASCII delimiters without changing UTF-8 bytes; hashes in strings or
    quoted labels must not open comments. */
 let trim_leading_code_whitespace = (s: string): string => {
-  let s =
-    s
-    |> StringUtil.replace(regexp("\r\n"), _, "\n")
-    |> StringUtil.replace(regexp("\r"), _, "\n");
+  let s = StringUtil.unix_linebreaks(s);
   let result = Buffer.create(String.length(s));
   let quote = ref(None);
   let escaped = ref(false);
@@ -271,9 +268,44 @@ let keywords = [
   "else",
   "hint",
   "module",
+  /* The words that open a form and may be followed by a parenthesis
+     (`typfun (a, b) -> …`): listing them keeps the space before the `(` */
+  "fix",
+  "typfun",
+  "forall",
+  "hide",
+  "eval",
+  "pause",
+  "debug",
+  "use",
 ];
 
+/* Keywords reserved only in type position: valid as variables and record
+   labels in expressions/patterns, so kept out of the global [keywords] list. */
+let typ_keywords = ["poly", "abs", "rec"];
+
 let is_keyword = match(regexp("^(" ++ concat("|", keywords) ++ ")$"));
+let is_typ_keyword =
+  match(regexp("^(" ++ concat("|", typ_keywords) ++ ")$"));
+
+let is_keyword_for_sort = (sort: Sort.t, t: t): bool =>
+  is_keyword(t)
+  || (
+    switch (sort) {
+    | Typ
+    | Drv(Typ) => is_typ_keyword(t)
+    | Any
+    | Pat
+    | TPat
+    | Rul
+    | Exp
+    | Mod
+    | Sig
+    | MPat
+    | Label
+    | Drv(Jdmt | Ctx | Prop | Exp | Pat | TPat) => false
+    }
+  );
 
 /* ASCII identifier-ish character classes (byte-based; a non-ASCII
  * leading byte counts as non-wordish) */
@@ -326,12 +358,14 @@ let non_name_chars = operator_chars ++ excluded_chars;
  * byte-oriented, so `¿` in a class excludes its two bytes independently --
  * rejecting `¢ £ ± ¬` and anything ending 0xBF -- and `\s` rejects anything
  * containing byte 0xA0. */
+/* A name, or a number with a `.` in it. The number starts with a digit, as
+ * Menhir's does: `_.a` is a projection from `_`, not one token. */
 let is_potential_operand =
   unicode_match(
     unicode_regexp(
       "^([^"
       ++ non_name_chars
-      ++ "]+)$|^([0-9_]+\\.(?:[^"
+      ++ "]+)$|^([0-9][0-9_]*\\.(?:[^"
       ++ non_name_chars
       ++ {|\^\$]|\.)*)$|},
     ),
@@ -347,7 +381,7 @@ let begins_with_potential_operator =
   unicode_match(unicode_regexp("^[" ++ operator_chars ++ {|\^]+|}));
 
 let is_potential_token = t =>
-  if (match(regexp("^>"), t)) {
+  if (String.is_prefix(t, ~prefix=">")) {
     /* This case is necessary due to the ambiguity between operators
      * beginning with `>` and `>` as closing delimiter for type ap;.
      * e.g. `map@<a>==1 has an ambiguous lex otherwise*/
@@ -397,7 +431,7 @@ let uppercase_chars = {|\p{Lu}\p{Lt}|};
 
 /* What may continue a name: every name character except the ASCII
  * modifier-ish ones, which only ever prefix or suffix a token. `'` is
- * allowed in vars but not constructors, matching the ASCII behaviour. What
+ * allowed in vars and capitalized names but may not start a name. What
  * may START a name additionally excludes digits, so `1abc` is not a name. */
 let name_start_class = "[^" ++ non_name_chars ++ {|0-9'?\^\$]|};
 let name_rest_class = "[^" ++ non_name_chars ++ {|'?\^\$]|};
@@ -418,38 +452,87 @@ let parse_livelit = (str): string =>
     "invalid form";
   };
 
-/* Plain name; `$`-prefixed name (either case); module-qualified name. */
+/* Plain name or `$`-prefixed name (either case) */
+let unqualified_var_pattern =
+  "(^"
+  ++ lowercase_start
+  ++ var_rest_class
+  ++ "*$)|(^\\$"
+  ++ name_start_class
+  ++ var_rest_class
+  ++ "*$)";
+let qualified_var_pattern =
+  "(^"
+  ++ uppercase_start
+  ++ var_rest_class
+  ++ "*\\."
+  ++ lowercase_start
+  ++ var_rest_class
+  ++ "*$)";
 let var_regexp =
-  unicode_regexp(
-    "(^"
-    ++ lowercase_start
-    ++ var_rest_class
-    ++ "*$)|(^\\$"
-    ++ name_start_class
-    ++ var_rest_class
-    ++ "*$)|(^"
-    ++ uppercase_start
-    ++ var_rest_class
-    ++ "*\\."
-    ++ lowercase_start
-    ++ var_rest_class
-    ++ "*$)",
-  );
-let is_var = str =>
-  !is_bool(str)
-  && !is_undefined(str)
-  && !is_livelit(str)
-  && !is_wild(str)
-  && unicode_match(var_regexp, str);
+  unicode_regexp(unqualified_var_pattern ++ "|" ++ qualified_var_pattern);
+let unqualified_var_regexp = unicode_regexp(unqualified_var_pattern);
+let is_reserved_atom = str =>
+  is_bool(str) || is_undefined(str) || is_livelit(str) || is_wild(str);
+let is_var = str => !is_reserved_atom(str) && unicode_match(var_regexp, str);
+let is_unqualified_var = str =>
+  !is_reserved_atom(str) && unicode_match(unqualified_var_regexp, str);
 
+/* Constructor / module / type names accept trailing primes (`Result'`). */
 let capitalized_name_regexp =
-  unicode_regexp("^" ++ uppercase_start ++ name_rest_class ++ "*$");
+  unicode_regexp("^" ++ uppercase_start ++ var_rest_class ++ "*$");
 let is_ctr = unicode_match(capitalized_name_regexp);
 
-/* Keywords pass is_var but cannot lex as an identifier in label position,
-   so they need the quotes too (#2512). */
+/* The words a form uses as a delimiter that lex as their form where a
+   label of an expression, a pattern or a type belongs, so a label named one
+   prints quoted. Other form words, as val, read back as labels and print
+   bare. A test keeps this in step with FormId.delims, which this module
+   cannot see. */
+let label_breaking_words = [
+  "abs",
+  "case",
+  "debug",
+  "else",
+  "eval",
+  "fix",
+  "forall",
+  "fun",
+  "hide",
+  "hint",
+  "if",
+  "in",
+  "let",
+  "module",
+  "of_alfa_exp",
+  "of_alfa_pat",
+  "of_alfa_tpat",
+  "of_alfa_typ",
+  "of_ctx",
+  "of_jdmt",
+  "of_prop",
+  "pause",
+  "poly",
+  "proof_object",
+  "proof_of",
+  "rec",
+  "test",
+  "then",
+  "theorem",
+  "type",
+  "typfun",
+  "use",
+];
+
+/* A tuple or projection label written without quotes. Module-qualified
+   names lex as projections and keywords as keywords, so either needs the
+   quotes (#2512). */
+let is_label_name = t =>
+  (is_unqualified_var(t) || is_ctr(t)) && !is_keyword(t);
+
 let quote_label_when_necessary = (l: string): string =>
-  (is_var(l) || is_ctr(l)) && !is_keyword(l) ? l : label_quote(l);
+  is_label_name(l) && !List.mem(label_breaking_words, l, ~equal=String.equal)
+    ? l : label_quote(l);
+
 /* Atom type names recognized by MakeTerm as Atom(...) in Typ sort,
  * plus "Void" and the Drv* names recognized as DrvQuoteTy(sort).
  * Derived from BaseAtom.table, the single home for these spellings. */
@@ -540,19 +623,9 @@ let is_llm_hole = t =>
 /* Projector invocation textual syntax */
 let projector_invoke_prefix = "^^";
 
-/* A docked projector's invoke token carries its placement, so that a
-   projector survives a round-trip through text (a slide stores both a
-   zipper and its backup_text; if placement were only in the zipper the two
-   would disagree). `_` is safe as a separator: no kind name contains one. */
-let projector_invoke_sidebar = "_sidebar";
-
-/* A projector showing its own syntax says so the same way: `^^livelit_syntax`,
-   before any placement suffix (`^^livelit_syntax_sidebar`). */
-let projector_invoke_syntax = "_syntax";
-
-/* Strip the `^^` prefix, yielding the invoke body — option and placement
-   suffixes and all, unlike of_projector_invoke_base below. No validation;
-   that is is_projector_invoke's job.
+/* Strip the `^^` prefix, yielding the invoke body — option suffix and all,
+   unlike of_projector_invoke_base below. No validation; that is
+   is_projector_invoke's job.
      "^^probe_table" ==> Some("probe_table")   (base gives Some("probe"))
      "^^p"           ==> Some("p")   (no such kind; still stripped)
      "let" / "^^"    ==> None */
@@ -562,48 +635,6 @@ let of_projector_invoke = (input: t): option(t) =>
     Some(snd(split_nth(input, 2)));
   } else {
     None;
-  };
-
-/* Split a trailing placement suffix off the invoke body. Placement is a
-   SUFFIX and the option split below reads the FIRST `_`, so placement must
-   come off first: "probe_table_sidebar" ==> ("probe_table", Sidebar). */
-let strip_suffix = (~suffix, body: t): option(t) =>
-  String.is_suffix(body, ~suffix)
-    ? Some(String.drop_suffix(body, String.length(suffix))) : None;
-
-let split_invoke_placement = (body: t): (t, ProjectorPlacement.t) =>
-  switch (strip_suffix(~suffix=projector_invoke_sidebar, body)) {
-  | Some(body) => (body, ProjectorPlacement.Sidebar)
-  | None => (body, ProjectorPlacement.Inline)
-  };
-
-/* The show-syntax suffix, which comes off after placement's. */
-let split_invoke_syntax = (body: t): (t, bool) =>
-  switch (strip_suffix(~suffix=projector_invoke_syntax, body)) {
-  | Some(body) => (body, true)
-  | None => (body, false)
-  };
-
-/* Invoke body and placement, split apart. The body keeps any option suffix.
-   "^^slider_sidebar" ==> Some(("slider", Sidebar))
-   "^^probe_table"    ==> Some(("probe_table", Inline)) */
-let of_projector_invoke_parts =
-    (input: t): option((t, ProjectorPlacement.t)) =>
-  Option.map(
-    of_projector_invoke(input),
-    ~f=body => {
-      let (body, placement) = split_invoke_placement(body);
-      (fst(split_invoke_syntax(body)), placement);
-    },
-  );
-
-/* Whether an invoke token asks for its projector's syntax to be shown.
-   "^^livelit_syntax" / "^^livelit_syntax_sidebar" ==> true */
-let of_projector_invoke_show_syntax = (input: t): bool =>
-  switch (of_projector_invoke(input)) {
-  | Some(body) =>
-    snd(split_invoke_syntax(fst(split_invoke_placement(body))))
-  | None => false
   };
 
 /* A `_opt` suffix on the invoke body is a trigger OPTION (e.g. the
@@ -630,47 +661,21 @@ let of_projector_invoke_base = (input: t): option(t) =>
     of_projector_invoke(input),
   );
 
-/* Does this token name a known projector kind? Checks the whole body modulo
-   placement and `_syntax`, so a trigger carrying an option fails here even though its base
-   names a kind — Triggers.is_refractor_trigger is the option-aware
-   counterpart, which is why Triggers.expand_projector tries the refractor
-   arm first.
-     "^^probe" / "^^slider" / "^^slider_sidebar" ==> true
-     "^^probe_table"                             ==> false  (no such kind)
-     "^^p" / "let" / "^^"                        ==> false */
+/* Does this token name a known projector kind? Checks the WHOLE body, so a
+   trigger carrying an option fails here even though its base names a kind
+   — Triggers.is_refractor_trigger is the option-aware counterpart, which
+   is why Triggers.expand_projector tries the refractor arm first.
+     "^^probe" / "^^slider" ==> true
+     "^^probe_table"        ==> false  (no kind is named "probe_table")
+     "^^p" / "let" / "^^"   ==> false */
 let is_projector_invoke = (str: t): bool =>
-  Option.exists(of_projector_invoke_parts(str), ~f=((body, _)) =>
-    ProjectorKind.is_name(body)
-  );
+  Option.exists(of_projector_invoke(str), ~f=ProjectorKind.is_name);
 
-/* The trigger token naming a kind, plus any option and placement suffixes.
-   Suffix ORDER is load-bearing: the option is read from the first `_` of the
-   placement-stripped body, so placement goes last.
-     Probe                                 ==> "^^probe"
-     Probe ~opt="table"                    ==> "^^probe_table"
-     Slider ~placement=Sidebar             ==> "^^slider_sidebar" */
-let mk_projector_invoke =
-    (
-      ~opt: option(t)=?,
-      ~placement=ProjectorPlacement.Inline,
-      ~show_syntax=false,
-      kind: ProjectorKind.t,
-    )
-    : string =>
-  append(projector_invoke_prefix, ProjectorKind.name(kind))
-  ++ (
-    switch (opt) {
-    | Some(opt) => "_" ++ opt
-    | None => ""
-    }
-  )
-  ++ (show_syntax ? projector_invoke_syntax : "")
-  ++ (
-    switch (placement) {
-    | Inline => ""
-    | Sidebar => projector_invoke_sidebar
-    }
-  );
+/* The trigger token naming a kind. Never carries an option suffix; callers
+   that want one (Triggers.refractor_to_invoke) append `_opt` themselves.
+     Probe ==> "^^probe" */
+let mk_projector_invoke = (kind: ProjectorKind.t): string =>
+  append(projector_invoke_prefix, ProjectorKind.name(kind));
 
 /* Unicode probe brackets for CLI text output */
 let probe_start = "⟦";

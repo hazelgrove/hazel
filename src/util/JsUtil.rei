@@ -7,6 +7,10 @@
 let get_elem_by_id: string => Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element);
 let get_elem_by_id_opt:
   string => option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
+/** A projector's element, by its id, in the selected cell: two cells may draw
+    the same projector. What a click selects counts from the next render. */
+let get_elem_in_selected_cell:
+  string => option(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
 let get_elem_by_selector:
   string => Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element);
 let get_child_with_class:
@@ -79,8 +83,8 @@ let releasePointerCapture:
 let hasPointerCapture:
   (Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element), int) => bool;
 let set_css_custom_property: (string, string) => unit;
-let play_tone: (~freq: float, ~ms: float) => unit;
-let say: string => unit;
+/** Scrolls #main by `dy` px, carrying the sub-pixel remainder. */
+let scroll_main_by: float => unit;
 let sync_at_bottom_class:
   Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.event) => unit;
 /** `delay(ms, f)` runs `f` after `ms` milliseconds. */
@@ -97,14 +101,12 @@ let on_dpr_change: (unit => unit) => unit;
 let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
   let get_param: string => option(string);
-  let url_with: list((string, string)) => string;
   /* `None` removes the param */
   let set_param: (string, option(string)) => unit;
 };
 let navigate_probes:
   (
     ~skip_unaligned: bool=?,
-    string,
     [
       | `Down
       | `Up

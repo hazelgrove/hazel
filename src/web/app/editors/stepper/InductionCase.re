@@ -106,6 +106,7 @@ module F = (Stepper: STEPPER) => {
     let pattern =
       CodeEditable.Update.calculate(
         ~settings=Calc.get_value(settings),
+        ~ctx=Calc.get_value(ctx) |> SemanticCtx.ctx_for_new_term,
         ~dynamics=Dynamics.Map.empty,
         ~is_edited=true, // This editor technically edits Exps, but we want a Pat, so we put it in a function to emulate that.
         ~stitch=
@@ -123,7 +124,9 @@ module F = (Stepper: STEPPER) => {
       Calc.set(
         ~eq=Pat.fast_equal_with_annotations,
         CodeEditable.Model.get_statics(pattern).elaborated
-        |> ProofHacks.remove_wrapping_function,
+        |> ProofHacks.remove_wrapping_function
+        /* The proof reads it as the user wrote it. */
+        |> StaticsBase.without_inserted_casts,
         model.elab_pattern,
       );
 
@@ -308,6 +311,7 @@ module F = (Stepper: STEPPER) => {
     let pattern_editor =
       CodeEditable.View.view(
         ~globals,
+        ~shown=false,
         ~signal=
           fun
           | MakeActive => take_focus(Pattern()),

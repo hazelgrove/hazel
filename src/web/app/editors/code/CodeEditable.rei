@@ -1,9 +1,9 @@
 module Model = CodeWithStatics.Model;
+
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
     | Perform(Haz3lcore.Action.t)
-    | PerformConfined(SubEditor.Target.t, Haz3lcore.Action.t)
     | TAB
     | ContextMenu(ContextMenu.Model.action)
     | DebugConsole(string);
@@ -28,12 +28,6 @@ module Update: {
     ) =>
     CodeWithStatics.Model.t;
 };
-module Channel: {
-  type t = {
-    model: Model.t,
-    inject: Update.t => Ui_effect.t(unit),
-  };
-};
 module Selection: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = unit;
@@ -51,11 +45,7 @@ module Selection: {
 let incr_eval_overlay:
   option(Virtual_dom.Vdom.Node.t) => list(Virtual_dom.Vdom.Node.t);
 let incr_eval_overlay_for:
-  (
-    ~predicted_reuse: option('a),
-    ~show: bool,
-    'a => Virtual_dom.Vdom.Node.t
-  ) =>
+  (~incr_eval: option('a), ~show: bool, 'a => Virtual_dom.Vdom.Node.t) =>
   list(Virtual_dom.Vdom.Node.t);
 module View: {
   type event =
@@ -146,9 +136,18 @@ module View: {
       ~info_map: Language.Statics.Map.t,
       ~globals: Globals.t,
       ~on_apply: option(Util.Id.t => Ui_effect.t(unit))=?,
+      ~frame: option(Util.Id.t)=?,
       Haz3lcore.Zipper.t
     ) =>
     list(Util.WebUtil.Node.t);
+  type key_dispatch =
+    | Escape(Util.Direction.t)
+    | Copy
+    | Cut
+    | Paste
+    | Action(Update.t)
+    | Ignore;
+  let dispatch_key: (Model.t, Util.Key.t) => key_dispatch;
   let view:
     (
       ~globals: Globals.t,
@@ -157,11 +156,15 @@ module View: {
       ~overlays: list(Virtual_dom.Vdom.Node.t)=?,
       ~lines: bool=?,
       ~cull: bool=?,
+      ~read_only: bool=?,
       ~dynamics: Language.Dynamics.Map.t,
-      ~predicted_reuse: Language.EvaluatorState.incr_eval=?,
+      ~incr_eval: Language.EvaluatorState.incr_eval=?,
       ~pending_eval_ids: list(Util.Id.t)=?,
       ~show_active_eval: bool=?,
       ~expand_selection: bool=?,
+      /* The code is a result, not a program: see CutTypes. */
+      ~shown: bool,
+      /* Draw the model through one of its splices. */
       ~sub_editor: option(SubEditor.t)=?,
       Model.t
     ) =>

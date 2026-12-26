@@ -13,15 +13,9 @@ let segment_testable =
 
 /* Parse a string to a segment */
 let parse_segment = (s: string): option(Segment.t) => {
-  /* Parser.to_segment (not bare to_zipper): the final rescan_reassemble
-     is what gloms |/=> shards into rule tiles, and Zipper.init's
-     trailing grout is stripped — matching what the editor's sem path
-     actually feeds completion. Character by character (~by_run=false),
-     as typing builds it: the whole-run load path regrouts once at the
-     end, and on incomplete text can seat a hole on the other side of a
-     space (`let x~ 1` for `let x ~1`), which moves where a junction drop
-     lands. These tests are about the drop, not that. */
-  switch (Parser.to_segment(~by_run=false, ~root=Exp, s)) {
+  /* Parser.to_segment (not bare to_zipper) strips Zipper.init's trailing
+     grout, matching what the editor's sem path actually feeds completion. */
+  switch (Parser.to_segment(~root=Exp, s)) {
   | exception _ => None
   | seg => seg
   };
@@ -342,11 +336,7 @@ let regrout_tests = [
       let incomplete_let = must_parse("let x = 1");
       let let_tile = List.hd_exn(Segment.incomplete_tiles(incomplete_let));
       let shard_2 = make_shard(let_tile, 2);
-      let grout: Piece.t =
-        Grout({
-          id: Id.mk(),
-          shape: Convex,
-        });
+      let grout: Piece.t = Grout(Grout.mk(Convex));
 
       /* Try: incomplete_let @ [shard_2, grout] */
       let with_shard_and_grout =
@@ -1412,16 +1402,11 @@ let leading_witness_tests = [
   ),
 ];
 
-/* Provenance: leading-prefix masks REPRINT the typed prefix token +
-   its junction debris — but with a KNOWN one-space layout gap: the
-   buffer has [tok][grout][sp] while the reprint produces
-   [tok][sp][grout][sp] (the shard-boundary secondary run lands
-   before the re-emitted debris). Strict roundtrip is therefore OPEN
-   for leading-witness states (plans/completion-heuristics.md); these
-   pins surface any movement in either direction. */
+/* Provenance: leading-prefix masks reprint the typed prefix token and
+   its junction debris just as the buffer has them. */
 let leading_witness_roundtrip_tests = [
   Alcotest.test_case(
-    "broken type head: reprint text (KNOWN one-space gap)",
+    "broken type head: reprint text",
     `Quick,
     () => {
       let z =
@@ -1438,8 +1423,8 @@ let leading_witness_roundtrip_tests = [
       check(string_testable, "buffer", "typ~ T = Int in 2", print_seg(seg));
       check(
         string_testable,
-        "reprint (one extra space: OPEN)",
-        "typ ~ T = Int in 2",
+        "reprint",
+        "typ~ T = Int in 2",
         print_seg(seg2),
       );
     },
@@ -1599,13 +1584,8 @@ let ordering_tests = [
    Editor.calculate's exact call. */
 let probe_tydi = (acts: list(Action.t)): string => {
   let z = Test_Editing.perform(Zipper.init(), acts);
-  let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let statics =
-    CachedStatics.init_from_term(
-      ~settings=Test_Editing.default_settings,
-      ~is_dynamic_term=true,
-      term,
-    );
+    Test_Editing.statics_of(~settings=Test_Editing.default_settings, z);
   let ci = Indicated.ci_for_completion(z, statics.info_map);
   let tok = "tok:" ++ Option.value(TyDi.token_to_left(z), ~default="NONE");
   let ci_s =
@@ -1688,14 +1668,14 @@ let rule_selection_tests = [
     ~name="triple-click mid rule selects rule sans trailing whitespace",
     ~acts=
       Test_Editing.mk("case x\n| 1 =>¦ 2\n| 3 => 4\nend")
-      @ [Select(Smart(2)), Select(Smart(3))],
+      @ [Select(Smart(2, Right)), Select(Smart(3, Right))],
     ~expected="| 1 => 2",
   ),
   sel_case(
     ~name="triple-click last rule stops at body end",
     ~acts=
       Test_Editing.mk("case x\n| 1 => 2\n| 3 =>¦ 4\nend")
-      @ [Select(Smart(2)), Select(Smart(3))],
+      @ [Select(Smart(2, Right)), Select(Smart(3, Right))],
     ~expected="| 3 => 4",
   ),
 ];
@@ -2046,14 +2026,12 @@ let clippable_guard_tests = {
            the InfixDelimiterPrefix atomic, which molds at all four
            sorts. Re-decided: both frontiers stay far from vacuous, so
            clippable_sort stands.
-           88 -> 89, +1 at Exp/Pat/Typ/TPat: SigModule's `["module"]`
-           label enters the table, carrying the atomic molds the bare
-           `module` token already had at those sorts. Re-decided: every
-           frontier moves by one label, so clippable_sort stands.
-           89 -> 90: SigTypeAbstract's `["type"]` label, likewise.
-           90 -> 93: the livelits' `quote`, `unquote` and `do` labels, +3
-           at Exp and +1 at Pat/Typ/TPat. */
-        "Exp 72/93 | Pat 12/93 | Typ 18/93 | TPat 7/93 | Rul 1/93",
+           88 -> 89 families, Typ 15 -> 16, TPat 4 -> 5: #2254 split the
+           value-level `typfun` (Exp) from the type-level `abs` (now Typ),
+           and gave tpats comma and application molds (`T(a, b)`).
+           89 -> 90 labels, one more at each sort but Rul: a signature's
+           `module M`, whose bare `module` is an identifier's token too. */
+        "Exp 68/90 | Pat 10/90 | Typ 17/90 | TPat 6/90 | Rul 1/90",
         table,
       )
     ),

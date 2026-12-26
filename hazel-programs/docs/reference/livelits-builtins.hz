@@ -1,0 +1,52 @@
+# LIVELITS #
+# A livelit is a live GUI widget which can be inserted into expressions. #
+# It elaborates to a value of some given type. #
+
+# Invocation: #
+# To invoke a livelit, insert the name of the livelit (always prefixed with ^) then space. #
+# The context inspector shows which livelits are available and their elaboration type. #
+
+# Each livelit maintains an internal model, which is not generally something the #
+# programmer should need to look at. You can see the internal model by toggling #
+# the livelit projector off (bottom right corner of Hazel). #
+
+# Built-in Livelits: #
+# These two are built in; a program can define more (3. below). #
+
+# 1. ^slider #
+# Elaboration Type: Int                                                     #
+# Elaboration: The current value of the slider, which is between 0 and 100. #
+# Internal Model: Int                                                       #
+let slider_val = ^^livelit(^slider(85)) in
+
+# 2. ^emotion #
+# Elaboration Type: String                                      #
+# Elaboration: Returns a String representing an emotion,        #
+#              determined as follows based on the slider value: #
+#                if value < 40 then "sad"                       #
+#                if value > 70 then "happy"                     #
+#                otherwise "neutral"                            #
+# Internal Model: Int                                           #
+let current_mood = ^^livelit(^emotion(0)) in
+
+# 3. A livelit defined in the program #
+# let ^name = { ... } defines a livelit as a module. A use holds a Model, #
+# written as its argument; init is the model a new use starts from; view #
+# draws a model as HTML, whose handlers make Actions; update makes the #
+# new model from an Action; expand is what a use means to the program. #
+# init, update and view answer Pure(...). Drag the slider: the model in #
+# the text changes, and what the use means with it. A definition may use #
+# lets above it, but not a function's parameter. #
+let ^pct = {
+  type Model = Int;
+  type Action = Int;
+  type Expansion = Int;
+  let init = Pure(50);
+  let update = fun _ -> fun a -> Pure(a);
+  let view = fun m -> Pure(Div([], [
+    Input([Type("range"), Min("0"), Max("100"), Value(string_of_int(m)), OnInput(fun s -> int_of_string(s))]),
+    Text(string_of_int(m) ++ "%")
+  ]));
+  let expand = fun m -> m
+} in
+let pct_val = ^^livelit(^pct(25)) in¿

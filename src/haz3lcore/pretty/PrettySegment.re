@@ -489,7 +489,8 @@ let is_right_convex = (p: Piece.t): bool =>
     | _ => false
     }
   | Grout({ shape: Convex, _ }) => true
-  | Projector(_) => true
+  | Projector(_)
+  | Splice(_) => true
   | _ => false
   };
 
@@ -1218,6 +1219,18 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
   /* Tile with children: decompose on-demand */
   | [Tile(t), ...rest] when !List.is_empty(t.children) =>
     seg_finish(acc_rev, build_tile_doc(s, t, rest))
+
+  /* The sign hugs the digits in a number. Keep the usual spacing before
+     another sign, since two adjacent minuses form a single operator. */
+  | [
+      Tile({ form: Form.Compound(UnaryMinus), _ }) as minus,
+      Tile({ form: Form.Tok(n), _ }) as number,
+      ...rest,
+    ]
+      when
+        !Token.begins_with_potential_operator(n)
+        && (Token.is_int(n) || Token.is_float(n)) =>
+    seg_loop(s, [piece_doc(minus), ...acc_rev], [number, ...rest])
 
   /* Single-token prefix (leading +): keep attached via Space */
   | [p, ...rest] when is_single_prefix(p) =>

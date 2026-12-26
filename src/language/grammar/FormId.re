@@ -32,11 +32,11 @@ type atomic_form =
   | EmptyTuple
   | EmptyModule
   | Deferral
-  | ExplicitNonlabel
   | TyVar
   | TyVarP
   | Ctr
   | MPatName
+  | LabelName
   | Type
   | InfixDelimiterPrefix;
 
@@ -95,14 +95,13 @@ type family =
   | ApExpTyp
   | Case
   | Test
-  | Quote
-  | Unquote
   | ProofOf
   | ProofObject
   | HintedTest
   | Fun
   | Fix
   | TypFun
+  | TypAbs
   | Poly
   | Forall
   | Rec
@@ -136,15 +135,10 @@ type family =
   | Impl
   | If
   | Let
-  | Bind
   | Theorem
   | TypeAlias
   | ModBody
   | ModLet
-  /* SigTypeAbstract precedes ModType: `type` typed in a signature expands to
-     the bare form (Form.Expansion takes the first family that matches); `=`
-     then upgrades it (Insert.upgrade_bare_sig_type). */
-  | SigTypeAbstract
   | ModType
   | ModuleExp
   | ModuleMod
@@ -173,7 +167,7 @@ type t =
  * delimiter spelling (editor-side definition rows join their labels
  * from this table). Bracket labels reference the Token constants to
  * keep the open/close pairing single-homed there. */
-let label_of_family: family => Label.t =
+let label_of_family: family => FormLabel.t =
   fun
   | TypeArrow => ["->"]
   | CellJoin => [";"]
@@ -220,14 +214,13 @@ let label_of_family: family => Label.t =
   | ApExpTyp => ["@<", ">"]
   | Case => ["case", "end"]
   | Test => ["test", "end"]
-  | Quote => ["quote", "end"]
-  | Unquote => ["unquote", "end"]
   | ProofOf => ["proof_of", "end"]
   | ProofObject => ["proof_object", "end"]
   | HintedTest => ["hint", "test", "end"]
   | Fun => ["fun", "->"]
   | Fix => ["fix", "->"]
   | TypFun => ["typfun", "->"]
+  | TypAbs => ["abs", "->"]
   | Poly => ["poly", "->"]
   | Forall => ["forall", "->"]
   | Rec => ["rec", "->"]
@@ -261,19 +254,28 @@ let label_of_family: family => Label.t =
   | Impl => ["==>"]
   | If => ["if", "then", "else"]
   | Let => ["let", "=", "in"]
-  | Bind => ["do", "<-", "in"]
   | Theorem => ["theorem", "=", "in"]
   | TypeAlias => ["type", "=", "in"]
   | ModBody => Token.mod_lbl
   | ModLet => ["let", "="]
-  | SigTypeAbstract => ["type"]
   | ModType => ["type", "="]
   | ModuleExp => ["module", "=", "in"]
   | ModuleMod => ["module", "="]
   | SigLet => ["let"]
   | SigModule => ["module"];
 
-let label_of: t => Label.t =
+/* The words in compound forms, plus the word literals. After a type
+   even a prefix of one can continue an unfinished form. */
+let begins_word = {
+  let words =
+    List.concat_map(all_of_family, ~f=label_of_family)
+    |> List.filter(~f=Token.is_wordish)
+    |> List.append([Token.true_, Token.false_, Token.undefined])
+    |> List.dedup_and_sort(~compare=String.compare);
+  name => List.exists(words, ~f=String.is_prefix(~prefix=name));
+};
+
+let label_of: t => FormLabel.t =
   fun
   | Compound(fam) => label_of_family(fam)
   | Tok(t)
@@ -284,7 +286,7 @@ let label_of: t => Label.t =
  * ["(",")"] is both Parens and Ap), and Tok ids can spell the same
  * tokens as a registered form. */
 let has_label_of = (f: t, fam: family): bool =>
-  Label.equal(label_of(f), label_of_family(fam));
+  FormLabel.equal(label_of(f), label_of_family(fam));
 
 /* Every delimiter token of the grammar's compound forms. */
 let delims: list(Token.t) =

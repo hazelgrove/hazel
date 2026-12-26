@@ -498,7 +498,12 @@ let op_fun = (name: string): option(Exp.t) =>
        let (a, b) = ("op$a", "op$b");
        Exp.fresh(
          Fun(
-           Pat.fresh(Tuple([Pat.fresh(Var(a)), Pat.fresh(Var(b))])),
+           Pat.fresh(
+             Tuple([
+               Unlabeled(Pat.fresh(Var(a))),
+               Unlabeled(Pat.fresh(Var(b))),
+             ]),
+           ),
            Exp.fresh(BinOp(op, Exp.fresh(Var(a)), Exp.fresh(Var(b)))),
            None,
            None,
@@ -512,37 +517,13 @@ let label_of_key = (k: string): string =>
   String.length(k) > 1 && k.[0] == '$'
     ? String.sub(k, ~pos=1, ~len=String.length(k) - 1) : k;
 
-let label_of = (e: Exp.t): option(string) =>
-  switch (Exp.term_of(e)) {
-  | Label(name) => Some(name)
-  | _ => None
-  };
-let rec pat_label_of = (p: Pat.t): option(string) =>
-  switch (Pat.term_of(p)) {
-  | Label(name) => Some(name)
-  | Parens(p) => pat_label_of(p)
-  | _ => None
-  };
-/* (^ticket(761)) an explicitly unlabeled entry, (_=e): to the interpreter a value form, TupLabel(ExplicitNonlabel, e),
-   which a pattern (_=p) matches as an unlabeled entry (Unboxing: no label on either side). Here it is the entry
-   itself: an unlabeled component of a tuple, and alone a tuple of one, a JS array of one, as project_labels makes */
-/* a label that is a hole, (?=1, 2): a hole, as the rule has it, not a limit */
-let label_hole = (l: Exp.t): unit =>
-  switch (Exp.term_of(l)) {
-  | EmptyHole
-  | MultiHole(_)
-  | Invalid(_) => unsupported("a hole")
-  | _ => ()
-  };
-let is_nonlabel = (l: Exp.t): bool =>
-  switch (Exp.term_of(l)) {
-  | ExplicitNonlabel => true
-  | _ => false
-  };
-let pat_is_nonlabel = (l: Pat.t): bool =>
-  switch (Pat.term_of(l)) {
-  | ExplicitNonlabel => true
-  | _ => false
+/* An entry's label, as a JS key when it has one: None for an entry without a label, or with `_ =`; a label not
+   known yet, a hole or malformed, is a hole, as the rule has it, not a limit */
+let entry_label = (entry: Grammar.tuple_entry(_, _)): option(string) =>
+  switch (TupleEntry.label_status(entry)) {
+  | Named(name) => Some(name)
+  | NoLabel => None
+  | UnknownLabel => unsupported("a hole")
   };
 
 /* A pattern, matched against the JS value at the expression `v`: a JS test (true when it matches), and the assignments
@@ -593,36 +574,18 @@ let rec pat =
     List.fold_left(
       ps,
       ~init=([], [], lex, 0),
-      ~f=((tests, binds, lex, i), p: Pat.t) => {
-        let (key, p) =
-          switch (Pat.term_of(p)) {
-          | TupLabel(l, p') when pat_is_nonlabel(l) => (
-              v ++ "[" ++ string_of_int(i) ++ "]",
-              p',
-            )
-          | TupLabel(l, p') =>
-            switch (pat_label_of(l)) {
-            | Some(name) => (
-                v ++ "[" ++ js_string(label_key(name)) ++ "]",
-                p',
-              )
-            | None => unsupported("a tuple label that is not a name")
-            }
-          | _ => (v ++ "[" ++ string_of_int(i) ++ "]", p)
+      ~f=((tests, binds, lex, i), entry) => {
+        let key =
+          switch (entry_label(entry)) {
+          | Some(name) => v ++ "[" ++ js_string(label_key(name)) ++ "]"
+          | None => v ++ "[" ++ string_of_int(i) ++ "]"
           };
-        let (t, b, lex) = pat(st, scope, lex, p, key);
+        let (t, b, lex) =
+          pat(st, scope, lex, TupleEntry.value(entry), key);
         (tests @ t, binds @ b, lex, i + 1);
       },
     )
     |> (((t, b, lex, _)) => (t, b, lex))
-  | TupLabel(l, p') when pat_is_nonlabel(l) =>
-    pat(st, scope, lex, p', v ++ "[0]")
-  | TupLabel(l, p') =>
-    switch (pat_label_of(l)) {
-    | Some(name) =>
-      pat(st, scope, lex, p', v ++ "[" ++ js_string(label_key(name)) ++ "]")
-    | None => unsupported("a tuple label that is not a name")
-    }
   | Constructor(name, _) => ([v ++ ".c === " ++ js_string(name)], [], lex)
   | Ap(c, arg) =>
     switch (Pat.term_of(c)) {
@@ -634,8 +597,7 @@ let rec pat =
   | EmptyHole
   | MultiHole(_)
   | Invalid(_) => unsupported("a hole in a pattern")
-  | ExplicitNonlabel
-  | Label(_)
+  | LabelLit(_)
   | Projector(_)
   | Splice(_) => unsupported("this kind of pattern")
   };
@@ -666,11 +628,11 @@ let last_param: ref(option(string)) = ref(None);
 let rec model_literal = (e: Exp.t): bool =>
   switch (Exp.term_of(e)) {
   | Atom(_)
-  | Label(_)
+  | LabelLit(_)
   | Constructor(_) => true
-  | ListLit(es)
-  | Tuple(es) => List.for_all(es, ~f=model_literal)
-  | TupLabel(a, b) => model_literal(a) && model_literal(b)
+  | ListLit((es, _)) => List.for_all(es, ~f=model_literal)
+  | Tuple(es) =>
+    List.for_all(es, ~f=entry => model_literal(TupleEntry.value(entry)))
   | Ap(Forward, { term: Constructor(_), _ }, arg) => model_literal(arg)
   | Parens(e)
   | Asc(e, _) => model_literal(e)
@@ -751,27 +713,18 @@ and exp_inner =
       j;
     | None => global(st, x)
     };
-  | ListLit(es) =>
+  | ListLit((es, _)) =>
     List.fold_right(
       es,
       ~f=(e, acc) => "{h: " ++ go(e) ++ ", t: " ++ acc ++ "}",
       ~init="null",
     )
-  | Cons(h, t) => "{h: " ++ go(h) ++ ", t: " ++ go(t) ++ "}"
-  | ListConcat(a, b) => "$R.append(" ++ go(a) ++ ", " ++ go(b) ++ ")"
+  | Cons(h, t, _) => "{h: " ++ go(h) ++ ", t: " ++ go(t) ++ "}"
+  | ListConcat(a, b, _) => "$R.append(" ++ go(a) ++ ", " ++ go(b) ++ ")"
   | Tuple(es) =>
     let parts =
-      List.map(es, ~f=(e: Exp.t) =>
-        switch (Exp.term_of(e)) {
-        | TupLabel(l, e') when is_nonlabel(l) => (None, go(e'))
-        | TupLabel(l, e') =>
-          label_hole(l);
-          switch (label_of(l)) {
-          | Some(name) => (Some(name), go(e'))
-          | None => unsupported("a tuple label that is not a name")
-          };
-        | _ => (None, go(e))
-        }
+      List.map(es, ~f=entry =>
+        (entry_label(entry), go(TupleEntry.value(entry)))
       );
     let arr =
       "[" ++ String.concat(~sep=", ", List.map(parts, ~f=snd)) ++ "]";
@@ -790,15 +743,8 @@ and exp_inner =
            )
         ++ "])"
       : arr;
-  | TupLabel(l, e') when is_nonlabel(l) => "[" ++ go(e') ++ "]"
-  | TupLabel(l, e') =>
-    switch (label_of(l)) {
-    | Some(name) =>
-      "$R.tup([" ++ go(e') ++ "], [" ++ js_string(label_key(name)) ++ "])"
-    | None => unsupported("a tuple label that is not a name")
-    }
   | Dot(e1, l) =>
-    switch (label_of(l)) {
+    switch (Label.name(l)) {
     | Some(name) =>
       "$R.dot(" ++ go(e1) ++ ", " ++ js_string(label_key(name)) ++ ")"
     | None => unsupported("a projection by something other than a label")
@@ -814,7 +760,7 @@ and exp_inner =
       note_ctor(st, name, t);
       "{c: " ++ js_string(name) ++ ", v: " ++ go(arg) ++ "}";
     | (Dot(_, l), Var("%model"))
-        when params_on^ && label_of(l) == Some("view") =>
+        when params_on^ && Label.name(l) == Some("view") =>
       let pid = Id.to_string(Exp.rep_id(e));
       switch (last_param^) {
       | Some(mid) => Stdlib.Hashtbl.replace(param_of_projector, pid, mid)
@@ -845,7 +791,8 @@ and exp_inner =
       | Parens(p)
       | Asc(p, _) => names_of(p)
       | Tuple(ps) =>
-        let xs = List.filter_map(ps, ~f=name_of);
+        let xs =
+          List.filter_map(ps, ~f=entry => name_of(TupleEntry.value(entry)));
         List.length(xs) == List.length(ps) ? Some(xs) : None;
       | _ => None
       };
@@ -853,7 +800,7 @@ and exp_inner =
       switch (Exp.term_of(e)) {
       | Parens(e)
       | Asc(e, _) => parts_of(e)
-      | Tuple(es) => Some(es)
+      | Tuple(es) => Some(List.map(es, ~f=TupleEntry.value))
       | _ => None
       };
     let rec is_fun = (e: Exp.t): bool =>
@@ -1048,8 +995,6 @@ and exp_inner =
   | Test(_)
   | HintedTest(_) => unsupported("a test")
   | Filter(_) => unsupported("a stepper filter")
-  | Quote(_)
-  | Unquote(_) => unsupported("a quotation")
   /* (^ticket(722)) a livelit use and a splice are transparent to the run, as in the interpreter (Transition: each
      steps to what it holds); what a livelit's projector draws comes from its view, sampled apart from this */
   | Splice(d)
@@ -1072,7 +1017,6 @@ and exp_inner =
     ++ ", "
     ++ exp(st, scope, [(x, j), ...lex], e2)
     ++ ")";
-  | Bind(_)
   | Theorem(_)
   | ProofObject(_)
   | Forall(_)
@@ -1084,12 +1028,15 @@ and exp_inner =
   | DeferredAp(f, args) =>
     let ftmp = fresh(st, scope, "pf");
     let slots =
-      List.map(args, ~f=(a: Exp.t) =>
-        switch (Exp.term_of(a)) {
-        | Deferral(_) => None
-        | TupLabel(_) =>
+      List.map(args, ~f=entry =>
+        switch (entry) {
+        | Grammar.Labeled(_) =>
           unsupported("a partial application with a labeled argument")
-        | _ => Some((fresh(st, scope, "pa"), go(a)))
+        | Unlabeled(a) =>
+          switch (Exp.term_of(a)) {
+          | Deferral(_) => None
+          | _ => Some((fresh(st, scope, "pa"), go(a)))
+          }
         }
       );
     let deferred = List.length(List.filter(slots, ~f=Option.is_none));
@@ -1131,9 +1078,8 @@ and exp_inner =
     ++ ")";
   | Undefined => "$R.indet(\"undefined\")"
   /* (^ticket(761)) a label as a value, which the label builtins take: {lab: name} */
-  | Label(name) => "({lab: " ++ js_string(label_key(name)) ++ "})"
+  | LabelLit(name) => "({lab: " ++ js_string(label_key(name)) ++ "})"
   | TupleExtension(e1, e2) => "$R.ext(" ++ go(e1) ++ ", " ++ go(e2) ++ ")"
-  | ExplicitNonlabel
   | LivelitName(_) => unsupported("this kind of term")
   };
 }
@@ -1209,13 +1155,30 @@ and module_ = (st: state, lex, items: list(Mod.t)): string => {
         let n = List.length(lex') - List.length(lex);
         let bound = List.filteri(lex', ~f=(i, _) => i < n);
         (steps @ [tmp ++ " = " ++ v] @ check @ binds, bound @ exports, lex');
-      | ModVal(x, e) =>
-        let j = fresh(st, inner, x);
-        (
-          steps @ [j ++ " = " ++ exp(st, inner, lex, e)],
-          [(x, j), ...exports],
-          [(x, j), ...lex],
-        );
+      /* a let whose binders substitution renamed: bound by the new names, and a member by the label each keeps */
+      | ModRenamed(renames, p, e) =>
+        let tmp = fresh(st, inner, "def");
+        let v =
+          try(exp(st, inner, lex, e)) {
+          | Unsupported(why) => "$R.missing(" ++ js_string(why) ++ ")"
+          };
+        let (tests, binds, lex') = pat(st, inner, lex, p, tmp);
+        let check =
+          tests == []
+            ? [] : ["(" ++ conj(tests) ++ ") || $R.nomatch(\"module\")"];
+        let n = List.length(lex') - List.length(lex);
+        let bound =
+          List.filteri(lex', ~f=(i, _) => i < n)
+          |> List.map(~f=((x, j)) =>
+               (
+                 Option.value(
+                   List.Assoc.find(renames, ~equal=String.equal, x),
+                   ~default=x,
+                 ),
+                 j,
+               )
+             );
+        (steps @ [tmp ++ " = " ++ v] @ check @ binds, bound @ exports, lex');
       | ModuleMod(mp, e) =>
         let x = name_of_mpat(mp);
         let j = fresh(st, inner, x);

@@ -63,7 +63,8 @@ type target =
   | Cell
   | Probe(Id.t)
   | TextArea(string, int, int, string)
-  | EditorIfMissing(Id.t);
+  | EditorIfMissing(Id.t)
+  | Stay(Js.t(Dom_html.element));
 
 let scheduled: ref(option(target)) = ref(None);
 
@@ -84,6 +85,27 @@ let schedule_textarea = (id: Id.t, offset: int): unit => {
   scheduled := Some(TextArea(Id.cls(id), offset, offset, "none"));
 };
 
+let is_on = (id: Id.t, el: Js.t(Dom_html.element)): bool =>
+  Js.Opt.to_option(Dom_html.document##.activeElement)
+  |> Option.exists(~f=active =>
+       String.equal(Js.to_string(active##.id), Id.cls(id))
+       || Js.Opt.to_option(el##closest(Js.string(".projector")))
+       |> Option.exists(~f=projector =>
+            Js.to_bool(
+              Js.Unsafe.meth_call(
+                projector,
+                "contains",
+                [|Js.Unsafe.inject(active)|],
+              ),
+            )
+          )
+     );
+
+let schedule_stay = (): unit =>
+  scheduled :=
+    Js.Opt.to_option(Dom_html.document##.activeElement)
+    |> Option.map(~f=el => Stay(el));
+
 let restore = (snapshot: option(snapshot)): unit =>
   switch (snapshot) {
   | Some(EditorFocus) => schedule_editor()
@@ -96,6 +118,17 @@ let restore = (snapshot: option(snapshot)): unit =>
 let schedule_editor_if_missing = (id: Id.t): unit => {
   scheduled := Some(EditorIfMissing(id));
 };
+
+let focus_no_scroll = (elem: Js.t(Dom_html.element)): unit =>
+  Js.Unsafe.meth_call(
+    elem,
+    "focus",
+    [|
+      Js.Unsafe.inject(
+        Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
+      ),
+    |],
+  );
 
 let execute = (): bool =>
   switch (scheduled^) {
@@ -111,7 +144,7 @@ let execute = (): bool =>
   | Some(Probe(probe_id)) =>
     scheduled := None;
     let elem_id = Id.cls(probe_id);
-    switch (JsUtil.get_elem_by_id_opt(elem_id)) {
+    switch (JsUtil.get_elem_in_selected_cell(elem_id)) {
     | Some(elem) =>
       elem##focus;
       true;
@@ -119,7 +152,7 @@ let execute = (): bool =>
     };
   | Some(EditorIfMissing(id)) =>
     scheduled := None;
-    if (Option.is_none(JsUtil.get_elem_by_id_opt(Id.cls(id)))) {
+    if (Option.is_none(JsUtil.get_elem_in_selected_cell(Id.cls(id)))) {
       JsUtil.focus_active_editor();
       true;
     } else {
@@ -127,7 +160,7 @@ let execute = (): bool =>
     };
   | Some(TextArea(id, start, finish, direction)) =>
     scheduled := None;
-    switch (JsUtil.get_elem_by_id_opt(id)) {
+    switch (JsUtil.get_elem_in_selected_cell(id)) {
     | Some(elem) =>
       switch (Js.Opt.to_option(Dom_html.CoerceTo.textarea(elem))) {
       | Some(textarea) =>
@@ -139,6 +172,16 @@ let execute = (): bool =>
       | None => false
       }
     | None => false
+    };
+  | Some(Stay(el)) =>
+    scheduled := None;
+    let active = Js.Opt.to_option(Dom_html.document##.activeElement);
+    if (Js.to_bool(Js.Unsafe.get(el, "isConnected"))
+        && !Option.exists(active, ~f=phys_equal(el))) {
+      focus_no_scroll(el);
+      true;
+    } else {
+      false;
     };
   | None => false
   };
@@ -153,21 +196,21 @@ let kept: ref(option(string)) = ref(None);
 let blur_expected: ref(bool) = ref(false);
 /* A press outside the kept probe since the last frame. */
 let pressed_elsewhere: ref(bool) = ref(false);
-/* A press outside the kept splice since the last frame (as for a probe:
-   text beside a focused splice can be selected). */
-let pressed_outside_splice: ref(bool) = ref(false);
-let kept_splice: ref(option(string)) = ref(None);
 
 /* Text projector views can also be moved by a later evaluation render. Keep
  * the native selection as well as focus when that DOM move drops them. */
 let kept_textarea: ref(option(snapshot)) = ref(None);
 /* A press outside the kept textarea since the last frame. */
 let textarea_pressed_elsewhere: ref(bool) = ref(false);
+/* The wrapper of the splice sub-editor that has focus, by its id, and
+   whether there was a press outside it since the last frame. */
+let kept_splice: ref(option(string)) = ref(None);
+let splice_pressed_elsewhere: ref(bool) = ref(false);
 
 let expect_blur = (): unit => blur_expected := true;
 
 let pressed_outside = (id: string, target): bool =>
-  switch (JsUtil.get_elem_by_id_opt(id)) {
+  switch (JsUtil.get_elem_in_selected_cell(id)) {
   | Some(el) =>
     !
       Js.to_bool(
@@ -175,6 +218,18 @@ let pressed_outside = (id: string, target): bool =>
       )
   | None => true
   };
+
+/* A press that selected a table heading (a drag, a double-click) also takes
+   the keyboard from the editor around the table, or its Ctrl/Cmd+C would copy
+   its own selection in place of the heading. */
+let release_for_heading_copy = (target: Js.t(Dom_html.element)): unit => {
+  let selection = Js.Unsafe.meth_call(Dom_html.window, "getSelection", [||]);
+  if (Js.Opt.test(target##closest(Js.string(".table th")))
+      && !Js.to_bool(Js.Unsafe.get(selection, "isCollapsed"))) {
+    expect_blur();
+    Js.Opt.iter(Dom_html.document##.activeElement, el => el##blur);
+  };
+};
 
 /* Both a vdom drop and a press on plain text leave focus on #page; only the
    press is deliberate (it may be starting a text selection). Capture phase,
@@ -198,42 +253,28 @@ let install_press_tracking = (): unit => {
           | Some(EditorFocus)
           | None => ()
           };
+          switch (kept_splice^) {
+          | Some(id) =>
+            splice_pressed_elsewhere := pressed_outside(id, target)
+          | None => ()
+          };
         | None => ()
         };
-        switch (kept_splice^, Js.Opt.to_option(evt##.target)) {
-        | (Some(id), Some(target)) =>
-          pressed_outside_splice :=
-            !(
-              switch (JsUtil.get_elem_by_id_opt(id)) {
-              | Some(el) =>
-                Js.to_bool(
-                  Js.Unsafe.meth_call(
-                    el,
-                    "contains",
-                    [|Js.Unsafe.inject(target)|],
-                  ),
-                )
-              | None => false
-              }
-            )
-        | _ => ()
-        };
+        Js._true;
+      }),
+    );
+  let _: Dom_html.event_listener_id =
+    Dom_html.addEventListenerWithOptions(
+      Dom_html.document,
+      Dom_html.Event.make("pointerup"),
+      ~capture=Js._true,
+      Dom_html.handler((evt: Js.t(Dom_html.event)) => {
+        Js.Opt.iter(evt##.target, release_for_heading_copy);
         Js._true;
       }),
     );
   ();
 };
-
-let focus_no_scroll = (elem: Js.t(Dom_html.element)): unit =>
-  Js.Unsafe.meth_call(
-    elem,
-    "focus",
-    [|
-      Js.Unsafe.inject(
-        Js.Unsafe.obj([|("preventScroll", Js.Unsafe.inject(Js._true))|]),
-      ),
-    |],
-  );
 
 let remember_textarea = (id: Id.t): unit => {
   let area = WebUtil.TextArea.get(Id.cls(id));
@@ -269,7 +310,7 @@ let keep_textarea_focus = (): unit => {
         when
           fell_to_nothing && ! blur_expected^ && ! textarea_pressed_elsewhere^ =>
       switch (
-        JsUtil.get_elem_by_id_opt(id)
+        JsUtil.get_elem_in_selected_cell(id)
         |> Option.bind(~f=el =>
              Js.Opt.to_option(Dom_html.CoerceTo.textarea(el))
            )
@@ -288,8 +329,56 @@ let keep_textarea_focus = (): unit => {
   };
 };
 
+/* Typing in a splice edits the program, so the line holding the splice's
+ * projector is drawn again, and the vdom replaces an ancestor of the
+ * sub-editor that had focus, which no key survives: focus falls to the
+ * page. Put it back on the sub-editor in the splice's wrapper, found by
+ * the wrapper's id (CodeEditable.render_splice). Focus on the main editor
+ * would not do: keys would reach it, but the caret is drawn in the
+ * splice, where focus shows it. As for a probe, a press elsewhere is a
+ * deliberate blur. Ported from core2. */
+let enclosing_splice = (el: Js.t(Dom_html.element)): option(string) =>
+  Js.Opt.to_option(el##closest(Js.string(".splice-editor")))
+  |> Option.map(~f=(w: Js.t(Dom_html.element)) => Js.to_string(w##.id))
+  |> Option.bind(~f=id => String.is_empty(id) ? None : Some(id));
+
+let keep_splice_focus = (): unit => {
+  let active = Js.Opt.to_option(Dom_html.document##.activeElement);
+  switch (Option.bind(active, ~f=enclosing_splice)) {
+  | Some(_) as splice => kept_splice := splice
+  | None =>
+    switch (kept_splice^) {
+    | None => ()
+    | Some(id) =>
+      let fell_to_nothing =
+        Option.for_all(active, ~f=el =>
+          String.equal(Js.to_string(el##.tagName), "BODY")
+          || String.equal(Js.to_string(el##.id), "page")
+        );
+      if (fell_to_nothing && ! splice_pressed_elsewhere^ && ! blur_expected^) {
+        switch (JsUtil.get_elem_in_selected_cell(id)) {
+        | Some(wrapper) =>
+          switch (
+            Js.Opt.to_option(
+              wrapper##querySelector(Js.string(".sub-editor")),
+            )
+          ) {
+          | Some(sub) => focus_no_scroll(sub)
+          | None => kept_splice := None
+          }
+        | None => kept_splice := None /* the splice is gone */
+        };
+      } else {
+        kept_splice := None;
+      };
+    }
+  };
+  splice_pressed_elsewhere := false;
+};
+
 let keep_focus = (): unit => {
   keep_textarea_focus();
+  keep_splice_focus();
   let active = Js.Opt.to_option(Dom_html.document##.activeElement);
   let is_live_offside = (el: Js.t(Dom_html.element)): bool =>
     Js.to_bool(el##.classList##contains(Js.string("live-offside")));
@@ -314,7 +403,7 @@ let keep_focus = (): unit => {
         if (fell_to_nothing && pressed_elsewhere^) {
           kept := None;
         } else if (fell_to_nothing) {
-          switch (JsUtil.get_elem_by_id_opt(id)) {
+          switch (JsUtil.get_elem_in_selected_cell(id)) {
           | Some(elem) => focus_no_scroll(elem)
           | None => kept := None /* probe gone: culled out or deleted */
           };
@@ -326,89 +415,4 @@ let keep_focus = (): unit => {
   };
   pressed_elsewhere := false;
   textarea_pressed_elsewhere := false;
-};
-
-/* --- Splice focus -----------------------------------------------------
- *
- * Same problem as keep_focus above, different trigger. Typing inside a
- * splice edits the program, so the code view re-renders and the LINE
- * holding the projector is rebuilt -- which detaches the splice's
- * sub-editor and drops DOM focus to BODY. Measured: focus survived 1 of
- * 16 edits, and the one survivor was a keystroke that changed nothing.
- *
- * A vdom key on the splice does not help: keys only match siblings under
- * a surviving parent, and here an ancestor is replaced.
- *
- * Restoring focus to the main editor does NOT work either (verified, when it
- * still went through a clipboard shim: keystrokes then reach the editor but
- * never the splice). Focus has to go back to the splice's own sub-editor
- * element, which is what this does. */
-
-/* The `.splice-editor` wrapper an element sits in, if any. */
-let enclosing_splice = (el: Js.t(Dom_html.element)): option(string) => {
-  let found =
-    Js.Unsafe.meth_call(
-      el,
-      "closest",
-      [|Js.Unsafe.inject(Js.string(".splice-editor"))|],
-    );
-  switch (Js.Opt.to_option(found)) {
-  | None => None
-  | Some(w) =>
-    let id = Js.to_string(Js.Unsafe.get(w, "id"));
-    String.is_empty(id) ? None : Some(id);
-  };
-};
-
-/* Focus the sub-editor inside a splice wrapper. The wrapper itself is not
-   the focus target -- the inner `.sub-editor` is, which is what a click
-   lands on. */
-let focus_inside_splice = (wrapper: Js.t(Dom_html.element)): bool => {
-  let inner =
-    Js.Unsafe.meth_call(
-      wrapper,
-      "querySelector",
-      [|Js.Unsafe.inject(Js.string(".sub-editor"))|],
-    );
-  let target =
-    switch (Js.Opt.to_option(inner)) {
-    | Some(el) => el
-    | None => wrapper
-    };
-  focus_no_scroll(target);
-  true;
-};
-
-/* Called from after_display, beside keep_focus. */
-let keep_splice_focus = (): unit => {
-  let active = Js.Opt.to_option(Dom_html.document##.activeElement);
-  switch (active) {
-  | Some(el) when Option.is_some(enclosing_splice(el)) =>
-    /* still in a splice: remember which, in case the next render drops it */
-    kept_splice := enclosing_splice(el)
-  | _ =>
-    switch (kept_splice^) {
-    | None => ()
-    | Some(id) =>
-      let fell_to_nothing =
-        switch (active) {
-        | None => true
-        | Some(el) =>
-          let tag = Js.to_string(el##.tagName);
-          let eid = Js.to_string(el##.id);
-          String.equal(tag, "BODY") || String.equal(eid, "page");
-        };
-      if (fell_to_nothing && pressed_outside_splice^) {
-        kept_splice := None; /* a press elsewhere, deliberate */
-      } else if (fell_to_nothing) {
-        switch (JsUtil.get_elem_by_id_opt(id)) {
-        | Some(w) => ignore(focus_inside_splice(w))
-        | None => kept_splice := None /* splice gone: deleted or culled */
-        };
-      } else {
-        kept_splice := None; /* something else took focus on purpose */
-      };
-    }
-  };
-  pressed_outside_splice := false;
 };

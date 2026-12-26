@@ -67,7 +67,6 @@ let expands_in_typ = (word: string): bool => {
 let reserved = [
   "case",
   "debug",
-  "do",
   "eval",
   "fix",
   "forall",
@@ -110,6 +109,7 @@ let soft_reserved = [
   "poly",
   "proof_of",
   "rec",
+  "abs",
   "then",
   "val",
   "valid",
@@ -117,11 +117,19 @@ let soft_reserved = [
 ];
 
 /* Reserved in type positions only (backs the prompt's second tier). */
-let typ_reserved = ["rec", "poly"];
+let typ_reserved = ["rec", "poly", "abs"];
 let typ_usable = ["val", "valid", "consistent"];
 
 /* Near-miss words that must stay usable, so the warning doesn't overreach. */
-let usable = ["of", "match", "switch", "filter", "evaluate", "run_tests"];
+let usable = [
+  "of",
+  "match",
+  "switch",
+  "do",
+  "filter",
+  "evaluate",
+  "run_tests",
+];
 
 let check_reserved = () =>
   List.iter(
@@ -210,70 +218,6 @@ let fn_sugar_evaluates = () => {
   );
 };
 
-/* The drag idiom documented in the mvu pack: MoveTo moves only while held. */
-let drag_idiom_evaluates = () => {
-  let drag = (result: string) =>
-    "type DragAction = Press + MoveTo(Int, Int) + Release in\n"
-    ++ "let update(m, a) =\n"
-    ++ "let (x, y, held) = m in\n"
-    ++ "case a\n"
-    ++ "| Press => (x, y, true)\n"
-    ++ "| MoveTo(nx, ny) => if held then (nx, ny, true) else m\n"
-    ++ "| Release => (x, y, false)\n"
-    ++ "end in\n"
-    ++ result;
-  Test_Evaluator_Prelude.parse_and_evaluate_test(
-    "100",
-    drag("let (x, y, held) = update(((100, 50, false), MoveTo(7, 7))) in x"),
-  );
-  Test_Evaluator_Prelude.parse_and_evaluate_test(
-    "8",
-    drag(
-      "let (x, y, held) = update((update(((100, 50, false), Press)), MoveTo(3, 8))) in y",
-    ),
-  );
-};
-
-/* The creative pack's documented idioms: the LCG PRNG is deterministic,
-   and the sequencer update advances/gates on the running flag. */
-let creative_idioms_evaluate = () => {
-  Test_Evaluator_Prelude.parse_and_evaluate_test(
-    "1250496027",
-    "let next(s) = int_mod(s * 1103515245 + 12345, 2147483648) in next(42)",
-  );
-  let seq = (result: string) =>
-    "type SeqAction = Tick + Toggle in\n"
-    ++ "let notes = [262., 330., 392., 523.] in\n"
-    ++ "let update(m, a) =\n"
-    ++ "let (i, on) = m in\n"
-    ++ "case a\n"
-    ++ "| Toggle => ((i, if on then false else true), CmdNone)\n"
-    ++ "| Tick =>\n"
-    ++ "if on\n"
-    ++ "then ((int_mod(i + 1, 4), on), PlayTone(nth(notes, i), 120.))\n"
-    ++ "else (m, CmdNone)\n"
-    ++ "end in\n"
-    ++ result;
-  Test_Evaluator_Prelude.parse_and_evaluate_test(
-    "1",
-    seq("let ((i, on), c) = update(((0, true), Tick)) in i"),
-  );
-  Test_Evaluator_Prelude.parse_and_evaluate_test(
-    "true",
-    seq("let ((i, on), c) = update(((0, false), Toggle)) in on"),
-  );
-};
-
-/* Negation adapts to floats (Statics re-kinds via replace_un_op_cls), so
-   the prompts carry no unary-minus warning. If one of these regresses,
-   restore the `0. -. x` workaround guidance in HazelSyntaxNotes and the
-   creative pack. */
-let float_negation_supported = () =>
-  List.iter(
-    ["-1.5 ==. 0. -. 1.5", "let x: Float = -5 in x", "let x = 2.5 in -x"],
-    ~f=assert_clean,
-  );
-
 /* Parse + statics only (big samples may deliberately end in a hole). */
 let assert_parses_clean = (prog: string): unit => {
   let head = String.sub(prog, ~pos=0, ~len=min(60, String.length(prog)));
@@ -301,8 +245,73 @@ let doc_examples_clean = () =>
       "int_mod(7, 2)",
       "1.5 +. 2.5 ==. 4.0",
       "let inc(x) = x + 1 in 1 |> inc",
-      /* HazelSyntaxNotes: polymorphic map */
-      "let map : poly A -> poly B -> ((A -> B), [A]) -> [B] =\n  typfun A -> typfun B -> fun f, xs ->\n    case xs\n    | [] => []\n    | hd :: tl => f(hd) :: map@<A>@<B>(f, tl)\n    end\nin\nmap@<Int>@<Bool>(fun n -> n > 1, [1, 2, 3])",
+      /* HazelSyntaxNotes: parameterized types */
+      {|# Parameterized alias / ADT; constructors work at any type arguments #
+type Result(err, ok) = + Error(err) + Ok(ok) in
+let r : Result(String, Int) = Ok(1) in
+
+# Structural: an applied type equals its expansion #
+let r2 : + Error(String) + Ok(Int) = r in
+
+# type F(a, b) = body is sugar for type F = abs a, b -> body #
+type Result2 = abs err, ok -> + Error(err) + Ok(ok) in
+
+# Nested abs is curried: apply one argument at a time #
+type Curried = abs err -> abs ok -> + Error(err) + Ok(ok) in
+let r3 : Curried(String)(Int) = r in
+
+# _ defers an argument: Result(String, _) = abs ok -> Result(String, ok) #
+type StringResult = Result(String, _) in
+let r4 : StringResult(Int) = r in
+let r5 : Result(_, Int)(String) = r in
+
+# Recursion may be non-uniform #
+type NUList(a) = + Nil + Cons(a, NUList((Int, a))) in
+let nu : NUList(String) = Cons("a", Cons((1, "b"), Nil)) in
+r|},
+      /* HazelSyntaxNotes: polymorphism */
+      {|# The poly annotation pushes a into the body, so x needs no annotation #
+let id : poly a -> a -> a = typfun a -> fun x -> x in
+
+# Without one, annotate parameters: typfun a -> fun x : a -> x #
+
+# Multi-binder: all type arguments at once (arity must match) #
+let const : poly a, b -> (a, b) -> a = typfun a, b -> fun (x, _) -> x in
+
+# Curried: one at a time, so partial instantiation works #
+let swap : poly a -> poly b -> (a, b) -> (b, a) =
+  typfun a -> typfun b -> fun (x, y) -> (y, x) in
+let swap_int = swap@<Int> in
+
+# Polymorphic values, not only functions #
+let empty : poly a -> [a] = typfun a -> [] in
+
+# Recursive calls instantiate explicitly #
+let map : poly a, b -> ([a], a -> b) -> [b] =
+  typfun a, b -> fun (xs, f) ->
+    case xs
+    | [] => []
+    | hd :: tl => f(hd) :: map@<a, b>(tl, f)
+    end in
+
+# Over parameterized types: (...) for type functions, @<...> for poly values #
+let map_option : poly a, b -> (Option(a), a -> b) -> Option(b) =
+  typfun a, b -> fun (o, f) ->
+    case o
+    | None => None
+    | Some(x) => Some(f(x))
+    end in
+
+# Higher-rank: a polymorphic parameter used at two types #
+let apply_both : poly a, b -> (poly c -> c -> c, a, b) -> (a, b) =
+  typfun a, b -> fun (f, x, y) -> (f@<a>(x), f@<b>(y)) in
+
+test id@<Int>(1) == 1 end;
+test const@<Int, String>(2, "hi") == 2 end;
+test swap_int@<Bool>(1, true) == (true, 1) end;
+test empty@<Int> == [] end;
+test map_option@<Int, String>(Some(1), string_of_int) == Some("1") end;
+apply_both@<Int, String>(id, 3, "hi")|},
       /* HazelSyntaxNotes: modules */
       "let m = { let x = 1; let y = true } in m.x",
       "let m = { type T = Int; let x = 5 : T } in m.x",
@@ -348,17 +357,6 @@ let tests = [
         fn_sugar_clean,
       ),
       test_case("fn-definition sugar evaluates", `Quick, fn_sugar_evaluates),
-      test_case(
-        "documented drag idiom evaluates",
-        `Quick,
-        drag_idiom_evaluates,
-      ),
-      test_case(
-        "documented creative idioms evaluate",
-        `Quick,
-        creative_idioms_evaluate,
-      ),
-      test_case("float negation supported", `Quick, float_negation_supported),
       test_case(
         "documented examples are statics-clean",
         `Quick,

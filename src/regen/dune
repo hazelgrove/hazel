@@ -1,5 +1,0 @@
-(executable
- (name regen_docs)
- (libraries sexplib str)
- (preprocess
-  (pps ppx_fuse_fun)))

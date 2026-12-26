@@ -26,6 +26,8 @@ module Settings: {
     show_unknown_as_hole: bool,
     use_literal_lexemes: bool,
     hole_tiles: bool,
+    show_implicit_quantifiers: bool,
+    cut_types: bool,
   };
   let of_core:
     (
@@ -42,6 +44,27 @@ module Settings: {
     t;
   let editable: (~inline: bool) => t;
 };
+/* Whether a space goes between two tokens that are printed next to each other;
+   [left_sort] is the sort of the form that the first opens. */
+let should_add_space: (~left_sort: Language.Sort.t=?, string, string) => bool;
+let parenthesize:
+  (
+    ~parenthesization: Settings.parenthesization,
+    ~show_filters: bool,
+    ~show_ascriptions: bool,
+    ~already_paren: bool=?,
+    Language.Exp.t
+  ) =>
+  Language.Exp.t;
+let parenthesize_pat:
+  (
+    ~parenthesization: Settings.parenthesization,
+    ~show_filters: bool,
+    ~show_ascriptions: bool,
+    ~already_paren: bool=?,
+    Language.Pat.t
+  ) =>
+  Language.Pat.t;
 let parenthesize_typ:
   (
     ~parenthesization: Settings.parenthesization,
@@ -52,22 +75,6 @@ let parenthesize_typ:
   ) =>
   Language.Typ.t;
 let (@): (Segment.t, Segment.t) => Segment.t;
-module ProjectorHooks: {
-  type t = {
-    init_or_noop:
-      (ProjectorCore.Kind.t, Base.segment, Language.Any.t) => Base.segment,
-    init_or_noop_from_str:
-      (ProjectorCore.Kind.t, Base.segment, Language.Any.t, string) =>
-      Base.segment,
-  };
-  let registered: ref(option(t));
-  let register: t => unit;
-  let init_or_noop:
-    (ProjectorCore.Kind.t, Base.segment, Language.Any.t) => Base.segment;
-  let init_or_noop_from_str:
-    (ProjectorCore.Kind.t, Base.segment, Language.Any.t, string) =>
-    Base.segment;
-};
 let drv_exp_to_pretty:
   (~settings: Settings.t, Language.Drv.Exp.t, ~sort: Language.DrvSort.t) =>
   PrettySegment.pretty;
@@ -87,12 +94,27 @@ let typ_to_pretty:
   (~settings: Settings.t, Language.Typ.t) => PrettySegment.pretty;
 let any_to_pretty:
   (~settings: Settings.t, Language.Any.t) => PrettySegment.pretty;
-let strip_if_incomplete: (Language.Any.t, Segment.t) => Segment.t;
+/* A function's name as shown with fixpoints hidden: `f` for `f+`, and
+   `f@<Int>` for `f+@<Int>`. */
+let without_fixpoint_mark: string => string;
+/* Takes a printed term's pieces to the text it stands for: without the
+   delimiters it was read as missing, and with the molds that text has.
+   [written] is the term before parentheses were added to it. */
+let finish:
+  (
+    ~settings: Settings.t,
+    ~written: Language.Any.t=?,
+    Language.Any.t,
+    Segment.t
+  ) =>
+  Segment.t;
 let uniquify_repeated_tiles: Segment.t => Segment.t;
 let exp_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Exp.t) => Segment.t;
 let any_to_segment:
   (~already_paren: bool=?, ~settings: Settings.t, Language.Any.t) => Segment.t;
+/* A term printed as a projector's syntax; with [~preserve_splices], each
+   splice in it that [original_syntax] has by id is the one there. */
 let any_to_projector_segment:
   (
     ~already_paren: bool=?,
@@ -104,5 +126,11 @@ let any_to_projector_segment:
   Segment.t;
 let collect_shard_masks:
   Language.Any.t => Util.Id.Map.t(Language.IdTagged.IdTag.incomplete_mask);
-/* Whether a space goes between adjacent tokens [s1] and [s2] when printing. */
-let should_add_space: (string, string) => bool;
+/* How often a type was searched for the operators open at its end: the work of
+   parenthesizing it, for tests. */
+let types_searched: ref(int);
+/* Compared with Form.forms by the printer tests. */
+let external_precedence: Language.Any.t => Precedence.t;
+let external_precedence_typ: Language.Typ.t => Precedence.t;
+/* How many holes the precedence check inspected. */
+let holes_searched: ref(int);

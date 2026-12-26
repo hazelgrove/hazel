@@ -2,18 +2,31 @@
 type instance_report = {
   exp: DHExp.t,
   status: TestStatus.t,
-  hint: string,
+  hint: option(string),
 };
 let joint_status: list(instance_report) => TestStatus.t;
+
+/* A test, and what each evaluation of it gave, in order. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type report = (Util.Id.t, list(instance_report));
+
+let hints: list(report) => list(option(string));
+let lookup: (Util.Id.t, list(report)) => option(list(instance_report));
+let count_status: (TestStatus.t, list(report)) => int;
+
+/* The tests an evaluation has run, in the order in which each was last
+   evaluated. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type t = list(report);
-let hints: list(report) => list(string);
+type t;
+
 let empty: t;
-let lookup: (Util.Id.t, Core.List.Assoc.t(Util.Id.t, 'a)) => option('a);
-let extend:
-  ((Util.Id.t, 'a), Core.List.Assoc.t(Util.Id.t, list('a))) =>
-  list((Util.Id.t, list('a)));
-let count: list('a) => int;
-let count_status: (TestStatus.t, list(('a, list(instance_report)))) => int;
+
+/* Adds what a test gave, which moves the test to the end of `to_list`. */
+let extend: ((Util.Id.t, instance_report), t) => t;
+
+/* append(first, last): the same as extending `first` with everything in
+   `last`, in order, but in time proportional to the smaller of the two. */
+let append: (t, t) => t;
+
+/* Goes through all of the reports. */
+let to_list: t => list(report);

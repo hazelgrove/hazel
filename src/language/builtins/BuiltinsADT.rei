@@ -1,7 +1,8 @@
 module Fresh = IdTagged.FreshGrammar;
-let sum_type: list((string, option(Typ.t))) => Typ.t;
 module Ord: {
   let t: Typ.t;
+  /* `Ord` by name, for builtin signatures to display */
+  let named: Typ.t;
   let lt: Grammar.exp_t(IdTagged.IdTag.t);
   let eq: Grammar.exp_t(IdTagged.IdTag.t);
   let gt: Grammar.exp_t(IdTagged.IdTag.t);
@@ -10,12 +11,18 @@ module Ord: {
   let gt_pat: Grammar.pat_t(IdTagged.IdTag.t);
 };
 module Either: {
+  /* `abs a, b -> …`, the type function itself */
   let t: Typ.t;
+  /* `Either(?, ?)`, the type at unknown arguments */
+  let applied: Typ.t;
   let pat_left: Grammar.pat_t(IdTagged.IdTag.t);
   let pat_right: Grammar.pat_t(IdTagged.IdTag.t);
 };
 module Option: {
+  /* `abs a -> …`, the type function itself */
   let t: Typ.t;
+  /* `Option(?)`, the type at an unknown argument */
+  let applied: Typ.t;
   let none: Grammar.exp_t(IdTagged.IdTag.t);
   let some: Grammar.exp_t(IdTagged.IdTag.t);
   let pat_none: Grammar.pat_t(IdTagged.IdTag.t);
@@ -26,13 +33,10 @@ module JSON: {
   let self: Typ.t;
   let t: Typ.t;
 };
-module Event: {
-  let field: (string, Typ.t) => Typ.t;
-  let key: Typ.t;
-  let mouse: Typ.t;
-};
+/* The allowed elements and attributes of what a livelit draws. */
 module HTML: {
   let t: Typ.t;
+  let attr: Typ.t;
 };
 module Shortcut: {
   let key_mod_typ: Typ.t;
@@ -84,45 +88,10 @@ module Color: {
   let rgb_of_css: string => option((int, int, int));
   let oklch_of_css: string => option((float, float, float));
 };
-let create_type_alias: (string, Typ.t) => Ctx.entry;
+/* A prelude alias entry; PARAMS (default none) give its kind. */
+let create_type_alias: (~params: list(TPat.t)=?, string, Typ.t) => Ctx.entry;
 let builtins: list(BuiltinsUtil.hazel_fn);
 let constructor_entries: list(Ctx.entry);
 let of_atom_compare: ((string, Atom.compare_entry)) => BuiltinsUtil.fn;
 let invert_ord: BuiltinsUtil.fn;
 let ord_builtins: list(BuiltinsUtil.fn);
-module HtmlModules: {
-  let path: (string, string) => Typ.t;
-  let homes: list((string, (string, string)));
-  let qualify: (~self: string, Typ.t) => Typ.t;
-  let member_name: string => string;
-  let variants: Typ.t => list((string, option(Typ.t)));
-  let mk:
-    (~name: string, ~self: string, ~types: list((string, Typ.t))) =>
-    BuiltinsUtil.const;
-};
-let module_builtins: list(BuiltinsUtil.const);
-let builtin_module_member: (string, string) => option(Exp.t);
-let update_cmd: Typ.t => Typ.t;
-let view_cmd: Typ.t => Typ.t;
-type cmd_monad =
-  | UpdateMonad
-  | ViewMonad;
-let show_cmd_monad: cmd_monad => string;
-let monad_of_typ: Typ.t => option((cmd_monad, Typ.t));
-let livelit_expand_typ: (~model: Typ.t, ~expansion: Typ.t) => Typ.t;
-let livelit: Typ.t;
-let code_of_exp_value:
-  (
-    ~apply: (DHExp.t, DHExp.t) => option(DHExp.t)=?,
-    ~fresh: ref(int)=?,
-    DHExp.t
-  ) =>
-  option(Exp.t);
-let unquote_placeholder: int => string;
-let fill_quote_name: string;
-let fill_quote: BuiltinsUtil.fn;
-let splice_ref_typ: Typ.t;
-let type_aliases: list((string, Typ.t));
-let splice_value_name: string;
-let splice_value: BuiltinsUtil.fn;
-let monad_ops: list(BuiltinsUtil.const);

@@ -64,17 +64,15 @@ module Model = {
         model.editor.state.zipper,
         model.statics.info_map,
       ),
+    entry_value:
+      Indicated.entry_value(
+        model.editor.state.zipper,
+        model.statics.info_map,
+      ),
     implied_hole: Lazy.from_val(None),
     indicated_piece:
       Indicated.for_decoration(model.editor.state.zipper)
       |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
-    selected_text:
-      Some(
-        () => {
-          let z = model.editor.state.zipper;
-          Printer.selected_text(~refractors=z.refractors.manuals, z);
-        },
-      ),
     selection: Some(model.editor.state.zipper.selection.content),
     editor: Some(model.editor),
     editor_read_only: true,
@@ -169,7 +167,7 @@ module Update = {
         Language.Id.Map.equal(
           (==),
           CachedStatics.probe_ids_of_zipper(z),
-          Language.Id.Map.map(statics.targets, ~f=_ => ()),
+          statics.probe_ids,
         );
     /* editor passed as a param so this reads the *new* (post-autoprobe) zipper,
      * not a stale captured one. A recompute first takes the statics the agent
@@ -213,6 +211,17 @@ module Update = {
             ? {
               ...statics,
               completion: None,
+              catch_up:
+                Some(
+                  zipper =>
+                    do_init({
+                      ...editor,
+                      state: {
+                        ...editor.state,
+                        zipper,
+                      },
+                    }),
+                ),
             }
             : statics;
     PerfMetrics.record_statics_counts(
@@ -244,12 +253,9 @@ module Update = {
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */
     let statics =
-      CachedStatics.with_targets(
-        ~settings,
-        ~projectors=editor.syntax.projectors,
-        editor.state.zipper,
-        statics,
-      );
+      is_dynamic_term
+        ? statics
+        : CachedStatics.with_targets(~settings, editor.state.zipper, statics);
     {
       editor,
       statics,
@@ -268,26 +274,30 @@ module View = {
         ~globals,
         ~overlays: list(Node.t)=[],
         ~cull=false,
-        /* The frame being rendered (None = root editor, Some(sid) =
-         * splice sid's sub-editor): error/warning arms are drawn only
-         * in the frame that owns their anchor's coordinates. */
+        /* The frame drawn: None for the root editor, Some(sid) for splice
+           sid's sub-editor. Errors and warnings are drawn in the frame that
+           places them. */
         ~frame: option(Id.t)=None,
         model: Model.t,
       ) => {
     let {
       editor:
         {
-          /* measured and segment are re-bound below via the accessors:
-           * they now live in main_splice, which a sub-editor swaps. */
           syntax:
-            { selection_ids, shape_map, refractor_rows, term_data, _ } as syntax,
+            {
+              measured,
+              selection_ids,
+              segment,
+              shape_map,
+              refractor_rows,
+              term_data,
+              _,
+            },
           state: { zipper: z, _ },
           _,
         },
       _,
     }: Model.t = model;
-    let measured = CachedSyntax.measured(syntax);
-    let segment = CachedSyntax.segment(syntax);
     let info_map = model.statics.info_map;
     let refine_sort = (id, mold_out) =>
       Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out);
@@ -302,10 +312,17 @@ module View = {
         ~refine_sort,
         segment,
       );
-    let in_frame = id =>
-      CachedSyntax.frame_owns_id(frame, id, model.editor.syntax);
     /* shared by the error and warning arms */
     let completion = Arms.lazy_completion(z);
+    let drawn = ids =>
+      ErrorSites.drawn(
+        ~info_map=model.statics.info_map,
+        ~measured=model.editor.syntax.measured,
+        ids,
+      )
+      |> List.filter(~f=id =>
+           CachedSyntax.frame_owns_id(frame, id, model.editor.syntax)
+         );
     let error_decos =
       Arms.Errors.of_ids(
         ~refine_sort,
@@ -313,11 +330,7 @@ module View = {
         ~font_metrics=globals.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
-        ErrorSites.drawn(
-          ~info_map=model.statics.info_map,
-          ~measured,
-          List.filter(~f=in_frame, model.statics.error_ids),
-        ),
+        drawn(model.statics.error_ids),
       );
     let warning_ids =
       globals.settings.core.display_warnings ? model.statics.warning_ids : [];
@@ -329,11 +342,7 @@ module View = {
         ~font_metrics=globals.font_metrics,
         ~syntax=model.editor.syntax,
         ~completion,
-        ErrorSites.drawn(
-          ~info_map=model.statics.info_map,
-          ~measured,
-          List.filter(~f=in_frame, warning_ids),
-        ),
+        drawn(warning_ids),
       );
     let container_classes =
       ["code-container"]

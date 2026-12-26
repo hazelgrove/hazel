@@ -6,10 +6,26 @@ open Haz3lcore;
  * Highlights related bindings and uses when the caret is on a variable
  * binding/reference. Supports variables, constructors, and type variables. */
 
-/* Compute highlight IDs from an Info.t, excluding the source ID */
+/* Compute highlight IDs from an Info.t, excluding the source ID.
+ * At the label of a projected type (`M.T`), indication points to the
+ * projection (`.`), while `var_highlight_ids` collects the label's id. */
 let ids_from_info =
     (~info_map: Language.Statics.Map.t, ci: Language.Info.t): list(Id.t) => {
-  let current_id = Language.Info.id_of(ci);
+  let current_id =
+    switch (ci) {
+    | InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }) =>
+      Language.Label.rep_id(label)
+    | InfoTyp(_)
+    | InfoExp(_)
+    | InfoPat(_)
+    | InfoTPat(_)
+    | InfoDrv(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | Secondary(_) => Language.Info.id_of(ci)
+    };
   Language.Statics.Map.var_highlight_ids(info_map, ci)
   |> List.filter(~f=id => !Id.equal(id, current_id));
 };
@@ -61,10 +77,13 @@ let view =
       ~measured: Measured.t,
       ~font_metrics: FontMetrics.t,
       ~info_map: Language.Statics.Map.t,
+      /* Whether the frame drawn places an id: a use in a splice is drawn
+         by the splice's sub-editor. */
+      ~in_frame: Id.t => bool=_ => true,
       z: Zipper.t,
     )
     : Node.t => {
-  let ids = compute_caret_ids(~info_map, z);
+  let ids = List.filter(compute_caret_ids(~info_map, z), ~f=in_frame);
   div_c(
     "var-highlights",
     List.concat_map(

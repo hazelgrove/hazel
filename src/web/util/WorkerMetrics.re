@@ -123,12 +123,7 @@ let record_request = (id: int, msg: WorkerServer.ClientMessage.t): unit =>
           },
         active_encodings(),
       );
-    let batch =
-      switch (msg) {
-      | WorkerServer.ClientMessage.Evaluate({ batch, _ })
-      | WorkerServer.ClientMessage.EvaluateShared(_, { batch, _ }) => batch
-      | WorkerServer.ClientMessage.ResetResponses => []
-      };
+    let WorkerServer.ClientMessage.Evaluate({ batch, _ }) = msg;
     push({
       id,
       entries: List.length(batch),

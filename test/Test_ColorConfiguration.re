@@ -38,6 +38,18 @@ let analysis_is_engaged = () =>
     > 0,
   );
 
+let expected_type_rejects_non_theme = () =>
+  check(
+    bool,
+    "analyzing a non-theme against expected_type reports an error",
+    true,
+    ConfigSlideCheck.error_count(
+      ~ana=CC.expected_type,
+      Haz3lcore.PersistentZipper.of_slide_text("1"),
+    )
+    > 0,
+  );
+
 /* Evaluated once: statics is memoized but evaluation is not, and the slide is
    a 400-line program. */
 let evaluated = lazy(CC.vars_of_source(CC.source));
@@ -104,16 +116,9 @@ let plausible = s =>
   )
   && !List.exists(~f=bad => contains(bad, s), ["nan", "inf", "e-", "e+"]);
 
-/* Three emitted properties carry flags rather than colors (the polarity,
-   the contrast, and how Gamma offers a long type in full), and the rest
-   the livelit toggle's look (glyphs and a stroke width); they are the only
+/* Two emitted properties carry flags rather than colors, and are the only
    ones this check does not apply to. */
-let flags = [
-  CC.polarity_target,
-  CC.contrast_target,
-  CC.gamma_unfold_target,
-  ...CC.reveal_targets,
-];
+let flags = [CC.polarity_target, CC.contrast_target];
 
 let unparseable = vars =>
   vars
@@ -569,24 +574,30 @@ let render_theme_css = (): string => {
     )
     |> List.map(~f=((n, v)) => Printf.sprintf("  --%s: %s;\n", n, v))
     |> String.concat;
+  let stamp = Stdlib.Digest.to_hex(Stdlib.Digest.string(decls));
   {|/* GENERATED FILE -- DO NOT EDIT.
 
    Emitted from the Colors configuration slide (hazel-programs/config/colors.hz)
    by `make update-css-defaults`, which is checked by Test_ColorConfiguration.
    Any edit here is overwritten by the next run.
 
-   These are DEFAULTS. At startup the app evaluates the slide and writes every
-   one of these properties onto the document, so what a running editor shows
-   comes from the slide, not from this file. This is what the first frame uses,
-   before that happens, and what remains if the slide does not evaluate --
-   which is why it is the light scheme, byte-for-byte, rather than anything
-   hand-chosen.
+   These are the colors of the slide as committed, and the app embeds this file
+   to read them from it. At startup it writes every one of these properties
+   onto the document: with the values here, or, if the user has changed the
+   slide, with those their slide evaluates to. As a stylesheet this file is
+   what the first frame uses, before that happens, and what remains if a
+   changed slide does not evaluate -- which is why it is the light scheme,
+   byte-for-byte, rather than anything hand-chosen.
 
    What each name means is documented where it is decided: the role groups in
    colors.hz, and the fan-out table in src/web/util/ColorConfiguration.re.
-   See src/web/www/style/README.md for the whole dataflow. */
+   See src/web/www/style/README.md for the whole dataflow.
+
+   The first property is no color but a digest of the ones below. A cached
+   theme from beside another digest is out of date. */
 :root {
 |}
+  ++ Printf.sprintf("  --%s: %s;\n", CC.table_stamp_property, stamp)
   ++ decls
   ++ "}\n";
 };
@@ -599,6 +610,17 @@ let theme_css_is_current = () => {
     Out_channel.write_all(path, ~data=wanted);
     check(bool, "theme stylesheet rewritten (" ++ path ++ ")", true, true);
   } else {
+    /* The app does not evaluate the committed slide, but reads this table. */
+    check(
+      list(pair(string, string)),
+      "the app's table of the committed slide is what the slide evaluates to "
+      ++ "(run `make update-css-defaults`)",
+      List.sort(
+        ~compare=Tuple2.compare(~cmp1=String.compare, ~cmp2=String.compare),
+        scheme_vars(List.hd_exn(schemes)),
+      ),
+      Lazy.force(CC.committed_vars),
+    );
     let split = t => String.split(t, ~on='\n');
     let (e, a) = (split(wanted), split(In_channel.read_all(path)));
     check(
@@ -616,259 +638,6 @@ let theme_css_is_current = () => {
   };
 };
 
-/* The livelit toggle's look, chosen with the slide's ^reveal livelit:
-   Triangle publishes the disclosure glyphs, right then down, and no
-   strike. [binding] replaces the whole `let livelit_reveal = ... in`. */
-let reveal_literal = "let livelit_reveal = ^^livelit(^reveal(Eye)) in";
-
-let source_with_binding = (binding: string) =>
-  switch (split_on_string(~needle=reveal_literal, CC.source.backup_text)) {
-  | [before, after] =>
-    before ++ binding ++ after |> Haz3lcore.PersistentZipper.of_slide_text
-  | parts =>
-    failf(
-      "colors.hz: expected one %s, found %d",
-      reveal_literal,
-      List.length(parts) - 1,
-    )
-  };
-
-let source_with_reveal = (ctor: string) =>
-  source_with_binding(
-    "let livelit_reveal = ^^livelit(^reveal(" ++ ctor ++ ")) in",
-  );
-
-let reveal_of = vars =>
-  List.filter(vars, ~f=((n, _)) =>
-    List.mem(CC.reveal_targets, n, ~equal=String.equal)
-  )
-  |> List.sort(~compare=Poly.compare);
-
-let triangle_reveals = () => {
-  let vars = CC.vars_of_source(source_with_reveal("Triangle"));
-  check(
-    int,
-    "the whole theme, still",
-    List.length(CC.all_targets),
-    List.length(vars),
-  );
-  check(
-    list(pair(string, string)),
-    "the triangle's glyphs",
-    List.sort(CC.reveal_vars("triangle"), ~compare=Poly.compare),
-    reveal_of(vars),
-  );
-  check(
-    string,
-    "right while hidden, down while shown",
-    "triangle \"\xE2\x96\xB8\" \"\xE2\x96\xBE\" 0px 0deg 1.3em",
-    String.concat(~sep=" ", List.map(CC.reveal_vars("triangle"), ~f=snd)),
-  );
-};
-
-/* A Colors slide saved before livelit-reveal was a field: it must still
-   yield its whole theme -- the user's colors -- with the eye, not nothing.
-   Rebuilt from today's slide by taking the field back out. */
-let a_slide_saved_before_the_toggle_keeps_its_colors = () => {
-  let text = CC.source.backup_text;
-  let drop = (needle, s) =>
-    switch (split_on_string(~needle, s)) {
-    | [a, b] => a ++ b
-    | parts =>
-      failf(
-        "colors.hz: expected one %S, found %d",
-        needle,
-        List.length(parts) - 1,
-      )
-    };
-  let old =
-    text
-    |> drop(reveal_literal)
-    |> (
-      s =>
-        /* the scheme, no longer extended with the toggle's look */
-        switch (split_on_string(~needle="end) ... (", s)) {
-        | [a, _] => a ++ "end)"
-        | _ =>
-          failf("colors.hz: expected the scheme extended once at the end")
-        }
-    );
-  let vars =
-    CC.vars_of_source(Haz3lcore.PersistentZipper.of_slide_text(old));
-  let committed = CC.vars_of_source(CC.source);
-  check(
-    int,
-    "every property, the toggle's defaulted",
-    List.length(CC.all_targets),
-    List.length(vars),
-  );
-  check(
-    list(pair(string, string)),
-    "the same colors as with the field",
-    List.sort(committed, ~compare=Poly.compare),
-    List.sort(vars, ~compare=Poly.compare),
-  );
-};
-
-/* How Gamma offers a long type in full (^ticket(468)), chosen with the
-   slide's ^unfold livelit: each choice publishes its one name, and the
-   rest of the theme is unchanged. The committed slide says Always, which
-   is also what a slide saved before the field gets. */
-let unfold_literal = "let gamma_unfold = ^^livelit(^unfold(Always)) in";
-
-let unfold_choices = () => {
-  let committed = CC.vars_of_source(CC.source);
-  check(
-    option(string),
-    "the committed slide: always",
-    Some("always"),
-    List.Assoc.find(committed, ~equal=String.equal, CC.gamma_unfold_target),
-  );
-  List.iter(
-    [("OnHover", "hover"), ("RightClick", "right-click")],
-    ~f=((ctor, published)) => {
-      let text =
-        switch (
-          split_on_string(~needle=unfold_literal, CC.source.backup_text)
-        ) {
-        | [before, after] =>
-          before
-          ++ "let gamma_unfold = ^^livelit(^unfold("
-          ++ ctor
-          ++ ")) in"
-          ++ after
-        | parts =>
-          failf(
-            "colors.hz: expected one %s, found %d",
-            unfold_literal,
-            List.length(parts) - 1,
-          )
-        };
-      let vars =
-        CC.vars_of_source(Haz3lcore.PersistentZipper.of_slide_text(text));
-      check(
-        int,
-        ctor ++ ": the whole theme, still",
-        List.length(CC.all_targets),
-        List.length(vars),
-      );
-      check(
-        option(string),
-        ctor ++ " publishes " ++ published,
-        Some(published),
-        List.Assoc.find(vars, ~equal=String.equal, CC.gamma_unfold_target),
-      );
-      check(
-        list(pair(string, string)),
-        ctor ++ ": every other property as committed",
-        List.filter(committed, ~f=((n, _)) =>
-          !String.equal(n, CC.gamma_unfold_target)
-        )
-        |> List.sort(~compare=Poly.compare),
-        List.filter(vars, ~f=((n, _)) =>
-          !String.equal(n, CC.gamma_unfold_target)
-        )
-        |> List.sort(~compare=Poly.compare),
-      );
-    },
-  );
-};
-
-let chevron_reveals = () => {
-  let vars = CC.vars_of_source(source_with_reveal("Chevron"));
-  check(
-    int,
-    "the whole theme, still",
-    List.length(CC.all_targets),
-    List.length(vars),
-  );
-  check(
-    list(pair(string, string)),
-    "the chevron's glyphs",
-    List.sort(CC.reveal_vars("chevron"), ~compare=Poly.compare),
-    reveal_of(vars),
-  );
-  check(
-    string,
-    "one angle, turned down while shown",
-    "chevron \"\xE2\x9D\xAF\" \"\xE2\x9D\xAF\" 0px 90deg 0.9em",
-    String.concat(~sep=" ", List.map(CC.reveal_vars("chevron"), ~f=snd)),
-  );
-};
-
-/* The hazelnut: two images, shut and with its cap off, as data URIs. */
-let nut_reveals = () => {
-  let vars = CC.vars_of_source(source_with_reveal("Nut"));
-  check(
-    int,
-    "the whole theme, still",
-    List.length(CC.all_targets),
-    List.length(vars),
-  );
-  check(
-    list(pair(string, string)),
-    "the nut's glyphs",
-    List.sort(CC.reveal_vars("nut"), ~compare=Poly.compare),
-    reveal_of(vars),
-  );
-  let get = n => List.Assoc.find_exn(vars, ~equal=String.equal, n);
-  let prefix = "url(\"data:image/svg+xml,";
-  let is_image = v =>
-    String.length(v) > String.length(prefix) && String.is_prefix(v, ~prefix);
-  check(
-    bool,
-    "shut is an image",
-    true,
-    is_image(get(CC.reveal_closed_target)),
-  );
-  check(
-    bool,
-    "open is an image",
-    true,
-    is_image(get(CC.reveal_open_target)),
-  );
-  check(
-    bool,
-    "and a different one",
-    true,
-    !String.equal(get(CC.reveal_closed_target), get(CC.reveal_open_target)),
-  );
-  check(
-    bool,
-    "nothing a url(\"...\") cannot carry",
-    false,
-    List.exists(['"', '#', '<', '>', '\n'], ~f=c =>
-      String.contains(
-        get(CC.reveal_open_target)
-        |> (v => String.sub(v, ~pos=5, ~len=String.length(v) - 7)),
-        c,
-      )
-    ),
-  );
-};
-
-/* A slide saved in the hour the choice was a string,
-   `let livelit_reveal = "triangle" in`: still its colors, and still the
-   triangle. */
-let a_slide_saved_with_the_string_keeps_its_choice = () => {
-  let vars =
-    CC.vars_of_source(
-      source_with_binding("let livelit_reveal = \"triangle\" in"),
-    );
-  check(
-    int,
-    "the whole theme",
-    List.length(CC.all_targets),
-    List.length(vars),
-  );
-  check(
-    list(pair(string, string)),
-    "the triangle's glyphs",
-    List.sort(CC.reveal_vars("triangle"), ~compare=Poly.compare),
-    reveal_of(vars),
-  );
-};
-
 let tests = [
   (
     "ColorConfiguration",
@@ -877,9 +646,10 @@ let tests = [
          path is lost they all take the quadratic one and the suite runs for
          minutes before anything says why.
 
-         Analyzing the slide is slow, so every case that analyzes it is
-         Slow; the quick set keeps the ones that only parse it or read the
-         table. */
+         Analyzing the slide is slow, so the cases that analyze it are Slow;
+         the quick set keeps the ones that only parse it or read the table.
+         The exception is the generated stylesheet: the app takes the
+         committed slide's colors from it, so it must not go stale. */
       test_case(
         "takes the fast parse path",
         `Quick,
@@ -891,6 +661,11 @@ let tests = [
         source_satisfies_expected_type,
       ),
       test_case("analysis is engaged", `Slow, analysis_is_engaged),
+      test_case(
+        "expected type rejects a non-theme",
+        `Quick,
+        expected_type_rejects_non_theme,
+      ),
       test_case("slide matches its contract", `Slow, slide_matches_contract),
       test_case("every value is valid CSS", `Slow, every_value_is_css),
       test_case("scheme flags read once", `Quick, flags_are_read_once),
@@ -903,7 +678,7 @@ let tests = [
       test_case("colors match golden", `Slow, colors_match_golden),
       test_case(
         "generated stylesheet is current",
-        `Slow,
+        `Quick,
         theme_css_is_current,
       ),
       test_case(
@@ -920,20 +695,6 @@ let tests = [
         "schemes are pairwise distinct",
         `Slow,
         schemes_are_pairwise_distinct,
-      ),
-      test_case("triangle reveals", `Quick, triangle_reveals),
-      test_case("chevron reveals", `Quick, chevron_reveals),
-      test_case("nut reveals", `Quick, nut_reveals),
-      test_case("Gamma's unfold choices", `Quick, unfold_choices),
-      test_case(
-        "a slide saved with the string keeps its choice",
-        `Quick,
-        a_slide_saved_with_the_string_keeps_its_choice,
-      ),
-      test_case(
-        "a slide saved before the toggle keeps its colors",
-        `Quick,
-        a_slide_saved_before_the_toggle_keeps_its_colors,
       ),
     ],
   ),

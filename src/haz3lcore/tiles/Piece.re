@@ -5,7 +5,6 @@ type t = piece;
 
 let secondary = w => Secondary(w);
 let grout = g => Grout(g);
-let tile = t => Tile(t);
 let splice = s => Splice(s);
 
 let get =
@@ -74,8 +73,8 @@ let nibs =
       );
     },
     _ =>
-      /* Splices are convex/convex like projectors; they are atomic
-       * from the caret's perspective when scanning the parent segment. */
+      /* A splice is convex from outside, as a projector is: atomic to the
+       * caret scanning the segment around it. */
       Some(
         Nib.(
           {
@@ -170,54 +169,15 @@ let is_tile: t => option(Tile.t) =
   | Tile(t) => Some(t)
   | _ => None;
 
-let is_projector: t => option(projector) =
-  fun
-  | Projector(p) => Some(p)
-  | _ => None;
-
 let is_splice: t => option(splice) =
   fun
   | Splice(s) => Some(s)
-  | _ => None;
-
-let label: t => option(Label.t) =
-  fun
-  | Tile(t) => Some(Tile.label(t))
   | _ => None;
 
 let is_complete: t => bool =
   fun
   | Tile(t) => Tile.is_complete(t)
   | _ => true;
-
-let replace_id = (id: Id.t, p: t): t =>
-  switch (p) {
-  | Tile(t) =>
-    Tile({
-      ...t,
-      id,
-    })
-  | Grout(g) =>
-    Grout({
-      ...g,
-      id,
-    })
-  | Secondary(w) =>
-    Secondary({
-      ...w,
-      id,
-    })
-  | Projector(p) =>
-    Projector({
-      ...p,
-      id,
-    })
-  | Splice(s) =>
-    Splice({
-      ...s,
-      id,
-    })
-  };
 
 let is_comma: t => bool =
   fun
@@ -242,11 +202,10 @@ let is_case_rule: t => bool =
 let mk_secondary = (id, content) => Secondary(Secondary.mk(id, content));
 
 let mk_grout = (~id=Id.mk(), shape: Grout.shape): t =>
-  grout({
-    id,
-    shape,
-  });
+  grout(Grout.mk(~id, shape));
 
+/* A splice holds at least a hole, so that its sub-editor has somewhere for
+   the caret to be. */
 let mk_splice = (~id=Id.mk(), content: segment): t => {
   let content = List.is_empty(content) ? [mk_grout(Convex)] : content;
   splice({

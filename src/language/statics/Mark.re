@@ -29,16 +29,6 @@ type error_builtin =
   | Exactly2Arguments;
 
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
-type livelit_def_error =
-  /* All that is left of the livelit-specific family. A definition that is
-     not a module cannot be analyzed against the `Livelit` signature at
-     all, so there is nothing for the module machinery to say about it.
-     Every other way a definition can be wrong -- a missing member, a
-     member of the wrong type -- is now reported by that machinery:
-     ModuleMissingMembers, or an ordinary inconsistency at the member. */
-  | DefNotModule;
-
-[@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tpat_shadow_src =
   | BaseTyp
   | TyAlias
@@ -47,7 +37,9 @@ type tpat_shadow_src =
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type tpat_var_err =
   | Other
-  | NotCapitalized;
+  | NotCapitalized
+  /* Where a type parameter is bound, rather than an alias. */
+  | NotAParameter;
 
 /* Polymorphic equality at a type with a function in it, which has none. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
@@ -63,25 +55,6 @@ type member_not_found = {
   name: Var.t,
   members: list(Var.t),
 };
-
-/* What is wrong with a Macro use's expansion (Sec. 3.2.5, Fig. 5 premise 5).
-   The code expand returns must be a function taking each listed splice, at
-   the type its code has, to the declared Expansion; this says which part
-   of that it fails, so the message can be about Expansion itself and not
-   the arrow the check is phrased with. */
-[@deriving (show({ with_path: false }), sexp, yojson, eq)]
-type macro_expansion_problem =
-  /* Fewer parameters than splices: the code is not a function of them. */
-  | TooFewParameters
-  /* Parameter i (from 0) cannot take splice i's code. */
-  | SpliceParameter({
-      index: int,
-      param: Typ.t,
-    })
-  /* Applied to its splices, the code has this type, not Expansion. */
-  | Result(Typ.t)
-  /* The types fit, but the code has an error of its own. */
-  | ErrorInCode;
 
 /* NOTE: Declaration order is load-bearing.
    The priority of a mark (for cursor inspector / error printer selection)
@@ -116,29 +89,6 @@ type t =
   | SigLetNotAName
   | BadOperator(string)
   | BadLivelitModel(Typ.t)
-  /* The livelit's expansion does not have the type the definition
-     declares for it (`type Expansion`). The declared type is what
-     clients type against, so the fault is the livelit's, not the use's. */
-  | BadLivelitExpansion({
-      declared: Typ.t,
-      actual: Typ.t,
-    })
-  /* A Macro use: the code its expand returned, `code`, does not take the
-     listed splices (their codes' types, in order) to `expansion`, the
-     declared Expansion. */
-  | BadMacroExpansion({
-      expansion: Typ.t,
-      splices: list(Typ.t),
-      code: Typ.t,
-      problem: macro_expansion_problem,
-    })
-  | InvalidLivelitDef(livelit_def_error)
-  /* A use of a type-parameterized livelit, which needs its type argument
-     first, through an abbreviation `let ^b = ^a@<T> in`. */
-  | LivelitNeedsTypeArgument(string)
-  /* A use of a livelit that takes value parameters, which it needs first,
-     through an abbreviation `let ^b = ^a(args) in`. */
-  | LivelitNeedsArguments(string)
   | BadTheorem(Typ.t)
   | IsLivelitName({
       name: string,
@@ -160,14 +110,49 @@ type t =
   | BadLabel(Any.t)
   | InvalidLabel(LabeledTuple.label, list(LabeledTuple.label))
   | UnexpectedLabelSort(LabeledTuple.label)
-  | ExplicitNonlabel
   | TPatShadowsType(string, tpat_shadow_src)
   | TPatNotAVar(tpat_var_err)
+  /* The `T(a, b)` parameter-list form (a `TPat.Param`) is only valid
+     as the outermost tpat of a type alias declaration:
+     `type T(a, b) = ...`. It is rejected as a sub-tpat (e.g.
+     `type T(A(a)) = ...`) and as the binder of `poly`, `typfun`,
+     `abs`, or `rec` (e.g. `poly A(a) -> ...`). The associated
+     string is the head name (or `"?"` if the head is a hole). */
+  | TPatParamNotAtAliasHead(string)
   | TypFreeTypeVariable(string)
+  /* A variable of a definition's annotation, by the annotation's name, where
+     the `typfun` that the definition writes calls it otherwise. */
+  | TypVariableCalled({
+      name: string,
+      called: string,
+    })
+  | TypKindMismatch({
+      expected: TypKind.t,
+      actual: TypKind.t,
+    })
+  | TypParamApplyNonArrowKind(TypKind.t)
+  | TypParamApplyArityMismatch({
+      callee: Typ.t,
+      callee_kind: TypKind.t,
+      expected: int,
+      actual: int,
+    })
+  /* Value-level type abstraction (`typfun`) applied with the wrong
+     number of type arguments at `e@<T>`. `expected` is the number
+     of binders on the function's `Poly` type (with multi-binder
+     `Poly(TPat.Tuple([…]), …)` flattened via `TPat.binders_of`);
+     `actual` is the number of types provided in the application's
+     `TypTuple` (or 1 for a single-arg `e@<T>`). The mark sits on
+     the `TypAp` node and the result type is `Unknown` (so the
+     surrounding application doesn't surface a downstream
+     mismatch on `e`'s arguments using free type variables that
+     leaked from a partially-substituted body). */
+  | TypFunApplyArityMismatch({
+      expected: int,
+      actual: int,
+    })
   | TypDuplicateConstructor(Constructor.t)
-  | TypDuplicateLabels(list(LabeledTuple.label), Typ.t)
   | TypWantTypeFoundAp
-  | TypWantLabel
   | TypWantProduct(Typ.t)
   /* `M.T` where the module has no type member T, or `M.P.T` where it has
      no sub-module P: on the label. */
@@ -179,18 +164,9 @@ type t =
     })
   /* `N.T` where nothing named N is bound. */
   | TypFreePathRoot(Var.t)
-  /* `S.T` where S is a signature alias and T is abstract in it: no module is
-     named, so there is no T to name. */
-  | TypAbstractMemberOfSignature(Var.t)
   | TypWantConstructorFoundType(Typ.t)
   | TypWantConstructorFoundAp
   | TypParseFailure
-  | TupleLabelError({
-      malformed_labels: list(Any.t),
-      duplicate_labels: list(LabeledTuple.label),
-      invalid_labels: list(LabeledTuple.label),
-      typ: Typ.t,
-    })
   | IsDeferral(Exp.deferral_position)
   | FreeConstructor(Constructor.t)
   /* A constructor that takes an argument, used as a pattern without one */
@@ -199,6 +175,15 @@ type t =
   | NoMeet(meet_type, list(Typ.source))
   | Redundant
   | ExpectedConstructor
+  | ExpectedStringLiteral
+  /* `let ^x = def` where def is not a module expression, `{ ... }`: on def. */
+  | LivelitDefNotModule
+  /* `^x` in a pattern but not as a let's whole pattern: only
+     `let ^x = { ... }` binds a livelit (UserLivelit). On the variable. */
+  | LivelitBinderNotLet
+  /* `let ^x = { ... }` as a module's item: a livelit is not yet defined in a
+     module (UserLivelit). On the variable. */
+  | LivelitInModule
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
   | DuplicateVar(string, Typ.t);
@@ -221,19 +206,13 @@ let highest = (marks: list(t)): option(t) =>
     )
   };
 
-/* A module's missing members are its first error, and the Module arm in
-   Statics can mark the module with missing members and with a member that
-   doesn't fit its signature. The marks reported after the first: the
-   mismatch. (Extra members are no error since part 2: a coercion site seals
-   them away.) */
 let beside_members = (marks: list(t)): list(t) =>
-  Option.value_map(highest(marks), ~default=[], ~f=m =>
-    if (is_modulemissingmembers(m)) {
-      List.filter(marks, ~f=is_expectationmismatch);
-    } else {
-      [];
-    }
-  );
+  switch (highest(marks)) {
+  | Some(m) when is_modulemissingmembers(m) =>
+    List.filter(marks, ~f=is_expectationmismatch)
+  | Some(_)
+  | None => []
+  };
 
 /* The marks that report malformed syntax rather than a static (type) error.
    Exhaustive so that a new mark must be classified explicitly. */
@@ -261,11 +240,6 @@ let syntax_mark: t => option(syntax_mark) =
   | ModuleMemberIsType(_)
   | SigDuplicateMember(_)
   | SigLetNotAName
-  | BadLivelitExpansion(_)
-  | BadMacroExpansion(_)
-  | InvalidLivelitDef(_)
-  | LivelitNeedsTypeArgument(_)
-  | LivelitNeedsArguments(_)
   | BadOperator(_)
   | BadLivelitModel(_)
   | BadTheorem(_)
@@ -275,22 +249,23 @@ let syntax_mark: t => option(syntax_mark) =
   | BadLabel(_)
   | InvalidLabel(_)
   | UnexpectedLabelSort(_)
-  | ExplicitNonlabel
   | TPatShadowsType(_)
   | TPatNotAVar(_)
+  | TPatParamNotAtAliasHead(_)
   | TypFreeTypeVariable(_)
+  | TypVariableCalled(_)
+  | TypKindMismatch(_)
+  | TypParamApplyNonArrowKind(_)
+  | TypParamApplyArityMismatch(_)
+  | TypFunApplyArityMismatch(_)
   | TypDuplicateConstructor(_)
-  | TypDuplicateLabels(_)
   | TypWantTypeFoundAp
-  | TypWantLabel
   | TypWantProduct(_)
   | ModuleTypeMemberNotFound(_)
   | TypWantModule(_)
   | TypFreePathRoot(_)
-  | TypAbstractMemberOfSignature(_)
   | TypWantConstructorFoundType(_)
   | TypWantConstructorFoundAp
-  | TupleLabelError(_)
   | IsDeferral(_)
   | FreeConstructor(_)
   | CtrPatMissingArg(_)
@@ -298,17 +273,23 @@ let syntax_mark: t => option(syntax_mark) =
   | NoMeet(_)
   | Redundant
   | ExpectedConstructor
+  | ExpectedStringLiteral
+  | LivelitDefNotModule
+  | LivelitBinderNotLet
+  | LivelitInModule
   | DuplicateLabel(_)
   | DuplicateVar(_) => None;
 
 /* Determines whether a set of marks represents a syntax error (bad token or
    parse failure) as opposed to a static type error. Dispatches on sort because
-   Exp/Pat look at the highest-ranked mark, while Typ looks for any BadToken or
+   Exp/Pat/Label/Sig look at the highest-ranked mark, while Typ looks for any BadToken or
    TypParseFailure anywhere in the list. */
 let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   switch (sort) {
   | Exp
-  | Pat =>
+  | Pat
+  | Label
+  | Sig =>
     switch (Option.bind(highest(marks), ~f=syntax_mark)) {
     | Some(Token | Multi) => true
     | Some(TypParse)
@@ -331,6 +312,5 @@ let is_syntax_error = (sort: Sort.t, marks: list(t)): bool =>
   | TPat
   | Rul
   | Mod
-  | Sig
   | MPat => false
   };

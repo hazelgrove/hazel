@@ -49,13 +49,10 @@ module Persist: {
   type slide_meta = {
     current: int,
     names: list(string),
-    known_defaults: list(string),
   };
   let meta_key: string => string;
   let slide_key: (string, string) => string;
   let agent_key: (string, string) => string;
-  let reconcile_names:
-    (~default_names: list(string), slide_meta) => slide_meta;
   let save_meta: (string, slide_meta) => unit;
   let load_meta: string => option(slide_meta);
   let save_slide_kind: (string, string, Scratchpad.kind_persistent) => unit;
@@ -71,8 +68,7 @@ module Persist: {
       string,
       ~settings: 'a,
       ~default_names: list(string),
-      ~default_current: int,
-      ~reconcile: bool
+      ~default_current: int
     ) =>
     Model.t;
   let hydrate_current: (~settings: 'a, string, Model.t) => Model.t;

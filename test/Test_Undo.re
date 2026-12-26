@@ -16,7 +16,6 @@ let mk_model = (): History.Model.t => {
       ~settings=globals.settings.core,
       ~default_names,
       ~default_current,
-      ~reconcile=false,
     );
   let editors: Editors.Model.t = Scratch(scratch);
   let page: Page.Model.t = {
@@ -69,7 +68,7 @@ let call_stack: Language.CallStack.t = [
     fn_def_id: None,
   },
 ];
-let pin: Page.Update.t = focus_action(TogglePin(call_stack, None));
+let pin: Page.Update.t = focus_action(TogglePin(call_stack));
 let focus_of = (model: History.Model.t): Language.Sample.Focus.t =>
   Page.Update.get_editor(model.current).editor.state.zipper.refractors.
     sample_focus;
@@ -102,14 +101,16 @@ let probe_updated =
   let (id, entry: Haz3lcore.Refractors.entry) =
     List.hd_exn(z.refractors.manuals);
   let (module P) = Haz3lcore.ProjectorInit.to_module(Probe);
-  let syntax: Haz3lcore.Base.piece =
+  let syntax: Haz3lcore.Base.segment = [
     Secondary({
       id: Haz3lcore.Id.mk(),
       content: Whitespace(" "),
-    });
+    }),
+  ];
   let info =
     Haz3lcore.ProjectorInfo.mk_info(
-      Haz3lcore.ProjectorCore.mk(~id, Probe, [syntax], entry.model),
+      ~show_implicit_quantifiers=false,
+      Haz3lcore.ProjectorCore.mk(~id, Probe, syntax, entry.model),
       ~sample_focus=z.refractors.sample_focus,
       ~statics=Language.Statics.Map.empty,
       ~dynamics=Language.Dynamics.Map.empty,
@@ -468,7 +469,7 @@ let tests = (
           },
         ];
         let m2 = apply(m1, pin);
-        let m3 = apply(m2, focus_action(TogglePin(other, None)));
+        let m3 = apply(m2, focus_action(TogglePin(other)));
         check(int, "re-pin pushed an entry", 3, undo_len(m3));
         check(
           bool,
@@ -577,23 +578,6 @@ let tests = (
         check(bool, "unpinned", false, pinned(m4));
         check(int, "one step", undo_len(m2) + 1, undo_len(m4));
         check(bool, "one undo re-pins", true, pinned(apply(m4, undo)));
-      },
-    ),
-    test_case(
-      "opening or closing a probe dropdown is not an undo step",
-      `Quick,
-      () => {
-        let m1 = with_probe();
-        let m2 = apply(m1, probe_local(m1, ToggleDropdown("d")));
-        check(
-          bool,
-          "the model changed (repaint counter)",
-          false,
-          String.equal(probe_model(m1), probe_model(m2)),
-        );
-        let m3 = apply(m2, probe_local(m2, SetDropdown(None)));
-        check(int, "pushed nothing", undo_len(m1), undo_len(m3));
-        Haz3lcore.ProbeProj.Settings.reset_mode();
       },
     ),
     test_case(

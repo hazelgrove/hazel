@@ -44,10 +44,8 @@ let find_with_rest:
   ('a => option('b), list('a)) => option(('b, list('a)));
 /** `List.assoc`, failing with the given message. */
 let assoc_err: ('a, list(('a, 'b)), string) => 'b;
-/** The runs of `Some`s between `None`s. */
+/** The runs of `Some`s between `None`s; n `None`s give n + 1 lists. */
 let split_at_nones: list(option('a)) => list(list('a));
-/** The first and last element of each non-empty list. */
-let first_and_last: list(list('a)) => list(('a, 'a));
 /** `Some(n)` if the first list is the second with its first `n` elements
     dropped. */
 let suffix_at_depth:
@@ -61,8 +59,6 @@ let is_length: (int, list('a)) => bool;
 let insert: ('a, list('a), int) => list('a);
 let remove: (list('a), int) => list('a);
 let remove_nth: (int, list('a)) => option(list('a));
-/** Like `List.map`, but `f` also sees every result so far, oldest first. */
-let map_with_history: ((list('y), 'x) => 'y, list('x)) => list('y);
 /** Stops at the first call that isn't `Some(true)` and returns it;
     `Some(false)` if the lengths differ. */
 let forall2_opt:

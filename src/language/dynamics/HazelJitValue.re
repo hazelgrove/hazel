@@ -158,6 +158,8 @@ module G =
     let default_value = () =>
       shared_ids^ ? shared_tag : IdTagged.IdTag.fresh();
   });
+/* A list's element type where none is known: ?, which every element has */
+let unknown_elt = (): Typ.t => G.Typ.unknown(G.TypeProvenance.internal());
 
 let unsupported = HazelJit.unsupported;
 
@@ -220,15 +222,14 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
             );
   | Atom(Bool(b)) => inject(Js.bool(b))
   | Atom(String(s)) => jstr(s)
-  | ListLit(vs) =>
+  | ListLit((vs, _)) =>
     List.fold_right(
       vs,
       ~f=(v, t) => cons(to_js(v), t),
       ~init=inject(Js.null),
     )
-  | Cons(h, t) => cons(to_js(h), to_js(t))
+  | Cons(h, t, _) => cons(to_js(h), to_js(t))
   | Tuple(vs) => tuple(vs)
-  | TupLabel(_) => tuple([v])
   | Constructor(name, _) => Js.Unsafe.obj([|("c", jstr(name))|])
   | Ap(Forward, { term: Constructor(name, _), _ }, arg) =>
     Js.Unsafe.obj([|("c", jstr(name)), ("v", to_js(arg))|])
@@ -241,17 +242,14 @@ let rec to_js = (v: Exp.t): Js.Unsafe.any =>
       ),
     );
   }
-and tuple = (vs: list(Exp.t)): Js.Unsafe.any => {
+and tuple = (vs: list(TupleEntry.t(Exp.t))): Js.Unsafe.any => {
+  /* (^ticket(761)) an explicitly unlabeled entry, (_=v), is the entry itself */
   let parts =
-    List.map(vs, ~f=(v: Exp.t) =>
-      switch (Exp.match_tup_label(v), Exp.term_of(v)) {
-      | (Some((l, v)), _) => (Some(l), to_js(v))
-      /* (^ticket(761)) an explicitly unlabeled entry, (_=v), is the entry itself (HazelJit.is_nonlabel) */
-      | (None, TupLabel(l, v)) when HazelJit.is_nonlabel(l) => (
-          None,
-          to_js(v),
-        )
-      | (None, _) => (None, to_js(v))
+    List.map(vs, ~f=entry =>
+      switch (TupleEntry.label_status(entry)) {
+      | Named(l) => (Some(l), to_js(TupleEntry.value(entry)))
+      | NoLabel => (None, to_js(TupleEntry.value(entry)))
+      | UnknownLabel => unsupported("a hole")
       }
     );
   let arr = Js.array(Array.of_list(List.map(parts, ~f=snd)));
@@ -282,7 +280,10 @@ let types_of = (c: HazelJit.compiled): types => {
 let rec shape = (ts: types, depth: int, t: Typ.t): option(Typ.t) =>
   switch (t.term) {
   | Parens(t)
-  | Rec(_, t) => shape(ts, depth, t)
+  | Rec(_, t)
+  /* a parameterized alias applied (UpdateCmd(a), say): its body, the parameter unread */
+  | TypAbs(_, t) => shape(ts, depth, t)
+  | TypParamAp(t, _) when depth < 8 => shape(ts, depth + 1, t)
   | Var(x) when depth < 8 =>
     switch (Stdlib.Hashtbl.find_opt(ts.aliases, TyVar.written(x))) {
     | Some(t) => shape(ts, depth + 1, t)
@@ -357,7 +358,13 @@ let rec of_js =
     unsupported(
       "a function in the answer that hazel-jit did not make (a builtin, say)",
     )
-  | "object" when is_null(v) => G.Exp.list_lit([])
+  | "object" when is_null(v) =>
+    let elt =
+      switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
+      | Some(List(t)) => t
+      | _ => unknown_elt()
+      };
+    G.Exp.list_lit(~ty=elt, []);
   | "object" when is_array(v) => of_tuple(~seen, ts, ty, v)
   | "object" when has(v, "c") =>
     let name = Js.to_string(Js.Unsafe.coerce(get(v, "c")));
@@ -387,7 +394,10 @@ let rec of_js =
       is_null(v)
         ? List.rev(acc)
         : walk(get(v, "t"), [of_js(~seen, ts, elt, get(v, "h")), ...acc]);
-    G.Exp.list_lit(walk(v, []));
+    G.Exp.list_lit(
+      ~ty=Option.value_or_thunk(elt, ~default=unknown_elt),
+      walk(v, []),
+    );
   | t => unsupported("a JS " ++ t ++ " in the answer")
   };
 }
@@ -400,10 +410,10 @@ and of_tuple = (~seen, ts: types, ty: option(Typ.t), v: Js.Unsafe.any): Exp.t =>
   let fields: list((option(string), option(Typ.t))) =
     switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
     | Some(Prod(tys)) when List.length(tys) == n =>
-      List.map(tys, ~f=(t: Typ.t) =>
-        switch (Typ.match_tup_label(t)) {
+      List.map(tys, ~f=entry =>
+        switch (Typ.match_tup_label(entry)) {
         | Some((l, t)) => (Some(l), Some(t))
-        | None => (None, Some(t))
+        | None => (None, Some(TupleEntry.value(entry)))
         }
       )
     | _ =>
@@ -443,12 +453,12 @@ and of_tuple = (~seen, ts: types, ty: option(Typ.t), v: Js.Unsafe.any): Exp.t =>
       ~f=(i, (l, t)) => {
         let e = of_js(~seen, ts, t, at(i));
         switch (l) {
-        | Some(l) => G.Exp.tup_label(G.Exp.label(l), e)
-        | None => e
+        | Some(l) => G.Exp.labeled(l, e)
+        | None => Grammar.Unlabeled(e)
         };
       },
     );
-  G.Exp.tuple(comps);
+  G.Exp.tuple_entries(comps);
 };
 
 /* ---- back as a diff (^ticket(709), a sub-experiment of ^ticket(694); Matthew, 2026-11-07: "the answer back (of_js) as a
@@ -566,28 +576,18 @@ let rec patch =
         let tys =
           switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
           | Some(Prod(tys)) when List.length(tys) == List.length(items) =>
-            List.map(tys, ~f=(t: Typ.t) =>
-              switch (Typ.match_tup_label(t)) {
-              | Some((_, t)) => Some(t)
-              | None => Some(t)
-              }
-            )
+            List.map(tys, ~f=entry => Some(TupleEntry.value(entry)))
           | _ => List.map(items, ~f=_ => None)
           };
-        G.Exp.tuple(
-          List.mapi(List.zip_exn(items, tys), ~f=(i, (e: Exp.t, t)) =>
+        G.Exp.tuple_entries(
+          List.mapi(List.zip_exn(items, tys), ~f=(i, (entry, t)) =>
             switch (List.Assoc.find(changes, ~equal=Int.equal, i)) {
-            | None => e
-            | Some(di) =>
-              switch (Exp.term_of(e)) {
-              | TupLabel(l, inner) =>
-                G.Exp.tup_label(l, patch(ts, t, inner, di))
-              | _ => patch(ts, t, e, di)
-              }
+            | None => entry
+            | Some(di) => TupleEntry.map(e => patch(ts, t, e, di), entry)
             }
           ),
         );
-      | ListLit(xs) when has(d, "l") =>
+      | ListLit((xs, lty)) when has(d, "l") =>
         let elt =
           switch (Option.map(ty, ~f=(t: Typ.t) => t.term)) {
           | Some(List(t)) => Some(t)
@@ -635,7 +635,7 @@ let rec patch =
               unsupported("patch: an edit it does not know");
             }
           };
-        G.Exp.list_lit(go(js_list(get(d, "l")), xs, []));
+        G.Exp.list_lit(~ty=lty, go(js_list(get(d, "l")), xs, []));
       | _ => unsupported("patch: the diff does not fit the value")
       };
     };

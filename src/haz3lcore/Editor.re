@@ -124,6 +124,7 @@ module Update = {
              will be looking for tiles inside the buffer, for example if we try
              to click or move down to dismiss a completion.*/
           CachedSyntax.calculate(
+            ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
             state.zipper,
             old_statics.info_map,
             old_dynamics,
@@ -168,23 +169,11 @@ module Update = {
       );
 
     /* 2. Record target column if moving up/down */
-    let state =
-      update_col_target(~measured=CachedSyntax.measured(syntax), a, state);
+    let state = update_col_target(~measured=syntax.measured, a, state);
 
     /* 3. Update the zipper */
     let+ zipper =
       Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
-
-    /* Layout-level edits (projector SetModel) are run through `calculate`
-     * with is_edited=false so statics/evaluation are reused, but the
-     * syntax cache must still be rebuilt: the model lives in the segment
-     * and feeds placeholder shapes/measured. Mark it old here so
-     * CachedSyntax.calculate takes the full-rebuild path. */
-    let syntax =
-      switch (Action.recompute_level(a)) {
-      | Layout => CachedSyntax.mark_old(syntax)
-      | Full => syntax
-      };
 
     Model.{
       root,
@@ -228,6 +217,7 @@ module Update = {
     let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
     let syntax =
       CachedSyntax.calculate(
+        ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
         zipper,
         statics.info_map,
         new_dynamics,

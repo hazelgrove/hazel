@@ -4,22 +4,56 @@ open Language;
  * separated out for dependency reasons */
 
 /* The settings every projector converts with, so two segments cannot end up
-   with ids that came from different configurations. */
-let seg_settings = (~inline: bool): ExpToSegment.Settings.t => {
+   with ids that came from different configurations. Only whether the
+   quantifiers implicit quantification inserts are shown varies, with the
+   "Implicit quantifiers" setting (probe values show elaborated terms). */
+let seg_settings =
+    (~inline: bool, ~show_implicit_quantifiers: bool): ExpToSegment.Settings.t => {
   ...ExpToSegment.Settings.of_core(~inline, CoreSettings.off),
   show_unknown_as_hole: false,
   use_literal_lexemes: false,
   hole_tiles: false,
+  show_implicit_quantifiers,
   fold_fn_bodies: `NoFold,
   project_tables: false,
 };
 
+/* Code as text, parsed as an expression. */
+let string_to_exp = (text: string): option(Exp.t) =>
+  switch (FastParse.of_text(~root=Exp, String.strip(text))) {
+  | None => None
+  | Some(seg) =>
+    switch (MakeTerm.for_projection(seg)) {
+    | Some(Exp(e)) => Some(e)
+    | Some(_)
+    | None => None
+    }
+  };
+
+SpliceStore.parse := string_to_exp;
+
 /* Gather utility functions/values to be passed to the projector.
  * See ProjectorBase.utility definition for more information */
-let utility: ProjectorBase.utility = {
+let mk_utility = (~show_implicit_quantifiers: bool): ProjectorBase.utility => {
+  let seg_settings = seg_settings(~show_implicit_quantifiers);
   let seg_to_term = MakeTerm.for_projection;
   let term_to_seg = (inline, any) =>
     ExpToSegment.any_to_segment(~settings=seg_settings(~inline), any);
+  /* The same for syntax that goes into the program. */
+  let term_to_syntax = (inline, any) =>
+    ExpToSegment.any_to_segment(
+      ~settings={
+        ...seg_settings(~inline),
+        cut_types: false,
+      },
+      any,
+    );
+  let typ_to_seg = (inline, ctx, typ) =>
+    TypToSegment.typ_to_segment_for_view(
+      ~settings=seg_settings(~inline),
+      ~ctx,
+      typ,
+    );
   let typ_to_seg_with_diff_ids = (inline, ctx, against, typ) =>
     TypToSegment.typ_to_segment_with_diff_ids(
       ~settings=seg_settings(~inline),
@@ -28,11 +62,11 @@ let utility: ProjectorBase.utility = {
       typ,
     );
   let lift_syntax =
-      (inline, fn: Any.t => Any.t, seg: Base.segment): option(Base.segment) =>
+      (inline, fn: Any.t => Any.t, seg: Base.segment): option(Base.segment) => {
     switch (seg |> seg_to_term) {
     | None => None
     | Some(s) =>
-      let result = s |> fn |> term_to_seg(inline);
+      let result = s |> fn |> term_to_syntax(inline);
       /* When not inline (projector syntax rewrites like table operations),
          append a trailing newline so the expression doesn't extend to
          the edge of the screen, leaving room for probe values */
@@ -47,35 +81,41 @@ let utility: ProjectorBase.utility = {
         Some(result);
       };
     };
-  let lift_term = (fn: Any.t => Any.t, seg: Base.segment): option(Any.t) =>
-    switch (seg |> seg_to_term) {
-    | None => None
-    | Some(s) => Some(s |> fn)
-    };
+  };
   let seg_to_string = Printer.of_segment(~holes="?");
-  let string_to_exp = (text: string): option(Exp.t) =>
-    switch (FastParse.of_text(~root=Exp, String.strip(text))) {
-    | None => None
-    | Some(seg) =>
-      switch (seg_to_term(seg)) {
-      | Some(Exp(e)) => Some(e)
-      | _ => None
-      }
-    };
   {
-    term_to_seg: (~inline, any) => term_to_seg(inline, any),
+    show_implicit_quantifiers,
+    exp_to_seg: (~inline, exp) => term_to_seg(inline, Exp(exp)),
+    label_to_seg: (~inline, label) => term_to_seg(inline, Label(label)),
+    typ_to_seg: (~inline, ~ctx, typ) => typ_to_seg(inline, ctx, typ),
     typ_to_seg_with_diff_ids: (~inline, ~ctx, ~against, typ) =>
       typ_to_seg_with_diff_ids(inline, ctx, against, typ),
     seg_to_term,
     lift_syntax: (~inline) => lift_syntax(inline),
-    lift_term,
     seg_to_string,
     string_to_exp,
   };
 };
 
+/* built once each: mk_info runs for every projector on every frame */
+let utility_shown = mk_utility(~show_implicit_quantifiers=true);
+let utility_hidden = mk_utility(~show_implicit_quantifiers=false);
+/* The pinned span's step interval, when a sample resolves it. */
+let pinned_interval =
+    (~sample_focus: Sample.Focus.t, dynamics: Dynamics.Map.t)
+    : option((int, int)) =>
+  switch (sample_focus.pinned_span) {
+  | None => None
+  | Some(r) =>
+    Dynamics.Map.lookup(r.probe_id, dynamics)
+    |> Option.value(~default=[])
+    |> List.find(~f=s => Sample.ref_matches(r, s))
+    |> Option.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
+  };
+
 let mk_info =
     (
+      ~show_implicit_quantifiers: bool,
       p: Piece.projector,
       ~sample_focus: Sample.Focus.t,
       ~statics: Statics.Map.t,
@@ -86,23 +126,15 @@ let mk_info =
   id: p.id,
   syntax: p.syntax,
   statics: Statics.Map.lookup(p.id, statics),
+  statics_at: id => Statics.Map.lookup(id, statics),
   dynamics:
     switch (Dynamics.Map.lookup(p.id, dynamics)) {
     | Some(samples) =>
-      let pinned_interval =
-        switch (sample_focus.pinned_span) {
-        | None => None
-        | Some(r) =>
-          Dynamics.Map.lookup(r.probe_id, dynamics)
-          |> Option.value(~default=[])
-          |> List.find(~f=s => Sample.ref_matches(r, s))
-          |> Option.map(~f=(s: Sample.t) => (s.step_start, s.step_end))
-        };
       Some({
         samples,
         sample_focus,
-        pinned_interval,
-      });
+        pinned_interval: pinned_interval(~sample_focus, dynamics),
+      })
     | None => None
     },
   dynamics_at: id => Dynamics.Map.lookup(id, dynamics),
@@ -121,12 +153,13 @@ let mk_info =
       None;
     };
   },
-  utility,
+  utility: show_implicit_quantifiers ? utility_shown : utility_hidden,
 };
 
 module ShapeMapSemantics = {
   let from_semantics =
       (
+        ~show_implicit_quantifiers: bool,
         sample_focus: Language.Sample.Focus.t,
         statics: Statics.Map.t,
         dynamics: Dynamics.Map.t,
@@ -136,25 +169,24 @@ module ShapeMapSemantics = {
       )
       : (ProjectorCore.Shape.t, Id.Map.t(int), option(ProjectorBase.error)) => {
     let (module P) = ProjectorInit.to_module(p.kind);
-    let info = mk_info(p, ~sample_focus, ~statics, ~dynamics, ~elaborated);
-    /* A sidebar-docked projector leaves only a chip at the code site, so
-     * the base editor reserves the chip's footprint, not the projector's.
-     * Its splices still lay out inside the projector proper, so splice_rows
-     * is asked of the projector either way. */
-    let shape =
-      switch (p.placement) {
-      | Sidebar => ProjectorChip.shape(p)
-      | Inline => P.placeholder(p.model, info, splice_size)
-      };
+    let info =
+      mk_info(
+        ~show_implicit_quantifiers,
+        p,
+        ~sample_focus,
+        ~statics,
+        ~dynamics,
+        ~elaborated,
+      );
     (
-      shape,
+      P.placeholder(p.model, info, splice_size),
       P.splice_rows(p.model, info, splice_size),
       P.error(p.model, info),
     );
   };
 
-  /* All projector ids occurring anywhere within a segment, including
-   * inside tile children, splice contents, and nested projector syntax. */
+  /* Every projector id in a segment: in tile children, splice contents and
+   * other projectors' syntax. */
   let rec projector_ids_in = (seg: Base.segment): list(Id.t) =>
     List.concat_map(seg, ~f=(p: Base.piece) =>
       switch (p) {
@@ -166,12 +198,13 @@ module ShapeMapSemantics = {
       }
     );
 
-  /* A projector's placeholder shape depends on its splices' sizes,
-   * which in turn depend on the shapes of projectors nested inside
-   * those splices. Compute shapes innermost-first, measuring each
-   * projector's splices against the shapes computed so far. */
+  /* A projector's shape depends on its splices' sizes, which depend on the
+   * shapes of the projectors in those splices: shapes are computed innermost
+   * first, each projector's splices measured with the shapes so far. Also
+   * each splice's host projector and row in it (see P.splice_rows). */
   let mk =
       (
+        ~show_implicit_quantifiers: bool,
         proj_map: Id.Map.t(Base.projector),
         refractors: ZipperBase.Refractor.t,
         statics: Statics.Map.t,
@@ -180,8 +213,6 @@ module ShapeMapSemantics = {
       )
       : (
           Id.Map.t(ProjectorCore.Shape.t),
-          /* splice id → (host projector id, row offset of the splice
-           * within the host's placeholder block); see P.splice_rows */
           Id.Map.t((Id.t, int)),
           Id.Map.t(ProjectorBase.error),
         ) => {
@@ -190,17 +221,18 @@ module ShapeMapSemantics = {
         projector_ids_in(p.syntax)
       );
     let process_one = (id, p: Base.projector, (shapes, layouts, errors)) => {
-      let splice_size = (sid: Id.t): Util.Point.t =>
+      let splice_size = (sid: Id.t): Util.Size.t =>
         switch (
           List.find(Segment.direct_splices(p.syntax), ~f=(s: Base.splice) =>
             Id.equal(s.id, sid)
           )
         ) {
         | Some(s) => Measured.segment_bbox(~shape_map=shapes, s.content)
-        | None => Util.Point.zero
+        | None => Util.Size.zero
         };
       let (shape, splice_rows, err) =
         from_semantics(
+          ~show_implicit_quantifiers,
           refractors.sample_focus,
           statics,
           dynamics,
@@ -208,25 +240,23 @@ module ShapeMapSemantics = {
           splice_size,
           p,
         );
+      /* Every splice of the projector has an entry, at the top of its block
+         unless splice_rows says otherwise, so its host can be found. */
+      let layouts =
+        List.fold(
+          Segment.direct_splices(p.syntax),
+          ~init=layouts,
+          ~f=(acc, s: Base.splice) =>
+          Id.Map.set(acc, ~key=s.id, ~data=(id, 0))
+        );
+      let layouts =
+        Id.Map.fold(
+          splice_rows, ~init=layouts, ~f=(~key as sid, ~data as row, acc) =>
+          Id.Map.set(acc, ~key=sid, ~data=(id, row))
+        );
       (
         Id.Map.set(shapes, ~key=id, ~data=shape),
-        {
-          /* Every direct splice gets a layout entry (defaulting to the
-           * top of the block) so the host is always discoverable, with
-           * the projector's own splice_rows offsets layered on top. */
-
-          let layouts =
-            List.fold(
-              Segment.direct_splices(p.syntax),
-              ~init=layouts,
-              ~f=(acc, s: Base.splice) =>
-              Id.Map.set(acc, ~key=s.id, ~data=(id, 0))
-            );
-          Id.Map.fold(
-            splice_rows, ~init=layouts, ~f=(~key as sid, ~data as row, acc) =>
-            Id.Map.set(acc, ~key=sid, ~data=(id, row))
-          );
-        },
+        layouts,
         switch (err) {
         | Some(err) => Id.Map.set(errors, ~key=id, ~data=err)
         | None => errors
@@ -243,8 +273,8 @@ module ShapeMapSemantics = {
               !Id.Map.mem(remaining, cid) || Id.equal(cid, id)
             )
           );
-        /* Containment is acyclic, so someone is always ready; the
-         * fallback just guarantees termination regardless. */
+        /* Containment is acyclic, so some projector is always ready; this
+         * only makes sure the loop ends. */
         let (ready, blocked) =
           Id.Map.is_empty(ready)
             ? (blocked, Id.Map.empty) : (ready, blocked);

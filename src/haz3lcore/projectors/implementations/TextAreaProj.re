@@ -23,9 +23,10 @@ let get = (info: info): string =>
   | None => failwith("TextArea: get: Not string literal")
   };
 
-let put = (info, s: string): Language.Any.t =>
+let put = (info, s: string): Base.segment =>
   switch (
-    info.utility.lift_term(
+    info.utility.lift_syntax(
+      ~inline=true,
       fun
       | Exp(any) =>
         Exp({
@@ -42,7 +43,10 @@ let put = (info, s: string): Language.Any.t =>
 
 let focus_parent_editor = (id): unit => {
   FocusEffect.expect_blur();
-  let el = JsUtil.get_elem_by_id(Id.cls(id));
+  let el = (
+    WebUtil.TextArea.get(Id.cls(id)) :>
+      Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element)
+  );
   el##blur;
   /* After blur, give DOM focus to the parent code-editor so it
    * receives subsequent key events. Without this, focus goes to
@@ -168,7 +172,7 @@ let textarea =
       Attr.on_input_js_of_ocaml((_, str) => {
         FocusEffect.after_textarea_input();
         FocusEffect.remember_textarea(info.id);
-        Effect.(Many([parent(SetTerm(str |> put(info), false))]));
+        Effect.(Many([parent(SetSyntax(str |> put(info)))]));
       }),
       /* Note: adding these handlers below because
        * currently these are handled on page level.
@@ -190,38 +194,26 @@ module M: Projector = {
   let init = (any: Language.Any.t, _: Base.segment) =>
     Option.map(string_of(any), ~f=_ => ((), None));
 
-  /* The textarea is absent whenever this projector isn't drawn at the
-     code site — docked to the sidebar, or culled from the viewport — so
-     focusing it has to be optional, not an assertion. */
-  let focus_keyboard = (id: Id.t, d: Direction.t) =>
-    switch (JsUtil.get_elem_by_id_opt(Id.cls(id))) {
-    | None => ()
-    | Some(el) =>
-      el##focus;
-      switch (d) {
-      | Left =>
-        WebUtil.TextArea.set_caret_to_start(
-          WebUtil.TextArea.get(Id.cls(id)),
-        )
-      | Right =>
-        WebUtil.TextArea.set_caret_to_end(WebUtil.TextArea.get(Id.cls(id)))
-      };
+  let focus_keyboard = (id: Id.t, d: Direction.t) => {
+    let area = WebUtil.TextArea.get(Id.cls(id));
+    area##focus;
+    switch (d) {
+    | Left => WebUtil.TextArea.set_caret_to_start(area)
+    | Right => WebUtil.TextArea.set_caret_to_end(area)
     };
-
-  let focus_pointer = (id: Id.t) =>
-    switch (JsUtil.get_elem_by_id_opt(Id.cls(id))) {
-    | None => ()
-    | Some(el) => el##focus
-    };
+  };
 
   let focusable =
     Focusable.{
-      pointer: Some(focus_pointer),
+      pointer: Some(FocusEffect.schedule),
       keyboard: Some(focus_keyboard),
     };
-  let dynamics = false;
   let elaborate_syntax = false;
-  let placeholder = (_, info, _splice_size) => {
+  /* Draws no splices. */
+  let splice_rows = (_, _, _) => Util.Id.Map.empty;
+  /* Has no splices to give a context menu items for. */
+  let context_actions = (_, _, ~splice as _) => [];
+  let placeholder = (_, info, _) => {
     let str = info |> get;
     /* Rows and widest line in display columns, so wide glyphs count
      * twice. */
@@ -232,10 +224,8 @@ module M: Projector = {
       horizontal: 2 + cols,
     };
   };
-  let splice_rows = (_, _, _) => Id.Map.empty;
   let update = (model, _, _) => model;
   let error = (_, _): option(ProjectorBase.error) => None;
-  let context_actions = (_, _, ~splice as _) => [];
 
   let view = ({ info, parent, _ }: View.args(model, action)) =>
     View.mk(

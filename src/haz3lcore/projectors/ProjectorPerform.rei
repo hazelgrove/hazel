@@ -1,19 +1,6 @@
 let init:
-  (
-    ProjectorCore.Kind.t,
-    ~placement: ProjectorCore.Placement.t=?,
-    ~show_syntax: bool=?,
-    Base.segment,
-    ~elaborated: Language.Exp.t
-  ) =>
+  (ProjectorCore.Kind.t, Base.segment, ~elaborated: Language.Exp.t) =>
   option(Base.piece);
-let unsplice_segment: Base.segment => Base.segment;
-let term_to_segment:
-  (~original_syntax: Base.segment, ~preserve_splices: bool, Language.Any.t) =>
-  Base.segment;
-let update:
-  (Base.projector => Base.projector, Util.Id.t, ZipperBase.t) => ZipperBase.t;
-let laid_out_for_pane: Base.segment => Base.segment;
 let can_newline_in_string: ZipperBase.t => bool;
 let insert_text_in_string:
   (ZipperBase.t, string, ~elaborated: Language.TermBase.exp_t) =>
@@ -26,6 +13,10 @@ let newline_in_string:
  * if the code caret has moved since the textarea received focus. */
 let join_text_lines:
   (ZipperBase.t, Uuidm.t, int, int, Util.Direction.t) => option(ZipperBase.t);
+/* Migrate a refractor from one ID to another (if present) */
+let migrate_refractor: (Uuidm.t, Uuidm.t, ZipperBase.t) => ZipperBase.t;
+/* A projector's syntax with its splices dissolved into their code. */
+let unsplice_segment: Base.segment => Base.segment;
 /* The order refractor actions index into. */
 let refractor_list: ZipperBase.t => list(Uuidm.t);
 /* The model that SetModel(idx, kind, _) would replace, resolved as `go`
@@ -39,6 +30,7 @@ let model_at:
     int
   ) =>
   option(string);
+/* What this and the functions below leave is not settled (Settle). */
 let go:
   (
     TermData.t,

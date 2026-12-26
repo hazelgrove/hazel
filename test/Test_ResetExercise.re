@@ -149,6 +149,8 @@ let kind_name = (spec: Exercise.t): string =>
   };
 
 let doc_drv_reset_test = () => {
+  /* Another test in this process may have stored slides of its own. */
+  HazelDB.kv_clear();
   let globals = Globals.Model.init();
   let (name, spec) = List.hd_exn(Init.documentation_drv_slides);
   let slides =
@@ -157,7 +159,6 @@ let doc_drv_reset_test = () => {
       ~settings=globals.settings.core,
       ~default_names=[name],
       ~default_current=0,
-      ~reconcile=false,
     );
   let text_of = (m: ScratchMode.Model.t) =>
     switch (List.nth_exn(m.scratchpads, m.current).kind) {

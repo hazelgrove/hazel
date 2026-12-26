@@ -9,11 +9,10 @@
 @import "proj-checkbox.css";
 @import "proj-slider.css";
 @import "proj-livelit.css";
+@import "proj-html.css";
 @import "proj-table.css";
 @import "proj-table-probe.css";
 @import "proj-csv.css";
-@import "proj-html.css";
-@import "proj-placement.css";
 @import "proj-keybinding.css";
 @import "proj-color.css";
 
@@ -32,20 +31,19 @@
   z-index: 11;
 }
 
+/* What a menu hangs from: above the line numbers, which it may open over. In
+ * sticky mode the focus alone shows a menu (proj-probe.css). */
+.refractors .projector.probe.has-open-menu,
+.refractors .projector.probe:focus-within:has(.live-offside.sticky:focus) {
+  z-index: var(--context-menu-z);
+}
+
 .projector > svg {
   z-index: var(--projector-underlay-z);
 }
 
 .projectors .projector.indicated {
   z-index: var(--projector-indicated-z);
-}
-
-/* A projector wrapper is a stacking context (absolute + z-index), so a
- * context menu opened inside one of its splices is capped at the
- * projector's own level. Elevate the host so the menu clears
- * neighboring projectors and decorations. */
-.projectors .projector:has(.context-menu) {
-  z-index: var(--context-menu-z);
 }
 
 .projector.error:not(.selected) > svg path {
@@ -94,10 +92,9 @@
  *
  * A splice hosts a .splice-editor wrapper containing a recursive
  * CodeEditable instance (.code-editor.sub-editor). The wrapper is the
- * positioning context for the sub-editor's caret/selection/error
- * decorations, which are absolutely positioned in splice-local text
- * grid coordinates. Projector-specific decoration (e.g. the vlist hex
- * background) is layered on by the projector's own stylesheet. */
+ * positioning context for the sub-editor's caret, selection and error
+ * decorations, which are absolutely positioned in the splice's own text
+ * grid. A projector layers its own decoration on in its own stylesheet. */
 
 .splice-editor {
   position: relative;
@@ -114,10 +111,10 @@
   z-index: var(--context-menu-z);
 }
 
-/* Padding comes from .inline-editor-wrapper (shared with the induction
- * scrutinee/case editors, see stepper.css), but its hex background is
- * not clipped here: overlays inside the splice (context menu,
- * completions) must be able to overflow the wrapper's shape. */
+/* Padding and the hexagon behind come from .inline-editor-wrapper (see
+ * stepper.css), but the wrapper itself is not clipped to that shape:
+ * overlays inside the splice (the context menu, completions) must be able
+ * to overflow it. */
 .splice-editor.inline-editor-wrapper {
   clip-path: none;
   background-color: transparent;

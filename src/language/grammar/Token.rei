@@ -66,6 +66,9 @@ let is_undefined: string => bool;
 let wild: string;
 let is_wild: string => bool;
 let is_keyword: string => bool;
+/* [is_keyword], plus the keywords reserved only in type position (`poly`,
+   `abs`, `rec`) when [sort] is a type sort. */
+let is_keyword_for_sort: (Sort.t, string) => bool;
 let is_wordish: t => bool;
 let is_symbolic: t => bool;
 let operator_chars: string;
@@ -78,7 +81,13 @@ let is_float: string => bool;
 let is_livelit: string => bool;
 let parse_livelit: string => string;
 let is_var: string => bool;
+/* is_var without a module qualifier */
+let is_unqualified_var: string => bool;
 let is_ctr: string => bool;
+/* A tuple or projection label written without quotes. Module-qualified
+   names lex as projections and keywords as keywords, so either needs the
+   quotes (#2512). */
+let is_label_name: string => bool;
 let quote_label_when_necessary: string => string;
 let base_typs: list(string);
 let is_base_typ: string => bool;
@@ -108,17 +117,6 @@ let of_projector_invoke: t => option(t);
 let split_invoke_opt: t => (t, option(t));
 let of_projector_invoke_base: t => option(t);
 let is_projector_invoke: t => bool;
-let projector_invoke_sidebar: string;
-let projector_invoke_syntax: string;
-let of_projector_invoke_parts: t => option((t, ProjectorPlacement.t));
-let of_projector_invoke_show_syntax: t => bool;
-let mk_projector_invoke:
-  (
-    ~opt: t=?,
-    ~placement: ProjectorPlacement.t=?,
-    ~show_syntax: bool=?,
-    ProjectorKind.t
-  ) =>
-  string;
+let mk_projector_invoke: ProjectorKind.t => string;
 let probe_start: string;
 let probe_end: string;

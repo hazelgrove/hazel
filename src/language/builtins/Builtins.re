@@ -2,32 +2,28 @@ open BuiltinsUtil;
 
 /* Built-in functions for Hazel. */
 
-let builtins =
+/* Builtins defined as Hazel terms, in declaration order: each may refer to
+   the primitive builtins and to those declared before it, like a prelude. */
+let hazel_fns: list(hazel_fn) = BuiltinsList.builtins @ BuiltinsADT.builtins;
+
+let primitives =
   List.map(~f=fn_builtin, BuiltinsBase.misc_fns)
   @ List.map(~f=fn_builtin, BuiltinsBase.string_fns)
   @ List.map(~f=fn_builtin, BuiltinsBase.pair_fns)
   @ List.map(~f=of_atom_builtin, Atom.converter_builtins)
   @ List.map(~f=fn_builtin, BuiltinsADT.ord_builtins)
   @ List.map(~f=of_atom_builtin, Operators.builtins)
-  @ List.map(~f=hazel_fn_builtin, BuiltinsList.builtins)
-  @ List.map(~f=hazel_fn_builtin, BuiltinsADT.builtins)
   @ List.map(~f=fn_builtin, BuiltinsBase.numeric_fns)
   @ List.map(~f=const_builtin, BuiltinsBase.numeric_constants)
-  @ List.map(~f=const_builtin, BuiltinsADT.module_builtins)
-  @ List.map(~f=const_builtin, BuiltinsADT.monad_ops)
   @ List.map(~f=fn_builtin, BuiltinsTupleOperations.builtins)
-  @ List.map(~f=fn_builtin, BuiltinsColor.builtins)
-  @ [
-    fn_builtin(BuiltinsADT.splice_value),
-    fn_builtin(BuiltinsADT.fill_quote),
-  ];
+  @ List.map(~f=fn_builtin, BuiltinsColor.builtins);
 
 let builtins =
   List.sort(
     ~compare=
       (a: builtin, b: builtin) =>
         String.compare(name_of_builtin(b), name_of_builtin(a)),
-    builtins,
+    primitives @ List.map(~f=hazel_fn_builtin, hazel_fns),
   );
 
 /* Check for accidental duplicates */
@@ -69,61 +65,7 @@ let ctx_entries = {
           },
       ctx_entries,
     );
-  let named_ctx = Ctx.of_entries(named);
-  let resolve = Typ.resolve_vars(named_ctx);
-  let resolved =
-    List.map(
-      ~f=
-        (entry: Ctx.entry) =>
-          switch (entry) {
-          | TVarEntry({ kind: Singleton(ty), _ } as e) =>
-            Ctx.TVarEntry({
-              ...e,
-              kind: Singleton(resolve(ty)),
-            })
-          | VarEntry(e) =>
-            VarEntry({
-              ...e,
-              typ: resolve(e.typ),
-            })
-          | ConstructorEntry(e) =>
-            ConstructorEntry({
-              ...e,
-              typ: resolve(e.typ),
-            })
-          | TVarEntry({ kind: Abstract, _ })
-          | LivelitEntry(_) => entry
-          },
-      named,
-    );
-  /* A builtin module's type (Html's) and the Livelit signature are
-     signatures, closed as statics closes a written one. Closing reads a
-     path in a signature (`Attr.T` in Html's) through the module it is
-     rooted at when that module's type is known, and Html's and Attr's
-     mention each other; so they are closed where no builtin module's type
-     is known, and their paths stay paths, read when statics reaches them. */
-  let open_sig = (ty: Typ.t) =>
-    switch (Typ.term_of(ty)) {
-    | Sig(Open(_)) => true
-    | _ => false
-    };
-  let closing_ctx =
-    Ctx.of_entries(
-      List.filter(
-        ~f=
-          (entry: Ctx.entry) =>
-            switch (entry) {
-            | VarEntry({ typ, _ })
-            | TVarEntry({ kind: Singleton(typ), _ }) => !open_sig(typ)
-            | ConstructorEntry(_)
-            | TVarEntry({ kind: Abstract, _ })
-            | LivelitEntry(_) => true
-            },
-        resolved,
-      ),
-    );
-  let close = (ty: Typ.t): Typ.t =>
-    open_sig(ty) ? Typ.close(closing_ctx, ty) : ty;
+  let resolve = Typ.resolve_vars(Ctx.of_entries(named));
   List.map(
     ~f=
       (entry: Ctx.entry) =>
@@ -131,90 +73,57 @@ let ctx_entries = {
         | TVarEntry({ kind: Singleton(ty), _ } as e) =>
           Ctx.TVarEntry({
             ...e,
-            kind: Singleton(close(ty)),
+            kind: Singleton(resolve(ty)),
           })
         | VarEntry(e) =>
           VarEntry({
             ...e,
-            typ: close(e.typ),
+            typ: resolve(e.typ),
           })
-        | ConstructorEntry(_)
-        | TVarEntry({ kind: Abstract, _ })
+        | ConstructorEntry(e) =>
+          ConstructorEntry({
+            ...e,
+            typ: resolve(e.typ),
+          })
+        | TVarEntry({ kind: Abstract | Called(_), _ })
         | LivelitEntry(_) => entry
         },
-    resolved,
+    named,
   );
 };
 
-/* Every statics ctx ends in this list; index it once (see Ctx.tail_index).
-   The index relies on this list never changing after this point. */
-let () = Ctx.index_tail(ctx_entries);
+/* Made once: every statics ctx extends it, and shares the names of its entries. */
+let builtins_ctx = Ctx.of_entries(ctx_entries);
 
-let ctx_init: option(Operators.mode) => Ctx.t = use_mode =>
-  Ctx.of_entries(~use_mode, ctx_entries);
+let ctx_init: option(Operators.mode) => Ctx.t =
+  Ctx.set_use_mode(builtins_ctx);
 
 let forms_init: forms = List.filter_map(~f=form_of_builtin, builtins);
 
+/* Each Hazel-defined builtin is closed over the names its body refers to,
+   taken from those before it, so they resolve there and not in the scope of
+   whoever calls it (a user's `let drop = ...` must not change what `slice`
+   does). Left open, the FixF would be closed over the call-site environment
+   when it is looked up. Only the names referred to: closing each over all
+   those before it doubles the size of the printed term with every builtin. */
 let env_init: Environment.t(Exp.t) =
-  builtins
-  |> List.map(~f=imp_of_builtin)
-  |> List.fold_left(~f=Environment.extend, ~init=Environment.empty);
-
-let closure_env: Environment.t(Exp.t) = env_init;
-
-/* The names a term refers to that env_init binds: every Var in it, bound
-   in the term or not, so it may include a few too many, never too few. */
-let builtin_names_in = (e: Exp.t): list(Var.t) => {
-  let names = ref([]);
-  let _ =
-    Exp.map_term(
-      ~f_exp=
-        (continue, e: Exp.t) => {
-          switch (e.term) {
-          | Var(x) when Option.is_some(Environment.lookup(env_init, x)) =>
-            names := [x, ...names^]
-          | _ => ()
-          };
-          continue(e);
-        },
-      e,
-    );
-  List.dedup_and_sort(~compare=String.compare, names^);
-};
-
-/* env_init cut down to what a closed term needs: the builtins it names,
-   and theirs in turn, in env_init's order, so each lookup finds what it
-   found in env_init. A Macro use's expansion is closed over the builtin
-   environment for hygiene; the whole of it is ~116 KB marshaled to the
-   eval worker, and a body names a handful of it. Memoized on the names. */
-let env_for_cache: Stdlib.Hashtbl.t(list(Var.t), Environment.t(Exp.t)) =
-  Stdlib.Hashtbl.create(8);
-let env_for = (e: Exp.t): Environment.t(Exp.t) => {
-  let direct = builtin_names_in(e);
-  switch (Stdlib.Hashtbl.find_opt(env_for_cache, direct)) {
-  | Some(env) => env
-  | None =>
-    let rec close = (seen, todo) =>
-      switch (todo) {
-      | [] => seen
-      | [x, ...todo] when List.mem(seen, x, ~equal=String.equal) =>
-        close(seen, todo)
-      | [x, ...todo] =>
-        let deps =
-          switch (Environment.lookup(env_init, x)) {
-          | Some(v) => builtin_names_in(v)
-          | None => []
-          };
-        close([x, ...seen], deps @ todo);
-      };
-    let needed = close([], direct);
-    let env =
-      Environment.to_list(env_init)
-      |> List.filter(~f=((x, _)) =>
-           List.mem(needed, x, ~equal=String.equal)
-         )
-      |> Environment.of_list;
-    Stdlib.Hashtbl.replace(env_for_cache, direct, env);
-    env;
-  };
-};
+  List.fold_left(
+    hazel_fns,
+    ~init=
+      primitives
+      |> List.map(~f=imp_of_builtin)
+      |> List.fold_left(~f=Environment.extend, ~init=Environment.empty),
+    ~f=(env, f) => {
+      let used =
+        Exp.free_vars(f.imp.body)
+        |> List.filter(~f=x => !String.equal(x, f.imp.self))
+        |> List.filter_map(~f=x =>
+             Environment.lookup(env, x) |> Option.map(~f=d => (x, d))
+           )
+        |> Environment.of_list;
+      Environment.extend(
+        env,
+        (f.name, hazel_fn_term(~closure=Some(used), f)),
+      );
+    },
+  );

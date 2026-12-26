@@ -14,7 +14,6 @@ let safe_int: Bigint.t => bool;
 /* A tuple label as a JS property key, and back */
 let label_key: string => string;
 let label_of_key: string => string;
-let is_nonlabel: Exp.t => bool;
 
 /* What compiling a term gives: the JS source, and what the way back needs (HazelJitValue.of_js) */
 type compiled = {

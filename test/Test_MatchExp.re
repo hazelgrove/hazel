@@ -108,6 +108,41 @@ let tests = [
         },
       ),
       test_case(
+        "Dot with the same known label",
+        `Quick,
+        match_check("(a=1).a", "(a=1).a", Some([])),
+      ),
+      test_case(
+        "Dot with different labels",
+        `Quick,
+        match_check("(a=1).a", "(a=1).b", None),
+      ),
+      test_case(
+        "Dot with an unknown label against _",
+        `Quick,
+        match_check("(a=1).?", "(a=1)._", None),
+      ),
+      test_case(
+        "Dot with _ on both sides projects nothing",
+        `Quick,
+        match_check("(a=1)._", "(a=1)._", None),
+      ),
+      test_case(
+        "Dot with unknown labels on both sides",
+        `Quick,
+        match_check("(a=1).?", "(a=1).?", None),
+      ),
+      test_case(
+        "A label hole is not an absent label",
+        `Quick,
+        match_check("(?=1, b=2)", "(1, b=2)", None),
+      ),
+      test_case(
+        "Two unknown labels do not establish a rule match",
+        `Quick,
+        match_check("(?=1)", "(?=1)", None),
+      ),
+      test_case(
         "Match a variable",
         `Quick,
         match_check(
@@ -145,6 +180,30 @@ let tests = [
           "fun u -> (x, u)",
           "fun v -> (y, v)",
           Some([("x", (hole_typ, Some(var("y"))))]),
+        ),
+      ),
+      test_case(
+        "Function sugar's parameter is matched in the definition",
+        `Quick,
+        match_check(
+          ~ctx_in=[("x", (hole_typ, None))],
+          "let g(u) = (u, x) in g",
+          "let h(v) = (v, 5) in h",
+          Some([("x", (hole_typ, Some(int(5))))]),
+        ),
+      ),
+      test_case(
+        "Function sugar's parameter is not matched in the body",
+        `Quick,
+        match_check("let g(u) = 1 in u", "let g(v) = 1 in v", None),
+      ),
+      test_case(
+        "Function sugar matches the function it stands for",
+        `Quick,
+        match_check(
+          "let g(u : Int) : Int = u in g",
+          "let h = fun v -> v in h",
+          Some([]),
         ),
       ),
       test_case(
@@ -229,7 +288,15 @@ let tests = [
           ~ctx_in=[("x", (hole_typ, None))],
           "x == x",
           "[x] == [x]",
-          Some([("x", (hole_typ, Some(list_lit([var("x")]))))]),
+          Some([
+            (
+              "x",
+              (
+                hole_typ,
+                Some(list_lit(~ty=Language.Typ.unsettled, [var("x")])),
+              ),
+            ),
+          ]),
         ),
       ),
       test_case(
@@ -242,7 +309,7 @@ let tests = [
           Some([("x", (hole_typ, Some(var("x"))))]),
         ),
       ),
-      /* Float literals match by bits (`Atom.same`), as `==` compares them.
+      /* Float literals match by bits (`Atom.equal`), as `==` compares them.
          In an expression `-0.0` is a negation, so build the literals. */
       test_case(
         "Float literals match by bits",

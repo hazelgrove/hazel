@@ -11,50 +11,10 @@ module Utils = {
     Id.Map.find_exn(info_map, e);
   };
 
-  let exp_to_exp = (term: Exp.t, info_map: Id.Map.t(Info.t)): Info.exp => {
-    switch (exp_to_info(term, info_map)) {
-    | InfoExp(exp_info) => exp_info
-    | _ => raise(Failure("No exp info found"))
-    };
-  };
-
-  let pat_to_info = (term: Pat.t, info_map: Id.Map.t(Info.t)): Info.t => {
-    // Helper function
-    let e = Pat.rep_id(term);
-    Id.Map.find_exn(info_map, e);
-  };
-
-  let pat_to_pat = (term: Pat.t, info_map: Id.Map.t(Info.t)): Info.pat => {
-    switch (pat_to_info(term, info_map)) {
-    | InfoPat(pat_info) => pat_info
-    | _ => raise(Failure("No pat info found"))
-    };
-  };
-
-  let tpat_to_info = (term: TPat.t, info_map: Id.Map.t(Info.t)): Info.t => {
-    // Helper function
-    let e = TPat.rep_id(term);
-    Id.Map.find_exn(info_map, e);
-  };
-
-  let tpat_to_tpat = (term: TPat.t, info_map: Id.Map.t(Info.t)): Info.tpat => {
-    switch (tpat_to_info(term, info_map)) {
-    | InfoTPat(tpat_info) => tpat_info
-    | _ => raise(Failure("No tpat info found"))
-    };
-  };
-
   let typ_to_info = (term: Typ.t, info_map: Id.Map.t(Info.t)): Info.t => {
     // Helper function
     let e = Typ.rep_id(term);
     Id.Map.find_exn(info_map, e);
-  };
-
-  let typ_to_typ = (term: Typ.t, info_map: Id.Map.t(Info.t)): Info.typ => {
-    switch (typ_to_info(term, info_map)) {
-    | InfoTyp(typ_info) => typ_info
-    | _ => raise(Failure("No typ info found"))
-    };
   };
 
   let child_expressions_of_exp = (term: TermBase.exp_t): list(TermBase.exp_t) => {
@@ -65,10 +25,7 @@ module Utils = {
     | Fun(_, e, _, _)
     | UnOp(_, e)
     | Test(e)
-    | Quote(e)
-    | Unquote(e)
     | Parens(e)
-    | Splice(e)
     | Filter(_, e)
     | Closure(_, e)
     | Asc(e, _)
@@ -77,23 +34,21 @@ module Utils = {
     | TypAp(e, _)
     | TypFun(_, e, _)
     | DeferredAp(e, _)
+    | Dot(e, _)
     | HintedTest(e, _) => [e]
     | Let(_, e1, e2)
-    | Bind(_, e1, e2)
     | Seq(e1, e2)
     | Ap(_, e1, e2)
-    | Dot(e1, e2)
     | TupleExtension(e1, e2)
-    | TupLabel(e1, e2)
-    | Cons(e1, e2)
-    | ListConcat(e1, e2)
+    | Cons(e1, e2, _)
+    | ListConcat(e1, e2, _)
     | BinOp(_, e1, e2) => [e1, e2]
-    | Tuple(es)
-    | ListLit(es) => es
+    | Tuple(es) => List.map(~f=TupleEntry.value, es)
+    | ListLit((es, _)) => es
     | If(e1, e2, e3) => [e1, e2, e3]
     | Match(e, branches) => [e, ...List.map(~f=snd, branches)]
     | BuiltinFun(_)
-    | Label(_)
+    | LabelLit(_)
     | EmptyHole
     | Undefined
     | Invalid(_)
@@ -104,10 +59,10 @@ module Utils = {
     | Constructor(_, _)
     | LivelitName(_)
     | TyAlias(_)
-    | ExplicitNonlabel
     | Theorem(_, _, _)
     | ProofObject(_)
     | Forall(_, _)
+    | Splice(_)
     | Projector(_, _)
     | Var(_)
     | Module(_) => []
@@ -151,7 +106,7 @@ module Utils = {
                  statics, so the ancestor chain reaches this Let via the
                  synthetic Fun wrapper rather than pat/def/body directly;
                  any chain position is necessarily inside the binding. */
-              if (Option.is_some(Pat.function_sugar(pat))
+              if (Option.is_some(SugaredLet.detect(pat))
                   || Id.equal(def_id, Info.id_of(departure_point))
                   || Id.equal(body_id, Info.id_of(departure_point))
                   || Id.equal(pat_id, Info.id_of(departure_point))) {
@@ -221,15 +176,28 @@ module Namer = {
     switch (pat.term) {
     | Var(name)
     | Constructor(name, _)
-    | Label(name) => name
+    | LabelLit(name) => name
     | Parens(pat)
-    | Splice(pat)
     | Asc(pat, _) => mk_name_from_pat(pat)
     | Cons(pat1, pat2) =>
       mk_name_from_pat(pat1) ++ "::" ++ mk_name_from_pat(pat2)
     | Tuple(pats) =>
       "("
-      ++ String.concat(~sep=", ", List.map(~f=mk_name_from_pat, pats))
+      ++ String.concat(
+           ~sep=", ",
+           List.map(
+             ~f=
+               fun
+               | Grammar.Labeled(_, l, pat) =>
+                 "("
+                 ++ Option.value(Label.name(l), ~default="{label}")
+                 ++ " : "
+                 ++ mk_name_from_pat(pat)
+                 ++ ")"
+               | Unlabeled(pat) => mk_name_from_pat(pat),
+             pats,
+           ),
+         )
       ++ ")"
     | ListLit(pats) =>
       "["
@@ -241,19 +209,23 @@ module Namer = {
     /* Fn-definition sugar `let f(x, y) = ...`: the binding is addressed by
        the bare head name; collisions fall to the #k ambiguity machinery. */
     | Ap(pat1, _) => mk_name_from_pat(pat1)
-    | TupLabel(pat1, pat2) =>
-      "(" ++ mk_name_from_pat(pat1) ++ " : " ++ mk_name_from_pat(pat2) ++ ")"
     | Atom(_) => "{atom}"
-    | ExplicitNonlabel => "{explicit nonlabel}"
     | Invalid(_) => "{invalid}"
+    | Splice(_)
     | Projector(_, _) => "{projector}"
     };
   };
 
-  let mk_name_from_tpat = (tpat: TermBase.tpat_t) => {
+  let rec mk_name_from_tpat = (tpat: TermBase.tpat_t) => {
     switch (tpat.term) {
     | Var(name) => TyVar.written(name)
     | Invalid(name) => name
+    | Param(head, _) => mk_name_from_tpat(head)
+    | Tuple(tps) =>
+      "("
+      ++ String.concat(~sep=", ", List.map(~f=mk_name_from_tpat, tps))
+      ++ ")"
+    | Parens(inner) => mk_name_from_tpat(inner)
     | EmptyHole => "{empty type pattern hole}"
     | MultiHole(_) => "{multi type pattern hole}"
     };
@@ -280,7 +252,8 @@ module Namer = {
       }
     | InfoMod({ user_term: item, _ }) =>
       switch (item.term) {
-      | ModLet(pat, _) => mk_name_from_pat(pat)
+      | ModLet(pat, _)
+      | ModRenamed(_, pat, _) => mk_name_from_pat(pat)
       | ModType(tpat, _) => mk_name_from_tpat(tpat)
       | ModuleMod(mp, _) => mk_name_from_mpat(mp)
       | ModVal(name, _) => name
@@ -294,42 +267,32 @@ module Namer = {
   };
 };
 
-module MoveOffWhitespaceHelper = {
-  /*
-   Ad-hoc methods to help move the cursor off whitespace and to the nearest
-   non-whitespace term.
-   */
-
-  let is_on_whitespace = (z: Zipper.t): bool => {
-    // Use for_index which only ignores secondary pieces, not grout pieces
-    switch (Indicated.for_index(z)) {
-    | Some({ piece, _ }) =>
-      Piece.is_secondary(piece)
-      || Piece.is_grout(piece)
-      || Piece.is_convex(piece)
-    | None => false
+/* The info of the nearest form that has parts, such as a `let` or an operator,
+   from the caret to the left and else to the right. Both pieces at the caret
+   count, as the indicated one is the operand at an operator without spaces. */
+let rec nearest_form =
+        (z: Zipper.t, info_map: Id.Map.t(Info.t), d: Direction.t)
+        : option(Info.t) => {
+  let has_parts = (p: Piece.t): bool =>
+    !Piece.is_secondary(p) && !Piece.is_grout(p) && !Piece.is_convex(p);
+  let indicated =
+    Indicated.for_index(z)
+    |> Option.map(~f=(i: Indicated.piece) => i.piece)
+    |> Option.to_list;
+  let touching =
+    switch (Siblings.neighbors(z.relatives.siblings)) {
+    | (Some(l), Some(r)) => [l, r]
+    | (None, _)
+    | (_, None) => []
     };
-  };
-
-  let rec move_to_non_whitespace =
-          (z: Zipper.t, d: Direction.t): option(Zipper.t) => {
-    /*
-     Iteratively move the cursor to the left.
-     If moving left becomes stagnant, try and move right.
-     */
-    is_on_whitespace(z)
-      ? {
-        switch (Move.by_char(d, z)) {
-        | Some(z') => move_to_non_whitespace(z', d)
-        | None =>
-          if (d == Left) {
-            move_to_non_whitespace(z, Right);
-          } else {
-            None;
-          }
-        };
-      }
-      : Some(z);
+  switch (List.find(indicated @ touching, ~f=has_parts)) {
+  | Some(p) => Id.Map.find(info_map, Piece.id(p))
+  | None =>
+    switch (Move.by_char(d, z), d) {
+    | (Some(z), _) => nearest_form(z, info_map, d)
+    | (None, Left) => nearest_form(z, info_map, Right)
+    | (None, Right) => None
+    }
   };
 };
 
@@ -531,6 +494,7 @@ let rec build_children =
             | EmptyHole
             | MultiHole(_)
             | ModLet(_)
+            | ModRenamed(_)
             | ModType(_)
             | ModuleMod(_)
             | ModVal(_) =>
@@ -543,6 +507,7 @@ let rec build_children =
                   | Some(
                       Pat(_) | TPat(_) | Rul(_) | Drv(_) | Mod(_) | Sig(_) |
                       MPat(_) |
+                      Label(_) |
                       Any(_),
                     )
                   | None => None
@@ -728,7 +693,16 @@ let binding_id_to_syntax_projector_target_id =
       | ModuleExp(_, def, _) => Some(Exp.rep_id(def))
       | _ => None
       }
-    | _ => None
+    | InfoMod({ user_term: item, _ }) =>
+      Mod.def(item) |> Option.map(~f=Any.rep_id)
+    | InfoDrv(_)
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | Secondary(_) => None
     }
   };
 };
@@ -917,13 +891,7 @@ let path_to_node = (node_map: t, path: string): node => {
 
 let node_of_cursor =
     (node_map: t, z: Zipper.t, info_map: Id.Map.t(Info.t)): node => {
-  switch (
-    {
-      let* valid_zipper =
-        MoveOffWhitespaceHelper.move_to_non_whitespace(z, Left);
-      Indicated.ci_of(valid_zipper, info_map);
-    }
-  ) {
+  switch (nearest_form(z, info_map, Left)) {
   | None =>
     raise(
       Failure(
@@ -942,9 +910,7 @@ let build = (zipper: Zipper.t, info_map: Id.Map.t(Info.t)): option(t) => {
   // Move to a valid, non-secondary, non-grout, non-convex term
   switch (
     {
-      let* valid_zipper =
-        MoveOffWhitespaceHelper.move_to_non_whitespace(zipper, Left);
-      let* current_term = Indicated.ci_of(valid_zipper, info_map);
+      let* current_term = nearest_form(zipper, info_map, Left);
       Utils.top_level_term_of(~start_point=current_term, ~info_map);
     }
   ) {

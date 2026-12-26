@@ -25,40 +25,52 @@ let f_typ = (continue: Typ.t => Typ.t, ty: Typ.t): Typ.t =>
       ...ty,
       term: Var(as_written(x)),
     })
+  | TypeMember(r) => Typ.member_as_written(r)
   | _ => continue(ty)
   };
 
 let f_tpat = (continue: TPat.t => TPat.t, tp: TPat.t): TPat.t =>
-  continue(TPat.as_written(tp));
+  continue(TPat.to_written(tp));
 
-/* A type's own binders are named first (Typ.named): its references to
-   them are by number. */
-let typ_as_written = (ty: Typ.t): Typ.t =>
-  Typ.map_term(~f_typ, ~f_tpat, Typ.named(ty));
-
-let exp_as_written = (e: Exp.t): Exp.t =>
-  Exp.map_term(
-    ~f_typ=(continue, ty) => f_typ(continue, Typ.named(ty)),
-    ~f_tpat,
-    e,
+/* [ty] with each free type variable named as it is written. A name that two of
+   them are written as stays apart: the plain name would not say which of the
+   two is meant. */
+let free_as_written = (ty: Typ.t): Typ.t => {
+  let free = Typ.free_vars(ty);
+  List.fold(
+    free,
+    ~init=ty,
+    ~f=(ty, x) => {
+      let name = TyVar.written(x);
+      List.count(free, ~f=y => String.equal(TyVar.written(y), name)) == 1
+        ? Typ.subst(
+            Var(TyVar.of_written(name)) |> Typ.temp,
+            Var(x) |> TPat.temp,
+            ty,
+          )
+        : ty;
+    },
   );
-
-/* FreshGrammar, building a type that binds (rec, poly) as statics holds
-   it: the body's references to the binder by number. For types handed
-   straight to Typ's functions, which statics hands only resolved types. */
-module Resolved = {
-  include IdTagged.FreshGrammar;
-  module Typ = {
-    include IdTagged.FreshGrammar.Typ;
-    let rec_ = (tp, body) =>
-      Language.Typ.resolve_vars(
-        Ctx.empty,
-        IdTagged.FreshGrammar.Typ.rec_(tp, body),
-      );
-    let poly = (tp, body) =>
-      Language.Typ.resolve_vars(
-        Ctx.empty,
-        IdTagged.FreshGrammar.Typ.poly(tp, body),
-      );
-  };
 };
+
+/* Likewise, and with each binder in it and each mention of a signature's type
+   member as the name it is written as. */
+let typ_as_written = (ty: Typ.t): Typ.t => {
+  let ty = free_as_written(ty);
+  let apart =
+    List.filter(Typ.free_vars(ty), ~f=x =>
+      Option.is_none(TyVar.as_written(x))
+    );
+  Typ.map_term(
+    ~f_typ=
+      (continue, ty) =>
+        switch (ty.term) {
+        | Var(x) when List.mem(apart, x, ~equal=TyVar.equal) => ty
+        | _ => f_typ(continue, ty)
+        },
+    ~f_tpat,
+    ty,
+  );
+};
+
+let exp_as_written = (e: Exp.t): Exp.t => Exp.map_term(~f_typ, ~f_tpat, e);

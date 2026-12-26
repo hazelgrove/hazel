@@ -25,6 +25,7 @@ let infos_of_projectors = (source: string) => {
       let p = Id.Map.find_exn(parsed.projectors, id);
       let info =
         ProjectorInfo.mk_info(
+          ~show_implicit_quantifiers=CoreSettings.on.show_implicit_quantifiers,
           p,
           ~sample_focus=Sample.Focus.init,
           ~statics=statics.info_map,
@@ -44,7 +45,7 @@ let info_of_first_projector = (source: string) =>
 
 let width_of = ((p: Piece.projector, info)): int => {
   let (module P) = ProjectorInit.to_module(p.kind);
-  P.placeholder(p.model, info, _ => Util.Point.zero).horizontal;
+  P.placeholder(p.model, info, _ => Util.Size.zero).horizontal;
 };
 
 let placeholder_width = (source: string): int =>
@@ -61,6 +62,7 @@ let exp_info = (info: ProjectorBase.info): Info.exp =>
   | Some(InfoMod(_))
   | Some(InfoSig(_))
   | Some(InfoMPat(_))
+  | Some(InfoLabel(_))
   | Some(Secondary(_))
   | None => failwith("no expression statics at the projector")
   };
@@ -69,7 +71,7 @@ let exp_info = (info: ProjectorBase.info): Info.exp =>
    hard-code it. */
 let declared_width_at = (info: ProjectorBase.info, llname: string): int =>
   switch (Ctx.lookup_livelit(exp_info(info).ctx, llname)) {
-  | Some(ll) => ll.shape.horizontal
+  | Some(ll) => ll.size.horizontal
   | None => failwith("livelit not in ctx: " ++ llname)
   };
 
@@ -94,6 +96,7 @@ let model_of = (any: Any.t): option(Exp.t) =>
   | Sig(_)
   | MPat(_)
   | Drv(_)
+  | Label(_)
   | Any () => None
   };
 
@@ -105,71 +108,79 @@ let check_model = (msg: string, expected: Exp.t, any: Any.t) =>
 
 /* The projector's view at the first projector in [source], reporting each
    segment it sends the editor to [on_syntax]. */
-let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) => {
-  let model =
+let projector_view =
+    (~on_syntax, info: ProjectorBase.info, p: Piece.projector)
+    : ProjectorBase.View.t => {
+  let (model, _) =
     LivelitProj.M.init(Exp(exp_info(info).user_term), p.syntax)
-    |> Option.value_exn
-    |> fst;
+    |> Option.value_exn;
   LivelitProj.M.view({
     model,
     info,
     local: _ => Ui_effect.Ignore,
-    local_quiet: _ => Ui_effect.Ignore,
-    splices: [],
-    splice_view: _ => Virtual_dom.Vdom.Node.none,
-    splice_size: _ => {
-      row: 0,
-      col: 0,
-    },
     parent: action => {
       switch (action) {
       | SetSyntax(segment) => on_syntax(segment)
+      /* A defined livelit's use with splices, written as a term. */
+      | SetTerm(Exp(e), _) =>
+        on_syntax(ProjectorInfo.utility_shown.exp_to_seg(~inline=true, e))
+      | SetTerm(_)
       | SampleFocus(_)
       | Probe(_)
       | Remove
       | Escape(_)
       | EscapeToLineEnd(_)
       | JoinTextLines(_)
-      | FocusById(_)
-      | ToggleSyntax
-      | SetTerm(_)
-      | Unproject(_) => fail("unexpected action from the livelit")
+      | FocusById(_) => fail("unexpected action from the livelit")
       };
       Ui_effect.Ignore;
     },
     view_seg:
-      (~background as _=?, ~classes as _=?, ~text_only as _=?, _, _) => Virtual_dom.Vdom.Node.none,
+      (
+        ~background as _=?,
+        ~classes as _=?,
+        ~text_only as _=?,
+        ~bare as _=?,
+        _,
+        _,
+      ) => Virtual_dom.Vdom.Node.none,
+    splice_view: _ => Virtual_dom.Vdom.Node.none,
+    splice_size: _ => Util.Size.zero,
+    splices: [],
     status: {
       kind: p.kind,
       sort: Exp,
+      editor_active: true,
       indication: None,
       selected: false,
       error: false,
       warning: false,
-      placement: p.placement,
     },
     core_settings: CoreSettings.on,
-    col_width: 10.,
-    row_height: 20.,
-  }).
-    inline
-  |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn;
+  });
 };
+
+let view_of = (~on_syntax, info: ProjectorBase.info, p: Piece.projector) =>
+  projector_view(~on_syntax, info, p).inline
+  |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn;
 
 let tests = (
   "LivelitProj",
   [
-    /* The placeholder is the livelit's declared width plus the columns
-       for its syntax toggle at its left (LivelitProj.toggle_cols). The
-       builtin `slider` these tests also used is gone on this branch,
-       where a slider is a user livelit, so both uses here are `js`. */
     test_case("js livelit finds its definition", `Quick, () =>
       check(
         int,
         "placeholder width",
-        declared_width({|^^livelit(^js("1 + 1", ""))|}, "js")
-        + LivelitProj.toggle_cols,
+        declared_width({|^^livelit(^js("1 + 1", ""))|}, "js"),
         placeholder_width({|^^livelit(^js("1 + 1", ""))|}),
+      )
+    ),
+    test_case("slider livelit finds its definition", `Quick, () =>
+      check(
+        int,
+        "placeholder width",
+        declared_width("^^livelit(^slider(50))", "slider"),
+        placeholder_width("^^livelit(^slider(50))"),
       )
     ),
     test_case(
@@ -180,8 +191,7 @@ let tests = (
         check(
           int,
           "default width",
-          /* the default, plus the toggle's columns, as for every use */
-          ProjectorCore.Shape.inline(32).horizontal + LivelitProj.toggle_cols,
+          ProjectorCore.Shape.inline(32).horizontal,
           width_of((
             p,
             {
@@ -196,20 +206,20 @@ let tests = (
       "two livelits in one program both resolve",
       `Quick,
       () => {
-        let src = {|(^^livelit(^js("2 + 2", "")), ^^livelit(^js("1 + 1", "")))|};
+        let src = {|(^^livelit(^slider(50)), ^^livelit(^js("1 + 1", "")))|};
         switch (infos_of_projectors(src)) {
-        | [first, second] =>
+        | [slider, js] =>
           check(
             int,
-            "first width",
-            declared_width_at(snd(first), "js") + LivelitProj.toggle_cols,
-            width_of(first),
+            "slider width",
+            declared_width_at(snd(slider), "slider"),
+            width_of(slider),
           );
           check(
             int,
-            "second width",
-            declared_width_at(snd(second), "js") + LivelitProj.toggle_cols,
-            width_of(second),
+            "js width",
+            declared_width_at(snd(js), "js"),
+            width_of(js),
           );
         | ps =>
           fail(
@@ -404,19 +414,8 @@ let tests = (
       "moving a slider under several layers keeps them",
       `Quick,
       () => {
-        /* The builtin slider is gone on this branch: the slider is a user
-           livelit, defined here as the playground's is. */
         let (p, info) =
-          info_of_first_projector(
-            "let ^slider = {type Model = Int; type Action = Int; "
-            ++ "type Expansion = Int; let init = Pure(0); "
-            ++ "let update = fun _m : Model -> fun a : Action -> Pure(a); "
-            ++ "let view = fun m : Model -> Pure(Html.input([Attr.type_(\"range\"), "
-            ++ "Attr.value(string_of_int(m)), "
-            ++ "Attr.on_input(fun s -> int_of_string(s))])); "
-            ++ "let expand = Functional(fun m : Model -> m)} in "
-            ++ "^^livelit((( ^slider(50) )))",
-          );
+          info_of_first_projector("^^livelit((( ^slider(50) )))");
         let sent = ref(None);
         let view = view_of(~on_syntax=s => sent := Some(s), info, p);
         Virtual_dom_test_helpers.Node_helpers.(
@@ -432,6 +431,30 @@ let tests = (
           Option.map(sent^, ~f=s => Printer.of_segment(s)),
         );
       },
+    ),
+    /* A negative number is typed as a minus sign applied to a literal. */
+    test_case("a livelit of a negative number shows its control", `Quick, () =>
+      List.iter(
+        ["slider", "emotion"],
+        ~f=name => {
+          let (p, info) =
+            info_of_first_projector("^^livelit(^" ++ name ++ "(-5))");
+          let sent = ref(None);
+          let view = view_of(~on_syntax=s => sent := Some(s), info, p);
+          Virtual_dom_test_helpers.Node_helpers.(
+            User_actions.input_text(
+              select_first_exn(view, ~selector="input"),
+              ~text="9",
+            )
+          );
+          check(
+            option(string),
+            name ++ ": syntax sent to the editor",
+            Some("^" ++ name ++ "(9)"),
+            Option.map(sent^, ~f=s => Printer.of_segment(s)),
+          );
+        },
+      )
     ),
   ],
 );

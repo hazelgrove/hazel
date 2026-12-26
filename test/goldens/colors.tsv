@@ -62,8 +62,6 @@ light	fold-accent	oklch(70% 0.15 150)
 light	fold-bkg	oklch(32.2% 0.034 225)
 light	hazel-color-scheme	light
 light	hazel-contrast	normal
-light	hazel-gamma-unfold	always
-light	hazel-livelit-reveal	eye
 light	hole-active	oklch(50.2% 0.2 225)
 light	hole-fill	oklch(92.05% 0.04 225)
 light	hole-stroke	oklch(60.1% 0.15 225)
@@ -75,11 +73,6 @@ light	incremental-pending	color-mix(in oklch, oklch(52% 0.03 220) 11%, transpare
 light	incremental-pending-edge	color-mix(in oklch, oklch(52% 0.03 220) 16%, transparent)
 light	light-page-color	oklch(99% 0.012 90)
 light	live-env-bkg	oklch(91% 0.025 90)
-light	livelit-reveal-closed	"👁️"
-light	livelit-reveal-open	"👁️"
-light	livelit-reveal-size	1em
-light	livelit-reveal-strike	1.5px
-light	livelit-reveal-turn	0deg
 light	llm-waiting-1	oklch(52% 0.2 265)
 light	llm-waiting-2	oklch(52% 0.2 300)
 light	llm-waiting-3	oklch(52% 0.2 355)
@@ -142,6 +135,7 @@ light	shadow-success-muted	oklch(80% 0.05 150)
 light	shadow-typ	oklch(60% 0.2 300)
 light	shard-any	oklch(94% 0.025 90)
 light	shard-caret-exp	oklch(94% 0.025 90)
+light	shard-caret-label	oklch(95% 0.05 180)
 light	shard-caret-mod	oklch(95.2% 0.05 180)
 light	shard-caret-mpat	oklch(95.2% 0.05 225)
 light	shard-caret-pat	oklch(95% 0.05 225)
@@ -150,6 +144,7 @@ light	shard-caret-tpat	oklch(95% 0.05 225)
 light	shard-caret-typ	oklch(95% 0.05 300)
 light	shard-drv	oklch(95.2% 0.0375 150)
 light	shard-exp	oklch(94% 0.025 90)
+light	shard-label	oklch(95% 0.05 180)
 light	shard-lines-exp	oklch(85% 0.07 90)
 light	shard-lines-rul	oklch(85% 0.07 90)
 light	shard-mod	oklch(95.2% 0.05 180)
@@ -325,8 +320,6 @@ contrast_light	fold-accent	oklch(38% 0.2 150)
 contrast_light	fold-bkg	oklch(0% 0.0425 225)
 contrast_light	hazel-color-scheme	light
 contrast_light	hazel-contrast	high
-contrast_light	hazel-gamma-unfold	always
-contrast_light	hazel-livelit-reveal	eye
 contrast_light	hole-active	oklch(0% 0.25 225)
 contrast_light	hole-fill	oklch(89% 0.05 225)
 contrast_light	hole-stroke	oklch(18% 0.1875 225)
@@ -338,11 +331,6 @@ contrast_light	incremental-pending	color-mix(in oklch, oklch(0% 0 220) 11%, tran
 contrast_light	incremental-pending-edge	color-mix(in oklch, oklch(0% 0 220) 16%, transparent)
 contrast_light	light-page-color	oklch(100% 0 90)
 contrast_light	live-env-bkg	oklch(94% 0 90)
-contrast_light	livelit-reveal-closed	"👁️"
-contrast_light	livelit-reveal-open	"👁️"
-contrast_light	livelit-reveal-size	1em
-contrast_light	livelit-reveal-strike	1.5px
-contrast_light	livelit-reveal-turn	0deg
 contrast_light	llm-waiting-1	oklch(0% 0.2 265)
 contrast_light	llm-waiting-2	oklch(0% 0.2 300)
 contrast_light	llm-waiting-3	oklch(0% 0.2 355)
@@ -405,6 +393,7 @@ contrast_light	shadow-success-muted	oklch(40.5% 0.12 150)
 contrast_light	shadow-typ	oklch(36% 0.25 300)
 contrast_light	shard-any	oklch(97% 0 90)
 contrast_light	shard-caret-exp	oklch(97% 0 90)
+contrast_light	shard-caret-label	oklch(95% 0.05 180)
 contrast_light	shard-caret-mod	oklch(96% 0.05 180)
 contrast_light	shard-caret-mpat	oklch(96% 0.0625 225)
 contrast_light	shard-caret-pat	oklch(95% 0.0625 225)
@@ -413,6 +402,7 @@ contrast_light	shard-caret-tpat	oklch(95% 0.0625 225)
 contrast_light	shard-caret-typ	oklch(95% 0.0625 300)
 contrast_light	shard-drv	oklch(96% 0.05 150)
 contrast_light	shard-exp	oklch(97% 0 90)
+contrast_light	shard-label	oklch(95% 0.05 180)
 contrast_light	shard-lines-exp	oklch(35% 0 90)
 contrast_light	shard-lines-rul	oklch(35% 0 90)
 contrast_light	shard-mod	oklch(96% 0.05 180)
@@ -588,8 +578,6 @@ dark	fold-accent	oklch(65% 0.15 150)
 dark	fold-bkg	oklch(100% 0.0306 225)
 dark	hazel-color-scheme	dark
 dark	hazel-contrast	normal
-dark	hazel-gamma-unfold	always
-dark	hazel-livelit-reveal	eye
 dark	hole-active	oklch(77.4% 0.18 225)
 dark	hole-fill	oklch(21.6% 0.036 225)
 dark	hole-stroke	oklch(64.2% 0.135 225)
@@ -601,11 +589,6 @@ dark	incremental-pending	color-mix(in oklch, oklch(75% 0.03 250) 11%, transparen
 dark	incremental-pending-edge	color-mix(in oklch, oklch(75% 0.03 250) 16%, transparent)
 dark	light-page-color	oklch(95% 0.015 240)
 dark	live-env-bkg	oklch(22% 0.02 250)
-dark	livelit-reveal-closed	"👁️"
-dark	livelit-reveal-open	"👁️"
-dark	livelit-reveal-size	1em
-dark	livelit-reveal-strike	1.5px
-dark	livelit-reveal-turn	0deg
 dark	llm-waiting-1	oklch(75% 0.2 265)
 dark	llm-waiting-2	oklch(75% 0.2 300)
 dark	llm-waiting-3	oklch(75% 0.2 355)
@@ -668,6 +651,7 @@ dark	shadow-success-muted	oklch(60% 0.05 150)
 dark	shadow-typ	oklch(70% 0.18 300)
 dark	shard-any	oklch(18% 0.02 250)
 dark	shard-caret-exp	oklch(18% 0.02 250)
+dark	shard-caret-label	oklch(40% 0.04999 210)
 dark	shard-caret-mod	oklch(17.4% 0.0375 210)
 dark	shard-caret-mpat	oklch(17.4% 0.045 225)
 dark	shard-caret-pat	oklch(40% 0.05999 225)
@@ -676,6 +660,7 @@ dark	shard-caret-tpat	oklch(40% 0.05999 225)
 dark	shard-caret-typ	oklch(40% 0.05999 300)
 dark	shard-drv	oklch(17.4% 0.0375 150)
 dark	shard-exp	oklch(18% 0.02 250)
+dark	shard-label	oklch(40% 0.04999 210)
 dark	shard-lines-exp	oklch(40% 0.04 250)
 dark	shard-lines-rul	oklch(40% 0.04 250)
 dark	shard-mod	oklch(17.4% 0.0375 210)
@@ -851,8 +836,6 @@ contrast_dark	fold-accent	oklch(82% 0.17 150)
 contrast_dark	fold-bkg	oklch(100% 0.0272 225)
 contrast_dark	hazel-color-scheme	dark
 contrast_dark	hazel-contrast	high
-contrast_dark	hazel-gamma-unfold	always
-contrast_dark	hazel-livelit-reveal	eye
 contrast_dark	hole-active	oklch(100% 0.16 225)
 contrast_dark	hole-fill	oklch(11% 0.032 225)
 contrast_dark	hole-stroke	oklch(82% 0.12 225)
@@ -864,11 +847,6 @@ contrast_dark	incremental-pending	color-mix(in oklch, oklch(100% 0 250) 11%, tra
 contrast_dark	incremental-pending-edge	color-mix(in oklch, oklch(100% 0 250) 16%, transparent)
 contrast_dark	light-page-color	oklch(22% 0 240)
 contrast_dark	live-env-bkg	oklch(8% 0 250)
-contrast_dark	livelit-reveal-closed	"👁️"
-contrast_dark	livelit-reveal-open	"👁️"
-contrast_dark	livelit-reveal-size	1em
-contrast_dark	livelit-reveal-strike	1.5px
-contrast_dark	livelit-reveal-turn	0deg
 contrast_dark	llm-waiting-1	oklch(100% 0.2 265)
 contrast_dark	llm-waiting-2	oklch(100% 0.2 300)
 contrast_dark	llm-waiting-3	oklch(100% 0.2 355)
@@ -931,6 +909,7 @@ contrast_dark	shadow-success-muted	oklch(78% 0.12 150)
 contrast_dark	shadow-typ	oklch(80% 0.16 300)
 contrast_dark	shard-any	oklch(4% 0 250)
 contrast_dark	shard-caret-exp	oklch(4% 0 250)
+contrast_dark	shard-caret-label	oklch(28% 0.055 210)
 contrast_dark	shard-caret-mod	oklch(4% 0.0275 210)
 contrast_dark	shard-caret-mpat	oklch(4% 0.04 225)
 contrast_dark	shard-caret-pat	oklch(28% 0.08 225)
@@ -939,6 +918,7 @@ contrast_dark	shard-caret-tpat	oklch(28% 0.08 225)
 contrast_dark	shard-caret-typ	oklch(28% 0.08 300)
 contrast_dark	shard-drv	oklch(4% 0.0425 150)
 contrast_dark	shard-exp	oklch(4% 0 250)
+contrast_dark	shard-label	oklch(28% 0.055 210)
 contrast_dark	shard-lines-exp	oklch(75% 0 250)
 contrast_dark	shard-lines-rul	oklch(75% 0 250)
 contrast_dark	shard-mod	oklch(4% 0.0275 210)

@@ -236,6 +236,7 @@ let aliases: list(((string, string), list(string))) = [
   (("cursor", "pattern"), ["shard-caret-pat", "shard-pat"]),
   (("cursor", "type"), ["shard-caret-typ", "shard-typ"]),
   (("cursor", "type-pattern"), ["shard-caret-tpat", "shard-tpat"]),
+  (("cursor", "label"), ["shard-caret-label", "shard-label"]),
   (("hole", "error"), ["error-hole-fill"]),
   (("palette", "error-hole"), ["ERRHOLE"]),
   (("menu", "nut"), ["nut-menu"]),
@@ -396,107 +397,21 @@ let targets_of = (group: string, name: string): list(string) =>
 let polarity_target = "hazel-color-scheme";
 let contrast_target = "hazel-contrast";
 
-/* Not a color: the livelit syntax toggle's look (BuiltinsColorScheme's
-   reveal_field, + Eye + Triangle + Chevron + Nut). Published as the glyphs themselves, so a stylesheet draws
-   them with `content: var(...)`; [reveal_style] names the choice, for
-   anything that wants to branch on it. An unknown name is the eye. */
-let reveal_style_target = "hazel-livelit-reveal";
-let reveal_closed_target = "livelit-reveal-closed";
-let reveal_open_target = "livelit-reveal-open";
-let reveal_strike_target = "livelit-reveal-strike";
-/* How far the open glyph is turned, and how large the glyph is drawn:
-   a text glyph is smaller than the eye's emoji. */
-let reveal_turn_target = "livelit-reveal-turn";
-let reveal_size_target = "livelit-reveal-size";
-let reveal_targets = [
-  reveal_style_target,
-  reveal_closed_target,
-  reveal_open_target,
-  reveal_strike_target,
-  reveal_turn_target,
-  reveal_size_target,
-];
-let reveal_vars = (style: string): list((string, string)) => {
-  let eye = "\"\xF0\x9F\x91\x81\xEF\xB8\x8F\"";
-  let (style, closed, opened, strike, turn, size) =
-    switch (style) {
-    /* right while hidden, down while shown: the disclosure triangle */
-    | "triangle" => (
-        "triangle",
-        "\"\xE2\x96\xB8\"",
-        "\"\xE2\x96\xBE\"",
-        "0px",
-        "0deg",
-        "1.3em",
-      )
-    /* the same, lighter: one angle, turned down while shown */
-    | "chevron" => (
-        "chevron",
-        "\"\xE2\x9D\xAF\"",
-        "\"\xE2\x9D\xAF\"",
-        "0px",
-        "90deg",
-        "0.9em",
-      )
-    /* the hazelnut: shut, then its cap lifted off (RevealNut) */
-    | "nut" => ("nut", RevealNut.shut, RevealNut.open_, "0px", "0deg", "1em")
-    | _ => ("eye", eye, eye, "1.5px", "0deg", "1em")
-    };
-  [
-    (reveal_style_target, style),
-    (reveal_closed_target, closed),
-    (reveal_open_target, opened),
-    (reveal_strike_target, strike),
-    (reveal_turn_target, turn),
-    (reveal_size_target, size),
-  ];
-};
-
-/* Not a color: how Gamma offers a long type in full (BuiltinsColorScheme's
-   gamma_unfold_field, + Always + OnHover + RightClick), published as
-   always, hover or right-click. Gamma reads the applied value back
-   (gamma_unfold, set by ConfigurationMode.apply_colors) to class its box,
-   and the stylesheet branches on the class: a custom property's value is
-   not something a selector can test. An unknown name is always. */
-let gamma_unfold_target = "hazel-gamma-unfold";
-let gamma_unfold_style = (ctor: string): string =>
-  switch (String.lowercase(ctor)) {
-  | "onhover"
-  | "hover" => "hover"
-  | "rightclick"
-  | "right-click" => "right-click"
-  | _ => "always"
-  };
-let gamma_unfold_vars = (ctor: string): list((string, string)) => [
-  (gamma_unfold_target, gamma_unfold_style(ctor)),
-];
-let gamma_unfold: ref(string) = ref("always");
-
 /* Every CSS custom property the slide is responsible for. This, not
    `field_names`, is the output contract: it is what the stylesheets consume,
    what the tests check against, and what `theme_key` must be salted with. */
-let all_targets: list(string) =
-  [polarity_target, contrast_target, gamma_unfold_target]
-  @ reveal_targets
-  @ List.concat_map(~f=((g, n)) => targets_of(g, n), field_names);
+let all_targets: list(string) = [
+  polarity_target,
+  contrast_target,
+  ...List.concat_map(~f=((g, n)) => targets_of(g, n), field_names),
+];
 
 /* The type the editor threads in as `~ana`, so a slide that stops matching
    the contract goes red in the buffer. */
-let expected_type = CS.typ_with_reveal;
+let expected_type = CS.typ;
 
-/* A part of the value under the ascription the analysis gave it, of a
-   type it does not have: evaluation leaves that ascription stuck. So it
-   is for a slide saved before a field existed, whose scheme lacks the
-   toggle, or with the toggle as a string. The value under it is still
-   the slide's, and is read as it is. */
-let rec unascribed = (v: Exp.t): Exp.t =>
+let entries_of = (v: Exp.t): list(TupleEntry.t(Exp.t)) =>
   switch (v.term) {
-  | Asc(e, _) => unascribed(e)
-  | _ => v
-  };
-
-let entries_of = (v: Exp.t): list(Exp.t) =>
-  switch (unascribed(v).term) {
   | Tuple(es) => es
   | _ => []
   };
@@ -505,20 +420,16 @@ let entries_of = (v: Exp.t): list(Exp.t) =>
    one, but a field standing in for a family sets several. */
 let colors_of_group =
     (group_name: string, group: Exp.t): list((string, string)) =>
-  List.concat_map(
-    ~f=
-      (entry: Exp.t) =>
-        switch (entry.term) {
-        | TupLabel(l, v) =>
-          switch (l.term, C.of_exp(v)) {
-          | (Label(name), Some(c)) =>
-            let css = C.to_css(c);
-            List.map(~f=t => (t, css), targets_of(group_name, name));
-          | _ => []
-          }
-        | _ => []
-        },
-    entries_of(group),
+  List.concat_map(entries_of(group), ~f=entry =>
+    switch (
+      TupleEntry.known_label_name(entry),
+      C.of_exp(TupleEntry.value(entry)),
+    ) {
+    | (Some(name), Some(c)) =>
+      let css = C.to_css(c);
+      List.map(~f=t => (t, css), targets_of(group_name, name));
+    | _ => []
+    }
   );
 
 /* Read the evaluated slide back out as the CSS custom properties to write.
@@ -526,55 +437,35 @@ let colors_of_group =
    palette is published too, because it is what a saved user theme writes. */
 let decoded_vars = (value: Exp.t): list((string, string)) =>
   List.concat_map(
-    ~f=
-      (section: Exp.t) =>
-        switch (unascribed(section).term) {
-        | TupLabel(l, body) =>
-          switch (l.term) {
-          | Label("palette") => colors_of_group("palette", body)
-          | Label(l) when String.equal(l, CS.polarity_field) =>
-            switch (Unboxing.unbox(Atom(Bool), body)) {
-            | Matches(b) => [(polarity_target, b ? "dark" : "light")]
-            | _ => []
-            }
-          | Label(l) when String.equal(l, CS.contrast_field) =>
-            switch (Unboxing.unbox(Atom(Bool), body)) {
-            | Matches(b) => [(contrast_target, b ? "high" : "normal")]
-            | _ => []
-            }
-          | Label(l) when String.equal(l, CS.reveal_field) =>
-            switch (unascribed(body).term) {
-            /* + Eye + Triangle (CS.reveal_type) */
-            | Constructor(c, _) => reveal_vars(String.lowercase(c))
-            | _ =>
-              /* a slide saved while the choice was a string, "triangle" */
-              switch (Unboxing.unbox(Atom(String), unascribed(body))) {
-              | Matches(style) => reveal_vars(style)
-              | _ => []
-              }
-            }
-          | Label(l) when String.equal(l, CS.gamma_unfold_field) =>
-            switch (body.term) {
-            | Constructor(c, _) => gamma_unfold_vars(c)
-            | _ => []
-            }
-          /* roles nest one level deeper: group -> entries */
-          | Label("roles") =>
-            List.concat_map(
-              ~f=
-                (g: Exp.t) =>
-                  switch (g.term) {
-                  | TupLabel({ term: Label(gname), _ }, members) =>
-                    colors_of_group(gname, members)
-                  | _ => []
-                  },
-              entries_of(body),
-            )
-          | _ => []
-          }
-        | _ => []
-        },
     entries_of(value),
+    ~f=section => {
+      let body = TupleEntry.value(section);
+      switch (TupleEntry.known_label_name(section)) {
+      | Some("palette") => colors_of_group("palette", body)
+      | Some(l) when String.equal(l, CS.polarity_field) =>
+        switch (Unboxing.unbox(Atom(Bool), body)) {
+        | Matches(b) => [(polarity_target, b ? "dark" : "light")]
+        | _ => []
+        }
+      | Some(l) when String.equal(l, CS.contrast_field) =>
+        switch (Unboxing.unbox(Atom(Bool), body)) {
+        | Matches(b) => [(contrast_target, b ? "high" : "normal")]
+        | _ => []
+        }
+      /* roles nest one level deeper: group -> entries */
+      | Some("roles") =>
+        List.concat_map(
+          ~f=
+            g =>
+              switch (TupleEntry.known_label_name(g)) {
+              | Some(gname) => colors_of_group(gname, TupleEntry.value(g))
+              | None => []
+              },
+          entries_of(body),
+        )
+      | _ => []
+      };
+    },
   );
 
 /* All of the properties, or none of them.
@@ -586,15 +477,6 @@ let decoded_vars = (value: Exp.t): list((string, string)) =>
    honest answer to a slide that cannot fill the contract. */
 let css_vars_of_value = (value: Exp.t): list((string, string)) => {
   let vars = decoded_vars(value);
-  /* The toggle's look is the one optional part: a Colors slide saved
-     before it was a field still yields its colors, with the eye. */
-  let vars =
-    List.exists(vars, ~f=((t, _)) => String.equal(t, reveal_style_target))
-      ? vars : vars @ reveal_vars("eye");
-  /* ...and Gamma's unfold, a slide saved before it was a field: always. */
-  let vars =
-    List.exists(vars, ~f=((t, _)) => String.equal(t, gamma_unfold_target))
-      ? vars : vars @ gamma_unfold_vars("always");
   let produced =
     List.dedup_and_sort(~compare=String.compare, List.map(~f=fst, vars));
   List.equal(
@@ -630,3 +512,61 @@ let vars_of_source =
   }) {
   | _ => []
   };
+
+/* ── The committed slide's theme, without evaluating it ────────────────
+
+   Evaluating the slide takes hundreds of milliseconds in the browser, and
+   the committed one always gives the same result. That result is already
+   committed, as the stylesheet defaults in style/theme-generated.css, so the
+   file is embedded and read back. Test_ColorConfiguration checks it against
+   an evaluation of the slide, so a change that moves a color fails until
+   `make update-css-defaults` is run. */
+let vars_of_theme_css = (css: string): list((string, string)) =>
+  String.split_lines(css)
+  |> List.filter_map(~f=line =>
+       String.chop_prefix(line, ~prefix="  --")
+       |> Option.bind(~f=String.lsplit2(~on=':'))
+       |> Option.map(~f=((name, value)) =>
+            (
+              name,
+              value |> String.chop_suffix_exn(~suffix=";") |> String.strip,
+            )
+          )
+     );
+
+/* The file also carries a digest of its colors. A cached theme says which
+   digest it was computed beside (ConfigurationMode.theme_key), and one from
+   beside another is out of date: a change to how colors are computed moves
+   the committed ones too, and the test above then has the file rewritten.
+   The head script in index.html reads it under the same name. */
+let table_stamp_property = "hazel-theme-table";
+
+let table: Lazy.t(list((string, string))) =
+  lazy(vars_of_theme_css([%blob "../www/style/theme-generated.css"]));
+
+let table_stamp: Lazy.t(string) =
+  lazy(
+    List.Assoc.find_exn(
+      Lazy.force(table),
+      table_stamp_property,
+      ~equal=String.equal,
+    )
+  );
+
+let committed_vars: Lazy.t(list((string, string))) =
+  lazy(
+    List.Assoc.remove(
+      Lazy.force(table),
+      table_stamp_property,
+      ~equal=String.equal,
+    )
+  );
+
+let is_committed = (slide: Haz3lcore.PersistentZipper.t): bool =>
+  String.equal(slide.backup_text, source.backup_text);
+
+/* A slide's theme: from the table for the committed text, which includes a
+   user's copy that they have not changed, and evaluated otherwise. */
+let theme_of_slide =
+    (slide: Haz3lcore.PersistentZipper.t): list((string, string)) =>
+  is_committed(slide) ? Lazy.force(committed_vars) : vars_of_source(slide);

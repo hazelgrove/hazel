@@ -24,19 +24,10 @@ let endpoint_of = (p: Piece.t): endpoint => {
     | Tile(t) => Some(t.shards)
     | Grout(_)
     | Secondary(_)
-    | Projector(_)
-    | Splice(_) => None
+    | Splice(_)
+    | Projector(_) => None
     },
 };
-
-/* The tile frames of an ancestor stack. Projector and splice frames have
-   no shards to restore the caret to, so only tile frames are recorded and
-   searched; a caret inside a projector's splice falls back as for a lost
-   ancestor. */
-let tile_ancs = (ancestors: Ancestors.t): list(Ancestor.tile_anc) =>
-  List.filter_map(ancestors, ~f=((a, _): Ancestors.generation) =>
-    Ancestor.is_tile(a)
-  );
 
 /* None for empty or Buffer selections. */
 let get_selection_anchor_info =
@@ -147,12 +138,16 @@ let move_to_id_anc = (z: t, (id, shard, child_idx)): option(t) => {
   let z = move_to_start(z);
   let rec go = (z: t, best: option(t)): option(t) => {
     let match_opt =
-      List.find(
-        ~f=
-          (a: Ancestor.tile_anc) =>
-            Id.equal(a.id, id)
-            && Option.equal(Int.equal, a.shards |> fst |> List.hd, shard),
-        tile_ancs(z.relatives.ancestors),
+      List.find_map(z.relatives.ancestors, ~f=((a, _): Ancestors.generation) =>
+        switch (Ancestor.is_tile(a)) {
+        | Some(a)
+            when
+              Id.equal(a.id, id)
+              && Option.equal(Int.equal, a.shards |> fst |> List.hd, shard) =>
+          Some(a)
+        | Some(_)
+        | None => None
+        }
       );
     let (best, found_exact) =
       switch (match_opt) {
@@ -166,9 +161,14 @@ let move_to_id_anc = (z: t, (id, shard, child_idx)): option(t) => {
             | None => true
             | Some(best_z) =>
               switch (
-                List.find(
-                  ~f=(a: Ancestor.tile_anc) => Id.equal(a.id, id),
-                  tile_ancs(best_z.relatives.ancestors),
+                List.find_map(
+                  best_z.relatives.ancestors,
+                  ~f=((a, _): Ancestors.generation) =>
+                  switch (Ancestor.is_tile(a)) {
+                  | Some(a) when Id.equal(a.id, id) => Some(a)
+                  | Some(_)
+                  | None => None
+                  }
                 )
               ) {
               | Some(best_anc) =>
@@ -285,37 +285,26 @@ let transform = (z: Zipper.t, f: Segment.t => Segment.t): Zipper.t => {
   let refractors = z.refractors;
   let predecessor_ids = collect_predecessor_ids(z);
   let ancestor_ids =
-    tile_ancs(z.relatives.ancestors)
-    |> List.map(~f=(anc: Ancestor.tile_anc) =>
-         (
-           anc.id,
-           anc.shards |> fst |> List.hd,
-           List.length(fst(anc.children)),
+    z.relatives.ancestors
+    |> List.filter_map(~f=((anc: Ancestor.t, _sibs)) =>
+         Option.map(Ancestor.is_tile(anc), ~f=(anc: Ancestor.tile_anc) =>
+           (
+             anc.id,
+             anc.shards |> fst |> List.hd,
+             List.length(fst(anc.children)),
+           )
          )
        );
   let selection_anchor = get_selection_anchor_info(~cursor_edge, z);
 
   let current_seg = Zipper.unselect_and_zip(z);
   let new_seg = f(current_seg);
-  let splice = Zipper.splice_context(z);
   let z = Zipper.unzip(~direction=Left, new_seg);
 
   let z = {
     ...z,
     refractors,
   };
-  /* the walks below stay in the caret's frame */
-  let z =
-    switch (splice) {
-    | None => z
-    | Some(splice_id) =>
-      Move.enter_splice_by_id(
-        ~projectors=Segment.projectors(new_seg),
-        ~splice_id,
-        z,
-      )
-      |> Option.value(~default=z)
-    };
 
   let (z, found_exact) =
     reposition_cursor(

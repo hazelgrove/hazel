@@ -74,15 +74,23 @@ module IdTag = {
     lexeme: None,
   };
 
-  /* Constant annotation with invalid id and empty secondary (for temporary terms).
-     Returns the same physical object every call, enabling phys_equal checks. */
-  let temp_value: t = {
+  /* Create annotation with invalid id and empty secondary (for temporary terms) */
+  let temp = (): t => {
+    //TODO(andrew): understand why this is thunked
     ids: [Id.invalid],
     secondary: empty_secondary,
     incomplete: [],
     lexeme: None,
   };
-  let temp = (): t => temp_value;
+
+  let is_temp = ({ ids, _ }: t): bool =>
+    List.equal(Id.equal, ids, [Id.invalid]);
+
+  /* Replace an invalid temp id with a fresh id, preserving secondary */
+  let replace_temp = (tag: t): t => {
+    ...tag,
+    ids: is_temp(tag) ? [Id.mk()] : tag.ids,
+  };
 
   /* Create annotation with specific ids and empty secondary.
      Use for internally-generated terms that don't touch surface syntax. */
@@ -109,7 +117,21 @@ module IdTag = {
     lexeme,
   };
 
-  let rep_id = ({ ids, _ }: t) => List.hd(ids);
+  let rep_id = ({ ids, _ }: t) => List.hd_exn(ids);
+
+  /* The parens a hole keeps for a postfix `(…)` (`a(b)`, `A(Int)` outside a
+     sum) are a node that MakeTerm makes up, so they follow the id rule at
+     `derived`: an id derived from the paren tile's, distinct from the hole's
+     (statics keys its info by id), printed under the paren tile's id.
+     Copies replace the two ids independently. Keep the opening token on
+     this synthetic node so postfix parens still differ from grouping. */
+  let hole_parens = (id: Id.t): t => {
+    ...mk_internal([Id.derive(~salt="hole-parens", id)]),
+    lexeme: Some("("),
+  };
+
+  let is_hole_parens = (ann: t) =>
+    Option.equal(String.equal, ann.lexeme, Some("("));
 
   /* Display-significant, id-free projection of an annotation: lexemes
      (editing an unknown operator @@ -> @@@ changes display and
@@ -123,9 +145,11 @@ module IdTag = {
     lexeme: option(string),
     /* per incomplete tile: (present shards, [(shard, len)] prefixes) */
     masks: list((list(int), list((int, int)))),
+    /* a sum type written with one (ConstructorMap.has_leading_plus) */
+    leading_plus: bool,
   };
 
-  let annotation_entry_of = (ann: t): annotation_entry => {
+  let annotation_entry_of = (~leading_plus, ann: t): annotation_entry => {
     lexeme: ann.lexeme,
     masks:
       List.map(ann.incomplete, ~f=((_, m: incomplete_mask)) =>
@@ -134,6 +158,7 @@ module IdTag = {
           List.map(m.prefixes, ~f=(p: shard_prefix) => (p.shard, p.len)),
         )
       ),
+    leading_plus,
   };
 };
 
@@ -229,35 +254,6 @@ let unwrap = (x: t('a)) => (
     };
   },
 );
-
-/* A term as an elaboration holds it: without its secondary (below). */
-let strip_secondary = (x: t('a)): t('a) =>
-  phys_equal(x.annotation.secondary, IdTag.empty_secondary)
-    ? x
-    : Annotated.{
-        term: x.term,
-        annotation: {
-          ...x.annotation,
-          secondary: IdTag.empty_secondary,
-        },
-      };
-
-/* unwrap, for building an elaboration: the rewrapped term keeps its ids
-   but not the source's whitespace and comments (secondary). Nothing reads
-   an elaboration's secondary -- only FastParse prints with it, from parsed
-   source -- and it was about a third of every program sent to the eval
-   worker, a run of pieces, each with its own id, at every node. */
-let unwrap_elab = (x: t('a)) => (
-  x.term,
-  term' =>
-    Annotated.{
-      term: term',
-      annotation: {
-        ...x.annotation,
-        secondary: IdTag.empty_secondary,
-      },
-    },
-);
 let rep_id = ({ annotation: { ids, _ }, _ }: Annotated.t('a, IdTag.t)) =>
   List.hd_exn(ids);
 
@@ -283,35 +279,94 @@ let fast_copy = (id, { term, annotation }: t('a)): t('a) => {
 
 let ids = ({ annotation: { ids, _ }, _ }: t('a)) => ids;
 
+let own_ids = (ids: list(Id.t)): list(Id.t) =>
+  switch (ids) {
+  | [id, _, ..._] when Id.is_implicit(id) => [id]
+  | []
+  | [_, ..._] => ids
+  };
+
+let place = ({ annotation: { ids, _ }, _ }: t('a)): Id.t =>
+  switch (ids) {
+  | [id, place, ..._] when Id.is_implicit(id) => place
+  | []
+  | [_, ..._] => List.hd_exn(ids)
+  };
+
+let is_temp = ({ annotation, _ }: t('a)): bool =>
+  IdTag.is_temp(annotation);
+
 /* Replace invalid temp ids with fresh ids, preserving secondary */
-let replace_temp =
-    ({ term, annotation: { ids, secondary, incomplete, lexeme } }: t('a))
-    : t('a) => {
+let replace_temp = ({ term, annotation }: t('a)): t('a) => {
   term,
-  annotation: {
-    ids: List.equal(Id.equal, ids, [Id.invalid]) ? [Id.mk()] : ids,
-    secondary,
-    incomplete,
-    lexeme,
-  },
+  annotation: IdTag.replace_temp(annotation),
 };
 
-type annotation_entry = IdTag.annotation_entry;
+/* What the nodes of a term are annotated with, in the order of a traversal:
+   how many nodes there are, and those with something to compare, few in most
+   terms, each with the number of nodes before it, the latest first. */
+[@deriving eq]
+type annotation_trace = {
+  nodes: int,
+  annotated: list((int, IdTag.annotation_entry)),
+};
 
-let annotation_entry_of = (t: t(_)): annotation_entry =>
-  IdTag.annotation_entry_of(t.annotation);
+let no_annotations = {
+  nodes: 0,
+  annotated: [],
+};
+
+let trace_node =
+    (~leading_plus, { nodes, annotated }, t: t(_)): annotation_trace => {
+  nodes: nodes + 1,
+  annotated:
+    switch (t.annotation) {
+    | { lexeme: None, incomplete: [], _ } when !leading_plus => annotated
+    | annotation => [
+        (nodes, IdTag.annotation_entry_of(~leading_plus, annotation)),
+        ...annotated,
+      ]
+    },
+};
+
+let append_trace = (before, after): annotation_trace => {
+  nodes: before.nodes + after.nodes,
+  annotated:
+    List.map(after.annotated, ~f=((n, entry)) => (before.nodes + n, entry))
+    @ before.annotated,
+};
+
+/* Whether the entries of two nodes are equal, but for leading_plus, for which
+   it would need their terms. Hardly any node has a lexeme or
+   a mask, so this makes no entry for the others. */
+let same_annotation_entry =
+    ({ annotation: a, _ }: t(_), { annotation: b, _ }: t(_)): bool =>
+  switch (a, b) {
+  | (
+      { lexeme: None, incomplete: [], _ },
+      { lexeme: None, incomplete: [], _ },
+    ) =>
+    true
+  | (
+      { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },
+      { lexeme: Some(_) | None, incomplete: [] | [_, ..._], _ },
+    ) =>
+    IdTag.equal_annotation_entry(
+      IdTag.annotation_entry_of(~leading_plus=false, a),
+      IdTag.annotation_entry_of(~leading_plus=false, b),
+    )
+  };
 
 /* Pair a structural equality with an in-order annotation trace check so
-   lexeme-only and tile-completion-only edits invalidate caches/reuse. */
+   lexeme-only and tile-completion-only edits invalidate caches/reuse.
+   A term is asked about itself first: the walks below are as long as the
+   term, and the traces build it again. */
 let with_annotation_trace =
-    (
-      ~trace: 'a => list(annotation_entry),
-      ~eq: ('a, 'a) => bool,
-      a: 'a,
-      b: 'a,
-    )
+    (~trace: 'a => annotation_trace, ~eq: ('a, 'a) => bool, a: 'a, b: 'a)
     : bool =>
-  eq(a, b) && List.equal(IdTag.equal_annotation_entry, trace(a), trace(b));
+  phys_equal(a, b)
+  || eq(a, b)
+  && equal_annotation_trace(trace(a), trace(b));
 
 module FreshGrammar =
   Grammar.Factory({

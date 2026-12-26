@@ -324,8 +324,7 @@ let static_error_inside_fold = () => {
 };
 
 /* The parentheses directly around a marked tuple are drawn with its mark. */
-let tuple_mark_drawn_over_parens = () => {
-  let src = "let p : (Int, Int) = (1, 2, 3) in p";
+let tuple_mark_drawn_over_parens = (src: string, ()) => {
   let editor = editor_of_src(src);
   let statics = statics_of_editor(editor);
   let exp =
@@ -359,7 +358,7 @@ let tuple_mark_drawn_over_parens = () => {
   let drawn =
     Haz3lcore.ErrorSites.drawn(
       ~info_map=statics.info_map,
-      ~measured=Haz3lcore.CachedSyntax.measured(editor.syntax),
+      ~measured=editor.syntax.measured,
       statics.error_ids,
     );
   check(
@@ -382,7 +381,7 @@ let error_inside_fold_located_at_projector = (src: string, ()) => {
     let shown =
       Haz3lcore.ErrorSites.located(
         ~info_map=statics.info_map,
-        ~measured=Haz3lcore.CachedSyntax.measured(editor.syntax),
+        ~measured=editor.syntax.measured,
         error,
       );
     check(
@@ -392,10 +391,7 @@ let error_inside_fold_located_at_projector = (src: string, ()) => {
       switch (shown) {
       | Some(id) =>
         Haz3lcore.Id.Map.mem(editor.syntax.projectors, id)
-        && Haz3lcore.Measured.find_opt_by_id(
-             id,
-             Haz3lcore.CachedSyntax.measured(editor.syntax),
-           )
+        && Haz3lcore.Measured.find_opt_by_id(id, editor.syntax.measured)
         != None
       | None => false
       },
@@ -412,11 +408,7 @@ let error_arms = (src: string) => {
   let statics = statics_of_editor(editor);
   let (measured_ids, unmeasured_ids) =
     List.partition_tf(statics.error_ids, ~f=id =>
-      Haz3lcore.Measured.find_by_id(
-        id,
-        Haz3lcore.CachedSyntax.measured(editor.syntax),
-      )
-      != None
+      Haz3lcore.Measured.find_by_id(id, editor.syntax.measured) != None
     );
   let nodes = (~is_warning, ~simple_indication, id) =>
     Web.Arms.Errors.nodes_of_id(
@@ -864,10 +856,74 @@ let other_sorts_no_syntax_error = () =>
           [[Mark.BadToken("?")], [Mark.IsMulti], [Mark.TypParseFailure]],
         ),
     List.map(~f=s => Language.Sort.Drv(s), Language.DrvSort.all)
-    @ [Any, TPat, Rul, Mod, Sig, MPat],
+    @ [Any, TPat, Rul, Mod, MPat],
+  );
+
+/* A broken item of a module or of a signature is listed once, as what it is,
+   and leaves the items around it alone. */
+let broken_item = ((src, wrong)) => {
+  let (_, problems) = from_string_exn(src);
+  check(
+    list(pair(string, string)),
+    src,
+    wrong,
+    List.map(problems, ~f=(p: ProblemCollection.problem) =>
+      (
+        ProblemCollection.show_problem_category(p.category),
+        switch (p.source) {
+        | FromInfo(ci) => Language.Info.cls_label(ci)
+        | Structural(s) => s
+        | FromProjector(_) => "projector"
+        },
+      )
+    ),
+  );
+};
+
+let broken_items_of_a_module =
+  List.map(
+    ~f=((item, wrong)) => ("{ let x = 1; " ++ item ++ " }", wrong),
+    [
+      ("1 @@ 2", [("Syntax", "Broken expression")]),
+      ("1 @@ 2; let y = 3", [("Syntax", "Broken expression")]),
+      ("1abc", [("Syntax", "Invalid expression")]),
+      ("$; let y = 3", [("Syntax", "Invalid expression")]),
+      ("?", []),
+    ],
+  );
+
+let broken_items_of_a_signature =
+  List.map(
+    ~f=
+      ((item, wrong)) =>
+        ("let s : { let x : Int; " ++ item ++ " } = ? in s", wrong),
+    [
+      ("1 @@ 2", [("Syntax", "Broken expression")]),
+      ("1 @@ 2; let y : Int", [("Syntax", "Broken expression")]),
+      ("1abc", [("Syntax", "Invalid signature item")]),
+      ("$; let y : Int", [("Syntax", "Invalid signature item")]),
+      ("1 + 2", [("Syntax", "Broken signature item")]),
+      ("[1]", [("Syntax", "Broken signature item")]),
+      ("(1, 2)", [("Syntax", "Broken signature item")]),
+      ("if true then 1 else 2", [("Syntax", "Broken signature item")]),
+      (
+        "1; 2",
+        [
+          ("Syntax", "Invalid signature item"),
+          ("Syntax", "Invalid signature item"),
+        ],
+      ),
+      ("?", []),
+    ],
   );
 
 let is_syntax_error_cases = [
+  test_case("Broken items of a module", `Quick, () =>
+    List.iter(~f=broken_item, broken_items_of_a_module)
+  ),
+  test_case("Broken items of a signature", `Quick, () =>
+    List.iter(~f=broken_item, broken_items_of_a_signature)
+  ),
   test_case("Exp: highest mark decides", `Quick, exp_pat_syntax_error(Exp)),
   test_case("Pat: highest mark decides", `Quick, exp_pat_syntax_error(Pat)),
   test_case("Typ: any bad token or parse failure", `Quick, typ_syntax_error),
@@ -877,76 +933,6 @@ let is_syntax_error_cases = [
     other_sorts_no_syntax_error,
   ),
 ];
-
-let static_ids = (problems: list(ProblemCollection.problem)) =>
-  List.filter_map(problems, ~f=(p: ProblemCollection.problem) =>
-    p.category == Static ? Some(p.id) : None
-  );
-
-/* A livelit use is always inside a projector, so its expansion error hit
-   this every time: once on `^s(model)`, once on the projector.
-
-   This definition is wrong in a way the DEFINITION-SITE check sees: expand
-   returns the Model where Expansion says String, and `Functional(f)` is
-   analyzed against `Model -> Expansion` where it is written. It used to be
-   two problems -- one at the definition, one at the deduplicated use --
-   and it is now one, because eager definition-site checking makes the
-   use-site check vacuous for a functional livelit: f(model) has type
-   Expansion at every use, so there is nothing left for the use to catch.
-
-   The dedup this test exists for is still what it measures: the projector
-   must add none. That is the second assertion, and it is unaffected. */
-let livelit_def = {|{
-type Model = Int;
-type Action = Int;
-type Expansion = String;
-let init = Pure(0);
-let update = fun m -> fun a -> Pure(a);
-let view = fun m -> Pure(Html.text(""));
-let expand = Functional(fun m : Model -> m)
-}|};
-
-let projected_use_reports_one_error = () => {
-  let count = s => {
-    let (_, problems) = from_string_exn(s);
-    count_by_category(Static, problems);
-  };
-  let bare = count("let ^s = " ++ livelit_def ++ " in ^s(1)");
-  check(
-    int,
-    "a mistyped expansion is reported once, at the definition",
-    1,
-    bare,
-  );
-  check(
-    int,
-    "the same use inside its projector: the projector adds none",
-    bare,
-    count("let ^s = " ++ livelit_def ++ " in ^^livelit(^s(1))"),
-  );
-};
-
-let projected_use_reports_a_visible_id = () => {
-  /* The marked application lives under the projector and so has no
-     measurement of its own; the row must land on the projector, which
-     the user can see and click. */
-  let (ctx, problems) =
-    from_string_exn("let ^s = " ++ livelit_def ++ " in ^^livelit(^s(1))");
-  /* Asserted of EVERY reported id rather than of a single one: the
-     definition-site check reports beside the use, and the property that
-     matters -- a row lands somewhere the reader can click -- is owed by
-     both. */
-  let ids = static_ids(problems);
-  check(bool, "the use is reported at all", true, ids != []);
-  check(
-    bool,
-    "every reported id is in measured",
-    true,
-    List.for_all(ids, ~f=id =>
-      Haz3lcore.Measured.find_by_id(id, ctx.measured) != None
-    ),
-  );
-};
 
 let collect_cases = [
   test_case("Clean program has no errors", `Quick, clean_program),
@@ -1000,16 +986,6 @@ let collect_cases = [
     `Quick,
     wrapped_error_listed_once({|let x : Int = ((((("s"))))) in x|}),
   ),
-  test_case(
-    "A projected livelit use reports one error",
-    `Quick,
-    projected_use_reports_one_error,
-  ),
-  test_case(
-    "A hidden marked term reports at its projector",
-    `Quick,
-    projected_use_reports_a_visible_id,
-  ),
 ];
 
 let nearest_measured_id_cases = [
@@ -1036,7 +1012,12 @@ let nearest_measured_id_cases = [
   test_case(
     "A tuple's mark is drawn over its parentheses",
     `Quick,
-    tuple_mark_drawn_over_parens,
+    tuple_mark_drawn_over_parens("let p : (Int, Int) = (1, 2, 3) in p"),
+  ),
+  test_case(
+    "so is one checked under an implicit typfun (2955/F19)",
+    `Quick,
+    tuple_mark_drawn_over_parens("let p : (a, b) = (1, 2, 3) in p"),
   ),
   test_case(
     "An error inside a fold is shown at the projector",
@@ -1097,7 +1078,151 @@ let make_cases = [
   ),
 ];
 
+/* Where the caret stops, marked with |, when going from problem to problem as
+   many times as there are marks in [expected]. The first stop is written
+   first. */
+let stops = (name, program, ~d, expected: list(string)) =>
+  test_case(
+    name,
+    `Quick,
+    () => {
+      let start =
+        Test_Editing.perform(
+          editor_of_src(program).state.zipper,
+          [
+            Haz3lcore.Action.Move(
+              switch (d) {
+              | Util.Direction.Left => End
+              | Right => Start
+              },
+            ),
+          ],
+        );
+      let (_, shown) =
+        List.fold_map(
+          expected,
+          ~init=start,
+          ~f=(z, _) => {
+            let z =
+              Test_Editing.perform(
+                z,
+                [Haz3lcore.Action.Move(Goal(NextProblem(d)))],
+              );
+            (z, Haz3lcore.Printer.of_zipper(~caret="|", z));
+          },
+        );
+      check(list(string), program, expected, shown);
+    },
+  );
+
+/* No position indicates a + without spaces, so the caret goes beside it. After
+   the last problem comes the first again. */
+let stops_cases = [
+  stops(
+    "tight operators, to the right",
+    "let t : (String, String) = (1+2, 3+4) in t",
+    ~d=Right,
+    [
+      "let t : (String, String) = (1+|2, 3+4) in t",
+      "let t : (String, String) = (1+2, 3+|4) in t",
+      "let t : (String, String) = (1+|2, 3+4) in t",
+    ],
+  ),
+  stops(
+    "tight operators, to the left",
+    "let t : (String, String) = (1+2, 3+4) in t",
+    ~d=Left,
+    [
+      "let t : (String, String) = (1+2, 3+|4) in t",
+      "let t : (String, String) = (1+|2, 3+4) in t",
+      "let t : (String, String) = (1+2, 3+|4) in t",
+    ],
+  ),
+  /* The call's error is at its closing parenthesis, after its argument's */
+  stops(
+    "a call and its argument, to the right",
+    "let f : Int -> Int = ? in \"a\"++f(\"s\")",
+    ~d=Right,
+    [
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+      "let f : Int -> Int = ? in \"a\"++f(\"s\")|",
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+    ],
+  ),
+  stops(
+    "a call and its argument, to the left",
+    "let f : Int -> Int = ? in \"a\"++f(\"s\")",
+    ~d=Left,
+    [
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+      "let f : Int -> Int = ? in \"a\"++f(\"s\")|",
+      "let f : Int -> Int = ? in \"a\"++f(|\"s\")",
+    ],
+  ),
+];
+
+/* The sidebar marks the problem that the inspector shows at the caret */
+let test_active_row = () =>
+  List.iter(
+    [
+      ("let p = (a=1, b=2) in p.z|", 1),
+      ("let p = (a=1, b=2) in p|.z", 0),
+      ("1 + true|", 1),
+    ],
+    ~f=((marked, expected)) => {
+      let col = String.index_exn(marked, '|');
+      let z =
+        Test_Editing.perform(
+          editor_of_src(String.filter(marked, ~f=c => !Char.equal(c, '|'))).
+            state.
+            zipper,
+          [Haz3lcore.Action.Move(Start)]
+          @ List.init(col, ~f=_ =>
+              Haz3lcore.Action.Move(Local(Right, ByChar))
+            ),
+        );
+      let editor = Haz3lcore.Editor.Model.mk(z, ~root=Exp);
+      let statics = statics_of_editor(editor);
+      let collection =
+        ProblemCollection.make(
+          ~display_warnings=false,
+          [
+            {
+              label: None,
+              sources: [
+                {
+                  statics,
+                  syntax: editor.syntax,
+                },
+              ],
+            },
+          ],
+        );
+      let active =
+        Web.ProblemSidebar.view(
+          ~globals=
+            Web.Globals.Model.init(~settings=Web.Settings.Model.init, ()),
+          ~cursor={
+            ...Web.Cursor.empty,
+            info: Haz3lcore.Indicated.ci_of(z, statics.info_map),
+            inspected: Haz3lcore.Indicated.presented_ci(z, statics.info_map),
+          },
+          ~collection,
+        )
+        |> Virtual_dom_test_helpers.Node_helpers.unsafe_convert_exn
+        |> Virtual_dom_test_helpers.Node_helpers.select(
+             ~selector=".problem-row.active",
+           );
+      check(int, marked, expected, List.length(active));
+    },
+  );
+
 let tests = [
+  (
+    "ProblemCollection.ActiveRow",
+    [test_case("the inspected problem", `Quick, test_active_row)],
+  ),
+  ("ProblemCollection.Stops", stops_cases),
   ("ProblemCollection.Collect", collect_cases),
   ("ProblemCollection.NearestMeasuredId", nearest_measured_id_cases),
   ("ProblemCollection.Make", make_cases),

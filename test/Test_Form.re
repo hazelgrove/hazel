@@ -8,7 +8,7 @@ let prefix_forms = (): list(string) => {
     Form.forms
     |> List.map(~f=((_, def: Form.def)) => def.label)
     |> List.dedup_and_sort(~compare=List.compare(String.compare));
-  let rec prefixes = (label: Label.t): list(Label.t) =>
+  let rec prefixes = (label: FormLabel.t): list(FormLabel.t) =>
     switch (List.rev(label)) {
     | []
     | [_] => []
@@ -48,8 +48,6 @@ let tests = (
           "module = -> module",
           "module = in -> module",
           "module = in -> module =",
-          "type = -> type",
-          "type = in -> type",
           "type = in -> type =",
         ],
         prefix_forms(),

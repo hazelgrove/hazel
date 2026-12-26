@@ -33,7 +33,6 @@ let microscope2: Virtual_dom.Vdom.Node.t;
 let next: Virtual_dom.Vdom.Node.t;
 let prev: Virtual_dom.Vdom.Node.t;
 let infoIcon: Virtual_dom.Vdom.Node.t;
-let play: Virtual_dom.Vdom.Node.t;
 let entail: Virtual_dom.Vdom.Node.t;
 let filbert: Virtual_dom.Vdom.Node.t;
 let circle_with_check: Virtual_dom.Vdom.Node.t;
