@@ -1,9 +1,17 @@
 # Reading: type arguments of constructors found by the solver
 
 Read at 7337a23d68, against the merge base ff74b28322 with `try/hole-inference-2`
-("before" below). *This file is written as the reading goes on; the last section says what is still missing.*
+("before" below).
 
 Each program was run on both builds. "Sure" means reproduced, with the cause found in the code.
+
+I ran 285 programs of my own on both builds, and 2,200 generated ones. Types, errors, inspector texts and values come from a
+throwaway driver that calls the same functions as `./hazel analyze` and `./hazel run`. Nothing is repaired.
+
+**In one paragraph.** Where the types are written, or found from what is beside, the step is right, and it finds much more than before. The trouble is
+a constructor without an argument, `None`, `Leaf`, `Nil`: it stays a `poly` inside lists, arguments and tuples, and nothing there
+expects one. Then programs give a **wrong value without an error** (1, 4), or everyday ones are refused (2, 3, 5). I would settle 1 to 5
+before the pull request; one decision (question 1) covers 2 to 5, and 1 needs evaluation as well.
 
 ## Faults
 
@@ -25,9 +33,9 @@ Each program was run on both builds. "Sure" means reproduced, with the cause fou
   - `let x : ? = Some in case x(3) | Some(n) => n | _ => 9 end`: 3 → stuck
   - `type L(a) = + Nil + Cons(a, L(a))` and an unannotated `len`: `len(Nil)`: 0 → stuck
 
-- **Should:** type-inference.md: "`None` can stay polymorphic"; "A program is accepted" must mean that its value is the
-  one the written program has, and `is_none(None@<Int>)` is `true`. The doc's rows 3, 7 and 40 all keep
-  `None` a value of its sum.
+- **Should:** type-inference.md: "A bare polymorphic value can stay polymorphic", and a type argument is no part of what a
+  program computes: `is_none(None@<Int>)` is `true`. No sentence of the design allows another value here, and the table of 40
+  has no program that gives a bare constructor to a `case` through a `?`.
 - **Place:** `None` reaches the `?` as `Constructor("None", poly a -> Option(a))`, without type arguments.
   `Ascriptions.is_nullary` (Ascriptions.re:125) says "takes an argument" for any `Poly`. So
   Unboxing.re:169 gives `DoesNotMatch` for the pattern `None`, and the cast of it stays for ever
@@ -55,7 +63,7 @@ Each program was run on both builds. "Sure" means reproduced, with the cause fou
 - Also: the same `fold` with an unannotated step function (before: `Some(5)`); `fold([1, 2], Leaf, insert)` for
   `insert : (Tree(Int), Int) -> Tree(Int)`; `let r : Tree(Bool) = get(Some(Node(Leaf, false, Leaf)), Leaf) in r` for
   `get : (Option(a), a) -> a`; and with an annotation that says everything,
-  `let r : (Option(String), Bool) = id((None, false)) in r`: "Expecting type (Option(String), Bool) but got inconsistent
+  `let r : (Option(String), Bool) = id(id((None, false))) in r` (one `id` is accepted): "Expecting type (Option(String), Bool) but got inconsistent
   type ((poly a -> Option(a)), Bool)".
 - **Should:** "The list needs an instance of the polymorphic value `None` to go with the monomorphic `Some(3)`" is
   as true for two arguments as for two elements. `fold(xs, [], f)` works. When the builtin `fold` gets its
@@ -194,3 +202,38 @@ All of these had no error before, and the right value.
 - The generators: `gen_constructors` puts two values beside each other in a list, a branch or an `==`. It draws no `::`, no `@`,
   no variable bound to a bare constructor, no function without an annotation and no `None` as an argument. Those
   are the shapes of points 1 to 5.
+
+## What I tried that was right
+
+- **Accepted programs with their types known.** 2,200 generated programs (options, eithers, trees, lists, tuples, `let`, `case`, `==`, three polymorphic
+  functions; no function without an annotation), left out and written. The 1,498 that are accepted now have the
+  value of the written program, all of them, and its type, but for a bare constructor's `poly`. About 700 others have an error now and had
+  none before: 335 a missing argument, 335 a mismatch, 30 a clash. I read about 40 of these; each was one of points 2 to 5 or question 2.
+- **Joins:** `[None, Some(1)]` in each order, in tuples, in labeled rows, under an alias, `[L(1), R(true)]`, `if` with a `let` in each branch, three branches,
+  `L(1) == R(true)`, a bound `n = None` used at two types.
+- **Annotations:** the expected sum selects the declaration with two types of one constructor name; swapped and partial aliases (`F(a, b) = E(b, a)`).
+- **Recursion:** trees, chains, `Rose(a, [Rose(a)])`, `Perfect(a)` with `Perfect((a, a))`, `T(a, Option(T(a)))`, labeled payloads in another order.
+- **Functions:** `ap(Some, 3)`, `comp(Some, Some)(3)`, `map(_, Some)([1, 2])`, `Pair(_, true)(1)`, `3 |> Some`, under `poly` and `typfun`,
+  `bind` for results, `f@<Int>(3)` for `f : ? = Some`.
+- **Labels:** `p == Some(1)` for a payload `(v=Int)`, stuck before, is `true`.
+- **Modules:** a member that is a bare constructor used at two types, a signature that gives it its type, a second name, a function that returns a
+  module. A bare `empty` in a module of stacks now works for each element type.
+- **Real errors now found:** `[Some(1), Some(true)]`, `P(1, true)` for `P(a, a)`.
+- **Inspector:** `Some` in `Some(3)` reads `Int -> Option(Int)`, a bare `None` its declaration, a missing argument its message; in a pattern the type
+  found for the scrutinee.
+- **Editing:** 2,678 edits of a number or a truth value, one after the other with the cache kept: the value is always that of a run from scratch. No type or error
+  changed when a program was read again with new ids.
+- **Cost:** 1,000 `Some(i)` 246 to 599 ms, 1,000 of `None` and `Some` in turn 217 to 694, the same with an annotation 212 to 119, 1,000 `id(i)` 515 to 306
+  (means of four runs in one process). It grows with the length. `Some(Some(...))`, 1 to 12 deep: at most 17 ms.
+- **The laws can fail:** I switched off one rule at a time in a copy (the argument from a name, labels from a join, the name kept at a join, fields of
+  tuples, the order of the facts, the named payload, the family's name in `rec`). Each time a test of `Inference` or `Statics.Naming` failed.
+- The quick suite and `make ci-test-perf` pass at 7337a23d68.
+
+## What I did not try
+
+- The editor itself in a browser. I read the code of completion (it asks `exp_typ`, the same rule) and did not run it; nor the stepper, or
+  probes on an instance.
+- Edits that add or take away parts of a program, and an unfinished program key by key.
+- `bench/perf-compare.sh`; the times above are from my driver.
+- Modules with constructors by path (`M.Pack(3)`): refused before and now, as they are no members.
+- The six laws of page.md one by one, and other random seeds of the repository's laws.
