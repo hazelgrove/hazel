@@ -1006,8 +1006,14 @@ let rec gen_exp_sized = (~minimal_idents: bool, n: int): QCheck.Gen.t(exp) => {
             Filter(fa, e1, e2);
           },
           {
-            let* e1 = self((n - 1) / 2);
-            let+ e2 = self((n - 1) / 2);
+            /* Two distinct print sites can be reused independently after
+               a literal edit. Random identifiers rarely call print at all. */
+            let part = self((n - 1) / 2);
+            let print = map(i => ApExp(Var("print"), Atom(Int(i))), gen_integer_literal);
+            let+ (e1, e2) =
+              n < 7
+                ? pair(part, part)
+                : oneof_weighted([(3, pair(part, part)), (1, pair(print, print))]);
             Seq(e1, e2);
           },
           {

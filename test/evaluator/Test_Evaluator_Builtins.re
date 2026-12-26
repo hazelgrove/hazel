@@ -209,5 +209,28 @@ let tests = (
         parse_and_evaluate_test(expected, program)
       )
     ),
+    /* The value immediately past this host's system integer range.
+       Exercise builtins whose result is small for arbitrarily large inputs. */
+    test_case("A huge exponent can have a tiny result", `Quick, () =>
+      parse_and_evaluate_test(
+        "(0, 1, 0, 1)",
+        {|let n = int_of_sint(max_sint) + 1 in
+          (0 ** n, 1 ** n, (-1) ** (n + 1) + 1, int_of_nat(use Nat in 1 ** nat_of_int(n)))|},
+      )
+    ),
+    test_case("RGB clamps before narrowing to a byte", `Quick, () =>
+      parse_and_evaluate_test(
+        "true",
+        {|let n = int_of_sint(max_sint) + 1 in
+          color_lightness(Rgb(n, -n, 128)) ==. color_lightness(Rgb(255, 0, 128))|},
+      )
+    ),
+    test_case("Search clamps even an unbounded offset", `Quick, () =>
+      parse_and_evaluate_test(
+        "(0, 1)",
+        {|let n = int_of_sint(max_sint) + 1 in
+          (string_search("a", "a", -n), string_search("$", "a", n))|},
+      )
+    ),
   ],
 );

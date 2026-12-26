@@ -528,19 +528,11 @@ module Color = {
             Unboxing.unbox(Atom(Int), g),
             Unboxing.unbox(Atom(Int), b),
           ) {
-          /* Hazel Ints are arbitrary-precision, so a byte has to come back
-             through `Bigint.to_int`; anything outside 0..255 is clamped
-             rather than rejected, since a picker drag can overshoot. */
+          /* A picker drag can overshoot. Clamp to a byte even if the
+             component is too large for a system integer. */
           | (Matches(r), Matches(g), Matches(b)) =>
-            let byte = v =>
-              switch (Bigint.to_int(v)) {
-              | Some(i) => Some(min(255, max(0, i)))
-              | None => None
-              };
-            switch (byte(r), byte(g), byte(b)) {
-            | (Some(r), Some(g), Some(b)) => Some(Rgb(r, g, b))
-            | _ => None
-            };
+            let byte = v => min(255, max(0, Util.Bigint.to_int_saturating(v)));
+            Some(Rgb(byte(r), byte(g), byte(b)));
           | _ => None
           }
         | _ => None

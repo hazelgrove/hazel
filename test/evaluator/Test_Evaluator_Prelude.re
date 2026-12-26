@@ -186,7 +186,8 @@ let calls_made = (~step_limit: int, term: Exp.t): list(list(Id.t)) => {
 
 /* Checks that two runs of `term` have the same samples: at each probe, the
    same values from the same calls with the same bindings, in the same order,
-   and the same word for the pinned call (Sample.mk_pinned).
+   the same order of prints across sites, and the same word for the pinned
+   call (Sample.mk_pinned).
    Not the times and the numbers of steps, which tell runs apart. Nor the id
    of a call that `term` does not have: a call that is put into the tuple of
    one labeled entry gets a new id at each elaboration, and a reused sample
@@ -340,6 +341,14 @@ let check_same_samples =
     |> String.concat(~sep="; ");
   let samples_at = (map: Sample.Map.t, id) =>
     Option.value(Id.Map.find(map, id), ~default=[]);
+  /* Comparing each site separately misses a change to the order in which
+     their outputs are interleaved. */
+  let order = map =>
+    List.map(Sample.Map.prints(map), ~f=(s: Sample.t) => s.syntax_id);
+  if (!List.equal(Id.equal, order(expected), order(received))) {
+    Alcotest.failf("%s: prints out of order\nexpected: %s\nreceived: %s",
+      msg, show(Sample.Map.prints(expected)), show(Sample.Map.prints(received)));
+  };
   List.iter(
     Id.Map.keys(
       Id.Map.merge_skewed(expected, received, ~combine=(~key as _, a, _) =>

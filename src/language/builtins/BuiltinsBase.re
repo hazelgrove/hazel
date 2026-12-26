@@ -532,14 +532,8 @@ let string_fns: list(BuiltinsUtil.fn) = [
         let-unbox regexp = (Atom(String), d1);
         let-unbox str = (Atom(String), d2);
         let-unbox idx = (Atom(Int), d3);
-        Some(
-          Exp.int(
-            switch (Bigint.to_int(idx)) {
-            | None => (-1)
-            | Some(idx) => HazelString.search(regexp, str, idx)
-            },
-          ),
-        );
+        let start = Bigint.to_int_saturating(idx);
+        Some(Exp.int(HazelString.search(regexp, str, start)));
       }),
     custom_statics: None,
   },

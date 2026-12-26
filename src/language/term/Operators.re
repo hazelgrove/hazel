@@ -306,10 +306,19 @@ type bin_semantics =
 
 let just = (f, x, y) => Ok(f(x, y));
 let int_power = (x, y) =>
-  if (y < Bigint.zero) {
+  if (Bigint.(y < zero)) {
     Error(InvalidOperationError.NegativeExponent);
   } else {
-    Ok(Bigint.pow(x, y));
+    /* Bigint.pow converts its exponent to a host int. If it cannot,
+       only 0, 1 and -1 can still give a representable answer. Every
+       other result would need at least y + 1 bits. */
+    switch (Bigint.to_int(y)) {
+    | Some(_) => Ok(Bigint.pow(x, y))
+    | None when Bigint.(equal(x, zero) || equal(x, one)) => Ok(x)
+    | None when Bigint.equal(x, Bigint.minus_one) =>
+      Ok(Bigint.(equal(y % of_int(2), zero) ? one : minus_one))
+    | None => Error(InvalidOperationError.IntegerTooBig)
+    };
   };
 let sint_power = (x, y) =>
   if (y < 0) {
@@ -358,7 +367,7 @@ let semantics_of_bin_op = (op: op_bin): bin_semantics =>
       "Cannot subtract natural numbers, for truncated subtraction use `monus`",
     )
   | Nat(Times) => Defined(Nat, Nat, Nat, just(Bigint.( * )))
-  | Nat(Power) => Defined(Nat, Nat, Nat, just(Bigint.pow))
+  | Nat(Power) => Defined(Nat, Nat, Nat, int_power)
   | Nat(Divide) => Defined(Nat, Nat, Nat, int_divide)
   | Nat(LessThan) => Defined(Nat, Nat, Bool, just((<)))
   | Nat(LessThanOrEqual) => Defined(Nat, Nat, Bool, just((<=)))
