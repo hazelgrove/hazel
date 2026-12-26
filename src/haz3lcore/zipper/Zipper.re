@@ -241,31 +241,20 @@ let remold_regrout = (d: Direction.t, z: t, ~root): t => {
  * logic. This handles delimiters (e.g. =) re-inserted via paste with
  * fresh IDs that don't match their ancestor tile. */
 let rescan_parent_shards = (z: t): t => {
-  /* For each ancestor, compute its missing shards as (token, index) pairs */
-  let ancestor_missing = (a: Ancestor.t): list((string, int)) => {
-    let all_shards = fst(a.shards) @ snd(a.shards);
-    List.init(List.length(Ancestor.label(a)), ~f=Fn.id)
-    |> List.filter(~f=i => !List.mem(all_shards, i, ~equal=Int.equal))
-    |> List.map(~f=i => (List.nth_exn(Ancestor.label(a), i), i));
-  };
-
-  let convert_piece =
-      (a: Ancestor.t, missing: list((string, int)), p: Piece.t): Piece.t =>
+  /* Only the gap containing these siblings can receive a delimiter.
+     Like Segment.rescan_converting, consume candidates in label order,
+     once across both sides of the caret. */
+  let convert = (missing, p: Piece.t) =>
     switch (p) {
-    | Tile(t) when List.length(t.shards) == 1 && t.id != a.Ancestor.id =>
-      let tok = List.hd_exn(Tile.effective_label(t));
-      switch (List.Assoc.find(missing, tok, ~equal=String.equal)) {
-      | Some(idx) =>
-        Tile({
-          ...t,
-          id: a.Ancestor.id,
-          form: a.Ancestor.form,
-          sort: a.Ancestor.sort,
-          shards: [idx],
-        })
-      | None => p
+    | Tile(t) when List.length(t.shards) == 1 =>
+      let label = Tile.effective_label(t);
+      switch (
+        List.drop_while(missing, ~f=m => Tile.effective_label(m) != label)
+      ) {
+      | [shard, ...rest] => (rest, Piece.Tile(shard))
+      | [] => (missing, p)
       };
-    | _ => p
+    | _ => (missing, p)
     };
 
   /* Try converting sibs against target ancestor's missing shards.
@@ -275,13 +264,14 @@ let rescan_parent_shards = (z: t): t => {
   let try_absorb =
       (sibs: Siblings.t, target: Ancestor.t)
       : option((Siblings.t, Ancestor.t)) => {
-    let missing = ancestor_missing(target);
+    let missing = Ancestor.missing_middle_shards(target);
     if (List.is_empty(missing)) {
       None;
     } else {
-      let convert = convert_piece(target, missing);
       let (l, r) = sibs;
-      let new_sibs = (List.map(~f=convert, l), List.map(~f=convert, r));
+      let (remaining, l) = List.fold_map(l, ~init=missing, ~f=convert);
+      let (_, r) = List.fold_map(r, ~init=remaining, ~f=convert);
+      let new_sibs = (l, r);
       if (new_sibs == sibs) {
         None;
       } else {
