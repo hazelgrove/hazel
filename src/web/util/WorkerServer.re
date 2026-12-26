@@ -47,6 +47,7 @@ module ServerMessage = {
 
   [@deriving (show, sexp, yojson)]
   type result = {
+    value_answer: option(Haz3lcore.PageReply.t),
     request_id: int,
     response: Response.t,
     /* Time the worker spent inside the evaluator for this batch, so the
@@ -357,9 +358,10 @@ let start_evaluation = value => start_prepared(Request.prepare(value));
 let post_message = (msg: ServerMessage.t): unit =>
   Js_of_ocaml.Worker.post_message(Active.encode_response(msg));
 
-let post_batch_result = (request_id, completed) => {
+let post_batch_result = (~value_answer, request_id, completed) => {
   post_message(
     ServerMessage.Result({
+      value_answer,
       request_id,
       response: List.rev(completed),
       eval_time: eval_total^,
@@ -454,7 +456,31 @@ let rec evaluate_next_batch_item =
         )
       | _ => completed
       };
-    post_batch_result(request_id, visible);
+    /* The read-only value used to run Statics.mk on the page at the end
+       of every edit. It has the dynamic context and the value itself as
+       its term (the editor used to stitch it in place of parsed syntax). */
+    let value_answer =
+      switch (model.walk, completed) {
+      | (
+          Some(({ settings, question: Some(_), _ }, _)),
+          [(_, Ok((exp, _)))],
+        )
+          when List.Assoc.mem(model.answers, request_id, ~equal=Int.equal) =>
+        let checked =
+          Haz3lcore.CachedStatics.init_from_term(
+            ~settings={
+              ...settings,
+              assist: false,
+            },
+            ~is_dynamic_term=true,
+            exp,
+          );
+        Some(
+          Haz3lcore.PageReply.answer(Haz3lcore.PageReply.display, checked),
+        );
+      | _ => None
+      };
+    post_batch_result(~value_answer, request_id, visible);
     {
       ...model,
       copies: Request.finished(model.copies, request_id, completed),

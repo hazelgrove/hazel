@@ -84,6 +84,7 @@ module Update = {
       | ToggleStepper
       | StepperAction(_)
       | EvalEditorAction(_)
+      | SlideValue(_)
       | UpdateResult(_)
       | StartStreamingEval
       | MergeStreamingEval(_) =>

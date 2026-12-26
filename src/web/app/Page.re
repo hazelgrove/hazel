@@ -593,6 +593,7 @@ module Update = {
     PerfMetrics.time_frame(() => {
       let editors =
         Editors.Update.calculate(
+          ~starting=!dynamics,
           ~show_incremental_deco=model.globals.settings.show_incremental_deco,
           ~settings=
             dynamics

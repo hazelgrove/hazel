@@ -286,6 +286,32 @@ let check_cells = (page, ~seen, ~settled) => {
           if (settled && Haz3lcore.CachedStatics.outdated(editor.statics)) {
             fail("a slide never received its check");
           };
+          if (settled && evaluates) {
+            switch (result.display) {
+            | Evaluation(Calculated(Some((exp, value)))) =>
+              open Haz3lcore;
+              let expected =
+                CachedStatics.init_from_term(
+                  ~settings={
+                    ...history(page).current.globals.settings.core,
+                    assist: false,
+                  },
+                  ~is_dynamic_term=true,
+                  exp,
+                );
+              if (Option.is_none(value.statics.relations)
+                  || !
+                       Poly.equal(
+                         PageStatics.marks(PageStatics.of_cache(expected)),
+                         PageStatics.marks(
+                           PageStatics.of_cache(value.statics),
+                         ),
+                       )) {
+                fail("the value lost its worker check");
+              };
+            | _ => fail("no value editor")
+            };
+          };
           let fresh =
             Haz3lcore.CachedStatics.init(
               ~settings=history(page).current.globals.settings.core,

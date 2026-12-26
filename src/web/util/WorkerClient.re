@@ -16,7 +16,8 @@ let eval_timeout_ms = 20000; // Evaluation timeout in ms
 
 type callbacks = {
   on_checked: (string, Haz3lcore.PageReply.t) => unit,
-  on_result: Response.t => unit,
+  on_result:
+    (~value_answer: option(Haz3lcore.PageReply.t), Response.t) => unit,
   on_timeout: Request.batch => unit,
   on_ack: Request.batch => unit,
   on_stream: (key, ServerMessage.stream_update) => unit,
@@ -270,7 +271,10 @@ let rec setup_worker_message_handler = worker => {
              * can take tens of ms and must not delay evaluation latency. */
             copies :=
               Request.finished(copies^, result.request_id, result.response);
-            latest.callbacks.on_result(result.response);
+            latest.callbacks.on_result(
+              ~value_answer=result.value_answer,
+              result.response,
+            );
             WorkerMetrics.record_response(result.request_id, msg);
             EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
           },
@@ -420,7 +424,12 @@ let supersede =
       (
         batch @ carried,
         {
-          on_result: split(prev.callbacks.on_result, callbacks.on_result),
+          on_result: (~value_answer, results) =>
+            split(
+              prev.callbacks.on_result(~value_answer=None),
+              callbacks.on_result(~value_answer),
+              results,
+            ),
           on_timeout: split(prev.callbacks.on_timeout, callbacks.on_timeout),
           on_checked: (key, reply) =>
             (is_old(key) ? prev.callbacks.on_checked : callbacks.on_checked)(
@@ -443,7 +452,8 @@ let request =
       ~request_id: int,
       ~on_checked=(_, _) => (),
       batch: Request.batch,
-      ~on_result: Response.t => unit,
+      ~on_result:
+         (~value_answer: option(Haz3lcore.PageReply.t), Response.t) => unit,
       ~on_timeout: Request.batch => unit,
       ~on_ack: Request.batch => unit,
       ~on_stream: (key, ServerMessage.stream_update) => unit,

@@ -480,6 +480,7 @@ module Update = {
 
   let calculate =
       (
+        ~starting,
         ~show_incremental_deco,
         ~settings,
         ~autoprobe_mode,
@@ -491,6 +492,7 @@ module Update = {
     | Model.Scratch(m) =>
       Model.Scratch(
         ScratchMode.Update.calculate(
+          ~starting,
           ~show_incremental_deco,
           ~schedule_action=a => schedule_action(Scratch(a)),
           ~settings,
@@ -502,6 +504,7 @@ module Update = {
     | Model.Documentation(m) =>
       Model.Documentation(
         ScratchMode.Update.calculate(
+          ~starting,
           ~show_incremental_deco,
           ~schedule_action=a => schedule_action(Scratch(a)),
           ~settings,

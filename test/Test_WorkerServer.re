@@ -43,6 +43,7 @@ let eval_time: Util.TimeUtil.span = Core.Time_ns.Span.of_ms(12.5);
 
 let response_of_exp = (e: Exp.t): WorkerServer.ServerMessage.t =>
   WorkerServer.ServerMessage.Result({
+    value_answer: None,
     request_id: 1,
     response: [("cell", Ok((e, EvaluatorState.empty)))],
     eval_time,
@@ -177,7 +178,7 @@ let test_supersede_keeps_other_keys = () =>
       let value = snd(request(parse("1")));
       let replies = ref([]);
       let callbacks = (caller): Web.WorkerClient.callbacks => {
-        on_result: r =>
+        on_result: (~value_answer as _, r) =>
           replies := replies^ @ List.map(r, ~f=((key, _)) => (caller, key)),
         on_timeout: _ => (),
         on_checked: (_, _) => (),
@@ -206,7 +207,7 @@ let test_supersede_keeps_other_keys = () =>
         List.map(batch, ~f=fst),
       );
       let ok = Ok((parse("1"), EvaluatorState.empty));
-      merged.on_result([("impl", ok), ("hidden", ok)]);
+      merged.on_result(~value_answer=None, [("impl", ok), ("hidden", ok)]);
       check(
         list(pair(string, string)),
         "each reply goes to the caller that asked",
@@ -226,7 +227,8 @@ let logging_callbacks =
   let keys = items => List.map(items, ~f=fst);
   let note = (kind, key) => log := log^ @ [(caller, kind, key)];
   {
-    on_result: r => List.iter(keys(r), ~f=note("result")),
+    on_result: (~value_answer as _, r) =>
+      List.iter(keys(r), ~f=note("result")),
     on_timeout: b => List.iter(keys(b), ~f=note("timeout")),
     on_checked: (_, _) => (),
     on_ack: a => List.iter(keys(a), ~f=note("ack")),
@@ -247,7 +249,10 @@ let latest_of = (id, keys, callbacks): Web.WorkerClient.latest => {
 /* Fire every callback for [keys], in a fixed order. */
 let fire_all = (callbacks: Web.WorkerClient.callbacks, keys) => {
   let ok = Ok((parse("1"), EvaluatorState.empty));
-  callbacks.on_result(List.map(keys, ~f=key => (key, ok)));
+  callbacks.on_result(
+    ~value_answer=None,
+    List.map(keys, ~f=key => (key, ok)),
+  );
   callbacks.on_timeout(List.map(keys, ~f=key => (key, supersede_value())));
   callbacks.on_ack(List.map(keys, ~f=key => (key, supersede_value())));
   List.iter(keys, ~f=key => callbacks.on_stream(key, IncrEval.empty_outbox));
@@ -349,7 +354,10 @@ let test_supersede_twice = () =>
         List.map(batch_c, ~f=fst),
       );
       let ok = Ok((parse("1"), EvaluatorState.empty));
-      cb_c.on_result([("x", ok), ("y", ok), ("z", ok)]);
+      cb_c.on_result(
+        ~value_answer=None,
+        [("x", ok), ("y", ok), ("z", ok)],
+      );
       check(
         list(triple(string, string, string)),
         "x to A, y to B, z to C",

@@ -143,6 +143,7 @@ module Update: {
     Updated.t(Model.t);
   let calculate:
     (
+      ~starting: bool=?,
       ~show_incremental_deco: bool=?,
       ~settings: Language.CoreSettings.t,
       ~autoprobe_mode: Haz3lcore.AutoProbe.t,

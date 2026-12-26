@@ -34,6 +34,7 @@ module ServerMessage: {
   };
   [@deriving (show, sexp, yojson)]
   type result = {
+    value_answer: option(Haz3lcore.PageReply.t),
     request_id: int,
     response: Response.t,
     eval_time: Util.TimeUtil.span,

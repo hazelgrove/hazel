@@ -1222,6 +1222,7 @@ module Update = {
 
   let calculate =
       (
+        ~starting=false,
         ~show_incremental_deco=false,
         ~settings,
         ~autoprobe_mode,
@@ -1251,13 +1252,17 @@ module Update = {
         remote
           ? (
             StaticsMode.Remote,
-            SlideCheck.prepare(
-              ~autoprobe_mode,
-              ~settings,
-              ~show_incremental_deco,
-              ~requests,
-              editor,
-            ),
+            /* The pre-mount layout has a no-op dispatcher. Start is the
+               first calculation that can actually deliver an answer. */
+            starting
+              ? editor
+              : SlideCheck.prepare(
+                  ~autoprobe_mode,
+                  ~settings,
+                  ~show_incremental_deco,
+                  ~requests,
+                  editor,
+                ),
           )
           : (
             /* A stepper or a failed worker needs a full local walk even

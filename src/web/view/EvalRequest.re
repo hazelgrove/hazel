@@ -33,21 +33,30 @@ let send = (~checked=(_, _) => (), t, ~pos_of_key, ~dispatch) =>
       ~on_checked=(_, reply) => checked(request_id, reply),
       t.batch,
       ~on_result=
-        List.iter(~f=((key, result)) =>
-          answer(
-            key,
-            UpdateResult(
-              switch (result) {
-              | Ok((r, s)) =>
-                ResultOk({
-                  result: r,
-                  state: s,
-                })
-              | Error(e) => ResultFail(e)
+        (~value_answer, results) =>
+          List.iter(results, ~f=((key, result)) =>
+            answer(
+              key,
+              switch (result, value_answer) {
+              | (Ok((result, state)), Some(reply)) =>
+                SlideValue(
+                  {
+                    result,
+                    state,
+                  },
+                  reply,
+                )
+              | (Ok((result, state)), None) =>
+                UpdateResult(
+                  ResultOk({
+                    result,
+                    state,
+                  }),
+                )
+              | (Error(e), _) => UpdateResult(ResultFail(e))
               },
-            ),
-          )
-        ),
+            )
+          ),
       ~on_timeout=
         List.iter(~f=((key, _)) =>
           answer(key, UpdateResult(ResultFail(Timeout)))

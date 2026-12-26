@@ -18,6 +18,18 @@ type question = {
   projections: list(Id.t),
 };
 
+/* A freshly displayed value has no editing cursor. */
+let display = {
+  check_only: true,
+  show_incremental_deco: false,
+  previous: None,
+  probe_sites: None,
+  ancestor: None,
+  slot: None,
+  indicated: None,
+  nearby: [],
+  projections: [],
+};
 let question = (~source=?, editor: Editor.t) => {
   let z = Zipper.clear_unparsed_buffer(editor.state.zipper);
   let syntax = editor.syntax;
@@ -40,9 +52,8 @@ let question = (~source=?, editor: Editor.t) => {
         }
       );
   {
+    ...display,
     check_only: false,
-    show_incremental_deco: false,
-    previous: None,
     probe_sites: Id.Map.is_empty(z.refractors.multis.ids) ? None : Some([]),
     ancestor:
       Option.map(List.hd(z.relatives.ancestors), ~f=((ancestor, _)) =>
