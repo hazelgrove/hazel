@@ -7882,7 +7882,11 @@ let rec shared_names_with = (~args, ctx: Ctx.t, ~met: t, a: t, b: t): t => {
     let (a, b) = (normalize(ctx, a), normalize(ctx, b));
     let ty = together(~visits=TypWalk.visits(), ~args, ctx, a, b);
     /* The first is quicker, and does not see one type unfolded differently. */
-    equal_up_to_aliases(ctx, ty, met) || is_more_precise(ctx, ty, met)
+    let is_met = ty =>
+      equal_up_to_aliases(ctx, ty, met)
+      || is_more_precise(ctx, ty, met)
+      && is_more_precise(ctx, met, ty);
+    is_met(ty)
       ? ty
       : with_shared(
           ~args,
@@ -7890,6 +7894,7 @@ let rec shared_names_with = (~args, ctx: Ctx.t, ~met: t, a: t, b: t): t => {
           a,
           b,
           written_shorter(ctx, a, b)
+          |> Option.filter(~f=is_met)
           |> Option.value_or_thunk(~default=() => normalize(ctx, met)),
         );
   };
