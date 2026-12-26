@@ -87,7 +87,43 @@ let title = (terms: TermMap.t, tile: Tile.t): option((kind, string)) => {
         Test,
         String.is_empty(body) || String.equal(body, "?") ? "test" : body,
       ));
-    | _ => None
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | TupleExtension(_)
+    | LabelLit(_)
+    | Dot(_)
+    | Var(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | LivelitName(_)
+    | Asc(_)
+    | Module(_) => None
     };
   switch (Id.Map.find(terms, tile.id)) {
   | Some(Exp(e)) => exp(e)
@@ -100,11 +136,23 @@ let title = (terms: TermMap.t, tile: Tile.t): option((kind, string)) => {
     )
       when Id.equal(Exp.rep_id(e), tile.id) =>
     exp(e)
-  | Some(Mod({ term: ModExp(e), _ })) => exp(e)
-  | Some(Mod({ term: ModLet(p, d), _ })) => binding(p, d)
-  | Some(Mod({ term: ModuleMod(p, _), _ })) => module_name(p)
-  | Some(Mod({ term: ModType(p, _), _ })) => alias(p)
-  | _ => None
+  | Some(Mod(m)) =>
+    switch (m.term) {
+    | ModExp(e) => exp(e)
+    | ModLet(p, d) => binding(p, d)
+    | ModuleMod(p, _) => module_name(p)
+    | ModType(p, _) => alias(p)
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ModRenamed(_)
+    | ModVal(_) => None
+    }
+  | Some(
+      Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) |
+      Label(_) | Any(_),
+    )
+  | None => None
   };
 };
 
@@ -215,27 +263,15 @@ let build = (~terms=?, cache, source: Segment.t): t =>
             ? source : completion.completed,
         );
       };
+    /* ItemSpans chooses the heads of definitions and directives. Inside
+       an expression a tile can also introduce a row, e.g. a test. In
+       either case ask the parser directly, with no second list of forms. */
     let description = (p: Piece.t) =>
       switch (p) {
-      | Tile(
-          {
-            form:
-              Compound(
-                Let | ModLet | Theorem | TypeAlias | ModType | ModuleExp |
-                ModuleMod |
-                Test |
-                HintedTest |
-                FilterHide |
-                FilterEval |
-                FilterPause |
-                FilterDebug |
-                Use,
-              ),
-            _,
-          } as tile,
-        ) =>
-        title(terms, tile)
-      | _ => None
+      | Tile(tile) => title(terms, tile)
+      | Secondary(_)
+      | Grout(_)
+      | Projector(_) => None
       };
     let row = (id, (kind, label), inside) => {
       cache.count = cache.count + 1;

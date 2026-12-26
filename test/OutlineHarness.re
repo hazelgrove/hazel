@@ -55,7 +55,43 @@ let parsed_items = (~term_data=?, term) => {
     | Use(_, body) => add(Exp.rep_id(e), (e, Some(body)))
     | Test(_)
     | HintedTest(_) => add(Exp.rep_id(e), (e, None))
-    | _ => ()
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | TupleExtension(_)
+    | LabelLit(_)
+    | Dot(_)
+    | Var(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Closure(_)
+    | Parens(_)
+    | Projector(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | LivelitName(_)
+    | Asc(_)
+    | Module(_) => ()
     };
     go(e);
   };
@@ -84,7 +120,11 @@ let parsed_items = (~term_data=?, term) => {
           };
         },
       )
-    | _ => ()
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | ModRenamed(_)
+    | ModVal(_) => ()
     };
     go(m);
   };
