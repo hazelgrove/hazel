@@ -194,7 +194,8 @@ and level = (~canonicalize, acc, seg: Segment.t): Segment.t =>
           }
         | None => run
         }
-      | _ => run
+      | (None, _)
+      | (Some(_), []) => run
       };
     level(~canonicalize, List.rev_append(sep, [p1, ...acc]), rest);
   }
