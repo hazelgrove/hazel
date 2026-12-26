@@ -3627,3 +3627,9 @@ let for_editor: (~root: Sort.t, Segment.t) => completion_result = {
     );
   (~root, seg) => completed((Segment.root_sort(root), seg));
 };
+
+let clear_items = () => {
+  Swept.clear(item_cache);
+  Swept.clear(remold_cache);
+  Swept.clear(wrong_attempts);
+};

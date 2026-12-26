@@ -17,8 +17,9 @@ checking cannot pair an old run with new text.
 
 Each batch has a fresh increasing request number, also the revision of
 every included key. Send the previous revision with each change. Apply the
-batch before yielding to another message. A newer request can then drop
-the evaluation at the next slice without dropping its edits. Carry along
+batch on receipt. Only queue one slice. Apply waiting changes before
+starting the uninterruptible type check of the newest version. During
+evaluation a newer batch takes over at the next slice. Carry along
 other pending cells and route their answers to the original callers.
 Acks, streamed entries, results and requests for repair name the revision.
 Accept only current answers, also checking the cell's request when the
@@ -27,17 +28,28 @@ current mismatch once with a full batch. Late messages must never roll
 a copy back. Missing acks use the bounded restart policy. After timeout,
 fault or replacement a new worker starts empty and its first inputs are
 full. Cancel outstanding requests when leaving a slide or restoring
-history. Keys can change owners and restored pending cells must ask again.
+history. Closing a slide or deleting a cell also calls WorkerClient.cancel.
+Its empty batch frees all source and evaluation entries on both sides.
+Restored pending cells must ask again.
 
 Send settings, root sort, expected type, probe ids and pinned call with
 the run. The worker completes and parses with MakeTerm, calls the same
 CachedStatics entry point as the page, derives EvalInfo locally and runs
-the yielding evaluator. Livelit functions stay in local contexts.
+the yielding evaluator. Synthesized holes, delimiters and wrappers derive
+their ids from the pieces they belong to, so answers address the same
+sites as on the page. Livelit functions stay in local contexts.
 Tutorials and exercises stitch multiple editors with page functions.
 One editor's segment cannot describe that program, so send the stitched
-unelaborated term for those cells. Only a finished run may supply the
-incremental cache. A restart can run cold. Keep the flat Marshal boundary
-for long programs. No shared memory is needed.
+unelaborated term for those cells. Marshal keeps the browser message flat
+even for deep terms. No shared memory is needed.
+
+The worker keeps each source and the last result cache used by the page,
+plus one newer result that might still be in transit. The page names
+its cache by revision. A miss runs cold. MakeTerm reuses unchanged
+definitions using the previous source as a hint. Its program tables keep
+up to 8 large and 64 small entries each. Completion sweeps old items.
+The independent statics memo holds up to 1,000 keys. These shared
+tables age out entries even across slide changes.
 
 ## Later, one place to ask for statics
 

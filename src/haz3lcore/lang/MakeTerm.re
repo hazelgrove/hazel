@@ -3583,8 +3583,8 @@ let syntax_data = (~root: Sort.t, ~previous=?, seg) =>
     )
   };
 
-/* Retain the exact completion that supplied semantic hole IDs. A separate
-   completion run may mint different grout IDs, even for the same source. */
+/* Keep the completion and its source together. Edits can overtake
+   statics, so the live zipper may already hold a different program. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type completion_snapshot = {
   root: Language.Sort.t,

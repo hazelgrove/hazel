@@ -236,6 +236,7 @@ let item_programs = (~root): array(string) => {
     "let a = ^^slider(42)" ++ sep ++ "\n\nlet b = ^^fold(a)" ++ sep ++ "\nb",
     "let x = [1, 2]" ++ sep ++ "\nlet y = (x",
     "let f = fun x -> x" ++ sep ++ "\nf(2) + 3 * 4",
+    "let x : (a=b=Int) = 1" ++ sep ++ "\nx",
     "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
     outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
     outer("  let a = 1;\n  let b = ", "M.a"),
