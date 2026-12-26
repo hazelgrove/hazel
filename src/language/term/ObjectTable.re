@@ -53,3 +53,13 @@ let find_or_add = (table: t('k, 'a), key: 'k, compute: unit => 'a): 'a =>
     set(table, key, a);
     a;
   };
+
+/* Only a nonempty list is an object. */
+let memo_list = f => {
+  let table = create();
+  items =>
+    switch (items) {
+    | [] => f([])
+    | [_, ..._] => find_or_add(table, items, () => f(items))
+    };
+};

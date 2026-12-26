@@ -13,3 +13,6 @@ let create: unit => t('k, 'a);
 let find: (t('k, 'a), 'k) => option('a);
 let set: (t('k, 'a), 'k, 'a) => unit;
 let find_or_add: (t('k, 'a), 'k, unit => 'a) => 'a;
+
+/* Remember what depends only on an immutable list, by the list itself. */
+let memo_list: (list('a) => 'b) => (list('a) => 'b);

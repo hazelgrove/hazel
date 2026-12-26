@@ -666,6 +666,10 @@ let weak_head_normalize:
 let sig_members:
   (~self: t=?, Grammar.signature(IdTagged.IdTag.t)) => list(Sig.member);
 
+/* One member, with the same reading as [sig_members]. */
+let sig_member:
+  (~self: t=?, Grammar.signature(IdTagged.IdTag.t), Grammar.member_root) => option(t);
+
 /* [ty], the type of an item of a signature, with [f] of each reference to another
    member of that signature in its place, given the reference itself as a type. */
 let map_member_refs: (~f: (Grammar.member_ref, t) => t, t) => t;

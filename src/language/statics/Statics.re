@@ -2556,12 +2556,12 @@ and uexp_to_info_map_core =
           |> Option.filter(~f=path =>
                Option.is_some(Typ.path_sig(ctx, path))
              );
-        let members = Typ.sig_members(~self?, s);
+        let members = Sig.members(ClosedSig.items(Sig.closed(s)));
         let labels = Sig.value_names(members);
         let (elab_syn_ty, label_marks, message) =
           switch (l.term) {
           | Label(name) =>
-            switch (Sig.find_value(members, name)) {
+            switch (Typ.sig_member(~self?, s, ValueRoot(name))) {
             | Some(ty) => (ty, [], None)
             | None when Sig.has_hole_item(Sig.items(s)) => (
                 unknown,
@@ -4001,17 +4001,9 @@ and uexp_to_info_map_core =
                List.mem(exported_by(item).values, label, ~equal=String.equal)
              );
         let expectation_of = expected =>
-          List.concat_map(
-            ~f=
-              (m: Sig.member) =>
-                switch (m) {
-                | Val(l, ty) =>
-                  List.filter_map(exported, ~f=((x, label)) =>
-                    String.equal(l, label) ? Some(Sig.Val(x, ty)) : None
-                  )
-                | TypeManifest(_) => [m]
-                },
-            expected,
+          List.filter_map(exported, ~f=((x, label)) =>
+            Sig.find_value(expected, label)
+            |> Option.map(~f=ty => Sig.Val(x, ty))
           )
           |> ModuleHelpers.expected_pat_type(~ctx, _, p);
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];

@@ -128,30 +128,9 @@ module Map = {
         let resolved = Typ.resolved_items(Closed(items));
         let is_module_item = (item: Sig.t) =>
           Option.exists(Sig.typ_of_item(item), ~f=Typ.is_module(ctx));
-        let declared = (~as_module) =>
-          List.find_map(resolved, ~f=(item: Sig.t) =>
-            switch (item.term) {
-            | SigType(tp, _)
-                when
-                  !as_module
-                  && Option.exists(TPat.head_name_of(tp), ~f=x =>
-                       String.equal(TyVar.written(x), name)
-                     ) =>
-              Some(TPat.rep_id(tp))
-            | SigModule(_)
-            | SigLet(_) when as_module && is_module_item(item) =>
-              Sig.value_name_id([item], name)
-            | SigType(_)
-            | SigModule(_)
-            | SigLet(_)
-            | Invalid(_)
-            | EmptyHole
-            | MultiHole(_) => None
-            }
-          );
         Option.first_some(
-          goes_on ? declared(~as_module=true) : None,
-          declared(~as_module=false),
+          goes_on ? Sig.value_name_id(~accept=is_module_item, resolved, name) : None,
+          Sig.type_name_id(resolved, name),
         );
       | None =>
         let* entries = Typ.path_prod(ctx, carrier);

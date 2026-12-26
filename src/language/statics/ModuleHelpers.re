@@ -384,12 +384,14 @@ let sealed =
       have: list(Sig.t),
     )
     : list(Sig.t) => {
+  let checked = String.Set.of_list(checked);
+  let mismatched_types = String.Set.of_list(mismatched_types);
   List.map2_exn(
     have,
     Typ.resolved_items(Closed(ClosedSig.of_items(have))),
     ~f=(item, read) =>
     switch (Sig.member_of_item(read)) {
-    | Some(Val(x, ty)) when List.exists(~f=String.equal(x), checked) =>
+    | Some(Val(x, ty)) when Set.mem(checked, x) =>
       switch (Sig.find_value(expected, x)) {
       | Some(expected) =>
         let fixed = StaticsBase.fixed_typ(ctx, expected, ty);
@@ -397,7 +399,7 @@ let sealed =
       | None => item
       }
     | Some(TypeManifest(name, _))
-        when List.exists(~f=String.equal(name), mismatched_types) =>
+        when Set.mem(mismatched_types, name) =>
       switch (Sig.find_type_def(expected, name)) {
       | Some(expected) => Sig.map_typ(_ => expected, item)
       | None => item
