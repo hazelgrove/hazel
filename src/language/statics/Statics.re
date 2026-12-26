@@ -124,18 +124,6 @@ let same_spine = equal => {
   same;
 };
 let same_ancestors = same_spine(Id.equal);
-let same_entries =
-  same_spine((x: Ctx.entry, y: Ctx.entry) =>
-    phys_equal(x, y)
-    || (
-      switch (x, y) {
-      | (VarEntry(v), VarEntry(w)) =>
-        Poly.equal(v, w) && Typ.equal_with_annotations(v.typ, w.typ)
-      | _ => false
-      }
-    )
-  );
-
 /* Both a recursive probe and a previous edit have infos rooted in a
    particular context. Move those infos together or recompute them all. */
 let reuse_definition = (~from, ~onto, m, (def_info, def_elab, m_def)) => {
@@ -158,9 +146,11 @@ let reuse_definition = (~from, ~onto, m, (def_info, def_elab, m_def)) => {
 /* Keep one full walk per recent binding. A body edit can rebuild all
    enclosing lets. No part of an unchanged right hand side has to be
    inferred again if its context and position are the same. A different
-   context (including one changed by an export) is a miss. */
+   context matters only at names the definition can read. #3609 replaces
+   this cache with DefinitionWalk, including its handling of ancestors. */
 type previous_definition = {
   given: Inference.given,
+  inputs: Lazy.t(DefinitionInputs.t),
   result: (Info.exp, Exp.t, Map.t),
 };
 let previous_definition: Id.t => ref(option(previous_definition)) =
@@ -172,17 +162,16 @@ let previous_definition: Id.t => ref(option(previous_definition)) =
 let solve_binding = (~given: Inference.given, m, solve) => {
   let cell = previous_definition(Exp.rep_id(given.term));
   let hit =
-    Option.bind(cell^, ~f=({ given: before, result }) =>
+    Option.bind(cell^, ~f=({ given: before, inputs, result }) =>
       Bool.equal(before.is_in_filter, given.is_in_filter)
       && ModuleHelpers.is_same_settling(before.settling, given.settling)
-      && Poly.equal(before.ctx.use_mode, given.ctx.use_mode)
       && (
         phys_equal(before.term, given.term)
         || Poly.equal(before.term, given.term)
         && Equality.syntactic_with_annotations.exp(before.term, given.term)
       )
       && same_ancestors(before.ancestors, given.ancestors)
-      && same_entries(before.ctx.entries, given.ctx.entries)
+      && DefinitionInputs.same(~before=before.ctx,~after=given.ctx,Lazy.force(inputs))
         ? reuse_definition(~from=before.ctx, ~onto=given.ctx, m, result)
         : None
     );
@@ -193,6 +182,7 @@ let solve_binding = (~given: Inference.given, m, solve) => {
     cell :=
       Some({
         given,
+        inputs: lazy(DefinitionInputs.inputs(~ctx=given.ctx, given.term)),
         result,
       });
     (

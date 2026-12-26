@@ -101,6 +101,7 @@ let may_be_module: TermBase.typ_t => bool;
    that a path starts at: two ctxs for which this is one object read every type
    alike. */
 let type_scope: t => list(entry);
+let same_type_names: (t, t) => bool;
 /* [retail(~from, ~onto)] maps a ctx that extends [from] (physically: a ctx some
    analysis consed onto its entries) to [onto] extended by the same entries, and
    anything else to None. It is for repairing every ctx of an analyzed subtree

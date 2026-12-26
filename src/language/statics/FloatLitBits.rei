@@ -25,3 +25,5 @@ let of_key: (~ana: TermBase.typ_t, ~ctx: Ctx.t, TermBase.exp_t) => t;
    a literal is collected, so even zero-free keys may have different
    `bits` lists. */
 let has_signed_zero: t => bool;
+
+let same_entry: (Ctx.entry, Ctx.entry) => bool;

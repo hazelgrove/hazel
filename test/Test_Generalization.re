@@ -341,7 +341,7 @@ let example = (~small, rs) => {
   let first = Programs.via_identity(~project, "identity", arg);
   let calls = "(" ++ first ++ ", identity(true), identity(number))";
   {
-    prelude: types ++ prelude,
+    prelude: "type Before = Int in " ++ types ++ prelude,
     definition,
     calls,
     change_definition: !project && Programs.percent(50, rs),
@@ -535,7 +535,7 @@ let cost = () => {
   );
 };
 
-let reused = (n: int) => {
+let reused = (~prefix="", n: int) => {
   /* The solver sees one program. Build the list out of short chains
      to avoid depending on the editor's parse of a 25 kB paste. */
   let width = Int.min(50, n);
@@ -549,7 +549,7 @@ let reused = (n: int) => {
         )
       )
       |> String.concat;
-    AtOnce.exp(text ++ "0");
+    AtOnce.exp(prefix ++ text ++ "0");
   };
   let groups = List.init(n / width, ~f=group);
   let program =
@@ -577,7 +577,35 @@ let reused = (n: int) => {
     );
   check(int, "unchanged bodies retained", n - 1, count);
 };
+/* Keep the definition and all its ids. Change the alias it reads,
+   directly, through another name, or not at all. */
+let alias_edits = QuickAndSlow.law(
+  ~quick=2, ~count=24,
+  "statics after editing an earlier type agrees with fresh ids",
+  QCheck.make(~print=Fn.id, rs => {
+    let ty = Programs.pick(["T","U","Int"],rs);
+    let n = QCheck.Gen.int_bound(20,rs);
+    Printf.sprintf("type T = Int in type U = T in let f(x) = (x,(%d : %s)) in f(true)",n,ty);
+  }),
+  src => {
+    let program = AtOnce.exp(src);
+    let _ = Test_Inference.checked(program);
+    let edited: Exp.t = switch(program.term) {
+    | TyAlias(p,ty,rest) => {...program, term: TyAlias(p,{...ty,term: Atom(Bool)},rest)}
+    | _ => fail("alias expected")
+    };
+    let check_one = term => {
+      let (m,e) = Test_Inference.checked(term);
+      (List.sort(messages(m),~compare=String.compare), Written.result(e));
+    };
+    let (marks,v) = check_one(edited);
+    let (fresh,w) = check_one(Exp.replace_all_ids(edited));
+    List.equal(String.equal,marks,fresh) && Test_Inference.same_result(v,w)
+  }
+);
+
 let reuse = [
+  test_case("reuse across a literal edit after a type", `Quick, () => reused(~prefix="type T = Int in ",4)),
   test_case("reuse across a literal edit", `Quick, () => reused(4)),
   test_case("1,000 definitions and one edit", `Slow, () => reused(1000)),
 ];
@@ -664,7 +692,7 @@ let write_back = List.map(
 );
 let tests = (
   "Generalization",
-  write_back @ patterns @ repairs @ reuse
+  write_back @ patterns @ repairs @ alias_edits @ reuse
   @ [test_case("cost of repeated uses", `Slow, cost)]
   @ laws
   @ [
