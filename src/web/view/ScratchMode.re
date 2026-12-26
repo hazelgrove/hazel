@@ -174,12 +174,15 @@ module Persist = {
 
   /* Whether a slide newly called `name` would write over nothing of the slides
      `names`. Distinct names are not enough: "_meta" is the roster's key, and
-     "A:agent" that of A's conversation. Every new name is to pass this. */
+     "A:agent" that of A's conversation. No new name ends ":agent", with a
+     slide "A" or without one: undo can bring "A" back, and its conversation,
+     unchanged, would not be written again. Every new name is to pass this. */
   let keys_are_free =
       (prefix: string, ~names: list(string), name: string): bool => {
     let keys = name => [slide_key(prefix, name), agent_key(prefix, name)];
     let used = [meta_key(prefix), ...List.concat_map(names, ~f=keys)];
-    !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
+    !String.is_suffix(name, ~suffix=":agent")
+    && !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
   };
 
   let save_meta = (prefix: string, m: slide_meta): unit => {
@@ -732,7 +735,7 @@ module Update = {
     switch (new_name) {
     | Some(name) when !is_free(name) =>
       prompt_slide_name(
-        ~error="Slide name already in use. Please choose a different name.",
+        ~error="Slide name not available. Please choose a different name.",
         ~is_free,
         name,
       )
@@ -918,13 +921,15 @@ module Update = {
       let current = List.nth_exn(model.scratchpads, model.current);
       let new_name =
         prompt_slide_name(
+          /* The prompt offers the current name, to be kept as it is. */
           ~is_free=
-            Persist.keys_are_free(
-              key_prefix(~is_documentation),
-              ~names=
-                Model.scratchpad_names(model)
-                |> List.filteri(~f=(i, _) => i != model.current),
-            ),
+            name =>
+              String.equal(name, current.name)
+              || Persist.keys_are_free(
+                   key_prefix(~is_documentation),
+                   ~names=Model.scratchpad_names(model),
+                   name,
+                 ),
           current.name,
         );
 
