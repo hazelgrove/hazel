@@ -860,6 +860,17 @@ let all_exp_only = (~host: Sort.t, tm: unsorted): bool =>
   | heads => List.for_all(~f=is_exp_only_head(~host), heads)
   };
 
+/* Would the reader keep this printed expression whole in a hole of
+   the host sort? Check the root forms, as in all_exp_only. */
+let hosts_expression = (~host, seg: Segment.t) =>
+  try({
+    let roots = Segment.skel(seg) |> Skel.root |> Aba.get_as;
+    let pieces = Array.of_list(seg);
+    List.for_all(roots, ~f=i => is_exp_only_head(~host, head(pieces[i])));
+  }) {
+  | Skel.Nonconvex_segment => false
+  };
+
 let is_exp_kid: Any.t => bool =
   fun
   | Exp(_) => true
