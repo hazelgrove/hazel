@@ -533,31 +533,6 @@ let cursor_clss =
   @ depth_clss(~settings, ~ap_id, dynamics, sample);
 };
 
-module Debug = {
-  let stack = (stack: CallStack.t): string =>
-    stack
-    |> List.map(~f=(f: CallStack.frame) => Id.str3(f.id))
-    |> String.concat(~sep="\n");
-
-  let str = (~ap_id: option(Id.t), sample: Sample.t): string =>
-    "sample id: "
-    ++ string_of_int(sample.id)
-    ++ "\n"
-    ++ "ap:"
-    ++ (
-      switch (Sample.Focus.cur_call(ap_id, sample)) {
-      | Some([{ id: ap_id, _ }, ..._]) => Id.str3(ap_id)
-      | _ => "None"
-      }
-    )
-    ++ "\nstack:\n"
-    ++ stack(sample.call_stack)
-    ++ "\nstep-range:\n"
-    ++ Printf.sprintf("[%d, %d]", sample.step_start, sample.step_end)
-    ++ "\ntime: "
-    ++ Printf.sprintf("%.0f", sample.time);
-};
-
 let pin_call = (ctx: probe_ctx) =>
   switch (ctx.ap_id, Dynamics.Info.is_in(ctx.dynamics)) {
   | (Some(ap_id), Some(sample)) =>

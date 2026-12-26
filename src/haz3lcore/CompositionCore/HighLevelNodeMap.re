@@ -327,48 +327,8 @@ let children_of = (node_map: t, node: node): list(node) => {
   List.map(~f=(id: Id.t) => find(node_map, id), node.children);
 };
 
-let descendants_of = (node_map: t, node: node): list(list(Id.t)) => {
-  let rec build_levels =
-          (current_level: list(Id.t), acc: list(list(Id.t)))
-          : list(list(Id.t)) =>
-    if (List.is_empty(current_level)) {
-      List.rev(acc);
-    } else {
-      // Get all children of nodes in the current level
-      let next_level =
-        current_level
-        |> List.map(~f=(id: Id.t) => find(node_map, id))
-        |> List.concat_map(~f=(node: node) => node.children);
-
-      // Add current level to accumulator and recurse
-      build_levels(next_level, [current_level, ...acc]);
-    };
-
-  // Start with the children of the given node
-  build_levels(node.children, []);
-};
-
 let siblings_of = (node_map: t, node: node): list(node) => {
   List.map(~f=(id: Id.t) => find(node_map, id), node.siblings);
-};
-
-/* `mod` binds tighter than `+/-`, so parens matter; also wrap negatives before mod. */
-let next_sibling_of = (node: node): option(Id.t) => {
-  let len = List.length(node.siblings);
-  if (len == 0) {
-    None;
-  } else {
-    List.nth(node.siblings, (node.sibling_idx + 1) mod len);
-  };
-};
-
-let prev_sibling_of = (node: node): option(Id.t) => {
-  let len = List.length(node.siblings);
-  if (len == 0) {
-    None;
-  } else {
-    List.nth(node.siblings, (node.sibling_idx - 1 + len) mod len);
-  };
 };
 
 let lowest_enclosing_node_of = (info: Info.t, node_map: t): option(node) => {
