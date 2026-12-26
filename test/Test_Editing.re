@@ -3186,6 +3186,28 @@ let module_tests = [
     ~goal={|let m = { §let x = 1¦; let y = 2 } in m|},
   ),
   test(
+    ~name="Module: Select from a broken item to the module",
+    ~acts=
+      mk({|let m = { let x = 1; 1 ¦@@ 2; let y = 3 } in m|})
+      @ [
+        Action.Select(Smart(2, Right)),
+        Select(Smart(3, Right)),
+        Select(Term(Current)),
+      ],
+    ~goal={|let m = §{ let x = 1; 1 @@ 2; let y = 3 }¦ in m|},
+  ),
+  test(
+    ~name="Module: Select from a stray item to the module",
+    ~acts=
+      mk({|let m = { let x = 1 1 ¦@@ 2 } in m|})
+      @ [
+        Action.Select(Smart(2, Right)),
+        Select(Smart(3, Right)),
+        Select(Term(Current)),
+      ],
+    ~goal={|let m = §{ let x = 1 ~1 @@ 2 }¦ in m|},
+  ),
+  test(
     ~name="Module Cmd+D: step 2 ModLet to module",
     ~acts=
       mk({|let m = { let x = ¦1; let y = 2 } in m|})
@@ -6035,6 +6057,105 @@ let cross_boundary_tests = [
     ~init={|1 #a§bc# + 2¦|},
     ~insert="X",
     ~goal={|1 #a#~X¦|},
+  ),
+  test_case(
+    "Delete selection entering a string/comment/quoted label with a leading combining mark restores only the delimiter",
+    `Quick,
+    () => {
+      let ins = s => Action.Insert(s);
+      let left = Action.Move(Local(Left, ByChar));
+      let check_case = (~name, ~acts, ~from_col, ~to_col, ~expected) => {
+        let z = perform(Zipper.init(), acts);
+        let z_sel =
+          perform(
+            z,
+            [
+              Action.Select(
+                PointToPoint((
+                  Point.mk(~row=0, ~col=from_col),
+                  Point.mk(~row=0, ~col=to_col),
+                )),
+              ),
+            ],
+          );
+        let z' = perform(z_sel, [Action.Destruct(Local(Left, ByChar))]);
+        check(
+          testable(Fmt.string, String.equal),
+          name,
+          expected,
+          printer(z'),
+        );
+      };
+      check_case(
+        ~name="multi-piece string",
+        ~acts=[
+          ins("1"),
+          ins(" "),
+          ins("+"),
+          ins("+"),
+          ins(" "),
+          ins("\""),
+          ins("a"),
+          ins("b"),
+          left,
+          left,
+          ins("\xCC\x81"),
+        ],
+        ~from_col=0,
+        ~to_col=7,
+        ~expected={|¦"b"|},
+      );
+      check_case(
+        ~name="multi-piece comment",
+        ~acts=[
+          ins("1"),
+          ins(" "),
+          ins("+"),
+          ins(" "),
+          ins("#"),
+          ins("a"),
+          ins("b"),
+          left,
+          left,
+          ins("\xCC\x81"),
+        ],
+        ~from_col=0,
+        ~to_col=6,
+        ~expected={|¦#b#?|},
+      );
+      check_case(
+        ~name="multi-piece quoted label",
+        ~acts=[
+          ins("("),
+          ins("1"),
+          ins(","),
+          ins(" "),
+          ins("`"),
+          ins("a"),
+          ins("b"),
+          left,
+          left,
+          ins("\xCC\x81"),
+        ],
+        ~from_col=1,
+        ~to_col=6,
+        ~expected={|(¦`b`|},
+      );
+      check_case(
+        ~name="single-piece string",
+        ~acts=[
+          ins("\""),
+          ins("a"),
+          ins("b"),
+          left,
+          left,
+          ins("\xCC\x81"),
+        ],
+        ~from_col=0,
+        ~to_col=2,
+        ~expected={|"¦b"|},
+      );
+    },
   ),
   /* --- Delete within comment (both delimiters intact) --- */
   test_destruct_char(
