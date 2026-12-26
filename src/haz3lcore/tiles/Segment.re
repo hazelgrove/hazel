@@ -1611,9 +1611,8 @@ let is_in_tile = (p: Piece.t): bool =>
   | Secondary(_)
   | Projector(_) => false
   };
-/* top-level item slices: each ends with an `…in` tile or top-level `;`
-   (the rest is the tail). Per-item completion's unit
-   (CanonicalCompletion.complete_items). Why not ItemSpans': see there */
+/* ItemPersist saves these slices separately. Each top-level `…in` tile
+   or semicolon ends a slice. Keep any trailing expression as one more. */
 let top_items = (seg: t): list(t) => {
   let arr = Array.of_list(seg);
   let len = Array.length(arr);
