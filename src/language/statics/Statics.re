@@ -902,6 +902,21 @@ and uexp_to_info_map_core =
     };
     (info, elab_term, add_info(Exp.info_ids(user_term), InfoExp(info), m));
   };
+  /* A binding and a module member use the same rule when the path
+     that owns a hidden type would be lost. */
+  let mark_escape = (m, target: option(Any.t), path) =>
+    switch (Typ.long_path_root(path)) {
+    | Some(root) =>
+      let name = Typ.pretty_print(path);
+      let root = TyVar.written(root);
+      switch (target) {
+      | Some(term) =>
+        append_mark_any(m, term, [HiddenType(Escapes(name, root))])
+      | None =>
+        append_mark_any(m, Typ(path), [HiddenType(Dependent(name, root))])
+      };
+    | None => m
+    };
   /* A single exit for the result of a binding. The type walk knows which
      roots end here and which still have names. Mark the expression giving
      the type, once, even if it occurs more than once in the result. */
@@ -915,26 +930,11 @@ and uexp_to_info_map_core =
     let m =
       switch (escaped^) {
       | Some(path) =>
-        switch (Typ.long_path_root(path)) {
-        | Some(root) =>
-          let name = Typ.pretty_print(path);
-          let root = TyVar.written(root);
-          switch (body) {
-          | Some(e) =>
-            append_mark_exp(
-              m,
-              ModuleNames.result_of(e),
-              [HiddenType(Escapes(name, root))],
-            )
-          | None =>
-            append_mark_any(
-              m,
-              Typ(path),
-              [HiddenType(Dependent(name, root))],
-            )
-          };
-        | None => m
-        }
+        mark_escape(
+          m,
+          Option.map(body, ~f=(e): Any.t => Exp(ModuleNames.result_of(e))),
+          path,
+        )
       | None => m
       };
     (ty, m, Option.is_some(escaped^));
@@ -4415,19 +4415,7 @@ and uexp_to_info_map_core =
         let m =
           switch (escaped^) {
           | Some(path) when !List.is_empty(public_exports) =>
-            switch (Typ.long_path_root(path)) {
-            | Some(root) =>
-              append_mark_exp(
-                m,
-                ModuleNames.result_of(def),
-                [
-                  HiddenType(
-                    Escapes(Typ.pretty_print(path), TyVar.written(root)),
-                  ),
-                ],
-              )
-            | None => m
-            }
+            mark_escape(m, Some(Exp(ModuleNames.result_of(def))), path)
           | _ => m
           };
         let m =
@@ -4670,6 +4658,20 @@ and uexp_to_info_map_core =
                     embedded_typ(ctx, decl.typ),
                   ),
                 );
+              let escaped = ref(None);
+              let ty =
+                export(
+                  ~on_hidden=ty => escaped := Some(ty),
+                  ~siblings,
+                  ctx,
+                  decl.typ,
+                );
+              let m =
+                switch (escaped^) {
+                | Some(path) when exported =>
+                  mark_escape(m, Some(Typ(def)), path)
+                | _ => m
+                };
               (
                 {
                   ...c,
@@ -4678,7 +4680,7 @@ and uexp_to_info_map_core =
                       ~readonly,
                       ~id=TPat.rep_id(decl.binder),
                       label,
-                      export(~siblings, ctx, decl.typ),
+                      ty,
                     ),
                     ...c.members,
                   ],

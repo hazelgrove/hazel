@@ -434,6 +434,18 @@ let programs: list((string, list(row))) = [
         Errors(["h: Member h is private to M"]),
       ),
       row(
+        "a public type depends on a private module value",
+        "module M = { private let p = { readonly type T = + C }; type X = p.T } in 1",
+        Errors([
+          "p.T: Type p.T is hidden, and p is not in scope outside; return it in a module together with p",
+        ]),
+      ),
+      row(
+        "a public path for the private module value",
+        "module M = { private let p = { readonly type T = + C; let x = C }; module P = p; let x = p.x } in case M.x | C => 1 end",
+        int("1"),
+      ),
+      row(
         "a public member depends on a private module value",
         "module M = { private let p = { readonly type T = + C; let x = C }; let x = p.x } in 1",
         Errors([
@@ -470,6 +482,18 @@ let programs: list((string, list(row))) = [
   (
     "words before items under a written signature",
     [
+      row(
+        "a different sum in the module",
+        "module M : { readonly type T = + C(Int) } = { type T = + D(Int) } in 0",
+        Errors([
+          "+ D(Int): Type member T is defined as + D(Int) but its signature declares + C(Int)",
+        ]),
+      ),
+      row(
+        "a nested path retains its pattern",
+        "module M = { readonly type T = + C(Int); let x = C(3) } in module P = { module N = M } in case P.N.x | C(n) => n end",
+        int("3"),
+      ),
       row(
         "both signature and implementation say readonly",
         "module M : { readonly type T = + C(Int); let x : T } = { readonly type T = + C(Int); let x = C(3) } in let C(n) = M.x in n",
