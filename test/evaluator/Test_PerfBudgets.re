@@ -767,19 +767,12 @@ let definition_test = shape => {
         ? count + 1 : count
     );
   Printf.printf("PERF %s: %d terms retained\n", name, retained);
-  switch (shape) {
-  | Rows
-  | Rules
-  | Bindings
-  | Members =>
-    check(
-      bool,
-      name ++ " retained terms from untouched lines",
-      true,
-      retained >= n - 1,
-    )
-  | Elements => ()
-  };
+  check(
+    bool,
+    name ++ " retained terms from untouched lines",
+    true,
+    retained >= n - 1,
+  );
   let empty = Id.Map.empty;
   let old = Measured.program(~root=Exp, seg, empty, empty);
   let current =

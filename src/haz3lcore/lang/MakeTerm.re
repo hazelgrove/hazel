@@ -908,6 +908,52 @@ let binary_operands = (visit, left, l, right, r) => {
   (a, b);
 };
 
+/* A scalar in a comma or rule chain is already a single operand of
+   the level skeleton. Its position belongs to this read, even when
+   the expression is unchanged: TermData names the whole level and
+   indices into it. Consult just the preceding item's maps while we
+   visit its replacement. */
+let prior_operands: ref(option((TermMap.t, TermData.t))) = ref(None);
+let scalar = (skel: Skel.t, level: level) =>
+  switch (prior_operands^, skel) {
+  | (Some((terms, data)), Op(([i], []))) =>
+    let piece = level.pieces[i];
+    let id = Piece.id(piece);
+    switch (Id.Map.find(terms, id)) {
+    | Some(
+        Exp({
+          term: Atom(_) | Var(_) | Constructor(_, None),
+          annotation: { ids: [own], secondary, _ },
+        }) as value,
+      )
+        when
+          Id.equal(id, own)
+          && IdTagged.IdTag.equal_secondary_runs(
+               secondary,
+               get_secondary([id]),
+             ) =>
+      switch (Id.Map.find(data, id)) {
+      | Some({
+          root_piece: Tile({ form: Tok(_), children: [], _ }) as root_piece,
+          sort: Exp,
+          skel: Op(([_], [])),
+          _,
+        })
+          when phys_equal(piece, root_piece) =>
+        record_term_data(term_data, Exp, level, skel);
+        map := Id.Map.set(map^, ~key=id, ~data=value);
+        Some(value);
+      | Some(_)
+      | None => None
+      }
+    /* Anything with children or an adopted id needs the whole read. */
+    | Some(_)
+    | None => None
+    };
+  | (None, _)
+  | (Some(_), Op(_) | Pre(_) | Post(_) | Bin(_)) => None
+  };
+
 let rec go_s = (~outer=?, s: Sort.t, skel: Skel.t, level: level): Any.t => {
   let unsorted = unsorted(~outer?);
   switch (s) {
@@ -917,7 +963,11 @@ let rec go_s = (~outer=?, s: Sort.t, skel: Skel.t, level: level): Any.t => {
   | Pat => Pat(pat(unsorted(Pat, skel, level)))
   | TPat => TPat(tpat(unsorted(TPat, skel, level)))
   | Typ => Typ(typ(unsorted(Typ, skel, level)))
-  | Exp => Exp(exp(unsorted(Exp, skel, level)))
+  | Exp =>
+    switch (scalar(skel, level)) {
+    | Some(value) => value
+    | None => Exp(exp(unsorted(Exp, skel, level)))
+    }
   | Rul => Rul(rul(unsorted(Rul, skel, level)))
   | Mod => Mod(mod_(unsorted(Mod, skel, level))) /* Phase 1.2: proper module parsing */
   | Sig => Sig(sig_(unsorted(Sig, skel, level)))
@@ -2378,6 +2428,7 @@ let consolidate_adopted = (): unit =>
  * them, and they would keep the parsed syntax alive. */
 let reset = (~masks=Id.Map.empty, ()) => {
   body_hooks := Id.Map.empty;
+  prior_operands := None;
   map := TermMap.empty;
   term_data := Id.Map.empty;
   projectors := Id.Map.empty;
@@ -3528,8 +3579,19 @@ module Incr = {
         (Member, items, grouts, posts);
       } else {
         let (u, hole) =
-          read_item(~masks, ~hooks, ps, (ps, skel) =>
-            unsorted(Exp, skel, ps)
+          read_item(
+            ~masks,
+            ~hooks,
+            ps,
+            (ps, skel) => {
+              if (Id.Map.is_empty(masks)) {
+                prior_operands :=
+                  Option.map(prev, ~f=e =>
+                    (e.bindings.f_map, e.bindings.f_td)
+                  );
+              };
+              unsorted(Exp, skel, ps);
+            },
           );
         (expression(u, hole), [], Option.to_list(hole), []);
       };
