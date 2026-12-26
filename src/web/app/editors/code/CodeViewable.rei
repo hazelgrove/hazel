@@ -37,10 +37,12 @@ let view_typ_shown:
 /* View a type by [~plain], hiding an outermost implicit `poly` or showing
    it dimmed before the type. It is hidden with the "Implicit quantifiers"
    setting off and without [~show_implicit]. [~plain] gets the binder that is
-   shown before it, if any. */
+   shown before it, if any. [~of_constructor]: the type is a constructor's own,
+   whose `poly` over its type's parameters is hidden alike. */
 let view_typ_with:
   (
     ~globals: Globals.t,
+    ~of_constructor: bool=?,
     ~ctx: Language.Ctx.t,
     ~show_implicit: bool,
     ~plain:
@@ -56,6 +58,7 @@ let view_typ:
     ~globals: Globals.t,
     ~settings: Haz3lcore.ExpToSegment.Settings.t,
     ~ctx: Language.Ctx.t=?,
+    ~of_constructor: bool=?,
     Language.Typ.t
   ) =>
   Util.WebUtil.Node.t;

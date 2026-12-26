@@ -310,6 +310,20 @@ let tests = (
           ),
         );
         check(
+          list(string),
+          "a constructor's type, without the parameters that nobody wrote",
+          [
+            "Bad:err -> Res(err, ok)",
+            "Good:ok -> Res(err, ok)",
+            "Nope:Opt(a')",
+          ],
+          types_at(
+            "type Res(err, ok) = + Bad(err) + Good(ok) in type Opt(a) = + Nope + Has(a) in type a = Int in let z = 1 in z",
+            ~at="z",
+            ["Bad:", "Good:", "Nope:"],
+          ),
+        );
+        check(
           bool,
           "one that a written typfun binds",
           true,

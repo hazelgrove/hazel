@@ -48,6 +48,15 @@ let inspect_exp =
   |> H.unsafe_convert_exn;
 };
 
+/* The words that [node] shows. */
+let words = (node: H.t): string =>
+  H.inner_text(node)
+  /* The code view ends a line with a zero-width space. */
+  |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+  |> String.split(~on=' ')
+  |> List.filter(~f=word => !String.is_empty(word))
+  |> String.concat(~sep=" ");
+
 let rec implicit_quantifier_texts = (node: H.t): list(string) =>
   switch (node) {
   | Text(_)
@@ -313,16 +322,9 @@ let tests = (
             ~init=[],
             ~f=(~key as id, ~data as info: Info.t, acc) =>
             switch (info) {
-            | InfoTyp({ cls, ctx, marks: [_, ..._] as marks, message, _ })
+            | InfoTyp({ marks: [_, ..._], _ } as typ)
                 when Id.equal(id, Info.id_of(info)) => [
-                Web.CursorInspector.typ_view(
-                  ~globals,
-                  ~ctx,
-                  cls,
-                  ~marks,
-                  ~message,
-                  ~warnings=[],
-                )
+                Web.CursorInspector.typ_view(~globals, typ)
                 |> H.unsafe_convert_exn
                 |> H.inner_text
                 |> String.filter(~f=c =>
@@ -364,6 +366,80 @@ let tests = (
           "nothing is left out",
           ["anotfound"],
           said("fun (x : a) -> x"),
+        );
+      },
+    ),
+    test_case(
+      "the inspector tells a type variable from a type",
+      `Quick,
+      () => {
+        let globals = mk_globals(~show_implicit_quantifiers=false, ());
+        /* What is said of each use of the type [name], once each. */
+        let said = (name, src) =>
+          Id.Map.fold(
+            statics(parse_exp(src)), ~init=[], ~f=(~key as _, ~data, acc) =>
+            switch (data) {
+            | InfoTyp({ user_term, _ } as typ)
+                when String.equal(Typ.pretty_print(user_term), name) => [
+                Web.CursorInspector.typ_view(~globals, typ)
+                |> H.unsafe_convert_exn
+                |> words,
+                ...acc,
+              ]
+            /* Only the uses of that type are asked for. */
+            | _ => acc
+            }
+          )
+          |> List.dedup_and_sort(~compare=String.compare);
+        List.iter(
+          [
+            ("a", "let f : a -> a = fun x -> x in f", "is a type variable"),
+            (
+              "a",
+              "let f : poly a -> a -> a = typfun a -> fun x -> x in f",
+              "is a type variable",
+            ),
+            ("a", "type P(a) = (a, a) in 1", "is a type variable"),
+            (
+              "L",
+              "type L = + Nope + More(Int, L) in 1",
+              "is equal to rec L -> ( + Nope + More ( Int , L ) )",
+            ),
+            ("Int", "let x : [Int] = [1] in x", "is a type"),
+          ],
+          ~f=((name, src, kind)) =>
+          check(list(string), src, [name ++ " " ++ kind], said(name, src))
+        );
+      },
+    ),
+    test_case(
+      "a constructor reads as declared where nothing says its type arguments",
+      `Quick,
+      () => {
+        let res = "type Res(err, ok) = + Bad(err) + Good(ok) in ";
+        let shown = src =>
+          inspect_exp(
+            ~show_implicit_quantifiers=false,
+            find_exp_info(src, ~f=info =>
+              switch (info.user_term.term) {
+              | Constructor(_) => true
+              /* Only the constructor is asked for. */
+              | _ => false
+              }
+            ),
+          )
+          |> words;
+        List.iter(
+          [
+            ("Bad", ": err -> Res ( err , ok )"),
+            ("Good(3)", ": ok -> Res ( err , ok )"),
+            (
+              "(Bad : Int -> Res(Int, Bool))",
+              ": Int -> Res ( Int , Bool ) equals expected type",
+            ),
+          ],
+          ~f=((src, text)) =>
+          check(string, src, text, shown(res ++ src))
         );
       },
     ),

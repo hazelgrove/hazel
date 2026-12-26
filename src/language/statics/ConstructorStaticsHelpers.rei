@@ -25,6 +25,9 @@ let is_poly: Typ.t => bool;
    unknowns instead. */
 let instantiation_args_for:
   (~allow_poly: bool=?, Ctx.t, Constructor.t, Typ.t) => list(Typ.t);
+/* The type constructor [name] is declared with, a `poly`, where [ana] says
+   none of its type arguments: [exp_typ] and [pat_typ] use it at unknown ones. */
+let typ_if_unsaid: (Ctx.t, Constructor.t, Typ.t) => option(Typ.t);
 /* The type of constructor [name] where [ana] is expected, and its marks, in
    an expression and in a pattern: a polymorphic constructor's schema at the
    type arguments [ana] implies. The last argument is the type a prior
