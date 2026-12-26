@@ -14,6 +14,7 @@
  (libraries
   core
   editorWork
+  sameResults
   web
   buildInfoFixed
   menhirParser
