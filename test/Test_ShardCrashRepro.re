@@ -879,7 +879,7 @@ let fidelity_tests = [
       [Action.Move(Local(Right, ByChar))],
     )
   ),
-  test_case("task30: select, delete, retype, rapid delete (P3)", `Quick, () =>
+  test_case("task30: select, delete, retype, rapid delete (P3)", `Slow, () =>
     action_fidelity_case(
       "select+del+retype+del",
       [

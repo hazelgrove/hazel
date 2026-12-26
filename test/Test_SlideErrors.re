@@ -298,9 +298,9 @@ let tests = (
   [
     /* One slide with a part for its errors: the folder takes over a second. */
     test_case(
-      "the reference slide of tuples has the errors meant",
+      "the reference slide of module signatures has the errors meant",
       `Quick,
-      docs_have_the_errors_meant(~only="reference/tuples"),
+      docs_have_the_errors_meant(~only="reference/module-signatures"),
     ),
     test_case(
       "the documentation's programs have the errors meant",

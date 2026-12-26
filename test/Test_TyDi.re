@@ -775,10 +775,10 @@ let type_tests = (
       ~code="let make : Int -> { type Ticket } = ? in let t : make(1).Ti¦",
       ~expect=Some("cket"),
     ),
-    tydi_test(
+    member_test(
       ~name="A type in a submodule of an instantiated module",
-      ~code=
-        "let m : poly a -> { module Inner : { type Item = a } } = ? in let t : m@<Int>.Inner.It¦",
+      ~prefix="let m : poly a -> { module I : { type Item = a } } = ? in ",
+      ~code="let t : m@<Int>.I.It¦",
       ~expect=Some("em"),
     ),
     tydi_test(

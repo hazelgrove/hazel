@@ -203,6 +203,48 @@ let check_marks_make_term = (name, expected: list(Mark.t), src) =>
     List.map(~f=m => Marks([m]), errors_of(parse_make_term(src))),
   );
 
+let slide_errors = (name, expected) =>
+  test_case(
+    "the " ++ name ++ " slide shows only its intended errors",
+    `Quick,
+    () => {
+      let text =
+        List.Assoc.find_exn(
+          Docslides.Slides.all_slides,
+          name,
+          ~equal=String.equal,
+        ).
+          backup_text;
+      if (String.equal(name, "ADTs")) {
+        check(
+          bool,
+          "ADTs demonstrates a deferred argument",
+          true,
+          String.is_substring(text, ~substring="Result(String, _)"),
+        );
+      };
+      /* Each term's marks once, though a term with several ids (a
+         `case` and its `|`s) is in the map once per id. */
+      let error_names =
+        Id.Map.fold(
+          statics(AtOnce.exp(ParsedCorpus.normalize(text))),
+          ~init=Id.Map.empty,
+          ~f=(~key as _, ~data as info, acc) =>
+          Id.Map.set(acc, ~key=Info.id_of(info), ~data=Info.marks_of(info))
+        )
+        |> Id.Map.data
+        |> List.concat
+        |> List.map(~f=Mark.Variants.to_name)
+        |> List.sort(~compare=String.compare);
+      check(
+        list(string),
+        name,
+        List.sort(~compare=String.compare, expected),
+        error_names,
+      );
+    },
+  );
+
 let tests = (
   "Statics.DeferredTypAp",
   [
@@ -550,71 +592,17 @@ let tests = (
        constructor, an inexhaustive and a redundant match, an unapplied
        type function, and a type parameter applied as a type function.
        Polymorphism shows none. */
-    test_case(
-      "the ADTs and Polymorphism slides show only their intended errors",
-      `Quick,
-      () => {
-        let names = List.map(~f=fst, Docslides.Slides.all_slides);
-        check(
-          bool,
-          "both slides are registered",
-          true,
-          List.mem(names, "ADTs", ~equal=String.equal)
-          && List.mem(names, "Polymorphism", ~equal=String.equal),
-        );
-        let text = name =>
-          List.Assoc.find_exn(
-            Docslides.Slides.all_slides,
-            name,
-            ~equal=String.equal,
-          ).
-            backup_text;
-        check(
-          bool,
-          "ADTs demonstrates a deferred argument",
-          true,
-          String.is_substring(text("ADTs"), ~substring="Result(String, _)"),
-        );
-        /* Each term's marks once, though a term with several ids (a
-           `case` and its `|`s) is in the map once per id. */
-        let error_names = name =>
-          Id.Map.fold(
-            statics(AtOnce.exp(ParsedCorpus.normalize(text(name)))),
-            ~init=Id.Map.empty,
-            ~f=(~key as _, ~data as info, acc) =>
-            Id.Map.set(
-              acc,
-              ~key=Info.id_of(info),
-              ~data=Info.marks_of(info),
-            )
-          )
-          |> Id.Map.data
-          |> List.concat
-          |> List.map(~f=Mark.Variants.to_name)
-          |> List.sort(~compare=String.compare);
-        check(
-          list(string),
-          "ADTs",
-          List.sort(
-            ~compare=String.compare,
-            [
-              "ExpectationMismatch",
-              "InexhaustiveMatch",
-              "Redundant",
-              "TypKindMismatch",
-              "TypParamApplyNonArrowKind",
-            ],
-          ),
-          error_names("ADTs"),
-        );
-        check(
-          list(string),
-          "Polymorphism",
-          [],
-          error_names("Polymorphism"),
-        );
-      },
+    slide_errors(
+      "ADTs",
+      [
+        "ExpectationMismatch",
+        "InexhaustiveMatch",
+        "Redundant",
+        "TypKindMismatch",
+        "TypParamApplyNonArrowKind",
+      ],
     ),
+    slide_errors("Polymorphism", []),
     /* Type-level operations on terms built directly. */
     test_case(
       "a deferred application equals its type function",

@@ -969,9 +969,9 @@ let endings = (): list((string, Any.t)) => {
   ];
 };
 
-/* Of all budgets in the full tests, and one in three in the quick ones. */
+/* Of all budgets in the full tests, and one in six in the quick ones. */
 let at_budgets = (name, holds: (~every: int) => unit) => [
-  test_case(name, `Quick, () => holds(~every=3)),
+  test_case(name, `Quick, () => holds(~every=6)),
   test_case(name ++ ", every one", `Slow, () => holds(~every=1)),
 ];
 
@@ -1013,7 +1013,7 @@ let abbreviate_tests =
 
 let qcheck_room_enough =
   QuickAndSlow.law(
-    ~quick=250,
+    ~quick=100,
     ~count=1000,
     "With room enough, a type is kept as it is",
     QCheck_Util.arb_typ(~minimal_idents=true, 12),

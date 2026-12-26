@@ -5702,7 +5702,7 @@ let paste_over_selection_tests =
   [
     test_case(
       "Crop Plotter: select all, copy, paste keeps the program",
-      `Quick,
+      `Slow,
       crop_plotter_select_all_copy_paste,
     ),
     test_case(

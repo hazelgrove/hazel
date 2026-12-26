@@ -89,7 +89,7 @@ let programs = [|
 
 let selection_law =
   QuickAndSlow.law(
-    ~quick=40,
+    ~quick=12,
     ~count=300,
     "with a selection, an arrow or end of line only collapses it",
     QCheck.pair(

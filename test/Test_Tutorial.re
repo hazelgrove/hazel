@@ -53,7 +53,8 @@ let solution_cases =
   |> List.map(~f=((lesson: TutorialText.lesson, _)) =>
        test_case(
          lesson.title ++ " @solution passes its tests",
-         `Quick,
+         String.equal(lesson.title, "Probes / Task - Growth Plotter")
+           ? `Slow : `Quick,
          () => {
            let spec = Lazy.force(lesson.spec);
            let results =

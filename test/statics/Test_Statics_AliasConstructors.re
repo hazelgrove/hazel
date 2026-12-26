@@ -256,7 +256,7 @@ let chain = (~apply: bool): QCheck.arbitrary(chain) => {
 
 let same_errors = (name, ~apply, ~direct) =>
   QuickAndSlow.law(
-    ~quick=8,
+    ~quick=4,
     ~count=30,
     name,
     chain(~apply),

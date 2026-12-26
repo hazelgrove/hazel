@@ -602,10 +602,15 @@ let render_theme_css = (): string => {
   ++ "}\n";
 };
 
+/* make update-css-defaults requests this case explicitly on a quick run.
+   The normal consistency check evaluates the entire Colors slide. */
+let updating_css =
+  Option.is_some(Stdlib.Sys.getenv_opt("UPDATE_CSS_DEFAULTS"));
+
 let theme_css_is_current = () => {
   let path = theme_css_path();
   let wanted = render_theme_css();
-  if (Option.is_some(Stdlib.Sys.getenv_opt("UPDATE_CSS_DEFAULTS"))) {
+  if (updating_css) {
     let path = to_rewrite(~rel=theme_css_rel, path);
     Out_channel.write_all(path, ~data=wanted);
     check(bool, "theme stylesheet rewritten (" ++ path ++ ")", true, true);
@@ -678,7 +683,7 @@ let tests = [
       test_case("colors match golden", `Slow, colors_match_golden),
       test_case(
         "generated stylesheet is current",
-        `Quick,
+        updating_css ? `Quick : `Slow,
         theme_css_is_current,
       ),
       test_case(
