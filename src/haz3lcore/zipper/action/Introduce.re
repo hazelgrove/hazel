@@ -1,13 +1,15 @@
 open Language;
 open Poly;
 
-/* The type whose form is introduced where [ana] is expected. A `typfun` is
-   written only for a `poly` that was: under an implicit one the form that the
-   user means is that of its body. */
+/* The type whose form is introduced where an expression of type [ana] is
+   expected. A `typfun` is written only for a `poly` that was: under an implicit
+   one the form that the user means is that of its body. A pattern has no form
+   under a `poly`, whoever wrote it. */
 let introduced_type = (ctx: Ctx.t, ana: Typ.t): Typ.t =>
   snd(ImplicitQuantification.under_implicit_polys(ctx, ana));
 
-/* Predicates for checking if a type can be introduced, of [introduced_type].
+/* Predicates for checking if a type can be introduced: [introduced_type] for
+   an expression, the type's own head for a pattern.
    Used by ContextMenu to show/hide the Introduce action. */
 let can_introduce_exp_type = (ty: Typ.t): bool =>
   switch (ty.term) {
@@ -236,7 +238,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
 module Make =
        (I: Introducable)
        : {
-         let introduce: (Zipper.t, Typ.t, Ctx.t) => option(Zipper.t);
+         let introduce: (Zipper.t, Typ.t) => option(Zipper.t);
        } => {
   let rec move_right_until_id = (id: Id.t, z: Zipper.t): Zipper.t =>
     ZipperBase.MapPiece.left_sib_has_id(z, id)
@@ -267,7 +269,7 @@ module Make =
     |> (move_left ? Util.OptUtil.replace(Move.local(ByChar, Left)) : Fn.id);
   };
 
-  let introduce = (z: Zipper.t, ty: Typ.t, ctx: Ctx.t) => {
+  let introduce = (z: Zipper.t, ty: Typ.t) => {
     open Util.OptUtil.Syntax;
     let selection = z.selection.content;
     let selected_term = I.parse(selection);
@@ -275,7 +277,7 @@ module Make =
     // This is to prevent replacing an pattern that is not an empty hole
     let* _ = I.is_hole(selected_term) ? Some() : None;
 
-    let+ (term, id, move_left) = I.introduce(introduced_type(ctx, ty));
+    let+ (term, id, move_left) = I.introduce(ty);
 
     let seg =
       I.to_segment(
@@ -315,7 +317,7 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
       }),
     ) =>
     module IE = Make(IntroduceExp);
-    IE.introduce(z, ana, ctx);
+    IE.introduce(z, introduced_type(ctx, ana));
 
   | Some(
       InfoPat({
@@ -326,7 +328,7 @@ let introduce = (ci: option(Info.t), z: Zipper.t) => {
       }),
     ) =>
     module IP = Make(IntroducePat);
-    IP.introduce(z, ana, ctx);
+    IP.introduce(z, MatchedTyp.head(ctx, ana));
   | _ => None
   };
 };
