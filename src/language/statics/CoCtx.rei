@@ -5,6 +5,7 @@ type entry = {
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = Util.Maps.StringMap.t(list(entry));
+let equal: (t, t) => bool;
 let empty: t;
 let to_list: t => list((string, list(entry)));
 let contains: (t, string) => bool;

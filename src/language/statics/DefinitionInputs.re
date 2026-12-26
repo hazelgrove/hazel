@@ -181,7 +181,12 @@ let inputs = (~ctx, ~expected, syntax): t => {
 };
 
 let same = (~before: Ctx.t, ~after: Ctx.t, inputs) => {
-  let agrees = read => Poly.equal(read(before), read(after));
+  let agrees = (~equal=Poly.equal, read) =>
+    equal(read(before), read(after));
+  let var = (a, b) =>
+    phys_equal(a, b) || FloatLitBits.same_entry(VarEntry(a), VarEntry(b));
+  let tvar = (a, b) =>
+    phys_equal(a, b) || FloatLitBits.same_entry(TVarEntry(a), TVarEntry(b));
   Poly.equal(before.use_mode, after.use_mode)
   && (
     phys_equal(before.entries, after.entries)
@@ -193,12 +198,18 @@ let same = (~before: Ctx.t, ~after: Ctx.t, inputs) => {
                fun
                | Value(x) =>
                  agrees(Ctx.lookup_value(_, x))
-                 && agrees(Ctx.lookup_var(_, x))
-                 && agrees(Ctx.lookup_ctrs(_, x))
+                 && agrees(~equal=Option.equal(var), Ctx.lookup_var(_, x))
+                 && agrees(~equal=List.equal(var), Ctx.lookup_ctrs(_, x))
                | Type(x) =>
                  agrees(Ctx.lookup_in_term(_, x))
-                 && agrees(Ctx.lookup_tvar_entry(_, x))
-                 && agrees(Ctx.lookup_var_named(_, x))
+                 && agrees(
+                      ~equal=Option.equal(tvar),
+                      Ctx.lookup_tvar_entry(_, x),
+                    )
+                 && agrees(
+                      ~equal=Option.equal(var),
+                      Ctx.lookup_var_named(_, x),
+                    )
                  && agrees(Ctx.lookup_root_in_term(~leads=_ => true, _, x)),
            ),
        )

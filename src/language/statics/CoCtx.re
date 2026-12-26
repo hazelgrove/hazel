@@ -40,6 +40,18 @@ type t = Maps.StringMap.t(list(entry));
 
 module Names = Maps.StringMap;
 
+let equal = (a: t, b: t) =>
+  phys_equal(a, b)
+  || Names.equal(
+       List.equal((x: entry, y: entry) =>
+         phys_equal(x, y)
+         || Id.equal(x.id, y.id)
+         && FloatLitBits.same_type(x.expected_ty, y.expected_ty)
+       ),
+       a,
+       b,
+     );
+
 let empty: t = Names.empty;
 let to_list = (t: t) => Names.to_alist(t);
 let contains = (t: t, name) => Names.mem(t, name);

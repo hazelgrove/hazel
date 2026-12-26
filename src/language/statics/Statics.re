@@ -655,9 +655,10 @@ let share_scope = (old: saved, ctx: Ctx.t, b: let_binding) => {
   let prior = old.down;
   if (phys_equal(ctx.entries, prior.ctx.entries)
       && Poly.equal(ctx.use_mode, prior.ctx.use_mode)
-      && Poly.equal(
-           Ctx.added_bindings(b.ctx_scope, ctx),
-           Ctx.added_bindings(prior.binding.ctx_scope, prior.ctx),
+      && List.equal(
+           FloatLitBits.same_entry,
+           Ctx.added_bindings(b.ctx_scope, ctx).entries,
+           Ctx.added_bindings(prior.binding.ctx_scope, prior.ctx).entries,
          )) {
     {
       ...b,
@@ -1886,10 +1887,7 @@ and uexp_to_info_map_core =
           switch (old, kept) {
           | (Some(s), Unchanged | Moved(_))
               when
-                probes_unchanged(pass, s.local)
-                && (
-                  phys_equal(s.uses, uses) || Poly.compare(s.uses, uses) == 0
-                ) =>
+                probes_unchanged(pass, s.local) && CoCtx.equal(s.uses, uses) =>
             switch (kept) {
             | Unchanged => Some(s)
             | Moved(move) =>

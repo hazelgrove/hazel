@@ -25,3 +25,7 @@ let of_key: (~ana: TermBase.typ_t, ~ctx: Ctx.t, TermBase.exp_t) => t;
    a literal is collected, so even zero-free keys may have different
    `bits` lists. */
 let has_signed_zero: t => bool;
+
+/* Comparing parts of an incremental key, including any signed zeros. */
+let same_entry: (Ctx.entry, Ctx.entry) => bool;
+let same_type: (TermBase.typ_t, TermBase.typ_t) => bool;
