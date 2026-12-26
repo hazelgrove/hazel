@@ -743,7 +743,9 @@ let build =
         let body =
           switch (r.r_kind, r.r_head) {
           | (Def, Some(h)) =>
-            Option.bind(site_at(arr, h, c1), ~f=s => Option.map(brace_of(~empty=true, arr, s), ~f=((_, b)) => b.id))
+            Option.bind(site_at(arr, h, c1), ~f=s =>
+              Option.map(brace_of(~empty=true, arr, s), ~f=((_, b)) => b.id)
+            )
           | (Def, None)
           | (Use | Stmt | Tail, _) => None
           };

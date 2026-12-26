@@ -322,13 +322,16 @@ let probes = (z, ids) => {
    lines either side of comments, literal projectors and open forms. */
 /* Two independently editable member lists with a common free name. */
 let two_modules = (~root) => {
-  let sep = Sort.equal(root,Mod) ? "; " : " in ";
-  String.concat(~sep,[
-    "let a = 1",
-    "module A = {let x = a; let y = x}",
-    "module B = {let z = a}",
-    "A.y + B.z",
-  ]);
+  let sep = Sort.equal(root, Mod) ? "; " : " in ";
+  String.concat(
+    ~sep,
+    [
+      "let a = 1",
+      "module A = {let x = a; let y = x}",
+      "module B = {let z = a}",
+      "A.y + B.z",
+    ],
+  );
 };
 
 let item_programs = (~root): array(string) => {

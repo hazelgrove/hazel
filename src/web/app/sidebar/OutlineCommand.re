@@ -15,7 +15,8 @@ type t =
   | Zoom
   | Menu;
 let commands = [Up, Down, In, Out, Copy, Remove, Choose, Rename, Cell, Zoom];
-let label = (~overrides=[], cmd) => switch(cmd) {
+let label = (~overrides=[], cmd) =>
+  switch (cmd) {
   | Up => ("k", "Move up")
   | Down => ("j", "Move down")
   | In => ("l", "Into module above")
@@ -24,10 +25,13 @@ let label = (~overrides=[], cmd) => switch(cmd) {
   | Remove => ("Delete", "Delete")
   | Choose => ("x", "Toggle selection")
   | Menu => ("m", "Row actions")
-  | Cell => ("","Open as cell")
-  | Zoom => ("","Zoom into module")
+  | Cell => ("", "Open as cell")
+  | Zoom => ("", "Zoom into module")
   | Rename => (
-      Option.value(ShortcutAction.hotkey(~overrides, RenameSymbol),~default=""),
+      Option.value(
+        ShortcutAction.hotkey(~overrides, RenameSymbol),
+        ~default="",
+      ),
       ShortcutAction.label(RenameSymbol),
     )
   };
@@ -39,7 +43,10 @@ let of_key = (~overrides=[], key) => {
     | "Backspace" => "Delete"
     | _ => key
     };
-  List.find([Menu, ...commands], ~f=c => !String.is_empty(key) && String.Caseless.equal(fst(label(~overrides,c)), key));
+  List.find([Menu, ...commands], ~f=c =>
+    !String.is_empty(key)
+    && String.Caseless.equal(fst(label(~overrides, c)), key)
+  );
 };
 
 type block = {
@@ -104,9 +111,10 @@ let resolve = ({ siblings, parent }, ids, cmd) => {
     go(None, rows);
   };
   let single = action =>
-    switch(ids) {
+    switch (ids) {
     | [id] => action(id)
-    | [] | [_,_,..._] => Error("Choose a single row")
+    | []
+    | [_, _, ..._] => Error("Choose a single row")
     };
   let move = place => Ok(Edit(E.Move(place)));
   switch (cmd) {
@@ -137,9 +145,10 @@ let resolve = ({ siblings, parent }, ids, cmd) => {
   | Menu => Ok(Show)
   | Rename => single(id => Ok(RenameAt(id)))
   | Cell => single(id => Ok(OpenCell(id)))
-  | Zoom => single(id =>
-      switch (List.find(siblings,~f=r => Id.equal(id,r.id))) {
-      | Some({body:Some(body),_}) => Ok(ZoomInto(body))
+  | Zoom =>
+    single(id =>
+      switch (List.find(siblings, ~f=r => Id.equal(id, r.id))) {
+      | Some({ body: Some(body), _ }) => Ok(ZoomInto(body))
       | _ => Error("Choose a module with a body")
       }
     )

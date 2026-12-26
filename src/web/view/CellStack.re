@@ -41,18 +41,26 @@ let enter = (~prefer=?, body, whole: CellEditor.Model.t) => {
      the first member when another one was active. */
   let member =
     prefer
-    |> Option.filter(~f=id => !Id.equal(body,id))
+    |> Option.filter(~f=id => !Id.equal(body, id))
     |> Option.bind(~f=Move.jump_to_tile(w.state.zipper, _))
-    |> Option.filter(~f=z => Option.is_some(Program.within(body,z)));
-  switch (member) {
-  | Some(_) => member
-  | None =>
-    Move.jump_to_side_of_id(Left, w.state.zipper, body)
-    |> Option.bind(~f=Move.by_char(Right))
-  }
+    |> Option.filter(~f=z => Option.is_some(Program.within(body, z)));
+  (
+    switch (member) {
+    | Some(_) => member
+    | None =>
+      Move.jump_to_side_of_id(Left, w.state.zipper, body)
+      |> Option.bind(~f=Move.by_char(Right))
+    }
+  )
   |> Option.map(~f=zipper =>
        CellEditor.Model.with_editor(
-         {...w, state: {zipper, col_target: None}},
+         {
+           ...w,
+           state: {
+             zipper,
+             col_target: None,
+           },
+         },
          whole,
        )
      );
@@ -63,15 +71,25 @@ let enter = (~prefer=?, body, whole: CellEditor.Model.t) => {
    zoom. If the brace itself is gone, scope will fall back to the slide. */
 let keep_zoom = (s, whole: CellEditor.Model.t) =>
   switch (s.zoom) {
-  | Some(body) when Option.is_none(Program.within(body, whole.editor.editor.state.zipper)) =>
-    Option.value(enter(~prefer=?List.hd(s.ids),body,whole), ~default=whole)
-  | Some(_) | None => whole
+  | Some(body)
+      when
+        Option.is_none(
+          Program.within(body, whole.editor.editor.state.zipper),
+        ) =>
+    Option.value(
+      enter(~prefer=?List.hd(s.ids), body, whole),
+      ~default=whole,
+    )
+  | Some(_)
+  | None => whole
   };
 let divide = (s, root, z) =>
   switch (s.zoom) {
-  | Some(id) when /* A temporarily empty member list also displays the body. Only
-       an explicit whole-module view has no member ids to restore. */
-      List.equal(Id.equal, s.ids, [id]) || List.is_empty(Zipper.zip(z)) =>
+  | Some(id)
+      /* A temporarily empty member list also displays the body. Only
+         an explicit whole-module view has no member ids to restore. */
+      when
+        List.equal(Id.equal, s.ids, [id]) || List.is_empty(Zipper.zip(z)) =>
     let current: Program.cell = {
       root,
       id,

@@ -1018,10 +1018,14 @@ module Update = {
       on_code(code => {
         let* editor =
           CellEditor.Update.update(~settings, ~mode=Editable, a, code.editor);
-        let editor = switch (a) {
-        | MainEditor(Perform(EditEntries(_))) => CellStack.keep_zoom(code.stack, editor)
-        | MainEditor(_) | ResultAction(_) | DrawerRows(_) => editor
-        };
+        let editor =
+          switch (a) {
+          | MainEditor(Perform(EditEntries(_))) =>
+            CellStack.keep_zoom(code.stack, editor)
+          | MainEditor(_)
+          | ResultAction(_)
+          | DrawerRows(_) => editor
+          };
         /* A resize is quiet. The worker won't refresh the copies. */
         let stack =
           switch (a) {

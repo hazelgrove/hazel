@@ -56,7 +56,7 @@ let page_selection = () => JsUtil.query_all(".history-focus[aria-selected]");
 let select_page = ids => {
   let key = Js.string("aria-selected");
   List.iter(page_selection(), ~f=r => r##removeAttribute(key));
-  List.iter(ids,~f=id =>
+  List.iter(ids, ~f=id =>
     Option.iter(JsUtil.get_elem_by_id_opt(id), ~f=r =>
       r##setAttribute(key, Js.string("true"))
     )
@@ -78,7 +78,12 @@ let capture_dom = (): option(snapshot) =>
         when Js.to_bool(el##.classList##contains(Js.string("code-editor"))) =>
       Some(EditorFocus)
     | Some(el) when has_class(el, "history-focus") =>
-      Some(PageFocus(Js.to_string(el##.id), List.map(page_selection(), ~f=r => Js.to_string(r##.id))))
+      Some(
+        PageFocus(
+          Js.to_string(el##.id),
+          List.map(page_selection(), ~f=r => Js.to_string(r##.id)),
+        ),
+      )
     | _ =>
       focused_probe()
       |> Option.map(~f=probe => ProbeFocus(Js.to_string(probe##.id)))

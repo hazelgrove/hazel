@@ -47,5 +47,6 @@ let after_textarea_input: unit => unit;
 
 let input_focus: ref(option(snapshot));
 
-let page_selection: unit => list(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
+let page_selection:
+  unit => list(Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element));
 let select_page: list(string) => unit;

@@ -1189,81 +1189,113 @@ let crossing = () =>
   with_slide(
     "module M = {let x = 1; let y = 2} in let a = 3 in let b = 4 in 0",
     (step, m, rows) => {
-      let md = List.hd_exn(rows);
-      let body = Option.value_exn(md.body);
-      let x = List.hd_exn(md.children).id;
-      let y = List.last_exn(md.children).id;
-      let a = List.nth_exn(rows, 1).id;
-      let b = List.nth_exn(rows, 2).id;
-      let opened = step(step(m, act(Open(b))), act(Open(a)));
-      let moved = step(opened, edit_rows([a], Move(Before(md.id))));
-      assert_ids("open in source order", [a,b], ids(moved));
-      let into = step(opened, edit_rows([a,b], Move(Into(md.id))));
-      assert_ids("moved under the module", [md.id], ids(into));
-      let back = step(into, Globals(Undo));
-      check(string, "undo group", U.text_of(m), U.text_of(back));
-      List.iter([a,b], ~f=i => check(bool,"open again",true,List.mem(ids(back), i, ~equal=Id.equal)));
-      let zoom = step(m, act(Zoom(body)));
-      let only_y = step(zoom, act(Open(y)));
-      let elsewhere = step(only_y,edit_rows([a],Move(After(b))));
-      assert_ids("unrelated move", [y], ids(elsewhere));
-      assert_ids("undo unrelated move", [y], ids(step(elsewhere,Globals(Undo))));
-      let members = step(only_y, act(Open(x)));
-      assert_ids("open outside zoom",[a],ids(step(members,act(Open(a)))));
-      let keeps = (m, chosen, op) => {
-        let changed = step(m, edit_rows(chosen, op));
-        check(bool, "program changed", false, String.equal(U.text_of(m), U.text_of(changed)));
-        check(bool, "still zoomed", true, inside(body, changed));
-        check(bool, "neighbour stays open", true, List.mem(ids(changed), y, ~equal=Id.equal));
-        let restored = step(changed, Globals(Undo));
-        check(string, "undo", U.text_of(m), U.text_of(restored));
-        check(bool, "undo in zoom", true, inside(body,restored));
-        assert_ids("visible again", [x,y], ids(restored));
-        changed;
-      };
-      ignore(keeps(members, [x], Move(After(y))));
-      ignore(keeps(members, [x], Duplicate));
-      ignore(keeps(members, [x], Delete));
-      ignore(keeps(members, [a], Move(After(b))));
-      ignore(keeps(members, [md.id], Move(After(b))));
-      ignore(keeps(members, [md.id], Duplicate));
-      let out = keeps(members, [x], Move(After(md.id)));
-      assert_ids("no stale copy", [y], ids(out));
-      let emptied = step(out, edit_rows([y], Delete));
-      check(bool, "empty zoom", true, inside(body, emptied));
-      let restored = step(emptied, Globals(Undo));
-      assert_ids("last member restored", [y], ids(restored));
-      let gone = step(members, edit_rows([md.id], Delete));
-      check(bool,"deleted zoom",false,inside(body,gone));
-      let back = step(gone, Globals(Undo));
-      check(string,"module restored",U.text_of(members),U.text_of(back));
-      check(bool,"undo keeps current view",false,inside(body,back));
-    },
-  );
+    let md = List.hd_exn(rows);
+    let body = Option.value_exn(md.body);
+    let x = List.hd_exn(md.children).id;
+    let y = List.last_exn(md.children).id;
+    let a = List.nth_exn(rows, 1).id;
+    let b = List.nth_exn(rows, 2).id;
+    let opened = step(step(m, act(Open(b))), act(Open(a)));
+    let moved = step(opened, edit_rows([a], Move(Before(md.id))));
+    assert_ids("open in source order", [a, b], ids(moved));
+    let into = step(opened, edit_rows([a, b], Move(Into(md.id))));
+    assert_ids("moved under the module", [md.id], ids(into));
+    let back = step(into, Globals(Undo));
+    check(string, "undo group", U.text_of(m), U.text_of(back));
+    List.iter([a, b], ~f=i =>
+      check(
+        bool,
+        "open again",
+        true,
+        List.mem(ids(back), i, ~equal=Id.equal),
+      )
+    );
+    let zoom = step(m, act(Zoom(body)));
+    let only_y = step(zoom, act(Open(y)));
+    let elsewhere = step(only_y, edit_rows([a], Move(After(b))));
+    assert_ids("unrelated move", [y], ids(elsewhere));
+    assert_ids(
+      "undo unrelated move",
+      [y],
+      ids(step(elsewhere, Globals(Undo))),
+    );
+    let members = step(only_y, act(Open(x)));
+    assert_ids(
+      "open outside zoom",
+      [a],
+      ids(step(members, act(Open(a)))),
+    );
+    let keeps = (m, chosen, op) => {
+      let changed = step(m, edit_rows(chosen, op));
+      check(
+        bool,
+        "program changed",
+        false,
+        String.equal(U.text_of(m), U.text_of(changed)),
+      );
+      check(bool, "still zoomed", true, inside(body, changed));
+      check(
+        bool,
+        "neighbour stays open",
+        true,
+        List.mem(ids(changed), y, ~equal=Id.equal),
+      );
+      let restored = step(changed, Globals(Undo));
+      check(string, "undo", U.text_of(m), U.text_of(restored));
+      check(bool, "undo in zoom", true, inside(body, restored));
+      assert_ids("visible again", [x, y], ids(restored));
+      changed;
+    };
+    ignore(keeps(members, [x], Move(After(y))));
+    ignore(keeps(members, [x], Duplicate));
+    ignore(keeps(members, [x], Delete));
+    ignore(keeps(members, [a], Move(After(b))));
+    ignore(keeps(members, [md.id], Move(After(b))));
+    ignore(keeps(members, [md.id], Duplicate));
+    let out = keeps(members, [x], Move(After(md.id)));
+    assert_ids("no stale copy", [y], ids(out));
+    let emptied = step(out, edit_rows([y], Delete));
+    check(bool, "empty zoom", true, inside(body, emptied));
+    let restored = step(emptied, Globals(Undo));
+    assert_ids("last member restored", [y], ids(restored));
+    let gone = step(members, edit_rows([md.id], Delete));
+    check(bool, "deleted zoom", false, inside(body, gone));
+    let back = step(gone, Globals(Undo));
+    check(string, "module restored", U.text_of(members), U.text_of(back));
+    check(bool, "undo keeps current view", false, inside(body, back));
+  });
 
 let rename_use = () =>
   with_slide(
-    "let a = 1 in module M = {let x = a; let y = a} in a",
-    (step, m, rows) => {
-      let md = List.nth_exn(rows, 1);
-      let body = Option.value_exn(md.body);
-      let x = List.hd_exn(md.children).id;
-      let m = step(step(m, act(Zoom(body))), act(Open(x)));
-      let m = step(m, act(In(x,point(0,8))));
-      let field = a => act(In(x,RenameField(a)));
-      let opened = step(m, field(Open(None)));
-      let draft = Option.value_exn(editor(opened).rename);
-      check(string, "outer binding", "a", draft.name);
-      let changed = step(opened, field(Submit(draft,"n")));
-      check(string,"also closed uses","let n = 1 in module M = {let x = n; let y = n} in n",U.text_of(changed));
-      assert_ids("no new cells", [x], ids(changed));
-      check(bool,"same module",true,inside(body,changed));
-      let (_,before,_) = site(m);
-      let (_,after,_) = site(changed);
-      check(bool,"same position",true,Poly.equal(before,after));
-      check(string,"one undo",U.text_of(m),U.text_of(step(changed,Globals(Undo))));
-    },
-  );
+    "let a = 1 in module M = {let x = a; let y = a} in a", (step, m, rows) => {
+    let md = List.nth_exn(rows, 1);
+    let body = Option.value_exn(md.body);
+    let x = List.hd_exn(md.children).id;
+    let m = step(step(m, act(Zoom(body))), act(Open(x)));
+    let m = step(m, act(In(x, point(0, 8))));
+    let field = a => act(In(x, RenameField(a)));
+    let opened = step(m, field(Open(None)));
+    let draft = Option.value_exn(editor(opened).rename);
+    check(string, "outer binding", "a", draft.name);
+    let changed = step(opened, field(Submit(draft, "n")));
+    check(
+      string,
+      "also closed uses",
+      "let n = 1 in module M = {let x = n; let y = n} in n",
+      U.text_of(changed),
+    );
+    assert_ids("no new cells", [x], ids(changed));
+    check(bool, "same module", true, inside(body, changed));
+    let (_, before, _) = site(m);
+    let (_, after, _) = site(changed);
+    check(bool, "same position", true, Poly.equal(before, after));
+    check(
+      string,
+      "one undo",
+      U.text_of(m),
+      U.text_of(step(changed, Globals(Undo))),
+    );
+  });
 
 /* The control has no cells. Address rows by source order because a
    duplicate mints different ids on each slide. Send character edits at
@@ -1276,122 +1308,188 @@ let mixed = {
     ~count=120,
     "mixed edits agree with the slide and every visible cell is live",
     draw,
-    ((i,n,ops)) => {
+    ((i, n, ops)) => {
       let src = n mod 2 == 0 ? F.two_modules(~root=Exp) : programs[i];
       /* The corpus includes unfinished programs which need the typing
          parser. Also draw compact brace pairs as pasted. */
-      with_slide(~typed=n mod 2 == 1,src, (step, initial, _) => {
-        let rows = m =>
-          Outline.build(Outline.create(),editor(m).editor.syntax.segment)
-          |> OutlineHarness.flatten;
-        let attempt = (m,a) =>
-          try(step(m,a)) {
-          | Action.Failure.Exception(_) => m
-          };
-        let rec walk = (m,w,k,ops) =>
-          switch (ops) {
-          | [] => ()
-          | [op,...rest] =>
-            let fail = reason =>
-              QCheck.Test.fail_reportf("%s at step %d (draw %d) of %s\ncells %s\nslide %s", reason,k,op,src,U.text_of(m),U.text_of(w));
-            let before = rows(m);
-            let paired = List.zip_exn(before,rows(w));
-            let pick = (xs,seed) => List.nth_exn(xs,seed mod List.length(xs));
-            let choice = op / 16;
-            let each = f => (f(m,fst),f(w,snd));
-            let view = action => (attempt(m,act(action)),w);
-            let type_at = () => {
-              let (_,p,_) = site(m);
-              let control = step(w,main(point(p.row,p.col)));
-              let a = CodeEditable.Update.Perform(Insert(choice mod 2 == 0 ? "7" : "x"));
-              let here = switch (List.hd(stack(m).ids)) {
-              | None => main(a)
-              | Some(id) => act(In(id,a))
-              };
-              (attempt(m,here),attempt(control,main(a)));
+      with_slide(
+        ~typed=n mod 2 == 1,
+        src,
+        (step, initial, _) => {
+          let rows = m =>
+            Outline.build(Outline.create(), editor(m).editor.syntax.segment)
+            |> OutlineHarness.flatten;
+          let attempt = (m, a) =>
+            try(step(m, a)) {
+            | Action.Failure.Exception(_) => m
             };
-            let (changed,control) = try(switch (op mod 16, paired) {
-            | (0,_) when !List.is_empty(m.undo_stack) =>
-              (step(m,Globals(Undo)),step(w,Globals(Undo)))
-            | (0,_) => (m,w)
-            | (1,_) => view(ZoomOut)
-            | (2,_) when !List.is_empty(ids(m)) => view(Close(pick(ids(m),choice)))
-            | (2 | 3 | 4 | 5,_) | (_,[]) => type_at()
-            | (6,_) =>
-              let bodies = List.filter_map(before,~f=e => e.body);
-              List.is_empty(bodies) ? (m,w) : view(Zoom(pick(bodies,choice)))
-            | (7 | 8,_) => view(Open(fst(pick(paired,choice)).id))
-            | (9 | 10,_) =>
-              let target = pick(paired,choice);
-              each((m,get) => {
-                let id = get(target).id;
-                let opened = step(m,main(RenameField(Open(Some(id)))));
-                let draft = Option.value_exn(editor(opened).rename);
-                let edited = step(opened,main(RenameField(Submit(draft,"fresh" ++ Int.to_string(k)))));
-                Option.is_none(editor(edited).rename) ? edited : step(edited,main(RenameField(Cancel)));
-              })
-            | (tag,_) =>
-              let target = pick(paired,choice);
-              let dest = pick(paired,choice / List.length(paired));
-              each((m,get) => {
-                let d = get(dest).id;
-                let op: EntryEdit.op = switch(tag) {
-                | 11 => Delete
-                | 12 => Duplicate
-                | 13 => Move(Into(d))
-                | 14 => Move(After(d))
-                | _ => Move(Before(d))
-                };
-                let ids =
-                  if (choice mod 3 == 1 && List.length(paired) > 1) {
-                    /* Adjacent choices, including refused cuts across levels. */
-                    [get(target).id, get(pick(paired,choice+1)).id];
-                  } else {
-                    [get(target).id];
+          let rec walk = (m, w, k, ops) =>
+            switch (ops) {
+            | [] => ()
+            | [op, ...rest] =>
+              let fail = reason =>
+                QCheck.Test.fail_reportf(
+                  "%s at step %d (draw %d) of %s\ncells %s\nslide %s",
+                  reason,
+                  k,
+                  op,
+                  src,
+                  U.text_of(m),
+                  U.text_of(w),
+                );
+              let before = rows(m);
+              let paired = List.zip_exn(before, rows(w));
+              let pick = (xs, seed) =>
+                List.nth_exn(xs, seed mod List.length(xs));
+              let choice = op / 16;
+              let each = f => (f(m, fst), f(w, snd));
+              let view = action => (attempt(m, act(action)), w);
+              let type_at = () => {
+                let (_, p, _) = site(m);
+                let control = step(w, main(point(p.row, p.col)));
+                let a =
+                  CodeEditable.Update.Perform(
+                    Insert(choice mod 2 == 0 ? "7" : "x"),
+                  );
+                let here =
+                  switch (List.hd(stack(m).ids)) {
+                  | None => main(a)
+                  | Some(id) => act(In(id, a))
                   };
-                attempt(m,edit_rows(ids,op));
-              })
-            }) {
-            | exn => fail(Exn.to_string(exn))
-            };
-            if (!String.equal(U.text_of(changed),U.text_of(control))) {
-              QCheck.Test.fail_reportf("step %d, draw %d in %s gives %s instead of %s",k,op,src,U.text_of(changed),U.text_of(control));
-            };
-            let source = editor(changed).editor.syntax.segment;
-            List.iter(stack(changed).panes,~f=((id,local)) => {
-              /* Check the entire visible slice at its own ids against
-                 the source, independently of how Program divided it. */
-              let shown = local.editor.syntax.segment;
-              let shown = Program.has_padding(id,shown) ? List.drop_last_exn(shown) : shown;
-              switch (Segment.find_ctx(source,id)) {
-              | None => fail("missing cell")
-              | Some((_,_,Tile(t))) when inside(id,changed) =>
-                if (!Segment.same_pieces(List.concat(t.children),shown)) {
-                  fail("stale module");
-                }
-              | Some((seg,pos,_)) =>
-                let at = List.findi_exn(shown,~f=(_,p) => Id.equal(Piece.id(p),id)) |> fst;
-                if (pos < at || !Segment.same_pieces(
-                  List.take(List.drop(seg,pos-at),List.length(shown)),shown)) {
-                  fail("stale cell");
-                }
-              }
-            });
-            if (!List.mem([1,6,7,8], op mod 16, ~equal=Int.equal)) {
-              Option.iter(stack(m).zoom,~f=id =>
-                if (List.exists(rows(changed),~f=e => Option.exists(e.body,~f=Id.equal(id))) && !inside(id,changed)) {
-                  fail("lost live zoom");
-                }
+                (attempt(m, here), attempt(control, main(a)));
+              };
+              let (changed, control) =
+                try(
+                  switch (op mod 16, paired) {
+                  | (0, _) when !List.is_empty(m.undo_stack) => (
+                      step(m, Globals(Undo)),
+                      step(w, Globals(Undo)),
+                    )
+                  | (0, _) => (m, w)
+                  | (1, _) => view(ZoomOut)
+                  | (2, _) when !List.is_empty(ids(m)) =>
+                    view(Close(pick(ids(m), choice)))
+                  | (2 | 3 | 4 | 5, _)
+                  | (_, []) => type_at()
+                  | (6, _) =>
+                    let bodies = List.filter_map(before, ~f=e => e.body);
+                    List.is_empty(bodies)
+                      ? (m, w) : view(Zoom(pick(bodies, choice)));
+                  | (7 | 8, _) => view(Open(fst(pick(paired, choice)).id))
+                  | (9 | 10, _) =>
+                    let target = pick(paired, choice);
+                    each((m, get) => {
+                      let id = get(target).id;
+                      let opened =
+                        step(m, main(RenameField(Open(Some(id)))));
+                      let draft = Option.value_exn(editor(opened).rename);
+                      let edited =
+                        step(
+                          opened,
+                          main(
+                            RenameField(
+                              Submit(draft, "fresh" ++ Int.to_string(k)),
+                            ),
+                          ),
+                        );
+                      Option.is_none(editor(edited).rename)
+                        ? edited : step(edited, main(RenameField(Cancel)));
+                    });
+                  | (tag, _) =>
+                    let target = pick(paired, choice);
+                    let dest = pick(paired, choice / List.length(paired));
+                    each((m, get) => {
+                      let d = get(dest).id;
+                      let op: EntryEdit.op =
+                        switch (tag) {
+                        | 11 => Delete
+                        | 12 => Duplicate
+                        | 13 => Move(Into(d))
+                        | 14 => Move(After(d))
+                        | _ => Move(Before(d))
+                        };
+                      let ids =
+                        if (choice mod 3 == 1 && List.length(paired) > 1) {
+                          [
+                            /* Adjacent choices, including refused cuts across levels. */
+                            get(target).id,
+                            get(pick(paired, choice + 1)).id,
+                          ];
+                        } else {
+                          [get(target).id];
+                        };
+                      attempt(m, edit_rows(ids, op));
+                    });
+                  }
+                ) {
+                | exn => fail(Exn.to_string(exn))
+                };
+              if (!String.equal(U.text_of(changed), U.text_of(control))) {
+                QCheck.Test.fail_reportf(
+                  "step %d, draw %d in %s gives %s instead of %s",
+                  k,
+                  op,
+                  src,
+                  U.text_of(changed),
+                  U.text_of(control),
+                );
+              };
+              let source = editor(changed).editor.syntax.segment;
+              List.iter(
+                stack(changed).panes,
+                ~f=((id, local)) => {
+                  /* Check the entire visible slice at its own ids against
+                     the source, independently of how Program divided it. */
+                  let shown = local.editor.syntax.segment;
+                  let shown =
+                    Program.has_padding(id, shown)
+                      ? List.drop_last_exn(shown) : shown;
+                  switch (Segment.find_ctx(source, id)) {
+                  | None => fail("missing cell")
+                  | Some((_, _, Tile(t))) when inside(id, changed) =>
+                    if (!Segment.same_pieces(List.concat(t.children), shown)) {
+                      fail("stale module");
+                    }
+                  | Some((seg, pos, _)) =>
+                    let at =
+                      List.findi_exn(shown, ~f=(_, p) =>
+                        Id.equal(Piece.id(p), id)
+                      )
+                      |> fst;
+                    if (pos < at
+                        || !
+                             Segment.same_pieces(
+                               List.take(
+                                 List.drop(seg, pos - at),
+                                 List.length(shown),
+                               ),
+                               shown,
+                             )) {
+                      fail("stale cell");
+                    };
+                  };
+                },
               );
+              if (!List.mem([1, 6, 7, 8], op mod 16, ~equal=Int.equal)) {
+                Option.iter(stack(m).zoom, ~f=id =>
+                  if (List.exists(rows(changed), ~f=e =>
+                        Option.exists(e.body, ~f=Id.equal(id))
+                      )
+                      && !inside(id, changed)) {
+                    fail("lost live zoom");
+                  }
+                );
+              };
+              walk(changed, control, k + 1, rest);
             };
-            walk(changed,control,k+1,rest);
-          };
-        /* Zoom A and take its first member out, including undo. */
-        let ops = n mod 2 == 0 ? [6, 7+16*2, 14+16*9, 0, ...ops] : ops;
-        /* Mount both editors before a first rename asks for binding info. */
-        let initial = step(initial,main(Perform(Move(Start))));
-        walk(initial,initial,1,ops);
-      });
+          /* Zoom A and take its first member out, including undo. */
+          let ops =
+            n mod 2 == 0 ? [6, 7 + 16 * 2, 14 + 16 * 9, 0, ...ops] : ops;
+          /* Mount both editors before a first rename asks for binding info. */
+          let initial = step(initial, main(Perform(Move(Start))));
+          walk(initial, initial, 1, ops);
+        },
+      );
       true;
     },
   );
@@ -1400,8 +1498,16 @@ let mixed = {
 let tests = (
   "Cell stack",
   [
-    test_case("outline edits and undo keep the current scope", `Slow, crossing),
-    test_case("rename at a member use edits closed definitions", `Quick, rename_use),
+    test_case(
+      "outline edits and undo keep the current scope",
+      `Slow,
+      crossing,
+    ),
+    test_case(
+      "rename at a member use edits closed definitions",
+      `Quick,
+      rename_use,
+    ),
     test_case("an unfinished brace offers no zoom", `Quick, unfinished),
     test_case(
       "backspace and delete stop before hidden braces",

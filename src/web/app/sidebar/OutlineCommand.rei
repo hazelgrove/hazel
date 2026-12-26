@@ -12,8 +12,10 @@ type t =
   | Zoom
   | Menu;
 let commands: list(t);
-let label: (~overrides: list((string,option(string)))=?, t) => (string, string);
-let of_key: (~overrides: list((string,option(string)))=?, string) => option(t);
+let label:
+  (~overrides: list((string, option(string)))=?, t) => (string, string);
+let of_key:
+  (~overrides: list((string, option(string)))=?, string) => option(t);
 type block = {
   parent: option(Id.t),
   siblings: Outline.t,

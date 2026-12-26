@@ -1099,7 +1099,7 @@ module View = {
           ~toggle=id => inject(Editors(Scratch(FoldOutline(id)))),
           editor,
           outline,
-        )
+        );
       };
     /* the slide program's dynamics, at the inspector's right end */
     let dynamics =

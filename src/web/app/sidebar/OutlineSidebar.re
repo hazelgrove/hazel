@@ -139,12 +139,9 @@ let row =
       switch (entry.body) {
       | None => Node.none
       | Some(body) =>
-        action(Zoom, "Zoom into " ++ entry.label, {js|↗|js}, () =>
-          zoom(body)
-        )
+        action(Zoom, "Zoom into " ++ entry.label, {js|↗|js}, () => zoom(body))
       },
-      action(
-        Cell, "Open " ++ entry.label ++ " as cell", {js|⊞|js}, () =>
+      action(Cell, "Open " ++ entry.label ++ " as cell", {js|⊞|js}, () =>
         open_cell(id)
       ),
       Poly.equal(entry.kind, Result)
@@ -166,7 +163,7 @@ type branch = {
 };
 type cache = {
   actions: OutlineEdit.t,
-  mutable overrides: list((string,option(string))),
+  mutable overrides: list((string, option(string))),
   mutable folded: Id.Map.t(unit),
   nodes: Swept.t(Id.t, branch),
   mutable revision: int,
@@ -233,11 +230,17 @@ let view =
       entries,
     ) => {
   OutlineEdit.update(cache.actions, context);
-  if (!Poly.equal(cache.overrides,overrides)) {
+  if (!Poly.equal(cache.overrides, overrides)) {
     cache.overrides = overrides;
     cache.last = None;
   };
-  let handlers: OutlineEdit.handlers = {rename, zoom, open_cell, edit, overrides};
+  let handlers: OutlineEdit.handlers = {
+    rename,
+    zoom,
+    open_cell,
+    edit,
+    overrides,
+  };
   let rec visible = (path: t): option(Id.t) =>
     switch (path) {
     | [] => None

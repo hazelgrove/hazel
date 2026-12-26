@@ -1002,10 +1002,20 @@ let commands = () => {
   action(0, "j", Cmd.Edit(Move(After(at(3)))));
   action(3, "l", Cmd.Edit(Move(Into(at(0)))));
   action(1, "x", Cmd.Select);
-  action(1,"F2",Cmd.RenameAt(at(1)));
+  action(1, "F2", Cmd.RenameAt(at(1)));
   let overrides = [(Web.ShortcutAction.label(RenameSymbol), Some("F8"))];
-  check(bool,"reassigned F2",true,Option.is_none(Cmd.of_key(~overrides,"F2")));
-  check(bool,"reassigned rename",true,Poly.equal(Some(Cmd.Rename),Cmd.of_key(~overrides,"F8")));
+  check(
+    bool,
+    "reassigned F2",
+    true,
+    Option.is_none(Cmd.of_key(~overrides, "F2")),
+  );
+  check(
+    bool,
+    "reassigned rename",
+    true,
+    Poly.equal(Some(Cmd.Rename), Cmd.of_key(~overrides, "F8")),
+  );
   action(0, "M", Cmd.Show);
   check(bool, "result stays last", true, Result.is_error(key(4, "j")));
   let drop = (i, j, fraction, want, refusal) => {
@@ -1289,14 +1299,19 @@ let zoom_button = () => {
       ~marks=Tree.empty,
       ~path=[],
       panel,
-      [{...md,body}],
+      [
+        {
+          ...md,
+          body,
+        },
+      ],
     )
     |> H.unsafe_convert_exn
     |> H.select(~selector=".outline-row .open-cell")
     |> List.length;
-  check(int,"unfinished",1,show(None));
-  check(int,"closed",2,show(md.body));
-  check(int,"reopened",1,show(None));
+  check(int, "unfinished", 1, show(None));
+  check(int, "closed", 2, show(md.body));
+  check(int, "reopened", 1, show(None));
 };
 
 let row_focus = () => {
@@ -1328,9 +1343,15 @@ let row_focus = () => {
   let after =
     Js.Unsafe.obj([|
       ("focus", js(Js.wrap_callback(() => incr(focus)))),
-      ("setAttribute", js(Js.wrap_callback((key,value) =>
-        selected := [(Js.to_string(key), Js.to_string(value)), ...selected^]
-      ))),
+      (
+        "setAttribute",
+        js(
+          Js.wrap_callback((key, value) =>
+            selected :=
+              [(Js.to_string(key), Js.to_string(value)), ...selected^]
+          ),
+        ),
+      ),
     |]);
   let lookup = key =>
     String.equal(id, Js.to_string(key)) ? js(after) : js(Js.null);
@@ -1338,10 +1359,17 @@ let row_focus = () => {
     FakePage.document(),
     [
       ("activeElement", js(before)),
-      ("querySelectorAll", js(Js.wrap_callback(_ => Js.Unsafe.obj([|
-        ("length", js(mounted^ ? 1 : 0)),
-        ("item", js(Js.wrap_callback(_ => before))),
-      |])))),
+      (
+        "querySelectorAll",
+        js(
+          Js.wrap_callback(_ =>
+            Js.Unsafe.obj([|
+              ("length", js(mounted^ ? 1 : 0)),
+              ("item", js(Js.wrap_callback(_ => before))),
+            |])
+          ),
+        ),
+      ),
       ("getElementById", js(Js.wrap_callback(lookup))),
     ],
     () => {
@@ -1350,7 +1378,12 @@ let row_focus = () => {
       FocusEffect.restore(snap);
       ignore(FocusEffect.execute(): bool);
       check(int, "focused the new row", 1, focus^);
-      check(list(pair(string,string)), "restored selection", [("aria-selected","true")], selected^);
+      check(
+        list(pair(string, string)),
+        "restored selection",
+        [("aria-selected", "true")],
+        selected^,
+      );
     },
   );
 };

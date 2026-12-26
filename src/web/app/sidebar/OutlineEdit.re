@@ -16,7 +16,7 @@ type handlers = {
   open_cell: Util.Id.t => Effect.t(unit),
   zoom: Util.Id.t => Effect.t(unit),
   edit: (list(Util.Id.t), Haz3lcore.EntryEdit.op) => Effect.t(unit),
-  overrides: list((string,option(string))),
+  overrides: list((string, option(string))),
 };
 type t = {
   mutable context: option(context),
@@ -62,7 +62,8 @@ let row = target =>
 module Focus = Haz3lcore.FocusEffect;
 let reset = () => Focus.select_page([]);
 let selected_ids = () => List.filter_map(Focus.page_selection(), ~f=id);
-let mark_selected = ids => Focus.select_page(List.map(ids, ~f=OutlineFollow.row_id));
+let mark_selected = ids =>
+  Focus.select_page(List.map(ids, ~f=OutlineFollow.row_id));
 let block = (ctx, i) => Cmd.block(~entries=ctx.entries, ~paths=ctx.paths, i);
 let select = (t, ~range, el) =>
   switch (t.context, id(el)) {
@@ -124,16 +125,18 @@ let prepare = (t, ids, cmd) =>
   switch (t.context, ids) {
   | (Some(ctx), [i, ..._]) =>
     switch (Cmd.resolve(block(ctx, i), ids, cmd)) {
-    | Ok(Edit(op) as a) => Result.map(check(t,ids,op), ~f=target => (a,target))
-    | Ok(a) => Ok((a,None))
+    | Ok(Edit(op) as a) =>
+      Result.map(check(t, ids, op), ~f=target => (a, target))
+    | Ok(a) => Ok((a, None))
     | Error(why) => Error(why)
     }
   | (None, _)
   | (_, []) => Error(describe(Missing))
   };
-let key = (h,evt) =>
+let key = (h, evt) =>
   switch (Key.mk(KeyDown, evt)) {
-  | { key: D(k), shift: Up, alt: Up, ctrl: Up, meta: Up, _ } => Cmd.of_key(~overrides=h.overrides,k)
+  | { key: D(k), shift: Up, alt: Up, ctrl: Up, meta: Up, _ } =>
+    Cmd.of_key(~overrides=h.overrides, k)
   | _ => None /* preserve modified shortcuts */
   };
 
@@ -145,7 +148,8 @@ let show = (t, el: element) => {
   let menu = JsUtil.get_elem_by_id(menu_id);
   let box = el##getBoundingClientRect;
   let ids = selection(el);
-  List.iter2_exn(JsUtil.query_all("#outline-actions button"), Cmd.commands, ~f=(b, cmd) =>
+  List.iter2_exn(
+    JsUtil.query_all("#outline-actions button"), Cmd.commands, ~f=(b, cmd) =>
     switch (prepare(t, ids, cmd)) {
     | Ok(_) =>
       clear(b, "disabled");
@@ -178,7 +182,7 @@ let show = (t, el: element) => {
   Effect.Ignore;
 };
 let button = (t, i) => {
-  let (key,title) = Cmd.label(Menu);
+  let (key, title) = Cmd.label(Menu);
   Node.button(
     ~attrs=[
       Attr.tabindex(-1),
@@ -197,14 +201,14 @@ let button = (t, i) => {
 let command = (t, h, el, cmd) => {
   let ids = selection(el);
   switch (prepare(t, ids, cmd)) {
-  | Ok((Show,_)) => show(t, el)
-  | Ok((Select,_)) =>
+  | Ok((Show, _)) => show(t, el)
+  | Ok((Select, _)) =>
     select(t, ~range=false, el);
     Effect.Ignore;
-  | Ok((RenameAt(i),_)) => h.rename(i)
-  | Ok((OpenCell(i),_)) => h.open_cell(i)
-  | Ok((ZoomInto(i),_)) => h.zoom(i)
-  | Ok((Edit(op),target)) => send(t, ~edit=h.edit, ids, op,target)
+  | Ok((RenameAt(i), _)) => h.rename(i)
+  | Ok((OpenCell(i), _)) => h.open_cell(i)
+  | Ok((ZoomInto(i), _)) => h.zoom(i)
+  | Ok((Edit(op), target)) => send(t, ~edit=h.edit, ids, op, target)
   | Error(_) => Effect.Ignore /* Leave the focus and selection alone. */
   };
 };
@@ -230,7 +234,7 @@ let menu = (t, h) => {
       Attr.create("aria-label", snd(Cmd.label(Menu))),
       Attr.on_keydown_js_of_ocaml(evt => {
         Dom_html.stopPropagation(evt);
-        switch (key(h,evt)) {
+        switch (key(h, evt)) {
         | Some(cmd) =>
           Dom.preventDefault(evt);
           run(cmd);
@@ -241,7 +245,7 @@ let menu = (t, h) => {
     List.map(
       Cmd.commands,
       ~f=cmd => {
-        let (key, title) = Cmd.label(~overrides=h.overrides,cmd);
+        let (key, title) = Cmd.label(~overrides=h.overrides, cmd);
         Node.button(
           ~attrs=[Attr.on_click(_ => run(cmd))],
           [
@@ -294,13 +298,13 @@ let landing = (t, target, y) => {
             t.checked = Some((place, result));
             result;
           };
-        switch(destination) {
+        switch (destination) {
         | Ok(target) =>
           /* For an expanded branch, After is below its children. */
           let marker = String.equal(mark, "after") ? branch(el) : el;
           set(marker, "data-drop", mark);
           t.mark = Some(marker);
-          Some((from, place,target));
+          Some((from, place, target));
         | Error(_) => None
         };
       },
@@ -311,7 +315,7 @@ let landing = (t, target, y) => {
 let attrs = (t, h) => [
   Attr.create("aria-multiselectable", "true"),
   Attr.on_keydown_js_of_ocaml(evt => {
-    switch (key(h,evt), row(evt##.target)) {
+    switch (key(h, evt), row(evt##.target)) {
     | (Some(cmd), Some(el)) when !has(el, "data-result") =>
       Dom.preventDefault(evt);
       Dom_html.stopPropagation(evt);
@@ -361,10 +365,10 @@ let attrs = (t, h) => [
     Option.value_map(
       at,
       ~default=Effect.Ignore,
-      ~f=((from, place,target)) => {
+      ~f=((from, place, target)) => {
         Dom.preventDefault(evt);
         Dom_html.stopPropagation(evt);
-        send(t, ~edit=h.edit, from, Move(place),target);
+        send(t, ~edit=h.edit, from, Move(place), target);
       },
     );
   }),
