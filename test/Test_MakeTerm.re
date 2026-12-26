@@ -19,10 +19,59 @@ let parse_exp = (s: string) => {
 let exp_check = (expected, actual) =>
   check(exp_typ, actual, expected, parse_exp(actual));
 
+/* Whether each id of [term] that `terms` knows is there for a term of a sort
+   that [term] has under it: the parse can turn a piece it has registered into a
+   term of another sort, as it does with a stray `?` between module items. Terms
+   can share an id, as a module's item does that is an expression. */
+let terms_have_right_sorts =
+    (terms: Haz3lcore.TermMap.t, term: Language.Exp.t): bool => {
+  open Language;
+  let sort: Any.t => string =
+    fun
+    | Exp(_) => "Exp"
+    | Pat(_) => "Pat"
+    | Typ(_) => "Typ"
+    | TPat(_) => "TPat"
+    | Rul(_) => "Rul"
+    | Drv(_) => "Drv"
+    | Mod(_) => "Mod"
+    | Sig(_) => "Sig"
+    | MPat(_) => "MPat"
+    | Label(_) => "Label"
+    | Any(_) => "Any";
+  let sorts = ref(Util.Id.Map.empty);
+  let see = (wrap, continue, tm) => {
+    List.iter(IdTagged.ids(tm), ~f=id =>
+      sorts := Util.Id.Map.add_multi(sorts^, ~key=id, ~data=sort(wrap(tm)))
+    );
+    continue(tm);
+  };
+  let _: Exp.t =
+    Exp.map_term(
+      ~f_exp=see(e => Grammar.Exp(e)),
+      ~f_pat=see(p => Grammar.Pat(p)),
+      ~f_typ=see(t => Grammar.Typ(t)),
+      ~f_tpat=see(tp => Grammar.TPat(tp)),
+      ~f_mod=see(m => Grammar.Mod(m)),
+      ~f_sig=see(s => Grammar.Sig(s)),
+      ~f_mpat=see(mp => Grammar.MPat(mp)),
+      term,
+    );
+  Util.Id.Map.for_alli(sorts^, ~f=(~key as id, ~data as sorts) =>
+    switch (Util.Id.Map.find(terms, id)) {
+    | Some(registered) =>
+      List.mem(sorts, sort(registered), ~equal=String.equal)
+    /* a term the parse built itself, which has no tile */
+    | None => true
+    }
+  );
+};
+
 /* What is wrong with the parse of [seg]: which outputs, ids included, a second
    parse does not repeat (terms the parse builds itself get ids derived from the
-   pieces they wrap), and at which sorts MakeTerm.skel_of reuses a skeleton that
-   is not the one Segment.skel makes. */
+   pieces they wrap), at which sorts MakeTerm.skel_of reuses a skeleton that
+   is not the one Segment.skel makes, and whether `terms` has another sort of
+   term than the parse. */
 let parse_faults = (~masks=?, seg: Haz3lcore.Segment.t): list(string) => {
   module Levels = Haz3lcore.Segment.SecondaryCollection;
   let a = Haz3lcore.MakeTerm.go_impl(~masks?, seg);
@@ -46,6 +95,7 @@ let parse_faults = (~masks=?, seg: Haz3lcore.Segment.t): list(string) => {
   [
     ("term", Poly.equal(a.term, b.term)),
     ("terms", Poly.equal(a.terms, b.terms)),
+    ("terms at their sorts", terms_have_right_sorts(a.terms, a.term)),
     ("term_data", Poly.equal(a.term_data, b.term_data)),
     ("projectors", Poly.equal(a.projectors, b.projectors)),
     ("projector_list", Poly.equal(a.projector_list, b.projector_list)),
@@ -65,6 +115,8 @@ let programs =
     [|
       "{ let x = 1; type T = Int; module M = { let y = 2 }; ?; 1abc }",
       "{ let x = 1 let y = 2 }",
+      "{ let x = 1 ? let y = 2 }",
+      "{ type t = Int 1abc type u = Bool }",
       "{ let x = 1; Int }",
       "1 : w { x } + 2",
       "{ let x = 1 1 @@ 2 }",

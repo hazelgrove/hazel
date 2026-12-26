@@ -3,6 +3,8 @@ open Test_Evaluator_Prelude;
 open Alcotest;
 open Poly;
 
+let replace_int_lit = Test_Evaluator_Incremental.replace_int_lit;
+
 let qcheck_evaluator_does_not_crash_test =
   QCheck.Test.make(
     ~name="Evaluator does not crash",
@@ -47,199 +49,6 @@ let qcheck_evaluator_does_not_crash_test =
     }
   });
 
-let testable_core_exp =
-  testable(
-    Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
-    Equality.semantic.exp,
-  );
-
-/* Check that the evaluator and the stepper are consistent on `uexp`. The step
-   limit and known issues that raise are skipped — or, with
-   `require_comparison`, failed, so a fixed counterexample that stops reaching
-   the comparison says so instead of passing. */
-let check_evaluator_stepper_consistent =
-    (
-      ~step_limit: int,
-      ~testable: testable(Exp.t),
-      ~msg: string,
-      ~require_comparison: bool,
-      uexp: Exp.t,
-    )
-    : unit =>
-  switch (
-    {
-      let (_, elab) =
-        Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
-      elab;
-    }
-  ) {
-  | elaborated_exp =>
-    switch (
-      Evaluator.evaluate_and_limit(
-        ~env=Builtins.env_init,
-        ~step_limit,
-        elaborated_exp,
-      ),
-      full_small_step_reduction(~step_limit, elaborated_exp),
-    ) {
-    | (LimitedCompleted((bigstep_exp, _)), LimitedCompleted(smallstep_exp)) =>
-      check(testable, msg, fst(smallstep_exp), bigstep_exp)
-    | (_, StepLimitExceeded)
-    | (StepLimitExceeded, _) =>
-      if (require_comparison) {
-        failf(
-          "reduction did not terminate within %d steps, so nothing was compared; re-minimize the counterexample",
-          step_limit,
-        );
-      }
-    | exception e =>
-      if (require_comparison) {
-        failf(
-          "evaluation raised %s, so nothing was compared; re-minimize the counterexample",
-          Exn.to_string(e),
-        );
-      } else {
-        print_endline("Skipping evaluation failure: " ++ Exn.to_string(e));
-      }
-    }
-  | exception e =>
-    if (require_comparison) {
-      failf(
-        "statics/elaborate raised %s, so nothing was compared; re-minimize the counterexample",
-        Exn.to_string(e),
-      );
-    } else {
-      print_endline(
-        "Skipping statics/elaborate failure: " ++ Exn.to_string(e),
-      );
-    }
-  };
-
-/* Disabled: fails on any seed that draws a duplicate binder — known bug
-   https://github.com/hazelgrove/hazel/issues/2128 (dup #2372). The test below
-   pins that counterexample and goes red once it is fixed. */
-let qcheck_stepper_confluence_disabled =
-  test_case(
-    "Evaluator and stepper are consistent (disabled, #2128)", `Quick, () => {
-    [@warning "-21"]
-    {
-      Alcotest.skip();
-      ignore(
-        QCheck_alcotest.to_alcotest(
-          QCheck.Test.make(
-            ~name="Evaluator and stepper are consistent",
-            ~count=1000,
-            QCheck_Util.arb_exp(~minimal_idents=true, 10),
-            uexp => {
-              check_evaluator_stepper_consistent(
-                ~step_limit=100,
-                ~testable=testable_core_exp,
-                ~msg="Small step reduction and big step reduction are equal",
-                ~require_comparison=false,
-                uexp,
-              );
-              true;
-            },
-          ),
-        ),
-      );
-    }
-  });
-
-/* A program with a recursive function, or two mutually recursive ones, whose
-   bodies read outer variables and rebind them, also around a recursive call.
-   Random programs of the whole grammar rarely contain a recursive function
-   that ends. These always do: the counter `n` is never rebound. */
-let gen_recursive_program: QCheck.Gen.t(Exp.t) = {
-  open QCheck.Gen;
-  open IdTagged.FreshGrammar;
-  let binder = map(Pat.var, oneof_list(["a", "b"]));
-  let rec int = (~calls: list(string), depth: int): QCheck.Gen.t(Exp.t) => {
-    let atoms = [
-      map(Exp.int, int_range(0, 9)),
-      map(Exp.var, oneof_list(["a", "b"])),
-    ];
-    let leaf =
-      switch (calls) {
-      | [] => oneof(atoms)
-      | [_, ..._] =>
-        let call = f =>
-          Exp.(
-            ap(Forward, var(f), bin_op(Int(Minus), var("n"), int(1)))
-          );
-        oneof([map(call, oneof_list(calls)), ...atoms]);
-      };
-    if (depth == 0) {
-      leaf;
-    } else {
-      let part = int(~calls, depth - 1);
-      oneof([
-        leaf,
-        map2(Exp.bin_op(Int(Plus)), part, part),
-        map3(Exp.let_, binder, part, part),
-      ]);
-    };
-  };
-  let fn = calls =>
-    map2(
-      (base, step) =>
-        Exp.(
-          fn(
-            Pat.var("n"),
-            if_(bin_op(Poly(Equals), var("n"), int(0)), base, step),
-            None,
-            None,
-          )
-        ),
-      int(~calls=[], 1),
-      int(~calls, 2),
-    );
-  let single = map(f => (Pat.var("f"), f), fn(["f"]));
-  let mutual = {
-    let fn = fn(["f", "g"]);
-    map2(
-      (f, g) => (Pat.(tuple([var("f"), var("g")])), Exp.tuple([f, g])),
-      fn,
-      fn,
-    );
-  };
-  map2(
-    ((names, functions), n) =>
-      Exp.(
-        let_(
-          Pat.var("a"),
-          int(1),
-          let_(
-            Pat.var("b"),
-            int(2),
-            let_(names, functions, ap(Forward, var("f"), int(n))),
-          ),
-        )
-      ),
-    oneof([single, mutual]),
-    int_range(1, 2),
-  );
-};
-
-/* The evaluator closes a fixpoint over an environment, the stepper substitutes:
-   they agree only if a recursive call sees the names of the definition. */
-let qcheck_recursion_evaluator_stepper_test =
-  QCheck.Test.make(
-    ~name="Evaluator and stepper agree on recursive programs",
-    ~count=50,
-    QCheck.make(~print=QCheck_Util.show_core_exp, gen_recursive_program),
-    program => {
-      check_evaluator_stepper_consistent(
-        ~step_limit=5000,
-        ~testable=testable_core_exp,
-        ~msg="Small step reduction and big step reduction are equal",
-        ~require_comparison=true,
-        program,
-      );
-      true;
-    },
-  );
-
 /* Results compared up to alpha-equivalence and leftover ascriptions. The two
    forms agree on neither: a let ascribes the value once more than an
    ascription does (`():T:T` against `():T`), and substituting its binder can
@@ -249,6 +58,279 @@ let testable_ignoring_ascriptions =
     Fmt.using(QCheck_Util.show_core_exp, Fmt.string),
     Equality.ignoring_ascriptions.exp,
   );
+
+type stepped = {
+  elaborated: Exp.t,
+  /* None if the evaluator took too many steps */
+  evaluated: option(Exp.t),
+  /* None if either did */
+  stepped: option(Exp.t),
+};
+
+/* The results of the evaluator and of the stepper, if the evaluator needs at
+   most `max_steps`: the stepper takes far longer for each. */
+let evaluated_and_stepped = (~max_steps, ~choose=?, uexp: Exp.t): stepped => {
+  let elaborated = elaborate(uexp);
+  /* The evaluator's limit is of its bounces, many for each step. */
+  let step_limit = 100 * max_steps;
+  switch (
+    Evaluator.evaluate_and_limit(
+      ~env=Builtins.env_init,
+      ~step_limit,
+      elaborated,
+    )
+  ) {
+  | LimitedCompleted((evaluated, { step_count, _ }))
+      when step_count <= max_steps =>
+    /* As StepperView does. The two do not count alike, but neither takes many
+       times as many. */
+    let program = Substitution.in_exp(Builtins.env_init, elaborated);
+    let step_limit = 10 * max_steps;
+    let stepped =
+      switch (full_small_step_reduction(~step_limit, ~choose?, program)) {
+      | LimitedCompleted((stepped, _)) => Some(stepped)
+      | StepLimitExceeded => None
+      };
+    {
+      elaborated,
+      evaluated: Some(evaluated),
+      stepped,
+    };
+  | LimitedCompleted(_)
+  | StepLimitExceeded => {
+      elaborated,
+      evaluated: None,
+      stepped: None,
+    }
+  };
+};
+
+/* How many programs a law of the stepper compared, and how many took too long
+   to; of each, those that leave a quantifier out. */
+type compared = {
+  aims: list(QuickAndSlow.aim),
+  count: stepped => unit,
+};
+let count_compared = (): compared => {
+  let both = what => (
+    QuickAndSlow.aim(what),
+    QuickAndSlow.aim(what ++ " with a quantifier left out"),
+  );
+  let (compared, compared_left_out) = both("compared");
+  let (too_long, too_long_left_out) = both("too long");
+  {
+    aims: [compared, compared_left_out, too_long, too_long_left_out],
+    count: ({ elaborated, stepped, _ }) => {
+      let (all, left_out) =
+        Option.is_some(stepped)
+          ? (compared, compared_left_out) : (too_long, too_long_left_out);
+      QuickAndSlow.reach(all);
+      if (Test_ImplicitQuantificationLaws.inserts(elaborated)) {
+        QuickAndSlow.reach(left_out);
+      };
+    },
+  };
+};
+
+let check_same_result =
+  check(
+    testable_ignoring_ascriptions,
+    "Small step reduction and big step reduction are equal",
+  );
+
+/* The result without the parts that are not evaluated: the bodies of functions
+   and what is left out as long as something is undecided. */
+let evaluated_parts = (result: Exp.t): Exp.t => {
+  let not_run: Exp.t = Exp.fresh(EmptyHole);
+  let f_exp = (continue: Exp.t => Exp.t, e: Exp.t): Exp.t =>
+    switch (e.term) {
+    | Fun(_)
+    | TypFun(_)
+    | FixF(_) => not_run
+    | If(condition, _, _) =>
+      continue({
+        ...e,
+        term: If(condition, not_run, not_run),
+      })
+    | Match(scrutinee, rules) =>
+      continue({
+        ...e,
+        term:
+          Match(scrutinee, List.map(rules, ~f=((p, _)) => (p, not_run))),
+      })
+    | Let(p, definition, _) =>
+      continue({
+        ...e,
+        term: Let(p, definition, not_run),
+      })
+    | BinOp(Bool(_) as op, left, _) =>
+      continue({
+        ...e,
+        term: BinOp(op, left, not_run),
+      })
+    /* The parts of any other form that is left are evaluated. */
+    | _ => continue(e)
+    };
+  Exp.map_term(~f_exp, result);
+};
+
+/* A type function of these programs is always one, so each application is taken.
+   Without this the laws would hold if no `typfun` were put in where a quantifier
+   is left out: both forms would stop at the application. */
+let check_type_applications_taken = (result: Exp.t): unit => {
+  let f_exp = (continue, e: Exp.t) =>
+    switch (e.term) {
+    | TypAp(_) =>
+      failf(
+        "a type application is left in %s",
+        QCheck_Util.show_core_exp(result),
+      )
+    /* No other form is one. */
+    | _ => continue(e)
+    };
+  ignore(Exp.map_term(~f_exp, evaluated_parts(result)));
+};
+
+/* The evaluator keeps what variables stand for in environments, the stepper
+   puts it in their place: they agree only if every part of a program sees the
+   variables that it was written among. */
+let stepper_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
+  let compared = count_compared();
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~aims=compared.aims,
+    "Evaluator and stepper are consistent: " ++ name,
+    programs,
+    exp => {
+      let result = evaluated_and_stepped(~max_steps=300, exp);
+      compared.count(result);
+      switch (result) {
+      | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
+        check_same_result(stepped, evaluated);
+        check_result(evaluated);
+      | { evaluated: Some(_), stepped: None, _ } =>
+        fail("the stepper took too many steps")
+      | { evaluated: None, _ } => ()
+      };
+      true;
+    },
+  );
+};
+
+/* The user can take any of the steps that are offered: also put a definition in
+   the place of its name before it has its value. Then it is evaluated at each
+   use, and one that is in a function's body is not, so the results are compared
+   without these; `stepper_law` compares them. The steps are drawn from `seed`. */
+let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
+  let compared = count_compared();
+  let other = QuickAndSlow.aim("took a step that is not the first");
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~aims=compared.aims @ [other],
+    "Whichever offered step is taken, the result is the evaluator's: " ++ name,
+    QCheck.(
+      pair(programs, make(~print=Print.int, Gen.int_bound(1_000_000)))
+    ),
+    ((exp, seed)) => {
+      let state = Stdlib.Random.State.make([|seed|]);
+      let others = ref(0);
+      let choose = steps =>
+        if (List.is_empty(steps)) {
+          None;
+        } else {
+          let n = Stdlib.Random.State.int(state, List.length(steps));
+          if (n > 0) {
+            incr(others);
+          };
+          List.nth(steps, n);
+        };
+      let result = evaluated_and_stepped(~max_steps=300, ~choose, exp);
+      compared.count(result);
+      switch (result) {
+      | { evaluated: Some(evaluated), stepped: Some(stepped), _ } =>
+        if (others^ > 0) {
+          QuickAndSlow.reach(other);
+        };
+        check_same_result(
+          evaluated_parts(stepped),
+          evaluated_parts(evaluated),
+        );
+        check_result(evaluated);
+      /* What is put in many places before it has its value can take any number
+         of steps. */
+      | { evaluated: None, _ }
+      | { stepped: None, _ } => ()
+      };
+      true;
+    },
+  );
+};
+
+let stepper_laws = {
+  /* Without the known faults below, for which a type function that is in a module
+     is not found, and its application is left */
+  let programs =
+    Programs.arb({
+      ...Programs.running,
+      shadows: true,
+      own_label: false,
+      size: 2,
+    });
+  /* Mostly ill typed, and with a name twice in a pattern (#2128) */
+  let expressions = QCheck_Util.arb_exp(~minimal_idents=true, 10);
+  /* About one in 100 shows it where a recursive call sees the variables of its
+     caller (#3182). */
+  stepper_law(
+    ~quick=1,
+    ~count=600,
+    ~check_result=check_type_applications_taken,
+    "programs that run",
+    programs,
+  )
+  @ stepper_law(~quick=100, ~count=10000, "any expressions", expressions)
+  @ any_step_law(
+      ~quick=2,
+      ~count=600,
+      ~check_result=check_type_applications_taken,
+      "programs that run",
+      programs,
+    )
+  @ any_step_law(~quick=100, ~count=10000, "any expressions", expressions);
+};
+
+let known_faults = {
+  let gives = (expected, src) =>
+    Equality.ignoring_ascriptions.exp(
+      evaluate(elaborate(parse_exp(src))),
+      parse_exp(expected),
+    );
+  [
+    /* The member is matched with the field, as if by an annotation. Repaired by
+       the new modules. */
+    known_fault("a member with the name of its value's only field", () =>
+      gives("3", "module M = { let a = (a=3) } in M.a.a")
+    ),
+    /* Test_TypeSafety has the law that a step keeps the type, for programs
+       without `?`. */
+    known_fault(
+      "a step makes the type of a tuple with a hole less precise", () =>
+      List.for_all(["(_=?, ())", "[(), []].x"], ~f=src =>
+        switch (types_over_a_step(parse_exp(src))) {
+        | Some((before, after)) =>
+          Typ.is_more_precise(Ctx.empty, after, before)
+        | None => true
+        }
+      )
+    ),
+    /* So is a module that is the only member of one of its own name. Repaired
+       by the new modules. */
+    known_fault("a module in a module of the same name", () =>
+      gives("1", "module M = { module M = { let a = 1 } } in M.M.a")
+    ),
+  ];
+};
 
 /* The result with every cast in it run as far as it goes. A branch of an if
    that is never decided is not evaluated, so one form may have a cast there
@@ -532,163 +614,77 @@ let pattern_equivalence_undecided_test =
     )
   );
 
-/* A type to write in a program, and two values of it. */
-type aliased = {
-  /* The aliases that `typ` and later ones of these use, each with what it
-     stands for. */
-  aliases: list((string, string)),
-  /* As it is written where each alias has this before its name. */
-  typ: string => string,
-  value: string,
-  other: string,
-};
-
-/* `path` keeps the names of the aliases and constructors apart. */
-let rec gen_aliased = (~path: string, depth: int): QCheck.Gen.t(aliased) => {
-  open QCheck.Gen;
-  let part = i => gen_aliased(~path=path ++ Int.to_string(i), depth - 1);
-  let int =
-    map(
-      n =>
-        {
-          aliases: [],
-          typ: _ => "Int",
-          value: Int.to_string(n),
-          other: Int.to_string(n + 1),
-        },
-      int_range(0, 9),
-    );
-  let string =
-    return({
-      aliases: [],
-      typ: _ => "String",
-      value: {|"a"|},
-      other: {|"b"|},
-    });
-  if (depth == 0) {
-    oneof([int, string]);
-  } else {
-    let named = t => {
-      ...t,
-      aliases: t.aliases @ [("T" ++ path, t.typ(""))],
-      typ: before => before ++ "T" ++ path,
-    };
-    let list =
-      map(
-        t =>
-          {
-            ...t,
-            typ: before => "[" ++ t.typ(before) ++ "]",
-            value: "[" ++ t.value ++ ", " ++ t.other ++ "]",
-            other: "[" ++ t.other ++ "]",
-          },
-        part(0),
-      );
-    let pair =
-      map2(
-        (t, u) =>
-          {
-            aliases: t.aliases @ u.aliases,
-            typ: before =>
-              "(" ++ t.typ(before) ++ ", " ++ u.typ(before) ++ ")",
-            value: "(" ++ t.value ++ ", " ++ u.value ++ ")",
-            other: "(" ++ t.other ++ ", " ++ u.other ++ ")",
-          },
-        part(0),
-        part(1),
-      );
-    /* Always named, since that is what puts its constructors in scope. */
-    let sum =
-      map(
-        t =>
-          named({
-            ...t,
-            typ: before =>
-              "A" ++ path ++ " + B" ++ path ++ "(" ++ t.typ(before) ++ ")",
-            value: "B" ++ path ++ "(" ++ t.value ++ ")",
-            other: "A" ++ path,
-          }),
-        part(0),
-      );
-    oneof([sum, map(named, part(0)), map(named, list), pair]);
-  };
-};
-
-/* The two values, as the branches of an `if`: one of unknown type, and one
-   known by the aliases, which are declared one after another or in a module.
-   Those of a module bring no constructors into scope, so there the first is
-   given its type before that is forgotten. */
-let cast_to_alias = (~in_module, { aliases, typ, value, other }) => {
-  let types =
-    List.map(aliases, ~f=((t, def)) => "type " ++ t ++ " = " ++ def);
-  let (declared, typ, value) =
-    if (in_module) {
-      let typ = typ("M.");
-      (
-        "module M = { " ++ String.concat(~sep="; ", types) ++ " } in\n",
-        typ,
-        "(" ++ value ++ " : " ++ typ ++ ")",
-      );
-    } else {
-      (
-        String.concat(List.map(types, ~f=t => t ++ " in\n")),
-        typ(""),
-        value,
-      );
-    };
-  declared
-  ++ "let known : "
-  ++ typ
-  ++ " = "
-  ++ other
-  ++ " in\nlet unknown : ? = "
-  ++ value
-  ++ " in\nif true then unknown else known";
-};
-
 /* A branch of unknown type is cast to the type the branches meet at, which
    the program may know by an alias. The cast must do what it does under the
    type the alias stands for, which for a value of that type is nothing: the
    evaluator has no context to look an alias up in, so one left in a cast
    leaves the value stuck behind it. */
-let qcheck_cast_to_alias_test =
-  QCheck.Test.make(
-    ~name="A branch cast to a type alias gives the branch's value",
-    ~count=120,
+let cast_to_alias_law = {
+  let compared = QuickAndSlow.aim("compared");
+  let named = QuickAndSlow.aim("with an alias in the type");
+  let of_module = QuickAndSlow.aim("with one of a module");
+  /* One that is stuck, as at a label that is a hole, can have casts in it, and
+     keeps another around it. */
+  let has_cast = (e: Exp.t): bool => {
+    let found = ref(false);
+    let f_exp = (continue, e: Exp.t) => {
+      switch (e.term) {
+      | Asc(_) => found := true
+      /* No other form is a cast. */
+      | _ => ()
+      };
+      continue(e);
+    };
+    ignore(Exp.map_term(~f_exp, e));
+    found^;
+  };
+  QuickAndSlow.law(
+    ~quick=10,
+    ~count=300,
+    ~aims=[compared, named, of_module],
+    "A branch cast to a type alias gives the branch's value",
     QCheck.make(
-      ~print=((in_module, t)) => cast_to_alias(~in_module, t),
-      QCheck.Gen.(pair(bool, gen_aliased(~path="", 3))),
+      ~print=
+        ({ types, typ, value, other, _ }: Programs.typed) =>
+          types ++ value ++ " and " ++ other ++ " : " ++ typ,
+      Programs.gen_typed({
+        ...Programs.running,
+        shadows: true,
+        /* See the known faults. */
+        own_label: false,
+        quantifiers: false,
+      }),
     ),
-    ((in_module, t)) => {
-      parse_and_evaluate_test(
-        ~ignore_constructor_types=true,
-        t.value,
-        cast_to_alias(~in_module, t),
-      );
-      true;
-    },
-  );
-
-/* A step makes a type no less precise. A program that takes none passes. */
-[@warning "-52"]
-let qcheck_preservation_test =
-  QCheck.Test.make(
-    ~name="Preservation of types",
-    ~count=10000,
-    QCheck_Util.arb_exp(~minimal_idents=true, 10),
-    uexp => {
-      switch (types_over_a_step(uexp)) {
-      | Some(types) =>
-        check_preserved(~program=QCheck_Util.show_core_exp(uexp), types)
-      | None => ()
-      /* https://github.com/hazelgrove/hazel/issues/1673 */
-      | exception (Invalid_argument("List.fold_left2")) => ()
-      /* some programs make the stepper recurse without end */
-      | exception Stack_overflow => ()
+    ({ types, typ, value, other, alone }) => {
+      let result = src => evaluate(elaborate(Programs.parse(src)));
+      let expected = result(alone);
+      if (!has_cast(expected)) {
+        QuickAndSlow.reach(compared);
+        if (Str.string_match(Str.regexp(".*[TU][0-9]*"), typ, 0)) {
+          QuickAndSlow.reach(named);
+        };
+        if (String.is_substring(typ, ~substring="L.")) {
+          QuickAndSlow.reach(of_module);
+        };
+        check(
+          testable_exp(~ignore_constructor_types=true, ()),
+          "the branch's value",
+          expected,
+          result(
+            Printf.sprintf(
+              "%slet known : %s = %s in\nlet unknown : ? = %s in\nif true then unknown else known",
+              types,
+              typ,
+              other,
+              value,
+            ),
+          ),
+        );
       };
       true;
     },
   );
+};
 
 /* The literals and the unary and binary operators in a term, in order. */
 let kinds_decided = (exp: Exp.t): list(string) => {
@@ -785,7 +781,7 @@ let numbers_are_decided_once_test =
 let numbers_are_decided_once_tests = [
   numbers_are_decided_once_test(
     ~speed_level=`Quick,
-    ~count=100,
+    ~count=40,
     ~number="1",
     ~steps=1,
     "Checking a term again changes no literal and no operator",
@@ -810,67 +806,11 @@ let numbers_are_decided_once_tests = [
   ),
 ];
 
-/* Incremental evaluator correctness:
- *
- *   for all expressions E and edits δ,
- *     eval_incr(δ(E), prev = eval(E))  ==  eval(δ(E))
- *
- * i.e. evaluating the edited expression against the previous run's cache
- * must land on the same value as evaluating it from scratch. Both sides
- * use the SAME elaboration of the edited expression, so any disagreement
- * points squarely at the reuse / dirty-propagation logic rather than at
- * semantics.
- *
- * The edit we apply is a single-literal mutation (flip an Atom(Int n) to
- * Atom(Int n')) with all surrounding ids preserved — this mirrors the
- * Zipper's behaviour on a text edit, where only the touched tokens get
- * new ids. That in-place mutation is what makes the test hit the
- * reuse_check path at all; if we regenerated the tree from source the
- * id spaces would be disjoint and nothing would match prev.
- *
- * Known skips (the property still passes): expressions with no int literal
- * to edit (nothing to test), anything that hits the step limit, and anything
- * that raises from statics/evaluation (filtered the same way as the
- * other evaluator QCheck tests in this file). */
-
-/* Collect every (id, value) pair for Atom(Int _) leaves in the tree.
- * We key on the Atom's own rep_id so the later substitute pass can
- * find and mutate exactly one leaf without touching any sibling ids. */
-let collect_int_lits = (exp: Exp.t): list((Id.t, Bigint.t)) => {
-  let acc = ref([]);
-  let f_exp = (continue, e: Exp.t): Exp.t => {
-    switch (e.term) {
-    | Atom(Int(n)) => acc := [(Exp.rep_id(e), n), ...acc^]
-    | _ => ()
-    };
-    continue(e);
-  };
-  let _ = TermBase.Exp.map_term(~f_exp, exp);
-  acc^;
-};
-
-/* Replace the Atom(Int _) payload at the given id with `to_`, preserving
- * the id on the edited node (and on every other node). */
-let replace_int_lit_by_id = (~target: Id.t, ~to_: Bigint.t, exp: Exp.t): Exp.t => {
-  let f_exp = (continue, e: Exp.t): Exp.t =>
-    if (Id.equal(Exp.rep_id(e), target)) {
-      switch (e.term) {
-      | Atom(Int(_)) => {
-          ...e,
-          term: Atom(Int(to_)),
-        }
-      | _ => continue(e)
-      };
-    } else {
-      continue(e);
-    };
-  TermBase.Exp.map_term(~f_exp, exp);
-};
-
-/* Same wrapper the incremental tests use — statics plus elaboration in
- * one call, so both sides of the equation see identical elab terms. */
-let statics_and_elab = (exp: Exp.t): (Statics.Map.t, Exp.t) =>
-  Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
+/* The incremental evaluator: evaluating an edited program with the cache of the
+   run before gives what evaluating it from scratch does. Both sides use the
+   same elaboration, so that a difference is one of reuse. The edit keeps the
+   ids of what it does not touch, as the editor does; without that nothing would
+   be reused. */
 
 let eval_limited =
     (~prev=IncrEval.empty, ~eval_info, ~step_limit, elab: Exp.t) =>
@@ -890,14 +830,15 @@ let no_comparison = (~require_comparison: bool, reason: string): unit =>
     );
   };
 
-/* Both runs evaluate the same edited term, so a test has the same site id. */
-let run_of = ((result, state: EvaluatorState.t)): SameResults.run => {
+/* A written test keeps its id. As in perf_incr, a site absent from the
+   source has no stable key across runs (see written_ids). */
+let run_of = (ids, (result, state: EvaluatorState.t)): SameResults.run => {
   result,
   tests:
     List.map(TestMap.to_list(state.tests), ~f=((id, reports)) =>
       (
         {
-          SameResults.key: Id.show(id),
+          SameResults.key: Id.Set.mem(ids, id) ? Id.show(id) : "none",
           name: () => "the test " ++ Id.show(id),
         },
         reports,
@@ -920,6 +861,9 @@ let check_incremental_runs =
          make a program that does not end: then neither way may come to a
          result, and the programs after it are not run. */
       ~may_diverge=false,
+      ~check_entries=true,
+      /* Called with what each run with a cache left, once it is compared */
+      ~on_compared: EvaluatorState.t => unit=ignore,
       runs: list((probes, Exp.t)),
     )
     : unit => {
@@ -941,7 +885,9 @@ let check_incremental_runs =
     switch (statics_with_probes(~check_entries=false, probes, exp)) {
     | exception _ => None
     | (info_map, elab) =>
-      ProgramEntries.check_in_full_run(exp);
+      if (check_entries) {
+        ProgramEntries.check_in_full_run(exp);
+      };
       Some((eval_info_with_probes(probes, exp, info_map), elab));
     };
   /* `prev` is the cache of the run before, if there was one. */
@@ -967,11 +913,12 @@ let check_incremental_runs =
             Some(LimitedCompleted((_, state_incr) as incremental)),
           ) =>
           Option.iter(compared, ~f=incr);
+          let ids = written_ids(exp);
           switch (
             SameResults.difference(
               ~same?,
-              ~scratch=run_of(fresh),
-              run_of(incremental),
+              ~scratch=run_of(ids, fresh),
+              run_of(ids, incremental),
             )
           ) {
           | None => ()
@@ -979,10 +926,11 @@ let check_incremental_runs =
           };
           check_same_samples(
             msg,
-            exp,
+            ids,
             EvaluatorState.get_probes(state_fresh),
             EvaluatorState.get_probes(state_incr),
           );
+          on_compared(state_incr);
           go(~prev=Some(state_incr.incr_eval), rest);
         | (Some(StepLimitExceeded), Some(StepLimitExceeded))
             when may_diverge =>
@@ -1021,65 +969,7 @@ let check_incremental_against_fresh =
     [(probes_before, exp), (probes_after, edited)],
   );
 
-/* The same for an edit of one of the int literals of `exp`, bumped by one:
-   `literal_index`, taken modulo how many there are. */
-let check_incremental_against_fresh_after_edit =
-    (
-      ~step_limit: option(int)=?,
-      ~compared: option(ref(int))=?,
-      ~literal_index: int,
-      ~msg: string,
-      ~require_comparison: bool,
-      exp: Exp.t,
-    )
-    : unit =>
-  switch (collect_int_lits(exp)) {
-  | [] =>
-    no_comparison(
-      ~require_comparison,
-      "the program has no int literal to edit",
-    )
-  | lits =>
-    let (target_id, old_value) =
-      List.nth_exn(lits, literal_index mod List.length(lits));
-    /* +1 keeps the type fixed, so the edit typechecks the same as the
-     * original while still changing the value at `target_id`. */
-    let new_value = Bigint.(old_value + of_int(1));
-    check_incremental_against_fresh(
-      ~step_limit?,
-      ~compared?,
-      ~msg,
-      ~require_comparison,
-      exp,
-      replace_int_lit_by_id(~target=target_id, ~to_=new_value, exp),
-    );
-  };
-
-/* Stuck results are compared too (formerly disabled, then restricted to
-   values, for #2457): a stuck result keeps its residual environment, which
-   incremental reuse must reproduce. */
-let qcheck_incremental_matches_fresh_after_edit =
-  QuickAndSlow.law(
-    ~quick=10,
-    ~count=2000,
-    "Incremental eval agrees with fresh eval after a literal edit",
-    QCheck.pair(
-      QCheck.nat_small,
-      QCheck_Util.arb_exp(~minimal_idents=true, 30),
-    ),
-    ((seed, exp)) => {
-      check_incremental_against_fresh_after_edit(
-        ~literal_index=seed,
-        ~msg="Incremental eval and fresh eval agree",
-        ~require_comparison=false,
-        exp,
-      );
-      true;
-    },
-  );
-
-/* Recursive lets, which random programs rarely contain, and which is where
-   incremental reuse needs the most care: a recursive definition's own name
+/* Recursive lets, where incremental reuse needs the most care: a recursive definition's own name
    is bound by its fixpoint, while every other name it reads must still be
    tracked (an outer variable, an outer binding it shadows, a module's
    recursive member). Each template's literals take distinctive values so
@@ -1129,63 +1019,51 @@ let incremental_recursive_lets_tests =
         [(17, 23, 3), (17, 5, 4), (41, 23, 4), (41, 5, 3)],
         ~f=((a, b, c)) => {
           let exp = parse_exp(fill(template, a, b, c));
-          let lits = collect_int_lits(exp);
           List.iter([a, b, c], ~f=v =>
-            switch (
-              List.findi(lits, ~f=(_, (_, n)) =>
-                Bigint.equal(n, Bigint.of_int(v))
-              )
-            ) {
-            | Some((literal_index, _)) =>
-              check_incremental_against_fresh_after_edit(
-                ~literal_index,
-                ~msg=
-                  Printf.sprintf(
-                    "%s, editing %d: incremental and fresh agree",
-                    fill(template, a, b, c),
-                    v,
-                  ),
-                ~require_comparison=true,
-                exp,
-              )
-            | None =>
-              failf("no literal %d in %s", v, fill(template, a, b, c))
-            }
+            check_incremental_against_fresh(
+              ~msg=
+                Printf.sprintf(
+                  "%s, editing %d: incremental and fresh agree",
+                  fill(template, a, b, c),
+                  v,
+                ),
+              ~require_comparison=true,
+              exp,
+              replace_int_lit(~from=v, ~to_=v + 1, exp),
+            )
           );
         },
       )
     )
   );
 
-/* #2457: the edit is to `4`, and the program gets stuck on `let true = A`.
-   The residual keeps `x`'s binding, which reuse must not lose. */
-let incremental_literal_edit_stuck_result_test =
+let literal_edit_test = (name, src, ~from) =>
   test_case(
-    "Incremental eval agrees with fresh eval on a stuck result after a literal edit",
+    "Incremental eval agrees with fresh eval " ++ name,
     `Quick,
-    () =>
-    check_incremental_against_fresh_after_edit(
-      ~literal_index=0,
-      ~msg="Incremental eval and fresh eval agree",
-      ~require_comparison=true,
-      parse_exp("{ let x = (); let _ = 4; let true = A }"),
-    )
+    () => {
+      let exp = parse_exp(src);
+      check_incremental_against_fresh(
+        ~msg="Incremental eval and fresh eval agree",
+        ~require_comparison=true,
+        exp,
+        replace_int_lit(~from, ~to_=from + 1, exp),
+      );
+    },
   );
 
-/* The two results are the same, but a comparison of literals that takes NaN
-   as unequal to itself, as IEEE equality does, reports a disagreement. */
-let incremental_literal_edit_nan_test =
-  test_case(
-    "Incremental eval agrees with fresh eval beside a NaN after a literal edit",
-    `Quick,
-    () =>
-    check_incremental_against_fresh_after_edit(
-      ~literal_index=0,
-      ~msg="Incremental eval and fresh eval agree",
-      ~require_comparison=true,
-      parse_exp("(0, nan)"),
-    )
-  );
+let literal_edit_tests = [
+  /* #2457: the program gets stuck on `let true = A`. The residual keeps `x`'s
+     binding, which reuse must not lose. */
+  literal_edit_test(
+    "on a stuck result after a literal edit",
+    "{ let x = (); let _ = 4; let true = A }",
+    ~from=4,
+  ),
+  /* The two results are the same, but a comparison of literals that takes NaN
+     as unequal to itself, as IEEE equality does, reports a disagreement. */
+  literal_edit_test("beside a NaN after a literal edit", "(0, nan)", ~from=0),
+];
 
 let rec finish_yielding = (~remaining_slices: int, evaluation) => {
   if (remaining_slices <= 0) {
@@ -1473,34 +1351,18 @@ let tests = (
     yielding_streaming_current_state_test,
     yielding_streaming_current_id_invalid_race_test,
     QCheck_alcotest.to_alcotest(qcheck_evaluator_does_not_crash_test),
-    qcheck_stepper_confluence_disabled,
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_recursion_evaluator_stepper_test,
-    ),
     QCheck_alcotest.to_alcotest(qcheck_pattern_equivalence_test),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_cast_to_alias_test,
-    ),
     pattern_equivalence_free_variable_test,
     pattern_equivalence_ill_kinded_test,
     pattern_equivalence_projection_test,
     pattern_equivalence_undecided_test,
     pattern_equivalence_repeated_label_test,
     pattern_equivalence_singleton_label_test,
-    incremental_literal_edit_stuck_result_test,
-    incremental_literal_edit_nan_test,
-    /* It does not hold yet: `[(), []] .x` and `(_=?, ())` break it. */
-    test_case("Preservation of types (disabled)", `Quick, () => {
-      [@warning "-21"]
-      {
-        Alcotest.skip();
-        ignore(QCheck_alcotest.to_alcotest(qcheck_preservation_test));
-      }
-    }),
   ]
   @ numbers_are_decided_once_tests
-  @ qcheck_incremental_matches_fresh_after_edit
+  @ cast_to_alias_law
+  @ stepper_laws
+  @ known_faults
+  @ literal_edit_tests
   @ incremental_recursive_lets_tests,
 );

@@ -454,15 +454,7 @@ module Transition = (EV: EV_MODE) => {
         switch (term) {
         | Hole(s) => Hole(s)
         | Var(x) => Var(x)
-        | Quote(x) =>
-          switch (Environment.lookup(env, x)) {
-          | Some(d) =>
-            switch (DHExp.term_of(d)) {
-            | DrvQuote(Exp({ term, _ }), _) => term
-            | _ => Hole(AbbrNotDrvTerm)
-            }
-          | None => Hole(AbbrNotFound)
-          }
+        | Quote(_) => Hole(AbbrNotFound)
         | Parens(e) => Drv.Exp.term_of(go_exp(e))
         | Val(e) => Val(go_exp(e))
         | Eval(e1, e2) => Eval(go_exp(e1), go_exp(e2))
@@ -525,15 +517,7 @@ module Transition = (EV: EV_MODE) => {
       let term: Drv.Typ.term =
         switch (term) {
         | Hole(s) => Hole(s)
-        | Quote(x) =>
-          switch (Environment.lookup(env, x)) {
-          | Some(d) =>
-            switch (DHExp.term_of(d)) {
-            | DrvQuote(Typ({ term, _ }), _) => term
-            | _ => Hole(AbbrNotDrvTerm)
-            }
-          | None => Hole(AbbrNotFound)
-          }
+        | Quote(_) => Hole(AbbrNotFound)
         | Num => Num
         | Bool => Bool
         | Arrow(t1, t2) => Arrow(go_typ(t1), go_typ(t2))
@@ -552,15 +536,7 @@ module Transition = (EV: EV_MODE) => {
       let term: Drv.Pat.term =
         switch (term) {
         | Hole(s) => Hole(s)
-        | Quote(x) =>
-          switch (Environment.lookup(env, x)) {
-          | Some(d) =>
-            switch (DHExp.term_of(d)) {
-            | DrvQuote(Pat({ term, _ }), _) => term
-            | _ => Hole(AbbrNotDrvTerm)
-            }
-          | None => Hole(AbbrNotFound)
-          }
+        | Quote(_) => Hole(AbbrNotFound)
         | Var(x) => Var(x)
         | Cast(p, t) => Cast(go_pat(p), go_typ(t))
         | InjL(p) => InjL(go_pat(p))
@@ -575,15 +551,7 @@ module Transition = (EV: EV_MODE) => {
       let term: Drv.TPat.term =
         switch (term) {
         | Hole(s) => Hole(s)
-        | Quote(x) =>
-          switch (Environment.lookup(env, x)) {
-          | Some(d) =>
-            switch (DHExp.term_of(d)) {
-            | DrvQuote(TPat({ term, _ }), _) => term
-            | _ => Hole(AbbrNotDrvTerm)
-            }
-          | None => Hole(AbbrNotFound)
-          }
+        | Quote(_) => Hole(AbbrNotFound)
         | Var(x) => Var(x)
         };
       term |> rewrap;
@@ -592,7 +560,9 @@ module Transition = (EV: EV_MODE) => {
     let term: term =
       switch (term) {
       | DrvQuote(drv, s) =>
-        switch (drv) {
+        /* As the stepper does when it comes to the definition. What is still
+           quoted after it has no definition. */
+        switch (Substitution.in_drv(env, drv)) {
         | Exp(e) => DrvQuote(Exp(go_exp(e)), s)
         | Typ(t) => DrvQuote(Typ(go_typ(t)), s)
         | Pat(p) => DrvQuote(Pat(go_pat(p)), s)
