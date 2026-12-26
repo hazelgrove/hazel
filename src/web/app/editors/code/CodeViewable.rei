@@ -21,8 +21,7 @@ let view_segment:
 /* View a type where [~ctx] is in scope, among the types shown with it
    ([~together]): a type variable whose written name would mean another
    binding there is tagged (Typ.show_vars_in), and one that the program binds
-   gets the attributes that [~link] gives for its binder's id.
-   [~implicit_tp]: the binder that view_typ_with split off. */
+   gets the attributes that [~link] gives for its site. */
 let view_typ_shown:
   (
     ~globals: Globals.t,
@@ -30,24 +29,21 @@ let view_typ_shown:
     ~ctx: Language.Ctx.t,
     ~together: list(Language.Typ.t),
     ~link: Util.Id.t => list(Virtual_dom.Vdom.Attr.t)=?,
-    ~implicit_tp: option(Language.TPat.t),
     Language.Typ.t
   ) =>
   Util.WebUtil.Node.t;
 /* View a type by [~plain], hiding an outermost implicit `poly` or showing
    it dimmed before the type. It is hidden with the "Implicit quantifiers"
-   setting off and without [~show_implicit], where the type does not read as
-   another one without it: in [~ctx], and compared with the types [~beside]
-   it. [~plain] gets the binder split off, if any. */
+   setting off and without [~show_implicit]. [~plain] gets the ctx
+   for what is left of the type, which has the variables of that `poly`. [~of_constructor]: the type is a constructor's own,
+   whose `poly` over its type's parameters is hidden alike. */
 let view_typ_with:
   (
     ~globals: Globals.t,
+    ~of_constructor: bool=?,
     ~ctx: Language.Ctx.t,
-    ~beside: list(Language.Typ.t)=?,
     ~show_implicit: bool,
-    ~plain:
-      (~implicit_tp: option(Language.TPat.t), Language.Typ.t) =>
-      Util.WebUtil.Node.t,
+    ~plain: (~ctx: Language.Ctx.t, Language.Typ.t) => Util.WebUtil.Node.t,
     Language.Typ.t
   ) =>
   Util.WebUtil.Node.t;
@@ -58,6 +54,7 @@ let view_typ:
     ~globals: Globals.t,
     ~settings: Haz3lcore.ExpToSegment.Settings.t,
     ~ctx: Language.Ctx.t=?,
+    ~of_constructor: bool=?,
     Language.Typ.t
   ) =>
   Util.WebUtil.Node.t;

@@ -69,6 +69,15 @@ let unwrap: t('a) => ('a, 'b => Annotated.t('b, IdTag.t));
 let rep_id: Annotated.t('a, IdTag.t) => Util.Id.t;
 let fast_copy: (Util.Id.t, t('a)) => t('a);
 let ids: t('a) => list(Util.Id.t);
+
+/* A node that statics puts in has an implicit id (Id.derive_implicit), and can
+   have a second: that of its place in the program. A variable that is quantified
+   implicitly has for its place where it is first written. The second is the id
+   of another node, so it is not among the [own_ids], by which a node is found. */
+let own_ids: list(Util.Id.t) => list(Util.Id.t);
+
+/* Where the program has the node: its place if it has one, else itself. */
+let place: t('a) => Util.Id.t;
 let replace_temp: t('a) => t('a);
 
 /* Whether a term has the temporary id, so is nowhere in the program. */

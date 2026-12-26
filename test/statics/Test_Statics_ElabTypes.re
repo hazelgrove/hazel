@@ -205,7 +205,21 @@ let rec type_of =
       /* It is bound to itself, so it is of the type written on its binder, or of
          `?`, and its body is cast to that. */
       let written = Some(cast_by(p, unknown));
-      one([written, type_of(~at, bound(p, written) @ env, def)]);
+      let names = bound(p, written);
+      /* A type written on a name is the name's in the type of the whole too,
+         though the definition says more. */
+      List.iter2_exn(
+        names,
+        bound(Pat.without_types(p), written),
+        ~f=((_, own), (_, whole)) =>
+        switch (own, whole) {
+        | (Some(own), Some(whole)) when !agree(own, whole) =>
+          at(e, Types([own, whole]))
+        | (Some(_), _)
+        | (None, _) => ()
+        }
+      );
+      one([written, type_of(~at, names @ env, def)]);
     /* It says what its parameter is, and has to cast its argument to that if
        it takes something of it. */
     | Fun(p, _, Some(ty), _)
@@ -1426,9 +1440,32 @@ let label_not_known_yet =
     )
   );
 
+/* A cast is only for what a pattern binds, so where it binds nothing the
+   elaboration has none, and none is missing. */
+let parameter_binding_nothing =
+  Alcotest.(
+    test_case("a parameter with a part that binds nothing", `Quick, () =>
+      List.iter(
+        [
+          "fun (x, 1) -> x",
+          "let f : (Int, Int) -> Int = fun (x, 1) -> x in f(2, 1)",
+          "let f : (Int, Int) -> Int = fun ((x : Int), 1) -> x in f(2, 1)",
+          "let f : (Int, Int) -> Int = fun ((x : Int), _) -> x in f(2, 1)",
+          "type S = + A + B in let f : (Int, S) -> Int = fun (x, A) -> x in f(2, A)",
+        ],
+        ~f=src => {
+          let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+          let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+          check(list(string), src, [], differing(info_map, elab));
+        },
+      )
+    )
+  );
+
 let tests = (
   "Statics.ElabTypes",
   [
+    parameter_binding_nothing,
     label_from_the_type,
     label_not_known_yet,
     labels_of_the_type_only,
