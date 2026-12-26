@@ -49,9 +49,86 @@ let conversions = [
   ({|sint_of_string("0x3fffffff")|}, Some(1073741823)),
 ];
 
+/* Use the editor's target selection. Dropping the probe must fail even if
+   the worker and the page both still give the right final answer. */
+let module_cell = () => {
+  let program = "module M = { let inc = fun x -> ^^probe(x + 1) } in M.inc(41)";
+  let zipper = Haz3lcore.Parser.to_zipper(program, ~root=Exp) |> Option.get;
+  let s =
+    Haz3lcore.CachedStatics.init(
+      ~settings={
+        ...CoreSettings.on,
+        probe_all: false,
+      },
+      ~is_dynamic_term=false,
+      ~stitch=x => x,
+      ~root=Exp,
+      zipper,
+    );
+  let eval_info_map =
+    EvalInfo.of_info_map(
+      ~probe_all=s.probe_all,
+      ~targets=s.targets,
+      ~pinned=None,
+      s.info_map,
+    );
+  (
+    program,
+    {
+      Request.expr: s.elaborated,
+      eval_info_map,
+      prev: IncrEval.empty,
+    },
+  );
+};
+
+let module_steps = (result: Response.value) =>
+  switch (result) {
+  | Ok(({ term: Atom(Int(n)), _ }, state))
+      when String.equal(Util.Bigint.to_string(n), "42") =>
+    switch (Util.Id.Map.to_alist(state.probes)) {
+    | [
+        (
+          id,
+          [
+            {
+              origin: Probe,
+              syntax_id,
+              value: { term: Atom(Int(value)), _ },
+              env:
+                [
+                  {
+                    binding: { name: "x", _ },
+                    value: Val({ term: Atom(Int(x)), _ }),
+                  },
+                ],
+              call_stack: [_],
+              step_start,
+              step_end,
+              _,
+            },
+          ],
+        ),
+      ]
+        when
+          Util.Id.equal(id, syntax_id)
+          && String.equal(Util.Bigint.to_string(value), "42")
+          && String.equal(Util.Bigint.to_string(x), "41") => (
+        id,
+        state.step_count,
+        step_start,
+        step_end,
+      )
+    /* One call should give exactly one sample, including its argument. */
+    | _ => failwith("Expected a probe of 42 with x = 41 in M.inc")
+    }
+  /* A stuck call or evaluation error must also fail the smoke test. */
+  | _ => failwith("Expected M.inc(41) to give 42")
+  };
+
 let check_batch = (response: Response.t) =>
   switch (response) {
-  | [(_, first), ...rest] =>
+  | [(_, first), (_, call), ...rest] =>
     List.iter2(
       ((program, expected), (key, result: Response.value)) => {
         assert(String.equal(program, key));
@@ -71,8 +148,9 @@ let check_batch = (response: Response.t) =>
       conversions,
       rest,
     );
-    steps(first);
-  | [] => failwith("Empty response")
+    (steps(first), module_steps(call));
+  | []
+  | [_] => failwith("Missing program in response")
   };
 
 let expected = ref(None);
@@ -93,6 +171,7 @@ let request = message => {
     ++ " && (use Nat in 999999999999999999999999 + 1 == 1000000000000000000000000) end; 6 * 7";
   let batch = [
     cell(program),
+    module_cell(),
     ...List.map(((code, _)) => cell(code), conversions),
   ];
   expected :=
@@ -113,10 +192,12 @@ let check = message =>
   switch (Active.decode_response(message)) {
   | Ack({ request_id: 1 }) => Js._false
   | Result({ request_id: 1, response, _ })
-      when Option.equal(Int.equal, expected^, Some(check_batch(response))) => Js._true
+      when Option.equal((==), expected^, Some(check_batch(response))) => Js._true
   /* Only our ack and matching final result are expected for this short batch. */
   | _ =>
-    failwith("Expected the worker and page to take the same number of steps")
+    failwith(
+      "Expected the worker and page to take the same steps at the same probe",
+    )
   };
 
 Js.export("request", Js.wrap_callback(request));

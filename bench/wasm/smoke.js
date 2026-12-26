@@ -13,7 +13,7 @@ if (isMainThread) {
       worker.postMessage(client.request(message));
     } else if (client.check(message)) {
       clearTimeout(deadline);
-      console.log("Wasm worker evaluated 6 * 7 to 42");
+      console.log("Wasm worker evaluated 6 * 7 and M.inc(41) to 42, capturing x = 41");
       worker.terminate();
     }
   });
