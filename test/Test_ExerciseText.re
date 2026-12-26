@@ -52,77 +52,6 @@ let code_specs =
 
 /* ---------- grading ---------- */
 
-let evaluate = (term: Exp.t): option(TestResults.t) =>
-  switch (
-    term
-    |> CachedStatics.init_from_term(
-         ~settings=CoreSettings.on,
-         ~is_dynamic_term=false,
-       )
-    |> ((x: CachedStatics.t) => x.elaborated)
-    |> Evaluator.evaluate_and_limit(
-         ~step_limit=1000000,
-         ~env=Builtins.env_init,
-       )
-  ) {
-  | StepLimitExceeded => None
-  | LimitedCompleted((_, state)) =>
-    Some(state |> EvaluatorState.get_tests |> TestResults.mk_results)
-  };
-
-/* The grading report of a spec as the student-facing grading panel (and
-   the CLI's grade-report) computes it. */
-let grade = (s: CodeExercise.spec): CodeGrading.GradingReport.t => {
-  let eds = CodeExercise.eds_of_spec(s, ~settings=CoreSettings.on);
-  let stitched_tests =
-    CodeExercise.stitch_term(eds)
-    |> CodeExercise.map_stitched((_, item: CodeExercise.TermItem.t) =>
-         evaluate(item.term)
-       );
-  CodeGrading.GradingReport.mk(eds, ~stitched_tests);
-};
-
-let show_status = TestStatus.show;
-
-/* Everything the grading panel reports, as text. */
-let describe_grade = (s: CodeExercise.spec): string => {
-  let r = grade(s);
-  let results = (t: option(TestResults.t)) =>
-    switch (t) {
-    | None => "none"
-    | Some(t) =>
-      Printf.sprintf(
-        "%d/%d passing, %d failing",
-        t.passing,
-        t.total,
-        t.failing,
-      )
-    };
-  let (earned, max) = CodeGrading.GradingReport.overall_score(r);
-  Printf.sprintf(
-    "validation: %s (%.3f)\nmutation: [%s] (%.3f)\nsyntax: [%s] (%.3f)\nimpl: [%s] (%.3f)\noverall: %.2f / %.2f",
-    results(r.test_validation_report.test_results),
-    CodeGrading.TestValidationReport.percentage(r.test_validation_report),
-    r.mutation_testing_report.results
-    |> List.map(~f=((st, h)) => show_status(st) ++ " " ++ h)
-    |> String.concat(~sep="; "),
-    CodeGrading.MutationTestingReport.percentage(r.mutation_testing_report),
-    r.syntax_report.hinted_results
-    |> List.map(~f=((ok, h)) => Bool.to_string(ok) ++ " " ++ h)
-    |> String.concat(~sep="; "),
-    r.syntax_report.percentage,
-    r.impl_grading_report.hinted_results
-    |> List.map(~f=((st, h)) => show_status(st) ++ " " ++ h)
-    |> String.concat(~sep="; "),
-    CodeGrading.ImplGradingReport.percentage(
-      r.impl_grading_report,
-      r.syntax_report,
-    ),
-    earned,
-    max,
-  );
-};
-
 /* A student who submits the solution, with the hidden tests as their own. */
 let model_submission = (s: CodeExercise.spec): CodeExercise.spec => {
   ...s,
@@ -133,49 +62,26 @@ let model_submission = (s: CodeExercise.spec): CodeExercise.spec => {
   },
 };
 
-/* The same student, submitting hidden bug `i` instead. */
-let buggy_submission = (s: CodeExercise.spec, i: int): CodeExercise.spec => {
-  ...model_submission(s),
-  your_impl: List.nth_exn(s.hidden_bugs, i).impl,
-};
-
+/* The mutation report already compares the submitted tests against each
+   bug. Check it independently of how many points mutation testing earns. */
 let grading_tests =
   code_specs
-  |> List.concat_map(~f=((rel, s: CodeExercise.spec)) =>
-       [
-         test_case(
-           rel ++ ": the solution earns every point",
-           `Quick,
-           () => {
-             let r = grade(model_submission(s));
-             let (earned, max) = CodeGrading.GradingReport.overall_score(r);
-             check(
-               bool,
-               describe_grade(model_submission(s)),
-               true,
-               Float.is_positive(max) && Float.equal(earned, max),
-             );
-           },
-         ),
-         test_case(
-           rel ++ ": the hidden tests catch every hidden bug", `Quick, () =>
-           List.iteri(
-             s.hidden_bugs, ~f=(i, b: CodeExercise.wrong_impl(Zipper.t)) =>
-             switch (
-               grade(buggy_submission(s, i)).impl_grading_report.test_results
-             ) {
-             | None => fail(b.hint ++ ": no test results")
-             | Some(t) =>
-               check(
-                 bool,
-                 b.hint ++ " fails a hidden test",
-                 true,
-                 t.failing > 0,
-               )
-             }
-           )
-         ),
-       ]
+  |> List.map(~f=((rel, s)) =>
+       test_case(
+         rel ++ ": the solution earns full credit and the tests catch every bug",
+         `Slow,
+         () => {
+           let r = model_submission(s)
+             |> CodeExercise.eds_of_spec(~settings=CoreSettings.on)
+             |> GradeExercise.grade_code;
+           let (earned, max) = CodeGrading.GradingReport.overall_score(r);
+           check(bool, "has points", true, Float.is_positive(max));
+           check((float(0.)), "full credit", max, earned);
+           List.iter(r.mutation_testing_report.results, ~f=((status, hint)) =>
+             check(string, hint, TestStatus.show(Pass), TestStatus.show(status))
+           );
+         },
+       )
      );
 
 /* ---------- loading and round trips ---------- */

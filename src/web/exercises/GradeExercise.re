@@ -8,7 +8,7 @@ type report = {
   overall: Grading.score,
 };
 
-let evaluate_term = (term: Exp.t): option(Exp.t) => {
+let evaluate = (term: Exp.t) => {
   let evaluated =
     term
     |> CachedStatics.init_from_term(~settings, ~is_dynamic_term=false)
@@ -19,8 +19,20 @@ let evaluate_term = (term: Exp.t): option(Exp.t) => {
        );
   switch (evaluated) {
   | StepLimitExceeded => None
-  | LimitedCompleted((result, _)) => Some(result)
+  | LimitedCompleted(result) => Some(result)
   };
+};
+
+/* The CLI and the source tests grade the same stitched cells. */
+let grade_code = (eds: CodeExercise.eds) => {
+  let stitched_tests =
+    CodeExercise.stitch_term(eds)
+    |> CodeExercise.map_stitched((_, item: CodeExercise.TermItem.t) =>
+         Option.map(evaluate(item.term), ~f=((_, state)) =>
+           EvaluatorState.get_tests(state) |> TestResults.mk_results
+         )
+       );
+  CodeGrading.GradingReport.mk(eds, ~stitched_tests);
 };
 
 /* Count (correct, total) nodes across every tree in the verified proof.
@@ -66,7 +78,7 @@ let grade_derivation =
   let stitched_results: DerivationExercise.stitched(option(Exp.t)) =
     DerivationExercise.map_stitched(
       (_, term_item: DerivationExercise.TermItem.t) =>
-        evaluate_term(term_item.term),
+        Option.map(evaluate(term_item.term), ~f=fst),
       stitched,
     );
   let verified = DrvGrading.VerifiedTree.mk(editors, ~stitched_results);

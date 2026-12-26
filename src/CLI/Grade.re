@@ -50,8 +50,6 @@ type section = {
 [@deriving (sexp, yojson)]
 type chapter = list(section);
 
-let settings = CoreSettings.on; /* Statics and Dynamics on */
-
 let name_to_exercise_export = path => {
   let all = path |> Yojson.Safe.from_file |> all_of_yojson;
   all.exercise |> Sexp.of_string |> Store.exercise_export_of_sexp;
@@ -61,33 +59,7 @@ let name_to_exercise_export = path => {
 
 let gen_code_grading_report = (exercise): report => {
   let zipper_pp = Printer.of_zipper;
-  let terms =
-    stitch_term(exercise.eds)
-    |> map_stitched((_, { term, _ }: TermItem.t) => term);
-  let stitched_tests =
-    map_stitched(
-      (_, term) => {
-        let evaluated =
-          term
-          |> CachedStatics.init_from_term(~settings, ~is_dynamic_term=false)
-          |> ((x: CachedStatics.t) => x.elaborated)
-          |> Evaluator.evaluate_and_limit(
-               ~step_limit=1000000,
-               ~env=Builtins.env_init,
-             );
-        switch (evaluated) {
-        | StepLimitExceeded => None
-        | LimitedCompleted((_, evaluated)) =>
-          evaluated
-          |> EvaluatorState.get_tests
-          |> TestResults.mk_results
-          |> Option.some
-        };
-      },
-      terms,
-    );
-  let grading_report = exercise.eds |> GradingReport.mk(~stitched_tests);
-  let details = grading_report;
+  let details = Web.GradeExercise.grade_code(exercise.eds);
   let point_distribution = details.point_distribution;
   let test_validation = {
     max: point_distribution.test_validation,
@@ -110,7 +82,7 @@ let gen_code_grading_report = (exercise): report => {
         details.syntax_report,
       ),
   };
-  let overall = grading_report |> GradingReport.overall_score;
+  let overall = details |> GradingReport.overall_score;
   let (a, b) = overall;
   let summary =
     sprintf("Overall: %.1f/%.1f\n\n", a, b)
