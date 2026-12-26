@@ -45,7 +45,9 @@ gains a `~root` (`CachedSyntax`, `CachedStatics`, `TyDi`, `Buffer`,
 Files in both: `MakeTerm`, `GeneralTreeUtils`, `HighLevelNodeMap`,
 `Test_Statics_ElabTypes`.
 
-The build and the tests of 9c8ecc8f70 alone are still running.
+Step 1 alone builds and passes. At 9c8ecc8f70 in a worktree of its own, `@check`
+is clean, `@test-quick` runs 11,338 tests with 0 failures (18 skipped), and
+`@test-perf` passes.
 
 ## Faults
 
@@ -91,8 +93,8 @@ In order of weight. Faults 1–8 and 11 belong to step 2; 9 and 10 to step 1.
   0.2 s for 100 lines. Pasting 100 items that end in `;` takes 0.88 s and 200
   take 1.5 s, against 0.11 s for 100 `let … in` before. Empty slides and
   slides of comments only log SLOW PARSE too.
-- Should: load like the other. Design: trailing `;` is ordinary in a module
-  body.
+- Should: load like the other. No sentence of the design; the brief asks for no
+  work that grows faster than the slide.
 - Who meets it: hand-written files, text from outside, agent text. Text saved
   by the editor holds the mark `¿` and is fast.
 - Place: `FastParse.re:555-577`. The expression branch tries again with ` ?`
@@ -141,7 +143,8 @@ In order of weight. Faults 1–8 and 11 belong to step 2; 9 and 10 to step 1.
   body. The braces are implicit."
 - Place: `CompositionGo.re:1416`, `node_of_cursor`. b764fbe456 changed
   `Update(Definition)` to `path_to_node` for this very reason (line 1171).
-  Line 1276, `Update(Pattern)`, has the old form too; I have not seen it fail.
+  Line 1276, `Update(Pattern)`, has the old form too, but renaming the items of
+  a slide worked.
 - Sure: yes, reproduced.
 - Repair: `path_to_node` here as well, and run the agent's edit tests with
   each item of a slide as target.
@@ -198,13 +201,12 @@ them. `in` slides were linear already, with a smaller factor.
 - Program: `module M = { private theorem p = true } in M.p`.
 - Now: accepted, and `p` is exported. `private type` gives "private can only
   precede let".
-- Should: either hide `p` or refuse. modules.md's message for `type` states the
-  rule.
+- Should: refuse. docs/modules.md, line 89: "Only `let` can be private."
 - Place: `MakeTerm.re:1912`, the last case `_ => mod_term(unsorted)`.
 - Sure: yes, reproduced. `private 1` and `private test …` did this before; step
   1 adds `theorem`, `use` and the four filters.
 - Repair: refuse in that last case, with one case per kind of item instead of
-  `_`. Whether `private theorem` should work is a question for the design.
+  `_`.
 
 ### 10. The type of a theorem carries local names out of its module
 
@@ -237,13 +239,30 @@ them. `in` slides were linear already, with a smaller factor.
   programs are identical.
 - Repair: let the harness on each side read the slides of its own side.
 
+### 12. Two slow or generated tests fail, but not because of this branch
+
+Both fail in the same way at 1648ce52d3, at 9c8ecc8f70 and at the head. The
+quick run with its fixed seed does not show them.
+
+- Slow test `Statics.ElabTypes` 7, "the elaborations of the documentation have
+  their types", with any seed, on the slide Hidden Types: `B.read(one)` "is of
+  type ? and T and statics says Int", and `chosen.read(n)` the same.
+- `Evaluator.ModuleLaws` 8 (5 at 1648ce52d3), "A module that gets stuck evaluates
+  as it steps", with `QCHECK_SEED=1`:
+  `let x = 5 in let y = 6 in ({ let x = 2 + 1; module M = { type U = proof_of y == 1 end; x } } : ?)`.
+  The law expects `let x = 3` and receives `let x = 3:?`.
+- Sure: yes, reproduced. I did not look for the causes.
+- Repair: outside these two pull requests, but the first will be red in any full
+  run of either.
+
 ## Questions the design leaves open
 
 1. An old program `let x = 1 in test x == 1 end; x + 1` changes its meaning: the
    scope of `x` now ends at the first `;`. It follows from `;` being the loosest
    form. scratch-programs.md should say so, since it is what a user with old text
    will meet.
-2. Should `private theorem` exist? (Fault 9.)
+2. Should `private theorem` exist after all? A theorem now has a name that a
+   module exports, like a `let`. (Fault 9.)
 3. May the type of a theorem mention names that are gone? (Fault 10.)
 4. What does a slide show after a definition that is stuck? (Fault 7.)
 5. Entering a `hide`, `eval`, `pause` or `debug` item is a step in the stepper,
@@ -295,7 +314,10 @@ them. `in` slides were linear already, with a smaller factor.
 - Agent: rename, update of a definition, insertion before and after.
 - Conversion of basic-reference, modules and probes, read as a diff: only the
   outer ` in` became `;`.
-- The test suites at the head: still to run.
+- The head: `@check` clean, `@test-quick` 11,343 tests with 0 failures (18
+  skipped), `@test-perf` passes (from dune's cache), and all seven
+  ScratchProgram tests pass, the slow one that compares the reference slides
+  included. ScratchProgram also passes with the seeds 1 and 2.
 
 ## Not tried
 
@@ -303,5 +325,6 @@ them. `in` slides were linear already, with a smaller factor.
   history of the page. Undo and paste above are the editor's actions in the
   driver.
 - Exercises, tutorials and derivations.
-- Other seeds for the generated tests.
+- Other seeds for the generated tests, except 1 and 2 for a few groups.
+- The whole slow suite. I ran only the groups named above.
 - The conversion of the other eleven slides, except the beginning of tuples.
