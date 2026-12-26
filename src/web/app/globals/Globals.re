@@ -13,15 +13,6 @@ module VisibleRows = {
     last: int,
   };
 
-  /* The page follows scrolling, and so keeps a range, only in auto-probe
-     mode. */
-  let tracked = (settings: Settings.Model.t): bool =>
-    !
-      Haz3lcore.AutoProbe.equal(
-        settings.autoprobe_mode,
-        Haz3lcore.AutoProbe.Off,
-      );
-
   /* Compute visible row range from scroll container properties.
    * buffer: extra rows above/below to prevent popping */
   let compute =
@@ -42,12 +33,47 @@ module VisibleRows = {
     };
   };
 
-  /* Check if visible_rows changed significantly (threshold of 2 rows) */
-  let changed = (old: option(t), new_rows: t): bool =>
-    switch (old) {
-    | None => true
-    | Some(old) =>
+  /* The rows of the active code editor now on the screen, as
+     JsUtil.code_viewport_geometry finds it */
+  let measure = (~font_metrics: FontMetrics.t): option(t) =>
+    JsUtil.code_viewport_geometry()
+    |> Option.map(~f=((scroll_top, client_height)) =>
+         compute(
+           ~scroll_top,
+           ~client_height,
+           ~row_height=font_metrics.row_height,
+           (),
+         )
+       );
+
+  /* What touches the visible rows with any of its own, not just its first */
+  let filter =
+      (visible: option(t), items: list('a), row_range: 'a => (int, int))
+      : list('a) =>
+    switch (visible) {
+    | None => items
+    | Some(rows) =>
+      List.filter(
+        ~f=
+          item => {
+            let (first, last) = row_range(item);
+            first <= rows.last && rows.first <= last;
+          },
+        items,
+      )
+    };
+
+  /* Check if visible_rows changed significantly (threshold of 2 rows). At the
+     top there are no extra rows above, so there every change counts. */
+  let changed = (old: option(t), measured: option(t)): bool =>
+    switch (old, measured) {
+    | (None, None) => false
+    | (None, Some(_))
+    | (Some(_), None) => true
+    | (Some(old), Some(new_rows)) =>
       abs(old.first - new_rows.first) > 2
+      || new_rows.first == 0
+      && old.first > 0
       || abs(old.last - new_rows.last) > 2
     };
 };
@@ -100,7 +126,7 @@ module Action = {
     | Log(log)
     | SetMetaDown(bool)
     | SetSettingsFilter(string)
-    | UpdateVisibleRows(VisibleRows.t)
+    | UpdateVisibleRows(option(VisibleRows.t))
     /* Render again, for UI state held outside the model (OpenMenu) */
     | Redraw
     | RethrowException

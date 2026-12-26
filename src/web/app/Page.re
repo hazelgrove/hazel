@@ -55,7 +55,7 @@ module Model = {
      undo/redo, import, log import, or crash recovery. The culling range is
      the one exception: it belongs to the live editor, so it is kept only
      when the new state shows the same editor and tracks the range; otherwise
-     it is reset to None for Main.seed_visible_rows to re-measure, as
+     it is reset to None for View.follow_rows to re-measure, as
      Page.Update.update_model does on a slide or mode switch. Without
      [live_rows] the new state keeps its own range: an import or a crash
      recovery can change what the same editor holds. */
@@ -63,7 +63,10 @@ module Model = {
     let visible_rows =
       if (!live_rows) {
         state.globals.live.visible_rows;
-      } else if (Globals.VisibleRows.tracked(state.globals.settings)
+      } else if (Editors.Model.tracks_visible_rows(
+                   ~settings=state.globals.settings,
+                   state.editors,
+                 )
                  && String.equal(
                       Editors.Model.editor_key(from.editors),
                       Editors.Model.editor_key(state.editors),
@@ -281,19 +284,11 @@ module Update = {
           ~action,
           ~settings=model.globals.settings,
         );
-      /* A range that stops being tracked goes stale as the user scrolls. */
-      let visible_rows =
-        Globals.VisibleRows.tracked(settings)
-          ? model.globals.live.visible_rows : None;
       {
         ...model,
         globals: {
           ...model.globals,
           settings,
-          live: {
-            ...model.globals.live,
-            visible_rows,
-          },
         },
       };
     | SetAgentGlobals(agent_globals_action) =>
@@ -372,7 +367,7 @@ module Update = {
       model
       |> Model.with_live({
            ...model.globals.live,
-           visible_rows: Some(visible_rows),
+           visible_rows,
          })
       |> return_quiet
     | Redraw =>
@@ -522,7 +517,7 @@ module Update = {
         );
       /* A different editor (mode/slide/exercise switch) invalidates the
        * culling range: stale bounds would hide its projectors until the next
-       * scroll. Main.seed_visible_rows re-seeds where culling applies. */
+       * scroll. View.follow_rows measures anew where they are tracked. */
       let globals =
         Editors.Model.editor_key(editors)
         != Editors.Model.editor_key(model.editors)
@@ -690,9 +685,32 @@ module Update = {
           }
         );
       let globals = Globals.Update.calculate(color_highlights, model.globals);
+      /* The visible rows are known from the first view that asks for them, or
+         it would draw everything: by what the page shows now, which
+         View.follow_rows corrects after the view. Rows that are not followed
+         any more would soon be the wrong ones. */
+      let tracked =
+        Editors.Model.tracks_visible_rows(
+          ~settings=globals.settings,
+          editors,
+        );
+      let visible_rows =
+        switch (globals.live.visible_rows) {
+        | Some(_) as rows when tracked => rows
+        | None when tracked =>
+          Globals.VisibleRows.measure(~font_metrics=globals.live.font_metrics)
+        | Some(_)
+        | None => None
+        };
       {
         ...model,
-        globals,
+        globals: {
+          ...globals,
+          live: {
+            ...globals.live,
+            visible_rows,
+          },
+        },
         editors,
       };
     });
@@ -1047,6 +1065,19 @@ module View = {
       ],
     );
 
+  /* Calculate can still see the previous slide. Once the view is drawn,
+     a missing scroll container means the whole editor fits, so clear any
+     previous range, even if the editor key stayed the same. */
+  let follow_rows = ({ globals, editors, _ }: Model.t): option(Update.t) =>
+    if (Editors.Model.tracks_visible_rows(~settings=globals.settings, editors)) {
+      let rows =
+        Globals.VisibleRows.measure(~font_metrics=globals.live.font_metrics);
+      Globals.VisibleRows.changed(globals.live.visible_rows, rows)
+        ? Some(Update.Globals(UpdateVisibleRows(rows))) : None;
+    } else {
+      None;
+    };
+
   let main_view =
       (
         ~get_log_and: (string => unit) => unit,
@@ -1084,21 +1115,9 @@ module View = {
         ~cursor,
         ~tutorial_reference,
       );
-    /* culling bounds apply only where the mode supports them (one
-       cull-scope cell); elsewhere every cell renders unculled */
-    let editors_globals =
-      Editors.Model.supports_viewport_culling(model.editors)
-        ? globals
-        : {
-          ...globals,
-          live: {
-            ...globals.live,
-            visible_rows: None,
-          },
-        };
     let editors_view =
       Editors.View.view(
-        ~globals=editors_globals,
+        ~globals,
         ~signal=
           fun
           | MakeActive(selection) => inject(MakeActive(selection)),
@@ -1120,32 +1139,12 @@ module View = {
         ~indicated_id,
       );
 
-    /* Cull only in auto-probe mode (hundreds of probe views) and only for
-     * single-code-editor modes. Measured against the editor's own container so
-     * it's correct whether the editor fills #main or sits below prompt cells. */
-    let on_scroll = (_evt: Js.t(Dom_html.event)) => {
-      let culling_enabled =
-        Editors.Model.supports_viewport_culling(editors)
-        && Globals.VisibleRows.tracked(globals.settings);
-      if (!culling_enabled) {
-        Effect.Ignore;
-      } else {
-        switch (JsUtil.code_viewport_geometry()) {
-        | None => Effect.Ignore
-        | Some((scroll_top, client_height)) =>
-          let new_visible =
-            Globals.VisibleRows.compute(
-              ~scroll_top,
-              ~client_height,
-              ~row_height=globals.live.font_metrics.row_height,
-              (),
-            );
-          Globals.VisibleRows.changed(globals.live.visible_rows, new_visible)
-            ? inject(Globals(UpdateVisibleRows(new_visible)))
-            : Effect.Ignore;
-        };
-      };
-    };
+    let on_scroll = (_evt: Js.t(Dom_html.event)) =>
+      Option.value_map(
+        follow_rows(model),
+        ~default=Effect.Ignore,
+        ~f=inject,
+      );
 
     [
       top_bar(~globals, ~inject, ~editors),
