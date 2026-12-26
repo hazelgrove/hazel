@@ -152,16 +152,18 @@ let remember = (table, key, state) =>
   };
 
 type stamp = (Sort.t, EvalResult.Model.persistent, Zipper.t);
-let stamp_equal = ((root, result, z): stamp, (root', result', z'): stamp) =>
+let stamp_equal = ((root, result, z): stamp, (root', result', z'): stamp) => {
+  let { relatives, selection, caret, refractors }: Zipper.t = z;
   Sort.equal(root, root')
   && Poly.equal(result, result')
   && (
     phys_equal(z, z')
-    || phys_equal(z.relatives, z'.relatives)
-    && phys_equal(z.selection, z'.selection)
-    && phys_equal(z.caret, z'.caret)
-    && phys_equal(z.refractors, z'.refractors)
+    || phys_equal(relatives, z'.relatives)
+    && phys_equal(selection, z'.selection)
+    && phys_equal(caret, z'.caret)
+    && phys_equal(refractors, z'.refractors)
   );
+};
 
 let content = Hashtbl.create(~size=8, (module String));
 let save_items = (mode, name, ~root, ~result, z) => {
