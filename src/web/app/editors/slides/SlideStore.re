@@ -71,17 +71,15 @@ let keys_are_free = (mode: mode, ~names: list(string), name: string): bool => {
 let read = (~get=HazelDB.kv_get, key, decode) =>
   Option.bind(get(key), ~f=Store.decode(decode));
 
-let write = (~guard=?, key, encode, value) =>
-  HazelDB.kv_save(~guard?, key, value |> encode |> Sexplib.Sexp.to_string);
+let write = (~guard=?, ~dependencies=?, key, encode, value) =>
+  HazelDB.kv_save(
+    ~guard?,
+    ~dependencies?,
+    key,
+    value |> encode |> Sexplib.Sexp.to_string,
+  );
 
 let load_meta = mode => read(meta_key(mode), slide_meta_of_sexp);
-let save_agent = (mode, name, agent) =>
-  write(
-    ~guard=slide_key(mode, name),
-    agent_key(mode, name),
-    Agent.Persistent.sexp_of_t,
-    agent,
-  );
 let load_agent = (mode, name) =>
   read(agent_key(mode, name), Agent.Persistent.t_of_sexp);
 
@@ -110,6 +108,21 @@ let item_keys = (~get=?, key) =>
   | None => []
   };
 let clear_items = key => List.iter(item_keys(key), ~f=HazelDB.kv_remove);
+
+/* If a conversation is the only thing edited after another tab
+   deletes a slide, it must bring the program back too. Capture its
+   list now, but decode it only if there is a conflict. */
+let save_agent = (mode, name, agent) => {
+  let key = slide_key(mode, name);
+  let raw = HazelDB.kv_get(key);
+  write(
+    ~guard=key,
+    ~dependencies=() => item_keys(~get=_ => raw, key),
+    agent_key(mode, name),
+    Agent.Persistent.sexp_of_t,
+    agent,
+  );
+};
 
 /* Alternating writers can retire different versions of one definition.
    Read only the lists. Never infer a slide name by splitting a key. */

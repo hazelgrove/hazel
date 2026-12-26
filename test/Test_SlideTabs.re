@@ -27,7 +27,7 @@ let same_slide = (label, expected, actual) => {
   );
 };
 
-let roster_case = (~leave=false, delete) =>
+let roster_case = (~leave=false, ~chat=false, delete) =>
   DB.run(() => {
     let save = (slides: list(Slide.t)) => {
       SlideStore.save_current(
@@ -68,10 +68,34 @@ let roster_case = (~leave=false, delete) =>
         save([first, other]);
       });
     };
-    let next = {
-      ...Work.type_key(current),
-      name: current.name,
-    };
+    /* Read the first tab's still-open slide from its own cache. Both
+       actions must reuse the unchanged parts of the program. */
+    let name = current.name;
+    let current =
+      SlideStore.load_slide(
+        ~settings=Language.CoreSettings.on,
+        Scratch,
+        name,
+      );
+    let next =
+      if (chat) {
+        switch (current.kind) {
+        | Code({ editor, agent }) =>
+          let agent =
+            Agent.Utils.append_message(
+              ~chat_id=agent.chat_system.current,
+              Message.Utils.mk_agent_message("working", None),
+              agent,
+            );
+          Slide.mk_code(~name, ~editor, ~agent, ());
+        | Drv(_) => assert(false)
+        };
+      } else {
+        {
+          ...Work.type_key(current),
+          name: current.name,
+        };
+      };
     if (leave) {
       let from: SlideDeck.t = {
         current: 2,
@@ -512,6 +536,10 @@ let tests = (
       "startup collects only unreferenced items",
       `Quick,
       collect,
+    ),
+    Alcotest.test_case(
+      "only the chat changes after the other tab deletes a slide", `Quick, () =>
+      roster_case(~chat=true, true)
     ),
   ]
   @ history,
