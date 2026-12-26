@@ -67,6 +67,39 @@ let tests = (
   "ExpToSegment",
   [
     test_case(
+      "A malformed type binder keeps all its commas",
+      `Quick,
+      () => {
+        let src = "type a, b, c = Int in 1";
+        let e = Option.value_exn(Parser.to_term(src, ~root=Exp));
+        let printed = print_seg(exp_to_segment(e));
+        check(string, "the two commas", src, printed);
+        Test_Menhir.alco_check(
+          "type binder",
+          e,
+          Option.value_exn(Parser.to_term(printed, ~root=Exp)),
+        );
+      },
+    ),
+    test_case(
+      "Copying a postfix in a hole preserves its grouping",
+      `Quick,
+      () => {
+        let e = Option.value_exn(Parser.to_term("x:a b(c) + 1", ~root=Exp));
+        let print = e => print_seg(exp_to_segment(e));
+        let copied = (continue, t) =>
+          continue(IdTagged.fast_copy(Id.mk(), t));
+        let fast = Exp.map_term(~f_exp=copied, ~f_typ=copied, e);
+        List.iter(
+          [Exp.replace_all_ids(e), fast],
+          ~f=copy => {
+            check(bool, print(copy), true, Printed.equal.exp(e, copy));
+            check(string, "postfix", print(e), print(copy));
+          },
+        );
+      },
+    ),
+    test_case(
       "TypToSegment highlights the changed temporary label",
       `Quick,
       () => {
@@ -3496,8 +3529,7 @@ let operator_hole_operand_tests = {
   /* The annotations of a hole that is an application, and of its `(…)` */
   let stranded_ap = mk => {
     let id = Id.mk();
-    IdTagged.IdTag.(mk_internal([id]), mk_internal([hole_parens_id(id)]))
-    |> mk;
+    IdTagged.IdTag.(mk_internal([id]), hole_parens(id)) |> mk;
   };
   let exp_ap = (head: Exp.t, arg: Exp.t): Exp.t =>
     stranded_ap(((ann, parens)) =>

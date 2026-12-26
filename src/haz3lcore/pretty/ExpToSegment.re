@@ -234,13 +234,22 @@ let prefix_operator_precedence = (sort: Sort.t, op: Token.t): Precedence.t => {
   };
 };
 
-/* Whether a hole is a postfix `(…)` stranded after its head (`b(c)` in
-   `x:a b(c) + 1`). The derived id is the only evidence that the join itself is
-   one. Every other join is the recorded operator or grout. */
-let is_hole_application = (ann: IdTagged.IdTag.t, pieces: list(Any.t)): bool =>
-  switch (ann.ids, pieces) {
-  | ([id], [_, parens]) =>
-    Id.equal(Any.rep_id(parens), IdTagged.IdTag.hole_parens_id(id))
+/* A stranded application keeps its argument in parens, or as a unit
+   for an empty argument list (MakeTerm.kids_of_unsorted). */
+let is_postfix_piece = (piece: Any.t) =>
+  switch (piece) {
+  | Exp({ term: Parens(_) | Tuple([]), annotation })
+  | Pat({ term: Parens(_) | Tuple([]), annotation })
+  | Typ({ term: Parens(_) | Prod([]), annotation })
+  | TPat({ term: Parens(_), annotation }) =>
+    IdTagged.IdTag.is_hole_parens(annotation)
+  /* No other piece can stand for postfix parentheses. */
+  | _ => false
+  };
+
+let is_hole_application = pieces =>
+  switch (pieces) {
+  | [_, arg] => is_postfix_piece(arg)
   | _ => false
   };
 
@@ -256,8 +265,8 @@ let operator_ends_type = (ann: IdTagged.IdTag.t): bool =>
 let hole_precedence =
     (sort: Sort.t, ann: IdTagged.IdTag.t, pieces: list(Any.t)): Precedence.t =>
   switch (op_lexeme(ann), pieces) {
-  | (_, [_, Typ(_)]) when is_hole_application(ann, pieces) => Precedence.type_sum_ap
-  | _ when is_hole_application(ann, pieces) => Precedence.ap
+  | (_, [_, Typ(_)]) when is_hole_application(pieces) => Precedence.type_sum_ap
+  | _ when is_hole_application(pieces) => Precedence.ap
   | (Some(op), [_]) => prefix_operator_precedence(sort, op)
   | (Some(op), _) => operator_precedence(sort, op)
   | (None, _) => Precedence.concave_grout
@@ -508,7 +517,7 @@ and hole_sides =
     | (None, [piece], _) => sides(piece).open_at(side)
     | (Some(_), [_], Left) => None
     | (_, [first, ..._], Left) => looser(own, sides(first).open_at(Left))
-    | (_, _, Right) when is_hole_application(ann, pieces) => None
+    | (_, _, Right) when is_hole_application(pieces) => None
     | (_, [_, ..._], Right) =>
       looser(own, Lazy.force(last).open_at(Right))
     };
@@ -2976,29 +2985,25 @@ let join_hole_pieces =
       List.fold_right(
         List.zip_exn(ids, List.zip_exn(pieces, segs)),
         ~init=(List.append, []),
-        ~f=((id, (piece, seg)), (join, suffix)) => {
-          let parens_id = IdTagged.IdTag.hole_parens_id(id);
-          if (Id.equal(Any.rep_id(piece), parens_id)) {
-            let seg =
-              List.map(seg, ~f=(p: Piece.t) =>
-                switch (p) {
-                | Tile(t) when Id.equal(t.id, parens_id) =>
-                  Piece.Tile({
-                    ...postfix_parens(t),
-                    id,
-                  })
-                /* any other piece is not those parens */
-                | _ => p
-                }
-              );
-            (List.append, join(seg, suffix));
-          } else {
-            (
-              spaced,
-              [Grout(Grout.mk(~id, Concave)), ...join(seg, suffix)],
+        ~f=((id, (piece, seg)), (join, suffix)) =>
+        if (is_postfix_piece(piece)) {
+          let parens_id = Any.rep_id(piece);
+          let seg =
+            List.map(seg, ~f=(p: Piece.t) =>
+              switch (p) {
+              | Tile(t) when Id.equal(t.id, parens_id) =>
+                Piece.Tile({
+                  ...postfix_parens(t),
+                  id,
+                })
+              /* any other piece is not those parens */
+              | _ => p
+              }
             );
-          };
-        },
+          (List.append, join(seg, suffix));
+        } else {
+          (spaced, [Grout(Grout.mk(~id, Concave)), ...join(seg, suffix)]);
+        }
       );
     join(first, suffix);
   /* no pieces: there is a segment for each */
@@ -4187,14 +4192,21 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
     let op = Option.value_exn(op_lexeme(tpat.annotation));
     let+ x = any_to_pretty(~settings, x);
     wrap(tpat, [pre_op_tile(tpat |> TPat.rep_id, Sort.TPat, op), ...x]);
-  | MultiHole([l, r]) when Option.is_some(op_lexeme(tpat.annotation)) =>
-    /* Unknown infix operator in type-pattern position (see MakeTerm's
-       tpat Bin fallthrough) */
+  | MultiHole([first, ...rest])
+      when Option.is_some(op_lexeme(tpat.annotation)) =>
+    /* A malformed binder keeps one tile for each comma. */
     let op = Option.value_exn(op_lexeme(tpat.annotation));
-    let id = tpat |> TPat.rep_id;
-    let+ l = any_to_pretty(~settings, l)
-    and+ r = any_to_pretty(~settings, r);
-    wrap(tpat, l @ [op_tile(id, Sort.TPat, op)] @ r);
+    let+ first = any_to_pretty(~settings, first)
+    and+ rest = List.map(rest, ~f=any_to_pretty(~settings)) |> all;
+    let ids = PadIds.pad_ids(List.length(rest), IdTagged.ids(tpat));
+    wrap(
+      tpat,
+      first
+      @ List.fold_right(
+          List.zip_exn(ids, rest), ~init=[], ~f=((id, piece), after) =>
+          [op_tile(id, Sort.TPat, op)] @ piece @ after
+        ),
+    );
   /* A type binder's lone piece was inside a tile the term does not keep,
      `(a)`: bare, the hole would read back as the piece. */
   | MultiHole([x]) =>
