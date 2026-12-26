@@ -311,6 +311,25 @@ let tests = (
       "b",
       "type Pair(¦b) = (b, b) in 1",
     ),
+    renames(
+      ~name="a type and module sharing a name",
+      "module Q = { module T = { type U = Int }; type ¦T = Bool } in let x : Q.T = true in let y : Q.T.U = 1 in y",
+      "B",
+      "module Q = { module T = { type U = Int }; type ¦B = Bool } in let x : Q.B = true in let y : Q.T.U = 1 in y",
+    ),
+    renames(
+      ~name="a projected type with a parameter",
+      "module M = { type L(a) = (a, a) } in let x : M.¦L(Int) = (1, 2) in x",
+      "Pair",
+      "module M = { type Pair(a) = (a, a) } in let x : M.¦Pair(Int) = (1, 2) in x",
+    ),
+    renames(
+      ~name="a signature shared by two bodies",
+      "type S = { let x : Int } in module M : S = { let ¦x = 1 } in module N : S = { let x = 2 } in M.x + N.x",
+      "n",
+      "type S = { let n : Int } in module M : S = { let ¦n = 1 } in module N : S = { let n = 2 } in M.n + N.n",
+    ),
+    refuses(~name="structural label", "let p = (x=1, y=2) in p.¦x", "n"),
     refuses(~name="prelude", "¦string_length", "len"),
     refuses(
       ~name="module member collision",

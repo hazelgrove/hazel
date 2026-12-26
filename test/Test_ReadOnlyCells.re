@@ -1883,9 +1883,84 @@ module Projectors = {
   ];
 };
 
+/* The implementation's own cell sees the student's tests. A different
+   stitched program sees the hidden ones. Check both directions of capture. */
+let exercise_rename = (hidden, allowed) => {
+  let start = code_exercise();
+  let impl = editor_at_end("let a = 1 in a");
+  let editors = {
+    ...start.editors,
+    your_impl: impl,
+    hidden_tests: {
+      ...start.editors.hidden_tests,
+      tests: editor_at_end(hidden),
+    },
+  };
+  let cells =
+    CodeExercise.stitch_term(editors)
+    |> CodeExercise.map_stitched((_, item: CodeExercise.TermItem.t) => {
+         let cell = CellEditor.Model.mk(item.editor);
+         let statics =
+           CachedStatics.init_from_term(
+             ~settings=settings.core,
+             ~is_dynamic_term=false,
+             item.term,
+           );
+         {
+           ...cell,
+           editor: {
+             ...cell.editor,
+             statics,
+           },
+         };
+       });
+  let model = {
+    ...start,
+    editors,
+    cells,
+  };
+  let current = cells.user_impl.editor;
+  let target =
+    Rename.target(current.statics.info_map, impl.state.zipper)
+    |> Result.ok_or_failwith;
+  let draft = RenameField.start(Some(target.site), impl, current.statics);
+  let result =
+    CodeExerciseMode.Update.update(
+      ~settings,
+      ~schedule_action=_ => (),
+      Editor(YourImpl, MainEditor(RenameField(Submit(draft, "b")))),
+      model,
+    );
+  check(bool, "one edit only on success", allowed, result.historic);
+  check(
+    bool,
+    "refusal stays in the field",
+    !allowed,
+    Option.exists(result.model.cells.user_impl.editor.rename, ~f=r =>
+      Option.is_some(r.error)
+    ),
+  );
+  check(
+    string,
+    "implementation",
+    allowed ? "let b = 1 in b" : "let a = 1 in a",
+    Zipper.zip(result.model.editors.your_impl.state.zipper)
+    |> Printer.of_segment(~holes="?", ~refractors=[]),
+  );
+};
+
 let tests = (
   "ReadOnlyCells",
   [
+    test_case(
+      "renaming in an exercise preserves the other cells",
+      `Quick,
+      () => {
+        exercise_rename("0", true);
+        exercise_rename("a", false);
+        exercise_rename("b", false);
+      },
+    ),
     test_case(
       "Worker answers reach read-only and prove-only cells",
       `Quick,

@@ -281,6 +281,7 @@ let takes_label = (info: Info.t): bool =>
    PAT_AFTER. */
 let capture =
     (
+      ~uses_before=?,
       ~before: Statics.Map.t,
       ~after: Statics.Map.t,
       ~pat_before: Id.t,
@@ -291,7 +292,10 @@ let capture =
   let uses = (m, binder: Binding.t) =>
     Statics.Map.ids_referencing_binding(m, binder.id);
   let uses_before =
-    Option.value_map(old, ~default=Id.Set.empty, ~f=uses(before));
+    switch (uses_before) {
+    | Some(ids) => ids
+    | None => Option.value_map(old, ~default=Id.Set.empty, ~f=uses(before))
+    };
   let uses_after = uses(after, by);
   /* Of the uses that both programs have: not the binder itself, nor what
      statics makes up, as the uses that export a module's members. */

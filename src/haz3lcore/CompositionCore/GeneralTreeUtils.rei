@@ -22,6 +22,7 @@ let rename_uses:
    pattern in them. */
 let capture:
   (
+    ~uses_before: Util.Id.Set.t=?,
     ~before: Language.Statics.Map.t,
     ~after: Language.Statics.Map.t,
     ~pat_before: Language.Id.t,

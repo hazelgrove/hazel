@@ -151,6 +151,45 @@ let fix_caret = (ids: Id.Set.t, name: Token.t, z: Zipper.t): Zipper.t => {
   };
 };
 
+/* Exercises check the same edit in each program sharing this cell.
+   Only pass the already found uses for the map they came from. */
+let verify = (~before, ~after, ~uses_before=?, ~site, ~old_name, name) => {
+  let old =
+    Language.Binding.{
+      name: old_name,
+      id: site,
+    };
+  let by =
+    Language.Binding.{
+      name,
+      id: site,
+    };
+  switch (
+    GeneralTreeUtils.capture(
+      ~uses_before?,
+      ~before,
+      ~after,
+      ~pat_before=site,
+      ~pat_after=site,
+      (Some(old), by),
+    )
+  ) {
+  | Some(reason) => Error(reason)
+  | None =>
+    if (Id.Map.existsi(after, ~f=(~key, ~data) =>
+          switch (Sites.lookup(key, before)) {
+          | None => Language.Info.is_error(data)
+          | Some(prev) =>
+            Language.Info.is_error(data) && !Language.Info.is_error(prev)
+          }
+        )) {
+      Error("\"" ++ name ++ "\" is not a valid name here.");
+    } else {
+      Ok();
+    }
+  };
+};
+
 let go =
     (
       ~root: Sort.t,
@@ -226,42 +265,12 @@ let go =
           renamed,
         );
       let after = checked.info_map;
-      let old =
-        Language.Binding.{
-          name: old_name,
-          id: site,
-        };
-      let by =
-        Language.Binding.{
-          name,
-          id: site,
-        };
-      switch (
-        GeneralTreeUtils.capture(
-          ~before,
-          ~after,
-          ~pat_before=site,
-          ~pat_after=site,
-          (Some(old), by),
-        )
-      ) {
-      | Some(reason) => Error(reason)
-      | None =>
-        if (Id.Map.existsi(after, ~f=(~key, ~data) =>
-              switch (Sites.lookup(key, before)) {
-              | None => Language.Info.is_error(data)
-              | Some(prev) =>
-                Language.Info.is_error(data) && !Language.Info.is_error(prev)
-              }
-            )) {
-          invalid;
-        } else {
-          if (Option.is_some(initial)) {
-            CachedStatics.offer(~settings, renamed, checked);
-          };
-          Ok(fix_caret(ids, name, renamed));
-        }
+      let%bind () =
+        verify(~before, ~after, ~uses_before=ids, ~site, ~old_name, name);
+      if (Option.is_some(initial)) {
+        CachedStatics.offer(~settings, renamed, checked);
       };
+      Ok(fix_caret(ids, name, renamed));
     };
   };
 };

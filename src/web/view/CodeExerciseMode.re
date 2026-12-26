@@ -340,6 +340,44 @@ module Update = {
   let cell_mode = (~instructor_mode, pos): CellEditor.Update.mode =>
     CodeExercise.is_editable(pos, ~instructor_mode) ? Editable : ReadOnly;
 
+  /* One implementation is checked with both the student's and the hidden
+     tests. A new binding may capture a name in either, even if the old name
+     had no uses there. Verify the same change wherever this site occurs.
+     Never expose names from a hidden test in the refusal. */
+  let protects_other_cells =
+      (~settings, ~site, ~old_name, name, cells, editors) => {
+    let safe = ref(true);
+    let _ =
+      CodeExercise.map2_stitched(
+        (_, cell: CellEditor.Model.t, item: CodeExercise.TermItem.t) => {
+          let checked =
+            CachedStatics.up_to_date(
+              cell.editor.editor.state.zipper,
+              cell.editor.statics,
+            );
+          let before = checked.info_map;
+          if (checked.outdated || Id.Map.is_empty(before)) {
+            safe := false;
+          } else if (safe^ && Id.Map.mem(before, site)) {
+            let after =
+              CachedStatics.init_from_term(
+                ~settings,
+                ~is_dynamic_term=false,
+                item.term,
+              ).
+                info_map;
+            safe :=
+              Result.is_ok(
+                Rename.verify(~before, ~after, ~site, ~old_name, name),
+              );
+          };
+        },
+        cells,
+        CodeExercise.stitch_term(editors),
+      );
+    safe^;
+  };
+
   let update =
       (~settings: Settings.t, ~schedule_action as _, action, model: Model.t)
       : Updated.t(Model.t) => {
@@ -349,22 +387,83 @@ module Update = {
       let editor =
         CodeExercise.main_editor_of_state(~selection=pos, model.editors);
       let cell = CodeExercise.get_stitched(pos, model.cells);
-      let* new_cell =
+      let changed =
         CellEditor.Update.update(
           ~settings,
           ~mode=cell_mode(~instructor_mode, pos),
           MainEditor(action),
           CellEditor.Model.with_editor(editor, cell),
         );
-      {
+      let editors =
+        CodeExercise.put_main_editor(
+          ~selection=pos,
+          model.editors,
+          changed.model.editor.editor,
+        );
+      let finish = cell => {
         ...model,
-        editors:
-          CodeExercise.put_main_editor(
-            ~selection=pos,
-            model.editors,
-            new_cell.editor.editor,
-          ),
-        cells: CodeExercise.put_stitched(pos, model.cells, new_cell),
+        editors,
+        cells: CodeExercise.put_stitched(pos, model.cells, cell),
+      };
+      let requested =
+        switch (action) {
+        | RenameField(Submit(field, name)) => Some((field.site, name))
+        | Perform(Rename(name)) => Some((None, name))
+        | Perform(RenameAt(id, name)) => Some((Some(id), name))
+        /* Only rename promises to preserve bindings in other cells. */
+        | _ => None
+        };
+      let safe =
+        !changed.is_edit
+        || Option.for_all(
+             requested,
+             ~f=((id, name)) => {
+               let statics =
+                 CachedStatics.up_to_date(
+                   editor.state.zipper,
+                   cell.editor.statics,
+                 );
+               switch (
+                 Rename.target(~id?, statics.info_map, editor.state.zipper)
+               ) {
+               | Error(_) => false
+               | Ok({ site, name: old_name, _ }) =>
+                 protects_other_cells(
+                   ~settings=settings.core,
+                   ~site,
+                   ~old_name,
+                   name,
+                   model.cells,
+                   editors,
+                 )
+               };
+             },
+           );
+      if (safe) {
+        let* new_cell = changed;
+        finish(new_cell);
+      } else {
+        let reason = "This name must stay the same in other exercise cells.";
+        switch (action) {
+        | RenameField(Submit(field, _)) =>
+          let cell = {
+            ...cell,
+            editor: {
+              ...cell.editor,
+              rename:
+                Some({
+                  ...field,
+                  error: Some(reason),
+                }),
+            },
+          };
+          Updated.return_quiet({
+            ...model,
+            cells: CodeExercise.put_stitched(pos, model.cells, cell),
+          });
+        /* Direct editor actions report failures through the usual action path. */
+        | _ => raise(Action.Failure.Exception(CantRename(reason)))
+        };
       };
     /* the answer for a mutant that has been deleted */
     | Editor(HiddenBugs(i), ResultAction(_))
