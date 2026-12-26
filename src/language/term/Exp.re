@@ -67,7 +67,18 @@ let annotation_trace = (e: t): IdTagged.annotation_trace =>
    variant or Equality.syntactic_with_annotations, or lexeme-only and
    completion-only edits serve stale results (cf. IncrEval.reuse_check). */
 let fast_equal_with_annotations =
-  Equality.with_annotations(fast_equal_eq).exp;
+  Equality.(
+    with_annotations(
+      equality({
+        ...syntactic_settings,
+        /* The trace has an entry for each parenthesis, but not where it is: it
+           is another program, with other samples, if one moves. */
+        ignore_parens: false,
+        ignore_projectors: true,
+      }),
+    )
+  ).
+    exp;
 
 /* Whether two terms are the same term, one of them perhaps reached at
    runtime: a list built along another path carries a different element
@@ -715,12 +726,14 @@ let (replace_all_ids, replace_all_ids_typ) = {
       annotation: fresh(exp.annotation),
     }
     |> continue;
+  let fresh_pat = (continue, original) =>
+    Pat.keep_inserted_cast(~original, f(continue, original));
   /* A type object gets new ids once, wherever it is. */
   (
     e =>
       map_term(
         ~f_exp=f,
-        ~f_pat=f,
+        ~f_pat=fresh_pat,
         ~f_typ=TypWalk.once_in_term(f),
         ~f_tpat=f,
         ~f_rul=f,
@@ -731,7 +744,7 @@ let (replace_all_ids, replace_all_ids_typ) = {
     ty =>
       Typ.map_term(
         ~f_exp=f,
-        ~f_pat=f,
+        ~f_pat=fresh_pat,
         ~f_typ=TypWalk.once(f),
         ~f_tpat=f,
         ~f_rul=f,
@@ -963,13 +976,17 @@ let tpat_binder = (exp: t): option(TPat.t) =>
  * free. */
 let free_vars = (e: t): list(Var.t) => {
   let found = ref([]);
+  let find = (bound, x) =>
+    if (!List.mem(bound, x, ~equal=String.equal)) {
+      found := [x, ...found^];
+    };
   let rec f_exp = (bound: list(Var.t), cont, e: t): t => {
     let under = (bound', es) => List.iter(~f=go(bound'), es);
     switch (e |> term_of) {
-    | Var(x) =>
-      if (!List.mem(bound, x, ~equal=String.equal)) {
-        found := [x, ...found^];
-      }
+    | Var(x) => find(bound, x)
+    /* A derivation term reads the names that it quotes. */
+    | DrvQuote(drv, _) =>
+      List.iter(DrvTermBase.Any.quoted_names(drv), ~f=find(bound))
     | Fun(p, body, t, _) =>
       Option.iter(~f=go_typ(bound), t);
       go_pat(bound, p);
@@ -1008,7 +1025,6 @@ let free_vars = (e: t): list(Var.t) => {
     | Deferral(_)
     | Undefined
     | Atom(_)
-    | DrvQuote(_)
     | Constructor(_)
     | ListLit(_)
     | TypFun(_)

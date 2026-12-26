@@ -13,6 +13,15 @@ module VisibleRows = {
     last: int,
   };
 
+  /* The page follows scrolling, and so keeps a range, only in auto-probe
+     mode. */
+  let tracked = (settings: Settings.Model.t): bool =>
+    !
+      Haz3lcore.AutoProbe.equal(
+        settings.autoprobe_mode,
+        Haz3lcore.AutoProbe.Off,
+      );
+
   /* Compute visible row range from scroll container properties.
    * buffer: extra rows above/below to prevent popping */
   let compute =
@@ -41,6 +50,24 @@ module VisibleRows = {
       abs(old.first - new_rows.first) > 2
       || abs(old.last - new_rows.last) > 2
     };
+};
+
+module Live = {
+  [@deriving (show({ with_path: false }), sexp, yojson, eq)]
+  type t = {
+    font_metrics: FontMetrics.t,
+    meta_down: bool,
+    visible_rows: option(VisibleRows.t),
+    /* the settings panel's filter text */
+    settings_filter: string,
+  };
+
+  let init = {
+    font_metrics: FontMetrics.init,
+    meta_down: false,
+    visible_rows: None,
+    settings_filter: "",
+  };
 };
 
 module Action = {
@@ -87,11 +114,7 @@ module Model = {
     // Persistent:
     settings: Settings.t,
     // State:
-    font_metrics: FontMetrics.t,
-    meta_down: bool,
-    visible_rows: option(VisibleRows.t),
-    /* the settings panel's filter text; not saved */
-    settings_filter: string,
+    live: Live.t,
     // Calculated:
     color_highlights: option(ColorSteps.colorMap),
     // Other:
@@ -99,39 +122,24 @@ module Model = {
     /* inject_global is not really part of the model, but added here for
        convenience to avoid having to pass it around everywhere. Can only
        be used in view functions. */
-    get_log_and: (string => unit) => unit,
     get_log_count: (int => unit) => unit,
-    export_all:
-      (
-        ~settings: Language.CoreSettings.t,
-        ~instructor_mode: bool,
-        ~log: string
-      ) =>
-      Yojson.Safe.t,
+    export_submission: (~filename: string) => unit,
     export_persistent: unit => unit,
   };
 
-  let init =
-      (~settings=Settings.Model.init, ~font_metrics=FontMetrics.init, ()) => {
+  let init = (~settings=Settings.Model.init, ()) => {
     settings,
-    font_metrics,
-    meta_down: false,
-    visible_rows: None,
-    settings_filter: "",
+    live: Live.init,
     color_highlights: None,
     inject_global: _ =>
       failwith("Cannot use inject_global outside of the main view function!"),
-    get_log_and: _ =>
-      failwith(
-        "Cannot use get_log_and outside of the main view or update functions!",
-      ),
     get_log_count: _ =>
       failwith(
         "Cannot use get_log_count outside of the main view or update functions!",
       ),
-    export_all: (~settings as _, ~instructor_mode as _, ~log as _) =>
+    export_submission: (~filename as _) =>
       failwith(
-        "Cannot use export_all outside of the main view or update functions!",
+        "Cannot use export_submission outside of the main view or update functions!",
       ),
     export_persistent: () =>
       failwith(

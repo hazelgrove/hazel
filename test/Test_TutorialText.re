@@ -278,10 +278,7 @@ f(3)|};
     "implementation keeps nested function-body indentation",
     `Quick,
     () => {
-      let lesson =
-        List.find_exn(TutorialText.all(), ~f=(spec: Tutorial.spec) =>
-          String.equal(spec.title, "Basics / Mean of String Integers")
-        );
+      let lesson = OneLessonPage.lesson("Basics / Mean of String Integers");
       check(
         string,
         "nested let bindings and the hole stay inside the function",
@@ -300,11 +297,8 @@ string_mean(["1", "2", "3"])|},
     `Quick,
     () => {
       let lesson =
-        List.find_exn(TutorialText.all(), ~f=(spec: Tutorial.spec) =>
-          String.equal(
-            spec.title,
-            "Tuple Structural Operations / Labeled Tuple Extension",
-          )
+        OneLessonPage.lesson(
+          "Tuple Structural Operations / Labeled Tuple Extension",
         );
       let lines =
         Haz3lcore.MarkerParse.to_text(lesson.hidden_tests.tests)
@@ -350,9 +344,10 @@ let tests = [
         `Quick,
         unchanged_tests_are_left_to_the_lesson,
       ),
+      /* Slow: a reset builds every lesson. */
       test_case(
         "resetting all opens the first lesson",
-        `Quick,
+        `Slow,
         reset_opens_the_first_lesson,
       ),
     ],

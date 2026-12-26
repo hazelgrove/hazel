@@ -656,15 +656,15 @@ module Local = {
        re-indents structurally on render), then parse to a segment and
        paste it. Safe: Hazel strings and comments are single-line, so
        no token can span a linebreak. */
-    /* Text-to-segment parsing simulates typing (Insert.go per char with a
-       full remold/regrout each), so cost is quadratic in chunk size:
-       ~0.3s at 500 chars, ~0.8s at 1000, ~8s at 3700 (measured on the
-       graph-livelit module). It runs on the UI thread, so an oversized
-       chunk reads as a hung editor. Only menhir-refused chunks land here
-       (the fast path is uncapped), so the cap trades a rare multi-second
-       stall against refusing the edit outright; 3000 chars is a ~5s
-       worst case. */
-    let max_chunk_chars = 3000;
+    /* Only recovery is capped. Before typing, reject runs too long to
+       reach a blank (6,406 chars in 62 ms, JS, #3585). Keep the limit
+       between actual cuts too. Several long runs can still stall the page.
+       The longest waits measured were 17 s to refuse a malformed
+       module with blanks but no cut and 194 s
+       to accept five compact sums just under 3,000 chars each followed
+       by a module. Each such sum still takes quadratic work. */
+    let max_chunk_chars = 18000;
+    let max_uncut = 3000;
     /* When the batch parser rejected the chunk, its position-bearing
        message is far more useful than term-level static-error soup;
        attach it to rejections. */
@@ -821,7 +821,7 @@ module Local = {
          `;\n` ++ m / m ++ `;\n`); the wrap parse cannot take a bare
          separator, so it is split off here and spliced back as a tile
          (molded at splice time like everything else) — else every
-         member insert fell to the quadratic parser */
+         member insert fell to the slower typing parser */
       let (lead_sep, core, trail_sep) =
         root == Sort.Mod ? split_separators(code) : (None, code, None);
       switch (
@@ -889,7 +889,7 @@ module Local = {
       | None =>
         if (fast) {
           /* console-visible fallback telemetry (dev): which construct
-             pushed us onto the quadratic path, and roughly how bad */
+             pushed us onto the slower path, and roughly how bad */
           print_endline(
             "FastParse fallback ("
             ++ string_of_int(String.length(code))
@@ -916,7 +916,7 @@ module Local = {
           ),
         );
       } else {
-        switch (Parser.to_segment(code, ~root)) {
+        switch (Parser.to_segment(~max_uncut, code, ~root)) {
         | Some(segment)
             when Option.is_some(reserved_binder_garbage(code, segment)) =>
           Error(
@@ -931,6 +931,10 @@ module Local = {
           Error(
             Action.Failure.Composition_action_failure(
               "Inserted code failed to parse."
+              ++ (
+                String.length(code) > max_uncut
+                  ? " Try splitting the edit into smaller pieces." : ""
+              )
               ++ reserved_word_note(code)
               ++ parse_hint(),
             ),

@@ -88,7 +88,7 @@ module Stacks = {
          doesn't absorb surrounding items into one broken body. */
       let prec =
         switch (sort) {
-        | Mod
+        | Mod => Precedence.mod_gap
         | Sig => Precedence.mod_seq
         | Drv(_)
         | Any

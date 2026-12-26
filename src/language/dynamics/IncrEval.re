@@ -44,7 +44,11 @@ type entry('state) = {
      was. That rebuilds it under its own id (Ascriptions), so the result
      depends on the type, which prev_program_term does not show. */
   prev_ascribed: option(Typ.t),
+  /* Share the persistent map and the co-context until a reuse check needs
+     their projection. A module expands into nested lets, each depending on
+     all the members in scope. Copying each projection costs quadratic work. */
   prev_reuse_map: reuse_map,
+  prev_co_ctx: CoCtx.t,
   prev_probe_targets: EvalInfo.probe_targets,
   value: DHExp.t,
   state: 'state,
@@ -269,6 +273,41 @@ let restrict_to_co_ctx = (reuse_map: reuse_map, co_ctx: CoCtx.t): reuse_map =>
     VarMap.to_list(co_ctx),
   );
 
+/* Usually the two co-contexts list the same names in the same order.
+   Compare their projections as we go, stopping at the first dirty binding.
+   If the order or the names differ, compare as maps as before. */
+let same_dependencies = (~same_typ, entry, reuse_map, co_ctx) => {
+  let rec go = (before, now) =>
+    switch (before, now) {
+    | ([], []) => true
+    | ([(x, _), ...xs], [(y, _), ...ys]) when String.equal(x, y) =>
+      let same =
+        Option.equal(
+          (prev: provenance, current) =>
+            equal_provenance(
+              ~same_typ,
+              {
+                ...prev,
+                flag: Clean,
+              },
+              current,
+            ),
+          Maps.StringMap.find(entry.prev_reuse_map, x),
+          Maps.StringMap.find(reuse_map, y),
+        );
+      same && go(xs, ys);
+    | _ =>
+      equal_reuse_map(
+        ~same_typ,
+        make_clean(
+          restrict_to_co_ctx(entry.prev_reuse_map, entry.prev_co_ctx),
+        ),
+        restrict_to_co_ctx(reuse_map, co_ctx),
+      )
+    };
+  go(VarMap.to_list(entry.prev_co_ctx), VarMap.to_list(co_ctx));
+};
+
 // For builtins
 let clean_reuse_map_of_env = (env: Environment.t(Exp.t)): reuse_map =>
   env
@@ -384,16 +423,6 @@ let reuse_check =
 
   let* () =
     Option.some_if(
-      equal_reuse_map(
-        ~same_typ=same.typ,
-        entry.prev_reuse_map,
-        restrict_to_co_ctx(reuse_map, program.co_ctx),
-      ),
-      (),
-    );
-
-  let* () =
-    Option.some_if(
       same.exp(entry.prev_program_term, program.program_term),
       (),
     );
@@ -410,6 +439,12 @@ let reuse_check =
         entry.prev_probe_targets,
         program.probe_targets,
       ),
+      (),
+    );
+
+  let* () =
+    Option.some_if(
+      same_dependencies(~same_typ=same.typ, entry, reuse_map, program.co_ctx),
       (),
     );
 

@@ -44,7 +44,7 @@ module View: {
       ~globals: Globals.t,
       ~signal: CodeEditable.View.event => Ui_effect.t(unit),
       ~overlays: list(Virtual_dom.Vdom.Node.t)=?,
-      ~lines: bool=?,
+      ~lines: bool,
       ~cull: bool=?,
       ~dynamics: Language.Dynamics.Map.t,
       ~incr_eval: Language.EvaluatorState.incr_eval=?,
