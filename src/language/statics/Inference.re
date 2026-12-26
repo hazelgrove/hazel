@@ -175,13 +175,17 @@ let alike = (t, ctx, tys) =>
     };
   };
 
-/* The types of the variables and modules that [e] uses. */
-let types_used = (ctx: Ctx.t, e: Exp.t): list(Typ.t) =>
-  List.filter_map(Exp.free_names(e), ~f=x =>
+/* The types of the variables and modules that [e] uses. Each enclosing
+   callback can ask again with different types. Only the names depend
+   on the expression alone. */
+let names: PhysMemo.t(Exp.t, list(Var.t)) = PhysMemo.create();
+let types_used = (ctx: Ctx.t, e: Exp.t): list(Typ.t) => {
+  let used = PhysMemo.find_or_add(names, e, ~compute=() => Exp.free_names(e));
+  List.filter_map(used, ~f=x =>
     Ctx.lookup_var(ctx, x)
     |> Option.map(~f=({ typ, _ }: Ctx.var_entry) => typ)
   );
-
+};
 let is_needed = (t, ctx, ~ana, e) =>
   is_looking(t)
   && (Typ.is_open(ana) || List.exists(types_used(ctx, e), ~f=Typ.is_open));

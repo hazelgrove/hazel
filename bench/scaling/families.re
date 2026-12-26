@@ -246,6 +246,27 @@ let nested_type_arguments = (n: int): string => {
   with_id(go(0));
 };
 
+/* Each definition depends on the callback's parameter, which still
+   has an open type on the first walk of the enclosing call. */
+let callbacks = (~fn, n) => {
+  let rec go = i => {
+    let xs = i == 0 ? "[(a=1)]" : Printf.sprintf("[x%d]", i - 1);
+    let body = i + 1 == n ? Printf.sprintf("x%d", i) : go(i + 1);
+    Printf.sprintf(
+      "umap(%s, fun x%d -> let y%d = %s%s in y%d%s)",
+      xs,
+      i,
+      i,
+      fn ? "fun _ -> " : "",
+      body,
+      i,
+      fn ? "(0)" : "",
+    );
+  };
+  "let umap : ([a], a -> b) -> [b] = fun (xs,f) -> case xs | [] => [] | x :: ys => f(x) :: umap@<a,b>(ys,f) end in "
+  ++ go(0);
+};
+
 /* theorem t0 = id(1000) == 1 in theorem t1 = id(1001) == 1 in ... 7 */
 let theorem_chain = (n: int): string =>
   with_id(
@@ -616,6 +637,20 @@ let all: list(t) = [
     text: nested_recursive,
     edit_after: middle_lit,
     largest: 16,
+    probed: false,
+  },
+  {
+    name: "callback lets",
+    text: callbacks(~fn=false),
+    edit_after: n => "y" ++ string_of_int(n / 2),
+    largest: 32,
+    probed: false,
+  },
+  {
+    name: "callback functions",
+    text: callbacks(~fn=true),
+    edit_after: n => "y" ++ string_of_int(n / 2),
+    largest: 32,
     probed: false,
   },
   {

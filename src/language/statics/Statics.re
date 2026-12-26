@@ -671,7 +671,7 @@ and uexp_to_info_map =
     )
     : (Info.exp, Exp.t, Map.t) => {
   let scope = ImplicitQuantification.enter(scope, uexp);
-  let walk = (m, definition) => {
+  let walk = (~only_type, m, definition) => {
     let go =
       uexp_to_info_map_core(
         ~definition,
@@ -742,7 +742,13 @@ and uexp_to_info_map =
     };
   };
   switch (place) {
-  | Within(definition) => walk(m, definition)
+  | Within(definition) => walk(~only_type, m, definition)
+  | Alone(Some(definition))
+      when Inference.is_needed(definition, ctx, ~ana, uexp) =>
+    /* This walk will be discarded: the type of an input is still
+       open. Contribute its facts to the enclosing walk. Solve it
+       independently once its inputs are known. */
+    walk(~only_type=true, m, definition)
   | Alone(around) =>
     Inference.solve(
       ~around,
@@ -759,7 +765,7 @@ and uexp_to_info_map =
         scope,
       },
       m,
-      walk,
+      walk(~only_type),
     )
   };
 }

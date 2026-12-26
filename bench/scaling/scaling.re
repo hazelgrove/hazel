@@ -168,6 +168,9 @@ let known: list(exception_) = {
         "nested proof types",
       ],
     ),
+    /* The first walk of each callback collects facts from all the
+       definitions within it whose inputs are open. */
+    hold(2., Statics, ["callback lets", "callback functions"]),
     /* Every level of nesting goes through all the definition holds again:
        Statics' reuse_probe repairs the ctx of each info in it, and a let that
        calls itself takes two passes over it for its type alone. */
@@ -211,6 +214,8 @@ let statics_only = [
   "nested type holes",
   "nested proof types with types",
   "nested mismatched members",
+  "callback lets",
+  "callback functions",
 ];
 
 /* Families of which only the evaluation is measured: their text is as long at

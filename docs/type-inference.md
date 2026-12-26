@@ -96,8 +96,10 @@ matter of the solver. In
     ap(fun x -> let y = id(x) in x + 1)
 
 for `ap : (a -> b) -> (a -> b)`, `x` has the type `a` of `ap`, which `x + 1` says is
-`Int`. The definition of `y` is solved for the `x` that it is given: at `?1` as
-`id@<?1>`, and at last, when `?1` is known, as `id@<Int>`. What holds is that the
+`Int`. While `x` has the open type `?1`, statics walks the definition of `y`
+for its type and facts as part of the enclosing walk. It solves the definition
+independently once `x` is known, finding `id@<Int>`. This keeps each level of
+nested callbacks from repeating the work of all those below it. The
 types and errors in a definition depend on it, on the type expected of it and on
 the types of the variables it uses, and on nothing else.
 

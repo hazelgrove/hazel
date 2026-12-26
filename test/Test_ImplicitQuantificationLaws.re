@@ -1741,11 +1741,50 @@ let gen_program = (~ill, ~is_said): Gen.t(src) =>
     ]);
   };
 
+/* Each callback binds a value or a function whose definition uses
+   its argument. Leaving out the applications opens all those inputs
+   at once. The written version gives the result type at every depth. */
+let gen_callbacks = rs => {
+  let (ty, value) = Gen.bool(rs) ? ("Int", "2") : ("(a=Int)", "(a=2)");
+  let rec nest = (depth, arg) =>
+    if (depth == 0) {
+      (ty, arg);
+    } else {
+      let x = "x" ++ Int.to_string(depth);
+      let (result, body) = nest(depth - 1, x);
+      let (bind, use) =
+        Gen.bool(rs) ? ("fun (_ : Int) -> ", "y(0)") : ("", "y");
+      (
+        "[" ++ result ++ "]",
+        Printf.sprintf(
+          "umap@<%s,%s>([%s], fun %s -> let y = %s%s in %s)",
+          ty,
+          result,
+          arg,
+          x,
+          bind,
+          body,
+          use,
+        ),
+      );
+    };
+  cat([
+    definition_of(
+      "umap",
+      "a,b",
+      "([a], a -> b) -> [b]",
+      "fun (xs,f) -> case xs | [] => [] | x :: _ => [f(x)] end",
+    ),
+    same(snd(nest(Gen.int_range(2, 4, rs), value))),
+  ]);
+};
+
 let programs = (~ill, ~is_said) =>
   QCheck.make(
     Gen.oneof_weighted([
       (8, gen_program(~ill, ~is_said)),
       (1, gen_tuples(~ill)),
+      (1, gen_callbacks),
     ]),
     ~print=p =>
     "left out: " ++ p.implicit ++ "\nwritten:  " ++ p.explicit
