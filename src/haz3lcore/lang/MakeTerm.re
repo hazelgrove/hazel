@@ -392,7 +392,8 @@ let body_hooks: ref(Id.Map.t((Any.t, list(Id.t)))) = ref(Id.Map.empty);
 
 /* Shard provenance from canonical completion: tile id -> shard mask
  * (physically present indices + partially-typed prefixes). Empty
- * unless parsing a canonically completed segment. */
+ * unless parsing a canonically completed segment. Written only by
+ * reset; read via get_incomplete. */
 let shard_masks: ref(Id.Map.t(IdTagged.IdTag.incomplete_mask)) =
   ref(Id.Map.empty);
 
@@ -3587,10 +3588,12 @@ module Incr = {
    Only an unmasked source can supply previous entries, and an item
    with a newly masked tile always gets read again. */
 let program = {
+  /* Compare the masks before the text. The source and its completion
+     can share a long prefix but differ at the first missing shard. */
   let memo =
     ProgramMemo.incremental(
-      ~is_large=((_, seg, _), _) => is_large_seg(seg),
-      (prior, (root, seg, masks)) =>
+      ~is_large=((_, _, seg), _) => is_large_seg(seg),
+      (prior, (root, masks, seg)) =>
         Incr.go_incr(
           ~root,
           ~masks,
@@ -3599,8 +3602,8 @@ let program = {
         ),
     );
   (~root, ~masks=Id.Map.empty, ~previous=?, seg) => {
-    let previous = Option.map(previous, ~f=ps => (root, ps, Id.Map.empty));
-    fst(memo(~previous?, (root, seg, masks)));
+    let previous = Option.map(previous, ~f=ps => (root, Id.Map.empty, ps));
+    fst(memo(~previous?, (root, masks, seg)));
   };
 };
 
