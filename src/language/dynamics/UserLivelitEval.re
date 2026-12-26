@@ -172,7 +172,12 @@ let ran: Stdlib.Hashtbl.t(Id.t, (Exp.t, result(Exp.t, string))) =
 /* term run with the lets it depends on, from ctx, where it was checked,
    and the last run kept by key while the closed term reads the same. */
 let run_closed =
-    (~statics_at: Id.t => option(Info.t), ~key: Id.t, ctx: Ctx.t, term: Exp.t)
+    (
+      ~statics_at: Id.t => option(Info.t),
+      ~key: Id.t,
+      ctx: Ctx.t,
+      term: Exp.t,
+    )
     : result(Exp.t, string) => {
   /* Innermost first, so each let wraps those inside it. */
   let closed =

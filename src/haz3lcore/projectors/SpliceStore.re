@@ -1,4 +1,3 @@
-open Util;
 open Language;
 
 module F = IdTagged.FreshGrammar;
@@ -29,7 +28,7 @@ let parse: ref(string => option(Exp.t)) = ref(_ => None);
 
 /* A splice holding code, by its id, in the parens that are its text form. */
 let mk_splice = (id: Id.t, code: Exp.t): Exp.t =>
-  F.Exp.parens(IdTagged.mk_internal([id], (Splice(code): Exp.term)));
+  F.Exp.parens(IdTagged.mk_internal([id], Splice(code): Exp.term));
 
 /* The ids of the splices a use's model argument holds. */
 let splice_ids = (model: Exp.t): list(string) => {
@@ -64,8 +63,7 @@ let map_refs = (f: (string, Exp.t) => Exp.t, model: Exp.t): Exp.t =>
 
 /* A model with every ref holding a hole, as an update is given it: the
    model does not depend on the run a view reads (Sec. 3.2.4). */
-let blank_refs: Exp.t => Exp.t =
-  map_refs((_, _) => F.Exp.empty_hole());
+let blank_refs: Exp.t => Exp.t = map_refs((_, _) => F.Exp.empty_hole());
 
 /* The model value an init or update answered, back into program text, with
    its effects applied. Each SpliceRef becomes the splice it names:
@@ -139,7 +137,8 @@ let write_model =
             Tuple(
               List.map(entries, ~f=entry =>
                 switch (entry) {
-                | Grammar.Labeled(ann, l, x) => Grammar.Labeled(ann, l, go(x))
+                | Grammar.Labeled(ann, l, x) =>
+                  Grammar.Labeled(ann, l, go(x))
                 | Grammar.Unlabeled(x) => Grammar.Unlabeled(go(x))
                 }
               ),

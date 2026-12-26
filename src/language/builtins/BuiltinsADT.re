@@ -461,6 +461,9 @@ module LivelitCmd = {
   let builtin = (name: string): Typ.t =>
     Var(TyVar.at(name, TyVar.Builtin)) |> Typ.fresh;
   let then_ = (answer: Typ.t): Typ.t => arrow(answer, unknown(Internal));
+  /* Option applied, as the kind of Option asks. */
+  let option = (payload: Typ.t): Typ.t =>
+    TypParamAp(builtin("Option"), payload) |> Typ.fresh;
   let bind = (
     "Bind",
     Some(prod([unknown(Internal), then_(unknown(Internal))])),
@@ -475,7 +478,7 @@ module LivelitCmd = {
         "NewSplice",
         Some(
           prod([
-            prod([builtin("Typ"), builtin("Option")]),
+            prod([builtin("Typ"), option(string())]),
             then_(builtin("SpliceRef")),
           ]),
         ),
@@ -495,7 +498,9 @@ module LivelitCmd = {
       /* eval_splice : SpliceRef -> ViewCmd(Option(Result)) */
       (
         "EvalSplice",
-        Some(prod([builtin("SpliceRef"), then_(builtin("Option"))])),
+        Some(
+          prod([builtin("SpliceRef"), then_(option(builtin("Result")))]),
+        ),
       ),
       /* editor : (SpliceRef, Dim) -> ViewCmd(HTML) */
       (
@@ -513,7 +518,7 @@ module LivelitCmd = {
         Some(
           prod([
             prod([builtin("SpliceRef"), builtin("Dim")]),
-            then_(builtin("Option")),
+            then_(option(builtin("HTML"))),
           ]),
         ),
       ),

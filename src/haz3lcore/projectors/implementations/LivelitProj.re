@@ -293,7 +293,8 @@ module M: Projector = {
         | (true, Some(v)) => Ok(ctr("Some", ctr("Val", v)))
         | (true, None) => Ok(none)
         },
-      editor: (r, _) => is_ref(r) ? Ok(ctr("Splice", r)) : expects("editor"),
+      editor: (r, _) =>
+        is_ref(r) ? Ok(ctr("Splice", r)) : expects("editor"),
       result_view: (r, _) =>
         switch (is_ref(r), value_of(r)) {
         | (false, _) => expects("result_view")
@@ -325,7 +326,8 @@ module M: Projector = {
     | Some(def) =>
       switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
       | Some(model_elab) =>
-        let view = UserLivelitEval.view(~handlers=view_handlers, ~use=info.id);
+        let view =
+          UserLivelitEval.view(~handlers=view_handlers, ~use=info.id);
         let viewed = with_splice_values(info, model_elab);
         Result.bind(
           UserLivelitEval.definition(
