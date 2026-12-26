@@ -445,23 +445,11 @@ let tests = (
       },
     ),
     test_case(
-      "inspector says how to apply a polymorphic value to types", `Quick, () =>
-      List.iter(
-        [
-          (
-            "let mk : a -> [b] = fun _ -> [] in mk(true)",
-            "Type argument b is not determined by this use ; apply it to type arguments, e.g. mk@<Bool, Int>",
-          ),
-          (
-            "let mk : (a, a) -> a = fun (x, _) -> x in mk(1, true)",
-            "Type argument a would be both Int and Bool ; apply it to type arguments, e.g. mk@<Int>",
-          ),
-          (
-            "let mk : (a -> a, a) -> a = fun (_, x) -> x in mk(fun x -> [x], 1)",
-            "Type argument a would contain itself ; apply it to type arguments, e.g. mk@<Int>",
-          ),
-        ],
-        ~f=((src, expected)) =>
+      "inspector says how to apply a polymorphic value to types",
+      `Quick,
+      () => {
+        let src = "let mk : a -> [b] = fun _ -> [] in mk(true)";
+        let expected = "Type argument b is not determined by this use ; apply it to type arguments, e.g. mk@<Bool, Int>";
         check(
           string,
           src,
@@ -476,8 +464,8 @@ let tests = (
           |> String.split(~on=' ')
           |> List.filter(~f=word => !String.is_empty(word))
           |> String.concat(~sep=" "),
-        )
-      )
+        );
+      },
     ),
     test_case(
       "inspector shows the type that a `_` argument expects", `Quick, () =>

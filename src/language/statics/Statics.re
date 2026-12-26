@@ -218,7 +218,7 @@ let rec ascribes_all_variables = (p: Pat.t): bool =>
 
 /* The parts of `e` that its type does not depend on, so that a pass for the
    type alone leaves them out. This is the one place that says so: a rule goes
-   to its parts as ever, and its `go` does nothing at these.
+   to its parts as ever, and its `go` leaves these out.
    `go` knows them by object, not by place. That is enough, as no term has one
    object in two places: substitution copies a value wherever it puts it.
 
@@ -227,7 +227,8 @@ let rec ascribes_all_variables = (p: Pat.t): bool =>
    type alone (see the end of uexp_to_info_map). If that pass went into such
    parts of its own, the passes would double at each level of nesting.
 
-   Nothing may read what comes of such a part, be it by way of the info map:
+   One is walked all the same where it can say a type argument that is looked for
+   (Inference.is_needed), as the argument of `id(1)` does.
 
    Nothing may read what comes of such a part, be it by way of the info map. */
 let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {

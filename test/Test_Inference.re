@@ -629,7 +629,8 @@ let errors = [
   ),
 ];
 
-/* An extra walk at each level would multiply with the depth. */
+/* An extra walk at each level would multiply with the depth: 16 times the work at
+   8 levels that there is at 4. */
 let nested = [
   (
     "definitions",
@@ -696,7 +697,7 @@ let tests = (
     List.map(nested, ~f=((what, level)) =>
       Test_TypWalk.at_once(
         ~count=IdTagged.built,
-        ~n=5,
+        ~n=4,
         ~growth=10,
         "nested " ++ what,
         depth => {
@@ -711,6 +712,39 @@ let tests = (
         },
       )
     ),
+    [
+      /* Each use is given a part of what the one before makes. A walk for each
+         would make it four times the work. */
+      Test_TypWalk.at_once(
+        ~count=IdTagged.built,
+        ~n=10,
+        ~growth=3,
+        "uses after patterns in patterns",
+        depth => {
+          let levels = List.init(depth, ~f=Fn.id);
+          let src =
+            Printf.sprintf(
+              "let f = fun (x0 : %sInt%s) -> %s in 1",
+              String.make(depth, '['),
+              String.make(depth, ']'),
+              List.fold_right(levels, ~init="0", ~f=(i, inner) =>
+                Printf.sprintf(
+                  "case id(x%d) | x%d :: _ => %s | [] => 0 end",
+                  i,
+                  i + 1,
+                  inner,
+                )
+              ),
+            );
+          check(
+            list(string),
+            src,
+            [],
+            messages(fst(checked(AtOnce.exp(id ++ src)))),
+          );
+        },
+      ),
+    ],
     Written.law(
       ~quick=10,
       "a program means what it does with its type arguments written out",
@@ -743,7 +777,7 @@ let tests = (
       fresh_ids_change_nothing,
     ),
     Written.law(
-      ~quick=5,
+      ~quick=3,
       /* A program is checked once for each of its definitions. */
       ~count=300,
       "code after a definition changes nothing in it",

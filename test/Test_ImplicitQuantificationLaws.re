@@ -461,15 +461,18 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
             t,
             rs,
           );
-    env.is_said && Gen.int_bound(3, rs) == 0
-      ? cat([
-          same("(let _ = "),
-          value,
-          same(" ++ \"ill\" in "),
-          e,
-          same(")"),
-        ])
-      : e;
+    /* A wrong use, in a definition of its own or in that around. */
+    let wrong = [value, same(" ++ \"ill\"")];
+    switch (env.is_said ? Gen.int_bound(7, rs) : 7) {
+    | 0 =>
+      cat([same("(let _ = "), ...wrong] @ [same(" in "), e, same(")")])
+    | 1 =>
+      cat(
+        [same("(case "), ...wrong] @ [same(" | _ => "), e, same(" end)")],
+      )
+    /* 2 to 7 */
+    | _ => e
+    };
   };
   let closed = rs =>
     gen_typ(~aliases=env.aliases, ~first_order=true, [], fuel / 2, rs);

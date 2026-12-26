@@ -36,6 +36,12 @@ arguments, and is then given to the outer: in `pair(id(1), true)` `id` is
 `id@<Int>`, and only `pair` has an error. What the outer one says of the inner one is
 expected.
 
+What a rule takes from an unknown (what a function takes or returns, an element, an
+entry, a field, the argument of a constructor's type) is that part of what the
+unknown is found to be, in the same solution: in `case id([1]) | x :: _ => id(x) ++ "a"`
+the second `id` is given the `Int` of the first, so it is `id@<Int>`, and the error is
+at `id(x)`. A use that is given a part that is not known yet waits for the next walk.
+
 A given `?` gives `?`: `id(?)` is `id@<?>`, and `id([])` is `id@<[?]>`. An expected
 `?` says nothing.
 
@@ -43,8 +49,7 @@ A given `?` gives `?`: `id(?)` is `id@<?>`, and `id([])` is `id@<[?]>`. An expec
 
 Each of these is solved by itself, with nothing left open at its end:
 
-- the definition of a `let`, of a `theorem` and of a module's item, and the first
-  part of `e1; e2`;
+- the definition of a `let` and of a module's item, and the first part of `e1; e2`;
 - the scope of a `let`, `type`, `use` or `theorem`, where that `let` is itself all
   of a definition or of such a scope;
 - the whole program.
@@ -85,8 +90,9 @@ the types of the variables it uses, and on nothing else.
 ## Cost
 
 A definition in which nothing is left out is walked once, and notes nothing. One
-with uses is walked once more, and again for each use whose own arguments decide
-which type another has.
+with uses is walked once more, and again where a use only shows when another is known,
+as in `id(id)(1)`, where the first `id` is found to give a `poly`. After 100 walks the
+uses that are left are refused with an error that says so.
 
 Statics walks the whole program at each edit, so there is nothing yet that would
 solve only the definition that changed. The rule above is what this needs.
@@ -94,7 +100,8 @@ solve only the definition that changed. The rule above is what this needs.
 ## What it does not do
 
 - It finds no arguments for a function that is expected where a `?` is, as `id` in
-  `map([1], id)`.
+  `map([1], id)`, nor for one that only stands beside others, in a list or in the
+  branches of an `if` or a `case`: `[id, fun (x : Int) -> x]`.
 - A parameter without an annotation, in a function whose type is what is looked for,
   keeps a `?` that only its uses would say: `id(fun x -> x + 1)` is
   `id@<? -> Int>`, as the function alone is a `? -> Int`.

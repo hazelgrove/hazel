@@ -38,13 +38,17 @@ type answer =
   | OutOfScope(Typ.t);
 
 /* What each unknown is, by the facts. The answers are in the order of the
-   unknowns, and depend on that order and on that of the facts only in which of
-   two names of one type they have, never on an id.
+   unknowns, and never depend on an id. On that order and on that of the facts
+   depends which of two names of one type they have, and which two types a clash
+   names, and which first; but not whether there is one.
 
    What is given counts first: `id(1)` is at Int also where a Bool is expected,
    which is then an error there, as with `id@<Int>(1)`. What is expected, or
    stands beside, says the rest, where it agrees. An expression of unknown type
    gives `?`; an expected `?` says nothing.
+
+   A part of an unknown is that part of what the unknown is found to be. A use
+   that is given one which is not known waits, whatever is expected of it.
 
    [settle]: nothing more will be known, so that what waits for a part is what it
    is without that. */
