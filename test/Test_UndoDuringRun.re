@@ -947,6 +947,72 @@ let retained_walk = () => {
   );
 };
 
+/* A hidden page can miss every animation frame from typing through a
+   slide switch. On return only the current question may reach the worker.
+   A value and check in the same frame must schedule just one action. */
+let suspended = () => {
+  let frames = Queue.create();
+  let timers = Queue.create();
+  let drain = queue =>
+    while (!Queue.is_empty(queue)) {
+      Queue.dequeue_exn(queue, ());
+    };
+  let frame = SlideCheck.after_frame^;
+  let timer = SlideCheck.after_ms^;
+  let sent = ref(0);
+  WorkerClient.slides := true;
+  SlideCheck.after_frame := (f => Queue.enqueue(frames, f));
+  SlideCheck.after_ms := ((_, f) => Queue.enqueue(timers, f));
+  Exn.protect(
+    ~finally=
+      () => {
+        WorkerClient.slides := false;
+        SlideCheck.current := None;
+        SlideCheck.after_frame := frame;
+        SlideCheck.after_ms := timer;
+      },
+    ~f=
+      () =>
+        with_page(
+          ~transmit=
+            (send, r) => {
+              incr(sent);
+              send(r);
+            },
+          (page, ~run as _, ~finish) => {
+            let slide =
+              switch (history(page).current.editors) {
+              | Scratch({ current, _ }) => current
+              | _ => fail("expected scratch")
+              };
+            let resume = () => {
+              drain(frames);
+              finish();
+              drain(frames);
+              drain(timers);
+              check(
+                int,
+                "one action for both replies",
+                1,
+                Queue.length(page.scheduled),
+              );
+              settle(page);
+            };
+            type_(page, "12");
+            act(page, Editors(Scratch(AddSlide)));
+            type_(page, "34");
+            check(int, "no frames", 0, sent^);
+            resume();
+            check(int, "only the last question", 1, sent^);
+            check_shown("on showing the tab", ("34", "34"), page);
+            act(page, Editors(Scratch(SwitchSlide(slide))));
+            resume();
+            check_shown("back to the first slide", ("12", "12"), page);
+          },
+        ),
+  );
+};
+
 /* Each row starts the page twice, once for immediate checks and once
    with a worker. The first generated row alone can exceed the quick
    budget. The quick Undo and silent-worker examples cover both ways a
@@ -992,6 +1058,11 @@ let tests = (
       },
     )
   @ [
+    test_case(
+      "Typing across slides with animation frames suspended",
+      `Slow,
+      suspended,
+    ),
     test_case(
       "Skip only the waiting command when the worker is silent",
       `Quick,

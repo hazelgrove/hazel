@@ -1309,6 +1309,7 @@ module Update = {
           ? SlideCheck.result(new_ed.editor.statics.requested, send) : send();
       };
       EvalRequest.send(
+        ~schedule=?remote ? Some(SlideCheck.post) : None,
         ~checked=
           SlideCheck.deliver(~refresh=() => schedule_action(RefreshStatics)),
         requests,
