@@ -6,14 +6,7 @@ let tests = (
   [
     test_case("bare None keeps its polymorphic type", `Quick, () =>
       switch (parse_and_evaluate("None").term) {
-      | Asc(
-          {
-            term: Constructor("None", Some(Some({ term: Poly(_), _ }))),
-            _,
-          },
-          { term: Poly(_), _ },
-        ) =>
-        ()
+      | Constructor("None", Some(Some({ term: Poly(_), _ }))) => ()
       | _ => fail("expected a polymorphic None")
       }
     ),

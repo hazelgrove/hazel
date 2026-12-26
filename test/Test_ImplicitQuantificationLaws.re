@@ -366,9 +366,7 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
       }
     | Option(t) =>
       !env.is_said && (fuel <= 1 || !has_values(env, t) || Gen.bool(rs))
-        /* The generator needs an option value here. A bare None
-           can itself be a polymorphic argument, as id can. */
-        ? same("(None : Option(?))")
+        ? same("None")
         : env.is_said && List.for_all(vars(t), ~f=writable(env))
             ? {
               let o = fresh(counter, "o");
@@ -1647,6 +1645,47 @@ let gen_constructor_tuple = (~ill, rs) => {
   );
 };
 
+/* The former default for an argument without an expected type was ?.
+   Keep this spelling as a reference for acceptance and evaluation, even
+   where inference can now give a more precise type. */
+let gen_unknown_constructor = rs => {
+  let payload =
+    Gen.oneof_list(["true", "1", "[2]", "(1,2)", "Some@<?>(3)"], rs);
+  let (prefix, empty) =
+    Gen.bool(rs) ? ("let n = None@<?> in ", "n") : ("", "None@<?>");
+  let some = "Some@<?>(" ++ payload ++ ")";
+  let (x, y) = Gen.bool(rs) ? (empty, some) : (some, empty);
+  prefix
+  ++ Gen.oneof_list(
+       [
+         x ++ " :: [" ++ y ++ "]",
+         "[" ++ x ++ "] @ [" ++ y ++ "]",
+         "[[" ++ x ++ "], [" ++ y ++ "]]",
+         "if true then [" ++ x ++ "] else [" ++ y ++ "]",
+         "Some@<?>(" ++ x ++ ") == Some@<?>(" ++ y ++ ")",
+         "case " ++ empty ++ " | None => 0 | _ => 1 end",
+         "let f = fun o -> case o | None => true | _ => false end in f("
+         ++ empty
+         ++ ")",
+         "let f = fun x -> x == "
+         ++ empty
+         ++ " in (f("
+         ++ x
+         ++ "), f("
+         ++ y
+         ++ "))",
+         "let f = fun x -> if true then x else "
+         ++ empty
+         ++ " in f("
+         ++ some
+         ++ ")",
+         "let f = fun xs -> " ++ empty ++ " :: xs in f([" ++ some ++ "])",
+         "let f = fun x -> [" ++ empty ++ ", x] in f(" ++ some ++ ")",
+       ],
+       rs,
+     );
+};
+
 /* Values of one sum can determine different parameters. A nullary
    constructor can get all of them from its neighbors. */
 let gen_constructors = rs => {
@@ -1654,6 +1693,12 @@ let gen_constructors = rs => {
   let (prefix, typ, a, b) =
     Gen.oneof_list(
       [
+        (
+          option_decl ++ "let n = None in ",
+          "Option(Int)",
+          "Some@<Int>(" ++ n ++ ")",
+          "n",
+        ),
         (option_decl, "Option(Int)", "Some@<Int>(" ++ n ++ ")", "None@<Int>"),
         (
           option_decl,
@@ -1698,6 +1743,8 @@ let gen_constructors = rs => {
   let body =
     Gen.oneof_list(
       [
+        x ++ " :: [" ++ y ++ "]",
+        "[" ++ x ++ "] @ [" ++ y ++ "]",
         "[" ++ x ++ "," ++ y ++ "]",
         "identity@<[" ++ typ ++ "]>([" ++ x ++ "," ++ y ++ "])",
         "if true then " ++ x ++ " else " ++ y,

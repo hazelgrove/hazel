@@ -447,6 +447,21 @@ let pair = "let pair : (a, a) -> [a] = fun (x, y) -> [x, y] in ";
 
 /* What a program without errors is. */
 let examples = [
+  ("length([None, None])", "2"),
+  ("None == None", "true"),
+  ("(None,None) == (Some(1),None)", "false"),
+  ("let f = fun x -> x == None in (f(None), f(Some(1)))", "(true,false)"),
+  (
+    "let f = fun o -> case o | None => true | _ => false end in f(None)",
+    "true",
+  ),
+  ("let f = fun x -> if true then x else None in f(Some(1))", "Some(1)"),
+  ("let f = fun g -> if false then None else g(1) in f(Some)", "Some(1)"),
+  ("let f = fun xs -> case xs | [None] => 1 | _ => 0 end in f([None])", "1"),
+  (
+    "let f = fun p -> case p | (None, n) => n | _ => 100 end in f((None, 1))",
+    "1",
+  ),
   (
     "module M = { type T(a) = + Pack(a) + E; let e = E; let mk = fun x -> Pack(x) } in [M.e, M.mk(true)]",
     "type T(a) = + Pack(a) + E in [E@<?>, Pack@<?>(true)]",
@@ -2019,6 +2034,21 @@ let tests = (
         )
       ),
     ],
+    QuickAndSlow.law(
+      ~quick=6,
+      ~count=200,
+      "inferring constructor arguments preserves acceptance and value at ?",
+      QCheck.make(Written.gen_unknown_constructor, ~print=Fn.id),
+      src => {
+        let written = AtOnce.exp(src);
+        let (left_out, _) = leave_out(~constructors_only=true, written);
+        let (before, el) = checked(written);
+        let (after, el') = checked(left_out);
+        none("errors at ?", messages(before))
+        && none("errors after inference", messages(after))
+        && same_result(Written.result(el), Written.result(el'));
+      },
+    ),
     QuickAndSlow.law(
       ~quick=4,
       ~count=100,
