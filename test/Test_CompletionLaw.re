@@ -1324,6 +1324,12 @@ let edits = [
     List.init(4, ~f=_ => Action.Destruct(Local(Left, ByChar))),
   ),
   (
+    "a `let` typed before a name in a module's signature",
+    "module N : { let a : Int; type T = Int } = { let c = 1 };",
+    (0, 17),
+    List.map(~f=c => Action.Insert(c), ["l", "e", "t", " "]),
+  ),
+  (
     "a bracket deleted with what is before it, which leaves a hole",
     "let a = [1;\n    let y = 2 in\n\n  1];",
     (3, 4),
