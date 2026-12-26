@@ -701,7 +701,8 @@ and uexp_to_info_map =
     let ana =
       switch (Inference.requested(definition, uexp)) {
       | Some(Some(ty)) when Typ.is_unknown(ana) => ty
-      | _ => ana
+      | Some(_)
+      | None => ana
       };
     let go =
       uexp_to_info_map_core(

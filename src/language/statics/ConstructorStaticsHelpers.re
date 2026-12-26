@@ -320,8 +320,10 @@ let expected_instance = (ctx, name, ana) =>
       switch (args) {
       | Some(args) when List.length(args) == List.length(binders) =>
         Some((entry.typ, args, Typ.subst_many(args, binders, body)))
-      | _ => Some((entry.typ, [], entry.typ))
+      | Some(_)
+      | None => Some((entry.typ, [], entry.typ))
       };
+    /* Monomorphic constructors need no instance. */
     | _ => None
     }
   );
@@ -340,7 +342,8 @@ let exp_typ = (ctx, name, ana, ty) => {
 let pattern_schema = (ctx, name, ana) =>
   switch (expected_instance(ctx, name, ana)) {
   | Some((typ, [], _)) => Some(typ)
-  | _ => None
+  | Some(_)
+  | None => None
   };
 
 let pat_typ =
@@ -355,19 +358,22 @@ let pat_typ =
   let (syn, marks) = syn_marks_ctr(ctx, name, ana, ty);
   let syn =
     switch (ty, syn.term) {
-    | (None, Poly(binder, body)) =>
-      let binders = TPat.binders_of(binder);
+    | (None, Poly(_)) =>
       let result =
         is_ap_head ? snd(MatchedTyp.arrow_tolerant(ctx, ana)) : ana;
       let owner = Ctx.result_head_name_of(syn);
-      let args =
-        List.mapi(binders, ~f=(i, _) =>
-          switch (owner) {
-          | Some(owner) => Typ.part_of_unknown(Argument(owner, i), result)
-          | None => Unknown(Internal) |> Typ.temp
-          }
-        );
-      Typ.subst_many(args, binders, body);
+      snd(
+        MatchedTyp.instantiate_polys(ctx, syn, ~args_of=(offset, binders) =>
+          List.mapi(binders, ~f=(i, _) =>
+            switch (owner) {
+            | Some(owner) =>
+              Typ.part_of_unknown(Argument(owner, offset + i), result)
+            | None => Unknown(Internal) |> Typ.temp
+            }
+          )
+        ),
+      );
+    /* Explicit instances and monomorphic patterns already have their type. */
     | _ => syn
     };
   /* Only the head of a constructor application pattern may have an arrow

@@ -404,33 +404,10 @@ let solve = (~around, given, m, walk) =>
     (info, elab, m);
   };
 
-/* The outermost `poly`s of [ty], each instantiated by [args_of], which is given
-   its binders and the number of those before. */
-let instantiate_polys =
-    (ctx: Ctx.t, ty: Typ.t, ~args_of: (int, list(TPat.t)) => list(Typ.t))
-    : (list(list(Typ.t)), Typ.t) => {
-  let rec go = (i, groups, ty) =>
-    switch (Typ.weak_head_normalize(ctx, ty).term) {
-    /* It has no variables to find an argument for. */
-    | Poly(tp, _) when TPat.binds_any_number(tp) => (List.rev(groups), ty)
-    | Poly(tp, body) =>
-      let binders = TPat.binders_of(tp);
-      let args = args_of(i, binders);
-      go(
-        i + List.length(binders),
-        [args, ...groups],
-        Typ.subst_many(args, binders, body),
-      );
-    /* Only a `poly` takes type arguments. */
-    | _ => (List.rev(groups), ty)
-    };
-  go(0, [], ty);
-};
-
 let at = (ctx, ty, groups) => {
   let args = List.concat(groups);
   snd(
-    instantiate_polys(ctx, ty, ~args_of=(i, binders) =>
+    MatchedTyp.instantiate_polys(ctx, ty, ~args_of=(i, binders) =>
       List.mapi(binders, ~f=(j, _) =>
         List.nth(args, i + j)
         |> Option.value(~default=Unknown(Internal) |> Typ.temp)
@@ -464,7 +441,7 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
     let site = Exp.rep_id(e);
     let unknowns = ref([]);
     let (groups, ty) =
-      instantiate_polys(ctx, syn, ~args_of=(i, binders) =>
+      MatchedTyp.instantiate_polys(ctx, syn, ~args_of=(i, binders) =>
         List.mapi(
           binders,
           ~f=(j, binder) => {
@@ -568,12 +545,14 @@ let rec at_join = (t, ctx, m, sites, tys) => {
             | Some((At(_), _)) =>
               let expected = Typ.is_open(ana) ? None : Some(ana);
               t.joined = Id.Map.set(t.joined, ~key=id, ~data=expected);
-            | _ => ()
+            | Some((NotFound(_), _))
+            | None => ()
             };
           };
         },
       )
-    | _ => ()
+    | Some(_)
+    | None => ()
     };
   } else {
     /* The same join inside tuple literals, in the field order that
@@ -590,6 +569,7 @@ let rec at_join = (t, ctx, m, sites, tys) => {
           )
         )
         |> Option.all
+      /* Only aligned tuple literals supply sites for a fieldwise join. */
       | _ => None
       };
     };
@@ -632,9 +612,11 @@ let meet_named = (~sites=[], ~empty, ctx, tys) => {
       );
     switch (Typ.meet_all(~empty, ctx, others)) {
     | Some(name) when Typ.equal_up_to_aliases(ctx, name, ty) => Some(name)
-    | _ => met
+    | Some(_)
+    | None => met
     };
-  | _ => met
+  | Some(_)
+  | None => met
   };
 };
 

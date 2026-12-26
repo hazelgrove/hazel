@@ -152,12 +152,11 @@ let tests = (
         ),
       )
     ),
-    test_case(
-      "constructor patterns cannot match polymorphic values", `Quick, () =>
+    test_case("a polymorphic sum is instantiated at the scrutinee", `Quick, () =>
       check(
         bool,
-        "mismatch",
-        false,
+        "accepted",
+        true,
         List.is_empty(
           static_errors(
             {|let x : poly a -> Option(a) = typfun a -> None in case x | None => 1 | _ => 0 end|},

@@ -657,8 +657,10 @@ let solve =
                   part_of(ctx, other, Argument(owner, i)),
                   ~f=tell(ctx, id),
                 )
-              | _ => ()
+              | Some((_, { is: Bound(_) | Failed(_) | SameAs(_), _ }))
+              | None => ()
               }
+            /* Only a whole open argument can be supplied by a name. */
             | _ => ()
             }
           );
@@ -673,7 +675,7 @@ let solve =
           named(ctx, a, b);
           named(ctx, b, a);
         }
-      | _ => (),
+      | (Fits(_), _) => (),
   );
   /* What [ty], of [ctx], is with the unknowns that are found in it. */
   let rec filled = (~within=[], ctx: Ctx.t, ty: Typ.t): Typ.t =>
