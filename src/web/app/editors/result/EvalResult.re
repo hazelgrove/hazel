@@ -452,7 +452,11 @@ module Update = {
             && !Haz3lcore.CachedStatics.outdated(statics)
             && Calc.get_value(settings).dynamics =>
         Calc.NewValue(ProgramResult.evaluating)
-      | _ => result
+      | OldValue(
+          ResultPending(AwaitingWorkerAck | Evaluating) | ResultOk(_) |
+          ResultFail(_),
+        )
+      | NewValue(_) => result
       };
     let streaming_outbox =
       streaming_outbox

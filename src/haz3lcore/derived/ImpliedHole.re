@@ -33,7 +33,9 @@ let resolve = (completed, (id, shard)) => {
     | Some(p) => Some(Piece.id(p))
     | None => None
     };
-  | _ => None
+  | Grout(_)
+  | Projector(_)
+  | Secondary(_) => None
   };
 };
 

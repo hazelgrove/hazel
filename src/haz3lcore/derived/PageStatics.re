@@ -172,7 +172,8 @@ let display_info = (use, id, s) =>
   } else {
     switch (use, Statics.Map.lookup(id, s.info_map)) {
     | (Decoration, None) => Statics.Map.lookup(id, s.decorations)
-    | (_, info) => info
+    | (Decoration, Some(_) as info)
+    | (Layout | Suggestion, info) => info
     };
   };
 let related = (s, local, remote) =>

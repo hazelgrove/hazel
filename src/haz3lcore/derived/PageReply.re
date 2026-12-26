@@ -181,6 +181,8 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
       ~f=id => {
         let children =
           switch (Q.optional(Q.lookup(id, source))) {
+          /* The parts of a term that the inspector (Indicated.presented_ci)
+             and the call bar show for it. They show no part of another. */
           | Some(InfoExp({ user_term: { term: Dot(_, label), _ }, _ }))
           | Some(
               InfoTyp({
@@ -196,7 +198,15 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
           | Some(InfoExp({ user_term: { term: Ap(_, fn, _), _ }, _ })) => [
               Exp.rep_id(fn),
             ]
-          | _ => []
+          | Some(
+              InfoExp(_) | InfoTyp(_) | InfoPat(_) | InfoTPat(_) | InfoDrv(_) |
+              InfoMod(_) |
+              InfoSig(_) |
+              InfoMPat(_) |
+              InfoLabel(_) |
+              Secondary(_),
+            )
+          | None => []
           };
         let parent =
           Option.bind(Q.optional(Q.parent(source, id)), ~f=parent =>
@@ -209,7 +219,15 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
                 }),
               ) =>
               None
-            | _ => Some(parent)
+            | Some(
+                InfoExp(_) | InfoTyp(_) | InfoPat(_) | InfoTPat(_) | InfoDrv(_) |
+                InfoMod(_) |
+                InfoSig(_) |
+                InfoMPat(_) |
+                InfoLabel(_) |
+                Secondary(_),
+              )
+            | None => Some(parent)
             }
           );
         children
@@ -315,7 +333,16 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
                ctx: Ctx.empty,
              }),
            )
-         | _ =>
+         | InfoExp(_)
+         | InfoPat(_)
+         | InfoTyp(_)
+         | InfoTPat(_)
+         | InfoDrv(_)
+         | InfoMod(_)
+         | InfoSig(_)
+         | InfoMPat(_)
+         | InfoLabel(_)
+         | Secondary(_) =>
            switch (Info.map_ctx(strip, info)) {
            | Some(short) => (id, WithoutBuiltins, short)
            | None => (id, Full, info)
