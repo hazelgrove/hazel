@@ -62,6 +62,9 @@ jobs:
           bash scripts/check-interfaces.sh
           bash scripts/test-check-interfaces.sh
 
+      - name: Test the search for unused definitions
+        run: python3 scripts/test_find_dead_code.py
+
       - uses: ./.github/actions/setup-hazel-toolchain
 
       # Offline and instant: the rules ci.yml's `Plan checks` uses to reuse
