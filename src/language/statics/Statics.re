@@ -348,7 +348,9 @@ type down('a) = {
   source,
   ctx: Ctx.t,
   ancestors: Info.ancestors,
-  needs: Lazy.t(DefinitionInputs.t),
+  /* None until a walk first asks. As data and not as a lazy value: that would
+     hold what it was made with, the walk before, and so every earlier one. */
+  needs: option(DefinitionInputs.t),
   binding: 'a,
   infos: Map.t,
 };
@@ -581,14 +583,22 @@ let reuse_down =
   if (same_path && same_scope) {
     Some((d, Unchanged));
   } else {
-    let* () =
-      same_scope
-      || DefinitionInputs.same(
-           ~before=d.ctx,
-           ~after=ctx,
-           Lazy.force(d.needs),
-         )
-        ? Some() : None;
+    let* needs =
+      if (same_scope) {
+        Some(d.needs);
+      } else {
+        /* Still [d]'s own context, or one with the same entries. */
+        let needs =
+          Option.value_or_thunk(d.needs, ~default=() =>
+            DefinitionInputs.inputs(
+              ~ctx=d.ctx,
+              ~expected=expected(d.source),
+              d.source.syntax,
+            )
+          );
+        DefinitionInputs.same(~before=d.ctx, ~after=ctx, needs)
+          ? Some(Some(needs)) : None;
+      };
     let parents =
       same_path
         ? Option.some : replace_parents(~from=d.ancestors, ~onto=ancestors);
@@ -602,6 +612,7 @@ let reuse_down =
         ...d,
         ancestors: same_path ? d.ancestors : ancestors,
         ctx,
+        needs,
         binding,
         infos,
       },
@@ -618,20 +629,12 @@ let analyze_opt = (~pass, ~ctx, ~ancestors, ~map, source, old, compute) =>
   | None =>
     open OptUtil.Syntax;
     let+ (binding, infos) = compute(Map.empty);
-    let needs =
-      lazy(
-        DefinitionInputs.inputs(
-          ~ctx,
-          ~expected=expected(source),
-          source.syntax,
-        )
-      );
     (
       {
         source,
         ctx,
         ancestors,
-        needs,
+        needs: None,
         binding,
         infos,
       },
