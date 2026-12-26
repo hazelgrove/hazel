@@ -599,15 +599,6 @@ let errors = [
     ++ {|ap(fun x -> (module M = { let v = x } in let y = id(M.v) in y ++ "a"), 3)|},
     ["Expecting type String but got inconsistent type Int"],
   ),
-  /* More uses than there are walks, each known by the one before. */
-  (
-    id ++ "id" ++ String.concat(List.init(120, ~f=_ => "(id)")) ++ "(1)",
-    [
-      "Type argument a was not looked for, as this use depends on too many others"
-      ++ at_types
-      ++ "e@<Int>",
-    ],
-  ),
   /* The function is written without a type. */
   (
     "let f = fun x -> x in f@<Int>(1)",
@@ -629,8 +620,8 @@ let errors = [
   ),
 ];
 
-/* An extra walk at each level would multiply with the depth: 16 times the work at
-   8 levels that there is at 4. */
+/* An extra walk at each level would multiply with the depth: 8 times the work at
+   6 levels that there is at 3. */
 let nested = [
   (
     "definitions",
@@ -694,11 +685,35 @@ let tests = (
         )
       ),
     ],
+    [
+      /* Each use is known by the one before, as that gives a `poly`. */
+      test_case(
+        "a use that waits for too many others",
+        `Quick,
+        () => {
+          let src =
+            id
+            ++ "id"
+            ++ String.concat(List.init(100, ~f=_ => "(id)"))
+            ++ "(1)";
+          check(
+            list(string),
+            src,
+            [
+              "Type argument a was not looked for, as this use depends on too many others"
+              ++ at_types
+              ++ "e@<Int>",
+            ],
+            Test_Statics_ImplicitQuantification.messages(src),
+          );
+        },
+      ),
+    ],
     List.map(nested, ~f=((what, level)) =>
       Test_TypWalk.at_once(
         ~count=IdTagged.built,
-        ~n=4,
-        ~growth=10,
+        ~n=3,
+        ~growth=6,
         "nested " ++ what,
         depth => {
           let src =
