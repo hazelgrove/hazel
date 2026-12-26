@@ -76,7 +76,9 @@ let presplit_orphans: t => t;
 /* Returns its input unchanged (physically) if no shard changed. */
 let rescan: t => t;
 let set_free: (~before: t=?, ~opened: list(Util.Id.t), t, Sort.t) => t;
-let take_back: t => t;
+/* Reunite the shards of an incomplete form for completion. Preserves
+   physical identity unless pieces need to be completed together. */
+let take_back: (~sort: Sort.t, t) => t;
 let trim_secondary: (Util.Direction.t, t) => t;
 let edge_direction_of: (Util.Direction.t, t) => option(Util.Direction.t);
 let holes: Base.segment => list(Grout.t);

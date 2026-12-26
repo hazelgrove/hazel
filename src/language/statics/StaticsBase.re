@@ -48,7 +48,7 @@ module Map = {
     switch (lookup(id, m)) {
     | Some(InfoExp({ co_ctx, ctx, _ })) =>
       co_ctx
-      |> Util.VarMap.to_list
+      |> CoCtx.to_list
       |> List.map(~f=((n, _)) => Ctx.binding_of(ctx, n))
     | _ => []
     };

@@ -313,6 +313,54 @@ module Mentions = {
     );
 };
 
+/* The order of different names does not matter. Demands on one name
+   must still reach CoCtx.meet in their original order, even when the
+   two maps being combined have very different sizes. */
+let ordered_uses = {
+  let gen =
+    QCheck.Gen.(
+      list_size(int_bound(8), list_size(int_bound(10), int_bound(4)))
+    );
+  QuickAndSlow.law(
+    ~quick=8,
+    ~count=500,
+    "leaving a binding keeps all other uses in order",
+    QCheck.make(~print=QCheck.Print.(list(list(int))), gen),
+    groups => {
+      let typ = Typ.temp(Atom(Int));
+      let (inner, _) =
+        Typ.bind_var(Ctx.empty, ~name="0", ~id=Id.mk(), ~typ, ());
+      let (inner, _) =
+        Typ.bind_path_root(inner, ~name="1", ~id=Id.mk(), ~typ);
+      let groups =
+        List.map(groups, ~f=List.map(~f=i => (Int.to_string(i), Id.mk())));
+      let actual =
+        List.map(groups, ~f=xs =>
+          List.map(xs, ~f=((x, id)) => CoCtx.singleton(x, id, typ))
+          |> CoCtx.union
+        )
+        |> CoCtx.union
+        |> CoCtx.mk(Ctx.empty, inner);
+      List.for_all(
+        ["0", "1", "2", "3", "4"],
+        ~f=name => {
+          let expected =
+            List.concat(groups)
+            |> List.filter_map(~f=((s, id)) =>
+                 String.equal(s, name) && !String.equal(name, "0")
+                   ? Some(id) : None
+               );
+          List.equal(
+            Id.equal,
+            expected,
+            List.map(CoCtx.uses(actual, name), ~f=(u: CoCtx.entry) => u.id),
+          );
+        },
+      );
+    },
+  );
+};
+
 let tests = (
   "Unused Variable Warnings",
   [
@@ -731,5 +779,6 @@ let tests = (
       [],
     ),
   ]
-  @ Mentions.law,
+  @ Mentions.law
+  @ ordered_uses,
 );

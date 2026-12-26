@@ -15,3 +15,6 @@ let incremental:
   'b;
 let small_bound: int;
 let large_bound: int;
+
+/* Pass a hint through on misses without retaining it in the key or value. */
+let hinted: (~is_large: ('a, 'b) => bool, ('hint, 'a) => 'b, 'hint, 'a) => 'b;

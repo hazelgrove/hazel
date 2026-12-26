@@ -67,8 +67,9 @@ let load = Fuzz.load;
 
 /* Compare local remolding and regrouting to the old entire pass on
    the same state, including the caret and all old IDs. During this
-   second read regrout can allocate new grouts, each with its own fresh
-   ID. Compare their positions and shapes. This narrower exception is
+   second read regrout can allocate new grouts and give back the spaces
+   a grout owed, each with its own fresh ID. Compare their positions
+   and shapes. This narrower exception is
    unnecessary in the editor comparison above, which uses one edit. */
 let check_normalization = (~root, direction, z: Zipper.t) => {
   let z =
@@ -80,12 +81,19 @@ let check_normalization = (~root, direction, z: Zipper.t) => {
       ~init=Id.Set.empty,
       ~f=Id.Set.add,
     );
-  let without_fresh_grout =
+  let without_fresh_ids =
     Zipper.MapPiece.go(
       fun
       | Grout(g) when !Id.Set.mem(original, g.id) => [
           Grout({
             ...g,
+            id: Id.invalid,
+          }),
+        ]
+      | Secondary(w)
+          when Secondary.is_space(w) && !Id.Set.mem(original, w.id) => [
+          Secondary({
+            ...w,
             id: Id.invalid,
           }),
         ]
@@ -97,7 +105,7 @@ let check_normalization = (~root, direction, z: Zipper.t) => {
 
   require(
     "normalization",
-    same(without_fresh_grout(local), without_fresh_grout(global)),
+    same(without_fresh_ids(local), without_fresh_ids(global)),
   );
 };
 

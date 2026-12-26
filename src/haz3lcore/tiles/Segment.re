@@ -1892,19 +1892,17 @@ let set_free = (~before: t=[], ~opened: list(Id.t), seg: t, sort: Sort.t): t => 
 /* For who completes the program: a form that lost its first token, and has a
  * later one that is nothing by itself, takes back what `set_free` took from
  * between: with the `in`, the `=` in `le x = 1 in x` is a `let`'s. */
-let take_back = (seg: t): t => {
+let take_back = (~sort, seg: t): t => {
+  /* A split opener may also leave two pieces of the very same tile,
+     as when wrapping only the let in let x = 1 in x. They already
+     have their id. Complete them together, just like a reclaimed =. */
+  let incomplete = incomplete_tiles(seg);
   let owes = (t: Tile.t) =>
     Tile.l_shard(t) > 1
     && !
-         List.exists(
-           seg,
-           ~f=
-             fun
-             | Piece.Tile(t') =>
-               Id.equal(t'.id, t.id) && Tile.l_shard(t') < Tile.l_shard(t)
-             | Secondary(_)
-             | Grout(_)
-             | Projector(_) => false,
+         List.exists(incomplete, ~f=(earlier: Tile.t) =>
+           Id.equal(earlier.id, t.id)
+           && Tile.l_shard(earlier) < Tile.l_shard(t)
          );
   let owed_by = (t: Tile.t): Tile.t => {
     ...t,
@@ -1938,7 +1936,13 @@ let take_back = (seg: t): t => {
         )
       }
     );
-  taken ? reassemble(seg') : seg;
+  if (List.contains_dup(incomplete, ~compare=(a: Tile.t, b: Tile.t) =>
+        Id.compare(a.id, b.id)
+      )) {
+    reassemble(seg') |> remold(_, sort);
+  } else {
+    taken ? reassemble(seg') : seg;
+  };
 };
 
 let rescan = (seg: t): t => {

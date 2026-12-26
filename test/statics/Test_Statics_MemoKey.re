@@ -392,6 +392,39 @@ let reuse_index_through_mk =
     },
   );
 
+let changed_proof =
+  test_case(
+    "a signed zero in the type exported to the next definition",
+    `Quick,
+    () => {
+      module G = IdTagged.FreshGrammar;
+      let ann = IdTagged.IdTag.fresh();
+      let label = IdTagged.IdTag.fresh();
+      let v = G.Pat.var("p");
+      let hole = G.Exp.empty_hole();
+      let use = G.Exp.var("p");
+      let term = x =>
+        G.Exp.let_(~ann, G.Pat.asc(~ann=label, v, proof_of(x)), hole, use);
+      let run = (~previous, x) =>
+        Statics.incremental(
+          ~previous,
+          ~probe_ids=Id.Map.empty,
+          ctx_init(),
+          term(x),
+        );
+      let (_, _, c) = run(~previous=None, 0.0);
+      let (map, elab, _) = run(~previous=Some(c), -0.0);
+      let bits = result => proof_bits(root_info(result, use).syn_ty);
+      let whole = Statics.mk(CoreSettings.on, ctx_init(), term(-0.0));
+      check(
+        bits_testable,
+        "as in the whole walk",
+        bits(whole),
+        bits((map, elab)),
+      );
+    },
+  );
+
 let tests = (
   "Statics.MemoKey",
   [
@@ -404,6 +437,7 @@ let tests = (
     sharing_recorded,
     reuse_index_distinguished,
     reuse_index_through_mk,
+    changed_proof,
     ana_signed_zero(~from=0.0, ~to_=-0.0),
     ana_signed_zero(~from=-0.0, ~to_=0.0),
     ctx_signed_zero(~from=0.0, ~to_=-0.0),

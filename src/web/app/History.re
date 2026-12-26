@@ -97,7 +97,7 @@ module Update = {
 
   let entry_state = (state: Model.state): Model.state => {
     ...state,
-    editors: Editors.Model.without_chats(state.editors),
+    editors: Editors.Model.for_history(state.editors),
   };
 
   let navigate = (~schedule_action, ~focus, ~undo, model: Model.t) => {

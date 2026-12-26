@@ -131,6 +131,6 @@ let get_coctx = (ctx: Ctx.t, ana: Typ.t, rule: t): CoCtx.t => {
   let root_id = Exp.rep_id(c_exp);
   let inner_coctx =
     Statics.Map.lookup_exp(root_id, statics)
-    |> Option.value_map(~default=[], ~f=Info.exp_co_ctx);
+    |> Option.value_map(~default=CoCtx.empty, ~f=Info.exp_co_ctx);
   CoCtx.mk(ctx, full_ctx, inner_coctx);
 };

@@ -10,7 +10,7 @@
 let small_bound = 64;
 let large_bound = 8;
 
-let incremental = (~is_large: ('a, 'b) => bool, f: (option('b), 'a) => 'b) => {
+let memo = (~is_large, f) => {
   open Core.Hash_queue;
   let table = () => create(Core.Hashtbl.Hashable.poly);
   let (small, large) = (table(), table());
@@ -19,11 +19,11 @@ let incremental = (~is_large: ('a, 'b) => bool, f: (option('b), 'a) => 'b) => {
     | Some(_) as found => found
     | None => lookup_and_move_to_back(large, key)
     };
-  (~previous=?, key) =>
+  (hint, key) =>
     switch (find(key)) {
     | Some(value) => value
     | None =>
-      let value = f(Option.bind(previous, ~f=find), key);
+      let value = f(find, hint, key);
       let (table, bound) =
         is_large(key, value) ? (large, large_bound) : (small, small_bound);
       if (length(table) >= bound) {
@@ -33,6 +33,17 @@ let incremental = (~is_large: ('a, 'b) => bool, f: (option('b), 'a) => 'b) => {
       value;
     };
 };
+
+let incremental = (~is_large, f) => {
+  let get =
+    memo(~is_large, (find, prev, key) =>
+      f(Option.bind(prev, ~f=find), key)
+    );
+  (~previous=?, key) => get(previous, key);
+};
+
+let hinted = (~is_large, f) =>
+  memo(~is_large, (_, hint, key) => f(hint, key));
 
 let by_size = (~is_large, f: 'a => 'b): ('a => 'b) => {
   let memo = incremental(~is_large, (_, key) => f(key));
