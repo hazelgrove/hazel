@@ -22,11 +22,17 @@ let label_fits_after: Nib.Shape.t => bool;
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {
   type seg = t;
-  type t = Util.Aba.t(seg, Grout.t);
-  let empty: t;
-  let rev: t => t;
-  let cons_w: (Piece.t, t) => t;
-  let cons_g: (Grout.t, t) => t;
+  type t = Util.Aba.t(list(Secondary.t), Grout.t);
+  let empty: Util.Aba.t(list('a), 'b);
+  let rev:
+    Util.Aba.t(list(Secondary.t), Grout.t) =>
+    Util.Aba.t(list(Secondary.t), Grout.t);
+  let cons_w:
+    (Secondary.t, (list(list(Secondary.t)), list('a))) =>
+    Util.Aba.t(list(Secondary.t), 'a);
+  let cons_g:
+    (Grout.t, (list(list('a)), list(Grout.t))) =>
+    Util.Aba.t(list('a), Grout.t);
   let ws: t => seg;
   let strip_grout: t => t;
   let merge: t => t;
@@ -59,8 +65,6 @@ let find_ctx: (t, Util.Id.t) => option((t, int, Piece.t));
 let is_in_tile: Piece.t => bool;
 /* the segment's items: slices ending at its top-level `in`s and `;`s */
 let top_items: t => list(t);
-/* the new segment with the old one's pieces where they are equal */
-let restore_identity: (t, t) => t;
 let map_deep: (t => t, Piece.segment) => t;
 let map_indents: (~f: (Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;

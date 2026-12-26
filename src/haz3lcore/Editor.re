@@ -175,14 +175,6 @@ module Update = {
     let+ zipper =
       Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
 
-    let zipper =
-      switch (a) {
-      | Move(_)
-      | Select(_)
-      | Unselect => Zipper.Snapshot.after_move(state.zipper, zipper)
-      | _ => zipper
-      };
-
     /* No edit, but the model of a projector in the code is part of it. Those of
      * probes are among the cache's `sources`. */
     let syntax =

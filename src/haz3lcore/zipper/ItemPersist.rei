@@ -8,8 +8,8 @@ type store = {
 type t;
 /* Immutable keys referenced by this list, in order. */
 let keys: t => list(string);
-/* In-memory pieces shared with the editor. Saving with the preceding
-   snapshot reuses unchanged items and removes those no longer named. */
+/* Saving with the preceding snapshot reuses items equal down to their
+   ids and removes those no longer named. */
 type saved;
 let save: (~store: store, ~prev: option(saved), Zipper.t) => (t, saved);
 /* A missing item fails the load. If the zipper format has changed, read

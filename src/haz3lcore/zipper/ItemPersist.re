@@ -15,6 +15,74 @@ type t = {
   context: string,
 };
 
+/* Zipper.zip concatenates the selection and its siblings, then closes
+   each ancestor around them. Remember where to split them again. Moving
+   the caret by playing editor actions would reassemble unfinished tiles.
+   An unparsed suggestion is a flat token outside the backup program. */
+[@deriving sexp]
+type context = (Zipper.t, list((int, int)), int, int);
+
+let context = (z: Zipper.t) => {
+  let content = Zipper.clear_unparsed_buffer(z).selection.content;
+  let blank: Zipper.t = {
+    ...z,
+    selection:
+      List.is_empty(content)
+        ? z.selection
+        : {
+          ...z.selection,
+          content: [],
+        },
+    relatives: {
+      siblings: ([], []),
+      ancestors: [],
+    },
+  };
+  let path =
+    List.rev_map(z.relatives.ancestors, ~f=((a: Ancestor.t, (pre, _))) =>
+      (List.length(pre), List.length(fst(a.children)))
+    );
+  (
+    blank,
+    path,
+    List.length(fst(z.relatives.siblings)),
+    List.length(content),
+  );
+};
+
+let restore = ((z, path, left, selected): context, whole): Zipper.t => {
+  let (seg, ancestors) =
+    List.fold(
+      path,
+      ~init=(whole, []),
+      ~f=((seg, ancestors), (at, child)) => {
+        let (pre, rest) = ListUtil.split_n(at, seg);
+        switch (rest) {
+        | [Piece.Tile(t), ...suf] =>
+          let (seg, a) = Ancestor.unzip(child, t);
+          (seg, [(a, (pre, suf)), ...ancestors]);
+        | _ => failwith("missing ancestor")
+        };
+      },
+    );
+  let (pre, rest) = ListUtil.split_n(left, seg);
+  let (content, suf) = ListUtil.split_n(selected, rest);
+  {
+    ...z,
+    selection:
+      selected == 0
+        ? z.selection
+        : {
+          ...z.selection,
+          content,
+        },
+    relatives: {
+      siblings: (pre, suf),
+      ancestors,
+    },
+  };
+};
+
 let item_key = id => "item:" ++ id;
 let keys = t => List.map(t.roster, ~f=item_key);
 
@@ -61,12 +129,15 @@ let save = (~store, ~prev, z: Zipper.t) => {
     Poly.equal(pins(previous.manuals), pins(manuals));
   };
   let reusable = (slice, (_, old)) =>
-    Segment.ptr_eq(old, slice) && (same_pins || same_backup(slice));
+    /* A move or a remold can rebuild equal pieces. Derived equality
+       ignores some ids, so compare all fields of rebuilt pieces. */
+    List.equal((a, b) => phys_equal(a, b) || Poly.equal(a, b), old, slice)
+    && (same_pins || same_backup(slice));
   let save_item = slice => {
     let candidates =
       Hashtbl.find_multi(by_id, Piece.id(List.hd_exn(slice)));
     switch (List.find(candidates, ~f=reusable(slice))) {
-    | Some(saved) => saved
+    | Some((id, _)) => (id, slice)
     | None =>
       let id = Id.to_string(Id.mk());
       store.set(item_key(id), encode(manuals, slice));
@@ -74,7 +145,10 @@ let save = (~store, ~prev, z: Zipper.t) => {
     };
   };
   let slices =
-    Zipper.Snapshot.segment(z) |> Segment.top_items |> List.map(~f=save_item);
+    Zipper.clear_unparsed_buffer(z)
+    |> Zipper.zip
+    |> Segment.top_items
+    |> List.map(~f=save_item);
   let roster = List.map(slices, ~f=fst);
   let keep = Hash_set.of_list((module String), roster);
   List.iter(previous.slices, ~f=((id, _)) =>
@@ -85,9 +159,7 @@ let save = (~store, ~prev, z: Zipper.t) => {
   (
     {
       roster,
-      context:
-        Zipper.Snapshot.(sexp_of_context(context(z)))
-        |> Sexplib.Sexp.to_string,
+      context: sexp_of_context(context(z)) |> Sexplib.Sexp.to_string,
     },
     {
       slices,
@@ -115,11 +187,9 @@ let load = (~store, ~root, { roster, context: encoded }) =>
             (id, Segment.t_of_sexp(Sexplib.Sexp.of_string(raw)))
           );
         let z =
-          Zipper.Snapshot.(
-            restore(
-              context_of_sexp(Sexplib.Sexp.of_string(encoded)),
-              List.concat_map(slices, ~f=snd),
-            )
+          restore(
+            context_of_sexp(Sexplib.Sexp.of_string(encoded)),
+            List.concat_map(slices, ~f=snd),
           );
         (
           z,

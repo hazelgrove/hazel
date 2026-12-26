@@ -51,9 +51,8 @@ let round_trip = z => {
   check_zip(z, restored);
 };
 
-/* A move can reassemble tiles. When the program really is unchanged,
-   closing and reopening it at the new position must preserve both the
-   raw result of the move and the existing bodies in the store. */
+/* A move can reassemble equal tiles. The saved bodies should stay
+   put when the program does, and the new caret must still load. */
 let movement = {
   let programs = [|doc, "let x = ^^fold(1) in\nlet y = (2 + 3) in\nx + y"|];
   QuickAndSlow.law(
@@ -68,17 +67,15 @@ let movement = {
         );
       let (store, log) = mem_store();
       let (_, saved) = ItemPersist.save(~store, ~prev=None, z);
-      let raw = Test_RoundtripFuzz.apply(z, Move(Start));
-      let moved = Zipper.Snapshot.after_move(z, raw);
-      check_zip(raw, moved);
+      let moved = Test_RoundtripFuzz.apply(z, Move(Start));
       log := [];
       let (head, _) = ItemPersist.save(~store, ~prev=Some(saved), moved);
-      if (Poly.equal(Zipper.zip(z), Zipper.zip(raw))) {
+      if (Poly.equal(Zipper.zip(z), Zipper.zip(moved))) {
         check(int, "no changed body", 0, sets(log));
       };
       let (restored, _) =
         Option.value_exn(ItemPersist.load(~store, ~root=Exp, head));
-      check_zip(raw, restored);
+      check_zip(moved, restored);
       true;
     },
   );
@@ -153,14 +150,37 @@ let tests = (
         log := [];
         let (_, prev) = ItemPersist.save(~store, ~prev, z);
         check(int, "hydration keeps sharing", 0, sets(log));
-        let items = Segment.top_items(Zipper.zip(z));
+        let copy = Zipper.t_of_sexp(Zipper.sexp_of_t(z));
+        let (_, copied) = ItemPersist.save(~store, ~prev=Some(prev), copy);
+        check(int, "equal pieces rebuilt with the same ids", 0, sets(log));
+        /* Keep the leading id, but replace the ids inside the module. */
+        let fresh =
+          switch (Zipper.zip(parse(doc))) {
+          | [Tile(t), ...rest] =>
+            let id = Piece.id(List.hd_exn(Zipper.zip(z)));
+            Zipper.unzip([
+              Tile({
+                ...t,
+                id,
+              }),
+              ...rest,
+            ]);
+          | _ => assert(false)
+          };
+        let (head, _) = ItemPersist.save(~store, ~prev=Some(copied), fresh);
+        check(int, "the same text with new ids", 4, sets(log));
+        let (restored, prev) =
+          Option.value_exn(ItemPersist.load(~store, ~root=Exp, head));
+        check_zip(fresh, restored);
+        log := [];
+        let items = Segment.top_items(Zipper.zip(restored));
         let items =
           List.mapi(items, ~f=(i, s) =>
             i == 1
               ? [Piece.Secondary(Secondary.mk_space(Id.mk())), ...s] : s
           );
         let next = Zipper.unzip(List.concat(List.tl_exn(items)));
-        let (head', _) = ItemPersist.save(~store, ~prev=Some(prev), next);
+        let (head', _) = ItemPersist.save(~store, ~prev, next);
         check(int, "writes", 1, sets(log));
         check(
           int,

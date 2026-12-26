@@ -803,47 +803,44 @@ and remold_exp = (acc: t, shape, seg: t): t =>
     | Grout(_) => remold_exp([hd, ...acc], shape, tl)
     | Projector(p) =>
       remold_exp([hd, ...acc], snd(ProjectorCore.shapes(p)), tl)
-    | Tile(original) =>
-      switch (remold_operand(Exp, shape, original, tl)) {
-      | None => remold_exp([hd, ...acc], snd(Tile.shapes(original)), tl)
+    | Tile(t) =>
+      switch (remold_operand(Exp, shape, t, tl)) {
+      | None => remold_exp([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
       | Some(t) when !Tile.has_end(Right, t) =>
         let (_, r) = Tile.nibs(t);
         remold_onto([Tile(t), ...acc], r.shape, tl, r.sort);
       | Some(t) =>
-        /* At the top level of an expression keep unmodified definitions
-           here, while their children are still shared. */
-        let piece = Poly.equal(original, t) ? hd : Tile(t);
         switch (Tile.nibs(t)) {
         | (_, { shape, sort: Pat }) =>
           let (acc, shape, rest) =
-            remold_pat_uni([piece, ...acc], shape, tl, [Exp]);
+            remold_pat_uni([Tile(t), ...acc], shape, tl, [Exp]);
           remold_exp(acc, shape, rest);
         | (_, { shape, sort: TPat }) =>
           let (acc, shape, rest) =
-            remold_tpat_uni([piece, ...acc], shape, tl, [Exp]);
+            remold_tpat_uni([Tile(t), ...acc], shape, tl, [Exp]);
           remold_exp(acc, shape, rest);
         | (_, { shape, sort: Typ }) =>
           let (acc, shape, rest) =
-            remold_typ_uni([piece, ...acc], shape, tl, [Exp]);
+            remold_typ_uni([Tile(t), ...acc], shape, tl, [Exp]);
           remold_exp(acc, shape, rest);
         | (_, { shape, sort: Rul }) =>
-          remold_rul([piece, ...acc], shape, tl)
+          remold_rul([Tile(t), ...acc], shape, tl)
         | (_, { shape, sort: Drv(_) as sort }) =>
           let (acc, shape, rest) =
-            remold_template_uni(sort, [piece, ...acc], shape, tl);
+            remold_template_uni(sort, [Tile(t), ...acc], shape, tl);
           remold_exp(acc, shape, rest);
         | (_, { shape, sort: Mod }) =>
           let (acc, shape, rest) =
-            remold_mod_uni([piece, ...acc], shape, tl, [Sort.Exp]);
+            remold_mod_uni([Tile(t), ...acc], shape, tl, [Sort.Exp]);
           remold_exp(acc, shape, rest);
         | (_, { shape: Concave(_) as shape, sort: Label }) =>
           let (acc, shape, rest) =
-            remold_label_uni([piece, ...acc], shape, tl);
+            remold_label_uni([Tile(t), ...acc], shape, tl);
           remold_exp(acc, shape, rest);
         | (_, { shape: Convex, sort: Label })
         | (_, { sort: Any | Exp | Sig | MPat, _ }) =>
-          remold_exp([piece, ...acc], snd(Tile.shapes(t)), tl)
-        };
+          remold_exp([Tile(t), ...acc], snd(Tile.shapes(t)), tl)
+        }
       }
     }
   }
@@ -1043,15 +1040,13 @@ let skel = (~sort=Sort.Exp, seg) => {
 
 module Trim = {
   type seg = t;
-  /* Retain whitespace pieces through the shuffle. Re-wrapping the
-     same whitespace would invalidate every following item on each edit. */
-  type t = Aba.t(seg, Grout.t);
+  type t = Aba.t(list(Secondary.t), Grout.t);
 
   let empty = Aba.mk([[]], []);
 
   let rev = Aba.rev(List.rev, Fn.id);
 
-  let cons_w = (w: Piece.t, (wss, gs)) => {
+  let cons_w = (w: Secondary.t, (wss, gs)) => {
     // safe bc Aba always has at least one A element
     let (ws, wss) = ListUtil.split_first(wss);
     Aba.mk([[w, ...ws], ...wss], gs);
@@ -1060,13 +1055,15 @@ module Trim = {
     Aba.mk([[], ...wss], [g, ...gs]);
 
   let ws = ((wss, gs): t): seg => {
-    let extra =
-      Grout.redeem_space_from(gs) |> Option.map(~f=Piece.secondary);
-    List.concat(wss) @ Option.to_list(extra);
+    let extra = Option.to_list(Grout.redeem_space_from(gs));
+    List.(map(concat(wss) @ extra, ~f=Piece.secondary));
   };
 
   /* Like ws, but keeps the result a trim (for re-adding grout). */
-  let strip_grout = (trim: t): t => Aba.mk([ws(trim)], []);
+  let strip_grout = ((wss, gs): t): t => {
+    let extra = Option.to_list(Grout.redeem_space_from(gs));
+    Aba.mk([List.concat(wss) @ extra], []);
+  };
 
   // postcond: result is either <ws> or <ws,g,ws'>
   let merge = ((wss, gs): t): t => {
@@ -1084,7 +1081,9 @@ module Trim = {
   // assumes grout in trim fit r but may not fit l
   let regrout = ((l, r): Nibs.shapes, trim: t): t =>
     if (Nib.Shape.fits(l, r)) {
-      strip_grout(trim);
+      let (_, gs) = trim;
+      let extra = Option.to_list(Grout.redeem_space_from(gs));
+      Aba.mk([List.concat(trim |> fst) @ extra], []);
     } else {
       let (_, gs) as merged = merge(trim);
       switch (gs) {
@@ -1094,7 +1093,9 @@ module Trim = {
     };
 
   let to_seg = (trim: t) =>
-    trim |> Aba.join(Fn.id, g => [Piece.Grout(g)]) |> List.concat;
+    trim
+    |> Aba.join(List.map(~f=Piece.secondary), g => [Piece.Grout(g)])
+    |> List.concat;
 };
 
 let rec regrout = ((l, r), seg) => {
@@ -1108,7 +1109,7 @@ and regrout_affix =
     fold_right(
       (p: Piece.t, (trim, r, tl)) => {
         switch (p) {
-        | Secondary(_) => (Trim.cons_w(p, trim), r, tl)
+        | Secondary(w) => (Trim.cons_w(w, trim), r, tl)
         | Grout(g) => (Trim.(merge(cons_g(g, trim))), r, tl)
         | Projector(pr) =>
           let (l', r') =
@@ -1120,15 +1121,11 @@ and regrout_affix =
             List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
               [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
             );
-          /* Regrouting changed only the children, if anything.
-             Keep the original piece for every unchanged subtree. */
           let p =
-            List.equal(List.equal(phys_equal), t.children, children)
-              ? p
-              : Piece.Tile({
-                  ...t,
-                  children,
-                });
+            Piece.Tile({
+              ...t,
+              children,
+            });
           let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);
@@ -1631,25 +1628,6 @@ let top_items = (seg: t): list(t) => {
     };
   walk(0, 0, []);
 };
-
-/* restore piece identity after a whole-segment rebuild: a rebuilt piece
-   equal to [old]'s same-id piece becomes that old object. remold/regrout
-   re-mint every piece, which would make pointer-keyed incremental layers
-   O(program) */
-let restore_identity = (old: t, neu: t): t =>
-  if (phys_equal(old, neu)) {
-    neu;
-  } else {
-    let tbl = Hashtbl.create(~size=List.length(old) + 1, (module Id.Key));
-    List.iter(~f=p => Hashtbl.set(tbl, ~key=Piece.id(p), ~data=p), old);
-    List.map(neu, ~f=p =>
-      switch (Hashtbl.find(tbl, Piece.id(p))) {
-      | Some(o) when Poly.equal(o, p) => o
-      | Some(_)
-      | None => p
-      }
-    );
-  };
 
 /* Secondary collection for outer secondary model.
    Collects (before, after) secondary runs for each term based on skeleton structure. */
