@@ -103,9 +103,11 @@ module Update = {
 
   /* Undo and redo replace the page without Editors.Update.update. What the
      worker still evaluates is of the page left, and would be shown on this
-     one. */
+     one. And the last deletion leaves the id of what it deleted to the next
+     hole (Grout.cache_id), but the page restored may have that itself. */
   let restore = (~from: Model.state, state: Model.state): Model.state => {
     WorkerClient.cancel();
+    Haz3lcore.Grout.cache_id(None);
     Editors.Store.save_left(~from=from.editors, state.editors);
     Page.Model.keep_environment(~from, state);
   };

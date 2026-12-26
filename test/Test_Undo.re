@@ -1671,6 +1671,53 @@ let tests = (
       },
     ),
     test_case(
+      "after undoing a deletion, a new hole does not get the id of what is back",
+      `Quick,
+      () => {
+        let act = (m, a: Haz3lcore.Action.t) =>
+          apply(m, Globals(ActiveEditor(a)));
+        let m =
+          List.fold(
+            [
+              Haz3lcore.Action.Select(All),
+              Insert("("),
+              Destruct(Local(Left, ByChar)),
+            ],
+            ~init=mk_model(),
+            ~f=act,
+          );
+        let m =
+          List.fold(
+            [Haz3lcore.Action.Insert("1"), Insert("+")],
+            ~init=apply(m, undo),
+            ~f=act,
+          );
+        check(string, "program", "(1+?)", text_of(m));
+        let rec ids = (seg: Haz3lcore.Segment.t) =>
+          List.concat_map(seg, ~f=p =>
+            [
+              Haz3lcore.Piece.id(p),
+              ...switch (p) {
+                 | Tile(t) => List.concat_map(t.children, ~f=ids)
+                 | Grout(_)
+                 | Secondary(_)
+                 | Projector(_) => []
+                 },
+            ]
+          );
+        let ids =
+          Page.Update.get_editor(m.current).editor.state.zipper
+          |> Haz3lcore.Zipper.zip
+          |> ids;
+        check(
+          int,
+          "each piece has an id of its own",
+          List.length(ids),
+          List.length(List.dedup_and_sort(ids, ~compare=Haz3lcore.Id.compare)),
+        );
+      },
+    ),
+    test_case(
       "undo after pasting over part of a word restores the word",
       `Quick,
       () => {

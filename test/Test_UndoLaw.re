@@ -83,7 +83,20 @@ let answer = (m: History.Model.t): History.Model.t =>
     );
     act_scheduled(m);
   };
-let settle = m => answer(pause(m));
+/* Until nothing is waited for: the page can ask again when it has an answer,
+   as when that moves a probe. */
+let settle = (m: History.Model.t): History.Model.t => {
+  let rec go = (rounds, m) =>
+    if (Option.is_none(WorkerClient.latest_request^)
+        && !CodeWithStatics.StaticsDebounce.pending()) {
+      m;
+    } else if (rounds == 0) {
+      failwith("the page keeps asking for evaluations");
+    } else {
+      go(rounds - 1, answer(pause(m)));
+    };
+  go(10, m);
+};
 
 /* What the browser holds beside the page. */
 let forget = () => {
@@ -162,6 +175,8 @@ let cells = (page: Page.Model.t): list(CellEditor.Model.t) => {
   ignore(Editors.Model.map_editors(~cell=note, page.editors));
   List.rev(found^);
 };
+let statics_of = (c: CodeEditable.Model.t): CachedStatics.t =>
+  CachedStatics.up_to_date(c.editor.state.zipper, c.statics);
 let shown_editors = (page: Page.Model.t): list(CodeEditable.Model.t) =>
   Page.Update.get_problem_editors(page) |> List.concat_map(~f=snd);
 
@@ -171,9 +186,7 @@ let shown_editors = (page: Page.Model.t): list(CodeEditable.Model.t) =>
    complete a program: of those only the number of errors and warnings. */
 let statics_faults = (kept: CodeEditable.Model.t, now: CodeEditable.Model.t) => {
   let syntax = kept.editor.syntax;
-  let kept =
-    CachedStatics.up_to_date(kept.editor.state.zipper, kept.statics);
-  let now = CachedStatics.up_to_date(now.editor.state.zipper, now.statics);
+  let (kept, now) = (statics_of(kept), statics_of(now));
   let same_type = (id, a, b) =>
     Option.equal(phys_equal, a, b)
     || Option.equal(
@@ -246,9 +259,12 @@ let outcome_of = (c: CellEditor.Model.t): outcome => {
     | (ResultFail(e), _) => Some(Error(ProgramResult.show_error(e)))
     | (ResultPending(_), _) => None
     },
+  /* Not those of a term that has been replaced by an equal one, for which the
+     program is not evaluated again. */
   samples:
     EvalResult.Model.probe_results(c.result)
-    |> Option.value(~default=Sample.Map.empty),
+    |> Option.value(~default=Sample.Map.empty)
+    |> Id.Map.filter_keys(~f=Id.Map.mem(c.editor.editor.syntax.terms)),
 };
 let same_samples = (program: Exp.t, a: Sample.Map.t, b: Sample.Map.t): bool =>
   switch (Test_Evaluator_Prelude.check_same_samples("", program, a, b)) {
@@ -277,9 +293,16 @@ let outcome_faults =
     | (Some(Error(a)), Some(Error(b))) when String.equal(a, b) => None
     | _ => Some("result: " ++ show(now.value) ++ ", not " ++ show(due.value))
     };
+  /* A failed evaluation leaves the samples of the one before. */
+  let failed =
+    switch (now.value) {
+    | Some(Error(_)) => true
+    | Some(Ok(_))
+    | None => false
+    };
   Option.to_list(value)
   @ (
-    same_samples(program, due.samples, now.samples)
+    failed || same_samples(program, due.samples, now.samples)
       ? []
       : [
         Printf.sprintf(
@@ -311,7 +334,10 @@ let zipper_faults = (kept: Zipper.t, now: Zipper.t): list(string) => {
       : [Printf.sprintf("%s: `%s`, not `%s`", what, show(now), show(kept))];
   differs(
     "selection",
-    Selection.equal(kept.selection, now.selection),
+    /* An empty one has a direction, which clearing a suggestion resets. */
+    Selection.is_empty(kept.selection)
+    && Selection.is_empty(now.selection)
+    || Selection.equal(kept.selection, now.selection),
     selected,
   )
   @ differs(
@@ -443,11 +469,27 @@ let show_steps = ((program, steps)): string =>
     program,
     String.concat(~sep="\n", List.map(steps, ~f=show_step)),
   );
+/* A failing case gets smaller by leaving out any row of steps, longer ones
+   first. (QCheck.Shrink.list_spine gives up with most of them left.) */
+let fewer_steps = (steps: list(step), try_) => {
+  let number = List.length(steps);
+  let rec leave_out = length =>
+    if (length > 0) {
+      for (last in number / length downto 1) {
+        let from = (last - 1) * length;
+        try_(
+          List.filteri(steps, ~f=(i, _) => i < from || i >= from + length),
+        );
+      };
+      leave_out(length / 2);
+    };
+  leave_out(number / 2);
+};
 let cases = programs =>
   QCheck.(
     make(
       ~print=show_steps,
-      ~shrink=Shrink.(pair(nil, list_spine)),
+      ~shrink=Shrink.(pair(nil, fewer_steps)),
       gen_steps(programs),
     )
   );
@@ -485,12 +527,18 @@ let step = (w: world, step: step): (world, option(Page.Model.t)) =>
       None,
     )
   | (Edit(a), _, _) =>
-    /* An edit that crashes leaves the page as it was, as CrashHandling does.
-       Other laws are about those. */
+    /* An edit that crashes, now or when statics sees it, leaves the page as it
+       was, as CrashHandling does. Other laws are about those. */
     let model =
-      try(act(w.model, Globals(ActiveEditor(a)))) {
-      | e =>
-        print_endline("CRASH " ++ Action.show(a) ++ " " ++ Exn.to_string(e) ++ " " ++ String.concat(~sep=" | ", List.map(editors(w.model.current), ~f=e => Editor.Model.to_string(e) ++ "@" ++ CaretBase.show(e.state.zipper.caret) ++ "sel:" ++ Printer.of_segment(~holes="?", ~refractors=[], e.state.zipper.selection.content))) ++ Printexc.get_backtrace());
+      switch (act(w.model, Globals(ActiveEditor(a)))) {
+      | model =>
+        switch (List.iter(shown_editors(model.current), ~f=c =>
+                 ignore(statics_of(c))
+               )) {
+        | () => model
+        | exception _ => w.model
+        }
+      | exception _ =>
         scheduled := [];
         w.model;
       };
