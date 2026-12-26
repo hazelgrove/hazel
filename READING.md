@@ -134,6 +134,18 @@ All of these had no error before, and the right value.
 - **Should:** "A given `?` gives `?`", and "This includes a written `Option(?)`".
 - **Sure:** that it happens, yes; the place in the code I have not established.
 
+### 7. An `else if` chain with `None` takes one walk for each step, and more than 100 steps are refused
+
+    if c1 then None else if c2 then None else ... else Some(1)
+
+- Now: 13 steps 69 ms (before 4), 60 steps 1.3 s (before 21 ms), 120 steps 3.4 s, and then "Type argument a was not looked for, as
+  this use depends on too many others" at each `None`. All give `Option(?)` in no time before.
+- **Should:** type-inference.md, Cost: "walked once more, and again where a use only shows when another is known". Here each
+  `if` learns that it is a join only after the one inside it has an instance.
+- **Place:** Inference.re, `solve`: `when !phys_equal(known.joined, t.joined)` starts a new walk for the joins of that walk only.
+- **Sure:** yes (one run each; the growth is what counts). 120 steps are rare by hand; 10 to 20 are not, at each key press.
+- **Repair:** the reading in question 1 finds all the uses in the first walk and needs no `joined`.
+
 ## Questions the design leaves open
 
 1. **Where is a bare `None` polymorphic?** The maintainer decided that it is. The document's examples are the whole program and
@@ -148,3 +160,37 @@ All of these had no error before, and the right value.
 3. **A type argument that one helper does not use:** `let fail = fun m -> Error(m) in ... else fail("neg")` was accepted and is
    now "a is not determined". That is the design ("a use must determine every parameter"), and with `Result` each
    unannotated helper that returns only `Ok` or only `Error` now needs an annotation.
+
+## Faults of the steps below (1 and 2), which this step makes reachable
+
+1. **Nested types double the work at each level.** `[None, Some([None, Some(... 1)])]`: 10 levels 98 ms, 12 levels 272, 13
+   levels 517, 15 levels 1.6 s, and 30 levels end with node out of memory (before this step: 10 ms at 13, 35 ms at 30).
+   The merge base has the same curve with the program's own functions, `so : a -> Option(a)` and
+   `no : Int -> Option(a)`: 534 ms at 13. Place: Solver.re, `replace_opens`, called by `filled`: it goes through the arguments of a
+   type's *name* (`Typ.map_names`) and through its body, which has the same arguments, at each level. A profile
+   at depth 15 has a third of all the time there, the largest part. Without `None` in it (`[Some([Some(...)])]`), with
+   an annotation, or as `Some(Some(...))`, the cost is linear. Repair: keep what was filled in for each part, or
+   fill in the names from the filled body.
+2. **A parameter that is in no part of the type is not taken from an argument's name.** `type Q(u) = + Q(Int)`,
+   `add : (Q(u), Q(u)) -> Q(u)`, `a : Q(Int)`: `add(a, a)` says "u is not determined", before this step too. The step's new
+   rule (`named` in Solver.re) reads the name in a list or a branch, but not for an argument (`Fits`). So now `add(a, Q(2))`
+   has two errors, while `[a, Q(2)]` has none.
+3. **The message names the function around, not the constructor.** `map([1], Left)` for the program's own
+   `map : ([a], a -> b) -> [b]`: "Type argument b is not determined by this use; apply it to type arguments, e.g. map@<Int, Int>",
+   at `map`. What is missing is the `b` of `Left`, and `map@<Int, Int>` is wrong. Before this step it gave `[Left(1)]`.
+
+## Small things
+
+- `type Perfect(a) = + Zero(a) + Succ(Perfect((a, a))) in Succ(Zero(1))`: "a is not determined" at `Succ`. Before: "Expecting type
+  (?, ?) but got inconsistent type Int" at `1`, which is what is wrong.
+- `[id, fun x -> x]` now has two errors, the one at the list and "a is not determined" at `id`; either would do.
+- CursorInspector.re: `exp_view` passes `~unsaid=None` twice, as only patterns still use it. The parameter can move to `pat_view`.
+- pat_typ (ConstructorStaticsHelpers.re) has its own instantiation of a schema (`Typ.part_of_unknown(Argument(owner, i), ...)` for each binder)
+  beside `Inference.instantiate`. For expressions there is one rule now: `expected_instance` reads the arguments an expected type names, and all
+  the others are the solver's; `apply_instance` writes both into the elaboration. Both readers of a name share
+  `args_of_owner`. So I found no second copy for expressions.
+- Catch-alls on variant types without a reason beside them, all added here: ConstructorStaticsHelpers.re 325, 343, 371;
+  Inference.re 484, 489, 506, 537, 548, 550; Solver.re 283, 554, 556, 570; Statics.re 690.
+- The generators: `gen_constructors` puts two values beside each other in a list, a branch or an `==`. It draws no `::`, no `@`,
+  no variable bound to a bare constructor, no function without an annotation and no `None` as an argument. Those
+  are the shapes of points 1 to 5.
