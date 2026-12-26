@@ -46,8 +46,9 @@ module ServerMessage = {
     request_id: int,
     response: Response.t,
     /* Time the worker spent inside the evaluator for this batch, so the
-     * Evaluation panel can separate evaluation from the queue + result
-     * serialization + transfer that the client's round trip also covers.
+     * Evaluation panel can separate evaluation from the queue + parsing and
+     * type checking + result serialization + transfer that the client's round
+     * trip also covers.
      * A TimeUtil.span rather than a Core one so the derived converters resolve;
      * see TimeUtil. */
     eval_time: TimeUtil.span,
