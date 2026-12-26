@@ -110,8 +110,8 @@ type let_binding = {
   /* The type the pattern is ascribed, its open parts the definition's as it is
      written: one with an error has the type expected of it otherwise. */
   own_ty: Typ.t,
-  /* Whether the pattern may be `^x`, binding a livelit (upat_to_info_map). */
-  binds_livelit: bool,
+  /* Where the pattern stands, for what `^x` in it binds (upat_to_info_map). */
+  livelit_binder: UserLivelit.binder,
 };
 
 /* Of the members, by their items, that may be of the module's own type or of
@@ -931,7 +931,7 @@ and uexp_to_info_map_core =
         ~ancestors=ancestors_inclusive,
         ~is_synswitch=false,
         ~is_param=false,
-        ~binds_livelit=false,
+        ~livelit_binder=UserLivelit.NotLet,
         ~ana=?,
         p,
       )
@@ -944,7 +944,7 @@ and uexp_to_info_map_core =
         ~probe_ids,
         ~is_synswitch,
         ~is_param,
-        ~binds_livelit,
+        ~livelit_binder,
         ~co_ctx=CoCtx.empty,
         ~ana?,
         p,
@@ -963,8 +963,9 @@ and uexp_to_info_map_core =
         ~ancestors=ancestors_inclusive,
         ~ana_pat: option(Typ.t)=None,
         ~settling=settling,
-        /* Whether p may be `^x`: only an expression's let binds a livelit. */
-        ~binds_livelit=false,
+        /* Where p stands, for what `^x` in it binds: only an expression's let
+           binds a livelit, and a module's item is marked (UserLivelit). */
+        ~livelit_binder=UserLivelit.NotLet,
         p: Pat.t,
         def: Exp.t,
         m,
@@ -992,7 +993,7 @@ and uexp_to_info_map_core =
         ~own_tvars,
         ~scope=ImplicitQuantification.(annotate(ctx, written_type(p), def)),
       );
-    let binder_info = binder_info(~ctx, ~ancestors, ~binds_livelit);
+    let binder_info = binder_info(~ctx, ~ancestors, ~livelit_binder);
     /* Some(n) when the definition is function-shaped: n functions for
        the n variables the pattern binds. Only then can it be recursive. */
     let fn_vars =
@@ -1304,7 +1305,7 @@ and uexp_to_info_map_core =
         is_rec,
         is_checked: Option.is_some(ana_pat),
         own_ty: Typ.match_synswitch(p_syn_ty, def.syn_ty),
-        binds_livelit,
+        livelit_binder,
       },
       m,
     );
@@ -1322,7 +1323,7 @@ and uexp_to_info_map_core =
         ~ancestors,
         ~probe_ids,
         ~is_synswitch=false,
-        ~binds_livelit=b.binds_livelit,
+        ~livelit_binder=b.livelit_binder,
         ~co_ctx=scope_co_ctx,
         ~ana=b.ty_p,
         b.p,
@@ -3525,7 +3526,7 @@ and uexp_to_info_map_core =
         let_binding(
           ~ctx,
           ~ana_pat=Option.bind(livelit, ~f=snd),
-          ~binds_livelit=true,
+          ~livelit_binder=UserLivelit.ExpLet,
           binder,
           def,
           m,
@@ -4066,6 +4067,7 @@ and uexp_to_info_map_core =
             ~ancestors,
             ~settling,
             ~ana_pat=Option.map(~f=e => e.ty, expectation),
+            ~livelit_binder=UserLivelit.ModuleLet,
             p,
             def,
             m,
@@ -4747,9 +4749,9 @@ and upat_to_info_map =
          written far from it. A pattern of a `let`, a `case` or a module's item
          stands at its value, which a variable is a name for, whatever name. */
       ~is_param: bool=false,
-      /* Whether this is a let's whole pattern, or what one wraps, which may be
-         `^x` and then binds a livelit (UserLivelit.pattern_var). */
-      ~binds_livelit: bool=false,
+      /* Whether this is a let's whole pattern, or what one wraps, and of which
+         let: what `^x` here binds (UserLivelit.pattern_var). */
+      ~livelit_binder: UserLivelit.binder=UserLivelit.NotLet,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~warn_unused: bool=true,
       /* Whether a list's elements are analyzed again at what they all say of
@@ -4886,7 +4888,7 @@ and upat_to_info_map =
         ~is_ap_head=false,
         ~cast_variables=cast_variables,
         ~refine_lists=refine_lists,
-        ~binds_livelit=false,
+        ~livelit_binder=UserLivelit.NotLet,
         upat: Pat.t,
         m: Map.t,
       ) => {
@@ -4902,7 +4904,7 @@ and upat_to_info_map =
       ~is_ap_head,
       ~cast_variables,
       ~is_param,
-      ~binds_livelit,
+      ~livelit_binder,
       ~probe_ids,
       ~warn_unused,
       ~refine_lists,
@@ -5361,7 +5363,7 @@ and upat_to_info_map =
       let (livelit_marks, ctx_bound) =
         UserLivelit.pattern_var(
           ctx_bound,
-          ~binds_livelit,
+          ~livelit_binder,
           ~var=name,
           ~id=Pat.rep_id(upat),
         );
@@ -5561,7 +5563,8 @@ and upat_to_info_map =
         m,
       )
     | Parens(p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, ~binds_livelit, p, m);
+      let (p, p_elab, m) =
+        go(~ctx, ~ana, ~is_ap_head, ~livelit_binder, p, m);
       add(
         ~typ_co_ctx=p.typ_co_ctx,
         ~elab_term=Parens(p_elab) |> rewrap,
@@ -5575,7 +5578,8 @@ and upat_to_info_map =
         m,
       );
     | Projector(data, p) =>
-      let (p, p_elab, m) = go(~ctx, ~ana, ~is_ap_head, ~binds_livelit, p, m);
+      let (p, p_elab, m) =
+        go(~ctx, ~ana, ~is_ap_head, ~livelit_binder, p, m);
       add(
         ~typ_co_ctx=p.typ_co_ctx,
         ~elab_term=Projector(data, p_elab) |> rewrap,
@@ -5724,7 +5728,7 @@ and upat_to_info_map =
           /* The value is cast here. */
           ~cast_variables=false,
           ~ana=ann_ty,
-          ~binds_livelit,
+          ~livelit_binder,
           p,
           m,
         );
@@ -7662,7 +7666,7 @@ let upat_to_info_map =
     ~is_ap_head=false,
     ~cast_variables=false,
     ~is_param=false,
-    ~binds_livelit=false,
+    ~livelit_binder=UserLivelit.NotLet,
     ~probe_ids=Id.Map.empty,
     ~warn_unused=true,
     ~refine_lists=true,

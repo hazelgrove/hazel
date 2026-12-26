@@ -156,9 +156,10 @@ let not_module = [
   ("a definition not yet written, a hole", "let ^x = ? in ^x(3)", []),
 ];
 
-/* `^x` binds a livelit only as a let's whole pattern. Anywhere else it is
-   marked, and shadows the livelit, so a use under it is not checked against
-   the livelit outside: else ^dbl("x") would be marked for its model. */
+/* `^x` binds a livelit only as an expression's let's whole pattern. Anywhere
+   else it is marked, and shadows the livelit, so a use under it is not checked
+   against the livelit outside: else ^dbl("x") would be marked for its model.
+   A module's item has a mark of its own. */
 let misplaced_binder = "^dbl: A livelit name binds only as a let's whole pattern: let ^x = { ... }";
 let misplaced_binders = [
   (
@@ -175,6 +176,13 @@ let misplaced_binders = [
     "a part of a let's pattern",
     def("let (^dbl, y) = (1, 2) in ^dbl(\"x\")"),
     [misplaced_binder],
+  ),
+  (
+    "a module's item, as a livelit is not yet defined in a module",
+    "module M = { let ^d = { type Model = Int; type Action = Int; type Expansion = Int; let init = Pure(1); let update = fun m -> fun a -> Pure(m); let view = fun m -> Pure(Text(\"n\")); let expand = fun m -> m } } in 1",
+    [
+      "^d: A livelit can't be defined inside a module yet; define it outside, with let ^x = { ... } in ...",
+    ],
   ),
 ];
 

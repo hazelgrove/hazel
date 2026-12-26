@@ -369,6 +369,8 @@ let core_mark_err_view =
     | DuplicateVar(name, _) => [text("Duplicate Variable:"), code(name)]
     | LivelitBinderNotLet =>
       parts_view(~view_type, Haz3lcore.ErrorPrint.livelit_binder_parts)
+    | LivelitInModule =>
+      parts_view(~view_type, Haz3lcore.ErrorPrint.livelit_in_module_parts)
     | DuplicateLabel(name, _) => duplicate_label_view(name)
     | CompareFun(c) =>
       parts_view(~view_type, Haz3lcore.ErrorPrint.compare_fun_parts(c))
@@ -901,6 +903,7 @@ let typ_mark_err_view = (~globals, ~ctx: Ctx.t, m: Mark.t) => {
   | ExpectedStringLiteral
   | LivelitDefNotModule
   | LivelitBinderNotLet
+  | LivelitInModule
   | IsMulti
   | SigLetNotAName
   | ModuleMissingMembers(_)
@@ -1050,6 +1053,7 @@ let exp_mark_err_view =
           ExpectedStringLiteral |
           LivelitDefNotModule |
           LivelitBinderNotLet |
+          LivelitInModule |
           IsMulti |
           DuplicateLabel(_) |
           DuplicateVar(_),
@@ -1239,6 +1243,7 @@ let exp_mark_err_view =
   | Redundant
   | ExpectedConstructor
   | LivelitBinderNotLet
+  | LivelitInModule
   | CtrPatMissingArg(_) =>
     div_err([text("(internal) pattern-only mark on expression")])
   | FreeConstructor(_)
@@ -1597,6 +1602,7 @@ let mod_view =
       ExpectedStringLiteral |
       LivelitDefNotModule |
       LivelitBinderNotLet |
+      LivelitInModule |
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
@@ -1770,6 +1776,7 @@ let tpat_view =
       | ExpectedStringLiteral
       | LivelitDefNotModule
       | LivelitBinderNotLet
+      | LivelitInModule
       | IsMulti
       | ModuleMissingMembers(_)
       | ModuleMemberNotFound(_)
@@ -1912,6 +1919,7 @@ let label_info_view =
       ExpectedStringLiteral |
       LivelitDefNotModule |
       LivelitBinderNotLet |
+      LivelitInModule |
       DuplicateVar(_),
     ) =>
     div_err([text("Invalid label")])
@@ -1997,6 +2005,7 @@ let sig_view =
       ExpectedStringLiteral |
       LivelitDefNotModule |
       LivelitBinderNotLet |
+      LivelitInModule |
       IsDeferral(_) |
       FreeConstructor(_) |
       CtrPatMissingArg(_) |
@@ -2071,6 +2080,7 @@ let mpat_view = (cls: Cls.t, user_term: MPat.t, marks: list(Mark.t)) =>
       ExpectedStringLiteral |
       LivelitDefNotModule |
       LivelitBinderNotLet |
+      LivelitInModule |
       DuplicateLabel(_) |
       DuplicateVar(_),
     ) =>
