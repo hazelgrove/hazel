@@ -28,14 +28,24 @@ let measure = elements => {
   () => List.iter(writes, ~f=write => write());
 };
 let watcher = AfterLayout.watcher(measure);
+let watch = (~height, ~report, el) => {
+  PhysMemo.set(
+    inputs,
+    el,
+    Input.{
+      height,
+      report,
+    },
+  );
+  AfterLayout.watch(watcher, el);
+};
+let unwatch = el => AfterLayout.unwatch(watcher, el);
 module Watch =
   Attr.Hooks.Make_js_of_ocaml({
     module Input = Input;
     module State = Unit;
-    let init = (input, el) => {
-      PhysMemo.set(inputs, el, input);
-      AfterLayout.watch(watcher, el);
-    };
+    let init = ({ height, report }: Input.t, el) =>
+      watch(~height, ~report, el);
     let on_mount = `Schedule_animation_frame((_, (), _) => ());
     let update = (~old_input: Input.t, ~new_input: Input.t, (), el) => {
       PhysMemo.set(inputs, el, new_input);
@@ -43,7 +53,7 @@ module Watch =
         AfterLayout.schedule(() => measure([el]));
       };
     };
-    let destroy = (_, (), el) => AfterLayout.unwatch(watcher, el);
+    let destroy = (_, (), el) => unwatch(el);
   });
 let view = (~globals: Globals.t, ~report, ~cls, node) =>
   Node.div(
@@ -71,3 +81,43 @@ let view = (~globals: Globals.t, ~report, ~cls, node) =>
     ],
     [node],
   );
+
+/* a stepping drawer's title bar: what it steps, then its controls, undo
+   first (a proof drawer's too) */
+let bar = (~classes=[], ~label, ~name, ~title=?, ~status=[], ~undo, controls) => {
+  Virtual_dom.Vdom.(
+    Node.div(
+      ~attrs=[Attr.classes(classes @ ["steps-bar"])],
+      [
+        WebUtil.div_c(
+          "steps-bar-name",
+          [
+            WebUtil.span_c("steps-bar-label", [Node.text(label)]),
+            Node.span(
+              ~attrs=[
+                Attr.classes(["steps-bar-expr"]),
+                ...Option.to_list(Option.map(title, ~f=Attr.title)),
+              ],
+              [Node.text(name)],
+            ),
+          ],
+        ),
+        ...status,
+      ]
+      @ [
+        WebUtil.div_c(
+          "steps-bar-controls",
+          [
+            Widgets.button_d(
+              ~tooltip="Step back",
+              Icons.undo,
+              Option.value(undo, ~default=Ui_effect.Ignore),
+              ~disabled=Option.is_none(undo),
+            ),
+            ...controls,
+          ],
+        ),
+      ],
+    )
+  );
+};

@@ -452,16 +452,14 @@ let drawer = () => {
       {|({isConnected:true,height:50,getBoundingClientRect(){return {height:this.height}}})|},
     );
   let writes = ref([]);
-  PhysMemo.set(
-    Web.Drawer.inputs,
-    el,
-    Web.Drawer.Input.{
-      height: 25.,
-      report: n => {
+  Web.Drawer.watch(
+    ~height=25.,
+    ~report=
+      n => {
         writes := [n, ...writes^];
         Ui_effect.Ignore;
       },
-    },
+    el,
   );
   let resize = n => {
     Js.Unsafe.set(el, "height", n);
@@ -477,11 +475,10 @@ let drawer = () => {
     });
     layout(~resized=[Js.Unsafe.inject(el)], ());
   };
-  AfterLayout.watch(Web.Drawer.watcher, el);
   resize(50);
   resize(93);
   resize(25);
-  AfterLayout.unwatch(Web.Drawer.watcher, el);
+  Web.Drawer.unwatch(el);
   layout(~resized=[Js.Unsafe.inject(el)], ());
   check(list(int), "grow, shrink and detach", [1, 4, 2], writes^);
 };

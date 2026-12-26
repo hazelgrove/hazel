@@ -31,25 +31,9 @@ let calculate:
   ) =>
   option(t);
 let update: (~settings: Settings.t, StepperView.Update.t, t) => Updated.t(t);
-/* The rows a stepper's trace takes, and a stepping drawer's with its title
-   bar. */
-let stepper_rows:
-  (~settings: Language.CoreSettings.t, StepperView.Model.t) => int;
 let rows: (~settings: Language.CoreSettings.t, t) => int;
 /* Code on one line, capped in length. */
 let one_line: string => string;
-/* A drawer's title bar: what it steps, then its controls, undo first. */
-let bar:
-  (
-    ~classes: list(string)=?,
-    ~label: string,
-    ~name: string,
-    ~title: string=?,
-    ~status: list(Virtual_dom.Vdom.Node.t)=?,
-    ~undo: option(Ui_effect.t(unit)),
-    list(Virtual_dom.Vdom.Node.t)
-  ) =>
-  Virtual_dom.Vdom.Node.t;
 let view:
   (
     ~globals: Globals.t,

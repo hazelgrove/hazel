@@ -56,3 +56,6 @@ module View: {
     ) =>
     list(Virtual_dom.Vdom.Node.t);
 };
+
+/* Rows occupied by the visible steps. */
+let rows: (~settings: Language.CoreSettings.t, Model.t) => int;

@@ -174,33 +174,11 @@ let update = (~settings, a: StepperView.Update.t, ps: t): Updated.t(t) => {
   };
 };
 
-/* rows a stepper takes: one code block per step shown (just the current
-   one unless history is on) */
-let stepper_rows = (~settings: CoreSettings.t, s: StepperView.Model.t): int => {
-  let rec go = (m: StepperBase.step_model) => {
-    let here =
-      switch (m.editor) {
-      | _ when !StepperBase.Stepper.this_step_shown(~settings, m) => 0
-      | Calc.Calculated(ed) =>
-        Haz3lcore.Measured.total_rows(ed.editor.syntax.measured)
-      | Calc.Pending => 1
-      };
-    here
-    + (
-      switch (m.next_step) {
-      | Some(n) => go(n)
-      | None => 0
-      }
-    );
-  };
-  max(1, go(s.root));
-};
-
 /* the title bar's row, then the steps */
 let rows = (~settings: CoreSettings.t, ps: t): int =>
   switch (ps.exp) {
   | None => 1
-  | Some(_) => 1 + stepper_rows(~settings, ps.stepper)
+  | Some(_) => 1 + StepperView.rows(~settings, ps.stepper)
   };
 
 /* what the title bar names: the stepped expression on one line, capped
@@ -220,46 +198,6 @@ let one_line = (s: string): string => {
       i > 0 && Char.to_int(s.[i]) land 0xC0 == 0x80 ? cut(i - 1) : i;
     String.sub(s, ~pos=0, ~len=cut(cap)) ++ {js|…|js};
   };
-};
-
-/* a stepping drawer's title bar: what it steps, then its controls, undo
-   first (a proof drawer's too) */
-let bar = (~classes=[], ~label, ~name, ~title=?, ~status=[], ~undo, controls) => {
-  Virtual_dom.Vdom.(
-    Node.div(
-      ~attrs=[Attr.classes(classes @ ["steps-bar"])],
-      [
-        WebUtil.div_c(
-          "steps-bar-name",
-          [
-            WebUtil.span_c("steps-bar-label", [Node.text(label)]),
-            Node.span(
-              ~attrs=[
-                Attr.classes(["steps-bar-expr"]),
-                ...Option.to_list(Option.map(title, ~f=Attr.title)),
-              ],
-              [Node.text(name)],
-            ),
-          ],
-        ),
-        ...status,
-      ]
-      @ [
-        WebUtil.div_c(
-          "steps-bar-controls",
-          [
-            Widgets.button_d(
-              ~tooltip="Step back",
-              Icons.undo,
-              Option.value(undo, ~default=Ui_effect.Ignore),
-              ~disabled=Option.is_none(undo),
-            ),
-            ...controls,
-          ],
-        ),
-      ],
-    )
-  );
 };
 
 /* a title bar (what's stepped; undo, settings, history, close) over the
@@ -282,7 +220,7 @@ let view =
     let evaluation = globals.settings.core.evaluation;
     let set = s => globals.inject_global(Set(Evaluation(s)));
     let title_bar =
-      bar(
+      Drawer.bar(
         ~label="Stepper",
         ~name=stepped,
         ~title=stepped,

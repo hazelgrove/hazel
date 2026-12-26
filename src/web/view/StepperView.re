@@ -143,3 +143,25 @@ module View = {
       );
   };
 };
+
+/* rows a stepper takes: one code block per step shown (just the current
+   one unless history is on) */
+let rows = (~settings: CoreSettings.t, s: Model.t): int => {
+  let rec go = (m: StepperBase.step_model) => {
+    let here =
+      switch (m.editor) {
+      | _ when !StepperBase.Stepper.this_step_shown(~settings, m) => 0
+      | Calc.Calculated(ed) =>
+        Haz3lcore.Measured.total_rows(ed.editor.syntax.measured)
+      | Calc.Pending => 1
+      };
+    here
+    + (
+      switch (m.next_step) {
+      | Some(n) => go(n)
+      | None => 0
+      }
+    );
+  };
+  max(1, go(s.root));
+};

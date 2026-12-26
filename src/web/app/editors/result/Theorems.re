@@ -327,7 +327,7 @@ let rows =
              ~f=((_, id)) => {
                let thm = Id.Map.find_exn(model.thm_map, id);
                1
-               + ProbeSteps.stepper_rows(
+               + StepperView.rows(
                    ~settings=proof_core(settings),
                    thm.stepper_view,
                  );
@@ -385,7 +385,7 @@ module View = {
         div_c(
           "theorem",
           [
-            ProbeSteps.bar(
+            Drawer.bar(
               ~classes=["theorem-header"],
               ~label="Proof",
               ~name=thm.name,
