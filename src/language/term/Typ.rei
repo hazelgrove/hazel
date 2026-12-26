@@ -742,7 +742,7 @@ let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
    outside its scope. An alias by itself stays, for the caller to substitute.
    Those in [keep] may stay named. */
 let leave_scope:
-  (~on_hidden: t=>unit=?,~keep: list(TyVar.t)=?, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
+  (~on_hidden: ((t,TyVar.t))=>unit=?,~keep: list(TyVar.t)=?, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
 
 /* Members of a signature a type-level path may continue through
    (`M.P.T`), as a path is read: value members whose type is a

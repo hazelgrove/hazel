@@ -1772,6 +1772,7 @@ let mk_form =
     | PreserveExact =>
       /* In PreserveExact mode, children already have stored secondary wrapped */
       children
+    | AutoFormat when sort == Typ && fam == ApExpTyp => children
     | AutoFormat =>
       Aba.map_abas(
         ((l, child, r)) => {
@@ -1806,6 +1807,7 @@ let list_append = (@);
    AutoFormat: add spaces based on heuristics */
 let concat_segment =
     (
+      ~in_type=false,
       ~secondary: Settings.secondary_handling,
       seg1: Segment.t,
       seg2: Segment.t,
@@ -1818,10 +1820,12 @@ let concat_segment =
     | ([], _) => seg2
     | (_, []) => seg1
     | _ =>
-      if (should_add_space(
-            Segment.last_string(seg1),
-            Segment.first_string(seg2),
-          )) {
+      let left = Segment.last_string(seg1);
+      let right = Segment.first_string(seg2);
+      /* Keep paths in types compact, including after a type argument. */
+      if (should_add_space(left,right)
+          && !(in_type && (String.equal(right,"@<") ||
+             String.equal(left,">") && (String.equal(right,".") || String.equal(right,"("))))) {
         list_append(
           seg1,
           list_append([Secondary(mk_space(Id.mk()))], seg2),
@@ -3277,7 +3281,7 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
   let go = typ_to_pretty(~settings: Settings.t);
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
   /* Use settings-aware concatenation and form building */
-  let (@) = concat_segment(~secondary=settings.secondary);
+  let (@) = concat_segment(~in_type=true,~secondary=settings.secondary);
   let mk_form = (~sort=Sort.Typ, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
   /* Wrap a segment with secondary from a variant annotation */

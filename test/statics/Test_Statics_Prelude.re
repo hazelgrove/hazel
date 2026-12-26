@@ -346,8 +346,8 @@ let unresolved_types = (map: Statics.Map.t): list(string) => {
                switch(Id.Map.find(map,id)){
                | Some(InfoPat(p)) =>
                  TypWalk.somewhere(t =>
-                   Option.exists(Typ.long_path_root(t),~f=TyVar.equal(x))
-                   && Option.is_some(Typ.hidden_path(p.ctx,t)),ty)
+                   Option.exists(Typ.hidden_path(p.ctx,t),~f=((owner,_,_))=>
+                     List.mem(Typ.free_vars(owner),x,~equal=TyVar.equal)),ty)
                | _ => false
                }
              | _ => false

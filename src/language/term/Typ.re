@@ -2716,6 +2716,8 @@ let show_vars_in_applied =
     | Projector(_, ty) => occurrences(~as_root, ctx, ty)
     | ProdProjection(ty, _) => occurrences(~as_root=true, ctx, ty)
     | List(ty) => occurrences(ctx, ty)
+    | TypParamAp(f,x) when is_value_call(ctx,ty) =>
+      occurrences(~as_root=true,ctx,f) @ occurrences(~as_root=true,ctx,x)
     | ProdExtension(t1, t2)
     | Arrow(t1, t2)
     | TypParamAp(t1, t2) => occurrences(ctx, t1) @ occurrences(ctx, t2)
@@ -4173,8 +4175,8 @@ let rec weak_head_normalize =
       | _ => head
       };
     | Hidden(_) =>
-      switch(path_of(left)){
-      | Some((root,_)) when Option.is_some(Ctx.lookup_var_named(ctx,root)) => ty
+      switch(long_path_root(left)){
+      | Some(root) when Option.is_some(Ctx.lookup_var_named(ctx,root)) && List.for_all(free_vars(left),~f=is_bound(ctx)) => ty
       | _ => Unknown(Internal) |> rewrap
       }
     | Blocked => ty
@@ -5184,11 +5186,12 @@ let leave_scope =
              | ConstructorEntry(_)
              | LivelitEntry(_) => None,
          );
-    let escapes = path =>
-      List.exists(free_vars(path), ~f=root =>
+    let escaping_name = path =>
+      List.find(free_vars(path), ~f=root =>
         List.mem(escaping, root, ~equal=TyVar.equal)
         && !List.mem(keep, root, ~equal=TyVar.equal)
       );
+    let escapes = path => Option.is_some(escaping_name(path));
     let leaves = path =>
       switch (term_of(path)) {
       | ProdProjection(_) =>
@@ -5215,7 +5218,13 @@ let leave_scope =
                   is_applied_there(given) ? continue(ty) : go(given);
                 | ProdProjection(_) when escapes(ty) =>
                   let canonical = canonical_path(inner, ty);
-                  if (!escapes(canonical)) {canonical;} else if (Option.is_some(hidden_path(inner,ty))) {on_hidden(ty);ty;} else {go(path_definition(inner,ty));};
+                  switch(escaping_name(canonical)){
+                  | None => canonical
+                  | Some(name) when Option.is_some(hidden_path(inner,ty)) =>
+                    on_hidden((ty,name));
+                    ty;
+                  | Some(_) => go(path_definition(inner,ty))
+                  };
                 | ProdProjection(_)
                 | Unknown(_)
                 | Atom(_)
@@ -8316,6 +8325,9 @@ let rec diff =
         && Grammar.equal_member_root(r1.root, r2.root)
         && List.equal(String.equal, r1.path, r2.path) =>
     []
+  | (Path(Instantiate(p,x)),Path(Instantiate(q,y)))
+  | (Path(Narrow(p,x)),Path(Narrow(q,y))) => diff(~ctx?,p,q) @ diff(~ctx?,x,y)
+  | (Path(Literal(a)),Path(Literal(b))) when Atom.equal(a,b) => []
   | (Path(_), _)
   | (TypeMember(_), _) => get_ids()
   | (Var(v1), Var(v2)) when TyVar.equal(v1, v2) => []

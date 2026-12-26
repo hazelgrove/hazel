@@ -25,7 +25,7 @@ let can_read = (ctx: Ctx.t, name: Typ.t): bool =>
   Option.exists(
     Typ.long_path_root(name),
     ~f=is_readable(~as_root=Option.is_none(Typ.var_of(name)), ctx),
-  );
+  ) && List.for_all(Typ.free_vars(name),~f=is_free_var_readable(ctx));
 
 /* Whether [name] is a variable no binding was found for. */
 let is_as_written = (name: Typ.t): bool =>
@@ -325,13 +325,15 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     switch (term) {
     | Var(_)
     /* It leads to no member of a signature around the type. */
-    | Path(_)
+    | Path(Literal(_))
     | TypeMember(_)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
     | Deferral
     | Label(_) => ty
+    | Path(Instantiate(p,t)) => rewrap(Path(Instantiate(p,go(t))))
+    | Path(Narrow(p,t)) => rewrap(Path(Narrow(p,go(t))))
     | ProofOf(e) =>
       let called_in = (ctx, ty) =>
         called(~fuel, ~definitions, new_scope(ctx), ty);

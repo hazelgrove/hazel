@@ -840,16 +840,29 @@ and uexp_to_info_map_core =
     let on_hidden = path => if (!final && Option.is_none(escaped^)) {escaped:=Some(path);};
     let ty = Typ.leave_scope(~on_hidden,~inner,~outer=ctx,ty);
     let m = switch(escaped^){
-    | Some(path) => switch(Typ.long_path_root(path)){
-      | Some(root) =>
+    | Some((path,root)) =>
         let name = Typ.pretty_print(path);
         let root = TyVar.written(root);
         switch(body){
-        | Some(e) => append_mark_exp(m,ModuleNames.result_of(e),[HiddenType(Escapes(name,root))])
+        | Some(e) =>
+          /* A returned function can close over a call. At its result the
+             module may still have a local name, e.g. s for make(o). */
+          let rec result = e => switch(ModuleNames.result_of(e)){
+            | {term:Fun(_,body,_,_) | TypFun(_,body,_),_} => result(body)
+            | e => e
+          };
+          let at=result(e);
+          let (name,root) = switch(Map.lookup_exp(Exp.rep_id(at),m)){
+            | Some({ctx,elab_syn_ty:local,_}) when Typ.equal_up_to_aliases(ctx,local,path) =>
+              switch(Typ.long_path_root(local)){
+              | Some(x) when !Typ.is_bound(inner,x) => (Typ.pretty_print(local),TyVar.written(x))
+              | _ => (name,root)
+              }
+            | _ => (name,root)
+          };
+          append_mark_exp(m,at,[HiddenType(Escapes(name,root))])
         | None => append_mark_any(m,Typ(path),[HiddenType(Dependent(name,root))])
         };
-      | None => m
-      }
     | None => m
     };
     (ty,m,Option.is_some(escaped^));
@@ -5978,6 +5991,7 @@ and resolved_utyp_to_info_map_once =
     | None =>
       switch (Typ.strip_wrappers(t).term) {
       | ProdProjection(t, _) => root_names_no_type(t)
+      | TypParamAp(_) | Path(_) when Typ.is_value_call(ctx,Typ.strip_wrappers(t)) => true
       | Unknown(_)
       | Atom(_)
       | DrvQuoteTy(_)
@@ -6551,8 +6565,14 @@ and resolved_utyp_to_info_map_once =
     | (ProductExpected,Some(e)) =>
       let (info,_,m) = uexp_to_info_map(~only_type,~ctx,~ancestors=ancestors_inclusive,e,m);
       let ty = TypeDecl.close(ctx,utyp);
-      add_with_status(~co_ctx=info.co_ctx,~ty,~marks=info.marks,
-        ~message=Some(TypOk(ModulePath({path:ty,signature:info.syn_ty}))),m);
+      let signature = info.syn_ty;
+      let marks = switch(Typ.weak_head_normalize(ctx,signature).term){
+        | Unknown(_) | Sig(_) => info.marks
+        | _ when List.is_empty(info.marks) => [Mark.TypWantModule({name:Typ.pretty_print(ty),typ:signature})]
+        | _ => info.marks
+      };
+      add_with_status(~co_ctx=info.co_ctx,~ty,~marks,
+        ~message=Some(TypOk(ModulePath({path:ty,signature}))),m);
     | _ => add_with_status(~co_ctx=CoCtx.empty,~ty=utyp,~marks=[TypWantTypeFoundAp],~message=None,m)
     }
   | Path(_) => add_with_status(~co_ctx=CoCtx.empty,~ty=utyp,~marks=[TypParseFailure],~message=None,m)

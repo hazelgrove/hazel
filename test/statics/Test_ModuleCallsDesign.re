@@ -964,6 +964,11 @@ let call_paths = {
       };
     });
   [
+    Alcotest.test_case("the argument goes out of scope",`Quick,() => {
+      let program = setup ++ "let v = (module C = { let n = 2 } in f@<Int>(C).v) in 0";
+      Alcotest.(check(list(string)))(program,["f @< Int > (C).v: Type f@<Int>(C).T is hidden, and C is not in scope outside; return it in a module together with C"],show(given(program)));
+    }),
+    check("a call returning a value with no type members","let g = fun (i:Int) -> i in let x : g(1).T = ? in 0",false),
     check("call in a written path","let x : f@<Int>(A).T = f@<Int>(A).v in f@<Int>(A).read(x)",true),
     check("a module and its second name","module C : Arg = A in let g = f in type N = Int in let x : f@<Int>(A).T = g@<N>(C).v in 0",true),
     check("a written narrowing","let x : f@<Int>((A : Arg)).T = f@<Int>(A).v in 0",true),
@@ -1012,5 +1017,14 @@ let tests = (
             };
             case(~as_read,named);
           }),
-  ] @ printed_paths @ call_paths,
+  ] @ [Alcotest.test_case("names on both sides of an error", `Quick, () => {
+      let program = sets ++ "make_set@<Int>(IntOrd).list(make_set@<Int>(Down).empty)";
+      Alcotest.(check(list(string)))(program,["make_set @< Int > (Down).empty: Expecting type make_set@<Int>(IntOrd).T but got inconsistent type make_set@<Int>(Down).T"],show(given(program)));
+    }),
+  ] @ printed_paths @ call_paths
+    @ List.filter_map(rows, ~f=((_,row) as named) =>
+      switch(row.waits_for,row.gives){
+      | (Calls_in_types,Errors(_)) => Some(case(~as_read=Fn.id,named))
+      | _ => None
+      }),
 );
