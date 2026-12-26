@@ -1204,7 +1204,11 @@ let crossing = () =>
       check(string, "undo group", U.text_of(m), U.text_of(back));
       List.iter([a,b], ~f=i => check(bool,"open again",true,List.mem(ids(back), i, ~equal=Id.equal)));
       let zoom = step(m, act(Zoom(body)));
-      let members = step(step(zoom, act(Open(y))), act(Open(x)));
+      let only_y = step(zoom, act(Open(y)));
+      let elsewhere = step(only_y,edit_rows([a],Move(After(b))));
+      assert_ids("unrelated move", [y], ids(elsewhere));
+      assert_ids("undo unrelated move", [y], ids(step(elsewhere,Globals(Undo))));
+      let members = step(only_y, act(Open(x)));
       assert_ids("open outside zoom",[a],ids(step(members,act(Open(a)))));
       let keeps = (m, chosen, op) => {
         let changed = step(m, edit_rows(chosen, op));
@@ -1221,6 +1225,8 @@ let crossing = () =>
       ignore(keeps(members, [x], Duplicate));
       ignore(keeps(members, [x], Delete));
       ignore(keeps(members, [a], Move(After(b))));
+      ignore(keeps(members, [md.id], Move(After(b))));
+      ignore(keeps(members, [md.id], Duplicate));
       let out = keeps(members, [x], Move(After(md.id)));
       assert_ids("no stale copy", [y], ids(out));
       let emptied = step(out, edit_rows([y], Delete));
@@ -1229,6 +1235,9 @@ let crossing = () =>
       assert_ids("last member restored", [y], ids(restored));
       let gone = step(members, edit_rows([md.id], Delete));
       check(bool,"deleted zoom",false,inside(body,gone));
+      let back = step(gone, Globals(Undo));
+      check(string,"module restored",U.text_of(members),U.text_of(back));
+      check(bool,"undo keeps current view",false,inside(body,back));
     },
   );
 
