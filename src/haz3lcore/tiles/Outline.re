@@ -425,9 +425,17 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
     /* At either root a binding contains an expression. A branch of a
        case or an argument can itself contain a binding. */
     and nested = (below, pieces) =>
-      List.exists(pieces, ~f=p => Segment.is_in_tile(p) || Piece.is_semi(p))
-        ? level(~tail=None, S.top(~ends=Read, ~root=Exp, pieces))
-        : scan(below, pieces)
+      switch (
+        List.find(pieces, ~f=p => Segment.is_in_tile(p) || Piece.is_semi(p))
+      ) {
+      | None => scan(below, pieces)
+      | Some(p) =>
+        /* Recovery can put a member sequence inside an unfinished
+           module name. Its Mod semicolon also introduces a last
+           statement. An Exp semicolon leaves a final expression. */
+        let root = Segment.root_sort(fst(Piece.sort(p)));
+        level(~tail=None, S.top(~ends=Read, ~root, pieces));
+      }
     and scan = (below, pieces) =>
       collect((add, own) =>
         List.iter(
