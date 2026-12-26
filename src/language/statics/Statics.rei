@@ -41,9 +41,6 @@ let utyp_to_info_map:
     Map.t
   ) =>
   (Info.typ, Map.t);
-let utpat_to_info_map:
-  (~ctx: Ctx.t, ~ancestors: Info.ancestors, TPat.t, Map.t) =>
-  (Info.tpat, Map.t);
 let mk:
   (
     ~ana: Typ.t=?,

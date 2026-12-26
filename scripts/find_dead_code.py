@@ -46,13 +46,14 @@ WHAT THIS WILL NOT CATCH
     a contract even if there is no direct call.
   - Exports used only within their own file. A reference outside the
     definition keeps the value live even if its interface entry could go.
-  - Dead modules. This works at definition granularity; a module every one of
-    whose members is used only by its siblings is invisible here.
+  - Whole unused modules or functor results. The search checks individual values.
 
 SUPPRESSION
 
 Suppressed candidates are classified, not dropped; pass --show-suppressed to see
-them with their reason. The `ppx-name` rule is blunt and will hide a genuinely
+them with their reason. See KEPT_ON_PURPOSE for the APIs reviewers asked to keep.
+
+The `ppx-name` rule is blunt and will hide a genuinely
 dead `pp_foo`. It is also non-negotiable: the index has no record of
 ppx-generated call sites at all. RichProbeRegistry.yojson_of_packed_action has
 exactly one occurrence in the entire union -- its own definition -- even though
@@ -117,6 +118,23 @@ GENSYM = re.compile(r"__\d+_$")  # ppxlib temporaries: arg0__014_, sexp__010_
 EXERCISE_TEMPLATES = {
     f"src/web/exercises/examples/Blank{kind}Exercise.ml"
     for kind in ("Code", "Derivation", "Theorem")
+}
+
+# Reviewers asked to retain these APIs in 780d9e5b25 and #3619.
+KEPT_ON_PURPOSE = {
+    "src/language/grammar/Token.re": {"empty", "listlit_lbl", "mod_lbl"},  # #2389
+    "src/haz3lcore/tiles/Tile.re": {"sorted_children"},  # #2374
+    "src/language/term/Abbreviate.re": {"abbreviate_pat"},  # #2115
+    # Keep constructors consistent across module patterns, modules and signatures.
+    "src/language/term/MPat.re": {"fresh", "temp"},
+    "src/language/term/Mod.re": {"temp"},
+    "src/language/term/Sig.re": {"temp"},
+    "src/haz3lcore/projectors/implementations/ProbeProj.re": {
+        "Debug.stack", "Debug.str",  # inspect probe samples
+    },
+    "src/web/app/Log.re": {"to_actions"},  # inspect recorded actions
+    "src/util/JsUtil.re": {"print_timestamp"},  # browser-local timestamps
+    "src/util/Aba.re": {"cons"},  # prepend to an alternating sequence
 }
 
 ENTRY_FILES = {"src/CLI/Cli.re", "src/web/Main.re", "src/web/Worker.re"}
@@ -563,7 +581,10 @@ class Analyzer:
 
             defindent = self.indent(lines[d.line - 1])
             scope, mods = self.scope_of(path, d.line, defindent)
+            qual = ".".join(mods + [name])
             sup = []
+            if qual in KEPT_ON_PURPOSE.get(path, ()):
+                sup.append("kept-on-purpose")
             if path in ENTRY_FILES or ENTRY_GLOB.match(path):
                 sup.append("entry-point")
             if path in EXERCISE_TEMPLATES and name == "exercise":
@@ -594,7 +615,7 @@ class Analyzer:
                     file=path,
                     line=d.line,
                     name=name,
-                    qual=".".join(mods + [name]) if mods else name,
+                    qual=qual,
                     kind=kind,
                     area=area,
                     loc=hi - lo + 1,

@@ -146,14 +146,18 @@ and related uids:{{}}
 
 
 class Suppressions(unittest.TestCase):
-    def test_only_the_emitted_tutorial_entry_point_is_suppressed(self):
-        for module, name, expected in [
-            ("Tutorial", "transition", ["generated-source"]),
-            ("Tutorial", "other", []),
-            ("Other", "transition", []),
+    def test_named_exclusions_require_the_right_file_and_binding(self):
+        for path, name, expected in [
+            ("src/web/exercises/Tutorial.re", "transition", ["generated-source"]),
+            ("src/web/exercises/Tutorial.re", "other", []),
+            ("src/web/exercises/Other.re", "transition", []),
+            ("src/util/Aba.re", "cons", ["kept-on-purpose"]),
+            ("src/util/Aba.re", "other", []),
+            ("src/other/Aba.re", "cons", []),
+            ("src/haz3lcore/projectors/implementations/ProbeProj.re", "str", []),
         ]:
-            with self.subTest(module=module, name=name):
-                path = f"src/web/exercises/{module}.re"
+            with self.subTest(path=path, name=name):
+                module = os.path.basename(path)[:-3]
                 occ = {module + ".0": {
                     dead.Occurrence(file, 1, 4, 1, 4 + len(name), name)
                     for file in (path, path + "i")

@@ -1237,8 +1237,8 @@ module View = {
         /* not selected: ignore keys (they bubble to Page); focusable via the tabindex below */
         Attr.empty;
       } else {
-        /* Key.listener (not Key.handler): handler adds its own tabindex(0),
-           duplicating this div's tabindex — vdom warns every render */
+        /* This div already has a tabindex. A second one makes vdom warn
+           on every render. */
         Key.listener(~f=key =>
           switch (dispatch_key(model, key)) {
           | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])

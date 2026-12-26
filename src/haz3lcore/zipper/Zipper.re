@@ -895,11 +895,6 @@ let linebreak_on = (d: Direction.t, neighbors: neighbors): bool =>
   | _ => false
   };
 
-let do_until_linebreak =
-    (f: t => option(t), d: Direction.t, z: t): option(t) =>
-  linebreak_on(d, generalized_neighbors(z))
-    ? Some(z) : do_until(f, linebreak_on(d), z);
-
 let local_missing_shards = (z: t): list(Tile.t) =>
   Relatives.local_missing_shards(z.relatives);
 

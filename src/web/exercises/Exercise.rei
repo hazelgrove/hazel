@@ -5,4 +5,3 @@ type t =
   | Theorem(TheoremExercise.spec);
 let id_of: t => Haz3lcore.Id.t;
 let title_of: t => string;
-let max_points_of: t => int;

@@ -79,10 +79,7 @@ let mk:
     })
   ) =>
   t;
-/* A key handler for a focusable element; adds tabindex(0). */
-let handler:
-  (~f: t => Virtual_dom.Vdom.Effect.t(unit)) => Virtual_dom.Vdom.Attr.t;
-/* A key listener without tabindex, for an element that catches bubbled
-   key events but should not itself take focus. */
+/* Listens for key presses and releases without adding a tabindex.
+   The element sets its own tabindex if it needs one. */
 let listener:
   (~f: t => Virtual_dom.Vdom.Effect.t(unit)) => Virtual_dom.Vdom.Attr.t;
