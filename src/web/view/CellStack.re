@@ -412,6 +412,7 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
           Format(_) |
           AdjustIndent(_) |
           ToggleLineComment |
+          EditEntries(_) |
           Structural(_) |
           Project(
             SampleFocus(_) | SetIndicated(_) | RemoveIndicated |

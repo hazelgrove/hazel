@@ -438,7 +438,11 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
            module name. Its Mod semicolon also introduces a last
            statement. An Exp semicolon leaves a final expression. */
         let root = Segment.root_sort(fst(Piece.sort(p)));
-        level(~tail=None, S.top(~ends=Read, ~root, pieces));
+        collect((add, _) =>
+          List.iter(S.rule_parts(pieces), ~f=part =>
+            add(level(~tail=None, S.top(~ends=Read, ~root, part)))
+          )
+        );
       }
     and scan = (below, pieces) =>
       collect((add, own) =>

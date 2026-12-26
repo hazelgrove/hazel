@@ -1134,6 +1134,23 @@ let delete_tests = (
   "AgentTools.Delete",
   [
     test_case(
+      "deletion uses outline comment ownership",
+      `Quick,
+      () => {
+        let src = "let m = {\n  let x = 1; # keep #\n  # heading #\n\n  let y = 2 # remove #;\n  let z = 3\n} in m";
+        let out = apply_and_render(src, Delete(BindingClause, "m/y"));
+        check(
+          bool,
+          "keeps x's comment",
+          true,
+          String.is_substring(out, ~substring="keep"),
+        );
+        List.iter(["heading", "remove"], ~f=s =>
+          check(bool, s, false, String.is_substring(out, ~substring=s))
+        );
+      },
+    ),
+    test_case(
       "delete_binding_clause first of three",
       `Quick,
       () => {

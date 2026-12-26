@@ -1088,6 +1088,18 @@ module View = {
           ~problems=problem_collection,
           ~zoom=id => inject(Editors(Scratch(Stack(Zoom(id))))),
           ~open_cell=id => inject(Editors(Scratch(Stack(Open(id))))),
+          /* The last selection may still belong to another mode or
+             a result. This outline always edits the slide's program. */
+          ~edit=
+            action =>
+              Ui_effect.Many([
+                inject(MakeActive(Scratch(Cell(MainEditor)))),
+                inject(
+                  Editors(
+                    Scratch(CellAction(MainEditor(Perform(action)))),
+                  ),
+                ),
+              ]),
           ~toggle=id => inject(Editors(Scratch(FoldOutline(id)))),
           editor,
           outline,

@@ -35,6 +35,7 @@ let body =
     (
       ~zoom,
       ~open_cell,
+      ~edit,
       ~inject,
       ~toggle,
       ~problems,
@@ -71,6 +72,23 @@ let body =
   OutlineSidebar.view(
     ~zoom,
     ~open_cell,
+    ~context={
+      root: syntax.root,
+      program: syntax.segment,
+      paths: control.paths,
+      entries,
+    },
+    ~edit=
+      (ids, op) => {
+        control.jumped = (
+          switch (op) {
+          | Move(_) => List.hd(ids)
+          | Delete
+          | Duplicate => None
+          }
+        );
+        edit(Haz3lcore.Action.EditEntries(ids, op));
+      },
     ~jump=
       id => {
         control.jumped = Some(id);
@@ -90,6 +108,7 @@ let view =
       ~problems,
       ~zoom,
       ~open_cell,
+      ~edit,
       ~toggle,
       cell,
       control,
@@ -161,6 +180,7 @@ let view =
       ? [
         button,
         body(
+          ~edit,
           ~zoom,
           ~open_cell,
           ~inject,

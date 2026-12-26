@@ -686,3 +686,22 @@ let fix_indentation_in_segment =
 let reindent_segment = (~root: Sort.t, seg: Segment.t): Segment.t =>
   fix_indentation_in_segment(level_map(~root, seg), seg)
   |> follow_comments(~before=comment_columns(seg));
+
+/* The run of [spaces] cut or extended to [n], reusing its pieces */
+let resize_run = (n: int, spaces: Segment.t): Segment.t => {
+  let len = List.length(spaces);
+  n <= len
+    ? List.take(spaces, n)
+    : spaces
+      @ List.init(n - len, ~f=_ =>
+          Piece.Secondary(Secondary.mk_space(Id.mk()))
+        );
+};
+
+/* Uniformly shift the indentation of every line in the segment,
+ * reusing existing space pieces where possible */
+let shift = (~keep_blank=false, delta: int, seg: Segment.t): Segment.t =>
+  Segment.map_indents(seg, ~f=(~blank, _, spaces) =>
+    keep_blank && blank
+      ? spaces : resize_run(max(0, List.length(spaces) + delta), spaces)
+  );
