@@ -1069,7 +1069,7 @@ let rec go_in =
       | None => syntax
       };
     let root = Ancestor.sort(splice);
-    switch (
+    let result =
       run(
         ~settings,
         ~statics,
@@ -1080,8 +1080,17 @@ let rec go_in =
           ...state,
           zipper: frame,
         },
-      )
-    ) {
+      );
+    /* Up or Down that stays on the splice's row, as on its first row to
+       the row's start, leaves the splice. */
+    let row = z => Zipper.Caret.point(syntax.measured, z).row;
+    let result =
+      switch (a, result) {
+      | (Move(Vertical(_)), Ok(z)) when row(z) == row(frame) =>
+        Error(Action.Failure.Cant_move)
+      | _ => result
+      };
+    switch (result) {
     | Ok(z) => Ok(Zipper.rejoin_frame(around, z))
     | Error(_) as error when exits =>
       /* At the splice's edge, a move leaves it. */
