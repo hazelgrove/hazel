@@ -553,7 +553,7 @@ and uexp_to_info_map =
        signature's line. */
     let m =
       Map.replace_exp(
-        IdTagged.ids(wrapped),
+        Exp.rep_id(wrapped),
         {
           ...info,
           marks: [],
@@ -817,7 +817,7 @@ and uexp_to_info_map_core =
        They are recorded on [ids] below, and not also on the synthetic copy. */
     let m =
       Map.replace_exp(
-        Exp.info_ids(original),
+        Exp.rep_id(original),
         {
           ...entry,
           marks: [],
@@ -868,7 +868,7 @@ and uexp_to_info_map_core =
       user_term: uexp,
       label_inference: info.label_inference,
     };
-    (info, elab, Map.replace_exp(ids, written, m));
+    (info, elab, Map.replace_exp(Exp.rep_id(uexp), written, m));
   };
 
   /* A tuple literal with labels of its own where one other label, `l`, is
@@ -3798,7 +3798,7 @@ and uexp_to_info_map_core =
         elab_syn_ty: ty,
         elab_term: elab,
       };
-      (info, elab, Map.replace_exp(ids, info, m));
+      (info, elab, Map.replace_exp(Exp.rep_id(uexp), info, m));
     | MayBeTuple
     | Entries(_)
     | NoTuple => (info, elab, m)

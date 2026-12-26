@@ -1149,15 +1149,12 @@ let apply_inferred_label_exp =
       ...info,
       inferred_label,
     };
-    /* What is recorded is of the entry as written. Where that was lifted into a
-       tuple of one label, `info` is of the tuple, which does not have the
-       entry's marks. */
-    let ids = Exp.info_ids(info.user_term);
-    let recorded =
-      List.hd(ids)
-      |> Option.bind(~f=Map.lookup_exp(_, m))
-      |> Option.value(~default=info);
-    (labeled(info), Map.replace_exp(ids, labeled(recorded), m));
+    /* An entry that was lifted into a tuple of one label is recorded as
+       written, with its marks, which `info`, of the tuple, does not have. */
+    (
+      labeled(info),
+      Map.update_exp(~default=info, Exp.rep_id(info.user_term), labeled, m),
+    );
   | None => (info, m)
   };
 
