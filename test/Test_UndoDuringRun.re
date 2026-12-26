@@ -959,6 +959,24 @@ let suspended = () => {
     };
   let frame = SlideCheck.after_frame^;
   let timer = SlideCheck.after_ms^;
+  let held = ref([]);
+  let hold_result = ref(false);
+  let order = messages =>
+    if (hold_result^) {
+      let (values, rest) =
+        List.partition_tf(messages, ~f=(m: WorkerServer.ServerMessage.t) =>
+          switch (m) {
+          | Result(_) => true
+          | _ => false
+          }
+        );
+      held := held^ @ values;
+      rest;
+    } else {
+      let all = held^ @ messages;
+      held := [];
+      all;
+    };
   let sent = ref(0);
   WorkerClient.slides := true;
   SlideCheck.after_frame := (f => Queue.enqueue(frames, f));
@@ -974,6 +992,7 @@ let suspended = () => {
     ~f=
       () =>
         with_page(
+          ~order,
           ~transmit=
             (send, r) => {
               incr(sent);
@@ -1008,6 +1027,9 @@ let suspended = () => {
             act(page, Editors(Scratch(SwitchSlide(slide))));
             resume();
             check_shown("back to the first slide", ("12", "12"), page);
+            /* A busy tab can fire the timer after Checked, just
+               before Result, with no frame between the messages. */
+            hold_result := true;
             let baseline = sent^;
             type_(page, "5");
             drain(frames);
@@ -1017,7 +1039,14 @@ let suspended = () => {
             drain(frames);
             drain(timers);
             check(int, "skip the overtaken question", baseline + 2, sent^);
-            resume();
+            finish();
+            check(bool, "held a value", false, List.is_empty(held^));
+            drain(timers);
+            hold_result := false;
+            page.receive();
+            drain(frames);
+            check(int, "still one render", 1, Queue.length(page.scheduled));
+            settle(page);
             check_shown(
               "the worker received the whole burst",
               ("12567", "12567"),
