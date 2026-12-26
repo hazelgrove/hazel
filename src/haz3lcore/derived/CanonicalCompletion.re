@@ -377,6 +377,33 @@ let prefix_of_witness =
 let span_fits_sort = (ps: Segment.t, s: Sort.t): bool =>
   Option.is_none(scan_frontier(~start=s, ps));
 
+/* is [arr]'s piece [j] an open right slot (not a `;`'s, nor a `{`'s member
+   list) with a member head for its next content, which no slot holds: a member
+   ends there. Past the end, [follows] is next; [before]: read no further */
+let meets_member_head =
+    (~follows: option(follows)=None, ~before=?, arr: array(Piece.t), j: int)
+    : bool => {
+  let stop = Option.value(before, ~default=Array.length(arr));
+  let rec next = k =>
+    k < stop && (Piece.is_secondary(arr[k]) || Piece.is_grout(arr[k]))
+      ? next(k + 1) : k;
+  switch (arr[j]) {
+  | Tile(t) when !Tile.is_semi(t) =>
+    switch (snd(Tile.nibs(t))) {
+    | { shape: Concave(_), sort }
+        when !at_members(sort) && !Sort.equal(sort, Sort.Any) =>
+      let k = next(j + 1);
+      (k < stop ? Some(arr[k]) : Option.map(~f=f => f.head, follows))
+      |> Option.exists(~f=is_member_head);
+    | { shape: Concave(_) | Convex, _ } => false
+    }
+  | Tile(_)
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
+};
+
 /* Only non-Exp slots clip: nearly every label has an Exp mold, so an
  * Exp frontier is vacuous. Rul defers to the case-wrap machinery. */
 let clippable_sort = (s: Sort.t): bool =>
@@ -736,9 +763,6 @@ let opener_schedule =
     let holder = (idx: int): int => {
       let rec skip = k =>
         k < idx && Piece.is_secondary(arr[k]) ? skip(k + 1) : k;
-      let rec next = k =>
-        k < idx && (Piece.is_secondary(arr[k]) || Piece.is_grout(arr[k]))
-          ? next(k + 1) : k;
       let rec back = j =>
         if (j < 0) {
           skip(0);
@@ -746,19 +770,7 @@ let opener_schedule =
           switch (arr[j]) {
           | Tile(t)
               when
-                !Tile.is_semi(t)
-                && Tile.is_complete(t)
-                && (
-                  switch (snd(Tile.nibs(t))) {
-                  | { shape: Concave(_), sort } =>
-                    !at_members(sort) && !Sort.equal(sort, Sort.Any)
-                  | _ => false
-                  }
-                )
-                && {
-                  let k = next(j + 1);
-                  k < idx && is_member_head(arr[k]);
-                } =>
+                Tile.is_complete(t) && meets_member_head(~before=idx, arr, j) =>
             skip(j + 1)
           | _ => back(j - 1)
           };
@@ -1273,39 +1285,12 @@ let bounds = (~follows: option(follows)): (Nib.Shape.t, Nib.Shape.t) => (
   },
 );
 
-/* open right slots (not a `;`, nor a `{`'s member list) before a member
-   head ([follows] past the end), which no slot holds: the member ends
-   there */
+/* the open right slots of [seg] that a member head follows
+   (meets_member_head) */
 let open_slots = (~follows: option(follows)=None, seg: Segment.t): list(int) => {
   let arr = Array.of_list(seg);
-  let n = Array.length(arr);
-  let rec next = j =>
-    j < n && (Piece.is_secondary(arr[j]) || Piece.is_grout(arr[j]))
-      ? next(j + 1) : j;
-  List.init(n, ~f=j => j)
-  |> List.filter(~f=j =>
-       switch (arr[j]) {
-       | Tile(t) =>
-         !Tile.is_semi(t)
-         && (
-           switch (snd(Tile.nibs(t))) {
-           | { shape: Concave(_), sort } =>
-             !at_members(sort) && !Sort.equal(sort, Sort.Any)
-           | _ => false
-           }
-         )
-         && {
-           let k = next(j + 1);
-           switch (
-             k < n ? Some(arr[k]) : Option.map(~f=f => f.head, follows)
-           ) {
-           | Some(head) => is_member_head(head)
-           | None => false
-           };
-         }
-       | _ => false
-       }
-     );
+  List.init(Array.length(arr), ~f=j => j)
+  |> List.filter(~f=meets_member_head(~follows, arr));
 };
 
 /* rules outside any `case`, at an expression level (the other sorts have no
@@ -2957,20 +2942,6 @@ let strip_edge_grout =
   trailing ? completed |> List.rev |> drop |> List.rev : completed;
 };
 
-/* a unit cut where a member ended opens with the grout the regrout put
-   between that member and the next for their missing `;`, which the
-   member's `;` now is: drop it */
-let drop_cut_grout = (seg: Segment.t): Segment.t => {
-  let rec go = (pre, sg: Segment.t) =>
-    switch (sg) {
-    | [Piece.Secondary(_) as p, ...tl] => go([p, ...pre], tl)
-    | [Piece.Grout({ shape: Concave, _ }), ...tl] =>
-      List.rev_append(pre, tl)
-    | _ => seg
-    };
-  go([], seg);
-};
-
 /* did completion append past [item]'s end (a new trailing shard or piece)? */
 let ran_off_end = (item: Segment.t, completed: Segment.t): bool =>
   switch (List.last(item), List.last(completed)) {
@@ -2991,8 +2962,7 @@ let remolded =
     : option(Segment.t) => {
   let r = Segment.remold(item, sort);
   Segment.same_tiles(item, r)
-    ? None
-    : Some(Segment.regrout(bounds(~follows), r));
+    ? None : Some(Segment.regrout(bounds(~follows), r));
 };
 
 /* the editor rewraps the secondaries an open tile reaches on every key
@@ -3047,15 +3017,13 @@ type attempt = {
   line: option(int),
   first: bool,
   opened: bool,
-  cut: bool,
 };
 let same_attempt = (a: attempt, b: attempt): bool =>
   same_pieces(a.block, b.block)
   && same_follows(a.follows, b.follows)
   && Option.equal(Int.equal, a.line, b.line)
   && Bool.equal(a.first, b.first)
-  && Bool.equal(a.opened, b.opened)
-  && Bool.equal(a.cut, b.cut);
+  && Bool.equal(a.opened, b.opened);
 /* the attempts that turned out wrong at a unit, shortest first, by its first
    piece: a unit that needed the next ones before is not tried alone again.
    Only the same attempts are skipped, so that this changes no result */
@@ -3474,12 +3442,10 @@ and complete_slices =
     )
     |> List.rev
     |> with_damage(~line, ~sort);
-  /* [cut]: the unit starts where a member part ended its member */
   let rec go =
           (
             ~first: bool,
             ~opened: bool,
-            ~cut: bool,
             ~line: option(int),
             units: list(unit_),
           )
@@ -3494,7 +3460,7 @@ and complete_slices =
           Swept.find_opt(wrong_attempts, (sort, Piece.id(p)))
           |> Option.value(~default=[])
         };
-      widen(~first, ~opened, ~cut, ~line, ~wrong=[], ~known, units);
+      widen(~first, ~opened, ~line, ~wrong=[], ~known, units);
     }
   /* the first unit, with as many of the next as it needs. [wrong]: the
      attempts before, last first; [known]: those that were wrong the last time,
@@ -3503,7 +3469,6 @@ and complete_slices =
       (
         ~first,
         ~opened,
-        ~cut,
         ~line,
         ~wrong: list(attempt),
         ~known: list(attempt),
@@ -3519,13 +3484,11 @@ and complete_slices =
         line,
         first,
         opened,
-        cut,
       };
       let with_next = (~known, (next, next_follows), more) =>
         widen(
           ~first,
           ~opened,
-          ~cut,
           ~line,
           ~wrong=[attempt, ...wrong],
           ~known,
@@ -3540,7 +3503,7 @@ and complete_slices =
   and complete_block =
       (~attempt, ~wrong, ~with_next, rest: list(unit_))
       : list(completion_result) => {
-    let { block, follows, line, first, opened, cut } = attempt;
+    let { block, follows, line, first, opened } = attempt;
     let r =
       opened
         ? complete_opened(~line, ~sort, ~follows, block)
@@ -3554,7 +3517,6 @@ and complete_slices =
         ~original=block,
         r.completed_seg,
       );
-    let completed_seg = cut ? drop_cut_grout(completed_seg) : completed_seg;
     let r = {
       ...r,
       completed_seg,
@@ -3590,7 +3552,6 @@ and complete_slices =
           ...go(
                ~first=false,
                ~opened,
-               ~cut=Option.is_some(follows),
                ~line=MemberLines.line_after(~line, block),
                rest,
              ),
@@ -3598,7 +3559,7 @@ and complete_slices =
       };
     };
   };
-  go(~first=true, ~opened=false, ~cut=false, ~line, units);
+  go(~first=true, ~opened=false, ~line, units);
 };
 
 let complete_items = (~sort, seg: Segment.t): completion_result => {

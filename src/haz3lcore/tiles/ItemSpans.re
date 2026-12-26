@@ -180,16 +180,9 @@ let module_body = (p: Piece.t): option(Tile.t) =>
   | _ => None
   };
 
-/* ---- line indentation: a line's leading spaces, where only a linebreak
-   starts a line. Projectors are opaque ---- */
-
-/* the spaces right after [j] (a linebreak, or -1 for the start), before
-   [stop] */
-let spaces_after = (arr: array(Piece.t), j: int, stop: int): int => {
-  let rec go = (i, n) =>
-    i < stop && Piece.is_space(arr[i]) ? go(i + 1, n + 1) : n;
-  go(j + 1, 0);
-};
+/* ---- line indentation, for the layout: a line's leading spaces, also where a
+   linebreak inside a tile starts it, which is the tile's own for completion
+   (MemberLines.level_at). Projectors are opaque ---- */
 
 /* the indentation after [seg]'s last linebreak, at any depth, if it has
    one: found from the end, so a multi-line tile costs its last line */
@@ -201,7 +194,7 @@ let rec last_line = (seg: Segment.t): option(int) => {
       : (
         switch (arr[j]) {
         | Secondary(w) when Secondary.is_linebreak(w) =>
-          Some(spaces_after(arr, j, Array.length(arr)))
+          Some(MemberLines.spaces_from(arr, j + 1))
         | Tile(t) =>
           switch (last_line_tile(t)) {
           | Some(_) as r => r
@@ -240,12 +233,12 @@ let indent_at =
     if (j < 0) {
       switch (outer) {
       | Some(n) => n
-      | None => spaces_after(arr, -1, i)
+      | None => MemberLines.spaces_from(arr, 0)
       };
     } else {
       switch (arr[j], known) {
       | (Secondary(w), _) when Secondary.is_linebreak(w) =>
-        spaces_after(arr, j, i)
+        MemberLines.spaces_from(arr, j + 1)
       | (Tile(t), _) =>
         switch (last_line_tile(t), known) {
         | (Some(n), _) => n
@@ -736,7 +729,7 @@ let build =
     indent:
       switch (indent) {
       | Some(n) => n
-      | None => spaces_after(arr, -1, len)
+      | None => MemberLines.spaces_from(arr, 0)
       },
     line,
     bol,

@@ -5,6 +5,8 @@ let is_member_head: Piece.t => bool;
 let indent_step: int;
 /* the member level of a module whose `{` is on a line at [level] */
 let member_level: int => int;
+/* the spaces from the piece at that index on */
+let spaces_from: (array(Piece.t), int) => int;
 /* the level of the line holding the array's piece at the index, of a
    segment that is the array from [from] on. [line]: its first line's
    level, when it starts mid-line */
