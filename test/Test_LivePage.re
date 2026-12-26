@@ -38,6 +38,8 @@ type step =
   | Act(Page.Update.t)
   /* the page's view reports the rows only while they are tracked */
   | Scroll(Globals.VisibleRows.t)
+  | OtherSlide
+  | EnlargeWindow
   /* Import All, of settings with this auto-probe mode */
   | Import(Haz3lcore.AutoProbe.t)
   | ImportLog
@@ -95,6 +97,8 @@ let gen_steps = (~log_imports: bool): QCheck.Gen.t(list(step)) => {
   let gen_other =
     oneof_weighted([
       (2, return(globals(ActiveEditor(Insert("1"))))),
+      (4, return(OtherSlide)),
+      (2, return(EnlargeWindow)),
       (6, return(globals(Undo))),
       (3, return(globals(Redo))),
       (5, map(mode => globals(Set(SetAutoprobe(mode))), gen_autoprobe)),
@@ -191,12 +195,49 @@ let start =
     wrap(Page.Store.load()) |> update(Globals(Set(SetAutoprobe(All))));
   });
 
+/* Exercise the same actions while the range is kept for waiting code alone. */
+let waiting_start = lazy(wrap(snd(Test_PendingCode.scratch_pages())));
+
+let tracks = (m: CrashHandling.Model.t) => {
+  let page = page_of(m);
+  Editors.Model.tracks_visible_rows(
+    ~settings=page.globals.settings,
+    page.editors,
+  );
+};
+
+let calculate =
+  CrashHandling.Update.calculate(
+    ~schedule_action=_ => (),
+    ~is_edited=false,
+    ~dynamics=false,
+  );
+
+/* Which of the two slides of waiting_start is shown */
+let slide = (m: CrashHandling.Model.t): option(int) =>
+  switch (page_of(m).editors) {
+  | Scratch({ current, scratchpads: [_, _] }) => Some(current)
+  | Scratch(_)
+  | Documentation(_)
+  | Tutorial(_)
+  | Exercises(_)
+  | Config(_) => None
+  };
+
 let run = (step: step, m: CrashHandling.Model.t): CrashHandling.Model.t =>
   switch (step) {
+  /* A change of setting takes effect on the range in calculate. */
+  | Act(Globals(Set(_)) as action) => calculate(m, update(action, m))
   | Act(action) => update(action, m)
+  | OtherSlide =>
+    switch (slide(m)) {
+    | Some(current) =>
+      update(Editors(Scratch(SwitchSlide(1 - current))), m)
+    | None => m
+    }
+  | EnlargeWindow => m
   | Scroll(rows) =>
-    Globals.VisibleRows.tracked(page_of(m).globals.settings)
-      ? update(Globals(UpdateVisibleRows(rows)), m) : m
+    tracks(m) ? update(Globals(UpdateVisibleRows(Some(rows))), m) : m
   | Import(mode) =>
     update(Globals(FinishImportAll(Some(export_of(mode)))), m)
   | ImportLog =>
@@ -221,7 +262,7 @@ let expected =
     : Globals.Live.t => {
   let live = live_of(before);
   let key = m => Editors.Model.editor_key(page_of(m).editors);
-  let tracked = Globals.VisibleRows.tracked(page_of(after).globals.settings);
+  let tracked = tracks(after);
   let live =
     switch (step) {
     | Act(Globals(SetFontMetrics(font_metrics))) => {
@@ -250,6 +291,8 @@ let expected =
         meta_down: false,
       }
     | Act(_)
+    | OtherSlide
+    | EnlargeWindow
     | Draw => live
     };
   switch (step) {
@@ -266,12 +309,69 @@ let expected =
   };
 };
 
+/* The view still shows the outgoing slide during calculate. Once the new
+   layout is on screen, its visible text must be drawn even if it all fits. */
+let follow = (step, before, after) => {
+  let height = m =>
+    switch (slide(m)) {
+    | Some(0) => 200
+    | Some(_)
+    | None => 10
+    };
+  Test_PendingCode.with_screen(set => {
+    let show = (m, ~window, ~top) => {
+      let px = int_of_float(live_of(m).font_metrics.row_height);
+      set("scrollHeight", max(window, height(m)) * px);
+      set("clientHeight", window * px);
+      set("scrolled", top * px);
+    };
+    let top =
+      switch (live_of(before).visible_rows) {
+      | Some(rows) when height(before) > 30 => rows.first
+      | Some(_)
+      | None => 0
+      };
+    show(before, ~window=30, ~top);
+    let calculated = calculate(before, after);
+    let window =
+      switch (step) {
+      | EnlargeWindow => 250
+      | Act(_)
+      | Scroll(_)
+      | OtherSlide
+      | Import(_)
+      | ImportLog
+      | Draw
+      | CrashScreen(_) => 30
+      };
+    show(calculated, ~window, ~top=0);
+    let followed =
+      switch (Page.View.follow_rows(page_of(calculated))) {
+      | None => calculated
+      | Some(action) => calculate(calculated, update(action, calculated))
+      };
+    let last = min(window, height(calculated)) - 1;
+    switch (live_of(followed).visible_rows) {
+    | Some(rows) when rows.first > 0 || rows.last < last =>
+      QCheck.Test.fail_reportf(
+        "after %s, rows %d..%d hide part of 0..%d",
+        show_step(step),
+        rows.first,
+        rows.last,
+        last,
+      )
+    | Some(_)
+    | None => followed
+    };
+  });
+};
+
 let live_state_outlives_the_page = {
   let cases = (~log_imports) =>
     QCheck.make(
-      ~print=QCheck.Print.list(show_step),
-      ~shrink=QCheck.Shrink.list,
-      gen_steps(~log_imports),
+      ~print=QCheck.Print.(pair(bool, list(show_step))),
+      ~shrink=QCheck.Shrink.(pair(nil, list)),
+      QCheck.Gen.(pair(bool, gen_steps(~log_imports))),
     );
   QuickAndSlow.law(
     ~quick=20,
@@ -280,8 +380,9 @@ let live_state_outlives_the_page = {
     /* The quick test of a log import is in Test_SidebarDefaults. */
     ~slow_cases=cases(~log_imports=true),
     cases(~log_imports=false),
-    steps => {
-      let start = Lazy.force(start);
+    ((waiting, steps)) => {
+      let tutorial = Lazy.force(start);
+      let start = waiting ? Lazy.force(waiting_start) : tutorial;
       HazelDB.kv_clear();
       ScratchMode.Persist.import_all("doc", Lazy.force(empty_slide));
       CrashHandling.last_known_good := Some(start.model);
@@ -296,6 +397,21 @@ let live_state_outlives_the_page = {
             Globals.Live.show(live_of(after)),
           );
         };
+        let after =
+          switch (step) {
+          | OtherSlide
+          | EnlargeWindow
+          | Act(Globals(Undo | Redo)) when Option.is_some(slide(after)) =>
+            follow(step, before, after)
+          | OtherSlide
+          | EnlargeWindow
+          | Act(_)
+          | Scroll(_)
+          | Import(_)
+          | ImportLog
+          | Draw
+          | CrashScreen(_) => after
+          };
         (
           after,
           switch (step) {
@@ -396,6 +512,29 @@ let calculate_crash_keeps_live_state = () => {
   );
 };
 
+/* No code is on the screen here, so the page asks to forget its rows. The crash
+   screen drops that, and would be asked again at each frame. */
+let crash_screen_follows_no_rows = () => {
+  let page = page_of(Lazy.force(waiting_start));
+  let m =
+    page
+    |> Page.Model.with_live({
+         ...page.globals.live,
+         visible_rows:
+           Some({
+             first: 0,
+             last: 40,
+           }),
+       })
+    |> wrap;
+  let asks = () => Option.is_some(CrashHandling.View.follow_rows(m));
+  check(bool, "the page asks", true, asks());
+  CrashHandling.current_exception := Some(View("a crash"));
+  let crashed = asks();
+  CrashHandling.current_exception := None;
+  check(bool, "the crash screen does not", false, crashed);
+};
+
 /* Main, which can't be linked here as it starts the page, sends this action
    from this listener. */
 let window_blur_releases_cmd = () => {
@@ -440,6 +579,11 @@ let tests = (
       "a crash in calculate keeps the live page's state",
       `Quick,
       calculate_crash_keeps_live_state,
+    ),
+    test_case(
+      "the crash screen follows no rows",
+      `Quick,
+      crash_screen_follows_no_rows,
     ),
     test_case(
       "the window losing focus releases Cmd",
