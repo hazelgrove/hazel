@@ -1033,14 +1033,172 @@ let commands = () => {
   drop(0, 5, 0.9, "before", None);
 };
 
+/* Drive the mounted tree handlers, including the menu's own key handler.
+   The page only supplies the DOM facts read by the listeners. */
+let row_events = () => {
+  module Js = Js_of_ocaml.Js;
+  let js = Js.Unsafe.inject;
+  let noop = js(Js.wrap_callback(() => ()));
+  let program = CorpusUtil.seg_of("module M = {} in theorem t = true in 0");
+  let entries = Outline.build(Outline.create(), program);
+  let paths = EntryPath.update(EntryPath.empty, entries);
+  let node =
+    Web.OutlineSidebar.view(
+      ~context={
+        root: Exp,
+        program,
+        entries,
+        paths,
+      },
+      ~jump=_ => Ui_effect.Ignore,
+      ~toggle=_ => Ui_effect.Ignore,
+      ~edit=(_, _) => fail("dispatched a refused edit"),
+      ~marks=Tree.empty,
+      ~path=[],
+      Web.OutlineSidebar.create(),
+      entries,
+    )
+    |> H.unsafe_convert_exn;
+  let menu = H.select_first_exn(node, ~selector="#outline-actions");
+  let tree = H.select_first_exn(node, ~selector=".outline-body");
+  let box =
+    js(
+      Js.Unsafe.obj([|
+        ("top", js(0)),
+        ("bottom", js(100)),
+        ("left", js(0)),
+      |]),
+    );
+  let rect = js(Js.wrap_callback(() => box));
+  let element = attributes => {
+    let el =
+      Js.Unsafe.obj([|("getBoundingClientRect", rect), ("focus", noop)|]);
+    let put = (k, v) => Js.Unsafe.set(el, k, v);
+    List.iter(attributes, ~f=((k, v)) => put(k, js(Js.string(v))));
+    put("closest", js(Js.wrap_callback(_ => el)));
+    put(
+      "setAttribute",
+      js(Js.wrap_callback((k, v) => put(Js.to_string(k), v))),
+    );
+    put(
+      "removeAttribute",
+      js(Js.wrap_callback(k => put(Js.to_string(k), js(Js.null)))),
+    );
+    put("getAttribute", js(Js.wrap_callback(k => Js.Unsafe.get(el, k))));
+    el;
+  };
+  let row_id = k => Web.OutlineFollow.row_id(List.nth_exn(entries, k).id);
+  let m = element([("id", row_id(0)), ("data-module", "true")]);
+  let t = element([("id", row_id(1))]);
+  let buttons = List.map(Cmd.commands, ~f=_ => element([]));
+  let select = selector => {
+    let rows =
+      String.equal(Js.to_string(selector), "#outline-actions button")
+        ? buttons : [];
+    Js.Unsafe.obj([|
+      ("length", js(List.length(rows))),
+      ("item", js(Js.wrap_callback(i => List.nth_exn(rows, i)))),
+    |]);
+  };
+  let opened = ref(false);
+  let popover =
+    Js.Unsafe.obj([|
+      ("style", js(Js.Unsafe.obj([||]))),
+      ("offsetWidth", js(100)),
+      ("offsetHeight", js(100)),
+      ("showPopover", js(Js.wrap_callback(() => opened := true))),
+      ("hidePopover", js(Js.wrap_callback(() => opened := false))),
+      ("querySelector", js(Js.wrap_callback(_ => Js.null))),
+    |]);
+  let by_id = id =>
+    String.equal(Js.to_string(id), "outline-actions") ? popover : t;
+  let trigger = (node, event_name, target, fields) =>
+    H.trigger(
+      node,
+      ~event_name,
+      ~extra_fields=[
+        ("target", js(target)),
+        ("preventDefault", noop),
+        ("stopPropagation", noop),
+        ...fields,
+      ],
+    );
+  let press = (node, k) =>
+    trigger(
+      node,
+      "onkeydown",
+      t,
+      [
+        ("key", js(Js.string(k))),
+        ("code", js(Js.string(k))),
+        ("ctrlKey", js(Js._false)),
+        ("altKey", js(Js._false)),
+        ("metaKey", js(Js._false)),
+        ("shiftKey", js(Js._false)),
+      ],
+    );
+  FakePage.with_props(
+    FakePage.document(),
+    [
+      ("getElementById", js(Js.wrap_callback(by_id))),
+      ("querySelectorAll", js(Js.wrap_callback(select))),
+    ],
+    () => {
+      press(tree, "l");
+      press(tree, "m");
+      check(bool, "M opens", true, opened^);
+      let into = List.nth_exn(buttons, 2);
+      check(
+        string,
+        "why disabled",
+        EntryEdit.describe(NoMemberForm),
+        Js.to_string(Js.Unsafe.get(into, "title")),
+      );
+      press(menu, "x");
+      check(bool, "X closes", false, opened^);
+      check(
+        string,
+        "X selects",
+        "true",
+        Js.to_string(Js.Unsafe.get(t, "aria-selected")),
+      );
+      Js.Unsafe.set(t, "aria-selected", Js.null);
+      trigger(
+        tree,
+        "ondragstart",
+        t,
+        [("dataTransfer", js(Js.Unsafe.obj([|("setData", noop)|])))],
+      );
+      let hover = y =>
+        trigger(tree, "ondragover", m, [("clientY", js(y))]);
+      hover(10);
+      check(
+        string,
+        "top edge",
+        "before",
+        Js.to_string(Js.Unsafe.get(m, "data-drop")),
+      );
+      hover(50);
+      check(
+        bool,
+        "no mark in the middle",
+        false,
+        Js.Opt.test(Js.Unsafe.get(m, "data-drop")),
+      );
+      trigger(tree, "ondrop", m, [("clientY", js(50))]);
+    },
+  );
+};
+
 let move_up =
   QuickAndSlow.law(
     ~quick=3,
     ~count=150,
     "K advances the first chosen sibling one place and gathers the rest in order",
-    QCheck.(pair(int_range(3, 12), int_bound(4095))),
-    ((count, bits)) => {
-      let idx = bits mod count;
+    QCheck.(pair(int_bound(9), int_bound(4095))),
+    ((extra, bits)) => {
+      let count = 3 + extra;
+      let idx = 1 + bits mod (count - 2);
       let source =
         List.init(count, ~f=i =>
           i == idx
@@ -1051,7 +1209,31 @@ let move_up =
       let seg = CorpusUtil.seg_of(source ++ "0");
       let entries = Outline.build(Outline.create(), seg);
       let paths = EntryPath.update(EntryPath.empty, entries);
-      let ids = List.map(entries, ~f=r => r.id);
+      /* Draw the selection from the mounted rows with a folded module
+         in the middle, independently of how commands find siblings. */
+      let folded = [List.nth_exn(entries, idx).id];
+      let panel =
+        Web.OutlineSidebar.view(
+          ~jump=_ => Ui_effect.Ignore,
+          ~toggle=_ => Ui_effect.Ignore,
+          ~marks=Tree.empty,
+          ~path=[],
+          Web.OutlineSidebar.create(~folded, ()),
+          entries,
+        )
+        |> H.unsafe_convert_exn;
+      let ids =
+        H.select(panel, ~selector=".outline-row")
+        |> List.map(
+             ~f=
+               fun
+               | H.Element({ attributes, _ }) =>
+                 List.Assoc.find_exn(attributes, "id", ~equal=String.equal)
+                 |> Web.OutlineFollow.id_of_row
+                 |> Option.value_exn
+               | Text(_)
+               | Widget => fail("row element"),
+           );
       let selected =
         List.filteri(ids, ~f=(i, _) =>
           i > 0 && i < count && bits land 1 lsl i != 0
@@ -1142,6 +1324,7 @@ let tests = (
     test_case("a test after a dot", `Quick, after_dot),
     test_case("repeated names have their own paths", `Quick, repeated),
   ]
+  @ [test_case("mounted row, menu and drop handlers", `Quick, row_events)]
   @ move_up
   @ [test_case("selection, keys and drop zones", `Quick, commands)]
   @ locations(~root=Exp)

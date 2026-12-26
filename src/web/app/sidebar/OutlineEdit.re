@@ -30,8 +30,15 @@ let create = () => {
 /* Cached row handlers must consult today's source even when no label
    or diagnostic changed. */
 let update = (t, context) => {
+  switch (t.context, context) {
+  | (Some(old), Some(next))
+      when
+        phys_equal(old.program, next.program)
+        && Haz3lcore.Sort.equal(old.root, next.root) =>
+    ()
+  | _ => t.checked = None /* new edition, even in the same drop zone */
+  };
   t.context = context;
-  t.checked = None;
 };
 let attr = (el: element, key) =>
   Js.Opt.to_option(el##getAttribute(Js.string(key)))

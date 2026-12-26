@@ -134,22 +134,12 @@ let landing = (~module_, ~result, ~fraction, id) =>
 /* A drop onto the parent means append. The last siblings are already
    there, even if reindenting them would change the whitespace. */
 let check = (~root, ~program, { siblings, parent }, ids, op: E.op) => {
+  let last = () => {
+    let tail = List.rev(siblings) |> List.take(_, List.length(ids));
+    List.equal(Id.equal, ids, List.rev_map(tail, ~f=r => r.id));
+  };
   switch (op, parent) {
-  | (Move(Into(d)), Some(p))
-      when
-        Id.equal(d, p)
-        && List.equal(
-             Id.equal,
-             ids,
-             List.map(
-               List.drop(
-                 siblings,
-                 List.length(siblings) - List.length(ids),
-               ),
-               ~f=r =>
-               r.id
-             ),
-           ) =>
+  | (Move(Into(d)), Some(p)) when Id.equal(d, p) && last() =>
     Error(E.describe(AlreadyThere))
   | (Move(_) | Duplicate | Delete, _) =>
     switch (E.apply(~root, program, ids, op)) {
