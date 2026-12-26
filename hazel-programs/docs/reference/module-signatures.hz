@@ -7,6 +7,7 @@
 
 # Signatures use curly-brace syntax in type position: #
 # { let name : Type; type T = Type; module Name : Signature } #
+# A signature can also hide a definition. See Hidden Types. #
 
 # 12. Module matching its signature #
 module M : {let x : Int} = {let x = 42} in
@@ -126,7 +127,7 @@ let t = Stack.top(Stack.push(1, Stack.empty)) in
 # 28. Error: a member that is left out is not in the module #
 let hidden = Stack.default in
 
-# 29. So may one that is written out as an argument #
+# 29. Error. A direct argument must have exactly the listed members. #
 let greet = fun (m : {let name : String}) -> "hello " ++ m.name in
 let g1 = greet({let first = "Ada"; let name = first ++ "!"}) in
 

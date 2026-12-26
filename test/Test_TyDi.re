@@ -740,6 +740,21 @@ let type_tests = (
       ~expect=Some("ule "),
     ),
     tydi_test(
+      ~name="A module offers its hidden type",
+      ~code="module M : { type MyType } = ? in let x : M.My¦",
+      ~expect=Some("Type"),
+    ),
+    tydi_test(
+      ~name="A module offers its hidden type function",
+      ~code="module M : { type MyType(a) } = ? in let x : M.My¦",
+      ~expect=Some("Type("),
+    ),
+    tydi_test(
+      ~name="A signature cannot supply its hidden type",
+      ~code="type S = { type MyType } in let x : S.My¦",
+      ~expect=None,
+    ),
+    tydi_test(
       ~name="Qualified type: dot label prefix match",
       ~code="module Mod = { type MyType = Int } in let x : Mod.My¦",
       ~expect=Some("Type"),

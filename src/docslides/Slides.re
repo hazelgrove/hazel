@@ -12,6 +12,7 @@ let all_slides: list((string, Haz3lcore.PersistentZipper.t)) =
     ("Tuples", [%blob "tuples.hz"]),
     ("Modules", [%blob "modules.hz"]),
     ("Module Signatures", [%blob "module-signatures.hz"]),
+    ("Hidden Types", [%blob "hidden-types.hz"]),
     ("Calls in Type Paths", [%blob "module-calls.hz"]),
     ("Tables", [%blob "tables.hz"]),
     ("Polymorphism", [%blob "polymorphism.hz"]),

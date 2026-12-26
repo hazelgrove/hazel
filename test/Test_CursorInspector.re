@@ -110,8 +110,8 @@ let view_of = (~sidebar=false, ~inject_global, info: Info.t): H.t => {
             ~marks,
             ~ty,
           )
-        | InfoSig({ cls, marks, member, ctx, _ }) =>
-          Web.CursorInspector.sig_view(~globals, ~ctx, cls, ~marks, ~member)
+        | InfoSig(info) =>
+          Web.CursorInspector.sig_view(~globals, info)
         | InfoLabel(info) =>
           Web.CursorInspector.label_info_view(~globals, info)
         | InfoPat({ cls, message, _ } as ip) =>
@@ -900,6 +900,11 @@ let tests = (
           | InfoSig({ user_term, _ }) => is_it(user_term.term)
           | _ => false
           };
+        shows(
+          "let m : { type T(a) } = ? in m",
+          ~is_at=at_sig(fun | SigType(_,None)=>true | _=>false),
+          "Hidden type T(a)",
+        );
         shows(
           "let m : { let x : Int; ? } = ? in m",
           ~is_at=
@@ -2406,6 +2411,13 @@ let tests = (
         check(
           list(pair(string, string)),
           "T and its parameter",
+          [("T", "Type alias"), ("a", "Type parameter")],
+          names("let x : { type T(a) } = ? in x")
+          |> List.sort(~compare=Poly.compare),
+        );
+        check(
+          list(pair(string, string)),
+          "An alias and its parameter",
           [("T", "Type alias"), ("a", "Type parameter")],
           names("let x : { type T(a) = [a]; let v : Int } = ? in x")
           |> List.sort(~compare=Poly.compare),

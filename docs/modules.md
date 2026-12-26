@@ -7,7 +7,8 @@ A module is a value, written as items in curly braces. Its type is a
 let m : { type T = Int; let x : T } = { type T = Int; let x = 1 } in m.x
 ```
 
-A type member is always written with a definition: `type T` alone is not a form, and in `type T = ?` the member is the unknown type.
+A module defines its type members. A signature can hide a definition by writing
+`type T` or `type T(a)`. Writing `type T = ?` leaves a hole in the definition.
 
 A signature is not a labeled tuple type: `{ let x : Int }` and `(x=Int)` are
 inconsistent with each other. The reference slides `modules.hz` and
@@ -38,35 +39,82 @@ member, and the items between them see the earlier one.
 
 ## Signatures
 
-The items of a signature are `let x : typ`, `type T = typ` and
+The items of a signature are `let x : typ`, `type T`, `type T = typ` and
 `module M : signature`. An item may mention the types and modules before it. A
-member without a type has type `?`. A signature declares a name once; values and
+value member without a type has type `?`. A signature declares a name once; values and
 modules share their names, and types have names of their own.
 
 A module that is checked against a signature has the members that the signature
 declares:
 
-- Each value has the declared type, and each type member the declared definition.
+- Each value has the declared type, and each visible definition must agree.
   An error in a member is shown at its definition. The type of a member that
   differs is unknown to the members after it, so none is marked for the same error.
 - A missing member is an error at the module.
 - A hole that could still be a member, `?` or `let ? = 1`, stands in for the
   missing ones, so they are not reported.
 
+### Hidden types
+
+A signature can promise a type and the operations on it while leaving the
+implementation free to choose a representation.
+
+```
+type Counter = { type T; let start : T; let next : T -> T; let read : T -> Int } in
+module A : Counter = {
+  type T = Int;
+  let start = 0;
+  let next(n) = n + 1;
+  let read(n) = n
+} in
+module B = A in
+B.read(A.next(B.start))
+```
+
+Inside `A`, `next` can add one because `T` is `Int`. Outside, `A.start` has type
+`A.T`. You can call `A.next` on it. Adding one, passing `1` to `A.read`, and
+comparing two values of type `A.T` with `==` are errors. Results, steps and
+probes still show the values.
+
+`B.T` and `A.T` are the same type. So is `P.Inner.T` after
+`module P = { module Inner = A }`. Writing `module B : Counter = A` gives
+`B` a fresh hidden type. A list or a conditional can contain either module.
+Give a computed module a name before using its hidden type. For example,
+`let m = if c then A else B in m.read(m.start)` uses `m.T` for both operations.
+
+A hidden type belongs to the module that supplies it. `Counter.T` has no
+definition to select. To return a value of a local hidden type, return a
+module that includes the defining module and the value. A program can show
+a final result of a hidden type directly. A function cannot yet use a
+module parameter's hidden type in its result or another parameter.
+
+Two views can operate on the same private values. For example, after
+defining `A` above, use its type as a parameter of both signatures.
+
+```
+type Reader(t) = { let read : t -> Int } in
+type Stepper(t) = { let next : t -> t } in
+module Read : Reader(A.T) = A in
+module Step : Stepper(A.T) = A in
+Read.read(Step.next(A.start))
+```
+
+A view can also declare `type T = A.T`. Both approaches keep the choice of
+`Int` private. Try the examples on the **Hidden Types** reference slide.
+
 ### Members a signature does not list
 
 A module may have more members than the signature in two cases. The others are then
 left out, values and types alike:
 
-1. **A module that is written out**, wherever it is checked: nothing else can use
-   them.
+1. **A module that is written out**, except as a direct function argument.
 2. **Any module at which the signature is written**: `(m : S)`, `let a : S = m`,
    `module M : S = m`, the last two also as items.
 
 ```
 let a : { let x : Int } = { let h = 1; let x = h } in a.x                 -- 1
 let a : { let x : Int } = { let h = 1; let x = h } in a.h                 -- error: no member h
-let f = fun (m : { let x : Int }) -> m.x in f({ let h = 1; let x = h })   -- 1
+let f = fun (m : { let x : Int }) -> m.x in f({ let h = 1; let x = h })   -- error at h
 let m = { let h = 1; let x = 2 } in (m : { let x : Int }).x               -- 2
 let m = { let h = 1; let x = 2 } in
 let f = fun (m : { let x : Int }) -> m.x in f(m)                          -- error at m

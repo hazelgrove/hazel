@@ -6716,10 +6716,15 @@ and resolved_utyp_to_info_map_once =
       switch (path_sig(m, t.ty)) {
       | Some(items) =>
         let items = ClosedSig.items(items);
-        let members = path_members(items);
+        let hidden = root_names_no_type(t.ty) || path_is_module ? [] :
+          List.filter_map(Sig.members(items),~f=fun
+            | Type(x,_,None) => Some(x)
+            | Val(_) | Type(_,_,Some(_)) => None);
+        let hidden_by_signature = List.mem(hidden,_,~equal=String.equal);
+        let members = List.filter(path_members(items),~f=Fn.non(hidden_by_signature));
         let marks =
           switch (label.term) {
-          | Label(name) when !root_names_no_type(t.ty) && Option.is_some(Sig.hidden_params(Sig.members(items),name)) =>
+          | Label(name) when hidden_by_signature(name) =>
             [Mark.HiddenType(SignatureOnly(name))]
           | Label(name)
               when
