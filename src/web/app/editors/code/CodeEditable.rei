@@ -163,7 +163,7 @@ module View: {
       ~show_active_eval: bool=?,
       ~expand_selection: bool=?,
       /* The code is a result, not a program: see CutTypes. */
-      ~shown: bool=?,
+      ~shown: bool,
       Model.t
     ) =>
     Virtual_dom.Vdom.Node.t;

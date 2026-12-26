@@ -53,13 +53,13 @@ let below_alias = (name: string, exp: Exp.t): Exp.t =>
   )
   |> Exp.fresh;
 
-/* The types statics records for the nodes of [exp], and the elaborated term,
-   with the names their type variables have there: neither is compared up to
-   renaming. */
-let same_names = (~what: string, exp: Exp.t, edited: Exp.t) => {
+/* Where a declaration above [exp] that it does not mention changes a type that
+   statics records for it, or the elaborated term, compared with the names their
+   type variables have there and not up to renaming. */
+let changed_below = (name: string, exp: Exp.t): list(string) => {
   let mk = Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)));
   let (before, elab) = mk(exp);
-  let (after, elab') = mk(edited);
+  let (after, elab') = mk(below_alias(name, exp));
   let types = (info: Info.t): list(Typ.t) =>
     switch (info) {
     | InfoExp({ ana, elab_syn_ty, syn_ty, _ }) => [ana, elab_syn_ty, syn_ty]
@@ -73,26 +73,31 @@ let same_names = (~what: string, exp: Exp.t, edited: Exp.t) => {
     | InfoDrv(_)
     | Secondary(_) => []
     };
-  let exactly = testable(Fmt.using(Typ.show, Fmt.string), Typ.equal);
-  Id.Map.iteri(before, ~f=(~key as id, ~data as info) =>
-    check(
-      list(exactly),
-      what,
-      types(info),
-      types(Id.Map.find_exn(after, id)),
-    )
-  );
   let body =
     switch (elab'.term) {
     | TyAlias(_, _, body) => body
     /* Elaboration drops an alias. */
     | _ => elab'
     };
-  check(
-    bool,
-    what ++ ": elaborated term",
-    true,
-    Equality.syntactic.exp(elab, body),
+  Id.Map.fold(before, ~init=[], ~f=(~key as id, ~data as info, changed) =>
+    switch (Id.Map.find(after, id)) {
+    | Some(info') when !List.equal(Typ.equal, types(info), types(info')) => [
+        "below type "
+        ++ name
+        ++ ": "
+        ++ String.concat(~sep=", ", List.map(types(info), ~f=Typ.show))
+        ++ " is now "
+        ++ String.concat(~sep=", ", List.map(types(info'), ~f=Typ.show)),
+        ...changed,
+      ]
+    | Some(_)
+    /* The tuple that closes a module has another id each time. */
+    | None => changed
+    }
+  )
+  @ (
+    Equality.syntactic.exp(elab, body)
+      ? [] : ["below type " ++ name ++ ": the elaborated term"]
   );
 };
 
@@ -103,6 +108,181 @@ let below_any_alias = [
   "typfun a -> type T = + N + C(a, T) in fun (x : T) -> C(?, x)",
   "type Tree(a) = + Leaf + Node(Tree(a), a, Tree(a)) in typfun b -> fun (t : Tree(b)) -> Node(t, ?, Leaf)",
 ];
+
+let mk = exp =>
+  fst(Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp));
+
+let holds = (faults: list(string)): bool =>
+  List.is_empty(faults)
+  || QCheck.Test.fail_report(String.concat(~sep="\n", faults));
+
+/* The name each type variable in [exp] has, by its id, and that each path of
+   types starts at, which may be a module's. */
+type names_found = {
+  variables: list((Id.t, TyVar.t)),
+  roots: list((Id.t, TyVar.t)),
+};
+let names_in = (exp: Exp.t): names_found => {
+  let found = ref([]);
+  let roots = ref([]);
+  /* Typ.map_term goes to a constructor of a sum as to a type of its name. */
+  let constructors = ref([]);
+  let f_typ = (continue, ty: Typ.t) => {
+    switch (ty.term) {
+    | ProdProjection({ term: Var(_), _ } as root, _) =>
+      roots := [Typ.rep_id(root), ...roots^]
+    | Var(x) => found := [(Typ.rep_id(ty), x), ...found^]
+    | Sum(ctrs) =>
+      constructors :=
+        List.concat_map(
+          ctrs,
+          ~f=
+            fun
+            | ConstructorMap.Variant(_, { ids, _ }, _) => ids
+            | BadEntry(_) => [],
+        )
+        @ constructors^
+    /* The names of any other form are in a type inside. */
+    | _ => ()
+    };
+    continue(ty);
+  };
+  ignore(Exp.map_term(~f_typ, exp): Exp.t);
+  let is_in = (ids, (id, _)) => List.mem(ids, id, ~equal=Id.equal);
+  let (roots, variables) = List.partition_tf(found^, ~f=is_in(roots^));
+  {
+    variables: List.filter(variables, ~f=one => !is_in(constructors^, one)),
+    roots,
+  };
+};
+
+/* A proposition in a type is resolved without statics, which goes through it
+   too and finds what each name in it means. A name must stand for the binding
+   that it has there, or be left as written if the proposition binds it. */
+let misread_in_propositions = (map: Statics.Map.t): list(string) =>
+  Id.Map.fold(map, ~init=[], ~f=(~key as _, ~data as info: Info.t, acc) =>
+    switch (info) {
+    | InfoPat({
+        user_term: { term: Asc(_, { term: ProofOf(written), _ }), _ },
+        ty: { term: ProofOf(resolved), _ },
+        ctx: outside,
+        _,
+      }) =>
+      let resolved = names_in(resolved);
+      let misread = (~meant, written, resolved) =>
+        List.filter_map(
+          written,
+          ~f=((id, x)) => {
+            let x = TyVar.of_written(TyVar.written(x));
+            let expected =
+              switch (Id.Map.find(map, id)) {
+              | Some(InfoTyp({ ctx, _ })) =>
+                meant(ctx, x)
+                |> Option.filter(~f=y =>
+                     Option.is_some(Ctx.lookup_tvar(outside, y))
+                     || Option.is_some(Ctx.lookup_var_named(outside, y))
+                   )
+                |> Option.value(~default=x)
+              /* Statics has an info for every type. */
+              | _ => Alcotest.fail("no info for " ++ TyVar.show(x))
+              };
+            let is = List.Assoc.find_exn(resolved, id, ~equal=Id.equal);
+            TyVar.equal(is, expected)
+              ? None
+              : Some(TyVar.show(is) ++ " for " ++ TyVar.show(expected));
+          },
+        );
+      let written = names_in(written);
+      misread(
+        ~meant=Ctx.lookup_in_term,
+        written.variables,
+        resolved.variables,
+      )
+      @ misread(
+          ~meant=
+            ctx =>
+              Ctx.lookup_root_in_term(~leads=Typ.is_path_root(ctx), ctx),
+          written.roots,
+          resolved.roots,
+        )
+      @ acc;
+    /* Every proposition that is drawn is in the annotation of a `let`. */
+    | _ => acc
+    }
+  );
+
+/* The errors, each at its term. */
+let marks_of = (exp: Exp.t): list(string) =>
+  Id.Map.fold(mk(exp), ~init=[], ~f=(~key as id, ~data as info, acc) =>
+    List.map(Info.marks_of(info), ~f=mark =>
+      Id.to_string(id) ++ ": " ++ Mark.Variants.to_name(mark)
+    )
+    @ acc
+  );
+
+/* Each `typfun`'s binder with an id of its own. */
+let with_own_binders = (exp: Exp.t): Exp.t =>
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) => {
+        let e: Exp.t = continue(e);
+        switch (e.term) {
+        | TypFun(tp, body, name) => {
+            ...e,
+            term: TypFun(TPat.fresh(tp.term), body, name),
+          }
+        /* No other binder is drawn twice. */
+        | _ => e
+        };
+      },
+    exp,
+  );
+
+let laws =
+  List.concat([
+    QuickAndSlow.law(
+      ~quick=100,
+      ~count=2000,
+      "Types that shadow each other are resolved to the bindings they name",
+      TypeScopes.arb_program(),
+      exp =>
+      holds(unresolved_types(mk(exp)))
+    ),
+    QuickAndSlow.law(
+      ~quick=150,
+      ~count=2000,
+      "A name in a proposition means there what statics finds it to mean",
+      TypeScopes.arb_program(),
+      exp =>
+      holds(misread_in_propositions(mk(exp)))
+    ),
+    QuickAndSlow.law(
+      ~quick=50,
+      ~count=2000,
+      "A type declared above a program renames nothing in it",
+      QCheck.pair(
+        TypeScopes.arb_program(),
+        QCheck.make(
+          QCheck.Gen.oneof_list(["T", "Unrelated"] @ TypeScopes.names),
+          ~print=Fn.id,
+        ),
+      ),
+      ((exp, name)) =>
+      holds(changed_below(name, exp))
+    ),
+    QuickAndSlow.law(
+      ~quick=100,
+      ~count=2000,
+      "A `typfun` in a copy of itself binds a type of its own",
+      TypeScopes.arb_program(~copies=true, ()),
+      exp =>
+      List.equal(
+        String.equal,
+        marks_of(exp),
+        marks_of(with_own_binders(exp)),
+      )
+    ),
+  ]);
 
 let tests = (
   "Statics.TypeBinders",
@@ -201,18 +381,19 @@ let tests = (
       "a type declared above a program renames no type variable in it",
       `Quick,
       () =>
-      List.iter(below_any_alias, ~f=src =>
-        List.iter(
-          ["a", "b", "T", "Tree", "Unrelated"],
-          ~f=name => {
-            let exp = parse_exp(src);
-            same_names(
-              ~what="type " ++ name ++ " above " ++ src,
-              exp,
-              below_alias(name, exp),
-            );
-          },
-        )
+      List.iter(
+        below_any_alias,
+        ~f=src => {
+          let exp = parse_exp(src);
+          List.iter(["a", "b", "T", "Tree", "Unrelated"], ~f=name =>
+            check(
+              list(string),
+              "type " ++ name ++ " above " ++ src,
+              [],
+              changed_below(name, exp),
+            )
+          );
+        },
       )
     ),
     /* Checked again, as a step does, an elaborated term has the names statics
@@ -282,5 +463,106 @@ let tests = (
         );
       },
     ),
-  ],
+    /* `z` has the type `n` that is declared above in each of these, and the two
+       propositions differ. */
+    test_case(
+      "a value of a type's name in a proof_of is no type, be it a module",
+      `Quick,
+      () => {
+        let mismatches = (~above, binding) => {
+          let p = "proof_of " ++ binding ++ " in (fun (z : n) -> true)(?) end";
+          above
+          ++ "type n = Int in let p : "
+          ++ p
+          ++ " = ? in type n = Bool in (p : "
+          ++ p
+          ++ ")"
+          |> parse_exp
+          |> statics
+          |> Test_Statics_Prelude.errors
+          |> List.length;
+        };
+        List.iter(
+          [
+            ("", "let n = 1"),
+            ("", "let n = { type T = Bool; let x = 1 }"),
+            (
+              "module M = { type T = Int } in type S = + M + B in ",
+              "let n = M",
+            ),
+            (
+              "type S = + M + B in ",
+              "module M = { type T = Bool } in let n = M",
+            ),
+            (
+              "",
+              "let n : { let x : a -> a } = { type T = Bool; let x = fun y -> y }",
+            ),
+            /* A proposition in the proposition */
+            (
+              "",
+              "let q : proof_of let n = { type T = Bool; let x = 1 } in (fun (z : n) -> true)(?) end = ? in let n = { type T = Bool; let x = 1 }",
+            ),
+          ],
+          ~f=((above, binding)) =>
+          check(int, above ++ binding, 1, mismatches(~above, binding))
+        );
+      },
+    ),
+    /* The signature's T is Int, but it is not put into the proposition: this
+       comes with the new prover (2950). */
+    test_case(
+      "KNOWN: a proof_of below a signature's type does not have the type's definition",
+      `Quick,
+      () =>
+      check(
+        list(string),
+        "a false error",
+        ["ExpectationMismatch"],
+        parse_exp(
+          "let id = typfun a -> fun (x : a) -> x in type T = Int in theorem q = id@<T>(1) == 1 in let m : { type T = Int; let p : proof_of id@<T>(1) == 1 end } = { type T = Int; let p = q } in 1",
+        )
+        /* [statics] fails on the T that is left. */
+        |> statics_unchecked
+        |> Test_Statics_Prelude.errors
+        |> List.concat_map(~f=snd)
+        |> List.map(~f=Mark.Variants.to_name),
+      )
+    ),
+    /* The outer `x` is of the outer `a`, and the inner `a` is another. */
+    test_case(
+      "a typfun in a copy of itself does not capture the outer's type",
+      `Quick,
+      () => {
+        let typfun = (tp, x, body) =>
+          TypeScopes.(
+            G.Exp.typ_fun(
+              tp,
+              G.Exp.fn(
+                G.Pat.asc(G.Pat.var(x), var("a")),
+                body,
+                None,
+                None,
+              ),
+              None,
+            )
+          );
+        let errors = inner => {
+          let outer = TypeScopes.G.TPat.var("a");
+          let x_at_a = TypeScopes.(G.Exp.asc(G.Exp.var("x"), var("a")));
+          typfun(outer, "x", typfun(inner(outer), "y", x_at_a))
+          |> marks_of
+          |> List.length;
+        };
+        check(
+          int,
+          "another binder",
+          1,
+          errors(_ => TypeScopes.G.TPat.var("a")),
+        );
+        check(int, "the same binder", 1, errors(Fn.id));
+      },
+    ),
+  ]
+  @ laws,
 );

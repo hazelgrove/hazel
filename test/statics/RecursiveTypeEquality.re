@@ -5,15 +5,17 @@ open Language;
 
 type binding =
   | Recursive(int)
-  | Universal(int);
+  /* Of a `poly` or an `abs`, which binder. */
+  | Universal(int, int);
 type node =
   | Link(int)
   | Leaf(Typ.t)
   | Shape(string, list(int))
   | Unordered(list(int))
-  /* A `poly` or an `abs`, by its name, and whether it names a variable. */
-  | Forall(string, bool, int)
-  | Bound(int);
+  /* A `poly` or an `abs`, by its name, and whether each binder names a
+     variable. */
+  | Forall(string, list(bool), int)
+  | Bound(int, int);
 
 let graph = ty => {
   let nodes = Stdlib.Hashtbl.create(32);
@@ -43,37 +45,41 @@ let graph = ty => {
       | Some(n) => [(n, binding), ...env]
       | None => env
       };
+    /* A name is the last binder's of it: `poly (x, y, x) -> x` is
+       `poly (z, y, x) -> x`. */
+    let forall = (former, tp, body) => {
+      let id = alloc();
+      let names = List.map(TPat.binders_of(tp), ~f=TPat.tyvar_of_utpat);
+      let env =
+        List.foldi(names, ~init=env, ~f=(i, env, name) =>
+          switch (name) {
+          | Some(n) => [(n, Universal(id, i)), ...env]
+          | None => env
+          }
+        );
+      let body = build(env, body);
+      Stdlib.Hashtbl.add(
+        nodes,
+        id,
+        Forall(former, List.map(names, ~f=Option.is_some), body),
+      );
+      id;
+    };
     switch (ty.term) {
     | Rec(tp, body) =>
       let id = alloc();
       let body = build(bind(tp, Recursive(id)), body);
       Stdlib.Hashtbl.add(nodes, id, Link(body));
       id;
-    | Poly(tp, body) =>
-      let id = alloc();
-      let body = build(bind(tp, Universal(id)), body);
-      Stdlib.Hashtbl.add(
-        nodes,
-        id,
-        Forall("poly", Option.is_some(TPat.tyvar_of_utpat(tp)), body),
-      );
-      id;
-    | TypAbs(tp, body) =>
-      let id = alloc();
-      let body = build(bind(tp, Universal(id)), body);
-      Stdlib.Hashtbl.add(
-        nodes,
-        id,
-        Forall("abs", Option.is_some(TPat.tyvar_of_utpat(tp)), body),
-      );
-      id;
+    | Poly(tp, body) => forall("poly", tp, body)
+    | TypAbs(tp, body) => forall("abs", tp, body)
     | TypParamAp(f, arg) =>
       put(Shape("type application", [sub(f), sub(arg)]))
     | TypTuple(ts) => put(Shape("type tuple", List.map(ts, ~f=sub)))
     | Var(n) =>
       switch (List.Assoc.find(env, n, ~equal=TyVar.equal)) {
       | Some(Recursive(id)) => put(Link(id))
-      | Some(Universal(id)) => put(Bound(id))
+      | Some(Universal(id, i)) => put(Bound(id, i))
       | None => put(Leaf(ty))
       }
     | Parens(t)
@@ -180,12 +186,13 @@ let equal = (a, b) => {
         let seen = [(a, b, bindings), ...seen];
         switch (na, nb) {
         | (Leaf(a), Leaf(b)) => Typ.fast_equal(a, b)
-        | (Bound(x), Bound(y)) =>
-          Option.equal(
-            Int.equal,
-            List.Assoc.find(bindings, x, ~equal=Int.equal),
-            Some(y),
-          )
+        | (Bound(x, i), Bound(y, j)) =>
+          Int.equal(i, j)
+          && Option.equal(
+               Int.equal,
+               List.Assoc.find(bindings, x, ~equal=Int.equal),
+               Some(y),
+             )
         | (Shape(x, xs), Shape(y, ys)) =>
           String.equal(x, y) && List.equal(go(seen, bindings), xs, ys)
         | (Unordered(xs), Unordered(ys)) =>
@@ -208,7 +215,7 @@ let equal = (a, b) => {
           match_all(xs, ys);
         | (Forall(former_a, named_a, x), Forall(former_b, named_b, y)) =>
           String.equal(former_a, former_b)
-          && Bool.equal(named_a, named_b)
+          && List.equal(Bool.equal, named_a, named_b)
           && {
             let bindings =
               [

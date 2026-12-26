@@ -5,6 +5,7 @@ module Info = StaticsBase.Info;
 type first_labels;
 let no_labels: first_labels;
 let first_labels: list(TupleEntry.t('e)) => first_labels;
+let first_of_labels: list(Label.t) => first_labels;
 /* How many of a tuple's entries repeat no label */
 let count_distinct: list(TupleEntry.t('e)) => int;
 /* The labels a tuple may have, in the order of its type and as a set */

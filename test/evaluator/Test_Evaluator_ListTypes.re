@@ -497,34 +497,20 @@ let steps_lawfully = ((v, (vs, us), ty)): bool => {
   keeps("::", Exp.cons(~ty, Ascriptions.cast(value(v), ty), vs))
   && keeps("@", Exp.list_concat(~ty, vs, us));
 };
-let random_steps = (~speed_level, ~count, name) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level,
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      QCheck.make(
-        rs => {
-          let any = () => exp(~size=1, random_ty(rs), rs);
-          /* As it is written, so that it is a list whatever is in it. */
-          let list = () => {
-            let ty = random_ty(~depth=1, rs);
-            Printf.sprintf(
-              "([%s, %s] : [%s])",
-              Printf.sprintf("(%s : ?)", exp(~size=0, ty, rs)),
-              Printf.sprintf("(%s : ?)", any()),
-              print_ty(less(ty, rs)),
-            );
-          };
-          (any(), (list(), list()), random_ty(rs));
-        },
-        ~print=
-          ((v, (vs, us), ty)) =>
-            String.concat(~sep="\n", [v, vs, us, print_ty(ty)]),
-      ),
-      steps_lawfully,
-    ),
-  );
+let steps = (rs): (string, (string, string), ty) => {
+  let any = () => exp(~size=1, random_ty(rs), rs);
+  /* As it is written, so that it is a list whatever is in it. */
+  let list = () => {
+    let ty = random_ty(~depth=1, rs);
+    Printf.sprintf(
+      "([%s, %s] : [%s])",
+      Printf.sprintf("(%s : ?)", exp(~size=0, ty, rs)),
+      Printf.sprintf("(%s : ?)", any()),
+      print_ty(less(ty, rs)),
+    );
+  };
+  (any(), (list(), list()), random_ty(rs));
+};
 
 /* Each type variable by its written name. Statics names one by the place that
    binds it, and two programs bind `R` at two places. */
@@ -784,6 +770,53 @@ let gives_the_same =
        QCheck_Util.show_core_exp(other),
      );
 };
+/* A value sent through types that agree with it, and some that lift a part of it
+   into a tuple of one label or give its lists less: in a row, as ascriptions or as
+   the parameter and result types of a function that is cast; and by one `let`
+   after the other, so that each cast is of a value that has taken those before it. */
+let in_a_row = (rs): (string, string) => {
+  let f = Printf.sprintf;
+  let one = xs => List.nth_exn(xs, below(List.length(xs), rs));
+  let base = random_ty(~depth=1, rs);
+  let (hold, value) =
+    one([
+      ("%", "%"),
+      ("[%]", "[%]"),
+      ("[%]", "[]"),
+      ("(Int, %)", "(1, %)"),
+    ]);
+  let at = (hold, part) =>
+    String.substr_replace_all(hold, ~pattern="%", ~with_=part);
+  let value = at(value, exp(~size=0, base, rs));
+  /* Two or three types by turns, as those that agree are one: what was lifted at
+     the one label is lifted again at the other. */
+  let turns =
+    List.map([print_ty(less(base, rs)), "(a=?)", "(b=?)"], ~f=at(hold))
+    |> List.permute(~random_state=Random.State.make([|below(1000, rs)|]))
+    |> List.take(_, 2 + below(2, rs));
+  let row =
+    List.init(4 + below(3, rs), ~f=i =>
+      List.nth_exn(turns, i % List.length(turns))
+    );
+  let casts = (~init) => List.fold(~init, ~f=f("((%s : ?) : %s)"));
+  let one_by_one = row =>
+    f("let x : ? = %s in\n", value)
+    ++ String.concat(List.map(row, ~f=f("let x : ? = (x : %s) in\n")))
+    ++ "x";
+  below(3, rs) == 0
+    ? (casts(row, ~init=value), one_by_one(row))
+    : (
+      f(
+        "(%s)(%s)",
+        casts(
+          List.map(row, ~f=ty => f("(%s -> %s)", ty, ty)),
+          ~init="(fun x -> x)",
+        ),
+        value,
+      ),
+      one_by_one(List.rev(row) @ row),
+    );
+};
 /* The same as shown, a recursive type and its unrolling counted as one, which
    they are: a value keeps the first that it was cast to. A list in a constructor
    has the type that the constructor has, which may say more than what a list by
@@ -797,39 +830,8 @@ let same_unrolled = (v, other) => {
     );
   String.equal(show(v), show(other));
 };
-let random_law = (~speed_level, ~count, ~print, ~holds, name, gen) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level,
-    QCheck.Test.make(~name, ~count, QCheck.make(gen, ~print), holds),
-  );
-
-let random_constructed = (~holds, ~speed_level, ~count, name) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level,
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      ~max_gen=count * 10,
-      QCheck.make(constructed, ~print=((types, src)) => types ++ src),
-      holds,
-    ),
-  );
-
-let random = (~holds=keeps_type, ~speed_level, ~count, name) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level,
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      ~max_gen=count * 10,
-      QCheck.make(
-        rs =>
-          exp(~size=1 + below(4, rs), List(random_ty(~depth=1, rs)), rs),
-        ~print=Fn.id,
-      ),
-      holds,
-    ),
-  );
+let random_list = (rs): string =>
+  exp(~size=1 + below(4, rs), List(random_ty(~depth=1, rs)), rs);
 
 /* A row on a value holds a type once and no two casts in a row that agree:
    those are one. One on a hole holds a type at most twice, and two that agree
@@ -867,17 +869,6 @@ let short_rows = (src: string): bool => {
      );
 };
 
-let random_casts = (~speed_level, ~count, name) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level,
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      QCheck.make(cast_often, ~print=Fn.id),
-      short_rows,
-    ),
-  );
-
 let one = src =>
   Alcotest.test_case(src, `Quick, () =>
     Alcotest.(check(bool, "keeps its type", true, keeps_type(src)))
@@ -889,6 +880,15 @@ let lawful = src =>
   Alcotest.test_case(src, `Quick, () =>
     Alcotest.(check(bool, "keeps the law", true, keeps_law(src)))
   );
+
+/* What the laws are tried on */
+let source = QCheck.make(~print=Fn.id);
+let two_programs =
+  QCheck.make(~print=((src, other)) => src ++ "\nand " ++ other);
+let types_and_value =
+  QCheck.make(constructed, ~print=((types, src)) => types ++ src);
+
+let law = QuickAndSlow.law;
 
 let tests = (
   "Evaluator.List: random lists keep their types",
@@ -1044,111 +1044,87 @@ let ys : [Int] = M.xs @ [("a" : ?)] in ys|},
     one({|let xs : ? = [1, "a"] in xs|}),
     one({|([1, "a"] : ?)|}),
     one({|(([1] : [Int]) @ (["a"] : [String]) : ?)|}),
-    random_casts(~speed_level=`Quick, ~count=25, "random casts in a row"),
-    random_casts(~speed_level=`Slow, ~count=2000, "random casts, more"),
-    random_law(
-      ~speed_level=`Quick,
-      ~count=60,
-      ~print=Fn.id,
-      ~holds=comes_to_an_end,
-      "casts to recursive types whose argument grows",
-      growing,
-    ),
-    random_law(
-      ~speed_level=`Slow,
-      ~count=1000,
-      ~print=Fn.id,
-      ~holds=comes_to_an_end,
-      "casts to recursive types whose argument grows, more",
-      growing,
-    ),
-    random_law(
-      ~speed_level=`Quick,
-      ~count=60,
-      ~print=((src, other)) => src ++ "\nand " ++ other,
-      ~holds=gives_the_same(~same=same_unrolled),
-      "a value that may be lifted, in a constructor",
-      lifted_in_constructor,
-    ),
-    random_law(
-      ~speed_level=`Slow,
-      ~count=1000,
-      ~print=((src, other)) => src ++ "\nand " ++ other,
-      ~holds=gives_the_same(~same=same_unrolled),
-      "a value that may be lifted, in a constructor, more",
-      lifted_in_constructor,
-    ),
-    random_law(
-      ~speed_level=`Quick,
-      ~count=60,
-      ~print=((src, other)) => src ++ "\nand " ++ other,
-      ~holds=gives_the_same(~same=same_within),
-      "a value beside one that may be lifted",
-      beside_lifted,
-    ),
-    random_law(
-      ~speed_level=`Slow,
-      ~count=1000,
-      ~print=((src, other)) => src ++ "\nand " ++ other,
-      ~holds=gives_the_same(~same=same_within),
-      "a value beside one that may be lifted, more",
-      beside_lifted,
-    ),
-    random_law(
-      ~speed_level=`Quick,
-      ~count=40,
-      ~print=((src, other)) => src ++ "\nand " ++ other,
-      ~holds=gives_the_same(~same=Exp.fast_equal),
-      "casts to a type variable",
-      instantiated,
-    ),
-    random_law(
-      ~speed_level=`Slow,
-      ~count=2000,
-      ~print=((src, other)) => src ++ "\nand " ++ other,
-      ~holds=gives_the_same(~same=Exp.fast_equal),
-      "casts to a type variable, more",
-      instantiated,
-    ),
-    random_constructed(
-      ~holds=casts_as_each_part,
-      ~speed_level=`Quick,
-      ~count=25,
-      "casts of random constructors",
-    ),
-    random_constructed(
-      ~holds=casts_as_each_part,
-      ~speed_level=`Slow,
-      ~count=2000,
-      "casts of random constructors, more",
-    ),
-    random_constructed(
-      ~holds=((types, src)) => keeps_law(types ++ src),
-      ~speed_level=`Quick,
-      ~count=15,
-      "random constructors, step by step",
-    ),
-    random_constructed(
-      ~holds=((types, src)) => keeps_law(types ++ src),
-      ~speed_level=`Slow,
-      ~count=500,
-      "random constructors, step by step, more",
-    ),
-    random_steps(~speed_level=`Quick, ~count=25, "random steps"),
-    random_steps(~speed_level=`Slow, ~count=2000, "random steps, more"),
-    random(
-      ~holds=keeps_law,
-      ~speed_level=`Quick,
-      ~count=15,
-      "a random list, step by step",
-    ),
-    random(
-      ~holds=keeps_law,
-      ~speed_level=`Slow,
-      ~count=300,
-      "a random list, step by step, more",
-    ),
-    random(~speed_level=`Quick, ~count=25, "a random list"),
-    random(~speed_level=`Slow, ~count=2000, "a random list, more"),
-  ],
+  ]
+  @ List.concat([
+      law(
+        ~quick=25,
+        ~count=2000,
+        "random casts in a row",
+        source(cast_often),
+        short_rows,
+      ),
+      law(
+        ~quick=30,
+        ~count=2000,
+        "casts in a row are the casts one by one",
+        two_programs(in_a_row),
+        gives_the_same(~same=Exp.fast_equal),
+      ),
+      law(
+        ~quick=25,
+        ~count=1000,
+        "casts to recursive types whose argument grows",
+        source(growing),
+        comes_to_an_end,
+      ),
+      law(
+        ~quick=25,
+        ~count=1000,
+        "a value that may be lifted, in a constructor",
+        two_programs(lifted_in_constructor),
+        gives_the_same(~same=same_unrolled),
+      ),
+      law(
+        ~quick=25,
+        ~count=1000,
+        "a value beside one that may be lifted",
+        two_programs(beside_lifted),
+        gives_the_same(~same=same_within),
+      ),
+      law(
+        ~quick=40,
+        ~count=2000,
+        "casts to a type variable",
+        two_programs(instantiated),
+        gives_the_same(~same=Exp.fast_equal),
+      ),
+      law(
+        ~quick=12,
+        ~count=2000,
+        "casts of random constructors",
+        types_and_value,
+        casts_as_each_part,
+      ),
+      law(
+        ~quick=8,
+        ~count=500,
+        "random constructors, step by step",
+        types_and_value,
+        ((types, src)) =>
+        keeps_law(types ++ src)
+      ),
+      law(
+        ~quick=25,
+        ~count=2000,
+        "random steps",
+        QCheck.make(steps, ~print=((v, (vs, us), ty)) =>
+          String.concat(~sep="\n", [v, vs, us, print_ty(ty)])
+        ),
+        steps_lawfully,
+      ),
+      law(
+        ~quick=15,
+        ~count=300,
+        "a random list, step by step",
+        source(random_list),
+        keeps_law,
+      ),
+      law(
+        ~quick=25,
+        ~count=2000,
+        "a random list",
+        source(random_list),
+        keeps_type,
+      ),
+    ]),
 );

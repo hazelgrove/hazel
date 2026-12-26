@@ -281,7 +281,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | Atom(String) => string("hello")
       | Atom(Nat) => nat(Bigint.one)
       | DrvQuote => drv_exp(DrvGrammar.placeholder(), DrvSort.Jdmt)
-      | ListLit => list_lit([])
+      | ListLit => list_lit(~ty=Typ.unknown(SynSwitch), [])
       | Constructor => constructor("A", None)
       | Fun => fn(Pat.var("x"), var("x"), None, None)
       | TypFun => typ_fun(TPat.var("x"), empty_hole(), None)
@@ -318,13 +318,14 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
         filter(StepperFilter.residue(0, (Step, One)), empty_hole())
       | Closure => closure(Environment.empty, empty_hole())
       | Parens => parens(empty_hole())
-      | Cons => cons(empty_hole(), empty_hole())
+      | Cons => cons(~ty=Typ.unknown(SynSwitch), empty_hole(), empty_hole())
       | UnOp(op) => un_op(op, empty_hole())
       | BinOp(op) => bin_op(op, empty_hole(), empty_hole())
       | BuiltinFun => builtin_fun("string_compare")
       | Match => match(empty_hole(), [])
       | Asc => asc(empty_hole(), Typ.string())
-      | ListConcat => list_concat(empty_hole(), empty_hole())
+      | ListConcat =>
+        list_concat(~ty=Typ.unknown(SynSwitch), empty_hole(), empty_hole())
       | Projector =>
         projector(
           {
