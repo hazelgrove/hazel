@@ -1644,6 +1644,10 @@ let module_lines =
         |> String.substr_replace_all(
              ~pattern="(poly a -> a -> a)",
              ~with_="a -> a",
+           )
+        |> String.substr_replace_all(
+             ~pattern="poly a -> a -> a",
+             ~with_="a -> a",
            );
       let expected = read(as_let(members)) |> List.map(~f=as_let_shows);
       let found =

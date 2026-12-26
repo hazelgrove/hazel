@@ -628,9 +628,7 @@ let member_definition: (Ctx.t, t) => option(t);
    unknown for nothing. */
 let path_definition: (Ctx.t, t) => t;
 
-/* ~expand restricts which alias names get expanded (default: all). Used
-   by module lowering to expand only module-LOCAL aliases when a member
-   type escapes its scope, keeping global/builtin aliases compact.
+/* ~expand restricts which alias names get expanded (default: all).
    With ~apply false a type application is kept, though not those inside it:
    its callee and arguments are normalized in full.
 
@@ -662,6 +660,11 @@ let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
    [keep] may stay named. */
 let leave_scope:
   (~keep: list(TyVar.t)=?, ~inner: Ctx.t, ~outer: Ctx.t, t) => t;
+
+/* [ty] with each free name that [def] defines replaced by its definition, and
+   the names in that in turn. Aliases, each defined by older ones, come to an
+   end. */
+let spell_out: (~def: TyVar.t => option(t), t) => t;
 
 /* Members of a signature a type-level path may continue through
    (`M.P.T`), as a path is read: value members whose type is a

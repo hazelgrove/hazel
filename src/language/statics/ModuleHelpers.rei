@@ -40,8 +40,6 @@ type pat_expectation =
 let expected_pat_type:
   (~ctx: Ctx.t, list(Sig.member), Pat.t) => option(pat_expectation);
 
-/* Keep the last binding of each member name and kind. */
-let exports: list(Sig.t) => list(Sig.t);
 let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
 /* The items of the list the analyzed signature declares. */
 let declared_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
@@ -52,7 +50,12 @@ let extra_members:
 /* Gives each of them its error at its name in the items. The marks returned are
    of those without a name there, for the module. */
 let mark_extra_members:
-  (list(Mod.t), (list(Var.t), list(Var.t)), StaticsBase.Map.t) =>
+  (
+    ~exported_by: Mod.t => exported,
+    list(Mod.t),
+    (list(Var.t), list(Var.t)),
+    StaticsBase.Map.t
+  ) =>
   (list(Mark.t), StaticsBase.Map.t);
 
 /* Use the expected type for disagreements already reported on an item. */

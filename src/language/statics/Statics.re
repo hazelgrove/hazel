@@ -116,10 +116,13 @@ type let_finished = {
 };
 
 /* `type T = def`, analyzed before the scope it binds over: see
-   [uexp_to_info_map]'s `alias_binding`. */
-type alias_binding = {
+   [type_decl_to_info_map]. */
+type type_declared = {
+  /* The declaration, unless its head names no alias. */
+  bound: option(TypeDecl.t),
   ctx_scope: Ctx.t, /* binds the alias and its constructors */
   def_info: Info.typ,
+  co_ctx: CoCtx.t,
 };
 
 /* The items of a module body checked in order: see [uexp_to_info_map]'s
@@ -222,8 +225,6 @@ let rec ascribes_all_variables = (p: Pat.t): bool =>
    labeled tuple type written there has the part looked at twice, once for its
    type alone (see the end of uexp_to_info_map). If that pass went into such
    parts of its own, the passes would double at each level of nesting.
-
-   Nothing may read what comes of such a part, be it by way of the info map:
 
    Nothing may read what comes of such a part, be it by way of the info map. */
 let parts_type_ignores = (ctx: Ctx.t, e: Exp.t): list(Exp.t) => {
@@ -1319,38 +1320,6 @@ and uexp_to_info_map_core =
             p_ana.probe_targets,
             b.def.probe_targets,
           ]),
-      },
-      m,
-    );
-  };
-  /* [decl], a type declaration read where [ctx] is in scope, before the scope
-     it binds over is analyzed. [ctx_scope] binds it and its constructors. */
-  let alias_binding =
-      (~ctx, ~ancestors=ancestors_inclusive, decl: TypeDecl.t, m)
-      : (alias_binding, Map.t) => {
-    let ctx_alias = TypeDecl.bind(ctx, decl);
-    /* Where the definition's info is read. The alias is in scope there, as it
-       was where its names were resolved. */
-    let ctx_def =
-      switch (decl.meaning) {
-      | Plain => TypeDecl.bind(~kind=Abstract, ctx, decl)
-      | Recursive(_) => ctx_alias
-      };
-    /* The definition as resolved, where the alias and any head parameters
-       bind themselves, so the info names each binder as [decl.typ] does. */
-    let (def_info, m) =
-      resolved_utyp_to_info_map(
-        ~only_type,
-        ~ctx=TypeDecl.bind_params(ctx_def, decl.params),
-        ~ancestors,
-        ~expects=TypExpectation.AnyKindExpected,
-        decl.def,
-        m,
-      );
-    (
-      {
-        ctx_scope: TypeDecl.bind_constructors(ctx_alias, decl),
-        def_info,
       },
       m,
     );
@@ -3682,91 +3651,47 @@ and uexp_to_info_map_core =
         m,
       );
     | TyAlias(typat, utyp, body) =>
-      switch (TypeDecl.resolve(ctx, typat, utyp)) {
-      /* A base type's name is not an alias's: it is marked, and binds
-         nothing. */
-      | Some(decl) when !Ctx.is_base_typ(decl.written) =>
-        let (head, m) =
-          utpat_to_info_map(
-            ~only_type,
-            ~at_alias_head=true,
-            ~alias_kind=decl.kind,
-            ~ctx,
-            ~ancestors=ancestors_inclusive,
-            ~warnings=Warning.type_binding(ctx, decl.binder, decl.typ),
-            typat,
-            m,
-          );
-        let (a, m) = alias_binding(~ctx, decl, m);
-        let (
-          {
-            co_ctx,
-            probe_targets,
-            elab_syn_ty: ty_body,
-            syn_ty: syn_ty_body,
-            _,
-          }: Info.exp,
-          body_elab,
-          m,
-        ) =
-          go(~ctx=a.ctx_scope, ~ana, body, m);
-        /* Make sure types don't escape their scope. The elaborated body
-           mentions no alias: a type is written out where it goes into an
-           elaborated term (embedded_typ). */
-        let escape = ty =>
-          Typ.leave_scope(~inner=a.ctx_scope, ~outer=ctx, ty)
-          |> Typ.subst(decl.typ, decl.binder);
-        add(
-          ~elab_term=body_elab,
-          ~elab_syn_ty=escape(ty_body),
-          ~syn_ty=escape(syn_ty_body),
-          ~marks=[],
-          ~co_ctx=CoCtx.union([head.co_ctx, a.def_info.co_ctx, co_ctx]),
-          ~probe_targets,
+      let (d, m) =
+        type_decl_to_info_map(
+          ~only_type,
+          ~ctx,
+          ~ancestors=ancestors_inclusive,
+          ~decl=TypeDecl.resolve(ctx, typat, utyp),
+          typat,
+          utyp,
           m,
         );
-      | Some(_)
-      | None =>
-        let (head, m) =
-          utpat_to_info_map(
-            ~at_alias_head=true,
-            ~only_type,
-            ~ctx,
-            ~ancestors=ancestors_inclusive,
-            typat,
-            m,
-          );
-        let (
-          {
-            co_ctx,
-            probe_targets,
-            elab_syn_ty: ty_body,
-            syn_ty: syn_ty_body,
-            _,
-          }: Info.exp,
-          body_elab,
-          m,
-        ) =
-          go(~ctx, ~ana, body, m);
-        let (def, m) =
-          utyp_to_info_map(
-            ~only_type,
-            ~ctx,
-            ~ancestors=ancestors_inclusive,
-            ~expects=TypExpectation.AnyKindExpected,
-            utyp,
-            m,
-          );
-        add(
-          ~elab_term=body_elab,
-          ~elab_syn_ty=ty_body,
-          ~syn_ty=syn_ty_body,
-          ~marks=[],
-          ~co_ctx=CoCtx.union([head.co_ctx, def.co_ctx, co_ctx]),
-          ~probe_targets,
-          m,
-        );
-      }
+      let (
+        {
+          co_ctx,
+          probe_targets,
+          elab_syn_ty: ty_body,
+          syn_ty: syn_ty_body,
+          _,
+        }: Info.exp,
+        body_elab,
+        m,
+      ) =
+        go(~ctx=d.ctx_scope, ~ana, body, m);
+      /* Make sure types don't escape their scope. The elaborated body
+         mentions no alias: a type is written out where it goes into an
+         elaborated term (embedded_typ). */
+      let escape = ty =>
+        switch (d.bound) {
+        | Some(decl) =>
+          Typ.leave_scope(~inner=d.ctx_scope, ~outer=ctx, ty)
+          |> Typ.subst(decl.typ, decl.binder)
+        | None => ty
+        };
+      add(
+        ~elab_term=body_elab,
+        ~elab_syn_ty=escape(ty_body),
+        ~syn_ty=escape(syn_ty_body),
+        ~marks=[],
+        ~co_ctx=CoCtx.union([d.co_ctx, co_ctx]),
+        ~probe_targets,
+        m,
+      );
     | Use(typ, body) =>
       let (typ, m) =
         utyp_to_info_map(
@@ -3912,17 +3837,15 @@ and uexp_to_info_map_core =
             m,
           )
           : (let_finished, checked_items, Map.t) => {
-        /* The names it binds, each with the label of its member, of the
-           members it exports. */
-        /* A pattern that binds a name twice has its error there. */
-        let labels =
+        /* The names of the members it exports, each with its label. A pattern
+           that binds a name twice has its error there. */
+        let exported =
           Pat.bound_vars(p)
           |> List.stable_dedup(~compare=String.compare)
-          |> List.map(~f=x => (x, Mod.label(item, x)));
-        let exported =
-          List.filter(labels, ~f=((_, label)) =>
-            List.mem(exported_by(item).values, label, ~equal=String.equal)
-          );
+          |> List.map(~f=x => (x, Mod.label(item, x)))
+          |> List.filter(~f=((_, label)) =>
+               List.mem(exported_by(item).values, label, ~equal=String.equal)
+             );
         let expected =
           List.concat_map(
             ~f=
@@ -3976,7 +3899,7 @@ and uexp_to_info_map_core =
             m,
           );
         let members =
-          List.filter_map(labels, ~f=((x, label)) =>
+          List.filter_map(exported, ~f=((x, label)) =>
             Ctx.lookup_var(b.ctx_scope, x)
             |> Option.map(~f=(entry: Ctx.var_entry) =>
                  member(
@@ -4091,20 +4014,19 @@ and uexp_to_info_map_core =
               );
             (with_item(c, item, ModLet(f.p_elab, f.def_elab)), m);
           | ModType(tpat, def) =>
-            switch (TypeDecl.resolve(ctx, tpat, def)) {
+            let (d, m) =
+              type_decl_to_info_map(
+                ~only_type,
+                ~ctx,
+                ~ancestors,
+                ~decl=TypeDecl.resolve(ctx, tpat, def),
+                tpat,
+                def,
+                m,
+              );
+            switch (d.bound) {
             /* Bound as a `type` alias is. The member is named by its label. */
-            | Some(decl) when !Ctx.is_base_typ(decl.written) =>
-              let (head, m) =
-                utpat_to_info_map(
-                  ~only_type,
-                  ~at_alias_head=true,
-                  ~alias_kind=decl.kind,
-                  ~ctx,
-                  ~ancestors,
-                  tpat,
-                  m,
-                );
-              let (a, m) = alias_binding(~ctx, ~ancestors, decl, m);
+            | Some(decl) =>
               let label = TyVar.written(decl.written);
               let exported = Option.is_some(exported_by(item).type_);
               /* The last declaration of the name is the member the signature
@@ -4114,19 +4036,19 @@ and uexp_to_info_map_core =
                 | Some(expected)
                     when
                       exported
-                      && !Typ.is_consistent(a.ctx_scope, decl.typ, expected) => (
+                      && !Typ.is_consistent(d.ctx_scope, decl.typ, expected) => (
                     [label],
                     add_info(
                       IdTagged.ids(def),
                       Info.InfoTyp({
-                        ...a.def_info,
+                        ...d.def_info,
                         marks: [
                           ModuleTypeMemberMismatch({
                             name: label,
                             expected,
                             actual: def,
                           }),
-                          ...a.def_info.marks,
+                          ...d.def_info.marks,
                         ],
                         message: None,
                       }),
@@ -4138,15 +4060,14 @@ and uexp_to_info_map_core =
                 };
               let (c, m) =
                 go_rest(
-                  ~ctx=a.ctx_scope,
+                  ~ctx=d.ctx_scope,
                   ~siblings=
                     exported
                       ? [(decl.name, Grammar.TypeRoot(label)), ...siblings]
                       : siblings,
                   m,
                 );
-              let co_ctx =
-                CoCtx.union([head.co_ctx, a.def_info.co_ctx, c.co_ctx]);
+              let co_ctx = CoCtx.union([d.co_ctx, c.co_ctx]);
               let m =
                 add_item(
                   ~ctx,
@@ -4173,35 +4094,28 @@ and uexp_to_info_map_core =
               (
                 {
                   ...c,
-                  members: [
-                    Sig.type_item(
-                      ~id=TPat.rep_id(decl.binder),
-                      label,
-                      export(~siblings, ctx, decl.typ),
-                    ),
-                    ...c.members,
-                  ],
+                  members:
+                    exported
+                      ? [
+                        Sig.type_item(
+                          ~id=TPat.rep_id(decl.binder),
+                          label,
+                          export(~siblings, ctx, decl.typ),
+                        ),
+                        ...c.members,
+                      ]
+                      : c.members,
                   mismatched_types: mismatched @ c.mismatched_types,
                   co_ctx,
                 },
                 m,
               );
-            | Some(_)
             | None =>
-              let (co_ctx, m) =
-                type_item_to_info_map(
-                  ~only_type,
-                  ~ctx,
-                  ~ancestors,
-                  tpat,
-                  def,
-                  m,
-                );
               let (c, m) = go_rest(~ctx, ~siblings, m);
               /* One without a name yet may be any member, as a hole item. */
               let c =
                 Mod.is_hole_item(item) ? with_item(c, item, EmptyHole) : c;
-              let co_ctx = CoCtx.union([co_ctx, c.co_ctx]);
+              let co_ctx = CoCtx.union([d.co_ctx, c.co_ctx]);
               let m =
                 add_item(
                   ~ctx,
@@ -4218,7 +4132,7 @@ and uexp_to_info_map_core =
                 },
                 m,
               );
-            }
+            };
           | ModExp(e) =>
             /* A bare expression item is its expression: they share ids, the
                expression's info is the item's, and its parent is the
@@ -4255,11 +4169,13 @@ and uexp_to_info_map_core =
                 ~id=Mod.rep_id(item),
                 ~typ=e.elab_syn_ty,
               );
+            let exported =
+              List.mem(exported_by(item).values, x, ~equal=String.equal);
             let (c, m) =
               go_rest(
                 ~ctx=ctx_rest,
                 ~siblings=
-                  List.mem(exported_by(item).values, x, ~equal=String.equal)
+                  exported
                     ? [(name, Grammar.ValueRoot(x)), ...siblings] : siblings,
                 m,
               );
@@ -4278,12 +4194,15 @@ and uexp_to_info_map_core =
               with_item(
                 {
                   ...c,
-                  members: [
-                    Sig.item_of_member(
-                      Val(x, export(~siblings, ctx, e.elab_syn_ty)),
-                    ),
-                    ...c.members,
-                  ],
+                  members:
+                    exported
+                      ? [
+                        Sig.item_of_member(
+                          Val(x, export(~siblings, ctx, e.elab_syn_ty)),
+                        ),
+                        ...c.members,
+                      ]
+                      : c.members,
                   co_ctx,
                   probe_targets:
                     SubexpProbeTargets.union_all([
@@ -4345,7 +4264,7 @@ and uexp_to_info_map_core =
           };
         };
       let (c, m) = go_items(~ctx, ~siblings=[], items, m);
-      let have_items = ModuleHelpers.exports(c.members);
+      let have_items = c.members;
       let as_sig = items =>
         Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
       /* [syn_items] are the members with what is marked in one, or not known of
@@ -4376,6 +4295,7 @@ and uexp_to_info_map_core =
             };
           let (extra_marks, m) =
             ModuleHelpers.mark_extra_members(
+              ~exported_by,
               items,
               ModuleHelpers.extra_members(~ana_items, have_items),
               m,
@@ -6626,6 +6546,7 @@ and resolved_utyp_to_info_map_once =
                   scope.written,
                   marks(scope.closed),
                   scope.member,
+                  Some(scope),
                 ),
             scopes,
           ),
@@ -6633,7 +6554,7 @@ and resolved_utyp_to_info_map_once =
         );
       | Closed(items) => (
           List.map(
-            ~f=item => (ctx, item, [], Sig.member_of_item(item)),
+            ~f=item => (ctx, item, [], Sig.member_of_item(item), None),
             ClosedSig.items(items),
           ),
           utyp,
@@ -6643,7 +6564,7 @@ and resolved_utyp_to_info_map_once =
       List.fold_map(
         scoped,
         ~init=m,
-        ~f=(m, (ctx_item, item, marks, member)) => {
+        ~f=(m, (ctx_item, item, marks, member, scope)) => {
           let (co_ctx, _, m) =
             sig_to_info_map(
               ~only_type,
@@ -6651,6 +6572,7 @@ and resolved_utyp_to_info_map_once =
               ~ancestors=ancestors_inclusive,
               ~marks,
               ~member,
+              ~scope,
               item,
               m,
             );
@@ -7070,9 +6992,17 @@ and mod_to_info_map =
       any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, Pat(p), m);
     (CoCtx.union([co_ctx_e, co_ctx_p]), Mod(m_term), add_mod_info(m));
   | ModType(tp, t) =>
-    let (co_ctx, m) =
-      type_item_to_info_map(~only_type, ~ctx, ~ancestors, tp, t, m);
-    (co_ctx, Mod(m_term), add_mod_info(m));
+    let (d, m) =
+      type_decl_to_info_map(
+        ~only_type,
+        ~ctx,
+        ~ancestors,
+        ~decl=TypeDecl.resolve(ctx, tp, t),
+        tp,
+        t,
+        m,
+      );
+    (d.co_ctx, Mod(m_term), add_mod_info(m));
   | ModExp(e) =>
     /* Its expression's info is the item's: they share ids. */
     let (co_ctx, _, m) =
@@ -7090,41 +7020,107 @@ and mod_to_info_map =
     (co_ctx, Mod(m_term), add_mod_info(m));
   };
 }
-/* The item `type tp = t` of a signature, or of a module that is not properly
-   positioned. [tp] is the head of a type alias, whose parameters [t] may
-   mention, and [t] may be a type function. The alias is in scope where ctx
-   binds it, which it does for a signature's item (TypeDecl.sig_item_scopes). */
-and type_item_to_info_map =
-    (~only_type, ~ctx, ~ancestors, tp: TPat.t, t: Typ.t, m: Map.t)
-    : (CoCtx.t, Map.t) => {
-  let params =
-    TPat.alias_head(tp)
-    |> Option.value_map(~default=[], ~f=((_, _, params)) => params);
-  let ctx_def =
-    List.fold_left(params, ~init=ctx, ~f=(ctx, param) =>
-      Typ.bind_tpat_abstract(~site=false, ~skip_base=true, ctx, param) |> fst
-    );
-  let (def, m) =
-    utyp_to_info_map(
+/* The declaration `type tpat = def` where [ctx] is in scope, in an expression,
+   a module or a signature alike: its head, its definition and its warnings.
+   [decl] is what it means there (TypeDecl.resolve). */
+and type_decl_to_info_map =
+    (
       ~only_type,
-      ~ctx=ctx_def,
+      ~ctx,
       ~ancestors,
-      ~expects=TypExpectation.AnyKindExpected,
-      t,
-      m,
-    );
-  let (head, m) =
+      ~decl: option(TypeDecl.t),
+      tpat: TPat.t,
+      def: Typ.t,
+      m: Map.t,
+    )
+    : (type_declared, Map.t) => {
+  let head = (~alias_kind, ~warnings=[], m) =>
     utpat_to_info_map(
       ~only_type,
       ~at_alias_head=true,
-      ~alias_kind=
-        TypKind.arrows(List.map(params, ~f=_ => TypKind.Type), def.typ_kind),
+      ~alias_kind,
       ~ctx,
       ~ancestors,
-      TPat.to_written(tp),
+      ~warnings,
+      TPat.to_written(tpat),
       m,
     );
-  (CoCtx.union([head.co_ctx, def.co_ctx]), m);
+  switch (decl) {
+  | Some(decl) when !Ctx.is_base_typ(decl.written) =>
+    let (head, m) =
+      head(
+        ~alias_kind=decl.kind,
+        ~warnings=Warning.type_binding(ctx, decl.binder, decl.typ),
+        m,
+      );
+    let ctx_alias = TypeDecl.bind(ctx, decl);
+    /* Where the definition's info is read. The alias is in scope there, as it
+       was where its names were resolved. */
+    let ctx_def =
+      switch (decl.meaning) {
+      | Plain => TypeDecl.bind(~kind=Abstract, ctx, decl)
+      | Recursive(_) => ctx_alias
+      };
+    /* The definition as resolved, where the alias and any head parameters
+       bind themselves, so the info names each binder as [decl.typ] does. */
+    let (def_info, m) =
+      resolved_utyp_to_info_map(
+        ~only_type,
+        ~ctx=TypeDecl.bind_params(ctx_def, decl.params),
+        ~ancestors,
+        ~expects=TypExpectation.AnyKindExpected,
+        decl.def,
+        m,
+      );
+    (
+      {
+        bound: Some(decl),
+        ctx_scope: TypeDecl.bind_constructors(ctx_alias, decl),
+        def_info,
+        co_ctx: CoCtx.union([head.co_ctx, def_info.co_ctx]),
+      },
+      m,
+    );
+  /* A base type's name is not an alias's: it is marked, and binds nothing. The
+     parameters of such a head are still those of the definition. */
+  | Some(_)
+  | None =>
+    let params =
+      TPat.alias_head(tpat)
+      |> Option.value_map(~default=[], ~f=((_, _, params)) => params);
+    let ctx_def =
+      List.fold_left(params, ~init=ctx, ~f=(ctx, param) =>
+        Typ.bind_tpat_abstract(~site=false, ~skip_base=true, ctx, param)
+        |> fst
+      );
+    let (def_info, m) =
+      utyp_to_info_map(
+        ~only_type,
+        ~ctx=ctx_def,
+        ~ancestors,
+        ~expects=TypExpectation.AnyKindExpected,
+        def,
+        m,
+      );
+    let (head, m) =
+      head(
+        ~alias_kind=
+          TypKind.arrows(
+            List.map(params, ~f=_ => TypKind.Type),
+            def_info.typ_kind,
+          ),
+        m,
+      );
+    (
+      {
+        bound: None,
+        ctx_scope: ctx,
+        def_info,
+        co_ctx: CoCtx.union([head.co_ctx, def_info.co_ctx]),
+      },
+      m,
+    );
+  };
 }
 and sig_to_info_map =
     (
@@ -7134,12 +7130,13 @@ and sig_to_info_map =
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~marks: list(Mark.t)=[],
       ~member: option(Sig.member)=None,
+      ~scope: option(TypeDecl.sig_item_scope)=None,
       s_term: Sig.t,
       m: Map.t,
     )
     : (CoCtx.t, Any.t, Map.t) => {
   /* ctx is where the item is written: in a signature, the type members
-     before it are in scope. */
+     before it are in scope. [scope] is how the signature read it. */
   let ids = IdTagged.ids(s_term);
   let cls = Cls.Sig(Sig.cls_of_term(s_term.term));
   let own_marks: list(Mark.t) =
@@ -7196,9 +7193,14 @@ and sig_to_info_map =
       );
     (p.typ_co_ctx, Sig(s_term), add_sig_info(m));
   | SigType(tp, t) =>
-    let (co_ctx, m) =
-      type_item_to_info_map(~only_type, ~ctx, ~ancestors, tp, t, m);
-    (co_ctx, Sig(s_term), add_sig_info(m));
+    let decl =
+      switch (scope) {
+      | Some(scope) => scope.decl
+      | None => TypeDecl.resolve(ctx, tp, t)
+      };
+    let (d, m) =
+      type_decl_to_info_map(~only_type, ~ctx, ~ancestors, ~decl, tp, t, m);
+    (d.co_ctx, Sig(s_term), add_sig_info(m));
   | SigModule(mp) =>
     let (co_ctx, _, m) =
       any_to_info_map(~only_type, ~ctx, ~ancestors, MPat(mp), m);

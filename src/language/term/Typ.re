@@ -4797,6 +4797,17 @@ let sig_module_member_names = (ctx: Ctx.t, items: list(Sig.t)): list(Var.t) => {
     );
 };
 
+let rec spell_out = (~def: TyVar.t => option(t), ty: t): t =>
+  switch (
+    List.find_map(free_vars(ty), ~f=x =>
+      Option.map(def(x), ~f=defined => (x, defined))
+    )
+  ) {
+  | Some((x, defined)) =>
+    spell_out(~def, subst(defined, Var(x) |> TPat.fresh, ty))
+  | None => ty
+  };
+
 /* Where in a type a function is: under the value members [members], at [ty]. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type fun_in = {

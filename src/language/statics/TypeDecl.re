@@ -31,23 +31,13 @@ let without_lookalikes =
       ~siblings: list((TyVar.t, Grammar.member_root)),
       ty: Typ.t,
     )
-    : Typ.t => {
-  let rec go = (ty: Typ.t): Typ.t => {
-    let lookalike =
-      List.find_map(Typ.free_vars(ty), ~f=x =>
-        List.mem(members, TyVar.written(x), ~equal=String.equal)
-        && !List.Assoc.mem(siblings, x, ~equal=TyVar.equal)
-        && Ctx.is_alias(ctx, x)
-          ? Ctx.lookup_alias(ctx, x) |> Option.map(~f=def => (x, def)) : None
-      );
-    switch (lookalike) {
-    /* An alias is defined by older ones, so this ends. */
-    | Some((x, def)) => go(Typ.subst(def, Var(x) |> TPat.fresh, ty))
-    | None => ty
-    };
-  };
-  go(ty);
-};
+    : Typ.t =>
+  Typ.spell_out(ty, ~def=x =>
+    List.mem(members, TyVar.written(x), ~equal=String.equal)
+    && !List.Assoc.mem(siblings, x, ~equal=TyVar.equal)
+    && Ctx.is_alias(ctx, x)
+      ? Ctx.lookup_alias(ctx, x) : None
+  );
 
 type sig_item_closed =
   | Item(Sig.t)
@@ -61,6 +51,7 @@ type sig_item_scope = {
   /* The member as [ctx] reads it: the members before it are bound there by
      name, where the closed item says where they are. */
   member: option(Sig.member),
+  decl: option(t),
   ctx: Ctx.t,
 };
 
@@ -260,6 +251,7 @@ and sig_item_scopes =
               | NotAName
               | BaseType => None
               },
+            decl: None,
             ctx,
           },
         );
@@ -274,6 +266,7 @@ and sig_item_scopes =
               written,
               closed: BaseType,
               member: None,
+              decl: Some(decl),
               ctx,
             },
           )
@@ -307,8 +300,8 @@ and sig_item_scopes =
                 Option.is_some(declares)
                   ? Some(TypeManifest(TyVar.written(label), decl.typ))
                   : None,
-              /* A type's name is in scope in its own definition. */
-              ctx: ctx_after,
+              decl: Some(decl),
+              ctx,
             },
           );
         }

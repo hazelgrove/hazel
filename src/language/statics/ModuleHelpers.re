@@ -133,30 +133,22 @@ let exported_type =
     )
     : Typ.t => {
   let keep = List.map(siblings, ~f=fst);
-  let rec spell_out = (ty: Typ.t): Typ.t => {
-    let ty = Typ.leave_scope(~keep, ~inner, ~outer, ty);
-    let local =
-      List.find_map(Typ.free_vars(ty), ~f=x =>
-        List.mem(keep, x, ~equal=TyVar.equal)
-        || Option.is_some(Ctx.lookup_tvar(outer, x))
-          ? None
-          /* Not Ctx.lookup_alias, for which a module that roots a path is
-             an unbound type. */
-          : (
-            switch (Ctx.lookup_tvar(inner, x)) {
-            | Some(Singleton(def)) => Some((x, def))
-            | Some(Abstract | Called(_))
-            | None => None
-            }
-          )
-      );
-    switch (local) {
-    /* An alias is defined by older ones, so this ends. */
-    | Some((x, def)) => spell_out(Typ.subst(def, Var(x) |> TPat.fresh, ty))
-    | None => ty
-    };
-  };
-  Typ.to_member_refs(~siblings, spell_out(ty));
+  let leave = Typ.leave_scope(~keep, ~inner, ~outer);
+  Typ.spell_out(leave(ty), ~def=x =>
+    List.mem(keep, x, ~equal=TyVar.equal)
+    || Option.is_some(Ctx.lookup_tvar(outer, x))
+      ? None
+      /* Not Ctx.lookup_alias, for which a module that roots a path is
+         an unbound type. */
+      : (
+        switch (Ctx.lookup_tvar(inner, x)) {
+        | Some(Singleton(def)) => Some(leave(def))
+        | Some(Abstract | Called(_))
+        | None => None
+        }
+      )
+  )
+  |> Typ.to_member_refs(~siblings);
 };
 
 /* An expectation on a binder pattern and the names it holds to it. */
@@ -268,21 +260,6 @@ let rec expected_pat_type =
   };
 };
 
-/* The items a body exports: of several bindings of a name and kind, the
-   last; an item that binds no member is kept. */
-let exports = (bound: list(Sig.t)): list(Sig.t) =>
-  List.rev(
-    Util.ListUtil.dedup_f(
-      (a, b) =>
-        switch (Sig.member_of_item(a), Sig.member_of_item(b)) {
-        | (Some(a), Some(b)) => Sig.same_kind(a, b)
-        | (None, _)
-        | (_, None) => false
-        },
-      List.rev(bound),
-    ),
-  );
-
 /* The analyzed signature's items the module does not define. */
 let missing_items =
     (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
@@ -345,65 +322,46 @@ let extra_members =
     );
   };
 
-/* Where the module binds the member of a name: in the last item that has one of
-   that name, the one exported. None for a member that has run, which has no
-   pattern. */
-let value_binding = (items: list(Mod.t), x: Var.t): option(Id.t) => {
-  let in_pat = (x, p: Pat.t) =>
-    List.find(Pat.bindings(p), ~f=({ name, _ }: Binding.t) =>
-      String.equal(name, x)
-    )
-    |> Option.map(~f=({ id, _ }: Binding.t) => id);
-  List.find_map(List.rev(items), ~f=(item: Mod.t) =>
-    switch (item.term) {
-    | ModLet(p, _) => in_pat(x, SugaredLet.binder(p))
-    | ModRenamed(labels, p, _) =>
-      List.Assoc.find(labels, x, ~equal=String.equal)
-      |> Option.bind(~f=bound => in_pat(bound, p))
-    | ModuleMod(mp, _) =>
-      Option.equal(String.equal, MPat.name(mp), Some(x))
-        ? MPat.name_id(mp) : None
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | ModType(_)
-    | ModExp(_)
-    | ModVal(_) => None
-    }
-  );
-};
-
-let type_binding = (items: list(Mod.t), name: Var.t): option(Id.t) =>
-  List.find_map(List.rev(items), ~f=(item: Mod.t) =>
-    switch (item.term) {
-    | ModType(tpat, _) =>
-      TPat.head_name_of(tpat)
-      |> Option.filter(~f=x => String.equal(TyVar.written(x), name))
-      |> Option.map(~f=_ => TPat.rep_id(tpat))
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | ModLet(_)
-    | ModRenamed(_)
-    | ModuleMod(_)
-    | ModExp(_)
-    | ModVal(_) => None
-    }
-  );
-
 let mark_extra_members =
-    (items: list(Mod.t), (values, types), m: StaticsBase.Map.t)
+    (
+      ~exported_by: Mod.t => exported,
+      items: list(Mod.t),
+      (values, types),
+      m: StaticsBase.Map.t,
+    )
     : (list(Mark.t), StaticsBase.Map.t) => {
-  let mark = (binding, (unplaced, m), name) =>
-    switch (binding(items, name)) {
+  let binds_value = (item, name) =>
+    List.mem(exported_by(item).values, name, ~equal=String.equal);
+  let binds_type = (item, name) =>
+    Option.equal(String.equal, exported_by(item).type_, Some(name));
+  /* None for a member that has run, which has no pattern. */
+  let value_id = (item, name) =>
+    Mod.binder(item)
+    |> Option.value_map(~default=[], ~f=Pat.bindings)
+    |> List.find(~f=(b: Binding.t) =>
+         String.equal(Mod.label(item, b.name), name)
+       )
+    |> Option.map(~f=(b: Binding.t) => b.id);
+  let type_id = (item: Mod.t, _) =>
+    Mod.pat(item) |> Option.map(~f=Any.rep_id);
+  let mark = (~binds, ~id, (unplaced, m), name) =>
+    switch (
+      List.find(items, ~f=binds(_, name)) |> Option.bind(~f=id(_, name))
+    ) {
     | Some(id) => (
         unplaced,
         StaticsBase.append_mark_at(m, id, [ModuleExtraMembers([name])]),
       )
     | None => (unplaced @ [name], m)
     };
-  let acc = List.fold(values, ~init=([], m), ~f=mark(value_binding));
-  let (unplaced, m) = List.fold(types, ~init=acc, ~f=mark(type_binding));
+  let acc =
+    List.fold(
+      values,
+      ~init=([], m),
+      ~f=mark(~binds=binds_value, ~id=value_id),
+    );
+  let (unplaced, m) =
+    List.fold(types, ~init=acc, ~f=mark(~binds=binds_type, ~id=type_id));
   (List.is_empty(unplaced) ? [] : [Mark.ModuleExtraMembers(unplaced)], m);
 };
 

@@ -1,7 +1,7 @@
 /* Printing a type as a segment, and naming the tokens it printed as.
 
-   A type is first put into the form it prints in -- signatures desugared to
-   labeled tuples and written type functions applied (Typ.as_displayed), then
+   A type is first put into the form it prints in -- written type functions
+   applied (Typ.as_displayed), then
    an outermost implicit `poly` removed if the settings hide it and the type
    does not read as another one without it in the [ctx] given, one far too long
    to show cut (Typ.cut_to_show, whatever the settings, as a type printed here
