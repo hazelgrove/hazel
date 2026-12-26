@@ -6,7 +6,7 @@ module Fresh = IdTagged.FreshGrammar;
 open Fresh.Typ;
 open Fresh;
 
-let numeric_constants =
+let numeric_constants = () =>
   Fresh.Exp.[
     {
       name: "infinity",
@@ -36,12 +36,12 @@ let numeric_constants =
     {
       name: "max_sint",
       typ: Atom(SInt),
-      imp: sint(Int.max_value),
+      imp: sint(SInt.max_value()),
     },
     {
       name: "min_sint",
       typ: Atom(SInt),
-      imp: sint(Int.min_value),
+      imp: sint(SInt.min_value()),
     },
   ];
 
@@ -532,14 +532,8 @@ let string_fns: list(BuiltinsUtil.fn) = [
         let-unbox regexp = (Atom(String), d1);
         let-unbox str = (Atom(String), d2);
         let-unbox idx = (Atom(Int), d3);
-        Some(
-          Exp.int(
-            switch (Bigint.to_int(idx)) {
-            | None => (-1)
-            | Some(idx) => HazelString.search(regexp, str, idx)
-            },
-          ),
-        );
+        let start = Bigint.to_int_saturating(idx);
+        Some(Exp.int(HazelString.search(regexp, str, start)));
       }),
     custom_statics: None,
   },

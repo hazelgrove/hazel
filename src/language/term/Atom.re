@@ -28,7 +28,7 @@ type t =
   | Nat(Bigint.t)
   /* Two floats are equal when they print alike: `to_literal` writes each one
      so that it reads back as itself. */
-  | Float([@equal FloatUtil.same] float)
+  | Float(FloatUtil.t)
   | Bool(bool)
   | String(string);
 
@@ -70,7 +70,7 @@ let unbox = (type a, request: kind(a), e: t): option(a) =>
   | (SInt, _) => None
   | (Nat, Nat(i)) => Some(i)
   | (Nat, _) => None
-  | (Float, Float(f)) => Some(f)
+  | (Float, Float({ f })) => Some(f)
   | (Float, _) => None
   | (Bool, Bool(b)) => Some(b)
   | (Bool, _) => None
@@ -87,7 +87,7 @@ let unpack = (e: t): wrapper =>
   | Int(i) => V(i, Int)
   | SInt(i) => V(i, SInt)
   | Nat(i) => V(i, Nat)
-  | Float(f) => V(f, Float)
+  | Float({ f }) => V(f, Float)
   | Bool(b) => V(b, Bool)
   | String(s) => V(s, String)
   };
@@ -97,7 +97,7 @@ let repack = (type a, kind: kind(a), x: a): t =>
   | Int => Int(x)
   | SInt => SInt(x)
   | Nat => Nat(x)
-  | Float => Float(x)
+  | Float => Float({ f: x })
   | Bool => Bool(x)
   | String => String(x)
   };
@@ -164,16 +164,22 @@ let string_of_float = (f: float): string =>
     );
   };
 
+/* Convert the mathematical integer before narrowing to the evaluator's
+   range. Host int parsers can reinterpret a prefixed string as signed. */
+let to_sint = n =>
+  SInt.of_bigint(n)
+  |> Result.of_option(~error=InvalidOperationError.IntegerTooBig);
+
+/* Zarith accepts empty digits as zero, including after a base prefix.
+   Require a digit and keep the sign before the prefix. */
+let missing_digits = StringUtil.regexp("^[+-]?(0[xXbBoO]([+-]|$)|$)");
+
 let convert =
     (type a, type b, from: kind(a), to_: kind(b), v: a)
     : result(b, InvalidOperationError.t) => {
   switch (from, to_) {
   | (Int, Int) => Ok(v)
-  | (Int, SInt) =>
-    switch (Bigint.to_int(v)) {
-    | Some(i) => Ok(i)
-    | None => Error(InvalidOperationError.IntegerTooBig)
-    }
+  | (Int, SInt) => to_sint(v)
   | (Int, Nat) =>
     Bigint.(v < zero) ? Error(InvalidOperationError.NegativeNat) : Ok(v)
   | (Int, Float) => Ok(Bigint.to_float(v))
@@ -189,18 +195,17 @@ let convert =
   | (SInt, String) => Ok(string_of_int(v))
 
   | (Nat, Nat) => Ok(v)
-  | (Nat, SInt) =>
-    switch (Bigint.to_int(v)) {
-    | Some(i) => Ok(i)
-    | None => Error(InvalidOperationError.IntegerTooBig)
-    }
+  | (Nat, SInt) => to_sint(v)
   | (Nat, Int) => Ok(v)
   | (Nat, Bool) => Ok(!Bigint.equal(v, Bigint.zero))
   | (Nat, Float) => Ok(Bigint.to_float(v))
   | (Nat, String) => Ok(Bigint.to_string(v))
 
   | (Float, Float) => Ok(v)
-  | (Float, SInt) => Ok(int_of_float(v))
+  | (Float, SInt) =>
+    Float.is_finite(v)
+      ? to_sint(Bigint.of_float(v))
+      : Error(InvalidOperationError.IntegerTooBig)
   | (Float, Int) => Ok(Bigint.of_float(v))
   | (Float, Nat) =>
     Float.(v < 0.0)
@@ -216,9 +221,11 @@ let convert =
   | (Bool, String) => Ok(string_of_bool(v))
 
   | (String, String) => Ok(v)
+  | (String, SInt) when StringUtil.match(missing_digits, v) =>
+    Error(InvalidOperationError.InvalidOfString)
   | (String, SInt) =>
-    switch (int_of_string_opt(v)) {
-    | Some(i) => Ok(i)
+    switch (Bigint.of_string_opt(v)) {
+    | Some(i) => to_sint(i)
     | None => Error(InvalidOperationError.InvalidOfString)
     }
   | (String, Int) =>
@@ -252,9 +259,9 @@ let to_literal = (e: t): string =>
   | SInt(i) => i |> string_of_int
   /* Code reads no `inf`: the infinities go by the names of their builtins,
      as `nan` does. A program's own variable of such a name captures it. */
-  | Float(f) when Float.equal(f, Float.infinity) => "infinity"
-  | Float(f) when Float.equal(f, Float.neg_infinity) => "neg_infinity"
-  | Float(f) => string_of_float(f)
+  | Float({ f }) when Float.equal(f, Float.infinity) => "infinity"
+  | Float({ f }) when Float.equal(f, Float.neg_infinity) => "neg_infinity"
+  | Float({ f }) => string_of_float(f)
   | Bool(b) => b |> string_of_bool
   | String(s) => "\"" ++ s ++ "\""
   };

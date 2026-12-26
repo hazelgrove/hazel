@@ -1126,7 +1126,7 @@ let fingerprint = (exp: Exp.t): int => {
       | None => name(Bigint.to_string(n))
       }
     | Atom(SInt(n)) => add(n)
-    | Atom(Float(x)) => add(Hashtbl.hash(x))
+    | Atom(Float({ f: x })) => add(Hashtbl.hash(x))
     | Atom(Bool(b)) => add(b ? 1 : 2)
     | Atom(String(s)) => name(s)
     | Constructor(s, _)

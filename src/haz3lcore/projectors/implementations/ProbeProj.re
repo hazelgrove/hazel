@@ -716,7 +716,7 @@ module Debug = {
     ++ "\nstep-range:\n"
     ++ Printf.sprintf("[%d, %d]", sample.step_start, sample.step_end)
     ++ "\ntime: "
-    ++ Printf.sprintf("%.0f", sample.time);
+    ++ Printf.sprintf("%.0f", sample.time.f);
 };
 
 /* Pin the call that this sample is the result of, on a call's line, or else
@@ -1111,7 +1111,7 @@ let can_step_into = (statics: Language.Statics.Info.t, sample: Sample.t): bool =
     | _ => None
     };
   let is_builtin = name =>
-    Option.is_some(Environment.lookup(Builtins.env_init, name));
+    Option.is_some(Environment.lookup(Builtins.env_for_evaluator(), name));
   let static_ok = Option.exists(fn_var_name, ~f=name => !is_builtin(name));
   /* Suppress the dynamic offer for direct builtin call sites: their fn_def_id
      points to library code with nowhere to step. */

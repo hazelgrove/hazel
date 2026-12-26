@@ -1,0 +1,56 @@
+# Independent of the required checks. Use the hosted Hazel switch unchanged.
+name: Wasm worker
+on:
+  push:
+    paths:
+      - "src/**"
+      - "bench/wasm/**"
+      - "dune*"
+      - "hazel.opam.locked"
+      - ".github/workflows/wasm-worker.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: wasm-worker-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-hazel-toolchain
+      - uses: actions/cache@v4
+        id: tools
+        with:
+          path: ${{ runner.temp }}/wasm-tools
+          key: wasm-${{ runner.arch }}-${{ hashFiles('hazel.opam.locked', '.github/workflows/wasm-worker.yml') }}
+      # The switch already has the compiler's OCaml dependencies. On a
+      # switch cache hit there is no opam, so build just this package.
+      - name: Install Binaryen and wasm_of_ocaml
+        if: steps.tools.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -eu
+          mkdir wasm-tools compiler
+          curl -fL --retry 3 -o binaryen.tgz https://github.com/WebAssembly/binaryen/releases/download/version_134.a/binaryen-version_134.a-aarch64-linux.tar.gz
+          echo '9dee1c7735f4aaff2a18bd62b6087147f49dff66e709de436ffa7560a208c4df  binaryen.tgz' | sha256sum -c -
+          tar -xf binaryen.tgz -C wasm-tools --strip-components=1 --wildcards '*/bin/wasm-opt' '*/bin/wasm-merge' '*/bin/wasm-metadce'
+          export PATH="$RUNNER_TEMP/wasm-tools/bin:$PATH"
+          curl -fL --retry 3 -o compiler.tbz https://github.com/ocsigen/js_of_ocaml/releases/download/6.5.0/js_of_ocaml-6.5.0.tbz
+          echo 'a991ce25175a5a13240c8bf64354b8f35e0a8d7223b90bef01ba32bc6f929cf4  compiler.tbz' | sha256sum -c -
+          tar -xf compiler.tbz -C compiler --strip-components=1
+          cd compiler
+          dune build -p wasm_of_ocaml-compiler @install
+          dune install --prefix "$RUNNER_TEMP/wasm-tools" --sections bin,lib wasm_of_ocaml-compiler
+      # Dev keeps imports which release dead-code elimination can hide.
+      - name: Start the dev worker and evaluate a program
+        run: |
+          export PATH="$RUNNER_TEMP/wasm-tools/bin:$PATH"
+          export OCAMLPATH="$RUNNER_TEMP/wasm-tools/lib"
+          dune build @src/web/www/wasm-worker bench/wasm/smoke.bc.js
+          node bench/wasm/smoke.js

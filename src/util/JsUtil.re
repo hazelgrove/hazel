@@ -59,7 +59,10 @@ let date_now = () => {
 
 let timestamp = () => Js.to_float(date_now()##valueOf);
 
-let precise_timestamp = () => Js.Unsafe.global##.performance##now()##valueOf;
+/* Js.to_float, not a bare Unsafe read: under wasm_of_ocaml a JS number is
+   not an OCaml float. */
+let precise_timestamp = (): float =>
+  Js.to_float(Js.Unsafe.global##.performance##now());
 
 let print_timestamp = (ts: float): string => {
   let date =
@@ -865,6 +868,18 @@ let on_page_leave = (f: unit => unit): unit => {
 };
 
 module QueryParams = {
+  /* Url.Current.get drops flags without an equals sign, such as ?wasm. */
+  let has_param = (name: string): bool =>
+    Js.Optdef.test(Js.Unsafe.global##.location)
+    && Js.to_bool(
+         Js.Unsafe.new_obj(
+           Js.Unsafe.global##._URLSearchParams,
+           [|Js.Unsafe.inject(Dom_html.window##.location##.search)|],
+         )##has(
+           Js.string(name),
+         ),
+       );
+
   let get_arguments = (url: Url.url): list((string, string)) =>
     switch (url) {
     | Http({ hu_arguments, _ }) => hu_arguments

@@ -49,6 +49,10 @@ let worker_ref:
       ),
     ),
   );
+/* Wait for the evaluating engine's range before the first calculation.
+   Later engine changes trigger a fresh calculation via on_engine_change. */
+let when_ready: (unit => unit) => unit;
+let on_engine_change: ref(unit => unit);
 let get_worker:
   unit =>
   WorkerServer.Js.t(

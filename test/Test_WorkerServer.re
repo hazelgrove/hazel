@@ -80,14 +80,18 @@ let test_marshal_depth_proof = (): test_case(_) =>
 /* Every encoding is isomorphic on a normal program: decode ∘ encode preserves
  * the expression. */
 let test_isomorphic =
-    (~name: string, encoding: (module WorkerServer.ENCODING)): test_case(_) =>
+    (~clone=true, ~name: string, encoding: (module WorkerServer.ENCODING))
+    : test_case(_) =>
   test_case(
     name ++ ": isomorphic",
     `Quick,
     () => {
       let rt = rt_of_encoding(encoding);
-      let e = parse("let x = [1, 2, 3] in x");
-      switch (rt(~clone=true, response_of_exp(e))) {
+      let e =
+        IdTagged.FreshGrammar.Exp.(
+          tuple([parse("let x = [1, 2, 3] in x"), float(-0.0)])
+        );
+      switch (rt(~clone, response_of_exp(e))) {
       | WorkerServer.ServerMessage.Result({
           response: [("cell", Ok((e', _))), ..._],
           _,
@@ -677,6 +681,12 @@ module Loop = {
       posted := [];
       messages;
     };
+    switch (take_posted()) {
+    | [Ready(max)] =>
+      check(int, "advertised evaluator limit", Int.max_value, max)
+    /* Startup must post exactly the range announcement. */
+    | _ => fail("expected a single Ready after handler installation")
+    };
     Exn.protect(~f=() => f(~send, ~take_posted), ~finally=() => set(saved));
   };
 
@@ -739,6 +749,7 @@ module Loop = {
 
 let show_message = (msg: WorkerServer.ServerMessage.t): option(string) =>
   switch (msg) {
+  | Ready(_) => fail("second Ready")
   | Ack({ request_id }) => Some(Printf.sprintf("ack %d", request_id))
   | Stream({ request_id, _ }) =>
     Some(Printf.sprintf("stream %d", request_id))
@@ -818,6 +829,7 @@ let streamed = (batch): list((int, string)) =>
             | WorkerServer.ServerMessage.Stream({ key, _ }) =>
               Some((Float.to_int(Loop.now^), key))
             | Result(_) => Some((Float.to_int(Loop.now^), "result"))
+            | Ready(_) => fail("second Ready")
             | Ack(_)
             | Coverage(_) => None
             }
@@ -1026,6 +1038,12 @@ let test_yielding_clears_transient = (): test_case(_) =>
     })
   );
 
+/* Direct and Sexp are measurements made only by the JS page. Their
+   representations are OCaml blocks that structuredClone cannot copy on Wasm.
+   Still check the codecs there. Marshal goes through clone on both engines. */
+let page =
+  Poly.equal(Stdlib.Sys.backend_type, Stdlib.Sys.Other("js_of_ocaml"));
+
 let tests = [
   (
     "WorkerClient",
@@ -1035,6 +1053,31 @@ let tests = [
       test_supersede_nothing_to_carry(),
       test_supersede_twice(),
       test_cancel_drops_in_flight(),
+      test_case(
+        "Request numbers always fit the worker",
+        `Quick,
+        () => {
+          let old = SInt.max_value();
+          Exn.protect(
+            ~finally=() => SInt.set_max_value(old),
+            ~f=
+              () => {
+                SInt.set_max_value(3);
+                Web.WorkerClient.cancel();
+                for (_i in 1 to 5) {
+                  let id = Web.WorkerClient.new_request_id();
+                  check(bool, "in range", true, id >= 1 && id <= 3);
+                  check(
+                    bool,
+                    "live",
+                    false,
+                    Web.WorkerClient.is_abandoned(id),
+                  );
+                };
+              },
+          );
+        },
+      ),
     ],
   ),
   (
@@ -1062,8 +1105,16 @@ let tests = [
       test_eval_time_round_trips(),
       test_span_yojson(),
       test_isomorphic(~name="Marshal", (module WorkerServer.MarshalEncoding)),
-      test_isomorphic(~name="Direct", (module WorkerServer.DirectEncoding)),
-      test_isomorphic(~name="Sexp", (module WorkerServer.SexpEncoding)),
+      test_isomorphic(
+        ~clone=page,
+        ~name="Direct",
+        (module WorkerServer.DirectEncoding),
+      ),
+      test_isomorphic(
+        ~clone=page,
+        ~name="Sexp",
+        (module WorkerServer.SexpEncoding),
+      ),
     ],
   ),
 ];

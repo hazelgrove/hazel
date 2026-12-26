@@ -104,6 +104,7 @@ let on_dpr_change: (unit => unit) => unit;
 /** Runs `f` when the page is hidden or unloaded (tab switch, close, reload). */
 let on_page_leave: (unit => unit) => unit;
 module QueryParams: {
+  let has_param: string => bool;
   let get_param: string => option(string);
   /* `None` removes the param */
   let set_param: (string, option(string)) => unit;

@@ -34,7 +34,7 @@ let any_float =
    `f` reads back as another float. A zero or a one-digit text has none. */
 let needs_every_digit = (f: float): bool => {
   let digits =
-    Atom.to_literal(Float(f))
+    Atom.to_literal(Float({ f: f }))
     |> String.filter(~f=Char.is_digit)
     |> String.strip(~drop=Char.equal('0'))
     |> String.length;
@@ -66,7 +66,7 @@ let tests = (
           1.7976931348623157e308,
         ],
         ~f=f => {
-          let text = Atom.to_literal(Float(f));
+          let text = Atom.to_literal(Float({ f: f }));
           check(
             bool,
             text ++ " has no digit to spare",
@@ -98,7 +98,7 @@ let tests = (
           /* `any_float` draws any 64 bits, NaN and infinity included,
              and those have no decimal. */
           QCheck.assume(Float.is_finite(f));
-          let text = Atom.to_literal(Float(f));
+          let text = Atom.to_literal(Float({ f: f }));
           Util.FloatUtil.same(float_of_string(text), f)
           && String.contains(text, '.')
           && !String.contains(text, 'e');
@@ -121,7 +121,7 @@ let tests = (
         string,
         "5e-324",
         "0." ++ String.make(323, '0') ++ "5",
-        Atom.to_literal(Float(5e-324)),
+        Atom.to_literal(Float({ f: 5e-324 })),
       )
     ),
     /* `Quick, so that the quick tests check it too */
@@ -142,13 +142,13 @@ let tests = (
               (0.0, (-0.0)),
               (0.000017, 0.0000172),
               (0.1 +. 0.2, 0.3),
-              (sum, float_of_string(Atom.to_literal(Float(sum)))),
+              (sum, float_of_string(Atom.to_literal(Float({ f: sum })))),
               /* the same sum, added in decimals */
               (sum, decimal(j + k, e)),
             ],
             ~f=((x, y)) =>
             if (!Float.is_inf(x) && !Float.is_inf(y)) {
-              let (a, b) = Atom.(Float(x), Float(y));
+              let (a, b) = Atom.(Float({ f: x }), Float({ f: y }));
               check(
                 bool,
                 Printf.sprintf("%.17g and %.17g", x, y),
@@ -251,7 +251,7 @@ let tests = (
           ("Int", Int(Util.Bigint.of_int(n))),
           ("Nat", Nat(Util.Bigint.of_int(n))),
           ("SInt", SInt(n)),
-          ("Float", Float(x)),
+          ("Float", Float({ f: x })),
         ];
         List.iter(
           [(1, 1.0), (0, 0.0), (0, (-0.0))],

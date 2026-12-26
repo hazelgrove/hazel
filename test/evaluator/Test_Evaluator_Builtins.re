@@ -30,7 +30,7 @@ let tests = (
     test_case(
       "every Hazel builtin is closed over just its free variables", `Quick, () =>
       List.iter(Builtins.hazel_fns, ~f=({ name, _ }: BuiltinsUtil.hazel_fn) =>
-        switch (Environment.lookup(Builtins.env_init, name)) {
+        switch (Environment.lookup(Builtins.env_for_evaluator(), name)) {
         | Some(d) =>
           switch (DHExp.term_of(d)) {
           | FixF(_, _, Some(env)) =>
@@ -44,7 +44,7 @@ let tests = (
             )
           | _ => fail(name ++ " is not a closed fixpoint")
           }
-        | None => fail(name ++ " is missing from env_init")
+        | None => fail(name ++ " is missing from the builtin environment")
         }
       )
     ),
@@ -56,7 +56,7 @@ let tests = (
       List.iter(
         Builtins.hazel_fns,
         ~f=({ name, _ }: BuiltinsUtil.hazel_fn) => {
-          let fix = Environment.lookup(Builtins.env_init, name);
+          let fix = Environment.lookup(Builtins.env_for_evaluator(), name);
           let used =
             Option.value_map(fix, ~default=[], ~f=Language.Exp.free_vars);
           if (!List.is_empty(used)) {
@@ -207,6 +207,29 @@ let tests = (
         ],
         ~f=((program, expected)) =>
         parse_and_evaluate_test(expected, program)
+      )
+    ),
+    /* The value immediately past this host's system integer range.
+       Exercise builtins whose result is small for arbitrarily large inputs. */
+    test_case("A huge exponent can have a tiny result", `Quick, () =>
+      parse_and_evaluate_test(
+        "(0, 1, 0, 1)",
+        {|let n = int_of_sint(max_sint) + 1 in
+          (0 ** n, 1 ** n, (-1) ** (n + 1) + 1, int_of_nat(use Nat in 1 ** nat_of_int(n)))|},
+      )
+    ),
+    test_case("RGB clamps before narrowing to a byte", `Quick, () =>
+      parse_and_evaluate_test(
+        "true",
+        {|let n = int_of_sint(max_sint) + 1 in
+          color_lightness(Rgb(n, -n, 128)) ==. color_lightness(Rgb(255, 0, 128))|},
+      )
+    ),
+    test_case("Search clamps even an unbounded offset", `Quick, () =>
+      parse_and_evaluate_test(
+        "(0, 1)",
+        {|let n = int_of_sint(max_sint) + 1 in
+          (string_search("a", "a", -n), string_search("$", "a", n))|},
       )
     ),
   ],

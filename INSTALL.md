@@ -203,6 +203,49 @@ build just leaves the PR link off), but it's also handy for working with PRs
   [opam-overlay/README.md](opam-overlay/README.md)). None of Hazel's
   dependencies need OpenSSL.
 
+- Optionally, to build the evaluator worker with wasm_of_ocaml as well (the
+  page uses it when its URL has `?wasm`), install `cmake` and `ninja` and run:
+
+  ```sh
+  make deps-wasm
+  dune build src @src/web/www/wasm-worker --profile release
+  ```
+
+  `make deps-wasm` builds Binaryen from source (opam's `binaryen-bin`). If
+  that fails (version 119 does not link with GCC 16), put a prebuilt
+  [Binaryen 134](https://github.com/WebAssembly/binaryen/releases/tag/version_134.a) on
+  your `PATH` instead and run
+  `opam install --assume-depexts wasm_of_ocaml-compiler`. Binaryen has to
+  stay on `PATH` when you build, because wasm_of_ocaml runs `wasm-opt` and
+  `wasm-merge`.
+
+  Serve `_build/default/src/web/www` as usual and add `?wasm` to the URL.
+  JavaScript remains the default. If the browser lacks Wasm GC or the
+  Wasm worker fails to start, Hazel logs a warning and uses JavaScript.
+  The worker determines the range of `SInt`. Try `(min_sint, max_sint)`
+  with and without the flag. On both engines, conversion to `SInt` rejects
+  non-finite and out-of-range values after truncating floats toward zero
+  and reading strings (including hexadecimal) with their written sign.
+  `Int` and `Nat` keep their arbitrary precision.
+
+  For the same startup and evaluation check as CI, use a Node with Wasm GC
+  and run
+
+  ```sh
+  dune build @src/web/www/wasm-worker bench/wasm/smoke.bc.js
+  node bench/wasm/smoke.js
+  ```
+
+  To compare the two evaluators in Node with the same benchmark, run
+
+  ```sh
+  dune build --profile release bench/hazel_bench.bc.js bench/wasm/hazel_bench.bc.wasm.js
+  for bundle in hazel_bench.bc.js wasm/hazel_bench.bc.wasm.js; do
+    node --expose-gc --stack-size=8192 "_build/default/bench/$bundle" \
+      --filter eval-bench --eval-bench bench/eval-bench.hz --reps 5
+  done
+  ```
+
 ## Build and Run Hazel
 
 You can now go back to 

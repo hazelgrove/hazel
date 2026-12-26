@@ -1,7 +1,19 @@
 open Js_of_ocaml;
 open WorkerServer;
 
-let name = "worker.js"; // Worker file name
+/* Decide once, before sharing or editing changes the query string. */
+let wasm_requested = lazy(Util.JsUtil.QueryParams.has_param("wasm"));
+let fell_back = ref(false);
+
+/* A module defining one empty struct requires Wasm GC. */
+let has_wasm_gc = () =>
+  Js.to_bool(
+    Js.Unsafe.pure_js_expr(
+      {|(typeof WebAssembly !== "undefined" && typeof WebAssembly.validate === "function" &&
+         WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,3,1,95,0])))|},
+    ),
+  );
+
 /* Warm-worker ack timeout. Must exceed a typical eval slice so a busy
  * but healthy worker is not killed mid-slice before it can ACK. */
 let ack_timeout_ms = 5000;
@@ -37,10 +49,17 @@ let last_request_id = ref(0);
 let last_abandoned = ref(0);
 
 let new_request_id = (): int => {
-  last_request_id := last_request_id^ + 1;
+  /* A session can outlive a worker. Keep even the next id representable
+     on the wire, and start a new cancellation interval on wrap. */
+  if (last_request_id^ >= Language.SInt.max_value()) {
+    last_request_id := 0;
+    last_abandoned := 0;
+  };
+  incr(last_request_id);
   last_request_id^;
 };
-let is_abandoned = (request_id: int): bool => request_id <= last_abandoned^;
+let is_abandoned = (request_id: int): bool =>
+  request_id <= last_abandoned^ || request_id > last_request_id^;
 let latest_request: ref(option(latest)) = ref(None);
 let ack_timeout_id = ref(None);
 let eval_timeout_id = ref(None);
@@ -153,77 +172,146 @@ let cancel = (): unit => {
   last_abandoned := last_request_id^;
 };
 
+/* Main starts the worker while IndexedDB loads. Wasm installs its
+   handler asynchronously. Until Ready, hold the first calculation (or
+   on a restart, the latest request) so neither can race that handler. */
+let worker_ref:
+  ref(option(Js.t(Worker.worker(Active.request, Active.response)))) =
+  ref(None);
+let current = w => Option.exists(worker_ref^, ~f=phys_equal(w));
+let startup_timeout_id = ref(None);
+let waiting: ref(option(unit => unit)) = ref(None);
+let on_engine_change: ref(unit => unit) = ref(() => ());
+
+let when_ready = f =>
+  Option.is_some(startup_timeout_id^) ? waiting := Some(f) : f();
+
+let ready = max => {
+  clear_timer(startup_timeout_id);
+  let next = waiting^;
+  waiting := None;
+  if (max != Language.SInt.max_value()) {
+    /* Any old batch, including carried cells, was elaborated for another
+       engine. A fresh calculation issues the replacement requests. */
+    cancel();
+    Language.SInt.set_max_value(max);
+    on_engine_change^();
+  };
+  Option.iter(next, ~f=f => f());
+};
+
 let setup_worker_message_handler = worker => {
   worker##.onmessage :=
     Dom.handler(evt => {
       /* Stop the latency clock first thing, before any decode/benchmark. */
       let now = Util.JsUtil.precise_timestamp();
-      switch (Active.decode_response(evt##.data)) {
-      | ServerMessage.Ack({ request_id }) =>
-        with_latest(
-          request_id,
-          latest => {
-            clear_timer(ack_timeout_id);
-            latest.callbacks.on_ack(latest.request.batch);
-          },
-        )
-      | ServerMessage.Stream({ request_id, key, update }) =>
-        with_latest(request_id, latest =>
-          latest.callbacks.on_stream(key, update)
-        )
-      | ServerMessage.Result(result) as msg =>
-        with_latest(
-          result.request_id,
-          latest => {
-            clear_timeouts();
-            latest_request := None;
-            /* Hand the result off first; benchmarking the other encodings
-             * can take tens of ms and must not delay evaluation latency. */
-            latest.callbacks.on_result(result.response);
-            WorkerMetrics.record_response(result.request_id, msg);
-            EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
-          },
-        )
-      | ServerMessage.Coverage(coverage) => live_coverage := Some(coverage)
+      if (current(worker)) {
+        switch (Active.decode_response(evt##.data)) {
+        | ServerMessage.Ready(max) => ready(max)
+        | ServerMessage.Ack({ request_id }) =>
+          with_latest(
+            request_id,
+            latest => {
+              clear_timer(ack_timeout_id);
+              latest.callbacks.on_ack(latest.request.batch);
+            },
+          )
+        | ServerMessage.Stream({ request_id, key, update }) =>
+          with_latest(request_id, latest =>
+            latest.callbacks.on_stream(key, update)
+          )
+        | ServerMessage.Result(result) as msg =>
+          with_latest(
+            result.request_id,
+            latest => {
+              clear_timeouts();
+              latest_request := None;
+              /* Hand the result off first; benchmarking the other encodings
+               * can take tens of ms and must not delay evaluation latency. */
+              latest.callbacks.on_result(result.response);
+              WorkerMetrics.record_response(result.request_id, msg);
+              EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
+            },
+          )
+        | ServerMessage.Coverage(coverage) => live_coverage := Some(coverage)
+        };
       };
       Js._true;
     });
 };
 
-let init_worker
-    : unit => Js.t(Worker.worker(Active.request, Active.response)) =
-    () => {
+let create = name => {
   let worker = Worker.create(name);
+  worker_ref := Some(worker);
   setup_worker_message_handler(worker);
   worker;
 };
 
-/* Main starts the worker at page load (see there); get_worker also creates
-   it on first use if nothing has yet. Not at module init: the test binary
-   links this module (via ScratchMode) under node, where Worker doesn't
-   exist. */
-let worker_ref:
-  ref(option(Js.t(Worker.worker(Active.request, Active.response)))) =
-  ref(None);
-
-let get_worker = () =>
-  switch (worker_ref.contents) {
-  | Some(w) => w
-  | None =>
-    let w = init_worker();
-    worker_ref.contents = Some(w);
-    w;
-  };
-
-let restart_worker = (): unit => {
-  EvalMetrics.incr_restarts();
-  switch (worker_ref.contents) {
-  | Some(w) => w##terminate
-  | None => ()
-  };
+let retire = () => {
+  clear_timer(startup_timeout_id);
+  Option.iter(worker_ref^, ~f=w => w##terminate);
+  worker_ref := None;
   retired_coverage := worker_coverage();
   live_coverage := None;
-  worker_ref.contents = Some(init_worker());
+};
+
+let fallback = why => {
+  fell_back := true;
+  Console.console##warn(
+    Js.string("Hazel: " ++ why ++ ". Using the JavaScript worker."),
+  );
+  retire();
+  let worker = create("worker.js");
+  /* The JS worker is synchronous and has the page's own range. */
+  ready(Int.max_value);
+  worker;
+};
+
+let get_worker = () =>
+  switch (worker_ref^) {
+  | Some(w) => w
+  | None when fell_back^ || !Lazy.force(wasm_requested) =>
+    create("worker.js")
+  | None when !has_wasm_gc() => fallback("WebAssembly GC is unavailable")
+  | None =>
+    switch (create("worker.bc.wasm.js")) {
+    /* Any synchronous constructor failure leaves no Wasm worker to wait for. */
+    | exception _ => fallback("Could not create the Wasm worker")
+    | w =>
+      let fail = why =>
+        if (current(w)) {
+          ignore(fallback(why));
+        };
+      w##.onerror :=
+        Dom.handler(evt => {
+          Dom.preventDefault(evt);
+          fail("The Wasm worker failed");
+          Js._false;
+        });
+      set_deadline(startup_timeout_id, ~delay_ms=ack_cold_start_timeout_ms, () =>
+        fail("The Wasm worker did not start in time")
+      );
+      w;
+    }
+  };
+
+let restart_worker = () => {
+  EvalMetrics.incr_restarts();
+  retire();
+  ignore(get_worker());
+};
+
+let send_when_ready = (latest, after_post) => {
+  ignore(get_worker());
+  when_ready(() =>
+    with_latest(
+      latest.request.request_id,
+      latest => {
+        post_evaluate(get_worker(), latest.request);
+        after_post(latest);
+      },
+    )
+  );
 };
 
 /* Wall-clock cap for the whole request (including ACK wait). On expiry the
@@ -257,8 +345,7 @@ let rec start_ack_timeout = (~cold_start, latest) => {
         };
         latest_request := Some(latest);
         restart_worker();
-        post_evaluate(get_worker(), latest.request);
-        start_ack_timeout(~cold_start=true, latest);
+        send_when_ready(latest, start_ack_timeout(~cold_start=true));
       }
     )
   );
@@ -355,7 +442,11 @@ let request =
     ack_retries: 0,
   };
   latest_request := Some(latest);
-  post_evaluate(get_worker(), latest.request);
-  start_eval_timeout(latest);
-  start_ack_timeout(~cold_start=false, latest);
+  send_when_ready(
+    latest,
+    latest => {
+      start_eval_timeout(latest);
+      start_ack_timeout(~cold_start=false, latest);
+    },
+  );
 };

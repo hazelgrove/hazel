@@ -1302,7 +1302,7 @@ let checked = (text: string): (Statics.Map.t, Exp.t) =>
   );
 
 let result = (elaborated: Exp.t): Exp.t =>
-  fst(Evaluator.evaluate(~env=Builtins.env_init, elaborated));
+  fst(Evaluator.evaluate(~env=Builtins.env_for_evaluator(), elaborated));
 
 let same_result = Alcotest.equal(Test_Evaluator_Prelude.testable_exp());
 

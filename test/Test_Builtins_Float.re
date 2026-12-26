@@ -467,7 +467,7 @@ let conversion_tests = [
       /* any 64 bits, so nan and the infinities too */
       QCheck.float,
       f => {
-        let text = converted("string_of_float", String, Float(f));
+        let text = converted("string_of_float", String, Float({ f: f }));
         let back = converted("float_of_string", Float, String(text));
         /* a result names the infinities, as code has to */
         (Float.is_inf(f) || String.equal(text, result_text(f)))

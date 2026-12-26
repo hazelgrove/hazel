@@ -167,7 +167,7 @@ let makes = (program: Exp.t, call: list(Id.t)): bool => {
         Evaluator.evaluate_and_limit(
           ~step_limit=1_000_000,
           ~eval_info=EvalInfo.of_targets(targets^),
-          ~env=Builtins.env_init,
+          ~env=Builtins.env_for_evaluator(),
           program,
         )
       ) {
@@ -1215,7 +1215,7 @@ let act = (s: session, step, name, action: Haz3lcore.Action.t) => {
   let is_edit = Haz3lcore.Action.is_edit(action);
   switch (
     Web.CellEditor.Update.update(
-      ~settings=Web.Settings.Model.init,
+      ~settings=session_settings,
       ~mode=Editable,
       MainEditor(Perform(action)),
       before.cell,
@@ -1299,7 +1299,7 @@ let answer = (s: session, how) =>
     let evaluation =
       Evaluator.start_yielding_evaluation(
         ~eval_info=request.eval_info_map,
-        ~env=Builtins.env_init,
+        ~env=Builtins.env_for_evaluator(),
         request.expr,
       );
     switch (Evaluator.run_yielding_slice(~step_budget=budget, evaluation)) {

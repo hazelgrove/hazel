@@ -1144,7 +1144,8 @@ let eval_shown = (src: string): string => {
   let term = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
   let (_, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+  let (result, _) =
+    Evaluator.evaluate(~env=Builtins.env_for_evaluator(), elab);
   result |> show_exp;
 };
 
@@ -1168,7 +1169,7 @@ let eval_probe_sample = (src: string): Sample.t => {
   let (_, state) =
     Evaluator.evaluate(
       ~eval_info=EvalInfo.of_targets(targets),
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for_evaluator(),
       elab,
     );
   let samples =
@@ -1255,7 +1256,7 @@ let explicit_nonlabel_value_tests = [
         let term = Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
         let (_, elab) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-        fst(Evaluator.evaluate(~env=Builtins.env_init, elab));
+        fst(Evaluator.evaluate(~env=Builtins.env_for_evaluator(), elab));
       };
       check(string, "hole in tuple drops _=", "(1, ?)", show_exp(hole_res));
       check(
@@ -1275,7 +1276,7 @@ let explicit_nonlabel_value_tests = [
           EvaluatorStep.get_status(
             ~settings=CoreSettings.on,
             hole_res,
-            Builtins.env_init,
+            Builtins.env_for_evaluator(),
           )
         ) {
         | AvailableSteps([]) => true
@@ -1330,7 +1331,7 @@ let explicit_nonlabel_value_tests = [
         let (_, steps) =
           Evaluator.evaluate_counting_work(
             ~eval_info,
-            ~env=Builtins.env_init,
+            ~env=Builtins.env_for_evaluator(),
             elab,
           );
         (steps, IdTagged.built^ - before);
@@ -1362,7 +1363,7 @@ let explicit_nonlabel_value_tests = [
           EvaluatorStep.get_status(
             ~settings=CoreSettings.on,
             e,
-            Builtins.env_init,
+            Builtins.env_for_evaluator(),
           )
         ) {
         | AutoStep(step) =>

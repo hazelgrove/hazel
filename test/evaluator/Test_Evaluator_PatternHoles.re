@@ -208,7 +208,7 @@ let recursion_tests =
        test_case("recursion: " ++ program, `Quick, () =>
          switch (
            Evaluator.evaluate_and_limit(
-             ~env=Builtins.env_init,
+             ~env=Builtins.env_for_evaluator(),
              ~step_limit=1000,
              elaborate(parse_exp(program)),
            ),
@@ -244,7 +244,7 @@ let test_status_tests =
          () => {
            let (_, state) =
              Evaluator.evaluate(
-               ~env=Builtins.env_init,
+               ~env=Builtins.env_for_evaluator(),
                elaborate(parse_exp(program)),
              );
            let results =

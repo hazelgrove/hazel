@@ -1452,7 +1452,7 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
         let ctx =
           SemanticCtx.of_ctx_and_env(
             Ctx.set_use_mode(Builtins.ctx_init(None), Some(Float)),
-            Builtins.env_init,
+            Builtins.env_for_evaluator(),
           )
           |> SemanticCtx.ctx_for_new_term;
         check(

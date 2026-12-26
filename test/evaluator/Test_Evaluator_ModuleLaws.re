@@ -403,7 +403,7 @@ let next_step = exp =>
     EvaluatorStep.get_status(
       ~settings=CoreSettings.on,
       exp,
-      Builtins.env_init,
+      Builtins.env_for_evaluator(),
     )
   ) {
   | AutoStep(step)

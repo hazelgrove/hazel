@@ -17,7 +17,8 @@ let outcome = (src: string): (list(string), string) => {
       Builtins.ctx_init(Some(Int)),
       parse_exp(src),
     );
-  let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+  let (result, _) =
+    Evaluator.evaluate(~env=Builtins.env_for_evaluator(), elab);
   (
     List.sort(messages(map), ~compare=String.compare),
     Test_LabelSoundness.show(result),
