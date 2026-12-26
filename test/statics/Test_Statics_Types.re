@@ -925,9 +925,10 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
           );
         },
       ),
-    skip_known_bug(
-      "all_ctrs_of_type called with a non-normalized type", // https://github.com/hazelgrove/hazel/issues/1626
+    synthesizes(
+      "a type applied to a sum in a pattern's ascription (#1626)",
       {|fun (?: (Float((+ A(Bool))))) -> ""|},
+      Some(FTemp.Typ.(arrow(unknown(Internal), string()))),
     ),
     // These overflowed Typ.normalize and raised Not_found respectively, so
     // reaching a type at all is the regression being pinned.
