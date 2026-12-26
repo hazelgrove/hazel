@@ -77,7 +77,6 @@ module Update: {
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
     | ProbeStepperAction(StepperView.Update.t)
-    | ProbeStepperFocus(option(StepperView.Focus.t))
     | DrawerRows(Util.Id.t, int)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(Language.ProgramResult.t(Language.ProgramResult.inner))
@@ -108,6 +107,7 @@ module Selection: {
   type t =
     | Evaluation(CodeSelectable.Selection.t)
     | Stepper(StepperView.Focus.t)
+    | ProbeSteps(Language.Sample.span_ref, StepperView.Focus.t)
     | Theorems(Theorems.Focus.t);
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>

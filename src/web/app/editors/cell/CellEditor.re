@@ -84,7 +84,6 @@ module Update = {
       | ToggleStepper
       | StepperAction(_)
       | ProbeStepperAction(_)
-      | ProbeStepperFocus(_)
       | DrawerRows(_)
       | EvalEditorAction(_)
       | UpdateResult(_)
@@ -467,8 +466,20 @@ module View = {
           ProbeSteps.view(
             ~globals,
             ~inject=a => steps_inject(ProbeStepperAction(a)),
-            ~focus=f => steps_inject(ProbeStepperFocus(f)),
-            ~close=inject(MainEditor(Perform(Probe(HideSteps)))),
+            ~selected=
+              switch (selected) {
+              | Some(Result(ProbeSteps(span, f)))
+                  when Language.Sample.equal_span_ref(span, ps.span) =>
+                Some(f)
+              | _ => None
+              },
+            ~take_focus=
+              f => signal(MakeActive(Result(ProbeSteps(ps.span, f)))),
+            ~close=
+              Effect.Many([
+                signal(MakeActive(MainEditor)),
+                inject(MainEditor(Perform(Probe(HideSteps)))),
+              ]),
             ~stepped=
               switch (
                 Haz3lcore.TermData.segment(
@@ -518,6 +529,13 @@ module View = {
                   Theorems.View.view_one(
                     ~globals,
                     ~inject=a => steps_inject(TheoremsAction(a)),
+                    ~take_focus=
+                      f => signal(MakeActive(Result(Theorems(f)))),
+                    ~selected=
+                      switch (selected) {
+                      | Some(Result(Theorems(f))) => Some(f)
+                      | _ => None
+                      },
                     model.result.theorems,
                   ),
               );

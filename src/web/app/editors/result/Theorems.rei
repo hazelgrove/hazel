@@ -15,7 +15,6 @@ module Model: {
   type t = {
     thm_map: Language.Id.Map.t(theorem),
     thms: Util.Calc.saved(list(Language.Id.t)),
-    focus: option((int, StepperView.Focus.t)),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {thm_map: Language.Id.Map.t(persistent_theorem)};
@@ -28,8 +27,7 @@ module Model: {
 module Update: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t =
-    | TheoremUpdate(int, StepperView.Update.t)
-    | TheoremFocus(option((int, StepperView.Focus.t)));
+    | TheoremUpdate(Language.Id.t, StepperView.Update.t);
   let update: (~settings: Settings.Model.t, t, Model.t) => Updated.t(Model.t);
   let calculate:
     (
@@ -42,12 +40,12 @@ module Update: {
 };
 module Focus: {
   [@deriving (show({ with_path: false }), sexp, yojson)]
-  type t = (int, StepperView.Focus.t);
+  type t = (Language.Id.t, StepperView.Focus.t);
   let get_cursor_info:
     (~inject: Update.t => Ui_effect.t(unit), ~focus: t, Model.t) =>
     Cursor.cursor(Update.t);
 };
-type group = list((int, Language.Id.t));
+type group = list(Language.Id.t);
 let groups:
   (~measured: Haz3lcore.Measured.t, Model.t) => list((Language.Id.t, group));
 let rows:
@@ -64,7 +62,9 @@ module View: {
       ~globals: Globals.t,
       ~inject: Update.t => Ui_effect.t(unit),
       Model.t,
-      (int, Language.Id.t)
+      ~take_focus: Focus.t => Ui_effect.t(unit),
+      ~selected: option(Focus.t),
+      Language.Id.t
     ) =>
     option(Virtual_dom.Vdom.Node.t);
   let view:

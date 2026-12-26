@@ -83,23 +83,33 @@ let probed = () => {
   );
 };
 
+/* A selection names its theorem even if the list changes order. */
 let step_focus = () => {
-  let ce = cell("theorem a = 1 + 1 == 2 in\n1");
-  let focus = Some((0, Web.StepperBase.Here()));
-  let focused =
-    Web.EvalResult.Update.update(
-      ~settings=Web.Settings.Model.init,
-      TheoremsAction(TheoremFocus(focus)),
-      ce.result,
+  let ce = cell("theorem a = 1 == 1 in\ntheorem b = 2 == 2 in\n1");
+  let model = ce.result.theorems;
+  let ids = Util.Calc.get_saved([], model.thms);
+  let id = List.hd(ids);
+  let focused = thms =>
+    Web.Theorems.Focus.get_cursor_info(
+      ~inject=_ => Ui_effect.Ignore,
+      ~focus=(id, Web.StepperBase.Here()),
+      {
+        ...model,
+        thms: Calculated(thms),
+      },
     );
-  check(bool, "not an edit", false, focused.is_edit);
-  check(bool, "not an undo step", false, focused.historic);
-  let ce =
-    calc({
-      ...ce,
-      result: focused.model,
-    });
-  check(bool, "kept", true, ce.result.theorems.focus == focus);
+  check(
+    bool,
+    "a step in the same proof",
+    true,
+    Option.is_some(focused(List.rev(ids)).editor),
+  );
+  check(
+    bool,
+    "none after removal",
+    true,
+    Option.is_none(focused(List.tl(ids)).editor),
+  );
 };
 
 let tests = (

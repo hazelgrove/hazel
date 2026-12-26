@@ -13,9 +13,6 @@ type t = {
   stepper: StepperView.Model.t,
   /* the stepper took an action since it was last calculated */
   dirty: bool,
-  /* the step the pointer last went to: its editor draws its selection,
-     so a redex's first click shows before the second steps */
-  focus: option(StepperView.Focus.t),
 };
 
 let init = (span: Sample.span_ref): t => {
@@ -23,7 +20,6 @@ let init = (span: Sample.span_ref): t => {
   exp: None,
   stepper: StepperView.Model.init,
   dirty: false,
-  focus: None,
 };
 
 /* a selection or a panel toggle is not a step */
@@ -135,7 +131,6 @@ let calculate =
           | _ => e
           };
         Some({
-          ...ps,
           span,
           exp: Some(e),
           stepper:
@@ -206,7 +201,8 @@ let view =
     (
       ~globals: Globals.t,
       ~inject: StepperView.Update.t => Ui_effect.t(unit),
-      ~focus: option(StepperView.Focus.t) => Ui_effect.t(unit),
+      ~selected: option(StepperView.Focus.t),
+      ~take_focus: StepperView.Focus.t => Ui_effect.t(unit),
       ~close: Ui_effect.t(unit),
       ~stepped: string,
       ps: t,
@@ -274,9 +270,9 @@ let view =
               ~signal=
                 fun
                 | HideStepper => close
-                | MakeActive(f) => focus(Some(f)),
+                | MakeActive(f) => take_focus(f),
               ~inject,
-              ~selected=ps.focus,
+              ~selected,
               ~is_toplevel=false,
               ps.stepper,
             ),

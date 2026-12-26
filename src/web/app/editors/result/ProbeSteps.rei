@@ -7,7 +7,6 @@ type t = {
   exp: option(Language.Exp.t),
   stepper: StepperView.Model.t,
   dirty: bool,
-  focus: option(StepperView.Focus.t),
 };
 let targets:
   (option(Language.Sample.span_ref), Language.Sample.targets) =>
@@ -38,7 +37,8 @@ let view:
   (
     ~globals: Globals.t,
     ~inject: StepperView.Update.t => Ui_effect.t(unit),
-    ~focus: option(StepperView.Focus.t) => Ui_effect.t(unit),
+    ~selected: option(StepperView.Focus.t),
+    ~take_focus: StepperView.Focus.t => Ui_effect.t(unit),
     ~close: Ui_effect.t(unit),
     ~stepped: string,
     t

@@ -262,7 +262,6 @@ module Update = {
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
     | ProbeStepperAction(StepperView.Update.t)
-    | ProbeStepperFocus(option(StepperView.Focus.t))
     | DrawerRows(Util.Id.t, int)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(ProgramResult.t(ProgramResult.inner))
@@ -285,7 +284,6 @@ module Update = {
     | ToggleStepper
     | StepperAction(_)
     | ProbeStepperAction(_)
-    | ProbeStepperFocus(_)
     | DrawerRows(_)
     | EvalEditorAction(_)
     | TheoremsAction(_) => false
@@ -320,17 +318,6 @@ module Update = {
         probe_steps: Some(ps),
       };
     | (ProbeStepperAction(_), _) => model |> Updated.raise_invalid_action
-    | (ProbeStepperFocus(focus), { probe_steps: Some(ps), _ }) =>
-      {
-        ...model,
-        probe_steps:
-          Some({
-            ...ps,
-            focus,
-          }),
-      }
-      |> Updated.return_quiet
-    | (ProbeStepperFocus(_), _) => model |> Updated.return_quiet
     | (DrawerRows(id, n), _) =>
       {
         ...model,
@@ -744,6 +731,7 @@ module Selection = {
   type t =
     | Evaluation(CodeSelectable.Selection.t)
     | Stepper(StepperView.Focus.t)
+    | ProbeSteps(Language.Sample.span_ref, StepperView.Focus.t)
     | Theorems(Theorems.Focus.t);
 
   let get_cursor_info =
@@ -767,6 +755,18 @@ module Selection = {
       Update.StepperAction(ci);
     | (Evaluation(_), _) => Cursor.empty
     | (Stepper(_), _) => Cursor.empty
+    | (ProbeSteps(span, focus), _) =>
+      switch (mr.probe_steps) {
+      | Some(ps) when Sample.equal_span_ref(span, ps.span) =>
+        let+ ci =
+          StepperView.Focus.get_cursor_info(
+            ~inject=x => inject(Update.ProbeStepperAction(x)),
+            ~focus,
+            ps.stepper,
+          );
+        Update.ProbeStepperAction(ci);
+      | _ => Cursor.empty
+      }
     | (Theorems(focus), _) =>
       let+ ci =
         Theorems.Focus.get_cursor_info(
