@@ -1336,12 +1336,11 @@ and parenthesize_typ =
     )
     |> rewrap
   | ProdExtension(t1, t2) =>
-    /* MakeTerm groups extensions to the right and binds arrows tighter.
-       Menhir does the opposite. Projections bind tighter than extensions
-       in both parsers. */
+    /* Both parsers group extensions to the right. An arrow binds more
+       tightly, so A ... B -> C already ends in the arrow. */
     ProdExtension(
       parenthesize_typ(t1) |> paren_typ_at(Precedence.type_arrow),
-      parenthesize_typ(t2) |> paren_typ_at(Precedence.type_arrow),
+      parenthesize_typ(t2) |> paren_typ_assoc_at(Precedence.type_arrow),
     )
     |> rewrap
   | Rec(tp, t) =>
@@ -1523,8 +1522,8 @@ and parenthesize_mpat =
       ),
     )
     |> rewrap
-  /* Always paren the type: Menhir reads a labeled type
-     (`a=T`) only in parens. One that has them already keeps them. */
+  /* A labeled type needs parentheses here. Closed types such as Int
+     already stand on their own. */
   | Asc(inner, t) =>
     let t =
       parenthesize_typ(
@@ -1540,11 +1539,7 @@ and parenthesize_mpat =
         ~show_ascriptions,
         inner,
       ),
-      switch (t.term) {
-      | Parens(_) => t
-      /* any other type gets parens */
-      | _ => paren_typ_at(~parenthesization, Precedence.max, t)
-      },
+      paren_typ_assoc_at(~parenthesization, Precedence.max, t),
     )
     |> rewrap;
   };
