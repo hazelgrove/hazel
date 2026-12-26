@@ -414,13 +414,30 @@ let solve =
         },
       ty,
     );
+  /* [ty] with nothing in it that is looked for here. A name can have an argument
+     that is in no part of the type. */
+  let closed = (ty: Typ.t): Typ.t =>
+    replace_opens(
+      (id, _) => Option.map(find(id), ~f=_ => unknown_type),
+      ty,
+    );
   let is_waiting = ty =>
     List.exists(opens(ty), ~f=((id, _)) => Option.is_some(find(id)));
   List.map(unknowns, ~f=({ id, ctx }: unknown) =>
     switch (find(id)) {
     | None
     | Some((_, { is: SameAs(_), _ })) => Nothing
-    | Some((_, { is: Failed(answer), _ })) => answer
+    /* An error shows its types. */
+    | Some((_, { is: Failed(answer), _ })) =>
+      switch (answer) {
+      | Clash(ty1, ty2) =>
+        Clash(closed(filled(ty1)), closed(filled(ty2)))
+      | OutOfScope(ty) => OutOfScope(closed(filled(ty)))
+      | Found(_)
+      | Waits
+      | Nothing
+      | Endless => answer
+      }
     | Some((_, { is: Free, waits, is_told_later, _ })) =>
       (waits || is_told_later) && !settle ? Waits : Nothing
     | Some((id, { is: Bound(ty), ctx: outer, waits, is_told_later })) =>
@@ -431,15 +448,8 @@ let solve =
         Waits;
       } else {
         switch (taken_out(~inner=outer, ~outer=ctx, ty)) {
-        | Some(ty) =>
-          /* A name can have an argument that is in no part of the type. */
-          Found(
-            replace_opens(
-              (id, _) => Option.map(find(id), ~f=_ => unknown_type),
-              ty,
-            ),
-          )
-        | None => OutOfScope(ty)
+        | Some(ty) => Found(closed(ty))
+        | None => OutOfScope(closed(ty))
         };
       };
     }

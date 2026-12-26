@@ -420,6 +420,26 @@ let is_as_written = p => {
   );
 };
 
+/* The types that the error of a use without its type arguments has. */
+let types_in_error = (mark: Mark.t): list(Typ.t) =>
+  switch (mark) {
+  | TypeArgumentsNotFound({ ana, syn, arguments }) =>
+    [ana, syn]
+    @ List.concat_map(List.concat(arguments), ~f=({ found, missing, _ }) =>
+        Option.to_list(found)
+        @ (
+          switch (missing) {
+          | Some(SaidTwice(ty1, ty2)) => [ty1, ty2]
+          | Some(OutOfScope(ty)) => [ty]
+          | Some(Unsaid | InItself | NotReached)
+          | None => []
+          }
+        )
+      )
+  /* another error */
+  | _ => []
+  };
+
 /* What stands for a type argument while it is looked for is in no type that
    statics gives (Grammar.type_provenance): not in an info, nor in what is in
    scope there, nor in the elaboration. */
@@ -721,6 +741,23 @@ let tests = (
           ],
           ~f=src =>
           check(bool, src, true, nothing_is_open(Written.same(id ++ src)))
+        )
+      ),
+      test_case("an error names no unknown that is looked for", `Quick, () =>
+        List.iter(
+          [
+            mk ++ pair ++ "pair(mk(1), true)",
+            mk ++ pair ++ "pair(true, mk(1))",
+          ],
+          ~f=src => {
+            let (map, _) = checked(AtOnce.exp(src));
+            let said =
+              List.concat_map(marks_by_id(map), ~f=((_, mark)) =>
+                types_in_error(mark)
+              );
+            check(bool, src ++ " names types", false, List.is_empty(said));
+            check(bool, src, false, List.exists(said, ~f=Typ.is_open));
+          },
         )
       ),
       test_case(
