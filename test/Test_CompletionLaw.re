@@ -815,6 +815,12 @@ let openers: list((string, Sort.t, string, string)) = [
     "let x = 1 in let y = 2 in\n3)",
     "let x = 1 in (let y = 2 in\n3)",
   ),
+  (
+    "over a line's `let` that the `case` of the rules below takes in",
+    Exp,
+    "2;\ncase 2\n\nlet y = 3 in 1\n| _ => 4 )",
+    "(2;\ncase 2end\n\ncaselet y = 3 in 1\n| _ => 4end )",
+  ),
 ];
 
 /* compared without the spaces, which an inserted word has none of */
