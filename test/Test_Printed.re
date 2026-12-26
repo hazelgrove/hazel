@@ -1114,6 +1114,15 @@ let tests = (
             Pat.constructor("A", None),
           )
         );
+        /* A list carries its element type in addition to any written cast. */
+        List.iter(["[1]", "1 :: []", "[1] @ [2]"], ~f=src => {
+          let written = read(src);
+          let (_, elab) = StandaloneProgram.statics_and_elab(written);
+          check(bool, src, true, Printed.equal.exp(elab, written));
+        });
+        printing_keeps("a cast on the list", eq =>
+          eq.exp(read("[1] : [Int]"), read("[1]"))
+        );
         let typfun = (tp, name) =>
           Language.Exp.fresh(TypFun(TPat.var(tp), one(), name));
         /* `syntactic` overlooks these two as well. */

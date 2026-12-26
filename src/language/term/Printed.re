@@ -143,6 +143,12 @@ let form = (any: Any.t): Any.t => {
     | TypFun(tp, body, _) => continue(rewrap(TypFun(tp, body, None)))
     | FixF(p, body, _) => continue(rewrap(FixF(p, body, None)))
     | Constructor(c, _) => rewrap(Constructor(c, None))
+    /* All three list forms carry their element type after elaboration.
+       Only a separate ascription can say it in the text. */
+    | ListLit((xs, _)) => continue(rewrap(ListLit((xs, Typ.unsettled))))
+    | Cons(x, xs, _) => continue(rewrap(Cons(x, xs, Typ.unsettled)))
+    | ListConcat(xs, ys, _) =>
+      continue(rewrap(ListConcat(xs, ys, Typ.unsettled)))
     | BuiltinFun(f) => rewrap(Var(f))
     | Deferral(_) => rewrap(Deferral(OutsideAp))
     | Atom(a) => rewrap(Atom(atom(a)))
@@ -162,7 +168,6 @@ let form = (any: Any.t): Any.t => {
     | Invalid(_)
     | Undefined
     | DrvQuote(_)
-    | ListLit(_)
     | Tuple(_)
     | LabelLit(_)
     | Dot(_)
@@ -182,8 +187,6 @@ let form = (any: Any.t): Any.t => {
     | Test(_)
     | HintedTest(_)
     | Filter(Filter(_), _)
-    | Cons(_)
-    | ListConcat(_)
     | Match(_)
     | TupleExtension(_)
     | Asc(_)
