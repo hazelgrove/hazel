@@ -673,6 +673,11 @@ let nested_without_uses = [
         i,
       ),
   ),
+  (
+    "theorems, each in the scope of the one before",
+    (i, inner) =>
+      Printf.sprintf("theorem t%d = id(%d) == 1 in %s", i, i, inner),
+  ),
 ];
 
 let tests = (

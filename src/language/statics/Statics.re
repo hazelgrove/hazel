@@ -3608,7 +3608,14 @@ and uexp_to_info_map_core =
         m,
       );
     | Theorem({ term: Var(_), _ } as p, e1, e2) =>
-      let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
+      let (e1', e1_elab, m) =
+        go(
+          ~ctx,
+          ~ana=Atom(Bool) |> Typ.temp,
+          ~place=Inference.definition(definition, uexp),
+          e1,
+          m,
+        );
       let p' =
         binder_info(
           ~ana=
@@ -3647,7 +3654,14 @@ and uexp_to_info_map_core =
         m,
       );
     | Theorem(p, e1, e2) =>
-      let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
+      let (e1', e1_elab, m) =
+        go(
+          ~ctx,
+          ~ana=Atom(Bool) |> Typ.temp,
+          ~place=Inference.definition(definition, uexp),
+          e1,
+          m,
+        );
       let p' = binder_info(~ana=syn, p);
       let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, ~place=in_scope, e2, m);
       let (p, p_elab, m) =
