@@ -45,6 +45,48 @@ let nested_functions = (~name: int => string, n: int): string => {
   );
 };
 
+/* One definition, each line with a distinct number for the caret. Share the
+   programs between block counts, the edit generators and the work budgets. */
+type definition =
+  | Members
+  | Elements
+  | Rows
+  | Rules
+  | Bindings;
+let definitions = [Members, Elements, Rows, Rules, Bindings];
+let name =
+  fun
+  | Members => "module"
+  | Elements => "list"
+  | Rows => "table"
+  | Rules => "case"
+  | Bindings => "chain";
+let literal = i => string_of_int(10000 + i);
+let definition = (shape, n) => {
+  let lines = (sep, f) =>
+    String.concat(sep, List.init(n, i => f(i, literal(i))));
+  switch (shape) {
+  | Members =>
+    "module M = {\n"
+    ++ lines(";\n", Printf.sprintf("  let x%d = %s"))
+    ++ "\n} in 0"
+  | Elements =>
+    "let xs = [\n" ++ lines(",\n", (_, s) => "  " ++ s) ++ "\n] in 0"
+  | Rows =>
+    "let xs = [\n"
+    ++ lines(",\n", Printf.sprintf("  (x=%d, y=%s)"))
+    ++ "\n] in 0"
+  | Rules =>
+    "let f = fun x -> case x\n"
+    ++ lines("\n", Printf.sprintf("| %d => %s"))
+    ++ "\n| _ => 0\nend in 0"
+  | Bindings =>
+    "let f = fun x ->\n"
+    ++ lines("\n", Printf.sprintf("  let x%d = %s in"))
+    ++ "\n  x in 0"
+  };
+};
+
 /* A zipper with the caret after the whole program, as if just typed. */
 let zipper_of = (text: string): Zipper.t =>
   switch (FastParse.of_text(~root=Exp, text)) {

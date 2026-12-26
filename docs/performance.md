@@ -439,6 +439,22 @@ node bench/scaling/run.js _build/default/bench/scaling/scaling.bc.js \
   "let chain" "nested lets"
 ```
 
+For a digit inside **one large definition**, use the same bundle and
+counter directly. Choose `module`, `list`, `table`, `case` or `chain` and a
+size of at least three (members, elements, rows, rules or local bindings).
+
+```sh
+node --stack-size=8192 -r ./bench/scaling/count_work.js \
+  _build/default/bench/scaling/scaling.bc.js --definition table 500
+```
+
+This prints three edits of the original program, at the first, middle and
+last number. The four work counts are the action, the editor calculation
+with the old statics, the semantic read and the fresh statics. This separates
+the path to the next draw from work the browser can defer. It excludes the
+draw itself. The last columns count chunks measured anew, items parsed
+and total chunks. These diagnostic sizes do not run in CI.
+
 ### When it fails
 
 The message gives the family, the stage, the work at each size and the factor

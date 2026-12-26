@@ -662,8 +662,87 @@ let check = (~verbose: bool, name: string) => {
   };
 };
 
+/* Split the normal digit edit at the points where the editor can yield.
+   Like the UI with deferred statics, draw with the old information first.
+   Prime completion on the original program so all three positions
+   have a warm source. */
+let definition_counts = (n, name) => {
+  let shape =
+    List.find(s => EditorWork.name(s) == name, EditorWork.definitions);
+  let text = EditorWork.definition(shape, n);
+  let settings = EditorWork.settings;
+  let z =
+    PersistentZipper.parse_text(~source="scaling", ~root=Exp, text)
+    |> Option.get;
+  let cached = EditorWork.statics(~settings, ~is_dynamic_term=false, z);
+  let syntax = EditorWork.syntax(z, cached);
+  ignore(
+    calculate(
+      ~settings,
+      ~is_edited=true,
+      cached,
+      {
+        root: Exp,
+        syntax,
+        state: {
+          zipper: z,
+          col_target: None,
+        },
+      },
+    ),
+  );
+  print_endline(
+    "shape size index action syntax semantics statics chunks_built items_read chunks",
+  );
+  List.iter(
+    i => {
+      let point = point_after(~sub=EditorWork.literal(i), text);
+      let model: Editor.Model.t = {
+        root: Exp,
+        syntax,
+        state: {
+          zipper: with_caret_at(point, syntax.measured, z),
+          col_target: None,
+        },
+      };
+      let model = calculate(~settings, ~is_edited=false, cached, model);
+      let prev = Measured.Incr.built^;
+      let items = MakeTerm.Incr.full_analyzed^;
+      skip_uncounted();
+      let (m, act) =
+        count(() => update(~settings, Insert("1"), cached, model));
+      let (m, calc) =
+        count(() => calculate(~settings, ~is_edited=true, cached, m));
+      let (_, sem) =
+        count(() => MakeTerm.from_zip_for_sem(m.state.zipper, ~root=Exp));
+      let (_, st) =
+        count(() =>
+          EditorWork.statics(
+            ~settings,
+            ~is_dynamic_term=false,
+            m.state.zipper,
+          )
+        );
+      Printf.printf(
+        "%s %d %d %d %d %d %d %d %d %d\n%!",
+        name,
+        n,
+        i,
+        act,
+        calc,
+        sem,
+        st,
+        Measured.Incr.built^ - prev,
+        MakeTerm.Incr.full_analyzed^ - items,
+        Array.length(m.syntax.measured.chunks),
+      );
+    },
+    [0, n / 2, n - 1],
+  );
+};
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
+  | ["--definition", shape, n] => definition_counts(int_of_string(n), shape)
   | ["--list"] =>
     self_test();
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
@@ -671,6 +750,8 @@ let () =
   | [name] => check(~verbose=false, name)
   | []
   | [_, _, ..._] =>
-    prerr_endline("usage: scaling.bc.js --list | [--verbose] FAMILY");
+    prerr_endline(
+      "usage: scaling.bc.js --list | --definition SHAPE SIZE | [--verbose] FAMILY",
+    );
     exit(2);
   };
