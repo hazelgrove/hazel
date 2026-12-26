@@ -95,6 +95,12 @@ let add_entry =
   entries: Id.Map.set(incr.entries, ~key=id, ~data=entry),
 };
 
+let add_reused =
+    (id: Id.t, entry: entry('state), incr: t('state)): t('state) => {
+  ...add_entry(id, entry, incr),
+  reused: Id.Map.set(incr.reused, ~key=id, ~data=()),
+};
+
 let add_outbox_entry =
     (id: Id.t, entry: entry('state), outbox: outbox('state))
     : outbox('state) => {
@@ -105,14 +111,8 @@ let add_outbox_entry =
 let add_outbox_reused =
     (id: Id.t, entry: entry('state), outbox: outbox('state))
     : outbox('state) => {
-  let { completed, _ } as outbox = add_outbox_entry(id, entry, outbox);
-  {
-    ...outbox,
-    completed: {
-      ...completed,
-      reused: Id.Map.set(completed.reused, ~key=id, ~data=()),
-    },
-  };
+  ...outbox,
+  completed: add_reused(id, entry, outbox.completed),
 };
 
 let set_outbox_current =
@@ -125,10 +125,11 @@ let set_outbox_current =
     }),
 };
 
+/* An entry of `stream` replaces one of `incr`. */
 let add_stream = (stream: t('state), incr: t('state)): t('state) => {
   ...incr,
   entries:
-    Id.Map.add_all(
+    Id.Map.merge_skewed(
       incr.entries, stream.entries, ~combine=(~key as _, _old, new_) =>
       new_
     ),
@@ -139,7 +140,7 @@ let merge_outbox =
   completed: {
     ...add_stream(stream.completed, outbox.completed),
     reused:
-      Id.Map.add_all(
+      Id.Map.merge_skewed(
         outbox.completed.reused,
         stream.completed.reused,
         ~combine=(~key as _, (), ()) =>
@@ -206,9 +207,11 @@ let frozen_ids = (incr: t('state)): list(Id.t) =>
  * A type is compared as those in the program are: a result shows it as it is
  * written, so types of one meaning are not enough.
  *
- * [PERF] Every read of a variable asks this of its type, and each time the
- * type is compared in full, unless it is the same object. */
-let equal_projection = (previous: projection, now: projection): bool =>
+ * [PERF] Every read of a variable asks this of its type, so reuse_check gives
+ * a `same_typ` that remembers. */
+let equal_projection =
+    (~same_typ: (Typ.t, Typ.t) => bool, previous: projection, now: projection)
+    : bool =>
   switch (previous, now) {
   | (TupleIndex(n1, i1), TupleIndex(n2, i2))
   | (ListIndex(n1, i1), ListIndex(n2, i2)) => n1 == n2 && i1 == i2
@@ -216,8 +219,7 @@ let equal_projection = (previous: projection, now: projection): bool =>
   | (ConsTail, ConsTail) => true
   | (ConstructorArg(c1), ConstructorArg(c2)) => String.equal(c1, c2)
   | (TupleLabel(l1), TupleLabel(l2)) => Label.equal_status(l1, l2)
-  | (Ascribed(t1), Ascribed(t2)) =>
-    phys_equal(t1, t2) || Exp.fast_equal_typ_with_annotations(t1, t2)
+  | (Ascribed(t1), Ascribed(t2)) => same_typ(t1, t2)
   | (
       TupleIndex(_) | ListIndex(_) | ConsHead | ConsTail | ConstructorArg(_) |
       TupleLabel(_) |
@@ -229,10 +231,11 @@ let equal_projection = (previous: projection, now: projection): bool =>
     false
   };
 
-let equal_provenance = (a: provenance, b: provenance): bool =>
+let equal_provenance =
+    (~same_typ: (Typ.t, Typ.t) => bool, a: provenance, b: provenance): bool =>
   Id.equal(a.source, b.source)
   && equal_flag(a.flag, b.flag)
-  && List.equal(equal_projection, a.path, b.path);
+  && List.equal(equal_projection(~same_typ), a.path, b.path);
 
 let make_clean = (reuse_map: reuse_map): reuse_map =>
   Maps.StringMap.map(reuse_map, ~f=(prov: provenance) =>
@@ -242,8 +245,9 @@ let make_clean = (reuse_map: reuse_map): reuse_map =>
     }
   );
 
-let equal_reuse_map = (a: reuse_map, b: reuse_map): bool =>
-  Maps.StringMap.equal(equal_provenance, a, b);
+let equal_reuse_map =
+    (~same_typ: (Typ.t, Typ.t) => bool, a: reuse_map, b: reuse_map): bool =>
+  Maps.StringMap.equal(equal_provenance(~same_typ), a, b);
 
 /* The map for these names only. Where an expression is evaluated in its place,
  * the map has the names that the environment has: it starts with those, and
@@ -349,7 +353,7 @@ let with_pat_provenance =
     : reuse_map =>
   /* Domains are disjoint: remove_pat_bindings removes exactly the names
    * pat_provenance produces. Prefer the pattern's entry regardless. */
-  Maps.StringMap.add_all(
+  Maps.StringMap.merge_skewed(
     remove_pat_bindings(pat, reuse_map),
     pat_provenance(~source_id, ~flag, pat),
     ~combine=(~key as _, _outer, from_pat) =>
@@ -365,9 +369,10 @@ let update_maps_after_binding =
 
 let reuse_check =
     (
+      ~same: Equality.equality,
       ~prev: t('state),
       ~reuse_map: reuse_map,
-      ~eval_info: EvalInfo.t,
+      ~program: EvalInfo.entry,
       ~ascribed: option(Typ.t),
       ~id: Id.t,
     )
@@ -376,31 +381,26 @@ let reuse_check =
 
   let* () = Option.some_if(!is_empty(prev), ());
   let* entry = Id.Map.find(prev.entries, id);
-  let* info = EvalInfo.find_opt(id, eval_info);
 
   let* () =
     Option.some_if(
       equal_reuse_map(
+        ~same_typ=same.typ,
         entry.prev_reuse_map,
-        restrict_to_co_ctx(reuse_map, info.co_ctx),
+        restrict_to_co_ctx(reuse_map, program.co_ctx),
       ),
       (),
     );
 
-  let same_program_term =
-    Exp.fast_equal_with_annotations(
-      entry.prev_program_term,
-      info.program_term,
+  let* () =
+    Option.some_if(
+      same.exp(entry.prev_program_term, program.program_term),
+      (),
     );
-  let* () = Option.some_if(same_program_term, ());
 
   let* () =
     Option.some_if(
-      Option.equal(
-        Exp.fast_equal_typ_with_annotations,
-        entry.prev_ascribed,
-        ascribed,
-      ),
+      Option.equal(same.typ, entry.prev_ascribed, ascribed),
       (),
     );
 
@@ -408,7 +408,7 @@ let reuse_check =
     Option.some_if(
       EvalInfo.equal_probe_targets(
         entry.prev_probe_targets,
-        info.probe_targets,
+        program.probe_targets,
       ),
       (),
     );
