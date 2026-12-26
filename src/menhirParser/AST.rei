@@ -95,7 +95,10 @@ type tpat =
   | InvalidTPat(string)
   | EmptyHoleTPat
   | BinHoleTPat(tpat, tpat)
-  | VarTPat(string);
+  | VarTPat(string)
+  | ParamTPat(string, list(tpat))
+  | TupleTPat(list(tpat))
+  | ParenTPat(tpat);
 type typ =
   | ParenTyp(typ)
   | IntType
@@ -110,10 +113,13 @@ type typ =
   | TupleType(list(typ))
   | ArrayType(typ)
   | ArrowType(typ, typ)
+  | TypParamAp(typ, typ)
+  | TypTuple(list(typ))
   | BinHoleTyp(typ, typ)
   | TypVar(string)
   | InvalidTyp(string)
   | PolyType(tpat, typ)
+  | TypAbsType(tpat, typ)
   | RecType(tpat, typ)
   | ProofOfType(exp)
   | LabelType(string)
@@ -221,6 +227,10 @@ let gen_pat_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(pat);
 /* A generated name is one character, so it shrinks only to "x". */
 let shrink_ident: QCheck.Shrink.t(string);
 let pat_typ_opt: pat => option(typ);
+/* The surface types a type stands for once its enclosing tuple or
+   application is shrunk away: a labeled entry's type, a multi-argument
+   group's arguments, nothing for a deferred slot `_`. */
+let standalone_typs: typ => list(typ);
 let shrink_exp: QCheck.Shrink.t(exp);
 let shrink_pat: QCheck.Shrink.t(pat);
 let shrink_typ: QCheck.Shrink.t(typ);

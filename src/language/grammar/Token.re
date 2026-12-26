@@ -271,8 +271,11 @@ let keywords = [
   "else",
   "hint",
   "module",
+  /* The words that open a form and may be followed by a parenthesis
+     (`typfun (a, b) -> …`): listing them keeps the space before the `(` */
   "fix",
   "typfun",
+  "forall",
   "hide",
   "eval",
   "pause",
@@ -280,7 +283,32 @@ let keywords = [
   "use",
 ];
 
+/* Keywords reserved only in type position: valid as variables and record
+   labels in expressions/patterns, so kept out of the global [keywords] list. */
+let typ_keywords = ["poly", "abs", "rec"];
+
 let is_keyword = match(regexp("^(" ++ concat("|", keywords) ++ ")$"));
+let is_typ_keyword =
+  match(regexp("^(" ++ concat("|", typ_keywords) ++ ")$"));
+
+let is_keyword_for_sort = (sort: Sort.t, t: t): bool =>
+  is_keyword(t)
+  || (
+    switch (sort) {
+    | Typ
+    | Drv(Typ) => is_typ_keyword(t)
+    | Any
+    | Pat
+    | TPat
+    | Rul
+    | Exp
+    | Mod
+    | Sig
+    | MPat
+    | Label
+    | Drv(Jdmt | Ctx | Prop | Exp | Pat | TPat) => false
+    }
+  );
 
 /* ASCII identifier-ish character classes (byte-based; a non-ASCII
  * leading byte counts as non-wordish) */
@@ -404,7 +432,7 @@ let uppercase_chars = {|\p{Lu}\p{Lt}|};
 
 /* What may continue a name: every name character except the ASCII
  * modifier-ish ones, which only ever prefix or suffix a token. `'` is
- * allowed in vars but not constructors, matching the ASCII behaviour. What
+ * allowed in vars and capitalized names but may not start a name. What
  * may START a name additionally excludes digits, so `1abc` is not a name. */
 let name_start_class = "[^" ++ non_name_chars ++ {|0-9'?\^\$]|};
 let name_rest_class = "[^" ++ non_name_chars ++ {|'?\^\$]|};
@@ -451,8 +479,9 @@ let is_var = str => !is_reserved_atom(str) && unicode_match(var_regexp, str);
 let is_unqualified_var = str =>
   !is_reserved_atom(str) && unicode_match(unqualified_var_regexp, str);
 
+/* Constructor / module / type names accept trailing primes (`Result'`). */
 let capitalized_name_regexp =
-  unicode_regexp("^" ++ uppercase_start ++ name_rest_class ++ "*$");
+  unicode_regexp("^" ++ uppercase_start ++ var_rest_class ++ "*$");
 let is_ctr = unicode_match(capitalized_name_regexp);
 
 /* The words a form uses as a delimiter that lex as their form where a
@@ -461,6 +490,7 @@ let is_ctr = unicode_match(capitalized_name_regexp);
    bare. A test keeps this in step with FormId.delims, which this module
    cannot see. */
 let label_breaking_words = [
+  "abs",
   "case",
   "debug",
   "else",
