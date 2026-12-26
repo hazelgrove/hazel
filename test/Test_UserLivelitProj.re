@@ -802,63 +802,71 @@ let foreign_tests = {
         };
       },
     ),
-    test_case("foreign_query reads the store", `Quick, () => {
-      ForeignStore.set("q-store", int(5));
-      check(
-        P.dhexp_typ,
-        "the stored value, projected",
-        int(6),
-        P.parse_and_evaluate(
-          "foreign_query(ForeignRef((\"q-store\", 1)), fun x -> x + 1, 1.)",
-        ),
-      );
-      check(
-        P.dhexp_typ,
-        "an id with nothing stored reads the ref's own value",
-        int(4),
-        P.parse_and_evaluate(
-          "foreign_query(ForeignRef((\"q-never\", 3)), fun x -> x + 1, 1.)",
-        ),
-      );
-    }),
+    test_case(
+      "foreign_query reads the store",
+      `Quick,
+      () => {
+        ForeignStore.set("q-store", int(5));
+        check(
+          P.dhexp_typ,
+          "the stored value, projected",
+          int(6),
+          P.parse_and_evaluate(
+            "foreign_query(ForeignRef((\"q-store\", 1)), fun x -> x + 1, 1.)",
+          ),
+        );
+        check(
+          P.dhexp_typ,
+          "an id with nothing stored reads the ref's own value",
+          int(4),
+          P.parse_and_evaluate(
+            "foreign_query(ForeignRef((\"q-never\", 3)), fun x -> x + 1, 1.)",
+          ),
+        );
+      },
+    ),
     /* (^ticket(1071)) a field read or a case on a query value elaborates
        to foreign_query, so it reads the store */
-    test_case("a read of a query elaborates to foreign_query", `Quick, () => {
-      let q =
-        "let q = (foreign_ref = ForeignRef((\"q-read\", 3)), period = 1., "
-        ++ "project = fun x : Int -> (n = x, m = x + 1)) in ";
-      let calls = src =>
-        String.is_substring(
-          Exp.show(P.elaborate(P.parse_exp(q ++ src))),
-          ~substring="foreign_query",
+    test_case(
+      "a read of a query elaborates to foreign_query",
+      `Quick,
+      () => {
+        let q =
+          "let q = (foreign_ref = ForeignRef((\"q-read\", 3)), period = 1., "
+          ++ "project = fun x : Int -> (n = x, m = x + 1)) in ";
+        let calls = src =>
+          String.is_substring(
+            Exp.show(P.elaborate(P.parse_exp(q ++ src))),
+            ~substring="foreign_query",
+          );
+        check(bool, "a field read", true, calls("q.n"));
+        check(
+          bool,
+          "a case",
+          true,
+          calls("case q | (n = a, m = b) => a + b end"),
         );
-      check(bool, "a field read", true, calls("q.n"));
-      check(
-        bool,
-        "a case",
-        true,
-        calls("case q | (n = a, m = b) => a + b end"),
-      );
-      check(
-        P.dhexp_typ,
-        "the field, before a write",
-        int(3),
-        P.parse_and_evaluate(q ++ "q.n"),
-      );
-      ForeignStore.set("q-read", int(10));
-      check(
-        P.dhexp_typ,
-        "the field, after a write",
-        int(11),
-        P.parse_and_evaluate(q ++ "q.m"),
-      );
-      check(
-        P.dhexp_typ,
-        "the case, after a write",
-        int(21),
-        P.parse_and_evaluate(q ++ "case q | (n = a, m = b) => a + b end"),
-      );
-    }),
+        check(
+          P.dhexp_typ,
+          "the field, before a write",
+          int(3),
+          P.parse_and_evaluate(q ++ "q.n"),
+        );
+        ForeignStore.set("q-read", int(10));
+        check(
+          P.dhexp_typ,
+          "the field, after a write",
+          int(11),
+          P.parse_and_evaluate(q ++ "q.m"),
+        );
+        check(
+          P.dhexp_typ,
+          "the case, after a write",
+          int(21),
+          P.parse_and_evaluate(q ++ "case q | (n = a, m = b) => a + b end"),
+        );
+      },
+    ),
   ];
 };
 

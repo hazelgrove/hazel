@@ -2755,7 +2755,8 @@ and uexp_to_info_map_core =
           | Prod(ts) => project(ts, ~projected=Fun.id)
           | List(elem) =>
             switch (MatchedTyp.head(ctx, elem).term) {
-            | Prod(ts) => project(ts, ~projected=typ => List(typ) |> Typ.fresh)
+            | Prod(ts) =>
+              project(ts, ~projected=typ => List(typ) |> Typ.fresh)
             | Unknown(_) =>
               dot(
                 ~cls=TupleProjection,
@@ -2808,7 +2809,7 @@ and uexp_to_info_map_core =
           | ProdExtension(_)
           | TypeMember(_)
           | Sig(_) => not_a_tuple()
-          };
+          }
         };
       };
     | Test(e) =>

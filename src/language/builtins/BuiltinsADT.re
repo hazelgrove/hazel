@@ -597,9 +597,7 @@ let foreign_value: BuiltinsUtil.fn = {
   imp: d =>
     switch (Unboxing.unbox(Tuple(2), DHExp.strip_value_wrappers(d))) {
     | Matches([id, init]) =>
-      switch (
-        Unboxing.unbox(Atom(String), DHExp.strip_value_wrappers(id))
-      ) {
+      switch (Unboxing.unbox(Atom(String), DHExp.strip_value_wrappers(id))) {
       | Matches(id) => Some(ForeignStore.get(id, ~init))
       | IndetMatch
       | DoesNotMatch => None
@@ -702,25 +700,27 @@ module SpliceFns = {
       str: {|fun (r, v) -> SetForeign(((r, v), fun u -> Pure(u)))|},
       imp: wrap(~fn_name="foreign_set", ~args=["r", "v"], "SetForeign"),
     },
-    /* foreign_get is a command of an update and of a view: one name for
-       both, so its answer's type is left unknown. */
     {
+      /* foreign_get is a command of an update and of a view: one name for
+         both, so its answer's type is left unknown. */
+
       name: "foreign_get",
       arg: LivelitCmd.builtin("ForeignRef").term,
       ret: Unknown(Internal),
       str: {|fun r -> GetForeign((r, fun x -> Pure(x)))|},
       imp: wrap(~fn_name="foreign_get", ~args=["r"], "GetForeign"),
     },
-    /* (^ticket(1071), Matthew 2026-12-17: a read from outside the livelit
-       is a query, "a special form of foreign_get, with a projection given
-       somehow (a pure function?), and a request for how often it's
-       updated for that context")
-       foreign_query : (ForeignRef, a -> b, Float) -> b. The projection,
-       applied to the value the editor stores under the ref's id (the value
-       the ref carries, until something is stored); the Float is how stale
-       the answer may be, in seconds, which the interpreter, reading the
-       store each time, does not need. */
     {
+      /* (^ticket(1071), Matthew 2026-12-17: a read from outside the livelit
+         is a query, "a special form of foreign_get, with a projection given
+         somehow (a pure function?), and a request for how often it's
+         updated for that context")
+         foreign_query : (ForeignRef, a -> b, Float) -> b. The projection,
+         applied to the value the editor stores under the ref's id (the value
+         the ref carries, until something is stored); the Float is how stale
+         the answer may be, in seconds, which the interpreter, reading the
+         store each time, does not need. */
+
       name: "foreign_query",
       arg:
         Prod([
