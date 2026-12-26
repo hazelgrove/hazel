@@ -131,71 +131,142 @@ let solve =
         )
       }
     );
-  /* An unknown is [ty], of [ctx]. What does not agree with what is known is an
-     answer of its own where it [counts], and left aside where not. */
-  let rec bind = (~counts: bool, ctx: Ctx.t, id: Id.t, ty: Typ.t): unit =>
+  let set_state = (id, cell, is) =>
+    set(
+      id,
+      {
+        ...cell,
+        is,
+      },
+    );
+  let set_waits = (id, cell) =>
+    set(
+      id,
+      {
+        ...cell,
+        waits: true,
+      },
+    );
+  /* An unknown is [ty], of [ctx]: what it already is met with that, or the
+     answer why it is not. */
+  let met = (ctx: Ctx.t, id: Id.t, cell: cell, ty: Typ.t) =>
+    switch (taken_out(~inner=ctx, ~outer=cell.ctx, ty)) {
+    | None => Error(OutOfScope(ty))
+    | Some(ty) when is_in(id, ty) => Error(Endless)
+    | Some(ty) =>
+      switch (cell.is) {
+      | Bound(before) =>
+        switch (Typ.meet_parts(cell.ctx, before, ty)) {
+        | None => Error(Clash(before, ty))
+        | Some(met) => Ok(met)
+        }
+      | Free
+      | Failed(_)
+      | SameAs(_) => Ok((ty, []))
+      }
+    };
+
+  /* First, what each unknown is given, in the order of the facts. */
+  let unknown_type = Unknown(Internal) |> Typ.temp;
+  let is_unsought = (ty: Typ.t) => Typ.is_unknown(ty) && !Typ.is_open(ty);
+  let parts = (ctx, ty1, ty2) =>
+    Typ.is_open(ty1) || Typ.is_open(ty2)
+      ? Option.value_map(Typ.meet_parts(ctx, ty1, ty2), ~default=[], ~f=snd)
+      : [];
+  let given_to =
+    List.concat_map(
+      facts,
+      ~f=
+        fun
+        | Alike(_) => []
+        | Fits({ ctx, expected, given }) =>
+          List.concat_map(
+            parts(ctx, expected, given), ~f=((ctx, expected: Typ.t, given)) =>
+            switch (expected.term) {
+            | Unknown(Open(id, [])) => [(id, (ctx, given))]
+            /* What is expected of an expression of unknown type is unknown. */
+            | _ when is_unsought(given) =>
+              List.filter_map(opens(expected), ~f=((id, path)) =>
+                List.is_empty(path) ? Some((id, (ctx, unknown_type))) : None
+              )
+            /* An unknown that is given to a known type is told of it below. */
+            | _ => []
+            }
+          ),
+    )
+    |> Id.Map.of_alist_multi;
+  /* A use may be given what another one makes, `pair(id(1), true)`. That one is
+     what its own arguments say, and an error if they do not agree with what is
+     beside is that of the use around. So it is found before. */
+  let visited = ref(Id.Map.empty);
+  let rec give = (id: Id.t): unit =>
+    if (Id.Map.mem(cells^, id) && !Id.Map.mem(visited^, id)) {
+      visited := Id.Map.set(visited^, ~key=id, ~data=());
+      List.iter(
+        Id.Map.find_multi(given_to, id),
+        ~f=((ctx, given)) => {
+          List.iter(opens(given), ~f=((other, _)) => give(other));
+          let given =
+            replace_opens(
+              (other, path) =>
+                switch (List.is_empty(path) ? find(other) : None) {
+                | Some((_, { is: Bound(ty), _ })) => Some(ty)
+                | Some((_, { is: Free | Failed(_) | SameAs(_), _ }))
+                | None => None
+                },
+              given,
+            );
+          switch (find(id), given.term) {
+          | (Some((id, cell)), Unknown(Open(other, path)))
+              when Option.is_some(find(other)) =>
+            /* One that is not given anything is told below. */
+            let is_untold =
+              switch (find(other)) {
+              | Some((_, { is: Free, _ })) => List.is_empty(path)
+              | Some((_, { is: Bound(_) | Failed(_) | SameAs(_), _ }))
+              | None => false
+              };
+            if (!is_untold) {
+              set_waits(id, cell);
+            };
+          | (Some((id, { is: Free | Bound(_), _ } as cell)), _) =>
+            switch (met(ctx, id, cell, given)) {
+            | Ok((ty, _)) => set_state(id, cell, Bound(ty))
+            | Error(answer) => set_state(id, cell, Failed(answer))
+            }
+          | (Some((_, { is: Failed(_) | SameAs(_), _ })) | None, _) => ()
+          };
+        },
+      );
+    };
+  List.iter(unknowns, ~f=({ id, _ }: unknown) => give(id));
+
+  /* Then what is expected, and what a type that is given has a part of from
+     what is given beside it. It is left aside where it does not agree with what
+     is known. */
+  let rec tell = (ctx: Ctx.t, id: Id.t, ty: Typ.t): unit =>
     switch (find(id)) {
     | None
     | Some((_, { is: Failed(_) | SameAs(_), _ })) => ()
-    | Some((id, { is: (Free | Bound(_)) as is, _ } as cell)) =>
-      let fail = answer =>
-        if (counts) {
-          set(
-            id,
-            {
-              ...cell,
-              is: Failed(answer),
-            },
-          );
-        };
+    | Some((id, { is: Free | Bound(_), _ } as cell)) =>
       switch (ty.term) {
       | Unknown(Open(other, [])) when Option.is_some(find(other)) =>
-        unify(~counts, id, other)
+        unify(id, other)
       | Unknown(Open(other, _)) when Option.is_some(find(other)) =>
-        set(
-          id,
-          {
-            ...cell,
-            waits: true,
-          },
-        )
+        set_waits(id, cell)
       /* Any other type is what it says. */
       | _ =>
-        switch (taken_out(~inner=ctx, ~outer=cell.ctx, ty)) {
-        | None => fail(OutOfScope(ty))
-        | Some(ty) when is_in(id, ty) => fail(Endless)
-        | Some(ty) =>
-          switch (is) {
-          | Bound(before) =>
-            switch (Typ.meet_parts(cell.ctx, before, ty)) {
-            | None => fail(Clash(before, ty))
-            | Some((met, parts)) =>
-              set(
-                id,
-                {
-                  ...cell,
-                  is: Bound(met),
-                },
-              );
-              List.iter(parts, ~f=((ctx, part1, part2)) =>
-                agree(~counts, ctx, part1, part2)
-              );
-            }
-          | Free
-          | Failed(_)
-          | SameAs(_) =>
-            set(
-              id,
-              {
-                ...cell,
-                is: Bound(ty),
-              },
-            )
-          }
+        switch (met(ctx, id, cell, ty)) {
+        | Error(_) => ()
+        | Ok((ty, parts)) =>
+          set_state(id, cell, Bound(ty));
+          List.iter(parts, ~f=((ctx, part1, part2)) =>
+            agree(ctx, part1, part2)
+          );
         }
-      };
+      }
     }
-  and unify = (~counts, id1, id2) =>
+  and unify = (id1, id2) =>
     switch (find(id1), find(id2)) {
     | (Some((id1, cell1)), Some((id2, cell2))) when !Id.equal(id1, id2) =>
       /* The outer of the two is kept, or else the first. */
@@ -203,13 +274,7 @@ let solve =
         cell2.ctx.size < cell1.ctx.size
           ? ((id2, cell2), (id1, cell1)) : ((id1, cell1), (id2, cell2));
       let join = () => {
-        set(
-          other,
-          {
-            ...cell_other,
-            is: SameAs(id),
-          },
-        );
+        set_state(other, cell_other, SameAs(id));
         set(
           id,
           {
@@ -221,64 +286,30 @@ let solve =
       switch (cell.is, cell_other.is) {
       | (Failed(_) | SameAs(_), _)
       | (_, Failed(_) | SameAs(_)) => ()
-      | (Bound(ty), Free) when is_in(other, ty) =>
-        counts
-          ? set(
-              id,
-              {
-                ...cell,
-                is: Failed(Endless),
-              },
-            )
-          : ()
-      | (_, Free) => join()
-      | (_, Bound(ty)) =>
-        join();
-        bind(~counts, cell_other.ctx, id, ty);
+      | (Bound(ty), Free) => is_in(other, ty) ? () : join()
+      | (Free, Free) => join()
+      | (Free, Bound(ty)) =>
+        if (!is_in(id, ty)) {
+          join();
+          tell(cell_other.ctx, id, ty);
+        }
+      /* Each was given its own. */
+      | (Bound(ty), Bound(ty_other)) =>
+        tell(cell_other.ctx, id, ty_other);
+        tell(cell.ctx, other, ty);
       };
     | (_, _) => ()
     }
   /* Of two parts that are the same type, one is a `?`. */
-  and agree = (~counts, ctx, part1: Typ.t, part2: Typ.t) =>
+  and agree = (ctx, part1: Typ.t, part2: Typ.t) =>
     switch (part1.term, part2.term) {
     | (Unknown(Open(id, [])), _) when Option.is_some(find(id)) =>
-      bind(~counts, ctx, id, part2)
+      tell(ctx, id, part2)
     | (_, Unknown(Open(id, []))) when Option.is_some(find(id)) =>
-      bind(~counts, ctx, id, part1)
+      tell(ctx, id, part1)
     /* Neither is an unknown of this definition. */
     | _ => ()
     };
-
-  let unknown_type = Unknown(Internal) |> Typ.temp;
-  let is_unsought = (ty: Typ.t) => Typ.is_unknown(ty) && !Typ.is_open(ty);
-  let parts = (ctx, ty1, ty2) =>
-    Typ.is_open(ty1) || Typ.is_open(ty2)
-      ? Option.value_map(Typ.meet_parts(ctx, ty1, ty2), ~default=[], ~f=snd)
-      : [];
-  /* First what is given. */
-  List.iter(
-    facts,
-    ~f=
-      fun
-      | Fits({ ctx, expected, given }) =>
-        List.iter(
-          parts(ctx, expected, given), ~f=((ctx, expected: Typ.t, given)) =>
-          switch (expected.term) {
-          | Unknown(Open(id, [])) => bind(~counts=true, ctx, id, given)
-          /* What is expected of an expression of unknown type is unknown. */
-          | _ when is_unsought(given) =>
-            List.iter(opens(expected), ~f=((id, path)) =>
-              if (List.is_empty(path)) {
-                bind(~counts=true, ctx, id, unknown_type);
-              }
-            )
-          /* An unknown that is given to a known type is told of it below. */
-          | _ => ()
-          }
-        )
-      | Alike(_) => (),
-  );
-  /* Then what is expected. */
   List.iter(
     facts,
     ~f=fact => {
@@ -289,7 +320,7 @@ let solve =
         };
       List.iter(parts(ctx, ty1, ty2), ~f=((ctx, part1, part2)) =>
         if (!is_unsought(part1) && !is_unsought(part2)) {
-          agree(~counts=false, ctx, part1, part2);
+          agree(ctx, part1, part2);
         }
       );
     },

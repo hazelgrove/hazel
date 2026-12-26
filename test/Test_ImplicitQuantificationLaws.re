@@ -1402,8 +1402,8 @@ let same_lines = (left_out: list(string), written: list(string)): bool =>
      );
 
 /* [quick]: as many programs as take up to half a second. */
-let law = (~quick, name, ~ill, holds) =>
-  QuickAndSlow.law(~quick, ~count=1000, name, programs(~ill), holds);
+let law = (~quick, ~count=1000, name, ~ill, holds) =>
+  QuickAndSlow.law(~quick, ~count, name, programs(~ill), holds);
 
 /* Every `let` of [e]: its pattern and its definition. */
 let lets = (e: Exp.t): list((Pat.t, Exp.t)) => {

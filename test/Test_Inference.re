@@ -189,6 +189,16 @@ let found_in = (elaborated: Exp.t): Id.Map.t(list(Typ.t)) => {
   found^;
 };
 
+/* A name that nothing binds is a `?` in a type, which keeps the name. */
+let as_written =
+  Typ.map_term(~f_typ=(continue, ty) =>
+    switch (ty.term) {
+    | Unknown(_) => Typ.fresh(Unknown(Hole(EmptyHole)))
+    /* what it says */
+    | _ => continue(ty)
+    }
+  );
+
 /* [e] with these written, and the instance that each was written into. */
 let write = (found: Id.Map.t(list(Typ.t)), e: Exp.t) => {
   let instances = ref(Id.Map.empty);
@@ -200,7 +210,7 @@ let write = (found: Id.Map.t(list(Typ.t)), e: Exp.t) => {
           | Some(groups) =>
             let instance =
               List.fold(groups, ~init=continue(e), ~f=(f, args) =>
-                Exp.fresh(TypAp(f, args))
+                Exp.fresh(TypAp(f, as_written(args)))
               );
             instances :=
               Id.Map.set(
@@ -444,6 +454,21 @@ let errors = [
       "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
     ],
   ),
+  /* Only of the use whose arguments disagree, */
+  (
+    id ++ pair ++ "pair(id(1), true)",
+    [
+      "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
+    ],
+  ),
+  (
+    id ++ pair ++ "pair((1, 2), (id(true), 3))",
+    [
+      "Type argument a would be both (Int, Int) and ((Bool), Int)"
+      ++ at_types
+      ++ "pair@<(Int, Int)>",
+    ],
+  ),
   (
     ap
     ++ "let twice : (a -> a, a) -> a = fun (f, x) -> f(f(x)) in twice(fun x -> [x], 1)",
@@ -588,6 +613,8 @@ let tests = (
     ),
     Written.law(
       ~quick=5,
+      /* A program is checked once for each of its definitions. */
+      ~count=300,
       "code after a definition changes nothing in it",
       ~ill=true,
       code_after_changes_nothing,
