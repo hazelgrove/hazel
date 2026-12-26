@@ -57,12 +57,26 @@ let join =
       put((pieces(before) @ left, right @ pieces(after)));
     };
 
+/* how many pieces the two have in common from their starts */
+let rec shared = (~count=0, a, b) =>
+  switch (a, b) {
+  | ([p, ...a], [q, ...b]) when Piece.identical(p, q) =>
+    shared(~count=count + 1, a, b)
+  /* One has ended, or the pieces differ. */
+  | _ => count
+  };
+
 let divide = (~root, ~prefer=?, program) => {
   let z = join(program);
-  let source = Zipper.zip(z);
+  /* A selection splits the forms around its ends into shards, which would
+     read as unfinished definitions. Say where the definitions end with the
+     selection put down. The pieces beside it that this leaves alone tell
+     how far the current cell must reach. */
+  let source = Zipper.unselect_and_zip(z);
   let ((left, right), put) = outer(z);
-  let start = List.length(left);
-  let stop = List.length(source) - List.length(right);
+  let start = shared(left, source);
+  let after = shared(List.rev(right), List.rev(source));
+  let stop = List.length(source) - after;
   let slices = ItemSpans.keyed(ItemSpans.top(~ends=Read, ~root, source));
   let copy = ((id, seg)) => {
     id,
@@ -95,7 +109,10 @@ let divide = (~root, ~prefer=?, program) => {
           };
         let (end_, rest) = through(end_, rest);
         let zipper =
-          put((List.drop(left, pos), List.take(right, end_ - stop)));
+          put((
+            List.drop(left, pos),
+            List.take(right, List.length(right) - after + end_ - stop),
+          ));
         Divided(
           List.rev(before),
           {

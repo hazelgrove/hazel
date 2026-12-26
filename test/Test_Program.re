@@ -145,4 +145,49 @@ let elsewhere =
       && !String.equal(text(expected), text(initial));
     },
   );
-let tests = ("Program cells", partition @ editing @ elsewhere);
+/* Selecting splits the delimiters around either end of the selection.
+   They must not be read as unfinished definitions, which would take in
+   the ones that follow. */
+let selecting =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=300,
+    "a selection joins only the definitions it reaches",
+    QCheck.(quad(bool, int_bound(100), int_bound(24), int_range(1, 24))),
+    ((mod_root, start, left, n)) => {
+      let root = mod_root ? Sort.Mod : Exp;
+      let programs = F.item_programs(~root);
+      let src = programs[start mod Array.length(programs)];
+      let rec grow = (z, n) =>
+        switch (n == 0 ? None : Zipper.select(Left, z)) {
+        | None => z
+        | Some(z) => grow(z, n - 1)
+        };
+      let z =
+        grow(
+          F.position(Zipper.unzip(CorpusUtil.seg_of(~root, src)), left),
+          n,
+        );
+      let divide = z => Program.divide(~root, Program.whole(z));
+      let ids = p => List.map(Program.cells(p), ~f=c => c.id);
+      let p = divide(z);
+      check(z, p);
+      let current = Option.value_exn(Program.active(p)).id;
+      let others = List.filter(ids(p), ~f=id => !Id.equal(id, current));
+      let joined =
+        List.filter(Program.cells(divide(Zipper.unselect(z))), ~f=c =>
+          !List.mem(others, c.id, ~equal=Id.equal)
+        );
+      let selected = List.map(z.selection.content, ~f=Piece.id);
+      let reached = (c: Program.cell) =>
+        List.exists(Zipper.zip(c.zipper), ~f=p =>
+          List.mem(selected, Piece.id(p), ~equal=Id.equal)
+        );
+      switch (joined) {
+      | [_] => true
+      | _ => List.for_all(joined, ~f=reached)
+      };
+    },
+  );
+
+let tests = ("Program cells", partition @ selecting @ editing @ elsewhere);
