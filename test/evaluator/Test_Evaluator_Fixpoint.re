@@ -141,6 +141,62 @@ let stops_at_the_cast = {
   );
 };
 
+/* A type around the one closest to a name, in conflict with it behind a `?`, is
+   still that of the whole: what the whole gives is cast to it, in a `fix` and
+   in a `let`, which casts it to the type of its name after that. */
+let whole_has_the_outer_type = {
+  let one = "((f : Int -> Int) : ?) : Int -> String";
+  let two = "(((f : Int -> Int) : ?), g) : (Int -> String, ?)";
+  let def = "(fun n -> if n == 5 then f(0) else 1)";
+  List.map(
+    ~f=
+      ((name, code, casts)) =>
+        test_case(
+          "The outer type on a binder is that of the whole: " ++ name,
+          `Quick,
+          () => {
+            let rec casts_of = (e: Language.Exp.t) =>
+              switch (e.term) {
+              | Asc(e, ty) => casts_of(e) @ [ty]
+              | Parens(e) => casts_of(e)
+              /* Any other form is what is cast. */
+              | _ =>
+                check(dhexp_typ, code, parse_exp("1"), e);
+                [];
+              };
+            check(
+              list(Test_Statics_Prelude.testable_typ),
+              code,
+              List.map(casts, ~f=Test_Statics_Prelude.parse_typ),
+              casts_of(evaluate(elaborate(parse_exp(code)))),
+            );
+          },
+        ),
+    [
+      ("a fix", Printf.sprintf("(fix (%s) -> %s)(0)", one, def), ["String"]),
+      (
+        "a let",
+        Printf.sprintf("let %s = %s in f(0)", one, def),
+        ["String", "Int"],
+      ),
+      (
+        "a fix of two names",
+        Printf.sprintf(
+          "let (f, _) = fix (%s) -> (%s, fun x -> x) in f(0)",
+          two,
+          def,
+        ),
+        ["String"],
+      ),
+      (
+        "a let of two names",
+        Printf.sprintf("let %s = (%s, fun x -> x) in f(0)", two, def),
+        ["String", "Int"],
+      ),
+    ],
+  );
+};
+
 /* CODE is an Int before its first step, and after each one */
 let keeps_int_while_stepping = code => {
   let rec go = (n, e) => {
@@ -455,6 +511,6 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
         {|let z = 1 in let f = fun n -> if n == 0 then z else (let z = 100 in f(n - 1)) in f(1)|},
       )
     ),
-    ...stops_at_the_cast,
+    ...stops_at_the_cast @ whole_has_the_outer_type,
   ],
 );

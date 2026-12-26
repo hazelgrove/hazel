@@ -25,10 +25,12 @@ open Test_Statics_TypeEquality;
 type found = option(Typ.t);
 
 /* What there is to say of a node: its type, or that its parts, of which it is to
-   be one type, are of these. */
+   be one type, are of these, or that a fixpoint's binder gives a name more than
+   is written on it: the first type, and what it gives. */
 type said =
   | Type(Typ.t)
-  | Types(list(Typ.t));
+  | Types(list(Typ.t))
+  | More(Typ.t, Typ.t);
 
 let unknown: Typ.t = Unknown(Internal) |> Typ.temp;
 let temp = Typ.temp;
@@ -241,7 +243,11 @@ let rec type_of =
           List.iter2_exn(in_whole, ~f=((_, whole), (_, over)) =>
             switch (over, whole) {
             | (Some(over), Some(whole)) when !agree(over, whole) =>
-              at(e, Types([over, whole]))
+              at(
+                e,
+                at_least(whole, over)
+                  ? More(over, whole) : Types([over, whole]),
+              )
             | (Some(_), _)
             | (None, _) => ()
             }
@@ -290,7 +296,8 @@ let rec type_of =
               && ImplicitQuantification.is_implicit_tpat(tp) =>
           at(e, Type(Poly(tp, ty) |> temp))
         | Type(_)
-        | Types(_) => at(e, said)
+        | Types(_)
+        | More(_) => at(e, said)
         };
       let+ ty = type_of(~at, env, body);
       Poly(tp, ty) |> temp;
@@ -432,8 +439,16 @@ let differing =
   let differences = ref([]);
   /* Parts that should be of one type and are not are wrong whatever statics
      recorded, also in a node that it made, which it recorded nothing of. */
-  let at = (e, says) =>
+  let rec at = (e, says) =>
     switch (says) {
+    /* What a `fix` is expected to be counts for its names too. The fixpoint of
+       a recursive let has the id of its definition, which is no `fix`. */
+    | More(written, whole) =>
+      switch (Statics.Map.lookup_exp(Exp.rep_id(e), info_map)) {
+      | Some({ user_term: { term: FixF(_), _ }, _ }) => ()
+      | Some(_)
+      | None => at(e, Types([written, whole]))
+      }
     | Types(types) =>
       differences :=
         [
@@ -844,7 +859,31 @@ let rec expression = (~form=?, scope: scope, ~fuel: int, ty: typ, rs): string =>
                 ty,
               ),
             );
-      sp("(let %s = %s in %s)", binder, def, body);
+      let names = List.map(vars, ~f=v => v.name) |> String.concat(~sep=", ");
+      let names = List.length(vars) == 1 ? names : "(" ++ names ++ ")";
+      switch (below(3, rs)) {
+      /* The same by a `fix`, of which something may be expected */
+      | 0 =>
+        let expected =
+          switch (vars) {
+          | _ when below(2, rs) == 0 => ""
+          | [v] => " : " ++ print(maybe(v.ty))
+          | _ =>
+            " : "
+            ++ print(
+                 Tuple(List.map(vars, ~f=v => (Unwritten, maybe(v.ty)))),
+               )
+          };
+        sp(
+          "(let %s%s = fix (%s) -> %s in %s)",
+          names,
+          expected,
+          binder,
+          def,
+          body,
+        );
+      | _ => sp("(let %s = %s in %s)", binder, def, body)
+      };
     /* A constructor by a name, or taken for a function of another type, or given
        its arguments one by one. */
     | 20
