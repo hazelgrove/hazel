@@ -491,6 +491,7 @@ let batch_tests = {
         DB.count("alerts.filter(s=>/reset/i.test(s)).length"),
       );
       check(bool, "page stays open", false, reloaded^);
+      expect("one", []);
       kv_save("setting", "new");
       DB.commit();
       check(

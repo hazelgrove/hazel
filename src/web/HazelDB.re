@@ -645,19 +645,30 @@ let clear_all = (~callback, ()): unit => {
   | _ => ()
   };
   let t = tab^;
+  /* If the KV clear aborts, dormant editors still need their old keys.
+     The queue already includes the batch that was in progress. */
+  let (cache, committed, queue) = (t.cache, t.committed, t.queue);
   t.suspended = true;
-  let failed = () =>
-    if (t.suspended) {
-      t.suspended = false;
-      clear_failed();
-    };
   let remaining = ref(2);
-  let on_done = () => {
+  let ok = ref(true);
+  let finish = success => {
+    ok := ok^ && success;
     decr(remaining);
     if (remaining^ == 0) {
-      callback();
+      if (ok^) {
+        callback();
+      } else {
+        t.suspended = false;
+        clear_failed();
+      };
     };
   };
-  clear_kv(~failed, on_done);
-  clear_table(~failed, log_store, on_done);
+  let failed = () => {
+    t.cache = cache;
+    t.committed = committed;
+    t.queue = queue;
+    finish(false);
+  };
+  clear_kv(~failed, () => finish(true));
+  clear_table(~failed=() => finish(false), log_store, () => finish(true));
 };
