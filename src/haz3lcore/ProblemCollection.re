@@ -59,9 +59,12 @@ let make_problem_context =
   let measured = syntax.measured;
   /* Build row→display-line mapping: skip empty rows added by projectors */
   let row_to_line = {
-    let mapping = Array.of_list(Measured.line_numbers(measured));
-    let num_rows = Array.length(mapping);
-    row => row >= 0 && row < num_rows ? mapping[row] : None;
+    /* The closed tab asks only for counts. */
+    let lines = lazy(Array.of_list(Measured.line_numbers(measured)));
+    row => {
+      let mapping = Lazy.force(lines);
+      row >= 0 && row < Array.length(mapping) ? mapping[row] : None;
+    };
   };
   let info_map = PageStatics.of_cache(statics);
   let marks = PageStatics.display_marks(info_map);
@@ -174,7 +177,7 @@ let collect_category =
            }
          );
     let incomplete_seq =
-      Segment.incomplete_tiles_deep(ctx.segment)
+      Segment.incomplete_tiles_incr(ctx.segment)
       |> Sequence.of_list
       |> Sequence.map(~f=(t: Tile.t) => {
            let all_indices = List.init(Tile.arity(t), ~f=Fn.id);
