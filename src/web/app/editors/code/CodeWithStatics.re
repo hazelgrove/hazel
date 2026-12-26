@@ -1,3 +1,4 @@
+open Util;
 open Util.WebUtil;
 open Haz3lcore;
 open Poly;
@@ -19,6 +20,9 @@ module Model = {
   type t = {
     // Updated:
     editor: Editor.t,
+    /* A web view owns its event handlers, even when two editors have
+       the very same program and share measurements. Not persisted. */
+    view_id: int,
     context_menu: context_menu_state,
     statics: CachedStatics.t,
     dynamics: Language.Dynamics.Map.t,
@@ -27,12 +31,17 @@ module Model = {
   let context_menu_is_open = (model: t): bool =>
     Util.Menu.is_open(model.context_menu);
 
+  let next_view = ref(0);
   let mk =
       (
         ~dynamics=Language.Dynamics.Map.empty,
         ~statics=CachedStatics.empty,
         editor,
       ) => {
+    view_id: {
+      incr(next_view);
+      next_view^;
+    },
     editor,
     statics,
     dynamics,
@@ -73,13 +82,6 @@ module Model = {
     indicated_piece:
       Indicated.for_decoration(model.editor.state.zipper)
       |> Option.map(~f=({ piece, _ }: Indicated.piece) => piece),
-    selected_text:
-      Some(
-        () => {
-          let z = model.editor.state.zipper;
-          Printer.selected_text(~refractors=z.refractors.manuals, z);
-        },
-      ),
     selection: Some(model.editor.state.zipper.selection.content),
     editor: Some(model.editor),
     editor_read_only: true,
@@ -161,9 +163,10 @@ module Update = {
         ~ctx=?,
         ~stitch,
         ~dynamics: Language.Dynamics.Map.t,
+        ~run: Language.Dynamics.run,
         ~is_dynamic_term,
         ~ana=?,
-        { editor, statics, context_menu, _ }: Model.t,
+        { editor, statics, view_id, context_menu, _ }: Model.t,
       )
       : Model.t => {
     /* Throttle gate for full statics recompute. Bypass the debounce when probe
@@ -204,8 +207,15 @@ module Update = {
           )
         )
       };
+    /* An edit's refresh was deferred, and is not coming: undo restored this
+     * state after the refresh had run (a pin made while it was waiting). */
+    let refresh_missed =
+      statics.outdated
+      && statics_mode == StaticsMode.Normal
+      && !StaticsDebounce.pending();
     let needs_refresh =
       statics_mode == StaticsMode.Force
+      || refresh_missed
       || probes_differ(editor.state.zipper, statics)
       || is_edited
       && statics_mode != StaticsMode.Defer;
@@ -229,6 +239,7 @@ module Update = {
                       },
                     }),
                 ),
+              outdated: true,
             }
             : statics;
     PerfMetrics.record_statics_counts(
@@ -237,25 +248,40 @@ module Update = {
       statics,
     );
 
-    let editor =
+    let calculate_editor = (statics, editor) =>
       PerfMetrics.time_syntax(() =>
         Editor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
+          ~run,
           statics,
           dynamics,
           editor,
         )
       );
-    PerfMetrics.record_syntax_counts(editor.syntax);
+    let was_outdated = statics.outdated;
+    let uncalculated = editor;
+    let editor = calculate_editor(statics, uncalculated);
 
     /* Editor.calculate may add/remove probes (autoprobe); re-init statics so
      * probe_targets match. Compared against the statics computed above, so
      * this fires only when calculate itself changed the probe set. */
-    let statics =
+    let refresh_if_differ = (editor: Editor.t, statics) =>
       probes_differ(editor.state.zipper, statics)
         ? do_init(editor) : statics;
+    let statics = refresh_if_differ(editor, statics);
+    /* Auto Probe placed its lines by statics from before an edit, and now they
+     * have caught up: place them anew, or the run that starts now would lack
+     * the edit's lines and another would follow. */
+    let (editor, statics) =
+      if (was_outdated && !statics.outdated) {
+        let editor = calculate_editor(statics, uncalculated);
+        (editor, refresh_if_differ(editor, statics));
+      } else {
+        (editor, statics);
+      };
+    PerfMetrics.record_syntax_counts(editor.syntax);
 
     /* refresh only statics.targets against the new refractors (cheap; rest of
      * statics stays valid) */
@@ -267,6 +293,7 @@ module Update = {
       editor,
       statics,
       dynamics,
+      view_id,
       context_menu,
     };
   };
@@ -277,7 +304,15 @@ module View = {
   type event;
 
   let view =
-      (~globals, ~overlays: list(Node.t)=[], ~cull=false, model: Model.t) => {
+      (
+        ~globals: Globals.t,
+        ~overlays: list(Node.t)=[],
+        /* Explain This constructs a fresh editor at every draw. Only
+           the persistent editors in CodeEditable can reuse their nodes. */
+        ~cache_chunks=false,
+        ~cull=false,
+        model: Model.t,
+      ) => {
     let {
       editor:
         {
@@ -285,7 +320,6 @@ module View = {
             {
               measured,
               selection_ids,
-              segment,
               shape_map,
               refractor_rows,
               term_data,
@@ -300,18 +334,34 @@ module View = {
     let refine_sort = (id, mold_out) =>
       Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out);
     let code_text_view =
-      CodeViewable.view(
-        ~globals,
-        ~measured,
-        ~term_data,
-        ~buffer_ids=Selection.is_buffer(z.selection) ? selection_ids : [],
-        ~shape_map,
-        ~refractor_rows,
-        ~refine_sort,
-        segment,
+      div_c(
+        "code",
+        [
+          span_c(
+            "code-text",
+            Code.view_chunked(
+              ~owner=cache_chunks ? Some(model.view_id) : None,
+              ~measured,
+              ~settings=globals.settings,
+              ~shape_map,
+              ~refractor_rows,
+              ~font_metrics=globals.font_metrics,
+              ~term_data,
+              ~info_map,
+              ~buffer_ids=
+                Selection.is_buffer(z.selection) ? selection_ids : [],
+            ),
+          ),
+        ],
       );
-    /* shared by the error and warning arms */
-    let completion = Arms.lazy_completion(~root=model.editor.root, z);
+    /* shared by the error and warning arms (canonical completion
+       depends on the segment, which the memo key covers) */
+    let completion =
+      Arms.lazy_completion(
+        ~root=model.editor.root,
+        ~syntax=model.editor.syntax,
+        z,
+      );
     let error_decos =
       Arms.Errors.of_ids(
         ~refine_sort,

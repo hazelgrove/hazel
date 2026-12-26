@@ -9,14 +9,51 @@ if (typeof window === "undefined") {
 if (typeof document === "undefined") {
   globalThis.addEventListener ??= () => {};
   globalThis.HTMLElement ??= class HTMLElement {};
+  // js_of_ocaml also captures this constructor when loaded. FakePage
+  // supplies the targets that change size in each layout pass.
+  globalThis.ResizeObserver ??= class ResizeObserver {
+    constructor(callback) { this.callback = callback; }
+    observe(target) {
+      const observers = (target.observers ??= new Set());
+      // A root with a constant size reports only when observed afresh.
+      if (target === document.documentElement && !observers.has(this)) this.fresh = true;
+      observers.add(this);
+    }
+    unobserve(target) { target.observers?.delete(this); }
+    static deliver(targets) {
+      const changes = new Map();
+      for (const target of targets) {
+        for (const observer of target.observers ?? []) {
+          if (target === document.documentElement) {
+            if (!observer.fresh) continue;
+            observer.fresh = false;
+          }
+          if (!changes.has(observer)) changes.set(observer, []);
+          changes.get(observer).push({target});
+        }
+      }
+      for (const [observer, entries] of changes) observer.callback(entries, observer);
+    }
+  };
   globalThis.document = {
+    documentElement: new HTMLElement(),
     addEventListener: () => {},
     getElementById: () => null,
     querySelector: () => null,
     querySelectorAll: () => [],
+    getElementsByClassName: () => [],
     activeElement: null,
+    documentElement: {style: {setProperty: () => {}}},
   };
 }
+// The page's evaluation worker, which js_of_ocaml also looks up when the bundle
+// loads. It says nothing unless a test answers for it (Test_UndoDuringRun).
+globalThis.Worker ??= class Worker {
+  postMessage(message) {
+    globalThis.on_worker_request?.(this, message);
+  }
+  terminate() {}
+};
 if (typeof IDBKeyRange === "undefined") {
   globalThis.IDBKeyRange = {
     only: () => ({}),

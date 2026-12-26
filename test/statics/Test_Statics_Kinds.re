@@ -767,7 +767,136 @@ let qcheck_recorded =
     },
   );
 
+/* Types that take something from a parameter `p`. Each way to write a type
+   around another leaves it what it is, so `p` is a parameter still, and a `?` is
+   one still. */
+let taking_from_a_parameter = {
+  let around = [
+    ("", ""),
+    ("(", ")"),
+    ("(b=", ").b"),
+    ("(c=Int, b=", ").b"),
+    ("((b=", ") ... (c=Int)).b"),
+    ("((c=Int) ... (b=", ")).b"),
+    ("{ type Q = ", " }.Q"),
+    ("Id(", ")"),
+    ("First(", ", Int)"),
+    ("At(", ").b"),
+  ];
+  let takes = [("", ".a"), ("(", " ... (a=Int))"), ("((a=Int) ... ", ")")];
+  let programs = [
+    ty => "type F(p) = " ++ ty ++ " in let x : F((a=Int)) = true in x",
+    ty => "let x : poly p -> [" ++ ty ++ "] = ? in x",
+    ty => "typfun p -> (? : " ++ ty ++ ")",
+    ty =>
+      "module D = { type F(p) = (b="
+      ++ ty
+      ++ ", c=Int) } in let x : D.F(Int) = ? in x",
+    /* Unfolds for ever. */
+    ty => "type F(p) = (b=" ++ ty ++ ", c=F([p])) in let x : F(Int) = ? in x",
+  ];
+  let wrap = (ty, (before, after)) => before ++ ty ++ after;
+  let gen =
+    QCheck.Gen.(
+      let ways = list_size(int_range(0, 3), oneof_list(around));
+      let* inside = ways;
+      let* take = oneof_list(takes);
+      let* outside = ways;
+      /* What is taken is a `?`, and to take from that is no other error. */
+      let* again = oneof_list([("", ""), ...takes]);
+      let+ program = oneof_list(programs);
+      "type Id(q) = q in type First(q, r) = q in type At(q) = (b=q) in "
+      ++ program(
+           List.fold(
+             inside @ [take] @ outside @ [again],
+             ~init="p",
+             ~f=wrap,
+           ),
+         )
+    );
+  QuickAndSlow.law(
+    ~quick=40,
+    ~count=1000,
+    "What is taken from a parameter is one error, however the parameter is written",
+    QCheck.make(gen, ~print=Fn.id),
+    program => {
+      /* Parentheses show the marks of what is in them too. */
+      let before = TypWalk.work^;
+      let errors =
+        List.filter(
+          Test_Statics_AlphaRenaming.errors(
+            Test_Statics_ParameterizedTypes.parse_menhir_exp(program),
+          ),
+          ~f=error =>
+          !String.is_prefix(error, ~prefix="Parenthesized type: ")
+        );
+      let work = TypWalk.work^ - before;
+      if (work > 20_000) {
+        QCheck.Test.fail_reportf("takes %d steps", work);
+      };
+      switch (errors) {
+      /* On the label if it names a member of a module. */
+      | [error]
+          when
+            List.exists(
+              [": TypWantProduct", ": ModuleTypeMemberNotFound"], ~f=suffix =>
+              String.is_suffix(error, ~suffix)
+            ) =>
+        true
+      | _ =>
+        QCheck.Test.fail_reportf(
+          "errors: %s",
+          String.concat(~sep="; ", errors),
+        )
+      };
+    },
+  );
+};
+
+/* The parser of the law above leaves folds out. */
+let through_a_fold =
+  Alcotest.test_case(
+    "What is taken from a parameter in a fold is an error", `Quick, () =>
+    List.iter(
+      [
+        "type Fst(p) = (b=p).b.a in let x : Fst((a=Int)) = true in x",
+        "type Fst(p) = (b=^^fold(p)).b.a in let x : Fst((a=Int)) = true in x",
+        "type Fst(p) = (^^fold((b=p)).b ... (a=Int)).a in let x : Fst((a=Int)) = true in x",
+      ],
+      ~f=program =>
+      Alcotest.(check(list(string)))(
+        program,
+        ["Tuple projection: TypWantProduct"],
+        Test_Statics_AlphaRenaming.errors(parse_exp(program)),
+      )
+    )
+  );
+
+/* It is unknown what it is, too, but it is no type that may have entries. */
+let through_a_type_function =
+  Alcotest.test_case(
+    "What is taken from a type function that is not applied is an error",
+    `Quick,
+    () =>
+    List.iter(
+      [
+        "type M(a) = { type T = a } in (1 : M.T)",
+        "type P(a) = (b=a) in (1 : P.b)",
+      ],
+      ~f=program =>
+      Alcotest.(check(list(string)))(
+        program,
+        ["Type variable: TypKindMismatch"],
+        Test_Statics_AlphaRenaming.errors(parse_exp(program)),
+      )
+    )
+  );
+
 let tests = (
   "Statics.Kinds",
-  qcheck_well_kinded @ qcheck_recorded @ qcheck_one_mark,
+  qcheck_well_kinded
+  @ qcheck_recorded
+  @ qcheck_one_mark
+  @ taking_from_a_parameter
+  @ [through_a_fold, through_a_type_function],
 );

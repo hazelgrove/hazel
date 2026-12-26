@@ -3,19 +3,9 @@ include Base;
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
 type t = piece;
 
-/* The editor may rewrap a piece, e.g. when putting back the spaces
-   around a grout. It is the identity of the record inside that counts. */
-let ptr_eq = (p: t, q: t) =>
-  phys_equal(p, q)
-  || (
-    switch (p, q) {
-    | (Tile(x), Tile(y)) => phys_equal(x, y)
-    | (Secondary(x), Secondary(y)) => phys_equal(x, y)
-    | (Grout(x), Grout(y)) => phys_equal(x, y)
-    | (Projector(x), Projector(y)) => phys_equal(x, y)
-    | _ => false
-    }
-  );
+/* Equality for restoring a rebuilt piece. Unlike [equal], includes
+   all IDs, even those in the children. */
+let identical = (a: t, b: t) => phys_equal(a, b) || Poly.compare(a, b) == 0;
 
 let secondary = w => Secondary(w);
 let grout = g => Grout(g);

@@ -36,7 +36,9 @@ let default_settings = {
  * statics, depend only on the caret-free source, so a state with the same
  * source as the last one derived (after a move or a selection) reuses its
  * statics, as the editor does. The last state outlives a perform call
- * because tests often chain states one action per call. */
+ * because tests often chain states one action per call. It can be that of
+ * another test with the same text, whose ids are others; Segment.equal does not
+ * look at them. */
 type derived = {
   source: Segment.t,
   statics: Lazy.t(CachedStatics.t),
@@ -55,6 +57,11 @@ let derive = (~settings: Language.CoreSettings.t, z: Zipper.t): derived => {
           && (
             phys_equal(last_z, z)
             || Segment.equal(last.source, Lazy.force(source))
+            && List.equal(
+                 Id.equal,
+                 Segment.ids(last.source),
+                 Segment.ids(Lazy.force(source)),
+               )
           ) => last
     | _ =>
       let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
@@ -78,7 +85,7 @@ let perform_one = (~settings=default_settings, a: Action.t, z: Zipper.t) =>
   Perform.go(
     ~settings,
     ~statics=Lazy.force(derive(~settings, z).statics),
-    ~syntax=CachedSyntax.init(z),
+    ~syntax=CachedSyntax.init(~root=Exp, z),
     a,
     {
       zipper: z,
@@ -241,8 +248,8 @@ let mk_zipper = (~settings=default_settings, init: string): Zipper.t => {
     let z_a = mv_l_char(after_anchor) |> perform(~settings, typed);
     let z_b = mv_l_char(after_focus) |> perform(~settings, typed);
     /* Get caret Points from each */
-    let measured_a = CachedSyntax.init(z_a).measured;
-    let measured_b = CachedSyntax.init(z_b).measured;
+    let measured_a = CachedSyntax.init(~root=Exp, z_a).measured;
+    let measured_b = CachedSyntax.init(~root=Exp, z_b).measured;
     let anchor_pt = Zipper.Caret.point(measured_a, z_a);
     let focus_pt = Zipper.Caret.point(measured_b, z_b);
     /* Apply PointToPoint: moves to anchor, selects to focus */
@@ -313,8 +320,8 @@ let parse_zipper = (~settings=default_settings, init: string): Zipper.t => {
     let parsed = parse_text(text);
     let z_a = mv_l(after_anchor) |> perform(parsed);
     let z_b = mv_l(after_focus) |> perform(parsed);
-    let measured_a = CachedSyntax.init(z_a).measured;
-    let measured_b = CachedSyntax.init(z_b).measured;
+    let measured_a = CachedSyntax.init(~root=Exp, z_a).measured;
+    let measured_b = CachedSyntax.init(~root=Exp, z_b).measured;
     let anchor_pt = Zipper.Caret.point(measured_a, z_a);
     let focus_pt = Zipper.Caret.point(measured_b, z_b);
     [Action.Select(PointToPoint((anchor_pt, focus_pt)))]
@@ -347,15 +354,14 @@ let test_copy =
     name,
     `Quick,
     () => {
-      let actual = Printer.selected_text(~holes=convex_char, z());
+      let actual = Printer.copied(~holes=convex_char, ~shown=false, z()).text;
       check(testable(Fmt.string, String.equal), name, expected, actual);
     },
   );
 
-/* What Cmd+C writes to the clipboard: CodeEditable.copy_selection's
- * Printer call, trimmed the same way. */
+/* What Cmd+C writes to the clipboard. */
 let copied_text = (z: Zipper.t): string =>
-  Printer.selected_text(~refractors=z.refractors.manuals, z);
+  Printer.copied(~shown=false, z).text;
 
 let test_with_settings = (~settings, ~name, ~acts, ~goal): test_case(_) =>
   test_case(name, `Quick, () =>
@@ -3335,7 +3341,7 @@ let act =
   Perform.go(
     ~settings=default_settings,
     ~statics,
-    ~syntax=CachedSyntax.init(z),
+    ~syntax=CachedSyntax.init(~root, z),
     ~root,
     a,
     {
@@ -4441,7 +4447,7 @@ let label_sort_tests = {
       ]
       |> List.iter(~f=((text, label)) => {
            let z = mk(text ++ "¦") |> perform(Zipper.init());
-           let syntax = CachedSyntax.init(z);
+           let syntax = CachedSyntax.init(~root=Exp, z);
            switch (find_tiles_by_label(label, Zipper.zip(z))) {
            | [] => fail("no " ++ String.concat(label) ++ " tile in " ++ text)
            | tiles =>
@@ -4562,7 +4568,7 @@ let wrap_selection_tests = [
       mk({|¦x|})
       @ [Action.Select(Term(Current))]
       @ [Action.Insert("(")]
-      @ [Action.Unselect(None)]
+      @ [Action.Unselect]
       @ string_to_ltr_actions(" + z"),
     ~goal={|(x + z¦)|},
   ),
@@ -5292,16 +5298,6 @@ let char_selection_tests = [
     ~acts=mk({|he¦llo|}) @ sel_r(2) @ [Move(Local(Right, ByChar))],
     ~goal={|hell¦o|},
   ),
-  test(
-    ~name="Unselect left from char selection",
-    ~acts=mk({|he¦llo|}) @ sel_r(2) @ [Unselect(Some(Left))],
-    ~goal={|he¦llo|},
-  ),
-  test(
-    ~name="Unselect right from char selection",
-    ~acts=mk({|he¦llo|}) @ sel_r(2) @ [Unselect(Some(Right))],
-    ~goal={|hell¦o|},
-  ),
   /* H. Destruct over char selections */
   test(
     ~name="Delete intra-token char selection",
@@ -5490,7 +5486,7 @@ let char_selection_tests = [
         testable(Fmt.string, String.equal),
         "clipboard",
         "t x = tr",
-        Printer.selected_text(~holes=convex_char, z),
+        Printer.copied(~holes=convex_char, ~shown=false, z).text,
       );
     },
   ),
@@ -5645,6 +5641,28 @@ let char_selection_tests = [
       check(Alcotest.int, "no incomplete tiles", 0, List.length(inc));
     },
   ),
+  test(
+    ~name="Unselect inside a word, then type",
+    ~acts=mk({|let a¦bx = 1 in 2|}) @ sel_r(1) @ [Unselect, Insert("7")],
+    ~goal={|let ab7¦x = 1 in 2|},
+  ),
+  test_case(
+    "Probe with a selection that ends inside a word, then type",
+    `Quick,
+    () => {
+      let z =
+        perform(
+          mk_zipper({|let a§b¦x = 1 in 2|}),
+          [Probe(ToggleManual), Insert("7")],
+        );
+      check(
+        string,
+        "typed at the selection's end",
+        "let ab7x = 1 in 2",
+        Printer.of_segment(Zipper.unselect_and_zip(z)),
+      );
+    },
+  ),
 ];
 
 /* Paste over a selection (#2707). A paste replaces exactly the selected
@@ -5657,13 +5675,11 @@ let char_selection_tests = [
 /* Mirror CodeEditable.copy_selection: the clipboard text of the selection,
    cached as a segment when nothing was trimmed */
 let copy_selection = (z: Zipper.t): string => {
-  let segment = Printer.copied_segment(z);
-  let full = Printer.of_segment(~refractors=z.refractors.manuals, segment);
-  let str = Zipper.trim_selected_text(~printed=segment, z, full);
-  if (String.equal(str, full) && List.is_empty(z.refractors.manuals)) {
-    Parser.set_segment_cache(Some(segment), str);
+  let Printer.{ segment, text, is_whole } = Printer.copied(~shown=false, z);
+  if (is_whole && List.is_empty(z.refractors.manuals)) {
+    Parser.set_segment_cache(Some(segment), text);
   };
-  str;
+  text;
 };
 
 /* Paste [text] after [acts], with the segment cache cold, or warm with
@@ -7113,7 +7129,7 @@ let inner_destruct_tests = [
       mk({|abcd¦|})
       @ mv_l(1)
       @ sel_l(1)
-      @ [Insert("("), Unselect(None)]
+      @ [Insert("("), Unselect]
       @ string_to_ltr_actions("+1"),
     ~goal={|ab(c+1¦)~d|},
   ),
@@ -7368,7 +7384,7 @@ let grapheme_tests = [
         let m = Printer.measured_no_projectors(seg);
         (
           Zipper.Caret.point(m, z).col,
-          Measured.Rows.find(0, m.rows).max_col,
+          Option.value_exn(Measured.row_shape(0, m)).max_col,
         );
       };
       /* `#a😀b#` is five clusters but six columns */
@@ -7525,6 +7541,7 @@ let shown_probes = (z: Zipper.t): string => {
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
   let syntax =
     CachedSyntax.mk(
+      ~root=Exp,
       z,
       ~show_implicit_quantifiers=false,
       ~info_map,
@@ -7532,7 +7549,8 @@ let shown_probes = (z: Zipper.t): string => {
     );
   let z =
     ProbeFocus.editor_effects(
-      ~is_edited=true,
+      ~autoprobe_mode=Off,
+      ~run=Unsettled,
       ~syntax,
       ~info_map,
       ~dynamics=Id.Map.empty,
@@ -7641,7 +7659,7 @@ let type_probe_tests =
       `Quick,
       () => {
         let z = perform(parse_zipper(start), [Probe(ToggleStatics)]);
-        let term_data = CachedSyntax.init(z).term_data;
+        let term_data = CachedSyntax.init(~root=Exp, z).term_data;
         check(
           list(string),
           start,
@@ -7946,6 +7964,105 @@ let fold_tests = [
     () => {
       let z = parse_zipper("let x = 1 in\n¦let y = 2 in\nx + y");
       check(bool, "folded", true, has_fold(perform(z, [fold])));
+    },
+  ),
+  test_case(
+    "Only backspace right after a fold takes the fold away",
+    `Quick,
+    () => {
+      let folded =
+        perform(parse_zipper("§t¦ + 2"), [fold, Action.Move(End)]);
+      let delete = Action.Destruct(Local(Right, ByChar));
+      let left = Action.Select(Resize(Local(Left, ByChar)));
+      let folds = (name, expected, acts) =>
+        check(bool, name, expected, has_fold(perform(folded, acts)));
+      let selected = [left, left, left, left];
+      folds("cut from its edge", true, selected @ [Cut]);
+      check(
+        string,
+        "only the cut text is gone",
+        "^^fold(t)",
+        Printer.of_segment(
+          Zipper.unselect_and_zip(perform(folded, selected @ [Cut])),
+        ),
+      );
+      folds("delete a selection from its edge", true, selected @ [delete]);
+      folds("delete at its edge", true, mv_l(4) @ [delete]);
+      folds(
+        "backspace at its edge",
+        false,
+        mv_l(4) @ [Destruct(Local(Left, ByChar))],
+      );
+    },
+  ),
+  test_case(
+    "Backspace inside the token after a fold deletes a character of it",
+    `Quick,
+    () => {
+      let folded =
+        perform(parse_zipper("§t¦&&u"), [fold, Action.Move(End)]);
+      check(
+        string,
+        "the first & is gone",
+        "^^fold(t)&u",
+        Printer.of_segment(
+          Zipper.unselect_and_zip(
+            perform(folded, mv_l(2) @ [Destruct(Local(Left, ByChar))]),
+          ),
+        ),
+      );
+      /* By word it opens the fold: it goes to the front of the token first, and
+         would otherwise delete the fold with what is in it. */
+      check(
+        string,
+        "by word, the fold's content stays",
+        "t&&u",
+        Printer.of_segment(
+          Zipper.unselect_and_zip(
+            perform(folded, mv_l(2) @ [Destruct(Local(Left, ByToken))]),
+          ),
+        ),
+      );
+    },
+  ),
+  test_case(
+    "Cmd+Backspace deletes what is selected, or to the start of the line",
+    `Quick,
+    () => {
+      let to_line_start = Action.Destruct(Line(Left));
+      let after = (at, acts) =>
+        Printer.of_segment(
+          Zipper.unselect_and_zip(perform(parse_zipper(at), acts)),
+        );
+      /* A hole stands where the text was, and prints as a space. */
+      check(
+        string,
+        "selected",
+        "1 +   + 4",
+        after("1 + §23¦ + 4", [to_line_start]),
+      );
+      check(
+        string,
+        "nothing selected",
+        "  + 4",
+        after("1 + 23¦ + 4", [to_line_start]),
+      );
+    },
+  ),
+  test_case(
+    "Fold with a selection that ends inside a word, then type",
+    `Quick,
+    () => {
+      let z = parse_zipper("let a§b¦x = 1 in 2");
+      check(
+        string,
+        "typed after the fold",
+        "let ^^fold(abx)+? = 1 in 2",
+        Printer.of_segment(
+          ~holes=convex_char,
+          Zipper.unselect_and_zip(perform(z, [fold, Insert("+")])),
+        ),
+      );
     },
   ),
 ];

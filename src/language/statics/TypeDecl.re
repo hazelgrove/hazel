@@ -67,7 +67,8 @@ let rec resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            params,
            ~init=(ctx_self, []),
            ~f=((ctx, acc), p) => {
-             let (ctx, p) = Typ.bind_tpat_abstract(~skip_base=true, ctx, p);
+             let (ctx, p) =
+               Typ.bind_tpat_abstract(~site=false, ~skip_base=true, ctx, p);
              (ctx, [p, ...acc]);
            },
          );
@@ -331,6 +332,8 @@ let constructors =
     | Sig(_)
     | TypeMember(_)
     | TypTuple(_)
+    /* Not reached for Parens and Projector: normalizing has gone through
+       them. */
     | TypParamAp(_) => None
     };
   };

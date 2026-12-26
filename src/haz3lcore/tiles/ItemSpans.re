@@ -16,9 +16,9 @@ open Util;
    once, in Segment.is_in_tile. Below the top level completion divides by
    [module_item] and [chain_item].
 
-   Outline reads the levels from [top] down at [Read] boundaries so a
-   member stays in its module as the user types. The same levels are
-   intended for the parse and layout by items (#2937). */
+   Parse, layout and outline start at [top] and use [members].
+   Layout and outline can break at member lines ([Read]) and inside
+   a member's [chain]. Parsing follows written separators. */
 
 type kind =
   /* let / type / module / theorem: an `…in` tile, or a member through its
@@ -59,7 +59,7 @@ type span = {
    open form before takes. Read also ends an unfinished member on its
    member line (MemberLines, where completion ends it) and recognizes
    a missing semicolon's grout when the parser reads it as a separator.
-   Completion uses Written, the outline uses Read. */
+   Layout and outline use Read, parsing and completion use Written. */
 [@deriving eq]
 type ends =
   | Written
@@ -744,59 +744,25 @@ let build =
   };
 };
 
-/* An ordinary token can change spelling at the same mold. Keep the
-   distinction between an `in` and any other token even mid-edit. */
-let same_head = (a: Tile.t, b: Tile.t) =>
-  Id.equal(a.id, b.id)
-  && Sort.equal(a.sort, b.sort)
-  && List.equal(Int.equal, a.shards, b.shards)
-  && (
-    Poly.equal(a.form, b.form)
-    || (
-      switch (a.form, b.form) {
-      | (Tok(_), Tok(_)) =>
-        !Tile.ends_with_in(a)
-        && !Tile.ends_with_in(b)
-        && Mold.equal(Tile.mold(a), Tile.mold(b))
-      | _ => false
-      }
-    )
-  );
-
-/* Completion's open ends depend on the shapes at every level,
-   including a whole member list inside a single brace. */
-let rec same_structure = (a: Tile.t, b: Tile.t) =>
-  phys_equal(a, b)
-  || same_head(a, b)
-  && List.equal(
-       (xs, ys) => phys_equal(xs, ys) || List.equal(same_piece, xs, ys),
-       a.children,
-       b.children,
-     )
-and same_piece = (p, q) =>
-  Piece.ptr_eq(p, q)
-  || (
-    switch (p, q) {
-    | (Tile(a), Tile(b)) => same_structure(a, b)
-    | _ => false
-    }
-  );
-
-/* Cuts at this level only need the outside of a tile, its last line's
-   indentation and the brace id of a module literal. MemberLines can
+/* Start from the parser's test for keeping the skeleton. A cut also
+   depends on ids, sort, an "in", the indentation of the last line and
+   the brace id of a module literal. MemberLines can
    also read token prefixes where a member is unfinished, so in that
    case always go back through [build]. Test_OutlinePaths compares
    against [rebuild] at every level after each generated edit. */
 let same_for_spans = (p: Piece.t, q: Piece.t) => {
   let brace = t => Option.map(child_brace(t), ~f=((_, b: Tile.t)) => b.id);
-  Piece.ptr_eq(p, q)
+  phys_equal(p, q)
   || (
     switch (p, q) {
     | (Tile(a), Tile(b)) =>
-      same_head(a, b)
+      Id.equal(a.id, b.id)
+      && Sort.equal(a.sort, b.sort)
+      && Skel.alike(p, q)
+      && Bool.equal(Tile.ends_with_in(a), Tile.ends_with_in(b))
       && Option.equal(Int.equal, last_line_tile(a), last_line_tile(b))
       && Option.equal(Id.equal, brace(a), brace(b))
-    | _ => false
+    | _ => Piece.identical(p, q)
     }
   );
 };
@@ -987,25 +953,12 @@ let members = (lv: level, k: int): option(level) =>
     };
   };
 
-/* span [k]'s core: the item without edge whitespace or its separator */
-let core = (lv: level, k: int): Segment.t => {
-  let (lo, hi) = lv.spans[k].core;
+let sub = (lv: level, (lo, hi)): Segment.t =>
   hi == lo + 1
     ? [lv.pieces[lo]]
     : Array.to_list(Array.sub(lv.pieces, ~pos=lo, ~len=hi - lo));
-};
 
-/* Like Segment.ptr_eq on [core], without copying every other
-   member's pieces on a key in a long module. */
-let same_core = (lv: level, k, seg) => {
-  let (lo, hi) = lv.spans[k].core;
-  let rec go = (i, rest) =>
-    switch (rest) {
-    | [] => i == hi
-    | [p, ...ps] => i < hi && Piece.ptr_eq(lv.pieces[i], p) && go(i + 1, ps)
-    };
-  go(lo, seg);
-};
+let core = (lv: level, k) => sub(lv, lv.spans[k].core);
 
 /* span [k]'s let chain, if it is a module member that is one (its core
    opens with an `…in` item): an expression level over its core, cut by the
@@ -1050,7 +1003,7 @@ let children = (lv: level, k: int): option(level) =>
 /* span [k]'s pieces [lo, hi) */
 let slice = (lv: level, k: int): Segment.t => {
   let sp = lv.spans[k];
-  Array.to_list(Array.sub(lv.pieces, ~pos=sp.lo, ~len=sp.hi - sp.lo));
+  sub(lv, (sp.lo, sp.hi));
 };
 
 /* the level's partition, each slice keyed by its span's anchor; a level
@@ -1135,8 +1088,6 @@ let chain_item =
   switch (lv.spans) {
   | [|{ kind: Stmt, core: (c0, c1), anchor, _ }|]
       when opens_chain(lv.pieces, c0, c1) =>
-    let sub = (a, b) =>
-      Array.to_list(Array.sub(lv.pieces, ~pos=a, ~len=b - a));
     let chain =
       build(
         ~sort=Sort.Exp,
@@ -1146,7 +1097,10 @@ let chain_item =
         ~indent=Some(0),
         core(lv, 0),
       );
-    let (pre, post) = (sub(0, c0), sub(c1, Array.length(lv.pieces)));
+    let (pre, post) = (
+      sub(lv, (0, c0)),
+      sub(lv, (c1, Array.length(lv.pieces))),
+    );
     Some((
       slices(chain),
       (seg => pre @ seg @ post),

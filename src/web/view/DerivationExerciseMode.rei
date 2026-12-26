@@ -25,14 +25,17 @@ module Model: {
   let is_editable:
     (
       ~instructor_mode: bool,
-      ~scratch_mode: bool=?,
-      DerivationExercise.pos,
-      t
+      ~scratch_mode: bool,
+      ~trees: list('a),
+      DerivationExercise.pos
     ) =>
     bool;
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = DerivationExercise.persistent_state;
-  let persist: (t, ~instructor_mode: bool) => persistent;
+  let persist: t => persistent;
+  /* What a student's export holds: nothing only an instructor can edit. */
+  let students_part:
+    (persistent, ~spec: DerivationExercise.spec) => persistent;
   let unpersist:
     (
       ~settings: 'a,
@@ -71,11 +74,20 @@ module Update: {
     | RefreshStatics;
   let instructor_update:
     (~settings: Settings.t, instructor, Model.t) => Updated.t(Model.t);
+  /* What the cell at this position takes. */
+  let cell_mode:
+    (
+      ~instructor_mode: bool,
+      ~scratch_mode: bool,
+      DerivationExercise.pos,
+      Model.t
+    ) =>
+    CellEditor.Update.mode;
   let update:
     (
       ~settings: Settings.t,
       ~schedule_action: 'a,
-      ~scratch_mode: bool=?,
+      ~scratch_mode: bool,
       t,
       Model.t
     ) =>
@@ -99,7 +111,13 @@ module Selection: {
   /** `selection`, moved to a cell of `Model.t` if it names none. */
   let clamp: (~selection: t, Model.t) => t;
   let get_cursor_info:
-    (~inject: Update.t => Ui_effect.t(unit), ~selection: t, Model.t) =>
+    (
+      ~settings: Settings.t,
+      ~inject: Update.t => Ui_effect.t(unit),
+      ~scratch_mode: bool,
+      ~selection: t,
+      Model.t
+    ) =>
     Cursor.cursor(Update.t);
   let jump_to_tile:
     (~settings: Settings.t, Language.Id.t, Model.t) => option((Update.t, t));
@@ -196,7 +214,7 @@ module View: {
       ~inject_explainthis:
         ExplainThisUpdate.update => Virtual_dom__.Effect.t(unit),
       ~selection: option(Selection.t),
-      ~scratch_mode: bool=?,
+      ~scratch_mode: bool,
       Model.t
     ) =>
     list(Virtual_dom.Vdom.Node.t);

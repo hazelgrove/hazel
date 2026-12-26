@@ -76,25 +76,29 @@ let of_segment =
   |> add_caret(~caret, ~selection_anchor)
   |> String.concat(~sep="\n");
 
-/* The selection as it goes on the clipboard. A multiline comment on its
-   first row moves to the clipboard's frame, where that row starts at
-   column 0, so its continuation rows keep their place relative to `#`.
-   [shown]: the zipper holds a result, not a program (see CutTypes). */
-let copied_segment = (~shown=false, z: Zipper.t): Segment.t => {
-  let content = z.selection.content;
-  let content = shown ? CutTypes.to_copy(content) : content;
-  Id.Map.is_empty(Indentation.comment_columns(content))
-    ? content
-    : Indentation.follow_comments(
-        ~before=Indentation.comment_columns(Zipper.unselect_and_zip(z)),
-        content,
-      );
+type copied = {
+  segment: Segment.t,
+  text: string,
+  is_whole: bool,
 };
 
-let selected_text = (~holes=" ", ~refractors=[], z: Zipper.t): string => {
-  let printed = copied_segment(z);
-  let full = of_segment(~holes, ~refractors, printed);
-  Zipper.trim_selected_text(~printed, z, full);
+let copied = (~holes=?, ~shown, z: Zipper.t): copied => {
+  let content = z.selection.content;
+  let content = shown ? CutTypes.to_copy(content) : content;
+  let segment =
+    Id.Map.is_empty(Indentation.comment_columns(content))
+      ? content
+      : Indentation.follow_comments(
+          ~before=Indentation.comment_columns(Zipper.unselect_and_zip(z)),
+          content,
+        );
+  let full = of_segment(~holes?, ~refractors=z.refractors.manuals, segment);
+  let text = Zipper.trim_selected_text(~printed=segment, z, full);
+  {
+    segment,
+    text,
+    is_whole: String.equal(text, full),
+  };
 };
 
 /* Use this to pretty-print zippers. See above comments on holes */

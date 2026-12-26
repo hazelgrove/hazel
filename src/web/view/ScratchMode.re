@@ -21,8 +21,8 @@ module Scratchpad = {
   /* Lazy hydration: boot builds a full editor (parse + statics cache +
      agent state) for the CURRENT slide only; every other slide is a
      blank placeholder with [dormant] set, swapped for the real slide on
-     first switch (Persist.hydrate_current). save_current refuses to
-     write a dormant placeholder over the stored slide. */
+     first switch (Persist.hydrate_current). Persist.save_slide refuses
+     to write a dormant placeholder over the stored slide. */
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
     name: string,
@@ -89,10 +89,7 @@ module Scratchpad = {
       };
     | Drv(m) => {
         name: s.name,
-        kind:
-          DrvPersist(
-            DerivationExerciseMode.Model.persist(m, ~instructor_mode=false),
-          ),
+        kind: DrvPersist(DerivationExerciseMode.Model.persist(m)),
       }
     };
   };
@@ -157,6 +154,72 @@ module Model = {
 
   let scratchpad_names = (model: t): list(string) =>
     List.map(~f=(s: Scratchpad.t) => s.name, model.scratchpads);
+
+  /* The loaded slides of `from` that `model` no longer has, with their chats.
+     A slide is known by its chats, as a new one may take its name. */
+  let gone_chats = (~from: t, model: t): list((string, Agent.Persistent.t)) => {
+    let has_chat_of = (agent: Agent.Model.t, s: Scratchpad.t) =>
+      switch (s.kind) {
+      | Code(c) =>
+        phys_equal(c.agent, agent)
+        || Id.Map.existsi(agent.chat_system.chat_map, ~f=(~key, ~data as _) =>
+             Id.Map.mem(c.agent.chat_system.chat_map, key)
+           )
+      | Drv(_) => false
+      };
+    List.filter_map(from.scratchpads, ~f=(s: Scratchpad.t) =>
+      switch (s.dormant, s.kind) {
+      | (false, Code({ agent, _ }))
+          when !List.exists(model.scratchpads, ~f=has_chat_of(agent)) =>
+        Some((s.name, Agent.Persistent.persist(agent)))
+      | (false, Code(_) | Drv(_))
+      | (true, Code(_) | Drv(_)) => None
+      }
+    );
+  };
+
+  /* `model` with these chats, on the slides of these names. */
+  let with_chats = (chats: list((string, Agent.Persistent.t)), model: t): t => {
+    ...model,
+    scratchpads:
+      List.map(model.scratchpads, ~f=(s: Scratchpad.t) =>
+        switch (s.kind, List.Assoc.find(chats, s.name, ~equal=String.equal)) {
+        | (Code(code), Some(chat)) => {
+            ...s,
+            kind:
+              Code({
+                ...code,
+                agent: Agent.Persistent.unpersist(chat),
+              }),
+          }
+        | (Code(_), None)
+        | (Drv(_), _) => s
+        }
+      ),
+  };
+
+  /* The assistant has no undo steps of its own, so an undo entry holds none of
+     its state: each slide carries this one instead, until
+     Persist.with_present_chats gives the slide its own. */
+  let no_chats: Lazy.t(Agent.Model.t) = lazy(Agent.Utils.init());
+
+  let without_chats = (model: t): t => {
+    ...model,
+    scratchpads:
+      List.map(model.scratchpads, ~f=(s: Scratchpad.t) =>
+        switch (s.kind) {
+        | Code(code) => {
+            ...s,
+            kind:
+              Code({
+                ...code,
+                agent: Lazy.force(no_chats),
+              }),
+          }
+        | Drv(_) => s
+        }
+      ),
+  };
 };
 
 /* Per-slide IndexedDB persistence. Each scratchpad's editor and agent
@@ -194,6 +257,16 @@ module Persist = {
       | _ => []
       }
     };
+
+  /* Whether a slide newly called `name` would write over nothing of the slides
+     `names`. Distinct names are not enough: "_meta" is the roster's key, and
+     "A:agent" that of A's conversation. Every new name is to pass this. */
+  let keys_are_free =
+      (prefix: string, ~names: list(string), name: string): bool => {
+    let keys = name => [slide_key(prefix, name), agent_key(prefix, name)];
+    let used = [meta_key(prefix), ...List.concat_map(names, ~f=keys)];
+    !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
+  };
 
   let save_meta = (prefix: string, m: slide_meta): unit => {
     let key = meta_key(prefix);
@@ -268,16 +341,7 @@ module Persist = {
   let last_agent_save_ts: Hashtbl.t(string, float) =
     Hashtbl.create(~size=8, (module String));
 
-  let save_current = (prefix: string, model: Model.t): unit => {
-    let names = Model.scratchpad_names(model);
-    save_meta(
-      prefix,
-      {
-        current: model.current,
-        names,
-      },
-    );
-    let sp = List.nth_exn(model.scratchpads, model.current);
+  let save_slide = (~autosave: bool, prefix: string, sp: Scratchpad.t): unit =>
     switch (sp.dormant, sp.kind) {
     | (true, _) => () /* never write a placeholder over the stored slide */
     | (false, Code({ editor, agent, outline })) =>
@@ -305,7 +369,7 @@ module Persist = {
           }),
         )
       };
-      let agent_key_str = prefix ++ ":" ++ sp.name;
+      let agent_key_str = slide_key(prefix, sp.name);
       /* the agent model changes on every streamed chunk, so a physical
          equality gate saved (and serialized, several MB) many times a
          second while the model spoke; gate on the fields that persist */
@@ -338,16 +402,55 @@ module Persist = {
         Option.exists(Hashtbl.find(last_agent_save_ts, agent_key_str), ~f=t =>
           Float.(now -. t < 10000.)
         );
-      if (!unchanged && !(busy && recently)) {
+      if (!unchanged && !(autosave && busy && recently)) {
         save_agent(prefix, sp.name, Agent.Persistent.persist(agent));
-        Hashtbl.set(last_saved_agent, ~key=agent_key_str, ~data=agent);
-        Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
+        /* A journaled save is not in the store: the page may only have been
+           hidden. Whatever it holds then has to be saved, also what was in the
+           store before, or a reload would bring the journaled one back. */
+        if (HazelDB.journaling^) {
+          Hashtbl.remove(last_saved_agent, agent_key_str);
+          Hashtbl.remove(last_agent_save_ts, agent_key_str);
+        } else {
+          Hashtbl.set(last_saved_agent, ~key=agent_key_str, ~data=agent);
+          Hashtbl.set(last_agent_save_ts, ~key=agent_key_str, ~data=now);
+        };
       };
     | (false, Drv(_)) =>
       switch (Scratchpad.persist(sp).kind) {
       | DrvPersist(_) as k => save_slide_kind(prefix, sp.name, k)
       | CodePersist(_) => ()
       }
+    };
+
+  let save_current = (~autosave: bool, prefix: string, model: Model.t): unit => {
+    let names = Model.scratchpad_names(model);
+    save_meta(
+      prefix,
+      {
+        current: model.current,
+        names,
+      },
+    );
+    save_slide(
+      ~autosave,
+      prefix,
+      List.nth_exn(model.scratchpads, model.current),
+    );
+  };
+
+  let save_left = (prefix: string, ~from: Model.t, to_: Model.t): unit => {
+    Store.off_screen_unsaved(
+      ~from=(from.current, from.scratchpads),
+      (to_.current, to_.scratchpads),
+    )
+    |> List.iter(~f=save_slide(~autosave=false, prefix));
+    /* Undo can go back to before the slide was first opened: its placeholder
+       will be hydrated from the store. */
+    let left = List.nth_exn(from.scratchpads, from.current);
+    if (List.exists(to_.scratchpads, ~f=sp =>
+          sp.dormant && String.equal(sp.name, left.name)
+        )) {
+      save_slide(~autosave=false, prefix, left);
     };
   };
 
@@ -458,6 +561,69 @@ module Persist = {
     };
   };
 
+  /* `restored`, a state from the undo history, with the assistant of each slide
+     as it is now: in `live`, the page's slides of this mode if it shows them,
+     and otherwise in storage. A slide that has another name in `live` is found by
+     its place; the slides of a mode that is not shown keep their names. */
+  let with_present_chats =
+      (prefix: string, ~live: option(Model.t), restored: Model.t): Model.t => {
+    let names = Model.scratchpad_names(restored);
+    let present_names =
+      Option.value_map(live, ~default=names, ~f=Model.scratchpad_names);
+    let present_name = (i: int, name: string): string =>
+      switch (List.nth(present_names, i)) {
+      | Some(other)
+          when
+            List.length(present_names) == List.length(names)
+            && !List.mem(present_names, name, ~equal=String.equal)
+            && !List.mem(names, other, ~equal=String.equal) => other
+      | Some(_)
+      | None => name
+      };
+    let slide = (i: int, s: Scratchpad.t): Scratchpad.t =>
+      switch (s.dormant, s.kind) {
+      | (true, Code(_) | Drv(_))
+      | (false, Drv(_)) => s
+      | (false, Code({ editor, _ } as code)) =>
+        let name = present_name(i, s.name);
+        let loaded =
+          Option.bind(live, ~f=(live: Model.t) =>
+            List.find(live.scratchpads, ~f=(l: Scratchpad.t) =>
+              !l.dormant && String.equal(l.name, name)
+            )
+          );
+        let with_view = (agent, outline): Scratchpad.t => {
+          ...s,
+          kind:
+            Code({
+              editor,
+              agent,
+              outline,
+            }),
+        };
+        switch (loaded) {
+        | Some({ kind: Code(l), _ } as slide) =>
+          /* The page's own slide if it is the same, so that save_left finds it
+             unchanged */
+          phys_equal(l.editor, editor) && String.equal(slide.name, s.name)
+            ? slide : with_view(l.agent, l.outline)
+        | Some({ kind: Drv(_), _ })
+        | None =>
+          with_view(
+            switch (load_agent(prefix, name)) {
+            | Some(p) => Agent.Persistent.unpersist(p)
+            | None => Agent.Utils.init()
+            },
+            code.outline,
+          )
+        };
+      };
+    {
+      ...restored,
+      scratchpads: List.mapi(restored.scratchpads, ~f=slide),
+    };
+  };
+
   /* Serialize all slides into the monolithic export format. */
   let export_all =
       (prefix: string, ~default_names: list(string), ~default_current: int)
@@ -551,41 +717,91 @@ module Persist = {
     };
 };
 
+/* A link never writes over a scratchpad. Its text goes to the first of
+   "name", "name (shared)", "name (shared 2)", ... that is free; one of these
+   that already holds the text, as after a reload of the link, is opened
+   instead. */
+let add_shared =
+    (
+      ~settings: Language.CoreSettings.t,
+      ~name: string,
+      ~text: string,
+      model: Model.t,
+    )
+    : Model.t => {
+  /* zipper: "" = the intentional text path (share links carry only
+     text); a non-empty sentinel would take the sexp arm and print the
+     stale-serialization warning on every share-link load */
+  let editor =
+    CellEditor.Model.unpersist(
+      ~settings,
+      {
+        editor: {
+          root: Exp,
+          zipper: {
+            zipper: "",
+            backup_text: text,
+          },
+        },
+        result: EvalResult.Model.init |> EvalResult.Model.persist,
+      },
+    );
+  let shared = CellEditor.Model.to_string(editor);
+  let holds_shared = (sp: Scratchpad.t) => {
+    let sp =
+      sp.dormant
+        ? Persist.load_scratchpad(~settings, "scratch", sp.name) : sp;
+    switch (sp.kind) {
+    | Code({ editor, _ }) =>
+      String.equal(CellEditor.Model.to_string(editor), shared)
+    | Drv(_) => false
+    };
+  };
+  let names = Model.scratchpad_names(model);
+  let rec place = (n: int): Model.t => {
+    let candidate =
+      switch (n) {
+      | 0 => name
+      | 1 => name ++ " (shared)"
+      | n => name ++ " (shared " ++ string_of_int(n) ++ ")"
+      };
+    switch (
+      List.findi(model.scratchpads, ~f=(_, sp) =>
+        String.equal(sp.name, candidate)
+      )
+    ) {
+    | None when Persist.keys_are_free("scratch", ~names, candidate) => {
+        current: List.length(model.scratchpads),
+        scratchpads:
+          model.scratchpads
+          @ [Scratchpad.mk_code(~name=candidate, ~editor, ())],
+      }
+    | Some((current, sp)) when holds_shared(sp) =>
+      Persist.hydrate_current(
+        ~settings,
+        "scratch",
+        {
+          ...model,
+          current,
+        },
+      )
+    | None
+    | Some(_) => place(n + 1)
+    };
+  };
+  place(0);
+};
+
 let integrate_share =
-    (~settings: Language.CoreSettings.t, model: Model.t): Model.t => {
-  let share_name =
-    JsUtil.QueryParams.get_param("name")
-    |> Option.value(~default="Unknown Share");
+    (~settings: Language.CoreSettings.t, model: Model.t): Model.t =>
   switch (JsUtil.QueryParams.get_param("share")) {
   | None => model
   | Some(data) =>
-    let shared_text = data |> StringUtil.decompress;
-    /* zipper: "" = the intentional text path (share links carry only
-       text); a non-empty sentinel would take the sexp arm and print the
-       stale-serialization warning on every share-link load */
-    let shared: PersistentZipper.t = {
-      zipper: "",
-      backup_text: shared_text,
-    };
-    let shared: CellEditor.Model.persistent = {
-      editor: {
-        root: Exp,
-        zipper: shared,
-      },
-      result: EvalResult.Model.init |> EvalResult.Model.persist,
-    };
-    let new_sp =
-      Scratchpad.mk_code(
-        ~name=share_name,
-        ~editor=CellEditor.Model.unpersist(~settings, shared),
-        (),
-      );
-    Model.{
-      current: List.length(model.scratchpads),
-      scratchpads: model.scratchpads @ [new_sp],
-    };
+    let name =
+      JsUtil.QueryParams.get_param("name")
+      |> Option.value(~default="Unknown Share");
+    add_shared(~settings, ~name, ~text=StringUtil.decompress(data), model);
   };
-};
 
 module Update = {
   open Updated;
@@ -649,10 +865,14 @@ module Update = {
     |> List.iter(~f=((name, value)) =>
          JsUtil.QueryParams.set_param(name, value)
        );
+
+  let key_prefix = (~is_documentation) =>
+    is_documentation ? "doc" : "scratch";
+
   let rec prompt_slide_name =
           (
             ~error: option(string)=?,
-            ~existing_scratchpads: Sequence.t(string),
+            ~is_free: string => bool,
             default: string,
           )
           : Option.t(string) => {
@@ -668,17 +888,15 @@ module Update = {
         default,
       );
 
-    if (existing_scratchpads
-        |> Sequence.exists(~f=name =>
-             Option.equal(String.equal, Some(name), new_name)
-           )) {
+    switch (new_name) {
+    | Some(name) when !is_free(name) =>
       prompt_slide_name(
-        ~error="Slide name already exists. Please choose a different name.",
-        ~existing_scratchpads,
-        Option.value(~default, new_name),
-      );
-    } else {
-      new_name;
+        ~error="Slide name already in use. Please choose a different name.",
+        ~is_free,
+        name,
+      )
+    | Some(_)
+    | None => new_name
     };
   };
 
@@ -706,6 +924,11 @@ module Update = {
       current: List.length(model.scratchpads),
       scratchpads: model.scratchpads @ [blank(name)],
     };
+    let is_free =
+      Persist.keys_are_free(
+        key_prefix(~is_documentation),
+        ~names=Model.scratchpad_names(model),
+      );
     switch (is_documentation) {
     | false =>
       let prefix =
@@ -713,36 +936,17 @@ module Update = {
         | NewCode => "Scratchpad"
         | NewDrv => "Derivation"
         };
-      let used_numbers =
-        model.scratchpads
-        |> List.filter_map(~f=(s: Scratchpad.t) => {
-             switch (String.split(s.name, ~on=' ')) {
-             | [p, num] when String.equal(p, prefix) =>
-               int_of_string_opt(num)
-             | _ => None
-             }
-           });
-      /* find_exn cannot fail: the candidates are every positive int. */
-      let new_number =
-        Sequence.unfold(~init=1, ~f=i => Some((i, i + 1)))
-        |> Sequence.find_exn(~f=i =>
-             !List.mem(used_numbers, i, ~equal=Int.equal)
-           );
-
-      add_empty_slide(prefix ++ " " ++ string_of_int(new_number));
+      /* find_exn cannot fail: there is a candidate for every positive int. */
+      Sequence.unfold(~init=1, ~f=i =>
+        Some((prefix ++ " " ++ string_of_int(i), i + 1))
+      )
+      |> Sequence.find_exn(~f=is_free)
+      |> add_empty_slide;
     | true =>
-      let new_name =
-        prompt_slide_name(
-          ~existing_scratchpads=
-            model.scratchpads
-            |> Sequence.of_list
-            |> Sequence.map(~f=(s: Scratchpad.t) => s.name),
-          "New Slide Name",
-        );
-      switch (new_name) {
+      switch (prompt_slide_name(~is_free, "New Slide Name")) {
       | None => model // Prompt cancelled so no new scratchpad created
       | Some(name) => add_empty_slide(name)
-      };
+      }
     };
   };
 
@@ -788,7 +992,8 @@ module Update = {
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
       | Code({ editor, _ } as code) =>
-        let* new_ed = CellEditor.Update.update(~settings, a, editor);
+        let* new_ed =
+          CellEditor.Update.update(~settings, ~mode=Editable, a, editor);
         let new_sp =
           ListUtil.put_nth(
             model.current,
@@ -852,7 +1057,7 @@ module Update = {
       let* current = i |> Updated.return(~historic=false);
       Persist.hydrate_current(
         ~settings=settings.core,
-        is_documentation ? "doc" : "scratch",
+        key_prefix(~is_documentation),
         {
           ...model,
           current,
@@ -882,11 +1087,13 @@ module Update = {
       let current = List.nth_exn(model.scratchpads, model.current);
       let new_name =
         prompt_slide_name(
-          ~existing_scratchpads=
-            model.scratchpads
-            |> Sequence.of_list
-            |> Sequence.filteri(~f=(idx, _) => idx != model.current)
-            |> Sequence.map(~f=(s: Scratchpad.t) => s.name),
+          ~is_free=
+            Persist.keys_are_free(
+              key_prefix(~is_documentation),
+              ~names=
+                Model.scratchpad_names(model)
+                |> List.filteri(~f=(i, _) => i != model.current),
+            ),
           current.name,
         );
 
@@ -931,7 +1138,7 @@ module Update = {
               )
             : Persist.hydrate_current(
                 ~settings=settings.core,
-                is_documentation ? "doc" : "scratch",
+                key_prefix(~is_documentation),
                 {
                   scratchpads: new_sp,
                   current: max(model.current - 1, 0),
@@ -967,6 +1174,7 @@ module Update = {
             ),
         };
       | Drv(_) =>
+        WorkerClient.cancel();
         let new_sp =
           switch (
             is_documentation
@@ -1051,34 +1259,20 @@ module Update = {
           ~is_edited, ~schedule_refresh=() =>
           schedule_action(RefreshStatics)
         );
-      let worker_request = ref([]);
-      let queue_worker =
-        Some(
-          (req_value: WorkerServer.Request.value) => {
-            worker_request := worker_request^ @ [("", req_value)]
-          },
-        );
+      let requests = EvalRequest.mk();
       let new_ed =
         CellEditor.Update.calculate(
           ~settings,
           ~autoprobe_mode,
           ~is_edited,
           ~statics_mode,
-          ~queue_worker,
+          ~queue_worker=Some(EvalRequest.queue(requests, "")),
           ~stitch=Fn.id,
           editor,
         );
       let dispatch = (_key, action) =>
         schedule_action(CellAction(ResultAction(action)));
-      EvalRequest.request(
-        worker_request^,
-        ~pos_of_key=Fn.id,
-        ~dispatch,
-        ~on_timeout=
-          List.iter(~f=((key, _)) =>
-            dispatch(key, UpdateResult(ResultFail(Timeout)))
-          ),
-      );
+      EvalRequest.send(requests, ~pos_of_key=Fn.id, ~dispatch);
       let new_sp =
         ListUtil.put_nth(
           model.current,
@@ -1144,7 +1338,12 @@ module Selection = {
     };
 
   let get_cursor_info =
-      (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
+      (
+        ~settings: Settings.t,
+        ~inject: Update.t => Ui_effect.t(unit),
+        ~selection,
+        model: Model.t,
+      )
       : cursor(Update.t) => {
     let scratchpad = List.nth_exn(model.scratchpads, model.current);
     let cursor =
@@ -1154,12 +1353,15 @@ module Selection = {
           CellEditor.Selection.get_cursor_info(
             ~inject=a => inject(CellAction(a)),
             ~selection,
+            ~mode=Editable,
             editor,
           );
         Update.CellAction(a);
       | (Drv(selection), Drv(m)) =>
         let+ a =
           DerivationExerciseMode.Selection.get_cursor_info(
+            ~settings,
+            ~scratch_mode=true,
             ~inject=a => inject(DrvAction(a)),
             ~selection,
             m,
@@ -1250,8 +1452,8 @@ module View = {
             | Some(Selection.Cell(s)) => Some(s)
             | _ => None
             },
+          ~mode=Editable,
           ~locked=false,
-          ~lines=true,
           editor,
         ),
       ]

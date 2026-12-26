@@ -126,7 +126,7 @@ let request = (~syntax, ~paths, ~statics, ~evaluation, old) => {
 let structural = () => {
   let check_source = text => {
     let source = CorpusUtil.seg_of(text);
-    let syntax = CachedSyntax.init(Zipper.unzip(source));
+    let syntax = CachedSyntax.init(~root=Exp, Zipper.unzip(source));
     let rows = Outline.build(Outline.create(), source);
     let paths = EntryPath.update(EntryPath.empty, rows);
     let draw = (statics, old) =>
@@ -160,7 +160,7 @@ let projector = () => {
   let rows = Outline.build(Outline.create(), seg);
   let marks =
     request(
-      ~syntax=CachedSyntax.init(Zipper.unzip(seg)),
+      ~syntax=CachedSyntax.init(~root=Exp, Zipper.unzip(seg)),
       ~paths=EntryPath.update(EntryPath.empty, rows),
       ~statics=statics(seg),
       ~evaluation=Eval.Model.init,
@@ -203,7 +203,7 @@ let check_errors = e => {
   let rows = Outline.build(Outline.create(), source);
   let paths = EntryPath.update(EntryPath.empty, rows);
   let checked = statics(source);
-  let syntax = CachedSyntax.init(Zipper.unzip(source));
+  let syntax = CachedSyntax.init(~root=Exp, Zipper.unzip(source));
   let regions = Id.Map.map(parsed_items(checked.term), ~f=extent);
   let verify = (expected, ids) => {
     let marks =
@@ -264,7 +264,7 @@ let check_errors = e => {
   let rows = Outline.build(Outline.create(), unfinished);
   let pending =
     request(
-      ~syntax=CachedSyntax.init(Zipper.unzip(unfinished)),
+      ~syntax=CachedSyntax.init(~root=Exp, Zipper.unzip(unfinished)),
       ~paths=EntryPath.update(EntryPath.empty, rows),
       ~statics=CachedStatics.empty,
       ~evaluation=Eval.Model.init,
@@ -301,6 +301,7 @@ let late = () => {
   let checked = statics(before);
   let run = (checked, model) =>
     Eval.Update.calculate(
+      ~pinned=None,
       ~settings=CoreSettings.on,
       ~is_edited=true,
       ~queue_worker=None,
@@ -312,7 +313,7 @@ let late = () => {
   let member = List.nth_exn(flatten(rows), 1);
   let moved =
     Option.value_exn(Move.jump_to_tile(Zipper.unzip(before), member.id));
-  let syntax = CachedSyntax.init(moved);
+  let syntax = CachedSyntax.init(~root=Exp, moved);
   let marks =
     request(~syntax, ~paths, ~statics=checked, ~evaluation=done_, Tree.empty);
   let edit = (seg, needle, repl) => {
@@ -326,16 +327,17 @@ let late = () => {
   let restored = Segment.t_of_sexp(Segment.sexp_of_t(before));
   let after = edit(edit(restored, "bad", "1"), "true", "false");
   let changed = Outline.build(cache, after);
-  let syntax = CachedSyntax.init(Zipper.unzip(after));
+  let syntax = CachedSyntax.init(~root=Exp, Zipper.unzip(after));
   let paths = EntryPath.update(paths, changed);
   let reduced =
     request(~syntax, ~paths, ~statics=checked, ~evaluation=done_, marks);
   let fresh = statics(after);
   let pending =
     Eval.Update.calculate(
+      ~pinned=None,
       ~settings=CoreSettings.on,
       ~is_edited=true,
-      ~queue_worker=Some(_ => ()),
+      ~queue_worker=Some(_ => 0),
       fresh,
       done_,
     );
@@ -399,6 +401,7 @@ let late = () => {
   let disabled = (settings, statics) => {
     let evaluation =
       Eval.Update.calculate(
+        ~pinned=None,
         ~settings,
         ~queue_worker=None,
         ~is_edited=true,
@@ -454,7 +457,7 @@ let folding = () => {
     let paths = EntryPath.update(EntryPath.empty, rows);
     let marks =
       request(
-        ~syntax=CachedSyntax.init(Zipper.unzip(source)),
+        ~syntax=CachedSyntax.init(~root=Exp, Zipper.unzip(source)),
         ~paths,
         ~statics=statics(source),
         ~evaluation=Eval.Model.init,
@@ -544,7 +547,7 @@ let large_edit = () => {
   let panel = Web.OutlineSidebar.create();
   let show = (index, z) => {
     let seg = MakeTerm.semantic_source(z);
-    let rows = Outline.build(~terms=MakeTerm.go(seg).terms, tree, seg);
+    let rows = Outline.build(tree, seg);
     let index = EntryPath.update(index, rows);
     ignore(
       Web.OutlineSidebar.view(

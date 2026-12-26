@@ -14,3 +14,13 @@ let with_props =
 let document = (): Js.Unsafe.any =>
   Js.Unsafe.inject(Js_of_ocaml.Dom_html.document);
 let window: Js.Unsafe.any = Js.Unsafe.inject(Js.Unsafe.global);
+
+/* Drive the observer after rendering the test page, before paint. */
+let layout = (~resized=[], ()): unit => {
+  let root = Js.Unsafe.get(document(), "documentElement");
+  Js.Unsafe.meth_call(
+    Js.Unsafe.get(window, "ResizeObserver"),
+    "deliver",
+    [|Js.Unsafe.inject(Js.array(Array.of_list([root, ...resized])))|],
+  );
+};

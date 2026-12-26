@@ -234,6 +234,7 @@ module Update = {
             ~is_edited=true,
             ~is_dynamic_term=true,
             ~dynamics=Dynamics.Map.empty,
+            ~run=Unsettled,
             ~stitch=Fn.id,
             ~ctx=Calc.get_value(ctx) |> SemanticCtx.ctx_for_new_term,
             editor,
@@ -299,6 +300,7 @@ module Selection = {
         CodeEditable.Selection.get_cursor_info(
           ~inject=a => inject(Update.RewriteEditorAction(a)),
           ~selection,
+          ~takes=_ => true,
           editor,
         );
       Update.RewriteEditorAction(ci);
@@ -337,10 +339,7 @@ module View = {
         current_left;
       } else {
         get_left(
-          Int.min(
-            current_left,
-            Measured.Rows.find(row, measured.rows).content_start,
-          ),
+          Int.min(current_left, Measured.row_indent(row, measured)),
           row + 1,
           final_row,
         );
@@ -353,7 +352,10 @@ module View = {
         get_right(
           Int.max(
             current_right,
-            Measured.Rows.find(row, measured.rows).max_col,
+            switch (Measured.row_shape(row, measured)) {
+            | Some(sh) => sh.max_col
+            | None => current_right
+            },
           ),
           row + 1,
           final_row,
@@ -602,10 +604,12 @@ module View = {
                           [
                             CodeEditable.View.view(
                               ~globals,
+                              ~shown=false,
                               ~signal=
                                 fun
                                 | MakeActive =>
                                   signal(MakeActive(RewriteEditor())),
+                              ~takes=_ => true,
                               ~edit_mode=
                                 EditMode.Editable({
                                   inject: x =>

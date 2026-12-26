@@ -112,6 +112,7 @@ let test_probe_placement = (~name: string, ~code: string): test_case(_) => {
       /* Build the syntax cache with statics */
       let syntax =
         CachedSyntax.mk(
+          ~root=Exp,
           ~show_implicit_quantifiers=true,
           zipper,
           ~info_map,
@@ -431,16 +432,6 @@ let function_type_tests = [
 let adder =              # no probe #
   fun x -> x + 1 in      # x + 1 #
 adder                    # no probe #|},
-  ),
-  /* The fixpoint this elaborates to has the binder's type, `?`, but the
-     function as written is still a function. */
-  test_probe_placement(
-    ~name="Recursive function bound at `?` - probe body, not function",
-    ~code=
-      {|
-let f : ? =                              # no probe #
-  fun n -> if n == 0 then 0 else f(n - 1) in # if n == 0 then 0 else f(n - 1) #
-f                                        # no probe #|},
   ),
 ];
 

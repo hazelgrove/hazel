@@ -84,18 +84,13 @@ let request =
   /* EvalResult records the settings of the current request even as
      it keeps the previous run. A disabled check or run is final. */
   let settings = Calc.get_saved(CoreSettings.on, evaluation.cached_settings);
-  /* While statics are deferred the old error ids survive, but completion
-     is absent. A worker may also supply the answer for an older source. */
-  /* Compare the roots the parser already gave us. On Backspace it can
-     return an earlier parse even though the pieces were reassembled.
-     With an unfinished program (different parses) or a copied answer,
-     compare full syntax including ids as CachedStatics.for_zipper does. */
+  /* A delayed answer can have the same ids as a changed source. Use
+     the parser's equality on pieces, including ids and contents. */
   let checked =
     settings.statics
+    && !statics.outdated
     && Option.exists(statics.completion, ~f=c =>
-         phys_equal(statics.term, syntax.term)
-         || phys_equal(c.source, syntax.segment)
-         || Poly.compare(c.source, syntax.segment) == 0
+         Segment.same_pieces(c.source, syntax.segment)
        );
   let error_ids =
     !settings.statics ? Some([]) : checked ? Some(statics.error_ids) : None;

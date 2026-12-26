@@ -83,15 +83,7 @@ let view_of = (~sidebar=false, ~inject_global, info: Info.t): H.t => {
       ? Web.ProblemSidebar.problem_status_view(~globals, info)
       : (
         switch (info) {
-        | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
-          Web.CursorInspector.typ_view(
-            ~globals,
-            ~ctx,
-            cls,
-            ~marks,
-            ~message,
-            ~warnings,
-          )
+        | InfoTyp(info) => Web.CursorInspector.typ_view(~globals, info)
         | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
           Web.CursorInspector.tpat_view(
             ~globals,
@@ -1361,15 +1353,8 @@ let tests = (
           Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
         let render_typ = (info: Info.t): string =>
           switch (info) {
-          | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
-            Web.CursorInspector.typ_view(
-              ~globals,
-              ~ctx,
-              cls,
-              ~marks,
-              ~message,
-              ~warnings,
-            )
+          | InfoTyp(info) =>
+            Web.CursorInspector.typ_view(~globals, info)
             |> H.unsafe_convert_exn
             |> H.inner_text
           | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
@@ -1607,7 +1592,7 @@ let tests = (
           | Some(z) => z
           | None => fail("failed to parse M.L(Int) program")
           };
-        let syntax = CachedSyntax.init(z0);
+        let syntax = CachedSyntax.init(~root=Exp, z0);
         let exp = MakeTerm.go(syntax.segment).term;
         let (info_map, elab) =
           Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), exp);
@@ -1699,6 +1684,7 @@ let tests = (
         );
         let l_menu_text =
           Web.ContextMenu.view(
+            ~takes=_ => true,
             ~inject=_ => Ui_effect.Ignore,
             ~inject_menu=_ => Ui_effect.Ignore,
             ~syntax,
@@ -2089,6 +2075,184 @@ let tests = (
         );
       },
     ),
+    test_case(
+      "a variable quantified implicitly links to where it is first written",
+      `Quick,
+      () => {
+        /* The program, and its ids in the order of its text. */
+        let read = (code: string): (Exp.t, list(Id.t)) => {
+          let segment =
+            Haz3lcore.Parser.to_segment(code, ~root=Exp)
+            |> Option.value_exn(~message=code);
+          (
+            Haz3lcore.(
+              MakeTerm.from_zip_for_sem(Zipper.unzip(segment), ~root=Exp).
+                term
+            ),
+            Haz3lcore.Segment.ids(segment),
+          );
+        };
+        /* Where the program writes a type name, in order. */
+        let written = ((e, order), name: string): list(Id.t) => {
+          let found = ref([]);
+          let _ =
+            Exp.map_term(
+              ~f_typ=
+                (continue, t) => {
+                  switch (t.term) {
+                  | Var(x) when String.equal(TyVar.written(x), name) =>
+                    found := [Typ.rep_id(t), ...found^]
+                  /* Only the uses of the name are sought. */
+                  | _ => ()
+                  };
+                  continue(t);
+                },
+              e,
+            );
+          List.filter(order, ~f=List.mem(found^, ~equal=Id.equal));
+        };
+        /* At the first use of the variable [at], each shown name of a type
+           variable that is quantified: whether it has a tag, and which of the
+           places where the name is written it leads to. */
+        let links = (code: string, ~at: string) => {
+          let (e, order) as program = read(code);
+          let infos = Id.Map.data(statics(e));
+          let uses = ref([]);
+          let _ =
+            Exp.map_term(
+              ~f_exp=
+                (continue, e) => {
+                  switch (e.term) {
+                  | Var(x) when String.equal(x, at) =>
+                    uses := [Exp.rep_id(e), ...uses^]
+                  /* Only the uses of the variable are sought. */
+                  | _ => ()
+                  };
+                  continue(e);
+                },
+              e,
+            );
+          let use =
+            List.find_exn(order, ~f=List.mem(uses^, ~equal=Id.equal));
+          List.find_exn(infos, ~f=info => Id.equal(Info.id_of(info), use))
+          |> inspect
+          |> List.filter(~f=({ text, _ }) =>
+               List.mem(["a", "b"], text, ~equal=String.equal)
+             )
+          |> List.map(~f=({ text, jumps_to, tag }) =>
+               (
+                 text ++ (Option.is_some(tag) ? "~" : ""),
+                 Option.bind(jumps_to, ~f=site =>
+                   List.findi(written(program, text), ~f=(_, id) =>
+                     Id.equal(id, site)
+                   )
+                 )
+                 |> Option.map(~f=fst),
+               )
+             );
+        };
+        let shows = (msg, ~at, expected, code) =>
+          check(
+            list(pair(string, option(int))),
+            msg,
+            expected,
+            links(code, ~at),
+          );
+        let (a, b) = (("a", Some(0)), ("b", Some(0)));
+        /* Where the name means another binding. */
+        let (a', b') = (("a~", Some(0)), ("b~", Some(0)));
+        shows(
+          "below a type of its name",
+          ~at="id",
+          [a', a'],
+          "let id : a -> a = fun x -> x in type a = Int in id",
+        );
+        let map = body =>
+          "let map : (a -> b, [a]) -> [b] = fun (f, xs) -> " ++ body ++ " in 1";
+        shows(
+          "in its own definition",
+          ~at="map",
+          [a', b', a', b'],
+          map("let g = map in []"),
+        );
+        shows(
+          "there, in an error, which shows the poly",
+          ~at="map",
+          [a, b, a, b],
+          map("map(f, xs)"),
+        );
+        shows(
+          "in the definition, that of the typfun",
+          ~at="f",
+          [a, b],
+          map("map(f, xs)"),
+        );
+        shows(
+          "there, below a type of its name",
+          ~at="f",
+          [a', b],
+          map("type a = Int in let g = f in []"),
+        );
+        shows(
+          "in a header",
+          ~at="y",
+          [b'],
+          "let f(x : a)(y : b) : b = type b = Int in y in 1",
+        );
+        shows(
+          "on a signature's line",
+          ~at="k",
+          [a, a],
+          "module M : { let id : a -> a } = { let id = fun x -> x } in let k = M.id in k",
+        );
+        let two = "let f : a -> a = fun x -> x in let g : a -> [a] = fun x -> [x] in ";
+        shows("the first of two annotations", ~at="f", [a, a], two ++ "f");
+        shows(
+          "the second",
+          ~at="g",
+          [("a", Some(2)), ("a", Some(2))],
+          two ++ "g",
+        );
+        shows(
+          "a poly further in, whose typfun has a name that nobody can write",
+          ~at="x",
+          [a],
+          "let f : Int -> (a -> a) = fun n -> fun x -> x in 1",
+        );
+        /* What a click on a written name does. */
+        let (e, _) as program =
+          read("let f : a -> a = fun x -> let y : a = x in y in f");
+        let infos = Id.Map.data(statics(e));
+        let all = written(program, "a");
+        check(
+          list(option(testable(Id.pp, Id.equal))),
+          "each written name goes to the first, in the definition too",
+          List.map(all, ~f=_ => List.hd(all)),
+          List.map(all, ~f=id =>
+            List.find(infos, ~f=info => Id.equal(Info.id_of(info), id))
+            |> Option.bind(~f=Info.get_binding_site)
+          ),
+        );
+        /* The place of the binder of an inserted `typfun` is a node that has an
+           info of its own. */
+        List.iter(
+          [
+            "((fun x -> x) : (poly a -> a -> a))",
+            "((fun x -> x) : (poly a, b -> a -> a))",
+            "let f : a -> a = fun x -> x in f",
+          ],
+          ~f=code =>
+          check(
+            bool,
+            code ++ ": each part of the program has its own info",
+            true,
+            Id.Map.for_alli(statics(parse_exp(code)), ~f=(~key, ~data) =>
+              Id.is_implicit(key) || !Id.is_implicit(Info.id_of(data))
+            ),
+          )
+        );
+      },
+    ),
     test_case("a binder is a type parameter whatever it shadows", `Quick, () =>
       List.iter(
         [
@@ -2456,23 +2620,6 @@ let tests = (
             (
               "let f : (a=Int) -> Int = fun (a : Int) -> a in f((a=1))",
               ["Int", "(", "a", "=", "Int", ")", "a"],
-            ),
-            (
-              "let (a=f) : (a = ?) = fun (n : Int) -> if n == 0 then 0 else f(n - 1) in f(2)",
-              [
-                "Int",
-                "->",
-                "Int",
-                "?",
-                "(",
-                "a",
-                "=",
-                "Int",
-                "->",
-                "Int",
-                ")",
-                "a",
-              ],
             ),
           ],
           ~f=((code, expected)) => {

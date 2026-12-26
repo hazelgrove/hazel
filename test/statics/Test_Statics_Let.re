@@ -3,10 +3,11 @@ open Test_Statics_Prelude;
 open FTemp;
 open Typ;
 
-let checks_in_seconds = (~well_typed=true, name, program: unit => Exp.t) =>
+let checks_in_seconds =
+    (~well_typed=true, ~speed=`Quick, name, program: unit => Exp.t) =>
   Alcotest.test_case(
     name,
-    `Quick,
+    speed,
     () => {
       let exp = program();
       let t0 = Stdlib.Sys.time();
@@ -80,10 +81,12 @@ let nested = (~depth, level): Exp.t => {
 };
 
 /* The same for functions that call themselves, which took 3^n passes: over
-   a minute. */
-let nested_recursive_lets_are_fast = (~well_typed=?, ~depth=12, what, level) =>
+   a minute. The most expensive ones are left to the full run. */
+let nested_recursive_lets_are_fast =
+    (~well_typed=?, ~speed=?, ~depth=12, what, level) =>
   checks_in_seconds(
     ~well_typed?,
+    ~speed?,
     Printf.sprintf("%d nested %s check in a few seconds", depth, what),
     () =>
     nested(~depth, level)
@@ -153,10 +156,11 @@ let rec gen_recursive_lets = (~fns, ~vars, size): QCheck.Gen.t(string) => {
 /* A let's early passes see its binders at other types than its final one (?
    when unannotated), and may skip what is inside a definition, so an info
    kept from one of them, or missing, shows here. */
-let qcheck_uses_see_binder_types =
-  QCheck.Test.make(
-    ~name="every use of a variable has the type its binder records",
+let uses_see_binder_types =
+  QuickAndSlow.law(
+    ~quick=25,
     ~count=100,
+    "every use of a variable has the type its binder records",
     QCheck.make(
       ~print=Fn.id,
       QCheck.Gen.(
@@ -271,7 +275,8 @@ let type_only_agrees = (what, code) =>
    beside them that it must not: lets whose variables are ascribed, in all, in
    part or not at all, also with types that are partly unknown; labeled tuples
    and fields; calls, some with a `_`; label builtins; modules with a
-   signature. Many are ill typed. */
+   signature; cases, type functions, types named inside and functions that call
+   each other. Many are ill typed. */
 let gen_labeled = (size: int): QCheck.Gen.t(string) => {
   open QCheck.Gen;
   let sp = Printf.sprintf;
@@ -291,6 +296,9 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
       "(a=Int, b=Int) -> (a=Int)",
       "[(a=Int)]",
       "T",
+      "A",
+      "A -> (a=A)",
+      "poly A -> A -> (a=A)",
     ]);
   let leaf =
     oneof_weighted([
@@ -330,15 +338,18 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
         map2(sp("%s(b=_, a=%s)"), name, e),
         map2(sp("%s(%s, _)"), small, e),
       ]);
+    /* Mostly with labels to take, as without them all of these are ill typed. */
+    let labels =
+      oneof_weighted([(1, e), (3, map(sp("(a=%s, b=true)"), e))]);
     let builtin =
       oneof([
-        map(sp("project_labels(%s, `a`)"), e),
-        map(sp("project_labels(%s, `b`, `a`)"), e),
-        map(sp("select_labels(%s, `a`)"), e),
-        map(sp("omit_labels(%s, `a`)"), e),
-        map(sp("omit_all_labels(%s)"), e),
-        map(sp("to_lvs(%s)"), e),
-        map(sp("select_labels(%s, _)"), e),
+        map(sp("project_labels(%s, `a`)"), labels),
+        map(sp("project_labels(%s, `b`, `a`)"), labels),
+        map(sp("select_labels(%s, `a`)"), labels),
+        map(sp("omit_labels(%s, `a`)"), labels),
+        map(sp("omit_all_labels(%s)"), labels),
+        map(sp("to_lvs(%s)"), labels),
+        map(sp("select_labels(%s, _)"), labels),
       ]);
     let module_ = {
       let* x = name;
@@ -354,6 +365,24 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
         ]);
       map2(sp("(%s = { let %s = %s } in %s)", m, member), e, e);
     };
+    let mutual = {
+      let* t = ty;
+      let* u = ty;
+      let* pat =
+        oneof_list([
+          "(f, g)",
+          sp("(f : %s, g : %s)", t, u),
+          sp("(f : %s, g)", t),
+          sp("(f, g) : (%s, %s)", t, u),
+        ]);
+      let* body = oneof_list(["f(1)", "g(1).a", "(f, g)"]);
+      map2(
+        (f, g) =>
+          sp("(let %s = (fun x -> %s, fun y -> %s) in %s)", pat, f, g, body),
+        small,
+        small,
+      );
+    };
     let other =
       oneof([
         map2(sp("(%s : %s)"), e, ty),
@@ -365,12 +394,18 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
         map3(sp("(if %s then %s else %s)"), small, small, e),
         map2(sp("[%s, %s]"), small, e),
         map(sp("M.%s"), name),
+        map3(sp("(case %s | (x : %s) => %s | y => y end)"), small, ty, e),
+        map2(sp("(case %s | (x, y) => %s | _ => x end)"), small, e),
+        map2(sp("(type T = %s in %s)"), ty, e),
+        map2(sp("(typfun A -> %s)@<%s>"), e, ty),
+        map(sp("(typfun A -> %s)"), e),
+        mutual,
       ]);
     oneof_weighted([
       (1, leaf),
       (4, let_),
       (3, call),
-      (1, builtin),
+      (2, builtin),
       (1, module_),
       (3, other),
     ]);
@@ -378,11 +413,20 @@ let gen_labeled = (size: int): QCheck.Gen.t(string) => {
   go(size) >|= sp("type T = (a=?) in %s");
 };
 
-let qcheck_type_only_agrees =
-  QCheck.Test.make(
-    ~name="a pass for the type alone gives the full pass's type",
+/* The quick tests take more programs that are small: what the pass must not leave
+   out shows in those, and half of the time goes into the few large ones. */
+let type_only_law =
+  QuickAndSlow.law(
+    ~quick=25,
     ~count=100,
-    QCheck.make(~print=Fn.id, QCheck.Gen.(int_range(1, 5) >>= gen_labeled)),
+    "a pass for the type alone gives the full pass's type",
+    {
+      let largest = QuickAndSlow.is_quick_run ? 3 : 5;
+      QCheck.make(
+        ~print=Fn.id,
+        QCheck.Gen.(int_range(1, largest) >>= gen_labeled),
+      );
+    },
     code =>
     switch (type_only_disagreements(AtOnce.exp(code))) {
     | [] => true
@@ -749,7 +793,9 @@ let tests = (
       )
     ),
     nested_recursive_lets_are_fast(
-      "recursive functions in a label builtin's tuple", (i, inner) =>
+      ~speed=`Slow,
+      "recursive functions in a label builtin's tuple",
+      (i, inner) =>
       Printf.sprintf(
         "let f%d = fun x : Int -> let (y, _) = project_labels((a=(%s), b=2), `a`, `b`) in y + f%d(x - 1) in f%d(1) + 1",
         i,
@@ -760,6 +806,7 @@ let tests = (
     ),
     nested_recursive_lets_are_fast(
       ~well_typed=false,
+      ~speed=`Slow,
       "recursive functions in the type of a list pattern's element",
       (i, inner) =>
       Printf.sprintf(
@@ -873,18 +920,25 @@ let tests = (
   ]
   @ List.map(
       [
-        ("an ascription's proof type", "(? : proof_of (", ") == 1 end)", true),
+        (
+          "an ascription's proof type",
+          "(? : proof_of (",
+          ") == 1 end)",
+          true,
+          `Quick,
+        ),
         (
           "a type argument",
           "(typfun a -> 1)@<proof_of (",
           ") == 1 end>",
           true,
+          `Slow,
         ),
-        ("a hole in a type", "(? : Int (", "))", false),
+        ("a hole in a type", "(? : Int (", "))", false, `Quick),
       ],
-      ~f=((what, before, after, well_typed)) =>
+      ~f=((what, before, after, well_typed, speed)) =>
       nested_recursive_lets_are_fast(
-        ~well_typed, "recursive functions in " ++ what, (i, inner) =>
+        ~well_typed, ~speed, "recursive functions in " ++ what, (i, inner) =>
         Printf.sprintf(
           "let f%d = fun x : Int -> let _ = %s%s%s in f%d(x - 1) in f%d(1) + 1",
           i,
@@ -909,6 +963,7 @@ let tests = (
     ),
     nested_recursive_lets_are_fast(
       ~depth=16,
+      ~speed=`Slow,
       "recursive functions in a proof type under unary negation",
       (i, inner) =>
       Printf.sprintf(
@@ -987,17 +1042,14 @@ let tests = (
       )
     ),
     nested_recursive_lets_are_fast(
-      ~depth=20, "functions with a derivation", (_, inner) =>
+      ~depth=20, ~speed=`Slow, "functions with a derivation", (_, inner) =>
       Printf.sprintf(
         "let f = fun x : Int -> let d = of_alfa_exp 1 end in (%s) in f(1)",
         inner,
       )
     ),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_uses_see_binder_types,
-    ),
   ]
+  @ uses_see_binder_types
   @ List.map(
       ~f=((what, code)) => type_only_agrees(what, code),
       [
@@ -1084,8 +1136,22 @@ let tests = (
         ("a fixpoint", "(fix f : Int -> (a=?) -> fun x -> (a=x))(1)"),
       ],
     )
+  @ type_only_law
   @ [
-    QCheck_alcotest.to_alcotest(~speed_level=`Quick, qcheck_type_only_agrees),
+    /* The argument that is given is looked at twice, once for its type alone. */
+    Test_TypWalk.at_once(
+      ~count=IdTagged.built, ~n=5, "nested calls with a `_`", n =>
+      List.init(n, ~f=Fn.id)
+      |> List.fold(~init="1", ~f=(inner, _) =>
+           Printf.sprintf("f(%s, _)(1)", inner)
+         )
+      |> Printf.sprintf("let f : ((a=Int), Int) -> Int = ? in %s")
+      |> AtOnce.exp
+      |> statics_unchecked
+      |> ignore
+    ),
+  ]
+  @ [
     quote_is_checked(
       "unannotated",
       "let $f = fun x : Int -> (let d = of_alfa_exp $f end in 1) in $f(1)",

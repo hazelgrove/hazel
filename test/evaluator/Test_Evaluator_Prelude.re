@@ -90,14 +90,16 @@ let targets_of_zipper =
 };
 
 /* What is probed in a run: every expression and pattern, or none but those
-   with a probe of their own */
+   with a probe of their own; and the call that is pinned */
 type probes = {
   all: bool,
   own: list(Id.t),
+  pinned: option(list(Id.t)),
 };
 let no_probes = {
   all: false,
   own: [],
+  pinned: None,
 };
 
 let probe_ids = (probes: probes): Id.Map.t(unit) =>
@@ -108,7 +110,7 @@ let statics_with_probes =
     (~check_entries=true, probes: probes, term: Exp.t)
     : (Statics.Map.t, Exp.t) => {
   if (check_entries) {
-    ProgramEntries.check(term);
+    ProgramEntries.check_in_full_run(term);
   };
   Statics.mk(
     ~probe_ids=probe_ids(probes),
@@ -132,11 +134,65 @@ let eval_info_with_probes =
       ~info_map,
       ~probe_ids=probe_ids(probes),
     );
-  EvalInfo.of_info_map(~probe_all=probes.all, ~targets, info_map);
+  EvalInfo.of_info_map(
+    ~probe_all=probes.all,
+    ~targets,
+    ~pinned=probes.pinned,
+    info_map,
+  );
+};
+
+/* The ids of the expressions and patterns in `term` */
+let ids_in = (term: Exp.t): Id.Set.t => {
+  let ids = ref(Id.Set.empty);
+  let visit = (continue, t: IdTagged.t(_)) => {
+    ids := List.fold(IdTagged.ids(t), ~init=ids^, ~f=Id.Set.add);
+    continue(t);
+  };
+  ignore(Exp.map_term(~f_exp=visit, ~f_pat=visit, ~f_mpat=visit, term));
+  ids^;
+};
+
+/* The calls that a run of `term` made, each by the ids of the applications that
+   lead to it, as one is pinned. None through a call that an elaboration gives a
+   new id each time (see check_same_samples): the next run has no such call. */
+let calls_made = (~step_limit: int, term: Exp.t): list(list(Id.t)) => {
+  let probes = {
+    ...no_probes,
+    all: true,
+  };
+  let run = () => {
+    let (info_map, elab) =
+      statics_with_probes(~check_entries=false, probes, term);
+    let eval_info = eval_info_with_probes(probes, term, info_map);
+    let result =
+      Evaluator.evaluate_and_limit(
+        ~step_limit,
+        ~eval_info,
+        ~env=Builtins.env_init,
+        elab,
+      );
+    (elab, result);
+  };
+  switch (run()) {
+  /* The runs that are compared say so if the program fails. */
+  | exception _
+  | (_, StepLimitExceeded) => []
+  | (elab, LimitedCompleted((_, state))) =>
+    let (elaborated, written) = (ids_in(elab), ids_in(term));
+    let is_new_each_time = id =>
+      Id.Set.mem(elaborated, id) && !Id.Set.mem(written, id);
+    Id.Map.data(EvaluatorState.get_probes(state))
+    |> List.concat
+    |> List.filter_map(~f=Sample.call_of)
+    |> List.map(~f=CallStack.ids_of_stack)
+    |> List.filter(~f=call => !List.exists(call, ~f=is_new_each_time));
+  };
 };
 
 /* Checks that two runs of `term` have the same samples: at each probe, the
-   same values from the same calls with the same bindings, in the same order.
+   same values from the same calls with the same bindings, in the same order,
+   and the same word for the pinned call (Sample.mk_pinned).
    Not the times and the numbers of steps, which tell runs apart. Nor the id
    of a call that `term` does not have: a call that is put into the tuple of
    one labeled entry gets a new id at each elaboration, and a reused sample
@@ -145,30 +201,11 @@ let eval_info_with_probes =
 let check_same_samples =
     (msg: string, term: Exp.t, expected: Sample.Map.t, received: Sample.Map.t)
     : unit => {
-  let ids = ref(Id.Set.empty);
-  let _ =
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) => {
-          ids := List.fold(IdTagged.ids(e), ~init=ids^, ~f=Id.Set.add);
-          continue(e);
-        },
-      ~f_pat=
-        (continue, p) => {
-          ids := List.fold(IdTagged.ids(p), ~init=ids^, ~f=Id.Set.add);
-          continue(p);
-        },
-      ~f_mpat=
-        (continue, p) => {
-          ids := List.fold(IdTagged.ids(p), ~init=ids^, ~f=Id.Set.add);
-          continue(p);
-        },
-      term,
-    );
+  let ids = ids_in(term);
   let equal_call = (c1: CallStack.frame, c2: CallStack.frame) =>
     CallStack.equal_frame(c1, c2)
-    || !Id.Set.mem(ids^, c1.id)
-    && !Id.Set.mem(ids^, c2.id);
+    || !Id.Set.mem(ids, c1.id)
+    && !Id.Set.mem(ids, c2.id);
   /* The bodies of the closures and fixpoints in `e`, without the environments */
   let rec shown = (e: Exp.t): Exp.t =>
     Exp.map_term(
@@ -285,14 +322,15 @@ let check_same_samples =
   let equal_binding = (b1: Binding.t, b2: Binding.t) =>
     Binding.equal(b1, b2)
     || String.equal(b1.name, b2.name)
-    && !Id.Set.mem(ids^, b1.id)
-    && !Id.Set.mem(ids^, b2.id);
+    && !Id.Set.mem(ids, b1.id)
+    && !Id.Set.mem(ids, b2.id);
   let equal_entry = (e1: Sample.Env.entry, e2: Sample.Env.entry) =>
     equal_binding(e1.binding, e2.binding) && equal_value(e1.value, e2.value);
   /* What of two samples is not the same */
   let differences = (s1: Sample.t, s2: Sample.t): list(string) =>
     List.filter_map(
       [
+        ("origin", Sample.equal_origin(s1.origin, s2.origin)),
         ("calls", List.equal(equal_call, s1.call_stack, s2.call_stack)),
         ("value", equal_exp(s1.value, s2.value)),
         ("argument", Option.equal(equal_value, s1.args, s2.args)),
@@ -353,7 +391,7 @@ let parse_with_probes =
 };
 
 let elaborate = u => {
-  ProgramEntries.check(u);
+  ProgramEntries.check_in_full_run(u);
   let (_, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), u);
   elab;
@@ -424,34 +462,43 @@ let single_step = (exp: Exp.t) => {
   };
 };
 
-/* Preservation as the property checks it: one step, the stepped term
-   re-checked with no ambient mode, its type at least as precise. */
-let one_step_preserves = (src: string) => {
-  let uexp = parse_exp(src);
+/* The type of a program and, when it takes a step, the type of what the step
+   makes of it. That is checked with no use mode: it is elaborated already, and
+   the kinds of its numbers are decided. */
+let types_over_a_step = (uexp: Exp.t): option((Typ.t, Typ.t)) => {
   let (statics, elab) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
-  let orig_ty = elaborated_type(statics, uexp);
-  switch (single_step(elab)) {
-  | None => fail(src ++ ": expected a step")
-  | Some(next) =>
-    let (statics', _) =
-      Statics.mk(CoreSettings.on, Builtins.ctx_init(None), next);
-    switch (Statics.Map.ty_of(Exp.rep_id(next), statics')) {
-    | None => fail(src ++ ": no type for the stepped term")
-    | Some(ty) =>
-      check(
-        bool,
-        src
-        ++ ": "
-        ++ QCheck_Util.show_core_typ(ty)
-        ++ " (after a step) is at least as precise as "
-        ++ QCheck_Util.show_core_typ(orig_ty),
-        true,
-        Typ.is_more_precise(Ctx.empty, ty, orig_ty),
-      )
-    };
-  };
+  let before = elaborated_type(statics, uexp);
+  single_step(elab)
+  |> Option.map(~f=next => {
+       let (statics, _) =
+         Statics.mk(CoreSettings.on, Builtins.ctx_init(None), next);
+       switch (Statics.Map.ty_of(Exp.rep_id(next), statics)) {
+       | Some(after) => (before, after)
+       | None =>
+         fail("no type for the stepped " ++ QCheck_Util.show_core_exp(next))
+       };
+     });
 };
+
+/* A step makes a type no less precise. */
+let check_preserved = (~program: string, (before, after): (Typ.t, Typ.t)) =>
+  check(
+    bool,
+    program
+    ++ ": "
+    ++ QCheck_Util.show_core_typ(after)
+    ++ " (after a step) is at least as precise as "
+    ++ QCheck_Util.show_core_typ(before),
+    true,
+    Typ.is_more_precise(Ctx.empty, after, before),
+  );
+
+let one_step_preserves = (program: string) =>
+  switch (types_over_a_step(parse_exp(program))) {
+  | None => fail(program ++ ": expected a step")
+  | Some(types) => check_preserved(~program, types)
+  };
 
 let full_small_step_reduction =
     (~step_limit=1000, exp: TermBase.exp_t): Evaluator.limited_result => {

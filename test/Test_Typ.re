@@ -1704,6 +1704,63 @@ let bind_tvar_tests = {
             [Some("T'"), Some("T''")],
             shown_at([first, second], ty),
           );
+          check(
+            list(option(string)),
+            "none that makes a name there",
+            [Some("T''")],
+            shown_at(
+              [first],
+              Prod([
+                Unlabeled(lost(first)),
+                Unlabeled(var(written("T'"))),
+              ])
+              |> Typ.temp,
+            ),
+          );
+        },
+      ),
+      test_case(
+        "variables quantified implicitly have the site where they are written",
+        `Quick,
+        () => {
+          let place = Id.mk();
+          let implicit = (salt, x) =>
+            IdTagged.mk_internal(
+              [Id.derive_implicit(~salt, place), place],
+              Var(x): TPat.term,
+            );
+          /* The variable of a `poly` and that of its definition's `typfun`,
+             where the name means a third. */
+          let ctx =
+            List.fold(
+              [implicit("poly", t), implicit("typfun", renamed("T", 1))],
+              ~init=Ctx.empty,
+              ~f=(ctx, tp) =>
+              Typ.bind_binders(ctx, [tp])
+            )
+            |> Ctx.extend_tvar(_, abstract(renamed("T", 2)));
+          let (first, second, again) = (Id.mk(), Id.mk(), Id.mk());
+          let ty =
+            Prod([
+              Unlabeled(var_at(first, t)),
+              Unlabeled(var_at(second, renamed("T", 1))),
+              Unlabeled(var_at(again, t)),
+            ])
+            |> Typ.temp;
+          let uses = [first, second, again];
+          check(
+            list(option(testable_id)),
+            "one site",
+            List.map(uses, ~f=_ => Some(place)),
+            sites_at(~ctx, uses, ty),
+          );
+          let tag = "T~" ++ Id.str3(place);
+          check(
+            list(option(string)),
+            "a tag for each variable",
+            [Some(tag), Some(tag ++ "'"), Some(tag)],
+            shown_at(~ctx, uses, ty),
+          );
         },
       ),
       test_case(
@@ -2586,6 +2643,20 @@ let sig_tests = {
   (
     "Typ.Sig",
     [
+      test_case(
+        "the names shown in a signature are its members",
+        `Quick,
+        () => {
+          let s = close(ctx, sg([st("T", ti), sv("x", F.Typ.var("T"))]));
+          let (shown, _) = Typ.show_vars_in(~ctx, [s], s);
+          check(
+            list(string),
+            "free in it",
+            [],
+            List.map(Typ.free_vars(shown), ~f=TyVar.show),
+          );
+        },
+      ),
       test_case("meet of identical signatures", `Quick, () =>
         check(
           opt_typ,

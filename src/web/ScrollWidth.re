@@ -1,8 +1,10 @@
 /* Sizes a cell's code box (JsUtil.CodeScroll) and the probe displays in it,
  * which, absolutely positioned inside the code, can neither size themselves
  * to it nor make room for themselves. This runs on every animation frame
- * (Main's after_display), so it also follows what comes without a re-render:
- * a sidebar drag, a window resize. */
+ * (Main's after_display), so it also follows what comes without a re-render,
+ * a sidebar drag or a window resize, and what ProbeStagger moves after the
+ * frame it was read in. It reads after layout (AfterLayout), and only the
+ * boxes that hold a display or still have room for one. */
 
 open Js_of_ocaml;
 
@@ -28,20 +30,18 @@ let set_box_var =
  * content extends the stripe (width: max-content) and scrolls in the box.
  * All of a box's stripes start at column 0 (ProjectorView.below_wrapper), so
  * they share one width, which a stripe drawn afresh inherits. */
-let fit_stripes = (box: Js.t(Dom_html.element)): unit =>
+let stripe_width = (box: Js.t(Dom_html.element)): option(float) =>
   switch (
     code_editor(box),
     box##querySelector(Js.string(".below-wrapper")) |> Js.Opt.to_option,
   ) {
   | (Some(editor), Some(stripe)) =>
-    set_box_var(
-      box,
-      "--code-box-stripe-width",
+    Some(
       Js.to_float(editor##getBoundingClientRect##.right)
       -. Js.to_float(stripe##getBoundingClientRect##.left),
     )
   | (None, _)
-  | (_, None) => ()
+  | (_, None) => None
   };
 
 let right_and_bottom = (el: Js.t(Dom_html.element)): (float, float) => {
@@ -69,8 +69,8 @@ let extent =
  * must reach as far, for its line numbers to stick to the box's edge and its
  * rows to take clicks. A drawer's stripe is as wide as the editor, so its
  * content counts instead, or the editor could never shrink again. */
-let reserve_displays = (box: Js.t(Dom_html.element)): unit =>
-  Option.iter(
+let displays_size = (box: Js.t(Dom_html.element)): option((float, float)) =>
+  Option.map(
     code_editor(box),
     ~f=editor => {
       let rect = editor##getBoundingClientRect;
@@ -88,31 +88,72 @@ let reserve_displays = (box: Js.t(Dom_html.element)): unit =>
         width_and_height(
           ".below-wrapper > .rich-drawer, .below-wrapper > .live-offside > *",
         );
-      set_box_var(
-        box,
-        "--code-box-displays-width",
-        Float.max(width, stripe_width),
-      );
-      set_box_var(
-        box,
-        "--code-box-displays-height",
-        Float.max(height, stripe_height),
-      );
+      (Float.max(width, stripe_width), Float.max(height, stripe_height));
     },
   );
 
-let fit_code_boxes = (): unit => {
-  let boxes =
-    Dom_html.document##querySelectorAll(
-      Js.string("." ++ Util.JsUtil.CodeScroll.class_name),
-    );
-  for (i in 0 to boxes##.length - 1) {
-    Js.Opt.iter(
-      boxes##item(i),
-      box => {
-        reserve_displays(box);
-        fit_stripes(box);
+let displays_width_var = "--code-box-displays-width";
+let displays_height_var = "--code-box-displays-height";
+
+/* Whether a box holds a display, or room for one that has gone. */
+let has_displays = (box: Js.t(Dom_html.element)): bool => {
+  let holds = cls => Util.JsUtil.by_class(box, cls)##.length > 0;
+  let has_room = name =>
+    box##.style##getPropertyValue(Js.string(name))
+    |> Js.to_string
+    |> String.chop_suffix(~suffix="px")
+    |> Option.bind(~f=float_of_string_opt)
+    |> Option.exists(~f=px => !Float.equal(px, 0.));
+  holds("offside-wrapper")
+  || holds("below-wrapper")
+  || has_room(displays_width_var)
+  || has_room(displays_height_var);
+};
+
+/* A stripe inherits the editor's current width. If reserving room or
+   staggering a display changes that width, the next pass follows it.
+   Never measure the result in the middle of a batch of writes. */
+let measure = (box: Js.t(Dom_html.element)): Util.AfterLayout.write => {
+  let displays = displays_size(box);
+  let stripe = stripe_width(box);
+  () => {
+    Option.iter(
+      displays,
+      ~f=((width, height)) => {
+        set_box_var(box, displays_width_var, width);
+        set_box_var(box, displays_height_var, height);
       },
     );
+    Option.iter(stripe, ~f=width =>
+      set_box_var(box, "--code-box-stripe-width", width)
+    );
   };
+};
+
+let with_displays = () => {
+  let boxes =
+    Dom_html.document##getElementsByClassName(
+      Js.string(Util.JsUtil.CodeScroll.class_name),
+    );
+  List.init(boxes##.length, ~f=i => Js.Opt.to_option(boxes##item(i)))
+  |> List.filter_opt
+  |> List.filter(~f=has_displays);
+};
+
+let fit =
+  Util.AfterLayout.once(() => {
+    let writes = List.map(with_displays(), ~f=measure);
+    () => List.iter(writes, ~f=write => write());
+  });
+/* Avoid walking the cells on idle pages. Do run once after the last
+   display leaves to release the space it reserved. */
+let had_displays = ref(false);
+let fit_code_boxes = (): unit => {
+  let any = cls =>
+    Dom_html.document##getElementsByClassName(Js.string(cls))##.length > 0;
+  let displayed = any("offside-wrapper") || any("below-wrapper");
+  if (displayed || had_displays^) {
+    fit();
+  };
+  had_displays := displayed;
 };

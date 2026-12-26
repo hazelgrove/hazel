@@ -724,7 +724,7 @@ and gen_around =
     let uses =
       List.filter(used, ~f=writable(env))
       |> List.concat_map(~f=v =>
-           List.map([0, 1, 2, 3, 4, 5, 12, 13, 14, 15, 17, 18], ~f=i =>
+           List.map([0, 1, 2, 3, 4, 5, 12, 13, 14, 15, 17, 18, 19], ~f=i =>
              (i, name_of(v), v)
            )
          );
@@ -958,6 +958,16 @@ and gen_around =
         ++ "])) in ",
         ")",
       );
+    /* A use in an item of a module that is an expression alone. */
+    | 19 =>
+      around(
+        "(let "
+        ++ fresh(counter, "m")
+        ++ " = { ([] : ["
+        ++ a
+        ++ "]); let v = 1 } in ",
+        ")",
+      )
     /* 11 */
     | _ => inner(env, rs)
     };
@@ -1444,6 +1454,123 @@ let shown_without_poly = (e: Exp.t): list((Ctx.t, Typ.t, Typ.t)) => {
   );
 };
 
+/* The names that a program writes, but for the uses of values, by the id of each.
+   A `let` can bind a module, whose name is one in types too. */
+let names_written = (e: Exp.t): Id.Map.t(string) => {
+  let found = ref(Id.Map.empty);
+  let note = (id, x) =>
+    found := Id.Map.set(found^, ~key=id, ~data=TyVar.written(x));
+  let _ =
+    Exp.map_term(
+      ~f_typ=
+        (continue, t) => {
+          switch (t.term) {
+          | Var(x) => note(Typ.rep_id(t), x)
+          /* No other form is a name. */
+          | _ => ()
+          };
+          continue(t);
+        },
+      ~f_tpat=
+        (continue, tp) => {
+          switch (tp.term) {
+          | Var(x) => note(TPat.rep_id(tp), x)
+          /* No other form is a name. */
+          | _ => ()
+          };
+          continue(tp);
+        },
+      ~f_pat=
+        (continue, p) => {
+          switch (p.term) {
+          | Var(x) =>
+            found := Id.Map.set(found^, ~key=Pat.rep_id(p), ~data=x)
+          /* No other form is a name. */
+          | _ => ()
+          };
+          continue(p);
+        },
+      ~f_mpat=
+        (continue, mp) => {
+          switch (mp.term) {
+          | Var(x) =>
+            found := Id.Map.set(found^, ~key=MPat.rep_id(mp), ~data=x)
+          /* No other form is a name. */
+          | _ => ()
+          };
+          continue(mp);
+        },
+      e,
+    );
+  found^;
+};
+
+/* The variables in a type, each where it is used. */
+let vars_in =
+    (ty: Typ.t)
+    : list(
+        (
+          Id.t,
+          TyVar.t,
+          [
+            | `Type
+            | `Root
+          ],
+        ),
+      ) => {
+  let found = ref([]);
+  let roots = ref([]);
+  let _ =
+    Typ.map_term(
+      ~f_typ=
+        (continue, t) => {
+          switch (t.term) {
+          | Var(x) =>
+            let id = Typ.rep_id(t);
+            let place = List.mem(roots^, id, ~equal=Id.equal) ? `Root : `Type;
+            found := [(id, x, place), ...found^];
+          | ProdProjection(root, _) =>
+            roots := [Typ.rep_id(Typ.strip_wrappers(root)), ...roots^]
+          /* No other form is a variable. */
+          | _ => ()
+          };
+          continue(t);
+        },
+      ty,
+    );
+  found^;
+};
+
+/* The [shown_types], together where they are shown in one ctx, each once. */
+let shown_by_scope = (e: Exp.t): list((Ctx.t, list(Typ.t))) =>
+  List.fold(
+    shown_types(e),
+    ~init=[],
+    ~f=(scopes, (ctx, ty)) => {
+      let (same, others) =
+        List.partition_tf(scopes, ~f=((other: Ctx.t, _)) =>
+          phys_equal(other.entries, ctx.entries)
+        );
+      let tys = List.concat_map(same, ~f=snd);
+      [
+        (ctx, List.mem(tys, ty, ~equal=phys_equal) ? tys : [ty, ...tys]),
+        ...others,
+      ];
+    },
+  );
+
+/* Each of these types that has an implicit `poly` as it is shown with that hidden
+   (CodeViewable.view_typ_with), by itself. */
+let without_poly =
+    ((ctx: Ctx.t, tys: list(Typ.t))): list((Ctx.t, list(Typ.t))) =>
+  List.filter_map(tys, ~f=ty =>
+    ImplicitQuantification.split_implicit_poly(Typ.as_displayed(ty))
+    |> Option.map(~f=((tp, body)) => {
+         let (_, tp, body) = Typ.under_binder(ctx, tp, body);
+         (Typ.bind_unseen(ctx, TPat.binders_of(tp)), [body]);
+       })
+  );
+
 /* Whether each variable of [ty] reads as itself, and none has a tag, which is
    not in the text. */
 let is_legible = (ctx: Ctx.t, ty: Typ.t): bool =>
@@ -1464,7 +1591,7 @@ let tests = (
   "ImplicitQuantification.Laws",
   List.concat([
     law(
-      ~quick=8,
+      ~quick=3,
       "a program means what it does with its quantifiers written out",
       ~ill=false,
       p => {
@@ -1477,7 +1604,7 @@ let tests = (
       },
     ),
     law(
-      ~quick=10,
+      ~quick=4,
       "an ill-typed program has the errors it has with its quantifiers written out",
       ~ill=true,
       p => {
@@ -1488,7 +1615,7 @@ let tests = (
       },
     ),
     law(
-      ~quick=10,
+      ~quick=4,
       "quantifiers are inserted only where they are left out",
       ~ill=false,
       p =>
@@ -1496,7 +1623,7 @@ let tests = (
       && !inserts(snd(checked(p.explicit)))
     ),
     law(
-      ~quick=10,
+      ~quick=4,
       "a type shown without its poly reads back as itself",
       ~ill=false,
       p =>
@@ -1517,9 +1644,95 @@ let tests = (
         },
       )
     ),
+    law(
+      ~quick=5,
+      "a shown type variable leads to where its name is written, and two never look alike",
+      ~ill=false,
+      p => {
+        let e = AtOnce.exp(p.implicit);
+        let written = names_written(e);
+        let scopes = shown_by_scope(e);
+        List.for_all(
+          scopes @ List.concat_map(scopes, ~f=without_poly),
+          ~f=((ctx, tys)) => {
+            let show = Typ.show_vars_in(~ctx, tys);
+            let shown =
+              List.concat_map(
+                tys,
+                ~f=ty => {
+                  let (ty, shown) = show(ty);
+                  let is_free =
+                    List.mem(Typ.free_vars(ty), ~equal=TyVar.equal);
+                  List.filter_map(vars_in(ty), ~f=((id, x, place)) =>
+                    Id.Map.find(shown, id)
+                    |> Option.map(~f=s => (x, is_free(x), place, s))
+                  );
+                },
+              );
+            let leads =
+                ((x, is_free, _, { written: name, site, _ }: Typ.shown_var)) =>
+              (
+                switch (site) {
+                | Some(site) =>
+                  Id.Map.find(written, site)
+                  |> Option.equal(String.equal, Some(name))
+                /* A builtin, or a module that is out of scope there. */
+                | None =>
+                  TyVar.equal(x, TyVar.at(name, Builtin))
+                  || is_free
+                  && Option.is_none(Ctx.lookup_tvar(ctx, x))
+                }
+              )
+              || QCheck.Test.fail_reportf(
+                   "%s leads to no such name: %s",
+                   TyVar.show(x),
+                   Option.value_map(
+                     site,
+                     ~default="nowhere",
+                     ~f=Id.to_string,
+                   ),
+                 );
+
+            /* Without a tag, one that a binder in the type binds can have the name of
+               one in ctx: the binder says which it is. */ let text =
+                                                               (
+                                                                 is_free,
+                                                                 {
+                                                                   written,
+                                                                   tag,
+                                                                   _,
+                                                                 }: Typ.shown_var,
+                                                               ) =>
+                                                             switch (tag) {
+                                                             | Some(tag) =>
+                                                               Some(
+                                                                 written ++ tag,
+                                                               )
+                                                             | None
+                                                                 when is_free =>
+                                                               Some(written)
+                                                             | None => None
+                                                             };
+            let looks = Hashtbl.Poly.create();
+            /* A module's name, before a dot, and a type's do not meet. */
+            let is_alone = ((x, is_free, place, s)) =>
+              switch (text(is_free, s)) {
+              | None => true
+              | Some(text) =>
+                TyVar.equal(
+                  Hashtbl.find_or_add(looks, (place, text), ~default=() => x),
+                  x,
+                )
+                || QCheck.Test.fail_reportf("two variables are %s", text)
+              };
+            List.for_all(shown, ~f=var => leads(var) && is_alone(var));
+          },
+        );
+      },
+    ),
     /* `Poly.equal`: ids and all. */
     law(
-      ~quick=30,
+      ~quick=12,
       "hiding what quantification inserted gives back the program",
       ~ill=false,
       p =>

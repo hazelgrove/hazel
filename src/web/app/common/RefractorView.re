@@ -42,6 +42,7 @@ let row_range =
 
 let mk_data =
     (
+      ~owner,
       ~refractors: Zipper.Refractor.Map.t,
       ~syntax: CachedSyntax.t,
       ~indicated: option(Indicated.piece),
@@ -49,6 +50,7 @@ let mk_data =
       ~dynamics: Language.Dynamics.Map.t,
       ~sample_focus: Language.Sample.Focus.t,
       ~editor_active: bool,
+      ~read_only: bool,
       ~visible: option(Globals.VisibleRows.t)=?,
       ~refractor_rows: Id.Map.t(int)=Id.Map.empty,
       (),
@@ -79,6 +81,7 @@ let mk_data =
            ~elaborated=None,
          );
        ProjectorView.Model.{
+         owner,
          p,
          info,
          measurement,
@@ -93,6 +96,7 @@ let mk_data =
              p,
              ~sort=TermData.sort(id, term_data),
              ~editor_active,
+             ~read_only,
              ~indicated,
              ~selection_ids,
              ~error=Option.exists(info.statics, ~f=Language.Info.is_error),

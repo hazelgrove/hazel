@@ -108,6 +108,51 @@ let arb_exp_full = (~size=?, ~fuel=?, ~loose_rules=false, ()) => {
     ? map(with_loose_rules, exps) |> set_print(show_core_exp) : exps;
 };
 
+/* [e] with multiholes in it, most of them in parentheses, around some of its
+   expressions, patterns and types: the Menhir generators draw neither. */
+let with_multiholes = (e: Exp.t, seed: int): Exp.t => {
+  module F = IdTagged.FreshGrammar;
+  let rand = Stdlib.Random.State.make([|seed|]);
+  let around = (~hole, ~parens, continue, x) => {
+    let x = continue(x);
+    switch (Stdlib.Random.State.int(rand, 12)) {
+    | 0
+    | 1 => parens(hole(x))
+    | 2 => hole(x)
+    | _ => x
+    };
+  };
+  Exp.map_term(
+    ~f_exp=
+      (continue, e) =>
+        around(
+          ~hole=e => F.Exp.multi_hole([Exp(e), Exp(F.Exp.int(1))]),
+          ~parens=F.Exp.parens(_),
+          continue,
+          e,
+        ),
+    ~f_pat=
+      (continue, p) =>
+        around(
+          ~hole=p => F.Pat.multi_hole([Pat(p), Pat(F.Pat.var("x"))]),
+          ~parens=F.Pat.parens(_),
+          continue,
+          p,
+        ),
+    ~f_typ=
+      (continue, t) =>
+        around(
+          ~hole=
+            t =>
+              F.Typ.unknown(Hole(MultiHole([Typ(t), Typ(F.Typ.int())]))),
+          ~parens=F.Typ.parens(_),
+          continue,
+          t,
+        ),
+    e,
+  );
+};
+
 /* Whether the Menhir grammar is known to lack a form that `exp` prints as, or
    to group it another way than the editor:
    - a sum of several entries without the leading `+`;
@@ -200,7 +245,82 @@ let core_typs = (menhir_arb: arbitrary(AST.typ)): arbitrary(Typ.t) =>
 let arb_typ = (~minimal_idents: bool, size: int) =>
   core_typs(AST.arb_typ(~minimal_idents, size));
 
-let arb_typ_full = (~size=?, ()) => core_typs(AST.arb_typ_full(~size?, ()));
+let arb_typ_full = (~size=?, ~fuel=?, ()) =>
+  core_typs(AST.arb_typ_full(~size?, ~fuel?, ()));
+
+/* Types that hold one object in many places, as statics makes them. arb_typ
+   makes a new object for each place.
+
+   A type is made step by step, each step of one or two of the types made
+   before, mostly of the latest: [n] steps are at most [n] objects and a few
+   leaves, and can be 2^n parts written out. Drawn as the steps, so that a
+   counterexample shrinks; [shared_typ] is the type, of new objects each time. */
+type shared_step = {
+  form: int,
+  /* How many steps ago what it is made of was made. */
+  fst: int,
+  snd: int,
+};
+
+let shared_forms: list((Typ.t, Typ.t) => Typ.term) = {
+  let labeled = (label: Label.term, ty): TupleEntry.t(Typ.t) =>
+    Labeled(IdTagged.IdTag.fresh(), IdTagged.fresh(label), ty);
+  let var = name => Typ.fresh(Var(TyVar.of_written(name)));
+  let binder = (name): TPat.t =>
+    IdTagged.fresh(Var(TyVar.of_written(name)): TPat.term);
+  let entry = (name, ty) =>
+    ConstructorMap.Variant(name, ConstructorMap.empty_variant_ann, ty);
+  [
+    (a, b) => Prod([Unlabeled(a), Unlabeled(b)]),
+    (a, b) => Prod([labeled(Label("a"), a), labeled(EmptyHole, b)]),
+    (a, b) => Arrow(a, b),
+    (a, b) => TypParamAp(var("F"), Typ.fresh(TypTuple([a, b]))),
+    (a, b) =>
+      Sum([entry("A", Some(a)), entry("N", None), entry("B", Some(b))]),
+    (a, b) => Rec(binder("R"), Typ.fresh(Arrow(a, b))),
+    (a, _) => List(a),
+    (a, _) => Parens(a),
+  ];
+};
+
+let shared_typ = (steps: list(shared_step)): Typ.t => {
+  let leaves: list(Typ.t) = [
+    Typ.fresh(Atom(Int)),
+    Typ.fresh(Unknown(Hole(EmptyHole))),
+    Typ.fresh(Var(TyVar.of_written("x"))),
+  ];
+  let nth = (made, n) => List.nth_exn(made, n mod List.length(made));
+  List.fold(steps, ~init=leaves, ~f=(made, { form, fst, snd }) =>
+    [
+      Typ.fresh(nth(shared_forms, form, nth(made, fst), nth(made, snd))),
+      ...made,
+    ]
+  )
+  |> List.hd_exn;
+};
+
+let arb_shared_typ = (~steps: int): arbitrary(list(shared_step)) => {
+  open Gen;
+  let ago =
+    oneof_weighted([(6, pure(0)), (2, pure(1)), (1, int_bound(8))]);
+  let step =
+    map3(
+      (form, fst, snd) =>
+        {
+          form,
+          fst,
+          snd,
+        },
+      int_bound(List.length(shared_forms) - 1),
+      ago,
+      ago,
+    );
+  make(
+    ~shrink=Shrink.list,
+    ~print=steps => show_core_typ(shared_typ(steps)),
+    list_size(int_bound(steps), step),
+  );
+};
 
 /* Dynamic errors have no spelling in editable syntax. Parenthesizing
    normally discards them but does not visit every position, e.g. the

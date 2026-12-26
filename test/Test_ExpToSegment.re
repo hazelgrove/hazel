@@ -1803,6 +1803,14 @@ end|}),
       {|Sig: module member|},
       {|let m : { module Inner : { let x : Int } } = { module Inner = { let x = 1 } } in m|},
     ),
+    roundtrip_test(
+      {|Sig: invalid number|},
+      {|type S = { let x : Int; 5 } in 1|},
+    ),
+    roundtrip_test(
+      {|Sig: invalid name|},
+      {|type S = { let x : Int; y } in 1|},
+    ),
   ],
 );
 
@@ -2416,6 +2424,28 @@ let roundtrip_projector_tests = (
    the identity on it: text always; tile ids only for hole-free renders
    (explicit-hole tiles print back as grout — audit class A4, hole
    flavor not yet in terms). */
+/* printed_term has every parenthesis that its text has, so that it, or a part
+   of it, can be printed in turn. */
+let printed_term_prints_alike = {
+  let settings = ExpToSegment.Settings.editable(~inline=true);
+  let text = exp =>
+    ExpToSegment.exp_to_segment(~settings, exp)
+    |> Printer.of_segment(~holes="?");
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=500,
+    "printing printed_term gives the same text",
+    QCheck.pair(QCheck_Util.arb_exp_full(), QCheck.int),
+    ((exp, seed)) => {
+      let exp = QCheck_Util.with_multiholes(exp, seed);
+      let once = text(exp);
+      let again = text(ExpToSegment.printed_term(~settings, exp));
+      String.equal(once, again)
+      || QCheck.Test.fail_reportf("once: %s\nagain: %s", once, again);
+    },
+  );
+};
+
 let arb_segment_fixpoint =
   QCheck.Test.make(
     ~name="ExpToSegment: PreserveExact segment fixpoint on generated exps",
@@ -2518,7 +2548,8 @@ let arb_perturbed_fixpoint =
 
 let property_tests = (
   "Round-Trip: Property",
-  [
+  printed_term_prints_alike
+  @ [
     QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_segment_fixpoint),
     QCheck_alcotest.to_alcotest(~speed_level=`Slow, arb_perturbed_fixpoint),
   ],

@@ -124,13 +124,11 @@ type cached = {
 };
 type cache = {
   items: Swept.t(Id.t, cached),
-  closed: Swept.t(Id.t, Tile.t),
   mutable count: int,
   mutable last: option((Segment.t, t)),
 };
 let create = () => {
   items: Swept.mk(),
-  closed: Swept.mk(),
   count: 0,
   last: None,
 };
@@ -153,52 +151,20 @@ let collect = f => {
   };
 };
 
-/* Even with every delimiter present, completion can end an empty
-   member before the next one. At the outer Exp level each open end
-   (including a rule outside its case) is in a single piece. Inside a
-   module the neighbours matter, so check that whole piece together.
-   Only remember pieces known to have no open ends. */
-let no_open_ends = (cache, source) => {
-  Swept.next_pass(cache.closed);
-  List.for_all(
-    source,
-    ~f=
-      fun
-      | Piece.Tile(tile) as p =>
-        switch (Swept.find_opt(cache.closed, tile.id)) {
-        | Some(old) when phys_equal(old, tile) => true
-        | old =>
-          let closed =
-            Option.exists(old, ~f=S.same_structure(tile))
-            || !CanonicalCompletion.has_open_end(~sort=Exp, [p]);
-          if (closed) {
-            Swept.replace(cache.closed, tile.id, tile);
-          };
-          closed;
-        }
-      | _ => true,
-  );
-};
-
-let build = (~terms=?, cache, source: Segment.t): t =>
+/* The editor and semantic reader share the parse of a complete program.
+   Use the semantic reader's exact pieces, even when an unfinished member
+   needs completing despite having all its delimiters. */
+let build = (cache, source: Segment.t): t =>
   switch (cache.last) {
   | Some((prev, rows)) when Segment.ptr_eq(prev, source) => rows
   | _ =>
     Swept.next_pass(cache.items);
-    let (terms, program) =
-      switch (terms) {
-      | Some(terms) when no_open_ends(cache, source) => (terms, source)
-      | _ =>
-        let (parse, completion) =
-          MakeTerm.from_segment_for_sem(source, ~root=Exp);
-        /* A hit can return a previous edition equal down to the ids.
-           Keep the current pointers when completion changed nothing. */
-        (
-          parse.terms,
-          phys_equal(completion.completed, completion.source)
-            ? source : completion.completed,
-        );
-      };
+    let (parse, completion) =
+      MakeTerm.from_segment_for_sem(source, ~root=Exp);
+    let terms = parse.terms;
+    let program =
+      phys_equal(completion.completed, completion.source)
+        ? source : completion.completed;
     let description = (p: Piece.t) =>
       switch (p) {
       | Tile(
@@ -259,26 +225,18 @@ let build = (~terms=?, cache, source: Segment.t): t =>
               add(scan(None, before));
             };
             let show_result = result && Poly.equal(sp.kind, Tail);
-            let previous =
-              Option.filter(Swept.find_opt(cache.items, sp.anchor), ~f=old =>
-                Sort.equal(old.sort, lv.sort)
-                && Poly.equal(old.kind, sp.kind)
-                && Bool.equal(old.show_result, show_result)
-              );
+            let pieces = S.core(lv, k);
             let block =
-              switch (previous) {
-              | Some(old) when S.same_core(lv, k, old.pieces) => old.block
+              switch (Swept.find_opt(cache.items, sp.anchor)) {
+              | Some(old)
+                  when
+                    Sort.equal(old.sort, lv.sort)
+                    && Poly.equal(old.kind, sp.kind)
+                    && Bool.equal(old.show_result, show_result)
+                    && Segment.same_pieces(old.pieces, pieces) =>
+                old.block
               | _ =>
-                let pieces = S.core(lv, k);
-                /* An editor restored from history can have fresh records
-                   for unchanged pieces. Check all fields including ids
-                   once, then remember the current pointers. */
-                let block =
-                  switch (previous) {
-                  | Some(old) when Poly.compare(old.pieces, pieces) == 0 =>
-                    old.block
-                  | _ => item(lv, k, pieces, show_result)
-                  };
+                let block = item(lv, k, pieces, show_result);
                 Swept.replace(
                   cache.items,
                   sp.anchor,

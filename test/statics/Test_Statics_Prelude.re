@@ -400,7 +400,7 @@ let checked: ObjectTable.t(Statics.Map.t, list(string)) =
   ObjectTable.create();
 
 let statics = term => {
-  ProgramEntries.check(term);
+  ProgramEntries.check_in_full_run(term);
   let m = statics_unchecked(term);
   switch (ObjectTable.find_or_add(checked, m, () => unresolved_types(m))) {
   | [] => m
@@ -826,3 +826,38 @@ let open_signatures_of = (term: Exp.t): list(string) => {
 
 let open_signatures = (source: string): list(string) =>
   open_signatures_of(parse_exp(source));
+
+/* Which arms of the only case in [exp] are marked redundant. */
+let marked_arms = (map: Statics.Map.t, exp: Exp.t): list(bool) => {
+  let matches = ref([]);
+  iter_exp(
+    e =>
+      switch (Exp.term_of(e)) {
+      | Match(_, rules) => matches := [rules, ...matches^]
+      /* Only a case has arms. */
+      | _ => ()
+      },
+    exp,
+  );
+  switch (matches^) {
+  | [rules] =>
+    List.map(rules, ~f=((p, _)) =>
+      switch (Statics.Map.lookup(Pat.rep_id(p), map)) {
+      | Some(info) => List.exists(Info.marks_of(info), ~f=Mark.is_redundant)
+      | None => Alcotest.fail("no info for " ++ Pat.show(p))
+      }
+    )
+  | [] => Alcotest.fail("no case")
+  | [_, _, ..._] => Alcotest.fail("several cases")
+  };
+};
+
+/* What a view shows, with each tag of a type variable (`a~3f2`) without the
+   start of its site's id, which differs by the run: `a~`. */
+let text_without_tag_ids = (text: string): string =>
+  switch (String.split(text, ~on='~')) {
+  | [] => text
+  | [first, ...rest] =>
+    [first, ...List.map(rest, ~f=String.lstrip(~drop=Char.is_hex_digit))]
+    |> String.concat(~sep="~")
+  };

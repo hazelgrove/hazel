@@ -140,7 +140,7 @@ let type_after_item =
   let keys = "\n" ++ keys;
   Option.bind(last, ~f=id => Move.jump_to_side_of_id(Right, z0, id))
   |> Option.map(~f=z => {
-       let syntax = CachedSyntax.init(z);
+       let syntax = CachedSyntax.init(~root=Exp, z);
        let statics =
          switch (statics) {
          | Some(statics) => statics
@@ -528,7 +528,7 @@ let typing_case = (~root, file: string, m: int, k: int, keys: string, ()) => {
     switch (Move.jump_to_side_of_id(Right, Zipper.unzip(seg), id)) {
     | None => fail(file ++ ": could not place the caret")
     | Some(z0) =>
-      let syntax = CachedSyntax.init(z0);
+      let syntax = CachedSyntax.init(~root, z0);
       let statics =
         CachedStatics.init_from_term(
           ~settings,

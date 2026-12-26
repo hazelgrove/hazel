@@ -1138,6 +1138,25 @@ let chain_case =
     )
   );
 
+/* where an `else` goes depends on the whole chain: there is a second gap in its
+   last part, or a rule, so the first one is not sure to be the place */
+let chain_gaps_case = ((name, src, want)) =>
+  test_case("an `else` missing in a chain " ++ name, `Quick, () =>
+    completes(~root=Mod, typed(~root=Mod, src), want)
+  );
+let chain_gaps = [
+  (
+    "with two gaps",
+    "if x then 2 let y = 1 in 2 x;",
+    "if x then 2 let y = 1 in 2 x;?else?",
+  ),
+  (
+    "with a rule",
+    "let b = if x then 1 let y = 2 in 1 | A => 1;",
+    "let b = if x then 1 let y = 2 in 1 | A => 1;?else?",
+  ),
+];
+
 /* an `in` goes where the member lacks an operator, though the next member
    lacks one too */
 let next_gap_case =
@@ -1293,6 +1312,7 @@ let tests = (
   @ List.map(~f=member_case, member_openers)
   @ List.map(~f=cut_case, cuts)
   @ List.map(~f=edit_case, edits)
+  @ List.map(~f=chain_gaps_case, chain_gaps)
   @ [
     member_two_case,
     opened_case,

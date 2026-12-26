@@ -920,7 +920,8 @@ let leaves_as_is = {
    `split` takes the outermost cast off; `recast(d, d', t)` is `d`, a cast,
    with another operand and type, and `d`'s id, which a probe may be on.
    `inner_first` is the order in which the casts apply: a parameter's go from
-   the outside in. */
+   the outside in. The law "casts in a row are the casts one by one"
+   (Test_Evaluator_ListTypes) holds this to what the casts give by themselves. */
 let add_cast =
     (
       ~split: 'd => option(('d, Typ.t)),

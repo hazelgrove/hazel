@@ -111,11 +111,19 @@ let typed = () => {
     let z1 = Test_RoundtripFuzz.apply(z, a);
     let seg = MakeTerm.semantic_source(z1);
     check(bool, "the key changed the program", false, phys_equal(z, z1));
+    /* The sparse regrout may rewrap the linebreak next to the key.
+       Check the actual record, as for the other pieces. */
+    let same_record = (x: Piece.t, y: Piece.t) =>
+      switch (x, y) {
+      | (Secondary(a), Secondary(b)) => phys_equal(a, b)
+      | _ => phys_equal(x, y)
+      };
     check(
       bool,
       "typing at the end preserves earlier records",
       true,
-      Segment.ptr_eq(
+      List.equal(
+        same_record,
         List.drop_last_exn(MakeTerm.semantic_source(z)),
         List.drop_last_exn(seg),
       ),
@@ -207,11 +215,8 @@ let kept =
         | [action, ...rest] =>
           let zip = Test_RoundtripFuzz.apply(zip, action);
           let seg = MakeTerm.semantic_source(zip);
-          let terms =
-            List.is_empty(Segment.global_missing_shards(seg))
-              ? Some(MakeTerm.go(seg).terms) : None;
           check_spans(ItemSpans.top(~ends=Read, ~root=Exp, seg));
-          let kept = build(~terms?, cache, seg);
+          let kept = build(cache, seg);
           let cold = build(create(), seg);
           let paths = EntryPath.update(paths, kept);
           let fresh = EntryPath.update(EntryPath.empty, cold);
@@ -253,7 +258,7 @@ let unfinished = () => {
   let source =
     CorpusUtil.seg_of("module M = {\n  let a = 1;\n  let c = 3\n} in M.c");
   let cache = create();
-  let before = build(~terms=MakeTerm.go(source).terms, cache, source);
+  let before = build(cache, source);
   let a = List.nth_exn(flatten(before), 1);
   let z = Option.value_exn(Move.jump_to_tile(Zipper.unzip(source), a.id));
   let z =
@@ -262,7 +267,7 @@ let unfinished = () => {
       ~init=z,
       ~f=Test_RoundtripFuzz.apply,
     );
-  let syntax = CachedSyntax.init(z);
+  let syntax = CachedSyntax.init(~root=Exp, z);
   check(
     bool,
     "no missing shards",
@@ -273,7 +278,7 @@ let unfinished = () => {
     string,
     "c remains a sibling",
     "module M [let a, let b, let c], result",
-    show(build(~terms=syntax.terms, cache, syntax.segment)),
+    show(build(cache, syntax.segment)),
   );
   check(
     bool,

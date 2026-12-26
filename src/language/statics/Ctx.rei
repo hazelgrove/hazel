@@ -53,16 +53,14 @@ type entry =
   | ConstructorEntry(var_entry)
   | TVarEntry(tvar_entry)
   | LivelitEntry(LivelitCtx.raw_livelit);
-
-/* Private, as the counts have to agree with the entries: build one with `extend`
-   and the functions below. It is written without them. */
+/* Private, as the size has to agree with the entries: build one with `extend`
+   and the functions below. It is written without it. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t =
   pri {
     use_mode: option(Operators.mode), // None if elaboration has already occurred
     entries: list(entry),
     size: int,
-    recent: int,
   };
 
 /* Entries are newest first. The use mode is absent after elaboration. */
@@ -155,8 +153,6 @@ let get_var_entries: t => list(var_entry);
 let binding_of: (t, Var.t) => Binding.t;
 let is_base_typ: TyVar.t => bool;
 
-/* Remove as many oldest entries as prefix_ctx contains; no prefix check. */
-let subtract_prefix: (t, t) => option(t);
 /* ctx_after must extend ctx_before. */
 let added_bindings: (t, t) => t;
 let filter_shadowed: t => t;

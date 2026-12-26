@@ -189,7 +189,7 @@ let focus_active_editor = () =>
 let active_cell_id = "active-code-editor";
 
 /* Focus the active cell without scrolling it into view — scroll is handled
-   separately (scroll_cursor_into_view_if_needed), and the browser's default
+   separately (CaretReveal), and the browser's default
    focus scroll would fight it. */
 let focus_active_cell = (): bool =>
   switch (get_elem_by_id_opt(active_cell_id)) {
@@ -324,6 +324,18 @@ let sync_at_bottom_class = (evt: Js.t(Dom_html.event)): unit =>
 let element_to_node = (element: Js.t(Dom_html.element)): Js.t(Dom.node) =>
   Js.Unsafe.coerce(element);
 
+let connected = (el: Js.t(Dom_html.element)): bool =>
+  Js.to_bool(Js.Unsafe.get(el, "isConnected"));
+
+let by_class =
+    (el: Js.t(Dom_html.element), cls: string)
+    : Js.t(Dom.nodeList(Dom_html.element)) =>
+  Js.Unsafe.meth_call(
+    el,
+    "getElementsByClassName",
+    [|Js.Unsafe.inject(Js.string(cls))|],
+  );
+
 /* The computed `overflow-x` / `overflow-y` of el. */
 let computed_overflow = (el: Js.t(Dom_html.element), axis: string): string =>
   Js.Unsafe.get(Dom_html.window##getComputedStyle(el), "overflow" ++ axis)
@@ -418,12 +430,30 @@ let find_ancestor_with_class =
   loop(element_to_node(el));
 };
 
+let closest = (el: Js.t(Dom_html.element), selector: string) =>
+  Js.Opt.to_option(el##closest(Js.string(selector)));
+
 let adjust_scroll = (container: Js.t(Dom_html.element), delta: float) =>
   if (Float.(delta != 0.)) {
     let current = Js.to_float(container##.scrollTop);
     let target = current +. delta;
     container##.scrollTop := Js.float(target);
   };
+
+/* Both axes keep the same 10% margin. If the element is too big to fit
+   inside both margins, show its start. */
+let reveal_delta = (~viewport as (lo, hi), ~element as (first, last)): float => {
+  let margin = (hi -. lo) *. 0.10;
+  let before = first -. (lo +. margin);
+  let after = last -. (hi -. margin);
+  if (Float.(before < 0.)) {
+    before;
+  } else if (Float.(after > 0.)) {
+    after;
+  } else {
+    0.;
+  };
+};
 
 /* A cell's code scrolls sideways in a box of its own (CellEditor.View),
  * with any line numbers stuck to the box's left edge. */
@@ -459,62 +489,18 @@ module CodeScroll = {
       let current: float = Js.Unsafe.get(scroller, Js.string("scrollLeft"));
       Js.Unsafe.set(scroller, Js.string("scrollLeft"), current +. delta);
     };
-
-  let reveal_delta =
-      (~left: float, ~right: float, ~el_left: float, ~el_right: float): float => {
-    let margin = (right -. left) *. 0.10;
-    let left_gap = el_left -. (left +. margin);
-    let right_gap = el_right -. (right -. margin);
-    if (Float.(left_gap < 0.)) {
-      left_gap;
-    } else if (Float.(right_gap > 0.)) {
-      right_gap;
-    } else {
-      0.;
-    };
-  };
-
-  /* Scroll sideways so that el is visible, with a 10% margin. Does nothing
-   * for an element outside a code scroller. */
-  let scroll_into_view = (el: Js.t(Dom_html.element)): unit =>
-    switch (containing(el)) {
-    | None => ()
-    | Some(scroller) =>
-      let (left, right) = visible_x(scroller);
-      let el_rect = el##getBoundingClientRect;
-      scroll_by(
-        scroller,
-        reveal_delta(
-          ~left,
-          ~right,
-          ~el_left=Js.to_float(el_rect##.left),
-          ~el_right=Js.to_float(el_rect##.right),
-        ),
-      );
-    };
 };
 
-/* Scroll vertically so that el_rect is visible within the container,
- * with a 10% margin. Only adjusts scrollTop, never scrollLeft. */
 let scroll_vertically_into_view =
     (container: Js.t(Dom_html.element), el: Js.t(Dom_html.element)) => {
-  let el_rect = el##getBoundingClientRect;
-  let container_rect = container##getBoundingClientRect;
-  let margin_ratio = 0.10;
-  let margin_px = Js.to_float(container_rect##.height) *. margin_ratio;
-  let top_gap =
-    Js.to_float(el_rect##.top)
-    -. (Js.to_float(container_rect##.top) +. margin_px);
-  if (Float.(top_gap < 0.)) {
-    adjust_scroll(container, top_gap);
-  } else {
-    let bottom_gap =
-      Js.to_float(el_rect##.bottom)
-      -. (Js.to_float(container_rect##.bottom) -. margin_px);
-    if (Float.(bottom_gap > 0.)) {
-      adjust_scroll(container, bottom_gap);
-    };
+  let edges = (e: Js.t(Dom_html.element)) => {
+    let rect = e##getBoundingClientRect;
+    (Js.to_float(rect##.top), Js.to_float(rect##.bottom));
   };
+  adjust_scroll(
+    container,
+    reveal_delta(~viewport=edges(container), ~element=edges(el)),
+  );
 };
 
 /* Scroll every vertical-scroll ancestor of `el`, not just the nearest: a
@@ -563,24 +549,6 @@ let caret_in_view = (): bool =>
       Js.to_float(rect##.bottom) > top && Js.to_float(rect##.top) < bottom
     )
     && in_code_scroll;
-  };
-
-let scroll_cursor_into_view_if_needed = () =>
-  try({
-    let caret_elem = get_elem_by_id("caret");
-    CodeScroll.scroll_into_view(caret_elem);
-    switch (find_scroll_container(caret_elem)) {
-    | Some(container) => scroll_vertically_into_view(container, caret_elem)
-    | None =>
-      caret_elem##scrollIntoView(
-        Js.Unsafe.obj([|
-          ("block", Js.Unsafe.inject(Js.string("nearest"))),
-          ("inline", Js.Unsafe.inject(Js.string("nearest"))),
-        |]),
-      )
-    };
-  }) {
-  | Assert_failure(_) => ()
   };
 
 /* main editor container scrollTop (read/write) — tutorial per-slide scroll memory */
@@ -944,8 +912,6 @@ let navigate_probes =
     )
     : option(Id.t) => {
   open OptUtil.Syntax;
-  let closest = (el: Js.t(Dom_html.element), selector: string) =>
-    Js.Opt.to_option(el##closest(Js.string(selector)));
   let probes = ".live-offside[tabindex]";
   let* current =
     Js.Opt.to_option(Dom_html.document##.activeElement)

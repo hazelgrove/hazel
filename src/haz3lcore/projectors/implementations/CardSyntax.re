@@ -76,7 +76,7 @@ let any_to_state = (term: Any.t): option(state) =>
   | Exp(term) =>
     switch (strip_wraps_exp(term).term) {
     | ListLit((terms, _)) =>
-      let+ cards = terms |> List.map(~f=exp_to_card) |> Option.all;
+      let+ cards = OptUtil.traverse(exp_to_card, terms);
       (Exp, Hand(cards));
     | _ =>
       let+ card = exp_to_card(term);
@@ -85,7 +85,7 @@ let any_to_state = (term: Any.t): option(state) =>
   | Pat(term) =>
     switch (strip_wraps_pat(term).term) {
     | ListLit(terms) =>
-      let+ cards = terms |> List.map(~f=pat_to_card) |> Option.all;
+      let+ cards = OptUtil.traverse(pat_to_card, terms);
       (Pat, Hand(cards));
     | _ =>
       let+ card = pat_to_card(term);
@@ -123,7 +123,8 @@ let card_to_pat = ((suit, rank): card): pat =>
 let collection_to_exp = (collection: collection): exp =>
   switch (collection) {
   | Card(card) => card_to_exp(card)
-  | Hand(hand) => Exp.list_lit(List.map(~f=card_to_exp, hand))
+  | Hand(hand) =>
+    Exp.list_lit(~ty=Language.Typ.unsettled, List.map(~f=card_to_exp, hand))
   };
 
 let collection_to_pat = (collection: collection): pat =>

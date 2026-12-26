@@ -62,7 +62,10 @@ let hole: list(TermBase.Any.t) => term;
 let rep_id: t => Id.t;
 let term_of: t => term;
 let unwrap: t => (term, term => t);
+let strip_ascriptions: t => t;
 let strip_projectors: t => t;
+/* strip_ascriptions followed by strip_projectors in one pass. */
+let strip_for_probe: t => t;
 /* What is under any Parens and Projector layers, and a function that puts
    those layers back around a replacement. */
 let split_wrappers: t => (t, t => t);
@@ -74,9 +77,6 @@ let cls_of_term: Grammar.exp_term('a) => cls;
    arguments' */
 let info_ids: t => list(Id.t);
 let is_fun: t => bool;
-/* The items of a module literal, the form a module value takes (not
-   looking through parens). */
-let module_items: t => option(list(Mod.t));
 /* Whether the term is itself a module (not looking through parens). */
 let is_module: t => bool;
 let ctr_name: t => option(Constructor.t);
@@ -100,7 +100,6 @@ let to_tuple: list(TupleEntry.t(t)) => t;
 let find_by_id: (Id.t, t) => option(t);
 let add_name: (option(string), t) => t;
 let tpat_binder: t => option(TPat.t);
-let written_apart: t => t;
 /* The names free in an expression, sorted and without duplicates. A
    closure's environment is not looked into, and a binder the walk does not
    track can make a bound name show up as free. */

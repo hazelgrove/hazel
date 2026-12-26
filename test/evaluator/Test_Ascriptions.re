@@ -349,7 +349,7 @@ f5(1)|},
   cast_case(
     "two recursive types with the same binder name keep an overriding outer cast",
     ~expect=
-      "^^fold(fun _:((Int)):(Int) -> (1, []:[rec A -> (Int, [A])]):(rec A -> (Int, [A])):(rec A -> (?, [A])))",
+      "^^fold(fun _:(Int):(Int) -> (1, []:[rec A -> (Int, [A])]):(rec A -> (Int, [A])):(rec A -> (?, [A])))",
     {|type A = (Int, [A]) in
 let f = (fun _ -> (1, [] : [A])) : (Int -> A) in
 type A = (?, [A]) in
@@ -408,7 +408,7 @@ ys|},
   cast_case(
     "nested recursive one-field tuple casts on a function lift once",
     ~expect=
-      "((a=^^fold(fun (r:((rec R -> (a=R -> Int)))):((rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)) -> 1:Int)), 1)",
+      "((a=^^fold(fun (r:(rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)):(rec R -> (a=R -> Int)) -> 1:Int)), 1)",
     {|type R = (a = R -> Int) in
 let f0 : ? -> ? = fun x -> x in
 let f1 : ? -> (R, Int) = f0 in
@@ -418,7 +418,7 @@ f2((fun (r : R) -> 1, 1))|},
   cast_case(
     "contravariant recursive one-field tuple casts on a higher-order function lift once",
     ~expect=
-      "(a=^^fold(fun (r:((rec R -> (a=R -> Int)))):((rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)) -> 1:Int))",
+      "(a=^^fold(fun (r:(rec R -> (a=R -> Int))):(rec R -> (a=R -> Int)):(rec R -> (a=R -> Int)) -> 1:Int))",
     {|type R = (a = R -> Int) in
 type S = (a = S -> ?) in
 let h0 : ? -> ? = fun _ -> (fun (x : ?) -> x) in
@@ -519,7 +519,7 @@ z|},
   ),
   cast_case(
     "a cast that lifts does not pile up on a function",
-    ~expect="^^fold(fun x:(([(a=Int)])):([(a=Int)]) -> x:[(a=Int)])",
+    ~expect="^^fold(fun x:([(a=Int)]):([(a=Int)]) -> x:[(a=Int)])",
     {|let f : ([(a = Int)] -> [(a = Int)]) -> ([?] -> [?]) = fun x -> x in
 let g : ([?] -> [?]) -> ([(a = Int)] -> [(a = Int)]) = fun x -> x in
 let loop : (Int, [(a = Int)] -> [(a = Int)]) -> ([(a = Int)] -> [(a = Int)]) =

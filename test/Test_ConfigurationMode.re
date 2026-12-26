@@ -277,6 +277,56 @@ let value_read_back_matches_the_event = () => {
   );
 };
 
+let default_slides =
+  lazy(
+    CM.Model.unpersist(
+      ~settings=Language.CoreSettings.on,
+      CM.StoreConfig.default(),
+    )
+  );
+
+/* The page handles the answer to its request number `answers`, when the open
+   slide waits for number `asked`. What is sent to the rest of the page. */
+let handle_answer =
+    (~slide=CM.Model.ColorScheme, ~asked, ~answers, result: Language.Exp.t)
+    : list(Web.Globals.Update.t) => {
+  let sent = ref([]);
+  let model = CM.Model.switch_config(slide, Lazy.force(default_slides));
+  let waits = (cell: Web.CellEditor.Model.t) => {
+    ...cell,
+    result: {
+      ...cell.result,
+      asked: Some(asked),
+    },
+  };
+  let _ =
+    CM.Update.update(
+      ~schedule_action=_ => (),
+      ~schedule_global=a => sent := [a, ...sent^],
+      ~settings=Web.Settings.Model.init,
+      CellAction(
+        ResultAction(
+          Answer(
+            answers,
+            UpdateResult(
+              ResultOk({
+                result,
+                state: Language.EvaluatorState.empty,
+              }),
+            ),
+          ),
+        ),
+      ),
+      {
+        ...model,
+        configs:
+          List.map(model.configs, ~f=((t, cell)) => (t, waits(cell))),
+      },
+    );
+  sent^;
+};
+let cached_theme = () => Util.JsUtil.get_local_storage("HAZEL_THEME");
+
 /* Every evaluation of the slide arrives here, those of a half-finished edit
    included, and such a slide may be no theme at all. The cached theme has to
    survive it, or a reload before the slide is repaired loses the colors. */
@@ -285,32 +335,67 @@ let a_non_theme_keeps_the_cached_theme = () => {
   let cached =
     CM.encode_theme(~key="k", [("ui-bkg", "oklch(18% 0.02 250)")]);
   Util.JsUtil.set_local_storage("HAZEL_THEME", cached);
-  let _ =
-    CM.Update.update(
-      ~schedule_action=_ => (),
-      ~schedule_global=_ => (),
-      ~settings=Web.Settings.Model.init,
-      CellAction(
-        ResultAction(
-          UpdateResult(
-            ResultOk({
-              result: Language.Exp.fresh(EmptyHole),
-              state: Language.EvaluatorState.empty,
-            }),
-          ),
-        ),
-      ),
-      CM.Model.unpersist(
-        ~settings=Language.CoreSettings.on,
-        CM.StoreConfig.default(),
-      ),
-    );
+  let _ = handle_answer(~asked=1, ~answers=1, Language.Exp.fresh(EmptyHole));
   check(
     option(string),
     "the cache still holds the last theme",
     Some(cached),
-    Util.JsUtil.get_local_storage("HAZEL_THEME"),
+    cached_theme(),
   );
+};
+
+/* A theme with this color everywhere. */
+let theme_of = (color: Web.ColorConfiguration.C.t): Language.Exp.t => {
+  module CS = Web.ColorConfiguration.CS;
+  module G = Language.IdTagged.FreshGrammar.Exp;
+  let colors = names =>
+    G.tuple_entries(
+      List.map(names, ~f=n =>
+        G.labeled(n, Web.ColorConfiguration.C.exp_of(color))
+      ),
+    );
+  G.tuple_entries([
+    G.labeled("palette", colors(CS.palette)),
+    G.labeled(
+      "roles",
+      G.tuple_entries(
+        List.map(CS.role_groups, ~f=((group, names)) =>
+          G.labeled(group, colors(names))
+        ),
+      ),
+    ),
+    G.labeled(CS.polarity_field, G.bool(false)),
+    G.labeled(CS.contrast_field, G.bool(false)),
+  ]);
+};
+
+/* An answer can come after an undo, or after the next edit. What it says is
+   then of another text than the slide has. */
+let an_old_answer_is_not_applied = () => {
+  Test_HazelDB.fake_storage();
+  let shows = color =>
+    cached_theme()
+    |> Option.exists(
+         ~f=
+           String.is_substring(
+             ~substring=Web.ColorConfiguration.C.to_css(color),
+           ),
+       );
+  let (now, old) = Web.ColorConfiguration.C.(Rgb(1, 2, 3), Rgb(4, 5, 6));
+  let _ = handle_answer(~asked=2, ~answers=2, theme_of(now));
+  check(bool, "its own colors", true, shows(now));
+  let _ = handle_answer(~asked=2, ~answers=1, theme_of(old));
+  check(
+    pair(bool, bool),
+    "and not the old ones after",
+    (true, false),
+    (shows(now), shows(old)),
+  );
+  let sent = answers =>
+    Language.Exp.fresh(EmptyHole)
+    |> handle_answer(~slide=Shortcuts, ~asked=2, ~answers)
+    |> List.length;
+  check(pair(int, int), "nor old shortcuts", (1, 0), (sent(2), sent(1)));
 };
 
 let tests = [
@@ -369,6 +454,11 @@ let tests = [
         "a slide that is no theme keeps the cached one",
         `Quick,
         a_non_theme_keeps_the_cached_theme,
+      ),
+      test_case(
+        "an old answer is not applied",
+        `Quick,
+        an_old_answer_is_not_applied,
       ),
     ],
   ),

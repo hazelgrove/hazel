@@ -26,7 +26,12 @@ module JsonADT = {
       elements
       |> List.map(~f=yojson_to_exp)
       |> Result.all
-      |> Result.map(~f=exps => ap_ctr("List", Fresh.Exp.list_lit(exps)))
+      |> Result.map(~f=exps =>
+           ap_ctr(
+             "List",
+             Fresh.Exp.list_lit(~ty=Fresh.Typ.unknown(Internal), exps),
+           )
+         )
     | `Assoc(pairs) =>
       pairs
       |> List.map(~f=((key, value)) =>
@@ -37,7 +42,10 @@ module JsonADT = {
          )
       |> Result.all
       |> Result.map(~f=pair_exps =>
-           ap_ctr("Assoc", Fresh.Exp.list_lit(pair_exps))
+           ap_ctr(
+             "Assoc",
+             Fresh.Exp.list_lit(~ty=Fresh.Typ.unknown(Internal), pair_exps),
+           )
          )
     | `Intlit(_) => Error("Intlit not supported in JsonADT")
     | `Tuple(_) => Error("Tuple not supported in JsonADT")

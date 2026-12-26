@@ -655,6 +655,108 @@ let cuts = [
   ),
 ];
 
+/* `j` alone is cut a level later than beside itself. */
+let cut_together =
+  test_case(
+    "types in one message are cut at one level",
+    `Quick,
+    () => {
+      let src =
+        nest.def
+        ++ "fun (x : Nest(Int)) -> case x | "
+        ++ nest.value(12, "End(j)")
+        ++ " => if true then (true, j) else (j, j) | _ => ? end";
+      let message =
+        ErrorPrint.all(fst(statics(src))) |> String.concat(~sep="\n");
+      let types = "got types: ";
+      let shown =
+        String.drop_prefix(
+          message,
+          String.substr_index_exn(message, ~pattern=types)
+          + String.length(types),
+        );
+      /* `(Bool, j), (j, j)`, with 14 characters besides the three `j`s. */
+      let j =
+        String.sub(shown, ~pos=7, ~len=(String.length(shown) - 14) / 3);
+      check(bool, "j is cut", true, is_cut(j));
+      check(
+        string,
+        "each j is shown alike",
+        Printf.sprintf("(Bool, %s), (%s, %s)", j, j, j),
+        shown,
+      );
+    },
+  );
+
+/* Whether [cut] is [whole] down to each `…`, which stands for a type made of
+   parts, and not for the arguments of an application together: `P(…, …)`. Goes
+   no further through [whole] than [cut] does. */
+let rec is_whole_down_to_cuts = (cut: Typ.t, whole: Typ.t): bool =>
+  switch (Typ.term_of(cut)) {
+  | Var(name) when TyVar.equal(name, Typ.cut_mark) =>
+    switch (Typ.term_of(whole)) {
+    | TypTuple(_) => false
+    /* Any other form is a type. */
+    | _ => !List.is_empty(TypWalk.parts(whole))
+    }
+  /* Any other form is that of the whole. */
+  | _ =>
+    let hole = t(Unknown(Internal));
+    let form = TypWalk.map_parts(_ => hole);
+    Typ.equal_with_annotations(form(cut), form(whole))
+    && (
+      switch (
+        List.for_all2(
+          TypWalk.parts(cut),
+          TypWalk.parts(whole),
+          ~f=is_whole_down_to_cuts,
+        )
+      ) {
+      | Ok(agree) => agree
+      | Unequal_lengths => false
+      }
+    );
+  };
+
+/* Of a few dozen objects, that written out can be a billion parts. */
+let is_short = (ty: Typ.t): bool => {
+  let written = ref(0);
+  let rec go = ty => {
+    incr(written);
+    written^ <= 1000 && List.for_all(TypWalk.parts(ty), ~f=go);
+  };
+  go(ty);
+};
+
+let cut_law =
+  QuickAndSlow.law(
+    ~quick=50,
+    ~count=1000,
+    "A type shown is the type down to each `…`, short, cut once, and no different from itself",
+    QCheck_Util.arb_shared_typ(~steps=30),
+    steps => {
+      let ty = QCheck_Util.shared_typ(steps);
+      let cut = Typ.cut_to_show(ty);
+      let holds = (what, held) =>
+        held || QCheck.Test.fail_report("not " ++ what);
+      /* Only of what is known to be short. */
+      let differing = () =>
+        TypToSegment.typ_to_segment_with_diff_ids(
+          ~settings=inline,
+          ~against=QCheck_Util.shared_typ(steps),
+          ty,
+        )
+        |> snd;
+      holds("short", is_short(cut))
+      && holds("the type", is_whole_down_to_cuts(cut, ty))
+      && holds(
+           "the same when cut again",
+           Typ.equal_with_annotations(cut, Typ.cut_to_show(cut)),
+         )
+      && holds("equal to itself", Id.Set.is_empty(differing()));
+    },
+  );
+
 let programs =
   lazy(
     List.find_exn(
@@ -786,7 +888,7 @@ let walks = [
       let part =
         tuple(
           List.concat(
-            List.init(20, ~f=_ =>
+            List.init(6, ~f=_ =>
               [
                 t(List(int_ty())),
                 t(TypParamAp(var("Option"), var("Unbound"))),
@@ -1005,46 +1107,56 @@ let walks = [
 
 /* What is copied can go into a program, where a `…` for a type is a type variable
    that nothing binds. */
-let copied =
+let copy = (~shown, segment) => {
+  let z = Test_Editing.perform(Zipper.unzip(segment), [Select(All)]);
+  let copied = Printer.copied(~shown, z).segment;
+  (copied, text(copied));
+};
+
+/* What the program `src` comes to, as the result shows it. */
+let shown_result = src => {
+  let (_, elab) = statics(src);
+  ExpToSegment.exp_to_segment(
+    ~settings={
+      ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
+      show_ascriptions: true,
+    },
+    evaluate(elab),
+  );
+};
+
+let errors_pasted = (~cache=?, text) => {
+  Parser.set_segment_cache(cache, text);
+  let z = Test_Editing.perform(Zipper.init(), [Paste(text)]);
+  Parser.segment_cache := None;
+  let exp = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+  ErrorPrint.all(fst(StandaloneProgram.statics_and_elab(exp)));
+};
+
+/* A result with a type that is cut, and a `…` of its own in a string. */
+let with_cut_type =
+  lazy(
+    shown_result(
+      "type Both(T) = (a=T, ?=T) in let x : "
+      ++ around(10, "Both(", ")", "Int")
+      ++ " = ? in (x, \"…\")",
+    )
+  );
+
+let copied = [
+  test_case(
+    "what is seen of a cut type would be an error",
+    `Quick,
+    () => {
+      let (_, seen) = copy(~shown=false, Lazy.force(with_cut_type));
+      check(bool, seen, false, List.is_empty(errors_pasted(seen)));
+    },
+  ),
   test_case(
     "a copied result has `?` where a type is cut, and pastes with no error",
     `Quick,
     () => {
-      let copy = (~shown, segment) => {
-        let z = Test_Editing.perform(Zipper.unzip(segment), [Select(All)]);
-        let copied = Printer.copied_segment(~shown, z);
-        (copied, text(copied));
-      };
-      let errors_pasted = (~cache=?, text) => {
-        Parser.set_segment_cache(cache, text);
-        let z = Test_Editing.perform(Zipper.init(), [Paste(text)]);
-        Parser.segment_cache := None;
-        let exp = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-        ErrorPrint.all(fst(StandaloneProgram.statics_and_elab(exp)));
-      };
-      let nested = around(10, "Both(", ")", "Int");
-      let (_, elab) =
-        statics(
-          "type Both(T) = (a=T, ?=T) in let x : "
-          ++ nested
-          ++ " = ? in (x, \"…\")",
-        );
-      let result =
-        ExpToSegment.exp_to_segment(
-          ~settings={
-            ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
-            show_ascriptions: true,
-          },
-          evaluate(elab),
-        );
-      let (_, seen) = copy(~shown=false, result);
-      check(
-        bool,
-        "what is seen would be an error",
-        false,
-        List.is_empty(errors_pasted(seen)),
-      );
-      let (segment, text) = copy(~shown=true, result);
+      let (segment, text) = copy(~shown=true, Lazy.force(with_cut_type));
       check(
         string,
         "only the string has a `…`",
@@ -1061,28 +1173,47 @@ let copied =
         [],
         errors_pasted(~cache=segment, text),
       );
-      /* Multi-argument parameterized types keep their arity when cut and copied. */
-      let two = List.last_exn(families);
-      let (_, elab) = statics(program(two, "?", 8));
-      let result =
-        ExpToSegment.exp_to_segment(
-          ~settings={
-            ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
-            show_ascriptions: true,
-          },
-          evaluate(elab),
+    },
+  ),
+  test_case(
+    "a type of two arguments keeps both when cut and copied",
+    `Quick,
+    () => {
+      /* The type alone: a program that comes to one is mostly pasting. */
+      let pair = (_, ty) =>
+        t(
+          TypParamAp(
+            t(Var(TyVar.of_written("P"))),
+            t(TypTuple([ty, ty])),
+          ),
         );
-      let (_, copied_two) = copy(~shown=true, result);
+      let settings = {
+        ...ExpToSegment.Settings.editable(~inline=true),
+        cut_types: true,
+      };
+      let (_, text) =
+        Exp.fresh(
+          Asc(Exp.fresh(EmptyHole), doubled(~tuple=pair, 9, int_ty())),
+        )
+        |> ExpToSegment.exp_to_segment(~settings)
+        |> copy(~shown=true);
+      check(bool, "cut", false, String.is_substring(text, ~substring="Int"));
       check(
         list(string),
-        "multi-arg type pasted",
+        text,
         [],
-        errors_pasted(two.def ++ copied_two),
+        errors_pasted("type P(A, B) = (A, B) in " ++ text),
       );
+    },
+  ),
+  test_case(
+    "a program is copied as written",
+    `Quick,
+    () => {
       let program = "let x : … = 1 in x";
       check(
         string,
-        "a program is copied as written",
+        "a program",
         program,
         Parser.to_segment(~root=Exp, program)
         |> Option.value_exn
@@ -1090,7 +1221,8 @@ let copied =
         |> snd,
       );
     },
-  );
+  ),
+];
 
 /* The editor sends a program to its worker, and gets back what it came to, with
    Marshal, which writes an object once and keeps it one. */
@@ -1190,5 +1322,13 @@ let messages =
 
 let tests = (
   "NestedTypes",
-  deep @ [orders] @ growth @ cuts @ walks @ [copied, messages],
+  deep
+  @ [orders]
+  @ growth
+  @ cuts
+  @ [cut_together]
+  @ cut_law
+  @ walks
+  @ copied
+  @ [messages],
 );

@@ -197,10 +197,10 @@ module Option = {
                 match(
                   var("opt"),
                   [
-                    (pat_none, list_lit([])),
+                    (pat_none, list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.ap(pat_some, Pat.var("x")),
-                      list_lit([var("x")]),
+                      list_lit(~ty=unknown(Internal), [var("x")]),
                     ),
                   ],
                 ),
@@ -363,7 +363,10 @@ module Shortcut = {
           Forward,
           ctr("Bound"),
           tuple([
-            list_lit(List.map(~f=exp_of_key_mod, mods)),
+            list_lit(
+              ~ty=unknown(Internal),
+              List.map(~f=exp_of_key_mod, mods),
+            ),
             string(key),
           ]),
         )

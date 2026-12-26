@@ -14,9 +14,9 @@
    once, in Segment.is_in_tile. Below the top level completion divides by
    [module_item] and [chain_item].
 
-   Outline reads the levels from [top] down at [Read] boundaries so a
-   member stays in its module as the user types. The same levels are
-   intended for the parse and layout by items (#2937). */
+   Parse, layout and outline start at [top] and use [members].
+   Layout and outline can break at member lines ([Read]) and inside
+   a member's [chain]. Parsing follows written separators. */
 
 type kind =
   /* let / type / module / theorem: an `…in` tile, or a member through its
@@ -57,7 +57,7 @@ type span = {
    open form before takes. Read also ends an unfinished member on its
    member line (MemberLines, where completion ends it) and recognizes
    a missing semicolon's grout when the parser reads it as a separator.
-   Completion uses Written, the outline uses Read. */
+   Layout and outline use Read, parsing and completion use Written. */
 [@deriving eq]
 type ends =
   | Written
@@ -90,6 +90,16 @@ type level = {
   eol: bool,
 };
 
+/* where a definition's body is: the last child of its `…in` head at [h],
+   or the run [from, until) after its member head at [h] */
+type site =
+  | Kid(int, Tile.t)
+  | Run(int, int, int);
+
+/* a module literal's brace, and its index in the segment holding it */
+let brace_of: (array(Piece.t), site) => option((int, Tile.t));
+/* the span's definition body, if it is a definition */
+let site_of: (level, int) => option(site);
 /* the ids of a member level's separators */
 let separators: Segment.t => list(Util.Id.t);
 /* levels built, cumulative: observability for tests */
@@ -97,10 +107,6 @@ let built: ref(int);
 /* Recompute the spans of a level from its pieces and surrounding
    indentation without reading or updating the cache. */
 let rebuild: level => level;
-/* True only if the tiles, down to their children, differ at most in
-   ordinary token spellings with the same mold. With every shard
-   present they have the same open ends for completion. */
-let same_structure: (Tile.t, Tile.t) => bool;
 /* the top level of a program rooted at [root] (Mod, else Exp); its member
    levels end their items as it does */
 let top: (~ends: ends=?, ~root: Sort.t, Segment.t) => level;
@@ -115,8 +121,6 @@ let chain: (level, int) => option(level);
 let children: (level, int) => option(level);
 /* The item without edge whitespace or its separator. */
 let core: (level, int) => Segment.t;
-/* The same pieces as [core], by identity, without making the slice. */
-let same_core: (level, int, Segment.t) => bool;
 /* the level's partition, each slice keyed by its span's anchor */
 let keyed: level => list((Util.Id.t, Segment.t));
 /* a lone module literal item: its member slices, the item with a new

@@ -237,6 +237,7 @@ let calculate = (~settings, ~is_edited, statics, model) =>
     ~settings,
     ~autoprobe_mode=Off,
     ~is_edited,
+    ~run=Unsettled,
     statics,
     Id.Map.empty,
     model,
@@ -281,8 +282,12 @@ let with_caret_at =
     open Util.OptUtil.Syntax;
     let* (id, _) =
       List.find_opt(
-        ((_, shards)) => ends_there(shards),
-        Id.Map.to_alist(measured.tiles),
+        ((id, _)) =>
+          switch (Measured.find_shards_by_id(id, measured)) {
+          | Some(shards) => ends_there(shards)
+          | None => false
+          },
+        Id.Map.to_alist(measured.chunk_of_id),
       );
     Move.jump_to_side_of_id(Right, zipper, id);
   };
@@ -308,6 +313,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
     EvalInfo.of_info_map(
       ~probe_all=family.probed,
       ~targets=cached.targets,
+      ~pinned=None,
       cached.info_map,
     );
   };

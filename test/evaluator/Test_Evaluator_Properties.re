@@ -669,7 +669,7 @@ let qcheck_cast_to_alias_test =
     },
   );
 
-// Taking a step should result in a consistent type that is more precise than the original type
+/* A step makes a type no less precise. A program that takes none passes. */
 [@warning "-52"]
 let qcheck_preservation_test =
   QCheck.Test.make(
@@ -677,60 +677,32 @@ let qcheck_preservation_test =
     ~count=10000,
     QCheck_Util.arb_exp(~minimal_idents=true, 10),
     uexp => {
-    switch (
-      switch (
-        {
-          let (statics, elab) =
-            Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), uexp);
-          let ty = elaborated_type(statics, uexp);
-          let stepped = single_step(elab);
-          (stepped, ty);
-        }
-      ) {
-      | (Some(next), orig_ty) =>
-        switch (
-          {
-            let (statics, _) =
-              Statics.mk(
-                CoreSettings.on,
-                Builtins.ctx_init(Some(Int)),
-                next,
-              );
-            Statics.Map.ty_of(next.annotation.ids |> List.hd_exn, statics);
-          }
-        ) {
-        | Some(ty) =>
-          Typ.is_more_precise(Ctx.empty, ty, orig_ty)
-            ? true
-            : Alcotest.fail(
-                "Preservation failed: original type "
-                ++ Typ.show(orig_ty)
-                ++ " is not more precise than stepped type "
-                ++ Typ.show(ty),
-              )
-        | _ =>
-          Alcotest.fail("No type information found for stepped expression")
-        }
-      | (None, _) => true // If we can't take a step, we don't have to check preservation
-      }
-    ) {
-    | ret => ret
-    | exception (Invalid_argument("List.fold_left2")) // https://github.com/hazelgrove/hazel/issues/1673
-    | exception Stack_overflow => true // Known issue with some expressions that cause infinite recursion in the stepper
-    }
-  });
+      switch (types_over_a_step(uexp)) {
+      | Some(types) =>
+        check_preserved(~program=QCheck_Util.show_core_exp(uexp), types)
+      | None => ()
+      /* https://github.com/hazelgrove/hazel/issues/1673 */
+      | exception (Invalid_argument("List.fold_left2")) => ()
+      /* some programs make the stepper recurse without end */
+      | exception Stack_overflow => ()
+      };
+      true;
+    },
+  );
 
-/* The literals in a term, in order. */
-let literals = (exp: Exp.t): list(string) => {
+/* The literals and the unary and binary operators in a term, in order. */
+let kinds_decided = (exp: Exp.t): list(string) => {
   let found = ref([]);
-  let note = literal => found := [literal, ...found^];
+  let note = decided => found := [decided, ...found^];
   let _ =
     Exp.map_term(
       ~f_exp=
         (continue, e) => {
           switch (e.term) {
           | Atom(atom) => note(Atom.show(atom))
-          /* only the literals are collected */
+          | UnOp(op, _) => note(Operators.show_op_un(op))
+          | BinOp(op, _, _) => note(Operators.show_op_bin(op))
+          /* nothing else has a kind of number */
           | _ => ()
           };
           continue(e);
@@ -751,56 +723,92 @@ let literals = (exp: Exp.t): list(string) => {
   List.rev(found^);
 };
 
-/* What kind of number a literal is, is decided once, when the program is
-   elaborated. Checking the elaboration again, or what a step makes
-   of it, decides nothing. In each random program the variables stand for an
-   Int, and Float is written for Int, so the step puts literals where another
-   type is expected of them. */
-let qcheck_literals_are_decided_once_test =
-  QCheck.Test.make(
-    ~name="Checking a term again changes no literal",
-    ~count=500,
-    QCheck_Util.arb_exp_full(),
-    body => {
-      let body =
-        Exp.map_term(
-          ~f_exp=
-            (continue, e) =>
-              switch (e.term) {
-              | Var(_) => IdTagged.FreshGrammar.Exp.var("n")
-              /* any other expression is kept */
-              | _ => continue(e)
-              },
-          ~f_typ=
-            (continue, ty) =>
-              switch (ty.term) {
-              | Atom(Int) => IdTagged.FreshGrammar.Typ.float()
-              /* any other type is kept */
-              | _ => continue(ty)
-              },
-          body,
-        );
-      let program =
-        IdTagged.FreshGrammar.(Exp.let_(Pat.var("n"), Exp.int(1), body));
-      let keeps_literals = (term: Exp.t) => {
-        let (_, again) =
-          Statics.mk(CoreSettings.on, Builtins.ctx_init(None), term);
-        check(
-          list(string),
-          "literals in " ++ QCheck_Util.show_core_exp(term),
-          literals(term),
-          literals(again),
-        );
-      };
-      let elab = elaborate(program);
-      keeps_literals(elab);
-      switch (single_step(elab)) {
-      | Some(next) => keeps_literals(next)
-      | None => Alcotest.fail("the let takes a step")
-      };
-      true;
-    },
+/* What kind of number a literal or an operator is of, is decided once, when
+   the program is elaborated. Checking the elaboration again, or what steps
+   make of it, decides nothing. In each random program the variables stand for
+   `number`, and Float is written for Int, so a step puts literals where
+   another type is expected of them. */
+let numbers_are_decided_once_test =
+    (~speed_level, ~count, ~number, ~steps, name, bodies) =>
+  QCheck_alcotest.to_alcotest(
+    ~speed_level,
+    QCheck.Test.make(
+      ~name,
+      ~count,
+      bodies,
+      body => {
+        let body =
+          Exp.map_term(
+            ~f_exp=
+              (continue, e) =>
+                switch (e.term) {
+                | Var(_) => IdTagged.FreshGrammar.Exp.var("n")
+                /* any other expression is kept */
+                | _ => continue(e)
+                },
+            ~f_typ=
+              (continue, ty) =>
+                switch (ty.term) {
+                | Atom(Int) => IdTagged.FreshGrammar.Typ.float()
+                /* any other type is kept */
+                | _ => continue(ty)
+                },
+            body,
+          );
+        let program =
+          IdTagged.FreshGrammar.(
+            Exp.let_(Pat.var("n"), parse_exp(number), body)
+          );
+        let rec keeps_kinds = (~steps, term: Exp.t) => {
+          let (_, again) =
+            Statics.mk(CoreSettings.on, Builtins.ctx_init(None), term);
+          check(
+            list(string),
+            "kinds in " ++ QCheck_Util.show_core_exp(term),
+            kinds_decided(term),
+            kinds_decided(again),
+          );
+          if (steps > 0) {
+            Option.iter(
+              single_step(term),
+              ~f=keeps_kinds(~steps=steps - 1),
+            );
+          };
+        };
+        keeps_kinds(~steps, elaborate(program));
+        true;
+      },
+    ),
   );
+
+/* The first draw of the deeper programs takes more than a second. */
+let numbers_are_decided_once_tests = [
+  numbers_are_decided_once_test(
+    ~speed_level=`Quick,
+    ~count=100,
+    ~number="1",
+    ~steps=1,
+    "Checking a term again changes no literal and no operator",
+    QCheck_Util.arb_exp_full(~fuel=2, ()),
+  ),
+  numbers_are_decided_once_test(
+    ~speed_level=`Slow,
+    ~count=500,
+    ~number="1",
+    ~steps=1,
+    "Checking a term again changes no literal and no operator, in deeper programs",
+    QCheck_Util.arb_exp_full(),
+  ),
+  /* Of a number of unknown type, a cast says the kind, and steps move it. */
+  numbers_are_decided_once_test(
+    ~speed_level=`Slow,
+    ~count=500,
+    ~number="1.5 : ?",
+    ~steps=12,
+    "Checking a term again after each step changes no literal and no operator",
+    QCheck_Util.arb_exp_full(),
+  ),
+];
 
 /* Incremental evaluator correctness:
  *
@@ -892,8 +900,10 @@ let check_incremental_runs =
       ~testable: testable(Exp.t),
       ~msg: string,
       ~require_comparison: bool,
-      /* An edit may make a program that does not end: then neither way may
-         come to a result, and the programs after it are not run. */
+      /* The programs are random. If the first takes more steps than the limit,
+         there is nothing to compare, and the law draws another. An edit may
+         make a program that does not end: then neither way may come to a
+         result, and the programs after it are not run. */
       ~may_diverge=false,
       runs: list((probes, Exp.t)),
     )
@@ -911,12 +921,12 @@ let check_incremental_runs =
           ) =>
       None
     };
-  /* Not around ProgramEntries.check, whose failure is one. */
+  /* Not around the check of the entries, whose failure is one. */
   let try_statics = (probes, exp) =>
     switch (statics_with_probes(~check_entries=false, probes, exp)) {
     | exception _ => None
     | (info_map, elab) =>
-      ProgramEntries.check(exp);
+      ProgramEntries.check_in_full_run(exp);
       Some((eval_info_with_probes(probes, exp, info_map), elab));
     };
   /* `prev` is the cache of the run before, if there was one. */
@@ -928,6 +938,7 @@ let check_incremental_runs =
       | (None, _) => no_comparison("the program did not pass statics")
       | (Some((eval_info, elab)), None) =>
         switch (try_eval(eval_info, elab)) {
+        | Some(StepLimitExceeded) when may_diverge => QCheck.assume_fail()
         | None
         | Some(StepLimitExceeded) =>
           no_comparison("the unedited program did not evaluate to a result")
@@ -1236,6 +1247,7 @@ let yielding_streaming_outbox_test =
         EvalInfo.of_info_map(
           ~targets=Id.Map.empty,
           ~probe_all=false,
+          ~pinned=None,
           info_map,
         );
       let evaluation =
@@ -1299,6 +1311,7 @@ let yielding_streaming_current_state_test =
         EvalInfo.of_info_map(
           ~targets=Id.Map.empty,
           ~probe_all=false,
+          ~pinned=None,
           info_map,
         );
       let evaluation =
@@ -1414,6 +1427,7 @@ let yielding_streaming_current_id_invalid_race_test =
         EvalInfo.of_info_map(
           ~targets=Id.Map.empty,
           ~probe_all=false,
+          ~pinned=None,
           info_map,
         );
       let evaluation =
@@ -1453,10 +1467,6 @@ let tests = (
       ~speed_level=`Quick,
       qcheck_cast_to_alias_test,
     ),
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_literals_are_decided_once_test,
-    ),
     pattern_equivalence_free_variable_test,
     pattern_equivalence_ill_kinded_test,
     pattern_equivalence_projection_test,
@@ -1466,8 +1476,7 @@ let tests = (
     QCheck_alcotest.to_alcotest(qcheck_incremental_matches_fresh_after_edit),
     incremental_literal_edit_stuck_result_test,
     incremental_literal_edit_nan_test,
-    /* Preservation does not currently hold: stepping can produce a type that
-       is not more precise than the original. */
+    /* It does not hold yet: `[(), []] .x` and `(_=?, ())` break it. */
     test_case("Preservation of types (disabled)", `Quick, () => {
       [@warning "-21"]
       {
@@ -1476,5 +1485,6 @@ let tests = (
       }
     }),
   ]
+  @ numbers_are_decided_once_tests
   @ incremental_recursive_lets_tests,
 );

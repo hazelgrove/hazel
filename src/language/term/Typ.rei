@@ -61,6 +61,8 @@ type path_root = {
    longer path (`M.P.T`) the left is itself a projection, whose own left is
    asked. Code that treats a path's root apart from a type asks here. */
 let path_root: t => option(path_root);
+/* Whether a path of types can go on from what the entry binds. */
+let is_path_root: (Ctx.t, Ctx.entry) => bool;
 
 let rep_id: t => Id.t;
 
@@ -312,14 +314,20 @@ let bind_binders:
   ) =>
   Ctx.t;
 
+/* The same for the binders of a `poly` that is hidden from who reads its body:
+   each has its site, and its written name goes on meaning what it did, so that
+   show_vars_in tags it where that is something else. Already named apart from ctx
+   (under_binder). */
+let bind_unseen: (Ctx.t, list(TPat.t)) => Ctx.t;
+
 /* Bind each variable in [tp] (single, parenthesized, or multi-binder
-   tuple) as an abstract type parameter. With [site] (off by default) it is a
-   binder of the program, a `typfun`'s, named by its site as [bind_tvar] names
-   one; otherwise it is one of a type's own (`poly`, `rec`, `abs`), which keeps
+   tuple) as an abstract type parameter. With [site] it is a binder of
+   the program, a `typfun`'s, named by its site as [bind_tvar] names one;
+   without, it is one of a type's own (`poly`, `rec`, `abs`, a parameter), which keeps
    the name it is written with, unless ctx binds that: then it is a renaming.
    With [skip_base] a base type's name binds nothing. */
 let bind_tpat_abstract:
-  (~site: bool=?, ~skip_base: bool=?, Ctx.t, TPat.t) => (Ctx.t, TPat.t);
+  (~site: bool, ~skip_base: bool=?, Ctx.t, TPat.t) => (Ctx.t, TPat.t);
 
 /* ctx extended with [tp]'s variables as abstract types, of kind Type by
    default, for a binder already named apart from ctx. */
@@ -368,11 +376,6 @@ let bind_path_root:
    bind different numbers of variables; a single hole takes the other form's. */
 let shared_binders: (Ctx.t, TPat.t, t, TPat.t, t) => option((TPat.t, t, t));
 
-/* What the parameters in a type member's name (`Box(a, b)`) bind in its
-   definition: ctx extended with them, and the pattern with the names they are
-   bound as. */
-let bind_member_params: (Ctx.t, TPat.t) => (Ctx.t, TPat.t);
-
 /* ty, part of a term where ctx is in scope, with each type variable named as
    the binding it refers to: the innermost whose binder the term calls by that
    name (Ctx.lookup_in_term). A path's root may be a value too, and is the
@@ -381,12 +384,15 @@ let bind_member_params: (Ctx.t, TPat.t) => (Ctx.t, TPat.t);
    around it is named by the site that declares the member ([Sig.declarations]);
    the member itself keeps its name, which is its label. A name ctx does not
    bind is left as written, as is one that the expression of a ProofOf type
-   binds itself. [on_line] is first given each `let` line of a signature, and
-   each `module` line as if it were one,
+   binds itself. [on_line] is first given each `let` line of a signature,
    where the ctx is in scope that it is read in: a type that the user wrote is
    resolved by ImplicitQuantification.resolve_written. Resolving a resolved
    type changes nothing. */
 let resolve_vars: (~on_line: (Ctx.t, Pat.t) => Pat.t=?, Ctx.t, t) => t;
+
+/* Whether a value checked at `poly tp -> body` is put under a `typfun` for it:
+   each binder can be named, and the body says something. */
+let puts_under_typfun: (TPat.t, t) => bool;
 
 /* How a type variable in a type shown to the user reads. */
 type shown_var = {
@@ -395,15 +401,18 @@ type shown_var = {
   /* Set when [written], read where the variable occurs, would mean
      another binding: text to show after it, telling the two apart. For a
      variable with a site, `~` and the start of the site's id, as much of
-     it as tells apart the sites of that name in the types shown together;
-     otherwise primes, one more for each such binding of the name in the
-     type. */
+     it as tells apart the sites of that name in the types shown together, and
+     a prime for each variable before it that has the same site (that of an
+     implicit `poly` and that of its definition's `typfun` do); otherwise
+     primes, one more for each such binding of the name in the type, and as
+     many as make a name that nothing there has. */
   tag: option(string),
   /* Where it is bound in the program: by a binder in the type, whose id is
      that of the `typfun`, alias or annotation it came from, or in the
-     context, as a type or, for a path's root (`m` in `m.T`), a value. None
-     for a builtin, for an unbound name, and for a binder whose id was lost
-     (see all_ids_temp). */
+     context, as a type or, for a path's root (`m` in `m.T`), a value. For a
+     variable that is quantified implicitly, where it is first written
+     (IdTagged.place). None for a builtin, for an unbound name, and for a binder
+     whose id was lost (see all_ids_temp). */
   site: option(Id.t),
 };
 
@@ -459,11 +468,6 @@ let cut_to_show: (~among: list(t)=?, t) => t;
 
 /* The `…`. What is copied has `?` for it: see CutTypes. */
 let cut_mark: TyVar.t;
-
-/* Two types cut at one level, if either is to be cut, so that what is found to
-   differ between them does, and is not just cut in one of them. A difference
-   below that level is not found. */
-let cut_to_compare: (t, t) => (t, t);
 
 /* For types shown together, [tys], where [ctx] is in scope: how each type
    variable in one of them shows, by the id of each use and each binder. A
@@ -854,10 +858,9 @@ let is_unknown: t => bool;
 /* TypWalk.somewhere */
 let somewhere: (~in_names: bool=?, t => bool, t) => bool;
 
-/* The class of the atomic type that `ty`, a type of `ctx`, is, whether
-   written as itself, by an alias, or unfolded from a recursive type. */
-let is_ana_atom: (Ctx.t, t) => option(Atom.cls);
-
+/* Whether an expected type is only what the form around asks for, and holds
+   nothing that the program says: none, a function (of an application), or what
+   takes types (of a type application). */
 let is_syn_plus: t => bool;
 
 let is_arrow_like: t => bool;

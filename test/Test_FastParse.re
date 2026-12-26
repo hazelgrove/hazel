@@ -8,7 +8,9 @@ open Poly;
    the editor's own reader (MakeTerm) must see the same term it would have
    seen through the typing parser. */
 
-let print_seg = seg => Printer.of_segment(~holes="?", ~refractors=[], seg);
+/* A hole that is not written shows as one, so that a `?` that is lost does. */
+let print_seg = seg =>
+  Printer.of_segment(~holes=Token.implicit_hole_marker, ~refractors=[], seg);
 
 /* A module chunk, the realistic agent insert: type members, annotated values
    and functions with a multi-line case. */
@@ -172,36 +174,35 @@ let parameterized_type_sources = [
   ("parenthesized parameter", "type T((a)) = a in 0"),
   ("parenthesized rec binder", "type T = rec (t) -> [t] in 0"),
   ("parenthesized alias", "type (T) = Int in 0"),
+  ("a hole for a binder", "typfun ? -> 0"),
+  ("a hole among binders", "typfun a, ? -> 0"),
+  ("a hole for a poly binder", "fun f : poly ? -> Int -> f"),
+  ("a hole for an abs binder", "type F = abs ? -> Int in 0"),
+  ("a hole for an alias", "type ? = Int in 0"),
+  ("a hole for a parameter", "type T(?) = Int in 0"),
 ];
 
-/* a segment's structure, ids aside: tiles' forms, molds and shards,
-   grout shapes, secondaries' contents */
-let rec shape = (seg: Segment.t): string =>
-  String.concat(
-    ~sep="",
-    List.map(
-      ~f=
-        (p: Piece.t) =>
-          switch (p) {
-          | Tile(t) =>
-            "<"
-            ++ Form.show(t.form)
-            ++ ":"
-            ++ Mold.show(Tile.mold(t))
-            ++ ":"
-            ++ String.concat(~sep=",", List.map(~f=string_of_int, t.shards))
-            ++ String.concat(
-                 ~sep="",
-                 List.map(~f=c => "[" ++ shape(c) ++ "]", t.children),
-               )
-            ++ ">"
-          | Grout(g) => Grout.show_shape(g.shape)
-          | Secondary(w) =>
-            Language.Secondary.show_secondary_content(w.content)
-          | Projector(pr) => "P" ++ shape([pr.syntax])
-          },
-      seg,
-    ),
+/* On random programs, with other spaces and line breaks. */
+let reads_what_is_written =
+  QuickAndSlow.law(
+    ~quick=60,
+    ~count=2000,
+    "what is read at once is the text, each written hole too",
+    Test_MenhirFuzz.arb_fuzzed,
+    ((text, choices)) => {
+      let text = Test_MenhirFuzz.fuzz_whitespace(choices, text);
+      switch (FastParse.of_text(~root=Exp, text)) {
+      | Some(seg) =>
+        String.equal(text, print_seg(seg))
+        || QCheck.Test.fail_reportf(
+             "%s\nis read as:\n%s",
+             text,
+             print_seg(seg),
+           )
+      /* It is typed instead. */
+      | None => QCheck.assume_fail()
+      };
+    },
   );
 
 let tests = (
@@ -581,6 +582,29 @@ let tests = (
       },
     ),
     test_case(
+      "probe_drawer option round-trips",
+      `Quick,
+      () => {
+        let text = "let a = 1 in\n^^probe_drawer(a + 1)";
+        let z = PersistentZipper.from_backup_text(text, ~root=Exp);
+        let (_, entry: ZipperBase.Refractor.entry) =
+          List.hd_exn(z.refractors.manuals);
+        check(
+          bool,
+          "model opens the drawer",
+          true,
+          ProbeProj.probe_model_of_sexp(Sexplib.Sexp.of_string(entry.model)).
+            drawer_mode,
+        );
+        check(
+          string,
+          "_drawer reprints",
+          text,
+          String.strip(MarkerParse.to_text(z)),
+        );
+      },
+    ),
+    test_case(
       "edge whitespace: writer's final newline stripped, blank lines kept",
       `Quick,
       () => {
@@ -669,5 +693,6 @@ let tests = (
         };
       },
     ),
-  ],
+  ]
+  @ reads_what_is_written,
 );

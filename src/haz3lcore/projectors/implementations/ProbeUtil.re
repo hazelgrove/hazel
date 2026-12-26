@@ -17,8 +17,7 @@ let seg_of_exp = (utility: utility, exp: Exp.t): (Segment.t, int) => {
 
 let abbreviate = (utility: utility, available: int, exp: Exp.t): (Exp.t, int) =>
   exp
-  |> DHExp.strip_ascriptions
-  |> Exp.strip_projectors
+  |> Exp.strip_for_probe
   |> (
     utility.show_implicit_quantifiers
       ? Fun.id : ImplicitQuantification.strip_exp
@@ -34,8 +33,6 @@ let abbreviated_seg_of =
 let width_at = (utility: utility, exp: Exp.t, budget: int): int =>
   abbreviated_seg_of(utility, budget, exp) |> snd;
 
-/* The largest budget from `lo` to `hi` that passes, or `lo` if none above it
-   does. `pass` must fail at every budget above one where it fails. */
 let rec last_passing = (pass: int => bool, lo: int, hi: int): int =>
   if (lo >= hi) {
     lo;

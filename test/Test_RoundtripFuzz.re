@@ -20,15 +20,15 @@ open Language;
 
 let settings = CoreSettings.on;
 
-let apply = (z: Zipper.t, a: Action.t): Zipper.t => {
+let apply_at = (~root, z: Zipper.t, a: Action.t): Zipper.t => {
   let go = (a: Action.t, z: Zipper.t) => {
-    let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
+    let term = MakeTerm.from_zip_for_sem(z, ~root).term;
     let statics =
       CachedStatics.init_from_term(~settings, ~is_dynamic_term=true, term);
     Perform.go(
       ~settings,
       ~statics,
-      ~syntax=CachedSyntax.init(z),
+      ~syntax=CachedSyntax.init(~root, z),
       a,
       {
         zipper: z,
@@ -36,12 +36,14 @@ let apply = (z: Zipper.t, a: Action.t): Zipper.t => {
       },
     );
   };
-  switch (go(a, z, ~root=Sort.Exp)) {
+  switch (go(a, z, ~root)) {
   | Ok(z) => z
   | Error(_) => z
   | exception _ => z
   };
 };
+
+let apply = apply_at(~root=Sort.Exp);
 
 /* Character alphabet: enough to glom keywords (let/in/fun/case/end),
    operators (incl. unknown-op fodder), delimiters, holes, literals.
@@ -97,18 +99,23 @@ let action_of = (n: int): Action.t => {
 
 let select_of = (k: int): Action.t => {
   let d: Util.Direction.t = k mod 2 == 0 ? Left : Right;
-  switch (k / 2 mod 4) {
+  switch (k / 2 mod 5) {
   | 0 => Select(All)
   | 1 => Select(Resize(Local(d, ByToken)))
-  | 2 => Select(Resize(Local(d, ByChar)))
-  | _ => Select(Resize(Line(d)))
+  | 2 => Select(Resize(Line(d)))
+  /* often, as this one ends inside tokens */
+  | _ => Select(Resize(Local(d, ByChar)))
   };
 };
-/* action_of's edits, and selecting, projecting and probing: for laws whose
-   domain includes projectors. */
+let deletions = (d: Util.Direction.t): list(Action.t) =>
+  List.map([Action.ByChar, ByToken, BySmart], ~f=chunk =>
+    Action.Destruct(Local(d, chunk))
+  );
+/* action_of's edits, and selecting, unselecting, deleting both ways and by
+   word, projecting and probing: for laws whose domain includes projectors. */
 let wide_action_of = (n: int): Action.t => {
-  let k = n / 4;
-  switch (n mod 4) {
+  let k = n / 5;
+  switch (n mod 5) {
   | 0 => select_of(k)
   | 1 =>
     switch (k mod 6) {
@@ -118,6 +125,29 @@ let wide_action_of = (n: int): Action.t => {
     | 3 => Probe(ToggleManual)
     | 4 => Probe(ToggleAuto)
     | _ => Move(Local(k / 6 mod 2 == 0 ? Left : Right, ByToken))
+    }
+  | 2 =>
+    let edits = [
+      Action.Unselect,
+      Cut,
+      ...deletions(Left) @ deletions(Right),
+    ];
+    List.nth_exn(edits, k mod List.length(edits));
+  /* Punctuation that makes and breaks members and comments. */
+  | 3 when k mod 4 == 0 =>
+    switch (k / 4 mod 4) {
+    | 0 => Insert("{")
+    | 1 => Insert("}")
+    | 2 => Insert(";")
+    | _ => Insert("#")
+    }
+  /* Paste can replace a selection with several pieces at once. */
+  | 3 when k mod 4 == 1 =>
+    switch (k / 4 mod 4) {
+    | 0 => Paste("1 + 2")
+    | 1 => Paste("let y = 2 in\ny")
+    | 2 => Paste("#note#\n\n")
+    | _ => Paste("^^slider(42)")
     }
   | _ => action_of(k)
   };
@@ -144,7 +174,9 @@ let edits_of = (programs: array(string)) =>
     triple(
       int_bound(Array.length(programs) - 1),
       int_bound(24),
-      list_size(Gen.int_range(1, 8), int_bound(1000000)),
+      /* Shrink the list of edits. Shrinking an encoding by one simply
+         changes the action, often to the same one thousands of times. */
+      list_size(Gen.int_range(1, 8), no_shrink(int_bound(1000000))),
     )
   );
 
@@ -161,14 +193,168 @@ let rec position = (z, n) =>
       }
     );
 
+/* [observe] sees the initial state at the chosen site and every edit,
+   outside [apply_at]'s handling of inapplicable actions. */
 let edited =
-    (programs, ~edit: int => list(Action.t), (start, left, ns))
+    (
+      ~root=Sort.Exp,
+      ~load=(~root, src) => Option.value_exn(Parser.to_zipper(~root, src)),
+      ~observe=(_, _) => (),
+      programs,
+      ~edit: int => list(Action.t),
+      (start, left, ns),
+    )
     : (list(Action.t), Zipper.t) => {
-  let steps = List.concat_map(ns, ~f=edit);
-  let z = Option.value_exn(Parser.to_zipper(~root=Exp, programs[start]));
-  let actions =
-    List.init(left, ~f=_ => Action.Move(Local(Left, ByToken))) @ steps;
-  (actions, List.fold_left(~f=apply, ~init=position(z, left), steps));
+  let moves = List.init(left, ~f=_ => Action.Move(Local(Left, ByToken)));
+  let actions = List.concat_map(ns, ~f=edit);
+  let z = load(~root, programs[start]);
+  let z = position(z, left);
+  observe(None, z);
+  let final =
+    List.fold_left(
+      actions,
+      ~init=z,
+      ~f=(z, a) => {
+        let z = apply_at(~root, z, a);
+        observe(Some(a), z);
+        z;
+      },
+    );
+  (moves @ actions, final);
+};
+
+/* Small enough for the caret to reach every member. Include blank
+   lines either side of comments, literal projectors and open forms. */
+let item_programs = (~root): array(string) => {
+  let outer = (body, tail) =>
+    Sort.equal(root, Mod)
+      ? "module M = {\n" ++ body ++ "\n};\n" ++ tail
+      : "module M = {\n" ++ body ++ "\n} in\n" ++ tail;
+  let sep = Sort.equal(root, Mod) ? ";" : " in";
+  [|
+    "let a = 1" ++ sep ++ "\nlet b = 2" ++ sep ++ "\na + b",
+    "let a = (1,2)" ++ sep ++ "\n#hello#\n\nlet b = ",
+    "let a = ^^slider(42)" ++ sep ++ "\n\nlet b = ^^fold(a)" ++ sep ++ "\nb",
+    "let x = [1, 2]" ++ sep ++ "\nlet y = (x",
+    "let f = fun x -> x" ++ sep ++ "\nf(2) + 3 * 4",
+    "let a = 1" ++ sep ++ "\n#hi#\n\nlet b = (a + 1)" ++ sep ++ "\n",
+    outer("  let a = 1;\n  #hi#\n\n  let b = 2 in b", "M.a"),
+    outer("  let a = 1;\n  let b = ", "M.a"),
+    outer("  let x = ^^slider(42);\n  let y = 2", "M.x"),
+    outer("  let a = 1\n  let b = 2", "M.b"),
+    outer(
+      "  module N = {\n    let x = 1;\n    let y = 2\n  };\n  3",
+      "M.N.x",
+    ),
+    outer("  let a = 1;\n\n  #a\nb#\n  let b = 2;", "M.a"),
+    "case x\n| 1 => 2\n| y => ",
+    "module M = {\n  let x = 1;\n  let y = (2",
+  |];
+};
+
+/* Close a module from the middle of a member, then type on that line.
+   Keep at least one sibling to each side so the closer crosses a cut. */
+let stray_closer = (before, after, digit) => {
+  let member = i => "  let v" ++ string_of_int(i) ++ " = 1";
+  let body =
+    List.init(before + after + 3, ~f=member) |> String.concat(~sep=";\n");
+  let move =
+    Action.Move(
+      Point(
+        {
+          row: before + 2,
+          col: String.length(member(before + 1)),
+        },
+        None,
+      ),
+    );
+  (
+    "module M = {\n" ++ body ++ "\n} in 3",
+    move,
+    [Action.Insert("}"), Insert(string_of_int(digit + 1)), Insert("2")],
+  );
+};
+
+/* An edit can leave extra grout where two runs meet, even a level
+   away from the caret. Produce such splices before normalization rather
+   than only testing editor states after Perform has repaired them. */
+let splices = (n, direction) => {
+  let choices = [|"x", "x+2", "(x)", "x #a#", "x\n\n+1"|];
+  let operand = choices[n];
+  let src = "1+(" ++ operand ++ ")+y";
+  let seg = CorpusUtil.seg_of(src);
+  let extra = (pieces: Segment.t) => {
+    let grout =
+      Piece.Grout({
+        id: Id.mk(),
+        shape: Convex,
+      });
+    switch ((direction: Util.Direction.t)) {
+    | Left => [grout, ...pieces]
+    | Right => pieces @ [grout]
+    };
+  };
+  let inner = splice =>
+    Zipper.MapPiece.of_segment(
+      fun
+      | Tile({ children: [child], _ } as t) => [
+          Tile({
+            ...t,
+            children: [splice(child)],
+          }),
+        ]
+      | p => [p],
+      seg,
+    );
+  let nested =
+    apply(
+      Zipper.unzip(seg),
+      Move(
+        Point(
+          {
+            row: 0,
+            col: 4,
+          },
+          None,
+        ),
+      ),
+    );
+  let ancestors =
+    switch (nested.relatives.ancestors) {
+    | [(a, (pre, suf)), ...rest] => [
+        (
+          a,
+          Poly.equal(direction, Util.Direction.Left)
+            ? (extra(pre), suf) : (pre, extra(suf)),
+        ),
+        ...rest,
+      ]
+    | [] =>
+      Alcotest.fail("expected a caret inside the parentheses in " ++ src)
+    };
+  [
+    Zipper.unzip(~direction, inner(extra)),
+    /* Remolding can leave exactly one grout of the wrong shape. A
+       child whose only operand is missing needs a convex one. */
+    Zipper.unzip(
+      ~direction,
+      inner(_ =>
+        [
+          Grout({
+            id: Id.mk(),
+            shape: Concave,
+          }),
+        ]
+      ),
+    ),
+    {
+      ...nested,
+      relatives: {
+        ...nested.relatives,
+        ancestors,
+      },
+    },
+  ];
 };
 
 let print_g =

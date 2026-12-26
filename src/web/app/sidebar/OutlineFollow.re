@@ -5,9 +5,22 @@ open Js_of_ocaml;
 let find = selector =>
   Js.Opt.to_option(Dom_html.document##querySelector(Js.string(selector)));
 
+/* Like CaretReveal, scroll after layout and before any measurements.
+   Look up the current target then: several keys can arrive in one frame,
+   and the slide that requested a reveal may already be gone. */
+let scroll =
+  AfterLayout.scroll(() => {
+    let target =
+      switch (find(".outline-row:focus")) {
+      | Some(_) as focused => focused
+      | None => find(".outline-row[aria-current]")
+      };
+    Option.iter(target, ~f=JsUtil.scroll_vertically_into_view_ancestors);
+  });
+
 let focus = el => {
   Haz3lcore.FocusEffect.focus_no_scroll(el);
-  JsUtil.scroll_vertically_into_view_ancestors(el);
+  scroll();
 };
 
 /* The browser owns the keyboard cursor. The caret stays put while
@@ -125,12 +138,12 @@ module Reveal =
     };
     let init = ((), _) => ();
     let on_mount =
-      `Schedule_animation_frame(
+      `Schedule_immediately_after_this_dom_patch_completes(
         ((), (), el) =>
           if (Option.is_some(find("#outline-sidebar:focus"))) {
             focus(el);
-          } else if (Option.is_none(find(".outline-row:focus"))) {
-            JsUtil.scroll_vertically_into_view_ancestors(el);
+          } else {
+            scroll();
           },
       );
     let update = (~old_input as (), ~new_input as (), (), _) => ();

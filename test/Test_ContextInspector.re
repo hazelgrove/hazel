@@ -94,12 +94,13 @@ let types_at =
     /* Every other info is of something that is no variable's use. */
     | _ => false
     };
-  let ctx =
+  let info =
     Id.Map.fold(
       statics(parse_exp(code)), ~init=None, ~f=(~key as _, ~data, found) =>
-      is_use(data) ? Some(Info.ctx_of(data)) : found
+      is_use(data) ? Some(data) : found
     )
     |> Option.value_or_thunk(~default=() => failf("no use of %s", at));
+  let ctx = Info.ctx_of(info);
   /* The builtins, which are many, are the outermost, and are left out. */
   let builtins = List.length(Builtins.ctx_init(Some(Int)).entries);
   let own =
@@ -107,9 +108,21 @@ let types_at =
       ~use_mode=ctx.use_mode,
       List.take(ctx.entries, List.length(ctx.entries) - builtins),
     );
+  let globals =
+    Web.Globals.Model.init(
+      ~settings={
+        ...Web.Settings.Model.init,
+        context_inspector: true,
+      },
+      (),
+    );
   let shown =
     switch (
-      Web.ContextInspector.ctx_view(~globals, own) |> H.unsafe_convert_exn
+      Web.ContextInspector.view(
+        ~globals,
+        Info.map_ctx(_ => Some(own), info),
+      )
+      |> H.unsafe_convert_exn
     ) {
     | Element({ children, _ }) =>
       List.map(children, ~f=row =>
@@ -125,6 +138,9 @@ let types_at =
     |> Option.value(~default="no row " ++ name)
   );
 };
+
+/* Each row with its tags without the start of an id, which differs by the run. */
+let kinds_of_tag = List.map(~f=text_without_tag_ids);
 
 let tests = (
   "ContextInspector",
@@ -295,13 +311,29 @@ let tests = (
         let inner = "let g : poly c -> c -> c = typfun b -> fun z -> z in x in 1";
         check(
           list(string),
-          "one that an implicit poly binds",
-          ["x:a", "y:b'", "z:b"],
+          "one that is quantified implicitly",
+          ["x:a", "y:b~", "z:b"],
           types_at(
             "let f : a -> b -> a = fun x -> fun y -> " ++ inner,
             ~at="z",
             ["x:", "y:", "z:"],
-          ),
+          )
+          |> kinds_of_tag,
+        );
+        check(
+          list(string),
+          "a constructor's type, without the parameters that nobody wrote",
+          [
+            "Bad:err -> Res(err, ok)",
+            "Good:ok -> Res(err, ok)",
+            "Nope:Opt(a~)",
+          ],
+          types_at(
+            "type Res(err, ok) = + Bad(err) + Good(ok) in type Opt(a) = + Nope + Has(a) in type a = Int in let z = 1 in z",
+            ~at="z",
+            ["Bad:", "Good:", "Nope:"],
+          )
+          |> kinds_of_tag,
         );
         check(
           bool,
@@ -318,13 +350,14 @@ let tests = (
         check(
           list(string),
           "but not an alias's parameter",
-          ["type R(b)=+ C(b)", "y:b'"],
+          ["type R(b)=+ C(b)", "y:b~"],
           types_at(
             "type R(b) = + C(b) in let f : a -> b -> a = fun x -> fun y -> "
             ++ inner,
             ~at="z",
             ["type R", "y:"],
-          ),
+          )
+          |> kinds_of_tag,
         );
       },
     ),

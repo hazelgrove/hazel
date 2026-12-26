@@ -63,9 +63,10 @@ let introduced = (before: string): (option(string), option(bool)) => {
     {
       let+ (zip, info_map, elaborated) = at_hole;
       Web.ContextMenu.view(
+        ~takes=Web.CellEditor.Update.takes(Editable),
         ~inject=_ => Ui_effect.Ignore,
         ~inject_menu=_ => Ui_effect.Ignore,
-        ~syntax=CachedSyntax.init(zip),
+        ~syntax=CachedSyntax.init(~root=Exp, zip),
         ~info_map,
         ~elaborated,
         ~font_metrics=Web.FontMetrics.init,
@@ -439,6 +440,14 @@ let tests =
               "let A(?) : +A(Int) = A(1) in 1",
             );
           },
+        ),
+        test_case(
+          "A pattern does not take apart what an implicit quantifier is around",
+          `Quick,
+          () =>
+          no_introduction_test(
+            "let p : (a -> a, Int) = (fun x -> x, 1) in case p | ? => 1 end",
+          )
         ),
         test_case(
           "The type under implicit quantifiers (2955/F28)",

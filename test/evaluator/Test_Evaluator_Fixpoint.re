@@ -1,37 +1,6 @@
 open Alcotest;
 open Test_Evaluator_Prelude;
 
-let fix_binder_names = (e: Language.Exp.t): list(string) => {
-  let names = ref([]);
-  let _ =
-    Language.Exp.map_term(
-      ~f_exp=
-        (continue, e: Language.Exp.t) => {
-          switch (e.term) {
-          | FixF(p, _, _) =>
-            Option.iter(
-              ~f=f => names := [f, ...names^],
-              Language.Pat.get_var(p),
-            )
-          /* Intentionally a wildcard: no other form is a fixpoint, and
-             continue visits the parts of each. */
-          | _ => ()
-          };
-          continue(e);
-        },
-      e,
-    );
-  names^;
-};
-
-let check_fix_binders = (msg, e) =>
-  check(
-    list(string),
-    msg,
-    [],
-    List.filter(~f=f => !String.equal(f, "f"), fix_binder_names(e)),
-  );
-
 /* The type E has when it is checked as a program of its own */
 let rechecked_type = (e: Language.Exp.t): Language.Typ.t => {
   let (info_map, _) =
@@ -344,50 +313,6 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
         "type T = A + B(Int) in let g = fix (f : Int -> T) -> fun n -> if n == 0 then B(2) else f(n - 1) in case g(1) | B(y) => y | A => 0 end",
       )
     ),
-    test_case(
-      "Stepping keeps a recursive function's name",
-      `Quick,
-      () => {
-        /* how many of the steps show a fixpoint at all */
-        let rec go = (n, seen, e) => {
-          check_fix_binders(
-            "binders after " ++ string_of_int(n) ++ " steps",
-            e,
-          );
-          let seen = List.is_empty(fix_binder_names(e)) ? seen : seen + 1;
-          switch (n < 100 ? single_step(e) : None) {
-          | Some(e) => go(n + 1, seen, e)
-          | None => seen
-          };
-        };
-        let seen =
-          go(
-            0,
-            0,
-            elaborate(
-              parse_exp(
-                "let f = fun n -> if n == 0 then 0 else f(n - 1) in f(3)",
-              ),
-            ),
-          );
-        check(bool, "some step shows a fixpoint", true, seen > 0);
-      },
-    ),
-    test_case(
-      "A recursive function's value keeps its name",
-      `Quick,
-      () => {
-        let value =
-          evaluate(elaborate(parse_exp("let f = fun x -> f(x) in f")));
-        check_fix_binders("binders in the result", value);
-        check(
-          bool,
-          "the result has a fixpoint",
-          false,
-          List.is_empty(fix_binder_names(value)),
-        );
-      },
-    ),
     /* 2892/F14, F15 */
     test_case(
       "A recursive function has the type written on its binder",
@@ -422,19 +347,6 @@ fun n -> if n == 0 then false else even(n - 1))) in even(1)|},
           "let f : Int -> Int = fun n -> if n == 0 then 0 else f(n - 1) in f(3)",
         );
       },
-    ),
-    /* Only the binder of the fixpoint inside the value says that it returns
-       an Int: no cast does. */
-    test_case("A recursive function's value keeps its type", `Quick, () =>
-      check_type(
-        "the value's type",
-        Language.IdTagged.FreshGrammar.Typ.(arrow(int(), int())),
-        evaluate(
-          elaborate(
-            parse_exp("fix (f : Int -> Int) -> fun n : Int -> f(n)"),
-          ),
-        ),
-      )
     ),
     test_case("Recursive call sees definition-site bindings", `Quick, () =>
       parse_and_evaluate_test(

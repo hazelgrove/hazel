@@ -238,8 +238,6 @@ let destroy_line_selection = (z: t, ~root): t =>
  * by token, stopping at a multiline comment that ends on this row, then
  * delete that comment's part of the row, keeping its closing delimiter. */
 let delete_to_line_start = (z: t, ~root): option(t) => {
-  let z =
-    Selection.is_empty(z.selection) ? z : Move.pre_unselect(Line(Left), z);
   let in_multiline_comment =
     switch (z.caret, Zipper.caret_token(z)) {
     | (Inner(idx), Some(token)) when Zipper.multiline_step(Left, z) =>
@@ -277,8 +275,18 @@ let delete_to_line_start = (z: t, ~root): option(t) => {
 
 let go_local =
     (d: Direction.t, chunk: Action.chunkiness, z: t, ~root): option(t) => {
-  Grout.suppressed_space := None;
-  switch (Triggers.destruct(z)) {
+  /* a projector is taken away by backspace right after it, not by deleting
+     what comes next */
+  let right_after_left_neighbor =
+    switch (chunk) {
+    | ByChar
+    | BySmart => z.caret == Outer
+    /* leaves the token the caret is in first, see delete_token */
+    | ByToken => true
+    };
+  let stripped =
+    d == Left && right_after_left_neighbor ? Triggers.destruct(z) : None;
+  switch (stripped) {
   | Some(z) => Some(z)
   | None =>
     switch (chunk) {
@@ -328,9 +336,15 @@ let go_local =
   };
 };
 
-let go = (destruct: Action.destruct, z: t, ~root): option(t) =>
+let go = (destruct: Action.destruct, z: t, ~root): option(t) => {
+  Grout.suppressed_space := None;
   switch (destruct) {
+  /* a selection is what gets deleted, by every key */
+  | Local(d, _)
+  | Line(d) when !Selection.is_empty(z.selection) =>
+    destruct_with_cleanup(d, z, ~root)
   | Local(d, chunk) => go_local(d, chunk, z, ~root)
   | Line(Left) => delete_to_line_start(z, ~root)
   | Line(Right) => None /* Not yet implemented */
   };
+};

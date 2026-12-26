@@ -77,10 +77,6 @@ type named = {
   ctr_is_newest: bool,
 };
 
-/* How many entries a lookup goes through, at most, before it asks for the names
-   of the rest (`names_of`). */
-let stride = 16;
-
 /* The newest entry of each name among some entries. */
 type names = {
   terms: Maps.StringMap.t(named),
@@ -99,32 +95,25 @@ type names = {
 type t = {
   use_mode: option(Operators.mode), // None if elaboration has already occurred
   entries: list(entry), // the newest first
-  size: int, // how many entries
-  /* How many of the newest a lookup goes through, fewer than a stride. They are
-     counted from what the ctx was made of, so that the builtins, which every
-     program looks up, are all found by name. */
-  recent: int,
+  size: int // how many entries
 };
 
 let empty: t = {
   use_mode: None,
   entries: [],
   size: 0,
-  recent: 0,
 };
 
 let extend = (ctx: t, entry): t => {
   ...ctx,
   entries: [entry, ...ctx.entries],
   size: ctx.size + 1,
-  recent: (ctx.recent + 1) mod stride,
 };
 
 let of_entries = (~use_mode=None, entries: list(entry)): t => {
   use_mode,
   entries,
   size: List.length(entries),
-  recent: 0,
 };
 
 let no_names: names = {
@@ -254,10 +243,9 @@ let add_name = (entry: entry, names: names): names => {
   };
 };
 
-/* The names of the entries past the recent ones, made when a lookup first asks
-   for them, from those of the list a stride shorter. A ctx nobody looks up in
-   costs nothing, and those that extend one list share its names, for as long as
-   it is in use.
+/* The names of some entries, made when a lookup first asks for them, from those
+   of all but the newest. A ctx nobody looks up in costs nothing, and those that
+   extend one list share its names, for as long as it is in use.
 
    Outside the ctx, because a ctx is part of the key by which Statics.mk
    remembers its answers, under polymorphic compare: what depends on the lookups
@@ -266,30 +254,24 @@ let names_of_list: PhysMemo.t(list(entry), names) = PhysMemo.create();
 let rec names_of = (entries: list(entry)): names =>
   switch (entries) {
   | [] => no_names
-  | [_, ..._] =>
+  | [entry, ...rest] =>
     PhysMemo.find_or_add(
       names_of_list,
       entries,
       ~compute=() => {
-        let rec add = (entries, left) =>
-          switch (entries) {
-          | [entry, ...rest] when left > 0 =>
-            let names = add_name(entry, add(rest, left - 1));
-            is_in_types(entry)
-              ? {
-                ...names,
-                type_scope: entries,
-              }
-              : names;
-          | []
-          | [_, ..._] => names_of(entries)
-          };
-        add(entries, stride);
+        let names = add_name(entry, names_of(rest));
+        is_in_types(entry)
+          ? {
+            ...names,
+            type_scope: entries,
+          }
+          : names;
       },
     )
   };
+let names = (ctx: t): names => names_of(ctx.entries);
 
-/* A ctx is written as its entries, without the counts of them. */
+/* A ctx is written as its entries, without the size. */
 module Written = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
@@ -344,36 +326,8 @@ let extend_alias =
     },
   );
 
-/* The newest entry for which ENTRY answers, or else what OLDER does. */
-let lookup_first =
-    (ctx: t, ~entry: entry => option('a), ~older: names => option('a))
-    : option('a) => {
-  let rec go = (entries: list(entry), recent) =>
-    switch (entries) {
-    | [e, ...rest] when recent > 0 =>
-      switch (entry(e)) {
-      | None => go(rest, recent - 1)
-      | Some(_) as found => found
-      }
-    | []
-    | [_, ..._] => older(names_of(entries))
-    };
-  go(ctx.entries, ctx.recent);
-};
-
 let lookup_tvar_entry = (ctx: t, name: TyVar.t): option(tvar_entry) =>
-  lookup_first(
-    ctx,
-    ~entry=
-      fun
-      | TVarEntry(v) when TyVar.equal(v.name, name) => Some(v)
-      | VarEntry(_)
-      | ConstructorEntry(_)
-      | TVarEntry(_)
-      | LivelitEntry(_) => None,
-    ~older=names =>
-    TyVarMap.find(names.tvars, name)
-  );
+  TyVarMap.find(names(ctx).tvars, name);
 
 let lookup_tvar = (ctx: t, name: TyVar.t): option(kind) =>
   Option.map(lookup_tvar_entry(ctx, name), ~f=v => v.kind);
@@ -389,25 +343,13 @@ let lookup_tvar_id = (ctx: t, name: TyVar.t): option(Id.t) =>
    (`poly a, a@id -> ...`), so names that are only written alike do not refer to
    each other. */
 let lookup_in_term = (ctx: t, x: TyVar.t): option(TyVar.t) =>
-  lookup_first(
-    ctx,
-    ~entry=
-      fun
-      | TVarEntry(v) when TyVar.equal(v.in_term, x) => Some(v)
-      | VarEntry(_)
-      | ConstructorEntry(_)
-      | TVarEntry(_)
-      | LivelitEntry(_) => None,
-    ~older=names =>
-    TyVarMap.find(names.tvars_in_term, x)
-  )
-  |> Option.map(~f=v => v.name);
+  TyVarMap.find(names(ctx).tvars_in_term, x) |> Option.map(~f=v => v.name);
 
 /* The newest of the types and values written as [written] for which [entry]
    answers. */
-let older_root =
-    (~entry: entry => option('a), written: string, names: names): option('a) =>
-  Maps.StringMap.find(names.roots, written)
+let newest_root =
+    (~entry: entry => option('a), ctx: t, written: string): option('a) =>
+  Maps.StringMap.find(names(ctx).roots, written)
   |> Option.bind(~f=List.find_map(_, ~f=entry));
 
 /* What the root of a path may be, a name written as [written]: the newest type and
@@ -437,8 +379,7 @@ let lookup_root =
     | ConstructorEntry(_)
     | TVarEntry(_)
     | LivelitEntry(_) => None;
-  let first = entry =>
-    lookup_first(ctx, ~entry, ~older=older_root(~entry, written));
+  let first = entry => newest_root(~entry, ctx, written);
   let of_either = entry =>
     switch (type_(entry)) {
     | Some((name, entry)) => Some((name, entry, value))
@@ -485,18 +426,7 @@ let lookup_root_as_written =
 };
 
 let lookup_livelit = (ctx: t, name: string): option(LivelitCtx.raw_livelit) =>
-  lookup_first(
-    ctx,
-    ~entry=
-      fun
-      | LivelitEntry(v) when String.equal(v.name, name) => Some(v)
-      | VarEntry(_)
-      | ConstructorEntry(_)
-      | TVarEntry(_)
-      | LivelitEntry(_) => None,
-    ~older=names =>
-    Maps.StringMap.find(names.livelits, name)
-  );
+  Maps.StringMap.find(names(ctx).livelits, name);
 
 let get_id: entry => Id.t =
   fun
@@ -505,23 +435,12 @@ let get_id: entry => Id.t =
   | TVarEntry({ id, _ }) => id
   | LivelitEntry({ name, _ }) => Id.mk_str(name);
 
+let lookup_named = (ctx: t, name: string): option(named) =>
+  Maps.StringMap.find(names(ctx).terms, name);
+
 /* The newest value written as [name], as an expression refers to it. */
 let lookup_var = (ctx: t, name: string): option(var_entry) =>
-  lookup_first(
-    ctx,
-    ~entry=
-      fun
-      | VarEntry(v) when binds_value(v, name) => Some(v)
-      | VarEntry(_)
-      | ConstructorEntry(_)
-      | TVarEntry(_)
-      | LivelitEntry(_) => None,
-    ~older=names =>
-    switch (Maps.StringMap.find(names.terms, name)) {
-    | Some({ var, _ }) => var
-    | None => None
-    }
-  );
+  Option.bind(lookup_named(ctx, name), ~f=({ var, _ }) => var);
 
 /* The value bound exactly as [name], as a resolved type names it. */
 let lookup_var_named = (ctx: t, name: TyVar.t): option(var_entry) => {
@@ -532,29 +451,16 @@ let lookup_var_named = (ctx: t, name: TyVar.t): option(var_entry) => {
     | ConstructorEntry(_)
     | TVarEntry(_)
     | LivelitEntry(_) => None;
-  lookup_first(ctx, ~entry, ~older=older_root(~entry, TyVar.written(name)));
+  newest_root(~entry, ctx, TyVar.written(name));
 };
 
 let lookup_value = (ctx: t, name: string): option(value) =>
-  lookup_first(
-    ctx,
-    ~entry=
-      fun
-      | VarEntry(v) when binds_value(v, name) => Some(Variable(v))
-      | ConstructorEntry(c) when String.equal(TyVar.written(c.name), name) =>
-        Some(Constructor(c))
-      | VarEntry(_)
-      | ConstructorEntry(_)
-      | TVarEntry(_)
-      | LivelitEntry(_) => None,
-    ~older=names =>
-    switch (Maps.StringMap.find(names.terms, name)) {
-    | Some({ ctrs: [c, ..._], ctr_is_newest: true, _ }) =>
-      Some(Constructor(c))
-    | Some({ var, _ }) => Option.map(var, ~f=v => Variable(v))
-    | None => None
-    }
-  );
+  switch (lookup_named(ctx, name)) {
+  | Some({ ctrs: [c, ..._], ctr_is_newest: true, _ }) =>
+    Some(Constructor(c))
+  | Some({ var, _ }) => Option.map(var, ~f=v => Variable(v))
+  | None => None
+  };
 
 /* The binding of [name] as a type or a value, as a resolved path root
    (`M` in `M.T`) names it. A binder is named by its binding site, so one
@@ -576,7 +482,7 @@ let newest_tvar_or_var =
     | ConstructorEntry(_)
     | TVarEntry(_)
     | LivelitEntry(_) => None;
-  lookup_first(ctx, ~entry, ~older=older_root(~entry, TyVar.written(name)));
+  newest_root(~entry, ctx, TyVar.written(name));
 };
 
 /* All constructor entries with a given name, innermost first.
@@ -584,42 +490,14 @@ let newest_tvar_or_var =
    name — `lookup_ctr` returns just the innermost one (its OCaml-style
    shadowing semantics), while this helper exposes every candidate so
    higher-level code can disambiguate (typically by analysis type). */
-let lookup_ctrs = (ctx: t, name: string): list(var_entry) => {
-  let rec go = (entries: list(entry), recent) =>
-    switch (entries) {
-    | [ConstructorEntry(v), ...rest]
-        when recent > 0 && String.equal(TyVar.written(v.name), name) => [
-        v,
-        ...go(rest, recent - 1),
-      ]
-    | [_, ...rest] when recent > 0 => go(rest, recent - 1)
-    | []
-    | [_, ..._] =>
-      switch (Maps.StringMap.find(names_of(entries).terms, name)) {
-      | Some({ ctrs, _ }) => ctrs
-      | None => []
-      }
-    };
-  go(ctx.entries, ctx.recent);
-};
+let lookup_ctrs = (ctx: t, name: string): list(var_entry) =>
+  switch (lookup_named(ctx, name)) {
+  | Some({ ctrs, _ }) => ctrs
+  | None => []
+  };
 
 let lookup_ctr = (ctx: t, name: string): option(var_entry) =>
-  lookup_first(
-    ctx,
-    ~entry=
-      fun
-      | ConstructorEntry(v) when String.equal(TyVar.written(v.name), name) =>
-        Some(v)
-      | VarEntry(_)
-      | ConstructorEntry(_)
-      | TVarEntry(_)
-      | LivelitEntry(_) => None,
-    ~older=names =>
-    switch (Maps.StringMap.find(names.terms, name)) {
-    | Some({ ctrs, _ }) => List.hd(ctrs)
-    | None => None
-    }
-  );
+  List.hd(lookup_ctrs(ctx, name));
 
 /* Walk `ty` past `Poly`, `Arrow` outputs, `TypParamAp` callees, and
    `Parens` to the leftmost type-alias name. Used to align a
@@ -680,16 +558,7 @@ module PhysEntries =
 /* The entries of ctx from the newest on that a type can name, a type or a module
    that a path starts at. What a type means in ctx depends on no others, so two
    ctxs for which this is one object read every type alike. */
-let type_scope = (ctx: t): list(entry) => {
-  let rec go = (entries: list(entry), recent) =>
-    switch (entries) {
-    | [] => entries
-    | [entry, ..._] when is_in_types(entry) => entries
-    | [_, ...rest] when recent > 0 => go(rest, recent - 1)
-    | [_, ..._] => names_of(entries).type_scope
-    };
-  go(ctx.entries, ctx.recent);
-};
+let type_scope = (ctx: t): list(entry) => names(ctx).type_scope;
 
 /* [retail(~from, ~onto)] maps a ctx that extends FROM (physically: a ctx some
    analysis consed onto its entries) to ONTO extended by the same entries, and
@@ -854,19 +723,13 @@ let note_modules = (notes: list((TyVar.t, TermBase.typ_t)), ctx: t): t => {
   };
 };
 
-/* The newest COUNT entries of ctx alone. */
-let newest = (ctx: t, count: int): t =>
-  of_entries(~use_mode=ctx.use_mode, List.take(ctx.entries, count));
-
-let subtract_prefix = (ctx: t, prefix_ctx: t): option(t) => {
-  // NOTE: does not check that the prefix is an actual prefix
-  let count = ctx.size - prefix_ctx.size;
-  count < 0 ? None : Some(newest(ctx, count));
-};
-
-/* Precondition: ctx_after is ctx_before plus some new bindings */
+/* What ctx_after has in front of ctx_before. Only the sizes are looked at: that it
+   extends ctx_before is for the caller to know. */
 let added_bindings = (ctx_after: t, ctx_before: t): t =>
-  newest(ctx_after, ctx_after.size - ctx_before.size);
+  of_entries(
+    ~use_mode=ctx_after.use_mode,
+    List.take(ctx_after.entries, ctx_after.size - ctx_before.size),
+  );
 
 /* Removes shadowed variables from the context. A type variable is shadowed
    by a later one with the same written name, whatever site binds it; one no
