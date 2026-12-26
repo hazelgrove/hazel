@@ -33,7 +33,7 @@
 }
 
 .line-numbers {
-  background-color: var(--ui-bkg);
+  background-color: var(--cell-bkg);
   left: 0;
   position: sticky;
   display: flex;
@@ -43,19 +43,8 @@
   text-align: right;
   justify-content: flex-end;
   z-index: var(--line-number-z);
-  border-top: 2px solid var(--ui-bkg);
-  border-bottom: 2px solid var(--ui-bkg);
-}
-
-/* The default background color for Documentation and Scratch, when not selected, is still cell-active, not --ui-bkg */
-:is(#main.Documentation, #main.Scratch):not(.Derivations) .line-numbers {
-  background-color: var(--cell-active);
-  border-color: var(--cell-active);
-}
-
-.line-numbers.line-numbers-selected {
-  background-color: var(--cell-active);
-  border-color: var(--cell-active);
+  border-top: 2px solid var(--cell-bkg);
+  border-bottom: 2px solid var(--cell-bkg);
 }
 
 .code .code-text.line-numbers-text :not(.line-numbers-bold) {
@@ -568,13 +557,6 @@ svg:has(.child-line) {
 }
 .child-line.Label {
   stroke: var(--token-label);
-}
-
-/* Invisible backdrop to capture clicks outside context menu */
-.context-menu-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: calc(var(--context-menu-z) - 1);
 }
 
 .context-menu {

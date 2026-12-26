@@ -67,12 +67,11 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = CodeExercise.persistent_state;
 
-  let persist = (exercise: t, ~instructor_mode: bool) =>
-    CodeExercise.persist({ eds: exercise.editors }, ~instructor_mode);
+  let persist = (exercise: t) =>
+    CodeExercise.persist({ eds: exercise.editors }, ~spec=exercise.spec);
 
-  let unpersist = (~instructor_mode, spec, persistent) => {
-    let editors =
-      CodeExercise.unpersist(~spec, ~instructor_mode, persistent).eds;
+  let unpersist = (spec, persistent) => {
+    let editors = CodeExercise.unpersist(~spec, persistent).eds;
     let term_item_to_cell =
         (item: CodeExercise.TermItem.t): CellEditor.Model.t => {
       CellEditor.Model.mk(item.editor);
@@ -224,15 +223,16 @@ module Update = {
         },
       })
     | UpdateTitle(title) =>
-      Updated.return_quiet(
+      Updated.return(
+        ~scroll=Never,
         {
           ...model,
           editors:
             CodeExercise.update_exercise_title({ eds: model.editors }, title).
               eds,
         },
-        ~is_edit=true,
       )
+      |> Updated.step_if_changed(String.equal, model.editors.title, title)
     | AddBuggyImplementation =>
       Updated.return({
         ...model,
@@ -247,16 +247,22 @@ module Update = {
         },
       })
     | DeleteBuggyImplementation(i) =>
+      WorkerClient.cancel();
+      let editors =
+        CodeExercise.delete_buggy_impl({ eds: model.editors }, i).eds;
       Updated.return({
         ...model,
-        editors:
-          CodeExercise.delete_buggy_impl({ eds: model.editors }, i).eds,
+        editors,
         cells: {
           ...model.cells,
+          /* New cells, which ask for runs of their own: an answer that is
+             under way goes to a mutant by its number, and those have moved. */
           hidden_bugs:
-            List.filteri(~f=(j, _) => j != i, model.cells.hidden_bugs),
+            List.map(editors.hidden_bugs, ~f=mutant =>
+              CellEditor.Model.mk(mutant.impl)
+            ),
         },
-      })
+      });
     | UpdatePrompt(prompt) =>
       Updated.return({
         ...model,
@@ -264,6 +270,7 @@ module Update = {
           CodeExercise.update_exercise_prompt({ eds: model.editors }, prompt).
             eds,
       })
+      |> Updated.step_if_changed(String.equal, model.editors.prompt, prompt)
     | UpdateTestValRep(test_num, dist) =>
       Updated.return({
         ...model,
@@ -314,6 +321,11 @@ module Update = {
           ).
             eds,
       })
+      |> Updated.step_if_changed(
+           String.equal,
+           model.editors.module_name,
+           module_name,
+         )
     };
 
   let instructor_update =
@@ -325,78 +337,52 @@ module Update = {
       Updated.return_quiet(model);
     };
 
+  let cell_mode = (~instructor_mode, pos): CellEditor.Update.mode =>
+    CodeExercise.is_editable(pos, ~instructor_mode) ? Editable : ReadOnly;
+
   let update =
       (~settings: Settings.t, ~schedule_action as _, action, model: Model.t)
       : Updated.t(Model.t) => {
     let instructor_mode = settings.instructor_mode;
     switch (action) {
-    | Editor(pos, MainEditor(action))
-        when CodeExercise.is_editable(pos, ~instructor_mode) =>
-      // Redirect to editors
+    | Editor(pos, MainEditor(action)) =>
       let editor =
         CodeExercise.main_editor_of_state(~selection=pos, model.editors);
-      let cell =
-        switch (CodeExercise.get_stitched(pos, model.cells)) {
-        | cell_editor => cell_editor
-        | exception (Failure(_)) => CellEditor.Model.mk(editor)
-        };
-      let* new_code_editor =
-        // Hack[Matt]: put Editor.t into a CodeEditor.t to use its update function
-        {
-          ...cell.editor,
-          editor,
-        }
-        |> CodeEditable.Update.update(~settings, action);
+      let cell = CodeExercise.get_stitched(pos, model.cells);
+      let* new_cell =
+        CellEditor.Update.update(
+          ~settings,
+          ~mode=cell_mode(~instructor_mode, pos),
+          MainEditor(action),
+          CellEditor.Model.with_editor(editor, cell),
+        );
       {
         ...model,
         editors:
           CodeExercise.put_main_editor(
             ~selection=pos,
             model.editors,
-            new_code_editor.editor,
+            new_cell.editor.editor,
           ),
-        cells:
-          CodeExercise.put_stitched(
-            pos,
-            model.cells,
-            {
-              ...cell,
-              editor: new_code_editor,
-            },
-          ),
+        cells: CodeExercise.put_stitched(pos, model.cells, new_cell),
       };
-    | Editor(pos, MainEditor(action)) =>
-      switch (CodeSelectable.Update.convert_action(action)) {
-      | Some(action) =>
-        let editor =
-          CodeExercise.main_editor_of_state(~selection=pos, model.editors);
-        let* new_editor =
-          // Hack[Matt]: put Editor.t into a CodeSelectable.t to use its update function
-          editor
-          |> CodeSelectable.Model.mk
-          |> CodeSelectable.Update.update(~settings, action);
-        {
-          ...model,
-          editors:
-            CodeExercise.put_main_editor(
-              ~selection=pos,
-              model.editors,
-              new_editor.editor,
-            ),
-        };
-      | None => Updated.return_quiet(model)
-      }
-    | Editor(pos, ResultAction(result_action) as action)
-        when
-          CodeExercise.is_editable(pos, ~instructor_mode)
-          || EvalResult.Update.applies_to_read_only(result_action) =>
+    /* the answer for a mutant that has been deleted */
+    | Editor(HiddenBugs(i), ResultAction(_))
+        when i >= List.length(model.cells.hidden_bugs) =>
+      Updated.return_quiet(model)
+    | Editor(pos, ResultAction(_) as action) =>
       let cell = CodeExercise.get_stitched(pos, model.cells);
-      let* new_cell = CellEditor.Update.update(~settings, action, cell);
+      let* new_cell =
+        CellEditor.Update.update(
+          ~settings,
+          ~mode=cell_mode(~instructor_mode, pos),
+          action,
+          cell,
+        );
       {
         ...model,
         cells: CodeExercise.put_stitched(pos, model.cells, new_cell),
       };
-    | Editor(_, ResultAction(_)) => Updated.raise_invalid_action(model) // TODO: I think this case should never happen
     | RefreshStatics =>
       CodeWithStatics.StaticsDebounce.force_on_next := true;
       model |> Updated.return_quiet(~recalculate=true);
@@ -433,11 +419,7 @@ module Update = {
       );
 
     let stitched_elabs = CodeExercise.stitch_term(model.editors);
-    let worker_request = ref([]);
-    let queue_worker = (pos, req_value: WorkerServer.Request.value) => {
-      worker_request :=
-        worker_request^ @ [(pos |> CodeExercise.key_for_statics, req_value)];
-    };
+    let requests = EvalRequest.mk();
     let cells =
       CodeExercise.map2_stitched(
         (
@@ -459,7 +441,13 @@ module Update = {
                ~autoprobe_mode,
                ~is_edited,
                ~statics_mode,
-               ~queue_worker=Some(queue_worker(pos)),
+               ~queue_worker=
+                 Some(
+                   EvalRequest.queue(
+                     requests,
+                     CodeExercise.key_for_statics(pos),
+                   ),
+                 ),
                ~stitch=_ =>
                term
              ),
@@ -467,107 +455,20 @@ module Update = {
         model.cells,
       );
 
-    EvalRequest.request(
-      worker_request^,
-      ~pos_of_key=CodeExercise.pos_of_key,
-      ~dispatch=
-        (pos, action) =>
-          schedule_action(Editor(pos, ResultAction(action))),
-      ~on_timeout=
-        _ =>
-          ignore(
-            CodeExercise.map_stitched(
-              (pos, _) =>
-                schedule_action(
-                  Editor(
-                    pos,
-                    ResultAction(UpdateResult(ResultFail(Timeout))),
-                  ),
-                ),
-              model.cells,
-            ),
-          ),
+    EvalRequest.send(
+      requests, ~pos_of_key=CodeExercise.pos_of_key, ~dispatch=(pos, action) =>
+      schedule_action(Editor(pos, ResultAction(action)))
     );
 
-    /* The following section pulls statics back from cells into the editors
-       There are many ad-hoc things about this code, including the fact that
-       one of the editors is shown in two cells, so we arbitrarily choose which
-       statics to take */
-    let editors: CodeExercise.p('a) = {
-      let calculate = (statics, dynamics, ed) =>
-        Editor.Update.calculate(
-          ~settings,
-          ~autoprobe_mode,
-          statics,
-          dynamics,
-          ~is_edited,
-          ed,
-        );
-
-      {
-        id: model.editors.id,
-        title: model.editors.title,
-        module_name: model.editors.module_name,
-        prompt: model.editors.prompt,
-        point_distribution: model.editors.point_distribution,
-        prelude:
-          calculate(
-            cells.prelude.editor.statics,
-            cells.prelude.editor.dynamics,
-            model.editors.prelude,
-          ),
-        correct_impl:
-          calculate(
-            cells.test_validation.editor.statics,
-            cells.test_validation.editor.dynamics,
-            model.editors.correct_impl,
-          ),
-        your_tests: {
-          tests:
-            calculate(
-              cells.user_tests.editor.statics,
-              cells.user_tests.editor.dynamics,
-              model.editors.your_tests.tests,
-            ),
-          required: model.editors.your_tests.required,
-          provided: model.editors.your_tests.provided,
-        },
-        your_impl:
-          calculate(
-            cells.user_impl.editor.statics,
-            cells.user_impl.editor.dynamics,
-            model.editors.your_impl,
-          ),
-        hidden_bugs:
-          List.map2_exn(
-            cells.hidden_bugs,
-            model.editors.hidden_bugs,
-            ~f=(
-                 cell: CellEditor.Model.t,
-                 editor: CodeExercise.wrong_impl('a),
-               ): CodeExercise.wrong_impl('a) =>
-            {
-              impl:
-                calculate(
-                  cell.editor.statics,
-                  cell.editor.dynamics,
-                  editor.impl,
-                ),
-              hint: editor.hint,
-            }
-          ),
-        hidden_tests: {
-          tests:
-            calculate(
-              cells.hidden_tests.editor.statics,
-              cells.hidden_tests.editor.dynamics,
-              model.editors.hidden_tests.tests,
-            ),
-          hints: model.editors.hidden_tests.hints,
-        },
-        syntax_tests: model.editors.syntax_tests,
-      };
-    };
+    /* The cells have calculated the editors that they were given above. */
+    let editors =
+      CodeExercise.unstitch(
+        model.editors,
+        CodeExercise.map_stitched(
+          (_, cell: CellEditor.Model.t) => cell.editor.editor,
+          cells,
+        ),
+      );
     {
       spec: model.spec,
       editors,
@@ -585,7 +486,12 @@ module Selection = {
     | TextBox;
 
   let get_cursor_info =
-      (~inject: Update.t => Ui_effect.t(unit), ~selection, model: Model.t)
+      (
+        ~settings: Settings.t,
+        ~inject: Update.t => Ui_effect.t(unit),
+        ~selection,
+        model: Model.t,
+      )
       : cursor(Update.t) => {
     switch (selection) {
     | Cell(pos, s) =>
@@ -595,6 +501,11 @@ module Selection = {
           CellEditor.Selection.get_cursor_info(
             ~inject=a => inject(Editor(pos, a)),
             ~selection=s,
+            ~mode=
+              Update.cell_mode(
+                ~instructor_mode=settings.instructor_mode,
+                pos,
+              ),
             cell_editor,
           );
         Update.Editor(pos, a);
@@ -717,6 +628,11 @@ module View = {
               | _ => None
               },
             ~inject=a => inject(Editor(this_pos, a)),
+            ~mode=
+              Update.cell_mode(
+                ~instructor_mode=globals.settings.instructor_mode,
+                this_pos,
+              ),
             ~result_kind=result_kind(),
             ~caption=
               switch (this_pos) {
@@ -729,7 +645,6 @@ module View = {
                 )
               | _ => CellCommon.caption(caption, ~rest=?subcaption)
               },
-            ~lines=true,
             cell,
           ),
         ]

@@ -200,7 +200,7 @@ let programs = [
 ];
 
 /* The members of `Counter`, as a value of it shows. */
-let counter_value = "{ type T = Int; let start = 0; let next = fun n:((Int)):(Int) -> (n + 1):Int; let read = fun n:((Int)):(Int) -> n:Int }";
+let counter_value = "{ type T = Int; let start = 0; let next = fun n:(Int):(Int) -> (n + 1):Int; let read = fun n:(Int):(Int) -> n:Int }";
 /* The same where the signature is a hole at `type T`: the module's own definition
    of T stays, and its other members are cast to the signature's types. */
 let counter_value_around_a_hole = "{ type T = Int; let start = 0; let next = fun n:(?) -> n + 1; let read = fun n:(?) -> n }";
@@ -573,7 +573,7 @@ let names_for_showing =
     (
       "a result, whose types have no name outside",
       "module M = { type T = Int; type O = Option(T); let f = fun (x : O) -> (x : O) } in\nM.f",
-      Runs("fun (x:((Option(Int)))):(Option(Int)) -> (x:Option(Int))"),
+      Runs("fun (x:(Option(Int))):(Option(Int)) -> (x:Option(Int))"),
     ),
   ]
   |> List.map(~f=((name, program, expected)) =>
@@ -2130,6 +2130,7 @@ let rec signature_text = (members: list(member)): string => {
            fun
            | Value(_, _, Too_many)
            | Module(_, _, Too_many) => None
+           /* A `module` line quantifies nothing. */
            | Value({ keyword: "module", _ } as l, Implicit, _) =>
              line(l, "poly a -> " ++ ty_text(Implicit))
            | Value(l, ty, _) => line(l, ty_text(ty))
@@ -2692,7 +2693,8 @@ let second_names =
     },
   );
 
-/* A name that a `let` can bind is said of a module as of a value. */
+/* A name that a `let` can bind is said of a module as of a value, but for what a
+   `let` line quantifies. */
 let module_lines =
   QuickAndSlow.law(
     ~quick=20,
@@ -2740,12 +2742,16 @@ let module_lines =
             module_text(~order, [], members),
           ),
         );
-      /* Values and terms show the names. */
+      /* Values and terms show the names, and which `poly`s are written. */
       let as_let_shows = text =>
         text
         |> String.substr_replace_all(~pattern="module ", ~with_="let ")
-        |> in_lower_case;
-      let expected = read(as_let(members));
+        |> in_lower_case
+        |> String.substr_replace_all(
+             ~pattern="(poly a -> a -> a)",
+             ~with_="a -> a",
+           );
+      let expected = read(as_let(members)) |> List.map(~f=as_let_shows);
       let found =
         read(members)
         |> List.map(~f=as_let_shows)

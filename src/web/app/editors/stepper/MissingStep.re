@@ -234,6 +234,7 @@ module Update = {
             ~is_edited=true,
             ~is_dynamic_term=true,
             ~dynamics=Dynamics.Map.empty,
+            ~run=Unsettled,
             ~stitch=Fn.id,
             ~ctx=Calc.get_value(ctx) |> SemanticCtx.ctx_for_new_term,
             editor,
@@ -299,6 +300,7 @@ module Selection = {
         CodeEditable.Selection.get_cursor_info(
           ~inject=a => inject(Update.RewriteEditorAction(a)),
           ~selection,
+          ~takes=_ => true,
           editor,
         );
       Update.RewriteEditorAction(ci);
@@ -607,6 +609,7 @@ module View = {
                                 fun
                                 | MakeActive =>
                                   signal(MakeActive(RewriteEditor())),
+                              ~takes=_ => true,
                               ~edit_mode=
                                 EditMode.Editable({
                                   inject: x =>

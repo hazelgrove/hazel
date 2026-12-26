@@ -93,6 +93,9 @@ let free_vars:
    `type Tag(a) = Int`. */
 let mentioned_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
 
+/* Those of [free_vars], [types_only], each with the id of its first use. */
+let first_uses: t => list((TyVar.t, Util.Id.t));
+
 /* What was found of each object, on one way through a type. Nothing is kept
    for the first few, as most types are small.
 

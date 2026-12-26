@@ -115,6 +115,9 @@ type settings = {
   closures_by_id: bool, /* Currently "false" option is not implemented.
                            compares closures by their IDs to save time
                            traversing through massive closures */
+  /* Closures and fixpoints are equal if their code is, whatever they close
+     over: for a comparison of how terms look, since no environment prints */
+  ignore_environments: bool,
   ignore_filters: bool,
   /* Terms of a different look are not equal: one with another lexeme, say
      (IdTagged.same_annotation_entry). Only for a comparison that ignores no
@@ -194,6 +197,7 @@ let equality_with =
         ignore_explicit_unlabelling,
         expand_deferred_type_args,
         closures_by_id,
+        ignore_environments,
         ignore_filters,
         compare_annotations,
         ignore_unknown_provenance,
@@ -217,13 +221,12 @@ let equality_with =
   let found_equal: ObjectTable.t(Typ.t, Typ.t) = ObjectTable.create();
   /* `compare()`, which says whether two types are equal, unless they are one
      object or were found equal before. That must not depend on where they are:
-     a type with a hash holds no expression, so no `alphas_exp` or environment
-     matters to it, and `alphas_typ` does not where it pairs each name with
-     itself. */
+     to a type that holds no other terms no `alphas_exp` or environment matters,
+     and `alphas_typ` does not where it pairs each name with itself. */
   let equal_objects =
       (alphas_typ: Alphas.t(TyVar.t), t1: Typ.t, t2: Typ.t, compare) =>
     if (List.for_all(alphas_typ, ~f=((x, y)) => TyVar.equal(x, y))
-        && Option.is_some(TypHash.hash(t1))) {
+        && !TermBase.holds_other_terms(t1)) {
       phys_equal(t1, t2)
       || Option.exists(
            ObjectTable.find(found_equal, t1),
@@ -383,15 +386,18 @@ let equality_with =
       | Some(alphas_exp') =>
         exp(Alphas.combine(alphas_exp', alphas_exp), alphas_typ, e1, e2)
         && (
-          closures_by_id
-            ? Option.equal(Environment.id_equal, c1, c2)
-            : Option.equal(
-                failwith(
-                  "full closure equality has not been implemented yet",
-                ),
-                c1,
-                c2,
-              )
+          ignore_environments
+          || (
+            closures_by_id
+              ? Option.equal(Environment.id_equal, c1, c2)
+              : Option.equal(
+                  failwith(
+                    "full closure equality has not been implemented yet",
+                  ),
+                  c1,
+                  c2,
+                )
+          )
         )
       | None => false
       }
@@ -464,6 +470,8 @@ let equality_with =
     | (Forall(_, _), _) => false
 
     // Forms with environments. (Note fix also has an environment and is handled above.)
+    | (Closure(_, e1), Closure(_, e2)) when ignore_environments =>
+      exp'(e1, e2)
     | (Closure(env1, e1), Closure(env2, e2)) when closures_by_id =>
       Environment.id_equal(env1, env2) && exp'(e1, e2)
     | (Closure(_, _), Closure(_, _)) =>
@@ -1399,10 +1407,8 @@ let equality_with =
     | (Invalid(s1), Invalid(s2)) => String.equal(s1, s2)
     | (Invalid(_), _) => false
     | (MultiHole(xs1), MultiHole(xs2))
-        when
-          List.length(xs1) == List.length(xs2)
-          && List.equal(any(alphas_exp, alphas_typ), xs1, xs2) =>
-      true
+        when List.length(xs1) == List.length(xs2) =>
+      List.equal(any(alphas_exp, alphas_typ), xs1, xs2)
     | (MultiHole(_), _) => false
     };
   }
@@ -1516,6 +1522,7 @@ let syntactic_settings = {
   ignore_explicit_unlabelling: false,
   expand_deferred_type_args: false,
   closures_by_id: true,
+  ignore_environments: false,
   ignore_filters: false,
   compare_annotations: false,
   ignore_unknown_provenance: false,
@@ -1543,6 +1550,7 @@ let semantic_settings = {
   ignore_explicit_unlabelling: true,
   expand_deferred_type_args: true,
   closures_by_id: true, // Ideally substitute all closures before using semantic equality
+  ignore_environments: false,
   ignore_filters: true,
   compare_annotations: false,
   ignore_unknown_provenance: true,

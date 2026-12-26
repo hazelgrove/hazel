@@ -70,6 +70,7 @@ module Model: {
     (
       Haz3lcore.Base.projector,
       ~editor_active: bool,
+      ~read_only: bool,
       ~indicated: option(Haz3lcore.Indicated.piece),
       ~selection_ids: list(Util.Id.t),
       ~error: bool,
@@ -86,6 +87,7 @@ module Model: {
       ~dynamics: Language.Dynamics.Map.t,
       ~sample_focus: Language.Sample.Focus.t,
       ~editor_active: bool,
+      ~read_only: bool,
       ~elaborated: option(Language.Exp.t),
       ~error_ids: list(Util.Id.t),
       ~warning_ids: list(Util.Id.t)
@@ -114,6 +116,9 @@ let mk_view:
     list(Util.Id.t)
   ) =>
   Haz3lcore.ProjectorBase.View.t;
+let local_action:
+  (int, Haz3lcore.Piece.projector, Haz3lcore.ProjectorBase.info, string) =>
+  Haz3lcore.Action.t;
 let split_views:
   (
     Haz3lcore.Action.t => Ui_effect.t(unit),

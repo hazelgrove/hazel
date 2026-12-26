@@ -190,6 +190,7 @@ module F =
         ~settings=Calc.get_value(settings),
         ~ctx=Calc.get_value(ctx) |> SemanticCtx.ctx_for_new_term,
         ~dynamics=Dynamics.Map.empty,
+        ~run=Unsettled,
         ~is_edited=true,
         ~stitch=Fn.id,
         ~is_dynamic_term=true,
@@ -332,6 +333,7 @@ module F =
           CodeEditable.Selection.get_cursor_info(
             ~inject=a => inject(ScrutUpdate(a)),
             ~selection=a,
+            ~takes=_ => true,
             model.scrut,
           );
         ScrutUpdate(ci);
@@ -381,6 +383,7 @@ module F =
         ~signal=
           fun
           | MakeActive => take_focus(Scrut()),
+        ~takes=_ => true,
         ~edit_mode=
           EditMode.Editable({
             inject: x => inject(ScrutUpdate(x)),

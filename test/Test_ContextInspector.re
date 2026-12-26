@@ -139,6 +139,9 @@ let types_at =
   );
 };
 
+/* Each row with its tags without the start of an id, which differs by the run. */
+let kinds_of_tag = List.map(~f=text_without_tag_ids);
+
 let tests = (
   "ContextInspector",
   [
@@ -308,13 +311,14 @@ let tests = (
         let inner = "let g : poly c -> c -> c = typfun b -> fun z -> z in x in 1";
         check(
           list(string),
-          "one that an implicit poly binds",
-          ["x:a", "y:b'", "z:b"],
+          "one that is quantified implicitly",
+          ["x:a", "y:b~", "z:b"],
           types_at(
             "let f : a -> b -> a = fun x -> fun y -> " ++ inner,
             ~at="z",
             ["x:", "y:", "z:"],
-          ),
+          )
+          |> kinds_of_tag,
         );
         check(
           list(string),
@@ -322,13 +326,14 @@ let tests = (
           [
             "Bad:err -> Res(err, ok)",
             "Good:ok -> Res(err, ok)",
-            "Nope:Opt(a')",
+            "Nope:Opt(a~)",
           ],
           types_at(
             "type Res(err, ok) = + Bad(err) + Good(ok) in type Opt(a) = + Nope + Has(a) in type a = Int in let z = 1 in z",
             ~at="z",
             ["Bad:", "Good:", "Nope:"],
-          ),
+          )
+          |> kinds_of_tag,
         );
         check(
           bool,
@@ -345,13 +350,14 @@ let tests = (
         check(
           list(string),
           "but not an alias's parameter",
-          ["type R(b)=+ C(b)", "y:b'"],
+          ["type R(b)=+ C(b)", "y:b~"],
           types_at(
             "type R(b) = + C(b) in let f : a -> b -> a = fun x -> fun y -> "
             ++ inner,
             ~at="z",
             ["type R", "y:"],
-          ),
+          )
+          |> kinds_of_tag,
         );
       },
     ),
