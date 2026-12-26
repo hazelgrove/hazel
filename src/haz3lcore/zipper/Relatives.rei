@@ -17,6 +17,7 @@ let remold_levels: (t, Sort.t) => t;
 /* regrout's sibling half, with the caret window's true boundary shapes */
 let regrout_siblings:
   (
+    ~caret: CaretBase.t,
     Util.Direction.t,
     ~l_shape: Nib.Shape.t=?,
     ~r_shape: Nib.Shape.t=?,
@@ -24,5 +25,6 @@ let regrout_siblings:
     Siblings.t
   ) =>
   Siblings.t;
-let regrout: (Util.Direction.t, t) => t;
+let regrout: (~caret: CaretBase.t, Util.Direction.t, t) => t;
+let absorb_shards: (Siblings.t, Ancestor.t) => (Siblings.t, Ancestor.t);
 let reassemble: t => t;

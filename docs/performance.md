@@ -411,7 +411,8 @@ evaluation after that edit with the cache of the first, and `unfinished`, a `(`
 typed there and the term made after it, which completes the item it is in. A
 family whose programs the fast parser cannot read may count only statics
 (`statics_only`), and one that grows a value rather than its text only `eval`
-(`eval_only`).
+(`eval_only`). `let chain` and `list` also count single passes that the page
+makes and these stages leave out, such as selecting all and formatting a result.
 
 **Work** is a count, not a time: V8's block coverage of the bundle, which is how
 often each function, loop body and branch ran (`bench/scaling/count_work.js`).

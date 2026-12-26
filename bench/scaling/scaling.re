@@ -44,6 +44,14 @@ type stage =
   | Edit
   /* evaluating the edited program with the cache of the evaluation before */
   | Reeval
+  | SelectAll
+  | Pending
+  | Indent
+  | Format
+  | Parent
+  | NextToken
+  | Caret
+  | Stream
   /* an edit with a `(`, which leaves an item unfinished: the action, then
      the term, for which that item is completed */
   | Unfinished;
@@ -57,6 +65,14 @@ let stage_name = (stage: stage): string =>
   | Eval => "eval"
   | Edit => "edit"
   | Reeval => "re-eval"
+  | SelectAll => "select all"
+  | Pending => "pending"
+  | Indent => "indent"
+  | Format => "format"
+  | Parent => "parent shards"
+  | NextToken => "next token"
+  | Caret => "local moves"
+  | Stream => "stream"
   | Unfinished => "unfinished"
   };
 
@@ -67,6 +83,14 @@ let expected = (stage: stage): float =>
   | MakeTerm
   | Statics
   | Syntax
+  | SelectAll
+  | Pending
+  | Indent
+  | Format
+  | Parent
+  | NextToken
+  | Caret
+  | Stream
   | Eval => 1.
   /* KNOWN EXCEPTION for every family. An edit should cost about the same
      whatever the size of the program (0, in #2771), but the editor redoes
@@ -378,7 +402,93 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       skip_uncounted();
       let (_, reeval) =
         count(() => evaluate(~prev=state.incr_eval, edited_info, edited));
-      [
+      /* Page actions the editor and evaluator stages above don't include.
+         The let chain grows both in depth and in number of lines. */
+      let page =
+        if (family.name == "let chain") {
+          let (_, select_all) =
+            count(() =>
+              Selection.selection_ids(
+                Select.all(model.state.zipper).selection,
+              )
+            );
+          let (ids, pending) =
+            count(() => EvalWorklist.pending_ids(cached.info_map));
+          /* Enough lines for the work at line breaks to stand out from
+             walking inside the tiles. Use the same pass as PrettySegment. */
+          let lines =
+            EditorWork.let_chain(4 * n) |> EditorWork.zipper_of |> Zipper.zip;
+          skip_uncounted();
+          let (_, indent) =
+            count(() =>
+              Indentation.fix_indentation_in_segment(Id.Map.empty, lines)
+            );
+          /* Stay within one definition. A local step should not have
+             to read the other definitions to find holes to jump to. */
+          let (_, caret) =
+            count(() => {
+              for (_i in 1 to n) {
+                ignore(
+                  update(
+                    ~settings,
+                    Move(Local(Left, ByChar)),
+                    cached,
+                    model,
+                  ),
+                );
+              }
+            });
+          let (_, stream) =
+            count(() =>
+              EvalWorklist.remove_streamed_ids(
+                {
+                  ...IncrEval.empty_outbox,
+                  completed: state.incr_eval,
+                },
+                ids,
+              )
+            );
+          [
+            (SelectAll, select_all),
+            (Pending, pending),
+            (Indent, indent),
+            (Caret, caret),
+            (Stream, stream),
+          ];
+        } else if (family.name == "list") {
+          /* The result editor formats the whole value. Use enough commas
+             that repeated scans stand out from constructing the output. */
+          let items =
+            family.text(16 * n) |> EditorWork.zipper_of |> Zipper.zip;
+          skip_uncounted();
+          let (_, format) =
+            count(() => PrettySegment.prettify(~root=Exp, items));
+          /* Each token step tries to rejoin parent shards. The parent
+             already has both brackets, regardless of the list length. */
+          let { siblings, ancestors }: Relatives.t =
+            model.state.zipper.relatives;
+          let parent = Ancestors.parent(ancestors) |> Option.get;
+          skip_uncounted();
+          let (_, parent_work) =
+            count(() => {
+              for (_i in 1 to n) {
+                ignore(Relatives.absorb_shards(siblings, parent));
+              }
+            });
+          /* Looking right should not inspect the growing prefix on the
+             left of the caret. */
+          let (_, next) =
+            count(() => {
+              for (_i in 1 to n) {
+                ignore(Zipper.Caret.nhbr_max_idx(Right, model.state.zipper));
+              }
+            });
+          [(Format, format), (Parent, parent_work), (NextToken, next)];
+        } else {
+          [];
+        };
+      page
+      @ [
         (Parse, parse),
         (MakeTerm, make_term),
         (Statics, statics),

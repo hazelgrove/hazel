@@ -65,7 +65,6 @@ module Update: {
     (
       ~settings: Language.CoreSettings.t,
       ~queue_worker: option(WorkerServer.Request.value => int),
-      ~is_edited: bool,
       ~pinned: option(list(Language.Id.t)),
       Haz3lcore.CachedStatics.t,
       Model.t

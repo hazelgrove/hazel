@@ -47,7 +47,7 @@ let caret_to_start = (z: t): t => {
 
 let regrout = (d: Direction.t, z: t): t => {
   assert(Selection.is_empty(z.selection));
-  let relatives = Relatives.regrout(d, z.relatives);
+  let relatives = Relatives.regrout(~caret=z.caret, d, z.relatives);
   {
     ...z,
     relatives,
@@ -216,6 +216,7 @@ let remold_regrout = (d: Direction.t, z: t, ~root): t => {
       List.is_empty(far_suf) ? None : window_bound(Right, mini_suf);
     let (mini_pre', mini_suf') =
       Relatives.regrout_siblings(
+        ~caret=z.caret,
         d,
         ~l_shape?,
         ~r_shape?,
@@ -237,16 +238,14 @@ let remold_regrout = (d: Direction.t, z: t, ~root): t => {
 
 /* Rescan ancestor-level siblings: converts standalone monotiles that
  * match a parent ancestor's missing shards, giving them the parent's
- * ID, then absorbs them into the parent via reassemble_parent-style
- * logic. This handles delimiters (e.g. =) re-inserted via paste with
- * fresh IDs that don't match their ancestor tile. */
+ * ID, then absorbs them into the parent. This handles delimiters
+ * such as = pasted with fresh IDs that differ from the ancestor's. */
 let rescan_parent_shards = (z: t): t => {
   /* For each ancestor, compute its missing shards as (token, index) pairs */
   let ancestor_missing = (a: Ancestor.t): list((string, int)) => {
-    let all_shards = fst(a.shards) @ snd(a.shards);
-    List.init(List.length(Ancestor.label(a)), ~f=Fn.id)
-    |> List.filter(~f=i => !List.mem(all_shards, i, ~equal=Int.equal))
-    |> List.map(~f=i => (List.nth_exn(Ancestor.label(a), i), i));
+    let tile = Ancestor.zip([], a);
+    Tile.missing_shard_indices(tile)
+    |> List.map(~f=i => (Tile.token(tile, i), i));
   };
 
   let convert_piece =
@@ -270,8 +269,7 @@ let rescan_parent_shards = (z: t): t => {
 
   /* Try converting sibs against target ancestor's missing shards.
    * If conversion happens, absorb converted shards into the target
-   * ancestor using reassemble_parent-style logic. Returns updated
-   * (sibs, target) or None if no conversion happened. */
+   * ancestor. Return None if no conversion happened. */
   let try_absorb =
       (sibs: Siblings.t, target: Ancestor.t)
       : option((Siblings.t, Ancestor.t)) => {
@@ -285,50 +283,7 @@ let rescan_parent_shards = (z: t): t => {
       if (new_sibs == sibs) {
         None;
       } else {
-        /* Absorb converted shards into target using split_by_matching */
-        let flatten_match =
-          Aba.fold_right(
-            (t: Tile.t, kid, (shards, kids)) =>
-              Aba.mk(t.shards @ shards, t.children @ [kid, ...kids]),
-            (t: Tile.t) => Aba.mk(t.shards, t.children),
-          );
-        let (l_match, r_match) =
-          new_sibs
-          |> Siblings.split_by_matching(target.Ancestor.id)
-          |> Tuple2.map(~f=Aba.trim);
-        let (target, new_l) =
-          switch (l_match) {
-          | None => (target, fst(new_sibs))
-          | Some((outer_l, match_l, inner_l)) =>
-            let (shards_l, kids_l) = flatten_match(match_l);
-            let target = {
-              ...target,
-              shards: target.shards |> Tuple2.map_fst(~f=ss => ss @ shards_l),
-              children:
-                target.children
-                |> Tuple2.map_fst(~f=kids =>
-                     Segment.inner_regrout(kids @ [outer_l, ...kids_l])
-                   ),
-            };
-            (target, inner_l);
-          };
-        let (target, new_r) =
-          switch (r_match) {
-          | None => (target, snd(new_sibs))
-          | Some((inner_r, match_r, outer_r)) =>
-            let (shards_r, kids_r) = flatten_match(match_r);
-            let target = {
-              ...target,
-              shards: target.shards |> Tuple2.map_snd(~f=ss => shards_r @ ss),
-              children:
-                target.children
-                |> Tuple2.map_snd(~f=kids =>
-                     Segment.inner_regrout([outer_r, ...kids_r] @ kids)
-                   ),
-            };
-            (target, inner_r);
-          };
-        Some(((new_l, new_r), target));
+        Some(Relatives.absorb_shards(new_sibs, target));
       };
     };
   };
@@ -399,7 +354,7 @@ let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t => 
         /* a delimiter that went to the form around the caret changes what
            stands after that form: a `;` ends the member it completes */
         |> (r => Relatives.remold_levels(r, root))
-        |> Relatives.regrout(d);
+        |> Relatives.regrout(~caret=z.caret, d);
       {
         ...z,
         /* unchanged pieces keep their pre-rescan objects (see restore_sibs_dirty) */
@@ -420,7 +375,8 @@ let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t => 
        * the updated relatives (no need to flatten/delete_parent since
        * try_absorb already restructured the ancestors in place). */
       let relatives =
-        Relatives.remold(z'.relatives, root) |> Relatives.regrout(d);
+        Relatives.remold(z'.relatives, root)
+        |> Relatives.regrout(~caret=z'.caret, d);
       {
         ...z',
         relatives: restore_relatives(z'.relatives, relatives),
@@ -1228,12 +1184,9 @@ module Caret = {
 
   /* Max internal index of the shard the caret is adjacent to */
   let nhbr_max_idx = (d: Direction.t, z: t): option(int) => {
-    let* t =
-      switch (d, neighbor_tokens(z)) {
-      | (Left, (Some(t), _)) => Some(t)
-      | (Right, (_, Some(t))) => Some(t)
-      | _ => None
-      };
+    /* Asking for both tokens splits the whole left prefix even on a
+       step to the right. */
+    let* t = neighbor_token(d, z);
     let max_idx = Token.length(t) - 2;
     max_idx < 0 ? None : Some(max_idx);
   };
