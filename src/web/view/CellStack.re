@@ -162,7 +162,8 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
         id,
         zipper,
       });
-    Option.map(Program.place(cell, p), ~f=zipper =>
+    /* The program as it is, if the item is gone from it. */
+    Option.value_map(Program.place(cell, p), ~default=whole, ~f=zipper =>
       CellEditor.Model.with_editor(
         {
           ...w,
@@ -215,10 +216,7 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
           },
         },
       };
-      focus(
-        select(s, next),
-        Option.value(put(next, local), ~default=whole),
-      );
+      focus(select(s, next), put(next, local));
     /* The first and last cell have no further neighbour. */
     | []
     | [_] => otherwise()
@@ -240,11 +238,7 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
           Option.map(pane(s, i), ~f=local => (i, local))
         )
       ) {
-      | Some((next, local)) =>
-        focus(
-          select(rest, next),
-          Option.value(put(next, local), ~default=whole),
-        )
+      | Some((next, local)) => focus(select(rest, next), put(next, local))
       /* None that is shown is left. */
       | None => focus(empty, whole)
       };
@@ -265,7 +259,7 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
       };
       let navigate = () => {
         let* local = CodeEditable.Update.update(~settings, a, local);
-        (with_pane(local), Option.value(put(id, local), ~default=whole));
+        (with_pane(local), put(id, local));
       };
       switch (a) {
       | Perform(Move(Vertical(v, ByChar)))
@@ -325,8 +319,7 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
             ~settings,
             ~mode=Editable,
             MainEditor(a),
-            was_active
-              ? whole : Option.value(put(id, local), ~default=whole),
+            was_active ? whole : put(id, local),
           );
         /* The action closes a menu, and the menu is the copy's. */
         (
