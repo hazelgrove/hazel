@@ -137,7 +137,7 @@ let typ_parts = (ty: typ_t): list(typ_t) =>
 
 /* Whether anything but types and the names they bind is in [ty]: an expression,
    a signature, or terms that did not parse. Found once for each type object. */
-let holds_other_terms: typ_t => bool = {
+let holds_other = (~count_wrappers): (typ_t => bool) => {
   /* VALID for good: it depends on the type alone. */
   let table = ObjectTable.create();
   let rec in_tpat = (tp: tpat_t) =>
@@ -171,7 +171,7 @@ let holds_other_terms: typ_t => bool = {
           tms,
           ~f=
             fun
-            | Typ(inner) => go(inner)
+            | Typ(inner) => count_wrappers || go(inner)
             | Exp(_)
             | Pat(_)
             | TPat(_)
@@ -216,6 +216,11 @@ let holds_other_terms: typ_t => bool = {
     };
   go;
 };
+
+/* The wrapper in MultiHole([Typ(t)]) is itself a visit for f_any.
+   Cache the two answers separately, including for shared parent types. */
+let holds_other_terms = holds_other(~count_wrappers=false);
+let holds_other_or_any = holds_other(~count_wrappers=true);
 
 /* map_eq maps a labeled entry's `=` annotation, which no term holds */
 let map_tuple_entry =
@@ -1061,16 +1066,14 @@ and Typ: {
         && phys_equal(f_tpat, continue)
         && phys_equal(f_label, continue)
         && phys_equal(f_eq, continue)) {
-      /* Even a hole containing only types has Any wrappers. Keep sharing
-         the walk of a type DAG, but don't skip those callbacks. */
-      let can_skip = ty =>
-        phys_equal(f_any, continue) && !holds_other_terms(ty);
-      if (can_skip(x)) {
+      let holds_visits =
+        phys_equal(f_any, continue) ? holds_other_terms : holds_other_or_any;
+      if (!holds_visits(x)) {
         x;
       } else {
         let table = ObjectTable.create();
         let f_typ = (cont, ty) =>
-          can_skip(ty)
+          !holds_visits(ty)
             ? ty : ObjectTable.find_or_add(table, ty, () => cont(ty));
         Typ.map_term(
           ~f_exp,
