@@ -1584,6 +1584,50 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
+        "variables quantified implicitly have the site where they are written",
+        `Quick,
+        () => {
+          let place = Id.mk();
+          let implicit = (salt, x) =>
+            IdTagged.mk_internal(
+              [Id.derive_implicit(~salt, place), place],
+              Var(x): TPat.term,
+            );
+          /* The variable of a `poly` and that of its definition's `typfun`,
+             where the name means a third. */
+          let ctx =
+            List.fold(
+              [implicit("poly", t), implicit("typfun", renamed("T", 1))],
+              ~init=Ctx.empty,
+              ~f=(ctx, tp) =>
+              Typ.bind_binders(ctx, [tp])
+            )
+            |> Ctx.extend_tvar(_, abstract(renamed("T", 2)));
+          let (first, second, again) = (Id.mk(), Id.mk(), Id.mk());
+          let ty =
+            Prod([
+              Unlabeled(var_at(first, t)),
+              Unlabeled(var_at(second, renamed("T", 1))),
+              Unlabeled(var_at(again, t)),
+            ])
+            |> Typ.temp;
+          let uses = [first, second, again];
+          check(
+            list(option(testable_id)),
+            "one site",
+            List.map(uses, ~f=_ => Some(place)),
+            sites_at(~ctx, uses, ty),
+          );
+          let tag = "T~" ++ Id.str3(place);
+          check(
+            list(option(string)),
+            "a tag for each variable",
+            [Some(tag), Some(tag ++ "'"), Some(tag)],
+            shown_at(~ctx, uses, ty),
+          );
+        },
+      ),
+      test_case(
         "a builtin shadowed in ctx is tagged with a prime, not an id",
         `Quick,
         () => {

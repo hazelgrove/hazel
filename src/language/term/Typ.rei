@@ -316,13 +316,15 @@ type shown_var = {
   /* Set when [written], read where the variable occurs, would mean
      another binding: text to show after it, telling the two apart. For a
      variable with a site, `~` and the start of the site's id, as much of
-     it as tells apart the sites of that name in the types shown together;
-     otherwise primes, one more for each such binding of the name in the
+     it as tells apart the sites of that name in the types shown together, and
+     a prime for each variable before it that has the same site (that of an
+     implicit `poly` and that of its definition's `typfun` do); otherwise primes, one more for each such binding of the name in the
      type. */
   tag: option(string),
   /* Where it is bound in the program: by a binder in the type, whose id is
      that of the `typfun`, alias or annotation it came from, or in the
-     context. None for a builtin, for an unbound name, and for a binder
+     context. For a variable that is quantified implicitly, where it is first
+     written (IdTagged.place). None for a builtin, for an unbound name, and for a binder
      whose id was lost (see all_ids_temp). */
   site: option(Id.t),
 };

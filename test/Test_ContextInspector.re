@@ -294,15 +294,25 @@ let tests = (
       `Quick,
       () => {
         let inner = "let g : poly c -> c -> c = typfun b -> fun z -> z in x in 1";
+        /* Each tag without the start of an id, which differs by the run. */
+        let kinds_of_tag =
+          List.map(~f=row =>
+            switch (String.lsplit2(row, ~on='~')) {
+            | Some((before, id)) when String.length(id) >= 3 => before ++ "~"
+            | Some(_)
+            | None => row
+            }
+          );
         check(
           list(string),
-          "one that an implicit poly binds",
-          ["x:a", "y:b'", "z:b"],
+          "one that is quantified implicitly",
+          ["x:a", "y:b~", "z:b"],
           types_at(
             "let f : a -> b -> a = fun x -> fun y -> " ++ inner,
             ~at="z",
             ["x:", "y:", "z:"],
-          ),
+          )
+          |> kinds_of_tag,
         );
         check(
           bool,
@@ -319,13 +329,14 @@ let tests = (
         check(
           list(string),
           "but not an alias's parameter",
-          ["type R(b)=+ C(b)", "y:b'"],
+          ["type R(b)=+ C(b)", "y:b~"],
           types_at(
             "type R(b) = + C(b) in let f : a -> b -> a = fun x -> fun y -> "
             ++ inner,
             ~at="z",
             ["type R", "y:"],
-          ),
+          )
+          |> kinds_of_tag,
         );
       },
     ),
