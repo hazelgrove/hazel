@@ -63,6 +63,9 @@ module CodeScroll: {
   let reveal_delta:
     (~left: float, ~right: float, ~el_left: float, ~el_right: float) => float;
 };
+/** Reveal the element in each vertical scroll container without moving horizontally. */
+let scroll_vertically_into_view_ancestors:
+  Js_of_ocaml.Js.t(Js_of_ocaml.Dom_html.element) => unit;
 let caret_in_view: unit => bool;
 let scroll_cursor_into_view_if_needed: unit => unit;
 let main_scroll_top: unit => float;

@@ -1,0 +1,84 @@
+/* Left of the program and its focus bar. Both page bars stay full width. */
+#page:has(> #outline-sidebar) {
+  grid-template-columns: auto minmax(0, 1fr) fit-content(18em);
+}
+
+#page:has(> #outline-sidebar) > :is(#top-bar, #bottom-bar) {
+  grid-column: 1 / -1;
+}
+
+#page:has(> #outline-sidebar) > :is(#sample-focus-bar, #main) {
+  grid-column: 2;
+}
+
+#page:has(> #outline-sidebar) > #sidebars {
+  grid-column: 3;
+}
+
+#outline-sidebar {
+  grid-row: 2 / span 2;
+  grid-column: 1;
+  display: flex;
+  flex-direction: column;
+  width: min(14em, 28vw);
+  background: var(--surface-default);
+  border-right: 1px solid var(--border-default);
+  color: var(--text-default);
+  min-height: 0;
+}
+
+.outline-header {
+  display: flex;
+  align-items: center;
+  padding: 0.8em 1em;
+  font-size: 0.8em;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-strong);
+}
+
+.outline-empty {
+  padding: 0 1em;
+  font-size: 0.85em;
+}
+
+.outline-body {
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  padding: 0 0.35em 0.65em;
+  font-family: var(--code-font);
+  font-size: 0.8em;
+}
+
+.outline-row {
+  display: flex;
+  align-items: center;
+  min-height: 1.9em;
+  padding: 0.15em 0.45em 0.15em calc(0.25em + var(--depth) * 1.2em);
+  cursor: pointer;
+  white-space: nowrap;
+  border-radius: 0.25em;
+}
+
+.outline-row:hover {
+  background: var(--surface-raised);
+}
+
+.outline-row[aria-current] {
+  background: var(--shard-selected);
+}
+
+.outline-glyph {
+  flex: none;
+  width: 1.6em;
+  font-weight: 600;
+  text-align: center;
+  color: var(--text-strong);
+}
+
+.outline-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

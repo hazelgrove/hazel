@@ -997,6 +997,19 @@ module View = {
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
       export_all: Export.export_all,
     };
+    let outline =
+      switch (editors) {
+      | Scratch(m)
+      | Documentation(m) =>
+        switch (List.nth_exn(m.scratchpads, m.current).kind) {
+        | Code({ editor, outline, _ }) =>
+          OutlineControl.view(~globals, editor, Lazy.force(outline))
+        | Drv(_) => Node.none
+        }
+      | Tutorial(_)
+      | Exercises(_)
+      | Config(_) => Node.none
+      };
     let bottom_bar = CursorInspector.view(~globals, cursor);
     let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =
@@ -1092,6 +1105,7 @@ module View = {
         ],
         editors_view,
       ),
+      outline,
       sidebar,
       bottom_bar,
       ContextInspector.view(~globals, cursor.info),

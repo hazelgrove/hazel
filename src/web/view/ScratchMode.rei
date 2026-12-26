@@ -3,6 +3,8 @@ module Scratchpad: {
   type code = {
     editor: CellEditor.Model.t,
     agent: Agent.Model.t,
+    outline:
+      [@opaque] [@sexp.opaque] [@yojson.opaque] Lazy.t(OutlineControl.t),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type kind =
