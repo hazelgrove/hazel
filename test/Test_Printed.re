@@ -1378,6 +1378,19 @@ let tests = (
       },
     ),
     test_case(
+      "Law.read_back keeps postfix hole_parens_id when collapsing doubled parens",
+      `Quick,
+      () => {
+        let e = read("x:a b((c)) + 1");
+        check(
+          string,
+          "reprinted without concave grout before the parentheses",
+          "x:a ⧖b(c) + 1",
+          Law.show(Law.read_back(e)),
+        );
+      },
+    ),
+    test_case(
       "The law reads each entry of a sum, also a second one of a name",
       `Quick,
       () => {
@@ -1387,6 +1400,52 @@ let tests = (
         check(bool, "equal", false, Printed.equal.exp(one, other));
         check(bool, "itself", true, Law.same_read_back(one, one));
       },
+    ),
+    test_case(
+      "A hole applied to parentheses is not a piece beside them", `Quick, () =>
+      List.iter(
+        [
+          ("x:a ⧖b(()) + 1", "x:a ⧖b (()) + 1"),
+          ("x:a ⧖b(Int) + 1", "x:a ⧖b (Int) + 1"),
+          ("x:a ⧖b(c) + 1", "x:a ⧖b (c) + 1"),
+        ],
+        ~f=((applied, beside)) => {
+          let applied = read(applied);
+          /* the same pieces, without what tells that the last is a postfix */
+          let beside_it =
+            Language.Exp.map_term(
+              ~f_typ=
+                (continue, t) =>
+                  switch (t.term) {
+                  | Parens(_) => {
+                      ...continue(t),
+                      annotation: IdTagged.IdTag.fresh(),
+                    }
+                  /* only the parentheses are changed */
+                  | _ => continue(t)
+                  },
+              applied,
+            );
+          check(
+            bool,
+            "another print",
+            false,
+            String.equal(Law.show(applied), Law.show(beside_it)),
+          );
+          check(
+            bool,
+            beside,
+            Law.same_read_back(applied, beside_it),
+            Printed.equal.exp(applied, beside_it),
+          );
+          check(
+            bool,
+            "itself",
+            true,
+            Printed.equal.exp(applied, Law.read_back(applied)),
+          );
+        },
+      )
     ),
     print_reads_back_test,
     ...Law.tests @ normal_form_tests,
