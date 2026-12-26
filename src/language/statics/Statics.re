@@ -4178,7 +4178,10 @@ and uexp_to_info_map_core =
               /* Marked on the definition, unless it fits what the signature
                  says of the types that the module defines. */
               let m =
-                switch (differs, differs_from(expected_with(~as_=Fn.id, redefined))) {
+                switch (
+                  differs,
+                  differs_from(expected_with(~as_=Fn.id, redefined)),
+                ) {
                 | (Some(expected), Some(_)) =>
                   add_info(
                     IdTagged.ids(def),

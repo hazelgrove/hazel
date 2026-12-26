@@ -712,10 +712,7 @@ let type_members_that_differ = {
     (
       "another type that is of neither",
       m(~signature="type U = [T]", "type U = String"),
-      Errors([
-        differs("Int"),
-        differs(~at="String", ~name="U", "[Int]"),
-      ]),
+      Errors([differs("Int"), differs(~at="String", ~name="U", "[Int]")]),
     ),
   ]
   |> List.map(~f=((name, program, expected)) =>
