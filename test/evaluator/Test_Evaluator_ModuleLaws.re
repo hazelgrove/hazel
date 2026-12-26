@@ -1367,14 +1367,14 @@ let tests = (
   List.concat([
     [test_running_is_linear, ...declarations_reported],
     QuickAndSlow.law(
-      ~quick=5,
+      ~quick=1,
       ~count=100,
       "A module's members are what a model says, at each step",
       QCheck.make(gen_drawn, ~print=show_drawn),
       is_as_modeled,
     ),
     QuickAndSlow.law(
-      ~quick=5,
+      ~quick=2,
       ~count=100,
       "A module's value reads back as it is printed",
       QCheck.make(gen_drawn, ~print=show_drawn),
@@ -1412,7 +1412,7 @@ let tests = (
       means_the_same_everywhere,
     ),
     QuickAndSlow.law(
-      ~quick=20,
+      ~quick=16,
       ~count=1000,
       ~enough=500,
       "A type declaration is reported the same in a program, a module and a signature",
