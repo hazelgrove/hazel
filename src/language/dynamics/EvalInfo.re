@@ -84,9 +84,13 @@ let around_pinned =
           switch (Id.Map.find(info_map, id)) {
           | None => (ids, present)
           | Some(info) =>
+            /* An implicit typfun has no tile, but the evaluator caches it
+               with the same dependencies as a written one. */
             let ids =
               List.fold_left(
-                [id, ...Info.ancestors_of(info)], ~init=ids, ~f=(ids, id) =>
+                [id, ...Info.all_ancestors_of(info)],
+                ~init=ids,
+                ~f=(ids, id) =>
                 Id.Map.set(ids, ~key=id, ~data=())
               );
             (ids, [id, ...present]);

@@ -1937,6 +1937,23 @@ let test_module_probe_captures = () => {
   );
 };
 
+let check_retyped_calls = exp => {
+  let calls = Test_Evaluator_Prelude.calls_made(~step_limit=10_000, exp);
+  Alcotest.(check(int))("the outer and inner calls", 2, List.length(calls));
+  List.iter(
+    calls,
+    ~f=call => {
+      let pinned = Some(call);
+      let p = {
+        ...Test_Evaluator_Prelude.no_probes,
+        pinned,
+      };
+      let edited = Option.value_exn(retype_pinned(~index=0, ~pinned, exp));
+      check_runs([(p, exp), (p, edited)]);
+    },
+  );
+};
+
 /* A module has several syntax ids. Pick the order that used to let
    another id overwrite the pin on its inserted signature cast. */
 let test_pin_in_module = () => {
@@ -1961,21 +1978,12 @@ let test_pin_in_module = () => {
          | _ => continue(e)
          }
        );
-  let calls = Test_Evaluator_Prelude.calls_made(~step_limit=10_000, exp);
-  Alcotest.(check(int))("the outer and inner calls", 2, List.length(calls));
-  List.iter(
-    calls,
-    ~f=call => {
-      let pinned = Some(call);
-      let p = {
-        ...Test_Evaluator_Prelude.no_probes,
-        pinned,
-      };
-      let edited = Option.value_exn(retype_pinned(~index=0, ~pinned, exp));
-      check_runs([(p, exp), (p, edited)]);
-    },
-  );
+  check_retyped_calls(exp);
 };
+
+let test_pin_in_implicit_typfun = () =>
+  parse("let f : a -> a = fun x -> (fun y -> y)(x) in f@<Int>(1)")
+  |> check_retyped_calls;
 
 let tests = (
   "Evaluator.IncrTypes",
@@ -1990,6 +1998,11 @@ let tests = (
       "Retyping a pinned call inside a module with an inserted cast",
       `Quick,
       test_pin_in_module,
+    ),
+    Alcotest.test_case(
+      "Retyping a pinned call under an implicit type abstraction",
+      `Quick,
+      test_pin_in_implicit_typfun,
     ),
     Alcotest.test_case(
       "Ids at which the program has another term",
