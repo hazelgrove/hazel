@@ -33,6 +33,8 @@ type var_entry = {
      and for a value that is no module. Written by the module's first name
      (Typ.canonical_path), which is bound where this one is. */
   stands_for: option(TermBase.typ_t),
+  /* The same for paths through this module, by their labels. */
+  member_aliases: list((list(string),TermBase.typ_t)),
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -679,6 +681,7 @@ let add_ctrs_with_params =
           id: List.hd_exn(ann.ids),
           typ: quantify_params(List.concat(param_groups), typ),
           custom_statics: None,
+          member_aliases: [],
           stands_for: None,
         }),
       );
@@ -687,17 +690,18 @@ let add_ctrs_with_params =
   );
 };
 
-let note_modules = (notes: list((TyVar.t, TermBase.typ_t)), ctx: t): t => {
+let note_modules = (notes: list((TyVar.t, option(TermBase.typ_t),list((list(string),TermBase.typ_t)))), ctx: t): t => {
+  let notes = List.map(notes,~f=((name,path,members))=>(name,(path,members)));
   let rec go = (notes, entries) =>
     switch (notes, entries) {
     | ([], _)
     | (_, []) => entries
     | ([_, ..._], [VarEntry(entry), ...rest]) =>
       switch (List.Assoc.find(notes, entry.name, ~equal=TyVar.equal)) {
-      | Some(module_) => [
+      | Some((module_,member_aliases)) => [
           VarEntry({
             ...entry,
-            stands_for: Some(module_),
+            stands_for: module_,member_aliases,
           }),
           ...go(
                List.Assoc.remove(notes, entry.name, ~equal=TyVar.equal),

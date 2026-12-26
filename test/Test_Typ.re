@@ -1252,6 +1252,7 @@ let bind_tvar_tests = {
                 /* A module's would be in the types' scope. */
                 typ: Typ.fresh(Atom(Int)),
                 custom_statics: None,
+                member_aliases: [],
                 stands_for: None,
               }),
             );
@@ -1523,6 +1524,7 @@ let bind_tvar_tests = {
                 id: m,
                 typ: Unknown(Internal) |> Typ.temp,
                 custom_statics: None,
+                member_aliases: [],
                 stands_for: None,
               }),
             );

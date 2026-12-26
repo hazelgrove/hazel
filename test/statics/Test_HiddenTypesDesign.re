@@ -1,10 +1,7 @@
 open Language;
 open Test_ModuleDesign;
 
-/* Types that a signature hides, `type T` without a definition: programs, and
-   what each is to give. The language has no such types yet, so [cases] is in no
-   suite: the pull request that adds them adds it to [tests] below. Until then
-   [tests] only checks that the programs can be read. */
+/* The current answer, and where relevant what a path with calls would allow. */
 
 type gives =
   | Gives({
@@ -53,6 +50,8 @@ let stack = "module Stack : { type T(a); let empty : poly a -> T(a); let push : 
 let bag = "module Bag : { type Elem = Int; type T; let empty : T; let add : (Elem, T) -> T; let sum : T -> Elem } =\n  { type Elem = Int; type T = [Int]; let empty = []; let add(x, b) = x :: b; let sum(b) = case b | [] => 0 | x :: _ => x end } in\n";
 let set = "module Set : { type T; let empty : T; let add : (Int, T) -> T } =\n  { type T = [Int]; let empty = []; let add(x, s) = x :: s } in\n";
 
+let db = "module Db : { type T; let get : T -> Int; let put : Int -> T } = { type T = Int; let get(n) = n; let put(n) = n } in\n";
+let views = db ++ "type Reader(t) = { let get : t -> Int } in type Writer(t) = { let put : Int -> t } in module Read : Reader(Db.T) = Db in module Write : Writer(Db.T) = Db in ";
 let programs: list((string, list(row))) = [
   (
     "hiding at all",
@@ -433,6 +432,11 @@ let programs: list((string, list(row))) = [
       ),
     ],
   ),
+  ("sharing a type between views", [
+      row("read what the other view wrote", views ++ "Read.get(Write.put(3))",Gives({ty:"Int",value:"3"})),
+      row("the parameter is still hidden",views ++ "Read.get(3)",Errors(["3: Expecting type Db.T but got inconsistent type Int"])),
+      row("read and write with a manifest member",db ++ "module Read : { type T = Db.T; let get : T -> Int } = Db in module Write : { type T = Db.T; let put : Int -> T } = Db in Read.get(Write.put(4))", Gives({ty:"Int",value:"4"})),
+  ]),
   (
     "to tell two answers apart",
     [
@@ -659,41 +663,18 @@ let cases =
   )
   @ [steps_where_hidden];
 
-/* The hidden types of a program with a hole for a definition, which can be read
-   already. */
-let with_holes = (program: string): string =>
-  Str.global_replace(
-    Str.regexp("\\(type [A-Z][A-Za-z]*\\((a)\\)?\\) *\\(;\\|}\\)"),
-    "\\1 = ? \\3",
-    program,
-  );
-
-let tests = (
-  "Statics.HiddenTypesDesign",
-  [
-    Alcotest.test_case(
-      "each program can be read, and has its own name",
-      `Quick,
-      () => {
-        let rows = List.concat_map(programs, ~f=snd);
-        List.iter(rows, ~f=({ name, program, _ }) =>
-          switch (read(with_holes(program))) {
-          | _ => ()
-          | exception e =>
-            Alcotest.fail(
-              name ++ ": " ++ Exn.to_string(e) ++ "\n" ++ program,
-            )
-          }
-        );
-        Alcotest.(check(option(string)))(
-          "a name twice",
-          None,
-          List.find_a_dup(
-            List.map(rows, ~f=({ name, _ }) => name),
-            ~compare=String.compare,
-          ),
-        );
-      },
-    ),
-  ],
-);
+let tests = ("Statics.HiddenTypesDesign",cases);
+let checker_tests = ("Statics.HiddenMembers",[
+  Alcotest.test_case("aliases and nested modules use the original type",`Quick,()=>{
+    let program = a ++ "module B = A in module P = { module I = B } in A.read(P.I.start)";
+    Alcotest.(check(list(string)))(program,[],errors_by_term(program));
+  }),
+  Alcotest.test_case("checking a body uses the representation",`Quick,()=>{
+    let program = "module A : { type T; let x : T } = { type T = Int; let x = true } in 1";
+    Alcotest.(check(list(string)))(program,["true: ExpectationMismatch"],errors_by_term(program));
+  }),
+  Alcotest.test_case("two parameterized views keep their common type",`Quick,()=>{
+    let program = views ++ "Read.get(Write.put(1))";
+    Alcotest.(check(list(string)))(program,[],errors_by_term(program));
+  }),
+]);

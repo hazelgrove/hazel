@@ -1042,13 +1042,6 @@ let member_as_written =
     : t =>
   project(Var(TyVar.of_written(name)) |> temp, path);
 
-/* [ty], the type of an item of a signature, with each mention of a member in
-   [siblings], given as the name it is bound as and what it is called, made a
-   reference to the member by where it is: the type `T` is `this.T`, and the
-   path `I.T`, projected from the module `I`, `this.I.T`. Inside a signature in
-   [ty] the member is as many signatures further out. */
-let to_member_refs =
-    (~siblings: list((TyVar.t, Grammar.member_root))): (t => t) => {
   /* The variable a path is projected from, and its labels. */
   let rec path_of = (~labels=[], ty: t): option((TyVar.t, list(string))) =>
     switch (term_of(ty)) {
@@ -1060,6 +1053,13 @@ let to_member_refs =
     /* No other form is a path. */
     | _ => None
     };
+/* [ty], the type of an item of a signature, with each mention of a member in
+   [siblings], given as the name it is bound as and what it is called, made a
+   reference to the member by where it is: the type `T` is `this.T`, and the
+   path `I.T`, projected from the module `I`, `this.I.T`. Inside a signature in
+   [ty] the member is as many signatures further out. */
+let to_member_refs =
+    (~siblings: list((TyVar.t, Grammar.member_root))): (t => t) => {
   let reference = (~up: int, ty: t): option(t) => {
     let (_, rewrap) = unwrap(ty);
     Option.bind(path_of(ty), ~f=((x, labels)) =>
@@ -1478,6 +1478,7 @@ let bind_value =
       id,
       typ,
       custom_statics,
+      member_aliases: [],
       stands_for: None,
     }),
   ),
@@ -1928,6 +1929,7 @@ let keep_values_written = (ctx: Ctx.t, names: list(Var.t)): Ctx.t =>
         id: Id.invalid,
         typ: Unknown(Internal) |> temp,
         custom_statics: None,
+        member_aliases: [],
         stands_for: None,
       }),
     )
@@ -3919,8 +3921,14 @@ let rec canonical_path = (ctx: Ctx.t, path: t): t => {
     |> Option.value(~default=path)
   | ProdProjection(left, label) =>
     let canonical = canonical_path(ctx, left);
-    phys_equal(canonical, left)
-      ? path : ProdProjection(canonical, label) |> rewrap;
+    let path = phys_equal(canonical,left) ? path : ProdProjection(canonical,label) |> rewrap;
+    switch(path_of(path)){
+    | Some((root,labels)) =>
+      Ctx.lookup_var_named(ctx,root)
+      |> Option.bind(~f=(entry:Ctx.var_entry)=>List.Assoc.find(entry.member_aliases,labels,~equal=List.equal(String.equal)))
+      |> Option.value(~default=path)
+    | None => path
+    };
   /* No other form is a path. */
   | _ => path
   };
@@ -4626,7 +4634,7 @@ and normalize_term =
         weak_head_normalize(~apply, ~forms=?shared, ctx, ty)
       );
     phys_equal(reduct, ty)
-      ? ProdProjection(normalize(ctx, tuple), label) |> rewrap
+      ? (Option.is_some(name_of(ty)) ? ty : ProdProjection(normalize(ctx, tuple), label) |> rewrap)
       : normalize(ctx, reduct) |> named(~by=by_itself());
   | ProdExtension(t1, t2) =>
     let reduct = weak_head_normalize(~apply, ~forms=?shared, ctx, ty);
