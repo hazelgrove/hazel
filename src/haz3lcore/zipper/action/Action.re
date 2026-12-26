@@ -195,6 +195,7 @@ type t =
   /* indent/dedent the caret's line (or all selected lines) one level */
   | AdjustIndent(Direction.t, indent_gate)
   | ToggleLineComment
+  | EditEntries(list(Util.Id.t), EntryEdit.op)
   | Structural(Structural.t);
 
 module Failure = {
@@ -234,6 +235,7 @@ let is_edit: t => bool =
   | Buffer(Accept | Clear | Set(_))
   | Format(_)
   | AdjustIndent(_, _)
+  | EditEntries(_)
   | Structural(_)
   | ToggleLineComment => true
   | Copy
@@ -297,6 +299,7 @@ let is_historic: t => bool =
   | Introduce
   | Format(_)
   | AdjustIndent(_, _)
+  | EditEntries(_)
   | Structural(_)
   | ToggleLineComment => true
   | Project(p) =>
@@ -340,6 +343,7 @@ let should_animate: t => bool =
   | Buffer(Accept | Clear | Set(_))
   | Copy
   | Move(_)
+  | EditEntries(_)
   | Structural(_)
   | Probe(_)
   | Format(_)
