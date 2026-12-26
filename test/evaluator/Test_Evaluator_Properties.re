@@ -310,8 +310,8 @@ let known_faults = {
       parse_exp(expected),
     );
   [
-    /* The member is matched with the field, as if by an annotation. Still there
-       with the new modules. */
+    /* The member is matched with the field, as if by an annotation. Repaired by
+       the new modules. */
     known_fault("a member with the name of its value's only field", () =>
       gives("3", "module M = { let a = (a=3) } in M.a.a")
     ),

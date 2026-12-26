@@ -53,6 +53,18 @@ module CV: {
     ValueCheckerEVMode.result;
 };
 let check_value:
-  (~in_closure: unit => unit=?, Environment.t(Exp.t), DHExp.t) =>
+  (
+    ~mode:
+      [
+        | `Environment
+        | `Substitution
+      ]
+        =?,
+    ~in_closure: unit => unit=?,
+    Environment.t(Exp.t),
+    DHExp.t
+  ) =>
   ValueCheckerEVMode.inner_result;
+/* Whether a result is evaluated to the end: nothing in it is stuck but in the
+   body of a function. */
 let is_value: Exp.t => bool;

@@ -172,10 +172,7 @@ let apply_change = (change: change, t: Typ.t): option(Typ.t) => {
         Option.is_some(payload) ? None : Some(Typ.fresh(Atom(Bool)));
       with_term(
         Sum(
-          List.rev([
-            ConstructorMap.Variant(name, ann, payload),
-            ...earlier,
-          ]),
+          List.rev([ConstructorMap.Variant(name, ann, payload), ...earlier]),
         ),
       );
     | [Variant(_) | BadEntry(_), ..._]
@@ -545,6 +542,25 @@ let apply_at_another_type = (index, exp: Exp.t): option(Exp.t) => {
   );
 };
 
+/* An expression replaced by a literal, mostly of another type */
+let misplace = (index, exp: Exp.t): option(Exp.t) => {
+  let literal: Exp.term =
+    switch (index mod 3) {
+    | 0 => Atom(Int(Bigint.of_int(42)))
+    | 1 => Atom(Bool(true))
+    | _ => Atom(String("s"))
+    };
+  change_exp(
+    index / 3,
+    e =>
+      Some({
+        ...e,
+        term: literal,
+      }),
+    exp,
+  );
+};
+
 type edit =
   | Type(int, change, place)
   | Spell_out(int)
@@ -557,7 +573,8 @@ type edit =
   | Add(int, bool)
   | Delete(int)
   | Swap(int)
-  | Apply(int);
+  | Apply(int)
+  | Misplace(int);
 
 let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
   let (edited, otherwise) =
@@ -585,6 +602,7 @@ let rec apply = (edit: edit, exp: Exp.t): Exp.t => {
     | Delete(index) => (delete_definition(index, exp), None)
     | Swap(index) => (swap_definitions(index, exp), None)
     | Apply(index) => (apply_at_another_type(index, exp), None)
+    | Misplace(index) => (misplace(index, exp), None)
     };
   switch (edited, otherwise) {
   | (Some(edited), _) => edited
@@ -631,17 +649,20 @@ let show =
   | Delete(index) => Printf.sprintf("definition %d deleted", index)
   | Swap(index) =>
     Printf.sprintf("definition %d swapped with the next", index)
-  | Apply(index) => Printf.sprintf("application %d at another type", index);
+  | Apply(index) => Printf.sprintf("application %d at another type", index)
+  | Misplace(index) =>
+    Printf.sprintf("expression %d replaced by a literal", index);
 
 let gen = (st): edit => {
   let index = QCheck.Gen.int_range(0, 999, st);
   if (percent(50, st)) {
-    switch (QCheck.Gen.int_range(0, 5, st)) {
+    switch (QCheck.Gen.int_range(0, 6, st)) {
     | 0 => Rename(index, percent(70, st))
     | 1 => Add(index, percent(60, st))
     | 2 => Delete(index)
     | 3 => Swap(index)
     | 4 => Spell_out(index)
+    | 5 => Misplace(index)
     | _ => Apply(index)
     };
   } else if (percent(35, st)) {

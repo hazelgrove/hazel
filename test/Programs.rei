@@ -11,9 +11,12 @@ open Language;
      functions and modules; patterns of several names; one or two recursive
      functions, a call always on a smaller argument; functions with their
      parameter on the left,
-   - modules with a signature or without, in modules, read by `M.x` or by their
-     labels; aliases of aliases, a recursive type, fields of a tuple as written,
-     folds,
+   - modules with a signature or without, in modules and in signatures, read by
+     `M.x` or by their labels, and with a type that has parameters, `M.T(Int)`;
+     aliases of aliases, a recursive type, one with a parameter, fields of a
+     tuple as written, folds,
+   - constructors without their argument, functions given one argument of two, by
+     its place or its label, and `option_bind`,
    - what leaves out a part (`if`, `case`, `&&`, `||`), with definitions in it,
    - functions and modules that leave their quantifiers out, those of
      Test_ImplicitQuantificationLaws, used with `@<...>`, mostly at two types,
@@ -45,6 +48,11 @@ type options = {
   /* definitions that leave their quantifiers out. Not in `gen_typed`, which does
      not declare the aliases that their types are written with. */
   quantifiers: bool,
+  /* types left unknown: `?` as a type, as a label and for a value, a parameter
+     whose type nothing says, and an empty list, an option or a use of the type
+     with a parameter without its type. Without this a few of the last two are there all the same, and what
+     `option_bind` takes and gives is always unknown. */
+  unknowns: bool,
   /* how many definitions there are at most at the top, and under 3 the fuel
      of expressions */
   size: int,
