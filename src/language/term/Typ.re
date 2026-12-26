@@ -654,9 +654,7 @@ let nameless = (ty: t): t =>
     ? map_term(
         ~f_typ=
           TypWalk.once((continue, ty) =>
-            continue(
-              is_nameless(ty) ? ty : IdTagged.with_called([], ty),
-            )
+            continue(is_nameless(ty) ? ty : IdTagged.with_called([], ty))
           ),
         ty,
       )

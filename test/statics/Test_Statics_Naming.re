@@ -1684,7 +1684,8 @@ let rec gen_of_shape =
       switch (self) {
       | None => pick(["Tree", "Wood"], rs)
       | Some(self) =>
-        let node = rest => sprintf("+ Leaf + Node(%s, %s)", sub(Number), rest);
+        let node = rest =>
+          sprintf("+ Leaf + Node(%s, %s)", sub(Number), rest);
         below(2, rs) == 0 ? node(self) : node(node(self));
       }
     }

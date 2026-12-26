@@ -2734,7 +2734,8 @@ let second_names =
         show_outcome(by_first),
         show_outcome(by_second),
       );
-      let expected = value_and_errors(~by_term=false, by_names(drawn, ~at=0, ~value=0));
+      let expected =
+        value_and_errors(~by_term=false, by_names(drawn, ~at=0, ~value=0));
       List.for_all(
         List.cartesian_product([0, 1, 2], [0, 1, 2]),
         ~f=((at, value)) => {
