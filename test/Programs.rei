@@ -5,9 +5,8 @@ open Language;
    one part reads another:
 
    - type functions applied at several types, aliases, annotations that say less
-     than is known (`?`), sums, also with a constructor twice, and labels that
-     an annotation gives to an expression without them; a label can be written
-     `_` or be a hole,
+     than is known (`?`), sums, and labels that an annotation gives to an
+     expression without them; a label can be written `_` or be a hole,
    - `let`, `type`, `use`, `test` and `module` at the top, inside expressions,
      functions and modules; patterns of several names; one or two recursive
      functions, a call always on a smaller argument; functions with their
@@ -20,7 +19,8 @@ open Language;
    - functions from Void, the most of them a `case` without rules,
    - what leaves out a part (`if`, `case`, `&&`, `||`), with definitions in it,
    - functions and modules that leave their quantifiers out, those of
-     Test_ImplicitQuantificationLaws, used with `@<...>`, mostly at two types,
+     Test_ImplicitQuantificationLaws, used with `@<...>`, mostly at two types;
+     a type function, or one in a tuple of one label, also without the label,
    - derivation terms that quote others, functions taken out of a list of
      labeled tuples, modules of which only a type is used, and values that are
      thrown away.
@@ -35,10 +35,11 @@ type options = {
      type hide each other. Not inside a module with a signature. */
   shadows: bool,
   /* parts that never get a value: holes, unbound names, divisions by zero and
-     casts that fail. Unbound names are static errors. Without this there is a
-     hole only as a value of a type function's parameter, of the recursive
-     type where modules hide its constructors, or of Void in a function that is
-     never called. */
+     casts that fail. Unbound names are static errors, and so are a sum with a
+     constructor twice, a type function whose field is read, and some that leave
+     their quantifier out. Without this there is a hole only as a value of a
+     type function's parameter, of the recursive type where modules hide its
+     constructors, or of Void in a function that is never called. */
   stuck: bool,
   /* derivation terms */
   quotations: bool,

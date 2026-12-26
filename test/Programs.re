@@ -181,6 +181,8 @@ type scope = {
   outside: names,
   /* the name of the innermost module around */
   within: option(string),
+  /* whether it is inside a type function, whose parameter is `a` */
+  has_param: bool,
 };
 
 let aliases = ({ here, outside, _ }) => here.aliases @ outside.aliases;
@@ -705,6 +707,8 @@ and gen_definition = (scope: scope, fuel, st): (scope, list(string)) => {
     gen_module_definition(scope, fuel, st);
   } else if (scope.options.quantifiers && percent(15, st)) {
     gen_quantified_definition(scope, st);
+  } else if (can_leave_out(scope) && percent(10, st)) {
+    gen_labeled_function(scope, st);
   } else if (!List.is_empty(labeled_reads) && percent(15, st)) {
     gen_read_by_label(scope, pick(labeled_reads, st), st);
   } else if (scope.options.module_types && percent(5, st)) {
@@ -848,10 +852,10 @@ and gen_read_by_label = (scope, (m, members, (label, t)), st) => {
     ],
   );
 }
-and gen_type_function = (scope, fuel, st) => {
-  let { args, result } as signature = pick(signatures, st);
-  let t = List.fold_right(args, ~init=result, ~f=(t1, t2) => Arrow(t1, t2));
-  let f = "f" ++ Int.to_string(scope.count);
+/* An expression of a type that has the parameter of a type function, as its
+   body. Where the quantifier is left out, statics puts it around a function that
+   is written there, but not around any expression: that can be an error. */
+and gen_for_param = (~left_out, scope, t, fuel, st) => {
   /* Its `a` hides that of a type function around it. */
   let without_param = names => {
     ...names,
@@ -860,15 +864,28 @@ and gen_type_function = (scope, fuel, st) => {
         !mentions(Poly.equal(Param), t)
       ),
   };
-  /* What `f` defines inside has another name: without that definition `f` could
-     call itself at an ever larger type, which no limit of steps stops in time. */
+  /* What is defined inside has another name than the function: without that it
+     could call itself at an ever larger type, which no limit of steps stops in
+     time. */
   let inside = {
     ...scope,
     count: scope.count + 1,
+    has_param: true,
     here: without_param(scope.here),
     outside: without_param(scope.outside),
   };
-  let body = gen_exp(inside, t, fuel, st);
+  left_out && !scope.options.stuck
+    ? gen_intro(inside, t, fuel, st) : gen_exp(inside, t, fuel, st);
+}
+/* Whether a type with `a` can leave out its quantifier: inside a type function
+   the `a` would be the one of that. */
+and can_leave_out = scope => scope.options.quantifiers && !scope.has_param
+and gen_type_function = (scope, fuel, st) => {
+  let { args, result } as signature = pick(signatures, st);
+  let t = List.fold_right(args, ~init=result, ~f=(t1, t2) => Arrow(t1, t2));
+  let f = "f" ++ Int.to_string(scope.count);
+  let left_out = can_leave_out(scope) && percent(40, st);
+  let body = gen_for_param(~left_out, scope, t, fuel, st);
   let here = {
     ...define(f, scope.here),
     type_functions: [(f, signature), ...scope.here.type_functions],
@@ -881,15 +898,51 @@ and gen_type_function = (scope, fuel, st) => {
       here,
     },
     [
-      percent(70, st)
-        ? Printf.sprintf(
-            "let %s : poly a -> %s = typfun a -> %s",
-            f,
-            t,
-            body,
-          )
-        : Printf.sprintf("let %s = typfun a -> (%s : %s)", f, body, t),
+      if (left_out) {
+        /* Statics puts the quantifier in. */
+        Printf.sprintf(
+          "let %s : %s = %s",
+          f,
+          t,
+          body,
+        );
+      } else if (percent(70, st)) {
+        Printf.sprintf("let %s : poly a -> %s = typfun a -> %s", f, t, body);
+      } else {
+        Printf.sprintf("let %s = typfun a -> (%s : %s)", f, body, t);
+      },
     ],
+  );
+}
+/* A function of any type in a tuple of one label, with the quantifier and
+   perhaps the label left out, and a use of it at a type */
+and gen_labeled_function = (scope, st) => {
+  let { args, result } = pick(signatures, st);
+  let t = List.fold_right(args, ~init=result, ~f=(t1, t2) => Arrow(t1, t2));
+  let arg = pick([Int, String, Bool], st);
+  let at = instantiate(arg, t);
+  let x = name(scope, at, st);
+  let body = gen_for_param(~left_out=true, scope, t, 2, st);
+  let definition =
+    Printf.sprintf(
+      "let p%s : (l=%s) = %s",
+      x,
+      show(t),
+      percent(70, st) ? body : "(l=" ++ body ++ ")",
+    );
+  /* The quantifier is around the tuple: without the application it is a static
+     error. */
+  let use =
+    scope.options.stuck && percent(70, st)
+      ? Printf.sprintf("p%s.l", x)
+      : Printf.sprintf("(p%s@<%s>).l", x, show(arg));
+  let bound = "let " ++ x ++ " : " ++ show(at) ++ " = ";
+  (
+    bind(scope, x, at),
+    /* A signature of the module that it is in would not have the tuple. */
+    Option.is_some(scope.within)
+      ? [bound ++ "(" ++ definition ++ " in " ++ use ++ ")"]
+      : [definition, bound ++ use],
   );
 }
 /* Two names defined at once, in a tuple */
@@ -1244,6 +1297,7 @@ let gen_types = (options: options, st): (scope, list(string)) => {
     here: no_names,
     outside: no_names,
     within: None,
+    has_param: false,
   };
   let sums =
     percent(50, st)
@@ -1272,9 +1326,10 @@ let gen_types = (options: options, st): (scope, list(string)) => {
         | (c, Some(t)) => c ++ "(" ++ show(t) ++ ")"
       );
       let constructors = List.map(constructors, ~f=constructor);
-      /* Of several entries of one constructor only the first counts. */
+      /* A static error: of several entries of one constructor the first counts. */
       let constructors =
-        percent(25, st) ? constructors @ ["A(Int)"] : constructors;
+        options.stuck && percent(25, st)
+          ? constructors @ ["A(Int)"] : constructors;
       /* FastParse knows three only with a `+` before the first. */
       Printf.sprintf(
         "type %s = + %s",

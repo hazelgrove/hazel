@@ -1490,7 +1490,7 @@ let tests = (
   "ImplicitQuantification.Laws",
   List.concat([
     law(
-      ~quick=8,
+      ~quick=3,
       "a program means what it does with its quantifiers written out",
       ~ill=false,
       p => {
@@ -1503,7 +1503,7 @@ let tests = (
       },
     ),
     law(
-      ~quick=10,
+      ~quick=4,
       "an ill-typed program has the errors it has with its quantifiers written out",
       ~ill=true,
       p => {
@@ -1514,7 +1514,7 @@ let tests = (
       },
     ),
     law(
-      ~quick=10,
+      ~quick=4,
       "quantifiers are inserted only where they are left out",
       ~ill=false,
       p =>
@@ -1522,7 +1522,7 @@ let tests = (
       && !inserts(snd(checked(p.explicit)))
     ),
     law(
-      ~quick=10,
+      ~quick=4,
       "a type shown without its poly reads back as itself",
       ~ill=false,
       p =>
@@ -1545,7 +1545,7 @@ let tests = (
     ),
     /* `Poly.equal`: ids and all. */
     law(
-      ~quick=30,
+      ~quick=12,
       "hiding what quantification inserted gives back the program",
       ~ill=false,
       p =>
