@@ -67,6 +67,21 @@ let tests = (
   "ExpToSegment",
   [
     test_case(
+      "A negative zero pattern stays grouped before application",
+      `Quick,
+      () => {
+        let src = "fun (-0)(x) -> 1";
+        let e = Test_Menhir.make_term_parse(src);
+        let printed = print_seg(exp_to_segment(e));
+        check(string, "negative zero callee", src, printed);
+        Test_Menhir.alco_check(
+          "pattern application",
+          e,
+          Test_Menhir.make_term_parse(printed),
+        );
+      },
+    ),
+    test_case(
       "A malformed type binder keeps all its commas",
       `Quick,
       () => {
@@ -293,6 +308,17 @@ let tests = (
           ("(1 + 2) @@@ 3", "(1 + 2) @@@ 3"),
           ("f(x) @@@ 3", "f(x) @@@ 3"),
           ("1 : (Int -> Int) @@@ Bool", "1:(Int -> Int) @@@ Bool"),
+          /* Terms that have left an ascribed type, which parentheses would make
+             types */
+          ("1 : rec t -> t + Int", "1:rec t -> t + Int"),
+          ("1 : fun x -> 1 -> Int", "1:fun x -> 1 -> Int"),
+          ("fun x : Int !: 1 -> 1", "fun x:Int !: 1 -> 1"),
+          ("1 : Int -> a !: rec t -> A - A", "1:Int -> a !: rec t -> A - A"),
+          ("1 : poly t -> ? - ? + A", "1:poly t -> ? - ? + A"),
+          /* and an operator that would leave it */
+          ("1 : (a ; b)", "1:(a; b)"),
+          ("fun x : Int a + b -> 1", "fun x:Int  a + b -> 1"),
+          ("type u : u u = Int in A", "type u:u  u = Int in A"),
         ],
       )
     ),
@@ -326,6 +352,69 @@ let tests = (
             },
           [("f((_))", stray), ("f((_, 1))", tuple([stray, int(1)]))],
         );
+      },
+    ),
+    test_case(
+      "A chain of arrows is printed in linear time",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let searched = n => {
+          let chain =
+            List.fold(List.range(0, n), ~init=Typ.int(), ~f=(t, _) =>
+              Typ.arrow(Typ.int(), t)
+            );
+          let before = ExpToSegment.types_searched^;
+          let _: Segment.t =
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              Exp.asc(Exp.int(1), chain),
+            );
+          ExpToSegment.types_searched^ - before;
+        };
+        let (short, long) = (searched(100), searched(200));
+        check(
+          bool,
+          Printf.sprintf(
+            "%d searches for 100 arrows, %d for 200",
+            short,
+            long,
+          ),
+          true,
+          short > 0 && long <= 3 * short,
+        );
+      },
+    ),
+    test_case(
+      "Malformed signature items parenthesize their pieces",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        let e =
+          Exp.asc(
+            Exp.int(1),
+            Language.Typ.fresh(
+              Sig([
+                Sig.multi_hole([
+                  Exp(
+                    Exp.bin_op(
+                      Int(Times),
+                      Exp.bin_op(Int(Plus), Exp.int(1), Exp.int(2)),
+                      Exp.int(3),
+                    ),
+                  ),
+                ]),
+              ]),
+            ),
+          );
+        let printed =
+          print_seg(
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              e,
+            ),
+          );
+        check(string, "preserves grouping", "1:{ (1 + 2) * 3 }", printed);
       },
     ),
     /* Every kind of expression and pattern as a piece of a hole: the next
@@ -570,7 +659,7 @@ let tests = (
            concave-grout precedence (#3094), keeping `;` inside the item. */
         check_item(
           Mod.mod_exp(Exp.multi_hole([Exp(Exp.int(4)), Exp(sequence)])),
-          "{ 4  (1; 2); 3 }",
+          "{ (4  (1; 2)); 3 }",
         );
       },
     ),
@@ -617,6 +706,45 @@ let tests = (
       () => {
         let _ = Alcotest.skip(); // TODO: Fix negative ints
         equivalent_to_make_term("-1");
+      },
+    ),
+    test_case(
+      "A negative pattern keeps its minus and its spelling",
+      `Quick,
+      () => {
+        open IdTagged.FreshGrammar;
+        /* Negative SInt patterns split into UnaryMinus + digits like Int/Float */
+        let sint_seg =
+          ExpToSegment.exp_to_segment(
+            ~settings=ExpToSegment.Settings.editable(~inline=true),
+            Exp.fn(Pat.sint(-5), Exp.int(1), None, None),
+          );
+        let pat_tokens =
+          switch (sint_seg) {
+          | [Tile({ children: [pat_seg], _ }), ..._] =>
+            List.filter_map(pat_seg, ~f=p =>
+              switch (p) {
+              | Piece.Tile(t) => Some(Tile.label(t))
+              | _ => None
+              }
+            )
+          | _ => []
+          };
+        check(
+          list(list(string)),
+          "Pat.sint(-5) splits minus and digits",
+          [["-"], ["5"]],
+          pat_tokens,
+        );
+        /* Editable mode keeps the original zero spelling in `- - 00` */
+        let dbl_zero =
+          print_seg(
+            ExpToSegment.exp_to_segment(
+              ~settings=ExpToSegment.Settings.editable(~inline=true),
+              Test_Evaluator_Prelude.parse_exp("fun - - 00 -> 1"),
+            ),
+          );
+        check(string, "keeps -00 spelling", "fun - -00 -> 1", dbl_zero);
       },
     ),
     test_case(
@@ -694,6 +822,32 @@ let tests = (
         );
         equivalent_to_make_term({|(x=1, y=2)|});
       },
+    ),
+    /* A hole made of one unknown operator keeps it in every sort. */
+    test_case(
+      "An unknown operator survives printing in every sort", `Quick, () =>
+      List.iter(
+        ~f=
+          text => {
+            let printed =
+              print_seg(
+                exp_to_segment(
+                  Option.value_exn(Parser.to_term(text, ~root=Exp)),
+                ),
+              );
+            check(
+              bool,
+              text ++ " ⟶ " ++ printed,
+              true,
+              String.is_substring(printed, ~substring="!!!"),
+            );
+          },
+        [
+          "type a !!! b = Int in 1",
+          "{ module M !!! N = 1 }",
+          "1 : { a !!! b; let x }",
+        ],
+      )
     ),
     test_case(
       "A label spelled like a form's opening keyword prints quoted", `Quick, () =>
@@ -1551,17 +1705,6 @@ let roundtrip_text_test = (name: string, input: string) =>
     }
   });
 
-/* Like roundtrip_text_test, but pins a deliberate normalization. */
-let normalizes_text_test = (name: string, input: string, expected: string) =>
-  test_case(name, `Quick, () => {
-    switch (Parser.to_term(input, ~root=Exp)) {
-    | Some(term) =>
-      let output = print_seg(exp_to_segment_roundtrip(term));
-      check(string, {|Normalized text|}, expected, output);
-    | None => Alcotest.fail({|Failed to parse|})
-    }
-  });
-
 /* Test that a string round-trips through segment → term → segment */
 /* known_equiv_gap: strict mod-grout equivalence finding not yet fixed —
    an explicit worklist, not an acceptance. Empty as of 2026-07-02: the
@@ -1671,17 +1814,12 @@ let roundtrip_tests = (
       {|Negative pattern: annotated|},
       {|fun -1 : Int -> 1|},
     ),
-    /* The folded atom is one token, so the gap between the minus and the
-       literal is normalized away (it cannot live inside an int token). */
-    normalizes_text_test(
-      {|Negative pattern: gap after minus|},
-      {|fun - 1 -> 1|},
-      {|fun -1 -> 1|},
-    ),
-    normalizes_text_test(
+    /* A6.4 (2897/F10) prints a negative literal pattern back as its minus
+       and literal tiles, preserving the gap between them on roundtrip. */
+    roundtrip_test({|Negative pattern: gap after minus|}, {|fun - 1 -> 1|}),
+    roundtrip_test(
       {|Negative pattern: gap after minus in list|},
       {|fun [-1, - 2] -> 1|},
-      {|fun [-1, -2] -> 1|},
     ),
     roundtrip_test(
       {|Negative folded pattern|},
@@ -2854,6 +2992,31 @@ let roundtrip_projector_tests = (
     roundtrip_test({|Fold: inner spaced|}, {|^^fold( 1 + 2 )|}),
     roundtrip_test({|Fold in pattern|}, {|fun ^^fold(x, y) -> x+y|}),
     roundtrip_test({|Fold in type|}, {|type T = ^^fold((Int, String)) in 1|}),
+    test_case("A table is made a table once", `Quick, () =>
+      List.iter(
+        [
+          ("^^table([(a=1), (a=2)])", "^^table([(a=1), (a=2)])"),
+          (
+            "^^table([(a=[(b=1)]), (a=[(b=2)])])",
+            "^^table([(a=^^table([(b=1)])), (a=^^table([(b=2)]))])",
+          ),
+        ],
+        ~f=((src, expected)) =>
+        check(
+          string,
+          src,
+          expected,
+          ExpToSegment.exp_to_segment(
+            ~settings={
+              ...ExpToSegment.Settings.editable(~inline=true),
+              project_tables: true,
+            },
+            Option.value_exn(Parser.to_term(src, ~root=Exp)),
+          )
+          |> Printer.of_segment(~holes="?", ~refractors=[]),
+        )
+      )
+    ),
   ],
 );
 
@@ -3015,9 +3178,47 @@ let property_tests = (
 
 /* pad_ids: padding/replacement ids must be derived, not minted —
    printing is a pure function of the term */
+/* Constructor arguments can get casts with the same placeholder ids for
+   a hole and for a type beside it. Their spelling must not depend on ids. */
+let shared_type_ids =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=100,
+    "a shared id does not turn a type beside a hole into a hole",
+    QCheck_Util.arb_shared_typ(~steps=6),
+    steps => {
+      let hole = Typ.fresh(Unknown(Hole(EmptyHole)));
+      let t =
+        Typ.fresh(
+          Prod([
+            Unlabeled(Typ.fresh(List(hole))),
+            Unlabeled(QCheck_Util.shared_typ(steps)),
+          ]),
+        );
+      let shared =
+        Grammar.map_typ_annotation(
+          (a: IdTagged.IdTag.t) =>
+            {
+              ...a,
+              ids: [Id.invalid],
+            },
+          t,
+        );
+      let show = t =>
+        QCheck_Util.show_core_exp(Exp.fresh(Asc(Exp.fresh(Var("x")), t)));
+      String.equal(show(t), show(shared))
+      || QCheck.Test.fail_reportf(
+           "distinct %s, shared %s",
+           show(t),
+           show(shared),
+         );
+    },
+  );
+
 let pad_ids_tests = (
   "ExpToSegment.PadIds",
-  [
+  shared_type_ids
+  @ [
     Alcotest.test_case(
       "padding is deterministic",
       `Quick,
@@ -3480,9 +3681,8 @@ let renamed_binder_tests = (
   ],
 );
 
-/* The operands of an operator hole (concave grout, printed `⧖`) are
-   parenthesized at its precedence (#2953), so the printed text reparses
-   with the hole where it was rather than, e.g., inside an else branch. */
+/* A term printed for editing, `printed`, reads back as the term `input`
+   does. */
 let reads_back_test = (~settings=?, input: string, printed: string) =>
   test_case(
     input ++ " prints as " ++ printed,
@@ -3504,6 +3704,190 @@ let reads_back_test = (~settings=?, input: string, printed: string) =>
     },
   );
 
+/* The pieces of `(x` with `pieces` typed after it inside `depth` more open
+   parentheses, printed from the term `(x` completes to: the printer has to
+   take every `)` off again and read the molds of what then follows. */
+let strip_open_parens = (~depth: int, pieces: Segment.t) => {
+  let seg = Option.value_exn(Parser.to_segment("(x", ~root=Exp));
+  let result = CanonicalCompletion.complete_segment_deep(~sort=Sort.Exp, seg);
+  let masks = CanonicalCompletion.masks_of_records(result.shard_records);
+  let term = MakeTerm.go_impl(~masks, result.completed_seg).term;
+  let mask = List.hd_exn(term.annotation.incomplete) |> snd;
+  let ids = List.init(depth, ~f=_ => Id.mk());
+  let term = {
+    ...term,
+    annotation: {
+      ...term.annotation,
+      incomplete:
+        term.annotation.incomplete @ List.map(ids, ~f=id => (id, mask)),
+    },
+  };
+  let nested =
+    List.fold_left(ids, ~init=pieces, ~f=(child, id) =>
+      [
+        Piece.Tile({
+          id,
+          form: Compound(Parens),
+          sort: Exp,
+          shards: [0, 1],
+          children: [child],
+        }),
+      ]
+    );
+  let extended =
+    List.map(result.completed_seg, ~f=(p: Piece.t) =>
+      switch (p) {
+      | Tile(t) =>
+        Piece.Tile({
+          ...t,
+          children: List.map(t.children, ~f=child => nested @ child),
+        })
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => p
+      }
+    );
+  () =>
+    ExpToSegment.finish(
+      ~settings=exp_to_segment_roundtrip_settings,
+      Exp(term),
+      extended,
+    );
+};
+
+let hole_operator_tests = (
+  "ExpToSegment.HoleOperators",
+  [
+    test_case(
+      "A type hole stays one module member",
+      `Quick,
+      () => {
+        let read = t => Option.value_exn(Parser.to_term(t, ~root=Exp));
+        let text = "{ type t = (a  b) }";
+        let original = read(text);
+        let bare =
+          Exp.map_term(
+            ~f_typ=
+              (go, t) =>
+                switch (t.term) {
+                | Parens(t) => go(t)
+                | _ => go(t)
+                },
+            original,
+          );
+        let printed = print_seg(exp_to_segment(bare));
+        check(string, "closed before the next item", text, printed);
+        check(
+          bool,
+          "read back",
+          true,
+          Printed.equal.exp(original, read(printed)),
+        );
+      },
+    ),
+    /* Two operators side by side do not read as one. */
+    reads_back_test("1 !: -2", "1 !: - 2"),
+    reads_back_test("1: -2", "1:? - 2"),
+    reads_back_test("x.a !!! -1", "x.a !!! - 1"),
+    reads_back_test("x.a !: -1", "x.a !: - 1"),
+    reads_back_test("1 : (A(Int) * Int)", "1:(A(Int) * Int)"),
+    reads_back_test("1 !: x", "1 !: x"),
+    reads_back_test("(f @< a > = x)", "(f @< a > =x)"),
+    /* An operator of expressions ends the type before it. A literal is none. */
+    reads_back_test("fun A : a == x -> x", "fun A:a == x -> x"),
+    reads_back_test("1 2 : a 1", "1  2:a  1"),
+    reads_back_test(
+      "type t = ? ** Int + a in 1",
+      "type t = ? ** Int + a in 1",
+    ),
+    reads_back_test("fun - - x -> 1", "fun - -x -> 1"),
+    reads_back_test("fun - - 1 -> 1", "fun - -1 -> 1"),
+    roundtrip_test("Two minuses in a pattern", "fun - - 1 -> 1"),
+    /* Added parentheses do not cross a delimiter that is missing. */
+    reads_back_test("1 : (a > b, c", "1:(a > b, c"),
+    reads_back_test("(1 : [a > b, c", "(1:[a > b, c"),
+    /* An operand that is a hole of an operator stays at its own sort. */
+    reads_back_test("1 : (a > b !!! c)", "1:(a > b !!! c)"),
+    reads_back_test("fun x !!! y !!! z -> 1", "fun x !!! y !!! z -> 1"),
+    reads_back_test("fun (x !!! y) !!! z -> 1", "fun (x !!! y) !!! z -> 1"),
+    /* An application before an operator, too. The hole prints as a space. */
+    reads_back_test("x:a b(c) !!! 1", "x:a  b(c) !!! 1"),
+    reads_back_test("f(x) !!! 1", "f(x) !!! 1"),
+    reads_back_test("fun A(x) !!! y -> 1", "fun A(x) !!! y -> 1"),
+    reads_back_test("type (a !!! b) = Int in 1", "type (a !!! b) = Int in 1"),
+    reads_back_test("1 : { x, y, z }", "1:{ x, y, z }"),
+    reads_back_test("type a !!! b = Int in 1", "type a !!! b = Int in 1"),
+    reads_back_test("fun a !!! -2 -> 1", "fun a !!! -2 -> 1"),
+    reads_back_test("fun - 007 -> 1", "fun -007 -> 1"),
+    roundtrip_incomplete_test(
+      "Stray test in a list type",
+      "1 : [test a -> b]",
+    ),
+    roundtrip_incomplete_test(
+      "Stray test in a nested type",
+      "1 : [(test a -> b)]",
+    ),
+    roundtrip_test("Arrow after an operator in a type", "1 : (a > b -> c)"),
+    roundtrip_test("Arrow in a list type", "1 : [a > b -> c]"),
+    roundtrip_test("Grouped type binder", "type (a !!! b) = Int in 1"),
+    roundtrip_test(
+      "Grouped type binder, spaced",
+      "type ( a !!! b ) = Int in 1",
+    ),
+    roundtrip_test("Negative pattern in a hole", "fun a !!! -2 -> 1"),
+    roundtrip_test("Negative pattern, spaced", "fun  - # sign # 2  -> 1"),
+    roundtrip_test("Negative pattern's spelling", "fun -007 -> 1"),
+    roundtrip_test(
+      "Negative float pattern",
+      "case 1. | - 2.50 => 1 | -0. => 2 end",
+    ),
+    roundtrip_incomplete_test("Arrow in an open type", "1 : (a > b -> c"),
+    test_case(
+      "Stripping delimiters from a long program",
+      `Slow,
+      () => {
+        let comma: Piece.t =
+          Tile({
+            id: Id.mk(),
+            form: Compound(Comma),
+            sort: Exp,
+            shards: [0],
+            children: [],
+          });
+        let x: Piece.t =
+          Tile({
+            id: Id.mk(),
+            form: Tok("x"),
+            sort: Exp,
+            shards: [0],
+            children: [],
+          });
+        let pairs = n => List.concat(List.init(n, ~f=_ => [x, comma]));
+        /* A frame for each piece was too much for 8 MB at 16,000 pairs, so for
+           what a browser has at 2,000. */
+        List.iter(
+          [(0, 6_000), (30, 6_000)],
+          ~f=((depth, n)) => {
+            let strip = strip_open_parens(~depth, pairs(n));
+            let printed = ref([]);
+            Test_LongSegments.on_a_browser_s_stack(() => printed := strip());
+            check(
+              int,
+              "every piece is printed, at one level",
+              /* and the `x` and one `(` of `(x` */
+              2 * n + depth + 2,
+              List.length(printed^),
+            );
+          },
+        );
+      },
+    ),
+  ],
+);
+
+/* The operands of an operator hole (concave grout, printed `⧖`) are
+   parenthesized at its precedence (#2953), so the printed text reparses
+   with the hole where it was rather than, e.g., inside an else branch. */
 let operator_hole_operand_tests = {
   let unit = Exp.fresh(Tuple([]));
   let hole = (xs: list(Any.t)) => Exp.fresh(MultiHole(xs));
@@ -3519,6 +3903,13 @@ let operator_hole_operand_tests = {
     },
   };
   let evar = x => Exp.fresh(Var(x));
+  let fun_ = p => Exp.fresh(Fun(p, unit, None, None));
+  let prefix = (op, p) =>
+    Pat.fresh(MultiHole([Pat(p)])) |> with_op_lexeme(op);
+  let sum_a =
+    IdTagged.FreshGrammar.Typ.sum([
+      ConstructorMap.Variant("A", ConstructorMap.empty_variant_ann, None),
+    ]);
   let tvar = x => Typ.fresh(Var(TyVar.of_written(x)));
   let f_y = Exp.fresh(Ap(Forward, evar("f"), evar("y")));
   let arrow = (l, r) => hole([Exp(l), Exp(r)]) |> with_op_lexeme("->");
@@ -3551,19 +3942,114 @@ let operator_hole_operand_tests = {
       name,
       `Quick,
       () => {
+        let seg = ExpToSegment.exp_to_segment(~settings, exp);
         let printed =
           Printer.of_segment(
             ~holes="?",
             ~concave_holes=Token.concave_hole_marker,
             ~refractors=[],
-            ExpToSegment.exp_to_segment(~settings, exp),
+            seg,
           );
         check(string, "printed", expected, printed);
+        /* The editor reads the segment itself: this fails if two pieces side
+           by side do not fit. */
+        ignore(MakeTerm.go(seg));
       },
+    );
+  /* Elaboration drops a type's parentheses, and the print has to put them back:
+     without, the `-> Bool` of the first is the function's. */
+  let elaborated =
+    List.map(
+      [
+        ("1 : (fun x -> x) -> Bool", "1:(fun x -> x) -> Bool"),
+        ("1 : (f 1) -> Bool", "1:(f ⧖1) -> Bool"),
+        ("1 : Int -> (f 1)", "1:Int -> (f ⧖1)"),
+        (
+          "1 : (rec t -> fun x -> x) -> Bool",
+          "1:(rec t -> fun x -> x) -> Bool",
+        ),
+        ("1 : (f !!! 1) -> Bool", "1:(f !!! 1) -> Bool"),
+        ("1 : f !!! 1", "1:f !!! 1"),
+        ("fun x : (f 1) -> x", "fun x:(f ⧖1):(?) -> x"),
+        ("fun x : (fun y -> y) -> x", "fun (x:fun y -> y):(?) -> x"),
+        (
+          "fun x : (rec t -> (f 1)) -> x",
+          "fun ((x:rec t -> f ⧖1):rec t -> f ⧖1) -> x",
+        ),
+        (
+          "fun x : (Int -> (fun y -> y)) -> x",
+          "fun ((x:Int -> fun y -> y):Int -> fun y -> y) -> x",
+        ),
+        (
+          "fix x : (Int -> (fun y -> y)) -> 1",
+          "fix (x:Int -> fun y -> y) -> 1:Int -> fun y -> y",
+        ),
+      ],
+      ~f=((text, expected)) =>
+      prints_with_hole_as(
+        "elaborated: " ++ text,
+        expected,
+        Test_Evaluator_Prelude.(elaborate(parse_exp(text))),
+      )
+    );
+  /* As the stepper and results print, which spell each literal anew. */
+  let without_spelling =
+    List.map(
+      [
+        "fun - - 0 -> 1",
+        "fun - - - 0 -> 1",
+        "case 0 | - - 0 => 1 end",
+        "fun -0 -> 1",
+      ],
+      ~f=text =>
+      test_case(
+        "without its spelling: " ++ text,
+        `Quick,
+        () => {
+          let settings = {
+            ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
+            fold_fn_bodies: `NoFold,
+          };
+          let e = Test_Printed.read(text);
+          let printed =
+            ExpToSegment.exp_to_segment(~settings, e)
+            |> Printer.of_segment(
+                 ~holes="?",
+                 ~concave_holes=Token.concave_hole_marker,
+                 ~refractors=[],
+               );
+          check(
+            Test_Evaluator_Prelude.testable_exp(),
+            "reads back: " ++ printed,
+            e,
+            Test_Printed.read(printed),
+          );
+        },
+      )
     );
   (
     "ExpToSegment: operator hole operands",
     [
+      prints_with_hole_as(
+        ~settings=ExpToSegment.Settings.editable(~inline=true),
+        "empty hole piece beside another piece",
+        "1 ⧖?",
+        hole([Exp(int(1)), Exp(Exp.fresh(EmptyHole))]),
+      ),
+      prints_with_hole_as(
+        ~settings=ExpToSegment.Settings.editable(~inline=true),
+        "internal unknown type piece beside another piece",
+        "():(() ⧖?)",
+        Exp.fresh(
+          Asc(
+            unit,
+            typ_hole([
+              Typ(Typ.fresh(Prod([]))),
+              Typ(Typ.fresh(Unknown(Internal))),
+            ]),
+          ),
+        ),
+      ),
       prints_with_hole_as(
         "if operand",
         "(if () then ? else ()) ⧖()",
@@ -3808,11 +4294,6 @@ let operator_hole_operand_tests = {
           );
         },
       ),
-      reads_back_test("1 !: -2", "1 !: - 2"),
-      reads_back_test("1: -2", "1:? - 2"),
-      reads_back_test("x.a !!! -1", "x.a !!! - 1"),
-      reads_back_test("x.a !: -1", "x.a !: - 1"),
-      reads_back_test("1 : (A(Int) * Int)", "1:(A(Int) * Int)"),
       /* Each level is looked at once: twice, these would take hours */
       prints_with_hole_as(
         "holes nested on the right",
@@ -3861,6 +4342,101 @@ let operator_hole_operand_tests = {
             None,
             None,
           ),
+        ),
+      ),
+      prints_with_hole_as(
+        "holes nested behind prefix operators",
+        "fun " ++ String.concat(List.init(49, ~f=_ => "- ")) ++ "-x -> ()",
+        fun_(Fn.apply_n_times(~n=50, prefix("-"), var("x"))),
+      ),
+      /* Operators side by side would read as one. One that is a whole term gets
+         operands, for MakeTerm to read it. */
+      prints_with_hole_as(
+        "minus before a negative literal",
+        "- -2",
+        hole([Exp(int(-2))]) |> with_op_lexeme("-"),
+      ),
+      prints_with_hole_as(
+        "ascription before a negative literal",
+        "1: -2",
+        Exp.fresh(Asc(int(1), typ_hole([Exp(int(-2))]))),
+      ),
+      prints_with_hole_as(
+        "operator as a pattern's label",
+        "fun (?!:? =x) -> ()",
+        fun_(
+          IdTagged.FreshGrammar.(
+            Pat.tuple_entries([
+              Pat.labeled'(Label.invalid("!:"), Pat.var("x")),
+            ])
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "operator as a type's label",
+        "1:(?!:? =a)",
+        Exp.fresh(
+          Asc(
+            int(1),
+            IdTagged.FreshGrammar.(
+              Typ.prod_entries([
+                Typ.labeled'(Label.invalid("!:"), Typ.var("a")),
+              ])
+            ),
+          ),
+        ),
+      ),
+      /* Molded without a look at the grout before them, the minus, the sum's
+         plus and the stray operator would have no operand on one side */
+      prints_with_hole_as(
+        "prefix operator after grout",
+        "fun a ⧖-x -> ()",
+        fun_(
+          Pat.fresh(
+            MultiHole([Pat(var("a")), Pat(prefix("-", var("x")))]),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "sum after a stray operator",
+        "1:(1 !: + A)",
+        Exp.fresh(
+          Asc(
+            int(1),
+            typ_hole([
+              Typ(Typ.fresh(Unknown(Hole(Invalid("1"))))),
+              Typ(sum_a),
+            ])
+            |> with_op_lexeme("!:"),
+          ),
+        ),
+      ),
+      prints_with_hole_as(
+        "sum after a stray operator and grout",
+        "1:(a > b ⧖+ A)",
+        Exp.fresh(
+          Asc(
+            int(1),
+            typ_hole([
+              Typ(
+                typ_hole([Typ(tvar("a")), Typ(tvar("b"))])
+                |> with_op_lexeme(">"),
+              ),
+              Typ(sum_a),
+            ]),
+          ),
+        ),
+      ),
+    ]
+    @ elaborated
+    @ without_spelling
+    @ [
+      /* evaluating takes the whitespace out of the term, not of its spelling */
+      prints_with_hole_as(
+        "evaluated: a minus before a zero",
+        "fun - -0:(?) -> 1",
+        Test_Evaluator_Prelude.(
+          evaluate(elaborate(parse_exp("fun - - 0 -> 1")))
         ),
       ),
     ],
@@ -4261,12 +4837,11 @@ let precedence_tests = {
       | _ => assert(false)
       };
     /* Sums and binders are grouped more defensively for Menhir.
-       Negative patterns are literals. */
+     */
     let expected =
       switch (family, mold.out) {
       | (Plus | SumSingle, Typ) => Precedence.min
       | (Rec | Poly | TypAbs, Typ) => Precedence.let_
-      | (UnaryMinus, Pat) => Precedence.max
       | _ => p
       };
     check(int, source, expected, actual);
@@ -4293,6 +4868,7 @@ let precedence_tests = {
 };
 
 let all = [
+  hole_operator_tests,
   (
     "ExpToSegment: Defensive printing",
     QuickAndSlow.law(
