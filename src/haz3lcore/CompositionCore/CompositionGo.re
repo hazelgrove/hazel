@@ -1166,12 +1166,15 @@ module Local = {
         switch (build(new_z, new_info_map)) {
         | None => Error(Action.Failure.Cant_derive_local_AST_information)
         | Some(new_node_map) =>
+          /* Replacing a definition keeps its binding. At an item boundary
+             the caret can indicate the module's separator instead. */
+          let binding_node = path_to_node(new_node_map, path);
           switch (
             PerformUtils.static_error_check(
               ~edit_action=e,
               ~initial_node=Some(initial_node),
               ~initial_info_map,
-              ~new_node=node_of_cursor(new_node_map, new_z, new_info_map),
+              ~new_node=binding_node,
               ~new_info_map,
             )
           ) {
@@ -1187,7 +1190,6 @@ module Local = {
             let z_after_projectors =
               try({
                 let fresh_syn = CachedSyntax.init(~root=syntax.root, new_z);
-                let binding_node = path_to_node(new_node_map, path);
                 let def_id = Utils.get_inner_term_id(Def, binding_node);
                 switch (
                   Select.term(
@@ -1214,7 +1216,7 @@ module Local = {
               | Failure(_) => new_z
               };
             Ok(z_after_projectors);
-          }
+          };
         };
       };
     | Update(Body, path, code)
