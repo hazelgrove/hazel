@@ -1741,6 +1741,39 @@ let test_other_term_at_id = () =>
     },
   );
 
+/* A name is erased where it is bound, and written again. */
+let test_erase_and_fill = () =>
+  List.iter(
+    [
+      "let x = 1 in let y = 2 * 3 in x + 10",
+      "let x = 2 * 3 in x + 1",
+      "(fun x -> x + 1)(2 * 3)",
+      "case [1, 2] | x::rest => rest | [] => [] end",
+      /* waits without the name */
+      "case 5 | x => x + 1 | _ => 8 end",
+    ],
+    ~f=src => {
+      let exp = Test_Evaluator_Prelude.parse_exp(src);
+      List.iter(
+        List.range(0, List.length(bound_names(exp))),
+        ~f=index => {
+          let erased = apply_edit(Erase(index), exp);
+          let filled = apply_edit(Fill(0, false), erased);
+          let probes: Test_Evaluator_Prelude.probes = {
+            all: true,
+            own: [],
+          };
+          Test_Evaluator_Properties.check_incremental_runs(
+            ~same=Alcotest.equal(testable_as_shown),
+            ~msg=src,
+            ~require_comparison=true,
+            List.map([exp, erased, filled, erased], ~f=exp => (probes, exp)),
+          );
+        },
+      );
+    },
+  );
+
 /* A probe on a module captures the variables that the module reads from around
    it, not its members. */
 let test_module_probe_captures = () => {
@@ -1783,6 +1816,11 @@ let tests = (
   "Evaluator.IncrTypes",
   edit_law
   @ [
+    Alcotest.test_case(
+      "A name erased where it is bound, and written again",
+      `Quick,
+      test_erase_and_fill,
+    ),
     Alcotest.test_case(
       "Ids at which the program has another term",
       `Quick,
