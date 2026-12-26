@@ -447,18 +447,15 @@ let case_deleted = ((name, src, at, expect), ()) => {
   check(string, name, squash(expect), squash(got));
 };
 
-let round_trip = ((name, root, src, full, prefix), ()) => {
-  let seg = CorpusUtil.seg_of(~root, src);
-  let show = Deletions.show;
-  let f = Deletions.sweep(~root, name, seg);
-  let p = Deletions.sweep(~root, ~prefix_only=true, name, seg);
+let round_trip = (~prefix_only, (name, root, src, full, prefix), ()) =>
   check(
     string,
     name,
-    Stdlib.Printf.sprintf("full %s, prefix %s", full, prefix),
-    Stdlib.Printf.sprintf("full %s, prefix %s", show(f), show(p)),
+    prefix_only ? prefix : full,
+    CorpusUtil.seg_of(~root, src)
+    |> Deletions.sweep(~root, ~prefix_only, name)
+    |> Deletions.show,
   );
-};
 
 /* ---- a finished level reads as written: layout never ends a finished
    member, as it never ends a finished definition at the top level ---- */
@@ -782,14 +779,19 @@ let tests = (
       four_space_brace_line,
     ),
   ]
-  @ List.map(
+  @ List.concat_map(
       ~f=
         ((name, _, _, _, _) as c) =>
-          test_case(
-            "deletion round-trips " ++ name,
-            /* of the same deletions the quick suite makes those at a root */
-            String.equal(name, "in a module") ? `Slow : `Quick,
-            round_trip(c),
+          List.map(
+            [("", false), (", their last character", true)],
+            ~f=((what, prefix_only)) =>
+            test_case(
+              "deletion round-trips " ++ name ++ what,
+              /* each kind of delimiter once in the quick suite */
+              String.equal(name, "at a Mod root") && !prefix_only
+                ? `Quick : `Slow,
+              round_trip(~prefix_only, c),
+            )
           ),
       round_trip_pins,
     )

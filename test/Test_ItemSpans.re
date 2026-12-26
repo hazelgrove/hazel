@@ -261,7 +261,7 @@ let run = (programs: list((string, Sort.t, string))): tally => {
    a missing `;` */
 let any_program =
   QuickAndSlow.law(
-    ~quick=20,
+    ~quick=10,
     ~count=1500,
     "any program divides, finished or not",
     QCheck.(pair(bool, int_bound(0xffffff))),

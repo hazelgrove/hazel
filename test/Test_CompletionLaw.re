@@ -397,7 +397,7 @@ let holds = (~quick, ~count, ~differs, name) =>
 
 let law =
   holds(
-    ~quick=15,
+    ~quick=5,
     ~count=2000,
     ~differs=deleted_differs,
     "completion by items is completion, openers deleted",
@@ -465,6 +465,61 @@ let kept = (~root: Sort.t, source: Segment.t): list(string) => {
 };
 
 /* ---- the law, after each key of an editing session ---- */
+
+/* some members on lines of their own, each a name and a definition, in a closed
+   module or at a Mod root: the names, the finished program, and which of its
+   tokens to delete, so that any of the members are unfinished, with their `;`
+   or without */
+let unfinished_members =
+    (~root: Sort.t, seed: int)
+    : (list(string), list(Broken.token), list(int)) => {
+  let r = Stdlib.Random.State.make([|seed|]);
+  let pick = xs => Broken.pick(r, xs);
+  let one_in = n => Broken.int(r, n) == 0;
+  let (word, delim) = Broken.(word, delim);
+  let nested = !Sort.equal(root, Mod) || one_in(2);
+  let line = nested ? "\n  " : "\n";
+  let names = List.take(["a", "b", "c", "d", "e"], 2 + Broken.int(r, 4));
+  /* the delimiters written with delim are those an unfinished one lacks */
+  let definition = () =>
+    pick([
+      word("(1") @ delim(")"),
+      word("[1") @ delim("]"),
+      word("[1, (2") @ delim(")") @ delim("]"),
+      word("(1; 2") @ delim(")"),
+      word("if true then 1 ") @ delim("else") @ word(" 2"),
+      word("case 1 | 1 => 2 ") @ delim("end"),
+    ]);
+  let members =
+    List.mapi(
+      names,
+      ~f=(k, name) => {
+        let last = k == List.length(names) - 1;
+        let unfinished = !one_in(3);
+        let kept = tokens =>
+          List.map(tokens, ~f=(t: Broken.token) =>
+            {
+              ...t,
+              form: None,
+            }
+          );
+        word("let " ++ name ++ " = ")
+        @ (unfinished ? definition() : kept(definition()))
+        @ (last ? [] : unfinished && one_in(3) ? delim(";") : word(";"))
+        @ word(pick(["", "", "", " # c #"]))
+        @ word(last ? "" : pick(["", "", "", "\n"]) ++ line);
+      },
+    );
+  let body = List.concat(members);
+  let (before, after) =
+    switch (nested, Sort.equal(root, Mod)) {
+    | (false, _) => ("", "")
+    | (true, true) => ("module M = {" ++ line, "\n};\nlet z = M.a")
+    | (true, false) => ("module M = {" ++ line, "\n} in\nM.a")
+    };
+  let tokens = word(before) @ body @ word(after);
+  (names, tokens, Broken.delimiters(tokens));
+};
 
 module Session = {
   type step = {
@@ -539,20 +594,31 @@ module Session = {
       MakeTerm.semantic_source(z),
     );
 
+  let finished = (r, ~root): Segment.t =>
+    CorpusUtil.seg_of(~root, Broken.text(Broken.program(r, ~root)));
+  /* or a module with unfinished members, whose completion reads what follows
+     them */
+  let any = (r, ~root): Segment.t =>
+    if (Broken.int(r, 2) == 0) {
+      finished(r, ~root);
+    } else {
+      let (_, tokens, gone) =
+        unfinished_members(~root, Broken.int(r, 0xffffff));
+      Broken.deleted(~root, tokens, gone);
+    };
+
   /* the first difference [differs] finds after a key, with how it came about */
   let run =
       (
         ~differs: (~root: Sort.t, Segment.t) => list(string),
+        ~program: (Stdlib.Random.State.t, ~root: Sort.t) => Segment.t,
         ~root: Sort.t,
         ~steps: int,
         seed: int,
       )
       : option(string) => {
     let r = Stdlib.Random.State.make([|seed|]);
-    let z =
-      Zipper.unzip(
-        CorpusUtil.seg_of(~root, Broken.text(Broken.program(r, ~root))),
-      );
+    let z = Zipper.unzip(program(r, ~root));
     let rec go = (n, z) =>
       if (n == 0) {
         None;
@@ -620,75 +686,20 @@ let as_whole = (~root, seg) =>
    the others, which are other items: so one edit of a finished program */
 let one_edit_law =
   holds(
-    ~quick=30,
+    ~quick=12,
     ~count=3000,
-    ~differs=Session.run(~differs=as_whole, ~steps=1),
+    ~differs=Session.(run(~differs=as_whole, ~program=finished, ~steps=1)),
     "completion by items is completion, after each key of an edit",
   );
 let kept_law =
   holds(
-    ~quick=7,
+    ~quick=4,
     ~count=1500,
-    ~differs=Session.run(~differs=kept, ~steps=5),
+    ~differs=Session.(run(~differs=kept, ~program=any, ~steps=5)),
     "what completion keeps is what it computes from nothing",
   );
 
 /* ---- the members of a module, some unfinished ---- */
-
-/* some members on lines of their own, each a name and a definition, in a closed
-   module or at a Mod root: the names, the finished program, and which of its
-   tokens to delete, so that any of the members are unfinished, with their `;`
-   or without */
-let unfinished_members =
-    (~root: Sort.t, seed: int)
-    : (list(string), list(Broken.token), list(int)) => {
-  let r = Stdlib.Random.State.make([|seed|]);
-  let pick = xs => Broken.pick(r, xs);
-  let one_in = n => Broken.int(r, n) == 0;
-  let (word, delim) = Broken.(word, delim);
-  let nested = !Sort.equal(root, Mod) || one_in(2);
-  let line = nested ? "\n  " : "\n";
-  let names = List.take(["a", "b", "c", "d", "e"], 2 + Broken.int(r, 4));
-  /* the delimiters written with delim are those an unfinished one lacks */
-  let definition = () =>
-    pick([
-      word("(1") @ delim(")"),
-      word("[1") @ delim("]"),
-      word("[1, (2") @ delim(")") @ delim("]"),
-      word("(1; 2") @ delim(")"),
-      word("if true then 1 ") @ delim("else") @ word(" 2"),
-      word("case 1 | 1 => 2 ") @ delim("end"),
-    ]);
-  let members =
-    List.mapi(
-      names,
-      ~f=(k, name) => {
-        let last = k == List.length(names) - 1;
-        let unfinished = !one_in(3);
-        let kept = tokens =>
-          List.map(tokens, ~f=(t: Broken.token) =>
-            {
-              ...t,
-              form: None,
-            }
-          );
-        word("let " ++ name ++ " = ")
-        @ (unfinished ? definition() : kept(definition()))
-        @ (last ? [] : unfinished && one_in(3) ? delim(";") : word(";"))
-        @ word(pick(["", "", "", " # c #"]))
-        @ word(last ? "" : pick(["", "", "", "\n"]) ++ line);
-      },
-    );
-  let body = List.concat(members);
-  let (before, after) =
-    switch (nested, Sort.equal(root, Mod)) {
-    | (false, _) => ("", "")
-    | (true, true) => ("module M = {" ++ line, "\n};\nlet z = M.a")
-    | (true, false) => ("module M = {" ++ line, "\n} in\nM.a")
-    };
-  let tokens = word(before) @ body @ word(after);
-  (names, tokens, Broken.delimiters(tokens));
-};
 
 /* the members of the first module, or else of the program; None is a hole or anything
    else that is no `let` of a name */
@@ -760,7 +771,7 @@ let lost_member = (~root: Sort.t, seed: int): option(string) => {
 
 let members_law =
   holds(
-    ~quick=8,
+    ~quick=6,
     ~count=1500,
     ~differs=lost_member,
     "a module has every member written, unfinished or not",
