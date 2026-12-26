@@ -89,6 +89,7 @@ let rec read_pat = (p: TermBase.Pat.t): reading =>
   | Cons(_)
   | Tuple(_)
   | LabelLit(_)
+  | TypeParams(_)
   | Ap(_) => NotAName
   };
 
@@ -100,6 +101,8 @@ let read_mpat = (mp: TermBase.MPat.t): reading =>
     | Some(x) => Member(Val(x, ty))
     | None => Incomplete
     }
+  | Arguments(_)
+  | TypeParams(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => Incomplete
@@ -207,6 +210,7 @@ let declared_value = (item: t): option((Var.t, Id.t)) => {
     | Cons(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_) => None
     };
   switch (item.term) {
@@ -265,6 +269,7 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
     | Cons(_)
     | Tuple(_)
     | LabelLit(_)
+    | TypeParams(_)
     | Ap(_) => p
     };
   let mpat_map = (mp: TermBase.MPat.t): TermBase.MPat.t =>
@@ -281,6 +286,8 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
         }
       | None => mp
       }
+    | Arguments(_)
+    | TypeParams(_)
     | Invalid(_)
     | EmptyHole
     | MultiHole(_) => mp

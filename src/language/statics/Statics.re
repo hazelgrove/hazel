@@ -196,6 +196,7 @@ let cast_in_program =
 let rec ascribes_all_variables = (p: Pat.t): bool =>
   switch (p.term) {
   | Var(_) => false
+  | TypeParams(_)
   | Asc(_)
   | Invalid(_)
   | EmptyHole
@@ -5010,34 +5011,39 @@ and upat_to_info_map =
     (info, elab, add_info(Pat.info_ids(upat), InfoPat(info), m));
   };
 
+  let multi_pattern = tms => {
+    let (co_ctxs, tms_elab, m) =
+      multi(
+        ~only_type,
+        ~ctx,
+        ~ancestors=ancestors_inclusive,
+        ~probe_ids,
+        m,
+        tms,
+      );
+    /* Only the pattern children are elaborated; the others are written
+       syntax, which an elaborated term does not carry. */
+    let pats =
+      List.filter(
+        ~f=(any: Any.t) => Option.is_some(Any.is_pat(any)),
+        tms_elab,
+      );
+    add(
+      ~typ_co_ctx=CoCtx.union(co_ctxs),
+      ~elab_term=Pat.hole(pats) |> rewrap,
+      ~rule_ty=Unknown(Internal) |> Typ.temp,
+      ~marks=[IsMulti],
+      ~ctx,
+      ~constraint_=Coverage.Constraint.Hole(None),
+      m,
+    );
+  };
+
   let default_case = () =>
     switch (term) {
-    | MultiHole(tms) =>
-      let (co_ctxs, tms_elab, m) =
-        multi(
-          ~only_type,
-          ~ctx,
-          ~ancestors=ancestors_inclusive,
-          ~probe_ids,
-          m,
-          tms,
-        );
-      /* Only the pattern children are elaborated; the others are written
-         syntax, which an elaborated term does not carry. */
-      let pats =
-        List.filter(
-          ~f=(any: Any.t) => Option.is_some(Any.is_pat(any)),
-          tms_elab,
-        );
-      add(
-        ~typ_co_ctx=CoCtx.union(co_ctxs),
-        ~elab_term=Pat.hole(pats) |> rewrap,
-        ~rule_ty=Unknown(Internal) |> Typ.temp,
-        ~marks=[IsMulti],
-        ~ctx,
-        ~constraint_=Coverage.Constraint.Hole(None),
-        m,
-      );
+    /* A parameter list outside a definition stays a broken pattern. */
+    | TypeParams(p, tp) => multi_pattern([Pat(p), TPat(tp)])
+    | MultiHole(tms) => multi_pattern(tms)
     | Invalid(token) =>
       leaf(
         ~rule_ty=SynTy.unknown_internal(),
@@ -7407,6 +7413,8 @@ and mpat_to_info_map =
     );
   switch (mp_term.term) {
   | Invalid(_)
+  | Arguments(_)
+  | TypeParams(_)
   | EmptyHole
   | Var(_) => (CoCtx.empty, MPat(mp_term), add_mpat_info(m))
   | MultiHole(tms) =>

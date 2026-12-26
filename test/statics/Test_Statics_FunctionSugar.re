@@ -182,6 +182,77 @@ let gen_sugar_and_fun = (size: int): QCheck.Gen.t((string, string)) => {
   go(size);
 };
 
+/* Draw a definition with the calls that consume its parameters. Keep
+   choosing from a small vocabulary so names can repeat and shadow. */
+let gen_definition = {
+  open QCheck.Gen;
+  let+ keyword = oneof_list(["let f", "module F"])
+  and+ item = bool
+  and+ before = bool
+  and+ binders = oneof_list(["a", "a, b", "b, a", "a, a"])
+  and+ after = bool
+  and+ result = oneof_list(["", "a", "Int"])
+  and+ body = oneof_list(["x", "1", "true"]);
+  let name = String.suffix(keyword, 1);
+  let params =
+    (before ? "(x : Int)" : "")
+    ++ "@<"
+    ++ binders
+    ++ ">"
+    ++ (after ? "(x : a)" : "");
+  let funs =
+    (before ? "fun (x : Int) -> " : "")
+    ++ "typfun "
+    ++ binders
+    ++ " -> "
+    ++ (after ? "fun (x : a) -> " : "");
+  let call =
+    name
+    ++ (before ? "(2)" : "")
+    ++ (
+      switch (binders) {
+      | "a" => "@<Int>"
+      | "b, a" => "@<Bool, Int>"
+      | _ => "@<Int, Bool>"
+      }
+    )
+    ++ (after ? "(3)" : "");
+  let program = binding =>
+    item
+      ? "{ " ++ keyword ++ binding ++ "; let v = " ++ call ++ " }"
+      : keyword ++ binding ++ " in " ++ call;
+  let asc = String.is_empty(result) ? "" : " : " ++ result;
+  (
+    program(params ++ asc ++ " = " ++ body),
+    program(
+      " = "
+      ++ funs
+      ++ (String.is_empty(result) ? body : "(" ++ body ++ asc ++ ")"),
+    ),
+  );
+};
+
+let definitions =
+  QCheck.make(~print=((s, l)) => s ++ "\n" ++ l, gen_definition);
+
+let roundtrip =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=60,
+    "printed parameter lists read back in both parsers",
+    definitions,
+    ((s, l)) => {
+      let check = src => {
+        let exp = Test_Menhir.menhir_parse(src);
+        let printed = Test_Menhir.print_exp(exp);
+        Test_Menhir.exp_equal(exp, Test_Menhir.menhir_parse(printed))
+        && Test_Menhir.exp_equal(exp, Test_Menhir.make_term_parse(printed))
+        || QCheck.Test.fail_reportf("printed as %s", printed);
+      };
+      check(s) && check(l);
+    },
+  );
+
 /* What follows the binding structure of a term that is not elaborated sees
    the sugar as the `fun` it stands for. */
 let sugar_binds_as_fun =
@@ -443,5 +514,6 @@ let tests = (
       Some(int()),
     ),
   ]
-  @ binding_tests,
+  @ binding_tests
+  @ roundtrip,
 );

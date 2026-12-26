@@ -59,6 +59,7 @@ let rec find_in_let =
       );
     }
   | (Var(_), _)
+  | (TypeParams(_), _)
   | (Tuple(_), _)
   | (
       EmptyHole | Wild | Invalid(_) | MultiHole(_) | Atom(_) | LabelLit(_) |
@@ -182,6 +183,7 @@ let rec var_mention_upat = (name: string, upat: Pat.t): bool => {
   | Projector(_, up) => var_mention_upat(name, up)
   | Ap(up1, up2) =>
     var_mention_upat(name, up1) || var_mention_upat(name, up2)
+  | TypeParams(up, _)
   | Asc(up, _) => var_mention_upat(name, up)
   };
 };
@@ -189,6 +191,9 @@ let rec var_mention_upat = (name: string, upat: Pat.t): bool => {
 let rec var_mention_mpat = (name: string, mp: MPat.t): bool => {
   switch (mp.term) {
   | Var(x) => String.equal(x, name)
+  | Arguments(inner, p) =>
+    var_mention_mpat(name, inner) || var_mention_upat(name, p)
+  | TypeParams(inner, _)
   | Asc(inner, _) => var_mention_mpat(name, inner)
   | EmptyHole
   | Invalid(_)

@@ -119,6 +119,7 @@ and pat_term('a) =
   | Parens(pat_t('a))
   | Projector(projector_data, pat_t('a))
   | Ap(pat_t('a), pat_t('a))
+  | TypeParams(pat_t('a), tpat_t('a))
   | Asc(pat_t('a), typ_t('a))
 and pat_t('a) = Annotated.t(pat_term('a), 'a)
 and typ_term('a) =
@@ -206,6 +207,8 @@ and mpat_term('a) =
   | EmptyHole
   | MultiHole(list(any_t('a)))
   | Var(Var.t)
+  | Arguments(mpat_t('a), pat_t('a))
+  | TypeParams(mpat_t('a), tpat_t('a))
   | Asc(mpat_t('a), typ_t('a))
 and mpat_t('a) = Annotated.t(mpat_term('a), 'a)
 and stepper_filter_kind_t('a) =

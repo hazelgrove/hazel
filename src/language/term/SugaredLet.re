@@ -55,6 +55,7 @@ let match_inner_binder =
       | [] => None
       | [_, ..._] => Some((pat, args))
       }
+    | TypeParams(_)
     | Asc(_)
     | Invalid(_)
     | EmptyHole
@@ -96,6 +97,7 @@ let detect =
     | LabelLit(_)
     | Parens(_)
     | Projector(_)
+    | TypeParams(_)
     | Ap(_) => (pat, None)
     };
   match_inner_binder(inner_pat)

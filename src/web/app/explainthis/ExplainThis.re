@@ -923,7 +923,13 @@ let decide =
     | Label(_) => Prose("Signature item")
     }
   /* The name of `module M : S` in a signature. */
-  | Some(InfoMPat({ user_term: { term: Var(_) | Asc(_), _ }, _ })) =>
+  | Some(
+      InfoMPat({
+        user_term:
+          { term: Arguments(_) | TypeParams(_) | Var(_) | Asc(_), _ },
+        _,
+      }),
+    ) =>
     message_single(SigModuleDecl.single)
   | Some(
       InfoMPat({
@@ -1170,6 +1176,7 @@ let decide =
         | Parens(_)
         | LabelLit(_)
         | Projector(_)
+        | TypeParams(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
       | LabelLit(name) => get_message(LabelTerm.labels(name))
@@ -1373,6 +1380,7 @@ let decide =
         | Invalid(_) => NoDoc // Shouldn't get hit
         | Parens(_)
         | Projector(_)
+        | TypeParams(_)
         | Asc(_) => NoDoc // Shouldn't get hit?
         };
       | Theorem(pat, thm, body) =>
@@ -1680,6 +1688,7 @@ let decide =
         | _ => basic(TuplePat.tuple(~n))
         };
       }
+    | TypeParams(_) => Prose("Type parameters of a definition")
     | Ap(x, arg) =>
       let x_id = IdTagged.rep_id(x);
       let arg_id = IdTagged.rep_id(arg);

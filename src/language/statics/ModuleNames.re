@@ -148,7 +148,8 @@ let rec paths_of_vars =
   /* An annotation makes a module of its own. */
   | (Asc(_), _)
   | (
-      Wild | Atom(_) | Constructor(_) | Ap(_) | Cons(_) | ListLit(_) |
+      Wild | Atom(_) | Constructor(_) | TypeParams(_) | Ap(_) | Cons(_) |
+      ListLit(_) |
       LabelLit(_) |
       Invalid(_) |
       EmptyHole |

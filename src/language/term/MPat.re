@@ -24,6 +24,8 @@ let cls_of_term: Grammar.mpat_term('a) => cls =
   | EmptyHole => EmptyHole
   | MultiHole(_) => MultiHole
   | Var(_) => Var
+  | Arguments(_)
+  | TypeParams(_)
   | Asc(_) => Asc;
 
 let show_cls: cls => string =
@@ -38,6 +40,8 @@ let show_cls: cls => string =
 let rec name = (mp: t): option(Var.t) =>
   switch (mp.term) {
   | Var(x) => Some(x)
+  | Arguments(inner, _)
+  | TypeParams(inner, _)
   | Asc(inner, _) => name(inner)
   | Invalid(_)
   | EmptyHole
@@ -48,6 +52,8 @@ let rec name = (mp: t): option(Var.t) =>
 let rec name_id = (mp: t): option(Id.t) =>
   switch (mp.term) {
   | Var(_) => Some(rep_id(mp))
+  | Arguments(inner, _)
+  | TypeParams(inner, _)
   | Asc(inner, _) => name_id(inner)
   | Invalid(_)
   | EmptyHole
@@ -59,6 +65,8 @@ let rec has_hole = (mp: t): bool =>
   switch (mp.term) {
   | EmptyHole
   | MultiHole(_) => true
+  | Arguments(inner, _)
+  | TypeParams(inner, _)
   | Asc(inner, _) => has_hole(inner)
   | Var(_)
   | Invalid(_) => false
@@ -91,6 +99,7 @@ let rec of_pat = (p: TermBase.Pat.t): option(t) => {
   | LabelLit(_)
   | Parens(_)
   | Projector(_)
+  | TypeParams(_)
   | Ap(_) => None
   };
 };
@@ -108,6 +117,8 @@ let rec to_pat = (mp: t): TermBase.Pat.t => {
       [id, module_name_id(id)],
       Var(name): TermBase.Pat.term,
     );
+  | Arguments(inner, p) => at(Ap(to_pat(inner), p))
+  | TypeParams(inner, tp) => at(TypeParams(to_pat(inner), tp))
   | Asc(inner, typ) => at(Asc(to_pat(inner), typ))
   | Invalid(token) => at(Invalid(token))
   | EmptyHole => at(EmptyHole)

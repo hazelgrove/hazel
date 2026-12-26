@@ -453,12 +453,16 @@ nonAscriptingPat:
     | s = STRING { AtomPat (String s)}
     | TRUE {AtomPat (Bool true)}
     | FALSE {AtomPat (Bool false)}
-    | f = pat; OPEN_PAREN; a = pat; CLOSE_PAREN { ApPat(f, a) }
-    | f = pat; UNIT { ApPat(f, TuplePat([])) }
-    | f = pat; OPEN_PAREN; l = expLabel; SINGLE_EQUAL; p = pat; CLOSE_PAREN { ApPat(f, TuplePat([TupLabelPat(pat_label(l), p)])) }
+    | f = pat; p = patArgs { ApPat(f, p) }
+    | f = pat; TYP_AP_SYMBOL; tp = polyTpat; GREATER_THAN { TypeParamsPat(f, tp) }
+
+%inline patArgs:
+    | OPEN_PAREN; a = pat; CLOSE_PAREN { a }
+    | UNIT { TuplePat([]) }
+    | OPEN_PAREN; l = expLabel; SINGLE_EQUAL; p = pat; CLOSE_PAREN { TuplePat([TupLabelPat(pat_label(l), p)]) }
     (* Multi-argument constructor patterns, labels allowed:
        Down(x, y), Some(value=v, count=c) — mirror of the exp side. *)
-    | f = pat; OPEN_PAREN; a = tupPatEntry; COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { ApPat(f, TuplePat(a :: tl)) }
+    | OPEN_PAREN; a = tupPatEntry; COMMA; tl = separated_nonempty_list(COMMA, tupPatEntry); CLOSE_PAREN { TuplePat(a :: tl) }
 
 (* One fun parameter, optionally ascribed. The ascription binds to the
    ELEMENT (MakeTerm parity: fun a, b : T -> e ascribes only b). Bare
@@ -705,6 +709,8 @@ mpat:
     | n = baseTypName { VarMPat(n) }
     | QUESTION { EmptyHoleMPat }
     | WILD { InvalidMPat("_") }
+    | mp = mpat; p = patArgs { ArgumentsMPat(mp, p) }
+    | mp = mpat; TYP_AP_SYMBOL; tp = polyTpat; GREATER_THAN { TypeParamsMPat(mp, tp) }
     /* Left-recursive on purpose: `M : A : B` is Asc(Asc(M, A), B), as in
        MakeTerm. Reject a second `:` after a type with an unparenthesized
        form looser than `:` in the editor. */
@@ -712,6 +718,8 @@ mpat:
         match mp with
         | AscMPat(_, t1) when open_for_colon t1 ->
             raise Stdlib.Parsing.Parse_error
+        | ArgumentsMPat _
+        | TypeParamsMPat _
         | AscMPat _
         | VarMPat _
         | InvalidMPat _

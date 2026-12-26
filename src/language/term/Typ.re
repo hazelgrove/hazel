@@ -2046,6 +2046,9 @@ let map_types_in_exp =
         let (ctx, hd) = pat(ctx, hd);
         let (ctx, tl) = pat(ctx, tl);
         (ctx, Cons(hd, tl));
+      | TypeParams(fn, tp) =>
+        let (ctx, fn) = pat(ctx, fn);
+        (ctx, TypeParams(fn, tp));
       | Ap(fn, arg) =>
         let (ctx, fn) = pat(ctx, fn);
         let (ctx, arg) = pat(ctx, arg);
@@ -7876,6 +7879,8 @@ and mpat_pretty_print = (mp: TermBase.MPat.t) =>
   switch (IdTagged.term_of(mp)) {
   | Var(x) => x
   | Asc(mp, t) => mpat_pretty_print(mp) ++ " : " ++ print_written(t)
+  | Arguments(_)
+  | TypeParams(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => "?"

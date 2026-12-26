@@ -162,6 +162,7 @@ and pat = (acc, p: TermBase.pat_t) =>
   | ListLit(l) => list(pat, acc, l)
   | Tuple(l) => list(tuple_entry(pat), acc, l)
   | Constructor(_, t) => opt(opt(typ), acc, t)
+  | TypeParams(p, tp) => tpat(pat(acc, p), tp)
   | Cons(p1, p2)
   | Ap(p1, p2) => pat(pat(acc, p1), p2)
   | Parens(p)
@@ -258,6 +259,8 @@ and mpat = (acc, mp: TermBase.mpat_t) =>
   | EmptyHole
   | Var(_) => acc
   | MultiHole(l) => list(any, acc, l)
+  | Arguments(mp, p) => pat(mpat(acc, mp), p)
+  | TypeParams(mp, tp) => tpat(mpat(acc, mp), tp)
   | Asc(mp, t) => typ(mpat(acc, mp), t)
   }
 and rul = (acc, r: TermBase.rul_t) =>

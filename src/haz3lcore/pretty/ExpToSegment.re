@@ -362,6 +362,7 @@ let external_precedence_pat = (dp: Pat.t) =>
 
   // Other forms
   | Cons(_) => Precedence.cons
+  | TypeParams(_)
   | Ap(_) => Precedence.ap
   | Asc(_) => Precedence.asc
   | Tuple([]) => Precedence.max // the atomic () token (#2296)
@@ -1039,6 +1040,12 @@ and parenthesize_pat =
       ps
       |> List.map(~f=parenthesize_pat)
       |> List.map(~f=paren_pat_at(Precedence.comma)),
+    )
+    |> rewrap
+  | TypeParams(fn, tp) =>
+    TypeParams(
+      parenthesize_pat(fn) |> paren_pat_assoc_at(Precedence.ap),
+      tp,
     )
     |> rewrap
   | Ap(p1, p2) =>
@@ -3010,8 +3017,24 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
 }
 and mpat_to_seg = (~settings: Settings.t, mp: MPat.t): Segment.t => {
   let wrap = wrap_with_secondary(~secondary=settings.secondary);
+  let post = (inner, form, children) =>
+    mpat_to_seg(~settings, inner)
+    @ [
+      mk_form(
+        ~secondary=settings.secondary,
+        ~sort=Sort.MPat,
+        form,
+        MPat.rep_id(mp),
+        children,
+      ),
+    ];
   let content =
     switch (mp.term) {
+    | TypeParams(inner, tp) =>
+      post(inner, ApExpTyp, [tpat_to_pretty(~settings, tp)])
+    | Arguments(inner, p) when Id.is_nullary_ap_flag(IdTagged.ids(p)) =>
+      post(inner, ApEmpty, [])
+    | Arguments(inner, p) => post(inner, Ap, [pat_to_pretty(~settings, p)])
     | Var(name) => text_to_pretty(mp |> MPat.rep_id, Sort.MPat, name)
     | Asc(inner, typ) =>
       let inner_seg = mpat_to_seg(~settings, inner);
@@ -3250,6 +3273,10 @@ and pat_to_pretty = (~settings: Settings.t, pat: Pat.t): pretty => {
           )
       };
     wrap(pat, seg);
+  | TypeParams(fn, tp) =>
+    let+ fn = go(fn)
+    and+ tp = tpat_to_pretty(~settings, tp);
+    wrap(pat, fn @ [mk_form(ApExpTyp, Pat.rep_id(pat), [tp])]);
   | Ap(p1, { term: Tuple([]), _ } as arg)
       when Id.is_nullary_ap_flag(IdTagged.ids(arg)) =>
     /* C() in patterns — see the exp Ap case */

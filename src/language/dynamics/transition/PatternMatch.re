@@ -34,6 +34,7 @@ let match_pattern =
   /* Until it is filled, it is not known whether a value matches a pattern
      hole, empty or not: rules MMEHole and MMHole of "Live Pattern Matching
      with Typed Holes" (Yuan et al., OOPSLA 2023). */
+  | TypeParams(_)
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => IndetMatch
