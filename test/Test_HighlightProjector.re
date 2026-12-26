@@ -301,6 +301,40 @@ let every_kind =
     },
   );
 
+/* Parentheses around a fold say what the fold says: there the term decides,
+   not the caret's own piece */
+let parenthesized =
+  test_case("caret on parentheses around a fold", `Quick, () =>
+    List.iter(
+      [
+        "(^^fold(1 + 2))",
+        "fun (^^fold((a, b))) -> 1",
+        "let x : (^^fold(Int)) = ? in x",
+      ],
+      ~f=source => {
+        let e = editor_of(parse(source));
+        let text = p =>
+          switch (decide(e, caret_at(Left, e.z, p))) {
+          | Projected(_, text) => Some(text)
+          | NoDoc
+          | Prose(_)
+          | Markdown(_)
+          | DrvSyntax(_)
+          | Doc(_) => None
+          };
+        let of_fold =
+          text(Option.value_exn(shown_projector(e.syntax.segment)));
+        check(bool, source ++ " has a text", true, Option.is_some(of_fold));
+        check(
+          option(string),
+          source,
+          of_fold,
+          text(Option.value_exn(tile("(", e.syntax.segment))),
+        );
+      },
+    )
+  );
+
 /* No other sort can have a kind than `places` says */
 let everywhere =
   test_case("every kind on every term of these programs", `Slow, () =>
@@ -484,7 +518,7 @@ let random =
 let tests = (
   "HighlightProjector",
   fixed
-  @ [every_kind, everywhere]
+  @ [every_kind, parenthesized, everywhere]
   @ List.map(toggles, ~f=every_refractor)
   @ random,
 );
