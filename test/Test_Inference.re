@@ -300,8 +300,9 @@ let code_after_changes_nothing = p => {
       let (map', _) = checked(cut);
       let at_def = map =>
         Info.ctx_of(Id.Map.find_exn(map, Exp.rep_id(def)));
+      /* modules, too */
       let types_used = map =>
-        List.filter_map(Exp.free_vars(def), ~f=x =>
+        List.filter_map(Exp.free_names(def), ~f=x =>
           Ctx.lookup_var(at_def(map), x)
           |> Option.map(~f=({ typ, _ }: Ctx.var_entry) => typ)
         );
@@ -470,6 +471,12 @@ let examples = [
   (id ++ "id(id(id(1)))", "1"),
   (id ++ "id(?)", "?"),
   ("let one : [a] -> Int = fun _ -> 1 in one(?)", "1"),
+  /* also where another use is found to make it, and the type is not a part. */
+  (
+    id
+    ++ "type C(x, y) = x in let one : C(Int, a) -> Int = fun _ -> 1 in one(id(?))",
+    "1",
+  ),
   (id ++ "id(fun x -> x + 1)(1)", "2"),
   (id ++ "id(fun (x, y) -> [x, y])(1, 2)", "[1, 2]"),
   (id ++ "let h : (Int -> Int) -> Int = fun f -> f(1) in h(id)", "1"),

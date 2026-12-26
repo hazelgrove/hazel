@@ -232,7 +232,8 @@ let solve =
       }
     };
 
-  /* First, what each unknown is given, in the order of the facts. */
+  /* First, what each unknown is given, in the order of the facts, and whether that
+     is given to it or to a type that it is a part of. */
   let unknown_type = Unknown(Internal) |> Typ.temp;
   let is_unsought = (ty: Typ.t) => Typ.is_unknown(ty) && !Typ.is_open(ty);
   let parts = (ctx, ty1, ty2) =>
@@ -249,13 +250,13 @@ let solve =
           List.concat_map(
             parts(ctx, expected, given), ~f=((ctx, expected: Typ.t, given)) =>
             switch (expected.term) {
-            | Unknown(Open(id, [])) => [(id, (ctx, given))]
-            /* What is expected of an expression of unknown type is unknown. */
-            | _ when is_unsought(given) =>
+            | Unknown(Open(id, [])) => [(id, (ctx, false, given))]
+            /* A type that has it is expected of an expression of unknown type. */
+            | _ when Typ.is_unknown(given) =>
               List.filter_map(opens(expected), ~f=((id, path)) =>
-                List.is_empty(path) ? Some((id, (ctx, unknown_type))) : None
+                List.is_empty(path) ? Some((id, (ctx, true, given))) : None
               )
-            /* An unknown that is given to a known type is told of it below. */
+            /* Neither is an unknown here. */
             | _ => []
             }
           ),
@@ -270,10 +271,13 @@ let solve =
       visited := Id.Map.set(visited^, ~key=id, ~data=());
       List.iter(
         Id.Map.find_multi(given_to, id),
-        ~f=((ctx, given)) => {
+        ~f=((ctx, is_part, given)) => {
           List.iter(opens(given), ~f=((other, _)) => give(other));
           let given = replace_opens(known, given);
           switch (find(id), given.term) {
+          /* The parts of a `?` are `?`. What else is found to be given says what
+             its parts are in the next walk. */
+          | _ when is_part && !Typ.is_unknown(given) => ()
           | (Some((id, cell)), Unknown(Open(other, path)))
               when Option.is_some(find(other)) =>
             /* One that is not given anything is told below. */
