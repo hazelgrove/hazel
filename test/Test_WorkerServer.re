@@ -148,6 +148,10 @@ let test_span_yojson = (): test_case(_) =>
     },
   );
 
+let request = (~key="cell", ~prev=IncrEval.empty, ~probe_ids=Id.Map.empty, exp: Exp.t)
+    : (WorkerServer.key, WorkerServer.Request.value) =>
+    (key, {input: {program: Stitched(exp), settings: CoreSettings.on, pinned:None, ana:None, probe_ids}, prev});
+
 /* A request that covers only some keys must not drop the rest of the one in
  * flight: Next onto a task slide re-requested YourImpl alone, and HiddenTests
  * never got its result. */
@@ -156,11 +160,7 @@ let test_supersede_keeps_other_keys = () =>
     "supersede keeps the other keys of the request in flight",
     `Quick,
     () => {
-      let value: WorkerServer.Request.value = {
-        expr: parse("1"),
-        eval_info_map: EvalInfo.empty,
-        prev: IncrEval.empty,
-      };
+      let value = snd(request(parse("1")));
       let replies = ref([]);
       let callbacks = (caller): Web.WorkerClient.callbacks => {
         on_result: r =>
@@ -175,7 +175,7 @@ let test_supersede_keeps_other_keys = () =>
           batch: [("hidden", value), ("impl", value)],
         },
         callbacks: callbacks("old"),
-        ack_retries: 0,
+        ack_retries: 0, repaired:false,
       };
       let (batch, merged) =
         Web.WorkerClient.supersede(
@@ -202,11 +202,7 @@ let test_supersede_keeps_other_keys = () =>
 
 /* Shared fixtures for the supersede tests: callbacks that log which caller
  * each key's reply, timeout, ack and stream was routed to. */
-let supersede_value = (): WorkerServer.Request.value => {
-  expr: parse("1"),
-  eval_info_map: EvalInfo.empty,
-  prev: IncrEval.empty,
-};
+let supersede_value = () => snd(request(parse("1")));
 
 let logging_callbacks =
     (log: ref(list((string, string, string))), caller)
@@ -227,7 +223,7 @@ let latest_of = (id, keys, callbacks): Web.WorkerClient.latest => {
     batch: List.map(keys, ~f=key => (key, supersede_value())),
   },
   callbacks,
-  ack_retries: 0,
+  ack_retries: 0, repaired:false,
 };
 
 /* Fire every callback for [keys], in a fixed order. */
@@ -319,7 +315,7 @@ let test_supersede_twice = () =>
           batch: batch_b,
         },
         callbacks: cb_b,
-        ack_retries: 0,
+        ack_retries: 0, repaired:false,
       };
       let (batch_c, cb_c) =
         Web.WorkerClient.supersede(
@@ -396,21 +392,6 @@ let test_cancel_drops_in_flight = () =>
  * large or its previous evaluation was expensive. Uses id-preserving edits —
  * re-parsing would mint fresh ids and nothing could be reused regardless of
  * the gate. */
-let request =
-    (~key="cell", ~prev=IncrEval.empty, exp: Exp.t)
-    : (WorkerServer.key, WorkerServer.Request.value) => {
-  let (info_map, elab) = Test_Evaluator_Incremental.statics_and_elab(exp);
-  (
-    key,
-    {
-      expr: elab,
-      eval_info_map:
-        Test_Evaluator_Incremental.eval_info_of_statics(info_map),
-      prev,
-    },
-  );
-};
-
 /* The cache that the worker's evaluation of a request leaves. */
 let run = (~prev=?, exp: Exp.t) => {
   let (_, value) = request(~prev?, exp);
@@ -495,7 +476,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
         bool,
         "small enough that the size gate alone would skip incremental",
         true,
-        Id.Map.length(req1.eval_info_map.statics)
+        Id.Map.length(WorkerProgram.prepare(req1).eval_info_map.statics)
         < WorkerServer.incremental_min_statics,
       );
       let incr1 = run(exp1);
@@ -519,7 +500,7 @@ let test_expensive_small_program_reuses = (): test_case(_) =>
 
       let exp2 = set_addend(2, exp1);
       let (_, req2) = request(~prev=incr1, exp2);
-      let fib_id = fib_19_id(req2.expr);
+      let fib_id = fib_19_id(WorkerProgram.prepare(req2).expr);
       let incr2 = run(~prev=incr1, exp2);
       check(
         bool,
@@ -612,7 +593,7 @@ module Loop = {
 
   /* Run f with the globals a worker has. f gets a way to send a request, and
    * the messages posted to the page since it last asked. */
-  let with_worker = f => {
+  let with_wire = (~step_limit=?, f) => {
     let posted = ref([]);
     let globals = [
       ("onmessage", Js.Unsafe.inject(Js.null)),
@@ -653,8 +634,8 @@ module Loop = {
     set(globals);
     /* those of the worker before */
     queued := 0;
-    WorkerServer.install_message_handler();
-    let send = (request: WorkerServer.Request.t) =>
+    WorkerServer.install_message_handler(~step_limit?, ());
+    let send = (request: WorkerProgram.posted) =>
       ignore(
         Js.Unsafe.meth_call(
           Js.Unsafe.global,
@@ -680,6 +661,10 @@ module Loop = {
     Exn.protect(~f=() => f(~send, ~take_posted), ~finally=() => set(saved));
   };
 
+  let with_worker = (~step_limit=?, f) => with_wire(~step_limit?, (~send, ~take_posted) =>
+    f(~send=request => send(snd(WorkerProgram.post(WorkerProgram.empty, request))), ~take_posted)
+  );
+
   let run_slice = () => {
     check(int, "one slice at a time", 1, queued^);
     queued := 0;
@@ -698,7 +683,7 @@ module Loop = {
   /* Run f with this worker as the one that WorkerClient talks to. f gets a way
    * to hand the page what the worker has posted. */
   let with_client = (f: (~receive: unit => unit) => unit) =>
-    with_worker((~send, ~take_posted) => {
+    with_wire((~send, ~take_posted) => {
       let set_on_request = value =>
         Js.Unsafe.set(Js.Unsafe.global, "on_worker_request", value);
       let on_request = (_, message) => {
@@ -739,6 +724,7 @@ module Loop = {
 
 let show_message = (msg: WorkerServer.ServerMessage.t): option(string) =>
   switch (msg) {
+  | NeedFull(_) => Some("resync")
   | Ack({ request_id }) => Some(Printf.sprintf("ack %d", request_id))
   | Stream({ request_id, _ }) =>
     Some(Printf.sprintf("stream %d", request_id))
@@ -768,7 +754,7 @@ let test_request_among_slices = (): test_case(_) =>
         batch: [request(Test_Evaluator_Prelude.parse_exp(src))],
       };
       let slow = request_of(1, fib ++ "fib(9) + 1");
-      let quick = request_of(2, "1 + 2");
+
       Loop.with_worker((~send, ~take_posted) => {
         let shown = () => List.filter_map(take_posted(), ~f=show_message);
         send(slow);
@@ -781,17 +767,18 @@ let test_request_among_slices = (): test_case(_) =>
         );
         check(bool, "it takes several slices", true, slices > 3);
         for (before in 0 to slices) {
-          send(slow);
+          let n = 2 + before * 2;
+          send({...slow, request_id:n});
           for (_ in 1 to before) {
             Loop.run_slice();
           };
           ignore(take_posted());
-          send(quick);
+          send(request_of(n+1, "1 + 2"));
           ignore(Loop.drain());
           check(
             list(string),
             Printf.sprintf("sent after %d of %d slices", before, slices),
-            ["ack 2", "result 2: 3"],
+            [Printf.sprintf("ack %d",n+1), Printf.sprintf("result %d: 3",n+1)],
             shown(),
           );
         };
@@ -801,8 +788,8 @@ let test_request_among_slices = (): test_case(_) =>
 
 /* The keys streamed and the results, each with the time since the batch
  * began, when a slice takes 100 ms. */
-let streamed = (batch): list((int, string)) =>
-  Loop.with_worker((~send, ~take_posted) => {
+let streamed = (~step_limit=?, batch): list((int, string)) =>
+  Loop.with_worker(~step_limit?, (~send, ~take_posted) => {
     Loop.now := 0.;
     send({
       request_id: 1,
@@ -818,6 +805,7 @@ let streamed = (batch): list((int, string)) =>
             | WorkerServer.ServerMessage.Stream({ key, _ }) =>
               Some((Float.to_int(Loop.now^), key))
             | Result(_) => Some((Float.to_int(Loop.now^), "result"))
+            | NeedFull(_) => fail("unexpected resync")
             | Ack(_)
             | Coverage(_) => None
             }
@@ -893,41 +881,11 @@ let test_failed_item_streams = (): test_case(_) =>
     "what a failed cell did is streamed, however short it ran",
     `Quick,
     () => {
-      let (key, value) =
-        request(Test_Evaluator_Prelude.parse_exp(fib ++ "fib(3)"));
-      /* a call that no program can write, once fib is done */
-      let expr =
-        Exp.fresh(
-          Tuple([
-            Unlabeled(value.expr),
-            Unlabeled(
-              Exp.fresh(
-                Ap(
-                  Forward,
-                  Exp.fresh(BuiltinFun("no such builtin")),
-                  Exp.fresh(Tuple([])),
-                ),
-              ),
-            ),
-          ]),
-        );
-      check(
-        list(string),
-        "its values, then the failure",
-        ["cell", "result"],
-        List.map(
-          streamed([
-            (
-              key,
-              {
-                ...value,
-                expr,
-              },
-            ),
-          ]),
-          ~f=snd,
-        ),
-      );
+      /* Statics rejects an unknown builtin before evaluation. Instead
+         hit the worker's step limit after completing the first calls. */
+      let slow = request(Test_Evaluator_Prelude.parse_exp(fib ++ "fib(12)"));
+      check(list(string), "its values, then the failure", ["cell", "result"],
+        List.map(streamed(~step_limit=1, [slow]), ~f=snd));
     },
   );
 
@@ -987,23 +945,9 @@ let test_yielding_clears_transient = (): test_case(_) =>
   test_case("yielding completion clears transient obs_trace", `Quick, () =>
     Loop.with_worker((~send, ~take_posted) => {
       let expr = Test_Evaluator_Prelude.parse_exp("let x = 1 + 2 in x");
-      let eval_info_map: EvalInfo.t = {
-        ...EvalInfo.empty,
-        targets:
-          Util.Id.Map.singleton(Exp.rep_id(expr), Sample.empty_capture_spec),
-      };
       send({
         request_id: 1,
-        batch: [
-          (
-            "cell",
-            {
-              expr,
-              eval_info_map,
-              prev: IncrEval.empty,
-            },
-          ),
-        ],
+        batch: [request(~probe_ids=Id.Map.singleton(Exp.rep_id(expr), ()), expr)],
       });
       ignore(Loop.drain());
       let trace_len =

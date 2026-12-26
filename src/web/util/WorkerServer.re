@@ -4,22 +4,7 @@ module Js = Js_of_ocaml.Js;
 [@deriving (show, sexp, yojson)]
 type key = string;
 
-module Request = {
-  [@deriving (show, sexp, yojson)]
-  type value = {
-    expr: Language.Exp.t,
-    eval_info_map: Language.EvalInfo.t,
-    prev: Language.EvaluatorState.incr_eval,
-  };
-  [@deriving (show, sexp, yojson)]
-  type batch = list((key, value));
-  [@deriving (show, sexp, yojson)]
-  type t = {
-    request_id: int,
-    batch,
-  };
-};
-
+module Request = WorkerProgram;
 module Response = {
   [@deriving (show, sexp, yojson)]
   type value =
@@ -35,9 +20,9 @@ module Response = {
 };
 
 module ClientMessage = {
-  [@deriving (show, sexp, yojson)]
+  [@deriving (sexp)]
   type t =
-    | Evaluate(Request.t);
+    | Evaluate(Request.posted);
 };
 
 module ServerMessage = {
@@ -70,6 +55,7 @@ module ServerMessage = {
 
   [@deriving (show, sexp, yojson)]
   type t =
+    | NeedFull(ack)
     | Ack(ack)
     | Stream(stream)
     | Result(result)
@@ -215,7 +201,7 @@ let error_response = exn =>
     Error(Language.ProgramResult.UnknownException(Exn.to_string(exn)));
   };
 
-let evaluate_sync = (req_value: Request.value): Response.value => {
+let evaluate_sync = (req_value: Request.prepared): Response.value => {
   let Request.{ expr, eval_info_map, prev } = req_value;
   switch (
     Language.Evaluator.evaluate(
@@ -267,6 +253,8 @@ type runtime =
   | Running(running);
 
 type model = {
+  copies: Request.copies,
+  revision: int,
   latest_request: option(Request.t),
   runtime,
   slice_already_scheduled: bool,
@@ -287,6 +275,8 @@ let slice_step_budget = 5000;
  * ~2s and surface as spurious "Evaluation timed out". */
 let total_step_limit = 100_000_000;
 let initial_model = {
+  copies: Request.empty,
+  revision: 0,
   latest_request: None,
   runtime: Idle,
   slice_already_scheduled: false,
@@ -308,7 +298,7 @@ let incremental_min_statics = 2500;
 
 let incremental_min_prev_steps = 100_000;
 
-let wants_incremental = (req_value: Request.value): bool =>
+let wants_incremental = (req_value: Request.prepared): bool =>
   Util.Id.Map.length(req_value.eval_info_map.statics)
   >= incremental_min_statics
   || req_value.prev.steps >= incremental_min_prev_steps;
@@ -325,7 +315,8 @@ let timed_eval: 'a. (unit => 'a) => 'a = f => {
   x;
 };
 
-let start_evaluation = (req_value: Request.value): evaluation_start => {
+let start_evaluation = (value: Request.value): evaluation_start => {
+  let req_value = Request.prepare(value);
   let Request.{ expr, eval_info_map, prev } = req_value;
   switch (
     Language.Evaluator.start_yielding_evaluation(
@@ -428,9 +419,12 @@ let rec evaluate_next_batch_item =
       runtime: Idle,
     };
     post_batch_result(model, request_id, completed);
-    model;
+    {...model, latest_request: None, copies: Request.finished(model.copies, request_id, completed)};
   | [(key, req_value), ...remaining] =>
-    switch (timed_eval(() => start_evaluation(req_value))) {
+    switch (start_evaluation(req_value)) {
+    | exception exn =>
+      /* A preparation failure belongs to this cell. Keep its siblings running. */
+      evaluate_next_batch_item(model, request_id, unposted, [(key, error_response(exn)), ...completed], remaining)
     | CompletedImmediately(response) =>
       evaluate_next_batch_item(
         model,
@@ -499,7 +493,7 @@ and finish_current_item = (model, running, response) => {
     running.remaining,
   );
 }
-and run_scheduled_slice = model => {
+and run_scheduled_slice = (~step_limit, model) => {
   let model = {
     ...model,
     slice_already_scheduled: false,
@@ -538,7 +532,7 @@ and run_scheduled_slice = model => {
           },
         );
       if (Language.Evaluator.yielding_step_count(evaluation)
-          >= total_step_limit) {
+          >= step_limit) {
         finish_current_item(
           model,
           running,
@@ -555,7 +549,7 @@ and run_scheduled_slice = model => {
   };
 };
 
-let install_message_handler = () => {
+let install_message_handler = (~step_limit=total_step_limit, ()) => {
   let model = ref(initial_model);
 
   /* A slice asks for the next one by a message to itself, and so lets requests
@@ -600,18 +594,38 @@ let install_message_handler = () => {
           ...current,
           runtime: Idle,
         };
-      commit(run_scheduled_slice(current));
+      commit(run_scheduled_slice(~step_limit, current));
     });
 
   let on_request = (req: Active.request): unit => {
-    let ClientMessage.Evaluate(request) = Active.decode_request(req);
-    post_ack(request);
-    eval_total := Core.Time_ns.Span.zero;
-    commit({
-      ...model^,
-      latest_request: Some(request),
-      runtime: Starting,
-    });
+    let ClientMessage.Evaluate(posted) = Active.decode_request(req);
+    let request_id = posted.request_id;
+    /* A zero-cell revision retires the previous page, even if no new
+       cell asks for an evaluation. Keep the queued slice, if any. */
+    if (request_id < model^.revision) {
+      post_message(NeedFull({request_id: request_id}));
+    } else if (List.is_empty(posted.batch)) {
+      commit({...initial_model, revision: request_id, slice_already_scheduled: model^.slice_already_scheduled});
+    } else {
+      switch (Request.receive(model^.copies, posted)) {
+      | None => post_message(NeedFull({request_id: request_id}))
+      | Some((copies, request)) =>
+        post_ack(request);
+        /* A duplicate repaired in full already has its evaluation. */
+        if (request_id > model^.revision) {
+          eval_total := Core.Time_ns.Span.zero;
+          /* Only apply edits in the message handler. A single queued
+             slice checks the newest version, skipping superseded ones. */
+          commit({
+            ...model^,
+            revision: request_id,
+            copies,
+            latest_request: Some(request),
+            runtime: Starting,
+          });
+        };
+      };
+    };
   };
 
   Js_of_ocaml.Worker.set_onmessage(on_request);

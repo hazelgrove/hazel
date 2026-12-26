@@ -417,9 +417,9 @@ let cell_calculate =
     cell,
   );
 
-let last_request = (~queued): WorkerServer.Request.value =>
+let last_request = (~queued): WorkerProgram.prepared =>
   switch (queued^) {
-  | [request, ..._] => request
+  | [request, ..._] => WorkerProgram.prepare(request)
   | [] => fail("no evaluation was requested")
   };
 

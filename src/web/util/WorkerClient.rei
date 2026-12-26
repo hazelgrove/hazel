@@ -9,6 +9,7 @@ type latest = {
   request: WorkerServer.Request.t,
   callbacks,
   ack_retries: int,
+  repaired: bool,
 };
 let worker_coverage: unit => list(string);
 let latest_request: ref(option(latest));

@@ -1258,29 +1258,19 @@ let messages =
       module Encoding = WorkerServer.Active;
       let bytes = Byte_units.bytes_int_exn;
       let sizes = n => {
-        let (expr, eval_info_map) =
-          StandaloneProgram.prepare(parse(program(nest, "?", n)));
-        let request =
-          Encoding.encode_request(
-            Evaluate({
-              request_id: 1,
-              batch: [
-                (
-                  "cell",
-                  {
-                    expr,
-                    eval_info_map,
-                    prev: IncrEval.empty,
-                  },
-                ),
-              ],
-            }),
-          );
-        let WorkerServer.ClientMessage.Evaluate({ batch, _ }) =
-          Encoding.decode_request(request);
-        let sent = snd(List.hd_exn(batch));
-        check(int, "sent as shared", objects(expr), objects(sent.expr));
-        let value = WorkerServer.evaluate_sync(sent);
+        let expr = parse(program(nest, "?", n));
+        let request = Encoding.encode_request(Evaluate({
+          request_id: 1,
+          batch: [("cell", ({program: Stitched(expr), settings:CoreSettings.on, ana:None, pinned:None, probe_ids:Id.Map.empty}, None))],
+        }));
+        let WorkerServer.ClientMessage.Evaluate(posted) = Encoding.decode_request(request);
+        let (_, received) = WorkerProgram.receive(WorkerProgram.empty, posted) |> Option.value_exn;
+        let sent = snd(List.hd_exn(received.batch));
+        switch(sent.input.program) {
+        | Stitched(term) => check(int, "sent as shared", objects(expr), objects(term))
+        | Pieces(_) => fail("expected stitched term")
+        };
+        let value = WorkerServer.evaluate_sync(WorkerProgram.prepare(sent));
         let result = (value: WorkerServer.Response.value) =>
           switch (value) {
           | Ok((exp, _)) => exp
@@ -1303,6 +1293,7 @@ let messages =
             objects(result(back)),
           )
         | Result({ response: [] | [_, _, ..._], _ })
+        | NeedFull(_)
         | Ack(_)
         | Stream(_)
         | Coverage(_) => fail("no response")
