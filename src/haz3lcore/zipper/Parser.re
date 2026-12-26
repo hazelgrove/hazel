@@ -566,7 +566,7 @@ let fast_paste_blocker =
    whole external program) into milliseconds with formatting kept
    verbatim. Error carries why the fast path lost — a gate refusal or the
    parser's bail note — so the call site can report it; the failure POLICY
-   (falling back to the quadratic typing parser) lives there too. */
+   (falling back to the slower typing parser) lives there too. */
 let fast_paste =
     (clipboard: string, z: Zipper.t, ~root): result(Zipper.t, string) =>
   switch (fast_paste_blocker(clipboard, z, ~root)) {
