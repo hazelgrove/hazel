@@ -47,9 +47,7 @@ let rec find_hz = (dir: string): list(string) =>
   | exception _ => []
   };
 
-let root_for = path =>
-  String.is_substring(path, ~substring="reference/")
-    ? Haz3lcore.ScratchProgram.root : Haz3lcore.Sort.Exp;
+let root_for = Haz3lcore.ScratchProgram.root_for_file;
 let term = (~root, text) => {
   let z = Haz3lcore.PersistentZipper.from_backup_text(text, ~root);
   Haz3lcore.MakeTerm.from_zip_for_sem(z, ~root).term;

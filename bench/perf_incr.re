@@ -101,13 +101,13 @@ let lesson_program = (text: string): string => {
   String.trim(solution) == "" ? section("@code") : solution;
 };
 
-let parse_text = text => {
+let parse_text = (~root=Sort.Exp, text) => {
   text
   |> Util.StringUtil.trim_leading
-  |> PersistentZipper.parse_text(~source="perf_incr", ~root=Exp)
+  |> PersistentZipper.parse_text(~source="perf_incr", ~root)
   |> Option.map(z => {
        let (parsed, snapshot) =
-         MakeTerm.from_zip_for_sem_with_completion(z, ~root=Exp);
+         MakeTerm.from_zip_for_sem_with_completion(z, ~root);
        (parsed, Segment.IDs.all(snapshot.source));
      });
 };
@@ -115,6 +115,7 @@ let parse_text = text => {
 let parse = path => {
   let text = read_file(path);
   parse_text(
+    ~root=ScratchProgram.root_for_file(path),
     Filename.check_suffix(path, ".hzt") ? lesson_program(text) : text,
   );
 };

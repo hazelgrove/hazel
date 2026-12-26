@@ -2,6 +2,12 @@ open Language;
 
 let root = Sort.Mod;
 
+/* The two collections of documentation slides share a directory.
+   The reference slides use scratch syntax. B2T2 uses expressions. */
+let root_for_file = path =>
+  String.equal(Filename.basename(Filename.dirname(path)), "reference")
+    ? root : Sort.Exp;
+
 /* The proposed slide result policy. Tests already have their own status
    decorations. Sample each other expression at its own source id. */
 let inline_results = root => Sort.equal(root, Sort.Mod);
