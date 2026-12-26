@@ -104,6 +104,37 @@ let arrows = () =>
     check(bool, "right stays", true, CellStack.active(stack(stay), y));
   });
 
+let column = () =>
+  with_slide(
+    "let f = fun x ->\n  x + 100000\n  + 2 in\nlet y = f(1) + 22222 in\ny",
+    (step, m, rows) => {
+    let f = List.hd_exn(rows).id;
+    let y = List.nth_exn(rows, 1).id;
+    let both = step(step(m, act(Open(y))), act(Open(f)));
+    let check_point = (label, expected, m, id) => {
+      let local = List.Assoc.find_exn(stack(m).panes, id, ~equal=Id.equal);
+      let { row, col }: Util.Point.t =
+        Zipper.Caret.point(
+          local.editor.syntax.measured,
+          local.editor.state.zipper,
+        );
+      check(pair(int, int), label, expected, (row, col));
+    };
+    let m = step(both, act(In(f, point(0, 3))));
+    let m = press(step, m, "ArrowDown");
+    let m = step(m, act(In(f, Perform(Insert("1")))));
+    check_point("typed", (1, 4), m, f);
+    let m = press(step, m, "ArrowDown");
+    check_point("down from where the typing ended", (2, 4), m, f);
+    /* Through a short line, and the empty first line of the next editor. */
+    let m = step(both, act(In(f, point(1, 12))));
+    let m = press(step, m, "ArrowDown");
+    check_point("the short line's end", (2, 8), m, f);
+    let m = press(step, m, "ArrowDown");
+    let m = press(step, m, "ArrowDown");
+    check_point("the column again in the next editor", (1, 12), m, y);
+  });
+
 let page = () =>
   with_slide("let x = 1 in\nlet y = x + 1 in\ny", (step, m, rows) => {
     let x = List.hd_exn(rows).id;
@@ -235,6 +266,7 @@ let tests = (
   [
     test_case("edits, arrows, undo and reload", `Quick, page),
     test_case("arrow keys at the edges of an editor", `Quick, arrows),
+    test_case("up and down keep to a column", `Quick, column),
     test_case("step into a closed function", `Quick, step_into),
     test_case("a type error and a jump across cells", `Quick, jump),
   ],

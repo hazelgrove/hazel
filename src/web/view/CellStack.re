@@ -87,11 +87,15 @@ let refresh = (s, whole: CellEditor.Model.t) =>
               warning_ids: here(w.statics.warning_ids),
               catch_up: None,
             };
+            /* The column that up and down keep to is the caret's: an edit of
+               the program has cleared it there, not on the copy. */
+            let state =
+              Id.equal(c.id, current.id) ? w.editor.state : old.state;
             let editor = {
               ...old,
               syntax,
               state: {
-                ...old.state,
+                ...state,
                 zipper,
               },
             };
@@ -267,6 +271,7 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
         let measured = local.editor.syntax.measured;
         let { row, col }: Point.t =
           Zipper.Caret.point(measured, local.editor.state.zipper);
+        let col = Option.value(local.editor.state.col_target, ~default=col);
         switch (v) {
         | Up when row == 0 => leave(id, Left, Some(col), navigate)
         | Down when row == measured.total_rows - 1 =>
