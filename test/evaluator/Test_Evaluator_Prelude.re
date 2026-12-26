@@ -129,40 +129,35 @@ let eval_info_with_probes =
   EvalInfo.of_info_map(~probe_all=probes.all, ~targets, info_map);
 };
 
-/* Checks that two runs of `term` have the same samples: at each probe, the
-   same values from the same calls with the same bindings, in the same order.
-   Not the times and the numbers of steps, which tell runs apart. Nor the id
-   of a call that `term` does not have: a call that is put into the tuple of
-   one labeled entry gets a new id at each elaboration, and a reused sample
-   has the one of the run before. So has the binding of a pattern that is put
-   into one. */
-let check_same_samples =
-    (msg: string, term: Exp.t, expected: Sample.Map.t, received: Sample.Map.t)
-    : unit => {
+/* The ids of the expressions and patterns in `term` */
+let ids_in = (term: Exp.t): Id.Set.t => {
   let ids = ref(Id.Set.empty);
-  let _ =
-    Exp.map_term(
-      ~f_exp=
-        (continue, e) => {
-          ids := List.fold(IdTagged.ids(e), ~init=ids^, ~f=Id.Set.add);
-          continue(e);
-        },
-      ~f_pat=
-        (continue, p) => {
-          ids := List.fold(IdTagged.ids(p), ~init=ids^, ~f=Id.Set.add);
-          continue(p);
-        },
-      ~f_mpat=
-        (continue, p) => {
-          ids := List.fold(IdTagged.ids(p), ~init=ids^, ~f=Id.Set.add);
-          continue(p);
-        },
-      term,
-    );
+  let visit = (continue, t: IdTagged.t(_)) => {
+    ids := List.fold(IdTagged.ids(t), ~init=ids^, ~f=Id.Set.add);
+    continue(t);
+  };
+  ignore(Exp.map_term(~f_exp=visit, ~f_pat=visit, ~f_mpat=visit, term));
+  ids^;
+};
+
+/* A singleton tuple inserted by statics takes the source id. The call,
+   binding or test inside it gets a fresh id at each elaboration, and a
+   reused result has the one from the run before. */
+let both_unwritten = (ids, a, b) =>
+  !Id.Set.mem(ids, a) && !Id.Set.mem(ids, b);
+
+/* At each probe, the same values from the same calls with the same bindings,
+   in the same order. Times and step counts can differ. */
+let check_same_samples =
+    (
+      msg: string,
+      ids: Id.Set.t,
+      expected: Sample.Map.t,
+      received: Sample.Map.t,
+    )
+    : unit => {
   let equal_call = (c1: CallStack.frame, c2: CallStack.frame) =>
-    CallStack.equal_frame(c1, c2)
-    || !Id.Set.mem(ids^, c1.id)
-    && !Id.Set.mem(ids^, c2.id);
+    CallStack.equal_frame(c1, c2) || both_unwritten(ids, c1.id, c2.id);
   /* The bodies of the closures and fixpoints in `e`, without the environments */
   let rec shown = (e: Exp.t): Exp.t =>
     Exp.map_term(
@@ -279,8 +274,7 @@ let check_same_samples =
   let equal_binding = (b1: Binding.t, b2: Binding.t) =>
     Binding.equal(b1, b2)
     || String.equal(b1.name, b2.name)
-    && !Id.Set.mem(ids^, b1.id)
-    && !Id.Set.mem(ids^, b2.id);
+    && both_unwritten(ids, b1.id, b2.id);
   let equal_entry = (e1: Sample.Env.entry, e2: Sample.Env.entry) =>
     equal_binding(e1.binding, e2.binding) && equal_value(e1.value, e2.value);
   /* What of two samples is not the same */
