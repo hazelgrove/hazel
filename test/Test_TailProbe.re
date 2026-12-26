@@ -141,6 +141,12 @@ let finds_tail = () => {
       "type t = Int in\nlet a = 1 in\ntest a == 1 end;\nlet b = 2 in\n(a, b)",
     ),
   );
+  check(
+    string,
+    "past a filter",
+    "x + 1",
+    tail_text("hide $e in\nlet x = 1 in\nx + 1"),
+  );
 };
 
 /* on: a drawer probe at the tail; off: gone */
