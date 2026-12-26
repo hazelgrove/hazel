@@ -2046,6 +2046,10 @@ let restore_identity_dirty = (old: t, neu: t): (t, Id.Set.t) =>
 /* Secondary collection for outer secondary model.
    Collects (before, after) secondary runs for each term based on skeleton structure. */
 module SecondaryCollection = {
+  type child =
+    | Skip
+    | Read
+    | Known(Skel.t);
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
   type secondary_map = Id.Map.t(secondary_runs);
 
@@ -2119,11 +2123,18 @@ module SecondaryCollection = {
 
   /* Recursively collect secondary from a segment (for compound tile children). */
   let rec collect_from_seg =
-          (~known=?, ~skip, levels: levels, child_seg: t, acc: secondary_map)
+          (
+            ~known=?,
+            ~child_read,
+            levels: levels,
+            child_seg: t,
+            acc: secondary_map,
+          )
           : secondary_map => {
     let level = read(~known?, levels, child_seg);
     switch (level.skel) {
-    | Some(skel) => collect_from_skel(~skip, levels, level.pieces, skel, acc)
+    | Some(skel) =>
+      collect_from_skel(~child_read, levels, level.pieces, skel, acc)
     | None => acc
     };
   }
@@ -2145,7 +2156,13 @@ module SecondaryCollection = {
      An owned boundary is at the node's own root, so there is no need to walk
      down the skeleton for its range. */
   and collect_from_skel =
-      (~skip, levels: levels, seg: pieces, skel: Skel.t, acc: secondary_map)
+      (
+        ~child_read,
+        levels: levels,
+        seg: pieces,
+        skel: Skel.t,
+        acc: secondary_map,
+      )
       : secondary_map => {
     let root = Skel.root(skel);
 
@@ -2184,8 +2201,19 @@ module SecondaryCollection = {
               List.fold_left(
                 ~f=
                   (acc, child_seg) =>
-                    skip(id, child_seg)
-                      ? acc : collect_from_seg(~skip, levels, child_seg, acc),
+                    switch (child_read(id, child_seg)) {
+                    | Skip => acc
+                    | Read =>
+                      collect_from_seg(~child_read, levels, child_seg, acc)
+                    | Known(sk) =>
+                      collect_from_seg(
+                        ~known=sk,
+                        ~child_read,
+                        levels,
+                        child_seg,
+                        acc,
+                      )
+                    },
                 ~init=acc,
                 children,
               )
@@ -2193,7 +2221,7 @@ module SecondaryCollection = {
               /* Projectors wrap their content in parentheses. Extract the inner
                  segment and recursively collect secondary from it. */
               let inner_seg = Piece.unparenthesize(syntax);
-              collect_from_seg(~skip, levels, inner_seg, acc);
+              collect_from_seg(~child_read, levels, inner_seg, acc);
             | Grout(_)
             | Secondary(_) => acc
             },
@@ -2205,7 +2233,9 @@ module SecondaryCollection = {
     let children = Aba.get_bs(root);
     let acc =
       List.fold_left(
-        ~f=(acc, child) => collect_from_skel(~skip, levels, seg, child, acc),
+        ~f=
+          (acc, child) =>
+            collect_from_skel(~child_read, levels, seg, child, acc),
         ~init=acc,
         children,
       );
@@ -2213,17 +2243,19 @@ module SecondaryCollection = {
     /* Process left/right sub-skeletons for Pre/Post/Bin */
     switch (skel) {
     | Skel.Op(_) => acc
-    | Skel.Pre(_, right) => collect_from_skel(~skip, levels, seg, right, acc)
-    | Skel.Post(left, _) => collect_from_skel(~skip, levels, seg, left, acc)
+    | Skel.Pre(_, right) =>
+      collect_from_skel(~child_read, levels, seg, right, acc)
+    | Skel.Post(left, _) =>
+      collect_from_skel(~child_read, levels, seg, left, acc)
     | Skel.Bin(left, _, right) =>
-      let acc = collect_from_skel(~skip, levels, seg, left, acc);
-      collect_from_skel(~skip, levels, seg, right, acc);
+      let acc = collect_from_skel(~child_read, levels, seg, left, acc);
+      collect_from_skel(~child_read, levels, seg, right, acc);
     };
   };
 
   /* Main entry point: collect outer secondary for all terms in segment */
   let collect =
-      (~levels: levels, ~skip=(_, _) => false, ~skel=?, seg: t)
+      (~levels: levels, ~child_read=(_, _) => Read, ~skel=?, seg: t)
       : secondary_map =>
-    collect_from_seg(~known=?skel, ~skip, levels, seg, Id.Map.empty);
+    collect_from_seg(~known=?skel, ~child_read, levels, seg, Id.Map.empty);
 };

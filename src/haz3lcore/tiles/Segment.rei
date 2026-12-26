@@ -115,6 +115,10 @@ let to_string:
   Language.Token.t;
 let has_more_pieces: (~than: int, t) => bool;
 module SecondaryCollection: {
+  type child =
+    | Skip
+    | Read
+    | Known(Skel.t);
   type secondary_runs = Language.IdTagged.IdTag.secondary_runs;
   type secondary_map = Util.Id.Map.t(secondary_runs);
   /* A segment as collection read it: its pieces as an array, and its
@@ -127,8 +131,13 @@ module SecondaryCollection: {
   /* By the id of a segment's first piece. */
   type levels = Stdlib.Hashtbl.t(Util.Id.t, level);
   /* [levels] receives every level read on the way; [skel] is the top
-     level's, if the caller has it; [skip] omits children already read */
+     level's, if the caller has it; [child_read] supplies the work already done for a child */
   let collect:
-    (~levels: levels, ~skip: (Util.Id.t, t) => bool=?, ~skel: Skel.t=?, t) =>
+    (
+      ~levels: levels,
+      ~child_read: (Util.Id.t, t) => child=?,
+      ~skel: Skel.t=?,
+      t
+    ) =>
     secondary_map;
 };

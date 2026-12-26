@@ -387,12 +387,14 @@ let get_secondary = (ids: list(Id.t)): IdTagged.IdTag.secondary_runs =>
   | [] => IdTagged.IdTag.empty_secondary
   };
 
-/* A shell can be read around a member list or a local chain already
-   parsed. The exact child matters: a let also has a pattern. */
+/* A child may already have been read in full, or just grouped by
+   its skeleton. The exact child matters: a let also has a pattern. */
+type supplied =
+  | Parsed(Any.t, list(Id.t))
+  | Grouped(Skel.t);
 type hook = {
   source: Segment.t,
-  value: Any.t,
-  plist: list(Id.t),
+  supplied,
 };
 let body_hooks: ref(Id.Map.t(hook)) = ref(Id.Map.empty);
 let hook_for = (id, seg) =>
@@ -2341,10 +2343,11 @@ and unsorted = (~outer=?, sort: Sort.t, skel: Skel.t, level: level): unsorted =>
       Aba.aba_triples(Aba.mk(shards, children))
       |> List.map(~f=((l, kid, r)) =>
            switch (hook_for(id, kid)) {
-           | Some({ value, plist, _ }) =>
+           | Some({ supplied: Parsed(value, plist), _ }) =>
              projector_log :=
                List.map(~f=id => (outer, id), plist) @ projector_log^;
              value;
+           | Some({ supplied: Grouped(_), _ })
            | None =>
              let s =
                l + 1 == r ? List.nth_exn(Tile.mold(t).in_, l) : Sort.Any;
@@ -2449,7 +2452,13 @@ let fresh = (~masks, ~hooks=Id.Map.empty, ~skel=?, seg, read) => {
   secondary_map :=
     Segment.SecondaryCollection.collect(
       ~levels=levels^,
-      ~skip=(id, seg) => Option.is_some(hook_for(id, seg)),
+      ~child_read=
+        (id, seg) =>
+          switch (hook_for(id, seg)) {
+          | None => Read
+          | Some({ supplied: Parsed(_), _ }) => Skip
+          | Some({ supplied: Grouped(sk), _ }) => Known(sk)
+          },
       ~skel?,
       seg,
     );
@@ -2878,6 +2887,7 @@ module Incr = {
     f_posts: list((Id.t, IdTagged.IdTag.secondary_runs)),
     f_body: option(member_level),
     f_chain: option(cache),
+    f_collection: option((Segment.t, Skel.t)),
   }
   and member_level = {
     brace: Id.t,
@@ -2939,13 +2949,18 @@ module Incr = {
   /* Level skeletons retained across edits, counted for tests. */
   let skels_kept = ref(0);
 
+  let keep_skel = (~prev, seg) =>
+    Option.map(
+      Skel.reuse(~prev, seg),
+      ~f=sk => {
+        incr(skels_kept);
+        sk;
+      },
+    );
   let reskel = (~sort, ~prev, seg) =>
-    switch (Skel.reuse(~prev, seg)) {
-    | Some(sk) =>
-      incr(skels_kept);
-      sk;
-    | None => Segment.skel(~sort, seg)
-    };
+    Option.value_or_thunk(keep_skel(~prev, seg), ~default=() =>
+      Segment.skel(~sort, seg)
+    );
 
   let frame_level = (~skel, lv: ItemSpans.level): level => {
     seg: lv.seg,
@@ -3328,9 +3343,9 @@ module Incr = {
      segment. Its own skeleton and secondary runs do not depend on the
      commas or rules around it. Leave their grouping, ranges, absorption
      and the order of projector visits to the ordinary enclosing read. */
-  let read_children = (~masks, ~prev, lv, k) => {
+  let read_children = (~masks, ~prev, collection: option(ItemSpans.interior)) => {
     let parts =
-      switch (ItemSpans.collection(lv, k)) {
+      switch (collection) {
       | Some({ content, _ }) when Id.Map.is_empty(masks) =>
         List.filter_map(content, ~f=(p: Piece.t) =>
           switch (p) {
@@ -3379,8 +3394,7 @@ module Incr = {
             };
             let hook = {
               source: kid,
-              value,
-              plist: projector_ids(),
+              supplied: Parsed(value, projector_ids()),
             };
             (
               {
@@ -3493,8 +3507,7 @@ module Incr = {
                 brace,
                 {
                   source: ml.seg,
-                  value: term,
-                  plist,
+                  supplied: Parsed(term, plist),
                 },
                 td,
                 terms,
@@ -3541,8 +3554,7 @@ module Incr = {
             go_incr(~root=Sort.Exp, ~masks, ~previous?, kid);
           let hook = {
             source: kid,
-            value: Exp(p.term),
-            plist: p.projector_list,
+            supplied: Parsed(Exp(p.term), p.projector_list),
           };
           (cache, Some((t.id, hook, p.term_data, p.terms, p.projectors)));
         } else {
@@ -3556,10 +3568,33 @@ module Incr = {
       | Some((id, hook, _, _, _)) => Id.Map.singleton(id, hook)
       | None => Id.Map.empty
       };
-    let (children, hooks, changes) =
+    let (children, hooks, changes, collection) =
       switch (frame, body) {
       | (None, None) =>
-        let (children, d) = read_children(~masks, ~prev, lv, k);
+        let collection = ItemSpans.collection(lv, k);
+        let (children, d) = read_children(~masks, ~prev, collection);
+        /* The commas and rules are absorbed by the enclosing term.
+           Their TermData therefore names a different level. Keep the
+           original skeleton from secondary collection beside this item. */
+        let hooks =
+          switch (collection) {
+          | None => hooks
+          | Some({ content, path }) =>
+            let prev = Option.bind(prev, ~f=e => e.f_collection);
+            switch (keep_skel(~prev, content)) {
+            | None => hooks
+            | Some(sk) =>
+              let (_, tile) = List.last_exn(path);
+              Id.Map.set(
+                hooks,
+                ~key=tile.id,
+                ~data={
+                  source: content,
+                  supplied: Grouped(sk),
+                },
+              );
+            };
+          };
         let hooks =
           List.fold(children, ~init=hooks, ~f=(hooks, c: child) =>
             Id.Map.set(hooks, ~key=Piece.id(c.piece), ~data=c.hook)
@@ -3568,9 +3603,9 @@ module Incr = {
           Option.bind(prev, ~f=(p: entry_full) =>
             Option.is_none(p.f_body) ? Some((p, d)) : None
           );
-        (children, hooks, changes);
+        (children, hooks, changes, collection);
       | (Some(_), _)
-      | (None, Some(_)) => ([], hooks, changes)
+      | (None, Some(_)) => ([], hooks, changes, None)
       };
     let (f_exp, f_operands, grouts, f_posts) =
       if (Sort.equal(root, Sort.Mod)) {
@@ -3633,6 +3668,10 @@ module Incr = {
       f_posts,
       f_body,
       f_chain,
+      f_collection:
+        Option.bind(collection, ~f=({ content, _ }: ItemSpans.interior) =>
+          Option.map(level_of(content).skel, ~f=sk => (content, sk))
+        ),
     };
     let delta =
       switch (changes) {

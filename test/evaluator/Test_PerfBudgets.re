@@ -760,7 +760,14 @@ let definition_test = shape => {
     );
   check(bool, name ++ " edit", true, found);
   let before = MakeTerm.program(~root=Exp, seg);
+  let kept = MakeTerm.Incr.skels_kept^;
   let after = MakeTerm.program(~root=Exp, ~previous=seg, edited);
+  check(
+    int,
+    name ++ " program and definition skeletons",
+    2,
+    MakeTerm.Incr.skels_kept^ - kept,
+  );
   let retained =
     Id.Map.fold(after.terms, ~init=0, ~f=(~key, ~data, count) =>
       Option.exists(Id.Map.find(before.terms, key), ~f=phys_equal(data))
