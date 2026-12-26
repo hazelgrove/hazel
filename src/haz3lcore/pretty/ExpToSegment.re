@@ -389,6 +389,17 @@ let rec sides = (piece: Any.t): sides => {
       },
   };
   switch (piece) {
+  /* A negative literal groups as a negation in either sort: `(-5)(x)`,
+     `fun (-5)(x) -> 1`. At zero only the retained spelling carries the minus. */
+  | Exp({ term: Atom(a), _ })
+  | Pat({ term: Atom(a), _ }) when Atom.is_negative(a) =>
+    prefix(Precedence.neg)
+  | Exp({ term: Atom(Int(n)), annotation })
+  | Pat({ term: Atom(Int(n)), annotation })
+      when
+        Option.exists(annotation.lexeme, ~f=String.is_prefix(~prefix="-"))
+        && Bigint.(n == zero) =>
+    prefix(Precedence.neg)
   | Exp(e) =>
     switch (e.term) {
     // Forms which we are about to strip, so we just look inside
@@ -453,19 +464,6 @@ let rec sides = (piece: Any.t): sides => {
     }
   | Pat(p) =>
     switch (p.term) {
-    /* A negative literal is written with its minus and read as a negation. */
-    | Atom(Int(n)) when Bigint.(n < zero) => prefix(Precedence.neg)
-    /* Folding the minus into a pattern can leave its sign only in the spelling. */
-    | Atom(Int(n))
-        when
-          Bigint.(n == zero)
-          && Option.exists(
-               p.annotation.lexeme,
-               ~f=String.is_prefix(~prefix="-"),
-             ) =>
-      prefix(Precedence.neg)
-    | Atom(SInt(n)) when n < 0 => prefix(Precedence.neg)
-    | Atom(Float(f)) when Float.ieee_negative(f) => prefix(Precedence.neg)
     | Cons(_, r) => ending(Pat(r), infix(Precedence.cons))
     | Asc(_, t) => ending(Typ(t), before_type(Precedence.asc, t))
     | Tuple([]) => closed
@@ -2348,13 +2346,17 @@ and parenthesize_label =
           | (Defensive, [kid]) =>
             let open_at = sides(kid).open_at;
             switch (open_at(Left), open_at(Right), kid) {
-            /* The float `infinity` is spelled as a name. */
+            /* A literal spelled as a name would become a label. A negative
+               literal after a dot needs its minus inside the parentheses. */
             | (
                 None,
-                None,
+                right,
                 Exp({ term: Atom(a), _ }) | Pat({ term: Atom(a), _ }),
               )
-                when Token.is_label_name(Atom.to_literal(a)) => [
+                when
+                  Token.is_label_name(Atom.to_literal(a))
+                  || beside != Precedence.lab
+                  && Option.is_some(right) => [
                 enclose(kid),
               ]
             | (
@@ -3930,10 +3932,33 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let id = exp |> Exp.rep_id;
     let+ e = go(e);
     wrap(exp, [mk_form(Not, id, [])] @ e);
-  | UnOp(Int(Minus) | Nat(Minus) | Float(Minus) | SInt(Minus), e) =>
+  | UnOp(Int(Minus) | Nat(Minus) | Float(Minus) | SInt(Minus), operand) =>
     let id = exp |> Exp.rep_id;
-    let+ e = go(e);
-    wrap(exp, [mk_form(UnaryMinus, id, [])] @ e);
+    let+ e = go(operand);
+    /* A negated literal is written as a negative literal prints, `-5`:
+       the reader takes either text as the negation, so a negative result
+       reads back to something that prints the same. Not before a literal
+       that is itself negative, whose `-` would join this one (`--5` is
+       one unknown operator before a `5`). */
+    let is_literal =
+      switch (operand.term) {
+      | Atom(Bool(_) | String(_)) => false
+      | Atom(a) => !Atom.is_negative(a)
+      /* Only numeric atoms have a signed spelling. Any other expression,
+         including a future prefix form, may start with an operator that
+         would merge with the minus, so keep the normal separator. */
+      | _ => false
+      };
+    wrap(
+      exp,
+      is_literal
+        ? concat_tight(
+            ~secondary=settings.secondary,
+            [mk_form(UnaryMinus, id, [])],
+            e,
+          )
+        : [mk_form(UnaryMinus, id, [])] @ e,
+    );
   /* TODO: this isn't actually correct because we could the builtin
      could have been overriden in this scope; worth fixing when we fix
      closures. */
