@@ -337,17 +337,19 @@
         var secs = function (ms) { return (ms / 1000).toFixed(1) + " s"; };
         var current = function () { return T.phases[T.phases.length - 1]; };
         /* What had been fetched when "downloading" ended. A file was
-           downloaded if transferSize (headers and body) exceeds
-           encodedBodySize (body alone): a file the server only confirmed
-           reports just headers, about 300 bytes, and one taken from the
-           cache unasked reports 0. */
+           downloaded if transferSize exceeds both encodedBodySize (body
+           alone) and HEADERS: a download reports 300 bytes more than its body
+           (Resource Timing's fixed amount for headers), a file the server only
+           confirmed reports just the 300, which can be more than a small
+           style sheet has, and one taken from the cache unasked reports 0. */
+        var HEADERS = 300;
         var measure = function (p, end) {
           var files = performance.getEntriesByType("resource").filter(function (e) {
             return e.responseEnd <= end && e.transferSize !== undefined && e.encodedBodySize > 0;
           });
           if (!files.length) return;
           p.bytes = files.reduce(function (n, e) { return n + e.transferSize; }, 0);
-          var downloaded = files.some(function (e) { return e.transferSize > e.encodedBodySize; });
+          var downloaded = files.some(function (e) { return e.transferSize > Math.max(e.encodedBodySize, HEADERS); });
           p.size = !downloaded ? "from cache"
             : p.bytes < 1e6 ? Math.round(p.bytes / 1e3) + " kB"
             : (p.bytes / 1e6).toFixed(1) + " MB";

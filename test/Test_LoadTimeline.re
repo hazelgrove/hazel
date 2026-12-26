@@ -477,6 +477,14 @@ let reload_checked =
     ~bytes=600,
   );
 
+/* A body smaller than the headers */
+let reload_small =
+  check_size(
+    [checked(1534989), checked(200), fetched(5000000)],
+    ~line="downloading from cache",
+    ~bytes=600,
+  );
+
 let reload_unasked =
   check_size(
     visit(cached, cached),
@@ -525,6 +533,7 @@ let tests = [
       ),
       test_case("size: first visit", `Quick, first_visit),
       test_case("size: reload, files checked", `Quick, reload_checked),
+      test_case("size: reload, a small file", `Quick, reload_small),
       test_case("size: reload, not asked", `Quick, reload_unasked),
       test_case("size: some files changed", `Quick, mixed),
       test_case("size: no transferSize", `Quick, no_transfer_size),
