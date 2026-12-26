@@ -248,6 +248,23 @@ class IndexHealth(unittest.TestCase):
 
 
 class Files(unittest.TestCase):
+    def test_a_file_only_its_clients_index_was_not_checked(self):
+        own = dead.Occurrence("src/A.re", 1, 4, 1, 5, "x")
+        use = dead.Occurrence("src/B.re", 1, 8, 1, 11, "A.x")
+        for occs, complete in [({own, use}, True), ({use}, False)]:
+            with self.subTest(complete=complete):
+                analyzer = dead.Analyzer({"A.1": occs}, {"A": ["src/A.re"]})
+                analyzer._src = {"src/A.re": ["let x = 1;"], "src/B.re": ["let y = A.x;"]}
+                analyzer._contracted = set()
+                analyzer.run()
+                if complete:
+                    dead.check_files(analyzer)
+                    continue
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    with self.assertRaises(SystemExit):
+                        dead.check_files(analyzer)
+                self.assertIn("src/A.re", err.getvalue())
+
     def test_a_basename_in_several_libraries(self):
         paths = [f"{d}/Slides.re" for d in ("src/docslides", "src/tutorialslides", "src/b2t2", "test")]
         analyzer = dead.Analyzer({}, {"Slides": paths})

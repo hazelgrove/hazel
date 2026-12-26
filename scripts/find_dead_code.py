@@ -130,6 +130,12 @@ ENTRY_FILES = {"src/CLI/Cli.re", "src/web/Main.re", "src/web/Worker.re"}
 # Copied into place by Makefile:29-35; they look orphaned but are not.
 ENTRY_GLOB = re.compile(r"^src/web/exercises/settings/(ExerciseSettings|TutorialSettings)")
 
+# src/web/util/dune copies one of these to CoverageHook.re, whose locations name the copy.
+COPIED_FILES = {
+    "src/web/util/CoverageHook.disabled.re",
+    "src/web/util/CoverageHook.enabled.re",
+}
+
 LIBDIR = {
     "util": "src/util",
     "language": "src/language",
@@ -345,6 +351,7 @@ class Analyzer:
         self._contracted = None
         self._literals = {}
         self.marked_files = set()
+        self.indexed_files = set()
         self.counts = collections.Counter()
 
     def contracted_modules(self):
@@ -549,6 +556,10 @@ class Analyzer:
             if not path.endswith((".re", ".ml")) or lines is None:
                 skipped["no-impl-source"] += 1
                 continue
+            # A client's index has the uids too, but only the owner's index has
+            # their places in this file.
+            if any(o.path == path for o in occs):
+                self.indexed_files.add(path)
 
             cands = []
             for o in occs:
@@ -646,6 +657,24 @@ def check_coverage(counts):
             die(f"ocaml-index found too few {group} bindings "
                 f"({counts[group]}, expected at least {minimum}). "
                 "Rebuild @ocaml-index and check the dump format.")
+
+
+def check_files(analyzer):
+    """Each source file with a let must be in an index under its own path. A
+    library's missing index, or a basename that deffile cannot tell apart, would
+    otherwise leave its definitions unchecked."""
+    missing = sorted(
+        path
+        for paths in analyzer.by_mod.values()
+        for path in paths
+        if path not in analyzer.indexed_files
+        and path not in COPIED_FILES
+        and any(re.match(r"\s*let\b", line) for line in analyzer.src(path) or [])
+    )
+    if missing:
+        die(f"{len(missing)} source file(s) are in no index, so they were not checked: "
+            f"{', '.join(missing[:10])}. Rebuild @ocaml-index. If a basename is in "
+            "several libraries, add the library to LIBDIR.")
 
 
 def read_marks(paths):
@@ -825,6 +854,7 @@ and the blank exercise templates. See the module docstring for details.""",
     analyzer = Analyzer(load_occurrences(indexes), build_module_map())
     rows, skipped = analyzer.run()
     check_coverage(analyzer.counts)
+    check_files(analyzer)
     errors = apply_marks(rows, read_marks(analyzer.marked_files))
     if args.check:
         known = set()
