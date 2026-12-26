@@ -144,35 +144,6 @@ let type_keys = (~name: string, ~root, z: Zipper.t, cs: list(string)) => {
   Option.map(z, ~f=z => (z, keys, rest));
 };
 
-/* Insert characters one-by-one into a zipper. Used for paste and
-   other operations that start from an existing zipper state. `was` is the
-   settled code before, if some of it is gone from `zipper_init`. */
-let to_zipper =
-    (
-      ~root,
-      ~was: option(Zipper.t)=?,
-      ~zipper_init=Zipper.init(),
-      str: string,
-    )
-    : option(Zipper.t) => {
-  let rec go = (z, cs) =>
-    switch (cs) {
-    | [] => Some(z)
-    | [_, ..._] =>
-      /* No bind: it would leave a frame on the stack for each key. */
-      switch (type_keys(~name="to_zipper", ~root, z, cs)) {
-      | None => None
-      | Some((z, _, cs)) => go(z, cs)
-      }
-    };
-  go(
-    Option.value_map(was, ~default=zipper_init, ~f=was =>
-      Settle.go(~was, zipper_init, ~root)
-    ),
-    Token.to_list(str),
-  );
-};
-
 /* What has to hold at a cut. Reading goes on after a cut with the same zipper,
    only without the settled pieces at its left. So the caret's place (between
    tokens, or inside an unclosed string or comment), all that is right of it
@@ -348,24 +319,18 @@ let split_settled =
   };
 };
 
-/* Each inserted character goes over all the pieces read so far several times,
-   so the time would grow with the square of the length. The settled pieces are
-   put aside at the first blank [min_segment_size] characters or more after the
-   last time. What triggers made of the text, such as a probe, is kept beside
-   the pieces. */
-let read_in_pieces =
-    (~min_segment_size=100, str: string, ~root)
-    : option((list(Segment.t), Refractors.t)) => {
+/* Type once, keeping the settled pieces in reverse order and the live
+   zipper at their right. Each key rescans and regrouts only what is still
+   in that zipper. */
+let read = (~name, ~min_segment_size, ~root, z, str) => {
   /* A CRLF pair is one character here, and read as a linebreak. */
   let is_blank = c =>
     List.mem([Token.space, Token.linebreak, "\r\n"], c, ~equal=String.equal);
   let rec go = (settled, chars_since_split, z: Zipper.t, cs) =>
     switch (cs) {
-    | [] =>
-      let final_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
-      Some((List.rev([final_seg, ...settled]), z.refractors));
+    | [] => Some((settled, z))
     | [_, ..._] =>
-      switch (type_keys(~name="to_segment", ~root, z, cs)) {
+      switch (type_keys(~name, ~root, z, cs)) {
       | None => None
       | Some((z, keys, cs)) =>
         let chars = chars_since_split + List.length(keys);
@@ -379,7 +344,56 @@ let read_in_pieces =
         };
       }
     };
-  go([], 0, Zipper.init(), Token.to_list(str));
+  go([], 0, z, Token.to_list(str));
+};
+
+/* A cut was made at the top level. Put the pieces back there, even if
+   typing has since taken the caret inside a form. Zipping and unzipping
+   would lose that place, including which side of a hole the caret is on. */
+let restore = ((settled, z: Zipper.t)) =>
+  switch (settled) {
+  | [] => z
+  | [_, ..._] =>
+    let prepend = ((l, r)) =>
+      (List.fold(settled, ~init=l, ~f=(l, piece) => piece @ l), r);
+    let { siblings, ancestors }: Relatives.t = z.relatives;
+    switch (Util.ListUtil.split_last_opt(ancestors)) {
+    | None => Zipper.update_siblings(prepend, z)
+    | Some((inner, (a, outer))) =>
+      let ancestors = inner @ [(a, prepend(outer))];
+      {
+        ...z,
+        relatives: {siblings, ancestors},
+      };
+    };
+  };
+
+/* Insert characters one-by-one into a zipper. Used for paste and
+   other operations that start from an existing zipper state. `was` is the
+   settled code before, if some of it is gone from `zipper_init`. */
+let to_zipper =
+    (
+      ~root,
+      ~was: option(Zipper.t)=?,
+      ~zipper_init=Zipper.init(),
+      str: string,
+    )
+    : option(Zipper.t) => {
+  let z =
+    Option.value_map(was, ~default=zipper_init, ~f=was =>
+      Settle.go(~was, zipper_init, ~root)
+    );
+  read(~name="to_zipper", ~min_segment_size=1, ~root, z, str)
+  |> Option.map(~f=restore);
+};
+
+let read_in_pieces =
+    (~min_segment_size=100, str: string, ~root)
+    : option((list(Segment.t), Refractors.t)) => {
+  let+ (settled, z) =
+    read(~name="to_segment", ~min_segment_size, ~root, Zipper.init(), str);
+  let final_seg = Zipper.unselect_and_zip(~erase_buffer=true, z);
+  (List.rev([final_seg, ...settled]), z.refractors);
 };
 
 let to_pieces = (~min_segment_size=?, str, ~root) =>

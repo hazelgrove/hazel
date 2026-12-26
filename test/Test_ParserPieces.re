@@ -7,9 +7,16 @@ open MenhirParser;
    program is cut at every blank where it can be, and counterexamples shrink
    far. */
 
-/* [to_zipper]'s segment, regrouted as [to_segment]'s pieces are together */
+/* An independent reference: both parser entry points set settled pieces
+   aside. Keep the whole program at the caret for every key here. */
+let typed_zipper = (text, ~root) => {
+  let keys = Token.to_list(text) |> List.filter(~f=c => !String.equal(c, "\r"));
+  Settle.type_text(~auto_indent=false, keys, Zipper.init(), ~root);
+};
+
+/* Regrout as [to_segment] does when joining its pieces. */
 let typed_segment = (text, ~root) =>
-  Haz3lcore.Parser.to_zipper(text, ~root)
+  typed_zipper(text, ~root)
   |> Option.map(~f=z =>
        Zipper.unselect_and_zip(~erase_buffer=true, z)
        |> Segment.regrout(Nib.Shape.(concave(), concave()))
