@@ -66,8 +66,12 @@ let map_parts: (t => t, t) => t;
    [holds] once, and not at each use. */
 let somewhere: (t => bool, t) => bool;
 
-/* The free variables of [ty], each once. */
-let free_vars: (~bound: list(TyVar.t)=?, t) => list(TyVar.t);
+/* The free variables of [ty], each once, in the order in which they first occur.
+   With [types_only], just those that are types themselves, which can be
+   quantified: not the type function `f` in `f(a)` and the module `m` in `m.t`,
+   nor any in a type that is displayed as `?` (Typ.ill_kinded). */
+let free_vars:
+  (~bound: list(TyVar.t)=?, ~types_only: bool=?, t) => list(TyVar.t);
 
 /* What was found of each object, on one way through a type. Nothing is kept
    for the first few, as most types are small.
@@ -94,7 +98,7 @@ let is_long: visits('a) => bool;
 let table_for: (list(t), visits('a)) => ObjectTable.t(t, 'a);
 
 /* How many types were looked at so far: a step of any [visits], of a
-   normalization, or of a meet. Two sizes of one input tell by it how the work
+   normalization, of a meet, or of the statics of a written type. Two sizes of one input tell by it how the work
    grows, on any machine alike (test/Test_TypWalk.re). */
 let work: ref(int);
 

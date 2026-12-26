@@ -1037,6 +1037,45 @@ in 1|},
       )
     ),
     test_case(
+      "A module binding's signature is stripped, also under an ascription (2955/F24)",
+      `Quick,
+      () => {
+        /* The body, `true`, is checked against `B.T` where `B` is the inner
+           module, whose `T` is Bool; outside, `B.T` is Int, so the binding
+           is ascribed. */
+        let elab =
+          dhexp_of_uexp(
+            parse_exp(
+              {|module B = { type T = Int } in let f = fun (x : B.T) -> x in f(module B : { let a : Int; let b : Int } = { type T = Bool; let a = 1; let b = 2 } in true)|},
+            ),
+          );
+        let bindings = ref([]);
+        let _ =
+          Language.Exp.map_term(
+            ~f_exp=
+              (continue, e) => {
+                switch (e.term) {
+                | Let({ term: Var("B"), _ }, _, _) =>
+                  bindings := ["B", ...bindings^]
+                | Let({ term: Asc(_), _ }, _, _) =>
+                  bindings := ["annotated", ...bindings^]
+                | Asc({ term: Let(_), _ }, _) =>
+                  bindings := ["ascribed", ...bindings^]
+                /* only bindings are collected; map_term visits every node */
+                | _ => ()
+                };
+                continue(e);
+              },
+            elab,
+          );
+        Alcotest.(check(list(string)))(
+          "bindings, outermost first",
+          ["B", "ascribed", "B"],
+          List.rev(bindings^),
+        );
+      },
+    ),
+    test_case(
       "ADT elaboration preserves constructor ids",
       `Quick,
       () => {
