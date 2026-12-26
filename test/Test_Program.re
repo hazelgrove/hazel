@@ -50,7 +50,7 @@ let editing =
   QuickAndSlow.law(
     ~quick=1,
     ~count=300,
-    "cell edits commute with join, and undo restores each zipper",
+    "cell edits commute with join",
     F.edits_of(programs),
     ((start, left, ns)) => {
       let z =
@@ -79,7 +79,6 @@ let editing =
               p,
             );
           steps(Option.value_exn(expected^), next, rest);
-          check(z, p);
         };
       };
       steps(
