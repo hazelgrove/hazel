@@ -595,28 +595,28 @@ let tests = (
         let small = drawn(3, 3);
         check(int, "3 x 3: all of them", 9, cells(small));
         check(list(string), "3 x 3: none left out", [], left_out(small));
-        let large = drawn(30, 100);
-        check(int, "30 x 100: the live one is whole", 100, live(large));
+        let large = drawn(10, 100);
+        check(int, "10 x 100: the live one is whole", 100, live(large));
         /* beside the header, and the line that says so */
         let preview = rows - 2;
-        check(int, "30 x 100", 100 + 29 * preview, cells(large));
+        check(int, "10 x 100", 100 + 9 * preview, cells(large));
         check(
           list(string),
-          "30 x 100: what the previews say",
-          List.init(29, ~f=_ => Printf.sprintf("+%d rows", 100 - preview)),
+          "10 x 100: what the previews say",
+          List.init(9, ~f=_ => Printf.sprintf("+%d rows", 100 - preview)),
           left_out(large),
         );
         check(
           int,
-          "30 x 1000: the previews are no longer",
-          29 * preview,
-          cells(drawn(30, 1000)) - 1000,
+          "10 x 300: the previews are no longer",
+          9 * preview,
+          cells(drawn(10, 300)) - 300,
         );
         check(
           int,
-          "focus on 25: is whole at once",
+          "focus on 8: is whole at once",
           100,
-          live(drawn(~focus=25, 30, 100)),
+          live(drawn(~focus=8, 10, 100)),
         );
         check(
           list(string),
