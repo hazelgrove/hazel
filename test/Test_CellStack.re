@@ -164,6 +164,21 @@ let swallowed = () =>
     assert_ids("the last one shown closes", [], ids(closed));
   });
 
+let undo_view = () =>
+  with_slide("let x = 1 in\nlet y = x + 1 in\ny", (step, m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let y = List.nth_exn(rows, 1).id;
+    let m = step(step(m, act(Open(x))), act(In(x, point(0, 9))));
+    let edited = step(m, act(In(x, Perform(Insert("2")))));
+    let opened = step(edited, act(Open(y)));
+    let undone = step(opened, Globals(Undo));
+    check(string, "the edit", U.text_of(m), U.text_of(undone));
+    assert_ids("undo closes nothing", [x, y], ids(undone));
+    assert_ids("nor redo", [x, y], ids(step(undone, Globals(Redo))));
+    let joined = step(edited, act(Join));
+    assert_ids("undo opens nothing", [], ids(step(joined, Globals(Undo))));
+  });
+
 let page = () =>
   with_slide("let x = 1 in\nlet y = x + 1 in\ny", (step, m, rows) => {
     let x = List.hd_exn(rows).id;
@@ -298,6 +313,7 @@ let tests = (
     test_case("up and down keep to a column", `Quick, column),
     test_case("an action closes the context menu", `Quick, menu),
     test_case("an unfinished in closes no editor", `Quick, swallowed),
+    test_case("undo leaves open what is open", `Quick, undo_view),
     test_case("step into a closed function", `Quick, step_into),
     test_case("a type error and a jump across cells", `Quick, jump),
   ],

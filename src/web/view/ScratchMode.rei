@@ -86,7 +86,8 @@ module Persist: {
     Model.t;
   let hydrate_current: (~settings: 'a, string, Model.t) => Model.t;
   /* `restored`, a state from the undo history, with the assistant of each slide
-     as it is now: `live`, if the page shows this mode, or else storage. */
+     as it is now: `live`, if the page shows this mode, or else storage. From
+     `live` it takes the open definitions as well. */
   let with_present_chats:
     (string, ~live: option(Model.t), Model.t) => Model.t;
   let export_all:

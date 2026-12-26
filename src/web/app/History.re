@@ -52,7 +52,8 @@ module Update = {
      on a slide or mode switch.
 
      The assistant's state is always the present one: an entry holds none (see
-     `entry_state`). So is which title, module name and prompt editors are open.
+     `entry_state`). So is which title, module name and prompt editors, and
+     which definitions, are open.
 
      They also keep the live panel choices and explanation choices: changing
      them takes no undo step, so the snapshot's are only out of date. */

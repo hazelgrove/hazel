@@ -565,10 +565,11 @@ module Persist = {
     };
   };
 
-  /* `restored`, a state from the undo history, with the assistant of each slide
-     as it is now: in `live`, the page's slides of this mode if it shows them,
-     and otherwise in storage. A slide that has another name in `live` is found by
-     its place; the slides of a mode that is not shown keep their names. */
+  /* `restored`, a state from the undo history, with the assistant and the open
+     definitions of each slide as they are now: in `live`, the page's slides of
+     this mode if it shows them. Otherwise the assistant is in storage. A slide
+     that has another name in `live` is found by its place; the slides of a mode
+     that is not shown keep their names. */
   let with_present_chats =
       (prefix: string, ~live: option(Model.t), restored: Model.t): Model.t => {
     let names = Model.scratchpad_names(restored);
@@ -596,11 +597,12 @@ module Persist = {
               !l.dormant && String.equal(l.name, name)
             )
           );
-        let with_view = (agent, outline): Scratchpad.t => {
+        let with_view = (stack, agent, outline): Scratchpad.t => {
           ...s,
           kind:
             Code({
               ...code,
+              stack,
               agent,
               outline,
             }),
@@ -609,13 +611,12 @@ module Persist = {
         | Some({ kind: Code(l), _ } as slide) =>
           /* The page's own slide if it is the same, so that save_left finds it
              unchanged */
-          phys_equal(l.editor, editor)
-          && phys_equal(l.stack, code.stack)
-          && String.equal(slide.name, s.name)
-            ? slide : with_view(l.agent, l.outline)
+          phys_equal(l.editor, editor) && String.equal(slide.name, s.name)
+            ? slide : with_view(l.stack, l.agent, l.outline)
         | Some({ kind: Drv(_), _ })
         | None =>
           with_view(
+            code.stack,
             switch (load_agent(prefix, name)) {
             | Some(p) => Agent.Persistent.unpersist(p)
             | None => Agent.Utils.init()
