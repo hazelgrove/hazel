@@ -222,14 +222,16 @@ let typed_test = () => {
      already done no longer bounces through the trampoline (#2793), as
      in the cold run */
   within_budget("typed rows", ~budget=102_000, steps);
-  /* 15,762 nodes on 2026-12-24, with has_type (#2681): the rows and their
-     tails, once known to have the type, are not pushed through again.
-     16,738 on 2026-12-25 on dev, without it (as in the cold run; 18,762
-     before). 21,164 on 2026-12-20, after merging dev (#3011, as in the
+  /* 13,738 nodes on 2026-12-26, with has_type (#2681), after merging dev
+     (#2254): the rows and their tails, once known to have the type, are
+     not pushed through again. The budget is under dev's own count, so
+     the test fails without the memo. 15,762 on 2026-12-24, before that
+     merge. 16,738 on 2026-12-25 on dev, without it (as in the cold run;
+     18,762 before). 21,164 on 2026-12-20, after merging dev (#3011, as in the
      cold run). 21,163 on 2026-12-18, with the nodes built through
      IdTagged.FreshGrammar counted (21 of them; 21,142 without). 21,157 on 2026-12-14, with #2679 and map_term's rebuilds
      counted (21,155 without, 2026-10-16) */
-  within_budget("nodes: typed rows", ~what=Nodes, ~budget=17_338, nodes);
+  within_budget("nodes: typed rows", ~what=Nodes, ~budget=15_111, nodes);
 };
 
 /* A call casts an argument only if it does not have its parameter's type. The
