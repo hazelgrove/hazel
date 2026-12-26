@@ -742,8 +742,8 @@ let definition_counts = (n, name) => {
 };
 /* The work of combining item maps is invisible to the node budget:
    copying one binding constructs no syntax. Replacing nearly the
-   entire program must cost less than reading it once. Setting each
-   binding on its own instead takes 97%, the shared trees 80%. */
+   entire program must cost less than reading it once. Removing each
+   binding on its own costs 104% of a cold read. */
 let large_item_budget = () => {
   let n = 128;
   let text = EditorWork.definition(Elements, n);
