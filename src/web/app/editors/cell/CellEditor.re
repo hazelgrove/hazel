@@ -239,13 +239,15 @@ module Update = {
         : Id.Map.empty;
     let counted =
       switch (result.probe_steps) {
-      | Some(ps) =>
+      /* until its sample is there, the drawer of samples stays */
+      | Some({ exp: None, _ })
+      | None => proofs
+      | Some({ exp: Some(_), _ } as ps) =>
         Id.Map.set(
           proofs,
           ~key=ps.span.probe_id,
           ~data=ProbeSteps.rows(~settings, ps),
         )
-      | None => proofs
       };
     let measured_drawers =
       Id.Map.filteri(result.measured_drawers, ~f=(~key, ~data as _) =>

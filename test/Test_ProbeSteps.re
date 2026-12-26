@@ -338,6 +338,68 @@ let incremental = () => {
   );
 };
 
+/* while the run that keeps function values is under way, the drawer of
+   samples still shows, and keeps its rows */
+let waits = () => {
+  module Cell = Web.CellEditor;
+  let rows = (ce: Cell.Model.t) => ce.editor.editor.syntax.refractor_rows;
+  let calc = (~queue_worker, ce) =>
+    Cell.Update.calculate(
+      ~settings=CoreSettings.on,
+      ~drawers=true,
+      ~is_edited=true,
+      ~statics_mode=Force,
+      ~queue_worker,
+      ~stitch=x => x,
+      ce,
+    );
+  let z =
+    Zipper.update_manuals(
+      List.map(((id, _)) =>
+        (id, Refractors.mk_entry(~model=ProbeProj.tail_model, Probe))
+      ),
+      Test_TailProbe.zipper(
+        "let f = fun x -> [(a=[x, x], b=[x, x]), (a=[x, x], b=[x, x]), (a=[x, x], b=[x, x])] in\nlet y = ^^probe(f(1234567890123456789012345678901234567890)) in\ny",
+      ),
+    );
+  let shown =
+    Cell.Model.mk(Editor.Model.mk(z, ~root=Exp)) |> calc(~queue_worker=None);
+  let asked =
+    Cell.Update.update(
+      ~settings=Web.Settings.Model.init,
+      ~mode=Editable,
+      MainEditor(Perform(Probe(ShowSteps(span(z))))),
+      shown,
+    ).
+      model;
+  let waiting = calc(~queue_worker=Some(_ => 1), asked);
+  let has_steps = (ce: Cell.Model.t) =>
+    switch (ce.result.probe_steps) {
+    | Some({ exp, _ }) => exp != None
+    | None => false
+    };
+  check(bool, "waits", false, has_steps(waiting));
+  /* more than the row a stepper that waits would take */
+  check(
+    bool,
+    "a tall drawer",
+    true,
+    Id.Map.exists(rows(shown), ~f=n => n > 1),
+  );
+  check(
+    bool,
+    "keeps them",
+    true,
+    Id.Map.equal(Int.equal, rows(shown), rows(waiting)),
+  );
+  check(
+    bool,
+    "then steps",
+    true,
+    has_steps(calc(~queue_worker=None, asked)),
+  );
+};
+
 /* the bar names the stepped expression on one line */
 let one_line = () => {
   check(
@@ -459,6 +521,7 @@ let tests = (
     test_case("incremental runs retake", `Quick, retakes),
     test_case("the stepper's start", `Quick, starts),
     test_case("rows follow history", `Quick, history_rows),
+    test_case("waiting for the sample", `Quick, waits),
     test_case("undo", `Quick, undo),
     test_case("one line", `Quick, one_line),
     test_case("passes are incremental", `Quick, incremental),
