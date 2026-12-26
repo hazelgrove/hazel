@@ -579,7 +579,7 @@ let type_scope = (ctx: t): list(entry) => names(ctx).type_scope;
    at once, so the rebuilt ctxs are memoized and shared: mapping them all
    costs the number of distinct prefix cells, not the sum of their lengths. */
 let retail = (~from: t, ~onto: t): (t => option(t)) => {
-  let memo = PhysEntries.create(64);
+  let memo = PhysEntries.create(4);
   let rec go = (entries: list(entry)): option(t) =>
     if (phys_equal(entries, from.entries)) {
       Some(onto);

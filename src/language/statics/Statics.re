@@ -110,7 +110,7 @@ type let_binding = {
 
 /* A binding completed once its scope is analyzed: see `let_finish`. */
 type let_finished = {
-  p_ana: Info.pat,
+  pattern_type: Typ.t,
   p_elab: Pat.t,
   def_elab: Exp.t,
   marks: list(Mark.t),
@@ -386,6 +386,9 @@ type cache = {
 type pass = {
   previous: cache,
   mutable bindings: Id.Map.t(saved),
+  visited: PhysMemo.t(saved, unit),
+  mutable remaining: int,
+  mutable changed: list(Id.t),
   mutable statements: Id.Map.t(down(statement)),
   mutable declarations: Id.Map.t(down(declaration)),
   parents: PhysMemo.t(Info.ancestors, (Info.ancestors, bool)),
@@ -459,29 +462,43 @@ let map_infos = (~parents=Option.some, retail, m, infos) =>
 let merge_infos = (a, b) =>
   Id.Map.merge_skewed(a, b, ~combine=(~key as _, _, later) => later);
 
-/* Each binding contributes its final local map once. Retire removed
-   contributions before inserting replacements (a moved id can occur in
-   both). The remaining map contains the chain and module rules' infos. */
+/* Start from the previous two maps. A replacement is already known
+   when the binding finishes. Only if a definition disappeared do we
+   have to look for it. Retire ids before inserting any (an id may have
+   moved into a different definition). */
 let assemble = (pass, rest) => {
-  let old = pass.previous;
-  let changed = (id, local) =>
-    !
-      Option.exists(Id.Map.find(old.bindings, id), ~f=s =>
-        phys_equal(s.local, local)
-      );
+  let retire = (local, m) =>
+    Id.Map.fold(local, ~init=m, ~f=(~key, ~data as _, m) =>
+      Id.Map.remove(m, key)
+    );
+  let merged = pass.previous.merged;
   let merged =
-    Id.Map.fold(old.bindings, ~init=old.merged, ~f=(~key, ~data, m) =>
-      Option.exists(Id.Map.find(pass.bindings, key), ~f=s =>
-        phys_equal(s.local, data.local)
-      )
-        ? m
-        : Id.Map.fold(data.local, ~init=m, ~f=(~key, ~data as _, m) =>
-            Id.Map.remove(m, key)
-          )
+    if (pass.remaining == 0) {
+      merged;
+    } else {
+      Id.Map.fold(pass.previous.bindings, ~init=merged, ~f=(~key, ~data, m) =>
+        if (Option.is_some(PhysMemo.find(pass.visited, data))) {
+          m;
+        } else {
+          pass.bindings = Id.Map.remove(pass.bindings, key);
+          retire(data.local, m);
+        }
+      );
+    };
+  let merged =
+    List.fold(pass.changed, ~init=merged, ~f=(m, key) =>
+      switch (Id.Map.find(pass.previous.bindings, key)) {
+      | None => m
+      | Some(old) =>
+        let s = Id.Map.find_exn(pass.bindings, key);
+        Id.Map.fold(old.local, ~init=m, ~f=(~key, ~data as _, m) =>
+          Id.Map.mem(s.local, key) ? m : Id.Map.remove(m, key)
+        );
+      }
     );
   let merged =
-    Id.Map.fold(pass.bindings, ~init=merged, ~f=(~key, ~data, m) =>
-      changed(key, data.local) ? merge_infos(m, data.local) : m
+    List.fold(pass.changed, ~init=merged, ~f=(m, key) =>
+      merge_infos(m, Id.Map.find_exn(pass.bindings, key).local)
     );
   (merged, merge_infos(merged, rest));
 };
@@ -507,8 +524,14 @@ let source_equal = (a: source, b: source) =>
     Poly.equal(bits(a), bits(b));
   };
 
+type reuse =
+  | Fresh
+  | Unchanged
+  | Moved(Map.t => option(Map.t));
+
 let reuse_down =
-    (~pass, ~ctx, ~ancestors, ~map, source, d: down('a)): option(down('a)) => {
+    (~pass, ~ctx, ~ancestors, ~map, source, d: down('a))
+    : option((down('a), reuse)) => {
   open OptUtil.Syntax;
   let* () =
     source_equal(d.source, source)
@@ -517,7 +540,7 @@ let reuse_down =
   let same_path = same_parents(pass, d.ancestors, ancestors);
   let same_scope = phys_equal(ctx.entries, d.ctx.entries);
   if (same_path && same_scope) {
-    Some(d);
+    Some((d, Unchanged));
   } else {
     let* () =
       same_scope
@@ -533,14 +556,18 @@ let reuse_down =
     let retail =
       same_scope ? Option.some : Ctx.retail(~from=d.ctx, ~onto=ctx);
     let* binding = map(~parents, retail, d.binding);
-    let+ infos = map_infos(~parents, retail, Map.empty, d.infos);
-    {
-      ...d,
-      ancestors: same_path ? d.ancestors : ancestors,
-      ctx,
-      binding,
-      infos,
-    };
+    let move = map_infos(~parents, retail, Map.empty);
+    let+ infos = move(d.infos);
+    (
+      {
+        ...d,
+        ancestors: same_path ? d.ancestors : ancestors,
+        ctx,
+        binding,
+        infos,
+      },
+      Moved(move),
+    );
   };
 };
 
@@ -548,7 +575,7 @@ let analyze_opt = (~pass, ~ctx, ~ancestors, ~map, source, old, compute) =>
   switch (
     Option.bind(old, ~f=reuse_down(~pass, ~ctx, ~ancestors, ~map, source))
   ) {
-  | Some(d) => Some((d, true))
+  | Some(_) as hit => hit
   | None =>
     open OptUtil.Syntax;
     let+ (binding, infos) = compute(Map.empty);
@@ -569,7 +596,7 @@ let analyze_opt = (~pass, ~ctx, ~ancestors, ~map, source, old, compute) =>
         binding,
         infos,
       },
-      false,
+      Fresh,
     );
   };
 
@@ -1781,7 +1808,7 @@ and uexp_to_info_map_core =
       };
     (
       {
-        p_ana,
+        pattern_type: p_ana.ty,
         p_elab,
         def_elab,
         marks,
@@ -1848,32 +1875,59 @@ and uexp_to_info_map_core =
           },
         );
       let complete = (uses, m) => {
-        let saved =
-          switch (old) {
-          | Some(s)
+        let prior =
+          switch (old, kept) {
+          | (Some(s), Unchanged | Moved(_))
               when
-                phys_equal(s.down, down)
-                && (
-                  phys_equal(s.uses, uses) || Poly.compare(s.uses, uses) == 0
-                ) => s
-          | _ =>
-            let (finished, local) = finish(down.binding, uses, down.infos);
-            let finished =
-              switch (old, kept) {
-              | (Some(s), true) => {
-                  ...finished,
-                  def_elab: s.finished.def_elab,
+                phys_equal(s.uses, uses) || Poly.compare(s.uses, uses) == 0 =>
+            switch (kept) {
+            | Unchanged => Some(s)
+            | Moved(move) =>
+              Option.map(move(s.local), ~f=local =>
+                {
+                  ...s,
+                  down,
+                  local,
                 }
-              | _ => finished
-              };
-            {
-              down,
-              uses,
-              finished,
-              local,
-            };
+              )
+            | Fresh => None
+            }
+          | _ => None
           };
-        pass.bindings = Id.Map.set(pass.bindings, ~key, ~data=saved);
+        let saved =
+          Option.value_or_thunk(
+            prior,
+            ~default=() => {
+              let (finished, local) = finish(down.binding, uses, down.infos);
+              let finished =
+                switch (old, kept) {
+                | (Some(s), Unchanged | Moved(_)) => {
+                    ...finished,
+                    def_elab: s.finished.def_elab,
+                  }
+                | _ => finished
+                };
+              {
+                down,
+                uses,
+                finished,
+                local,
+              };
+            },
+          );
+        let kept =
+          switch (old) {
+          | Some(s) when Option.is_none(PhysMemo.find(pass.visited, s)) =>
+            PhysMemo.set(pass.visited, s, ());
+            pass.remaining = pass.remaining - 1;
+            phys_equal(s, saved);
+          | Some(_)
+          | None => false
+          };
+        if (!kept) {
+          pass.changed = [key, ...pass.changed];
+          pass.bindings = Id.Map.set(pass.bindings, ~key, ~data=saved);
+        };
         (saved.finished, m);
       };
       (down.binding, m, complete);
@@ -4348,7 +4402,7 @@ and uexp_to_info_map_core =
           add_item(
             ~ctx,
             ~marks=f.marks,
-            ~ty=Some(f.p_ana.ty),
+            ~ty=Some(f.pattern_type),
             ~co_ctx=f.co_ctx,
             ~scope_co_ctx=c.co_ctx,
             item,
@@ -8140,7 +8194,10 @@ let incremental = (~previous, ~probe_ids, ctx, e) => {
     };
   let pass = {
     previous,
-    bindings: Id.Map.empty,
+    bindings: previous.bindings,
+    visited: PhysMemo.create(),
+    remaining: Id.Map.length(previous.bindings),
+    changed: [],
     statements: Id.Map.empty,
     declarations: Id.Map.empty,
     parents: PhysMemo.create(),

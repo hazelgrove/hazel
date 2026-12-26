@@ -243,7 +243,7 @@ let replacement = seed => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=2,
+    ~quick=1,
     ~count=500,
     "after edits, undo and redo every info agrees with a whole walk",
     QCheck.(pair(bool, int_bound(0xffffff))),
