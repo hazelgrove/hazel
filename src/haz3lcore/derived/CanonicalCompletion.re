@@ -1269,7 +1269,8 @@ let seal =
     | [(Piece.Secondary(_) | Grout({ shape: Concave, _ })) as p, ...rev] =>
       go(rev, [p, ...after])
     | [p, ..._] when Piece.is_semi(p) => None
-    | [p, ..._] when is_body_slot(p) && !is_member_head(next.head) => None
+    | [p, ..._] when Segment.is_in_tile(p) && !is_member_head(next.head) =>
+      None
     | [p, ...rev] =>
       Some(List.rev_append(rev, [p, member_semi(~sort, member), ...after]))
     };

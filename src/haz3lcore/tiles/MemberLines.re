@@ -387,13 +387,6 @@ let continues = (head: Piece.t): bool =>
   | _ => false
   };
 
-/* an open `in`: a body slot, which the line below fills */
-let is_body_slot = (p: Piece.t): bool =>
-  switch (p) {
-  | Tile(t) => Tile.ends_with_in(t) && Tile.has_end(Right, t)
-  | _ => false
-  };
-
 /* a member level's separators: a `;`, or a concave grout (a missing `;`) */
 let is_member_sep = (p: Piece.t): bool =>
   switch (p) {
