@@ -225,7 +225,31 @@ let refine_sort = (~info_map as s: t, ~id, mold_out) => {
   /* Most tokens keep their syntactic sort. Only a refinement needs
      permission to show the checker's colour. */
   let refined =
-    Info.refine_sort_from_mold(~info_map=s.info_map, ~id, mold_out);
+    related(
+      s,
+      () => Info.refine_sort_from_mold(~info_map=s.info_map, ~id, mold_out),
+      r =>
+        switch (mold_out) {
+        | Drv(_) =>
+          switch (Id.Map.find(r.sorts, id)) {
+          | Some(Drv(_) as sort) => sort
+          | Some(
+              Any | Pat | Typ | TPat | Rul | Exp | Mod | Sig | MPat | Label,
+            )
+          | None => mold_out
+          }
+        | Any
+        | Pat
+        | Typ
+        | TPat
+        | Rul
+        | Exp
+        | Mod
+        | Sig
+        | MPat
+        | Label => mold_out
+        },
+    );
   phys_equal(refined, mold_out) || display(Decoration, s, id)
     ? refined : mold_out;
 };

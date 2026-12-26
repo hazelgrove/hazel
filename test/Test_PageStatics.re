@@ -865,6 +865,51 @@ let delivered = (~root, ~base, ~previous, z) => {
   };
 };
 
+/* What the page reads of the worker's answer to its own question */
+let answered = z => {
+  let st =
+    CachedStatics.init(
+      ~settings,
+      ~root=Exp,
+      ~stitch=Fn.id,
+      ~is_dynamic_term=false,
+      z,
+    );
+  let reply =
+    PageReply.answer(PageReply.question(Editor.Model.mk(~root=Exp, z)), st);
+  let remote =
+    PageReply.receive(
+      ~request_id=st.revision,
+      reply,
+      {
+        ...CachedStatics.empty,
+        requested: st.revision,
+      },
+    );
+  (Q.of_cache(st), Q.of_cache(remote));
+};
+
+let derivation_colours = () => {
+  let z = Test_Editing.parse_zipper("let j = of_jdmt a |- b end in ¦j");
+  let (local, remote) = answered(z);
+  let sorts = info_map =>
+    List.map(Segment.IDs.all(Zipper.unselect_and_zip(z)), ~f=id =>
+      Sort.show(Q.refine_sort(~info_map, ~id, Drv(Exp)))
+    );
+  Alcotest.(check(list(string)))(
+    "the sort of every token",
+    sorts(local),
+    sorts(remote),
+  );
+  Alcotest.(check(bool))(
+    "some token is refined",
+    true,
+    List.exists(sorts(local), ~f=s =>
+      !String.equal(s, Sort.show(Drv(Exp)))
+    ),
+  );
+};
+
 let tests = (
   "PageStatics",
   QuickAndSlow.law(
@@ -923,6 +968,7 @@ let tests = (
       interleaved,
     )
   @ [
+    Alcotest.test_case("derivation colours", `Quick, derivation_colours),
     Alcotest.test_case("syntax while waiting", `Quick, pending_inspector),
     Alcotest.test_case("keep untouched marks", `Quick, calm_marks),
     Alcotest.test_case("module and member marks", `Quick, module_marks),

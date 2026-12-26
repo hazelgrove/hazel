@@ -146,6 +146,24 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
     collect(List.concat(values(sites)), id =>
       Q.optional(Q.sort(source, id))
     );
+  /* The page colours every derivation token by its sort, not just those
+     at the caret (PageStatics.refine_sort). */
+  let sorts =
+    Id.Map.fold(cache.info_map, ~init=sorts, ~f=(~key, ~data as info, sorts) =>
+      switch (Info.sort_of(info)) {
+      | Drv(_) as sort => Id.Map.set(sorts, ~key, ~data=sort)
+      | Any
+      | Pat
+      | Typ
+      | TPat
+      | Rul
+      | Exp
+      | Mod
+      | Sig
+      | MPat
+      | Label => sorts
+      }
+    );
   let projections =
     collect(q.projections, id => Q.optional(Q.projection(source, id)));
   let implied = {
