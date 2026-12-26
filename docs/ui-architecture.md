@@ -1,5 +1,8 @@
 # UI Architecture Guide
 
+See [ui-module-map.md](ui-module-map.md) for a map from visible UI features to
+the modules that implement them.
+
 Last updated 2024-11-22
 
 Since [#1297](https://github.com/hazelgrove/hazel/pull/1297), the UI portion of Hazel is split into components, where each component is a file that follows the following format with inner modules:
