@@ -11,7 +11,7 @@ let checks_in_seconds =
     () => {
       let exp = program();
       let t0 = Stdlib.Sys.time();
-      let s = statics_only(exp);
+      let s = statics_unchecked(exp);
       let dt = Stdlib.Sys.time() -. t0;
       Alcotest.check(
         Alcotest.bool,
@@ -1137,7 +1137,7 @@ let tests = (
          )
       |> Printf.sprintf("let f : ((a=Int), Int) -> Int = ? in %s")
       |> AtOnce.exp
-      |> statics_only
+      |> statics_unchecked
       |> ignore
     ),
   ]

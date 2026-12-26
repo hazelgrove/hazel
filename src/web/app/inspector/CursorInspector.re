@@ -248,7 +248,6 @@ let view_type =
       CodeViewable.view_typ_shown(
         ~globals,
         ~settings=code_view_settings,
-        ~ctx,
         ~together=Option.value(together, ~default=[typ]),
         ~link,
       ),
