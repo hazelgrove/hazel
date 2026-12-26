@@ -2107,6 +2107,13 @@ and uexp_to_info_map_core =
         );
       let tail_ana_ty = Typ.match_synswitch(ana, List(elem_ty) |> Typ.temp);
       let (tl, tl_elab, m) = go(~ana=tail_ana_ty, tl, m);
+      /* As with @, a name in the tail may give the head a parameter
+         that is absent from the body of the element type. */
+      Inference.alike(
+        definition,
+        ctx,
+        [elem_ty, MatchedTyp.list_tolerant(ctx, tl.elab_syn_ty)],
+      );
       let elab_term =
         Cons(
           ascribe(ctx, Some(elem_ty), hd_elab, hd.elab_syn_ty),

@@ -356,15 +356,53 @@ let solve =
           },
     )
     |> Id.Map.of_alist_multi;
-  let preferred = givens => {
+  /* In id(Some((b=2,a=1))) the expectation first meets the open
+     result of id. Follow what that variable was given before choosing
+     the order of a literal inside it. Only pass on label expectations,
+     never a binding: the inner use still gets its own say. */
+  let rec forward = (seen, offers, (id, (_, (origin, (inner, expected))))) =>
+    if (!Poly.equal(origin, Expected) || Id.Set.mem(seen, id)) {
+      offers;
+    } else {
+      let seen = Id.Set.add(seen, id);
+      List.fold(
+        Id.Map.find_multi(given_to, id),
+        ~init=offers,
+        ~f=(offers, (path, (source, (ctx, ty)))) =>
+        if (List.is_empty(path)
+            && Poly.equal(source, Supplied)
+            && Typ.is_open(ty)) {
+          let expected = taken_out(~inner, ~outer=ctx, expected);
+          let compared =
+            Option.value_map(expected, ~default=[], ~f=expected =>
+              parts(ctx, expected, ty)
+            );
+          List.fold(compared, ~init=offers, ~f=(offers, (ctx, a, b)) =>
+            List.fold(
+              labels(ctx, a, b),
+              ~init=offers,
+              ~f=(offers, (key, data) as offer) =>
+              forward(seen, Id.Map.add_multi(offers, ~key, ~data), offer)
+            )
+          );
+        } else {
+          offers;
+        }
+      );
+    };
+  let given_to =
+    Id.Map.fold(given_to, ~init=given_to, ~f=(~key, ~data, offers) =>
+      List.fold(data, ~init=offers, ~f=(offers, value) =>
+        forward(Id.Set.empty, offers, (key, value))
+      )
+    );
+  let preferred = (~part, givens) => {
     let of_kind = (xs, kind) =>
       List.filter(xs, ~f=((origin, _)) => Poly.equal(origin, kind));
     let joined = of_kind(givens, Joined);
-    let tuple =
-      !List.is_empty(joined)
-      && List.exists(givens, ~f=((_, (ctx, ty))) =>
-           LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty)
-         );
+    let labeled = ((_, (ctx, ty))) =>
+      LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty);
+    let tuple = !List.is_empty(joined) && List.exists(givens, ~f=labeled);
     let types =
       List.filter(givens, ~f=((origin, _)) =>
         switch (origin) {
@@ -389,7 +427,10 @@ let solve =
         List.is_empty(parameters) ? List.filter(types, ~f=single) : [],
         List.is_empty(parameters)
           ? List.filter(of_kind(givens, Expected), ~f=single) : [],
-        types,
+        /* At an element or field the alternatives must meet, even a
+           literal beside a value. Only labels can change the literal.
+           In id([(a=1,b=2),3]) the 3 cannot make both entries Int. */
+        part && !List.exists(types, ~f=labeled) ? givens : types,
         of_kind(givens, Expected),
         List.exists(joined, ~f=((_, (_, ty))) => Typ.is_unknown(ty))
           ? joined : [],
@@ -403,7 +444,7 @@ let solve =
   /* Start with what statics found for the literal. At each part use what
      the expressions checked there say together, if they agree. If they
      don't, the list or branch keeps its original meet (possibly ?). */
-  let rec at_path = (resolve, ctx, offers) => {
+  let rec at_path = (id, resolve, ctx, offers) => {
     let (here, below) =
       List.partition_map(
         offers,
@@ -417,15 +458,29 @@ let solve =
     let children =
       Map.Poly.of_alist_multi(below)
       |> Map.filter_map(~f=offers => {
-           let types =
-             List.map(at_path(resolve, ctx, offers), ~f=((_, (inner, ty))) =>
-               taken_out(~inner, ~outer=ctx, resolve(inner, ty))
+           let choices = at_path(id, resolve, ctx, offers);
+           /* Resolve before choosing: id(p) can supply labels to
+              another literal and id(false) can supply Bool. */
+           let resolved =
+             List.map(choices, ~f=((origin, (ctx, ty))) =>
+               (origin, (ctx, resolve(ctx, ty)))
              );
-           Option.all(types)
-           |> Option.bind(~f=Typ.meet_all(~empty=unknown_type, ctx))
-           |> Option.filter(
-                ~f=LabeledTupleStaticsHelpers.asks_for_labels(ctx),
-              );
+           let met =
+             List.map(
+               preferred(~part=true, resolved), ~f=((_, (inner, ty))) =>
+               taken_out(~inner, ~outer=ctx, ty)
+             )
+             |> Option.all
+             |> Option.bind(~f=Typ.meet_all(~empty=unknown_type, ctx));
+           /* In id([id(3),true]) the first meet was Bool only while
+              id(3) was open. Let statics check the list again. */
+           if (Option.is_none(met)
+               && List.exists(choices, ~f=((_, (_, ty))) =>
+                    Typ.is_open(ty)
+                  )) {
+             Option.iter(find(id), ~f=((id, cell)) => set_waits(id, cell));
+           };
+           met;
          });
     let child = (part, original) =>
       Map.find(children, part) |> Option.value(~default=original);
@@ -463,7 +518,7 @@ let solve =
         (origin, (ctx, ty));
       };
     if (Map.is_empty(children)) {
-      preferred(here);
+      here;
     } else {
       let refined = List.map(here, ~f=refine);
       /* A failed branch meet has no shape to refine. Its alternatives
@@ -477,22 +532,20 @@ let solve =
             | (Joined | InType | Supplied | Expected | PartOfUnknown, _) =>
               None,
         );
-      preferred(
-        List.map(
-          refined,
-          ~f=
-            fun
-            | (Joined, (ctx, ty)) when Typ.is_unknown(ty) => (
-                Joined,
-                (
-                  ctx,
-                  Typ.meet_all(~empty=ty, ctx, alternatives)
-                  |> Option.value(~default=ty),
-                ),
-              )
-            /* Only a failed meet needs the types of the other alternatives. */
-            | given => given,
-        ),
+      List.map(
+        refined,
+        ~f=
+          fun
+          | (Joined, (ctx, ty)) when Typ.is_unknown(ty) => (
+              Joined,
+              (
+                ctx,
+                Typ.meet_all(~empty=ty, ctx, alternatives)
+                |> Option.value(~default=ty),
+              ),
+            )
+          /* Only a failed meet needs the types of the other alternatives. */
+          | given => given,
       );
     };
   };
@@ -509,7 +562,8 @@ let solve =
       };
       let ctx = Id.Map.find_exn(cells^, id).ctx;
       List.iter(
-        at_path(resolve, ctx, Id.Map.find_multi(given_to, id)),
+        at_path(id, resolve, ctx, Id.Map.find_multi(given_to, id))
+        |> preferred(~part=false),
         ~f=((origin, (ctx, given))) => {
           let given = resolve(ctx, given);
           switch (find(id), given.term) {

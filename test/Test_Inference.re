@@ -950,6 +950,16 @@ let inner_uses = [
 let nested_examples = {
   let f = "let f : [?] -> Int = fun x -> 1 in ";
   [
+    id
+    ++ "let o : Option((a=Int,b=Int)) = id@<Option((a=Int,b=Int))>(Some(b=3,a=1)) in o",
+    id
+    ++ "let o : Option((a=Int,b=Int)) = id@<Option((a=Int,b=Int))>(id@<Option((a=Int,b=Int))>(Some(3,1))) in o",
+    id ++ "id@<[Bool]>([id@<Bool>(false)])",
+    id ++ "id@<[[Int]]>([id@<[Int]>(5 :: [])])",
+    "type T(a) = + E(Int) in let w : T(Int) = E@<Int>(1) in E@<Int>(2) :: [w]",
+    id ++ "id@<[?]>([(a=1,b=2),3])",
+    id ++ "id@<[?]>([(a=1,b=2),id@<Int>(3)])",
+    id ++ "id@<[?]>([id@<Int>(3),true])",
     id ++ "id@<[?]>([1,true])",
     id ++ p ++ "id@<[?]>([p,3])",
     id ++ p ++ "id@<[?]>([p,true])",

@@ -43,6 +43,12 @@ A tuple literal can still take its labels from a type. In
 next walk statics gives the first tuple its labels and puts the second in
 order, just as with that type written. The result is `[7, 1]`.
 
+Labels can reach a literal through another call. In
+`let o : Option((a=Int,b=Int)) = id(Some(b=2,a=1)) in o`, the expected
+type first meets the result of `id`. The solver compares it with the
+option given to `id` while the payload type is still open. The tuple
+can then take its field order from the annotation.
+
 This works at each part of a tuple or list. Suppose `p = (a=1, b=2)` and
 `pair : (a, a) -> [a]`. In `pair(([(10,3)],0), ([p],1))`, the first entry
 of each argument is a list. Its element type comes from `p`, so the result
