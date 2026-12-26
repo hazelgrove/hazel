@@ -64,7 +64,10 @@ jobs:
         env:
           HAZEL_WASM_WORKER: ${{ github.workspace }}/_build/default/src/web/www/worker.bc.wasm.js
         run: |
-          dune build test/haz3ltest.bc.js test/idb_stub.js
+          # Without the tools dune would delete the worker built above.
+          export PATH="$RUNNER_TEMP/wasm-tools/bin:$PATH"
+          export OCAMLPATH="$RUNNER_TEMP/wasm-tools/lib"
+          dune build @src/web/www/wasm-worker test/haz3ltest.bc.js test/idb_stub.js
           shards=4 pids=() failed=0
           for ((i = 0; i < shards; i++)); do
             HAZEL_TEST_SHARD=$i/$shards bash test/run_node.sh test '^WasmWorker$' \
