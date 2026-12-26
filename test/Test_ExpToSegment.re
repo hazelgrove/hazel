@@ -59,7 +59,8 @@ let tests = (
           Typ.temp(Prod(fields));
         };
         let (seg, changed) =
-          TypToSegment.typ_to_segment_with_diff_ids(~ctx=ExpToSegment.in_scope_everywhere, 
+          TypToSegment.typ_to_segment_with_diff_ids(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=exp_to_segment_settings,
             ~against=mk(["a", "b"]),
             Typ.replace_temp(mk(["a", "c"])),
@@ -128,7 +129,11 @@ let tests = (
           "type",
           "+ R(Float, Float)",
           print_seg(
-            TypToSegment.typ_to_segment(~ctx=ExpToSegment.in_scope_everywhere, ~settings=exp_to_segment_settings, t),
+            TypToSegment.typ_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
+              ~settings=exp_to_segment_settings,
+              t,
+            ),
           ),
         )
       | _ => Alcotest.fail("Failed to parse the ascription")
@@ -327,7 +332,8 @@ let tests = (
             ((expected, arg)) => {
               let e = ap(Forward, var("f"), arg);
               let segment =
-                ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+                ExpToSegment.exp_to_segment(
+                  ~ctx=ExpToSegment.in_scope_everywhere,
                   ~settings=ExpToSegment.Settings.editable(~inline=true),
                   e,
                 );
@@ -364,7 +370,8 @@ let tests = (
             expected,
             expected,
             print_seg(
-              ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+              ExpToSegment.exp_to_segment(
+                ~ctx=ExpToSegment.in_scope_everywhere,
                 ~settings=ExpToSegment.Settings.editable(~inline=true),
                 Exp.dot(
                   Exp.var("t"),
@@ -388,7 +395,8 @@ let tests = (
             );
           let before = ExpToSegment.types_searched^;
           let _: Segment.t =
-            ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+            ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=ExpToSegment.Settings.editable(~inline=true),
               Exp.asc(Exp.int(1), chain),
             );
@@ -423,7 +431,8 @@ let tests = (
               Alcotest.string,
               text,
               text,
-              ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+              ExpToSegment.exp_to_segment(
+                ~ctx=ExpToSegment.in_scope_everywhere,
                 ~settings={
                   ...ExpToSegment.Settings.editable(~inline=true),
                   show_ascriptions,
@@ -473,7 +482,8 @@ let tests = (
           );
         let printed =
           print_seg(
-            ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+            ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=ExpToSegment.Settings.editable(~inline=true),
               e,
             ),
@@ -749,7 +759,8 @@ let tests = (
         open IdTagged.FreshGrammar;
         /* Negative SInt patterns split into UnaryMinus + digits like Int/Float */
         let sint_seg =
-          ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+          ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=ExpToSegment.Settings.editable(~inline=true),
             Exp.fn(Pat.sint(-5), Exp.int(1), None, None),
           );
@@ -773,7 +784,8 @@ let tests = (
         /* Editable mode keeps the original zero spelling in `- - 00` */
         let dbl_zero =
           print_seg(
-            ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+            ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=ExpToSegment.Settings.editable(~inline=true),
               Test_Evaluator_Prelude.parse_exp("fun - - 00 -> 1"),
             ),
@@ -979,7 +991,8 @@ let tests = (
       () => {
         let printed = hide_fixpoints =>
           print_seg(
-            ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+            ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings={
                 ...exp_to_segment_settings,
                 hide_fixpoints,
@@ -1045,7 +1058,8 @@ let tests = (
             ("alone", exp_to_segment(tuple)),
             (
               "under a hidden ascription",
-              ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+              ExpToSegment.exp_to_segment(
+                ~ctx=ExpToSegment.in_scope_everywhere,
                 ~settings=hidden_ascription,
                 IdTagged.FreshGrammar.(
                   Exp.asc(
@@ -1147,7 +1161,8 @@ let tests = (
         let bad_label = () => Label.multi_hole([Exp(sum_times_3)]);
         let print_any = any =>
           print_seg(
-            ExpToSegment.any_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+            ExpToSegment.any_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=exp_to_segment_settings,
               any,
             ),
@@ -1364,7 +1379,8 @@ let tests = (
             (
               "labeled type",
               Typ.rep_id(labeled_typ),
-              TypToSegment.typ_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+              TypToSegment.typ_to_segment(
+                ~ctx=ExpToSegment.in_scope_everywhere,
                 ~settings=exp_to_segment_settings,
                 labeled_typ,
               ),
@@ -1457,7 +1473,11 @@ let tests = (
           "filter body",
           "(2, 3)",
           print_seg(
-            ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, ~settings, tuple([field, int(3)])),
+            ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
+              ~settings,
+              tuple([field, int(3)]),
+            ),
           ),
         );
       },
@@ -1596,7 +1616,8 @@ let tests = (
         "Unit type",
         "()",
         print_seg(
-          TypToSegment.typ_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+          TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=exp_to_segment_settings,
             IdTagged.FreshGrammar.Typ.prod([]),
           ),
@@ -1609,7 +1630,8 @@ let tests = (
         "Void type",
         "Void",
         print_seg(
-          TypToSegment.typ_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+          TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=exp_to_segment_settings,
             IdTagged.FreshGrammar.Typ.sum([]),
           ),
@@ -1629,7 +1651,8 @@ let tests = (
             "a sum in a sum",
             "+ (+ A + B) + C",
             print_seg(
-              TypToSegment.typ_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+              TypToSegment.typ_to_segment(
+                ~ctx=ExpToSegment.in_scope_everywhere,
                 ~settings=exp_to_segment_settings,
                 sum([
                   BadEntry(sum([variant("A"), variant("B")])),
@@ -1653,7 +1676,11 @@ let tests = (
       () => {
         let print = e =>
           print_seg(
-            ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, ~settings=exp_to_segment_settings, e),
+            ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
+              ~settings=exp_to_segment_settings,
+              e,
+            ),
           );
         IdTagged.FreshGrammar.(
           {
@@ -1696,7 +1723,8 @@ let tests = (
             )
           );
         let seg =
-          ExpToSegment.any_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+          ExpToSegment.any_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=exp_to_segment_settings,
             Rul(rul),
           );
@@ -1728,7 +1756,8 @@ let tests = (
         "Unit pattern",
         "()",
         print_seg(
-          ExpToSegment.any_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+          ExpToSegment.any_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=exp_to_segment_settings,
             Pat(IdTagged.FreshGrammar.Pat.tuple([])),
           ),
@@ -1898,7 +1927,8 @@ let tests = (
         "Singleton unlabeled tuple type",
         "(_=Int)",
         print_seg(
-          TypToSegment.typ_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+          TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=exp_to_segment_settings,
             IdTagged.FreshGrammar.Typ.(prod([int()])),
           ),
@@ -1942,7 +1972,10 @@ let exp_to_segment_roundtrip_settings: ExpToSegment.Settings.t = {
 };
 
 let exp_to_segment_roundtrip =
-  ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, ~settings=exp_to_segment_roundtrip_settings);
+  ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=exp_to_segment_roundtrip_settings,
+  );
 
 /* Text-only roundtrip: for forms with known segment-level infidelities
    (drv printers hardcode child sorts, e.g. Truth printed at Drv Prop where
@@ -2474,7 +2507,8 @@ end|}),
         "module \xc2\xbf = 1 in 2",
         Printer.of_segment(
           ~holes="\xc2\xbf",
-          ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+          ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=ExpToSegment.Settings.editable(~inline=true),
             IdTagged.FreshGrammar.(
               Exp.(module_exp(MPat.empty_hole(), int(1), int(2)))
@@ -3009,7 +3043,8 @@ let result_display_test =
       let display = (e: Language.Exp.t) =>
         print_seg(
           PrettySegment.prettify(
-            ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+            ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=
                 ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on),
               e,
@@ -3271,7 +3306,8 @@ let roundtrip_projector_tests = (
           string,
           src,
           expected,
-          ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+          ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings={
               ...ExpToSegment.Settings.editable(~inline=true),
               project_tables: true,
@@ -3324,7 +3360,8 @@ let arb_segment_fixpoint =
     exp => {
       let text =
         exp
-        |> ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+        |> ExpToSegment.exp_to_segment(
+             ~ctx=ExpToSegment.in_scope_everywhere,
              ~settings=ExpToSegment.Settings.editable(~inline=true),
              _,
            )
@@ -3377,7 +3414,8 @@ let defensive_paren_tests = (
             ),
           );
         let printed =
-          ExpToSegment.any_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+          ExpToSegment.any_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=ExpToSegment.Settings.editable(~inline=true),
             Mod(item),
           )
@@ -3402,7 +3440,8 @@ let defensive_paren_tests = (
       `Quick,
       () => {
         let print = (any: Any.t) =>
-          ExpToSegment.any_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+          ExpToSegment.any_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=ExpToSegment.Settings.editable(~inline=true),
             any,
           )
@@ -3568,7 +3607,8 @@ let hidden_fixpoint_tests = (
               Option.value_exn(Parser.to_term(src, ~root=Exp)),
             );
           let printed =
-            ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+            ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings={
                 ...exp_to_segment_settings,
                 show_ascriptions,
@@ -4098,7 +4138,8 @@ let renamed_binder_tests = (
           "typ record labels quoted",
           "(`abs`=Int, `poly`=Bool, `rec`=String)",
           print_seg(
-            TypToSegment.typ_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+            TypToSegment.typ_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=exp_to_segment_settings,
               typ_tuple,
             ),
@@ -4128,7 +4169,8 @@ let renamed_binder_tests = (
           "abs (a, b) -> a keeps space before (",
           "abs (a, b) -> a",
           print_seg(
-            TypToSegment.typ_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+            TypToSegment.typ_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=exp_to_segment_settings,
               abs_parens_binder,
             ),
@@ -4149,7 +4191,14 @@ let reads_back_test = (~settings=?, input: string, printed: string) =>
       let settings = Option.value(settings, ~default=exp_to_segment_settings);
       let read = text => Option.value_exn(Parser.to_term(text, ~root=Exp));
       let term = read(input);
-      let text = print_seg(ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, ~settings, term));
+      let text =
+        print_seg(
+          ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings,
+            term,
+          ),
+        );
       check(string, "printed", printed, text);
       let eq =
         Equality.(
@@ -4411,7 +4460,8 @@ let incomplete_layout_tests = (
           [true, false],
           ~f=inline => {
             let seg =
-              ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+              ExpToSegment.exp_to_segment(
+                ~ctx=ExpToSegment.in_scope_everywhere,
                 ~settings=ExpToSegment.Settings.editable(~inline),
                 term,
               );
@@ -4453,7 +4503,8 @@ let incomplete_layout_tests = (
             text,
             text,
             print_seg(
-              ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+              ExpToSegment.exp_to_segment(
+                ~ctx=ExpToSegment.in_scope_everywhere,
                 ~settings,
                 Option.value_exn(Parser.to_term(text, ~root=Exp)),
               ),
@@ -4611,7 +4662,12 @@ let operator_hole_operand_tests = {
       name,
       `Quick,
       () => {
-        let seg = ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, ~settings, exp);
+        let seg =
+          ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings,
+            exp,
+          );
         let printed =
           Printer.of_segment(
             ~holes="?",
@@ -4681,7 +4737,11 @@ let operator_hole_operand_tests = {
           };
           let e = Test_Printed.read(text);
           let printed =
-            ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, ~settings, e)
+            ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
+              ~settings,
+              e,
+            )
             |> Printer.of_segment(
                  ~holes="?",
                  ~concave_holes=Token.concave_hole_marker,
@@ -4977,7 +5037,8 @@ let operator_hole_operand_tests = {
           let deep = Fn.apply_n_times(~n, arrow(evar("a")), evar("x"));
           ExpToSegment.holes_searched := 0;
           let _: Segment.t =
-            ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+            ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=ExpToSegment.Settings.editable(~inline=true),
               deep,
             );
@@ -5124,7 +5185,8 @@ let value_of = (term: Exp.t): Exp.t => {
 /* The text of a term, printed as a result is. */
 let as_result = (term: Exp.t): string =>
   term
-  |> ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+  |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=
          ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on),
      )

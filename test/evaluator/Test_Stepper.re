@@ -166,7 +166,8 @@ let written_types = (exp: Exp.t): list(string) => {
 };
 
 let printed = (exp: Exp.t): string =>
-  Haz3lcore.ExpToSegment.exp_to_segment(~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere, 
+  Haz3lcore.ExpToSegment.exp_to_segment(
+    ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
     ~settings=
       Haz3lcore.ExpToSegment.Settings.of_core(
         ~inline=true,
@@ -487,7 +488,8 @@ let tests = (
           | [first, ..._] as steps =>
             let rendered =
               exp
-              |> Haz3lcore.ExpToSegment.exp_to_segment(~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere, 
+              |> Haz3lcore.ExpToSegment.exp_to_segment(
+                   ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
                    ~settings=
                      Haz3lcore.ExpToSegment.Settings.of_core(
                        ~inline=false,

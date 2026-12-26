@@ -47,7 +47,8 @@ module Model = {
         term: Language.Exp.t,
       ) => {
     let seg =
-      ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+      ExpToSegment.exp_to_segment(
+        ~ctx=ExpToSegment.in_scope_everywhere,
         term,
         ~settings=ExpToSegment.Settings.of_core(~inline, settings),
       );

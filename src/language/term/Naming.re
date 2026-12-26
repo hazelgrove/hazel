@@ -309,13 +309,50 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
         None;
       }
     );
-  let definition_of = (name: Typ.t): Typ.t =>
+  /* A variable that is no alias is its own definition, and what nothing binds
+     has none. */
+  let definition_of = (name: Typ.t): option(Typ.t) =>
     switch (Typ.var_of(name)) {
-    | Some(x) => Ctx.lookup_alias(ctx, x) |> Option.value(~default=name)
-    | None => Typ.path_definition(ctx, name)
+    | Some(x) =>
+      switch (Ctx.lookup_tvar(ctx, x)) {
+      | Some(Singleton(ty)) => Some(ty)
+      | Some(Abstract | Called(_))
+      | None => None
+      }
+    | None =>
+      Option.first_some(
+        Typ.member_definition(ctx, name),
+        Some(Typ.weak_head_normalize(ctx, name))
+        |> Option.filter(~f=ty =>
+             !Typ.is_unknown(ty) && !Typ.fast_equal(ty, name)
+           ),
+      )
+    };
+  /* That, at the arguments the name is applied to. */
+  let defined_as = ({ name, args }: IdTagged.IdTag.called): option(Typ.t) =>
+    definition_of(name)
+    |> Option.map(~f=definition =>
+         Typ.is_unknown(definition)
+           ? definition
+           : List.fold(args, ~init=definition, ~f=(fn, arg) =>
+               Typ.beta(fn, arg)
+               |> Option.value(~default=TypParamAp(fn, arg) |> Typ.temp)
+             )
+             |> Typ.apply_written_abs
+       );
+  /* The names that a name is defined as, one by the other: `T` and `U` of `M.V`
+     where `type T = U; type V = T`. */
+  let rec names_behind = (~fuel, called): list(IdTagged.IdTag.called) =>
+    switch (Option.bind(defined_as(called), ~f=written_name)) {
+    | Some(next) when fuel > 0 => [
+        next,
+        ...names_behind(~fuel=fuel - 1, next),
+      ]
+    | Some(_)
+    | None => []
     };
   let is_recursive = name =>
-    Option.is_some(Typ.recursive_head(definition_of(name)));
+    Option.bind(definition_of(name), ~f=Typ.recursive_head) |> Option.is_some;
   let otherwise = (~itself, ~written_out: unit => Typ.t): Typ.t => {
     let names = itself @ Typ.names_of(ty);
     switch (by_name(names)) {
@@ -326,10 +363,15 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
       ) {
       | Some(ty) => ty
       | None =>
-        /* Its definition has the type in it again, so a recursive type keeps a
-           name that is hidden here, which is shown with a tag. */
-        by_name(~is_usable=is_recursive, names)
-        |> Option.value_or_thunk(~default=written_out)
+        let behind = List.concat_map(names, ~f=names_behind(~fuel));
+        switch (by_name(behind)) {
+        | Some(ty) => ty
+        | None =>
+          /* Its definition has the type in it again, so a recursive type keeps
+             a name that is hidden here, which is shown with a tag. */
+          by_name(~is_usable=is_recursive, names @ behind)
+          |> Option.value_or_thunk(~default=written_out)
+        };
       }
     };
   };
@@ -366,7 +408,11 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     | Rec(tp, body) => Rec(tp, under(tp, body)) |> rewrap
     | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
     | TypAbs(tp, body) => TypAbs(tp, under(tp, body)) |> rewrap
-    | Parens(ty) => Parens(go(ty)) |> rewrap
+    | Parens(ty) =>
+      let shown = go(ty);
+      /* An entry `(?)` says that it has no label, and so does a name for it. */
+      Typ.is_unknown(ty) && !Typ.is_unknown(shown)
+        ? shown : Parens(shown) |> rewrap;
     | Projector(data, ty) => Projector(data, go(ty)) |> rewrap
     | List(ty) => List(go(ty)) |> rewrap
     | ProdProjection(ty, label) => ProdProjection(go(ty), label) |> rewrap
@@ -388,23 +434,13 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     };
   /* What a name or a path that cannot be read here is defined as, at the
      arguments it is applied to. One step, as that can have a name here. */
-  let defined = ({ name, args }: IdTagged.IdTag.called): Typ.t => {
-    let definition = definition_of(name);
-    /* A variable that is no alias is its own definition, and what nothing
-       binds has none. */
-    if (fuel <= 0
-        || Typ.fast_equal(definition, name)
-        || Typ.is_unknown(definition)) {
-      structure();
-    } else {
-      List.fold(args, ~init=definition, ~f=(fn, arg) =>
-        Typ.beta(fn, arg)
-        |> Option.value(~default=TypParamAp(fn, arg) |> Typ.temp)
-      )
-      |> Typ.apply_written_abs
-      |> called(~fuel=fuel - 1, ~definitions, scope);
+  let defined = (called_: IdTagged.IdTag.called): Typ.t =>
+    switch (defined_as(called_)) {
+    | None => structure()
+    | Some(_) when fuel <= 0 => structure()
+    | Some(definition) =>
+      called(~fuel=fuel - 1, ~definitions, scope, definition)
     };
-  };
   switch (written_name(ty)) {
   /* A name as written means what it reads as. */
   | Some({ name, _ }) when can_read(ctx, name) || is_as_written(name) =>

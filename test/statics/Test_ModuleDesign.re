@@ -44,7 +44,8 @@ let without_tags = (text: string): string =>
 
 let value_of = (exp: Exp.t): string =>
   Test_Evaluator_Prelude.(evaluate(elaborate(exp)))
-  |> Haz3lcore.ExpToSegment.exp_to_segment(~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere, 
+  |> Haz3lcore.ExpToSegment.exp_to_segment(
+       ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
        ~settings={
          ...
            Haz3lcore.ExpToSegment.Settings.of_core(
@@ -569,7 +570,7 @@ let names_for_showing =
     (
       "a result, whose types have no name outside",
       "module M = { type T = Int; type O = Option(T); let f = fun (x : O) -> (x : O) } in\nM.f",
-      Runs("fun (x:((Option(Int)))):(Option(Int)) -> (x:Option(Int))"),
+      Runs("fun (x:(Option(Int))):(Option(Int)) -> (x:Option(Int))"),
     ),
   ]
   |> List.map(~f=((name, program, expected)) =>

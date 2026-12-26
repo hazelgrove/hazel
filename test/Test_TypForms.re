@@ -861,7 +861,8 @@ let shape_tests = [
 let slack = 2;
 
 let show_typ = (ty: Typ.t): string =>
-  Haz3lcore.ExpToSegment.any_to_segment(~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere, 
+  Haz3lcore.ExpToSegment.any_to_segment(
+    ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
     ~settings=Test_Abbreviate.abbrev_settings,
     Typ(ty),
   )
@@ -1370,7 +1371,8 @@ let shapes = [
 
 let show_any = (any: Any.t): string =>
   Haz3lcore.(
-    ExpToSegment.any_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
+    ExpToSegment.any_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~settings=Test_Abbreviate.abbrev_settings,
       any,
     )
