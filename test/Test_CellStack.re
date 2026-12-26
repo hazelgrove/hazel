@@ -3,13 +3,16 @@ open Haz3lcore;
 open Alcotest;
 module U = Test_Undo;
 
-let with_slide = (src, run) =>
+let with_slide = (~typed=false, src, run) =>
   Test_SaveLeft.with_clean_store(
     () =>
       U.with_stub_worker((~step, ~reply as _) => {
         let editor =
-          CorpusUtil.seg_of(src)
-          |> Zipper.unzip
+          (
+            typed
+              ? CorpusUtil.typed_zipper(src)
+              : CorpusUtil.seg_of(src) |> Zipper.unzip
+          )
           |> Editor.Model.mk(~root=Exp)
           |> CellEditor.Model.mk;
         let slide =
@@ -52,9 +55,7 @@ let assert_ids = (label, expected, actual) =>
   );
 
 /* What a key does in the current editor, as its key listener dispatches it. */
-let press = (step, m, name) => {
-  let id = List.hd_exn(stack(m).ids);
-  let local = List.Assoc.find_exn(stack(m).panes, id, ~equal=Id.equal);
+let dispatch = (local, name) => {
   let key: Util.Key.t = {
     key: D(name),
     code: name,
@@ -64,7 +65,12 @@ let press = (step, m, name) => {
     ctrl: Up,
     alt: Up,
   };
-  switch (CodeEditable.View.dispatch_key(~takes=_ => true, local, key)) {
+  CodeEditable.View.dispatch_key(~takes=_ => true, local, key);
+};
+let press = (step, m, name) => {
+  let id = List.hd_exn(stack(m).ids);
+  let local = List.Assoc.find_exn(stack(m).panes, id, ~equal=Id.equal);
+  switch (dispatch(local, name)) {
   | Escape(d) => step(m, act(Leave(id, d)))
   | Action(a) => step(m, act(In(id, a)))
   | Copy
@@ -348,9 +354,201 @@ let step_into = () =>
     );
   });
 
+/* Open a pair of definitions. Repeatedly invalidate and finish the
+   first head. Navigation must reach the editor that disappeared. */
+let reversal =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=30,
+    "repairing an in restores the open editors and their arrow handoff",
+    QCheck.(pair(int_bound(9), int_bound(9))),
+    ((a, b)) => {
+      let line = (x, i) => "let " ++ x ++ " = " ++ Int.to_string(i) ++ " in";
+      let left = line("x", a);
+      with_slide(
+        left ++ "\n" ++ line("y", b) ++ "\ny",
+        (step, m, rows) => {
+          let x = List.hd_exn(rows).id;
+          let y = List.nth_exn(rows, 1).id;
+          let start =
+            step(
+              step(step(m, act(Open(y))), act(Open(x))),
+              act(In(x, point(0, String.length(left)))),
+            );
+          let restored = press(step, press(step, start, "Backspace"), "n");
+          if (!String.equal(U.text_of(start), U.text_of(restored))
+              || !List.equal(Id.equal, ids(start), ids(restored))) {
+            QCheck.Test.fail_report(
+              "the open editors or text changed after retyping n",
+            );
+          };
+          if (!
+                CellStack.active(
+                  stack(press(step, restored, "ArrowRight")),
+                  y,
+                )) {
+            QCheck.Test.fail_report(
+              "right arrow did not enter the restored editor",
+            );
+          };
+        },
+      );
+      true;
+    },
+  );
+/* Use the same DOM keys in both editors. Coordinates in the comparison
+   are always the whole slide's. Stop when a move would cross a cut,
+   where the next *open* editor may be several definitions away. */
+let key_law =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=80,
+    "keys in the current copy agree with the whole editor until its edge",
+    QCheck.(
+      triple(
+        int_bound(80),
+        int_bound(16),
+        list_size(Gen.int_range(1, 8), int_bound(14)),
+      )
+    ),
+    ((n, col, keys)) => {
+      let corpus = Test_RoundtripFuzz.item_programs(~root=Exp);
+      let src =
+        n mod 2 == 0
+          ? "let f = fun x ->\n  x + 100000\n  + 2 in\nlet y = f(1) + 22222 in\ny"
+          : corpus[n / 2 mod Array.length(corpus)];
+      let (col, keys) =
+        n mod 4 == 0 ? (3, [3, 8, 3, ...keys]) : (col, keys);
+      with_slide(
+        ~typed=true,
+        src,
+        (step, m, rows) => {
+          /* CrashHandling leaves the editor in place for inapplicable
+             actions, e.g. Backspace at the very start. */
+          let step = (m, a) =>
+            try(step(m, a)) {
+            | Action.Failure.Exception(_) => m
+            };
+          let editor = m => U.scratchpad_of(m).editor.editor;
+          let site = m => {
+            let e = editor(m).editor;
+            (
+              U.text_of(m),
+              Zipper.Caret.point(e.syntax.measured, e.state.zipper),
+              e.state.col_target,
+            );
+          };
+          let send = (m, a) =>
+            step(
+              m,
+              Page.Update.Editors(Scratch(CellAction(MainEditor(a)))),
+            );
+          /* The two editors share a process. Keep each one's pending
+             space between keystrokes without redeeming the other's. */
+          let separate = () => {
+            let owed = ref(None);
+            f =>
+              Grout.keeping_owed_space(() => {
+                Grout.suppressed_space := owed^;
+                let m = f();
+                owed := Grout.suppressed_space^;
+                m;
+              });
+          };
+          let whole = separate();
+          let divided = separate();
+          let rec walk = (m, w, keys) =>
+            switch (keys) {
+            | [] => ()
+            | [k, ...ks] =>
+              let names = [|
+                "ArrowLeft",
+                "ArrowRight",
+                "ArrowUp",
+                "ArrowDown",
+                "Home",
+                "End",
+                "Backspace",
+                "Delete",
+                "1",
+                "x",
+                " ",
+                "Enter",
+                "(",
+                "n",
+                "+",
+              |];
+              let name = names[k];
+              let id = List.hd_exn(stack(m).ids);
+
+              let w =
+                switch (dispatch(editor(w), name)) {
+                | Action(a) => whole(() => send(w, a))
+                | Escape(_)
+                | Ignore => w
+                | Copy
+                | Paste
+                | Cut => fail("unexpected clipboard key")
+                };
+              let m = divided(() => press(step, m, name));
+              let caret = editor(w).editor.state.zipper;
+              let edge =
+                switch (
+                  Program.active(
+                    Program.divide(
+                      ~root=Exp,
+                      ~prefer=id,
+                      Program.whole(caret),
+                    ),
+                  )
+                ) {
+                | None => true
+                | Some(c) => !Id.equal(c.id, id)
+                };
+              if (!edge) {
+                let active =
+                  List.Assoc.find_exn(
+                    stack(m).panes,
+                    List.hd_exn(stack(m).ids),
+                    ~equal=Id.equal,
+                  );
+                if (!Poly.equal(site(m), site(w))
+                    || !
+                         Option.equal(
+                           Int.equal,
+                           active.editor.state.col_target,
+                           editor(w).editor.state.col_target,
+                         )) {
+                  QCheck.Test.fail_reportf(
+                    "after %s in %s, cell [%s] whole [%s]",
+                    name,
+                    src,
+                    U.text_of(m),
+                    U.text_of(w),
+                  );
+                };
+                walk(m, w, ks);
+              };
+            };
+          switch (rows) {
+          | [] => ()
+          | [first, ..._] =>
+            let open_ = step(m, act(Open(first.id)));
+            let id = List.hd_exn(stack(open_).ids);
+            let start = step(open_, act(In(id, point(0, col))));
+            walk(start, step(start, act(Join)), keys);
+          };
+        },
+      );
+      true;
+    },
+  );
+
 let tests = (
   "Cell stack",
-  [
+  reversal
+  @ key_law
+  @ [
     test_case("edits, arrows, undo and reload", `Quick, page),
     test_case("arrow keys at the edges of an editor", `Quick, arrows),
     test_case("up and down keep to a column", `Quick, column),
