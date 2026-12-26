@@ -27,6 +27,8 @@ let partition_segment:
   list((Segment.t, list(Tile.t)));
 /* a `case` whose rules may go on below */
 let is_open_case: Tile.t => bool;
+/* a line opening with that piece continues the line above */
+let continues: Piece.t => bool;
 /* what follows a part of a level: its first content, and the indentation
    of that content's line */
 type follows = {
