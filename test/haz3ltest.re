@@ -27,6 +27,7 @@ let suites =
       Test_Id.tests,
       Test_OptUtil.tests,
       Test_MapUtil.tests,
+      Test_IdentityTable.tests,
       Test_Atom.tests,
       Test_TupleEntry.tests,
       Test_Token.tests,
