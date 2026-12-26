@@ -348,6 +348,8 @@ let kv_save:
   ) =>
   unit;
 let kv_get: string => option(string);
+/* The last value read or committed by this tab, including a merged list. */
+let kv_committed: string => option(string);
 let kv_clear: (~callback: unit => unit=?, unit) => unit;
 /* Delete keys identified as unreferenced in the same transaction that
    reads the store. The callback sees the result after journal replay. */

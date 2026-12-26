@@ -100,6 +100,7 @@ let new_tab = () => {
 
 let tab = ref(new_tab());
 let kv_get = key => KV.find(tab^.cache, key);
+let kv_committed = key => KV.find(tab^.committed, key);
 let kv_keys = () => KV.keys(tab^.cache);
 let journaling = () => Option.is_some(tab^.journal);
 

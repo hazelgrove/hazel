@@ -439,6 +439,7 @@ module DeckHistory = {
     | Commit
     | Abort
     | RefuseOpen
+    | ExpectName(string)
     | Restart;
   let code = (s: Slide.t) =>
     switch (s.kind) {
@@ -625,7 +626,7 @@ module DeckHistory = {
               },
             );
             let changed = SlideDeck.replace_current(from, s);
-            if (Poly.equal(action, EditAndSwitch)) {
+            if (Poly.equal(action, EditAndSwitch) && next != from.current) {
               write({
                 ...changed,
                 current: next,
@@ -649,6 +650,16 @@ module DeckHistory = {
           if (Poly.equal(action, Commit)) {
             ignore(check(i));
           };
+        | ExpectName(name) =>
+          let resolved = SlideStore.sync_names(Scratch, from);
+          Alcotest.(
+            check(
+              string,
+              "assigned name",
+              name,
+              SlideDeck.current(resolved).name,
+            )
+          );
         | Restart =>
           HazelDB.kv_journal(() => save(from));
           DB.js(opens ++ ".length=0");
@@ -695,6 +706,7 @@ module DeckHistory = {
           (1, Add),
           (0, Commit),
           (1, Commit),
+          (1, ExpectName("Scratchpad 2")),
           (1, Edit),
           (1, Commit),
         ],
@@ -702,6 +714,10 @@ module DeckHistory = {
       test(
         "both additions survive when both pages close",
         [(0, Add), (1, Add)],
+      ),
+      test(
+        "editing the only remaining slide after both tabs restart",
+        [(1, Delete), (1, Restart), (0, Restart), (0, EditAndSwitch)],
       ),
       test(
         "a refused open leaves a recoverable save",
@@ -732,14 +748,12 @@ module DeckHistory = {
       ~count=160,
       "two tabs keep whole decks through changes, failures and restarts",
       Test_RoundtripFuzz.edits_of(~max_edits=18, [|"first"|])
-      |> QCheck.set_print(((_, _, ns)) =>
-           QCheck.Print.list(
-             QCheck.Print.pair(Int.to_string, show_action),
-             List.map(ns, ~f=decode),
-           )
+      |> QCheck.map(((_, _, ns)) => List.map(ns, ~f=decode))
+      |> QCheck.set_shrink(steps => QCheck.Shrink.list(steps))
+      |> QCheck.set_print(
+           QCheck.Print.list(QCheck.Print.pair(Int.to_string, show_action)),
          ),
-      ((_, _, ns)) => {
-        let steps = List.map(ns, ~f=decode);
+      steps => {
         run(steps);
         true;
       },

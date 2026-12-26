@@ -29,10 +29,10 @@ type export = (int, list(exported_slide));
    the current slide.
 
    Key layout:
-     <prefix>:_meta         → slide_meta (current_index, names)
-     <prefix>:<name>        → kind_persistent(program)
+     <prefix>:_meta         → selected position and (id, name) pairs
+     <prefix>:<id>        → kind_persistent(program)
      item:<fresh id>        → segment and backup text
-     <prefix>:<name>:agent  → Agent.Persistent.t */
+     <prefix>:<id>:agent  → Agent.Persistent.t */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type slide_meta = {
   current: int,
@@ -51,25 +51,54 @@ let prefix = (mode: mode): string =>
   | Documentation => "doc"
   };
 
-let meta_key = (mode: mode): string => prefix(mode) ++ ":_meta";
-let slide_key = (mode: mode, name: string): string =>
-  prefix(mode) ++ ":" ++ name;
-let agent_key = (mode: mode, name: string): string =>
-  slide_key(mode, name) ++ ":agent";
+/* A display name may be chosen by two tabs. Give each addition its
+   own storage key before queuing any writes. Only the label in the
+   list has to change when those choices meet in the transaction. */
+[@deriving sexp]
+type index = {
+  selected: int,
+  slots: list((string, string)),
+};
 
-/* Whether a slide newly called `name` would write over nothing of the slides
-   `names`. Distinct names are not enough: "_meta" is the roster's key, and
-   "A:agent" that of A's conversation. Every new name is to pass this. */
+let meta_key = (mode: mode): string => prefix(mode) ++ ":_meta";
+let program_key = (mode, id) => prefix(mode) ++ ":" ++ id;
+let chat_key = (mode, id) => program_key(mode, id) ++ ":agent";
+
+let read = (~get=HazelDB.kv_get, key, decode) =>
+  Option.bind(get(key), ~f=Store.decode(decode));
+/* Export and import look up every name in the same list. */
+let parse_index =
+  Core.Memo.general(
+    ~hashable=Core.Hashtbl.Hashable.poly,
+    ~cache_size_bound=4,
+    Store.decode(index_of_sexp),
+  );
+let decode = raw => Option.bind(raw, ~f=parse_index);
+let read_index = (~get=HazelDB.kv_get, mode) =>
+  decode(get(meta_key(mode)));
+let id_of = (slots, name) =>
+  List.find_map(slots, ~f=((id, n)) =>
+    String.equal(name, n) ? Some(id) : None
+  );
+let locate = (mode, name) =>
+  Option.bind(read_index(mode), ~f=m => id_of(m.slots, name))
+  |> Option.value(~default=name);
+let slide_key = (mode, name) => program_key(mode, locate(mode, name));
+let agent_key = (mode, name) => chat_key(mode, locate(mode, name));
+
+/* Keep the editor's naming rules for initial, exported and imported
+   decks, including names ending in ":agent". */
 let keys_are_free = (mode: mode, ~names: list(string), name: string): bool => {
-  let keys = name => [slide_key(mode, name), agent_key(mode, name)];
+  let keys = name => [program_key(mode, name), chat_key(mode, name)];
   let used = [meta_key(mode), ...List.concat_map(names, ~f=keys)];
   !List.exists(keys(name), ~f=List.mem(used, ~equal=String.equal));
 };
 
-/* Unlike Store.F, a missing value here has no single default. An unopened
-   slide can use its source, or stay unopened even during export. */
-let read = (~get=HazelDB.kv_get, key, decode) =>
-  Option.bind(get(key), ~f=Store.decode(decode));
+let next_name = (~is_free, prefix) =>
+  Sequence.unfold(~init=1, ~f=i =>
+    Some((prefix ++ " " ++ string_of_int(i), i + 1))
+  )
+  |> Sequence.find_exn(~f=is_free);
 
 let write = (~guard=?, ~dependencies=?, key, encode, value) =>
   HazelDB.kv_save(
@@ -79,7 +108,13 @@ let write = (~guard=?, ~dependencies=?, key, encode, value) =>
     value |> encode |> Sexplib.Sexp.to_string,
   );
 
-let load_meta = mode => read(meta_key(mode), slide_meta_of_sexp);
+let load_meta = mode =>
+  Option.map(read_index(mode), ~f=m =>
+    {
+      current: m.selected,
+      names: List.map(m.slots, ~f=snd),
+    }
+  );
 let load_agent = (mode, name) =>
   read(agent_key(mode, name), Agent.Persistent.t_of_sexp);
 
@@ -134,10 +169,10 @@ let unreferenced_items = (~get, keys) => {
     );
   if (!Hash_set.is_empty(unused)) {
     List.iter([Scratch, Documentation], ~f=mode =>
-      Option.iter(read(~get, meta_key(mode), slide_meta_of_sexp), ~f=meta =>
-        List.iter(meta.names, ~f=name =>
+      Option.iter(read_index(~get, mode), ~f=meta =>
+        List.iter(meta.slots, ~f=((id, _)) =>
           List.iter(
-            item_keys(~get, slide_key(mode, name)),
+            item_keys(~get, program_key(mode, id)),
             ~f=Hash_set.remove(unused),
           )
         )
@@ -254,47 +289,65 @@ let forget_slide = (mode, name) => {
   Hashtbl.remove(last_agent_save_ts, chat);
 };
 
-/* Another tab may have added slides, or deleted the one being edited.
-   Apply only this tab's additions and removals to the stored list. */
-let reconcile = (mode, meta, ~writing, before, found) => {
-  let decode = raw => Option.bind(raw, ~f=Store.decode(slide_meta_of_sexp));
-  let encode = m => Sexplib.Sexp.to_string(sexp_of_slide_meta(m));
-  switch (decode(found)) {
-  | None => encode(meta)
-  | Some(disk) =>
-    let old = Option.value_map(decode(before), ~default=[], ~f=m => m.names);
-    let active = List.nth_exn(meta.names, meta.current);
-    let has = names => List.mem(names, ~equal=String.equal);
-    let editing = name =>
-      writing(slide_key(mode, name)) || writing(agent_key(mode, name));
-    let kept =
-      List.filter(disk.names, ~f=n => !has(old, n) || has(meta.names, n));
-    let names =
-      List.fold(meta.names, ~init=kept, ~f=(names, n) =>
-        if (has(names, n) || has(old, n) && !editing(n)) {
-          names;
-        } else if (keys_are_free(mode, ~names, n)) {
-          names @ [n];
+let encode = m => Sexplib.Sexp.to_string(sexp_of_index(m));
+let has = slots => List.Assoc.mem(slots, ~equal=String.equal);
+let labels = slots => List.map(slots, ~f=snd);
+
+/* Apply membership changes by id. A deleted slide comes back only if
+   this transaction writes it. A later save from the tab that got a
+   different name still identifies its slide by the original id. */
+let reconcile = (mode, requested, ~writing, before, found) => {
+  let old = Option.value_map(decode(before), ~default=[], ~f=m => m.slots);
+  let disk =
+    Option.value(
+      decode(found),
+      ~default={
+        selected: 0,
+        slots: [],
+      },
+    );
+  let active = List.nth_exn(requested.slots, requested.selected) |> fst;
+  let kept =
+    List.filter(disk.slots, ~f=((id, _)) =>
+      !has(old, id) || has(requested.slots, id)
+    );
+  let slots =
+    List.fold(
+      requested.slots,
+      ~init=kept,
+      ~f=(slots, (id, name)) => {
+        let editing =
+          writing(program_key(mode, id)) || writing(chat_key(mode, id));
+        if (has(slots, id) || has(old, id) && !editing) {
+          slots;
         } else {
-          failwith("overlapping slide keys");
-        }
-      );
-    /* Switching to a slide another tab deleted is not an edit. Keep
-       the stored selection when the requested slide no longer exists. */
-    let position = name =>
-      List.findi(names, ~f=(_, n) => String.equal(n, name))
-      |> Option.map(~f=fst);
-    let current =
-      Option.value_or_thunk(position(active), ~default=() =>
-        List.nth(disk.names, disk.current)
-        |> Option.bind(~f=position)
-        |> Option.value(~default=0)
-      );
-    encode({
-      names,
-      current,
-    });
-  };
+          let is_free = keys_are_free(mode, ~names=labels(slots));
+          let name =
+            is_free(name)
+              ? name
+              : next_name(
+                  ~is_free,
+                  String.is_prefix(name, ~prefix="Derivation ")
+                    ? "Derivation" : "Scratchpad",
+                );
+          slots @ [(id, name)];
+        };
+      },
+    );
+  /* A selection in a stale tab may have disappeared. */
+  let position = id =>
+    List.findi(slots, ~f=(_, (k, _)) => String.equal(k, id))
+    |> Option.map(~f=fst);
+  let selected =
+    Option.value_or_thunk(position(active), ~default=() =>
+      List.nth(disk.slots, disk.selected)
+      |> Option.bind(~f=((k, _)) => position(k))
+      |> Option.value(~default=0)
+    );
+  encode({
+    selected,
+    slots,
+  });
 };
 
 /* At startup a list carries its local before and after, exactly as
@@ -306,12 +359,12 @@ let load_store = callback => {
       List.find_exn([Scratch, Documentation], ~f=m =>
         String.equal(meta_key(m), key)
       );
-    let meta = slide_meta_of_sexp(Sexplib.Sexp.of_string(value));
+    let meta = index_of_sexp(Sexplib.Sexp.of_string(value));
     List.iter(
-      meta.names,
-      ~f=name => {
-        let program = slide_key(mode, name);
-        if (writing(agent_key(mode, name))
+      meta.slots,
+      ~f=((id, _)) => {
+        let program = program_key(mode, id);
+        if (writing(chat_key(mode, id))
             && !writing(program)
             && Option.is_some(get(program))
             && Option.is_none(stored(~get, program))) {
@@ -328,23 +381,93 @@ let load_store = callback => {
   );
 };
 
-/* Remove old names before writing new ones. A rename may move a slide
-   onto its own former conversation key, in either direction. */
-let save_meta = (mode, meta) =>
+let write_index = (mode, index) =>
+  HazelDB.kv_save(
+    ~reconcile=reconcile(mode, index),
+    meta_key(mode),
+    encode(index),
+  );
+
+let save_list = (~initial=?, mode, meta: slide_meta) =>
   HazelDB.kv_batch(() => {
-    let key = meta_key(mode);
-    let value = Sexplib.Sexp.to_string(sexp_of_slide_meta(meta));
-    if (!Option.equal(String.equal, HazelDB.kv_get(key), Some(value))) {
-      Option.iter(load_meta(mode), ~f=old =>
-        List.iter(old.names, ~f=name =>
-          if (!List.mem(meta.names, name, ~equal=String.equal)) {
-            forget_slide(mode, name);
-          }
-        )
+    let before = read_index(mode);
+    let old = Option.value_map(before, ~default=[], ~f=m => m.slots);
+    let update = () => {
+      List.iter(old, ~f=((_, name)) =>
+        if (!List.mem(meta.names, name, ~equal=String.equal)) {
+          forget_slide(mode, name);
+        }
       );
+      /* Two tabs can open the same built-in deck before its first save. */
+      let original = Option.is_none(before);
+      let initial = Option.value(initial, ~default=meta.names);
+      let slot = name => {
+        let fresh = () =>
+          original && List.mem(initial, name, ~equal=String.equal)
+            ? name : Id.to_string(Id.mk());
+        (Option.value_or_thunk(id_of(old, name), ~default=fresh), name);
+      };
+      List.map(meta.names, ~f=slot);
     };
-    HazelDB.kv_save(~reconcile=reconcile(mode, meta), key, value);
+    let slots =
+      List.equal(String.equal, labels(old), meta.names) ? old : update();
+    write_index(
+      mode,
+      {
+        selected: meta.current,
+        slots,
+      },
+    );
   });
+
+let save_meta = (mode, meta) => save_list(mode, meta);
+
+/* The next autosave can show the name assigned by the previous commit.
+   Keep this tab's open editors, order and selection. */
+let sync_names = (mode, deck: SlideDeck.t) =>
+  switch (read_index(mode), read_index(~get=HazelDB.kv_committed, mode)) {
+  | (Some(local), Some(disk))
+      when
+        !phys_equal(local, disk)
+        && List.equal(
+             String.equal,
+             labels(local.slots),
+             SlideDeck.names(deck),
+           ) =>
+    let slots =
+      List.map(
+        local.slots,
+        ~f=((id, name)) => {
+          let resolved = List.Assoc.find(disk.slots, id, ~equal=String.equal);
+          (id, Option.value(resolved, ~default=name));
+        },
+      );
+    if (Poly.equal(slots, local.slots)
+        || List.contains_dup(labels(slots), ~compare=String.compare)) {
+      deck;
+    } else {
+      write_index(
+        mode,
+        {
+          ...local,
+          slots,
+        },
+      );
+      {
+        ...deck,
+        slides:
+          List.map2_exn(deck.slides, slots, ~f=(s, (_, name)) =>
+            String.equal(s.name, name)
+              ? s
+              : {
+                ...s,
+                name,
+              }
+          ),
+      };
+    };
+  | _ => deck
+  };
 
 let save_slide = (~autosave: bool, mode: mode, sp: Slide.t): unit =>
   switch (sp.dormant, sp.kind) {
@@ -403,10 +526,12 @@ let save_slide = (~autosave: bool, mode: mode, sp: Slide.t): unit =>
     save_drv(mode, sp.name, DerivationExerciseMode.Model.persist(model))
   };
 
-let save_current = (~autosave: bool, mode: mode, model: SlideDeck.t): unit =>
+let save_selected =
+    (~initial=?, ~autosave: bool, mode: mode, model: SlideDeck.t): unit =>
   HazelDB.kv_batch(() => {
     let names = SlideDeck.names(model);
-    save_meta(
+    save_list(
+      ~initial?,
       mode,
       {
         current: model.current,
@@ -415,6 +540,9 @@ let save_current = (~autosave: bool, mode: mode, model: SlideDeck.t): unit =>
     );
     save_slide(~autosave, mode, SlideDeck.current(model));
   });
+
+let save_current = (~autosave, mode, model) =>
+  save_selected(~autosave, mode, model);
 
 let save_left = (mode: mode, ~from: SlideDeck.t, to_: SlideDeck.t): unit =>
   HazelDB.kv_batch(() => {
@@ -431,7 +559,12 @@ let save_left = (mode: mode, ~from: SlideDeck.t, to_: SlideDeck.t): unit =>
             from.slides,
             to_.slides,
           )) {
-      save_current(~autosave=false, mode, to_);
+      save_selected(
+        ~initial=SlideDeck.names(from),
+        ~autosave=false,
+        mode,
+        to_,
+      );
     } else if (from.current != to_.current || !List.is_empty(left_unsaved)) {
       save_meta(
         mode,

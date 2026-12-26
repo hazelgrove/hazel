@@ -13,6 +13,10 @@ let slide_key: (mode, string) => string;
 let agent_key: (mode, string) => string;
 /* Both keys must be distinct from the roster and every key in use. */
 let keys_are_free: (mode, ~names: list(string), string) => bool;
+/* Use the first free number both in the editor and on a name collision. */
+let next_name: (~is_free: string => bool, string) => string;
+/* Adopt names already assigned to this tab's additions at commit. */
+let sync_names: (mode, SlideDeck.t) => SlideDeck.t;
 /* Replay pending saves against the current slide lists and collect
    unused definitions before any slides are opened. */
 let load_store: (list((string, string)) => unit) => unit;

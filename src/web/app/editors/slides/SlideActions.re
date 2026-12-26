@@ -193,12 +193,7 @@ let add_new_slide =
       | NewCode => "Scratchpad"
       | NewDrv => "Derivation"
       };
-    /* find_exn cannot fail: there is a candidate for every positive int. */
-    Sequence.unfold(~init=1, ~f=i =>
-      Some((prefix ++ " " ++ string_of_int(i), i + 1))
-    )
-    |> Sequence.find_exn(~f=is_free)
-    |> add_empty_slide;
+    SlideStore.next_name(~is_free, prefix) |> add_empty_slide;
   | true =>
     switch (prompt_slide_name(~is_free, "New Slide Name")) {
     | None => model // Prompt cancelled so no new slide created

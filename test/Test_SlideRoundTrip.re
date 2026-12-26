@@ -348,17 +348,34 @@ module Edits = {
   /* Compare the keys as well as the visible deck. A dangling record can
      otherwise stay hidden until its old name is taken. Fresh body ids
      differ, but the number of reachable bodies must be the same. */
-  let footprint = () =>
+  let footprint = () => {
+    /* Added slides have fresh keys. Compare them under their visible
+       names and keep every unaccounted-for key in the comparison. */
+    let meta = Option.value_exn(SlideStore.load_meta(Scratch));
+    let known =
+      List.concat_map(meta.names, ~f=name =>
+        [
+          (SlideStore.slide_key(Scratch, name), "program " ++ name),
+          (SlideStore.agent_key(Scratch, name), "chat " ++ name),
+        ]
+      );
     HazelDB.kv_keys()
     |> List.filter_map(~f=k =>
          if (String.is_prefix(k, ~prefix=SlideStore.slide_key(Scratch, ""))) {
-           Some(k);
+           Some(
+             Option.value(
+               List.Assoc.find(known, k, ~equal=String.equal),
+               ~default=k,
+             ),
+           );
          } else if (String.is_prefix(k, ~prefix="item:")) {
            Some("item");
          } else {
            None;
          }
-       );
+       )
+    |> List.sort(~compare=String.compare);
+  };
   let check = page => {
     let live = deck(page);
     save(live);
