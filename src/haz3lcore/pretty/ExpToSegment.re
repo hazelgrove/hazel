@@ -1476,8 +1476,17 @@ and parenthesize_typ =
             term: (SigType(tp, t): Sig.term),
           };
         | SigModule(mp) =>
-          let mp = parenthesize_mpat(~parenthesization, ~show_filters, ~show_ascriptions, mp);
-          {...item, term: (SigModule(mp): Sig.term)};
+          let mp =
+            parenthesize_mpat(
+              ~parenthesization,
+              ~show_filters,
+              ~show_ascriptions,
+              mp,
+            );
+          {
+            ...item,
+            term: (SigModule(mp): Sig.term),
+          };
         | Invalid(_)
         | EmptyHole
         | MultiHole(_) => item

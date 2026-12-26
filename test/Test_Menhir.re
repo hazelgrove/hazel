@@ -75,9 +75,12 @@ let gives_up_on_each_test = (~parse_error=false, name, texts) =>
   test_case(name, `Quick, () =>
     List.iter(texts, ~f=text =>
       switch (Interface.parse_program(text)) {
-      | exception (Failure(msg)) when !parse_error ||
-          (String.is_substring(~substring="MenhirParser", msg)
-           && String.is_substring(~substring="Error", msg)) => ()
+      | exception (Failure(msg))
+          when
+            !parse_error
+            || String.is_substring(~substring="MenhirParser", msg)
+            && String.is_substring(~substring="Error", msg) =>
+        ()
       | ast => fail(text ++ " read as " ++ AST.show_exp(ast))
       }
     )
@@ -136,8 +139,7 @@ let menhir_roundtrip_test = (name: string, source: string) =>
     },
   );
 
-let menhir_maketerm_equivalent_test =
-    (name: string, actual: string) =>
+let menhir_maketerm_equivalent_test = (name: string, actual: string) =>
   test_case(name, `Slow, () => {
     alco_check(
       "Menhir parse matches MakeTerm parse",
@@ -507,12 +509,36 @@ let label_tests =
       "type T = Triple(_, Int, _) in 1",
     ),
     /* The editor reads a second argument there, which is a hole. */
-    gives_up_on_each_test(~parse_error=true, "A comma after the only type argument", ["type J = Id(_,) in 1"]),
-    gives_up_on_each_test(~parse_error=true, "A comma after the only type argument of an ascription", ["fun x : Id(Int,) -> x"]),
-    gives_up_on_each_test(~parse_error=true, "A comma after the only element", ["(1,)"]),
-    gives_up_on_each_test(~parse_error=true, "A comma after the only element of a pattern", ["fun (x,) -> x"]),
-    gives_up_on_each_test(~parse_error=true, "A comma after the only element of a type", ["fun x : (Int,) -> x"]),
-    gives_up_on_each_test(~parse_error=true, "A comma after the only argument of a constructor", ["type T = +C(Int,) in 1"]),
+    gives_up_on_each_test(
+      ~parse_error=true,
+      "A comma after the only type argument",
+      ["type J = Id(_,) in 1"],
+    ),
+    gives_up_on_each_test(
+      ~parse_error=true,
+      "A comma after the only type argument of an ascription",
+      ["fun x : Id(Int,) -> x"],
+    ),
+    gives_up_on_each_test(
+      ~parse_error=true,
+      "A comma after the only element",
+      ["(1,)"],
+    ),
+    gives_up_on_each_test(
+      ~parse_error=true,
+      "A comma after the only element of a pattern",
+      ["fun (x,) -> x"],
+    ),
+    gives_up_on_each_test(
+      ~parse_error=true,
+      "A comma after the only element of a type",
+      ["fun x : (Int,) -> x"],
+    ),
+    gives_up_on_each_test(
+      ~parse_error=true,
+      "A comma after the only argument of a constructor",
+      ["type T = +C(Int,) in 1"],
+    ),
     menhir_maketerm_equivalent_test(
       "Deferred type argument applied inline",
       "let r : Result(String, _)(Int) = ? in r",
@@ -811,7 +837,12 @@ let (parse_cases, agreement_cases, read_back_cases) =
           List.iter(Haz3lcore.Form.forms, ~f=((_, def: Haz3lcore.Form.def)) =>
             List.iter(def.label, ~f=word =>
               if (Token.is_wordish(word)) {
-                Alcotest.check(Alcotest.bool, word, true, FormId.begins_word(word));
+                Alcotest.check(
+                  Alcotest.bool,
+                  word,
+                  true,
+                  FormId.begins_word(word),
+                );
               }
             )
           )
@@ -980,10 +1011,21 @@ let (parse_cases, agreement_cases, read_back_cases) =
         ),
         full_parser_test(
           "Deferral inside and outside of an application's arguments",
-          deferred_ap(var("x"), [deferral(InAp), tuple([deferral(OutsideAp), int(1)])]),
+          deferred_ap(
+            var("x"),
+            [deferral(InAp), tuple([deferral(OutsideAp), int(1)])],
+          ),
           "x(_, (_, 1))",
         ),
-        full_parser_test("Cons", cons(~ty=Language.Typ.unsettled, int(1), list_lit(~ty=Language.Typ.unsettled, [])), "1 :: []"),
+        full_parser_test(
+          "Cons",
+          cons(
+            ~ty=Language.Typ.unsettled,
+            int(1),
+            list_lit(~ty=Language.Typ.unsettled, []),
+          ),
+          "1 :: []",
+        ),
         full_parser_test(
           "Unary minus binds tighter than ascription",
           asc(un_op(Int(Minus), var("x")), Typ.int()),
@@ -1090,7 +1132,8 @@ let (parse_cases, agreement_cases, read_back_cases) =
         ),
         full_parser_test(
           "List Concat",
-          list_concat(~ty=Language.Typ.unsettled,
+          list_concat(
+            ~ty=Language.Typ.unsettled,
             list_lit(~ty=Language.Typ.unsettled, [int(1), int(2)]),
             list_lit(~ty=Language.Typ.unsettled, [int(3), int(4)]),
           ),
@@ -1258,9 +1301,18 @@ let (parse_cases, agreement_cases, read_back_cases) =
           "any atomic type after a fun parameter",
           "fun x : Void, y : ^o^, z : `a`, w : _ -> 1",
         ),
-        gives_up_on_each_test("a list type ending in a comma", ["type t = [Int,] in 1"]),
-        gives_up_on_each_test("a leading plus after an expression ascription", ["x : + A + B"]),
-        gives_up_on_each_test("a leading plus after an expression ascription's arrow", ["x : A -> + B"]),
+        gives_up_on_each_test(
+          "a list type ending in a comma",
+          ["type t = [Int,] in 1"],
+        ),
+        gives_up_on_each_test(
+          "a leading plus after an expression ascription",
+          ["x : + A + B"],
+        ),
+        gives_up_on_each_test(
+          "a leading plus after an expression ascription's arrow",
+          ["x : A -> + B"],
+        ),
         menhir_maketerm_equivalent_test(
           "sum tighter than an arrow",
           "type t = A + B -> C + D in 1",
@@ -1441,7 +1493,10 @@ let (parse_cases, agreement_cases, read_back_cases) =
           ["a.b()", "a.b.c()", "1 + a.b().c", "a.b () :: d"],
         ),
         /* The editor splits the member in two, `x` and a hole with `A`. */
-        gives_up_on_each_test("an ascribed expression as a module's member", ["{ let y = 1; x : A }"]),
+        gives_up_on_each_test(
+          "an ascribed expression as a module's member",
+          ["{ let y = 1; x : A }"],
+        ),
         /* In a case rule the editor makes a hole of two pieces of the token and
            its argument, though elsewhere it reads an application. #2888 has it
            read one here too. */
@@ -1468,7 +1523,10 @@ let (parse_cases, agreement_cases, read_back_cases) =
             "type t = A(Int, _) + b(Int) + (A)(Int) in 1",
           ],
         ),
-        gives_up_on_each_test("`()` after a fun parameter's bare ascription", ["fun x : T() -> 1"]),
+        gives_up_on_each_test(
+          "`()` after a fun parameter's bare ascription",
+          ["fun x : T() -> 1"],
+        ),
         menhir_maketerm_equivalent_test(
           "fun parameter applied to several arguments",
           "fun P(x, y) :: t, Q(a=b, _=c)(d) : T -> x",
@@ -2046,14 +2104,14 @@ let ex5 = list_of_mylist(x) in
           "Sig with type member",
           {|type S = { type T = Int; let x : Int } in 1|},
         ),
-      menhir_maketerm_equivalent_test(
-        "Sig with module members",
-        {|type S = { module N : { let x : Int }; module m : (x=Int); let y : Int } in 1|},
-      ),
-      menhir_maketerm_equivalent_test(
-        "Sig with an unannotated module member",
-        {|type S = { module N; let y : Int } in 1|},
-      ),
+        menhir_maketerm_equivalent_test(
+          "Sig with module members",
+          {|type S = { module N : { let x : Int }; module m : (x=Int); let y : Int } in 1|},
+        ),
+        menhir_maketerm_equivalent_test(
+          "Sig with an unannotated module member",
+          {|type S = { module N; let y : Int } in 1|},
+        ),
         menhir_maketerm_equivalent_test(
           "Sig type unannotated member",
           {|let m : { let x } = { let x = 1 } in m|},
@@ -2119,18 +2177,66 @@ let ex5 = list_of_mylist(x) in
         /* A second `:` in mpat binds tighter than leading `+`, `poly`, `rec`,
            bare `+` sums, and `⧖` in the editor; Menhir rejects those before
            another `:` unless parenthesized. */
-        gives_up_on_each_test(~parse_error=true, "Module binder rejects leading + before second :", [{|module M : +A : Int = 1 in 2|}]),
-        gives_up_on_each_test(~parse_error=true, "Module binder rejects + sum before second :", [{|module M : +A + B : Int = 1 in 2|}]),
-        gives_up_on_each_test(~parse_error=true, "Module binder rejects poly before second :", [{|module M : poly a -> a : Int = 1 in 2|}]),
-        gives_up_on_each_test(~parse_error=true, "Module binder rejects abs before second :", [{|module M : abs a -> a : Int = 1 in 2|}]),
-        gives_up_on_each_test(~parse_error=true, "Module binder rejects rec before second :", [{|module M : rec a -> a : Int = 1 in 2|}]),
-        gives_up_on_each_test(~parse_error=true, "Module binder rejects concave hole before second :", [{|module M : Int ⧖ Bool : String = 1 in 2|}]),
-        gives_up_on_each_test(~parse_error=true, "Module binder rejects arrow ending in poly before second :", [{|module M : Int -> poly a -> a : Int = 1 in 2|}]),
-        gives_up_on_each_test(~parse_error=true, "Module item binder rejects leading + before second :", [{|{ module M : +A : Int = 1 }|}]),
-        gives_up_on_each_test(~parse_error=true, "Module item binder rejects + sum before second :", [{|{ module M : +A + B : Int = 1 }|}]),
-        gives_up_on_each_test(~parse_error=true, "Module item binder rejects poly before second :", [{|{ module M : poly a -> a : Int = 1 }|}]),
-        gives_up_on_each_test(~parse_error=true, "Module item binder rejects rec before second :", [{|{ module M : rec a -> a : Int = 1 }|}]),
-        gives_up_on_each_test(~parse_error=true, "Module item binder rejects concave hole before second :", [{|{ module M : Int ⧖ Bool : String = 1 }|}]),
+        gives_up_on_each_test(
+          ~parse_error=true,
+          "Module binder rejects leading + before second :",
+          [{|module M : +A : Int = 1 in 2|}],
+        ),
+        gives_up_on_each_test(
+          ~parse_error=true,
+          "Module binder rejects + sum before second :",
+          [{|module M : +A + B : Int = 1 in 2|}],
+        ),
+        gives_up_on_each_test(
+          ~parse_error=true,
+          "Module binder rejects poly before second :",
+          [{|module M : poly a -> a : Int = 1 in 2|}],
+        ),
+        gives_up_on_each_test(
+          ~parse_error=true,
+          "Module binder rejects abs before second :",
+          [{|module M : abs a -> a : Int = 1 in 2|}],
+        ),
+        gives_up_on_each_test(
+          ~parse_error=true,
+          "Module binder rejects rec before second :",
+          [{|module M : rec a -> a : Int = 1 in 2|}],
+        ),
+        gives_up_on_each_test(
+          ~parse_error=true,
+          "Module binder rejects concave hole before second :",
+          [{|module M : Int ⧖ Bool : String = 1 in 2|}],
+        ),
+        gives_up_on_each_test(
+          ~parse_error=true,
+          "Module binder rejects arrow ending in poly before second :",
+          [{|module M : Int -> poly a -> a : Int = 1 in 2|}],
+        ),
+        gives_up_on_each_test(
+          ~parse_error=true,
+          "Module item binder rejects leading + before second :",
+          [{|{ module M : +A : Int = 1 }|}],
+        ),
+        gives_up_on_each_test(
+          ~parse_error=true,
+          "Module item binder rejects + sum before second :",
+          [{|{ module M : +A + B : Int = 1 }|}],
+        ),
+        gives_up_on_each_test(
+          ~parse_error=true,
+          "Module item binder rejects poly before second :",
+          [{|{ module M : poly a -> a : Int = 1 }|}],
+        ),
+        gives_up_on_each_test(
+          ~parse_error=true,
+          "Module item binder rejects rec before second :",
+          [{|{ module M : rec a -> a : Int = 1 }|}],
+        ),
+        gives_up_on_each_test(
+          ~parse_error=true,
+          "Module item binder rejects concave hole before second :",
+          [{|{ module M : Int ⧖ Bool : String = 1 }|}],
+        ),
         menhir_maketerm_equivalent_test(
           "Module binder final leading + ascription",
           {|module M : +A = 1 in 2|},
@@ -2171,7 +2277,11 @@ let ex5 = list_of_mylist(x) in
           "Module binder final arrow to rec",
           {|module M : Int -> rec a -> a = 1 in 2|},
         ),
-        gives_up_on_each_test(~parse_error=true, "Module binder rejects leading + on left of arrow before second :", [{|module M : +A -> Int : Bool = 1 in 2|}]),
+        gives_up_on_each_test(
+          ~parse_error=true,
+          "Module binder rejects leading + on left of arrow before second :",
+          [{|module M : +A -> Int : Bool = 1 in 2|}],
+        ),
         menhir_maketerm_equivalent_test(
           "Module binder second ascription is poly",
           {|module M : Int : poly a -> a = 1 in 2|},
