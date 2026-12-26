@@ -196,7 +196,13 @@ let known: list(exception_) = {
    expression in a type, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
    goes into a type hole. */
-let statics_only = ["nested type holes", "nested proof types with types"];
+/* "live names" isolates combining uses. The evaluator independently
+   projects its reuse map onto every name at every program point. */
+let statics_only = [
+  "nested type holes",
+  "nested proof types with types",
+  "live names",
+];
 
 /* Families of which only the evaluation is measured: their text is as long at
    every size, and grows nothing but a value. */
@@ -391,11 +397,14 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
       let bindings =
         switch (family.name) {
         | "let chain"
+        | "typed module"
         | "probed let chain"
         | "module members" =>
           let calls: int =
             Js_of_ocaml.Js.Unsafe.js_expr("globalThis.bindingCalls");
-          let expected = family.name == "module members" ? 2 : 1;
+          let expected =
+            family.name == "module members" || family.name == "typed module"
+              ? 2 : 1;
           if (n > 2 && calls != expected) {
             failwith(
               Printf.sprintf(

@@ -188,6 +188,32 @@ let shared = (before: CachedStatics.t, after: CachedStatics.t) => {
   );
 };
 
+/* The context that completion reads, before any cursor action. */
+let renamed = (before: CachedStatics.t, after: CachedStatics.t) => {
+  let hole = (st: CachedStatics.t) =>
+    Id.Map.fold(st.info_map, ~init=None, ~f=(~key as _, ~data, found) =>
+      switch ((data: Info.t)) {
+      | InfoExp({ user_term: { term: EmptyHole, _ }, ctx, _ }) => Some(ctx)
+      | _ => found
+      }
+    )
+    |> Option.value_exn;
+  let names = ctx =>
+    List.filter(["x", "xyz", "T", "U"], ~f=name =>
+      Option.is_some(Ctx.lookup_var(ctx, name))
+      || Option.is_some(Ctx.lookup_in_term(ctx, TyVar.of_written(name)))
+    );
+  let expected =
+    switch (before.term.term) {
+    | Let(_) =>
+      shared(before, after);
+      ["xyz"];
+    | TyAlias(_) => ["U"]
+    | _ => fail("expected a value or type alias")
+    };
+  check(list(string), "new name only", expected, names(hole(after)));
+};
+
 /* A token replacement keeps the id, unlike delete followed by paste.
    Here we know exactly which definition can be kept. Exercise its
    identity in both directions, including under an unrelated rename. */
@@ -336,12 +362,12 @@ let tests = (
     test_case(
       "value renamed above a hole",
       `Quick,
-      example("let x = 1 in\nlet y = ? in\ny", "x", "xyz", shared),
+      example("let x = 1 in\nlet y = ¿ in\ny", "x", "xyz", renamed),
     ),
     test_case(
       "type renamed above a hole",
       `Quick,
-      example("type T = Int in\nlet y = ? in\ny", "T", "U", (_, _) => ()),
+      example("type T = Int in\nlet y = ¿ in\ny", "T", "U", renamed),
     ),
     test_case(
       "type behind a shadowed alias",

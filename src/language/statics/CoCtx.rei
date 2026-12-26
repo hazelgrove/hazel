@@ -4,8 +4,12 @@ type entry = {
   expected_ty: Typ.t,
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
-type t = Util.VarMap.t_(list(entry));
+type t = Util.Maps.StringMap.t(list(entry));
 let empty: t;
+let to_list: t => list((string, list(entry)));
+let contains: (t, string) => bool;
+let filter: (((string, list(entry))) => bool, t) => t;
+let uses: (t, string) => list(entry);
 let mk: (Ctx.t, Ctx.t, t) => t;
 let union: list(t) => t;
 let singleton: (string, Util.Id.t, Typ.t) => t;
