@@ -1287,11 +1287,222 @@ let nested_without_uses = [
   ),
 ];
 
+/* The contexts and calls have no annotations. The library supplies the
+   polymorphic values. Some can also be made without a signature at all. */
+let callback = rs => {
+  open QCheck.Gen;
+  let atom = Int.to_string(int_bound(100, rs));
+  let (library, arg) =
+    oneof_list(
+      [
+        ("let f = typfun a -> Some@<a> in ", atom),
+        ("let f : poly a -> a -> Option(a) = Some in ", atom),
+        ("let f : a -> a = fun x -> x in ", atom),
+        ("let f : [a] -> [a] = fun xs -> xs in ", "[" ++ atom ++ "]"),
+        ("let f : (a,b) -> b = fun (_,y) -> y in ", "(1," ++ atom ++ ")"),
+      ],
+      rs,
+    );
+  let call = bool(rs) ? "g(" ++ arg ++ ")" : arg ++ " |> g";
+  let body =
+    oneof_list(
+      [
+        call,
+        "let g = g in " ++ call,
+        "case Some(g) | Some(g) => " ++ call ++ " | None => ? end",
+        "case [g] | g :: _ => " ++ call ++ " | [] => ? end",
+        "(" ++ call ++ ", " ++ call ++ ")",
+      ],
+      rs,
+    );
+  let apply = library ++ "let run = fun g -> " ++ body ++ " in run";
+  (apply ++ "(f)", apply ++ "(fun x -> f(x))");
+};
+
+let len = "let len : [a] -> Int = fun xs -> 7 in ";
+let through_unknown = {
+  let append = "let app : ([a],[a]) -> [a] = fun (xs,ys) -> xs @ ys in ";
+  let rev = "let rev : [a] -> [a] = fun xs -> reverse(xs) in ";
+  [
+    (len ++ "let apply = fun f -> f([1,2]) in apply(len)", "7"),
+    (len ++ "let apply = fun f -> f([1,2]) in len |> apply", "7"),
+    (
+      "let hd : [a] -> a = fun xs -> case xs | x :: _ => x | [] => ? end in let apply = fun (f,xs) -> f(xs) in apply(hd,[1,2])",
+      "1",
+    ),
+    (
+      len
+      ++ rev
+      ++ "let compose = fun (f,g) -> fun x -> f(g(x)) in compose(len,rev)([1,2])",
+      "7",
+    ),
+    (
+      "let tl : [a] -> [a] = fun xs -> case xs | _ :: ys => ys | [] => [] end in let twice = fun f -> fun x -> f(f(x)) in twice(tl)([1,2,3])",
+      "[3]",
+    ),
+    (
+      append ++ "let flip = fun f -> fun (x,y) -> f(y,x) in flip(app)([1],[2])",
+      "[2,1]",
+    ),
+    (
+      len
+      ++ "let mymap = fun (f,xs) -> case xs | [] => [] | x :: ys => f(x) :: mymap(f,ys) end in mymap(len,[[1],[2]])",
+      "[7,7]",
+    ),
+    (
+      append
+      ++ "let myfold = fun (f,z,xs) -> case xs | [] => z | x :: ys => myfold(f,f(z,x),ys) end in myfold(app,[],[[1],[2]])",
+      "[1,2]",
+    ),
+    (
+      "let empty : [a] -> Bool = fun xs -> case xs | [] => true | _ => false end in let count = fun (xs,p) -> length(filter(xs,p)) in count([[],[1],[]],empty)",
+      "2",
+    ),
+    (rev ++ "let f : ? = rev in f([1,2])", "[2,1]"),
+    (len ++ "type T = + H(?) in case H(len) | H(f) => f([1]) end", "7"),
+    (len ++ "case Some(len) | Some(f) => f([1]) | None => 0 end", "7"),
+    (
+      len ++ "let fs : [?] = [len] in case fs | f :: _ => f([1]) | [] => 0 end",
+      "7",
+    ),
+    (len ++ "let (f,xs) : (?,?) = (len,[1]) in f(xs)", "7"),
+    (len ++ "module M = { let run = fun f -> f([1]) } in M.run(len)", "7"),
+    (id ++ "let f : ? = id in f@<Int>(3)", "3"),
+    (
+      "let k : poly a -> poly b -> a -> b -> a = typfun a -> typfun b -> fun x -> fun y -> x in let f : ? = k in f(1)(true)",
+      "1",
+    ),
+  ];
+};
+
+/* The error must be on the same expression and say the same thing
+   as with the unknown arguments written. */
+let bad_argument = src => {
+  let { written, left_out, instances } = program_of(Written.same(src));
+  let (m, _) = checked(left_out);
+  let (m', _) = checked(written);
+  !List.is_empty(marks_by_id(m'))
+  && same_errors(~instances, m, m')
+  && Written.same_lines(messages(m), messages(m'));
+};
+
+let bad_calls = [
+  len ++ "len@<?>(3)",
+  len ++ "3 |> len@<?>",
+  "let f : Int -> [a] -> Int = fun _ -> fun _ -> 0 in f@<?>(1)(3)",
+  "let hd : [a] -> a = fun xs -> ? in hd@<?>((1,2))",
+  "let first : (a,b) -> a = fun (x,_) -> x in first@<?,?>(1,2,3)",
+  map_def ++ "map@<?,?>(fun x -> x + 1, [1,2])",
+  map_def ++ "map@<?,?>([1],fun x -> x,3)",
+  "let fold : ([a], b, (b,a) -> b) -> b = fun (_,z,_) -> z in fold@<?,?>([1,2],fun (a,b) -> a + b)",
+];
+
+/* The type variable can be inside a parameter or only in the result.
+   Put a non-list where a list is required, at varying tuple positions. */
+let misapplied = rs => {
+  open QCheck.Gen;
+  let bad = oneof_list(["1", "false", "(1,2)", "fun x -> x"], rs);
+  let at = int_bound(3, rs);
+  let n = at + int_bound(3, rs) + 1;
+  let tuple = (other, here) =>
+    List.init(n, ~f=i => i == at ? here : other) |> String.concat(~sep=",");
+  let ty = tuple("Int", bool(rs) ? "[a]" : "[Int]");
+  "let f : ("
+  ++ ty
+  ++ ") -> [a] = fun _ -> [] in f@<?>("
+  ++ tuple("2", bad)
+  ++ ")";
+};
+
+/* A normal form can share an argument between its name and its
+   expansion, as in type L(a) = [a]. Filling an unknown must keep
+   this sharing at every level. */
+let shared_arguments = () => {
+  let outer = Id.mk();
+  let inner = Id.mk();
+  let hole = id => Typ.temp(Unknown(Open(id, [])));
+  let ctx = Written.ctx;
+  let name = Typ.temp(Var(TyVar.of_written("L")));
+  let rec nest = n =>
+    if (n == 0) {
+      hole(inner);
+    } else {
+      let arg = nest(n - 1);
+      IdTagged.with_called(
+        [
+          {
+            name,
+            args: [arg],
+          },
+        ],
+        Typ.temp(List(arg)),
+      );
+    };
+  let ask = (id): Solver.unknown => {
+    id,
+    ctx,
+  };
+  let given = (id, given): Solver.fact =>
+    Fits({
+      ctx,
+      expected: hole(id),
+      given,
+      source: Value,
+    });
+  let rec shared = (ty: Typ.t) =>
+    switch (ty.term, Typ.names_of(ty)) {
+    | (List(element), [{ args: [arg], _ }]) =>
+      check(
+        bool,
+        "the name and the body share their argument",
+        true,
+        phys_equal(element, arg),
+      );
+      shared(element);
+    | (Atom(Int), _) => ()
+    | _ => fail("missing argument")
+    };
+  switch (
+    Solver.solve(
+      ~settle=false,
+      [ask(outer), ask(inner)],
+      [given(outer, nest(6)), given(inner, Typ.temp(Atom(Int)))],
+    )
+  ) {
+  | [Found(ty), _] => shared(ty)
+  | _ => fail("unsolved")
+  };
+};
+
 let tests = (
   "Inference",
   List.concat([
     [
-      test_case("programs without type arguments run", `Quick, () =>
+      test_case(
+        "filling a shared argument keeps it shared",
+        `Quick,
+        shared_arguments,
+      ),
+    ],
+    List.mapi(List.chunks_of(bad_calls, ~length=4), ~f=(i, calls) =>
+      test_case(
+        "bad calls report the ordinary argument error " ++ Int.to_string(i),
+        `Quick,
+        () =>
+        List.iter(calls, ~f=src => check(bool, src, true, bad_argument(src)))
+      )
+    ),
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "a parameter no instance fits has the ordinary error",
+      QCheck.make(misapplied, ~print=Fn.id),
+      bad_argument,
+    ),
+    List.mapi(
+      List.chunks_of(through_unknown @ examples, ~length=5), ~f=(i, examples) =>
+      test_case(
+        "programs without type arguments run " ++ Int.to_string(i), `Quick, () =>
         List.iter(
           examples,
           ~f=((src, expected)) => {
@@ -1308,7 +1519,9 @@ let tests = (
             );
           },
         )
-      ),
+      )
+    ),
+    [
       test_case("the errors where they are not found", `Quick, () =>
         List.iter(errors, ~f=((src, expected)) =>
           check(
@@ -1567,6 +1780,27 @@ let tests = (
         Written.marks(fst(checked(AtOnce.exp(src)))),
         ["Variable reference: TypeArgumentsNotFound"],
       )
+    ),
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      "passing a polymorphic function agrees with passing its expansion",
+      QCheck.make(callback, ~print=((a, b)) => a ++ "\n" ++ b),
+      ((a, b)) => {
+        let exp = AtOnce.exp(a);
+        let (m, e) = checked(exp);
+        let (m', e') = Written.checked(b);
+        Test_Evaluator_Properties.check_incremental_against_fresh_after_edit(
+          ~literal_index=0,
+          ~testable=Test_Evaluator_Prelude.testable_exp(),
+          ~msg=a,
+          ~require_comparison=true,
+          exp,
+        );
+        none("errors", messages(m) @ messages(m'))
+        && none("elaboration", Test_Statics_ElabTypes.differing(m, e))
+        && same_result(Written.result(e), Written.result(e'));
+      },
     ),
     Written.law(
       ~quick=2,

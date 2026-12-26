@@ -175,13 +175,17 @@ let alike = (t, ctx, tys) =>
     };
   };
 
-/* The types of the variables and modules that [e] uses. */
-let types_used = (ctx: Ctx.t, e: Exp.t): list(Typ.t) =>
-  List.filter_map(Exp.free_names(e), ~f=x =>
+/* The types of the variables and modules that [e] uses. Each enclosing
+   callback can ask again with different types. Only the names depend
+   on the expression alone. */
+let names: PhysMemo.t(Exp.t, list(Var.t)) = PhysMemo.create();
+let types_used = (ctx: Ctx.t, e: Exp.t): list(Typ.t) => {
+  let used = PhysMemo.find_or_add(names, e, ~compute=() => Exp.free_names(e));
+  List.filter_map(used, ~f=x =>
     Ctx.lookup_var(ctx, x)
     |> Option.map(~f=({ typ, _ }: Ctx.var_entry) => typ)
   );
-
+};
 let is_needed = (t, ctx, ~ana, e) =>
   is_looking(t)
   && (Typ.is_open(ana) || List.exists(types_used(ctx, e), ~f=Typ.is_open));
@@ -195,8 +199,34 @@ let unknown_id = (site: Id.t, i: int): Id.t =>
    without its arguments. */
 let max_walks = 50;
 
+/* An argument that cannot fit even with the remaining unknowns as ?
+   already has an error. Use the type before the cast to its parameter:
+   a tuple's elaborated type may already have hidden a bad entry. */
+let bad_argument = (map, site) => {
+  open StaticsBase;
+  let rec applied = (id, parents) =>
+    switch (parents) {
+    | [] => false
+    | [parent, ...rest] =>
+      switch (
+        Option.map(Map.lookup_exp(parent, map), ~f=info =>
+          info.user_term.term
+        )
+      ) {
+      | Some(Ap(_, fn, arg)) when Id.equal(Exp.rep_id(fn), id) =>
+        Option.exists(Map.lookup_exp(Exp.rep_id(arg), map), ~f=info =>
+          !Typ.is_consistent(info.typ_ctx, info.ana, info.syn_ty)
+        )
+        || applied(parent, rest)
+      | Some(Parens(_) | Projector(_)) => applied(parent, rest)
+      | _ => false
+      }
+    };
+  applied(site, Map.ancestors_of(site, map));
+};
+
 /* What the next walk knows more than [t] did. */
-let next = (t: t): known => {
+let next = (t: t, map): known => {
   let uses = List.rev(t.uses);
   let ask = (~settle) => {
     let unknowns =
@@ -262,11 +292,25 @@ let next = (t: t): known => {
           | Endless => Some((id, Mark.InItself))
           | OutOfScope(ty) => Some((id, Mark.OutOfScope(ty)))
           };
-        let refused =
-          List.fold(uses, ~init=t.known.refused, ~f=(refused, use) =>
+        let (types, refused) =
+          List.fold(
+            uses, ~init=(types, t.known.refused), ~f=((types, refused), use) =>
             switch (List.filter_map(use.unknowns, ~f=missing)) {
-            | [] => refused
-            | missing => Id.Map.set(refused, ~key=use.site, ~data=missing)
+            | [] => (types, refused)
+            | missing when !conflict && bad_argument(map, use.site) =>
+              let types =
+                List.fold(missing, ~init=types, ~f=(types, (id, _)) =>
+                  Id.Map.set(
+                    types,
+                    ~key=id,
+                    ~data=Typ.temp(Unknown(Internal)),
+                  )
+                );
+              (types, refused);
+            | missing => (
+                types,
+                Id.Map.set(refused, ~key=use.site, ~data=missing),
+              )
             }
           );
         {
@@ -310,7 +354,7 @@ let solve_anew = (~around, { term, ctx, ana, _ }: given, walk) => {
       solved,
       walked,
     };
-    let result = walk(t);
+    let (_, _, map) as result = walk(t);
     switch (t.uses) {
     | [] =>
       /* Also where a walk began with what one for the type alone found, which
@@ -328,7 +372,7 @@ let solve_anew = (~around, { term, ctx, ana, _ }: given, walk) => {
           );
       };
       (result, t.facts);
-    | [_, ..._] => go(walks + 1, next(t))
+    | [_, ..._] => go(walks + 1, next(t, map))
     };
   };
   go(

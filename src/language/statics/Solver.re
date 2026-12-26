@@ -60,50 +60,52 @@ let opens = (ty: Typ.t): list((Id.t, list(Grammar.type_part))) =>
     [];
   } else {
     let found = ref([]);
-    let f_typ = (continue, ty: Typ.t) => {
+    let note = (ty: Typ.t) => {
       switch (ty.term) {
       | Unknown(Open(id, path)) => found := [(id, path), ...found^]
       /* Any other form has them in its parts. */
       | _ => ()
       };
-      continue(ty);
     };
-    ignore(Typ.map_term(~f_typ, ty): Typ.t);
+    TypWalk.each(note, ty);
     List.rev(found^);
   };
 
 /* [ty] with [f] of the unknowns in it, where that is some type, also in the
    arguments of the names that its parts are called by. */
 let replace_opens =
-    (f: (Id.t, list(Grammar.type_part)) => option(Typ.t), ty: Typ.t): Typ.t => {
-  let rec go = (ty: Typ.t): Typ.t =>
-    !Typ.is_open(ty)
-      ? ty
-      : Typ.map_term(
-          ~f_typ=
-            (continue, ty: Typ.t) =>
-              switch (ty.term) {
-              | Unknown(Open(id, path)) =>
-                Option.value(f(id, path), ~default=ty)
-              /* An entry of a tuple that is a `?` stands in parentheses, which say
-                 that it has no label (TupleEntry.close_type_if). What is found
-                 for it needs none. */
-              | Parens({ term: Unknown(Open(id, path)), _ }) =>
-                switch (f(id, path)) {
-                | Some(found) when !Typ.is_unknown(found) => found
-                | Some(found) => {
-                    ...ty,
-                    term: Parens(found),
-                  }
-                | None => ty
+    (f: (Id.t, list(Grammar.type_part)) => option(Typ.t), ty: Typ.t): Typ.t =>
+  if (!Typ.is_open(ty)) {
+    ty;
+  } else {
+    /* Share this table between names and bodies. An argument often
+       occurs in both, including at every level of a nested type. */
+    let visits = TypWalk.visits_keeping(~after=0);
+    let rec go = (ty: Typ.t): Typ.t =>
+      !Typ.is_open(ty)
+        ? ty
+        : TypWalk.visit(visits, ty, () =>
+            switch (ty.term) {
+            | Unknown(Open(id, path)) =>
+              Option.value(f(id, path), ~default=ty)
+            /* An entry of a tuple that is a `?` stands in parentheses, which say
+               that it has no label (TupleEntry.close_type_if). What is found
+               for it needs none. */
+            | Parens({ term: Unknown(Open(id, path)), _ }) =>
+              switch (f(id, path)) {
+              | Some(found) when !Typ.is_unknown(found) => found
+              | Some(found) => {
+                  ...ty,
+                  term: Parens(found),
                 }
-              /* Any other form has them in its parts. */
-              | _ => continue(Typ.map_names(~f=go, ty))
-              },
-          ty,
-        );
-  go(ty);
-};
+              | None => ty
+              }
+            /* Any other form has them in its parts. */
+            | _ => TypWalk.map_parts(go, Typ.map_names(~f=go, ty))
+            }
+          );
+    go(ty);
+  };
 
 /* The part of [ty] that a rule takes when it comes to it, or None if that depends
    on more than [ty], as with the labels that a tuple is written with. */
