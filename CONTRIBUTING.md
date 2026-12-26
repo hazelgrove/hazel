@@ -169,16 +169,34 @@ Extended Tests files one issue per failing property itself; close it once the pr
 
 ## Finding unused definitions
 
-Run `make dead-code` with the instructor or student settings you want to
-check. It builds the dev indexes and lists unused values in `src/` separately
-from values referenced only by `test/`. A declaration in a `.rei` or `.mli`
-doesn't count as a use. Calls from executables and benchmarks do.
+Run `make check-dead-code` after changing a definition or its callers. It
+builds the release indexes and checks `src/` and `test/`. Uses in libraries,
+executables and benchmarks count. An interface declaration and self-recursion
+alone do not. Both settings variants are indexed in one build.
 
-After that build, run `python3 scripts/find_dead_code.py --no-build
---include-tests --show-suppressed` to see unused test helpers and excluded
-candidates. Check for functor arguments, generated code and names in emitted
-source before deleting a binding. Build both settings and rerun the search
-after deletions. See the script for the limits of the check.
+Remove unused values and their interface declarations. If a value needs to
+stay, put one mark on the **implementation** binding, never on the interface.
+
+```reason
+[@keep "for debugging by hand"]
+let dump = model => print_endline(show(model));
+
+[@for_tests]
+let work_count = state => state.steps;
+```
+
+Use `[@keep "used by #123"]` if only the next PR in a stack uses the value.
+Replace it with `[@for_tests]` if only tests use it. Remove the mark when a
+regular caller arrives. A missing or blank reason, the wrong mark, and a mark
+that is no longer needed all fail the check. Put the mark before `let rec`
+or on its own binding as in `and [@keep "used by #123"] helper = ...`.
+In OCaml use `let[@keep "reason"]` or `let[@for_tests]`.
+
+`make dead-code` prints the advisory report with the dev profile.
+After either target, `python3 scripts/find_dead_code.py --no-build
+--include-tests --show-suppressed` also shows test helpers and exclusions.
+Check for functor arguments and generated callers before deleting code.
+See the script for the limits of the search.
 
 ## Continuous Integration
 

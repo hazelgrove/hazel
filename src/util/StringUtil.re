@@ -4,6 +4,7 @@
    site from the correct `Unicode.to_list` and silently splits any
    non-ASCII character into its bytes. */
 
+[@keep "used by #2469"]
 let repeat = (n, s) => String.concat(~sep="", List.init(n, ~f=_ => s));
 
 /* Truncates on a grapheme boundary: cutting mid-cluster would emit
@@ -114,6 +115,7 @@ let sanitize_filename = (s: string): string => {
 
 /* Trailing whitespace per line, which String.rstrip alone does not do
    (it would only strip the end of the whole string). */
+[@for_tests]
 let trim_trailing_whitespace = (str: string): string => {
   let is_trailing_ws = (c: char): bool =>
     Char.equal(c, ' ') || Char.equal(c, '\t') || Char.equal(c, '\r');

@@ -807,6 +807,7 @@ module Color = {
     };
   };
 
+  [@for_tests]
   let oklch_of_css = (s: string): option((float, float, float)) =>
     switch (rgb_of_css(s)) {
     | Some(rgb) => Some(oklch_of_rgb(rgb))

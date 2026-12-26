@@ -79,6 +79,7 @@ let update = (action: Page.Update.t, result: Updated.t('a)): unit =>
     Entry.save(Entry.mk(action));
   };
 
+[@keep "inspect the action log by hand"]
 let to_actions = () => {
   print_endline("HELLO??");
   let actions = ref([]);

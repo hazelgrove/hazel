@@ -9,11 +9,17 @@ module Utils = AgentUtils;
 module Action = AgentAction;
 
 /* Re-exported for external callers/tests ([Agent.Update.*]). */
+[@for_tests]
 let defer_dispatch_send = AgentSend.defer_dispatch_send;
+[@for_tests]
 let defer_eval_wait = AgentSend.defer_eval_wait;
+[@for_tests]
 let max_eval_wait_attempts = AgentSend.max_eval_wait_attempts;
+[@for_tests]
 let tool_allowed_in_mode = AgentSend.tool_allowed_in_mode;
+[@for_tests]
 let backoff_ms = AgentSend.backoff_ms;
+[@for_tests]
 let format_api_error_content = AgentSend.format_api_error_content;
 
 let update =

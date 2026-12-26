@@ -39,6 +39,7 @@ let erase_proof_props = (ty: Typ.t): Typ.t =>
     ty,
   );
 
+[@keep "used by #2921"]
 let erase_proof_props_in_exp = (e: Exp.t): Exp.t =>
   Exp.map_term(~f_typ=(_, t) => erase_proof_props(t), e);
 

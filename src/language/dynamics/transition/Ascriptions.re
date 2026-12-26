@@ -64,6 +64,7 @@ let unroll = (ty: Typ.t): option(Typ.t) =>
 
 /* Whether [ty_rec], unrolled, meets [ty] for good. A self-loop has no
    unrolling and meets nothing. */
+[@for_tests]
 let unrolled_consistent = (ty_rec: Typ.t, ty: Typ.t): bool =>
   Option.exists(unroll(ty_rec), ~f=ty_rec =>
     Option.is_some(meet_for_good(ty_rec, ty))

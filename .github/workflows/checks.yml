@@ -90,6 +90,12 @@ jobs:
           export DUNE_CACHE=enabled
           make ci-check
 
+      # After the build above, whose results it reuses.
+      - name: Check for dead code
+        run: |
+          export DUNE_CACHE=enabled
+          make check-dead-code
+
   Fast:
     name: Fast checks
     if: ${{ inputs.run-fast }}

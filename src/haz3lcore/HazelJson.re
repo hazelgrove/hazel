@@ -14,6 +14,7 @@ module JsonADT = {
     Fresh.Exp.ap(Forward, ctr(name), arg);
 
   /* Convert Yojson to a Hazel expression of the JSON ADT type */
+  [@for_tests]
   let rec yojson_to_exp =
           (json: Yojson.Safe.t): result(Language.Exp.t, string) =>
     switch (json) {

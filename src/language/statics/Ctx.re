@@ -74,6 +74,7 @@ let extend_tvar = (ctx: t, tvar_entry: tvar_entry): t =>
    types' references to its name. Statics binds a written binder through
    Typ.bind_tvar, which renames it apart first, and a module's name through
    Typ.extend_alias. */
+[@for_tests]
 let extend_alias =
     (
       ctx: t,
@@ -156,6 +157,7 @@ let is_indexed_tail = (entries: list(entry)): bool =>
   Option.exists(tail_index^, ~f=ix => phys_equal(entries, ix.tail));
 
 /* Whether lookups in CTX reach the indexed tail (for tests). */
+[@for_tests]
 let ends_in_indexed_tail = (ctx: t): bool =>
   switch (tail_index^) {
   | None => false

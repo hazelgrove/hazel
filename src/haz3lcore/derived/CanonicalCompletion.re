@@ -2716,6 +2716,7 @@ let derive_insertions =
 
 /* === Integration Points === */
 
+[@keep "used by #2884"]
 let for_make_term = (seg: Segment.t): (Segment.t, list(shard_record)) => {
   let result = complete_segment_deep(~sort=Sort.Exp, seg);
   (result.completed_seg, result.shard_records);

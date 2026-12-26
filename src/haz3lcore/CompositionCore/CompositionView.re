@@ -226,6 +226,7 @@ module Local = {
 module Public = {
   let print_segment = Local.Printer.print_segment;
   let print = Local.Printer.print;
+  [@for_tests]
   let print_zipper = Local.Printer.print_zipper;
   let segment_for_agent_context = Local.Printer.segment_for_agent_context;
 };

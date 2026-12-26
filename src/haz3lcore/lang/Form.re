@@ -710,6 +710,7 @@ let atomic_candidates = (t: Token.t): list((t, Mold.t)) =>
     c;
   };
 
+[@for_tests]
 let remembered_tokens = () => Hashtbl.length(atomic_candidates_tbl);
 
 /* label => (family, mold) pairs in candidate order: same_label_rank

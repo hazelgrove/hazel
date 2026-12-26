@@ -2,7 +2,9 @@ include TermBase.Any;
 
 let fast_equal = Equality.syntactic.any;
 let equal = fast_equal;
+[@keep "used by #3142"]
 let annotation_trace = Equality.annotation_trace;
+[@for_tests]
 let fast_equal_with_annotations = Equality.syntactic_with_annotations.any;
 
 let is_exp: t => option(TermBase.Exp.t) =

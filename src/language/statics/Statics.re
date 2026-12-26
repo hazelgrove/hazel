@@ -6254,6 +6254,7 @@ let uexp_to_info_map =
 
 /* Outside of a let's passes, every info is wanted. The other arguments say
    where in a rule a pattern stands: outside, it stands on its own. */
+[@for_tests]
 let upat_to_info_map =
   upat_to_info_map(
     ~only_type=false,
@@ -6264,6 +6265,7 @@ let upat_to_info_map =
     ~warn_unused=true,
     ~refine_lists=true,
   );
+[@for_tests]
 let utyp_to_info_map = utyp_to_info_map(~only_type=false);
 
 let mk_uncached = ((ana, ctx, e, probe_ids)) => {
