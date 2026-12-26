@@ -1021,7 +1021,7 @@ let mark_deadline = () => {
   SlideCheck.after_ms :=
     (
       (ms, f) =>
-        if (ms == 200) {
+        if (ms == 175) {
           Queue.enqueue(alarms, f);
         } else {
           f();

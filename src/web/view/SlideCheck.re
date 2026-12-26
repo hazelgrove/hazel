@@ -231,7 +231,7 @@ let prepare =
       let waiting =
         PageReply.waiting(~previous?, ~request_id, ~root, ~source, statics);
       /* One deadline per displayed answer. A second edit while
-         waiting must not extend it. Leave one frame of the old 225 ms
+         waiting must not extend it. Leave 50 ms of the old 225 ms
          pause for the page to apply the expiry. */
       let grace =
         switch (current^, previous, waiting.touched) {
@@ -247,7 +247,7 @@ let prepare =
               ) =>
           let active = ref(true);
           after_ms^(
-            200,
+            175,
             () => {
               active := false;
               switch (current^) {
