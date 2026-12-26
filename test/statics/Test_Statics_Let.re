@@ -89,6 +89,7 @@ let nested = (~depth, level): Exp.t => {
                 ...p,
                 term: Var(rename(x)),
               }
+            /* Any other pattern may have a variable inside. */
             | _ => continue(p)
             },
         Language.Exp.replace_all_ids(template),
