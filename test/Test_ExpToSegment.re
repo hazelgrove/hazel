@@ -811,7 +811,7 @@ let tests = (
           string,
           "the two signs stay separate without inserted parentheses",
           "- -0",
-          print_seg(ExpToSegment.exp_to_segment(~settings, negated)),
+          print_seg(ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, ~settings, negated)),
         );
         check_exp(Exp.(ap(Forward, sint(-5), var("x"))), "(-5)(x)");
         check_exp(Exp.asc(Exp.float(-0.0), Typ.float()), "-0.0:Float");
