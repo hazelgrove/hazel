@@ -67,10 +67,9 @@ let remold = (z: t, ~root): t => {
    pieces shared with the input, including their ids and projector state. */
 let remold_regrout = (d: Direction.t, z: t, ~root): t => {
   let next = z |> remold(~root) |> regrout(d);
-  let keep = ((l, r), (l', r')) => (
-    Segment.restore_identity(l, l'),
-    Segment.restore_identity(r, r'),
-  );
+  let restore = (old, next) =>
+    Segment.ptr_eq(old, next) ? old : Segment.restore_identity(old, next);
+  let keep = ((l, r), (l', r')) => (restore(l, l'), restore(r, r'));
   let siblings = keep(z.relatives.siblings, next.relatives.siblings);
   let ancestors =
     List.map2_exn(

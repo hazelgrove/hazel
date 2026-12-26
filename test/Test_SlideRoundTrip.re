@@ -711,9 +711,167 @@ module Edits = {
   ];
 };
 
+/* The same let chain as the editor benchmarks. Set the caret directly
+   beside the last number on the line, then type one character as usual. */
+module Work = {
+  let name = "Large";
+  let make = (lines, row) => {
+    let z = EditorWork.(let_chain(lines - 1) |> zipper_of);
+    let items = Segment.top_items(Zipper.zip(z));
+    let (before, rest) = List.split_n(items, row + 1);
+    let z: Zipper.t = {
+      ...z,
+      relatives: {
+        siblings: (List.concat(before), List.concat(rest)),
+        ancestors: [],
+      },
+    };
+    let z =
+      row == lines - 1
+        ? z
+        : EditorWork.perform(
+            z,
+            [Move(Local(Left, ByToken)), Move(Local(Left, ByToken))],
+          );
+    let editor = CellEditor.Model.mk(Editor.Model.mk(z, ~root=Exp));
+    Slide.mk_code(~name, ~editor, ());
+  };
+  let type_key = (slide: Slide.t): Slide.t =>
+    switch (slide.kind) {
+    | Code({ editor, agent }) =>
+      let editor =
+        CellEditor.Update.update(
+          ~mode=Editable,
+          ~settings=Settings.Model.init,
+          MainEditor(Perform(Insert("2"))),
+          editor,
+        ).
+          model;
+      Slide.mk_code(~name, ~editor, ~agent, ());
+    | Drv(_) => assert(false)
+    };
+  let save = (slide: Slide.t) =>
+    SlideStore.save_current(
+      ~autosave=true,
+      Scratch,
+      {
+        current: 0,
+        slides: [slide],
+      },
+    );
+  let load = () =>
+    SlideStore.load_slide(~settings=Language.CoreSettings.on, Scratch, name);
+};
+
+/* Count actual IndexedDB requests. Timings are diagnostic only. */
+let time = f => {
+  let start = Util.JsUtil.precise_timestamp();
+  let result = f();
+  (result, Util.JsUtil.precise_timestamp() -. start);
+};
+
+let size_case = lines =>
+  Alcotest.test_case(
+    Printf.sprintf("one typed digit at three positions in %d lines", lines),
+    lines <= 6 ? `Quick : `Slow,
+    () => {
+    Alcotest.(
+      Test_HazelDB.DB.(
+        List.iter([0, lines / 2, lines - 1], ~f=row =>
+          run(() => {
+            let initial = Work.make(lines, row);
+            Work.save(initial);
+            commit();
+            reset_count();
+            Work.save(initial);
+            check(int, "idle", 0, pending());
+            let (edited, edit) = time(() => Work.type_key(initial));
+            let ((), save) = time(() => Work.save(edited));
+            check(int, "one transaction", 1, pending());
+            let bytes =
+              count("writes.reduce((n,[k,v])=>n+Buffer.byteLength(k+v),0)");
+            let head =
+              count(
+                "writes.filter(([k])=>k==='scratch:Large').reduce((n,[k,v])=>n+Buffer.byteLength(k+v),0)",
+              );
+            check(
+              int,
+              "one put for the list, one for the item and one delete",
+              3,
+              count("writes.length"),
+            );
+            check(
+              bool,
+              "list bounded by one UUID per line and a fixed header",
+              true,
+              head <= 37 * lines + 800,
+            );
+            check(
+              bool,
+              "at most one small body including its keys",
+              true,
+              bytes - head <= 1200,
+            );
+            commit();
+            let size =
+              count(
+                "[...disk].reduce((n,[k,v])=>n+Buffer.byteLength(k+v),0)",
+              );
+            let (opened, opening) =
+              time(() => {
+                load();
+                Work.load();
+              });
+            commit();
+            let text = (s: Slide.t) =>
+              switch (s.kind) {
+              | Code({ editor, _ }) => CellEditor.Model.to_string(editor)
+              | Drv(_) => assert(false)
+              };
+            let expected = text(edited);
+            check(
+              bool,
+              "reloaded",
+              true,
+              String.equal(text(opened), expected),
+            );
+            let rows = String.split(expected, ~on='\n');
+            check(int, "line count", lines, List.length(rows));
+            let before = String.split(text(initial), ~on='\n');
+            check(
+              bool,
+              "changed the requested line",
+              true,
+              !
+                String.equal(
+                  List.nth_exn(before, row),
+                  List.nth_exn(rows, row),
+                ),
+            );
+            Work.save(opened);
+            check(int, "idle after reload", 0, pending());
+            Printf.printf(
+              "lines=%d row=%d edit=%.2fms save=%.2fms bytes=%d head=%d body+keys=%d open=%.2fms store=%d\n%!",
+              lines,
+              row + 1,
+              edit,
+              save,
+              bytes,
+              head,
+              bytes - head,
+              opening,
+              size,
+            );
+          })
+        )
+      )
+    )
+  });
+
 let tests = (
   "SlideRoundTrip",
   Edits.tests
+  @ List.map([1000, 4000, 6], ~f=size_case)
   @ QuickAndSlow.law(
       ~quick=5,
       ~count=80,

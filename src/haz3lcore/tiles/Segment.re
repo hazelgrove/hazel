@@ -1040,13 +1040,15 @@ let skel = (~sort=Sort.Exp, seg) => {
 
 module Trim = {
   type seg = t;
-  type t = Aba.t(list(Secondary.t), Grout.t);
+  /* Retain whitespace pieces through the shuffle. Re-wrapping the
+     same whitespace would invalidate every following item on each edit. */
+  type t = Aba.t(seg, Grout.t);
 
   let empty = Aba.mk([[]], []);
 
   let rev = Aba.rev(List.rev, Fn.id);
 
-  let cons_w = (w: Secondary.t, (wss, gs)) => {
+  let cons_w = (w: Piece.t, (wss, gs)) => {
     // safe bc Aba always has at least one A element
     let (ws, wss) = ListUtil.split_first(wss);
     Aba.mk([[w, ...ws], ...wss], gs);
@@ -1055,15 +1057,13 @@ module Trim = {
     Aba.mk([[], ...wss], [g, ...gs]);
 
   let ws = ((wss, gs): t): seg => {
-    let extra = Option.to_list(Grout.redeem_space_from(gs));
-    List.(map(concat(wss) @ extra, ~f=Piece.secondary));
+    let extra =
+      Grout.redeem_space_from(gs) |> Option.map(~f=Piece.secondary);
+    List.concat(wss) @ Option.to_list(extra);
   };
 
   /* Like ws, but keeps the result a trim (for re-adding grout). */
-  let strip_grout = ((wss, gs): t): t => {
-    let extra = Option.to_list(Grout.redeem_space_from(gs));
-    Aba.mk([List.concat(wss) @ extra], []);
-  };
+  let strip_grout = (trim: t): t => Aba.mk([ws(trim)], []);
 
   // postcond: result is either <ws> or <ws,g,ws'>
   let merge = ((wss, gs): t): t => {
@@ -1081,9 +1081,7 @@ module Trim = {
   // assumes grout in trim fit r but may not fit l
   let regrout = ((l, r): Nibs.shapes, trim: t): t =>
     if (Nib.Shape.fits(l, r)) {
-      let (_, gs) = trim;
-      let extra = Option.to_list(Grout.redeem_space_from(gs));
-      Aba.mk([List.concat(trim |> fst) @ extra], []);
+      strip_grout(trim);
     } else {
       let (_, gs) as merged = merge(trim);
       switch (gs) {
@@ -1093,9 +1091,7 @@ module Trim = {
     };
 
   let to_seg = (trim: t) =>
-    trim
-    |> Aba.join(List.map(~f=Piece.secondary), g => [Piece.Grout(g)])
-    |> List.concat;
+    trim |> Aba.join(Fn.id, g => [Piece.Grout(g)]) |> List.concat;
 };
 
 let rec regrout = ((l, r), seg) => {
@@ -1109,7 +1105,7 @@ and regrout_affix =
     fold_right(
       (p: Piece.t, (trim, r, tl)) => {
         switch (p) {
-        | Secondary(w) => (Trim.cons_w(w, trim), r, tl)
+        | Secondary(_) => (Trim.cons_w(p, trim), r, tl)
         | Grout(g) => (Trim.(merge(cons_g(g, trim))), r, tl)
         | Projector(pr) =>
           let (l', r') =
@@ -1121,11 +1117,15 @@ and regrout_affix =
             List.fold_right(t.children, ~init=[], ~f=(hd, tl) =>
               [regrout(Nib.Shape.(concave(), concave()), hd), ...tl]
             );
+          /* Regrouting changed only the children, if anything.
+             Keep the original piece for every unchanged subtree. */
           let p =
-            Piece.Tile({
-              ...t,
-              children,
-            });
+            List.equal(List.equal(phys_equal), t.children, children)
+              ? p
+              : Piece.Tile({
+                  ...t,
+                  children,
+                });
           let (l', r') = Tile.shapes(t) |> (d == Left ? Tuple2.swap : Fn.id);
           let trim = Trim.regrout((r', r), trim);
           (Trim.empty, l', [p, ...Trim.to_seg(trim)] @ tl);

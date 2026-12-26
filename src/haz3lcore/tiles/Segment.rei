@@ -22,17 +22,11 @@ let label_fits_after: Nib.Shape.t => bool;
 let skel: (~sort: Sort.t=?, list(Piece.t)) => Skel.t;
 module Trim: {
   type seg = t;
-  type t = Util.Aba.t(list(Secondary.t), Grout.t);
-  let empty: Util.Aba.t(list('a), 'b);
-  let rev:
-    Util.Aba.t(list(Secondary.t), Grout.t) =>
-    Util.Aba.t(list(Secondary.t), Grout.t);
-  let cons_w:
-    (Secondary.t, (list(list(Secondary.t)), list('a))) =>
-    Util.Aba.t(list(Secondary.t), 'a);
-  let cons_g:
-    (Grout.t, (list(list('a)), list(Grout.t))) =>
-    Util.Aba.t(list('a), Grout.t);
+  type t = Util.Aba.t(seg, Grout.t);
+  let empty: t;
+  let rev: t => t;
+  let cons_w: (Piece.t, t) => t;
+  let cons_g: (Grout.t, t) => t;
   let ws: t => seg;
   let strip_grout: t => t;
   let merge: t => t;
