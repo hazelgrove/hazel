@@ -404,7 +404,20 @@ let cell_calculate =
     ~autoprobe_mode,
     ~is_edited,
     ~statics_mode,
-    ~queue_worker=Some(request => queued := [request, ...queued^]),
+    ~queue_worker=
+      Some(
+        request => {
+          /* Signal a new batch even when the test itself delivers the reply. */
+          Web.WorkerClient.request(
+            [],
+            ~on_result=_ => (),
+            ~on_timeout=_ => (),
+            ~on_ack=_ => (),
+            ~on_stream=(_, _) => (),
+          );
+          queued := [request, ...queued^];
+        },
+      ),
     ~stitch=Fn.id,
     cell,
   );

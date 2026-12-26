@@ -836,8 +836,9 @@ let rec parenthesize =
   | HintedTest(e, hint) =>
     HintedTest(parenthesize(e) |> paren_at(Precedence.min), hint) |> rewrap
   | Parens(e) =>
-    Parens(parenthesize(~already_paren=true, e) |> paren_at(Precedence.min))
-    |> rewrap
+    /* Nothing needs parentheses right inside a pair: a MultiHole, which
+       takes them at every precedence, would gain a pair by each printing. */
+    Parens(parenthesize(~already_paren=true, e)) |> rewrap
   | Projector(data, e) =>
     Projector(data, parenthesize(e) |> paren_at(Precedence.min)) |> rewrap
   | Cons(e1, e2, ty) =>
@@ -977,11 +978,8 @@ and parenthesize_pat =
   // Other forms
   | Wild => pat
   | Parens(p) =>
-    Parens(
-      parenthesize_pat(~already_paren=true, p)
-      |> paren_pat_at(Precedence.min),
-    )
-    |> rewrap
+    /* as for expressions */
+    Parens(parenthesize_pat(~already_paren=true, p)) |> rewrap
   | Projector(data, p) =>
     Projector(data, parenthesize_pat(p) |> paren_pat_at(Precedence.min))
     |> rewrap
@@ -1062,7 +1060,11 @@ and parenthesize_pat =
   | Asc(p, t) when show_ascriptions =>
     Asc(
       parenthesize_pat(p) |> paren_pat_assoc_at(Precedence.asc),
-      parenthesize_typ(t) |> paren_typ_at(Precedence.max) // Hack[Matt]: always add parens to get the arrows right
+      switch (parenthesize_typ(t)) {
+      | { term: Parens(_), _ } as t => t
+      /* airtight: only a Parens has its parentheses already */
+      | t => paren_typ_at(Precedence.max, t) // Hack[Matt]: always add parens to get the arrows right
+      },
     )
     |> rewrap
   | Asc(p, _) => parenthesize_pat(p) // skip ascription if not showing
@@ -1108,8 +1110,7 @@ and parenthesize_typ =
 
   // Other forms
   | Parens(t) =>
-    /* Already parenthesized: paren_typ_at(min) here would add a layer around
-       every min-precedence t. */
+    /* as for expressions; a Sum, too, takes them at every precedence */
     Parens(parenthesize_typ(~already_paren=true, t)) |> rewrap
   | Projector(data, t) =>
     Projector(data, parenthesize_typ(t) |> paren_typ_at(Precedence.min))
@@ -2402,6 +2403,11 @@ let item_hole_to_pretty =
   p_just(wrap_with_secondary(~secondary=settings.secondary, item, seg));
 };
 
+/* Text must depend on a term's form and on what its nodes'
+   IdTagged.annotation_entry hold, as caches compare no more than those. So a
+   flag read from an annotation here belongs there too. (Secondary, which only
+   PreserveExact prints, is left out: it is spaces and comments, and no cache
+   keeps such text.) */
 /* We assume that parentheses have already been added as necessary, and
       that the expression has no Closures or DynamicErrorHoles
    */
@@ -2420,9 +2426,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
   let entry_to_pretty = tuple_entry_to_pretty(~settings, ~sort=Sort.Exp, ~go);
   switch (exp |> Exp.term_of) {
-  // Assume these have been removed by the parenthesizer
-  | DynamicErrorHole(_)
-  | Filter(Residue(_), _) => failwith("printing these not implemented yet")
+  /* The parenthesizer removes these, but for those inside a module, which it
+     leaves as it is */
+  | DynamicErrorHole(e, _)
+  | Filter(Residue(_), e) => go(e)
   | Filter(Filter({ pat, act }), e) =>
     let id = exp |> Exp.rep_id;
     let* p = go(pat);
@@ -2811,6 +2818,10 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let+ e = go(e)
     and+ tp = typ_to_pretty(~settings: Settings.t, t);
     wrap(exp, e @ [mk_form(ApExpTyp, id, [tp])]);
+  | DeferredAp(e, []) =>
+    let id = exp |> Exp.rep_id;
+    let+ e = go(e);
+    wrap(exp, e @ [mk_form(ApEmpty, id, [])]);
   | DeferredAp(e, es) =>
     // TODO: Add optional newlines
     let+ e = go(e)
@@ -4177,14 +4188,14 @@ let unless_idle = (continue, e: Exp.t): Exp.t =>
 let any_without_idle_casts = (~settings: Settings.t, any: Any.t): Any.t =>
   settings.show_ascriptions ? Any.map_term(~f_exp=unless_idle, any) : any;
 
-let any_to_segment =
+let printed_any =
     (
       ~already_paren=false,
       ~settings: Settings.t,
       ~ctx=in_scope_everywhere,
       any: Any.t,
     )
-    : Segment.t => {
+    : Any.t => {
   let any =
     settings.show_implicit_quantifiers
       ? any : ImplicitQuantification.strip_any(any);
@@ -4202,6 +4213,19 @@ let any_to_segment =
          ~show_filters=settings.show_filters,
          ~show_ascriptions=settings.show_ascriptions,
        );
+  any;
+};
+
+let printed_term =
+    (~already_paren=false, ~settings, ~ctx=in_scope_everywhere, exp: Exp.t) =>
+  switch (printed_any(~already_paren, ~settings, ~ctx, Exp(exp))) {
+  | Exp(e) => e
+  | _ => assert(false)
+  };
+
+let any_to_segment =
+    (~already_paren=false, ~settings, ~ctx=in_scope_everywhere, any) => {
+  let any = printed_any(~already_paren, ~settings, ~ctx, any);
   let p = any_to_pretty(~settings, any);
   p
   |> PrettySegment.select

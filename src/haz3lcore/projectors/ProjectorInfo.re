@@ -73,7 +73,10 @@ let utility_in =
   let seg_to_string = Printer.of_segment(~holes="?");
   {
     show_implicit_quantifiers,
+    type_scope: Ctx.type_scope(ctx),
     exp_to_seg: (~inline, exp) => term_to_seg(inline, Exp(exp)),
+    printed_term:
+      ExpToSegment.printed_term(~ctx, ~settings=seg_settings(~inline=true)),
     label_to_seg: (~inline, label) => term_to_seg(inline, Label(label)),
     typ_to_seg: (~inline, ~ctx, typ) => typ_to_seg(inline, ctx, typ),
     typ_to_seg_with_diff_ids: (~inline, ~ctx, ~against, typ) =>

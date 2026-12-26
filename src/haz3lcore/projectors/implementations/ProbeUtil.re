@@ -34,8 +34,6 @@ let abbreviated_seg_of =
 let width_at = (utility: utility, exp: Exp.t, budget: int): int =>
   abbreviated_seg_of(utility, budget, exp) |> snd;
 
-/* The largest budget from `lo` to `hi` that passes, or `lo` if none above it
-   does. `pass` must fail at every budget above one where it fails. */
 let rec last_passing = (pass: int => bool, lo: int, hi: int): int =>
   if (lo >= hi) {
     lo;

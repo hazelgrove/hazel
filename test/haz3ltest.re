@@ -42,6 +42,7 @@ let suites =
       Test_FormId.tests,
       Test_Form.tests,
       Test_Abbreviate.tests,
+      Test_ValueOutline.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
       Test_CardSyntax.tests,

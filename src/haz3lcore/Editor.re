@@ -98,6 +98,7 @@ module Update = {
       };
     settings.assist
     && settings.statics
+    && Selection.is_buffer(state.zipper.selection)
     && a != Buffer(Accept)
     && !(
          Selection.non_empty_parsed_buffer(state.zipper.selection)
@@ -175,6 +176,17 @@ module Update = {
     let+ zipper =
       Perform.go(~settings, ~statics=old_statics, ~syntax, a, state, ~root);
 
+    /* No edit, but the model of a projector in the code is part of it. Those of
+     * probes are among the cache's `sources`. */
+    let syntax =
+      switch (a) {
+      | Project(SetModel(_, kind, _, _) | ResetModel(_, kind, _))
+          when !ProjectorCore.Kind.is_refractor(kind) =>
+        CachedSyntax.mark_old(syntax)
+      /* others that change the code are edits, for which `calculate` does it */
+      | _ => syntax
+      };
+
     Model.{
       root,
       state: {
@@ -219,7 +231,7 @@ module Update = {
       };
 
     /* 2. Recalculate syntax cache. `CachedSyntax.calculate` detects
-     * input changes (info_map/dyn_map/elaborated refs) and chooses
+     * input changes (its `sources`) and chooses
      * between full `mk`, shape-only refresh, or cheap selection-only
      * update — so callers don't need to plumb "statics changed" signals. */
     let syntax = is_edited ? CachedSyntax.mark_old(syntax) : syntax;
@@ -244,6 +256,18 @@ module Update = {
         ~info_map=statics.info_map,
         ~dynamics=new_dynamics,
         zipper,
+      );
+
+    /* 4. Those can have moved the sample focus or placed probes, and the view
+     * draws the drawers as they are now. */
+    let syntax =
+      CachedSyntax.calculate(
+        ~show_implicit_quantifiers=settings.show_implicit_quantifiers,
+        zipper,
+        statics.info_map,
+        new_dynamics,
+        ~elaborated=Some(statics.elaborated),
+        syntax,
       );
 
     Model.{

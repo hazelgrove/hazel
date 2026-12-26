@@ -918,6 +918,7 @@ let g : b -> a -> ? = f in g|},
           };
         let drawer_model =
           ProbeProj.sexp_of_probe_model({
+            ...ProbeProj.init_probe_model,
             active_renderer: None,
             drawer_mode: true,
             auto_rich: false,

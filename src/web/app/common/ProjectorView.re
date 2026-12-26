@@ -336,6 +336,7 @@ let handle = (idx, kind, action: external_action): Action.t =>
   | JoinTextLines(start, finish, d) =>
     Project(JoinTextLines(idx, start, finish, d))
   | SampleFocus(sc) => Project(SampleFocus(sc))
+  | ResetModel(model) => Project(ResetModel(idx, kind, model))
   | Probe(p) => Probe(p)
   | FocusById(_) => failwith("FocusById: intercepted in parent closure")
   };
@@ -368,7 +369,13 @@ let offside_wrapper =
   );
 
 /* below view at pane col 0: shift back by origin.col (wrapper sits at the projector's col) */
-let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
+let below_wrapper =
+    (
+      font_metrics: FontMetrics.t,
+      origin_col: int,
+      ~rows: option(int),
+      v: Node.t,
+    ) =>
   div(
     ~attrs=[
       Attr.classes(["below-wrapper"]),
@@ -380,9 +387,21 @@ let below_wrapper = (font_metrics: FontMetrics.t, origin_col: int, v: Node.t) =>
       Attr.create(
         "style",
         Printf.sprintf(
-          "position: absolute; top: %fpx; left: %fpx;",
+          "position: absolute; top: %fpx; left: %fpx;%s",
           font_metrics.row_height,
           -. (font_metrics.col_width *. float_of_int(origin_col)),
+          /* in code-line units, as the content is (font_metrics.row_height
+             can differ in the last decimal and show a needless scrollbar),
+             plus the 2px top border (border-box; proj-probe.css) and 1px more
+             that a card takes */
+          switch (rows) {
+          | Some(n) =>
+            Printf.sprintf(
+              " max-height: calc(%d * var(--line-height) * var(--base-font-size) + 3px);",
+              n,
+            )
+          | None => ""
+          },
         ),
       ),
     ],
@@ -485,6 +504,14 @@ let flex_code =
       );
 };
 
+/* What an action that is a projector's own does to it, as part of the drag that
+ * is going on, if one is. */
+let local_action = (idx: int, p: Piece.projector, info: info, a): Action.t => {
+  let (module P) = ProjectorInit.to_module(p.kind);
+  let new_model = P.update(p.model, info, a);
+  Project(SetModel(idx, p.kind, new_model, DragStep.current^));
+};
+
 /* Route top-level metadata to the projector view function. */
 let mk_view =
     (
@@ -537,10 +564,7 @@ let mk_view =
       P.view({
         model: p.model,
         info,
-        local: a => {
-          let new_model = P.update(p.model, info, a);
-          inject(Project(SetModel(idx, p.kind, new_model)));
-        },
+        local: a => inject(local_action(idx, p, info, a)),
         parent: a =>
           switch (a) {
           | FocusById(id) =>
@@ -549,6 +573,7 @@ let mk_view =
               |> Option.map(~f=fst);
             switch (target_idx) {
             | Some(target_idx) =>
+              /* Tab can come from another cell's editor */
               Effect.Many([
                 make_active,
                 inject(Project(Focus(target_idx, Probe, None))),
@@ -640,7 +665,14 @@ let split_views =
       |> Option.to_list;
     let below_view =
       views.below
-      |> Option.map(~f=below_wrapper(font_metrics, measurement.origin.col))
+      |> Option.map(
+           ~f=
+             below_wrapper(
+               font_metrics,
+               measurement.origin.col,
+               ~rows=views.below_rows,
+             ),
+         )
       |> Option.to_list;
     wrapper(
       (skip_inline ? [] : [views.inline])

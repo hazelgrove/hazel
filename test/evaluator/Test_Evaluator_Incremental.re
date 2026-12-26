@@ -2499,16 +2499,17 @@ let test_malformed_type_pattern_edit = () => {
   check_shown_edit(exp, edited);
 };
 
-/* A comparison that remembers answers what `with_annotations(syntactic)` does,
-   which lists all annotations instead of comparing each at its term, whatever it
-   was asked before. The programs are versions of one, so that expressions in
-   them share ids, as they do in the cache and the edited program: copied, with
-   an expression replaced or in parentheses, and, for each sort of term, with
-   only the spelling of one changed, or with a leading plus given to a sum. One
-   memory compares the program with each version, both ways, and in them every
-   two expressions and types with the same id, outermost first, as the reuse
-   check asks. */
-let qcheck_remembering_equality_agrees = {
+/* The comparison that looks at the annotation of each term answers what
+   `with_annotations(syntactic)` does, which lists all annotations instead, and
+   so does the one that remembers, whatever it was asked before. The programs
+   are versions of one, so that expressions in them share ids, as they do in the
+   cache and the edited program: copied, with an expression replaced or in
+   parentheses, and, for each sort of term, with only the annotation of one
+   changed (its spelling, or a shard missing), or with a sum's leading plus given
+   or taken. One memory compares the program with each version, both ways, and in
+   them every two expressions and types with the same id, outermost first, as the
+   reuse check asks. */
+let qcheck_equality_with_annotations_agrees = {
   let terms = (e: Exp.t): (list(Exp.t), list(Typ.t)) => {
     let (exps, typs) = (ref([]), ref([]));
     let note = (found, continue, t) => {
@@ -2518,23 +2519,42 @@ let qcheck_remembering_equality_agrees = {
     let _ = Exp.map_term(~f_exp=note(exps), ~f_typ=note(typs), e);
     (List.rev(exps^), List.rev(typs^));
   };
-  let respelled = (t: IdTagged.t(_)) => {
+  let marked = (mark, t: IdTagged.t(_)) => {
     ...t,
-    annotation: {
-      ...t.annotation,
-      lexeme: Some("respelled"),
-    },
+    annotation:
+      switch (mark) {
+      | `Lexeme => {
+          ...t.annotation,
+          lexeme: Some("respelled"),
+        }
+      | `Mask => {
+          ...t.annotation,
+          incomplete: [
+            (
+              IdTagged.rep_id(t),
+              {
+                present: [0],
+                prefixes: [],
+              },
+            ),
+          ],
+        }
+      },
   };
-  let with_plus = (t: Typ.t): Typ.t => {
+  /* Only the number of a sum's ids tells of the plus. */
+  let with_other_plus = (variants, t: Typ.t): Typ.t => {
     ...t,
     annotation: {
       ...t.annotation,
-      ids: t.annotation.ids @ List.init(50, ~f=_ => Id.mk()),
+      ids:
+        ConstructorMap.has_leading_plus(~ids=t.annotation.ids, variants)
+          ? [IdTagged.rep_id(t)]
+          : t.annotation.ids @ List.init(50, ~f=_ => Id.mk()),
     },
   };
   /* The n-th term of the kind changed, modulo how many there are, or None if
      there is none. */
-  let change_nth = (n, kind, e: Exp.t): option(Exp.t) => {
+  let change_nth = (n, mark, kind, e: Exp.t): option(Exp.t) => {
     let count = ref(0);
     let visit = (at: option(int)) => {
       count := 0;
@@ -2547,7 +2567,7 @@ let qcheck_remembering_equality_agrees = {
           continue(t);
         };
       let of_kind = (kind', continue, t: IdTagged.t(_)) =>
-        change(Poly.equal(kind, kind'), respelled, continue, t);
+        change(Poly.equal(kind, kind'), marked(mark), continue, t);
       let f_exp = (continue, e: Exp.t) =>
         switch (kind) {
         | `Hole => change(true, _ => Exp.fresh(EmptyHole), continue, e)
@@ -2557,7 +2577,8 @@ let qcheck_remembering_equality_agrees = {
       let f_typ = (continue, t: Typ.t) =>
         switch (kind, t.term) {
         /* One entry alone always has the plus. */
-        | (`Plus, Sum([_, _, ..._])) => change(true, with_plus, continue, t)
+        | (`Plus, Sum([_, _, ..._] as variants)) =>
+          change(true, with_other_plus(variants), continue, t)
         | _ => of_kind(`Typ, continue, t)
         };
       Exp.map_term(
@@ -2577,24 +2598,25 @@ let qcheck_remembering_equality_agrees = {
     count^ > 0 ? Some(visit(Some(n mod count^))) : None;
   };
   QuickAndSlow.law(
-    ~quick=200,
+    ~quick=150,
     ~count=2000,
-    "Remembering comparisons does not change an answer",
+    "Comparing annotations at each term, or remembering, does not change an answer",
     /* Small, so that there can be many: the rarer sorts of term need that, and
        the time grows with the square of the size. */
     QCheck.(
-      triple(
+      quad(
         QCheck_Util.arb_exp_full(~size=8, ~fuel=2, ~loose_rules=true, ()),
         /* So few of the expressions have a type that some of its forms would
            hardly be drawn. */
         QCheck_Util.arb_typ_full(~size=8, ~fuel=2, ()),
         nat_small,
+        make(Gen.oneof_list([`Lexeme, `Mask])),
       )
     ),
-    ((e, t, n)) => {
+    ((e, t, n, mark)) => {
       let e = Exp.fresh(Asc(e, t));
       let versions =
-        [Exp.map_term(e)]
+        [(`Copy, Exp.map_term(e))]
         @ List.filter_map(
             [
               `Hole,
@@ -2611,9 +2633,10 @@ let qcheck_remembering_equality_agrees = {
               `Label,
             ],
             ~f=kind =>
-            change_nth(n, kind, e)
+            Option.map(change_nth(n, mark, kind, e), ~f=e => (kind, e))
           );
       let same = Equality.syntactic_with_annotations_remembering();
+      let plain = Equality.syntactic_with_annotations;
       let listing = Equality.(with_annotations(syntactic));
       let agree = (same, listing, xs, ys) =>
         List.for_all(xs, ~f=x =>
@@ -2625,9 +2648,21 @@ let qcheck_remembering_equality_agrees = {
       let (exps, typs) = terms(e);
       List.for_all(
         versions,
-        ~f=version => {
+        ~f=((kind, version)) => {
           let (exps', typs') = terms(version);
-          agree(same.exp, listing.exp, exps, exps')
+          Bool.equal(plain.exp(e, version), listing.exp(e, version))
+          /* What was changed is seen: neither overlooks it. */
+          && (
+            switch (kind) {
+            | `Copy => plain.exp(e, version)
+            /* It may have been a hole before, or a sum's constructor, whose
+               annotation is not kept. */
+            | `Hole
+            | `Typ => true
+            | _ => !plain.exp(e, version)
+            }
+          )
+          && agree(same.exp, listing.exp, exps, exps')
           && agree(same.exp, listing.exp, exps', exps)
           && agree(same.typ, listing.typ, typs, typs')
           && agree(same.typ, listing.typ, typs', typs);
@@ -4788,6 +4823,6 @@ let tests = (
       )
     )
   @ qcheck_append_keeps_the_order_of_tests
-  @ qcheck_remembering_equality_agrees
+  @ qcheck_equality_with_annotations_agrees
   @ Waiting.law,
 );
