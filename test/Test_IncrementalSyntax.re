@@ -496,6 +496,29 @@ let changed_shards = () => {
   );
 };
 
+/* Keep a live editor warm while an old one disappears. Even below
+   the bound its old node should eventually be released. An explanation
+   is drawn once and must not occupy a cache slot or age live entries. */
+let chunk_lifetime = () => {
+  let seg = CorpusUtil.seg_of("x");
+  let term_data = whole(~root=Exp, seg).term_data;
+  let (shapes, rows) = (Id.Map.empty, Id.Map.empty);
+  let m = M.program(~root=Exp, seg, shapes, rows);
+  let draw = owner =>
+    chunked_view(~owner, ~term_data, ~shapes, ~rows, m) |> List.hd_exn;
+  let gone = draw(Some(1));
+  let live = draw(Some(2));
+  let temporary = draw(None);
+  for (_ in 1 to 32) {
+    require("no retained explanation", !phys_equal(temporary, draw(None)));
+  };
+  require("only stable views count", phys_equal(gone, draw(Some(1))));
+  for (_ in 1 to 32) {
+    require("active editor", phys_equal(live, draw(Some(2))));
+  };
+  require("old editor released", !phys_equal(gone, draw(Some(1))));
+};
+
 let tests = (
   "IncrementalSyntax",
   [
@@ -550,6 +573,7 @@ let tests = (
       buffer_shrinks_and_grows,
     ),
     test_case("complete and unfinished programs", `Quick, small_programs),
+    test_case("only keep chunks for active editors", `Quick, chunk_lifetime),
     test_case("a changed shard under the same id", `Quick, changed_shards),
   ],
 );

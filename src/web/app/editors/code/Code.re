@@ -425,7 +425,7 @@ let buffer_chunks = (measured: Measured.t, ids) =>
 
 let view_chunked =
     (
-      ~owner: int,
+      ~owner: option(int),
       ~measured: Measured.t,
       ~settings: Settings.Model.t,
       ~shape_map: ProjectorCore.Shape.Map.t,
@@ -437,8 +437,14 @@ let view_chunked =
     )
     : list(Node.t) => {
   let cache = ChunkViews.cache;
-  Swept.next_pass(cache);
-  let revision = ChunkViews.revision(info_map, term_data);
+  let active =
+    Option.map(
+      owner,
+      ~f=id => {
+        Swept.next_view(cache);
+        (id, ChunkViews.revision(info_map, term_data));
+      },
+    );
   let refine_sort = (id, mold_out) =>
     Language.Info.refine_sort_from_mold(~info_map, ~id, mold_out);
   let n = Array.length(measured.chunks);
@@ -451,13 +457,10 @@ let view_chunked =
     && Id.Set.mem(Lazy.force(buffer), ch.c_anchor);
   /* Record exactly the sort reads made in this chunk, including the
      separators of a nested module. */
-  let render = (ch: Measured.chunk, final: bool) => {
-    let sorts = ref([]);
+  let render = (~on_sort=?, ch: Measured.chunk, final: bool) => {
     let children =
       view_tokens(
-        ~on_sort=
-          (id, mold, sort, parsed) =>
-            sorts := [(id, mold, sort, parsed), ...sorts^],
+        ~on_sort?,
         ~measured,
         ~settings,
         ~shape_map,
@@ -469,54 +472,61 @@ let view_chunked =
         ~buffer_ids,
         ch.c_tokens,
       );
-    (span(~attrs=[Attr.class_("code-chunk")], children), sorts^);
+    span(~attrs=[Attr.class_("code-chunk")], children);
   };
   List.init(
     n,
     ~f=i => {
       let ch = measured.chunks[i];
       let final = i == n - 1;
-      let key = (owner, ch.c_anchor);
-      let valid = (e: ChunkViews.entry) =>
-        phys_equal(e.flat, ch.c_flat)
-        && phys_equal(e.font_metrics, font_metrics)
-        && e.icons == icons
-        && e.quantifiers == quantifiers
-        && e.bare_folds == bare_folds
-        && (
-          phys_equal(e.buffer, buffer_ids) || !e.buffered && !buffered(ch)
-        )
-        && (
-          e.checked == revision
-          || List.for_all(e.sorts, ~f=((id, mold, s, d)) =>
-               refine_sort(id, mold) == s && data_sort(term_data, id) == d
-             )
-        );
-      switch (Swept.find_opt(cache, key)) {
-      | Some(e) when valid(e) =>
-        e.checked = revision;
-        e.buffer = buffer_ids;
-        e.node;
-      | None
-      | Some(_) =>
-        let (node, sorts) = render(ch, final);
-        Swept.replace(
-          cache,
-          key,
-          {
-            flat: ch.c_flat,
-            sorts,
-            checked: revision,
-            buffered: buffered(ch),
-            buffer: buffer_ids,
-            font_metrics,
-            icons,
-            quantifiers,
-            bare_folds,
-            node,
-          },
-        );
-        node;
+      switch (active) {
+      | None => render(ch, final)
+      | Some((owner, revision)) =>
+        let key = (owner, ch.c_anchor);
+        let valid = (e: ChunkViews.entry) =>
+          phys_equal(e.flat, ch.c_flat)
+          && phys_equal(e.font_metrics, font_metrics)
+          && e.icons == icons
+          && e.quantifiers == quantifiers
+          && e.bare_folds == bare_folds
+          && (
+            phys_equal(e.buffer, buffer_ids) || !e.buffered && !buffered(ch)
+          )
+          && (
+            e.checked == revision
+            || List.for_all(e.sorts, ~f=((id, mold, s, d)) =>
+                 refine_sort(id, mold) == s && data_sort(term_data, id) == d
+               )
+          );
+        switch (Swept.find_opt(cache, key)) {
+        | Some(e) when valid(e) =>
+          e.checked = revision;
+          e.buffer = buffer_ids;
+          e.node;
+        | None
+        | Some(_) =>
+          let sorts = ref([]);
+          let on_sort = (id, mold, sort, parsed) =>
+            sorts := [(id, mold, sort, parsed), ...sorts^];
+          let node = render(~on_sort, ch, final);
+          Swept.replace(
+            cache,
+            key,
+            {
+              flat: ch.c_flat,
+              sorts: sorts^,
+              checked: revision,
+              buffered: buffered(ch),
+              buffer: buffer_ids,
+              font_metrics,
+              icons,
+              quantifiers,
+              bare_folds,
+              node,
+            },
+          );
+          node;
+        };
       };
     },
   );

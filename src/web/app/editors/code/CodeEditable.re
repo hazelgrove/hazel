@@ -1064,7 +1064,13 @@ module View = {
       @ projectors
       @ refractors_model;
     let code_view =
-      CodeWithStatics.View.view(~globals, ~overlays, ~cull, model);
+      CodeWithStatics.View.view(
+        ~globals,
+        ~overlays,
+        ~cache_chunks=true,
+        ~cull,
+        model,
+      );
 
     let loc_and_side = (e: Pointer.Event.t) =>
       FontMetrics.get_goal_and_side(

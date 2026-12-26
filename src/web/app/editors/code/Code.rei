@@ -22,10 +22,10 @@ let view:
     Haz3lcore.Segment.t
   ) =>
   list(Util.WebUtil.Node.t);
-/* one node per layout chunk, kept while the chunk's inputs are the same */
+/* One node per chunk. Only keep views for an editor with a stable owner. */
 let view_chunked:
   (
-    ~owner: int,
+    ~owner: option(int),
     ~measured: Haz3lcore.Measured.t,
     ~settings: Settings.Model.t,
     ~shape_map: Haz3lcore.ProjectorCore.Shape.Map.t,

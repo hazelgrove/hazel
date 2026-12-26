@@ -239,10 +239,7 @@ module ViewCache = {
   let log_frame = () => {
     hits := 0;
     misses := 0;
-    Swept.next_pass(cache);
-    if (cache.pass mod 8 == 0) {
-      Swept.prune(~recent=24, cache);
-    };
+    Swept.next_view(cache);
   };
 
   let matches =

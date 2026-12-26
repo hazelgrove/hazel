@@ -79,6 +79,7 @@ let settings = Web.Settings.Model.init;
 let font_metrics = Web.FontMetrics.init;
 let chunked_view =
     (
+      ~owner=Some(0),
       ~settings=settings,
       ~info_map=Id.Map.empty,
       ~font_metrics=font_metrics,
@@ -90,7 +91,7 @@ let chunked_view =
     )
     : list(Virtual_dom.Vdom.Node.t) =>
   Code.view_chunked(
-    ~owner=0,
+    ~owner,
     ~measured,
     ~settings,
     ~shape_map=shapes,

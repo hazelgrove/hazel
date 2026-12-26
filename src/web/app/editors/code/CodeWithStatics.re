@@ -290,6 +290,9 @@ module View = {
       (
         ~globals: Globals.t,
         ~overlays: list(Node.t)=[],
+        /* Explain This constructs a fresh editor at every draw. Only
+           the persistent editors in CodeEditable can reuse their nodes. */
+        ~cache_chunks=false,
         ~cull=false,
         model: Model.t,
       ) => {
@@ -320,7 +323,7 @@ module View = {
           span_c(
             "code-text",
             Code.view_chunked(
-              ~owner=model.view_id,
+              ~owner=cache_chunks ? Some(model.view_id) : None,
               ~measured,
               ~settings=globals.settings,
               ~shape_map,
