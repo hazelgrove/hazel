@@ -684,6 +684,17 @@ let tests = (
           )
         )
       ),
+      test_case("a type is found with the names that it has", `Quick, () =>
+        List.iter(
+          [
+            /* a `None` in a list, of a type that the list itself tells */
+            "let o = id([(if true then [] else None :: [])]) in o",
+            "let o = id([None, Some(None)]) in o",
+          ],
+          ~f=src =>
+          check(bool, src, true, nothing_is_open(Written.same(id ++ src)))
+        )
+      ),
       test_case(
         "a constructor beside a value of its type has that type",
         `Quick,

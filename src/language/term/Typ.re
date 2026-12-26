@@ -7288,7 +7288,7 @@ let meet_parts =
 };
 
 let is_open =
-  somewhere(ty =>
+  somewhere(~in_names=true, ty =>
     switch (term_of(ty)) {
     | Unknown(Open(_)) => true
     /* Any other form is what it says. */

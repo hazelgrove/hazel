@@ -56,21 +56,26 @@ let opens = (ty: Typ.t): list((Id.t, list(Grammar.type_part))) =>
     List.rev(found^);
   };
 
+/* [ty] with [f] of the unknowns in it, where that is some type, also in the
+   arguments of the names that its parts are called by. */
 let replace_opens =
-    (f: (Id.t, list(Grammar.type_part)) => option(Typ.t), ty: Typ.t): Typ.t =>
-  !Typ.is_open(ty)
-    ? ty
-    : Typ.map_term(
-        ~f_typ=
-          (continue, ty: Typ.t) =>
-            switch (ty.term) {
-            | Unknown(Open(id, path)) =>
-              Option.value(f(id, path), ~default=ty)
-            /* Any other form has them in its parts. */
-            | _ => continue(ty)
-            },
-        ty,
-      );
+    (f: (Id.t, list(Grammar.type_part)) => option(Typ.t), ty: Typ.t): Typ.t => {
+  let rec go = (ty: Typ.t): Typ.t =>
+    !Typ.is_open(ty)
+      ? ty
+      : Typ.map_term(
+          ~f_typ=
+            (continue, ty: Typ.t) =>
+              switch (ty.term) {
+              | Unknown(Open(id, path)) =>
+                Option.value(f(id, path), ~default=ty)
+              /* Any other form has them in its parts. */
+              | _ => continue(Typ.map_names(~f=go, ty))
+              },
+          ty,
+        );
+  go(ty);
+};
 
 /* The part of [ty] that a rule takes when it comes to it, or None if that depends
    on more than [ty], as with the labels that a tuple is written with. */
@@ -422,7 +427,14 @@ let solve =
         Waits;
       } else {
         switch (taken_out(~inner=outer, ~outer=ctx, ty)) {
-        | Some(ty) => Found(ty)
+        | Some(ty) =>
+          /* A name can have an argument that is in no part of the type. */
+          Found(
+            replace_opens(
+              (id, _) => Option.map(find(id), ~f=_ => unknown_type),
+              ty,
+            ),
+          )
         | None => OutOfScope(ty)
         };
       };

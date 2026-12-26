@@ -268,6 +268,9 @@ let is_bound: (Ctx.t, TyVar.t) => bool;
    application of a type with names is that of each name. */
 let names_of: t => list(IdTagged.IdTag.called);
 
+/* [ty] with [f] of the arguments of the names it was written by. */
+let map_names: (~f: t => t, t) => t;
+
 /* ty as it is displayed: each unknown that keeps the token it was written
    as (an unbound type name, or an invalid one) made an unknown that keeps
    none. Displayed, the token would read as a type of that name, which a
