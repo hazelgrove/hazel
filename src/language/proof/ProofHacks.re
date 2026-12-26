@@ -10,41 +10,53 @@ let find_exp_id = Exp.find_by_id;
    are a `pause` filter directly around a redex and the redex (#2331), or the
    `e : t` that substitution into a mismatched annotation leaves around a copy
    of `e` (#2790). */
-let occurrences = (e1: Exp.t, e2: Exp.t): list(Exp.t) => {
-  let found = ref([]);
-  let _: Exp.t =
+let find_occurrence = (e1: Exp.t, e2: Exp.t, ~f) => {
+  /* Stop at the requested occurrence, as Exp.find_by_id does. On a miss
+     keep the number seen for exp_idx's diagnostic. */
+  module M = {
+    exception Found(int, Exp.t);
+  };
+  let index = ref(0);
+  switch (
     Exp.map_term(
       ~f_exp=
         (cont, exp) => {
           if (Equality.ignoring_ascriptions.exp(exp, e1)) {
-            found := [exp, ...found^];
+            if (f(index^, exp)) {
+              raise(M.Found(index^, exp));
+            };
+            incr(index);
           };
           cont(exp);
         },
       e2,
-    );
-  List.rev(found^);
+    )
+  ) {
+  | exception (M.Found(i, exp)) => Ok((i, exp))
+  | _ => Error(index^)
+  };
 };
 
 let exp_idx = (e1: Exp.t, e2: Exp.t): int => {
-  let occurrences = occurrences(e1, e2);
+  let id = Exp.rep_id(e1);
   switch (
-    List.findi(occurrences, ~f=(_, exp) =>
-      Id.equal(Exp.rep_id(exp), Exp.rep_id(e1))
-    )
+    find_occurrence(e1, e2, ~f=(_, exp) => Id.equal(Exp.rep_id(exp), id))
   ) {
-  | Some((idx, _)) => idx
-  | None =>
+  | Ok((idx, _)) => idx
+  | Error(count) =>
     failwith(
       "exp_idx: e1 not found in e2 (found "
-      ++ string_of_int(List.length(occurrences))
+      ++ string_of_int(count)
       ++ " matches)",
     )
   };
 };
 
 let nth_exp = (e1: Exp.t, n: int, e2: Exp.t): option(Exp.t) =>
-  List.nth(occurrences(e1, e2), n);
+  switch (find_occurrence(e1, e2, ~f=(i, _) => i == n)) {
+  | Ok((_, exp)) => Some(exp)
+  | Error(_) => None
+  };
 
 let replace_exp_id = (id: Id.t, exp: Exp.t, new_exp: Exp.t) =>
   Exp.map_term(
