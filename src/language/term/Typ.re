@@ -1180,6 +1180,26 @@ let rec members_seen = (ty: t): members_seen =>
   | TypeMember(_) => NotSeen
   };
 
+/* Whether `self.M.T` may lead elsewhere than to the `T` of the type `M`: a
+   label on the way is a module's if there is one (project_named). */
+let hidden_in_path =
+    (members: list(Sig.member), { root, path, _ }: Grammar.member_ref) =>
+  switch (root, path) {
+  | (TypeRoot(name), [_, ..._]) =>
+    Option.is_some(Sig.find_value(members, name))
+  | (TypeRoot(_), [])
+  | (ValueRoot(_), _) => false
+  };
+/* The same rule when resolving a signature and when selecting just
+   one definition. A module can hide a type of its name on the path. */
+let through_path = (self, all, member, fallback) =>
+  if (hidden_in_path(all, member)) {
+    fallback();
+  } else {
+    let { root: ValueRoot(name) | TypeRoot(name), path, _ }: Grammar.member_ref = member;
+    project(self, [name, ...path]);
+  };
+
 /* A closed signature's items, each read on its own: a reference to a sibling
    (`this.T`, `this.I.T`) is replaced by what it refers to, the member's
    definition or, given the module path [self] the signature is read through, the
@@ -1198,11 +1218,12 @@ let resolved_items =
           ((members, acc), item: Sig.t) => {
             let item =
               Sig.map_typ(
-                map_member_refs(~f=(member, ref_ty) =>
+                map_member_refs(~f=(member, ref_ty) => {
+                  let definition = () =>
+                    member_of(members, member)
+                    |> Option.value(~default=Unknown(Internal) |> temp);
                   switch (self) {
-                  | Some(self) when !hidden_in_path(all, member) =>
-                    let { root: ValueRoot(name) | TypeRoot(name), path, _ }: Grammar.member_ref = member;
-                    project(self, [name, ...path]);
+                  | Some(self) => through_path(self, all, member, definition)
                   /* With no owner yet this is still a bound member, not a hole. */
                   | None
                       when
@@ -1212,12 +1233,9 @@ let resolved_items =
                         | ValueRoot(_) => false
                         } => ref_ty
                   /* A path to nothing is unknown, as any is. */
-                  | Some(_)
-                  | None =>
-                    member_of(members, member)
-                    |> Option.value(~default=Unknown(Internal) |> temp)
-                  }
-                ),
+                  | None => definition()
+                  };
+                }),
                 item,
               );
             let members =
@@ -1232,16 +1250,6 @@ let resolved_items =
       );
     List.rev(rev);
   }
-  /* Whether `self.M.T` may lead elsewhere than to the `T` of the type `M`: a
-     label on the way is a module's if there is one (project_named). */
-  and hidden_in_path =
-      (members: list(Sig.member), { root, path, _ }: Grammar.member_ref) =>
-    switch (root, path) {
-    | (TypeRoot(name), [_, ..._]) =>
-      Option.is_some(Sig.find_value(members, name))
-    | (TypeRoot(_), [])
-    | (ValueRoot(_), _) => false
-    }
   /* What a reference leads to among [members], each already read on its own. */
   and member_of =
       (members: list(Sig.member), { root, path, _ }: Grammar.member_ref)
@@ -1285,6 +1293,89 @@ let resolved_items =
 
 let sig_members = (~self: option(t)=?, s): list(Sig.member) =>
   Sig.members(resolved_items(~self?, s));
+
+/* Index the closed declarations once, before substituting any owner.
+   Repeated patterns on M.T need only the declaration of T, even if
+   hundreds of values of M mention it. */
+type member_index = {
+  declared: list(Sig.member),
+  labels: list(string),
+  values: String.Map.t(t),
+  types: String.Map.t(Sig.exposure),
+};
+
+let member_index = {
+  let table = ObjectTable.create();
+  s =>
+    ObjectTable.find_or_add(
+      table,
+      s,
+      () => {
+        let declared = Sig.members(ClosedSig.items(Sig.closed(s)));
+        let (types, values) =
+          List.fold_right(
+            declared,
+            ~init=(String.Map.empty, String.Map.empty),
+            ~f=(member: Sig.member, (types, values)) =>
+            switch (member) {
+            | Type(key, data) => (Map.set(types, ~key, ~data), values)
+            | Val(key, data) => (types, Map.set(values, ~key, ~data))
+            }
+          );
+        {
+          declared,
+          labels: Sig.value_names(declared),
+          types,
+          values,
+        };
+      },
+    );
+};
+
+/* Read just this member. Only the ambiguous path through a type
+   shadowed by a module needs the earlier declarations resolved. */
+let read_at = (path, s, ~lookup, def) =>
+  if (!has_member_ref(def)) {
+    def;
+  } else {
+    let index = member_index(s);
+    exception Shadowed;
+    switch (
+      map_member_refs(def, ~f=(member, _) =>
+        through_path(path, index.declared, member, () => raise(Shadowed))
+      )
+    ) {
+    | read => read
+    | exception Shadowed =>
+      Option.value_exn(lookup(sig_members(~self=path, s)))
+    };
+  };
+
+let definition_at = (~patterns=false, path, s, name) =>
+  switch (Map.find(member_index(s).types, name)) {
+  | Some(Visible(def)) when !patterns =>
+    Some(read_at(path, s, ~lookup=Sig.find_type_def(_, name), def))
+  | Some(Hidden(_, Some(def))) when patterns =>
+    Some(read_at(path, s, ~lookup=Sig.patterns(_, name), def))
+  | Some(Visible(_) | Hidden(_))
+  | None => None
+  };
+
+let value_members = (~self=?, s) => {
+  let index = member_index(s);
+  let find =
+    switch (self) {
+    | None => Sig.find_value(sig_members(s))
+    | Some(path) => (
+        name =>
+          Option.map(
+            Map.find(index.values, name),
+            ~f=read_at(path, s, ~lookup=Sig.find_value(_, name)),
+          )
+      )
+    };
+  (index.labels, find);
+};
 
 /* Whether `name` is bound in ctx: as a type, or as a value, which roots
    paths (`m` in `m.T`). Written types enter statics through
@@ -4289,22 +4380,21 @@ and project_named =
     let pick = ty =>
       switch (term_of(ty)) {
       | Prod(entries) => project_type(entries, label)
-      | Sig(_) =>
-        let members = members_of(ty);
+      | Sig(s) =>
         let inner_module =
           within_path
-            ? Sig.find_value(members, label)
+            ? Sig.find_value(members_of(ty), label)
               |> Option.filter(~f=is_module(ctx))
             : None;
-        hidden := Sig.hidden_params(members, label);
-        let def = Sig.find_type_def(members, label);
-        let def =
-          switch (ty.term, def) {
-          | (Sig(s), Some(def)) when has_member_ref(def) =>
-            Sig.find_type_def(sig_members(~self=path, s), label)
-          | _ => def
-          };
-        Option.first_some(inner_module, def);
+        hidden :=
+          (
+            switch (Map.find(member_index(s).types, label)) {
+            | Some(Hidden(params, _)) => Some(params)
+            | Some(Visible(_))
+            | None => None
+            }
+          );
+        Option.first_some(inner_module, definition_at(path, s, label));
       /* Nothing else has entries or members. */
       | _ => None
       };
@@ -4671,11 +4761,8 @@ and normalize_term =
     /* By the names the module has it by: `M.T` where `type U = T`. */
     let definition =
       switch (Label.name(label), projected_from(~apply, ctx, tuple)) {
-      | (Some(name), Projected({ term: Sig(s), _ } as ty)) =>
-        let written = Sig.find_type_def(sig_members(~self=tuple, s), name);
-        /* Any other is taken from where it is one object each time. */
-        Option.exists(written, ~f=ty => Option.is_some(name_of(ty)))
-          ? written : Sig.find_type_def(members_of(ty), name);
+      | (Some(name), Projected({ term: Sig(s), _ })) =>
+        definition_at(tuple, s, name)
       | (_, Projected(_) | Hidden(_) | Blocked | Nothing) => None
       };
     let reduct =
@@ -5006,6 +5093,9 @@ let head_sig =
   | _ => None
   };
 
+let path_has_signature = (ctx, path) =>
+  Option.is_some(Option.bind(path_type(ctx, path), ~f=head_sig(ctx)));
+
 let path_sig = (ctx: Ctx.t, path: t): option(ClosedSig.t(Sig.t)) =>
   Option.bind(path_type(ctx, path), ~f=as_sig(ctx));
 
@@ -5043,6 +5133,7 @@ let hidden_path = (ctx: Ctx.t, ty: t) =>
     | Nothing
     | Blocked => None
     }
+  /* Only a projection can denote a hidden path. */
   | _ => None
   };
 
@@ -5051,7 +5142,7 @@ let readonly_definition = (ctx, head) =>
     let* (path, name, _) = hidden_path(ctx, head);
     let* module_type = path_type(ctx, path);
     let* s = head_sig(ctx, module_type);
-    Sig.patterns(sig_members(~self=path, s), name)
+    definition_at(~patterns=true, path, s, name)
   );
 
 /* Unfold first, preserving the written name of an ordinary recursive
@@ -5257,6 +5348,7 @@ let erase_hidden = (ctx, ty) =>
                 when
                   Option.is_some(hidden_path(ctx, fst(head_and_args(t)))) =>
               Unknown(Internal) |> temp
+            /* Nested occurrences in all other types are erased recursively. */
             | _ => continue(t)
             }
           ),
@@ -5375,6 +5467,16 @@ let fun_in =
     | Var(x) => Option.bind(Ctx.lookup_alias(ctx, x), ~f=visit)
     | TypParamAp(_) =>
       let app = weak_head_normalize(ctx, ty);
+      let (head, args) = head_and_args(app);
+      let app =
+        switch (readonly_definition(ctx, head)) {
+        | None => app
+        | Some(def) =>
+          List.fold(args, ~init=def, ~f=(fn, arg) =>
+            temp(TypParamAp(fn, arg))
+          )
+          |> weak_head_normalize(ctx)
+        };
       switch (term_of(app)) {
       | TypParamAp(fn, arg) =>
         let stuck = () => Option.first_some(visit(fn), visit(arg));
@@ -5453,12 +5555,14 @@ let fun_in =
     | ProdExtension(_) =>
       let reduced = weak_head_normalize(ctx, ty);
       if (phys_equal(reduced, ty)) {
-        if (Option.is_none(readonly_definition(ctx, ty))) {
+        switch (readonly_definition(ctx, ty)) {
+        | Some(def) => visit(def)
+        | None =>
           Option.iter(hidden_path(ctx, ty), ~f=((owner, _, _)) =>
             on_hidden((ty, owner))
           );
+          None;
         };
-        None;
       } else {
         visit(reduced);
       };

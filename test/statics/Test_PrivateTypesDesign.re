@@ -420,6 +420,23 @@ let programs: list((string, list(row))) = [
     "private before an item",
     [
       qualified(
+        "whole module",
+        "{ private let h = 42; let x = 1 }",
+        "{ let x : Int }",
+        m => "module M = " ++ m ++ " in M",
+        Gives({
+          ty: "{ let x : Int }",
+          value: "{ let x = 1 }",
+        }),
+      ),
+      qualified(
+        "module equality",
+        "{ private let h = fun n -> n; let x = 1 }",
+        "{ let x : Int }",
+        m => "module M = " ++ m ++ " in M == M",
+        bool("true"),
+      ),
+      qualified(
         "used inside",
         "{ private let h = fun (n : Int) -> n * 2; let twice = fun (n : Int) -> h(n) }",
         "{ let twice : Int -> Int }",
@@ -559,18 +576,52 @@ let rows =
     List.map(rows, ~f=row => (group ++ ": " ++ row.name, row))
   );
 
-let case = ((name, { program, gives, instead, _ })) =>
-  Alcotest.test_case(name, `Quick, () =>
-    Alcotest.(check(list(string)))(
-      program
-      ++ Option.value_map(instead, ~default="", ~f=instead =>
-           "\n(the other answer: "
-           ++ String.concat(~sep="; ", show(instead))
-           ++ ")"
-         ),
-      show(gives),
-      show(given(program)),
-    )
+/* A written signature knows only that the label is absent. An inferred
+   one also knows why. Keep checking the precise diagnostic in the row. */
+let observation =
+  fun
+  | Gives({ value, _ }) => [("value", value)]
+  | Errors(errors) =>
+    List.map(errors, ~f=error =>
+      switch (String.lsplit2(error, ~on=':')) {
+      | Some((site, message))
+          when
+            String.is_substring(message, ~substring=" is private to ")
+            || String.is_substring(
+                 message,
+                 ~substring="Module has no member ",
+               ) => (
+          site,
+          "missing member",
+        )
+      | _ => ("error", error)
+      }
+    );
+
+let case = ((name, { program, gives, instead, stands_for, _ })) =>
+  Alcotest.test_case(
+    name,
+    `Quick,
+    () => {
+      let actual = given(program);
+      Option.iter(stands_for, ~f=source =>
+        Alcotest.(check(list(pair(string, string))))(
+          source,
+          observation(given(source)),
+          observation(actual),
+        )
+      );
+      Alcotest.(check(list(string)))(
+        program
+        ++ Option.value_map(instead, ~default="", ~f=instead =>
+             "\n(the other answer: "
+             ++ String.concat(~sep="; ", show(instead))
+             ++ ")"
+           ),
+        show(gives),
+        show(actual),
+      );
+    },
   );
 
 let cases = List.map(rows, ~f=case);
@@ -586,6 +637,7 @@ let gen_client = {
   let* written = bool;
   let* alias = bool;
   let* match_ = bool;
+  let* pair = bool;
   let* ctr = oneof_list(["C", "Count", "Box"]);
   let t = parameter ? "T(" ++ ty ++ ")" : "T";
   let decl =
@@ -596,32 +648,188 @@ let gen_client = {
     ++ "("
     ++ (parameter ? "a" : ty)
     ++ ")";
+  let second = pair ? "; type P = (" ++ t ++ ", Int)" : "";
+  let value_ty = pair ? "P" : t;
   let signature =
-    written ? " : { readonly " ++ decl ++ "; let value : " ++ t ++ " }" : "";
+    written
+      ? " : { readonly "
+        ++ decl
+        ++ second
+        ++ "; let value : "
+        ++ value_ty
+        ++ " }"
+      : "";
   let client = alias ? "module N = M in " : "";
   let x = (alias ? "N" : "M") ++ ".value";
   let use =
-    match_
-      ? "case " ++ x ++ " | " ++ ctr ++ "(n) => n end"
-      : "let " ++ ctr ++ "(n) = " ++ x ++ " in n";
+    pair
+      ? "case " ++ x ++ " | (" ++ ctr ++ "(n), _) => n end"
+      : match_
+          ? "case " ++ x ++ " | " ++ ctr ++ "(n) => n end"
+          : "let " ++ ctr ++ "(n) = " ++ x ++ " in n";
   return(
     "module M"
     ++ signature
     ++ " = { "
     ++ (written ? "" : "readonly ")
     ++ decl
+    ++ second
     ++ "; private "
     ++ item
     ++ "; let value : "
-    ++ t
-    ++ " = "
+    ++ value_ty
+    ++ (pair ? " = (" : " = ")
     ++ ctr
     ++ "("
     ++ name
-    ++ ") } in "
+    ++ (pair ? "), 2) } in " : ") } in ")
     ++ client
     ++ use,
   );
+};
+/* Compare the same observation through two interfaces. For a rejected
+   client the spelling of the type may differ, but the reason must agree. */
+let interface_law = (name, make, same) => {
+  let cases = {
+    open QCheck.Gen;
+    let* ctr = oneof_list(["Box", "C", "K"]);
+    let* n = int_range(0, 9);
+    let* alias = bool;
+    let path = alias ? "N" : "M";
+    let around = (m, use) =>
+      "module M = " ++ m ++ " in " ++ (alias ? "module N = M in " : "") ++ use;
+    let (source, other) = make(around, path, ctr, Int.to_string(n));
+    return((source, other));
+  };
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=40,
+    name,
+    QCheck.make(~print=((a, b)) => a ++ "\n" ++ b, cases),
+    ((a, b)) =>
+    same(given(a), given(b))
+  );
+};
+
+let same_result = (a, b) =>
+  switch (a, b) {
+  | (Gives(a), Gives(b)) => String.equal(a.value, b.value)
+  | _ => false
+  };
+let both_reject = (reason, a, b) =>
+  List.for_all(
+    [a, b],
+    ~f=
+      fun
+      | Errors([error]) => String.is_substring(error, ~substring=reason)
+      | Errors(_)
+      | Gives(_) => false,
+  );
+
+let interface_laws = {
+  let visible = source => (
+    source,
+    String.substr_replace_all(source, ~pattern="readonly ", ~with_=""),
+  );
+  interface_law(
+    "a visible pair can name its readonly sibling",
+    (_around, path, c, n) => {
+      let t = "type T = + " ++ c ++ "(Int)";
+      let make = (pair, ty) =>
+        "module M : { readonly "
+        ++ t
+        ++ pair
+        ++ "; let p : "
+        ++ ty
+        ++ " } = { "
+        ++ t
+        ++ pair
+        ++ "; let p = ("
+        ++ c
+        ++ "(0), "
+        ++ n
+        ++ ") } in "
+        ++ (String.equal(path, "M") ? "" : "module N = M in ")
+        ++ "let (_, k) = "
+        ++ path
+        ++ ".p in k";
+      (make("; type P = (T, Int)", "P"), make("", "(T, Int)"));
+    },
+    same_result,
+  )
+  @ interface_law(
+      "a second member preserves constructor coverage",
+      (around, path, c, n) => {
+        let make = (pair, ty) =>
+          around(
+            "{ readonly type T = + "
+            ++ c
+            ++ "(Int)"
+            ++ pair
+            ++ "; let p : "
+            ++ ty
+            ++ " = ("
+            ++ c
+            ++ "("
+            ++ n
+            ++ "), 2) }",
+            "case " ++ path ++ ".p | (" ++ c ++ "(a), b) => a + b end",
+          );
+        (make("; type P = (T, Int)", "P"), make("", "(T, Int)"));
+      },
+      same_result,
+    )
+  @ interface_law(
+      "constructor parameters require the same coverage",
+      (around, path, c, n) =>
+        visible(
+          around(
+            "{ readonly type T = + Empty + "
+            ++ c
+            ++ "(Int); let x : T = "
+            ++ c
+            ++ "("
+            ++ n
+            ++ ") }",
+            "let f = fun (Empty : "
+            ++ path
+            ++ ".T) -> 0 in f("
+            ++ path
+            ++ ".x)",
+          ),
+        ),
+      both_reject("not exhaustive"),
+    )
+  @ interface_law(
+      "functions in a payload preclude equality",
+      (around, path, c, n) =>
+        visible(
+          around(
+            "{ readonly type T = + "
+            ++ c
+            ++ "(Int -> Int); let x : T = "
+            ++ c
+            ++ "(fun n -> "
+            ++ n
+            ++ ") }",
+            path ++ ".x == " ++ path ++ ".x",
+          ),
+        ),
+      both_reject("has no equality"),
+    )
+  @ interface_law(
+      "an inferred interface omits both modules' helpers",
+      (around, path, _, n) => {
+        let m = h => "{ private let h = " ++ h ++ "; let x = " ++ n ++ " }";
+        let use = a =>
+          around(
+            a(m("1")),
+            "module B = " ++ a(m("2")) ++ " in " ++ path ++ " == B",
+          );
+        (use(Fn.id), use(m => "(" ++ shown(m) ++ " : { let x : Int })"));
+      },
+      same_result,
+    );
 };
 let laws = {
   let law = (~quick=3, name, holds) =>
@@ -718,6 +926,37 @@ let tests = (
         );
       },
     ),
-    ...cases @ laws,
+    Alcotest.test_case(
+      "the stepper returns the public module",
+      `Quick,
+      () => {
+        let body = "{ private let h = 42; let x = 1 }";
+        Alcotest.(check(option(string)))(
+          "module value",
+          Some("{ let x = 1 }"),
+          List.last(shown_steps(body)),
+        );
+      },
+    ),
+    Alcotest.test_case(
+      "an edit to a private helper changes the exported value",
+      `Quick,
+      () => {
+        open Test_Evaluator_Incremental;
+        let source =
+          read("module M = { private let h = 42; let x = h + 1 } in M");
+        let edited = replace_int_lit(~from=42, ~to_=2, source);
+        let (_, _, cache) = eval_incr(source);
+        let (result, _, _) = eval_incr(~prev=cache, edited);
+        let (fresh, _, _) = eval_incr(read("{ let x = 3 }"));
+        Alcotest.check(
+          Test_Evaluator_Prelude.dhexp_typ,
+          "public value after edit",
+          fresh,
+          result,
+        );
+      },
+    ),
+    ...cases @ laws @ interface_laws,
   ],
 );

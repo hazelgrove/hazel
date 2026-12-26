@@ -483,11 +483,13 @@ let maker = (members, name) => {
     switch (Typ.term_of(Typ.strip_wrappers(ty))) {
     | Poly(_, body) => makes(applied, body)
     | Arrow(input, output) => !needs(input) && makes(true, output)
+    /* Only arrows and quantifiers introduce arguments. */
     | _ =>
       applied
       && (
         switch (Typ.term_of(Typ.callee(ty))) {
         | TypeMember(r) => refers(r)
+        /* Other heads do not name this sibling. */
         | _ => false
         }
       )
@@ -497,6 +499,7 @@ let maker = (members, name) => {
     ~f=
       fun
       | Sig.Val(x, ty) when makes(false, ty) => Some(x)
+      /* Only a value can be called as a maker. */
       | _ => None,
   );
 };
@@ -508,6 +511,7 @@ let pattern_only = (ctx: Ctx.t, ctr, ana) => {
     let declares = ty =>
       switch (Typ.term_of(Sig.sum_body(ty))) {
       | Sum(cs) => Option.is_some(ConstructorMap.get_entry(ctr, cs))
+      /* Only a sum declares constructors. */
       | _ => false
       };
     switch (Sig.patterns(members, name)) {
@@ -528,6 +532,7 @@ let pattern_only = (ctx: Ctx.t, ctr, ana) => {
   let ty =
     switch (Typ.term_of(Typ.weak_head_normalize(ctx, ana))) {
     | Arrow(_, result) => result
+    /* Only a function expectation describes the result separately. */
     | _ => ana
     };
   switch (

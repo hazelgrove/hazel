@@ -301,6 +301,7 @@ let split_pending = (items: list(t)): (list(t), option((t, list(t)))) => {
 let member_value = (d: TermBase.Exp.t) =>
   switch (d.term) {
   | Asc(v, { term: Unknown(Internal), _ }) => v
+  /* Other casts affect evaluation and must stay. */
   | _ => d
   };
 
@@ -334,6 +335,7 @@ let with_modval_defs =
             ...old,
             term: (Asc(d, ty): TermBase.Exp.term),
           }
+        /* Only the evidence wrapper above survives replacement of the value. */
         | _ => d
         };
       [

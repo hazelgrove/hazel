@@ -431,6 +431,7 @@ let at_written_signature =
         switch (item.term) {
         | SigType(Readonly, _, _)
         | SigType(_, _, None) => true
+        /* Only hidden and readonly declarations require sealing. */
         | _ => false
         }
       )

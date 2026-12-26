@@ -167,6 +167,7 @@ let upgrade_bare_sig_type = (z: t): option(t) => {
     | [Tile({ form: Compound(SigTypeAbstract), _ } as t), ...rest]
         when Tile.mold(t).out == Sig =>
       Some((List.rev(rest), t, acc))
+    /* Anything else ends the contiguous type header. */
     | _ => None
     };
   switch (find(~params=true, ~operand=true, [], List.rev(l))) {

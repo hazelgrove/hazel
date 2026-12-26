@@ -2698,15 +2698,12 @@ and uexp_to_info_map_core =
            tuple (`p.a`), so there it does too. */
         let self =
           ModuleHelpers.path_of(ctx, e1_elab)
-          |> Option.filter(~f=path =>
-               Option.is_some(Typ.path_sig(ctx, path))
-             );
-        let members = Typ.sig_members(~self?, s);
-        let labels = Sig.value_names(members);
+          |> Option.filter(~f=path => Typ.path_has_signature(ctx, path));
+        let (labels, find_value) = Typ.value_members(~self?, s);
         let (elab_syn_ty, label_marks, message) =
           switch (l.term) {
           | Label(name) =>
-            switch (Sig.find_value(members, name)) {
+            switch (find_value(name)) {
             | Some(ty) => (ty, [], None)
             | None when ClosedSig.is_private(Sig.closed(s), name) =>
               let owner =
@@ -2727,7 +2724,7 @@ and uexp_to_info_map_core =
               )
             | None =>
               let (mark: Mark.t, message: Message.exp) =
-                Sig.has_type(members, name)
+                Sig.has_type(Sig.members(Sig.items(s)), name)
                   ? (ModuleMemberIsType(name), ModuleMemberIsType(name))
                   : {
                     let not_found: Mark.member_not_found = {
@@ -3564,7 +3561,7 @@ and uexp_to_info_map_core =
         );
       let elab_syn_ty_fun = Arrow(p_ty, out) |> Typ.temp;
       /* Once, for the coverage check and the elaboration: it can be large. */
-      let param_ty = embedded_typ(ctx, p_ty);
+      let param_ty = normalized_typ(ctx, p_ty);
       /* Irrefutable patterns exhaust any type: skip the coverage check. */
       let p_constraint = Info.pat_constraint(p);
       let marks_fun =
@@ -3581,7 +3578,12 @@ and uexp_to_info_map_core =
           };
         };
       let elab_term =
-        Fun(cast_param(ctx, p_elab, p_ty), e_elab, Some(param_ty), n)
+        Fun(
+          cast_param(ctx, p_elab, p_ty),
+          e_elab,
+          Some(Typ.erase_hidden(ctx, param_ty)),
+          n,
+        )
         |> rewrap;
       add(
         ~elab_term,
@@ -4194,6 +4196,7 @@ and uexp_to_info_map_core =
           ~f=
             fun
             | Sig.Type(_, Hidden(_)) => true
+            /* Only a hidden declaration needs a representation supplied. */
             | _ => false,
         );
       let expected_with = (~by=?, redefined) =>
@@ -4316,6 +4319,7 @@ and uexp_to_info_map_core =
                     switch (root) {
                     | Grammar.TypeRoot(x) when String.equal(label, x) =>
                       Ctx.lookup_alias(ctx, name)
+                    /* Value roots and other labels cannot supply this type. */
                     | _ => None
                     }
                   ),
@@ -4335,6 +4339,7 @@ and uexp_to_info_map_core =
         let public_exports =
           switch (item.term) {
           | ModLet(Private, _, _) => []
+          /* Only a private let removes a value from the public exports. */
           | _ => exported
           };
         let entries =
@@ -4393,6 +4398,7 @@ and uexp_to_info_map_core =
             append_mark_any(m, Pat(p), [HiddenType(MisplacedReadonly)])
           | ModuleMod(Private, _, _) =>
             append_mark_any(m, Pat(p), [HiddenType(MisplacedPrivate)])
+          /* Other binding items take no modifier diagnostic here. */
           | _ => m
           };
         let escaped = ref(None);
@@ -4848,8 +4854,9 @@ and uexp_to_info_map_core =
           };
         };
       let (c, m) = go_items(~ctx, ~siblings=[], items, m);
+      let all_items = ModuleHelpers.exports(c.members);
       let have_items =
-        ModuleHelpers.exports(c.members)
+        all_items
         |> (
           items =>
             List.is_empty(private_names^)
@@ -4989,14 +4996,14 @@ and uexp_to_info_map_core =
         ~elab_term=Module(c.items) |> rewrap,
         ~casts=
           elab =>
-            phys_equal(kept_items, have_items)
+            phys_equal(kept_items, all_items)
               ? []
               : add_cast(
                   ModuleHelpers.leave_out(
                     ctx,
                     ~kept=kept_ty,
                     _,
-                    as_sig(have_items),
+                    as_sig(all_items),
                   ),
                   elab,
                   [],

@@ -124,12 +124,14 @@ let rec sum_body = (ty: TermBase.Typ.t) =>
   | TypAbs(_, body)
   | Parens(body)
   | Projector(_, body) => sum_body(body)
+  /* Only wrappers and binders can lead to a sum body. */
   | _ => ty
   };
 let is_sum = ty =>
   switch (sum_body(ty).term) {
   | Sum(_)
   | Unknown(_) => true
+  /* Only a sum or an unfinished definition permits readonly. */
   | _ => false
   };
 let hidden_sum = (ty: TermBase.Typ.t) => {
@@ -137,6 +139,7 @@ let hidden_sum = (ty: TermBase.Typ.t) => {
     switch (ty.term) {
     | Rec(_, body) => parameters(body)
     | TypAbs(tp, _) => TermBase.TPat.binders_of(tp)
+    /* Only an abstraction binds parameters here. */
     | _ => []
     };
   Hidden(parameters(ty), Some(ty));
@@ -373,6 +376,7 @@ let has_unknown_type = (item: t): bool =>
   (
     switch (item.term) {
     | SigType(_) => false
+    /* Only a type member may omit its definition deliberately. */
     | _ => true
     }
   )

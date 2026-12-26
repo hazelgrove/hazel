@@ -288,6 +288,7 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
       =>
         if (switch (name.term) {
             | TypeMember(_) => true
+            /* All other names must be readable in the current context. */
             | _ => false
             }) {
           Some(

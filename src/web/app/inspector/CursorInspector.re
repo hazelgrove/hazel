@@ -1952,6 +1952,7 @@ let sig_view =
       let head =
         switch (user_term.term) {
         | SigType(_, tp, _) => Typ.pretty_print_tvar(tp)
+        /* Only a written type declaration supplies the parameter spelling. */
         | _ => name
         };
       switch (patterns) {

@@ -661,10 +661,15 @@ let weak_head_normalize:
 /* The members of a closed signature, each read on its own: a reference to a
    sibling (`this.T`, `this.I.T`) is replaced by the member's definition or,
    given the module path [self] the signature is read through, by the member of
-   that path (`self.T`, `self.I.T`). Every reading of a member's type goes
-   through here. */
+   that path (`self.T`, `self.I.T`). For a single projection use value_members or
+   member_definition. */
 let sig_members:
   (~self: t=?, Grammar.signature(IdTagged.IdTag.t)) => list(Sig.member);
+/* Labels for completion and a lookup that reads only the requested member
+   when the module has a path. */
+let value_members:
+  (~self: t=?, TermBase.signature) => (list(string), string => option(t));
+let path_has_signature: (Ctx.t, t) => bool;
 
 /* [ty], the type of an item of a signature, with [f] of each reference to another
    member of that signature in its place, given the reference itself as a type. */

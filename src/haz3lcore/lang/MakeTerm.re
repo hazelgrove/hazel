@@ -1883,8 +1883,10 @@ and mod_ = unsorted => {
           Grammar.ModType(q, p, d),
           ids(unsorted) @ IdTagged.ids(inner),
         )
+      /* Only the three binding forms take a single prefix. */
       | _ => (mod_term(unsorted), ids(unsorted))
       };
+    /* All other item syntax is read by mod_term. */
     | _ => (mod_term(unsorted), ids(unsorted))
     };
   let lexeme = take_lexeme();
@@ -1960,8 +1962,10 @@ and sig_ = unsorted => {
           Grammar.SigModule(q, p),
           ids(unsorted) @ IdTagged.ids(inner),
         )
+      /* Only an unqualified declaration can take this prefix. */
       | _ => (sig_term(unsorted), ids(unsorted))
       };
+    /* All other signature syntax is read by sig_term. */
     | _ => (sig_term(unsorted), ids(unsorted))
     };
   let lexeme = take_lexeme();

@@ -156,6 +156,16 @@ let module_members = (n: int): string => {
   );
 };
 
+/* Each use inspects the same readonly sum in a growing signature. */
+let readonly_members = (n: int): string => {
+  let each = (sep, f) => String.concat(sep, List.init(n, f));
+  Printf.sprintf(
+    "module M = { readonly type T = + C(Int); %s } in [%s]",
+    each("; ", i => Printf.sprintf("let x%d : T = C(%s)", i, lit(i))),
+    each(", ", Printf.sprintf("(case M.x%d | C(k) => k end)")),
+  );
+};
+
 /* module M0 = { type T = Int; let x : T = 1000 } in
    module M1 = { type T = M0.T; let x : T = M0.x + 1001 } in ... M{n-1}.x
    Each type is a path to the one before. */
@@ -527,6 +537,13 @@ let all: list(t) = [
     text: labeled_tuple,
     edit_after: middle_lit,
     largest: 256,
+    probed: false,
+  },
+  {
+    name: "readonly members",
+    text: readonly_members,
+    edit_after: middle_lit,
+    largest: 64,
     probed: false,
   },
   {

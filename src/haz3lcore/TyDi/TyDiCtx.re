@@ -136,6 +136,7 @@ let pattern_constructors = (scope, ty): list(TyDiSuggestion.t) =>
                  ),
              },
            )
+         /* A malformed entry or a constructor already in scope adds no suggestion. */
          | _ => None,
      );
 
