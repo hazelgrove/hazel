@@ -774,7 +774,10 @@ let opener_schedule =
               when
                 Tile.is_complete(t) && meets_member_head(~before=idx, arr, j) =>
             skip(j + 1)
-          | _ => back(j - 1)
+          | Tile(_)
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => back(j - 1)
           };
         };
       back(idx - 1);
@@ -2397,7 +2400,7 @@ let rec complete_segment =
                         t.children,
                       ),
                   });
-                | p => p
+                | (Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p => p
                 },
             reassembled,
           );
@@ -2948,7 +2951,8 @@ let strip_edge_grout =
   let rec drop = (sg: Segment.t) =>
     switch (sg) {
     | [Piece.Grout(_) as p, ...tl] when !had(p) => drop(tl)
-    | _ => sg
+    | [Grout(_) | Tile(_) | Secondary(_) | Projector(_), ..._]
+    | [] => sg
     };
   let completed = leading ? drop(completed) : completed;
   trailing ? completed |> List.rev |> drop |> List.rev : completed;
@@ -2961,7 +2965,8 @@ let ran_off_end = (item: Segment.t, completed: Segment.t): bool =>
       when Id.equal(t0.id, t1.id) =>
     Tile.r_shard(t1) > Tile.r_shard(t0)
   | (Some(p0), Some(p1)) => !Id.equal(Piece.id(p0), Piece.id(p1))
-  | _ => false
+  | (None, _)
+  | (_, None) => false
   };
 
 let items_widened: ref(int) = ref(0); /* observability for tests */
@@ -3051,7 +3056,9 @@ let spilled_closer = (seg: Segment.t): bool =>
         && at_members(
              snd(Mold.nibs(~index=Tile.l_shard(t) - 1, Tile.mold(t))).sort,
            )
-      | _ => false,
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => false,
     seg,
   );
 
