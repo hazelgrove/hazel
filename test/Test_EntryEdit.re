@@ -623,6 +623,32 @@ let laws = (root: Sort.t) => {
   let locality = {
     module F = Test_RoundtripFuzz;
     let programs = F.item_programs(~root);
+    let check_tail = tail => {
+      let head =
+        List.drop_last_exn(
+          read(
+            mod_root
+              ? "let x = 1;\nlet y = 2;\n0" : "let x = 1 in\nlet y = 2 in\n0",
+          ),
+        );
+      let ids =
+        List.filter_map(head, ~f=p =>
+          (mod_root ? MemberLines.is_member_head(p) : Segment.is_in_tile(p))
+            ? Some(Piece.id(p)) : None
+        );
+      let out =
+        edit(
+          head @ tail,
+          [List.hd_exn(ids)],
+          Move(After(List.last_exn(ids))),
+        ).
+          program;
+      require(
+        "changed suffix",
+        out,
+        Segment.ptr_eq(tail, List.drop(out, List.length(head))),
+      );
+    };
     QuickAndSlow.law(
       ~quick=1,
       ~count=60,
@@ -630,36 +656,16 @@ let laws = (root: Sort.t) => {
       F.edits_of(programs),
       drawing => {
         let (_, z) = F.edited(~root, programs, ~edit=F.wide_edit, drawing);
-        let tail = MakeTerm.semantic_source(z);
-        let head =
-          List.drop_last_exn(
-            read(
-              mod_root
-                ? "let x = 1;\nlet y = 2;\n0" : "let x = 1 in\nlet y = 2 in\n0",
-            ),
-          );
-        let ids =
-          List.filter_map(head, ~f=p =>
-            (
-              mod_root ? MemberLines.is_member_head(p) : Segment.is_in_tile(p)
-            )
-              ? Some(Piece.id(p)) : None
-          );
-        let out =
-          edit(
-            head @ tail,
-            [List.hd_exn(ids)],
-            Move(After(List.last_exn(ids))),
-          ).
-            program;
-        require(
-          "changed suffix",
-          out,
-          Segment.ptr_eq(tail, List.drop(out, List.length(head))),
-        );
+        check_tail(MakeTerm.semantic_source(z));
         true;
       },
-    );
+    )
+    @ [
+      test_case(
+        name("a stray closer must not wrap the moved rows"), `Quick, () =>
+        check_tail(Test_CompletionLaw.typed(~root, "0}"))
+      ),
+    ];
   };
   /* Out past the module, then back to the original slot. Vary the
      member, including the last, where the semicolon changes sides. */

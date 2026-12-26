@@ -490,6 +490,27 @@ let keep_written = (~source, ~completed, ~touched, result) =>
          }
        );
   };
+/* A stray closing shard late in a program can make completion wrap
+   everything before it in an invisible opener. A permutation within
+   the already closed prefix needs none of that repair. Use the same
+   item cuts and open-end test as completion. */
+let in_closed_prefix = (~root, source, ids, op) =>
+  switch (op) {
+  | Move(Before(d) | After(d)) =>
+    let prefix =
+      Segment.top_items(source)
+      |> List.take_while(~f=ps =>
+           Segment.deep_tile_complete(ps)
+           && !CanonicalCompletion.has_open_end(~sort=root, ps)
+         )
+      |> List.concat_map(~f=ps => List.map(ps, ~f=Piece.id))
+      |> Id.Set.of_list;
+    Id.Set.is_subset(Id.Set.of_list([d, ...ids]), ~of_=prefix);
+  | Move(Into(_))
+  | Delete
+  | Duplicate => false
+  };
+
 let apply = (~root, program, ids, op) =>
   try({
     let id = need(Missing, List.hd(ids));
@@ -498,7 +519,8 @@ let apply = (~root, program, ids, op) =>
     let completed =
       CanonicalCompletion.for_editor(~root, source).completed_seg;
     let program =
-      if (Segment.ptr_eq(source, completed)) {
+      if (Segment.ptr_eq(source, completed)
+          || in_closed_prefix(~root, source, ids, op)) {
         source;
       } else {
         EditIdentity.restore(source, SpaceNormalize.go(completed));
@@ -599,7 +621,7 @@ let apply = (~root, program, ids, op) =>
         switch (op) {
         | Move(_) =>
           Indentation.follow_comments(
-            ~before=Indentation.comment_columns(before),
+            ~before=Indentation.comment_columns(source),
             program,
           )
         | Duplicate
