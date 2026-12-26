@@ -4990,7 +4990,8 @@ let rec drop_crossed_parens =
       /* An unfinished definition with an equals sign needs grouping
          in a module, or it turns into a declaration. Its missing `in`
          cannot take the closing paren. */
-      || (!Tile.has_end(Right, t) && !(Tile.is_definition_form(t) && Tile.r_shard(t) == 1))
+      || !Tile.has_end(Right, t)
+      && !(Tile.is_definition_form(t) && Tile.r_shard(t) == 1)
       || List.exists(t.children, ~f=List.exists(~f=is_open))
     | Grout(_)
     | Secondary(_)
@@ -5334,11 +5335,18 @@ let rec strip_synthesized_shards =
         let acc =
           if (is_exact || first == 0) {
             List.rev_append(emitted, acc);
-          } else if (Tile.has_label(t, Token.tuple_lbl) && !List.is_empty(acc)) {
+          } else if (Tile.has_label(t, Token.tuple_lbl)
+                     && !List.is_empty(acc)) {
             /* Start the partition where the reader supplied the opening
                paren. On one line the closer can also take the preceding
                operand or function: x) and y) on successive lines. */
-            List.rev_append(emitted, [Piece.Secondary(mk_newline(Id.mk())), ...List.drop_while(acc, ~f=Piece.is_secondary)]);
+            List.rev_append(
+              emitted,
+              [
+                Piece.Secondary(mk_newline(Id.mk())),
+                ...List.drop_while(acc, ~f=Piece.is_secondary),
+              ],
+            );
           } else {
             append_spaced(~secondary, acc, emitted);
           };

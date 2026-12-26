@@ -3800,26 +3800,45 @@ let hole_operator_tests = (
   "ExpToSegment.HoleOperators",
   [
     reads_back_test("debug (x in 1", "debug (x in 1"),
-    test_case("A missing type operand prints stably", `Quick, () => {
-      let reprint = text =>
-        Option.value_exn(Parser.to_term(text, ~root=Exp))
-        |> exp_to_segment
-        |> Printer.of_segment(~holes="?");
-      let once = reprint("let x : !!! () = 1 in 1");
-      check(string, "second print", once, reprint(once));
-    }),
-    test_case("A type hole stays one module member", `Quick, () => {
-      let read = t => Option.value_exn(Parser.to_term(t, ~root=Exp));
-      let text = "{ type t = (a  b) }";
-      let original = read(text);
-      let bare = Exp.map_term(~f_typ=(go, t) => switch (t.term) {
-        | Parens(t) => go(t)
-        | _ => go(t)
-      }, original);
-      let printed = print_seg(exp_to_segment(bare));
-      check(string, "closed before the next item", text, printed);
-      check(bool, "read back", true, Printed.equal.exp(original, read(printed)));
-    }),
+    test_case(
+      "A missing type operand prints stably",
+      `Quick,
+      () => {
+        let reprint = text =>
+          Option.value_exn(Parser.to_term(text, ~root=Exp))
+          |> exp_to_segment
+          |> Printer.of_segment(~holes="?");
+        let once = reprint("let x : !!! () = 1 in 1");
+        check(string, "second print", once, reprint(once));
+      },
+    ),
+    test_case(
+      "A type hole stays one module member",
+      `Quick,
+      () => {
+        let read = t => Option.value_exn(Parser.to_term(t, ~root=Exp));
+        let text = "{ type t = (a  b) }";
+        let original = read(text);
+        let bare =
+          Exp.map_term(
+            ~f_typ=
+              (go, t) =>
+                switch (t.term) {
+                | Parens(t) => go(t)
+                | _ => go(t)
+                },
+            original,
+          );
+        let printed = print_seg(exp_to_segment(bare));
+        check(string, "closed before the next item", text, printed);
+        check(
+          bool,
+          "read back",
+          true,
+          Printed.equal.exp(original, read(printed)),
+        );
+      },
+    ),
     /* Two operators side by side do not read as one. */
     reads_back_test("1 !: -2", "1 !: - 2"),
     reads_back_test("1: -2", "1:? - 2"),
@@ -3954,6 +3973,8 @@ let incomplete_layout_tests = (
       "type t = Int",
       "type T = Int\n1",
       "1, 2)",
+      "x + let y = (b in 1",
+      "x)\ny)",
       "[1 + (2, 3",
       "(1\n2",
       "case 1 | x => 2\n3",
