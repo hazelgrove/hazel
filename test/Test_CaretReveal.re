@@ -72,7 +72,11 @@ let page: Js.Unsafe.any =
           left:code.getBoundingClientRect().left+parseFloat(caret.style.left),
           height:20, width:10});
         caret.from = '';
-        caret.animate = frames => { caret.from = frames[0].transform; };
+        caret.plays = 0;
+        caret.animate = frames => {
+          caret.from = frames[0].transform;
+          ++caret.plays;
+        };
       }
       return {main, box, caret};
     })|},
@@ -147,7 +151,11 @@ let frame = () =>
     close("no vertical scroller", 150., Js.Unsafe.get(main, "scrollTop"));
   });
 
-let glide = () =>
+let glide = () => {
+  /* A hidden page can request an entrance before the caret exists and
+     a move when it does, with no layout in between. */
+  Web.Animation.request([Web.Animation.Actions.move("caret")]);
+  Web.Animation.go();
   on_page(
     ~glide=true,
     (_, _, caret) => {
@@ -171,9 +179,11 @@ let glide = () =>
       let (_, start) =
         Web.Animation.Keyframes.transform_translate(-30., 40.);
       check(string, "start at the old screen position", start, from());
+      check(int, "one glide this frame", 1, Js.Unsafe.get(caret, "plays"));
       check(option(string), "play after reads", Some(""), during_reads^);
     },
   );
+};
 
 /* The scroll nearest the old one that fits the row inside both margins
    is its projection onto the interval of acceptable scroll positions.

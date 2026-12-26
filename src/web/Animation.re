@@ -130,9 +130,8 @@ type transition_internal = {
   box: option(box),
 };
 
-/* Elements and their corresponding animations are tracked
- * here between when the action is used (`request`) and
- * when the animation is executed (`go`) */
+/* Keep the latest request for each element until layout. More than
+   one display can run before the page becomes visible again. */
 let tracked_elems: ref(list(transition_internal)) = ref([]);
 
 let animate_elem = (({ box, animate, _ }, elem, new_box)): unit =>
@@ -196,7 +195,7 @@ let caret_glide_available = (): bool => {
 
 /* Request animations. Call this during the MVU update */
 let request = (transitions: list(transition)): unit => {
-  tracked_elems :=
+  let requested =
     List.map(
       ~f=
         ({ id, animate }: transition) =>
@@ -206,8 +205,11 @@ let request = (transitions: list(transition)): unit => {
             animate,
           },
       transitions,
-    )
-    @ tracked_elems^;
+    );
+  tracked_elems :=
+    List.stable_dedup(requested @ tracked_elems^, ~compare=(a, b) =>
+      String.compare(a.id, b.id)
+    );
 };
 
 module Keyframes = {
