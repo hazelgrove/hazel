@@ -1354,6 +1354,10 @@ let tests = [
         "module M : { type U = Int } = { type U = Int } in M",
       ),
       module_elaboration(
+        "A member hidden inside a nested signature",
+        "module M : { type U = Bool; let x : { let y : U; type U = Int } } = { type U = Bool; let x = { let y = true; type U = Int } } in M",
+      ),
+      module_elaboration(
         "A signature referring to a sibling",
         "module M : { type T = Int; let x : T } = { type T = Int; let x = 1 } in M",
       ),
