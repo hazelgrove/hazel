@@ -214,13 +214,14 @@ and sig_item =
   | SigItemModule(mpat);
 let nonascii_name_chars: list(string);
 let nonascii_name_suffix: QCheck.Gen.t(string);
+/* Tokens that read as one invalid token in every sort */
+let invalid_token_examples: list(string);
 let gen_constructor_ident: (~minimal_idents: bool) => QCheck.Gen.t(string);
 let gen_ident: (~minimal_idents: bool) => QCheck.Gen.t(string);
 let gen_sized_array: int => QCheck.Gen.t(array(int));
 let gen_non_singleton_array: int => QCheck.Gen.t(array(int));
 let gen_non_empty_array: int => QCheck.Gen.t(array(int));
 let gen_tpat: (~minimal_idents: bool) => QCheck.Gen.t(tpat);
-let invalid_token_examples: list(string);
 let gen_string_literal: QCheck.Gen.t(string);
 let gen_float_literal: QCheck.Gen.t(float);
 let gen_exp_sized: (~minimal_idents: bool, int) => QCheck.Gen.t(exp);
