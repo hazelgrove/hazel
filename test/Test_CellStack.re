@@ -900,6 +900,280 @@ let empty_module = () => {
   });
 };
 
+module F = Test_RoundtripFuzz;
+
+/* Measure the original brace in the whole source, independently of
+   the zipper cut. An incomplete tile has no enclosing pair. */
+let encloses = (body, m, z) => {
+  let e = U.scratchpad_of(m).editor.editor.editor;
+  let measured = e.syntax.measured;
+  let here = Zipper.Caret.point(measured, z);
+  !List.exists(e.syntax.missing_shards, ~f=t => Id.equal(t.id, body))
+  && Option.exists(Measured.find_opt_by_id(body, measured), ~f=span =>
+       Util.Point.compare(span.origin, here) < 0
+       && Util.Point.compare(here, span.last) < 0
+     );
+};
+
+let check_scope = (body, m) => {
+  let expected = encloses(body, m, zipper(m));
+  if (!Bool.equal(expected, inside(body, m))
+      || !expected
+      && !List.is_empty(ids(m))) {
+    QCheck.Test.fail_reportf(
+      "expected inside=%b at %s",
+      expected,
+      U.text_of(m),
+    );
+  };
+  switch (Program.within(body, zipper(m))) {
+  | Some((members, put)) when expected =>
+    if (!Poly.equal(put(members), zipper(m))) {
+      QCheck.Test.fail_report("cut lost the path or changed the caret");
+    }
+  | None when !expected => ()
+  | Some(_)
+  | None => QCheck.Test.fail_report("cut disagrees with the measured brace")
+  };
+};
+let zoom_law =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=100,
+    "a zoom follows the caret inside the measured braces and edits the whole program",
+    QCheck.(pair(bool, F.edits_of(F.item_programs(~root=Mod)))),
+    ((mod_root, (i, n, ns))) => {
+      let root = mod_root ? Sort.Mod : Exp;
+      let examples = F.item_programs(~root=Mod);
+      let text =
+        switch (n mod 6) {
+        | 0 => ""
+        | 1
+        | 2 => "let x = 1"
+        /* Include unfinished members, comments, definitions and further modules. */
+        | _ => examples[i]
+        };
+      let nested = n mod 2 == 0;
+      let module_ = "module M = {" ++ text ++ "}";
+      let head = nested ? "module Outer = {" ++ module_ ++ "}" : module_;
+      let src = head ++ (mod_root ? "; 2" : " in 2");
+      with_slide(
+        ~root,
+        ~typed=true,
+        src,
+        (step, m, rows) => {
+          let step = (m, a) =>
+            try(step(m, a)) {
+            | Action.Failure.Exception(_) => m
+            };
+          let outer = List.hd_exn(rows);
+          let entry = nested ? List.hd_exn(outer.children) : outer;
+          switch (entry.body) {
+          | None =>
+            /* An unfinished member can take the closing brace itself. */
+            if (n mod 6 < 3) {
+              QCheck.Test.fail_report("no module in " ++ src);
+            }
+          | Some(body) =>
+            let zoom = step(m, act(Zoom(body)));
+            if (!inside(body, zoom)) {
+              QCheck.Test.fail_report("could not enter " ++ src);
+            };
+            let at =
+              switch (n mod 6) {
+              | 1 => zoom
+              | 2 => selected(step, zoom, Move(End))
+              /* Vary both row and column inside the local editor. */
+              | _ =>
+                step(
+                  zoom,
+                  act(
+                    In(
+                      body,
+                      point(
+                        n mod 4,
+                        Option.value(List.hd(ns), ~default=0) mod 18,
+                      ),
+                    ),
+                  ),
+                )
+              };
+            check_scope(body, at);
+            let actions =
+              switch (n mod 6) {
+              | 1 => [Action.Destruct(Local(Left, ByChar))]
+              | 2 => [Action.Destruct(Local(Right, ByChar))]
+              | 3 => [
+                  Action.Select(All),
+                  Destruct(Local(Left, ByChar)),
+                  Insert("1"),
+                ]
+              /* Only edits, since a move or selection in the module has its own edges. */
+              | _ =>
+                List.concat_map(ns, ~f=F.wide_edit)
+                |> List.filter(
+                     ~f=
+                       fun
+                       | Action.Insert(_)
+                       | Paste(_)
+                       | Destruct(_)
+                       | Cut => true
+                       /* Non-text actions depend on the local selection and focus. */
+                       | _ => false,
+                   )
+              };
+            List.fold(actions, ~init=at, ~f=(m, a) =>
+              if (!inside(body, m)) {
+                m;
+              } else {
+                let z = zipper(m);
+                let edge = d =>
+                  Selection.is_empty(z.selection)
+                  && !
+                       Option.exists(
+                         Move.by_char(d, z),
+                         ~f=encloses(body, m),
+                       );
+                let blocked =
+                  switch (a) {
+                  | Destruct(Local(d, _)) => edge(d)
+                  | Cut => edge(Left)
+                  /* Other actions, including select all, are handled normally. */
+                  | _ => false
+                  };
+                let owed = Grout.suppressed_space^;
+                let actual = selected(step, m, a);
+                switch (a) {
+                | Select(_) => ()
+                /* The same range in the whole editor sees both neighbours. */
+                | _ =>
+                  let expected =
+                    blocked
+                      ? m
+                      : Grout.keeping_owed_space(() => {
+                          Grout.suppressed_space := owed;
+                          step(
+                            step(m, act(ZoomOut)),
+                            Globals(ActiveEditor(a)),
+                          );
+                        });
+                  if (!Poly.equal(site(actual), site(expected))) {
+                    QCheck.Test.fail_reportf(
+                      "%s in %s: %s instead of %s",
+                      Action.show(a),
+                      src,
+                      U.text_of(actual),
+                      U.text_of(expected),
+                    );
+                  };
+                };
+                check_scope(body, actual);
+                actual;
+              }
+            )
+            |> ignore;
+          };
+        },
+      );
+      true;
+    },
+  );
+
+/* Choose a caret by walking the whole zipper backwards. A closing
+   brace, an incomplete head and an empty body are all possible. */
+let within_law =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=150,
+    "within and put preserve the zipper of each enclosing module",
+    QCheck.(triple(bool, int_bound(80), int_bound(24))),
+    ((mod_root, i, n)) => {
+      let root = mod_root ? Sort.Mod : Exp;
+      let corpus = F.item_programs(~root);
+      let src = corpus[i mod Array.length(corpus)];
+      let z = CorpusUtil.typed_zipper(~root, src);
+      let caret = F.position(z, n);
+      List.iter(caret.relatives.ancestors, ~f=((a: Ancestor.t, _)) =>
+        if (Option.is_some(
+              ItemSpans.module_body(Tile(Ancestor.zip([], a))),
+            )) {
+          switch (Program.within(a.id, caret)) {
+          | Some((inner, put)) when Poly.equal(put(inner), caret) => ()
+          | Some(_)
+          | None => QCheck.Test.fail_report("lost the path through " ++ src)
+          };
+        }
+      );
+      true;
+    },
+  );
+
+/* The node receiving a key immediately after a click still has its
+   pre-click listeners. Trigger that node without a second render. */
+let first_key = () =>
+  with_slide("let x = 1 in\nlet y = x in\ny", (step, m, rows) => {
+    module H = Virtual_dom_test_helpers.Node_helpers;
+    open Js_of_ocaml;
+    let x = List.hd_exn(rows).id;
+    let y = List.nth_exn(rows, 1).id;
+    let m = step(step(m, act(Open(x))), act(Open(y)));
+    let scratch =
+      switch (m.current.editors) {
+      | Scratch(s) => s
+      /* with_slide always installs a scratchpad. */
+      | _ => fail("no scratchpad")
+      };
+    let sent = ref([]);
+    let node =
+      ScratchMode.View.view(
+        ~globals=m.current.globals,
+        ~signal=_ => Ui_effect.Ignore,
+        ~inject=
+          a => {
+            sent := [a, ...sent^];
+            Ui_effect.Ignore;
+          },
+        ~inject_explainthis=_ => Ui_effect.Ignore,
+        ~selected=Some(Cell(MainEditor)),
+        scratch,
+      )
+      |> Virtual_dom.Vdom.Node.div
+      |> H.unsafe_convert_exn
+      |> H.select_first_exn(
+           ~selector=".program-cell:not(.current) .code-editor",
+         );
+    let js = Js.Unsafe.inject;
+    let ignore = js(Js.wrap_callback(() => ()));
+    H.trigger(
+      node,
+      ~event_name="onkeydown",
+      ~extra_fields=[
+        ("key", js(Js.string("7"))),
+        ("code", js(Js.string("Digit7"))),
+        ("shiftKey", js(Js._false)),
+        ("ctrlKey", js(Js._false)),
+        ("altKey", js(Js._false)),
+        ("metaKey", js(Js._false)),
+        ("preventDefault", ignore),
+        ("stopPropagation", ignore),
+      ],
+    );
+    check(
+      bool,
+      "the still inactive x received the key",
+      true,
+      List.exists(
+        sent^,
+        ~f=
+          fun
+          | ScratchMode.Update.Stack(In(id, Perform(Insert("7")))) =>
+            Id.equal(id, x)
+          /* Other page actions do not insert this key. */
+          | _ => false,
+      ),
+    );
+  });
+
 let tests = (
   "Cell stack",
   [
@@ -914,7 +1188,10 @@ let tests = (
       `Quick,
       empty_module,
     ),
+    test_case("listener before the first selected frame", `Quick, first_key),
   ]
+  @ within_law
+  @ zoom_law
   @ reversal
   @ key_law
   @ [
