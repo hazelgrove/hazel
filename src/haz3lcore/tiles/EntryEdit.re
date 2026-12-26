@@ -142,8 +142,6 @@ let block = (lv: S.level, finish) => {
           j > h && Piece.is_secondary(arr[j - 1]) ? trim(j - 1) : j;
         let end_ = trim(b);
         let stop = Option.value_map(sp.sep, ~default=end_, ~f=i => i + 1);
-        let limit =
-          k + 1 == Array.length(lv.spans) ? n : fst(lv.spans[k + 1].core);
         /* ItemSpans may count this comment in the following slice. */
         let through =
           skip(
@@ -180,7 +178,7 @@ let block = (lv: S.level, finish) => {
           sep: slice(lv, end_, stop),
           trail: slice(lv, stop, last),
         };
-        start := max(last, min(limit, stop));
+        start := last;
         item;
       },
     )
@@ -192,13 +190,15 @@ let block = (lv: S.level, finish) => {
     sort: lv.sort,
     finish,
     terminated:
-      List.exists(List.last(items) |> Option.to_list, ~f=i =>
-        !List.is_empty(i.sep)
-      ),
+      Option.exists(List.last(items), ~f=i => !List.is_empty(i.sep)),
   };
 };
 
-let render = (b, items) => {
+let render = (~permutation=false, b, items) => {
+  /* For a permutation keep every boundary in place, including a
+     missing member separator. No detour through an empty block. */
+  let slots = Array.of_list(b.items);
+
   let count = List.length(items);
   let first_gap =
     Option.value_map(List.hd(b.items), ~default=[], ~f=i => i.gap);
@@ -220,14 +220,19 @@ let render = (b, items) => {
       items,
       ~f=(k, i: item) => {
         let gap =
-          k == 0
-            ? first_gap
-            : List.is_empty(i.gap) || phys_equal(i.gap, first_gap)
-                ? fresh_gap(i.col) : i.gap;
+          permutation
+            ? slots[k].gap
+            : k == 0
+                ? first_gap
+                : List.is_empty(i.gap) || phys_equal(i.gap, first_gap)
+                    ? fresh_gap(i.col) : i.gap;
         let term =
           Sort.equal(b.sort, Mod)
             ? k + 1 < count || b.terminated : Poly.equal(i.kind, Stmt);
-        let sep = term ? List.is_empty(i.sep) ? [semi(b.sort)] : i.sep : [];
+        let sep =
+          permutation && Sort.equal(b.sort, Mod)
+            ? slots[k].sep
+            : term ? List.is_empty(i.sep) ? [semi(b.sort)] : i.sep : [];
         gap @ i.above @ i.body @ sep @ i.trail;
       },
     );
@@ -261,24 +266,26 @@ let locate = (program, id) => {
             i >= fst(sp.core) && i < snd(sp.core) ? Some(j) : None
           );
         let j = need(Incomplete, at);
-        let (lv, finish) =
-          switch (S.chain(lv, j)) {
-          | None => (lv, finish)
-          | Some(chain) =>
-            let (a, b) = lv.spans[j].core;
-            (
-              chain,
-              (
-                ps =>
-                  finish(
-                    slice(lv, 0, a)
-                    @ ps
-                    @ slice(lv, b, Array.length(lv.pieces)),
-                  )
-              ),
-            );
-          };
-        Some(block(lv, finish));
+        let inside = (a, b, inner) =>
+          Some(
+            block(inner, ps =>
+              finish(
+                slice(lv, 0, a) @ ps @ slice(lv, b, Array.length(lv.pieces)),
+              )
+            ),
+          );
+        /* A member head holds its pattern, but its value follows it
+           in the same segment. As in Outline.nested, read local
+           definitions in that expression, not in the member list. */
+        switch (S.chain(lv, j), S.site_of(lv, j)) {
+        | (Some(chain), _) =>
+          let (a, b) = lv.spans[j].core;
+          inside(a, b, chain);
+        | (None, Some(Run(_, a, b)))
+            when Sort.equal(sort, Mod) && i >= a && i < b =>
+          inside(a, b, S.top(~root=Exp, ~ends=Read, slice(lv, a, b)))
+        | _ => Some(block(lv, finish)) /* the head or an ordinary item */
+        };
       } else {
         switch (p) {
         | Tile(t) =>
@@ -406,6 +413,32 @@ let into = (b, k, i: item, taken) => {
   );
 };
 
+/* When an unfinished last binding goes before another item it needs
+   its own closing delimiter. Ask completion for just that tile. */
+let close = (i: item) =>
+  if (Sort.equal(i.sort, Exp)
+      && Poly.equal(i.kind, Def)
+      && !List.exists(i.body, ~f=Segment.is_in_tile)) {
+    let ps =
+      need(
+        Incomplete,
+        CanonicalCompletion.materialize_one(~sort=Exp, i.body, i.id),
+      );
+    switch (ps) {
+    | [p, ...tail]
+        when
+          Segment.is_in_tile(p)
+          && Id.equal(Piece.id(p), i.id)
+          && List.for_all(tail, ~f=Piece.is_grout) => {
+        ...i,
+        body: [p],
+      }
+    | _ => refuse(Incomplete) /* other text would be swallowed */
+    };
+  } else {
+    i;
+  };
+
 let apply = (program, ids, op) =>
   try({
     let id = need(Missing, List.hd(ids));
@@ -416,25 +449,17 @@ let apply = (program, ids, op) =>
     if (List.length(taken) != List.length(ids)) {
       refuse(NotSiblings);
     };
-    List.iter(
-      taken,
-      ~f=i => {
-        if (Poly.equal(i.kind, Tail)) {
-          refuse(Result);
-        };
-        if (Sort.equal(i.sort, Exp)
-            && Poly.equal(i.kind, Def)
-            && !List.exists(i.body, ~f=Segment.is_in_tile)) {
-          refuse(Incomplete);
-        };
-      },
+    List.iter(taken, ~f=i =>
+      if (Poly.equal(i.kind, Tail)) {
+        refuse(Result);
+      }
     );
     let first = List.hd_exn(taken);
     let (program, focus) =
       switch (op) {
       | Delete => (render(b, rest), Option.map(List.hd(rest), ~f=i => i.id))
       | Duplicate =>
-        let copies = List.map(taken, ~f=copy);
+        let copies = List.map(taken, ~f=i => copy(close(i)));
         let (k, _) = target(b, List.last_exn(taken).id);
         let (left, right) = List.split_n(b.items, k + 1);
         (render(b, left @ copies @ right), Some(List.hd_exn(copies).id));
@@ -450,16 +475,41 @@ let apply = (program, ids, op) =>
             )) {
           refuse(InsideSelection);
         };
-        let to_ = locate(render(b, rest), dest);
-        let (k, there) = target(to_, dest);
+        let taken = List.map(taken, ~f=close);
+        let local = List.findi(rest, ~f=(_, r) => Id.equal(r.id, dest));
+        let (to_, k, there) =
+          switch (local, place) {
+          | (Some((k, there)), Before(_) | After(_)) => (b, k, there)
+          | _ =>
+            /* The destination might be an ancestor of the source. */
+            let to_ = locate(render(b, rest), dest);
+            let (k, there) = target(to_, dest);
+            (to_, k, there);
+          };
+        let put = k =>
+          if (phys_equal(b, to_)) {
+            let (left, right) = List.split_n(rest, k);
+            render(~permutation=true, b, left @ taken @ right);
+          } else {
+            insert(to_, k, there.col, taken);
+          };
         let out =
           switch (place) {
-          | Before(_) => insert(to_, k, there.col, taken)
+          | Before(_) => put(k)
           | After(_) when Poly.equal(there.kind, Tail) => refuse(Result)
-          | After(_) => insert(to_, k + 1, there.col, taken)
+          | After(_) => put(k + 1)
           | Into(_) => into(to_, k, there, taken)
           };
         (out, Some(first.id));
+      };
+    /* Moving or deleting an open final binding can leave the previous
+       head without its result. Restore the editor's trailing hole. */
+    let program =
+      switch (List.find(List.rev(program), ~f=p => !Piece.is_secondary(p))) {
+      | Some(p) when Segment.is_in_tile(p) || Piece.is_semi(p) =>
+        program @ [Piece.mk_grout(Convex)]
+      | Some(_) => program
+      | None => [Piece.mk_grout(Convex), ...program]
       };
     Ok({
       program,
