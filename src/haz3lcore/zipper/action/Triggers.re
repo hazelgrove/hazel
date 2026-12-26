@@ -85,7 +85,7 @@ let refractor_of_invoke_token =
 };
 
 let exp_to_seg =
-  ExpToSegment.exp_to_segment(
+  ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
     ~settings={
       ...
         ExpToSegment.Settings.of_core(~inline=true, Language.CoreSettings.on),

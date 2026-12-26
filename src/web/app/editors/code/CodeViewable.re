@@ -179,7 +179,7 @@ let view_typ =
           )
         | None =>
           plain_typ
-          |> TypToSegment.typ_to_segment_for_view(~settings)
+          |> TypToSegment.typ_to_segment_for_view(~ctx=ExpToSegment.in_scope_everywhere, ~settings)
           |> view_segment(~globals)
         },
     typ,
@@ -187,4 +187,4 @@ let view_typ =
 };
 
 let view_any = (~globals: Globals.t, ~settings, any: Language.Any.t) =>
-  any |> ExpToSegment.any_to_segment(~settings) |> view_segment(~globals);
+  any |> ExpToSegment.any_to_segment(~ctx=ExpToSegment.in_scope_everywhere, ~settings) |> view_segment(~globals);

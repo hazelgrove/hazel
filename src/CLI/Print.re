@@ -19,7 +19,7 @@ let exp_to_segment_settings: ExpToSegment.Settings.t = {
 };
 
 let segmentize =
-  ExpToSegment.exp_to_segment(~settings=exp_to_segment_settings, _);
+  ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, ~settings=exp_to_segment_settings, _);
 
 /* What a program printed can be put into another. */
 let print = exp =>

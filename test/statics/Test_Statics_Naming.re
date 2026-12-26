@@ -594,7 +594,7 @@ let result = (source: string): string => {
       parse_exp(source),
     );
   let value = Test_Evaluator_Prelude.evaluate(elab);
-  Haz3lcore.ExpToSegment.exp_to_segment(
+  Haz3lcore.ExpToSegment.exp_to_segment(~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere, 
     ~settings={
       ...
         Haz3lcore.ExpToSegment.Settings.of_core(
@@ -962,7 +962,7 @@ let binders = ref(0);
 
 let rec gen_type = (~fuel, names, rs): string => {
   let sub = names => gen_type(~fuel=fuel - 1, names, rs);
-  switch (fuel <= 0 ? below(4, rs) : below(14, rs)) {
+  switch (fuel <= 0 ? below(4, rs) : below(18, rs)) {
   | 0 => "Int"
   | 1 => "Bool"
   | 4
@@ -976,6 +976,9 @@ let rec gen_type = (~fuel, names, rs): string => {
     incr(binders);
     let a = sprintf("a%d", binders^);
     sprintf("(poly %s -> %s)", a, sub(bind(a, ~types=[a], names)));
+  | 12 => sprintf("(+ A + B(%s))", sub(names))
+  | 13 => sprintf("(l=%s, m=%s)", sub(names), sub(names))
+  | 14 => "?"
   | 11 =>
     let x = pick(["T", "U"], rs);
     let def = sub(bind(x, names));
@@ -985,10 +988,14 @@ let rec gen_type = (~fuel, names, rs): string => {
   };
 };
 
-/* A binding, and the names after it. A type's own name is not used in its
-   definition, where it would mean the type itself. A module can be bound to
-   another's name, by `module` or by `let`. [abstract]: also a variable that
-   stands for no type. */
+/* A definition of [itself], in which that is the type itself, if it is in it. */
+let gen_definition = (~itself, names, rs): string => {
+  let ty = gen_type(~fuel=2, names, rs);
+  below(4, rs) == 0 ? sprintf("+ L + N(%s, %s)", ty, itself) : ty;
+};
+
+/* A binding, and the names after it. A module can be bound to another's name, by
+   `module` or by `let`. [abstract]: also a variable that stands for no type. */
 let gen_binding = (~abstract, names, rs): (string, names) =>
   switch (below(abstract ? 5 : 4, rs)) {
   | 4 =>
@@ -997,14 +1004,14 @@ let gen_binding = (~abstract, names, rs): (string, names) =>
   | 0 =>
     let x = pick(["T", "U", "V"], rs);
     (
-      sprintf("type %s = %s in ", x, gen_type(~fuel=2, bind(x, names), rs)),
+      sprintf("type %s = %s in ", x, gen_definition(~itself=x, bind(x, names), rs)),
       bind(x, ~types=[x], names),
     );
   | 1 =>
     let f = pick(["F", "G"], rs);
     let inside = bind("b", ~types=["b"], bind(f, names));
     (
-      sprintf("type %s(b) = %s in ", f, gen_type(~fuel=2, inside, rs)),
+      sprintf("type %s(b) = %s in ", f, gen_definition(~itself=f ++ "(b)", inside, rs)),
       bind(f, ~families=[f], names),
     );
   | 2 when !List.is_empty(names.modules) =>
@@ -1117,31 +1124,73 @@ let read = (ctx: Ctx.t, written: string): Typ.t =>
   | _ => Alcotest.fail("not an ascription: " ++ written)
   };
 
-let law = (~count, name, holds) =>
-  QCheck_alcotest.to_alcotest(
-    QCheck.Test.make(
-      ~name,
-      ~count,
-      QCheck.make(~print=source_of, gen_program),
-      program => {
-        let (ctx, ty) = last(source_of(program));
-        holds(program, ctx, ty);
-      },
-    ),
+let law = (~quick=3, ~count, name, holds) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    name,
+    QCheck.make(~print=source_of, gen_program),
+    program => {
+      let (ctx, ty) = last(source_of(program));
+      holds(program, ctx, ty);
+    },
   );
 
 let same = (what, a, b) =>
   String.equal(a, b)
   || QCheck.Test.fail_reportf("%s: %s, not %s", what, a, b);
 
+/* The names in [shown] with a tag, which tells them from the name as it is
+   read here. */
+let tagged = (shown: string): list(string) => {
+  let is_name = c => Char.is_alphanum(c) || Char.equal(c, '_');
+  String.to_list(shown)
+  |> List.fold(~init=("", []), ~f=((word, found), c) =>
+       is_name(c)
+         ? (word ++ Char.to_string(c), found)
+         : (
+           "",
+           Char.equal(c, '~') || Char.equal(c, '\'')
+             ? [word, ...found] : found,
+         )
+     )
+  |> snd;
+};
+
+/* The recursive types that [ctx] has names for. */
+let recursive_names = (ctx: Ctx.t): list(string) =>
+  List.filter_map(
+    ctx.entries,
+    ~f=
+      fun
+      | Ctx.TVarEntry({ name, kind: Singleton(def), _ })
+          when Option.is_some(Typ.recursive_head(def)) =>
+        Some(TyVar.written(name))
+      | _ => None,
+  );
+
 /* Whether what is shown reads as [ty]. No variable here stands for no type but
-   those bound in the type, so nothing needs a tag. */
+   those bound in the type, so a tag is only for a recursive type that is hidden
+   and has no other name. It is never written out as a `rec`, whose length has no
+   bound, where [ctx] has a name for it. */
 let reads_as = (ctx, ty, shown) =>
-  !String.exists(shown, ~f=c => Char.equal(c, '~') || Char.equal(c, '\''))
-  && Typ.equal_up_to_aliases(ctx, read(ctx, shown), ty)
+  (
+    switch (tagged(shown)) {
+    | [] => Typ.equal_up_to_aliases(ctx, read(ctx, shown), ty)
+    | [_, ..._] as names =>
+      List.for_all(
+        names,
+        ~f=List.mem(recursive_names(ctx), ~equal=String.equal),
+      )
+    }
+  )
+  && (
+    List.is_empty(recursive_names(ctx))
+    || !String.is_substring(shown, ~substring="rec ")
+  )
   || QCheck.Test.fail_reportf("shown as %s", shown);
 
-let laws = [
+let laws = List.concat([
   law(
     ~count=300,
     "a type written out is shown as it was written, where it was",
@@ -1230,7 +1279,7 @@ let laws = [
       );
     },
   ),
-];
+]);
 
 /* ==================== Messages ==================== */
 
@@ -1356,23 +1405,6 @@ let types_said =
   };
 };
 
-/* The names in [shown] with a tag, which tells them from the name as it is
-   read here. */
-let tagged = (shown: string): list(string) => {
-  let is_name = c => Char.is_alphanum(c) || Char.equal(c, '_');
-  String.to_list(shown)
-  |> List.fold(~init=("", []), ~f=((word, found), c) =>
-       is_name(c)
-         ? (word ++ Char.to_string(c), found)
-         : (
-           "",
-           Char.equal(c, '~') || Char.equal(c, '\'')
-             ? [word, ...found] : found,
-         )
-     )
-  |> snd;
-};
-
 /* Whether a signature in [ty] has a type member [name]. */
 let has_type_member = (ty: Typ.t, name: string): bool => {
   let found = ref(false);
@@ -1407,7 +1439,7 @@ let needs_tag = (ctx: Ctx.t, ty: Typ.t, name: string): bool => {
       switch (Ctx.lookup_tvar(ctx, x)) {
       | Some(Abstract | Called(_))
       | None => true
-      | Some(Singleton(_)) => false
+      | Some(Singleton(def)) => Option.is_some(Typ.recursive_head(def))
       }
     )
   );

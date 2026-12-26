@@ -11,7 +11,7 @@ open MenhirParser;
  */
 let show_core_exp = exp =>
   exp
-  |> ExpToSegment.exp_to_segment(
+  |> ExpToSegment.exp_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
        ~settings=ExpToSegment.Settings.editable(~inline=true),
        _,
      )
@@ -115,7 +115,7 @@ let arb_exp_full = (~size=?, ~fuel=?, ~loose_rules=false, ()) => {
  */
 let show_core_typ = typ =>
   typ
-  |> TypToSegment.typ_to_segment(
+  |> TypToSegment.typ_to_segment(~ctx=ExpToSegment.in_scope_everywhere, 
        ~settings=
          ExpToSegment.Settings.of_core(~inline=true, CoreSettings.off),
        _,
