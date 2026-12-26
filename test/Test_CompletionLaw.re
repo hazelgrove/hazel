@@ -1011,6 +1011,17 @@ let chain_gaps = [
   ),
 ];
 
+/* two forms are open, so completion reads the item twice: both times it starts
+   on a line indented by 3, though the item itself starts after an `in` */
+let indented_line_case =
+  test_case("two open brackets on an indented line", `Quick, () =>
+    completes(
+      ~root=Exp,
+      typed(~root=Exp, "   let a = 1 in (let b = (2\n  3"),
+      "   let a = 1 in (let b = (2) in ?)\n  3",
+    )
+  );
+
 /* an `in` goes where the member lacks an operator, though the next member
    lacks one too */
 let next_gap_case =
@@ -1171,6 +1182,7 @@ let tests = (
     member_two_case,
     opened_case,
     chain_case,
+    indented_line_case,
     next_gap_case,
     late_rules_case,
     regrouted,
