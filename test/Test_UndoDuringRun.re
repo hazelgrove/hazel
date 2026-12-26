@@ -739,10 +739,21 @@ let tests = (
         Test_WorkerServer.Loop.now := 0.;
         let results = () => {
           let result = cell(page).result;
+          /* The manual argument probe can stream before the call
+             returns. Its result drawer keeps the previous answer. */
+          let tail =
+            cell(page).editor.editor.state.zipper.refractors.tail_target;
+          let displayed = EvalResult.Model.dynamics(~tail, result);
+          let id = Option.value_exn(tail);
+          let ordinary =
+            Util.Id.Map.remove(displayed, id)
+            |> Util.Id.Map.data
+            |> List.concat;
+          let drawer =
+            Util.Id.Map.find(displayed, id) |> Option.value(~default=[]);
           let samples =
-            EvalResult.Model.probe_results(result)
-            |> Option.value_map(~default=[], ~f=Util.Id.Map.data)
-            |> List.concat
+            ordinary
+            @ drawer
             |> List.map(~f=({ value, _ }: Language.Sample.t) =>
                  switch (value.term) {
                  | Atom(Int(n)) => Bigint.to_string(n)
@@ -776,29 +787,32 @@ let tests = (
         };
         refresh(page);
         finish();
-        check_results("the first run", ("0", ["0", "passing"]));
+        check_results("the first run", ("0", ["0", "0", "passing"]));
 
         /* a run that has the worker's Ack, and has begun */
         let edit = () => {
           type_(page, "1");
           refresh(page);
-          check_results("asked", ("pending", ["0", "passing"]));
+          check_results("asked", ("pending", ["0", "0", "passing"]));
           run(0);
-          check_results("taken", ("pending", ["0", "passing"]));
+          check_results("taken", ("pending", ["0", "0", "passing"]));
           run(2);
-          check_results("begun", ("pending", ["0", "passing"]));
+          check_results("begun", ("pending", ["0", "0", "passing"]));
         };
         edit();
         Test_WorkerServer.Loop.now := first_stream_ms;
         run(1);
-        check_results("the first stream", ("pending", ["10", "failing"]));
+        check_results(
+          "the first stream",
+          ("pending", ["10", "0", "failing"]),
+        );
         finish();
-        check_results("the result", ("55", ["10", "failing"]));
+        check_results("the result", ("55", ["10", "55", "failing"]));
 
         act(page, undo);
         refresh(page);
         finish();
-        check_results("undone", ("0", ["0", "passing"]));
+        check_results("undone", ("0", ["0", "0", "passing"]));
         edit();
         switch (WorkerClient.latest_request^) {
         | None => fail("expected in-flight request")
