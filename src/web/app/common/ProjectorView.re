@@ -256,6 +256,7 @@ let send = (~activate=false, outlet: outlet, id, action) =>
 module ViewCache = {
   type entry = {
     sources: ProbeProj.sources(string),
+    program_value: bool,
     syntax: Segment.t,
     status: Model.status,
     font_metrics: FontMetrics.t,
@@ -291,6 +292,7 @@ module ViewCache = {
       e.sources,
       sources,
     )
+    && Bool.equal(e.program_value, data.info.program_value)
     && Poly.equal(e.core_settings, core_settings)
     && Poly.equal(e.open_menu, OpenMenu.of_probe(data.p.id))
     && Poly.equal(e.status, data.status)
@@ -620,6 +622,7 @@ let mk_view =
         {
           sources,
           syntax: info.syntax,
+          program_value: info.program_value,
           status,
           font_metrics,
           core_settings,

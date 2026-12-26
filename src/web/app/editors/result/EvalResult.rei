@@ -31,6 +31,8 @@ module Model: {
     settled: option(settled),
     display,
     theorems: Theorems.Model.t,
+    probe_steps: option(ProbeSteps.t),
+    measured_drawers: Util.Id.Map.t(int),
   };
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = {
@@ -72,6 +74,9 @@ module Update: {
   type t =
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
+    | ProbeStepperAction(StepperView.Update.t)
+    | ProbeStepperFocus(option(StepperView.Focus.t))
+    | DrawerRows(Util.Id.t, int)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(Language.ProgramResult.t(Language.ProgramResult.inner))
     | StartStreamingEval
@@ -88,6 +93,7 @@ module Update: {
       ~queue_worker: option(WorkerServer.Request.value => int),
       ~is_edited: bool,
       ~pinned: option(list(Language.Id.t)),
+      ~stepping: option(Language.Sample.span_ref)=?,
       Haz3lcore.CachedStatics.t,
       Model.t
     ) =>

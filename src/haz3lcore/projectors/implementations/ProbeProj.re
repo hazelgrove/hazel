@@ -1229,6 +1229,21 @@ let rich_probe_items = (ctx: probe_ctx, _sample: Sample.t): list(Node.t) =>
        )
   };
 
+let show_steps_action = (ctx: probe_ctx, sample: Sample.t) =>
+  div(
+    ~attrs=[
+      Attr.classes(["action-item", "show-steps-action"]),
+      Attr.on_pointerdown_js_of_ocaml(_ =>
+        Effect.Many([
+          Effect.Stop_propagation,
+          OpenMenu.close(sample_menu(ctx.id, sample)),
+          ctx.parent(Probe(ShowSteps(Sample.ref_of_sample(sample)))),
+        ])
+      ),
+    ],
+    [text("Show steps")],
+  );
+
 let sample_primary_actions =
     (
       ctx: probe_ctx,
@@ -1237,7 +1252,16 @@ let sample_primary_actions =
       sample: Sample.t,
     )
     : list(Node.t) => {
-  let rich_items = include_rich ? rich_probe_items(ctx, sample) : [];
+  let rich_items =
+    (
+      switch (ctx.p_info.statics) {
+      | Some(InfoExp(_)) when !ctx.read_only => [
+          show_steps_action(ctx, sample),
+        ]
+      | _ => []
+      }
+    )
+    @ (include_rich ? rich_probe_items(ctx, sample) : []);
   switch (sample.frame) {
   | Some(_) =>
     [pin_action(ctx, sample)]
@@ -1866,7 +1890,8 @@ let key_handler =
     blur_to_editor();
     let model = sexp_of_probe_model(reset(ctx.model));
     parent(ResetModel(Sexplib.Sexp.to_string(model)));
-  | D("Escape") when drawer_mode_active && !ctx.read_only =>
+  | D("Escape")
+      when drawer_mode_active && !ctx.read_only && !ctx.p_info.program_value =>
     Many([local(SetDrawerMode(false)), Stop_propagation, Prevent_default])
   | D("Escape") =>
     blur_to_editor();

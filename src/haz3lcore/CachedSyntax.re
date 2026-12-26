@@ -1,5 +1,10 @@
 /* The probes placed, and those of auto-probe, each entry with its model. */
-type models = (Refractors.RefractorList.t, Refractors.Map.t, option(Id.t));
+type models = (
+  Refractors.RefractorList.t,
+  Refractors.Map.t,
+  option(Id.t),
+  Id.Map.t(int),
+);
 type sources = ProbeProj.sources(models);
 
 let sources_of = (z: Zipper.t, info_map, dyn_map, ~elaborated): sources =>
@@ -8,6 +13,7 @@ let sources_of = (z: Zipper.t, info_map, dyn_map, ~elaborated): sources =>
       z.refractors.manuals,
       z.refractors.multis.ephemerals,
       z.refractors.tail_target,
+      z.refractors.drawer_rows,
     ),
     ~statics=info_map,
     ~dynamics=dyn_map,
@@ -18,8 +24,12 @@ let sources_of = (z: Zipper.t, info_map, dyn_map, ~elaborated): sources =>
 /* The list and the map are made anew at each action (ProbeFocus.editor_effects
  * filters them), but not an entry that stays as it is. */
 let same_models =
-    ((manuals, ephemerals, tail): models, (manuals', ephemerals', tail')) =>
-  Option.equal(Id.equal, tail, tail')
+    (
+      (manuals, ephemerals, tail, rows): models,
+      (manuals', ephemerals', tail', rows'),
+    ) =>
+  Id.Map.equal(Int.equal, rows, rows')
+  && Option.equal(Id.equal, tail, tail')
   && List.equal(
        ((id, entry), (id', entry')) =>
          Id.equal(id, id') && phys_equal(entry, entry'),
@@ -135,14 +145,19 @@ let mk_refractor_rows =
       if (info.program_value) {
         rows;
       } else {
-        let (module P) = ProjectorInit.to_module(entry.kind);
-        let shape = P.placeholder(entry.model, info);
-        switch (shape.vertical) {
-        | Inline
-        | Block(0)
-        | Tab(0) => rows
-        | Tab(n)
-        | Block(n) => Id.Map.set(rows, ~key=rows_key(id, term_data), ~data=n)
+        switch (Id.Map.find(z.refractors.drawer_rows, id)) {
+        | Some(n) => Id.Map.set(rows, ~key=rows_key(id, term_data), ~data=n)
+        | None =>
+          let (module P) = ProjectorInit.to_module(entry.kind);
+          let shape = P.placeholder(entry.model, info);
+          switch (shape.vertical) {
+          | Inline
+          | Block(0)
+          | Tab(0) => rows
+          | Tab(n)
+          | Block(n) =>
+            Id.Map.set(rows, ~key=rows_key(id, term_data), ~data=n)
+          };
         };
       };
     },

@@ -199,6 +199,11 @@ module Update = {
             {
               ...r,
               line_edited: Action.is_program_edit(a),
+              stepping:
+                Option.filter(r.stepping, ~f=span =>
+                  !Action.is_program_edit(a)
+                  && SampleFocusPerform.has_probe(span.probe_id, zipper)
+                ),
             }
           ),
       },

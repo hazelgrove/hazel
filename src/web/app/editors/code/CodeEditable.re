@@ -1006,8 +1006,6 @@ module View = {
         signal(MakeActive),
         globals.font_metrics,
         ~core_settings=globals.settings.core,
-        ~visible?,
-        ~refractor_rows=model.editor.syntax.refractor_rows,
         refractor_data,
         List.map(~f=fst, zipper.refractors.manuals)
         @ List.map(
@@ -1273,37 +1271,47 @@ module View = {
         /* Key.listener (not Key.handler): handler adds its own tabindex(0),
            duplicating this div's tabindex — vdom warns every render */
         Key.listener(~f=key =>
-          switch (dispatch_key(~takes, model, key)) {
-          | Escape(dir) => Effect.Many([Effect.Prevent_default, escape(dir)])
-          | Copy =>
-            Effect.Many(
-              (takes(Perform(Copy)) ? [copy_selection()] : [])
-              @ [Effect.Prevent_default, Effect.Stop_propagation],
-            )
-          | Cut =>
-            Effect.Many(
-              (
-                takes(Perform(Cut))
-                  ? [
-                    copy_selection(),
-                    inject(Perform(Destruct(Local(Right, ByChar)))),
-                  ]
-                  : []
-              )
-              @ [Effect.Prevent_default, Effect.Stop_propagation],
-            )
-          | Paste =>
-            Effect.Many(
-              (takes(PasteFromClipboard) ? [paste_from_clipboard()] : [])
-              @ [Effect.Prevent_default, Effect.Stop_propagation],
-            )
-          | Action(action) =>
+          switch (key.key, zipper.refractors.stepping) {
+          | (D("Escape"), Some(_)) =>
             Effect.Many([
-              Effect.Prevent_default,
               Effect.Stop_propagation,
-              inject(action),
+              Effect.Prevent_default,
+              inject(Perform(Probe(HideSteps))),
             ])
-          | Ignore => Effect.Ignore
+          | _ =>
+            switch (dispatch_key(~takes, model, key)) {
+            | Escape(dir) =>
+              Effect.Many([Effect.Prevent_default, escape(dir)])
+            | Copy =>
+              Effect.Many(
+                (takes(Perform(Copy)) ? [copy_selection()] : [])
+                @ [Effect.Prevent_default, Effect.Stop_propagation],
+              )
+            | Cut =>
+              Effect.Many(
+                (
+                  takes(Perform(Cut))
+                    ? [
+                      copy_selection(),
+                      inject(Perform(Destruct(Local(Right, ByChar)))),
+                    ]
+                    : []
+                )
+                @ [Effect.Prevent_default, Effect.Stop_propagation],
+              )
+            | Paste =>
+              Effect.Many(
+                (takes(PasteFromClipboard) ? [paste_from_clipboard()] : [])
+                @ [Effect.Prevent_default, Effect.Stop_propagation],
+              )
+            | Action(action) =>
+              Effect.Many([
+                Effect.Prevent_default,
+                Effect.Stop_propagation,
+                inject(action),
+              ])
+            | Ignore => Effect.Ignore
+            }
           }
         );
       };

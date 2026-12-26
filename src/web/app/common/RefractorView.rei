@@ -22,8 +22,6 @@ let all:
     FontMetrics.t,
     ~drawer: Util.Id.t => option(Virtual_dom.Vdom.Node.t)=?,
     ~core_settings: Language.CoreSettings.t,
-    ~visible: Globals.VisibleRows.t=?,
-    ~refractor_rows: Haz3lcore.Id.Map.t(int)=?,
     list(ProjectorView.Model.projector_data),
     list(Haz3lcore.Id.t)
   ) =>

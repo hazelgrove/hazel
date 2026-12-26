@@ -1,7 +1,12 @@
 /* What the shapes and rows were found from. */
 type sources =
   ProbeProj.sources(
-    (Refractors.RefractorList.t, Refractors.Map.t, option(Id.t)),
+    (
+      Refractors.RefractorList.t,
+      Refractors.Map.t,
+      option(Id.t),
+      Id.Map.t(int),
+    ),
   );
 type t = {
   old: bool,

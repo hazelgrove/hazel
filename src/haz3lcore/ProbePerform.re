@@ -795,6 +795,20 @@ let go =
              };
            };
          SampleFocusPerform.toggle_pin_call(z, call);
+       | ShowSteps(span) =>
+         Zipper.update_refractors(z, r =>
+           {
+             ...r,
+             stepping: Some(span),
+           }
+         )
+       | HideSteps =>
+         Zipper.update_refractors(z, r =>
+           {
+             ...r,
+             stepping: None,
+           }
+         )
        | RemoveAll =>
          z
          |> Zipper.update_manuals(_ => [])

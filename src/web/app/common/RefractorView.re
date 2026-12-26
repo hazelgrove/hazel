@@ -61,12 +61,36 @@ let mk_data =
   /* measure + cull BEFORE building per-refractor data: in All mode there are
    * hundreds of refractors but few on screen, so building all then discarding dominated cost */
   Id.Map.to_alist(refractors)
-  |> List.filter_map(~f=((id, entry)) =>
-       measurement_of_term(id, term_data, measured)
+  |> List.filter_map(~f=((id, entry: Refractors.entry)) =>
+       (
+         if (ProjectorInfo.is_program_value(~tail, id, entry.kind, entry.model)) {
+           /* After any trailing lines. The code box already includes the
+              extent of a display beyond its end (ScrollWidth). */
+           let last =
+             Util.Point.{
+               row: max(0, Measured.total_rows(measured) - 1),
+               col: 0,
+             };
+           Some(
+             Measured.{
+               origin: last,
+               last,
+             },
+           );
+         } else {
+           measurement_of_term(id, term_data, measured);
+         }
+       )
        |> Option.map(~f=measurement => (id, entry, measurement))
      )
   |> ProjectorView.filter_by_visibility(visible, _, ((id, _, measurement)) =>
-       row_range(~refractor_rows, id, measurement)
+       Option.equal(Id.equal, tail, Some(id))
+         ? (measurement.origin.row, Int.max_value)
+         : row_range(
+             ~refractor_rows,
+             CachedSyntax.rows_key(id, term_data),
+             measurement,
+           )
      )
   |> List.map(~f=((id, entry, measurement)) => {
        let syntax_piece = CachedSyntax.refractor_syntax_piece(id, term_data);
@@ -124,17 +148,11 @@ let all =
       font_metrics: FontMetrics.t,
       ~drawer: Id.t => option(Node.t)=_ => None,
       ~core_settings: Language.CoreSettings.t,
-      ~visible: option(Globals.VisibleRows.t)=?,
-      ~refractor_rows: Id.Map.t(int)=Id.Map.empty,
       refractor_data: list(ProjectorView.Model.projector_data),
       refractor_list: list(Id.t),
     ) => {
-  /* usually a no-op (mk_data already culls); kept for callers without visibility info */
-  let get_row_range = (d: ProjectorView.Model.projector_data) =>
-    row_range(~refractor_rows, d.p.id, d.measurement);
   let (base_views, overlay_views) =
     refractor_data
-    |> ProjectorView.filter_by_visibility(visible, _, get_row_range)
     |> List.sort(~compare=ProjectorView.by_measurement)
     |> List.map(~f=data =>
          ProjectorView.split_views(

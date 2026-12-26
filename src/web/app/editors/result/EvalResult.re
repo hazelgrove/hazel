@@ -43,6 +43,8 @@ module Model = {
     settled: option(settled),
     display,
     theorems: Theorems.Model.t,
+    probe_steps: option(ProbeSteps.t),
+    measured_drawers: Util.Id.Map.t(int),
   };
 
   [@deriving (show({ with_path: false }), sexp, yojson)]
@@ -66,6 +68,8 @@ module Model = {
     settled: None,
     display: Evaluation(Calc.Pending),
     theorems: Theorems.Model.init,
+    probe_steps: None,
+    measured_drawers: Id.Map.empty,
   };
 
   /* a finished run replaces the last one; a pending one keeps it */
@@ -118,6 +122,8 @@ module Model = {
         asked: None,
         settled: None,
         display: Stepper(StepperView.Model.unpersist(stepper)),
+        probe_steps: None,
+        measured_drawers: Id.Map.empty,
         theorems,
       }
     | None => {
@@ -265,6 +271,9 @@ module Update = {
   type t =
     | ToggleStepper
     | StepperAction(StepperView.Update.t)
+    | ProbeStepperAction(StepperView.Update.t)
+    | ProbeStepperFocus(option(StepperView.Focus.t))
+    | DrawerRows(Util.Id.t, int)
     | EvalEditorAction(CodeSelectable.Update.t)
     | UpdateResult(ProgramResult.t(ProgramResult.inner))
     /* The worker has taken the request. It has sent nothing yet, so the
@@ -285,6 +294,9 @@ module Update = {
     | Answer(_, action) => applies_to_read_only(action)
     | ToggleStepper
     | StepperAction(_)
+    | ProbeStepperAction(_)
+    | ProbeStepperFocus(_)
+    | DrawerRows(_)
     | EvalEditorAction(_)
     | TheoremsAction(_) => false
     };
@@ -311,6 +323,31 @@ module Update = {
         display: Stepper(stepper),
       };
     | (StepperAction(_), _) => model |> Updated.raise_invalid_action
+    | (ProbeStepperAction(a), { probe_steps: Some(ps), _ }) =>
+      let* ps = ProbeSteps.update(~settings, a, ps);
+      {
+        ...model,
+        probe_steps: Some(ps),
+      };
+    | (ProbeStepperAction(_), _) => model |> Updated.raise_invalid_action
+    | (ProbeStepperFocus(focus), { probe_steps: Some(ps), _ }) =>
+      {
+        ...model,
+        probe_steps:
+          Some({
+            ...ps,
+            focus,
+          }),
+      }
+      |> Updated.return_quiet
+    | (ProbeStepperFocus(_), _) => model |> Updated.return_quiet
+    | (DrawerRows(id, n), _) =>
+      {
+        ...model,
+        measured_drawers:
+          Id.Map.set(model.measured_drawers, ~key=id, ~data=n),
+      }
+      |> Updated.return_quiet(~recalculate=true)
     | (
         EvalEditorAction(a),
         { display: Evaluation(Calculated(Some((exp, editor)))), _ },
@@ -372,6 +409,7 @@ module Update = {
         ~queue_worker: option(WorkerServer.Request.value => int),
         ~is_edited: bool,
         ~pinned: option(list(Id.t)),
+        ~stepping: option(Language.Sample.span_ref)=None,
         statics: Haz3lcore.CachedStatics.t,
         {
           cached_settings,
@@ -386,6 +424,8 @@ module Update = {
           pending_eval_ids,
           asked,
           settled,
+          probe_steps,
+          measured_drawers,
           display,
           theorems,
         } as model: Model.t,
@@ -400,7 +440,7 @@ module Update = {
     let targets =
       Calc.set(
         ~eq=Id.Map.equal(Sample.equal_capture_spec),
-        statics.targets,
+        ProbeSteps.targets(stepping, statics.targets),
         cached_targets,
       );
     /* Every run looks for the call pinned as it starts. A pin starts none,
@@ -688,6 +728,20 @@ module Update = {
         pending_eval_ids,
         asked: asked^,
         settled: settled',
+        measured_drawers,
+        probe_steps:
+          ProbeSteps.calculate(
+            ~settings,
+            ~info_map=Calc.get_value(statics).info_map,
+            ~dynamics=
+              Calc.get_value(dynamics)
+              |> Option.value_map(
+                   ~default=Dynamics.Map.empty, ~f=(d: Dynamics.t) =>
+                   d.probe_map
+                 ),
+            ~stepping,
+            probe_steps,
+          ),
         display,
         theorems,
       }: Model.t

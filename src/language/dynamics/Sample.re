@@ -1,11 +1,19 @@
 open Util;
 
 /* Specifies which environment bindings to capture for a sample.
- * This could be extended to specify other aspects of capture. */
+ * [full]: keep function values too, which a stepper needs; otherwise
+ * they are elided as opaque to keep samples small. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
-type capture_spec = {refs: Binding.s};
+type capture_spec = {
+  refs: Binding.s,
+  [@default false]
+  full: bool,
+};
 
-let empty_capture_spec: capture_spec = { refs: [] };
+let empty_capture_spec: capture_spec = {
+  refs: [],
+  full: false,
+};
 
 /* Maps expression/pattern IDs to their capture specifications.
  * Presence in this map means "collect a sample when evaluated". */
@@ -58,16 +66,18 @@ module Env = {
   /* Selectively elide dynamic information not currently
    * being used in the live probe UI, for (putative, unbenchmarked)
    * performance purposes for worker de/serialization */
-  let elide = (env: Environment.t(Exp.t), d: DHExp.t): elided_value =>
+  let elide =
+      (~full=false, env: Environment.t(Exp.t), d: DHExp.t): elided_value =>
     switch ((d |> DHExp.strip_ascriptions).term) {
     | Fun(_)
     | FixF(_)
     | Closure(_)
-    | BuiltinFun(_) => Opaque
+    | BuiltinFun(_) when !full => Opaque
     | _ => Val(d |> DHExp.strip_ascriptions |> Substitution.in_exp(env))
     };
 
-  let mk_entry = (env: Environment.t(Exp.t), { name, id, _ }: Binding.t) =>
+  let mk_entry =
+      (~full=false, env: Environment.t(Exp.t), { name, id, _ }: Binding.t) =>
     switch (Environment.lookup(env, name)) {
     | Some(d) =>
       let binding =
@@ -77,13 +87,13 @@ module Env = {
         };
       Some({
         binding,
-        value: elide(env, d),
+        value: elide(~full, env, d),
       });
     | None => None
     };
 
-  let filter = (env: Environment.t(Exp.t), bound_in: Binding.s) =>
-    List.filter_map(~f=mk_entry(env), bound_in);
+  let filter = (~full=false, env: Environment.t(Exp.t), bound_in: Binding.s) =>
+    List.filter_map(~f=mk_entry(~full, env), bound_in);
 
   /* Remove opaque values (like function literals) from environment entries */
   let remove_opaques: list(entry) => list(entry) =
@@ -138,7 +148,7 @@ let mk =
   id: Hashtbl.hash_param(64, 256, (List.length(stack), syntax_id, stack)),
   syntax_id,
   value,
-  env: Env.filter(env, spec.refs),
+  env: Env.filter(~full=spec.full, env, spec.refs),
   call_stack: stack,
   args,
   frame,
@@ -169,6 +179,24 @@ let mk_pinned = (~step: int, ~frame: CallStack.frame, stack: CallStack.t): t =>
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type sample = t;
+/* A second run takes the sample again with functions included. The
+   step distinguishes iterations of the same call. */
+[@deriving (show({ with_path: false }), sexp, yojson, eq)]
+type span_ref = {
+  probe_id: Id.t,
+  stack: CallStack.t,
+  opened: option(int),
+};
+let ref_of_sample = (s: t): span_ref => {
+  probe_id: s.syntax_id,
+  stack: s.call_stack,
+  opened: Some(s.step_start),
+};
+
+let ref_matches = (r: span_ref, s: t): bool =>
+  Id.equal(r.probe_id, s.syntax_id)
+  && CallStack.equal(r.stack, s.call_stack)
+  && Option.for_all(r.opened, ~f=o => o == s.step_start);
 
 /* Two orderings: RAW (newest-first; `extend` builds, `lookup`/`fold` reverse
  * on read) and FINALIZED (`finalize` converts once for display). */
