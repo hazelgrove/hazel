@@ -2327,7 +2327,9 @@ and rul = (unsorted): Rul.t => {
   };
   switch (e.term, rules_of(unsorted)) {
   | (MultiHole(_), Some(rules)) => mk(rules, ids(unsorted))
-  | _ => mk(Rules(e, []), [Id.invalid])
+  /* No rule tiles to adopt. Rul.ids uses the scrutinee's ids when
+     asked for the ids of rules without delimiters. */
+  | _ => mk(Rules(e, []), [])
   };
 }
 
