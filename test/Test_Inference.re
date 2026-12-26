@@ -1560,8 +1560,9 @@ let tests = (
         )
       )
     ),
-    [
-      test_case("the errors where they are not found", `Quick, () =>
+    List.mapi(List.chunks_of(errors, ~length=5), ~f=(i, errors) =>
+      test_case(
+        "errors with omitted type arguments " ++ Int.to_string(i), `Quick, () =>
         List.iter(errors, ~f=((src, expected)) =>
           check(
             list(string),
@@ -1570,7 +1571,9 @@ let tests = (
             Test_Statics_ImplicitQuantification.messages(src),
           )
         )
-      ),
+      )
+    ),
+    [
       test_case("a type is found with the names that it has", `Quick, () =>
         List.iter(
           [
