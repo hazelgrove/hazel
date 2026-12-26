@@ -209,3 +209,43 @@ let from_editor = (~first, c, z) => {
 
 let place_editor = (id, z, program) =>
   replace(id, program, (first, c) => from_editor(~first, c, z));
+
+/* A module editor sees just the members of the brace at [body]. Its
+   ancestry above the cut still belongs to the enclosing program. */
+let within = (body, z: Zipper.t) => {
+  let (inside, around) =
+    List.split_while(z.relatives.ancestors, ~f=((a: Ancestor.t, _)) =>
+      !Id.equal(a.id, body)
+    );
+  let path = (z: Zipper.t, ancestors) => {
+    ...z,
+    relatives: {
+      ...z.relatives,
+      ancestors,
+    },
+  };
+  switch (around, z.caret, Zipper.generalized_neighbor(Right, z)) {
+  | ([], Inner(0), Some(p))
+      when
+        Id.equal(Piece.id(p), body)
+        && Option.exists(Piece.token_of(p), ~f=Token.is_empty_module) =>
+    /* {} is one token. The empty editor has only this one position.
+       Edits run on the whole zipper and reopen the token there. */
+    Some((
+      {
+        ...Zipper.unzip([]),
+        refractors: z.refractors,
+      },
+      (_ => z),
+    ))
+  | ([], _, _) => None
+  | ([_, ..._], _, _) =>
+    Some((
+      path(z, inside),
+      (
+        (edited: Zipper.t) =>
+          path(edited, edited.relatives.ancestors @ around)
+      ),
+    ))
+  };
+};

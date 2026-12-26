@@ -95,9 +95,9 @@ module Scratchpad = {
     };
   };
 
-  let new_code = (~folded=[], ~cells=[], editor, agent) =>
+  let new_code = (~folded=[], ~zoom=?, ~cells=[], editor, agent) =>
     Code({
-      stack: CellStack.restore(cells),
+      stack: CellStack.restore(~zoom?, cells),
       editor,
       agent,
       outline: lazy(OutlineControl.create(~folded, ())),
@@ -233,7 +233,8 @@ module Model = {
      <prefix>:<name>        → CellEditor.Model.persistent
      <prefix>:<name>:agent  → Agent.Persistent.t
      outline:<prefix>:<name> → ids of folded rows
-     cells:<prefix>:<name>   → ids of open definitions */
+     cells:<prefix>:<name>  → ids of open cells
+     zoom:<prefix>:<name>   → id of the zoomed module's brace, if any */
 module Persist = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type slide_meta = {
@@ -252,6 +253,7 @@ module Persist = {
   [@deriving sexp]
   type ids = list(Id.t);
   let fold_key = (prefix, name) => "outline:" ++ slide_key(prefix, name);
+  let zoom_key = (prefix, name) => "zoom:" ++ slide_key(prefix, name);
   let cells_key = (prefix, name) => "cells:" ++ slide_key(prefix, name);
   let save_ids = (key, ids) =>
     if (!List.is_empty(ids) || Option.is_some(HazelDB.kv_get(key))) {
@@ -355,11 +357,10 @@ module Persist = {
     | (true, _) => () /* never write a placeholder over the stored slide */
     | (false, Code({ editor, agent, outline, stack })) =>
       save_ids(cells_key(prefix, sp.name), stack.ids);
-      /* A hidden outline may have a new slide name as well. */
-      save_ids(
-        fold_key(prefix, sp.name),
-        OutlineControl.folded(Lazy.force(outline)),
-      );
+      save_ids(zoom_key(prefix, sp.name), Option.to_list(stack.zoom));
+      /* Also when the outline is hidden, since the slide may have a new name. */
+      let folds = OutlineControl.folded(Lazy.force(outline));
+      save_ids(fold_key(prefix, sp.name), folds);
       switch (CellEditor.Model.persist(editor)) {
       | e =>
         /* The slide blob carries the editor only; the conversation
@@ -477,6 +478,7 @@ module Persist = {
         kind:
           new_code(
             ~folded=load_ids(fold_key(prefix, name)),
+            ~zoom=?List.hd(load_ids(zoom_key(prefix, name))),
             ~cells=load_ids(cells_key(prefix, name)),
             editor,
             Agent.Persistent.unpersist(agent),
@@ -704,6 +706,7 @@ module Persist = {
           (sp: Scratchpad.persistent) => {
             /* Those that were open are of the slide that this replaces. */
             save_ids(cells_key(prefix, sp.name), []);
+            save_ids(zoom_key(prefix, sp.name), []);
             switch (sp.kind) {
             | CodePersist({ editor, agent }) =>
               switch (editor) {

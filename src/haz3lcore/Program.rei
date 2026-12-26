@@ -25,3 +25,7 @@ let place_editor: (Id.t, Zipper.t, t) => option(Zipper.t);
 let has_padding: (Id.t, Segment.t) => bool;
 /* Whether only the temporary end hole is to the right of the caret. */
 let before_padding: (Id.t, Zipper.t) => bool;
+
+/* If the caret is inside this module literal, return the member
+   zipper and the operation that puts it back in its context. */
+let within: (Id.t, Zipper.t) => option((Zipper.t, Zipper.t => Zipper.t));

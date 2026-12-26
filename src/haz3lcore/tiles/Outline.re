@@ -19,6 +19,8 @@ type entry = {
   label: string,
   cls: option(Language.Cls.t),
   children: list(entry),
+  /* The brace of the module literal, when this row has one. */
+  body: option(Id.t),
   owned: list(Id.t),
 };
 type t = list(entry);
@@ -284,13 +286,14 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
       | Grout(_)
       | Projector(_) => None
       };
-    let row = (id, (kind, label, cls), inside) => {
+    let row = (~body=?, id, (kind, label, cls), inside) => {
       cache.count = cache.count + 1;
       let entry = {
         id,
         kind,
         label,
         cls,
+        body,
         children: inside.rows,
         owned: inside.outside,
       };
@@ -299,8 +302,9 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
         outside: [],
       };
     };
-    let named = (id, d, inside) =>
+    let named = (~body=?, id, d, inside) =>
       row(
+        ~body?,
         id,
         d,
         {
@@ -401,7 +405,7 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
                 /* A member's definition follows its head on this level. */
                 add(nested(below, rest));
               });
-            named(Piece.id(p), d, inside);
+            named(~body=?lv.spans[k].body, Piece.id(p), d, inside);
           }
         }
       };
@@ -481,6 +485,41 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
         }
       };
     let rows = level(~tail=result, S.top(~ends=Read, ~root, program)).rows;
+    /* Completion can supply a closing brace the editor cannot enter.
+       Keep this check outside the completed-item cache: a real and
+       an inferred brace can give it the very same pieces. */
+    let rows =
+      if (phys_equal(program, source)) {
+        rows;
+      } else {
+        switch (Segment.incomplete_tiles_incr(source)) {
+        | [] => rows
+        | incomplete =>
+          let missing =
+            List.fold(incomplete, ~init=Id.Set.empty, ~f=(ids, t) =>
+              Id.Set.add(ids, t.id)
+            );
+          let rec available = (row: entry) => {
+            let children = ListUtil.map_keep(available, row.children);
+            switch (row.body) {
+            | Some(id) when Id.Set.mem(missing, id) => {
+                ...row,
+                children,
+                body: None,
+              }
+            | Some(_)
+            | None =>
+              phys_equal(children, row.children)
+                ? row
+                : {
+                  ...row,
+                  children,
+                }
+            };
+          };
+          ListUtil.map_keep(available, rows);
+        };
+      };
     cache.last = Some((root, source, rows));
     rows;
   };

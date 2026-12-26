@@ -105,6 +105,7 @@ module View = {
   let view = (~edit_mode) =>
     CodeEditable.View.view(
       ~edit_mode=wrap_edit_mode(edit_mode),
+      ~keys_on_focus=false,
       ~shown=true,
       ~takes=Update.takes_command,
     );
