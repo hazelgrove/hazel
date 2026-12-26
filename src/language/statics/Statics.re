@@ -891,6 +891,7 @@ and uexp_to_info_map_core =
         ~ctx=ctx,
         ~ancestors=ancestors_inclusive,
         ~is_synswitch=false,
+        ~is_param=false,
         ~ana=?,
         p,
       )
@@ -902,6 +903,7 @@ and uexp_to_info_map_core =
         ~ancestors,
         ~probe_ids,
         ~is_synswitch,
+        ~is_param,
         ~co_ctx=CoCtx.empty,
         ~ana?,
         p,
@@ -910,8 +912,11 @@ and uexp_to_info_map_core =
     (info, m);
   };
   let binder_info =
-      (~ctx=?, ~ancestors=?, ~is_synswitch=?, ~ana=?, p): Info.pat =>
-    fst(binder_infos(~ctx?, ~ancestors?, ~is_synswitch?, ~ana?, p));
+      (~ctx=?, ~ancestors=?, ~is_synswitch=?, ~is_param=?, ~ana=?, p)
+      : Info.pat =>
+    fst(
+      binder_infos(~ctx?, ~ancestors?, ~is_synswitch?, ~is_param?, ~ana?, p),
+    );
   /* `let p = def` before the scope it binds over is analyzed. The
      definition is analyzed against the pattern's own type, the parts the
      pattern leaves open taken from [expectation], the signature's on the
@@ -3359,13 +3364,20 @@ and uexp_to_info_map_core =
          now stands: a step can put it under a binder of the same name. */
       let mode_pat =
         Option.value_map(typ, ~default=mode_pat, ~f=Typ.resolve_vars(ctx));
-      let p' = binder_info(~ana=mode_pat, p);
+      let p' = binder_info(~is_param=true, ~ana=mode_pat, p);
       let (e, e_elab, m) = go(~ctx=p'.ctx, ~ana=mode_body, e, m);
       /* Second pass: re-analyze the pattern to attach the body's co_ctx, at
          what the first pass knew of the argument, as a `let`, a `case` and a
          `fix` do: what the pattern itself says more, its variables cast to. */
       let (p, p_elab, m) =
-        go_pat(~is_synswitch=false, ~co_ctx=e.co_ctx, ~ana=mode_pat, p, m);
+        go_pat(
+          ~is_synswitch=false,
+          ~is_param=true,
+          ~co_ctx=e.co_ctx,
+          ~ana=mode_pat,
+          p,
+          m,
+        );
       let leave = Typ.leave_scope(~inner=p.ctx, ~outer=ctx);
       let p_ty = leave(p.ty);
       let elab_syn_ty_fun = Arrow(p_ty, leave(e.elab_syn_ty)) |> Typ.temp;
@@ -4709,6 +4721,10 @@ and upat_to_info_map =
          beside this pattern. Only a variable takes the value for what ana says,
          so it casts it, whatever stands around it. */
       ~cast_variables: bool=false,
+      /* Whether this is (part of) a function's parameter, whose type may be
+         written far from it. A pattern of a `let`, a `case` or a module's item
+         stands at its value, which a variable is a name for, whatever name. */
+      ~is_param: bool=false,
       ~probe_ids: Id.Map.t(unit)=Id.Map.empty,
       ~warn_unused: bool=true,
       /* Whether a list's elements are analyzed again at what they all say of
@@ -4859,6 +4875,7 @@ and upat_to_info_map =
       ~under_ascription,
       ~is_ap_head,
       ~cast_variables,
+      ~is_param,
       ~probe_ids,
       ~warn_unused,
       ~refine_lists,
@@ -5717,16 +5734,12 @@ and upat_to_info_map =
                  ) =>
           default_case()
         | MayBeTuple =>
-          /* Unknown type could be a singleton labeled tuple. Only elaborate
-             (destructure) if the pattern is a Var whose name matches the label.
-             Otherwise, the pattern should have the full tuple type. */
           switch (Pat.strip_wrappers(upat).term) {
-          | Var(name) when String.equal(name, l1) =>
-            /* Pattern name matches label - this is destructuring */
+          /* A parameter that is called as the label takes what the entry holds:
+             an argument is lifted into it, too. */
+          | Var(name) when is_param && String.equal(name, l1) =>
             lift_into_singleton(l1, ana_ty, m) |> snd
-          | _ =>
-            /* Pattern name doesn't match label - use full tuple type */
-            default_case()
+          | _ => default_case()
           }
         | Entries(_)
         | NoTuple => lift_into_singleton(l1, ana_ty, m) |> snd
@@ -7509,6 +7522,7 @@ let upat_to_info_map =
     ~under_ascription=false,
     ~is_ap_head=false,
     ~cast_variables=false,
+    ~is_param=false,
     ~probe_ids=Id.Map.empty,
     ~warn_unused=true,
     ~refine_lists=true,
