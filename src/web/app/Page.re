@@ -1038,9 +1038,10 @@ module View = {
     let dynamics =
       switch (editors) {
       | Scratch(m)
-      | Documentation(m) when globals.settings.core.dynamics =>
+      | Documentation(m) =>
         switch (List.nth(m.scratchpads, m.current)) {
-        | Some({ kind: Code({ editor, _ }), dormant: false, _ }) =>
+        | Some({ kind: Code({ editor, _ }), dormant: false, _ })
+            when globals.settings.core.dynamics =>
           let tail = globals.settings.tail_probe;
           Some(
             EvalResult.View.dynamics(
@@ -1059,9 +1060,12 @@ module View = {
               editor.result,
             ),
           );
-        | _ => None
+        | Some({ kind: Code(_) | Drv(_), _ })
+        | None => None
         }
-      | _ => None
+      | Config(_)
+      | Tutorial(_)
+      | Exercises(_) => None
       };
     let bottom_bar = CursorInspector.view(~globals, ~dynamics?, cursor);
     let tutorial_reference = Model.tutorial_reference_of(editors);
