@@ -37,12 +37,12 @@ type term =
   | Test(t)
   | HintedTest(t, DHExp.t)
   | Parens(t)
-  | ListLit(t, (list(DHExp.t), list(DHExp.t)))
+  | ListLit(t, (list(DHExp.t), list(DHExp.t)), Typ.t)
   | MultiHole(t, (list(Any.t), list(Any.t)))
-  | Cons1(t, DHExp.t)
-  | Cons2(DHExp.t, t)
-  | ListConcat1(t, DHExp.t)
-  | ListConcat2(DHExp.t, t)
+  | Cons1(t, DHExp.t, Typ.t)
+  | Cons2(DHExp.t, t, Typ.t)
+  | ListConcat1(t, DHExp.t, Typ.t)
+  | ListConcat2(DHExp.t, t, Typ.t)
   | Asc(t, Typ.t)
   | MatchScrut(t, list((Pat.t, DHExp.t)))
   | MatchRule(
@@ -121,27 +121,27 @@ let rec compose = (ctx: t, d: DHExp.t): DHExp.t => {
     | TupleExtension2(d1, ctx) =>
       let d2 = compose(ctx, d);
       TupleExtension(d1, d2) |> wrap;
-    | Cons1(ctx, d2) =>
+    | Cons1(ctx, d2, ty) =>
       let d1 = compose(ctx, d);
-      Cons(d1, d2) |> wrap;
-    | Cons2(d1, ctx) =>
+      Cons(d1, d2, ty) |> wrap;
+    | Cons2(d1, ctx, ty) =>
       let d2 = compose(ctx, d);
-      Cons(d1, d2) |> wrap;
-    | ListConcat1(ctx, d2) =>
+      Cons(d1, d2, ty) |> wrap;
+    | ListConcat1(ctx, d2, ty) =>
       let d1 = compose(ctx, d);
-      ListConcat(d1, d2) |> wrap;
-    | ListConcat2(d1, ctx) =>
+      ListConcat(d1, d2, ty) |> wrap;
+    | ListConcat2(d1, ctx, ty) =>
       let d2 = compose(ctx, d);
-      ListConcat(d1, d2) |> wrap;
+      ListConcat(d1, d2, ty) |> wrap;
     | Dot(ctx, l) =>
       let d1 = compose(ctx, d);
       Dot(d1, l) |> wrap;
     | Tuple(ctx, (ld, rd)) =>
       let entry = TupleEntry.map(ctx => compose(ctx, d), ctx);
       Tuple(List.rev_append(ld, [entry, ...rd])) |> wrap;
-    | ListLit(ctx, (ld, rd)) =>
+    | ListLit(ctx, (ld, rd), ty) =>
       let d = compose(ctx, d);
-      ListLit(List.rev_append(ld, [d, ...rd])) |> wrap;
+      ListLit((List.rev_append(ld, [d, ...rd]), ty)) |> wrap;
     | MultiHole(ctx, (ld, rd)) =>
       let d = compose(ctx, d);
       MultiHole(List.rev_append(ld, [Exp(d), ...rd])) |> wrap;
