@@ -408,7 +408,43 @@ let has_items = (e: Exp.t) =>
   | Use(_)
   | Filter(_)
   | Theorem(_) => true
-  | _ => false
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_)
+  | DynamicErrorHole(_)
+  | Deferral(_)
+  | Undefined
+  | Atom(_)
+  | ListLit(_)
+  | Fun(_)
+  | TypFun(_)
+  | Tuple(_)
+  | LabelLit(_)
+  | Dot(_)
+  | ProofObject(_)
+  | Forall(_)
+  | FixF(_)
+  | Ap(_)
+  | TypAp(_)
+  | DeferredAp(_)
+  | If(_)
+  | Test(_)
+  | HintedTest(_)
+  | Parens(_)
+  | Projector(_)
+  | Cons(_)
+  | ListConcat(_)
+  | UnOp(_)
+  | BinOp(_)
+  | BuiltinFun(_)
+  | Match(_)
+  | TupleExtension(_)
+  | Asc(_)
+  | Var(_)
+  | Constructor(_)
+  | Closure(_)
+  | DrvQuote(_)
+  | LivelitName(_) => false
   };
 let standalone = (~only_type, pass, def) =>
   only_type || has_items(def) ? None : pass;
@@ -1908,7 +1944,8 @@ and uexp_to_info_map_core =
               )
             | Fresh => None
             }
-          | _ => None
+          | (Some(_), Fresh | Unchanged | Moved(_))
+          | (None, _) => None
           };
         let saved =
           Option.value_or_thunk(
@@ -1921,7 +1958,8 @@ and uexp_to_info_map_core =
                     ...finished,
                     def_elab: s.finished.def_elab,
                   }
-                | _ => finished
+                | (Some(_), Fresh)
+                | (None, _) => finished
                 };
               {
                 down,
@@ -5239,6 +5277,8 @@ and uexp_to_info_map_core =
         cls: Exp(ModuleExp),
       };
       (info, expanded_elab, add_info(ids, InfoExp(info), m));
+    /* [immediate] lists every form, and fails for those above. So a new form
+       has to be given a rule there, or a step here. */
     | _ => Done(immediate())
     };
   };

@@ -1263,6 +1263,9 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
       note(e.annotation);
       pending := [(() => ignore(continue(e))), ...pending^];
       e;
+    /* Only the forms above are put off, for the depth of the stack. Any other
+       is visited at once: which of the two it is does not change what is
+       visited. */
     | _ => f(continue, e)
     };
   }
@@ -1314,6 +1317,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
       note(annotation);
       exp(def);
       item;
+    /* The general visit, which is right for every item. */
     | _ => f(continue, item)
     }
   and exp = (e: t) =>

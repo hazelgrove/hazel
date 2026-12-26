@@ -524,6 +524,8 @@ let scaffold = ast => {
         | Seq(d, b) => Some(((e => Seq(d, e)), b))
         | Filter(a, d, b) => Some(((e => Filter(a, d, e)), b))
         | Use(t, b) => Some(((e => Use(t, e)), b))
+        /* Any other form is the end of the chain, and is rendered whole. One
+           with a body that is not listed is too, only on a deeper stack. */
         | _ => None
         };
       switch (next) {

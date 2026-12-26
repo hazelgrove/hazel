@@ -19,7 +19,9 @@ let identical = (a, b) =>
   | (Statement(d), Statement(e)) => phys_equal(d, e)
   | (Alias(m, p, d), Alias(n, q, e)) =>
     Bool.equal(m, n) && phys_equal(p, q) && phys_equal(d, e)
-  | _ => false
+  | (Binding(_), Statement(_) | Alias(_))
+  | (Statement(_), Binding(_) | Alias(_))
+  | (Alias(_), Binding(_) | Statement(_)) => false
   };
 
 /* Use the ordinary term visitors for all the syntax of the item, leaving
