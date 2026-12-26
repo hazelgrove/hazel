@@ -2,15 +2,18 @@ open Alcotest;
 open Haz3lcore;
 open Language;
 
-/* Build a zipper with caret at the indicated position (¦),
- * compute statics, and return TyDi's suggestion buffer. */
-let typed_with_ci = (code: string): (Zipper.t, option(Info.t)) => {
-  let actions = Test_Editing.mk(code);
-  let z = Test_Editing.perform(Zipper.init(), actions);
+let ci_at_caret = (z: Zipper.t): option(Info.t) => {
   let MakeTerm.{ term, _ } = MakeTerm.from_zip_for_sem(z, ~root=Exp);
   let (info_map, _) =
     Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), term);
-  (z, Indicated.ci_for_completion(z, info_map));
+  Indicated.ci_for_completion(z, info_map);
+};
+
+/* Build a zipper with caret at the indicated position (¦),
+ * compute statics, and return TyDi's suggestion buffer. */
+let typed_with_ci = (code: string): (Zipper.t, option(Info.t)) => {
+  let z = Test_Editing.perform(Zipper.init(), Test_Editing.mk(code));
+  (z, ci_at_caret(z));
 };
 
 let tydi_suggest = (code: string): option(string) => {
@@ -38,6 +41,97 @@ let tydi_test = (~name, ~code, ~expect) =>
   test_case(name, `Quick, () =>
     check(option(string), name, expect, tydi_suggest(code))
   );
+
+/* What xyz means by T is Bool, though T is redefined before the caret. */
+let shadowed_alias_tests = {
+  /* Typed in, each of these would take most of a second. */
+  let ci_when_loaded = code => ci_at_caret(Test_Editing.parse_zipper(code));
+  let test = (name, ~of_t, ~then_="let z : Int = xy¦", expect) =>
+    test_case(
+      name,
+      `Quick,
+      () => {
+        let (xyz, xyw) = of_t;
+        let ci =
+          ci_when_loaded(
+            "let v = 1 in type T = Bool in "
+            ++ xyz
+            ++ " in type T = Int in "
+            ++ xyw
+            ++ " in "
+            ++ then_,
+          );
+        let ci = Option.value_exn(ci);
+        let offered =
+          TyDiCtx.suggest_variable(ci)
+          @ TyDiCtx.suggest_lookahead_variable(ci)
+          |> List.map(~f=(s: TyDiSuggestion.t) => s.content);
+        check(
+          list(string),
+          "offered of xyw and xyz",
+          expect,
+          List.filter(offered, ~f=String.is_prefix(~prefix="xy")),
+        );
+      },
+    );
+  let vars = ("let xyz : T = true", "let xyw : T = 1");
+  let fields = (
+    "let xyz : (a=T, b=T) = (a=true, b=true)",
+    "let xyw : (a=T, b=T) = (a=1, b=1)",
+  );
+  [
+    test("A variable", ~of_t=vars, ["xyw"]),
+    test(
+      "An application",
+      ~of_t=(
+        "let xyz : Int -> T = fun n -> true",
+        "let xyw : Int -> T = fun n -> 1",
+      ),
+      ["xyw("],
+    ),
+    test("A member", ~of_t=fields, ["xyw.a", "xyw.b"]),
+    test(
+      "An application of a member",
+      ~of_t=(
+        "let xyz : (a=Int -> T, b=T) = (a=fun n -> true, b=true)",
+        "let xyw : (a=Int -> T, b=Int) = (a=fun n -> 1, b=1)",
+      ),
+      ["xyw.b", "xyw.a("],
+    ),
+    test(
+      "The first of a list",
+      ~of_t=vars,
+      ~then_="let z : [Int] = xy¦",
+      ["xyw::"],
+    ),
+    test(
+      "A variable used below its pattern",
+      ~of_t=("let f = fun (b : T) -> b", "let g = fun (b : T) -> b"),
+      ~then_="let (xy¦ : Int) = 1 in (f(xyz), g(xyw))",
+      ["xyw"],
+    ),
+    /* Its own type names no alias, but the expected one does. */
+    test_case(
+      "A livelit",
+      `Quick,
+      () => {
+        let offered = f => {
+          let ci =
+            ci_when_loaded(
+              "type T = Bool in let f = fun (b : T) -> b in type T = Int in let g = fun (b : T) -> b in "
+              ++ f
+              ++ "(xy¦)",
+            );
+          TyDiCtx.suggest_variable(Option.value_exn(ci))
+          |> List.map(~f=(s: TyDiSuggestion.t) => s.content)
+          |> List.filter(~f=String.is_prefix(~prefix="^"));
+        };
+        check(list(string), "for a Bool", [], offered("f"));
+        check(list(string), "for an Int", ["^slider"], offered("g"));
+      },
+    ),
+  ];
+};
 
 let dot_label_tests = (
   "TyDi.DotLabel",
@@ -1059,6 +1153,7 @@ let renamed_type_name_tests = (
 );
 
 let tests = [
+  ("TyDi.Shadowed", shadowed_alias_tests),
   renamed_type_name_tests,
   dot_label_tests,
   entry_label_tests,
