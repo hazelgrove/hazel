@@ -1035,11 +1035,13 @@ let last_unclosed = (pre: t) => {
   let closed = (p: Piece.t) =>
     switch (p) {
     | Tile(t) => Tile.has_end(Right, t)
-    | _ => true
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => true
     };
   switch (List.split_while(List.rev(pre), ~f=closed)) {
   | (inside, [Tile(t), ...before]) => Some((before, t, List.rev(inside)))
-  | _ => None
+  | (_, [Grout(_) | Secondary(_) | Projector(_), ..._] | []) => None
   };
 };
 
