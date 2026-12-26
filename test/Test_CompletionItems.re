@@ -595,6 +595,46 @@ let sort_keyed_case = () => {
   same("Pat reading again", pat, Pat);
 };
 
+/* a module without its `}` at the end of a program is completed as one, with
+   its members: found by trying it with one member, then two, and so on. The
+   next key does not try them all again, though the editor makes every piece of
+   the open module anew */
+let open_module_keys = () => {
+  let n = 12;
+  let members =
+    List.init(n, ~f=k => Stdlib.Printf.sprintf("  let a%d = 1;\n", k));
+  let src = "module M = {\n" ++ String.concat(members) ++ "  1";
+  let act = (z, a) =>
+    Option.value_exn(Deletions.perform(~root=Sort.Exp, z, a));
+  let completed = z => {
+    let before = CanonicalCompletion.items_completed^;
+    ignore(
+      CanonicalCompletion.complete_items(
+        ~sort=Exp,
+        MakeTerm.semantic_source(z),
+      ),
+    );
+    CanonicalCompletion.items_completed^ - before;
+  };
+  let z =
+    act(
+      Zipper.unzip(CorpusUtil.seg_of(src)),
+      Move(Point(Util.Point.mk(~row=n + 1, ~col=3), None)),
+    );
+  check(bool, "the first time, each is tried", true, completed(z) > n);
+  ignore(
+    List.fold_left(
+      ["2", "3", "4"],
+      ~init=z,
+      ~f=(z, key) => {
+        let z = act(z, Insert(key));
+        check(int, "completions after the key " ++ key, 1, completed(z));
+        z;
+      },
+    ),
+  );
+};
+
 /* the per-item caches: a live set past the bound stays cached, and
    superseded versions don't grow the bound */
 let swept_live = () => {
@@ -674,6 +714,7 @@ let tests = (
     )
   @ [
     test_case("memo keyed by sort", `Quick, sort_keyed_case),
+    test_case("keys in a module left open", `Quick, open_module_keys),
     test_case("a live set past the bound stays cached", `Quick, swept_live),
     test_case("edits don't grow the bound", `Quick, swept_stale),
     /* Mega 2k and 4k repeat its shapes */

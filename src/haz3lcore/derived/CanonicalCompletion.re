@@ -2973,22 +2973,20 @@ let remolded =
     ? None : Some(Segment.regrout(bounds(~follows), r));
 };
 
-/* the editor rewraps the secondaries an open tile reaches on every key
-   (a regrout): an item whose tiles are the ones a memo entry was made for,
-   and whose secondaries equal its, takes the entry */
+/* the editor makes the pieces an open tile reaches anew on every key (a remold
+   and a regrout), the same as before: an item whose pieces are the same as those
+   a memo entry was made for takes the entry. The same with their ids, which the
+   entry's records and insertions name and Piece.equal leaves out */
 let same_pieces = (a: Segment.t, b: Segment.t): bool =>
-  Segment.ptr_eq(a, b)
-  || List.length(a) == List.length(b)
-  && List.for_all2_exn(
-       ~f=
-         (p: Piece.t, q: Piece.t) =>
-           phys_equal(p, q)
-           || Piece.is_secondary(p)
-           && Piece.is_secondary(q)
-           && Piece.equal(p, q),
-       a,
-       b,
-     );
+  phys_equal(a, b)
+  || (
+    switch (
+      List.for_all2(a, b, ~f=(p, q) => phys_equal(p, q) || Poly.equal(p, q))
+    ) {
+    | Ok(same) => same
+    | Unequal_lengths => false
+    }
+  );
 
 /* [remolded], memoized like items (only items after an unfinished one ask).
    A miss keeps the last reading's pieces where the new ones equal them,
@@ -3547,8 +3545,19 @@ and complete_slices =
       ...r,
       completed_seg,
     };
+    /* also of a block that reaches the level's end, as an unclosed module at
+       the end of a program does: the next key would try them all again */
+    let remember_wrong = () =>
+      switch (block, wrong) {
+      | ([p, ..._], [_, ..._]) =>
+        Swept.replace(wrong_attempts, (sort, Piece.id(p)), List.rev(wrong))
+      | ([], _)
+      | (_, []) => ()
+      };
     switch (rest) {
-    | [] => [r]
+    | [] =>
+      remember_wrong();
+      [r];
     | [next, ...more] =>
       /* verified: an item that ran off its end, or a part that didn't
          end its member, is redone with what follows */
@@ -3561,16 +3570,7 @@ and complete_slices =
         incr(items_widened);
         with_next(~known=[], next, more);
       } else {
-        switch (block, wrong) {
-        | ([p, ..._], [_, ..._]) =>
-          Swept.replace(
-            wrong_attempts,
-            (sort, Piece.id(p)),
-            List.rev(wrong),
-          )
-        | ([], _)
-        | (_, []) => ()
-        };
+        remember_wrong();
         let opened =
           opened || !List.is_empty(Segment.incomplete_tiles(block));
         [
