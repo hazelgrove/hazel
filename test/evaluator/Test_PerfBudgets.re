@@ -760,6 +760,7 @@ let definition_test = shape => {
     );
   check(bool, name ++ " edit", true, found);
   let before = MakeTerm.program(~root=Exp, seg);
+  let added = MakeTerm.Incr.terms_added^;
   let kept = MakeTerm.Incr.skels_kept^;
   let after = MakeTerm.program(~root=Exp, ~previous=seg, edited);
   check(
@@ -768,6 +769,18 @@ let definition_test = shape => {
     2,
     MakeTerm.Incr.skels_kept^ - kept,
   );
+  if (Poly.equal(shape, EditorWork.Bindings)) {
+    /* Each let on the path gets a new body. Its untouched pattern
+       and value must already be in the union. */
+    let written = MakeTerm.Incr.terms_added^ - added;
+    Printf.printf("PERF %s: %d terms added\n", name, written);
+    check(
+      bool,
+      name ++ " only the frame and changed item added",
+      true,
+      written <= n + 8,
+    );
+  };
   let retained =
     Id.Map.fold(after.terms, ~init=0, ~f=(~key, ~data, count) =>
       Option.exists(Id.Map.find(before.terms, key), ~f=phys_equal(data))
