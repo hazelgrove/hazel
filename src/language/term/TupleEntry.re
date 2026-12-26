@@ -571,6 +571,21 @@ let labeled = (name: LabeledTuple.label, v: 'e): t('e) =>
     v,
   );
 
+/* An unwritten label and its equals sign belong to the entry. Two
+   elaborations of the same program must give them the same ids. */
+let inferred = (name, v) => {
+  let owner = IdTagged.rep_id(v);
+  Grammar.Labeled(
+    IdTagged.IdTag.mk_internal([Util.Id.derive(~salt="inferred-eq", owner)]),
+    IdTagged.derived(
+      ~salt="inferred-label",
+      owner,
+      Grammar.Label(name): TermBase.label_term,
+    ),
+    v,
+  );
+};
+
 let find = (name: LabeledTuple.label, entries: list(t('e))): option('e) =>
   LabeledTuple.find_label(get_label, entries, name) |> Option.map(~f=value);
 

@@ -100,6 +100,39 @@ module Update = {
     editors: Editors.Model.without_chats(state.editors),
   };
 
+  /* The viewport key distinguishes slides, except when a neighbour
+     takes the same index. View ids survive ordinary edits and renaming
+     a slide. Compare them at each position that can gain or lose a cell. */
+  let same_cells = (a, b) => {
+    let view = (cell: CellEditor.Model.t) => cell.editor.view_id;
+    let tree = (m: DerivationExerciseMode.Model.t) =>
+      `Drv(
+        DerivationExercise.map_stitched((_, cell) => view(cell), m.cells),
+      );
+    let cells = (editors: Editors.Model.t) =>
+      switch (editors) {
+      | Scratch(m)
+      | Documentation(m) =>
+        switch (List.nth_exn(m.scratchpads, m.current).kind) {
+        | Code({ editor, _ }) => `Code(view(editor))
+        | Drv(m) => tree(m)
+        }
+      | Exercises(m) =>
+        switch (ExercisesMode.Model.get_current(m)) {
+        | Code(m) =>
+          `Exercise(
+            CodeExercise.map_stitched((_, cell) => view(cell), m.cells),
+          )
+        | Derivation(m) => tree(m)
+        | Theorem(_) => `Fixed
+        }
+      | Tutorial(_)
+      | Config(_) => `Fixed
+      };
+    String.equal(Editors.Model.editor_key(a), Editors.Model.editor_key(b))
+    && Poly.equal(cells(a), cells(b));
+  };
+
   let navigate = (~schedule_action, ~focus, ~undo, model: Model.t) => {
     let (source, destination) =
       undo
@@ -110,7 +143,10 @@ module Update = {
       print_endline(undo ? "Cannot undo" : "Cannot redo");
       model |> Updated.raise_invalid_action;
     | [{ model: entry, _ } as x, ...rest] =>
-      WorkerClient.cancel();
+      WorkerClient.cancel(
+        ~keep=same_cells(model.current.editors, entry.state.editors),
+        (),
+      );
       Haz3lcore.FocusEffect.restore(entry.focus);
       let current = keep_environment(~from=model.current, entry.state);
       let current = {

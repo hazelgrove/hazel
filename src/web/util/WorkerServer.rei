@@ -1,21 +1,7 @@
 module Js = Js_of_ocaml.Js;
 [@deriving (show, sexp, yojson)]
 type key = string;
-module Request: {
-  [@deriving (show, sexp, yojson)]
-  type value = {
-    expr: Language.Exp.t,
-    eval_info_map: Language.EvalInfo.t,
-    prev: Language.EvaluatorState.incr_eval,
-  };
-  [@deriving (show, sexp, yojson)]
-  type batch = list((key, value));
-  [@deriving (show, sexp, yojson)]
-  type t = {
-    request_id: int,
-    batch,
-  };
-};
+module Request = WorkerProgram;
 module Response: {
   [@deriving (show, sexp, yojson)]
   type value =
@@ -27,9 +13,13 @@ module Response: {
   type t = list((string, value));
 };
 module ClientMessage: {
-  [@deriving (show, sexp, yojson)]
+  [@deriving sexp]
   type t =
-    | Evaluate(Request.t);
+    | Evaluate(Request.posted)
+    | Cancel({
+        request_id: int,
+        keep: bool,
+      });
 };
 module ServerMessage: {
   [@deriving (show, sexp, yojson)]
@@ -50,7 +40,10 @@ module ServerMessage: {
   };
   [@deriving (show, sexp, yojson)]
   type t =
+    | NeedFull(ack)
     | Ack(ack)
+    | Checking(ack)
+    | Checked(ack)
     | Stream(stream)
     | Result(result)
     | Coverage(string);
@@ -75,32 +68,11 @@ module MarshalEncoding: ENCODING;
 module SexpEncoding: ENCODING;
 let module_of_encoding: encoding => (module ENCODING);
 module Active = MarshalEncoding;
-let evaluate_sync: Request.value => Response.value;
+let evaluate_sync: Request.prepared => Response.value;
 type evaluation_start =
   | Yielding(Language.Evaluator.yielding_evaluation)
   | CompletedImmediately(Response.value);
-type unposted = {
-  finished: list((key, ServerMessage.stream_update)),
-  due: float,
-};
-type running = {
-  request_id: int,
-  key,
-  remaining: Request.batch,
-  completed: Response.t,
-  evaluation: Language.Evaluator.yielding_evaluation,
-  unposted,
-};
-type runtime =
-  | Idle
-  | Starting
-  | Running(running);
-type model = {
-  latest_request: option(Request.t),
-  runtime,
-  slice_already_scheduled: bool,
-};
 let incremental_min_statics: int;
 let incremental_min_prev_steps: int;
 let start_evaluation: Request.value => evaluation_start;
-let install_message_handler: unit => unit;
+let install_message_handler: (~step_limit: int=?, unit) => unit;

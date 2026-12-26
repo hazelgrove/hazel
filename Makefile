@@ -189,6 +189,8 @@ ci-check:
 # run slower. It runs even if dune has a result for this seed and factor.
 ci-extended:
 	QCHECK_LONG=1 $(RERUN) dune runtest
+	# The optimized worker uses a different JavaScript backend.
+	dune build --profile release --force @test/test-worker-stack
 
 generate-coverage-html:
 	bisect-ppx-report html

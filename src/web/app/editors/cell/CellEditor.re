@@ -205,6 +205,7 @@ module Update = {
     /* Calculate result (may produce new dynamics from worker) */
     let result =
       EvalResult.Update.calculate(
+        ~ana?,
         ~settings={
           ...settings,
           assist: false,

@@ -2,8 +2,10 @@ open Js_of_ocaml;
 open WorkerServer;
 
 let name = "worker.js"; // Worker file name
-/* Warm-worker ack timeout. Must exceed a typical eval slice so a busy
- * but healthy worker is not killed mid-slice before it can ACK. */
+/* A warm worker can answer between evaluation slices. A type check
+   cannot yield. Give it its own limit, beyond the 22–26 s seen on a
+   large slide, even if another request arrives while it is checking. */
+let check_timeout_ms = 60000;
 let ack_timeout_ms = 5000;
 /* After terminate+respawn the browser must fetch/parse worker.js (multi-MB). */
 let ack_cold_start_timeout_ms = 15000;
@@ -21,6 +23,7 @@ type latest = {
   request: Request.t,
   callbacks,
   ack_retries: int,
+  repaired: bool,
 };
 
 /* The live worker's latest coverage, and the last from each worker
@@ -44,6 +47,11 @@ let is_abandoned = (request_id: int): bool => request_id <= last_abandoned^;
 let latest_request: ref(option(latest)) = ref(None);
 let ack_timeout_id = ref(None);
 let eval_timeout_id = ref(None);
+let eval_remaining = ref(eval_timeout_ms);
+let eval_started = ref(0.);
+/* This timer belongs to the worker. Superseding or cancelling a request
+   must neither forget nor extend a check already in progress. */
+let check_timeout_id = ref(None);
 
 let clear_timer = timer_ref => {
   switch (timer_ref^) {
@@ -125,6 +133,12 @@ let with_latest = (request_id, f) =>
   | None => ()
   };
 
+let worker_ref:
+  ref(option(Js.t(Worker.worker(Active.request, Active.response)))) =
+  ref(None);
+
+let copies = ref(Request.empty);
+
 /* Both directions cross postMessage in the Active encoding, not as live
  * values, to dodge the structured-clone overflow on deep results (#2368;
  * see WorkerServer.Active). Callers still deal in Request.t/Response.t.
@@ -132,9 +146,13 @@ let with_latest = (request_id, f) =>
  * Encodes once: the Evaluation panel needs the posted byte length, and records
  * the send here so its latency clock starts as close to the post as it can. */
 let post_evaluate = (worker, request: Request.t) => {
-  let encoded = Active.encode_request(ClientMessage.Evaluate(request));
+  let (next, posted) = Request.post(copies^, request);
+  let message = ClientMessage.Evaluate(posted);
+  WorkerMetrics.record_request(request.request_id, message);
+  let encoded = Active.encode_request(message);
   EvalMetrics.record_sent(~request, ~encoded);
   worker##postMessage(encoded);
+  copies := next;
 };
 
 let fail_latest = latest => {
@@ -144,21 +162,48 @@ let fail_latest = latest => {
   latest.callbacks.on_timeout(latest.request.batch);
 };
 
-/* Drop the in-flight request without invoking timeout/result callbacks. The
- * worker may still finish it; client-side with_latest ignores its messages. A
- * subsequent request() posts Evaluate and the server abandons stale slices. */
-let cancel = (): unit => {
+let cancel = (~keep=false, ()): unit => {
+  let running = Option.is_some(latest_request^);
   clear_timeouts();
   latest_request := None;
   last_abandoned := last_request_id^;
+  /* A restored result may need no request at all. Stop any displaced
+     run now. Release both copies only when we leave the cells. */
+  if (running || !keep && !phys_equal(copies^, Request.empty)) {
+    if (!keep) {
+      copies := Request.empty;
+    };
+    Option.iter(worker_ref^, ~f=worker =>
+      worker##postMessage(
+        Active.encode_request(
+          Cancel({
+            request_id: new_request_id(),
+            keep,
+          }),
+        ),
+      )
+    );
+  };
 };
 
-let setup_worker_message_handler = worker => {
+let rec setup_worker_message_handler = worker => {
   worker##.onmessage :=
     Dom.handler(evt => {
       /* Stop the latency clock first thing, before any decode/benchmark. */
       let now = Util.JsUtil.precise_timestamp();
       switch (Active.decode_response(evt##.data)) {
+      | ServerMessage.NeedFull({ request_id }) =>
+        with_latest(request_id, latest =>
+          if (!latest.repaired) {
+            latest_request :=
+              Some({
+                ...latest,
+                repaired: true,
+              });
+            copies := Request.empty;
+            post_evaluate(worker, latest.request);
+          }
+        )
       | ServerMessage.Ack({ request_id }) =>
         with_latest(
           request_id,
@@ -167,6 +212,34 @@ let setup_worker_message_handler = worker => {
             latest.callbacks.on_ack(latest.request.batch);
           },
         )
+      | ServerMessage.Checking({ request_id }) =>
+        if (Option.is_some(eval_timeout_id^)) {
+          let elapsed = Float.to_int(now -. eval_started^);
+          eval_remaining := Int.max(0, eval_remaining^ - elapsed);
+        };
+        clear_timeouts();
+        set_deadline(check_timeout_id, ~delay_ms=check_timeout_ms, () =>
+          switch (latest_request^) {
+          | None => retire_worker()
+          | Some(latest) when latest.request.request_id == request_id =>
+            restart_worker();
+            fail_latest(latest);
+          | Some(latest) => retry(latest)
+          }
+        );
+      | ServerMessage.Checked({ request_id }) =>
+        clear_timer(check_timeout_id);
+        Option.iter(
+          latest_request^,
+          ~f=latest => {
+            start_eval_timeout(latest);
+            /* The check's own Ack preceded Checking. A request that
+               overtook it can only now get its Ack. */
+            if (request_id != latest.request.request_id) {
+              start_ack_timeout(~cold_start=false, latest);
+            };
+          },
+        );
       | ServerMessage.Stream({ request_id, key, update }) =>
         with_latest(request_id, latest =>
           latest.callbacks.on_stream(key, update)
@@ -179,6 +252,8 @@ let setup_worker_message_handler = worker => {
             latest_request := None;
             /* Hand the result off first; benchmarking the other encodings
              * can take tens of ms and must not delay evaluation latency. */
+            copies :=
+              Request.finished(copies^, result.request_id, result.response);
             latest.callbacks.on_result(result.response);
             WorkerMetrics.record_response(result.request_id, msg);
             EvalMetrics.record_done(~now, ~encoded=evt##.data, result);
@@ -188,78 +263,98 @@ let setup_worker_message_handler = worker => {
       };
       Js._true;
     });
-};
+}
 
-let init_worker
+and init_worker
     : unit => Js.t(Worker.worker(Active.request, Active.response)) =
     () => {
   let worker = Worker.create(name);
   setup_worker_message_handler(worker);
+  worker##.onerror :=
+    Dom.handler(_ => {
+      /* A fault can also happen after the ack. Bound retries exactly as
+         for a silent worker, within the original evaluation deadline. */
+      switch (latest_request^) {
+      | Some(latest) => retry(latest)
+      | None => retire_worker()
+      };
+      Js._true;
+    });
   worker;
-};
+}
 
 /* Main starts the worker at page load (see there); get_worker also creates
    it on first use if nothing has yet. Not at module init: the test binary
    links this module (via ScratchMode) under node, where Worker doesn't
    exist. */
-let worker_ref:
-  ref(option(Js.t(Worker.worker(Active.request, Active.response)))) =
-  ref(None);
-
-let get_worker = () =>
+and get_worker = () =>
   switch (worker_ref.contents) {
   | Some(w) => w
   | None =>
     let w = init_worker();
     worker_ref.contents = Some(w);
     w;
-  };
+  }
 
-let restart_worker = (): unit => {
+and retire_worker = (): unit => {
+  clear_timer(check_timeout_id);
+  copies := Request.empty;
   EvalMetrics.incr_restarts();
   switch (worker_ref.contents) {
-  | Some(w) => w##terminate
+  | Some(w) =>
+    /* A queued reply from the retired worker can have the very number
+       that is about to be retried. */
+    w##.onmessage := Dom.handler(_ => Js._true);
+    w##.onerror := Dom.handler(_ => Js._true);
+    w##terminate;
   | None => ()
   };
   retired_coverage := worker_coverage();
   live_coverage := None;
-  worker_ref.contents = Some(init_worker());
-};
+  worker_ref := None;
+}
+and restart_worker = () => {
+  retire_worker();
+  worker_ref := Some(init_worker());
+}
 
-/* Wall-clock cap for the whole request (including ACK wait). On expiry the
- * worker is terminated so a runaway eval cannot keep a core busy after the
- * UI has already shown Timeout. */
-let start_eval_timeout = latest => {
+and start_ack_timeout = (~cold_start, latest) => {
+  clear_timer(ack_timeout_id);
+  let duration = cold_start ? ack_cold_start_timeout_ms : ack_timeout_ms;
+  set_deadline(ack_timeout_id, ~delay_ms=duration, () =>
+    with_latest(latest.request.request_id, retry)
+  );
+}
+and retry = latest => {
+  restart_worker();
+  if (latest.ack_retries >= max_ack_retries) {
+    fail_latest(latest);
+  } else {
+    let latest = {
+      ...latest,
+      ack_retries: latest.ack_retries + 1,
+    };
+    latest_request := Some(latest);
+    post_evaluate(get_worker(), latest.request);
+    if (Option.is_none(eval_timeout_id^)) {
+      start_eval_timeout(latest);
+    };
+    start_ack_timeout(~cold_start=true, latest);
+  };
+}
+
+/* Count Ack waits and all evaluation slices in the same budget, excluding
+   only the time the worker spends preparing cells. */
+and start_eval_timeout = latest => {
   clear_timer(eval_timeout_id);
-  set_deadline(eval_timeout_id, ~delay_ms=eval_timeout_ms, () =>
+  eval_started := Util.JsUtil.precise_timestamp();
+  set_deadline(eval_timeout_id, ~delay_ms=eval_remaining^, () =>
     with_latest(
       latest.request.request_id,
       latest => {
         restart_worker();
         fail_latest(latest);
       },
-    )
-  );
-};
-
-let rec start_ack_timeout = (~cold_start, latest) => {
-  clear_timer(ack_timeout_id);
-  let duration = cold_start ? ack_cold_start_timeout_ms : ack_timeout_ms;
-  set_deadline(ack_timeout_id, ~delay_ms=duration, () =>
-    with_latest(latest.request.request_id, latest =>
-      if (latest.ack_retries >= max_ack_retries) {
-        restart_worker();
-        fail_latest(latest);
-      } else {
-        let latest = {
-          ...latest,
-          ack_retries: latest.ack_retries + 1,
-        };
-        latest_request := Some(latest);
-        restart_worker();
-        post_evaluate(get_worker(), latest.request);
-        start_ack_timeout(~cold_start=true, latest);
-      }
     )
   );
 };
@@ -279,7 +374,7 @@ let supersede =
   | None => (batch, callbacks)
   | Some(prev) =>
     /* Invariant: a key is absent from [batch] only because its inputs did not
-       change, so the old request's expr/prev for it are still current. A
+       change, so the old request's input/prev for it are still current. A
        caller that omits a cell for any other reason (say, after an edit)
        would get the stale value evaluated and delivered as if fresh. */
     let carried =
@@ -342,20 +437,17 @@ let request =
     request_id,
     batch,
   };
-  /* The request id doubles as the metrics row id, so the two panels correlate.
-   * Benchmarking the request-side encodings happens before the post, keeping
-   * that (heavy) work outside the latency clock. */
-  WorkerMetrics.record_request(
-    request.request_id,
-    ClientMessage.Evaluate(request),
-  );
   let latest = {
     request,
     callbacks,
     ack_retries: 0,
+    repaired: false,
   };
   latest_request := Some(latest);
   post_evaluate(get_worker(), latest.request);
-  start_eval_timeout(latest);
-  start_ack_timeout(~cold_start=false, latest);
+  eval_remaining := eval_timeout_ms;
+  if (Option.is_none(check_timeout_id^)) {
+    start_eval_timeout(latest);
+    start_ack_timeout(~cold_start=false, latest);
+  };
 };

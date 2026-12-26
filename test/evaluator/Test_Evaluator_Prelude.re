@@ -194,10 +194,9 @@ let calls_made = (~step_limit: int, term: Exp.t): list(list(Id.t)) => {
    same values from the same calls with the same bindings, in the same order,
    and the same word for the pinned call (Sample.mk_pinned).
    Not the times and the numbers of steps, which tell runs apart. Nor the id
-   of a call that `term` does not have: a call that is put into the tuple of
-   one labeled entry gets a new id at each elaboration, and a reused sample
-   has the one of the run before. So has the binding of a pattern that is put
-   into one. */
+   of a call that `term` does not have: for instance, a call lifted into
+   a singleton tuple gets an id derived from the written one. WorkerProgram
+   separately checks that independent elaborations agree on these ids. */
 let check_same_samples =
     (msg: string, term: Exp.t, expected: Sample.Map.t, received: Sample.Map.t)
     : unit => {
