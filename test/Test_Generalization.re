@@ -335,7 +335,7 @@ let render = (~annotation="", ~swap=false, { prelude, definition, calls, _ }) =>
 let example = (~small, rs) => {
   let (types, value, other) =
     if (small) {
-      ("", "[1]", "[2]");
+      ("", "(None,1)", "(None,2)");
     } else {
       let { Programs.types, value, other, _ } =
         Programs.gen_typed(
@@ -364,7 +364,7 @@ let example = (~small, rs) => {
   let arg = Programs.pick([value, other], rs);
   /* Even when one label is unfinished, a different known field
      of a tuple can still be observed. */
-  let project = Programs.percent(25, rs);
+  let project = small || Programs.percent(25, rs);
   let first = Programs.via_identity(~project, "identity", arg);
   let calls = "(" ++ first ++ ", identity(true), identity(number))";
   {

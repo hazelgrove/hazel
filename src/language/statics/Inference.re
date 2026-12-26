@@ -358,13 +358,17 @@ let next = (t: t, ctx, result, map): known => {
         | Endless
         | OutOfScope(_) when parameter(id) =>
           Id.Map.set(types, ~key=id, ~data=Some(StaticsBase.syn))
-        | Found(ty) =>
-          /* A cast to a label hole must wait for that hole to be
-             filled. Inferring that cast can block even a projection
-             of a different, known field. Do not guess a label. */
-          let ty =
-            Typ.has_label_hole(ty) ? Typ.temp(Unknown(Internal)) : ty;
-          Id.Map.set(types, ~key=id, ~data=Some(ty));
+        | Found(ty)
+        | Partial(ty) when Typ.has_label_hole(ty) =>
+          /* The label is missing even when another part still has
+             an open argument, e.g. id((?=7, known=None)). A cast
+             to this shape would block projection of known. */
+          Id.Map.set(
+            types,
+            ~key=id,
+            ~data=Some(Typ.temp(Unknown(Internal))),
+          )
+        | Found(ty) => Id.Map.set(types, ~key=id, ~data=Some(ty))
         | Waits
         | Partial(_)
         | Nothing(_)
