@@ -589,7 +589,17 @@ let tests = (
           false,
           fits("((((( ((((("),
         );
+        Alcotest.(check(bool))(
+          "a blank before the separator does not make another cut",
+          false,
+          fits("1+2+3+4 ; 5+6+7"),
+        );
         let before = Segment.tiles_remolded^;
+        Alcotest.(check(bool))(
+          "two stretches together exceed the budget",
+          false,
+          fits("1+2+3+4 ; 5+6+7+8"),
+        );
         Alcotest.(check(bool))(
           "one long piece after a short one",
           false,

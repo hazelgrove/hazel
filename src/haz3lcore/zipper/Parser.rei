@@ -19,7 +19,8 @@ let split_settled:
 /* The pieces [to_segment] reads, in order. Each ends at the last settled place
    at a blank, at least [min_segment_size] characters (100 by default) after
    the blank before; the last is what is left. With [max_uncut], give up if
-   that many keys pass without a cut (including inner cuts) and text remains. */
+   the sum of squared stretch lengths (keys between cuts, including inner
+   cuts and the final stretch) exceeds [max_uncut] squared. */
 let to_pieces:
   (~min_segment_size: int=?, ~max_uncut: int=?, string, ~root: Sort.t) =>
   option(list(Segment.t));

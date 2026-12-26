@@ -425,46 +425,62 @@ let read = (~name, ~min_segment_size, ~max_uncut=Int.max_value, ~root, z, str) =
   /* A CRLF pair is one character here, and read as a linebreak. */
   let is_blank = c =>
     List.mem([Token.space, Token.linebreak, "\r\n"], c, ~equal=String.equal);
-  /* A blank is necessary for a cut. Reject an overlong run anywhere
-     before typing even the first key. A blank is not sufficient, so keep
-     counting to the actual cuts below. */
-  let rec fits = (chars, cs) =>
+  /* Typing a stretch of n keys can cost quadratic work. Charge its
+     square against one budget for the entire read. Use floats so even
+     the default Int.max_value can be squared in JS. */
+  let square = n => {
+    let n = Float.of_int(n);
+    n *. n;
+  };
+  let budget = square(max_uncut);
+  /* Cutting at every blank gives a lower bound: splitting a stretch
+     only reduces the sum of squares. Reject that case before typing.
+     Blanks need not yield cuts, so check the real stretches below too. */
+  let rec fits = (left, chars, cs) =>
     switch (cs) {
-    | [] => true
+    | [] => square(chars) <= left
     | [c, ...rest] =>
-      chars < max_uncut && fits(is_blank(c) ? 0 : chars + 1, rest)
+      is_blank(c)
+        ? fits(left -. square(chars + 1), 0, rest)
+        : fits(left, chars + 1, rest)
     };
-  let rec go = (settled, cuts, chars, z: Zipper.t, cs) =>
+  let rec go = (settled, cuts, left, chars, z: Zipper.t, cs) =>
     switch (cs) {
     | [] => Some((settled, put_back(z, cuts)))
-    | [_, ..._] when chars >= max_uncut => None
+    | [_, ..._] when square(chars + 1) > left => None
     | [_, ..._] =>
       switch (type_keys(~name, ~root, z, cs)) {
       | None when !List.is_empty(cuts) =>
-        go(settled, [], chars, put_back(z, cuts), cs)
+        go(settled, [], left, chars, put_back(z, cuts), cs)
       | None => None
       | Some((next, keys, rest)) =>
         /* Let the ordinary insertion decide which delimiter this is. If
            it took in a cut, settle that key with its full contents. */
         switch (List.split_while(cuts, ~f=c => !still_open(next, c))) {
         | ([_, ..._] as closed, cuts) =>
-          go(settled, cuts, chars, put_back(z, closed), cs)
+          go(settled, cuts, left, chars, put_back(z, closed), cs)
         | ([], _) =>
           let chars = chars + List.length(keys);
-          switch (
-            chars >= min_segment_size
-            && Option.exists(List.last(keys), ~f=is_blank)
-              ? split(~root, settled, cuts, next) : None
-          ) {
-          | None => go(settled, cuts, chars, next, rest)
-          | Some((settled, cuts, z)) => go(settled, cuts, 0, z, rest)
+          /* A single call can consume several keys in a text literal. */
+          if (square(chars) > left) {
+            None;
+          } else {
+            switch (
+              chars >= min_segment_size
+              && Option.exists(List.last(keys), ~f=is_blank)
+                ? split(~root, settled, cuts, next) : None
+            ) {
+            | None => go(settled, cuts, left, chars, next, rest)
+            | Some((settled, cuts, z)) =>
+              go(settled, cuts, left -. square(chars), 0, z, rest)
+            };
           };
         }
       }
     };
   let cs = Token.to_list(str);
-  String.length(str) > max_uncut && !fits(0, cs)
-    ? None : go([], [], 0, z, cs);
+  String.length(str) > max_uncut && !fits(budget, 0, cs)
+    ? None : go([], [], budget, 0, z, cs);
 };
 
 /* A cut was made at the top level. Put the pieces back there, even if

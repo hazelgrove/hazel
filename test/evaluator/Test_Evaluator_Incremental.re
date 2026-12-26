@@ -134,12 +134,7 @@ let test_cache_size = () => {
   let (before, after) = (bytes(first), bytes(last));
   check(bool, "reused the prefix", true, !Id.Map.is_empty(last.reused));
   Stdio.printf("cache %d -> %d\n%!", before, after);
-  check(
-    bool,
-    "cache growth under 50%",
-    true,
-    after < before + before / 2,
-  );
+  check(bool, "cache growth under 50%", true, after < before + before / 2);
 };
 
 let test_populates_entries = () => {
