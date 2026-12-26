@@ -70,30 +70,12 @@ let rec has_bare_rules = (~sort: Sort.t, seg: Segment.t): bool =>
     }
   );
 
-/* rules directly in a member, where they are loose tokens, that stand after a
-   form of the member that was [completed], or were taken into it */
-let has_member_rules = (~completed: list(Id.t), seg: Segment.t): bool => {
-  let rec go = (~after, seg: Segment.t) =>
-    switch (seg) {
-    | [] => false
-    | [Tile(t), ..._] when after && Poly.equal(Tile.label(t), ["=>"]) =>
-      true
-    | [Tile(t), ...seg] =>
-      let completed = List.mem(completed, t.id, ~equal=Id.equal);
-      List.exists(~f=go(~after=completed), t.children)
-      || go(~after=(after || completed) && !Tile.is_semi(t), seg);
-    | [Grout(_) | Secondary(_) | Projector(_), ...seg] => go(~after, seg)
-    };
-  go(~after=false, seg);
-};
-
 /* the completion kept per item against the whole segment's: the terms read
    after them, and which shards of which tiles were there. Left open, as the
    term shows neither: the ids of the grout each run mints, and on which side
    of a space or line break a restored word goes. Nor are the two compared where
    the completion of the whole leaves rules without a `case`: a blank line closed
-   the `case` above them, and by items they get one (see late_rules_case), or
-   they stand directly in a member (see member_rules_case) */
+   the `case` above them, and by items they get one (see late_rules_case) */
 let completion = (~root: Sort.t, source: Segment.t): list(string) => {
   let items = CanonicalCompletion.complete_items(~sort=root, source);
   let whole = CanonicalCompletion.complete_segment_deep(~sort=root, source);
@@ -105,13 +87,7 @@ let completion = (~root: Sort.t, source: Segment.t): list(string) => {
     ++ "\nper item:\n"
     ++ text(items.completed_seg),
   ];
-  let completed =
-    List.filter(whole.shard_records, ~f=r =>
-      !is_added_semi(whole.completed_seg, r)
-    )
-    |> List.map(~f=(r: CanonicalCompletion.shard_record) => r.tile_id);
-  if (has_bare_rules(~sort=root, whole.completed_seg)
-      || has_member_rules(~completed, whole.completed_seg)) {
+  if (has_bare_rules(~sort=root, whole.completed_seg)) {
     [];
   } else if (!
                Language.Equality.(syntactic.exp)(
@@ -1016,6 +992,25 @@ let chain_case =
     )
   );
 
+/* where an `else` goes depends on the whole chain: there is a second gap in its
+   last part, or a rule, so the first one is not sure to be the place */
+let chain_gaps_case = ((name, src, want)) =>
+  test_case("an `else` missing in a chain " ++ name, `Quick, () =>
+    completes(~root=Mod, typed(~root=Mod, src), want)
+  );
+let chain_gaps = [
+  (
+    "with two gaps",
+    "if x then 2 let y = 1 in 2 x;",
+    "if x then 2 let y = 1 in 2 x;?else?",
+  ),
+  (
+    "with a rule",
+    "let b = if x then 1 let y = 2 in 1 | A => 1;",
+    "let b = if x then 1 let y = 2 in 1 | A => 1;?else?",
+  ),
+];
+
 /* an `in` goes where the member lacks an operator, though the next member
    lacks one too */
 let next_gap_case =
@@ -1025,33 +1020,6 @@ let next_gap_case =
       typed(~root=Mod, "let a = let y = 1  2; 2\n  1;"),
       "let a = let y = 1  in 2; 2\n  1;?",
     )
-  );
-
-/* open: rules directly in a member's definition get no `case`, and the member's
-   `;` is then read as the last rule's. The completion of the whole puts what a
-   form before them lacks behind that `;`; by items it stays in the member */
-let member_rules_case =
-  test_case(
-    "rules without a `case` in a member",
-    `Quick,
-    () => {
-      let seg =
-        typed(~root=Mod, "let b = if x then 1 let y = 2 in 1 | A => 1;");
-      let text = (r: CanonicalCompletion.completion_result) =>
-        Printer.of_segment(~holes="?", ~concave_holes="~", r.completed_seg);
-      check(
-        string,
-        "by items",
-        "let b = if x then 1 elselet y = 2 in 1 | A => 1;?",
-        text(CanonicalCompletion.complete_items(~sort=Mod, seg)),
-      );
-      check(
-        string,
-        "whole",
-        "let b = if x then 1 ~let y = 2 in 1 | A => 1;?else?",
-        text(CanonicalCompletion.complete_segment_deep(~sort=Mod, seg)),
-      );
-    },
   );
 
 /* open: a blank line ends what an unfinished form reads, so it closes a `case`
@@ -1198,12 +1166,12 @@ let tests = (
   @ List.map(~f=member_case, member_openers)
   @ List.map(~f=cut_case, cuts)
   @ List.map(~f=edit_case, edits)
+  @ List.map(~f=chain_gaps_case, chain_gaps)
   @ [
     member_two_case,
     opened_case,
     chain_case,
     next_gap_case,
-    member_rules_case,
     late_rules_case,
     regrouted,
     owed_space,

@@ -3161,20 +3161,19 @@ let ends_open = (seg: Segment.t): bool =>
   | None => false
   };
 
-/* a member that is a let chain is cut after each `in`. A part with an
-   unfinished form of its own is not cut from the parts before, back to the
-   member's start: without them it would be read as starting a member, at its own
-   line's level */
+/* a member that is a let chain is cut after each `in`, unless one of its parts
+   has an unfinished form of its own. Without the parts before, that one would be
+   read as starting a member, at its own line's level; and where its missing
+   delimiter goes depends on the parts after, as a gap counts only if it is the
+   member's one gap */
 let joined = (items: list(Segment.t)): list(Segment.t) =>
-  List.fold_left(items, ~init=[], ~f=(acc, item) =>
-    if (List.is_empty(Segment.incomplete_tiles(item))) {
-      [item, ...acc];
-    } else {
-      let (chain, acc) = List.split_while(acc, ~f=ends_open);
-      [List.concat(List.rev([item, ...chain])), ...acc];
-    }
-  )
-  |> List.rev;
+  List.group(items, ~break=(part, _) => !ends_open(part))
+  |> List.concat_map(~f=parts =>
+       List.exists(parts, ~f=part =>
+         !List.is_empty(Segment.incomplete_tiles(part))
+       )
+         ? [List.concat(parts)] : parts
+     );
 
 /* where the last part of a chain lacks its body, the next unit starts another
    member, which the slot does not hold (open_slots): such a unit ends its
