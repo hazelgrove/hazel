@@ -865,22 +865,18 @@ module View = {
       };
     let copy_selection = () => {
       let z = model.editor.state.zipper;
-      let segment = Printer.copied_segment(~shown, z);
-      let full =
-        Printer.of_segment(~refractors=z.refractors.manuals, segment);
-      let str = Zipper.trim_selected_text(~printed=segment, z, full);
+      let Printer.{ segment, text, is_whole } = Printer.copied(~shown, z);
       /* Cache for paste reuse only when nothing was trimmed: a trimmed
          sub-token string must re-parse on paste, not round-trip to the
          full segment. */
       let cache_for_paste =
-        String.equal(str, full)
-        && !selection_has_refractors(z.refractors, segment)
+        is_whole && !selection_has_refractors(z.refractors, segment)
           ? Effect.of_sync_fun(
-              () => Haz3lcore.Parser.set_segment_cache(Some(segment), str),
+              () => Haz3lcore.Parser.set_segment_cache(Some(segment), text),
               (),
             )
           : Effect.Ignore;
-      Effect.Many([cache_for_paste, JsUtil.write_clipboard(str)]);
+      Effect.Many([cache_for_paste, JsUtil.write_clipboard(text)]);
     };
     let paste_from_clipboard = () =>
       Effect.bind(JsUtil.read_clipboard(), ~f=text =>
