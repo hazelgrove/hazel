@@ -1007,7 +1007,7 @@ let tests = (
             (
               "Option(Int, Bool)",
               TypParamApplyArityMismatch({
-                callee: Var(TyVar.of_written("Option")) |> Typ.temp,
+                callee: Var(TyVar.at("Option", Builtin)) |> Typ.temp,
                 callee_kind: type_to_type,
                 expected: 1,
                 actual: 2,
