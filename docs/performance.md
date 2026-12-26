@@ -133,10 +133,13 @@ but not the comment.
 
 ### What it measures
 
-**Editor work** (`bench/perf_work.re`). The four `editor_calls` entries
-measure the same primed `let100` and `let500` move and edit passes as the
-timing harness. Each starts after the action and counts calls through
-`CachedStatics` and `CachedSyntax`. The js_of_ocaml runtime stubs OCaml's GC
+**Editor work** (`bench/perf_work.re`). For each of `let100`, `let500` and
+`rich`, two `editor_calls` entries count cold statics and syntax
+separately on one fresh copy. Syntax uses the result of that statics pass.
+Four more entries measure the same primed `let100` and `let500` move and
+edit passes as the timing harness. Each starts after the action and counts
+calls through `CachedStatics` and `CachedSyntax`.
+The js_of_ocaml runtime stubs OCaml's GC
 counters, so the harness uses Node's local Inspector with V8 precise coverage
 and sums function entry counts in the bundle. Timing runs use a separate
 process without profiling, and so does the profiling itself, apart from the
@@ -276,6 +279,13 @@ measured pass, even after the untimed pass. Both passes use
 `EditorWork.fresh_copy` to give every piece a new id. Warming up V8
 therefore leaves the program cold.
 
+When an editor counter has the exact name of a timing, the report shows
+the milliseconds for diagnosis and uses the counter to flag changes.
+This covers both phases of every cold pass. It avoids guessing how many
+passes V8 needs on a given runner. If profiling is unavailable or an older
+base lacks those counters, the ordinary timing rule applies. Skips and
+crashes are still reported.
+
 The PR defaults retain five timing rounds per side with one measured run
 after warmup, and one incremental round with one repetition over the full
 corpus. The report lets V8 schedule collections during incremental runs
@@ -290,7 +300,8 @@ head, base, ...) on the same runner, so drift lands on both. A benchmark that
 raises (say, `bench/eval-bench.hz` does not parse on one side) is left out of
 that side's round with the exception noted; the others still run.
 
-*Significant:* the median of a benchmark's round medians changes by more than
+*Significant:* for timings without a matching counter, the median of a
+benchmark's round medians changes by more than
 `TIME_PCT` percent and by at least `TIME_MIN_MS` milliseconds, **and** the
 base's and head's ranges of round medians (min to max) do not overlap. All
 three, because wall time on GitHub's shared runners varies by 10-40% between
@@ -404,9 +415,9 @@ benchmark as JSON the same way.
 
 ### When the report flags something
 
-- **Editor work went up:** a primed editor pass makes more function calls,
+- **Editor work went up:** an editor pass makes more function calls,
   e.g. a memo table hits less or does more work on each hit. Profile that
-  `move` or `edit` pass for the extra calls and allocations.
+  `cold`, `move` or `edit` pass for the extra calls and allocations.
 - **Evaluator work counts went up:** the evaluator does more steps on those
   programs. If it is intended (a semantics change, say), say so in the PR. If the budget
   programs moved too, `Test_PerfBudgets` will already have asked you to raise
