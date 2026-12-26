@@ -381,10 +381,7 @@ let split = (~root, settled, cuts, z) =>
 let still_open = (z: Zipper.t, cut) =>
   switch (List.nth(fst(z.relatives.siblings), cut.index)) {
   | Some(Tile(t)) =>
-    Util.Id.equal(t.id, cut.opener.id)
-    && t.shards == cut.opener.shards
-    && t.form == cut.opener.form
-    && Sort.equal(t.sort, cut.opener.sort)
+    Util.Id.equal(t.id, cut.opener.id) && t.shards == cut.opener.shards
   | Some(Grout(_) | Secondary(_) | Projector(_))
   | None => false
   };
