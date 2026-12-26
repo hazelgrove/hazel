@@ -249,9 +249,11 @@ let mapped_pair = rs => {
   let first = G.bool(rs);
   let result = first ? "Int" : "Bool";
   let read =
-    G.bool(rs)
-      ? (first ? "fst" : "snd") ++ "@<Int,Bool>"
-      : "fun p -> p." ++ (first ? "x" : "y");
+    switch (G.int_bound(2, rs)) {
+    | 0 => (first ? "fst" : "snd") ++ "@<Int,Bool>"
+    | 1 => "fun p -> p." ++ (first ? "x" : "y")
+    | _ => "fun (x=a,y=b) -> " ++ (first ? "a" : "b")
+    };
   let map = "map@<(x=Int,y=Bool)," ++ result ++ ">";
   let xs = "[(x=" ++ x ++ ",y=" ++ y ++ ")]";
   G.bool(rs)
@@ -266,6 +268,23 @@ let mapped =
     QCheck.make(~print=Fn.id, mapped_pair),
     preserves,
   );
+
+/* When the first callback supplies labels and the data leave the
+   projected field gradual, the result is a known ?. */
+let lookup = rs => {
+  let n = Int.to_string(G.int_bound(99, rs));
+  let field = G.oneof_list(["a", "b"], rs);
+  let row = "(label=String,value=?)";
+  "let r : ? = (a="
+  ++ n
+  ++ ",b=true) in to_lvs(r) |> find_opt@<"
+  ++ row
+  ++ ">(_,fun (label=l,value=v) -> l == \""
+  ++ field
+  ++ "\") |> option_map@<"
+  ++ row
+  ++ ",?>(_, fun e -> e.value)";
+};
 
 /* A cast from ? checks both payloads but does not demand labels for
    positional projections. */
@@ -286,6 +305,13 @@ let tests = (
       test_case(name, `Quick, () => example(row))
     )
   @ mapped
+  @ QuickAndSlow.law(
+      ~quick=1,
+      ~count=40,
+      "project a gradual field after a labeled predicate",
+      QCheck.make(~print=Fn.id, lookup),
+      preserves,
+    )
   @ QuickAndSlow.law(
       ~quick=2,
       ~count=40,

@@ -251,7 +251,11 @@ let next = (t: t): known => {
       answers,
     );
   } else {
-    learn(~refuses=_ => true, ask(~settle=true));
+    /* Settling can give a tuple its last missing parts. Read its fields
+       on the next walk before refusing an argument that needed them. */
+    let answers = ask(~settle=true);
+    let known = learn(~refuses=_ => false, answers);
+    is_news(known) ? known : learn(~refuses=_ => true, answers);
   };
 };
 

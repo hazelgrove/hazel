@@ -357,11 +357,17 @@ let solve =
                       Poly.equal(origin, InType)
                       && Typ.is_open(ty)
                       && !Typ.is_unknown(ty)
-                      && !LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty)
+                      && (
+                        !LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty)
+                        || List.for_all(joined, ~f=((_, (_, other))) =>
+                             Typ.is_consistent(ctx, ty, other)
+                           )
+                      )
                     )) {
-        /* In map([(x=1,y=true)], fst), the callback leaves its labels
-           open and needs the entry types. The list already has both.
-           Keep its meet, without counting the literals again. */
+        /* In map([(x=1,y=true)], fst) or with fun (x=a,y=b) -> b,
+           the callback needs the entry types. Keep the list's meet
+           where it already fits the labels, without counting the
+           literals again. Otherwise let the next walk name them. */
         types @ joined;
       } else if (!List.is_empty(joined)
                  && !
