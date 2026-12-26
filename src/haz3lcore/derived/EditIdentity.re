@@ -38,8 +38,7 @@ let split_change = (~equal, old, fresh) => {
     };
   let (pre, old, fresh) = prefix(old, fresh, []);
   let (suf, old, fresh) = prefix(List.rev(old), List.rev(fresh), []);
-  let (old, fresh) = (List.rev(old), List.rev(fresh));
-  (pre, old, fresh, suf);
+  (pre, List.rev(old), List.rev(fresh), List.rev(suf));
 };
 
 let rec reuse = (old: Segment.t, fresh: Segment.t): Segment.t =>
@@ -50,7 +49,7 @@ let rec reuse = (old: Segment.t, fresh: Segment.t): Segment.t =>
     let middle =
       List.length(old) == List.length(fresh)
         ? List.map2_exn(old, fresh, ~f=reuse_piece) : fresh;
-    pre @ middle @ List.rev(suf);
+    pre @ middle @ suf;
   }
 and reuse_piece = (old: Piece.t, fresh: Piece.t): Piece.t =>
   if (same_piece(old, fresh)) {
