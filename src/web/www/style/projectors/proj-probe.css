@@ -1365,6 +1365,8 @@ body.sample-resizing * {
 /* Two drawers on a line use the same vertical space. Each half scrolls
    independently for a long expression or a narrow window. */
 .below-wrapper.shared-line {
+  /* Keep the title and controls inside this column. */
+  --drawer-width: auto;
   width: calc(var(--code-box-stripe-width, 100vw) / 2);
   min-width: 0;
   overflow: auto;
@@ -1545,6 +1547,19 @@ body.sample-resizing * {
 
 .below-wrapper .steps-bar .steps-bar-close:hover {
   color: var(--text-error);
+}
+
+/* In a narrow column keep the expression and controls ahead of the
+   generic "stepper" label. */
+@media (max-width: 640px) {
+  .shared-line .steps-drawer .steps-bar-label {
+    display: none;
+  }
+
+  .shared-line .steps-drawer .steps-bar-controls {
+    gap: 0.4em;
+    padding: 0 0.5em;
+  }
 }
 
 /* a proof's bar: its name, its status, then undo */
