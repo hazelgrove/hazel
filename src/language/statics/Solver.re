@@ -339,25 +339,38 @@ let solve =
         | PartOfUnknown => true
         | _ => false,
       );
+    let joined = of_kind(Poly.equal(Joined));
+    let expected = of_kind(Poly.equal(Expected));
+    let singleton = ((_, (ctx, ty))) =>
+      Option.is_some(LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty));
+    let in_type = of_kind(Poly.equal(InType));
     /* Where a field is expected, even a variable may be its value.
        The next walk will say whether it is lifted. */
-    if (List.exists(types, ~f=((origin, (ctx, ty))) =>
-          Poly.equal(origin, InType)
-          && Option.is_some(
-               LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ty),
-             )
-        )) {
-      List.filter(types, ~f=((origin, _)) => Poly.equal(origin, InType));
+    if (List.exists(in_type, ~f=singleton)) {
+      in_type;
     } else if (!List.is_empty(types)) {
-      types;
-    } else {
-      let expected = of_kind(Poly.equal(Expected));
-      let joined = of_kind(Poly.equal(Joined));
-      switch (expected, joined) {
-      | ([_, ..._], _) => expected
-      | ([], [_, ..._]) => joined
-      | ([], []) => givens
+      let single = List.filter(types, ~f=singleton);
+      if (List.is_empty(in_type) && !List.is_empty(single)) {
+        single;
+      } else if (!List.is_empty(joined)
+                 && !
+                      List.exists(givens, ~f=((_, (ctx, ty))) =>
+                        LabeledTupleStaticsHelpers.asks_for_labels(ctx, ty)
+                      )) {
+        /* No tuple to read again. Keep ordinary conflicts between
+           arguments, as in pair([1], booleans), at the use. */
+        givens;
+      } else {
+        types;
       };
+    } else if (!List.is_empty(expected)) {
+      expected;
+    } else if (List.exists(joined, ~f=((_, (_, ty))) => Typ.is_unknown(ty))) {
+      /* An unsuccessful meet has its own mark on the list or branches. */
+      joined;
+    } else {
+      /* A successful meet of literals is still from literals. */
+      givens;
     };
   };
   /* A use may be given what another one makes, `pair(id(1), true)`. That one is

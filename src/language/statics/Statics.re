@@ -204,19 +204,27 @@ let joined_parameter = (ctx, m, co_ctx, p, ana) =>
           above(Info.id_of(wrapper))
         | parent => Option.map(parent, ~f=info => (id, info))
         };
-      let* (child_id, parent) = above(id);
-      switch (parent) {
-      | InfoExp({
-          label_inference: Some(MultiLabelInference({ matched, _ })),
-          marks: [],
-          _,
-        }) =>
-        let* (i, _) =
-          List.findi(matched, ~f=(_, child) => Id.equal(child, child_id));
-        let* (tuple_id, whole) = above(Info.id_of(parent));
-        switch (whole) {
-        | InfoExp({ user_term, elab_syn_ty, marks: [], typ_ctx, _ }) =>
-          let* ty =
+      let use_id = id;
+      let rec from_meet = id => {
+        let* (child_id, parent) = above(id);
+        switch (parent) {
+        | InfoExp({
+            label_inference: Some(MultiLabelInference({ matched, _ })),
+            marks: [],
+            _,
+          }) =>
+          let* (i, _) =
+            List.findi(matched, ~f=(_, child) => Id.equal(child, child_id));
+          let* (typ_ctx, ty) = from_meet(Info.id_of(parent));
+          switch (MatchedTyp.head(typ_ctx, ty).term) {
+          | Prod(fields) =>
+            let+ field = List.nth(fields, i);
+            (typ_ctx, TupleEntry.value(field));
+          | _ => None
+          };
+        | InfoExp({ user_term, elab_syn_ty, marks: [], typ_ctx, _ })
+            when !Id.equal(id, use_id) =>
+          let+ ty =
             switch (user_term.term) {
             | ListLit(([_, _, ..._], _)) =>
               MatchedTyp.list_strict(typ_ctx, elab_syn_ty)
@@ -226,25 +234,17 @@ let joined_parameter = (ctx, m, co_ctx, p, ana) =>
               List.exists(
                 LabeledTupleStaticsHelpers.value_positions(user_term),
                 ~f=branch =>
-                Id.equal(Exp.rep_id(branch), tuple_id)
+                Id.equal(Exp.rep_id(branch), child_id)
               )
                 ? Some(elab_syn_ty) : None
             | _ => None
             };
-          switch (MatchedTyp.head(typ_ctx, ty).term) {
-          | Prod(fields) =>
-            let+ field = List.nth(fields, i);
-            Typ.leave_scope(
-              ~inner=typ_ctx,
-              ~outer=ctx,
-              TupleEntry.value(field),
-            );
-          | _ => None
-          };
+          (typ_ctx, ty);
         | _ => None
         };
-      | _ => None
       };
+      let+ (inner, ty) = from_meet(use_id);
+      Typ.leave_scope(~inner, ~outer=ctx, ty);
     };
     let uses = VarMap.lookup(co_ctx, name) |> Option.value(~default=[]);
     Typ.meet_all(~empty=ana, ctx, List.filter_map(uses, ~f=entry))

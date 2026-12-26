@@ -31,6 +31,13 @@ an `==`, only fills in what is not given, and is dropped where it disagrees, so
 that the error is where it is with `@<...>` written. Two things given that do not
 agree, as in `pair(1, true)` for `(a, a) -> a`, are an error at `pair`.
 
+A tuple literal can still take its labels from a type. In
+`map([(10, 3), (b=1, a=2)], sub)`, `sub` takes an `(a=Int, b=Int)`. On the
+next walk statics gives the first tuple its labels and puts the second in
+order, just as with that type written. The result is `[7, 1]`. A variable
+in the list can give the type too. One literal cannot give another its
+labels. Where the labels agree, the entries meet in place.
+
 Where one use is an argument of another, the inner one is found first, from its own
 arguments, and is then given to the outer: in `pair(id(1), true)` `id` is
 `id@<Int>`, and only `pair` has an error. What the outer one says of the inner one is

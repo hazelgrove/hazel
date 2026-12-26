@@ -883,6 +883,14 @@ let tuple_examples = {
       id ++ p ++ "id@<[((a=Int,b=Int),Int)]>([((1,2),1),(p,2)])",
       Ok("[((a=1,b=2),1),((a=1,b=2),2)]"),
     ),
+    (
+      id ++ n ++ "let p = (a=1) in id@<(a=Int)>(if true then n else p)",
+      Ok("(a=5)"),
+    ),
+    (
+      "let f = fun x -> [((x,3),1),((true,4),2)] in f(1)",
+      Error("Number literal: ExpectationMismatch"),
+    ),
   ];
 };
 let check_tuple = ((src, expected)) => {
@@ -1032,6 +1040,8 @@ let joined = rs => {
   let (a, b) =
     Gen.bool(rs)
       ? (tuple("x"), tuple("true")) : (tuple("true"), tuple("x"));
+  let (a, b) =
+    Gen.bool(rs) ? ("(" ++ a ++ ",1)", "(" ++ b ++ ",2)") : (a, b);
   let body =
     Gen.oneof_list(
       [
@@ -1051,6 +1061,30 @@ let joined_entries = src => {
   );
 };
 
+/* Neither another literal, nor the meet of identical literals in
+   branches, gives a type to read the other argument against. Ordinary
+   list arguments must still disagree at the use too. */
+let disagreement = rs => {
+  module Gen = QCheck.Gen;
+  let (prefix, a, b) =
+    if (Gen.bool(rs)) {
+      ("let ys = [true] in ", "[1]", "ys");
+    } else {
+      let names =
+        Gen.shuffle_list(["a", "b", "c", "d"], rs)
+        |> List.take(_, 2 + Gen.int_bound(2, rs));
+      let tuple = f =>
+        "(" ++ String.concat(~sep=",", List.map(names, ~f)) ++ ")";
+      let labeled = tuple(n => n ++ "=1");
+      (
+        "",
+        tuple(_ => "1"),
+        "(if true then " ++ labeled ++ " else " ++ labeled ++ ")",
+      );
+    };
+  let (a, b) = Gen.bool(rs) ? (a, b) : (b, a);
+  pair ++ prefix ++ "pair(" ++ a ++ "," ++ b ++ ")";
+};
 let tests = (
   "Inference",
   List.concat([
@@ -1221,6 +1255,17 @@ let tests = (
       "equal tuple labels join entries",
       QCheck.make(joined, ~print=Fn.id),
       joined_entries,
+    ),
+    QuickAndSlow.law(
+      ~quick=5,
+      ~count=100,
+      "a disagreement between arguments stays at the use",
+      QCheck.make(disagreement, ~print=Fn.id),
+      src =>
+      Written.same_lines(
+        Written.marks(fst(checked(AtOnce.exp(src)))),
+        ["Variable reference: TypeArgumentsNotFound"],
+      )
     ),
     Written.law(
       ~quick=7,
