@@ -2969,15 +2969,27 @@ let items_widened: ref(int) = ref(0); /* observability for tests */
    ends, read those tiles again at the root sort and with the new
    boundaries. An unchanged tile can still need different grout
    (for example f(1 followed by a new member). */
+let deriving_grout = (phase, item, f) =>
+  switch (item) {
+  | [] => f()
+  | [piece, ..._] =>
+    /* Shards of an incomplete tile can start separate items. */
+    let shard = switch (piece: Piece.t) {
+    | Tile(t) => Tile.l_shard(t)
+    | Grout(_) | Secondary(_) | Projector(_) => 0
+    };
+    Grout.with_derived_ids(~salt=phase ++ Int.to_string(shard) ++ "/", Piece.id(piece), f)
+  };
+
 let remolded =
     (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
     : option(Segment.t) =>
   if (List.exists(item, ~f=p => Option.is_some(Piece.is_tile(p)))) {
     Some(
-      Segment.regrout(
+      deriving_grout("remold", item, () => Segment.regrout(
         bounds(~follows),
         Segment.remold(~owed=[], item, sort),
-      ),
+      )),
     );
   } else {
     None;
@@ -3286,7 +3298,7 @@ let rec complete_item_uncached =
     | None =>
       incr(items_completed);
       let result =
-        complete_segment_deep(~line, ~cut=true, ~sort, ~follows, item);
+        deriving_grout("complete", item, () => complete_segment_deep(~line, ~cut=true, ~sort, ~follows, item));
       {
         ...result,
         insertions:

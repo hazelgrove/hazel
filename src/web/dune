@@ -14,16 +14,17 @@
  (name workerServer)
  (flags
   (:standard -open Core))
- (modules WorkerServer CoverageHook)
+ (modules WorkerServer WorkerProgram CoverageHook)
  (wrapped false)
  (instrumentation
   (backend bisect_ppx --exclusions scripts/bisect.exclude)
   (deps %{project_root}/scripts/bisect.exclude))
- (libraries core language)
+ (libraries core language haz3lcore)
  (js_of_ocaml)
  (preprocess
   (pps
    ppx_fuse_fun
+   ppx_let
    js_of_ocaml-ppx
    ppx_yojson_conv
    ppx_sexp_conv
@@ -49,6 +50,7 @@
   \
   Worker
   WorkerServer
+  WorkerProgram
   CoverageHook
   Migrate_exercises)
  (libraries

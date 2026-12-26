@@ -114,6 +114,7 @@ let restore = (before: Segment.t, after: Segment.t): Segment.t => {
 /* Record the pieces the action actually changed. This works even for
    paste from a local clipboard cache and for actions decided by types.
    Positions count pieces, not ids: shards can share an id. */
+[@deriving (sexp)]
 type edit =
   | Same
   | Replace(int, int, Segment.t)

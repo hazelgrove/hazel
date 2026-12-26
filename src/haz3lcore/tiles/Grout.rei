@@ -19,3 +19,4 @@ let redeem_space: Util.Id.t => option(Secondary.t);
 let redeem_space_from: list(t) => option(Secondary.t);
 let keeping_owed_space: (unit => 'a) => 'a;
 let merge: list(t) => option(t);
+let with_derived_ids: (~salt:string, Util.Id.t, unit => 'a) => 'a;

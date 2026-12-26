@@ -2426,7 +2426,7 @@ let go_impl = (~masks=Id.Map.empty, seg: Segment.t): t =>
 /* The module that a program of members alone is read as. Its id is derived from
    the first member's: the same for a document from parse to parse, and distinct
    across documents, but for the empty ones, which share one. */
-let empty_mod_wrap_id: Id.t = Id.mk();
+let empty_mod_wrap_id: Id.t = Id.mk_str("empty-module-root");
 let wrap_module = (items: list(Mod.t)): Exp.t => {
   let module_: Exp.term = Module(items);
   switch (items) {
@@ -3587,6 +3587,7 @@ let syntax_data = (~root: Sort.t, ~previous=?, seg) =>
    completion run may mint different grout IDs, even for the same source. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type completion_snapshot = {
+  root: Language.Sort.t,
   source: Segment.t,
   completed: Segment.t,
 };
@@ -3632,6 +3633,7 @@ let of_semantic_source =
           parsed,
           {
             source: seg,
+            root: sort,
             completed,
           },
         ),
@@ -3647,6 +3649,9 @@ let of_semantic_source =
    Semantic terms come from the canonical completion of the visible segment
    (caret-independent, provenance-recorded). A Mod root completes and reads as
    a member list, every other root at Exp. */
+let from_source = (~root, source) =>
+  snd(of_semantic_source((source, Segment.root_sort(root))));
+
 let from_zip_for_sem_with_completion = {
   let of_zipper =
     memo_by_size(

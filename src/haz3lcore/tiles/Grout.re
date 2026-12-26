@@ -26,7 +26,25 @@ let cache_id = (id: option(Id.t)) => {
   grout_cache := id;
 };
 
+/* Semantic completion reads a piece without editing it. The holes a
+   regrout adds there belong to that piece, even in a different worker.
+   Keep the supply local to one uncached pass so hits on other items
+   never shift the sequence. Never spend a pending deletion's id here. */
+let deriving = ref(None);
+let with_derived_ids = (~salt, owner, f) => {
+  let outer = deriving^;
+  let n = ref(0);
+  deriving := Some(() => {
+    incr(n);
+    Id.derive(~salt=salt ++ Int.to_string(n^), owner);
+  });
+  Fun.protect(~finally=() => deriving := outer, f);
+};
+
 let get_cached_id = () =>
+  switch (deriving^) {
+  | Some(next) => next()
+  | None =>
   switch (grout_cache.contents) {
   | Some(id) =>
     grout_cache := None;
@@ -34,6 +52,7 @@ let get_cached_id = () =>
   | None =>
     grout_cache := None;
     Id.mk();
+  }
   };
 
 let mk_fits_shape = (s: Nib.Shape.t): t => {
