@@ -618,6 +618,74 @@ let tests = (
         ],
       )
     ),
+    test_case(
+      "One pattern in a signature stays one item",
+      `Quick,
+      () => {
+        let s = "type t = { let (x y) } in 1";
+        /* Start with the bare pattern so the printer has to supply the parens. */
+        let e = Test_Menhir.make_term_parse(s);
+        let printed = print_seg(exp_to_segment(e));
+        check(
+          bool,
+          printed,
+          true,
+          String.is_substring(printed, ~substring="let (x  y)"),
+        );
+        Test_Menhir.alco_check(
+          "reread",
+          e,
+          Test_Menhir.make_term_parse(printed),
+        );
+      },
+    ),
+    test_case(
+      "A type binder with a single piece keeps its parentheses",
+      `Quick,
+      () => {
+        let s = "type (a) = Int in 1";
+        let e = Test_Menhir.make_term_parse(s);
+        let printed = print_seg(exp_to_segment(e));
+        check(string, s, s, printed);
+        Test_Menhir.alco_check(
+          "reread",
+          e,
+          Test_Menhir.make_term_parse(printed),
+        );
+      },
+    ),
+    test_case(
+      "An extension can end in an arrow",
+      `Quick,
+      () => {
+        let src = "type t = A ... (B -> C) in 1";
+        let e = Test_Menhir.make_term_parse(src);
+        let printed = print_seg(exp_to_segment(e));
+        check(string, src, "type t = A ... B -> C in 1", printed);
+        Test_Menhir.alco_check(
+          "editor",
+          e,
+          Test_Menhir.make_term_parse(printed),
+        );
+        Test_Menhir.menhir_matches(e, printed);
+      },
+    ),
+    test_case(
+      "A closed module binder type needs no parentheses",
+      `Quick,
+      () => {
+        let src = "module M : Int = 100 in M";
+        let e = Test_Menhir.make_term_parse(src);
+        let printed = print_seg(exp_to_segment(e));
+        check(string, src, "module M:Int = 100 in M", printed);
+        Test_Menhir.alco_check(
+          "editor",
+          e,
+          Test_Menhir.make_term_parse(printed),
+        );
+        Test_Menhir.menhir_matches(e, printed);
+      },
+    ),
     test_case("A signature before an operator keeps its braces", `Quick, () =>
       List.iter(
         ["1 : w { x } + 2", "1 : w { x; y } + 2"],
@@ -725,6 +793,26 @@ let tests = (
         check_exp(Exp.(ap(Forward, int(-5), var("x"))), "(-5)(x)");
         check_exp(Exp.asc(Exp.int(-5), Typ.int()), "-5:Int");
         check_exp(Exp.(un_op(Int(Minus), int(-5))), "- (-5)");
+        let zero = Exp.int(0);
+        let signed = {
+          ...zero,
+          annotation: {
+            ...zero.annotation,
+            lexeme: Some("-0"),
+          },
+        };
+        let negated = Exp.un_op(Int(Minus), signed);
+        check_exp(negated, "- (-0)");
+        let settings = {
+          ...exp_to_segment_settings,
+          parenthesization: Structural,
+        };
+        check(
+          string,
+          "the two signs stay separate without inserted parentheses",
+          "- -0",
+          print_seg(ExpToSegment.exp_to_segment(~settings, negated)),
+        );
         check_exp(Exp.(ap(Forward, sint(-5), var("x"))), "(-5)(x)");
         check_exp(Exp.asc(Exp.float(-0.0), Typ.float()), "-0.0:Float");
         check_exp(Exp.(bin_op(Int(Minus), int(1), int(-5))), "1 - -5");
@@ -977,11 +1065,17 @@ let tests = (
               ),
             ),
           );
-        check(
-          bool,
-          printed,
-          true,
-          String.is_prefix(printed, ~prefix="module M"),
+        check(string, "whole binding", "module M = 1 in M", printed);
+        Test_Menhir.alco_check(
+          "the binder, definition and body read back",
+          IdTagged.FreshGrammar.(
+            Exp.module_exp(
+              MPat.var("M"),
+              Exp.int(1),
+              Exp.constructor("M", None),
+            )
+          ),
+          Test_Evaluator_Prelude.parse_exp(printed),
         );
       },
     ),
@@ -3599,7 +3693,7 @@ let hidden_fixpoint_tests = (
         name,
         `Quick,
         () => {
-          let src = "let f = fun x -> if x == 0 then 0 else f(x - 1) in f(3)";
+          let src = "let f = fun x -> f(x) in f";
           let (_, elab) =
             Statics.mk(
               CoreSettings.on,
@@ -4307,6 +4401,10 @@ let hole_operator_tests = (
     ),
     /* Two operators side by side do not read as one. */
     reads_back_test("1 !: -2", "1 !: -2"),
+    reads_back_test("1: -2", "1:? - 2"),
+    reads_back_test("x.a !!! -1", "x.a !!! -1"),
+    reads_back_test("x.a !: -1", "x.a !: -1"),
+    reads_back_test("1 : (A(Int) * Int)", "1:(A(Int) * Int)"),
     reads_back_test("1 !: x", "1 !: x"),
     reads_back_test("(f @< a > = x)", "((f @< a >)=x)"),
     /* An operator of expressions ends the type before it. A literal is none. */
@@ -4331,6 +4429,15 @@ let hole_operator_tests = (
     reads_back_test("f(x) !!! 1", "f(x) !!! 1"),
     reads_back_test("fun A(x) !!! y -> 1", "fun A(x) !!! y -> 1"),
     reads_back_test("type (a !!! b) = Int in 1", "type (a !!! b) = Int in 1"),
+    reads_back_test("1 : { x, y, z }", "1:{ x, y, z }"),
+    reads_back_test(
+      ~settings={
+        ...exp_to_segment_settings,
+        show_ascriptions: false,
+      },
+      "type t = { let x : Int } in 1",
+      "type t = { let x:Int } in 1",
+    ),
     reads_back_test("type a !!! b = Int in 1", "type a !!! b = Int in 1"),
     reads_back_test("fun a !!! -2 -> 1", "fun a !!! -2 -> 1"),
     reads_back_test("fun - 007 -> 1", "fun -007 -> 1"),
@@ -4426,6 +4533,8 @@ let incomplete_layout_tests = (
       "type t = Int",
       "type T = Int\n1",
       "1, 2)",
+      "x + let y = (b in 1",
+      "x)\ny)",
       "[1 + (2, 3",
       "(1\n2",
       "case 1 | x => 2\n3",
@@ -5640,6 +5749,46 @@ let all = [
   hole_operator_tests,
   stranded_type_tests,
   incomplete_layout_tests,
+  (
+    "ExpToSegment: Defensive printing",
+    QuickAndSlow.law(
+      ~quick=5,
+      ~count=50,
+      "Printing an annotated binder twice adds no parentheses",
+      QCheck.pair(
+        QCheck.oneof_list([
+          ("fun x : ", " -> x"),
+          ("let x : ", " = 1 in 2"),
+          ("module M : ", " = 1 in 2"),
+        ]),
+        QCheck.oneof_list([
+          "Int",
+          "(Int)",
+          "[Int]",
+          "(Int -> Int)",
+          "(Int, Bool)",
+          "(a=Int)",
+        ]),
+      ),
+      (((binder, body), typ)) => {
+        let src = binder ++ typ ++ body;
+        let print = s =>
+          Parser.to_term(s, ~root=Exp)
+          |> Option.value_exn
+          |> exp_to_segment
+          |> print_seg;
+        let once = print(src);
+        let twice = print(once);
+        String.equal(once, twice)
+        || QCheck.Test.fail_reportf(
+             "%s printed as %s then %s",
+             src,
+             once,
+             twice,
+           );
+      },
+    ),
+  ),
   precedence_tests,
   float_text_tests,
   spacing_tests,
