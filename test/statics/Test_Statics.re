@@ -15,6 +15,7 @@ let tests =
     Test_Statics_MultiHole.tests,
     Test_Statics_Types.tests,
     Test_Statics_Modules.tests,
+    Test_ModuleDesign.tests,
     Test_Statics_TypeBinders.tests,
     Test_Ctx.tests,
     Test_StaticsBase.tests,

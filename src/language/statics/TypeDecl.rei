@@ -2,8 +2,8 @@
    (Statics' TyAlias) and among the items of a module that exports it
    (ModuleHelpers.collect_type_exports) alike. */
 type t = {
-  /* The alias as written, and as bound: renamed apart from the names in
-     scope where it is declared (Typ.bind_tvar). */
+  /* The alias as written, and as bound: named by its site
+     (Typ.bind_tvar). */
   written: TyVar.t,
   name: TyVar.t,
   binder: TPat.t,
