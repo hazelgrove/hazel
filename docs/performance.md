@@ -411,6 +411,11 @@ evaluation after that edit with the cache of the first. A family whose programs
 the fast parser cannot read may count only statics (`statics_only`), and one that
 grows a value rather than its text only `eval` (`eval_only`).
 
+The `probe display` family starts with values. It varies the number of
+samples at width 20 and the width of a 10,000-item list. It also varies list
+length at width 20. That last check expects constant work on redraw, after
+the first display has counted the linked list for its exact omission marker.
+
 **Work** is a count, not a time: V8's block coverage of the bundle, which is how
 often each function, loop body and branch ran (`bench/scaling/count_work.js`).
 It sees what the evaluator's step count cannot, such as a step that merges a
@@ -423,7 +428,7 @@ growth rates hardly do.
 **The growth rate** is the `k` for which `a + b * n^k` passes through the last
 three sizes. Including the fixed cost `a` lets small programs show their growth.
 A stage fails when `k` is more than `tolerance` above what is expected of it: 1,
-linear, for every stage. (An edit should be near 0, but the editor still redoes
+linear, except for the fixed-width redraw above. (An edit should be near 0, but the editor still redoes
 statics and the syntax cache for the whole program, so it is held to 1 for now.)
 A stage that is far past its limit stops its family early, so that an
 exponential bug fails in seconds rather than hanging.

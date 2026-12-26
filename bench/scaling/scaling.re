@@ -43,7 +43,10 @@ type stage =
      editor recomputes (CodeWithStatics.Update.calculate) */
   | Edit
   /* evaluating the edited program with the cache of the evaluation before */
-  | Reeval;
+  | Reeval
+  | ProbeValue
+  | ProbeWidth
+  | ProbeSamples;
 
 let stage_name = (stage: stage): string =>
   switch (stage) {
@@ -54,6 +57,9 @@ let stage_name = (stage: stage): string =>
   | Eval => "eval"
   | Edit => "edit"
   | Reeval => "re-eval"
+  | ProbeValue => "parts at width 20"
+  | ProbeWidth => "columns for 10000 parts"
+  | ProbeSamples => "samples at width 20"
   };
 
 /* The exponent k a stage should have, work growing like n^k. */
@@ -70,7 +76,8 @@ let expected = (stage: stage): float =>
      this when it no longer does. */
   | Edit => 1.
   /* The evaluator goes through everything on the way to the edit again. */
-  | Reeval => 1.
+  | Reeval | ProbeWidth | ProbeSamples => 1.
+  | ProbeValue => 0.
   };
 
 /* Room above the expected exponent. n log n work, such as filling a map, fits
@@ -613,7 +620,40 @@ let self_test = () => {
   );
 };
 
+/* Probe samples already are values. Grow the samples, the list behind
+   one sample and the number of columns independently. Measure a redraw
+   after the linked list's exact length is known. */
+let probe = "probe display";
+let probe_rows = () => {
+  module E = IdTagged.FreshGrammar.Exp;
+  let list = n => E.list_lit(~ty=Typ.unsettled,List.init(n,i=>E.int(i mod 10)));
+  let show = (w,x) => ignore(ProbeUtil.abbreviated_seg_of(ProjectorInfo.utility_shown,w,x));
+  let row = (stage, sizes, prepare) => {
+    let points = List.map(n=>{
+      let run=prepare(n);
+      skip_uncounted();
+      (n,snd(count(run)));
+    },sizes);
+    {family:probe,stage,points};
+  };
+  let data = list(10000);
+  show(20,data);
+  [
+    row(ProbeValue,[625,1250,2500,5000,10000],n=>{
+      let x=list(n);
+      show(12,x);
+      ()=>show(20,x);
+    }),
+    row(ProbeWidth,[8,16,32,64,128],n=>()=>show(n,data)),
+    row(ProbeSamples,[16,32,64,128,256],n=>{
+      let xs = List.init(n,i=>E.tuple([E.int(i),E.bool(true)]));
+      ()=>List.iter(show(20),xs);
+    }),
+  ];
+};
+
 let check = (~verbose: bool, name: string) => {
+  let rows = if(name == probe){probe_rows();} else {
   let family =
     switch (List.find_opt((f: Families.t) => f.name == name, Families.all)) {
     | Some(family) => family
@@ -624,7 +664,7 @@ let check = (~verbose: bool, name: string) => {
   /* What the pipeline sets up on first use (the builtins' context, say)
      should not count towards the smallest size. */
   ignore(measure(family, 2));
-  let rows = climb(family, smallest(family), []);
+  climb(family, smallest(family), []); };
   if (verbose) {
     List.iter(
       row =>
@@ -651,6 +691,7 @@ let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--list"] =>
     self_test();
+    print_endline(probe);
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)
