@@ -1013,6 +1013,65 @@ let suspended = () => {
   );
 };
 
+let mark_deadline = () => {
+  open Haz3lcore;
+  let timer = SlideCheck.after_ms^;
+  let alarms = Queue.create();
+  WorkerClient.slides := true;
+  SlideCheck.after_ms :=
+    (
+      (ms, f) =>
+        if (ms == 200) {
+          Queue.enqueue(alarms, f);
+        } else {
+          f();
+        }
+    );
+  Exn.protect(
+    ~finally=
+      () => {
+        WorkerClient.slides := false;
+        SlideCheck.current := None;
+        SlideCheck.after_ms := timer;
+      },
+    ~f=
+      () =>
+        with_page((page, ~run as _, ~finish) => {
+          let visible = () =>
+            List.length(
+              PageStatics.display_marks(
+                PageStatics.of_cache(cell(page).editor.statics),
+              ).
+                errors,
+            );
+          act(page, Globals(ActiveEditor(Paste("other + bad"))));
+          finish();
+          check(int, "start", 2, visible());
+          type_(page, "qr");
+          check(int, "no intervening blink", 2, visible());
+          check(
+            bool,
+            "no command answers",
+            true,
+            CachedStatics.outdated(cell(page).editor.statics),
+          );
+          check(
+            int,
+            "edits share the first deadline",
+            1,
+            Queue.length(alarms),
+          );
+          Queue.dequeue_exn(alarms, ());
+          settle(page);
+          check(int, "only the changed mark expires", 1, visible());
+          type_(page, "s");
+          check(int, "further typing does not revive the mark", 1, visible());
+          finish();
+          check(int, "new answer", 2, visible());
+        }),
+  );
+};
+
 /* Each row starts the page twice, once for immediate checks and once
    with a worker. The first generated row alone can exceed the quick
    budget. The quick Undo and silent-worker examples cover both ways a
@@ -1062,6 +1121,11 @@ let tests = (
       "Typing across slides with animation frames suspended",
       `Slow,
       suspended,
+    ),
+    test_case(
+      "A late answer expires just the changed piece",
+      `Slow,
+      mark_deadline,
     ),
     test_case(
       "Skip only the waiting command when the worker is silent",

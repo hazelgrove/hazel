@@ -56,11 +56,11 @@ let same: (t, t) => bool;
 /* Waiting has zero visible entries. */
 let count: t => int;
 
-/* Record the definitions touched by this and preceding deferred edits. */
+/* Record the pieces touched by this and preceding deferred edits. */
 let touched:
   (~root: Language.Sort.t, Zipper.t, CachedStatics.t) =>
   option(Util.Id.Map.t(unit));
-/* Display only. Keep decoration in untouched definitions and preserve
+/* Display only. Keep decoration on untouched pieces and preserve
    dimensions and provisional offers throughout the wait. */
 type use =
   | Decoration
