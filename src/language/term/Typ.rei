@@ -284,7 +284,7 @@ type shown_var = {
      variable with a site, `~` and the start of the site's id, as much of
      it as tells apart the sites of that name in the types shown together;
      otherwise primes, one more for each such binding of the name in the
-     type. */
+     type, and as many as make a name that nothing there has. */
   tag: option(string),
   /* Where it is bound in the program: by a binder in the type, whose id is
      that of the `typfun`, alias or annotation it came from, or in the
@@ -589,6 +589,9 @@ let is_unknown: t => bool;
 
 let is_ana_atom: t => option(Atom.cls);
 
+/* Whether an expected type is only what the form around asks for, and holds
+   nothing that the program says: none, a function (of an application), or what
+   takes types (of a type application). */
 let is_syn_plus: t => bool;
 
 let is_arrow_like: t => bool;
