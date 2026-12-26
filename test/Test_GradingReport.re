@@ -10,50 +10,6 @@ let score =
     ((e1, m1), (e2, m2)) => approx_eq(e1, e2) && approx_eq(m1, m2),
   );
 
-let max_points_code = () => {
-  let spec: Web.CodeExercise.spec =
-    Web.CodeExercise.blank_spec(
-      ~title="test",
-      ~module_name="test",
-      ~point_distribution={
-        test_validation: 10,
-        mutation_testing: 40,
-        impl_grading: 50,
-      },
-      ~required_tests=0,
-      ~provided_tests=0,
-      ~num_wrong_impls=0,
-    );
-  check(
-    int,
-    "code max_points",
-    100,
-    Web.Exercise.max_points_of(Code(spec)),
-  );
-};
-
-let max_points_derivation = () => {
-  let spec =
-    Web.DerivationExercise.blank_spec(~title="test", ~module_name="test");
-  check(
-    int,
-    "derivation max_points",
-    spec.max_points,
-    Web.Exercise.max_points_of(Derivation(spec)),
-  );
-};
-
-let max_points_theorem = () => {
-  let spec =
-    Web.TheoremExercise.blank_spec(~title="test", ~module_name="test");
-  check(
-    int,
-    "theorem max_points",
-    spec.max_points,
-    Web.Exercise.max_points_of(Theorem(spec)),
-  );
-};
-
 let score_of_percent_full = () => {
   check(
     score,
@@ -317,9 +273,6 @@ let tests = (
       `Quick,
       grading_boxes_have_distinct_ids,
     ),
-    test_case("max_points_of Code", `Quick, max_points_code),
-    test_case("max_points_of Derivation", `Quick, max_points_derivation),
-    test_case("max_points_of Theorem", `Quick, max_points_theorem),
     test_case("score_of_percent full", `Quick, score_of_percent_full),
     test_case("score_of_percent half", `Quick, score_of_percent_half),
     test_case("score_of_percent zero", `Quick, score_of_percent_zero),

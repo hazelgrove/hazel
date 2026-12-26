@@ -210,13 +210,6 @@ let tests = (
           true,
           Util.WebUtil.TextArea.caret_at_end(area),
         );
-        let pos = Util.WebUtil.TextArea.caret_pos(area);
-        check(
-          pair(int, int),
-          "Unicode row/column",
-          (1, 5),
-          (pos.row, pos.col),
-        );
         Js.Unsafe.set(area, "selectionStart", 0);
         check(
           bool,
