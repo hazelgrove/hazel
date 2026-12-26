@@ -2991,7 +2991,9 @@ let deriving_grout = (phase, item, f) =>
 let remolded =
     (~sort: Sort.t, ~follows: option(follows), item: Segment.t)
     : option(Segment.t) =>
-  if (List.exists(item, ~f=p => Option.is_some(Piece.is_tile(p)))) {
+  /* A projector is content too. Closing a preceding member with a
+     semicolon can leave a redundant junction in front of it. */
+  if (List.exists(item, ~f=p => !Segment.skip_secondary_and_grout(p))) {
     Some(
       deriving_grout("remold", item, () =>
         Segment.regrout(
