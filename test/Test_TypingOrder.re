@@ -1229,11 +1229,12 @@ let arb_case = (~size) =>
 let any_order = {
   let cases = size => arb_case(~size);
   QuickAndSlow.law(
-    ~quick=12,
+    ~quick=5,
     ~count=2000,
     ~slow_cases=cases(5),
     "reads as the text read whole",
-    cases(3), case =>
+    cases(3),
+    case =>
     switch (check(case)) {
     | None => true
     | Some(failure) =>
@@ -1331,7 +1332,9 @@ let text_after = (text, edit): string => {
 
 let rec select_until = (~tries=1000, from, until, z) =>
   tries == 0
-  || String.length(Printer.selected_text(~shown=false, ~holes="", ~concave_holes="", z))
+  || String.length(
+       Printer.copied(~shown=false, ~holes="", ~concave_holes="", z).text,
+     )
   >= until
   - from
     ? z
@@ -1413,7 +1416,7 @@ let fold_and = (text, z, then_): option((string, Zipper.t)) => {
     found^;
   };
   let z = perform(z, Project(SetIndicated(Specific(Fold))));
-  let z = perform(z, Unselect(None));
+  let z = perform(z, Unselect);
   let* pr = List.hd(ids(z));
   let at = side => Move.jump_to_side_of_id(side, z, pr.id);
   let* start = at(Left);
@@ -1470,7 +1473,8 @@ let steps = (text, edit): list((string, Zipper.t)) => {
     after(selected(from, until) |> perform(_, Paste(s)))
   | Copied(from, until, i) =>
     let copied = selected(from, until);
-    let s = Printer.selected_text(~shown=false, ~holes="", ~concave_holes="", copied);
+    let s =
+      Printer.copied(~shown=false, ~holes="", ~concave_holes="", copied).text;
     /* As CodeEditable does: not for a part of a token. */
     let content = copied.selection.content;
     if (String.equal(print(content), s)) {
@@ -1906,7 +1910,7 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
 let no_faults = {
   let cases = size => QCheck.make(gen_edit(~size), ~print=show_edit);
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=3,
     ~count=5000,
     ~slow_cases=cases(6),
     "leave no stale molds or holes",
@@ -1917,7 +1921,7 @@ let no_faults = {
 };
 
 let no_fault_case = (text, edit) =>
-  Alcotest.test_case(show_edit((text, edit)), `Quick, () =>
+  Alcotest.test_case(show_edit((text, edit)), `Slow, () =>
     Alcotest.(check(bool))(
       text_after(text, edit),
       true,
@@ -1929,7 +1933,7 @@ let no_fault_case = (text, edit) =>
 let edit_case = (text, edit) =>
   Alcotest.test_case(
     show_edit((text, edit)),
-    `Quick,
+    `Slow,
     () => {
       let (after, z) = List.last_exn(steps(text, edit));
       Alcotest.(check(bool))(
@@ -2019,7 +2023,7 @@ let changed_case = ((text, word, into)) => {
   };
   Alcotest.test_case(
     show_change(change),
-    `Quick,
+    `Slow,
     () => {
       let (there, back) = differences(change);
       Alcotest.(check(pair(bool, bool)))(
@@ -2157,11 +2161,12 @@ let delimiter_taken_for_word = (tree, { at, _ }: change, difference): bool =>
   };
 
 let changed_word = {
-  let cases = size => QCheck.make(gen_change(~size), ~print=((_, change)) =>
+  let cases = size =>
+    QCheck.make(gen_change(~size), ~print=((_, change)) =>
       show_change(change)
     );
   QuickAndSlow.law(
-    ~quick=7,
+    ~quick=3,
     ~count=3000,
     ~slow_cases=cases(6),
     "read as the text read whole",
@@ -2193,7 +2198,7 @@ let kept = {
     enter(Typed, Zipper.init(), "1")
     |> perform(_, Select(All))
     |> perform(_, Project(SetIndicated(Specific(Fold))))
-    |> perform(_, Unselect(Some(Right)));
+    |> perform(_, Unselect);
   let projectors = z =>
     List.count(
       Zipper.unselect_and_zip(z),
@@ -2343,7 +2348,7 @@ let kept = {
           enter(Typed, Zipper.init(), "1 + ")
           |> perform(_, Select(All))
           |> perform(_, Project(SetIndicated(Specific(Fold))))
-          |> perform(_, Unselect(Some(Right)))
+          |> perform(_, Unselect)
           |> enter(Typed, _, "2")
           |> perform(_, Move(Local(Left, ByChar)))
           /* The hole after it, and it */
@@ -2670,7 +2675,7 @@ let owed_spaces = {
 /* A piece typed last, in the middle. */
 let entered_case = (~entry=Typed, pieces, ranks) => {
   let case = example(~entry, leaf(E, String.concat(pieces)), pieces, ranks);
-  Alcotest.test_case(show_case(case), `Quick, () =>
+  Alcotest.test_case(show_case(case), `Slow, () =>
     Alcotest.(check(bool))(
       "reads as the text read whole",
       true,
@@ -2876,7 +2881,7 @@ let agent_wrote = text =>
 let typed_last_case = pieces =>
   Alcotest.test_case(
     String.concat(~sep=" ~ ", pieces),
-    `Quick,
+    `Slow,
     () => {
       let case =
         example(leaf(E, String.concat(pieces)), pieces, [1, 3, 2]);
@@ -2952,12 +2957,11 @@ let tests = [
     @ [projected]
     @ owed_spaces
     @ kept
-    @ no_faults
+    @ no_faults,
   ),
   (
     "Typing Order: Changed Words",
-    List.map(changed_words, ~f=changed_case)
-    @ changed_word
+    List.map(changed_words, ~f=changed_case) @ changed_word,
   ),
   ("Typing Order: Typed Last", List.map(typed_last, ~f=typed_last_case)),
   (
@@ -2991,10 +2995,7 @@ let tests = [
         ],
       ),
   ),
-  (
-    "Typing Order: Any Order",
-    any_order
-  ),
+  ("Typing Order: Any Order", any_order),
   (
     "Typing Order: Known Exceptions",
     List.map(known_exceptions, ~f=example_case),

@@ -260,13 +260,11 @@ let type_exports_alias_type = (exports: list(type_export)): option(Typ.t) =>
   };
 
 /* The type the definition of the item `module mp = def` is checked against:
-   [mp]'s signature, quantified as at a let, else its line in the enclosing
-   module's signature, or unknown without either. */
+   [mp]'s signature, else its line in the enclosing module's signature, or
+   unknown without either. */
 let module_ana =
     (ctx: Ctx.t, ~ana_labels: list((Var.t, Typ.t)), mp: MPat.t): Typ.t =>
-  switch (
-    fst(ImplicitQuantification.quantify_pat(~ctx, MPat.to_pat(mp))).term
-  ) {
+  switch (MPat.to_pat(mp).term) {
   | Asc(_, signature) =>
     ImplicitQuantification.resolve_written(ctx, signature)
   | Var(name) =>

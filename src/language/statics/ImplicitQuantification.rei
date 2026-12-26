@@ -2,9 +2,8 @@
 
    1. A lowercase type variable that nothing in scope binds is quantified by
       the binding whose annotation it is written in ([bound_here]):
-      - `let x : t = e`, `module x : t = e` and the lines `let x : t`
-        and `module x : t` of a signature: over those of `t`, so `let id : a -> a = …` means
-        `let id : poly a -> a -> a = …`;
+      - `let x : t = e` and the line `let x : t` of a signature: over those
+        of `t`, so `let id : a -> a = …` means `let id : poly a -> a -> a = …`;
       - `let x = e`, where `e` is a function literal: over those of its header,
         which are its parameter annotations, those of the function literals it
         directly returns, and the return annotation (`let f(x : a)(y : b) : c`
@@ -12,6 +11,9 @@
         means `let swap = typfun a, b -> fun (p : (a, b)) -> …`. An annotation
         deeper in the body does not count, as it would change how many types
         `x` takes, and a function literal anywhere else quantifies nothing.
+      `module x : t = e` quantifies nothing, and neither does the line
+      `module x : t` of a signature: a polymorphic module is written with its
+      `poly`. The lines of its signature quantify as any other's.
       There is one `poly` or `typfun`, with the names in the order in which
       they first occur. Scoping is lexical: a name that is bound around the
       annotation is not quantified again.
@@ -49,21 +51,27 @@
    nested `poly`, and any type in an error message, keeps it. With the setting
    on, all are shown, dimmed. */
 
+/* A variable, and its place in the program: where the annotation first writes it.
+   The inserted binder carries it (IdTagged.place), as does that of a `typfun`
+   that rule 2 puts in for the same variable, so a type variable that nobody
+   wrote a binder for is shown and found by the place where it is written. */
+type variable = (TyVar.t, Id.t);
+
 /* Rule 1: what a binding with this pattern quantifies over, and where. It looks
    only at what is written and what is in scope. [def] is the definition, which
    a line of a signature has none of. */
 type quantified =
   | Nothing
   /* A `poly` around the annotation. */
-  | Annotation(list(TyVar.t))
+  | Annotation(list(variable))
   /* A `typfun` around the definition. */
-  | Definition(list(TyVar.t));
+  | Definition(list(variable));
 let bound_here: (~ctx: Ctx.t, ~def: option(Exp.t), Pat.t) => quantified;
 
 /* Rule 1, done: the pattern with its annotation quantified, and the names that
    the definition is quantified over. */
 let quantify_pat:
-  (~ctx: Ctx.t, ~def: Exp.t=?, Pat.t) => (Pat.t, list(TyVar.t));
+  (~ctx: Ctx.t, ~def: Exp.t=?, Pat.t) => (Pat.t, list(variable));
 
 /* Typ.resolve_vars for a type that the user wrote, in which each `let` line of
    a signature quantifies its own names. */
@@ -106,7 +114,7 @@ let wrap_exp:
   (
     ~ctx: Ctx.t,
     ~ana: Typ.t,
-    ~own: list(TyVar.t),
+    ~own: list(variable),
     ~scope: scope,
     ~chain: chain,
     Exp.t
@@ -137,24 +145,15 @@ let is_implicit_typap: Exp.t => bool;
 /* An implicit `poly` that is outermost in a type: its binders and body. */
 let split_implicit_poly: Typ.t => option((TPat.t, Typ.t));
 
-/* A type as it is displayed (Typ.as_displayed), with its outermost implicit
-   `poly`, if it has one, hidden or not. All that shows a type asks this. */
-type displayed =
-  /* The binders and the rest, to be shown alone. */
-  | Hidden(TPat.t, Typ.t)
-  /* The whole type, and its split_implicit_poly. */
-  | Shown(Typ.t, option((TPat.t, Typ.t)));
-
-/* With [hide], the `poly` is hidden where the rest reads as the same type: the
-   names that rule 1 would quantify in it, in [ctx], where the type is shown, are
-   those the `poly` binds, in the same order (not so for `a -> a` where
-   `type a = Int`, for `Int -> Int`, which has no `a`, nor beside a variable of an
-   implicit `typfun` that has no name there), nothing polymorphic is left (the
-   `poly a -> a -> b` in `poly b -> poly a -> a -> b` would seem to take `a`
-   first), and the types it is shown [beside] have an implicit `poly` with the
-   same names in the same order (`a -> b -> a` and `b -> a -> b` take their
-   type arguments in different orders). */
-let display: (~hide: bool, ~beside: list(Typ.t)=?, Ctx.t, Typ.t) => displayed;
+/* A type as text that is read again: as it is displayed (Typ.as_displayed),
+   without an outermost implicit `poly` where the rest reads as the same type.
+   That is so if the names that rule 1 would quantify in it, in [ctx], where the
+   type is shown, are those the `poly` binds, in the same order (not so for
+   `a -> a` where `type a = Int`, for `Int -> Int`, which has no `a`, nor beside a
+   variable of an implicit `typfun` that has no name there), and nothing
+   polymorphic is left (the `poly a -> a -> b` in `poly b -> poly a -> a -> b`
+   would seem to take `a` first). */
+let to_read_back: (Ctx.t, Typ.t) => Typ.t;
 
 /* The body of an implicit `typfun`. */
 let split_implicit_typfun: Exp.t => option(Exp.t);
@@ -178,5 +177,5 @@ let strip_any: Any.t => Any.t;
 let example_instantiation:
   (Ctx.t, Exp.t, ~ana: Typ.t, ~syn: Typ.t) => option(string);
 
-/* The type variables rule 1 quantifies over. Exported for the tests. */
-let free_tvars: (~ctx: Ctx.t, list(Typ.t)) => list(string);
+/* The type variables rule 1 quantifies over, each with its place. Exported for the tests. */
+let free_tvars: (~ctx: Ctx.t, list(Typ.t)) => list((string, Id.t));
