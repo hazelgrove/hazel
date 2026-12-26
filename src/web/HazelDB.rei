@@ -332,9 +332,20 @@ let kv_remove: string => unit;
    replaced the old value and collected any of those keys, the transaction
    restores them from the cache. The list is needed only on a conflict.
    A guard names another key that must still match to replay the journal,
-   even when the save didn't change that key. */
+   even when the save didn't change that key.
+   A list can supply reconcile(~writing, previous, stored). In a nonempty batch
+   we check it even when unchanged locally. If another tab has changed
+   the list, write the result of reconciling with the stored one. The
+   predicate writing identifies keys included in this transaction. */
 let kv_save:
-  (~dependencies: unit => list(string)=?, ~guard: string=?, string, string) =>
+  (
+    ~dependencies: unit => list(string)=?,
+    ~guard: string=?,
+    ~reconcile:
+      (~writing: string => bool, option(string), option(string)) => string=?,
+    string,
+    string
+  ) =>
   unit;
 let kv_get: string => option(string);
 let kv_clear: (~callback: unit => unit=?, unit) => unit;

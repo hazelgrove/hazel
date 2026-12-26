@@ -60,10 +60,13 @@ let with_db = (~failed=() => (), f): unit => {
 module KV = Util.Maps.StringMap;
 module Js = Js_of_ocaml.Js;
 
+type reconcile =
+  (~writing: string => bool, option(string), option(string)) => string;
 type change = {
   value: option(string),
   dependencies: option(unit => list(string)),
   guard: option(string),
+  reconcile: option((option(string), reconcile)),
 };
 type batch = KV.t(change);
 
@@ -131,22 +134,54 @@ let apply = (view, changes) =>
 /* Coalesce only saves of the same keys (including a slide and its
    conversation). A failed write or a stale journal entry for a setting
    must never veto the program next to it. */
-let touches = (a, b) =>
-  KV.existsi(a, ~f=(~key, ~data) =>
-    KV.mem(b, key) || Option.exists(data.guard, ~f=KV.mem(b))
-  );
-let related = (a, b) => touches(a, b) || touches(b, a);
-let enqueue = (queue, changes) =>
-  if (KV.is_empty(changes)) {
-    queue;
-  } else {
-    let (same, other) = List.partition_tf(queue, ~f=related(changes));
-    let overlay = (old, next) =>
-      KV.add_all(old, next, ~combine=(~key as _, _, v) => v);
-    other @ [List.fold_right(same, ~init=changes, ~f=overlay)];
+let same = Option.equal(String.equal);
+let writes = c =>
+  switch (c.reconcile) {
+  | None => true
+  | Some((before, _)) => !same(before, c.value)
   };
 
-let queue_requests = (t, st: IDBStore.store, view, changes) => {
+/* Two saves which both update a list can commit independently because
+   they each reconcile it in the transaction. On unload they need one
+   patch if both change it, since the patch stores just the final bytes. */
+let touches = (journal, a, b) =>
+  KV.existsi(a, ~f=(~key, ~data) =>
+    (journal || Option.is_none(data.reconcile))
+    && writes(data)
+    && (
+      Option.exists(KV.find(b, key), ~f=writes)
+      || Option.exists(data.guard, ~f=KV.mem(b))
+    )
+  );
+let related = (journal, a, b) =>
+  touches(journal, a, b) || touches(journal, b, a);
+let overlay = (~key as _, old, next) =>
+  switch (old.reconcile, next.reconcile) {
+  | (Some((before, _)), Some((_, f))) => {
+      ...next,
+      reconcile: Some((before, f)),
+    }
+  | _ => next
+  };
+let enqueue = (~journal=false, queue, changes) =>
+  if (!KV.exists(changes, ~f=writes)) {
+    queue;
+  } else {
+    let (same, other) =
+      List.partition_tf(queue, ~f=related(journal, changes));
+    other
+    @ [
+      List.fold_right(same, ~init=changes, ~f=(old, next) =>
+        KV.add_all(old, next, ~combine=overlay)
+      ),
+    ];
+  };
+
+let resolve = (changes, before, found, merge: reconcile, value) =>
+  same(before, found)
+    ? value : merge(~writing=KV.mem(changes), before, found);
+
+let queue_requests = (t, st: IDBStore.store, view, changes, written) => {
   let safely = f =>
     try(f()) {
     | _ =>
@@ -154,31 +189,59 @@ let queue_requests = (t, st: IDBStore.store, view, changes) => {
       warn(t);
     };
   let put = (key, v) => IDBStore.put(~key, st, v);
+  let get = (key, f) =>
+    IDBStore.get(st, found => safely(() => f(found)), IDBStore.K(key));
   /* A different tab can have collected definitions this tab still uses.
      Read the old list before replacing it, in this same transaction. */
-  let check = (key, keys) =>
-    IDBStore.get(
-      st,
-      found =>
-        safely(() =>
-          if (!Option.equal(String.equal, found, KV.find(t.committed, key))) {
-            List.iter(keys(), ~f=k =>
-              if (!KV.mem(changes, k)) {
-                put(k, KV.find_exn(view, k));
-              }
-            );
+  let check = (key, guard, keys) =>
+    get(key, found =>
+      if (!same(found, KV.find(t.committed, key))) {
+        List.iter(keys(), ~f=k =>
+          if (!KV.mem(changes, k)) {
+            put(k, KV.find_exn(view, k));
           }
-        ),
-      IDBStore.K(key),
+        );
+        /* A deletion may also have removed the conversation. */
+        if (Option.is_none(found)) {
+          Option.iter(guard, ~f=k =>
+            if (!KV.mem(changes, k)) {
+              get(k, v =>
+                if (Option.is_none(v)) {
+                  Option.iter(KV.find(view, k), ~f=put(k));
+                }
+              );
+            }
+          );
+        };
+      }
     );
   safely(() =>
     KV.iteri(
       changes,
       ~f=(~key, ~data) => {
-        Option.iter(data.dependencies, ~f=check(key));
-        switch (data.value) {
-        | Some(v) => put(key, v)
-        | None => IDBStore.delete(st, IDBStore.K(key))
+        Option.iter(data.dependencies, ~f=check(key, data.guard));
+        switch (data.value, data.reconcile) {
+        | (Some(v), Some((before, merge))) =>
+          get(
+            key,
+            found => {
+              let value = resolve(changes, before, found, merge, v);
+              if (!same(Some(value), found)) {
+                put(key, value);
+              };
+              written :=
+                KV.set(
+                  written^,
+                  ~key,
+                  ~data={
+                    ...data,
+                    value: Some(value),
+                  },
+                );
+            },
+          )
+        | (Some(v), None) => put(key, v)
+        | (None, _) => IDBStore.delete(st, IDBStore.K(key))
         };
       },
     )
@@ -193,6 +256,7 @@ let rec flush = t =>
   | [changes, ...rest] when KV.is_empty(t.writing) =>
     /* A later save may remove pieces from the cache before open returns. */
     let view = t.cache;
+    let written = ref(changes);
     t.writing = changes;
     t.waiting = rest;
     let current = () => phys_equal(t.writing, changes);
@@ -200,9 +264,14 @@ let rec flush = t =>
       if (current()) {
         t.writing = KV.empty;
         if (ok) {
-          t.committed = apply(t.committed, changes);
-        } else if (List.exists(t.waiting, ~f=related(changes))) {
-          t.waiting = List.fold(t.waiting, ~init=[changes], ~f=enqueue);
+          t.committed = apply(t.committed, written^);
+        } else if (List.exists(t.waiting, ~f=related(false, changes))) {
+          t.waiting =
+            List.fold(
+              t.waiting,
+              ~init=[changes],
+              ~f=enqueue(~journal=false),
+            );
         } else {
           t.failed = [changes, ...t.failed];
         };
@@ -213,7 +282,7 @@ let rec flush = t =>
       if (current()) {
         let st = kv_store(db);
         on_settle(t, st, ~aborted, () => finish(true));
-        queue_requests(t, st, view, changes);
+        queue_requests(t, st, view, changes, written);
       }
     );
   | _ => ()
@@ -253,7 +322,8 @@ let kv_batch = (f: unit => unit) => {
         let changes = Option.value_exn(t.staged);
         t.staged = None;
         switch (t.journal) {
-        | Some(queue) => t.journal = Some(enqueue(queue, changes))
+        | Some(queue) =>
+          t.journal = Some(enqueue(~journal=true, queue, changes))
         | None =>
           drop_entries(t);
           t.waiting = enqueue(t.waiting @ t.failed, changes);
@@ -265,9 +335,10 @@ let kv_batch = (f: unit => unit) => {
   };
 };
 
-let change = (~dependencies=?, ~guard=?, key, value) => {
+let change = (~dependencies=?, ~guard=?, ~reconcile=?, key, value) => {
   let t = tab^;
-  if (!Option.equal(String.equal, KV.find(t.cache, key), value)) {
+  let before = KV.find(t.cache, key);
+  if (!same(before, value) || Option.is_some(reconcile)) {
     kv_batch(() => {
       t.cache = KV.change(t.cache, key, ~f=_ => value);
       t.staged =
@@ -279,6 +350,7 @@ let change = (~dependencies=?, ~guard=?, key, value) => {
               value,
               dependencies,
               guard,
+              reconcile: Option.map(reconcile, ~f=f => (before, f)),
             },
           ),
         );
@@ -289,8 +361,8 @@ let change = (~dependencies=?, ~guard=?, key, value) => {
 };
 
 let kv_remove = key => change(key, None);
-let kv_save = (~dependencies=?, ~guard=?, key, value) =>
-  change(~dependencies?, ~guard?, key, Some(value));
+let kv_save = (~dependencies=?, ~guard=?, ~reconcile=?, key, value) =>
+  change(~dependencies?, ~guard?, ~reconcile?, key, Some(value));
 
 [@deriving sexp]
 type patch = (
@@ -316,7 +388,7 @@ let kv_journal = save => {
     List.fold(
       t.waiting @ t.failed,
       ~init=enqueue([], t.writing),
-      ~f=enqueue,
+      ~f=enqueue(~journal=true),
     );
   t.journal = Some(pending);
   Fun.protect(
@@ -332,7 +404,25 @@ let kv_journal = save => {
           List.iter(
             Option.value_exn(t.journal),
             ~f=changes => {
-              let entries = KV.to_alist(KV.map(changes, ~f=c => c.value));
+              let changes = KV.filter(changes, ~f=writes);
+              let entries =
+                KV.to_alist(
+                  KV.mapi(changes, ~f=(~key, ~data) =>
+                    switch (data.value, data.reconcile) {
+                    | (Some(v), Some((old, merge))) =>
+                      Some(
+                        resolve(
+                          changes,
+                          old,
+                          KV.find(t.committed, key),
+                          merge,
+                          v,
+                        ),
+                      )
+                    | _ => data.value
+                    }
+                  ),
+                );
               let guards = List.filter_map(KV.data(changes), ~f=c => c.guard);
               let bases = List.map(views, ~f=fingerprint(guards, entries));
               let text =
@@ -431,6 +521,7 @@ let kv_load_all = callback => {
                              value,
                              dependencies: None,
                              guard: None,
+                             reconcile: None,
                            }
                          );
                     let finish = ok => {
@@ -449,7 +540,7 @@ let kv_load_all = callback => {
                       ~aborted=() => finish(false),
                       () => finish(true),
                     );
-                    queue_requests(t, st, view, changes);
+                    queue_requests(t, st, view, changes, ref(changes));
                   | exception _
                   | _ =>
                     ls##removeItem(key);

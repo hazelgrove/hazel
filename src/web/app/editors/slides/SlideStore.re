@@ -212,6 +212,42 @@ let forget_slide = (mode, name) => {
   Hashtbl.remove(last_agent_save_ts, chat);
 };
 
+/* Another tab may have added slides, or deleted the one being edited.
+   Apply only this tab's additions and removals to the stored list. */
+let reconcile = (mode, meta, ~writing, before, found) => {
+  let decode = raw => Option.bind(raw, ~f=Store.decode(slide_meta_of_sexp));
+  let encode = m => Sexplib.Sexp.to_string(sexp_of_slide_meta(m));
+  switch (decode(found)) {
+  | None => encode(meta)
+  | Some(disk) =>
+    let old = Option.value_map(decode(before), ~default=[], ~f=m => m.names);
+    let active = List.nth_exn(meta.names, meta.current);
+    let has = names => List.mem(names, ~equal=String.equal);
+    let editing = name =>
+      String.equal(name, active)
+      || writing(slide_key(mode, name))
+      || writing(agent_key(mode, name));
+    let kept =
+      List.filter(disk.names, ~f=n => !has(old, n) || has(meta.names, n));
+    let names =
+      List.fold(meta.names, ~init=kept, ~f=(names, n) =>
+        if (has(names, n) || has(old, n) && !editing(n)) {
+          names;
+        } else if (keys_are_free(mode, ~names, n)) {
+          names @ [n];
+        } else {
+          failwith("overlapping slide keys");
+        }
+      );
+    let current =
+      List.findi_exn(names, ~f=(_, n) => String.equal(n, active)) |> fst;
+    encode({
+      names,
+      current,
+    });
+  };
+};
+
 /* Remove old names before writing new ones. A rename may move a slide
    onto its own former conversation key, in either direction. */
 let save_meta = (mode, meta) =>
@@ -226,8 +262,8 @@ let save_meta = (mode, meta) =>
           }
         )
       );
-      HazelDB.kv_save(key, value);
     };
+    HazelDB.kv_save(~reconcile=reconcile(mode, meta), key, value);
   });
 
 let save_slide = (~autosave: bool, mode: mode, sp: Slide.t): unit =>
@@ -302,6 +338,11 @@ let save_current = (~autosave: bool, mode: mode, model: SlideDeck.t): unit =>
 
 let save_left = (mode: mode, ~from: SlideDeck.t, to_: SlideDeck.t): unit =>
   HazelDB.kv_batch(() => {
+    let left_unsaved =
+      Store.off_screen_unsaved(
+        ~from=(from.current, from.slides),
+        (to_.current, to_.slides),
+      );
     /* Renames, additions and deletions (including undo) change what
        the roster points to. Save both sides of that change together. */
     if (!
@@ -311,7 +352,7 @@ let save_left = (mode: mode, ~from: SlideDeck.t, to_: SlideDeck.t): unit =>
             to_.slides,
           )) {
       save_current(~autosave=false, mode, to_);
-    } else if (from.current != to_.current) {
+    } else if (from.current != to_.current || !List.is_empty(left_unsaved)) {
       save_meta(
         mode,
         {
@@ -320,11 +361,7 @@ let save_left = (mode: mode, ~from: SlideDeck.t, to_: SlideDeck.t): unit =>
         },
       );
     };
-    Store.off_screen_unsaved(
-      ~from=(from.current, from.slides),
-      (to_.current, to_.slides),
-    )
-    |> List.iter(~f=save_slide(~autosave=false, mode));
+    List.iter(left_unsaved, ~f=save_slide(~autosave=false, mode));
     /* Undo can go back to before the slide was first opened: its placeholder
        will be hydrated from the store. */
     let left = SlideDeck.current(from);
