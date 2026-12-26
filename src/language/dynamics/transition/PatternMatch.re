@@ -64,7 +64,11 @@ let match_pattern =
     |> List.fold_left(~f=combine_result, ~init=matches_with([]));
   | Cons(x, xs) =>
     let* (x', xs') = Unboxing.unbox(Cons, d);
-    combine_result(recur(x, x'), recur(xs, xs'));
+    switch (recur(x, x')) {
+    | DoesNotMatch => DoesNotMatch
+    | (IndetMatch | Matches(_)) as head =>
+      combine_result(head, recur(xs, xs'))
+    };
   | Constructor(ctr, _) =>
     let* () = Unboxing.unbox(SumNoArg(ctr), d);
     matches_with([]);
