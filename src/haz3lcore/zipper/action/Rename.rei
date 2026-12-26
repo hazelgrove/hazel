@@ -18,7 +18,7 @@ let verify:
   ) =>
   result(unit, string);
 /* A joined editor verifies the candidate in every program containing it. */
-type check = (target, string, Zipper.t) => result(unit,string);
+type check = (target, string, Zipper.t, CachedStatics.t) => result(unit,string);
 let go:
   (
     ~root: Sort.t,

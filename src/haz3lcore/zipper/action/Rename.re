@@ -161,11 +161,7 @@ let verify = (~before, ~after, ~uses_before=?, ~site, ~old_name, name) => {
   | Some(reason) => Error(reason)
   | None =>
     if (Id.Map.existsi(after, ~f=(~key, ~data) =>
-          switch (Sites.lookup(key, before)) {
-          | None => Language.Info.is_error(data)
-          | Some(prev) =>
-            Language.Info.is_error(data) && !Language.Info.is_error(prev)
-          }
+          Language.Info.is_error(data) && !Option.exists(Sites.lookup(key,before),~f=Language.Info.is_error)
         )) {
       Error("Renaming this definition would cause an error.");
     } else {
@@ -175,7 +171,7 @@ let verify = (~before, ~after, ~uses_before=?, ~site, ~old_name, name) => {
 };
 
 /* A joined editor verifies the candidate in every program containing it. */
-type check = (target, string, Zipper.t) => result(unit,string);
+type check = (target, string, Zipper.t, CachedStatics.t) => result(unit,string);
 let go =
     (
       ~root: Sort.t,
@@ -226,7 +222,7 @@ let go =
          binding comparison in verify checks every surviving id, including
          uses in a different cell that the edit could not reach. */
       let%bind () = switch(check_rename){
-      | Some(check) => check(target,name,renamed)
+      | Some(check) => check(target,name,renamed,statics)
       | None =>
       let checked =
         CachedStatics.init(
@@ -239,7 +235,7 @@ let go =
       let after = checked.info_map;
       let%bind () =
         verify(~before, ~after, ~uses_before=ids, ~site, ~old_name, name);
-      if (Option.is_some(initial)) {
+      if (Sort.equal(root, Exp)) {
         CachedStatics.offer(~settings, renamed, checked);
       };
       Ok();

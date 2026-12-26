@@ -217,7 +217,9 @@ let uncertain_read = (m:Statics.Map.t, old, by) => {
   let reads = info =>
     List.exists(Info.ancestors_of(info),~f=id =>
       switch(Statics.Map.lookup(id,m)){
-      | Some(InfoExp({user_term:{term:Dot(e,_) | Asc(e,_),_},_})) => unknown(e)
+      | Some(InfoExp({user_term:{term:Dot(e,label),_},_})) =>
+        Id.equal(Info.id_of(info), Label.rep_id(label)) && unknown(e)
+      | Some(InfoExp({user_term:{term:Asc(e,_),_},_})) => unknown(e)
       | Some(InfoPat({user_term:{term:Tuple(_),_},ana,ctx,_})) =>
         Typ.is_unknown(Typ.weak_head_normalize(ctx,ana))
       | Some(InfoExp({user_term:{term:Ap(_,fn,{term:Tuple([first,..._]),_}),_},ctx,_})) =>
@@ -372,8 +374,13 @@ let capture =
       /* The edited pattern has new ids; every other one keeps its own. */
       differ(pat_before, pat_after)
       || differ(old.id, by.id)
-      || Id.Map.existsi(before, ~f=(~key as id, ~data as _) =>
-           Id.Map.mem(after, id) && differ(id, id)
+      || Id.Map.existsi(before, ~f=(~key as id, ~data as prev) =>
+           switch(prev) {
+           | InfoPat(_) =>
+             Option.exists(Id.Map.find(after,id),~f=next=> !Bool.equal(takes_label(prev),takes_label(next)))
+           /* Other terms do not match a label. */
+           | _ => false
+           }
          );
     | Some(_)
     | None => false
