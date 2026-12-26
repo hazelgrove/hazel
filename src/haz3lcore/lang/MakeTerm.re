@@ -3639,6 +3639,9 @@ let of_semantic_source =
     },
   );
 
+let from_segment_for_sem = (source, ~root) =>
+  snd(of_semantic_source((source, Segment.root_sort(root))));
+
 /* Keyed on the zipper and the sort. Memoizing the curried function on the
    zipper alone cached only its partial application, so every call reran
    completion and MakeTerm (Tutorial's stitch does, on every calculate). This

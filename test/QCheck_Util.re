@@ -321,3 +321,99 @@ let arb_shared_typ = (~steps: int): arbitrary(list(shared_step)) => {
     list_size(int_bound(steps), step),
   );
 };
+
+/* Dynamic errors have no spelling in editable syntax. Parenthesizing
+   normally discards them but does not visit every position, e.g. the
+   hint of a test. Strip them everywhere before printing a program. */
+let rec strip_error_hole = (continue, e: Exp.t): Exp.t =>
+  switch (e.term) {
+  | DynamicErrorHole(inner, _) => strip_error_hole(continue, inner)
+  /* Every other form is kept, with the stripping done inside it: also right
+     for a form added later. */
+  | _ => continue(e)
+  };
+
+/* [arb_exp_full] draws every form, but rarely a long chain with members
+   before and after a local binding. Put its expressions in those positions
+   too, including statements in member position. Keep the unwrapped cases,
+   and some behind a fold, where the enclosing item owns their errors. */
+let arb_program = () => {
+  let fold = e => {
+    let model =
+      FoldProj.M.init(Exp(e))
+      |> Option.value_exn
+      |> FoldProj.M.sexp_of_model
+      |> Sexplib.Sexp.to_string;
+    Exp.fresh(
+      Projector(
+        {
+          kind: Fold,
+          model,
+        },
+        e,
+      ),
+    );
+  };
+  let program = ((shape, e)) => {
+    let e = Exp.map_term(~f_exp=strip_error_hole, e);
+    let rec module_ = (depth, def) =>
+      depth == 0
+        ? def
+        : Exp.fresh(
+            Module([
+              Mod.fresh(
+                ModType(
+                  TPat.fresh(Var(TyVar.of_written("T"))),
+                  Typ.fresh_atom(Int),
+                ),
+              ),
+              Mod.fresh(
+                ModLet(Pat.fresh(Var("x")), module_(depth - 1, def)),
+              ),
+              Mod.fresh(ModExp(Exp.fresh(Test(Exp.fresh(Var("x")))))),
+            ]),
+          );
+    switch (shape) {
+    | `Plain => e
+    | `Fold => fold(module_(1, e))
+    | `Statements =>
+      Exp.fresh(
+        Module([
+          Mod.fresh(ModExp(e)),
+          Mod.fresh(ModExp(Exp.fresh(Var("last")))),
+        ]),
+      )
+    | `Members(depth) =>
+      Exp.fresh(
+        ModuleExp(
+          MPat.fresh(Var("M")),
+          module_(depth, e),
+          Exp.fresh(
+            Theorem(
+              Pat.fresh(Var("a")),
+              Exp.fresh(Atom(Bool(true))),
+              Exp.fresh(
+                Let(
+                  Pat.fresh(Var("y")),
+                  Exp.fresh(Var("x")),
+                  Exp.fresh(Var("y")),
+                ),
+              ),
+            ),
+          ),
+        ),
+      )
+    };
+  };
+  let shapes =
+    oneof_list([
+      `Plain,
+      `Members(1),
+      `Members(2),
+      `Members(3),
+      `Fold,
+      `Statements,
+    ]);
+  map(program, pair(shapes, arb_exp_full(~size=10, ~fuel=2, ())))
+  |> set_print(show_core_exp);
+};

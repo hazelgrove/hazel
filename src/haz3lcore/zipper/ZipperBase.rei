@@ -22,6 +22,9 @@ let update_refractor:
 let update_siblings: (Siblings.t => Siblings.t, t) => t;
 let parent: t => option(Piece.t);
 let sibs_with_sel: t => Siblings.t;
+/* Visit the siblings, selection and ancestors' segments without
+   descending into whole pieces. Keep the zipper if all agree. */
+let map_segments: (Segment.t => Segment.t, t) => t;
 module MapPiece: {
   type updater = Piece.t => Segment.t;
   let of_segment: (updater, Tile.segment) => Segment.t;

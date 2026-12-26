@@ -1,0 +1,184 @@
+/* Left of the program and its focus bar. Both page bars stay full width. */
+#page:has(> #outline-sidebar) {
+  grid-template-columns: auto minmax(0, 1fr) fit-content(18em);
+}
+
+#page:has(> #outline-sidebar) > :is(#top-bar, #bottom-bar) {
+  grid-column: 1 / -1;
+}
+
+#page:has(> #outline-sidebar) > :is(#sample-focus-bar, #main) {
+  grid-column: 2;
+}
+
+#page:has(> #outline-sidebar) > #sidebars {
+  grid-column: 3;
+}
+
+#outline-sidebar {
+  grid-row: 2 / span 2;
+  grid-column: 1;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  max-width: 50vw;
+  min-width: 0;
+  background: var(--surface-default);
+  border-right: 1px solid var(--border-default);
+  color: var(--text-default);
+  min-height: 0;
+}
+
+#outline-sidebar.closed {
+  width: 2em;
+}
+
+#outline-toggle {
+  display: flex;
+  justify-content: space-between;
+  flex: none;
+  border: none;
+  background: none;
+  cursor: pointer;
+  font-family: var(--ui-font);
+  align-items: center;
+  padding: 0.8em 1em;
+  font-size: 0.8em;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-strong);
+}
+
+#outline-toggle:hover,
+.outline-arrow:hover {
+  background: var(--surface-raised);
+}
+
+.outline-collapse {
+  font-size: 1.45em;
+  line-height: 1;
+}
+
+#outline-sidebar.closed #outline-toggle {
+  flex-direction: column-reverse;
+  gap: 0.5em;
+  padding: 0.7em 0;
+}
+
+#outline-sidebar.closed #outline-toggle span:first-child {
+  writing-mode: vertical-rl;
+}
+
+.outline-resize {
+  position: absolute;
+  inset: 0 -3px 0 auto;
+  width: 6px;
+  z-index: 1;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.outline-resize:is(:hover, :active, :focus-visible) {
+  background: var(--border-default);
+}
+
+.outline-empty {
+  padding: 0 1em;
+  font-size: 0.85em;
+}
+
+.outline-body {
+  /* The panel sets the size of this scroll area. Its rows need no
+     layout when an unrelated part of the editor changes. */
+  flex: 1;
+  min-height: 0;
+  contain: strict;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  padding: 0 0.35em 0.65em;
+  font-family: var(--code-font);
+  font-size: 0.8em;
+}
+
+.outline-row {
+  display: flex;
+  align-items: center;
+  min-height: 1.9em;
+  /* Leave room for the name and its error count even in a deeply
+     nested module. Tighten the steps as the available space runs out. */
+  --depth: 0;
+  --indent: min(1.25em, max(0px, (100% - 8em) / (var(--depth) + 4)));
+  padding: 0.15em 0.45em 0.15em calc(1.45em + var(--depth) * var(--indent));
+  cursor: pointer;
+  white-space: nowrap;
+  border-radius: 0.25em;
+}
+
+.outline-row:hover {
+  background: var(--surface-raised);
+}
+
+.outline-row[aria-current] {
+  background: var(--shard-selected);
+}
+
+#outline-toggle:focus-visible,
+.outline-row:focus-visible {
+  outline: 2px solid var(--border-stronger);
+  outline-offset: -2px;
+}
+
+.outline-arrow {
+  flex: none;
+  width: 1.45em;
+  margin-left: -1.45em;
+  text-align: center;
+  line-height: 1.6em;
+  color: var(--text-strong);
+  user-select: none;
+}
+
+.outline-glyph {
+  flex: none;
+  width: 1.6em;
+  font-weight: 600;
+  text-align: center;
+  color: var(--text-strong);
+}
+
+.outline-row[aria-expanded] .outline-name {
+  font-weight: 600;
+}
+
+.outline-name {
+  /* Let the name shrink without giving each row a scroll container. */
+  min-width: 0;
+  overflow: clip;
+  text-overflow: ellipsis;
+}
+
+.outline-glyph.passing {
+  color: var(--test-pass);
+}
+
+.outline-glyph.failing {
+  color: var(--test-fail);
+}
+
+.outline-glyph.indeterminate {
+  color: var(--test-indet);
+}
+
+.outline-errors {
+  flex: none;
+  margin-left: auto;
+  min-width: 1.5em;
+  padding: 0 0.3em;
+  border-radius: 1em;
+  font: 600 0.95em/1.5 var(--ui-font);
+  text-align: center;
+  background: var(--surface-error-strong);
+  color: var(--text-inverse);
+}

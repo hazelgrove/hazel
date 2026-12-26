@@ -1,6 +1,5 @@
 open Alcotest;
 open Web;
-open Poly;
 
 /* Boot builds a full editor only for the CURRENT slide; the rest are
    dormant placeholders hydrated on first switch. */
@@ -73,9 +72,21 @@ let tests = (
           true,
           zip_len(List.nth_exn(m2.scratchpads, 5)) > 10,
         );
-        /* idempotent: hydrating again is a no-op */
+        check(
+          bool,
+          "loading slides leaves the outline to the view",
+          true,
+          List.for_all(m2.scratchpads, ~f=(sp: ScratchMode.Scratchpad.t) =>
+            switch (sp.kind) {
+            | Code({ outline, _ }) => !Lazy.is_val(outline)
+            | Drv(_) => true
+            }
+          ),
+        );
+        /* A second hydration must return this very model. Its lazy
+           outline can contain functions, so don't compare the fields. */
         let m3 = ScratchMode.Persist.hydrate_current(~settings, "doc", m2);
-        check(bool, "second hydration is a no-op", true, m3 == m2);
+        check(bool, "second hydration is a no-op", true, phys_equal(m3, m2));
       },
     ),
   ],

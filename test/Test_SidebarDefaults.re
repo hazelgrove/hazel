@@ -520,7 +520,11 @@ let settings_key = Store.key_to_string(Store.Settings);
 
 /* Every mode set to something other than its default */
 let customized =
-  Settings.Model.init
+  {
+    ...Settings.Model.init,
+    outline_visible: Some(false),
+    outline_width: 357,
+  }
   |> with_state(Tutorial, state(Settings, true))
   |> with_state(Scratch, state(Probes, true))
   |> with_state(Documentation, state(LogControl, false))
@@ -538,6 +542,14 @@ let store_round_trip = () => {
           Settings.Store.load(),
         );
         Settings.Store.save(customized);
+        let restored = Settings.Store.load();
+        check(
+          option(bool),
+          "hidden outline",
+          Some(false),
+          restored.outline_visible,
+        );
+        check(int, "outline width", 357, restored.outline_width);
         check_all_modes(
           "saved per-mode sidebars round-trip",
           mode => state_in(mode, customized),

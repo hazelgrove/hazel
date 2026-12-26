@@ -139,8 +139,9 @@ let sub = (arr: array(Piece.t), a: int, b: int): string =>
     Array.to_list(Array.sub(arr, ~pos=a, ~len=max(0, b - a))),
   );
 
-/* one level: its slices partition it, each core lies in its slice, and
-   base_col is the indentation of the line the core starts on */
+/* The slices partition the level, each core lies in its slice and
+   base_col is the indentation of the line the core starts on. A line
+   claimed for layout belongs to at most one item. */
 let check_level =
     (
       ~name: string,
@@ -162,6 +163,7 @@ let check_level =
       ),
       ...t.diffs,
     ];
+  let line_end = ref(0);
   Array.iteri(
     ~f=
       (k, sp: S.span) => {
@@ -171,6 +173,15 @@ let check_level =
         if (!lo_ok || !hi_ok || !(sp.lo <= c0 && c0 <= c1 && c1 <= sp.hi)) {
           diff(Stdlib.Printf.sprintf("span %d breaks the partition", k));
         };
+        Option.iter(
+          sp.lines,
+          ~f=((a, b)) => {
+            if (a < line_end^ || a >= b) {
+              diff(Stdlib.Printf.sprintf("span %d repeats a line", k));
+            };
+            line_end := b;
+          },
+        );
         let id = Piece.id(lv.pieces[c0]);
         if (Stdlib.Hashtbl.find_opt(indent_of, id) != Some(sp.base_col)) {
           diff(
@@ -506,6 +517,19 @@ let incomplete = () => {
         CorpusUtil.incomplete_programs,
       ),
     );
+  /* Insert a stray closer before a comment. The missing semicolon
+     before the comment and the blank line after it end one member. */
+  let root = Sort.Mod;
+  let z =
+    Zipper.unzip(~direction=Left, CorpusUtil.seg_of(~root, "#h#\n\n1"));
+  let z = Test_RoundtripFuzz.apply_at(~root, z, Insert("}"));
+  check_program(
+    ~ends=Read,
+    t,
+    ~name="closer before a comment",
+    ~root,
+    Zipper.unselect_and_zip(z),
+  );
   report("incomplete", t);
   check(int, "diffs", 0, List.length(t.diffs));
 };
@@ -522,6 +546,36 @@ let corpus = () => {
   let t = run(corpus_programs());
   report("corpus", t);
   check(int, "diffs", 0, List.length(t.diffs));
+};
+
+/* Pasting a new right-hand side can keep the same outer tile. Its
+   last line determines the indentation of the following item, and a
+   module literal introduces a new brace even for the same text. */
+let replacement = () => {
+  switch (CorpusUtil.seg_of("let x = 1 in let y = 2 in y")) {
+  | [Tile({ children: [pat, _], _ } as head), ...rest] =>
+    List.iter(
+      ["1", "1;\n    2", "1", "{ let z = 0 }", "{ let z = 0 }"],
+      ~f=src => {
+        let body = CorpusUtil.seg_of(src);
+        let seg = [
+          Piece.Tile({
+            ...head,
+            children: [pat, body],
+          }),
+          ...rest,
+        ];
+        let kept = S.top(~ends=Read, ~root=Exp, seg);
+        check(
+          bool,
+          src,
+          true,
+          Poly.equal(kept.seg, seg) && Poly.equal(kept, S.rebuild(kept)),
+        );
+      },
+    )
+  | _ => fail("missing let")
+  };
 };
 
 /* a level is rebuilt only when its pieces change: an edit inside one
@@ -645,6 +699,7 @@ let tests = (
     test_case("spans, cores and lines", `Quick, direct),
     test_case("incomplete programs", `Quick, incomplete),
     test_case("memoized on pieces", `Quick, memo),
+    test_case("replace a right-hand side", `Quick, replacement),
     test_case("corpus", `Slow, corpus),
     test_case("Read: a finished program as written", `Slow, read_finished),
   ]

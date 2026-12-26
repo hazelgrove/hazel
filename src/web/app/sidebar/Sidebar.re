@@ -425,33 +425,10 @@ let view =
       ~editors: Editors.Model.t,
       ~selection: Editors.Selection.t,
       ~editor: CodeWithStatics.Model.t,
-      ~problem_editors:
-         list((option(string), list(CodeWithStatics.Model.t))),
+      ~problem_collection: Haz3lcore.ProblemCollection.problem_collection,
       ~signal,
       ~tutorial_reference: option(TutorialReferencePanel.context),
     ) => {
-  let problem_collection =
-    Haz3lcore.ProblemCollection.make(
-      ~display_warnings=globals.settings.core.display_warnings,
-      List.map(
-        ~f=
-          ((label, editors: list(CodeWithStatics.Model.t))) =>
-            Haz3lcore.ProblemCollection.{
-              label,
-              sources:
-                List.map(
-                  ~f=
-                    (e: CodeWithStatics.Model.t) =>
-                      Haz3lcore.ProblemCollection.{
-                        statics: e.statics,
-                        syntax: e.editor.syntax,
-                      },
-                  editors,
-                ),
-            },
-        problem_editors,
-      ),
-    );
   let counts = problem_collection.counts;
   /* See Page.calculate: use the live selection so Prelude/Setup focus
      doesn't show up as "in a derivation" via the stale model.pos. */

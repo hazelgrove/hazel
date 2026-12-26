@@ -580,7 +580,30 @@ let rec go =
       d,
       z,
     )
-    |> Option.map(~f=z' =>
+    |> Option.map(~f=z' => {
+         /* Walking to a click or a hole can disassemble and reassemble every
+            intervening module. Recover the pieces already in the parse
+            so the next edit can reuse them. Only look up pieces in
+            the segments along the caret path. */
+         let z' =
+           switch (d) {
+           | Point(_)
+           | Start
+           | End
+           | Goal(Hole(_)) =>
+             let keep = p =>
+               switch (TermData.root_piece(Piece.id(p), syntax.term_data)) {
+               | Some(old) when Piece.identical(old, p) => old
+               | _ => p
+               };
+             Zipper.map_segments(ListUtil.map_keep(keep), z');
+           /* These go straight to their tile (Move.jump_to_tile). */
+           | Goal(TileId(_) | NextProblem(_) | BindingSiteOfIndicatedVar)
+           /* These stay near the caret. */
+           | Local(_)
+           | Vertical(_)
+           | Line(_) => z'
+           };
          !settings.indentation_ux
            ? z'
            : (
@@ -590,8 +613,8 @@ let rec go =
              | Line(Left) => Move.skip_indent(Direction.Right, z')
              | _ => z'
              }
-           )
-       )
+           );
+       })
     |> return(Cant_move)
   | Unselect => Ok(Move.unselect_at_focus(z))
   | Select(Resize(Local(d, ByToken))) =>

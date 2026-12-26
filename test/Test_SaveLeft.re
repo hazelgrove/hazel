@@ -651,11 +651,11 @@ let busy = (m: History.Model.t): History.Model.t => {
   let on_screen = List.nth_exn(scratchpads, current);
   let on_screen =
     switch (on_screen.kind) {
-    | Code({ editor, _ }) => {
+    | Code(code) => {
         ...on_screen,
         kind:
           Code({
-            editor,
+            ...code,
             agent: {
               ...agent,
               awaiting_response: Some(agent.chat_system.current),
@@ -693,6 +693,43 @@ let leaving_a_busy_conversation =
     check(bool, "left to a later autosave", false, stored());
     let _: History.Model.t = run(m, Editors(Scratch(AddSlide)));
     check(bool, "stored on leaving", true, stored());
+  });
+
+/* The folds are stored under the slide's name, and the outline may not have
+   been shown since the slide was loaded. */
+let folds_follow_a_rename =
+  with_clean_store(() => {
+    let folds =
+      Sexplib.Sexp.to_string(
+        Sexplib.Std.sexp_of_list(Util.Id.sexp_of_t, [Util.Id.mk()]),
+      );
+    Page.Store.save(open_in(Scratch).current);
+    HazelDB.kv_save("outline:scratch:Scratchpad 1", folds);
+    let loaded =
+      ScratchMode.Persist.load_scratchpad(
+        ~settings=Language.CoreSettings.on,
+        "scratch",
+        "Scratchpad 1",
+      );
+    ScratchMode.Persist.save_current(
+      ~autosave=false,
+      "scratch",
+      {
+        current: 0,
+        scratchpads: [
+          {
+            ...loaded,
+            name: "Renamed",
+          },
+        ],
+      },
+    );
+    check(
+      option(string),
+      "stored under the new name",
+      Some(folds),
+      HazelDB.kv_get("outline:scratch:Renamed"),
+    );
   });
 
 let mode_menu_value = (m: History.Model.t): option(string) => {
@@ -1376,6 +1413,7 @@ let tests = (
       slide_names_keep_the_keys_apart,
     ),
     quick("leaving a busy conversation", leaving_a_busy_conversation),
+    quick("folds follow a renamed slide", folds_follow_a_rename),
     quick("the mode menu shows the mode after undo", mode_menu_follows_undo),
   ]
   @ Law.tests,

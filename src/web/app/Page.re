@@ -874,7 +874,32 @@ module View = {
       );
     };
     [
-      Key.listener(~f=handle_key_event),
+      Key.listener(~f=key =>
+        switch (key) {
+        | {
+            key: D("o" | "O" | "ø"),
+            ctrl: Up,
+            alt: Down,
+            shift: Up,
+            meta: Up,
+            _,
+          } =>
+          switch (
+            OutlineFollow.enter(
+              ~show=inject(Globals(Set(ShowOutline(true)))),
+            )
+          ) {
+          | Some(effect) =>
+            Effect.Many([
+              Effect.Prevent_default,
+              Effect.Stop_propagation,
+              effect,
+            ])
+          | None => handle_key_event(key)
+          }
+        | _ => handle_key_event(key)
+        }
+      ),
       /* A press on plain text leaves focus on #page itself. Don't move it
          on from here: that would cancel the text selection being started. */
       Attr.on_blur_js_of_ocaml(_ =>
@@ -1033,6 +1058,48 @@ module View = {
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
     };
+    /* Both panels use the same collection for the current slide. */
+    let problem_collection =
+      Haz3lcore.ProblemCollection.make(
+        ~display_warnings=globals.settings.core.display_warnings,
+        List.map(
+          ~f=
+            ((label, editors: list(CodeWithStatics.Model.t))) =>
+              Haz3lcore.ProblemCollection.{
+                label,
+                sources:
+                  List.map(
+                    ~f=
+                      (e: CodeWithStatics.Model.t) =>
+                        Haz3lcore.ProblemCollection.{
+                          statics: e.statics,
+                          syntax: e.editor.syntax,
+                        },
+                    editors,
+                  ),
+              },
+          Update.get_problem_editors(model),
+        ),
+      );
+    let outline =
+      switch (editors) {
+      | Scratch(m)
+      | Documentation(m) =>
+        switch (List.nth_exn(m.scratchpads, m.current).kind) {
+        | Code({ editor, outline, _ }) =>
+          OutlineControl.view(
+            ~globals,
+            ~problems=problem_collection,
+            ~toggle=id => inject(Editors(Scratch(FoldOutline(id)))),
+            editor,
+            outline,
+          )
+        | Drv(_) => Node.none
+        }
+      | Tutorial(_)
+      | Exercises(_)
+      | Config(_) => Node.none
+      };
     let bottom_bar = CursorInspector.view(~globals, cursor);
     let tutorial_reference = Model.tutorial_reference_of(editors);
     let sidebar =
@@ -1045,7 +1112,7 @@ module View = {
         ~editors,
         ~selection=model.selection,
         ~editor=Update.get_editor(model),
-        ~problem_editors=Update.get_problem_editors(model),
+        ~problem_collection,
         ~signal=
           fun
           | MakeActive(s: Selection.t) => inject(MakeActive(s)),
@@ -1130,6 +1197,7 @@ module View = {
         ],
         editors_view,
       ),
+      outline,
       sidebar,
       bottom_bar,
       ContextInspector.view(~globals, cursor.info),

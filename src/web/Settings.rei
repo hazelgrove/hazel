@@ -19,6 +19,9 @@ module Model: {
     show_debug_panel: bool,
     explainThis: ExplainThisModel.Settings.t,
     sidebar: SidebarModel.Settings.t,
+    /* Until the first explicit choice, show it where there is room. */
+    outline_visible: option(bool),
+    outline_width: int,
     quiver_flagpole: bool,
     quiver: bool,
     autoprobe_mode: Haz3lcore.AutoProbe.t,
@@ -107,6 +110,8 @@ module Update: {
     | ShowDebugPanel
     | Evaluation(evaluation)
     | Sidebar(SidebarModel.Settings.action)
+    | ShowOutline(bool)
+    | OutlineWidth(int)
     | ExplainThis(ExplainThisModel.Settings.action)
     | DisplayWarnings
     | ShowImplicitQuantifiers
