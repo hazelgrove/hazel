@@ -3936,14 +3936,14 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
     let unprojected = (seg: Segment.t): Segment.t =>
       switch (kind, e.term) {
       | (Table, ListLit(_)) =>
-        List.map(seg, ~f=(p: Piece.t) =>
+        List.concat_map(seg, ~f=(p: Piece.t) =>
           switch (p) {
           | Projector({ kind: Table, syntax, _ }) => syntax
           | Projector(_)
           | Splice(_)
           | Tile(_)
           | Grout(_)
-          | Secondary(_) => p
+          | Secondary(_) => [p]
           }
         )
       /* Only a list becomes a table where it is printed (project_table_if). */

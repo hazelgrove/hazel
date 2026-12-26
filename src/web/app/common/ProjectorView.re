@@ -778,13 +778,13 @@ let key_handoff =
     | Some(Left) =>
       switch (l) {
       | Some(Projector({ id, kind, _ })) => focus_projector(id, kind, Right)
-      | Some(Tile(_) | Grout(_) | Secondary(_))
+      | Some(Tile(_) | Grout(_) | Secondary(_) | Splice(_))
       | None => None
       }
     | Some(Right) =>
       switch (r) {
       | Some(Projector({ id, kind, _ })) => focus_projector(id, kind, Left)
-      | Some(Tile(_) | Grout(_) | Secondary(_))
+      | Some(Tile(_) | Grout(_) | Secondary(_) | Splice(_))
       | None => None
       }
     };

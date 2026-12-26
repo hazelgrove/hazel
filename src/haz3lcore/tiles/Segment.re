@@ -495,6 +495,7 @@ and remold_template_uni =
         [remold_splice(sort, s), ...acc],
         Nib.Shape.Convex,
         tl,
+        parent_sorts,
       )
     | Tile(t) =>
       switch (remold_tile(sort, shape, t)) {
