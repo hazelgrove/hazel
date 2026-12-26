@@ -214,8 +214,6 @@ let destroy_line_selection = (z: t): t =>
  * by token, stopping at a multiline comment that ends on this row, then
  * delete that comment's part of the row, keeping its closing delimiter. */
 let delete_to_line_start = (z: t): option(t) => {
-  let z =
-    Selection.is_empty(z.selection) ? z : Move.pre_unselect(Line(Left), z);
   let in_multiline_comment =
     switch (z.caret, Zipper.caret_token(z)) {
     | (Inner(idx), Some(token)) when Zipper.multiline_step(Left, z) =>
@@ -252,14 +250,25 @@ let delete_to_line_start = (z: t): option(t) => {
 };
 
 let go_local =
-    (d: Direction.t, chunk: Action.chunkiness, z: t, ~root): option(t) =>
-  switch (chunk) {
-  /* BySmart is only meaningful for selection; destruct treats it as ByChar */
-  | Action.ByChar
-  | Action.BySmart =>
-    switch (Triggers.destruct(d, z)) {
-    | Some(z) => Some(z)
-    | None =>
+    (d: Direction.t, chunk: Action.chunkiness, z: t, ~root): option(t) => {
+  /* a projector is taken away by backspace right after it, not by deleting
+     what comes next */
+  let right_after_left_neighbor =
+    switch (chunk) {
+    | ByChar
+    | BySmart => z.caret == Outer
+    /* leaves the token the caret is in first, see delete_token */
+    | ByToken => true
+    };
+  let stripped =
+    d == Left && right_after_left_neighbor ? Triggers.destruct(z) : None;
+  switch (stripped) {
+  | Some(z) => Some(z)
+  | None =>
+    switch (chunk) {
+    /* BySmart is only meaningful for selection; destruct treats it as ByChar */
+    | Action.ByChar
+    | Action.BySmart =>
       /* Indent-level backspace: within the line's AUTO-INDENT width,
          delete an indent unit (2 spaces) per press; spaces the user
          typed beyond the indent are real material, one per press */
@@ -270,15 +279,18 @@ let go_local =
         delete_spaces(n > level ? 1 : min(2, n), z);
       | _ => destruct(d, z, ~root)
       }
+    | Action.ByToken =>
+      d == Left && left_neighbor_is_whitespace(z)
+        ? hungry_delete(z, false) : delete_token(d, z)
     }
-  | Action.ByToken =>
-    d == Left && left_neighbor_is_whitespace(z)
-      ? hungry_delete(z, false) : delete_token(d, z)
   };
-
+};
 /* What it leaves is not settled: see Settle. */
-let go = (destruct: Action.destruct, z: t, ~root): option(t) =>
-  switch (destruct) {
+let go = (action: Action.destruct, z: t, ~root): option(t) =>
+  switch (action) {
+  /* a selection is what gets deleted, by every key */
+  | Local(d, _)
+  | Line(d) when !Selection.is_empty(z.selection) => destruct(d, z, ~root)
   | Local(d, chunk) => go_local(d, chunk, z, ~root)
   | Line(Left) => delete_to_line_start(z)
   | Line(Right) => None /* Not yet implemented */

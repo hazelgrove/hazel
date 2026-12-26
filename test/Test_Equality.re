@@ -51,6 +51,48 @@ let tests = (
         );
       },
     ),
+    /* One sum type in both, whose `?` holds the expression `x`: bound by the
+       one function, free in the other. */
+    test_case(
+      "A sum type that mentions a variable is not the same under another binder",
+      `Quick,
+      () => {
+        let mentions_x =
+          Language.Typ.fresh(
+            Unknown(Hole(MultiHole([Exp(Exp.var("x"))]))),
+          );
+        let sum =
+          Language.Typ.fresh(
+            Sum([
+              Variant(
+                "C",
+                ConstructorMap.empty_variant_ann,
+                Some(mentions_x),
+              ),
+            ]),
+          );
+        let under = x =>
+          Exp.fn(Pat.var(x), Exp.asc(Exp.int(1), sum), None, None);
+        /* With alpha-equivalence, and what a `?` holds compared. */
+        let equality =
+          Equality.equality({
+            ...Equality.syntactic_settings,
+            exp_alpha: true,
+          });
+        check(
+          bool,
+          "fun x and fun x",
+          true,
+          equality.exp(under("x"), under("x")),
+        );
+        check(
+          bool,
+          "fun x and fun y",
+          false,
+          equality.exp(under("x"), under("y")),
+        );
+      },
+    ),
     /* A module item's pattern compares form by form. Each case builds two
        separate terms, so equality cannot come from sharing a value or an id. */
     test_case(

@@ -219,13 +219,11 @@ let parts_type_ignores =
   };
 
 /* What stands for the info of a part that is left out: nothing reads it but to
-   build other parts of an info that nothing reads. Its type is `?`, not `ana`,
-   which a let would compare its annotation with: a proof type can hold a
-   program, so that is work that grows with the nesting. */
+   build other parts of an info that nothing reads. */
 let ignored_info = (~ctx, ~ana: Typ.t, ~ancestors, e: Exp.t): Info.exp => {
   cls: Cls.Exp(Exp.cls_of_term(e.term)),
-  elab_syn_ty: Unknown(Internal) |> Typ.temp,
-  syn_ty: Unknown(Internal) |> Typ.temp,
+  elab_syn_ty: ana,
+  syn_ty: ana,
   marks: [],
   ana,
   message: Message.Exp(Default),
@@ -2770,10 +2768,9 @@ and uexp_to_info_map_core =
         | None => item
         };
       /* Only an inserted TypFun passes its chain through to the same
-         source expression, and what is read of that. A written TypFun starts
-         with an empty chain. */
+         source expression. A written TypFun starts with an empty chain. */
       let (body, body_elab, m) =
-        go(~ctx=ctx_body, ~ana=mode_body, ~chain, ~reads_binders, body, m);
+        go(~ctx=ctx_body, ~ana=mode_body, ~chain, body, m);
       add(
         ~elab_term=TypFun(utpat, body_elab, tfname) |> rewrap,
         ~elab_syn_ty=Poly(utpat, leave(body.elab_syn_ty)) |> Typ.temp,
@@ -5045,14 +5042,21 @@ and resolved_utyp_to_info_map_once =
     let err = (m: Mark.t): (list(Mark.t), option(Message.ok_typ)) => {
       ([m], None);
     };
+    /* [o], unless the type has a kind that is not expected here. */
+    let ok_of_kind = o =>
+      switch (kind_marks_for_expected_type(~expects, typ_kind)) {
+      | [] => ok(o)
+      | [mark, ..._] => err(mark)
+      };
     /* Where entries are taken from this type, it is asked what it is, however
        it is written: `(b=p).b` is the parameter `p`, which has none. An unknown
-       type may have them, or has its error where it is written. */
+       type may have them, or has its error where it is written; but one is also
+       unknown as it has no value yet: `P` in `P.b` after `type P(a) = (b=a)`. */
     let has_entries = (message: Typ.t => Message.ok_typ) => {
       let found = shape(m, utyp);
       switch (Typ.tuple_type(found)) {
       | Entries(_)
-      | MayBeTuple => ok(message(found))
+      | MayBeTuple => ok_of_kind(message(found))
       | NoTuple => err(TypWantProduct(found))
       };
     };
@@ -5066,17 +5070,13 @@ and resolved_utyp_to_info_map_once =
       | ({ term: Prod(tys), _ }, Label(l)) =>
         switch (Typ.project_type(tys, l)) {
         | Some(ty') =>
-          switch (kind_marks_for_expected_type(~expects, typ_kind)) {
-          | [] =>
-            let entry =
-              Message.WHNormalizedTo({
-                unnormalized: utyp,
-                whnormalized: ty',
-              });
-            TypExpectation.equal(expects, ProductExpected)
-              ? has_entries(_ => entry) : ok(entry);
-          | [mark, ..._] => err(mark)
-          }
+          let entry =
+            Message.WHNormalizedTo({
+              unnormalized: utyp,
+              whnormalized: ty',
+            });
+          TypExpectation.equal(expects, ProductExpected)
+            ? has_entries(_ => entry) : ok_of_kind(entry);
         | None =>
           ok(
             Message.TypeUnderdetermined(
@@ -5288,15 +5288,13 @@ and resolved_utyp_to_info_map_once =
     /* Where a type is expected, a form with no rule of its own above is judged
        by its kind alone. */
     | (TypeExpected | AnyKindExpected, _) =>
-      switch (kind_marks_for_expected_type(~expects, typ_kind)) {
-      | [] =>
+      ok_of_kind(
         switch (typ_kind) {
-        | Arrow(_) => ok(Message.TypeFunction(utyp, typ_kind))
+        | Arrow(_) => Message.TypeFunction(utyp, typ_kind)
         | Type
-        | Unknown => ok(Message.Type(utyp))
-        }
-      | [mark, ..._] => err(mark)
-      }
+        | Unknown => Message.Type(utyp)
+        },
+      )
     };
   };
   let add_with_status =
@@ -5739,7 +5737,7 @@ and utpat_to_info_map =
      `duplicate_binders`: names bound more than once by the enclosing
      binder list (`poly a, a`) or alias head (`type E(a, a)`); a `Var`
      among them is marked, as duplicate pattern variables are. */
-  let ids = IdTagged.ids(utpat);
+  let ids = IdTagged.(own_ids(ids(utpat)));
   let term = IdTagged.term_of(utpat);
   let rec status_for_node =
           (utpat: TPat.t): (list(Mark.t), option(Message.ok_tpat)) =>
@@ -5900,7 +5898,7 @@ and utpat_to_info_map =
                 {
                   name,
                   in_term: name,
-                  id: TPat.rep_id(param),
+                  id: IdTagged.place(param),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
                 },
@@ -5944,7 +5942,7 @@ and utpat_to_info_map =
                 {
                   name,
                   in_term: name,
-                  id: TPat.rep_id(tp),
+                  id: IdTagged.place(tp),
                   kind: Abstract,
                   typ_kind: TypKind.Type,
                 },

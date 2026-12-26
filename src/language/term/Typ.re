@@ -789,7 +789,7 @@ let bind =
     {
       name,
       in_term,
-      id: TPat.rep_id(tp),
+      id: IdTagged.place(tp),
       kind,
       typ_kind,
     },
@@ -807,6 +807,17 @@ let bind_binders =
     | Some(name) when !(skip_base && Ctx.is_base_typ(name)) =>
       bind_named(ctx, ~name, ~typ_kind?, tp, Abstract)
     | Some(_)
+    | None => ctx
+    }
+  );
+
+let bind_unseen = (ctx: Ctx.t, binders: list(TPat.t)): Ctx.t =>
+  List.fold(binders, ~init=ctx, ~f=(ctx, tp) =>
+    switch (TPat.tyvar_of_utpat(tp)) {
+    | Some(name) =>
+      let taken = x => Option.is_some(Ctx.lookup_in_term(ctx, x));
+      let in_term = TyVar.fresh(~taken, name);
+      bind(ctx, ~name, ~in_term, tp, Abstract);
     | None => ctx
     }
   );
@@ -1124,7 +1135,7 @@ let keep_written = (~arity=0, ctx: Ctx.t, tp: TPat.t): Ctx.t =>
         {
           name,
           in_term: name,
-          id: TPat.rep_id(TPat.unwrap_parens(b)),
+          id: IdTagged.place(TPat.unwrap_parens(b)),
           kind: Abstract,
           typ_kind: TypKind.of_param_count(arity),
         },
@@ -1478,25 +1489,6 @@ let sig_let_field = (pat: Pat.t): option((Var.t, option(t))) => {
   };
 };
 
-/* What [on_line] does to the line `let x : t` of a signature, for the line
-   `module x : t`. */
-let on_module_line =
-    (on_line: Pat.t => Pat.t, mp: TermBase.MPat.t): TermBase.MPat.t =>
-  switch (mp.term, MPat.name(mp)) {
-  | (Asc(inner, t), Some(name)) =>
-    let line = Pat.fresh(Asc(Pat.fresh(Var(name)), t));
-    switch (sig_let_field(on_line(line))) {
-    | Some((_, Some(t))) => {
-        ...mp,
-        term: Asc(inner, t),
-      }
-    | Some((_, None))
-    | None => mp
-    };
-  | (Asc(_), None)
-  | (Var(_) | Invalid(_) | EmptyHole | MultiHole(_), _) => mp
-  };
-
 /* What is done with the types in an expression, each where ctx has the names
    that the expression itself binds above it. */
 type in_exp = {
@@ -1749,17 +1741,8 @@ and resolve_vars_in_sig =
             (SigLet(on_line(ctx, p)): TermBase.Sig.term) |> rewrap,
           ),
         )
-      | SigModule(mp) => (
-          ctx,
-          TermBase.Sig.map_term(
-            ~f_exp=(_, e) => resolve_vars_in_exp(~quantify, ctx, e),
-            ~f_typ=(_, ty) => resolve_vars(~on_line, ~quantify, ctx, ty),
-            (
-              SigModule(on_module_line(p => on_line(ctx, p), mp)): TermBase.Sig.term
-            )
-            |> rewrap,
-          ),
-        )
+      /* A `module` quantifies nothing. */
+      | SigModule(_)
       | Invalid(_)
       | EmptyHole
       | MultiHole(_) => (
@@ -1870,7 +1853,7 @@ let show_vars_in_displayed =
            {
              node: TPat.rep_id(b),
              var,
-             bound_at: Some(TPat.rep_id(b)),
+             bound_at: Some(IdTagged.place(b)),
              shadowed: false,
            }
          )
@@ -1979,19 +1962,28 @@ let show_vars_in_displayed =
       )
       |> ignore
     );
+  let in_all_types = lazy(List.concat_map(tys, ~f=occurrences(ctx)));
   /* A tag shows the start of its site's id: three characters, or as many
-     more as tell apart the sites tagged under one written name. */
+     more as tell apart the sites tagged under one written name. Two variables
+     can have one site: that of an implicit `poly` and that of the implicit
+     `typfun` in its definition are both written there. The second has a prime
+     after the id. */
   let site_tag = {
-    let tagged =
-      List.concat_map(tys, ~f=occurrences(ctx))
+    let variables =
+      Lazy.force(in_all_types)
       |> List.filter_map(~f=({ var, bound_at, shadowed, _ }) =>
            switch (bound_at) {
            | Some(id) when shadowed && !Id.equal(id, Id.invalid) =>
-             Some((TyVar.written(var), id))
+             Some((var, id))
            | Some(_)
            | None => None
            }
          )
+      |> ListUtil.dedup_f(((x, id), (y, id')) =>
+           TyVar.equal(x, y) && Id.equal(id, id')
+         );
+    let tagged =
+      List.map(variables, ~f=((x, id)) => (TyVar.written(x), id))
       |> List.dedup_and_sort(~compare=((_, id), (_, id')) =>
            Id.compare(id, id')
          );
@@ -2005,7 +1997,14 @@ let show_vars_in_displayed =
           ~compare=String.compare,
         );
     let rec from = len => tells_apart(len) ? len : from(len + 1);
-    start(from(3));
+    let start = start(from(3));
+    (x, id) => {
+      let earlier =
+        List.filter(variables, ~f=((_, id')) => Id.equal(id, id'))
+        |> List.findi(~f=(_, (y, _)) => TyVar.equal(x, y))
+        |> Option.value_map(~default=0, ~f=fst);
+      start(id) ++ String.make(earlier, '\'');
+    };
   };
   /* How each of a type's variables shows, [site] giving where the program
      binds what the type or ctx binds under an id. */
@@ -2016,6 +2015,27 @@ let show_vars_in_displayed =
     let binding = ({ var, bound_at, _ }) => (var, bound_at);
     let same_binding = ((x, id), (x', id')) =>
       TyVar.equal(x, x') && Option.equal(Id.equal, id, id');
+    /* Whether a name, which can have primes of its own, is taken: by a
+       variable in the types shown, or by one in ctx. */
+    let is_taken = (name: string): bool => {
+      let is_name = x => String.equal(TyVar.written(x), name);
+      List.exists(occurrences @ Lazy.force(in_all_types), ~f=({ var, _ }) =>
+        is_name(var)
+      )
+      || List.exists(
+           ctx.entries,
+           ~f=
+             fun
+             | Ctx.TVarEntry({ name, _ }) => is_name(name)
+             | VarEntry(_)
+             | ConstructorEntry(_)
+             | LivelitEntry(_) => false,
+         );
+    };
+    let rec free_tag = (written: string, given: list(string), tag: string) =>
+      is_taken(written ++ tag)
+      || List.mem(given, written ++ tag, ~equal=String.equal)
+        ? free_tag(written, given, tag ++ "'") : tag;
     /* The tag of each shadowed binding with no site. */
     let primes =
       List.fold(occurrences, ~init=[], ~f=(primes, occurrence) =>
@@ -2026,12 +2046,12 @@ let show_vars_in_displayed =
           : [
             (
               binding(occurrence),
-              String.make(
-                1
-                + List.count(primes, ~f=(((x, _), _)) =>
-                    same_written(x, occurrence.var)
-                  ),
-                '\'',
+              free_tag(
+                TyVar.written(occurrence.var),
+                List.map(primes, ~f=(((x, _), tag)) =>
+                  TyVar.written(x) ++ tag
+                ),
+                "'",
               ),
             ),
             ...primes,
@@ -2048,7 +2068,8 @@ let show_vars_in_displayed =
             tag:
               switch (occurrence.shadowed, site) {
               | (false, Some(_) | None) => None
-              | (true, Some(id)) => Some("~" ++ site_tag(id))
+              | (true, Some(id)) =>
+                Some("~" ++ site_tag(occurrence.var, id))
               | (true, None) =>
                 List.Assoc.find(
                   primes,
@@ -2090,8 +2111,8 @@ let show_vars_in_displayed =
       )
       |> uniquify_ids;
     /* A binder's id is a site only if the program holds it: not the
-       temporary id, nor a builtin's, nor an implicit quantifier's. A
-       repeated binder's site is that of the binder it repeats. */
+       temporary id, nor a builtin's, nor that of an implicit quantifier with
+       no place. A repeated binder's site is that of the binder it repeats. */
     let site = id => {
       let id = Option.value(Id.Map.find(repeats, id), ~default=id);
       Option.some_if(
@@ -2824,15 +2845,6 @@ let cut_nested_terms = (ty: t): t =>
 
 let cut_to_show = (~among: list(t)=[], ty: t): t =>
   cut_outer(~among, ty) |> cut_nested_terms;
-
-let cut_to_compare = (ty1: t, ty2: t): (t, t) =>
-  switch (fewest_levels([ty1, ty2])) {
-  | None => (cut_nested_terms(ty1), cut_nested_terms(ty2))
-  | Some(levels) => (
-      cut_nested_terms(cut_below(levels, ty1)),
-      cut_nested_terms(cut_below(levels, ty2)),
-    )
-  };
 
 /* What a type application is of, under all its arguments, and these, the first
    given first: `T` and `[(a, b), c]` for `T(a, b)(c)`. Argument groups stay
@@ -3931,9 +3943,10 @@ let unroll = (ctx: Ctx.t, ty: t): option(t) =>
   | None => Some(ty)
   };
 
-/* One step of unfolding, the only one: whatever has to see through a
-   recursive type takes this step, or repeats it (unfold_recursive). Its
-   result is reduced to its head, and may be recursive again. */
+/* One step of looking through a recursive type. [unroll] gives only its
+   definition, as written. Whatever has to see through a recursive type takes
+   this step, or repeats it (unfold_recursive). Its result is reduced to its
+   head, and may be recursive again. */
 type unfolding =
   | Unfolded(t)
   | Loop(t)
