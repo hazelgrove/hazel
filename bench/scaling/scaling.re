@@ -108,10 +108,6 @@ let known: list(exception_) = {
       families,
     );
   List.concat([
-    /* A member is looked for among all of its module's: for each item that
-       binds one, for each that is sealed to a signature, and at each use
-       (Mod.add_modval, Ascriptions.seal, Mod.member). */
-    hold(2., Eval, ["module members"]),
     /* A member is looked for among all of its signature's, for each item and
        at each use (Sig.find_value). */
     hold(2., Statics, ["module members"]),
@@ -195,8 +191,13 @@ let known: list(exception_) = {
 /* Families of which only the statics is measured. The fast parser reads no
    expression in a type, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
-   goes into a type hole. */
-let statics_only = ["nested type holes", "nested proof types with types"];
+   goes into a type hole. For wide modules the budget concerns the
+   signature checks, independent of how the module is evaluated. */
+let statics_only = [
+  "wide hidden signature",
+  "nested type holes",
+  "nested proof types with types",
+];
 
 /* Families of which only the evaluation is measured: their text is as long at
    every size, and grows nothing but a value. */

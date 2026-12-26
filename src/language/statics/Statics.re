@@ -783,12 +783,26 @@ and uexp_to_info_map_core =
           open OptUtil.Syntax;
           let* (owner, name, _) = Typ.hidden_path(ctx, ty);
           let* root = Typ.long_path_root(owner);
-          let* entry = Ctx.lookup_var_named(ctx, root);
-          let+ original = entry.sealed_from;
-          (original, name, entry.typ);
+          let+ entry = Ctx.lookup_var_named(ctx, root);
+          (root, name, entry.sealed_from, entry.typ);
         };
         switch (view(ana), view(elab_syn_ty)) {
-        | (Some((source, name, a)), Some((other, label, b)))
+        | (Some((x, _, _, _)), Some((y, _, _, _)))
+            when
+              !TyVar.equal(x, y)
+              && String.equal(
+                   Typ.pretty_print(ana),
+                   Typ.pretty_print(elab_syn_ty),
+                 ) => [
+            Mark.HiddenType(
+              Shadowed(Typ.pretty_print(ana), TyVar.written(x)),
+            ),
+            ...marks,
+          ]
+        | (
+            Some((_, name, Some(source), a)),
+            Some((_, label, Some(other), b)),
+          )
             when
               String.equal(name, label)
               && Typ.fast_equal(source, other)
@@ -796,6 +810,7 @@ and uexp_to_info_map_core =
             Mark.HiddenType(SeparateViews(name, Typ.pretty_print(source))),
             ...marks,
           ]
+        /* All other mismatches use the ordinary type comparison. */
         | _ => marks @ [m]
         };
       };
@@ -885,20 +900,20 @@ and uexp_to_info_map_core =
   /* A single exit for the result of a binding. The type walk knows which
      roots end here and which still have names. Mark the expression giving
      the type, once, even if it occurs more than once in the result. */
-  let leaving = (~inner, ~final=false, ~body: option(Exp.t)=?, ty, m) => {
+  let closing = (~inner, ~final=false, ~at: option(Any.t)=?, close, m) => {
     let escaped = ref(None);
     let on_hidden = path =>
       if (!final && Option.is_none(escaped^)) {
         escaped := Some(path);
       };
-    let ty = Typ.leave_scope(~on_hidden, ~inner, ~outer=ctx, ty);
+    let ty = close(on_hidden);
     let m =
       switch (escaped^) {
       | Some((path, root)) =>
         let name = Typ.pretty_print(path);
         let root = TyVar.written(root);
-        switch (body) {
-        | Some(e) =>
+        switch (at) {
+        | Some(Exp(e)) =>
           /* A returned function can close over a call. At its result the
              module may still have a local name, e.g. s for make(o). */
           let rec result = e =>
@@ -917,11 +932,15 @@ and uexp_to_info_map_core =
                   Typ.pretty_print(local),
                   TyVar.written(x),
                 )
-              | _ => (name, root)
+              | Some(_)
+              | None => (name, root)
               }
+            /* Use the original path unless the result names that type. */
             | _ => (name, root)
             };
           append_mark_exp(m, at, [HiddenType(Escapes(name, root))]);
+        | Some(term) =>
+          append_mark_any(m, term, [HiddenType(Escapes(name, root))])
         | None =>
           append_mark_any(
             m,
@@ -933,6 +952,14 @@ and uexp_to_info_map_core =
       };
     (ty, m, Option.is_some(escaped^));
   };
+  let leaving = (~inner, ~final=false, ~body=?, ty, m) =>
+    closing(
+      ~inner,
+      ~final,
+      ~at=?Option.map(body, ~f=(e): Any.t => Exp(ModuleNames.result_of(e))),
+      on_hidden => Typ.leave_scope(~on_hidden, ~inner, ~outer=ctx, ty),
+      m,
+    );
   /* Whether [add] finds that an expression of type [ty] fits ana. */
   let fits = (~leaves_out=ana_written, ty) =>
     Typ.is_consistent(ctx, ana, ty)
@@ -944,6 +971,7 @@ and uexp_to_info_map_core =
   [@warning "-26"]
   let ancestors = ();
   let ignored = only_type ? parts_type_ignores(ctx, uexp) : [];
+  let result_child = result ? ModuleNames.result_child(uexp) : None;
   let go =
       (
         ~ctx=ctx,
@@ -952,7 +980,6 @@ and uexp_to_info_map_core =
         ~is_ap_head=false,
         ~only_type=only_type,
         ~ana_written=false,
-        ~result=false,
         ~argument=false,
         ~ancestors=ancestors_inclusive,
         ~own_tvars=[],
@@ -971,7 +998,7 @@ and uexp_to_info_map_core =
           ~is_ap_head,
           ~only_type,
           ~ana_written,
-          ~result,
+          ~result=Option.exists(result_child, ~f=phys_equal(uexp)),
           ~argument,
           ~ancestors,
           ~probe_ids,
@@ -2174,7 +2201,7 @@ and uexp_to_info_map_core =
       );
     | Parens(e) =>
       let (e, e_elab, m) =
-        go(~ana, ~ana_written, ~result, ~argument, ~is_ap_head, e, m);
+        go(~ana, ~ana_written, ~argument, ~is_ap_head, e, m);
       add(
         ~elab_term=Parens(e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -2186,7 +2213,7 @@ and uexp_to_info_map_core =
       );
     | Projector(data, e) =>
       let (e, e_elab, m) =
-        go(~ana, ~ana_written, ~result, ~argument, ~is_ap_head, e, m);
+        go(~ana, ~ana_written, ~argument, ~is_ap_head, e, m);
       add(
         ~elab_term=Projector(data, e_elab) |> rewrap,
         ~elab_syn_ty=e.elab_syn_ty,
@@ -2317,7 +2344,11 @@ and uexp_to_info_map_core =
                   Mark.HiddenType(
                     Compare(
                       Typ.pretty_print(path),
-                      Typ.pretty_print(owner),
+                      Option.value_map(
+                        owner,
+                        ~default="the signature",
+                        ~f=Typ.pretty_print,
+                      ),
                     ),
                   ),
                 ]
@@ -2736,6 +2767,8 @@ and uexp_to_info_map_core =
               [Mark.HiddenType(Unnamed(name))]
             )
           };
+        /* A nameless projection cannot supply a parameter type. */
+        let elab_syn_ty = List.is_empty(marks) ? elab_syn_ty : unknown;
         dot(
           ~marks,
           ~cls=ModuleProjection,
@@ -3659,8 +3692,7 @@ and uexp_to_info_map_core =
     | Let(p, def, body) =>
       let (binder, def) = SugaredLet.desugar(p, def);
       let (b, m) = let_binding(~ctx, binder, def, m);
-      let (body, body_elab, m) =
-        go(~ctx=b.ctx_scope, ~ana, ~result, body, m);
+      let (body, body_elab, m) = go(~ctx=b.ctx_scope, ~ana, body, m);
       let (f, m) = let_finish(~ctx, b, ~scope_co_ctx=body.co_ctx, m);
       let m = FunctionSugar.add_binder_infos(m, ~user_pat=p);
       let (out, m, _) =
@@ -3982,7 +4014,7 @@ and uexp_to_info_map_core =
           body_elab,
           m,
         ) =
-          go(~ctx=a.ctx_scope, ~ana, ~result, body, m);
+          go(~ctx=a.ctx_scope, ~ana, body, m);
         /* Make sure types don't escape their scope. The elaborated body
            mentions no alias: a type is written out where it goes into an
            elaborated term (embedded_typ). */
@@ -4155,24 +4187,51 @@ and uexp_to_info_map_core =
         );
       let expected_as_declared = expected_of([]);
       let hides_types =
-        List.exists(
-          expected_as_declared,
-          ~f=
-            fun
-            | Sig.Type(_, _, None) => true
-            | _ => false,
+        Option.exists(declared_items, ~f=ModuleHelpers.hides_member);
+      /* Only a type definition can change these expectations. Share them
+         across all following bindings until the next definition. */
+      let expected_with = (definitions, redefined) =>
+        List.is_empty(redefined) && !hides_types
+          ? expected_as_declared
+          : expected_of(
+              ~by=(name, _) => Sig.find_type_def(definitions, name),
+              redefined,
+            );
+      let values_of = members =>
+        List.fold(
+          members, ~init=String.Map.empty, ~f=(values, member: Sig.member) =>
+          switch (member) {
+          | Val(label, ty)
+              when !(hides_types && Option.is_some(unowned_member(ty))) =>
+            Core.Map.set(values, ~key=label, ~data=ty)
+          /* A later type definition is checked at the seal. */
+          | Val(_)
+          | Type(_) => values
+          }
         );
-      let expected_with = (~by=?, redefined) =>
-        List.is_empty(redefined) && !(hides_types && Option.is_some(by))
-          ? expected_as_declared : expected_of(~by?, redefined);
       /* What each item exports: the names it binds, values and a type, that no
          later item rebinds. */
       let exports = ModuleHelpers.exported_names(items);
       let exported_by = (item: Mod.t): ModuleHelpers.exported =>
         Id.Map.find(exports, Mod.rep_id(item))
         |> Option.value(~default=ModuleHelpers.exports_nothing);
-      let export = (~siblings, inner, ty) =>
-        ModuleHelpers.exported_type(~inner, ~outer=ctx, ~siblings, ty);
+      let export = (~siblings, ~at, inner, ty, m) => {
+        let (ty, m, escaped) =
+          closing(
+            ~inner,
+            ~at,
+            on_hidden =>
+              ModuleHelpers.exported_type(
+                ~on_hidden,
+                ~inner,
+                ~outer=ctx,
+                ~siblings,
+                ty,
+              ),
+            m,
+          );
+        (escaped ? Typ.temp(Unknown(Internal)) : ty, m);
+      };
       let add_item =
           (
             ~ctx,
@@ -4219,7 +4278,7 @@ and uexp_to_info_map_core =
           (
             ~ctx,
             ~siblings,
-            ~redefined,
+            ~values,
             ~member: (~label: string, Ctx.var_entry, Typ.t) => Sig.t,
             ~go_rest,
             item: Mod.t,
@@ -4240,33 +4299,9 @@ and uexp_to_info_map_core =
             List.mem(exported_by(item).values, label, ~equal=String.equal)
           );
         let expected =
-          List.concat_map(
-            ~f=
-              (m: Sig.member) =>
-                switch (m) {
-                /* A later type definition is unavailable here. Check the
-                   member against it when the whole module is sealed. */
-                | Val(_, ty)
-                    when hides_types && Option.is_some(unowned_member(ty)) =>
-                  []
-                | Val(l, ty) =>
-                  List.filter_map(exported, ~f=((x, label)) =>
-                    String.equal(l, label) ? Some(Sig.Val(x, ty)) : None
-                  )
-                | Type(_) => [m]
-                },
-            expected_with(
-              ~by=
-                (label, _) =>
-                  List.find_map(siblings, ~f=((name, root)) =>
-                    switch (root) {
-                    | Grammar.TypeRoot(x) when String.equal(label, x) =>
-                      Ctx.lookup_alias(ctx, name)
-                    | _ => None
-                    }
-                  ),
-              redefined,
-            ),
+          List.filter_map(exported, ~f=((x, label)) =>
+            Core.Map.find(values, label)
+            |> Option.map(~f=ty => Sig.Val(x, ty))
           );
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
         let expectation = ModuleHelpers.expected_pat_type(~ctx, expected, p);
@@ -4298,8 +4333,10 @@ and uexp_to_info_map_core =
                 (name, root),
                 ...new_siblings,
               ]
-            | _ => new_siblings
+            | Some(_)
+            | None => new_siblings
             }
+          /* Only a single direct binding can name the definition itself. */
           | _ => new_siblings
           };
         let (c, m) =
@@ -4321,16 +4358,21 @@ and uexp_to_info_map_core =
             ~scope_co_ctx=CoCtx.union([c.co_ctx, ...export_uses]),
             m,
           );
-        let members =
-          List.filter_map(labels, ~f=((x, label)) =>
-            Ctx.lookup_var(b.ctx_scope, x)
-            |> Option.map(~f=(entry: Ctx.var_entry) =>
-                 member(
-                   ~label,
-                   entry,
-                   export(~siblings, b.ctx_scope, entry.typ),
-                 )
-               )
+        let (m, members) =
+          List.fold_map(
+            entries,
+            ~init=m,
+            ~f=(m, (label, entry: Ctx.var_entry)) => {
+              let (ty, m) =
+                export(
+                  ~siblings,
+                  ~at=Exp(ModuleNames.result_of(def)),
+                  b.ctx_scope,
+                  entry.typ,
+                  m,
+                );
+              (m, member(~label, entry, ty));
+            },
           );
         let m =
           add_item(
@@ -4367,6 +4409,9 @@ and uexp_to_info_map_core =
                 ~siblings: list((TyVar.t, Grammar.member_root)),
                 /* The type members so far that the signature defines
                    otherwise, as [expected_of] takes them. */
+                ~definitions=[],
+                ~expected=expected_as_declared,
+                ~values=values_of(expected_as_declared),
                 ~redefined: list(string)=[],
                 items: list(Mod.t),
                 m,
@@ -4385,8 +4430,17 @@ and uexp_to_info_map_core =
             m,
           )
         | [item, ...rest] =>
-          let go_rest = (~redefined=redefined, ~ctx, ~siblings, m) =>
-            go_items(~ctx, ~siblings, ~redefined, rest, m);
+          let go_rest = (~ctx, ~siblings, m) =>
+            go_items(
+              ~ctx,
+              ~siblings,
+              ~definitions,
+              ~expected,
+              ~values,
+              ~redefined,
+              rest,
+              m,
+            );
           let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
           switch (item.term) {
           | ModLet(p, def) =>
@@ -4395,11 +4449,11 @@ and uexp_to_info_map_core =
               binding_item(
                 ~ctx,
                 ~siblings,
-                ~redefined,
+                ~values,
                 ~member=
                   (~label, entry, ty) =>
                     Sig.val_item(~id=entry.id, label, ty),
-                ~go_rest=go_rest(~redefined),
+                ~go_rest,
                 item,
                 binder,
                 def,
@@ -4412,11 +4466,11 @@ and uexp_to_info_map_core =
               binding_item(
                 ~ctx,
                 ~siblings,
-                ~redefined,
+                ~values,
                 ~member=
                   (~label, entry, ty) =>
                     Sig.val_item(~id=entry.id, label, ty),
-                ~go_rest=go_rest(~redefined),
+                ~go_rest,
                 item,
                 p,
                 def,
@@ -4431,11 +4485,11 @@ and uexp_to_info_map_core =
               binding_item(
                 ~ctx,
                 ~siblings,
-                ~redefined,
+                ~values,
                 ~member=
                   (~label, entry, ty) =>
                     Sig.module_item(~id=entry.id, label, ty),
-                ~go_rest=go_rest(~redefined),
+                ~go_rest,
                 item,
                 MPat.to_pat(mp),
                 def,
@@ -4474,7 +4528,7 @@ and uexp_to_info_map_core =
               /* Marked on the definition, unless one marked before it may be
                  all that makes it differ. */
               let (marked, m) =
-                switch (differs_from(expected_with(redefined))) {
+                switch (differs_from(expected)) {
                 | Some(expected) => (
                     [label],
                     add_info(
@@ -4500,14 +4554,25 @@ and uexp_to_info_map_core =
               let mismatched =
                 Option.is_some(differs_from(expected_as_declared))
                   ? [label] : marked;
+              let definitions =
+                exported
+                  ? [Sig.Type(label, [], Some(decl.typ)), ...definitions]
+                  : definitions;
+              let redefined = marked @ redefined;
+              let next = expected_with(definitions, redefined);
               let (c, m) =
-                go_rest(
-                  ~redefined=marked @ redefined,
+                go_items(
+                  ~definitions,
+                  ~expected=next,
+                  ~values=
+                    phys_equal(next, expected) ? values : values_of(next),
+                  ~redefined,
                   ~ctx=a.ctx_scope,
                   ~siblings=
                     exported
                       ? [(decl.name, Grammar.TypeRoot(label)), ...siblings]
                       : siblings,
+                  rest,
                   m,
                 );
               let co_ctx =
@@ -4521,6 +4586,10 @@ and uexp_to_info_map_core =
                   item,
                   m,
                 );
+              let (exported_ty, m) =
+                exported
+                  ? export(~siblings, ~at=Typ(def), ctx, decl.typ, m)
+                  : (decl.typ, m);
               /* Retain a closed manifest definition for stepping. Expand
                  aliases now, while their lexical context is available: later
                  value substitution must not capture names in this type. The
@@ -4538,14 +4607,17 @@ and uexp_to_info_map_core =
               (
                 {
                   ...c,
-                  members: [
-                    Sig.type_item(
-                      ~id=TPat.rep_id(decl.binder),
-                      label,
-                      export(~siblings, ctx, decl.typ),
-                    ),
-                    ...c.members,
-                  ],
+                  members:
+                    !exported
+                      ? c.members
+                      : [
+                        Sig.type_item(
+                          ~id=TPat.rep_id(decl.binder),
+                          label,
+                          exported_ty,
+                        ),
+                        ...c.members,
+                      ],
                   mismatched_types: mismatched @ c.mismatched_types,
                   co_ctx,
                 },
@@ -4620,11 +4692,13 @@ and uexp_to_info_map_core =
                 ~id=Mod.rep_id(item),
                 ~typ=e.elab_syn_ty,
               );
+            let exported =
+              List.mem(exported_by(item).values, x, ~equal=String.equal);
             let (c, m) =
               go_rest(
                 ~ctx=ctx_rest,
                 ~siblings=
-                  List.mem(exported_by(item).values, x, ~equal=String.equal)
+                  exported
                     ? [(name, Grammar.ValueRoot(x)), ...siblings] : siblings,
                 m,
               );
@@ -4639,16 +4713,24 @@ and uexp_to_info_map_core =
                 item,
                 m,
               );
+            let (ty, m) =
+              exported
+                ? export(
+                    ~siblings,
+                    ~at=Exp(e.user_term),
+                    ctx,
+                    e.elab_syn_ty,
+                    m,
+                  )
+                : (e.elab_syn_ty, m);
             (
               with_item(
                 {
                   ...c,
-                  members: [
-                    Sig.item_of_member(
-                      Val(x, export(~siblings, ctx, e.elab_syn_ty)),
-                    ),
-                    ...c.members,
-                  ],
+                  members:
+                    !exported
+                      ? c.members
+                      : [Sig.item_of_member(Val(x, ty)), ...c.members],
                   co_ctx,
                   probe_targets:
                     SubexpProbeTargets.union_all([
@@ -4710,7 +4792,8 @@ and uexp_to_info_map_core =
           };
         };
       let (c, m) = go_items(~ctx, ~siblings=[], items, m);
-      let have_items = ModuleHelpers.exports(c.members);
+      /* exported_names already selected the last binding in each namespace. */
+      let have_items = c.members;
       let m =
         switch (ana_items) {
         /* A direct argument must supply exactly the declared members. If it
@@ -4737,6 +4820,7 @@ and uexp_to_info_map_core =
                   Pat(p.user_term),
                   [ModuleExtraMember(name)],
                 )
+              /* A value can only be marked at its binding pattern. */
               | _ => m
               }
             | (None, SigType({ term: Var(x), _ } as tp, _)) =>
@@ -4747,11 +4831,14 @@ and uexp_to_info_map_core =
                   TPat(p.user_term),
                   [ModuleExtraMember(TyVar.written(x))],
                 )
+              /* A missing type binder has nowhere to attach the mark. */
               | _ => m
               }
+            /* Unfinished items have no declared name. */
             | _ => m
             }
           );
+        /* Only a complete direct argument must match exactly here. */
         | _ => m
         };
       let as_sig = items =>
@@ -4790,13 +4877,7 @@ and uexp_to_info_map_core =
           let sealed =
             ModuleHelpers.sealed(
               ~ctx,
-              ~expected=
-                expected_with(
-                  ~by=
-                    (name, _) =>
-                      Sig.find_type_def(Sig.members(assumed_items), name),
-                  [],
-                ),
+              ~expected=expected_with(Sig.members(assumed_items), []),
               ~checked=c.checked,
               ~mismatched_types=c.mismatched_types,
               assumed_items,

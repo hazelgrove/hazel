@@ -329,8 +329,12 @@ let typ_of_item = TermBase.typ_of_sig_item;
 let has_unknown_type = (item: t): bool =>
   (
     switch (item.term) {
-    | SigType(_) => false
-    | _ => true
+    | SigType(_)
+    | EmptyHole
+    | MultiHole(_)
+    | Invalid(_) => false
+    | SigLet(_)
+    | SigModule(_) => true
     }
   )
   && Option.is_some(member_of_item(item))

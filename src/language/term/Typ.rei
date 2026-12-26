@@ -776,7 +776,12 @@ let has_fun_up_to_aliases: (~on_visit: t => unit=?, Ctx.t, t) => bool;
 /* The first function in [ty], looked for as [has_fun_up_to_aliases] does.
    Functions have no equality, so a type with one in it cannot be compared. */
 let fun_in:
-  (~on_hidden: ((t, t)) => unit=?, ~on_visit: t => unit=?, Ctx.t, t) =>
+  (
+    ~on_hidden: ((t, option(t))) => unit=?,
+    ~on_visit: t => unit=?,
+    Ctx.t,
+    t
+  ) =>
   option(fun_in);
 
 /* Equality up to alias expansion, WITHOUT deep normalization: the decision

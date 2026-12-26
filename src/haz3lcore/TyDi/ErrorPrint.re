@@ -367,6 +367,8 @@ let hidden_error: Mark.hidden_error => string =
     ++ " cannot be compared: "
     ++ owner
     ++ " hides what the type is"
+  | Shadowed(path, root) =>
+    "Expecting type " ++ path ++ " but got the type of another " ++ root
   | SeparateViews(name, owner) =>
     "These signatures hide "
     ++ name

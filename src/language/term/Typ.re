@@ -1209,10 +1209,12 @@ let resolved_items =
     /* A path from outside finds the later members too, and the one whose type
        it is in. */
     let all = Sig.members(items);
-    let (_, rev) =
+    /* Keep type and value bindings apart. A reference to T after
+       many values should visit just the type definitions. */
+    let (_, _, rev) =
       List.fold_left(
         ~f=
-          ((members, acc), item: Sig.t) => {
+          ((types, values, acc), item: Sig.t) => {
             let item =
               Sig.map_typ(
                 map_member_refs(~f=(member, ref_ty) =>
@@ -1225,26 +1227,26 @@ let resolved_items =
                       when
                         switch (member.root) {
                         | TypeRoot(x) =>
-                          Option.is_some(Sig.hidden_params(members, x))
+                          Option.is_some(Sig.hidden_params(types, x))
                         | ValueRoot(_) => false
                         } => ref_ty
                   /* A path to nothing is unknown, as any is. */
                   | Some(_)
                   | None =>
-                    member_of(members, member)
+                    member_of(types, values, member)
                     |> Option.value(~default=Unknown(Internal) |> temp)
                   }
                 ),
                 item,
               );
-            let members =
-              switch (Sig.member_of_item(item)) {
-              | Some(member) => [member, ...members]
-              | None => members
-              };
-            (members, [item, ...acc]);
+            let acc = [item, ...acc];
+            switch (Sig.member_of_item(item)) {
+            | Some(Type(_) as member) => ([member, ...types], values, acc)
+            | Some(Val(_) as member) => (types, [member, ...values], acc)
+            | None => (types, values, acc)
+            };
           },
-        ~init=([], []),
+        ~init=([], [], []),
         items,
       );
     List.rev(rev);
@@ -1261,12 +1263,11 @@ let resolved_items =
     }
   /* What a reference leads to among [members], each already read on its own. */
   and member_of =
-      (members: list(Sig.member), { root, path, _ }: Grammar.member_ref)
-      : option(t) =>
+      (types, values, { root, path, _ }: Grammar.member_ref): option(t) =>
     (
       switch (root) {
-      | ValueRoot(name) => Sig.find_value(members, name)
-      | TypeRoot(name) => Sig.find_type_def(members, name)
+      | ValueRoot(name) => Sig.find_value(values, name)
+      | TypeRoot(name) => Sig.find_type_def(types, name)
       }
     )
     |> Option.map(~f=ty => member_in(ty, path))
@@ -1536,6 +1537,7 @@ let bind_sig_item = (ctx: Ctx.t, item: Sig.t) =>
     switch (Sig.member_of_item(item), Sig.declared_value(item)) {
     | (Some(Val(_, typ)), Some((name, id))) =>
       bind_var(ctx, ~name, ~id, ~typ, ()) |> fst
+    /* An incomplete binding has no value to add. */
     | _ => ctx
     }
   | SigType(_, Some(_))
@@ -2777,7 +2779,11 @@ let show_vars_in_applied =
           let of_type = Option.to_list(Sig.typ_of_item(item));
           switch (item.term) {
           | SigType(tp, Some(def)) => in_decl(ctx, tp, def)
-          | SigType(_, None)
+          | SigType(tp, None) =>
+            /* members_as_vars uses the name on the binder. Giving it
+               a fresh site here makes every mention look shadowed. */
+            let (head, _) = head_and_params(tp);
+            (bind(ctx, head), binders(head));
           | SigLet(_)
           | SigModule(_) => (
               bind_sig_item(ctx, item),
@@ -5372,7 +5378,8 @@ let define_hidden = (~by, items) =>
       | Some(def) => Sig.item_of_member(Type(name, [], Some(def)))
       | None => item
       }
-    | _ => item
+    | Some(Type(_, _, Some(_)) | Val(_))
+    | None => item
     }
   );
 
@@ -5588,7 +5595,7 @@ let fun_in =
       let reduced = weak_head_normalize(ctx, ty);
       if (phys_equal(reduced, ty)) {
         Option.iter(hidden_path(ctx, ty), ~f=((owner, _, _)) =>
-          on_hidden((ty, owner))
+          on_hidden((ty, Some(owner)))
         );
         None;
       } else {
@@ -5599,8 +5606,11 @@ let fun_in =
     | DrvQuoteTy(_)
     | Label(_)
     | Path(_)
-    | TypeMember(_)
     | Deferral => None
+    | TypeMember(member) =>
+      /* The signature has already substituted all shown definitions. */
+      on_hidden((member_as_written(member), None));
+      None;
     | Sig(_) =>
       List.find_map(members_of(ty), ~f=(member: Sig.member) =>
         switch (member) {

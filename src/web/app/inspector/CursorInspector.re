@@ -1952,7 +1952,11 @@ let sig_view =
       let head =
         switch (user_term.term) {
         | SigType(tp, _) => Typ.pretty_print_tvar(tp)
-        | _ => name
+        | SigLet(_)
+        | SigModule(_)
+        | EmptyHole
+        | MultiHole(_)
+        | Invalid(_) => name
         };
       div_ok([text("Hidden type "), code(head)]);
     | Some(Type(name, _, Some(ty))) =>

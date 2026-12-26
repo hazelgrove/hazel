@@ -1040,7 +1040,7 @@ let call_paths = {
    result's representation contains the number supplied by the argument. */
 let gen_call = {
   open QCheck.Gen;
-  let* (names, n, count, boxed) = Test_HiddenTypesDesign.draw;
+  let* (names, n, count, boxed, _) = Test_HiddenTypesDesign.draw;
   let* poly = bool;
   let* narrowed = bool;
   let* fn = oneof_list(["f", "g"]);
