@@ -388,54 +388,7 @@ type pass = {
 /* Keep only a complete analysis at an item boundary. A container
    delegates to its items. An intermediate type-only pass publishes
    nothing, even for an inner definition. */
-let has_items = (e: Exp.t) =>
-  switch (e.term) {
-  | Module(_)
-  | Let(_)
-  | ModuleExp(_)
-  | TyAlias(_)
-  | Seq(_)
-  | Use(_)
-  | Filter(_)
-  | Theorem(_) => true
-  | Invalid(_)
-  | EmptyHole
-  | MultiHole(_)
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | ListLit(_)
-  | Fun(_)
-  | TypFun(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Dot(_)
-  | ProofObject(_)
-  | Forall(_)
-  | FixF(_)
-  | Ap(_)
-  | TypAp(_)
-  | DeferredAp(_)
-  | If(_)
-  | Test(_)
-  | HintedTest(_)
-  | Parens(_)
-  | Projector(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | Match(_)
-  | TupleExtension(_)
-  | Asc(_)
-  | Var(_)
-  | Constructor(_)
-  | Closure(_)
-  | DrvQuote(_)
-  | LivelitName(_) => false
-  };
+let has_items = e => Exp.is_module(e) || Option.is_some(Exp.item_rest(e));
 let standalone = (~only_type, pass, def) =>
   only_type || has_items(def) ? None : pass;
 
