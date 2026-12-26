@@ -181,12 +181,34 @@ let mk_tpat = (~seed: Id.t, names: list(TyVar.t)): TPat.t => {
   };
 };
 
+/* What `module` binds is not quantified. A `module` is checked as a `let`, so
+   the name that it binds is marked by a second id, which is nowhere in the
+   program. */
+let module_name_id = Id.derive_implicit(~salt="module-name");
+let mark_module_name = (p: Pat.t): Pat.t => {
+  let id = Pat.rep_id(p);
+  {
+    ...p,
+    annotation: {
+      ...p.annotation,
+      ids: [id, module_name_id(id)],
+    },
+  };
+};
+let is_module_name = (p: Pat.t): bool =>
+  switch (p.annotation.ids) {
+  | [id, mark, ..._] => Id.equal(mark, module_name_id(id))
+  | [_]
+  | [] => false
+  };
+
 /* What a binding's pattern says of the value that it names. */
 type annotated =
   | By(Typ.t)
   | Not
-  /* It takes the value apart, which a value of a `poly` type can't be. */
-  | No_name;
+  /* It takes the value apart, which a value of a `poly` type can't be; or it
+     names a module. */
+  | Never;
 
 /* `x`, `_`, or either annotated, looking through parentheses and projectors:
    `let (x : t) = e` is read as `let x : t = e`. The type that the line of a
@@ -195,14 +217,14 @@ type annotated =
 let rec annotated = (p: Pat.t): annotated =>
   switch (p.term) {
   | Var(_)
-  | Wild => Not
+  | Wild => is_module_name(p) ? Never : Not
   | Parens(p)
   | Projector(_, p) => annotated(p)
   | Asc(inner, t) =>
     switch (annotated(inner)) {
     | Not => has_implicit_id(p.annotation.ids) ? Not : By(t)
     | By(_)
-    | No_name => No_name
+    | Never => Never
     }
   | Invalid(_)
   | EmptyHole
@@ -213,7 +235,7 @@ let rec annotated = (p: Pat.t): annotated =>
   | Cons(_)
   | Tuple(_)
   | LabelLit(_)
-  | Ap(_) => No_name
+  | Ap(_) => Never
   };
 
 /* The function literal [e] is, looking through parentheses and
@@ -344,7 +366,7 @@ let bound_here = (~ctx: Ctx.t, ~def: option(Exp.t), p: Pat.t): quantified => {
       }
     | None => Nothing
     }
-  | No_name => Nothing
+  | Never => Nothing
   };
 };
 
