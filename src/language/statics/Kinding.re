@@ -236,7 +236,9 @@ and judge_form = (scope, ctx, ty) => {
             };
           let callee = Lazy.force(fn.typ);
           let ap = rewrap(TypParamAp(callee, arg));
-          switch (TypKind.apply_slots(Lazy.force(fn.kind), Lazy.force(slot_kinds))) {
+          switch (
+            TypKind.apply_slots(Lazy.force(fn.kind), Lazy.force(slot_kinds))
+          ) {
           | None => at_unknown_args(scope, ctx, ap)
           | Some(Unknown) when TypDeferral.has_deferral(arg) =>
             /* A hole applied to deferred arguments is a hole (Typ.beta).
