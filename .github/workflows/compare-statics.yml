@@ -1,7 +1,7 @@
 name: Compare statics with dev
 on:
-  push:
-    branches: [experiment/adapton-v9-statics]
+  pull_request:
+    paths: ['.experiment17/**', '.github/workflows/compare-statics.yml']
 permissions:
   contents: read
 jobs:
