@@ -1004,7 +1004,7 @@ let rec has_implied_operand = (seg: Segment.t): bool =>
   );
 
 /* The same program without the parentheses that only group expressions: not
-   those that apply a hole (IdTag.hole_parens_id), nor those of a label, which
+   those that apply a hole (IdTag.hole_parens), nor those of a label, which
    is a name without them, nor those around code of another sort, which are what
    is read at that sort, nor those around a tuple with a `_`, which without them
    makes a call a partial one (`f((_, 1))`). Other sorts keep theirs: without them some terms have no
