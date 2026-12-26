@@ -5,31 +5,31 @@ let synthetic = () => {
   let rep = Int.of_string(Stdlib.Sys.getenv("ROUND"));
   chain := String.equal(shape, "chain");
   let original = program_term(~large=String.equal(shape, "large"), n);
-      let state = (term, i) => (term, i, List.nth_exn(fst(lets(term, [])), i));
-      let pairs = [state(original, 0), ...List.concat_map(edits(n), ~f=((_, k, v)) =>
-        [state(edit(original, k, v), 2*k), state(original, 2*k)]
-      )];
-      let changed = edit(original, 0, Atom(Float(1.5)));
-      let mid = n / 2;
-      let fork = edit(original, mid, Atom(Float(2.5)));
-      let nested = edit(fork, n-1, Atom(Int(Bigint.of_int(12345))));
-      let trace = pairs @ [
-        state(changed, 0), state(original, 0),
-        state(changed, 0), state(original, 0),
-        state(fork, 2*mid), state(nested, 2*(n-1)),
-        state(fork, 2*(n-1)), state(original, 2*mid),
-        state(edit(original, 0, Atom(Int(Bigint.of_int(9876)))), 0),
-        state(original, 0)
+  let state = (term, i) => (term, i, List.nth_exn(fst(lets(term, [])), i));
+  let pairs = [state(original, 0), ...List.concat_map(edits(n), ~f=((_, k, v)) =>
+    [state(edit(original, k, v), 2*k), state(original, 2*k)]
+  )];
+  let changed = edit(original, 0, Atom(Float(1.5)));
+  let mid = n / 2;
+  let fork = edit(original, mid, Atom(Float(2.5)));
+  let nested = edit(fork, n-1, Atom(Int(Bigint.of_int(12345))));
+  let trace = pairs @ [
+    state(changed, 0), state(original, 0),
+    state(changed, 0), state(original, 0),
+    state(fork, 2*mid), state(nested, 2*(n-1)),
+    state(fork, 2*(n-1)), state(original, 2*mid),
+state(edit(original, 0, Atom(Int(Bigint.of_int(9876)))), 0),
+state(original, 0)
       ];
       SETUP
-          List.iteri(trace, ~f=(j, (term, index, item)) => {
-            ignore(index);
-            ignore(item);
-            analyses := 0;
-            let (_, ms) = time(() => { STEP });
-            if (rep == 0) { VERIFY () };
-            Stdlib.print_endline(Printf.sprintf("UNDO %s %d %s %d %d %.6f %d", shape, 2*n, label, rep, j, ms, analyses^));
-          });
+  List.iteri(trace, ~f=(j, (term, index, item)) => {
+    ignore(index);
+    ignore(item);
+    analyses := 0;
+    let (_, ms) = time(() => { STEP });
+    if (rep == 0) { VERIFY () };
+    Stdlib.print_endline(Printf.sprintf("UNDO %s %d %s %d %d %.6f %d", shape, 2*n, label, rep, j, ms, analyses^));
+  });
 
 };
 let experiment = () =>

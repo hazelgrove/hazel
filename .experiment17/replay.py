@@ -12,9 +12,18 @@ if probe.returncode or 'EDITOR verified' not in probe.stdout:
     print(probe.stdout[-3000:])
     raise RuntimeError('editor history')
 print('EDITOR verified undo redo branch', flush=True)
+from statistics import median
+intervals = {
+    "opening": [0], "edits": [1,3,5,7,9,11], "undos": [2,4,6,8,10,12],
+    "head_type_change": [3], "undo_head": [4], "redo": [15],
+    "fork": [17], "undo_twice_last_step": [20], "after_undo": [21],
+    "session": range(23)
+}
 for shape in ['chain', 'small', 'large']:
-    for rep in range(6):
-        for label in clients[rep%5:]+clients[:rep%4]:
+    data = {name: [] for name in clients}
+    for rep in range(len(clients) + 1):
+        k = rep % len(clients)
+        for label in clients[k:] + clients[:k]:
             env = dict(os.environ, SHAPE=shape, PAIRS='500', ROUND=str(rep), CLIENT=label)
             run = sp.run(cmd, env=env, stdout=sp.PIPE, stderr=sp.STDOUT, text=True)
             rows = [l for l in run.stdout.splitlines() if l.startswith('UNDO ')]
@@ -26,3 +35,10 @@ for shape in ['chain', 'small', 'large']:
                 if label in ('cache', 'cache3') and (j in (2,4,6,8,10,12,14,15,16,19,22) or (label=='cache3' and j==20)):
                     assert int(row.split()[-1])==0, row
                 print(row, flush=True)
+            if rep:
+                data[label].append([float(row.split()[6]) for row in rows])
+    for label, samples in data.items():
+        assert len(samples) == len(clients)
+        for name, indices in intervals.items():
+            ms = median(sum(t[i] for i in indices) for t in samples)
+            print("MEDIAN_MS", shape, label, name, f"{ms:.6f}", flush=True)
