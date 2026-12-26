@@ -37,6 +37,11 @@ module IdTag: {
   /* Replace an invalid temp id with a fresh id, preserving secondary */
   let replace_temp: t => t;
   let rep_id: t => Util.Id.t;
+  /* The id of the parens that a hole keeps for a postfix `(…)`, from that of
+     their tile, which is one of the hole's. */
+  let hole_parens_id: Util.Id.t => Util.Id.t;
+  /* Whether parens with the second annotation are such a postfix of the hole. */
+  let is_postfix_of: (~hole: t, t) => bool;
   [@deriving eq]
   type annotation_entry = {
     lexeme: option(string),
