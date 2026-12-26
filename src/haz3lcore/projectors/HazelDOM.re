@@ -609,14 +609,16 @@ let in_text_field = (evt): bool =>
 
 /* Whether a key event is aimed at a splice's sub-editor, whose keys are
    the editor's own: they go up to the root editor, which acts on them in
-   the splice. */
+   the splice. A target with no closest, as a test's made-up event has, is
+   in none. */
 let in_splice_editor = (evt): bool =>
   Js_of_ocaml.Js.(
-    Opt.test(
-      Unsafe.meth_call(
-        Unsafe.get(evt, "target"),
-        "closest",
-        [|Unsafe.inject(string(".splice-editor"))|],
+    to_bool(
+      Unsafe.fun_call(
+        Unsafe.js_expr(
+          "(function (t) { return 'closest' in t && t.closest('.splice-editor') !== null; })",
+        ),
+        [|Unsafe.inject(Unsafe.get(evt, "target"))|],
       ),
     )
   );

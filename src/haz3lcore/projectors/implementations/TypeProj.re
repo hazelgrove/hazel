@@ -41,8 +41,7 @@ module M: Projector = {
     | ToggleDisplay;
 
   let init =
-      (any: Any.t, _: Base.segment)
-      : option((model, option(init_override))) => {
+      (any: Any.t, _: Base.segment): option((model, option(init_override))) => {
     switch (any) {
     | Exp(_)
     | Pat(_) => Some((Expected, None))

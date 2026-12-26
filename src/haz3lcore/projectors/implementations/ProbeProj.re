@@ -2458,8 +2458,7 @@ module M: Projector = {
   type action = a;
 
   let init =
-      (any: Any.t, _: Base.segment)
-      : option((model, option(init_override))) => {
+      (any: Any.t, _: Base.segment): option((model, option(init_override))) => {
     switch (any) {
     | Exp(_)
     | Pat(_) => Some((init_model, None))
