@@ -762,18 +762,6 @@ let (replace_all_ids, replace_all_ids_typ) = {
   );
 };
 
-let unfix = (e: t, p: Pat.t) => {
-  switch (e.term) {
-  | FixF(p1, e1, _) =>
-    if (Pat.fast_equal(p, p1)) {
-      e1;
-    } else {
-      e;
-    }
-  | _ => e
-  };
-};
-
 /* `e` and the expressions inside it that its value comes from as it is, but for
    a cast: through FixF, Parens, Projector and Asc. Outermost first. */
 let rec value_path = (e: t): list(t) => [
