@@ -206,6 +206,20 @@ let item_programs = (~root): array(string) => {
   [|
     Sort.equal(root, Mod)
       ? "let a = use Float in 1 + 2; a" : "use Float in let a = 1 + 2 in a",
+    "type T(a) = Either(a, _)(T(a))"
+    ++ sep
+    ++ " let h : a -> T = fun y -> 1"
+    ++ sep
+    ++ " let x : T(Int) = R(L(true))"
+    ++ sep
+    ++ " x",
+    "type F(a) = (a, a)"
+    ++ sep
+    ++ " let id : b -> b = fun x -> x"
+    ++ sep
+    ++ " let y : F(Int) = id((1,2))"
+    ++ sep
+    ++ " y",
     "let a = 1" ++ sep ++ "\nlet b = 2" ++ sep ++ "\na + b",
     "let a = (1,2)" ++ sep ++ "\n#hello#\n\nlet b = ",
     "let a = ^^slider(42)" ++ sep ++ "\n\nlet b = ^^fold(a)" ++ sep ++ "\nb",

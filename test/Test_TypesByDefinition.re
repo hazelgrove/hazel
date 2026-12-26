@@ -49,8 +49,9 @@ let long = members => {
 
 /* Check every field, including contexts, rather than projecting marks to
    their names. Elaboration can mint new ids on each run. Pair these by
-   first occurrence, never renaming any source id or the temporary id.
-   Only serialize when plain equality does not settle the question. */
+   first occurrence, keeping source ids and the temporary id except
+   on bound type variables. Only serialize when plain equality does
+   not settle the question. */
 let compare_walk = (current: CachedStatics.t) => {
   let (whole, elab) =
     Statics.mk(~probe_ids=current.probe_ids, settings, ctx, current.term);
@@ -61,7 +62,7 @@ let compare_walk = (current: CachedStatics.t) => {
   );
   let normalize = () => {
     let names = ref(Id.Map.empty);
-    let rec go = (s: Sexplib.Sexp.t): Sexplib.Sexp.t =>
+    let rec go = (bound, s: Sexplib.Sexp.t): Sexplib.Sexp.t =>
       switch (s) {
       | Atom(a) when String.length(a) == 36 =>
         switch (Id.of_string(a)) {
@@ -79,9 +80,45 @@ let compare_walk = (current: CachedStatics.t) => {
         | _ => s
         }
       | Atom(_) => s
-      | List(xs) => List(List.map(xs, ~f=go))
+      /* Embedded normal forms may freshen a binder differently. Compare
+         each use by the position of its binder, preserving free names,
+         shadowing and the rest of the annotation. The same types occur
+         inside infos as well as the elaborated expression. */
+      | List([
+          Atom("Rec" | "Poly" | "TypAbs" | "TypFun") as form,
+          List([List([Atom("term"), _]), ..._]) as tp,
+          body,
+          ...args,
+        ]) =>
+        let vars = TPat.tyvars_of(TPat.t_of_sexp(tp));
+        let inside = List.map(vars, ~f=TyVar.sexp_of_t) @ bound;
+        List([
+          form,
+          go(inside, tp),
+          go(inside, body),
+          ...List.map(args, ~f=go(bound)),
+        ]);
+      | List(
+          [
+            List([Atom("term"), List([Atom("Var"), x])]),
+            List([
+              Atom("annotation"),
+              List([List([Atom("ids"), _]), ...tags]),
+            ]),
+          ] as xs,
+        ) =>
+        switch (List.findi(bound, ~f=(_, name) => name == x)) {
+        | Some((i, _)) =>
+          List([
+            Atom("bound"),
+            Atom(Int.to_string(i)),
+            go(bound, List(tags)),
+          ])
+        | None => List(List.map(xs, ~f=go(bound)))
+        }
+      | List(xs) => List(List.map(xs, ~f=go(bound)))
       };
-    go;
+    go([]);
   };
   let left = normalize();
   let right = normalize();
@@ -221,6 +258,35 @@ let renamed = (before: CachedStatics.t, after: CachedStatics.t) => {
    changed, the program, the token and its replacement, and whether the
    second definition is kept. */
 let replacements = [
+  ("a use appears", "let a = 1 in let b = 2 in b", "2", "a", false),
+  (
+    "a constructor becomes bound",
+    "type T = + A in let x = B in x",
+    "A",
+    "B",
+    false,
+  ),
+  (
+    "an alias behind a resolved module path",
+    "type T = Int in module M = { type U = T } in let a : M.U = 1 in let b = a in b + 1",
+    "Int",
+    "Bool",
+    false,
+  ),
+  (
+    "a type from a shadowed module",
+    "module M = { type T = Int } in let a : M.T = 1 in module M = { type T = Bool } in let b = a in b + 1",
+    "Int",
+    "Float",
+    false,
+  ),
+  (
+    "a constructor behind a module",
+    "type T = + A in module A = {} in let f = fun A -> 1 in f",
+    "A",
+    "B",
+    false,
+  ),
   (
     "a value of the same type",
     "let a = 1 in let f = fun n -> n + a in f(2)",
@@ -310,6 +376,41 @@ let replacement = ((_, program, needle, repl, keeps_second), ()) => {
   |> ignore;
 };
 
+/* Keep the pieces, hence the ids, when changing the order of two
+   neighbours. Leave the last item (which has no delimiter) in place. */
+let move_item = (rand, z) => {
+  let items =
+    Zipper.unselect_and_zip(~erase_buffer=true, z)
+    |> Segment.top_items
+    |> Array.of_list;
+  let n = Array.length(items);
+  if (n < 3) {
+    [];
+  } else {
+    let i = Stdlib.Random.State.int(rand, n - 2);
+    Array.swap(items, i, i + 1);
+    [Zipper.unzip(List.concat(Array.to_list(items)))];
+  };
+};
+
+/* As with caret probes, the set of ids can change in the very edit
+   that moves or changes a definition. Replay the same choices on undo. */
+let with_probe = (rand, z) => {
+  let ids = Segment.ids(Zipper.unselect_and_zip(~erase_buffer=true, z));
+  switch (Stdlib.Random.State.int(rand, List.length(ids) + 1)) {
+  | 0 => z
+  | n =>
+    Zipper.update_ephemerals(
+      _ =>
+        Id.Map.singleton(
+          List.nth_exn(ids, n - 1),
+          Refractors.mk_entry(Probe),
+        ),
+      z,
+    )
+  };
+};
+
 let law =
   QuickAndSlow.law(
     ~quick=1,
@@ -349,8 +450,10 @@ let law =
           (i, left, actions),
         ),
       );
-      let forward = List.rev(history^);
-      let states = forward @ List.tl_exn(history^) @ List.tl_exn(forward);
+      let moved = move_item(rand, List.hd_exn(history^));
+      let history = List.map(moved @ history^, ~f=with_probe(rand));
+      let forward = List.rev(history);
+      let states = forward @ List.tl_exn(history) @ List.tl_exn(forward);
       ignore(
         List.fold(states, ~init=CachedStatics.empty, ~f=(previous, z) =>
           switch (step(~root, previous, z)) {
@@ -373,13 +476,8 @@ let law =
 
 /* Which of two declarations a path starts at is a matter of their order,
    and neither changes. */
-let reordered = () => {
-  let items =
-    Segment.top_items(
-      CorpusUtil.seg_of(
-        "module A = { type T = Int } in type A = (T=Bool) in let f : A.T = 1 in f",
-      ),
-    );
+let reordered = (program, ()) => {
+  let items = Segment.top_items(CorpusUtil.seg_of(program));
   let swapped =
     switch (items) {
     | [a, b, ...rest] => [b, a, ...rest]
@@ -388,6 +486,26 @@ let reordered = () => {
     };
   List.fold(
     [items, swapped, items], ~init=CachedStatics.empty, ~f=(previous, items) =>
+    step(~root=Exp, previous, Zipper.unzip(List.concat(items)))
+  )
+  |> ignore;
+};
+
+/* Checking h first changes which fresh name the normal form of T gets. */
+let quantified = () => {
+  let items =
+    Segment.top_items(
+      CorpusUtil.seg_of(
+        "type T(a) = Either(a, _)(T(a)) in let h : a -> T = fun y -> 1 in let x : T(Int) = ? in x",
+      ),
+    );
+  let without =
+    switch (items) {
+    | [a, _, ...rest] => [a, ...rest]
+    | _ => fail("expected two definitions")
+    };
+  List.fold(
+    [without, items], ~init=CachedStatics.empty, ~f=(previous, items) =>
     step(~root=Exp, previous, Zipper.unzip(List.concat(items)))
   )
   |> ignore;
@@ -468,7 +586,7 @@ let retained = () => {
           };
         })()|},
     );
-  let count = walk: int =>
+  let count = (walk): int =>
     Js.Unsafe.fun_call(mark, [|Js.Unsafe.inject(walk)|]);
   let seg = CorpusUtil.seg_of("let a = 1 in let b = a in b");
   let (changed, _) =
@@ -494,6 +612,71 @@ let retained = () => {
   let alive = count(0);
   check(bool, "last walk exists", true, Option.is_some(last.definitions));
   check(int, "only the current walk survives", 1, alive);
+};
+
+/* Isolate inputs which usually change together. In particular, swapping
+   the same two entries changes whether A reads a module or a constructor.
+   And the type behind a constructor, or the target of a module alias,
+   can change without changing the entry that mentions it. */
+let input_changes = () => {
+  let entry = (name, typ): Ctx.var_entry => {
+    let id = Id.mk();
+    {
+      name: TyVar.at(name, Binder(id)),
+      id,
+      typ,
+      custom_statics: None,
+      stands_for: None,
+    };
+  };
+  let check_change = (why, e, before, after) => {
+    let needs =
+      DefinitionInputs.inputs(~ctx=before, ~expected=None, Statement(e));
+    check(bool, why, false, DefinitionInputs.same(~before, ~after, needs));
+  };
+  let t = TyVar.of_written("T");
+  let id = Id.mk();
+  let scope = atom => Ctx.extend_alias(ctx, t, id, Typ.temp(Atom(atom)));
+  let a = IdTagged.FreshGrammar.Exp.constructor("A", None);
+  let ctor = Ctx.ConstructorEntry(entry("A", Typ.temp(Var(t))));
+  let m = entry("A", Typ.temp(Sig(Closed(ClosedSig.of_items([])))));
+  let value = Ctx.VarEntry(m);
+  let with_ctor = atom => Ctx.extend(scope(atom), ctor);
+  check_change(
+    "constructor or module",
+    a,
+    Ctx.extend(with_ctor(Int), value),
+    Ctx.extend(Ctx.extend(scope(Int), value), ctor),
+  );
+  check_change(
+    "type behind the constructor",
+    a,
+    with_ctor(Int),
+    with_ctor(Bool),
+  );
+  let alias =
+    Ctx.VarEntry({
+      ...entry("b", m.typ),
+      stands_for: Some(Typ.temp(Var(m.name))),
+    });
+  let via = target => Ctx.extend(Ctx.extend(ctx, target), alias);
+  check_change(
+    "path behind a module alias",
+    IdTagged.FreshGrammar.Exp.var("b"),
+    via(value),
+    via(
+      Ctx.VarEntry({
+        ...m,
+        typ: Typ.temp(Unknown(Internal)),
+      }),
+    ),
+  );
+  check_change(
+    "a livelit can read the whole context",
+    Exp.fresh(LivelitName("l")),
+    ctx,
+    scope(Int),
+  );
 };
 
 let tests = (
@@ -538,10 +721,29 @@ let tests = (
     test_case(
       "a type and a module of one name change places",
       `Quick,
-      reordered,
+      reordered(
+        "module A = { type T = Int } in type A = (T=Bool) in let f : A.T = 1 in f",
+      ),
+    ),
+    test_case(
+      "independent changes to definition inputs",
+      `Quick,
+      input_changes,
+    ),
+    test_case(
+      "type aliases change places behind a module",
+      `Quick,
+      reordered(
+        "type A = Int in type A = Bool in module A = {} in let x : A = 1 in x",
+      ),
     ),
     test_case("a statement at Mod", `Quick, statement),
     test_case("a probe moves from binder to definition", `Quick, probe),
+    test_case(
+      "type function beside implicit quantification",
+      `Quick,
+      quantified,
+    ),
     test_case("walks retained after type changes", `Slow, retained),
     test_case("4000 lets", `Slow, () => long(false)),
     test_case("4000 members", `Slow, () => long(true)),
