@@ -104,7 +104,78 @@ class PerfIncr(unittest.TestCase):
         self.assertEqual(results["last.hz"]["static_errors"], 0)
         self.assertGreater(results["static.hz"]["static_errors"], 0)
 
+    def compare(self, *args, **programs):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, source in programs.items():
+                (Path(tmp) / f"{name}.hz").write_text(source)
+            return subprocess.run(COMMAND + ["--compare", *args, "."], cwd=tmp,
+                                  capture_output=True, text=True)
+
+    def test_compare_passes_whatever_a_program_ends_as(self):
+        run = self.compare(ok="let x = 2 in x + 41", failed="test 2 + 2 == 4 end",
+                           indet="test 2 + 2 == ? end", none="true", zero="0")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        # All but the one without a literal, and the two generated ones
+        self.assertIn("6 programs give the same", run.stdout)
+
+    def test_compare_fails_for_what_it_could_not_compare(self):
+        run = self.compare("--step-limit", "1", sums="1 + 2 + 3 + 4")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("sums.hz: not compared: before any edit, it goes over the step limit",
+                      run.stdout)
+
+    def test_compare_says_that_only_the_edited_program_did_not_end(self):
+        run = self.compare("--step-limit", "5000",
+                           loop="let f = fun n -> if n == 2 then f(n) else 7 in f(1 + 0)")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("loop.hz, after the edit 0 -> 1 of its last number or string literal: "
+                      "not compared: from scratch, it goes over the step limit", run.stdout)
+
+    def test_a_run_with_the_cache_that_does_not_end_is_a_wrong_result(self):
+        run = self.compare("--cached-step-limit", "1", sums="let x = 1 in x + 2 + 3")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("sums.hz, after the edit 3 -> 4 of its last number or string literal, "
+                      "in the run with the cache: it goes over the step limit, "
+                      "unlike the run from scratch", run.stdout)
+        self.assertNotIn("not compared", run.stdout)
+        # What the report reads as a wrong result
+        self.assertIn("sums.hz: mismatch: run with the cache", run.stderr)
+
+    def test_the_edit_of_a_long_string_shows_what_it_adds(self):
+        run = self.compare("--stale", long=f'"{"a" * 100}{"z" * 30}"', short='"last"')
+        self.assertIn(f'after the edit "...{"a" * 10}{"z" * 30}" -> '
+                      f'"...{"a" * 10}{"z" * 30}!" of', run.stdout)
+        self.assertIn('after the edit "last" -> "last!" of', run.stdout)
+
+    def test_says_what_differs(self):
+        for a, b, said in (
+            ("(1, 2)", "(1, 3)", "final result: `(1, 2)` from scratch, `(1, 3)` with the cache"),
+            ("test 1 == 1 end; 0", "test 1 == 2 end; 0",
+             "test results: test 1 in the text, `test 1 == 1 end`: run 1 is Pass from scratch, Fail with the cache"),
+            ("let f = fun x -> test x > 0 end in f(1); f(2); 3",
+             "let f = fun x -> test x > 0 end in f(1); f(0); 3",
+             "test results: test 1 in the text, `test x > 0 end`: run 2 is Pass from scratch, Fail with the cache"),
+            ("let f = fun x -> test x > 0 end in f(1); f(2); 3",
+             "let f = fun x -> test x > 0 end in f(1); 2; 3",
+             "test results: test 1 in the text, `test x > 0 end`: runs: 2 from scratch, 1 with the cache"),
+            ("test true end; 3", "3",
+             "test results: test 1 in the text, `test true end`: evaluated only from scratch"),
+            # Numbered as in the text, not as they ran
+            ("let f = fun x -> test x > 0 end in test 1 == 1 end; f(1); 3",
+             "let f = fun x -> test x > 0 end in test 1 == 1 end; f(0); 3",
+             "test results: test 1 in the text, `test x > 0 end`: run 1 is Pass"),
+            ("(1, ?)", "(1, 2)", "final result: unfinished from scratch, finished with the cache"),
+            # Far into a long text, and between characters of several bytes
+            (f'"{"é" * 300}a{"é" * 300}"', f'"{"é" * 300}b{"é" * 300}"', "éa"),
+        ):
+            with self.subTest(a=a, b=b):
+                self.assertIn(said, self.verdict(a, b)[0])
+
     def same_result(self, a, b):
+        return self.verdict(a, b)[1]
+
+    def verdict(self, a, b):
+        """What --same-result printed, and whether it found them the same."""
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "a.hz").write_text(a)
             (Path(tmp) / "b.hz").write_text(b)
@@ -117,9 +188,9 @@ class PerfIncr(unittest.TestCase):
         self.assertTrue(lines, (run.stdout, run.stderr))
         self.assertIn(lines[-1], verdict, (run.stdout, run.stderr))
         self.assertEqual(run.returncode, verdict[lines[-1]], run.stderr)
-        return lines[-1] == "same"
+        return run.stdout, lines[-1] == "same"
 
-    def test_nan_agrees_only_with_nan(self):
+    def test_which_results_are_the_same(self):
         nan = "let n = 0.0 /. 0.0 in "
         for a, b, same in (
             (nan + "n", nan + "n", True),
@@ -128,6 +199,10 @@ class PerfIncr(unittest.TestCase):
             (nan + "n", "?", False),
             # Both indeterminate, so only the comparison tells them apart.
             (nan + "(n, ?)", "(?, ?)", False),
+            # What is inside a hole counts, and which hole it is.
+            ("(5, 1 => 2)", "(5, 1 => 2)", True),
+            ("(5, 1 => 2)", "(5, 1 => 3)", False),
+            ("(1, ?)", "(1, $)", False),
             # Both functions, so values alike.
             (nan + "fun x -> n", "fun x -> ?", False),
             (nan + "(n, ?)", nan + "(?, n)", False),
