@@ -161,22 +161,22 @@ let doc_drv_reset_test = () => {
       ~finally=() => HazelDB.cache := saved,
       ~f=
         () =>
-          ScratchMode.Persist.load_all(
-            "doc",
+          SlideStore.load_all(
+            Documentation,
             ~settings=globals.settings.core,
             ~default_names=[name],
             ~default_current=0,
           ),
     );
   let text_of = (m: ScratchMode.Model.t) =>
-    switch (List.nth_exn(m.scratchpads, m.current).kind) {
+    switch (SlideDeck.current(m).kind) {
     | Drv(ex) => drv_text_of_editors(ex.editors)
     | Code(_) => fail("expected the current slide to be a derivation")
     };
   let edited: ScratchMode.Model.t = {
     ...slides,
-    scratchpads:
-      List.map(slides.scratchpads, ~f=(sp: ScratchMode.Scratchpad.t) =>
+    slides:
+      List.map(slides.slides, ~f=(sp: Slide.t) =>
         switch (sp.kind) {
         | Drv(ex) => {
             ...sp,

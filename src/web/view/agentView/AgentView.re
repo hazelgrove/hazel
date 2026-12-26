@@ -22,9 +22,9 @@ let view =
     switch (editors) {
     | Scratch(m)
     | Documentation(m) =>
-      let scratchpad = List.nth_exn(m.scratchpads, m.current);
+      let scratchpad = SlideDeck.current(m);
       switch (scratchpad.kind) {
-      | ScratchMode.Scratchpad.Code({ editor, agent }) =>
+      | Slide.Code({ editor, agent }) =>
         let agent_inject = (action: Agent.Update.Action.t) =>
           editors_inject(
             Editors.Update.Scratch(ScratchMode.Update.AgentAction(action)),
@@ -37,7 +37,7 @@ let view =
           ~code_with_statics=editor.editor,
           ~eval_result=editor.result,
         );
-      | ScratchMode.Scratchpad.Drv(_) => placeholder
+      | Slide.Drv(_) => placeholder
       };
     | Tutorial(_)
     | Exercises(_)

@@ -107,6 +107,8 @@ let reset_file_input = (input_id: string): unit => {
   };
 };
 
+let alert = message => Dom_html.window##alert(Js.string(message));
+
 let confirm = message => {
   Js.to_bool(Dom_html.window##confirm(Js.string(message)));
 };

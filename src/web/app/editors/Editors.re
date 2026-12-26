@@ -21,7 +21,7 @@ module Model = {
     | Config(_) => Config
     | Tutorial(_) => Tutorial;
 
-  /* Only scratchpads have an assistant (ScratchMode). */
+  /* Only code slides have an assistant. */
   let without_chats = (model: t): t =>
     switch (model) {
     | Scratch(m) => Scratch(ScratchMode.Model.without_chats(m))
@@ -42,7 +42,7 @@ module Model = {
         | Exercises(_)
         | Config(_) => None
         };
-      Scratch(ScratchMode.Persist.with_present_chats("scratch", ~live, m));
+      Scratch(SlideStore.with_present_chats(Scratch, ~live, m));
     | Documentation(m) =>
       let live =
         switch (from) {
@@ -52,7 +52,7 @@ module Model = {
         | Exercises(_)
         | Config(_) => None
         };
-      Documentation(ScratchMode.Persist.with_present_chats("doc", ~live, m));
+      Documentation(SlideStore.with_present_chats(Documentation, ~live, m));
     | Tutorial(_)
     | Exercises(_)
     | Config(_) => model
@@ -111,14 +111,14 @@ module Model = {
   /* Viewport culling measures ONE code container (the first cell not opted
      out via CellEditor ~cull=false) and keeps one row range, so it is only
      supported when the mode renders a single probe-bearing editor: Code
-     scratchpads and Tutorial (whose instructor-only hidden-tests cell opts
-     out). Drv scratchpads and Exercises render several cells and stay
+     slides and Tutorial (whose instructor-only hidden-tests cell opts
+     out). Drv slides and Exercises render several cells and stay
      unculled. */
   let supports_viewport_culling: t => bool =
     fun
     | Scratch(m)
     | Documentation(m) =>
-      Option.exists(List.nth(m.scratchpads, m.current), ~f=sp =>
+      Option.exists(List.nth(m.slides, m.current), ~f=sp =>
         switch (sp.kind) {
         | Code(_) => true
         | Drv(_) => false
@@ -140,10 +140,10 @@ module Model = {
     | Exercises(m) => "exercises:" ++ string_of_int(m.current);
 
   /* Auxiliary classes on the main div, so CSS can target derivation-kind
-     scratchpads inside the unified Scratch/Documentation modes. */
+     slides inside the unified Scratch/Documentation modes. */
   let extra_main_classes = (model: t): list(string) => {
     let scratchpad_kind_class = (m: ScratchMode.Model.t) => {
-      let current = List.nth_exn(m.scratchpads, m.current);
+      let current = SlideDeck.current(m);
       switch (current.kind) {
       | Code(_) => []
       | Drv(_) => ["Derivations"]
@@ -220,19 +220,14 @@ module Store = {
 
   let load_scratch = (~settings) => {
     let (default_current, default_names) = scratch_defaults();
-    ScratchMode.Persist.load_all(
-      "scratch",
-      ~settings,
-      ~default_names,
-      ~default_current,
-    )
-    |> ScratchMode.integrate_share(~settings);
+    SlideStore.load_all(Scratch, ~settings, ~default_names, ~default_current)
+    |> SlideActions.integrate_share(~settings);
   };
 
   let load_documentation = (~settings) => {
     let (default_current, default_names) = doc_defaults();
-    ScratchMode.Persist.load_all(
-      "doc",
+    SlideStore.load_all(
+      Documentation,
       ~settings,
       ~default_names,
       ~default_current,
@@ -274,10 +269,10 @@ module Store = {
     switch (model) {
     | Model.Scratch(m) =>
       StoreMode.save(Scratch);
-      ScratchMode.Persist.save_current(~autosave, "scratch", m);
+      SlideStore.save_current(~autosave, Scratch, m);
     | Model.Documentation(m) =>
       StoreMode.save(Documentation);
-      ScratchMode.Persist.save_current(~autosave, "doc", m);
+      SlideStore.save_current(~autosave, Documentation, m);
     | Model.Tutorial(m) =>
       StoreMode.save(Tutorial);
       TutorialsMode.Store.save(m);
@@ -297,9 +292,9 @@ module Store = {
     if (!phys_equal(from, to_)) {
       switch (from, to_) {
       | (Scratch(from), Scratch(to_)) =>
-        ScratchMode.Persist.save_left("scratch", ~from, to_)
+        SlideStore.save_left(Scratch, ~from, to_)
       | (Documentation(from), Documentation(to_)) =>
-        ScratchMode.Persist.save_left("doc", ~from, to_)
+        SlideStore.save_left(Documentation, ~from, to_)
       | (Tutorial(from), Tutorial(to_)) =>
         TutorialsMode.Store.save_left(~from, to_)
       | (Exercises(from), Exercises(to_)) =>

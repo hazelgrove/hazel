@@ -129,7 +129,7 @@ let cells = (page: page): list((string, CellEditor.Model.t)) => {
   switch (history(page).current.editors) {
   | Scratch(m)
   | Documentation(m) =>
-    switch (List.nth_exn(m.scratchpads, m.current).kind) {
+    switch (SlideDeck.current(m).kind) {
     | Code({ editor, _ }) => [("", editor)]
     | Drv(m) => derivation(m)
     }
@@ -165,7 +165,7 @@ let cells = (page: page): list((string, CellEditor.Model.t)) => {
 let cell = (page: page): CellEditor.Model.t =>
   switch (history(page).current.editors) {
   | Scratch(m) =>
-    switch (List.nth_exn(m.scratchpads, m.current).kind) {
+    switch (SlideDeck.current(m).kind) {
     | Code({ editor, _ }) => editor
     | Drv(_) => fail("a derivation slide")
     }
@@ -351,7 +351,7 @@ let ends_with_its_own_result = ((program, steps)) => {
       | Evaluation => apply_one(page, Globals(Set(Dynamics)))
       | Slide(n) =>
         switch (history(page).current.editors) {
-        | Scratch({ scratchpads, _ }) when n < List.length(scratchpads) =>
+        | Scratch({ slides, _ }) when n < List.length(slides) =>
           apply_one(page, Editors(Scratch(SwitchSlide(n))))
         | Scratch(_)
         | Documentation(_)

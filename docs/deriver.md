@@ -9,7 +9,7 @@ The deriver ships with several built-in **rule sets** the student can target:
 - **Propositional Logic** — first-order propositional logic with the usual introduction/elimination rules for `∧`, `∨`, `⇒`, `¬`, `⊤`, `⊥`.
 - **AL, ALB, ALF, ALFp, ALFA, RecursiveALFA, GradualALFA** — a family of small toy languages used in EECS 490 (*Programming Languages*) at the University of Michigan. Each adds features to its predecessor (booleans, functions, pairs/sums, fixpoints, recursive types, gradual typing) and each is specified by typing, synthesis/analysis, value, evaluation, and type-validity judgements. An exercise pins one rule set; `RuleImage.to_rule` handles any rule-set-specific remappings (e.g. `T_LetAnn` acquires an extra type-validity premise in `RecursiveALFA`).
 
-Derivations coexist with normal Hazel code in the same project: they live inside a dedicated scratchpad "kind" (`Drv(...)` in `ScratchMode`) and inside exercise modules (`DerivationExercise`). Under the hood a derivation is just a Hazel expression with a `DrvQuote(...)` wrapper that embeds derivation-sort syntax into the enclosing `Exp`-sort context.
+Derivations coexist with normal Hazel code in the same project: they live inside a dedicated slide "kind" (`Drv(...)` in `Slide`) and inside exercise modules (`DerivationExercise`). Under the hood a derivation is just a Hazel expression with a `DrvQuote(...)` wrapper that embeds derivation-sort syntax into the enclosing `Exp`-sort context.
 
 ## Syntax
 

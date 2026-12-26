@@ -9,7 +9,7 @@ open Web;
 let settings = Settings.Model.init;
 
 let blank_pad = (): DerivationExerciseMode.Model.t =>
-  switch (ScratchMode.Scratchpad.blank_drv(~settings=settings.core, "D").kind) {
+  switch (Slide.blank_drv(~settings=settings.core, "D").kind) {
   | Drv(m) => m
   | Code(_) => fail("blank_drv made a code scratchpad")
   };
