@@ -45,7 +45,7 @@ type stage =
   /* evaluating the edited program with the cache of the evaluation before */
   | Reeval
   | ProbeValue
-  | ProbeWidth
+  | ProbeWidth(string)
   | ProbeSamples;
 
 let stage_name = (stage: stage): string =>
@@ -58,7 +58,7 @@ let stage_name = (stage: stage): string =>
   | Edit => "edit"
   | Reeval => "re-eval"
   | ProbeValue => "parts at width 20"
-  | ProbeWidth => "columns for 10000 parts"
+  | ProbeWidth(kind) => "columns for " ++ kind
   | ProbeSamples => "samples at width 20"
   };
 
@@ -77,7 +77,7 @@ let expected = (stage: stage): float =>
   | Edit => 1.
   /* The evaluator goes through everything on the way to the edit again. */
   | Reeval
-  | ProbeWidth
+  | ProbeWidth(_)
   | ProbeSamples => 1.
   | ProbeValue => 0.
   };
@@ -648,8 +648,13 @@ let probe_rows = () => {
       points,
     };
   };
-  let data = list(10000);
-  show(20, data);
+  let widths = (kind, sizes, data) => {
+    show(20, data);
+    row(ProbeWidth(kind), sizes, (n, ()) => show(n, data));
+  };
+  let samples = (kind, item) =>
+    widths(kind, [20,40,80,160,320], E.list_lit(~ty=Typ.unsettled, List.init(400,item)));
+
   [
     row(
       ProbeValue,
@@ -660,7 +665,11 @@ let probe_rows = () => {
         () => show(20, x);
       },
     ),
-    row(ProbeWidth, [8, 16, 32, 64, 128], (n, ()) => show(n, data)),
+    widths("10000 numbers", [8, 16, 32, 64, 128], list(10000)),
+    samples("400 strings", _ => E.string("Alexandria")),
+    samples("400 records", i => E.tuple_entries([
+      E.labeled("id", E.int(i)), E.labeled("name", E.string("Alexandria")),
+    ])),
     row(
       ProbeSamples,
       [16, 32, 64, 128, 256],

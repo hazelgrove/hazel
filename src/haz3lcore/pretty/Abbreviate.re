@@ -548,11 +548,67 @@ let token = (node: Any.t): option(int => Any.t) => {
   };
 };
 
+/* On long sequences, spend the budget on complete leading items instead
+   of printing a row of holes once for every child we put back. Interpolate
+   between measured prefixes. This only chooses the next trial: the printer
+   still has to accept that trial in context. A miss narrows the interval.
+   Bound retries even when adjacent items have wildly different sizes. */
+let batch = (room, budget, width, offer, count, build) => {
+  let trial = n =>
+    Option.map(whole(room, build(n, true)), ~f=x => {
+      let fits = Option.is_some(offer(x));
+      (fits, width^);
+    });
+  let rec search = (n, w, step, hi, fuel) => {
+    if (step > 0 && n < hi && fuel > 0) {
+      let next = min(hi, n + step);
+      switch (trial(next)) {
+      | Some((fits, measured)) =>
+        let delta = max(1, measured - w);
+        let project = left => left * (next - n) / delta;
+        if (fits) {
+          search(next, measured, project(budget-measured), hi, fuel-1);
+        } else {
+          search(n, w, project(budget-w), next-1, fuel-1);
+        }
+      | None => ()
+      };
+    };
+  };
+  switch (trial(1)) {
+  | Some((true, w)) =>
+    /* Two samples and at most three corrections. */
+    search(1, w, w < budget ? 1 : 0, min(count-1,room), 4);
+    true;
+  | Some((false, measured)) =>
+    /* When even the first item is too wide, try one recognizable
+       part of it before resorting to holes. A string can lose just
+       the excess. A nested group can keep its first entry and count. */
+    switch (build(1,true)) {
+    | Exp({term:ListLit(([first, ...tail], ty)),_} as list) =>
+      let partial = switch (first.term) {
+      | Atom(String(_) as a) =>
+        Option.map(token(Exp(first)), ~f=cut =>
+          cut(max(1, columns(Atom.to_literal(a)) - (measured-budget))))
+      /* Structured items use their own prefix policy, if any. */
+      | _ => Option.bind(sequence(room, Exp(first)), ~f=seq =>
+          seq.count > 1 ? Some(seq.build(1,true)) : None)
+      };
+      Option.exists(partial, ~f=x => Option.is_some(offer(Exp({
+        ...list, term:ListLit(([as_exp(x), ...tail],ty))
+      }))));
+    /* Only lists can replace an item without losing its field label. */
+    | _ => false
+    }
+  | None => false
+  };
+};
+
 /* Choose the largest prefix whose placeholders fit. A count can be
    longer than the last item it replaces, so try the whole group before
    bisecting. A single unnamed field would add an explicit _=, and a
    singleton group of arguments would become a different application. */
-let group = (room, node, offer) => {
+let group = (room, budget, width, node, offer) => {
   let trial = x => {
     switch (
       try(Some(skeleton(room, x))) {
@@ -573,7 +629,14 @@ let group = (room, node, offer) => {
       | Exp({ term: ListLit(_) | Tuple(_), _ }) => true
       | _ => false
       };
-    let cap = min(count, room);
+    /* On small groups the ordinary search can afford to reserve a
+       minimum for every item. On large ones try a batch first, and
+       if even one whole item fails, open just the first. */
+    let many = numbered && count > 8;
+    if (many && batch(room, budget, width, offer, count, build)) {
+      (even, None);
+    } else {
+    let cap = many ? 1 : min(count, room);
 
     let rec search = (lo, hi, found) =>
       if (lo > hi) {
@@ -604,6 +667,7 @@ let group = (room, node, offer) => {
       | _ => found
       };
     (even, selected);
+    };
   };
 };
 
@@ -641,8 +705,10 @@ let shorten = (~render, available, root) => {
   let limit = max(1, available);
   let best = ref(None);
   let used = ref(0);
+  let measured = ref(0);
   let try_show = (budget, node) => {
     let (seg, width) = render(node);
+    measured := width;
     if (width <= budget) {
       best := Some((node, seg, width));
       used := width;
@@ -672,7 +738,15 @@ let shorten = (~render, available, root) => {
         columns(Atom.to_literal(a)) > room
       | _ => false
       };
-    if (too_long
+    /* Each list item needs at least one visible token. Avoid sending
+       the entire list to the printer when the work guard still permits it. */
+    let many_items = switch (node) {
+    | Exp({term:ListLit((xs,_)),_}) => !List.is_empty(List.drop(xs,room))
+    /* Only list literals can take this shortcut. The ordinary guard
+       bounds work on every shape. */
+    | _ => false
+    };
+    if (many_items || too_long
         || !
              Option.exists(whole(room, node), ~f=x =>
                Option.is_some(offer(x))
@@ -686,7 +760,7 @@ let shorten = (~render, available, root) => {
           };
         fit(room);
       | None =>
-        let (even, parts) = group(room, node, offer);
+        let (even, parts) = group(room, budget, measured, node, offer);
         Option.iter(
           parts,
           ~f=((seg, slots, fill)) => {
