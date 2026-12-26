@@ -31,6 +31,8 @@ let make_page: Js.Unsafe.any =
       menu.getAttribute = n => data[n.replace("data-float-", "")] ?? null;
       menu.offsetWidth = 180; menu.offsetHeight = 200;
       menu.style = {setProperty: () => {}, visibility: "hidden", left: "0px", top: "0px"};
+      const name = el(main, ["outline-name"], [50, 110, 70, 135], "visible");
+      main.querySelector = selector => selector === ".outline-name" ? name : null;
       return {main, menu, data};
     })|},
   );
@@ -153,6 +155,10 @@ let check_place = (msg, ~left, ~top, ~side, placed) => {
 };
 
 let floating_tests = [
+  test_case("a field can hang from a row outside its ancestors",`Quick,()=>
+    place(~data=[("anchor-id",Some("main")),("anchor-class",Some("outline-name")),("anchor-edge",Some("top"))],(100.,100.,150.,125.))
+    |> check_place("row",~left=53.,~top=110.,~side="open-down-right")
+  ),
   test_case("a menu opens under its sample where there is room", `Quick, () =>
     place((100., 100., 150., 125.))
     |> check_place("room", ~left=103., ~top=125., ~side="open-down-right")
