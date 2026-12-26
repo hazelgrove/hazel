@@ -3463,67 +3463,9 @@ and complete_slices =
     )
     |> List.rev
     |> with_damage(~line, ~sort);
-  let rec go =
-          (
-            ~first: bool,
-            ~opened: bool,
-            ~line: option(int),
-            units: list(unit_),
-          )
-          : list(completion_result) =>
-    switch (units) {
-    | [] => []
-    | [(seg, _), ..._] =>
-      let known =
-        switch (seg) {
-        | [] => []
-        | [p, ..._] =>
-          Swept.find_opt(wrong_attempts, (sort, Piece.id(p)))
-          |> Option.value(~default=[])
-        };
-      widen(~first, ~opened, ~line, ~wrong=[], ~known, units);
-    }
-  /* the first unit, with as many of the next as it needs. [wrong]: the
-     attempts before, last first; [known]: those that were wrong the last time,
-     from this one on */
-  and widen =
-      (
-        ~first,
-        ~opened,
-        ~line,
-        ~wrong: list(attempt),
-        ~known: list(attempt),
-        units: list(unit_),
-      )
-      : list(completion_result) =>
-    switch (units) {
-    | [] => []
-    | [(block, follows), ...rest] =>
-      let attempt = {
-        block,
-        follows,
-        line,
-        first,
-        opened,
-      };
-      let with_next = (~known, (next, next_follows), more) =>
-        widen(
-          ~first,
-          ~opened,
-          ~line,
-          ~wrong=[attempt, ...wrong],
-          ~known,
-          [(block @ next, next_follows), ...more],
-        );
-      switch (known, rest) {
-      | ([k, ...known], [next, ...more]) when same_attempt(k, attempt) =>
-        with_next(~known, next, more)
-      | _ => complete_block(~attempt, ~wrong, ~with_next, rest)
-      };
-    }
-  and complete_block =
-      (~attempt, ~wrong, ~with_next, rest: list(unit_))
-      : list(completion_result) => {
+  /* Finish one attempt before advancing the loop. A recursive call per
+     completed item runs out of browser stack on a long let chain. */
+  let complete_block = (attempt, rest) => {
     let { block, follows, line, first, opened } = attempt;
     let r =
       opened
@@ -3542,20 +3484,64 @@ and complete_slices =
       ...r,
       completed_seg,
     };
-    switch (rest) {
-    | [] => [r]
-    | [next, ...more] =>
-      /* verified: an item that ran off its end, or a part that didn't
-         end its member, is redone with what follows */
-      let is_wrong =
+    let is_wrong =
+      !last
+      && (
         switch (follows) {
         | None => ran_off_end(block, completed_seg)
         | Some(_) => !closes_member(completed_seg)
+        }
+      );
+    if (is_wrong) {
+      incr(items_widened);
+      None;
+    } else {
+      Some(r);
+    };
+  };
+  let known_at = (units: list(unit_)) =>
+    switch (units) {
+    | [([p, ..._], _), ..._] =>
+      Swept.find_opt(wrong_attempts, (sort, Piece.id(p)))
+      |> Option.value(~default=[])
+    | _ => []
+    };
+  /* [wrong] are attempts at this block so far, newest first. [known]
+     are those that were wrong on the last walk, from this one on. */
+  let rec go =
+          (~first, ~opened, ~line, ~wrong, ~known, rev, units: list(unit_)) =>
+    switch (units) {
+    | [] => List.rev(rev)
+    | [(block, follows), ...rest] =>
+      let attempt = {
+        block,
+        follows,
+        line,
+        first,
+        opened,
+      };
+      let (result, known) =
+        switch (known, rest) {
+        | ([k, ...known], [_, ..._]) when same_attempt(k, attempt) => (
+            None,
+            known,
+          )
+        | _ => (complete_block(attempt, rest), [])
         };
-      if (is_wrong) {
-        incr(items_widened);
-        with_next(~known=[], next, more);
-      } else {
+      switch (result, rest) {
+      | (None, [(next, next_follows), ...more]) =>
+        go(
+          ~first,
+          ~opened,
+          ~line,
+          ~wrong=[attempt, ...wrong],
+          ~known,
+          rev,
+          [(block @ next, next_follows), ...more],
+        )
+      | (None, []) => assert(false)
+      | (Some(r), []) => List.rev([r, ...rev])
+      | (Some(r), [_, ..._]) =>
         switch (block, wrong) {
         | ([p, ..._], [_, ..._]) =>
           Swept.replace(
@@ -3566,21 +3552,26 @@ and complete_slices =
         | ([], _)
         | (_, []) => ()
         };
-        let opened =
-          opened || !List.is_empty(Segment.incomplete_tiles(block));
-        [
-          r,
-          ...go(
-               ~first=false,
-               ~opened,
-               ~line=MemberLines.line_after(~line, block),
-               rest,
-             ),
-        ];
+        go(
+          ~first=false,
+          ~opened=opened || !List.is_empty(Segment.incomplete_tiles(block)),
+          ~line=MemberLines.line_after(~line, block),
+          ~wrong=[],
+          ~known=known_at(rest),
+          [r, ...rev],
+          rest,
+        );
       };
     };
-  };
-  go(~first=true, ~opened=false, ~line, units);
+  go(
+    ~first=true,
+    ~opened=false,
+    ~line,
+    ~wrong=[],
+    ~known=known_at(units),
+    [],
+    units,
+  );
 };
 
 let complete_items = (~sort, seg: Segment.t): completion_result => {

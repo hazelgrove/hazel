@@ -283,15 +283,12 @@ let weave =
     Option.exists(trigger_kind(trigger), ~f=kind =>
       !Language.ProjectorKind.is_refractor(kind)
     );
-  let rec weave_seg = (seg: Segment.t): Segment.t => {
+  let rec weave_seg = (~rev=[], seg: Segment.t): Segment.t => {
     switch (weave_trigger(seg)) {
-    | Some((head, rest)) =>
-      /* bind before recursing: token consumption must follow order */
-      let tail = weave_seg(rest);
-      head @ tail;
+    | Some((head, rest)) => weave_seg(~rev=List.rev_append(head, rev), rest)
     | None =>
       switch (seg) {
-      | [] => []
+      | [] => List.rev(rev)
       | [Tile(pt), ...rest]
           when
             Tile.has_label(pt, ["+"])
@@ -299,7 +296,7 @@ let weave =
             && peek(0) != Some("+") =>
         /* the printer emits a leading + on sums; the source may not have
            one (both spellings read as the same Sum) — skip the piece */
-        weave_seg(rest)
+        weave_seg(~rev, rest)
       | [Tile(t), ..._] as seg
           when
             Tile.mold(t).out == Sort.Typ
@@ -310,12 +307,11 @@ let weave =
            evidence this branch's printer reads) — land the prefix tile
            the typing parser would make */
         let (gap, _) = expect("+");
-        let tail = weave_seg(seg);
-        gap_pieces(gap)
-        @ [
-          Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []),
-          ...tail,
-        ];
+        let tile = Piece.mk_tile((Form.Compound(SumSingle), Sort.Typ), []);
+        weave_seg(
+          ~rev=[tile, ...List.rev_append(gap_pieces(gap), rev)],
+          seg,
+        );
       | [Tile({ children: [[Tile(unit_tile)]], _ } as ap_tile), ...rest]
           when
             Tile.is_paren_shaped(ap_tile)
@@ -326,12 +322,13 @@ let weave =
            empty-ap tile (operand-molded unit would read as juxtaposition) */
         let (gap, _) = expect("()");
         let sort = Tile.mold(unit_tile).out == Sort.Pat ? Sort.Pat : Sort.Exp;
-        let tail = weave_seg(rest);
-        gap_pieces(gap)
-        @ [Piece.mk_tile((Form.Compound(ApEmpty), sort), []), ...tail];
+        let tile = Piece.mk_tile((Form.Compound(ApEmpty), sort), []);
+        weave_seg(
+          ~rev=[tile, ...List.rev_append(gap_pieces(gap), rev)],
+          rest,
+        );
       | [p, ...rest] =>
-        let head = weave_piece(p);
-        head @ weave_seg(rest);
+        weave_seg(~rev=List.rev_append(weave_piece(p), rev), rest)
       }
     };
   }
@@ -483,6 +480,61 @@ type parsed = {
   refractors: list((Id.t, string)),
 };
 
+/* The AST and the printer nest the whole continuation under each
+   definition. The scaffold is flat there: render bounded groups, with
+   an explicit hole for the continuation, and splice at that last tile.
+   Weave still checks every token, once, against the complete source. */
+let scaffold = ast => {
+  open MenhirParser.AST;
+  let render = ast => {
+    let term =
+      Language.Grammar.map_exp_annotation(
+        _ => Language.IdTagged.IdTag.fresh(),
+        MenhirParser.Conversion.Exp.of_menhir_ast(ast),
+      );
+    let settings =
+      ExpToSegment.Settings.{
+        ...ExpToSegment.Settings.editable(~inline=true),
+        secondary: PreserveExact,
+        parenthesization: Structural,
+        /* a source `?` lands as the explicit hole TILE; `¿` (the
+           MarkerParse marker, lexed like ?) becomes Grout in zip */
+        hole_tiles: true,
+        show_implicit_quantifiers: true,
+      };
+
+    ExpToSegment.exp_to_segment(~settings, term);
+  };
+  let rec group = (acc, n, heads: list(exp => exp), ast: exp) => {
+    let close = tail =>
+      List.fold(heads, ~init=tail, ~f=(e, head) => head(e));
+    if (n == 64) {
+      switch (List.rev(render(close(EmptyHole)))) {
+      | [Piece.Tile(t), ...rev] when Tile.is_explicit_hole(t) =>
+        group(rev @ acc, 0, [], ast)
+      | _ => raise(Mismatch)
+      };
+    } else {
+      let next =
+        switch (ast) {
+        | Let(p, d, b) => Some(((e => Let(p, d, e)), b))
+        | Theorem(p, d, b) => Some(((e => Theorem(p, d, e)), b))
+        | ModuleExp(p, d, b) => Some(((e => ModuleExp(p, d, e)), b))
+        | TyAlias(p, d, b) => Some(((e => TyAlias(p, d, e)), b))
+        | Seq(d, b) => Some(((e => Seq(d, e)), b))
+        | Filter(a, d, b) => Some(((e => Filter(a, d, e)), b))
+        | Use(t, b) => Some(((e => Use(t, e)), b))
+        | _ => None
+        };
+      switch (next) {
+      | Some((head, body)) => group(acc, n + 1, [head, ...heads], body)
+      | None => List.rev_append(acc, render(close(ast)))
+      };
+    };
+  };
+  group([], 0, [], ast);
+};
+
 let attempt =
     (~materialize: materialize, ~collect_refractors: bool, text: string)
     : option(parsed) =>
@@ -494,22 +546,7 @@ let attempt =
       note("menhir: " ++ Exn.to_string(e));
       None;
     | ast =>
-      let term =
-        Language.Grammar.map_exp_annotation(
-          _ => Language.IdTagged.IdTag.fresh(),
-          MenhirParser.Conversion.Exp.of_menhir_ast(ast),
-        );
-      let settings =
-        ExpToSegment.Settings.{
-          ...ExpToSegment.Settings.editable(~inline=true),
-          secondary: PreserveExact,
-          parenthesization: Structural,
-          /* a source `?` lands as the explicit hole TILE; `¿` (the
-             MarkerParse marker, lexed like ?) becomes Grout in zip */
-          hole_tiles: true,
-          show_implicit_quantifiers: true,
-        };
-      switch (ExpToSegment.exp_to_segment(~settings, term)) {
+      switch (scaffold(ast)) {
       | exception _ => None
       | seg =>
         switch (weave(~materialize, ~collect_refractors, tokens, seg)) {
@@ -520,7 +557,7 @@ let attempt =
             refractors,
           })
         }
-      };
+      }
     }
   };
 

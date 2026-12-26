@@ -3180,11 +3180,11 @@ module Incr = {
             | [(_, next), ...tl] when !allows(lv.spans[i].hi) =>
               join(i + 1, List.rev_append(ps, held), next, tl)
             | []
-            | [_, ..._] =>
-              let entry = f(k, (key, List.rev_append(held, ps)));
-              loop(i + 1, rest, [entry, ...acc]);
+            | [_, ..._] => (i + 1, rest, List.rev_append(held, ps))
             };
-          join(k, [], ps, rest);
+          let (next, rest, joined) = join(k, [], ps, rest);
+          let entry = f(k, (key, joined));
+          loop(next, rest, [entry, ...acc]);
         };
       loop(0, keyed, []);
     };

@@ -1,42 +1,51 @@
 open Alcotest;
 open Language;
 
-let long = members => {
-  let bindings =
-    List.init(4000, ~f=i =>
-      (
-        Pat.fresh(Var("x" ++ Int.to_string(i))),
-        Exp.fresh(Atom(Bool(true))),
-      )
-    );
-  let e =
-    members
-      ? Exp.fresh(
-          Module(
-            List.map(bindings, ~f=((p, d)) => Mod.fresh(ModLet(p, d))),
-          ),
-        )
-      : List.fold(
-          List.rev(bindings),
-          ~init=Exp.fresh(Var("x3999")),
-          ~f=(rest, (p, d)) =>
-          Exp.fresh(Let(p, d, rest))
-        );
-  let (m, _) =
-    Statics.mk(CoreSettings.on, Builtins.ctx_init(Some(Int)), e);
-  check(int, "no errors", 0, List.length(Statics.Map.error_ids(m)));
-  List.iter(bindings, ~f=((p, _)) =>
-    if (Option.is_none(Statics.Map.lookup_pat(Pat.rep_id(p), m))) {
-      fail("missing binder");
-    }
-  );
-};
-
 open Haz3lcore;
 open Poly;
 
 let settings = CoreSettings.on;
 let ctx = Builtins.ctx_init(Some(Int));
+
+/* Enter through the text loader. Building the AST directly would
+   miss stack overflows in conversion, completion and item assembly. */
+let long = members => {
+  let lines =
+    List.init(4000, ~f=i => "let x" ++ Int.to_string(i) ++ " = true");
+  let src =
+    members
+      ? "module M = {\n"
+        ++ String.concat(~sep=";\n", lines)
+        ++ "\n} in M.x3999"
+      : String.concat(~sep=" in\n", lines) ++ " in\nx3999";
+  let seg = Option.value_exn(FastParse.of_text(~root=Exp, src));
+  let z =
+    Zipper.unzip(~direction=Left, seg)
+    |> Zipper.remold_regrout(Left, ~root=Exp);
+  let st =
+    CachedStatics.init(
+      ~previous=CachedStatics.empty,
+      ~settings,
+      ~root=Exp,
+      ~is_dynamic_term=false,
+      ~stitch=Fn.id,
+      z,
+    );
+  let (whole, _) = Statics.mk(settings, ctx, st.term);
+  check(int, "no errors", 0, List.length(st.error_ids));
+  check(int, "all infos", Id.Map.length(whole), Id.Map.length(st.info_map));
+  check(bool, "all bindings", true, Id.Map.length(st.info_map) >= 12001);
+  let info =
+    Option.value_exn(
+      Statics.Map.lookup_exp(Exp.rep_id(st.term), st.info_map),
+    );
+  check(
+    bool,
+    "body type",
+    true,
+    Typ.fast_equal(info.syn_ty, Typ.temp(Atom(Bool))),
+  );
+};
 
 /* Check every field, including contexts, rather than projecting marks to
    their names. Elaboration can mint new ids on each run. Pair these by
