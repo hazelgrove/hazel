@@ -354,8 +354,10 @@ let restore = ((settled, z: Zipper.t)) =>
   switch (settled) {
   | [] => z
   | [_, ..._] =>
-    let prepend = ((l, r)) =>
-      (List.fold(settled, ~init=l, ~f=(l, piece) => piece @ l), r);
+    let prepend = ((l, r)) => (
+      List.fold(settled, ~init=l, ~f=(l, piece) => piece @ l),
+      r,
+    );
     let { siblings, ancestors }: Relatives.t = z.relatives;
     switch (Util.ListUtil.split_last_opt(ancestors)) {
     | None => Zipper.update_siblings(prepend, z)
@@ -363,7 +365,10 @@ let restore = ((settled, z: Zipper.t)) =>
       let ancestors = inner @ [(a, prepend(outer))];
       {
         ...z,
-        relatives: {siblings, ancestors},
+        relatives: {
+          siblings,
+          ancestors,
+        },
       };
     };
   };
