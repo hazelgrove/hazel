@@ -3,17 +3,17 @@ open Node;
 open Util;
 open Haz3lcore.Outline;
 
-let sign: kind => (string, string) =
+let sign: kind => string =
   fun
-  | Module => ({js|⛁|js}, "Module")
-  | Function => ({js|ƒ|js}, "Function")
-  | Value => ({js|·|js}, "Value")
-  | Type => ({js|τ|js}, "Type")
-  | Theorem => ({js|⊢|js}, "Theorem")
-  | Test => ({js|◦|js}, "Test")
-  | Use => ({js|↓|js}, "Use")
-  | Statement => (";", "Statement")
-  | Result => ({js|⇒|js}, "Result");
+  | Module => {js|⛁|js}
+  | Function => {js|ƒ|js}
+  | Value => {js|·|js}
+  | Type => {js|τ|js}
+  | Theorem => {js|⊢|js}
+  | Test => {js|◦|js}
+  | Use => {js|↓|js}
+  | Statement => ";"
+  | Result => {js|⇒|js};
 
 type display = {
   depth: int,
@@ -31,7 +31,9 @@ let row =
       { depth, parent, expanded, current, errors, status },
       entry,
     ) => {
-  let (glyph, kind) = sign(entry.kind);
+  let glyph = sign(entry.kind);
+  let kind =
+    Option.value_map(entry.cls, ~default="Result", ~f=Language.Cls.show);
   let id = entry.id;
   let jump = () => jump(id);
   let arrow =
@@ -56,7 +58,7 @@ let row =
     };
   let title =
     switch (entry.kind) {
-    | Use => entry.label
+    | Use => kind ++ " (" ++ entry.label ++ ")"
     | Statement when String.equal(entry.label, "statement") => kind
     | Result => kind
     | Test when String.equal(entry.label, "test") => kind
@@ -163,6 +165,7 @@ let toggle = (cache, id) => {
 let same_title = (a: entry, b: entry) =>
   Id.equal(a.id, b.id)
   && Poly.equal(a.kind, b.kind)
+  && Option.equal(Language.Cls.equal, a.cls, b.cls)
   && String.equal(a.label, b.label);
 let rec same_rows = (xs, ys) =>
   phys_equal(xs, ys)

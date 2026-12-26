@@ -16,6 +16,8 @@ type entry = {
   id: Id.t,
   kind,
   label: string,
+  /* As named by the cursor inspector. A result has no enclosing form. */
+  cls: option(Language.Cls.t),
   children: list(entry),
   /* The pieces in this item outside any of its children's items. */
   owned: list(Id.t),

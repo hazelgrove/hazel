@@ -679,6 +679,56 @@ let signs = (~root) => {
 
 module H = Virtual_dom_test_helpers.Node_helpers;
 
+let inspector_names = () => {
+  let rows =
+    of_text(
+      "module M = {type T = Int; let f(x) = let y = x in y; module N = {let a = 1}} in "
+      ++ "let g(x) = x in theorem a = true in 1; g(2)",
+    );
+  let node =
+    Web.OutlineSidebar.view(
+      ~jump=_ => Ui_effect.Ignore,
+      ~toggle=_ => Ui_effect.Ignore,
+      ~marks=Tree.empty,
+      ~path=[],
+      Web.OutlineSidebar.create(),
+      rows,
+    )
+    |> H.unsafe_convert_exn;
+  let labels =
+    List.map(
+      H.select(node, ~selector=".outline-row"),
+      ~f=
+        fun
+        | Element({ attributes, _ }) => {
+            let get = key =>
+              List.Assoc.find_exn(attributes, key, ~equal=String.equal);
+            let title = get("title");
+            check(string, "screen reader", title, get("aria-label"));
+            title;
+          }
+        | Text(_)
+        | Widget => fail("expected a row"),
+    );
+  check(
+    list(string),
+    "as in the cursor inspector",
+    [
+      Exp.show_cls(ModuleExp) ++ " M",
+      Mod.show_cls(ModType) ++ " T",
+      Mod.show_cls(ModLet) ++ " f",
+      Exp.show_cls(Let) ++ " y",
+      Mod.show_cls(ModuleMod) ++ " N",
+      Mod.show_cls(ModLet) ++ " a",
+      Exp.show_cls(Let) ++ " g",
+      Exp.show_cls(Theorem) ++ " a",
+      Exp.show_cls(Seq),
+      "Result",
+    ],
+    labels,
+  );
+};
+
 let folding = () => {
   let slide = Web.OutlineSidebar.create();
   let source =
@@ -832,6 +882,11 @@ let tests = (
   @ signs(~root=Exp)
   @ signs(~root=Mod)
   @ [
+    test_case(
+      "the cursor inspector names rows for sight and speech",
+      `Quick,
+      inspector_names,
+    ),
     test_case("an old answer only annotates unchanged rows", `Quick, late),
     test_case(
       "a fold keeps errors and the caret on its own slide",

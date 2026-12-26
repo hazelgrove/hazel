@@ -17,14 +17,17 @@ type entry = {
   id: Id.t,
   kind,
   label: string,
+  cls: option(Language.Cls.t),
   children: list(entry),
   owned: list(Id.t),
 };
 type t = list(entry);
 
+type heading = (kind, string, option(Cls.t));
+
 /* Read names from the parse of these very pieces. In particular a
    function's parameters and a tuple pattern's labels aren't its names. */
-let title = (terms: TermMap.t, tile: Tile.t): option((kind, string)) => {
+let title = (terms: TermMap.t, tile: Tile.t): option(heading) => {
   /* The first child spells a use path, or a pattern. A pattern without
      a bound variable (e.g. _, [] or an unfinished name) can still be
      quite informative. */
@@ -56,7 +59,7 @@ let title = (terms: TermMap.t, tile: Tile.t): option((kind, string)) => {
     Some((Module, Option.value(BinderName.mpat(mp), ~default="?")));
   let alias = tp =>
     Some((Type, Option.value(BinderName.tpat(tp), ~default="?")));
-  let exp = (e: Exp.t) =>
+  let exp_title = (e: Exp.t) =>
     switch (e.term) {
     | Let(p, d, _) => binding(p, d)
     | Theorem(p, _, _) => names(p, Theorem)
@@ -114,6 +117,10 @@ let title = (terms: TermMap.t, tile: Tile.t): option((kind, string)) => {
     | Asc(_)
     | Module(_) => None
     };
+  let exp = (e: Exp.t) =>
+    Option.map(exp_title(e), ~f=((kind, label)) =>
+      (kind, label, Some(Cls.Exp(Exp.cls_of_term(e.term))))
+    );
   switch (Id.Map.find(terms, tile.id)) {
   | Some(Exp(e)) => exp(e)
   /* MakeTerm.hosted_exp preserves an expression stranded in a pattern,
@@ -126,17 +133,21 @@ let title = (terms: TermMap.t, tile: Tile.t): option((kind, string)) => {
       when Id.equal(Exp.rep_id(e), tile.id) =>
     exp(e)
   | Some(Mod(m)) =>
+    let member = title =>
+      Option.map(title, ~f=((kind, label)) =>
+        (kind, label, Some(Cls.Mod(Mod.cls_of_term(m.term))))
+      );
     switch (m.term) {
     | ModExp(e) => exp(e)
-    | ModLet(p, d) => binding(p, d)
-    | ModuleMod(p, _) => module_name(p)
-    | ModType(p, _) => alias(p)
+    | ModLet(p, d) => member(binding(p, d))
+    | ModuleMod(p, _) => member(module_name(p))
+    | ModType(p, _) => member(alias(p))
     | Invalid(_)
     | EmptyHole
     | MultiHole(_)
     | ModRenamed(_)
     | ModVal(_) => None
-    }
+    };
   | Some(
       Pat(_) | Typ(_) | TPat(_) | Rul(_) | Drv(_) | Sig(_) | MPat(_) | Label(_) |
       Any(_),
@@ -155,7 +166,7 @@ type block = {
 type cached = {
   sort: Sort.t,
   kind: S.kind,
-  ending: option((kind, string)),
+  ending: option(heading),
   mutable pieces: Segment.t,
   block,
 };
@@ -273,12 +284,13 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
       | Grout(_)
       | Projector(_) => None
       };
-    let row = (id, (kind, label), inside) => {
+    let row = (id, (kind, label, cls), inside) => {
       cache.count = cache.count + 1;
       let entry = {
         id,
         kind,
         label,
+        cls,
         children: inside.rows,
         owned: inside.outside,
       };
@@ -296,8 +308,13 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
           outside: [id, ...inside.outside],
         },
       );
-    let result = Some((Result, "result"));
-    let statement = Some((Statement, "statement"));
+    let result = Some((Result, "result", None));
+    let statement = sort =>
+      Some((
+        Statement,
+        "statement",
+        Some(Sort.equal(sort, Sort.Mod) ? Cls.Mod(ModExp) : Cls.Exp(Seq)),
+      ));
     let rec level = (~tail, lv: S.level) =>
       collect((add, _) =>
         Array.iteri(
@@ -320,7 +337,7 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
               | Tail => tail
               | Stmt when Option.is_some(tail) =>
                 k == Array.length(lv.spans) - 1 && Option.is_none(sp.sep)
-                  ? result : statement
+                  ? result : statement(lv.sort)
               | Stmt
               | Def
               | Use => None
@@ -365,7 +382,11 @@ let build = (~root=Sort.Exp, ~terms=?, cache, source: Segment.t): t => {
            statement. A chain inside a literal keeps its local result. */
         level(~tail=Option.first_some(ending, result), chain)
       | (_, Stmt) =>
-        expression(below, pieces, Option.first_some(ending, statement))
+        expression(
+          below,
+          pieces,
+          Option.first_some(ending, statement(lv.sort)),
+        )
       | (_, Tail) => expression(below, pieces, ending)
       | (_, Def | Use) =>
         switch (List.drop_while(pieces, ~f=Piece.is_secondary)) {
