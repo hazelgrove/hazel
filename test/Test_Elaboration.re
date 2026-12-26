@@ -495,16 +495,11 @@ module PlainTests = {
       ),
     );
 
-  let skip_known_bug = (message: string, expression: string) =>
-    test_case("Known Bug: " ++ message, `Quick, () => {
-      [@warning "-21"]
-      {
-        let uexp = parse_exp(expression);
-        Alcotest.skip();
-        let _ = dhexp_of_uexp(uexp);
-        ();
-      }
-    });
+  /* Elaborates without raising. */
+  let elaborates = (message: string, expression: string) =>
+    test_case(message, `Quick, () =>
+      ignore(dhexp_of_uexp(parse_exp(expression)))
+    );
   let tests = [
     test_case(
       "Let alignment preserves written unknown labels",
@@ -1173,20 +1168,29 @@ in 1|},
         );
       },
     ),
-    skip_known_bug(
-      "Nontermination in typ normalization",
-      {|type x = x in (([] @ false) @ [] @< Float >) @< x([(())]) > @ case test 0.000006 end:: "f":: ? | B => (())| x => (())| (()) => ?| [] => ?| ? => 12 end|},
+    /* Normalization stops at its cap without raising, so a loop between
+       aliases shows only in the type it leaves. */
+    test_case(
+      "A type alias of itself elaborates to a recursive type", `Quick, () =>
+      alco_check(
+        "(()) @< (rec x -> x) >",
+        parse_exp("(()) @< (rec x -> x) >"),
+        dhexp_of_uexp(parse_exp("type x = x in (()) @< x >")),
+      )
     ),
-    skip_known_bug(
-      "Nontermination in typ normalization (mutually recursive aliases)",
-      "type x = y in type y = x in (()) @< x >",
+    test_case("An alias of an alias of an unbound name", `Quick, () =>
+      alco_check(
+        "the first alias's y is unbound, so both are unknown",
+        Exp.(typ_ap(parens(tuple([])), Typ.unknown(Hole(Invalid("y"))))),
+        dhexp_of_uexp(parse_exp("type x = y in type y = x in (()) @< x >")),
+      )
     ),
-    skip_known_bug(
-      "Invalid typ ap", // TODO https://github.com/hazelgrove/hazel/issues/1625
+    elaborates(
+      "A type applied in a pattern's ascription (#1625)",
       "let [(A: (Bool(Bool))), (_: (String))] = 0 in ()",
     ),
-    skip_known_bug(
-      "Type meet of ap", // TODO https://github.com/hazelgrove/hazel/issues/1625
+    elaborates(
+      "A type application in a sum's argument (#1625)",
       "type x = + B((poly x -> ?)(?)) in case a | B => 0| B => 0 end",
     ),
     /* Both generators: the full one has every form, and arb_exp makes much
@@ -1203,14 +1207,9 @@ in 1|},
     ),
     /* `true` makes the pattern refutable: coverage, which must accept the
        `Label` type beside it, skips an irrefutable one. */
-    test_case(
+    elaborates(
       "A quoted label in a refutable let pattern elaborates",
-      `Quick,
-      () => {
-        let uexp = parse_exp("let (`a`, true) = (x, x) in x");
-        let _ = dhexp_of_uexp(uexp);
-        ();
-      },
+      "let (`a`, true) = (x, x) in x",
     ),
   ];
 };
@@ -1258,11 +1257,12 @@ module MenhirElaborationTests = {
       dhexp_of_uexp(bin_op_uexp),
     );
 
-  //Inconsistent branches menhir test
+  /* Inconsistent branches: elaboration puts each under an ascription to
+     an unknown type. */
   let inconsistent_case_menhir_str = "
     case 4 == 3
-    | true => 24
-    | false => false
+    | true => (24 : ?)
+    | false => (false : ?)
     end
 ";
   let inconsistent_case_uexp: Exp.t =
@@ -1273,20 +1273,12 @@ module MenhirElaborationTests = {
       )
     );
 
-  /* Skipped: menhir wraps each match-branch body in Asc(_, Unknown(SynSwitch))
-     where MakeTerm does not, so the two parses are unequal. Same
-     menhir/MakeTerm divergence class as the tests skipped via
-     [skip_menhir_maketerm_equivalent_test] in Test_Menhir.re. */
   let inconsistent_case_menhir = () =>
-    [@warning "-21"]
-    {
-      Alcotest.skip();
-      alco_check_menhir(
-        "Inconsistent branches where the first branch is an integer and second branch is a boolean (menhir)",
-        inconsistent_case_menhir_str,
-        inconsistent_case_uexp,
-      );
-    };
+    alco_check_menhir(
+      "Inconsistent branches where the first branch is an integer and second branch is a boolean (menhir)",
+      inconsistent_case_menhir_str,
+      inconsistent_case_uexp,
+    );
 
   //Consistent if statement menhir test
   let consistent_if_uexp: Exp.t = Exp.(if_(bool(false), int(8), int(6)));
