@@ -2022,8 +2022,8 @@ let same_pieces = (a: t, b: t) =>
    O(program). also returns the unrestored (new or changed) ids: the
    dirty set for sparse regrout */
 let restore_identity_dirty = (old: t, neu: t): (t, Id.Set.t) =>
-  if (phys_equal(old, neu)) {
-    (neu, Id.Set.empty);
+  if (same_pieces(old, neu)) {
+    (old, Id.Set.empty);
   } else {
     let tbl = Hashtbl.create(~size=List.length(old) + 1, (module Id.Key));
     List.iter(~f=p => Hashtbl.set(tbl, ~key=Piece.id(p), ~data=p), old);

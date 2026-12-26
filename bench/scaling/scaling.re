@@ -763,12 +763,34 @@ let large_item_budget = () => {
   };
 };
 
+/* A remold often returns the same pieces in a fresh list. Giving
+   that sibling run back should take one comparison pass. */
+let siblings_budget = () => {
+  let old =
+    EditorWork.let_chain(128)
+    |> EditorWork.zipper_of
+    |> Zipper.unselect_and_zip;
+  let copy = List.rev(List.rev(old));
+  skip_uncounted();
+  let (_, scan) = count(() => Segment.same_pieces(old, copy));
+  let (_, restore) = count(() => Segment.restore_identity_dirty(old, copy));
+  if (restore > 2 * scan) {
+    Printf.eprintf(
+      "scaling: restoring unchanged siblings takes %d blocks, over twice one scan (%d)\n",
+      restore,
+      scan,
+    );
+    exit(1);
+  };
+};
+
 let () =
   switch (List.tl(Array.to_list(Sys.argv))) {
   | ["--definition", shape, n] => definition_counts(int_of_string(n), shape)
   | ["--list"] =>
     self_test();
     large_item_budget();
+    siblings_budget();
     List.iter((f: Families.t) => print_endline(f.name), Families.all);
   | ["--verbose", name] => check(~verbose=true, name)
   | [name] => check(~verbose=false, name)
