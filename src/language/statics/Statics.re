@@ -385,6 +385,7 @@ type cache = {
 
 type pass = {
   previous: cache,
+  probe_changes: list(Id.t),
   mutable bindings: Id.Map.t(saved),
   visited: PhysMemo.t(saved, unit),
   mutable remaining: int,
@@ -529,12 +530,18 @@ type reuse =
   | Unchanged
   | Moved(Map.t => option(Map.t));
 
+/* A probe only enters the witness of the expression or pattern at
+   its own id. Enclosing rules combine the witnesses again on return. */
+let probes_unchanged = (pass, infos) =>
+  !List.exists(pass.probe_changes, ~f=Id.Map.mem(infos));
+
 let reuse_down =
     (~pass, ~ctx, ~ancestors, ~map, source, d: down('a))
     : option((down('a), reuse)) => {
   open OptUtil.Syntax;
   let* () =
     source_equal(d.source, source)
+    && probes_unchanged(pass, d.infos)
     && Poly.equal(ctx.Ctx.use_mode, d.ctx.use_mode)
       ? Some() : None;
   let same_path = same_parents(pass, d.ancestors, ancestors);
@@ -1879,7 +1886,10 @@ and uexp_to_info_map_core =
           switch (old, kept) {
           | (Some(s), Unchanged | Moved(_))
               when
-                phys_equal(s.uses, uses) || Poly.compare(s.uses, uses) == 0 =>
+                probes_unchanged(pass, s.local)
+                && (
+                  phys_equal(s.uses, uses) || Poly.compare(s.uses, uses) == 0
+                ) =>
             switch (kept) {
             | Unchanged => Some(s)
             | Moved(move) =>
@@ -8183,8 +8193,8 @@ let mk_uncached = ((ana, ctx, e, probe_ids)) => {
 let incremental = (~previous, ~probe_ids, ctx, e) => {
   let previous =
     switch (previous) {
-    | Some(c) when Id.Map.equal(Unit.equal, c.probes, probe_ids) => c
-    | _ => {
+    | Some(c) => c
+    | None => {
         bindings: Id.Map.empty,
         statements: Id.Map.empty,
         declarations: Id.Map.empty,
@@ -8192,8 +8202,17 @@ let incremental = (~previous, ~probe_ids, ctx, e) => {
         probes: probe_ids,
       }
     };
+  let probe_changes =
+    if (Id.Map.equal(Unit.equal, previous.probes, probe_ids)) {
+      [];
+    } else {
+      let diff = (a, b) =>
+        Id.Map.keys(a) |> List.filter(~f=id => !Id.Map.mem(b, id));
+      diff(previous.probes, probe_ids) @ diff(probe_ids, previous.probes);
+    };
   let pass = {
     previous,
+    probe_changes,
     bindings: previous.bindings,
     visited: PhysMemo.create(),
     remaining: Id.Map.length(previous.bindings),

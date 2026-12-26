@@ -351,6 +351,44 @@ let statement = () => {
   );
 };
 
+let probe = () => {
+  let before =
+    step(
+      ~root=Exp,
+      CachedStatics.empty,
+      Zipper.unzip(
+        CorpusUtil.seg_of("let a = 1 in let f = fun x -> x + a in f(3)"),
+      ),
+    );
+  let (p, d) =
+    switch (before.term.term) {
+    | Let(p, d, _) => (Pat.rep_id(p), Exp.rep_id(d))
+    | _ => fail("expected a binding")
+    };
+  List.fold(
+    [Some(p), Some(d), None],
+    ~init=before,
+    ~f=(previous, probe) => {
+      let probe_ids =
+        Option.value_map(probe, ~default=Id.Map.empty, ~f=id =>
+          Id.Map.singleton(id, ())
+        );
+      let after =
+        CachedStatics.init_from_term(
+          ~settings,
+          ~is_dynamic_term=false,
+          ~previous,
+          ~probe_ids,
+          before.term,
+        );
+      compare_walk(after);
+      shared(before, after);
+      after;
+    },
+  )
+  |> ignore;
+};
+
 let tests = (
   "TypesByDefinition",
   [
@@ -391,6 +429,7 @@ let tests = (
       ),
     ),
     test_case("a statement at Mod", `Quick, statement),
+    test_case("a probe moves from binder to definition", `Quick, probe),
     test_case("4000 lets", `Slow, () => long(false)),
     test_case("4000 members", `Slow, () => long(true)),
   ]

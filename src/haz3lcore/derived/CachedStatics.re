@@ -238,7 +238,9 @@ type cache_entry = {
   probes: Id.Map.t(unit),
   statics: t,
 };
-let last_inits: ref(list(cache_entry)) = ref([]);
+/* Validating a caller's own map must not retain the last six
+   documents. The entry can die with the map the caller has. */
+let last_inits: PhysMemo.t(Statics.Map.t, cache_entry) = PhysMemo.create();
 let offered: ref(list(cache_entry)) = ref([]);
 let entry = (~settings, z: Zipper.t, statics: t): cache_entry => {
   settings,
@@ -251,10 +253,17 @@ let matches = (~settings, z: Zipper.t, e: cache_entry): bool =>
   && Id.Map.equal(Unit.equal, probe_ids_of_zipper(z), e.probes)
   && Poly.compare(Zipper.unselect_and_zip(~erase_buffer=true, z), e.source)
   == 0;
-let remember = e =>
-  last_inits := [e, ...List.filteri(last_inits^, ~f=(i, _) => i < 5)];
+let remember = e => PhysMemo.set(last_inits, e.statics.info_map, e);
 let offer = (~settings, z: Zipper.t, st: t): unit => {
-  let e = entry(~settings, z, st);
+  let e =
+    entry(
+      ~settings,
+      z,
+      {
+        ...st,
+        definitions: None,
+      },
+    );
   offered := [e, ...List.filteri(offered^, ~f=(i, _) => i < 3)];
   remember(e);
 };
@@ -262,9 +271,8 @@ let offered_for = (~settings, z: Zipper.t): option(t) =>
   List.find(offered^, ~f=matches(~settings, z))
   |> Option.map(~f=e => e.statics);
 let for_zipper = (~settings, z: Zipper.t, st: t): option(t) =>
-  List.find(last_inits^, ~f=e =>
-    phys_equal(e.statics.info_map, st.info_map) && matches(~settings, z, e)
-  )
+  PhysMemo.find(last_inits, st.info_map)
+  |> Option.filter(~f=matches(~settings, z))
   |> Option.map(~f=_ => st);
 
 let init =
