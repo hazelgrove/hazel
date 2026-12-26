@@ -1030,6 +1030,19 @@ let rec remold_deep = (seg: t, sort: Sort.t): t =>
        }
      );
 
+/* The prefix before the opener is in reverse order. */
+let last_unclosed = (pre: t) => {
+  let closed = (p: Piece.t) =>
+    switch (p) {
+    | Tile(t) => Tile.has_end(Right, t)
+    | _ => true
+    };
+  switch (List.split_while(List.rev(pre), ~f=closed)) {
+  | (inside, [Tile(t), ...before]) => Some((before, t, List.rev(inside)))
+  | _ => None
+  };
+};
+
 /* `seg`, molded as what follows `pre` in something of sort `s`. `pre` is molded
    already, and `seg` does not change it (`settle` sees to that), but it says how `seg` starts:
    `Int` after `x :` is a type. Only its end does. All that follows a form
@@ -1043,23 +1056,12 @@ let rec remold_deep = (seg: t, sort: Sort.t): t =>
    `{x0 + x1 + … 1)}`, where a parenthesis has 4 (2888/F40). Starting inside
    that run would need its place in it, which only remolding knows. */
 let remold_after = (pre: t, seg: t, s: Sort.t): t => {
-  let unfinished = (p: Piece.t) =>
-    switch (p) {
-    | Tile(t) => !Tile.has_end(Right, t)
-    | Grout(_)
-    | Secondary(_)
-    | Projector(_) => false
-    };
   let (pre, shape, s) =
-    switch (List.split_while(List.rev(pre), ~f=p => !unfinished(p))) {
-    | (inside, [Tile(t), ..._]) =>
+    switch (last_unclosed(pre)) {
+    | Some((_, t, inside)) =>
       let { shape, sort }: Nib.t = snd(Tile.nibs(t));
-      (List.rev(inside), shape, sort);
-    | (_, [Grout(_) | Secondary(_) | Projector(_), ..._] | []) => (
-        pre,
-        Nib.Shape.concave(),
-        s,
-      )
+      (inside, shape, sort);
+    | None => (pre, Nib.Shape.concave(), s)
     };
   let rec restart = (i, found, ps: t) =>
     switch (ps) {

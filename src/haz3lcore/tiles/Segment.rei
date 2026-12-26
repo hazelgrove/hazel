@@ -20,6 +20,7 @@ let tiles_remolded: ref(int);
 let pieces_searched: ref(int);
 let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
 let remold_deep: (t, Sort.t) => t;
+let last_unclosed: t => option((t, Tile.t, t));
 let remold_after: (t, t, Sort.t) => t;
 let is_unmolded: Tile.t => bool;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);

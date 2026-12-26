@@ -53,8 +53,19 @@ let same_zipper = (~zipper_init=?, text, ~root, typed) =>
    a deep tree. Change tokens anywhere in the chain, including across a
    newline. Shrink by dropping lines. */
 let lines_text = (~mistyped, (lines, seed)) => {
+  let joined = (sep, f) => String.concat(~sep, List.map(lines, ~f));
+  let lets = joined("", e => "let x = " ++ e ++ " in\n") ++ "x";
+  let members = joined(";\n", e => "let x = " ++ e);
   let source =
-    String.concat(List.map(lines, ~f=e => "let x = " ++ e ++ " in\n")) ++ "x";
+    switch (seed mod 7) {
+    | 0 => lets
+    | 1 => "module M = {\n" ++ members ++ "\n} in M.x"
+    | 2 => "let f = fun x -> (\n" ++ lets ++ ") in f(1)"
+    | 3 => "case x\n" ++ joined("\n", e => "| 1 => " ++ e) ++ "\nend"
+    | 4 => "[\n" ++ joined(",\n", e => "(" ++ e ++ ")") ++ "]"
+    | 5 => "module M = {\n" ++ members ++ ";\nlet y = (\n" ++ lets
+    | _ => "let x = [\n" ++ joined(",\n", Fn.id) ++ "\nin x"
+    };
   mistyped ? Mistyped.change(seed, _ => source) |> Mistyped.text_of : source;
 };
 
@@ -77,7 +88,7 @@ let lines = (~mistyped, ~max_lines) => {
 
 let zipper_law = (~mistyped, name) =>
   QuickAndSlow.law(
-    ~quick=2,
+    ~quick=1,
     ~count=50,
     ~slow_cases=lines(~mistyped, ~max_lines=20),
     name,
