@@ -6,7 +6,7 @@ open BuiltinsUtil;
    the primitive builtins and to those declared before it, like a prelude. */
 let hazel_fns: list(hazel_fn) = BuiltinsList.builtins @ BuiltinsADT.builtins;
 
-let primitives =
+let primitives = () =>
   List.map(~f=fn_builtin, BuiltinsBase.misc_fns)
   @ List.map(~f=fn_builtin, BuiltinsBase.string_fns)
   @ List.map(~f=fn_builtin, BuiltinsBase.pair_fns)
@@ -14,7 +14,7 @@ let primitives =
   @ List.map(~f=fn_builtin, BuiltinsADT.ord_builtins)
   @ List.map(~f=of_atom_builtin, Operators.builtins)
   @ List.map(~f=fn_builtin, BuiltinsBase.numeric_fns)
-  @ List.map(~f=const_builtin, BuiltinsBase.numeric_constants)
+  @ List.map(~f=const_builtin, BuiltinsBase.numeric_constants())
   @ List.map(~f=fn_builtin, BuiltinsTupleOperations.builtins)
   @ List.map(~f=fn_builtin, BuiltinsColor.builtins);
 
@@ -23,7 +23,7 @@ let builtins =
     ~compare=
       (a: builtin, b: builtin) =>
         String.compare(name_of_builtin(b), name_of_builtin(a)),
-    primitives @ List.map(~f=hazel_fn_builtin, hazel_fns),
+    primitives() @ List.map(~f=hazel_fn_builtin, hazel_fns),
   );
 
 /* Check for accidental duplicates */
@@ -106,11 +106,11 @@ let forms_init: forms = List.filter_map(~f=form_of_builtin, builtins);
    does). Left open, the FixF would be closed over the call-site environment
    when it is looked up. Only the names referred to: closing each over all
    those before it doubles the size of the printed term with every builtin. */
-let env_init: Environment.t(Exp.t) =
+let make_env = (): Environment.t(Exp.t) =>
   List.fold_left(
     hazel_fns,
     ~init=
-      primitives
+      primitives()
       |> List.map(~f=imp_of_builtin)
       |> List.fold_left(~f=Environment.extend, ~init=Environment.empty),
     ~f=(env, f) => {
@@ -127,3 +127,10 @@ let env_init: Environment.t(Exp.t) =
       );
     },
   );
+
+/* Signatures above are independent of the engine. Only the values of
+   the system integer limits differ. Keep one environment per range. */
+let env_for_evaluator = {
+  let by_max = Memo.general(~hashable=Int.hashable, _max => make_env());
+  () => by_max(SInt.max_value());
+};

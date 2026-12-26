@@ -41,7 +41,7 @@ let intlit_pat = (i: string): form => {
 };
 
 let floatlit_pat = (f: float): form => {
-  let literal = Language.Atom.to_literal(Float(f));
+  let literal = Language.Atom.to_literal(Float({ f: f }));
   {
     id: FloatPat,
     syntactic_form: [literal |> abbreviate |> pat],

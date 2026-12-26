@@ -7,6 +7,7 @@ module Model: {
     | Stepper(StepperView.Model.t);
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type t = {
+    cached_max_sint: int,
     cached_settings: Util.Calc.saved(Language.CoreSettings.t),
     elab: Util.Calc.saved(Language.Exp.t),
     cached_targets: Util.Calc.saved(Language.Sample.targets),

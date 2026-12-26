@@ -185,7 +185,9 @@ let test_calculate =
   let settings = Calc.NewValue(CoreSettings.on);
   let exp_calc = Calc.NewValue(exp);
   let ctx_calc =
-    Calc.NewValue(SemanticCtx.of_ctx_and_env(ctx, Builtins.env_init));
+    Calc.NewValue(
+      SemanticCtx.of_ctx_and_env(ctx, Builtins.env_for_evaluator()),
+    );
   let ana_calc = Calc.NewValue(ana);
 
   StepperBase.Stepper.calculate(
@@ -341,7 +343,12 @@ let tests = (
             Calc.get_saved_exc(~print="pattern", case.elab_pattern).term
           ) {
           | Atom(atom) =>
-            check(string, "literal", Atom.show(Float(1.)), Atom.show(atom))
+            check(
+              string,
+              "literal",
+              Atom.show(Float({ f: 1. })),
+              Atom.show(atom),
+            )
           /* the pattern typed above is a literal */
           | _ => Alcotest.fail("expected a literal")
           }

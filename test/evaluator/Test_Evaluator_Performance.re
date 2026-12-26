@@ -78,7 +78,7 @@ let tests = (
             Language.StandaloneProgram.prepare(parse_exp(src));
           Language.Evaluator.evaluate_counting_work(
             ~eval_info,
-            ~env=Language.Builtins.env_init,
+            ~env=Language.Builtins.env_for_evaluator(),
             elab,
           )
           |> snd;

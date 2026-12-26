@@ -6,7 +6,6 @@ let legend_view:
   ) =>
   Virtual_dom.Vdom.Node.t;
 type print_entry = {
-  seq: int,
   value_str: string,
   line: option(int),
 };

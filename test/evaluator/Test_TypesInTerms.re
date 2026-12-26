@@ -97,7 +97,13 @@ let keeps_objects = (name, f: Exp.t => Exp.t) =>
 /* The evaluation of a program, elaborated already. */
 let evaluation = (~prev=IncrEval.empty, exp: Exp.t) => {
   let (elab, eval_info) = StandaloneProgram.prepare(exp);
-  () => Evaluator.evaluate(~prev, ~eval_info, ~env=Builtins.env_init, elab);
+  () =>
+    Evaluator.evaluate(
+      ~prev,
+      ~eval_info,
+      ~env=Builtins.env_for_evaluator(),
+      elab,
+    );
 };
 let cache_of = (exp): EvaluatorState.incr_eval =>
   snd(evaluation(exp, ())).incr_eval;
@@ -169,7 +175,7 @@ let tests = (
       ignore(Exp.map_term(~f_exp=(continue, e) => continue(e), e): Exp.t)
     ),
     passes_over("Substitution", e =>
-      ignore(Substitution.in_exp(Builtins.env_init, e): Exp.t)
+      ignore(Substitution.in_exp(Builtins.env_for_evaluator(), e): Exp.t)
     ),
     passes_over("Exp.free_vars", e =>
       ignore(Exp.free_vars(e): list(string))

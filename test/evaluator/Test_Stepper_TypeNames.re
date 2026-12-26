@@ -395,7 +395,7 @@ let program = (~fuel, random): string => {
    the way as the stepper panel does. */
 let no_step_is_marked = (src: string): bool => {
   let settings = CoreSettings.on;
-  let env = Builtins.env_init;
+  let env = Builtins.env_for_evaluator();
   let rec go = (n, exp) =>
     if (!List.is_empty(Test_Stepper.marks_in_panel(exp))) {
       QCheck.Test.fail_reportf("step %d is marked", n);

@@ -98,7 +98,7 @@ let load = (~unprobed_rows: list(int)=[], code: string): editor => {
   let (_, state) =
     Evaluator.evaluate(
       ~eval_info=EvalInfo.of_targets(targets),
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for_evaluator(),
       elaborated,
     );
   {
@@ -421,9 +421,22 @@ let last_request = (~queued): WorkerServer.Request.value =>
   | [] => fail("no evaluation was requested")
   };
 
+/* Probe actions run headlessly. Do not request a DOM animation or
+   consult the page's caret timer when simulating a click. */
+let session_settings = {
+  let settings = Web.Settings.Model.init;
+  {
+    ...settings,
+    core: {
+      ...settings.core,
+      flip_animations: false,
+    },
+  };
+};
+
 let on_result = (action, cell: Web.CellEditor.Model.t) =>
   Web.CellEditor.Update.update(
-    ~settings=Web.Settings.Model.init,
+    ~settings=session_settings,
     ~mode=Editable,
     ResultAction(action),
     cell,
@@ -510,7 +523,7 @@ module Live = {
     let evaluation =
       Evaluator.start_yielding_evaluation(
         ~eval_info=request.eval_info_map,
-        ~env=Builtins.env_init,
+        ~env=Builtins.env_for_evaluator(),
         request.expr,
       );
     ignore(Evaluator.run_yielding_slice(~step_budget=steps, evaluation));
@@ -555,7 +568,7 @@ module Live = {
         queued,
         cell:
           Web.CellEditor.Update.update(
-            ~settings=Web.Settings.Model.init,
+            ~settings=session_settings,
             ~mode=Editable,
             MainEditor(Perform(action)),
             cell,
@@ -911,7 +924,7 @@ let replay = (t: Live.t): (Live.t, int) => {
     go(
       Evaluator.start_yielding_evaluation(
         ~eval_info=request.eval_info_map,
-        ~env=Builtins.env_init,
+        ~env=Builtins.env_for_evaluator(),
         request.expr,
       ),
       update(StartStreamingEval, t),
@@ -3356,7 +3369,11 @@ classify(5)|},
         let time_eval = eval_info => {
           let t0 = Stdlib.Sys.time();
           ignore(
-            Evaluator.evaluate(~eval_info, ~env=Builtins.env_init, req.expr),
+            Evaluator.evaluate(
+              ~eval_info,
+              ~env=Builtins.env_for_evaluator(),
+              req.expr,
+            ),
           );
           Stdlib.Sys.time() -. t0;
         };

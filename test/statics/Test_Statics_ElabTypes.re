@@ -1405,7 +1405,8 @@ let holds = (src: string): bool => {
   switch (differing(info_map, elab)) {
   | [first, ..._] => QCheck.Test.fail_report(first)
   | [] =>
-    let (result, _) = Evaluator.evaluate(~env=Builtins.env_init, elab);
+    let (result, _) =
+      Evaluator.evaluate(~env=Builtins.env_for_evaluator(), elab);
     switch (ill_held(result)) {
     | Some(text) => QCheck.Test.fail_report("ill held: " ++ text)
     | None => true

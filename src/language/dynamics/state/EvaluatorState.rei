@@ -25,6 +25,7 @@ type effect =
   | RecordPrint(DHExp.t);
 let empty: t;
 let get_step_count: t => int;
+exception StepCountOverflow;
 let append: (t, t) => t;
 let enter: t => t;
 let leave: (t, t) => t;

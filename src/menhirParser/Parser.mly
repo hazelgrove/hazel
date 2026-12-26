@@ -449,7 +449,7 @@ nonAscriptingPat:
     | n = baseTypName { ConstructorPat(n, None) }
     | p = expIdent { VarPat(p) }
     | i = INT { AtomPat (Int i) }
-    | f = FLOAT { AtomPat (Float f) }
+    | f = FLOAT { AtomPat (Float {f}) }
     | s = STRING { AtomPat (String s)}
     | TRUE {AtomPat (Bool true)}
     | FALSE {AtomPat (Bool false)}
@@ -530,7 +530,7 @@ pat:
    so they stay types here; see Test_TextRoundtrip.EditedGrout. *)
 patOnlyAtom:
     | i = INT { AtomPat (Int i) }
-    | f = FLOAT { AtomPat (Float f) }
+    | f = FLOAT { AtomPat (Float {f}) }
     | s = STRING { AtomPat (String s)}
     | TRUE {AtomPat (Bool true)}
     | FALSE {AtomPat (Bool false)}
@@ -622,7 +622,7 @@ tupExpEntry:
 exp:
     | b = binExp { b }
     | i = INT { Atom (Int i) }
-    | f = FLOAT { Atom (Float f) }
+    | f = FLOAT { Atom (Float {f}) }
     | v = expIdent { Var v }
     | l = LIVELIT_IDENT { LivelitName l }
     (* Base-type keywords are ordinary constructors in exp position

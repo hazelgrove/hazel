@@ -11,7 +11,7 @@ let get_probes_map = (code: string): Id.Map.t(list(Sample.t)) => {
   let (_, state) =
     Evaluator.evaluate(
       ~eval_info=EvalInfo.of_targets(targets),
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for_evaluator(),
       elaborated,
     );
   EvaluatorState.get_probes(state);

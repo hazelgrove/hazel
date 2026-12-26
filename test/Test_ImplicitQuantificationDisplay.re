@@ -126,7 +126,7 @@ let probe_text_value = (code: string): string => {
   let (_, state) =
     Evaluator.evaluate(
       ~eval_info=EvalInfo.of_targets(targets),
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for_evaluator(),
       elaborated,
     );
   let probe_map = EvaluatorState.get_probes(state);
@@ -144,7 +144,8 @@ let eval_value = (code: string): Exp.t => {
       Builtins.ctx_init(Some(Int)),
       parse_exp(code),
     );
-  let (value, _) = Evaluator.evaluate(~env=Builtins.env_init, elaborated);
+  let (value, _) =
+    Evaluator.evaluate(~env=Builtins.env_for_evaluator(), elaborated);
   value;
 };
 
@@ -199,7 +200,10 @@ let stepper_of =
   let globals = mk_globals(~show_implicit_quantifiers, ());
   let st = cached_statics_of(code);
   let ctx =
-    SemanticCtx.of_ctx_and_env(Builtins.ctx_init(None), Builtins.env_init);
+    SemanticCtx.of_ctx_and_env(
+      Builtins.ctx_init(None),
+      Builtins.env_for_evaluator(),
+    );
   let stepper =
     Web.StepperView.Update.calculate(
       ~settings=Util.Calc.NewValue(globals.settings.core),
@@ -989,7 +993,7 @@ let g : b -> a -> ? = f in g|},
         let (_, eval_state) =
           Evaluator.evaluate(
             ~eval_info=EvalInfo.of_targets(targets),
-            ~env=Builtins.env_init,
+            ~env=Builtins.env_for_evaluator(),
             elaborated,
           );
         let dyn_map = EvaluatorState.get_probes(eval_state);
@@ -1451,7 +1455,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
             EvaluatorStep.get_status(
               ~settings=off_settings,
               st.elaborated,
-              Builtins.env_init,
+              Builtins.env_for_evaluator(),
             ),
           ),
         );
@@ -1463,7 +1467,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
             EvaluatorStep.get_status(
               ~settings=on_settings,
               st.elaborated,
-              Builtins.env_init,
+              Builtins.env_for_evaluator(),
             ),
           ),
         );
@@ -1510,7 +1514,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
               EvaluatorStep.get_status(
                 ~settings=on_fn_settings,
                 exp,
-                Builtins.env_init,
+                Builtins.env_for_evaluator(),
               )
             ) {
             | AutoStep(step)

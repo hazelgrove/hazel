@@ -76,7 +76,7 @@ module Gen = QCheck.Gen;
 let parse_exp = AtOnce.exp;
 
 let evaluate = (elab: Exp.t): Exp.t =>
-  fst(Evaluator.evaluate(~env=Builtins.env_init, elab));
+  fst(Evaluator.evaluate(~env=Builtins.env_for_evaluator(), elab));
 
 let rec has_type = (v: Exp.t, ty: Typ.t): bool =>
   /* An entry that takes no label may be `(?)`. */
@@ -623,7 +623,7 @@ let plainness = (src: string): verdict => {
           exp,
           map,
         ),
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for_evaluator(),
       elab,
     )
   ) {
@@ -667,7 +667,7 @@ let one_sample = (src: string): verdict => {
     Evaluator.evaluate_and_limit(
       ~step_limit=10000,
       ~eval_info=EvalInfo.of_targets(targets),
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for_evaluator(),
       elab,
     )
   ) {

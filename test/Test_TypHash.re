@@ -222,6 +222,14 @@ let family = arg => {
 let tests = (
   "TypHash",
   [
+    test_case(
+      "an object keeps its hash",
+      `Quick,
+      () => {
+        let ty = arrow(ty_int(), ty_bool());
+        check(bool, "same object", true, phys_equal(hash(ty), hash(ty)));
+      },
+    ),
     same("type abstraction", abs(binder("a")), abs(binder("a"))),
     differ("application argument", applied(ty_int()), applied(ty_bool())),
     differ(

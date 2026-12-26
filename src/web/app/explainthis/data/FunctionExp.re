@@ -269,7 +269,7 @@ let function_floatlit_exp = (~pat_id: Id.t, ~body_id: Id.t, ~f: float): form => 
     sprintf(
       "The only value that matches the [*argument pattern*](%s) is `%s`. When applied to an argument which matches the [*argument pattern*](%s), evaluates to the function [*body*](%s).",
       Id.to_string(pat_id),
-      Language.Atom.to_literal(Float(f)),
+      Language.Atom.to_literal(Float({ f: f })),
       Id.to_string(pat_id),
       Id.to_string(body_id),
     ),

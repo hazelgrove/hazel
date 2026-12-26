@@ -1075,7 +1075,7 @@ and exp_term: unsorted => (Exp.term, list(Id.t)) = {
         ret(LabelLit(Token.strip_quotes(~quote=Token.label_delim, t)));
       | (F(Tok(t)), []) when Token.is_float(t) =>
         set_lexeme(t);
-        ret(Atom(Float(float_of_string(t))));
+        ret(Atom(Float({ f: float_of_string(t) })));
       | (F(Tok(t)), []) when Token.is_livelit(t) =>
         ret(LivelitName(Token.parse_livelit(t)))
       | (F(Tok(t)), []) when Token.is_var(t) => ret(Var(t))
@@ -1409,7 +1409,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
         ret(Atom(Bool(bool_of_string(t))))
       | (F(Tok(t)), []) when Token.is_float(t) =>
         set_lexeme(t);
-        ret(Atom(Float(float_of_string(t))));
+        ret(Atom(Float({ f: float_of_string(t) })));
       | (F(Tok(t)), []) when Token.is_int(t) =>
         set_lexeme(t);
         ret(Atom(Int(Bigint.of_string(t))));
@@ -1548,7 +1548,7 @@ and pat_term: unsorted => (Pat.term, list(Id.t)) = {
       };
       switch (r.term) {
       | Atom(Int(n)) => fold(Int(Bigint.neg(n)), r)
-      | Atom(Float(f)) => fold(Float(-. f), r)
+      | Atom(Float({ f })) => fold(Float({ f: -. f }), r)
       | Atom(SInt(_) | Nat(_) | Bool(_) | String(_))
       | Invalid(_)
       | EmptyHole

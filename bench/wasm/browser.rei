@@ -1,0 +1,1 @@
+/* The browser calls the JS exports installed at initialization. */

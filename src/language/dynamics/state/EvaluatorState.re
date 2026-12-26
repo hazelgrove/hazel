@@ -77,6 +77,18 @@ let empty: t = {
 
 let get_step_count = ({ step_count, _ }: t): int => step_count;
 
+/* The worker caps fresh work, but a cache hit replays steps from a
+   previous run. Stop at the limit rather than wrapping the timeline.
+   Both summands are nonnegative, so overflow makes the sum negative. */
+exception StepCountOverflow;
+let add_steps = (a, b) => {
+  let n = a + b;
+  if (n < 0) {
+    raise(StepCountOverflow);
+  };
+  n;
+};
+
 let shift_sample = (delta: int, s: Sample.t): Sample.t => {
   ...s,
   step_start: s.step_start + delta,
@@ -86,6 +98,8 @@ let shift_sample = (delta: int, s: Sample.t): Sample.t => {
 /* Merge `ext` into `base`, shifting probe step bounds when the timelines
  * don't line up (base.step_count vs ext.initial_step_count). */
 let append = (base: t, ext: t): t => {
+  let step_count =
+    add_steps(base.step_count, ext.step_count - ext.initial_step_count);
   let delta = base.step_count - ext.initial_step_count;
   let ext_probes =
     delta == 0
@@ -100,7 +114,7 @@ let append = (base: t, ext: t): t => {
     );
   {
     ...base,
-    step_count: base.step_count + (ext.step_count - ext.initial_step_count),
+    step_count,
     probes,
     tests: TestMap.append(base.tests, ext.tests),
     theorems: ext.theorems @ base.theorems,
@@ -223,7 +237,7 @@ let update =
   /* Increment step count for this evaluation step */
   let state = {
     ...state,
-    step_count: state.step_count + 1,
+    step_count: add_steps(state.step_count, 1),
   };
 
   List.fold_left(
@@ -298,7 +312,7 @@ let update =
           /* Advance step count past pattern evaluation */
           let state = {
             ...state,
-            step_count: state.step_count + 1,
+            step_count: add_steps(state.step_count, 1),
           };
           (call_stack, pinned_tail, state);
         | RecordPrint(value) =>

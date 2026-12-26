@@ -1,8 +1,40 @@
+(alias
+ (name default)
+ (deps hazel.js worker.js bundled.js))
+
 (rule
  (copy ../main.bc.js hazel.js))
 
 (rule
  (copy ../worker.bc.js worker.js))
+
+; The wasm_of_ocaml build of the evaluator worker, which the page uses when
+; its URL has `?wasm` (WorkerClient). Opt-in, since it needs Binaryen:
+;   dune build @src/web/www/wasm-worker --profile release
+; then serve _build/default/src/web/www as usual.
+
+(rule
+ (enabled_if %{bin-available:wasm_of_ocaml})
+ (target worker.bc.wasm.js)
+ (deps ../loader-errors.js ../worker.bc.wasm.js)
+ (action
+  (with-stdout-to
+   %{target}
+   (cat %{deps}))))
+
+(rule
+ (enabled_if %{bin-available:wasm_of_ocaml})
+ (targets
+  (dir worker.bc.wasm.assets))
+ (deps ../worker.bc.wasm.js)
+ (action
+  (bash
+   "mkdir worker.bc.wasm.assets && cp ../worker.bc.wasm.assets/*.wasm worker.bc.wasm.assets/")))
+
+(alias
+ (name wasm-worker)
+ (enabled_if %{bin-available:wasm_of_ocaml})
+ (deps worker.bc.wasm.js worker.bc.wasm.assets))
 
 (rule
  (targets bundled.js)

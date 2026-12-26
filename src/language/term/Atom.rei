@@ -19,7 +19,7 @@ type t =
   | Int(Util.Bigint.t)
   | SInt(int)
   | Nat(Util.Bigint.t)
-  | Float(float)
+  | Float(Util.FloatUtil.t)
   | Bool(bool)
   | String(string);
 let cls_of_kind: kind('a) => cls;

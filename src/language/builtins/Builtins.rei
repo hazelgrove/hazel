@@ -9,4 +9,5 @@ let hazel_fns: list(BuiltinsUtil.hazel_fn);
 let ctx_init: option(Operators.mode) => Ctx.t;
 let forms_init: BuiltinsUtil.forms;
 
-let env_init: Environment.t(Exp.t);
+/* The local engine for standalone callers, or the selected worker on the page. */
+let env_for_evaluator: unit => Environment.t(Exp.t);

@@ -78,7 +78,8 @@ let program = (~body="x", { def, annotation, value, _ }, inner, n) =>
 
 let parse = Test_Statics_ParameterizedTypes.parse_menhir_exp;
 let statics = src => StandaloneProgram.statics_and_elab(parse(src));
-let evaluate = elab => fst(Evaluator.evaluate(~env=Builtins.env_init, elab));
+let evaluate = elab =>
+  fst(Evaluator.evaluate(~env=Builtins.env_for_evaluator(), elab));
 
 let hole_in = (infos: Statics.Map.t): Info.exp =>
   Id.Map.data(infos)
@@ -958,7 +959,7 @@ let walks = [
     () => {
       let bits_of = z =>
         FloatLitBits.of_key(
-          ~ana=doubled(30, t(ProofOf(Exp.fresh(Atom(Float(z)))))),
+          ~ana=doubled(30, t(ProofOf(Exp.fresh(Atom(Float({ f: z })))))),
           ~ctx=Ctx.empty,
           Exp.fresh(EmptyHole),
         );
@@ -1303,6 +1304,7 @@ let messages =
             objects(result(back)),
           )
         | Result({ response: [] | [_, _, ..._], _ })
+        | Ready(_)
         | Ack(_)
         | Stream(_)
         | Coverage(_) => fail("no response")

@@ -22,7 +22,7 @@ let get_all_samples = (code: string): list(Sample.t) => {
   let (_, state) =
     Evaluator.evaluate(
       ~eval_info=EvalInfo.of_targets(targets),
-      ~env=Builtins.env_init,
+      ~env=Builtins.env_for_evaluator(),
       elaborated,
     );
   let probes = EvaluatorState.get_probes(state);
@@ -357,7 +357,7 @@ let step_into_frame_tests = [
         let (_, state) =
           Evaluator.evaluate(
             ~eval_info=EvalInfo.of_targets(targets),
-            ~env=Builtins.env_init,
+            ~env=Builtins.env_for_evaluator(),
             elaborated,
           );
         let samples =
@@ -630,7 +630,7 @@ let p = add(10, _) in
     "Library call (map) DOES carry an fn_def_id (predicate must exclude by call site)",
     `Quick,
     () => {
-      /* map/fold_left/... are Hazel Funs in env_init, so their frame carries
+      /* map/fold_left/... are Hazel Funs in the builtin environment, so their frame carries
          a (non-navigable) fn_def_id pointing at library code. This is why the
          step-into predicate can't rely on fn_def_id alone and must suppress
          builtin call sites separately. */
@@ -818,7 +818,7 @@ let with_fresh_ids = (e: Exp.t): Exp.t => {
 };
 
 let library_term = (name: string): Exp.t =>
-  switch (Environment.lookup(Builtins.env_init, name)) {
+  switch (Environment.lookup(Builtins.env_for_evaluator(), name)) {
   | Some(e) => e
   | None => fail("no builtin " ++ name)
   };
@@ -847,13 +847,15 @@ let library_frames_test = (name: string, code: string) =>
     `Quick,
     () => {
       let (_term, elaborated, info_map, targets) = parse_with_probes(code);
-      let first = stacks_with(Builtins.env_init, (elaborated, targets));
+      let first =
+        stacks_with(Builtins.env_for_evaluator(), (elaborated, targets));
       check(int, "three iterations", 3, List.length(first));
       check(
         bool,
         "a second run gives the same frame ids",
         true,
-        first == stacks_with(Builtins.env_init, (elaborated, targets)),
+        first
+        == stacks_with(Builtins.env_for_evaluator(), (elaborated, targets)),
       );
       let library_frames =
         List.concat(first)
@@ -946,7 +948,7 @@ let library_frame_tests = [
              (name, stable ? BuiltinsUtil.with_stable_ids(name, imp) : imp);
            })
         |> List.fold(~init=Environment.empty, ~f=Environment.extend);
-      let here = stacks_with(Builtins.env_init, program);
+      let here = stacks_with(Builtins.env_for_evaluator(), program);
       check(
         bool,
         "same frames in the new process",

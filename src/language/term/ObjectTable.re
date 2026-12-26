@@ -1,19 +1,18 @@
 open Js_of_ocaml;
 
-/* A WeakMap, made on first use. Only under js_of_ocaml. */
-let on_js =
-  switch (Stdlib.Sys.backend_type) {
-  | Other("js_of_ocaml") => true
-  | Native
-  | Bytecode
-  | Other(_) => false
+/* Both web backends can key a WeakMap by an OCaml block. */
+let available =
+  switch (Util.Engine.current) {
+  | JavaScript
+  | Wasm => true
+  | Native => false
   };
 
 type t('k, 'a) = Lazy.t(option(Js.Unsafe.any));
 
 let create = (): t('k, 'a) =>
   lazy(
-    on_js
+    available
       ? Some(
           Js.Unsafe.new_obj(
             Js.Unsafe.get(Js.Unsafe.global, "WeakMap"),

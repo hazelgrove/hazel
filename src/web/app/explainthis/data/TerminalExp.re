@@ -68,7 +68,7 @@ let nat_exps = (i: Bigint.t): group => singleton(nat_exp(i));
 
 let float_exp = (f: float): form => {
   id: FloatExp,
-  syntactic_form: [Language.Atom.to_literal(Float(f)) |> exp],
+  syntactic_form: [Language.Atom.to_literal(Float({ f: f })) |> exp],
   colorings: [],
   expandable_id: None,
   explanation: "A floating-point literal.",

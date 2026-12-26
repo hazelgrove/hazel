@@ -1,3 +1,5 @@
+// Keep the exports and behavior in sync with basement_stubs.wat. JS blocks
+// and Wasm GC arrays need different access and integer operations.
 // JavaScript implementations of primitives that Jane Street's
 // basement.v0.18~preview declares (with C stubs) but whose js_of_ocaml
 // runtime.js does not provide. Without them the generated JS calls dummy

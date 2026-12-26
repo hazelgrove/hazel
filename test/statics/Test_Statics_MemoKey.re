@@ -23,7 +23,7 @@ let proof_of: float => Typ.t = {
 /* The bits of the literal in `proof_of(x)`. */
 let proof_bits = (t: Typ.t): int64 =>
   switch (t.term) {
-  | ProofOf({ term: Atom(Float(x)), _ }) => Util.FloatUtil.bits(x)
+  | ProofOf({ term: Atom(Float({ f: x })), _ }) => Util.FloatUtil.bits(x)
   /* Intentionally fails on any other shape: every type handed in here is
      the `proof_of(x)` this fixture built (or its copy in the statics info),
      so any other shape means statics rewrote it, which is itself a bug the

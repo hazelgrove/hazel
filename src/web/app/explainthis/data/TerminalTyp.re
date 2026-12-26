@@ -14,7 +14,7 @@ let int_typ: form = {
 };
 
 let sint_typ: form = {
-  let explanation = "The `SInt` type classifies 32-bit signed integer values.";
+  let explanation = "The `SInt` type classifies signed system integers. Their range, from `min_sint` to `max_sint`, depends on the evaluator.";
   {
     id: SIntTyp,
     syntactic_form: [typ("SInt")],

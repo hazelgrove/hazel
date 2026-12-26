@@ -6,9 +6,10 @@ module M =
     type t = float;
     let of_atom = (a: Language.Atom.t) =>
       switch (a) {
-      | Float(f) => Some(f)
+      | Float({ f }) => Some(f)
       | _ => None
       };
-    let to_atom = (v: string): Language.Atom.t => Float(float_of_string(v));
+    let to_atom = (v: string): Language.Atom.t =>
+      Float({ f: float_of_string(v) });
     let to_string = sprintf("%.2f");
   });

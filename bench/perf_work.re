@@ -63,7 +63,7 @@ let work_or_raise = (~step_limit: int, path: string): outcome =>
       Evaluator.evaluate_counting_work_limited(
         ~step_limit,
         ~eval_info,
-        ~env=Builtins.env_init,
+        ~env=Builtins.env_for_evaluator(),
         elab,
       )
     ) {

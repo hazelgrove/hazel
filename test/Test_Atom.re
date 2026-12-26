@@ -34,7 +34,7 @@ let any_float =
    `f` reads back as another float. A zero or a one-digit text has none. */
 let needs_every_digit = (f: float): bool => {
   let digits =
-    Atom.to_literal(Float(f))
+    Atom.to_literal(Float({ f: f }))
     |> String.filter(~f=Char.is_digit)
     |> String.strip(~drop=Char.equal('0'))
     |> String.length;
@@ -46,9 +46,113 @@ let needs_every_digit = (f: float): bool => {
        );
 };
 
+/* What a conversion builtin makes of a string: the number, or why none. */
+let of_string = (name: string, text: string): string =>
+  switch (
+    List.find_exn(Atom.converter_builtins, ~f=((n, _)) =>
+      String.equal(n, name)
+    )
+  ) {
+  | (_, OneFun(from, to_, f)) =>
+    switch (Option.map(Atom.unbox(from, String(text)), ~f)) {
+    | Some(Ok(x)) => Atom.to_literal(Atom.repack(to_, x))
+    | Some(Error(e)) => InvalidOperationError.show(e)
+    | None => failwith(name ++ " takes no string")
+    }
+  | (_, TwoFun(_)) => failwith(name ++ " takes two arguments")
+  };
+
+/* Integers as one may write them, and nearly: any part can be missing. */
+let integer_text =
+  QCheck.make(
+    ~print=Printf.sprintf("%S"),
+    ~shrink=QCheck.Shrink.string,
+    QCheck.Gen.(
+      map(
+        String.concat,
+        flatten_list([
+          oneof_list(["", "", "-", "+"]),
+          oneof_list(["", "", "0x", "0X", "0b", "0o", "0u", "_", " "]),
+          oneof_list(["", "", "", "-", "+"]),
+          oneof([
+            return(""),
+            string_size(~gen=oneof_list(['0', '1', '7', 'f', '_']), 1 -- 4),
+            /* about the ends of SInt on both engines */
+            map(
+              ((n, d)) => Bigint.(to_string(of_int(n) + of_int(d))),
+              pair(oneof_list([Int.max_value, Int.max_value lsr 1]), 0 -- 2),
+            ),
+          ]),
+        ]),
+      )
+    ),
+  );
+
+let same_integer =
+  QuickAndSlow.law(
+    ~quick=100,
+    ~count=500,
+    "Int, Nat and SInt read the same integer from a string",
+    integer_text,
+    text => {
+      let int = of_string("int_of_string", text);
+      let expect = (name, expected) => {
+        let found = of_string(name, text);
+        String.equal(found, expected)
+        || QCheck.Test.fail_reportf(
+             "%s gives %s and Int %s",
+             name,
+             found,
+             int,
+           );
+      };
+      /* Int's own answer, but for a number that the type does not have */
+      let or_error = (has, error) =>
+        switch (Bigint.of_string_opt(int)) {
+        | Some(n) when !has(n) => InvalidOperationError.show(error)
+        | Some(_)
+        | None => int
+        };
+      List.for_all([Int.max_value, Int.max_value lsr 1], ~f=max =>
+        Test_Operators.with_max(
+          max,
+          () => {
+            let top = Bigint.of_int(max);
+            expect(
+              "nat_of_string",
+              or_error(n => Bigint.(n >= zero), NegativeNat),
+            )
+            && expect(
+                 "sint_of_string",
+                 or_error(
+                   n => Bigint.(n <= top && n >= - top - one),
+                   IntegerTooBig,
+                 ),
+               );
+          },
+        )
+      );
+    },
+  );
+
+let no_digits =
+  test_case("A string with no digits is zero", `Quick, () =>
+    List.iter(["", "-", "+", "0x", "-0x", "0b", "0o"], ~f=text =>
+      List.iter(["int_of_string", "nat_of_string", "sint_of_string"], ~f=name =>
+        check(
+          string,
+          Printf.sprintf("%s(%S)", name, text),
+          "0",
+          of_string(name, text),
+        )
+      )
+    )
+  );
+
 let tests = (
   "Atom",
   [
+    no_digits,
     test_case("A float prints as a decimal that reads back as it", `Quick, () =>
       List.iter(
         [
@@ -66,7 +170,7 @@ let tests = (
           1.7976931348623157e308,
         ],
         ~f=f => {
-          let text = Atom.to_literal(Float(f));
+          let text = Atom.to_literal(Float({ f: f }));
           check(
             bool,
             text ++ " has no digit to spare",
@@ -98,7 +202,7 @@ let tests = (
           /* `any_float` draws any 64 bits, NaN and infinity included,
              and those have no decimal. */
           QCheck.assume(Float.is_finite(f));
-          let text = Atom.to_literal(Float(f));
+          let text = Atom.to_literal(Float({ f: f }));
           Util.FloatUtil.same(float_of_string(text), f)
           && String.contains(text, '.')
           && !String.contains(text, 'e');
@@ -121,7 +225,7 @@ let tests = (
         string,
         "5e-324",
         "0." ++ String.make(323, '0') ++ "5",
-        Atom.to_literal(Float(5e-324)),
+        Atom.to_literal(Float({ f: 5e-324 })),
       )
     ),
     /* `Quick, so that the quick tests check it too */
@@ -142,13 +246,13 @@ let tests = (
               (0.0, (-0.0)),
               (0.000017, 0.0000172),
               (0.1 +. 0.2, 0.3),
-              (sum, float_of_string(Atom.to_literal(Float(sum)))),
+              (sum, float_of_string(Atom.to_literal(Float({ f: sum })))),
               /* the same sum, added in decimals */
               (sum, decimal(j + k, e)),
             ],
             ~f=((x, y)) =>
             if (!Float.is_inf(x) && !Float.is_inf(y)) {
-              let (a, b) = Atom.(Float(x), Float(y));
+              let (a, b) = Atom.(Float({ f: x }), Float({ f: y }));
               check(
                 bool,
                 Printf.sprintf("%.17g and %.17g", x, y),
@@ -251,7 +355,7 @@ let tests = (
           ("Int", Int(Util.Bigint.of_int(n))),
           ("Nat", Nat(Util.Bigint.of_int(n))),
           ("SInt", SInt(n)),
-          ("Float", Float(x)),
+          ("Float", Float({ f: x })),
         ];
         List.iter(
           [(1, 1.0), (0, 0.0), (0, (-0.0))],
@@ -299,5 +403,6 @@ let tests = (
         );
       },
     ),
+    ...same_integer,
   ],
 );

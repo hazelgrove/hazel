@@ -278,7 +278,7 @@ let rec cast_each_part = (d: Exp.t, ty: Typ.t): Exp.t => {
 let bad_parts = (e: Exp.t): list(Exp.t) => {
   let found = ref([]);
   let is_final = (e: Exp.t) =>
-    switch (ValueChecker.check_value(Builtins.env_init, e)) {
+    switch (ValueChecker.check_value(Builtins.env_for_evaluator(), e)) {
     | Value
     | Indet => true
     | Expr => false
@@ -449,7 +449,7 @@ let keeps_law = (src: string): bool => {
         EvaluatorStep.get_status(
           ~settings=CoreSettings.on,
           e,
-          Builtins.env_init,
+          Builtins.env_for_evaluator(),
         )
       ) {
       | AutoStep(step)
