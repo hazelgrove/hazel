@@ -173,10 +173,8 @@ let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
   let implied = {
     open OptUtil.Syntax;
     let* gap = q.gap;
-    let* { root, source, completed } = cache.completion;
-    let* chip = CompletionQuery.chip_at_site(~root, ~source, gap);
-    let* slot = ImpliedHole.slot(chip);
-    let+ id = ImpliedHole.resolve(completed, slot);
+    let* checked = cache.completion;
+    let+ id = ImpliedHole.at_gap(checked, gap);
     (gap, id);
   };
   let focus =
