@@ -314,7 +314,7 @@ module M: Projector = {
   let jit_warn = (why: string): unit =>
     if (!Stdlib.Hashtbl.mem(jit_warned, why)) {
       Stdlib.Hashtbl.add(jit_warned, why, ());
-      Js_of_ocaml.Firebug.console##warn(
+      Js_of_ocaml.Console.console##warn(
         Js_of_ocaml.Js.string("hazel-jit: " ++ why),
       );
     };
@@ -363,7 +363,9 @@ module M: Projector = {
         switch (HazelJitValue.answer_of(v, js)) {
         | Ok(cmd) =>
           HazelJitValue.count("view compiled");
-          Some(UserLivelitEval.view_of_command(~handlers=view_handlers, cmd));
+          Some(
+            UserLivelitEval.view_of_command(~handlers=view_handlers, cmd),
+          );
         | Error(why) =>
           HazelJitValue.give_up(closed, why);
           jit_warn("a livelit's view runs on the interpreter: " ++ why);

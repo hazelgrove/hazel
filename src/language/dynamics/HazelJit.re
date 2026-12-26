@@ -580,8 +580,7 @@ let rec pat =
           | Some(name) => v ++ "[" ++ js_string(label_key(name)) ++ "]"
           | None => v ++ "[" ++ string_of_int(i) ++ "]"
           };
-        let (t, b, lex) =
-          pat(st, scope, lex, TupleEntry.value(entry), key);
+        let (t, b, lex) = pat(st, scope, lex, TupleEntry.value(entry), key);
         (tests @ t, binds @ b, lex, i + 1);
       },
     )
@@ -1179,6 +1178,13 @@ and module_ = (st: state, lex, items: list(Mod.t)): string => {
                )
              );
         (steps @ [tmp ++ " = " ++ v] @ check @ binds, bound @ exports, lex');
+      | ModVal(x, e) =>
+        let j = fresh(st, inner, x);
+        (
+          steps @ [j ++ " = " ++ exp(st, inner, lex, e)],
+          [(x, j), ...exports],
+          [(x, j), ...lex],
+        );
       | ModuleMod(mp, e) =>
         let x = name_of_mpat(mp);
         let j = fresh(st, inner, x);
