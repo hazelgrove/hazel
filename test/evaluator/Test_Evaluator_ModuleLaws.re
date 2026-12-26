@@ -1662,6 +1662,75 @@ let test_running_is_linear =
     },
   );
 
+/* Exercise lookup before closing, while duplicate and unnamed items are
+   still present, then through a path after closing. The type and module M
+   can also hide one another on the way to M.T. */
+let gen_lookup = {
+  open Gen;
+  let* members = Test_ModuleDesign.gen_members;
+  let* inner = gen_declarations();
+  let* items = shuffle_list([
+    "type M = { type T = Int }",
+    "module M : " ++ Test_ModuleDesign.signature_text(members),
+    "let x : M.T",
+    "module x : { " ++ as_members(inner.declared) ++ "let z : M.T }",
+    "type x = Int",
+    "type x = Bool",
+    "let _ : Int",
+  ]);
+  let+ hole = int_range(0, List.length(items));
+  ("{ " ++ String.concat(~sep="; ", items) ++ " }", hole);
+};
+
+let lookup_agrees = ((text, hole)) => {
+  /* The fast parser has no hole item. Insert it after parsing. */
+  let written = Test_ModuleDesign.read("(? : " ++ text ++ ")") |> Exp.strip_wrappers;
+  let ty =
+    switch (written.term) {
+    | Asc(_, {term: Sig(Open(items)), _}) =>
+      let (before, after) = List.split_n(items, hole);
+      Typ.fresh(Sig(Open(before @ [Sig.fresh(EmptyHole), ...after])));
+    | _ => fail(text)
+    };
+  let compare = (items, find) => {
+    let linear = List.filter_map(items, ~f=Sig.member_of_item);
+    let names = ["absent", ...Sig.value_names(linear) @ Sig.type_names(linear)];
+    List.for_all(names, ~f=name =>
+      List.for_all([Grammar.ValueRoot(name), TypeRoot(name)], ~f=root => {
+        let expected = List.find_map(linear, ~f=(m: Sig.member) =>
+          switch (root, m) {
+          | (ValueRoot(_), Val(x, ty))
+          | (TypeRoot(_), TypeManifest(x, ty)) when String.equal(x, name) => Some(ty)
+          | _ => None
+          }
+        );
+        Option.equal(Typ.fast_equal, expected, find(root));
+      })
+    );
+  };
+  let rec as_written = (ty: Typ.t) =>
+    switch (ty.term) {
+    | Sig(s) =>
+      let items = Sig.items(s);
+      let ms = Sig.members(items);
+      compare(items, (root: Grammar.member_root) =>
+        switch (root) {
+        | ValueRoot(x) => Sig.find_value(ms, x)
+        | TypeRoot(x) => Sig.find_type_def(ms, x)
+        }
+      )
+      && List.for_all(items, ~f=item => Option.for_all(Sig.typ_of_item(item), ~f=as_written));
+    | _ => true
+    };
+  as_written(ty)
+  && switch (TypeDecl.close(Lazy.force(builtins), ty).term) {
+     | Sig(s) =>
+       let self = Typ.temp(Var(TyVar.of_written("Outer")));
+       compare(Typ.resolved_items(~self, s), Typ.sig_member(~self, s))
+     | _ => fail(text)
+     };
+};
+
 let tests = (
   "Evaluator.ModuleLaws",
   List.concat([
@@ -1769,6 +1838,13 @@ let tests = (
       "A program gives around a hole that an item binds what it gives around a hole item, or waits",
       QCheck.make(gen_with_hole, ~print=with_hole_filled(_, "?")),
       binds_a_hole_as_a_hole_item,
+    ),
+    QuickAndSlow.law(
+      ~quick=10,
+      ~count=300,
+      "A lookup gives the first member of its name and kind",
+      QCheck.make(gen_lookup, ~print=((text, i)) => Printf.sprintf("%s with a hole after %d items", text, i)),
+      lookup_agrees,
     ),
   ]),
 );
