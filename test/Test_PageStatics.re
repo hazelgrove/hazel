@@ -910,6 +910,66 @@ let derivation_colours = () => {
   );
 };
 
+/* Auto Probe follows the caret out of a function whose sample has the focus.
+   The focus stays, as the line is only no longer probed. */
+let focus_left_behind = () => {
+  let z =
+    Test_Editing.parse_zipper("let f = fun x -> x + 1 in\nlet g = 2 in\ng¦");
+  let find = is_it => {
+    let (local, _) = answered(z);
+    List.find_exn(Segment.IDs.all(Zipper.unselect_and_zip(z)), ~f=id =>
+      Option.exists(Q.optional(Q.lookup_exp(id, local)), ~f=info =>
+        is_it(info.user_term)
+      )
+    );
+  };
+  let line = find(e => Exp.fast_equal(e, AtOnce.exp("x + 1")));
+  let anchor = find(e => Exp.fast_equal(e, AtOnce.exp("2")));
+  let z =
+    Zipper.update_refractors(z, r =>
+      {
+        ...r,
+        sample_focus: {
+          ...r.sample_focus,
+          probe: Some(line),
+        },
+        autoprobe_target: [anchor],
+        pending_probe_cursor:
+          Some({
+            ids: [line],
+            kind: If_lost,
+          }),
+      }
+    );
+  let (local, remote) = answered(z);
+  let focus = info_map =>
+    ProbeFocus.resolve_pending_probe_cursor(
+      ~run=Finished(Id.Map.empty),
+      ~autoprobe_mode=Caret,
+      ~dynamics=Dynamics.Map.empty,
+      ~info_map,
+      z,
+    ).
+      refractors.
+      sample_focus.
+      probe;
+  Alcotest.(check(bool))(
+    "the page's own check keeps it",
+    true,
+    Option.equal(Id.equal, Some(line), focus(local)),
+  );
+  Alcotest.(check(bool))(
+    "the worker's answer keeps it",
+    true,
+    Option.equal(Id.equal, Some(line), focus(remote)),
+  );
+  Alcotest.(check(bool))(
+    "the last anchor is still there",
+    true,
+    Option.is_some(Q.optional(Q.lookup(anchor, remote))),
+  );
+};
+
 let tests = (
   "PageStatics",
   QuickAndSlow.law(
@@ -969,6 +1029,11 @@ let tests = (
     )
   @ [
     Alcotest.test_case("derivation colours", `Quick, derivation_colours),
+    Alcotest.test_case(
+      "focus on a line that Auto Probe has left",
+      `Quick,
+      focus_left_behind,
+    ),
     Alcotest.test_case("syntax while waiting", `Quick, pending_inspector),
     Alcotest.test_case("keep untouched marks", `Quick, calm_marks),
     Alcotest.test_case("module and member marks", `Quick, module_marks),

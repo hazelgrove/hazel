@@ -77,6 +77,10 @@ let question = (editor: Editor.t) => {
         ),
       ])
       @ syntax.projector_list
+      /* Auto Probe can have left the line with the focus (ProbeFocus.is_lost),
+         and asks whether its last anchors are still there. */
+      @ Option.to_list(z.refractors.sample_focus.probe)
+      @ z.refractors.autoprobe_target
       @ (
         Editor.Model.shown(editor).bar
         |> List.concat_map(~f=(frame: CallStack.frame) =>
