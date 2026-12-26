@@ -139,7 +139,13 @@ let rec between = (~before: Segment.t, ~after: Segment.t): edit =>
           between(~before, ~after)
         ),
       )
-    | _ => Replace(start, List.length(old), fresh)
+    /* named so that a new kind of piece must say here whether an edit
+       can go inside it */
+    | (
+        [] | [Tile(_) | Secondary(_) | Grout(_) | Projector(_)] | [_, _, ..._],
+        _,
+      ) =>
+      Replace(start, List.length(old), fresh)
     };
   };
 
@@ -164,6 +170,8 @@ let rec apply = (edit, before: Segment.t): Segment.t =>
         }),
         ...tail,
       ];
-    | _ => invalid_arg("EditIdentity.apply: expected the original tile")
+    | []
+    | [Secondary(_) | Grout(_) | Projector(_), ..._] =>
+      invalid_arg("EditIdentity.apply: expected the original tile")
     };
   };

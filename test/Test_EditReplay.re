@@ -54,7 +54,8 @@ let law =
           let next = send("redoing", a, ~before=undone, ~after, other);
           ignore(send("all up to", a, ~before=start, ~after, other_start));
           copies := Some((start, other_start, next));
-        | _ => assert(false)
+        | (None, Some(_))
+        | (Some(_), None) => assert(false)
         };
       };
       let load = (~root, text) =>
