@@ -617,8 +617,6 @@ let is_unknown: t => bool;
 /* TypWalk.somewhere */
 let somewhere: (t => bool, t) => bool;
 
-let is_ana_atom: t => option(Atom.cls);
-
 let is_syn_plus: t => bool;
 
 let is_arrow_like: t => bool;

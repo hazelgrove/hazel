@@ -5636,31 +5636,6 @@ let is_syn_switch = (ty: t): bool =>
   | Sig(_) => false
   };
 
-let rec is_ana_atom = (ty: t) =>
-  switch (ty |> term_of) {
-  | Parens(x)
-  | Projector(_, x) => is_ana_atom(x)
-  | Atom(a) => Some(a)
-  | DrvQuoteTy(_)
-  | Unknown(_)
-  | Deferral
-  | Label(_)
-  | Var(_)
-  | Rec(_)
-  | Poly(_)
-  | TypAbs(_)
-  | TypParamAp(_)
-  | TypTuple(_)
-  | ProofOf(_)
-  | List(_)
-  | Arrow(_)
-  | Prod(_)
-  | ProdProjection(_)
-  | ProdExtension(_)
-  | Sum(_)
-  | Sig(_) => None
-  };
-
 let rec is_syn_plus = (ty: t): bool =>
   switch (ty |> term_of) {
   | Parens(x)
