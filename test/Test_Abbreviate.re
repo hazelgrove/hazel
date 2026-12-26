@@ -929,6 +929,52 @@ let count_renders = renders => {
   },
 };
 let wider_tests = [
+  test_case("the last string can show more than a count", `Quick, () =>
+    check(
+      string,
+      "a prefix in the last slot",
+      {|["Alexandria", "Alexandria", "Alexand…"]|},
+      abbreviate_and_render(
+        ~available=40,
+        {|["Alexandria", "Alexandria", "Alexandria"]|},
+      ),
+    )
+  ),
+  test_case("a short list reserves constructor arguments", `Quick, () =>
+    check(
+      string,
+      "two arguments and a count",
+      "[…(1), …, …+2]",
+      abbreviate_and_render(~available=14, "[Some(1), None, Some(3), None]"),
+    )
+  ),
+  test_case(
+    "an unfinished record keeps the start of the next field",
+    `Quick,
+    () => {
+      module E = IdTagged.FreshGrammar.Exp;
+      let list = n =>
+        E.list_lit(
+          ~ty=Typ.unsettled,
+          List.init(n, ~f=i =>
+            E.tuple_entries([
+              E.labeled("id", E.int(i)),
+              E.labeled("name", E.string("Alexandria")),
+            ])
+          ),
+        );
+      let at = (n, w) =>
+        fst(ProbeUtil.abbreviated_seg_of(utility, w, list(n)))
+        |> utility.seg_to_string;
+      check(string, "short", {|[(id=0, name="Alexand…"), …+2]|}, at(3, 30));
+      check(
+        string,
+        "long",
+        {|[(id=0, name="Alexandr…"), …+399]|},
+        at(400, 33),
+      );
+    },
+  ),
   test_case(
     "stepping wider crosses a dip between two record layouts",
     `Quick,
@@ -1904,12 +1950,66 @@ let annotation_tests = [
   ),
 ];
 
+/* Equal demands have equal shares. Let the printer price two matching
+   prefixes and one extra character. That character goes to the left.
+   Reversing the slots or paying the first field everything breaks this. */
+let share_law =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=64,
+    "equal fields share space, left first",
+    QCheck.make(QCheck.Gen.(pair(int_range(1, 10), int_range(1, 16)))),
+    ((label, kept)) => {
+      module E = IdTagged.FreshGrammar.Exp;
+      let record = (x, y) =>
+        E.tuple_entries([
+          E.labeled(String.make(label, 'a'), E.string(x)),
+          E.labeled(String.make(label, 'b'), E.string(y)),
+        ]);
+      let expected =
+        render_exp(
+          record(
+            String.make(kept + 1, 'x') ++ ellipsis,
+            String.make(kept, 'y') ++ ellipsis,
+          ),
+        );
+      let original =
+        record(String.make(kept + 5, 'x'), String.make(kept + 5, 'y'));
+      String.equal(
+        expected,
+        abbreviate_term_and_render(
+          ~available=display_width(expected),
+          original,
+        ),
+      );
+    },
+  );
+
+/* Plain data has no line breaks. The block printer runs all the
+   preparation and repair passes that inline printing can skip. */
+let inline_law =
+  QuickAndSlow.law(
+    ~quick=6,
+    ~count=200,
+    "inline data agrees with the full printer",
+    QCheck.make(~print=render_exp, display_values),
+    x => {
+      let print = inline => utility.exp_to_seg(~inline, x);
+      let inline = print(true);
+      let block = print(false);
+      String.equal(seg_to_str(inline), seg_to_str(block))
+      && token_sorts(inline) == token_sorts(block);
+    },
+  );
+
 let laws =
-  law("printed width agrees and never exceeds the limit", (x, _, _, b) => {
-    let (y, n) = shorten(b, x);
-    let w = display_width(show(y));
-    w == n && w <= b;
-  })
+  inline_law
+  @ share_law
+  @ law("printed width agrees and never exceeds the limit", (x, _, _, b) => {
+      let (y, n) = shorten(b, x);
+      let w = display_width(show(y));
+      w == n && w <= b;
+    })
   @ law("the exact width keeps everything", (x, full, w, _) =>
       String.equal(full, show(fst(shorten(w, x))))
     )
