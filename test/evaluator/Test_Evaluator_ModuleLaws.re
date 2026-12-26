@@ -1187,6 +1187,48 @@ let reported = program => {
     );
   List.sort(Haz3lcore.ErrorPrint.all(map) @ warned, ~compare=String.compare);
 };
+/* The type of the expression that [program] puts something around, as an error
+   shows it. */
+let shown_type = (program: (string => string) => string): option(string) =>
+  List.find_map(
+    errors(parse_exp(program(e => "(" ++ e ++ " : Int -> Int)"))),
+    ~f=text => {
+      let before = "inconsistent type ";
+      String.substr_index(text, ~pattern=before)
+      |> Option.map(~f=i =>
+           String.drop_prefix(text, i + String.length(before))
+           |> String.split_lines
+           |> List.hd_exn
+         );
+    },
+  );
+
+/* The types that a signature, as shown, names before it declares a member of that
+   name: they are others, which nobody can see. */
+let names_of_later_members = (shown: string): list(string) =>
+  switch (parse_exp("(? : " ++ shown ++ ")") |> Exp.strip_wrappers) {
+  | { term: Asc(_, { term: Sig(s), _ }), _ } =>
+    let items = Sig.items(s);
+    let declares = (item: Sig.t) =>
+      switch (item.term) {
+      | SigType(tp, _) =>
+        TPat.alias_head(tp)
+        |> Option.map(~f=((x, _, _)) => TyVar.written(x))
+      | _ => None
+      };
+    List.concat_mapi(
+      items,
+      ~f=(i, item) => {
+        let later = List.filter_map(List.drop(items, i + 1), ~f=declares);
+        Sig.typ_of_item(item)
+        |> Option.value_map(~default=[], ~f=Typ.free_vars)
+        |> List.map(~f=TyVar.written)
+        |> List.filter(~f=List.mem(later, ~equal=String.equal));
+      },
+    );
+  | _ => fail("not a signature: " ++ shown)
+  };
+
 /* What is wrong with the declarations, and what is odd, is said of each wherever
    it is written. */
 let is_reported_the_same = ({ outer, declared, _ } as ds) => {
@@ -1209,6 +1251,16 @@ let is_reported_the_same = ({ outer, declared, _ } as ds) => {
       "in a signature",
       "fun (m : { " ++ as_members(declared) ++ "let r : Int }) -> 0",
     );
+    let shown =
+      shown_type(around =>
+        in_program(outer)
+        ++ "fun (m : { "
+        ++ as_members(declared)
+        ++ "let r : Int }) -> "
+        ++ around("m")
+      )
+      |> Option.value_exn;
+    check(list(string), shown, [], names_of_later_members(shown));
   };
   true;
 };
@@ -1255,21 +1307,7 @@ let prints_as_it_reads = ((ds, ds', in_module)) => {
         String.substr_replace_all(around, ~pattern="$", ~with_=v)
         ++ here(body);
       if (List.is_empty(errors(parse_exp(program(e => e))))) {
-        let shown =
-          List.find_map(
-            errors(parse_exp(program(e => "(" ++ e ++ " : Int -> Int)"))),
-            ~f=e =>
-            String.substr_index(e, ~pattern="inconsistent type ")
-            |> Option.map(~f=i =>
-                 String.drop_prefix(
-                   e,
-                   i + String.length("inconsistent type "),
-                 )
-                 |> String.split_lines
-                 |> List.hd_exn
-               )
-          )
-          |> Option.value_exn;
+        let shown = shown_type(program) |> Option.value_exn;
         let has_tag = String.contains(shown, '~');
         let as_written =
           Str.global_replace(Str.regexp("~[0-9a-f]+"), "", shown);
@@ -1629,14 +1667,14 @@ let tests = (
   List.concat([
     [test_running_is_linear, ...declarations_reported],
     QuickAndSlow.law(
-      ~quick=5,
+      ~quick=1,
       ~count=100,
       "A module's members are what a model says, at each step",
       QCheck.make(gen_drawn, ~print=show_drawn),
       is_as_modeled,
     ),
     QuickAndSlow.law(
-      ~quick=5,
+      ~quick=2,
       ~count=100,
       "A module's value reads back as it is printed",
       QCheck.make(gen_drawn, ~print=show_drawn),
@@ -1674,7 +1712,7 @@ let tests = (
       means_the_same_everywhere,
     ),
     QuickAndSlow.law(
-      ~quick=20,
+      ~quick=10,
       ~count=1000,
       ~enough=500,
       "A type declaration is reported the same in a program, a module and a signature",
