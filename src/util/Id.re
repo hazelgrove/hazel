@@ -173,8 +173,6 @@ let mk_implicit = (): t => {
   Uuidm.v4(b);
 };
 
-let fresh_like = id => is_implicit(id) ? mk_implicit() : mk();
-
 /* An id is a 16-byte string (Uuidm.unsafe_to_binary_string is the
    identity), so compare, equal, and hash operate on it as one, in the same
    order as Uuidm.compare. (Uuidm.compare already compiles to a string

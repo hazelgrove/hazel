@@ -106,7 +106,7 @@ let uniquify_ids = (ty: t): (t, Id.Map.t(Id.t)) => {
   let distinct = id => {
     let distinct =
       if (Id.Set.mem(seen^, id)) {
-        let fresh = Id.fresh_like(id);
+        let fresh = Id.is_implicit(id) ? Id.mk_implicit() : Id.mk();
         replaced := Id.Map.set(replaced^, ~key=fresh, ~data=id);
         fresh;
       } else {

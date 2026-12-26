@@ -5586,7 +5586,7 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
     | Tile(t) =>
       let dup =
         List.exists(~f=i => Hash_set.mem(seen, (t.id, i)), t.shards);
-      let id = dup ? Id.fresh_like(t.id) : t.id;
+      let id = dup ? Id.is_implicit(t.id) ? Id.mk_implicit() : Id.mk() : t.id;
       List.iter(~f=i => Hash_set.add(seen, (id, i)), t.shards);
       Tile({
         ...t,
