@@ -87,45 +87,63 @@ let touched = (~root, z, s: CachedStatics.t) => {
         }
       );
   let rec compare_items = (ids, before, after) => {
+    /* Typing usually leaves the anchors in order. Index them only if
+       an item was inserted, removed or moved. */
+    let items = Array.of_list(ItemSpans.keyed(after));
     let by_anchor =
-      ItemSpans.keyed(after)
-      |> List.mapi(~f=(i, (id, seg)) => (id, (i, seg)))
-      |> Id.Map.of_list;
-    List.foldi(ItemSpans.keyed(before), ~init=ids, ~f=(i, ids, (id, seg)) =>
-      switch (Id.Map.find(by_anchor, id)) {
-      | None => add(ids, seg)
-      | Some((_, now)) when Segment.same_pieces(seg, now) => ids
-      | Some((j, _)) =>
-        switch (child(before, i), child(after, j)) {
-        | (
-            Some({ owner: Members(_), _ } as old),
-            Some({ owner: Members(_), _ } as now),
-          ) =>
-          compare_items(
-            add(ids, ItemSpans.without_members(before, i)),
-            old,
-            now,
-          )
-        | (
-            Some({ owner: Chain(_), _ } as old),
-            Some({ owner: Chain(_), _ } as now),
-          ) =>
-          compare_items(Id.Map.set(ids, ~key=id, ~data=()), old, now)
-        | _ => add(ids, seg)
-        }
-      }
+      lazy(
+        Array.mapi(items, ~f=(i, (id, seg)) => (id, (i, seg)))
+        |> Array.to_list
+        |> Id.Map.of_list
+      );
+    List.foldi(
+      ItemSpans.keyed(before),
+      ~init=ids,
+      ~f=(i, ids, (id, seg)) => {
+        let found =
+          i < Array.length(items) && Id.equal(fst(items[i]), id)
+            ? Some((i, snd(items[i])))
+            : Id.Map.find(Lazy.force(by_anchor), id);
+        switch (found) {
+        | None => add(ids, seg)
+        | Some((_, now)) when Segment.same_pieces(seg, now) => ids
+        | Some((j, _)) =>
+          switch (child(before, i), child(after, j)) {
+          | (
+              Some({ owner: Members(_), _ } as old),
+              Some({ owner: Members(_), _ } as now),
+            ) =>
+            compare_items(
+              add(ids, ItemSpans.without_members(before, i)),
+              old,
+              now,
+            )
+          | (
+              Some({ owner: Chain(_), _ } as old),
+              Some({ owner: Chain(_), _ } as now),
+            ) =>
+            compare_items(Id.Map.set(ids, ~key=id, ~data=()), old, now)
+          | _ => add(ids, seg)
+          }
+        };
+      },
     );
   };
   Option.bind(s.completion, ~f=checked =>
-    Sort.equal(root, checked.root)
-      ? Some(
-          compare_items(
-            Option.value(s.touched, ~default=Id.Map.empty),
-            ItemSpans.top(~root, checked.source),
-            ItemSpans.top(~root, MakeTerm.semantic_source(z)),
-          ),
-        )
-      : None
+    if (Sort.equal(root, checked.root)) {
+      /* Leave the new level in ItemSpans' memo for syntax. */
+      let before = ItemSpans.top(~root, checked.source);
+      let after = ItemSpans.top(~root, MakeTerm.semantic_source(z));
+      Some(
+        compare_items(
+          Option.value(s.touched, ~default=Id.Map.empty),
+          before,
+          after,
+        ),
+      );
+    } else {
+      None;
+    }
   );
 };
 
@@ -178,10 +196,14 @@ let entry_value = (s, id) =>
 let lookup_exp = (id, s) =>
   ask(s, s => Statics.Map.lookup_exp(id, s.info_map));
 let ty_of = (id, s) => ask(s, s => Statics.Map.ty_of(id, s.info_map));
-let refine_sort = (~info_map as s: t, ~id, mold_out) =>
-  display(Decoration, s, id)
-    ? Info.refine_sort_from_mold(~info_map=s.info_map, ~id, mold_out)
-    : mold_out;
+let refine_sort = (~info_map as s: t, ~id, mold_out) => {
+  /* Most tokens keep their syntactic sort. Only a refinement needs
+     permission to show the checker's colour. */
+  let refined =
+    Info.refine_sort_from_mold(~info_map=s.info_map, ~id, mold_out);
+  phys_equal(refined, mold_out) || display(Decoration, s, id)
+    ? refined : mold_out;
+};
 let binding = (s, id) =>
   ask(s, s =>
     Option.bind(
