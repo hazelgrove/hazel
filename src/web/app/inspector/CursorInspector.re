@@ -1030,7 +1030,7 @@ let exp_mark_err_view =
           BadTheorem(_) |
           IsLivelitName(_) |
           ExpectationMismatch(_) |
-      TypeArgumentsNotFound(_) |
+          TypeArgumentsNotFound(_) |
           ModuleTypeMemberMismatch(_) |
           BadToken(_) |
           BadLabel(_) |

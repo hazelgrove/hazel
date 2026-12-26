@@ -673,8 +673,8 @@ let tests = [
         `Quick,
         () => {
           check_has(
-            "let id : a -> a = fun x -> x in id(1)",
-            "Expecting type ? -> ? but got inconsistent type poly a -> a -> a",
+            "let id : a -> a = fun x -> x in let n : Int = id in n",
+            "Expecting type Int but got inconsistent type poly a -> a -> a",
           );
           check_has(
             "let f : a -> a = fun x -> x in [f, fun (x : ?) -> x]",

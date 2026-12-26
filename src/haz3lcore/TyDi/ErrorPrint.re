@@ -227,8 +227,7 @@ let type_arguments_not_found_parts =
   |> List.concat
   |> (
     parts =>
-      parts
-      @ [Text("; apply it to type arguments, e.g. "), Code(example)]
+      parts @ [Text("; apply it to type arguments, e.g. "), Code(example)]
   );
 };
 

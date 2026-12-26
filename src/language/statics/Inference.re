@@ -119,7 +119,9 @@ let next = (~walks: int, t: t): known => {
         )
       );
     Solver.solve(~settle, unknowns, List.rev(t.facts))
-    |> List.zip_exn(List.map(unknowns, ~f=({ id, _ }: Solver.unknown) => id));
+    |> List.zip_exn(
+         List.map(unknowns, ~f=({ id, _ }: Solver.unknown) => id),
+       );
   };
   /* [refuses]: whether a use is refused for an answer that is no error yet. */
   let learn = (~refuses: Solver.answer => bool, answers): known => {
@@ -135,7 +137,9 @@ let next = (~walks: int, t: t): known => {
         }
       );
     let missing = id =>
-      switch ((List.Assoc.find_exn(answers, id, ~equal=Id.equal): Solver.answer)) {
+      switch (
+        (List.Assoc.find_exn(answers, id, ~equal=Id.equal): Solver.answer)
+      ) {
       | Found(_) => None
       | (Waits | Nothing) as answer =>
         refuses(answer) ? Some((id, Mark.Unsaid)) : None
@@ -175,7 +179,10 @@ let next = (~walks: int, t: t): known => {
     known;
   } else if (List.exists(answers, ~f=((_, answer)) => is_nothing(answer))) {
     /* What waits may wait for one of these. */
-    learn(~refuses=is_nothing, answers);
+    learn(
+      ~refuses=is_nothing,
+      answers,
+    );
   } else {
     learn(~refuses=_ => true, ask(~settle=true));
   };
@@ -215,21 +222,27 @@ let solve = (~around, ~ctx, ~ana, e, walk) => {
     let result = walk(t);
     switch (t.uses) {
     | [] =>
-      Option.iter(around, ~f=(around: t) => {
-        around.facts = t.facts @ around.facts;
-        if (Option.is_none(before) && !phys_equal(known, nothing_known)) {
-          around.solved :=
-            Id.Map.add_multi(
-              around.solved^,
-              ~key=root,
-              ~data={
-                depends_on: Lazy.force(depends_on),
-                known,
-                inside: solved,
-              },
-            );
-        };
-      });
+      Option.iter(
+        around,
+        ~f=(around: t) => {
+          around.facts = t.facts @ around.facts;
+          /* Also where a walk began with what one for the type alone found, which
+             leaves out parts with uses of their own. Before that one in the list,
+             it is what is found next. */
+          if (walks > 1) {
+            around.solved :=
+              Id.Map.add_multi(
+                around.solved^,
+                ~key=root,
+                ~data={
+                  depends_on: Lazy.force(depends_on),
+                  known,
+                  inside: solved,
+                },
+              );
+          };
+        },
+      );
       result;
     | [_, ..._] => go(walks + 1, next(~walks, t))
     };
@@ -316,10 +329,15 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
           missing: List.Assoc.find(missing, id, ~equal=Id.equal),
         };
         let (_, arguments) =
-          List.fold_map(groups, ~init=unknowns, ~f=(unknowns, group) => {
-            let (these, rest) = List.split_n(unknowns, List.length(group));
-            (rest, List.map(these, ~f=argument));
-          });
+          List.fold_map(
+            groups,
+            ~init=unknowns,
+            ~f=(unknowns, group) => {
+              let (these, rest) =
+                List.split_n(unknowns, List.length(group));
+              (rest, List.map(these, ~f=argument));
+            },
+          );
         Some((
           NotFound({
             ana,

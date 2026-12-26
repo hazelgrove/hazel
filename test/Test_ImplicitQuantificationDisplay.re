@@ -446,21 +446,37 @@ let tests = (
     ),
     test_case(
       "inspector says how to apply a polymorphic value to types", `Quick, () =>
-      check(
-        bool,
-        "id(1)",
-        true,
-        inspect_exp(
-          ~show_implicit_quantifiers=false,
-          find_exp_info(
-            "let id : a -> a = fun x -> x in id(1)",
-            ~f=is_var("id"),
+      List.iter(
+        [
+          (
+            "let mk : a -> [b] = fun _ -> [] in mk(true)",
+            "Type argument b is not determined by this use ; apply it to type arguments, e.g. mk@<Bool, Int>",
           ),
+          (
+            "let mk : (a, a) -> a = fun (x, _) -> x in mk(1, true)",
+            "Type argument a would be both Int and Bool ; apply it to type arguments, e.g. mk@<Int>",
+          ),
+          (
+            "let mk : (a -> a, a) -> a = fun (_, x) -> x in mk(fun x -> [x], 1)",
+            "Type argument a would contain itself ; apply it to type arguments, e.g. mk@<Int>",
+          ),
+        ],
+        ~f=((src, expected)) =>
+        check(
+          string,
+          src,
+          expected,
+          inspect_exp(
+            ~show_implicit_quantifiers=false,
+            find_exp_info(src, ~f=is_var("mk")),
+          )
+          |> H.inner_text
+          /* The code view ends a line with a zero-width space. */
+          |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+          |> String.split(~on=' ')
+          |> List.filter(~f=word => !String.is_empty(word))
+          |> String.concat(~sep=" "),
         )
-        |> H.inner_text
-        |> String.is_substring(
-             ~substring="apply it to type arguments, e.g. id@<Int>",
-           ),
       )
     ),
     test_case(
@@ -547,6 +563,8 @@ let tests = (
               ": poly a -> a -> a",
             ),
             ("f", "let f : Int -> Int = fun x -> x in f(3)", ": Int -> Int"),
+            /* at the instance found, where the type arguments are left out */
+            ("id", "let id : a -> a = fun x -> x in id(1)", ": Int -> Int"),
             (
               "f",
               "let f : Int -> Int = fun x -> x in 3 |> f",
@@ -668,7 +686,10 @@ let g : b -> a -> ? = f in g|},
           list(string),
           "inconsistent with the expected type, where it is the reason",
           ["poly a ->"],
-          texts("id", {|let id : a -> a = fun x -> x in id(1)|}),
+          texts(
+            "id",
+            {|let id : a -> a = fun x -> x in let n : Int = id in n|},
+          ),
         );
         /* The context panel, of `id` where the program names it */
         let panel = src => {

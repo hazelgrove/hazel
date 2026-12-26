@@ -234,9 +234,7 @@ let holds_others = (~through_signatures: bool): (typ_t => bool) => {
             | Any(_) => true,
         )
       )
-    | Unknown(
-        Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal | Open(_),
-      )
+    | Unknown(Hole(EmptyHole | Invalid(_)) | SynSwitch | Internal | Open(_))
     | Atom(_)
     | DrvQuoteTy(_)
     | Label(_)

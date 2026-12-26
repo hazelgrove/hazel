@@ -182,11 +182,7 @@ let rec equal_mark: (Mark.t, Mark.t) => bool = (a, b) =>
   | (TypeArgumentsNotFound(a), TypeArgumentsNotFound(b)) =>
     typ_equal(a.ana, b.ana)
     && typ_equal(a.syn, b.syn)
-    && List.equal(
-         List.equal(equal_type_argument),
-         a.arguments,
-         b.arguments,
-       )
+    && List.equal(List.equal(equal_type_argument), a.arguments, b.arguments)
   | (
       TypParamApplyArityMismatch({
         callee: c1,

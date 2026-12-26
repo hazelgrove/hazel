@@ -258,18 +258,15 @@ let design =
     },
   );
 
-/* `a` is a type variable of the definition of `f`, which uses it: so it gets a
-   `typfun`, in which `same` is not at its type yet. A module `a` does neither. */
+/* `a` is a type variable of the definition of `f`, which uses it. A module `a`
+   is not. */
 let variable_or_module = (binder, t) =>
   "let same : b -> b = fun x -> x in let f : a -> a = let n = ("
   ++ binder
   ++ " = { type t = Int } in type u = a in (1 : "
   ++ t
   ++ ")) in same in f@<Bool>(true)";
-let variable_is_used = [
-  "same: Expecting type a -> a but got inconsistent type poly b -> b -> b; apply it to type arguments, e.g. same@<Int>",
-  "u: Expected a module or tuple type, found type a",
-];
+let variable_is_used = ["u: Expected a module or tuple type, found type a"];
 
 /* Types used through a path. */
 let paths =

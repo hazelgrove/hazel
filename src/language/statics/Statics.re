@@ -595,73 +595,73 @@ and uexp_to_info_map =
     : (Info.exp, Exp.t, Map.t) => {
   let scope = ImplicitQuantification.enter(scope, uexp);
   let walk = definition => {
-  let go =
-    uexp_to_info_map_core(
-      ~definition,
-      ~is_in_filter,
-      ~ana_written,
-      ~only_type,
-      ~ancestors,
-      ~probe_ids,
-      ~scope,
-    );
-  switch (
-    ImplicitQuantification.wrap_exp(
-      ~ctx,
-      ~ana,
-      ~own=own_tvars,
-      ~scope,
-      ~chain,
-      uexp,
-    )
-  ) {
-  | None => go(~ctx, ~ana, ~is_ap_head, uexp, m)
-  | Some((wrapped, chain)) =>
-    /* An implicit `typfun` (ImplicitQuantification): analyze the wrapper,
-       whose body is [uexp]. The user's term stands for the wrapper, so its
-       info reports the wrapper's types and the context they are read in; the
-       rest (marks, context, its own elaboration) stays the body's. */
-    let (info, elab, m) = go(~ctx, ~ana, ~chain, wrapped, m);
-    /* A mismatch is the body's, and marked there: the wrapper, which
-       nothing shows, keeps none. One that the body does not have is shown on
-       it: an item of a module that binds another number of types than its
-       signature's line. */
-    let m =
-      Map.replace_exp(
-        IdTagged.ids(wrapped),
-        {
-          ...info,
-          marks: [],
-        },
-        m,
+    let go =
+      uexp_to_info_map_core(
+        ~definition,
+        ~is_in_filter,
+        ~ana_written,
+        ~only_type,
+        ~ancestors,
+        ~probe_ids,
+        ~scope,
       );
-    switch (Map.lookup_exp(Exp.rep_id(uexp), m)) {
-    | Some(inner) =>
-      let shown: Info.exp = {
-        ...inner,
-        typ_ctx: info.typ_ctx,
-        ana: info.ana,
-        syn_ty: info.syn_ty,
-        elab_syn_ty: info.elab_syn_ty,
-        marks: inner.marks @ info.marks,
-        message: info.message,
+    switch (
+      ImplicitQuantification.wrap_exp(
+        ~ctx,
+        ~ana,
+        ~own=own_tvars,
+        ~scope,
+        ~chain,
+        uexp,
+      )
+    ) {
+    | None => go(~ctx, ~ana, ~is_ap_head, uexp, m)
+    | Some((wrapped, chain)) =>
+      /* An implicit `typfun` (ImplicitQuantification): analyze the wrapper,
+         whose body is [uexp]. The user's term stands for the wrapper, so its
+         info reports the wrapper's types and the context they are read in; the
+         rest (marks, context, its own elaboration) stays the body's. */
+      let (info, elab, m) = go(~ctx, ~ana, ~chain, wrapped, m);
+      /* A mismatch is the body's, and marked there: the wrapper, which
+         nothing shows, keeps none. One that the body does not have is shown on
+         it: an item of a module that binds another number of types than its
+         signature's line. */
+      let m =
+        Map.replace_exp(
+          IdTagged.ids(wrapped),
+          {
+            ...info,
+            marks: [],
+          },
+          m,
+        );
+      switch (Map.lookup_exp(Exp.rep_id(uexp), m)) {
+      | Some(inner) =>
+        let shown: Info.exp = {
+          ...inner,
+          typ_ctx: info.typ_ctx,
+          ana: info.ana,
+          syn_ty: info.syn_ty,
+          elab_syn_ty: info.elab_syn_ty,
+          marks: inner.marks @ info.marks,
+          message: info.message,
+        };
+        let m = add_info(Exp.info_ids(uexp), InfoExp(shown), m);
+        /* What is around this has the wrapper in it, with the names and the
+           probes that the wrapper has. */
+        (
+          {
+            ...shown,
+            elab_term: elab,
+            co_ctx: info.co_ctx,
+            probe_targets: info.probe_targets,
+          },
+          elab,
+          m,
+        );
+      | None => (info, elab, m)
       };
-      let m = add_info(Exp.info_ids(uexp), InfoExp(shown), m);
-      /* What is around this has the wrapper in it, with the names and the
-         probes that the wrapper has. */
-      (
-        {
-          ...shown,
-          elab_term: elab,
-          co_ctx: info.co_ctx,
-          probe_targets: info.probe_targets,
-        },
-        elab,
-        m,
-      );
-    | None => (info, elab, m)
     };
-  };
   };
   switch (place) {
   | Within(definition) => walk(definition)
@@ -2857,12 +2857,7 @@ and uexp_to_info_map_core =
       );
     | Seq(e1, e2) =>
       let (e1, e1_elab, m) =
-        go(
-          ~ana=syn,
-          ~place=Inference.definition(definition, uexp),
-          e1,
-          m,
-        );
+        go(~ana=syn, ~place=Inference.definition(definition, uexp), e1, m);
       let (e2, e2_elab, m) = go(~ana, ~place=in_scope, e2, m);
       add(
         ~elab_term=Seq(e1_elab, e2_elab) |> rewrap,
@@ -3613,8 +3608,7 @@ and uexp_to_info_map_core =
             ),
           p,
         );
-      let (e2, e2_elab, m) =
-        go(~ctx=p'.ctx, ~ana, ~place=in_scope, e2, m);
+      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, ~place=in_scope, e2, m);
       let (p, p_elab, m) =
         go_pat(
           ~is_synswitch=false,
@@ -3645,8 +3639,7 @@ and uexp_to_info_map_core =
     | Theorem(p, e1, e2) =>
       let (e1', e1_elab, m) = go(~ctx, ~ana=Atom(Bool) |> Typ.temp, e1, m);
       let p' = binder_info(~ana=syn, p);
-      let (e2, e2_elab, m) =
-        go(~ctx=p'.ctx, ~ana, ~place=in_scope, e2, m);
+      let (e2, e2_elab, m) = go(~ctx=p'.ctx, ~ana, ~place=in_scope, e2, m);
       let (p, p_elab, m) =
         go_pat(
           ~is_synswitch=false,

@@ -80,9 +80,7 @@ let taken_out = (~inner: Ctx.t, ~outer: Ctx.t, ty: Typ.t): option(Typ.t) => {
   switch (left(ty)) {
   | [] => Some(ty)
   | xs =>
-    List.exists(xs, ~f=x =>
-      Ctx.is_abstract(inner, x) || !is_bound(inner, x)
-    )
+    List.exists(xs, ~f=x => Ctx.is_abstract(inner, x) || !is_bound(inner, x))
       ? None : Some(Typ.leave_scope(~inner, ~outer, ty))
   };
 };
@@ -288,12 +286,10 @@ let solve =
         | Fits({ ctx, expected, given }) => (ctx, expected, given)
         | Alike(ctx, ty1, ty2) => (ctx, ty1, ty2)
         };
-      List.iter(
-        parts(ctx, ty1, ty2),
-        ~f=((ctx, part1, part2)) =>
-          if (!is_unsought(part1) && !is_unsought(part2)) {
-            agree(~counts=false, ctx, part1, part2);
-          },
+      List.iter(parts(ctx, ty1, ty2), ~f=((ctx, part1, part2)) =>
+        if (!is_unsought(part1) && !is_unsought(part2)) {
+          agree(~counts=false, ctx, part1, part2);
+        }
       );
     },
   );

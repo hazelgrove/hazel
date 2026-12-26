@@ -240,8 +240,10 @@ less precise annotation can stop a working program.
 let id : a -> a = fun x -> x in              # poly a -> a -> a #
 let swap = fun (p : (a, b)) -> case p | (x, y) => (y, x) end in
 let k : poly a -> a -> a = fun x -> x in     # typfun inserted #
-(id@<Int>(1), swap@<Int, Bool>((1, true)), k@<String>("s"))
+(id(1), swap((1, true)), k@<String>("s"))
 ```
+
+So can the type arguments (`docs/type-inference.md`): `id(1)` is `id@<Int>(1)`.
 
 A lowercase type name that nothing in scope binds is quantified by the binding
 whose annotation it is written in, and a term checked against a `poly` gets the
@@ -262,9 +264,7 @@ So `poly a -> poly b -> …` names both, `let (f, g) : (poly a -> …, poly a ->
 as the error says. Where the definition writes `typfun b` for `poly a`, the
 variable is `b`, and `a` is an error that says so (`Ctx.Called`). After a `let a`
 or `module a` in the definition, `a.t` is a type of that module, but `a` alone
-still counts as a use of the variable. So `let f : a -> a = let n =
-(module a = { type t = Int } in type u = a in 1) in same` marks a polymorphic
-`same`, as the `typfun` goes around the whole definition.
+still counts as a use of the variable.
 
 A `typfun` that Hazel puts in for a `fun` checked against a `poly` does not bring
 the name of the `poly` into scope, unless the `poly` is the annotation's
@@ -276,8 +276,8 @@ What meets in several files:
 
 - **Which binding quantifies.** A `let` does, and so does each `let` line of a
   signature, for itself: after
-  `module M : { let id : a -> a } = { let id = fun x -> x }`, write
-  `M.id@<Int>(1)`. A `module` does not, and neither does a `type`. So with
+  `module M : { let id : a -> a } = { let id = fun x -> x }`, `M.id` is
+  polymorphic. A `module` does not, and neither does a `type`. So with
   `type Stack(a) = { let empty : [a] }`, `module M : Stack(a) = …` has the error
   that `a` is not found. A polymorphic module is written out:
   `module M : poly a -> Stack(a) = …`.
