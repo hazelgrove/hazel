@@ -969,71 +969,65 @@ module Update = {
         action: t,
         model: Model.t,
       ) => {
-    let on_code = apply => {
+    let on_code = (apply: Scratchpad.code => Updated.t(Scratchpad.code)) => {
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
       | Code(code) =>
-        let* (stack, new_ed) = apply(code);
-        let new_sp =
-          ListUtil.put_nth(
-            model.current,
-            {
-              ...scratchpad,
-              kind:
-                Code({
-                  ...code,
-                  stack,
-                  editor: new_ed,
-                }),
-            },
-            model.scratchpads,
-          );
-        let new_model = {
+        let* code = apply(code);
+        {
           ...model,
-          scratchpads: new_sp,
+          scratchpads:
+            ListUtil.put_nth(
+              model.current,
+              {
+                ...scratchpad,
+                kind: Code(code),
+              },
+              model.scratchpads,
+            ),
         };
-        new_model;
       | Drv(_) => model |> return_quiet
       };
     };
     switch (action) {
     | AgentAction(a) =>
-      let scratchpad = List.nth_exn(model.scratchpads, model.current);
-      switch (scratchpad.kind) {
-      | Code({ editor, agent, _ } as code) =>
+      on_code(code => {
         let schedule_agent = (a: Agent.Update.Action.t) =>
           schedule_action(AgentAction(a));
-        let (new_agent, updated_editor) =
-          Agent.Update.update(a, agent, editor, settings, schedule_agent);
-        let* new_ed = updated_editor;
-        let new_sp =
-          ListUtil.put_nth(
-            model.current,
-            {
-              ...scratchpad,
-              kind:
-                Code({
-                  ...code,
-                  editor: new_ed,
-                  agent: new_agent,
-                }),
-            },
-            model.scratchpads,
+        let (agent, editor) =
+          Agent.Update.update(
+            a,
+            code.agent,
+            code.editor,
+            settings,
+            schedule_agent,
           );
+        let* editor = editor;
         {
-          ...model,
-          scratchpads: new_sp,
+          ...code,
+          agent,
+          editor,
         };
-      | Drv(_) => model |> return_quiet
-      };
+      })
     | CellAction(a) =>
       on_code(code => {
-        let* e =
+        let* editor =
           CellEditor.Update.update(~settings, ~mode=Editable, a, code.editor);
-        (code.stack, e);
+        {
+          ...code,
+          editor,
+        };
       })
     | Stack(a) =>
-      on_code(code => CellStack.update(~settings, a, code.stack, code.editor))
+      on_code(code => {
+        let* (stack, editor) =
+          CellStack.update(~settings, a, code.stack, code.editor);
+        {
+          ...code,
+          stack,
+          editor,
+        };
+      })
     | DrvAction(a) =>
       let scratchpad = List.nth_exn(model.scratchpads, model.current);
       switch (scratchpad.kind) {
