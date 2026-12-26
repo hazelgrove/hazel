@@ -234,14 +234,18 @@ and judge_form = (scope, ctx, ty) => {
                 term: TypTuple(slots),
               }
             };
-          let ap = rewrap(TypParamAp(Lazy.force(fn.typ), arg));
-          Option.is_some(
-            TypKind.apply_slots(
-              Lazy.force(fn.kind),
-              Lazy.force(slot_kinds),
-            ),
-          )
-            ? ap : at_unknown_args(scope, ctx, ap);
+          let callee = Lazy.force(fn.typ);
+          let ap = rewrap(TypParamAp(callee, arg));
+          switch (TypKind.apply_slots(Lazy.force(fn.kind), Lazy.force(slot_kinds))) {
+          | None => at_unknown_args(scope, ctx, ap)
+          | Some(Unknown) when TypDeferral.has_deferral(arg) =>
+            /* A hole applied to deferred arguments is a hole (Typ.beta).
+               Expose it even under recursion before a deferred slot can
+               turn (rec R -> ?)(_) into an abstraction of kind Type -> ?. */
+            let head = MatchedTyp.head(ctx, callee);
+            Typ.is_unknown(head) ? head : ap;
+          | Some(_) => ap
+          };
         }),
     };
   | Rec(tp, body) =>

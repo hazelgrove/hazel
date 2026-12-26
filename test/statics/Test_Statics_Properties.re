@@ -520,7 +520,7 @@ let multihole_type_exclusion =
 
 let analytic_expectation_regressions =
   Alcotest.test_case(
-    "subexpression recheck retains numeric, sum and poly expectations",
+    "subexpression recheck retains the recorded expectation",
     `Quick,
     () => {
     List.iter(
@@ -532,6 +532,8 @@ let analytic_expectation_regressions =
         "type S = + A + B(Float) in (B(-5) : S)",
         "{} : (poly (x) -> (abs (y) -> ()))",
         "{} : (poly x -> ?)",
+        "[] : (rec x -> ().x)(_, ())",
+        "[] : ?(_)",
       ],
       ~f=code =>
       check_no_violations(
