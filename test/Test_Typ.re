@@ -1488,10 +1488,10 @@ let bind_tvar_tests = {
                   ),
                 ),
                 Sig.fresh(
-                  SigLet(
-                    Pat.fresh(
+                  SigModule(
+                    MPat.fresh(
                       Asc(
-                        Pat.fresh(Var("y")),
+                        MPat.fresh(Var("M")),
                         var_at(use_other, renamed("T", 1)),
                       ),
                     ),
@@ -3169,6 +3169,8 @@ let type_function_tests = {
             "F(Int).l",
             "(l=Int, m=Bool).l",
             "((?), ?, _=?, l=?)",
+            "{ module M }",
+            "{ type T = Int; module M : { let x : T } }",
           ],
         )
       ),

@@ -535,15 +535,9 @@ and names_from_def =
 and names_from_let = (p, def, after) =>
   names_from_def(Pat(p), Pat.bound_vars(p), written_type(p), def, after)
 and names_from_module = (mp: MPat.t, def, after) => {
-  let ty =
-    switch (mp.term) {
-    | Asc(_, t) => t
-    | Invalid(_)
-    | EmptyHole
-    | MultiHole(_)
-    | Var(_) => Unknown(Internal) |> Typ.temp
-    };
-  names_from_def(MPat(mp), MPat.names(mp), ty, def, after);
+  let { name, typ, _ }: MPat.parts = MPat.parts(mp);
+  let ty = Option.value(typ, ~default=Unknown(Internal) |> Typ.temp);
+  names_from_def(MPat(mp), Option.to_list(name), ty, def, after);
 }
 /* The type names in [part] that nothing in it binds, by rule 3. */
 and names_in = (part: Any.t): Names.t =>
@@ -639,7 +633,8 @@ and compute_names_in = (part: Any.t): Names.t => {
         | Invalid(_)
         | EmptyHole
         | MultiHole(_)
-        | SigLet(_) => Names.union(names_in(Sig(item)), after)
+        | SigLet(_)
+        | SigModule(_) => Names.union(names_in(Sig(item)), after)
         }
       )
       |> add

@@ -115,6 +115,7 @@ type mpat = {
   sort: Sort.t,
   ctx: Ctx.t,
   ancestors,
+  marks: list(Mark.t),
 };
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type label = {
