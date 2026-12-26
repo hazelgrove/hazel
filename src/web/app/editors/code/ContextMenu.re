@@ -52,6 +52,7 @@ let pos_attrs = (point: Point.t, font_metrics: FontMetrics.t): list(Attr.t) => {
 module Shortcuts = {
   let manual_probe = () => Os.is_mac^ ? "⌘E" : "Ctrl+E";
   let goto_definition = "F12";
+  let rename = "F2";
   let fold = () => Os.is_mac^ ? "⌥F" : "Alt+F";
   let type_annotation = () => Os.is_mac^ ? "⌥T" : "Alt+T";
   let livelit = () => Os.is_mac^ ? "⌥L" : "Alt+L";
@@ -436,7 +437,13 @@ let get_sections =
     /* Section 2: Clipboard */
     clipboard_data(z),
     /* Section 3: Refactoring */
-    [command_item(ShortcutAction.label(RenameSymbol), RenameSymbol)]
+    [
+      command_item(
+        ~shortcut=Shortcuts.rename,
+        ShortcutAction.label(RenameSymbol),
+        RenameSymbol,
+      ),
+    ]
     @ introduce_data(ci),
     /* Section 4: Probes/Statics (refractors) */
     refractor_actions_data(~ci, info_map, z),
