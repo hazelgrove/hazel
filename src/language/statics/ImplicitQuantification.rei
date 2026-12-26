@@ -2,9 +2,8 @@
 
    1. A lowercase type variable that nothing in scope binds is quantified by
       the binding whose annotation it is written in ([bound_here]):
-      - `let x : t = e`, `module x : t = e` and the line `let x : t` of a
-        signature: over those of `t`, so `let id : a -> a = …` means
-        `let id : poly a -> a -> a = …`;
+      - `let x : t = e` and the line `let x : t` of a signature: over those
+        of `t`, so `let id : a -> a = …` means `let id : poly a -> a -> a = …`;
       - `let x = e`, where `e` is a function literal: over those of its header,
         which are its parameter annotations, those of the function literals it
         directly returns, and the return annotation (`let f(x : a)(y : b) : c`
@@ -12,6 +11,8 @@
         means `let swap = typfun a, b -> fun (p : (a, b)) -> …`. An annotation
         deeper in the body does not count, as it would change how many types
         `x` takes, and a function literal anywhere else quantifies nothing.
+      `module x : t = e` quantifies nothing: a polymorphic module is written
+      with its `poly`. The lines of its signature quantify as any other's.
       There is one `poly` or `typfun`, with the names in the order in which
       they first occur. Scoping is lexical: a name that is bound around the
       annotation is not quantified again.
@@ -59,6 +60,9 @@ type quantified =
   /* A `typfun` around the definition. */
   | Definition(list(TyVar.t));
 let bound_here: (~ctx: Ctx.t, ~def: option(Exp.t), Pat.t) => quantified;
+
+/* A name that `module` binds, marked so that rule 1 passes over it. */
+let mark_module_name: Pat.t => Pat.t;
 
 /* Rule 1, done: the pattern with its annotation quantified, and the names that
    the definition is quantified over. */
