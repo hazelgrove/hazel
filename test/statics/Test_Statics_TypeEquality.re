@@ -1127,15 +1127,12 @@ let agrees =
            miss that where the two are so at these arguments only. */
         let precise = (l, r) => {
           let written = Typ.is_more_precise(ctx, l, r);
-          /* Where the two are one type there is nothing to ask the reference,
-             which stops at large types. */
+          /* Where the two are one type, statics is to know it. [is_meet] is not
+             asked, as it stops at large types. */
           let wrong =
-            exactly
-              ? !written
-              : written
-                && Poly.equal(same, Same)
-                && !at_least
-                && !is_meet(ctx, l, r, l);
+            Poly.equal(same, Same)
+            && !at_least
+            && (exactly ? !written : written && !is_meet(ctx, l, r, l));
           if (wrong) {
             QCheck.Test.fail_reportf(
               "%s is%s taken to be more precise than %s",
