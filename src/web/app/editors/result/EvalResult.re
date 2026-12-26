@@ -279,7 +279,6 @@ module Update = {
       (
         ~settings: CoreSettings.t,
         ~queue_worker: option(WorkerServer.Request.value => int),
-        ~is_edited: bool,
         ~pinned: option(list(Id.t)),
         statics: Haz3lcore.CachedStatics.t,
         {
@@ -510,10 +509,22 @@ module Update = {
               ev_display |> Calc.get_saved_opt |> Option.join
             };
           };
-        let result_changed = Calc.is_new(ev_calc);
+        /* A source edit does not edit the read-only result. While waiting
+           for the worker we retain its editor, even on a new pending or
+           failed reply. Still follow selection and settings changes. */
+        let is_edited =
+          Calc.is_new(settings)
+          || Calc.is_new(ev_calc)
+          && (
+            switch (Calc.get_value(result)) {
+            | ResultOk(_) => true
+            | ResultFail(_)
+            | ResultPending(_) => false
+            }
+          );
         ev_calc
-        |> Calc.make_new  // TODO[Matt]: Could eventually replace this by keeping track of whether the editor selection has changed
-        |> Calc.map_if_new(
+        |> Calc.save
+        |> Calc.map_saved(
              Option.map(~f=((exp, editor)) =>
                (
                  exp,
@@ -523,13 +534,12 @@ module Update = {
                    ~stitch=_ => exp,
                    ~dynamics=Dynamics.Map.empty,
                    ~run=Unsettled,
-                   ~is_edited=is_edited || result_changed,
+                   ~is_edited,
                    editor,
                  ),
                )
              ),
            )
-        |> Calc.save
         |> (x => Model.Evaluation(x));
       | Stepper(stepper) =>
         Model.Stepper(

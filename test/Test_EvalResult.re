@@ -109,7 +109,6 @@ let test_superseded_evaluation = () => {
             Web.WorkerClient.new_request_id();
           },
         ),
-      ~is_edited=true,
       ~pinned=None,
       Haz3lcore.CachedStatics.init_from_term(
         ~settings,

@@ -684,6 +684,19 @@ let key_nodes_test = () => {
                 after.editor.statics.info_map,
               ),
             );
+            /* The result is still displayed while a new evaluation waits.
+               Editing the source cannot have edited that read-only cell. */
+            let result_statics = (cell: Web.CellEditor.Model.t) =>
+              switch (cell.result.display) {
+              | Evaluation(Calculated(Some((_, editor)))) => editor.statics
+              | _ => fail("expected a displayed result")
+              };
+            check(
+              bool,
+              name ++ ": retained result not checked again",
+              true,
+              phys_equal(result_statics(cell), result_statics(after)),
+            );
             /* under probe_all, as many as the program has terms */
             check(
               bool,
