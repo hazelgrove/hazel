@@ -267,7 +267,10 @@ let structural_tests = [
         tuple_entries([
           labeled(
             "capacity",
-            list_lit([int(1), int(2), int(3), int(4)]),
+            list_lit(
+              ~ty=Language.Typ.unsettled,
+              [int(1), int(2), int(3), int(4)],
+            ),
           ),
         ]);
       let abbreviated: Exp.t = run_abbreviation(~available=8, original);
@@ -661,7 +664,10 @@ let module_abbreviation_tests = [
         tuple_entries([
           labeled(
             "capacity",
-            list_lit([int(1), int(2), int(3), int(4)]),
+            list_lit(
+              ~ty=Language.Typ.unsettled,
+              [int(1), int(2), int(3), int(4)],
+            ),
           ),
         ]);
       /* Use budget=12 so the TupLabel structure is preserved but value
@@ -1386,7 +1392,10 @@ let probe_text_tests = [
           (large, "1e100"),
           (small, "5e-324"),
           (Exp.parens(Exp.tuple([large, small])), "(1e100, 5e-324)"),
-          (Exp.list_lit([large, small]), "[1e100, 5e-324]"),
+          (
+            Exp.list_lit(~ty=Language.Typ.unsettled, [large, small]),
+            "[1e100, 5e-324]",
+          ),
         ],
         ~f=((value, expected)) =>
         check(string, expected, expected, probe_text(40, value))
@@ -1398,7 +1407,11 @@ let probe_text_tests = [
     `Quick,
     () => {
       open IdTagged.FreshGrammar;
-      let ints = f => Exp.list_lit(List.init(60, ~f=i => Exp.int(f(i))));
+      let ints = f =>
+        Exp.list_lit(
+          ~ty=Language.Typ.unsettled,
+          List.init(60, ~f=i => Exp.int(f(i))),
+        );
       List.iter(
         [
           (ints(i => i), "[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11..."),
@@ -1464,12 +1477,15 @@ let probe_text_tests = [
       /* NUL, digits and dots */
       let held = "\0001\000...100000\000";
       let value =
-        Exp.list_lit([
-          Exp.float(1e100),
-          Exp.string(held),
-          Exp.int(42),
-          Exp.big_int(Util.Bigint.of_string("123456789012345678")),
-        ]);
+        Exp.list_lit(
+          ~ty=Language.Typ.unsettled,
+          [
+            Exp.float(1e100),
+            Exp.string(held),
+            Exp.int(42),
+            Exp.big_int(Util.Bigint.of_string("123456789012345678")),
+          ],
+        );
       check(
         string,
         "one number short, one cut",
@@ -1488,6 +1504,7 @@ let probe_text_tests = [
             probe_text(
               width,
               IdTagged.FreshGrammar.Exp.list_lit(
+                ~ty=Language.Typ.unsettled,
                 List.map(numbers, ~f=number_exp),
               ),
             )
@@ -1502,6 +1519,7 @@ let probe_text_tests = [
           probe_text(
             width,
             IdTagged.FreshGrammar.Exp.list_lit(
+              ~ty=Language.Typ.unsettled,
               List.map(numbers, ~f=number_exp),
             ),
           );
@@ -1558,7 +1576,7 @@ let colour_tests = [
               labeled("b", int(2000)),
             ]),
           ),
-          ("list", list_lit(four)),
+          ("list", list_lit(~ty=Language.Typ.unsettled, four)),
           ("tuple", parens(tuple(four))),
           ("function", fn(Pat.var("x"), var("x"), None, Some("f"))),
           (

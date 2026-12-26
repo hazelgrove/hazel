@@ -23,15 +23,7 @@ let pat_view:
   Virtual_dom.Vdom.Node.t;
 
 let typ_view:
-  (
-    ~globals: Globals.t,
-    ~ctx: Language.Ctx.t,
-    Language.Cls.t,
-    ~marks: list(Language.Mark.t),
-    ~message: option(Language.Message.t),
-    ~warnings: list(Language.Warning.list_item)
-  ) =>
-  Virtual_dom.Vdom.Node.t;
+  (~globals: Globals.t, Language.Info.typ) => Virtual_dom.Vdom.Node.t;
 
 let mod_view:
   (

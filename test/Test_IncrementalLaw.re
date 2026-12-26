@@ -420,8 +420,8 @@ let change_root = () => {
   require(
     "remold as a pattern",
     same(
-      Segment.remold(seg, Pat),
-      Siblings.zip(Siblings.remold((seg, []), Pat)),
+      Segment.remold(~owed=[], seg, Pat),
+      Siblings.zip(Siblings.remold(~owed=[], (seg, []), Pat)),
     ),
   );
 };

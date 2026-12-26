@@ -2974,74 +2974,9 @@ let rec exp_to_pretty = (~settings: Settings.t, exp: Exp.t): pretty => {
   | Module(items) =>
     /* Non-empty module: { item1; item2; ... } */
     let id = exp |> Exp.rep_id;
-    let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
     let+ items_pretty =
       Exp.module_items_as_written(items)
-      |> List.map(~f=(item: Mod.t) =>
-           switch (item.term) {
-           /* module_items_as_written leaves none. */
-           | ModRenamed(_) => mod_to_pretty(~settings, item)
-           | ModLet(p, e) =>
-             let+ p = pat_to_pretty(~settings, p)
-             and+ e = go(e);
-             wrap_item(
-               item,
-               [mk_form(~sort=Sort.Mod, ModLet, item |> Mod.rep_id, [p])]
-               @ e,
-             );
-           | ModType(tp, t) =>
-             let+ tp = tpat_to_pretty(~settings, tp)
-             and+ t = typ_to_pretty(~settings, t);
-             wrap_item(
-               item,
-               [mk_form(~sort=Sort.Mod, ModType, item |> Mod.rep_id, [tp])]
-               @ t,
-             );
-           | ModExp(e) =>
-             /* No wrap_item: a bare-expression item's ModExp wrapper shares
-                its rep id (hence its secondary) with the inner exp, whose own
-                wrap already emits it — wrapping both duplicates the runs,
-                growing whitespace on every roundtrip. */
-             go(e)
-           | EmptyHole => item_hole_to_pretty(~settings, Sort.Mod, item)
-           | Invalid(s) =>
-             p_just(
-               wrap_item(
-                 item,
-                 text_to_pretty(item |> Mod.rep_id, Sort.Mod, s),
-               ),
-             )
-           | ModuleMod(mp, e) =>
-             let mp_seg = mpat_to_seg(~settings, mp);
-             let+ e = go(e);
-             wrap_item(
-               item,
-               [
-                 mk_form(
-                   ~sort=Sort.Mod,
-                   ModuleMod,
-                   item |> Mod.rep_id,
-                   [mp_seg],
-                 ),
-               ]
-               @ e,
-             );
-           /* An evaluated binding (dynamics only) displays as the item it
-              came from. module_items_as_written has made one of a module's
-              name a `module` item. */
-           | ModVal(x, e) =>
-             let+ p = pat_to_pretty(~settings, Pat.fresh(Var(x)))
-             and+ e = go(e);
-             wrap_item(
-               item,
-               [mk_form(~sort=Sort.Mod, ModLet, item |> Mod.rep_id, [p])]
-               @ e,
-             );
-           | MultiHole(es) =>
-             let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
-             wrap_item(item, List.concat(es));
-           }
-         )
+      |> List.map(~f=mod_to_pretty(~settings))
       |> all;
     /* Join items with semicolons and wrap in braces */
     let ids =
@@ -3624,47 +3559,8 @@ and typ_to_pretty = (~settings: Settings.t, typ: Typ.t): pretty => {
       IdTagged.ids(typ) |> PadIds.pad_ids(PadIds.necessary_ids(typ));
     let id = List.hd_exn(ids);
     let ids = List.tl_exn(ids);
-    let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
     let+ items_pretty =
-      Sig.items(s)
-      |> List.map(~f=(item: Sig.t) =>
-           switch (item.term) {
-           | SigLet(p) =>
-             let+ p = pat_to_pretty(~settings, p);
-             wrap_item(
-               item,
-               [mk_form(~sort=Sort.Sig, SigLet, item |> Sig.rep_id, [])] @ p,
-             );
-           | SigType(tp, t) =>
-             let+ tp = tpat_to_pretty(~settings, tp)
-             and+ t = go(t);
-             wrap_item(
-               item,
-               [mk_form(~sort=Sort.Sig, ModType, item |> Sig.rep_id, [tp])]
-               @ t,
-             );
-           | SigModule(mp) =>
-             p_just(
-               wrap_item(
-                 item,
-                 [mk_form(~sort=Sort.Sig, SigModule, item |> Sig.rep_id, [])]
-                 @ mpat_to_seg(~settings, mp),
-               ),
-             )
-           | EmptyHole => item_hole_to_pretty(~settings, Sort.Sig, item)
-           | Invalid(s) =>
-             p_just(
-               wrap_item(
-                 item,
-                 text_to_pretty(item |> Sig.rep_id, Sort.Sig, s),
-               ),
-             )
-           | MultiHole(es) =>
-             let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
-             wrap_item(item, List.concat(es));
-           }
-         )
-      |> all;
+      Sig.items(s) |> List.map(~f=sig_to_pretty(~settings)) |> all;
     /* Join items with semicolons and wrap in braces */
     let body =
       switch (items_pretty) {
@@ -3693,12 +3589,14 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
       switch (hole_lexeme(tpat.annotation)) {
       | Some(tok) => text_to_pretty(id, Sort.TPat, tok)
       | None =>
-        p_just([
-          Grout({
-            id,
-            shape: Convex,
-          }),
-        ])
+        settings.hole_tiles
+          ? text_to_pretty(id, Sort.TPat, "?")
+          : p_just([
+              Grout({
+                id,
+                shape: Convex,
+              }),
+            ])
       };
     wrap(tpat, seg);
   | MultiHole([x]) when Option.is_some(op_lexeme(tpat.annotation)) =>
@@ -3799,6 +3697,7 @@ and tpat_to_pretty = (~settings: Settings.t, tpat: TPat.t): pretty => {
   };
 }
 and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
+  let (@) = concat_segment(~secondary=settings.secondary);
   let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
   let mk_form = (~sort=Sort.Mod, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
@@ -3821,8 +3720,10 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
     and+ t = typ_to_pretty(~settings, t);
     wrap_item(item, [mk_form(ModType, item |> Mod.rep_id, [tp])] @ t);
   | ModExp(e) =>
-    /* No wrap_item: ModExp shares its rep id (hence secondary) with the
-       inner exp; see the Module case in exp_to_pretty. */
+    /* No wrap_item: a bare-expression item's ModExp wrapper shares its rep id
+       (hence its secondary) with the inner exp, whose own wrap already emits
+       it: wrapping both duplicates the runs, growing whitespace on every
+       roundtrip. */
     exp_to_pretty(~settings, e)
   | ModuleMod(mp, e) =>
     let mp_seg = mpat_to_seg(~settings, mp);
@@ -3831,6 +3732,7 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
       item,
       [mk_form(ModuleMod, item |> Mod.rep_id, [mp_seg])] @ e,
     );
+  /* An evaluated binding (dynamics only) displays as the item it came from. */
   | ModVal(x, e) =>
     let+ p = pat_to_pretty(~settings, Pat.fresh(Var(x)))
     and+ e = exp_to_pretty(~settings, e);
@@ -3840,13 +3742,13 @@ and mod_to_pretty = (~settings: Settings.t, item: Mod.t): pretty => {
     p_just(
       wrap_item(item, invalid_to_pretty(item |> Mod.rep_id, Sort.Mod, s)),
     )
-  | MultiHole(_) =>
-    p_just(
-      wrap_item(item, text_to_pretty(item |> Mod.rep_id, Sort.Mod, "?")),
-    )
+  | MultiHole(es) =>
+    let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
+    wrap_item(item, List.concat(es));
   };
 }
 and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
+  let (@) = concat_segment(~secondary=settings.secondary);
   let wrap_item = wrap_with_secondary(~secondary=settings.secondary);
   let mk_form = (~sort=Sort.Sig, fam, id, children) =>
     mk_form(~secondary=settings.secondary, ~sort, fam, id, children);
@@ -3871,10 +3773,9 @@ and sig_to_pretty = (~settings: Settings.t, item: Sig.t): pretty => {
     p_just(
       wrap_item(item, invalid_to_pretty(item |> Sig.rep_id, Sort.Sig, s)),
     )
-  | MultiHole(_) =>
-    p_just(
-      wrap_item(item, text_to_pretty(item |> Sig.rep_id, Sort.Sig, "?")),
-    )
+  | MultiHole(es) =>
+    let+ es = es |> List.map(~f=any_to_pretty(~settings)) |> all;
+    wrap_item(item, List.concat(es));
   };
 }
 and mpat_to_pretty = (~settings: Settings.t, mp: MPat.t): pretty => {
@@ -4262,14 +4163,6 @@ let uniquify_repeated_tiles = (seg: Segment.t): Segment.t => {
 };
 
 let in_scope_everywhere = Builtins.ctx_init(Some(Int));
-/* The types in a term as the settings have them. Before anything else goes through
-   the term, as all of that does so place by place. */
-let any_with_types_cut = (~settings: Settings.t, any: Any.t): Any.t =>
-  settings.cut_types
-    ? Any.map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty), any) : any;
-let exp_with_types_cut = (~settings: Settings.t, exp: Exp.t): Exp.t =>
-  settings.cut_types
-    ? Exp.map_term(~f_typ=(_, ty) => Typ.cut_to_show(ty), exp) : exp;
 
 /* Without the casts of constructors that say nothing new, as one to its own type
    (StaticsBase.ascribe_constructor) does. The types are compared before they are
@@ -4281,40 +4174,8 @@ let unless_idle = (continue, e: Exp.t): Exp.t =>
   /* Any other form is shown. */
   | _ => continue(e)
   };
-let exp_without_idle_casts = (~settings: Settings.t, exp: Exp.t): Exp.t =>
-  settings.show_ascriptions ? Exp.map_term(~f_exp=unless_idle, exp) : exp;
 let any_without_idle_casts = (~settings: Settings.t, any: Any.t): Any.t =>
   settings.show_ascriptions ? Any.map_term(~f_exp=unless_idle, any) : any;
-
-let exp_to_segment =
-    (
-      ~already_paren=false,
-      ~settings: Settings.t,
-      ~ctx=in_scope_everywhere,
-      exp: Exp.t,
-    )
-    : Segment.t => {
-  let exp =
-    settings.show_implicit_quantifiers
-      ? exp : ImplicitQuantification.strip_exp(exp);
-  let exp =
-    exp
-    |> exp_without_idle_casts(~settings)
-    |> Naming.exp(ctx)
-    |> exp_with_types_cut(~settings)
-    |> Exp.written_apart
-    |> parenthesize(
-         ~parenthesization=settings.parenthesization,
-         ~already_paren,
-         ~show_filters=settings.show_filters,
-         ~show_ascriptions=settings.show_ascriptions,
-       );
-  let p = exp_to_pretty(~settings, exp);
-  p
-  |> PrettySegment.select
-  |> strip_if_incomplete(Exp(exp))
-  |> uniquify_repeated_tiles;
-};
 
 let any_to_segment =
     (
@@ -4328,10 +4189,12 @@ let any_to_segment =
     settings.show_implicit_quantifiers
       ? any : ImplicitQuantification.strip_any(any);
   let any =
+    /* The types are cut before anything that goes through the term place by
+       place. */
     any
     |> any_without_idle_casts(~settings)
     |> Naming.any(ctx)
-    |> any_with_types_cut(~settings)
+    |> (any => settings.cut_types ? Any.with_types_cut(any) : any)
     |> Any.written_apart
     |> parenthesize_any(
          ~parenthesization=settings.parenthesization,
@@ -4345,3 +4208,13 @@ let any_to_segment =
   |> strip_if_incomplete(any)
   |> uniquify_repeated_tiles;
 };
+
+let exp_to_segment =
+    (
+      ~already_paren=false,
+      ~settings: Settings.t,
+      ~ctx=in_scope_everywhere,
+      exp: Exp.t,
+    )
+    : Segment.t =>
+  any_to_segment(~already_paren, ~settings, ~ctx, Exp(exp));

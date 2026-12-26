@@ -1063,100 +1063,6 @@ let tests = (
         );
       },
     ),
-    /* `type T(a) = t in e`: the parameters scope over `t` alone, and `T` over
-       `t` and `e`. */
-    test_case(
-      "type aliases are equal up to renaming their binders",
-      `Quick,
-      () => {
-        let parse = src =>
-          switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
-          | Some(e) => e
-          | None => fail("Failed to parse: " ++ src)
-          };
-        let same = (expected, src1, src2) => {
-          let (e1, e2) = (parse(src1), parse(src2));
-          let name = src1 ++ "  vs  " ++ src2;
-          check(bool, name, expected, Equality.semantic.exp(e1, e2));
-          check(
-            bool,
-            name ++ " (swapped)",
-            expected,
-            Equality.semantic.exp(e2, e1),
-          );
-        };
-        same(true, "type T(a) = a in 0", "type T(b) = b in 0");
-        same(
-          true,
-          "type T(a, b) = (a, b) in 0",
-          "type T(b, a) = (b, a) in 0",
-        );
-        same(
-          false,
-          "type T(a, b) = (a, b) in 0",
-          "type T(a, b) = (b, a) in 0",
-        );
-        same(
-          true,
-          "type T(a) = + N + C(a, T(a)) in 0",
-          "type S(b) = + N + C(b, S(b)) in 0",
-        );
-        same(true, "type T = + A(T) in 0", "type S = + A(S) in 0");
-        /* The parameter against an outer type of the other's name. */
-        same(
-          false,
-          "typfun a -> type T(a) = a in 0",
-          "typfun a -> type T(b) = a in 0",
-        );
-        same(
-          false,
-          "typfun a -> type T(b) = a in 0",
-          "typfun a -> type T(b) = b in 0",
-        );
-        /* A parameter is out of scope after the definition. */
-        same(
-          true,
-          "typfun a -> type T(a) = Int in (? : a)",
-          "typfun b -> type T(a) = Int in (? : b)",
-        );
-      },
-    ),
-    test_case(
-      "a type member's name is its label, and its parameters are binders",
-      `Quick,
-      () => {
-        let parse = src =>
-          switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
-          | Some(e) => e
-          | None => fail("Failed to parse: " ++ src)
-          };
-        let same = (expected, src1, src2) =>
-          check(
-            bool,
-            src1 ++ "  vs  " ++ src2,
-            expected,
-            Equality.semantic.exp(parse(src1), parse(src2)),
-          );
-        same(true, "{ type T(a) = a }", "{ type T(b) = b }");
-        same(false, "{ type T = Int }", "{ type S = Int }");
-        same(
-          true,
-          "(? : { type T(a) = a; let x : T(Int) })",
-          "(? : { type T(b) = b; let x : T(Int) })",
-        );
-        /* The member, not the outer alias, is what later items name. */
-        same(
-          true,
-          "type T = Int in { type T = Bool; let x : T = true }",
-          "type S = Int in { type T = Bool; let x : T = true }",
-        );
-        same(
-          true,
-          "type T = Int in (? : { type T = Bool; let x : T })",
-          "type S = Int in (? : { type T = Bool; let x : T })",
-        );
-      },
-    ),
     test_case(
       "Syntactic: a sum's entries compare in order, every one of them",
       `Quick,
@@ -1260,6 +1166,100 @@ let tests = (
           "another piece",
           false,
           Equality.syntactic.rul(rule(1), rule(2)),
+        );
+      },
+    ),
+    /* `type T(a) = t in e`: the parameters scope over `t` alone, and `T` over
+       `t` and `e`. */
+    test_case(
+      "type aliases are equal up to renaming their binders",
+      `Quick,
+      () => {
+        let parse = src =>
+          switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+          | Some(e) => e
+          | None => fail("Failed to parse: " ++ src)
+          };
+        let same = (expected, src1, src2) => {
+          let (e1, e2) = (parse(src1), parse(src2));
+          let name = src1 ++ "  vs  " ++ src2;
+          check(bool, name, expected, Equality.semantic.exp(e1, e2));
+          check(
+            bool,
+            name ++ " (swapped)",
+            expected,
+            Equality.semantic.exp(e2, e1),
+          );
+        };
+        same(true, "type T(a) = a in 0", "type T(b) = b in 0");
+        same(
+          true,
+          "type T(a, b) = (a, b) in 0",
+          "type T(b, a) = (b, a) in 0",
+        );
+        same(
+          false,
+          "type T(a, b) = (a, b) in 0",
+          "type T(a, b) = (b, a) in 0",
+        );
+        same(
+          true,
+          "type T(a) = + N + C(a, T(a)) in 0",
+          "type S(b) = + N + C(b, S(b)) in 0",
+        );
+        same(true, "type T = + A(T) in 0", "type S = + A(S) in 0");
+        /* The parameter against an outer type of the other's name. */
+        same(
+          false,
+          "typfun a -> type T(a) = a in 0",
+          "typfun a -> type T(b) = a in 0",
+        );
+        same(
+          false,
+          "typfun a -> type T(b) = a in 0",
+          "typfun a -> type T(b) = b in 0",
+        );
+        /* A parameter is out of scope after the definition. */
+        same(
+          true,
+          "typfun a -> type T(a) = Int in (? : a)",
+          "typfun b -> type T(a) = Int in (? : b)",
+        );
+      },
+    ),
+    test_case(
+      "a type member's name is its label, and its parameters are binders",
+      `Quick,
+      () => {
+        let parse = src =>
+          switch (Haz3lcore.Parser.to_term(src, ~root=Exp)) {
+          | Some(e) => e
+          | None => fail("Failed to parse: " ++ src)
+          };
+        let same = (expected, src1, src2) =>
+          check(
+            bool,
+            src1 ++ "  vs  " ++ src2,
+            expected,
+            Equality.semantic.exp(parse(src1), parse(src2)),
+          );
+        same(true, "{ type T(a) = a }", "{ type T(b) = b }");
+        same(false, "{ type T = Int }", "{ type S = Int }");
+        same(
+          true,
+          "(? : { type T(a) = a; let x : T(Int) })",
+          "(? : { type T(b) = b; let x : T(Int) })",
+        );
+        /* The member, not the outer alias, is what later items name. */
+        same(
+          true,
+          "type T = Int in { type T = Bool; let x : T = true }",
+          "type S = Int in { type T = Bool; let x : T = true }",
+        );
+        same(
+          true,
+          "type T = Int in (? : { type T = Bool; let x : T })",
+          "type S = Int in (? : { type T = Bool; let x : T })",
         );
       },
     ),

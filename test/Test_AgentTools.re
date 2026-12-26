@@ -87,7 +87,7 @@ let run_insert_at_program_boundary =
           ~before=z,
           Materialize.all(new_z, ~root=Exp),
         )
-        |> LocalReformat.go_region(~before_pieces),
+        |> LocalReformat.go_region(~root=Exp, ~before_pieces),
       );
     };
   };
@@ -5018,10 +5018,10 @@ let fn_sugar_tests = (
           ),
         );
         check_rendered(
-          "implicit_poly_module",
-          "module M : a -> Int = fun (x : a) -> 1 in M@<Int>(1)",
+          "implicit_typfun_module",
+          "module M : poly a -> a -> Int = fun (x : a) -> 1 in M@<Int>(1)",
           apply_and_render(
-            "module M : a -> Int = fun x -> 1 in M@<Int>(1)",
+            "module M : poly a -> a -> Int = fun x -> 1 in M@<Int>(1)",
             Update(Definition, "M", "fun (x : a) -> 1"),
           ),
         );

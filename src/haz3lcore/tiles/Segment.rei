@@ -17,8 +17,9 @@ let global_missing_shards_incr: t => list(Tile.t);
 let convex_grout: list(Piece.piece) => list(Grout.t);
 let snoc: (list('a), 'a) => list('a);
 let shape_affix: (Util.Direction.t, t, Nib.Shape.t) => Nib.Shape.t;
-/* [owed]: the delimiters unfinished forms around the segment still expect */
-let remold: (~shape: Nib.Shape.t=?, ~owed: list(Token.t)=?, t, Sort.t) => t;
+/* [owed]: the delimiters that the form around the segment still expects right
+   after it; none for a whole program, or where the form has its next one */
+let remold: (~shape: Nib.Shape.t=?, ~owed: list(Token.t), t, Sort.t) => t;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 /* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
    to its left */
@@ -79,15 +80,13 @@ let ptr_eq: (t, t) => bool;
 let same_pieces: (t, t) => bool;
 /* a tile ending in an item's `in` */
 let is_in_tile: Piece.t => bool;
-/* the segment's items: slices ending at its top-level `in`s and `;`s */
 /* the sort at which a program with that root sort is read */
 let root_sort: Sort.t => Sort.t;
+/* the segment's items: slices ending at its top-level `in`s and `;`s */
 let top_items: t => list(t);
 /* the new segment with the old one's pieces where they are equal, and the
    ids of the rest */
 let restore_identity_dirty: (t, t) => (t, Util.Id.Set.t);
-/* whether the second, the first remolded, has the same tiles */
-let same_tiles: (t, t) => bool;
 let map_deep: (t => t, Piece.segment) => t;
 let map_indents: (~f: (~blank: bool, Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;

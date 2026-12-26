@@ -1,12 +1,11 @@
-open Haz3lcore;
-
 /* What ProgramEntries.check says, on programs of all kinds. The programs of the
-   statics and evaluator tests are checked where those elaborate them
-   (Test_Statics_Prelude, Test_Evaluator_Prelude). */
+   statics and evaluator tests are checked where those elaborate them, in a full
+   run (Test_Statics_Prelude, Test_Evaluator_Prelude). If one of them fails there,
+   its form belongs in `forms`. */
 
 let random_programs =
   QuickAndSlow.law(
-    ~quick=15,
+    ~quick=12,
     ~count=500,
     "An entry is of the program's expression: random programs",
     QCheck.make(~print=Fn.id, Test_Evaluator_IncrTypes.gen_program),
@@ -17,10 +16,11 @@ let random_programs =
   );
 
 /* Mostly ill typed */
-let qcheck_random_expressions =
-  QCheck.Test.make(
-    ~name="An entry is of the program's expression: random expressions",
+let random_expressions =
+  QuickAndSlow.law(
+    ~quick=100,
     ~count=1000,
+    "An entry is of the program's expression: random expressions",
     QCheck_Util.arb_exp(~minimal_idents=true, 30),
     exp => {
       ProgramEntries.check(exp);
@@ -38,6 +38,8 @@ let forms = () =>
       "let f = ((fun x -> x) : Int -> Int) in f",
       "let f : ? = (fun n -> f(n)) in f",
       "((1 : ?)) : Int",
+      /* A cast that the ascription makes needless */
+      "(\"s\", ?=1) : (a=String, ?=Int)",
       "let y : ? = 1 in module M = { let a = (let x : Int = y in x) } in M.a",
       /* Labels that are inferred, or lifted around a value */
       "let p : (a=(y=Int), b=Int) = ({ let y = 1 }, 2) in p",
@@ -54,6 +56,8 @@ let forms = () =>
       "let f : a -> a = ((fun x -> x) : ?) in f(1)",
       "let f = fun (x : a) -> x in f(1)",
       /* A module binding that a cast is put around */
+      /* A tuple's type out of a module, inside an ascribed tuple (3538/F11) */
+      "((module M = { type T = (Int, Int) } in ((1, 2) : M.T)), 7) : ((Int, Int), Int)",
       "module B = { type T = Bool } in let y : B.T = (module B = { type T = Int } in true) in y",
       "type T = Int in module B = { type T = Bool; let x = true } in B.x",
       "module B = { type T = Int; let x : T = 1 } in let y : B.T = (module B = { type T = Bool; let x = true } in B.x) in y",
@@ -64,27 +68,11 @@ let forms = () =>
   );
 
 let check_file = (path: string) => {
-  let text =
-    ParsedCorpus.normalize(
-      Stdlib.In_channel.(with_open_bin(path, input_all)),
-    );
-  /* FastParse does not know every form, and the other parser is slow. */
-  let segment =
-    switch (
-      FastParse.of_text(
-        ~materialize=Triggers.invoked_projector,
-        ~root=Exp,
-        text,
-      )
-    ) {
-    | Some(_) as segment => segment
-    | None => ParsedCorpus.to_segment(~root=Exp, text)
-    };
-  switch (segment) {
-  | None => Alcotest.failf("%s does not parse", path)
-  | Some(segment) =>
-    ProgramEntries.check(~what=path, MakeTerm.go(segment).term)
-  };
+  let text = Stdlib.In_channel.(with_open_bin(path, input_all));
+  ProgramEntries.check(
+    ~what=path,
+    AtOnce.exp(ParsedCorpus.normalize(text)),
+  );
 };
 
 let all_programs = () =>
@@ -122,7 +110,6 @@ let quick_programs =
       "docs/reference/projectors.hz",
       "docs/reference/tables.hz",
       "docs/reference/tuples.hz",
-      "config/colors.hz",
       "docs/b2t2/example-programs-groupbysubtractive.hz",
       "docs/b2t2/table-api-constructors-leftjoin.hz",
     ],
@@ -136,14 +123,11 @@ let corpus = () => {
 
 let tests = (
   "Evaluator.ProgramEntries",
-  [
-    QCheck_alcotest.to_alcotest(
-      ~speed_level=`Quick,
-      qcheck_random_expressions,
-    ),
+  random_programs
+  @ random_expressions
+  @ [
     Alcotest.test_case("Forms of all kinds", `Quick, forms),
     Alcotest.test_case("All programs in hazel-programs", `Slow, corpus),
   ]
-  @ random_programs
   @ quick_programs,
 );

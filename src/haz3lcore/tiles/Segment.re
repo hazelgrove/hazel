@@ -226,16 +226,29 @@ let without_form = (sort: Sort.t, t: Tile.t): Tile.t =>
     t;
   };
 
-/* The tiles of [seg] that hold the placeholder operator mold of a mid-form
-   keyword's proper prefix (`t` of `then`, `te` of `test`) as the first content
-   of their line, where no open form before them, nor [owed], expects that
-   keyword: each with its operand form, so it starts something new as any
-   variable there does, rather than continuing the line above. */
+/* The tiles of [seg] that are a mid-form keyword's proper prefix (`t` of
+   `then`, `te` of `test`) as the first content of their line, where no open form
+   before them, nor [owed], expects that keyword: those with the placeholder
+   operator mold of such a prefix, and those already [pinned]. In
+   [remold_level] they take their operand form, so they start something new as
+   any variable there does, rather than continuing the line above. */
 let fresh_line_prefixes =
-    (~owed: list(Token.t), seg: t): Id.Map.t((Form.t, Sort.t)) => {
-  let begins = (tok, dt) =>
-    Token.length(tok) < Token.length(dt)
-    && String.sub(dt, ~pos=0, ~len=Token.length(tok)) == tok;
+    (~owed: list(Token.t), ~pinned: Id.Set.t, seg: t): Id.Set.t => {
+  let is_prefix = (t: Tile.t) =>
+    Id.Set.mem(pinned, t.id)
+    || (
+      switch (t.form) {
+      | TokInfix(tok) =>
+        Token.is_potential_operand(tok)
+        && List.mem(
+             Form.remold_candidates([tok], t.sort),
+             (Form.Tok(tok), t.sort),
+             ~equal=Poly.equal,
+           )
+      | Tok(_)
+      | Compound(_) => false
+      }
+    );
   /* [expected]: the keywords that the forms so far wait for */
   let rec go = (~expected, found, fresh, ps: t) =>
     switch (ps) {
@@ -245,18 +258,12 @@ let fresh_line_prefixes =
     | [Secondary(_) as p, ...ps] when Piece.is_space(p) =>
       go(~expected, found, fresh, ps)
     | [Grout(_), ...ps] => go(~expected, found, fresh, ps)
-    | [Tile({ form: TokInfix(tok), id, sort, _ }), ...ps]
+    | [Tile(t), ...ps]
         when
           fresh
-          && Token.is_potential_operand(tok)
-          && List.mem(
-               Form.remold_candidates([tok], sort),
-               (Form.Tok(tok), sort),
-               ~equal=Poly.equal,
-             )
-          && !List.exists(~f=begins(tok), expected) =>
-      let found = Id.Map.set(found, ~key=id, ~data=(Form.Tok(tok), sort));
-      go(~expected, found, false, ps);
+          && is_prefix(t)
+          && !List.exists(~f=Tile.begins_token(t), expected) =>
+      go(~expected, Id.Set.add(found, t.id), false, ps)
     | [Tile(t), ...ps] =>
       let r = Tile.r_shard(t);
       let missing =
@@ -266,7 +273,7 @@ let fresh_line_prefixes =
       go(~expected=missing @ expected, found, false, ps);
     | [Secondary(_) | Projector(_), ...ps] => go(~expected, found, false, ps)
     };
-  go(~expected=owed, Id.Map.empty, false, seg);
+  go(~expected=owed, Id.Set.empty, false, seg);
 };
 
 /* [t] heads a member of an enclosing member level in [parent_sorts]: a
@@ -425,70 +432,59 @@ and remold_owed = (acc: t, t: Tile.t, tl: t): t => {
   remold_onto([Tile(t), ...acc], r.shape, tl, r.sort);
 }
 /* A whole level, as [remold], with each fresh-line prefix in its operand
-   form: a convex grout holds its place while the level is remolded, as a
-   variable there would */
-and remold_level = (~shape=?, ~owed: list(Token.t)=[], seg: t, s: Sort.t): t => {
-  let rec go = (pinned: Id.Map.t(Tile.t)) => {
-    let hold = (p: Piece.t) =>
+   form: the level is remolded with a variable in its place that begins no
+   keyword, so that what is around it is molded as around any variable */
+and remold_level = (~shape=?, ~owed: list(Token.t), seg: t, s: Sort.t): t => {
+  let rec go = (pinned: Id.Set.t) => {
+    let hold = (originals, p: Piece.t) =>
       switch (p) {
-      | Tile({ id, _ }) when Id.Map.mem(pinned, id) =>
-        Piece.Grout({
-          id,
-          shape: Convex,
-        })
-      | p => p
+      | Tile(t) when Id.Set.mem(pinned, t.id) => (
+          Id.Map.set(originals, ~key=t.id, ~data=t),
+          Piece.Tile({
+            ...t,
+            form: Tok("x"),
+          }),
+        )
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => (originals, p)
       };
-    let restore = (p: Piece.t) =>
+    let restore = (originals, p: Piece.t) =>
       switch (p) {
-      | Grout({ id, _ }) when Id.Map.mem(pinned, id) =>
-        Piece.Tile(Id.Map.find_exn(pinned, id))
-      | p => p
+      | Tile({ id, sort, _ }) when Id.Map.mem(originals, id) =>
+        let t: Tile.t = Id.Map.find_exn(originals, id);
+        let form = Form.Tok(Tile.token(t, 0));
+        Piece.Tile(
+          Form.equal(t.form, form) && Sort.equal(t.sort, sort)
+            ? t
+            : {
+              ...t,
+              form,
+              sort,
+            },
+        );
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => p
       };
     let r =
-      Id.Map.is_empty(pinned)
-        ? remold(~shape?, seg, s)
-        : List.map(~f=restore, remold(~shape?, List.map(~f=hold, seg), s));
-    let fresh = fresh_line_prefixes(~owed, r);
-    if (Id.Map.is_empty(fresh)) {
-      r;
-    } else {
-      /* one that follows another may read as an operand because of it, and
-         shows as a prefix in the next pass only */
-      go(
-        List.fold_left(
-          ~f=
-            (pinned, p: Piece.t) =>
-              switch (p) {
-              | Tile(t) =>
-                switch (Id.Map.find(fresh, t.id)) {
-                | Some((form, sort)) =>
-                  let kept =
-                    Form.equal(t.form, form) && Sort.equal(t.sort, sort);
-                  Id.Map.set(
-                    pinned,
-                    ~key=t.id,
-                    ~data=
-                      kept
-                        ? t
-                        : {
-                          ...t,
-                          form,
-                          sort,
-                        },
-                  );
-                | None => pinned
-                }
-              | Grout(_)
-              | Secondary(_)
-              | Projector(_) => pinned
-              },
-          ~init=pinned,
-          seg,
-        ),
-      );
-    };
+      if (Id.Set.is_empty(pinned)) {
+        remold(~shape?, seg, s);
+      } else {
+        let (originals, held) =
+          List.fold_map(~f=hold, ~init=Id.Map.empty, seg);
+        List.map(~f=restore(originals), remold(~shape?, held, s));
+      };
+    /* Each pass decides anew: with one prefix an operand, the next may read as
+       a prefix where it read as an operand, and a `let` below may be another
+       form, which expects its `in`. What is before a prefix decides about it,
+       so the first ones are settled first, and this ends. */
+    let fresh = fresh_line_prefixes(~owed, ~pinned, r);
+    Id.Set.equal(fresh, pinned) ? r : go(fresh);
   };
-  go(Id.Map.empty);
+  go(Id.Set.empty);
 }
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
@@ -546,9 +542,10 @@ and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
                   != List.nth_exn(orig_mold.in_, l)
                   || has_stale_label(child)
                 )) {
-              /* no ~owed: the child's next shard is present, so the
-                 parent owes nothing between them */
+              /* the child's next shard is present, so [t] owes nothing
+                 between them */
               remold_level(
+                ~owed=[],
                 child,
                 List.nth_exn(remolded_mold.in_, l),
               );
@@ -971,6 +968,9 @@ and remold_rul = (acc: t, shape, seg: t): t =>
       | None =>
         // TODO: not sure whether we should add Rul to parent_sorts here
         switch (remold_exp_uni([], shape, seg, [])) {
+        /* a member's `let` that still owes its `=`, below a `case` without its
+           `end` */
+        | ([], _, _) when !Tile.has_end(Right, t) => remold_owed(acc, t, tl)
         | ([], shape, _) => remold_rul([hd, ...acc], shape, tl)
         | ([_, ..._] as remolded, shape, rest) =>
           remold_rul(remolded @ acc, shape, rest)
@@ -1316,22 +1316,26 @@ module Trim = {
   let add_grout = (shape: Nib.Shape.t, (wss, gs): t): t =>
     cons_g(Grout.mk_fits_shape(shape), (wss, gs));
 
-  /* The sparse pass looks for runs that this operation would change.
-     An unfitting junction keeps any one grout already present. */
-  let grout_count = (l, r) => Nib.Shape.fits(l, r) ? 0 : 1;
+  /* The sparse pass may skip precisely the junctions a whole
+     regrout would keep. A remold can change the required shape
+     without changing the number of grouts. */
+  let fits = (l, r, gs) =>
+    switch (gs) {
+    | [] => Nib.Shape.fits(l, r)
+    | [g] => Grout.fits_shape(g, l) && Grout.fits_shape(g, r)
+    | [_, _, ..._] => false
+    };
 
-  // assumes grout in trim fit r but may not fit l
   let regrout = ((l, r): Nibs.shapes, trim: t): t =>
-    if (grout_count(l, r) == 0) {
+    if (Nib.Shape.fits(l, r)) {
       let (_, gs) = trim;
       let extra = Option.to_list(Grout.redeem_space_from(gs));
       Aba.mk([List.concat(trim |> fst) @ extra], []);
     } else {
       let (_, gs) as merged = merge(trim);
-      switch (gs) {
-      | [] => add_grout(l, merged)
-      | [_, ..._] => merged
-      };
+      /* A `+` starts a sum in a type and follows an operand in
+         an expression. The old grout may no longer fit. */
+      fits(l, r, gs) ? merged : add_grout(l, strip_grout(merged));
     };
 
   let to_seg = (trim: t) =>
@@ -1396,21 +1400,19 @@ and regrout_affix =
    form? child segments are concave-bounded on both sides */
 let rec stale_in_seg = (seg: t): bool => {
   let conc = Nib.Shape.concave();
-  let rec go = (bound, n_grout, ps: list(Piece.t)) =>
+  let rec go = (bound, gs, ps: list(Piece.t)) =>
     switch (ps) {
-    | [] => Trim.grout_count(bound, conc) != n_grout
-    | [Piece.Secondary(_), ...tl] => go(bound, n_grout, tl)
-    | [Grout(_), ...tl] => go(bound, n_grout + 1, tl)
+    | [] => !Trim.fits(bound, conc, gs)
+    | [Piece.Secondary(_), ...tl] => go(bound, gs, tl)
+    | [Grout(g), ...tl] => go(bound, [g, ...gs], tl)
     | [Tile(t), ...tl] =>
       let (l, r) = Tile.shapes(t);
-      Trim.grout_count(bound, l) != n_grout
-      || tile_deep_stale(t)
-      || go(r, 0, tl);
+      !Trim.fits(bound, l, gs) || tile_deep_stale(t) || go(r, [], tl);
     | [Projector(pr), ...tl] =>
       let (l, r) = ProjectorCore.shapes(pr);
-      Trim.grout_count(bound, l) != n_grout || go(r, 0, tl);
+      !Trim.fits(bound, l, gs) || go(r, [], tl);
     };
-  go(conc, 0, seg);
+  go(conc, [], seg);
 }
 and tile_deep_stale = (t: Tile.t): bool =>
   List.exists(~f=stale_in_seg, t.children);
@@ -1427,7 +1429,11 @@ let stale_affix_ids =
   let flag = (acc, ~gs, ~prev, ~next) =>
     switch (gs) {
     | [_, ..._] =>
-      List.fold_left(~f=(acc, id) => Id.Set.add(acc, id), ~init=acc, gs)
+      List.fold_left(
+        ~f=(acc, g: Grout.t) => Id.Set.add(acc, g.id),
+        ~init=acc,
+        gs,
+      )
     | [] =>
       let add = (o, acc) =>
         switch (o) {
@@ -1437,7 +1443,7 @@ let stale_affix_ids =
       acc |> add(prev) |> add(next);
     };
   let close = (acc, bound, checking, gs, prev, ~l, ~next) =>
-    checking && Trim.grout_count(bound, l) != List.length(gs)
+    checking && !Trim.fits(bound, l, gs)
       ? flag(acc, ~gs, ~prev, ~next) : acc;
   /* checking: validate the run on close (not suf's caret-side run) */
   let (checking0, bound0) =
@@ -1459,7 +1465,7 @@ let stale_affix_ids =
     | [p, ...tl] =>
       switch (p) {
       | Piece.Secondary(_) => go(acc, bound, checking, gs, prev, tl)
-      | Grout(g) => go(acc, bound, checking, [g.id, ...gs], prev, tl)
+      | Grout(g) => go(acc, bound, checking, [g, ...gs], prev, tl)
       | Tile(t) =>
         let (l, r) = Tile.shapes(t);
         let acc =
@@ -1878,26 +1884,6 @@ let rec find_ctx = (seg: t, id: Id.t): option((t, int, Piece.t)) => {
       }
     };
   go(0, seg);
-};
-
-/* whether remolding [a] into [b] changed nothing: it keeps an unchanged
-   tile's record, under a new piece, and every piece that is no tile */
-let same_tiles = (a: t, b: t): bool => {
-  let same = (p: Piece.t, q: Piece.t) =>
-    switch (p, q) {
-    | (Tile(t), Tile(u)) => phys_equal(t, u)
-    | (Tile(_), Grout(_) | Secondary(_) | Projector(_))
-    | (Grout(_) | Secondary(_) | Projector(_), Tile(_)) => false
-    | (
-        Grout(_) | Secondary(_) | Projector(_),
-        Grout(_) | Secondary(_) | Projector(_),
-      ) =>
-      true
-    };
-  switch (List.for_all2(~f=same, a, b)) {
-  | Ok(same) => same
-  | Unequal_lengths => false
-  };
 };
 
 /* what a positional scan may step over — the choice is load-bearing */

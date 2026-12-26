@@ -131,7 +131,7 @@ type child_plan =
   | Shift(int)
   | Leave;
 
-let plan_tile = (full: Segment.t, t: Tile.t): list(child_plan) =>
+let plan_tile = (~root: Sort.t, full: Segment.t, t: Tile.t): list(child_plan) =>
   t.children
   |> List.map(~f=child =>
        switch (first_linebreak(child)) {
@@ -140,7 +140,8 @@ let plan_tile = (full: Segment.t, t: Tile.t): list(child_plan) =>
          if (Id.Map.is_empty(incomplete_ids(child))) {
            Fix;
          } else {
-           let canonical = Indentation.level_of(~target_id=lb_id, full);
+           let canonical =
+             Indentation.level_of(~root, ~target_id=lb_id, full);
            let delta = canonical - current;
            if (delta == 0) {
              Leave;
@@ -254,7 +255,8 @@ let follow_pasted_comments =
   };
 
 let go_region =
-    (~before_pieces: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
+    (~root: Sort.t, ~before_pieces: option(Id.Map.t(unit)), z: Zipper.t)
+    : Zipper.t =>
   switch (before_pieces) {
   | None => z
   | Some(before) =>
@@ -265,7 +267,7 @@ let go_region =
     switch (new_lbs) {
     | [] => z
     | [(first_id, first_cur), ..._] =>
-      let indent_map = Indentation.level_map(full);
+      let indent_map = Indentation.level_map(~root, full);
       let settled = Id.Map.is_empty(incomplete_ids(full));
       let targets =
         settled
@@ -293,7 +295,8 @@ let go_region =
     };
   };
 
-let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
+let go =
+    (~root: Sort.t, ~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
   switch (before) {
   | None => z
   | Some(before) =>
@@ -309,7 +312,7 @@ let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
       let plans =
         find_tiles(completed, full)
         |> List.filter_map(~f=(t: Tile.t) => {
-             let child_plans = plan_tile(full, t);
+             let child_plans = plan_tile(~root, full, t);
              List.exists(
                ~f=
                  fun
@@ -321,7 +324,7 @@ let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
                ? Some((t.id, child_plans)) : None;
            })
         |> Id.Map.of_list;
-      let indent_map = lazy(Indentation.level_map(full));
+      let indent_map = lazy(Indentation.level_map(~root, full));
       Id.Map.is_empty(plans)
         ? z
         : ZipperBase.MapSegment.go(apply_plans(~indent_map, plans), z)
@@ -332,15 +335,25 @@ let go = (~before: option(Id.Map.t(unit)), z: Zipper.t): Zipper.t =>
 /* Bracket an edit with the completion trigger: snapshot incomplete
    tiles, run the edit, re-indent what it completed */
 let around =
-    (~enabled: bool, z: Zipper.t, f: Zipper.t => option(Zipper.t))
+    (
+      ~root: Sort.t,
+      ~enabled: bool,
+      z: Zipper.t,
+      f: Zipper.t => option(Zipper.t),
+    )
     : option(Zipper.t) => {
   let before = snapshot(~enabled, z);
-  f(z) |> Option.map(~f=go(~before));
+  f(z) |> Option.map(~f=go(~root, ~before));
 };
 
 let around_res =
-    (~enabled: bool, z: Zipper.t, f: Zipper.t => result(Zipper.t, 'e))
+    (
+      ~root: Sort.t,
+      ~enabled: bool,
+      z: Zipper.t,
+      f: Zipper.t => result(Zipper.t, 'e),
+    )
     : result(Zipper.t, 'e) => {
   let before = snapshot(~enabled, z);
-  f(z) |> Result.map(~f=go(~before));
+  f(z) |> Result.map(~f=go(~root, ~before));
 };

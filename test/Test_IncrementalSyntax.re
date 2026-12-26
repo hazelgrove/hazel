@@ -108,7 +108,7 @@ let nested_sort = () => {
   let (shapes, rows) = (Id.Map.empty, Id.Map.empty);
   let measured = M.program(~root=Exp, seg, shapes, rows);
   let before = chunked_view(~shapes, ~rows, ~term_data, measured);
-  let id = CorpusUtil.tile(";", seg);
+  let id = List.hd_exn(EditingPrelude.find_tiles(Tile.is_semi, seg)).id;
   let d = Id.Map.find_exn(term_data, id);
   let term_data =
     Id.Map.set(

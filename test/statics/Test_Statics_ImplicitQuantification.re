@@ -1341,6 +1341,39 @@ y@<Int>|},
       },
     ),
     test_case(
+      "a `module` quantifies nothing, and the lines of its signature do",
+      `Quick,
+      () => {
+        let stack = "type Stack(a) = { let empty : [a]; let push : a -> [a] -> [a] } in ";
+        let def = " = { let empty = []; let push = fun x -> fun s -> x::s } in ";
+        /* Nothing binds the `a`, neither of an annotation nor of a definition,
+           at a module and at one in a module. */
+        List.iter(
+          ~f=has_error,
+          [
+            stack ++ "module M : Stack(a)" ++ def ++ "M",
+            "module M = fun (x : a) -> x in M",
+            "module N = { module M : [a] = [] } in N",
+            "module N = { module M = fun (x : a) -> x } in N",
+          ],
+        );
+        List.iter(
+          ~f=no_errors,
+          [
+            stack
+            ++ "module M : poly a -> Stack(a)"
+            ++ def
+            ++ "(M@<Int>).push(1)((M@<Int>).empty)",
+            stack ++ "module M : Stack(Int)" ++ def ++ "M.push(1)(M.empty)",
+            "module M : { let id : a -> a } = { let id = fun x -> x } in M.id@<Int>(1)",
+            "module N = { module M : { let id : a -> a } = { let id = fun x -> x } } in N.M.id@<Int>(1)",
+            "module M = { let id : a -> a = fun x -> x } in M.id@<Int>(1)",
+            stack ++ "let m : Stack(a)" ++ def ++ "(m@<Int>).empty",
+          ],
+        );
+      },
+    ),
+    test_case(
       "a module literal checked against a quantified signature gets an implicit typfun (2955/F9)",
       `Quick,
       () => {
@@ -2186,6 +2219,13 @@ let y : O.I.T = ? in y|},
               "module a = { type T = Int } in let id : poly a -> a -> a = typfun a -> fun x -> x in id(1)",
               ["e.g. id@<Int>"],
             ),
+            /* a `poly` that is not finished: a binder without a name takes a
+               type too, and `poly ?` does not say how many it takes */
+            (
+              "let k : poly a, ? -> a -> a = ? in k(1)",
+              ["e.g. k@<Int, Int>"],
+            ),
+            ("let k : poly ? -> Int = ? in k + 1", []),
             /* no type argument helps */
             ("let id : a -> a = fun x -> x in let y : Int = id in y", []),
             ("let f : Int -> Int = fun x -> x in let y : Int = f in y", []),

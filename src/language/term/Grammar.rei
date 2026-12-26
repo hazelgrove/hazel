@@ -324,7 +324,7 @@ module Factory:
       let list_lit:
         (
           ~ann: DefaultAnnotation.t=?,
-          ~ty: typ_t(DefaultAnnotation.t)=?,
+          ~ty: typ_t(DefaultAnnotation.t),
           list(exp_t(DefaultAnnotation.t))
         ) =>
         exp_t(DefaultAnnotation.t);
@@ -531,7 +531,7 @@ module Factory:
       let cons:
         (
           ~ann: DefaultAnnotation.t=?,
-          ~ty: typ_t(DefaultAnnotation.t)=?,
+          ~ty: typ_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t)
         ) =>
@@ -539,7 +539,7 @@ module Factory:
       let list_concat:
         (
           ~ann: DefaultAnnotation.t=?,
-          ~ty: typ_t(DefaultAnnotation.t)=?,
+          ~ty: typ_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t)
         ) =>
@@ -998,7 +998,7 @@ module UnitGrammar: {
       (~ann: unit=?, Language__DrvGrammar.any_t(unit), DrvSort.t) =>
       exp_t(unit);
     let list_lit:
-      (~ann: unit=?, ~ty: typ_t(unit)=?, list(exp_t(unit))) => exp_t(unit);
+      (~ann: unit=?, ~ty: typ_t(unit), list(exp_t(unit))) => exp_t(unit);
     let constructor:
       (~ann: unit=?, string, option(option(typ_t(unit)))) => exp_t(unit);
     let fn:
@@ -1070,10 +1070,10 @@ module UnitGrammar: {
     let projector:
       (~ann: unit=?, projector_data, exp_t(unit)) => exp_t(unit);
     let cons:
-      (~ann: unit=?, ~ty: typ_t(unit)=?, exp_t(unit), exp_t(unit)) =>
+      (~ann: unit=?, ~ty: typ_t(unit), exp_t(unit), exp_t(unit)) =>
       exp_t(unit);
     let list_concat:
-      (~ann: unit=?, ~ty: typ_t(unit)=?, exp_t(unit), exp_t(unit)) =>
+      (~ann: unit=?, ~ty: typ_t(unit), exp_t(unit), exp_t(unit)) =>
       exp_t(unit);
     let un_op: (~ann: unit=?, Operators.op_un, exp_t(unit)) => exp_t(unit);
     let bin_op:

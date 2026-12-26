@@ -1067,9 +1067,9 @@ module Partition = {
         /* the chain owns the trivia around it, which can start above
            [r0]: a blank line cuts there, and what is above it is in a
            chunk already */
-        let end_ = cl.offset + Array.length(cl.pieces);
-        push_range(b, lv.pieces, r0, cl.offset);
-        level(b, cl, max(0, r0 - cl.offset), min(r1, end_) - cl.offset);
+        let (start, end_) = lv.spans[k].core;
+        push_range(b, lv.pieces, r0, start);
+        level(b, cl, max(0, r0 - start), min(r1, end_) - start);
         push_range(b, lv.pieces, end_, r1);
       | None =>
         name(b, lv.spans[k].anchor);

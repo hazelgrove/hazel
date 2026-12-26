@@ -104,13 +104,14 @@ let cast_unless_equal: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
    what the members of a module are: the type it has there, and the expression cast
    to it, for evaluation to know. */
 let at_unknown: (Ctx.t, ~ana: Typ.t, Exp.t, Typ.t) => option((Typ.t, Exp.t));
-let ascribe_argument: (Ctx.t, Exp.t, Typ.t, Typ.t) => Exp.t;
-let ascribe_argument_of: (Ctx.t, ~fn: Exp.t, Exp.t, Typ.t, Typ.t) => Exp.t;
+let ascribe_argument: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
+let ascribe_argument_of: (Ctx.t, ~fn: Exp.t, Typ.t, Exp.t, Typ.t) => Exp.t;
 let ascribe_element: (Ctx.t, Typ.t, Exp.t, Typ.t) => Exp.t;
 let ascribe_constructor: Exp.t => Exp.t;
 let ascribe_pat: (Ctx.t, Pat.t, Typ.t) => Pat.t;
 let cast_param: (Ctx.t, Pat.t, Typ.t) => Pat.t;
 let settled_elem_typ: (Ctx.t, Typ.t) => option(Typ.t);
+let carried_elem_typ: (Ctx.t, Typ.t, list(Typ.t)) => option(Typ.t);
 let without_inserted_casts: Pat.t => Pat.t;
 let ascribe_branch:
   (Ctx.t, ~marks: list(Mark.t), ~met: Typ.t, Exp.t, Typ.t) => Exp.t;

@@ -81,7 +81,7 @@ module Update = {
     | Cut
     | Move(_)
     | Select(_)
-    | Unselect(_)
+    | Unselect
     | Destruct(_)
     | Insert(_)
     | Put_down
@@ -175,7 +175,7 @@ module Update = {
                  Escape(_) |
                  EscapeToLineEnd(_),
                )
-             | Unselect(_)
+             | Unselect
              | Structural(_)
              | Probe(_) => Never
              };
@@ -817,7 +817,7 @@ module View = {
         ~pending_eval_ids: list(Id.t)=[],
         ~show_active_eval: bool=false,
         ~expand_selection=?,
-        ~shown=false,
+        ~shown,
         model: Model.t,
       ) => {
     let selected = EditMode.is_active(edit_mode);

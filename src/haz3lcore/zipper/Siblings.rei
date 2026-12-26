@@ -3,7 +3,7 @@ type t = (Segment.t, Segment.t);
 let zip: (~sel: Segment.t=?, t) => list(Base.piece);
 let prepend: (Util.Direction.t, Segment.t, t) => t;
 let concat: list(t) => t;
-let remold: (~owed: list(Token.t)=?, t, Sort.t) => t;
+let remold: (~owed: list(Token.t), t, Sort.t) => t;
 let shapes: t => (Nib.Shape.t, Nib.Shape.t);
 let push: (Util.Direction.t, Piece.t, t) => t;
 let pop: (Util.Direction.t, t) => option((Piece.t, t));

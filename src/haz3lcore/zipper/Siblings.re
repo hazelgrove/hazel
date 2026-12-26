@@ -21,10 +21,10 @@ let concat = (sibss: list(t)): t =>
   |> Tuple2.map_snd(~f=List.concat);
 
 /* [sibs] itself when nothing changes */
-let remold = (~owed=[], (pre, _) as sibs: t, s: Sort.t): t => {
+let remold = (~owed, (pre, _) as sibs: t, s: Sort.t): t => {
   let seg = zip(sibs);
   let remolded = Segment.remold(~owed, seg, s);
-  Segment.same_tiles(seg, remolded)
+  Segment.same_pieces(seg, remolded)
     ? sibs : unzip(List.length(pre), remolded);
 };
 

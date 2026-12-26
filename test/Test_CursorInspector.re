@@ -83,15 +83,7 @@ let view_of = (~sidebar=false, ~inject_global, info: Info.t): H.t => {
       ? Web.ProblemSidebar.problem_status_view(~globals, info)
       : (
         switch (info) {
-        | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
-          Web.CursorInspector.typ_view(
-            ~globals,
-            ~ctx,
-            cls,
-            ~marks,
-            ~message,
-            ~warnings,
-          )
+        | InfoTyp(info) => Web.CursorInspector.typ_view(~globals, info)
         | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>
           Web.CursorInspector.tpat_view(
             ~globals,
@@ -1361,15 +1353,8 @@ let tests = (
           Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
         let render_typ = (info: Info.t): string =>
           switch (info) {
-          | InfoTyp({ cls, marks, message, ctx, warnings, _ }) =>
-            Web.CursorInspector.typ_view(
-              ~globals,
-              ~ctx,
-              cls,
-              ~marks,
-              ~message,
-              ~warnings,
-            )
+          | InfoTyp(info) =>
+            Web.CursorInspector.typ_view(~globals, info)
             |> H.unsafe_convert_exn
             |> H.inner_text
           | InfoTPat({ cls, marks, message, ctx, warnings, _ }) =>

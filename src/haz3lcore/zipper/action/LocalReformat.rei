@@ -15,11 +15,18 @@ let snapshot_pieces: (~enabled: bool, Zipper.t) => option(Id.Map.t(unit));
 let follow_pasted_comments:
   (~before_pieces: option(Id.Map.t(unit)), ZipperBase.t) => ZipperBase.t;
 let go_region:
-  (~before_pieces: option(Id.Map.t(unit)), Zipper.t) => Zipper.t;
-let go: (~before: option(Id.Map.t(unit)), Zipper.t) => Zipper.t;
+  (~root: Sort.t, ~before_pieces: option(Id.Map.t(unit)), Zipper.t) =>
+  Zipper.t;
+let go:
+  (~root: Sort.t, ~before: option(Id.Map.t(unit)), Zipper.t) => Zipper.t;
 let around:
-  (~enabled: bool, Zipper.t, Zipper.t => option(Zipper.t)) =>
+  (~root: Sort.t, ~enabled: bool, Zipper.t, Zipper.t => option(Zipper.t)) =>
   option(Zipper.t);
 let around_res:
-  (~enabled: bool, Zipper.t, Zipper.t => Core.result(Zipper.t, 'e)) =>
+  (
+    ~root: Sort.t,
+    ~enabled: bool,
+    Zipper.t,
+    Zipper.t => Core.result(Zipper.t, 'e)
+  ) =>
   Core.result(Zipper.t, 'e);
