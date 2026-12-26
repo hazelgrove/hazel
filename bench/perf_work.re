@@ -141,15 +141,16 @@ let editor_calls = () =>
           } else {
             [];
           };
-        cold @ List.map(
-          ((label, actions)) => {
-            let copy = fresh_copy(z);
-            prime(copy);
-            let changed = perform(copy, actions);
-            count(label, () => prime(changed));
-          },
-          [("move", move), ("edit", edit)],
-        );
+        cold
+        @ List.map(
+            ((label, actions)) => {
+              let copy = fresh_copy(z);
+              prime(copy);
+              let changed = perform(copy, actions);
+              count(label, () => prime(changed));
+            },
+            [("move", move), ("edit", edit)],
+          );
       },
       [100, 500],
     )

@@ -133,10 +133,22 @@ but not the comment.
 
 ### What it measures
 
-**Editor work** (`bench/perf_work.re`). The four `editor_calls` entries
-measure the same primed `let100` and `let500` move and edit passes as the
-timing harness. Each starts after the action and counts calls through
-`CachedStatics` and `CachedSyntax`. The js_of_ocaml runtime stubs OCaml's GC
+**Editor work** (`bench/perf_work.re`). The `editor_calls` entries count
+function calls in the editor pipeline.
+
+- `let100/cold/statics` and `let100/cold/syntax` count the two passes
+  separately. Both use the same copy with fresh ids that no memo table has
+  seen. Syntax uses the result of the statics pass. Making the copy is
+  outside both counts.
+- `move` and `edit` count `CachedStatics` and `CachedSyntax` together after
+  one action on a primed `let100` or `let500`, as in the timings below.
+
+The report used to time `let100/cold` first in each fresh Node process,
+while V8 was still compiling the passes. In one run the first three statics
+passes took 33, 23 and 18 ms, settling near 17 ms. Only the second pass
+counted. Counting calls avoids this variation without adding warmup rounds.
+
+The js_of_ocaml runtime stubs OCaml's GC
 counters, so the harness uses Node's local Inspector with V8 precise coverage
 and sums function entry counts in the bundle. Timing runs use a separate
 process without profiling, and so does the profiling itself, apart from the
@@ -247,10 +259,10 @@ in the steps when it matters.
 **Timings** (noisy, `bench/hazel_bench.re`). Wall time of:
 
 - the editor's derived-data pipeline, a whole `CachedStatics` pass followed by
-  a whole `CachedSyntax` pass, on generated chains of 100 and 500 `let`s, in
-  three scenarios: `cold` (a copy with fresh ids, which no memo table has seen,
-  as when a program is loaded), `move` (after one cursor move on a primed
-  program) and `edit` (after editing one literal of a primed program). In
+  a whole `CachedSyntax` pass, on generated chains of 100 and 500 `let`s.
+  Both sizes time `move` (after one cursor move on a primed program) and
+  `edit` (after editing one literal of a primed program). Only `let500` times
+  `cold` (a copy with fresh ids, as when a program is loaded). In
   `move` and `edit` most of the pass is memo hits, so they also show a
   regression in the memo tables. (An earlier `warm` scenario, a pass over an
   unchanged primed program, showed nothing `move` does not, and was dropped.)
@@ -278,10 +290,7 @@ times as diagnostic and use the step counts for regression detection.
 Standalone runs can still force collections with `--expose-gc`.
 
 Each round starts a fresh Node process. It runs each benchmark once to warm
-up, then `--reps` times and keeps the median. The first benchmark,
-`let100/cold`, can still be getting faster as V8 compiles the passes. In
-one run its first three statics passes took 33, 23 and 18 ms, settling
-near 17 ms. With the PR defaults only the second pass counted.
+up, then `--reps` times and keeps the median.
 The report runs `--rounds` rounds per side (both default to
 `perf_report.py`'s argument defaults), alternating base and head (base, head,
 head, base, ...) on the same runner, so drift lands on both. A benchmark that
@@ -388,6 +397,8 @@ dune build --profile release ./bench/perf_work.bc.js ./bench/perf_incr.bc.js \
   ./bench/hazel_bench.bc.js
 node --stack-size=8192 _build/default/bench/perf_work.bc.js \
   --out work.json hazel-programs bench/eval-bench.hz
+node --stack-size=8192 _build/default/bench/perf_work.bc.js \
+  --editor-calls --out editor.json
 node --expose-gc --stack-size=8192 _build/default/bench/perf_incr.bc.js \
   --reps 3 --out incr.json hazel-programs bench/eval-bench.hz
 node --expose-gc --stack-size=8192 _build/default/bench/hazel_bench.bc.js \
@@ -402,9 +413,9 @@ benchmark as JSON the same way.
 
 ### When the report flags something
 
-- **Editor work went up:** a primed editor pass makes more function calls,
-  e.g. a memo table hits less or does more work on each hit. Profile that
-  `move` or `edit` pass for the extra calls and allocations.
+- **Editor work went up:** profile the named pass for extra calls and
+  allocations. On a `move` or `edit`, check whether a memo table hits less
+  or does more work on each hit.
 - **Evaluator work counts went up:** the evaluator does more steps on those
   programs. If it is intended (a semantics change, say), say so in the PR. If the budget
   programs moved too, `Test_PerfBudgets` will already have asked you to raise
