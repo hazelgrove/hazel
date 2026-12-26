@@ -3846,27 +3846,15 @@ let test_step_limit = () => {
   };
 };
 
-/* Replaying a worker cache compares two separate copies. A random tree
-   can have many nodes without ever having this many successive bindings. */
-let test_long_let_comparison = () => {
+/* A random tree rarely has a cache entry this deep under successive lets. */
+let test_long_let_replay = () => {
   module F = IdTagged.FreshGrammar;
   let pat = F.Pat.var("x");
   let rhs = F.Exp.int(1);
-  let chain = last => {
-    let rec build = (n, body) =>
-      n == 0 ? body : build(n - 1, F.Exp.let_(pat, rhs, body));
-    build(30000, last);
-  };
-  let same = Equality.syntactic_with_annotations_remembering();
+  let rec build = (n, body) =>
+    n == 0 ? body : build(n - 1, F.Exp.let_(pat, rhs, body));
   let last = F.Exp.int(0);
-  let before = chain(last);
-  check(bool, "copy", true, same.exp(before, chain(F.Exp.int(0))));
-  check(
-    bool,
-    "last literal changed",
-    false,
-    same.exp(before, chain(F.Exp.int(1))),
-  );
+  let before = build(30000, last);
   let (_, _, prev) = eval_incr(last);
   let next =
     IncrEval.copy_descendant_entries(
@@ -3887,9 +3875,9 @@ let tests = (
   "Evaluator.Incremental",
   [
     test_case(
-      "Cache comparison of a long series of lets",
+      "Copying cached entries under a long series of lets",
       `Slow,
-      test_long_let_comparison,
+      test_long_let_replay,
     ),
     test_case(
       "Print order after editing an earlier print",

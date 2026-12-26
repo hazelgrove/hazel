@@ -221,25 +221,7 @@ let equality_with =
         switch (recall(answers, e2)) {
         | Some(answer) => answer
         | None =>
-          /* A worker gets separate copies of the program and its cache.
-             On a long file, remembering an answer after each let body
-             returns would exhaust the browser stack. Compare those bodies
-             inside out, so exp_forms finds each body's answer ready. As
-             above, only comparisons independent of binders have a memory. */
-          let rec bodies = (pending, a: Exp.t, b: Exp.t) =>
-            switch (a.term, b.term) {
-            | (Let(_, _, x), Let(_, _, y)) when !phys_equal(x, y) =>
-              let table = answers_for(exps, x);
-              switch (recall(table, y)) {
-              | Some(_) => pending
-              | None => bodies([(table, x, y), ...pending], x, y)
-              };
-            | _ => pending
-            };
-          List.iter(bodies([], e1, e2), ~f=((table, x, y)) =>
-            ignore(note(table, y, exp_forms(alphas_exp, alphas_typ, x, y)))
-          );
-          note(answers, e2, exp_forms(alphas_exp, alphas_typ, e1, e2));
+          note(answers, e2, exp_forms(alphas_exp, alphas_typ, e1, e2))
         };
       }
     }
