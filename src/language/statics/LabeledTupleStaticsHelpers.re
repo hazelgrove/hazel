@@ -494,8 +494,9 @@ let is_constructed_exp = (ctx: Ctx.t, e: Exp.t): bool => {
     | Module(_)
     | ModuleExp(_) => None
     };
-  switch (name) {
-  | Some(name) => Option.is_none(Ctx.shadowing_var(ctx, name))
+  switch (Option.map(name, ~f=Ctx.lookup_value(ctx))) {
+  | Some(Some(Constructor(_)) | None) => true
+  | Some(Some(Variable(_)))
   | None => false
   };
 };
