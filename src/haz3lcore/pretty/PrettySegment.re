@@ -226,28 +226,39 @@ let strip_whitespace = (seg: Segment.t): list(Piece.t) =>
   List.filter(~f=p => !Piece.is_whitespace(p), seg);
 
 /* Detect blank lines in original segment.
-   Returns a set of piece IDs that had a blank line (2+ newlines) before them.
+   Returns a set of piece IDs that had a blank line (2+ newlines) before them,
+   also inside tiles.
    Uses IDs rather than sequential position so that tile decomposition
    (which splits one tile into multiple shard pieces sharing the same ID)
    doesn't cause misalignment. */
 let classify_blank_lines = (seg: Segment.t): Id.Map.t(unit) => {
-  let (_, set) =
-    List.fold_left(
-      ~f=
-        ((newline_count, set), p) =>
-          if (Piece.is_whitespace(p)) {
-            (Piece.is_linebreak(p) ? newline_count + 1 : newline_count, set);
-          } else {
-            (
-              0,
-              newline_count >= 2
-                ? Id.Map.set(set, ~key=Piece.id(p), ~data=()) : set,
-            );
-          },
-      ~init=(0, Id.Map.empty),
-      seg,
-    );
-  set;
+  let rec go = (set, seg: Segment.t) => {
+    let (_, set) =
+      List.fold_left(
+        ~f=
+          ((newline_count, set), p: Piece.t) =>
+            if (Piece.is_whitespace(p)) {
+              (
+                Piece.is_linebreak(p) ? newline_count + 1 : newline_count,
+                set,
+              );
+            } else {
+              let set =
+                newline_count >= 2
+                  ? Id.Map.set(set, ~key=Piece.id(p), ~data=()) : set;
+              switch (p) {
+              | Tile(t) => (0, List.fold_left(t.children, ~init=set, ~f=go))
+              | Grout(_)
+              | Secondary(_)
+              | Projector(_) => (0, set)
+              };
+            },
+        ~init=(0, set),
+        seg,
+      );
+    set;
+  };
+  go(Id.Map.empty, seg);
 };
 
 let is_comment = (p: Piece.t): bool =>
