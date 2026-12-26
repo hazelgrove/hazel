@@ -7,6 +7,7 @@ type flight = {
   request_id: int,
   view_id: int,
   input: WorkerProgram.input(Segment.t),
+  mutable base: option((int, PageReply.t)),
   mutable reply: option(PageReply.t),
 };
 let current: ref(option(flight)) = ref(None);
@@ -18,8 +19,14 @@ let deliver = (~refresh, request_id, reply) =>
         f.request_id == request_id
         && !WorkerClient.is_abandoned(request_id)
         && Option.is_none(f.reply) =>
-    f.reply = Some(reply);
-    refresh();
+    Option.iter(
+      PageReply.expand(f.base, reply),
+      ~f=full => {
+        f.base = None;
+        f.reply = Some(full);
+        refresh();
+      },
+    )
   | _ => ()
   };
 
@@ -33,13 +40,17 @@ let policy =
   );
 
 let prepare =
-    (~settings, ~requests, cell: CellEditor.Model.t): CellEditor.Model.t => {
+    (~settings, ~show_incremental_deco, ~requests, cell: CellEditor.Model.t)
+    : CellEditor.Model.t => {
   let result = cell.result;
   let { editor, statics, view_id, _ }: CodeEditable.Model.t = cell.editor;
   let z = editor.state.zipper;
   let root = editor.root;
   let source = CompletionQuery.engine_seg(~syntax=editor.syntax, z);
-  let question = PageReply.question(editor);
+  let question = {
+    ...PageReply.question(editor),
+    show_incremental_deco,
+  };
   let input: WorkerProgram.input(Segment.t) = {
     question: Some(question),
     program: Pieces(source, root),
@@ -65,7 +76,23 @@ let prepare =
       )
     | _ =>
       let check_only =
-        Option.is_some(same) && !EvalResult.Model.eval_is_pending(result);
+        Option.exists(same, ~f=f =>
+          Option.exists(f.input.question, ~f=q =>
+            Bool.equal(q.show_incremental_deco, show_incremental_deco)
+          )
+        )
+        && !EvalResult.Model.eval_is_pending(result);
+      let base =
+        switch (current^) {
+        | Some(f)
+            when
+              f.view_id == view_id && !WorkerClient.is_abandoned(f.request_id) =>
+          switch (f.reply) {
+          | Some(reply) => Some((f.request_id, reply))
+          | None => f.base
+          }
+        | _ => None
+        };
       let request_id =
         EvalRequest.queue(
           requests,
@@ -78,6 +105,7 @@ let prepare =
                 Some({
                   ...question,
                   check_only,
+                  previous: Option.map(base, ~f=fst),
                 }),
             },
             prev:
@@ -89,6 +117,7 @@ let prepare =
           request_id,
           view_id,
           input,
+          base,
           reply: None,
         });
       let waiting =

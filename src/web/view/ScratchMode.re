@@ -1222,6 +1222,7 @@ module Update = {
 
   let calculate =
       (
+        ~show_incremental_deco=false,
         ~settings,
         ~autoprobe_mode,
         ~schedule_action,
@@ -1250,7 +1251,12 @@ module Update = {
         remote
           ? (
             StaticsMode.Remote,
-            SlideCheck.prepare(~settings, ~requests, editor),
+            SlideCheck.prepare(
+              ~settings,
+              ~show_incremental_deco,
+              ~requests,
+              editor,
+            ),
           )
           : (
             CodeWithStatics.StaticsDebounce.consume(

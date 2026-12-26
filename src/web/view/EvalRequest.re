@@ -54,7 +54,7 @@ let send = (~checked=(_, _) => (), t, ~pos_of_key, ~dispatch) =>
         ),
       ~on_ack=
         List.iter(~f=((key, value: WorkerProgram.value)) =>
-          if (!WorkerProgram.checks_only(value.input)) {
+          if (Option.is_none(value.input.question)) {
             answer(key, StartStreamingEval);
           }
         ),

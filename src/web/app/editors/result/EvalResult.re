@@ -408,6 +408,18 @@ module Update = {
         };
       };
 
+    /* On a slide the check already schedules a frame. Advance the
+       pending indicator with that frame instead of redrawing on Ack. */
+    let result =
+      switch (result) {
+      | OldValue(ProgramResult.ResultPending(AwaitingWorkerAck))
+          when
+            remote
+            && !Haz3lcore.CachedStatics.outdated(statics)
+            && Calc.get_value(settings).dynamics =>
+        Calc.NewValue(ProgramResult.evaluating)
+      | _ => result
+      };
     let streaming_outbox =
       streaming_outbox
       |> {

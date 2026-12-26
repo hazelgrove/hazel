@@ -19,20 +19,20 @@ let requires = (action: CodeEditable.Update.t, z) =>
   | ContextMenu(_)
   | DebugConsole(_) => false
   };
-let notice = () => {
+let notice = message => {
   let d = Dom_html.document;
   let node = Dom_html.createDiv(d);
   node##.className := Js.string("command-notice");
   node##setAttribute(Js.string("role"), Js.string("status"));
-  node##.textContent :=
-    Js.some(Js.string("Still checking types. Skipped one command."));
+  node##.textContent := Js.some(Js.string(message));
   Dom.appendChild(d##.body, node);
-  ignore(
-    Dom_html.window##setTimeout(
-      Js.wrap_callback(() => Dom.removeChild(d##.body, node)),
-      Js.float(3000.),
-    ),
-  );
+  () => Dom.removeChild(d##.body, node);
+};
+let dismiss = ref(() => ());
+let clear = () => {
+  pending := None;
+  dismiss^();
+  dismiss := (() => ());
 };
 
 let hold = (~arm, action, model: CodeEditable.Model.t) => {
@@ -47,7 +47,7 @@ let hold = (~arm, action, model: CodeEditable.Model.t) => {
     Queue.enqueue(w.following, action);
     true;
   | _ =>
-    pending := None;
+    clear();
     if (WorkerClient.slides^
         && CachedStatics.outdated(model.statics)
         && Option.is_none(model.statics.catch_up)
@@ -68,33 +68,45 @@ let hold = (~arm, action, model: CodeEditable.Model.t) => {
   };
 };
 let flush = (~dispatch, ~drop, w) => {
-  pending := None;
+  clear();
   if (drop) {
-    notice();
+    let close = notice("Still checking types. Skipped one command.");
+    ignore(
+      Dom_html.window##setTimeout(Js.wrap_callback(close), Js.float(3000.)),
+    );
   } else {
     dispatch(w.command);
   };
   Queue.iter(w.following, ~f=dispatch);
 };
-let arm = (~dispatch, w) =>
-  ignore(
-    Dom_html.window##setTimeout(
-      Js.wrap_callback(() =>
-        if (Option.exists(pending^, ~f=phys_equal(w))
-            && !WorkerClient.is_abandoned(w.request_id)) {
-          flush(~dispatch, ~drop=true, w);
-        }
+let arm = (~dispatch, w) => {
+  let later = (ms, f) =>
+    ignore(
+      Dom_html.window##setTimeout(
+        Js.wrap_callback(() =>
+          if (Option.exists(pending^, ~f=phys_equal(w))) {
+            if (WorkerClient.is_abandoned(w.request_id)) {
+              clear();
+            } else {
+              f();
+            };
+          }
+        ),
+        Js.float(ms),
       ),
-      Js.float(2000.),
-    ),
+    );
+  later(300., () =>
+    dismiss := notice("Checking types. Your keys are queued.")
   );
+  later(2000., () => flush(~dispatch, ~drop=true, w));
+};
 
 let resume = (~dispatch, model: CodeEditable.Model.t) =>
   switch (pending^) {
   | None => ()
   | Some(w) =>
     if (WorkerClient.is_abandoned(w.request_id) || model.view_id != w.view_id) {
-      pending := None;
+      clear();
     } else if (model.statics.requested != w.request_id) {
       flush(~dispatch, ~drop=true, w);
     } else if (!CachedStatics.outdated(model.statics)) {

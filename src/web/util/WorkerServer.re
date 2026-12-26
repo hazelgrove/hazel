@@ -266,6 +266,7 @@ type runtime =
 
 type model = {
   copies: Request.copies,
+  answers: list((int, Haz3lcore.PageReply.t)),
   walk:
     option((Request.input(Haz3lcore.Segment.t), Haz3lcore.CachedStatics.t)),
   revision: int,
@@ -290,6 +291,7 @@ let total_step_limit = 100_000_000;
 let initial_model = {
   copies: Request.empty,
   walk: None,
+  answers: [],
   revision: 0,
   runtime: Idle,
   slice_already_scheduled: false,
@@ -424,7 +426,35 @@ let rec evaluate_next_batch_item =
       ...model,
       runtime: Idle,
     };
-    post_batch_result(request_id, completed);
+    /* The page uses incremental entries only for the debug overlay. Keep
+       the real cache here. The page selects it by identity of the summary
+       returned with this Result, via Request.finished on both sides. */
+    let visible =
+      switch (model.walk) {
+      | Some(({ question: Some(q), _ }, _))
+          when
+            !q.show_incremental_deco
+            && List.Assoc.mem(model.answers, request_id, ~equal=Int.equal) =>
+        List.map(completed, ~f=((key, result)) =>
+          (
+            key,
+            Result.map(result, ~f=((exp, state: Language.EvaluatorState.t)) =>
+              (
+                exp,
+                {
+                  ...state,
+                  incr_eval: {
+                    ...Language.IncrEval.empty,
+                    steps: state.incr_eval.steps,
+                  },
+                },
+              )
+            ),
+          )
+        )
+      | _ => completed
+      };
+    post_batch_result(request_id, visible);
     {
       ...model,
       copies: Request.finished(model.copies, request_id, completed),
@@ -448,7 +478,15 @@ let rec evaluate_next_batch_item =
               req_value,
             )
           };
-        let reply = Haz3lcore.PageReply.answer(question, walk);
+        let full = Haz3lcore.PageReply.answer(question, walk);
+        let base =
+          List.find(model.answers, ~f=((id, _)) =>
+            Option.equal(Int.equal, Some(id), question.previous)
+          );
+        let reply =
+          Option.value_map(base, ~default=full, ~f=b =>
+            Haz3lcore.PageReply.difference(b, full)
+          );
         let input =
           Request.checks_only(req_value.input)
             ? None
@@ -463,6 +501,7 @@ let rec evaluate_next_batch_item =
           {
             ...model,
             walk: Some((req_value.input, walk)),
+            answers: [(request_id, full), ...Option.to_list(base)],
           },
           Some(reply),
           input,
@@ -734,6 +773,7 @@ let install_message_handler = (~step_limit=total_step_limit, ()) => {
           runtime: Idle,
           revision: request_id,
           walk: keep ? model^.walk : None,
+          answers: keep ? model^.answers : [],
           copies: keep ? model^.copies : Request.empty,
         });
       }

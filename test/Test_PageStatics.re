@@ -357,7 +357,7 @@ let fast_tab = () => {
 
 /* Deliver a real wire answer twice, then out of order against a different
    request. Compare the drawn page with one that never used a worker. */
-let delivered = (~root, z) => {
+let delivered = (~root, ~base, z) => {
   let model = Code.Model.mk(Editor.Model.mk(~root, z));
   let now = calculate(~is_edited=true, ~statics_mode=Force, model);
   let waiting = calculate(~is_edited=true, ~statics_mode=Defer, model);
@@ -374,6 +374,11 @@ let delivered = (~root, z) => {
       },
     );
   let reply = PageReply.answer(PageReply.question(waiting.editor), cache);
+  let full = reply;
+  let reply =
+    Option.value_map(base^, ~default=full, ~f=previous =>
+      PageReply.difference(previous, full)
+    );
   let wire =
     WorkerServer.Active.encode_response(
       Checked({
@@ -384,6 +389,22 @@ let delivered = (~root, z) => {
     );
   switch (WorkerServer.Active.decode_response(wire)) {
   | Checked({ request_id, reply: Some(reply), _ }) =>
+    if (Option.is_some(base^)) {
+      require(
+        "missing base",
+        Option.is_none(PageReply.expand(None, reply)),
+      );
+      require(
+        "wrong base",
+        Option.is_none(PageReply.expand(Some((request_id, full)), reply)),
+      );
+    };
+    let reply = Option.value_exn(PageReply.expand(base^, reply));
+    require(
+      "all selected details after a patch",
+      Poly.compare(full, reply) == 0,
+    );
+    base := Some((request_id, reply));
     let receive = PageReply.receive(~request_id, reply);
     let late = {
       ...waiting.statics,
@@ -413,7 +434,7 @@ let tests = (
     ~count=100,
     "late and duplicate replies agree with a local check",
     cases,
-    through_edits((~root, z) => delivered(~root, z)),
+    through_edits((~root) => delivered(~root, ~base=ref(None))),
   )
   @ QuickAndSlow.law(
       ~quick=1,

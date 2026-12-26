@@ -8,6 +8,8 @@ let values = m => List.map(Id.Map.to_alist(m), ~f=snd);
 [@deriving sexp]
 type question = {
   check_only: bool,
+  show_incremental_deco: bool,
+  previous: option(int),
   indicated: option(Id.t),
   nearby: list(Id.t),
   projections: list(Id.t),
@@ -36,6 +38,8 @@ let question = (editor: Editor.t) => {
       );
   {
     check_only: false,
+    show_incremental_deco: false,
+    previous: None,
     indicated: Indicated.site(z),
     nearby:
       List.filter_opt([
@@ -56,7 +60,16 @@ let question = (editor: Editor.t) => {
 };
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
+type patch = {
+  previous: int,
+  removed: list(Id.t),
+  reuse_marks: bool,
+  contexts: list((Id.t, Id.t)),
+};
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  patch: option(patch),
   errors: list(Id.t),
   warnings: list(Id.t),
   details: list((Id.t, bool, Info.t)),
@@ -151,6 +164,7 @@ let answer = (q, cache: CachedStatics.t) => {
          }
        );
   {
+    patch: None,
     errors,
     warnings,
     details,
@@ -163,6 +177,100 @@ let answer = (q, cache: CachedStatics.t) => {
     },
   };
 };
+
+/* A hundred unchanged warnings need not send a hundred contexts on each
+   key. Diff only the selected answers against one the page has acknowledged.
+   Piece identity by itself proves nothing about a context or diagnostic. */
+let index = list =>
+  Id.Map.of_list(
+    List.map(list, ~f=((id, short, info)) => (id, (short, info))),
+  );
+let difference = ((previous, before), after) => {
+  let old = index(before.details);
+  let fresh = index(after.details);
+  let removed =
+    List.filter(Id.Map.keys(old), ~f=id => !Id.Map.mem(fresh, id));
+  let contexts = ref([]);
+  let details =
+    List.filter_map(after.details, ~f=((id, short, info) as entry) =>
+      switch (Id.Map.find(old, id)) {
+      | Some(prev) when Poly.compare(prev, (short, info)) == 0 => None
+      | _ =>
+        /* The indicated token can acquire a fresh id. Its lexical context is
+           often the same one we just sent for its parent or previous spelling. */
+        let ctx = Info.ctx_of(info);
+        let from =
+          List.find(before.details, ~f=((_, _, other)) =>
+            Poly.compare(ctx, Info.ctx_of(other)) == 0
+          );
+        switch (from) {
+        | Some((source, _, _)) =>
+          switch (
+            Info.map_ctx(
+              c => Poly.compare(c, ctx) == 0 ? Some(Ctx.empty) : None,
+              info,
+            )
+          ) {
+          | Some(smaller) =>
+            contexts := [(id, source), ...contexts^];
+            Some((id, short, smaller));
+          | None => Some(entry)
+          }
+        | None => Some(entry)
+        };
+      }
+    );
+  let reuse_marks =
+    Poly.equal(before.errors, after.errors)
+    && Poly.equal(before.warnings, after.warnings);
+  {
+    ...after,
+    patch:
+      Some({
+        previous,
+        removed,
+        reuse_marks,
+        contexts: contexts^,
+      }),
+    errors: reuse_marks ? [] : after.errors,
+    warnings: reuse_marks ? [] : after.warnings,
+    details,
+  };
+};
+let expand = (base, reply) =>
+  switch (reply.patch, base) {
+  | (None, _) => Some(reply)
+  | (Some(p), Some((revision, before))) when p.previous == revision =>
+    let old = index(before.details);
+    let kept = List.fold(p.removed, ~init=old, ~f=Id.Map.remove);
+    let contexts = Id.Map.of_list(p.contexts);
+    let all =
+      List.fold(
+        reply.details,
+        ~init=kept,
+        ~f=(map, (id, short, info)) => {
+          let info =
+            switch (Id.Map.find(contexts, id)) {
+            | None => info
+            | Some(from) =>
+              let ctx = Info.ctx_of(snd(Id.Map.find_exn(old, from)));
+              Option.value_exn(Info.map_ctx(_ => Some(ctx), info));
+            };
+          Id.Map.set(map, ~key=id, ~data=(short, info));
+        },
+      );
+    Some({
+      ...reply,
+      patch: None,
+      errors: p.reuse_marks ? before.errors : reply.errors,
+      warnings: p.reuse_marks ? before.warnings : reply.warnings,
+      details:
+        List.map(Id.Map.to_alist(all), ~f=((id, (short, info))) =>
+          (id, short, info)
+        ),
+    });
+  | _ => None
+  };
 
 let receive = (~request_id, reply, pending: CachedStatics.t) =>
   if (!CachedStatics.outdated(pending) || pending.requested != request_id) {
