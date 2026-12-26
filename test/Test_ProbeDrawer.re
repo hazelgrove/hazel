@@ -10,6 +10,7 @@ module G = IdTagged.FreshGrammar.Exp;
 /* A table with one column and this many rows of data; its header adds one. */
 let table = (rows: int): Exp.t =>
   G.list_lit(
+    ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
     List.init(rows, ~f=n =>
       G.parens(G.tuple_entries([G.labeled("x", G.int(n))]))
     ),
@@ -165,7 +166,10 @@ let sample_ids = (drawer: H.t, selector: string): list(string) =>
 /* A value whose text takes at least this many rows, and that no renderer can
    draw: two of its strings don't fit on one row. */
 let tall_text = (lines: int): Exp.t =>
-  G.list_lit(List.init(lines, ~f=_ => G.string(String.make(60, 'a'))));
+  G.list_lit(
+    ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+    List.init(lines, ~f=_ => G.string(String.make(60, 'a'))),
+  );
 
 let card: Exp.t = CardSyntax.card_to_exp((Hearts, Ace));
 
@@ -702,7 +706,18 @@ let tests = (
         [0, 1, 2],
         ~f=focus => {
           let msg = Printf.sprintf("focus on %d: %s", focus);
-          let info = probe(~focus, [G.list_lit([]), table(1), table(2)]);
+          let info =
+            probe(
+              ~focus,
+              [
+                G.list_lit(
+                  ~ty=IdTagged.FreshGrammar.Typ.unknown(Internal),
+                  [],
+                ),
+                table(1),
+                table(2),
+              ],
+            );
           let model = model_of("table");
           let many = in_window(Many, () => drawer(info, model));
           check(
@@ -756,7 +771,14 @@ let tests = (
           focused := [action, ...focused^];
           Ui_effect.Ignore;
         };
-        let info = probe(~focus=1, [G.list_lit([]), table(1)]);
+        let info =
+          probe(
+            ~focus=1,
+            [
+              G.list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal), []),
+              table(1),
+            ],
+          );
         in_window(Many, () => drawer(~parent, info, model_of("table")))
         |> H.select_first_exn(~selector=".rich-sample:not(.live)")
         |> H.trigger(~event_name="onpointerdown");
@@ -810,7 +832,14 @@ let tests = (
       `Quick,
       () => {
         let info =
-          probe(~focus=1, [G.list_lit([]), tall_text(3), G.int(1)]);
+          probe(
+            ~focus=1,
+            [
+              G.list_lit(~ty=IdTagged.FreshGrammar.Typ.unknown(Internal), []),
+              tall_text(3),
+              G.int(1),
+            ],
+          );
         let plain = plain |> update(info, ToggleDrawerMode);
         let model = model_of("table");
         List.iter([Sample.Window.Single, Many], ~f=window =>

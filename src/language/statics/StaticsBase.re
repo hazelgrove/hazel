@@ -1101,10 +1101,33 @@ let prepend_pat_mark =
 
    Every rule that puts a type into an elaborated term does it through this
    function. The types statics records beside the term (`elab_syn_ty`) are
-   read in `ctx` and keep their names. */
-let embedded_typ = (ctx: Ctx.t, ty: Typ.t): Typ.t => Typ.normalize(ctx, ty);
+   read in `ctx` and keep their names.
+
+   Every cast and every list holds its whole type, so a type embedded many
+   times, a large sum say, is one object at all of them. What goes through an
+   elaboration then takes it once (TypWalk). */
+let embedded_typ: (Ctx.t, Typ.t) => Typ.t = {
+  /* VALID by the type names in scope, which the normal forms depend on. */
+  let of_scope = ObjectTable.create();
+  let of_empty_scope = Typ.new_normal_forms();
+  (ctx, ty) => {
+    let forms =
+      switch (Ctx.type_scope(ctx)) {
+      | [] => of_empty_scope
+      | [_, ..._] as scope =>
+        ObjectTable.find_or_add(of_scope, scope, Typ.new_normal_forms)
+      };
+    Typ.normal_form(~forms, ctx, ty);
+  };
+};
 
 let elab_ascription_salt = "elab-ascription";
+
+/* Whether a value of the one type needs no cast to the other. Settles the common
+   case before resolving anything: comparing normalized forms expands every alias
+   on both sides first. */
+let is_same_typ = (ctx: Ctx.t, t1: Typ.t, t2: Typ.t): bool =>
+  Typ.fast_equal(t1, t2) || Typ.equal_up_to_aliases(ctx, t1, t2);
 
 /* Casts to `ty`: `d`, of type `t`, cast to it unless the two are equal up to
    aliases. The cast's id derives from `d`'s, so that results are reused after an
@@ -1116,10 +1139,7 @@ let elab_ascription_salt = "elab-ascription";
 let cast_unless_equal = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
   let expanded = lazy(embedded_typ(ctx, ty) |> Typ.all_ids_temp);
   (d, t) =>
-    /* Settle the common case before resolving anything: equal types need no
-       ascription, and comparing normalized forms expands every alias on both
-       sides first. */
-    if (Typ.fast_equal(ty, t) || Typ.equal_up_to_aliases(ctx, ty, t)) {
+    if (is_same_typ(ctx, ty, t)) {
       d;
     } else {
       IdTagged.derived(
@@ -1139,51 +1159,93 @@ let ascribe = (ctx: Ctx.t, ty: option(Typ.t)): ((Exp.t, Typ.t) => Exp.t) =>
   | Some(ty) => cast_unless_equal(ctx, ty)
   };
 
-/* Whether each entry of a tuple is for the field of `tys` at its place, whatever
-   its label holes are filled with. */
-let are_in_order = (es: list(TupleEntry.t(Exp.t)), tys): bool =>
-  switch (
-    TupleEntry.line_up_all(
-      List.map(es, ~f=TupleEntry.value_claim),
-      List.map(tys, ~f=Typ.label_claim),
-    )
-  ) {
-  | Fit(_) => List.length(es) == List.length(tys)
-  | MayFit(_)
-  | Misfit => false
-  };
+/* Casts to `ty` as ascribe does, for what is passed on: `d`, of type `t`, unless
+   `fits(t, ty)`. Of a tuple that is written out only the entries that do not fit
+   are cast, if the whole then fits: evaluation would cast each of them, and a
+   function that is cast for nothing casts its argument and its result at every
+   call. Applied to the type once and the result to each part.
 
-/* An argument `d`, of type `t`, cast to its parameter's type, unless it says as
-   much. What a callee takes for of its parameter's type is of it. Of a tuple
-   that is written out, only the entries that need it are cast, as evaluation
-   would cast each of them: a function that is cast for nothing casts its
-   argument and its result at every call. */
-let rec ascribe_argument =
-        (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty_in: Typ.t): Exp.t =>
-  if (Typ.is_more_precise(ctx, t, ty_in)) {
-    d;
-  } else {
-    let (term, rewrap) = Exp.unwrap(d);
-    let entries = ty => Typ.tuple_type(MatchedTyp.head(ctx, ty));
-    switch (term, entries(t), entries(ty_in)) {
-    | (Parens(inner), _, _) =>
-      Parens(ascribe_argument(ctx, inner, t, ty_in)) |> rewrap
-    | (Tuple(es), Entries(ts), Entries(tys))
-        when List.length(es) == List.length(ts) && are_in_order(es, tys) =>
-      let tys =
-        List.map2_exn(ts, tys, ~f=(t, ty) =>
-          (TupleEntry.value(t), TupleEntry.value(ty))
-        );
-      Tuple(
-        List.map2_exn(es, tys, ~f=(entry, (t, ty)) =>
-          TupleEntry.map(ascribe_argument(ctx, _, t, ty), entry)
-        ),
-      )
-      |> rewrap;
-    /* Any other term, or labels that do not fit yet */
-    | _ => ascribe(ctx, Some(ty_in), d, t)
+   What is passed on differs in `fits` alone: see the two below. */
+let rec ascribe_parts =
+        (~fits: (Typ.t, Typ.t) => bool, ctx: Ctx.t, ty: Typ.t)
+        : ((Exp.t, Typ.t) => Exp.t) => {
+  let whole = ascribe(ctx, Some(ty));
+  let entries = ty =>
+    switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
+    | Entries(tys) => Some(tys)
+    | MayBeTuple
+    | NoTuple => None
     };
-  };
+  let of_entries =
+    lazy(
+      Option.map(entries(ty), ~f=tys =>
+        (
+          tys,
+          List.map(tys, ~f=ty =>
+            ascribe_parts(~fits, ctx, TupleEntry.value(ty))
+          ),
+        )
+      )
+    );
+  let rec cast = (d, t) =>
+    if (fits(t, ty)) {
+      d;
+    } else {
+      let (term, rewrap) = Exp.unwrap(d);
+      switch (term) {
+      | Parens(d) => Parens(cast(d, t)) |> rewrap
+      | Projector(data, d) => Projector(data, cast(d, t)) |> rewrap
+      | Tuple(es) =>
+        switch (entries(t), Lazy.force(of_entries)) {
+        | (Some(ts), Some((tys, casts)))
+            when
+              List.length(es) == List.length(ts)
+              && List.length(ts) == List.length(tys)
+              && fits(
+                   Prod(
+                     List.map2_exn(ts, tys, ~f=(t, ty) =>
+                       TupleEntry.map(_ => TupleEntry.value(ty), t)
+                     ),
+                   )
+                   |> Typ.temp,
+                   ty,
+                 ) =>
+          let ts = List.map(ts, ~f=TupleEntry.value);
+          Tuple(
+            List.map2_exn(
+              es, List.zip_exn(ts, casts), ~f=(entry, (t, cast)) =>
+              TupleEntry.map(cast(_, t), entry)
+            ),
+          )
+          |> rewrap;
+        /* Other labels, or an order, that only a cast gives it */
+        | (Some(_) | None, Some(_) | None) => whole(d, t)
+        }
+      /* Nothing else that is written out has entries. */
+      | _ => whole(d, t)
+      };
+    };
+  cast;
+};
+
+/* For the argument of a function that takes a `ty`: what says as much as that,
+   or more, fits, as the callee takes it for of its parameter's type. */
+let ascribe_argument = (ctx: Ctx.t): ((Typ.t, Exp.t, Typ.t) => Exp.t) =>
+  ascribe_parts(~fits=Typ.is_more_precise(ctx), ctx);
+
+/* For what goes into a list of `ty`, or into a constructor that takes a `ty`:
+   only what is of that very type fits, as a list says of its elements what they
+   are, and a constructor of its argument. */
+let ascribe_element = (ctx: Ctx.t): ((Typ.t, Exp.t, Typ.t) => Exp.t) =>
+  ascribe_parts(~fits=is_same_typ(ctx), ctx);
+
+/* For the argument of the elaborated `fn`, which takes a `ty`. A constructor
+   keeps it, and is taken at its word for what it is of (Grammar's Constructor);
+   any other function casts its parameter. */
+let ascribe_argument_of =
+    (ctx: Ctx.t, ~fn: Exp.t): ((Typ.t, Exp.t, Typ.t) => Exp.t) =>
+  Option.is_some(DHExp.constructor_type(fn))
+    ? ascribe_element(ctx) : ascribe_argument(ctx);
 
 /* An elaborated constructor that takes an argument, or a type, cast to its own
    type; any other term as it is. A constructor holds its argument as it is. So
@@ -1211,6 +1273,47 @@ let ascribe_pat = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
     Asc(p, embedded_typ(ctx, ty) |> Typ.all_ids_temp): Pat.term,
   );
 
+/* Whether each variable of the elaborated `p` is bound to a value cast to `ty`,
+   or to its part of it, whatever `p` is matched on. */
+let rec casts_to = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): bool =>
+  switch (p.term, Typ.term_of(Typ.weak_head_normalize(ctx, ty))) {
+  | (_, Unknown(_)) => true
+  | (Asc(_, t), _) => is_same_typ(ctx, t, ty)
+  | (Parens(p) | Projector(_, p), _) => casts_to(ctx, p, ty)
+  | (Tuple(ps), Prod(tys)) when List.length(ps) == List.length(tys) =>
+    List.for_all2_exn(ps, tys, ~f=(p, ty) =>
+      casts_to(ctx, TupleEntry.value(p), TupleEntry.value(ty))
+    )
+  | (Ap(fn, p), _) when !List.is_empty(Pat.bindings(p)) =>
+    let payload = {
+      let* ctr = Pat.ctr_name(fn);
+      let* ctrs = Typ.get_sum_constructors(ctx, ty);
+      Option.join(ConstructorMap.get_entry(ctr, ctrs));
+    };
+    Option.exists(payload, ~f=casts_to(ctx, p));
+  /* Any other pattern casts none of what it binds, if it binds something. */
+  | _ => List.is_empty(Pat.bindings(p))
+  };
+
+/* `p`, the parameter of a function that says it takes a `ty`. Its argument may
+   be of any type that agrees with that, `?` among them. */
+let cast_param = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
+  casts_to(ctx, p, ty) ? p : ascribe_pat(ctx, p, ty);
+
+/* The element type of a list as its term has it, or None where the user wrote
+   the list and statics settles it. A list that a step gave may stand under a
+   binder of the same name as one in the type (Typ.resolve_vars). */
+let settled_elem_typ = (ctx: Ctx.t, elem_ty: Typ.t): option(Typ.t) =>
+  Typ.is_syn_switch(elem_ty) ? None : Some(Typ.resolve_vars(ctx, elem_ty));
+
+/* That type, if the parts of the list, whose elements are of `tys`, agree with
+   it. They need not agree with each other then: `[1, "a"]` is a list of `?` once
+   both are cast to it. */
+let carried_elem_typ =
+    (ctx: Ctx.t, elem_ty: Typ.t, tys: list(Typ.t)): option(Typ.t) =>
+  settled_elem_typ(ctx, elem_ty)
+  |> Option.filter(~f=ty => List.for_all(tys, ~f=Typ.is_consistent(ctx, ty)));
+
 /* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
    so the value has it whichever branch runs. Where they do not meet, as
    `marks` (the marks for their meet) say, `met` is `?` and each branch is
@@ -1234,18 +1337,30 @@ let add_cast =
   phys_equal(after, before) ? casts : [after, ...casts];
 };
 
+/* Whether an ascription with id `id`, of a term with id `inner`, was inserted
+   by elaboration. */
+let is_inserted = (id: Id.t, ~inner: Id.t): bool =>
+  Id.equal(id, Id.derive(~salt=elab_ascription_salt, inner));
+
 /* What `d` wraps, if `d` is an ascription that `ascribe` inserted. */
 let inserted_ascription = (d: Exp.t): option(Exp.t) =>
   switch (d.term) {
-  | Asc(inner, _)
-      when
-        Id.equal(
-          Exp.rep_id(d),
-          Id.derive(~salt=elab_ascription_salt, Exp.rep_id(inner)),
-        ) =>
+  | Asc(inner, _) when is_inserted(Exp.rep_id(d), ~inner=Exp.rep_id(inner)) =>
     Some(inner)
   | _ => None
   };
+
+/* An elaborated pattern with only the ascriptions the program writes. */
+let without_inserted_casts: Pat.t => Pat.t =
+  Pat.map_term(~f_pat=(continue, p) =>
+    switch (p.term) {
+    | Asc(inner, _)
+        when is_inserted(Pat.rep_id(p), ~inner=Pat.rep_id(inner)) =>
+      continue(inner)
+    /* Any other pattern is not such an ascription. */
+    | _ => continue(p)
+    }
+  );
 
 /* `d` without the ascription `ascribe` inserted on it, looking through
    parentheses and projectors for it. */
