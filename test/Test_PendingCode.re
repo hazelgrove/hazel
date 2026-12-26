@@ -32,7 +32,9 @@ let waiting = (program, info_map): EvalWorklist.t =>
 let ids = Id.Map.keys;
 let id = testable(Fmt.of_to_string(Id.to_string), Id.equal);
 
-let law = (~quick=3, ~stuck=true, name, prop) =>
+/* Functions, and code over several rows, are not in every program, and three
+   programs can be without any. */
+let law = (~quick=20, ~stuck=true, name, prop) =>
   QuickAndSlow.law(
     ~quick,
     ~count=1500,
@@ -73,31 +75,40 @@ let held = (batch: EvaluatorState.incr_eval): Id.Set.t => {
    ids that waited, less all that its entries hold. This definition costs the
    whole program at each batch. */
 let batches_law =
-  law("each batch leaves what is not finished", (program, rand) => {
-    let run = (~prev, term) => {
-      let (info_map, batches, finished) = eval_in_batches(~prev, rand, term);
-      let all = waiting(program, info_map);
-      let _ =
-        List.fold(
-          batches,
-          ~init=(IncrEval.empty_outbox, all, all),
-          ~f=((seen, left, expected), batch) => {
-            let gone = held(batch.completed);
-            let expected =
-              Id.Map.filter_keys(expected, ~f=id => !Id.Set.mem(gone, id));
-            let left =
-              EvalWorklist.remove_streamed_ids(~finished=seen, batch, left);
-            check(list(id), "what waits", ids(expected), ids(left));
-            (IncrEval.merge_outbox(batch, seen), left, expected);
-          },
-        );
-      finished;
-    };
-    let prev = run(~prev=IncrEval.empty, program.term);
-    Test_Evaluator_Incremental.replace_int_lit(~from=2, ~to_=7, program.term)
-    |> run(~prev)
-    |> ignore;
-  });
+  law(
+    ~quick=3,
+    "each batch leaves what is not finished",
+    (program, rand) => {
+      let run = (~prev, term) => {
+        let (info_map, batches, finished) =
+          eval_in_batches(~prev, rand, term);
+        let all = waiting(program, info_map);
+        let _ =
+          List.fold(
+            batches,
+            ~init=(IncrEval.empty_outbox, all, all),
+            ~f=((seen, left, expected), batch) => {
+              let gone = held(batch.completed);
+              let expected =
+                Id.Map.filter_keys(expected, ~f=id => !Id.Set.mem(gone, id));
+              let left =
+                EvalWorklist.remove_streamed_ids(~finished=seen, batch, left);
+              check(list(id), "what waits", ids(expected), ids(left));
+              (IncrEval.merge_outbox(batch, seen), left, expected);
+            },
+          );
+        finished;
+      };
+      let prev = run(~prev=IncrEval.empty, program.term);
+      Test_Evaluator_Incremental.replace_int_lit(
+        ~from=2,
+        ~to_=7,
+        program.term,
+      )
+      |> run(~prev)
+      |> ignore;
+    },
+  );
 
 let all_finish_law =
   law(
