@@ -48,8 +48,8 @@ let extend = ((id, report), map: t): t =>
 
 /* A type abstraction delays its body. Remember the sites without inventing
    an execution. The first actual result at the site decides its status. */
-let delayed = (body: Exp.t, map: t): t => {
-  let found = ref(map);
+let sites = (body: Exp.t): t => {
+  let found = ref(empty);
   let f_exp = (continue, e: Exp.t) => {
     switch (e.term) {
     | Test(_)
@@ -67,6 +67,17 @@ let append = (first: t, last: t): t =>
   Fdeque.length(first) <= Fdeque.length(last)
     ? Fdeque.Back_to_front.fold(first, ~init=last, ~f=Fdeque.enqueue_front)
     : Fdeque.fold(last, ~init=first, ~f=Fdeque.enqueue_back);
+
+/* Closures over the same program body share its sites, never its reports.
+   A body can change at the same id after an edit. Use the body itself as
+   a weak key so the answer goes away with the old program. */
+let delayed = {
+  let known = PhysMemo.create();
+  (body, map) => {
+    let tests = PhysMemo.find_or_add(known, body, ~compute=() => sites(body));
+    phys_equal(tests, empty) ? map : phys_equal(map, empty) ? tests : append(map, tests);
+  };
+};
 
 let to_list = (map: t): list(report) => {
   /* From the end, where the first report met of a test is its last. */

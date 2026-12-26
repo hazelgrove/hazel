@@ -146,6 +146,14 @@ let counts = (~uses, ~failures, ~unfinished, src) =>
     },
   );
 let reports = [
+  test_case("delayed sites follow the body across an edit", `Quick, () => {
+    let body = AtOnce.exp("test true end");
+    let edited = {...body, term: AtOnce.exp("0").term};
+    let sites = TestMap.delayed(body, TestMap.empty);
+    check(int, "one site", 1, List.length(TestMap.to_list(sites)));
+    check(bool, "shared sites", true, phys_equal(sites, TestMap.delayed(body, TestMap.empty)));
+    check(bool, "no sites", true, phys_equal(TestMap.empty, TestMap.delayed(edited, TestMap.empty)));
+  }),
   counts(
     ~uses=2,
     ~failures=1,
