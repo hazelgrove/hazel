@@ -920,10 +920,58 @@ let failed_question = () => {
     },
   );
 };
+let same_deadline = () => {
+  module Client = Web.WorkerClient;
+  let v = program("length(range(1, 3000))");
+  let expired = ref(false);
+  Loop.with_timers(advance =>
+    Loop.with_client((~receive) => {
+      let ask = nearby => {
+        let q = {
+          ...PageReply.display,
+          check_only: false,
+          nearby,
+        };
+        Client.request(
+          ~request_id=Client.new_request_id(),
+          ~on_result=(~value_answer as _, _) => fail("early result"),
+          ~on_ack=_ => (),
+          ~on_stream=(_, _) => (),
+          ~on_timeout=_ => expired := true,
+          [
+            (
+              "",
+              {
+                ...v,
+                input: {
+                  ...v.input,
+                  question: Some(q),
+                },
+              },
+            ),
+          ],
+        );
+        receive();
+        Loop.run_slice();
+        receive();
+      };
+      ask([]);
+      advance(15000.);
+      ask([Id.mk()]);
+      advance(5001.);
+      check(bool, "same evaluation budget", true, expired^);
+    })
+  );
+};
 let tests = (
   "WorkerProgram",
   edit_law
   @ [
+    test_case(
+      "a caret question keeps the evaluation deadline",
+      `Quick,
+      same_deadline,
+    ),
     test_case(
       "Checking during a five-million-element range",
       `Slow,
