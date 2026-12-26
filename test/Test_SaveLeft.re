@@ -48,7 +48,8 @@ type part =
 
 /* Whether what the store has of a part holds the mark. Lessons and exercises
    are read by their keys, as an export builds each one that has nothing
-   stored. Test_ExportAll checks that an export takes what is stored. */
+   stored. That an export takes what is stored is checked once, in
+   export_takes_what_is_stored and Test_ExportAll. */
 let in_store = (part): bool => {
   let slides = (prefix, (default_current, default_names)) => [
     ScratchMode.Persist.export_all(prefix, ~default_names, ~default_current),
@@ -238,6 +239,31 @@ let say = (m: History.Model.t): History.Model.t => {
     ),
   );
 };
+
+/* Test_ExportAll has the lessons and the configuration. */
+let export_takes_what_is_stored =
+  with_clean_store(() => {
+    Test_ExportAll.leave_out_lessons();
+    let _: History.Model.t =
+      run_all(
+        open_in(Scratch),
+        [
+          paste,
+          switch_mode(Documentation),
+          MakeActive(Scratch(Cell(MainEditor))),
+          paste,
+          switch_mode(Exercises),
+          exercise(index_of_kind(`Code)),
+          answer(`Code),
+          paste,
+          Save,
+        ],
+      );
+    let all = Test_ExportAll.export();
+    check(bool, "the scratchpad", true, marked(all.scratch));
+    check(bool, "the documentation slide", true, marked(all.documentation));
+    check(bool, "the exercise", true, marked(all.exercise));
+  });
 
 /* Hiding the tab journals the page, but what is read back later (by an export,
    or on returning to a mode) is the store. */
@@ -1311,6 +1337,7 @@ let tests = (
     quick("undo of a mode switch", undo_of_a_mode_switch),
     quick("an edit alone does not save", editing_does_not_save),
     quick("an export saves the page first", export_saves_the_page),
+    quick("an export takes what is stored", export_takes_what_is_stored),
     quick(
       "a slide renamed to its conversation's key, and back",
       with_clean_store(renamed_and_undone(~renames=["Scratchpad 1:agent"])),
