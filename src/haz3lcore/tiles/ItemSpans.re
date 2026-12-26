@@ -1,25 +1,5 @@
 open Util;
 
-/* A program's items by piece structure alone. A level is the program's top
-   level, a module literal's member list or a member that is a let chain; its
-   spans are its items, whose slices partition it. Split down to definitions,
-   never inside one. A signature's body is not a level: what is per item takes
-   the item it is in whole. Pure: no parse, no statics. Levels are memoized on
-   their pieces.
-
-   Completion cuts the top level finer than this (Segment.top_items). Here an
-   unfinished `let x =` holds all that follows it, as it does in the parse;
-   completion has to say where it ends, so it starts from every place where an
-   item could, and joins the parts again that belong together
-   (CanonicalCompletion.complete_slices). An expression level's cuts here are
-   among the cuts there (Test_ItemSpans), and what an `...in` item is is said
-   once, in Segment.is_in_tile. Below the top level completion divides by
-   [module_item] and [chain_item].
-
-   Parse and layout both start at [top] and use [members]. Layout
-   can break at member lines ([Read]) and inside a member's [chain].
-   Parsing follows written separators, as in a whole-program parse. */
-
 type kind =
   /* let / type / module / theorem: an `…in` tile, or a member through its
      `;` */
@@ -96,12 +76,17 @@ type level = {
 let is_ws = (p: Piece.t): bool =>
   switch (p) {
   | Secondary({ content: Whitespace(_), _ }) => true
-  | _ => false
+  | Secondary({ content: Comment(_), _ })
+  | Tile(_)
+  | Grout(_)
+  | Projector(_) => false
   };
 let is_comment = (p: Piece.t): bool =>
   switch (p) {
   | Secondary(w) => Secondary.is_comment(w)
-  | _ => false
+  | Tile(_)
+  | Grout(_)
+  | Projector(_) => false
   };
 
 /* an `…in` item at an expression level: a definition or a directive.
@@ -167,7 +152,9 @@ let is_fun_head = (p: Piece.t): bool =>
     | ["typfun", "->"] => true
     | _ => false
     }
-  | _ => false
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
   };
 
 /* a brace whose child is a module's member list */
@@ -178,7 +165,10 @@ let module_body = (p: Piece.t): option(Tile.t) =>
         Tile.is_complete(t)
         && List.mem(Tile.mold(t).in_, Sort.Mod, ~equal=Sort.equal) =>
     Some(t)
-  | _ => None
+  | Tile(_)
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => None
   };
 
 /* ---- line indentation, for the layout: a line's leading spaces, also where a
@@ -201,7 +191,9 @@ let rec last_line = (seg: Segment.t): option(int) => {
           | Some(_) as r => r
           | None => back(j - 1)
           }
-        | _ => back(j - 1)
+        | Secondary(_)
+        | Grout(_)
+        | Projector(_) => back(j - 1)
         }
       );
   back(Array.length(arr) - 1);
@@ -246,8 +238,9 @@ let indent_at =
         | (None, Some((k, n))) when j <= k => n
         | (None, _) => back(j - 1)
         }
-      | (_, Some((k, n))) when j <= k => n
-      | _ => back(j - 1)
+      | (Secondary(_) | Grout(_) | Projector(_), Some((k, n))) when j <= k => n
+      | (Secondary(_) | Grout(_) | Projector(_), Some(_) | None) =>
+        back(j - 1)
       };
     };
   back(i - 1);
@@ -303,7 +296,9 @@ let raw_spans =
       : (
         switch (arr[i]) {
         | Tile(t) => def_head(~sort, t) ? Some(i) : None
-        | _ => run_head(i + 1, stop)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => run_head(i + 1, stop)
         }
       );
   /* the loosest right operand among the run's pieces before [i], which a
@@ -381,7 +376,7 @@ let raw_spans =
       | Grout({ shape: Concave, _ })
           when at_mod && grout && reach_before(i) <= Precedence.mod_seq =>
         ends_at(i)
-      | p =>
+      | (Tile(_) | Grout(_) | Secondary(_) | Projector(_)) as p =>
         walk(i + 1, start, ~operand=operand || !Piece.is_secondary(p), acc)
       };
     };
@@ -412,7 +407,10 @@ let site_at = (arr: array(Piece.t), h: int, until: int): option(site) =>
   switch (arr[h]) {
   | Tile(t) when Tile.is_complete(t) =>
     Some(Tile.ends_with_in(t) ? Kid(h, t) : Run(h, h + 1, until))
-  | _ => None
+  | Tile(_)
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => None
   };
 
 /* the only content piece among [arr]'s pieces [a, b), if one */
@@ -589,7 +587,9 @@ let build =
           | Grout({ shape: Convex, _ }) when Option.is_none(found) =>
             go(i + 1, Some(i))
           | Secondary(_) => go(i + 1, found)
-          | _ => None
+          | Grout(_)
+          | Tile(_)
+          | Projector(_) => None
           }
         );
     go(r.r_start, None);
@@ -817,7 +817,10 @@ let head = (lv: level, k: int): option((int, Tile.t)) => {
       : (
         switch (lv.pieces[i]) {
         | Tile(t) when Id.equal(t.id, sp.anchor) => Some((i, t))
-        | _ => go(i + 1)
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => go(i + 1)
         }
       );
   switch (sp.kind) {
@@ -995,47 +998,6 @@ let module_item =
         brace_of(lv.pieces, s),
       )
     )
-  | _ => None
-  };
-};
-
-/* a lone module member that is a let chain, for a layer that redoes its
-   items: the chain's slices, the member with new pieces for them (its
-   trivia, `;` and what follows its own), and the level of the chain's
-   first line, the member starting at [line]. Unmemoized */
-let chain_item =
-    (~line=None, item: Segment.t)
-    : option((list(Segment.t), Segment.t => Segment.t, option(int))) => {
-  let lv =
-    build(
-      ~line,
-      ~sort=Sort.Mod,
-      ~owner=Top,
-      ~bol=true,
-      ~eol=true,
-      ~indent=None,
-      item,
-    );
-  switch (lv.spans) {
-  | [|{ kind: Stmt, core: (c0, c1), anchor, _ }|]
-      when opens_chain(lv.pieces, c0, c1) =>
-    let sub = (a, b) =>
-      Array.to_list(Array.sub(lv.pieces, ~pos=a, ~len=b - a));
-    let chain =
-      build(
-        ~sort=Sort.Exp,
-        ~owner=Chain(anchor),
-        ~bol=false,
-        ~eol=false,
-        ~indent=Some(0),
-        sub(c0, c1),
-      );
-    let (pre, post) = (sub(0, c0), sub(c1, Array.length(lv.pieces)));
-    Some((
-      slices(chain),
-      (seg => pre @ seg @ post),
-      Some(MemberLines.level_at(~line, lv.pieces, c0)),
-    ));
   | _ => None
   };
 };

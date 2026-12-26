@@ -12,7 +12,7 @@
    (CanonicalCompletion.complete_slices). An expression level's cuts here are
    among the cuts there (Test_ItemSpans), and what an `...in` item is is said
    once, in Segment.is_in_tile. Below the top level completion divides by
-   [module_item] and [chain_item].
+   [module_item].
 
    Parse and layout both start at [top] and use [members]. Layout
    can break at member lines ([Read]) and inside a member's [chain].
@@ -119,8 +119,4 @@ let keyed: level => list((Util.Id.t, Segment.t));
    the item starting at [line] */
 let module_item:
   (~root: Sort.t, ~line: option(int)=?, Segment.t) =>
-  option((list(Segment.t), Segment.t => Segment.t, option(int)));
-/* a lone module member that is a let chain, likewise */
-let chain_item:
-  (~line: option(int)=?, Segment.t) =>
   option((list(Segment.t), Segment.t => Segment.t, option(int)));
