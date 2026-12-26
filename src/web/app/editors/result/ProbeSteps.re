@@ -33,7 +33,12 @@ let rec steps = (a: StepperView.Update.t): bool =>
   | NextStep(a) => steps(a)
   | EditorAction(_)
   | StepKindAction(_) => false
-  | _ => true
+  | RemoveStep
+  | StepForward(_)
+  | AddInduction(_)
+  | AddForall
+  | AddAxiomStep(_)
+  | AddAlgebriteStep(_) => true
   };
 
 let targets = (stepping: option(Sample.span_ref), targets: Sample.targets) =>
