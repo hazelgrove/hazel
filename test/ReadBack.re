@@ -403,7 +403,11 @@ let elaboration_reads_back =
     |> PrettySegment.prettify
     |> print_seg;
   let text = print(elab);
-  let expected = displayed(~settings, elab);
+  /* A type written out by statics reads back by its name in scope.
+     The naming laws check that the name still denotes that type. */
+  let expected =
+    displayed(~settings, elab)
+    |> Naming.exp(ExpToSegment.in_scope_everywhere);
   let check = (parser, read) => {
     let again = print(read);
     let same = Printed.equal.exp(expected, module_bindings(read));

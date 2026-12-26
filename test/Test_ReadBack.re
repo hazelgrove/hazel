@@ -1329,6 +1329,10 @@ let tests = [
         "{ type T = { let y : Int } }",
       ),
       module_elaboration(
+        "A constructor applied at a named type",
+        "let x : Option(Option(Int)) = Some(Some(1)) in x",
+      ),
+      module_elaboration(
         "A module with only a type",
         "module M : { type U = Int } = { type U = Int } in M",
       ),
