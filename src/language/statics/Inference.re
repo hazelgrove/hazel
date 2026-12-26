@@ -22,6 +22,8 @@ type t = {
   root: Id.t,
   around: option(t),
   known,
+  /* Nothing is looked for any more. */
+  is_last: bool,
   mutable uses: list(use), /* the latest first */
   mutable facts: list(Solver.fact), /* the latest first */
   solved,
@@ -100,13 +102,14 @@ let is_needed = (t, ctx, ~ana, e) =>
 let unknown_id = (site: Id.t, i: int): Id.t =>
   Id.derive(~salt="type-argument-" ++ Int.to_string(i), site);
 
-/* Every walk but the last finds an argument or refuses a use, and an expression
-   has one use. But a type argument can be a `poly`, which is a use again: this
-   many walks end that. */
+/* Every walk but the last finds an argument or refuses a use. That ends if there
+   are finitely many uses, which statics cannot promise here: a type argument can
+   be a `poly`, and so a use again. So the walk after this many refuses every use
+   without its arguments. */
 let max_walks = 100;
 
 /* What the next walk knows more than [t] did. */
-let next = (~walks: int, t: t): known => {
+let next = (t: t): known => {
   let uses = List.rev(t.uses);
   let ask = (~settle) => {
     let unknowns =
@@ -173,9 +176,7 @@ let next = (~walks: int, t: t): known => {
     };
   let answers = ask(~settle=false);
   let known = learn(~refuses=_ => false, answers);
-  if (walks >= max_walks) {
-    learn(~refuses=_ => true, answers);
-  } else if (is_news(known)) {
+  if (is_news(known)) {
     known;
   } else if (List.exists(answers, ~f=((_, answer)) => is_nothing(answer))) {
     /* What waits may wait for one of these. */
@@ -215,6 +216,7 @@ let solve = (~around, ~ctx, ~ana, e, walk) => {
       root,
       around,
       known,
+      is_last: walks > max_walks,
       uses: [],
       facts: [],
       solved,
@@ -244,7 +246,7 @@ let solve = (~around, ~ctx, ~ana, e, walk) => {
         },
       );
       result;
-    | [_, ..._] => go(walks + 1, next(~walks, t))
+    | [_, ..._] => go(walks + 1, next(t))
     };
   };
   go(1, known);
@@ -316,8 +318,7 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
     if (List.is_empty(groups)) {
       None;
     } else {
-      switch (Id.Map.find(t.known.refused, site)) {
-      | Some(missing) =>
+      let not_found = missing => {
         let argument = ((id, binder, found)): Mark.type_argument => {
           name:
             switch (TPat.tyvars_of(binder)) {
@@ -346,6 +347,9 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
           }),
           syn,
         ));
+      };
+      switch (Id.Map.find(t.known.refused, site)) {
+      | Some(missing) => not_found(missing)
       | None =>
         /* No arguments make it fit. */
         if (!Typ.is_consistent(ctx, ana, ty)) {
@@ -355,7 +359,11 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
             List.filter_map(unknowns, ~f=((id, _, found)) =>
               Option.is_none(found) ? Some(id) : None
             );
-          if (!List.is_empty(looked_for)) {
+          if (List.is_empty(looked_for)) {
+            Some((At(groups), ty));
+          } else if (t.is_last) {
+            not_found(List.map(looked_for, ~f=id => (id, Mark.Unsaid)));
+          } else {
             t.uses = [
               {
                 site,
@@ -364,8 +372,8 @@ let instantiate = (t, ctx, e: Exp.t, ~ana, ~syn) =>
               },
               ...t.uses,
             ];
+            Some((At(groups), ty));
           };
-          Some((At(groups), ty));
         }
       };
     };

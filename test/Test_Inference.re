@@ -397,6 +397,9 @@ let examples = [
   (id ++ "id(?)", "?"),
   ("let one : [a] -> Int = fun _ -> 1 in one(?)", "1"),
   (id ++ "id(fun x -> x + 1)(1)", "2"),
+  /* a value that is lifted into a tuple of one label, */
+  (id ++ "let (l=x) : (l=Int) = id(1) in x", "1"),
+  (id ++ "let (l=f) : (l=(Int -> Int)) = id in f(1)", "1"),
   (id ++ "id(fun (x, y) -> [x, y])(1, 2)", "[1, 2]"),
   (id ++ "let h : (Int -> Int) -> Int = fun f -> f(1) in h(id)", "1"),
   ("(typfun a -> fun (x : a) -> x)(1)", "1"),

@@ -1509,8 +1509,14 @@ and uexp_to_info_map_core =
      [inner_labels] are those of further such tuples within it, outermost
      first. */
   let lift_into_singleton = (~inner_labels=[], l, entry_ty, m) => {
-    /* The tuple takes the ids of [e], so [e] in it needs ids of its own. */
-    let original = Exp.fresh(Exp.term_of(uexp));
+    /* The tuple takes the ids of [e], so [e] in it needs an id of its own: the
+       same at each walk, as what is found at [e] is kept by it. */
+    let original =
+      IdTagged.derived(
+        ~salt="lifted-value",
+        Exp.rep_id(uexp),
+        Exp.term_of(uexp),
+      );
     let (entry, entry_elab, m) = go(~ana=entry_ty, original, m);
     /* The cursor is on [e] as written, whose marks are those of the entry.
        They are recorded on [ids] below, and not also on the synthetic copy. */
