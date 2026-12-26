@@ -68,7 +68,8 @@
 }
 
 .projector.statics .offside .mode:hover {
-  filter: brightness(1.2);
+  filter: none;
+  color: var(--main-indicated);
 }
 
 .projector.statics.indicated .offside .mode {
