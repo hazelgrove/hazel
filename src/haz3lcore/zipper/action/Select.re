@@ -703,13 +703,8 @@ let clicked_token = (~side: Direction.t, z: t): option(t) => {
 let def_body_indicated = (z: t, info_map: PageStatics.t): option(Id.t) => {
   let* id = Indicated.index(z);
   let* parent_id = PageStatics.parent(info_map, id);
-  let* ci_parent = PageStatics.lookup_exp(parent_id, info_map);
-  switch (ci_parent) {
-  | { user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ }, _ } =>
-    let body_id = Language.IdTagged.rep_id(body);
-    id == body_id ? Some(body_id) : None;
-  | _ => None
-  };
+  let* body_id = PageStatics.definition_body(info_map, parent_id);
+  id == body_id ? Some(body_id) : None;
 };
 
 /* Rules aren't treated as terms in the syntax model, but we
@@ -760,16 +755,10 @@ let is_rule_tile =
 
 /* Check if from_id is the body of the definition at parent_id. */
 let is_def_body = (from_id, parent_id, info_map) =>
-  switch (PageStatics.lookup(parent_id, info_map)) {
-  | Some(
-      Language.Statics.Info.InfoExp({
-        user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ },
-        _,
-      }),
-    ) =>
-    Language.IdTagged.rep_id(body) == from_id
-  | _ => false
-  };
+  Option.exists(
+    PageStatics.definition_body(info_map, parent_id),
+    ~f=Id.equal(from_id),
+  );
 
 /* Select a term as a parent. In general we use
  * defs_exclude_bodies=true so definitions are treated as

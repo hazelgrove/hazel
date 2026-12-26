@@ -158,6 +158,16 @@ let shown = (model: Code.Model.t) => {
     detail(cursor.info),
     detail(cursor.inspected),
     detail(cursor.entry_value),
+    detail(
+      ImpliedHole.at_caret(
+        ~root=model.editor.root,
+        ~statics=model.statics,
+        z,
+      ),
+    ),
+    Option.bind(Indicated.index(z), ~f=id =>
+      Option.bind(Q.parent(s, id), ~f=Q.definition_body(s))
+    ),
     cursor.error_ids,
     Q.marks(s),
     panel(~syntax=model.editor.syntax, model.statics),

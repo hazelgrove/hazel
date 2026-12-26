@@ -48,7 +48,7 @@ let prepare =
   let root = editor.root;
   let source = CompletionQuery.engine_seg(~syntax=editor.syntax, z);
   let question = {
-    ...PageReply.question(editor),
+    ...PageReply.question(~source, editor),
     show_incremental_deco,
   };
   let input: WorkerProgram.input(Segment.t) = {
@@ -112,6 +112,15 @@ let prepare =
               Util.Calc.get_saved(Language.IncrEval.empty, result.incr_eval),
           },
         );
+      let previous =
+        Option.bind(current^, ~f=f =>
+          switch (f.input.program) {
+          | Pieces(before, _)
+              when f.view_id == view_id && f.request_id == statics.requested =>
+            Some(before)
+          | _ => None
+          }
+        );
       current :=
         Some({
           request_id,
@@ -123,6 +132,7 @@ let prepare =
       let waiting =
         PageReply.waiting(
           ~policy=Lazy.force(policy),
+          ~previous?,
           ~request_id,
           ~root,
           ~source,

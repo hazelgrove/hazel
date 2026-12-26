@@ -47,6 +47,7 @@ let refine_sort:
   (~info_map: t, ~id: Language.Id.t, Language.Sort.t) => Language.Sort.t;
 
 /* Resolve a use, including projected members. A jump does not enumerate uses. */
+let definition_body: (t, Language.Id.t) => option(Language.Id.t);
 let binding: (t, Language.Id.t) => answer(option(Language.Id.t));
 let binding_site_of: (t, Language.Id.t) => option(Language.Id.t);
 let enclosing_let_of_binding:

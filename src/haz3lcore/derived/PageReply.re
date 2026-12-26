@@ -10,12 +10,13 @@ type question = {
   check_only: bool,
   show_incremental_deco: bool,
   previous: option(int),
+  slot: option((Id.t, int)),
   indicated: option(Id.t),
   nearby: list(Id.t),
   projections: list(Id.t),
 };
 
-let question = (editor: Editor.t) => {
+let question = (~source=?, editor: Editor.t) => {
   let z = Zipper.clear_unparsed_buffer(editor.state.zipper);
   let syntax = editor.syntax;
   let siblings = ZipperBase.sibs_with_sel(z);
@@ -40,6 +41,15 @@ let question = (editor: Editor.t) => {
     check_only: false,
     show_incremental_deco: false,
     previous: None,
+    slot:
+      ImpliedHole.slot(
+        ~root=editor.root,
+        ~source=
+          Option.value_or_thunk(source, ~default=() =>
+            CompletionQuery.engine_seg(~syntax, z)
+          ),
+        z,
+      ),
     indicated: Indicated.site(z),
     nearby:
       List.filter_opt([
@@ -96,8 +106,21 @@ let answer = (q, cache: CachedStatics.t) => {
   let sorts = collect(List.concat(values(sites)), Q.sort(source));
   let projections =
     collect(q.projections, id => Q.optional(Q.projection(source, id)));
+  let implied =
+    Option.bind(q.slot, ~f=slot =>
+      Option.bind(cache.completion, ~f=snapshot =>
+        Option.map(ImpliedHole.resolve(snapshot.completed, slot), ~f=id =>
+          (slot, id)
+        )
+      )
+    );
   let focus =
     Option.to_list(q.indicated) @ q.nearby @ Id.Map.keys(cache.probe_ids);
+  let definition_bodies =
+    collect(
+      List.filter_map(focus, ~f=Q.parent(source)),
+      Q.definition_body(source),
+    );
   let related =
     List.concat_map(
       focus,
@@ -149,6 +172,7 @@ let answer = (q, cache: CachedStatics.t) => {
   let problems = errors @ warnings;
   let ids =
     ids
+    @ Option.to_list(Option.map(implied, ~f=snd))
     @ values(definitions_of)
     @ problems
     @ List.filter_map(problems, ~f=id =>
@@ -169,6 +193,8 @@ let answer = (q, cache: CachedStatics.t) => {
     warnings,
     details,
     relations: {
+      implied,
+      definition_bodies,
       sites,
       sorts,
       bindings,
@@ -305,30 +331,31 @@ type policy =
   | Keep
   | Unchanged;
 let waiting =
-    (~policy=Unchanged, ~root, ~source, ~request_id, old: CachedStatics.t) => {
+    (
+      ~policy=Unchanged,
+      ~previous=?,
+      ~root,
+      ~source,
+      ~request_id,
+      old: CachedStatics.t,
+    ) => {
   let base = {
     ...CachedStatics.empty,
     requested: request_id,
-    completion:
-      Some({
-        root,
-        source,
-        completed: source,
-      }),
   };
-  switch (policy, old.completion, old.relations) {
+  switch (policy, previous, old.relations) {
   | (Hide, _, _)
   | (_, None, _)
   | (_, _, None) => base
   | (_, Some(previous), Some(relations)) =>
     let touched =
-      if (Poly.equal(policy, Keep) || phys_equal(previous.source, source)) {
+      if (Poly.equal(policy, Keep) || phys_equal(previous, source)) {
         Id.Set.empty;
       } else {
         let items = seg => ItemSpans.keyed(ItemSpans.top(~root, seg));
         let now = Id.Map.of_list(items(source));
         List.fold(
-          items(previous.source), ~init=Id.Set.empty, ~f=(ids, (id, pieces)) =>
+          items(previous), ~init=Id.Set.empty, ~f=(ids, (id, pieces)) =>
           switch (Id.Map.find(now, id)) {
           | Some(other) when Poly.compare(pieces, other) == 0 => ids
           | _ => List.fold(Segment.ids(pieces), ~init=ids, ~f=Id.Set.add)

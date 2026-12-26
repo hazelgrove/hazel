@@ -115,6 +115,24 @@ let related = (s, local, remote) =>
   | None => local()
   | Some(r) => remote(r)
   };
+let definition_body = (s, id) =>
+  optional(
+    ask(s, s =>
+      related(
+        s,
+        () =>
+          switch (Statics.Map.lookup_exp(id, s.info_map)) {
+          | Some({
+              user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ },
+              _,
+            }) =>
+            Some(Exp.rep_id(body))
+          | _ => None
+          },
+        r => Id.Map.find(r.definition_bodies, id),
+      )
+    ),
+  );
 let binding = (s, id) =>
   ask(s, s =>
     related(

@@ -4,6 +4,8 @@ open Language;
 /* Relations that cannot be recovered from individual inspector records. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type relations = {
+  implied: option(((Util.Id.t, int), Util.Id.t)),
+  definition_bodies: Util.Id.Map.t(Util.Id.t),
   sites: Util.Id.Map.t(list(Util.Id.t)),
   bindings: Util.Id.Map.t(Util.Id.t),
   definitions_of: Util.Id.Map.t(Util.Id.t),
