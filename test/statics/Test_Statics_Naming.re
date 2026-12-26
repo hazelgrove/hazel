@@ -893,22 +893,26 @@ let together_tests = [
     ["[x, y, z]", "[x, z, y]", "[y, z, x]", "[z, y, x]"],
     "[F(Int, Int)]",
   ),
-  /* By which variable it is shown is not said. */
-  test("Two names of a recursive type, one unfolded further", () =>
-    List.iter(
-      ["B", "+ N + C(Int, B)"],
-      ~f=inner => {
-        let types =
-          sprintf(
-            "type A = + N + C(Int, A) in type B = + N + C(Int, %s) in let a : A = ? in let b : B = ? in ",
-            inner,
-          );
-        let noted = it =>
-          snd(named_as(sprintf("%slet it = %s in it", types, it)));
-        Alcotest.(check(string))("a, b", "A and B", noted("[a, b]"));
-        Alcotest.(check(string))("b, a", "A and B", noted("[b, a]"));
-      },
-    )
+  together(
+    "Two names of a recursive type",
+    ~said="A and B",
+    "type A = + N + C(Int, A) in type B = + N + C(Int, B) in let a : A = ? in let b : B = ? in",
+    ["[a, b]", "[b, a]", "a :: [b]", "[b, a, b]"],
+    "[rec A -> (+ N + C(Int, A))]",
+  ),
+  together(
+    "Two names of a recursive type, one unfolded further",
+    ~said="A and B",
+    "type A = + N + C(Int, A) in type B = + N + C(Int, + N + C(Int, B)) in let a : A = ? in let b : B = ? in",
+    ["[a, b]", "[b, a]", "a :: [b]", "[b, a, b]"],
+    "[rec A -> (+ N + C(Int, A))]",
+  ),
+  together(
+    "Two names of a polymorphic type, each with a variable of its own",
+    ~said="F and G",
+    "type F = poly b -> [b] in type G = poly a -> [a] in let f : F = ? in let g : G = ? in",
+    ["[f, g]", "[g, f]"],
+    "[poly a -> [a]]",
   ),
   together(
     "Another name of the module that ends",
