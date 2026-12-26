@@ -23,6 +23,25 @@ let fresh: term => t = IdTagged.fresh;
 let of_exp = (e: TermBase.Exp.t): t =>
   IdTagged.mk_internal(IdTagged.ids(e), ModExp(e): term);
 
+let token_as_exp = (item: t): t =>
+  switch (item.term) {
+  | Invalid(token) =>
+    of_exp(
+      IdTagged.mk_internal(
+        IdTagged.ids(item),
+        Invalid(token): TermBase.Exp.term,
+      ),
+    )
+  | EmptyHole
+  | MultiHole(_)
+  | ModLet(_)
+  | ModRenamed(_)
+  | ModType(_)
+  | ModExp(_)
+  | ModuleMod(_)
+  | ModVal(_) => item
+  };
+
 let hole = (tms: list(TermBase.Any.t)): TermBase.Mod.term =>
   switch (tms) {
   | [] => EmptyHole

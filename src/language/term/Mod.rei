@@ -19,6 +19,9 @@ let cls_of_term: Grammar.mod_term('a) => cls;
 let temp: term => t;
 /* A bare expression item is its expression: they share ids. */
 let of_exp: TermBase.Exp.t => t;
+/* An item that is a token and no item, as the expression item of that token,
+   whose text and error it has; any other item as it is. */
+let token_as_exp: t => t;
 /* The value pattern a binding item binds: a `let` item's binder, a
    `module` item's name. */
 let binder: t => option(Pat.t);

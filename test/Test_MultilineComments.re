@@ -163,7 +163,7 @@ let tests = (
         Some(Zipper.unselect_and_zip(parse(original))),
         original,
       );
-      let cached = Parser.try_segment_paste(changed, parse(""), ~root=Exp);
+      let cached = Parser.try_segment_paste(changed, parse(""));
       check(
         bool,
         "different body must reparse",
@@ -291,7 +291,12 @@ let tests = (
           z,
         )
         |> Option.value_exn;
-      check(string, "copied text", "irst\n  sec", Insert.selected_text(z));
+      check(
+        string,
+        "copied text",
+        "irst\n  sec",
+        Insert.selected_text("#", z),
+      );
       check_extents([(0, 3, 7), (1, 2, 5)], z);
       let z = perform(z, [Destruct(Local(Left, ByChar))]);
       check(string, "deleted", "# fond\nthird # 1", printed(z));
@@ -408,7 +413,12 @@ let tests = (
         printed(z),
       );
       check_point(2, 5, z);
-      check(string, "selection", "cond\n  thi", Insert.selected_text(z));
+      check(
+        string,
+        "selection",
+        "cond\n  thi",
+        Insert.selected_text("#", z),
+      );
     }),
     run("toggle from an interior row unwraps the entire comment", () => {
       let z = at("#1 +\n2#", 1, 1) |> perform(_, [ToggleLineComment]);
@@ -550,7 +560,7 @@ let tests = (
     }),
     run("lexer tracks line and column after multiline comments", () => {
       let lexbuf = Lexing.from_string("# first\r\nsecond\nlast # 1");
-      MenhirParser.Lexer.reset_delims();
+      MenhirParser.Lexer.reset();
       let _ = MenhirParser.Lexer.token(lexbuf);
       let p = Lexing.lexeme_start_p(lexbuf);
       check(
@@ -649,7 +659,7 @@ let tests = (
       check(
         string,
         "pasted lines",
-        "let f = fun x ->\n  let y = 1 in\n  # a\n  b #\n  yin x in f",
+        "let f = fun x ->\n  let y = 1 in\n  # a\n  b #\n  y in x in f",
         printed(z),
       );
     }),

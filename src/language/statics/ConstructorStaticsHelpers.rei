@@ -17,6 +17,9 @@ let is_poly: Typ.t => bool;
    any aliases; of a function of so many [arrows], those of its result. */
 let args_of_owner:
   (~arrows: int=?, Ctx.t, ~owner: TyVar.t, Typ.t) => option(list(Typ.t));
+/* The arguments of an open application paired with those of the
+   same name in the other type. */
+let shared_arguments: (Ctx.t, Typ.t, Typ.t) => list((Typ.t, Typ.t));
 /* The implicit type arguments of a polymorphic constructor at [ana]:
    the owning alias's arguments when [ana] is that alias applied, else
    unknowns; [] for a monomorphic constructor. When [ana] is itself

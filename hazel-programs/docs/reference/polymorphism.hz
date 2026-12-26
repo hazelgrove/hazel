@@ -1,12 +1,10 @@
 # POLYMORPHISM #
 
 # A polymorphic value works at every type. Use typfun a -> e to #
-# abstract over a type a and supply type arguments explicitly with #
-# e@<T>. For constructors like Some, Hazel can supply the type #
-# arguments from the expected type (see example 15). #
+# abstract over a type a, and e@<T> to supply a type argument. #
 
-# Both typfun and poly can usually be left out: #
-# let id : a -> a = fun x -> x (see section H). #
+# All of these can usually be left out: #
+# let id : a -> a = fun x -> x in id(1) (see section H). #
 
 
 # A. TYPE ABSTRACTION AND INSTANTIATION #
@@ -67,7 +65,7 @@ test is_none end;
 
 # D. RECURSION AND ANNOTATIONS #
 
-# 11. Recursive calls instantiate explicitly: length@<a>. #
+# 11. A recursive call is a use as any other. This one is length@<a>. #
 # The poly annotation pushes a into fun xs, so xs needs no annotation #
 let length : poly a -> [a] -> Int =
   typfun a -> fun xs ->
@@ -158,12 +156,14 @@ test Pairs.dup@<Int>(1) == (1, 1) end;
 test Pairs.swap@<Int>@<Bool>(1, true) == (true, 1) end;
 
 
-# H. LEAVING OUT poly AND typfun #
+# H. LEAVING OUT poly, typfun AND TYPE ARGUMENTS #
 
 # 20. A lowercase type variable that nothing binds is quantified by the #
-# let it is written in: this is poly a -> a -> a. Uses still need @<...> #
+# let it is written in: this is poly a -> a -> a. A use can leave out its #
+# type arguments where its arguments or the expected type say them #
 let same : a -> a = fun x -> x in
 test same@<Int>(1) == 1 end;
+test same(1) == 1 end;
 
 # 21. Without an annotation on the name, those of the parameters and of the #
 # result count, in the order they are written: poly a, b -> (a, b) -> a #
@@ -174,13 +174,13 @@ test first@<Int, Bool>(1, true) == 1 end;
 let nil : poly a -> [a] = [] in
 test nil@<Int> == [] end;
 
-# 23. a is in scope in the definition. A recursive call needs @<...>, too #
+# 23. a is in scope in the definition. A recursive call can leave out @<a>, too #
 let len : [a] -> Int = fun xs ->
   case xs
   | [] => 0
-  | _ :: tl => 1 + len@<a>(tl)
+  | _ :: tl => 1 + len(tl)
   end in
-test len@<Bool>([true, false]) == 2 end;
+test len([true, false]) == 2 end;
 
 # 24. In a signature, each line has type variables of its own #
 module Fns : {

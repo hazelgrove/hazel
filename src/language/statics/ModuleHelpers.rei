@@ -1,7 +1,11 @@
 /* Module exports and the expectations supplied by a closed signature. */
 
-/* The type path that an expression is, if it is one: `M`, `M.P`. */
-let path_of: (Ctx.t, Exp.t) => option(Typ.t);
+/* The variable that [e] is, if it can be the root of a path. */
+let path_root: (Ctx.t, Exp.t) => option(Ctx.var_entry);
+
+/* The type path that [e] is, if it is one: what [root] says of the expression it
+   starts at, or a member of that, `M.P`. */
+let path_of: (~root: Exp.t => option(Typ.t), Exp.t) => option(Typ.t);
 
 /* What the root of a type path, [x] in `x.T`, uses: the module it names, if it
    names one and not a type. */
@@ -26,7 +30,7 @@ let exported_type:
   (
     ~inner: Ctx.t,
     ~outer: Ctx.t,
-    ~siblings: list((TyVar.t, Grammar.member_root)),
+    ~siblings: Ctx.TyVarMap.t(Grammar.member_root),
     Typ.t
   ) =>
   Typ.t;
@@ -40,23 +44,35 @@ type pat_expectation =
 let expected_pat_type:
   (~ctx: Ctx.t, list(Sig.member), Pat.t) => option(pat_expectation);
 
-/* Keep the last binding of each member name and kind. */
-let exports: list(Sig.t) => list(Sig.t);
+/* Of the members, by their items, that may be of the module's own type or of
+   the signature's where the two define a type differently: whether each is of
+   either. What is found on the first pass over a module goes for the modules in
+   it too, so that a second pass, for its errors, is the only other one over any
+   part, however deep (see binding_item in Statics). */
+type settling =
+  | Unsettled
+  | Trying(ref(Id.Map.t(bool)))
+  | Settled(Id.Map.t(bool));
+/* Whether a pass with either finds the same, and leaves it in the same place. */
+let is_same_settling: (settling, settling) => bool;
+
 let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
 /* A module may have more members than the signature it is checked against in two
-   cases, and the others are then left out, values and types alike:
+   cases, and the others are then left out, values and types alike: one that is
+   written out, as nothing else can use them, and any module at which the
+   signature is written: `(m : S)`, `let a : S = m`, `module M : S = m`.
 
-   - a module that is written out, as nothing else can use them. These are its
-     items without them, the same list if there are none. */
-let without_extra_members:
-  (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
-/* - any module at which the signature is written: `(m : S)`, `let a : S = m`,
-   `module M : S = m`. This is the type [ty] of the module without them, and
-   without those of the modules in it, if it then fits the signature [ana].
-   [~is_inside]: as a module in another is asked about, whose recursive type is
-   not unfolded. */
+   The type [ty] of a module without the members that the signature [ana] does not
+   list, and without those of the modules in it. One with a hole item that is left
+   out, or that is written out with one ([~has_hole]), is assumed to have those
+   that it lacks. [~is_inside]: as a module in another is asked about, whose
+   recursive type is not unfolded. */
+let narrowed:
+  (~is_inside: bool=?, ~has_hole: bool=?, Ctx.t, ~ana: Typ.t, Typ.t) => Typ.t;
+/* The same if it then fits the signature. */
 let at_written_signature:
-  (~is_inside: bool=?, Ctx.t, ~ana: Typ.t, Typ.t) => option(Typ.t);
+  (~is_inside: bool=?, ~has_hole: bool=?, Ctx.t, ~ana: Typ.t, Typ.t) =>
+  option(Typ.t);
 
 /* An expression of type [ty] cast to [kept], which is [ty] without some members.
    The cast says nothing new of a member that stays as it is. One with a module in

@@ -778,7 +778,7 @@ let written_instance =
     switch (found, missing) {
     | (Some(ty), _)
     | (None, Some(SaidTwice(ty, _))) => show(ty)
-    | (None, Some(Unsaid | InItself | OutOfScope(_) | NotReached) | None) =>
+    | (None, Some(InItself | OutOfScope(_) | NotReached) | None) =>
       example_for(name)
     };
   let rec path = (e: Exp.t): option(string) =>
@@ -863,6 +863,11 @@ let annotate = (outside: Ctx.t, ty: Typ.t, def: Exp.t): scope => {
       (Exp.rep_id(part), variables)
     ),
 };
+
+let is_same_scope = (scope1: scope, scope2: scope): bool =>
+  phys_equal(scope1.outside, scope2.outside)
+  && Poly.equal(scope1.here, scope2.here)
+  && Poly.equal(scope1.parts, scope2.parts);
 
 let enter = (scope: scope, e: Exp.t): scope =>
   switch (List.Assoc.find(scope.parts, Exp.rep_id(e), ~equal=Id.equal)) {

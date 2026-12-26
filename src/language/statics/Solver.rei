@@ -4,9 +4,8 @@
 
    An unknown is `Unknown(Open(id, []))` in a type, and a part of one that
    statics took apart before it was known is `Open(id, path)`. Two types are
-   compared by Typ.meet alone, so what an unknown is next to is what statics
-   itself compares it with: names of types and modules, parameters that do not
-   matter and recursive types are as they are there. */
+   compared by Typ.meet. Where a parameter does not occur in the body of a
+   named type, the name itself can supply the argument. */
 
 /* An unknown, and where its use stands: what it is found to be has to mean
    something there. */
@@ -18,7 +17,7 @@ type unknown = {
 /* The type of a tuple literal may still change when it is checked again.
    A list or a branch gives the meet of its parts, which may include one. */
 type source =
-  | Literal(Id.t)
+  | Literal
   | Together
   | Value;
 
@@ -37,6 +36,7 @@ type answer =
   | Found(Typ.t)
   /* It depends on what is not known yet. */
   | Waits
+  /* No evidence. A supplied ? is Found(?), even at settlement. */
   | Nothing
   /* Two arguments say otherwise. */
   | Clash(Typ.t, Typ.t)

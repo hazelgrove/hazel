@@ -40,6 +40,7 @@ let suites =
       Test_Grammar.tests,
       Test_FormId.tests,
       Test_Form.tests,
+      Test_MakeTerm.invalid_text_tests,
       Test_Abbreviate.tests,
       Test_LabeledTuple.tests,
       Test_MakeTerm.tests,
@@ -47,9 +48,9 @@ let suites =
       Test_SyntaxTest.tests,
       Test_ProbeProj.tests,
       Test_ParserPieces.tests,
+      Test_ParserAgreement.tests,
       Test_LongSegments.tests,
       Test_Memo.tests,
-      Test_Menhir.tests,
       Test_ProjectorEdits.tests,
       Test_Menhir.concave_marker_group,
       Test_Menhir.shrink_and_convert_group,
@@ -68,6 +69,7 @@ let suites =
       Test_NestedTypes.tests,
       Test_CodeScroll.tests,
     ]
+    @ Test_Menhir.tests
     @ Test_Unicode.tests
     @ Test_WorkerServer.tests
     @ [Test_AgentPersist.tests, Test_AgentHardening.tests]
@@ -77,6 +79,7 @@ let suites =
     @ [Test_AgentUX.tests]
     @ Test_ExpToSegment.all
     @ [Test_TyVar.tests]
+    @ Test_ReadBack.tests
     @ Test_Typ.tests
     @ Test_TypForms.tests
     @ Test_Mod.tests
@@ -114,6 +117,7 @@ let suites =
     @ Test_ReparseDocSlides.tests
     @ Test_TextRoundtrip.tests
     @ Test_RoundtripFuzz.tests
+    @ Test_TypingOrder.tests
     @ Test_LocalReformat.tests
     @ Test_MatchExp.tests
     @ [Test_ProofHacks.tests]

@@ -32,6 +32,17 @@ type t =
   | Bool(bool)
   | String(string);
 
+/* The minus in the literal's spelling, including that of negative zero. */
+let is_negative = (a: t) =>
+  switch (a) {
+  | Int(n) => Bigint.(n < zero)
+  | SInt(n) => n < 0
+  | Float(f) => Float.ieee_negative(f)
+  | Nat(_)
+  | String(_)
+  | Bool(_) => false
+  };
+
 let cls_of_kind = (type a, kind: kind(a)): cls =>
   switch (kind) {
   | Int => Int

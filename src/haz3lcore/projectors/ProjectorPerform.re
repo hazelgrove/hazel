@@ -70,20 +70,20 @@ let migrate_refractor = (from_id: Id.t, to_id: Id.t, z: Zipper.t): Zipper.t =>
     z,
   );
 
-let replace_selection_and_unselect =
+/* A projector stands for the same code, but it is an operand, whatever it
+ * shows: what follows the `x : Int` of `x : Int -> Bool` is no type's any
+ * more, nor what follows one again after an `x : Int` that is no longer
+ * projected. So these are edits, to settle (Settle). */
+let replace_with =
     (piece: Base.piece, focus: Direction.t, z: Zipper.t): Zipper.t =>
-  z
-  |> Zipper.replace_selection(focus, [piece])
-  /* an offset into the replaced token means nothing in the new piece */
-  |> Zipper.Caret.set(Outer)
-  |> Zipper.directional_unselect(focus);
+  Zipper.replace_selected(focus, [piece], z);
 
 let remove = (piece: Base.piece, focus: Direction.t, z: Zipper.t): Zipper.t => {
   let seg = Piece.unparenthesize(piece);
   /* If it's a convex tile, unselect; otherwise, leave selection to guarantee you can toggle */
   switch (seg) {
-  | [piece] => replace_selection_and_unselect(piece, Right, z)
-  | _ => Zipper.replace_selection(focus, seg, z)
+  | [piece] => replace_with(piece, Right, z)
+  | _ => Zipper.replace_and_select(focus, seg, z)
   };
 };
 
@@ -95,6 +95,8 @@ let update_piece =
   | x => [x]
   };
 
+/* Changes only what is inside a projector, its model or its syntax. Nothing
+ * around it looks there, so nothing is put together or taken apart. */
 let update =
     (f: Base.projector => Base.projector, id: Id.t, z: ZipperBase.t)
     : ZipperBase.t =>
@@ -183,7 +185,7 @@ let insert_text_in_string = (z: Zipper.t, text: string, ~elaborated) => {
     let* z = Move.jump_to_side_of_id(Left, z, tile.id);
     let+ z = Zipper.select(Right, z);
     let z = migrate_refractor(tile.id, pr.id, z);
-    (replace_selection_and_unselect(piece, Left, z), pr.id, offset);
+    (replace_with(piece, Left, z), pr.id, offset);
   | _ => None
   };
 };
@@ -214,7 +216,7 @@ let join_text_lines = (z: Zipper.t, id: Id.t, start, finish, d) => {
           form: Tok(Token.string_quote(joined)),
         });
       let z = migrate_refractor(pr.id, tile.id, z);
-      let z = replace_selection_and_unselect(piece, Left, z);
+      let z = replace_with(piece, Left, z);
       Some(Zipper.Caret.set(Inner(caret), z));
     | _ => None
     };
@@ -313,7 +315,7 @@ let go =
         | Projector(new_pr) => migrate_refractor(pr.id, new_pr.id, z)
         | _ => z
         };
-      replace_selection_and_unselect(piece, focus, z);
+      replace_with(piece, focus, z);
     | seg =>
       /* Add projector: migrate refractor from term to projector. A
          projector stands for a whole term, so a selection that isn't one,
@@ -326,7 +328,7 @@ let go =
         | Projector(new_pr) => migrate_refractor(term_id, new_pr.id, z)
         | _ => z
         };
-      replace_selection_and_unselect(piece, focus, z);
+      replace_with(piece, focus, z);
     };
   };
 
@@ -409,11 +411,10 @@ let go =
           List.Assoc.find(z.refractors.manuals, id, ~equal=Id.equal)
           |> Option.map(~f=(pr: Refractors.entry) => pr.model);
         let is_ephemeral = Id.Map.mem(z.refractors.multis.ephemerals, id);
-        /* don't unselect/remold here — the normal update cycle handles that */
         let do_replace = () => {
           let* (l, r) = TermData.extremes_shards(id, term_data);
           let+ z = Select.shard_range(l, r, z);
-          Zipper.replace_selection(Right, parenthesized_seg, z);
+          Zipper.replace_and_select(Right, parenthesized_seg, z);
         };
         if (is_ephemeral && Option.is_none(manual_model)) {
           /* Ephemeral refractor: replace syntax only, auto system re-detects */
@@ -595,7 +596,7 @@ let try_place_syntax_projector =
         | Projector(new_pr) => migrate_refractor(pr.id, new_pr.id, z)
         | _ => z
         };
-      Some(replace_selection_and_unselect(piece, focus, z));
+      Some(replace_with(piece, focus, z));
     | seg =>
       let* piece = init(kind, seg, ~elaborated);
       let z =
@@ -604,7 +605,7 @@ let try_place_syntax_projector =
           migrate_refractor(term_id, new_pr.id, z)
         | _ => z
         };
-      Some(replace_selection_and_unselect(piece, focus, z));
+      Some(replace_with(piece, focus, z));
     }
   );
 };
@@ -636,7 +637,7 @@ let try_toggle_syntax_projector =
         | Projector(new_pr) => migrate_refractor(pr.id, new_pr.id, z)
         | _ => z
         };
-      Some(replace_selection_and_unselect(piece, focus, z));
+      Some(replace_with(piece, focus, z));
     | seg =>
       let* piece = init(kind, seg, ~elaborated);
       let z =
@@ -645,7 +646,7 @@ let try_toggle_syntax_projector =
           migrate_refractor(term_id, new_pr.id, z)
         | _ => z
         };
-      Some(replace_selection_and_unselect(piece, focus, z));
+      Some(replace_with(piece, focus, z));
     }
   );
 };

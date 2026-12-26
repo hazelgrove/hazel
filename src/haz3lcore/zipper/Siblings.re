@@ -69,13 +69,15 @@ let reassemble = Tuple2.map(~f=Segment.reassemble);
 /* Rescan: run label-based conversion across the combined siblings
  * (so incomplete tiles on one side can match monotiles on the other),
  * then split back. Pre-split multi-shard orphans into singletons
- * first so each shard can be matched independently. */
-let rescan = ((pre, suf): t): t => {
+ * first so each shard can be matched independently. None if nothing was
+ * converted: reassembling would only undo the split. */
+let rescan = ((pre, suf): t): option(t) => {
   let pre = Segment.presplit_orphans(pre);
   let suf = Segment.presplit_orphans(suf);
-  let n = List.length(pre);
-  let combined = Segment.rescan(pre @ suf);
-  ListUtil.split_n(n, combined);
+  let split = pre @ suf;
+  let combined = Segment.rescan(split);
+  Poly.equal(combined, split)
+    ? None : Some(ListUtil.split_n(List.length(pre), combined));
 };
 
 let regrout = ((pre, suf): t) => {

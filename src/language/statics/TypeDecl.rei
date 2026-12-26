@@ -60,6 +60,8 @@ type sig_item_scope =
     /* The member as [ctx] reads it: the members before it are bound there
        by name, where the closed item says where they are. */
     member: option(Sig.member),
+    /* What a type member's line declares there ([resolve]). */
+    decl: option(t),
     ctx: Ctx.t,
   };
 

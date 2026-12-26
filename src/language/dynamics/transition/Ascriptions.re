@@ -125,11 +125,7 @@ type refinement =
 let is_nullary = (d: DHExp.t): bool =>
   switch (DHExp.term_of(d)) {
   | Constructor(_, Some(Some(ty))) =>
-    switch (Option.map(unroll(ty), ~f=Typ.term_of)) {
-    | Some(Arrow(_) | Poly(_)) => false
-    /* Its own type is that of the value. */
-    | _ => true
-    }
+    !Option.exists(unroll(ty), ~f=Typ.is_arrow(~under_polys=true))
   /* A free one is not known to take none. */
   | _ => false
   };
@@ -1370,20 +1366,29 @@ let rec transition = (~recursive=false, d: DHExp.t): option(DHExp.t) => {
         };
       };
     | (Constructor(c, Some(Some(ty_con))), _) =>
-      switch (Option.map(unroll(ty_con), ~f=Typ.term_of)) {
-      /* The cast stays, and looks at the argument (cast_function), which the
-         constructor does not. It is the constructor's own, or says more. */
-      | Some(Arrow(_) | Poly(_)) => None
-      /* A constructor without an argument is a value of the sum: it has what the
-         two types say from here on. */
-      | _ =>
-        let+ refinement = refinement(ty_con, t);
-        switch (refinement) {
-        | Same => e
-        | To(ty) =>
+      /* Keep a function cast for its argument. A nullary constructor
+         already is a value. Keep its schema at a polymorphic cast so
+         an explicit type application can still specialize it. */
+      if (is_nullary(e)) {
+        let own =
+          switch (t_unrolled.term) {
+          | Poly(_) => ty_con
+          | _ => DHExp.value_type(ty_con)
+          };
+        let+ refinement = refinement(own, t);
+        let ty =
+          switch (refinement) {
+          | Same => own
+          | To(ty) => ty
+          };
+        if (phys_equal(ty, ty_con)) {
+          e;
+        } else {
           let (_, rewrap) = DHExp.unwrap(e);
           Constructor(c, Some(Some(ty))) |> rewrap;
         };
+      } else {
+        None;
       }
     | (ProofObject(e1), ProofOf(e2))
         when Exp.fast_equal_ignoring_list_types(e1, e2) =>

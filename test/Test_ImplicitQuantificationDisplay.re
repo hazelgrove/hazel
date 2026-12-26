@@ -492,8 +492,8 @@ let tests = (
       "inspector says how to apply a polymorphic value to types",
       `Quick,
       () => {
-        let src = "let mk : a -> [b] = fun _ -> [] in mk(true)";
-        let expected = "Type argument b is not determined by this use ; apply it to type arguments, e.g. mk@<Bool, Int>";
+        let src = "let mk : (a, a) -> [a] = fun (x, y) -> [x,y] in mk(true, 1)";
+        let expected = "Type argument a would be both Bool and Int ; apply it to type arguments, e.g. mk@<Bool>";
         check(
           string,
           src,
@@ -1539,6 +1539,7 @@ case xs | [] => [] | x :: t => f(x) :: map@<a, b>(f, t) end in map|};
                 (),
               ),
             ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=
                 ExpToSegment.Settings.of_core(~inline=true, on_fn_settings),
               stepped,

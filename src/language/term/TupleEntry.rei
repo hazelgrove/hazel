@@ -5,6 +5,8 @@ type t('e) = Grammar.tuple_entry(IdTagged.IdTag.t, 'e);
 type label_status =
   Label.status = | Named(LabeledTuple.label) | NoLabel | UnknownLabel;
 let label_status: t('e) => label_status;
+/* Paths for inference. An unnamed entry is numbered among unnamed entries. */
+let paths: list(t('e)) => list(Grammar.type_part);
 /* Whether the entry's label is not known yet: a hole or a malformed label */
 let label_unknown: t('e) => bool;
 let is_explicit_nonlabel: t('e) => bool;

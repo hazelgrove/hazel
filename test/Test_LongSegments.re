@@ -3,10 +3,25 @@ open Haz3lcore;
 /* A paste can make a segment of tens of thousands of pieces, and a browser's
    stack has room for a few thousand frames. So no function that a paste goes
    through may recurse along a segment. The tests run with eight times that
-   stack (run_node.sh), and the segments here are longer accordingly: on them
-   a frame for each piece overflows, which may also end the process, where the
-   system's own limit is no higher. */
-let n = 100_000;
+   stack (run_node.sh), so each case first fills it but for what a browser has:
+   there a frame for each of the [n] pieces overflows. That may also end the
+   process, where the system's own limit is no higher. */
+let n = 12_500;
+
+/* Each call takes a quarter megabyte. Leave room for the native
+   frames and the temporary stack used by apply as well as the test.
+   Filling seven of eight MB can crash Node before it calls f. */
+let on_a_browser_s_stack: (unit => unit) => unit =
+  Js_of_ocaml.Js.Unsafe.js_expr(
+    {|(function (f) {
+        const args = new Array(32500).fill(0);
+        const go = (calls) =>
+          calls === 0
+            ? f(0)
+            : (function () { return go(calls - 1); }).apply(null, args);
+        return go(26);
+      })|},
+  );
 
 let tile = (~sort=Sort.Exp, label) =>
   Piece.mk_tile(Form.classify_label(sort, label), []);
@@ -35,9 +50,9 @@ let unfinished =
     )
   );
 
-let safe = (name, f) =>
-  Alcotest.test_case(name, `Quick, () =>
-    switch (f()) {
+let safe = (~speed_level=`Quick, name, f) =>
+  Alcotest.test_case(name, speed_level, () =>
+    switch (on_a_browser_s_stack(f)) {
     | () => ()
     | exception Stack_overflow => Alcotest.fail("stack overflow")
     }
@@ -108,6 +123,36 @@ let tests = (
           Segment.rescan(seg);
         },
       ),
+    ),
+    safe(~speed_level=`Slow, "put unfinished forms together", () =>
+      ignore(
+        Relatives.reassemble({
+          siblings: ([], Lazy.force(unfinished)),
+          ancestors: [],
+        }),
+      )
+    ),
+    safe(
+      ~speed_level=`Slow,
+      "rescan unfinished forms",
+      on_each([unfinished], Segment.rescan),
+    ),
+    Alcotest.test_case(
+      "a form takes each delimiter once",
+      `Quick,
+      () => {
+        let (form, sort) =
+          Form.classify_label(Sort.Exp, ["let", "=", "in"]);
+        let own =
+          Tile.split_shards(Id.mk(), form, sort, [0, 1])
+          |> List.map(~f=Tile.to_piece);
+        let seg = own @ [tile(["in"]), tile(["in"])];
+        let taken =
+          List.count(Segment.rescan(seg), ~f=p =>
+            Id.equal(Piece.id(p), Piece.id(List.hd_exn(own)))
+          );
+        Alcotest.(check(int))("its delimiters", 3, taken);
+      },
     ),
     safe(
       "siblings",

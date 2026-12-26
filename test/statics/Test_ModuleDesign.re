@@ -45,6 +45,7 @@ let without_tags = (text: string): string =>
 let value_of = (exp: Exp.t): string =>
   Test_Evaluator_Prelude.(evaluate(elaborate(exp)))
   |> Haz3lcore.ExpToSegment.exp_to_segment(
+       ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
        ~settings={
          ...
            Haz3lcore.ExpToSegment.Settings.of_core(
@@ -200,7 +201,7 @@ let programs = [
 ];
 
 /* The members of `Counter`, as a value of it shows. */
-let counter_value = "{ type T = Int; let start = 0; let next = fun n:((Int)):(Int) -> (n + 1):Int; let read = fun n:((Int)):(Int) -> n:Int }";
+let counter_value = "{ type T = Int; let start = 0; let next = fun n:Int:Int -> (n + 1):Int; let read = fun n:Int:Int -> n:Int }";
 /* The same where the signature is a hole at `type T`: the module's own definition
    of T stays, and its other members are cast to the signature's types. */
 let counter_value_around_a_hole = "{ type T = Int; let start = 0; let next = fun n:(?) -> n + 1; let read = fun n:(?) -> n }";
@@ -455,35 +456,6 @@ let paths =
 let names_for_showing =
   [
     (
-      "a wrong type, and one by its name",
-      "module M : { type T = Int; type U = T } =\n{ type T = String; type U = T } in M",
-      Errors([
-        "String: Type member T is defined as String but its signature declares Int",
-      ]),
-    ),
-    (
-      "a wrong type, and the same one again",
-      "module M : { type T = Int; type U = T } =\n{ type T = String; type U = String } in M",
-      Errors([
-        "String: Type member T is defined as String but its signature declares Int",
-      ]),
-    ),
-    (
-      "a wrong type, and another where it is named",
-      "module M : { type T = Int; type U = [T] } =\n{ type T = String; type U = Bool } in M",
-      Errors([
-        "Bool: Type member U is defined as Bool but its signature declares [?]",
-        "String: Type member T is defined as String but its signature declares Int",
-      ]),
-    ),
-    (
-      "a wrong type, and a type function where it is named",
-      "module M : { type T = Int; type U = T } =\n{ type T = String; type U(a) = a } in M",
-      Errors([
-        "String: Type member T is defined as String but its signature declares Int",
-      ]),
-    ),
-    (
       "two names of one type",
       "type Age = Int in\ntype Size = Int in\nlet a : Age = 1 in\nlet s : Size = 2 in\n(a : Bool, s : Bool)",
       Errors([
@@ -510,6 +482,31 @@ let names_for_showing =
       "the same type in a module that is left",
       "module A = { type T = Int; let x : T = 1 } in\nmodule P = { type T = A.T } in\nlet y = A.x in\nmodule A = { type T = Bool } in\n(y : Bool)",
       Errors(["y: Expecting type Bool but got inconsistent type P.T"]),
+    ),
+    (
+      "a recursive type that is hidden",
+      "type Tree(a) = + L + N(a, Tree(a)) in\nlet t : Tree(Int) = L in\ntype Tree = Int in\n(t : Bool)",
+      Errors(["t: Expecting type Bool but got inconsistent type Tree~(Int)"]),
+    ),
+    (
+      "one without parameters, and a type of it",
+      "type Expr = + Num(Int) + Neg(Expr) in\ntype Many = [Expr] in\nlet e : Many = [] in\ntype Many = Int in\ntype Expr = Int in\n(e : Bool)",
+      Errors(["e: Expecting type Bool but got inconsistent type [Expr~]"]),
+    ),
+    (
+      "a recursive type that is hidden and has another name",
+      "type Tree(a) = + L + N(a, Tree(a)) in\ntype Ints = Tree(Int) in\nlet t : Tree(Int) = L in\ntype Tree = Int in\n(t : Bool)",
+      Errors(["t: Expecting type Bool but got inconsistent type Ints"]),
+    ),
+    (
+      "the same type three modules deep",
+      "module A = { type T = Int; let x : T = 1 } in\nmodule P = { module Q = { module R = { type T = A.T } } } in\nlet y = A.x in\nmodule A = { type T = Bool } in\n(y : Bool)",
+      Errors(["y: Expecting type Bool but got inconsistent type P.Q.R.T"]),
+    ),
+    (
+      "the same type four modules deep, which is not looked for",
+      "module A = { type T = Int; let x : T = 1 } in\nmodule P = { module Q = { module R = { module S = { type T = A.T } } } } in\nlet y = A.x in\nmodule A = { type T = Bool } in\n(y : Bool)",
+      Errors(["y: Expecting type Bool but got inconsistent type Int"]),
     ),
     (
       "a family of a module",
@@ -570,7 +567,7 @@ let names_for_showing =
     (
       "a result, whose types have no name outside",
       "module M = { type T = Int; type O = Option(T); let f = fun (x : O) -> (x : O) } in\nM.f",
-      Runs("fun (x:((Option(Int)))):(Option(Int)) -> (x:Option(Int))"),
+      Runs("fun (x:(Option(Int))):(Option(Int)) -> (x:Option(Int))"),
     ),
   ]
   |> List.map(~f=((name, program, expected)) =>
@@ -582,54 +579,6 @@ let names_for_showing =
 let m = "module M = { type T = Int; type L(a) = [a]; let x : T = 1; let l : L(T) = [2] } in\n";
 let second_names_shown =
   [
-    (
-      "either way",
-      m ++ "module N = M in\n((N.x : M.T), (M.x : N.T))",
-      Runs("(1, 1)"),
-    ),
-    (
-      "a family, either way",
-      m ++ "module N = M in\n((N.l : M.L(N.T)), (M.l : N.L(M.T)))",
-      Runs("([2], [2])"),
-    ),
-    (
-      "through three names",
-      m
-      ++ "module N = M in\nlet k = N in\n((k.x : M.T), (M.x : k.T), (N.x : k.T))",
-      Runs("(1, 1, 1)"),
-    ),
-    (
-      "in a signature",
-      m
-      ++ "module N = M in\nmodule P : { let y : M.T; let z : N.T } = { let y = N.x; let z = M.x } in\n(P.y : N.T)",
-      Runs("1"),
-    ),
-    (
-      "as a sub-module, at a signature that names the first",
-      "module M = { type T = Int; let x : T = 1 } in\nmodule N = M in\nmodule P : { module I : { type T = M.T; let x : T } } = { module I = N } in\n(P.I.x : N.T)",
-      Runs("1"),
-    ),
-    (
-      "as an argument",
-      m
-      ++ "module N = M in\nlet f = fun (y : M.T) -> y in\nlet g = fun (y : N.T) -> y in\n(f(N.x), g(M.x))",
-      Runs("(1, 1)"),
-    ),
-    (
-      "the module as an argument",
-      a
-      ++ "module B = A in\nlet f = fun (m : Counter) -> (m.start : B.T) in\n(f(B) : A.T)"
-      |> written_out(~signature=given),
-      Runs("0"),
-    ),
-    (
-      "a value of the wrong type",
-      m ++ "module N = M in\n(true : N.T, true : M.T)",
-      Errors([
-        "true: Expecting type M.T but got inconsistent type Bool",
-        "true: Expecting type N.T but got inconsistent type Bool",
-      ]),
-    ),
     (
       "the second name hidden",
       m
@@ -865,6 +814,104 @@ let second_names_left_out = {
      );
 };
 
+/* A type that the module defines otherwise than its signature is marked once, at
+   its definition. The members after it may be of either type, and only one that
+   is of neither is marked too. */
+let type_members_that_differ = {
+  let differs = (~at="Bool", ~name="T", expected) =>
+    at
+    ++ ": Type member "
+    ++ name
+    ++ " is defined as "
+    ++ at
+    ++ " but its signature declares "
+    ++ expected;
+  let m = (~signature="let y : T", def) =>
+    "module M : { type T = Int; "
+    ++ signature
+    ++ " } =\n{ type T = Bool; "
+    ++ def
+    ++ " } in\nM";
+  [
+    (
+      "a value of the module's type",
+      m("let y = true"),
+      Errors([differs("Int")]),
+    ),
+    (
+      "a value of the signature's",
+      m("let y = 1"),
+      Errors([differs("Int")]),
+    ),
+    (
+      "a value of neither",
+      m("let y = \"s\""),
+      Errors([
+        "\"s\": Expecting type Int but got inconsistent type String",
+        differs("Int"),
+      ]),
+    ),
+    (
+      "a value of neither, by its annotation",
+      m("let y : String = \"s\""),
+      Errors([
+        differs("Int"),
+        "String: Expecting type Int but got inconsistent type String",
+      ]),
+    ),
+    (
+      "a function of the module's type",
+      m(~signature="let f : T -> T", "let f = fun x -> !x"),
+      Errors([differs("Int")]),
+    ),
+    (
+      "a value in a module of it",
+      m(
+        ~signature="module N : { let y : T; let z : T }",
+        "module N = { let y = true; let z = false }",
+      ),
+      Errors([differs("Int")]),
+    ),
+    (
+      "values of neither, in a module that differs too",
+      m(
+        ~signature=
+          "let y : T; module N : { type U = Int; let z : U; let w : T }",
+        "let y = \"s\"; module N = { type U = String; let z = 1.; let w = 2. }",
+      ),
+      Errors([
+        "\"s\": Expecting type Int but got inconsistent type String",
+        "1.0: Expecting type Int but got inconsistent type Float",
+        "2.0: Expecting type Int but got inconsistent type Float",
+        differs("Int"),
+        differs(~at="String", ~name="U", "Int"),
+      ]),
+    ),
+    (
+      "another type by its name",
+      m(~signature="type U = [T]; let y : U", "type U = [T]; let y = [true]"),
+      Errors([differs("Int")]),
+    ),
+    /* By the module's `T`, `T(Int)` is no type. */
+    (
+      "a value of neither, where one takes an argument",
+      "module M : { type T(a) = Bool; let y : T(Int) } =\n{ type T = Int; let y : T = 1 } in\nM",
+      Errors([
+        "Int: Type member T is defined as Int but its signature declares abs a -> Bool",
+        "T: Expecting type Bool but got inconsistent type T",
+      ]),
+    ),
+    (
+      "another type that is of neither",
+      m(~signature="type U = [T]", "type U = String"),
+      Errors([differs("Int"), differs(~at="String", ~name="U", "[Int]")]),
+    ),
+  ]
+  |> List.map(~f=((name, program, expected)) =>
+       line("a type member that differs, and " ++ name, program, expected)
+     );
+};
+
 /* A module that is written out may have members that the signature does not
    list, wherever it is checked against one. */
 let wide_literals =
@@ -873,6 +920,11 @@ let wide_literals =
       "an argument",
       "let greet = fun (m : { let x : Int }) -> m.x in\ngreet({ let x = 1; let y = 2 })",
       Runs("1"),
+    ),
+    (
+      "a call where an inserted `typfun` goes around",
+      "type S(a) = { let x : [a] } in\nlet f = fun n : Int -> { let x = []; let y = n } in\nlet m : S(a) = f(let z : [a] = [] in 0) in\nlet n = m@<Int> in n.x",
+      Runs("[]"),
     ),
     (
       "an element of a list",
@@ -2115,28 +2167,31 @@ let rec ty_text =
   | Named(name) => name
   | Implicit => "a -> a";
 
+/* With a space inside the braces the editor reads a hole. */
+let braced = items =>
+  switch (List.filter_opt(items)) {
+  | [] => "{}"
+  | items => "{ " ++ String.concat(~sep="; ", items) ++ " }"
+  };
+
 let rec signature_text = (members: list(member)): string => {
   let line = ({ keyword, name, typed }, ty) =>
     Some(keyword ++ " " ++ name ++ (typed ? " : " ++ ty : ""));
-  "{ "
-  ++ String.concat(
-       ~sep="; ",
-       List.filter_map(
-         members,
-         ~f=
-           fun
-           | Value(_, _, Too_many)
-           | Module(_, _, Too_many) => None
-           /* A `module` line quantifies nothing. */
-           | Value({ keyword: "module", _ } as l, Implicit, _) =>
-             line(l, "poly a -> " ++ ty_text(Implicit))
-           | Value(l, ty, _) => line(l, ty_text(ty))
-           | Type(name, ty, _) =>
-             Some("type " ++ name ++ " = " ++ ty_text(ty))
-           | Module(l, members, _) => line(l, signature_text(members)),
-       ),
-     )
-  ++ " }";
+  braced(
+    List.map(
+      members,
+      ~f=
+        fun
+        | Value(_, _, Too_many)
+        | Module(_, _, Too_many) => None
+        /* A `module` line quantifies nothing. */
+        | Value({ keyword: "module", _ } as l, Implicit, _) =>
+          line(l, "poly a -> " ++ ty_text(Implicit))
+        | Value(l, ty, _) => line(l, ty_text(ty))
+        | Type(name, ty, _) => Some("type " ++ name ++ " = " ++ ty_text(ty))
+        | Module(l, members, _) => line(l, signature_text(members)),
+    ),
+  );
 };
 
 /* What a type of a signature is where [types] are those declared above it. */
@@ -2232,7 +2287,7 @@ let rec module_text = (~order=[], types, members: list(member)): string => {
       },
     );
   let items = reorder(order, List.zip_exn(members, items));
-  "{ " ++ String.concat(~sep="; ", List.filter_opt(items)) ++ " }";
+  braced(items);
 };
 
 /* The names that a member declares types by for those after it. */
@@ -2341,8 +2396,9 @@ let gen_members: QCheck.Gen.t(list(member)) = {
 };
 
 /* The value of a program, and its errors, each as its term and its kind: a
-   message shows a signature by its name where it has one. */
-let value_and_errors = (program: string): list(string) => {
+   message shows a signature by its name where it has one. Without [by_term], the
+   kinds alone. */
+let value_and_errors = (~by_term=true, program: string): list(string) => {
   let exp = read(program);
   let errors =
     Id.Map.fold(
@@ -2350,8 +2406,11 @@ let value_and_errors = (program: string): list(string) => {
       ~init=[],
       ~f=(~key as _, ~data as info: Info.t, acc) =>
       List.map(Info.marks_of(info), ~f=mark =>
-        on_one_line(Haz3lcore.ErrorPrint.term_string_of(info))
-        ++ ": "
+        (
+          by_term
+            ? on_one_line(Haz3lcore.ErrorPrint.term_string_of(info)) ++ ": "
+            : ""
+        )
         ++ Mark.Variants.to_name(mark)
       )
       @ acc
@@ -2549,20 +2608,6 @@ let named_signature =
     },
   );
 
-/* The value of a program, and the kind of each of its errors. */
-let value_and_kinds = (program: string): list(string) => {
-  let exp = read(program);
-  let kinds =
-    Id.Map.fold(
-      Test_Statics_Prelude.statics(exp),
-      ~init=[],
-      ~f=(~key as _, ~data as info: Info.t, acc) =>
-      List.map(Info.marks_of(info), ~f=Mark.Variants.to_name) @ acc
-    )
-    |> List.sort(~compare=String.compare);
-  [value_of(exp), ...kinds];
-};
-
 let rec without_faults = (members: list(member)): list(member) =>
   List.map(
     members,
@@ -2658,8 +2703,33 @@ let by_names =
   );
 };
 
+/* What is said of the member [x], taken by the second name or by the first, where
+   the second name is hidden. */
+let type_shown =
+    ({ members, x, bind, binders: (second, _), _ }, ~by_second): outcome =>
+  bind(
+    signature_text(members),
+    module_text([], members),
+    name => {
+      let bound = List.last_exn(String.split(second, ~on=' '));
+      Printf.sprintf(
+        "%s = %s in let r = %s.%s in %s = { let z = 1 } in (r : { let q : Int })",
+        second,
+        name,
+        by_second ? bound : name,
+        x,
+        second,
+      );
+    },
+  )
+  |> read
+  |> outcome_of(~around_a_hole=false);
+
 /* `module B = A` and `let b = A` make no new module, nor does a third name: a
-   value by one name is of a type by another as it is by one name for both. */
+   value by one name is of a type by another as it is by one name for both. That
+   the types are known would do for this; that the name is one for `A`
+   (Ctx.var_entry's stands_for) shows where it is hidden, as its types go by `A`
+   then. */
 let second_names =
   QuickAndSlow.law(
     ~quick=5,
@@ -2669,12 +2739,20 @@ let second_names =
     drawn => {
       QCheck.assume(names_no_type_in_itself(drawn.members));
       QCheck.assume(declares_types_once(drawn.members));
-      let expected = value_and_kinds(by_names(drawn, ~at=0, ~value=0));
+      let by_first = type_shown(drawn, ~by_second=false);
+      let by_second = type_shown(drawn, ~by_second=true);
+      Alcotest.(check(list(string)))(
+        "hidden, " ++ by_names(drawn, ~at=0, ~value=1),
+        show_outcome(by_first),
+        show_outcome(by_second),
+      );
+      let expected =
+        value_and_errors(~by_term=false, by_names(drawn, ~at=0, ~value=0));
       List.for_all(
         List.cartesian_product([0, 1, 2], [0, 1, 2]),
         ~f=((at, value)) => {
           let program = by_names(drawn, ~at, ~value);
-          let found = value_and_kinds(program);
+          let found = value_and_errors(~by_term=false, program);
           List.equal(String.equal, expected, found)
           || QCheck.Test.fail_report(
                String.concat(
@@ -2747,6 +2825,10 @@ let module_lines =
         |> String.substr_replace_all(
              ~pattern="(poly a -> a -> a)",
              ~with_="a -> a",
+           )
+        |> String.substr_replace_all(
+             ~pattern="poly a -> a -> a",
+             ~with_="a -> a",
            );
       let expected = read(as_let(members)) |> List.map(~f=as_let_shows);
       let found =
@@ -2808,21 +2890,12 @@ and is_unknown_at = (scope, path) =>
     is_unknown_at(before, path)
   };
 
-let rec mentions = (names: list(string), ty: ty): bool =>
-  switch (ty) {
-  | Int
-  | Bool
-  | Implicit => false
-  | List(ty) => mentions(names, ty)
-  | Named(name) => List.mem(names, name, ~equal=String.equal)
-  };
-
 /* What a module's faults are to give, each once: a member of the wrong type at
-   its definition, and those that are missing at the module. Where the module defines a type otherwise than its signature, that is
-   the error, and which of the two its members were meant to be of is not known:
-   what is of the type, one of [redefined], has no error of its own if it comes
-   after it. Such an error is in [possible], the others are in [certain].
-   [around]: the members before the module, the nearest first. */
+   its definition, and those that are missing at the module. Where the module
+   defines a type otherwise than its signature, a member may be of either, so
+   that the text of a wrong member may be right by the module's: its error is
+   then only [possible]. [around]: the members before the module, the nearest
+   first. */
 type errors_of_faults = {
   certain: list(string),
   possible: list(string),
@@ -2836,66 +2909,76 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
     | Value(_)
     | Module(_)
     | Type(_) => false;
-  let rec of_members = (~around, ~redefined, members) => {
-    let certain = errors => {
-      certain: errors,
-      possible: [],
-    };
+  let wrong = "\"\": ExpectationMismatch";
+  let none = {
+    certain: [],
+    possible: [],
+  };
+  /* [texts]: the types that the module may define as a text. The other types
+     that it defines otherwise need not be known, as a text is neither a list
+     nor a type function. */
+  let rec of_members = (~around, ~texts, members) => {
+    let may_be_text =
+      fun
+      | (texts, Named(name)) => List.mem(texts, name, ~equal=String.equal)
+      | (_, Int | Bool | Implicit | List(_)) => false;
     let (_, errors) =
       List.fold_map(
         members,
-        ~init=(around, redefined),
-        ~f=((scope, redefined), member) => {
-          let (redefined, errors) =
+        ~init=(around, texts),
+        ~f=((scope, texts), member) => {
+          let errors =
             switch (member) {
             /* One that the signature does not list is left out, as is one of a
                wrong kind, a type of its name. */
             | Value(_, _, Too_many | Wrong_kind)
-            | Module(_, _, Too_many | Wrong_kind) => (
-                redefined,
-                certain([]),
-              )
+            | Module(_, _, Too_many | Wrong_kind) => none
             /* Nothing is asked of its type. */
             | Value({ typed: false, _ }, _, _)
-            | Module({ typed: false, _ }, _, _) => (redefined, certain([]))
-            | Value(_, ty, Wrong_type) when is_unknown(scope, ty) => (
-                redefined,
-                certain([]),
-              )
-            | Value(_, ty, Wrong_type) when mentions(redefined, ty) => (
-                redefined,
-                {
-                  certain: [],
-                  possible: ["\"\": ExpectationMismatch"],
-                },
-              )
+            | Module({ typed: false, _ }, _, _) => none
+            | Value(_, ty, Wrong_type) when is_unknown(scope, ty) => none
+            | Value(_, ty, Wrong_type) when may_be_text((texts, ty)) => {
+                ...none,
+                possible: [wrong],
+              }
             | Value(_, _, Wrong_type)
-            | Module(_, _, Wrong_type) => (
-                redefined,
-                certain(["\"\": ExpectationMismatch"]),
-              )
-            | Module(_, members, Right) => (
-                redefined,
-                of_members(~around=scope, ~redefined, members),
-              )
+            | Module(_, _, Wrong_type) => {
+                ...none,
+                certain: [wrong],
+              }
+            | Module(_, members, Right) =>
+              of_members(~around=scope, ~texts, members)
+            | Value(_)
+            | Module(_)
+            | Type(_) => none
+            };
+          let texts =
+            switch (member) {
             | Type(name, ty, fault) =>
               let others =
-                List.filter(redefined, ~f=other =>
-                  !String.equal(name, other)
-                );
-              let otherwise =
-                switch (fault) {
-                | Wrong_type
-                | Wrong_kind => true
-                | Right
-                | Missing
-                | Too_many => mentions(redefined, ty)
-                };
-              (otherwise ? [name, ...others] : others, certain([]));
-            | Value(_)
-            | Module(_) => (redefined, certain([]))
+                List.filter(texts, ~f=other => !String.equal(name, other));
+              switch (fault) {
+              | Wrong_type => [name, ...others]
+              | Right
+              | Too_many =>
+                may_be_text((texts, ty)) ? [name, ...others] : others
+              | Missing
+              | Wrong_kind => others
+              };
+            | Module({ name: x, _ }, members, _) =>
+              List.filter_map(
+                members,
+                ~f=
+                  fun
+                  | Type(name, _, Wrong_type) => Some(x ++ "." ++ name)
+                  | Type(_)
+                  | Value(_)
+                  | Module(_) => None,
+              )
+              @ texts
+            | Value(_) => texts
             };
-          (([member, ...scope], redefined), errors);
+          (([member, ...scope], texts), errors);
         },
       );
     {
@@ -2908,7 +2991,7 @@ let errors_of_faults = (members: list(member)): errors_of_faults => {
       possible: List.concat_map(errors, ~f=errors => errors.possible),
     };
   };
-  of_members(~around=[], ~redefined=[], members);
+  of_members(~around=[], ~texts=[], members);
 };
 
 /* The errors at each term, each as often as it is there. Those on types are left
@@ -3160,6 +3243,7 @@ let tests = (
   @ second_names_shown
   @ names_left_out
   @ second_names_left_out
+  @ type_members_that_differ
   @ wide_literals
   @ wide_modules
   @ livelits

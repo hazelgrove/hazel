@@ -20,8 +20,15 @@ stepper and the printer see an ordinary type application, and the setting
    unknown is left, and this walk is the result. It is the walk of
    `id@<Int>(1)`: types, errors and elaboration are those of that program.
 
-An argument that nothing says is an error at the use, and not `?`: the use is
-refused, and the last walk gives it its `poly` type and the error.
+When nothing more can be learned, a type argument with no evidence
+becomes `?`. For example, with `mk : a -> [b]`, `mk(1)` runs as
+`mk@<Int, ?>(1)`. The solver distinguishes this open `b` from one that
+was given a `?`. Both elaborate to `?` for now.
+
+If an argument cannot fit even then, the ordinary error stands at the
+argument, as in `len@<?>(3)` for `len : [a] -> Int`. Two incompatible
+answers, a type that would contain itself or one that would leave its
+scope still give an error at the use.
 
 ## Which fact counts
 
@@ -34,9 +41,31 @@ agree, as in `pair(1, true)` for `(a, a) -> a`, are an error at `pair`.
 A tuple literal can still take its labels from a type. In
 `map([(10, 3), (b=1, a=2)], sub)`, `sub` takes an `(a=Int, b=Int)`. On the
 next walk statics gives the first tuple its labels and puts the second in
-order, just as with that type written. The result is `[7, 1]`. A variable
-in the list can give the type too. One literal cannot give another its
-labels. Where the labels agree, the entries meet in place.
+order, just as with that type written. The result is `[7, 1]`.
+
+This works at each part of a tuple or list. Suppose `p = (a=1, b=2)` and
+`pair : (a, a) -> [a]`. In `pair(([(10,3)],0), ([p],1))`, the first entry
+of each argument is a list. Its element type comes from `p`, so the result
+starts with `([(a=10,b=3)],0)`. The same rule applies across the branches
+of an `if` or a `case`, and through `::` and `@`.
+
+A type given by a variable, an annotation or a function result takes
+precedence at that part. One literal cannot give another its labels.
+Where the labels agree, the entries meet in place. When the types of
+values disagree, a list can still have element type `?`. For example,
+`id([p,true])` is `id@<[?]>([p,true])`. At `[?]` the elements keep
+their own labels.
+
+Where one part of a type does not fit, the others still say what they have
+(`Typ.unknown_parts`): with `f : (a, Int) -> a` and `p : (Int, Bool)`, `f(p)` is
+`f@<Int>(p)`, and the error is at `p`.
+
+A type name can also give an argument that the structure leaves open.
+For `type Q(u) = + Q(Int)`, the body has no `u`. When `add` takes
+`(Q(u), Q(u))` and `a : Q(Int)`, `add(a, a)` is `add@<Int>(a, a)`.
+Arguments, lists and branches use the same lookup through aliases.
+Evidence from the structure still takes priority, since `Q(Int)` and
+`Q(Bool)` have identical bodies.
 
 Where one use is an argument of another, the inner one is found first, from its own
 arguments, and is then given to the outer: in `pair(id(1), true)` `id` is
@@ -63,7 +92,7 @@ function can also be an instance, as in `map([[1], [2, 3]], length)`.
 `fst` and `snd` read by position. Their entry types are parameters and their
 labels are open, so `fst((x=1, y=true))` and `fst((1, true))` both give an
 `Int`. In `map([(x=1, y=true)], fst)` the list can supply both labels and types.
-A deferred argument `_` supplies no type. In `xs |> map(_, fun x -> x.a)` the
+In `xs |> map(_, fun x -> x.a)` the
 type of `xs` determines the element type, and then the type of the field.
 
 The [builtin examples](../test/goldens/builtins.tsv) give the old and new
@@ -74,15 +103,15 @@ a hole written in a program, it never has to wait for a label at a cast.
 Operations that compute a tuple from labels, such as `pivot_table`, still
 use gradual types.
 
-The [examples](../test/goldens/builtins.tsv) give the signatures, written
-calls, types and values. The tests remove the type arguments of functions
+The tests remove the type arguments of functions
 and compare both programs. Constructor arguments stay written.
 
 ## A definition
 
 Each of these is solved by itself, with nothing left open at its end:
 
-- the definition of a `let` and of a module's item, and the first part of `e1; e2`;
+- the definition of a `let` and of a module's item, the statement of a `theorem`, and
+  the first part of `e1; e2`;
 - the scope of a `let`, `type`, `use` or `theorem`, where that `let` is itself all
   of a definition or of such a scope;
 - the whole program.
@@ -102,8 +131,10 @@ matter of the solver. In
     ap(fun x -> let y = id(x) in x + 1)
 
 for `ap : (a -> b) -> (a -> b)`, `x` has the type `a` of `ap`, which `x + 1` says is
-`Int`. The definition of `y` is solved for the `x` that it is given: at `?1` as
-`id@<?1>`, and at last, when `?1` is known, as `id@<Int>`. What holds is that the
+`Int`. While `x` has the open type `?1`, statics walks the definition of `y`
+for its type and facts as part of the enclosing walk. It solves the definition
+independently once `x` is known, finding `id@<Int>`. This keeps each level of
+nested callbacks from repeating the work of all those below it. The
 types and errors in a definition depend on it, on the type expected of it and on
 the types of the variables it uses, and on nothing else.
 
@@ -116,15 +147,16 @@ the types of the variables it uses, and on nothing else.
   around they do matter: the argument is what says it. `Inference.is_needed` has
   them walked where they can say something, and only there.
 - **Definitions in definitions.** A walk that is repeated repeats what is in it, so
-  that `n` nested definitions would be walked `2^n` times. The walk around keeps
-  what was found for each definition in it, with the types that depended on, and
-  one that begins with the same types is walked once.
+  that `n` nested definitions would be walked `2^n` times. So all that are in one
+  definition share what was found for each of them, with the types that depended
+  on, and one that begins with the same types is walked once. If it is given the
+  very same as at the last walk, not even that: what came of it is taken again.
 
 ## Cost
 
 A definition in which nothing is left out is walked once, and notes nothing. One
 with uses is walked once more, and again where a use only shows when another is known,
-as in `id(id)(1)`, where the first `id` is found to give a `poly`. After 100 walks the
+as in `id(id)(1)`, where the first `id` is found to give a `poly`. After 50 walks the
 uses that are left are refused with an error that says so.
 
 Statics walks the whole program at each edit, so there is nothing yet that would
@@ -135,10 +167,21 @@ solve only the definition that changed. The rule above is what this needs.
 - It finds no arguments for a function that is expected where a `?` is, as `id` in
   `let f : ? -> Int = fun _ -> 1 in f(id)`, nor for one that only stands beside
   others, in a list or in the branches of an `if` or a `case`: `[id, fun (x : Int) -> x]`.
+  A polymorphic value passed through `?` still takes explicit type arguments.
+  When it meets a value argument instead, evaluation supplies one `?` per
+  type parameter first. So after `let f : ? = id in`, both `f(3)` and
+  `f@<Int>(3)` give 3.
 - A parameter without an annotation, in a function whose type is what is looked for,
   keeps a `?` that only its uses would say: `id(fun x -> x + 1)` is
   `id@<? -> Int>`, as the function alone is a `? -> Int`.
 - The patterns of a `case` say nothing of its scrutinee.
 - A constructor's type arguments are still found by
   `ConstructorStaticsHelpers.instantiation_args_for`, from the type that is expected.
+  In `id([Some((1,2)), Some(p)])`, neither `Some` gives the other its
+  argument type. Write `id@<[Option((a=Int,b=Int))]>` to give the first
+  tuple those labels.
+- The outer use cannot change what an inner use found from its arguments.
+  In `apply(id((10,3)), sub)`, `id` has already chosen `(Int,Int)` when
+  `apply` sees the parameter type of `sub`. Write
+  `apply(id@<(a=Int,b=Int)>((10,3)), sub)` to make the two agree.
 - A definition without an annotation is not made polymorphic.

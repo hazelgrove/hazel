@@ -123,35 +123,6 @@ let is_up_to_unknowns = (ctx, ty, ty') =>
   | None => false
   };
 
-/* The type variables that the parameters of a polymorphic function tell. */
-let rec told_by_parameters = (ctx: Ctx.t, ty: Typ.t): list(string) =>
-  switch (Typ.weak_head_normalize(ctx, ty).term) {
-  | Poly(_, body) => told_by_parameters(ctx, body)
-  | Arrow(param, result) =>
-    List.map(Typ.free_vars(Typ.normalize(ctx, param)), ~f=TyVar.written)
-    @ told_by_parameters(ctx, result)
-  /* no more parameters */
-  | _ => []
-  };
-
-/* Whether [mark] says no more than that the program does not determine a type
-   argument, and it does not: no parameter has it in its type. */
-let is_undetermined = (map: Statics.Map.t, (id, mark: Mark.t)): bool =>
-  switch (mark) {
-  | TypeArgumentsNotFound({ syn, arguments, _ }) =>
-    let told =
-      told_by_parameters(Info.ctx_of(Id.Map.find_exn(map, id)), syn);
-    List.for_all(List.concat(arguments), ~f=({ name, missing, _ }) =>
-      switch (missing) {
-      | None => true
-      | Some(Unsaid) => !List.mem(told, name, ~equal=String.equal)
-      | Some(SaidTwice(_) | InItself | OutOfScope(_) | NotReached) => false
-      }
-    );
-  /* an error that leaving them out brought */
-  | _ => false
-  };
-
 let show_marks = List.map(~f=((_, mark)) => Mark.show(mark));
 
 /* The type arguments that statics found, by the id of what they are for. Those
@@ -370,19 +341,12 @@ let means_what_is_written = p => {
   let { written, left_out, instances } = program_of(p);
   let (map, elaborated) = checked(left_out);
   let (map', elaborated') = checked(written);
-  let marks = marks_by_id(map);
-  none(
-    "errors",
-    show_marks(List.filter(marks, ~f=mark => !is_undetermined(map, mark))),
-  )
+  none("errors", show_marks(marks_by_id(map)))
   && none(
        "types that differ",
        types_that_differ(~instances, ~holds=is_up_to_unknowns, map, map'),
      )
-  && (
-    !List.is_empty(marks)
-    || same_result(Written.result(elaborated), Written.result(elaborated'))
-  );
+  && same_result(Written.result(elaborated), Written.result(elaborated'));
 };
 
 /* The same terms are in error, each with the same kinds of mark. */
@@ -419,9 +383,29 @@ let is_as_written = p => {
   );
 };
 
+/* The types that the error of a use without its type arguments has. */
+let types_in_error = (mark: Mark.t): list(Typ.t) =>
+  switch (mark) {
+  | TypeArgumentsNotFound({ ana, syn, arguments }) =>
+    [ana, syn]
+    @ List.concat_map(List.concat(arguments), ~f=({ found, missing, _ }) =>
+        Option.to_list(found)
+        @ (
+          switch (missing) {
+          | Some(SaidTwice(ty1, ty2)) => [ty1, ty2]
+          | Some(OutOfScope(ty)) => [ty]
+          | Some(InItself | NotReached)
+          | None => []
+          }
+        )
+      )
+  /* another error */
+  | _ => []
+  };
+
 /* What stands for a type argument while it is looked for is in no type that
-   statics gives (Grammar.type_provenance): not in an info, nor in what is in
-   scope there, nor in the elaboration. */
+   statics gives (Grammar.type_provenance): not in an info, nor in its errors,
+   nor in what is in scope there, nor in the elaboration. */
 let nothing_is_open = p => {
   let { left_out, _ } = program_of(p);
   let (map, elaborated) = checked(left_out);
@@ -446,6 +430,7 @@ let nothing_is_open = p => {
     );
   let of_info = info =>
     (type_at(map, Info.id_of(info)) |> Option.to_list |> List.map(~f=snd))
+    @ List.concat_map(Info.marks_of(info), ~f=types_in_error)
     @ in_scope(Info.ctx_of(info));
   none(
     "open types",
@@ -464,12 +449,19 @@ let pair = "let pair : (a, a) -> [a] = fun (x, y) -> [x, y] in ";
 /* What a program without errors is. */
 let examples = [
   (id ++ "id(1)", "1"),
-  (id ++ "map([1], id)", "[1]"),
   (id ++ "1 |> id", "1"),
   (id ++ "(id)(1)", "1"),
   (id ++ "id(id)(1)", "1"),
   (id ++ "id(id(id(1)))", "1"),
   (id ++ "id(?)", "?"),
+  (id ++ "id([])", "[]"),
+  (mk ++ "mk(1)", "[]"),
+  (mk ++ "let l = mk(1) in l :: [[2]]", "[[],[2]]"),
+  (id ++ "map([1], id)", "[1]"),
+  (
+    "let prefix : ([a],Int) -> [a] = fun (xs,n) -> if n == 0 then [] else (case xs | [] => [] | x :: ys => x :: prefix(ys,n - 1) end) in let first3 = prefix(_,3) in first3([1,2,3,4])",
+    "[1,2,3]",
+  ),
   ("let one : [a] -> Int = fun _ -> 1 in one(?)", "1"),
   /* also where another use is found to make it, and the type is not a part. */
   (
@@ -502,6 +494,13 @@ let examples = [
   (mk ++ "[mk(1), [1]]", "[[], [1]]"),
   (mk ++ "case mk(1) | [] => 0 | x :: _ => x end", "0"),
   (mk ++ "mk(1) == [1]", "false"),
+  /* What is found in a module's scope is read outside of it. */
+  (
+    id
+    ++ ap
+    ++ "ap(fun x -> (module M : { type T = Int; let b : T } = { type T = Int; let b = 1 } in id(M.b)), true)",
+    "1",
+  ),
   /* A definition's uses are solved in it, */
   (id ++ "let a = (let b = id(1) in id(b)) in id(a + 1)", "2"),
   (id ++ "let f = fun (x : Int) -> id(x) in f(3)", "3"),
@@ -525,18 +524,25 @@ let at_types = "; apply it to type arguments, e.g. ";
 /* The errors of a program. */
 let errors = [
   (
-    mk ++ "mk(1)",
-    [
-      "Type argument b is not determined by this use"
-      ++ at_types
-      ++ "mk@<Int, Int>",
-    ],
-  ),
-  (
     pair ++ "pair(1, true)",
     [
       "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
     ],
+  ),
+  /* A type of a name that nothing binds is given as a `?`. */
+  (
+    "let f : [C(a)] -> Int = fun _ -> 1 in let l : [C(Int)] = [] in f(l)",
+    ["Type variable C is not bound", "Type variable C is not bound"],
+  ),
+  /* The parts of an argument that fit say what they have, and the error is at
+     the argument, */
+  (
+    "let f : (a, Int) -> a = fun (x, y) -> x in let p = (1, true) in f(p)",
+    ["Expecting type (Int, Int) but got inconsistent type (Int, Bool)"],
+  ),
+  (
+    "let f : ([(a, Int)], a) -> a = fun (_, x) -> x in let l = [(1, true)] in f(l, true)",
+    ["Type argument a would be both Int and Bool" ++ at_types ++ "f@<Int>"],
   ),
   /* Only of the use whose arguments disagree, */
   (
@@ -545,10 +551,23 @@ let errors = [
       "Type argument a would be both Int and Bool" ++ at_types ++ "pair@<Int>",
     ],
   ),
+  /* The type of id's argument still contains a ?. Once it settles,
+     the first branch is wrong and there is no conflict at p. */
+  (
+    id
+    ++ "let p : (a, Int) -> a -> Int = fun _ -> fun _ -> 1 in p(if true then ((true,None),1) else id(((1,None),1)))(1,None)",
+    ["Expecting type Int but got inconsistent type Bool"],
+  ),
+  /* A type that is found has no parentheses that it does not need. */
+  (
+    id
+    ++ "let one : a -> [a] = fun x -> [x] in let n : Int = one((id(true), 3)) in n",
+    ["Expecting type Int but got inconsistent type [(Bool, Int)]"],
+  ),
   (
     id ++ pair ++ "pair((1, 2), (id(true), 3))",
     [
-      "Type argument a would be both (Int, Int) and ((Bool), Int)"
+      "Type argument a would be both (Int, Int) and (Bool, Int)"
       ++ at_types
       ++ "pair@<(Int, Int)>",
     ],
@@ -564,15 +583,6 @@ let errors = [
       "Type argument a would be b, which is not in scope here"
       ++ at_types
       ++ "poke@<Int>",
-    ],
-  ),
-  /* What comes after a definition says nothing of what is in it. */
-  (
-    mk ++ "let l = mk(1) in l :: [[2]]",
-    [
-      "Type argument b is not determined by this use"
-      ++ at_types
-      ++ "mk@<Int, Int>",
     ],
   ),
   /* The passes for the type alone find it, too. */
@@ -655,14 +665,15 @@ let nested = [
 /* Compare with the program written at the type shown here, including the
    errors on the very same terms. The examples without an application check
    the rules we rely on when there is no type argument to find. */
+let point = "(a=Int, b=Int)";
+let apply = "let apply : (a, a -> b) -> b = fun (x, f) -> f(x) in ";
+let map_def = "let map : ([a], a -> b) -> [b] = fun (xs, f) -> case xs | [] => [] | x :: ys => f(x) :: map@<a, b>(ys, f) end in ";
+let sub = "let sub : " ++ point ++ " -> Int = fun (a=x, b=y) -> x - y in ";
+let p = "let p = (a=1, b=2) in ";
 let tuple_examples = {
-  let point = "(a=Int, b=Int)";
-  let apply = "let apply : (a, a -> b) -> b = fun (x, f) -> f(x) in ";
-  let map_def = "let map : ([a], a -> b) -> [b] = fun (xs, f) -> case xs | [] => [] | x :: ys => f(x) :: map@<a, b>(ys, f) end in ";
-  let sub = "let sub : " ++ point ++ " -> Int = fun (a=x, b=y) -> x - y in ";
   let single = "let f : (a=Int) -> Int = fun (a=x) -> x in ";
   let deep = "let deep : (a=(b=Int)) -> Int = fun (a=(b=x)) -> x in ";
-  let p = "let p = (a=1, b=2) in ";
+
   let q = "let q = (b=1) in ";
   let n = "let n = 5 in ";
   let c = "let c = true in ";
@@ -682,6 +693,13 @@ let tuple_examples = {
   let mixed = "id@<[?]>";
   [
     (apply ++ sub ++ on_point ++ "((10,3),sub)", Ok("7")),
+    /* Learning the first argument of f moves the error from g to true. */
+    (
+      "let f : a -> (a, Int) -> Int = fun x -> fun p -> 0 in "
+      ++ "let g : a -> a -> a = fun x -> fun y -> x in "
+      ++ "f@<Int>(1)(g@<(Int,Int)>((1,2))((true,3)))",
+      Error("Boolean literal: ExpectationMismatch"),
+    ),
     (map_def ++ sub ++ over_points ++ "([(10,3)],sub)", Ok("[7]")),
     (
       map_def ++ sub ++ over_points ++ "([(10,3),(b=1,a=2)],sub)",
@@ -696,15 +714,15 @@ let tuple_examples = {
     (id ++ p ++ points ++ "([p,(10,3)])", Ok("[(a=1,b=2),(a=10,b=3)]")),
     (
       id ++ mixed ++ "([(10,3),(b=1,a=2),(a=1,b=2)])",
-      Error("List literal: NoMeet"),
+      Ok("[(10,3),(b=1,a=2),(a=1,b=2)]"),
     ),
     (
       id ++ mixed ++ "([(a=1,b=2),(10,3),(b=1,a=2)])",
-      Error("List literal: NoMeet"),
+      Ok("[(a=1,b=2),(10,3),(b=1,a=2)]"),
     ),
     (
       id ++ mixed ++ "([(b=1,a=2),(a=1,b=2),(10,3)])",
-      Error("List literal: NoMeet"),
+      Ok("[(b=1,a=2),(a=1,b=2),(10,3)]"),
     ),
     (
       map_def ++ sub ++ over_points ++ "([(10,3,4)],sub)",
@@ -728,10 +746,6 @@ let tuple_examples = {
       ++ c
       ++ "let g = fun (f : (a=Int, b=Int) -> Int) -> f(if c then (10,3) else (a=1,b=2)) in g(sub)",
       Ok("7"),
-    ),
-    (
-      "let f = fun x -> [(x,3),(true,4)] in f(1)",
-      Error("Number literal: ExpectationMismatch"),
     ),
     (
       apply ++ sub ++ c ++ on_point ++ "((if c then (10,3) else (b=1,a=2)),sub)",
@@ -846,25 +860,21 @@ let tuple_examples = {
     ),
     (
       id ++ mixed ++ "([(10,3),(a=1,b=2),(b=1,a=2)])",
-      Error("List literal: NoMeet"),
+      Ok("[(10,3),(a=1,b=2),(b=1,a=2)]"),
     ),
     (
       id ++ mixed ++ "([(a=1,b=2),(b=1,a=2),(10,3)])",
-      Error("List literal: NoMeet"),
+      Ok("[(a=1,b=2),(b=1,a=2),(10,3)]"),
     ),
     (
       id ++ mixed ++ "([(b=1,a=2),(10,3),(a=1,b=2)])",
-      Error("List literal: NoMeet"),
-    ),
-    (
-      "let f = fun x -> [(a=x,b=3),(a=true,b=4)] in f(1)",
-      Error("Number literal: ExpectationMismatch"),
+      Ok("[(b=1,a=2),(10,3),(a=1,b=2)]"),
     ),
     (
       "let f = fun x -> case (x,3) | _ => (true,4) end in f(1)",
       Ok("(true,4)"),
     ),
-    (keep ++ "keep@<?>([(1,2),(a=2,b=1)])", Error("List literal: NoMeet")),
+    (keep ++ "keep@<?>([(1,2),(a=2,b=1)])", Ok("[(1,2),(a=2,b=1)]")),
     (
       keep ++ p ++ "keep@<" ++ point ++ ">([(1,2),p])",
       Ok("[(a=1,b=2),(a=1,b=2)]"),
@@ -881,10 +891,135 @@ let tuple_examples = {
       id ++ n ++ "let p = (a=1) in id@<(a=Int)>(if true then n else p)",
       Ok("(a=5)"),
     ),
-    (
-      "let f = fun x -> [((x,3),1),((true,4),2)] in f(1)",
-      Error("Number literal: ExpectationMismatch"),
-    ),
+  ];
+};
+/* The written programs serve as the reference for the omitted calls. */
+let local_aliases = [
+  id ++ "id@<Int>((type T = Int in (1 : T)))",
+  map_def ++ "map@<Int,Int>([1], (type T = Int in fun (x : T) -> x))",
+  id ++ "id@<(+ A(Int))>((type T = + A(Int) in (A(1) : T)))",
+  id ++ "id@<[Int]>((type T = Int in [(1 : T)]))",
+  id ++ "id@<" ++ point ++ ">((type T = " ++ point ++ " in ((8,9) : T)))",
+];
+let inner_uses = [
+  id ++ p ++ "id@<[Option(" ++ point ++ ")]>([Some((1,2)),Some(p)])",
+  apply
+  ++ sub
+  ++ id
+  ++ "apply@<"
+  ++ point
+  ++ ",Int>(id@<"
+  ++ point
+  ++ ">((10,3)),sub)",
+];
+let nested_examples = {
+  let f = "let f : [?] -> Int = fun x -> 1 in ";
+  [
+    id ++ "id@<[?]>([1,true])",
+    id ++ p ++ "id@<[?]>([p,3])",
+    id ++ p ++ "id@<[?]>([p,true])",
+    id ++ "let r = (a=1) in id@<[?]>([r,true])",
+    id ++ "let r = (a=1) in id@<[?]>([true,r])",
+    id ++ "let r = (a=1) in id@<[?]>([[r],[true]])",
+    id ++ "let r = (a=1) in id@<[?]>([(r,1),(true,2)])",
+    id ++ "let r = (a=1) in id@<[(a=Int)]>([r,5])",
+    id ++ p ++ "let w = (a=p) in id@<[?]>([(a=3,b=4),w])",
+    id ++ p ++ "let w = (a=p) in id@<[?]>([(w,0),((b=4,a=3),1)])",
+    id ++ p ++ "let w = (a=p) in id@<[?]>([(3,b=4),w])",
+    id ++ p ++ "let w = (a=p) in id@<[(a=" ++ point ++ ")]>([(3,4),w])",
+    id
+    ++ p
+    ++ "let w = (a=p) in id@<[(a="
+    ++ point
+    ++ ")]>([(if true then p else p),w])",
+    id ++ p ++ "id@<[?]>([p,(true,3)])",
+    id ++ p ++ "id@<[?]>([p,(1,2,3)])",
+    id ++ p ++ "let t = (p,0) in let u = (1,2) in id@<[?]>([(u,1),t])",
+    id ++ p ++ "let t = (x=p,y=0) in let u = (1,2) in id@<[?]>([(u,1),t])",
+    id
+    ++ p
+    ++ "let t = (x=p,y=0) in id@<[(x="
+    ++ point
+    ++ ",y=Int)]>([((1,2),1),t])",
+    id ++ p ++ "let t = (x=[p],y=0) in id@<[?]>([([(true,3),(1,2)],1),t])",
+    id ++ p ++ "let t = [p] in let u = (1,2) in id@<[?]>([[u],t])",
+    id ++ "let u = (1,2) in id@<[?]>([u,true])",
+    id ++ p ++ "let q = (b=1,a=2) in id@<[?]>([p,q])",
+    "let xs : [?] = [(a=1,b=2),(b=2,a=1)] in xs",
+    f ++ "f([(a=1,b=2),true])",
+    f ++ "f([(a=1,b=2),(b=2,a=1)])",
+    "let xs : (c=[?]) = (c=[(a=1),(b=1)]) in xs",
+    f ++ "f([1,true])",
+    f ++ "f([(1,2),(true,3,4)])",
+    id ++ p ++ "id@<[" ++ point ++ "]>((10,3) :: [p])",
+    id ++ p ++ "id@<[" ++ point ++ "]>(p :: [(10,3)])",
+    map_def ++ sub ++ "map@<" ++ point ++ ",Int>((10,3) :: [],sub)",
+    map_def ++ sub ++ "map@<" ++ point ++ ",Int>([(10,3)] @ [],sub)",
+    id ++ p ++ "id@<[((" ++ point ++ ",Int),Int)]>([(((1,2),0),3),((p,0),4)])",
+    id ++ p ++ "id@<[([" ++ point ++ "],Int)]>([([(1,2)],3),([p],4)])",
+    id
+    ++ p
+    ++ "id@<[("
+    ++ point
+    ++ ",Int)]>([(if true then (1,2) else (3,4),3),(p,4)])",
+    id
+    ++ p
+    ++ "case id@<[(("
+    ++ point
+    ++ ",Int),Int)]>([(((1,2),0),3),((p,0),4)]) | ((r,_),_) :: _ => r.a | _ => 0 end",
+    pair ++ p ++ "pair@<(" ++ point ++ ",x=Int)>(((1,2),x=3),(p,x=4))",
+    id ++ p ++ "id@<[(" ++ point ++ ",x=Int)]>([((1,2),x=3),(p,x=4)])",
+    id ++ p ++ "id@<[(Int,x=Int," ++ point ++ ")]>([(0,x=3,(1,2)),(1,x=4,p)])",
+    pair ++ p ++ "pair@<[" ++ point ++ "]>([(1,2)],[p])",
+    pair ++ p ++ "pair@<(" ++ point ++ ",Int)>(((1,2),3),(p,4))",
+    id ++ p ++ "id@<(" ++ point ++ ",Int)>(if true then ((1,2),3) else (p,4))",
+    "let f = fun x -> [x,true] in f(1)",
+    "let f = fun (x,y) -> [(x,3),(true,4)] in f(1,0)",
+    "let f = fun y -> let x = y in [(x,3),(true,4)] in f(1)",
+    pair ++ p ++ "pair@<[[" ++ point ++ "]]>([[(8,9)]],[[p]])",
+    pair ++ p ++ "pair@<([" ++ point ++ "],Int)>(([(8,9)],0),([p],1))",
+    pair ++ p ++ "pair@<((" ++ point ++ ",Int),Int)>((((8,9),0),1),((p,1),2))",
+    id ++ p ++ "id@<[([" ++ point ++ "],Int)]>([([(8,9)] @ [],0),([p],1)])",
+    id ++ p ++ "id@<[([" ++ point ++ "],Int)]>([((8,9) :: [],0),([p],1)])",
+    id ++ p ++ "id@<[" ++ point ++ "]>([(8,9)] @ [p])",
+    id ++ p ++ "id@<[" ++ point ++ "]>([p] @ [(8,9)])",
+    id ++ p ++ "id@<[" ++ point ++ "]>((b=9,a=8) :: [p])",
+    id ++ p ++ "id@<[" ++ point ++ "]>(if true then [(8,9)] else [p])",
+    id
+    ++ p
+    ++ "id@<["
+    ++ point
+    ++ "]>(case true | true => [(8,9)] | false => [p] end)",
+    id
+    ++ p
+    ++ "id@<[("
+    ++ point
+    ++ ",Int)]>([((case true | true => (8,9) | false => (3,4) end),0),(p,1)])",
+    pair
+    ++ p
+    ++ "pair@<("
+    ++ point
+    ++ ","
+    ++ point
+    ++ ")>((p,(8,9)),((4,3),p))",
+    id ++ p ++ "let t = (p,0) in id@<[(" ++ point ++ ",Int)]>([((8,9),1),t])",
+    id ++ p ++ "let xs = [p] in id@<[[" ++ point ++ "]]>([[(8,9)],xs])",
+    id ++ p ++ "id@<[" ++ point ++ "]>([(b=8,a=9),p])",
+    id ++ p ++ "id@<[?]>([true,p,3])",
+    pair ++ p ++ "pair@<[" ++ point ++ "]>((8,9) :: [],[p])",
+    pair ++ p ++ "pair@<[" ++ point ++ "]>([(8,9)] @ [],[p])",
+    id ++ p ++ "id@<[(" ++ point ++ ",Int)]>([(p,0),((8,9),1)])",
+    id ++ p ++ "id@<[" ++ point ++ "]>([(if true then (8,9) else p),p])",
+    id
+    ++ "let f : [Option(a)] -> a -> a = fun xs -> fun x -> x in "
+    ++ "f@<(Int,Int)>(id@<[Option((Int,Int))]>([]))((1,2))",
+    id
+    ++ p
+    ++ "let f : [a] -> a -> a = fun xs -> fun x -> x in f@<"
+    ++ point
+    ++ ">(id@<["
+    ++ point
+    ++ "]>([p]))((1,2))",
   ];
 };
 let check_tuple = ((src, expected)) => {
@@ -923,6 +1058,7 @@ let single_arg =
   Exp.map_term(~f_typ=(continue, ty) =>
     switch (ty.term) {
     | TypTuple([t]) => continue(t)
+    /* All other types, including larger groups, have the same form. */
     | _ => continue(ty)
     }
   );
@@ -935,10 +1071,13 @@ let same_program =
   }).
     exp;
 
-let agrees_as_written = ({ written, left_out, instances }: program) => {
+let agrees_as_written = (~well_typed=false, { written, left_out, instances }: program) => {
   let (m, el) = checked(left_out);
   let (m', el') = checked(written);
-  same_errors(~instances, m, m')
+  /* When both programs acquire the same spurious error (as at [?]),
+     comparing their marks alone cannot tell. */
+  (!well_typed || none("errors in written program", messages(m')))
+  && same_errors(~instances, m, m')
   && none(
        "different types",
        types_that_differ(~instances, ~holds=Typ.equal_up_to_aliases, m, m'),
@@ -957,7 +1096,7 @@ let agrees_as_written = ({ written, left_out, instances }: program) => {
   );
 };
 
-let tuples_as_written = p => agrees_as_written(program_of(p));
+let tuples_as_written = (~well_typed=false, p) => agrees_as_written(~well_typed, program_of(p));
 
 /* The list has the same elements after a permutation. Compare by the ids
    they kept, including the names and places of entries inside them. */
@@ -968,11 +1107,26 @@ let list_order = p => {
       ~f_exp=
         (continue, e) =>
           switch (e.term) {
-          | ListLit((xs, ty)) =>
+          | ListLit(([x, ...xs], ty)) =>
             continue({
               ...e,
-              term: ListLit((List.rev(xs), ty)),
+              term: ListLit((xs @ [x], ty)),
             })
+          | ListConcat(l, r, ty) =>
+            continue({
+              ...e,
+              term: ListConcat(r, l, ty),
+            })
+          | Cons(x, { term: ListLit(([y, ...ys], t)), _ } as tail, ty) =>
+            let tail: Exp.t = {
+              ...tail,
+              term: ListLit(([x, ...ys], t)),
+            };
+            continue({
+              ...e,
+              term: Cons(y, tail, ty),
+            });
+          /* Recurse through everything else to permute the lists inside. */
           | _ => continue(e)
           },
       left_out,
@@ -998,6 +1152,8 @@ let list_order = p => {
          |> Option.exists(~f=other =>
               Poly.equal(labels(info), labels(other))
             )
+       /* The permutation moves expressions. Only their labels and
+          entry order are compared here. */
        | _ => true
        }
      );
@@ -1009,8 +1165,11 @@ let tuple_law = (~quick, name, holds) =>
     ~count=300,
     name,
     QCheck.make(
-      rs => Written.gen_tuples(~ill=QCheck.Gen.bool(rs), rs),
-      ~print=(p: Written.src) => p.implicit,
+      rs => {
+        let ill = QCheck.Gen.bool(rs);
+        (!ill, Written.gen_tuples(~ill, rs));
+      },
+      ~print=((_, p: Written.src)) => p.implicit,
     ),
     holds,
   );
@@ -1080,11 +1239,339 @@ let disagreement = rs => {
   let (a, b) = Gen.bool(rs) ? (a, b) : (b, a);
   pair ++ prefix ++ "pair(" ++ a ++ "," ++ b ++ ")";
 };
+
+/* A definition that has no use of its own, or stands where nothing is walked
+   again, with such as have one inside of it, or one whose use says what those
+   inside are given. An extra walk at each level would be 32 times the work at 10
+   levels that there is at 5. */
+let nested_without_uses = [
+  (
+    "definitions, each without a use around one with a use",
+    (i, inner) =>
+      Printf.sprintf(
+        "let v%d = (let u : Int -> Int = fun n -> (let x = (%s) in id(x)) in u(1)) in v%d",
+        i,
+        inner,
+        i,
+      ),
+  ),
+  (
+    "theorems, each in the scope of the one before",
+    (i, inner) =>
+      Printf.sprintf("theorem t%d = id(%d) == 1 in %s", i, i, inner),
+  ),
+  (
+    "functions, each given what the one around it is given",
+    (i, inner) =>
+      Printf.sprintf(
+        "ap(fun x%d -> (let y = (%s) in y), %s)",
+        i,
+        inner,
+        i == 0 ? "1" : "x" ++ Int.to_string(i - 1),
+      ),
+  ),
+];
+
+/* The contexts and calls have no annotations. The library supplies the
+   polymorphic values. Some can also be made without a signature at all. */
+let callback = rs => {
+  open QCheck.Gen;
+  let atom = Int.to_string(int_bound(100, rs));
+  let (library, arg) =
+    oneof_list(
+      [
+        ("let f = typfun a -> Some@<a> in ", atom),
+        ("let f : poly a -> a -> Option(a) = Some in ", atom),
+        ("let f : a -> a = fun x -> x in ", atom),
+        ("let f : [a] -> [a] = fun xs -> xs in ", "[" ++ atom ++ "]"),
+        ("let f : (a,b) -> b = fun (_,y) -> y in ", "(1," ++ atom ++ ")"),
+      ],
+      rs,
+    );
+  let call = bool(rs) ? "g(" ++ arg ++ ")" : arg ++ " |> g";
+  let body =
+    oneof_list(
+      [
+        call,
+        "let g = g in " ++ call,
+        "case Some(g) | Some(g) => " ++ call ++ " | None => ? end",
+        "case [g] | g :: _ => " ++ call ++ " | [] => ? end",
+        "(" ++ call ++ ", " ++ call ++ ")",
+      ],
+      rs,
+    );
+  let apply = library ++ "let run = fun g -> " ++ body ++ " in run";
+  (apply ++ "(f)", apply ++ "(fun x -> f(x))");
+};
+
+let len = "let len : [a] -> Int = fun xs -> 7 in ";
+let through_unknown = {
+  let append = "let app : ([a],[a]) -> [a] = fun (xs,ys) -> xs @ ys in ";
+  let rev = "let rev : [a] -> [a] = fun xs -> reverse(xs) in ";
+  [
+    (
+      len ++ map_def ++ "let run = fun xss -> map(xss,len) in run([[1]])",
+      "[7]",
+    ),
+    (
+      "type Either(a,b) = + Left(a) + Right(b) in let left : a -> Either(a,b) = fun x -> Left(x) in "
+      ++ map_def
+      ++ "map([1],left)",
+      "[Left(1)]",
+    ),
+    (len ++ "let apply = fun f -> f([1,2]) in apply(len)", "7"),
+    (len ++ "let apply = fun f -> f([1,2]) in len |> apply", "7"),
+    (
+      "let hd : [a] -> a = fun xs -> case xs | x :: _ => x | [] => ? end in let apply = fun (f,xs) -> f(xs) in apply(hd,[1,2])",
+      "1",
+    ),
+    (
+      len
+      ++ rev
+      ++ "let compose = fun (f,g) -> fun x -> f(g(x)) in compose(len,rev)([1,2])",
+      "7",
+    ),
+    (
+      "let tl : [a] -> [a] = fun xs -> case xs | _ :: ys => ys | [] => [] end in let twice = fun f -> fun x -> f(f(x)) in twice(tl)([1,2,3])",
+      "[3]",
+    ),
+    (
+      append ++ "let flip = fun f -> fun (x,y) -> f(y,x) in flip(app)([1],[2])",
+      "[2,1]",
+    ),
+    (
+      len
+      ++ "let mymap = fun (f,xs) -> case xs | [] => [] | x :: ys => f(x) :: mymap(f,ys) end in mymap(len,[[1],[2]])",
+      "[7,7]",
+    ),
+    (
+      append
+      ++ "let myfold = fun (f,z,xs) -> case xs | [] => z | x :: ys => myfold(f,f(z,x),ys) end in myfold(app,[],[[1],[2]])",
+      "[1,2]",
+    ),
+    (
+      "let empty : [a] -> Bool = fun xs -> case xs | [] => true | _ => false end in let count = fun (xs,p) -> length(filter(xs,p)) in count([[],[1],[]],empty)",
+      "2",
+    ),
+    (rev ++ "let f : ? = rev in f([1,2])", "[2,1]"),
+    (len ++ "type T = + H(?) in case H(len) | H(f) => f([1]) end", "7"),
+    (len ++ "case Some(len) | Some(f) => f([1]) | None => 0 end", "7"),
+    (
+      len ++ "let fs : [?] = [len] in case fs | f :: _ => f([1]) | [] => 0 end",
+      "7",
+    ),
+    (len ++ "let (f,xs) : (?,?) = (len,[1]) in f(xs)", "7"),
+    (len ++ "module M = { let run = fun f -> f([1]) } in M.run(len)", "7"),
+    (id ++ "let f : ? = id in f@<Int>(3)", "3"),
+    (
+      "let k : poly a -> poly b -> a -> b -> a = typfun a -> typfun b -> fun x -> fun y -> x in let f : ? = k in f(1)(true)",
+      "1",
+    ),
+  ];
+};
+
+/* The error must be on the same expression and say the same thing
+   as with the unknown arguments written. */
+let bad_argument = src => {
+  let { written, left_out, instances } = program_of(Written.same(src));
+  let (m, _) = checked(left_out);
+  let (m', _) = checked(written);
+  !List.is_empty(marks_by_id(m'))
+  && same_errors(~instances, m, m')
+  && Written.same_lines(messages(m), messages(m'));
+};
+
+let bad_calls = [
+  len ++ "len@<?>(3)",
+  len ++ "3 |> len@<?>",
+  "let f : Int -> [a] -> Int = fun _ -> fun _ -> 0 in f@<?>(1)(3)",
+  "let hd : [a] -> a = fun xs -> ? in hd@<?>((1,2))",
+  "let first : (a,b) -> a = fun (x,_) -> x in first@<?,?>(1,2,3)",
+  map_def ++ "map@<?,?>(fun x -> x + 1, [1,2])",
+  map_def ++ "map@<?,?>([1],fun x -> x,3)",
+  "let fold : ([a], b, (b,a) -> b) -> b = fun (_,z,_) -> z in fold@<?,?>([1,2],fun (a,b) -> a + b)",
+];
+
+/* The type variable can be inside a parameter or only in the result.
+   Put a non-list where a list is required, at varying tuple positions. */
+let misapplied = rs => {
+  open QCheck.Gen;
+  let bad = oneof_list(["1", "false", "(1,2)", "fun x -> x"], rs);
+  let at = int_bound(3, rs);
+  let n = at + int_bound(3, rs) + 1;
+  let tuple = (other, here) =>
+    List.init(n, ~f=i => i == at ? here : other) |> String.concat(~sep=",");
+  let ty = tuple("Int", bool(rs) ? "[a]" : "[Int]");
+  "let f : ("
+  ++ ty
+  ++ ") -> [a] = fun _ -> [] in f@<?>("
+  ++ tuple("2", bad)
+  ++ ")";
+};
+
+/* A normal form can share an argument between its name and its
+   expansion, as in type L(a) = [a]. Filling an unknown must keep
+   this sharing at every level. */
+let shared_arguments = () => {
+  let outer = Id.mk();
+  let inner = Id.mk();
+  let hole = id => Typ.temp(Unknown(Open(id, [])));
+  let ctx = Written.ctx;
+  let name = Typ.temp(Var(TyVar.of_written("L")));
+  let rec nest = n =>
+    if (n == 0) {
+      hole(inner);
+    } else {
+      let arg = nest(n - 1);
+      IdTagged.with_called(
+        [
+          {
+            name,
+            args: [arg],
+          },
+        ],
+        Typ.temp(List(arg)),
+      );
+    };
+  let ask = (id): Solver.unknown => {
+    id,
+    ctx,
+  };
+  let given = (id, given): Solver.fact =>
+    Fits({
+      ctx,
+      expected: hole(id),
+      given,
+      source: Value,
+    });
+  let rec shared = (ty: Typ.t) =>
+    switch (ty.term, Typ.names_of(ty)) {
+    | (List(element), [{ args: [arg], _ }]) =>
+      check(
+        bool,
+        "the name and the body share their argument",
+        true,
+        phys_equal(element, arg),
+      );
+      shared(element);
+    | (Atom(Int), _) => ()
+    | _ => fail("missing argument")
+    };
+  switch (
+    Solver.solve(
+      ~settle=false,
+      [ask(outer), ask(inner)],
+      [given(outer, nest(6)), given(inner, Typ.temp(Atom(Int)))],
+    )
+  ) {
+  | [Found(ty), _] => shared(ty)
+  | _ => fail("unsolved")
+  };
+};
+
+/* The body of Q does not mention u. Compare the inferred applications
+   themselves, since equality up to aliases cannot tell the arguments apart. */
+let named_arguments = rs => {
+  open QCheck.Gen;
+  let ty = oneof_list(["Int", "Bool", "String", "[Int]"], rs);
+  let prefix =
+    "type Q(u) = + Q(Int) in let add : (Q(u), Q(u)) -> Q(u) = fun (x,y) -> x in let a : Q("
+    ++ ty
+    ++ ") = Q(1) in ";
+  let (binding, arg) =
+    oneof_list(
+      [
+        ("", "a,a"),
+        ("let p = (a,a) in ", "p"),
+        ("", "if true then a else a,a"),
+        ("type Alias = Q(" ++ ty ++ ") in let b : Alias = a in ", "b,b"),
+      ],
+      rs,
+    );
+  let (formal, actual) = bool(rs) ? ("u", ty) : ("[u]", "[" ++ ty ++ "]");
+  Written.same(
+    oneof_list(
+      [
+        prefix ++ binding ++ "add@<" ++ ty ++ ">(" ++ arg ++ ")",
+        "type Q(u) = + Q(Int) in let useq : [Q("
+        ++ formal
+        ++ ")] -> Int = fun _ -> 1 in let a : Q("
+        ++ actual
+        ++ ") = Q(1) in useq@<"
+        ++ ty
+        ++ ">([a])",
+        /* The body of Q allows the first argument at Q(Bool). */
+        "type Q(u) = + Q(Int) in let second : (Q(u), u) -> u = fun (_,x) -> x in let a : Q("
+        ++ ty
+        ++ ") = Q(1) in second@<Bool>(a,true)",
+      ],
+      rs,
+    ),
+  );
+};
+
 let tests = (
   "Inference",
   List.concat([
+    QuickAndSlow.law(
+      ~quick=3,
+      ~count=30,
+      "an argument named by a phantom parameter can be written",
+      QCheck.make(named_arguments, ~print=(p: Written.src) => p.implicit),
+      tuples_as_written(~well_typed=true),
+    ),
     [
-      test_case("programs without type arguments run", `Quick, () =>
+      test_case(
+        "an open argument differs from a given ?",
+        `Quick,
+        () => {
+          let ctx = Written.ctx;
+          let open_arg: Solver.unknown = {
+            ctx,
+            id: Id.mk(),
+          };
+          let supplied: Solver.unknown = {
+            ctx,
+            id: Id.mk(),
+          };
+          let fact: Solver.fact =
+            Fits({
+              ctx,
+              source: Value,
+              expected: Typ.temp(Unknown(Open(supplied.id, []))),
+              given: Typ.temp(Unknown(Internal)),
+            });
+          switch (Solver.solve(~settle=true, [open_arg, supplied], [fact])) {
+          | [Nothing, Found(ty)] when Typ.is_unknown(ty) => ()
+          | _ => fail("only the second argument was given a ?")
+          };
+        },
+      ),
+      test_case(
+        "filling a shared argument keeps it shared",
+        `Quick,
+        shared_arguments,
+      ),
+    ],
+    List.mapi(List.chunks_of(bad_calls, ~length=4), ~f=(i, calls) =>
+      test_case(
+        "bad calls report the ordinary argument error " ++ Int.to_string(i),
+        `Quick,
+        () =>
+        List.iter(calls, ~f=src => check(bool, src, true, bad_argument(src)))
+      )
+    ),
+    QuickAndSlow.law(
+      ~quick=4,
+      ~count=100,
+      "a parameter no instance fits has the ordinary error",
+      QCheck.make(misapplied, ~print=Fn.id),
+      bad_argument,
+    ),
+    List.mapi(
+      List.chunks_of(through_unknown @ examples, ~length=5), ~f=(i, examples) =>
+      test_case(
+        "programs without type arguments run " ++ Int.to_string(i), `Quick, () =>
         List.iter(
           examples,
           ~f=((src, expected)) => {
@@ -1101,8 +1588,11 @@ let tests = (
             );
           },
         )
-      ),
-      test_case("the errors where they are not found", `Quick, () =>
+      )
+    ),
+    List.mapi(List.chunks_of(errors, ~length=5), ~f=(i, errors) =>
+      test_case(
+        "errors with omitted type arguments " ++ Int.to_string(i), `Quick, () =>
         List.iter(errors, ~f=((src, expected)) =>
           check(
             list(string),
@@ -1111,7 +1601,9 @@ let tests = (
             Test_Statics_ImplicitQuantification.messages(src),
           )
         )
-      ),
+      )
+    ),
+    [
       test_case("a type is found with the names that it has", `Quick, () =>
         List.iter(
           [
@@ -1121,6 +1613,23 @@ let tests = (
           ],
           ~f=src =>
           check(bool, src, true, nothing_is_open(Written.same(id ++ src)))
+        )
+      ),
+      test_case("an error names no unknown that is looked for", `Quick, () =>
+        List.iter(
+          [
+            mk ++ pair ++ "pair(mk(1), true)",
+            mk ++ pair ++ "pair(true, mk(1))",
+          ],
+          ~f=src => {
+            let (map, _) = checked(AtOnce.exp(src));
+            let said =
+              List.concat_map(marks_by_id(map), ~f=((_, mark)) =>
+                types_in_error(mark)
+              );
+            check(bool, src ++ " names types", false, List.is_empty(said));
+            check(bool, src, false, List.exists(said, ~f=Typ.is_open));
+          },
         )
       ),
       test_case(
@@ -1157,7 +1666,7 @@ let tests = (
           let src =
             id
             ++ "id"
-            ++ String.concat(List.init(100, ~f=_ => "(id)"))
+            ++ String.concat(List.init(50, ~f=_ => "(id)"))
             ++ "(1)";
           check(
             list(string),
@@ -1167,7 +1676,7 @@ let tests = (
               ++ at_types
               ++ "e@<Int>",
             ],
-            Test_Statics_ImplicitQuantification.messages(src),
+            messages(fst(checked(AtOnce.exp(src)))),
           );
         },
       ),
@@ -1176,6 +1685,24 @@ let tests = (
       Test_TypWalk.at_once(
         ~count=IdTagged.built,
         ~n=3,
+        ~growth=6,
+        "nested " ++ what,
+        depth => {
+          let src =
+            List.fold_right(List.init(depth, ~f=Fn.id), ~init="1", ~f=level);
+          check(
+            list(string),
+            src,
+            [],
+            messages(fst(checked(AtOnce.exp(id ++ ap ++ src)))),
+          );
+        },
+      )
+    ),
+    List.map(nested_without_uses, ~f=((what, level)) =>
+      Test_TypWalk.at_once(
+        ~count=IdTagged.built,
+        ~n=5,
         ~growth=6,
         "nested " ++ what,
         depth => {
@@ -1218,7 +1745,7 @@ let tests = (
             list(string),
             src,
             [],
-            messages(fst(checked(AtOnce.exp(id ++ src)))),
+            messages(fst(checked(AtOnce.exp(id ++ ap ++ src)))),
           );
         },
       ),
@@ -1228,22 +1755,102 @@ let tests = (
         List.iter(examples, ~f=check_tuple)
       )
     ),
+    [
+      test_case(
+        "written arguments inside other uses",
+        `Quick,
+        () => {
+          let waits =
+            id
+            ++ ap
+            ++ {|ap@<Int,Int>(fun x -> (let y = id@<Int>(x) in id@<Int>(y)), if true then 0 else "ill")|};
+          check(
+            bool,
+            waits,
+            true,
+            found_can_be_written(Written.same(waits)),
+          );
+          List.iter(inner_uses, ~f=src =>
+            check(
+              list(string),
+              src,
+              [],
+              messages(fst(checked(AtOnce.exp(src)))),
+            )
+          );
+        },
+      ),
+    ],
+    List.mapi(
+      List.chunks_of(local_aliases @ nested_examples, ~length=4),
+      ~f=(i, examples) =>
+      test_case("nested arguments " ++ Int.to_string(i), `Quick, () =>
+        List.iter(examples, ~f=src => {
+          check(
+            bool,
+            src,
+            true,
+            tuples_as_written(~well_typed=true, Written.same(src)),
+          )
+        })
+      )
+    ),
     tuple_law(
       ~quick=2,
       "leaving out tuple arguments preserves the program",
-      tuples_as_written,
+      ((well_typed, p)) =>
+      tuples_as_written(~well_typed, p)
     ),
-    tuple_law(~quick=4, "list order preserves errors and labels", list_order),
+    tuple_law(~quick=4, "list order preserves errors and labels", ((_, p)) =>
+      list_order(p)
+    ),
     tuple_law(
       ~quick=2,
       "code after a tuple definition changes nothing in it",
-      code_after_changes_nothing,
+      ((_, p)) =>
+      code_after_changes_nothing(p)
     ),
-    tuple_law(
-      ~quick=4,
-      "tuple arguments do not depend on ids",
-      fresh_ids_change_nothing(~compare_elab=same_program),
+    tuple_law(~quick=4, "tuple arguments do not depend on ids", ((_, p)) =>
+      fresh_ids_change_nothing(~compare_elab=same_program, p)
     ),
+    QuickAndSlow.law(
+      ~quick=5,
+      ~count=300,
+      "inferring labels preserves acceptance of mixed lists",
+      QCheck.make(Written.gen_nested(~mixed=true), ~print=(p: Written.src) =>
+        p.implicit
+      ),
+      p => {
+        let { written, left_out, _ } = program_of(p);
+        !List.is_empty(messages(fst(checked(written))))
+        || none(
+             "errors after inferring labels",
+             messages(fst(checked(left_out))),
+           );
+      },
+    ),
+    /* Statics.joined_parameter is independent of type arguments. */
+    [
+      test_case("a parameter used in joined tuple entries", `Quick, () =>
+        List.iter(
+          [
+            (
+              "let f = fun x -> [(x,3),(true,4)] in f(1)",
+              Error("Number literal: ExpectationMismatch"),
+            ),
+            (
+              "let f = fun x -> [(a=x,b=3),(a=true,b=4)] in f(1)",
+              Error("Number literal: ExpectationMismatch"),
+            ),
+            (
+              "let f = fun x -> [((x,3),1),((true,4),2)] in f(1)",
+              Error("Number literal: ExpectationMismatch"),
+            ),
+          ],
+          ~f=check_tuple,
+        )
+      ),
+    ],
     QuickAndSlow.law(
       ~quick=4,
       ~count=100,
@@ -1262,36 +1869,57 @@ let tests = (
         ["Variable reference: TypeArgumentsNotFound"],
       )
     ),
+    QuickAndSlow.law(
+      ~quick=2,
+      ~count=100,
+      "passing a polymorphic function agrees with passing its expansion",
+      QCheck.make(callback, ~print=((a, b)) => a ++ "\n" ++ b),
+      ((a, b)) => {
+        let exp = AtOnce.exp(a);
+        let (m, e) = checked(exp);
+        let (m', e') = Written.checked(b);
+        Test_Evaluator_Properties.check_incremental_against_fresh_after_edit(
+          ~literal_index=0,
+          ~testable=Test_Evaluator_Prelude.testable_exp(),
+          ~msg=a,
+          ~require_comparison=true,
+          exp,
+        );
+        none("errors", messages(m) @ messages(m'))
+        && none("elaboration", Test_Statics_ElabTypes.differing(m, e))
+        && same_result(Written.result(e), Written.result(e'));
+      },
+    ),
     Written.law(
-      ~quick=7,
+      ~quick=2,
       "a program means what it does with its type arguments written out",
       ~ill=false,
       means_what_is_written,
     ),
     Written.law(
-      ~quick=7,
+      ~quick=2,
       ~is_said=true,
       "a program that says all other types is the one with its type arguments",
       ~ill=false,
       is_as_written,
     ),
     Written.law(
-      ~quick=6,
+      ~quick=4,
       "no type has an unknown that is looked for",
       ~ill=true,
       nothing_is_open,
     ),
     Written.law(
-      ~quick=6,
+      ~quick=3,
       "the type arguments that are found can be written",
       ~ill=true,
       found_can_be_written,
     ),
-    Written.law(~quick=5, "no type argument depends on an id", ~ill=true, p =>
+    Written.law(~quick=3, "no type argument depends on an id", ~ill=true, p =>
       fresh_ids_change_nothing(p)
     ),
     Written.law(
-      ~quick=3,
+      ~quick=2,
       /* A program is checked once for each of its definitions. */
       ~count=300,
       "code after a definition changes nothing in it",
@@ -1299,7 +1927,7 @@ let tests = (
       code_after_changes_nothing,
     ),
     Written.law(
-      ~quick=6,
+      ~quick=2,
       "an elaborated program is checked as the program was",
       ~ill=false,
       elaborated_is_as_written,

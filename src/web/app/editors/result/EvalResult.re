@@ -788,6 +788,7 @@ module View = {
           elab
           |> Haz3lcore.ExpToSegment.(
                exp_to_segment(
+                 ~ctx=in_scope_everywhere,
                  ~settings=
                    Settings.of_core(~inline=false, globals.settings.core),
                )

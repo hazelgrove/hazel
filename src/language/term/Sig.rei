@@ -58,6 +58,11 @@ let value_name_id: (list(t), string) => option(Id.t);
    is read as `let x : ?`: [f] is applied to `?`, and the item is ascribed
    the result unless that is still `?`. */
 let map_typ: (TermBase.Typ.t => TermBase.Typ.t, t) => t;
+/* The items, a value member at the type that [f] gives for its name and type, if
+   it gives one. */
+let map_values:
+  (~f: (Var.t, TermBase.Typ.t) => option(TermBase.Typ.t), list(t)) =>
+  list(t);
 /* The type an item is written with, the one [map_typ] maps. */
 let typ_of_item: t => option(TermBase.Typ.t);
 /* Whether it declares a member and is written without a type, which is then

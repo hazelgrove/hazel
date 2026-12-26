@@ -41,21 +41,23 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
     | None => None
     };
   switch (e.term, analyzed) {
-  /* A capitalized variable is parsed as a constructor. */
-  | (Var(x) | Constructor(x, _), Some({ ctx, _ })) =>
-    switch (Ctx.lookup_value(ctx, x)) {
-    | Some(Variable({ name, typ, _ })) when Typ.is_module(ctx, typ) =>
+  | (Var(_) | Constructor(_), Some({ ctx, _ })) =>
+    switch (ModuleHelpers.path_root(ctx, e)) {
+    | Some({ name, typ, _ }) when Typ.is_module(ctx, typ) =>
       Module(Typ.canonical_path(ctx, Var(name) |> Typ.temp))
-    | Some(Variable(_) | Constructor(_))
+    | Some(_)
     | None => Nothing
     }
-  | (Dot(left, { term: Label(label), _ }), Some({ ctx, elab_syn_ty, _ }))
+  | (Dot(_), Some({ ctx, elab_syn_ty, _ }))
       when Typ.is_module(ctx, elab_syn_ty) =>
-    switch (named_by(m, left)) {
-    | Module(path) => Module(Typ.project(path, [label]))
-    | Parts(_)
-    | Nothing => Nothing
-    }
+    let root = e =>
+      switch (named_by(m, e)) {
+      | Module(path) => Some(path)
+      | Parts(_)
+      | Nothing => None
+      };
+    ModuleHelpers.path_of(~root, e)
+    |> Option.value_map(~default=Nothing, ~f=path => Module(path));
   | (
       Parens(e) | Projector(_, e) | Let(_, _, e) | TyAlias(_, _, e) |
       ModuleExp(_, _, e) |

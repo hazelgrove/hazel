@@ -66,8 +66,7 @@ module IdTag = {
     lexeme: option(string),
     /* The names a type was written by, before they were written out, for
        showing it (Naming); the outermost first, `U` before `T` in
-       `type U = T`. A `?` with two arguments: types of these names met, which
-       have none in common (Typ.shared_names). Empty for any other term. No part of what the type is:
+       `type U = T`. Empty for any other term. No part of what the type is:
        comparison and hashing do not see it. */
     [@equal (_, _) => true]
     called: list(called),
@@ -138,6 +137,20 @@ module IdTag = {
   };
 
   let rep_id = ({ ids, _ }: t) => List.hd_exn(ids);
+
+  /* The parens a hole keeps for a postfix `(…)` (`a(b)`, `A(Int)` outside a
+     sum) are a node that MakeTerm makes up, so they follow the id rule at
+     `derived`: an id derived from the paren tile's, distinct from the hole's
+     (statics keys its info by id), printed under the paren tile's id.
+     Copies replace the two ids independently. Keep the opening token on
+     this synthetic node so postfix parens still differ from grouping. */
+  let hole_parens = (id: Id.t): t => {
+    ...mk_internal([Id.derive(~salt="hole-parens", id)]),
+    lexeme: Some("("),
+  };
+
+  let is_hole_parens = (ann: t) =>
+    Option.equal(String.equal, ann.lexeme, Some("("));
 
   /* Display-significant, id-free projection of an annotation: lexemes
      (editing an unknown operator @@ -> @@@ changes display and
