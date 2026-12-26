@@ -149,7 +149,9 @@ let rec apply = (edit, before: Segment.t): Segment.t =>
   | Same => before
   | Replace(start, count, pieces) =>
     let (prefix, rest) = Util.ListUtil.split_n(start, before);
-    prefix @ pieces @ List.drop(rest, count);
+    /* Unlike List.drop, split_n fails on a copy that is too short. */
+    let (_, suffix) = Util.ListUtil.split_n(count, rest);
+    prefix @ pieces @ suffix;
   | Inside(start, edits) =>
     let (prefix, rest) = Util.ListUtil.split_n(start, before);
     switch (rest) {

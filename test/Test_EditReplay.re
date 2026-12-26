@@ -149,6 +149,20 @@ let rename = () => {
   );
 };
 
+let too_short = () => {
+  let source = CorpusUtil.seg_of("1 + 2");
+  let edit = EditIdentity.between(~before=source, ~after=[]);
+  check(
+    bool,
+    "refused",
+    true,
+    switch (EditIdentity.apply(edit, List.take(source, 1))) {
+    | exception (Invalid_argument(_)) => true
+    | _ => false
+    },
+  );
+};
+
 let tests = (
   "Edit replay",
   law
@@ -162,6 +176,11 @@ let tests = (
       "cached paste over identical text, replayed cold",
       `Quick,
       paste,
+    ),
+    test_case(
+      "a copy without the replaced pieces is refused",
+      `Quick,
+      too_short,
     ),
     test_case("a rename can be applied without statics", `Quick, rename),
   ],
