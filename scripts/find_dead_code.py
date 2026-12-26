@@ -44,6 +44,8 @@ WHAT THIS WILL NOT CATCH
     declaration are checked. Private bindings are left to warning 32.
     A signature include or a group of related signature members can impose
     a contract even if there is no direct call.
+  - Exports that only their own file uses. The value is live, so it is not
+    listed, though its line in the interface could go.
   - Dead modules. This works at definition granularity; a module every one of
     whose members is used only by its siblings is invisible here.
 
