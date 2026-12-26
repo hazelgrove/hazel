@@ -901,6 +901,18 @@ x|},
     ~expected="1 +\n\n2",
     (),
   ),
+  test_format_seg(
+    ~name="A blank line survives inside parentheses",
+    ~input="let f = (\nlet a = 1 in\n\nlet b = 2 in\na) in f",
+    ~expected="let f = (\n  let a = 1 in\n\n  let b = 2 in\n  a\n) in\nf",
+    (),
+  ),
+  test_format_seg(
+    ~name="Blank lines before items and closing delimiters",
+    ~input="let x = [1,\n\n2\n\n]\n\nin x",
+    ~expected="let x = [1,\n\n  2\n\n]\n\nin\nx",
+    (),
+  ),
   /* Blank line preservation between let chains.
      Both blank lines from the input are preserved. */
   test_format_seg(

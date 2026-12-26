@@ -227,31 +227,6 @@ let output_to_segment = (outputs: list(output)): Segment.t =>
 let strip_whitespace = (seg: Segment.t): list(Piece.t) =>
   List.filter(~f=p => !Piece.is_whitespace(p), seg);
 
-/* Detect blank lines in original segment.
-   Returns a set of piece IDs that had a blank line (2+ newlines) before them.
-   Uses IDs rather than sequential position so that tile decomposition
-   (which splits one tile into multiple shard pieces sharing the same ID)
-   doesn't cause misalignment. */
-let classify_blank_lines = (seg: Segment.t): Id.Map.t(unit) => {
-  let (_, set) =
-    List.fold_left(
-      ~f=
-        ((newline_count, set), p) =>
-          if (Piece.is_whitespace(p)) {
-            (Piece.is_linebreak(p) ? newline_count + 1 : newline_count, set);
-          } else {
-            (
-              0,
-              newline_count >= 2
-                ? Id.Map.set(set, ~key=Piece.id(p), ~data=()) : set,
-            );
-          },
-      ~init=(0, Id.Map.empty),
-      seg,
-    );
-  set;
-};
-
 let is_comment = (p: Piece.t): bool =>
   switch (p) {
   | Secondary(s) => Secondary.is_comment(s)
@@ -264,62 +239,71 @@ let is_comment = (p: Piece.t): bool =>
    lines (and hence their preceding blank lines). Set per format run. */
 let absorbable_comments: ref(Id.Map.t(unit)) = ref(Id.Map.empty);
 
-let classify_trailing_comments = (seg: Segment.t): Id.Map.t(unit) => {
-  let rec go = (acc, same_line, seg: Segment.t) =>
-    switch (seg) {
-    | [] => acc
-    | [Piece.Secondary(w), ...rest] when Secondary.is_linebreak(w) =>
-      go(acc, false, rest)
-    | [Piece.Secondary(w), ...rest] when Secondary.is_space(w) =>
-      go(acc, same_line, rest)
-    | [Piece.Secondary(w) as pc, ...rest] when Secondary.is_comment(w) =>
-      let acc =
-        same_line ? Id.Map.set(acc, ~key=Piece.id(pc), ~data=()) : acc;
-      go(acc, true, rest);
-    | [Piece.Tile(t), ...rest] =>
-      let acc =
-        List.fold_left(
-          ~f=(acc, ch) => go(acc, true, ch),
-          ~init=acc,
-          t.children,
-        );
-      go(acc, true, rest);
-    | [_, ...rest] => go(acc, true, rest)
+/* A blank line belongs to the next piece, which can be the closing
+   delimiter of a child. Shards share an id, so remember which one.
+   Count breaks in the same walk that finds trailing comments. */
+let shard_index = (p: Piece.t) =>
+  switch (p) {
+  | Tile(t) => Tile.l_shard(t)
+  | Secondary(_) | Grout(_) | Projector(_) => 0
+  };
+
+let classify_breaks = (seg: Segment.t) => {
+  let blanks = ref(Id.Map.empty);
+  let trailing = ref(Id.Map.empty);
+  let before = (lines, key, shard) =>
+    if (lines >= 2) {
+      blanks := Id.Map.add_multi(blanks^, ~key, ~data=shard);
     };
-  go(Id.Map.empty, false, seg);
+  let rec go = (~first=false, lines, seg: Segment.t) =>
+    switch (seg) {
+    | [] => lines
+    | [p, ...rest] when Piece.is_linebreak(p) => go(lines + 1, rest)
+    | [p, ...rest] when Piece.is_space(p) => go(~first, lines, rest)
+    | [p, ...rest] =>
+      before(lines, Piece.id(p), shard_index(p));
+      if (!first && lines == 0 && is_comment(p)) {
+        trailing := Id.Map.set(trailing^, ~key=Piece.id(p), ~data=());
+      };
+      switch (p) {
+      | Tile(t) =>
+        List.iteri(t.children, ~f=(i, child) =>
+          before(go(0, child), t.id, List.nth_exn(t.shards, i + 1))
+        )
+      | Secondary(_) | Grout(_) | Projector(_) => ()
+      };
+      go(0, rest);
+    };
+  /* The first comment in a file is standalone even without a newline. */
+  let end_lines = go(~first=true, 0, seg);
+  (blanks^, trailing^, end_lines >= 2);
 };
 
 /* Keep two breaks at a blank line even where layout chose a space.
    Also keep a standalone comment on its own line. Otherwise it becomes
    a trailing comment that the next format can absorb. */
 let restore_breaks =
-    (blank_ids: Id.Map.t(unit), formatted: Segment.t): Segment.t => {
+    (blank_ids, blank_end, formatted: Segment.t): Segment.t => {
   let nl = () => Piece.secondary(Secondary.mk_newline(Id.mk()));
-  let rec go = (acc, remaining_ids, formatted) =>
+  let blank = acc => [nl(), nl(), ...List.drop_while(acc, ~f=Piece.is_whitespace)];
+  let rec go = (acc, formatted) =>
     switch (formatted) {
-    | [] => List.rev(acc)
+    | [] => List.rev(blank_end ? blank(acc) : acc)
+    | [p, ...rest] when Piece.is_whitespace(p) => go([p, ...acc], rest)
     | [p, ...rest] =>
-      if (Piece.is_whitespace(p)) {
-        go([p, ...acc], remaining_ids, rest);
-      } else {
-        let pid = Piece.id(p);
-        if (Id.Map.mem(remaining_ids, pid)) {
-          let acc = List.drop_while(acc, ~f=Piece.is_whitespace);
-          go(
-            [p, nl(), nl(), ...acc],
-            Id.Map.remove(remaining_ids, pid),
-            rest,
-          );
+      let pid = Piece.id(p);
+      let acc =
+        if (List.mem(Id.Map.find_multi(blank_ids, pid), shard_index(p), ~equal=Int.equal)) {
+          blank(acc);
         } else if (is_comment(p) && !Id.Map.mem(absorbable_comments^, pid)) {
           let acc = List.drop_while(acc, ~f=Piece.is_whitespace);
-          let acc = List.is_empty(acc) ? acc : [nl(), ...acc];
-          go([p, ...acc], remaining_ids, rest);
+          List.is_empty(acc) ? acc : [nl(), ...acc];
         } else {
-          go([p, ...acc], remaining_ids, rest);
+          acc;
         };
-      }
+      go([p, ...acc], rest);
     };
-  go([], blank_ids, formatted);
+  go([], formatted);
 };
 
 /* Absorb leading comment pieces from a piece list.
@@ -1451,8 +1435,8 @@ let tighten_applications = (outputs: list(output)): list(output) => {
 
 let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
   /* Step 1: Detect blank lines in original segment before stripping */
-  let blank_lines = classify_blank_lines(seg);
-  absorbable_comments := classify_trailing_comments(seg);
+  let (blank_lines, trailing, blank_end) = classify_breaks(seg);
+  absorbable_comments := trailing;
 
   /* Step 2: Strip whitespace, build doc */
   let doc = Group(child_doc(settings, seg));
@@ -1463,7 +1447,7 @@ let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
   /* Step 5: Convert to segment */
   let seg = output_to_segment(outputs);
   /* Step 6: Restore blank lines and standalone comments */
-  let seg = restore_breaks(blank_lines, seg);
+  let seg = restore_breaks(blank_lines, blank_end, seg);
   /* Step 7: Reassemble tiles from single-shard pieces */
   Segment.reassemble(seg);
 };
