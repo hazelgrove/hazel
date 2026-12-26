@@ -6481,8 +6481,17 @@ and resolved_utyp_to_info_map_once =
   | Atom(_)
   | Label(_)
   /* Names are resolved in this function's status rules */
-  | Path(_)
   | TypeMember(_) => leaf(~ty=utyp, m)
+  | Path(_) | TypParamAp(_) when Typ.is_value_call(ctx,utyp) =>
+    switch(expects,ModuleHelpers.as_expression(ctx,utyp)){
+    | (ProductExpected,Some(e)) =>
+      let (info,_,m) = uexp_to_info_map(~only_type,~ctx,~ancestors=ancestors_inclusive,e,m);
+      let ty = TypeDecl.close(ctx,utyp);
+      add_with_status(~co_ctx=info.co_ctx,~ty,~marks=info.marks,
+        ~message=Some(TypOk(ModulePath({path:ty,signature:info.syn_ty}))),m);
+    | _ => add_with_status(~co_ctx=CoCtx.empty,~ty=utyp,~marks=[TypWantTypeFoundAp],~message=None,m)
+    }
+  | Path(_) => add_with_status(~co_ctx=CoCtx.empty,~ty=utyp,~marks=[TypParseFailure],~message=None,m)
   | Var(name) =>
     /* Only the root of a path can name a value. */
     let co_ctx =

@@ -123,6 +123,7 @@ let types_in = (ty: t): list(t) =>
   switch (ty.term) {
   | TypParamAp(f, arg) when is_name(f) => [arg]
   | ProdProjection(m, _) when is_name(m) => []
+  | Path(Instantiate(p,t) | Narrow(p,t)) when is_name(p) => [t]
   | Unknown(_) => []
   /* Each of its lines quantifies its own (ImplicitQuantification). */
   | Sig(_) => []
@@ -197,6 +198,7 @@ let free_vars_by =
     | Prod(_)
     | Sum(_)
     | Arrow(_)
+    | Path(_)
     | TypParamAp(_)
     | TypTuple(_)
     | Sig(Closed(_))
@@ -215,7 +217,6 @@ let free_vars_by =
     | ProofOf(_)
     | ProdProjection(_)
     | Sig(Open(_))
-    | Path(_)
     | TypeMember(_) => of_parts(ty)
     }
   /* Items as written scope sequentially, and a type's name is in scope in its

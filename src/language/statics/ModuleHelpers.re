@@ -2,12 +2,26 @@
    signature expects of its items, what the body exports, and how the two
    compare. Signature types are closed (TypeDecl.close). */
 
-/* The type path that [e] is, if it is one: a module variable, or a member of
-   one, `M.P`. */
+/* A seal has a fresh identity even when the value underneath is named. */
+let hides = (ctx,t) =>
+  Option.exists(Typ.head_sig(ctx,t),~f=s =>
+    List.exists(Sig.items(s),~f=item => switch(Sig.member_of_item(item)){
+      | Some(Type(_,_,None)) => true
+      | _ => false
+    }));
+
+/* Only a call whose parts all have names can itself be named. */
+
 let rec path_of = (ctx: Ctx.t, e: Exp.t): option(Typ.t) =>
   switch (Exp.term_of(e)) {
-  | Parens(e) => path_of(ctx, e)
-  | Var(name) =>
+  | Parens(e) | Projector(_,e) => path_of(ctx, e)
+  | Asc(e,t) when !hides(ctx,t) => path_of(ctx,e)
+  | Atom(a) => Some(Typ.temp(Path(Literal(a))))
+  | Ap(_,f,a) =>
+    Option.map2(path_of(ctx,f),path_of(ctx,a),~f=(f,a)=>Typ.temp(TypParamAp(f,a)))
+  | TypAp(f,t) =>
+    Option.map(path_of(ctx,f),~f=f=>Typ.temp(Path(Instantiate(f,t))))
+  | Var(name) | Constructor(name,_) =>
     switch (Ctx.lookup_value(ctx, name)) {
     | Some(Variable({ name, _ })) =>
       Some((Var(name): Typ.term) |> Typ.temp)
@@ -29,10 +43,8 @@ let rec path_of = (ctx: Ctx.t, e: Exp.t): option(Typ.t) =>
   | DynamicErrorHole(_)
   | Deferral(_)
   | Undefined
-  | Atom(_)
   | DrvQuote(_)
   | ListLit(_)
-  | Constructor(_)
   | Fun(_)
   | TypFun(_)
   | Tuple(_)
@@ -45,8 +57,6 @@ let rec path_of = (ctx: Ctx.t, e: Exp.t): option(Typ.t) =>
   | FixF(_)
   | TyAlias(_)
   | Use(_)
-  | Ap(_)
-  | TypAp(_)
   | DeferredAp(_)
   | If(_)
   | Seq(_)
@@ -54,7 +64,6 @@ let rec path_of = (ctx: Ctx.t, e: Exp.t): option(Typ.t) =>
   | HintedTest(_)
   | Filter(_)
   | Closure(_)
-  | Projector(_)
   | Cons(_)
   | ListConcat(_)
   | UnOp(_)
@@ -66,6 +75,25 @@ let rec path_of = (ctx: Ctx.t, e: Exp.t): option(Typ.t) =>
   | Module(_)
   | ModuleExp(_) => None
   };
+
+/* Check written calls by the same rules as expression calls. Preserve ids
+   so errors, inspector and completion all refer to the written parts. */
+let rec as_expression = (ctx, p:Typ.t): option(Exp.t) => {
+  let wrap = term: Exp.t => {annotation:p.annotation,term};
+  let go = as_expression(ctx);
+  switch(p.term){
+  | Var(x) => Some(wrap(Var(TyVar.written(x))))
+  | Path(Literal(a)) => Some(wrap(Atom(a)))
+  | Path(Narrow(m,t)) when !hides(ctx,TypeDecl.close(ctx,t)) =>
+    Option.map(go(m),~f=e=>wrap(Asc(e,t)))
+  | Parens(p) => Option.map(go(p),~f=e=>wrap(Parens(e)))
+  | Projector(d,p) => Option.map(go(p),~f=e=>wrap(Projector(d,e)))
+  | ProdProjection(m,l) => Option.map(go(m),~f=e=>wrap(Dot(e,l)))
+  | TypParamAp(f,x) => Option.map2(go(f),go(x),~f=(f,x)=>wrap(Ap(Forward,f,x)))
+  | Path(Instantiate(f,t)) => Option.map(go(f),~f=f=>wrap(TypAp(f,t)))
+  | _ => None
+  };
+};
 
 let root_co_ctx = (ctx: Ctx.t, ~id: Id.t, x: TyVar.t): CoCtx.t =>
   switch (Ctx.newest_tvar_or_var(ctx, x)) {

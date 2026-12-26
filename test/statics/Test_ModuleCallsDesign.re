@@ -946,6 +946,36 @@ let printed_paths = {
   });
 };
 
+/* The parameter a is deliberately absent from the body. Its identity still
+   matters, including when the argument is a hole. */
+let call_paths = {
+  let setup =
+    "type S = { type T; let v : T; let read : T -> Int } in "
+    ++ "type Arg = { let n : Int } in "
+    ++ "module A = { let n = 1 } in module B = { let n = 1 } in "
+    ++ "let f : poly a -> Arg -> S = typfun a -> fun m -> { type T = Int; let v = m.n; let read = fun x -> x } in ";
+  let check = (name, body, accepted) =>
+    Alcotest.test_case(name,`Quick,() => {
+      let errors = Test_Statics_Prelude.statics(read(setup ++ body)) |> Haz3lcore.ErrorPrint.all;
+      if(accepted){
+        Alcotest.(check(list(string)))(body,[],errors);
+      } else {
+        Alcotest.(check(bool))(body,false,List.is_empty(errors));
+      };
+    });
+  [
+    check("call in a written path","let x : f@<Int>(A).T = f@<Int>(A).v in f@<Int>(A).read(x)",true),
+    check("a module and its second name","module C : Arg = A in let g = f in type N = Int in let x : f@<Int>(A).T = g@<N>(C).v in 0",true),
+    check("a written narrowing","let x : f@<Int>((A : Arg)).T = f@<Int>(A).v in 0",true),
+    check("equal signatures and different arguments","let x : f@<Int>(A).T = f@<Int>(B).v in 0",false),
+    check("different instantiations","let x : f@<Int>(A).T = f@<Bool>(A).v in 0",false),
+    check("holes agree","let x : f@<?>(A).T = f@<?>(A).v in 0",true),
+    check("holes are not wildcards","let x : f@<?>(A).T = f@<Int>(A).v in 0",false),
+    check("call argument checked in a path","let x : f@<Int>(true).T = ? in 0",false),
+    check("polymorphic module","let m : poly a -> S = typfun a -> { type T = Int; let v = 1; let read = fun x -> x } in type N = Int in let x : m@<N>.T = m@<Int>.v in 0",true),
+  ];
+};
+
 let tests = (
   "Statics.ModuleCallsDesign",
   [
@@ -982,5 +1012,5 @@ let tests = (
             };
             case(~as_read,named);
           }),
-  ] @ printed_paths,
+  ] @ printed_paths @ call_paths,
 );

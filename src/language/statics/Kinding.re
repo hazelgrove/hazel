@@ -116,8 +116,12 @@ and judge_form = (scope, ctx, ty) => {
   switch (ty.term) {
   | Unknown(_)
   /* Only its signature says what it refers to. */
-  | Path(_)
   | TypeMember(_) => as_written(Unknown)
+  | Path(Instantiate(p,t)) => proper(() => Path(Instantiate(proper_part(p),proper_part(t))))
+  | Path(Narrow(p,t)) => proper(() => Path(Narrow(proper_part(p),proper_part(t))))
+  | Path(Literal(_)) => as_written(Type)
+  | TypParamAp(f,a) when Typ.is_value_call(ctx,ty) =>
+    proper(() => TypParamAp(proper_part(f),proper_part(a)))
   | Atom(_)
   | DrvQuoteTy(_)
   | Label(_)

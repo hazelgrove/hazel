@@ -2153,6 +2153,51 @@ let map_types_in_exp =
   go(ctx, exp);
 };
 
+/* The variable a type path (`m.T`, `m.P.T`, `S(Int).T`) is rooted at. */
+let rec long_path_root = (ty: t): option(TyVar.t) =>
+  switch (term_of(ty)) {
+  | Var(root) => Some(root)
+  | Parens(ty)
+  | Projector(_, ty)
+  | Path(Instantiate(ty, _) | Narrow(ty, _))
+  | TypParamAp(ty, _)
+  | ProdProjection(ty, _) => long_path_root(ty)
+  | Path(Literal(_))
+  | Unknown(_)
+  | Atom(_)
+  | DrvQuoteTy(_)
+  | Label(_)
+  | Deferral
+  | ProofOf(_)
+  | List(_)
+  | Arrow(_)
+  | Prod(_)
+  | ProdExtension(_)
+  | Sum(_)
+  | Rec(_)
+  | Poly(_)
+  | TypAbs(_)
+  | TypTuple(_)
+  | Sig(_)
+  | TypeMember(_) => None
+  };
+
+/* f(A) has the syntax of type application. In a path the binding of
+   the head tells whether it is a value call. */
+let value_root = (ctx, t) =>
+  Option.bind(long_path_root(t),~f=x =>
+    switch(TyVar.as_written(x)){
+    | Some(name) => Ctx.lookup_var(ctx,name)
+    | None => Ctx.lookup_var_named(ctx,x)
+    });
+
+let is_value_call = (ctx, ty) =>
+  switch(term_of(ty)){
+  | TypParamAp(fn,_) => Option.is_some(value_root(ctx,fn))
+  | Path(Instantiate(_)) => true
+  | _ => false
+  };
+
 /* Whether a path may go on from [ty], or, if [is_value], from a value of that type:
    from a module, or from a type with members or entries. */
 let rec leads_on = (~is_value: bool, ctx: Ctx.t, ty: t): bool =>
@@ -2224,6 +2269,21 @@ let resolved_exps:
   ObjectTable.create();
 
 let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
+  /* Path operands name values, while @<...> and a narrowing's signature
+     contain ordinary types. Keep the binding sites even after shadowing. */
+  let rec value = (p:t) => {
+    let (term,wrap) = unwrap(p);
+    switch(term){
+    | Var(_) => Option.value_map(value_root(ctx,p),~default=p,~f=v=>wrap(Var(v.name)))
+    | ProdProjection(l,r) => wrap(ProdProjection(value(l),r))
+    | TypParamAp(f,a) => wrap(TypParamAp(value(f),value(a)))
+    | Path(Instantiate(f,t)) => wrap(Path(Instantiate(value(f),resolve_vars(~on_line,ctx,t))))
+    | Path(Narrow(f,t)) => wrap(Path(Narrow(value(f),resolve_vars(~on_line,ctx,t))))
+    | Parens(p) => wrap(Parens(value(p)))
+    | Projector(d,p) => wrap(Projector(d,value(p)))
+    | _ => p
+    };
+  };
   let under = (tp, body) => {
     let (ctx, tp) = bind_tpat_abstract(~site=false, ctx, tp);
     (tp, resolve_vars(~on_line, ctx, body));
@@ -2241,6 +2301,8 @@ let rec resolve_vars = (~on_line=(_, p) => p, ctx: Ctx.t, ty: t): t => {
           | None => ty
           }
         /* What a path starts at may be a value: `m` in `m.T`. */
+        | ProdProjection(left,label) when is_value_call(ctx,strip_wrappers(left)) =>
+          ProdProjection(value(left),label) |> rewrap
         | ProdProjection(left, label) =>
           switch (path_root(left)) {
           | Some({ name, rename, _ }) =>
@@ -2637,7 +2699,9 @@ let show_vars_in_applied =
         },
       ]
     /* Only inside its signature is a reference to a sibling one. */
-    | Path(_)
+    | Path(Instantiate(p,t) | Narrow(p,t)) =>
+      occurrences(~as_root=true, ctx,p) @ occurrences(ctx,t)
+    | Path(Literal(_))
     | TypeMember(_)
     | Unknown(_)
     | Atom(_)
@@ -3934,6 +3998,8 @@ let rec name_of = (ty: t): option(t) =>
   | Var(x) => Some(Var(x) |> temp)
   | Parens(ty)
   | Projector(_, ty) => name_of(ty)
+  | ProdProjection(({term: TypParamAp(_) | Path(Instantiate(_)),_} as call), {term:Label(label),_}) =>
+    Some(project(call,[label]))
   | ProdProjection(ty, { term: Label(label), _ }) =>
     name_of(ty) |> Option.map(~f=ty => project(ty, [label]))
   /* A member of a type written out, or by where it is in a signature, has no
@@ -3946,6 +4012,9 @@ let rec canonical_path = (ctx: Ctx.t, path: t): t => {
   switch (term) {
   | Parens(path)
   | Projector(_, path) => canonical_path(ctx, path)
+  | TypParamAp(fn,arg) => rewrap(TypParamAp(canonical_path(ctx,fn),canonical_path(ctx,arg)))
+  | Path(Instantiate(fn,t)) => rewrap(Path(Instantiate(canonical_path(ctx,fn),t)))
+  | Path(Narrow(p,_)) => canonical_path(ctx,p)
   | Var(x) =>
     Ctx.lookup_var_named(ctx, x)
     |> Option.bind(~f=(entry: Ctx.var_entry) => entry.stands_for)
@@ -4221,6 +4290,8 @@ and projected_from =
     | Some(`TVar(_))
     | None => Projected(left)
     }
+  | TypParamAp(_) | Path(Instantiate(_)) when is_value_call(ctx,left) =>
+    Option.value_map(value_path_type(ctx,left),~default=Nothing,~f=t=>Projected(t))
   | ProdProjection(path, { term: Label(label), _ }) =>
     switch (from(path)) {
     | Projected(ty) =>
@@ -4238,6 +4309,33 @@ and projected_from =
     }
   /* Any other form is a type, and no path. */
   | _ => Projected(left)
+  };
+}
+/* Follow the declared result. Argument checking belongs to the ordinary
+   expression checker, and no binding for a value parameter is introduced. */
+and value_path_type = (ctx, p:t): option(t) => {
+  let head = f => Option.map(value_path_type(ctx,f),~f=ty=>weak_head_normalize(ctx,ty));
+  switch(term_of(p)){
+  | Var(x) => Option.map(Ctx.lookup_var_named(ctx,x),~f=v=>v.typ)
+  | Parens(p) | Projector(_,p) => value_path_type(ctx,p)
+  | Path(Literal(a)) => Some(temp(Atom(Atom.cls_of_t(a))))
+  | Path(Narrow(_,s)) => Some(s)
+  | ProdProjection(m,{term: Label(l),_}) =>
+    switch(head(m)){
+    | Some({term: Sig(s),_}) => Sig.find_value(sig_members(~self=m,s),l)
+    | _ => None
+    }
+  | TypParamAp(f,_) =>
+    switch(head(f)){
+    | Some({term:Arrow(_,result),_}) => Some(result)
+    | _ => None
+    }
+  | Path(Instantiate(f,arg)) =>
+    switch(head(f)){
+    | Some({term:Poly(tp,body),_}) => beta(temp(TypAbs(tp,body)),arg)
+    | _ => None
+    }
+  | _ => None
   };
 }
 and project_named =
@@ -5034,43 +5132,24 @@ let hidden_path = (ctx:Ctx.t,ty:t) =>
 
 /* Paths are compared by their names, not by the definition of a member.
    A new path form only has to say which names it has here. */
-let same_hidden = (ctx,a,b) =>
+let same_hidden = (~same_type,ctx,a,b) => {
+  let rec same = (a,b) =>
+    switch(term_of(a),term_of(b)){
+    | (ProdProjection(p,l),ProdProjection(q,r)) =>
+      Label.equal(l,r) && same(p,q)
+    | (TypParamAp(f,x),TypParamAp(g,y)) => same(f,g) && same(x,y)
+    | (Path(Instantiate(f,x)),Path(Instantiate(g,y))) => same(f,g) && same_type(x,y)
+    | _ => fast_equal(a,b)
+    };
   Option.is_some(hidden_path(ctx,a)) &&
   List.exists(called_by(ctx,a),~f=left =>
-    List.exists(called_by(ctx,b),~f=right => fast_equal(left.name,right.name)));
+    List.exists(called_by(ctx,b),~f=right => same(left.name,right.name)));
+};
 
 let path_definition = (ctx: Ctx.t, ty: t): t =>
   Option.value_or_thunk(member_definition(ctx, ty), ~default=() =>
     weak_head_normalize(ctx, ty)
   );
-
-/* The variable a type path (`m.T`, `m.P.T`, `S(Int).T`) is rooted at. */
-let rec long_path_root = (ty: t): option(TyVar.t) =>
-  switch (term_of(ty)) {
-  | Var(root) => Some(root)
-  | Parens(ty)
-  | Projector(_, ty)
-  | TypParamAp(ty, _)
-  | ProdProjection(ty, _) => long_path_root(ty)
-  | Unknown(_)
-  | Atom(_)
-  | DrvQuoteTy(_)
-  | Label(_)
-  | Deferral
-  | ProofOf(_)
-  | List(_)
-  | Arrow(_)
-  | Prod(_)
-  | ProdExtension(_)
-  | Sum(_)
-  | Rec(_)
-  | Poly(_)
-  | TypAbs(_)
-  | TypTuple(_)
-  | Sig(_)
-  | Path(_)
-  | TypeMember(_) => None
-  };
 
 /* Whether a projection (`m.T`) occurs in [ty], or in the argument of a name
    that it was written by, as in `Tag(m.T)` where `type Tag(a) = Int`. leave_scope runs at the end of
@@ -5102,7 +5181,7 @@ let leave_scope =
              | LivelitEntry(_) => None,
          );
     let escapes = path =>
-      Option.exists(long_path_root(path), ~f=root =>
+      List.exists(free_vars(path), ~f=root =>
         List.mem(escaping, root, ~equal=TyVar.equal)
         && !List.mem(keep, root, ~equal=TyVar.equal)
       );
@@ -5445,7 +5524,7 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
       let a = weak_head_normalize(ctx, a);
       let b = weak_head_normalize(ctx, b);
       switch (term_of(a), term_of(b)) {
-      | (ProdProjection(_),ProdProjection(_)) => same_hidden(ctx,a,b)
+      | (ProdProjection(_),ProdProjection(_)) => same_hidden(~same_type=go(ctx),ctx,a,b)
       | (Var(n1), Var(n2)) => TyVar.equal(n1, n2) /* both unresolvable in ctx */
       | (Sig(Open(_)), _)
       | (_, Sig(Open(_))) => raise(Sig.OpenSignature)
@@ -7144,7 +7223,7 @@ and meet_terms =
   /* Two types that are their own heads. */
   and of_forms = () =>
     switch (term_of(ty1), term_of(ty2)) {
-    | (ProdProjection(_),ProdProjection(_)) when same_hidden(ctx,ty1,ty2) => first
+    | (ProdProjection(_),ProdProjection(_)) when same_hidden(~same_type=equal_up_to_aliases(ctx),ctx,ty1,ty2) => first
     | (
         Unknown(_) | Parens(_) | Projector(_) | ProdProjection(_) |
         ProdExtension(_),
@@ -8097,6 +8176,7 @@ let all_ids = (ty: t): list(Id.t) => {
       )
     | Arrow(t1, t2)
     | ProdExtension(t1, t2)
+    | Path(Instantiate(t1,t2) | Narrow(t1,t2))
     | TypParamAp(t1, t2) =>
       collect_ann_ids(t1);
       collect_ann_ids(t2);
@@ -8116,7 +8196,7 @@ let all_ids = (ty: t): list(Id.t) => {
     | Deferral
     | Label(_)
     | Var(_)
-    | Path(_)
+    | Path(Literal(_))
     | TypeMember(_)
     | ProofOf(_) => ()
     /* Syntactic, not `Sig.members`: an item whose name is a hole still

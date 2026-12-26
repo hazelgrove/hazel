@@ -4,15 +4,7 @@ open Test_Statics_Prelude;
 
 /* Which module a name stands for (ModuleNames), as its context entry notes. */
 
-/* A module path as written: `P.Inner`. */
-let rec show_path = (path: Typ.t): string =>
-  switch (path.term) {
-  | Var(x) => TyVar.written(x)
-  | ProdProjection(left, { term: Label(label), _ }) =>
-    show_path(left) ++ "." ++ label
-  /* A note is a path without parentheses. */
-  | _ => Alcotest.fail("Not a path: " ++ Typ.show(path))
-  };
+let show_path = Typ.pretty_print;
 
 /* The context at the program's one `here`. */
 let ctx_at_here = (map: Statics.Map.t): Ctx.t =>
@@ -84,7 +76,7 @@ let note_tests = [
   notes_test(
     "The parts of a tuple",
     "let (b, (i, n)) = (A, (A.Inner, 1)) in",
-    [("b", a), ("i", inner), ("n", None)],
+    [("b", a), ("i", inner), ("n", Some("1"))],
   ),
   notes_test(
     "The labeled parts of a tuple",
@@ -107,19 +99,19 @@ let note_tests = [
     [("b", None), ("c", Some("b.I")), ("d", Some("b.I.J"))],
   ),
   notes_test(
-    "Not through an annotation",
+    "Through an annotation with no hidden member",
     "let b : { type T = Int } = A in let c = (A : { type T = Int }) in",
-    [("b", None), ("c", None)],
+    [("b", a), ("c", a)],
   ),
   notes_test(
-    "Not through what computes a module",
+    "A named call and computations with no path",
     "let f = fun m -> m in let b = f(A) in let c = (if true then A else A) in let [d] = [A] in let e = (case 1 | _ => A end) in",
-    [("b", None), ("c", None), ("d", None), ("e", None)],
+    [("b", Some("f(A)")), ("c", None), ("d", None), ("e", None)],
   ),
   notes_test(
-    "Not for a value that is no module",
+    "Constants and projections can stand in an argument",
     "let x = 1 in let y = x in let n = A.start in",
-    [("y", None), ("n", None)],
+    [("y", Some("1")), ("n", Some("1"))],
   ),
   notes_test(
     "Duplicate pattern variable does not carry earlier binding's stands_for",
@@ -202,7 +194,7 @@ let note_tests = [
   notes_test(
     "A pattern with some labels, against a tuple with others",
     "let (n, m, y=k) = (y=1, A, A.Inner) in",
-    [("n", a), ("m", inner), ("k", None)],
+    [("n", a), ("m", inner), ("k", Some("1"))],
   ),
   notes_test(
     "A label twice",

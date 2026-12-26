@@ -1,5 +1,8 @@
 /* Module exports and the expectations supplied by a closed signature. */
 
+let hides: (Ctx.t,Typ.t) => bool;
+let as_expression: (Ctx.t,Typ.t) => option(Exp.t);
+
 /* The type path that an expression is, if it is one: `M`, `M.P`. */
 let path_of: (Ctx.t, Exp.t) => option(Typ.t);
 

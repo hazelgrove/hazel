@@ -42,22 +42,10 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
     | None => None
     };
   switch (e.term, analyzed) {
-  /* A capitalized variable is parsed as a constructor. */
-  | (Var(x) | Constructor(x, _), Some({ ctx, _ })) =>
-    switch (Ctx.lookup_value(ctx, x)) {
-    | Some(Variable({ name, typ, _ })) when Typ.is_module(ctx, typ) =>
-      Module(Typ.canonical_path(ctx, Var(name) |> Typ.temp))
-    | Some(Variable(_) | Constructor(_))
-    | None => Nothing
-    }
-  | (Dot(left, { term: Label(label), _ }), Some({ ctx, elab_syn_ty, _ }))
-      when Typ.is_module(ctx, elab_syn_ty) =>
-    switch (named_by(m, left)) {
-    | Module(path) => Module(Typ.project(path, [label]))
-    | Members(_)
-    | Parts(_)
-    | Nothing => Nothing
-    }
+  | (Var(_) | Constructor(_) | Dot(_) | Atom(_) | Asc(_) | Ap(_) | TypAp(_),
+     Some({ctx,elab_term,marks:[],_})) =>
+    Option.value_map(ModuleHelpers.path_of(ctx,elab_term),~default=Nothing,
+      ~f=p=>Module(Typ.canonical_path(ctx,p)))
   | (
       Parens(e) | Projector(_, e) | Let(_, _, e) | TyAlias(_, _, e) |
       ModuleExp(_, _, e) |
@@ -141,6 +129,11 @@ let rec paths_of_vars =
       (TyVar.at(x, Binder(Pat.rep_id(pat))), named),
     ]
   | (Parens(pat) | Projector(_, pat), _) => paths_of_vars(m, pat, named)
+  | (Asc(p,_), _) =>
+    switch(StaticsBase.Map.lookup_pat(Pat.rep_id(pat),m)){
+    | Some({ty,ctx,marks:[],_}) when !ModuleHelpers.hides(ctx,ty) => paths_of_vars(m,p,named)
+    | _ => []
+    }
   | (Tuple(entries), Parts(parts)) =>
     let label_inference =
       switch (StaticsBase.Map.lookup(Pat.rep_id(pat), m)) {
@@ -162,8 +155,6 @@ let rec paths_of_vars =
     | None => []
     };
   | (Var(_) | Tuple(_), _)
-  /* An annotation makes a module of its own. */
-  | (Asc(_), _)
   | (
       Wild | Atom(_) | Constructor(_) | Ap(_) | Cons(_) | ListLit(_) |
       LabelLit(_) |
@@ -208,10 +199,7 @@ let note =
   let is_declared = ((x, _)) =>
     List.mem(declared, TyVar.written(x), ~equal=String.equal);
   let is_bound = path =>
-    Typ.long_path_root(path)
-    |> Option.exists(~f=root =>
-         Option.is_some(Ctx.lookup_var_named(ctx, root))
-       );
+    List.for_all(Typ.free_vars(path),~f=Typ.is_bound(ctx));
   /* A module before those in it, `P` before `P.A`, whatever the order they are
      bound in: they are named by it. */
   let all =
@@ -229,8 +217,6 @@ let note =
   let (_, notes) =
     List.fold(paths, ~init=([], members), ~f=((own, notes), (x, path)) =>
       switch (Ctx.lookup_var_named(scope, x)) {
-      /* What does not fit where it is bound is no module there. */
-      | Some({ typ, _ }) when !Typ.is_module(scope, typ) => (own, notes)
       | None => (own, notes)
       | Some({ name, _ }) =>
         let named = by_name(own, path);
