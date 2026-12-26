@@ -485,6 +485,7 @@ let accept_candidate =
       ...z,
       relatives:
         Relatives.regrout(
+          ~caret=z.caret,
           Left,
           {
             siblings: local_relatives.siblings,

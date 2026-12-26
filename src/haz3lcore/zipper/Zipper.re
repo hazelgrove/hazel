@@ -47,7 +47,7 @@ let caret_to_start = (z: t): t => {
 
 let regrout = (d: Direction.t, z: t): t => {
   assert(Selection.is_empty(z.selection));
-  let relatives = Relatives.regrout(d, z.relatives);
+  let relatives = Relatives.regrout(~caret=z.caret, d, z.relatives);
   {
     ...z,
     relatives,
@@ -216,6 +216,7 @@ let remold_regrout = (d: Direction.t, z: t, ~root): t => {
       List.is_empty(far_suf) ? None : window_bound(Right, mini_suf);
     let (mini_pre', mini_suf') =
       Relatives.regrout_siblings(
+        ~caret=z.caret,
         d,
         ~l_shape?,
         ~r_shape?,
@@ -353,7 +354,7 @@ let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t => 
         /* a delimiter that went to the form around the caret changes what
            stands after that form: a `;` ends the member it completes */
         |> (r => Relatives.remold_levels(r, root))
-        |> Relatives.regrout(d);
+        |> Relatives.regrout(~caret=z.caret, d);
       {
         ...z,
         /* unchanged pieces keep their pre-rescan objects (see restore_sibs_dirty) */
@@ -374,7 +375,8 @@ let rescan_reassemble = (~with_parent=false, d: Direction.t, z: t, ~root): t => 
        * the updated relatives (no need to flatten/delete_parent since
        * try_absorb already restructured the ancestors in place). */
       let relatives =
-        Relatives.remold(z'.relatives, root) |> Relatives.regrout(d);
+        Relatives.remold(z'.relatives, root)
+        |> Relatives.regrout(~caret=z'.caret, d);
       {
         ...z',
         relatives: restore_relatives(z'.relatives, relatives),

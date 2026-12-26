@@ -562,22 +562,6 @@ let merge_or_noop = (z: t, ~root): t =>
   | None => z
   };
 
-/* If a grout is due to be inserted to the right of the caret,
- * when the caret position will end up inside a token, we want
- * to keep the caret inside the current token, not put it on the
- * new grout. I hope for a clearer way to handle this case but I
- * haven't found it; it may just be a necessary consequence of
- * the way inner caret index is decoupled from the zipper cursor. */
-let adjust_caret_pos = (~z_final: t, ~z_init: t): t => {
-  let init_nhbr = Siblings.neighbor(Right, z_init.relatives.siblings);
-  let final_nhbr = Siblings.neighbor(Right, z_final.relatives.siblings);
-  switch (final_nhbr, z_final.caret, Zipper.move(Right, z_final)) {
-  | (Some(p), Inner(_), Some(z_moved))
-      when Piece.is_grout(p) && final_nhbr != init_nhbr => z_moved
-  | _ => z_final
-  };
-};
-
 /* Append char to a neighboring token if possible (biasing left, see
  * sibling_appendability), else insert it as a new token. */
 let insert_or_append =
@@ -603,7 +587,7 @@ let insert_or_append =
         },
         z,
       );
-    let+ z_init =
+    let+ z =
       switch (appendability) {
       | None =>
         let (id, z) = preserve_grout_id(char, z);
@@ -615,12 +599,10 @@ let insert_or_append =
         Some(insert_shard(~auto_indent, ~id, ~d=Left, char, z, ~root));
       | Some((d, t)) => replace_shard(~auto_indent, d, t, z, ~root)
       };
-    let z_final =
-      z_init
-      |> move_into_string_or_comment(char)
-      |> remold_regrout(Left, ~root)
-      |> merge_or_noop(~root);
-    adjust_caret_pos(~z_final, ~z_init);
+    z
+    |> move_into_string_or_comment(char)
+    |> remold_regrout(Left, ~root)
+    |> merge_or_noop(~root);
   };
 
 /* === SELECTION WRAPPING ===
