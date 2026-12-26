@@ -28,7 +28,9 @@ let hidden = (code: option(Any.t)): string => {
 let explanation = (~code: option(Any.t), kind: ProjectorKind.t): string =>
   switch (kind) {
   | Fold =>
-    "This fold hides " ++ hidden(code) ++ ". Unfold it to see and edit it."
+    "This fold hides "
+    ++ hidden(code)
+    ++ ". Remove the fold to see and edit it."
   | Checkbox => "A checkbox for a boolean literal. It stands for `true` when it is checked and for `false` when it is not."
   | Slider => "A slider for a number literal. It stands for the number that it is set to."
   | SliderF => "A slider for a floating-point literal. It stands for the number that it is set to."
