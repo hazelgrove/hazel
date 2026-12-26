@@ -4458,6 +4458,14 @@ module Enclosed = {
           );
         },
       ),
+      test_case(
+        "Parentheses do not part the braces of a module",
+        `Quick,
+        () => {
+          let text = "module M = { let x = 1 in x; 2 } in 2";
+          check(string, "printed", text, print(read(text)));
+        },
+      ),
       ...QuickAndSlow.law(
            ~quick=10,
            ~count=400,
