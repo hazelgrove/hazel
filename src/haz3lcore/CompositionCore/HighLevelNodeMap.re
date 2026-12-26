@@ -185,8 +185,11 @@ module Namer = {
         switch (entry) {
         | Grammar.Unlabeled(p) => unnamed(p)
         | Grammar.Labeled(_, l, p) =>
-          "(" ++ Option.value(Label.name(l), ~default="{label}") ++ " : "
-          ++ unnamed(p) ++ ")"
+          "("
+          ++ Option.value(Label.name(l), ~default="{label}")
+          ++ " : "
+          ++ unnamed(p)
+          ++ ")"
         };
       "(" ++ String.concat(~sep=", ", List.map(ps, ~f=part)) ++ ")";
     | Wild => "{wild}"
@@ -199,15 +202,40 @@ module Namer = {
 
   let mk_name_from_pat = pat =>
     Option.value_or_thunk(
-      BinderName.pat(SugaredLet.binder(pat)),
-      ~default=() => unnamed(pat),
+      BinderName.pat(SugaredLet.binder(pat)), ~default=() =>
+      unnamed(pat)
     );
 
-  let mk_name_from_tpat = tp =>
-    Option.value(BinderName.tpat(tp), ~default="{empty type pattern hole}");
+  /* Invalid names and broken patterns have distinct addresses too.
+     Look through annotations only when there is no binding to name. */
+  let rec mk_name_from_tpat = tp => {
+    let rec unnamed = (tp: TPat.t) =>
+      switch (tp.term) {
+      | Invalid(name) => name
+      | Param(head, _)
+      | Parens(head) => unnamed(head)
+      | Tuple(parts) =>
+        "("
+        ++ String.concat(~sep=", ", List.map(parts, ~f=mk_name_from_tpat))
+        ++ ")"
+      | MultiHole(_) => "{multi type pattern hole}"
+      | Var(_)
+      | EmptyHole => "{empty type pattern hole}"
+      };
+    Option.value_or_thunk(BinderName.tpat(tp), ~default=() => unnamed(tp));
+  };
 
-  let mk_name_from_mpat = mp =>
-    Option.value(BinderName.mpat(mp), ~default="{empty module pattern hole}");
+  let mk_name_from_mpat = mp => {
+    let rec unnamed = (mp: MPat.t) =>
+      switch (mp.term) {
+      | Invalid(name) => name
+      | Asc(inner, _) => unnamed(inner)
+      | MultiHole(_) => "{multi module pattern hole}"
+      | Var(_)
+      | EmptyHole => "{empty module pattern hole}"
+      };
+    Option.value_or_thunk(BinderName.mpat(mp), ~default=() => unnamed(mp));
+  };
 
   let mk_name = (info: Info.t): string => {
     switch (info) {

@@ -1515,11 +1515,12 @@ let high_level_node_map_tests = (
           mk_zipper(
             "let (a, b) = (1, 2) in module M = { type T = Int; let f(x : T) = x; let (label = u, v) = (label = 1, 2) } in M.f(a)",
           );
-        let nodes = HighLevelNodeMap.build(z, mk_statics(z)) |> Option.value_exn;
+        let nodes =
+          HighLevelNodeMap.build(z, mk_statics(z)) |> Option.value_exn;
         let rows =
           Outline.build(Outline.create(), MakeTerm.semantic_source(z));
-        let rec visit = (parent, rows) =>
-          List.iter(rows, ~f=(row: Outline.entry) =>
+        let rec paths = (parent, rows) =>
+          List.concat_map(rows, ~f=(row: Outline.entry) =>
             switch (row.kind) {
             | Value
             | Function
@@ -1530,17 +1531,58 @@ let high_level_node_map_tests = (
                 bool,
                 path,
                 true,
-                Option.exists(HighLevelNodeMap.path_to_id_opt(nodes, path), ~f=Id.equal(row.id)),
+                Option.exists(
+                  HighLevelNodeMap.path_to_id_opt(nodes, path),
+                  ~f=Id.equal(row.id),
+                ),
               );
-              visit(path ++ "/", row.children);
+              [path, ...paths(path ++ "/", row.children)];
             | Theorem
             | Test
             | Use
             | Statement
-            | Result => ()
+            | Result => []
             }
           );
-        visit("", rows);
+        check(
+          list(string),
+          "the names bound, without parameters or labels",
+          ["(a, b)", "M", "M/T", "M/f", "M/(u, v)"],
+          paths("", rows),
+        );
+      },
+    ),
+    test_case(
+      "broken type and module patterns keep their edit addresses",
+      `Quick,
+      () => {
+        open HighLevelNodeMap.Namer;
+        check(
+          list(string),
+          "type patterns",
+          ["x", "{empty type pattern hole}", "{multi type pattern hole}"],
+          List.map(
+            [
+              TPat.fresh(Invalid("x")),
+              TPat.fresh(EmptyHole),
+              TPat.fresh(MultiHole([])),
+            ],
+            ~f=mk_name_from_tpat,
+          ),
+        );
+        check(
+          list(string),
+          "module patterns",
+          ["m", "{empty module pattern hole}", "{multi module pattern hole}"],
+          List.map(
+            [
+              MPat.fresh(Invalid("m")),
+              MPat.fresh(EmptyHole),
+              MPat.fresh(MultiHole([])),
+            ],
+            ~f=mk_name_from_mpat,
+          ),
+        );
       },
     ),
     test_case(
