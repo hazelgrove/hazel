@@ -1061,12 +1061,16 @@ and Typ: {
         && phys_equal(f_tpat, continue)
         && phys_equal(f_label, continue)
         && phys_equal(f_eq, continue)) {
-      if (!holds_other_terms(x)) {
+      /* Even a hole containing only types has Any wrappers. Keep sharing
+         the walk of a type DAG, but don't skip those callbacks. */
+      let can_skip = ty =>
+        phys_equal(f_any, continue) && !holds_other_terms(ty);
+      if (can_skip(x)) {
         x;
       } else {
         let table = ObjectTable.create();
         let f_typ = (cont, ty) =>
-          !holds_other_terms(ty)
+          can_skip(ty)
             ? ty : ObjectTable.find_or_add(table, ty, () => cont(ty));
         Typ.map_term(
           ~f_exp,
