@@ -1401,6 +1401,29 @@ let edit_case = ((name, program, (row, col), keys)) =>
     },
   );
 
+/* A selection of just the opener, wrapped in brackets, can separate
+   the remaining shards (TypesByDefinition seed 13656694). */
+let split_let =
+  test_case(
+    "supply one let for a separated = and in",
+    `Quick,
+    () => {
+      let seg =
+        switch (CorpusUtil.seg_of("let x = 1 in x")) {
+        | [Tile(t), ...rest] => List.tl_exn(Tile.disassemble(t)) @ rest
+        | _ => fail("expected a let")
+        };
+      check(list(string), "alike", [], completion(~root=Exp, seg));
+      let r = CanonicalCompletion.complete_items(~sort=Exp, seg);
+      check(
+        list(list(int)),
+        "existing shards",
+        [[1, 2]],
+        List.map(r.shard_records, ~f=r => r.original_shards),
+      );
+    },
+  );
+
 let tests = (
   "CompletionLaw",
   List.map(~f=opener_case, openers)
@@ -1417,6 +1440,7 @@ let tests = (
     indented_line_case,
     next_gap_case,
     deleted_end_case,
+    split_let,
     regrouted,
     owed_space,
   ]
