@@ -504,7 +504,12 @@ let rec evaluate_next_batch_item =
               req_value,
             )
           };
-        let full = Haz3lcore.PageReply.answer(question, walk);
+        let full =
+          Haz3lcore.PageReply.answer(
+            ~include_forms=Option.is_none(question.previous),
+            question,
+            walk,
+          );
         let base =
           List.find(model.answers, ~f=((id, _)) =>
             Option.equal(Int.equal, Some(id), question.previous)

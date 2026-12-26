@@ -252,6 +252,7 @@ let rec setup_worker_message_handler = worker => {
         switch (pending_check^, reply) {
         | (Some((id, receive)), Some(answer)) when id == request_id =>
           pending_check := None;
+          Haz3lcore.PageReply.install_forms(answer);
           receive(key, answer);
         | _ => ()
         };

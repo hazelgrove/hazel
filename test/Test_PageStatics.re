@@ -737,6 +737,7 @@ let delivered = (~root, ~base, ~previous, z) => {
     );
   let reply =
     PageReply.answer(
+      ~include_forms=Option.is_none(base^),
       {
         ...PageReply.question(waiting.editor),
         probe_sites: Some([]),

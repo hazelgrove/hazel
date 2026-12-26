@@ -103,6 +103,7 @@ type patch = {
 
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  forms: option(TyDiForms.Typ.tables),
   patch: option(patch),
   errors: list(Id.t),
   warnings: list(Id.t),
@@ -114,7 +115,7 @@ type t = {
    and reattach the local suffix at delivery. A context without this suffix
    (e.g. a closed environment) travels unchanged. */
 let builtins = Builtins.ctx_init(Some(Int));
-let answer = (q, cache: CachedStatics.t) => {
+let answer = (~include_forms=false, q, cache: CachedStatics.t) => {
   let source = Q.of_cache(cache);
   let { PageStatics.errors, warnings } = Q.marks(source);
   let sites =
@@ -288,6 +289,7 @@ let answer = (q, cache: CachedStatics.t) => {
          }
        );
   {
+    forms: include_forms ? Some(TyDiForms.Typ.tables()) : None,
     patch: None,
     errors,
     warnings,
@@ -454,3 +456,6 @@ let waiting = (~previous=?, ~root, ~source, ~request_id, old: CachedStatics.t) =
       requested: request_id,
     }
   };
+
+let install_forms = reply =>
+  Option.iter(reply.forms, ~f=TyDiForms.Typ.install);

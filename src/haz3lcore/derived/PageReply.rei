@@ -21,7 +21,8 @@ let display: question;
    Both endpoints keep response numbers from WorkerClient. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t;
-let answer: (question, CachedStatics.t) => t;
+let install_forms: t => unit;
+let answer: (~include_forms: bool=?, question, CachedStatics.t) => t;
 let difference: ((int, t), t) => t;
 let expand: (option((int, t)), t) => option(t);
 let receive: (~request_id: int, t, CachedStatics.t) => CachedStatics.t;
