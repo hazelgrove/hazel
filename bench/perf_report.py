@@ -1025,8 +1025,12 @@ def summary(report):
             n = sum(1 for r in m["benchmarks"] if r["significant"])
             sig.append(f"{NAME[key]} ({n} benchmark{'s' if n != 1 else ''})")
         else:
-            n = sum(1 for r in m["programs"] if r["significant"])
-            wrong = len(m.get("stale", {}).get("head", []))
+            stale = {s["program"] for s in m.get("stale", {}).get("head", [])}
+            wrong = len(stale)
+            # A program with a wrong result has no measurement on the head, so
+            # its row is significant too: count it once.
+            n = sum(1 for r in m["programs"]
+                    if r["significant"] and r["program"] not in stale)
             parts = ([f"❌ wrong results in {n_programs(wrong)}"] if wrong else []) + (
                 [n_programs(n)] if n else []) + (
                 ["the median time ratio"] if m.get("ratio_significant") else [])

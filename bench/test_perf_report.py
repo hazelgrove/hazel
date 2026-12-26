@@ -584,7 +584,7 @@ class CompareIncr(unittest.TestCase):
                 self.assertTrue(i["significant"])
                 rep = report(incr=i)
                 self.assertEqual(pr.verdict(rep), "true")
-                self.assertIn("❌ wrong results in 1 program", opening(rep))
+                self.assertIn("(❌ wrong results in 1 program)", opening(rep))
                 text = pr.render(rep, full=False)
                 self.assertIn("**❌ Wrong results on the head: after an edit, 1 program ", text)
                 self.assertIn("- `a.hz`, after the edit `1 -> 2`, in the test results: "
