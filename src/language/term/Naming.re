@@ -277,6 +277,29 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
            ),
       )
     };
+  /* That, at the arguments the name is applied to. */
+  let defined_as = ({ name, args }: IdTagged.IdTag.called): option(Typ.t) =>
+    definition_of(name)
+    |> Option.map(~f=definition =>
+         Typ.is_unknown(definition)
+           ? definition
+           : List.fold(args, ~init=definition, ~f=(fn, arg) =>
+               Typ.beta(fn, arg)
+               |> Option.value(~default=TypParamAp(fn, arg) |> Typ.temp)
+             )
+             |> Typ.apply_written_abs
+       );
+  /* The names that a name is defined as, one by the other: `T` and `U` of `M.V`
+     where `type T = U; type V = T`. */
+  let rec names_behind = (~fuel, called): list(IdTagged.IdTag.called) =>
+    switch (Option.bind(defined_as(called), ~f=written_name)) {
+    | Some(next) when fuel > 0 => [
+        next,
+        ...names_behind(~fuel=fuel - 1, next),
+      ]
+    | Some(_)
+    | None => []
+    };
   let is_recursive = name =>
     Option.bind(definition_of(name), ~f=Typ.recursive_head) |> Option.is_some;
   let otherwise = (~itself, ~written_out: unit => Typ.t): Typ.t => {
@@ -289,10 +312,15 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
       ) {
       | Some(ty) => ty
       | None =>
-        /* Its definition has the type in it again, so a recursive type keeps a
-           name that is hidden here, which is shown with a tag. */
-        by_name(~is_usable=is_recursive, names)
-        |> Option.value_or_thunk(~default=written_out)
+        let behind = List.concat_map(names, ~f=names_behind(~fuel));
+        switch (by_name(behind)) {
+        | Some(ty) => ty
+        | None =>
+          /* Its definition has the type in it again, so a recursive type keeps
+             a name that is hidden here, which is shown with a tag. */
+          by_name(~is_usable=is_recursive, names @ behind)
+          |> Option.value_or_thunk(~default=written_out)
+        };
       }
     };
   };
@@ -355,20 +383,13 @@ and called_in_scope = (~fuel, ~definitions, scope, ty) => {
     };
   /* What a name or a path that cannot be read here is defined as, at the
      arguments it is applied to. One step, as that can have a name here. */
-  let defined = ({ name, args }: IdTagged.IdTag.called): Typ.t => {
-    switch (definition_of(name)) {
+  let defined = (called_: IdTagged.IdTag.called): Typ.t =>
+    switch (defined_as(called_)) {
     | None => structure()
     | Some(_) when fuel <= 0 => structure()
-    | Some(definition) when Typ.is_unknown(definition) => definition
     | Some(definition) =>
-      List.fold(args, ~init=definition, ~f=(fn, arg) =>
-        Typ.beta(fn, arg)
-        |> Option.value(~default=TypParamAp(fn, arg) |> Typ.temp)
-      )
-      |> Typ.apply_written_abs
-      |> called(~fuel=fuel - 1, ~definitions, scope)
+      called(~fuel=fuel - 1, ~definitions, scope, definition)
     };
-  };
   switch (written_name(ty)) {
   /* A name as written means what it reads as. */
   | Some({ name, _ }) when can_read(ctx, name) || is_as_written(name) =>

@@ -382,6 +382,11 @@ let shown_tests = [
     );
   },
   shows(
+    "The name that a hidden name of a recursive type has for it",
+    "type V = + L + N(Int, V) in type R(b) = + L + N(b, R(b)) in module M = { type T = V; type U = R(Int); type F(b) = b } in let it : (M.T, M.U) = ? in module M = { type T = Int } in it",
+    "(V, R(Int))",
+  ),
+  shows(
     "A signature with a member of the name of an outer alias",
     "type T = Bool in let it : { type U = T; type T = Int; let y : U; let z : T } = ? in it",
     "{ type U = Bool; type T = Int; let y:U; let z:T }",
@@ -834,6 +839,13 @@ let recursive_names = (ctx: Ctx.t): list(string) =>
       | _ => None,
   );
 
+/* Whether [shown], without a tag in it, reads as [ty]. A tuple's entry `(?)` is
+   shown without its parentheses. */
+let reads_as_shown = (ctx, ty, shown) => {
+  let as_shown = ty => Typ.as_shown(Typ.normalize(ctx, ty));
+  Typ.equal_up_to_aliases(ctx, as_shown(read(ctx, shown)), as_shown(ty));
+};
+
 /* Whether what is shown reads as [ty]. No variable here stands for no type but
    those bound in the type, so a tag is only for a recursive type that is hidden
    and has no other name. It is never written out as a `rec`, whose length has no
@@ -841,14 +853,7 @@ let recursive_names = (ctx: Ctx.t): list(string) =>
 let reads_as = (ctx, ty, shown) =>
   (
     switch (tagged(shown)) {
-    | [] =>
-      /* A tuple's entry `(?)` is shown without its parentheses. */
-      let as_shown = ty => Typ.as_shown(Typ.normalize(ctx, ty));
-      Typ.equal_up_to_aliases(
-        ctx,
-        as_shown(read(ctx, shown)),
-        as_shown(ty),
-      );
+    | [] => reads_as_shown(ctx, ty, shown)
     | [_, ..._] as names =>
       List.for_all(
         names,
@@ -1028,15 +1033,17 @@ let types_said =
     (mark: Mark.t, text: string): option((string, list((string, Typ.t)))) => {
   /* What to do about it comes after the types. */
   let text =
-    switch (
-      String.substr_index(
-        text,
-        ~pattern="; apply it to type arguments, e.g. ",
-      )
-    ) {
-    | Some(i) => String.prefix(text, i)
-    | None => text
-    };
+    List.fold(
+      [
+        "; apply it to type arguments, e.g. ",
+        "; missing label",
+        "; unexpected label",
+      ],
+      ~init=text,
+      ~f=(text, pattern) =>
+      String.substr_index(text, ~pattern)
+      |> Option.value_map(~default=text, ~f=String.prefix(text))
+    );
   let said = (form, tys) =>
     between(form, text)
     |> Option.map(~f=found => (form, List.zip_exn(found, tys)));
@@ -1197,7 +1204,7 @@ let read_back = {
                   switch (tagged(shown)) {
                   | [] =>
                     let ctx = with_unnameable(ctx, ty);
-                    Typ.equal_up_to_aliases(ctx, read(ctx, shown), ty)
+                    reads_as_shown(ctx, ty, shown)
                     || QCheck.Test.fail_reportf(
                          "%s\nshows %s\nwhich is %s\nnot %s",
                          text,
