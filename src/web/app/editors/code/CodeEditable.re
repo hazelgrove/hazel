@@ -851,6 +851,8 @@ module View = {
         _,
       } =>
       Paste
+    /* DOM key names are open-ended. Only clipboard shortcuts need a
+       separate dispatch here. Let the editor decode every other key. */
     | _ =>
       switch (Selection.handle_key_event(~selection=(), ~takes, model, key)) {
       | Some(Perform(Move(move)) as action) when handoff && key.ctrl == Up =>

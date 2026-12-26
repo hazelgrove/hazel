@@ -473,6 +473,8 @@ let rec dispatch = (~settings, action, s, whole: CellEditor.Model.t) => {
             local,
             move,
           )
+        /* Only a caret move can hand a key to a neighbour or projector.
+           The exhaustive match below handles every other action directly. */
         | _ => None
         };
       switch (handoff) {
