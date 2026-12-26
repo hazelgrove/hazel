@@ -22,6 +22,7 @@ module Model: {
     streaming_state: Util.Calc.saved(option(Language.EvaluatorState.t)),
     pending_eval_ids: list(Language.Id.t),
     asked: option(int),
+    settled: option(option(Language.ProgramResult.error)),
     display,
     theorems: Theorems.Model.t,
   };
@@ -31,6 +32,12 @@ module Model: {
     theorems: Theorems.Model.persistent,
   };
   let init: t;
+  let settle:
+    (
+      option(option(Language.ProgramResult.error)),
+      Language.ProgramResult.t('a)
+    ) =>
+    option(option(Language.ProgramResult.error));
   let persist: t => persistent;
   let unpersist: persistent => t;
   let probe_results: t => option(Language.Sample.Map.t);
@@ -104,6 +111,9 @@ module View: {
       option(('a, CodeSelectable.Model.t))
     ) =>
     Virtual_dom.Vdom.Node.t;
+  let dynamics:
+    (~inject: Update.t => Ui_effect.t(unit), Model.t) =>
+    Virtual_dom.Vdom.Node.t;
   let footer:
     (
       ~globals: Globals.t,
@@ -111,6 +121,7 @@ module View: {
       ~inject: Update.t => Ui_effect.t(unit),
       ~selected: option(Selection.t),
       ~locked: bool,
+      ~status: bool=?,
       Model.t
     ) =>
     list(Virtual_dom.Vdom.Node.t);
@@ -138,6 +149,7 @@ module View: {
         [
           | `Custom(Virtual_dom.Vdom.Node.t)
           | `EvalResults
+          | `StatusLine
           | `JustTheorems
           | `NoResults
           | `NoTheorems

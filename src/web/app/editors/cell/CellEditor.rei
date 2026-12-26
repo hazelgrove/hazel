@@ -75,6 +75,7 @@ module View: {
         [
           | `Custom(Virtual_dom.Vdom.Node.t)
           | `EvalResults
+          | `StatusLine
           | `JustTheorems
           | `NoResults
           | `NoTheorems

@@ -1421,6 +1421,7 @@ module View = {
             },
           ~mode=Editable,
           ~locked=false,
+          ~result_kind=`StatusLine,
           editor,
         ),
       ]

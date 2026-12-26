@@ -32,6 +32,7 @@ module Model = {
     /* the number of the last request for this result (EvalRequest), if it was
        to be evaluated */
     asked: option(int),
+    settled: option(option(ProgramResult.error)),
     display,
     theorems: Theorems.Model.t,
   };
@@ -54,9 +55,24 @@ module Model = {
     streaming_state: Calc.Pending,
     pending_eval_ids: [],
     asked: None,
+    settled: None,
     display: Evaluation(Calc.Pending),
     theorems: Theorems.Model.init,
   };
+
+  /* what a run's result leaves for the status line: a finished run
+     replaces the last one, a pending one keeps it */
+  let settle =
+      (
+        settled: option(option(ProgramResult.error)),
+        r: ProgramResult.t('a),
+      )
+      : option(option(ProgramResult.error)) =>
+    switch (r) {
+    | ResultOk(_) => Some(None)
+    | ResultFail(err) => Some(Some(err))
+    | ResultPending(_) => settled
+    };
 
   let persist = (model: t): persistent => {
     stepper:
@@ -82,6 +98,7 @@ module Model = {
         streaming_state: Calc.Pending,
         pending_eval_ids: [],
         asked: None,
+        settled: None,
         display: Stepper(StepperView.Model.unpersist(stepper)),
         theorems,
       }
@@ -294,6 +311,7 @@ module Update = {
           streaming_state,
           pending_eval_ids,
           asked,
+          settled,
           display,
           theorems,
         } as model: Model.t,
@@ -574,6 +592,7 @@ module Update = {
         streaming_state: streaming_state |> Calc.save,
         pending_eval_ids,
         asked: asked^,
+        settled: Model.settle(settled, Calc.get_value(result)),
         display,
         theorems,
       }: Model.t
@@ -640,6 +659,14 @@ module View = {
       )
     };
 
+  let status_classes_of = (r: ProgramResult.t('a)) =>
+    switch (r) {
+    | ResultPending(AwaitingWorkerAck) => ["pending", "pending-ack"]
+    | ResultPending(Evaluating) => ["pending", "pending-evaluating"]
+    | ResultOk(_) => ["ok"]
+    | ResultFail(_) => ["fail"]
+    };
+
   /* A failed evaluation has no result to show: just its message, with
      neither the status block (spinner and ≡) nor the result editor. The
      result editor is only built (via [code_view]) when there is a result. */
@@ -649,9 +676,9 @@ module View = {
         result: ProgramResult.t(ProgramResult.inner),
       )
       : list(Node.t) => {
-    let status_and_result = (~status, ~status_classes) => [
+    let status_and_result = status => [
       div(
-        ~attrs=[Attr.classes(["status", ...status_classes])],
+        ~attrs=[Attr.classes(["status", ...status_classes_of(result)])],
         [
           div(~attrs=[Attr.classes(["spinner"])], []),
           div(~attrs=[Attr.classes(["eq"])], [text("≡")]),
@@ -669,17 +696,8 @@ module View = {
           [text(error_msg(err))],
         ),
       ]
-    | ResultPending(AwaitingWorkerAck) =>
-      status_and_result(
-        ~status="pending",
-        ~status_classes=["pending", "pending-ack"],
-      )
-    | ResultPending(Evaluating) =>
-      status_and_result(
-        ~status="pending",
-        ~status_classes=["pending", "pending-evaluating"],
-      )
-    | ResultOk(_) => status_and_result(~status="ok", ~status_classes=["ok"])
+    | ResultPending(_) => status_and_result("pending")
+    | ResultOk(_) => status_and_result("ok")
     };
   };
 
@@ -732,6 +750,84 @@ module View = {
     );
   };
 
+  /* the program's dynamics, at the cursor inspector's right end:
+     whether it ran, the error if not, the stepper (it steps from the
+     elaboration, so a failed run can still be stepped) and, after a
+     finished run, the proofs. A run under way keeps the last finished
+     one, dimmed */
+  let dynamics = (~inject, model: Model.t): Node.t => {
+    let result = Calc.get_value(model.result);
+    let (mark, msg, outcome) =
+      switch (Model.settle(model.settled, result)) {
+      | None => ("", {js|Running…|js}, "pending")
+      | Some(None) => ({js|✓|js}, "Ran", "ok")
+      | Some(Some(err)) => ({js|✗|js}, error_msg(err), "fail")
+      };
+    let running =
+      switch (result) {
+      | ResultPending(_) => ["running"]
+      | _ => []
+      };
+    let stepping =
+      switch (model.display) {
+      | Stepper(_) => ["on"]
+      | Evaluation(_) => []
+      };
+    let proofs =
+      switch (outcome, Theorems.Model.get_score(model.theorems)) {
+      | ("fail", _)
+      | (_, None)
+      | (_, Some((_, 0.0))) => []
+      | (_, Some((proven, all))) => [
+          div(
+            ~attrs=[
+              Attr.classes(["dyn-chip"]),
+              Attr.title("Theorems proven, of all the program's theorems"),
+            ],
+            [text(Printf.sprintf("Proofs %.0f of %.0f", proven, all))],
+          ),
+        ]
+      };
+    div(
+      ~attrs=[Attr.id("dynamics"), Attr.classes([outcome] @ running)],
+      [
+        div(
+          ~attrs=[
+            Attr.classes(["dyn-glyph"]),
+            Attr.title("Dynamics: how the program ran"),
+          ],
+          [text({js|⇓|js})],
+        ),
+        div(
+          ~attrs=[Attr.classes(["status"] @ status_classes_of(result))],
+          [
+            div(~attrs=[Attr.classes(["spinner"])], []),
+            div(~attrs=[Attr.classes(["eq"])], [text(mark)]),
+          ],
+        ),
+        div(
+          ~attrs=[Attr.classes(["dyn-msg"]), Attr.title(msg)],
+          [text(msg)],
+        ),
+      ]
+      @ proofs
+      @ [
+        div(
+          ~attrs=[
+            Attr.classes(["dyn-chip", "dyn-step"] @ stepping),
+            Attr.title("Step through the evaluation"),
+            Attr.on_mousedown(e => {
+              e##preventDefault;
+              Effect.Ignore;
+            }),
+            Attr.on_click(_ => inject(Update.ToggleStepper)),
+          ],
+          [text("Step")],
+        ),
+      ],
+    );
+  };
+
   let footer =
       (
         ~globals: Globals.t,
@@ -739,10 +835,14 @@ module View = {
         ~inject,
         ~selected: option(Selection.t),
         ~locked,
+        ~status=false,
         model: Model.t,
       ) =>
     switch (model.display) {
     | _ when !globals.settings.core.dynamics => []
+    /* the status is the inspector's (dynamics); the stepper still opens
+       here */
+    | Evaluation(_) when status => []
     | Evaluation(editor) => [
         live_eval(
           ~globals,
@@ -814,6 +914,9 @@ module View = {
            | `TestSigilsOnly
            | `TestResults
            | `EvalResults
+           /* the decks' results: the status in the inspector, no value
+              row; the stepper and proofs below */
+           | `StatusLine
            | `NoTheorems
            | `JustTheorems
            | `Custom(Node.t)
@@ -824,11 +927,21 @@ module View = {
     switch (result_kind) {
     // Normal case:
     | `EvalResults
+    | `StatusLine
     | `NoTheorems
     | `JustTheorems when globals.settings.core.dynamics =>
       let result =
         result_kind == `JustTheorems
-          ? [] : footer(~globals, ~signal, ~inject, ~selected, ~locked, model);
+          ? []
+          : footer(
+              ~globals,
+              ~signal,
+              ~inject,
+              ~selected,
+              ~locked,
+              ~status=result_kind == `StatusLine,
+              model,
+            );
       let test_overlay = (editor: Haz3lcore.Editor.t) =>
         switch (Model.test_results(model)) {
         | Some(result) => [
@@ -861,6 +974,7 @@ module View = {
 
     // Just showing elaboration because evaluation is off:
     | `EvalResults
+    | `StatusLine
     | `NoTheorems when globals.settings.core.elaborate =>
       let result = [
         text("Evaluation disabled, showing elaboration:"),
@@ -897,6 +1011,7 @@ module View = {
 
     // Not showing any results:
     | `EvalResults
+    | `StatusLine
     | `NoTheorems
     | `JustTheorems
     | `TestSigilsOnly
