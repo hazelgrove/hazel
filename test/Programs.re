@@ -44,7 +44,9 @@ type ty =
      `P(a) = + E + F(a, P(a))` */
   | Family(ty)
   /* a quoted expression of the derivation language */
-  | Quoted;
+  | Quoted
+  /* the type without values, only as what a function takes */
+  | Void;
 
 /* `name` can give a name for a type, or for a part of one. */
 let rec show = (~name=_ => None, t: ty): string => {
@@ -57,6 +59,7 @@ let rec show = (~name=_ => None, t: ty): string => {
   | (None, Float) => "Float"
   | (None, Param) => "a"
   | (None, Quoted) => "ALFAExp"
+  | (None, Void) => "Void"
   | (None, Sum(name, _)) => name
   | (None, Numeral) => "R"
   | (None, Family(t)) => "P(" ++ show(t) ++ ")"
@@ -78,7 +81,8 @@ let rec instantiate = (arg: ty, t: ty): ty =>
   | Float
   | Sum(_)
   | Numeral
-  | Quoted => t
+  | Quoted
+  | Void => t
   | List(t) => List(instantiate(arg, t))
   | Family(t) => Family(instantiate(arg, t))
   | Pair(t1, t2) => Pair(instantiate(arg, t1), instantiate(arg, t2))
@@ -110,7 +114,8 @@ let rec mentions = (what: ty => bool, t: ty): bool =>
     | Param
     | Sum(_)
     | Numeral
-    | Quoted => false
+    | Quoted
+    | Void => false
     | List(t)
     | Family(t) => mentions(what, t)
     | Pair(t1, t2)
@@ -194,8 +199,6 @@ type scope = {
   sums: list(ty),
   /* whether the program declares the type with a parameter */
   has_family: bool,
-  /* inside a type function, where an annotation can name its `a` */
-  has_param: bool,
   /* how many names were given */
   count: int,
   /* the names of the innermost module around, or of the program, and those
@@ -204,6 +207,8 @@ type scope = {
   outside: names,
   /* the name of the innermost module around */
   within: option(string),
+  /* whether it is inside a type function, whose parameter is `a` */
+  has_param: bool,
 };
 
 let aliases = ({ here, outside, _ }) => here.aliases @ outside.aliases;
@@ -280,22 +285,6 @@ let bind = (scope: scope, x: string, t: ty): scope => {
   {
     ...scope,
     here: define(x, scope.here),
-  };
-};
-
-/* The scope inside another type function, whose `a` hides that of this one */
-let without_param = (scope: scope): scope => {
-  let without = names => {
-    ...names,
-    vars:
-      List.filter(names.vars, ~f=((_, t)) =>
-        !mentions(Poly.equal(Param), t)
-      ),
-  };
-  {
-    ...scope,
-    here: without(scope.here),
-    outside: without(scope.outside),
   };
 };
 
@@ -401,7 +390,7 @@ let rec gen_ty = (scope, fuel, st): ty =>
     | `Option => option_of(ty())
     | `List => List(ty())
     | `Pair => Pair(ty(), ty())
-    | `Arrow => Arrow(ty(), ty())
+    | `Arrow => Arrow(percent(20, st) ? Void : ty(), ty())
     | `Labeled =>
       Labeled(
         pick(
@@ -507,7 +496,8 @@ let rec to_quantified = (t: ty): option(Quantified.typ) => {
   | Sum(_)
   | Numeral
   | Family(_)
-  | Quoted => None
+  | Quoted
+  | Void => None
   };
 };
 let rec of_quantified = (t: Quantified.typ): ty =>
@@ -524,6 +514,14 @@ let rec of_quantified = (t: Quantified.typ): ty =>
 
 /* Of numbers that can also divide */
 let float = pick(["0.5", "1.5", "2.25"]);
+
+/* A test of what `condition` gives, with a hint or without */
+let gen_test = (condition: string, st): string =>
+  pick(["", "", "hint \"a\" ", "hint \"b\" "], st)
+  ++ "test "
+  ++ condition
+  ++ " end";
+
 let digit = st => Int.to_string(QCheck.Gen.int_range(0, 9, st));
 
 let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
@@ -583,7 +581,9 @@ let rec gen_exp = (scope: scope, t: ty, fuel: int, st): string => {
         Printf.sprintf("(%s in\n%s)", alias, exp(~scope, t));
       | `Projector => Printf.sprintf("^^fold(%s)", exp(t))
       | `Use => Printf.sprintf("(use Int in\n%s)", exp(t))
-      | `Test => Printf.sprintf("(test %s end;\n%s)", exp(Bool), exp(t))
+      | `Test =>
+        let test = gen_test(exp(Bool), st);
+        Printf.sprintf("(%s;\n%s)", test, exp(t));
       }
     | `Field =>
       let other = exp(gen_ty(scope, 0, st));
@@ -661,6 +661,8 @@ and gen_intro = (scope, t, fuel, st): string => {
           st,
         )
       : gen_untold(scope, "E", t, st)
+  /* Only read in a function that takes one, which is never called */
+  | Void => "(? : Void)"
   | Numeral when is_hidden(scope, "M") => "(? : R)"
   | Numeral =>
     fuel > 0 && !is_hidden(scope, "N") && percent(50, st)
@@ -668,6 +670,9 @@ and gen_intro = (scope, t, fuel, st): string => {
   | List(t1) =>
     percent(70, st) ? "[" ++ exp(t1) ++ "]" : gen_untold(scope, "[]", t, st)
   | Pair(t1, t2) => Printf.sprintf("(%s, %s)", exp(t1), exp(t2))
+  | Arrow(Void, _) when percent(80, st) =>
+    let x = name(scope, Void, st);
+    Printf.sprintf("(fun %s : Void -> case %s end)", x, x);
   | Arrow(t1, Sum(_, constructors))
       when
         percent(40, st)
@@ -936,7 +941,7 @@ and gen_definition = (scope: scope, fuel, st): (scope, list(string)) => {
     gen_module_definition(scope, fuel, st);
   } else if (scope.options.quantifiers && percent(15, st)) {
     gen_quantified_definition(scope, st);
-  } else if (scope.options.quantifiers && !scope.has_param && percent(8, st)) {
+  } else if (can_leave_out(scope) && percent(10, st)) {
     gen_labeled_function(scope, st);
   } else if (!List.is_empty(labeled_reads) && percent(15, st)) {
     gen_read_by_label(scope, pick(labeled_reads, st), st);
@@ -949,6 +954,8 @@ and gen_definition = (scope: scope, fuel, st): (scope, list(string)) => {
     gen_twice_labeled(scope, st);
   } else if (percent(10, st)) {
     (scope, [gen_thrown_away(scope, st)]);
+  } else if (percent(10, st)) {
+    (scope, [gen_tested(scope, st)]);
   } else if (percent(40, st)) {
     gen_recursive_definition(scope, st);
   } else if (percent(20, st)) {
@@ -1074,43 +1081,6 @@ and gen_quantified_definition = (scope, st) => {
     };
   };
 }
-/* A function of any type in a tuple of one label, with the quantifier and
-   perhaps the label left out, and a use of it at a type. Inside a type function
-   the annotation would mean the `a` of that. */
-and gen_labeled_function = (scope, st) => {
-  let { args, result } = pick(signatures, st);
-  let t = List.fold_right(args, ~init=result, ~f=(t1, t2) => Arrow(t1, t2));
-  let arg = gen_ty(scope, 1, st);
-  let at = instantiate(arg, t);
-  let x = name(scope, at, st);
-  let inside = {
-    ...scope,
-    has_param: true,
-  };
-  /* One that is a part of something else does not get the quantifier that is
-     left out, unless it says its type. */
-  let body =
-    percent(50, st)
-      ? gen_intro(inside, t, 2, st)
-      : Printf.sprintf("(%s : %s)", gen_exp(inside, t, 2, st), show(t));
-  let p = "p" ++ Int.to_string(scope.count);
-  let definition =
-    Printf.sprintf(
-      "let %s : (l=%s) = %s",
-      p,
-      show(t),
-      percent(70, st) ? body : "(l=" ++ body ++ ")",
-    );
-  let use = Printf.sprintf("(%s@<%s>).l", p, show(arg));
-  let defined = Printf.sprintf("let %s : %s = %s", x, show(at));
-  (
-    bind(scope, x, at),
-    /* In a module it would be a member that no signature has. */
-    Option.is_some(scope.within)
-      ? [defined(Printf.sprintf("(%s in\n%s)", definition, use))]
-      : [definition, defined(use)],
-  );
-}
 /* A function with its parameter on the left */
 and gen_function_definition = (scope, fuel, st) => {
   let t1 = gen_ty(scope, 1, st);
@@ -1152,18 +1122,40 @@ and gen_read_by_label = (scope, (m, members, (label, t)), st) => {
     ],
   );
 }
+/* An expression of a type that has the parameter of a type function, as its
+   body. Where the quantifier is left out, statics puts it around a function that
+   is written there, but not around any expression: that can be an error. */
+and gen_for_param = (~left_out, scope, t, fuel, st) => {
+  /* Its `a` hides that of a type function around it. */
+  let without_param = names => {
+    ...names,
+    vars:
+      List.filter(names.vars, ~f=((_, t)) =>
+        !mentions(Poly.equal(Param), t)
+      ),
+  };
+  /* What is defined inside has another name than the function: without that it
+     could call itself at an ever larger type, which no limit of steps stops in
+     time. */
+  let inside = {
+    ...scope,
+    count: scope.count + 1,
+    has_param: true,
+    here: without_param(scope.here),
+    outside: without_param(scope.outside),
+  };
+  left_out && !scope.options.stuck
+    ? gen_intro(inside, t, fuel, st) : gen_exp(inside, t, fuel, st);
+}
+/* Whether a type with `a` can leave out its quantifier: inside a type function
+   the `a` would be the one of that. */
+and can_leave_out = scope => scope.options.quantifiers && !scope.has_param
 and gen_type_function = (scope, fuel, st) => {
   let { args, result } as signature = pick(signatures, st);
   let t = List.fold_right(args, ~init=result, ~f=(t1, t2) => Arrow(t1, t2));
   let f = "f" ++ Int.to_string(scope.count);
-  /* What `f` defines inside has another name: without that definition `f` could
-     call itself at an ever larger type, which no limit of steps stops in time. */
-  let inside = {
-    ...without_param(scope),
-    has_param: true,
-    count: scope.count + 1,
-  };
-  let body = gen_exp(inside, t, fuel, st);
+  let left_out = can_leave_out(scope) && percent(40, st);
+  let body = gen_for_param(~left_out, scope, t, fuel, st);
   let here = {
     ...define(f, scope.here),
     type_functions: [(f, signature), ...scope.here.type_functions],
@@ -1176,15 +1168,60 @@ and gen_type_function = (scope, fuel, st) => {
       here,
     },
     [
-      percent(70, st)
-        ? Printf.sprintf(
-            "let %s : poly a -> %s = typfun a -> %s",
-            f,
-            t,
-            body,
-          )
-        : Printf.sprintf("let %s = typfun a -> (%s : %s)", f, body, t),
+      if (left_out) {
+        /* Statics puts the quantifier in. */
+        Printf.sprintf(
+          "let %s : %s = %s",
+          f,
+          t,
+          body,
+        );
+      } else if (percent(70, st)) {
+        Printf.sprintf("let %s : poly a -> %s = typfun a -> %s", f, t, body);
+      } else {
+        Printf.sprintf("let %s = typfun a -> (%s : %s)", f, body, t);
+      },
     ],
+  );
+}
+/* A function of any type in a tuple of one label, with the quantifier and
+   perhaps the label left out, and a use of it at a type */
+and gen_labeled_function = (scope, st) => {
+  let { args, result } = pick(signatures, st);
+  let t = List.fold_right(args, ~init=result, ~f=(t1, t2) => Arrow(t1, t2));
+  let arg = gen_ty(scope, 1, st);
+  let at = instantiate(arg, t);
+  let x = name(scope, at, st);
+  /* One that is a part of something else does not get the quantifier, unless it
+     says its type. */
+  let body =
+    percent(50, st)
+      ? gen_for_param(~left_out=true, scope, t, 2, st)
+      : Printf.sprintf(
+          "(%s : %s)",
+          gen_for_param(~left_out=false, scope, t, 2, st),
+          show(t),
+        );
+  let definition =
+    Printf.sprintf(
+      "let p%s : (l=%s) = %s",
+      x,
+      show(t),
+      percent(70, st) ? body : "(l=" ++ body ++ ")",
+    );
+  /* The quantifier is around the tuple: without the application it is a static
+     error. */
+  let use =
+    scope.options.stuck && percent(70, st)
+      ? Printf.sprintf("p%s.l", x)
+      : Printf.sprintf("(p%s@<%s>).l", x, show(arg));
+  let bound = "let " ++ x ++ " : " ++ show(at) ++ " = ";
+  (
+    bind(scope, x, at),
+    /* A signature of the module that it is in would not have the tuple. */
+    Option.is_some(scope.within)
+      ? [bound ++ "(" ++ definition ++ " in " ++ use ++ ")"]
+      : [definition, bound ++ use],
   );
 }
 /* Two names defined at once, in a tuple */
@@ -1340,6 +1377,23 @@ and gen_thrown_away = (scope, st): string => {
       ? gen_ty(scope, 1, st) : snd(pick(vars(scope), st));
   "let _ = " ++ gen_exp(scope, t, 0, st);
 }
+/* A test that runs once, or once for each of two numbers */
+and gen_tested = (scope, st): string =>
+  if (percent(50, st)) {
+    "let _ = " ++ gen_test(gen_exp(scope, Bool, 1, st), st);
+  } else {
+    let x = name(scope, Int, st);
+    let number = scope => gen_exp(scope, Int, 1, st);
+    let condition =
+      Printf.sprintf("%s == %s", x, number(bind(scope, x, Int)));
+    Printf.sprintf(
+      "let _ = map([%s, %s], fun %s -> %s)",
+      number(scope),
+      number(scope),
+      x,
+      gen_test(condition, st),
+    );
+  }
 /* A module. Either it has a type, which an ascription after it uses, and then
    its value is mostly not read; or it throws a value away, and its other value
    can be read; or it has a few definitions of any kind, modules and functions
@@ -1552,11 +1606,11 @@ let gen_types = (options: options, st): (scope, list(string)) => {
     options,
     sums: [],
     has_family: percent(40, st),
-    has_param: false,
     count: 0,
     here: no_names,
     outside: no_names,
     within: None,
+    has_param: false,
   };
   let sums =
     percent(50, st)
@@ -1587,6 +1641,10 @@ let gen_types = (options: options, st): (scope, list(string)) => {
         | (c, Some(t)) => c ++ "(" ++ show(t) ++ ")"
       );
       let constructors = List.map(constructors, ~f=constructor);
+      /* A static error: of several entries of one constructor the first counts. */
+      let constructors =
+        options.stuck && percent(25, st)
+          ? constructors @ ["A(Int)"] : constructors;
       /* FastParse knows three only with a `+` before the first. */
       Printf.sprintf(
         "type %s = + %s",
@@ -1795,6 +1853,33 @@ let parse = (src: string): Exp.t =>
   /* It does not know every form, such as `fun x : (a=Int) -> x`. */
   | None => Test_Evaluator_Prelude.parse_exp(src)
   };
+
+let has = (is_one: Exp.term => bool, exp: Exp.t): bool => {
+  let found = ref(false);
+  let f_exp = (continue, e: Exp.t) => {
+    if (is_one(e.term)) {
+      found := true;
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, exp));
+  found^;
+};
+let has_empty_case =
+  has(
+    fun
+    | Match(_, []) => true
+    /* No other form is a `case`. */
+    | _ => false,
+  );
+let has_test =
+  has(
+    fun
+    | Test(_)
+    | HintedTest(_) => true
+    /* No other form is a test. */
+    | _ => false,
+  );
 
 let error_count = info_map => List.length(Statics.Map.error_ids(info_map));
 

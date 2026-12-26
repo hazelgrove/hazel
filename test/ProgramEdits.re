@@ -71,6 +71,7 @@ let written_changes =
       "(String, Int)",
       "(a=Int)",
       "(b=Int, a=String)",
+      "(A + B + A(Int))",
     ],
   );
 
@@ -158,6 +159,7 @@ let apply_change = (change: change, t: Typ.t): option(Typ.t) => {
     let ann = ConstructorMap.mk_variant_ann(~ids=[Id.mk()], ());
     let t = Option.map(t, ~f=Exp.replace_all_ids_typ(_));
     with_term(Sum(variants @ [Variant(name, ann, t)]));
+  /* The last of several entries of one constructor, which has no meaning */
   | (Change_repeated, Sum(variants)) =>
     switch (List.rev(variants)) {
     | [Variant(name, ann, payload), ...earlier]

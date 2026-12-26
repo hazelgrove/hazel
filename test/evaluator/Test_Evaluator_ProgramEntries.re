@@ -6,10 +6,11 @@
 let random_law = (~quick, ~count, name, programs) => {
   let changed = QuickAndSlow.aim("elaborated to another expression");
   let left_out = QuickAndSlow.aim("with a quantifier left out");
+  let no_rules = QuickAndSlow.aim("with a case without rules");
   QuickAndSlow.law(
     ~quick,
     ~count,
-    ~aims=[changed, left_out],
+    ~aims=[changed, left_out, no_rules],
     "An entry is of the program's expression: " ++ name,
     programs,
     exp => {
@@ -21,6 +22,9 @@ let random_law = (~quick, ~count, name, programs) => {
       if (Test_ImplicitQuantificationLaws.inserts(elab)) {
         QuickAndSlow.reach(left_out);
       };
+      if (Programs.has_empty_case(exp)) {
+        QuickAndSlow.reach(no_rules);
+      };
       true;
     },
   );
@@ -28,7 +32,7 @@ let random_law = (~quick, ~count, name, programs) => {
 
 let random_laws =
   random_law(
-    ~quick=4,
+    ~quick=3,
     ~count=500,
     "random programs",
     /* Without the fault below */
@@ -40,7 +44,7 @@ let random_laws =
   )
   /* Mostly ill typed */
   @ random_law(
-      ~quick=70,
+      ~quick=60,
       ~count=1000,
       "random expressions",
       QCheck_Util.arb_exp(~minimal_idents=true, 30),

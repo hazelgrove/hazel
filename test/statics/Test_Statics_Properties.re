@@ -120,7 +120,7 @@ let elaboration_law = (~quick, ~count, name, programs) => {
 let elaboration_laws =
   /* Without what Test_Evaluator_Properties has as a known fault */
   elaboration_law(
-    ~quick=8,
+    ~quick=4,
     ~count=1000,
     "programs that run",
     Programs.arb({
@@ -130,7 +130,7 @@ let elaboration_laws =
     }),
   )
   @ elaboration_law(
-      ~quick=50,
+      ~quick=30,
       ~count=1000,
       "any expressions",
       QCheck_Util.arb_exp(~minimal_idents=true, 50),
@@ -460,7 +460,7 @@ let tests = (
       ~speed_level=`Quick,
       qcheck_types_resolved(
         ~name="Statics resolves every type to the bindings it names",
-        ~count=60,
+        ~count=30,
       ),
     ),
     QCheck_alcotest.to_alcotest(

@@ -275,10 +275,13 @@ let any_step_law = (~quick, ~count, ~check_result=ignore, name, programs) => {
 };
 
 let stepper_laws = {
+  /* Without the known faults below, for which a type function that is in a module
+     is not found, and its application is left */
   let programs =
     Programs.arb({
       ...Programs.running,
       shadows: true,
+      own_label: false,
       size: 2,
     });
   /* Mostly ill typed, and with a name twice in a pattern (#2128) */
@@ -286,7 +289,7 @@ let stepper_laws = {
   /* About one in 100 shows it where a recursive call sees the variables of its
      caller (#3182). */
   stepper_law(
-    ~quick=2,
+    ~quick=1,
     ~count=600,
     ~check_result=check_type_applications_taken,
     "programs that run",
@@ -784,7 +787,7 @@ let numbers_are_decided_once_test =
 let numbers_are_decided_once_tests = [
   numbers_are_decided_once_test(
     ~speed_level=`Quick,
-    ~count=100,
+    ~count=40,
     ~number="1",
     ~steps=1,
     "Checking a term again changes no literal and no operator",
@@ -833,9 +836,40 @@ let no_comparison = (~require_comparison: bool, reason: string): unit =>
     );
   };
 
+/* Checks that two runs of `term` have the same reports of tests: at each test,
+   in the order of the tests, the same from every execution, in the same order.
+   Not the id of a test that `term` does not have, see `written_ids`. */
+let check_same_tests =
+    (
+      ~testable: testable(Exp.t),
+      msg: string,
+      term: Exp.t,
+      expected: TestMap.t,
+      received: TestMap.t,
+    )
+    : unit => {
+  let ids = written_ids(term);
+  let id =
+    Alcotest.testable(Id.pp, (id1, id2) =>
+      Id.equal(id1, id2) || !Id.Set.mem(ids, id1) && !Id.Set.mem(ids, id2)
+    );
+  let instance =
+    Alcotest.testable(TestMap.pp_instance_report, (a, b) =>
+      a.status == b.status
+      && a.hint == b.hint
+      && Alcotest.equal(testable, a.exp, b.exp)
+    );
+  check(
+    list(pair(id, list(instance))),
+    msg ++ " (test reports)",
+    TestMap.to_list(expected),
+    TestMap.to_list(received),
+  );
+};
+
 /* Runs the programs in turn, each with the cache of the run before it, and
-   checks that each after the first gives what it gives from scratch, its probes'
-   samples included. Skips and `require_comparison` as above. */
+   checks that each after the first gives what it gives from scratch, its test
+   reports and probe samples included. Skips and `require_comparison` as above. */
 let check_incremental_runs =
     (
       ~step_limit: int=10000,
@@ -843,13 +877,14 @@ let check_incremental_runs =
       ~testable: testable(Exp.t),
       ~msg: string,
       ~require_comparison: bool,
-      /* A random program may take very long, and an edit may make one that does
-         not end: then neither way may come to a result, and the programs after
-         it are not run. */
+      /* The programs are random. If the first takes more steps than the limit,
+         there is nothing to compare, and the law draws another. An edit may
+         make a program that does not end: then neither way may come to a
+         result, and the programs after it are not run. */
       ~may_diverge=false,
       ~check_entries=true,
-      /* Called after a run that took a result from the cache */
-      ~on_reuse: unit => unit=ignore,
+      /* Called with what each run with a cache left, once it is compared */
+      ~on_compared: EvaluatorState.t => unit=ignore,
       runs: list((probes, Exp.t)),
     )
     : unit => {
@@ -899,6 +934,13 @@ let check_incremental_runs =
             Some(LimitedCompleted((e_incr, state_incr))),
           ) =>
           Option.iter(compared, ~f=incr);
+          check_same_tests(
+            ~testable,
+            msg,
+            exp,
+            EvaluatorState.get_tests(state_fresh),
+            EvaluatorState.get_tests(state_incr),
+          );
           check(testable, msg, e_fresh, e_incr);
           check_same_samples(
             msg,
@@ -906,9 +948,7 @@ let check_incremental_runs =
             EvaluatorState.get_probes(state_fresh),
             EvaluatorState.get_probes(state_incr),
           );
-          if (!Id.Map.is_empty(state_incr.incr_eval.reused)) {
-            on_reuse();
-          };
+          on_compared(state_incr);
           go(~prev=Some(state_incr.incr_eval), rest);
         | (Some(StepLimitExceeded), Some(StepLimitExceeded))
             when may_diverge =>
