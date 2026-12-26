@@ -126,8 +126,7 @@ let exp_to_segment:
   Segment.t;
 /* The segment of a term as it was read from text: its types are written as they
    are, and there are no others to find names for. */
-let read_exp_to_segment:
-  (~settings: Settings.t, Language.Exp.t) => Segment.t;
+let read_exp_to_segment: (~settings: Settings.t, Language.Exp.t) => Segment.t;
 let any_to_segment:
   (
     ~already_paren: bool=?,
