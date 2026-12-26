@@ -16,7 +16,10 @@ let at_caret =
   if (!Zipper.equal_caret(z.caret, Outer) || !Selection.is_empty(z.selection)) {
     None;
   } else {
-    let* snapshot = PageStatics.optional(PageStatics.completion(statics));
+    let* snapshot =
+      PageStatics.optional(
+        PageStatics.completion(PageStatics.of_cache(statics)),
+      );
     /* [syntax]: the frame's segment, which the frame's other completions
        (and usually statics) already read */
     let source =

@@ -200,12 +200,15 @@ let delayed = (~root, previous, z) => {
       && Option.is_none(cursor.entry_value)
       && List.is_empty(cursor.error_ids)
       && List.is_empty(Q.marks(source).warnings)
-      && List.is_empty(panel(~syntax=waiting.editor.syntax, st))
+      && (
+        Option.is_some(st.touched)
+        || List.is_empty(panel(~syntax=waiting.editor.syntax, st))
+      )
       && Option.is_none(ImpliedHole.at_caret(~root, ~statics=st, z)),
     );
     require(
       "old answer",
-      hidden(Q.completion(st))
+      hidden(Q.completion(source))
       && hidden(Q.here(source, id))
       && hidden(Q.sites(source, id))
       && hidden(Q.binding(source, id))
@@ -406,6 +409,44 @@ let theorem_context = () => {
   Alcotest.(check(bool, "after the check", true, has_a(t)));
 };
 
+let calm_marks = () => {
+  let start =
+    Test_Editing.parse_zipper(
+      "let y : Int = true in let b : Int = false¦ in b + y",
+    )
+    |> Editor.Model.mk(~root=Exp)
+    |> Code.Model.mk
+    |> calculate(~is_edited=true, ~statics_mode=Force);
+  let edit = (m: Code.Model.t) =>
+    Web.CodeEditable.Update.update(
+      ~settings={
+        ...Web.Settings.Model.init,
+        core: settings,
+      },
+      Perform(Insert("a")),
+      m,
+    ).
+      model
+    |> calculate(~is_edited=true, ~statics_mode=Defer);
+  let waiting = edit(edit(start));
+  let source = Q.of_cache(waiting.statics);
+  let marks = Q.display_marks(source);
+  require(
+    "two errors originally",
+    List.length(start.statics.error_ids) == 2,
+  );
+  require(
+    "only the untouched definition stays marked",
+    Q.pending(source)
+    && List.length(marks.errors) == 1
+    && List.equal(
+         Id.equal,
+         panel(~syntax=waiting.editor.syntax, waiting.statics),
+         marks.errors,
+       )
+    && List.is_empty(Q.marks(source).errors),
+  );
+};
 let tests = (
   "PageStatics",
   QuickAndSlow.law(
@@ -440,6 +481,7 @@ let tests = (
       }),
     )
   @ [
+    Alcotest.test_case("keep untouched marks", `Quick, calm_marks),
     Alcotest.test_case("Tab rechecks the offered suffix", `Quick, tab),
     Alcotest.test_case("Tab during debounce", `Quick, fast_tab),
     Alcotest.test_case(

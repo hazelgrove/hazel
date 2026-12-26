@@ -254,6 +254,12 @@ module Update = {
                     }),
                 ),
               requested: CachedStatics.fresh_revision(),
+              touched:
+                PageStatics.touched(
+                  ~root=editor.root,
+                  editor.state.zipper,
+                  statics,
+                ),
             }
             : statics;
     PerfMetrics.record_statics_counts(
@@ -345,7 +351,7 @@ module View = {
       _,
     }: Model.t = model;
     let info_map = PageStatics.of_cache(model.statics);
-    let marks = PageStatics.marks(info_map);
+    let marks = PageStatics.display_marks(info_map);
     let refine_sort = (id, mold_out) =>
       PageStatics.refine_sort(~info_map, ~id, mold_out);
     let code_text_view =

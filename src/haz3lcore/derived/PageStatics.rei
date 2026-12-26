@@ -37,8 +37,7 @@ let parent_term_of: (t, Language.Id.t) => option(Language.Any.t);
 let entry_value: (t, Language.Id.t) => option(Language.Any.t);
 /* The checked completion used to find an implied hole. Read separately
    so a view cache need not keep the completed program. */
-let completion:
-  CachedStatics.t => answer(option(MakeTerm.completion_snapshot));
+let completion: t => answer(option(MakeTerm.completion_snapshot));
 /* F4 only. Format the whole map locally, and only when current. */
 let debug_info_map: t => answer(string);
 /* Keep the syntactic sort until statics refines it. */
@@ -68,3 +67,18 @@ let same: (t, t) => bool;
 /* Waiting has zero visible entries. */
 let is_empty: t => bool;
 let count: t => int;
+
+/* Record the definitions touched by this and preceding deferred edits. */
+let touched:
+  (~root: Language.Sort.t, Zipper.t, CachedStatics.t) =>
+  option(Util.Id.Map.t(unit));
+/* Display only. Keep decoration in untouched definitions and preserve
+   dimensions and provisional offers throughout the wait. */
+type use =
+  | Decoration
+  | Layout
+  | Suggestion;
+let display_info: (use, Language.Id.t, t) => option(Language.Info.t);
+let display_projection: (t, Language.Id.t) => option(Language.Exp.t);
+let display_marks: t => problems;
+let display_sites: (t, Language.Id.t) => list(Language.Id.t);

@@ -12,7 +12,7 @@ open Haz3lcore;
 let compute_caret_ids = (~info_map: PageStatics.t, z: Zipper.t): list(Id.t) => {
   switch (Indicated.site(z)) {
   | _ when !Selection.is_empty(z.selection) => []
-  | Some(id) => PageStatics.items(PageStatics.sites(info_map, id))
+  | Some(id) => PageStatics.display_sites(info_map, id)
   | None => []
   };
 };
@@ -29,7 +29,7 @@ let highlight_of_id =
   switch (Measured.find_by_id(id, measured)) {
   | Some(measurement) =>
     let sort_cls =
-      switch (PageStatics.lookup(id, info_map)) {
+      switch (PageStatics.display_info(Decoration, id, info_map)) {
       | Some(ci) => Sort.to_string(Language.Info.sort_of(ci))
       | None => "Any"
       };

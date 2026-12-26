@@ -121,7 +121,7 @@ module Model = {
             | None => shown
             }
           );
-    let marks = PageStatics.marks(statics);
+    let marks = PageStatics.display_marks(statics);
     let errors_shown_at = shown_at(marks.errors);
     let warnings_shown_at = shown_at(marks.warnings);
     List.filter_map(

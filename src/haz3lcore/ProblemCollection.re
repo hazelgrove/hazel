@@ -64,7 +64,7 @@ let make_problem_context =
     row => row >= 0 && row < num_rows ? mapping[row] : None;
   };
   let info_map = PageStatics.of_cache(statics);
-  let marks = PageStatics.marks(info_map);
+  let marks = PageStatics.display_marks(info_map);
   let resolve_nearest = id => nearest_measured_id(~info_map, ~measured, id);
   let pos = id =>
     switch (
@@ -90,7 +90,10 @@ let make_problem_context =
           /* Each problem keeps its own id: several can be folded into one
              projector. Whether it is in this editor is judged where it is
              shown, as syntax a projector folds away has no piece here. */
-          switch (PageStatics.lookup(id, info_map), resolve_nearest(id)) {
+          switch (
+            PageStatics.display_info(Decoration, id, info_map),
+            resolve_nearest(id),
+          ) {
           | (Some(ci), Some(shown))
               when Info.is_error(ci) && id_in_this_editor(shown) =>
             if (Info.is_syntax_error(ci)) {
@@ -109,7 +112,10 @@ let make_problem_context =
       List.filter_map(
         ~f=
           id =>
-            switch (PageStatics.lookup(id, info_map), resolve_nearest(id)) {
+            switch (
+              PageStatics.display_info(Decoration, id, info_map),
+              resolve_nearest(id),
+            ) {
             | (Some(ci), Some(shown))
                 when Info.is_warning(ci) && id_in_this_editor(shown) =>
               Some((id, ci))

@@ -15,7 +15,7 @@ let located =
     Option.is_some(Measured.find_opt_by_id(id, measured));
   is_measured(id)
     ? Some(id)
-    : Option.bind(PageStatics.lookup(id, info_map), ~f=info =>
+    : Option.bind(PageStatics.display_info(Decoration, id, info_map), ~f=info =>
         Info.find_ancestor(info, ~f=is_measured)
       );
 };
@@ -23,9 +23,14 @@ let located =
 /* The parentheses directly around the tuple or tuple type `id`, which are
    part of its syntax as the user sees it, so are drawn as part of its mark. */
 let enclosing_parens = (~info_map: PageStatics.t, id: Id.t): option(Id.t) =>
-  switch (PageStatics.parent(info_map, id)) {
+  switch (
+    Option.bind(
+      PageStatics.display_info(Decoration, id, info_map),
+      ~f=Info.parent_id_of,
+    )
+  ) {
   | Some(parent) =>
-    switch (PageStatics.lookup(parent, info_map)) {
+    switch (PageStatics.display_info(Decoration, parent, info_map)) {
     | Some(
         InfoExp({
           user_term: { term: Parens({ term: Tuple(_), _ } as tuple), _ },

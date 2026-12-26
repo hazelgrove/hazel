@@ -109,7 +109,7 @@ let mk_info =
       ~dynamics: Dynamics.Map.t,
     )
     : ProjectorBase.info => {
-  let info = PageStatics.lookup(p.id, statics);
+  let info = PageStatics.display_info(Layout, p.id, statics);
   {
     id: p.id,
     syntax: Piece.unparenthesize(p.syntax),
@@ -136,7 +136,7 @@ let mk_info =
           | _ => None
           };
         Option.bind(inner_id, ~f=id =>
-          PageStatics.optional(PageStatics.projection(statics, id))
+          PageStatics.display_projection(statics, id)
         );
       } else {
         None;

@@ -23,6 +23,7 @@ type t = {
   catch_up: option(Zipper.t => t),
   revision: int,
   requested: int,
+  touched: option(Util.Id.Map.t(unit)),
 };
 
 let fresh_revision = {
@@ -51,6 +52,7 @@ let empty: t = {
   probe_ids: Id.Map.empty,
   probe_all: false,
   catch_up: None,
+  touched: None,
   revision: 0,
   requested: 0,
 };
@@ -201,6 +203,7 @@ let init_from_term =
     probe_ids,
     probe_all: settings.probe_all,
     catch_up: None,
+    touched: None,
     revision,
     requested: revision,
   };
