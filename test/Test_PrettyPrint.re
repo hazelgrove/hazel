@@ -484,12 +484,11 @@ f(5)|},
     ~input=
       {|let f = fun m, action -> case action | 0 => m + 1 | 1 => m - 1 end in 1|},
     ~expected=
-      {|let f =
-  fun (m, action) ->
-    case action
-    | 0 => m + 1
-    | 1 => m - 1
-    end in
+      {|let f = fun (m, action) ->
+  case action
+  | 0 => m + 1
+  | 1 => m - 1
+  end in
 1|},
     (),
   ),
@@ -734,9 +733,8 @@ test 3 + 3 == 6 end;
     ~name="Nested typfun waterfall",
     ~width=30,
     ~input="let f = typfun a -> typfun b -> fun x -> x in 1",
-    ~expected={|let f =
-  typfun a ->
-    typfun b -> fun x -> x in
+    ~expected={|let f = typfun a ->
+  typfun b -> fun x -> x in
 1|},
     (),
   ),
@@ -762,13 +760,12 @@ f|},
     ~input=
       "let closeDay = fun ledger -> (harvests = 1, totalValue = 2, streakBonus = 0, lastQuality = 3) in 1",
     ~expected=
-      {|let closeDay =
-  fun ledger -> (
-    harvests = 1,
-    totalValue = 2,
-    streakBonus = 0,
-    lastQuality = 3
-  ) in
+      {|let closeDay = fun ledger -> (
+  harvests = 1,
+  totalValue = 2,
+  streakBonus = 0,
+  lastQuality = 3
+) in
 1|},
     (),
   ),

@@ -127,6 +127,30 @@ let law =
     holds,
   );
 
+/* Read the original indentation as the editor does. Normalizing it
+   first masks width decisions that depend on spaces inside tiles. */
+let corpus = () => {
+  let files =
+    ["hazel-programs", "../hazel-programs"]
+    |> List.concat_map(~f=ParsedCorpus.find_hz)
+    |> List.dedup_and_sort(~compare=String.compare);
+  if (List.is_empty(files)) {
+    fail("no .hz files under hazel-programs");
+  };
+  List.iter(files, ~f=path => {
+    let seg =
+      In_channel.read_all(path)
+      |> PersistentZipper.parse_text(~source=path, ~root=Exp)
+      |> Option.value_exn
+      |> Zipper.unselect_and_zip(~erase_buffer=true);
+    let once = PrettySegment.prettify(seg);
+    let twice = PrettySegment.prettify(once);
+    if (!EditingPrelude.equal_segment(once, twice)) {
+      fail("formatting twice changed " ++ path);
+    };
+  });
+};
+
 let tests = [
   (
     "Format reading",
@@ -171,6 +195,8 @@ let tests = [
         "if true then 2",
       ),
     ]
-    @ law,
+    @ law @ [
+        test_case("formatting the corpus twice", `Slow, corpus),
+      ],
   ),
 ];

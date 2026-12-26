@@ -108,6 +108,8 @@ let rec piece_width = (p: Piece.t): int =>
       List.sum((module Int), t.children, ~f=segment_flat_width);
     label_w + children_w;
   | Grout(_) => 1
+  /* Layout replaces these spaces and breaks, even inside nested tiles. */
+  | Secondary({ content: Whitespace(_), _ }) => 0
   | Secondary(s) =>
     /* Only the first row shares this line. Counting indentation added
        to later rows by follow_comments can change the next layout. */
@@ -735,18 +737,17 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
                   Tile.to_piece(Tile.shard_of(ft, Tile.arity(ft) - 1)),
                 ),
               ]);
-            cats([
-              Space,
-              header,
-              Nest(
-                indent_unit,
+            /* A hanging header can have a hanging delimiter too. */
+            let body =
+              switch (try_hanging_delim(strip_whitespace(fun_body), ~suffix=in_suffix, ())) {
+              | Some(hanging) => cats([Space, hanging])
+              | None =>
                 cats([
-                  Break,
-                  Group(child_doc(s, fun_body)),
-                ]),
-              ),
-              in_suffix,
-            ]);
+                  Nest(indent_unit, cats([Break, Group(child_doc(s, fun_body))])),
+                  in_suffix,
+                ])
+              };
+            cats([Space, header, body]);
           | None =>
             cats([
               Nest(
