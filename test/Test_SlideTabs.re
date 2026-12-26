@@ -823,10 +823,7 @@ let collect = () =>
     Work.save(final);
     DB.drain();
     Alcotest.(check(int, "one superseded definition", size + 1, count()));
-    let read = () =>
-      HazelDB.kv_load_all(~unreferenced=SlideStore.unreferenced_items, _ =>
-        ()
-      );
+    let read = DB.load;
     DB.reset_count();
     read();
     Alcotest.(

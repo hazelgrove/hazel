@@ -331,8 +331,8 @@ let kv_remove: string => unit;
 /* In a batch, a value can name other, immutable values. If another tab
    replaced the old value and collected any of those keys, the transaction
    restores them from the cache. The list is needed only on a conflict.
-   A guard names another key that must still match to replay the journal,
-   even when the save didn't change that key.
+   A guard names a companion to restore if another tab deleted both.
+   Changes to that companion alone do not veto the write.
    A list can supply reconcile(~writing, previous, stored). In a nonempty batch
    we check it even when unchanged locally. If another tab has changed
    the list, write the result of reconciling with the stored one. The
@@ -355,12 +355,23 @@ let kv_load_all:
   (
     ~unreferenced:
       (~get: string => option(string), list(string)) => list(string)=?,
+    ~replay_list:
+      (
+        ~get: string => option(string),
+        ~writing: string => bool,
+        string,
+        option(string),
+        string
+      ) =>
+      string
+        =?,
     list((string, string)) => unit
   ) =>
   unit;
 /* During a hide or close, record pending and final changes synchronously.
-   Replay a patch only on a whole match with a state it follows. Hiding the
-   page changes neither the cache nor the editor's last-saved version. */
+   All ordinary writes in a patch must match one prior state. Lists carry
+   their previous and requested values for replay_list to merge with the
+   stored list. Hiding changes neither the cache nor the last-saved editor. */
 let kv_journal: (unit => unit) => unit;
 let journaling: unit => bool;
 

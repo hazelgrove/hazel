@@ -443,9 +443,7 @@ let boot = (): unit =>
     /* Load all IndexedDB data, then construct model and start Bonsai.
        The hazelnut loading spinner (in index.html) stays visible until
        Bonsai renders its first frame. */
-    let load_store =
-      HazelDB.kv_load_all(~unreferenced=SlideStore.unreferenced_items);
-    load_store(_pairs => {
+    SlideStore.load_store(_pairs => {
       /* The user's theme, before the first frame and whatever mode they are
          in. The inline script in index.html has already themed the loading
          screen from the same cache; this validates it and fills a miss. */

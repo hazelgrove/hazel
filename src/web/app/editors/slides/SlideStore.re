@@ -290,6 +290,37 @@ let reconcile = (mode, meta, ~writing, before, found) => {
   };
 };
 
+/* At startup a list carries its local before and after, exactly as
+   for a live write. A chat can follow edits to the program, but cannot
+   be attached to an unreadable replacement. */
+let load_store = callback => {
+  let replay_list = (~get, ~writing, key, before, value) => {
+    let mode =
+      List.find_exn([Scratch, Documentation], ~f=m =>
+        String.equal(meta_key(m), key)
+      );
+    let meta = slide_meta_of_sexp(Sexplib.Sexp.of_string(value));
+    List.iter(
+      meta.names,
+      ~f=name => {
+        let program = slide_key(mode, name);
+        if (writing(agent_key(mode, name))
+            && !writing(program)
+            && Option.is_some(get(program))
+            && Option.is_none(stored(~get, program))) {
+          failwith("unreadable slide");
+        };
+      },
+    );
+    reconcile(mode, meta, ~writing, before, get(key));
+  };
+  HazelDB.kv_load_all(
+    ~unreferenced=unreferenced_items,
+    ~replay_list,
+    callback,
+  );
+};
+
 /* Remove old names before writing new ones. A rename may move a slide
    onto its own former conversation key, in either direction. */
 let save_meta = (mode, meta) =>

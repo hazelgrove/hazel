@@ -368,17 +368,16 @@ let kv_remove = key => change(key, None);
 let kv_save = (~dependencies=?, ~guard=?, ~reconcile=?, key, value) =>
   change(~dependencies?, ~guard?, ~reconcile?, key, Some(value));
 
+/* A list is a change relative to the page's previous list. Only the
+   concrete writes need to match a single previous state exactly. */
 [@deriving sexp]
-type patch = (
-  list(string),
-  list(string),
-  list((string, option(string))),
-);
-
-/* Check a whole previous state, never a mixture of individually matching
-   values. Include the unchanged companion key of a slide. */
-let fingerprint = (guards, entries, view) =>
-  List.map(guards @ List.map(entries, ~f=fst), ~f=k =>
+type patch = {
+  bases: list(string),
+  entries: list((string, option(string))),
+  lists: list((string, option(string), string)),
+};
+let fingerprint = (entries, view) =>
+  List.map(entries, ~f=((k, _)) =>
     Option.value_map(KV.find(view, k), ~default="-", ~f=Stdlib.Digest.string)
   )
   |> String.concat(~sep=" ")
@@ -428,30 +427,23 @@ let kv_journal = save => {
           List.iter(
             Option.value_exn(t.journal),
             ~f=changes => {
-              let changes = KV.filter(changes, ~f=writes);
-              let entries =
-                KV.to_alist(
-                  KV.mapi(changes, ~f=(~key, ~data) =>
-                    switch (data.value, data.reconcile) {
-                    | (Some(v), Some((old, merge))) =>
-                      Some(
-                        resolve(
-                          changes,
-                          old,
-                          KV.find(t.committed, key),
-                          merge,
-                          v,
-                        ),
-                      )
-                    | _ => data.value
-                    }
-                  ),
-                );
-              let guards = List.filter_map(KV.data(changes), ~f=c => c.guard);
-              let bases = List.map(views, ~f=fingerprint(guards, entries));
+              let (entries, lists) =
+                KV.to_alist(changes)
+                |> List.partition_map(~f=((key, data)) =>
+                     switch (data.value, data.reconcile) {
+                     | (Some(v), Some((before, _))) =>
+                       Second((key, before, v))
+                     | _ => First((key, data.value))
+                     }
+                   );
+              let bases = List.map(views, ~f=fingerprint(entries));
               let text =
                 Sexplib.Sexp.to_string(
-                  sexp_of_patch((bases, guards, entries)),
+                  sexp_of_patch({
+                    bases,
+                    entries,
+                    lists,
+                  }),
                 );
               let key = journal_prefix ++ Util.Id.to_string(Util.Id.mk());
               try({
@@ -519,7 +511,13 @@ let kv_clear = (~callback=() => (), ()) => {
 /* Replay each independent patch in the very transaction which checked
    its bases. A refused patch remains for the next startup. A later patch
    still gets its own transaction, and the page sees only committed data. */
-let kv_load_all = (~unreferenced=(~get as _, _) => [], callback) => {
+let kv_load_all =
+    (
+      ~unreferenced=(~get as _, _) => [],
+      ~replay_list=(~get as _, ~writing as _, _, _, _) =>
+                     failwith("unknown list"),
+      callback,
+    ) => {
   let t = tab^;
   let ready = view => {
     t.cache = view;
@@ -561,30 +559,54 @@ let kv_load_all = (~unreferenced=(~get as _, _) => [], callback) => {
                   warn(~reopening=true, t);
                   next(rest);
                 | Some(text) =>
-                  let parse = () =>
-                    patch_of_sexp(
-                      Sexplib.Sexp.of_string(
-                        Js.to_string(journal_string(~pack=false, text)),
-                      ),
-                    );
-                  switch (parse()) {
-                  | (bases, guards, entries)
-                      when
-                        List.mem(
-                          bases,
-                          fingerprint(guards, entries, view),
-                          ~equal=String.equal,
-                        ) =>
-                    let changes =
-                      KV.of_list(entries)
-                      |> KV.map(~f=value =>
-                           {
-                             value,
-                             dependencies: None,
-                             guard: None,
-                             reconcile: None,
-                           }
-                         );
+                  let restore = () => {
+                    let { bases, entries, lists } =
+                      patch_of_sexp(
+                        Sexplib.Sexp.of_string(
+                          Js.to_string(journal_string(~pack=false, text)),
+                        ),
+                      );
+                    if (!
+                          List.mem(
+                            bases,
+                            fingerprint(entries, view),
+                            ~equal=String.equal,
+                          )) {
+                      None;
+                    } else {
+                      let writes = KV.of_list(entries);
+                      let get = KV.find(view);
+                      let changes =
+                        List.fold(
+                          lists,
+                          ~init=writes,
+                          ~f=(out, (key, before, value)) => {
+                            let merged =
+                              replay_list(
+                                ~get,
+                                ~writing=KV.mem(writes),
+                                key,
+                                before,
+                                value,
+                              );
+                            same(get(key), Some(merged))
+                              ? out : KV.set(out, ~key, ~data=Some(merged));
+                          },
+                        );
+                      Some(
+                        KV.map(changes, ~f=value =>
+                          {
+                            value,
+                            dependencies: None,
+                            guard: None,
+                            reconcile: None,
+                          }
+                        ),
+                      );
+                    };
+                  };
+                  switch (restore()) {
+                  | Some(changes) =>
                     let updated = apply(view, changes);
                     let updated =
                       List.is_empty(rest)
@@ -607,7 +629,7 @@ let kv_load_all = (~unreferenced=(~get as _, _) => [], callback) => {
                     );
                     queue_requests(t, st, view, changes, ref(changes));
                   | exception _
-                  | _ =>
+                  | None =>
                     ls##removeItem(key);
                     next(rest);
                   };

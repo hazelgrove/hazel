@@ -124,7 +124,7 @@ module DB = {
   let pending = () => count("transactions.length");
   let entries = () => count("localStorage.length");
   let reset_count = () => js("writes.length=0");
-  let load = () => HazelDB.kv_load_all(_ => ());
+  let load = () => SlideStore.load_store(_ => ());
   let drain = () =>
     while (pending() > 0) {
       commit();
