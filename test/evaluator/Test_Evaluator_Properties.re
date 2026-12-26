@@ -487,11 +487,27 @@ let pattern_equivalence_projection_test =
    evaluator has no context to look an alias up in, so one left in a cast
    leaves the value stuck behind it. */
 let cast_to_alias_law = {
+  let compared = QuickAndSlow.aim("compared");
   let named = QuickAndSlow.aim("with an alias in the type");
+  /* One that is stuck, as at a label that is a hole, can have casts in it, and
+     keeps another around it. */
+  let has_cast = (e: Exp.t): bool => {
+    let found = ref(false);
+    let f_exp = (continue, e: Exp.t) => {
+      switch (e.term) {
+      | Asc(_) => found := true
+      /* No other form is a cast. */
+      | _ => ()
+      };
+      continue(e);
+    };
+    ignore(Exp.map_term(~f_exp, e));
+    found^;
+  };
   QuickAndSlow.law(
     ~quick=10,
     ~count=300,
-    ~aims=[named],
+    ~aims=[compared, named],
     "A branch cast to a type alias gives the branch's value",
     QCheck.make(
       ~print=
@@ -505,23 +521,27 @@ let cast_to_alias_law = {
       }),
     ),
     ({ types, typ, value, other }) => {
-      if (Str.string_match(Str.regexp(".*[TU][0-9]*"), typ, 0)) {
-        QuickAndSlow.reach(named);
-      };
       let result = src => evaluate(elaborate(Programs.parse(types ++ src)));
-      check(
-        testable_exp(~ignore_constructor_types=true, ()),
-        "the branch's value",
-        result(value),
-        result(
-          Printf.sprintf(
-            "let known : %s = %s in\nlet unknown : ? = %s in\nif true then unknown else known",
-            typ,
-            other,
-            value,
+      let expected = result(value);
+      if (!has_cast(expected)) {
+        QuickAndSlow.reach(compared);
+        if (Str.string_match(Str.regexp(".*[TU][0-9]*"), typ, 0)) {
+          QuickAndSlow.reach(named);
+        };
+        check(
+          testable_exp(~ignore_constructor_types=true, ()),
+          "the branch's value",
+          expected,
+          result(
+            Printf.sprintf(
+              "let known : %s = %s in\nlet unknown : ? = %s in\nif true then unknown else known",
+              typ,
+              other,
+              value,
+            ),
           ),
-        ),
-      );
+        );
+      };
       true;
     },
   );
