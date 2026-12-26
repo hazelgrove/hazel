@@ -49,8 +49,8 @@ let semi = sort => Piece.mk_tile(Form.classify_label(sort, [";"]), []);
 let slice = (lv: S.level, a, b) =>
   Array.to_list(Array.sub(lv.pieces, ~pos=a, ~len=b - a));
 
-/* As in Andrew Blinn's EntryEdit, change just the head and the edge of
-   its last child. The member grammar has no theorem or directive head. */
+/* Between a program and a module only the head and the edge of its last
+   child change. The member grammar has no theorem or directive head. */
 let head_forms: list((Form.t, Form.t)) = [
   (Compound(Let), Compound(ModLet)),
   (Compound(TypeAlias), Compound(ModType)),
