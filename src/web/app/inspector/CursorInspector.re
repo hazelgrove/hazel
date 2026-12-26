@@ -1728,6 +1728,7 @@ let tpat_view =
           text("Can't shadow existing type variable"),
           view_type(Var(TyVar.of_written(name)) |> Typ.fresh),
         ])
+      | HiddenType(problem) => div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
       | TPatParamNotAtAliasHead(_) =>
         div_err([
           text("This form is only allowed as the head of a type alias"),
@@ -1773,7 +1774,7 @@ let tpat_view =
       | ExpectedConstructor
       | ExpectedStringLiteral
       | IsMulti
-      | HiddenType(_) | ModuleMissingMembers(_)
+      | ModuleMissingMembers(_)
       | ModuleMemberNotFound(_)
       | ModuleMemberIsType(_)
       | ModuleTypeMemberMismatch(_)
@@ -1957,6 +1958,7 @@ let sig_view = (~globals, {cls,marks,member,ctx,user_term,_}:Info.sig_)
       code(name),
       text(" is declared more than once in this signature"),
     ]);
+  | Some(HiddenType(problem)) => div_err([text(Haz3lcore.ErrorPrint.hidden_error(problem))])
   | Some(SigLetNotAName) =>
     div_err([text(Haz3lcore.ErrorPrint.sig_let_not_a_name)])
   | Some(BadToken(_) | IsMulti) =>
@@ -1968,7 +1970,7 @@ let sig_view = (~globals, {cls,marks,member,ctx,user_term,_}:Info.sig_)
       DotOperatorRequiresTuple |
       TupleExtensionRequiresTuples |
       LabelNotFound(_) |
-      ModuleExtraMember(_) | HiddenType(_) | ModuleMissingMembers(_) |
+      ModuleExtraMember(_) | ModuleMissingMembers(_) |
       ModuleMemberNotFound(_) |
       ModuleMemberIsType(_) |
       BadOperator(_) |

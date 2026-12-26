@@ -575,6 +575,10 @@ let tests = (
         Test_Menhir.alco_check(source, term, Test_Menhir.menhir_parse(Test_Menhir.print_exp(term)));
       })
     ),
+    Alcotest.test_case("the stepper reads the same private payload", `Quick, () => {
+      let program="module M = { readonly type T = + C(Int); private let h = 3; let x = C(h) } in case M.x | C(n) => n end";
+      Alcotest.(check(option(string)))(program,Some("3"),List.last(shown_steps(program)));
+    }),
     ...(cases @ laws),
   ],
 );

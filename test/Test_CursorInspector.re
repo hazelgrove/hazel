@@ -893,8 +893,13 @@ let tests = (
           };
         shows(
           "let m : { type T(a) } = ? in m",
-          ~is_at=at_sig(fun | SigType(_,None)=>true | _=>false),
+          ~is_at=at_sig(fun | SigType(_,_,None)=>true | _=>false),
           "Hidden type T(a)",
+        );
+        shows(
+          "let m : { readonly type T = + C } = ? in m",
+          ~is_at=at_sig(fun | SigType(Readonly,_,_)=>true | _=>false),
+          "Readonly type T = + C",
         );
         shows(
           "let m : { let x : Int; ? } = ? in m",

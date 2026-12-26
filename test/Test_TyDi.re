@@ -279,6 +279,14 @@ let variable_tests = (
 let constructor_tests = (
   "TyDi.Constructors",
   [
+    tydi_test(~name="readonly pattern with a payload",~code="module M = { readonly type T = + Quartz(Int); let x = Quartz(3) } in case M.x | Qua¦",~expect=Some("rtz(")),
+    tydi_test(~name="readonly nullary pattern",~code="module M = { readonly type T = + Quartz; let x = Quartz } in case M.x | Qua¦",~expect=Some("rtz")),
+    tydi_test(~name="no readonly expressions",~code="module M = { readonly type T = + Quartz(Int) } in let x : M.T = Qua¦",~expect=None),
+    tydi_test(~name="readonly item",~code="module M : { readon¦ } = ? in M",~expect=Some("ly ")),
+    tydi_test(~name="private item",~code="module M = { priv¦ } in M",~expect=Some("ate ")),
+    tydi_test(~name="readonly module item",~code="module M = { let x = 1; readon¦ } in M",~expect=Some("ly ")),
+    tydi_test(~name="no modifier in a definition",~code="module M = { let x = priv¦ } in M",~expect=None),
+
     tydi_test(
       ~name="Bool constructor: false",
       ~code="let x : Bool = fa¦",

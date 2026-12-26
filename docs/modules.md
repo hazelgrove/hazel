@@ -37,6 +37,40 @@ An item is one of:
 An item sees the items before it. Where several bind one name the last is the
 member, and the items between them see the earlier one.
 
+### Readonly sums and private values
+
+A module can let its clients inspect a value while controlling how they
+construct it. Here every count starts at zero or above.
+
+```
+module Count = {
+  readonly type T = + Count(Int);
+  private let floor = 0;
+  let make(n : Int) : T = Count(if n < floor then floor else n)
+} in
+case Count.make(3) | Count(n) => n end
+```
+
+The pattern reads the integer and the program gives `3`. Try `Count.make(-1)`
+to see the lower bound. In the body, `Count(3)` constructs a value. Outside,
+use `Count.make(3)` to create one. A matching constructor in an ordinary type
+you declare yourself remains available in expressions.
+
+The inferred signature is
+`{ readonly type T = + Count(Int); let make : Int -> T }`. A private let
+is in scope for the following items. Clients cannot select `Count.floor`.
+Only `let` can be private. A signature cannot declare a private value.
+If the signature simply says `type T`, clients lose the patterns too.
+A signature cannot expose a readonly declaration as an ordinary sum.
+
+Readonly types have the identity of hidden types. A second name of the
+same module works with the original values. A separate module with the
+same constructors has its own type. A pattern gets its constructors from
+the type of the value it matches, including the parameters of a type such
+as `readonly type T(a) = + Box(a, Int)`. Recursive parts keep the module
+path. Coverage checks and equality work on these values. Stepping and
+probing show the values inside the module too.
+
 ## Signatures
 
 The items of a signature are `let x : typ`, `type T`, `type T = typ` and

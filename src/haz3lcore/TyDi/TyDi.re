@@ -144,8 +144,19 @@ let suggest = (~prefix=?, ci: Info.t, z: Zipper.t): list(t) => {
     /* When the expected type is unknown (e.g., no type annotation),
      * prioritize keywords/forms over context variables. This prevents
      * e.g. 'f' completing to 'false' when the user likely wants 'fun'. */
+    /* A partially typed item, such as priv, is a bare expression
+       until the keyword is complete. Consult the slot before the token. */
+    let items = switch(ci) {
+    | InfoExp(_) when Ancestors.sort(Exp,z.relatives.ancestors)==Mod =>
+      switch(Relatives.pop(Left,z.relatives)){
+      | Some((_,before)) when Relatives.sort(~root=Exp,before)==Mod =>
+        List.map(TyDiForms.Delims.leading(Mod),~f=content=>{content,strategy:Typ(NewForm)})
+      | _ => []
+      }
+    | _ => []
+    };
     let forms =
-      TyDiForms.suggest_leading(ci)
+      items @ TyDiForms.suggest_leading(ci)
       @ TyDiForms.suggest_operand(ci)
       |> List.sort(~compare=TyDiSuggestion.compare);
     let ctx_suggestions =
