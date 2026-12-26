@@ -23,9 +23,17 @@ let abbrev_settings: ExpToSegment.Settings.t = {
   project_tables: false,
 };
 
-let exp_to_seg = ExpToSegment.exp_to_segment(~settings=abbrev_settings);
+let exp_to_seg =
+  ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=abbrev_settings,
+  );
 let pat_to_seg = (pat: Pat.t): Segment.t =>
-  ExpToSegment.any_to_segment(~settings=abbrev_settings, Pat(pat));
+  ExpToSegment.any_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=abbrev_settings,
+    Pat(pat),
+  );
 let seg_to_str = Printer.of_segment(~holes="?");
 
 /* Render an expression to string using the same pipeline as ProbeProj */
@@ -37,6 +45,7 @@ let render_exp = (exp: Exp.t): string => {
 let render_exp_unfolded = (exp: Exp.t): string =>
   exp
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings={
          ...abbrev_settings,
          fold_fn_bodies: `NoFold,
@@ -448,7 +457,11 @@ let type_argument_tests = {
       ),
     );
   let render = (t: Typ.t): string =>
-    ExpToSegment.any_to_segment(~settings=abbrev_settings, Typ(t))
+    ExpToSegment.any_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~settings=abbrev_settings,
+      Typ(t),
+    )
     |> seg_to_str;
   let abbreviated = (~available: int): string =>
     render(fst(Abbreviate.abbreviate_typ(~available, typ())));
@@ -978,6 +991,7 @@ let shown_at = (budget: int, f: float): string => {
 let result_text = (f: float): string =>
   IdTagged.FreshGrammar.Exp.float(f)
   |> ExpToSegment.exp_to_segment(
+       ~ctx=ExpToSegment.in_scope_everywhere,
        ~settings=
          ExpToSegment.Settings.of_core(~inline=false, CoreSettings.on),
      )

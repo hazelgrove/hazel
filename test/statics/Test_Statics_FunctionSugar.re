@@ -285,14 +285,12 @@ let roundtrip =
     "printed parameter lists read back in both parsers",
     definitions,
     ((s, l)) => {
-      let check = src => {
-        let exp = Test_Menhir.menhir_parse(src);
-        let printed = Test_Menhir.print_exp(exp);
-        Test_Menhir.exp_equal(exp, Test_Menhir.menhir_parse(printed))
-        && Test_Menhir.exp_equal(exp, Test_Menhir.make_term_parse(printed))
-        || QCheck.Test.fail_reportf("printed as %s", printed);
-      };
-      check(s) && check(l);
+      List.iter([s, l], ~f=src =>
+        Test_Menhir.check_printed_term(
+          Test_Statics_ParameterizedTypes.parse_menhir_exp(src),
+        )
+      );
+      true;
     },
   );
 

@@ -64,9 +64,25 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
       Var(_) | Constructor(_) | Dot(_) | Atom(_) | Asc(_) | Ap(_) | TypAp(_),
       Some({ ctx, marks: [], _ }),
     ) =>
-    Option.value_map(ModuleHelpers.path_of(ctx, m, e), ~default=Nothing, ~f=p =>
+    let root = inner => {
+      /* A block can stand at the root of a projection. Only descend
+         when the block has a result expression of its own. */
+      let result = result_of(inner);
+      if (phys_equal(inner, result)) {
+        None;
+      } else {
+        switch (named_by(m, result)) {
+        | Module(path) => Some(path)
+        | Members(_)
+        | Parts(_)
+        | Nothing => None
+        };
+      };
+    };
+    Option.value_map(
+      ModuleHelpers.path_of(~root, ctx, m, e), ~default=Nothing, ~f=p =>
       Module(Typ.canonical_path(ctx, p))
-    )
+    );
   | (Parens(inner), _) => named_by(m, inner)
   | (Module(items), _) =>
     Members(

@@ -143,7 +143,9 @@ let tests = (
       ~speed=`Quick,
       "Items of a signature, each with its `;`",
       QuickAndSlow.is_quick_run
-        ? ["let y:Int;", "module N:{};"]
+        /* Typing braces one at a time leaves a hole in the signature.
+           Put a member there so it reads like the parsed text. */
+        ? ["let y:Int;", "module N:{let x};"]
         : [" let y : Int;", " module N : { let x : Int };"],
     ),
     items_in_any_order(

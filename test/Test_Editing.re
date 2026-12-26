@@ -32,59 +32,20 @@ let default_settings = {
   statics: true,
 };
 
-/* An action reads its pre-state's statics. The semantic term, and so its
- * statics, depend only on the caret-free source, so a state with the same
- * source as the last one derived (after a move or a selection) reuses its
- * statics, as the editor does. The last state outlives a perform call
- * because tests often chain states one action per call. It can be that of
- * another test with the same text, whose ids are others; Segment.equal does not
- * look at them. */
-type derived = {
-  source: Segment.t,
-  statics: Lazy.t(CachedStatics.t),
-};
-
-let last_derived: ref(option((Language.CoreSettings.t, Zipper.t, derived))) =
-  ref(None);
-
-let derive = (~settings: Language.CoreSettings.t, z: Zipper.t): derived => {
-  let source = lazy(MakeTerm.semantic_source(z));
-  let derived =
-    switch (last_derived^) {
-    | Some((s, last_z, last))
-        when
-          Poly.equal(s, settings)
-          && (
-            phys_equal(last_z, z)
-            || Segment.equal(last.source, Lazy.force(source))
-            && List.equal(
-                 Id.equal,
-                 Segment.ids(last.source),
-                 Segment.ids(Lazy.force(source)),
-               )
-          ) => last
-    | _ =>
-      let term = MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-      {
-        source: Lazy.force(source),
-        statics:
-          lazy(
-            CachedStatics.init_from_term(
-              ~settings,
-              ~is_dynamic_term=true,
-              term,
-            )
-          ),
-      };
-    };
-  last_derived := Some((settings, z, derived));
-  derived;
-};
+/* An action reads its pre-state's statics. They are built anew each time:
+ * their ids are the state's own, and two parses of one text differ in ids. */
+let statics_of =
+    (~settings: Language.CoreSettings.t, z: Zipper.t): CachedStatics.t =>
+  CachedStatics.init_from_term(
+    ~settings,
+    ~is_dynamic_term=true,
+    MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+  );
 
 let perform_one = (~settings=default_settings, a: Action.t, z: Zipper.t) =>
   Perform.go(
     ~settings,
-    ~statics=Lazy.force(derive(~settings, z).statics),
+    ~statics=statics_of(~settings, z),
     ~syntax=CachedSyntax.init(z),
     a,
     {
@@ -105,9 +66,8 @@ let perform =
           /* Term construction must be total on every reachable editor state
            * (statics/display consume it after every action). Checking here
            * (rather than only on the pre-state of the NEXT action) means the
-           * final state of every test is covered too. derive builds the term
-           * unless the source is unchanged from the last state derived. */
-          switch (derive(~settings, z)) {
+           * final state of every test is covered too. */
+          switch (MakeTerm.from_zip_for_sem(z, ~root=Exp)) {
           | _ => z
           | exception e =>
             print_endline("Zipper: " ++ Zipper.show(z));
@@ -3711,7 +3671,7 @@ let edit_unfinished_form = {
       let edit = (z, action) =>
         switch (perform_one(action, z)) {
         | Ok(z) =>
-          let _: derived = derive(~settings=default_settings, z);
+          let _ = MakeTerm.from_zip_for_sem(z, ~root=Exp);
           z;
         /* Such as a move past the end. */
         | Error(_) => z
@@ -3777,7 +3737,7 @@ let segment_cache_test =
       /* Populate the segment cache */
       let seg = Parser.to_segment(cache_text, ~root=Exp);
       Parser.set_segment_cache(seg, cache_text);
-      let result = Parser.try_segment_paste(paste_text, z, ~root=Exp);
+      let result = Parser.try_segment_paste(paste_text, z);
       let got =
         switch (result) {
         | Some(_) => `Hit
@@ -3832,7 +3792,7 @@ let segment_cache_tests = [
         bool,
         "hit",
         true,
-        Option.is_some(Parser.try_segment_paste("foo", z, ~root=Exp)),
+        Option.is_some(Parser.try_segment_paste("foo", z)),
       );
     },
   ),
@@ -4030,34 +3990,66 @@ let module_obligation_tests = [
     ~label=["{", "}"],
     ~sorts=[Typ, Exp],
   ),
-  /* Deleting an item's keyword leaves its `=` owing the keyword: the lone
-     `=` spells the labeled-tuple form, which a tile missing its first shard
-     must not take up. */
+  /* What a deleted keyword leaves is read as on its own: the lone `=` spells the
+     labeled-tuple form, and the `->` of `poly` the arrow type. The keyword
+     typed again takes it back. */
   test_owed(
-    ~name="Module: deleting an item's let leaves the = owing let",
+    ~name="Module: deleting an item's let leaves the = to itself",
     ~acts=mk({|{ let¦ x = 1 }|}) @ backspace(3),
     ~goal={|{ ¦ x = 1 }|},
-    ~owed=[["let"]],
+    ~owed=[],
   ),
   test_owed(
-    ~name="Module: deleting an item's type leaves the = owing type",
+    ~name="Module: an item's let typed again takes the = back",
+    ~acts=
+      mk({|{ let¦ x = 1 }|}) @ backspace(3) @ string_to_ltr_actions("let"),
+    ~goal={|{ let¦ x = 1 }|},
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Module: deleting an item's type leaves the = to itself",
     ~acts=mk({|{ type¦ T = Int }|}) @ backspace(4),
     ~goal={|{ ¦ T = Int }|},
-    ~owed=[["type"]],
+    ~owed=[],
   ),
   test_owed(
-    ~name="Module: deleting an item's module leaves the = owing module",
+    ~name="Module: an item's type typed again takes the = back",
+    ~acts=
+      mk({|{ type¦ T = Int }|})
+      @ backspace(4)
+      @ string_to_ltr_actions("type"),
+    ~goal={|{ type¦ T = Int }|},
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Module: deleting an item's module leaves the = to itself",
     ~acts=mk({|{ module¦ M = { let y = 1 } }|}) @ backspace(6),
     ~goal={|{ ¦ M = { let y = 1 } }|},
-    ~owed=[["module"]],
+    ~owed=[],
   ),
-  /* The same rule outside modules: the `->` left when `poly` is deleted
-     spells the arrow type and must keep owing its `poly`. */
   test_owed(
-    ~name="Type: deleting poly leaves the -> owing poly",
+    ~name="Module: an item's module typed again takes the = back",
+    ~acts=
+      mk({|{ module¦ M = { let y = 1 } }|})
+      @ backspace(6)
+      @ string_to_ltr_actions("module"),
+    ~goal={|{ module¦ M = { let y = 1 } }|},
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Type: deleting poly leaves the -> to itself",
     ~acts=mk({|let f : poly¦ X -> Int = 1 in f|}) @ backspace(4),
     ~goal={|let f : ¦ X -> Int = 1 in f|},
-    ~owed=[["poly"]],
+    ~owed=[],
+  ),
+  test_owed(
+    ~name="Type: poly typed again takes the -> back",
+    ~acts=
+      mk({|let f : poly¦ X -> Int = 1 in f|})
+      @ backspace(4)
+      @ string_to_ltr_actions("poly"),
+    ~goal={|let f : poly¦ X -> Int = 1 in f|},
+    ~owed=[],
   ),
 ];
 
@@ -4274,11 +4266,12 @@ let label_sort_tests = {
         @ [Select(Resize(Local(Right, ByToken))), Insert("(")],
       )
     ),
-    /* 2782/F112: braces, whose sort in a type has no form for a name */
+    /* 2782/F112: braces, whose sort in a type has no form for a name: it is an
+       expression there, as anything without a form in its place (2888) */
     test_case("Wrapping a type's label in braces remolds it", `Quick, () =>
       check_sorts(
         ~token="a",
-        ~expected=[Any],
+        ~expected=[Exp],
         mk("let t : (¦a=Int) = ? in t")
         @ [Select(Resize(Local(Right, ByToken))), Insert("{")],
       )
@@ -4287,7 +4280,7 @@ let label_sort_tests = {
       "Wrapping a type projection's label in braces remolds it", `Quick, () =>
       check_sorts(
         ~token="a",
-        ~expected=[Any],
+        ~expected=[Exp],
         mk("let t : T.¦a = ? in t")
         @ [Select(Resize(Local(Right, ByToken))), Insert("{")],
       )
@@ -4295,7 +4288,7 @@ let label_sort_tests = {
     test_case("Wrapping a type's `_` label in braces remolds it", `Quick, () =>
       check_sorts(
         ~token="_",
-        ~expected=[Any],
+        ~expected=[Exp],
         mk("let t : (¦_=Int) = ? in t")
         @ [Select(Resize(Local(Right, ByToken))), Insert("{")],
       )
@@ -4303,7 +4296,7 @@ let label_sort_tests = {
     test_case("A brace closed after a type's label remolds it", `Quick, () =>
       check_sorts(
         ~token="a",
-        ~expected=[Any],
+        ~expected=[Exp],
         mk("let t : (¦a=Int) = ? in t")
         @ [Insert("{"), Move(Local(Right, ByToken)), Insert("}")],
       )
@@ -4815,7 +4808,7 @@ let comment_toggle_tests = [
       @ string_to_ltr_actions("y")
       @ [Action.Select(All)]
       @ [Action.ToggleLineComment],
-    ~goal="§?#x#\n# y#¦",
+    ~goal="§#x#\n# y#?¦",
   ),
   /* Multi-line: select one line and comment */
   test(
@@ -4979,7 +4972,7 @@ else 2¦|})
       @ string_to_ltr_actions("y")
       @ [Action.Select(All)]
       @ [Action.ToggleLineComment],
-    ~goal="§?#x#\n##\n# y#¦",
+    ~goal="§#x#\n##\n# y#?¦",
   ),
 ];
 
@@ -7597,32 +7590,45 @@ let entry_probe_tests = {
 };
 
 /* The type probe goes on the selected term, as the value probe does */
-let type_probe_tests =
+let type_probe_tests = {
+  let check_probe = (start: string) => {
+    let z = perform(parse_zipper(start), [Probe(ToggleStatics)]);
+    let term_data = CachedSyntax.init(z).term_data;
+    check(
+      list(string),
+      start,
+      [
+        String.filter(start, ~f=c =>
+          Char.is_digit(c) || Char.equal(c, ' ') || Char.equal(c, '+')
+        ),
+      ],
+      List.map(z.refractors.manuals, ~f=((id, _)) =>
+        Printer.of_segment(
+          ~holes="?",
+          TermData.segment(id, term_data) |> Option.value_exn,
+        )
+      ),
+    );
+  };
   List.map(["§3+4¦", "§5 + 6¦", "7 ¦+ 8"], ~f=start =>
+    test_case("Type probe on the sum in " ++ start, `Quick, () =>
+      check_probe(start)
+    )
+  )
+  @ [
+    /* The second parse has the same text and other ids, so the first one's
+     * statics do not fit it. No spaces: Segment.equal ignores the ids of
+     * tiles, but not those of spaces. */
     test_case(
-      "Type probe on the sum in " ++ start,
+      "Type probes on two parses of one text",
       `Quick,
       () => {
-        let z = perform(parse_zipper(start), [Probe(ToggleStatics)]);
-        let term_data = CachedSyntax.init(z).term_data;
-        check(
-          list(string),
-          start,
-          [
-            String.filter(start, ~f=c =>
-              Char.is_digit(c) || Char.equal(c, ' ') || Char.equal(c, '+')
-            ),
-          ],
-          List.map(z.refractors.manuals, ~f=((id, _)) =>
-            Printer.of_segment(
-              ~holes="?",
-              TermData.segment(id, term_data) |> Option.value_exn,
-            )
-          ),
-        );
+        check_probe("§3+4¦");
+        check_probe("§3+4¦");
       },
-    )
-  );
+    ),
+  ];
+};
 
 let backspace = Action.Destruct(Local(Left, ByChar));
 
@@ -7687,7 +7693,8 @@ let retype = (opener: string): list(Action.t) => [
  * delimiter is missing between the two or around them. */
 let retype_opener_tests = [
   /* Read anew, these would be other forms where they stand, or none: `type`
-     that of an expression, with an `in`, and `poly` just a word. */
+     that of an expression, with an `in`, and `poly` just a word. The `type` is,
+     as its `=` is a token by itself there, and waits for nobody. */
   test_reconnection(
     ~name="Retype a module's type past an unclosed paren",
     ~acts=
@@ -7696,7 +7703,7 @@ let retype_opener_tests = [
       @ mv_r(6)
       @ retype("type"),
     ~goal="{ let x = (1 ~type¦ T = Int }",
-    ~missing=[")"],
+    ~missing=[")", "in"],
   ),
   test_reconnection(
     ~name="Retype a module's module past an unclosed paren",
@@ -7706,7 +7713,7 @@ let retype_opener_tests = [
       @ mv_r(8)
       @ retype("module"),
     ~goal="{ let x = (1~ module¦ M = {} }",
-    ~missing=[")"],
+    ~missing=[")", "in"],
   ),
   test_reconnection(
     ~name="Retype poly in a type missing its =",
@@ -8011,6 +8018,57 @@ let fold_tests = [
     },
   ),
 ];
+/* The parens a hole keeps for a postfix `(…)` take an id of their own,
+   derived from the paren tile's, and carry that tile's incomplete mask
+   under it: the term's ids stay distinct (statics keys its info by id),
+   and a `)` not yet typed isn't printed. */
+let hole_parens_tests = {
+  let term_of = acts =>
+    MakeTerm.from_zip_for_sem(perform(Zipper.init(), acts), ~root=Exp).term;
+  let distinct_ids = text =>
+    test_case(
+      "Distinct ids: " ++ text,
+      `Quick,
+      () => {
+        let ids = Test_Exp.ids_of_exp(term_of(mk(text ++ "¦")));
+        check(
+          int,
+          "distinct ids",
+          List.length(ids),
+          List.length(List.dedup_and_sort(ids, ~compare=Id.compare)),
+        );
+      },
+    );
+  [
+    distinct_ids("1:A(Int)"),
+    distinct_ids("1:a(b)"),
+    distinct_ids("x:a b(c"),
+    test_case(
+      "A `)` not yet typed isn't printed",
+      `Quick,
+      () => {
+        let term =
+          term_of(mk("x:a b(c)¦") @ [Destruct(Local(Left, ByChar))]);
+        let printed =
+          ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings=ExpToSegment.Settings.editable(~inline=true),
+            term,
+          )
+          |> Printer.of_segment(~holes="?", ~refractors=[]);
+        /* Parens printing adds come in pairs; `x:a b(c` has one open. */
+        check(
+          int,
+          "unclosed parens in " ++ printed,
+          1,
+          String.count(printed, ~f=Char.equal('('))
+          - String.count(printed, ~f=Char.equal(')')),
+        );
+      },
+    ),
+  ];
+};
+
 let tests = [
   ("Editing.Fold", fold_tests),
   ("Editing.PendingDelim", pending_delim_tests),
@@ -8055,6 +8113,7 @@ let tests = [
   ("Editing.CrossBoundary", cross_boundary_tests),
   ("Editing.InnerDestruct", inner_destruct_tests),
   ("Editing.Grapheme", grapheme_tests),
+  ("Editing.HoleParens", hole_parens_tests),
   ("Editing.EntryProbes", entry_probe_tests),
   ("Editing.TypeProbes", type_probe_tests),
   ("Editing.ShardMerge", shard_merge_tests),

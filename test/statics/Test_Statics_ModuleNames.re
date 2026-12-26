@@ -377,116 +377,105 @@ let result = (source: string): option(Exp.term) => {
     : None;
 };
 
-/* [holds] of a binding, and how many programs it was about: not too few. */
-let law = (~count, ~at_least, name, holds) => {
-  let programs = ref(0);
-  let (name, speed, run) =
-    QCheck_alcotest.to_alcotest(
-      QCheck.Test.make(
-        ~name,
-        ~count,
-        QCheck.make(
-          ~print=binding => definitions ++ in_binding(binding, ".."),
-          gen_binding,
-        ),
-        holds(~programs),
-      ),
-    );
-  (
+let law = (~quick, ~count, ~enough, name, holds) =>
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~enough,
     name,
-    speed,
-    arg => {
-      run(arg);
-      if (programs^ < at_least) {
-        Alcotest.failf("only about %d programs", programs^);
-      };
-    },
+    QCheck.make(
+      ~print=binding => definitions ++ in_binding(binding, ".."),
+      gen_binding,
+    ),
+    holds,
   );
-};
 
-let laws = [
-  /* A name bound to a module stands for it if it has one here, and for none
-     otherwise. */
-  law(
-    ~count=300,
-    ~at_least=30,
-    "What a name stands for is what it is bound to",
-    (~programs, binding) => {
-      let source = body => definitions ++ in_binding(binding, body);
-      let map = statics_unchecked(parse(source("\"here\"")));
-      if (List.is_empty(errors(map))) {
-        let ctx = ctx_at_here(map);
-        let is_right =
-          List.filter_map(binding.names, ~f=x =>
-            switch (Ctx.lookup_var(ctx, x)) {
-            | Some({ typ, stands_for, _ })
-                when Option.is_some(Typ.head_sig(ctx, typ)) =>
-              Some(
-                switch (stands_for) {
-                | Some(path) =>
-                  Printf.sprintf("(%s.id == %s.id)", x, show_path(path))
-                | None =>
-                  Printf.sprintf(
-                    "(%s.id >= %d)",
-                    x,
-                    List.length(named_modules),
-                  )
-                },
-              )
-            | Some(_)
-            | None => None
-            }
-          );
-        if (List.is_empty(is_right)) {
-          true;
-        } else {
-          incr(programs);
-          let source = source(String.concat(~sep=" && ", is_right));
-          switch (result(source)) {
-          | Some(Atom(Bool(true))) => true
-          | _ => QCheck.Test.fail_reportf("not so: %s", source)
-          };
-        };
-      } else {
-        true;
-      };
-    },
-  ),
-  law(
-    ~count=100,
-    ~at_least=30,
-    "A type of a module from a tuple is never taken for another",
-    (~programs, binding) =>
-    List.for_all(binding.names, ~f=x =>
-      List.for_all(
-        [
-          ("1", " + 1"),
-          ("1", " ++ \"\""),
-          ("\"hi\"", " + 1"),
-          ("\"hi\"", " ++ \"\""),
-        ],
-        ~f=((member, use)) => {
-          let source =
-            Printf.sprintf(
-              "%slet w = (%s) in w%s",
-              definitions,
-              in_binding(
-                binding,
-                Printf.sprintf("(let v : %s.T = %s in v)", x, member),
-              ),
-              use,
+let laws =
+  List.concat([
+    /* A name bound to a module stands for it if it has one here, and for none
+       otherwise. */
+    law(
+      ~quick=10,
+      ~count=300,
+      ~enough=30,
+      "What a name stands for is what it is bound to",
+      binding => {
+        let source = body => definitions ++ in_binding(binding, body);
+        let map = statics_unchecked(parse(source("\"here\"")));
+        if (List.is_empty(errors(map))) {
+          let ctx = ctx_at_here(map);
+          let is_right =
+            List.filter_map(binding.names, ~f=x =>
+              switch (Ctx.lookup_var(ctx, x)) {
+              | Some({ typ, stands_for, _ })
+                  when Option.is_some(Typ.head_sig(ctx, typ)) =>
+                Some(
+                  switch (stands_for) {
+                  | Some(path) =>
+                    Printf.sprintf("(%s.id == %s.id)", x, show_path(path))
+                  | None =>
+                    Printf.sprintf(
+                      "(%s.id >= %d)",
+                      x,
+                      List.length(named_modules),
+                    )
+                  },
+                )
+              | Some(_)
+              | None => None
+              }
             );
-          switch (result(source)) {
-          | None => true
-          | Some(Atom(Int(_) | String(_))) =>
-            incr(programs);
+          if (List.is_empty(is_right)) {
             true;
-          | Some(_) => QCheck.Test.fail_reportf("sticks: %s", source)
+          } else {
+            QuickAndSlow.say();
+            let source = source(String.concat(~sep=" && ", is_right));
+            switch (result(source)) {
+            | Some(Atom(Bool(true))) => true
+            | _ => QCheck.Test.fail_reportf("not so: %s", source)
+            };
           };
-        },
+        } else {
+          true;
+        };
+      },
+    ),
+    law(
+      ~quick=2,
+      ~count=100,
+      ~enough=30,
+      "A type of a module from a tuple is never taken for another",
+      binding =>
+      List.for_all(binding.names, ~f=x =>
+        List.for_all(
+          [
+            ("1", " + 1"),
+            ("1", " ++ \"\""),
+            ("\"hi\"", " + 1"),
+            ("\"hi\"", " ++ \"\""),
+          ],
+          ~f=((member, use)) => {
+            let source =
+              Printf.sprintf(
+                "%slet w = (%s) in w%s",
+                definitions,
+                in_binding(
+                  binding,
+                  Printf.sprintf("(let v : %s.T = %s in v)", x, member),
+                ),
+                use,
+              );
+            switch (result(source)) {
+            | None => true
+            | Some(Atom(Int(_) | String(_))) =>
+              QuickAndSlow.say();
+              true;
+            | Some(_) => QCheck.Test.fail_reportf("sticks: %s", source)
+            };
+          },
+        )
       )
-    )
-  ),
-];
+    ),
+  ]);
 
 let tests = ("Statics.ModuleNames", note_tests @ canonical_tests @ laws);

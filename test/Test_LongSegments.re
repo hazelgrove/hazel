@@ -8,17 +8,18 @@ open Haz3lcore;
    process, where the system's own limit is no higher. */
 let n = 12_500;
 
-/* A call of 65,000 arguments takes half a megabyte of stack, however the
-   function is compiled. Fourteen leave one megabyte of the eight. */
+/* Each call takes a quarter megabyte. Leave room for the native
+   frames and the temporary stack used by apply as well as the test.
+   Filling seven of eight MB can crash Node before it calls f. */
 let on_a_browser_s_stack: (unit => unit) => unit =
   Js_of_ocaml.Js.Unsafe.js_expr(
     {|(function (f) {
-        const args = new Array(65000).fill(0);
+        const args = new Array(32500).fill(0);
         const go = (calls) =>
           calls === 0
             ? f(0)
             : (function () { return go(calls - 1); }).apply(null, args);
-        return go(14);
+        return go(26);
       })|},
   );
 
@@ -49,8 +50,8 @@ let unfinished =
     )
   );
 
-let safe = (name, f) =>
-  Alcotest.test_case(name, `Quick, () =>
+let safe = (~speed_level=`Quick, name, f) =>
+  Alcotest.test_case(name, speed_level, () =>
     switch (on_a_browser_s_stack(f)) {
     | () => ()
     | exception Stack_overflow => Alcotest.fail("stack overflow")
@@ -87,6 +88,8 @@ let tests = (
       ),
     ),
     safe(
+      /* Twelve remolds at the depth that catches a browser stack overflow. */
+      ~speed_level=`Slow,
       "remold labels, and a child with none",
       on_each(
         [
@@ -122,6 +125,36 @@ let tests = (
           Segment.rescan(seg);
         },
       ),
+    ),
+    safe(~speed_level=`Slow, "put unfinished forms together", () =>
+      ignore(
+        Relatives.reassemble({
+          siblings: ([], Lazy.force(unfinished)),
+          ancestors: [],
+        }),
+      )
+    ),
+    safe(
+      ~speed_level=`Slow,
+      "rescan unfinished forms",
+      on_each([unfinished], Segment.rescan),
+    ),
+    Alcotest.test_case(
+      "a form takes each delimiter once",
+      `Quick,
+      () => {
+        let (form, sort) =
+          Form.classify_label(Sort.Exp, ["let", "=", "in"]);
+        let own =
+          Tile.split_shards(Id.mk(), form, sort, [0, 1])
+          |> List.map(~f=Tile.to_piece);
+        let seg = own @ [tile(["in"]), tile(["in"])];
+        let taken =
+          List.count(Segment.rescan(seg), ~f=p =>
+            Id.equal(Piece.id(p), Piece.id(List.hd_exn(own)))
+          );
+        Alcotest.(check(int))("its delimiters", 3, taken);
+      },
     ),
     safe(
       "siblings",

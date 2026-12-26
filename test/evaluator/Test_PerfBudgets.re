@@ -14,6 +14,9 @@ open Test_Evaluator_Prelude;
    to run, too much to fail a build on. What a count cannot see is a step
    that got slower; timings are left to reports.
 
+   One budget is the editor's: the tiles it remolds for a key typed
+   (Segment.tiles_remolded).
+
    Each budget is a ratchet. Over it is a regression: find it, or raise the
    budget with the reason in the commit. Well under it (by more than a
    quarter) means the budget is stale: lower it in the same change, which
@@ -45,7 +48,9 @@ let work = (~prev=?, exp: Exp.t): (Exp.t, EvaluatorState.incr_eval, int) => {
 
 type work_kind =
   | Steps
-  | Nodes;
+  | Nodes
+  | Tiles
+  | Searched;
 
 let within_budget =
     (name: string, ~what=Steps, ~budget: int, count: int): unit => {
@@ -53,6 +58,8 @@ let within_budget =
     switch (what) {
     | Steps => "steps"
     | Nodes => "nodes"
+    | Tiles => "tiles remolded"
+    | Searched => "pieces searched"
     };
   /* in the test's log, so a run shows where each count stands */
   Printf.printf("PERF %s: %d %s (budget %d)\n", name, count, what, budget);
@@ -710,9 +717,269 @@ let key_nodes_test = () => {
   );
 };
 
+/* What `actions` add to the counter, in `before ++ after` with the caret between
+   the two. */
+let counted = (counter: ref(int), ~before, ~after, actions): int => {
+  open Haz3lcore;
+  let syntax = CachedSyntax.init(Zipper.init());
+  let perform = (z: Zipper.t, a: Action.t): Zipper.t =>
+    switch (
+      Perform.go(
+        ~settings=CoreSettings.on,
+        ~statics=CachedStatics.empty,
+        ~syntax,
+        ~root=Exp,
+        a,
+        {
+          zipper: z,
+          col_target: None,
+        },
+      )
+    ) {
+    | Ok(z) => z
+    | Error(_) => failwith("counted: an action failed")
+    };
+  let z =
+    List.init(String.length(after), ~f=_ =>
+      Action.Move(Local(Left, ByChar))
+    )
+    |> List.fold(
+         ~init=perform(Zipper.init(), Paste(before ++ after)),
+         ~f=perform,
+       );
+  let count = counter^;
+  let _: Zipper.t = List.fold(actions, ~init=z, ~f=perform);
+  counter^ - count;
+};
+let tiles_remolded = counted(Haz3lcore.Segment.tiles_remolded);
+
+let typed = (text): list(Haz3lcore.Action.t) =>
+  List.map(String.to_list(text), ~f=c =>
+    Haz3lcore.Action.Insert(String.make(1, c))
+  );
+
+/* `n` parts, numbered. */
+let parts = (~sep, n, part) =>
+  String.concat(~sep, List.init(n, ~f=i => part(string_of_int(i))));
+
+/* An edit remolds what it may have changed, not a branch it did not touch
+   (2888/F22): the tiles remolded while typing in an unfinished form must be as
+   few whatever the size of the form around it. */
+let typing_test = () => {
+  let remolded = n =>
+    tiles_remolded(
+      ~before="if (let y = 1",
+      ~after=") then " ++ parts(~sep=" + ", n, i => "x" ++ i) ++ " else 0",
+      typed(String.make(40, '1')),
+    );
+  let small = remolded(20);
+  /* 40 on 2026-12-23: one for each character. */
+  within_budget("typing, small branch", ~what=Tiles, ~budget=44, small);
+  check(int, "typing, large branch: the same", small, remolded(320));
+};
+
+/* A caret that moves changes nothing, and remolds nothing (2888/F33), also
+   where it takes the form it leaves or enters apart. */
+let moving_test = () => {
+  let items = parts(~sep="; ", 20, i => "x" ++ i);
+  let moves = (~n=1, d) =>
+    List.init(n, ~f=_ => Haz3lcore.Action.Move(Local(d, ByChar)));
+  let none = (name, ~before, ~after, actions) =>
+    check(int, name, 0, tiles_remolded(~before, ~after, actions));
+  none("over the end", ~before="{" ++ items, ~after="}", moves(Right));
+  none(
+    "back over the end",
+    ~before="{" ++ items ++ "}",
+    ~after="",
+    moves(Left),
+  );
+  none(
+    "over the start",
+    ~before="",
+    ~after="{" ++ items ++ "}",
+    moves(Right),
+  );
+  none("back over it", ~before="{", ~after=items ++ "}", moves(Left));
+  none(
+    "over a delimiter",
+    ~before="if " ++ items,
+    ~after=" then 1 else 2",
+    moves(~n=6, Right),
+  );
+  none(
+    "selecting",
+    ~before="{" ++ items,
+    ~after="}",
+    [Select(Resize(Local(Right, ByChar)))],
+  );
+};
+
+/* A form that is put together settles what is newly enclosed in it, and what
+   gets another sort, not what it had already or what is before it
+   (2888/F34). */
+let closing_test = () => {
+  let remolded = (~before, ~after="", keys, n) =>
+    tiles_remolded(~before=before(n), ~after, typed(keys));
+  let in_budget = (name, ~budget, count) => {
+    let small = count(20);
+    within_budget(name ++ ", small", ~what=Tiles, ~budget, small);
+    check(int, name ++ ", large: the same", small, count(320));
+  };
+  /* 8 on 2026-12-23: two for a letter, and `1` in its new place */
+  in_budget(
+    "completing an if",
+    ~budget=8,
+    remolded(
+      ~before=n => "if " ++ parts(~sep=" + ", n, i => "x" ++ i) ++ " then 1 ",
+      "else",
+    ),
+  );
+  let lets = n => parts(~sep=" ", n, i => "let x" ++ i ++ " = 0 in") ++ " ";
+  /* 3 on 2026-12-23: the parens and what is in them */
+  in_budget(
+    "parens after definitions, opened last",
+    ~budget=3,
+    remolded(~before=lets, ~after="1)", "("),
+  );
+  in_budget(
+    "parens after definitions, closed",
+    ~budget=3,
+    remolded(~before=n => lets(n) ++ "(1", ")"),
+  );
+  /* 3 on 2026-12-23. A derivation's expressions are one run (2888/F40). */
+  in_budget(
+    "parens in a derivation, opened last",
+    ~budget=3,
+    remolded(
+      ~before=
+        n => "of_alfa_exp " ++ parts(~sep=" + ", n, i => "x" ++ i) ++ " + ",
+      ~after="1) end",
+      "(",
+    ),
+  );
+  /* What stands before a selection is known where it was (2888/F45). */
+  let wrapped = (~before, n) =>
+    tiles_remolded(
+      ~before=before(n) ++ "1",
+      ~after="",
+      [Select(Resize(Local(Left, ByChar))), Insert("(")],
+    );
+  in_budget("wrapping after definitions", ~budget=3, wrapped(~before=lets));
+  in_budget(
+    "wrapping the last operand",
+    ~budget=3,
+    wrapped(~before=n => parts(~sep=" + ", n, i => "x" ++ i) ++ " + "),
+  );
+};
+
+/* A key looks for what each unfinished form waits for, but not through all that
+   follows it, nor through all forms that wait: that is the square of
+   their number, for each key. */
+let searching_test = () =>
+  List.iter([20, 80, 320], ~f=n =>
+    within_budget(
+      Printf.sprintf("typing after %d unfinished definitions", n),
+      ~what=Searched,
+      ~budget=n,
+      counted(
+        Haz3lcore.Segment.pieces_searched,
+        ~before=parts(~sep=" ", n, i => "let x" ++ i ++ " = 0"),
+        ~after="",
+        typed("1"),
+      ),
+    )
+  );
+
+/* What a paste remolds is linear in its size, also where it is typed key by key
+   (2888/F57). `budget` is the tiles for so many lines; 320 lines only where Menhir
+   reads them, as typing takes seconds. */
+let pasted = (name, ~sizes=[20, 80], ~budget, text) =>
+  test_case(name, `Quick, () =>
+    List.iter(sizes, ~f=n =>
+      within_budget(
+        Printf.sprintf("%s, %d lines", name, n),
+        ~what=Tiles,
+        ~budget=budget(n),
+        tiles_remolded(~before="", ~after="", [Paste(text(n))]),
+      )
+    )
+  );
+let pasted_tests = {
+  let modl = (first, n) =>
+    "{ "
+    ++ first
+    ++ "; "
+    ++ parts(~sep="; ", n, i => "let x" ++ i ++ " = 0")
+    ++ " }";
+  let lets = n => parts(~sep=" ", n, i => "let x" ++ i ++ " = 0 in");
+  [
+    pasted(
+      "a sum in a module",
+      ~sizes=[20, 80, 320],
+      ~budget=n => 6 * n,
+      modl("let a = (1 : A + B)"),
+    ),
+    /* The quote ends the string, and the next opens another, which has all the
+       rest in it and is read at once. */
+    pasted(
+      "an escaped quote in a module",
+      ~budget=_ => 34,
+      modl({|let s = "a\"b"|}),
+    ),
+    pasted(
+      "a derivation in a module",
+      ~budget=n => 30 * n,
+      modl("let d = of_alfa_exp 1 + 2 end"),
+    ),
+    pasted(
+      "a derivation of definitions",
+      ~budget=n => 21 * n,
+      n => "of_alfa_exp " ++ lets(n) ++ " 1 end",
+    ),
+    /* The paste parser now reads the abstract declaration in the same
+       pass as the rest of the signature. */
+    pasted(
+      "an abstract type in a signature",
+      ~budget=n => 8 * n,
+      n =>
+        "type S = { type t; "
+        ++ parts(~sep="; ", n, i => "let x" ++ i ++ " : Int")
+        ++ " } in 0",
+    ),
+    /* The editor writes the linebreak as the two characters. */
+    pasted(
+      "a parenthesis in a string of two lines",
+      ~budget=n => 5 * n,
+      n => "let s = \"hello (\\nworld\" in " ++ lets(n) ++ " s",
+    ),
+    /* A real one breaks the string, so it is as with the escaped quote. */
+    pasted(
+      "a string broken by a linebreak",
+      ~budget=_ => 56,
+      n => "let s = \"hello (\nworld\" in " ++ lets(n) ++ " s",
+    ),
+  ];
+};
+
 let tests = (
   "PerfBudgets",
   [
+    test_case(
+      "Typing in an unfinished form: tiles remolded within budget",
+      `Quick,
+      typing_test,
+    ),
+    test_case("Moving the caret: no tiles remolded", `Quick, moving_test),
+    test_case(
+      "Closing a form: tiles remolded within budget",
+      `Quick,
+      closing_test,
+    ),
+    test_case(
+      "Typing after unfinished forms: pieces searched within budget",
+      `Quick,
+      searching_test,
+    ),
     test_case("Cold run: steps within budget", `Quick, cold_test),
     test_case("Re-run after an edit: steps within budget", `Quick, edit_test),
     test_case("Cold run and re-run: nodes within budget", `Quick, nodes_test),
@@ -776,5 +1043,6 @@ let tests = (
       `Quick,
       fresh_grammar_test,
     ),
-  ],
+  ]
+  @ pasted_tests,
 );

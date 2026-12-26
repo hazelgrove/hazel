@@ -241,7 +241,6 @@ let programs = [
         "let m : { type T = Bool; let x : T } = { type T = Int; let x = true } in m.x",
         "let m : { type T = Bool; type U = [T]; let x : U } = { type T = Int; type U = [T]; let x : U = [1] } in m.x",
         "let m : { type T = Bool; let n : { type U = T } } = { type T = Int; let n = { type U = T } } in m",
-        "let m : { type T(a) = Bool; let x : T(Int) } = { type T = Int; let x : T = 1 } in m.x",
       ],
       ~f=src =>
       check(

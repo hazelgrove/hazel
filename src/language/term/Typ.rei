@@ -684,12 +684,10 @@ let resolved_items:
    is bound as and what it is called, made a reference to the member by where it
    is:
    `T` is `this.T`, and a path `I.T` from the module `I` is `this.I.T`. */
-let to_member_refs:
-  (~siblings: list((TyVar.t, Grammar.member_root)), t) => t;
+let to_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
 /* The inverse: [ty] with each reference to a member of [siblings] as the
    mention of the name it is bound as. */
-let of_member_refs:
-  (~siblings: list((TyVar.t, Grammar.member_root)), t) => t;
+let of_member_refs: (~siblings: Ctx.TyVarMap.t(Grammar.member_root), t) => t;
 
 /* A reference to a sibling member as it reads in the signature: `T`, `I.T`. */
 let member_as_written: Grammar.member_ref => t;
@@ -711,9 +709,7 @@ let member_definition: (Ctx.t, t) => option(t);
    unknown for nothing. */
 let path_definition: (Ctx.t, t) => t;
 
-/* ~expand restricts which alias names get expanded (default: all). Used
-   by module lowering to expand only module-LOCAL aliases when a member
-   type escapes its scope, keeping global/builtin aliases compact.
+/* ~expand restricts which alias names get expanded (default: all).
    With ~apply false a type application is kept, though not those inside it:
    its callee and arguments are normalized in full.
 
@@ -743,16 +739,21 @@ let head_sig: (Ctx.t, t) => option(Grammar.signature(IdTagged.IdTag.t));
    another name for, if that is in scope in [outer], or else by what it denotes
    in [inner], `?` where it denotes nothing there, so no type names a value
    outside its scope. An alias by itself stays, for the caller to substitute.
-   Those in [keep] may stay named. */
+   Those that [keep] holds of may stay named. */
 let leave_scope:
   (
     ~on_hidden: ((t, TyVar.t)) => unit=?,
-    ~keep: list(TyVar.t)=?,
+    ~keep: TyVar.t => bool=?,
     ~inner: Ctx.t,
     ~outer: Ctx.t,
     t
   ) =>
   t;
+
+/* [ty] with each free name that [def] defines replaced by its definition, and
+   the names in that in turn. Aliases, each defined by older ones, come to an
+   end. */
+let spell_out: (~def: TyVar.t => option(t), t) => t;
 
 /* Members of a signature a type-level path may continue through
    (`M.P.T`), as a path is read: value members whose type is a
@@ -840,6 +841,8 @@ let called_as: (Ctx.t, t, t) => t;
 /* The meet of all, by the names they share. */
 let meet_all: (~empty: t, Ctx.t, list(t)) => option(t);
 
+/* Whether all of them meet. */
+let all_consistent: (Ctx.t, list(t)) => bool;
 let is_consistent: (Ctx.t, t, t) => bool;
 
 /* Whether the first type says all that the second does: it is their meet. As

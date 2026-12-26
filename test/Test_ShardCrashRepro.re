@@ -48,7 +48,11 @@ let display_settings: ExpToSegment.Settings.t = {
   project_tables: false,
 };
 
-let exp_to_segment = ExpToSegment.exp_to_segment(~settings=display_settings);
+let exp_to_segment =
+  ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=display_settings,
+  );
 
 let print_seg = Printer.of_segment(~holes="?", ~refractors=[]);
 
@@ -335,7 +339,11 @@ let projector_display_settings = {
 };
 
 let sample_to_seg = (v: Language.Exp.t): Segment.t =>
-  ExpToSegment.any_to_segment(~settings=projector_display_settings, Exp(v));
+  ExpToSegment.any_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
+    ~settings=projector_display_settings,
+    Exp(v),
+  );
 
 let check_sample_values = (msg: string, probes: Language.Sample.Map.t) => {
   let all: list(Language.Sample.t) = List.concat(Id.Map.data(probes));
@@ -661,6 +669,7 @@ let drawer_settings = {
 
 let drawer_seg_of_value = (v: Language.Exp.t): Segment.t =>
   ExpToSegment.any_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
     ~settings=drawer_settings,
     Exp(v |> Language.DHExp.strip_ascriptions),
   );

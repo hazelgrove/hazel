@@ -617,6 +617,7 @@ f@<Bool>(3)|},
         let print = exp =>
           Haz3lcore.ExpToSegment.(
             exp_to_segment(
+              ~ctx=in_scope_everywhere,
               ~settings=
                 Settings.of_core(~inline=true, Language.CoreSettings.off),
               exp,
@@ -669,7 +670,10 @@ f@<Bool>(3)|},
             ]),
             None,
           )
-          |> Haz3lcore.ExpToSegment.exp_to_segment(~settings)
+          |> Haz3lcore.ExpToSegment.exp_to_segment(
+               ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
+               ~settings,
+             )
           |> EditingPrelude.print_seg,
         );
       },
@@ -685,7 +689,7 @@ f@<Bool>(3)|},
       check(
         string,
         "printed",
-        "(fun (x:((Int))):(Int) -> x, fun (y:((Bool))):(Bool) -> y)",
+        "(fun (x:Int):Int -> x, fun (y:Bool):Bool -> y)",
         printed_with_ascriptions(
           parse_and_evaluate(
             {|type T1 = String in
@@ -924,7 +928,7 @@ let g = fun (y : T) -> y in
           /* A function that is written is no constructor. */
           (
             "module M = { module C = fun (x : Int) -> (type T = + C(Int) in C(x)) } in M.C",
-            "fun (x:((Int))):(Int) -> (C(x))",
+            "fun (x:Int):Int -> (C(x))",
           ),
           /* Not applied, it is shown as it is written. */
           ("type T = + C(Int) + N in let f = C in [f, C]", "[C, C]"),

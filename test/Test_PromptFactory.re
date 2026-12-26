@@ -172,20 +172,20 @@ let check_typ_position = () => {
 };
 
 /* A documented program must parse, roundtrip, and be statics-clean. */
-let assert_clean = (prog: string): unit =>
-  switch (parse(prog)) {
-  | None => failf("failed to parse: %s", prog)
-  | Some(z) =>
-    let printed = Printer.of_zipper(~holes="?", z);
-    if (!String.equal(squish(printed), squish(prog))) {
-      failf("token expansion changed program: %s", prog);
-    };
-    switch (statics_errors(z)) {
-    | [] => ()
-    | errs =>
-      failf("static errors in %s: %s", prog, String.concat(~sep="; ", errs))
-    };
+let assert_clean = (prog: string): unit => {
+  /* The examples are loaded whole. Keep typing the individual words
+     in diagnose_prog, where expansion is what is being tested. */
+  let z = AtOnce.zipper(prog);
+  let printed = Printer.of_zipper(~holes="?", z);
+  if (!String.equal(squish(printed), squish(prog))) {
+    failf("token expansion changed program: %s", prog);
   };
+  switch (statics_errors(z)) {
+  | [] => ()
+  | errs =>
+    failf("static errors in %s: %s", prog, String.concat(~sep="; ", errs))
+  };
+};
 
 /* Function-definition sugar documented as preferred in the prompts
    (HazelSyntaxNotes, Eg_RecFib): `let f(x, y) = body in ...`, with or

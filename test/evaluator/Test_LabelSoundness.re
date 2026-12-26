@@ -150,6 +150,7 @@ let show = (d: Exp.t): string =>
   Haz3lcore.(
     Printer.of_segment(
       ExpToSegment.exp_to_segment(
+        ~ctx=ExpToSegment.in_scope_everywhere,
         ~settings={
           ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
           show_ascriptions: true,
@@ -2405,6 +2406,7 @@ let law =
     (
       ~speed_level=`Quick,
       ~tries=?,
+      ~quick=?,
       name,
       ~count,
       ~enough,
@@ -2412,6 +2414,9 @@ let law =
       gen,
       verdict,
     ) => {
+  let tries = Option.value(tries, ~default=max(8, count / 20));
+  let draws =
+    QuickAndSlow.is_quick_run ? Option.value(quick, ~default=tries) : tries;
   let tried = ref(0);
   let checked = ref(0);
   let (name, speed, run) =
@@ -2419,7 +2424,7 @@ let law =
       ~speed_level,
       QCheck.Test.make(
         ~name,
-        ~count=Option.value(tries, ~default=max(8, count / 20)),
+        ~count=draws,
         QCheck.make(~print, gen),
         input => {
           tried := tried^ + 1;
@@ -2573,6 +2578,7 @@ let tests = (
       precision(raw)
     ),
     law(
+      ~quick=3,
       "A constructor gives the same where its type is expected and where a label is around it",
       ~count=800,
       ~enough=800,
@@ -2666,6 +2672,7 @@ let tests = (
       grouped_as_omitted,
     ),
     law(
+      ~quick=4,
       "A cast after another gives no value of another type",
       ~count=400,
       ~enough=100,
@@ -2707,6 +2714,7 @@ let tests = (
       ({ in_part, at_once, _ }) => same_program(in_part, at_once),
     ),
     law(
+      ~quick=5,
       "It is the same applied where it is written and by a name",
       ~count=600,
       ~enough=500,
@@ -2750,6 +2758,7 @@ let tests = (
       ((arms, arg, ty)) => coverage(arms, arg, ty),
     ),
     law(
+      ~quick=4,
       "Nor does one for a list of tuples",
       ~count=300,
       ~enough=60,
@@ -2827,6 +2836,7 @@ let tests = (
     ),
     law(
       ~tries=6,
+      ~quick=2,
       "Nor what those in a sum type are filled with, which its values may not show",
       ~count=400,
       ~enough=100,
@@ -2908,6 +2918,7 @@ let tests = (
       matches_as_checked,
     ),
     law(
+      ~quick=4,
       "A program without labels shows none",
       ~count=160,
       ~enough=160,

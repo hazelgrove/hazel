@@ -1,7 +1,7 @@
 open Util;
 
 /* What a correct print keeps of a term: two terms print and read back alike
-   when these are the same. What it loses is dropped (parentheses, projectors,
+   when these are the same. What it loses is dropped (parentheses that group, projectors,
    dynamic errors, closures, a function's name, the backticks of a label, a constructor's type), and what
    prints alike is written one way. Parentheses that group need no trace of
    their own, as the term's shape has the grouping. The type variables are
@@ -82,6 +82,42 @@ let form = (any: Any.t): Any.t => {
       })
     };
 
+  /* The parentheses of a hole's postfix `(…)` do not group: `A(Int)` is another
+     program than `A` and `(Int)` side by side, so they stay. */
+  let with_postfixes = (written: list(Any.t), formed: list(Any.t)) => {
+    let is_postfix = IdTagged.IdTag.is_hole_parens;
+    List.map2_exn(written, formed, ~f=(written: Any.t, formed: Any.t): Any.t =>
+      switch (written, formed) {
+      | (Exp({ term: Parens(_), annotation }), Exp(e))
+          when is_postfix(annotation) =>
+        Exp({
+          term: Parens(e),
+          annotation,
+        })
+      | (Pat({ term: Parens(_), annotation }), Pat(p))
+          when is_postfix(annotation) =>
+        Pat({
+          term: Parens(p),
+          annotation,
+        })
+      | (Typ({ term: Parens(_), annotation }), Typ(t))
+          when is_postfix(annotation) =>
+        Typ({
+          term: Parens(t),
+          annotation,
+        })
+      | (TPat({ term: Parens(_), annotation }), TPat(tp))
+          when is_postfix(annotation) =>
+        TPat({
+          term: Parens(tp),
+          annotation,
+        })
+      /* Whatever else a piece is, it is no pair of postfix parentheses. */
+      | _ => formed
+      }
+    );
+  };
+
   let rec exp = (continue, e: Exp.t): Exp.t => {
     let rewrap = (term: Exp.term): Exp.t => {
       term,
@@ -111,8 +147,17 @@ let form = (any: Any.t): Any.t => {
     | Atom(a) => rewrap(Atom(atom(a)))
     | UnOp(op, x) => continue(rewrap(UnOp(un_op(op), x)))
     | BinOp(op, l, r) => continue(rewrap(BinOp(bin_op(op), l, r)))
-    | EmptyHole
-    | MultiHole(_) => continue(e)
+    | EmptyHole => continue(e)
+    | MultiHole(written) =>
+      let formed = continue(e);
+      switch (formed.term) {
+      | MultiHole(pieces) => {
+          ...formed,
+          term: MultiHole(with_postfixes(written, pieces)),
+        }
+      /* `continue` only goes to the parts, so it is still a MultiHole. */
+      | _ => formed
+      };
     | Invalid(_)
     | Undefined
     | DrvQuote(_)
@@ -158,8 +203,17 @@ let form = (any: Any.t): Any.t => {
       continue(rewrap(Tuple([marked(p.annotation, x)])))
     | Constructor(c, _) => rewrap(Constructor(c, None))
     | Atom(a) => rewrap(Atom(atom(a)))
-    | EmptyHole
-    | MultiHole(_) => continue(p)
+    | EmptyHole => continue(p)
+    | MultiHole(written) =>
+      let formed = continue(p);
+      switch (formed.term) {
+      | MultiHole(pieces) => {
+          ...formed,
+          term: MultiHole(with_postfixes(written, pieces)),
+        }
+      /* as in an expression */
+      | _ => formed
+      };
     | Invalid(_)
     | Wild
     | ListLit(_)
@@ -247,7 +301,16 @@ let form = (any: Any.t): Any.t => {
         ...t,
         term: Unknown(Hole(EmptyHole)),
       }
-    | Unknown(Hole(MultiHole(_))) => continue(t)
+    | Unknown(Hole(MultiHole(written))) =>
+      let formed = continue(t);
+      switch (formed.term) {
+      | Unknown(Hole(MultiHole(pieces))) => {
+          ...formed,
+          term: Unknown(Hole(MultiHole(with_postfixes(written, pieces)))),
+        }
+      /* as in an expression */
+      | _ => formed
+      };
     | Unknown(Hole(Invalid(_)))
     | Atom(_)
     | DrvQuoteTy(_)
@@ -273,8 +336,17 @@ let form = (any: Any.t): Any.t => {
   let rec tpat = (continue, tp: TPat.t): TPat.t =>
     switch (tp.term) {
     | Parens(x) => tpat(continue, x)
-    | EmptyHole
-    | MultiHole(_) => continue(tp)
+    | EmptyHole => continue(tp)
+    | MultiHole(written) =>
+      let formed = continue(tp);
+      switch (formed.term) {
+      | MultiHole(pieces) => {
+          ...formed,
+          term: MultiHole(with_postfixes(written, pieces)),
+        }
+      /* as in an expression */
+      | _ => formed
+      };
     | Invalid(_)
     | Var(_)
     | Param(_)

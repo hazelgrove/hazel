@@ -2,6 +2,21 @@
    signature expects of its items, what the body exports, and how the two
    compare. Signature types are closed (TypeDecl.close). */
 
+/* The variable that [e] is, as the root of a path. A capitalized one is parsed as
+   a constructor. */
+let path_root = (ctx: Ctx.t, e: Exp.t): option(Ctx.var_entry) =>
+  switch (Exp.term_of(e)) {
+  | Var(x)
+  | Constructor(x, _) =>
+    switch (Ctx.lookup_value(ctx, x)) {
+    | Some(Variable(entry)) => Some(entry)
+    | Some(Constructor(_))
+    | None => None
+    }
+  /* No other form is a variable. */
+  | _ => None
+  };
+
 /* A seal has a fresh identity even when the value underneath is named. */
 let hides_member = s =>
   List.exists(Sig.items(s), ~f=item =>
@@ -16,8 +31,9 @@ let hides = (ctx, t) =>
 /* Only a call whose parts all have names can itself be named. */
 
 let rec path_of =
-        (ctx: Ctx.t, infos: StaticsBase.Map.t, e: Exp.t): option(Typ.t) => {
-  let path_of = path_of(ctx, infos);
+        (~root=_ => None, ctx: Ctx.t, infos: StaticsBase.Map.t, e: Exp.t)
+        : option(Typ.t) => {
+  let path_of = path_of(~root, ctx, infos);
   /* Elaboration erases hidden types in casts and type arguments. Read
      the checked argument from its written occurrence, before erasure. */
   let checked = t =>
@@ -38,14 +54,11 @@ let rec path_of =
     Option.map(path_of(f), ~f=f =>
       Typ.temp(Path(Instantiate(f, checked(t))))
     )
-  | Var(name)
-  | Constructor(name, _) =>
-    switch (Ctx.lookup_value(ctx, name)) {
-    | Some(Variable({ name, _ })) =>
-      Some((Var(name): Typ.term) |> Typ.temp)
-    | Some(Constructor(_))
-    | None => None
-    }
+  | Var(_)
+  | Constructor(_) =>
+    Option.map(path_root(ctx, e), ~f=({ name, _ }: Ctx.var_entry) =>
+      (Var(name): Typ.term) |> Typ.temp
+    )
   | Dot(e, { term: Label(_) as label, _ }) =>
     path_of(e)
     |> Option.map(~f=path =>
@@ -91,7 +104,7 @@ let rec path_of =
   | TupleExtension(_)
   | Asc(_)
   | Module(_)
-  | ModuleExp(_) => None
+  | ModuleExp(_) => root(e)
   };
 };
 
@@ -181,35 +194,26 @@ let exported_type =
       ~on_hidden=?,
       ~inner: Ctx.t,
       ~outer: Ctx.t,
-      ~siblings: list((TyVar.t, Grammar.member_root)),
+      ~siblings: Ctx.TyVarMap.t(Grammar.member_root),
       ty: Typ.t,
     )
     : Typ.t => {
-  let keep = List.map(siblings, ~f=fst);
-  let rec spell_out = (ty: Typ.t): Typ.t => {
-    let ty = Typ.leave_scope(~on_hidden?, ~keep, ~inner, ~outer, ty);
-    let local =
-      List.find_map(Typ.free_vars(ty), ~f=x =>
-        List.mem(keep, x, ~equal=TyVar.equal)
-        || Option.is_some(Ctx.lookup_tvar(outer, x))
-          ? None
-          /* Not Ctx.lookup_alias, for which a module that roots a path is
-             an unbound type. */
-          : (
-            switch (Ctx.lookup_tvar(inner, x)) {
-            | Some(Singleton(def)) => Some((x, def))
-            | Some(Abstract | Called(_))
-            | None => None
-            }
-          )
-      );
-    switch (local) {
-    /* An alias is defined by older ones, so this ends. */
-    | Some((x, def)) => spell_out(Typ.subst(def, Var(x) |> TPat.fresh, ty))
-    | None => ty
-    };
-  };
-  Typ.to_member_refs(~siblings, spell_out(ty));
+  let keep = Ctx.TyVarMap.mem(siblings);
+  let leave = Typ.leave_scope(~on_hidden?, ~keep, ~inner, ~outer);
+  Typ.spell_out(leave(ty), ~def=x =>
+    keep(x) || Option.is_some(Ctx.lookup_tvar(outer, x))
+      ? None
+      /* Not Ctx.lookup_alias, for which a module that roots a path is
+         an unbound type. */
+      : (
+        switch (Ctx.lookup_tvar(inner, x)) {
+        | Some(Singleton(def)) => Some(leave(def))
+        | Some(Abstract | Called(_))
+        | None => None
+        }
+      )
+  )
+  |> Typ.to_member_refs(~siblings);
 };
 
 /* An expectation on a binder pattern and the names it holds to it. */
@@ -322,21 +326,6 @@ let rec expected_pat_type =
   };
 };
 
-/* The items a body exports: of several bindings of a name and kind, the
-   last; an item that binds no member is kept. */
-let exports = (bound: list(Sig.t)): list(Sig.t) =>
-  List.rev(
-    Util.ListUtil.dedup_f(
-      (a, b) =>
-        switch (Sig.member_of_item(a), Sig.member_of_item(b)) {
-        | (Some(a), Some(b)) => Sig.same_kind(a, b)
-        | (None, _)
-        | (_, None) => false
-        },
-      List.rev(bound),
-    ),
-  );
-
 /* The analyzed signature's items the module does not define. */
 let missing_items =
     (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
@@ -402,12 +391,6 @@ let left_in =
   |> (items => keeps_all ? items : declared_items(~ana_items, items));
 };
 
-let without_extra_members =
-    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) =>
-  Sig.has_hole_item(ana_items)
-  || List.length(declared_items(~ana_items, have)) == List.length(have)
-    ? have : left_in(~ana_items, have);
-
 /* A named argument supplies the hidden members of its own signature.
    Opening A at CounterOf(A.T) exposes only the name A.T. */
 let named_items = (path, items) =>
@@ -428,11 +411,18 @@ let argument_type = (ctx, infos, e, ty) =>
   | _ => None
   };
 
-let at_written_signature =
-    (~self=?, ~is_inside=false, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t)
-    : option(Typ.t) => {
+let narrowed =
+    (
+      ~self=?,
+      ~is_inside=false,
+      ~has_hole=false,
+      ctx: Ctx.t,
+      ~ana: Typ.t,
+      ty: Typ.t,
+    )
+    : Typ.t => {
   /* Inside, a recursive type is not unfolded, so this ends. */
-  let rec go = (~self=?, ~sig_of, ana, ty) =>
+  let rec go = (~self=?, ~has_hole=false, ~sig_of, ana, ty) =>
     switch (sig_of(ana), sig_of(ty)) {
     | (Some(ana_sig), Some(ty_sig)) =>
       let written = ClosedSig.items(Sig.closed(ana_sig));
@@ -477,21 +467,13 @@ let at_written_signature =
          [ty_sig] lacks; without a hole in [ana], the cast drops both the
          extra members and the hole, so it assumes the missing ones too. */
       let assumed =
-        !Sig.has_hole_item(ana_items) && Sig.has_hole_item(ty_items)
+        !Sig.has_hole_item(ana_items)
+        && (has_hole || Sig.has_hole_item(ty_items))
           ? listed @ missing_items(~ana_items, listed) : listed;
       let items =
-        assumed
-        |> List.map(~f=item =>
-             switch (Sig.member_of_item(item)) {
-             | Some(Val(x, _)) =>
-               List.Assoc.find(narrowed, x, ~equal=String.equal)
-               |> Option.value_map(~default=item, ~f=ty =>
-                    Sig.map_typ(_ => ty, item)
-                  )
-             | Some(Type(_))
-             | None => item
-             }
-           );
+        Sig.map_values(assumed, ~f=(x, _) =>
+          List.Assoc.find(narrowed, x, ~equal=String.equal)
+        );
       let signature = items =>
         Typ.temp(Sig(Closed(ClosedSig.of_items(items))));
       let kept = signature(items);
@@ -507,8 +489,18 @@ let at_written_signature =
     /* No other type is a signature. */
     | _ => None
     };
-  let kept =
-    go(~self?, ~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx), ana, ty);
+  go(
+    ~self?,
+    ~has_hole,
+    ~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx),
+    ana,
+    ty,
+  );
+};
+let at_written_signature =
+    (~self=?, ~is_inside=?, ~has_hole=?, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t)
+    : option(Typ.t) => {
+  let kept = narrowed(~self?, ~is_inside?, ~has_hole?, ctx, ~ana, ty);
   Typ.is_consistent(ctx, ana, kept) ? Some(kept) : None;
 };
 
@@ -519,27 +511,21 @@ let leave_out = (ctx: Ctx.t, ~kept: Typ.t, d: Exp.t, ty: Typ.t): Exp.t => {
       let own = Typ.sig_members(s);
       let items =
         Typ.resolved_items(kept)
-        |> List.map(~f=item =>
-             switch (Sig.member_of_item(item)) {
-             | Some(Val(x, kept)) =>
-               switch (Sig.find_value(own, x)) {
-               | Some(ty) when !Typ.fast_equal(kept, ty) =>
-                 let ty = cast(~kept, ty);
-                 Sig.map_typ(_ => ty, item);
-               | Some(ty)
-                   when
-                     StaticsBase.holds_of_definitions(
-                       ctx,
-                       ~holds=Typ.knows_a_module,
-                       ty,
-                     ) =>
-                 Sig.map_typ(_ => Unknown(SynSwitch) |> Typ.temp, item)
-               | Some(_)
-               /* assumed for a hole */
-               | None => item
-               }
-             | Some(Type(_))
-             | None => item
+        |> Sig.map_values(~f=(x, kept) =>
+             switch (Sig.find_value(own, x)) {
+             | Some(ty) when !Typ.fast_equal(kept, ty) =>
+               Some(cast(~kept, ty))
+             | Some(ty)
+                 when
+                   StaticsBase.holds_of_definitions(
+                     ctx,
+                     ~holds=Typ.knows_a_module,
+                     ty,
+                   ) =>
+               Some(Unknown(SynSwitch) |> Typ.temp)
+             | Some(_)
+             /* assumed for a hole */
+             | None => None
              }
            );
       Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;

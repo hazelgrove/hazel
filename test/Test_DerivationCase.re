@@ -258,7 +258,12 @@ let prettyprint_settings: ExpToSegment.Settings.t = {
 };
 
 let prettyprint_exp = (exp: Language.Exp.t): unit => {
-  let seg = ExpToSegment.exp_to_segment(~settings=prettyprint_settings, exp);
+  let seg =
+    ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
+      ~settings=prettyprint_settings,
+      exp,
+    );
   let _ = PrettySegment.prettify(seg);
   ();
 };

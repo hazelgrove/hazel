@@ -113,13 +113,15 @@ let known: list(exception_) = {
        (Mod.add_modval, Ascriptions.seal, Mod.member). */
     hold(2., Eval, ["module members"]),
     /* A member is looked for among all of its signature's, for each item and
-       at each use (Sig.find_value). */
+       at each use (Sig.find_value). A use `M.x` also reads the whole signature
+       through the path `M`, though it takes one member from it
+       (Typ.sig_members), and each name of a member's type is looked for among
+       the members before it (Typ.resolved_items). */
     hold(2., Statics, ["module members", "probed module members"]),
     hold(2., Edit, ["module members"]),
     /* M_i.T is a path to M_{i-1}.T, and so on to the first: to compare it,
        all of them are gone through (Typ.weak_head_normalize). */
     hold(2., Statics, ["module type chain"]),
-    hold(2., Edit, ["module type chain"]),
     /* CanonicalCompletion.complete_segment_deep regrouts at every level,
        and Segment.regrout goes through everything inside the level again. */
     hold(
@@ -181,11 +183,17 @@ let known: list(exception_) = {
         "nested derivations",
       ],
     ),
-    /* The fast parser (menhirParser) has no proof types or derivations, so
-       these are typed in a character at a time. */
-    hold(2., Parse, ["nested proof types", "nested derivations"]),
+    /* A let looks for its names in all its definition holds, and so does
+       resolving the names in a type (Typ.resolve_vars). */
+    hold(2., Statics, ["nested type holes"]),
+    /* The fast parser (menhirParser) has no derivations, so these are typed in a
+       character at a time. */
+    hold(2., Parse, ["nested derivations"]),
     /* Each T_i is looked up through the whole chain of aliases before it. */
     hold(2., Statics, ["type chain"]),
+    /* Two proof types are compared by the whole expressions in them, at each
+       level again: Equality remembers no type that holds an expression. */
+    hold(1.5, Statics, ["nested proof types"]),
     /* Checking a match for exhaustive and redundant rules goes through all of
        them for each constructor (Coverage.check_matrix). */
     hold(2., Statics, ["sum type"]),
@@ -193,10 +201,15 @@ let known: list(exception_) = {
 };
 
 /* Families of which only the statics is measured. The fast parser reads no
-   expression in a type, so each program is typed in a character at a time,
+   type hole with an expression in it, so each program is typed in a character at a time,
    which takes far longer than what is measured; and it is statics alone that
-   goes into a type hole. */
-let statics_only = ["nested type holes", "nested proof types with types"];
+   goes into a type hole. The last is there for statics; nesting is measured at
+   the other stages by the other nested families. */
+let statics_only = [
+  "nested type holes",
+  "nested proof types with types",
+  "nested mismatched members",
+];
 
 /* Families of which only the evaluation is measured: their text is as long at
    every size, and grows nothing but a value. */

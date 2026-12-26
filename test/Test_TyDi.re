@@ -44,7 +44,7 @@ let tydi_accept = (code: string): option(string) => {
   open Util.OptUtil.Syntax;
   let (z, ci) = typed_with_ci(code);
   let* z = TyDi.set_buffer(~ci, z);
-  let+ z = Buffer.buffer_accept(~ci, z);
+  let+ z = Buffer.buffer_accept(~ci, z, ~root=Exp);
   Test_Editing.printer(z);
 };
 

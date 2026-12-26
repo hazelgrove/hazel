@@ -130,6 +130,7 @@ type t =
   | Compound(family)
   | Tok(Token.t)
   | TokInfix(Token.t);
+let begins_word: string => bool;
 let label_of_family: family => FormLabel.t;
 let label_of: t => FormLabel.t;
 let has_label_of: (t, family) => bool;

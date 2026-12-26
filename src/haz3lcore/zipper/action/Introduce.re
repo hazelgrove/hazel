@@ -135,6 +135,7 @@ module IntroducePat: Introducable with type t = Pat.t = {
     |> Option.map(~f=((a, b)) => (a, b, false));
   let to_segment = (~settings, pattern, already_parenthesized) =>
     ExpToSegment.any_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~already_paren=already_parenthesized,
       ~settings,
       Pat(pattern),
@@ -268,6 +269,7 @@ module IntroduceExp: Introducable with type t = Exp.t = {
     |> Option.map(~f=((a, b, c)) => (a, b, c));
   let to_segment = (~settings, expression, already_parenthesized) =>
     ExpToSegment.exp_to_segment(
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~already_paren=already_parenthesized,
       ~settings,
       expression,
@@ -302,8 +304,7 @@ module Make =
 
   let add_segment_to_zipper = (move_left, id, seg, z) => {
     z
-    |> Zipper.replace_selection(Left, seg, _)
-    |> Zipper.directional_unselect(Left, _)
+    |> Zipper.replace_selected(Left, seg)
     |> move_right_until_id(id, _)
     |> (move_left ? Util.OptUtil.replace(Move.local(ByChar, Left)) : Fn.id);
   };

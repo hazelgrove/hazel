@@ -273,6 +273,17 @@ let label_of_family: family => FormLabel.t =
   | SigLet => ["let"]
   | SigModule => ["module"];
 
+/* The words in compound forms, plus the word literals. After a type
+   even a prefix of one can continue an unfinished form. */
+let begins_word = {
+  let words =
+    List.concat_map(all_of_family, ~f=label_of_family)
+    |> List.filter(~f=Token.is_wordish)
+    |> List.append([Token.true_, Token.false_, Token.undefined])
+    |> List.dedup_and_sort(~compare=String.compare);
+  name => List.exists(words, ~f=String.is_prefix(~prefix=name));
+};
+
 let label_of: t => FormLabel.t =
   fun
   | Compound(fam) => label_of_family(fam)

@@ -33,6 +33,7 @@ type sig_item_scope = {
   /* The member as [ctx] reads it: the members before it are bound there by
      name, where the closed item says where they are. */
   member: option(Sig.member),
+  decl: option(t),
   ctx: Ctx.t,
 };
 
@@ -174,7 +175,7 @@ and sig_item_scopes =
     (~known=?, ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => {
   List.folding_map(
     Sig.declarations(items),
-    ~init=(ctx, []),
+    ~init=(ctx, Ctx.TyVarMap.empty),
     ~f=((ctx, siblings), (written, declares)) => {
       let refer = Typ.to_member_refs(~siblings);
       /* The bindings for the items after this one. */
@@ -183,7 +184,7 @@ and sig_item_scopes =
         | Some((label, name)) =>
           let root: Grammar.member_root =
             Sig.declares_type(written) ? TypeRoot(label) : ValueRoot(label);
-          (ctx, [(name, root), ...siblings]);
+          (ctx, Ctx.TyVarMap.set(siblings, ~key=name, ~data=root));
         | None => (ctx, siblings)
         };
       let value = () => {
@@ -216,6 +217,7 @@ and sig_item_scopes =
               | NotAName
               | BaseType => None
               },
+            decl: None,
             ctx,
           },
         );
@@ -231,6 +233,7 @@ and sig_item_scopes =
               written,
               closed: BaseType,
               member: None,
+              decl: Some(decl),
               ctx,
             },
           )
@@ -275,8 +278,8 @@ and sig_item_scopes =
                       ),
                     )
                   : None,
-              /* A type's name is in scope in its own definition. */
-              ctx: ctx_after,
+              decl: Some(decl),
+              ctx,
             },
           );
         }

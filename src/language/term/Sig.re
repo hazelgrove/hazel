@@ -79,20 +79,24 @@ type reading =
   /* A declaration whose pattern is not a name, `let (a, b) : (Int, Int)`. */
   | NotAName;
 
-/* The name is read under the same wrappers as its annotation. */
-let rec read_pat = (p: TermBase.Pat.t): reading =>
+/* What a `let` item names: a variable, with its id and annotation. The name is
+   read under the same wrappers as its annotation. */
+type named =
+  | Name(Var.t, Id.t, option(TermBase.Typ.t))
+  | Unnamed(reading);
+let rec name_in_pat = (p: TermBase.Pat.t): named =>
   switch (p.term) {
   | Parens(p)
-  | Projector(_, p) => read_pat(p)
+  | Projector(_, p) => name_in_pat(p)
   | Asc(p, ty) =>
-    switch (read_pat(p)) {
-    | Member(Val(x, _)) => Member(Val(x, ty))
-    | (Member(Type(_)) | Incomplete | NotAName) as reading => reading
+    switch (name_in_pat(p)) {
+    | Name(x, id, _) => Name(x, id, Some(ty))
+    | Unnamed(_) as none => none
     }
-  | Var(x) => Member(Val(x, Build.Typ.unknown(Internal)))
+  | Var(x) => Name(x, IdTagged.rep_id(p), None)
   | EmptyHole
   | MultiHole(_)
-  | Invalid(_) => Incomplete
+  | Invalid(_) => Unnamed(Incomplete)
   | Wild
   | Atom(_)
   | ListLit(_)
@@ -101,7 +105,13 @@ let rec read_pat = (p: TermBase.Pat.t): reading =>
   | Tuple(_)
   | LabelLit(_)
   | TypeParams(_)
-  | Ap(_) => NotAName
+  | Ap(_) => Unnamed(NotAName)
+  };
+let read_pat = (p: TermBase.Pat.t): reading =>
+  switch (name_in_pat(p)) {
+  | Name(x, _, ty) =>
+    Member(Val(x, Option.value(ty, ~default=Build.Typ.unknown(Internal))))
+  | Unnamed(reading) => reading
   };
 
 /* Look through only the binders of a sum declaration. A hole can
@@ -244,24 +254,10 @@ let module_item = (~id: Id.t=Id.invalid, name: Var.t, ty: TermBase.Typ.t): t =>
 /* The value that an item declares, and the id of the pattern that names it: a
    program's module keeps that in its signature, and not the item's. */
 let declared_value = (item: t): option((Var.t, Id.t)) => {
-  let rec in_pat = (p: TermBase.Pat.t): option((Var.t, Id.t)) =>
-    switch (p.term) {
-    | Var(x) => Some((x, IdTagged.rep_id(p)))
-    | Parens(p)
-    | Projector(_, p)
-    | Asc(p, _) => in_pat(p)
-    | EmptyHole
-    | MultiHole(_)
-    | Invalid(_)
-    | Wild
-    | Atom(_)
-    | ListLit(_)
-    | Constructor(_)
-    | Cons(_)
-    | Tuple(_)
-    | LabelLit(_)
-    | TypeParams(_)
-    | Ap(_) => None
+  let in_pat = p =>
+    switch (name_in_pat(p)) {
+    | Name(x, id, _) => Some((x, id))
+    | Unnamed(_) => None
     };
   switch (item.term) {
   | SigLet(_, p) => in_pat(p)
@@ -360,6 +356,19 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
   | MultiHole(_) => item
   };
 };
+
+let map_values =
+    (~f: (Var.t, TermBase.Typ.t) => option(TermBase.Typ.t), items: list(t))
+    : list(t) =>
+  List.map(items, ~f=item =>
+    switch (member_of_item(item)) {
+    | Some(Val(x, ty)) =>
+      f(x, ty)
+      |> Option.value_map(~default=item, ~f=ty => map_typ(_ => ty, item))
+    | Some(Type(_))
+    | None => item
+    }
+  );
 
 let typ_of_item = TermBase.typ_of_sig_item;
 

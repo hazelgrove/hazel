@@ -3,8 +3,11 @@
 let hides: (Ctx.t, Typ.t) => bool;
 let as_expression: (Ctx.t, Typ.t) => option(Exp.t);
 
-/* The type path that an expression is, if it is one: `M`, `M.P`. */
-let path_of: (Ctx.t, StaticsBase.Map.t, Exp.t) => option(Typ.t);
+/* Read names, projections and calls from the checked expression. [root]
+   may supply a name for a block result when recording aliases. */
+let path_of:
+  (~root: Exp.t => option(Typ.t)=?, Ctx.t, StaticsBase.Map.t, Exp.t) =>
+  option(Typ.t);
 
 /* What the root of a type path, [x] in `x.T`, uses: the module it names, if it
    names one and not a type. */
@@ -30,7 +33,7 @@ let exported_type:
     ~on_hidden: ((Typ.t, TyVar.t)) => unit=?,
     ~inner: Ctx.t,
     ~outer: Ctx.t,
-    ~siblings: list((TyVar.t, Grammar.member_root)),
+    ~siblings: Ctx.TyVarMap.t(Grammar.member_root),
     Typ.t
   ) =>
   Typ.t;
@@ -44,23 +47,37 @@ type pat_expectation =
 let expected_pat_type:
   (~ctx: Ctx.t, list(Sig.member), Pat.t) => option(pat_expectation);
 
-/* Keep the last binding of each member name and kind. */
-let exports: list(Sig.t) => list(Sig.t);
 let missing_items: (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
 /* A module may have more members than the signature it is checked against in two
-   cases, and the others are then left out, values and types alike:
+   cases, and the others are then left out, values and types alike: one that is
+   written out, as nothing else can use them, and any module at which the
+   signature is written: `(m : S)`, `let a : S = m`, `module M : S = m`.
 
-   - a module that is written out, as nothing else can use them. These are its
-     items without them, the same list if there are none. */
-let without_extra_members:
-  (~ana_items: list(Sig.t), list(Sig.t)) => list(Sig.t);
-/* - any module at which the signature is written: `(m : S)`, `let a : S = m`,
-   `module M : S = m`. This is the type [ty] of the module without them, and
-   without those of the modules in it, if it then fits the signature [ana].
-   [~is_inside]: as a module in another is asked about, whose recursive type is
-   not unfolded. */
+   The type [ty] of a module without the members that the signature [ana] does not
+   list, and without those of the modules in it. One with a hole item that is left
+   out, or that is written out with one ([~has_hole]), is assumed to have those
+   that it lacks. [~is_inside]: as a module in another is asked about, whose
+   recursive type is not unfolded. */
+let narrowed:
+  (
+    ~self: Typ.t=?,
+    ~is_inside: bool=?,
+    ~has_hole: bool=?,
+    Ctx.t,
+    ~ana: Typ.t,
+    Typ.t
+  ) =>
+  Typ.t;
+/* The same if it then fits the signature. */
 let at_written_signature:
-  (~self: Typ.t=?, ~is_inside: bool=?, Ctx.t, ~ana: Typ.t, Typ.t) =>
+  (
+    ~self: Typ.t=?,
+    ~is_inside: bool=?,
+    ~has_hole: bool=?,
+    Ctx.t,
+    ~ana: Typ.t,
+    Typ.t
+  ) =>
   option(Typ.t);
 
 /* An expression of type [ty] cast to [kept], which is [ty] without some members.

@@ -719,10 +719,8 @@ let laws = {
       ~quick=1,
       "both parsers read the printed client",
       program => {
-        let e = Test_Menhir.menhir_parse(program);
-        let s = Test_Menhir.print_exp(e);
-        Test_Menhir.exp_equal(e, Test_Menhir.menhir_parse(s))
-        && Test_Menhir.exp_equal(e, Test_Menhir.make_term_parse(s));
+        Test_Menhir.check_printed_term(read(program));
+        true;
       },
     );
 };
@@ -760,7 +758,7 @@ let tests = (
           "module M : { readonly type T(a) = + C(a); let x : T(Int) } = ? in 1",
         ],
         ~f=source => {
-          let term = Test_Menhir.menhir_parse(source);
+          let term = read(source);
           Test_Menhir.alco_check(
             source,
             term,
@@ -769,7 +767,7 @@ let tests = (
           Test_Menhir.alco_check(
             source,
             term,
-            Test_Menhir.menhir_parse(Test_Menhir.print_exp(term)),
+            read(Test_Menhir.print_exp(term)),
           );
         },
       )

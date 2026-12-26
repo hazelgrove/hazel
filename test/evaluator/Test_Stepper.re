@@ -167,6 +167,7 @@ let written_types = (exp: Exp.t): list(string) => {
 
 let printed = (exp: Exp.t): string =>
   Haz3lcore.ExpToSegment.exp_to_segment(
+    ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
     ~settings=
       Haz3lcore.ExpToSegment.Settings.of_core(
         ~inline=true,
@@ -488,6 +489,7 @@ let tests = (
             let rendered =
               exp
               |> Haz3lcore.ExpToSegment.exp_to_segment(
+                   ~ctx=Haz3lcore.ExpToSegment.in_scope_everywhere,
                    ~settings=
                      Haz3lcore.ExpToSegment.Settings.of_core(
                        ~inline=false,
@@ -938,7 +940,12 @@ m.two@<Int>(4)|},
         let _ =
           step_through(
             ~on_state=(exp, _) => check_all(exp),
-            pause_fac_program("fac(3) + fac(3)"),
+            /* Keep equal siblings and the pause directly on a redex.
+               The full run also follows the recursive calls. */
+            pause_fac_program(
+              QuickAndSlow.is_quick_run
+                ? "fac(1) + fac(1)" : "fac(3) + fac(3)",
+            ),
           );
         ();
       },

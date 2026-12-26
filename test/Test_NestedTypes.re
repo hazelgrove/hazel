@@ -111,6 +111,7 @@ let inline =
 let result = (~cut_types=true, family, n) => {
   let (_, elab) = statics(program(family, "?", n));
   ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
     ~settings={
       ...ExpToSegment.Settings.editable(~inline=true),
       cut_types,
@@ -367,6 +368,7 @@ let cuts = [
         shown,
         text(
           TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=inline,
             doubled_labeled(10, int_ty()),
           ),
@@ -392,7 +394,13 @@ let cuts = [
         string,
         "as a segment",
         ty,
-        text(TypToSegment.typ_to_segment(~settings=inline, info.ana)),
+        text(
+          TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings=inline,
+            info.ana,
+          ),
+        ),
       );
       check(
         bool,
@@ -401,6 +409,7 @@ let cuts = [
         String.is_substring(
           ~substring=ty,
           ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings={
               ...ExpToSegment.Settings.editable(~inline=true),
               cut_types: true,
@@ -442,7 +451,14 @@ let cuts = [
       let ty = doubled(9, int_ty());
       let exp = Exp.fresh(Asc(Exp.fresh(EmptyHole), ty));
       let settings = ExpToSegment.Settings.editable(~inline=true);
-      let whole = text(ExpToSegment.exp_to_segment(~settings, exp));
+      let whole =
+        text(
+          ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings,
+            exp,
+          ),
+        );
       check(
         int,
         "every Int",
@@ -459,6 +475,7 @@ let cuts = [
         is_cut(
           text(
             ExpToSegment.exp_to_segment(
+              ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings={
                 ...settings,
                 cut_types: true,
@@ -483,11 +500,11 @@ let cuts = [
     "a cut type differs only where the types do",
     `Quick,
     () => {
-      let differing = (~ctx=?, against, ty) => {
+      let differing = (~ctx=ExpToSegment.in_scope_everywhere, against, ty) => {
         let (segment, ids) =
           TypToSegment.typ_to_segment_with_diff_ids(
             ~settings=inline,
-            ~ctx?,
+            ~ctx,
             ~against,
             ty,
           );
@@ -742,6 +759,7 @@ let cut_law =
       /* Only of what is known to be short. */
       let differing = () =>
         TypToSegment.typ_to_segment_with_diff_ids(
+          ~ctx=ExpToSegment.in_scope_everywhere,
           ~settings=inline,
           ~against=QCheck_Util.shared_typ(steps),
           ty,
@@ -1045,7 +1063,13 @@ let walks = [
         String.length(pp) < 3000,
       );
       let seg =
-        text(TypToSegment.typ_to_segment(~settings=inline, sig_with_deep));
+        text(
+          TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings=inline,
+            sig_with_deep,
+          ),
+        );
       check(bool, "TypToSegment Sig is cut", true, is_cut(seg));
       check(bool, "TypToSegment Sig short", true, String.length(seg) < 3000);
       let (shown_seg, _) =
@@ -1059,6 +1083,7 @@ let walks = [
       let any_s =
         text(
           ExpToSegment.any_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
             ~settings=cut_settings,
             Typ(sig_with_deep),
           ),
@@ -1072,7 +1097,13 @@ let walks = [
           ),
         );
       let proof_s =
-        text(ExpToSegment.exp_to_segment(~settings=cut_settings, proof_exp));
+        text(
+          ExpToSegment.exp_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings=cut_settings,
+            proof_exp,
+          ),
+        );
       check(bool, "ExpToSegment ProofOf is cut", true, is_cut(proof_s));
       check(
         bool,
@@ -1097,7 +1128,13 @@ let walks = [
           ),
         );
       let deep_sig_s =
-        text(TypToSegment.typ_to_segment(~settings=inline, deep_of_sig));
+        text(
+          TypToSegment.typ_to_segment(
+            ~ctx=ExpToSegment.in_scope_everywhere,
+            ~settings=inline,
+            deep_of_sig,
+          ),
+        );
       check(bool, "DAG of Sig is cut", true, is_cut(deep_sig_s));
       check(
         bool,
@@ -1121,6 +1158,7 @@ let copy = (~shown, segment) => {
 let shown_result = src => {
   let (_, elab) = statics(src);
   ExpToSegment.exp_to_segment(
+    ~ctx=ExpToSegment.in_scope_everywhere,
     ~settings={
       ...ExpToSegment.Settings.of_core(~inline=true, CoreSettings.on),
       show_ascriptions: true,
@@ -1199,7 +1237,10 @@ let copied = [
         Exp.fresh(
           Asc(Exp.fresh(EmptyHole), doubled(~tuple=pair, 9, int_ty())),
         )
-        |> ExpToSegment.exp_to_segment(~settings)
+        |> ExpToSegment.exp_to_segment(
+             ~ctx=ExpToSegment.in_scope_everywhere,
+             ~settings,
+           )
         |> copy(~shown=true);
       check(bool, "cut", false, String.is_substring(text, ~substring="Int"));
       check(

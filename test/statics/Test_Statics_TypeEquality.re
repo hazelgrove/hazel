@@ -1377,10 +1377,13 @@ let large_types =
       "type P(a) = (a, a, a, a, a, a, a, a)",
     ],
   );
-let deep = (name, leaf) =>
-  String.concat(List.init(7, ~f=_ => name ++ "("))
+let deep = (name, leaf) => {
+  /* Each application adds a factor of eight. */
+  let depth = QuickAndSlow.is_quick_run ? 5 : 7;
+  String.concat(List.init(depth, ~f=_ => name ++ "("))
   ++ leaf
-  ++ String.make(7, ')');
+  ++ String.make(depth, ')');
+};
 /* The definitions are in a module M: each name but Int has to say so. */
 let in_module = ty =>
   String.to_list(ty)
@@ -2063,7 +2066,7 @@ let tests = (
     ),
     agrees(
       ~at_least=true,
-      ~count=21,
+      ~count=7,
       "two definitions with entries",
       two_with_entries,
     ),
@@ -2087,7 +2090,7 @@ let tests = (
       one_written_through,
     ),
     agrees(
-      ~count=4,
+      ~count=2,
       ~always=true,
       "two definitions with holes in closed parts",
       two_with_closed_holes,

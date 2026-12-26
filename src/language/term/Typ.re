@@ -67,7 +67,7 @@ let all_ids_temp = {
       term: exp.term,
       annotation: {
         ...IdTagged.IdTag.temp(),
-        called: IdTagged.called(exp),
+        called: IdTagged.names(exp),
       },
     }
     |> continue;
@@ -619,8 +619,8 @@ let also_called = (names: list(IdTagged.IdTag.called), ty: t): t =>
   };
 
 let rec names_of = (ty: t): list(IdTagged.IdTag.called) =>
-  switch (IdTagged.called(ty), term_of(ty)) {
-  | ([], TypParamAp(fn, arg)) =>
+  switch (IdTagged.names(ty), term_of(ty)) {
+  | (Names([]), TypParamAp(fn, arg)) =>
     List.map(names_of(fn), ~f=({ args, _ } as called) =>
       {
         ...called,
@@ -628,7 +628,8 @@ let rec names_of = (ty: t): list(IdTagged.IdTag.called) =>
       }
     )
   /* No other form is made of what a name stands for in part. */
-  | (names, _) => names
+  | (Names(names), _) => names
+  | (Disagree(_), _) => []
   };
 
 /* [ty] with [f] of the arguments of the names it was written by. */
@@ -647,9 +648,15 @@ let map_names = (~f: t => t, ty: t): t =>
     )
   };
 
+let is_nameless = (ty: t): bool =>
+  switch (IdTagged.names(ty)) {
+  | Names([]) => true
+  | Names([_, ..._])
+  | Disagree(_) => false
+  };
+
 /* Whether [ty] or a part of it was written by a name. */
-let has_names: t => bool =
-  somewhere(ty => !List.is_empty(IdTagged.called(ty)));
+let has_names: t => bool = somewhere(ty => !is_nameless(ty));
 
 /* [ty] without the names that it and its parts were written by. */
 let nameless = (ty: t): t =>
@@ -657,10 +664,7 @@ let nameless = (ty: t): t =>
     ? map_term(
         ~f_typ=
           TypWalk.once((continue, ty) =>
-            continue(
-              List.is_empty(IdTagged.called(ty))
-                ? ty : IdTagged.with_called([], ty),
-            )
+            continue(is_nameless(ty) ? ty : IdTagged.with_called([], ty))
           ),
         ty,
       )
@@ -1074,11 +1078,11 @@ let rec path_of = (~labels=[], ty: t): option((TyVar.t, list(string))) =>
    path `I.T`, projected from the module `I`, `this.I.T`. Inside a signature in
    [ty] the member is as many signatures further out. */
 let to_member_refs =
-    (~siblings: list((TyVar.t, Grammar.member_root))): (t => t) => {
+    (~siblings: Ctx.TyVarMap.t(Grammar.member_root)): (t => t) => {
   let reference = (~up: int, ty: t): option(t) => {
     let (_, rewrap) = unwrap(ty);
     Option.bind(path_of(ty), ~f=((x, labels)) =>
-      List.Assoc.find(siblings, x, ~equal=TyVar.equal)
+      Ctx.TyVarMap.find(siblings, x)
       |> Option.map(~f=root =>
            TypeMember({
              up,
@@ -1090,9 +1094,7 @@ let to_member_refs =
     );
   };
   let mentions_one = ty =>
-    List.exists(mentioned_vars(ty), ~f=x =>
-      List.Assoc.mem(siblings, x, ~equal=TyVar.equal)
-    );
+    List.exists(mentioned_vars(ty), ~f=Ctx.TyVarMap.mem(siblings));
   let visits_at = visits_by_depth();
   let rec at_depth = (~up: int): (t => t) => {
     let visits = visits_at(up);
@@ -1152,16 +1154,19 @@ let to_member_refs =
 };
 
 let of_member_refs =
-    (~siblings: list((TyVar.t, Grammar.member_root))): (t => t) =>
+    (~siblings: Ctx.TyVarMap.t(Grammar.member_root)): (t => t) => {
+  let names = Hashtbl.Poly.create();
+  Ctx.TyVarMap.iteri(siblings, ~f=(~key as x, ~data as root) =>
+    Hashtbl.set(names, ~key=root, ~data=x)
+  );
   map_member_refs(~f=({ root, path, _ }, ty) => {
     let (_, rewrap) = unwrap(ty);
-    List.find(siblings, ~f=((_, root')) =>
-      Grammar.equal_member_root(root, root')
-    )
-    |> Option.value_map(~default=ty, ~f=((x, _)) =>
+    Hashtbl.find(names, root)
+    |> Option.value_map(~default=ty, ~f=x =>
          term_of(project(Var(x) |> temp, path)) |> rewrap
        );
   });
+};
 
 /* What a type may have to do with a path that starts at a value or a type of
    it, as far as it is written: whether it has members, or it cannot be known
@@ -3189,7 +3194,8 @@ let written_apart_by =
       Sig.items(s)
       |> List.filter_map(~f=(item: Sig.t) =>
            switch (item.term) {
-           | SigType(_, tp, _) => List.hd(flatten_tpat(tp))
+           | SigType(_, tp, _) =>
+             TPat.alias_head(tp) |> Option.map(~f=((x, _, _)) => x)
            | SigLet(_)
            | SigModule(_)
            | Invalid(_)
@@ -3197,7 +3203,6 @@ let written_apart_by =
            | MultiHole(_) => None
            }
          )
-      |> List.filter_map(~f=TPat.tyvar_of_utpat)
     /* Only a signature declares members. */
     | _ => []
     };
@@ -5319,7 +5324,7 @@ let has_projection: t => bool =
 let leave_scope =
     (
       ~on_hidden=ignore,
-      ~keep: list(TyVar.t)=[],
+      ~keep: TyVar.t => bool=_ => false,
       ~inner: Ctx.t,
       ~outer: Ctx.t,
       ty: t,
@@ -5328,21 +5333,26 @@ let leave_scope =
   if (!has_projection(ty)) {
     ty;
   } else {
-    let escaping =
-      Ctx.added_bindings(inner, outer).entries
-      |> List.filter_map(
-           ~f=
-             fun
-             | Ctx.VarEntry({ name, _ })
-             | TVarEntry({ name, kind: Singleton(_), _ }) => Some(name)
-             | TVarEntry({ kind: Abstract | Called(_), _ })
-             | ConstructorEntry(_)
-             | LivelitEntry(_) => None,
-         );
+    /* Looked up, as there can be many bindings between the two, and this is
+       asked for each member of a module. */
+    let bound_in = (ctx: Ctx.t, root: TyVar.t): option(Id.t) =>
+      switch (
+        Ctx.lookup_var_named(ctx, root),
+        Ctx.lookup_tvar_entry(ctx, root),
+      ) {
+      | (Some({ id, _ }), _)
+      | (None, Some({ id, kind: Singleton(_), _ })) => Some(id)
+      | (None, Some({ kind: Abstract | Called(_), _ }) | None) => None
+      };
     let escaping_name = path =>
-      List.find(free_vars(path), ~f=root =>
-        List.mem(escaping, root, ~equal=TyVar.equal)
-        && !List.mem(keep, root, ~equal=TyVar.equal)
+      List.find(
+        free_vars(path),
+        ~f=root => {
+          let bound = bound_in(inner, root);
+          Option.is_some(bound)
+          && !Option.equal(Id.equal, bound, bound_in(outer, root))
+          && !keep(root);
+        },
       );
     let escapes = path => Option.is_some(escaping_name(path));
     let leaves = path =>
@@ -5479,6 +5489,17 @@ let sig_module_member_names = (ctx: Ctx.t, items: list(Sig.t)): list(Var.t) => {
       Sig.find_type_def,
     );
 };
+
+let rec spell_out = (~def: TyVar.t => option(t), ty: t): t =>
+  switch (
+    List.find_map(free_vars(ty), ~f=x =>
+      Option.map(def(x), ~f=defined => (x, defined))
+    )
+  ) {
+  | Some((x, defined)) =>
+    spell_out(~def, subst(defined, Var(x) |> TPat.fresh, ty))
+  | None => ty
+  };
 
 /* Where in a type a function is: under the value members [members], at [ty]. */
 [@deriving (show({ with_path: false }), sexp, yojson, eq)]
@@ -7823,120 +7844,11 @@ and match_within = (~filled, t1, t2) => {
 let match_synswitch = (t1: t, t2: t): t =>
   match_with(~filled=TypWalk.visits(), t1, t2);
 
-/* [met], the meet of [a] and [b], by the names that both were written by. [args]:
-   what the arguments of names have been found to share, as those of a name are
-   in its type again, with names of their own. */
-let rec shared_names_with = (~args, ctx: Ctx.t, ~met: t, a: t, b: t): t => {
-  /* Without how a token was spelled, which `::` does not keep. */
-  let written = ty => all_ids_temp(strip_wrappers(ty));
-  if (is_unknown(a)
-      || is_unknown(b)
-      || equal_with_annotations(written(a), written(b))) {
-    met;
-  } else {
-    /* A normal form has the names of all its parts. */
-    let (a, b) = (normalize(ctx, a), normalize(ctx, b));
-    let ty = together(~visits=TypWalk.visits(), ~args, ctx, a, b);
-    /* A recursive type can be unfolded further in one, its parts elsewhere. */
-    equal_up_to_aliases(ctx, ty, met)
-      ? ty : with_shared(~args, ctx, a, b, normalize(ctx, met));
-  };
-}
-/* Two normal forms, part by part. */
-and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
-  let (a, b) = (strip_wrappers(a), strip_wrappers(b));
-  let find = () =>
-    switch (term_of(a), term_of(b)) {
-    | (Unknown(_), _) => b
-    | (_, Unknown(_)) => a
-    | (Rec(tp, x) | Poly(tp, x), Rec(tp', y) | Poly(tp', y)) =>
-      let xs = TPat.tyvars_of(tp);
-      switch (shared_binders(ctx, tp', y, tp, x)) {
-      | Some((tp, y, x))
-          when List.equal(TyVar.equal, xs, TPat.tyvars_of(tp)) =>
-        let visits = TypWalk.under(xs, visits);
-        let args = TypWalk.under(xs, args);
-        let body = together(~visits, ~args, bind_apart(ctx, tp), x, y);
-        TypWalk.map_parts(_ => body, a);
-      | Some(_)
-      | None => a
-      };
-    /* In any other form by order; shared_names_with finds what does not fit. */
-    | _ =>
-      let others = ref(parts(b));
-      let part = x =>
-        switch (others^) {
-        | [y, ...rest] =>
-          others := rest;
-          together(~visits, ~args, ctx, x, y);
-        | [] => x
-        };
-      TypWalk.map_parts(part, a);
-    };
-  let named = () => with_shared(~args, ctx, a, b, find());
-  phys_equal(a, b) ? a : TypWalk.visit_pair(visits, a, b, named);
-}
-/* [ty] by the names in the lists of both, or in the only list; if none is in
-   both, by a `?` with two that disagree: of the last of each list, which stay
-   however many types meet, the first two by where their paths start. */
-and with_shared = (~args, ctx: Ctx.t, a: t, b: t, ty: t): t => {
-  let called = (name, args): IdTagged.IdTag.called => {
-    name,
-    args,
-  };
-  let same_name = (x: IdTagged.IdTag.called, y: IdTagged.IdTag.called) => {
-    let arg = (x, y) =>
-      TypWalk.visit_pair(args, x, y, () =>
-        meet(ctx, x, y)
-        |> Option.map(~f=met => shared_names_with(~args, ctx, ~met, x, y))
-      );
-    switch (List.map2(x.args, y.args, ~f=arg)) {
-    | Ok(args) when !is_unknown(x.name) && fast_equal(x.name, y.name) =>
-      Option.all(args) |> Option.map(~f=called(x.name))
-    | Ok(_)
-    | Unequal_lengths => None
-    };
-  };
-  let last = (names): list(t) => {
-    let { name, args }: IdTagged.IdTag.called = List.last_exn(names);
-    is_unknown(name) ? args : [name];
-  };
-  let key = path => (
-    Option.map(long_path_root(path), ~f=TyVar.written),
-    TypHash.hash(path),
-  );
-  let compare = (x, y) => Poly.compare(key(x), key(y));
-  let names =
-    switch (IdTagged.called(a), IdTagged.called(b)) {
-    | ([], names)
-    | (names, []) => names
-    | (xs, ys) =>
-      switch (
-        List.filter_map(xs, ~f=x => List.find_map(ys, ~f=same_name(x)))
-      ) {
-      | [_, ..._] as both => both
-      | [] =>
-        let names = List.dedup_and_sort(last(xs) @ last(ys), ~compare);
-        [called(Unknown(Internal) |> temp, List.take(names, 2))];
-      }
-    };
-  IdTagged.with_called(names, ty);
-};
-
-let shared_names = (ctx: Ctx.t, ~met: t, a: t, b: t): t =>
-  shared_names_with(~args=TypWalk.visits(), ctx, ~met, a, b);
-
-let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
-  List.fold_left(
-    ~f=
-      (acc, ty) => {
-        let* acc = acc;
-        let+ met = meet(ctx, ty, acc);
-        shared_names(ctx, ~met, ty, acc);
-      },
-    ~init=Some(empty),
-    ts,
-  );
+let all_consistent = (ctx: Ctx.t, tys: list(t)): bool =>
+  List.fold(tys, ~init=Some(temp(Unknown(Internal))), ~f=(met, ty) =>
+    Option.bind(met, ~f=meet(ctx, ty))
+  )
+  |> Option.is_some;
 
 let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   Option.is_some(meet(ctx, ty1, ty2));
@@ -7946,9 +7858,6 @@ let is_consistent = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
 let is_more_precise = (ctx: Ctx.t, ty1: t, ty2: t): bool =>
   found_meet(ctx, ty1, ty2)
   |> Option.exists(~f=({ is1, _ }: met) => Lazy.force(is1));
-
-let called_as = (ctx: Ctx.t, a: t, b: t): t =>
-  is_more_precise(ctx, a, b) ? shared_names(ctx, ~met=a, a, b) : a;
 
 /* Whether [ty] is its own head whatever the ctx: unfold_recursive and
    weak_head_normalize leave it as it is. */
@@ -8374,6 +8283,182 @@ let pretty_print = (ty: t): string =>
 let pretty_print_short = (ty: t): string =>
   is_written_within(max_shown, ty) ? pretty_print(ty) : "…";
 
+/* How many parts [ty] is written with, one in two places counted twice, which a
+   float has room for. */
+let written_size: t => float = {
+  /* VALID for good: it depends on the type alone. */
+  let table = ObjectTable.create();
+  let rec go = ty =>
+    ObjectTable.find_or_add(table, ty, () =>
+      List.sum((module Float), parts(ty), ~f=go) +. 1.
+    );
+  go;
+};
+let written_binders = (tp: TPat.t): list(string) =>
+  List.map(TPat.tyvars_of(tp), ~f=TyVar.written);
+
+/* [met], the meet of [a] and [b], by the names that both were written by. [args]:
+   what the arguments of names have been found to share, as those of a name are
+   in its type again, with names of their own. */
+let rec shared_names_with = (~args, ctx: Ctx.t, ~met: t, a: t, b: t): t => {
+  /* Without how a token was spelled, which `::` does not keep. */
+  let written = ty => all_ids_temp(strip_wrappers(ty));
+  if (is_unknown(a)
+      || is_unknown(b)
+      || equal_with_annotations(written(a), written(b))) {
+    met;
+  } else {
+    /* A normal form has the names of all its parts. */
+    let (a, b) = (normalize(ctx, a), normalize(ctx, b));
+    let ty = together(~visits=TypWalk.visits(), ~args, ctx, a, b);
+    /* The first is quicker, and does not see one type unfolded differently. */
+    let is_met = ty =>
+      equal_up_to_aliases(ctx, ty, met)
+      || is_more_precise(ctx, ty, met)
+      && is_more_precise(ctx, met, ty);
+    is_met(ty)
+      ? ty
+      : with_shared(
+          ~args,
+          ctx,
+          a,
+          b,
+          written_shorter(ctx, a, b)
+          |> Option.filter(~f=is_met)
+          |> Option.value_or_thunk(~default=() => normalize(ctx, met)),
+        );
+  };
+}
+/* Of two normal forms, the one that says all that both say; if both do, the one
+   written shorter, then the first by its text, whichever came first. */
+and written_shorter = (ctx: Ctx.t, a: t, b: t): option(t) => {
+  let key = x => (written_size(x), pretty_print(x));
+  let says_all = (x, y) => is_more_precise(ctx, x, y);
+  switch (says_all(a, b), says_all(b, a)) {
+  | (true, true) => Some(Poly.compare(key(b), key(a)) < 0 ? b : a)
+  | (true, false) => Some(a)
+  | (false, true) => Some(b)
+  | (false, false) => None
+  };
+}
+/* Two normal forms, part by part. */
+and together = (~visits, ~args, ctx: Ctx.t, a: t, b: t): t => {
+  let (a, b) = (strip_wrappers(a), strip_wrappers(b));
+  let shorter = lazy(fast_equal(a, b) ? None : written_shorter(ctx, a, b));
+  let find = () =>
+    switch (term_of(a), term_of(b)) {
+    | (Unknown(_), _) => b
+    | (_, Unknown(_)) => a
+    /* One can be unfolded further, its parts elsewhere than in the other. */
+    | (Rec(_), _)
+    | (_, Rec(_)) when Option.is_some(Lazy.force(shorter)) =>
+      Option.value(Lazy.force(shorter), ~default=a)
+    | (Rec(tp, _) | Poly(tp, _), Rec(tp', _) | Poly(tp', _))
+        when Poly.compare(written_binders(tp'), written_binders(tp)) < 0 =>
+      together(~visits, ~args, ctx, b, a)
+    | (Rec(tp, x) | Poly(tp, x), Rec(tp', y) | Poly(tp', y)) =>
+      /* The binder of [a], whatever is called like it around it. */
+      let (_, tp, x) = under_binder(ctx, tp, x);
+      switch (shared_binders(ctx, tp', y, tp, x)) {
+      | Some((shared, y, x)) =>
+        let xs = TPat.tyvars_of(shared);
+        let visits = TypWalk.under(xs, visits);
+        let args = TypWalk.under(xs, args);
+        let body = together(~visits, ~args, bind_apart(ctx, shared), x, y);
+        let (term, rewrap) = unwrap(a);
+        switch (term) {
+        | Rec(_) => rewrap(Rec(shared, body))
+        /* The only other form with a binder here. */
+        | _ => rewrap(Poly(shared, body))
+        };
+      | None => a
+      };
+    /* In any other form by order; shared_names_with finds what does not fit. */
+    | _ =>
+      let others = ref(parts(b));
+      let part = x =>
+        switch (others^) {
+        | [y, ...rest] =>
+          others := rest;
+          together(~visits, ~args, ctx, x, y);
+        | [] => x
+        };
+      TypWalk.map_parts(part, a);
+    };
+  let named = () => with_shared(~args, ctx, a, b, find());
+  phys_equal(a, b) ? a : TypWalk.visit_pair(visits, a, b, named);
+}
+/* [ty] by the names in the lists of both, or in the only list; if none is in
+   both, by two that disagree: of the last of each list, which stay however many
+   types meet, the first two by where their paths start. */
+and with_shared = (~args, ctx: Ctx.t, a: t, b: t, ty: t): t => {
+  let called = (name, args): IdTagged.IdTag.called => {
+    name,
+    args,
+  };
+  let same_name = (x: IdTagged.IdTag.called, y: IdTagged.IdTag.called) => {
+    let arg = (x, y) =>
+      TypWalk.visit_pair(args, x, y, () =>
+        meet(ctx, x, y)
+        |> Option.map(~f=met => shared_names_with(~args, ctx, ~met, x, y))
+      );
+    switch (List.map2(x.args, y.args, ~f=arg)) {
+    | Ok(args) when fast_equal(x.name, y.name) =>
+      Option.all(args) |> Option.map(~f=called(x.name))
+    | Ok(_)
+    | Unequal_lengths => None
+    };
+  };
+  let last = (names: IdTagged.IdTag.names): list(t) =>
+    switch (names) {
+    | Names(names) =>
+      List.last(names)
+      |> Option.map(~f=({ name, _ }: IdTagged.IdTag.called) => name)
+      |> Option.to_list
+    | Disagree(names) => names
+    };
+  let key = path => (
+    Option.map(long_path_root(path), ~f=TyVar.written),
+    TypHash.hash(path),
+  );
+  let compare = (x, y) => Poly.compare(key(x), key(y));
+  let names: IdTagged.IdTag.names =
+    switch (IdTagged.names(a), IdTagged.names(b)) {
+    | (Names([]), names)
+    | (names, Names([])) => names
+    | (xs, ys) =>
+      switch (
+        List.filter_map(IdTagged.called(a), ~f=x =>
+          List.find_map(IdTagged.called(b), ~f=same_name(x))
+        )
+      ) {
+      | [_, ..._] as both => Names(both)
+      | [] =>
+        let names = List.dedup_and_sort(last(xs) @ last(ys), ~compare);
+        Disagree(List.take(names, 2));
+      }
+    };
+  IdTagged.with_names(names, ty);
+};
+
+let shared_names = (ctx: Ctx.t, ~met: t, a: t, b: t): t =>
+  shared_names_with(~args=TypWalk.visits(), ctx, ~met, a, b);
+
+let meet_all = (~empty: t, ctx: Ctx.t, ts: list(t)): option(t) =>
+  List.fold_left(
+    ~f=
+      (acc, ty) => {
+        let* acc = acc;
+        let+ met = meet(ctx, ty, acc);
+        shared_names(ctx, ~met, ty, acc);
+      },
+    ~init=Some(empty),
+    ts,
+  );
+
+let called_as = (ctx: Ctx.t, a: t, b: t): t =>
+  is_more_precise(ctx, a, b) ? shared_names(ctx, ~met=a, a, b) : a;
+
 let as_shown = (ty: t): t =>
   map_term(
     ~f_typ=
@@ -8401,54 +8486,28 @@ let all_ids = (ty: t): list(Id.t) => {
       },
       ty: t,
     );
-  let rec collect_ann_ids = (ty: t) => {
-    switch (term_of(ty)) {
-    | Sum(variants) =>
-      List.iter(
-        ~f=
-          fun
-          | ConstructorMap.Variant(_, ann, opt) => {
-              ids := ann.ids @ ids^;
-              Option.iter(~f=collect_ann_ids, opt);
-            }
-          | BadEntry(t) => collect_ann_ids(t),
-        variants,
-      )
-    | Arrow(t1, t2)
-    | ProdExtension(t1, t2)
-    | Path(Instantiate(t1, t2) | Narrow(t1, t2))
-    | TypParamAp(t1, t2) =>
-      collect_ann_ids(t1);
-      collect_ann_ids(t2);
-    | ProdProjection(t, _)
-    | List(t)
-    | Parens(t)
-    | Projector(_, t)
-    | Rec(_, t)
-    | Poly(_, t)
-    | TypAbs(_, t) => collect_ann_ids(t)
-    | Prod(ts) =>
-      List.iter(~f=entry => collect_ann_ids(TupleEntry.value(entry)), ts)
-    | TypTuple(ts) => List.iter(~f=collect_ann_ids, ts)
-    | Unknown(_)
-    | Atom(_)
-    | DrvQuoteTy(_)
-    | Deferral
-    | Label(_)
-    | Var(_)
-    | Path(Literal(_))
-    | TypeMember(_)
-    | ProofOf(_) => ()
-    /* Syntactic, not `Sig.members`: an item whose name is a hole still
-       prints. */
-    | Sig(s) =>
-      List.iter(
-        ~f=item => Option.iter(~f=collect_ann_ids, Sig.typ_of_item(item)),
-        Sig.items(s),
-      )
-    };
-  };
-  collect_ann_ids(ty);
+  /* The annotations of a sum's variants are not terms', wherever the sum is:
+     also inside a malformed label, a hole, a proposition or a signature. */
+  let _: t =
+    map_term(
+      ~f_typ=
+        (continue, t) => {
+          switch (term_of(t)) {
+          | Sum(variants) =>
+            List.iter(
+              ~f=
+                fun
+                | ConstructorMap.Variant(_, ann, _) => ids := ann.ids @ ids^
+                | BadEntry(_) => (),
+              variants,
+            )
+          /* Only a sum has variants. */
+          | _ => ()
+          };
+          continue(t);
+        },
+      ty,
+    );
   ids^;
 };
 

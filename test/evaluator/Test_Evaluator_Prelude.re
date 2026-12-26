@@ -518,6 +518,7 @@ let full_preservation_test = (uexp: TermBase.exp_t): unit => {
 let printed_with_ascriptions = (exp: Language.Exp.t): string =>
   Haz3lcore.ExpToSegment.(
     exp_to_segment(
+      ~ctx=in_scope_everywhere,
       ~settings={
         ...
           Settings.of_core(
