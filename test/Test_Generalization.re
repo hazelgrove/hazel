@@ -568,9 +568,73 @@ let reuse = [
   test_case("1,000 definitions and one edit", `Slow, () => reused(1000)),
 ];
 
+let nested_error = depth => {
+  let rec loop = (i, arg) =>
+    if (i == depth) { "(" ++ arg ++ ", oops)" } else {
+      let n = Int.to_string(i);
+      "let f" ++ n ++ " = fun x" ++ n ++ " -> " ++ loop(i+1, "x" ++ n)
+      ++ " in f" ++ n ++ "(" ++ arg ++ ")";
+    };
+  loop(0, "true");
+};
+
+let measurements = () => {
+  let timed = f => {
+    let t = Stdlib.Sys.time();
+    let _ = f();
+    (Stdlib.Sys.time() -. t) *. 1000.;
+  };
+  let measure = (label, f) => {
+    let runs = List.init(5, ~f=_ => f());
+    let median = l => List.nth_exn(List.sort(l, ~compare=Float.compare), 2);
+    Stdio.printf("%s %.2f %.2f ms\n%!", label, median(List.map(runs, ~f=fst)), median(List.map(runs, ~f=snd)));
+  };
+  List.iter(["", "type T = Int in "], ~f=prefix => {
+    let program = AtOnce.exp(prefix ++ String.concat(List.init(100, ~f=i =>
+        Printf.sprintf("let f%d = fun x -> (x,%d) in ", i, i+1000))) ++ "0");
+    measure(prefix ++ "100 cold/edit", () => {
+      let e = Exp.replace_all_ids(program);
+      let edited = Incremental.replace_int_lit(~from=1050, ~to_=9999, e);
+      let cold = timed(() => Test_Inference.checked(e));
+      (cold, timed(() => Test_Inference.checked(edited)));
+    });
+  });
+  let mistake = AtOnce.exp(nested_error(7));
+  measure("seven nested", () => {
+    let e = Exp.replace_all_ids(mistake);
+    (timed(() => Test_Inference.checked(e)), 0.);
+  });
+  let pairs = List.init(60, ~f=_ => "(1,2)") |> String.concat(~sep=",");
+  let (m, e) = Test_Inference.checked(AtOnce.exp("let go = fun (n : Int) -> if n < 1 then 0 else let h = fun x -> (let y = (" ++ pairs ++ ") in x) in 1 + go(n - 1) in go(100)"));
+  check(list(string), "loop", [], messages(m));
+  measure("100 closures", () => (timed(() => Written.result(e)),0.));
+};
+
+let repairs = [
+ test_case("timings", `Slow, measurements),
+ test_case("an independent mark preserves the scheme", `Quick, () => {
+    let (m, e) = Test_Inference.checked(AtOnce.exp(nested_error(3)));
+    check(bool,"unbound",true,!List.is_empty(messages(m)));
+    switch(e.term) {
+    | Let(_,def,_) => check(bool,"outer",true,Written.inserts(def))
+    | _ => fail("expected let")
+    };
+  }),
+ test_case("the marked sibling does not change id(1)", `Quick, () => {
+   let (m, _) = Written.checked("let id(x) = x in let a = (id(1),oops) in a");
+   check(bool,"unbound",true,!List.is_empty(messages(m)));
+   let info = List.find_exn(Test_ImplicitQuantificationDisplay.exp_infos_of_map(m), ~f=info =>
+     switch (info.user_term.term) {
+     | Ap(_) => true
+     | _ => false
+     });
+   check(string,"call", "Int",Written.text_of(~show_implicit_quantifiers=false, info.typ_ctx, info.syn_ty));
+ }),
+];
+
 let tests = (
   "Generalization",
-  reuse
+  repairs @ reuse
   @ [test_case("cost of repeated uses", `Slow, cost)]
   @ laws
   @ [

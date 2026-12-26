@@ -3,6 +3,7 @@ open Util;
 /* What is known of the unknowns of a definition, and the uses that have been
    refused, by the id of the expression. */
 type known = {
+  prior: StaticsBase.Map.t,
   gradual: bool,
   computed: bool,
   /* Only when arguments default, the previous walk can still say which
@@ -15,6 +16,7 @@ type known = {
   refused: Id.Map.t(list((Id.t, Mark.missing))),
 };
 let nothing_known = {
+  prior: Id.Map.empty,
   gradual: false,
   computed: false,
   display: None,
@@ -33,7 +35,6 @@ type use = {
 type t = {
   generalize: bool,
   infer_parameters: bool,
-  mutable failed: bool,
   mutable inferred_use: bool,
   mutable parameters: list(Id.t),
   root: Id.t,
@@ -159,7 +160,6 @@ let displayed = (t: t, ctx, site) => {
 
 let computed = (t: t) => t.known.computed;
 let variables = (t: t) => t.known.variables;
-let note_error = (t: t) => t.failed = true;
 
 /* Try a parameter at an open type only where nothing says its type.
    A constraint closes it back to the original gradual parameter. Making
@@ -517,7 +517,6 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
     let t = {
       generalize,
       infer_parameters: generalize || standalone,
-      failed: false,
       inferred_use: false,
       parameters: [],
       root,
@@ -530,21 +529,24 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
       walked,
     };
     let (info: Info.exp, _, map) as result = walk(t);
-    /* A subpattern or label can require ? even when its containing
-       expression has no marks. Read the errors already recorded in
-       the walk, including the children of transparent projectors. */
-    if (!discarded(t)
-        && (!List.is_empty(known.variables) || t.inferred_use)
-        && !t.failed
-        && Id.Map.exists(map, ~f=Info.is_error)) {
-      t.failed = true;
-    };
+    /* Compare sites with the walk before solving. An unbound name, for
+       example, was already marked with the arguments still open. Retrying
+       that error at every enclosing function both loses their types and
+       multiplies the walks. Include subpatterns and labels, whose marks
+       need not reach the enclosing expression. */
+    let introduced =
+      !discarded(t)
+      && (!List.is_empty(known.variables) || t.inferred_use)
+      && Id.Map.existsi(map, ~f=(~key, ~data) =>
+           Info.is_error(data)
+           && !Option.exists(Id.Map.find(known.prior, key), ~f=Info.is_error)
+         );
     switch (t.uses) {
-    | _ when t.failed && !List.is_empty(known.variables) =>
+    | _ when introduced && !List.is_empty(known.variables) =>
       /* A use such as x.a can require a dynamic type without giving a
          type to x. Check it as before instead of introducing a mark. */
       go(false, 1, nothing_known)
-    | [] when t.failed && t.inferred_use && !known.gradual =>
+    | [] when introduced && t.inferred_use && !known.gradual =>
       /* Even one successful inference can introduce an error at a
          join. In "if true then 0 else id(false)" the old id returned
          ?. Use that instance when the sharper one fails. */
@@ -599,7 +601,7 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
       };
       (result, t.facts);
     | [_, ..._] =>
-      go(generalize, walks + 1, next(t, ctx, info.elab_syn_ty, map))
+      go(generalize, walks + 1, {...next(t, ctx, info.elab_syn_ty, map), prior: map})
     };
   };
   go(

@@ -1156,9 +1156,6 @@ and uexp_to_info_map_core =
       label_inference,
       inferred_label,
     };
-    if (!List.is_empty(marks)) {
-      Inference.note_error(definition);
-    };
     (info, elab_term, add_info(Exp.info_ids(user_term), InfoExp(info), m));
   };
   /* Whether [add] finds that an expression of type [ty] fits ana. */
