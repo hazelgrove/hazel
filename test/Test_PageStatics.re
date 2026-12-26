@@ -543,6 +543,7 @@ let pending_inspector = () => {
   };
   check("let x = 1 in x¦", "Variable reference");
   check("123¦", "Number literal");
+  check("let m = (length=1,x=2) in m.le¦", "Label");
 };
 /* One evaluation is already in flight when a new edit defers checking.
    Run the same edit both ways. Deliver the result before or after a move

@@ -7,6 +7,9 @@ type piece = {
   side: Util.Direction.t,
   relation,
 };
+/* The piece itself. A label still indicates its label before the
+   decoration rule points to the projection instead. */
+let for_syntax: ZipperBase.t => option(piece);
 let for_decoration: ZipperBase.t => option(piece);
 let for_index: ZipperBase.t => option(piece);
 let direction: ZipperBase.t => option(Util.Direction.t);

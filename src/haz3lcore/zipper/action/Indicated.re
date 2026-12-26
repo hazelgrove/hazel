@@ -166,11 +166,13 @@ let indicated =
   };
 };
 
+/* Before the projection borrows its label's indication. */
+let for_syntax = z => indicated(~no_ws=true, ~ign=Piece.is_secondary, z);
+
 /* For visual decoration (caret side, arms, projector/refractor highlighting).
    Ignores secondary. Used by CaretDec, Arms, CodeEditable. */
 let for_decoration = (z: ZipperBase.t): option(piece) =>
-  indicated(~no_ws=true, ~ign=Piece.is_secondary, z)
-  |> Option.map(~f=label_to_dot(z));
+  for_syntax(z) |> Option.map(~f=label_to_dot(z));
 
 /* For identity/direction queries that always need an answer, even in
    whitespace. Ignores secondary but returns them as fallback. */

@@ -74,11 +74,20 @@ module Model = {
     {
       info: Indicated.ci_of(model.editor.state.zipper, info_map),
       checking:
-        PageStatics.checking(
-          ~terms=model.editor.syntax.terms,
-          ~id=?Option.map(indicated_piece, ~f=Piece.id),
-          info_map,
-        ),
+        if (PageStatics.pending(info_map)) {
+          let id =
+            Indicated.for_syntax(model.editor.state.zipper)
+            |> Option.map(~f=({ piece, _ }: Indicated.piece) =>
+                 Piece.id(piece)
+               );
+          PageStatics.checking(
+            ~terms=model.editor.syntax.terms,
+            ~id?,
+            info_map,
+          );
+        } else {
+          None;
+        },
       inspected: Indicated.presented_ci(model.editor.state.zipper, info_map),
       entry_value: Indicated.entry_value(model.editor.state.zipper, info_map),
       implied_hole: Lazy.from_val(None),
