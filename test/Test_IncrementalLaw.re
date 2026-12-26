@@ -665,6 +665,7 @@ type local_edit =
   | Head
   | Unfinished
   | Broken
+  | ClosingComment
   | Replace;
 let local_edits = (edit, n, (index, digit)) => {
   let root = Sort.Exp;
@@ -682,7 +683,25 @@ let local_edits = (edit, n, (index, digit)) => {
           Zipper.zip(z),
         ),
       );
+  let at = (row, col) =>
+    EditorWork.perform(
+      z,
+      [
+        Move(
+          Point(
+            {
+              row,
+              col,
+            },
+            None,
+          ),
+        ),
+      ],
+    );
   switch (edit) {
+  | ClosingComment =>
+    /* The last member's trailing comment can share the brace's line. */
+    ignore(draw_edits(at(n + 5, 0), [Insert("#"), Insert(digit)]))
   | Head =>
     let name = "x" ++ string_of_int(index);
     let (z, _) = draw_edits(after_token(z, name), [Insert(digit)]);
@@ -699,22 +718,7 @@ let local_edits = (edit, n, (index, digit)) => {
        member, where the enclosing module determines its precedence. */
     let row = n + 2;
     let col = String.length(List.nth_exn(String.split_lines(source), row));
-    let at =
-      EditorWork.perform(
-        z,
-        [
-          Move(
-            Point(
-              {
-                row,
-                col,
-              },
-              None,
-            ),
-          ),
-        ],
-      );
-    let (z, _) = draw_edits(at, [Insert(digit)]);
+    let (z, _) = draw_edits(at(row, col), [Insert(digit)]);
     require("changed the last in", contains(z, "in" ++ digit));
   | Replace =>
     let select = (row, col) =>
@@ -748,6 +752,7 @@ let nested_edits =
       (Unfinished, "leave a local definition unfinished"),
       (Replace, "replace a chain and restore it"),
       (Broken, "turn the last in into a name"),
+      (ClosingComment, "comment on the closing line"),
     ],
     ~f=((edit, description)) => {
       let law = (speed_level, n) =>

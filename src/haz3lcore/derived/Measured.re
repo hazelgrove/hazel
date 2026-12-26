@@ -1122,7 +1122,9 @@ module Partition = {
       | Some(RunLines(lo, hi)) =>
         name(b, lv.spans[k].anchor);
         push_range(b, lv.pieces, r0, lo);
-        for (i in lo to hi - 1) {
+        /* A comment at the end of the last member can belong to the
+           closing brace's line, which the foot emits separately. */
+        for (i in lo to min(hi, r1) - 1) {
           push_line(b, lv.pieces[i]);
         };
         push_range(b, lv.pieces, hi, r1);
