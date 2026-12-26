@@ -109,7 +109,7 @@ let faults = (z: Zipper.t): list(string) => {
 
 let law =
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=100,
     ~count=1000,
     "edits keep the caret in a token, and delete what is selected or next",
     QCheck.pair(
@@ -130,9 +130,31 @@ let law =
           fault,
           text(z),
         );
-      /* Select All must reach the same end with the same pieces as a
-         selection extended from the start, including after a partial
-         selection across delimiters. Reassembly can mint fresh grout. */
+      switch (faults(z)) {
+      | [fault, ..._] => fail(actions, fault)
+      | [] =>
+        switch (faults(Test_RoundtripFuzz.apply(z, select))) {
+        | [fault, ..._] => fail(actions @ [select], fault)
+        | [] => true
+        }
+      };
+    },
+  );
+
+/* Select All must reach the same end with the same pieces as a selection
+   extended from the start, also from a selection across delimiters.
+   Reassembly can mint fresh grout. */
+let select_all_law =
+  QuickAndSlow.law(
+    ~quick=20,
+    ~count=1000,
+    "Select All gives what extending from the start does",
+    Test_RoundtripFuzz.edits_of(programs),
+    ((start, _, _) as case) => {
+      let (actions, z) =
+        Test_RoundtripFuzz.(
+          edited(programs, ~edit=n => [wide_action_of(n)], case)
+        );
       let all = Select.all(z);
       let walked = z |> Zipper.unselect |> Move.to_start |> Select.to_end;
       let without_content = (z: Zipper.t) => {
@@ -142,23 +164,14 @@ let law =
           content: [],
         },
       };
-      let same_pieces =
-        Segment.equiv_mod_grout(
-          all.selection.content,
-          walked.selection.content,
-        );
-      if (!same_pieces
-          || !Zipper.equal(without_content(all), without_content(walked))) {
-        fail(actions, "Select All differs from extending from the start");
-      };
-      switch (faults(z)) {
-      | [fault, ..._] => fail(actions, fault)
-      | [] =>
-        switch (faults(Test_RoundtripFuzz.apply(z, select))) {
-        | [fault, ..._] => fail(actions @ [select], fault)
-        | [] => true
-        }
-      };
+      Segment.equiv_mod_grout(all.selection.content, walked.selection.content)
+      && Zipper.equal(without_content(all), without_content(walked))
+      || QCheck.Test.fail_reportf(
+           "%s, after %s: `%s`",
+           programs[start],
+           String.concat(~sep=", ", List.map(actions, ~f=Action.show)),
+           text(z),
+         );
     },
   );
 
@@ -187,6 +200,6 @@ let tests = (
       `Quick,
       select_all_from_start,
     ),
-    ...law,
+    ...law @ select_all_law,
   ],
 );

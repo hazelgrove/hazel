@@ -4254,7 +4254,7 @@ module Waiting = {
 
   let law =
     QuickAndSlow.law(
-      ~quick=2,
+      ~quick=7,
       ~count=500,
       "what runs again after an edit is what reads it, a module like a number",
       QCheck.make(~print=source_of, program),
@@ -4263,24 +4263,6 @@ module Waiting = {
         let (_, _, prev) = eval_incr(before);
         let after = replace_int_lit(~from=2, ~to_=7, before);
         let (_, _, incr) = eval_incr(~prev, after);
-        /* A batch clears the same pending marks as its entries arriving
-           separately, including when a reused entry subsumes a module. */
-        let covered =
-          Id.Map.fold(
-            incr.entries,
-            ~init=Id.Set.empty,
-            ~f=(~key as id, ~data as entry, ids) => {
-              let one = IncrEval.add_entry(id, entry, IncrEval.empty);
-              Id.Set.union(ids, Id.Set.of_list(IncrEval.visible_ids(one)));
-            },
-          );
-        if (!
-              Id.Set.equal(
-                covered,
-                Id.Set.of_list(IncrEval.visible_ids(incr)),
-              )) {
-          QCheck.Test.fail_report("stream coverage depends on batching");
-        };
         let not_run_again = IncrEval.frozen_ids(incr);
         let found =
           List.filter(List.init(List.length(defs), ~f=Fn.id), ~f=i =>
@@ -4296,6 +4278,32 @@ module Waiting = {
              "run again: %s",
              String.concat(~sep=" ", List.map(found, ~f=name)),
            );
+      },
+    );
+
+  /* A batch clears the same pending marks as its entries arriving
+     separately, including when a reused entry subsumes a module. */
+  let batching_law =
+    QuickAndSlow.law(
+      ~quick=7,
+      ~count=500,
+      "the ids found for many entries are those found for each",
+      QCheck.make(~print=source_of, program),
+      defs => {
+        let before = parse_exp(source_of(defs));
+        let (_, _, prev) = eval_incr(before);
+        let (_, _, incr) =
+          eval_incr(~prev, replace_int_lit(~from=2, ~to_=7, before));
+        let covered =
+          Id.Map.fold(
+            incr.entries,
+            ~init=Id.Set.empty,
+            ~f=(~key as id, ~data as entry, ids) => {
+              let one = IncrEval.add_entry(id, entry, IncrEval.empty);
+              Id.Set.union(ids, Id.Set.of_list(IncrEval.visible_ids(one)));
+            },
+          );
+        Id.Set.equal(covered, Id.Set.of_list(IncrEval.visible_ids(incr)));
       },
     );
 };
@@ -4842,5 +4850,6 @@ let tests = (
     )
   @ qcheck_append_keeps_the_order_of_tests
   @ qcheck_equality_with_annotations_agrees
-  @ Waiting.law,
+  @ Waiting.law
+  @ Waiting.batching_law,
 );
