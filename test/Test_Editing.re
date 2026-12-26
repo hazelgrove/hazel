@@ -3482,6 +3482,9 @@ let at_start_of_unfinished = {
   form => Lazy.force(List.Assoc.find_exn(typed, form, ~equal=String.equal));
 };
 
+let first_word = (form: string): string =>
+  List.hd_exn(String.split(form, ~on=' '));
+
 let check_reads_as = (text: string) => {
   let expected = AtOnce.exp(text);
   z =>
@@ -3513,13 +3516,12 @@ let break_and_restore_first_delimiter = ((form, _)) =>
     "Break and restore the first delimiter of `" ++ form ++ "`",
     `Quick,
     () => {
-      let first = List.hd_exn(String.split(form, ~on=' '));
       let reads_as_before = check_reads_as(form);
       let edit = (z, actions) => reads_as_before(perform(z, actions));
       let backspace = Destruct(Local(Left, ByChar));
       let _: Zipper.t =
         List.fold(
-          Token.to_list(first),
+          Token.to_list(first_word(form)),
           ~init=at_start_of_unfinished(form),
           ~f=(before, char) => {
             let after = perform(before, mv_r(1));
@@ -3543,7 +3545,7 @@ let edit_unfinished_form = {
     Move(Local(Left, ByChar)),
     Move(Local(Right, ByChar)),
   ];
-  let arb =
+  let edits_of = forms =>
     QCheck.make(
       ~print=
         ((form, n, edits)) =>
@@ -3560,22 +3562,29 @@ let edit_unfinished_form = {
             QCheck.Shrink.list(edits),
           ),
       QCheck.Gen.(
-        oneof_list(List.map(unfinished_forms, ~f=fst))
+        oneof_list(forms)
         >>= (
           form =>
             triple(
               return(form),
-              int_bound(String.length(form)),
+              /* Half of the places are at the first delimiter, whose letters
+                 the other pieces depend on. */
+              oneof([
+                int_bound(String.length(first_word(form))),
+                int_bound(String.length(form)),
+              ]),
               list_size(int_range(1, 4), oneof_list(edits)),
             )
         )
       ),
     );
   QuickAndSlow.law(
-    ~quick=12,
+    ~quick=20,
     ~count=40,
+    ~slow_cases=edits_of(List.map(unfinished_forms, ~f=fst)),
     "Every short edit of an unfinished form has a term",
-    arb,
+    /* Most of the time is for typing the forms. */
+    edits_of(["let c = 3", "type S = Int", "if true then 1", "(1"]),
     ((form, n, edits)) => {
       let edit = (z, action) =>
         switch (perform_one(action, z)) {
@@ -3587,7 +3596,18 @@ let edit_unfinished_form = {
         };
       let _: Zipper.t =
         List.fold(
-          mv_r(n) @ edits,
+          [
+            Move(
+              Point(
+                Util.Point.{
+                  row: 0,
+                  col: n,
+                },
+                None,
+              ),
+            ),
+            ...edits,
+          ],
           ~init=at_start_of_unfinished(form),
           ~f=edit,
         );
