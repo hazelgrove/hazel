@@ -164,3 +164,11 @@ let check = (~ctx=?, ~what="", term: Exp.t): unit =>
       what,
     )
   };
+
+/* For the programs of tests about something else. There are some 1,900 of them
+   in the quick tests, and checking their entries took 15 s, so only a full run
+   does that. The quick tests have Test_Evaluator_ProgramEntries. */
+let check_in_full_run = (term: Exp.t): unit =>
+  if (!QuickAndSlow.is_quick_run) {
+    check(term);
+  };

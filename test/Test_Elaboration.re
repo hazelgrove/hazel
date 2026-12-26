@@ -786,7 +786,12 @@ module PlainTests = {
             (
               "let m : (a = rec T -> (x = [T])) = [] in m.a",
               tuple_entries([
-                labeled("a", tuple_entries([labeled("x", list_lit([]))])),
+                labeled(
+                  "a",
+                  tuple_entries([
+                    labeled("x", list_lit(~ty=Language.Typ.unsettled, [])),
+                  ]),
+                ),
               ]),
             ),
             ("let m : (a = rec T -> (x = T)) = 1 in m.a", int(1)),
@@ -1466,7 +1471,8 @@ undefined
     );
 
   let list_exp_str = "[1, 2, 3]";
-  let list_exp_uexp: Exp.t = Exp.(list_lit([int(1), int(2), int(3)]));
+  let list_exp_uexp: Exp.t =
+    Exp.(list_lit(~ty=Language.Typ.unsettled, [int(1), int(2), int(3)]));
   let list_exp_menhir = () =>
     alco_check_menhir("List exp (menhir)", list_exp_str, list_exp_uexp);
 
@@ -1985,23 +1991,42 @@ module RuntimeSafeElaboration = {
       },
     );
 
-  /* A `_` outside an application's arguments is a hole, so no rewrite can
-     move a placeholder into an argument slot. */
-  let stray_deferral =
+  /* What says more than it has to is cast where it is kept, as that says what it
+     is, and not where it is only taken (StaticsBase.ascribe_parts). So with an
+     entry of a tuple. */
+  let passed_on =
     test_case(
-      "A stray deferral elaborates to a hole",
+      "An argument that says more than it has to is cast where it is kept",
       `Quick,
       () => {
-        let deferral = IdTagged.FreshGrammar.Exp.deferral(OutsideAp);
-        let pair = e => IdTagged.FreshGrammar.Exp.(tuple([e, int(1)]));
-        let (info_map, elab) = statics_of(pair(deferral));
+        let argument = (~of_) => {
+          let rec find = (e: Exp.t) =>
+            switch (e.term) {
+            | Let(_, _, e) => find(e)
+            | Ap(_, _, arg) => QCheck_Util.show_core_exp(arg)
+            /* Not the program that is meant */
+            | _ => fail("no application")
+            };
+          find(dhexp_of_uexp(parse_exp(of_)));
+        };
         check(
-          dhexp_typ,
-          "elaboration",
-          pair(IdTagged.FreshGrammar.Exp.empty_hole()),
-          elab,
+          string,
+          "of a function",
+          "(l, v:Int)",
+          argument(
+            ~of_=
+              "let f : ([?], Int) -> Int = fun _ -> 1 in let v : ? = 1 in let l = [1] in f(l, v)",
+          ),
         );
-        check_marks([IsDeferral(OutsideAp)], deferral, info_map);
+        check(
+          string,
+          "of a constructor",
+          "(l:[?], v:Int)",
+          argument(
+            ~of_=
+              "type S = + C([?], Int) in let v : ? = 1 in let l = [1] in C(l, v)",
+          ),
+        );
       },
     );
 
@@ -2086,7 +2111,7 @@ module RuntimeSafeElaboration = {
 
   let tests =
     [
-      stray_deferral,
+      passed_on,
       stray_deferral_as_argument,
       implemented_builtin,
       unimplemented_builtin(~kind="an unknown name", "x"),

@@ -75,13 +75,6 @@ let rec has_void = (ty: ty): bool =>
 
 let big = n => C.BigInt(Bigint.of_int(n));
 
-let product = (choices: list(list('a))): list(list('a)) =>
-  List.fold_right(choices, ~init=[[]], ~f=(heads, tails) =>
-    List.concat_map(heads, ~f=head =>
-      List.map(tails, ~f=tail => [head, ...tail])
-    )
-  );
-
 /* The values of [ty], as constraints without `Truth` or `Hole`. Of an infinite
    type, enough of them that each example made from the patterns of [gen_pat]
    stands for one. */
@@ -102,11 +95,13 @@ let rec values = (ty: ty): list(C.t) =>
   | List(ty) =>
     let elts = values(ty);
     List.concat_map([0, 1, 2, 3], ~f=n =>
-      product(List.init(n, ~f=_ => elts))
+      List.Cartesian_product.all(List.init(n, ~f=_ => elts))
       |> List.map(~f=List.fold_right(~f=C.cons, ~init=C.nil))
     );
   | Tuple(entries) =>
-    product(List.map(entries, ~f=((_, ty)) => values(ty)))
+    List.Cartesian_product.all(
+      List.map(entries, ~f=((_, ty)) => values(ty)),
+    )
     |> List.map(~f=vs => C.Tuple(vs))
   };
 
@@ -339,15 +334,12 @@ let covered = (arms: list(C.t), v: C.t): bool =>
 let surely_covered = (arms: list(C.t), v: C.t): bool =>
   List.exists(arms, ~f=arm => !has_hole(arm) && matches(arm, v));
 
-let law = (name, holds) =>
-  QCheck_alcotest.to_alcotest(
-    ~speed_level=`Quick,
-    QCheck.Test.make(~name, ~count=3000, arb_match, holds),
-  );
+let law = (~quick=1000, name, holds) =>
+  QuickAndSlow.law(~quick, ~count=3000, name, arb_match, holds);
 
 let tests = (
   "Pattern Coverage Laws",
-  [
+  List.concat([
     law("A match called complete has an arm for every value", ((ty, arms)) =>
       switch (check((ty, arms)).exhaustiveness) {
       | Exhaustive => List.for_all(values(ty), ~f=covered(arms))
@@ -397,6 +389,7 @@ let tests = (
     /* None of the arms is left out, as a later one with a constructor of
        another type can keep an arm from being marked. */
     law(
+      ~quick=400,
       "An arm is marked as if its holes were wildcards, and arms with one came after it",
       ((ty, arms)) => {
         let redundant_rows = check((ty, arms)).redundant_rows;
@@ -426,5 +419,5 @@ let tests = (
         || List.mem(redundant_rows, idx, ~equal=Int.equal)
       );
     }),
-  ],
+  ]),
 );

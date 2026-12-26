@@ -812,7 +812,9 @@ let without_hole = ({ before, after, use, _ }) =>
   );
 
 /* What a program without errors evaluates to and steps to, which is the same. */
-let result_of = (~although_marked=false, program: string): option(string) => {
+let result_of =
+    (~although_marked=false, ~as_shown=Fn.id, program: string)
+    : option(string) => {
   let source = parse_exp(program);
   switch (errors(source)) {
   | [_, ..._] when !although_marked => None
@@ -829,7 +831,7 @@ let result_of = (~although_marked=false, program: string): option(string) => {
       )
     | StepLimitExceeded => fail("too many steps: " ++ program)
     };
-    Some(evaluated);
+    Some(printed_with_ascriptions(as_shown(evaluate(exp))));
   };
 };
 
@@ -852,16 +854,13 @@ let fills = [
    one of another name. The items name no others: what they mean is settled in the
    module, whatever becomes of it. */
 let laws_said = ref(0);
+/* A hole, a cast or a selection is left. */
+let waits =
+  String.exists(~f=c => List.mem(['?', ':', '.'], c, ~equal=Char.equal));
 let filled_gives_the_same = drawn => {
   let program = with_hole_filled(drawn, "?");
   switch (result_of(program)) {
-  /* A hole, a cast or a selection is left. */
-  | Some(result)
-      when
-        !
-          String.exists(result, ~f=c =>
-            List.mem(['?', ':', '.'], c, ~equal=Char.equal)
-          ) =>
+  | Some(result) when !waits(result) =>
     let names = List.map(drawn.before @ drawn.after, ~f=fst);
     List.iter(fills, ~f=((name, item)) =>
       if (drawn.through_unknown || !List.mem(names, name, ~equal=String.equal)) {
@@ -881,42 +880,50 @@ let filled_gives_the_same = drawn => {
 };
 
 /* A hole that an item binds can still bind any member, as an item in the place of a
-   hole item can: a program gives the same with either. */
+   hole item can. A `type` item with one is a hole item once it runs: a program gives
+   the same with either. A `let` item with one never runs, as its value may not
+   match, so neither do the items after it: a program can wait where it does not
+   with a hole item, and what it gives without waiting is the same. */
 let holes_in_items = [
-  ("let ? = 20", `Unmarked),
-  ("let (?, _) = (20, 1)", `Unmarked),
-  ("module ? = { let z = 20 }", `Unmarked),
-  ("type (?) = Int", `Unmarked),
+  ("let ? = 20", `Never_runs),
+  ("let (?, _) = (20, 1)", `Never_runs),
+  ("module ? = { let z = 20 }", `Never_runs),
+  ("type (?) = Int", `Is_hole_item),
   /* What has parameters is to have a name, and runs without one. */
-  ("type ?(a) = Int", `Marked),
+  ("type ?(a) = Int", `Marked_hole_item),
 ];
 let binds_a_hole_as_a_hole_item = drawn => {
   let program = with_hole_filled(drawn, "?");
   let result = result_of(program);
   List.iter(
     holes_in_items,
-    ~f=((item, marked)) => {
+    ~f=((item, kind)) => {
       let bound = with_hole_filled(drawn, item);
-      if (Option.is_some(result)) {
-        incr(laws_said);
-      };
-      switch (result, marked) {
-      /* The question is wrong, which its other marks do not say. */
-      | (None, `Marked) => ()
-      | (_, `Marked | `Unmarked) =>
+      let same = result' =>
+        check(option(string), program ++ ", and " ++ bound, result, result');
+      switch (kind, result) {
+      | (`Never_runs, _) =>
+        let result' = result_of(bound);
         check(
-          option(string),
-          program ++ ", and " ++ bound,
-          result,
-          result_of(
-            ~although_marked=
-              switch (marked) {
-              | `Marked => true
-              | `Unmarked => false
-              },
-            bound,
-          ),
-        )
+          bool,
+          bound ++ " has errors as " ++ program,
+          Option.is_none(result),
+          Option.is_none(result'),
+        );
+        if (Option.exists(result', ~f=result => !waits(result))) {
+          incr(laws_said);
+          same(result');
+        };
+      | (`Is_hole_item, _) =>
+        if (Option.is_some(result)) {
+          incr(laws_said);
+        };
+        same(result_of(bound));
+      /* The question is wrong, which its other marks do not say. */
+      | (`Marked_hole_item, None) => ()
+      | (`Marked_hole_item, Some(_)) =>
+        incr(laws_said);
+        same(result_of(~although_marked=true, bound));
       };
     },
   );
@@ -1006,7 +1013,8 @@ let evaluates_as_it_steps = program => {
    an expression of a type. */
 let own_types = {
   let basic = [
-    ("Int", "7"),
+    /* No literal: a Float can be written as one. */
+    ("Int", {|string_length("a")|}),
     ("Bool", "true"),
     ("String", {|"a"|}),
     ("Float", "1.5"),
@@ -1341,10 +1349,39 @@ let gen_wide_use = {
   (wide, use(literal), bound(written), bound(not_written));
 };
 
+/* The types of each module before its values, as a cast that leaves members out puts
+   them (Ascriptions.seal). One that leaves out nothing is no cast, and the module
+   keeps its order, in which nothing lies. */
+let types_first =
+  Exp.map_term(~f_exp=(cont, e) =>
+    switch (e.term) {
+    | Module(items) =>
+      let (types, others) =
+        List.partition_tf(items, ~f=(item: Mod.t) =>
+          switch (item.term) {
+          | ModType(_) => true
+          | ModLet(_)
+          | ModRenamed(_)
+          | ModuleMod(_)
+          | ModVal(_)
+          | ModExp(_)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_) => false
+          }
+        );
+      cont({
+        ...e,
+        term: Module(types @ others),
+      });
+    | _ => cont(e)
+    }
+  );
 let members_left_out = ((wide, literal, written, not_written)) => {
   List.iter(
     [literal, written],
     ~f=program => {
+      let result_of = result_of(~as_shown=types_first);
       let expected = result_of(program(wide.exact));
       check(bool, program(wide.exact), true, Option.is_some(expected));
       incr(laws_said);
@@ -1553,7 +1590,7 @@ let tests = (
       whole_modules_do_not_wait,
     ),
     law(
-      "A program gives the same around a hole that an item binds and a hole item",
+      "A program gives around a hole that an item binds what it gives around a hole item, or waits",
       ~count=100,
       ~enough=100,
       ~print=with_hole_filled(_, "?"),

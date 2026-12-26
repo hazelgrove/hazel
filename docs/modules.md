@@ -148,6 +148,10 @@ result**:
 let m : { let x : Int } = { let x = 1; ? } in m.x   -- 1: nothing goes through ?
 ```
 
+A `let` or `module` item that binds a hole does not run, as its value may not match,
+and the items after it wait for it, as after `let ? = 0 in`. So the second program
+above waits with `let ? = 0` in the place of its `?`, but not with `type ? = Int`.
+
 A module without a hole never waits, and neither does one that goes where the type
 has no `?`, whatever else in it is `?`.
 
@@ -162,9 +166,10 @@ line's own binder, and closing never sees it as a free name:
 module M : { let id : a -> a } = { let id = fun x -> x } in M.id@<Int>(1)
 ```
 
-`M.id` has the type `poly a -> a -> a`. A line `module N : a -> a` is read the
-same way. The module itself is not quantified, a free name in a `type` line is
-unbound, and an item cannot name the type variables of its line (see *Implicit
+`M.id` has the type `poly a -> a -> a`. A `module` quantifies nothing, neither
+an item nor a line `module N : S(a)`: there `a` is not found, and a polymorphic
+module is written `module N : poly a -> S(a)`. A free name in a `type` line is
+unbound too, and an item cannot name the type variables of its line (see *Implicit
 quantification* in `parameterized-types.md`).
 
 The types show which modules go through `?`, and nothing is recorded at run time.

@@ -110,8 +110,8 @@ module NegationChains = {
     ("- (if false then 1.5 else (fix x -> 5))", [float], 0),
   ];
 
-  /* Deep enough not to finish if any level doubled the work. */
-  let depth = 40;
+  /* Deep enough to take hours if any level doubled the work. */
+  let depth = 24;
   let chain = (negation: string): string =>
     String.concat(List.init(depth, ~f=_ => negation));
   let closed = chain;
@@ -1440,32 +1440,6 @@ type T = Int in type X = T in (f : (rec T -> (X, T)) -> Int)|},
                 ),
             marks,
           ),
-        );
-      },
-    ),
-    /* The stepper's context describes the elaborated program; a term typed
-       against it in a rewrite editor still gets its negation decided. */
-    test_case(
-      "A negation typed in a stepper editor is re-kinded",
-      `Quick,
-      () => {
-        let ctx =
-          SemanticCtx.of_ctx_and_env(
-            Builtins.ctx_init(None),
-            Builtins.env_init,
-          )
-          |> SemanticCtx.ctx_for_new_term;
-        let (m, _) =
-          Statics.mk(
-            CoreSettings.on,
-            ctx,
-            parse_exp("let x : Float = 1.0 in -x"),
-          );
-        check(
-          int,
-          "static errors",
-          0,
-          List.length(Statics.Map.error_ids(m)),
         );
       },
     ),

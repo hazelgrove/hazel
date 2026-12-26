@@ -860,7 +860,13 @@ let refined_where_consistent = (ctx: Ctx.t, ana: Typ.t, syn: Typ.t): Typ.t => {
 /* The type that the binder of a recursive `let` gives the names in it, where the
    definition is of type `ty`: a type that is written on it, or on one of the
    functions of a tuple, as it is written, and `ty` where none is. `p` is the
-   binder's elaboration, and `m` has its infos. */
+   binder's elaboration, and `m` has its infos.
+
+   Unlike fix_body_ana below, which goes through a binder too: here what is
+   written stays, though the definition says more. The names in
+   `let f : Int -> ? = …` are of type `Int -> ?`, whatever it returns. There, for
+   a `fix` as the user wrote it, what is written is made more precise by what the
+   place expects, as that is what the body is checked against. */
 let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
   switch (p.term, MatchedTyp.head(ctx, ty).term) {
   | (Parens(p) | Projector(_, p), _) => binder_typ(ctx, m, ty, p)
@@ -895,7 +901,8 @@ let rec binder_typ = (ctx: Ctx.t, m: Map.t, ty: Typ.t, p: Pat.t): Typ.t =>
   };
 
 /* What a fix's body is checked against and ascribed with: `ana`, refined by
-   the types written on the binder, which win where they conflict with it.
+   the types written on the binder, which win where they conflict with it, but
+   not where they only say less: that is binder_typ, above.
    Nothing else marked on the binder -- a label that is unexpected, repeated or
    malformed, or a tuple's size -- changes it.
 
@@ -1559,64 +1566,16 @@ let at_unknown =
   };
 };
 
-/* Whether each entry of a tuple is for the field of `tys` at its place, whatever
-   its label holes are filled with. */
-let are_in_order = (es: list(TupleEntry.t(Exp.t)), tys): bool =>
-  switch (
-    TupleEntry.line_up_all(
-      List.map(es, ~f=TupleEntry.value_claim),
-      List.map(tys, ~f=Typ.label_claim),
-    )
-  ) {
-  | Fit(_) => List.length(es) == List.length(tys)
-  | MayFit(_)
-  | Misfit => false
-  };
+/* Casts to `ty` as ascribe does, for what is passed on: `d`, of type `t`, unless
+   `fits(t, ty)`. Of a tuple that is written out only the entries that do not fit
+   are cast, if the whole then fits: evaluation would cast each of them, and a
+   function that is cast for nothing casts its argument and its result at every
+   call. Applied to the type once and the result to each part.
 
-/* An argument `d`, of type `t`, cast to its parameter's type, unless it says as
-   much. What a callee takes for of its parameter's type is of it. Of a tuple
-   that is written out, only the entries that need it are cast, as evaluation
-   would cast each of them: a function that is cast for nothing casts its
-   argument and its result at every call. */
-let ascribe_argument = (ctx: Ctx.t, d: Exp.t, t: Typ.t, ty_in: Typ.t): Exp.t => {
-  let rec go = (d, t, ty_in) =>
-    if (Typ.is_more_precise(ctx, t, ty_in)) {
-      d;
-    } else {
-      let (term, rewrap) = Exp.unwrap(d);
-      let entries = ty => Typ.tuple_type(MatchedTyp.head(ctx, ty));
-      switch (term, entries(t), entries(ty_in)) {
-      | (Parens(inner), _, _) => Parens(go(inner, t, ty_in)) |> rewrap
-      | (Tuple(es), Entries(ts), Entries(tys))
-          when List.length(es) == List.length(ts) && are_in_order(es, tys) =>
-        let tys =
-          List.map2_exn(ts, tys, ~f=(t, ty) =>
-            (TupleEntry.value(t), TupleEntry.value(ty))
-          );
-        Tuple(
-          List.map2_exn(es, tys, ~f=(entry, (t, ty)) =>
-            TupleEntry.map(go(_, t, ty), entry)
-          ),
-        )
-        |> rewrap;
-      /* Any other term, or labels that do not fit yet */
-      | _ => ascribe(ctx, Some(ty_in), d, t)
-      };
-    };
-  /* A parameter without a type is `?` to the callee. */
-  let (t, d) =
-    at_unknown(ctx, ~ana=Typ.synswitch_to_internal(ty_in), d, t)
-    |> Option.value(~default=(t, d));
-  go(d, t, ty_in);
-};
-
-/* Casts to `ty` as ascribe does, for what goes into a list of `ty` or into a
-   constructor that takes a `ty`. Of a tuple that is written out only the entries
-   of another type are cast, as in ascribe_argument, if it is then of the type
-   `ty`: a list says of its elements what they are, and a constructor of its
-   argument, so nothing is left for a cast at the whole. Applied to the type once
-   and the result to each element. */
-let rec ascribe_element = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
+   What is passed on differs in `fits` alone: see the two below. */
+let rec ascribe_parts =
+        (~fits: (Typ.t, Typ.t) => bool, ctx: Ctx.t, ty: Typ.t)
+        : ((Exp.t, Typ.t) => Exp.t) => {
   let whole = ascribe(ctx, Some(ty));
   let entries = ty =>
     switch (Typ.tuple_type(MatchedTyp.head(ctx, ty))) {
@@ -1629,12 +1588,14 @@ let rec ascribe_element = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => 
       Option.map(entries(ty), ~f=tys =>
         (
           tys,
-          List.map(tys, ~f=ty => ascribe_element(ctx, TupleEntry.value(ty))),
+          List.map(tys, ~f=ty =>
+            ascribe_parts(~fits, ctx, TupleEntry.value(ty))
+          ),
         )
       )
     );
   let rec cast = (d, t) =>
-    if (is_same_typ(ctx, ty, t)) {
+    if (fits(t, ty)) {
       d;
     } else {
       let (term, rewrap) = Exp.unwrap(d);
@@ -1647,15 +1608,14 @@ let rec ascribe_element = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => 
             when
               List.length(es) == List.length(ts)
               && List.length(ts) == List.length(tys)
-              && is_same_typ(
-                   ctx,
-                   ty,
+              && fits(
                    Prod(
                      List.map2_exn(ts, tys, ~f=(t, ty) =>
                        TupleEntry.map(_ => TupleEntry.value(ty), t)
                      ),
                    )
                    |> Typ.temp,
+                   ty,
                  ) =>
           let ts = List.map(ts, ~f=TupleEntry.value);
           Tuple(
@@ -1675,13 +1635,32 @@ let rec ascribe_element = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => 
   cast;
 };
 
-/* An argument `d`, of type `t`, of the elaborated `fn`, which takes a `ty_in`.
-   A constructor keeps it, and is taken at its word for what it is of
-   (Grammar's Constructor); any other function casts its parameter. */
+/* For the argument of a function that takes a `ty`: what says as much as that,
+   or more, fits, as the callee takes it for of its parameter's type. */
+let ascribe_argument = (ctx: Ctx.t, ty: Typ.t): ((Exp.t, Typ.t) => Exp.t) => {
+  let cast = ascribe_parts(~fits=Typ.is_more_precise(ctx), ctx, ty);
+  /* A parameter without a type is `?` to the callee. */
+  let ana = Typ.synswitch_to_internal(ty);
+  (d, t) => {
+    let (t, d) =
+      at_unknown(ctx, ~ana, d, t) |> Option.value(~default=(t, d));
+    cast(d, t);
+  };
+};
+
+/* For what goes into a list of `ty`, or into a constructor that takes a `ty`:
+   only what is of that very type fits, as a list says of its elements what they
+   are, and a constructor of its argument. */
+let ascribe_element = (ctx: Ctx.t): ((Typ.t, Exp.t, Typ.t) => Exp.t) =>
+  ascribe_parts(~fits=is_same_typ(ctx), ctx);
+
+/* For the argument of the elaborated `fn`, which takes a `ty`. A constructor
+   keeps it, and is taken at its word for what it is of (Grammar's Constructor);
+   any other function casts its parameter. */
 let ascribe_argument_of =
-    (ctx: Ctx.t, ~fn: Exp.t, d: Exp.t, t: Typ.t, ty_in: Typ.t): Exp.t =>
+    (ctx: Ctx.t, ~fn: Exp.t): ((Typ.t, Exp.t, Typ.t) => Exp.t) =>
   Option.is_some(DHExp.constructor_type(fn))
-    ? ascribe_element(ctx, ty_in, d, t) : ascribe_argument(ctx, d, t, ty_in);
+    ? ascribe_element(ctx) : ascribe_argument(ctx);
 
 /* An elaborated constructor that takes an argument, or a type, cast to its own
    type; any other term as it is. A constructor holds its argument as it is. So
@@ -1741,6 +1720,14 @@ let cast_param = (ctx: Ctx.t, p: Pat.t, ty: Typ.t): Pat.t =>
    binder of the same name as one in the type (Typ.resolve_vars). */
 let settled_elem_typ = (ctx: Ctx.t, elem_ty: Typ.t): option(Typ.t) =>
   Typ.is_syn_switch(elem_ty) ? None : Some(Typ.resolve_vars(ctx, elem_ty));
+
+/* That type, if the parts of the list, whose elements are of `tys`, agree with
+   it. They need not agree with each other then: `[1, "a"]` is a list of `?` once
+   both are cast to it. */
+let carried_elem_typ =
+    (ctx: Ctx.t, elem_ty: Typ.t, tys: list(Typ.t)): option(Typ.t) =>
+  settled_elem_typ(ctx, elem_ty)
+  |> Option.filter(~f=ty => List.for_all(tys, ~f=Typ.is_consistent(ctx, ty)));
 
 /* Cast a branch `d`, of type `t`, to the type the branches meet at, `met`,
    so the value has it whichever branch runs. Where they do not meet, as

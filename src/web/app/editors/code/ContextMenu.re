@@ -192,7 +192,7 @@ let introduce_data =
       }),
     )
       when
-        Introduce.can_introduce_pat_type(Introduce.introduced_type(ctx, ana)) => [
+        Introduce.can_introduce_pat_type(Language.MatchedTyp.head(ctx, ana)) => [
       action_item(
         ~shortcut=Shortcuts.introduce(),
         "Introduce",
