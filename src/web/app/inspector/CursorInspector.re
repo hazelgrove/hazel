@@ -1921,21 +1921,22 @@ let label_info_view =
 
 /* A signature item: the member it declares, as a module item shows its
    own, or the error the signature attributes to it. */
-let sig_view =
-    (
-      ~globals,
-      ~ctx: Ctx.t,
-      cls: Cls.t,
-      ~marks: list(Mark.t),
-      ~member: option(Sig.member),
-    )
+let sig_view = (~globals, {cls,marks,member,ctx,user_term,_}:Info.sig_)
     : Node.t =>
   switch (Mark.highest(marks)) {
   | None =>
     switch (member) {
     | Some(Val(name, ty)) =>
       div_ok([code(name), text(":"), view_type(~globals, ~ctx, ty)])
-    | Some(Type(name, Hidden(_, _))) => div_ok([text("Hidden type "),code(name)])
+    | Some(Type(name, Hidden(_, patterns))) =>
+      let head = switch(user_term.term){
+      | SigType(_,tp,_) => Typ.pretty_print_tvar(tp)
+      | _ => name
+      };
+      switch (patterns) {
+      | None => div_ok([text("Hidden type "),code(head)])
+      | Some(sum) => div_ok([text("Readonly type "),code(head),text(" = "),view_type(~globals,~ctx,sum)])
+      };
     | Some(Type(name, Visible(ty))) =>
       div_ok([code(name), text("="), view_type(~globals, ~ctx, ty)])
     | None =>
@@ -2110,8 +2111,8 @@ let view_of_info =
   | Secondary(_) => wrapper(div([]))
   | InfoMod({ cls, user_term, marks, ty, ctx, _ }) =>
     wrapper(mod_view(~globals, ~ctx, cls, ~user_term, ~marks, ~ty))
-  | InfoSig({ cls, marks, member, ctx, _ }) =>
-    wrapper(sig_view(~globals, ~ctx, cls, ~marks, ~member))
+  | InfoSig(info) =>
+    wrapper(sig_view(~globals, info))
   | InfoMPat({ cls, user_term, marks, _ }) =>
     wrapper(mpat_view(cls, user_term, marks))
   | InfoLabel(info) =>
