@@ -950,12 +950,200 @@ let large_edit = () => {
   );
 };
 
+module Cmd = Web.OutlineCommand;
+let commands = () => {
+  let seg =
+    CorpusUtil.seg_of(
+      "module M = { let a = 1; let b = 2 } in module A = M in theorem t = true in 0",
+    );
+  let entries = Outline.build(Outline.create(), seg);
+  let paths = EntryPath.update(EntryPath.empty, entries);
+  let at = i => List.nth_exn(flatten(entries), i).id;
+  let block = i => Cmd.block(~entries, ~paths, at(i));
+  let choose = (~range, selected, a, b) =>
+    Cmd.choose(
+      ~range,
+      ~anchor=Some(at(a)),
+      ~selected=List.map(selected, ~f=at),
+      block(b),
+      at(b),
+    )
+    |> List.map(~f=id =>
+         List.findi_exn(flatten(entries), ~f=(_, r) => Id.equal(id, r.id))
+         |> fst
+       );
+  check(
+    list(int),
+    "backward range",
+    [0, 3, 4],
+    choose(~range=true, [4], 4, 0),
+  );
+  check(
+    list(int),
+    "different parent",
+    [2],
+    choose(~range=true, [4], 4, 2),
+  );
+  check(
+    list(int),
+    "toggle one more",
+    [0, 4],
+    choose(~range=false, [0], 0, 4),
+  );
+  check(list(int), "toggle off", [0], choose(~range=false, [0, 4], 4, 4));
+  let key = (i, key) =>
+    Cmd.resolve(block(i), [at(i)], Option.value_exn(Cmd.of_key(key)));
+  let action = (i, k, want) =>
+    check(bool, k, true, Poly.equal(key(i, k), Ok(want)));
+  action(1, "Backspace", Cmd.Edit(Delete));
+  action(1, "Delete", Cmd.Edit(Delete));
+  action(2, "D", Cmd.Edit(Duplicate));
+  action(2, "h", Cmd.Edit(Move(After(at(0)))));
+  action(0, "j", Cmd.Edit(Move(After(at(3)))));
+  action(3, "l", Cmd.Edit(Move(Into(at(0)))));
+  action(1, "x", Cmd.Select);
+  action(0, "M", Cmd.Show);
+  check(bool, "result stays last", true, Result.is_error(key(4, "j")));
+  let drop = (i, j, fraction, want, refusal) => {
+    let row = List.nth_exn(flatten(entries), j);
+    let (mark, place) =
+      Cmd.landing(
+        ~module_=Poly.equal(row.kind, Outline.Module),
+        ~result=Poly.equal(row.kind, Outline.Result),
+        ~fraction,
+        row.id,
+      );
+    check(string, "mark", want, mark);
+    let preview =
+      Cmd.check(~root=Exp, ~program=seg, block(i), [at(i)], Move(place));
+    check(
+      option(string),
+      "drop",
+      Option.map(refusal, ~f=EntryEdit.describe),
+      Result.error(preview),
+    );
+  };
+  drop(1, 0, 0.5, "into", None);
+  drop(2, 0, 0.5, "into", Some(AlreadyThere));
+  drop(4, 0, 0.5, "into", Some(NoMemberForm));
+  drop(1, 3, 0.5, "into", Some(NotModule));
+  drop(1, 2, 0.1, "before", Some(AlreadyThere));
+  drop(2, 1, 0.9, "after", Some(AlreadyThere));
+  drop(0, 3, 0.9, "after", None);
+  drop(0, 5, 0.9, "before", None);
+};
+
+let move_up =
+  QuickAndSlow.law(
+    ~quick=3,
+    ~count=150,
+    "K advances the first chosen sibling one place and gathers the rest in order",
+    QCheck.(pair(int_range(3, 12), int_bound(4095))),
+    ((count, bits)) => {
+      let idx = bits mod count;
+      let source =
+        List.init(count, ~f=i =>
+          i == idx
+            ? "module M = { let inside = 0 } in "
+            : "let x" ++ Int.to_string(i) ++ " = 0 in "
+        )
+        |> String.concat;
+      let seg = CorpusUtil.seg_of(source ++ "0");
+      let entries = Outline.build(Outline.create(), seg);
+      let paths = EntryPath.update(EntryPath.empty, entries);
+      let ids = List.map(entries, ~f=r => r.id);
+      let selected =
+        List.filteri(ids, ~f=(i, _) =>
+          i > 0 && i < count && bits land 1 lsl i != 0
+        );
+      let selected =
+        List.is_empty(selected) ? [List.nth_exn(ids, 1)] : selected;
+      let first = List.hd_exn(selected);
+      let block = Cmd.block(~entries, ~paths, first);
+      let cmd = Option.value_exn(Cmd.of_key("k"));
+      switch (Cmd.resolve(block, selected, cmd)) {
+      | Ok(Edit(op)) =>
+        switch (EntryEdit.apply(~root=Exp, seg, selected, op)) {
+        | Error(why) => QCheck.Test.fail_report(EntryEdit.describe(why))
+        | Ok({ program, _ }) =>
+          let out =
+            Outline.build(Outline.create(), program)
+            |> List.map(~f=(r: Outline.entry) => r.id);
+          let position = xs =>
+            List.findi_exn(xs, ~f=(_, x) => Id.equal(x, first)) |> fst;
+          let others = xs =>
+            List.filter(xs, ~f=x => !List.mem(selected, x, ~equal=Id.equal));
+          position(out) == position(ids)
+          - 1
+          && List.equal(
+               Id.equal,
+               List.take(
+                 List.drop(out, position(out)),
+                 List.length(selected),
+               ),
+               selected,
+             )
+          && List.equal(Id.equal, others(ids), others(out));
+        }
+      | Ok(Show | Select)
+      | Error(_) => false
+      };
+    },
+  );
+
+/* History stores the id before the row moves. On the next display the
+   browser may have destroyed the original element altogether. */
+let row_focus = () => {
+  module Js = Js_of_ocaml.Js;
+  let js = Js.Unsafe.inject;
+  let focus = ref(0);
+  let id = Web.OutlineFollow.row_id(Id.mk());
+  let before =
+    Js.Unsafe.obj([|
+      ("id", js(Js.string(id))),
+      (
+        "classList",
+        js(
+          Js.Unsafe.obj([|
+            (
+              "contains",
+              js(
+                Js.wrap_callback(c =>
+                  Js.bool(String.equal(Js.to_string(c), "history-focus"))
+                ),
+              ),
+            ),
+          |]),
+        ),
+      ),
+    |]);
+  let after =
+    Js.Unsafe.obj([|("focus", js(Js.wrap_callback(() => incr(focus))))|]);
+  let lookup = key =>
+    String.equal(id, Js.to_string(key)) ? js(after) : js(Js.null);
+  FakePage.with_props(
+    FakePage.document(),
+    [
+      ("activeElement", js(before)),
+      ("getElementById", js(Js.wrap_callback(lookup))),
+    ],
+    () => {
+      let snap = FocusEffect.capture();
+      FocusEffect.restore(snap);
+      ignore(FocusEffect.execute(): bool);
+      check(int, "focused the new row", 1, focus^);
+    },
+  );
+};
+
 let tests = (
   "EntryPath",
   [
     test_case("a test after a dot", `Quick, after_dot),
     test_case("repeated names have their own paths", `Quick, repeated),
   ]
+  @ move_up
+  @ [test_case("selection, keys and drop zones", `Quick, commands)]
   @ locations(~root=Exp)
   @ locations(~root=Mod)
   @ errors(~root=Exp)
@@ -963,6 +1151,7 @@ let tests = (
   @ signs(~root=Exp)
   @ signs(~root=Mod)
   @ [
+    test_case("a remounted row takes focus on undo", `Quick, row_focus),
     test_case("focus and navigate the visible rows", `Quick, keyboard),
     test_case(
       "the cursor inspector names rows for sight and speech",

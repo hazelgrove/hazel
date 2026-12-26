@@ -88,7 +88,7 @@ let row =
   div(
     ~key=row_id,
     ~attrs=[
-      Attr.class_("outline-row"),
+      Attr.classes(["outline-row", "history-focus"]),
       Attr.id(row_id),
       Attr.tabindex(current ? 0 : (-1)),
       OutlineFollow.keys(~parent, ~expanded, ~toggle, ~jump),
@@ -104,15 +104,12 @@ let row =
         : Attr.create("style", "--depth: " ++ Int.to_string(depth)),
       current ? Attr.create("aria-current", "location") : Attr.empty,
       current ? OutlineFollow.reveal : Attr.empty,
-      Option.value_map(parent, ~default=Attr.empty, ~f=p =>
-        Attr.create("data-parent", Id.to_string(p))
-      ),
       Poly.equal(entry.kind, Module)
         ? Attr.create("data-module", "true") : Attr.empty,
       Poly.equal(entry.kind, Result)
         ? Attr.create("data-result", "true")
         : Attr.create("draggable", "true"),
-      OutlineEdit.click(~jump),
+      OutlineEdit.click(actions, id, ~jump),
     ],
     [
       arrow,
@@ -193,6 +190,7 @@ let rec same_rows = (xs, ys) =>
 
 let view =
     (
+      ~context=?,
       ~edit=(_, _) => Effect.Ignore,
       ~jump: Id.t => Effect.t(unit),
       ~toggle,
@@ -201,6 +199,7 @@ let view =
       cache,
       entries,
     ) => {
+  OutlineEdit.update(cache.actions, context);
   let rec visible = (path: t): option(Id.t) =>
     switch (path) {
     | [] => None

@@ -4,15 +4,34 @@ open Util;
 open Haz3lcore.EntryEdit;
 
 type element = Js.t(Dom_html.element);
+module Cmd = OutlineCommand;
+type context = {
+  root: Haz3lcore.Sort.t,
+  program: Haz3lcore.Segment.t,
+  paths: Haz3lcore.EntryPath.t,
+  entries: Haz3lcore.Outline.t,
+};
 type t = {
-  mutable drag: list(element),
+  mutable context: option(context),
+  mutable drag: list(Id.t),
   mutable mark: option(element),
-  mutable anchor: option(string),
+  mutable checked: option((place, bool)),
+  mutable anchor: option(Id.t),
+  mutable menu_row: option(Id.t),
 };
 let create = () => {
+  context: None,
   drag: [],
   mark: None,
+  checked: None,
   anchor: None,
+  menu_row: None,
+};
+/* Cached row handlers must consult today's source even when no label
+   or diagnostic changed. */
+let update = (t, context) => {
+  t.context = context;
+  t.checked = None;
 };
 let attr = (el: element, key) =>
   Js.Opt.to_option(el##getAttribute(Js.string(key)))
@@ -34,125 +53,103 @@ let all = selector => {
 };
 let selected = () => all(".outline-row[aria-selected]");
 let reset = () => List.iter(selected(), ~f=r => clear(r, "aria-selected"));
-let parent = el => attr(el, "data-parent");
-let sibling = (a, b) => Option.equal(String.equal, parent(a), parent(b));
-let select = el =>
-  if (!has(el, "data-result")) {
-    if (has(el, "aria-selected")) {
-      clear(el, "aria-selected");
-    } else {
-      if (!List.for_all(selected(), ~f=sibling(el))) {
-        reset();
-      };
-      set(el, "aria-selected", "true");
-    };
+let selected_ids = () => List.filter_map(selected(), ~f=id);
+let mark_selected = ids =>
+  List.iter(ids, ~f=i =>
+    Option.iter(JsUtil.get_elem_by_id_opt(OutlineFollow.row_id(i)), ~f=r =>
+      set(r, "aria-selected", "true")
+    )
+  );
+let block = (ctx, i) => Cmd.block(~entries=ctx.entries, ~paths=ctx.paths, i);
+let select = (t, ~range, el) =>
+  switch (t.context, id(el)) {
+  | (Some(ctx), Some(i)) when !has(el, "data-result") =>
+    let ids =
+      Cmd.choose(
+        ~range,
+        ~anchor=t.anchor,
+        ~selected=selected_ids(),
+        block(ctx, i),
+        i,
+      );
+    reset();
+    mark_selected(ids);
+    t.anchor = Some(i);
     Haz3lcore.FocusEffect.focus_no_scroll(el);
+  | _ => () /* result or unmounted */
   };
-let click = (~jump) =>
+let click = (t, i, ~jump) =>
   Attr.on_click_js_of_ocaml(evt =>
     switch (Js.Opt.to_option(evt##.currentTarget)) {
     | Some(el)
         when Key.ctrl_held(evt) || Key.meta_held(evt) || Key.shift_held(evt) =>
       Dom.preventDefault(evt);
-      select(el);
+      select(t, ~range=Key.shift_held(evt), el);
       Effect.Ignore;
-    | _ =>
+    | Some(_)
+    | None =>
       reset();
-      jump(); /* ordinary click keeps the outline's jump */
+      t.anchor = Some(i);
+      jump();
     }
   );
-let selection = el => has(el, "aria-selected") ? selected() : [el];
-let send = (~edit, chosen, op) => {
+let selection = el =>
+  has(el, "aria-selected") ? selected_ids() : Option.to_list(id(el));
+let send = (t, ~edit, ids, op) => {
   OutlineFollow.after_edit();
-  reset();
-  edit(List.filter_map(chosen, ~f=id), op);
+  switch (op) {
+  | Move(_) when List.length(ids) > 1 =>
+    /* Crossing a module boundary creates new elements. */
+    AfterLayout.scroll(() => mark_selected(ids), ())
+  | Move(_)
+  | Delete
+  | Duplicate =>
+    reset();
+    t.anchor = None;
+  };
+  edit(ids, op);
 };
 
-let commands = [
-  ("k", "Move up"),
-  ("j", "Move down"),
-  ("l", "Into module above"),
-  ("h", "Move out"),
-  ("d", "Duplicate"),
-  ("Delete", "Delete"),
-  ("x", "Toggle selection"),
-];
-let resolve = el => {
-  let move = (where, other) => Option.map(other, ~f=i => Move(where(i)));
-  let siblings =
-    lazy(
-      all(
-        switch (parent(el)) {
-        | None => ".outline-row:not([data-parent])"
-        | Some(p) => ".outline-row[data-parent='" ++ p ++ "']"
-        },
-      )
-    );
-  let nearby = before => {
-    /* Scan from the outer edge of the selection even when it has
-       gaps. The mounted rows already account for folded subtrees. */
-    let rows = Lazy.force(siblings);
-    let rows = before ? rows : List.rev(rows);
-    let multi = has(el, "aria-selected");
-    let rec loop = (prev, rs) =>
-      switch (rs) {
-      | [] => None
-      | [r, ..._] when phys_equal(r, el) || multi && has(r, "aria-selected") => prev
-      | [r, ...rest] => loop(!has(r, "data-result") ? Some(r) : prev, rest)
-      };
-    loop(None, rows);
+let check = (t, ids, op) =>
+  switch (t.context, ids) {
+  | (Some(ctx), [i, ..._]) =>
+    Cmd.check(~root=ctx.root, ~program=ctx.program, block(ctx, i), ids, op)
+  | (None, _)
+  | (_, []) => Error(describe(Missing))
   };
-  key =>
-    switch (key) {
-    | "k" => move(i => Before(i), Option.bind(nearby(true), ~f=id))
-    | "j" => move(i => After(i), Option.bind(nearby(false), ~f=id))
-    | "l" =>
-      move(
-        i => Into(i),
-        Option.bind(nearby(true), ~f=r =>
-          has(r, "data-module") ? id(r) : None
-        ),
-      )
-    | "h" =>
-      move(i => After(i), Option.bind(parent(el), ~f=p => Id.of_string(p)))
-    | "d" => Some(Duplicate)
-    | "Delete" => Some(Delete)
-    | _ => None /* selection is local to the view */
-    };
-};
-/* A Mac's delete key reports Backspace, and Caps Lock gives capitals. */
-let command_key = key =>
-  switch (key) {
-  | "Backspace" => "Delete"
-  | _ when String.length(key) == 1 => String.lowercase(key)
-  | _ => key /* keys are strings from the browser */
+let prepare = (t, ids, cmd) =>
+  switch (t.context, ids) {
+  | (Some(ctx), [i, ..._]) =>
+    switch (Cmd.resolve(block(ctx, i), ids, cmd)) {
+    | Ok(Edit(op)) => check(t, ids, op)
+    | (Ok(Select | Show) | Error(_)) as action => action
+    }
+  | (None, _)
+  | (_, []) => Error(describe(Missing))
   };
-let command = (~edit, el, key) =>
-  if (String.equal(key, "x")) {
-    select(el);
-    Effect.Ignore;
-  } else {
-    Option.value_map(resolve(el, key), ~default=Effect.Ignore, ~f=op =>
-      send(~edit, selection(el), op)
-    );
+let key = evt =>
+  switch (Key.mk(KeyDown, evt)) {
+  | { key: D(k), shift: Up, alt: Up, ctrl: Up, meta: Up, _ } => Cmd.of_key(k)
+  | _ => None /* preserve modified shortcuts */
   };
 
 let menu_id = "outline-actions";
 let popover = (menu: element, method_) =>
   ignore(Js.Unsafe.meth_call(menu, method_, [||]));
 let show = (t, el: element) => {
-  t.anchor = Some(Js.to_string(el##.id));
+  t.menu_row = id(el);
   let menu = JsUtil.get_elem_by_id(menu_id);
   let box = el##getBoundingClientRect;
-  let action = resolve(el);
-  List.iter(all("#outline-actions button"), ~f=b =>
-    Option.iter(attr(b, "data-key"), ~f=key =>
-      if (String.equal(key, "x") || Option.is_some(action(key))) {
-        clear(b, "disabled");
-      } else {
-        set(b, "disabled", "");
-      }
-    )
+  let ids = selection(el);
+  List.iter2_exn(all("#outline-actions button"), Cmd.commands, ~f=(b, cmd) =>
+    switch (prepare(t, ids, cmd)) {
+    | Ok(_) =>
+      clear(b, "disabled");
+      clear(b, "title");
+    | Error(why) =>
+      set(b, "disabled", "");
+      set(b, "title", why);
+    }
   );
   popover(menu, "showPopover");
   let px = i => Js.string(Int.to_string(max(0, i)) ++ "px");
@@ -191,7 +188,31 @@ let button = (t, i) =>
     [Node.text({js|⋯|js})],
   );
 
-let menu = (t, ~edit) =>
+let command = (t, ~edit, el, cmd) => {
+  let ids = selection(el);
+  switch (prepare(t, ids, cmd)) {
+  | Ok(Show) => show(t, el)
+  | Ok(Select) =>
+    select(t, ~range=false, el);
+    Effect.Ignore;
+  | Ok(Edit(op)) => send(t, ~edit, ids, op)
+  | Error(_) => Effect.Ignore /* Leave the focus and selection alone. */
+  };
+};
+let menu = (t, ~edit) => {
+  let run = cmd => {
+    popover(JsUtil.get_elem_by_id(menu_id), "hidePopover");
+    Option.value_map(
+      Option.bind(t.menu_row, ~f=i =>
+        JsUtil.get_elem_by_id_opt(OutlineFollow.row_id(i))
+      ),
+      ~default=Effect.Ignore,
+      ~f=el => {
+        Haz3lcore.FocusEffect.focus_no_scroll(el);
+        command(t, ~edit, el, cmd);
+      },
+    );
+  };
   Node.div(
     ~attrs=[
       Attr.id(menu_id),
@@ -200,29 +221,29 @@ let menu = (t, ~edit) =>
       Attr.create("aria-label", "Row actions"),
       Attr.on_keydown_js_of_ocaml(evt => {
         Dom_html.stopPropagation(evt);
-        Effect.Ignore;
+        switch (key(evt)) {
+        | Some(cmd) =>
+          Dom.preventDefault(evt);
+          run(cmd);
+        | None => Effect.Ignore
+        };
       }),
     ],
-    List.map(commands, ~f=((key, title)) =>
-      Node.button(
-        ~attrs=[
-          Attr.create("data-key", key),
-          Attr.on_click(_ => {
-            popover(JsUtil.get_elem_by_id(menu_id), "hidePopover");
-            Option.value_map(
-              Option.bind(t.anchor, ~f=JsUtil.get_elem_by_id_opt),
-              ~default=Effect.Ignore,
-              ~f=el => {
-                Haz3lcore.FocusEffect.focus_no_scroll(el);
-                command(~edit, el, key);
-              },
-            );
-          }),
-        ],
-        [Node.text(title), Node.span([Node.text(String.uppercase(key))])],
-      )
+    List.map(
+      Cmd.commands,
+      ~f=cmd => {
+        let (key, title) = Cmd.label(cmd);
+        Node.button(
+          ~attrs=[Attr.on_click(_ => run(cmd))],
+          [
+            Node.text(title),
+            Node.span([Node.text(String.uppercase(key))]),
+          ],
+        );
+      },
     ),
   );
+};
 
 let unmark = t => {
   Option.iter(t.mark, ~f=r => clear(r, "data-drop"));
@@ -231,70 +252,61 @@ let unmark = t => {
 let stop = t => {
   unmark(t);
   t.drag = [];
+  t.checked = None;
 };
-/* A branch owns its descendants even though its row is their sibling
-   in the DOM. Don't offer the inside of the drag as a destination. */
+/* The branch encloses its row and the subtree below it. */
 let branch = el =>
   has(el, "aria-expanded")
     ? Option.value(JsUtil.closest(el, "[role=none]"), ~default=el) : el;
 let landing = (t, target, y) => {
   unmark(t);
   switch (t.drag, row(target)) {
-  | ([_, ..._] as from, Some(el))
-      when
-        !
-          List.exists(from, ~f=r =>
-            Js.to_bool(branch(r)##contains((el :> Js.t(Dom.node))))
-          ) =>
+  | ([_, ..._] as from, Some(el)) =>
     let box = el##getBoundingClientRect;
-    let f =
+    let fraction =
       (Js.to_float(y) -. Js.to_float(box##.top))
       /. (Js.to_float(box##.bottom) -. Js.to_float(box##.top));
-    Option.map(
+    Option.bind(
       id(el),
       ~f=i => {
         let (mark, place) =
-          if (has(el, "data-module") && Float.(f > 0.25 && f < 0.75)) {
-            ("into", Into(i));
-          } else if (has(el, "data-result") || Float.(f < 0.5)) {
-            ("before", Before(i));
-          } else {
-            ("after", After(i));
+          Cmd.landing(
+            ~module_=has(el, "data-module"),
+            ~result=has(el, "data-result"),
+            ~fraction,
+            i,
+          );
+        let allowed =
+          switch (t.checked) {
+          | Some((p, ok)) when equal_place(p, place) => ok
+          | None
+          | Some(_) =>
+            let ok = Result.is_ok(check(t, from, Move(place)));
+            t.checked = Some((place, ok));
+            ok;
           };
-        /* For an expanded branch, After is below its children. */
-        let marker =
-          if (String.equal(mark, "after")) {
-            branch(el);
-          } else {
-            el;
-          };
-        set(marker, "data-drop", mark);
-        t.mark = Some(marker);
-        (from, place);
+        if (allowed) {
+          /* For an expanded branch, After is below its children. */
+          let marker = String.equal(mark, "after") ? branch(el) : el;
+          set(marker, "data-drop", mark);
+          t.mark = Some(marker);
+          Some((from, place));
+        } else {
+          None;
+        };
       },
     );
-  | _ => None /* external drag, same row, or outside the tree */
+  | _ => None /* external drag or outside the tree */
   };
 };
 let attrs = (t, ~edit) => [
   Attr.create("aria-multiselectable", "true"),
   Attr.on_keydown_js_of_ocaml(evt => {
-    switch (Key.mk(KeyDown, evt), row(evt##.target)) {
-    | ({ key: D(key), shift: Up, alt: Up, ctrl: Up, meta: Up, _ }, Some(el))
-        when
-          !has(el, "data-result")
-          && {
-            let key = command_key(key);
-            String.equal(key, "m")
-            || List.Assoc.mem(commands, key, ~equal=String.equal);
-          } =>
-      let key = command_key(key);
+    switch (key(evt), row(evt##.target)) {
+    | (Some(cmd), Some(el)) when !has(el, "data-result") =>
       Dom.preventDefault(evt);
       Dom_html.stopPropagation(evt);
-      String.equal(key, "m") ? show(t, el) : command(~edit, el, key);
-    | ({ key: D("Escape"), _ }, _) =>
-      reset();
-      Effect.Ignore;
+      command(t, ~edit, el, cmd);
     | _ => Effect.Ignore /* preserve navigation and page shortcuts */
     }
   }),
@@ -307,7 +319,14 @@ let attrs = (t, ~edit) => [
     }
   ),
   Attr.on_dragstart_js_of_ocaml(evt => {
-    t.drag = Option.value_map(row(evt##.target), ~default=[], ~f=selection);
+    stop(t);
+    Option.iter(
+      row(evt##.target),
+      ~f=el => {
+        Haz3lcore.FocusEffect.focus_no_scroll(el);
+        t.drag = selection(el);
+      },
+    );
     Js.Opt.iter(evt##.dataTransfer, d =>
       d##setData(Js.string("application/x-hazel-row"), Js.string("move"))
     );
@@ -336,7 +355,7 @@ let attrs = (t, ~edit) => [
       ~f=((from, place)) => {
         Dom.preventDefault(evt);
         Dom_html.stopPropagation(evt);
-        send(~edit, from, Move(place));
+        send(t, ~edit, from, Move(place));
       },
     );
   }),

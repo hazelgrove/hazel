@@ -61,6 +61,12 @@ let body =
       Option.exists(List.last(path), ~f=e => Id.equal(e.id, id))
     );
   OutlineSidebar.view(
+    ~context={
+      root: syntax.root,
+      program: syntax.segment,
+      paths: control.paths,
+      entries,
+    },
     ~edit=
       (ids, op) => {
         control.jumped = (
