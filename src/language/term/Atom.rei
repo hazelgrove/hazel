@@ -22,6 +22,7 @@ type t =
   | Float(float)
   | Bool(bool)
   | String(string);
+let is_negative: t => bool;
 let cls_of_kind: kind('a) => cls;
 let cls_of_t: t => cls;
 let unbox: (kind('a), t) => option('a);

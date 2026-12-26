@@ -28,6 +28,20 @@ let def =
   ++ " } in "
   ++ body;
 
+/* An inner definition of ^dbl, of other types, under the outer one. */
+let shadowing =
+  def(
+    def(
+      ~types=
+        "type Model = String; type Action = Int; type Expansion = String;",
+      ~init="let init = Pure(\"\");",
+      ~update="let update = fun m -> fun a -> Pure(m);",
+      ~view="let view = fun m -> Pure(Text(m));",
+      ~expand="let expand = fun m -> m ++ \"!\"",
+      "^dbl(\"a\")",
+    ),
+  );
+
 let on_one_line = (text: string): string =>
   String.split_on_chars(text, ~on=[' ', '\n'])
   |> List.filter(~f=word => !String.is_empty(word))
@@ -52,7 +66,7 @@ let errors = (program: string): list(string) =>
 let statics_cases = [
   ("a well-formed definition and a use", def("^dbl(3)"), []),
   (
-    "a helper member, allowed as the definition is a module written out",
+    "a helper member, allowed as the definition is a module expression",
     def(
       ~expand="let twice = fun x -> x * 2; let expand = fun m -> twice(m)",
       "^dbl(3)",
@@ -111,25 +125,57 @@ let statics_cases = [
     ),
     ["true: Expecting type Int but got inconsistent type Bool"],
   ),
+  ("an inner definition shadows an outer one", shadowing, []),
+  (
+    "a helper type named HTML, which does not change what view is checked against",
+    def(
+      ~types=
+        "type HTML = String; type Model = Int; type Action = Int; type Expansion = Int;",
+      "^dbl(3)",
+    ),
+    [],
+  ),
 ];
 
-/* Only a module written out defines a livelit, so any other definition is
+/* Only a module expression defines a livelit, so any other definition is
    marked where it is written. Its uses then have unknown types, and are not
    marked again. */
-let not_written_out = [
+let not_module = [
   (
-    "a definition that is a variable, not a module written out",
+    "a definition that is a variable, not a module expression",
     "let m = { type Model = Int; type Action = Int; type Expansion = Int; let init = Pure(1); let update = fun m -> fun a -> Pure(m + a); let view = fun m -> Pure(Text(\"n\")); let expand = fun m -> m * 2 } in let ^x = m in ^x(3)",
-    ["m: Expected a module written out: a livelit is defined by { ... }"],
+    ["m: Expected a module expression: a livelit is defined by { ... }"],
   ),
   (
     "a definition that is a module under an ascription",
     "let ^x = ({ let expand = fun m -> m * 2 } : { let expand : Int -> Int }) in ^x(3)",
     [
-      "({ let expand = (fun m -> m * 2) }:{ let expand:Int -> Int }): Expected a module written out: a livelit is defined by { ... }",
+      "({ let expand = (fun m -> m * 2) }:{ let expand:Int -> Int }): Expected a module expression: a livelit is defined by { ... }",
     ],
   ),
   ("a definition not yet written, a hole", "let ^x = ? in ^x(3)", []),
+];
+
+/* `^x` binds a livelit only as a let's whole pattern. Anywhere else it is
+   marked, and shadows the livelit, so a use under it is not checked against
+   the livelit outside: else ^dbl("x") would be marked for its model. */
+let misplaced_binder = "^dbl: A livelit name binds only as a let's whole pattern: let ^x = { ... }";
+let misplaced_binders = [
+  (
+    "a function's parameter",
+    def("let f = fun ^dbl -> ^dbl(\"x\") in f(5)"),
+    [misplaced_binder],
+  ),
+  (
+    "a case's pattern",
+    def("case 5 | ^dbl => ^dbl(\"x\") end"),
+    [misplaced_binder],
+  ),
+  (
+    "a part of a let's pattern",
+    def("let (^dbl, y) = (1, 2) in ^dbl(\"x\")"),
+    [misplaced_binder],
+  ),
 ];
 
 let evaluation_cases = [
@@ -147,11 +193,24 @@ let evaluation_cases = [
     "10",
     "let x = 5 in " ++ def("^dbl(x)"),
   ),
+  ("a use of an inner definition is its expansion", "\"a!\"", shadowing),
+  (
+    "a use of a definition not yet written is indeterminate, and the program goes on",
+    "7",
+    "let ^x = ? in let _ = ^x(3) in 7",
+  ),
+  (
+    "a use of a definition that is not a module expression runs what it names",
+    "6",
+    "let m = { type Model = Int; type Action = Int; type Expansion = Int; let init = Pure(1); let update = fun m -> fun a -> Pure(m + a); let view = fun m -> Pure(Text(\"n\")); let expand = fun m -> m * 2 } in let ^x = m in ^x(3)",
+  ),
 ];
+
+let all_statics_cases = statics_cases @ not_module @ misplaced_binders;
 
 let tests = (
   "UserLivelits",
-  List.map(statics_cases @ not_written_out, ~f=((name, program, expected)) =>
+  List.map(all_statics_cases, ~f=((name, program, expected)) =>
     test_case(name, `Quick, () =>
       check(list(string), program, expected, errors(program))
     )

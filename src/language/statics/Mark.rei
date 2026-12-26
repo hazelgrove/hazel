@@ -103,6 +103,12 @@ type t =
      string is the head name (or `"?"` if the head is a hole). */
   | TPatParamNotAtAliasHead(string)
   | TypFreeTypeVariable(string)
+  /* A variable of a definition's annotation, by the annotation's name, where
+     the `typfun` that the definition writes calls it otherwise. */
+  | TypVariableCalled({
+      name: string,
+      called: string,
+    })
   | TypKindMismatch({
       expected: TypKind.t,
       actual: TypKind.t,
@@ -153,8 +159,11 @@ type t =
   | Redundant
   | ExpectedConstructor
   | ExpectedStringLiteral
-  /* `let ^x = def` where def is not a module written out, `{ ... }`: on def. */
-  | LivelitDefNotWrittenOut
+  /* `let ^x = def` where def is not a module expression, `{ ... }`: on def. */
+  | LivelitDefNotModule
+  /* `^x` in a pattern but as a let's whole pattern: only `let ^x = { ... }`
+     binds a livelit (UserLivelit). On the variable. */
+  | LivelitBinderNotLet
   | IsMulti
   | DuplicateLabel(LabeledTuple.label, Typ.t)
   | DuplicateVar(string, Typ.t);

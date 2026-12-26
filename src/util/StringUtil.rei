@@ -22,6 +22,7 @@ let plain_split: (string, string) => list(string);
 let plain_search: (string, string, int) => int;
 let to_lines: string => list(string);
 let num_linebreaks: string => int;
+let unix_linebreaks: string => string;
 let escape_linebreaks: string => string;
 let unescape_linebreaks: string => string;
 /** Normalizes line endings to `\n` and strips leading spaces and tabs from

@@ -89,11 +89,21 @@ let literal: Gen.t(literal) = {
     );
   let* label = oneof_list(["a", "b", "c", "d"]);
   let ty = type_of(entries);
+  let value_written = entries =>
+    switch (entries) {
+    | [_] => written(entries)
+    | _ =>
+      written(
+        List.map(entries, ~f=((l, v)) =>
+          (String.equal(l, "_=") ? "" : l, v)
+        ),
+      )
+    };
   let* field =
     oneof_list([
-      (ty, written(entries)),
-      ("(e=" ++ ty ++ ")", "(e=" ++ written(entries) ++ ")"),
-      ("?", written(entries)),
+      (ty, value_written(entries)),
+      ("(e=" ++ ty ++ ")", "(e=" ++ value_written(entries) ++ ")"),
+      ("?", value_written(entries)),
     ]);
   let* place =
     oneof_list([
@@ -374,7 +384,7 @@ let tests = (
       "A literal without a name for a label is put into the tuple",
       [
         ("let t : (a=(_=Int)) = (_=1) in t", "(a=(_=1))"),
-        ("let t : (a=(Int, Int)) = (_=1, 2) in t.a", "(_=1, 2)"),
+        ("let t : (a=(Int, Int)) = (_=1, 2) in t.a", "(1, 2)"),
         (
           "let t : (a=(?=Int, Int)) = (?=1, 2) in t.a.b",
           "((?=1, 2):(?=Int, Int)).b",

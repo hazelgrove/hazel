@@ -477,7 +477,7 @@ let rec outcome_of = (e: Exp.t): option(outcome) => {
   | Parens(e) => outcome_of(e)
   | Atom(Int(n)) => Some(Value(Int(Bigint.to_int_exn(n))))
   | Atom(Bool(b)) => Some(Value(Bool(b)))
-  | ListLit(es) => all(es, vs => List(vs))
+  | ListLit((es, _)) => all(es, vs => List(vs))
   | Tuple(entries) =>
     all(List.map(entries, ~f=TupleEntry.value), vs =>
       Tuple(
@@ -540,7 +540,8 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
       | None => ConstructorMap.has_bad_entry(entries)
       }
     )
-  | (ListLit(es), Some(List(ty))) => List.for_all(es, ~f=keeps_type(_, ty))
+  | (ListLit((es, _)), Some(List(ty))) =>
+    List.for_all(es, ~f=keeps_type(_, ty))
   | (Tuple(es), Some(Prod(tys))) =>
     List.length(es) == List.length(tys)
     && List.for_all2_exn(es, tys, ~f=(e, ty) =>
@@ -551,11 +552,27 @@ let rec keeps_type = (e: Exp.t, ty: Typ.t): bool => {
   };
 };
 
+/* Whether a value is written where a `poly` is expected, and so has a `typfun`
+   put around it (ImplicitQuantification): it is then a polymorphic value, of
+   which [value] has none. */
+let has_implicit_typfun = (e: Exp.t): bool => {
+  let found = ref(false);
+  let f_exp = (continue, e: Exp.t) => {
+    if (Option.is_some(ImplicitQuantification.split_implicit_typfun(e))) {
+      found := true;
+    };
+    continue(e);
+  };
+  ignore(Exp.map_term(~f_exp, e));
+  found^;
+};
+
 let holds = (p: program): bool => {
   let src = print_program(p);
   let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
   let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
   QCheck.assume(List.is_empty(Test_Statics_Prelude.errors(info_map)));
+  QCheck.assume(!has_implicit_typfun(elab));
   let result = Test_Evaluator_Prelude.evaluate(elab);
   let keeps = given => {
     let (ctx, ty) =
@@ -689,7 +706,7 @@ let casts = (~speed_level, ~count, name) =>
 let tests = (
   "Evaluator.Casts",
   [
-    casts(~speed_level=`Quick, ~count=50, "a value cast from type to type"),
+    casts(~speed_level=`Quick, ~count=8, "a value cast from type to type"),
     casts(
       ~speed_level=`Slow,
       ~count=3000,

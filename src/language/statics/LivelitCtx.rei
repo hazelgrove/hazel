@@ -18,7 +18,7 @@ type view =
   | Html(TermBase.Exp.t);
 /* How a livelit's uses run in the editor: by OCaml, or by the members of
    a definition in the program, `let ^name = def` (UserLivelit), held as
-   def elaborated, or None if def is not a module written out. */
+   def elaborated, or None if def is not a module expression. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type impl =
   | Builtin({
@@ -31,9 +31,12 @@ type impl =
 type raw_livelit = {
   name: string,
   id: Util.Id.t,
+  /* The variable a use's co-context records. */
+  use_var: string,
   model_t: TermBase.Typ.t,
   expansion_t: TermBase.Typ.t,
-  expand: model_exp => option(expansion_exp),
+  /* A use's expansion, of its model as written and as elaborated. */
+  expand: (~written: model_exp, ~elab: model_exp) => option(expansion_exp),
   action_t: TermBase.Typ.t,
   size: Util.ProjectorShape.t,
   impl,

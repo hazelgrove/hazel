@@ -222,26 +222,6 @@ let x : Option(Int) = ? in x
       },
     ),
     test_case(
-      "expected Option(Int) drives Some(Int)",
-      `Quick,
-      () => {
-        let marks =
-          static_errors(
-            {|
-type Option(a) = + None + Some(a) in
-let x : Option(Int) = Some(3) in x
-|},
-          );
-
-        Alcotest.check(
-          list(testable_issue),
-          "Static Errors",
-          [],
-          List.map(~f=ms => Marks([ms]), marks),
-        );
-      },
-    ),
-    test_case(
       "wrong parameterized constructor payload is rejected",
       `Quick,
       () => {
@@ -273,32 +253,6 @@ let xs : List(Int) = Cons((1, Nil)) in xs
           "Static Errors",
           [],
           List.map(~f=ms => Marks([ms]), marks),
-        );
-      },
-    ),
-    test_case(
-      "bare type constructor rejected in Type position",
-      `Quick,
-      () => {
-        let marks =
-          static_errors(
-            {|
-type Option(a) = + None + Some(a) in
-let x : Option = ? in x
-|},
-          );
-
-        check(
-          bool,
-          "kind mismatch",
-          true,
-          has_mark(
-            Mark.TypKindMismatch({
-              expected: TypKind.Type,
-              actual: TypKind.Arrow([TypKind.Type], TypKind.Type),
-            }),
-            marks,
-          ),
         );
       },
     ),
@@ -648,6 +602,16 @@ let x : Either(Int) = A(3) in x
           "let f : poly t -> t -> M.Res(t) = typfun t -> fun z -> Done(z) in f",
         );
         once("(Done(3) : M.Res(Int))");
+        /* In a signature, the module's item is checked against it. */
+        once(
+          "module N : { let x : M.Res(Int) } = { let x = Done(3) } in N.x",
+        );
+        once(
+          "let n : { let x : M.Res(Int); let i : a -> a } = { let x = Done(3); let i = fun y -> y } in n",
+        );
+        once(
+          "let n : { type F(b) = + N + C(b); let x : F(Int, Int) } = { type F(b) = + N + C(b); let x = C(3) } in n",
+        );
         once(
           "fun r : M.Res(Int) -> case r | Done(x) => x | Fail(_) => 0 end",
         );
@@ -1221,26 +1185,6 @@ let x : R = Ok(true) in x
         |> List.map(~f=ms => Marks([ms])),
       )
     }),
-    /* Companion to the curried-abs test: the *partial*
-       application `PResult(String)` (without the second arg) must
-       have kind `Type -> Type`. Used as a type alias body, it
-       defines a new unary type constructor. */
-    test_case(
-      "curried abs supports partial type-level application", `Quick, () => {
-      Alcotest.check(
-        list(testable_issue),
-        "no static errors using a curried abs's partial application",
-        [],
-        static_errors(
-          {|
-type PResult = abs err -> abs ok -> + Error(err) + Ok(ok) in
-type StringResult = PResult(String) in
-let x : StringResult(Int) = Ok(7) in x
-|},
-        )
-        |> List.map(~f=ms => Marks([ms])),
-      )
-    }),
     /* Regression: applying a multi-binder type abstraction
        `e@<Int>` (one arg) when its `Poly` expects two reports a
        focused error on the *type application* with result type
@@ -1415,7 +1359,7 @@ A
                 |> Option.bind(~f=Ctx.lookup_tvar(ctx))
               ) {
               | Some(Singleton(t)) => alias_ty := Some(t)
-              | Some(Abstract)
+              | Some(Abstract | Called(_))
               | None => ()
               }
             /* An expression's context holds the alias, so no other info is

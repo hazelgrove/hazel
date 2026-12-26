@@ -33,6 +33,10 @@ let ordered = (): list(Mark.t) => [
   UnexpectedLabelSort("a"),
   TPatNotAVar(NotCapitalized),
   TypFreeTypeVariable("a"),
+  TypVariableCalled({
+    name: "a",
+    called: "b",
+  }),
   TypParseFailure,
   IsDeferral(InAp),
   FreeConstructor("C"),
@@ -52,7 +56,8 @@ let ordered = (): list(Mark.t) => [
   Redundant,
   ExpectedConstructor,
   ExpectedStringLiteral,
-  LivelitDefNotWrittenOut,
+  LivelitDefNotModule,
+  LivelitBinderNotLet,
   IsMulti,
   DuplicateLabel("a", Typ.int()),
   DuplicateVar("x", Typ.int()),
@@ -230,7 +235,6 @@ let syntax_error_tests = [
         Sort.TPat,
         Sort.Rul,
         Sort.Mod,
-        Sort.Sig,
         Sort.MPat,
       ],
       ~f=sort =>

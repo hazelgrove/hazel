@@ -87,10 +87,10 @@ let loop = "let loop = fun x -> loop(x) in";
 let boxed = (src: string): (ProjectorBase.View.t, ref(list(string))) => {
   let (p, info) = Test_LivelitProj.info_of_first_projector(src);
   let sent = ref([]);
+  let to_string = ProjectorInfo.utility_shown.seg_to_string;
   let view =
     Test_LivelitProj.projector_view(
-      ~on_syntax=
-        seg => sent := [ProjectorInfo.utility.seg_to_string(seg), ...sent^],
+      ~on_syntax=seg => sent := [to_string(seg), ...sent^],
       info,
       p,
     );
@@ -154,12 +154,48 @@ let draw_table: list((string, string, string)) = [
     "button('3')",
   ),
   (
+    "a let that shadows a builtin's name is the program's, not the builtin",
+    uses_k(
+      ~lets="let string_of_int = fun n -> \"k\" in let k = 2 in",
+      "^^livelit(^dbl(1))",
+    ),
+    "button('k')",
+  ),
+  (
     "a let the definition doesn't use can loop",
     uses_k(
       ~lets=loop ++ " let bad = loop(1) in let k = 2 in",
       "^^livelit(^dbl(1))",
     ),
     "button('2')",
+  ),
+  /* The statics write out the types an elaboration uses, so a closed term
+     needs no type definition from the program around it. */
+  (
+    "a definition whose model is a sum type defined outside draws",
+    "type Dir = + Up + Down in "
+    ++ def(
+         ~name="dir",
+         ~model="Dir",
+         ~init="Pure(Up)",
+         ~update="fun m -> fun a -> Pure(m)",
+         ~view=
+           {|fun m -> Pure(Button([OnClick(1)], [Text(case m | Up => "up" | Down => "down" end)]))|},
+         ~expand="fun m -> 0",
+         "^^livelit(^dir(Down))",
+       ),
+    "button('down')",
+  ),
+  (
+    "a definition that uses an alias defined outside draws",
+    "type Count = Int in "
+    ++ def(
+         ~name="ctr",
+         ~model="Count",
+         ~view={|fun m -> Pure(Button([], [Text(string_of_int(m))]))|},
+         "^^livelit(^ctr(3))",
+       ),
+    "button('3')",
   ),
   (
     "a use inside an expression is drawn the same",
@@ -234,7 +270,7 @@ let event_tests =
 let parameter_k = "Variable k is a function's parameter, which has a value only when the function is applied";
 
 /* The statics' message at such a definition, as ErrorPrint prints it. */
-let not_written_out = "Expected a module written out: a livelit is defined by { ... }";
+let not_module = "Expected a module expression: a livelit is defined by { ... }";
 
 let error_tests = [
   test_case(
@@ -274,7 +310,7 @@ let error_tests = [
               Test_Statics_Prelude.parse_exp(src),
             ),
           ),
-          ~f=String.is_substring(~substring=not_written_out),
+          ~f=String.is_substring(~substring=not_module),
         ),
       );
       let (view, _) = boxed(src);
@@ -283,9 +319,9 @@ let error_tests = [
         string,
         "what it says",
         "div[class=livelit-error,title="
-        ++ not_written_out
+        ++ not_module
         ++ "]('"
-        ++ not_written_out
+        ++ not_module
         ++ "')",
         Test_HazelDOM.shape(H.unsafe_convert_exn(view.inline)),
       );
@@ -351,7 +387,7 @@ let error_shape_table: list((string, string, string)) = [
   (
     "a definition not written out",
     "let ^dbl = 1 in ^^livelit(^dbl(1))",
-    not_written_out,
+    not_module,
   ),
   (
     "a dependency that loops",
@@ -510,8 +546,8 @@ let cache_tests = {
   let started_at = value =>
     switch (UserLivelitEval.init(value)) {
     | Ok(model) =>
-      ProjectorInfo.utility.seg_to_string(
-        ProjectorInfo.utility.exp_to_seg(~inline=true, model),
+      ProjectorInfo.utility_shown.seg_to_string(
+        ProjectorInfo.utility_shown.exp_to_seg(~inline=true, model),
       )
     | Error(err) => fail(err)
     };
@@ -529,6 +565,25 @@ let cache_tests = {
           true,
           phys_equal(first, value(~statics_at, ~binder, def)),
         );
+      },
+    ),
+    test_case(
+      "a use's view runs once for a model that reads the same",
+      `Quick,
+      () => {
+        let (statics_at, binder, def) =
+          defined(outside("^^livelit(^dbl(1))"));
+        let value = value(~statics_at, ~binder, def);
+        let use = Id.mk();
+        let view = model =>
+          UserLivelitEval.view(
+            ~use,
+            value,
+            IdTagged.FreshGrammar.Exp.int(model),
+          );
+        let first = view(1);
+        check(bool, "the same answer", true, phys_equal(first, view(1)));
+        check(bool, "another model's", false, phys_equal(first, view(2)));
       },
     ),
     test_case(

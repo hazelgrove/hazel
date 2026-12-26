@@ -23,6 +23,25 @@ let fresh: term => t = IdTagged.fresh;
 let of_exp = (e: TermBase.Exp.t): t =>
   IdTagged.mk_internal(IdTagged.ids(e), ModExp(e): term);
 
+let token_as_exp = (item: t): t =>
+  switch (item.term) {
+  | Invalid(token) =>
+    of_exp(
+      IdTagged.mk_internal(
+        IdTagged.ids(item),
+        Invalid(token): TermBase.Exp.term,
+      ),
+    )
+  | EmptyHole
+  | MultiHole(_)
+  | ModLet(_)
+  | ModRenamed(_)
+  | ModType(_)
+  | ModExp(_)
+  | ModuleMod(_)
+  | ModVal(_) => item
+  };
+
 let hole = (tms: list(TermBase.Any.t)): TermBase.Mod.term =>
   switch (tms) {
   | [] => EmptyHole
@@ -155,7 +174,21 @@ let renamed_as_written =
               )
             | None => p
             }
-          | _ => cont(p)
+          | Invalid(_)
+          | EmptyHole
+          | MultiHole(_)
+          | Wild
+          | Atom(_)
+          | ListLit(_)
+          | Constructor(_)
+          | Cons(_)
+          | Tuple(_)
+          | LabelLit(_)
+          | Parens(_)
+          | Projector(_)
+          | Splice(_)
+          | Ap(_)
+          | Asc(_) => cont(p)
           },
       p,
     ),
@@ -222,18 +255,30 @@ let module_item_as_written = (item: t): t =>
   | MultiHole(_) => item
   };
 
-/* A hole among the items may be a member still to be written, so it stays in
-   the module when it has run. */
+/* Whether a type pattern's head is a hole: what a type name could still fill,
+   following `TPat.head_name_of` through parentheses and parameters. */
+let rec has_hole_head = (tp: TermBase.TPat.t): bool =>
+  switch (tp.term) {
+  | EmptyHole
+  | MultiHole(_) => true
+  | Parens(inner) => has_hole_head(inner)
+  | Param(head, _) => has_hole_head(head)
+  | Var(_)
+  | Tuple(_)
+  | Invalid(_) => false
+  };
+
+/* Holes in definitions and annotations do not count. */
 let is_hole_item = (item: t): bool =>
   switch (item.term) {
   | EmptyHole
   | MultiHole(_) => true
-  | Invalid(_)
+  | ModType(tp, _) => has_hole_head(tp)
   | ModLet(_)
   | ModRenamed(_)
-  | ModType(_)
+  | ModuleMod(_) => Option.exists(binder(item), ~f=Pat.has_hole_binder)
+  | Invalid(_)
   | ModExp(_)
-  | ModuleMod(_)
   | ModVal(_) => false
   };
 let has_hole_item: list(t) => bool = List.exists(~f=is_hole_item);

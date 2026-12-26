@@ -120,8 +120,8 @@ module Option = {
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("option_map"),
+            fixpoint(
+              "option_map",
               fn(
                 Pat.tuple([Pat.var("opt"), Pat.var("f")]),
                 match(
@@ -137,7 +137,6 @@ module Option = {
                 None,
                 Some("option_map+"),
               ),
-              None,
             )
           )
         );
@@ -158,8 +157,8 @@ module Option = {
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("option_bind"),
+            fixpoint(
+              "option_bind",
               fn(
                 Pat.tuple([Pat.var("opt"), Pat.var("f")]),
                 match(
@@ -175,7 +174,6 @@ module Option = {
                 None,
                 Some("option_bind+"),
               ),
-              None,
             )
           )
         );
@@ -192,24 +190,23 @@ module Option = {
       imp: {
         Fresh.(
           Exp.(
-            fix_f(
-              Pat.var("option_to_list"),
+            fixpoint(
+              "option_to_list",
               fn(
                 Pat.var("opt"),
                 match(
                   var("opt"),
                   [
-                    (pat_none, list_lit([])),
+                    (pat_none, list_lit(~ty=unknown(Internal), [])),
                     (
                       Pat.ap(pat_some, Pat.var("x")),
-                      list_lit([var("x")]),
+                      list_lit(~ty=unknown(Internal), [var("x")]),
                     ),
                   ],
                 ),
                 None,
                 Some("option_to_list+"),
               ),
-              None,
             )
           )
         );
@@ -559,7 +556,10 @@ module Shortcut = {
           Forward,
           ctr("Bound"),
           tuple([
-            list_lit(List.map(~f=exp_of_key_mod, mods)),
+            list_lit(
+              ~ty=unknown(Internal),
+              List.map(~f=exp_of_key_mod, mods),
+            ),
             string(key),
           ]),
         )
@@ -590,7 +590,7 @@ module Shortcut = {
             Unboxing.unbox(ListLit, mods),
             Unboxing.unbox(Atom(String), key),
           ) {
-          | (Matches(ms), Matches(k)) =>
+          | (Matches((ms, _)), Matches(k)) =>
             Some(Bound(List.filter_map(~f=key_mod_of_exp, ms), k))
           | _ => None
           }

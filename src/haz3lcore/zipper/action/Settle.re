@@ -1,0 +1,163 @@
+open Util;
+
+/* Whether the token to the right of the caret opens a form of several
+ * delimiters, or is a delimiter that a form around the caret is missing. Asks
+ * the tile, not the token: `<=` is a leading delimiter to Form.Expansion,
+ * but of a form with no other delimiter. */
+let at_form_delimiter = (z: Zipper.t): bool =>
+  switch (Siblings.neighbor(Right, z.relatives.siblings)) {
+  | None
+  | Some(Grout(_) | Secondary(_) | Projector(_) | Splice(_)) => false
+  | Some(Tile(t)) =>
+    switch (Tile.label(t)) {
+    | [] => false
+    | [token] => Option.is_some(Zipper.find_missing_shard(token, z))
+    | [_, _, ..._] => Tile.has_end(Left, t)
+    }
+  };
+
+/* What is selected is code, but a suggestion is only shown. */
+let selected_code = (z: Zipper.t): Segment.t =>
+  switch (z.selection.mode) {
+  | Normal => z.selection.content
+  | Buffer(Parsed | Unparsed) => []
+  };
+
+let program = (z: Zipper.t): Segment.t =>
+  Relatives.zip(~sel=selected_code(z), z.relatives);
+
+/* A hole between the caret and the token that it is inside goes before it. */
+let keep_inside = (z: Zipper.t): Zipper.t =>
+  switch (z.caret, z.relatives.siblings) {
+  | (Inner(_), (l, [Grout(_) as hole, ...r])) =>
+    Zipper.update_siblings(_ => (l @ [hole], r), z)
+  | (Inner(_) | Outer, _) => z
+  };
+
+/* Put together, with the delimiters that lost their form set free (the `=`,
+ * where the `let` before it became `letter`), molded and grouted around the
+ * caret. New holes go to the `d` side of it. */
+let around_caret =
+    (~was: Segment.t, ~settled=[], ~d: Direction.t, z: Zipper.t, ~root)
+    : Zipper.t => {
+  let z =
+    switch (z.caret) {
+    /* Only a delimiter there can have a form to join: any other token may have
+       just broken one (`=` typed into `==`), and its form would then take a
+       later token instead, which deleting the character again does not undo. */
+    | Inner(_) => at_form_delimiter(z) ? Zipper.rescan(z) : z
+    | Outer => Zipper.rescan(z)
+    };
+  let relatives = Relatives.settle(~was, ~settled, ~root, z.relatives);
+  /* What can stand where the delimiter is, the molds say. */
+  let relatives =
+    switch (Relatives.set_free(~root, relatives)) {
+    | None => relatives
+    | Some(freed) =>
+      Relatives.settle(~was=Relatives.zip(relatives), ~root, freed)
+    };
+  {
+    ...z,
+    relatives,
+  }
+  |> Zipper.regrout(Direction.toggle(d))
+  |> keep_inside;
+};
+
+/* Merge adjacent tokens, if possible, before settling the edit. */
+let merging = (~was: Segment.t, ~settled, ~d, z: Zipper.t, ~root): Zipper.t =>
+  switch (Insert.will_merge(z)) {
+  | Some(_) =>
+    z
+    |> Insert.merge_or_noop(~root)
+    |> around_caret(~was, ~settled, ~d=Left, ~root)
+  | None => around_caret(~was, ~settled, ~d, z, ~root)
+  };
+
+/* Settle with nothing selected, and select again what is left of what was. */
+let around_selection =
+    (~was: Segment.t, z: Zipper.t, ~reassociate, ~root): Zipper.t => {
+  let { selection, caret, _ }: Zipper.t = z;
+  let is_hole = (p: Piece.t) => Piece.is_grout(p);
+  let z: Zipper.t =
+    {
+      ...z,
+      caret: Outer,
+      selection: Selection.empty,
+      relatives: Relatives.prepend(Right, selection.content, z.relatives),
+    }
+    |> around_caret(~was, ~d=Left, ~root)
+    |> reassociate;
+  let ids =
+    List.filter_map(selection.content, ~f=p =>
+      is_hole(p) ? None : Some(Piece.id(p))
+    );
+  let (l, r) = z.relatives.siblings;
+  let last =
+    List.foldi(r, ~init=0, ~f=(i, n, p) =>
+      List.mem(ids, Piece.id(p), ~equal=Id.equal) ? i + 1 : n
+    );
+  let (content, r) = ListUtil.split_n(last, r);
+  let (holes, r) =
+    Option.exists(List.last(selection.content), ~f=is_hole)
+      ? List.split_while(r, ~f=is_hole) : ([], r);
+  {
+    ...z,
+    caret,
+    selection: {
+      ...selection,
+      content: content @ holes,
+    },
+    relatives: {
+      ...z.relatives,
+      siblings: (l, r),
+    },
+  };
+};
+
+let go =
+    (
+      ~was: Zipper.t,
+      ~settled: Segment.t=[],
+      ~d: Direction.t=Right,
+      ~reassociate: Zipper.t => Zipper.t=Fn.id,
+      z: Zipper.t,
+      ~root: Sort.t,
+    )
+    : Zipper.t =>
+  if (phys_equal(z.relatives, was.relatives)
+      && List.equal(phys_equal, selected_code(z), selected_code(was))) {
+    z;
+  } else {
+    let was = program(was);
+    switch (selected_code(z)) {
+    | [_, ..._] => around_selection(~was, z, ~reassociate, ~root)
+    | [] =>
+      let selection = z.selection;
+      let z =
+        {
+          ...z,
+          selection: Selection.empty,
+        }
+        |> merging(~was, ~settled, ~d, ~root)
+        |> reassociate;
+      {
+        ...z,
+        selection,
+      };
+    };
+  };
+
+let trigger = (~ci=None, ~statics_at=_ => None, z: Zipper.t, ~root): Zipper.t =>
+  go(~was=z, Triggers.insert(~ci, ~statics_at, z), ~root);
+
+let type_text =
+    (~was: option(Zipper.t)=?, ~auto_indent=true, cs, z: Zipper.t, ~root)
+    : option(Zipper.t) =>
+  OptUtil.fold_left_opt(
+    (z, c) =>
+      Insert.go(~auto_indent, c, z, ~root)
+      |> Option.map(~f=z' => trigger(go(~was=z, z', ~root), ~root)),
+    cs,
+    Option.value_map(was, ~default=z, ~f=was => go(~was, z, ~root)),
+  );

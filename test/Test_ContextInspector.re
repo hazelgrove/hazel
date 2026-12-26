@@ -3,6 +3,10 @@
 open Alcotest;
 open Language;
 open Test_Statics_Prelude;
+
+/* As in Test_Statics_Prelude, but read at once: the tests are of what is
+   shown of a program. */
+let parse_exp = AtOnce.exp;
 module H = Virtual_dom_test_helpers.Node_helpers;
 
 let globals = Web.Globals.Model.init(~settings=Web.Settings.Model.init, ());
@@ -79,6 +83,64 @@ let tree = "type Tree(a, b) = + Leaf(a) + Node(b, Tree(a, b)) in 1";
 /* A module exporting a family applied, applied in part, and recursive, and
    names for two of its types. */
 let exporting = "module M = { type F(a) = + N + C(a); type I = F(Int); type P(a, b) = (a, b); type D = P(Int, _); type L(a) = + Nil + Cons(a, L(a)); type LI = L(Int) } in type T = M.I in type U = M.L in 1";
+
+/* What the context panel shows for the type of each of [names], at the use of
+   [at] in [code]. */
+let types_at =
+    (code: string, ~at: string, names: list(string)): list(string) => {
+  let is_use = (info: Info.t) =>
+    switch (info) {
+    | InfoExp({ user_term: { term: Var(x), _ }, _ }) => String.equal(x, at)
+    /* Every other info is of something that is no variable's use. */
+    | _ => false
+    };
+  let info =
+    Id.Map.fold(
+      statics(parse_exp(code)), ~init=None, ~f=(~key as _, ~data, found) =>
+      is_use(data) ? Some(data) : found
+    )
+    |> Option.value_or_thunk(~default=() => failf("no use of %s", at));
+  let ctx = Info.ctx_of(info);
+  /* The builtins, which are many, are the outermost, and are left out. */
+  let builtins = List.length(Builtins.ctx_init(Some(Int)).entries);
+  let own =
+    Ctx.of_entries(
+      ~use_mode=ctx.use_mode,
+      List.take(ctx.entries, List.length(ctx.entries) - builtins),
+    );
+  let globals =
+    Web.Globals.Model.init(
+      ~settings={
+        ...Web.Settings.Model.init,
+        context_inspector: true,
+      },
+      (),
+    );
+  let shown =
+    switch (
+      Web.ContextInspector.view(
+        ~globals,
+        Info.map_ctx(_ => Some(own), info),
+      )
+      |> H.unsafe_convert_exn
+    ) {
+    | Element({ children, _ }) =>
+      List.map(children, ~f=row =>
+        text(row)
+        |> String.substr_replace_all(~pattern="\u{200B}", ~with_="")
+        |> String.strip
+      )
+    | Text(_)
+    | Widget => fail("the context panel is an element")
+    };
+  List.map(names, ~f=name =>
+    List.find(shown, ~f=String.is_prefix(~prefix=name))
+    |> Option.value(~default="no row " ++ name)
+  );
+};
+
+/* Each row with its tags without the start of an id, which differs by the run. */
+let kinds_of_tag = List.map(~f=text_without_tag_ids);
 
 let tests = (
   "ContextInspector",
@@ -168,6 +230,135 @@ let tests = (
         shows("type P = abs (a, b) -> (a, b) in 1", "type P(a, b) = (a, b)");
         shows("type P = abs a, b -> (a, b) in 1", "type P(a, b) = (a, b)");
         shows("type P = abs (a) -> [a] in 1", "type P(a) = [a]");
+      },
+    ),
+    test_case(
+      "a variable that the definition calls otherwise shows that name",
+      `Quick,
+      () =>
+      check(
+        string,
+        "rendered entry",
+        "a :: called b",
+        render(
+          TVarEntry({
+            name: TyVar.of_written("a"),
+            in_term: TyVar.of_written("a"),
+            id: Util.Id.mk(),
+            kind: Called("b"),
+            typ_kind: Unknown,
+          }),
+        ),
+      )
+    ),
+    test_case(
+      "abstract type-level functions show their arrow kind",
+      `Quick,
+      () => {
+        let abstract_entry = (code: string, name: string): Ctx.tvar_entry =>
+          Id.Map.fold(
+            statics(parse_exp(code)),
+            ~init=None,
+            ~f=(~key as _, ~data as info, found) =>
+            switch (found) {
+            | Some(_) => found
+            | None =>
+              List.find_map(Info.ctx_of(info).entries, ~f=entry =>
+                switch (entry) {
+                | TVarEntry({ name: x, kind: Abstract, _ } as entry)
+                    when String.equal(TyVar.written(x), name) =>
+                  Some(entry)
+                | TVarEntry(_)
+                | VarEntry(_)
+                | ConstructorEntry(_)
+                | LivelitEntry(_) => None
+                }
+              )
+            }
+          )
+          |> Option.value_or_thunk(~default=() =>
+               failf("no abstract entry for %s", name)
+             );
+        check(
+          string,
+          "Pair inside its own RHS",
+          "Pair :: (Type, Type) -> Type",
+          render(
+            TVarEntry(
+              abstract_entry("type Pair(a, b) = (a, b) in 1", "Pair"),
+            ),
+          ),
+        );
+        check(
+          string,
+          "RecF inside its own RHS",
+          "RecF :: Type -> Type",
+          render(
+            TVarEntry(
+              abstract_entry(
+                "type RecF = rec R -> abs a -> + Leaf + Node(R(a)) in 1",
+                "RecF",
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+    test_case(
+      "a type variable whose name means another one here is tagged",
+      `Quick,
+      () => {
+        let inner = "let g : poly c -> c -> c = typfun b -> fun z -> z in x in 1";
+        check(
+          list(string),
+          "one that is quantified implicitly",
+          ["x:a", "y:b~", "z:b"],
+          types_at(
+            "let f : a -> b -> a = fun x -> fun y -> " ++ inner,
+            ~at="z",
+            ["x:", "y:", "z:"],
+          )
+          |> kinds_of_tag,
+        );
+        check(
+          list(string),
+          "a constructor's type, without the parameters that nobody wrote",
+          [
+            "Bad:err -> Res(err, ok)",
+            "Good:ok -> Res(err, ok)",
+            "Nope:Opt(a~)",
+          ],
+          types_at(
+            "type Res(err, ok) = + Bad(err) + Good(ok) in type Opt(a) = + Nope + Has(a) in type a = Int in let z = 1 in z",
+            ~at="z",
+            ["Bad:", "Good:", "Nope:"],
+          )
+          |> kinds_of_tag,
+        );
+        check(
+          bool,
+          "one that a written typfun binds",
+          true,
+          types_at(
+            "let f : poly a, b -> a -> b -> a = typfun a, b -> fun x -> fun y -> "
+            ++ inner,
+            ~at="z",
+            ["y:"],
+          )
+          |> List.for_all(~f=String.is_prefix(~prefix="y:b~")),
+        );
+        check(
+          list(string),
+          "but not an alias's parameter",
+          ["type R(b)=+ C(b)", "y:b~"],
+          types_at(
+            "type R(b) = + C(b) in let f : a -> b -> a = fun x -> fun y -> "
+            ++ inner,
+            ~at="z",
+            ["type R", "y:"],
+          )
+          |> kinds_of_tag,
+        );
       },
     ),
   ],

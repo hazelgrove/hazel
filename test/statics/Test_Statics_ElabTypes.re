@@ -15,9 +15,8 @@
    statics of its own (labels of tuples), tuple extension, names and
    constructors that are free, terms that did not parse, livelits, derivations,
    theorems and proofs, a partial application that a labeled argument is still to
-   come for. Modules and recursive functions are only in the programs
-   of the documentation, and type definitions only in front of the random
-   ones. */
+   come for. Modules are only in the programs of the documentation, and type
+   definitions only in front of the random ones. */
 
 open Language;
 open Test_Statics_TypeEquality;
@@ -98,6 +97,72 @@ and element = (ty: found): found =>
   | _ => None
   };
 
+/* What a value of type [from] is of after a cast to [ty]. A cast that only leaves
+   members out of a module says nothing of the others (ModuleHelpers.leave_out),
+   and they are of the types they were. */
+let rec after_cast = (~from: found, ty: Typ.t): Typ.t =>
+  switch (ty.term, Option.map(from, ~f=head)) {
+  | (Sig(s), Some(Sig(from))) =>
+    let from = Typ.sig_members(from);
+    let items =
+      List.map(Typ.resolved_items(s), ~f=item =>
+        switch (Sig.member_of_item(item)) {
+        | Some(Val(x, ty)) =>
+          let from = Sig.find_value(from, x);
+          let ty =
+            Typ.is_syn_switch(ty)
+              ? Option.value(from, ~default=ty) : after_cast(~from, ty);
+          Sig.map_typ(_ => ty, item);
+        | Some(TypeManifest(_))
+        | None => item
+        }
+      );
+    Sig(Closed(ClosedSig.of_items(items))) |> temp;
+  | _ => ty
+  };
+
+/* The type that the pattern of a function that takes a [ty] casts what it binds
+   to. What binds nothing needs no cast. */
+let rec cast_by = (p: Pat.t, ty: Typ.t): Typ.t =>
+  switch (p.term) {
+  | Asc(_, ty) => ty
+  | _ when List.is_empty(Pat.bindings(p)) => ty
+  | Parens(p)
+  | Splice(p)
+  | Projector(_, p) => cast_by(p, ty)
+  | Tuple(ps) =>
+    let tys =
+      switch (head(ty)) {
+      | Prod(tys) when List.length(tys) == List.length(ps) =>
+        List.map(tys, ~f=TupleEntry.value)
+      /* Only a tuple of as many entries says what each of these is. */
+      | _ => List.map(ps, ~f=_ => unknown)
+      };
+    Prod(
+      TupleEntry.with_values(
+        ps,
+        List.map2_exn(ps, tys, ~f=(p, ty) =>
+          cast_by(TupleEntry.value(p), ty)
+        ),
+      ),
+    )
+    |> temp;
+  | Ap(fn, p) =>
+    switch (head(ty), Pat.ctr_name(fn)) {
+    | (Sum(entries), Some(c)) =>
+      switch (ConstructorMap.get_entry(c, entries)) {
+      | Some(Some(payload)) when at_least(cast_by(p, payload), payload) => ty
+      | Some(Some(_))
+      | Some(None)
+      | None => unknown
+      }
+    /* Only a sum says what a constructor holds. */
+    | _ => unknown
+    }
+  /* No other pattern casts what it takes. */
+  | _ => unknown
+  };
+
 /* [at]: told of each node and its type. */
 let rec type_of =
         (~at: (Exp.t, said) => unit, env: list((Var.t, found)), e: Exp.t)
@@ -125,8 +190,8 @@ let rec type_of =
     | Var(x) => Option.join(List.Assoc.find(env, x, ~equal=String.equal))
     | Constructor(_, Some(Some(ty))) => Some(ty)
     | Asc(e, ty) =>
-      ignore(go(e));
-      Some(ty);
+      let from = go(e);
+      Some(after_cast(~from, ty));
     | Parens(e)
     | Splice(e)
     | Projector(_, e) => go(e)
@@ -136,19 +201,19 @@ let rec type_of =
           List.map(entries, ~f=entry => go(TupleEntry.value(entry))),
         );
       Prod(TupleEntry.with_values(entries, tys)) |> temp;
-    | ListLit([]) => Some(List(unknown) |> temp)
-    | ListLit(es) =>
-      let+ ty = one(List.map(es, ~f=go));
+    /* It carries the type its elements were cast to. */
+    | ListLit((es, ty)) =>
+      let+ ty = one([Some(ty), ...List.map(es, ~f=go)]);
       List(ty) |> temp;
-    | Cons(e1, e2) =>
+    | Cons(e1, e2, ty) =>
       let hd = go(e1);
       let tl = go(e2);
       let list = Option.map(hd, ~f=ty => List(ty) |> temp);
-      one([list, tl]);
-    | ListConcat(e1, e2) =>
+      one([Some(List(ty) |> temp), list, tl]);
+    | ListConcat(e1, e2, ty) =>
       let ty1 = go(e1);
       let ty2 = go(e2);
-      one([ty1, ty2]);
+      one([Some(List(ty) |> temp), ty1, ty2]);
     | If(e0, e1, e2) =>
       ignore(go(e0));
       let ty1 = go(e1);
@@ -164,18 +229,57 @@ let rec type_of =
       let def = go(def);
       type_of(~at, bound(p, def) @ env, body);
     | FixF(p, def, _) =>
-      /* It is bound to itself, by a pattern that has its type written. */
-      let written =
-        switch (Pat.strip_wrappers(p).term) {
-        | Asc(_, ty) => Some(ty)
-        | _ => None
-        };
-      type_of(~at, bound(p, written) @ env, def);
+      /* It is bound to itself, so it is of the type written on its binder, or of
+         `?`, and its body is cast to that. */
+      let written = Some(cast_by(p, unknown));
+      let names = bound(p, written);
+      /* A type written on a name is the name's in the type of the whole too,
+         though the definition says more. */
+      List.iter2_exn(
+        names,
+        bound(Pat.without_types(p), written),
+        ~f=((_, own), (_, whole)) =>
+        switch (own, whole) {
+        | (Some(own), Some(whole)) when !agree(own, whole) =>
+          at(e, Types([own, whole]))
+        | (Some(_), _)
+        | (None, _) => ()
+        }
+      );
+      one([written, type_of(~at, names @ env, def)]);
+    /* It says what its parameter is, and has to cast its argument to that if
+       it takes something of it. */
+    | Fun(p, _, Some(ty), _)
+        when
+          !List.is_empty(Pat.bindings(p)) && !at_least(cast_by(p, ty), ty) =>
+      at(e, Types([cast_by(p, ty), ty]));
+      None;
     | Fun(p, body, Some(ty), _) =>
       let+ out = type_of(~at, bound(p, Some(ty)) @ env, body);
       Arrow(ty, out) |> temp;
     | TypFun(tp, body, _) =>
-      let+ ty = go(body);
+      /* One that implicit quantification put around a term is part of what
+         statics records of that term (Statics.uexp_to_info_map), as is each of
+         several. */
+      let rec wrapped = (e: Exp.t): Exp.t =>
+        switch (e.term) {
+        | TypFun(tp, body, _)
+            when ImplicitQuantification.is_implicit_tpat(tp) =>
+          wrapped(body)
+        /* the term itself, of whatever form */
+        | _ => e
+        };
+      let at = (e, said) =>
+        switch (said) {
+        | Type(ty)
+            when
+              phys_equal(e, wrapped(body))
+              && ImplicitQuantification.is_implicit_tpat(tp) =>
+          at(e, Type(Poly(tp, ty) |> temp))
+        | Type(_)
+        | Types(_) => at(e, said)
+        };
+      let+ ty = type_of(~at, env, body);
       Poly(tp, ty) |> temp;
     | TypAp(fn, arg) =>
       let* fn = go(fn);
@@ -398,28 +502,29 @@ let differing =
       fun
       | Info.InfoExp({ elab_term, elab_syn_ty, ctx, _ }) => {
           let recorded = Typ.normalize(ctx, elab_syn_ty);
+          let differ = (e, types) =>
+            differences :=
+              [
+                Printf.sprintf(
+                  "%s\n  is of type %s\n  and statics says %s",
+                  text(e),
+                  List.map(types, ~f=Typ.pretty_print)
+                  |> String.concat(~sep=" and "),
+                  Typ.pretty_print(recorded),
+                ),
+                ...differences^,
+              ];
+          switch (Hashtbl.find(said, Exp.rep_id(elab_term))) {
+          | None => ()
+          /* Wrong whatever is recorded, which for a recursive function is not
+             the fixpoint. */
+          | Some((e, Types(types))) => differ(e, types)
           /* An ascription that is written takes the place of the one that was
              put under it, and then the node is not as recorded, nor needs to
              be. */
-          let differ = (e, types) =>
-            if (Exp.fast_equal(e, elab_term)) {
-              differences :=
-                [
-                  Printf.sprintf(
-                    "%s\n  is of type %s\n  and statics says %s",
-                    text(elab_term),
-                    List.map(types, ~f=Typ.pretty_print)
-                    |> String.concat(~sep=" and "),
-                    Typ.pretty_print(recorded),
-                  ),
-                  ...differences^,
-                ];
-            };
-          switch (Hashtbl.find(said, Exp.rep_id(elab_term))) {
-          | None => ()
-          | Some((e, Types(types))) => differ(e, types)
           | Some((e, Type(ty))) =>
-            if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))) {
+            if (!(exactly ? agree(ty, recorded) : at_least(ty, recorded))
+                && Exp.fast_equal(e, elab_term)) {
               differ(e, [ty]);
             }
           };
@@ -450,7 +555,7 @@ let rec ill_held = (v: Exp.t): option(string) => {
     | (Asc(_), _) => true
     | (Parens(v), _) => is_of(v, ty)
     | (Atom(a), Atom(c)) => Atom.equal_cls(Atom.cls_of_t(a), c)
-    | (ListLit(vs), List(ty)) => List.for_all(vs, ~f=is_of(_, ty))
+    | (ListLit((vs, _)), List(ty)) => List.for_all(vs, ~f=is_of(_, ty))
     | (Tuple(vs), Prod(tys)) =>
       List.length(vs) == List.length(tys)
       && List.for_all2_exn(vs, tys, ~f=(v, ty) =>
@@ -487,9 +592,9 @@ let rec ill_held = (v: Exp.t): option(string) => {
     }
   | Asc(v, _)
   | Parens(v) => ill_held(v)
-  | ListLit(vs) => all(vs)
+  | ListLit((vs, _)) => all(vs)
   | Tuple(entries) => all(List.map(entries, ~f=TupleEntry.value))
-  | Cons(v1, v2)
+  | Cons(v1, v2, _)
   | BinOp(_, v1, v2)
   | Ap(_, v1, v2) => all([v1, v2])
   | _ => None
@@ -632,7 +737,126 @@ let rec expression = (scope: scope, ~fuel: int, ty: typ, rs): string => {
     let rest = () => sub(like(ty, rs));
     let any = () =>
       pick([ty, Int, Bool, ...List.map(scope.vars, ~f=v => v.ty)], rs);
-    switch (below(34, rs)) {
+    switch (below(38, rs)) {
+    /* A recursive function, or two that call each other. The first argument
+       counts the calls down, so that each comes to an end. */
+    | 34
+    | 35
+    | 36
+    | 37 =>
+      let f = fresh(scope);
+      let g = f ++ "g";
+      let result = pick([ty, Int], rs);
+      let (t1, t2) = (any(), any());
+      let of_ = (t, result) =>
+        Arrow(Tuple([(Unwritten, Int), (Unwritten, t)]), result);
+      /* Gives its argument on, and takes a result of [calls] */
+      let fn = (t, result, ~calls: (string, typ, typ)) => {
+        let (callee, t', result') = calls;
+        let x = f ++ "n";
+        let scope = {
+          ...scope,
+          vars: [
+            {
+              name: x,
+              ty: t,
+            },
+            ...scope.vars,
+          ],
+        };
+        let r = f ++ "r";
+        sp(
+          "(fun (n, %s%s) -> if n < 1 then %s else let %s = %s(n - 1, %s) in %s)",
+          x,
+          below(2, rs) == 0 ? "" : " : " ++ print(like(t, rs)),
+          sub(~scope, like(result, rs)),
+          r,
+          callee,
+          sub(~scope, like(t', rs)),
+          sub(
+            ~scope={
+              ...scope,
+              vars: [
+                {
+                  name: r,
+                  ty: result',
+                },
+                ...scope.vars,
+              ],
+            },
+            like(result, rs),
+          ),
+        );
+      };
+      let typed = (f, ty) => sp("%s : %s", f, print(like(ty, rs)));
+      let (binder, def, vars) =
+        if (below(2, rs) == 0) {
+          let ty = of_(t1, result);
+          (
+            pick([f, typed(f, ty), sp("(%s)", typed(f, ty))], rs),
+            fn(t1, result, ~calls=(f, t1, result)),
+            [
+              {
+                name: f,
+                ty,
+              },
+            ],
+          );
+        } else {
+          let (tf, tg) = (of_(t1, result), of_(t2, ty));
+          (
+            pick(
+              [
+                sp("(%s, %s)", f, g),
+                sp("(%s, %s) : (%s, %s)", f, g, print(tf), print(tg)),
+                sp("(%s, %s)", typed(f, tf), g),
+                sp("((%s), %s)", typed(f, tf), typed(g, tg)),
+              ],
+              rs,
+            ),
+            sp(
+              "(%s, %s)",
+              fn(t1, result, ~calls=(g, t2, ty)),
+              fn(t2, ty, ~calls=(f, t1, result)),
+            ),
+            [
+              {
+                name: f,
+                ty: tf,
+              },
+              {
+                name: g,
+                ty: tg,
+              },
+            ],
+          );
+        };
+      let scope' = {
+        ...scope,
+        vars: vars @ scope.vars,
+      };
+      let body =
+        below(2, rs) == 0
+          ? sub(~scope=scope', ty)
+          : sp(
+              "(let r = %s(2, %s) in %s)",
+              f,
+              sub(like(t1, rs)),
+              sub(
+                ~scope={
+                  ...scope',
+                  vars: [
+                    {
+                      name: "r",
+                      ty: result,
+                    },
+                    ...scope'.vars,
+                  ],
+                },
+                ty,
+              ),
+            );
+      sp("(let %s = %s in %s)", binder, def, body);
     /* A constructor by a name, or taken for a function of another type, or given
        its arguments one by one. */
     | 20
@@ -1205,12 +1429,13 @@ let elaborations = (~speed_level, ~count, name) =>
 
 /* The programs of the documentation have far more forms than those above. A
    member of a module with a type of its own can be recorded with less. */
-let slides =
+let slides = (~speed_level, name, of_slides) =>
   Alcotest.(
-    test_case(
-      "the elaborations of the documentation have their types", `Quick, () =>
+    test_case(name, speed_level, () =>
       List.iter(
-        Docslides.Slides.all_slides,
+        List.filter(Docslides.Slides.all_slides, ~f=((name, _)) =>
+          of_slides(name)
+        ),
         ~f=((name, slide: Haz3lcore.PersistentZipper.t)) => {
           let exp = AtOnce.exp(ParsedCorpus.normalize(slide.backup_text));
           let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
@@ -1276,6 +1501,10 @@ let members_left_out =
           "let w = { let h = 1; let x = 2 } in let a : { let x : Int } = w in (w : { let h : Int })",
           "let w = { module I = { let h = 1; let x = 2 } } in ((w) : { module I : { let x : Int } })",
           "let w = { let h = 1; let x = 2 } in module A : { module I : { let x : Int } } = { module I = w } in A",
+          "let m = { module P = { let h = 1; let x = 2; let ? = 0 }; let k = 3 } in let a : { module P : ? } = m in a.P",
+          "let a : { module P : { let x : Int } } = { module P = { let h = 1; let x = 2; let ? = 0 }; let k = 3 } in a.P",
+          "(fun (a : { module I : { let x : Int } }) -> a)({ module I : { let h : Int; let x : Int } = { let h = 1; let x = 2 } })",
+          "let a : { let empty : [Int] } = { let empty = []; let h = 1 } in a",
           /* With an error, */
           "let a : { let x : Int } = { let h = 1; let x = true } in a",
           "let a : { let x : Int } = { let h = 1 } in a",
@@ -1328,18 +1557,51 @@ let label_not_known_yet =
     )
   );
 
+/* A cast is only for what a pattern binds, so where it binds nothing the
+   elaboration has none, and none is missing. */
+let parameter_binding_nothing =
+  Alcotest.(
+    test_case("a parameter with a part that binds nothing", `Quick, () =>
+      List.iter(
+        [
+          "fun (x, 1) -> x",
+          "let f : (Int, Int) -> Int = fun (x, 1) -> x in f(2, 1)",
+          "let f : (Int, Int) -> Int = fun ((x : Int), 1) -> x in f(2, 1)",
+          "let f : (Int, Int) -> Int = fun ((x : Int), _) -> x in f(2, 1)",
+          "type S = + A + B in let f : (Int, S) -> Int = fun (x, A) -> x in f(2, A)",
+        ],
+        ~f=src => {
+          let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+          let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+          check(list(string), src, [], differing(info_map, elab));
+        },
+      )
+    )
+  );
+
 let tests = (
   "Statics.ElabTypes",
   [
+    parameter_binding_nothing,
     label_from_the_type,
     label_not_known_yet,
     labels_of_the_type_only,
     members_left_out,
     repeated_constructor,
-    slides,
+    slides(
+      ~speed_level=`Quick,
+      "the elaboration of a slide has its types",
+      String.equal("Polymorphism"),
+    ),
+    slides(
+      ~speed_level=`Slow,
+      "the elaborations of the documentation have their types",
+      _ =>
+      true
+    ),
     elaborations(
       ~speed_level=`Quick,
-      ~count=40,
+      ~count=5,
       "an elaboration has its type",
     ),
     elaborations(

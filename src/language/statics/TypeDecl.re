@@ -18,15 +18,8 @@ let bind = (~kind as binding=?, ctx: Ctx.t, decl: t): Ctx.t =>
     Option.value(binding, ~default=Ctx.Singleton(decl.typ)),
   );
 
-let bind_params = (ctx: Ctx.t, params: list(TPat.t)): Ctx.t =>
-  List.fold_left(params, ~init=ctx, ~f=(ctx, param) =>
-    switch (TPat.tyvar_of_utpat(param)) {
-    | Some(name) when !Ctx.is_base_typ(name) =>
-      Typ.bind_named(ctx, ~name, param, Abstract)
-    | Some(_)
-    | None => ctx
-    }
-  );
+let bind_params = (ctx, params) =>
+  Typ.bind_binders(~skip_base=true, ctx, params);
 
 /* An outer alias written like a type member of a signature, spelled out in the
    type [ty] of an item, as its name would read as the member's there. [siblings]
@@ -35,26 +28,16 @@ let without_lookalikes =
     (
       ctx: Ctx.t,
       ~members: list(string),
-      ~siblings: list((TyVar.t, Grammar.member_root)),
+      ~siblings: Ctx.TyVarMap.t(Grammar.member_root),
       ty: Typ.t,
     )
-    : Typ.t => {
-  let rec go = (ty: Typ.t): Typ.t => {
-    let lookalike =
-      List.find_map(Typ.free_vars(ty), ~f=x =>
-        List.mem(members, TyVar.written(x), ~equal=String.equal)
-        && !List.Assoc.mem(siblings, x, ~equal=TyVar.equal)
-        && Ctx.is_alias(ctx, x)
-          ? Ctx.lookup_alias(ctx, x) |> Option.map(~f=def => (x, def)) : None
-      );
-    switch (lookalike) {
-    /* An alias is defined by older ones, so this ends. */
-    | Some((x, def)) => go(Typ.subst(def, Var(x) |> TPat.fresh, ty))
-    | None => ty
-    };
-  };
-  go(ty);
-};
+    : Typ.t =>
+  Typ.spell_out(ty, ~def=x =>
+    List.mem(members, TyVar.written(x), ~equal=String.equal)
+    && !Ctx.TyVarMap.mem(siblings, x)
+    && Ctx.is_alias(ctx, x)
+      ? Ctx.lookup_alias(ctx, x) : None
+  );
 
 type sig_item_closed =
   | Item(Sig.t)
@@ -65,6 +48,10 @@ type sig_item_closed =
 type sig_item_scope = {
   written: Sig.t,
   closed: sig_item_closed,
+  /* The member as [ctx] reads it: the members before it are bound there by
+     name, where the closed item says where they are. */
+  member: option(Sig.member),
+  decl: option(t),
   ctx: Ctx.t,
 };
 
@@ -99,12 +86,15 @@ let rec resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            params,
            ~init=(ctx_self, []),
            ~f=((ctx, acc), p) => {
-             let (ctx, p) = Typ.bind_tpat_abstract(~skip_base=true, ctx, p);
+             let (ctx, p) =
+               Typ.bind_tpat_abstract(~site=false, ~skip_base=true, ctx, p);
              (ctx, [p, ...acc]);
            },
          );
        let params = List.rev(rev_params);
-       let def = Typ.resolve_vars(ctx_def, def);
+       let def = ImplicitQuantification.resolve_written(ctx_def, def);
+       /* What a line of a signature quantifies is that line's own binder by now,
+          and no name that closing could mean by another. */
        let closed = close(ctx_def, def);
        let def_kind = Kinding.kind_of_typ(ctx_def, closed);
        let kind =
@@ -127,12 +117,7 @@ let rec resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
            ctx_def,
            closed,
          );
-       let typ_fun =
-         switch (params) {
-         | [] => body
-         | [param] => TypAbs(param, body) |> Typ.temp
-         | [_, ..._] => TypAbs(TPat.fresh(Tuple(params)), body) |> Typ.temp
-         };
+       let typ_fun = Typ.type_function(params, body);
        let meaning = Typ.recursive_def(binder, typ_fun);
        let typ =
          switch (meaning) {
@@ -150,19 +135,27 @@ let rec resolve = (ctx: Ctx.t, tpat: TPat.t, def: Typ.t): option(t) =>
          typ: Typ.unbound_to_unknown(ctx, typ),
        };
      })
-and close = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
+and close = (~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
   if (!Typ.has_open_sig(ty)) {
     ty;
   } else {
     let under = (tp, body) =>
-      close(Typ.bind_apart(~typ_kind=TypKind.Unknown, ctx, tp), body);
+      close(
+        ~known?,
+        Typ.bind_apart(~typ_kind=TypKind.Unknown, ctx, tp),
+        body,
+      );
     Typ.map_term(
       ~f_typ=
         (continue, ty) => {
           let (term, rewrap) = Typ.unwrap(ty);
           switch (term) {
           | Sig(Open(items)) =>
-            Sig(Closed(closed_of_scopes(sig_item_scopes(ctx, items))))
+            Sig(
+              Closed(
+                closed_of_scopes(sig_item_scopes(~known?, ctx, items)),
+              ),
+            )
             |> rewrap
           | Rec(tp, body) => Rec(tp, under(tp, body)) |> rewrap
           | Poly(tp, body) => Poly(tp, under(tp, body)) |> rewrap
@@ -196,7 +189,8 @@ and close = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
 /* Each item is read where the members before it are bound, as the program's
    declarations are, and what it makes of their names is then made references to
    them by where they are ([refer]). */
-and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => {
+and sig_item_scopes =
+    (~known=?, ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => {
   let declarations = Sig.declarations(items);
   let members =
     List.filter_map(declarations, ~f=((item: Sig.t, declares)) =>
@@ -214,7 +208,7 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
     );
   List.folding_map(
     declarations,
-    ~init=(ctx, []),
+    ~init=(ctx, Ctx.TyVarMap.empty),
     ~f=((ctx, siblings), (written, declares)) => {
       let refer = ty =>
         without_lookalikes(ctx, ~members, ~siblings, ty)
@@ -225,15 +219,15 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
         | Some((label, name)) =>
           let root: Grammar.member_root =
             Sig.declares_type(written) ? TypeRoot(label) : ValueRoot(label);
-          (ctx, [(name, root), ...siblings]);
+          (ctx, Ctx.TyVarMap.set(siblings, ~key=name, ~data=root));
         | None => (ctx, siblings)
         };
       let value = () => {
         let read =
           Sig.map_typ(
             ty =>
-              close(ctx, ty)
-              |> Kinding.erase_kind_errors(ctx)
+              close(~known?, ctx, ty)
+              |> Kinding.erase_kind_errors(~known?, ctx)
               |> Typ.unbound_to_unknown(ctx),
             written,
           );
@@ -245,18 +239,20 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
           | (Incomplete, _) => Item(Sig.map_typ(refer, read))
           };
         let ctx_after =
-          switch (Sig.member_of_item(read), declares) {
-          | (Some(Val(name, typ)), Some(_)) =>
-            Typ.bind_var(ctx, ~name, ~id=Sig.rep_id(written), ~typ, ())
-            |> fst
-          | (Some(Val(_)), None)
-          | (Some(TypeManifest(_)) | None, _) => ctx
-          };
+          Option.is_some(declares) ? Typ.bind_sig_value(ctx, read) : ctx;
         (
           after(ctx_after),
           {
             written,
             closed,
+            member:
+              switch (closed) {
+              | Item(_) => Sig.member_of_item(read)
+              | Duplicate(_)
+              | NotAName
+              | BaseType => None
+              },
+            decl: None,
             ctx,
           },
         );
@@ -270,6 +266,8 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
             {
               written,
               closed: BaseType,
+              member: None,
+              decl: Some(decl),
               ctx,
             },
           )
@@ -299,8 +297,12 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
                       term: SigType(TPat.rename(label, decl.binder), typ),
                     })
                   : Duplicate(TypeManifest(TyVar.written(label), typ)),
-              /* A type's name is in scope in its own definition. */
-              ctx: ctx_after,
+              member:
+                Option.is_some(declares)
+                  ? Some(TypeManifest(TyVar.written(label), decl.typ))
+                  : None,
+              decl: Some(decl),
+              ctx,
             },
           );
         }
@@ -314,10 +316,10 @@ and sig_item_scopes = (ctx: Ctx.t, items: list(Sig.t)): list(sig_item_scope) => 
   );
 };
 
-let read = (~any_kind=false, ctx: Ctx.t, ty: Typ.t): Typ.t =>
-  close(ctx, ty)
+let read = (~any_kind=false, ~known=?, ctx: Ctx.t, ty: Typ.t): Typ.t =>
+  close(~known?, ctx, ty)
   |> Typ.forget_projectors
-  |> Kinding.erase_kind_errors(~any_kind, ctx)
+  |> Kinding.erase_kind_errors(~any_kind, ~known?, ctx)
   |> Typ.unbound_to_unknown(ctx);
 
 /* The constructors, each with its argument type, and the groups of
@@ -370,6 +372,8 @@ let constructors =
     | Sig(_)
     | TypeMember(_)
     | TypTuple(_)
+    /* Not reached for Parens and Projector: normalizing has gone through
+       them. */
     | TypParamAp(_) => None
     };
   };

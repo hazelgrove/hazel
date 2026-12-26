@@ -13,8 +13,9 @@ let definition:
 /* Given the definition's value: the model a new use starts from. */
 let init: Exp.t => result(Exp.t, string);
 
-/* The HTML a use with this model draws. */
-let view: (Exp.t, Exp.t) => result(Exp.t, string);
+/* The HTML a use, by its id, draws with this model. Its last answer is
+   kept while the value and the model read the same. */
+let view: (~use: Util.Id.t, Exp.t, Exp.t) => result(Exp.t, string);
 
 /* The model after an action, given the model before it. */
 let update: (Exp.t, Exp.t, Exp.t) => result(Exp.t, string);

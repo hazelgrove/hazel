@@ -1210,6 +1210,100 @@ let bind_tvar_tests = {
         },
       ),
       test_case(
+        "Typ.resolve_vars goes through an expression in a type once in a scope",
+        `Quick,
+        () => {
+          module E = IdTagged.FreshGrammar.Exp;
+          let proof = x => Typ.fresh(ProofOf(E.asc(E.int(1), var(x))));
+          let same_exp = (t1: Typ.t, t2: Typ.t) =>
+            switch (t1.term, t2.term) {
+            | (ProofOf(e1), ProofOf(e2)) => phys_equal(e1, e2)
+            | _ => false
+            };
+          let (t1, t2) = (renamed("T", 1), renamed("T", 2));
+          let (ctx1, ctx2) = (in_scope([t1]), in_scope([t2]));
+          let written = proof(t);
+          let resolved = Typ.resolve_vars(ctx1, written);
+          check(typ, "under T/1", proof(t1), resolved);
+          let with_variable =
+            Ctx.extend(
+              ctx1,
+              VarEntry({
+                name: TyVar.of_written("x"),
+                id: Id.mk(),
+                /* A module's would be in the types' scope. */
+                typ: Typ.fresh(Atom(Int)),
+                custom_statics: None,
+              }),
+            );
+          List.iter([written, resolved], ~f=ty =>
+            check(
+              bool,
+              "again, below a variable: the same object",
+              true,
+              same_exp(resolved, Typ.resolve_vars(with_variable, ty)),
+            )
+          );
+          check(
+            typ,
+            "under T/2",
+            proof(t2),
+            Typ.resolve_vars(ctx2, written),
+          );
+        },
+      ),
+      test_case(
+        "Typ.resolve_vars leaves an expression in a type hole its own names",
+        `Quick,
+        () => {
+          module E = IdTagged.FreshGrammar.Exp;
+          let hole = (x, inner) =>
+            Typ.fresh(
+              Unknown(
+                Hole(
+                  MultiHole([
+                    Exp(
+                      E.tuple([
+                        E.asc(E.int(1), var(x)),
+                        E.ty_alias(
+                          TPat.fresh(Var(t)),
+                          Typ.fresh(Atom(Bool)),
+                          E.asc(E.int(1), var(inner)),
+                        ),
+                      ]),
+                    ),
+                  ]),
+                ),
+              ),
+            );
+          /* Typ.fast_equal takes all holes for equal. */
+          let names = (ty: Typ.t) => {
+            let found = ref([]);
+            ignore(
+              Typ.map_term(
+                ~f_typ=
+                  (continue, ty) => {
+                    switch (ty.term) {
+                    | Var(x) => found := [x, ...found^]
+                    | _ => ()
+                    };
+                    continue(ty);
+                  },
+                ty,
+              ): Typ.t,
+            );
+            List.rev(found^);
+          };
+          let t1 = renamed("T", 1);
+          check(
+            list(tyvar),
+            "T outside of `type T`, and in it",
+            names(hole(t1, t)),
+            names(Typ.resolve_vars(in_scope([t1]), hole(t, t))),
+          );
+        },
+      ),
+      test_case(
         "a renamed name is shown as written",
         `Quick,
         () => {
@@ -1591,6 +1685,63 @@ let bind_tvar_tests = {
             [Some("T'"), Some("T''")],
             shown_at([first, second], ty),
           );
+          check(
+            list(option(string)),
+            "none that makes a name there",
+            [Some("T''")],
+            shown_at(
+              [first],
+              Prod([
+                Unlabeled(lost(first)),
+                Unlabeled(var(written("T'"))),
+              ])
+              |> Typ.temp,
+            ),
+          );
+        },
+      ),
+      test_case(
+        "variables quantified implicitly have the site where they are written",
+        `Quick,
+        () => {
+          let place = Id.mk();
+          let implicit = (salt, x) =>
+            IdTagged.mk_internal(
+              [Id.derive_implicit(~salt, place), place],
+              Var(x): TPat.term,
+            );
+          /* The variable of a `poly` and that of its definition's `typfun`,
+             where the name means a third. */
+          let ctx =
+            List.fold(
+              [implicit("poly", t), implicit("typfun", renamed("T", 1))],
+              ~init=Ctx.empty,
+              ~f=(ctx, tp) =>
+              Typ.bind_binders(ctx, [tp])
+            )
+            |> Ctx.extend_tvar(_, abstract(renamed("T", 2)));
+          let (first, second, again) = (Id.mk(), Id.mk(), Id.mk());
+          let ty =
+            Prod([
+              Unlabeled(var_at(first, t)),
+              Unlabeled(var_at(second, renamed("T", 1))),
+              Unlabeled(var_at(again, t)),
+            ])
+            |> Typ.temp;
+          let uses = [first, second, again];
+          check(
+            list(option(testable_id)),
+            "one site",
+            List.map(uses, ~f=_ => Some(place)),
+            sites_at(~ctx, uses, ty),
+          );
+          let tag = "T~" ++ Id.str3(place);
+          check(
+            list(option(string)),
+            "a tag for each variable",
+            [Some(tag), Some(tag ++ "'"), Some(tag)],
+            shown_at(~ctx, uses, ty),
+          );
         },
       ),
       test_case(
@@ -1807,7 +1958,7 @@ let show_vars_in_tests = {
         ctx,
         {
           name,
-          in_term: name,
+          in_term: TyVar.of_written(TyVar.written(name)),
           id: Id.mk(),
           kind: Abstract,
           typ_kind: TypKind.Type,
@@ -2474,6 +2625,20 @@ let sig_tests = {
   (
     "Typ.Sig",
     [
+      test_case(
+        "the names shown in a signature are its members",
+        `Quick,
+        () => {
+          let s = close(ctx, sg([st("T", ti), sv("x", F.Typ.var("T"))]));
+          let (shown, _) = Typ.show_vars_in(~ctx, [s], s);
+          check(
+            list(string),
+            "free in it",
+            [],
+            List.map(Typ.free_vars(shown), ~f=TyVar.show),
+          );
+        },
+      ),
       test_case("meet of identical signatures", `Quick, () =>
         check(
           opt_typ,
@@ -3769,7 +3934,7 @@ let type_function_tests = {
                 string,
                 src,
                 shown,
-                Typ.pretty_print(Typ.apply_written_abs(parse(src))),
+                Typ.pretty_print(Typ.as_displayed(parse(src))),
               ),
           [
             ("(abs a -> a)(Int)", "Int"),
@@ -3812,7 +3977,7 @@ let type_function_tests = {
           typ,
           "the argument b is not the poly's",
           parse("poly c -> (b, c)"),
-          Typ.apply_written_abs(parse("(abs a -> poly b -> (a, b))(b)")),
+          Typ.as_displayed(parse("(abs a -> poly b -> (a, b))(b)")),
         )
       ),
       test_case("normalize expands an applied alias", `Quick, () =>

@@ -26,12 +26,16 @@ let drv_view = (~globals, status: DrvInfo.t) => {
           show_unknown_as_hole: false,
           use_literal_lexemes: false,
           hole_tiles: false,
+          show_implicit_quantifiers: true,
+          cut_types: true,
           project_tables: false,
         },
     );
   let view_type = (typ: Typ.t) =>
     switch (typ.term) {
     | DrvQuoteTy(t) => text(DrvSort.to_string(t))
+    /* A type of derivations is shown by its sort; every other as in the
+       program. */
     | _ => view_type(typ)
     };
   switch (DrvInfo.error_of(status)) {

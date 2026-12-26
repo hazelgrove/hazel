@@ -281,7 +281,7 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
       | Atom(String) => string("hello")
       | Atom(Nat) => nat(Bigint.one)
       | DrvQuote => drv_exp(DrvGrammar.placeholder(), DrvSort.Jdmt)
-      | ListLit => list_lit([])
+      | ListLit => list_lit(~ty=Typ.unknown(SynSwitch), [])
       | Constructor => constructor("A", None)
       | Fun => fn(Pat.var("x"), var("x"), None, None)
       | TypFun => typ_fun(TPat.var("x"), empty_hole(), None)
@@ -318,13 +318,14 @@ let sample_expression = (cls_exp: Exp.cls): Grammar.UnitGrammar.exp => {
         filter(StepperFilter.residue(0, (Step, One)), empty_hole())
       | Closure => closure(Environment.empty, empty_hole())
       | Parens => parens(empty_hole())
-      | Cons => cons(empty_hole(), empty_hole())
+      | Cons => cons(~ty=Typ.unknown(SynSwitch), empty_hole(), empty_hole())
       | UnOp(op) => un_op(op, empty_hole())
       | BinOp(op) => bin_op(op, empty_hole(), empty_hole())
       | BuiltinFun => builtin_fun("string_compare")
       | Match => match(empty_hole(), [])
       | Asc => asc(empty_hole(), Typ.string())
-      | ListConcat => list_concat(empty_hole(), empty_hole())
+      | ListConcat =>
+        list_concat(~ty=Typ.unknown(SynSwitch), empty_hole(), empty_hole())
       | Projector =>
         projector(
           {
@@ -445,6 +446,34 @@ let sample_tpat = (cls_tpat: TPat.cls): Grammar.UnitGrammar.tpat => {
       }
     )
   );
+};
+
+/* A runtime list's element type through saving and loading. */
+module SavedLists = {
+  open Language;
+  open Test_Evaluator_Prelude;
+  open Alcotest;
+
+  let tests = [
+    test_case(
+      "A typed list survives saving and loading",
+      `Quick,
+      () => {
+        let value = parse_and_evaluate("[] : [Int]");
+        check(
+          bool,
+          "still a list of Int",
+          true,
+          switch ((value |> Exp.sexp_of_t |> Exp.t_of_sexp).term) {
+          | ListLit(([], { term: Atom(Int), _ })) => true
+          /* Intentionally a wildcard: only an empty list of Int will do, so
+             any other term, of whatever form, fails. */
+          | _ => false
+          },
+        );
+      },
+    ),
+  ];
 };
 
 let tests = (
@@ -570,5 +599,6 @@ let tests = (
       },
     ),
     QCheck_alcotest.to_alcotest(qcheck_map_annotation_test),
-  ],
+  ]
+  @ SavedLists.tests,
 );

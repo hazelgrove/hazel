@@ -14,12 +14,22 @@ let head = (ctx: Ctx.t, ty: Typ.t): Typ.t =>
         weak_head_normalize(ctx, ty)
       );
 
+let rec atom = (ctx, ty) =>
+  switch (term_of(head(ctx, ty))) {
+  | Parens(ty)
+  | Splice(ty)
+  | Projector(_, ty) => atom(ctx, ty)
+  | Atom(cls) => Some(cls)
+  | _ => None
+  };
+
 let rec arrow = (ctx, ty) =>
   switch (term_of(head(ctx, ty))) {
   | Parens(ty) => arrow(ctx, ty)
   | Arrow(ty_in, ty_out) => Some((ty_in, ty_out))
   | Unknown(SynSwitch) =>
     Some((Unknown(SynSwitch) |> temp, Unknown(SynSwitch) |> temp))
+  /* No other head has the form of an arrow type. */
   | _ => None
   };
 
@@ -34,6 +44,7 @@ let rec poly_pair = (ctx, ty) =>
   | Parens(ty) => poly_pair(ctx, ty)
   | Poly(t, ty) => Some((Some(t), ty))
   | Unknown(SynSwitch) => Some((None, Unknown(SynSwitch) |> temp))
+  /* No other head has the form of a polymorphic type. */
   | _ => None
   };
 
@@ -67,6 +78,7 @@ let rec prod_strict
         ),
       ),
     )
+  /* No other head has the form of a tuple type. */
   | _ => (es, None)
   };
 };
@@ -90,6 +102,7 @@ let rec list_strict = (ctx, ty) =>
   | Parens(ty) => list_strict(ctx, ty)
   | List(ty) => Some(ty)
   | Unknown(SynSwitch) => Some(Unknown(SynSwitch) |> temp)
+  /* No other head has the form of a list type. */
   | _ => None
   };
 
@@ -108,6 +121,7 @@ let rec args = (ctx, ty, arity): result(list(TupleEntry.t(Typ.t)), int) => {
     Ok(
       List.init(arity, ~f=_ => Grammar.Unlabeled(Unknown(Internal) |> temp)),
     )
+  /* Any type but a tuple type is one argument. */
   | _ => Error(1)
   };
 };

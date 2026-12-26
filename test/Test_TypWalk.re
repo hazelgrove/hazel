@@ -230,14 +230,17 @@ let of_one: list((string, Typ.t => unit)) = [
   ),
   ("names not bound", ty => ignore(Typ.unbound_to_unknown(ctx, ty))),
   ("tokens", ty => ignore(Typ.forget_tokens(ty))),
-  (
-    "type functions that are applied",
-    ty => ignore(Typ.apply_written_abs(ty)),
-  ),
+  ("the form it is displayed in", ty => ignore(Typ.as_displayed(ty))),
+  ("a type as shown", ty => ignore(Typ.as_shown(ty))),
   ("a normal form", ty => ignore(Typ.normalize(bound, ty))),
   ("whether there is a function", ty => ignore(Typ.has_fun(ty))),
   ("a loop", ty => ignore(Typ.non_contractive(bound, ty))),
   ("a short text", ty => ignore(Typ.pretty_print_short(ty))),
+  ("a text", ty => ignore(Typ.pretty_print(ty))),
+  (
+    "the floats in it",
+    ty => ignore(FloatLitBits.of_key(~ana=ty, ~ctx, Exp.fresh(EmptyHole))),
+  ),
   ("kinds", ty => ignore(Kinding.erase_kind_errors(bound, ty))),
   /* Statics makes the types with a `?` to match, `? -> ?` and `[?]`. */
   (
@@ -338,6 +341,10 @@ let of_one: list((string, Typ.t => unit)) = [
   ),
   /* In expressions. */
   (
+    "an expression's tags",
+    ty => Exp.each_tag(ignore, Asc(Exp.fresh(EmptyHole), ty) |> Exp.fresh),
+  ),
+  (
     "an expression's new ids",
     ty =>
       ignore(
@@ -396,6 +403,21 @@ let of_two: list((string, (Typ.t, Typ.t) => unit)) = [
   ("a meet", (a, b) => ignore(Typ.meet(bound, a, b))),
   ("precision", (a, b) => ignore(Typ.is_more_precise(bound, a, b))),
   (
+    "a label that a message does not show",
+    (a, b) => {
+      let with_entry = (entry, ty) =>
+        t(Prod([entry, Grammar.Unlabeled(ty)]));
+      let closed = Parens(t(Unknown(Internal))) |> Typ.temp;
+      ignore(
+        LabeledTupleStaticsHelpers.hidden_label_message(
+          bound,
+          ~ana=with_entry(TupleEntry.labeled("l", int_ty()), a),
+          [with_entry(Grammar.Unlabeled(closed), b)],
+        ),
+      );
+    },
+  ),
+  (
     "what of a module goes through ?",
     (a, b) => {
       let hole = Exp.fresh(EmptyHole);
@@ -428,7 +450,8 @@ let resolved =
     at_once(~count=looks, ~n=10, "to_member_refs, doubled", n =>
       ignore(
         Typ.to_member_refs(
-          ~siblings=[(x, TypeRoot("T"))],
+          ~siblings=
+            Ctx.TyVarMap.(set(empty, ~key=x, ~data=Grammar.TypeRoot("T"))),
           doubled(n, var()),
         ),
       )
@@ -629,6 +652,21 @@ let programs = [
     ++ chain(~between="; ", n, applied)
     ++ Printf.sprintf("let v = 1 } in let x : M.R%d = ? in 1", n)
   ),
+  /* Its item is checked against the line, whose names stand for what the
+     signature's members before it say. */
+  program("a program with a signature of types that double", n => {
+    let types =
+      "type R0 = Int; "
+      ++ chain(~between="; ", n, (i, before) =>
+           Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
+         );
+    Printf.sprintf(
+      "module M : { %slet v : R%d } = { %slet v = ? } in M.v",
+      types,
+      n,
+      types,
+    );
+  }),
   /* The module is all that is known of `R`, and goes through `?` with it. */
   program("a program with modules in tuples that go through ?", n =>
     "type R0 = { let x : Int } in "
@@ -669,6 +707,62 @@ let programs = [
          n,
          n,
        )
+  ),
+  at_once(
+    ~count=IdTagged.built,
+    ~n=6,
+    "EvalInfo on a program with ProofOf in a shared type DAG",
+    n => {
+      let src =
+        "type R0 = (proof_of true end, proof_of true end) in "
+        ++ chain(n, (i, before) =>
+             Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
+           )
+        ++ Printf.sprintf("let f : R%d -> Int = fun x -> 0 in f(?)", n);
+      let exp =
+        switch (Haz3lcore.Parser.to_term(~root=Exp, src)) {
+        | Some(e) => e
+        | None => fail("parse failure: " ++ src)
+        };
+      let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+      check(
+        int,
+        "static errors",
+        0,
+        List.length(Test_Statics_Prelude.errors(info_map)),
+      );
+      ignore(
+        EvalInfo.of_info_map(
+          ~probe_all=false,
+          ~targets=Id.Map.empty,
+          info_map,
+        ),
+      );
+      ignore(Substitution.in_exp(Environment.empty, elab));
+    },
+  ),
+  at_once(
+    ~count=IdTagged.built,
+    ~n=6,
+    "EvalInfo on a program with an ill-kinded type in a shared type DAG",
+    n => {
+      let src =
+        "type R0 = (Option, Option) in "
+        ++ chain(n, (i, before) =>
+             Printf.sprintf("type R%d = (R%d, R%d)", i, before, before)
+           )
+        ++ Printf.sprintf("let f : R%d -> Int = fun x -> 0 in f(?)", n);
+      let exp = Test_Statics_ParameterizedTypes.parse_menhir_exp(src);
+      let (info_map, elab) = StandaloneProgram.statics_and_elab(exp);
+      ignore(
+        EvalInfo.of_info_map(
+          ~probe_all=false,
+          ~targets=Id.Map.empty,
+          info_map,
+        ),
+      );
+      ignore(Substitution.in_exp(Environment.empty, elab));
+    },
   ),
 ];
 

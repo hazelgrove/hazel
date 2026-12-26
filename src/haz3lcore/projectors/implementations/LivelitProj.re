@@ -170,14 +170,15 @@ module M: Projector = {
       )
       : result((Exp.t, Exp.t, Exp.t), string) =>
     switch (def) {
-    /* The statics' own message for the definition (ErrorPrint's
-       livelit_def_not_written_out_parts, which a projector can't reach):
-       it gives no members to run. */
+    /* The statics' own message for the definition: it gives no members to
+       run. */
     | None =>
-      Error("Expected a module written out: a livelit is defined by { ... }")
+      let (words, code) = UserLivelit.not_module_message;
+      Error(words ++ code);
     | Some(def) =>
       switch (Exp.find_by_id(Exp.rep_id(model), elab_term)) {
       | Some(model_elab) =>
+        let view = UserLivelitEval.view(~use=info.id);
         Result.bind(
           UserLivelitEval.definition(
             ~statics_at=info.statics_at,
@@ -185,10 +186,10 @@ module M: Projector = {
             def,
           ),
           ~f=value =>
-          Result.map(UserLivelitEval.view(value, model_elab), ~f=html =>
+          Result.map(view(value, model_elab), ~f=html =>
             (value, model_elab, html)
           )
-        )
+        );
       /* The statics elaborate every use's model in place. */
       | None => Error("No elaborated model")
       }

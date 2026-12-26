@@ -106,33 +106,59 @@ let binding_of =
   };
 };
 
+/* Whether a variable is bound by the builtins (Builtins.ctx_entries name
+   them by the builtin site), which the closed term runs under. */
+let is_builtin = (entry: Ctx.var_entry): bool =>
+  switch (TyVar.site(entry.name)) {
+  | Some(TyVar.Builtin) => true
+  | Some(TyVar.Binder(_) | TyVar.PathRoot(_))
+  | None => false
+  };
+
 /* The lets def depends on, added to found. A name is looked up in the ctx
    def was checked in, so it finds the binding where it stands, not a later
    one of the same spelling: in `let k = 1 in let j = k in let k = 2 in ...`
-   j's k is the first. Each let is taken once, by its id, however many of
-   its names are used: `let (a, b) = ...` goes in whole. */
+   j's k is the first. So a let that shadows a builtin, such as
+   string_of_int, is the program's, not the builtin. Each let is taken
+   once, by its id, however many of its names are used: `let (a, b) = ...`
+   goes in whole. */
 let rec dependencies =
         (~statics_at, ctx: Ctx.t, def: Exp.t, found: list(binding))
         : result(list(binding), string) =>
-  List.fold(
-    Exp.free_vars(def)
-    |> List.filter(~f=x =>
-         Option.is_none(Environment.lookup(Builtins.env_init, x))
-       ),
-    ~init=Ok(found),
-    ~f=(found, x) =>
+  List.fold(Exp.free_vars(def), ~init=Ok(found), ~f=(found, x) =>
     Result.bind(found, ~f=found =>
       switch (Ctx.lookup_var(ctx, x)) {
-      | None => Error("Variable " ++ x ++ " is not bound")
-      | Some({ id: site, _ }) =>
+      | Some({ id: site, _ } as entry) when !is_builtin(entry) =>
         Result.bind(binding_of(~statics_at, x, site), ~f=b =>
           List.exists(found, ~f=(d: binding) => Id.equal(d.let_id, b.let_id))
             ? Ok(found)
             : dependencies(~statics_at, b.ctx, b.def, [b, ...found])
         )
+      /* A builtin, which the closed term runs under, or a name unbound. */
+      | Some(_)
+      | None =>
+        switch (Environment.lookup(Builtins.env_init, x)) {
+        | Some(_) => Ok(found)
+        | None => Error("Variable " ++ x ++ " is not bound")
+        }
       }
     )
   );
+
+/* The caches below hold at most this many livelits or uses. One past it
+   empties the cache, so the entries of deleted livelits and uses don't
+   stay for the session; an entry dropped while in use is just run again. */
+let cache_limit = 64;
+
+let remember = (cache: Stdlib.Hashtbl.t(Id.t, 'a), key, data) => {
+  let full =
+    Stdlib.Hashtbl.length(cache) >= cache_limit
+    && !Stdlib.Hashtbl.mem(cache, key);
+  if (full) {
+    Stdlib.Hashtbl.reset(cache);
+  };
+  Stdlib.Hashtbl.replace(cache, key, data);
+};
 
 /* The last run per livelit, by its binder's id: the closed term run and
    what it gave. A drag rewrites the program at each step, so statics runs
@@ -169,7 +195,7 @@ let definition =
     | Some(_)
     | None =>
       let result = evaluate(closed);
-      Stdlib.Hashtbl.replace(ran, binder, (closed, result));
+      remember(ran, binder, (closed, result));
       result;
     }
   );
@@ -200,8 +226,27 @@ let run =
 let init = (value: Exp.t): result(Exp.t, string) =>
   run(~member="init", value, []);
 
-let view = (value: Exp.t, model: Exp.t): result(Exp.t, string) =>
-  run(~member="view", value, [model]);
+/* The last answer of view per use, by the use's id: the definition's value
+   and the model view was given, and what it answered. A redraw asks for a
+   use's drawing twice, for its box's size and for the box (LivelitProj),
+   and view runs once: the answer is reused while the value is the one
+   definition keeps (phys_equal) and the model reads the same
+   (Exp.fast_equal, which ignores ids). */
+let viewed: Stdlib.Hashtbl.t(Id.t, (Exp.t, Exp.t, result(Exp.t, string))) =
+  Stdlib.Hashtbl.create(8);
+
+let view = (~use: Id.t, value: Exp.t, model: Exp.t): result(Exp.t, string) => {
+  let same = ((v, m, _)) =>
+    phys_equal(v, value) && Exp.fast_equal(m, model);
+  switch (Stdlib.Hashtbl.find_opt(viewed, use)) {
+  | Some((_, _, html) as last) when same(last) => html
+  | Some(_)
+  | None =>
+    let html = run(~member="view", value, [model]);
+    remember(viewed, use, (value, model, html));
+    html;
+  };
+};
 
 let update =
     (value: Exp.t, model: Exp.t, action: Exp.t): result(Exp.t, string) =>

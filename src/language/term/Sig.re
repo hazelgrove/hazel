@@ -34,8 +34,8 @@ let cls_of_term: Grammar.sig_term('a) => cls =
 
 let show_cls: cls => string =
   fun
-  | Invalid => "Invalid signature"
-  | MultiHole => "Broken signature"
+  | Invalid => "Invalid signature item"
+  | MultiHole => "Broken signature item"
   | EmptyHole => "Signature hole"
   | SigLet => "Let declaration"
   | SigType => "Type declaration"
@@ -68,21 +68,25 @@ type reading =
   /* A `let` whose pattern is not a name, `let (a, b) : (Int, Int)`. */
   | NotAName;
 
-/* The name is read under the same wrappers as its annotation. */
-let rec read_pat = (p: TermBase.Pat.t): reading =>
+/* What a `let` item names: a variable, with its id and annotation. The name is
+   read under the same wrappers as its annotation. */
+type named =
+  | Name(Var.t, Id.t, option(TermBase.Typ.t))
+  | Unnamed(reading);
+let rec name_in_pat = (p: TermBase.Pat.t): named =>
   switch (p.term) {
   | Parens(p)
   | Splice(p)
-  | Projector(_, p) => read_pat(p)
+  | Projector(_, p) => name_in_pat(p)
   | Asc(p, ty) =>
-    switch (read_pat(p)) {
-    | Member(Val(x, _)) => Member(Val(x, ty))
-    | (Member(TypeManifest(_)) | Incomplete | NotAName) as reading => reading
+    switch (name_in_pat(p)) {
+    | Name(x, id, _) => Name(x, id, Some(ty))
+    | Unnamed(_) as none => none
     }
-  | Var(x) => Member(Val(x, Build.Typ.unknown(Internal)))
+  | Var(x) => Name(x, IdTagged.rep_id(p), None)
   | EmptyHole
   | MultiHole(_)
-  | Invalid(_) => Incomplete
+  | Invalid(_) => Unnamed(Incomplete)
   | Wild
   | Atom(_)
   | ListLit(_)
@@ -90,7 +94,13 @@ let rec read_pat = (p: TermBase.Pat.t): reading =>
   | Cons(_)
   | Tuple(_)
   | LabelLit(_)
-  | Ap(_) => NotAName
+  | Ap(_) => Unnamed(NotAName)
+  };
+let read_pat = (p: TermBase.Pat.t): reading =>
+  switch (name_in_pat(p)) {
+  | Name(x, _, ty) =>
+    Member(Val(x, Option.value(ty, ~default=Build.Typ.unknown(Internal))))
+  | Unnamed(reading) => reading
   };
 
 let read_mpat = (mp: TermBase.MPat.t): reading =>
@@ -189,6 +199,26 @@ let module_item = (~id: Id.t=Id.invalid, name: Var.t, ty: TermBase.Typ.t): t =>
     Build.MPat.asc(named_by(id, Build.MPat.var(name)), ty),
   );
 
+/* The value that an item declares, and the id of the pattern that names it: a
+   program's module keeps that in its signature, and not the item's. */
+let declared_value = (item: t): option((Var.t, Id.t)) =>
+  switch (item.term) {
+  | SigLet(p) =>
+    switch (name_in_pat(p)) {
+    | Name(x, id, _) => Some((x, id))
+    | Unnamed(_) => None
+    }
+  | SigModule(mp) => Option.both(MPat.name(mp), MPat.name_id(mp))
+  | SigType(_)
+  | Invalid(_)
+  | EmptyHole
+  | MultiHole(_) => None
+  };
+
+let value_name_id = (items: list(t), name: Var.t): option(Id.t) =>
+  List.filter_map(items, ~f=declared_value)
+  |> List.Assoc.find(_, name, ~equal=String.equal);
+
 /* Apply [f] to the type carried by a well-formed item, keeping the item's
    form (`let`, `type` or `module`). An item written without a type, `let x`,
    is read as `let x : ?`: [f] is applied to `?`, and the item is ascribed
@@ -274,6 +304,19 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
   };
 };
 
+let map_values =
+    (~f: (Var.t, TermBase.Typ.t) => option(TermBase.Typ.t), items: list(t))
+    : list(t) =>
+  List.map(items, ~f=item =>
+    switch (member_of_item(item)) {
+    | Some(Val(x, ty)) =>
+      f(x, ty)
+      |> Option.value_map(~default=item, ~f=ty => map_typ(_ => ty, item))
+    | Some(TypeManifest(_))
+    | None => item
+    }
+  );
+
 let typ_of_item = TermBase.typ_of_sig_item;
 
 let has_unknown_type = (item: t): bool =>
@@ -281,8 +324,8 @@ let has_unknown_type = (item: t): bool =>
 
 /* What an item of a signature as written declares, for the items after it: the
    name as written, which is its label, and the name its mentions have once they
-   are resolved, that of its site. A type is declared at its name's pattern, as
-   an alias is, and a value at the item. */
+   are resolved, that of its site: its name's pattern, as for an alias and for a
+   variable. */
 let declared_by = (item: t): option((string, TyVar.t)) =>
   switch (item.term) {
   | SigType(tp, _) =>
@@ -292,12 +335,8 @@ let declared_by = (item: t): option((string, TyVar.t)) =>
        )
   | SigLet(_)
   | SigModule(_) =>
-    switch (member_of_item(item)) {
-    | Some(Val(name, _)) =>
-      Some((name, TyVar.at(name, Binder(rep_id(item)))))
-    | Some(TypeManifest(_))
-    | None => None
-    }
+    declared_value(item)
+    |> Option.map(~f=((name, id)) => (name, TyVar.at(name, Binder(id))))
   | Invalid(_)
   | EmptyHole
   | MultiHole(_) => None

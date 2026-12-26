@@ -202,10 +202,7 @@ let is_case_rule: t => bool =
 let mk_secondary = (id, content) => Secondary(Secondary.mk(id, content));
 
 let mk_grout = (~id=Id.mk(), shape: Grout.shape): t =>
-  grout({
-    id,
-    shape,
-  });
+  grout(Grout.mk(~id, shape));
 
 /* A splice holds at least a hole, so that its sub-editor has somewhere for
    the caret to be. */

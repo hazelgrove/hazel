@@ -64,7 +64,7 @@ and exp_term('a) =
   | Undefined
   | Atom(Atom.t)
   | DrvQuote(DrvGrammar.any_t('a), DrvSort.t)
-  | ListLit(list(exp_t('a)))
+  | ListLit((list(exp_t('a)), typ_t('a)))
   | Constructor(string, option(option(typ_t('a))))
   | Fun(pat_t('a), exp_t('a), option(typ_t('a)), option(Var.t))
   | TypFun(tpat_t('a), exp_t('a), option(Var.t))
@@ -93,8 +93,8 @@ and exp_term('a) =
   | Parens(exp_t('a))
   | Projector(projector_data, exp_t('a))
   | Splice(exp_t('a))
-  | Cons(exp_t('a), exp_t('a))
-  | ListConcat(exp_t('a), exp_t('a))
+  | Cons(exp_t('a), exp_t('a), typ_t('a))
+  | ListConcat(exp_t('a), exp_t('a), typ_t('a))
   | UnOp(Operators.op_un, exp_t('a))
   | BinOp(Operators.op_bin, exp_t('a), exp_t('a))
   | BuiltinFun(string)
@@ -325,7 +325,11 @@ module Factory:
         ) =>
         exp_t(DefaultAnnotation.t);
       let list_lit:
-        (~ann: DefaultAnnotation.t=?, list(exp_t(DefaultAnnotation.t))) =>
+        (
+          ~ann: DefaultAnnotation.t=?,
+          ~ty: typ_t(DefaultAnnotation.t),
+          list(exp_t(DefaultAnnotation.t))
+        ) =>
         exp_t(DefaultAnnotation.t);
       let constructor:
         (
@@ -530,6 +534,7 @@ module Factory:
       let cons:
         (
           ~ann: DefaultAnnotation.t=?,
+          ~ty: typ_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t)
         ) =>
@@ -537,6 +542,7 @@ module Factory:
       let list_concat:
         (
           ~ann: DefaultAnnotation.t=?,
+          ~ty: typ_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t),
           exp_t(DefaultAnnotation.t)
         ) =>
@@ -994,7 +1000,8 @@ module UnitGrammar: {
     let drv_exp:
       (~ann: unit=?, Language__DrvGrammar.any_t(unit), DrvSort.t) =>
       exp_t(unit);
-    let list_lit: (~ann: unit=?, list(exp_t(unit))) => exp_t(unit);
+    let list_lit:
+      (~ann: unit=?, ~ty: typ_t(unit), list(exp_t(unit))) => exp_t(unit);
     let constructor:
       (~ann: unit=?, string, option(option(typ_t(unit)))) => exp_t(unit);
     let fn:
@@ -1065,9 +1072,12 @@ module UnitGrammar: {
     let parens: (~ann: unit=?, exp_t(unit)) => exp_t(unit);
     let projector:
       (~ann: unit=?, projector_data, exp_t(unit)) => exp_t(unit);
-    let cons: (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
+    let cons:
+      (~ann: unit=?, ~ty: typ_t(unit), exp_t(unit), exp_t(unit)) =>
+      exp_t(unit);
     let list_concat:
-      (~ann: unit=?, exp_t(unit), exp_t(unit)) => exp_t(unit);
+      (~ann: unit=?, ~ty: typ_t(unit), exp_t(unit), exp_t(unit)) =>
+      exp_t(unit);
     let un_op: (~ann: unit=?, Operators.op_un, exp_t(unit)) => exp_t(unit);
     let bin_op:
       (~ann: unit=?, Operators.op_bin, exp_t(unit), exp_t(unit)) =>

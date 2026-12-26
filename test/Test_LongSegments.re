@@ -3,10 +3,25 @@ open Haz3lcore;
 /* A paste can make a segment of tens of thousands of pieces, and a browser's
    stack has room for a few thousand frames. So no function that a paste goes
    through may recurse along a segment. The tests run with eight times that
-   stack (run_node.sh), and the segments here are longer accordingly: on them
-   a frame for each piece overflows, which may also end the process, where the
-   system's own limit is no higher. */
-let n = 100_000;
+   stack (run_node.sh), so each case first fills it but for what a browser has:
+   there a frame for each of the [n] pieces overflows. That may also end the
+   process, where the system's own limit is no higher. */
+let n = 12_500;
+
+/* Each call takes a quarter megabyte. Leave room for the native
+   frames and the temporary stack used by apply as well as the test.
+   Filling seven of eight MB can crash Node before it calls f. */
+let on_a_browser_s_stack: (unit => unit) => unit =
+  Js_of_ocaml.Js.Unsafe.js_expr(
+    {|(function (f) {
+        const args = new Array(32500).fill(0);
+        const go = (calls) =>
+          calls === 0
+            ? f(0)
+            : (function () { return go(calls - 1); }).apply(null, args);
+        return go(26);
+      })|},
+  );
 
 let tile = (~sort=Sort.Exp, label) =>
   Piece.mk_tile(Form.classify_label(sort, label), []);
@@ -20,25 +35,30 @@ let linebreak = () => Piece.mk_secondary(Id.mk(), Token.linebreak);
 
 let repeat = (mk: unit => Segment.t): Segment.t =>
   List.concat(List.init(n / 2, ~f=_ => mk()));
-let words = repeat(() => [tile(["a"]), space()]);
-let lines = repeat(() => [linebreak(), space()]);
-let definition = [opening(["let", "=", "in"]), ...words];
+/* Built by the first test that needs them: a run of other suites must not
+   pay for hundreds of thousands of pieces. */
+let words = lazy(repeat(() => [tile(["a"]), space()]));
+let lines = lazy(repeat(() => [linebreak(), space()]));
+let definition = lazy([opening(["let", "=", "in"]), ...Lazy.force(words)]);
 /* Definitions with neither `=` nor `in`, one on each line */
 let unfinished =
-  List.concat(
-    List.init(n, ~f=_ =>
-      [opening(["let", "=", "in"]), space(), tile(["a"]), linebreak()]
-    ),
+  lazy(
+    List.concat(
+      List.init(n, ~f=_ =>
+        [opening(["let", "=", "in"]), space(), tile(["a"]), linebreak()]
+      ),
+    )
   );
 
-let safe = (name, f) =>
-  Alcotest.test_case(name, `Quick, () =>
-    switch (f()) {
+let safe = (~speed_level=`Quick, name, f) =>
+  Alcotest.test_case(name, speed_level, () =>
+    switch (on_a_browser_s_stack(f)) {
     | () => ()
     | exception Stack_overflow => Alcotest.fail("stack overflow")
     }
   );
-let on_each = (segs, f, ()) => List.iter(~f=seg => ignore(f(seg)), segs);
+let on_each = (segs: list(Lazy.t(Segment.t)), f, ()) =>
+  List.iter(~f=seg => ignore(f(Lazy.force(seg))), segs);
 
 let remold_tests =
   List.map(
@@ -61,8 +81,8 @@ let tests = (
       "remold a pattern and a type inside an expression",
       on_each(
         [
-          [tile(["a"]), tile([":"]), ...repeat(() => [tile(["B"])])],
-          [opening(["fun", "->"]), ...words],
+          lazy([tile(["a"]), tile([":"]), ...repeat(() => [tile(["B"])])]),
+          lazy([opening(["fun", "->"]), ...Lazy.force(words)]),
         ],
         Segment.remold(_, Sort.Exp),
       ),
@@ -71,13 +91,20 @@ let tests = (
       "remold labels, and a child with none",
       on_each(
         [
-          repeat(() => [tile(["."]), tile(["a"])]),
-          repeat(() =>
-            [tile(["a"]), tile(["="]), tile(["b"]), tile([","])]
-          )
-          |> List.take(_, n),
-          [Piece.mk_tile(Form.classify_label(Exp, ["(", ")"]), [words])],
-          [tile(["a"]), ...repeat(() => [space(), space()])],
+          lazy(repeat(() => [tile(["."]), tile(["a"])])),
+          lazy(
+            repeat(() =>
+              [tile(["a"]), tile(["="]), tile(["b"]), tile([","])]
+            )
+            |> List.take(_, n)
+          ),
+          lazy([
+            Piece.mk_tile(
+              Form.classify_label(Exp, ["(", ")"]),
+              [Lazy.force(words)],
+            ),
+          ]),
+          lazy([tile(["a"]), ...repeat(() => [space(), space()])]),
         ],
         seg => {
           ignore(Segment.remold(seg, Sort.Typ));
@@ -97,6 +124,36 @@ let tests = (
         },
       ),
     ),
+    safe(~speed_level=`Slow, "put unfinished forms together", () =>
+      ignore(
+        Relatives.reassemble({
+          siblings: ([], Lazy.force(unfinished)),
+          ancestors: [],
+        }),
+      )
+    ),
+    safe(
+      ~speed_level=`Slow,
+      "rescan unfinished forms",
+      on_each([unfinished], Segment.rescan),
+    ),
+    Alcotest.test_case(
+      "a form takes each delimiter once",
+      `Quick,
+      () => {
+        let (form, sort) =
+          Form.classify_label(Sort.Exp, ["let", "=", "in"]);
+        let own =
+          Tile.split_shards(Id.mk(), form, sort, [0, 1])
+          |> List.map(~f=Tile.to_piece);
+        let seg = own @ [tile(["in"]), tile(["in"])];
+        let taken =
+          List.count(Segment.rescan(seg), ~f=p =>
+            Id.equal(Piece.id(p), Piece.id(List.hd_exn(own)))
+          );
+        Alcotest.(check(int))("its delimiters", 3, taken);
+      },
+    ),
     safe(
       "siblings",
       on_each(
@@ -110,7 +167,7 @@ let tests = (
     ),
     safe(
       "re-indent a new line, as after a paste",
-      on_each([[linebreak(), ...words]], seg =>
+      on_each([lazy([linebreak(), ...Lazy.force(words)])], seg =>
         LocalReformat.go_region(
           ~before_pieces=Some(Id.Map.empty),
           Zipper.unzip(seg),
@@ -122,8 +179,10 @@ let tests = (
       on_each(
         [
           unfinished,
-          List.concat_map(unfinished, ~f=p =>
-            Piece.is_linebreak(p) ? [p, linebreak()] : [p]
+          lazy(
+            List.concat_map(Lazy.force(unfinished), ~f=p =>
+              Piece.is_linebreak(p) ? [p, linebreak()] : [p]
+            )
           ),
         ],
         CanonicalCompletion.partition_segment(_),

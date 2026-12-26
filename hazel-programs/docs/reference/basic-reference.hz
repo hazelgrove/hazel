@@ -31,7 +31,7 @@ in
 
 # Integers are unlimited by default #
 let big_num: Int = 10000000000000000000000000 in
-# Use SInt for fixed-with system integers #
+# Use SInt for fixed-width system integers: a number too large for one is an error #
 let bad_num: SInt = 1000000000000000000000000 in
 # Use Nat for non-negative integers #
 let nat : Nat = 5 in

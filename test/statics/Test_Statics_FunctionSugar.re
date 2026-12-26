@@ -184,10 +184,11 @@ let gen_sugar_and_fun = (size: int): QCheck.Gen.t((string, string)) => {
 
 /* What follows the binding structure of a term that is not elaborated sees
    the sugar as the `fun` it stands for. */
-let qcheck_sugar_binds_as_fun =
-  QCheck.Test.make(
-    ~name="function sugar binds as the fun it stands for",
+let sugar_binds_as_fun =
+  QuickAndSlow.law(
+    ~quick=25,
     ~count=100,
+    "function sugar binds as the fun it stands for",
     QCheck.make(
       ~print=((sugar, fn)) => sugar ++ "\nwith fun: " ++ fn,
       QCheck.Gen.(int_range(1, 3) >>= gen_sugar_and_fun),
@@ -241,21 +242,22 @@ let proof_types_agree = (name, ~errors as expected, theirs, ours) =>
     },
   );
 
-let binding_tests = [
-  QCheck_alcotest.to_alcotest(~speed_level=`Quick, qcheck_sugar_binds_as_fun),
-  proof_types_agree(
-    "a proof type may name the parameter of function sugar otherwise",
-    ~errors=0,
-    "let g(x) = x in g(1)",
-    "let h(y) = y in h(1)",
-  ),
-  proof_types_agree(
-    "a parameter of function sugar in a proof type is not bound in the body",
-    ~errors=1,
-    "let g(x) = 1 in x",
-    "let g(y) = 1 in y",
-  ),
-];
+let binding_tests =
+  sugar_binds_as_fun
+  @ [
+    proof_types_agree(
+      "a proof type may name the parameter of function sugar otherwise",
+      ~errors=0,
+      "let g(x) = x in g(1)",
+      "let h(y) = y in h(1)",
+    ),
+    proof_types_agree(
+      "a parameter of function sugar in a proof type is not bound in the body",
+      ~errors=1,
+      "let g(x) = 1 in x",
+      "let g(y) = 1 in y",
+    ),
+  ];
 
 let tests = (
   "Statics.FunctionSugar",
@@ -329,15 +331,15 @@ let tests = (
     ),
     inconsistent_typecheck(
       "curried: wrong type for a later argument group is rejected",
-      parse_exp({|let f(x: Int)(y: Bool): Int = x in f(1)(2)|}),
+      {|let f(x: Int)(y: Bool): Int = x in f(1)(2)|},
     ),
     inconsistent_typecheck(
       "curried: body using a later group at the wrong type is rejected",
-      parse_exp({|let f(x: Int)(y: Bool): Int = y in f(1)(true)|}),
+      {|let f(x: Int)(y: Bool): Int = y in f(1)(true)|},
     ),
     inconsistent_typecheck(
       "curried: over-application is rejected",
-      parse_exp({|let f(x: Int)(y: Int): Int = x + y in f(1)(2)(3)|}),
+      {|let f(x: Int)(y: Int): Int = x + y in f(1)(2)(3)|},
     ),
     fully_consistent_typecheck(
       "ordinary let binding does not activate function sugar",
@@ -373,7 +375,7 @@ let tests = (
        `f(...) : Int = "nope"` must produce at least one static error. */
     inconsistent_typecheck(
       "return type mismatch is rejected",
-      parse_exp({|let f(x: Int): Int = "nope" in f(1)|}),
+      {|let f(x: Int): Int = "nope" in f(1)|},
     ),
     /* ===== ID preservation =====
        Ensure every id in the surface term survives into the info map

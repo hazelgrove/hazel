@@ -48,11 +48,21 @@ let val_item: (~id: Id.t=?, string, TermBase.Typ.t) => t;
 /* `module m : ty` — a sub-module member, that the binder with [id] declares
    if given. */
 let module_item: (~id: Id.t=?, string, TermBase.Typ.t) => t;
+/* The value that an item declares, and the id of the pattern that names it. */
+let declared_value: t => option((string, Id.t));
+/* The id of the name that declares a value member, `Id.invalid` where nothing
+   in the program does. */
+let value_name_id: (list(t), string) => option(Id.t);
 /* Apply [f] to the type carried by a well-formed item, keeping the item's
    form (`let`, `type` or `module`). An item written without a type, `let x`,
    is read as `let x : ?`: [f] is applied to `?`, and the item is ascribed
    the result unless that is still `?`. */
 let map_typ: (TermBase.Typ.t => TermBase.Typ.t, t) => t;
+/* The items, a value member at the type that [f] gives for its name and type, if
+   it gives one. */
+let map_values:
+  (~f: (Var.t, TermBase.Typ.t) => option(TermBase.Typ.t), list(t)) =>
+  list(t);
 /* The type an item is written with, the one [map_typ] maps. */
 let typ_of_item: t => option(TermBase.Typ.t);
 /* Whether it declares a member and is written without a type, which is then

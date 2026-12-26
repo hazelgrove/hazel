@@ -13,32 +13,44 @@ type piece = {
   relation,
 };
 
-/* Tiles with a Concave left nib get their left position as a special
-   case under inward bias. Without this, they could never be indicated
-   from their left side, since the left neighbor's Convex right nib
-   would always win. This covers infix operators (Concave, Concave)
-   and application forms like Ap parens (Concave, Convex). */
-let has_concave_left_nib = (p: Piece.t): bool =>
-  switch (p) {
-  | Tile(t) => Tile.has_concave_left_nib(t)
-  | _ => false
+/* The side of the inner one of two pieces that touch at the caret: the one
+   whose term is a part of the other's. Their nibs tell: the convex one ends or
+   starts a term, and the concave one takes that term as a part of its own. */
+let inner = (l: Piece.t, r: Piece.t): Direction.t =>
+  switch (Piece.shapes(l), Piece.shapes(r)) {
+  | (_, Some((Convex, _))) => Right
+  | (Some(_) | None, Some((Concave(_), _)) | None) => Left
   };
 
-/* The caret-facing nib shape of a piece: right nib for L, left nib for R */
-let caret_facing_shape = (d: Direction.t, p: Piece.t): option(Nib.Shape.t) =>
-  switch (Piece.shapes(p)) {
-  | Some((l, r)) =>
-    switch (d) {
-    | Left => Some(r) /* L piece: its right nib faces the caret */
-    | Right => Some(l) /* R piece: its left nib faces the caret */
-    }
-  | None => None
+/* A projection's form is its dot together with its label, so at the label of
+   p.a, M.x or M.T the dot is indicated, and with it the projection. */
+let label_to_dot = (z: ZipperBase.t, indicated: piece): piece =>
+  switch (indicated.piece) {
+  | Tile(_)
+  | Grout(_) =>
+    let id = Piece.id(indicated.piece);
+    let (before, _) = ZipperBase.sibs_with_sel(z);
+    switch (
+      indicated.relation,
+      List.rev(before)
+      |> List.find(~f=p =>
+           !Piece.is_secondary(p) && !Id.equal(Piece.id(p), id)
+         ),
+    ) {
+    | (Sibling, Some(dot)) when Piece.is_dot(dot) => {
+        ...indicated,
+        piece: dot,
+      }
+    | (Sibling | Parent, Some(_) | None) => indicated
+    };
+  | Projector(_)
+  | Splice(_)
+  | Secondary(_) => indicated
   };
 
 /* Core indication logic. Determines the indicated piece at the
    current caret position using INWARD bias: when between two pieces,
-   favor the one whose caret-facing nib is Convex (term-shaped).
-   Infix operators get their left (designated) position as a special case.
+   favor the one that is a part of the other (see inner).
 
    Parameters:
    - no_ws: if true, return None when only secondary neighbors exist;
@@ -94,41 +106,19 @@ let indicated =
       side: Left,
       relation: Parent,
     })
-  /* Both L and R non-ignored, caret outer: inward bias with concave-left special case */
+  /* Both L and R non-ignored, caret outer => indicate the inner one */
   | ((Some(l), Some(r)), _parent)
       when !ign(l) && !ign(r) && z.caret == Outer =>
-    if (has_concave_left_nib(r)) {
-      /* R has concave left nib: this is R's designated position */
-      Some({
-        piece: r,
-        side: Right,
-        relation: Sibling,
-      });
-    } else {
-      switch (caret_facing_shape(Left, l), caret_facing_shape(Right, r)) {
-      /* R is convex (inward) => indicate R */
-      | (_, Some(Convex)) =>
-        Some({
-          piece: r,
-          side: Right,
-          relation: Sibling,
-        })
-      /* L is convex (inward), R is not => indicate L */
-      | (Some(Convex), _) =>
-        Some({
-          piece: l,
-          side: Left,
-          relation: Sibling,
-        })
-      /* Both concave or unknown => indicate L (fallback) */
-      | _ =>
-        Some({
-          piece: l,
-          side: Left,
-          relation: Sibling,
-        })
-      };
-    }
+    let side = inner(l, r);
+    Some({
+      piece:
+        switch (side) {
+        | Left => l
+        | Right => r
+        },
+      side,
+      relation: Sibling,
+    });
   /* L non-ignored, R ignored or absent, caret outer => indicate L.
    * L is the only meaningful piece, so indicate it regardless of shape. */
   | ((Some(l), _), _) when !ign(l) && z.caret == Outer =>
@@ -179,11 +169,15 @@ let indicated =
 
 /* For visual decoration (caret side, arms, projector/refractor highlighting).
    Ignores secondary. Used by CaretDec, Arms, CodeEditable. */
-let for_decoration = indicated(~no_ws=true, ~ign=Piece.is_secondary);
+let for_decoration = (z: ZipperBase.t): option(piece) =>
+  indicated(~no_ws=true, ~ign=Piece.is_secondary, z)
+  |> Option.map(~f=label_to_dot(z));
 
 /* For identity/direction queries that always need an answer, even in
    whitespace. Ignores secondary but returns them as fallback. */
-let for_index = indicated(~no_ws=false, ~ign=Piece.is_secondary);
+let for_index = (z: ZipperBase.t): option(piece) =>
+  indicated(~no_ws=false, ~ign=Piece.is_secondary, z)
+  |> Option.map(~f=label_to_dot(z));
 
 let direction = (z: ZipperBase.t): option(Direction.t) =>
   Option.map(for_index(z), ~f=({ side, _ }) => side);
@@ -232,7 +226,8 @@ let ci_of =
 
 /* The ci of what the indicated term presents: its own, except that the
    parentheses around a tuple present the tuple, as they are part of its
-   syntax. */
+   syntax, and a projection presents its label where that is in error or not
+   written yet. */
 let presented_ci =
     (z: ZipperBase.t, info_map: Language.Statics.Map.t)
     : option(Language.Statics.Info.t) =>
@@ -244,8 +239,47 @@ let presented_ci =
       }),
     ) =>
     Id.Map.find(info_map, Language.Exp.rep_id(tuple))
-  | ci => ci
+  | Some(
+      InfoExp({ user_term: { term: Dot(_, label), _ }, _ }) |
+      InfoTyp({ user_term: { term: ProdProjection(_, label), _ }, _ }),
+    ) as ci =>
+    switch (Id.Map.find(info_map, Language.Label.rep_id(label))) {
+    | Some(InfoLabel({ marks, _ })) as label_ci
+        when
+          !List.is_empty(marks)
+          || Option.is_none(Language.Label.name(label)) => label_ci
+    | Some(
+        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        InfoLabel(_) |
+        Secondary(_),
+      )
+    | None => ci
+    }
+  | (
+      Some(
+        InfoExp(_) | InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) |
+        InfoMod(_) |
+        InfoSig(_) |
+        InfoMPat(_) |
+        InfoLabel(_) |
+        Secondary(_),
+      ) |
+      None
+    ) as ci => ci
   };
+
+/* The ci of the value of the entry whose label is indicated */
+let entry_value =
+    (z: ZipperBase.t, info_map: Language.Statics.Map.t)
+    : option(Language.Statics.Info.t) => {
+  let* id = index(z);
+  let* entries = Language.Statics.Map.parent_term_of(info_map, id);
+  let* value = Language.Any.value_at_label(id, entries);
+  Id.Map.find(info_map, Language.Any.rep_id(value));
+};
 
 /* For type-directed completion (TyDi): returns the ci of the
  * left neighbor tile, which is the token being completed.

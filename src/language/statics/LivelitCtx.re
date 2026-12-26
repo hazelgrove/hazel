@@ -32,15 +32,22 @@ type impl =
   /* Defined in the program, `let ^name = def` (UserLivelit): def,
      elaborated. Its members init, update and view are Hazel functions,
      which the editor evaluates (UserLivelitEval). None when def is not a
-     module written out, which is marked at def: it has no members to run. */
+     module expression, which is marked at def: it has no members to run. */
   | Defined(option(TermBase.Exp.t));
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type raw_livelit = {
   name: string,
   id: Id.t,
+  /* The variable a use's co-context records: a defined livelit's binder,
+     `^name`, which its expansion reads (UserLivelit.expansion), or a
+     builtin's name, as the statics recorded for every use before. */
+  use_var: string,
   model_t: TermBase.Typ.t,
   expansion_t: TermBase.Typ.t,
-  expand: model_exp => option(expansion_exp),
+  /* A use's expansion, given its model as written and as the statics
+     elaborated it: a builtin reads the model as written, and a defined
+     livelit's expansion runs it, so it takes it elaborated (elab). */
+  expand: (~written: model_exp, ~elab: model_exp) => option(expansion_exp),
   action_t: TermBase.Typ.t,
   size: ProjectorShape.t,
   impl,
@@ -75,10 +82,11 @@ module type BuiltinLivelit = {
 let raw_of_builtin = (module B: BuiltinLivelit): raw_livelit => {
   name: B.name,
   id: Id.mk_str(B.name),
+  use_var: B.name,
   model_t: B.hazel_model_t,
   expansion_t: B.hazel_expansion_t,
-  expand: (exp: model_exp) =>
-    B.model_from_hazel(exp)
+  expand: (~written, ~elab as _) =>
+    B.model_from_hazel(written)
     |> Option.map(~f=m => B.expand(m) |> B.expand_to_hazel),
   action_t: B.hazel_action_t,
   size: B.size,

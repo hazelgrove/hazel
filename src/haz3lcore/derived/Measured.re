@@ -173,6 +173,14 @@ let rec add_n_empty_piece_rows = (n: int, map) =>
 
 let total_rows = (map: t): int => List.length(map.piece_rows);
 
+let line_numbers = (map: t): list(option(int)) =>
+  List.folding_map(List.rev(map.piece_rows), ~init=1, ~f=(line, pieces) =>
+    switch (pieces) {
+    | [] => (line, None)
+    | [_, ..._] => (line + 1, Some(line))
+    }
+  );
+
 let find_shards = (~msg="", t: Tile.t, map) =>
   try(Id.Map.find_exn(map.tiles, t.id)) {
   | _ => failwith("find_shards: " ++ msg)

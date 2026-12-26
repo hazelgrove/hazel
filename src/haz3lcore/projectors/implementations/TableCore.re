@@ -16,6 +16,27 @@ let value_view = (utility: utility, view_seg, exp) => {
   Node.div(~attrs=[Attr.classes(["value"])], [view_seg(Sort.Exp, seg)]);
 };
 
+/* --- Heading Rendering --- */
+
+/* A heading is its label as code writes it, printed and drawn as a label in
+ * the editor is: the style sheets for code give it its font and color, and a
+ * name that needs backticks has them. */
+let heading_seg = (utility: utility, name: LabeledTuple.label): Segment.t =>
+  utility.label_to_seg(~inline=true, Label.temp(Label(name)));
+
+/* In code columns */
+let heading_width = (utility: utility, name: LabeledTuple.label): int =>
+  heading_seg(utility, name)
+  |> utility.seg_to_string
+  |> Unicode.Width.columns_of_string;
+
+let heading_view =
+    (utility: utility, view_seg, name: LabeledTuple.label): Node.t =>
+  Node.span(
+    ~attrs=[Attr.classes(["column-label"])],
+    [view_seg(Sort.Label, heading_seg(utility, name))],
+  );
+
 /* A column is numeric when every cell is printed as a number: a literal,
  * possibly negated, whatever value_view leaves out around it. Renderers
  * tag such columns (header included) with `numeric` so the stylesheet can
@@ -112,7 +133,7 @@ let rec uncounted = (abbreviated: Exp.t): option(int) => {
   | Var(s) when String.is_prefix(s, ~prefix=Abbreviate.flat_ellipses) =>
     Some(0)
   | Parens(e) => uncounted(e)
-  | ListLit(es) => all(es)
+  | ListLit((es, _)) => all(es)
   | Tuple(es) =>
     Option.map(all(List.map(es, ~f=TupleEntry.value)), ~f=(+)(2))
   | _ => None
@@ -123,7 +144,8 @@ let rec uncounted = (abbreviated: Exp.t): option(int) => {
  * only those are that may be wider than the ones before them. */
 let column_widths = (utility: utility, rows: list(list(Exp.t))): list(int) => {
   let widest = (width: int, e: Exp.t): int => {
-    let (abbreviated, counted) = ProbeUtil.abbreviate(max_column_length, e);
+    let (abbreviated, counted) =
+      ProbeUtil.abbreviate(utility, max_column_length, e);
     switch (uncounted(abbreviated)) {
     | Some(more) when counted + more <= width => width
     | Some(_)
@@ -236,14 +258,57 @@ let normalize_row = (e: Exp.t): Exp.t => {
       let e = closed ? e : close_open_sigs(e);
       let stepped = Ascriptions.transition_multiple(e);
       phys_equal(stepped, e) ? e : go(~closed=true, stepped);
-    | _ => e
+    | Invalid(_)
+    | EmptyHole
+    | MultiHole(_)
+    | DynamicErrorHole(_)
+    | Deferral(_)
+    | Undefined
+    | Atom(_)
+    | DrvQuote(_)
+    | ListLit(_)
+    | Constructor(_)
+    | Fun(_)
+    | TypFun(_)
+    | Tuple(_)
+    | LabelLit(_)
+    | Dot(_)
+    | LivelitName(_)
+    | Var(_)
+    | Let(_)
+    | Theorem(_)
+    | ProofObject(_)
+    | Forall(_)
+    | FixF(_)
+    | TyAlias(_)
+    | Use(_)
+    | Ap(_)
+    | TypAp(_)
+    | DeferredAp(_)
+    | If(_)
+    | Seq(_)
+    | Test(_)
+    | HintedTest(_)
+    | Filter(_)
+    | Closure(_)
+    | Projector(_)
+    | Splice(_)
+    | Cons(_)
+    | ListConcat(_)
+    | UnOp(_)
+    | BinOp(_)
+    | BuiltinFun(_)
+    | Match(_)
+    | TupleExtension(_)
+    | Module(_)
+    | ModuleExp(_) => e
     };
   go(~closed=false, e);
 };
 
 let parse_table = (exp: Exp.t): option(table_data) =>
   switch (exp.term) {
-  | ListLit(es) =>
+  | ListLit((es, _)) =>
     let data =
       List.map(
         ~f=

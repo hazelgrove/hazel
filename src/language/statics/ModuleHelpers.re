@@ -8,10 +8,12 @@ let rec path_of = (ctx: Ctx.t, e: Exp.t): option(Typ.t) =>
   switch (Exp.term_of(e)) {
   | Parens(e) => path_of(ctx, e)
   | Var(name) =>
-    Ctx.lookup_var(ctx, name)
-    |> Option.map(~f=({ name, _ }: Ctx.var_entry) =>
-         (Var(name): Typ.term) |> Typ.temp
-       )
+    switch (Ctx.lookup_value(ctx, name)) {
+    | Some(Variable({ name, _ })) =>
+      Some((Var(name): Typ.term) |> Typ.temp)
+    | Some(Constructor(_))
+    | None => None
+    }
   | Dot(e, { term: Label(_) as label, _ }) =>
     path_of(ctx, e)
     |> Option.map(~f=path =>
@@ -66,169 +68,16 @@ let rec path_of = (ctx: Ctx.t, e: Exp.t): option(Typ.t) =>
   | ModuleExp(_) => None
   };
 
-/* What an expression analyzed into [m] uses, as the co-context of a term it
-   stands in where ctx is in scope. */
-let analyzed_co_ctx = (ctx: Ctx.t, m: StaticsBase.Map.t, e: Exp.t): CoCtx.t =>
-  switch (StaticsBase.Map.lookup(Exp.rep_id(e), m)) {
-  | Some(InfoExp(info)) => CoCtx.mk(ctx, info.ctx, info.co_ctx)
-  | Some(
-      InfoPat(_) | InfoTyp(_) | InfoTPat(_) | InfoDrv(_) | InfoMod(_) |
-      InfoSig(_) |
-      InfoMPat(_) |
-      InfoLabel(_) |
-      Secondary(_),
-    )
+let root_co_ctx = (ctx: Ctx.t, ~id: Id.t, x: TyVar.t): CoCtx.t =>
+  switch (Ctx.newest_tvar_or_var(ctx, x)) {
+  /* A member that has run is no variable. */
+  | Some(`Var({ name, _ }))
+      when Option.is_none(Ctx.lookup_var(ctx, TyVar.written(name))) => CoCtx.empty
+  | Some(`Var(_)) =>
+    CoCtx.singleton(TyVar.written(x), id, Unknown(Internal) |> Typ.temp)
+  | Some(`TVar(_))
   | None => CoCtx.empty
   };
-
-/* What a type analyzed into [m] uses itself, its parts aside: the module it
-   names, if it is the root of a path (`M` in `M.T`). Only a path's root can
-   name a value. */
-let root_co_ctx = (ctx: Ctx.t, m: StaticsBase.Map.t, ty: Typ.t): CoCtx.t =>
-  switch (StaticsBase.Map.lookup(Typ.rep_id(ty), m)) {
-  | Some(
-      InfoTyp({
-        user_term: { term: Var(x), _ },
-        expects: ProductExpected,
-        ctx: ctx_root,
-        _,
-      }),
-    ) =>
-    switch (Ctx.newest_tvar_or_var(ctx_root, x)) {
-    /* A member that has run is no variable. */
-    | Some(`Var({ name, _ }))
-        when Option.is_none(Ctx.lookup_var(ctx_root, TyVar.written(name))) => CoCtx.empty
-    | Some(`Var(_)) =>
-      CoCtx.singleton(
-        TyVar.written(x),
-        Typ.rep_id(ty),
-        Unknown(Internal) |> Typ.temp,
-      )
-      |> CoCtx.mk(ctx, ctx_root)
-    | Some(`TVar(_))
-    | None => CoCtx.empty
-    }
-  | Some(
-      InfoTyp(_) | InfoExp(_) | InfoPat(_) | InfoTPat(_) | InfoDrv(_) |
-      InfoMod(_) |
-      InfoSig(_) |
-      InfoMPat(_) |
-      InfoLabel(_) |
-      Secondary(_),
-    )
-  | None => CoCtx.empty
-  };
-
-/* What the types and expressions in a type or pattern use. [walk] is its
-   map_term. Each is read at its own info in [m], so what it names, and
-   whether a binder between it and ctx binds that, is as statics found. */
-let refs_within =
-    (
-      ctx: Ctx.t,
-      m: StaticsBase.Map.t,
-      walk:
-        (
-          ~f_exp: (Exp.t => Exp.t, Exp.t) => Exp.t,
-          ~f_typ: (Typ.t => Typ.t, Typ.t) => Typ.t
-        ) =>
-        unit,
-    )
-    : CoCtx.t => {
-  let refs = ref([]);
-  let add = co_ctx => refs := [co_ctx, ...refs^];
-  walk(
-    /* its co-context covers all that is in it */
-    ~f_exp=
-      (_, e) => {
-        add(analyzed_co_ctx(ctx, m, e));
-        e;
-      },
-    ~f_typ=
-      (continue, ty) => {
-        add(root_co_ctx(ctx, m, ty));
-        continue(ty);
-      },
-  );
-  CoCtx.union(List.rev(refs^));
-};
-
-let typ_refs = (ctx: Ctx.t, m: StaticsBase.Map.t, ty: Typ.t): CoCtx.t =>
-  refs_within(ctx, m, (~f_exp, ~f_typ) =>
-    ignore(Typ.map_term(~f_exp, ~f_typ, ty))
-  );
-
-let pat_refs = (ctx: Ctx.t, m: StaticsBase.Map.t, p: Pat.t): CoCtx.t =>
-  refs_within(ctx, m, (~f_exp, ~f_typ) =>
-    ignore(Pat.map_term(~f_exp, ~f_typ, p))
-  );
-
-let tpat_refs = (ctx: Ctx.t, m: StaticsBase.Map.t, tp: TPat.t): CoCtx.t =>
-  refs_within(ctx, m, (~f_exp, ~f_typ) =>
-    ignore(TPat.map_term(~f_exp, ~f_typ, tp))
-  );
-
-/* What the types and patterns written directly in an expression use: its
-   co-context has this beside those of the expressions in it. */
-let exp_refs = (ctx: Ctx.t, m: StaticsBase.Map.t, e: Exp.t): CoCtx.t => {
-  let typ = typ_refs(ctx, m);
-  let pat = pat_refs(ctx, m);
-  let tpat = tpat_refs(ctx, m);
-  switch (e.term) {
-  | Asc(_, ty)
-  | TypAp(_, ty)
-  | Use(ty, _) => typ(ty)
-  | TyAlias(tp, ty, _) => CoCtx.union([tpat(tp), typ(ty)])
-  | TypFun(tp, _, _) => tpat(tp)
-  /* The type a function holds is its elaboration's, not written in it. */
-  | Fun(p, _, _, _)
-  | FixF(p, _, _)
-  | Forall(p, _)
-  | Theorem(p, _, _) => pat(p)
-  | Match(_, rules) => CoCtx.union(List.map(rules, ~f=((p, _)) => pat(p)))
-  /* A binding's pattern is read with the binding (Statics' let_finish), and
-     a module's items one after another (Statics' go_items). */
-  | Let(_)
-  | Module(_)
-  | ModuleExp(_)
-  /* Its parts are analyzed one by one (Statics' any_to_info_map). */
-  | MultiHole(_)
-  /* Its type is put there by elaboration, not written. */
-  | Constructor(_)
-  /* Only expressions stand directly in the rest; what stands where a label
-     should is analyzed as a part of its own (Statics' label_to_info_map). */
-  | Invalid(_)
-  | EmptyHole
-  | DynamicErrorHole(_)
-  | Deferral(_)
-  | Undefined
-  | Atom(_)
-  | DrvQuote(_)
-  | LivelitName(_)
-  | ListLit(_)
-  | Tuple(_)
-  | LabelLit(_)
-  | Dot(_)
-  | Var(_)
-  | ProofObject(_)
-  | Ap(_)
-  | DeferredAp(_)
-  | If(_)
-  | Seq(_)
-  | Test(_)
-  | HintedTest(_)
-  | Filter(_)
-  | Closure(_)
-  | Parens(_)
-  | Projector(_)
-  | Splice(_)
-  | Cons(_)
-  | ListConcat(_)
-  | UnOp(_)
-  | BinOp(_)
-  | BuiltinFun(_)
-  | TupleExtension(_) => CoCtx.empty
-  };
-};
 
 /* What an item exports, by its labels. */
 type exported = {
@@ -280,35 +129,26 @@ let exported_type =
     (
       ~inner: Ctx.t,
       ~outer: Ctx.t,
-      ~siblings: list((TyVar.t, Grammar.member_root)),
+      ~siblings: Ctx.TyVarMap.t(Grammar.member_root),
       ty: Typ.t,
     )
     : Typ.t => {
-  let keep = List.map(siblings, ~f=fst);
-  let rec spell_out = (ty: Typ.t): Typ.t => {
-    let ty = Typ.leave_scope(~keep, ~inner, ~outer, ty);
-    let local =
-      List.find_map(Typ.free_vars(ty), ~f=x =>
-        List.mem(keep, x, ~equal=TyVar.equal)
-        || Option.is_some(Ctx.lookup_tvar(outer, x))
-          ? None
-          /* Not Ctx.lookup_alias, for which a module that roots a path is
-             an unbound type. */
-          : (
-            switch (Ctx.lookup_tvar(inner, x)) {
-            | Some(Singleton(def)) => Some((x, def))
-            | Some(Abstract)
-            | None => None
-            }
-          )
-      );
-    switch (local) {
-    /* An alias is defined by older ones, so this ends. */
-    | Some((x, def)) => spell_out(Typ.subst(def, Var(x) |> TPat.fresh, ty))
-    | None => ty
-    };
-  };
-  Typ.to_member_refs(~siblings, spell_out(ty));
+  let keep = Ctx.TyVarMap.mem(siblings);
+  let leave = Typ.leave_scope(~keep, ~inner, ~outer);
+  Typ.spell_out(leave(ty), ~def=x =>
+    keep(x) || Option.is_some(Ctx.lookup_tvar(outer, x))
+      ? None
+      /* Not Ctx.lookup_alias, for which a module that roots a path is
+         an unbound type. */
+      : (
+        switch (Ctx.lookup_tvar(inner, x)) {
+        | Some(Singleton(def)) => Some(leave(def))
+        | Some(Abstract | Called(_))
+        | None => None
+        }
+      )
+  )
+  |> Typ.to_member_refs(~siblings);
 };
 
 /* An expectation on a binder pattern and the names it holds to it. */
@@ -421,21 +261,6 @@ let rec expected_pat_type =
   };
 };
 
-/* The items a body exports: of several bindings of a name and kind, the
-   last; an item that binds no member is kept. */
-let exports = (bound: list(Sig.t)): list(Sig.t) =>
-  List.rev(
-    Util.ListUtil.dedup_f(
-      (a, b) =>
-        switch (Sig.member_of_item(a), Sig.member_of_item(b)) {
-        | (Some(a), Some(b)) => Sig.same_kind(a, b)
-        | (None, _)
-        | (_, None) => false
-        },
-      List.rev(bound),
-    ),
-  );
-
 /* The analyzed signature's items the module does not define. */
 let missing_items =
     (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) => {
@@ -466,74 +291,76 @@ let declared_items =
      );
 };
 
-/* Whether an item has a hole where a member could be bound: a hole item, a
-   hole in a binding position of a `let` pattern, or a hole module or type
-   name. Holes in definitions and annotations do not count. */
-let has_hole_binder = (items: list(Mod.t)): bool =>
-  List.exists(
-    ~f=
-      (item: Mod.t) =>
-        switch (item.term) {
-        | EmptyHole
-        | MultiHole(_) => true
-        | ModLet(pat, _) => Pat.has_hole_binder(SugaredLet.binder(pat))
-        | ModRenamed(_, pat, _) => Pat.has_hole_binder(pat)
-        | ModuleMod(mp, _) => MPat.has_hole(mp)
-        | ModType({ term: EmptyHole | MultiHole(_), _ }, _) => true
-        | ModType(_)
-        | ModExp(_)
-        | ModVal(_)
-        | Invalid(_) => false
-        },
-    items,
-  );
-
-/* The types of the items left may mention one that is left out, so they are read
-   on their own. A hole item in the signature may declare any member, so with one
-   nothing is left out. */
-let without_extra_members =
-    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) =>
-  if (Sig.has_hole_item(ana_items)) {
-    have;
-  } else {
-    let declared = declared_items(~ana_items);
-    List.length(declared(have)) == List.length(have)
-      ? have
-      : declared(Typ.resolved_items(Closed(ClosedSig.of_items(have))));
+/* The items of [have] that the signature leaves a module: those it declares, or
+   all if a hole item in it may declare any. One that mentions a member that is
+   left out, or is one of [narrowed], is read on its own. */
+let left_in =
+    (~ana_items: list(Sig.t), ~narrowed: list(Var.t)=[], have: list(Sig.t))
+    : list(Sig.t) => {
+  let want = Sig.members(ana_items);
+  let keeps_all = Sig.has_hole_item(ana_items);
+  let stays = ({ root, _ }: Grammar.member_ref) =>
+    switch (root) {
+    | TypeRoot(t) => keeps_all || Option.is_some(Sig.find_type_def(want, t))
+    | ValueRoot(x) =>
+      (keeps_all || Option.is_some(Sig.find_value(want, x)))
+      && !List.mem(narrowed, x, ~equal=String.equal)
+    };
+  let mentions_only_what_stays = item => {
+    let only = ref(true);
+    ignore(
+      Sig.map_typ(
+        Typ.map_member_refs(~f=(member, ty) => {
+          only := only^ && stays(member);
+          ty;
+        }),
+        item,
+      ),
+    );
+    only^;
   };
+  List.map2_exn(
+    have,
+    Typ.resolved_items(Closed(ClosedSig.of_items(have))),
+    ~f=(item, read) =>
+    mentions_only_what_stays(item) ? item : read
+  )
+  |> (items => keeps_all ? items : declared_items(~ana_items, items));
+};
 
-let at_written_signature =
-    (ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): option(Typ.t) => {
+let narrowed =
+    (~is_inside=false, ~has_hole=false, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t)
+    : Typ.t => {
   /* Inside, a recursive type is not unfolded, so this ends. */
-  let rec go = (~sig_of, ana, ty) =>
+  let rec go = (~has_hole=false, ~sig_of, ana, ty) =>
     switch (sig_of(ana), sig_of(ty)) {
     | (Some(ana_sig), Some(ty_sig)) =>
       let ana_items = Typ.resolved_items(ana_sig);
       let expected = Sig.members(ana_items);
-      let ty_items = Typ.resolved_items(ty_sig);
-      let listed = without_extra_members(~ana_items, ty_items);
+      let narrowed =
+        List.filter_map(Typ.sig_members(ty_sig), ~f=(m: Sig.member) =>
+          switch (m) {
+          | Val(x, ty) =>
+            Sig.find_value(expected, x)
+            |> Option.filter(~f=ana => !Typ.is_consistent(ctx, ana, ty))
+            |> Option.map(~f=ana => (x, go(~sig_of=sig_inside, ana, ty)))
+          | TypeManifest(_) => None
+          }
+        );
+      let ty_items = ClosedSig.items(Sig.closed(ty_sig));
+      let listed =
+        left_in(~ana_items, ~narrowed=List.map(narrowed, ~f=fst), ty_items);
       /* A hole item in [ty_sig] may be the members [ana] declares that
          [ty_sig] lacks; without a hole in [ana], the cast drops both the
          extra members and the hole, so it assumes the missing ones too. */
       let assumed =
-        !Sig.has_hole_item(ana_items) && Sig.has_hole_item(ty_items)
+        !Sig.has_hole_item(ana_items)
+        && (has_hole || Sig.has_hole_item(ty_items))
           ? listed @ missing_items(~ana_items, listed) : listed;
       let items =
-        assumed
-        |> List.map(~f=item =>
-             switch (Sig.member_of_item(item)) {
-             | Some(Val(x, ty)) =>
-               switch (Sig.find_value(expected, x)) {
-               | Some(ana) when !Typ.is_consistent(ctx, ana, ty) =>
-                 let ty = go(~sig_of=sig_inside, ana, ty);
-                 Sig.map_typ(_ => ty, item);
-               | Some(_)
-               | None => item
-               }
-             | Some(TypeManifest(_))
-             | None => item
-             }
-           );
+        Sig.map_values(assumed, ~f=(x, _) =>
+          List.Assoc.find(narrowed, x, ~equal=String.equal)
+        );
       Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
     | (None, _)
     | (_, None) => ty
@@ -544,8 +371,44 @@ let at_written_signature =
     /* No other type is a signature. */
     | _ => None
     };
-  let kept = go(~sig_of=Typ.head_sig(ctx), ana, ty);
+  go(~has_hole, ~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx), ana, ty);
+};
+let at_written_signature =
+    (~is_inside=?, ~has_hole=?, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t)
+    : option(Typ.t) => {
+  let kept = narrowed(~is_inside?, ~has_hole?, ctx, ~ana, ty);
   Typ.is_consistent(ctx, ana, kept) ? Some(kept) : None;
+};
+
+let leave_out = (ctx: Ctx.t, ~kept: Typ.t, d: Exp.t, ty: Typ.t): Exp.t => {
+  let rec cast = (~kept, ty) =>
+    switch (Typ.head_sig(ctx, kept), Typ.head_sig(ctx, ty)) {
+    | (Some(kept), Some(s)) =>
+      let own = Typ.sig_members(s);
+      let items =
+        Typ.resolved_items(kept)
+        |> Sig.map_values(~f=(x, kept) =>
+             switch (Sig.find_value(own, x)) {
+             | Some(ty) when !Typ.fast_equal(kept, ty) =>
+               Some(cast(~kept, ty))
+             | Some(ty)
+                 when
+                   StaticsBase.holds_of_definitions(
+                     ctx,
+                     ~holds=Typ.knows_a_module,
+                     ty,
+                   ) =>
+               Some(Unknown(SynSwitch) |> Typ.temp)
+             | Some(_)
+             /* assumed for a hole */
+             | None => None
+             }
+           );
+      Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
+    | (None, _)
+    | (_, None) => kept
+    };
+  StaticsBase.ascribe(ctx, Some(cast(~kept, ty)), d, ty);
 };
 
 /* The module's type under the signature it is checked against: each

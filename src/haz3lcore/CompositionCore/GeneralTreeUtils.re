@@ -3,17 +3,11 @@ open Language;
 open Language.Statics;
 open HighLevelNodeMap.Utils;
 
-/* The entries of [info_map] at [roots] and below them. */
-let subtree_under = (roots: list(Id.t), info_map: Id.Map.t(Info.t)) =>
-  Id.Map.filteri(info_map, ~f=(~key as id, ~data as child) =>
-    List.exists(~f=Id.equal(id), roots)
-    || List.exists(
-         ~f=
-           root => List.exists(~f=Id.equal(root), Info.ancestors_of(child)),
-         roots,
-       )
-  );
-
+/* The infos of the wanted parts of a binding, out of those of the program. A
+   part is not checked again by itself: what it means can depend on where it
+   stands. A function's name in `let f(x) = …` is no constructor pattern, and
+   the definition in `let id : a -> a = fun (x : a) -> x` is checked in the
+   `typfun` that its annotation puts around it. */
 let subtree_of =
     (
       ~info: Info.t,
@@ -23,186 +17,95 @@ let subtree_of =
       ~of_body: bool,
     )
     : Statics.Map.t => {
-  let map =
+  let no_binding = () =>
+    raise(
+      Failure(
+        "UNIMPLEMENTED_NODE_TYPE: Only let, type alias, and module expressions are currently supported as nodes",
+      ),
+    );
+  let (pat, def, body) =
     switch (info) {
-    | InfoExp({ user_term: term, _ }) =>
-      switch (Exp.term_of(term)) {
-      | Let(pat, def, body) when Option.is_some(SugaredLet.detect(pat)) =>
-        /* The surface f(args) binder is only a function definition in
-           its enclosing let. Rechecking it as a standalone pattern
-           incorrectly demands that f be a constructor. Reuse the
-           authoritative statics for the requested surface subtrees. */
-        let roots =
-          (of_pat ? [Pat.rep_id(pat)] : [])
-          @ (of_def ? [Exp.rep_id(def)] : [])
-          @ (of_body ? [Exp.rep_id(body)] : []);
-        subtree_under(roots, orig_info_map);
-      | Let(pat, def, body) =>
-        let pat_info = pat_to_pat(pat, orig_info_map);
-        let def_info = exp_to_exp(def, orig_info_map);
-        let body_info = exp_to_exp(body, orig_info_map);
-
-        let pat_map =
-          of_pat
-            ? {
-              let (_, _, m) =
-                Statics.upat_to_info_map(
-                  ~is_synswitch=false,
-                  ~ctx=pat_info.ctx,
-                  ~co_ctx=pat_info.co_ctx,
-                  ~ana=pat_info.ana,
-                  ~ancestors=pat_info.ancestors,
-                  ~duplicate_bindings=[],
-                  pat,
-                  Statics.Map.empty,
-                );
-              m;
-            }
-            : Statics.Map.empty;
-
-        let def_map =
-          of_def
-            ? {
-              let (_, _, m) =
-                Statics.uexp_to_info_map(
-                  ~ctx=def_info.ctx,
-                  ~ana=def_info.ana,
-                  ~is_in_filter=false,
-                  ~ancestors=def_info.ancestors,
-                  def,
-                  pat_map,
-                );
-              m;
-            }
-            : pat_map;
-
-        let body_map =
-          of_body
-            ? {
-              let (_, _, m) =
-                Statics.uexp_to_info_map(
-                  ~ctx=body_info.ctx,
-                  ~ana=body_info.ana,
-                  ~is_in_filter=false,
-                  ~ancestors=body_info.ancestors,
-                  body,
-                  def_map,
-                );
-              m;
-            }
-            : def_map;
-
-        body_map;
-
-      | TyAlias(tpat, tdef, body) =>
-        let tpat_info = tpat_to_tpat(tpat, orig_info_map);
-        let tdef_info = typ_to_typ(tdef, orig_info_map);
-        let body_info = exp_to_exp(body, orig_info_map);
-
-        let tpat_map =
-          of_pat
-            ? Statics.utpat_to_info_map(
-                ~ctx=tpat_info.ctx,
-                ~ancestors=tpat_info.ancestors,
-                tpat,
-                Statics.Map.empty,
-              )
-              |> snd
-            : Statics.Map.empty;
-        let tpat_map =
-          of_def
-            ? Statics.utyp_to_info_map(
-                ~ctx=tdef_info.ctx,
-                ~ancestors=tdef_info.ancestors,
-                tdef,
-                tpat_map,
-              )
-              |> snd
-            : tpat_map;
-
-        let body_map =
-          of_body
-            ? {
-              let (_, _, m) =
-                Statics.uexp_to_info_map(
-                  ~ctx=body_info.ctx,
-                  ~ana=body_info.ana,
-                  ~is_in_filter=false,
-                  ~ancestors=body_info.ancestors,
-                  body,
-                  tpat_map,
-                );
-              m;
-            }
-            : tpat_map;
-
-        body_map;
-
-      | ModuleExp(_, def, body) =>
-        let def_info = exp_to_exp(def, orig_info_map);
-        let body_info = exp_to_exp(body, orig_info_map);
-
-        /* ModuleExp is expanded to Let in Statics; the MPat gets the same id as the
-           expanded Pat, so the map has InfoPat not InfoMPat. We don't need to add
-           the MPat - def_info.ctx already has the correct context. */
-        let mp_map = Statics.Map.empty;
-
-        let def_map =
-          of_def
-            ? {
-              let (_, _, m) =
-                Statics.uexp_to_info_map(
-                  ~ctx=def_info.ctx,
-                  ~ana=def_info.ana,
-                  ~is_in_filter=false,
-                  ~ancestors=def_info.ancestors,
-                  def,
-                  mp_map,
-                );
-              m;
-            }
-            : mp_map;
-
-        let body_map =
-          of_body
-            ? {
-              let (_, _, m) =
-                Statics.uexp_to_info_map(
-                  ~ctx=body_info.ctx,
-                  ~ana=body_info.ana,
-                  ~is_in_filter=false,
-                  ~ancestors=body_info.ancestors,
-                  body,
-                  def_map,
-                );
-              m;
-            }
-            : def_map;
-
-        body_map;
-
-      | _ =>
-        raise(
-          Failure(
-            "UNIMPLEMENTED_NODE_TYPE: Only let, type alias, and module expressions are currently supported as nodes",
-          ),
+    | InfoExp({ user_term, _ }) =>
+      switch (Exp.term_of(user_term)) {
+      | Let(pat, def, body) => (
+          Pat.rep_id(pat),
+          Exp.rep_id(def),
+          Exp.rep_id(body),
         )
+      | TyAlias(tpat, def, body) => (
+          TPat.rep_id(tpat),
+          Typ.rep_id(def),
+          Exp.rep_id(body),
+        )
+      | ModuleExp(mpat, def, body) => (
+          MPat.rep_id(mpat),
+          Exp.rep_id(def),
+          Exp.rep_id(body),
+        )
+      | Invalid(_)
+      | EmptyHole
+      | MultiHole(_)
+      | DynamicErrorHole(_)
+      | Deferral(_)
+      | Undefined
+      | Atom(_)
+      | DrvQuote(_)
+      | ListLit(_)
+      | Constructor(_)
+      | Fun(_)
+      | TypFun(_)
+      | Tuple(_)
+      | LabelLit(_)
+      | Dot(_)
+      | LivelitName(_)
+      | Var(_)
+      | Theorem(_)
+      | ProofObject(_)
+      | Forall(_)
+      | FixF(_)
+      | Use(_)
+      | Ap(_)
+      | TypAp(_)
+      | DeferredAp(_)
+      | If(_)
+      | Seq(_)
+      | Test(_)
+      | HintedTest(_)
+      | Filter(_)
+      | Closure(_)
+      | Cons(_)
+      | ListConcat(_)
+      | UnOp(_)
+      | BinOp(_)
+      | BuiltinFun(_)
+      | Match(_)
+      | TupleExtension(_)
+      | Asc(_)
+      | Parens(_)
+      | Projector(_)
+      | Splice(_)
+      | Module(_) => no_binding()
       }
     | InfoMod({ user_term: item, _ }) =>
-      /* A module item has no body. The statics of the requested parts are
-         reused as they are: an item is checked as part of its module. */
-      let roots =
-        List.filter_map(
-          ~f=
-            ((wanted, part)) =>
-              wanted ? Option.map(~f=Any.rep_id, part) : None,
-          [(of_pat, Mod.pat(item)), (of_def, Mod.def(item))],
-        );
-      subtree_under(roots, orig_info_map);
-    | _ => raise(Failure("Current node is not an expression"))
+      /* A module item has no body. An item is checked as part of its module. */
+      let id = part =>
+        Option.value_map(part, ~default=Id.invalid, ~f=Any.rep_id);
+      (id(Mod.pat(item)), id(Mod.def(item)), Id.invalid);
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoLabel(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoDrv(_)
+    | Secondary(_) => raise(Failure("Current node is not an expression"))
     };
-
-  map;
+  let roots =
+    (of_pat ? [pat] : []) @ (of_def ? [def] : []) @ (of_body ? [body] : []);
+  let is_root = List.mem(roots, ~equal=Id.equal);
+  Id.Map.filteri(orig_info_map, ~f=(~key as id, ~data as part) =>
+    is_root(id) || List.exists(Info.ancestors_of(part), ~f=is_root)
+  );
 };
 
 let get_refs_to = (curr: Info.t, info_map: Id.Map.t(Info.t)): CoCtx.t => {
