@@ -675,11 +675,55 @@ let interleaved = {
   };
 };
 
-let delivered = (~root, ~base, z) => {
+let delivered = (~root, ~base, ~previous, z) => {
   let model = Code.Model.mk(Editor.Model.mk(~root, z));
   let now = calculate(~is_edited=true, ~statics_mode=Force, model);
-  let waiting = calculate(~is_edited=true, ~statics_mode=Defer, model);
-  let request_id = waiting.statics.requested;
+  let request_id = Web.WorkerClient.new_request_id();
+  let source = CompletionQuery.engine_seg(~syntax=model.editor.syntax, z);
+  let pending =
+    switch (previous^) {
+    | None =>
+      PageReply.waiting(~request_id, ~root, ~source, CachedStatics.empty)
+    | Some((before, checked, sparse)) =>
+      let pending =
+        PageReply.waiting(
+          ~previous=before,
+          ~request_id,
+          ~root,
+          ~source,
+          sparse,
+        );
+      let local: CachedStatics.t = {
+        ...checked,
+        requested: request_id,
+        revision: 0,
+        touched: Q.touched(~root, z, checked),
+      };
+      require(
+        "worker and local decoration while waiting",
+        Poly.equal(
+          Q.display_marks(Q.of_cache(local)),
+          Q.display_marks(Q.of_cache(pending)),
+        ),
+      );
+      pending;
+    };
+  let waiting =
+    calculate(
+      ~is_edited=true,
+      ~statics_mode=Remote,
+      {
+        ...model,
+        statics: pending,
+      },
+    );
+  require(
+    "no pending problems for commands",
+    switch (Q.problems(Q.of_cache(waiting.statics))) {
+    | Pending(n) => n == request_id
+    | Current(_) => false
+    },
+  );
   let input =
     WorkerProgram.input(~settings, ~ana=None, ~pinned=None, now.statics);
   let cache =
@@ -738,6 +782,7 @@ let delivered = (~root, ~base, z) => {
     require("displaced", phys_equal(receive(late), late));
     let statics = receive(waiting.statics);
     require("duplicate", phys_equal(receive(statics), statics));
+    previous := Some((source, now.statics, statics));
     let probes = st => {
       let info_map = Q.of_cache(st);
       let current = AutoProbePerform.current_toplevel_def(info_map, z);
@@ -765,7 +810,7 @@ let delivered = (~root, ~base, z) => {
     let arrived =
       calculate(
         ~is_edited=false,
-        ~statics_mode=Normal,
+        ~statics_mode=Remote,
         {
           ...waiting,
           statics,
@@ -825,8 +870,13 @@ let tests = (
     ~quick=1,
     ~count=100,
     "late and duplicate replies agree with a local check",
-    cases,
-    through_edits((~root) => delivered(~root, ~base=ref(None))),
+    /* One change exercises a full answer and a patch at both roots. */
+    QuickAndSlow.is_quick_run
+      ? Fuzz.edits(~steps=1, QCheck.oneof_list([3, 4, 6, 8, 9, 12, 14]))
+      : cases,
+    through_edits((~root) =>
+      delivered(~root, ~base=ref(None), ~previous=ref(None))
+    ),
   )
   @ QuickAndSlow.law(
       ~quick=3,

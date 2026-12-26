@@ -56,15 +56,6 @@ let deliver = (~refresh, request_id, reply) =>
   | _ => ()
   };
 
-let policy =
-  lazy(
-    switch (Util.JsUtil.QueryParams.get_param("pending-marks")) {
-    | Some("hide") => PageReply.Hide
-    | Some("keep") => Keep
-    | _ => Unchanged
-    }
-  );
-
 /* Receiving a result can reveal a call on the bar. A check can place
    an automatic probe, even with evaluation off. Neither has to wait for
    the next keystroke to name the new sites. */
@@ -199,8 +190,12 @@ let prepare =
       let previous =
         Option.bind(current^, ~f=f =>
           switch (f.input.program) {
-          | Pieces(before, _)
-              when f.view_id == view_id && f.request_id == statics.requested =>
+          | Pieces(before, previous_root)
+              when
+                f.view_id == view_id
+                && f.request_id == statics.requested
+                && Language.Sort.equal(root, previous_root)
+                && Language.CoreSettings.equal(settings, f.input.settings) =>
             Some(before)
           | _ => None
           }
@@ -215,14 +210,7 @@ let prepare =
           needs_refresh: false,
         });
       let waiting =
-        PageReply.waiting(
-          ~policy=Lazy.force(policy),
-          ~previous?,
-          ~request_id,
-          ~root,
-          ~source,
-          statics,
-        );
+        PageReply.waiting(~previous?, ~request_id, ~root, ~source, statics);
       let targets =
         Id.Map.map(input.probe_ids, ~f=() =>
           Language.Sample.empty_capture_spec

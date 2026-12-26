@@ -437,47 +437,27 @@ let receive = (~request_id, reply, pending: CachedStatics.t) =>
     };
   };
 
-/* A pending answer has NO semantic readers. Its decoration layer alone
-   keeps paint in items that have not changed since the previous request.
-   Filtering at each edit also covers two edits before either reply. */
-type policy =
-  | Hide
-  | Keep
-  | Unchanged;
-let waiting =
-    (
-      ~policy=Unchanged,
-      ~previous=?,
-      ~root,
-      ~source,
-      ~request_id,
-      old: CachedStatics.t,
-    ) => {
-  let base = {
-    ...CachedStatics.empty,
-    requested: request_id,
-  };
+/* Only a display query may use this earlier evidence. PageStatics
+   applies the same rule to a local check and to these selected answers. */
+let waiting = (~previous=?, ~root, ~source, ~request_id, old: CachedStatics.t) =>
   switch (previous, old.relations) {
   | (Some(before), Some(_)) =>
     let touched =
-      switch (policy) {
-      | Hide => None
-      | Keep => Some(Id.Map.empty)
-      | Unchanged =>
-        Some(
-          PageStatics.touched_between(
+      phys_equal(before, source)
+        ? Option.value(old.touched, ~default=Id.Map.empty)
+        : PageStatics.touched_between(
             ~root,
             ~before,
             ~after=source,
             old.touched,
-          ),
-        )
-      };
+          );
     {
       ...old,
       requested: request_id,
-      touched,
+      touched: Some(touched),
     };
-  | _ => base
+  | _ => {
+      ...CachedStatics.empty,
+      requested: request_id,
+    }
   };
-};

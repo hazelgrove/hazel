@@ -26,13 +26,8 @@ let difference: ((int, t), t) => t;
 let expand: (option((int, t)), t) => option(t);
 let receive: (~request_id: int, t, CachedStatics.t) => CachedStatics.t;
 
-type policy =
-  | Hide
-  | Keep
-  | Unchanged;
 let waiting:
   (
-    ~policy: policy=?,
     ~previous: Segment.t=?,
     ~root: Language.Sort.t,
     ~source: Segment.t,
