@@ -55,6 +55,7 @@ let inner_regrout: list(t) => list(t);
 let reassemble: t => t;
 let settle: (~was: t, ~settled: t=?, t, Sort.t) => t;
 let presplit_orphans: t => t;
+/* Returns its input unchanged (physically) if no shard changed. */
 let rescan: t => t;
 let set_free: (~opened: list(Util.Id.t), t, Sort.t) => t;
 let take_back: t => t;

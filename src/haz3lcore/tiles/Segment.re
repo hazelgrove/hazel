@@ -1647,16 +1647,22 @@ let rescan = (seg: t): t => {
       Tile.has_end(Right, t)
         ? waiting : [(t.id, Tile.right_missing_shards(t)), ...waiting];
     };
-    let rec go = (waiting, acc: t, seg: t): t =>
-      switch (seg) {
-      | [] => List.rev(acc)
+    /* Only a match can change a piece. Comparing the two whole segments
+       here would visit even the children of every complete tile. */
+    let rec go = (waiting, acc: t, rest: t, changed) =>
+      switch (rest) {
+      | [] => changed ? List.rev(acc) : seg
       | [(Secondary(_) | Grout(_) | Projector(_)) as p, ...tl] =>
-        go(waiting, [p, ...acc], tl)
-      | [Tile(t), ...tl] =>
-        let t = match_(waiting, t, tl) |> Option.value(~default=t);
-        go(pass(t, waiting), [Tile(t), ...acc], tl);
+        go(waiting, [p, ...acc], tl, changed)
+      | [Tile(t) as p, ...tl] =>
+        switch (match_(waiting, t, tl)) {
+        | Some(u) when !Poly.equal(t, u) =>
+          go(pass(u, waiting), [Tile(u), ...acc], tl, true)
+        | Some(_)
+        | None => go(pass(t, waiting), [p, ...acc], tl, changed)
+        }
       };
-    go([], [], seg);
+    go([], [], seg, false);
   };
 };
 
