@@ -38,3 +38,25 @@ The last column shows the **term** read after completing a copy. It uses ordinar
 |x|`let x = (1 + 2) in x¦`|x VV E|`let x = (1 + 2) in x`|
 
 At `+` the zipper has one hole. The copy adds `)`, `in` and the body hole. At `i` it already reads `in`. Only at `n` does the definition become the second child.
+
+## 2. Four decisions
+
+Follow `Perform.go` under `src/haz3lcore/zipper/action`. For an ordinary character it runs `Insert.go`, settles the edit, checks triggers such as a written-out probe and settles their changes. Deletion starts at `Destruct.go`. Completion runs when a reader asks for the result.
+
+**1. Which form?** At a boundary `Insert.sibling_appendability` tries the left token first, then the right, with `Token.is_potential_token` and delimiter exceptions. Inside a token insertion can split it. For a new shard `Zipper.find_missing_shard` searches local missing delimiters in order. An ambiguous later delimiter may have to match the first request. Otherwise `Insert.insert_shard_core` uses `Form.Expansion.typed` and `Form.classify_label`. They have the local and parent sorts and a check for an enclosing or preceding open case. Type `case a | b => c end`. The bar starts a `Rule` tile with `=>`. Type just `a | b => c end` and the bar stays a single token.
+
+**2. Which mold?** Classification gives a first sort. `Tile.mold` looks up `Form.mold_of(form, sort)`. The tables are `Form.rows_of` and `get_atomic_form`. Even the family can change. In `a(` the left operand makes the parentheses `Ap`, with a C left edge. In `(a` they are `Parens`.
+
+On the row `Settle.go` tries a token merge and rescans for separated shards around the caret. `Relatives.settle` gives `Segment.settle` the old and new programs. At each changed level it remolds the affected suffix from left to right. It checks children against their former place and sort. `Segment.remold_tile` uses sort and, for competing candidates, fit against the preceding edge. One decision looks ahead. Type `(a = 1)`. At `=`, `remold_operand` changes the earlier `a` from Exp to Label. `Relatives.set_free` can release stranded delimiters and cause another pass.
+
+**3. Which holes?** `Zipper.regrout` works through relatives, including ancestors. At each junction `Segment.Trim.regrout` considers two facing shapes across secondary pieces and existing grout. V against C needs none. Two C edges need a VV operand, as after `1+` at the segment boundary. Two V edges need a CC operator, written `~` here. `a b` holds `a ~b` and reads as a `MultiHole`. Trim merges holes or changes their shape. `Relatives.regrout` handles the split at the caret. A new hole normally goes to its right, but goes left on splitting a token. `Reassociate.go` then checks whether separated delimiters can be joined.
+
+Type `11`, Left, Space. The result is `1~¦1`. Type `+` and get `1 +¦1`. The row stores `spaces = 1` on that hole. Filling or removing redundant grout returns its `Grout.owed_spaces`. Deleting it discards them.
+
+Layout instead distributes repair across Insert and Destruct, uses `Zipper.remold_regrout` with a window of changed pieces when possible and `rescan_reassemble`, and tracks one `Grout.suppressed_space` id.
+
+**4. What does it mean?** `MakeTerm.semantic_source` rejoins the selection and drops suggestion buffers. The row's `CanonicalCompletion.for_make_term` completes this whole segment at Exp with space debts cleared on the copy. Layout's `semantic_segment` uses `for_editor` at the root sort with `ItemSpans` and cached `complete_items`, widening across item boundaries when needed.
+
+`complete_segment_deep` descends into children and partitions levels by lines. Within a partition it completes one tile and reconsiders the result. A typed prefix can locate a delimiter. A unique compatible operator hole can locate one too. In `let x 1 in x` the tile has shards 0 and 2 with one child containing `x ~1`. The copy splits it at `~` into pattern and definition. Other evidence includes where a sort stops fitting and the extent of a closer's left operand.
+
+`Segment.skel` skips secondaries. `Skel.mk` groups by shape, precedence and chaining. Thus `1 + 2 * 3` has multiplication on the right of addition. `MakeTerm.go_impl` reads the completed structure with masks from `shard_records`. These preserve the actual shards and absorbed prefixes for printing. The display uses `derive_insertions` to locate suggestions. Only an action such as `materialize_one` commits a suggestion.
