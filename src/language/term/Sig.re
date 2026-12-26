@@ -299,6 +299,19 @@ let map_typ = (f: TermBase.Typ.t => TermBase.Typ.t, item: t): t => {
   };
 };
 
+let map_values =
+    (~f: (Var.t, TermBase.Typ.t) => option(TermBase.Typ.t), items: list(t))
+    : list(t) =>
+  List.map(items, ~f=item =>
+    switch (member_of_item(item)) {
+    | Some(Val(x, ty)) =>
+      f(x, ty)
+      |> Option.value_map(~default=item, ~f=ty => map_typ(_ => ty, item))
+    | Some(TypeManifest(_))
+    | None => item
+    }
+  );
+
 let typ_of_item = TermBase.typ_of_sig_item;
 
 let has_unknown_type = (item: t): bool =>

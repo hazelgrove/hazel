@@ -327,16 +327,11 @@ let left_in =
   |> (items => keeps_all ? items : declared_items(~ana_items, items));
 };
 
-let without_extra_members =
-    (~ana_items: list(Sig.t), have: list(Sig.t)): list(Sig.t) =>
-  Sig.has_hole_item(ana_items)
-  || List.length(declared_items(~ana_items, have)) == List.length(have)
-    ? have : left_in(~ana_items, have);
-
-let at_written_signature =
-    (~is_inside=false, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t): option(Typ.t) => {
+let narrowed =
+    (~is_inside=false, ~has_hole=false, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t)
+    : Typ.t => {
   /* Inside, a recursive type is not unfolded, so this ends. */
-  let rec go = (~sig_of, ana, ty) =>
+  let rec go = (~has_hole=false, ~sig_of, ana, ty) =>
     switch (sig_of(ana), sig_of(ty)) {
     | (Some(ana_sig), Some(ty_sig)) =>
       let ana_items = Typ.resolved_items(ana_sig);
@@ -358,21 +353,13 @@ let at_written_signature =
          [ty_sig] lacks; without a hole in [ana], the cast drops both the
          extra members and the hole, so it assumes the missing ones too. */
       let assumed =
-        !Sig.has_hole_item(ana_items) && Sig.has_hole_item(ty_items)
+        !Sig.has_hole_item(ana_items)
+        && (has_hole || Sig.has_hole_item(ty_items))
           ? listed @ missing_items(~ana_items, listed) : listed;
       let items =
-        assumed
-        |> List.map(~f=item =>
-             switch (Sig.member_of_item(item)) {
-             | Some(Val(x, _)) =>
-               List.Assoc.find(narrowed, x, ~equal=String.equal)
-               |> Option.value_map(~default=item, ~f=ty =>
-                    Sig.map_typ(_ => ty, item)
-                  )
-             | Some(TypeManifest(_))
-             | None => item
-             }
-           );
+        Sig.map_values(assumed, ~f=(x, _) =>
+          List.Assoc.find(narrowed, x, ~equal=String.equal)
+        );
       Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
     | (None, _)
     | (_, None) => ty
@@ -383,7 +370,12 @@ let at_written_signature =
     /* No other type is a signature. */
     | _ => None
     };
-  let kept = go(~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx), ana, ty);
+  go(~has_hole, ~sig_of=is_inside ? sig_inside : Typ.head_sig(ctx), ana, ty);
+};
+let at_written_signature =
+    (~is_inside=?, ~has_hole=?, ctx: Ctx.t, ~ana: Typ.t, ty: Typ.t)
+    : option(Typ.t) => {
+  let kept = narrowed(~is_inside?, ~has_hole?, ctx, ~ana, ty);
   Typ.is_consistent(ctx, ana, kept) ? Some(kept) : None;
 };
 
@@ -394,27 +386,21 @@ let leave_out = (ctx: Ctx.t, ~kept: Typ.t, d: Exp.t, ty: Typ.t): Exp.t => {
       let own = Typ.sig_members(s);
       let items =
         Typ.resolved_items(kept)
-        |> List.map(~f=item =>
-             switch (Sig.member_of_item(item)) {
-             | Some(Val(x, kept)) =>
-               switch (Sig.find_value(own, x)) {
-               | Some(ty) when !Typ.fast_equal(kept, ty) =>
-                 let ty = cast(~kept, ty);
-                 Sig.map_typ(_ => ty, item);
-               | Some(ty)
-                   when
-                     StaticsBase.holds_of_definitions(
-                       ctx,
-                       ~holds=Typ.knows_a_module,
-                       ty,
-                     ) =>
-                 Sig.map_typ(_ => Unknown(SynSwitch) |> Typ.temp, item)
-               | Some(_)
-               /* assumed for a hole */
-               | None => item
-               }
-             | Some(TypeManifest(_))
-             | None => item
+        |> Sig.map_values(~f=(x, kept) =>
+             switch (Sig.find_value(own, x)) {
+             | Some(ty) when !Typ.fast_equal(kept, ty) =>
+               Some(cast(~kept, ty))
+             | Some(ty)
+                 when
+                   StaticsBase.holds_of_definitions(
+                     ctx,
+                     ~holds=Typ.knows_a_module,
+                     ty,
+                   ) =>
+               Some(Unknown(SynSwitch) |> Typ.temp)
+             | Some(_)
+             /* assumed for a hole */
+             | None => None
              }
            );
       Sig(Closed(ClosedSig.of_items(items))) |> Typ.temp;
