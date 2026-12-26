@@ -210,7 +210,7 @@ module Update = {
     /* An edit's refresh was deferred, and is not coming: undo restored this
      * state after the refresh had run (a pin made while it was waiting). */
     let refresh_missed =
-      statics.outdated
+      Haz3lcore.CachedStatics.outdated(statics)
       && statics_mode == StaticsMode.Normal
       && !StaticsDebounce.pending();
     let needs_refresh =
@@ -239,7 +239,7 @@ module Update = {
                       },
                     }),
                 ),
-              outdated: true,
+              requested: CachedStatics.fresh_revision(),
             }
             : statics;
     PerfMetrics.record_statics_counts(
@@ -260,7 +260,7 @@ module Update = {
           editor,
         )
       );
-    let was_outdated = statics.outdated;
+    let was_outdated = Haz3lcore.CachedStatics.outdated(statics);
     let uncalculated = editor;
     let editor = calculate_editor(statics, uncalculated);
 
@@ -275,7 +275,7 @@ module Update = {
      * have caught up: place them anew, or the run that starts now would lack
      * the edit's lines and another would follow. */
     let (editor, statics) =
-      if (was_outdated && !statics.outdated) {
+      if (was_outdated && !Haz3lcore.CachedStatics.outdated(statics)) {
         let editor = calculate_editor(statics, uncalculated);
         (editor, refresh_if_differ(editor, statics));
       } else {

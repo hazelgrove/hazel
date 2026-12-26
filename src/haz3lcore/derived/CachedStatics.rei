@@ -13,8 +13,11 @@ type t = {
   catch_up: option(Zipper.t => t),
   /* The program has been edited since, and the recompute deferred: a run of
      these statics is not one of the program as it now is. */
-  outdated: bool,
+  revision: int,
+  requested: int,
 };
+let fresh_revision: unit => int;
+let outdated: t => bool;
 let empty: t;
 let up_to_date: (Zipper.t, t) => t;
 let compute_targets:

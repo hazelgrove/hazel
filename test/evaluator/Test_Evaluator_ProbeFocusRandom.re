@@ -823,7 +823,7 @@ let check_step = (s: session, step: step, before: state) => {
 
   /* Statics: every edit's refresh comes, and nothing else defers them */
   let outdated = (cell: Web.CellEditor.Model.t) =>
-    cell.editor.statics.outdated;
+    Haz3lcore.CachedStatics.outdated(cell.editor.statics);
   if (outdated(s.now.cell)) {
     promise("a refresh waits for statics left behind", Live.refresh_waits^);
     promise(

@@ -21,9 +21,15 @@ type t = {
      Only the editor's owner can, which knows what surrounds its program. */
   [@opaque] [@sexp.opaque] [@yojson.opaque]
   catch_up: option(Zipper.t => t),
-  outdated: bool /* See CachedStatics.rei */
+  revision: int,
+  requested: int,
 };
 
+let fresh_revision = {
+  let serial = ref(0);
+  () => { incr(serial); serial^ };
+};
+let outdated = (s: t) => !Int.equal(s.requested, s.revision);
 let empty: t = {
   term: {
     term: Tuple([]),
@@ -42,7 +48,8 @@ let empty: t = {
   probe_ids: Id.Map.empty,
   probe_all: false,
   catch_up: None,
-  outdated: false,
+  revision: 0,
+  requested: 0,
 };
 
 /* Statics for the text of [z]: [s] itself unless an edit has outrun it */
@@ -166,6 +173,7 @@ let init_from_term =
     is_dynamic_term
       ? Sample.no_targets
       : compute_targets(~settings, ~term, ~info_map, ~probe_ids);
+  let revision = fresh_revision();
   {
     term,
     elaborated,
@@ -178,7 +186,8 @@ let init_from_term =
     probe_ids,
     probe_all: settings.probe_all,
     catch_up: None,
-    outdated: false,
+    revision,
+    requested: revision,
   };
 };
 

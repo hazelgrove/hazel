@@ -2506,7 +2506,7 @@ let tests = (
           |> Live.click(7, 0)
           |> Live.caret_to(4, 8)
           |> Live.act(~statics_mode=Defer, Insert("7"));
-        let outdated = (t: Live.t) => t.cell.editor.statics.outdated;
+        let outdated = (t: Live.t) => Haz3lcore.CachedStatics.outdated(t.cell.editor.statics);
         check(bool, "waits", true, outdated(Live.pass(waiting)));
         Live.refresh_waits := false;
         let t = Live.pass(waiting);
@@ -3769,7 +3769,7 @@ classify(5)|},
           bool,
           "statics are behind",
           true,
-          t.cell.editor.statics.outdated,
+          Haz3lcore.CachedStatics.outdated(t.cell.editor.statics),
         );
         check(bool, "the pin waits", true, pinned(t));
         Live.refresh_waits := false;
