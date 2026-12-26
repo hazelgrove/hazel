@@ -100,6 +100,44 @@ module Update = {
     editors: Editors.Model.without_chats(state.editors),
   };
 
+  /* The viewport's editor key also distinguishes slides. Removing a
+     slide can put its neighbour at the same index. Within a slide only
+     the variable groups of stitched cells can gain or lose keys. */
+  let same_cells = (a, b) => {
+    let tree = (m: DerivationExerciseMode.Model.t) =>
+      DerivationExercise.map_stitched((pos, _) => pos, m.cells);
+    let scratch = (m: ScratchMode.Model.t) => {
+      let pad = List.nth_exn(m.scratchpads, m.current);
+      (
+        pad.name,
+        switch (pad.kind) {
+        | Code(_) => None
+        | Drv(m) => Some(tree(m))
+        },
+      );
+    };
+    let exercise = m =>
+      switch (ExercisesMode.Model.get_current(m)) {
+      | Code(m) => `Code(List.length(m.cells.hidden_bugs))
+      | Derivation(m) => `Drv(tree(m))
+      | Theorem(_) => `Theorem
+      };
+    String.equal(Editors.Model.editor_key(a), Editors.Model.editor_key(b))
+    && (
+      switch (a, b) {
+      | (Scratch(a), Scratch(b))
+      | (Documentation(a), Documentation(b)) =>
+        Poly.equal(scratch(a), scratch(b))
+      | (Exercises(a), Exercises(b)) =>
+        Poly.equal(exercise(a), exercise(b))
+      | (Tutorial(_), Tutorial(_))
+      | (Config(_), Config(_)) => true
+      /* Different modes already have different editor keys. */
+      | _ => false
+      }
+    );
+  };
+
   let navigate = (~schedule_action, ~focus, ~undo, model: Model.t) => {
     let (source, destination) =
       undo
@@ -110,7 +148,10 @@ module Update = {
       print_endline(undo ? "Cannot undo" : "Cannot redo");
       model |> Updated.raise_invalid_action;
     | [{ model: entry, _ } as x, ...rest] =>
-      WorkerClient.cancel();
+      WorkerClient.cancel(
+        ~keep=same_cells(model.current.editors, entry.state.editors),
+        (),
+      );
       Haz3lcore.FocusEffect.restore(entry.focus);
       let current = keep_environment(~from=model.current, entry.state);
       let current = {

@@ -15,7 +15,11 @@ module Response: {
 module ClientMessage: {
   [@deriving sexp]
   type t =
-    | Evaluate(Request.posted);
+    | Evaluate(Request.posted)
+    | Cancel({
+        request_id: int,
+        keep: bool,
+      });
 };
 module ServerMessage: {
   [@deriving (show, sexp, yojson)]
@@ -38,6 +42,8 @@ module ServerMessage: {
   type t =
     | NeedFull(ack)
     | Ack(ack)
+    | Checking(ack)
+    | Checked(ack)
     | Stream(stream)
     | Result(result)
     | Coverage(string);

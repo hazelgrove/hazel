@@ -69,47 +69,50 @@ let refresh = page => act(page, refresh_statics(page));
 
 /* f gets the page, a way to run some slices and hand the page what they post,
  * and one to run all that are left. */
-let with_page = f =>
+let with_page = (~transmit=?, f) =>
   Test_SaveLeft.with_clean_store(
     () =>
-      Test_WorkerServer.Loop.with_client((~receive) => {
-        let page = {
-          model: {
+      Test_WorkerServer.Loop.with_client(
+        ~transmit?,
+        (~receive) => {
+          let page = {
             model: {
-              current: mk_model(),
-              future_log: [],
-              past_log: [],
-              replay_messages: [],
-              replay_toggle: false,
+              model: {
+                current: mk_model(),
+                future_log: [],
+                past_log: [],
+                replay_messages: [],
+                replay_toggle: false,
+              },
             },
-          },
-          scheduled: Queue.create(),
-          receive,
-        };
-        let run = n => {
-          for (_ in 1 to n) {
-            if (Test_WorkerServer.Loop.queued^ > 0) {
-              Test_WorkerServer.Loop.run_slice();
-            };
+            scheduled: Queue.create(),
+            receive,
           };
-          receive();
-          settle(page);
-        };
-        let finish = () => {
-          ignore(Test_WorkerServer.Loop.drain());
-          receive();
-          settle(page);
-        };
-        Exn.protect(
-          ~f=() => f(page, ~run, ~finish),
-          ~finally=
-            () => {
-              /* no timer fires while tests run */
-              CodeWithStatics.StaticsDebounce.timer_id := None;
-              CodeWithStatics.StaticsDebounce.force_on_next := false;
-            },
-        );
-      }),
+          let run = n => {
+            for (_ in 1 to n) {
+              if (Test_WorkerServer.Loop.queued^ > 0) {
+                Test_WorkerServer.Loop.run_slice();
+              };
+            };
+            receive();
+            settle(page);
+          };
+          let finish = () => {
+            ignore(Test_WorkerServer.Loop.drain());
+            receive();
+            settle(page);
+          };
+          Exn.protect(
+            ~f=() => f(page, ~run, ~finish),
+            ~finally=
+              () => {
+                /* no timer fires while tests run */
+                CodeWithStatics.StaticsDebounce.timer_id := None;
+                CodeWithStatics.StaticsDebounce.force_on_next := false;
+              },
+          );
+        },
+      ),
     (),
   );
 
@@ -465,6 +468,97 @@ let cells_that_go = {
     cases,
   );
 };
+
+/* Drive History.navigate, including the stop it sends on the wire.
+   Restore a completed or pending cell and sometimes branch there. */
+let history_posts =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=80,
+    "undo and redo keep the source and the finished cache until loss or restart",
+    QCheck.(
+      list_size(Gen.int_range(1, 5), triple(bool, bool, int_bound(5)))
+    ),
+    steps => {
+      let full = ref(true);
+      let drop = ref(false);
+      let last = ref(None);
+      let cache = ref(None);
+      let transmit = (send, request: WorkerProgram.posted) => {
+        switch (request.batch) {
+        | [(_, ({ program: Pieces(update, _), _ }, prev))] =>
+          switch (update) {
+          | Load(_) =>
+            if (! full^) {
+              QCheck.Test.fail_report("unexpected full source");
+            };
+            full := false;
+          | Change(_, _) =>
+            if (! full^ && !Option.equal(Int.equal, cache^, prev)) {
+              QCheck.Test.fail_report("lost the restored cell's cache");
+            }
+          };
+          last := Some(request.request_id);
+        /* A single Scratch cell is the only input to these runs. */
+        | _ => QCheck.Test.fail_report("expected a single source")
+        };
+        if (drop^) {
+          drop := false;
+          full := true;
+        } else {
+          send(request);
+        };
+      };
+      with_page(
+        ~transmit,
+        (page, ~run, ~finish) => {
+          let enter = digit => {
+            type_(page, digit);
+            refresh(page);
+          };
+          let settle_run = () => {
+            page.receive();
+            finish();
+            let (text, value) = shown(page);
+            if (full^ || !String.equal(text, value)) {
+              QCheck.Test.fail_report(
+                "missing source or wrong result for " ++ text,
+              );
+            };
+            cache := last^;
+          };
+          enter("1");
+          settle_run();
+          List.iter(
+            steps,
+            ~f=((slice, again, fault)) => {
+              enter("2");
+              if (slice) {
+                run(1);
+              };
+              act(page, undo);
+              if (again) {
+                act(page, redo);
+                refresh(page);
+              };
+              /* Whichever way history went, fork from the restored state. */
+              drop := fault == 0;
+              enter("3");
+              if (fault == 0) {
+                enter("4");
+              };
+              if (fault == 1) {
+                full := true;
+                Test_WorkerServer.Loop.restart();
+              };
+              settle_run();
+            },
+          );
+        },
+      );
+      true;
+    },
+  );
 
 let tests = (
   "Undo during a run",
@@ -850,6 +944,7 @@ let tests = (
       })
     ),
   ]
+  @ history_posts
   @ cells_that_go
   @ QuickAndSlow.law(
       ~quick=2,
