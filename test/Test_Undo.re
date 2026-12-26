@@ -1713,7 +1713,9 @@ let tests = (
           int,
           "each piece has an id of its own",
           List.length(ids),
-          List.length(List.dedup_and_sort(ids, ~compare=Haz3lcore.Id.compare)),
+          List.length(
+            List.dedup_and_sort(ids, ~compare=Haz3lcore.Id.compare),
+          ),
         );
       },
     ),

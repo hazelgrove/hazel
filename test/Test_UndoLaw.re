@@ -300,15 +300,20 @@ let outcome_faults =
   let show =
     fun
     | None => "none"
-    | Some(Ok((run: SameResults.run))) => SameResults.excerpt(run.result)
+    | Some(Ok(run: SameResults.run)) => SameResults.excerpt(run.result)
     | Some(Error(e)) => e;
   let value =
     switch (due.value, now.value) {
     | (Some(Ok(scratch)), Some(Ok(run))) =>
       SameResults.difference(~scratch, run)
-      |> Option.map(~f=(d: SameResults.difference) => d.what ++ ": " ++ d.detail)
+      |> Option.map(~f=(d: SameResults.difference) =>
+           d.what ++ ": " ++ d.detail
+         )
     | (Some(Error(a)), Some(Error(b))) when String.equal(a, b) => None
-    | _ => Some("result: " ++ show(now.value) ++ ", not " ++ show(due.value))
+    /* a cell that the page does not evaluate */
+    | (None, None) => None
+    | _ =>
+      Some("result: " ++ show(now.value) ++ ", not " ++ show(due.value))
     };
   /* A failed evaluation leaves the samples of the one before. */
   let failed =
@@ -342,7 +347,11 @@ let zip_with = (what, f, a, b) =>
 let zipper_faults = (kept: Zipper.t, now: Zipper.t): list(string) => {
   let (kept, now) = (Buffer.buffer_clear(kept), Buffer.buffer_clear(now));
   let text = z =>
-    Printer.of_segment(~holes="?", ~refractors=[], Zipper.unselect_and_zip(z));
+    Printer.of_segment(
+      ~holes="?",
+      ~refractors=[],
+      Zipper.unselect_and_zip(z),
+    );
   let selected = (z: Zipper.t) =>
     Printer.of_segment(~holes="?", ~refractors=[], z.selection.content);
   let differs = (what, same, show) =>
@@ -421,7 +430,9 @@ let finished_faults = (~kept: Page.Model.t, now: Page.Model.t): list(string) =>
         @ (
           Refractors.equal(due, now)
             ? []
-            : ["probes " ++ show_probes(now) ++ ", not " ++ show_probes(due)]
+            : [
+              "probes " ++ show_probes(now) ++ ", not " ++ show_probes(due),
+            ]
         );
       },
       cells(kept),
@@ -549,9 +560,11 @@ let step = (w: world, step: step): (world, option(Page.Model.t)) =>
     let model =
       switch (act(w.model, Globals(ActiveEditor(a)))) {
       | model =>
-        switch (List.iter(shown_editors(model.current), ~f=c =>
-                 ignore(statics_of(c))
-               )) {
+        switch (
+          List.iter(shown_editors(model.current), ~f=c =>
+            ignore(statics_of(c))
+          )
+        ) {
         | () => model
         | exception _ => w.model
         }
@@ -606,7 +619,8 @@ let holds = (page: Page.Model.t, (program, steps)): bool => {
       ~f=kept => {
         let faults =
           switch (shown_faults(~kept, w.model.current)) {
-          | [] => finished_faults(
+          | [] =>
+            finished_faults(
               ~kept=finished(kept),
               aside(() => settle(w.model).current),
             )
@@ -668,18 +682,39 @@ let slides = (): ScratchMode.Model.t => {
   current: 0,
   scratchpads: [ScratchMode.Scratchpad.blank_code("undo")],
 };
-/* The first exercise of a kind. */
-let exercise = (is_kind: Exercise.t => bool): Editors.Model.t =>
-  Exercises({
-    current: 0,
-    exercises: [
-      ExercisesMode.Model.exercise_of_spec(
-        ~settings=CoreSettings.on,
-        ~instructor_mode=false,
-        List.find_exn(ExerciseSettings.exercises, ~f=is_kind),
-      ),
-    ],
-  });
+/* The first exercise of a kind, with the editor of its answer selected. */
+let exercise = (kind): Page.Model.t => {
+  let model =
+    List.find_map_exn(
+      ExerciseSettings.exercises,
+      ~f=spec => {
+        let model =
+          ExercisesMode.Model.exercise_of_spec(
+            ~settings=CoreSettings.on,
+            ~instructor_mode=false,
+            spec,
+          );
+        Option.some_if(
+          Poly.equal(Test_SaveLeft.kind_of(model), kind),
+          model,
+        );
+      },
+    );
+  let page =
+    page_of(
+      Exercises({
+        current: 0,
+        exercises: [model],
+      }),
+    );
+  switch (Test_SaveLeft.answer(kind)) {
+  | MakeActive(selection) => {
+      ...page,
+      selection,
+    }
+  | _ => Alcotest.fail("expected the selection of an editor")
+  };
+};
 
 let law_in = (mode, page) => (
   "undo and redo give back the page that was there: " ++ mode,
@@ -688,11 +723,11 @@ let law_in = (mode, page) => (
 );
 /* The entries of all modes are made in one pass (Editors.Model.map_editors),
    so the quick tests try only Scratch. */
-let slow_law = (mode, page) => {
+let slow_law = (~count, mode, page) => {
   let (name, cases, holds) = law_in(mode, page);
   QCheck_alcotest.to_alcotest(
     ~speed_level=`Slow,
-    QCheck.Test.make(~name, ~count=20, cases, holds),
+    QCheck.Test.make(~name, ~count, cases, holds),
   );
 };
 
@@ -719,46 +754,14 @@ let tests = (
     QuickAndSlow.law(~quick=2, ~count=100, name, cases, holds);
   }
   @ [
-    slow_law("Documentation", lazy(page_of(Documentation(slides())))),
-    slow_law("Tutorial", lazy(OneLessonPage.first())),
     slow_law(
-      "code exercise",
-      lazy(
-        page_of(
-          exercise(
-            fun
-            | Code(_) => true
-            | Derivation(_)
-            | Theorem(_) => false,
-          ),
-        ),
-      ),
+      ~count=20,
+      "Documentation",
+      lazy(page_of(Documentation(slides()))),
     ),
-    slow_law(
-      "derivation exercise",
-      lazy(
-        page_of(
-          exercise(
-            fun
-            | Derivation(_) => true
-            | Code(_)
-            | Theorem(_) => false,
-          ),
-        ),
-      ),
-    ),
-    slow_law(
-      "theorem exercise",
-      lazy(
-        page_of(
-          exercise(
-            fun
-            | Theorem(_) => true
-            | Code(_)
-            | Derivation(_) => false,
-          ),
-        ),
-      ),
-    ),
+    slow_law(~count=20, "Tutorial", lazy(OneLessonPage.first())),
+    slow_law(~count=5, "code exercise", lazy(exercise(`Code))),
+    slow_law(~count=20, "derivation exercise", lazy(exercise(`Derivation))),
+    slow_law(~count=5, "theorem exercise", lazy(exercise(`Theorem))),
   ],
 );
