@@ -5042,14 +5042,21 @@ and resolved_utyp_to_info_map_once =
     let err = (m: Mark.t): (list(Mark.t), option(Message.ok_typ)) => {
       ([m], None);
     };
+    /* [o], unless the type has a kind that is not expected here. */
+    let ok_of_kind = o =>
+      switch (kind_marks_for_expected_type(~expects, typ_kind)) {
+      | [] => ok(o)
+      | [mark, ..._] => err(mark)
+      };
     /* Where entries are taken from this type, it is asked what it is, however
        it is written: `(b=p).b` is the parameter `p`, which has none. An unknown
-       type may have them, or has its error where it is written. */
+       type may have them, or has its error where it is written; but one is also
+       unknown as it has no value yet: `P` in `P.b` after `type P(a) = (b=a)`. */
     let has_entries = (message: Typ.t => Message.ok_typ) => {
       let found = shape(m, utyp);
       switch (Typ.tuple_type(found)) {
       | Entries(_)
-      | MayBeTuple => ok(message(found))
+      | MayBeTuple => ok_of_kind(message(found))
       | NoTuple => err(TypWantProduct(found))
       };
     };
@@ -5063,17 +5070,13 @@ and resolved_utyp_to_info_map_once =
       | ({ term: Prod(tys), _ }, Label(l)) =>
         switch (Typ.project_type(tys, l)) {
         | Some(ty') =>
-          switch (kind_marks_for_expected_type(~expects, typ_kind)) {
-          | [] =>
-            let entry =
-              Message.WHNormalizedTo({
-                unnormalized: utyp,
-                whnormalized: ty',
-              });
-            TypExpectation.equal(expects, ProductExpected)
-              ? has_entries(_ => entry) : ok(entry);
-          | [mark, ..._] => err(mark)
-          }
+          let entry =
+            Message.WHNormalizedTo({
+              unnormalized: utyp,
+              whnormalized: ty',
+            });
+          TypExpectation.equal(expects, ProductExpected)
+            ? has_entries(_ => entry) : ok_of_kind(entry);
         | None =>
           ok(
             Message.TypeUnderdetermined(
@@ -5285,15 +5288,13 @@ and resolved_utyp_to_info_map_once =
     /* Where a type is expected, a form with no rule of its own above is judged
        by its kind alone. */
     | (TypeExpected | AnyKindExpected, _) =>
-      switch (kind_marks_for_expected_type(~expects, typ_kind)) {
-      | [] =>
+      ok_of_kind(
         switch (typ_kind) {
-        | Arrow(_) => ok(Message.TypeFunction(utyp, typ_kind))
+        | Arrow(_) => Message.TypeFunction(utyp, typ_kind)
         | Type
-        | Unknown => ok(Message.Type(utyp))
-        }
-      | [mark, ..._] => err(mark)
-      }
+        | Unknown => Message.Type(utyp)
+        },
+      )
     };
   };
   let add_with_status =
