@@ -472,10 +472,21 @@ let check_results =
     (scratch_ids, incr_ids, (scratch, tests), (incr, incr_tests)) => {
   let finished = is_value(scratch);
   if (!same_result(scratch, ~a_is_value=finished, incr)) {
+    let incr_finished = is_value(incr);
+    let ending = finished => finished ? "finished" : "unfinished";
     raise(
       Differs({
         what: "final result",
-        detail: show_both(scratch, incr),
+        detail:
+          show_both(scratch, incr)
+          /* The two may print alike, and differ only in this. */
+          ++ (
+            finished == incr_finished
+              ? ""
+              : " ("
+                ++ versus(ending(finished), ending(incr_finished))
+                ++ ")"
+          ),
       }),
     );
   };

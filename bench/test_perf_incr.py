@@ -118,6 +118,8 @@ class PerfIncr(unittest.TestCase):
     def test_says_what_differs(self):
         for a, b, said in (
             ("(1, 2)", "(1, 3)", "final result: `(1, 2)` from scratch, `(1, 3)` with the cache"),
+            ("(1, 2)", "(1, ?)", "final result: `(1, 2)` from scratch, `(1, ?)` with the cache "
+             "(finished from scratch, unfinished with the cache)"),
             ("test 1 == 1 end; 0", "test 1 == 2 end; 0",
              "test results: test 1, run 1 is Pass from scratch, Fail with the cache"),
             ("let f = fun x -> test x > 0 end in f(1); f(2); 3",
