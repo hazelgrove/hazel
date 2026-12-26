@@ -862,8 +862,12 @@ let walks = [
         let seen = ObjectTable.create();
         let twice = ref(0);
         let f_typ = (continue, ty: Typ.t) => {
-          Option.is_some(ObjectTable.find(seen, ty))
-            ? incr(twice) : ObjectTable.set(seen, ty, ());
+          /* Not a type somebody wrote, and statics does not go to it: every
+             list literal has it until statics settles one. */
+          if (!phys_equal(ty, Typ.unsettled)) {
+            Option.is_some(ObjectTable.find(seen, ty))
+              ? incr(twice) : ObjectTable.set(seen, ty, ());
+          };
           continue(ty);
         };
         ignore(Exp.map_term(~f_typ, exp));
