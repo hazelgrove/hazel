@@ -753,19 +753,27 @@ test 3 + 3 == 6 end;
 f|},
     (),
   ),
-  /* Hanging delimiter in fun body (paren stays on -> line) */
   test_format_seg(
-    ~name="Fun hanging delimiter record body",
+    ~name="The tuple fits below the function header",
+    ~input="let day = fun crop -> (harvests = crop, totalValue = 2 * crop, bonus = 0, lastQuality = 3) in day(1)",
+    ~expected={|let day = fun crop ->
+  (harvests = crop, totalValue = 2 * crop, bonus = 0, lastQuality = 3) in
+day(1)|},
+    (),
+  ),
+  test_format_seg(
+    ~name="A record wider than the line breaks below the function header",
     ~width=40,
     ~input=
       "let closeDay = fun ledger -> (harvests = 1, totalValue = 2, streakBonus = 0, lastQuality = 3) in 1",
     ~expected=
-      {|let closeDay = fun ledger -> (
-  harvests = 1,
-  totalValue = 2,
-  streakBonus = 0,
-  lastQuality = 3
-) in
+      {|let closeDay = fun ledger ->
+  (
+    harvests = 1,
+    totalValue = 2,
+    streakBonus = 0,
+    lastQuality = 3
+  ) in
 1|},
     (),
   ),

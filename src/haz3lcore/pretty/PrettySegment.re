@@ -744,26 +744,12 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
                   Tile.to_piece(Tile.shard_of(ft, Tile.arity(ft) - 1)),
                 ),
               ]);
-            /* A hanging header can have a hanging delimiter too. */
-            let body =
-              switch (
-                try_hanging_delim(
-                  strip_whitespace(fun_body),
-                  ~suffix=in_suffix,
-                  (),
-                )
-              ) {
-              | Some(hanging) => cats([Space, hanging])
-              | None =>
-                cats([
-                  Nest(
-                    indent_unit,
-                    cats([Break, Group(child_doc(s, fun_body))]),
-                  ),
-                  in_suffix,
-                ])
-              };
-            cats([Space, header, body]);
+            cats([
+              Space,
+              header,
+              Nest(indent_unit, cats([Break, Group(child_doc(s, fun_body))])),
+              in_suffix,
+            ]);
           | None =>
             cats([
               Nest(
