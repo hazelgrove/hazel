@@ -157,8 +157,13 @@ let taken_out = (~inner: Ctx.t, ~outer: Ctx.t, ty: Typ.t): option(Typ.t) => {
     /* Like a module exporting a type, but with no siblings to refer to.
        An abstract variable, even one exposed by expansion, cannot leave. */
     let ty =
-      ModuleHelpers.exported_type(~inner, ~outer, ~siblings=Ctx.TyVarMap.empty, ty);
-    List.is_empty(left(ty)) ? Some(ty) : None
+      ModuleHelpers.exported_type(
+        ~inner,
+        ~outer,
+        ~siblings=Ctx.TyVarMap.empty,
+        ty,
+      );
+    List.is_empty(left(ty)) ? Some(ty) : None;
   };
 };
 
