@@ -3486,31 +3486,46 @@ let unfinished_forms = [
   ("{let a = 1", "}"),
 ];
 
-let check_reads_as = (text: string, z: Zipper.t) => {
-  let program = z => MakeTerm.from_zip_for_sem(z, ~root=Exp).term;
-  switch (Parser.to_zipper(text, ~root=Exp)) {
-  | None => fail("Cannot parse " ++ text)
-  | Some(parsed) =>
+/* Each form typed once, with the caret at its start, where every test below
+   begins. */
+let at_start_of_unfinished = {
+  let typed =
+    List.map(unfinished_forms, ~f=((form, _)) =>
+      (
+        form,
+        lazy(
+          string_to_ltr_actions(form)
+          @ [Move(Start)]
+          |> perform(Zipper.init())
+        ),
+      )
+    );
+  form => Lazy.force(List.Assoc.find_exn(typed, form, ~equal=String.equal));
+};
+
+let first_word = (form: string): string =>
+  List.hd_exn(String.split(form, ~on=' '));
+
+let check_reads_as = (text: string) => {
+  let expected = AtOnce.exp(text);
+  z =>
     check(
       testable(Fmt.using(Language.Exp.show, Fmt.string), (e1, e2) =>
         Language.Equality.syntactic.exp(e1, e2)
       ),
       text,
-      program(parsed),
-      program(z),
-    )
-  };
+      expected,
+      MakeTerm.from_zip_for_sem(z, ~root=Exp).term,
+    );
 };
 
 let type_before_and_finish = ((form, rest)) =>
   test_case("Type before `" ++ form ++ "`, then finish it", `Quick, () =>
     List.iter(["x + ", "12+", "-", " ", "x; "], ~f=typed =>
-      string_to_ltr_actions(form)
-      @ [Move(Start)]
-      @ string_to_ltr_actions(typed)
+      string_to_ltr_actions(typed)
       @ [Move(End)]
       @ string_to_ltr_actions(rest)
-      |> perform(Zipper.init())
+      |> perform(at_start_of_unfinished(form))
       |> check_reads_as(typed ++ form ++ rest)
     )
   );
@@ -3522,22 +3537,21 @@ let break_and_restore_first_delimiter = ((form, _)) =>
     "Break and restore the first delimiter of `" ++ form ++ "`",
     `Quick,
     () => {
-      let first = List.hd_exn(String.split(form, ~on=' '));
-      let edit_at = (n, edit) =>
-        string_to_ltr_actions(form)
-        @ [Move(Start)]
-        @ mv_r(n)
-        @ edit
-        |> perform(Zipper.init())
-        |> check_reads_as(form);
+      let reads_as_before = check_reads_as(form);
+      let edit = (z, actions) => reads_as_before(perform(z, actions));
       let backspace = Destruct(Local(Left, ByChar));
-      List.iteri(
-        Token.to_list(first),
-        ~f=(n, char) => {
-          edit_at(n, [Insert("x"), backspace]);
-          edit_at(n + 1, [backspace, Insert(char)]);
-        },
-      );
+      let _: Zipper.t =
+        List.fold(
+          Token.to_list(first_word(form)),
+          ~init=at_start_of_unfinished(form),
+          ~f=(before, char) => {
+            let after = perform(before, mv_r(1));
+            edit(before, [Insert("x"), backspace]);
+            edit(after, [backspace, Insert(char)]);
+            after;
+          },
+        );
+      ();
     },
   );
 
@@ -3552,7 +3566,7 @@ let edit_unfinished_form = {
     Move(Local(Left, ByChar)),
     Move(Local(Right, ByChar)),
   ];
-  let arb =
+  let edits_of = forms =>
     QCheck.make(
       ~print=
         ((form, n, edits)) =>
@@ -3569,22 +3583,29 @@ let edit_unfinished_form = {
             QCheck.Shrink.list(edits),
           ),
       QCheck.Gen.(
-        oneof_list(List.map(unfinished_forms, ~f=fst))
+        oneof_list(forms)
         >>= (
           form =>
             triple(
               return(form),
-              int_bound(String.length(form)),
+              /* Half of the places are at the first delimiter, whose letters
+                 the other pieces depend on. */
+              oneof([
+                int_bound(String.length(first_word(form))),
+                int_bound(String.length(form)),
+              ]),
               list_size(int_range(1, 4), oneof_list(edits)),
             )
         )
       ),
     );
   QuickAndSlow.law(
-    ~quick=12,
+    ~quick=20,
     ~count=40,
+    ~slow_cases=edits_of(List.map(unfinished_forms, ~f=fst)),
     "Every short edit of an unfinished form has a term",
-    arb,
+    /* Most of the time is for typing the forms. */
+    edits_of(["let c = 3", "type S = Int", "if true then 1", "(1"]),
     ((form, n, edits)) => {
       let edit = (z, action) =>
         switch (perform_one(action, z)) {
@@ -3594,11 +3615,23 @@ let edit_unfinished_form = {
         /* Such as a move past the end. */
         | Error(_) => z
         };
-      let start =
-        string_to_ltr_actions(form)
-        @ [Move(Start)]
-        |> perform(Zipper.init());
-      let _: Zipper.t = List.fold(mv_r(n) @ edits, ~init=start, ~f=edit);
+      let _: Zipper.t =
+        List.fold(
+          [
+            Move(
+              Point(
+                Util.Point.{
+                  row: 0,
+                  col: n,
+                },
+                None,
+              ),
+            ),
+            ...edits,
+          ],
+          ~init=at_start_of_unfinished(form),
+          ~f=edit,
+        );
       true;
     },
   );

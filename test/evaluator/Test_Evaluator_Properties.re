@@ -654,7 +654,7 @@ let cast_to_alias = (~in_module, { aliases, typ, value, other }) => {
    leaves the value stuck behind it. */
 let qcheck_cast_to_alias_test =
   QuickAndSlow.law(
-    ~quick=24,
+    ~quick=10,
     ~count=120,
     "A branch cast to a type alias gives the branch's value",
     QCheck.make(
