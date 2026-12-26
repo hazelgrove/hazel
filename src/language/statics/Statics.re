@@ -3638,13 +3638,17 @@ and uexp_to_info_map_core =
          Pass ~ana to expand so it can add sig type annotations to patterns.
          Process expansion in syn mode: definition errors are caught via pattern
          annotations, and the Module's own add() checks the overall type against
-         ana. Using ~ana here would double-count type inconsistencies (once on
-         the expansion's inner tuple, once on the Module expression).
+         ana. A member too many, or whose own pattern gives it another type, has
+         its error at its name. Using ~ana here would double-count type
+         inconsistencies (once on the expansion's inner tuple, once on the
+         Module expression).
          A signature's members are looked for through its name. */
-      let lowered =
-        ModuleHelpers.lower(~ctx, ~ana=MatchedTyp.head(ctx, ana), items);
+      let signature = MatchedTyp.head(ctx, ana);
+      let lowered = ModuleHelpers.lower(~ctx, ~ana=signature, items);
       let (expanded_info, expanded_elab, m) = go(lowered.expanded, m);
-      let m = ModuleHelpers.reclassify_expanded_module_items(items, m);
+      let m =
+        ModuleHelpers.reclassify_expanded_module_items(items, m)
+        |> ModuleHelpers.mark_members(lowered.too_many);
       /* Build actual Prod type from module's exported bindings, rather than
          using the expanded body's type, which ana would settle. */
       let actual_ty =
@@ -3654,23 +3658,44 @@ and uexp_to_info_map_core =
           ~module_exp_id=Exp.rep_id(uexp),
           expanded_elab,
         );
-      let (info, elab, m) =
+      let add = (~mark_mismatch) =>
         add(
           ~elab_term=module_elab,
           ~elab_syn_ty=actual_ty,
           ~marks=[],
+          ~mark_mismatch,
           ~co_ctx=expanded_info.co_ctx,
           ~probe_targets=expanded_info.probe_targets,
-          m,
         );
+      /* With every member there, the errors at its members say all. */
+      let { none_missing, too_many, value_exports, _ }: ModuleHelpers.lowered = lowered;
+      let (info, _, _) as checked =
+        add(~mark_mismatch=!none_missing || List.is_empty(too_many), m);
+      /* Marks only, so not for a caller that reads the type alone. */
+      let of_other_types =
+        only_type || List.is_empty(info.marks) && List.is_empty(too_many)
+          ? []
+          : ModuleHelpers.of_other_types(
+              ctx,
+              ~ana=signature,
+              ~actual=actual_ty,
+              value_exports,
+            );
+      let (info, elab, m) =
+        List.is_empty(of_other_types)
+          ? checked
+          : add(
+              ~mark_mismatch=!none_missing,
+              ModuleHelpers.mark_members(of_other_types, m),
+            );
       /* The module's Info is made here, after the change to what is inside it,
          so this cannot go through in_program. The tuple that closes the module
          has the module's id (module_elab): it reads the members. And a probe
          on the module samples there, with what the module reads from around
          it: both count for the items too, which the tuple is inside of. */
       let members =
-        lowered.value_exports
-        |> List.map(~f=({ name, pat }: ModuleHelpers.value_export) =>
+        value_exports
+        |> List.map(~f=({ name, pat, _ }: ModuleHelpers.value_export) =>
              CoCtx.singleton(
                name,
                Pat.rep_id(pat),
@@ -3767,8 +3792,9 @@ and uexp_to_info_map_core =
   // This is for lifting single values into a singleton labeled tuple when the label is not present
 
   switch (LabeledTupleStaticsHelpers.sole_labeled_field(ctx, ana)) {
-  /* A literal with labels of its own is not lifted: ana goes down to it, and
-     any other branch is lifted by itself. */
+  /* A literal with labels of its own is not lifted, nor a module that is
+     written out: ana goes down to it, and any other branch is lifted by
+     itself. */
   | Some(_) when LabeledTupleStaticsHelpers.gives_labeled_literal(uexp) =>
     let missing =
       LabeledTupleStaticsHelpers.(
@@ -5021,6 +5047,17 @@ and resolved_utyp_to_info_map_once =
     let err = (m: Mark.t): (list(Mark.t), option(Message.ok_typ)) => {
       ([m], None);
     };
+    /* Where entries are taken from this type, it is asked what it is, however
+       it is written: `(b=p).b` is the parameter `p`, which has none. An unknown
+       type may have them, or has its error where it is written. */
+    let has_entries = (message: Typ.t => Message.ok_typ) => {
+      let found = shape(m, utyp);
+      switch (Typ.tuple_type(found)) {
+      | Entries(_)
+      | MayBeTuple => ok(message(found))
+      | NoTuple => err(TypWantProduct(found))
+      };
+    };
     switch (expects, utyp.term) {
     | (_, Unknown(Hole(Invalid(token)))) => err(BadToken(token))
     | (
@@ -5033,12 +5070,13 @@ and resolved_utyp_to_info_map_once =
         | Some(ty') =>
           switch (kind_marks_for_expected_type(~expects, typ_kind)) {
           | [] =>
-            ok(
+            let entry =
               Message.WHNormalizedTo({
                 unnormalized: utyp,
                 whnormalized: ty',
-              }),
-            )
+              });
+            TypExpectation.equal(expects, ProductExpected)
+              ? has_entries(_ => entry) : ok(entry);
           | [mark, ..._] => err(mark)
           }
         | None =>
@@ -5117,11 +5155,7 @@ and resolved_utyp_to_info_map_once =
           ),
         )
       }
-    | (ProductExpected, _) =>
-      switch (shape(m, utyp)) {
-      | { term: Prod(_), _ } as ty_prod => ok(Message.Type(ty_prod))
-      | ty_n => err(TypWantProduct(ty_n))
-      }
+    | (ProductExpected, _) => has_entries(ty => Message.Type(ty))
     | (_, Unknown(Hole(EmptyHole))) => ok(Message.Type(utyp))
     | (_, Unknown(Hole(MultiHole(_tms)))) => err(TypParseFailure)
     | (VariantExpected(Unique, sum_ty), Var(name))
@@ -5652,22 +5686,37 @@ and resolved_utyp_to_info_map_once =
       add(~typ_kind, m);
     };
   | Sig(items) =>
+    /* The names are the labels of the signature's tuple, and repeated as those
+       of a tuple type are. */
+    let labels = List.map(items, ~f=ModuleHelpers.signature_label);
+    let first_labels =
+      LabeledTupleStaticsHelpers.first_of_labels(
+        List.filter_map(labels, ~f=Option.map(~f=fst)),
+      );
     let (_, m) =
-      List.fold_left(
-        ~f=
-          ((ctx, m), item: Sig.t) => {
-            let (_, _, m) =
-              sig_to_info_map(
-                ~only_type,
-                ~ctx,
-                ~ancestors=ancestors_inclusive,
-                item,
-                m,
-              );
-            (TypeDecl.bind_sig_item(ctx, item), m);
-          },
+      List.fold(
+        List.zip_exn(items, labels),
         ~init=(ctx, m),
-        items,
+        ~f=((ctx, m), (item, label)) => {
+          let (_, _, m) =
+            sig_to_info_map(
+              ~only_type,
+              ~ctx,
+              ~ancestors=ancestors_inclusive,
+              item,
+              m,
+            );
+          let m =
+            Option.fold(label, ~init=m, ~f=(m, (l, at)) =>
+              LabeledTupleStaticsHelpers.check_label(
+                ~expected_labels=None,
+                ~first_labels,
+                l,
+              )
+              |> append_mark_any(m, at)
+            );
+          (TypeDecl.bind_sig_item(ctx, item), m);
+        },
       );
     add(m);
   };
@@ -6165,6 +6214,10 @@ and sig_to_info_map =
   | SigType(tp, t) =>
     let m = type_item_to_info_map(~only_type, ~ctx, ~ancestors, tp, t, m);
     (CoCtx.empty, Sig(s_term), add_sig_info(m));
+  | SigModule(mp) =>
+    let (_, _, m) =
+      any_to_info_map(~only_type, ~ctx, ~ancestors, ~probe_ids, MPat(mp), m);
+    (CoCtx.empty, Sig(s_term), add_sig_info(m));
   };
 }
 and mpat_to_info_map =
@@ -6189,6 +6242,7 @@ and mpat_to_info_map =
         sort: MPat,
         ctx,
         ancestors,
+        marks: [],
       }),
       m,
     );
