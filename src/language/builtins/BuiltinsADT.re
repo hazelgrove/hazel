@@ -435,14 +435,108 @@ module HTML = {
 
 /* What a livelit's members answer with (PLDI 2021, Figure 3): `init` and
    `update` with an UpdateCmd, `view` with a ViewCmd. A command is a request to
-   the editor, so the two have different arms once splices come: only an
-   update may make a splice, and only a view may read one. Until then each has
-   just `Pure`, the answer itself, so a definition written now stays well typed
-   when they arrive. */
+   the editor, so the two have different arms (Sec. 3.2.4): only an update may
+   make or set a splice, and only a view may read one, since "the model should
+   not depend directly on which closure the user has selected".
+
+   Every command but Pure carries a continuation from its own answer, so a
+   sequence is a tree the editor walks (UpdateCmdRunner, ViewCmdRunner), and
+   Bind joins a command to what follows it without do syntax. A continuation
+   answers with a command of any payload, `?`: naming UpdateCmd(a) there would
+   make the alias refer to itself, and the payload is checked where the tree
+   ends, at Pure.
+
+   The types the arms name are the builtins, named as the builtins name them,
+   so a program's own `type SpliceRef = ...` does not change them. */
 module LivelitCmd = {
   let params: list(TPat.t) = [var_tpat("a")];
-  let body: Typ.t = sum_type([("Pure", Some(var_typ("a")))]);
-  let t: Typ.t = TypAbs(List.hd_exn(params), body) |> Typ.fresh;
+  let builtin = (name: string): Typ.t =>
+    Var(TyVar.at(name, TyVar.Builtin)) |> Typ.fresh;
+  let then_ = (answer: Typ.t): Typ.t => arrow(answer, unknown(Internal));
+  let bind = (
+    "Bind",
+    Some(prod([unknown(Internal), then_(unknown(Internal))])),
+  );
+  let update_body: Typ.t =
+    sum_type([
+      ("Pure", Some(var_typ("a"))),
+      bind,
+      /* new_splice : (Typ, Option(String)) -> UpdateCmd(SpliceRef), the
+         code it starts with given as text */
+      (
+        "NewSplice",
+        Some(
+          prod([
+            prod([builtin("Typ"), builtin("Option")]),
+            then_(builtin("SpliceRef")),
+          ]),
+        ),
+      ),
+      /* set_splice : (SpliceRef, String) -> UpdateCmd(()) */
+      (
+        "SetSplice",
+        Some(
+          prod([prod([builtin("SpliceRef"), string()]), then_(prod([]))]),
+        ),
+      ),
+    ]);
+  let view_body: Typ.t =
+    sum_type([
+      ("Pure", Some(var_typ("a"))),
+      bind,
+      /* eval_splice : SpliceRef -> ViewCmd(Option(Result)) */
+      (
+        "EvalSplice",
+        Some(prod([builtin("SpliceRef"), then_(builtin("Option"))])),
+      ),
+      /* editor : (SpliceRef, Dim) -> ViewCmd(HTML) */
+      (
+        "Editor",
+        Some(
+          prod([
+            prod([builtin("SpliceRef"), builtin("Dim")]),
+            then_(builtin("HTML")),
+          ]),
+        ),
+      ),
+      /* result_view : (SpliceRef, Dim) -> ViewCmd(Option(HTML)) */
+      (
+        "ResultView",
+        Some(
+          prod([
+            prod([builtin("SpliceRef"), builtin("Dim")]),
+            then_(builtin("Option")),
+          ]),
+        ),
+      ),
+    ]);
+  let update_t: Typ.t =
+    TypAbs(List.hd_exn(params), update_body) |> Typ.fresh;
+  let view_t: Typ.t = TypAbs(List.hd_exn(params), view_body) |> Typ.fresh;
+};
+
+/* The types a command names. */
+module Splices = {
+  /* A type, as a value: enough to name the type a splice holds. AnyT
+     declares none, and the splice is typed by its code. */
+  let typ: Typ.t =
+    sum_type([
+      ("IntT", None),
+      ("FloatT", None),
+      ("BoolT", None),
+      ("StringT", None),
+      ("AnyT", None),
+    ]);
+  /* A splice editor's size (Sec. 3.2.3): a fixed width in characters. */
+  let dim: Typ.t = sum_type([("FixedWidth", Some(int()))]);
+  /* What eval_splice answers with, when the splice was run. */
+  let result: Typ.t =
+    sum_type([("Val", Some(unknown(Internal))), ("Indet", None)]);
+  /* A handle to a splice: its id, and the value its code had in the run a
+     view reads, so a view and the refs it reads come from the same run. A
+     ref new_splice makes carries a hole. */
+  let splice_ref: Typ.t =
+    sum_type([("SpliceRef", Some(prod([string(), unknown(Internal)])))]);
 };
 
 module JSON = {
@@ -1018,8 +1112,17 @@ let parameterized_aliases: list((string, list(TPat.t), Typ.t, Typ.t)) = [
   ("Option", Option.params, Option.t, Option.body),
   ("Either", Either.params, Either.t, Either.body),
   ("JSON", [], JSON.t, JSON.t),
-  ("UpdateCmd", LivelitCmd.params, LivelitCmd.t, LivelitCmd.body),
-  ("ViewCmd", LivelitCmd.params, LivelitCmd.t, LivelitCmd.body),
+  (
+    "UpdateCmd",
+    LivelitCmd.params,
+    LivelitCmd.update_t,
+    LivelitCmd.update_body,
+  ),
+  ("ViewCmd", LivelitCmd.params, LivelitCmd.view_t, LivelitCmd.view_body),
+  ("Typ", [], Splices.typ, Splices.typ),
+  ("Dim", [], Splices.dim, Splices.dim),
+  ("Result", [], Splices.result, Splices.result),
+  ("SpliceRef", [], Splices.splice_ref, Splices.splice_ref),
   ("HTML", [], HTML.t, HTML.t),
   ("Attr", [], HTML.attr, HTML.attr),
   ("KeyMod", [], Shortcut.key_mod_typ, Shortcut.key_mod_typ),
