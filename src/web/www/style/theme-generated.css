@@ -3,6 +3,7 @@
    Emitted from the Colors configuration slide (hazel-programs/config/colors.hz)
    by `make update-css-defaults`, which is checked by Test_ColorConfiguration.
    Any edit here is overwritten by the next run.
+   Source digest 407d6f4323cf79e31a0d39ddd093978b
 
    These are the colors of the slide as committed, and the app embeds this file
    to read them from it. At startup it writes every one of these properties
