@@ -911,6 +911,31 @@ let nested_examples = {
     id ++ "id@<[?]>([1,true])",
     id ++ p ++ "id@<[?]>([p,3])",
     id ++ p ++ "id@<[?]>([p,true])",
+    id ++ "let r = (a=1) in id@<[?]>([r,true])",
+    id ++ "let r = (a=1) in id@<[?]>([true,r])",
+    id ++ "let r = (a=1) in id@<[?]>([[r],[true]])",
+    id ++ "let r = (a=1) in id@<[?]>([(r,1),(true,2)])",
+    id ++ "let r = (a=1) in id@<[(a=Int)]>([r,5])",
+    id ++ p ++ "let w = (a=p) in id@<[?]>([(a=3,b=4),w])",
+    id ++ p ++ "let w = (a=p) in id@<[?]>([(w,0),((b=4,a=3),1)])",
+    id ++ p ++ "let w = (a=p) in id@<[?]>([(3,b=4),w])",
+    id ++ p ++ "let w = (a=p) in id@<[(a=" ++ point ++ ")]>([(3,4),w])",
+    id
+    ++ p
+    ++ "let w = (a=p) in id@<[(a="
+    ++ point
+    ++ ")]>([(if true then p else p),w])",
+    id ++ p ++ "id@<[?]>([p,(true,3)])",
+    id ++ p ++ "id@<[?]>([p,(1,2,3)])",
+    id ++ p ++ "let t = (p,0) in let u = (1,2) in id@<[?]>([(u,1),t])",
+    id ++ p ++ "let t = (x=p,y=0) in let u = (1,2) in id@<[?]>([(u,1),t])",
+    id
+    ++ p
+    ++ "let t = (x=p,y=0) in id@<[(x="
+    ++ point
+    ++ ",y=Int)]>([((1,2),1),t])",
+    id ++ p ++ "let t = (x=[p],y=0) in id@<[?]>([([(true,3),(1,2)],1),t])",
+    id ++ p ++ "let t = [p] in let u = (1,2) in id@<[?]>([[u],t])",
     id ++ "let u = (1,2) in id@<[?]>([u,true])",
     id ++ p ++ "let q = (b=1,a=2) in id@<[?]>([p,q])",
     "let xs : [?] = [(a=1,b=2),(b=2,a=1)] in xs",
@@ -935,6 +960,9 @@ let nested_examples = {
     ++ "case id@<[(("
     ++ point
     ++ ",Int),Int)]>([(((1,2),0),3),((p,0),4)]) | ((r,_),_) :: _ => r.a | _ => 0 end",
+    pair ++ p ++ "pair@<(" ++ point ++ ",x=Int)>(((1,2),x=3),(p,x=4))",
+    id ++ p ++ "id@<[(" ++ point ++ ",x=Int)]>([((1,2),x=3),(p,x=4)])",
+    id ++ p ++ "id@<[(Int,x=Int," ++ point ++ ")]>([(0,x=3,(1,2)),(1,x=4,p)])",
     pair ++ p ++ "pair@<[" ++ point ++ "]>([(1,2)],[p])",
     pair ++ p ++ "pair@<(" ++ point ++ ",Int)>(((1,2),3),(p,4))",
     id ++ p ++ "id@<(" ++ point ++ ",Int)>(if true then ((1,2),3) else (p,4))",
@@ -1116,7 +1144,8 @@ let list_order = p => {
          |> Option.exists(~f=other =>
               Poly.equal(labels(info), labels(other))
             )
-       /* Only expressions have inferred labels. */
+       /* The permutation moves expressions. Only their labels and
+          entry order are compared here. */
        | _ => true
        }
      );
@@ -1573,7 +1602,7 @@ let tests = (
       /* Each use is known by the one before, as that gives a `poly`. */
       test_case(
         "a use that waits for too many others",
-        `Slow,
+        `Quick,
         () => {
           let src =
             id
@@ -1725,6 +1754,22 @@ let tests = (
     tuple_law(~quick=4, "tuple arguments do not depend on ids", ((_, p)) =>
       fresh_ids_change_nothing(~compare_elab=same_program, p)
     ),
+    QuickAndSlow.law(
+      ~quick=5,
+      ~count=300,
+      "inferring labels preserves acceptance of mixed lists",
+      QCheck.make(Written.gen_nested(~mixed=true), ~print=(p: Written.src) =>
+        p.implicit
+      ),
+      p => {
+        let { written, left_out, _ } = program_of(p);
+        !List.is_empty(messages(fst(checked(written))))
+        || none(
+             "errors after inferring labels",
+             messages(fst(checked(left_out))),
+           );
+      },
+    ),
     /* Statics.joined_parameter is independent of type arguments. */
     [
       test_case("a parameter used in joined tuple entries", `Quick, () =>
@@ -1793,20 +1838,20 @@ let tests = (
       means_what_is_written,
     ),
     Written.law(
-      ~quick=1,
+      ~quick=2,
       ~is_said=true,
       "a program that says all other types is the one with its type arguments",
       ~ill=false,
       is_as_written,
     ),
     Written.law(
-      ~quick=2,
+      ~quick=4,
       "no type has an unknown that is looked for",
       ~ill=true,
       nothing_is_open,
     ),
     Written.law(
-      ~quick=2,
+      ~quick=3,
       "the type arguments that are found can be written",
       ~ill=true,
       found_can_be_written,

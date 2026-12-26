@@ -356,7 +356,9 @@ let joined_parameter = (ctx, m, co_ctx, p, ana) =>
                 Id.equal(Exp.rep_id(branch), child_id)
               )
                 ? Some(elab_syn_ty) : None
-            /* These are the only joins of sibling literals considered here. */
+            /* This rule needs a meet of sibling elements or branches.
+               An enclosing expression's result alone gives no evidence
+               about the type of a parameter used inside it. */
             | _ => None
             };
           (typ_ctx, ty);
@@ -2664,11 +2666,17 @@ and uexp_to_info_map_core =
       let labels_known = !List.exists(es, ~f=TupleEntry.label_unknown);
       let first_labels = LabeledTupleStaticsHelpers.first_labels(es);
       let (inferred_es, ana_tys, fits_without_unexpected) =
-        LabeledTupleStaticsHelpers.match_entries(
-          ctx,
-          ~expected_labels,
-          ana,
-          es,
+        LabeledTupleStaticsHelpers.(
+          switch (match_literal(ctx, ~joined=false, ana, es)) {
+          | Some((ordered, fields)) => (
+              infer_labels(ordered, fields),
+              fields,
+              false,
+            )
+          /* Recover an expectation for every entry, even in a partial
+             program or when only some labels can be matched. */
+          | None => match_entries(ctx, ~expected_labels, ana, es)
+          }
         );
       let es = List.map(~f=snd, inferred_es);
       let new_labels =
@@ -5054,20 +5062,11 @@ and uexp_to_info_map_core =
      written out: ana goes down to it, and any other branch is lifted by
      itself. */
   | Some(_) when LabeledTupleStaticsHelpers.gives_labeled_literal(uexp) =>
-    let missing =
-      LabeledTupleStaticsHelpers.(
-        labeled_literal(uexp)
-        |> Option.bind(~f=entries =>
-             labels_missing_around(ctx, ana, entries)
-             |> Option.map(~f=missing => (entries, missing))
-           )
-      );
-    switch (missing) {
-    | Some((entries, ([l, ...inner_labels], inner_ty))) =>
+    switch (LabeledTupleStaticsHelpers.refused_labels(ctx, ana, uexp)) {
+    | Some((entries, (l, inner_labels, inner_ty))) =>
       refused_literal(entries, inner_ty, l, ~inner_labels, m)
-    | Some((_, ([], _)))
     | None => default_case()
-    };
+    }
   | Some((_, l1, ana_ty))
       when LabeledTupleStaticsHelpers.is_constructed_exp(ctx, uexp) =>
     lift_into_singleton(l1, ana_ty, m)
