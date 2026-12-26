@@ -245,6 +245,43 @@ let delete_inside_joined_token = () => {
   );
 };
 
+/* The anchor is just before the closing #. Extending the selection of x
+   to the left edge includes the opening # and leaves that anchor alone. */
+let extend_inside_comment = () => {
+  let z =
+    Test_Editing.perform(
+      Option.value_exn(Parser.to_zipper(~root=Exp, "x")),
+      [
+        Select(All),
+        Insert("#"),
+        Move(Local(Left, ByChar)),
+        Select(Resize(Local(Left, ByChar))),
+      ],
+    );
+  /* Extending to the start of the line also takes the leading hole. */
+  let selected = (z: Zipper.t) =>
+    Zipper.trim_selected_text(
+      z,
+      Test_RoundtripFuzz.print_g(z.selection.content),
+    );
+  Alcotest.(check(string))("selected character", "x", selected(z));
+  List.iter(
+    [
+      Action.Select(Resize(Local(Left, ByToken))),
+      Select(Resize(Line(Left))),
+    ],
+    ~f=action => {
+      let z = Test_Editing.perform(z, [action]);
+      Alcotest.(check(string))(Action.show(action), "#x", selected(z));
+      Alcotest.(check(option(int)))(
+        "at the left edge",
+        None,
+        inner_caret(z),
+      );
+    },
+  );
+};
+
 let tests = (
   "Editing.Selections",
   [
@@ -262,6 +299,11 @@ let tests = (
       "delete inside a joined token (#3574)",
       `Quick,
       delete_inside_joined_token,
+    ),
+    Alcotest.test_case(
+      "extend a character selection to the start of a comment (#3574)",
+      `Quick,
+      extend_inside_comment,
     ),
     ...law @ select_all_law,
   ],
