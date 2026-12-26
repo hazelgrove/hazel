@@ -2526,58 +2526,42 @@ module Incr = {
   /* Exercise the whole-program fallback, including masked parses. */
   let refuse_items = ref(false);
 
-  /* [attempt] on an item's pieces; if they're nonconvex (the item's body
-     operand was the next item), on them plus a convex grout standing in,
-     whose id is returned for the graft to replace. Derived from the last
-     piece, so two parses of the same pieces agree */
-  let with_body_grout =
-      (attempt: Segment.t => option('a), pieces: Segment.t)
-      : option(('a, option(Id.t))) =>
-    switch (attempt(pieces)) {
-    | Some(r) => Some((r, None))
-    | None =>
-      let hole_id =
-        switch (List.last(pieces)) {
-        | Some(p) => Id.derive(~salt="body-grout", Piece.id(p))
-        | None => raise(Unparseable_item("empty item"))
-        };
-      attempt(
-        pieces
-        @ [
-          Piece.Grout({
-            id: hole_id,
-            shape: Convex,
-          }),
-        ],
-      )
-      |> Option.map(~f=r => (r, Some(hole_id)));
-    };
+  /* Count reads where they begin, including an unsuccessful attempt. */
+  let full_analyzed = ref(0);
 
-  /* collecting secondaries per slice matches the whole-segment
-     collection (test-gated): a Pre node owns only its before-run, so no
-     secondary run crosses a cut after an `in` tile */
-  let parse_item =
-      (~masks=Id.Map.empty, ~hooks=Id.Map.empty, pieces: Segment.t)
-      : (Exp.t, option(Id.t)) => {
+  /* At a cut after in or ; the right operand belongs to the next
+     item. Supply the stand-in before building the skeleton. Trying
+     without it first would throw once per definition on a paste.
+     As with an affix at the caret, trailing trivia has no shape. */
+  let read_item = (~masks, ~hooks, pieces: Segment.t, read) => {
     if (refuse_items^) {
       raise(Unparseable_item("refused (refuse_items)"));
     };
-    let attempt = (ps: Segment.t) =>
-      switch (Segment.skel(ps)) {
-      | skel =>
-        Some(
-          fresh(~masks, ~hooks, ~skel, ps, () =>
-            exp(unsorted(Exp, skel, ps))
-          ),
-        )
-      /* nonconvex: Skel.mk raises, as when a chain is short of operands
-         (an item without its body) */
-      | exception (Skel.Nonconvex_segment | Skel.Input_contains_secondary) =>
-        None
+    let (ps, hole) =
+      switch (Segment.shape_affix(Left, pieces, Nib.Shape.concave())) {
+      | Convex => (pieces, None)
+      | Concave(_) =>
+        let id =
+          switch (List.last(pieces)) {
+          | Some(p) => Id.derive(~salt="body-grout", Piece.id(p))
+          | None => raise(Unparseable_item("empty item"))
+          };
+        (
+          pieces
+          @ [
+            Piece.Grout({
+              id,
+              shape: Convex,
+            }),
+          ],
+          Some(id),
+        );
       };
-    switch (with_body_grout(attempt, pieces)) {
-    | Some(r) => r
-    | None => raise(Unparseable_item("expression item won't parse alone"))
+    incr(full_analyzed);
+    switch (Segment.skel(ps)) {
+    | skel => (fresh(~masks, ~hooks, ~skel, ps, () => read(ps, skel)), hole)
+    | exception (Skel.Nonconvex_segment | Skel.Input_contains_secondary) =>
+      raise(Unparseable_item("item won't parse alone"))
     };
   };
 
@@ -2623,27 +2607,6 @@ module Incr = {
   let parse_item_mod =
       (~masks=Id.Map.empty, ~hooks=Id.Map.empty, pieces: Segment.t)
       : (list(Mod.t), list(Id.t)) => {
-    if (refuse_items^) {
-      raise(Unparseable_item("refused (refuse_items)"));
-    };
-    let attempt = (ps: Segment.t): option(list(Mod.t)) =>
-      switch (Segment.skel(ps)) {
-      | skel =>
-        /* parsed at Mod directly, as go_mod_root_impl does
-           (go_s(Mod, …) always returns a Mod) */
-        fresh(~masks, ~hooks, ~skel, ps, () =>
-          Some(
-            flatten_mod(
-              ~split=at_separator,
-              mod_(unsorted(Mod, skel_of(~sort=Mod, level_of(ps)), ps)),
-            ),
-          )
-        )
-      /* nonconvex: Skel.mk raises, as when a chain is short of operands
-         (an item without its body) */
-      | exception (Skel.Nonconvex_segment | Skel.Input_contains_secondary) =>
-        None
-      };
     /* derived from the separator, so two parses of the same pieces agree */
     let (pieces, head) =
       switch (lead_sep(pieces)) {
@@ -2682,9 +2645,16 @@ module Incr = {
       | ([h], [m, ...ms]) when stands_in(h, m) => ms
       | _ => raise(Unparseable_item("mod item lost its separator"))
       };
-    switch (with_body_grout(attempt, pieces)) {
-    | Some((items, None)) => (behead(items), head)
-    | Some((items, Some(hole_id))) =>
+    let (items, hole) =
+      read_item(~masks, ~hooks, pieces, (ps, _) =>
+        flatten_mod(
+          ~split=at_separator,
+          mod_(unsorted(Mod, skel_of(~sort=Mod, level_of(ps)), ps)),
+        )
+      );
+    switch (hole) {
+    | None => (behead(items), head)
+    | Some(hole_id) =>
       let is_hole = (m: Mod.t) =>
         List.mem(m.annotation.ids, hole_id, ~equal=Poly.equal);
       switch (ListUtil.split_last_opt(behead(items))) {
@@ -2694,9 +2664,6 @@ module Incr = {
         )
       | _ => raise(Unparseable_item("mod item absorbed its `;`"))
       };
-    /* a slice that won't read alone parses whole, never dropping its
-       tiles */
-    | None => raise(Unparseable_item("mod item won't parse alone"))
     };
   };
 
@@ -2818,8 +2785,6 @@ module Incr = {
      from go only in the frames of the levels cut into items, which
      record_top_frame, fix_spine and the adopted ids' redo replay; parity
      with go_impl and go_mod_root_impl is checked in IncrementalCheck */
-
-  let full_analyzed = ref(0); /* observability for tests */
 
   /* strip the synthetic grouts from captured maps: go never sees them,
      so nothing keyed by them may survive into the union */
@@ -3309,7 +3274,6 @@ module Incr = {
           None;
         };
       };
-    incr(full_analyzed);
     let hooks =
       switch (members) {
       | Some((brace, _, _, term, plist, _, _)) =>
@@ -3326,7 +3290,10 @@ module Incr = {
           grouts,
         );
       } else {
-        let (term, hole) = parse_item(~masks, ~hooks, ps);
+        let (term, hole) =
+          read_item(~masks, ~hooks, ps, (ps, skel) =>
+            exp(unsorted(Exp, skel, ps))
+          );
         (term, hole, [], Option.to_list(hole));
       };
     Option.iter(
