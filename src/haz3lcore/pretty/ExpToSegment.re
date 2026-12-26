@@ -1530,6 +1530,25 @@ and parenthesize_mod_item =
         ),
         payload(e),
       )
+    /* With the outer equals missing, `module M:S {let x=1} in e`
+       can have a bare keyword and a labeled expression as one item.
+       Parens around either make the keyword start a new binding. */
+    | ModExp(
+        {
+          term:
+            MultiHole([
+              Exp({ term: Var("let" | "module" | "type"), _ }) as word,
+              Exp(rhs),
+            ]),
+          _,
+        } as e,
+      )
+        when Option.is_none(op_lexeme(e.annotation)) =>
+      ModExp({
+        ...e,
+        term:
+          MultiHole([word, Exp(parenthesize(~already_paren=true, rhs))]),
+      })
     | ModExp(e) => ModExp(payload(e))
     | ModType(tp, t) =>
       ModType(

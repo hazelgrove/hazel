@@ -25,6 +25,25 @@ let with_report = (~reset, ~report, tests) =>
     )
   );
 
+/* A newline also ends an invalid string token. A printed gap instead
+   lets the quote consume the next line. This changes tokenization before
+   completion, so re-read with just that newline replaced. */
+let line_ends_string = (text, term, token) =>
+  String.is_prefix(token, ~prefix="\"")
+  && !Token.is_string(token)
+  && {
+    let flat =
+      String.substr_replace_first(
+        text,
+        ~pattern=token ++ "\n",
+        ~with_=token ++ " ",
+      );
+    !String.equal(flat, text)
+    && Option.exists(Typed.read(flat), ~f=e =>
+         !Printed.equal.exp(holes_as_text(term), holes_as_text(e))
+       );
+  };
+
 /* A missing delimiter can end at a line break. A display chooses
    its own layout. Check for a change in completion by replacing only
    the editor's line breaks with spaces (keep those inside literals). */
@@ -33,6 +52,7 @@ let depends_on_layout = (text, term) =>
   && Option.exists(
        PersistentZipper.parse_text(~source="property", ~root=Exp, text),
        ~f=z => {
+         let ends_string = ref(false);
          let src =
            MakeTerm.semantic_source(z)
            |> List.map(
@@ -41,6 +61,10 @@ let depends_on_layout = (text, term) =>
                     switch (p) {
                     | Secondary(w) when Haz3lcore.Secondary.is_linebreak(w) =>
                       Secondary(Haz3lcore.Secondary.mk_space(w.id))
+                    | Tile({ form: Tok(t), _ })
+                        when line_ends_string(text, term, t) =>
+                      ends_string := true;
+                      p;
                     | _ => go(p)
                     }
                   ),
@@ -48,7 +72,8 @@ let depends_on_layout = (text, term) =>
          let (completed, records) = CanonicalCompletion.for_make_term(src);
          let masks = CanonicalCompletion.masks_of_records(records);
          let flat = MakeTerm.go_impl(~masks, completed).term;
-         !Printed.equal.exp(holes_as_text(term), holes_as_text(flat));
+         !Printed.equal.exp(holes_as_text(term), holes_as_text(flat))
+         || ends_string^;
        },
      );
 
@@ -1030,6 +1055,22 @@ let invalid_input_tests = (
           ("module proof_object x end = 1 in 1", "proof_object"),
         ],
         ~f=check_kept,
+      )
+    ),
+    test_case("A missing equals before a module body", `Quick, () =>
+      List.iter(
+        [
+          "module x:() {let x=1} in x",
+          "module x:() {module x=?} in x",
+          "module x:() {let `x` !!! = ()} in x",
+        ],
+        ~f=text =>
+        check(
+          bool,
+          text,
+          true,
+          unfinished_reads_back(text, Option.value_exn(Typed.read(text))),
+        )
       )
     ),
     ...typed_invalid_forms,
