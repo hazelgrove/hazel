@@ -261,6 +261,16 @@ class Failures(unittest.TestCase):
         self.assertEqual((run.returncode, verdict), (1, "unmeasured"), run.stderr)
         self.assertIn("No comparison could be made", comment.splitlines()[0])
 
+    def test_wrong_result_fails_the_run(self):
+        wrong = {"programs": [{"program": "a.hz", "status": "mismatch: final result"}]}
+        with mock.patch.dict(STAND_INS, {
+                "perf_incr": WRITE_STAND_IN.replace("CRASH", "false") % json.dumps(wrong)}):
+            run, verdict, comment = self.run_script(self.ALL, self.ALL, self.ALL)
+        self.assertEqual((run.returncode, verdict), (1, "true"), run.stderr)
+        self.assertIn("::error::Wrong result with the evaluator's cache after an edit: a.hz",
+                      run.stdout)
+        self.assertIn("❌ wrong results in 1 program", comment.splitlines()[2])
+
     def test_nothing_compared_has_no_rest(self):
         # every head harness crashes where the base's runs
         with tempfile.TemporaryDirectory() as tmp:
@@ -466,26 +476,24 @@ class BaseReadsAnotherProgram(unittest.TestCase):
         bench = Path(__file__).resolve().parent
         for filename, header, broken, ordinary in (
             ("perf_work.re", r"let \(status, steps\) =",
-             {"Failed"}, {"Steps", "OverLimit", "Unparsed"}),
+             {"error: "}, {"ok", "over-limit", "unparsed"}),
             ("perf_incr.re", r"let status = outcome =>",
-             {"Mismatch", "Failed"},
-             {"Measured", "NoLiteral", "ZeroSteps", "OverLimit", "Unparsed",
-              "Indeterminate", "FailedTest"}),
+             {"mismatch: ", "error: "},
+             {"ok", "no-literal", "zero-steps", "over-limit", "unparsed",
+              "indet", "failed-test"}),
         ):
             text = (bench / filename).read_text()
-            match = re.search(header + r"\s*switch\s*\(outcome\)\s*\{([^}]+)\}", text)
+            match = re.search(header + r"\s*switch\s*\(outcome\)\s*\{(.*?)\n\s*\};", text, re.S)
             self.assertIsNotNone(match, filename)
             body = match.group(1)
-            arms = dict(re.findall(
-                r"\|\s*(\w+)(?:\([^)]*\))?\s*=>\s*\(?\s*\"([^\"]+)\"", body))
-            self.assertEqual(len(arms), len(re.findall(r"^\s*\|", body, re.M)),
-                             filename)
-            self.assertEqual(set(arms), broken | ordinary, filename)
-            for ctor, prefix in arms.items():
-                with self.subTest(file=filename, ctor=ctor):
-                    sample = prefix + "x" if ctor in broken else prefix
+            statuses = re.findall(r"=>\s*\(?\s*\"([^\"]+)\"", body)
+            self.assertEqual(len(statuses), body.count("=>"), filename)
+            self.assertEqual(set(statuses), broken | ordinary, filename)
+            for status in statuses:
+                with self.subTest(file=filename, status=status):
+                    sample = status + "x" if status in broken else status
                     self.assertEqual(pr.head_broken({"status": sample}),
-                                     ctor in broken)
+                                     status in broken)
 
         good = incr_program("a.hz", [10.0], [5.0])
         for p, kept in (
@@ -660,6 +668,77 @@ class CompareIncr(unittest.TestCase):
                 lines = []
                 pr.render_incr(i, lines, False, {"key": "incr", "used": "head"})
                 self.assertIn("mismatch: test results", "\n".join(lines))
+
+    def stale(self, name="a.hz", **details):
+        return dict({"program": name, "status": "mismatch: test results",
+                     "literal": "1 -> 2",
+                     "difference": "test 8, run 1 is Fail from scratch, "
+                                   "Pass with the cache: `x`"}, **details)
+
+    def test_wrong_result_on_the_head_leads_the_report(self):
+        good = incr_program("a.hz", [10.0], [5.0])
+        # The base's having it too does not make it quiet.
+        for base, too in ((good, False), (self.stale(), True)):
+            with self.subTest(base=base["status"]):
+                other = incr_program("b.hz", [10.0], [5.0])
+                i = pr.compare_incr(incr_side([base, other]),
+                                    incr_side([self.stale(), other]))
+                self.assertTrue(i["significant"])
+                rep = report(incr=i)
+                self.assertEqual(pr.verdict(rep), "true")
+                # Once, though it is also missing from the head's measurements
+                self.assertEqual(pr.summary(rep), [
+                    "incremental re-evaluation (❌ wrong results in 1 program)"])
+                text = pr.render(rep, full=False)
+                self.assertIn("**❌ Wrong results on the head: after an edit, 1 program ", text)
+                self.assertIn("- `a.hz`, after the edit `1 -> 2`, in the test results: "
+                              "`` test 8, run 1 is Fail from scratch", text)
+                self.assertEqual("(on the base too)" in text, too)
+
+    def test_wrong_result_beside_another_change(self):
+        a, b = (incr_program(f"{n}.hz", [10.0], [5.0], incr_steps=100) for n in "ab")
+        i = pr.compare_incr(incr_side([a, b]),
+                            incr_side([self.stale(), dict(b, incr_steps=900)]))
+        self.assertEqual(pr.summary(report(incr=i)), [
+            "incremental re-evaluation (❌ wrong results in 1 program, 1 other program)"])
+
+    def test_wrong_result_outlives_a_later_round_that_stops(self):
+        good = incr_program("a.hz", [10.0], [5.0])
+        crash = {"status": "failed",
+                 "failure": {"kind": "timeout", "timeout": 60, "last_line": "a.hz: "}}
+        for stopped in ("base", "head"):
+            with self.subTest(stopped=stopped):
+                sides = {"base": incr_side([good]), "head": incr_side([self.stale()])}
+                sides[stopped].update(crash)
+                i = pr.compare_incr(sides["base"], sides["head"])
+                self.assertFalse(i["available"])
+                rep = report(incr=i)
+                self.assertEqual(pr.verdict(rep), "true")
+                found = pr.summary(rep)
+                self.assertEqual(
+                    found[0], "incremental re-evaluation (❌ wrong results in 1 program)")
+                text = pr.render(rep, full=False)
+                self.assertIn("- `a.hz`, after the edit `1 -> 2`, in the test results", text)
+                # The failure stays visible beside it.
+                self.assertIn("timed out", text)
+                if stopped == "head":
+                    self.assertIn("timed out where the base's ran", found[1])
+                else:
+                    self.assertEqual(pr.not_compared(rep), ["incremental re-evaluation"])
+
+    def test_wrong_result_only_on_the_base(self):
+        good = incr_program("a.hz", [10.0], [5.0])
+        i = pr.compare_incr(incr_side([self.stale()]), incr_side([good]))
+        self.assertFalse(i["significant"])
+        text = pr.render(report(incr=i))
+        self.assertNotIn("❌", text)
+        self.assertIn("on the base, and not on the head: `a.hz`.", text)
+
+    def test_wrong_result_from_a_harness_without_details(self):
+        p = {"program": "a.hz", "status": "mismatch: final result"}
+        i = pr.compare_incr(incr_side([p]), incr_side([p]))
+        self.assertIn("- `a.hz`, in the final result (on the base too)",
+                      pr.render(report(incr=i)))
 
     def test_inconsistent_counts_or_edit_never_pooled(self):
         p = incr_program("a.hz", [10.0], [5.0])
