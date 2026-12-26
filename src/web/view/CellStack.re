@@ -242,9 +242,57 @@ type action =
   | Join
   | Close(Id.t)
   | Leave(Id.t, Direction.t)
-  | In(Id.t, CodeEditable.Update.t);
+  | In(Id.t, CodeEditable.Update.t)
+  | Here(CodeEditable.Update.t);
 
-let update = (~settings, action, s, whole: CellEditor.Model.t) => {
+/* What means a place in the pane it was made on: a point of its layout,
+   or a projector by its index. The rest is done at the caret or names
+   what it is about by id. */
+let on_pane: CodeEditable.Update.t => bool =
+  fun
+  | Perform(
+      Move(Point(_)) | Select(PointToPoint(_) | Resize(Point(_))) |
+      Project(
+        SetModel(_) | ResetModel(_) | SetSyntax(_) | Focus(_) | Escape(_) |
+        EscapeToLineEnd(_) |
+        JoinTextLines(_),
+      ),
+    ) =>
+    true
+  | Perform(
+      Move(Start | End | Line(_) | Vertical(_) | Local(_) | Goal(_)) |
+      Select(
+        All | Smart(_) | Tile(_) | Term(_) | ToggleFocus | SetFocus(_) |
+        Resize(Start | End | Line(_) | Vertical(_) | Local(_) | Goal(_)),
+      ) |
+      Project(
+        SampleFocus(_) | SetIndicated(_) | RemoveIndicated | NewlineInString,
+      ) |
+      Reparse |
+      Buffer(_) |
+      Paste(_) |
+      Copy |
+      Cut |
+      Unselect |
+      Destruct(_) |
+      Insert(_) |
+      Put_down |
+      ApplyCompletion(_) |
+      Introduce |
+      Rename(_) |
+      Probe(_) |
+      Format(_) |
+      AdjustIndent(_) |
+      ToggleLineComment |
+      EditEntries(_) |
+      Structural(_),
+    )
+  | RenameField(_)
+  | ContextMenu(_)
+  | TAB
+  | DebugConsole(_) => false;
+
+let rec update = (~settings, action, s, whole: CellEditor.Model.t) => {
   open Updated;
   let stay = () => return_quiet((s, whole));
   let focus = (s, whole) => {
@@ -369,9 +417,22 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
       };
     };
   | Leave(id, d) => leave(id, d, None, stay)
+  | Here(a) =>
+    switch (List.find(s.ids, ~f=id => Option.is_some(pane(s, id)))) {
+    | Some(id) => update(~settings, In(id, a), s, whole)
+    | None =>
+      let* whole =
+        CellEditor.Update.update(
+          ~settings,
+          ~mode=Editable,
+          MainEditor(a),
+          whole,
+        );
+      (s, whole);
+    }
   | In(id, a) =>
     switch (pane(s, id)) {
-    | None => stay()
+    | None => on_pane(a) ? stay() : update(~settings, Here(a), s, whole)
     | Some(local) =>
       let was_active = active(s, id);
       let s = select(s, id);
@@ -578,14 +639,13 @@ module View = {
                    draw(
                      ~inject=
                        fun
-                       /* Replacing the first token can give a cell a new id
-                          before its listener is redrawn. Type at the live
-                          program caret. A just-clicked sibling still needs
-                          its own id until it becomes active. */
-                       | CellEditor.Update.MainEditor(Perform(Insert(_))) as a
-                           when active =>
-                         inject(a)
-                       | MainEditor(a) => stack_action(In(id, a))
+                       /* Until the next frame these listeners get keys for
+                          what an earlier key has made the current cell: the
+                          neighbour, or this one with a new id. */
+                       | CellEditor.Update.MainEditor(a) =>
+                         stack_action(
+                           active && !on_pane(a) ? Here(a) : In(id, a),
+                         )
                        | (ResultAction(_) | DrawerRows(_)) as a => inject(a),
                      ~escape=Some(d => stack_action(Leave(id, d))),
                      ~selected=active ? selected : None,

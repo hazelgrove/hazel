@@ -17,7 +17,10 @@ type action =
   | Join
   | Close(Id.t)
   | Leave(Id.t, Direction.t)
-  | In(Id.t, CodeEditable.Update.t);
+  /* On this cell, or on the current one if there is no such cell now. */
+  | In(Id.t, CodeEditable.Update.t)
+  /* On the cell that is current when the action runs. */
+  | Here(CodeEditable.Update.t);
 let update:
   (~settings: Settings.t, action, t, CellEditor.Model.t) =>
   Updated.t((t, CellEditor.Model.t));

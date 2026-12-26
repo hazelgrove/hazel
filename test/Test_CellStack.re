@@ -1116,92 +1116,154 @@ let within_law =
     },
   );
 
-/* The node receiving a key immediately after a click still has its
-   pre-click listeners. Trigger that node without a second render. */
-let first_key = () =>
-  with_slide("let x = 1 in\n0", (step, m, rows) => {
-    module H = Virtual_dom_test_helpers.Node_helpers;
-    open Js_of_ocaml;
-    let x = List.hd_exn(rows).id;
-    let result = List.last_exn(rows).id;
-    let m = step(step(m, act(Open(x))), act(Open(result)));
-    let m = selected(step, m, Select(All));
-    let scratch =
+/* The page as last drawn. Its listeners stay as they are while [m] goes
+   on, as between two frames: [press] a key on one of them. */
+let frame = (step, m) => {
+  module H = Virtual_dom_test_helpers.Node_helpers;
+  open Js_of_ocaml;
+  let sent = ref([]);
+  let tree =
+    ScratchMode.View.view(
+      ~globals=m.History.Model.current.globals,
+      ~signal=_ => Ui_effect.Ignore,
+      ~inject=Ui_effect.of_sync_fun(a => sent := [a, ...sent^]),
+      ~inject_explainthis=_ => Ui_effect.Ignore,
+      ~selected=
+        switch (m.current.selection) {
+        | Scratch(s) => Some(s)
+        | _ => fail("no scratchpad")
+        },
       switch (m.current.editors) {
       | Scratch(s) => s
-      /* with_slide always installs a scratchpad. */
       | _ => fail("no scratchpad")
-      };
-    let sent = ref([]);
-    let tree =
-      ScratchMode.View.view(
-        ~globals=m.current.globals,
-        ~signal=_ => Ui_effect.Ignore,
-        ~inject=
-          a => {
-            sent := [a, ...sent^];
-            Ui_effect.Ignore;
-          },
-        ~inject_explainthis=_ => Ui_effect.Ignore,
-        ~selected=Some(Cell(MainEditor)),
-        scratch,
-      )
-      |> Virtual_dom.Vdom.Node.div
-      |> H.unsafe_convert_exn;
-    let js = Js.Unsafe.inject;
-    let ignore = js(Js.wrap_callback(() => ()));
-    let press = node =>
-      H.trigger(
-        node,
-        ~event_name="onkeydown",
-        ~extra_fields=[
-          ("key", js(Js.string("7"))),
-          ("code", js(Js.string("Digit7"))),
-          ("shiftKey", js(Js._false)),
-          ("ctrlKey", js(Js._false)),
-          ("altKey", js(Js._false)),
-          ("metaKey", js(Js._false)),
-          ("preventDefault", ignore),
-          ("stopPropagation", ignore),
-        ],
-      );
-    press(
+      },
+    )
+    |> Virtual_dom.Vdom.Node.div
+    |> H.unsafe_convert_exn;
+  let js = Js.Unsafe.inject;
+  let ignore = js(Js.wrap_callback(() => ()));
+  (~on=".current", ~ctrl=false, m, key) => {
+    sent := [];
+    H.trigger(
       H.select_first_exn(
         tree,
-        ~selector=".program-cell:not(.current) .code-editor",
+        ~selector=".program-cell" ++ on ++ " .code-editor",
       ),
+      ~event_name="onkeydown",
+      ~extra_fields=[
+        ("key", js(Js.string(key))),
+        ("code", js(Js.string(key))),
+        ("shiftKey", js(Js._false)),
+        ("ctrlKey", js(Js.bool(ctrl))),
+        ("altKey", js(Js._false)),
+        ("metaKey", js(Js._false)),
+        ("preventDefault", ignore),
+        ("stopPropagation", ignore),
+      ],
     );
+    List.fold(List.rev(sent^), ~init=m, ~f=(m, a) =>
+      step(m, Page.Update.Editors(Scratch(a)))
+    );
+  };
+};
+
+let first_key = () =>
+  with_slide("let x = 1 in\n0", (step, m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let result = List.last_exn(rows).id;
+    let m = step(step(m, act(Open(x))), act(In(x, point(0, 9))));
+    let m = selected(step, step(m, act(Open(result))), Select(All));
+    let press = frame(step, m);
+    let same = (label, expected, m) =>
+      check(string, label, expected, U.text_of(m));
+    let sibling = press(~on=":not(.current)", m, "7");
+    same("the sibling just clicked", "let x = 17 in\n0", sibling);
+    let two = press(press(m, "2"), "3");
+    same("two digits", "let x = 1 in\n23", two);
+    same("and back", "let x = 1 in\n2", press(two, "Backspace"));
+    same(
+      "and left",
+      "let x = 1 in\n243",
+      press(press(two, "ArrowLeft"), "4"),
+    );
+    let all = press(~ctrl=true, two, "a");
+    same("select all", "let x = 1 in\n9", press(all, "9"));
+    /* Down goes into the result. The next key belongs to it. */
+    let m =
+      step(
+        step(m, act(In(x, point(0, 12)))),
+        act(In(result, point(0, 1))),
+      );
+    let m = step(m, act(Leave(result, Left)));
+    let press = frame(step, m);
+    let down = press(m, "ArrowDown");
+    check(bool, "down", true, CellStack.active(stack(down), result));
+    same("backspace below", "let x = 1 in\n?", press(down, "Backspace"));
+    /* The menu of the current cell closes as its own keys do. */
+    let is_open = m =>
+      List.exists(stack(m).panes, ~f=((_, local)) =>
+        CodeEditable.Model.context_menu_is_open(local)
+      );
+    let menu = step(m, act(In(x, ContextMenu(Open))));
+    check(bool, "menu", true, is_open(menu));
     check(
       bool,
-      "the still inactive x received the key",
-      true,
-      List.exists(
-        sent^,
-        ~f=
-          fun
-          | ScratchMode.Update.Stack(In(id, Perform(Insert("7")))) =>
-            Id.equal(id, x)
-          /* Other page actions do not insert this key. */
-          | _ => false,
-      ),
-    );
-    /* The first key replaces the result and its id. The second key
-       still comes from the original listener until the next frame. */
-    sent := [];
-    let result = H.select_first_exn(tree, ~selector=".current .code-editor");
-    press(result);
-    press(result);
-    let after =
-      List.fold(List.rev(sent^), ~init=m, ~f=(m, a) =>
-        step(m, Editors(Scratch(a)))
-      );
-    check(
-      string,
-      "two keys in one frame",
-      "let x = 1 in\n77",
-      U.text_of(after),
+      "typing closes it",
+      false,
+      is_open(frame(step, menu, menu, "2")),
     );
   });
+
+/* Keys before the next frame do what they do one frame at a time. Not
+   arrows: whether one leaves the cell is decided from the drawn caret. */
+let one_frame =
+  QuickAndSlow.law(
+    ~quick=4,
+    ~count=200,
+    "keys in one frame are keys one by one",
+    QCheck.(
+      triple(
+        int_bound(2),
+        int_bound(14),
+        list_size(Gen.int_range(2, 5), int_bound(4)),
+      )
+    ),
+    ((cell, col, keys)) => {
+      with_slide("let x = 1 in\nlet y = 22 in\n0", (step, m, rows) => {
+        let step = (m, a) =>
+          try(step(m, a)) {
+          | Action.Failure.Exception(_) => m /* nothing to delete */
+          };
+        let all = List.map(rows, ~f=(e: Outline.entry) => e.id);
+        let m =
+          List.fold(all, ~init=m, ~f=(m, id) => step(m, act(Open(id))));
+        let m = step(m, act(In(List.nth_exn(all, cell), point(0, col))));
+        let tap = (press, m, k) =>
+          switch (k) {
+          | 0 => press(true, m, "a")
+          | 1 => press(false, m, "Backspace")
+          | 2 => press(false, m, " ")
+          | k => press(false, m, Int.to_string(k))
+          };
+        let frame = m => {
+          let press = frame(step, m);
+          (ctrl, m, key) => press(~ctrl, m, key);
+        };
+        let drawn = frame(m);
+        let at_once = List.fold(keys, ~init=m, ~f=tap(drawn));
+        let by_one =
+          List.fold(keys, ~init=m, ~f=(m, k) => tap(frame(m), m, k));
+        if (!Poly.equal(site(at_once), site(by_one))) {
+          QCheck.Test.fail_reportf(
+            "%S in one frame, %S one by one",
+            U.text_of(at_once),
+            U.text_of(by_one),
+          );
+        };
+      });
+      true;
+    },
+  );
 
 let main = a => Page.Update.Editors(Scratch(CellAction(MainEditor(a))));
 let edit_rows = (ids, op) => main(Perform(EditEntries(ids, op)));
@@ -1542,6 +1604,7 @@ let tests = (
     ),
     test_case("listener before the first selected frame", `Quick, first_key),
   ]
+  @ one_frame
   @ mixed
   @ within_law
   @ zoom_law
