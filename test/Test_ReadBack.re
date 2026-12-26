@@ -992,7 +992,13 @@ let elaborated = {
     /* Typing both displays dominates the cost. Even a single
        recursive definition can expand to a page with casts. */
     let small = [
-      (3, Test_Stepper_TypeNames.program(~fuel=quick ? 0 : 2)),
+      (
+        3,
+        Test_Stepper_TypeNames.program(
+          ~fuel=quick ? 0 : 2,
+          ~recursive_calls=true,
+        ),
+      ),
       (1, Test_LabelSoundness.builtin_partial_application),
       (4, map(QCheck_Util.show_core_exp, grammar.gen)),
     ];
