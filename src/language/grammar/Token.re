@@ -180,6 +180,36 @@ let realign_offset = (~before: string, ~after: string, k: int): int => {
   go(0, k, String.split(before, ~on='\n'), String.split(after, ~on='\n'));
 };
 
+/* The string, quoted label or comment a left-to-right scan of source is in
+   after `c`, named by the delimiter that opened it. Hashes in strings and
+   quoted labels do not open comments. A backslash is an ordinary character, as
+   in `is_string`. Delimiters are ASCII, so bytes will do. */
+let scan_delimiters = (opener: option(char), c: char): option(char) =>
+  switch (opener) {
+  | Some(delimiter) => Char.equal(c, delimiter) ? None : opener
+  | None =>
+    Char.equal(c, '#') || Char.equal(c, '"') || Char.equal(c, '`')
+      ? Some(c) : None
+  };
+
+/* The source before the delimiter that is still open where it ends, and that
+   delimiter. */
+let unclosed_at_end = (s: string): option((string, char)) => {
+  let opener = ref(None);
+  let opened_at = ref(0);
+  String.iteri(
+    ~f=
+      (i, c) => {
+        if (Option.is_none(opener^)) {
+          opened_at := i;
+        };
+        opener := scan_delimiters(opener^, c);
+      },
+    s,
+  );
+  Option.map(~f=c => (String.sub(s, ~pos=0, ~len=opened_at^), c), opener^);
+};
+
 /* Source indentation is recomputed for code, but leading whitespace inside
    a comment is content: a continuation row loses only as much as the row
    its comment opened on, so it keeps its place relative to the `#`. Scan
@@ -191,8 +221,7 @@ let trim_leading_code_whitespace = (s: string): string => {
     |> StringUtil.replace(regexp("\r\n"), _, "\n")
     |> StringUtil.replace(regexp("\r"), _, "\n");
   let result = Buffer.create(String.length(s));
-  let quote = ref(None);
-  let escaped = ref(false);
+  let opener = ref(None);
   let line_start = ref(true);
   /* columns dropped from the current line, and from the line the open
      comment started on */
@@ -205,14 +234,14 @@ let trim_leading_code_whitespace = (s: string): string => {
           Buffer.add_char(result, c);
           line_start := true;
           line_cut := 0;
-          if (!Option.equal(Char.equal, quote^, Some('#'))) {
-            quote := None;
+          /* Only comments continue past the end of a line. */
+          if (!Option.equal(Char.equal, opener^, Some('#'))) {
+            opener := None;
           };
-          escaped := false;
         } else if (line_start^
                    && (Char.equal(c, ' ') || Char.equal(c, '\t'))
                    && (
-                     switch (quote^) {
+                     switch (opener^) {
                      | None => true
                      | Some('#') => line_cut^ < comment_cut^
                      | Some(_) => false
@@ -222,27 +251,10 @@ let trim_leading_code_whitespace = (s: string): string => {
         } else {
           Buffer.add_char(result, c);
           line_start := false;
-          switch (quote^) {
-          | Some('#') =>
-            if (Char.equal(c, '#')) {
-              quote := None;
-            }
-          | Some(q) =>
-            if (escaped^) {
-              escaped := false;
-            } else if (Char.equal(c, '\\')) {
-              escaped := true;
-            } else if (Char.equal(c, q)) {
-              quote := None;
-            }
-          | None =>
-            if (Char.equal(c, '#')
-                || Char.equal(c, '"')
-                || Char.equal(c, '`')) {
-              quote := Some(c);
-              comment_cut := line_cut^;
-            }
+          if (Option.is_none(opener^)) {
+            comment_cut := line_cut^;
           };
+          opener := scan_delimiters(opener^, c);
         },
     s,
   );
