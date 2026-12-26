@@ -484,7 +484,7 @@ let act =
       seg |> SpaceNormalize.go |> PrettySegment.try_prettify
     )
     |> Option.map(~f=LocalReformat.keep_inner_caret(~before=z))
-    |> return(CantFormat);
+    |> return(CantFormat)
   | Buffer(a) =>
     Buffer.go(
       ~ci=Indicated.ci_for_completion(z, statics.info_map),

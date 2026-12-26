@@ -902,6 +902,13 @@ x|},
     (),
   ),
   test_format_seg(
+    ~name="A wrapped item stays inside an unfinished list",
+    ~width=12,
+    ~input="let x = [(a, b), (c, d) in x",
+    ~expected="let x =\n  [ (a, b),\n    (c, d) in\nx",
+    (),
+  ),
+  test_format_seg(
     ~name="A blank line survives inside parentheses",
     ~input="let f = (\nlet a = 1 in\n\nlet b = 2 in\na) in f",
     ~expected="let f = (\n  let a = 1 in\n\n  let b = 2 in\n  a\n) in\nf",

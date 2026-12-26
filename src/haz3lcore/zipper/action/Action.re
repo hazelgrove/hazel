@@ -208,7 +208,8 @@ module Failure = {
     | Composition_action_failure(string)
     | Cant_derive_local_AST_information;
 
-  let message = fun
+  let message =
+    fun
     | CantFormat => "Hazel couldn't format this program because it might read an unfinished part differently."
     | err => show(err);
 

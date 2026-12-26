@@ -245,7 +245,9 @@ let absorbable_comments: ref(Id.Map.t(unit)) = ref(Id.Map.empty);
 let shard_index = (p: Piece.t) =>
   switch (p) {
   | Tile(t) => Tile.l_shard(t)
-  | Secondary(_) | Grout(_) | Projector(_) => 0
+  | Secondary(_)
+  | Grout(_)
+  | Projector(_) => 0
   };
 
 let classify_breaks = (seg: Segment.t) => {
@@ -270,7 +272,9 @@ let classify_breaks = (seg: Segment.t) => {
         List.iteri(t.children, ~f=(i, child) =>
           before(go(0, child), t.id, List.nth_exn(t.shards, i + 1))
         )
-      | Secondary(_) | Grout(_) | Projector(_) => ()
+      | Secondary(_)
+      | Grout(_)
+      | Projector(_) => ()
       };
       go(0, rest);
     };
@@ -282,10 +286,13 @@ let classify_breaks = (seg: Segment.t) => {
 /* Keep two breaks at a blank line even where layout chose a space.
    Also keep a standalone comment on its own line. Otherwise it becomes
    a trailing comment that the next format can absorb. */
-let restore_breaks =
-    (blank_ids, blank_end, formatted: Segment.t): Segment.t => {
+let restore_breaks = (blank_ids, blank_end, formatted: Segment.t): Segment.t => {
   let nl = () => Piece.secondary(Secondary.mk_newline(Id.mk()));
-  let blank = acc => [nl(), nl(), ...List.drop_while(acc, ~f=Piece.is_whitespace)];
+  let blank = acc => [
+    nl(),
+    nl(),
+    ...List.drop_while(acc, ~f=Piece.is_whitespace),
+  ];
   let rec go = (acc, formatted) =>
     switch (formatted) {
     | [] => List.rev(blank_end ? blank(acc) : acc)
@@ -293,7 +300,11 @@ let restore_breaks =
     | [p, ...rest] =>
       let pid = Piece.id(p);
       let acc =
-        if (List.mem(Id.Map.find_multi(blank_ids, pid), shard_index(p), ~equal=Int.equal)) {
+        if (List.mem(
+              Id.Map.find_multi(blank_ids, pid),
+              shard_index(p),
+              ~equal=Int.equal,
+            )) {
           blank(acc);
         } else if (is_comment(p) && !Id.Map.mem(absorbable_comments^, pid)) {
           let acc = List.drop_while(acc, ~f=Piece.is_whitespace);
@@ -367,12 +378,12 @@ let find_loosest_prec = (pieces: list(Piece.t)): option(int) =>
 /* Split pieces into operands at operators matching the given precedence.
    Returns (operands, operators) where len(operands) == len(operators) + 1. */
 let split_infix_chain =
-    (prec: int, pieces: list(Piece.t))
+    (prec: int, pieces: list(Piece.t), tail: list(Piece.t))
     : (list(list(Piece.t)), list(Piece.t)) => {
   let rec go = (operands_rev, ops_rev, current_rev, pieces) =>
     switch (pieces) {
     | [] => (
-        List.rev([List.rev(current_rev), ...operands_rev]),
+        List.rev([List.rev_append(current_rev, tail), ...operands_rev]),
         List.rev(ops_rev),
       )
     | [p, ...rest] =>
@@ -499,6 +510,9 @@ let split_at_comma =
   let rec go = (before_rev, pieces) =>
     switch (pieces) {
     | [] => None
+    /* A comma beyond an unfinished opener may still belong to it.
+       Leave it with the operand so its continuation nests there. */
+    | [p, ..._] when !Piece.is_complete(p) => None
     | [p, ...rest] when Piece.is_comma(p) =>
       Some((List.rev(before_rev), p, rest))
     | [p, ...rest] => go([p, ...before_rev], rest)
@@ -510,9 +524,12 @@ let split_at_comma =
 
 let piece_doc = (p: Piece.t): doc => Piece(p, piece_width(p));
 
-/* Completion reads a line that starts no deeper than an unfinished tile
-   as the end of that tile, so what follows one stays on its line. */
-let break_after = (p: Piece.t): doc => Piece.is_complete(p) ? Break : Space;
+/* A line no deeper than an unfinished tile can end its partition.
+   Start its content on the same line, and nest any further breaks
+   within that content. child_doc puts the next partition outside. */
+let following = (p: Piece.t, rest: doc): doc =>
+  Piece.is_complete(p)
+    ? Cat(Break, Group(rest)) : Cat(Space, Nest(indent_unit, Group(rest)));
 
 /* Build doc for a piece followed by trailing comments (Space-separated) */
 let piece_with_comments = (p: Piece.t, comments: list(Piece.t)): doc =>
@@ -655,8 +672,7 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
     | _ =>
       cats([
         tile_doc,
-        break_after(Tile.to_piece(t)),
-        Group(segment_to_doc(s, rest)),
+        following(Tile.to_piece(t), segment_to_doc(s, rest)),
       ])
     };
 
@@ -723,11 +739,20 @@ and build_tile_doc = (s: settings, t: Tile.t, rest: list(Piece.t)): doc => {
               ]);
             /* A hanging header can have a hanging delimiter too. */
             let body =
-              switch (try_hanging_delim(strip_whitespace(fun_body), ~suffix=in_suffix, ())) {
+              switch (
+                try_hanging_delim(
+                  strip_whitespace(fun_body),
+                  ~suffix=in_suffix,
+                  (),
+                )
+              ) {
               | Some(hanging) => cats([Space, hanging])
               | None =>
                 cats([
-                  Nest(indent_unit, cats([Break, Group(child_doc(s, fun_body))])),
+                  Nest(
+                    indent_unit,
+                    cats([Break, Group(child_doc(s, fun_body))]),
+                  ),
                   in_suffix,
                 ])
               };
@@ -1193,12 +1218,14 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
   /* Infix operator: precedence-aware chain splitting.
      Find the loosest operator, split the whole expression there,
      and wrap each operand in a Group so tight sub-expressions stay flat. */
-  | [p, op, ...rest] when is_infix(op) =>
-    let all = [p, op, ...rest];
+  | [p, op, ...rest] when is_infix(op) && Piece.is_complete(p) =>
+    /* In `xs |> map(a, b`, keep the comma with the unfinished call.
+       Only operators before it can split the outer chain. */
+    let (chain, tail) = List.split_while(pieces, ~f=Piece.is_complete);
     let chain_doc =
-      switch (find_loosest_prec(all)) {
+      switch (find_loosest_prec(chain)) {
       | Some(prec) =>
-        let (operands, operators) = split_infix_chain(prec, all);
+        let (operands, operators) = split_infix_chain(prec, chain, tail);
         build_infix_chain_doc(s, operands, operators);
       | None =>
         cats([
@@ -1272,11 +1299,7 @@ and seg_loop = (s: settings, acc_rev: list(doc), pieces: list(Piece.t)): doc =>
     | _ =>
       seg_finish(
         acc_rev,
-        cats([
-          p_doc,
-          break_after(p),
-          Group(segment_to_doc(s, rest_after)),
-        ]),
+        cats([p_doc, following(p, segment_to_doc(s, rest_after))]),
       )
     };
   }

@@ -16,7 +16,12 @@ let example = (~auto_indent=true, ~expected=?, name, input) =>
     `Quick,
     () => {
       let z =
-        Settle.type_text(~auto_indent, Token.to_list(input), Zipper.init(), ~root=Exp)
+        Settle.type_text(
+          ~auto_indent,
+          Token.to_list(input),
+          Zipper.init(),
+          ~root=Exp,
+        )
         |> Option.value_exn;
       let pretty = format(z);
       check(bool, "same reading", true, same(read(z), read(pretty)));
@@ -44,34 +49,72 @@ let unfinished = {
       ("let f = fun x -> ", " in f"),
     ]);
   let* prefix =
-    oneof_list(["case   x\n| 1 => ", String.equal(open_, "(") ? "[" : "(", "if x then "]);
+    oneof_list([
+      "case   x\n| 1 => ",
+      String.equal(open_, "(") ? "[" : "(",
+      "if x then ",
+    ]);
   let* gap = oneof_list(["\n", "\n\n"]);
   let+ n = int_range(2, 5);
-  open_ ++ prefix ++ a ++ String.make(n, ' ') ++ "+   " ++ b ++ gap ++ next ++ close;
+  open_
+  ++ prefix
+  ++ a
+  ++ String.make(n, ' ')
+  ++ "+   "
+  ++ b
+  ++ gap
+  ++ next
+  ++ close;
 };
 
-let progress =
+/* When the second element wraps it must stay inside the unfinished
+   list or call, even after a prefix or infix operator. */
+let wrapped_items = {
+  open QCheck.Gen;
+  let* start = oneof_list(["[", "fun x -> fun y -> map(", "ys |> map("]);
+  let+ n = int_range(40, 60);
+  "let xs = "
+  ++ start
+  ++ String.make(n, 'a')
+  ++ ",    "
+  ++ String.make(n, 'b')
+  ++ " in xs";
+};
+
+let progress = {
+  let cases = QCheck.make(~print=Printf.sprintf("%S"));
   QuickAndSlow.law(
     ~quick=7,
     ~count=200,
     "extra spaces disappear even with an unfinished tile",
-    QCheck.make(~print=Printf.sprintf("%S"), unfinished),
+    ~slow_cases=
+      cases(
+        QCheck.Gen.oneof_weighted([(4, unfinished), (1, wrapped_items)]),
+      ),
+    cases(unfinished),
     input => {
       let z = Option.value_exn(Parser.to_zipper(~root=Exp, input));
       let pretty = format(z);
       /* Printing an operator hole as a space would count it as padding. */
-      let out = Printer.of_segment(~holes="?", ~concave_holes="~", MakeTerm.semantic_source(pretty));
+      let out =
+        Printer.of_segment(
+          ~holes="?",
+          ~concave_holes="~",
+          MakeTerm.semantic_source(pretty),
+        );
+      let lines = String.split_lines(out);
       let clean =
-        String.split_lines(out)
+        lines
         |> List.for_all(~f=line =>
              !String.is_substring(String.lstrip(line), ~substring="  ")
            );
       let kept_blank =
         !String.is_substring(input, ~substring="\n\n")
-        || List.exists(String.split_lines(out), ~f=line => String.is_empty(String.strip(line)));
-      (clean && kept_blank) || QCheck.Test.fail_reportf("%S -> %S", input, out);
+        || List.exists(lines, ~f=line => String.is_empty(String.strip(line)));
+      clean && kept_blank || QCheck.Test.fail_reportf("%S -> %S", input, out);
     },
   );
+};
 
 /* Keep the smaller malformed programs from the printing law, including
    two expressions side by side. A lost final delimiter matters especially
@@ -111,9 +154,12 @@ let programs = (~size, ~fuel) => {
      must not change whether the header fits next to the binding. */
   let binding = {
     let+ spaces = int_range(2, 12);
-    "let f = fun" ++ String.make(spaces, ' ') ++ "x -> x + x + x + x + x + x in f";
+    "let f = fun"
+    ++ String.make(spaces, ' ')
+    ++ "x -> x + x + x + x + x + x in f";
   };
-  let inputs = oneof_weighted([
+  let inputs =
+    oneof_weighted([
       (2, binding),
       (1, printed),
       (2, changed),
@@ -123,7 +169,8 @@ let programs = (~size, ~fuel) => {
       (2, unfinished),
     ]);
   QCheck.make(
-    ~print=(((input, width)) => Printf.sprintf("%S at width %d", input, width)),
+    ~print=
+      ((input, width)) => Printf.sprintf("%S at width %d", input, width),
     pair(inputs, int_range(6, 32)),
   );
 };
@@ -181,8 +228,8 @@ let holds = ((input, width)) => {
     CaretPreserving.transform(z, seg =>
       seg |> SpaceNormalize.go |> PrettySegment.prettify(~width)
     );
-  /* The editor keeps the original buffer on a refused edit. The
-     progress law and the examples above require an actual success. */
+  /* A refused command leaves the buffer alone. The progress law and
+     examples separately require successful edits. */
   let command = z =>
     switch (Test_Editing.perform_one(Format(Pretty), z)) {
     | Ok(out) => out
@@ -212,18 +259,21 @@ let corpus = () => {
   if (List.is_empty(files)) {
     fail("no .hz files under hazel-programs");
   };
-  List.iter(files, ~f=path => {
-    let seg =
-      In_channel.read_all(path)
-      |> PersistentZipper.parse_text(~source=path, ~root=Exp)
-      |> Option.value_exn
-      |> Zipper.unselect_and_zip(~erase_buffer=true);
-    let once = PrettySegment.prettify(seg);
-    let twice = PrettySegment.prettify(once);
-    if (!EditingPrelude.equal_segment(once, twice)) {
-      fail("formatting twice changed " ++ path);
-    };
-  });
+  List.iter(
+    files,
+    ~f=path => {
+      let seg =
+        In_channel.read_all(path)
+        |> PersistentZipper.parse_text(~source=path, ~root=Exp)
+        |> Option.value_exn
+        |> Zipper.unselect_and_zip(~erase_buffer=true);
+      let once = PrettySegment.prettify(seg);
+      let twice = PrettySegment.prettify(once);
+      if (!EditingPrelude.equal_segment(once, twice)) {
+        fail("formatting twice changed " ++ path);
+      };
+    },
+  );
 };
 
 let tests = [
@@ -269,22 +319,30 @@ let tests = [
         "space after then (#3052)",
         "if true then 2",
       ),
-    ]
-    @ [
-      test_case("Cmd-S explains a refused layout", `Quick, () => {
-        let z = Option.value_exn(Parser.to_zipper(~root=Exp, "let v = let x = 1\n2 in v"));
-        switch (Test_Editing.perform_one(Format(Pretty), z)) {
-        | Error(CantFormat as err) =>
-          check(bool, "names the unfinished part", true,
-            String.is_substring(Action.Failure.message(err), ~substring="unfinished"))
-        | Error(err) => fail(Action.Failure.message(err))
-        | Ok(out) => fail("unexpected success: " ++ text(out))
-        };
-      }),
+      test_case(
+        "Cmd-S explains a refused layout",
+        `Quick,
+        () => {
+          let z = Option.value_exn(Parser.to_zipper(~root=Exp, "(1; 2"));
+          switch (Test_Editing.perform_one(Format(Pretty), z)) {
+          | Error(CantFormat as err) =>
+            check(
+              bool,
+              "names the unfinished part",
+              true,
+              String.is_substring(
+                Action.Failure.message(err),
+                ~substring="unfinished",
+              ),
+            )
+          | Error(err) => fail(Action.Failure.message(err))
+          | Ok(out) => fail("unexpected success: " ++ text(out))
+          };
+        },
+      ),
     ]
     @ progress
-    @ law @ [
-        test_case("formatting the corpus twice", `Slow, corpus),
-      ],
+    @ law
+    @ [test_case("formatting the corpus twice", `Slow, corpus)],
   ),
 ];
