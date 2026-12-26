@@ -6,10 +6,12 @@ open Util;
    of the program right now has an id here, and no pane. */
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type t = {
+  zoom: option(Id.t),
   ids: list(Id.t),
   panes: list((Id.t, CodeEditable.Model.t)),
 };
-let restore = ids => {
+let restore = (~zoom=?, ids) => {
+  zoom,
   ids,
   panes: [],
 };
@@ -20,12 +22,47 @@ let select = (s, id) => {
   ...s,
   ids: [id, ...List.filter(s.ids, ~f=i => !Id.equal(i, id))],
 };
-let divide = (s, e: Editor.t) =>
-  Program.divide(
-    ~root=e.root,
-    ~prefer=?List.hd(s.ids),
-    Program.whole(e.state.zipper),
-  );
+/* The same cuts work for a program and for the members of a module.
+   Moving to a binding outside the module leaves the zoom. */
+let scope = (s, e: Editor.t) => {
+  let z = e.state.zipper;
+  switch (Option.bind(s.zoom, ~f=id => Program.within(id, z))) {
+  | None => (
+      {
+        ...s,
+        zoom: None,
+      },
+      e.root,
+      z,
+      (z => z),
+    )
+  | Some((members, put)) => (s, Sort.Mod, members, put)
+  };
+};
+let divide = (s, root, z) =>
+  switch (s.zoom) {
+  | Some(id) when active(s, id) =>
+    let current: Program.cell = {
+      root,
+      id,
+      zipper: z,
+    };
+    (
+      [current],
+      Some(current),
+      ((_, z) => Some(Program.from_editor(~first=true, current, z).zipper)),
+    );
+  /* Outside zoom or showing individual members. */
+  | Some(_)
+  | None =>
+    let p =
+      Program.divide(~root, ~prefer=?List.hd(s.ids), Program.whole(z));
+    (
+      Program.cells(p),
+      Program.active(p),
+      ((id, z) => Program.place_editor(id, z, p)),
+    );
+  };
 
 /* The whole editor already did the type check and evaluation. A copy
    needs layout for local clicks and selections. Keep the binding and
@@ -35,8 +72,9 @@ let refresh = (s, whole: CellEditor.Model.t) =>
   | [] => empty
   | [_, ..._] =>
     let w = whole.editor;
-    let p = divide(s, w.editor);
-    switch (Program.active(p)) {
+    let (s, root, z, _) = scope(s, w.editor);
+    let (cells, current, _) = divide(s, root, z);
+    switch (current) {
     | None => empty
     | Some(current) =>
       /* A jump may have opened another editor. Keep focus requests for
@@ -46,7 +84,7 @@ let refresh = (s, whole: CellEditor.Model.t) =>
       };
       let wanted = select(s, current.id);
       let panes =
-        List.filter_mapi(Program.cells(p), ~f=(i, c) =>
+        List.filter_mapi(cells, ~f=(i, c: Program.cell) =>
           if (!List.mem(wanted.ids, c.id, ~equal=Id.equal)) {
             None;
           } else {
@@ -140,6 +178,8 @@ let refresh = (s, whole: CellEditor.Model.t) =>
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type action =
   | Open(Id.t)
+  | Zoom(Id.t)
+  | ZoomOut
   | Join
   | Close(Id.t)
   | Leave(Id.t, Direction.t)
@@ -170,17 +210,17 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
   };
   let put = (id, local: CodeEditable.Model.t) => {
     let w = whole.editor.editor;
-    let p = divide(s, w);
+    let (s, root, z, put_back) = scope(s, w);
+    let (_, _, place) = divide(s, root, z);
     let zipper = local.editor.state.zipper;
     /* The program as it is, if the item is gone from it. */
-    Option.value_map(
-      Program.place_editor(id, zipper, p), ~default=whole, ~f=zipper =>
+    Option.value_map(place(id, zipper), ~default=whole, ~f=zipper =>
       CellEditor.Model.with_editor(
         {
           ...w,
           state: {
             ...local.editor.state,
-            zipper,
+            zipper: put_back(zipper),
           },
         },
         whole,
@@ -233,8 +273,37 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
     | [_] => otherwise()
     };
   };
+  /* All of what the stack is a view of: the module, or the program. */
+  let join = () =>
+    switch (s.zoom) {
+    | None => focus(empty, whole)
+    | Some(body) => focus(restore(~zoom=body, [body]), whole)
+    };
   switch (action) {
-  | Join => focus(empty, whole)
+  | ZoomOut => focus(empty, whole)
+  | Zoom(body) =>
+    let w = whole.editor.editor;
+    switch (
+      Option.bind(
+        Move.jump_to_side_of_id(Left, w.state.zipper, body),
+        ~f=Move.by_token(Right),
+      )
+    ) {
+    | None => stay()
+    | Some(zipper) =>
+      let editor = {
+        ...w,
+        state: {
+          zipper,
+          col_target: None,
+        },
+      };
+      focus(
+        restore(~zoom=body, [body]),
+        CellEditor.Model.with_editor(editor, whole),
+      );
+    };
+  | Join => join()
   | Open(id) => move(id)
   | Close(id) =>
     let rest = {
@@ -251,7 +320,7 @@ let update = (~settings, action, s, whole: CellEditor.Model.t) => {
       ) {
       | Some((next, local)) => focus(select(rest, next), put(next, local))
       /* None that is shown is left. */
-      | None => focus(empty, whole)
+      | None => join()
       };
     };
   | Leave(id, d) => leave(id, d, None, stay)
@@ -381,7 +450,15 @@ module View = {
     | panes => [
         Node.div(
           ~attrs=[Attr.class_("cell-toolbar")],
-          [button("Show whole program", "Whole program", Join)],
+          switch (stack.zoom) {
+          | None => [button("Show whole program", "Whole program", Join)]
+          | Some(body) => [
+              button("Zoom out to program", "Zoom out", ZoomOut),
+              active(stack, body)
+                ? Node.none
+                : button("Show whole module", "Whole module", Join),
+            ]
+          },
         ),
         ...List.mapi(
              panes,
@@ -424,7 +501,8 @@ module View = {
                    ]),
                  ],
                  [
-                   button("Close cell", {js|×|js}, Close(id)),
+                   Option.exists(stack.zoom, ~f=Id.equal(id))
+                     ? Node.none : button("Close cell", {js|×|js}, Close(id)),
                    draw(
                      ~inject=
                        fun

@@ -6,6 +6,7 @@ let folded: cache => list(Util.Id.t);
 let toggle: (cache, Util.Id.t) => unit;
 let view:
   (
+    ~zoom: Util.Id.t => Ui_effect.t(unit)=?,
     ~open_cell: Util.Id.t => Ui_effect.t(unit)=?,
     ~jump: Util.Id.t => Ui_effect.t(unit),
     ~toggle: Util.Id.t => Ui_effect.t(unit),

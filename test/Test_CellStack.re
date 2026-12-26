@@ -628,6 +628,179 @@ let proof_height = () =>
     );
   });
 
+let zoom = () =>
+  with_slide(
+    "let a = 1 in\nmodule M = {let x = a + 2; let y = x} in\nM.y",
+    (step, m, rows) => {
+    let entry = List.nth_exn(rows, 1);
+    let body = Option.value_exn(entry.body);
+    let x = List.hd_exn(entry.children).id;
+    let zoomed = step(m, act(Zoom(body)));
+    assert_ids("module body", [body], ids(zoomed));
+    let first = List.hd_exn(stack(zoomed).panes) |> snd;
+    check(
+      string,
+      "only members",
+      "let x = a + 2; let y = x",
+      Printer.of_segment(first.editor.syntax.segment),
+    );
+    check(
+      bool,
+      "sees outer a",
+      true,
+      List.is_empty(first.statics.error_ids),
+    );
+    let divided = step(zoomed, act(Open(x)));
+    assert_ids("member cell", [x], ids(divided));
+    assert_ids(
+      "closing the last member shows the module",
+      [body],
+      ids(step(divided, act(Close(x)))),
+    );
+    let move =
+      act(
+        In(
+          x,
+          Perform(
+            Move(
+              Point(
+                {
+                  row: 0,
+                  col: 13,
+                },
+                None,
+              ),
+            ),
+          ),
+        ),
+      );
+    let after =
+      step(step(divided, move), act(In(x, Perform(Insert("3")))));
+    let joined = step(after, act(Join));
+    assert_ids("rejoin members", [body], ids(joined));
+    let out = step(joined, act(ZoomOut));
+    assert_ids("back to program", [], ids(out));
+    check(
+      string,
+      "edit in context",
+      "let a = 1 in\nmodule M = {let x = a + 23; let y = x} in\nM.y",
+      U.text_of(out),
+    );
+    check(
+      string,
+      "undo zoomed edit",
+      U.text_of(m),
+      U.text_of(step(out, Globals(Undo))),
+    );
+  });
+
+let leave_and_reload = () =>
+  with_slide(
+    "let a = 1 in\nmodule M = {module N = {let x = a}} in\nM.N.x",
+    (step, m, rows) => {
+    let outer = List.nth_exn(rows, 1);
+    let inner = Option.value_exn(List.hd_exn(outer.children).body);
+    let zoomed = step(m, act(Zoom(inner)));
+    assert_ids("nested module", [inner], ids(zoomed));
+    Editors.Store.save(~autosave=false, zoomed.current.editors);
+    let saved =
+      ScratchMode.Persist.load_scratchpad(
+        ~settings=zoomed.current.globals.settings.core,
+        "scratch",
+        "Cells",
+      );
+    let reloaded =
+      U.with_editors(
+        zoomed,
+        Scratch({
+          current: 0,
+          scratchpads: [saved],
+        }),
+      )
+      |> U.calculate_with_scheduled;
+    assert_ids("reload", [inner], ids(reloaded));
+    check(
+      bool,
+      "reload keeps the zoom",
+      true,
+      Option.exists(stack(reloaded).zoom, ~f=Id.equal(inner)),
+    );
+    let at_a =
+      step(
+        zoomed,
+        act(
+          In(
+            inner,
+            Perform(
+              Move(
+                Point(
+                  {
+                    row: 0,
+                    col: 8,
+                  },
+                  None,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    let jumped =
+      step(
+        at_a,
+        act(In(inner, Perform(Move(Goal(BindingSiteOfIndicatedVar))))),
+      );
+    check(
+      bool,
+      "F12 to an outer name leaves the zoom",
+      true,
+      Option.is_none(stack(jumped).zoom),
+    );
+  });
+
+/* Inserting a closer between members can move the following members
+   out of the module. Continue typing wherever the caret ends up. */
+let closer =
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=60,
+    "a closer typed in a zoom has the same effect as in the program",
+    QCheck.(triple(int_bound(6), int_bound(6), int_bound(8))),
+    ((before, after, digit)) => {
+      let (src, move, edits) =
+        Test_RoundtripFuzz.stray_closer(before, after, digit);
+      with_slide(
+        src,
+        (step, m, rows) => {
+          let body = Option.value_exn(List.hd_exn(rows).body);
+          let z = step(m, act(Zoom(body)));
+          let global = (m, a) =>
+            step(m, Page.Update.Globals(ActiveEditor(a)));
+          let local = (m, a) =>
+            switch (List.hd(stack(m).ids)) {
+            | None => global(m, a)
+            | Some(id) => step(m, act(In(id, Perform(a))))
+            };
+          let at = local(z, move);
+          let site = m =>
+            U.scratchpad_of(m).editor.editor.editor.state.zipper;
+          let whole = global(m, move);
+          if (!Poly.equal(site(at), site(whole))) {
+            QCheck.Test.fail_report("caret moved in " ++ src);
+          };
+          let expected = U.text_of(List.fold(edits, ~init=whole, ~f=global));
+          let actual = U.text_of(List.fold(edits, ~init=at, ~f=local));
+          if (String.equal(expected, U.text_of(m))
+              || !String.equal(expected, actual)) {
+            QCheck.Test.fail_report(
+              src ++ "\nwhole\n" ++ expected ++ "\nzoomed\n" ++ actual,
+            );
+          };
+        },
+      );
+      true;
+    },
+  );
 let tests = (
   "Cell stack",
   reversal
@@ -643,6 +816,12 @@ let tests = (
       `Quick,
       proof_height,
     ),
+    test_case("zoom, edit a member, zoom out", `Quick, zoom),
+    test_case(
+      "zoom: nested, reload, F12 to outside",
+      `Quick,
+      leave_and_reload,
+    ),
     test_case("edits, arrows, undo and reload", `Quick, page),
     test_case("arrow keys at the edges of an editor", `Quick, arrows),
     test_case("up and down keep to a column", `Quick, column),
@@ -653,5 +832,6 @@ let tests = (
     test_case("an import opens whole programs", `Quick, import),
     test_case("step into a closed function", `Quick, step_into),
     test_case("a type error and a jump across cells", `Quick, jump),
-  ],
+  ]
+  @ closer,
 );
