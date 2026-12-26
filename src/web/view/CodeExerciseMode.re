@@ -67,12 +67,11 @@ module Model = {
   [@deriving (show({ with_path: false }), sexp, yojson)]
   type persistent = CodeExercise.persistent_state;
 
-  let persist = (exercise: t, ~instructor_mode: bool) =>
-    CodeExercise.persist({ eds: exercise.editors }, ~instructor_mode);
+  let persist = (exercise: t) =>
+    CodeExercise.persist({ eds: exercise.editors }, ~spec=exercise.spec);
 
-  let unpersist = (~instructor_mode, spec, persistent) => {
-    let editors =
-      CodeExercise.unpersist(~spec, ~instructor_mode, persistent).eds;
+  let unpersist = (spec, persistent) => {
+    let editors = CodeExercise.unpersist(~spec, persistent).eds;
     let term_item_to_cell =
         (item: CodeExercise.TermItem.t): CellEditor.Model.t => {
       CellEditor.Model.mk(item.editor);
@@ -224,15 +223,16 @@ module Update = {
         },
       })
     | UpdateTitle(title) =>
-      Updated.return_quiet(
+      Updated.return(
+        ~scroll=Never,
         {
           ...model,
           editors:
             CodeExercise.update_exercise_title({ eds: model.editors }, title).
               eds,
         },
-        ~is_edit=true,
       )
+      |> Updated.step_if_changed(String.equal, model.editors.title, title)
     | AddBuggyImplementation =>
       Updated.return({
         ...model,
@@ -264,6 +264,7 @@ module Update = {
           CodeExercise.update_exercise_prompt({ eds: model.editors }, prompt).
             eds,
       })
+      |> Updated.step_if_changed(String.equal, model.editors.prompt, prompt)
     | UpdateTestValRep(test_num, dist) =>
       Updated.return({
         ...model,
@@ -314,6 +315,11 @@ module Update = {
           ).
             eds,
       })
+      |> Updated.step_if_changed(
+           String.equal,
+           model.editors.module_name,
+           module_name,
+         )
     };
 
   let instructor_update =

@@ -70,13 +70,28 @@ module Store = {
     };
   };
 
-  let save = (m: Model.t): unit => {
-    Editors.Store.save(
-      ~instructor_mode=m.globals.settings.instructor_mode,
-      m.editors,
-    );
+  let save = (~autosave=false, m: Model.t): unit => {
+    Editors.Store.save(~autosave, m.editors);
     Globals.Model.save(m.globals);
     ExplainThisModel.Store.save(m.explain_this);
+  };
+
+  /* An export reads the store, so the page is saved first. */
+  let export_submission =
+      (~get_log_and: (string => unit) => unit, m: Model.t, ~filename: string)
+      : unit => {
+    save(m);
+    let settings = m.globals.settings;
+    get_log_and(log =>
+      JsUtil.download_json(
+        filename,
+        Export.export_all(
+          ~settings=settings.core,
+          ~instructor_mode=settings.instructor_mode,
+          ~log,
+        ),
+      )
+    );
   };
 };
 
@@ -248,7 +263,10 @@ module Update = {
           },
         },
       }
-      |> Updated.return(~scroll=Never);
+      /* Agent settings are not program edits, and a fetched model list can
+         arrive between Undo and Redo. Still an edit, so that the autosave
+         persists them. */
+      |> Updated.return(~scroll=Never, ~historic=false);
     | JumpToTile(id) => jump_to_tile(id)
     | JumpToTileInActiveEditor(id) =>
       let cursor_info =
@@ -327,6 +345,8 @@ module Update = {
       |> return_quiet
     | FinishImportAll(None) => model |> return_quiet
     | FinishImportAll(Some(data)) =>
+      /* A file need not replace everything that is open. */
+      Store.save(model);
       Export.import_all(
         ~import_log,
         data,
@@ -336,7 +356,12 @@ module Update = {
       /* the imported color scheme: the theme is applied at startup, not
          by whichever mode is open */
       ConfigurationMode.apply_theme_at_startup();
-      Store.load() |> return;
+      let model = Store.load();
+      /* In a Probes lesson, the choice to go back to on leaving it. */
+      TutorialSlideInit.set_user_autoprobe(
+        model.globals.settings.autoprobe_mode,
+      );
+      model |> return;
     | ExportForInit =>
       let (filename, contents) =
         switch (model.editors) {
@@ -443,8 +468,7 @@ module Update = {
       ) => {
     let globals = {
       ...model.globals,
-      export_all: Export.export_all,
-      get_log_and,
+      export_submission: Store.export_submission(~get_log_and, model),
     };
     switch (action) {
     | Globals(action) =>
@@ -499,9 +523,27 @@ module Update = {
     | Start => model |> return(~historic=false) // Triggers recalculation at the start
     | Save =>
       print_endline("Saving...");
-      Store.save(model);
+      Store.save(~autosave=true, model);
       model |> return_quiet;
     };
+  };
+
+  /* History restores whole pages without going through update_model. Both
+     paths must observe lesson changes, including leaving the Probes folder. */
+  let sync_tutorial_settings = (~schedule_action: t => unit, model: Model.t) => {
+    let lesson =
+      switch (model.editors) {
+      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
+      | Scratch(_)
+      | Documentation(_)
+      | Exercises(_)
+      | Config(_) => None
+      };
+    TutorialSlideInit.maybe_apply_on_change(
+      ~autoprobe=model.globals.settings.autoprobe_mode,
+      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
+      lesson,
+    );
   };
 
   let update = (~import_log, ~get_log_and, ~schedule_action, action, model) => {
@@ -520,18 +562,7 @@ module Update = {
       selection:
         Editors.Selection.clamp(~selection=model.selection, model.editors),
     };
-    /* Synchronize after every update, including startup and mode changes.
-       Only Probes lessons apply overrides; leaving restores user settings. */
-    let lesson =
-      switch (model.editors) {
-      | Tutorial(t) => Some(TutorialsMode.Model.get_current(t).editors)
-      | _ => None
-      };
-    TutorialSlideInit.maybe_apply_on_change(
-      ~autoprobe=model.globals.settings.autoprobe_mode,
-      ~set_autoprobe=m => schedule_action(Globals(Set(SetAutoprobe(m)))),
-      lesson,
-    );
+    sync_tutorial_settings(~schedule_action, model);
     model;
   };
 
@@ -992,10 +1023,9 @@ module View = {
     let globals = {
       ...globals,
       inject_global: x => inject(Globals(x)),
-      get_log_and,
+      export_submission: Store.export_submission(~get_log_and, model),
       get_log_count: _ =>
         failwith("get_log_count is deprecated, use Log.get_count_sync"),
-      export_all: Export.export_all,
     };
     let bottom_bar = CursorInspector.view(~globals, cursor);
     let tutorial_reference = Model.tutorial_reference_of(editors);

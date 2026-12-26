@@ -19,7 +19,24 @@ type deadline_check =
   | Expire
   | Postpone;
 let check_deadline: (~late_ms: float, ~postponed: int) => deadline_check;
+/* Runs the function on the in-flight request if it still has this id. */
+let with_latest: (int, latest => unit) => unit;
 let cancel: unit => unit;
+/* Whether nothing has been requested since the last [cancel], so that a result
+   still pending in the model has no reply coming. Each mode's calculate ends
+   with one [request], even an empty one, so this holds for all of its cells. */
+let was_canceled: unit => bool;
+let worker_ref:
+  ref(
+    option(
+      WorkerServer.Js.t(
+        Js_of_ocaml.Worker.worker(
+          WorkerServer.Active.request,
+          WorkerServer.Active.response,
+        ),
+      ),
+    ),
+  );
 let get_worker:
   unit =>
   WorkerServer.Js.t(

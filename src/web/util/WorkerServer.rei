@@ -64,7 +64,7 @@ module ServerMessage: {
     | Result(result)
     | Coverage(string);
 };
-[@deriving (show({ with_path: false }), sexp, yojson, enumerate)]
+[@deriving (show({ with_path: false }), sexp, yojson, enumerate, eq)]
 type encoding =
   | Direct
   | Marshal
