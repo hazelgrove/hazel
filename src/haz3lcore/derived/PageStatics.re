@@ -10,7 +10,8 @@ type problems = {
 };
 /* A defer retains only the last checked data, never the catch-up closure. */
 type t = {
-  revision: int,
+  relations: option(CachedStatics.relations),
+  pending: bool,
   requested: int,
   info_map: Statics.Map.t,
   elaborated: Exp.t,
@@ -19,7 +20,8 @@ type t = {
   touched: option(Id.Map.t(unit)),
 };
 let of_cache = (s: CachedStatics.t): t => {
-  revision: s.revision,
+  relations: s.relations,
+  pending: CachedStatics.outdated(s),
   requested: s.requested,
   info_map: s.info_map,
   elaborated: s.elaborated,
@@ -30,7 +32,7 @@ let of_cache = (s: CachedStatics.t): t => {
   },
   touched: s.touched,
 };
-let pending = s => !Int.equal(s.revision, s.requested);
+let pending = s => s.pending;
 /* The current syntax, even when the previous check has the same id. */
 let checking = (~terms=Id.Map.empty, ~id=?, s) =>
   if (!pending(s)) {
@@ -65,14 +67,14 @@ let local = (~elaborated=empty.elaborated, info_map) => {
   elaborated,
 };
 let ask = (s, f) =>
-  pending(s) ? Pending(s.requested) : Current(s.revision, f(s));
+  pending(s) ? Pending(s.requested) : Current(s.requested, f(s));
 let completion = s => ask(s, s => s.completion);
 
 /* Only old ids can have marks. Compare the checked slices with the
    current ones by anchor. Descend into changed module bodies and chains
    so a sibling member keeps its own marks. Remember earlier edits even
    when a later key restores the old text. */
-let touched = (~root, z, s: CachedStatics.t) => {
+let touched_between = (~root, ~before, ~after, touched) => {
   let add = (ids, seg) =>
     List.fold(Segment.IDs.all(seg), ~init=ids, ~f=(ids, id) =>
       Id.Map.set(ids, ~key=id, ~data=())
@@ -129,23 +131,23 @@ let touched = (~root, z, s: CachedStatics.t) => {
       },
     );
   };
-  Option.bind(s.completion, ~f=checked =>
-    if (Sort.equal(root, checked.root)) {
-      /* Leave the new level in ItemSpans' memo for syntax. */
-      let before = ItemSpans.top(~root, checked.source);
-      let after = ItemSpans.top(~root, MakeTerm.semantic_source(z));
-      Some(
-        compare_items(
-          Option.value(s.touched, ~default=Id.Map.empty),
-          before,
-          after,
-        ),
-      );
-    } else {
-      None;
-    }
-  );
+  let before = ItemSpans.top(~root, before);
+  let after = ItemSpans.top(~root, after);
+  compare_items(Option.value(touched, ~default=Id.Map.empty), before, after);
 };
+let touched = (~root, z, s: CachedStatics.t) =>
+  Option.bind(s.completion, ~f=checked =>
+    Sort.equal(root, checked.root)
+      ? Some(
+          touched_between(
+            ~root,
+            ~before=checked.source,
+            ~after=MakeTerm.semantic_source(z),
+            s.touched,
+          ),
+        )
+      : None
+  );
 
 /* The sole permission to show a previous answer. No command query
    passes through here. */
@@ -164,8 +166,22 @@ let display = (use, s, id) =>
   );
 let display_info = (use, id, s) =>
   display(use, s, id) ? Statics.Map.lookup(id, s.info_map) : None;
+let related = (s, local, remote) =>
+  switch (s.relations) {
+  | None => local()
+  | Some(r) => remote(r)
+  };
+
+let resolve = (s: t, ~local, ~remote) =>
+  pending(s) ? local() : related(s, local, remote);
+let projected = (s, id) =>
+  related(
+    s,
+    () => Exp.find_by_id(id, s.elaborated),
+    r => Id.Map.find(r.projections, id),
+  );
 let display_projection = (s, id) =>
-  display(Layout, s, id) ? Exp.find_by_id(id, s.elaborated) : None;
+  display(Layout, s, id) ? projected(s, id) : None;
 let display_marks = s =>
   pending(s)
     ? {
@@ -204,24 +220,69 @@ let refine_sort = (~info_map as s: t, ~id, mold_out) => {
   phys_equal(refined, mold_out) || display(Decoration, s, id)
     ? refined : mold_out;
 };
-let binding = (s, id) =>
+let definition_body = (s, id) =>
   ask(s, s =>
-    Option.bind(
-      Statics.Map.lookup(id, s.info_map),
-      ~f=Statics.Map.binding_site_of(s.info_map),
+    related(
+      s,
+      () =>
+        switch (Statics.Map.lookup_exp(id, s.info_map)) {
+        | Some({
+            user_term: { term: Let(_, _, body) | TyAlias(_, _, body), _ },
+            _,
+          }) =>
+          Some(Exp.rep_id(body))
+        | _ => None
+        },
+      r => Id.Map.find(r.definition_bodies, id),
     )
   );
+let binding = (s, id) =>
+  ask(s, s =>
+    related(
+      s,
+      () =>
+        Option.bind(
+          Statics.Map.lookup(id, s.info_map),
+          ~f=Statics.Map.binding_site_of(s.info_map),
+        ),
+      r => Id.Map.find(r.bindings, id),
+    )
+  );
+
 let enclosing_let_of_binding = (~statics, ~binding_id) =>
   ask(statics, s =>
-    Statics.Map.enclosing_let_of_binding(~statics=s.info_map, ~binding_id)
+    related(
+      s,
+      () =>
+        Statics.Map.enclosing_let_of_binding(
+          ~statics=s.info_map,
+          ~binding_id,
+        ),
+      r => Id.Map.find(r.definitions_of, binding_id),
+    )
   );
-let other_sites = (s, id) =>
+let local_sites = (s, id) =>
   Option.value_map(
     Statics.Map.lookup(id, s.info_map),
     ~default=[],
     ~f=Statics.Map.var_highlight_ids(s.info_map),
   );
 
+let other_sites = (s, id) =>
+  related(
+    s,
+    () => local_sites(s, id),
+    r => Id.Map.find(r.sites, id) |> Option.value(~default=[]),
+  );
+let sort_of = (s, id) =>
+  related(
+    s,
+    () => Option.map(Statics.Map.lookup(id, s.info_map), ~f=Info.sort_of),
+    r => Id.Map.find(r.sorts, id),
+  );
+let sort = (s, id) => ask(s, s => sort_of(s, id));
+let display_sort = (s, id) =>
+  display(Decoration, s, id) ? sort_of(s, id) : None;
 let sites = (s, id) => ask(s, s => other_sites(s, id));
 let display_sites = (s, id) =>
   display(Decoration, s, id)
@@ -235,10 +296,11 @@ let marks = s =>
       warnings: [],
     }
   };
-let projection = (s, id) => ask(s, s => Exp.find_by_id(id, s.elaborated));
+let projection = (s, id) => ask(s, s => projected(s, id));
 let same = (s, t) =>
   phys_equal(s.info_map, t.info_map)
   && phys_equal(s.elaborated, t.elaborated)
+  && phys_equal(s.relations, t.relations)
   && phys_equal(s.touched, t.touched)
   && Bool.equal(pending(s), pending(t));
 let count = s => pending(s) ? 0 : Id.Map.length(s.info_map);

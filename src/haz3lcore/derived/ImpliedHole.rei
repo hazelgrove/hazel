@@ -1,3 +1,6 @@
+let slot:
+  (~root: Sort.t, ~source: Segment.t, Zipper.t) => option((Util.Id.t, int));
+let resolve: (Segment.t, (Util.Id.t, int)) => option(Util.Id.t);
 let at_caret:
   (
     ~root: Sort.t,

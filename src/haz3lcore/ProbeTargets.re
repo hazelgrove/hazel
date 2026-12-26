@@ -140,6 +140,14 @@ let rec target_subterm_ids =
   };
 };
 
+let target_subterm_ids = (~drill_let=true, id, info_map) => {
+  let local = () => target_subterm_ids(~drill_let, id, info_map);
+  drill_let
+    ? PageStatics.resolve(info_map, ~local, ~remote=r =>
+        Option.value_or_thunk(Id.Map.find(r.targets_of, id), ~default=local)
+      )
+    : local();
+};
 type probe_status =
   | Manual(list(Id.t))
   | Statics(list(Id.t))

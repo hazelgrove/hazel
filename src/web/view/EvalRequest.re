@@ -19,7 +19,7 @@ let queue = (t, key, value) => {
   request_id;
 };
 
-let send = (t, ~pos_of_key, ~dispatch) =>
+let send = (~checked=(_, _) => (), t, ~pos_of_key, ~dispatch) =>
   switch (t.request_id) {
   | None => ()
   | Some(request_id) =>
@@ -30,29 +30,43 @@ let send = (t, ~pos_of_key, ~dispatch) =>
       );
     WorkerClient.request(
       ~request_id,
+      ~on_checked=(_, reply) => checked(request_id, reply),
       t.batch,
       ~on_result=
-        List.iter(~f=((key, result)) =>
-          answer(
-            key,
-            UpdateResult(
-              switch (result) {
-              | Ok((r, s)) =>
-                ResultOk({
-                  result: r,
-                  state: s,
-                })
-              | Error(e) => ResultFail(e)
+        (~value_answer, results) =>
+          List.iter(results, ~f=((key, result)) =>
+            answer(
+              key,
+              switch (result, value_answer) {
+              | (Ok((result, state)), Some(reply)) =>
+                SlideValue(
+                  {
+                    result,
+                    state,
+                  },
+                  reply,
+                )
+              | (Ok((result, state)), None) =>
+                UpdateResult(
+                  ResultOk({
+                    result,
+                    state,
+                  }),
+                )
+              | (Error(e), _) => UpdateResult(ResultFail(e))
               },
-            ),
-          )
-        ),
+            )
+          ),
       ~on_timeout=
         List.iter(~f=((key, _)) =>
           answer(key, UpdateResult(ResultFail(Timeout)))
         ),
-      ~on_ack=List.iter(~f=((key, _)) => answer(key, StartStreamingEval)),
-      ~on_stream=(key, stream) =>
-      answer(key, MergeStreamingEval(stream))
+      ~on_ack=
+        List.iter(~f=((key, value: WorkerProgram.value)) =>
+          if (Option.is_none(value.input.question)) {
+            answer(key, StartStreamingEval);
+          }
+        ),
+      ~on_stream=(key, stream) => answer(key, MergeStreamingEval(stream)),
     );
   };

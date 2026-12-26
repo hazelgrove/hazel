@@ -47,6 +47,7 @@ module ServerMessage = {
 
   [@deriving (show, sexp, yojson)]
   type result = {
+    value_answer: option(Haz3lcore.PageReply.t),
     request_id: int,
     response: Response.t,
     /* Time the worker spent inside the evaluator for this batch, so the
@@ -63,7 +64,11 @@ module ServerMessage = {
     | NeedFull(ack)
     | Ack(ack)
     | Checking(ack)
-    | Checked(ack)
+    | Checked({
+        key: string,
+        request_id: int,
+        reply: option(Haz3lcore.PageReply.t),
+      })
     | Stream(stream)
     | Result(result)
     /* The worker's coverage counters so far, after each Result; see
@@ -262,6 +267,9 @@ type runtime =
 
 type model = {
   copies: Request.copies,
+  answers: list((int, Haz3lcore.PageReply.t)),
+  walk:
+    option((Request.input(Haz3lcore.Segment.t), Haz3lcore.CachedStatics.t)),
   revision: int,
   runtime,
   slice_already_scheduled: bool,
@@ -283,6 +291,8 @@ let slice_step_budget = 5000;
 let total_step_limit = 100_000_000;
 let initial_model = {
   copies: Request.empty,
+  walk: None,
+  answers: [],
   revision: 0,
   runtime: Idle,
   slice_already_scheduled: false,
@@ -323,8 +333,7 @@ let timed_eval: 'a. (unit => 'a) => 'a = f => {
   x;
 };
 
-let start_evaluation = (value: Request.value): evaluation_start => {
-  let req_value = Request.prepare(value);
+let start_prepared = (req_value: Request.prepared): evaluation_start => {
   let Request.{ expr, eval_info_map, prev } = req_value;
   switch (
     timed_eval(() =>
@@ -341,15 +350,18 @@ let start_evaluation = (value: Request.value): evaluation_start => {
   };
 };
 
+let start_evaluation = value => start_prepared(Request.prepare(value));
+
 /* All worker→client messages cross postMessage in the Active encoding
  * (see ENCODING above): posting the live value graph overflows Chrome's
  * structured clone on deep results (#2368). */
 let post_message = (msg: ServerMessage.t): unit =>
   Js_of_ocaml.Worker.post_message(Active.encode_response(msg));
 
-let post_batch_result = (request_id, completed) => {
+let post_batch_result = (~value_answer, request_id, completed) => {
   post_message(
     ServerMessage.Result({
+      value_answer,
       request_id,
       response: List.rev(completed),
       eval_time: eval_total^,
@@ -416,7 +428,59 @@ let rec evaluate_next_batch_item =
       ...model,
       runtime: Idle,
     };
-    post_batch_result(request_id, completed);
+    /* The page uses incremental entries only for the debug overlay. Keep
+       the real cache here. The page selects it by identity of the summary
+       returned with this Result, via Request.finished on both sides. */
+    let visible =
+      switch (model.walk) {
+      | Some(({ question: Some(q), _ }, _))
+          when
+            !q.show_incremental_deco
+            && List.Assoc.mem(model.answers, request_id, ~equal=Int.equal) =>
+        List.map(completed, ~f=((key, result)) =>
+          (
+            key,
+            Result.map(result, ~f=((exp, state: Language.EvaluatorState.t)) =>
+              (
+                exp,
+                {
+                  ...state,
+                  incr_eval: {
+                    ...Language.IncrEval.empty,
+                    steps: state.incr_eval.steps,
+                  },
+                },
+              )
+            ),
+          )
+        )
+      | _ => completed
+      };
+    /* The read-only value used to run Statics.mk on the page at the end
+       of every edit. It has the dynamic context and the value itself as
+       its term (the editor used to stitch it in place of parsed syntax). */
+    let value_answer =
+      switch (model.walk, completed) {
+      | (
+          Some(({ settings, question: Some(_), _ }, _)),
+          [(_, Ok((exp, _)))],
+        )
+          when List.Assoc.mem(model.answers, request_id, ~equal=Int.equal) =>
+        let checked =
+          Haz3lcore.CachedStatics.init_from_term(
+            ~settings={
+              ...settings,
+              assist: false,
+            },
+            ~is_dynamic_term=true,
+            exp,
+          );
+        Some(
+          Haz3lcore.PageReply.answer(Haz3lcore.PageReply.display, checked),
+        );
+      | _ => None
+      };
+    post_batch_result(~value_answer, request_id, visible);
     {
       ...model,
       copies: Request.finished(model.copies, request_id, completed),
@@ -425,52 +489,123 @@ let rec evaluate_next_batch_item =
     /* While this cell parses and checks, even a new request's Ack
        must wait. Always end this phase, including on a cell error. */
     post_message(Checking({ request_id: request_id }));
-    switch (
-      Fun.protect(
-        ~finally=() => post_message(Checked({ request_id: request_id })),
-        () => start_evaluation(req_value),
-      )
-    ) {
-    | exception exn =>
-      /* A preparation failure belongs to this cell. Keep its siblings running. */
-      evaluate_next_batch_item(
-        model,
-        request_id,
-        unposted,
-        [(key, error_response(exn)), ...completed],
-        remaining,
-      )
-    | CompletedImmediately(response) =>
-      evaluate_next_batch_item(
-        model,
-        request_id,
-        unposted,
-        [(key, response), ...completed],
-        remaining,
-      )
-    | Yielding(evaluation) =>
-      /* Count from the first evaluation. A long type check before it
-         must not cause another page render for a short evaluation. */
-      let unposted =
-        List.is_empty(completed)
-          ? {
-            ...unposted,
-            due: JsUtil.precise_timestamp() +. first_stream_ms,
-          }
-          : unposted;
-      let model = {
-        ...model,
-        runtime:
-          Running({
-            request_id,
-            key,
-            remaining,
-            completed,
-            evaluation,
-            unposted,
-          }),
+    let prepare = () =>
+      switch (req_value.Request.input.question) {
+      | None => (model, None, Some(Request.prepare(req_value)))
+      | Some(question) =>
+        let walk =
+          switch (model.walk) {
+          | Some((input, last))
+              when Request.same_input(input, req_value.input) => last
+          | Some((_, last)) => Request.check_program(~last, req_value)
+          | None =>
+            Request.check_program(
+              ~last=Haz3lcore.CachedStatics.empty,
+              req_value,
+            )
+          };
+        let full = Haz3lcore.PageReply.answer(question, walk);
+        let base =
+          List.find(model.answers, ~f=((id, _)) =>
+            Option.equal(Int.equal, Some(id), question.previous)
+          );
+        let reply =
+          Option.value_map(base, ~default=full, ~f=b =>
+            Haz3lcore.PageReply.difference(b, full)
+          );
+        let input =
+          Request.checks_only(req_value.input)
+            ? None
+            : Some(
+                Request.of_statics(
+                  ~prev=req_value.prev,
+                  ~pinned=req_value.input.pinned,
+                  walk,
+                ),
+              );
+        (
+          {
+            ...model,
+            walk: Some((req_value.input, walk)),
+            answers: [(request_id, full), ...Option.to_list(base)],
+          },
+          Some(reply),
+          input,
+        );
       };
-      model;
+    let prepared =
+      try(Ok(prepare())) {
+      | exn => Error(exn)
+      };
+    let (model, reply) =
+      switch (prepared) {
+      | Ok((next, reply, _)) => (next, reply)
+      | Error(_) => (model, None)
+      };
+    post_message(
+      Checked({
+        key,
+        request_id,
+        reply,
+      }),
+    );
+    if (Option.is_some(reply) && Request.checks_only(req_value.input)) {
+      evaluate_next_batch_item(
+        model,
+        request_id,
+        unposted,
+        completed,
+        remaining,
+      );
+    } else {
+      switch (
+        switch (prepared) {
+        | Error(exn) => raise(exn)
+        | Ok((_, _, Some(value))) => start_prepared(value)
+        | Ok((_, _, None)) => assert(false)
+        }
+      ) {
+      | exception exn =>
+        /* A preparation failure belongs to this cell. Keep its siblings running. */
+        evaluate_next_batch_item(
+          model,
+          request_id,
+          unposted,
+          [(key, error_response(exn)), ...completed],
+          remaining,
+        )
+      | CompletedImmediately(response) =>
+        evaluate_next_batch_item(
+          model,
+          request_id,
+          unposted,
+          [(key, response), ...completed],
+          remaining,
+        )
+      | Yielding(evaluation) =>
+        /* Count from the first evaluation. A long type check before it
+           must not cause another page render for a short evaluation. */
+        let unposted =
+          List.is_empty(completed)
+            ? {
+              ...unposted,
+              due: JsUtil.precise_timestamp() +. first_stream_ms,
+            }
+            : unposted;
+        let model = {
+          ...model,
+          runtime:
+            Running({
+              request_id,
+              key,
+              remaining,
+              completed,
+              evaluation,
+              unposted,
+            }),
+        };
+        model;
+      };
     };
   }
 and finish_current_item = (model, running, response) => {
@@ -560,7 +695,7 @@ and run_scheduled_slice = (~step_limit, model) => {
   };
 };
 
-let install_message_handler = (~step_limit=total_step_limit, ()) => {
+let install_message_handler = (~step_limit=total_step_limit, ~on_walk=?, ()) => {
   let model = ref(initial_model);
 
   /* A slice asks for the next one by a message to itself, and so lets requests
@@ -573,7 +708,15 @@ let install_message_handler = (~step_limit=total_step_limit, ()) => {
    * a later request has overtaken. */
   let channel = Js.Unsafe.new_obj(Js.Unsafe.global##.MessageChannel, [||]);
 
-  let commit = next_model => {
+  let commit = (next_model: model) => {
+    /* The retention test tags each installed cache without taking a
+       reference to the model or making it part of a message. */
+    if (!phys_equal(next_model.walk, model^.walk)) {
+      switch (on_walk, next_model.walk) {
+      | (Some(mark), Some((_, st))) => Option.iter(st.definitions, ~f=mark)
+      | _ => ()
+      };
+    };
     let should_schedule_slice =
       switch (next_model.runtime) {
       | Idle
@@ -663,6 +806,8 @@ let install_message_handler = (~step_limit=total_step_limit, ()) => {
           ...model^,
           runtime: Idle,
           revision: request_id,
+          walk: keep ? model^.walk : None,
+          answers: keep ? model^.answers : [],
           copies: keep ? model^.copies : Request.empty,
         });
       }

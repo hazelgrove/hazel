@@ -265,6 +265,13 @@ let has_function_type = (id: Id.t, info_map: PageStatics.t): bool =>
     |> Option.exists(~f=is_function_type)
   };
 
+let has_function_type = (id, info_map) =>
+  PageStatics.resolve(
+    info_map,
+    ~local=() => has_function_type(id, info_map),
+    ~remote=r => Id.Map.mem(r.functions, id),
+  );
+
 let term_spans_multiple_rows =
     (id: Id.t, data: TermData.t, measured: Measured.t): bool =>
   TermData.extreme_measures(id, data, measured)
@@ -449,12 +456,22 @@ let candidate_allowed_by_let_hole =
  * statics have been computed), short-circuit to true so the candidate
  * set isn't wiped. The downstream calculate pass will re-run this
  * filter once statics are available. */
+/* An empty set of cursor details says nothing about row candidates.
+   Only the local check can tell if the whole map was empty. */
+let can_probe = (id, info_map) =>
+  PageStatics.resolve(
+    info_map,
+    ~local=
+      () =>
+        PageStatics.count(info_map) == 0
+        || Language.Info.is_typable_term(
+             PageStatics.optional(PageStatics.lookup(id, info_map)),
+           ),
+    ~remote=r => !Id.Map.mem(r.unprobeable, id),
+  );
 let candidate_allowed_by_term_sort =
     (candidate_id: Id.t, env: selection_env): bool =>
-  PageStatics.count(env.info_map) == 0
-  || Language.Info.is_typable_term(
-       PageStatics.optional(PageStatics.lookup(candidate_id, env.info_map)),
-     );
+  can_probe(candidate_id, env.info_map);
 
 /* Never probe InfixDelimiterPrefix tiles (partial keywords like `th`
  * for `then`). These are transient typing artifacts. */

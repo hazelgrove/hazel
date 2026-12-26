@@ -1,3 +1,6 @@
+let shown_of:
+  (~dynamics: Language.Dynamics.Map.t, Zipper.t) => Language.Shown.t;
+
 /* Whether this run settles anything: a request that waits, the pin or the
    focus. */
 let is_due:

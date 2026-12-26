@@ -535,6 +535,13 @@ let function_sugar_param_anchors =
   Option.value(anchors, ~default=[]);
 };
 
+let function_sugar_param_anchors = (info_map, def_id) =>
+  PageStatics.resolve(
+    info_map,
+    ~local=() => function_sugar_param_anchors(info_map, def_id),
+    ~remote=r => Option.value(Id.Map.find(r.params, def_id), ~default=[]),
+  );
+
 /* Step into the call that a sample is the result of: when f(x) is called 5
  * times, that one, not all five. (So it is in the sample's menu and not in the
  * term's.) The function's lines get probes, the call is pinned, and the caret

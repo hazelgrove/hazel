@@ -161,6 +161,7 @@ let edit_law = {
 
 let raw = (segment): value => {
   input: {
+    question: None,
     program: Pieces(segment, Exp),
     settings: CoreSettings.on,
     ana: None,
@@ -303,7 +304,7 @@ let repair = () => {
           ~on_stream=(_, _) => (),
           ~on_timeout=_ => fail("timeout"),
           ~on_result=
-            resp =>
+            (~value_answer as _, resp) =>
               List.iter(
                 resp,
                 ~f=
@@ -376,7 +377,8 @@ let checking = () => {
             ~on_ack=_ => (),
             ~on_stream=(_, _) => (),
             ~on_timeout=_ => expired := [n, ...expired^],
-            ~on_result=_ => results := [n, ...results^],
+            ~on_result=
+              (~value_answer as _, _) => results := [n, ...results^],
           );
         let check_for = (n, f) => {
           ask(n);

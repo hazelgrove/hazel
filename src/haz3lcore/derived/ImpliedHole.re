@@ -4,6 +4,39 @@ open OptUtil.Syntax;
 /* Inspector-only information for the hole Tab would insert first. Resolve
    its owner/child slot in the completion that was actually typechecked;
    neither mint new IDs nor typecheck a speculative program here. */
+let slot = (~root, ~source, z: Zipper.t) =>
+  if (!Zipper.equal_caret(z.caret, Outer) || !Selection.is_empty(z.selection)) {
+    None;
+  } else {
+    let* chip = CompletionQuery.chip_at_caret(~root, ~seg=source, z);
+    switch (chip.delimiters) {
+    | [
+        {
+          leading_hole: true,
+          typed_len: None,
+          of_shard: Some((id, shard)),
+          _,
+        },
+        ..._,
+      ]
+        when shard > 0 =>
+      Some((id, shard))
+    | _ => None
+    };
+  };
+let resolve = (completed, (id, shard)) => {
+  let* (_, _, piece) = Segment.find_ctx(completed, id);
+  switch (piece) {
+  | Tile(t) =>
+    let* child = List.nth(t.children, Tile.child_index_before(t, shard));
+    switch (List.find(~f=p => !Piece.is_secondary(p), List.rev(child))) {
+    | Some(p) => Some(Piece.id(p))
+    | None => None
+    };
+  | _ => None
+  };
+};
+
 let at_caret =
     (
       ~root: Sort.t,
@@ -11,76 +44,39 @@ let at_caret =
       ~statics: CachedStatics.t,
       z: Zipper.t,
     )
-    : option(Language.Info.t) =>
-  /* A deferred edit can change the context even for identical source. */
-  if (!Zipper.equal_caret(z.caret, Outer) || !Selection.is_empty(z.selection)) {
+    : option(Language.Info.t) => {
+  let checked = PageStatics.of_cache(statics);
+  if (PageStatics.pending(checked)) {
     None;
   } else {
-    let* snapshot =
-      PageStatics.optional(
-        PageStatics.completion(PageStatics.of_cache(statics)),
-      );
-    /* [syntax]: the frame's segment, which the frame's other completions
-       (and usually statics) already read */
-    let source =
-      switch (syntax) {
-      | Some(syntax) => CompletionQuery.engine_seg(~syntax, z)
-      | None => MakeTerm.semantic_source(z)
+    let source = CompletionQuery.engine_seg(~syntax?, z);
+    let* request = slot(~root, ~source, z);
+    let* id =
+      switch (statics.relations) {
+      | Some(r) =>
+        let* (answered, id) = r.implied;
+        Poly.equal(request, answered) ? Some(id) : None;
+      | None =>
+        let* snapshot =
+          PageStatics.optional(PageStatics.completion(checked));
+        /* Segment.equal ignores ids. A local check must refer to this source. */
+        Poly.compare(source, snapshot.source) == 0
+          ? resolve(snapshot.completed, request) : None;
       };
-    /* Include IDs: Segment.equal deliberately ignores tile identity.
-       compare, unlike (==), skips the pieces two zips share: all but the
-       caret's ancestors. */
-    if (Poly.compare(source, snapshot.source) != 0) {
-      None; /* Includes annotation/context edits during the statics debounce. */
-    } else {
-      let* chip = CompletionQuery.chip_at_caret(~root, ~seg=source, z);
-      switch (chip.delimiters) {
-      | [
-          {
-            leading_hole: true,
-            typed_len: None,
-            of_shard: Some((id, shard)),
-            _,
-          },
-          ..._,
-        ]
-          when shard > 0 =>
-        let* (_, _, piece) = Segment.find_ctx(snapshot.completed, id);
-        switch (piece) {
-        | Tile(t) =>
-          let* child =
-            List.nth(t.children, Tile.child_index_before(t, shard));
-          switch (
-            List.find(~f=p => !Piece.is_secondary(p), List.rev(child))
-          ) {
-          | Some(p) =>
-            let* info =
-              PageStatics.optional(
-                PageStatics.lookup(
-                  Piece.id(p),
-                  PageStatics.of_cache(statics),
-                ),
-              );
-            switch (info) {
-            | InfoExp({ user_term: { term: EmptyHole, _ }, _ })
-            | InfoPat({ user_term: { term: EmptyHole, _ }, _ }) =>
-              Some(info)
-            | InfoDrv(_)
-            | InfoExp(_)
-            | InfoPat(_)
-            | InfoTyp(_)
-            | InfoTPat(_)
-            | InfoMod(_)
-            | InfoSig(_)
-            | InfoMPat(_)
-            | InfoLabel(_)
-            | Secondary(_) => None
-            };
-          | _ => None
-          };
-        | _ => None
-        };
-      | _ => None
-      };
+    let* info = PageStatics.optional(PageStatics.lookup(id, checked));
+    switch (info) {
+    | InfoExp({ user_term: { term: EmptyHole, _ }, _ })
+    | InfoPat({ user_term: { term: EmptyHole, _ }, _ }) => Some(info)
+    | InfoDrv(_)
+    | InfoExp(_)
+    | InfoPat(_)
+    | InfoTyp(_)
+    | InfoTPat(_)
+    | InfoMod(_)
+    | InfoSig(_)
+    | InfoMPat(_)
+    | InfoLabel(_)
+    | Secondary(_) => None
     };
   };
+};

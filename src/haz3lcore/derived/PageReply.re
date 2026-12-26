@@ -1,0 +1,463 @@
+open Util;
+open Language;
+module Q = PageStatics;
+let values = m => List.map(Id.Map.to_alist(m), ~f=snd);
+
+/* The page names pieces. Only the worker knows which other sites those
+   names lead to. No source segment or editor crosses in this question. */
+[@deriving sexp]
+type question = {
+  check_only: bool,
+  show_incremental_deco: bool,
+  previous: option(int),
+  probe_sites: option(list(Id.t)),
+  ancestor: option(Id.t),
+  slot: option((Id.t, int)),
+  indicated: option(Id.t),
+  nearby: list(Id.t),
+  projections: list(Id.t),
+};
+
+/* A freshly displayed value has no editing cursor. */
+let display = {
+  check_only: true,
+  show_incremental_deco: false,
+  previous: None,
+  probe_sites: None,
+  ancestor: None,
+  slot: None,
+  indicated: None,
+  nearby: [],
+  projections: [],
+};
+let question = (~source=?, editor: Editor.t) => {
+  let z = Zipper.clear_unparsed_buffer(editor.state.zipper);
+  let syntax = editor.syntax;
+  let siblings = ZipperBase.sibs_with_sel(z);
+  let (left, right) = Siblings.neighbors(Siblings.trim_secondary(siblings));
+  let piece_id = Option.map(~f=Piece.id);
+  let selection =
+    Selection.is_empty(z.selection) || Selection.is_buffer(z.selection)
+      ? None
+      : (
+        try(
+          Some(
+            Segment.root_id(
+              Segment.skel(z.selection.content),
+              z.selection.content,
+            ),
+          )
+        ) {
+        | _ => None
+        }
+      );
+  {
+    ...display,
+    check_only: false,
+    probe_sites: Id.Map.is_empty(z.refractors.multis.ids) ? None : Some([]),
+    ancestor:
+      Option.map(List.hd(z.relatives.ancestors), ~f=((ancestor, _)) =>
+        ancestor.id
+      ),
+    slot:
+      ImpliedHole.slot(
+        ~root=editor.root,
+        ~source=
+          Option.value_or_thunk(source, ~default=() =>
+            CompletionQuery.engine_seg(~syntax, z)
+          ),
+        z,
+      ),
+    indicated: Indicated.site(z),
+    nearby:
+      List.filter_opt([
+        Indicated.index(z),
+        piece_id(left),
+        piece_id(right),
+        piece_id(Siblings.neighbor(Left, z.relatives.siblings)),
+        selection,
+        Option.bind(selection, ~f=_ =>
+          TermData.get_root_id_using_ranges(
+            z.selection.content,
+            syntax.term_data,
+            syntax.measured,
+          )
+        ),
+      ])
+      @ syntax.projector_list
+      @ (
+        Editor.Model.shown(editor).bar
+        |> List.concat_map(~f=(frame: CallStack.frame) =>
+             [frame.id, ...Option.to_list(frame.fn_def_id)]
+           )
+        |> List.dedup_and_sort(~compare=Id.compare)
+      ),
+    projections:
+      Option.to_list(selection)
+      @ List.filter_map(
+          values(syntax.projectors),
+          ~f=ProjectorInfo.projection_id,
+        ),
+  };
+};
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type patch = {
+  previous: int,
+  removed: list(Id.t),
+  reuse_marks: bool,
+  contexts: list((Id.t, Id.t)),
+};
+
+[@deriving (show({ with_path: false }), sexp, yojson)]
+type t = {
+  patch: option(patch),
+  errors: list(Id.t),
+  warnings: list(Id.t),
+  details: list((Id.t, bool, Info.t)),
+  relations: CachedStatics.relations,
+};
+
+/* Contexts share the built-in suffix. Strip it once per distinct prefix
+   and reattach the local suffix at delivery. A context without this suffix
+   (e.g. a closed environment) travels unchanged. */
+let builtins = Builtins.ctx_init(Some(Int));
+let answer = (q, cache: CachedStatics.t) => {
+  let source = Q.of_cache(cache);
+  let { PageStatics.errors, warnings } = Q.marks(source);
+  let sites =
+    Option.value_map(q.indicated, ~default=Id.Map.empty, ~f=id =>
+      Id.Map.set(
+        Id.Map.empty,
+        ~key=id,
+        ~data=
+          switch (Q.sites(source, id)) {
+          | Current(_, ids) => ids
+          | Pending(_) => []
+          },
+      )
+    );
+  let collect = (ids, get) =>
+    List.fold(ids, ~init=Id.Map.empty, ~f=(map, id) =>
+      Option.value_map(get(id), ~default=map, ~f=data =>
+        Id.Map.set(map, ~key=id, ~data)
+      )
+    );
+  let sorts =
+    collect(List.concat(values(sites)), id =>
+      Q.optional(Q.sort(source, id))
+    );
+  let projections =
+    collect(q.projections, id => Q.optional(Q.projection(source, id)));
+  let implied =
+    Option.bind(q.slot, ~f=slot =>
+      Option.bind(cache.completion, ~f=snapshot =>
+        Option.map(ImpliedHole.resolve(snapshot.completed, slot), ~f=id =>
+          (slot, id)
+        )
+      )
+    );
+  let focus =
+    Option.to_list(q.indicated)
+    @ q.nearby
+    @ Option.value(q.probe_sites, ~default=[])
+    @ Id.Map.keys(cache.probe_ids);
+  let definition_bodies =
+    collect(
+      List.filter_map(focus, ~f=id => Q.optional(Q.parent(source, id))), id =>
+      Q.optional(Q.definition_body(source, id))
+    );
+  let related =
+    List.concat_map(
+      focus,
+      ~f=id => {
+        let children =
+          switch (Q.optional(Q.lookup(id, source))) {
+          | Some(InfoExp({ user_term: { term: Dot(_, label), _ }, _ }))
+          | Some(
+              InfoTyp({
+                user_term: { term: ProdProjection(_, label), _ },
+                _,
+              }),
+            ) => [
+              Label.rep_id(label),
+            ]
+          | Some(InfoExp({ user_term: { term: Parens(child), _ }, _ })) => [
+              Exp.rep_id(child),
+            ]
+          | Some(InfoExp({ user_term: { term: Ap(_, fn, _), _ }, _ })) => [
+              Exp.rep_id(fn),
+            ]
+          | _ => []
+          };
+        let parent =
+          Option.bind(Q.optional(Q.parent(source, id)), ~f=parent =>
+            switch (Q.optional(Q.lookup(parent, source))) {
+            /* A let includes the rest of the file. Its body is not a local detail. */
+            | Some(
+                InfoExp({
+                  user_term: { term: Let(_) | Seq(_) | ModuleExp(_), _ },
+                  _,
+                }),
+              ) =>
+              None
+            | _ => Some(parent)
+            }
+          );
+        children
+        @ Option.to_list(parent)
+        /* The inspector stops at the first value of a nested label.
+           A probe follows the entry chain all the way down. */
+        @ Option.to_list(
+            Option.map(
+              Q.optional(Q.entry_value(source, id)),
+              ~f=Any.rep_id,
+            ),
+          )
+        @ [ProbeTargets.entry_to_value(id, source)];
+      },
+    );
+  /* A separator can indicate a term under another of its ids. The
+     inspector can ask about the representative of the detail it got,
+     as on the space between two items of an unfinished module. */
+  let ids = focus @ related;
+  let ids =
+    ids
+    @ List.filter_map(ids, ~f=id =>
+        Option.map(Q.optional(Q.lookup(id, source)), ~f=Info.id_of)
+      );
+  let bindings = collect(ids, id => Q.optional(Q.binding(source, id)));
+  let definitions_of =
+    collect(values(bindings), binding_id =>
+      Q.optional(Q.enclosing_let_of_binding(~statics=source, ~binding_id))
+    );
+  let anchor_sites =
+    Option.is_none(q.probe_sites)
+      ? []
+      : Option.to_list(q.indicated) @ q.nearby @ Option.to_list(q.ancestor);
+  let toplevel =
+    collect(anchor_sites, id =>
+      AutoProbePerform.toplevel_def_body_id(~statics=source, ~id)
+    );
+  let probe_ids = focus @ values(definitions_of) @ values(toplevel);
+  let params =
+    collect(
+      values(toplevel)
+      @ values(definitions_of)
+      @ Option.value(q.probe_sites, ~default=[]),
+      id =>
+      switch (ProbePerform.function_sugar_param_anchors(source, id)) {
+      | [] => None
+      | args => Some(args)
+      }
+    );
+  let targets_of =
+    collect(probe_ids @ List.concat(values(params)), id =>
+      Some(ProbeTargets.target_subterm_ids(id, source))
+    );
+  /* Row layout is local. MultiProbe asks just two type questions of
+     candidates in TermData. Send the exceptions to the ordinary case
+     (a probeable non-function) only while placing or showing multis. */
+  let (functions, unprobeable) =
+    switch (q.probe_sites, cache.completion) {
+    | (Some(_), Some({ root, source: pieces, _ })) =>
+      let (_, data, _, _) = MakeTerm.syntax_data(~root, pieces);
+      Id.Map.fold(
+        data,
+        ~init=(Id.Map.empty, Id.Map.empty),
+        ~f=(~key as id, ~data as _, (functions, excluded)) =>
+        if (!MultiProbe.can_probe(id, source)) {
+          (functions, Id.Map.set(excluded, ~key=id, ~data=()));
+        } else if (MultiProbe.has_function_type(id, source)) {
+          (Id.Map.set(functions, ~key=id, ~data=()), excluded);
+        } else {
+          (functions, excluded);
+        }
+      );
+    | _ => (Id.Map.empty, Id.Map.empty)
+    };
+  let problems = errors @ warnings;
+  let ids =
+    ids
+    @ Option.to_list(Option.map(implied, ~f=snd))
+    @ values(definitions_of)
+    @ problems
+    @ List.filter_map(problems, ~f=id =>
+        ErrorSites.enclosing_parens(~info_map=source, id)
+      );
+  let strip = Ctx.retail(~from=builtins, ~onto=Ctx.empty);
+  let details =
+    Id.Map.to_alist(collect(ids, id => Q.optional(Q.lookup(id, source))))
+    |> List.map(~f=((id, info)) =>
+         switch (Info.map_ctx(strip, info)) {
+         | Some(short) => (id, true, short)
+         | None => (id, false, info)
+         }
+       );
+  {
+    patch: None,
+    errors,
+    warnings,
+    details,
+    relations: {
+      implied,
+      probe_sites: q.probe_sites,
+      targets_of,
+      toplevel,
+      params,
+      functions,
+      unprobeable,
+      definition_bodies,
+      sites,
+      sorts,
+      bindings,
+      definitions_of,
+      projections,
+    },
+  };
+};
+
+/* A hundred unchanged warnings need not send a hundred contexts on each
+   key. Diff only the selected answers against one the page has acknowledged.
+   Piece identity by itself proves nothing about a context or diagnostic. */
+let index = list =>
+  Id.Map.of_list(
+    List.map(list, ~f=((id, short, info)) => (id, (short, info))),
+  );
+let difference = ((previous, before), after) => {
+  let old = index(before.details);
+  let fresh = index(after.details);
+  let removed =
+    List.filter(Id.Map.keys(old), ~f=id => !Id.Map.mem(fresh, id));
+  let contexts = ref([]);
+  let details =
+    List.filter_map(after.details, ~f=((id, short, info) as entry) =>
+      switch (Id.Map.find(old, id)) {
+      | Some(prev) when Poly.compare(prev, (short, info)) == 0 => None
+      | _ =>
+        /* The indicated token can acquire a fresh id. Its lexical context is
+           often the same one we just sent for its parent or previous spelling. */
+        let ctx = Info.ctx_of(info);
+        let from =
+          List.find(before.details, ~f=((_, _, other)) =>
+            Poly.compare(ctx, Info.ctx_of(other)) == 0
+          );
+        switch (from) {
+        | Some((source, _, _)) =>
+          switch (
+            Info.map_ctx(
+              c => Poly.compare(c, ctx) == 0 ? Some(Ctx.empty) : None,
+              info,
+            )
+          ) {
+          | Some(smaller) =>
+            contexts := [(id, source), ...contexts^];
+            Some((id, short, smaller));
+          | None => Some(entry)
+          }
+        | None => Some(entry)
+        };
+      }
+    );
+  let reuse_marks =
+    Poly.equal(before.errors, after.errors)
+    && Poly.equal(before.warnings, after.warnings);
+  {
+    ...after,
+    patch:
+      Some({
+        previous,
+        removed,
+        reuse_marks,
+        contexts: contexts^,
+      }),
+    errors: reuse_marks ? [] : after.errors,
+    warnings: reuse_marks ? [] : after.warnings,
+    details,
+  };
+};
+let expand = (base, reply) =>
+  switch (reply.patch, base) {
+  | (None, _) => Some(reply)
+  | (Some(p), Some((revision, before))) when p.previous == revision =>
+    let old = index(before.details);
+    let kept = List.fold(p.removed, ~init=old, ~f=Id.Map.remove);
+    let contexts = Id.Map.of_list(p.contexts);
+    let all =
+      List.fold(
+        reply.details,
+        ~init=kept,
+        ~f=(map, (id, short, info)) => {
+          let info =
+            switch (Id.Map.find(contexts, id)) {
+            | None => info
+            | Some(from) =>
+              let ctx = Info.ctx_of(snd(Id.Map.find_exn(old, from)));
+              Option.value_exn(Info.map_ctx(_ => Some(ctx), info));
+            };
+          Id.Map.set(map, ~key=id, ~data=(short, info));
+        },
+      );
+    Some({
+      ...reply,
+      patch: None,
+      errors: p.reuse_marks ? before.errors : reply.errors,
+      warnings: p.reuse_marks ? before.warnings : reply.warnings,
+      details:
+        List.map(Id.Map.to_alist(all), ~f=((id, (short, info))) =>
+          (id, short, info)
+        ),
+    });
+  | _ => None
+  };
+
+let receive = (~request_id, reply, pending: CachedStatics.t) =>
+  if (!CachedStatics.outdated(pending) || pending.requested != request_id) {
+    pending;
+  } else {
+    let attach = Ctx.retail(~from=Ctx.empty, ~onto=builtins);
+    let info_map =
+      List.fold(
+        reply.details,
+        ~init=Id.Map.empty,
+        ~f=(m, (id, short, info)) => {
+          let data =
+            short ? Option.value_exn(Info.map_ctx(attach, info)) : info;
+          Id.Map.set(m, ~key=id, ~data);
+        },
+      );
+    {
+      ...pending,
+      revision: request_id,
+      touched: None,
+      relations: Some(reply.relations),
+      error_ids: reply.errors,
+      warning_ids: reply.warnings,
+      info_map,
+    };
+  };
+
+/* Only a display query may use this earlier evidence. PageStatics
+   applies the same rule to a local check and to these selected answers. */
+let waiting = (~previous=?, ~root, ~source, ~request_id, old: CachedStatics.t) =>
+  switch (previous, old.relations) {
+  | (Some(before), Some(_)) =>
+    let touched =
+      phys_equal(before, source)
+        ? Option.value(old.touched, ~default=Id.Map.empty)
+        : PageStatics.touched_between(
+            ~root,
+            ~before,
+            ~after=source,
+            old.touched,
+          );
+    {
+      ...old,
+      requested: request_id,
+      touched: Some(touched),
+    };
+  | _ => {
+      ...CachedStatics.empty,
+      requested: request_id,
+    }
+  };

@@ -70,3 +70,17 @@ let display_info: (use, Language.Id.t, t) => option(Language.Info.t);
 let display_projection: (t, Language.Id.t) => option(Language.Exp.t);
 let display_marks: t => problems;
 let display_sites: (t, Language.Id.t) => list(Language.Id.t);
+
+let resolve:
+  (t, ~local: unit => 'a, ~remote: CachedStatics.relations => 'a) => 'a;
+let sort: (t, Language.Id.t) => answer(option(Language.Sort.t));
+let display_sort: (t, Language.Id.t) => option(Language.Sort.t);
+let definition_body: (t, Language.Id.t) => answer(option(Language.Id.t));
+let touched_between:
+  (
+    ~root: Language.Sort.t,
+    ~before: Segment.t,
+    ~after: Segment.t,
+    option(Util.Id.Map.t(unit))
+  ) =>
+  Util.Id.Map.t(unit);

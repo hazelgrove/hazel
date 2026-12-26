@@ -34,6 +34,7 @@ module ServerMessage: {
   };
   [@deriving (show, sexp, yojson)]
   type result = {
+    value_answer: option(Haz3lcore.PageReply.t),
     request_id: int,
     response: Response.t,
     eval_time: Util.TimeUtil.span,
@@ -43,7 +44,11 @@ module ServerMessage: {
     | NeedFull(ack)
     | Ack(ack)
     | Checking(ack)
-    | Checked(ack)
+    | Checked({
+        key: string,
+        request_id: int,
+        reply: option(Haz3lcore.PageReply.t),
+      })
     | Stream(stream)
     | Result(result)
     | Coverage(string);
@@ -75,4 +80,6 @@ type evaluation_start =
 let incremental_min_statics: int;
 let incremental_min_prev_steps: int;
 let start_evaluation: Request.value => evaluation_start;
-let install_message_handler: (~step_limit: int=?, unit) => unit;
+let install_message_handler:
+  (~step_limit: int=?, ~on_walk: Language.Statics.cache => unit=?, unit) =>
+  unit;
