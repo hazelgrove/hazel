@@ -74,9 +74,6 @@ let cls_of_term: Grammar.exp_term('a) => cls;
    arguments' */
 let info_ids: t => list(Id.t);
 let is_fun: t => bool;
-/* The items of a module literal, the form a module value takes (not
-   looking through parens). */
-let module_items: t => option(list(Mod.t));
 /* Whether the term is itself a module (not looking through parens). */
 let is_module: t => bool;
 let ctr_name: t => option(Constructor.t);

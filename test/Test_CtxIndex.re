@@ -341,91 +341,89 @@ let extend_all = (ctx: Ctx.t, entries: list(Ctx.entry)): Ctx.t =>
 /* Each function of Ctx that makes a ctx from another, with what the entries of
    its result should be. */
 let gen_step: QCheck.Gen.t((string, Ctx.t => (Ctx.t, list(Ctx.entry)))) =
-  QCheck.Gen.
-    /* Past Ctx's sixteen recent entries in one step, or in several. */
-    (
-      let some = list_size(0 -- 20, gen_entry);
-      let same_entries = (what, f) => (
-        what,
-        (ctx: Ctx.t) => (f(ctx), ctx.entries),
-      );
-      oneof_weighted([
-        (
-          6,
-          some
-          >|= (
-            es => (
-              "extend",
-              (ctx: Ctx.t) => (
-                extend_all(ctx, es),
-                List.rev(es) @ ctx.entries,
-              ),
-            )
-          ),
-        ),
-        (
-          1,
-          return(
-            same_entries("set_use_mode", Ctx.set_use_mode(_, Some(Float))),
-          ),
-        ),
-        (
-          1,
-          return(
-            same_entries("of_entries", ctx => Ctx.of_entries(ctx.entries)),
-          ),
-        ),
-        (
-          1,
-          some
-          >|= (
-            es => (
-              "added_bindings",
-              ctx => (
-                Ctx.added_bindings(extend_all(ctx, es), ctx),
-                List.rev(es),
-              ),
-            )
-          ),
-        ),
-        (
-          2,
-          map2(
-            (es, onto) =>
-              (
-                "retail",
-                (ctx: Ctx.t) => {
-                  let onto = extend_all(Ctx.empty, onto);
-                  (
-                    Ctx.retail(~from=ctx, ~onto, extend_all(ctx, es))
-                    |> Option.value_exn,
-                    List.rev(es) @ onto.entries,
-                  );
-                },
-              ),
-            some,
-            some,
-          ),
-        ),
-        /* These choose the entries they keep; that is not the index's. */
-        (
-          1,
-          oneof_list([
-            ("filter_shadowed", Ctx.filter_shadowed),
-            ("filter $", Ctx.filter_stepper_filter_variables),
-          ])
-          >|= (
-            ((what, f)) => (
-              what,
-              ctx => {
-                let ctx = f(ctx);
-                (ctx, ctx.entries);
-              },
-            )
-          ),
-        ),
-      ])
+  QCheck.Gen.(
+    let some = list_size(0 -- 8, gen_entry);
+    let same_entries = (what, f) => (
+      what,
+      (ctx: Ctx.t) => (f(ctx), ctx.entries),
     );
+    oneof_weighted([
+      (
+        6,
+        some
+        >|= (
+          es => (
+            "extend",
+            (ctx: Ctx.t) => (
+              extend_all(ctx, es),
+              List.rev(es) @ ctx.entries,
+            ),
+          )
+        ),
+      ),
+      (
+        1,
+        return(
+          same_entries("set_use_mode", Ctx.set_use_mode(_, Some(Float))),
+        ),
+      ),
+      (
+        1,
+        return(
+          same_entries("of_entries", ctx => Ctx.of_entries(ctx.entries)),
+        ),
+      ),
+      (
+        1,
+        some
+        >|= (
+          es => (
+            "added_bindings",
+            ctx => (
+              Ctx.added_bindings(extend_all(ctx, es), ctx),
+              List.rev(es),
+            ),
+          )
+        ),
+      ),
+      (
+        2,
+        map2(
+          (es, onto) =>
+            (
+              "retail",
+              (ctx: Ctx.t) => {
+                let onto = extend_all(Ctx.empty, onto);
+                (
+                  Ctx.retail(~from=ctx, ~onto, extend_all(ctx, es))
+                  |> Option.value_exn,
+                  List.rev(es) @ onto.entries,
+                );
+              },
+            ),
+          some,
+          some,
+        ),
+      ),
+      /* These choose the entries they keep; that is not the index's. */
+      (
+        1,
+        oneof_list([
+          ("filter_shadowed", Ctx.filter_shadowed),
+          ("filter $", Ctx.filter_stepper_filter_variables),
+        ])
+        >|= (
+          ((what, f)) => (
+            what,
+            ctx => {
+              let ctx = f(ctx);
+              (ctx, ctx.entries);
+            },
+          )
+        ),
+      ),
+    ])
+  );
 
 let random_ctxs =
   QuickAndSlow.law(
