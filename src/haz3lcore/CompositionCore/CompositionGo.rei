@@ -43,11 +43,7 @@ module Local: {
       list(Piece.t);
     let normalize_top_level_whitespace:
       (~before: list(Piece.t)=?, Segment.t) => Segment.t;
-    let is_semi: Piece.t => bool;
-    let is_space: Piece.t => bool;
     let is_mod_body: Tile.t => bool;
-    let clean_member_separators:
-      (~before: list(Piece.t)=?, Segment.t) => Segment.t;
     let normalize_member_whitespace:
       (~before: list(Piece.t)=?, Segment.t) => Segment.t;
     let normalize_module_bodies:

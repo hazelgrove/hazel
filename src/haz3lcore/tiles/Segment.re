@@ -60,7 +60,17 @@ and piece_equiv_mod_grout = (~mold_sorts, a: Piece.t, b: Piece.t): bool =>
         };
       };
     Id.equal(ta.id, tb.id)
-    && Tile.label(ta) == Tile.label(tb)
+    && (
+      Tile.label(ta) == Tile.label(tb)
+      /* After a missing member separator the editor can still be
+         waiting for an in. The printed member has the same written
+         delimiters but its form never expects that in. */
+      || !mold_sorts
+      && Tile.is_definition_form(ta)
+      && Sort.equal(tb.sort, Mod)
+      && Form.is_member_label(Tile.label(tb))
+      && Tile.effective_label(ta) == Tile.label(tb)
+    )
     && mold_eq(Tile.mold(ta), Tile.mold(tb))
     && ta.shards == tb.shards
     && List.length(ta.children) == List.length(tb.children)

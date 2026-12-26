@@ -2061,51 +2061,6 @@ let has_tile =
       | Grout(_)
       | Secondary(_) => false,
   );
-/* After a missing semicolon, typing can have opened a declaration as
-   an expression awaiting `in`. Its scope can even extend over later
-   semicolons. Give the opener the same form it would have at the start
-   of an item, before completing any missing delimiters. Keep the grout
-   marking the gap. MemberLines already decides whether an indented
-   line continues the previous expression. Leave that decision intact. */
-let module_items = (seg: Segment.t): Segment.t => {
-  let ((_, _, changed), items) =
-    List.fold_map(
-      seg,
-      ~init=(false, false, false),
-      ~f=((at_item, newline, changed), p: Piece.t) =>
-      switch (p) {
-      | Secondary(_) => (
-          (at_item, newline || Piece.is_linebreak(p), changed),
-          p,
-        )
-      | Grout(g) => ((Poly.equal(g.shape, Concave), newline, changed), p)
-      | Tile(t)
-          when
-            at_item
-            && !newline
-            && Tile.is_definition_form(t)
-            && Tile.has_end(Left, t)
-            && !Tile.has_end(Right, t) =>
-        switch (Form.Expansion.try_get(Mod, Tile.token(t, 0))) {
-        | Some((label, _)) =>
-          let (form, sort) = Form.classify_label(Mod, label);
-          (
-            (false, false, true),
-            Piece.Tile({
-              ...t,
-              form,
-              sort,
-            }),
-          );
-        | None => ((false, false, changed), p)
-        }
-      | Tile(_)
-      | Projector(_) => ((false, false, changed), p)
-      }
-    );
-  changed ? Segment.remold(items, Mod) : seg;
-};
-
 /* SEQUENTIAL MATERIALIZATION: complete ONE tile per partition per
    pass — strongest evidence first (witness > junction > fallback),
    weak ties innermost-first — then recurse on the result. The
@@ -2654,7 +2609,7 @@ and complete_segment_deep =
     )
     : completion_result => {
   let seg = Segment.take_back(~sort, seg);
-  let seg = Sort.equal(sort, Mod) ? module_items(seg) : seg;
+  let seg = Sort.equal(sort, Mod) ? ItemSpans.module_items(seg) : seg;
   /* each child on the line of its tile, at [level]; a member list at its
      module's member level */
   let complete_children = (~level, t: Tile.t): list(completion_result) =>
@@ -3243,10 +3198,14 @@ let units_of =
   if (List.is_empty(Segment.incomplete_tiles(level))
       && !has_bare_rule(~sort, level)) {
     items;
-  } else if (!phys_equal(Segment.take_back(~sort, level), level)) {
+  } else if (!phys_equal(Segment.take_back(~sort, level), level)
+             || Sort.equal(sort, Mod)
+             && !phys_equal(ItemSpans.module_items(level), level)) {
     [
-      /* A later shard reclaims a delimiter in an earlier item.
-         Complete them together so it can reach that far. */
+      /* A later shard can reclaim a delimiter in an earlier item.
+         Likewise, an opener after a gap can become a member head,
+         changing the sort and separators of the following lines.
+         Complete them together so the repair can reach that far. */
       level,
     ];
   } else {

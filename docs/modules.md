@@ -218,7 +218,10 @@ definition. In `{let x=1 2}`, both operands belong to the body of `x`.
 `ItemSpans.grouped_body` keeps them together for parsing, layout and the outline.
 
 In `{let x=10 let y=3}`, the second `let` can open as an expression awaiting
-`in`. At a gap on the same line, `CanonicalCompletion` looks up that opener
+`in`. At a gap on the same line, `ItemSpans.module_items` looks up that opener
 among the module forms. Both definitions survive and the missing semicolon
 stays marked. On a new line, `MemberLines` decides by indentation whether
-the line continues the previous member.
+the line continues the previous member. Recovering an opener can change how
+the following lines are read. In that case completion keeps the level together.
+Cells use the recovered boundaries to cut the original pieces, so joining
+them preserves the editor's exact spelling and caret.
