@@ -79,34 +79,14 @@ let rec named_by = (m: StaticsBase.Map.t, e: Exp.t): named => {
     }
   | (Parens(inner), _) => named_by(m, inner)
   | (Module(items), _) =>
-    /* Read the definitions at their own scopes. Only the last binding of
-       each label is exported. A signature on a member breaks an alias. */
-    let exports = ModuleHelpers.exported_names(items);
     Members(
       List.concat_map(items, ~f=item =>
-        switch (
-          Mod.binder(item),
-          Mod.def(item),
-          Id.Map.find(exports, Mod.rep_id(item)),
-        ) {
-        | (
-            Some({ term: Var(_), _ }),
-            Some(Exp(e)),
-            Some({ values: [label], _ }),
-          ) =>
-          switch (named_by(m, e)) {
-          | Module(path) => [([label], path)]
-          | Members(paths) =>
-            List.map(paths, ~f=((labels, path)) =>
-              ([label, ...labels], path)
-            )
-          | Nothing
-          | Parts(_) => []
-          }
+        switch (StaticsBase.Map.lookup(Mod.rep_id(item), m)) {
+        | Some(InfoMod({ exported_modules, _ })) => exported_modules
         | _ => []
         }
       ),
-    );
+    )
   | (Tuple(entries), Some({ label_inference, elab_syn_ty, _ })) =>
     switch (
       as_matched(~rep_id=Exp.rep_id, label_inference, entries),
@@ -228,6 +208,26 @@ let rec depth = (path: Typ.t): int =>
   | _ => 0
   };
 
+/* Binding an item already found the paths of all the parts of its
+   pattern. Keep those of exported modules while their context is here,
+   including a fresh name for a module with no other name. */
+let exported = (ctx, entries) =>
+  List.concat_map(entries, ~f=((label, entry: Ctx.var_entry)) =>
+    Typ.is_module(ctx, entry.typ)
+      ? [
+        (
+          [label],
+          Option.value_or_thunk(entry.stands_for, ~default=() =>
+            Typ.temp(Var(entry.name))
+          ),
+        ),
+        ...List.map(entry.member_aliases, ~f=((labels, path)) =>
+             ([label, ...labels], path)
+           ),
+      ]
+      : []
+  );
+
 let note =
     (
       ~ctx: Ctx.t,
@@ -256,20 +256,13 @@ let note =
     };
   let all =
     paths_of_vars(m_pat, pat, named) |> List.filter(~f=Fn.non(is_declared));
-  let members =
-    List.filter_map(
-      all,
-      ~f=
-        fun
-        | (x, Members(paths)) =>
-          Some((
-            x,
-            None,
-            None,
-            List.filter(paths, ~f=((_, p)) => is_bound(p)),
-          ))
-        | _ => None,
-    );
+  /* The first name for a module that has gone out of scope owns it.
+     This works equally for a variable and a member exported as P.I. */
+  let name_path = (own, path, destination) => {
+    let named = by_name(own, path);
+    is_bound(named) || !Typ.equal(named, path)
+      ? (own, Some(named)) : ([(path, destination()), ...own], None);
+  };
   let paths =
     List.filter_map(
       all,
@@ -283,18 +276,44 @@ let note =
        );
   /* [own]: the paths of modules that are gone, each with the first name bound
      to it here, which is that of a module of its own. */
-  let (_, notes) =
-    List.fold(
-      paths, ~init=([], seals @ members), ~f=((own, notes), (x, path)) =>
+  let (own, notes) =
+    List.fold(paths, ~init=([], seals), ~f=((own, notes), (x, path)) =>
       switch (Ctx.lookup_var_named(scope, x)) {
-      /* What does not fit where it is bound is no module there. */
-      | Some({ typ, _ }) when !Typ.is_module(scope, typ) => (own, notes)
+      | Some({ name, typ, _ }) when Typ.is_module(scope, typ) =>
+        let (own, alias) = name_path(own, path, () => Typ.temp(Var(name)));
+        (
+          own,
+          Option.value_map(alias, ~default=notes, ~f=path =>
+            [(name, Some(path), None, []), ...notes]
+          ),
+        );
+      | Some(_)
       | None => (own, notes)
-      | Some({ name, _ }) =>
-        let named = by_name(own, path);
-        is_bound(named) || !Typ.equal(named, path)
-          ? (own, [(name, Some(named), None, []), ...notes])
-          : ([(path, Var(name) |> Typ.temp), ...own], notes);
+      }
+    );
+  let (_, notes) =
+    List.fold(all, ~init=(own, notes), ~f=((own, notes), (x, named)) =>
+      switch (named) {
+      | Members(paths) =>
+        let (own, aliases) =
+          List.fold_map(
+            paths,
+            ~init=own,
+            ~f=(own, (labels, path)) => {
+              let (own, alias) =
+                name_path(own, path, () =>
+                  Typ.project(Typ.temp(Var(x)), labels)
+                );
+              (own, Option.map(alias, ~f=path => (labels, path)));
+            },
+          );
+        switch (List.filter_opt(aliases)) {
+        | [] => (own, notes)
+        | aliases => (own, [(x, None, None, aliases), ...notes])
+        };
+      | Module(_)
+      | Parts(_)
+      | Nothing => (own, notes)
       }
     );
   Ctx.note_modules(notes, scope);

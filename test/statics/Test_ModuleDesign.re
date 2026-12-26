@@ -2556,13 +2556,17 @@ let rec without_faults = (members: list(member)): list(member) =>
   );
 
 /* A right module, and a value of it at a type of it: as often as not its own. */
+type alias_route =
+  | Direct
+  | Projected
+  | Together;
 type second_names = {
   members: list(member),
   ty: string,
   x: string,
   bind: (string, string, string => string) => string,
   place: int,
-  nested: bool,
+  route: alias_route,
   binders: (string, string),
 };
 let gen_second_names: QCheck.Gen.t(second_names) = {
@@ -2573,7 +2577,7 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
   and+ x = int_range(0, 9)
   and+ (_, bind) = oneof_list(binders)
   and+ place = int_range(0, 4)
-  and+ nested = bool
+  and+ route = oneof_list([Direct, Projected, Together])
   and+ first = oneof_list(["module B", "let b"])
   and+ second = oneof_list(["module C", "let c"]);
   let members = [
@@ -2605,47 +2609,67 @@ let gen_second_names: QCheck.Gen.t(second_names) = {
     x: own ? "s" : nth(values, x),
     bind,
     place,
-    nested,
+    route,
     binders: (first, second),
   };
 };
 
-/* A second path can also be a member of another module. */
-let with_alias = (~nested, binder, name, body) => {
-  let (prefix, path) =
-    nested
-      ? ("module P = { module Inner = " ++ name ++ " } in ", "P.Inner")
-      : ("", name);
+let with_alias = (binder, name, body) => {
   let alias = List.last_exn(String.split(binder, ~on=' '));
-  prefix ++ binder ++ " = " ++ path ++ " in " ++ body(alias);
+  binder ++ " = " ++ name ++ " in " ++ body(alias);
+};
+
+/* Two names may leave the original name's scope together. The module
+   that carries them has no signature of its own. */
+let with_names = (drawn: second_names, signature, body, use) => {
+  let (first, _) = drawn.binders;
+  switch (drawn.route) {
+  | Together =>
+    "module P = (module Local : "
+    ++ signature
+    ++ " = "
+    ++ body
+    ++ " in { module I = Local; module J = Local }) in "
+    ++ with_alias(first, "P.J", use("P.I", _))
+  | Direct
+  | Projected =>
+    drawn.bind(signature, body, name =>
+      switch (drawn.route) {
+      | Projected =>
+        "module P = { module Inner = "
+        ++ name
+        ++ " } in "
+        ++ with_alias(first, "P.Inner", use(name, _))
+      | Direct
+      | Together => with_alias(first, name, use(name, _))
+      }
+    )
+  };
 };
 
 /* The module, a second name for it and a third for that; and in their scope the
    value by the [value]th name at the type by the [at]th. */
 let by_names =
     (
-      { members, ty, x, bind, place, nested, binders: (first, second) },
+      { members, ty, x, place, binders: (_, second), _ } as drawn,
       ~at: int,
       ~value: int,
     )
     : string => {
   let signature = signature_text(members);
-  bind(signature, module_text([], members), name =>
-    with_alias(~nested, first, name, b =>
-      with_alias(
-        ~nested=false,
-        second,
-        b,
-        c => {
-          let names = [name, b, c];
-          List.nth_exn(
-            used_at(~signature, ~ty, ~x),
-            place,
-            ~at=List.nth_exn(names, at),
-            ~value=List.nth_exn(names, value),
-          );
-        },
-      )
+  with_names(drawn, signature, module_text([], members), (name, b) =>
+    with_alias(
+      second,
+      b,
+      c => {
+        let names = [name, b, c];
+        List.nth_exn(
+          used_at(~signature, ~ty, ~x),
+          place,
+          ~at=List.nth_exn(names, at),
+          ~value=List.nth_exn(names, value),
+        );
+      },
     )
   );
 };
