@@ -2672,6 +2672,7 @@ and uexp_to_info_map =
                | DrvQuoteTy(_)
                | Var(_)
                | List(_)
+               | Named(_)
                | Arrow(_)
                | Sum(_)
                | Prod(_)
@@ -2980,8 +2981,10 @@ and uexp_to_info_map =
     | Seq(e1, e2) =>
       let (e1, e1_elab, m) = go(~ana=syn, e1, m);
       let (e2, e2_elab, m) = go(~ana, e2, m);
+      /* (Cyrus's review of #2873, bug 1) a bind when m is an action by its
+         type: StaticsBase.seq_elab, kept out of this function (see there) */
       add(
-        ~elab_term=Seq(e1_elab, e2_elab) |> rewrap,
+        ~elab_term=seq_elab(ctx, e1.elab_syn_ty, e1_elab, e2_elab) |> rewrap,
         ~elab_syn_ty=e2.elab_syn_ty,
         ~syn_ty=e2.syn_ty,
         ~marks=[],
@@ -3887,6 +3890,16 @@ and uexp_to_info_map =
              monad its context is in: else the `do` over it would stay a
              bare node that neither runner runs. */
           | (None, Unknown(_)) => BuiltinsADT.monad_of_typ(cmd_ana)
+          /* (Matthew and Cyrus, 12-24) a JS(T) computation in a livelit's
+             init or update is a command of its UpdateCmd, of answer T: the
+             runner walks it (UpdateCmdRunner.run_cmd) */
+          | (None, Named("JS", [a])) =>
+            switch (BuiltinsADT.monad_of_typ(cmd_ana)) {
+            | Some((BuiltinsADT.UpdateMonad, _)) =>
+              Some((BuiltinsADT.UpdateMonad, a))
+            | Some((BuiltinsADT.ViewMonad, _))
+            | None => None
+            }
           | (None, _) => None
           };
         };
@@ -6214,6 +6227,7 @@ and resolved_utyp_to_info_map =
     | Atom(_)
     | DrvQuoteTy(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | Sum(_)
     | Prod(_)
@@ -6396,6 +6410,7 @@ and resolved_utyp_to_info_map =
         | Atom(_)
         | DrvQuoteTy(_)
         | List(_)
+        | Named(_)
         | Arrow(_)
         | Sum(_)
         | Prod(_)
@@ -6440,6 +6455,7 @@ and resolved_utyp_to_info_map =
         | DrvQuoteTy(_)
         | Var(_)
         | List(_)
+        | Named(_)
         | Arrow(_)
         | Sum(_)
         | Prod(_)
@@ -6598,6 +6614,14 @@ and resolved_utyp_to_info_map =
   | Splice(t) =>
     let (t, m) = go(t, m);
     add(~ty=Splice(t.ty) |> rewrap, m);
+  /* Cell(T), JS(T): the parameters are types; MakeTerm made this only for a name in
+     Typ.parameterized */
+  | Named(name, ts) =>
+    let (ts, m) = map_m(go, ts, m);
+    add(
+      ~ty=Named(name, List.map(~f=(t: Info.typ) => t.ty, ts)) |> rewrap,
+      m,
+    );
   | Arrow(t1, t2) =>
     let (t1, m) = go(t1, m);
     let (t2, m) = go(t2, m);
@@ -6630,6 +6654,7 @@ and resolved_utyp_to_info_map =
       | ProdProjection(_)
       | ProdExtension(_)
       | Sig(_)
+      | Named(_)
       | TypeMember(_) => TypeExpected
       };
     let (ts, m) =

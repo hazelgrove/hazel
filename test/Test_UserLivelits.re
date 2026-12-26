@@ -2235,6 +2235,116 @@ let abstract_expansion_hides_the_model = () => {
   );
 };
 
+/* (Matthew and Cyrus, 12-24) The JS monad. A JS(T) runs only in a
+   livelit's init and update, which the livelit runner performs: it walks a
+   JS computation as it walks UpdateCmd's commands, and a JS bind's first
+   part may be one of those commands. */
+let runs_to = (cmd: string): (Exp.t, list(Haz3lcore.SpliceStore.effect)) =>
+  switch (Haz3lcore.UpdateCmdRunner.run(run(cmd))) {
+  | Error(e) => fail(cmd ++ " did not run: " ++ e)
+  | Ok(r) => r
+  };
+
+let runner_runs_js = () => {
+  let (v, effects) =
+    runs_to(
+      "let a = floats32(1) in bind(set(cell(a, 0), 2.), fun _ -> bind(get(cell(a, 0)), fun x -> pure(x +. 1.)))",
+    );
+  check(dhexp_typ, "the computation's answer", run("3."), v);
+  check(int, "no splice effects", 0, List.length(effects));
+  let (v, _) =
+    runs_to(
+      "let a = floats32(3) in bind(each(0, 3, fun i -> set(cell(a, i), 2.)), fun _ -> get(cell(a, 2)))",
+    );
+  check(dhexp_typ, "each, walked by the runner", run("2."), v);
+};
+
+let js_bind_over_commands = () => {
+  let ref_of = (model: Exp.t) =>
+    switch (Haz3lcore.UpdateCmdRunner.foreign_ref(model)) {
+    | Some(r) => r
+    | None => fail("the model is not a ForeignRef")
+    };
+  let (model, _) =
+    runs_to(
+      "bind(foreign_new(1), fun r -> bind(foreign_set(r, 5), fun _ -> pure(r)))",
+    );
+  let (id, _) = ref_of(model);
+  check(
+    option(dhexp_typ),
+    "foreign_set in a JS bind wrote the store",
+    Some(run("5")),
+    ForeignStore.find(id),
+  );
+  let (_, effects) =
+    runs_to("bind(new_splice((IntT, Some(IntLit(3)))), fun r -> pure(r))");
+  check(
+    int,
+    "new_splice in a JS bind made one splice",
+    1,
+    List.length(
+      List.filter(
+        effects,
+        ~f=
+          fun
+          | Haz3lcore.SpliceStore.New(_) => true
+          | _ => false,
+      ),
+    ),
+  );
+  let (model, _) =
+    runs_to(
+      "do r <- foreign_new(1) in bind(foreign_set(r, 7), fun _ -> pure(r))",
+    );
+  let (id, _) = ref_of(model);
+  check(
+    option(dhexp_typ),
+    "a command's continuation answering a JS computation",
+    Some(run("7")),
+    ForeignStore.find(id),
+  );
+};
+
+let js_def = "{
+type Model = Int;
+type Action = Int;
+type Expansion = Int;
+let init = pure(1);
+let update = fun m -> fun a ->
+  let r : JS(Model) = bind(foreign_new(a), fun _ -> pure(m + a)) in r;
+let view = fun m -> Pure(Html.text(\"\"));
+let expand = Functional(fun m -> m)
+}";
+
+let js_typechecks = () => {
+  let marks_of = (text: string) => {
+    let (m, _) = statics(text);
+    Id.Map.fold(m, ~init=[], ~f=(~key as _, ~data as info, acc) =>
+      switch ((info: Info.t)) {
+      | InfoExp({ marks, _ }) when marks != [] =>
+        acc @ List.map(marks, ~f=Mark.show)
+      | _ => acc
+      }
+    );
+  };
+  check(
+    list(string),
+    "init and update answering JS(Model)",
+    [],
+    marks_of("let ^c = " ++ js_def ++ " in 1"),
+  );
+  check(
+    list(string),
+    "an UpdateCmd command as JS bind's first part",
+    [],
+    marks_of(
+      "let m : JS(ForeignRef) = bind(foreign_new(1), fun r -> pure(r)) in m",
+    ),
+  );
+  let (model, _) = runs_to("let ^c = " ++ js_def ++ " in ^c.init");
+  check(dhexp_typ, "init, a JS computation, runs", run("1"), model);
+};
+
 let tests = [
   (
     "UserLivelits",
@@ -2410,6 +2520,21 @@ let tests = [
         "a read of a query elaborates to foreign_query",
         `Quick,
         query_elaborates,
+      ),
+      test_case(
+        "the livelit runner runs a JS computation",
+        `Quick,
+        runner_runs_js,
+      ),
+      test_case(
+        "a JS bind runs UpdateCmd's commands",
+        `Quick,
+        js_bind_over_commands,
+      ),
+      test_case(
+        "JS(T) and UpdateCmd(T) are consistent",
+        `Quick,
+        js_typechecks,
       ),
     ],
   ),

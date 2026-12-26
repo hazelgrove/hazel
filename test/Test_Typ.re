@@ -1097,6 +1097,7 @@ let unshadow_tests = {
           | Rec(_)
           | Parens(_)
           | Projector(_)
+          | Named(_)
           | Splice(_)
           | List(_)
           | TupLabel(_)
@@ -1289,6 +1290,7 @@ let references = (ty: Typ.t): list(reference) => {
     | ProofOf(_)
     | Parens(_)
     | Projector(_)
+    | Named(_)
     | Splice(_)
     | List(_)
     | TupLabel(_)
@@ -3696,7 +3698,8 @@ let binder_property_tests = {
     | List(body)
     | ProdProjection(body, _) => [body]
     | Arrow(a, b) => [a, b]
-    | Prod(tys) => tys
+    | Prod(tys)
+    | Named(_, tys) => tys
     | Sig(s) =>
       List.filter_map(Sig.items(s), ~f=item =>
         switch (Sig.member_of_item(item)) {
@@ -3809,6 +3812,7 @@ let binder_property_tests = {
       | ProdProjection(_)
       | ProdExtension(_)
       | List(_)
+      | Named(_)
       | Arrow(_)
       | Prod(_)
       | Sig(_) => []
@@ -3880,6 +3884,7 @@ let binder_property_tests = {
       | ProdProjection(_)
       | ProdExtension(_)
       | List(_)
+      | Named(_)
       | Arrow(_)
       | Prod(_)
       | Sig(_) => List.concat_map(children(ty), ~f=go(bound))

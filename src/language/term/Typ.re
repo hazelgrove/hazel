@@ -17,6 +17,7 @@ type cls =
   | ExplicitNonlabel
   | Sum
   | List
+  | Named
   | Var
   | Constructor // Constructor does not exist on Typ.term it's being used here as a hack for the cursors inspector
   /* Classes statics gives a module path's parts, not term forms: a path's
@@ -115,6 +116,44 @@ let hole = (tms: list(TermBase.Any.t)): TermBase.Typ.term =>
   | [_, ..._] => Unknown(Hole(MultiHole(tms)))
   };
 
+/* the builtin type constructors that take parameters, by name and
+   number of parameters: Name(T) in type position, outside a sum, is Named(Name, [T]) (MakeTerm). Add a name
+   here to give it the parameterized form. */
+let parameterized: list((string, int)) = [
+  ("Cell", 1),
+  ("JS", 1),
+  /* a record that can be written, Obj(T), T its record type; an action with a scope s,
+     ST(s, T); an array made in a scope, Floats32In(s), and a cell of one, CellIn(s, T) */
+  ("Obj", 1),
+  ("ST", 2),
+  ("Floats32In", 1),
+  ("CellIn", 2),
+];
+let parameterized_arity = (name: string): option(int) =>
+  List.Assoc.find(parameterized, name, ~equal=String.equal);
+
+/* (Matthew and Cyrus, 12-24) The answer type T of a livelit's UpdateCmd(T),
+   as BuiltinsADT.update_cmd builds it: a Rec bound by `$UpdateCmd`, a name
+   no program can write, whose Pure arm carries T (BuiltinsADT.monad_of_typ
+   reads it the same way). JS(T) generalizes that monad, so the two are
+   consistent where their answers are (meet, below). */
+let update_cmd_payload = (ty: TermBase.Typ.t): option(TermBase.Typ.t) =>
+  switch (ty.term) {
+  | Rec(tp, { term: Sum(variants), _ }) =>
+    switch (Option.bind(TPat.tyvar_of_utpat(tp), ~f=TyVar.as_written)) {
+    | Some("$UpdateCmd") =>
+      List.find_map(variants, ~f=(v: ConstructorMap.variant(TermBase.Typ.t)) =>
+        switch (v) {
+        | Variant("Pure", _, Some(payload)) => Some(payload)
+        | Variant(_)
+        | BadEntry(_) => None
+        }
+      )
+    | _ => None
+    }
+  | _ => None
+  };
+
 let cls_of_term: Grammar.typ_term('a) => cls =
   fun
   | Unknown(Hole(Invalid(_))) => Invalid
@@ -125,6 +164,7 @@ let cls_of_term: Grammar.typ_term('a) => cls =
   | Atom(c) => Atom(c)
   | DrvQuoteTy(_) => DrvQuoteTy
   | List(_) => List
+  | Named(_) => Named
   | Arrow(_) => Arrow
   | Var(_) => Var
   | Prod(_) => Prod
@@ -158,6 +198,7 @@ let show_cls: cls => string =
   | ModuleProjection => "Module projection"
   | ModuleMember => "Module member"
   | List => "List type"
+  | Named => "Builtin type"
   | Arrow => "Function type"
   | Prod => "Tuple type"
   | TupLabel => "Tuple item type"
@@ -185,6 +226,7 @@ let rec is_arrow = (typ: t) => {
   | Atom(_)
   | DrvQuoteTy(_)
   | List(_)
+  | Named(_)
   | Label(_)
   | ExplicitNonlabel
   | Prod(_)
@@ -208,6 +250,7 @@ let is_sig = (typ: t): bool =>
   | Atom(_)
   | DrvQuoteTy(_)
   | List(_)
+  | Named(_)
   | Label(_)
   | ExplicitNonlabel
   | Prod(_)
@@ -285,6 +328,7 @@ let rec strip_wrappers = (ty: t): t =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Prod(_)
@@ -312,6 +356,7 @@ let rec is_label_form = (ty: t): bool =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Prod(_)
@@ -342,6 +387,7 @@ let rec match_tup_optional_label = (ty: t) =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Prod(_)
@@ -405,6 +451,7 @@ let rec free_vars =
   | Projector(_, ty)
   | Splice(ty) => go(ty)
   | List(ty) => go(ty)
+  | Named(_, tys) => List.concat_map(~f=go, tys)
   | ProdExtension(t1, t2)
   | Arrow(t1, t2) => go(t1) @ go(t2)
   | Sum(sm) => ConstructorMap.free_variables(go, sm)
@@ -419,7 +466,8 @@ let rec free_vars =
         ? [] : [v]
     | (
         _,
-        Unknown(_) | Atom(_) | DrvQuoteTy(_) | List(_) | Arrow(_) | Sum(_) |
+        Unknown(_) | Atom(_) | DrvQuoteTy(_) | List(_) | Named(_) | Arrow(_) |
+        Sum(_) |
         Prod(_) |
         ExplicitNonlabel |
         Label(_) |
@@ -515,6 +563,8 @@ let rec count_unknowns = (ty: t): int =>
     )
   | Rec(_, ty) => count_unknowns(ty)
   | List(ty) => count_unknowns(ty)
+  | Named(_, tys) =>
+    List.fold_left(~f=(acc, ty) => acc + count_unknowns(ty), ~init=0, tys)
   | Parens(ty)
   | Projector(_, ty)
   | Splice(ty) => count_unknowns(ty)
@@ -571,6 +621,7 @@ let subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
       | Poly(tp, ty) => Poly(tp, go(ty)) |> rewrap
       | Rec(tp, ty) => Rec(tp, go(ty)) |> rewrap
       | List(ty) => List(go(ty)) |> rewrap
+      | Named(name, tys) => Named(name, List.map(~f=go, tys)) |> rewrap
       | Var(y) =>
         switch (binder) {
         | `TVar
@@ -598,6 +649,7 @@ let subst = (~binder: binder=`TVar, s: t, x: TPat.t, ty: t): t =>
           | Atom(_)
           | DrvQuoteTy(_)
           | List(_)
+          | Named(_)
           | Arrow(_)
           | Sum(_)
           | Prod(_)
@@ -682,6 +734,7 @@ let rec map_vars = (~depth=0, ~f: (int, TyVar.t, t) => t, ty: t): t =>
         | Projector(_)
         | Splice(_)
         | List(_)
+        | Named(_)
         | Arrow(_)
         | Prod(_)
         | TupLabel(_)
@@ -821,6 +874,8 @@ let rec has_fun = (typ: t) =>
   | Arrow(_)
   | Poly(_)
   | ProofOf(_) => true
+  /* an action is a function; a cell is held as not comparable either */
+  | Named(_) => true
   | Unknown(_)
   | Atom(_)
   | DrvQuoteTy(_)
@@ -869,6 +924,7 @@ let non_contractive = (ty: t): option(TPat.t) => {
     | Atom(_)
     | DrvQuoteTy(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | Sum(_)
     | Prod(_)
@@ -939,6 +995,7 @@ let forget_tokens = (ty: t): t =>
         | Atom(_)
         | DrvQuoteTy(_)
         | Var(_)
+        | Named(_)
         | List(_)
         | Arrow(_)
         | Sum(_)
@@ -971,6 +1028,7 @@ let rec forget_projectors = (ty: t): t =>
         | DrvQuoteTy(_)
         | Var(_)
         | List(_)
+        | Named(_)
         | Arrow(_)
         | Sum(_)
         | Prod(_)
@@ -1216,6 +1274,7 @@ let rec resolve_locals = (locals: list(local), ctx: Ctx.t, ty: t): t =>
         | TypeMember(_) => ty
         /* A multihole may hold types. */
         | Unknown(_)
+        | Named(_)
         | List(_)
         | Arrow(_)
         | Sum(_)
@@ -1350,6 +1409,7 @@ let rec name_binders = (opened: list(TyVar.t), ty: t): t =>
         | Projector(_)
         | Splice(_)
         | List(_)
+        | Named(_)
         | Arrow(_)
         | Sum(_)
         | Prod(_)
@@ -1469,6 +1529,7 @@ let show_vars_in =
     | Arrow(t1, t2) => occurrences(ctx, t1) @ occurrences(ctx, t2)
     | Sum(sm) => ConstructorMap.free_variables(occurrences(ctx), sm)
     | Prod(tys) => List.concat_map(tys, ~f=occurrences(ctx))
+    | Named(_, tys) => List.concat_map(tys, ~f=occurrences(ctx))
     | Sig(s) =>
       let items = Sig.items(s);
       let binders =
@@ -1619,6 +1680,7 @@ let var_of = (ty: t): option(TyVar.t) =>
   | Poly(_)
   | Parens(_)
   | Projector(_)
+  | Named(_)
   | Splice(_)
   | List(_)
   | TupLabel(_)
@@ -1669,6 +1731,7 @@ let rec past_ctrs =
       | Poly(_)
       | Parens(_)
       | Projector(_)
+      | Named(_)
       | Splice(_)
       | List(_)
       | TupLabel(_)
@@ -1763,6 +1826,7 @@ let written_apart_by =
     | ProofOf(_)
     | Parens(_)
     | Projector(_)
+    | Named(_)
     | Splice(_)
     | List(_)
     | TupLabel(_)
@@ -1899,6 +1963,7 @@ let rec unroll = (ty: t): option(t) =>
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Prod(_)
@@ -2028,6 +2093,7 @@ let rec path_root = (ty: t): option(TyVar.t) =>
   | ExplicitNonlabel
   | ProofOf(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Prod(_)
   | TupLabel(_)
@@ -2090,7 +2156,8 @@ let rec weak_head_normalize = (~rec_counter, ctx: Ctx.t, ty: t): t =>
              )
           |> Option.value(~default)
         | Some(
-            Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
+            Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) |
+            Arrow(_) |
             Sum(_) |
             ExplicitNonlabel |
             Label(_) |
@@ -2112,6 +2179,7 @@ let rec weak_head_normalize = (~rec_counter, ctx: Ctx.t, ty: t): t =>
       | DrvQuoteTy(_)
       | Var(_)
       | List(_)
+      | Named(_)
       | Arrow(_)
       | Sum(_)
       | Prod(_)
@@ -2154,6 +2222,7 @@ let rec weak_head_normalize = (~rec_counter, ctx: Ctx.t, ty: t): t =>
         | DrvQuoteTy(_)
         | Var(_)
         | List(_)
+        | Named(_)
         | Arrow(_)
         | Sum(_)
         | ExplicitNonlabel
@@ -2175,6 +2244,7 @@ let rec weak_head_normalize = (~rec_counter, ctx: Ctx.t, ty: t): t =>
       | DrvQuoteTy(_)
       | Var(_)
       | List(_)
+      | Named(_)
       | Arrow(_)
       | Sum(_)
       | ExplicitNonlabel
@@ -2196,6 +2266,7 @@ let rec weak_head_normalize = (~rec_counter, ctx: Ctx.t, ty: t): t =>
     | Atom(_)
     | DrvQuoteTy(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | Sum(_)
     | ExplicitNonlabel
@@ -2227,6 +2298,7 @@ and path_head = (~rec_counter, ctx: Ctx.t, t: t): option(t) =>
       | DrvQuoteTy(_)
       | Var(_)
       | List(_)
+      | Named(_)
       | Arrow(_)
       | Sum(_)
       | Prod(_)
@@ -2272,7 +2344,8 @@ and path_head = (~rec_counter, ctx: Ctx.t, t: t): option(t) =>
       | Some(Prod(tys)) =>
         project_type(tys, l) |> Option.map(~f=head_type(~rec_counter, ctx))
       | Some(
-          Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
+          Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) |
+          Arrow(_) |
           Sum(_) |
           ExplicitNonlabel |
           Label(_) |
@@ -2294,7 +2367,8 @@ and path_head = (~rec_counter, ctx: Ctx.t, t: t): option(t) =>
         _,
         {
           term:
-            Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
+            Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) |
+            Arrow(_) |
             Sum(_) |
             Prod(_) |
             ExplicitNonlabel |
@@ -2317,6 +2391,7 @@ and path_head = (~rec_counter, ctx: Ctx.t, t: t): option(t) =>
     | Atom(_)
     | DrvQuoteTy(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | Sum(_)
     | Prod(_)
@@ -2346,6 +2421,7 @@ and head_type = (~rec_counter, ctx: Ctx.t, ty: t): t => {
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | Prod(_)
@@ -2415,6 +2491,7 @@ let strengthen = (ty: t, ~path: t): t =>
   | Projector(_)
   | Splice(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Prod(_)
   | TupLabel(_)
@@ -2431,7 +2508,8 @@ let path_sig = (ctx: Ctx.t, t: t): option(ClosedSig.t(Sig.t)) =>
   switch (Option.map(path_head(~rec_counter=0, ctx, t), ~f=term_of)) {
   | Some(Sig(s)) => Some(ClosedSig.of_items(resolved_items(s)))
   | Some(
-      Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
+      Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) |
+      Arrow(_) |
       Sum(_) |
       Prod(_) |
       ExplicitNonlabel |
@@ -2455,7 +2533,8 @@ let path_prod = (ctx: Ctx.t, t: t): option(list(t)) =>
   switch (Option.map(path_head(~rec_counter=0, ctx, t), ~f=term_of)) {
   | Some(Prod(tys)) => Some(tys)
   | Some(
-      Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
+      Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) |
+      Arrow(_) |
       Sum(_) |
       ExplicitNonlabel |
       Label(_) |
@@ -2490,6 +2569,7 @@ let head_sig =
   | Projector(_)
   | Splice(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Prod(_)
   | TupLabel(_)
@@ -2537,6 +2617,7 @@ let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t) => {
             | (ProdProjection(_), None | Some(_))
             | (
                 Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) |
+                Named(_) |
                 Arrow(_) |
                 Sum(_) |
                 Prod(_) |
@@ -2558,7 +2639,8 @@ let leave_scope = (~inner: Ctx.t, ~outer: Ctx.t) => {
             };
           | (ProdProjection(_), None | Some(_))
           | (
-              Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
+              Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) |
+              Arrow(_) |
               Sum(_) |
               Prod(_) |
               ExplicitNonlabel |
@@ -2658,6 +2740,7 @@ let sig_module_member_names = (ctx: Ctx.t, items: list(Sig.t)): list(Var.t) => {
     | DrvQuoteTy(_)
     | Var(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | Sum(_)
     | ExplicitNonlabel
@@ -2714,6 +2797,8 @@ let rec normalize = (~rec_counter=0, ~expand=_ => true, ctx: Ctx.t, ty: t): t =>
   | Projector(_, t)
   | Splice(t) => normalize(ctx, t)
   | List(t) => List(normalize(ctx, t)) |> rewrap
+  | Named(name, ts) =>
+    Named(name, List.map(~f=normalize(ctx), ts)) |> rewrap
   | Arrow(t1, t2) =>
     Arrow(normalize(ctx, t1), normalize(ctx, t2)) |> rewrap
   | Prod(ts) =>
@@ -2791,7 +2876,9 @@ let fun_in = (ctx: Ctx.t, ty: t): option(fun_in) => {
         | ProdProjection(t, _) => go(~members, ctx, t)
         | Arrow(_)
         | Poly(_)
-        | ProofOf(_) =>
+        | ProofOf(_)
+        /* an action is a function; a cell is held as not comparable either */
+        | Named(_) =>
           Some({
             members,
             ty,
@@ -2891,6 +2978,10 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
           };
         same_member_names(mx, my) && members_equal(ctx, xs);
       | (List(x), List(y)) => go(ctx, x, y)
+      | (Named(n1, xs), Named(n2, ys)) =>
+        String.equal(n1, n2)
+        && List.length(xs) == List.length(ys)
+        && List.for_all2_exn(xs, ys, ~f=go(ctx))
       | (Arrow(x1, y1), Arrow(x2, y2)) =>
         go(ctx, x1, x2) && go(ctx, y1, y2)
       | (Prod(xs), Prod(ys)) =>
@@ -2914,7 +3005,8 @@ let equal_up_to_aliases = (ctx: Ctx.t, a: t, b: t): bool => {
       /* Atoms, Unknowns, Labels: compared again now that their heads are
          alias-resolved. */
       | (
-          Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Arrow(_) |
+          Unknown(_) | Atom(_) | DrvQuoteTy(_) | Var(_) | List(_) | Named(_) |
+          Arrow(_) |
           Sum(_) |
           Prod(_) |
           ExplicitNonlabel |
@@ -2991,6 +3083,7 @@ let rec close = (ctx: Ctx.t, ty: t): t => {
   | Projector(d, t) => Projector(d, close(ctx, t)) |> rewrap
   | Splice(t) => Splice(close(ctx, t)) |> rewrap
   | List(t) => List(close(ctx, t)) |> rewrap
+  | Named(name, ts) => Named(name, List.map(~f=close(ctx), ts)) |> rewrap
   | Arrow(t1, t2) => Arrow(close(ctx, t1), close(ctx, t2)) |> rewrap
   | Prod(ts) => Prod(List.map(~f=close(ctx), ts)) |> rewrap
   | TupLabel(l, t) => TupLabel(l, close(ctx, t)) |> rewrap
@@ -3131,6 +3224,7 @@ let reduced_path = (ctx: Ctx.t, ty: t): option(t) =>
     | Projector(_)
     | Splice(_)
     | List(_)
+    | Named(_)
     | Arrow(_)
     | Prod(_)
     | TupLabel(_)
@@ -3151,6 +3245,7 @@ let reduced_path = (ctx: Ctx.t, ty: t): option(t) =>
   | Projector(_)
   | Splice(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Prod(_)
   | TupLabel(_)
@@ -3253,6 +3348,21 @@ let rec meet =
     };
   | (ProdExtension(_), _) => meet'(weak_head_normalize(ctx, ty1), ty2)
   | (_, ProdExtension(_)) => meet'(ty1, weak_head_normalize(ctx, ty2))
+  /* (Matthew and Cyrus, 12-24) JS(T) and a livelit's UpdateCmd(U) meet where
+     T and U do: init and update may answer a JS computation, and a command
+     may be the first part of a JS bind. Their meet is the UpdateCmd type,
+     the one with the commands' structure. Only UpdateCmd: a view is no
+     mutation context (ViewCmd stays an open question). */
+  | (Named("JS", [t]), Rec(_))
+      when Option.is_some(update_cmd_payload(ty2)) =>
+    let* u = update_cmd_payload(ty2);
+    let+ _ = meet'(t, u);
+    ty2;
+  | (Rec(_), Named("JS", [t]))
+      when Option.is_some(update_cmd_payload(ty1)) =>
+    let* u = update_cmd_payload(ty1);
+    let+ _ = meet'(u, t);
+    ty1;
   | (Rec(tp1, body1), Rec(tp2, body2)) =>
     let tp = shared_binder(tp1, tp2);
     let o = open_binder(ctx, tp);
@@ -3323,6 +3433,13 @@ let rec meet =
     let+ ty = meet'(ty1, ty2);
     List(ty) |> temp;
   | (List(_), _) => None
+  /* invariant in each parameter, as List */
+  | (Named(n1, tys1), Named(n2, tys2))
+      when String.equal(n1, n2) && List.length(tys1) == List.length(tys2) =>
+    let* tys = ListUtil.map2_opt(meet', tys1, tys2);
+    let+ tys = Option.all(tys);
+    Named(n1, tys) |> temp;
+  | (Named(_), _) => None
   | (ProofOf(e1), ProofOf(e2)) =>
     Equality.semantic.exp(e1, e2) ? Some(ty1) : None
   | (ProofOf(_), _) => None
@@ -3537,6 +3654,10 @@ let rec match_synswitch = (t1: t, t2: t) => {
   // These might
   | (List(ty1), List(ty2)) => List(match_synswitch(ty1, ty2)) |> rewrap1
   | (List(_), _) => t1
+  | (Named(n1, tys1), Named(n2, tys2))
+      when String.equal(n1, n2) && List.length(tys1) == List.length(tys2) =>
+    Named(n1, List.map2_exn(tys1, tys2, ~f=match_synswitch)) |> rewrap1
+  | (Named(_), _) => t1
   | (Arrow(ty1, ty2), Arrow(ty1', ty2')) =>
     Arrow(match_synswitch(ty1, ty1'), match_synswitch(ty2, ty2')) |> rewrap1
   | (Arrow(_), _) => t1
@@ -3594,6 +3715,7 @@ let rec get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
       | DrvQuoteTy(_)
       | Var(_)
       | List(_)
+      | Named(_)
       | Arrow(_)
       | Prod(_)
       | ExplicitNonlabel
@@ -3616,6 +3738,7 @@ let rec get_sum_constructors = (ctx: Ctx.t, ty: t): option(sum_map) => {
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Prod(_)
   | ExplicitNonlabel
@@ -3648,6 +3771,7 @@ let rec is_syn = (ty: t): bool =>
   | Poly(_)
   | ProofOf(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Prod(_)
   | Sum(_)
@@ -3675,6 +3799,7 @@ let is_syn_switch = (ty: t): bool =>
   | Poly(_)
   | ProofOf(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Prod(_)
   | Sum(_)
@@ -3701,6 +3826,7 @@ let rec is_ana_atom = (ty: t) =>
   | Poly(_)
   | ProofOf(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Prod(_)
   | ProdProjection(_)
@@ -3728,6 +3854,7 @@ let rec is_syn_plus = (ty: t): bool =>
   | Var(_)
   | Rec(_)
   | List(_)
+  | Named(_)
   | Prod(_)
   | Sum(_)
   | ProdProjection(_)
@@ -3759,6 +3886,7 @@ let rec needs_parens = (ty: t): bool =>
   | Label(_)
   | DrvQuoteTy(_)
   | List(_) /* is already wrapped in [] */
+  | Named(_) /* its parameters are wrapped in () */
   | ProofOf(_)
   | Var(_)
   | TypeMember(_) => false
@@ -3798,6 +3926,11 @@ let rec print_written = (ty: t): string =>
   | Var(tvar) => TyVar.written(tvar)
   | TypeMember(name) => name
   | List(t) => "[" ++ print_written(t) ++ "]"
+  | Named(name, ts) =>
+    name
+    ++ "("
+    ++ String.concat(~sep=", ", List.map(~f=print_written, ts))
+    ++ ")"
   | Arrow(t1, t2) => paren_pretty_print(t1) ++ " -> " ++ print_written(t2)
   | Sum(sm) =>
     switch (sm) {
@@ -3925,7 +4058,8 @@ let all_ids = (ty: t): list(Id.t) => {
     | Splice(t)
     | Rec(_, t)
     | Poly(_, t) => collect_ann_ids(t)
-    | Prod(ts) => List.iter(~f=collect_ann_ids, ts)
+    | Prod(ts)
+    | Named(_, ts) => List.iter(~f=collect_ann_ids, ts)
     | Unknown(_)
     | Atom(_)
     | DrvQuoteTy(_)
@@ -4050,6 +4184,10 @@ let rec diff =
   | (TupLabel(_, _), _) => get_ids()
   | (List(t1), List(t2)) => diff(~ctx?, t1, t2)
   | (List(_), _) => get_ids()
+  | (Named(n1, tys1), Named(n2, tys2))
+      when String.equal(n1, n2) && List.length(tys1) == List.length(tys2) =>
+    List.map2_exn(tys1, tys2, ~f=diff(~ctx?)) |> List.concat
+  | (Named(_), _) => get_ids()
   | (ProdProjection(t1, t2), ProdProjection(t1', t2')) =>
     diff(~ctx?, t1, t1') @ diff(~ctx?, t2, t2')
   | (ProdProjection(_, _), _) => get_ids()

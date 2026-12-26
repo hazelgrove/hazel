@@ -38,6 +38,7 @@ let ctr_ana_typ =
     | DrvQuoteTy(_)
     | Var(_)
     | List(_)
+    | Named(_)
     | Sum(_)
     | Prod(_)
     | ExplicitNonlabel

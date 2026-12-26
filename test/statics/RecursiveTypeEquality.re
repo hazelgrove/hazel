@@ -61,6 +61,7 @@ let graph = ty => {
     | List(t) => put(Shape("list", [sub(t)]))
     | Arrow(a, b) => put(Shape("arrow", [sub(a), sub(b)]))
     | Prod(ts) => put(Shape("product", List.map(ts, ~f=sub)))
+    | Named(name, ts) => put(Shape("named " ++ name, List.map(ts, ~f=sub)))
     | TupLabel(a, b) => put(Shape("labelled", [sub(a), sub(b)]))
     | ProdProjection(a, b) => put(Shape("projection", [sub(a), sub(b)]))
     | ProdExtension(a, b) => put(Shape("extension", [sub(a), sub(b)]))

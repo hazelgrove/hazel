@@ -19,6 +19,7 @@ type cls =
   | ExplicitNonlabel
   | Sum
   | List
+  | Named
   | Var
   | Constructor // Constructor does not exist on Typ.term it's being used here as a hack for the cursors inspector
   /* Classes statics gives a module path's parts, not term forms: a path's
@@ -50,6 +51,14 @@ let unwrap: t => (term, term => t);
 let strip_wrappers: t => t;
 
 let rep_id: t => Id.t;
+
+/* The builtin type constructors that take parameters (Cell(T), JS(T), ...), with how many: the
+   type Named. */
+let parameterized: list((string, int));
+let parameterized_arity: string => option(int);
+/* the answer type of a livelit's UpdateCmd(T) (a Rec bound by `$UpdateCmd`),
+   which JS(T) is consistent with */
+let update_cmd_payload: t => option(t);
 
 let fresh: term => t;
 

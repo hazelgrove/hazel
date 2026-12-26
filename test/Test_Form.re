@@ -42,6 +42,8 @@ let tests = (
         testable(Fmt.(list(string)), List.equal(String.equal)),
         "form labels that are prefixes of another form's label",
         [
+          /* the action syntax's let <- in (#2873) */
+          "let <- in -> let",
           "let = -> let",
           "let = in -> let",
           "let = in -> let =",

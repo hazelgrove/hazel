@@ -86,6 +86,7 @@ let align_exp = (ctx: Ctx.t, expected_ty: Typ.t, exp: Exp.t): Exp.t => {
             | DrvQuoteTy(_)
             | Var(_)
             | List(_)
+            | Named(_)
             | Arrow(_)
             | Sum(_)
             | Prod(_)

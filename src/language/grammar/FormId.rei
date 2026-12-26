@@ -114,6 +114,9 @@ type family =
   | Impl
   | If
   | Let
+  | LetBind
+  | Index
+  | Assign
   | Bind
   | Theorem
   | TypeAlias

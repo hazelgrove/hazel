@@ -2052,8 +2052,11 @@ let clippable_guard_tests = {
            frontier moves by one label, so clippable_sort stands.
            89 -> 90: SigTypeAbstract's `["type"]` label, likewise.
            90 -> 93: the livelits' `quote`, `unquote` and `do` labels, +3
-           at Exp and +1 at Pat/Typ/TPat. */
-        "Exp 72/93 | Pat 12/93 | Typ 18/93 | TPat 7/93 | Rul 1/93",
+           at Exp and +1 at Pat/Typ/TPat.
+           93 -> 95 labels, Exp 72 -> 74: the action syntax's
+           let <- in and := , Exp-only; the other
+           frontiers unchanged, so clippable_sort stands. */
+        "Exp 74/95 | Pat 12/95 | Typ 18/95 | TPat 7/95 | Rul 1/95",
         table,
       )
     ),

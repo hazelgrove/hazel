@@ -271,6 +271,7 @@ let is_singleton_labeled_tuple = (typ: Typ.t): bool => {
   | DrvQuoteTy(_)
   | Var(_)
   | List(_)
+  | Named(_)
   | Arrow(_)
   | Sum(_)
   | ExplicitNonlabel

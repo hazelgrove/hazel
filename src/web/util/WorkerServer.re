@@ -256,6 +256,8 @@ let error_response = exn =>
 
 let evaluate_sync = (req_value: Request.value): Response.value => {
   let Request.{ expr, eval_info_map, prev, _ } = req_value;
+  /* (#2873 bug 7) each evaluation of the program its own store */
+  Language.BuiltinsAct.reset();
   switch (
     Language.Evaluator.evaluate(
       ~prev,
@@ -461,6 +463,8 @@ let timed_eval: 'a. (unit => 'a) => 'a = f => {
 let start_evaluation = (req_value: Request.value): evaluation_start => {
   let Request.{ expr, eval_info_map, prev, _ } = req_value;
   let planned = take_planned_reuse(expr);
+  /* (#2873 bug 7) each evaluation of the program its own store */
+  Language.BuiltinsAct.reset();
   switch (
     Language.Evaluator.start_yielding_evaluation(
       ~prev=wants_incremental(req_value) ? prev : Language.IncrEval.empty,

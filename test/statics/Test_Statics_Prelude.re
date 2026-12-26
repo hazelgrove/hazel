@@ -542,6 +542,7 @@ let open_signatures_of = (term: Exp.t): list(string) => {
             | DrvQuoteTy(_)
             | Var(_)
             | List(_)
+            | Named(_)
             | Arrow(_)
             | Prod(_)
             | ExplicitNonlabel

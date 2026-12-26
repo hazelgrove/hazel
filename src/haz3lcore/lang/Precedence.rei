@@ -21,6 +21,8 @@ let concat: t;
 let eqs: t;
 let and_: t;
 let or_: t;
+/* a[i] := _____ : a cell's write, at ||'s level */
+let assign: t;
 let impl: int;
 let concave_grout: int;
 let semi: t;

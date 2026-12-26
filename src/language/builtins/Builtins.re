@@ -17,6 +17,8 @@ let builtins =
   @ List.map(~f=const_builtin, BuiltinsADT.monad_ops)
   @ List.map(~f=fn_builtin, BuiltinsTupleOperations.builtins)
   @ List.map(~f=fn_builtin, BuiltinsColor.builtins)
+  /* mutable arrays, cells and actions (BuiltinsAct) */
+  @ List.map(~f=fn_builtin, BuiltinsAct.fns)
   @ [
     fn_builtin(BuiltinsADT.splice_value),
     fn_builtin(BuiltinsADT.foreign_value),
@@ -35,9 +37,13 @@ let builtins =
 let _ = to_map(builtins);
 
 let ctx_entries =
-  List.map(~f=ctx_entry_of_builtin, builtins)
+  /* the builtins of a polymorphic type (run_in and the actions with a scope)
+     quantified over their type variables */
+  List.map(~f=e => BuiltinsAct.quantify(ctx_entry_of_builtin(e)), builtins)
   @ List.map(~f=entry => Ctx.LivelitEntry(entry), Livelit.livelits)
   @ BuiltinsADT.constructor_entries
+  /* the abstract types of arrays, cells and actions */
+  @ BuiltinsAct.ctx_entries
   /* Product types, so they get no constructors -- just names the config
      slide can annotate with. */
   @ List.map(
