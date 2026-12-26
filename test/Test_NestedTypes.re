@@ -840,6 +840,7 @@ let walks = [
         );
       List.iter(
         [
+          "let a = 1 in module M = { let x = a; let _ = true } in M.x",
           "case ? | (Some(x) : + Some(Int)) => (x : {let a : Int}) end",
           "type T = + A(Int) + B in fun (x : T, (y : [proof(1 == 1)])) -> ?",
           "fun (a=x : (b=Int, ?=(c=Bool, _=Int)), ?=y) -> (a=x.b, ?=`l`, _=y)",

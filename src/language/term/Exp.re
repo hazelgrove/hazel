@@ -1303,23 +1303,50 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
     };
     continue(any);
   }
-  and exp = e =>
-    ignore(
-      map_term(
-        ~f_exp,
-        ~f_pat,
-        ~f_typ,
-        ~f_tpat=f,
-        ~f_rul=f,
-        ~f_mod=f,
-        ~f_sig=f,
-        ~f_mpat=f,
-        ~f_label=f,
-        ~f_eq,
-        ~f_any,
-        e,
-      ),
-    )
+  /* The spines of programs and the leaves of simple bindings need no
+     rebuilt nodes. A compound pattern or another form goes through
+     map_term with the same visitors. */
+  and f_mod = (continue, item: TermBase.Mod.t) =>
+    switch (item.term) {
+    | ModLet({ term: Var(_) | Wild, annotation }, def)
+    | ModRenamed(_, { term: Var(_) | Wild, annotation }, def) =>
+      note(item.annotation);
+      note(annotation);
+      exp(def);
+      item;
+    | _ => f(continue, item)
+    }
+  and exp = (e: t) =>
+    switch (e.term) {
+    | Atom(_)
+    | Var(_)
+    | EmptyHole
+    | Undefined
+    | Invalid(_) => note(e.annotation)
+    | Let({ term: Var(_) | Wild, annotation }, def, scope)
+    | Theorem({ term: Var(_) | Wild, annotation }, def, scope) =>
+      note(e.annotation);
+      note(annotation);
+      exp(def);
+      exp(scope);
+    | _ =>
+      ignore(
+        map_term(
+          ~f_exp,
+          ~f_pat,
+          ~f_typ,
+          ~f_tpat=f,
+          ~f_rul=f,
+          ~f_mod,
+          ~f_sig=f,
+          ~f_mpat=f,
+          ~f_label=f,
+          ~f_eq,
+          ~f_any,
+          e,
+        ),
+      )
+    }
   and typ = ty =>
     ignore(
       Typ.map_term(
@@ -1328,7 +1355,7 @@ let each_tag = (note: IdTagged.IdTag.t => unit, e: t): unit => {
         ~f_typ,
         ~f_tpat=f,
         ~f_rul=f,
-        ~f_mod=f,
+        ~f_mod,
         ~f_sig=f,
         ~f_mpat=f,
         ~f_label=f,
