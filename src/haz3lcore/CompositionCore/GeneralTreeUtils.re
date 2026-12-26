@@ -275,7 +275,12 @@ let member_refusal =
          },
        );
   Id.Set.to_list(sites)
-  |> List.concat_map(~f=site => Statics.Map.ancestors_of(site, m))
+  /* Only a declaration can have sibling declarations. A module read
+     from hundreds of other modules need not inspect all their items. */
+  |> List.concat_map(~f=site => switch(Statics.Map.lookup(site,m)){
+    | Some((InfoPat(_) | InfoMPat(_) | InfoTPat(_)) as info) => Info.ancestors_of(info)
+    | Some(InfoExp(_) | InfoMod(_) | InfoSig(_) | InfoTyp(_) | InfoLabel(_) | InfoDrv(_) | Secondary(_)) | None => []
+  })
   |> Id.Set.of_list
   |> Id.Set.to_list
   |> List.find_map(~f=id =>

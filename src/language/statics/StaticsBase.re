@@ -299,6 +299,21 @@ module Map = {
     );
   };
 
+  /* Opening the field, submitting it, and painting each frame all ask
+     about the same binding. Keep just the last query for each immutable
+     map, without retaining maps when the page and history let them go. */
+  let ids_referencing_binding = {
+    let last = Util.PhysMemo.create();
+    (m, id) =>
+      switch (Util.PhysMemo.find(last,m)) {
+      | Some((site, ids)) when Id.equal(id, site) => ids
+      | Some(_) | None =>
+        let ids = ids_referencing_binding(m,id);
+        Util.PhysMemo.set(last,m,(id,ids));
+        ids;
+      };
+  };
+
   let symbol_id = (m: t, ci: Info.t) =>
     switch (binding_site_of(m, ci)) {
     | Some(_) as b => b
