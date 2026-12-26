@@ -1015,8 +1015,16 @@ module Update = {
       on_code(code => {
         let* editor =
           CellEditor.Update.update(~settings, ~mode=Editable, a, code.editor);
+        /* A resize is quiet. The worker won't refresh the copies. */
+        let stack =
+          switch (a) {
+          | DrawerRows(_) => CellStack.refresh(code.stack, editor)
+          | MainEditor(_)
+          | ResultAction(_) => code.stack
+          };
         {
           ...code,
+          stack,
           editor,
         };
       })

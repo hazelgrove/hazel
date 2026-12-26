@@ -81,7 +81,23 @@ let refresh = (s, whole: CellEditor.Model.t) =>
                 ~elaborated=Some(w.statics.elaborated),
                 same ? old.syntax : CachedSyntax.mark_old(old.syntax),
               );
-            let here = List.filter(~f=id => Id.Map.mem(syntax.term_data, id));
+            /* The whole edit owns the live drawers and receives their
+               measurements. Use only those anchored in this copy. */
+            let here = id => Id.Map.mem(syntax.term_data, id);
+            let drawers = w.editor.syntax.drawers;
+            let syntax =
+              CachedSyntax.with_drawers(
+                zipper,
+                {
+                  steps:
+                    Option.filter(drawers.steps, ~f=d =>
+                      here(d.content.probe_id)
+                    ),
+                  proofs: Id.Map.filter_keys(drawers.proofs, ~f=here),
+                },
+                syntax,
+              );
+            let here = List.filter(~f=here);
             let statics = {
               ...w.statics,
               error_ids: here(w.statics.error_ids),
@@ -417,7 +433,7 @@ module View = {
                        | (ResultAction(_) | DrawerRows(_)) as a => inject(a),
                      ~escape=Some(d => stack_action(Leave(id, d))),
                      ~selected=active ? selected : None,
-                     ~cull=false,
+                     ~cull=active,
                      /* Tests and proofs are marked where they stand. Only
                         the elaboration, shown when nothing is run, is of
                         the whole program. */

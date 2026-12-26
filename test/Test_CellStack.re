@@ -543,11 +543,106 @@ let key_law =
     },
   );
 
+let scrolling = () =>
+  with_slide("let x = 1 in\nlet y = x in\nlet z = y in\nz", (step, m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let z = List.nth_exn(rows, 2).id;
+    let both = step(step(m, act(Open(x))), act(Open(z)));
+    let back =
+      press(step, step(both, act(In(z, point(0, 0)))), "ArrowLeft");
+    let visible = (m: History.Model.t, id) => {
+      let editors = m.current.editors;
+      let (key, active, open_) =
+        Option.value_exn(Editors.Model.open_editors(editors));
+      check(bool, "active copy", true, Id.equal(key, id));
+      check(
+        int,
+        "only the two displayed boxes can move the caret",
+        2,
+        List.length(open_),
+      );
+      check(
+        bool,
+        "the measured syntax belongs to the active copy",
+        true,
+        phys_equal(
+          active.editor.syntax,
+          List.Assoc.find_exn(stack(m).panes, id, ~equal=Id.equal).editor.
+            syntax,
+        ),
+      );
+      Editors.Model.editor_key(editors);
+    };
+    check(
+      bool,
+      "a new scroll baseline",
+      false,
+      String.equal(visible(both, z), visible(back, x)),
+    );
+  });
+
+/* A measurement sent by a drawer is stored on the slide. Its copy must
+   reserve that space without a second evaluation or a second drawer. */
+let proof_height = () =>
+  with_slide("let x = 1 in\nlet y = x in\ny", (step, m, rows) => {
+    let x = List.hd_exn(rows).id;
+    let y = List.nth_exn(rows, 1).id;
+    let m = step(step(m, act(Open(x))), act(Open(y)));
+    let w = U.scratchpad_of(m).editor;
+    let e = w.editor.editor;
+    let proof = CachedSyntax.Proofs([x]);
+    let live = CachedSyntax.live_drawers([(proof, 3)], e.syntax.drawers);
+    let syntax = CachedSyntax.with_drawers(e.state.zipper, live, e.syntax);
+    let w = {
+      ...w,
+      editor: {
+        ...w.editor,
+        editor: {
+          ...e,
+          syntax,
+        },
+      },
+    };
+    let w =
+      CellEditor.Update.update(
+        ~settings=m.current.globals.settings,
+        ~mode=Editable,
+        DrawerRows(proof, 8),
+        w,
+      ).
+        model;
+    let panes = CellStack.refresh(stack(m), w).panes;
+    let syntax = id =>
+      List.Assoc.find_exn(panes, id, ~equal=Id.equal).editor.syntax;
+    check(
+      option(int),
+      "space for the measured proof",
+      Some(8),
+      Id.Map.find(syntax(x).refractor_rows, x),
+    );
+    check(
+      bool,
+      "only where the proof stands",
+      true,
+      Id.Map.is_empty(syntax(y).drawers.proofs),
+    );
+  });
+
 let tests = (
   "Cell stack",
   reversal
   @ key_law
   @ [
+    test_case(
+      "active copy and open editors for scrolling",
+      `Quick,
+      scrolling,
+    ),
+    test_case(
+      "a proof reserves its measured rows just once",
+      `Quick,
+      proof_height,
+    ),
     test_case("edits, arrows, undo and reload", `Quick, page),
     test_case("arrow keys at the edges of an editor", `Quick, arrows),
     test_case("up and down keep to a column", `Quick, column),
