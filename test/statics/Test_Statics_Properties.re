@@ -796,6 +796,42 @@ let qcheck_undeclared_constructors_are_marked =
     },
   );
 
+let elaboration_law = (~quick, ~count, name, programs) => {
+  let compared = QuickAndSlow.aim("compared");
+  let left_out = QuickAndSlow.aim("compared with a quantifier left out");
+  QuickAndSlow.law(
+    ~quick,
+    ~count,
+    ~aims=[compared, left_out],
+    "Elaboration preserves type: " ++ name,
+    programs,
+    exp => {
+      check_elaboration_preserves_type(exp);
+      {
+        QuickAndSlow.reach(compared);
+        let (_, elab) = Language.StandaloneProgram.statics_and_elab(exp);
+        if (Test_ImplicitQuantificationLaws.inserts(elab)) {
+          QuickAndSlow.reach(left_out);
+        };
+      };
+      true;
+    },
+  );
+};
+
+let elaboration_laws =
+  /* Without what Test_Evaluator_Properties has as a known fault */
+  elaboration_law(
+    ~quick=4,
+    ~count=1000,
+    "programs that run",
+    Programs.arb({
+      ...Programs.running,
+      shadows: true,
+      own_label: false,
+    }),
+  )
+;
 let tests = (
   "Statics.Properties",
   [
@@ -905,5 +941,6 @@ f|},
     duplicate_sum_recheck_disabled,
     one_label_recheck_disabled,
     qcheck_elab_term_ids_in_user_term_disabled,
+    ...elaboration_laws,
   ],
 );

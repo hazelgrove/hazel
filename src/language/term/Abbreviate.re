@@ -1236,11 +1236,8 @@ let rec abbreviate_exp = (exp: Exp.t): Exp.t => {
         }
 
       | Closure(env, exp) =>
-        handle_unary(
-          ~cost=1, // space between terms
-          ~make_term=e' => Closure(env, e'),
-          exp,
-        )
+        /* Never printed, so it takes no room. */
+        Closure(env, abbreviate_exp(exp))
 
       | MultiHole(things) =>
         if (available^ <= 1) {

@@ -1877,12 +1877,11 @@ let tests = (
         let exp = AtOnce.exp(a);
         let (m, e) = checked(exp);
         let (m', e') = Written.checked(b);
-        Test_Evaluator_Properties.check_incremental_against_fresh_after_edit(
-          ~literal_index=0,
-          ~testable=Test_Evaluator_Prelude.testable_exp(),
+        Test_Evaluator_Properties.check_incremental_against_fresh(
           ~msg=a,
           ~require_comparison=true,
           exp,
+          ProgramEdits.apply(Number(0, false), exp),
         );
         none("errors", messages(m) @ messages(m'))
         && none("elaboration", Test_Statics_ElabTypes.differing(m, e))

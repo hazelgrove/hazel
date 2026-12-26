@@ -330,17 +330,20 @@ module Map = {
     | _ => None
     };
 
-  let replace_exp = (ids: list(Id.t), info: Info.exp, m: t): t => {
-    let info =
-      switch (Option.bind(List.hd(ids), ~f=lookup_exp(_, m))) {
-      | Some({ program, _ }) => {
-          ...info,
-          program,
-        }
-      | None => info
-      };
-    add_info(ids, InfoExp(info), m);
-  };
+  let update_exp = (~default: option(Info.exp)=?, id: Id.t, change, m: t): t =>
+    switch (Option.first_some(lookup_exp(id, m), default)) {
+    | Some(info) =>
+      add_info(Exp.info_ids(info.user_term), InfoExp(change(info)), m)
+    | None => m
+    };
+
+  let replace_exp = (id: Id.t, info: Info.exp): (t => t) =>
+    update_exp(~default=info, id, ({ program, _ }) =>
+      {
+        ...info,
+        program,
+      }
+    );
 
   let ctx_of = (id: Id.t, m: t): option(Ctx.t) =>
     Option.map(lookup(id, m), ~f=Info.ctx_of);
@@ -433,32 +436,26 @@ let in_program =
 };
 
 let set_marks_exp = (m: Map.t, e: Exp.t, marks: list(Mark.t)): Map.t =>
-  switch (Map.lookup(Exp.rep_id(e), m)) {
-  | Some(Info.InfoExp(info)) =>
-    Map.add_info(
-      Exp.info_ids(info.user_term),
-      InfoExp({
+  Map.update_exp(
+    Exp.rep_id(e),
+    info =>
+      {
         ...info,
         marks,
-      }),
-      m,
-    )
-  | _ => m
-  };
+      },
+    m,
+  );
 
 let append_mark_exp = (m: Map.t, e: Exp.t, extra: list(Mark.t)): Map.t =>
-  switch (Map.lookup(Exp.rep_id(e), m)) {
-  | Some(Info.InfoExp(info)) =>
-    Map.add_info(
-      Exp.info_ids(info.user_term),
-      InfoExp({
+  Map.update_exp(
+    Exp.rep_id(e),
+    info =>
+      {
         ...info,
         marks: info.marks @ extra,
-      }),
-      m,
-    )
-  | _ => m
-  };
+      },
+    m,
+  );
 
 let set_marks_label = (m: Map.t, l: Label.t, marks: list(Mark.t)): Map.t =>
   switch (Map.lookup(Label.rep_id(l), m)) {

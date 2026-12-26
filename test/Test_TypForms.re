@@ -993,6 +993,7 @@ let programs = [
   "type P(a) = + N + C((a, P(a))) in (C((1, N)) : P(Int))",
   "(typfun a, b -> fun (x : a, y : b) -> (x, y))@<Int, Bool>",
   "let f : poly (a) -> a -> a = typfun (a) -> fun x : a -> x in f@<Int>",
+  "let x : { module M : { type T = Int }; module n } = ? in x",
 ];
 
 let menhir_tests = [

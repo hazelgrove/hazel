@@ -89,6 +89,8 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
           | None => e
           }
 
+        | DrvQuote(drv, sort) => DrvQuote(in_drv(env, drv), sort) |> rewrap
+
         // Forms with environments: look up in new environment
         /* A closure can be expanded at several places, as a value used twice
            is; each expansion gets its own ids, as a substituted variable's
@@ -140,7 +142,6 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
         | DynamicErrorHole(_)
         | Deferral(_)
         | Atom(_)
-        | DrvQuote(_)
         | ListLit(_)
         | Constructor(_)
         | TypFun(_)
@@ -174,6 +175,32 @@ and go = (avoid: avoid, env: Environment.t(Exp.t), exp: Exp.t) =>
       },
     exp,
   )
+
+/* The derivation terms that `drv` quotes by name, put in place of the names,
+ * for the evaluator (in Transition) and the stepper alike. A name that the
+ * environment does not have stays: for the stepper it can still be bound
+ * further out. So does one that stands for a variable, under the name of that:
+ * a renamed binder, or a variable without a definition, which then is what is
+ * not found. */
+and in_drv = (env: Environment.t(Exp.t), drv: Drv.Any.t): Drv.Any.t => {
+  let rec unquoted = (d: Exp.t): DrvTermBase.unquoted =>
+    switch (d.term) {
+    | DrvQuote(drv, _) => Term(drv)
+    | Var(y) => Name(y)
+    /* The evaluator has one around a variable without a definition. */
+    | Closure(_, d) => unquoted(d)
+    /* Only what is final comes here, as the stepper does not offer to bind a
+       quoted name before that (EvaluatorStep.binds_quoted). So any other form
+       is no derivation term and does not become one. */
+    | _ => NoTerm(AbbrNotDrvTerm)
+    };
+  Drv.Any.map_quoted(
+    x =>
+      Environment.lookup(env, x)
+      |> Option.value_map(~default=DrvTermBase.Name(x), ~f=unquoted),
+    drv,
+  );
+}
 
 /* A pending item binds over the items after it, so it is renamed as any other
    binder is, but only if it would capture, as it is a name the module shows;

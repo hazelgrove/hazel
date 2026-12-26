@@ -468,6 +468,50 @@ let gen_tuple_pattern =
   };
 };
 
+module Quantified = Test_ImplicitQuantificationLaws;
+
+/* The aliases that the types of `Quantified` are written with: what their names
+   start with, and the definitions */
+let quantified_aliases = (options: options): (string, list(string)) =>
+  options.module_types
+    ? ("lib.", [Quantified.alias_module])
+    : ("Q", Quantified.alias_declarations("Q"));
+
+let rec to_quantified = (t: ty): option(Quantified.typ) => {
+  let both = (t1, t2, ~f) =>
+    Option.map2(to_quantified(t1), to_quantified(t2), ~f);
+  switch (t) {
+  | Int => Some(Int)
+  | Bool => Some(Bool)
+  | List(t) =>
+    Option.map(to_quantified(t), ~f=(t): Quantified.typ => List(t))
+  | Pair(t1, t2) =>
+    both(t1, t2, ~f=(t1, t2): Quantified.typ => Pair(t1, t2))
+  | Arrow(t1, t2) =>
+    both(t1, t2, ~f=(t1, t2): Quantified.typ => Arrow(t1, t2))
+  | String
+  | Float
+  | Param
+  | Labeled(_)
+  | Sum(_)
+  | Numeral
+  | Family(_)
+  | Quoted
+  | Void => None
+  };
+};
+let rec of_quantified = (t: Quantified.typ): ty =>
+  switch (t) {
+  | Int => Int
+  | Bool => Bool
+  | List(t) => List(of_quantified(t))
+  | Option(t) => option_of(of_quantified(t))
+  | Pair(t1, t2) => Pair(of_quantified(t1), of_quantified(t2))
+  | Arrow(t1, t2) => Arrow(of_quantified(t1), of_quantified(t2))
+  | Alias(_, _, t) => of_quantified(t)
+  | Var(a) => failwith("a use of a type with the variable " ++ a)
+  };
+
 /* Of numbers that can also divide */
 let float = pick(["0.5", "1.5", "2.25"]);
 
@@ -480,8 +524,6 @@ let gen_test = (condition: string, st): string =>
 
 let digit = st => Int.to_string(QCheck.Gen.int_range(0, 9, st));
 
-/* An unfinished field beside a known one still lets the latter
-   be projected. An identity must preserve this observation too. */
 let via_identity = (~project, fn, value) =>
   project
     ? fn ++ "((?=7, known=" ++ value ++ ")).known" : fn ++ "(" ++ value ++ ")";
@@ -660,6 +702,22 @@ and gen_intro = (scope, t, fuel, st): string => {
       };
     let body = exp(~scope=bind(scope, x, t1), t2);
     Printf.sprintf("(fun %s -> %s)", binder, body);
+  /* Modules have signatures here. Read the fields out to form a tuple. */
+  | Labeled(fields)
+      when
+        percent(25, st)
+        && List.for_all(fields, ~f=((label, t)) =>
+             switch (label, t) {
+             | ("_" | "?", _) => false
+             | (_, Labeled([(own, _)])) =>
+               scope.options.own_label || String.(own != label)
+             /* Only a value with a single field can be taken for the field. */
+             | _ => true
+             }
+           ) =>
+    let member = ((label, t)) => "let " ++ label ++ " = " ++ exp(t);
+    let project = ((label,_)) => label ++ "=fields." ++ label;
+    "(let fields = { " ++ String.concat(~sep="; ", List.map(fields, ~f=member)) ++ " } in (" ++ String.concat(~sep=", ", List.map(fields,~f=project)) ++ "))";
   | Labeled(fields) =>
     let field = ((label, t)) => label ++ "=" ++ exp(t);
     "(" ++ String.concat(~sep=", ", List.map(fields, ~f=field)) ++ ")";
@@ -967,39 +1025,68 @@ and gen_twice_labeled = (scope, st) => {
    expression, as its name is always the same, and so is what is itself in a
    module: a function can come with definitions that no signature has. */
 and gen_quantified_definition = (scope, st) => {
-  /* An independent input and a second instance of the same definition.
-     The written schemes still come from the implicit quantification laws. */
-  let t = gen_ty(scope, 1, st);
-  let x = name(scope, t, st);
-  let value = gen_exp(scope, t, 0, st);
-  let id =
-    pick(
-      [
-        "fun z -> z",
-        "if true then fun z -> z else fun z -> z",
-        "fun z -> (let local = z in local)",
-      ],
-      st,
-    );
-  let input =
-    Test_ImplicitQuantificationLaws.gen_program(
-      ~ill=false,
-      ~is_said=false,
-      st,
-    );
-  let src =
-    Printf.sprintf(
-      "let %s = (let freshId = %s in let _ = freshId((%s)) in %s)",
-      x,
-      id,
-      input.implicit,
-      via_identity(
-        ~project=scope.options.unknowns && percent(25, st),
-        "freshId",
-        value,
+  /* No other name of the program has a number as high. */
+  let counter = ref(1000 * (1 + scope.count));
+  let env: Quantified.env = {
+    values:
+      List.filter_map(variables(scope, ~quotable=false), ~f=((x, t)) =>
+        Option.map(to_quantified(t), ~f=t => (x, t))
       ),
-    );
-  (bind(scope, x, t), [src]);
+    bound: [],
+    aliases: fst(quantified_aliases(scope.options)),
+    is_said: false,
+    helpers: false,
+  };
+  let fuel = QCheck.Gen.int_range(2, scope.options.size + 1, st);
+  let bind_use =
+      (~around="", ~name=name(~avoid=""), scope, (use: Quantified.src, t)) => {
+    let t = of_quantified(t);
+    let x = name(scope, t, st);
+    let (binder, _) = gen_binder(scope, (x, t), st);
+    let use = around ++ use.implicit;
+    let use = String.is_empty(around) ? use : "(" ++ use ++ ")";
+    (bind(scope, x, t), Printf.sprintf("let %s = %s", binder, use));
+  };
+  if (percent(25, st)) {
+    let (definition, uses) =
+      Quantified.gen_module(~ill=false, counter, env, fuel, st);
+    bind_use(~around=definition.implicit, scope, pick(uses, st))
+    |> (((scope, use)) => (scope, [use]));
+  } else {
+    let (definition, gen_use) =
+      Quantified.gen_definition(~ill=false, counter, env, fuel, st);
+    let first = gen_use(st);
+    if (Option.is_some(scope.within)) {
+      let (scope, use) = bind_use(~around=definition.implicit, scope, first);
+      (scope, [use]);
+    } else {
+      let definition =
+        String.chop_suffix_exn(definition.implicit, ~suffix=" in ");
+      let (scope, uses) =
+        if (percent(70, st)) {
+          /* A new name, as the second use reads what was in scope before. */
+          let new_name = (scope, _) =>
+            new_name(
+              {
+                ...scope,
+                options: {
+                  ...scope.options,
+                  shadows: false,
+                },
+              },
+              "x",
+              [],
+            );
+          let (scope, first) = bind_use(~name=new_name, scope, first);
+          let (scope, second) = bind_use(scope, gen_use(st));
+          (scope, [first, second]);
+        } else {
+          let (scope, use) = bind_use(scope, first);
+          (scope, [use]);
+        };
+      (scope, [definition, ...uses]);
+    };
+  };
 }
 /* A function with its parameter on the left */
 and gen_function_definition = (scope, fuel, st) => {
@@ -1611,7 +1698,9 @@ let gen = (options: options, st): string => {
     ++ "("
     ++ String.concat(~sep=", ", shown)
     ++ ")";
-  program;
+  let (prefix, aliases) = quantified_aliases(options);
+  String.is_substring(program, ~substring=prefix)
+    ? written_out(aliases) ++ program : program;
 };
 
 type typed = {
@@ -1900,7 +1989,7 @@ let show =
   Fn.compose(
     Printer.of_segment(~holes="?"),
     ExpToSegment.exp_to_segment(
-      ~ctx=ExpToSegment.in_scope_everywhere,
+       ~ctx=ExpToSegment.in_scope_everywhere,
       ~settings=ExpToSegment.Settings.editable(~inline=false),
     ),
   );

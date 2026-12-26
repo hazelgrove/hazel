@@ -3908,6 +3908,8 @@ let type_function_tests = {
             "F(Int).l",
             "(l=Int, m=Bool).l",
             "((?), ?, _=?, l=?)",
+            "{ module M }",
+            "{ type T = Int; module M : { let x : T } }",
           ],
         )
       ),

@@ -127,6 +127,16 @@ let to_piece = t => Tile(t);
 
 /* Where a delimiter is missing, a child has the sort of the slot that it
    starts in, as for Segment.remold. */
+let map_children = (f: Base.segment => Base.segment, t: t): t => {
+  let children = ListUtil.map_keep(f, t.children);
+  phys_equal(children, t.children)
+    ? t
+    : {
+      ...t,
+      children,
+    };
+};
+
 let sorted_children = (t: t) => {
   let mold = mold(t);
   Aba.mk(t.shards, t.children)

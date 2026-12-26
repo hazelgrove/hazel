@@ -519,7 +519,16 @@ module Law = {
         },
       ~f_typ=
         (continue, t) => {
-          let t = continue(t);
+          /* What is in a malformed type does not always read back as it would
+             elsewhere: a function with the type of its argument does not.
+             Evaluation can put one there, as it substitutes in the expressions
+             in a type, so the law does not cover all that it makes. */
+          let t =
+            switch (t.term) {
+            | Unknown(Hole(MultiHole(_))) => t
+            /* Any other form, a new one too, can hold types to disguise. */
+            | _ => continue(t)
+            };
           switch (t.term) {
           | _ when !coin() => t
           | Unknown(Hole(EmptyHole)) => Typ.unknown(Internal)
@@ -672,9 +681,50 @@ module Law = {
 /* A module whose single item is `let <p> = 1`. */
 let mod_with = p => Exp.module_([Mod.mod_let(p, Exp.int(1))]);
 
+/* `Equality` alone finds the two types of each pair equal. */
+let law_tells_sums_apart =
+  test_case("the law compares every entry of a sum", `Quick, () =>
+    List.iter(
+      [
+        ("1 : (A + A(Int))", "1 : (A + A(Bool))"),
+        ("1 : (+ A)", "1 : (A + A)"),
+        ("1 : (A + B)", "1 : (B + A)"),
+      ],
+      ~f=((a, b)) =>
+      check(
+        bool,
+        a ++ " and " ++ b,
+        false,
+        Law.same_reading(read(a), read(b)),
+      )
+    )
+  );
+
+/* In a malformed type, `?:(Int)` does not read as a pattern with its type, so
+   the law leaves such types out (see `Law.disguise`). */
+let law_disguises_no_malformed_type =
+  test_case(
+    "the law disguises nothing in a malformed type",
+    `Quick,
+    () => {
+      let program = Law.program(": rec + fun");
+      for (seed in 1 to 20) {
+        let e = Law.disguise(seed, program);
+        check(
+          bool,
+          Printf.sprintf("seed %d: %s", seed, Law.show(e)),
+          true,
+          Printed.equal.exp(e, Law.read_back(e)),
+        );
+      };
+    },
+  );
+
 let tests = (
   "Printed",
   [
+    law_tells_sums_apart,
+    law_disguises_no_malformed_type,
     test_case(
       "Nat, SInt and Int literals and operators are equal",
       `Quick,

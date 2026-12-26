@@ -251,6 +251,7 @@ let mk_translation_doc =
                     ~selected=None,
                     ~caption=None,
                     ~locked=true,
+                    ~lines=false,
                     zipper
                     |> Editor.Model.mk(~root=Exp)
                     |> CellEditor.Model.mk
@@ -321,7 +322,7 @@ let mk_explanation =
 
 let expander_deco =
     (
-      ~globals as { font_metrics, _ } as globals: Globals.t,
+      ~globals as { live: { font_metrics, _ }, _ } as globals: Globals.t,
       ~docs: ExplainThisModel.t,
       ~inject,
       ~options: list((ExplainThisForm.form_id, Segment.t)),
@@ -467,6 +468,7 @@ let example_view =
                     ~selected=None,
                     ~caption=None,
                     ~locked=true,
+                    ~lines=false,
                     {
                       Lazy.force(term)
                       |> Zipper.unzip
@@ -2006,7 +2008,7 @@ let view_doc =
       );
     let highlight_deco = [
       Highlight.colors(
-        ~font_metrics=globals.font_metrics,
+        ~font_metrics=globals.live.font_metrics,
         ~syntax=editor.syntax,
         highlights,
       ),

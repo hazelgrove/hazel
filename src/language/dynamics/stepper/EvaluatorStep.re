@@ -9,13 +9,15 @@ module EvalObj = {
     ctx: EvalCtx.t,
     knd: step_kind,
     at: option(Id.t),
+    is_early: bool,
   };
 
-  let mk = (ctx, env, d_loc, knd, at) => {
+  let mk = (~is_early,ctx, env, d_loc, knd, at) => {
     ctx,
     env,
     d_loc,
     knd,
+    is_early,
     at,
   };
 
@@ -246,6 +248,46 @@ let should_hide_eval_obj =
     };
   };
 
+/* Whether the step at `d` puts something in place of a name that a derivation
+   term quotes. What is quoted has to be such a term by then: another expression
+   in its place would be an error for good, also one that still has steps. */
+let binds_quoted = (d: DHExp.t): bool => {
+  let quotes = (p, body) => {
+    let quoted = ref([]);
+    let f_exp = (continue, e: DHExp.t) => {
+      switch (e.term) {
+      | DrvQuote(drv, _) =>
+        quoted := DrvTermBase.Any.quoted_names(drv) @ quoted^
+      /* No other form quotes a name. */
+      | _ => ()
+      };
+      continue(e);
+    };
+    ignore(Exp.map_term(~f_exp, body));
+    let has = (names, x) => List.mem(names, x, ~equal=String.equal);
+    switch (List.filter(Pat.bound_vars(p), ~f=has(quoted^))) {
+    | [] => false
+    | names => List.exists(names, ~f=has(Exp.free_vars(body)))
+    };
+  };
+  let rec is_quoting_function = (f: DHExp.t) =>
+    switch (DHExp.term_of(f)) {
+    | Fun(p, body, _, _) => quotes(p, body)
+    | Parens(f)
+    | Closure(_, f) => is_quoting_function(f)
+    /* No other form is applied by putting the argument in a body. */
+    | _ => false
+    };
+  switch (DHExp.term_of(d)) {
+  | Let(p, _, body) => quotes(p, body)
+  | Match(_, rules) =>
+    List.exists(rules, ~f=((p, body)) => quotes(p, body))
+  | Ap(_, f, _) => is_quoting_function(f)
+  /* A theorem binds a proof, and no other step binds a name of the user's. */
+  | _ => false
+  };
+};
+
 module Decompose = {
   module Result = {
     type t =
@@ -325,13 +367,14 @@ module Decompose = {
               Poly.equal(s.kind, CompleteFilter)
               || Poly.equal(s.kind, RemoveExplicitNonlabel)
               || Poly.equal(s.kind, AscriptionAp)
+              || binds_quoted(undo)
             )
             && !List.is_empty(rq_steps) =>
         Result.Step(rq_steps)
       | Step(s) =>
-        Result.Step([EvalObj.mk(Mark, env, undo, s.kind, s.at), ...rq_steps])
+        Result.Step([EvalObj.mk(~is_early=!List.is_empty(rq_steps),Mark, env, undo, s.kind, s.at), ...rq_steps])
       | ModuleStep({ kind, _ }) =>
-        Result.Step([EvalObj.mk(Mark, env, undo, kind, None), ...rq_steps])
+        Result.Step([EvalObj.mk(~is_early=!List.is_empty(rq_steps),Mark, env, undo, kind, None), ...rq_steps])
       // TODO: Actually show these exceptions to the user!
       | exception (EvaluatorError.Exception(_)) => Result.Indet
       };
@@ -422,7 +465,11 @@ type status =
 
 let get_status = (~settings: CoreSettings.t, exp, env) => {
   let eos =
-    decompose(exp, env) |> List.map(~f=should_hide_eval_obj(~settings)); // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
+    decompose(exp, env)
+    |> List.map(~f=should_hide_eval_obj(~settings))  // NOTE: should_hide_eval_obj actually changes the eval obj to do filter bookkeeping!!!
+    |> List.filter(~f=((action, step: EvalObj.t)) =>
+         !(step.is_early && FilterAction.equal_action(action, Eval))
+       );
   switch (
     List.find(~f=((x, _)) => FilterAction.equal_action(x, Eval), eos)
   ) {

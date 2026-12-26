@@ -7,6 +7,15 @@ This directory contains the test suite for the Hazel project.
 - **Test Framework:** [Alcotest](https://github.com/mirage/alcotest)
 - **Execution:** Tests are run via `make` commands or the `run_tests` script.
 
+## Random Programs and Edits
+
+A property-based law about programs that run draws them from `Programs.re`: well
+typed programs that end, with options for what a law must leave out or wants
+besides, and smaller ones when it fails. `ProgramEdits.re` edits any program as
+a person does, ids kept, and puts probes on it. If a law misses a fault as no
+program or edit has the shape, add the shape there: every law gains it.
+`QCheck_Util.arb_exp` draws expressions of all forms, most of them ill typed.
+
 ## How to Run Tests
 
 ### 1. Using Make
@@ -159,7 +168,7 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
 
 ## Architecture
 
-- **`test/dune`** defines the test executable and two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and two small executables: `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check, and `runner_standin.re`, for the test of the runner (below). The `Makefile` targets invoke these aliases.
+- **`test/dune`** defines the library of all test modules (`hazelTests`), the test executable `haz3ltest.re`, which lists its suites, two dune aliases (`@runtest` for all tests, `@test-quick` for quick tests), and two small executables: `perf_budgets.re`, for the budgets, which the `@test-perf` alias runs together with the scaling check, and `runner_standin.re`, for the test of the runner (below). The `Makefile` targets invoke these aliases.
 - **`test/run_node.sh`** is a shared wrapper that runs the compiled JS with the correct Node.js flags (`--stack-size=8192` for deeply recursive tests, `--require idb_stub.js` for IndexedDB globals). Both dune rules and `run_tests` use this script so the flags are defined in one place. It also splits the suite between processes: `SuiteShard.re` picks each one's cases and `merge_junit.js` combines their JUnit reports. `dune build @test/test-run-node` tests the two scripts, and `SuiteRunner.re`, which holds what `haz3ltest.re` does with arguments, shards and exit statuses. It runs that on `runner_standin.re`, three cases that start in under a second, and starts `haz3ltest` once.
 - **`run_tests`** builds with dune, then calls `run_node.sh` directly, which allows it to forward arbitrary CLI arguments to the test runner.
 
@@ -180,16 +189,21 @@ seeds and the `QCHECK_*` commands that reproduce them locally.
   `@test-quick` use `ocamldep -modules` to check for unreachable tests. Run the check and its
   regression tests alone with `dune build @test/test-linkage`.
 - Use the [Alcotest](https://github.com/mirage/alcotest) API for defining test cases.
-- Tag a test `` `Slow `` if it is heavy next to the rest of the quick set:
-  about half a second on CI, where the `` `Quick `` tests (CI's Fast checks)
-  should stay under a minute in all. Your own machine can be twice as fast or
-  slow, so compare with other tests rather than the clock. Full tests run
-  everything.
+- A `` `Quick `` test takes at most `SLOW_TEST_S` seconds of processor time on CI
+  (`bench/test_times.py`, whose check **Test times** names the new and the slower
+  ones clearly over it, by half as much again). If yours takes more, look for the cause first: it may wait for
+  something to load or be built again, type a text key by key, or take a longer
+  program than its point needs. What is slow for a reason is `` `Slow ``, which only
+  Full tests run, and a property runs on as many cases as fit in the quick tests and
+  on all of them in the full ones (`QuickAndSlow.law`).
 - Read a long or a random program with `AtOnce.exp`, unless the test is about
   typing it. `Parser.to_term` types it one character after another, which is
   quadratic, and often most of a test's time.
 - `QuickAndSlow.law` tries a law on a few random cases in the quick run and on
-  all in the slow one.
+  all in the slow one, which can also draw cases of its own (`~slow_cases`).
+  The full run ends with a line for each law showing how many cases it tried
+  and how many reached what the law is about (its `aims`). Look at it when
+  you change a generator.
 - A check that a shared helper makes on the programs of many tests adds up over
   the whole suite. `QuickAndSlow.is_quick_run` lets it wait for the full run, as
   `ProgramEntries.check_in_full_run` does.
@@ -251,7 +265,8 @@ changes separately (e.g. `hazel bench-eval` before and after).
 
 The budgets and the scaling check (`bench/scaling/`) are the performance tests:
 they count work, block merges, and run with `make test-perf`, not with the quick
-or the full suite. [docs/performance.md](../docs/performance.md) has the table of
+or the full suite. So does the check that evaluating again after an edit gives
+no stale result, on every program in `hazel-programs`. [docs/performance.md](../docs/performance.md) has the table of
 what each kind of performance test is for, how long it takes, how to run it and
 how to accept a deliberate change, including the advisory **Performance report**.
 

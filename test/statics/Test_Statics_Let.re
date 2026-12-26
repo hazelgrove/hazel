@@ -158,7 +158,7 @@ let rec gen_recursive_lets = (~fns, ~vars, size): QCheck.Gen.t(string) => {
    kept from one of them, or missing, shows here. */
 let uses_see_binder_types =
   QuickAndSlow.law(
-    ~quick=25,
+    ~quick=30,
     ~count=100,
     "every use of a variable has the type its binder records",
     QCheck.make(
@@ -904,6 +904,7 @@ let tests = (
       )
     ),
     nested_recursive_lets_are_fast(
+      /* 2^n passes, not 3^n */
       ~depth=16,
       "recursive functions whose name is also a helper's parameter",
       (i, inner) =>
@@ -962,6 +963,7 @@ let tests = (
       )
     ),
     nested_recursive_lets_are_fast(
+      /* 2^n passes, not 3^n */
       ~depth=16,
       ~speed=`Slow,
       "recursive functions in a proof type under unary negation",
@@ -1049,7 +1051,6 @@ let tests = (
       )
     ),
   ]
-  @ uses_see_binder_types
   @ List.map(
       ~f=((what, code)) => type_only_agrees(what, code),
       [
@@ -1255,5 +1256,6 @@ let tests = (
         "typ",
       ],
     ),
-  ],
+  ]
+  @ uses_see_binder_types,
 );

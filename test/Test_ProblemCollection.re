@@ -173,6 +173,24 @@ let trailing_var_after_let = () => {
   check(bool, "has multihole error", true, has_multihole_error(problems));
 };
 
+/* A syntax error that is an item of a module is listed as what it is, and not
+   as a static error of a module expression, with or without the `;` before it */
+let syntax_error_as_module_item = ((src, wrong)) => {
+  let (_, problems) = from_string_exn(src);
+  check(int, src ++ ": static", 0, count_by_category(Static, problems));
+  check(
+    list(string),
+    src ++ ": syntax",
+    [wrong],
+    List.filter_map(problems, ~f=(p: ProblemCollection.problem) =>
+      switch (p.category, p.source) {
+      | (Syntax, FromInfo(ci)) => Some(Language.Info.cls_label(ci))
+      | (_, FromInfo(_) | Structural(_) | FromProjector(_)) => None
+      }
+    ),
+  );
+};
+
 /* ---------- Helpers for source/collection tests ---------- */
 
 let source_from_string = (s: string): ProblemCollection.editor_source => {
@@ -1167,6 +1185,8 @@ let test_active_row = () =>
       ("let p = (a=1, b=2) in p.z|", 1),
       ("let p = (a=1, b=2) in p|.z", 0),
       ("1 + true|", 1),
+      /* an error at a module's name */
+      ("type S = { let x : Int; module x| : Int } in 1", 1),
     ],
     ~f=((marked, expected)) => {
       let col = String.index_exn(marked, '|');

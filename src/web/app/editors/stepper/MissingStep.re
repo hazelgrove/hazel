@@ -514,7 +514,7 @@ module View = {
             DecUtil.position(
               ~width=right - left,
               ~height=bottom - top,
-              ~font_metrics=globals.font_metrics,
+              ~font_metrics=globals.live.font_metrics,
               Point.{
                 col: left,
                 row: top,
@@ -619,6 +619,7 @@ module View = {
                                     | _ => None
                                     },
                                 }),
+                              ~lines=false,
                               ~dynamics=Dynamics.Map.empty,
                               editor,
                             ),

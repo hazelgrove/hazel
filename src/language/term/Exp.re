@@ -69,7 +69,18 @@ let equal = fast_equal;
    this variant or Equality.syntactic_with_annotations, or lexeme-only and
    completion-only edits serve stale results (cf. IncrEval.reuse_check). */
 let fast_equal_with_annotations =
-  Equality.with_annotations(fast_equal_eq).exp;
+  Equality.(
+    with_annotations(
+      equality({
+        ...syntactic_settings,
+        /* The trace has an entry for each parenthesis, but not where it is: it
+           is another program, with other samples, if one moves. */
+        ignore_parens: false,
+        ignore_projectors: true,
+      }),
+    )
+  ).
+    exp;
 
 /* Whether two terms are the same term, one of them perhaps reached at
    runtime: a list built along another path carries a different element
@@ -981,13 +992,17 @@ let tpat_binder = (exp: t): option(TPat.t) =>
 let free_vars_with =
     (~include_builtins=false, ~include_constructors=false, e: t): list(Var.t) => {
   let found = ref([]);
+  let find = (bound, x) =>
+    if (!List.mem(bound, x, ~equal=String.equal)) {
+      found := [x, ...found^];
+    };
   let rec f_exp = (bound: list(Var.t), cont, e: t): t => {
     let under = (bound', es) => List.iter(~f=go(bound'), es);
     switch (e |> term_of) {
-    | Var(x) =>
-      if (!List.mem(bound, x, ~equal=String.equal)) {
-        found := [x, ...found^];
-      }
+    | Var(x) => find(bound, x)
+    /* A derivation term reads the names that it quotes. */
+    | DrvQuote(drv, _) =>
+      List.iter(DrvTermBase.Any.quoted_names(drv), ~f=find(bound))
     | BuiltinFun(x) =>
       if (include_builtins && !List.mem(bound, x, ~equal=String.equal)) {
         found := [x, ...found^];
@@ -1055,7 +1070,6 @@ let free_vars_with =
     | Deferral(_)
     | Undefined
     | Atom(_)
-    | DrvQuote(_)
     | ListLit(_)
     | TypFun(_)
     | Tuple(_)
