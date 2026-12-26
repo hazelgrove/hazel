@@ -1329,7 +1329,7 @@ let unfinished =
               },
           e,
         );
-      let printed = Test_ExpToSegment.exp_to_segment(bare);
+      let printed = ReadBack.exp_to_segment(bare);
       let same = Test_Printed.Law.same_reading(e);
       same(MakeTerm.from_zip_for_sem(Zipper.unzip(printed), ~root=Exp).term)
       && same(read(print_g(printed)));
@@ -1362,8 +1362,7 @@ let stray_operators =
           ~f=((before, after)) => {
             let text = before ++ op ++ after;
             let seg = Option.value_exn(Parser.to_segment(text, ~root=Exp));
-            let printed =
-              Test_ExpToSegment.exp_to_segment(MakeTerm.go(seg).term);
+            let printed = ReadBack.exp_to_segment(MakeTerm.go(seg).term);
             let nibs = seg =>
               Option.map(find(op, seg), ~f=t => Tile.mold(t).nibs);
             Alcotest.(check(bool))(
