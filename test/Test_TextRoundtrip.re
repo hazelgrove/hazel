@@ -213,7 +213,7 @@ let render_exp_as_text = (exp: Language.Exp.t): string =>
 
 let arb_exp_roundtrip =
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=2,
     ~count=50,
     ~slow_cases=QCheck_Util.arb_exp_full(),
     "TextRoundtrip: parser-canonical exp text round-trips",

@@ -22,7 +22,7 @@ let defensive_reprint = (text: string): option(string) =>
 /* Defensive printing reaches a fixpoint: reparsing what it prints gives a
    term that prints the same, so the parens it adds don't pile up. */
 let defensive_print_stable_test = (name: string, text: string) =>
-  test_case(name, `Quick, () =>
+  test_case(name, `Slow, () =>
     switch (defensive_reprint(text)) {
     | None => Alcotest.fail("Failed to parse " ++ text)
     | Some(once) =>

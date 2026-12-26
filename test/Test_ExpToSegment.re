@@ -2817,8 +2817,8 @@ let check_incomplete_roundtrip = (~mold_sorts=true, seg: Segment.t): unit => {
    `!` only has an expression mold, so its operand parses, and reprints,
    at sort Exp, while the original tile has the sort of its position. */
 let roundtrip_incomplete_test =
-    (~mold_sorts=true, name: string, input: string) =>
-  test_case(name, `Quick, () => {
+    (~speed_level=`Quick, ~mold_sorts=true, name: string, input: string) =>
+  test_case(name, speed_level, () => {
     switch (Parser.to_segment(input, ~root=Exp)) {
     | None => Alcotest.fail("parse failed")
     | Some(seg) => check_incomplete_roundtrip(~mold_sorts, seg)
@@ -4250,7 +4250,7 @@ let incomplete_layout_tests = (
     ),
     test_case(
       "A long program after an incomplete form",
-      `Quick,
+      `Slow,
       () => {
         let seg =
           Option.value_exn(Parser.to_segment("let y = 1", ~root=Exp));
@@ -4314,7 +4314,7 @@ let stranded_type_tests = (
     [
       test_case(
         "reads back: " ++ text,
-        `Quick,
+        `Slow,
         () => {
           let read = text =>
             Option.value_exn(Parser.to_term(text, ~root=Exp));
@@ -4330,7 +4330,11 @@ let stranded_type_tests = (
           check(bool, printed, true, eq.exp(term, read(printed)));
         },
       ),
-      roundtrip_incomplete_test("as typed: " ++ text, text),
+      roundtrip_incomplete_test(
+        ~speed_level=`Slow,
+        "as typed: " ++ text,
+        text,
+      ),
     ]
   ),
 );

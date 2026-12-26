@@ -251,7 +251,7 @@ let invalid_input_tests = (
       "Multihole pattern in a module let",
       "module M = { let x y = 1 } in 2",
     ),
-    test_case("A module's last item takes no parens", `Quick, () =>
+    test_case("A module's last item takes no parens", `Slow, () =>
       check(
         option(string),
         "reprinted",
@@ -259,7 +259,7 @@ let invalid_input_tests = (
         defensive_reprint("module M = { x !!! y } in 2"),
       )
     ),
-    test_case("An operator item followed by another", `Quick, () =>
+    test_case("An operator item followed by another", `Slow, () =>
       check(
         option(string),
         "reprinted",
@@ -271,7 +271,7 @@ let invalid_input_tests = (
        printed for it must still nest with the delimiters around them. */
     test_case(
       "Parens nest in a module missing a brace",
-      `Quick,
+      `Slow,
       () => {
         let nests = text => {
           let closer = c =>
@@ -308,7 +308,7 @@ let invalid_input_tests = (
     /* While its `)` is still to be typed, a sum's constructor application
        is still a variant, and printing doesn't supply the `)`. */
     test_case(
-      "A constructor with an unclosed argument stays a variant", `Quick, () =>
+      "A constructor with an unclosed argument stays a variant", `Slow, () =>
       List.iter(
         ~f=
           text => {
@@ -346,7 +346,7 @@ let invalid_input_tests = (
        print next to it: `(A x)(x x)`, not `(A x) (x x)`. */
     test_case(
       "Juxtaposed parenthesized pieces",
-      `Quick,
+      `Slow,
       () => {
         let var = (x): Any.t => Typ(Typ.fresh(Var(TyVar.of_written(x))));
         let hole = pieces => Typ.fresh(Unknown(Hole(MultiHole(pieces))));
@@ -368,7 +368,7 @@ let invalid_input_tests = (
     /* Grout binds loosest, so a piece after another needs no parens, and
        parens there would read back as an application of the piece before
        it (`f(x + 1)`). */
-    test_case("Juxtaposed pieces read back as the same term", `Quick, () =>
+    test_case("Juxtaposed pieces read back as the same term", `Slow, () =>
       List.iter(
         ~f=
           text => {
@@ -390,7 +390,7 @@ let invalid_input_tests = (
     /* A hole as a module binder prints its pieces, not a bare `?`. */
     test_case(
       "A hole as a module binder reads back",
-      `Quick,
+      `Slow,
       () => {
         let term = Option.value_exn(Typed.read("module B x = 1 in 2"));
         check(bool, "binder", true, print_reads_back(term));
@@ -398,7 +398,7 @@ let invalid_input_tests = (
     ),
     test_case(
       "An ascription in a hole keeps the next piece out of its type",
-      `Quick,
+      `Slow,
       () => {
         let piece = (text): Any.t =>
           Exp(Option.value_exn(Typed.read(text)));
@@ -441,7 +441,7 @@ let invalid_input_tests = (
        reads the same with the missing operand written as `?`. */
     test_case(
       "What follows a missing operand or an unknown token keeps its sort",
-      `Quick,
+      `Slow,
       () => {
       List.iter(
         [
@@ -464,7 +464,7 @@ let invalid_input_tests = (
         )
       )
     }),
-    test_case("An implicit operand reads like a written hole", `Quick, () =>
+    test_case("An implicit operand reads like a written hole", `Slow, () =>
       List.iter(
         [
           ("fun (a !!! = _) -> 1", "fun (a !!! ? = _) -> 1"),
@@ -487,7 +487,7 @@ let invalid_input_tests = (
        whether or not parens enclose it. Read as the start of an `->`, it
        would take a token no sort has a form for into the type, and a
        variable only outside parens. */
-    test_case("A minus after an ascription's type subtracts", `Quick, () =>
+    test_case("A minus after an ascription's type subtracts", `Slow, () =>
       List.iter(
         [
           "(1 : Int - o^o)",
@@ -532,7 +532,7 @@ let invalid_input_tests = (
        TODO: read the split-out type back as a type. */
     test_case(
       "A type split out of a module item reads back as an expression",
-      `Quick,
+      `Slow,
       () => {
         let items = (text: string): list(Mod.term) =>
           switch (Option.value_exn(Typed.read(text)).term) {
@@ -565,7 +565,7 @@ let invalid_input_tests = (
     /* An operator the grammar doesn't know stays in the text whatever the
        sorts of its operands (an expression hole before it and a type after
        it, in `use !!! rec …`). */
-    test_case("An unknown operator keeps its token", `Quick, () =>
+    test_case("An unknown operator keeps its token", `Slow, () =>
       List.iter(
         [
           "use !!! rec y -> 7 Nat in ()",
@@ -585,7 +585,7 @@ let invalid_input_tests = (
        pieces is split into items (`{ let w x }` in a signature), which
        read back as the pieces. */
     test_case(
-      "An unknown operator among signature items keeps its token", `Quick, () =>
+      "An unknown operator among signature items keeps its token", `Slow, () =>
       List.iter(
         [
           ("1 : { a !!! b; let x }", "a !!! b; let x"),
@@ -597,7 +597,7 @@ let invalid_input_tests = (
         ~f=check_kept,
       )
     ),
-    test_case("An unknown operator in a module stays in its item", `Quick, () =>
+    test_case("An unknown operator in a module stays in its item", `Slow, () =>
       List.iter(
         [
           ("{ module M !!! N = 1 }", "M !!! N"),
@@ -608,7 +608,7 @@ let invalid_input_tests = (
       )
     ),
     test_case(
-      "A stray hole or invalid token becomes a separate item", `Quick, () =>
+      "A stray hole or invalid token becomes a separate item", `Slow, () =>
       List.iter(
         [
           ("{ module B = w ? }", "module B = w; ?"),
@@ -621,7 +621,7 @@ let invalid_input_tests = (
     /* An expression's form among a signature's items stays whole, with its
        keyword, instead of leaving its operands behind as items. */
     test_case(
-      "An expression's let among signature items keeps its keyword", `Quick, () =>
+      "An expression's let among signature items keeps its keyword", `Slow, () =>
       List.iter(
         [
           "type T = {\n let _; w\n let\ny;\n type x = Float\n} in 1",
@@ -651,7 +651,7 @@ let invalid_input_tests = (
     /* `rec` and `?` are two pieces after `true`, which no type starts with. */
     test_case(
       "A hole after a type's stray token prints once",
-      `Quick,
+      `Slow,
       () => {
         let term = Option.value_exn(Typed.read("1 : true(rec ? -> Int)"));
         check(bool, "reads back", true, print_reads_back(term));
@@ -661,7 +661,7 @@ let invalid_input_tests = (
     ),
     test_case(
       "A type pattern hole spaces its pieces evenly",
-      `Quick,
+      `Slow,
       () => {
         check(
           option(string),
@@ -679,8 +679,7 @@ let invalid_input_tests = (
         );
       },
     ),
-    test_case(
-      "A list in a type hole reprints as a list of a tuple", `Quick, () =>
+    test_case("A list in a type hole reprints as a list of a tuple", `Slow, () =>
       check(
         option(string),
         "reprint",
@@ -690,7 +689,7 @@ let invalid_input_tests = (
     ),
     test_case(
       "An unknown operator before a label's = stays between its operands",
-      `Quick,
+      `Slow,
       () => {
         let once = reprint("let (a w ? = _, b=1) = y in 2");
         check(
@@ -715,7 +714,7 @@ let invalid_input_tests = (
        that isn't one token takes parens. */
     test_case(
       "An unknown operator's operands",
-      `Quick,
+      `Slow,
       () => {
         let unparenthesized = (e: Exp.t): Exp.t =>
           Exp.map_term(
@@ -762,7 +761,7 @@ let invalid_input_tests = (
     ),
     test_case(
       "An unknown operator beside a prefix operator",
-      `Quick,
+      `Slow,
       () => {
         List.iter(
           [
@@ -811,7 +810,7 @@ let invalid_input_tests = (
       )
     ),
     /* Commas between type binders where no form takes a list of them. */
-    test_case("A list of type binders in a hole keeps its commas", `Quick, () =>
+    test_case("A list of type binders in a hole keeps its commas", `Slow, () =>
       List.iter(
         [
           "type A !!! (a, b) = Int in 1",
@@ -839,14 +838,14 @@ let invalid_input_tests = (
       )
     ),
     /* Without the closing paren a space still sets the next keyword off. */
-    test_case("A keyword after an unclosed paren keeps its space", `Quick, () =>
+    test_case("A keyword after an unclosed paren keeps its space", `Slow, () =>
       List.iter(
         ["debug (x in 1", "(if (x then y", "(eval (x in ?", "let (x in y"],
         ~f=text =>
         check(option(string), text, Some(text), reprint(text))
       )
     ),
-    test_case("A signature before an operator keeps its braces", `Quick, () => {
+    test_case("A signature before an operator keeps its braces", `Slow, () => {
       List.iter(
         [
           ("1 : w { x } + 2", "(1:w)  { x } + 2"),
@@ -860,7 +859,7 @@ let invalid_input_tests = (
     }),
     test_case(
       "A rule inside a rule keeps its delimiters",
-      `Quick,
+      `Slow,
       () => {
         let typed = "case 1 | _ | _ => m => 1 end";
         let term = Option.value_exn(Typed.read(typed));
@@ -875,11 +874,11 @@ let invalid_input_tests = (
       },
     ),
     /* A type hole joined by an operator is no constructor application. */
-    test_case("An unknown operator in a sum keeps its token", `Quick, () =>
+    test_case("An unknown operator in a sum keeps its token", `Slow, () =>
       check_kept(("type T = + A !!! (Int) + B in 1", "!!!"))
     ),
     /* `->` joins the hole at its own precedence, tighter than `+`. */
-    test_case("A hole joined by a known operator reads back", `Quick, () =>
+    test_case("A hole joined by a known operator reads back", `Slow, () =>
       check(
         bool,
         "reads back",
@@ -889,7 +888,7 @@ let invalid_input_tests = (
     ),
     /* An atomic value after `.` parses as a one-piece hole; it needs no
        parens, or each reprint adds a pair. A projection stays as it is. */
-    test_case("An atomic value after a dot", `Quick, () =>
+    test_case("An atomic value after a dot", `Slow, () =>
       List.iter(["(). ()", {|"s" . "s"|}, "$_$ .A", "x. ($_$)"], ~f=text =>
         check(option(string), text, Some(text), reprint(text))
       )
@@ -897,7 +896,7 @@ let invalid_input_tests = (
     /* TODO(#2856): read the hole back, not its paren as an argument. */
     test_case(
       "A hole's piece opening with a paren reads as an argument",
-      `Quick,
+      `Slow,
       () => {
         let piece = (text): Any.t =>
           Exp(Option.value_exn(Typed.read(text)));
@@ -916,7 +915,7 @@ let invalid_input_tests = (
     ),
     /* A word after a type pattern's piece joins it as an operator the
        grammar doesn't know, and prints back as one. */
-    test_case("A word joining a type pattern's pieces survives", `Quick, () =>
+    test_case("A word joining a type pattern's pieces survives", `Slow, () =>
       check(
         bool,
         "the w survives",
@@ -928,7 +927,7 @@ let invalid_input_tests = (
         ),
       )
     ),
-    test_case("A case rule in an unclosed paren keeps its =>", `Quick, () =>
+    test_case("A case rule in an unclosed paren keeps its =>", `Slow, () =>
       check(
         bool,
         "the rule keeps its =>",
@@ -942,7 +941,7 @@ let invalid_input_tests = (
     ),
     test_case(
       "Parens don't grow around an unclosed paren in a type",
-      `Quick,
+      `Slow,
       () => {
         let once = reprint("fun o^o:(?)  (Bool)(debug(x in ^x) w ?");
         check(

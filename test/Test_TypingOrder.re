@@ -1229,7 +1229,7 @@ let arb_case = (~size) =>
 let any_order = {
   let cases = size => arb_case(~size);
   QuickAndSlow.law(
-    ~quick=12,
+    ~quick=5,
     ~count=2000,
     ~slow_cases=cases(5),
     "reads as the text read whole",
@@ -1245,7 +1245,7 @@ let any_order = {
 };
 
 let example_case = ({ name, covers, examples, _ }: exception_) =>
-  Alcotest.test_case(name, `Quick, () =>
+  Alcotest.test_case(name, `Slow, () =>
     List.iter(
       examples,
       ~f=((example, failure)) => {
@@ -1333,7 +1333,7 @@ let text_after = (text, edit): string => {
 let rec select_until = (~tries=1000, from, until, z) =>
   tries == 0
   || String.length(
-       Printer.selected_text(~shown=false, ~holes="", ~concave_holes="", z),
+       Printer.copied(~shown=false, ~holes="", ~concave_holes="", z).text,
      )
   >= until
   - from
@@ -1416,7 +1416,7 @@ let fold_and = (text, z, then_): option((string, Zipper.t)) => {
     found^;
   };
   let z = perform(z, Project(SetIndicated(Specific(Fold))));
-  let z = perform(z, Unselect(None));
+  let z = perform(z, Unselect);
   let* pr = List.hd(ids(z));
   let at = side => Move.jump_to_side_of_id(side, z, pr.id);
   let* start = at(Left);
@@ -1474,12 +1474,7 @@ let steps = (text, edit): list((string, Zipper.t)) => {
   | Copied(from, until, i) =>
     let copied = selected(from, until);
     let s =
-      Printer.selected_text(
-        ~shown=false,
-        ~holes="",
-        ~concave_holes="",
-        copied,
-      );
+      Printer.copied(~shown=false, ~holes="", ~concave_holes="", copied).text;
     /* As CodeEditable does: not for a part of a token. */
     let content = copied.selection.content;
     if (String.equal(print(content), s)) {
@@ -1915,7 +1910,7 @@ let gen_edit = (~size): QCheck.Gen.t((string, edit)) => {
 let no_faults = {
   let cases = size => QCheck.make(gen_edit(~size), ~print=show_edit);
   QuickAndSlow.law(
-    ~quick=5,
+    ~quick=2,
     ~count=5000,
     ~slow_cases=cases(6),
     "leave no stale molds or holes",
@@ -1926,7 +1921,7 @@ let no_faults = {
 };
 
 let no_fault_case = (text, edit) =>
-  Alcotest.test_case(show_edit((text, edit)), `Quick, () =>
+  Alcotest.test_case(show_edit((text, edit)), `Slow, () =>
     Alcotest.(check(bool))(
       text_after(text, edit),
       true,
@@ -1935,10 +1930,10 @@ let no_fault_case = (text, edit) =>
   );
 
 /* Without a fault, and the same as the text read whole. */
-let edit_case = (text, edit) =>
+let edit_case = (speed, (text, edit)) =>
   Alcotest.test_case(
     show_edit((text, edit)),
-    `Quick,
+    speed,
     () => {
       let (after, z) = List.last_exn(steps(text, edit));
       Alcotest.(check(bool))(
@@ -2019,7 +2014,7 @@ let differences = ({ text, at, word, into }: change) => {
   (there, difference(text, read_whole(text), back));
 };
 
-let changed_case = ((text, word, into)) => {
+let changed_case = (speed, (text, word, into)) => {
   let change = {
     text,
     at: String.substr_index_exn(text, ~pattern=word),
@@ -2028,7 +2023,7 @@ let changed_case = ((text, word, into)) => {
   };
   Alcotest.test_case(
     show_change(change),
-    `Quick,
+    speed,
     () => {
       let (there, back) = differences(change);
       Alcotest.(check(pair(bool, bool)))(
@@ -2064,7 +2059,6 @@ let changed_words =
   @ [
     ("let x = 1 in x", "let", "lett"),
     ("let x = 1 in x", "let", "le"),
-    ("type t = Int in 1", "type", "types"),
     ("module M = {let x = 1} in M.x", "module", "modules"),
     ("fun x -> x", "fun", "fund"),
     ("fix x -> x", "fix", "fixe"),
@@ -2171,7 +2165,7 @@ let changed_word = {
       show_change(change)
     );
   QuickAndSlow.law(
-    ~quick=7,
+    ~quick=2,
     ~count=3000,
     ~slow_cases=cases(6),
     "read as the text read whole",
@@ -2203,7 +2197,7 @@ let kept = {
     enter(Typed, Zipper.init(), "1")
     |> perform(_, Select(All))
     |> perform(_, Project(SetIndicated(Specific(Fold))))
-    |> perform(_, Unselect(Some(Right)));
+    |> perform(_, Unselect);
   let projectors = z =>
     List.count(
       Zipper.unselect_and_zip(z),
@@ -2353,7 +2347,7 @@ let kept = {
           enter(Typed, Zipper.init(), "1 + ")
           |> perform(_, Select(All))
           |> perform(_, Project(SetIndicated(Specific(Fold))))
-          |> perform(_, Unselect(Some(Right)))
+          |> perform(_, Unselect)
           |> enter(Typed, _, "2")
           |> perform(_, Move(Local(Left, ByChar)))
           /* The hole after it, and it */
@@ -2430,7 +2424,6 @@ let edits = [
   ("(a = 1)", Cut(3, 5)),
   ("(1, `a-b` = 1)", Key(11, Left)),
   ("(a + b = 1)", Cut(2, 5)),
-  ("(e.a = 1)", Key(3, Left)),
   ("(e.b + a)", Cut(3, 6)),
   ("(a = 1)", Wrap(1, 2, "(")),
   ("1 : (a = Int)", Wrap(5, 6, "{")),
@@ -2680,7 +2673,7 @@ let owed_spaces = {
 /* A piece typed last, in the middle. */
 let entered_case = (~entry=Typed, pieces, ranks) => {
   let case = example(~entry, leaf(E, String.concat(pieces)), pieces, ranks);
-  Alcotest.test_case(show_case(case), `Quick, () =>
+  Alcotest.test_case(show_case(case), `Slow, () =>
     Alcotest.(check(bool))(
       "reads as the text read whole",
       true,
@@ -2886,7 +2879,7 @@ let agent_wrote = text =>
 let typed_last_case = pieces =>
   Alcotest.test_case(
     String.concat(~sep=" ~ ", pieces),
-    `Quick,
+    `Slow,
     () => {
       let case =
         example(leaf(E, String.concat(pieces)), pieces, [1, 3, 2]);
@@ -2950,7 +2943,9 @@ let typed_last = [
 let tests = [
   (
     "Typing Order: Edits",
-    List.map(edits, ~f=((text, edit)) => edit_case(text, edit))
+    /* Deleting the dot must join the two names. */
+    [edit_case(`Quick, ("(e.a = 1)", Key(3, Left)))]
+    @ List.map(edits, ~f=edit_case(`Slow, _))
     @ List.map(edits_out_of_order, ~f=((text, edit)) =>
         no_fault_case(text, edit)
       )
@@ -2966,7 +2961,10 @@ let tests = [
   ),
   (
     "Typing Order: Changed Words",
-    List.map(changed_words, ~f=changed_case) @ changed_word,
+    /* Losing the keyword frees the delimiters. Retyping it finds them again. */
+    [changed_case(`Quick, ("type t = Int in 1", "type", "types"))]
+    @ List.map(changed_words, ~f=changed_case(`Slow, _))
+    @ changed_word,
   ),
   ("Typing Order: Typed Last", List.map(typed_last, ~f=typed_last_case)),
   (

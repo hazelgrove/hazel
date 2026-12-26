@@ -138,9 +138,8 @@ let menhir_roundtrip_test = (name: string, source: string) =>
     },
   );
 
-let menhir_maketerm_equivalent_test =
-    (~speed_level=`Quick, name: string, actual: string) =>
-  test_case(name, speed_level, () => {
+let menhir_maketerm_equivalent_test = (name: string, actual: string) =>
+  test_case(name, `Slow, () => {
     alco_check(
       "Menhir parse matches MakeTerm parse",
       make_term_parse(actual),
@@ -174,7 +173,7 @@ let negative_pattern_test = (text: string) =>
   );
 
 let agrees_on_each_test = (name: string, texts: list(string)) =>
-  test_case(name, `Quick, () =>
+  test_case(name, `Slow, () =>
     List.iter(texts, ~f=text =>
       alco_check(
         text,
@@ -349,7 +348,7 @@ let unmark_fields = (e: Exp.t): Exp.t =>
 /* Menhir and MakeTerm read the same printed term the same way. */
 let qcheck_menhir_maketerm_equivalent_tests =
   QuickAndSlow.law(
-    ~quick=10,
+    ~quick=5,
     ~slow_cases=QCheck_Util.arb_exp_full(),
     ~count=100,
     "Menhir and maketerm are equivalent",
@@ -1916,7 +1915,6 @@ let (parse_cases, agreement_cases, read_back_cases) =
           {|type i = () in 0|},
         ),
         menhir_maketerm_equivalent_test(
-          ~speed_level=`Slow,
           "Altered Documentation Buffer: Basic Reference",
           {|
 let empty_hole = ? in
@@ -2020,7 +2018,6 @@ test 2 + 2 == 5 end;
     |},
         ),
         menhir_maketerm_equivalent_test(
-          ~speed_level=`Slow,
           "Altered Documentation Buffer: Projectors",
           {|
 let fold = (((((((((((()))))))))))) in
@@ -2040,7 +2037,6 @@ if true && (23 < int_of_float(51.00))
 then ______ else "its: " ++ box    |},
         ),
         menhir_maketerm_equivalent_test(
-          ~speed_level=`Slow,
           "Altered Documentation Buffer: Types & Static Errors",
           {|
 let _ = unbound in
@@ -2089,7 +2085,6 @@ let _: [Int] = 1::[2.0] in
 |},
         ),
         menhir_maketerm_equivalent_test(
-          ~speed_level=`Slow,
           "Altered Documentation Buffer: adt dynamics",
           {|
 type Exp =
@@ -2159,7 +2154,6 @@ Ok(Lam("bro", Var("bro")))) end
         ),
         menhir_maketerm_equivalent_test(
           // Variable names are renamed due to lexing overtaking e, t, p, and tp
-          ~speed_level=`Slow,
           "Altered Documentation Buffer: Polymorphism",
           {|let id = typfun A -> (fun (x : A) -> x) in
 let ex1 = id@<Int>(1) in

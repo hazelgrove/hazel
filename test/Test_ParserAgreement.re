@@ -608,7 +608,7 @@ let agree = [
 let tests = (
   "MenhirParser: reads as the editor or gives up",
   List.map(found, ~f=((name, texts)) =>
-    Alcotest.test_case(name, `Quick, () =>
+    Alcotest.test_case(name, `Slow, () =>
       List.iter(texts, ~f=text =>
         switch (verdict(text)) {
         | GivesUp

@@ -143,6 +143,8 @@ let constructors =
     | ProofOf(_)
     | Sig(_)
     | TypTuple(_)
+    /* Not reached for Parens and Projector: normalizing has gone through
+       them. */
     | TypParamAp(_) => None
     };
   };

@@ -4986,10 +4986,10 @@ let fn_sugar_tests = (
           ),
         );
         check_rendered(
-          "implicit_poly_module",
-          "module M : a -> Int = fun (x : a) -> 1 in M@<Int>(1)",
+          "implicit_typfun_module",
+          "module M : poly a -> a -> Int = fun (x : a) -> 1 in M@<Int>(1)",
           apply_and_render(
-            "module M : a -> Int = fun x -> 1 in M@<Int>(1)",
+            "module M : poly a -> a -> Int = fun x -> 1 in M@<Int>(1)",
             Update(Definition, "M", "fun (x : a) -> 1"),
           ),
         );
