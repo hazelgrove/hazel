@@ -1151,11 +1151,11 @@ let exp_view =
     };
   let inferred_label = info.inferred_label;
   let unsaid =
-    switch (info.user_term.term) {
-    | Constructor(name, _) =>
+    switch (cls, info.user_term.term) {
+    | (Exp(Constructor), Constructor(name, _)) =>
       ConstructorStaticsHelpers.typ_if_unsaid(info.ctx, name, info.ana)
     /* Only a constructor is used at type arguments without being applied to
-       them. */
+       them. A name written like one can be a module's: its class says so. */
     | _ => None
     };
   let marks = info.marks;
@@ -1299,11 +1299,11 @@ let pat_view =
     };
   let inferred_label = info.inferred_label;
   let unsaid =
-    switch (info.user_term.term) {
-    | Constructor(name, _) =>
+    switch (cls, info.user_term.term) {
+    | (Pat(Constructor), Constructor(name, _)) =>
       ConstructorStaticsHelpers.typ_if_unsaid(info.ctx, name, info.ana)
     /* Only a constructor is used at type arguments without being applied to
-       them. */
+       them. A name written like one can be a module's: its class says so. */
     | _ => None
     };
   let introduced_labels =
