@@ -63,20 +63,30 @@ let divide = (s, root, z) =>
 /* The whole editor already did the type check and evaluation. A copy
    needs layout for local clicks and selections. Keep the binding and
    call information even for ids outside it. Never catch up on a copy. */
-let refresh = (s, whole: CellEditor.Model.t) => {
+let refresh = (previous, whole: CellEditor.Model.t) => {
+  /* A jump can replace the focused DOM node, including on the way
+     out of a zoom. Keep more specific probe and textarea requests. */
+  let refocus = () =>
+    if (Option.is_none(FocusEffect.scheduled^)) {
+      FocusEffect.schedule_cell();
+    };
   let w = whole.editor;
-  let (s, root, z, _) = scope(s, w.editor);
+  let (s, root, z, _) = scope(previous, w.editor);
   switch (s.ids) {
-  | [] => empty
+  | [] =>
+    if (!List.is_empty(previous.ids)) {
+      refocus();
+    };
+    empty;
   | [_, ..._] =>
     let (cells, current, _) = divide(s, root, z);
     switch (current) {
-    | None => empty
+    | None =>
+      refocus();
+      empty;
     | Some(current) =>
-      /* A jump may have opened another editor. Keep focus requests for
-         specific probes and textareas ahead of the ordinary caret. */
-      if (!active(s, current.id) && Option.is_none(FocusEffect.scheduled^)) {
-        FocusEffect.schedule_cell();
+      if (!active(s, current.id)) {
+        refocus();
       };
       let wanted = select(s, current.id);
       let panes =

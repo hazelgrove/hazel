@@ -747,6 +747,7 @@ let leave_and_reload = () =>
           ),
         ),
       );
+    FocusEffect.scheduled := None;
     let jumped =
       step(
         at_a,
@@ -759,6 +760,13 @@ let leave_and_reload = () =>
       Option.is_none(stack(jumped).zoom),
     );
     assert_ids("the whole program, as after Zoom out", [], ids(jumped));
+    check(
+      bool,
+      "the whole editor receives the next key",
+      true,
+      Poly.equal(FocusEffect.scheduled^, Some(Cell)),
+    );
+    FocusEffect.scheduled := None;
   });
 
 /* Inserting a closer between members can move the following members
