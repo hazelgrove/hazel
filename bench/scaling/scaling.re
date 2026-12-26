@@ -240,6 +240,7 @@ let calculate = (~settings, ~is_edited, statics, model) =>
     ~settings,
     ~autoprobe_mode=Off,
     ~is_edited,
+    ~run=Unsettled,
     statics,
     Id.Map.empty,
     model,
@@ -311,6 +312,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
     EvalInfo.of_info_map(
       ~probe_all=family.probed,
       ~targets=cached.targets,
+      ~pinned=None,
       cached.info_map,
     );
   };

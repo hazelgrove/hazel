@@ -113,6 +113,7 @@ let test_superseded_evaluation = () => {
       ~settings,
       ~queue_worker=Some(request => requests := [request, ...requests^]),
       ~is_edited=true,
+      ~pinned=None,
       Haz3lcore.CachedStatics.init_from_term(
         ~settings,
         ~is_dynamic_term=false,

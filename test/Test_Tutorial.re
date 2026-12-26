@@ -69,8 +69,58 @@ let solution_cases =
        )
      );
 
+/* The starter @code of a task must fail at least one hidden test, or the
+   lesson is already "solved" when it opens. Checked for the Probes lessons
+   whose tests were tightened by hand; other lessons (e.g. Basics / Probes)
+   legitimately open with passing code. */
+let starter_lessons = [
+  "Probes / Aligning Samples",
+  "Probes / Tuples and Records",
+  "Probes / Task - Growth Plotter",
+  "Probes / Task - Planting Bug",
+  "Probes / Task - Dew Ledger",
+  "Probes / Task - Crop Plotter",
+];
+
+let starter_cases =
+  lessons
+  |> List.filter(~f=(lesson: TutorialText.lesson) =>
+       List.mem(starter_lessons, lesson.title, ~equal=String.equal)
+     )
+  |> List.map(~f=(lesson: TutorialText.lesson) =>
+       test_case(
+         lesson.title ++ " starter fails a hidden test",
+         `Quick,
+         () => {
+           let spec = Lazy.force(lesson.spec);
+           /* A pattern hole blocks the body, including its hidden tests.
+              Fill just that pattern and check the remaining work. */
+           let starter =
+             if (String.equal(lesson.title, "Probes / Tuples and Records")) {
+               let blocked = test_results_with(spec, spec.your_impl);
+               check(int, "the pattern hole blocks the tests", 0, blocked.total);
+               Haz3lcore.PersistentZipper.to_string(spec.your_impl)
+               |> String.substr_replace_first(~pattern="¿", ~with_="(name, water)")
+               |> Haz3lcore.PersistentZipper.from_backup_text(~root=Exp)
+             } else {
+               spec.your_impl;
+             };
+           let results = test_results_with(spec, starter);
+           check(bool, "has tests", true, results.total > 0);
+           check(
+             bool,
+             "starter must not pass every test: "
+             ++ TestResults.test_summary_str(results),
+             true,
+             results.passing < results.total,
+           );
+         },
+       )
+     );
+
 let tests = [
   ("Tutorial lesson solutions", solution_cases),
+  ("Tutorial lesson starters", starter_cases),
   (
     "Tutorial lesson paths",
     [

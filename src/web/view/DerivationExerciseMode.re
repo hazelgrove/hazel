@@ -469,12 +469,7 @@ module Update = {
                 },
                 result: cell.result,
               }
-            | None =>
-              let root = DerivationExercise.root_of_pos(pos);
-              ""
-              |> DerivationExercise.zipper_of_code(~root)
-              |> Editor.Model.mk(~root)
-              |> CellEditor.Model.mk;
+            | None => CellEditor.Model.mk(editor)
             }
           )
           |> CellEditor.Update.calculate(
@@ -511,72 +506,15 @@ module Update = {
             ),
           ),
     );
-    /* The following section pulls statics back from cells into the editors
-       There are many ad-hoc things about this code, including the fact that
-       one of the editors is shown in two cells, so we arbitrarily choose which
-       statics to take */
-    let editors: DerivationExercise.eds = {
-      let calculate =
-        Editor.Update.calculate(~settings, ~autoprobe_mode, ~is_edited);
-      {
-        ...model.editors,
-        prelude:
-          calculate(
-            cells.prelude.editor.statics,
-            cells.prelude.editor.dynamics,
-            model.editors.prelude,
-          ),
-        setup:
-          calculate(
-            cells.setup.editor.statics,
-            cells.setup.editor.dynamics,
-            model.editors.setup,
-          ),
-        trees: {
-          List.map2_exn(
-            cells.trees,
-            model.editors.trees,
-            ~f=Util.Tree.combine,
-          )
-          |> List.map(
-               ~f=
-                 Util.Tree.map(
-                   fun
-                   | (
-                       Some(di: CellEditor.Model.t),
-                       DerivationExercise.Abbr.Just(
-                         DerivationExercise.{ jdmt, rule },
-                       ),
-                     ) => {
-                       DerivationExercise.Abbr.Just(
-                         DerivationExercise.{
-                           jdmt:
-                             calculate(
-                               di.editor.statics,
-                               di.editor.dynamics,
-                               jdmt,
-                             ),
-                           rule,
-                         },
-                       );
-                     }
-                   | (None, DerivationExercise.Abbr.Abbr(d)) =>
-                     DerivationExercise.Abbr.Abbr(d)
-                   /* The cells/editors trees are built in lockstep, so a cell
-                      should be [Some(_)] iff the matching editor is [Just(_)]. */
-                   | (None, _) =>
-                     failwith(
-                       "DerivationExerciseMode.calculate: editor present but no cell",
-                     )
-                   | (Some(_), _) =>
-                     failwith(
-                       "DerivationExerciseMode.calculate: cell present but no editor",
-                     ),
-                 ),
-             );
-        },
-      };
-    };
+    /* The cells have calculated the editors that they were given above. */
+    let editors =
+      DerivationExercise.unstitch(
+        model.editors,
+        DerivationExercise.map_stitched(
+          (_, cell: CellEditor.Model.t) => cell.editor.editor,
+          cells,
+        ),
+      );
     let verified_tree = verified_tree(editors, cells);
     {
       ...model,

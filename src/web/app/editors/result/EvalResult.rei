@@ -10,6 +10,7 @@ module Model: {
     cached_settings: Util.Calc.saved(Language.CoreSettings.t),
     elab: Util.Calc.saved(Language.Exp.t),
     cached_targets: Util.Calc.saved(Language.Sample.targets),
+    cached_pinned: option(list(Language.Id.t)),
     result:
       Util.Calc.t(Language.ProgramResult.t(Language.ProgramResult.inner)),
     dynamics: Util.Calc.saved(option(Language.Dynamics.t)),
@@ -36,6 +37,8 @@ module Model: {
   let dynamics: t => Language.Dynamics.Map.t;
   let latest_incr_eval: t => Language.EvaluatorState.incr_eval;
   let eval_is_pending: t => bool;
+  /* The run that `dynamics` come from. */
+  let run: t => Language.Dynamics.run;
   let pending_eval_ids: t => list(Language.Id.t);
   let get_elaboration: t => option(Language.Exp.t);
   let get_value: t => option(Language.Exp.t);
@@ -57,6 +60,7 @@ module Update: {
       ~settings: Language.CoreSettings.t,
       ~queue_worker: option(WorkerServer.Request.value => unit),
       ~is_edited: bool,
+      ~pinned: option(list(Language.Id.t)),
       Haz3lcore.CachedStatics.t,
       Model.t
     ) =>

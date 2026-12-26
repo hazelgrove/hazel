@@ -27,15 +27,9 @@ module Update = {
    * says: this deliberately overrides it for SampleFocus. */
   let pin_step =
       (before: Model.t, u: Updated.t(Model.t)): Updated.t(Model.t) => {
-    let pin = (m: Model.t) => {
-      let f = m.editor.state.zipper.refractors.sample_focus;
-      (f.pinned_stack, f.pinned_span);
-    };
-    let equal =
-      Tuple2.equal(
-        ~eq1=Option.equal(Language.CallStack.equal),
-        ~eq2=Option.equal(Language.Sample.equal_span_ref),
-      );
+    let pin = (m: Model.t) =>
+      m.editor.state.zipper.refractors.sample_focus.pinned;
+    let equal = Option.equal(List.equal(Language.Id.equal));
     u.historic
       ? u : Updated.step_if_changed(equal, pin(before), pin(u.model), u);
   };
@@ -354,7 +348,7 @@ module Selection = {
     let z = model.editor.state.zipper;
     let refractors =
       z.refractors.manuals @ Id.Map.to_alist(z.refractors.multis.ephemerals);
-    Indicated.index(z)
+    ProbeTargets.indicated(~info_map=model.statics.info_map, z)
     |> Option.bind(~f=id =>
          List.findi(refractors, ~f=(_, (rid, _)) => rid == id)
        )

@@ -176,6 +176,7 @@ let render_eval_result =
     Web.EvalResult.Update.calculate(
       ~settings=globals.settings.core,
       ~queue_worker=None,
+      ~pinned=None,
       ~is_edited=true,
       st,
       Web.EvalResult.Model.init,

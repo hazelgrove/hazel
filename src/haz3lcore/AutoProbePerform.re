@@ -105,27 +105,17 @@ let clear_autoprobe =
   switch (z.refractors.autoprobe_target) {
   | [] => z
   | old_ids =>
-    /* Skip the cursor reset: this isn't an edit, so the stale probes render one
-     * more frame; resetting now would flash them a reset color. editor_effects
-     * resets once they're gone from the syntax cache. */
-    List.fold_left(
-      ~f=
-        (z, old_id) =>
-          ProbePerform.rm_multi(
-            ~drill=false,
-            ~reset=false,
-            ~syntax,
-            ~info_map,
-            old_id,
-            z,
-          ),
-      ~init=z,
-      old_ids,
-    )
+    z
+    |> ProbePerform.changing_probes(~syntax, ~info_map, z =>
+         List.fold(old_ids, ~init=z, ~f=(z, old_id) =>
+           ProbePerform.rm_multi(~drill=false, ~info_map, old_id, z)
+         )
+       )
     |> Zipper.update_refractors(_, r =>
          {
            ...r,
            autoprobe_target: [],
+           autoprobe_all: false,
          }
        )
   };
@@ -198,24 +188,25 @@ let update_autoprobe =
       ~mode: AutoProbe.t,
       ~syntax: CachedSyntax.t,
       ~info_map: Statics.Map.t,
+      ~has_focus: Id.t => bool,
       z: Zipper.t,
     )
     : Zipper.t => {
   /* drill=false so the anchor itself is multi-probed (expanded by row), not drilled into subterms. */
   let (current_anchors, add_new) =
     switch (mode) {
-    | Off => ([], (z => z))
+    | Off => ([], ((~request as _, z) => z))
     | All =>
       switch (program_root_id(syntax)) {
-      | None => ([], (z => z))
+      | None => ([], ((~request as _, z) => z))
       | Some(root_id) => (
           [root_id],
           (
-            z =>
+            (~request, z) =>
               ProbePerform.add_multi(
                 root_id,
                 ~drill=false,
-                ~set_pending_cursor=ProbePerform.auto_focus(z),
+                ~request,
                 ~syntax,
                 ~info_map,
                 z,
@@ -231,8 +222,8 @@ let update_autoprobe =
           ProbePerform.function_sugar_param_anchors(info_map, def_id)
         );
       let anchors = Option.to_list(current_def) @ current_params;
-      /* def body carries cursor following (gated on auto_focus); the param anchor is added without it, keeping focus on the body's first sample. */
-      let add = z =>
+      /* def body carries cursor following (only into a ⊖: re-anchoring is automatic); the param anchors are added without it, keeping focus on the body's first sample. */
+      let add = (~request, z) =>
         switch (current_def) {
         | None => z
         | Some(def_id) =>
@@ -240,7 +231,7 @@ let update_autoprobe =
             ProbePerform.add_multi(
               def_id,
               ~drill=false,
-              ~set_pending_cursor=ProbePerform.auto_focus(z),
+              ~request,
               ~syntax,
               ~info_map,
               z,
@@ -249,7 +240,7 @@ let update_autoprobe =
             ProbePerform.add_multi(
               param_id,
               ~drill=false,
-              ~set_pending_cursor=false,
+              ~request=None,
               ~syntax,
               ~info_map,
               z,
@@ -259,6 +250,25 @@ let update_autoprobe =
       (anchors, add);
     };
   let prev_anchors = z.refractors.autoprobe_target;
+  let is_all = AutoProbe.equal(mode, All);
+  let same_mode = Bool.equal(z.refractors.autoprobe_all, is_all);
+  /* An edit changed the anchor of the same code, rather than the caret or the
+     mode choosing other code (a definition's anchor lies in the program's):
+     the old anchor is gone, or lies in the new one. This can be long after the
+     edit, when statics are refreshed, so its lines only join the
+     edit's request (ProbePerform.new_lines_join_request). */
+  let same_code =
+    switch (prev_anchors, current_anchors) {
+    | ([_, ..._], [_, ..._]) when !same_mode => false
+    | ([prev, ..._], [current, ..._]) =>
+      switch (Statics.Map.lookup(prev, info_map)) {
+      | None => true
+      | Some(info) =>
+        List.mem(Info.ancestors_of(info), current, ~equal=Id.equal)
+      }
+    | ([], _)
+    | (_, []) => false
+    };
   /* Anchors can be removed from multis.ids while autoprobe_target still lists
      them (RemoveAll, or Cmd+E on a term that is an anchor); without this check
      the same-anchors short-circuit would be a permanent no-op. Self-heal. */
@@ -267,34 +277,42 @@ let update_autoprobe =
       ~f=id => Id.Map.mem(z.refractors.multis.ids, id),
       current_anchors,
     );
-  if (List.equal(Id.equal, current_anchors, prev_anchors) && anchors_intact) {
-    z;
-  } else {
-    /* drill=false to match how they were added. */
-    let z =
-      List.fold_left(
-        ~f=
-          (z, old_id) =>
-            ProbePerform.rm_multi(
-              ~drill=false,
-              ~syntax,
-              ~info_map,
-              old_id,
-              z,
-            ),
-        ~init=z,
-        prev_anchors,
-      );
-
-    /* Regenerate ephemerals: rm_multi(~drill=false) drops only the anchor id, not its expanded ephemerals; without this they'd persist a frame when transitioning to no-def. */
-    let z = ProbePerform.add_ids_from_multi_term(~syntax, ~info_map, z);
-
-    let z = add_new(z);
-    Zipper.update_refractors(z, r =>
+  let set_anchors =
+    Zipper.update_refractors(_, r =>
       {
         ...r,
         autoprobe_target: current_anchors,
+        autoprobe_all: is_all,
       }
     );
+  if (List.equal(Id.equal, current_anchors, prev_anchors) && anchors_intact) {
+    /* the caret's definition can be the whole program */
+    same_mode
+      ? z : set_anchors(z);
+  } else {
+    /* The old anchors go without ProbePerform.changing_probes or rm_multi: the
+       user removes no probe here, so the focus, the pin (THE LIFE OF A PIN in
+       ProbeFocus.re) and each line's own state stay. */
+    let without_prev =
+      Zipper.update_refractors(z, r =>
+        {
+          ...r,
+          multis: {
+            ...r.multis,
+            ids:
+              Id.Map.filter_keys(r.multis.ids, ~f=id =>
+                !List.mem(prev_anchors, id, ~equal=Id.equal)
+              ),
+          },
+        }
+      );
+    /* A click on a sample brings the caret to its probe: the focus is where
+       the user has just put it. */
+    let at_focus = Option.exists(Indicated.index(z), ~f=has_focus);
+    add_new(
+      ~request=same_code || at_focus ? None : Some(Fill_gap),
+      without_prev,
+    )
+    |> set_anchors;
   };
 };
