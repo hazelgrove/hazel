@@ -1146,7 +1146,6 @@ module Trim = {
   let add_grout = (shape: Nib.Shape.t, (wss, gs): t): t =>
     cons_g(Grout.mk_fits_shape(shape), (wss, gs));
 
-  // assumes grout in trim fit r but may not fit l
   let regrout = ((l, r): Nibs.shapes, trim: t): t =>
     if (Nib.Shape.fits(l, r)) {
       let (_, gs) = trim;
@@ -1155,8 +1154,11 @@ module Trim = {
     } else {
       let (_, gs) as merged = merge(trim);
       switch (gs) {
-      | [] => add_grout(l, merged)
-      | [_, ..._] => merged
+      | [g, ..._] when Grout.fits_shape(g, l) => merged
+      /* none, or one from before the pieces beside it were molded anew: `+`
+         starts a sum in a type, and follows an operand in an expression */
+      | [_, ..._]
+      | [] => add_grout(l, strip_grout(merged))
       };
     };
 
