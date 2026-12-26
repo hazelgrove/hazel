@@ -1015,7 +1015,7 @@ let elaborated = {
     QCheck.make(~print=Fn.id, oneof_weighted(programs));
   };
   QuickAndSlow.law(
-    ~quick=2,
+    ~quick=20,
     ~count=200,
     ~slow_cases=cases(~quick=false),
     "a displayed elaboration reads back",
