@@ -90,8 +90,9 @@ let of_info_map =
       )
     );
   {
-    /* A `case` without arms has the id of the temporary terms too. With an
-       entry there, the cache would answer for any of those. */
+    /* All temporary terms share Id.invalid, so with an entry there the cache
+       would answer for any of them. A `case` without rules does not have that
+       id (MakeTerm.re). */
     statics: Id.Map.remove(statics, Id.invalid),
     targets,
   };
