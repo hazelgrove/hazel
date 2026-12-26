@@ -348,7 +348,16 @@ let inside = (ancestors, l) => {
   /* A leading blank alone saves no work on the contents, but would
      still make us redo the closing key. */
   | Some((piece, _) as split)
-      when !List.for_all(piece, ~f=Piece.is_secondary) =>
+      when
+        !List.for_all(piece, ~f=Piece.is_secondary)
+        /* In an open module an `in` keeps a `let` on the next line
+           in its body, even under another opener. Keep a representative
+           of that operator, as below, so member_line_sort sees it. */
+        && !
+             Option.exists(
+               List.last(Segment.trim_secondary(Right, piece)),
+               ~f=Segment.is_in_tile,
+             ) =>
     Some(cut(prefix, split))
   | Some(_)
   | None =>
@@ -362,6 +371,9 @@ let inside = (ancestors, l) => {
     | [Tile(t) as p, ...tl]
         when
           Tile.is_complete(t)
+          /* A later member head can still take an `in` and become a
+             let-expression. Keep it in sight until its member ends. */
+          && !Form.is_member_label(Tile.label(t))
           && !Nib.Shape.equal(snd(Tile.shapes(t)), Convex) =>
       let+ split = cut_at_blank(~root, ~after=t, tl);
       cut(prefix @ pre @ [p], split);

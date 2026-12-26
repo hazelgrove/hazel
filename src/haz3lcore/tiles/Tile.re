@@ -21,6 +21,14 @@ let single_token = (t: t): option(Token.t) =>
   | _ => None
   };
 
+let begins_token = (t: t, tok: Token.t): bool =>
+  switch (single_token(t)) {
+  | Some(start) =>
+    Token.length(start) < Token.length(tok)
+    && String.is_prefix(tok, ~prefix=start)
+  | None => false
+  };
+
 /* Form predicates: each label below is spelled by exactly one
  * family, so these are plain form equality. Exception:
  * is_paren_shaped — the ["(",")"] label is shared by the Parens and

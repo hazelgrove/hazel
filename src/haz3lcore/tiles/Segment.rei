@@ -18,10 +18,11 @@ let tiles_remolded: ref(int);
 /* How many pieces `rescan` has looked at, other than each once, to find what a
    form waits for: also for the tests. */
 let pieces_searched: ref(int);
-let remold: (~shape: Nib.Shape.t=?, t, Sort.t) => t;
+/* [owed]: the delimiters that the form around the segment still expects right
+   after it; none for a whole program, or where the form has its next one */
+let remold: (~shape: Nib.Shape.t=?, ~owed: list(Token.t)=?, t, Sort.t) => t;
 let remold_deep: (t, Sort.t) => t;
 let last_unclosed: t => option((t, Tile.t, t));
-let remold_after: (t, t, Sort.t) => t;
 let is_unmolded: Tile.t => bool;
 let remold_tile: (Sort.t, Nib.Shape.t, Tile.t) => option(Tile.t);
 /* Whether a labeled-tuple `=` takes, as its label, an operand with this shape
@@ -87,7 +88,7 @@ let restore_identity: (t, t) => t;
 let same_tiles: (t, t) => bool;
 let map_deep: (t => t, Piece.segment) => t;
 let without_owed_spaces: t => t;
-let map_indents: (~f: (Secondary.t, t) => t, t) => t;
+let map_indents: (~f: (~blank: bool, Secondary.t, t) => t, t) => t;
 let skip_space: Piece.t => bool;
 let skip_secondary: Piece.t => bool;
 let skip_secondary_and_grout: Piece.t => bool;

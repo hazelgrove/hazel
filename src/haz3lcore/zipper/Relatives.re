@@ -106,8 +106,29 @@ let sort = (~root, { siblings: (pre, _), ancestors }: t): Sort.t => {
   };
 };
 
+/* the keywords the parent still owes between the caret's level and its
+   next shard. Not those of forms further out: the parent has a shard on each
+   side of the caret, so what stands between them cannot be a delimiter of a form
+   around it: `th` in `if (th) else 2` begins no `then` */
+let owed = (ancestors: Ancestors.t): list(Token.t) =>
+  switch (ancestors) {
+  | [(a: Ancestor.t, _), ..._] =>
+    switch (List.last(fst(a.shards)), snd(a.shards)) {
+    | (Some(l), [r, ..._]) => FormLabel.between(Ancestor.label(a), l, r)
+    /* an ancestor has a shard on each side of the caret */
+    | (None, _)
+    | (_, []) => []
+    }
+  | [] => []
+  };
+
 let remold = ({ siblings, ancestors }: t, root: Sort.t): t => {
-  siblings: Siblings.remold(siblings, Ancestors.sort(root, ancestors)),
+  siblings:
+    Siblings.remold(
+      ~owed=owed(ancestors),
+      siblings,
+      Ancestors.sort(root, ancestors),
+    ),
   ancestors,
 };
 

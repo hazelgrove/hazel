@@ -74,7 +74,7 @@ let exercises_keep_indentation = () => {
        check(
          list(bool),
          label,
-         indented_lines(Perform.reindent_zipper(z)),
+         indented_lines(Perform.reindent_zipper(~root=Exp, z)),
          indented_lines(z),
        )
      );

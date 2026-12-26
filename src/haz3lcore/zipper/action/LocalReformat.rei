@@ -15,5 +15,7 @@ let snapshot_pieces: (~enabled: bool, Zipper.t) => option(Id.Map.t(unit));
 let follow_pasted_comments:
   (~before_pieces: option(Id.Map.t(unit)), ZipperBase.t) => ZipperBase.t;
 let go_region:
-  (~before_pieces: option(Id.Map.t(unit)), Zipper.t) => Zipper.t;
-let go: (~before: option(Id.Map.t(unit)), Zipper.t) => Zipper.t;
+  (~root: Sort.t, ~before_pieces: option(Id.Map.t(unit)), Zipper.t) =>
+  Zipper.t;
+let go:
+  (~root: Sort.t, ~before: option(Id.Map.t(unit)), Zipper.t) => Zipper.t;

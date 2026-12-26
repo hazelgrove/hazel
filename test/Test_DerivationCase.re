@@ -264,7 +264,7 @@ let prettyprint_exp = (exp: Language.Exp.t): unit => {
       ~settings=prettyprint_settings,
       exp,
     );
-  let _ = PrettySegment.prettify(seg);
+  let _ = PrettySegment.prettify(~root=Exp, seg);
   ();
 };
 

@@ -152,6 +152,7 @@ let text = (seed, exp) =>
       ? Printer.of_segment(
           ~holes="?",
           PrettySegment.prettify(
+            ~root=Exp,
             ~width=20 + int(60),
             ReadBack.exp_to_segment(exp),
           ),

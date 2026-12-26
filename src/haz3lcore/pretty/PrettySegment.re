@@ -1457,6 +1457,7 @@ let format_segment = (~settings: settings, seg: Segment.t): Segment.t => {
 /* Main entry point: pretty-print a segment to fit within width columns */
 let prettify =
     (
+      ~root: Sort.t,
       ~width: int=default_settings.width,
       ~settings=default_settings,
       seg: Segment.t,
@@ -1473,7 +1474,7 @@ let prettify =
   /* Canonicalize the indentation of the emitted linebreaks via the
      editor's single indentation authority, so pretty output is a
      fixpoint of Format (Indentation.level_map) for every caller */
-  let indent_map = Indentation.level_map(out);
+  let indent_map = Indentation.level_map(~root, out);
   Indentation.fix_indentation_in_segment(indent_map, out)
   |> Indentation.follow_comments(~before=Indentation.comment_columns(seg));
 };

@@ -710,7 +710,12 @@ module Expansion = {
       switch (expansions_of(t)) {
       | [] => parent
       | [_, ..._] as expansions =>
-        [local, parent, Exp]
+        /* The scrutinee and what stands between rules are expressions,
+           even directly in a module: `case let x = 1 in x | _ => 2 end`. */
+        (
+          Sort.equal(local, Rul)
+            ? [local, Exp, parent] : [local, parent, Exp]
+        )
         |> List.find(~f=sort => Option.is_some(in_sort(sort, expansions)))
         |> Option.value(~default=parent)
       };
@@ -838,6 +843,16 @@ let is_compound = (label: FormLabel.t, sort: Sort.t): bool =>
     || Sort.equal(mold.out, Exp)
     && Sort.equal(sort, Mod)
   );
+/* A form only a member level holds: every compound row of [label] is
+ * Mod or Sig sorted (`let =`, `type =`, `module =`, a sig's `let` and
+ * `module`). Only the compound rows: a one-token label (a sig's `let`)
+ * also spells that token's atomic molds, a variable's. */
+let is_member_label = (label: FormLabel.t): bool =>
+  switch (compound_defs(label)) {
+  | [] => false
+  | rows =>
+    List.for_all(~f=((_, m: Mold.t)) => Sort.is_member_list(m.out), rows)
+  };
 
 /* Candidate order breaks ties among junction-fitting molds during
  * remolding and picks the classified form, so the InfixDelimiterPrefix

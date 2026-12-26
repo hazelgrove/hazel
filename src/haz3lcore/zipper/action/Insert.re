@@ -3,9 +3,50 @@ open Util;
 open OptUtil.Syntax;
 open Poly;
 
+/* [t] heads a member at [sort]: `let`, `type`, `module` at Mod */
+let heads_member = (sort: Sort.t, t: Token.t): bool =>
+  switch (Form.Expansion.try_get(sort, t)) {
+  | Some((label, _)) => Form.is_member_label(label)
+  | None => false
+  };
+
+/* the level of the line the caret's level starts on, mid-line: a tile's
+   line's, and a member list's its module's member level */
+let rec line_of = (ancestors: Ancestors.t): option(int) =>
+  switch (ancestors) {
+  | [] => None
+  | [(a, (pre, _)), ...rest] =>
+    let level =
+      MemberLines.level_at(
+        ~line=line_of(rest),
+        Array.of_list(pre),
+        List.length(pre),
+      );
+    Some(MemberLines.child_level(Ancestor.sort(a), level));
+  };
+
+/* a member head typed where a member line starts, after a member not open
+   on the right, starts a member there, as after the member's `;`: the
+   member level's sort, not the expression's the line follows */
+let member_head_sort = (t: Token.t, z: t, ~root): option(Sort.t) =>
+  if (!heads_member(Sort.Mod, t) && !heads_member(Sort.Sig, t)) {
+    None;
+  } else {
+    let ancestors = z.relatives.ancestors;
+    MemberLines.member_line_sort(
+      ~sort=Ancestors.sort(root, ancestors),
+      ~line=() => line_of(ancestors),
+      fst(z.relatives.siblings),
+    )
+    |> Option.filter(~f=heads_member(_, t));
+  };
 /* What Form.Expansion.typed asks about the place of the caret. */
-let place = (z: t, ~root): Form.Expansion.place => {
-  local: Relatives.sort(~root, z.relatives),
+let place = (~token=?, z: t, ~root): Form.Expansion.place => {
+  local:
+    switch (Option.bind(token, ~f=t => member_head_sort(t, z, ~root))) {
+    | Some(sort) => sort
+    | None => Relatives.sort(~root, z.relatives)
+    },
   parent: Ancestors.sort(root, z.relatives.ancestors),
   in_case:
     lazy(
@@ -27,9 +68,10 @@ let place = (z: t, ~root): Form.Expansion.place => {
     ),
 };
 
-let insert_indentation_spaces = (~linebreak_id: Id.t, z: t): t => {
+let insert_indentation_spaces = (~root, ~linebreak_id: Id.t, z: t): t => {
   let seg = Zipper.unselect_and_zip(z);
-  let indent_level = Indentation.level_of(~target_id=linebreak_id, seg);
+  let indent_level =
+    Indentation.level_of(~root, ~target_id=linebreak_id, seg);
   let spaces = Indentation.make_indent_spaces(indent_level);
   if (List.is_empty(spaces)) {
     z;
@@ -56,12 +98,13 @@ let insert_shard_core =
   if (Token.is_secondary(t)) {
     let z = put_down([Piece.mk_secondary(id, t)], z);
     if (auto_indent && t == Token.linebreak) {
-      insert_indentation_spaces(~linebreak_id=id, z);
+      insert_indentation_spaces(~root, ~linebreak_id=id, z);
     } else {
       z;
     };
   } else {
-    let (sort, label, delim_d) = Form.Expansion.typed(place(z, ~root), t);
+    let (sort, label, delim_d) =
+      Form.Expansion.typed(place(~token=t, z, ~root), t);
     let (form, sort) = Form.classify_label(sort, label);
     let shard =
       Tile.split_shards(id, form, sort, List.mapi(~f=(i, _) => i, label))
@@ -70,41 +113,84 @@ let insert_shard_core =
   };
 };
 
-/* A complete member can turn out to start a chain: `let x = 1 in x`.
-   On the explicit in give its head the expression form, so the existing
-   missing-shard lookup puts the in there. */
-let retype_member_head = (~tok: Token.t, z: t): t => {
+/* A module's `let x = 1` is finished as it is, where an expression's waits for
+ * its `in`. So an `in` typed in the member that such a head starts makes it an
+ * expression's head, as the text `let x = 1 in x;` is read. So it does where the
+ * member above still wants an expression, as in `let y =` with `let x = 1 in x`
+ * on the next line: that is then the definition of `y`. [tok] is the token to
+ * insert. If it goes on to a longer word, as `index`, remolding the level makes
+ * the head a member's again. */
+let retype_member_head = (~tok: Token.t, z: t, ~root): t => {
+  let retyped = (t: Tile.t): option(Piece.t) => {
+    let shards = Tile.effective_label(t);
+    let* first = List.hd(shards);
+    let* (label, _) = Form.Expansion.try_get(Exp, first);
+    if (FormLabel.equal(label, shards @ [tok])) {
+      let (form, sort) = Form.classify_label(Exp, label);
+      Some(
+        Piece.Tile({
+          ...t,
+          form,
+          sort,
+        }),
+      );
+    } else {
+      None;
+    };
+  };
+  /* is what follows [rev] at a module's member level? */
+  let in_members = (rev: Segment.t) => {
+    let ancestors = z.relatives.ancestors;
+    switch (
+      MemberLines.holding_level(
+        ~sort=Ancestors.sort(root, ancestors),
+        ~line=() => line_of(ancestors),
+        Array.of_list(List.rev(rev)),
+      )
+    ) {
+    | Some((sort, _, _)) => Sort.equal(sort, Mod)
+    | None => false
+    };
+  };
+  /* the member above goes on with an expression, as after its `=` */
+  let wants_exp = (p: Piece.t) =>
+    switch (p) {
+    | Tile(t) =>
+      let (_, r) = Tile.nibs(t);
+      Sort.equal(r.sort, Exp) && !Nib.Shape.equal(r.shape, Convex);
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => false
+    };
+  let rec starts_member_or_exp = (rev: Segment.t) =>
+    switch (rev) {
+    | [] => in_members([])
+    | [Secondary(_), ...rev] => starts_member_or_exp(rev)
+    | [Tile(t), ..._] when MemberLines.opens_members(t) => true
+    | [(Tile(_) | Grout(_) | Projector(_)) as p, ...rev] =>
+      (MemberLines.is_member_sep(p) || wants_exp(p)) && in_members(rev)
+    };
+  /* back to the nearest head that can take the token, in the caret's member: a
+     `;`, or a grout for a missing one, ends the member before. The grout at the
+     caret is there for the token's own place */
   let rec go = (~at_caret, after: Segment.t, rev: Segment.t) =>
     switch (rev) {
     | [] => None
-    | [Tile(t) as p, ...before] when MemberLines.is_member_head(p) =>
-      let shards = Tile.effective_label(t);
-      let* first = List.hd(shards);
-      let* (label, _) = Form.Expansion.try_get(Exp, first);
-      if (FormLabel.equal(label, shards @ [tok])) {
-        let (form, sort) = Form.classify_label(Exp, label);
-        Some(
-          List.rev_append(
-            before,
-            [
-              Piece.Tile({
-                ...t,
-                form,
-                sort,
-              }),
-              ...after,
-            ],
-          ),
-        );
-      } else {
-        None;
-      };
+    | [Tile(t) as p, ...before] =>
+      switch (retyped(t)) {
+      | Some(p) =>
+        starts_member_or_exp(before)
+          ? Some(List.rev_append(before, [p, ...after])) : None
+      | None =>
+        MemberLines.is_member_sep(p)
+          ? None : go(~at_caret=false, [p, ...after], before)
+      }
     | [Secondary(_) as p, ...before] => go(~at_caret, [p, ...after], before)
-    | [Grout(_) as p, ...before] when at_caret =>
-      go(~at_caret, [p, ...after], before)
-    | [p, ...before] =>
-      MemberLines.is_member_sep(p)
-        ? None : go(~at_caret=false, [p, ...after], before)
+    | [Grout(_) as p, ...before] =>
+      !at_caret && MemberLines.is_member_sep(p)
+        ? None : go(~at_caret, [p, ...after], before)
+    | [Projector(_) as p, ...before] =>
+      go(~at_caret=false, [p, ...after], before)
     };
   let (l, r) = z.relatives.siblings;
   switch (go(~at_caret=true, [], List.rev(l))) {
@@ -124,7 +210,7 @@ let insert_shard =
       ~root,
     )
     : t => {
-  let z = String.equal(t, "in") ? retype_member_head(~tok=t, z) : z;
+  let z = String.equal(t, "in") ? retype_member_head(~tok=t, z, ~root) : z;
   if (Option.is_some(Zipper.find_missing_shard(t, z))) {
     let z = destroy_selection(z);
     let target = Zipper.find_missing_shard(t, z) |> Option.value_exn;
@@ -350,7 +436,7 @@ let split =
   let (l, r) = Token.split_nth(t, idx);
   let id = Zipper.adjacent_monotile_or_new_id(Right, z);
   let+ z = z |> Caret.set(Outer) |> Zipper.delete(Right);
-  let (_, label, _) = Form.Expansion.typed(place(z, ~root), l);
+  let (_, label, _) = Form.Expansion.typed(place(~token=l, z, ~root), l);
   let z =
     /* If both are leading expanders and r is not a delimiter of l (as `test`
      * is of `hint`), put r down first to prevent possible theft of trailing

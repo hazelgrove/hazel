@@ -12,26 +12,20 @@
 
 open Util;
 
-let at_members = (sort: Sort.t) =>
-  Sort.equal(sort, Sort.Mod) || Sort.equal(sort, Sort.Sig);
+/* a sort whose level is a member list: a module's body, or a
+   signature's */
+let at_members: Sort.t => bool = Sort.is_member_list;
 
-/* a form only a member level holds (every mold of its label is Mod or
-   Sig sorted) */
-let is_member_label = (label: FormLabel.t): bool =>
-  switch (Form.base_molds(label)) {
-  | [] => false
-  | molds =>
-    List.for_all(
-      ~f=
-        (m: Mold.t) =>
-          Sort.equal(m.out, Sort.Mod) || Sort.equal(m.out, Sort.Sig),
-      molds,
-    )
-  };
-
+/* A member head is a tile of a member form, whatever sort it was read at: the
+   form tells the variable `let` from a sig's `let`, which have one label. A
+   projector is not one, even over a member: its syntax is a parenthesized term
+   (ProjectorPerform.init), a convex atom in the piece structure, so it holds an
+   operand's place, never a member's head */
 let is_member_head = (p: Piece.t): bool =>
   switch (p) {
-  | Tile(t) => is_member_label(Tile.label(t))
+  | Tile({ form: Compound(_), _ } as t) =>
+    Form.is_member_label(Tile.label(t))
+  | Tile({ form: Tok(_) | TokInfix(_), _ })
   | Grout(_)
   | Secondary(_)
   | Projector(_) => false
@@ -45,6 +39,11 @@ let indent_step = 2;
 /* the member level of a module whose `{` is on a line at [level]: where
    Enter indents the module's own-line members */
 let member_level = (level: int): int => level + indent_step;
+
+/* the level that the first line of a tile's child of that sort has, the tile
+   on a line at [level]: a member list's is its members' */
+let child_level = (sort: Sort.t, level: int): int =>
+  at_members(sort) ? member_level(level) : level;
 
 /* the spaces from [arr]'s piece [j] on */
 let spaces_from = (arr: array(Piece.t), j: int): int => {
@@ -70,31 +69,52 @@ let level_at =
   };
 };
 
+/* the same, read piece by piece: a line's level so far, and whether only its
+   indentation was read yet */
+let line_start = (line: option(int)): (int, bool) =>
+  switch (line) {
+  | Some(level) => (level, false)
+  | None => (0, true)
+  };
+let line_step = ((level, run): (int, bool), p: Piece.t): (int, bool) =>
+  Piece.is_linebreak(p)
+    ? (0, true)
+    : run && Piece.is_space(p) ? (level + 1, true) : (level, false);
+
 /* the level of the line [seg] ends on, where what follows it starts:
    [seg] is cut after a separator or before a linebreak, so what follows
    starts past that line's indentation */
-let line_after = (~line: option(int), seg: Segment.t): option(int) => {
-  /* the spaces after the last linebreak so far, while they run */
-  let (last, _) =
-    List.fold_left(
-      ~f=
-        ((last, run), p) =>
-          Piece.is_linebreak(p)
-            ? (Some(0), true)
-            : run && Piece.is_space(p)
-                ? (Option.map(~f=n => n + 1, last), true) : (last, false),
-      ~init=(None, false),
-      seg,
-    );
-  switch (last, line) {
-  | (Some(_), _) => last
-  | (None, Some(_)) => line
-  | (None, None) => Some(List.length(fst(Segment.split_space_run(seg))))
-  };
-};
+let line_after = (~line: option(int), seg: Segment.t): option(int) =>
+  Some(fst(List.fold_left(~f=line_step, ~init=line_start(line), seg)));
 
 let count_leading_spaces = (seg: Segment.t): int =>
   List.length(fst(Segment.split_space_run(seg)));
+
+/* A line opening with [head] continues the line above: (a) a NAKED rule
+   tile (healthy rules live inside their case tile), or (c) a concave-LEFT
+   piece — an infix or postfix operator, a comma, a stranded closer shard —
+   which requires a left operand from the previous line, so it cannot start
+   anything new (`+ 2` under an unclosed paren is a continuation, whatever
+   its indent). A projector is convex. Grout and secondary never
+   continue, for each caller its own reason: [lead] skips secondary and
+   concave grout as boundary debris, so what reaches here is convex;
+   [continuation_line] skips only spaces, so a comment or a concave grout
+   (standing in for a missing operator, not one the user wrote) can open
+   its line, and neither is evidence that the line continues */
+let continues = (head: Piece.t): bool =>
+  switch (head) {
+  | Tile(t) =>
+    Tile.is_case_rule(t)
+    || (
+      switch (Tile.shapes(t)) {
+      | (Concave(_), _) => true
+      | (Convex, _) => false
+      }
+    )
+  | Grout(_)
+  | Secondary(_)
+  | Projector(_) => false
+  };
 
 /* Single-pass partitioning; returns (subsegment, its incomplete tiles)
  * pairs. Splits (only after an incomplete tile) on: (1) a blank line
@@ -106,46 +126,28 @@ let count_leading_spaces = (seg: Segment.t): int =>
 /* Continuation lines: the indent heuristic reads same-indent as
    "not mine", but broken multiline forms put their own material at
    the head indent. Evidence-gated exceptions (neither can occur in
-   healthy code): a line whose first content piece is (a) a NAKED
-   rule tile (healthy rules live inside their case tile), or (b) a
-   bare token proper-prefixing a delimiter some incomplete tile of
-   this partition still expects (`en` under a case missing its end,
-   `els` under an if missing its else) continues the partition. */
+   healthy code): a line whose first content piece [continues] the
+   line above ((a) and (c) there), or is (b) a bare token
+   proper-prefixing a delimiter some incomplete tile of this partition
+   still expects (`en` under a case missing its end, `els` under an if
+   missing its else) continues the partition. */
 let continuation_line = (incomplete_acc: list(Tile.t), rest: Segment.t): bool => {
   /* skips spaces only: a linebreak IS the line's first content here */
   let first_content = (sg: Segment.t) =>
     Segment.next_content(~skip=Segment.skip_space, sg, 0)
     |> Option.map(~f=snd);
+  /* (b) a bare token proper-prefixing a delimiter an incomplete tile
+     still expects */
+  let prefixes_missing = (t: Tile.t): bool =>
+    List.exists(incomplete_acc, ~f=(it: Tile.t) =>
+      Tile.missing_shard_indices(it)
+      |> List.exists(~f=i => Tile.begins_token(t, Tile.token(it, i)))
+    );
   switch (first_content(rest)) {
-  | Some(Tile(t)) when Tile.is_case_rule(t) => true
-  /* (c) a line opening with a concave-LEFT piece — an infix or
-     postfix operator, a comma, a stranded closer shard — requires a
-     left operand from the previous line, so it cannot start anything
-     new (`+ 2` under an unclosed paren is a continuation, whatever
-     its indent) */
-  | Some(Tile(t))
-      when
-        switch (Tile.shapes(t)) {
-        | (Concave(_), _) => true
-        | _ => false
-        } =>
-    true
-  | Some(Tile({ children: [], _ } as t)) when Tile.arity(t) == 1 =>
-    let tok = Tile.token(t, 0);
-    incomplete_acc
-    |> List.exists(~f=(it: Tile.t) => {
-         let missing =
-           Tile.missing_shard_indices(it) |> List.map(~f=Tile.token(it));
-         missing
-         |> List.exists(~f=dt =>
-              Token.length(tok) < Token.length(dt)
-              && String.equal(
-                   String.sub(dt, ~pos=0, ~len=Token.length(tok)),
-                   tok,
-                 )
-            );
-       });
-  | _ => false
+  | Some(head) when continues(head) => true
+  | Some(Tile(t)) => prefixes_missing(t)
+  | Some(Grout(_) | Secondary(_) | Projector(_))
+  | None => false
   };
 };
 
@@ -169,6 +171,11 @@ let line_has_content = (rest: Segment.t): bool => {
 let opens_members = (t: Tile.t): bool =>
   !Tile.has_end(Right, t)
   && at_members(snd(Mold.nibs(~index=Tile.r_shard(t), Tile.mold(t))).sort);
+
+/* a member list's closer that is a tile by itself, its `{` elsewhere or gone */
+let closes_members = (t: Tile.t): bool =>
+  !Tile.has_end(Left, t)
+  && at_members(fst(Mold.nibs(~index=Tile.l_shard(t), Tile.mold(t))).sort);
 
 /* does the next line with content begin with a rule? */
 let starts_rule = (seg: Segment.t): bool =>
@@ -365,22 +372,6 @@ let partition_segment =
   };
 };
 
-/* a line opening with [head] continues the line above */
-let continues = (head: Piece.t): bool =>
-  switch (head) {
-  | Tile(t) =>
-    Sort.equal(Tile.mold(t).out, Sort.Rul)
-    || (
-      switch (Tile.shapes(t)) {
-      | (Concave(_), _) => true
-      | (Convex, _) => false
-      }
-    )
-  | Grout(_)
-  | Secondary(_)
-  | Projector(_) => false
-  };
-
 /* what follows a part of a level: its first content, and the
    indentation of that content's line */
 type follows = {
@@ -438,6 +429,38 @@ let is_member_sep = (p: Piece.t): bool =>
   | Secondary(_)
   | Projector(_) => false
   };
+
+/* a separator that did end the member before it. A `;` that an unfinished form
+   reached, as in `let a = (1;`, is read as an expression's */
+let ends_member = (p: Piece.t): bool =>
+  is_member_sep(p)
+  && (
+    switch (p) {
+    | Tile(t) => at_members(Tile.mold(t).out)
+    | Grout(_)
+    | Secondary(_)
+    | Projector(_) => true
+    }
+  );
+
+/* does a member end before the line that [after] starts: at the `;` last on the
+   line above, or for a missing one at its grout, which stands anywhere between
+   that line's content and the next ([gap]: before [after]), across blank lines
+   too. [before]: the last content above. The rule by which Format
+   takes a line back to its level; completion reads the same separators
+   (member_at) */
+let ends_at_line =
+    (~members, ~before: option(Piece.t), ~gap, after: Segment.t): bool => {
+  let rec missing = (gap, ps: Segment.t) =>
+    switch (ps) {
+    | [Grout({ shape: Concave, _ }), ...ps] => missing(true, ps)
+    | [p, ...ps] when Piece.is_space(p) || Piece.is_linebreak(p) =>
+      missing(gap, ps)
+    | [_, ..._] => gap
+    | [] => false
+    };
+  Option.exists(before, ~f=ends_member) || members && missing(gap, after);
+};
 
 /* the member holding piece [i] of a member level, which starts at or
    after [floor]: its first content's index, and the level of the line
@@ -513,8 +536,8 @@ type unit_ = (Segment.t, option(follows));
 /* a member-level item cut where completion ends a member: the guess at a
    member's end, from layout, so an unfinished member's unit stops at the
    next member line instead of running on through every `;` its open form
-   reaches. Each part but the last carries what follows it. [line]: the level of [item]'s
-   first line, when it starts mid-line */
+   reaches. Each part but the last carries what follows it. [line]: the level
+   of [item]'s first line, when it starts mid-line */
 let member_parts =
     (~line: option(int)=None, ~sort: Sort.t, item: Segment.t): list(unit_) =>
   switch (Segment.incomplete_tiles(item)) {
@@ -535,3 +558,72 @@ let member_parts =
       };
     go([], parts, ends);
   };
+
+/* ---- typing at a member line ---- */
+
+/* The member level that holds what comes after [pre]: that of a `{` in [pre]
+   that is not closed, else [pre]'s own, at [sort] and starting at [line]. Its
+   sort, where in [pre] it starts, and the level of the line it starts on */
+let holding_level =
+    (~sort: Sort.t, ~line: unit => option(int), pre: array(Piece.t))
+    : option((Sort.t, int, option(int))) => {
+  let rec opener = k =>
+    k < 0
+      ? None
+      : (
+        switch (pre[k]) {
+        | Tile(t) when opens_members(t) => Some((k, t))
+        | Tile(t) when closes_members(t) => None
+        | Tile(_)
+        | Grout(_)
+        | Secondary(_)
+        | Projector(_) => opener(k - 1)
+        }
+      );
+  switch (opener(Array.length(pre) - 1)) {
+  | Some((k, t)) =>
+    Some((
+      snd(Mold.nibs(~index=Tile.r_shard(t), Tile.mold(t))).sort,
+      k + 1,
+      Some(member_level(level_at(~line=line(), pre, k))),
+    ))
+  | None => at_members(sort) ? Some((sort, 0, line())) : None
+  };
+};
+
+/* The member level whose member line the caret after [pre] starts, if it
+   does: [pre] is the caret's level's pieces before it, that level at
+   [sort] starting at [line]. The caret has only indentation before it on
+   its line, at-or-left of the first line of the member above, which a `;` or
+   a let chain's `in` doesn't end (the `in` takes the line). A member above
+   that wants more, as `let q = 1 +` does, ends there, as completion reads it.
+   The member level is [pre]'s own, or an unclosed `{`'s members in it. A
+   member head typed there starts a member, as after the member's `;`, so
+   its sort is the member level's */
+let member_line_sort =
+    (~sort: Sort.t, ~line: unit => option(int), pre: Segment.t)
+    : option(Sort.t) => {
+  let arr = Array.of_list(pre);
+  /* the caret's line before it: indentation, and the grout a missing `;`
+     leaves */
+  let rec indent_from = (j, n) =>
+    j > 0 && (Piece.is_space(arr[j - 1]) || Piece.is_grout(arr[j - 1]))
+      ? indent_from(j - 1, Piece.is_space(arr[j - 1]) ? n + 1 : n) : (j, n);
+  let (b, indent) = indent_from(Array.length(arr), 0);
+  let rec last = j =>
+    j < 0
+      ? None
+      : Piece.is_secondary(arr[j]) || Piece.is_grout(arr[j])
+          ? last(j - 1) : Some(j);
+  switch (b > 0 && Piece.is_linebreak(arr[b - 1]) ? last(b - 2) : None) {
+  | None => None
+  | Some(j) when ends_member(arr[j]) || Segment.is_in_tile(arr[j]) => None
+  | Some(j) =>
+    switch (holding_level(~sort, ~line, arr)) {
+    | Some((sort, from, line)) =>
+      let (_, first) = member_at(~line, ~floor=from, arr, j);
+      indent <= first ? Some(sort) : None;
+    | None => None
+    }
+  };
+};

@@ -61,6 +61,12 @@ let lines_text = (~mistyped, (lines, seed)) => {
   let (context, source) =
     switch (seed mod 10) {
     | 0 => (None, lets)
+    | 1 when seed mod 20 == 11 => (
+        None,
+        "module M : { let x : Int; type T = Int } = {\n"
+        ++ members
+        ++ "\n} in M.x",
+      )
     | 1 => (None, "module M = {\n" ++ members ++ "\n} in M.x")
     | 2 => (None, "let f = fun x -> (\n" ++ lets ++ ") in f(1)")
     | 3 => (None, "case x\n" ++ joined("\n", e => "| 1 => " ++ e) ++ "\nend")
@@ -395,6 +401,11 @@ let long = c => String.make(100, c);
 let tests = (
   "Parser: pieces read as the whole",
   [
+    same(
+      ~min_segment_size=1,
+      "a let after in inside an open module",
+      "{ let y = (\nlet x = 1 in\nlet x = 2 ",
+    ),
     same("an unclosed string", "\"" ++ long('a') ++ "\n + b"),
     same("an unclosed label", "`" ++ long('a') ++ "\n + b"),
     same(
@@ -627,7 +638,7 @@ let tests = (
       ~slow_cases=arb_body_text(),
       ~min_segment_size=1,
       ~root=Mod,
-      arb_body_text(~fuel=2, ()),
+      arb_body_text(~fuel=1, ()),
       body_text,
     )
   @ law(

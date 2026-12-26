@@ -19,7 +19,8 @@ let replace_shard_inplace:
   (Util.Direction.t, string, ZipperBase.t, ~root: Sort.t) =>
   option(ZipperBase.t);
 /* The place of the caret, for the form that a token typed there has. */
-let place: (Zipper.t, ~root: Language.Sort.t) => Form.Expansion.place;
+let place:
+  (~token: Token.t=?, Zipper.t, ~root: Language.Sort.t) => Form.Expansion.place;
 [@deriving (show({ with_path: false }), sexp, yojson)]
 type appendability = option((Util.Direction.t, Token.t));
 let parens_edge_case: (string, Zipper.t) => bool;

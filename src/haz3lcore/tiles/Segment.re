@@ -224,6 +224,74 @@ let can_be_label = (t: Tile.t): bool =>
 let tiles_remolded = ref(0);
 let pieces_searched = ref(0);
 
+/* What remains open after a tile, even when only the following
+   suffix is being remolded. */
+let still_owed = (expected, t: Tile.t) =>
+  Tile.has_end(Right, t)
+    ? expected : List.drop(Tile.label(t), Tile.r_shard(t) + 1) @ expected;
+
+/* The tiles of [seg] that are a mid-form keyword's proper prefix (`t` of
+   `then`, `te` of `test`) as the first content of their line, where no open form
+   before them, nor [owed], expects that keyword: those with the placeholder
+   operator mold of such a prefix, and those already [pinned]. In
+   [remold_level] they take their operand form, so they start something new as
+   any variable there does, rather than continuing the line above. */
+let fresh_line_prefixes =
+    (~fresh, ~owed: list(Token.t), ~pinned: Id.Set.t, seg: t): Id.Set.t => {
+  let is_prefix = (t: Tile.t) =>
+    Id.Set.mem(pinned, t.id)
+    || (
+      switch (t.form) {
+      | TokInfix(tok) =>
+        Token.is_potential_operand(tok)
+        && List.mem(
+             Form.remold_candidates([tok], t.sort),
+             (Form.Tok(tok), t.sort),
+             ~equal=Poly.equal,
+           )
+      | Tok(_)
+      | Compound(_) => false
+      }
+    );
+  /* [expected]: the keywords that the forms so far wait for */
+  let rec go = (~expected, found, fresh, ps: t) =>
+    switch (ps) {
+    | [] => found
+    | [p, ...ps] when Piece.is_linebreak(p) =>
+      go(~expected, found, true, ps)
+    | [Secondary(_) as p, ...ps] when Piece.is_space(p) =>
+      go(~expected, found, fresh, ps)
+    | [Grout(_), ...ps] => go(~expected, found, fresh, ps)
+    | [Tile(t), ...ps]
+        when
+          fresh
+          && is_prefix(t)
+          && !List.exists(~f=Tile.begins_token(t), expected) =>
+      go(~expected, Id.Set.add(found, t.id), false, ps)
+    | [Tile(t), ...ps] =>
+      go(~expected=still_owed(expected, t), found, false, ps)
+    | [Secondary(_) | Projector(_), ...ps] => go(~expected, found, false, ps)
+    };
+  go(~expected=owed, Id.Set.empty, fresh, seg);
+};
+
+/* [t] heads a member of an enclosing member level in [parent_sorts]: a
+   sig's `let` or `module`, whose one-token label also spells a variable.
+   An operand below that level ends before it, as before the member's `;`,
+   and the member level takes it. Only the operand loops a sig member's
+   tail reaches check it: Pat (`let x`), Typ (`let x : Int`) and MPat
+   (`module N : {}`). No sig form ends in a TPat or an Exp, and under a
+   module the member labels (`let =`, `type =`, `module =`) already fail
+   to remold at an operand sort. */
+let heads_member_of = (parent_sorts: list(Sort.t), t: Tile.t): bool =>
+  Form.is_member_label(Tile.label(t))
+  && List.exists(
+       ~f=
+         ((_, m: Mold.t)) =>
+           List.mem(parent_sorts, m.out, ~equal=Poly.equal),
+       Form.compound_defs(Tile.label(t)),
+     );
+
 /* The [remold_*] functions go over a segment with [acc], what is already
    remolded, last piece first. Each recursion along the segment is a tail call:
    a segment can have tens of thousands of pieces, and a browser's stack does
@@ -327,6 +395,62 @@ and with_form = (t: Tile.t, form: Form.t, sort: Sort.t): Tile.t => {
         },
       ),
   };
+}
+/* A whole level, as [remold], with each fresh-line prefix in its operand
+   form: the level is remolded with a variable in its place that begins no
+   keyword, so that what is around it is molded as around any variable */
+and remold_level =
+    (~shape=?, ~fresh=false, ~owed: list(Token.t), seg: t, s: Sort.t): t => {
+  let rec go = (pinned: Id.Set.t) => {
+    let hold = (originals, p: Piece.t) =>
+      switch (p) {
+      | Tile(t) when Id.Set.mem(pinned, t.id) => (
+          Id.Map.set(originals, ~key=t.id, ~data=t),
+          Piece.Tile({
+            ...t,
+            form: Tok("x"),
+          }),
+        )
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => (originals, p)
+      };
+    let restore = (originals, p: Piece.t) =>
+      switch (p) {
+      | Tile({ id, sort, _ }) when Id.Map.mem(originals, id) =>
+        let t: Tile.t = Id.Map.find_exn(originals, id);
+        let form = Form.Tok(Tile.token(t, 0));
+        Piece.Tile(
+          Form.equal(t.form, form) && Sort.equal(t.sort, sort)
+            ? t
+            : {
+              ...t,
+              form,
+              sort,
+            },
+        );
+      | Tile(_)
+      | Grout(_)
+      | Secondary(_)
+      | Projector(_) => p
+      };
+    let r =
+      if (Id.Set.is_empty(pinned)) {
+        remold(~shape?, seg, s);
+      } else {
+        let (originals, held) =
+          List.fold_map(~f=hold, ~init=Id.Map.empty, seg);
+        List.map(~f=restore(originals), remold(~shape?, held, s));
+      };
+    /* Each pass decides anew: with one prefix an operand, the next may read as
+       a prefix where it read as an operand, and a `let` below may be another
+       form, which expects its `in`. What is before a prefix decides about it,
+       so the first ones are settled first, and this ends. */
+    let fresh = fresh_line_prefixes(~fresh, ~owed, ~pinned, r);
+    Id.Set.equal(fresh, pinned) ? r : go(fresh);
+  };
+  go(Id.Set.empty);
 }
 and remold_tile = (s: Sort.t, shape, t: Tile.t): option(Tile.t) => {
   open OptUtil.Syntax;
@@ -554,6 +678,7 @@ and remold_typ_uni =
         tl,
         parent_sorts,
       )
+    | Tile(t) when heads_member_of(parent_sorts, t) => (acc, shape, seg)
     | Tile(t) =>
       switch (remold_operand(Typ, shape, t, tl)) {
       | None when is_unmolded(t) =>
@@ -600,6 +725,7 @@ and remold_pat_uni =
         tl,
         parent_sorts,
       )
+    | Tile(t) when heads_member_of(parent_sorts, t) => (acc, shape, seg)
     | Tile(t) =>
       switch (remold_operand(Pat, shape, t, tl)) {
       | None when is_unmolded(t) =>
@@ -956,6 +1082,7 @@ and remold_mpat_uni =
         tl,
         parent_sorts,
       )
+    | Tile(t) when heads_member_of(parent_sorts, t) => (acc, shape, seg)
     | Tile(t) =>
       switch (remold_tile(MPat, shape, t)) {
       | None => (acc, shape, seg)
@@ -1018,18 +1145,40 @@ and remold_mpat = (acc: t, shape, seg: t): t =>
     }
   };
 
+/* a tail is remolded within its level's walk; callers remold whole levels */
+let remold = (~shape=?, ~owed=[], seg, sort) =>
+  remold_level(~shape?, ~owed, seg, sort);
+
+/* What a child is molded against: its left delimiter gives its sort,
+   the two around it tell which keywords are still missing. */
+let child_contexts = (t: Tile.t) =>
+  Aba.mk(t.shards, t.children)
+  |> Aba.aba_triples
+  |> List.map(~f=((l, child, r)) =>
+       (
+         (t.id, l),
+         (
+           child,
+           Mold.child_sort(Tile.mold(t), l),
+           FormLabel.between(Tile.label(t), l, r),
+         ),
+       )
+     );
+
 /* The segment with every tile molded again for its place, whether its sort
    changed or not. */
-let rec remold_deep = (seg: t, sort: Sort.t): t =>
-  remold(seg, sort)
+let rec remold_deep = (~owed=[], seg: t, sort: Sort.t): t =>
+  remold(~owed, seg, sort)
   |> List.map(~f=(p: Piece.t) =>
        switch (p) {
        | Tile(t) when !List.is_empty(t.children) =>
          Piece.Tile({
            ...t,
            children:
-             Tile.sorted_children(t)
-             |> List.map(~f=((sort, child)) => remold_deep(child, sort)),
+             child_contexts(t)
+             |> List.map(~f=((_, (child, sort, owed))) =>
+                  remold_deep(~owed, child, sort)
+                ),
          })
        | Tile(_)
        | Grout(_)
@@ -1037,6 +1186,8 @@ let rec remold_deep = (seg: t, sort: Sort.t): t =>
        | Projector(_) => p
        }
      );
+
+let remold_deep = (seg, sort) => remold_deep(seg, sort);
 
 /* The prefix before the opener is in reverse order. */
 let last_unclosed = (pre: t) => {
@@ -1065,13 +1216,23 @@ let last_unclosed = (pre: t) => {
    a member is remolded: 645 tiles for a `(` typed after 320 terms in
    `{x0 + x1 + … 1)}`, where a parenthesis has 4 (2888/F40). Starting inside
    that run would need its place in it, which only remolding knows. */
-let remold_after = (pre: t, seg: t, s: Sort.t): t => {
-  let (pre, shape, s) =
+let remold_after = (~owed, pre: t, seg: t, s: Sort.t): t => {
+  let (pre, shape, s, owed) =
     switch (last_unclosed(pre)) {
-    | Some((_, t, inside)) =>
+    | Some((outside, t, inside)) =>
       let { shape, sort }: Nib.t = snd(Tile.nibs(t));
-      (inside, shape, sort);
-    | None => (pre, Nib.Shape.concave(), s)
+      let owed =
+        List.fold(
+          outside, ~init=still_owed(owed, t), ~f=(expected, p: Piece.t) =>
+          switch (p) {
+          | Tile(t) => still_owed(expected, t)
+          | Grout(_)
+          | Secondary(_)
+          | Projector(_) => expected
+          }
+        );
+      (inside, shape, sort, owed);
+    | None => (pre, Nib.Shape.concave(), s, owed)
     };
   let rec restart = (i, found, ps: t) =>
     switch (ps) {
@@ -1098,7 +1259,18 @@ let remold_after = (pre: t, seg: t, s: Sort.t): t => {
     };
   let (before, from) = List.split_n(pre, restart(0, 0, pre));
   let shape = shape_affix(Left, before, shape);
-  let remolded = remold(~shape, from @ seg, s);
+  /* Before the restart every tile in this run is closed. Only the
+     indentation at its end still matters to a fresh-line prefix. */
+  let rec line_start = ps =>
+    switch (ps) {
+    | [] => false
+    | [p, ...rest] =>
+      Piece.is_linebreak(p)
+      || (Piece.is_space(p) || Piece.is_grout(p))
+      && line_start(rest)
+    };
+  let fresh = line_start(List.rev(before));
+  let remolded = remold_level(~shape, ~fresh, ~owed, from @ seg, s);
   List.drop(remolded, List.length(from));
 };
 
@@ -1283,11 +1455,6 @@ let rec reassemble = (seg: t): t => {
    remolded too. `settled` are pieces in `seg` that are new, but whose children
    have the molds of their place already, as those of pasted code. */
 let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
-  let children = (t: Tile.t): list(((Id.t, int), (t, Sort.t))) =>
-    List.map2_exn(
-      List.drop_last_exn(t.shards), t.children, ~f=(shard, child) =>
-      ((t.id, shard), (child, Mold.child_sort(Tile.mold(t), shard)))
-    );
   /* The children there were, by what delimiter they followed */
   let known =
     lazy({
@@ -1299,8 +1466,8 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
             fun
             | Piece.Tile(t) =>
               List.iter(
-                children(t),
-                ~f=((key, (child, _) as data)) => {
+                child_contexts(t),
+                ~f=((key, (child, _, _) as data)) => {
                   Hashtbl.set(table, ~key, ~data);
                   add(child);
                 },
@@ -1314,7 +1481,7 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
         ~f=
           fun
           | Piece.Tile(t) =>
-            List.iter(children(t), ~f=((key, data)) =>
+            List.iter(child_contexts(t), ~f=((key, data)) =>
               Hashtbl.set(table, ~key, ~data)
             )
           | Grout(_)
@@ -1328,7 +1495,7 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
   let is_gap = (p: Piece.t) =>
     switch (p) {
     | Grout(_)
-    | Secondary(_) => true
+    | Secondary(_) => !Piece.is_linebreak(p)
     | Tile(_)
     | Projector(_) => false
     };
@@ -1340,6 +1507,7 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
       && List.equal(Int.equal, t.shards, u.shards)
       && (phys_equal(t.form, u.form) || Poly.equal(t.form, u.form))
       && Sort.equal(t.sort, u.sort)
+    | (Secondary(_), Secondary(_))
     | (Projector(_), Projector(_)) => true
     | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => false
     };
@@ -1352,17 +1520,28 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
     | (_, [Tile(_) | Projector(_) | Grout(_) | Secondary(_), ..._] | []) =>
       None
     };
-  let rec go = (~was: option((t, Sort.t)), seg: t, s: Sort.t): t =>
+  let rec go =
+          (
+            ~owed,
+            ~was: option((t, Sort.t, list(Token.t))),
+            seg: t,
+            s: Sort.t,
+          )
+          : t =>
     switch (was) {
-    | Some((before, sort))
-        when phys_equal(before, seg) && Sort.equal(sort, s) => seg
-    | Some((before, sort)) when Sort.equal(sort, s) =>
-      settle_from([], List.filter(before, ~f=p => !is_gap(p)), seg, s)
+    | Some((before, sort, expected))
+        when
+          phys_equal(before, seg)
+          && Sort.equal(sort, s)
+          && List.equal(String.equal, owed, expected) => seg
+    | Some((before, sort, expected))
+        when Sort.equal(sort, s) && List.equal(String.equal, owed, expected) =>
+      settle_from(~owed, [], List.filter(before, ~f=p => !is_gap(p)), seg, s)
     | Some(_)
-    | None => settle_from([], [], seg, s)
+    | None => settle_from(~owed, [], [], seg, s)
     }
   /* `pre` is what stands before, reversed, molded as it was */
-  and settle_from = (pre: t, before: t, seg: t, s: Sort.t): t =>
+  and settle_from = (~owed, pre: t, before: t, seg: t, s: Sort.t): t =>
     switch (seg, before) {
     | ([], []) => List.rev(pre)
     | ([], [_, ..._]) =>
@@ -1371,18 +1550,20 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
       | None => List.rev(pre)
       | Some((pre, label)) =>
         let pre = List.rev(pre);
-        pre @ remold_after(pre, label, s);
+        pre @ remold_after(~owed, pre, label, s);
       }
     | ([p, ...tl], _) when is_gap(p) =>
-      settle_from([p, ...pre], before, tl, s)
+      settle_from(~owed, [p, ...pre], before, tl, s)
     | ([p, ...tl], [q, ...before]) when molds_alike(p, q) =>
       let p =
         switch (p, q) {
         | (Tile(t), Tile(u)) when !phys_equal(t, u) =>
           let children =
             List.map2_exn(
-              children(t), children(u), ~f=((_, (child, s)), (_, was)) =>
-              go(~was=Some(was), child, s)
+              child_contexts(t),
+              child_contexts(u),
+              ~f=((_, (child, s, owed)), (_, was)) =>
+              go(~owed, ~was=Some(was), child, s)
             );
           Piece.Tile({
             ...t,
@@ -1390,14 +1571,14 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
           });
         | (Tile(_) | Projector(_) | Grout(_) | Secondary(_), _) => p
         };
-      settle_from([p, ...pre], before, tl, s);
+      settle_from(~owed, [p, ...pre], before, tl, s);
     | ([_, ..._], _) =>
       let inside = (p: Piece.t) =>
         switch (p) {
         | Tile({ children: [_, ..._], _ } as t) =>
           let children =
-            List.map(children(t), ~f=((key, (child, s))) =>
-              go(~was=Hashtbl.find(Lazy.force(known), key), child, s)
+            List.map(child_contexts(t), ~f=((key, (child, s, owed))) =>
+              go(~owed, ~was=Hashtbl.find(Lazy.force(known), key), child, s)
             );
           Piece.Tile({
             ...t,
@@ -1411,9 +1592,9 @@ let settle = (~was: t, ~settled: t=[], seg: t, s: Sort.t): t => {
       let (pre, label) =
         split_label(pre) |> Option.value(~default=(pre, []));
       let pre = List.rev(pre);
-      pre @ remold_after(pre, label @ List.map(seg, ~f=inside), s);
+      pre @ remold_after(~owed, pre, label @ List.map(seg, ~f=inside), s);
     };
-  go(~was=Some((was, s)), seg, s);
+  go(~owed=[], ~was=Some((was, s, [])), seg, s);
 };
 
 /* Label-based rescan: walk a segment left-to-right, and for each
@@ -1838,14 +2019,20 @@ let without_owed_spaces: t => t =
   );
 
 /* Replaces the run of spaces after each linebreak, in the tiles' children too.
+   [blank]: the line has nothing else, and another follows in its level.
    Stack-safe along the segment, like [fold_right]. */
-let map_indents = (~f: (Secondary.t, t) => t, seg: t): t => {
+let map_indents = (~f: (~blank: bool, Secondary.t, t) => t, seg: t): t => {
   let rec level = (acc: t, seg: t): t =>
     switch (seg) {
     | [] => List.rev(acc)
     | [Piece.Secondary(w) as p, ...rest] when Secondary.is_linebreak(w) =>
       let (spaces, rest) = split_space_run(rest);
-      level(List.rev_append(f(w, spaces), [p, ...acc]), rest);
+      let blank =
+        switch (rest) {
+        | [next, ..._] => Piece.is_linebreak(next)
+        | [] => false
+        };
+      level(List.rev_append(f(~blank, w, spaces), [p, ...acc]), rest);
     | [p, ...rest] => level([p, ...acc], rest)
     };
   map_deep(level([]), seg);

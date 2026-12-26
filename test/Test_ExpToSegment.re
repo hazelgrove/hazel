@@ -3191,6 +3191,7 @@ let result_display_test =
       let display = (e: Language.Exp.t) =>
         print_seg(
           PrettySegment.prettify(
+            ~root=Exp,
             ExpToSegment.exp_to_segment(
               ~ctx=ExpToSegment.in_scope_everywhere,
               ~settings=
