@@ -185,6 +185,42 @@ let tests = (
         ],
       )
     ),
+    test_case(
+      "One pattern in a signature stays one item",
+      `Quick,
+      () => {
+        let s = "type t = { let (x y) } in 1";
+        /* Start with the bare pattern so the printer has to supply the parens. */
+        let e = Test_Menhir.make_term_parse(s);
+        let printed = print_seg(exp_to_segment(e));
+        check(
+          bool,
+          printed,
+          true,
+          String.is_substring(printed, ~substring="let (x  y)"),
+        );
+        Test_Menhir.alco_check(
+          "reread",
+          e,
+          Test_Menhir.make_term_parse(printed),
+        );
+      },
+    ),
+    test_case(
+      "A type binder with a single piece keeps its parentheses",
+      `Quick,
+      () => {
+        let s = "type (a) = Int in 1";
+        let e = Test_Menhir.make_term_parse(s);
+        let printed = print_seg(exp_to_segment(e));
+        check(string, s, s, printed);
+        Test_Menhir.alco_check(
+          "reread",
+          e,
+          Test_Menhir.make_term_parse(printed),
+        );
+      },
+    ),
     test_case("A signature before an operator keeps its braces", `Quick, () =>
       List.iter(
         ["1 : w { x } + 2", "1 : w { x; y } + 2"],
