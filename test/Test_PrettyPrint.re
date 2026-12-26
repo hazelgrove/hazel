@@ -630,6 +630,13 @@ let break_fun_params_tests = [
 
 let comment_tests = [
   test_format_seg(
+    ~name="A long continuation row does not push a short comment opener off the line",
+    ~width=20,
+    ~input="1 + #a\n    long continuation# 2",
+    ~expected="1 + #a\n    long continuation# 2",
+    (),
+  ),
+  test_format_seg(
     ~name="A comment after an operator stays after it",
     ~input="1 + #c# 2",
     ~expected="1 + #c# 2",
