@@ -12,24 +12,40 @@ let is_chain = (exp: Exp.t) =>
   | _ => false
   };
 
-let is_inside_function = (info_map: StaticsBase.Map.t, info: Info.t) =>
-  /* An inserted `typfun` delays its body as a written one does. */
-  Info.all_ancestors_of(info)
-  |> List.exists(~f=ancestor_id =>
-       switch (Id.Map.find(info_map, ancestor_id)) {
-       | Some(Info.InfoExp({ user_term, _ })) =>
-         switch (Exp.term_of(user_term)) {
-         | Fun(_)
-         | TypFun(_) => true
-         | _ => false
-         }
-       | _ => false
-       }
-     );
+/* Statics puts the same tail of the ancestor list on a whole subtree.
+   Answer once per shared tail, just for this info map. Walk the actual
+   list, including inserted type functions with no visible parent tile. */
+let inside_function = (info_map: StaticsBase.Map.t) => {
+  let answers = ObjectTable.create();
+  let rec go = (seen, ancestors) =>
+    switch (ancestors) {
+    | [] => (seen, false)
+    | [id, ...rest] =>
+      switch (ObjectTable.find(answers, ancestors)) {
+      | Some(answer) => (seen, answer)
+      | None =>
+        let seen = [ancestors, ...seen];
+        switch (Id.Map.find(info_map, id)) {
+        | Some(
+            Info.InfoExp({ user_term: { term: Fun(_) | TypFun(_), _ }, _ }),
+          ) => (
+            seen,
+            true,
+          )
+        | _ => go(seen, rest)
+        };
+      }
+    };
+  info => {
+    let (seen, answer) = go([], Info.all_ancestors_of(info));
+    List.iter(seen, ~f=path => ObjectTable.set(answers, path, answer));
+    answer;
+  };
+};
 
-let is_top_level_leaf = (info_map: StaticsBase.Map.t, id: Id.t, info: Info.t) =>
+let is_leaf = (info_map: StaticsBase.Map.t, id: Id.t, info: Info.t) =>
   switch (info) {
-  | Info.InfoExp({ user_term, _ }) when !is_inside_function(info_map, info) =>
+  | Info.InfoExp({ user_term, _ }) =>
     switch (Info.parent_id_of(info)) {
     | None => !is_chain(user_term)
     | Some(parent_id) =>
@@ -52,10 +68,12 @@ let is_top_level_leaf = (info_map: StaticsBase.Map.t, id: Id.t, info: Info.t) =>
   | _ => false
   };
 
-let pending_ids = (info_map: StaticsBase.Map.t): list(Id.t) =>
+let pending_ids = (info_map: StaticsBase.Map.t): list(Id.t) => {
+  let delayed = inside_function(info_map);
   Id.Map.fold(info_map, ~init=[], ~f=(~key as id, ~data as info, acc) =>
-    is_top_level_leaf(info_map, id, info) ? [id, ...acc] : acc
+    is_leaf(info_map, id, info) && !delayed(info) ? [id, ...acc] : acc
   );
+};
 
 let remove_streamed_ids =
     (stream: IncrEval.outbox(EvaluatorState.t), pending_ids) => {

@@ -199,9 +199,31 @@ let test_superseded_evaluation = () => {
   check(bool, "all marks at the end", true, reused(model) >= 2);
 };
 
+/* Only the definitions and final expression outside the two functions
+   should be pending. The same chain occurs at three different depths. */
+let pending = () => {
+  let chain = EditorWork.let_chain(4);
+  let source =
+    Printf.sprintf(
+      "let f = fun x -> (%s) in let g = typfun a -> (%s) in %s",
+      chain,
+      chain,
+      chain,
+    );
+  let st = EditorWork.statics(EditorWork.zipper_of(source));
+  let ids = Language.EvalWorklist.pending_ids(st.info_map);
+  check(
+    int,
+    "two functions, four definitions and the body",
+    7,
+    List.length(ids),
+  );
+};
+
 let tests = (
   "EvalResult",
   [
+    test_case("pending marks stop at functions", `Quick, pending),
     test_case(
       "a timeout shows only its message, with the time limit", `Quick, () =>
       check_message_alone(

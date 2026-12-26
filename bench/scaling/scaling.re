@@ -45,6 +45,7 @@ type stage =
   /* evaluating the edited program with the cache of the evaluation before */
   | Reeval
   | SelectAll
+  | Pending
   | Stream
   /* an edit with a `(`, which leaves an item unfinished: the action, then
      the term, for which that item is completed */
@@ -60,6 +61,7 @@ let stage_name = (stage: stage): string =>
   | Edit => "edit"
   | Reeval => "re-eval"
   | SelectAll => "select all"
+  | Pending => "pending"
   | Stream => "stream"
   | Unfinished => "unfinished"
   };
@@ -72,6 +74,7 @@ let expected = (stage: stage): float =>
   | Statics
   | Syntax
   | SelectAll
+  | Pending
   | Stream
   | Eval => 1.
   /* KNOWN EXCEPTION for every family. An edit should cost about the same
@@ -394,7 +397,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
                 Select.all(model.state.zipper).selection,
               )
             );
-          let (ids, _) =
+          let (ids, pending) =
             count(() => EvalWorklist.pending_ids(cached.info_map));
           let (_, stream) =
             count(() =>
@@ -406,7 +409,7 @@ let measure = (family: Families.t, n: int): list((stage, int)) => {
                 ids,
               )
             );
-          [(SelectAll, select_all), (Stream, stream)];
+          [(SelectAll, select_all), (Pending, pending), (Stream, stream)];
         } else {
           [];
         };
