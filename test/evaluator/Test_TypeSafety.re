@@ -270,7 +270,7 @@ let judge = (~max_steps: int, exp: Exp.t): judged => {
   } else if (Lazy.force(unknown).typ) {
     With_unknown_type;
   } else {
-    run(~max_steps,info_map,exp,elab);
+    run(~max_steps, info_map, exp, elab);
   };
 };
 
@@ -358,10 +358,7 @@ let judge_case = (~max_steps, { exp, edits }: case): (judged, list(judged)) => (
             Programs.show(edited),
           ),
         )
-      | (
-          Marked | With_hole | With_unknown_type | Too_long |
-          Safe(_)
-        ) as judged => judged
+      | (Marked | With_hole | With_unknown_type | Too_long | Safe(_)) as judged => judged
       };
     },
   ),

@@ -171,7 +171,8 @@ let rec parameter = (t: t, ctx, p: Pat.t, ana) =>
       List.map(entries, ~f=TupleEntry.map(p => parameter(t, ctx, p, ana)));
     List.for_all(tys, ~f=entry => Typ.is_syn_switch(TupleEntry.value(entry)))
       ? ana : Typ.temp(Prod(tys));
-  | Wild | Var(_) when t.infer_parameters && Typ.is_syn_switch(ana) =>
+  | Wild
+  | Var(_) when t.infer_parameters && Typ.is_syn_switch(ana) =>
     let id = Pat.rep_id(p);
     switch (Id.Map.find(t.known.types, id)) {
     | Some(Some(ty)) => Typ.resolve_vars(ctx, ty)
@@ -483,7 +484,8 @@ let is_poly = (ctx, ty) =>
 
 let new_marks = (~before, after) =>
   Id.Map.existsi(after, ~f=(~key, ~data) =>
-    Info.is_error(data) && !Option.exists(Id.Map.find(before, key), ~f=Info.is_error)
+    Info.is_error(data)
+    && !Option.exists(Id.Map.find(before, key), ~f=Info.is_error)
   );
 
 let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
@@ -543,18 +545,24 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
       !discarded(t)
       && (!List.is_empty(known.variables) || t.inferred_use)
       && new_marks(~before=known.prior, map);
+    /* A type-only probe skips some operands. Their errors may first
+       appear in a full walk, even when independent of inference. */
+    let retry = (generalize, known) => {
+      let ((_, _, retried), _) as alternative = go(generalize, 1, known);
+      new_marks(~before=retried, map) && !new_marks(~before=map, retried)
+        ? alternative : (result, t.facts);
+    };
     switch (t.uses) {
     | _ when introduced && !List.is_empty(known.variables) =>
       /* A use such as x.a can require a dynamic type without giving a
          type to x. Check it as before instead of introducing a mark. */
-      go(false, 1, nothing_known)
+      retry(false, nothing_known)
     | [] when introduced && t.inferred_use && !known.gradual =>
       /* Even one successful inference can introduce an error at a
          join. In "if true then 0 else id(false)" the old id returned
          ?. Use that instance when the sharper one fails. */
-      go(
+      retry(
         generalize,
-        1,
         {
           ...nothing_known,
           computed: known.computed,
@@ -565,25 +573,24 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
         when
           !known.computed
           && Option.is_some(ImplicitQuantification.split_implicit_poly(ana))
-          && Id.Map.exists(map, ~f=fun
-            | InfoExp({marks: [_, ..._], ana, syn_ty, typ_ctx, _}) =>
-              is_poly(typ_ctx,ana) && !is_poly(typ_ctx,syn_ty)
-            | _ => false
-          ) =>
+          && Id.Map.exists(
+               map,
+               ~f=
+                 fun
+                 | InfoExp({ marks: [_, ..._], ana, syn_ty, typ_ctx, _ }) =>
+                   is_poly(typ_ctx, ana) && !is_poly(typ_ctx, syn_ty)
+                 | _ => false,
+             ) =>
       /* First try the computation as already producing a poly. A failed
          check may mark a branch or a nested binding rather than the root.
          Try the same scheme around the entire computation. */
-      let ((_, _, retried), _) as alternative = go(
+      retry(
         false,
-        1,
         {
           ...nothing_known,
           computed: true,
         },
-      );
-      /* An unrelated error should not change an already polymorphic
-         value. Keep the retry only if it removes a mark. */
-      new_marks(~before=retried,map) && !new_marks(~before=map,retried) ? alternative : (result, t.facts)
+      )
     | [] =>
       /* Also where a walk began with what one for the type alone found, which
          leaves out parts with uses of their own. Before that one in the list,
@@ -602,7 +609,14 @@ let solve_anew = (~around, { generalize, term, ctx, ana, _ }: given, walk) => {
       };
       (result, t.facts);
     | [_, ..._] =>
-      go(generalize, walks + 1, {...next(t, ctx, info.elab_syn_ty, map), prior: map})
+      go(
+        generalize,
+        walks + 1,
+        {
+          ...next(t, ctx, info.elab_syn_ty, map),
+          prior: map,
+        },
+      )
     };
   };
   go(

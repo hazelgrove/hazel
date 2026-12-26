@@ -71,7 +71,9 @@ let gen_program = (~copies: bool): QCheck.Gen.t(Exp.t) => {
               map(
                 t =>
                   IdTagged.fresh(
-                    Sig(Open([G.Sig.sig_let(G.Pat.asc(G.Pat.var("x"), t))])): Typ.term,
+                    Sig(
+                      Open([G.Sig.sig_let(G.Pat.asc(G.Pat.var("x"), t))]),
+                    ): Typ.term,
                   ),
                 typ(scope, fuel - 1),
               ),

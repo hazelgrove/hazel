@@ -562,7 +562,7 @@ let type_scope = (ctx: t): list(entry) => names(ctx).type_scope;
 let same_type_names = (a, b) => {
   let x = names(a).tvars_in_term;
   let y = names(b).tvars_in_term;
-  phys_equal(x,y) || TyVarMap.equal((_,_) => true, x,y);
+  phys_equal(x, y) || TyVarMap.equal((_, _) => true, x, y);
 };
 
 /* [retail(~from, ~onto)] maps a ctx that extends FROM (physically: a ctx some

@@ -830,8 +830,8 @@ let elaboration_laws =
       shadows: true,
       own_label: false,
     }),
-  )
-;
+  );
+
 let tests = (
   "Statics.Properties",
   [

@@ -12,7 +12,7 @@ module EvalObj = {
     is_early: bool,
   };
 
-  let mk = (~is_early,ctx, env, d_loc, knd, at) => {
+  let mk = (~is_early, ctx, env, d_loc, knd, at) => {
     ctx,
     env,
     d_loc,
@@ -372,9 +372,29 @@ module Decompose = {
             && !List.is_empty(rq_steps) =>
         Result.Step(rq_steps)
       | Step(s) =>
-        Result.Step([EvalObj.mk(~is_early=!List.is_empty(rq_steps),Mark, env, undo, s.kind, s.at), ...rq_steps])
+        Result.Step([
+          EvalObj.mk(
+            ~is_early=!List.is_empty(rq_steps),
+            Mark,
+            env,
+            undo,
+            s.kind,
+            s.at,
+          ),
+          ...rq_steps,
+        ])
       | ModuleStep({ kind, _ }) =>
-        Result.Step([EvalObj.mk(~is_early=!List.is_empty(rq_steps),Mark, env, undo, kind, None), ...rq_steps])
+        Result.Step([
+          EvalObj.mk(
+            ~is_early=!List.is_empty(rq_steps),
+            Mark,
+            env,
+            undo,
+            kind,
+            None,
+          ),
+          ...rq_steps,
+        ])
       // TODO: Actually show these exceptions to the user!
       | exception (EvaluatorError.Exception(_)) => Result.Indet
       };

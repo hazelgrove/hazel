@@ -716,8 +716,12 @@ and gen_intro = (scope, t, fuel, st): string => {
              }
            ) =>
     let member = ((label, t)) => "let " ++ label ++ " = " ++ exp(t);
-    let project = ((label,_)) => label ++ "=fields." ++ label;
-    "(let fields = { " ++ String.concat(~sep="; ", List.map(fields, ~f=member)) ++ " } in (" ++ String.concat(~sep=", ", List.map(fields,~f=project)) ++ "))";
+    let project = ((label, _)) => label ++ "=fields." ++ label;
+    "(let fields = { "
+    ++ String.concat(~sep="; ", List.map(fields, ~f=member))
+    ++ " } in ("
+    ++ String.concat(~sep=", ", List.map(fields, ~f=project))
+    ++ "))";
   | Labeled(fields) =>
     let field = ((label, t)) => label ++ "=" ++ exp(t);
     "(" ++ String.concat(~sep=", ", List.map(fields, ~f=field)) ++ ")";
@@ -945,7 +949,9 @@ and gen_definition = (scope: scope, fuel, st): (scope, list(string)) => {
   if (percent(fuel > 1 ? 20 : 10, st)) {
     gen_module_definition(scope, fuel, st);
   } else if (scope.options.quantifiers && percent(15, st)) {
-    percent(30,st) ? gen_inferred_definition(scope,st) : gen_quantified_definition(scope, st);
+    percent(30, st)
+      ? gen_inferred_definition(scope, st)
+      : gen_quantified_definition(scope, st);
   } else if (can_leave_out(scope) && percent(10, st)) {
     gen_labeled_function(scope, st);
   } else if (!List.is_empty(labeled_reads) && percent(15, st)) {
@@ -1026,13 +1032,37 @@ and gen_inferred_definition = (scope, st) => {
   let t = gen_ty(scope, 1, st);
   let x = name(scope, t, st);
   let value = gen_exp(scope, t, 0, st);
-  let id = pick(["fun z -> z","if true then fun z -> z else fun z -> z",
-    "fun z -> (let local = z in local)", "fun z -> (fun ((l,r),_) -> l)((z,1),true)"],st);
-  let (definition,fn) = percent(30,st)
-    ? ("module Fresh = { let id = " ++ id ++ " } in let copy = Fresh in ", "copy.id")
-    : ("let freshId = " ++ id ++ " in ", "freshId");
-  let use = via_identity(~project=scope.options.unknowns && percent(25,st),fn,value);
-  let src = Printf.sprintf("let %s = (%slet _ = %s(true) in %s)", x, definition, fn, use);
+  let id =
+    pick(
+      [
+        "fun z -> z",
+        "if true then fun z -> z else fun z -> z",
+        "fun z -> (let local = z in local)",
+        "fun z -> (fun ((l,r),_) -> l)((z,1),true)",
+      ],
+      st,
+    );
+  let (definition, fn) =
+    percent(30, st)
+      ? (
+        "module Fresh = { let id = " ++ id ++ " } in let copy = Fresh in ",
+        "copy.id",
+      )
+      : ("let freshId = " ++ id ++ " in ", "freshId");
+  let use =
+    via_identity(
+      ~project=scope.options.unknowns && percent(25, st),
+      fn,
+      value,
+    );
+  let src =
+    Printf.sprintf(
+      "let %s = (%slet _ = %s(true) in %s)",
+      x,
+      definition,
+      fn,
+      use,
+    );
   (bind(scope, x, t), [src]);
 }
 /* A function, or a module of some, whose quantifiers are left out, and variables
@@ -2004,7 +2034,7 @@ let show =
   Fn.compose(
     Printer.of_segment(~holes="?"),
     ExpToSegment.exp_to_segment(
-       ~ctx=ExpToSegment.in_scope_everywhere,
+      ~ctx=ExpToSegment.in_scope_everywhere,
       ~settings=ExpToSegment.Settings.editable(~inline=false),
     ),
   );
@@ -2013,12 +2043,31 @@ let arb = (options: options): QCheck.arbitrary(Exp.t) =>
   QCheck.make(~print=show, ~shrink, QCheck.Gen.map(parse, gen(options)));
 
 /* The open cases are kept out of the well-typed generator's promise. */
-type question = Known_and_dynamic | Module_as_value;
+type question =
+  | Known_and_dynamic
+  | Module_as_value;
 let pick_dynamic = n =>
-  Printf.sprintf({|let pick = fun (x,y) -> if true then y else x in let d : ? = true in let r = pick(%d,d) in if r then "yes" else "no"|},n);
+  Printf.sprintf(
+    {|let pick = fun (x,y) -> if true then y else x in let d : ? = true in let r = pick(%d,d) in if r then "yes" else "no"|},
+    n,
+  );
 let as_module = n =>
-  Printf.sprintf("module M = { let id = fun x -> x } in module N : { let id : Int -> Int } = M in N.id(%d)",n);
-let compatibility = (size,rs) => {
-  let src = gen({...running,size},rs);
-  (src,pick([None,None,Some(Known_and_dynamic),Some(Module_as_value)],rs),QCheck.Gen.int_bound(9,rs));
+  Printf.sprintf(
+    "module M = { let id = fun x -> x } in module N : { let id : Int -> Int } = M in N.id(%d)",
+    n,
+  );
+let compatibility = (size, rs) => {
+  let src =
+    gen(
+      {
+        ...running,
+        size,
+      },
+      rs,
+    );
+  (
+    src,
+    pick([None, None, Some(Known_and_dynamic), Some(Module_as_value)], rs),
+    QCheck.Gen.int_bound(9, rs),
+  );
 };

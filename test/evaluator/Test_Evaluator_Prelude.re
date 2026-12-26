@@ -453,7 +453,8 @@ let equal_limited_result =
 
 /* A program that goes wrong for a reason that is known. It is what a random law
    leaves out, so when it is repaired the law can have it too. */
-let regression = (name, holds) => test_case(name,`Quick,()=>check(bool,name,true,holds()));
+let regression = (name, holds) =>
+  test_case(name, `Quick, () => check(bool, name, true, holds()));
 let known_fault = (name: string, is_repaired: unit => bool) =>
   test_case("Known fault: " ++ name, `Quick, () =>
     if (is_repaired()) {

@@ -343,14 +343,14 @@ let tests = (
       "A module binding does not reach the members before it",
       `Quick,
       () => {
-        let source = elaborate(parse_exp({|{ let g = fun u -> h; let h = 1; let k = 2 }|}));
+        let source =
+          elaborate(
+            parse_exp({|{ let g = fun u -> h; let h = 1; let k = 2 }|}),
+          );
         check(
           step_limited,
           "the function still refers to the outer h",
-          LimitedCompleted((
-            source,
-            EvaluatorState.empty,
-          )),
+          LimitedCompleted((source, EvaluatorState.empty)),
           full_small_step_reduction(source),
         );
       },

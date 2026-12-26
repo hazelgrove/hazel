@@ -171,7 +171,11 @@ let solve_binding = (~given: Inference.given, m, solve) => {
         && Equality.syntactic_with_annotations.exp(before.term, given.term)
       )
       && same_ancestors(before.ancestors, given.ancestors)
-      && DefinitionInputs.same(~before=before.ctx,~after=given.ctx,Lazy.force(inputs))
+      && DefinitionInputs.same(
+           ~before=before.ctx,
+           ~after=given.ctx,
+           Lazy.force(inputs),
+         )
         ? reuse_definition(~from=before.ctx, ~onto=given.ctx, m, result)
         : None
     );
@@ -4459,13 +4463,18 @@ and uexp_to_info_map_core =
         /* Only a complete signature tells us that a member is extra.
            A hole in a type declaration can hide later members while
            the signature is being edited. */
-        let extra = Option.exists(ana_items, ~f=items =>
-          !Sig.has_hole_item(items)
-          && !List.exists(expected, ~f=fun
-              | TypeManifest(_, ty) => Typ.has_unknown(ty)
-              | Val(_) => false
-             )
-        );
+        let extra =
+          Option.exists(ana_items, ~f=items =>
+            !Sig.has_hole_item(items)
+            && !
+                 List.exists(
+                   expected,
+                   ~f=
+                     fun
+                     | TypeManifest(_, ty) => Typ.has_unknown(ty)
+                     | Val(_) => false,
+                 )
+          );
         let ancestors = [Mod.rep_id(item), ...ancestors_inclusive];
         let bind =
             (
@@ -4473,7 +4482,8 @@ and uexp_to_info_map_core =
               expectation: option(ModuleHelpers.pat_expectation),
             ) =>
           let_binding(
-            ~allow_generalization=!ana_written || extra && Option.is_none(expectation),
+            ~allow_generalization=
+              !ana_written || extra && Option.is_none(expectation),
             ~ctx,
             ~ancestors,
             ~settling,
@@ -8038,9 +8048,16 @@ and label_to_info_map =
 
 /* The compatibility law compares both walks on the same input.
    This walk cannot populate or read the cache for generalized definitions. */
-let without_generalization = (ctx,e) => {
-  let (_,elab,m) = uexp_to_info_map(~generalization=false,~ctx,~ancestors=[],e,Map.empty);
-  (m,elab);
+let without_generalization = (ctx, e) => {
+  let (_, elab, m) =
+    uexp_to_info_map(
+      ~generalization=false,
+      ~ctx,
+      ~ancestors=[],
+      e,
+      Map.empty,
+    );
+  (m, elab);
 };
 
 /* Only a rule knows that what it goes to is applied, or written at a type. */

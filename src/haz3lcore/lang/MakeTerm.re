@@ -2747,13 +2747,15 @@ let of_semantic_source =
       let (completed, records) = CanonicalCompletion.for_make_term(seg);
       let masks = CanonicalCompletion.masks_of_records(records);
       (
-        is_large_seg(seg), (
-        go_impl(~masks, completed),
-        {
-          source: seg,
-          completed,
-        },
-      ));
+        is_large_seg(seg),
+        (
+          go_impl(~masks, completed),
+          {
+            source: seg,
+            completed,
+          },
+        ),
+      );
     },
   );
 

@@ -488,8 +488,14 @@ let nested_mistake = n => {
   let rec loop = (i, arg) =>
     i == n
       ? "(" ++ arg ++ ", oops)"
-      : Printf.sprintf("let f%d = fun x%d -> %s in f%d(%s)", i, i,
-          loop(i + 1, "x" ++ string_of_int(i)), i, arg);
+      : Printf.sprintf(
+          "let f%d = fun x%d -> %s in f%d(%s)",
+          i,
+          i,
+          loop(i + 1, "x" ++ string_of_int(i)),
+          i,
+          arg,
+        );
   loop(0, "true");
 };
 let all: list(t) = [

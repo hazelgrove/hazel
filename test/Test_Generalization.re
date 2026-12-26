@@ -55,8 +55,18 @@ let compose = composition ++ "let id : a -> a = fun x -> x in ";
 let with_id = composition ++ "let id = fun x -> x in ";
 let take = "let take : ([a],Int) -> [a] = fun (xs,n) -> if n == 0 then [] else case xs | [] => [] | x :: ys => x :: take(ys,n - 1) end in ";
 let computed = [
-  (true,compose ++ "let h : a -> a = if true then compose(id,id) else id in (h(1),h(true))","(1,true)"),
-  (true,compose ++ "let h : a -> a = (let u = 1 in compose(id,id)) in (h(1),h(true))","(1,true)"),
+  (
+    true,
+    compose
+    ++ "let h : a -> a = if true then compose(id,id) else id in (h(1),h(true))",
+    "(1,true)",
+  ),
+  (
+    true,
+    compose
+    ++ "let h : a -> a = (let u = 1 in compose(id,id)) in (h(1),h(true))",
+    "(1,true)",
+  ),
   (
     true,
     "let pair : (a,a) -> (a,a) = fun (x,y) -> (x,y) in let f(x) = x in let a1 = pair(f,f) in (fun (left,right) -> left(1))(a1@<Int>)",
@@ -150,14 +160,31 @@ let counts = (~uses, ~failures, ~unfinished, src) =>
     },
   );
 let reports = [
-  test_case("delayed sites follow the body across an edit", `Quick, () => {
-    let body = AtOnce.exp("test true end");
-    let edited = {...body, term: AtOnce.exp("0").term};
-    let sites = TestMap.delayed(body, TestMap.empty);
-    check(int, "one site", 1, List.length(TestMap.to_list(sites)));
-    check(bool, "shared sites", true, phys_equal(sites, TestMap.delayed(body, TestMap.empty)));
-    check(bool, "no sites", true, phys_equal(TestMap.empty, TestMap.delayed(edited, TestMap.empty)));
-  }),
+  test_case(
+    "delayed sites follow the body across an edit",
+    `Quick,
+    () => {
+      let body = AtOnce.exp("test true end");
+      let edited = {
+        ...body,
+        term: AtOnce.exp("0").term,
+      };
+      let sites = TestMap.delayed(body, TestMap.empty);
+      check(int, "one site", 1, List.length(TestMap.to_list(sites)));
+      check(
+        bool,
+        "shared sites",
+        true,
+        phys_equal(sites, TestMap.delayed(body, TestMap.empty)),
+      );
+      check(
+        bool,
+        "no sites",
+        true,
+        phys_equal(TestMap.empty, TestMap.delayed(edited, TestMap.empty)),
+      );
+    },
+  ),
   counts(
     ~uses=2,
     ~failures=1,
@@ -579,43 +606,81 @@ let reused = (~prefix="", n: int) => {
 };
 /* Keep the definition and all its ids. Change the alias it reads,
    directly, through another name, or not at all. */
-let alias_edits = QuickAndSlow.law(
-  ~quick=2, ~count=24,
-  "statics after editing an earlier type agrees with fresh ids",
-  QCheck.make(~print=Fn.id, rs => {
-    let ty = Programs.pick(["T","U","Int"],rs);
-    let n = QCheck.Gen.int_bound(20,rs);
-    Printf.sprintf("type T = Int in type U = T in let f(x) = (x,(%d : %s)) in f(true)",n,ty);
-  }),
-  src => {
-    let program = AtOnce.exp(src);
-    let _ = Test_Inference.checked(program);
-    let edited: Exp.t = switch(program.term) {
-    | TyAlias(p,ty,rest) => {...program, term: TyAlias(p,{...ty,term: Atom(Bool)},rest)}
-    | _ => fail("alias expected")
-    };
-    let check_one = term => {
-      let (m,e) = Test_Inference.checked(term);
-      (List.sort(messages(m),~compare=String.compare), Written.result(e));
-    };
-    let (marks,v) = check_one(edited);
-    let (fresh,w) = check_one(Exp.replace_all_ids(edited));
-    List.equal(String.equal,marks,fresh) && Test_Inference.same_result(v,w)
-  }
-);
+let alias_edits =
+  QuickAndSlow.law(
+    ~quick=2,
+    ~count=24,
+    "statics after editing an earlier type agrees with fresh ids",
+    QCheck.make(
+      ~print=Fn.id,
+      rs => {
+        let ty = Programs.pick(["T", "U", "Int"], rs);
+        let n = QCheck.Gen.int_bound(20, rs);
+        Printf.sprintf(
+          "type T = Int in type U = T in let f(x) = (x,(%d : %s)) in f(true)",
+          n,
+          ty,
+        );
+      },
+    ),
+    src => {
+      let program = AtOnce.exp(src);
+      let _ = Test_Inference.checked(program);
+      let edited: Exp.t =
+        switch (program.term) {
+        | TyAlias(p, ty, rest) => {
+            ...program,
+            term:
+              TyAlias(
+                p,
+                {
+                  ...ty,
+                  term: Atom(Bool),
+                },
+                rest,
+              ),
+          }
+        | _ => fail("alias expected")
+        };
+      let check_one = term => {
+        let (m, e) = Test_Inference.checked(term);
+        (
+          List.sort(messages(m), ~compare=String.compare),
+          Written.result(e),
+        );
+      };
+      let (marks, v) = check_one(edited);
+      let (fresh, w) = check_one(Exp.replace_all_ids(edited));
+      List.equal(String.equal, marks, fresh)
+      && Test_Inference.same_result(v, w);
+    },
+  );
 
 let reuse = [
-  test_case("reuse across a literal edit after a type", `Quick, () => reused(~prefix="type T = Int in ",4)),
+  test_case("reuse across a literal edit after a type", `Quick, () =>
+    reused(~prefix="type T = Int in ", 4)
+  ),
   test_case("reuse across a literal edit", `Quick, () => reused(4)),
   test_case("1,000 definitions and one edit", `Slow, () => reused(1000)),
 ];
 
 let nested_error = depth => {
   let rec loop = (i, arg) =>
-    if (i == depth) { "(" ++ arg ++ ", oops)" } else {
+    if (i == depth) {
+      "(" ++ arg ++ ", oops)";
+    } else {
       let n = Int.to_string(i);
-      "let f" ++ n ++ " = fun x" ++ n ++ " -> " ++ loop(i+1, "x" ++ n)
-      ++ " in f" ++ n ++ "(" ++ arg ++ ")";
+      "let f"
+      ++ n
+      ++ " = fun x"
+      ++ n
+      ++ " -> "
+      ++ loop(i + 1, "x" ++ n)
+      ++ " in f"
+      ++ n
+      ++ "("
+      ++ arg
+      ++ ")";
     };
   loop(0, "true");
 };
@@ -629,136 +694,280 @@ let measurements = () => {
   let measure = (label, f) => {
     let runs = List.init(5, ~f=_ => f());
     let median = l => List.nth_exn(List.sort(l, ~compare=Float.compare), 2);
-    Stdio.printf("%s %.2f %.2f ms\n%!", label, median(List.map(runs, ~f=fst)), median(List.map(runs, ~f=snd)));
+    Stdio.printf(
+      "%s %.2f %.2f ms\n%!",
+      label,
+      median(List.map(runs, ~f=fst)),
+      median(List.map(runs, ~f=snd)),
+    );
   };
-  List.iter(["", "type T = Int in "], ~f=prefix => {
-    let program = AtOnce.exp(prefix ++ String.concat(List.init(100, ~f=i =>
-        Printf.sprintf("let f%d = fun x -> (x,%d) in ", i, i+1000))) ++ "0");
-    measure(prefix ++ "100 cold/edit", () => {
-      let e = Exp.replace_all_ids(program);
-      let edited = Incremental.replace_int_lit(~from=1050, ~to_=9999, e);
-      let cold = timed(() => Test_Inference.checked(e));
-      (cold, timed(() => Test_Inference.checked(edited)));
-    });
-  });
+  List.iter(
+    ["", "type T = Int in "],
+    ~f=prefix => {
+      let program =
+        AtOnce.exp(
+          prefix
+          ++ String.concat(
+               List.init(100, ~f=i =>
+                 Printf.sprintf("let f%d = fun x -> (x,%d) in ", i, i + 1000)
+               ),
+             )
+          ++ "0",
+        );
+      measure(
+        prefix ++ "100 cold/edit",
+        () => {
+          let e = Exp.replace_all_ids(program);
+          let edited = Incremental.replace_int_lit(~from=1050, ~to_=9999, e);
+          let cold = timed(() => Test_Inference.checked(e));
+          (cold, timed(() => Test_Inference.checked(edited)));
+        },
+      );
+    },
+  );
   let mistake = AtOnce.exp(nested_error(7));
   measure("seven nested", () => {
     let e = Exp.replace_all_ids(mistake);
     (timed(() => Test_Inference.checked(e)), 0.);
   });
   let pairs = List.init(60, ~f=_ => "(1,2)") |> String.concat(~sep=",");
-  let (m, e) = Test_Inference.checked(AtOnce.exp("let go = fun (n : Int) -> if n < 1 then 0 else let h = fun x -> (let y = (" ++ pairs ++ ") in x) in 1 + go(n - 1) in go(100)"));
+  let (m, e) =
+    Test_Inference.checked(
+      AtOnce.exp(
+        "let go = fun (n : Int) -> if n < 1 then 0 else let h = fun x -> (let y = ("
+        ++ pairs
+        ++ ") in x) in 1 + go(n - 1) in go(100)",
+      ),
+    );
   check(list(string), "loop", [], messages(m));
-  measure("100 closures", () => (timed(() => Written.result(e)),0.));
+  measure("100 closures", () => (timed(() => Written.result(e)), 0.));
 };
 
 let repairs = [
- test_case("timings", `Slow, measurements),
- test_case("an independent mark preserves the scheme", `Quick, () => {
-    let (m, e) = Test_Inference.checked(AtOnce.exp(nested_error(3)));
-    check(bool,"unbound",true,!List.is_empty(messages(m)));
-    switch(e.term) {
-    | Let(_,def,_) => check(bool,"outer",true,Written.inserts(def))
-    | _ => fail("expected let")
-    };
+  test_case("timings", `Slow, measurements),
+  test_case("independent marks preserve every enclosing scheme", `Quick, () => {
+    List.iter(
+      [
+        (3, nested_error(3)),
+        (
+          3,
+          "let f = fun x -> x in let g = fun y -> f(y) in let h = fun z -> (g(z),oops) in h(1)",
+        ),
+        (
+          2,
+          "let outer = fun x -> let inner = fun y -> (y,true + 1) in inner(x) in outer(1)",
+        ),
+      ],
+      ~f=((expected, src)) => {
+        let program = AtOnce.exp(src);
+        let (m, _) = Test_Inference.checked(program);
+        check(
+          bool,
+          "pre-existing error",
+          true,
+          !List.is_empty(messages(m)),
+        );
+        let definitions = ref(0);
+        let f_exp = (continue, node: Exp.t) => {
+          switch (node.term) {
+          | Let(_, def, _) =>
+            incr(definitions);
+            let info =
+              Option.value_exn(Statics.Map.lookup_exp(Exp.rep_id(def), m));
+            check(
+              bool,
+              src,
+              true,
+              Option.is_some(
+                ImplicitQuantification.split_implicit_poly(info.syn_ty),
+              ),
+            );
+          | _ => ()
+          };
+          continue(node);
+        };
+        ignore(Exp.map_term(~f_exp, program));
+        check(int, "definitions", expected, definitions^);
+      },
+    )
   }),
- test_case("the marked sibling does not change id(1)", `Quick, () => {
-   let (m, _) = Written.checked("let id(x) = x in let a = (id(1),oops) in a");
-   check(bool,"unbound",true,!List.is_empty(messages(m)));
-   let info = List.find_exn(Test_ImplicitQuantificationDisplay.exp_infos_of_map(m), ~f=info =>
-     switch (info.user_term.term) {
-     | Ap(_) => true
-     | _ => false
-     });
-   check(string,"call", "Int",Written.text_of(~show_implicit_quantifiers=false, info.typ_ctx, info.syn_ty));
- }),
+  test_case(
+    "the marked sibling does not change id(1)",
+    `Quick,
+    () => {
+      let (m, _) =
+        Written.checked("let id(x) = x in let a = (id(1),oops) in a");
+      check(bool, "unbound", true, !List.is_empty(messages(m)));
+      let info =
+        List.find_exn(
+          Test_ImplicitQuantificationDisplay.exp_infos_of_map(m), ~f=info =>
+          switch (info.user_term.term) {
+          | Ap(_) => true
+          | _ => false
+          }
+        );
+      check(
+        string,
+        "call",
+        "Int",
+        Written.text_of(
+          ~show_implicit_quantifiers=false,
+          info.typ_ctx,
+          info.syn_ty,
+        ),
+      );
+    },
+  ),
 ];
 
-let patterns = List.map([
- "let f = fun (x,_) -> x in f@<Int,Bool>(1,true)",
- "let f = fun ((x,y),z) -> x in f@<Int,Bool,Int>((1,true),3)",
- "let rep = fun x -> fun (n:Int) -> if n == 0 then [] else x :: rep(x)(n - 1) in case rep@<Int>(1)(2) | x :: xs => x | [] => 0 end",
- "let nil : () -> [a] = fun () -> [] in let e = nil() in let l : [Int] = e@<Int> in 1",
- "module M : { let n : Int } = { let id = fun x -> x; let n = if id@<Bool>(true) then id@<Int>(1) else 0 } in M.n",
-], ~f=src=>test_case(src,`Quick,()=>ignore(check_value(src,"1"))));
-let write_back = List.map(
-  ["if true then compose(id,id) else id","(let u = 1 in compose(id,id))"],
-  ~f=definition=> test_case("write " ++ definition, `Quick, () => ignore(exercise({
-      prelude: with_id,
-      definition,
-      calls: "(identity(1),identity(true))",
-      change_definition: false,
-    }))),
-);
+let patterns =
+  List.map(
+    [
+      "let f = fun (x,_) -> x in f@<Int,Bool>(1,true)",
+      "let f = fun ((x,y),z) -> x in f@<Int,Bool,Int>((1,true),3)",
+      "let rep = fun x -> fun (n:Int) -> if n == 0 then [] else x :: rep(x)(n - 1) in case rep@<Int>(1)(2) | x :: xs => x | [] => 0 end",
+      "let nil : () -> [a] = fun () -> [] in let e = nil() in let l : [Int] = e@<Int> in 1",
+      "module M : { let n : Int } = { let id = fun x -> x; let n = if id@<Bool>(true) then id@<Int>(1) else 0 } in M.n",
+    ],
+    ~f=src =>
+    test_case(src, `Quick, () => ignore(check_value(src, "1")))
+  );
+let write_back =
+  List.map(
+    ["if true then compose(id,id) else id", "(let u = 1 in compose(id,id))"],
+    ~f=definition =>
+    test_case("write " ++ definition, `Quick, () =>
+      ignore(
+        exercise({
+          prelude: with_id,
+          definition,
+          calls: "(identity(1),identity(true))",
+          change_definition: false,
+        }),
+      )
+    )
+  );
 /* The two open decisions in reading-generalize. Keep each example
    separate from the random run, so a change of policy is visible. */
 let open_questions = [
   /* Open 2a. The known argument wins and the dynamic Bool fails its cast. */
-  test_case("2a: a dynamic argument beside a known one", `Quick, () => {
-    let (m,e) = Written.checked(Programs.pick_dynamic(1));
-    check(bool, "Int at the condition", true,
-       List.exists(messages(m),~f=String.is_substring(_,~substring="Bool")));
-    let result = Programs.show(Written.result(e));
-    check(bool, result, true,String.is_substring(result,~substring="Int"));
-  }),
+  test_case(
+    "2a: a dynamic argument beside a known one",
+    `Quick,
+    () => {
+      let (m, e) = Written.checked(Programs.pick_dynamic(1));
+      check(
+        bool,
+        "Int at the condition",
+        true,
+        List.exists(
+          messages(m),
+          ~f=String.is_substring(_, ~substring="Bool"),
+        ),
+      );
+      let result = Programs.show(Written.result(e));
+      check(
+        bool,
+        result,
+        true,
+        String.is_substring(result, ~substring="Int"),
+      );
+    },
+  ),
   /* Open 2b. An ascription does not specialize a whole module's member. */
-  test_case("2b: a polymorphic member at a monomorphic signature", `Quick, () => {
-    let (m,e) = Written.checked(Programs.as_module(1));
-    check(bool,"marked signature",true,!List.is_empty(messages(m)));
-    check(Test_Evaluator_Prelude.testable_exp(),"call",AtOnce.exp("1"),Written.result(e));
-  }),
+  test_case(
+    "2b: a polymorphic member at a monomorphic signature",
+    `Quick,
+    () => {
+      let (m, e) = Written.checked(Programs.as_module(1));
+      check(bool, "marked signature", true, !List.is_empty(messages(m)));
+      check(
+        Test_Evaluator_Prelude.testable_exp(),
+        "call",
+        AtOnce.exp("1"),
+        Written.result(e),
+      );
+    },
+  ),
 ];
 
 let compatibility = {
   let checked = QuickAndSlow.aim("accepted before generalization");
   let arb = size => {
     let rec draw = rs => {
-      let (src,_,_) as p = Programs.compatibility(size,rs);
-      size == 1 && String.length(src)>140 ? draw(rs) : p;
+      let (src, _, _) as p = Programs.compatibility(size, rs);
+      size == 1 && String.length(src) > 140 ? draw(rs) : p;
     };
-    QCheck.make(~print=((s,_,_))=>s,draw);
+    QCheck.make(~print=((s, _, _)) => s, draw);
   };
-  QuickAndSlow.law(~quick=1, ~count=100,~aims=[checked],~slow_cases=arb(3),
+  QuickAndSlow.law(
+    ~quick=1,
+    ~count=100,
+    ~aims=[checked],
+    ~slow_cases=arb(3),
     "base programs keep their values except 2a (known beside ?) and 2b (module as value)",
     arb(1),
     ((src, question, n)) => {
       let both = exp => {
-        let (m,e) = Statics.without_generalization(Written.ctx,exp);
-        let (m',e') = Test_Inference.checked(exp);
-        (messages(m),Written.result(e),messages(m'),Written.result(e'));
+        let (m, e) = Statics.without_generalization(Written.ctx, exp);
+        let (m', e') = Test_Inference.checked(exp);
+        (
+          messages(m),
+          Written.result(e),
+          messages(m'),
+          Written.result(e'),
+        );
       };
-      let (base,v,marks,w) = both(Programs.parse(src));
+      let (base, v, marks, w) = both(Programs.parse(src));
       QCheck.assume(List.is_empty(base));
       QuickAndSlow.reach(checked);
       /* A returned closure can carry the extra type binder and casts.
          Compare what ran, including the results of calls and all data,
          as the evaluator/stepper law does. */
       let observed = Test_Evaluator_Properties.evaluated_parts;
-      if (!List.is_empty(marks) || !Test_Inference.same_result(observed(v),observed(w))) {
-          QCheck.Test.fail_reportf("%s\n%s\nbefore %s\nafter %s",src,String.concat(~sep="\n",marks),Programs.show(v),Programs.show(w));
+      if (!List.is_empty(marks)
+          || !Test_Inference.same_result(observed(v), observed(w))) {
+        QCheck.Test.fail_reportf(
+          "%s\n%s\nbefore %s\nafter %s",
+          src,
+          String.concat(~sep="\n", marks),
+          Programs.show(v),
+          Programs.show(w),
+        );
       };
       /* Exercise the exceptions on their own, never use either to
          excuse another difference in the program drawn above. */
-      switch(question) {
+      switch (question) {
       | None => true
       | Some(which) =>
-        let src = switch(which) {
-        | Known_and_dynamic => Programs.pick_dynamic(n)
-        | Module_as_value => Programs.as_module(n)
-        };
-        let (base,v,marks,w) = both(AtOnce.exp(src));
-        List.is_empty(base) && !List.is_empty(marks) &&
-        switch(which) {
-        | Known_and_dynamic => !Test_Inference.same_result(v,w)
-        | Module_as_value => Test_Inference.same_result(v,w)
-        }
+        let src =
+          switch (which) {
+          | Known_and_dynamic => Programs.pick_dynamic(n)
+          | Module_as_value => Programs.as_module(n)
+          };
+        let (base, v, marks, w) = both(AtOnce.exp(src));
+        List.is_empty(base)
+        && !List.is_empty(marks)
+        && (
+          switch (which) {
+          | Known_and_dynamic => !Test_Inference.same_result(v, w)
+          | Module_as_value => Test_Inference.same_result(v, w)
+          }
+        );
       };
-    });
+    },
+  );
 };
 
 let tests = (
   "Generalization",
-  open_questions @ compatibility @ write_back @ patterns @ repairs @ alias_edits @ reuse
+  open_questions
+  @ compatibility
+  @ write_back
+  @ patterns
+  @ repairs
+  @ alias_edits
+  @ reuse
   @ [test_case("cost of repeated uses", `Slow, cost)]
   @ laws
   @ [

@@ -600,7 +600,9 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
       same(")"),
     ]);
   };
-  switch (fuel <= 1 ? 9 : Gen.int_bound(is_closed && env.helpers ? 13 : 9, rs)) {
+  switch (
+    fuel <= 1 ? 9 : Gen.int_bound(is_closed && env.helpers ? 13 : 9, rs)
+  ) {
   | 0 => cat([same("("), gen(t, rs), same(")")])
   | 1 =>
     let e1 = gen(t, rs);
@@ -638,7 +640,8 @@ let rec gen_exp = (~ill, counter, env, fuel, t: typ, rs): src => {
 
 /* A definition, up to its `in`, a use of what it defines, and the type of
    the use, which is [want] if that can be. */
-and gen_definition = (~want=?, ~ill, counter, env, fuel, rs): (src, Gen.t((src, typ))) => {
+and gen_definition =
+    (~want=?, ~ill, counter, env, fuel, rs): (src, Gen.t((src, typ))) => {
   let form =
     Gen.oneof_list(
       [Annotated, PolyAnnotated, Half, Sugar, Literal, Aliased],
@@ -687,27 +690,30 @@ and gen_definition = (~want=?, ~ill, counter, env, fuel, rs): (src, Gen.t((src, 
       ? gen_copy(~ill, counter, env, fuel, (f, quantified, signature), rs)
       : (same(""), f);
   let gen_use = rs => {
-  let args =
-    gen_typ_args(~aliases=env.aliases, quantified, fuel, rs)
-    |> List.map(~f=((a, t)) =>
-         (
-           a,
-           List.Assoc.find(wanted, a, ~equal=String.equal)
-           |> Option.value(~default=t),
-         )
-       );
-  let groups = is_half ? List.map(args, ~f=arg => [arg]) : [args];
-  let use = (env, rs) =>
-    cat(
-      [
-        same(f),
-        ...List.map(groups, ~f=args =>
-             same("@<" ++ print_typ_args(args) ++ ">")
-           ),
-      ]
-      @ [gen_args(~ill, counter, env, fuel, args, params, rs)],
+    let args =
+      gen_typ_args(~aliases=env.aliases, quantified, fuel, rs)
+      |> List.map(~f=((a, t)) =>
+           (
+             a,
+             List.Assoc.find(wanted, a, ~equal=String.equal)
+             |> Option.value(~default=t),
+           )
+         );
+    let groups = is_half ? List.map(args, ~f=arg => [arg]) : [args];
+    let use = (env, rs) =>
+      cat(
+        [
+          same(f),
+          ...List.map(groups, ~f=args =>
+               same("@<" ++ print_typ_args(args) ++ ">")
+             ),
+        ]
+        @ [gen_args(~ill, counter, env, fuel, args, params, rs)],
+      );
+    (
+      gen_where_taken(counter, env, quantified, use, rs),
+      instantiate(args, result),
     );
-    (gen_where_taken(counter, env, quantified, use, rs), instantiate(args, result));
   };
   (cat([definition, copy]), gen_use);
 }

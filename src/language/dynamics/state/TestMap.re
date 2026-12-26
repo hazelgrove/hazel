@@ -75,7 +75,8 @@ let delayed = {
   let known = PhysMemo.create();
   (body, map) => {
     let tests = PhysMemo.find_or_add(known, body, ~compute=() => sites(body));
-    phys_equal(tests, empty) ? map : phys_equal(map, empty) ? tests : append(map, tests);
+    phys_equal(tests, empty)
+      ? map : phys_equal(map, empty) ? tests : append(map, tests);
   };
 };
 

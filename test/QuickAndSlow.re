@@ -39,10 +39,14 @@ let reports: ref(list(string)) = ref([]);
    proportion, as few cases differ more. */
 let said = ref(0);
 let say = () => incr(said);
-let law = (~quick, ~count, ~aims=[], ~enough=0, ~slow_cases=?, name, cases, holds) => {
+let law =
+    (~quick, ~count, ~aims=[], ~enough=0, ~slow_cases=?, name, cases, holds) => {
   let on = (speed_level, name, n, cases) => {
     let tried = ref(0);
-    let counted = arg => { incr(tried); holds(arg); };
+    let counted = arg => {
+      incr(tried);
+      holds(arg);
+    };
     let (name, speed, run) =
       QCheck_alcotest.to_alcotest(
         ~speed_level,
@@ -58,7 +62,19 @@ let law = (~quick, ~count, ~aims=[], ~enough=0, ~slow_cases=?, name, cases, hold
         tried := 0;
         run();
         if (n == count) {
-          reports := [String.concat(~sep=", ",[Printf.sprintf("Law: %s: %d tried",name,tried^), ...List.map(aims, ~f=({what,reached}) => Printf.sprintf("%d %s",reached,what))]), ...reports^];
+          reports :=
+            [
+              String.concat(
+                ~sep=", ",
+                [
+                  Printf.sprintf("Law: %s: %d tried", name, tried^),
+                  ...List.map(aims, ~f=({ what, reached }) =>
+                       Printf.sprintf("%d %s", reached, what)
+                     ),
+                ],
+              ),
+              ...reports^,
+            ];
         };
 
         if (said^ < enough) {
