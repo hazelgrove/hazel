@@ -236,6 +236,28 @@ let test_other_term_at_id = () =>
     },
   );
 
+/* What evaluation makes has no id of its own, and is not to be taken for the
+   `case`, which had the same one. */
+let test_case_without_arms = () => {
+  let exp =
+    AtOnce.exp(
+      "let c = s in let (a, b) = t in let z = fun v -> case v end in 7",
+    );
+  let edited = ProgramEdits.apply(Swap(1), exp);
+  Alcotest.(check(bool))(
+    "is edited",
+    true,
+    !Exp.fast_equal_with_annotations(exp, edited),
+  );
+  Test_Evaluator_Properties.check_incremental_against_fresh(
+    ~testable=testable_as_shown,
+    ~msg="definitions swapped",
+    ~require_comparison=true,
+    exp,
+    edited,
+  );
+};
+
 /* A probe on a module captures the variables that the module reads from around
    it, not its members. */
 let test_module_probe_captures = () => {
@@ -390,6 +412,11 @@ let tests = (
       "Ids at which the program has another term",
       `Quick,
       test_other_term_at_id,
+    ),
+    Alcotest.test_case(
+      "A case without arms is not the entry of another term",
+      `Quick,
+      test_case_without_arms,
     ),
     Alcotest.test_case(
       "A probe on a module captures what the module reads",

@@ -90,7 +90,9 @@ let of_info_map =
       )
     );
   {
-    statics,
+    /* A `case` without arms has the id of the temporary terms too. With an
+       entry there, the cache would answer for any of those. */
+    statics: Id.Map.remove(statics, Id.invalid),
     targets,
   };
 };
