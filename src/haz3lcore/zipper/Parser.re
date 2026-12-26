@@ -307,32 +307,46 @@ let cut_at_blank = (~root, ~after: option(Tile.t)=?, l) => {
   };
 };
 
-/* Inside an unfinished form, keep all the open delimiters in the zipper.
-   Insertion and rescan can still find them, even one further out. Only
-   remove settled pieces AFTER the last one, where remold_after starts
-   afresh with its right nib. */
+/* Keep the delimiter before the child visible to insertion and rescan.
+   For an unfinished form it is among the left siblings, where remold_after
+   restarts. Inside existing brackets it is part of the parent instead.
+   Both start a child with the sort of that delimiter's right nib. */
+type opener =
+  | Sibling(int, Tile.t)
+  | Parent(Ancestor.t);
+
 type cut = {
-  index: int,
-  opener: Tile.t,
+  opener,
   offset: int,
   piece: Segment.t,
 };
 
-let inside = l => {
-  let* (before_rev, opener, child) = Segment.last_unclosed(l);
-  let root = snd(Tile.nibs(opener)).sort;
-  let index = List.length(before_rev);
+let inside = (ancestors, l) => {
+  let* (opener, root, prefix, child) =
+    switch (Segment.last_unclosed(l)) {
+    | Some((before_rev, t, child)) =>
+      let prefix = List.rev([Piece.Tile(t), ...before_rev]);
+      Some((
+        Sibling(List.length(before_rev), t),
+        snd(Tile.nibs(t)).sort,
+        prefix,
+        child,
+      ));
+    | None =>
+      let+ a = Ancestors.parent(ancestors);
+      (Parent(a), Ancestor.sort(a), [], l);
+    };
   let cut = (prefix, (piece, rest)) => {
     let offset = List.length(prefix);
-    let cut = {
-      index,
-      opener,
-      offset,
-      piece,
-    };
-    (cut, prefix @ rest);
+    (
+      {
+        opener,
+        offset,
+        piece,
+      },
+      prefix @ rest,
+    );
   };
-  let prefix = List.rev([Piece.Tile(opener), ...before_rev]);
   switch (cut_at_blank(~root, child)) {
   /* A leading blank alone saves no work on the contents, but would
      still make us redo the closing key. */
@@ -360,30 +374,42 @@ let inside = l => {
   };
 };
 
-let split_left = (z: Zipper.t, split) =>
-  switch (z.relatives) {
-  | { ancestors: [_, ..._], _ } => None
-  | { ancestors: [], siblings: (l, r) } =>
-    let+ (piece, l) = split(l);
-    (piece, Zipper.update_siblings(_ => (l, r), z));
-  };
+let split_left = (z: Zipper.t, split) => {
+  let (l, r) = z.relatives.siblings;
+  let+ (piece, l) = split(l);
+  (piece, Zipper.update_siblings(_ => (l, r), z));
+};
 
-let split_settled = (~root, z) => split_left(z, l => cut_at_blank(~root, l));
+let split_settled = (~root, z: Zipper.t) =>
+  switch (z.relatives.ancestors) {
+  | [_, ..._] => None
+  | [] => split_left(z, l => cut_at_blank(~root, l))
+  };
 
 let split = (~root, settled, cuts, z) =>
   switch (List.is_empty(cuts) ? split_settled(~root, z) : None) {
   | Some((piece, z)) => Some(([piece, ...settled], cuts, z))
   | None =>
-    let+ (cut, z) = split_left(z, inside);
+    let+ (cut, z) = split_left(z, inside(z.relatives.ancestors));
     (settled, [cut, ...cuts], z);
   };
 
+/* Keys inside a child remold from after its opener. A delimiter can
+   keep the same id while gaining a shard, even a missing middle shard
+   of a parent (the '=' of a 'let ... in'). */
 let still_open = (z: Zipper.t, cut) =>
-  switch (List.nth(fst(z.relatives.siblings), cut.index)) {
-  | Some(Tile(t)) =>
-    Util.Id.equal(t.id, cut.opener.id) && t.shards == cut.opener.shards
-  | Some(Grout(_) | Secondary(_) | Projector(_))
-  | None => false
+  switch (cut.opener) {
+  | Parent(a) =>
+    Option.exists(Ancestors.parent(z.relatives.ancestors), ~f=b =>
+      Util.Id.equal(a.id, b.id) && a.shards == b.shards
+    )
+  | Sibling(index, opener) =>
+    switch (List.nth(fst(z.relatives.siblings), index)) {
+    | Some(Tile(t)) =>
+      Util.Id.equal(t.id, opener.id) && t.shards == opener.shards
+    | Some(Grout(_) | Secondary(_) | Projector(_))
+    | None => false
+    }
   };
 
 let put_back = (z, cuts) => {

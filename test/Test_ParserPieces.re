@@ -51,22 +51,39 @@ let same_zipper = (~zipper_init=?, text, ~root, typed) =>
 
 /* Many short definitions put many cuts in one program without requiring
    a deep tree. Change tokens anywhere in the chain, including across a
-   newline. Shrink by dropping lines. */
+   newline. Shrink by dropping lines.
+   Either type a whole program or insert the same generated code in an
+   existing child. Include a parent whose missing '=' can absorb a key. */
 let lines_text = (~mistyped, (lines, seed)) => {
   let joined = (sep, f) => String.concat(~sep, List.map(lines, ~f));
   let lets = joined("", e => "let x = " ++ e ++ " in\n") ++ "x";
   let members = joined(";\n", e => "let x = " ++ e);
-  let source =
-    switch (seed mod 7) {
-    | 0 => lets
-    | 1 => "module M = {\n" ++ members ++ "\n} in M.x"
-    | 2 => "let f = fun x -> (\n" ++ lets ++ ") in f(1)"
-    | 3 => "case x\n" ++ joined("\n", e => "| 1 => " ++ e) ++ "\nend"
-    | 4 => "[\n" ++ joined(",\n", e => "(" ++ e ++ ")") ++ "]"
-    | 5 => "module M = {\n" ++ members ++ ";\nlet y = (\n" ++ lets
-    | _ => "let x = [\n" ++ joined(",\n", Fn.id) ++ "\nin x"
+  let (context, source) =
+    switch (seed mod 10) {
+    | 0 => (None, lets)
+    | 1 => (None, "module M = {\n" ++ members ++ "\n} in M.x")
+    | 2 => (None, "let f = fun x -> (\n" ++ lets ++ ") in f(1)")
+    | 3 => (None, "case x\n" ++ joined("\n", e => "| 1 => " ++ e) ++ "\nend")
+    | 4 => (None, "[\n" ++ joined(",\n", e => "(" ++ e ++ ")") ++ "]")
+    | 5 => (None, "module M = {\n" ++ members ++ ";\nlet y = (\n" ++ lets)
+    | 6 => (None, "let x = [\n" ++ joined(",\n", Fn.id) ++ "\nin x")
+    | 7 => (Some(("( )", 1)), lets)
+    | 8 => (Some(("module M = { } in M.x", 2)), members)
+    | _ => (Some(("let x in 1", 1)), " x, y = " ++ lets)
     };
-  mistyped ? Mistyped.change(seed, _ => source) |> Mistyped.text_of : source;
+  let text =
+    mistyped ? Mistyped.change(seed, _ => source) |> Mistyped.text_of : source;
+  (context, text);
+};
+
+let in_child = ((source, depth)) => {
+  let rec enter = (z: Zipper.t) =>
+    List.length(z.relatives.ancestors) == depth
+      ? z : enter(Option.value_exn(Zipper.move(Right, z)));
+  typed_zipper(source, ~root=Exp)
+  |> Option.value_exn
+  |> Zipper.caret_to_start
+  |> enter;
 };
 
 let lines = (~mistyped, ~max_lines) => {
@@ -82,7 +99,14 @@ let lines = (~mistyped, ~max_lines) => {
     );
   QCheck.(
     pair(program, int_bound(100000))
-    |> set_print(case => String.escaped(lines_text(~mistyped, case)))
+    |> set_print(case => {
+         let (context, text) = lines_text(~mistyped, case);
+         Printf.sprintf(
+           "%S in %S",
+           text,
+           Option.value_map(context, ~default="", ~f=fst),
+         );
+       })
   );
 };
 
@@ -94,8 +118,10 @@ let zipper_law = (~mistyped, name) =>
     name,
     lines(~mistyped, ~max_lines=5),
     case => {
-      let text = lines_text(~mistyped, case);
-      same_zipper(text, ~root=Exp, typed_zipper(text, ~root=Exp));
+      let (context, text) = lines_text(~mistyped, case);
+      let zipper_init = Option.map(context, ~f=in_child);
+      let typed = typed_zipper(~zipper_init?, text, ~root=Exp);
+      same_zipper(~zipper_init?, text, ~root=Exp, typed);
     },
   );
 
